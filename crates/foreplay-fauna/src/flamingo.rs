@@ -454,25 +454,28 @@ fn eye_and_leg(c: &mut Clay, body: &Loft, side: f32) {
     let at = body.at(EYE_AT.x, r) - n * (BALL - 1.2);
     c.eye(AnimalEye::Flamingo, SKULL, at, [n * BALL, Vec3::Z], 0.74);
 
-    // Thigh, ankle, and the long shank, one a little lower than the other.
+    // The extended legs stay with the trunk. Tubes already use TRUNK.
+    // The tail's braking and steering rotations belong to its feathers alone.
     let from = c.body.vertices.len();
     let low = if side > 0.0 { 0.0 } else { -9.0 };
     let hip = vec3(26.0 * side, -22.0, -110.0);
     let hock = vec3(17.0 * side, -14.0 + low, -318.0);
     let sole = vec3(11.0 * side, -20.0 + 1.6 * low, -604.0);
     let grey = vec3(0.42, 0.225, 0.21);
+    // Put a complete ring at the ankle, between two straight spans.
+    let joint = 10.0 / 24.0;
     let way: Vec<Vec3> = (0..=24)
         .map(|i| {
             let t = i as f32 / 24.0;
-            let p = if t < 0.42 {
-                hip.lerp(hock, t / 0.42)
+            let p = if t < joint {
+                hip.lerp(hock, t / joint)
             } else {
-                hock.lerp(sole, (t - 0.42) / 0.58)
+                hock.lerp(sole, (t - joint) / (1.0 - joint))
             };
             p - Vec3::Y * 5.0 * (t * PI).sin()
         })
         .collect();
-    let knob = |t: f32| (-((t - 0.42).abs() / 0.045).powf(2.6)).exp();
+    let knob = |t: f32| (-((t - joint).abs() / 0.045).powf(2.6)).exp();
     let fat =
         |t: f32| 6.0 + 12.0 * smooth(0.22, 0.0, t) + 4.4 * knob(t) + 2.2 * smooth(0.93, 1.0, t);
     c.tube(&way, fat, grey);
@@ -504,12 +507,7 @@ fn eye_and_leg(c: &mut Clay, body: &Loft, side: f32) {
             (p - Vec3::Y * sag, vec3(0.52, 0.15, 0.14))
         };
         let grid: Vec<_> = (0..5 * 7).map(web).collect();
-        c.sheet(4, 6, &grid, |_| Vec3::Y, [0.5, -1.0], |_| lone(RUDDER));
-    }
-    for v in &mut c.body.vertices[from..] {
-        // The thigh stays in the body, the rest steers with the tail.
-        let far = smooth(-120.0, -230.0, v.pos.z);
-        (v.bones, v.weights) = ([TRUNK, RUDDER, 0, 0], [1.0 - far, far, 0.0, 0.0]);
+        c.sheet(4, 6, &grid, |_| Vec3::Y, [0.5, -1.0], |_| lone(TRUNK));
     }
 }
 
@@ -667,6 +665,29 @@ mod tests {
                 assert!((0.6..1.5).contains(&(far / round)), "{far} m out");
                 let off = bird.at.y - centre.y;
                 assert!(off.abs() < 9.0, "{off} m from its height");
+            }
+        }
+    }
+
+    #[test]
+    fn trailing_feet_do_not_steer_with_the_tail() {
+        let body = grow();
+        let mut bird = flight(Vec3::ZERO, 0.0, 1.0);
+        // Behind the tips of the tail feathers, only legs and webbed feet.
+        let feet: Vec<_> = body.vertices.iter().enumerate()
+            .filter(|(_, v)| v.pos.z < -0.4)
+            .collect();
+        assert!(feet.iter().any(|(_, v)| v.pos.x > 0.0));
+        assert!(feet.iter().any(|(_, v)| v.pos.x < 0.0));
+        for (bank, settle) in [(0.4, 0.0), (-0.4, 0.5), (0.0, 1.0)] {
+            bird.bank = bank;
+            bird.settle = settle;
+            let pose = bird.pose();
+            let points = body.posed(&pose);
+            let (turn, base) = pose.joints[TRUNK as usize];
+            for &(i, v) in &feet {
+                let expected = base + turn * (v.pos - body.rest[TRUNK as usize]);
+                assert!(points[i].0.distance(expected) < 1e-5);
             }
         }
     }
