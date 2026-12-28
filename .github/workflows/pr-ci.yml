@@ -320,6 +320,9 @@ jobs:
       RUST_MIN_STACK: "8388608"
       RUST_BACKTRACE: "short"
       LP_NUM_THREADS: "2"
+      # Optimize dev/test codegen (debug-assertions + overflow-checks stay true)
+      # so CPU-heavy physics/crowd/mesh libtests avoid 45m opt-level=0 timeouts.
+      CARGO_PROFILE_DEV_OPT_LEVEL: "2"
     strategy:
       fail-fast: false
       matrix:
@@ -351,7 +354,7 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: pr-ci-1.96.0
+          shared-key: pr-ci-1.96.0-opt2
 
       - name: Clippy and unit-test shard crates
         env:
