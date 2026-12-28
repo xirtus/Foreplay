@@ -3464,12 +3464,14 @@ impl Lowerer {
             }
             "mod" => {
                 // Floored: the result has the sign of the divisor (`%` keeps the dividend's).
+                // Explicit `fma(-q, b, a)` keeps CPU and WGSL on the same single rounding instead
+                // of allowing Metal to contract `a - q * b` into an FMA while CPU rounds twice.
                 need(2, "x, period")?;
                 each(self, &mut |s, l| {
                     let q = s.eg.add(ENode::Div(at(0, l), at(1, l)));
                     let q = s.eg.add(ENode::Fn1(Fn1::Floor, q));
-                    let p = s.eg.add(ENode::Mul(q, at(1, l)));
-                    let r = s.eg.add(ENode::Sub(at(0, l), p));
+                    let nq = s.eg.add(ENode::Neg(q));
+                    let r = s.eg.add(ENode::Fma(nq, at(1, l), at(0, l)));
                     let zero = s.eg.add_const(0.0);
                     s.eg.add(ENode::Select(at(1, l), r, zero))
                 })

@@ -366,16 +366,6 @@ fn tex(
         view_formats: &[],
     })
 }
-fn half(x: f32) -> u16 {
-    // plain values from 0 up; what is below the smallest normal half rounds to zero
-    let b = x.max(0.0).to_bits();
-    let e = (b >> 23) as i32 - 112;
-    if e <= 0 {
-        0
-    } else {
-        ((e as u32) << 10 | (b >> 13) & 0x3ff).min(0x7bff) as u16 + ((b >> 12) & 1) as u16
-    }
-}
 /// Six planes of a view-projection matrix with depth 0 to 1.
 fn planes(m: &Mat4) -> [Vec4; 6] {
     let r = |i| m.row(i);
@@ -1249,15 +1239,10 @@ impl Renderer {
             for j in z..z + TILE {
                 for k in j * gn + x..j * gn + x + w {
                     // water above nothing, crust below
-                    let wet = if s.f.liq.is_empty() {
-                        0.0
-                    } else if s.f.liq[k] > 0.0 {
-                        s.f.liq[k]
-                    } else {
-                        -s.f.ice[k]
-                    };
+                    let wet = s.f.wet_channel(k);
                     for v in [s.f.h[k], s.f.rho[k] * (1.0 / 917.0), s.f.loose[k], wet] {
-                        self.scratch.extend_from_slice(&half(v).to_ne_bytes());
+                        self.scratch
+                            .extend_from_slice(&crate::field::half(v).to_ne_bytes());
                     }
                 }
             }

@@ -566,6 +566,30 @@ pub fn scan_and_fit(
         }
     }
 
+    if takes.is_empty() {
+        let rig_mode = if opts.rig_mode == RigMode::Universal {
+            "universal"
+        } else {
+            "humanoid"
+        };
+        progress(PipelineProgress {
+            stage: Stage::Done,
+            fraction: 1.0,
+            message: "No animation clips found in folder".to_string(),
+            loss: None,
+        });
+        return Ok(ScanResult {
+            folders: folders.to_vec(),
+            clips: Vec::new(),
+            skipped_files,
+            families: 0,
+            rig_mode: rig_mode.to_string(),
+            aux_channel_names: Vec::new(),
+            universal_specs: Vec::new(),
+            universal_spec: None,
+        });
+    }
+
     progress(PipelineProgress {
         stage: Stage::Fitting,
         fraction: 0.5,

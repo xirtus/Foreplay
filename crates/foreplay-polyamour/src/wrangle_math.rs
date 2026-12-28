@@ -251,8 +251,10 @@ impl Fn2 {
             Self::Pow => pow(a, b),
             Self::Atan2 => atan2(a, b),
             Self::Rem => {
+                // Single-rounding FMA matches WGSL `fma(-b, trunc(a / b), a)` and avoids Metal
+                // contracting `a - b * trunc(a / b)` differently from unfused CPU arithmetic.
                 if b.abs() > 1e-12 {
-                    a - b * (a / b).trunc()
+                    (-b).mul_add((a / b).trunc(), a)
                 } else {
                     0.0
                 }
@@ -393,7 +395,7 @@ fn w_atan2(y: f32, x: f32) -> f32 {
 
 fn w_rem(a: f32, b: f32) -> f32 {
 \tif (abs(b) <= 1e-12) { return 0.0; }
-\treturn a - b * trunc(a / b);
+\treturn fma(-b, trunc(a / b), a);
 }
 
 fn w_pcg(v: u32) -> u32 {

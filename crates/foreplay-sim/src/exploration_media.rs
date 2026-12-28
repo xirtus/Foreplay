@@ -1026,16 +1026,8 @@ impl VnSceneState {
 // ============================================================================
 
 /// Time-of-day phase influencing ambient explore/stealth music cues.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-pub enum DayPhase {
-    Dawn,
-    #[default]
-    Day,
-    Dusk,
-    Night,
-}
+/// Re-exported from [`crate::world_env::DayPhase`] so `foreplay-sim` has a single canonical type.
+pub use crate::world_env::DayPhase;
 
 /// High-level adaptive music mood resolved from world and combat state.
 #[derive(
@@ -1088,7 +1080,7 @@ impl MusicMood {
 }
 
 /// Per-tick world state inputs sampled by [`MusicDirectorState`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MusicDirectorInput {
     /// Ambient mood authored on the current region volume.
     pub region_mood: MusicMood,
@@ -1102,6 +1094,20 @@ pub struct MusicDirectorInput {
     pub in_dialogue: bool,
     /// Current time-of-day phase.
     pub day_phase: DayPhase,
+}
+
+impl Default for MusicDirectorInput {
+    fn default() -> Self {
+        Self {
+            region_mood: MusicMood::default(),
+            max_alert_tier: AlertnessTier::default(),
+            wave_active: false,
+            boss_active: false,
+            in_dialogue: false,
+            // Preserve the pre-dedup default of `Day` (world_env::DayPhase defaults to Dawn).
+            day_phase: DayPhase::Day,
+        }
+    }
 }
 
 /// Deterministic cue & vertical stem directive emitted for `foreplay-audio::imuse`.
@@ -1757,5 +1763,14 @@ mod tests {
         assert_eq!(codex.state_digest(), codex_de.state_digest());
         assert_eq!(vn.state_digest(), vn_de.state_digest());
         assert_eq!(music.state_digest(), music_de.state_digest());
+    }
+
+    #[test]
+    fn day_phase_reexports_world_env_and_preserves_input_default() {
+        assert_eq!(
+            std::any::TypeId::of::<DayPhase>(),
+            std::any::TypeId::of::<crate::world_env::DayPhase>()
+        );
+        assert_eq!(MusicDirectorInput::default().day_phase, DayPhase::Day);
     }
 }

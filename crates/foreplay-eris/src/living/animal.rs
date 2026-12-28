@@ -158,55 +158,213 @@ impl World {
         };
         let mut w = std::mem::take(&mut self.offers);
         w.clear();
-        let b = &self.beings[id as usize];
-        let (at, town, hunger) = (b.at, b.town, b.hunger);
+        let (at, town, hunger, thirst, tired) = {
+            let b = &self.beings[id as usize];
+            (b.at, b.town, b.hunger, b.thirst, b.tired)
+        };
         let known = [
             (f.hunger, hunger),
-            (f.thirst, b.thirst),
-            (f.tired, b.tired),
+            (f.thirst, thirst),
+            (f.tired, tired),
             (f.awake, awake),
             (f.skill, n.forages.sqrt()),
         ];
-        let here = self.land.places[at as usize].pos;
         let land = &self.land;
-        let metres = |p: PlaceId| land.places[p as usize].pos.distance(here);
-        let wild = |kinds: &'static [PlaceKind]| {
-            land.towns[town as usize]
-                .places
-                .clone()
-                .filter(move |&p| kinds.contains(&land.places[p as usize].kind))
+        let here = land.places[at as usize].pos;
+        let fear_list = &self.beings[id as usize].fear;
+        let bad_hours = &self.beings[id as usize].bad_hours;
+        let expects_harm = |place: PlaceId| -> f32 {
+            if bad_hours.is_empty() {
+                0.0
+            } else {
+                bad_hours
+                    .iter()
+                    .find(|h| h.0 == place)
+                    .map_or(0.0, |h| f32::from(h.1[part_of_day(now)]) / 255.0)
+            }
+        };
+
+        // Gather all wild/farm places once (zero full-town scans when `kind_ranges` is warmed)
+        // in exact ascending `PlaceId` order.
+        #[derive(Clone, Copy)]
+        struct WildSpot {
+            id: PlaceId,
+            kind: PlaceKind,
+            dist: f32,
+            fear: f32,
+        }
+        const WILD_CAP: usize = 32;
+        let mut wild_stack = [WildSpot {
+            id: 0,
+            kind: PlaceKind::Meadow,
+            dist: -1.0,
+            fear: f32::NAN,
+        }; WILD_CAP];
+        let mut wild_overflow: Vec<WildSpot> = Vec::new();
+        let mut wild_len = 0usize;
+        let mut overflow = false;
+        let from_slices = {
+            const KINDS: [PlaceKind; 5] = [
+                PlaceKind::Farm,
+                PlaceKind::Waterhole,
+                PlaceKind::Meadow,
+                PlaceKind::Woods,
+                PlaceKind::Ridge,
+            ];
+            let mut ok = true;
+            let mut sorted = true;
+            let mut prev_id = 0u32;
+            let mut len = 0usize;
+            for k in KINDS {
+                let Some(slice) = land.in_town_slice(town, k) else {
+                    ok = false;
+                    break;
+                };
+                if len + slice.len() > WILD_CAP {
+                    ok = false;
+                    break;
+                }
+                for &p in slice {
+                    if len > 0 && p < prev_id {
+                        sorted = false;
+                    }
+                    prev_id = p;
+                    wild_stack[len] = WildSpot {
+                        id: p,
+                        kind: k,
+                        dist: -1.0,
+                        fear: f32::NAN,
+                    };
+                    len += 1;
+                }
+            }
+            if ok {
+                if !sorted {
+                    wild_stack[..len].sort_unstable_by_key(|sp| sp.id);
+                }
+                wild_len = len;
+                true
+            } else {
+                false
+            }
+        };
+        if !from_slices {
+            for p in land.towns[town as usize].places.clone() {
+                let k = land.places[p as usize].kind;
+                if matches!(
+                    k,
+                    PlaceKind::Waterhole
+                        | PlaceKind::Meadow
+                        | PlaceKind::Woods
+                        | PlaceKind::Ridge
+                        | PlaceKind::Farm
+                ) {
+                    let spot = WildSpot {
+                        id: p,
+                        kind: k,
+                        dist: -1.0,
+                        fear: f32::NAN,
+                    };
+                    if !overflow && wild_len < WILD_CAP {
+                        wild_stack[wild_len] = spot;
+                        wild_len += 1;
+                    } else {
+                        if !overflow {
+                            wild_overflow.extend_from_slice(&wild_stack[..wild_len]);
+                            overflow = true;
+                        }
+                        wild_overflow.push(spot);
+                    }
+                }
+            }
+        }
+        let spots: &mut [WildSpot] = if overflow {
+            &mut wild_overflow
+        } else {
+            &mut wild_stack[..wild_len]
+        };
+        let get_dist = |sp: &mut WildSpot| -> f32 {
+            if sp.dist < 0.0 {
+                sp.dist = land.places[sp.id as usize].pos.distance(here);
+            }
+            sp.dist
+        };
+        let get_fear = |sp: &mut WildSpot| -> f32 {
+            if fear_list.is_empty() {
+                return 0.0;
+            }
+            if sp.fear.is_nan() {
+                sp.fear = fear_list
+                    .iter()
+                    .find(|fl| fl.0 == sp.id)
+                    .map_or(0.0, |fl| fl.1);
+            }
+            sp.fear
         };
 
         // Rest where it is hidden, longest in the wrong hours.
         // Safe, near, and not too long a walk to the water everybody shares.
-        let water = |p: PlaceId| match land.nearest_cached(p, town, PlaceKind::Waterhole) {
-            Some(Some(wp)) => land.places[wp as usize]
-                .pos
-                .distance(land.places[p as usize].pos)
-                .min(6000.0),
-            Some(None) => 6000.0,
-            None => wild(&[PlaceKind::Waterhole])
-                .map(|w| {
-                    land.places[w as usize]
-                        .pos
-                        .distance(land.places[p as usize].pos)
-                })
-                .fold(6000.0, f32::min),
-        };
-        let hidden = |p: PlaceId| metres(p) / 2500.0 + water(p) / 5000.0 + self.fear_of(id, p);
         // Prides and packs that are not full lie in the shade by the water, where prey must come:
         // lions stay six to seven hours at a time (Hwange, pcjournal.705).
         let waits = n.herd > 1 && !n.prey.is_empty() && n.mass > 20.0 && hunger > 0.45;
-        let dens = &[
-            PlaceKind::Woods,
-            PlaceKind::Ridge,
-            PlaceKind::Meadow,
-            PlaceKind::Waterhole,
-        ];
-        let den = wild(dens)
-            .filter(|&p| self.kind(p) == n.den || waits && self.kind(p) == PlaceKind::Waterhole)
-            .min_by(|&a, &b| hidden(a).total_cmp(&hidden(b)))
-            .unwrap_or(at);
+        let mut water_idx = 0usize;
+        let mut water_count = 0usize;
+        for (idx, sp) in spots.iter().enumerate() {
+            if sp.kind == PlaceKind::Waterhole {
+                water_idx = idx;
+                water_count += 1;
+            }
+        }
+        let mut best_den: Option<(PlaceId, f32)> = None;
+        for i in 0..spots.len() {
+            let sp_id = spots[i].id;
+            let sp_kind = spots[i].kind;
+            if sp_kind == PlaceKind::Farm {
+                continue;
+            }
+            if !(sp_kind == n.den || waits && sp_kind == PlaceKind::Waterhole) {
+                continue;
+            }
+            let fear = get_fear(&mut spots[i]);
+            let p_pos = land.places[sp_id as usize].pos;
+            if let Some((_, best_h)) = best_den {
+                if fear > best_h {
+                    continue;
+                }
+                let bound = (best_h - fear) * 2500.0;
+                let slack = bound * 1.0001 + 0.01;
+                if p_pos.distance_squared(here) > slack * slack {
+                    continue;
+                }
+            }
+            let m = get_dist(&mut spots[i]);
+            let wd = match land.nearest_cached(sp_id, town, PlaceKind::Waterhole) {
+                Some(Some(wp)) => land.places[wp as usize].pos.distance(p_pos).min(6000.0),
+                Some(None) => 6000.0,
+                None if water_count == 0 => 6000.0,
+                None if water_count == 1 => {
+                    let wp = spots[water_idx].id;
+                    land.places[wp as usize].pos.distance(p_pos).min(6000.0)
+                }
+                None => {
+                    let mut min_sq = 6000.0_f32 * 6000.0_f32;
+                    for w_sp in spots.iter() {
+                        if w_sp.kind == PlaceKind::Waterhole {
+                            let d2 = land.places[w_sp.id as usize].pos.distance_squared(p_pos);
+                            if d2 < min_sq {
+                                min_sq = d2;
+                            }
+                        }
+                    }
+                    min_sq.sqrt().min(6000.0)
+                }
+            };
+            let h = m / 2500.0 + wd / 5000.0 + fear;
+            if best_den.is_none_or(|(_, bh)| h.total_cmp(&bh).is_lt()) {
+                best_den = Some((sp_id, h));
+            }
+        }
+        let den = best_den.map_or(at, |(p, _)| p);
         let spread = (id % 5) as Time * 11 * MINUTE;
         w.add(
             t.rest,
@@ -215,7 +373,7 @@ impl World {
             70 * MINUTE + spread,
             if sleeps {
                 &[Why::Winter]
-            } else if b.tired > 0.6 {
+            } else if tired > 0.6 {
                 &[Why::Tired, Why::Safe]
             } else {
                 &[Why::Safe]
@@ -223,9 +381,13 @@ impl World {
             &[],
         );
 
-        for wp in wild(&[PlaceKind::Waterhole]) {
-            let fear = self.fear_of(id, wp);
-            let fear = fear.max(self.expects_harm(id, wp, now));
+        for sp in spots.iter_mut() {
+            if sp.kind != PlaceKind::Waterhole {
+                continue;
+            }
+            let wp = sp.id;
+            let fear = get_fear(sp);
+            let fear = fear.max(expects_harm(wp));
             w.add(
                 t.drink,
                 Act::Drink,
@@ -241,17 +403,24 @@ impl World {
         }
         if hunger > 0.15 {
             if n.grazes {
-                for g in wild(&[PlaceKind::Meadow, PlaceKind::Woods, PlaceKind::Farm]) {
-                    let place = &self.land.places[g as usize];
+                for sp in spots.iter_mut() {
+                    if !matches!(
+                        sp.kind,
+                        PlaceKind::Meadow | PlaceKind::Woods | PlaceKind::Farm
+                    ) {
+                        continue;
+                    }
+                    let g = sp.id;
+                    let place = &land.places[g as usize];
                     if place.grass < n.mass * 0.05
                         || place.kind == PlaceKind::Farm && s != Species::Rabbit
                     {
                         continue;
                     }
-                    let fear = self.fear_of(id, g);
+                    let fear = get_fear(sp);
                     let with = [
                         (f.fear, fear),
-                        (f.far, metres(g)),
+                        (f.far, get_dist(sp)),
                         (f.grass, place.grass / place.grass_max),
                     ];
                     w.add(
@@ -269,22 +438,35 @@ impl World {
                 }
             }
             if n.forages > 0.0 {
-                for g in wild(&[PlaceKind::Meadow, PlaceKind::Woods]) {
-                    let whim = (id as f32 * 0.37 + g as f32 * 0.61).fract();
+                let forage_base = id as f32 * 0.37;
+                for sp in spots.iter_mut() {
+                    if !matches!(sp.kind, PlaceKind::Meadow | PlaceKind::Woods) {
+                        continue;
+                    }
+                    let g = sp.id;
+                    let whim = (forage_base + g as f32 * 0.61).fract();
                     w.add(
                         t.forage,
                         Act::Forage,
                         Some(g),
                         90 * MINUTE + spread,
                         &[Why::Hungry],
-                        &[(f.far, metres(g)), (f.luck, whim)],
+                        &[(f.far, get_dist(sp)), (f.luck, whim)],
                     );
                 }
             }
         }
         if hunger > 0.15 && n.mouses > 0.0 {
-            for g in wild(&[PlaceKind::Meadow, PlaceKind::Woods, PlaceKind::Farm]) {
-                let whim = (id as f32 * 0.43 + g as f32 * 0.57).fract();
+            let mouse_base = id as f32 * 0.43;
+            for sp in spots.iter_mut() {
+                if !matches!(
+                    sp.kind,
+                    PlaceKind::Meadow | PlaceKind::Woods | PlaceKind::Farm
+                ) {
+                    continue;
+                }
+                let g = sp.id;
+                let whim = (mouse_base + g as f32 * 0.57).fract();
                 w.add(
                     t.mouse,
                     Act::Mouse,
@@ -292,7 +474,7 @@ impl World {
                     80 * MINUTE + spread,
                     &[Why::Hungry, Why::ManyMice],
                     &[
-                        (f.far, metres(g)),
+                        (f.far, get_dist(sp)),
                         (f.luck, whim),
                         (f.plenty, land.places[g as usize].small.mousing()),
                     ],
@@ -300,7 +482,11 @@ impl World {
             }
         }
         if hunger > 0.15 && n.fishes > 0.0 {
-            for wp in wild(&[PlaceKind::Waterhole]) {
+            for sp in spots.iter_mut() {
+                if sp.kind != PlaceKind::Waterhole {
+                    continue;
+                }
+                let wp = sp.id;
                 let small = &land.places[wp as usize].small;
                 w.add(
                     t.catch,
@@ -313,8 +499,8 @@ impl World {
                         &[Why::Hungry]
                     },
                     &[
-                        (f.far, metres(wp)),
-                        (f.fear, self.fear_of(id, wp)),
+                        (f.far, get_dist(sp)),
+                        (f.fear, get_fear(sp)),
                         (f.plenty, small.fishing() / 2.0),
                     ],
                 );
@@ -324,36 +510,43 @@ impl World {
             for (i, c) in self.carcasses.iter().enumerate() {
                 let own =
                     !n.scavenges && c.event != 0 && self.book.events[c.event as usize].who != id;
-                if self.land.places[c.place as usize].town == town
+                if land.places[c.place as usize].town == town
                     && c.meat > 0.3
                     && !own
-                    && c.pos.distance(here) < 1800.0
+                    && c.pos.distance_squared(here) < 1800.0 * 1800.0
                 {
+                    let far = land.places[c.place as usize].pos.distance(here);
                     w.add(
                         t.carcass,
                         Act::Carcass(i as u32),
                         Some(c.place),
                         50 * MINUTE,
                         &[Why::Hungry, Why::FoundCarcass],
-                        &[(f.far, metres(c.place))],
+                        &[(f.far, far)],
                     );
                 }
             }
         }
         if !n.prey.is_empty() && hunger > 0.3 {
             // Goes where prey was met before, and always to the water.
-            for g in wild(&[PlaceKind::Waterhole, PlaceKind::Meadow, PlaceKind::Woods]) {
-                let whim =
-                    (id as f32 * 0.71 + (now / (5 * HOUR)) as f32 * 0.317 + g as f32 * 0.193)
-                        .fract();
-                let lure = u8::from(self.kind(g) == PlaceKind::Waterhole).into();
+            let hunt_base = id as f32 * 0.71 + (now / (5 * HOUR)) as f32 * 0.317;
+            for sp in spots.iter_mut() {
+                if !matches!(
+                    sp.kind,
+                    PlaceKind::Waterhole | PlaceKind::Meadow | PlaceKind::Woods
+                ) {
+                    continue;
+                }
+                let g = sp.id;
+                let whim = (hunt_base + g as f32 * 0.193).fract();
+                let lure = u8::from(sp.kind == PlaceKind::Waterhole).into();
                 w.add(
                     t.hunt,
                     Act::Hunt,
                     Some(g),
                     100 * MINUTE,
                     &[Why::Hungry, Why::SmellsPrey],
-                    &[(f.far, metres(g)), (f.lure, lure), (f.luck, whim)],
+                    &[(f.far, get_dist(sp)), (f.lure, lure), (f.luck, whim)],
                 );
             }
         }
@@ -374,7 +567,7 @@ impl World {
         // What people leave out smells of food, once the streets are empty.
         // Bears come into town when there is too little outside.
         let bold = if s == Species::Bear { 0.6 } else { 0.3 };
-        if n.scavenges && hunger > bold && (dark(now) > 0.6 || s == Species::Crow) {
+        if n.scavenges && hunger > bold && (dark(now) > 0.6 || s == Species::Crow) && !self.lying.is_empty() {
             // The shy ones stay out of the streets.
             let reach = if s == Species::Coyote { 700.0 } else { 1800.0 };
             for (p, smell, far) in self.scents(id, reach) {
@@ -426,7 +619,7 @@ impl World {
             (f.awake, awake),
             (f.skill, 0.0),
         ];
-        let (hunger, thirst) = (b.hunger, b.thirst);
+        let (hunger, thirst, has_fear) = (b.hunger, b.thirst, !b.fear.is_empty());
         let home = self.pet_home(id).unwrap_or(at);
         let here = self.land.places[at as usize].pos;
         let metres = |p: PlaceId| self.land.places[p as usize].pos.distance(here);
@@ -461,14 +654,13 @@ impl World {
                     &with,
                 );
             }
-            for (p, smell, far) in self.scents(id, 600.0) {
-                let with = [
-                    (f.fear, self.fear_of(id, p)),
-                    (f.far, far),
-                    (f.lure, smell.min(1.0)),
-                ];
-                let why = [Why::Hungry, Why::SmellsFood];
-                w.add(t.nose, Act::Nose, Some(p), 10 * MINUTE, &why, &with);
+            if !self.lying.is_empty() {
+                for (p, smell, far) in self.scents(id, 600.0) {
+                    let fear = if has_fear { self.fear_of(id, p) } else { 0.0 };
+                    let with = [(f.fear, fear), (f.far, far), (f.lure, smell.min(1.0))];
+                    let why = [Why::Hungry, Why::SmellsFood];
+                    w.add(t.nose, Act::Nose, Some(p), 10 * MINUTE, &why, &with);
+                }
             }
         }
         // A dog goes where its owner is. A cat goes where it likes.
@@ -495,7 +687,9 @@ impl World {
             }
             _ => {
                 for p in self.land.towns[town as usize].places.clone() {
-                    if metres(p) < 500.0 && !matches!(self.kind(p), PlaceKind::Police) {
+                    if self.land.places[p as usize].pos.distance_squared(here) < 500.0 * 500.0
+                        && !matches!(self.kind(p), PlaceKind::Police)
+                    {
                         // Where there is company at night, and something falls off the table.
                         let lure = match self.kind(p) {
                             PlaceKind::Bar | PlaceKind::Diner => 0.35,
@@ -507,11 +701,8 @@ impl World {
             }
         }
         for (p, lure, _) in best.into_iter().flatten() {
-            let with = [
-                (f.fear, self.fear_of(id, p)),
-                (f.luck, whim(p)),
-                (f.lure, lure),
-            ];
+            let fear = if has_fear { self.fear_of(id, p) } else { 0.0 };
+            let with = [(f.fear, fear), (f.luck, whim(p)), (f.lure, lure)];
             let lasts = 35 * MINUTE + (id % 7) * 5 * MINUTE;
             w.add(t.roam, Act::Roam, Some(p), lasts, &[Why::Bored], &with);
         }

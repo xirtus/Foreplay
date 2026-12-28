@@ -76,6 +76,31 @@ pub struct Cut {
     /// How far its end stands off the coat, and how high it lies near its root.
     pub lift: f32,
     pub base: f32,
+    /// How far its barbs run towards the tip for each millimetre outwards.
+    pub comb: f32,
+    /// How much its barbs cling into one plump pointed lock, that stands apart
+    /// from the next, 0..1.
+    pub lock: f32,
+}
+
+/// Short feathers that lie closed, as smooth as silk: head and neck of most
+/// birds the size of a duck.
+#[must_use]
+pub fn silk(q: f32, r: f32) -> Option<Cut> {
+    let long = level(&[[0.0, 2.4], [0.2, 3.6], [0.5, 6.0], [0.8, 11.0], [1.2, 20.0], [2.0, 28.0], [3.0, 34.0]], q);
+    // Broad and round from the breast on.
+    let broad = smooth(0.70, 1.05, q);
+    (q < 0.98 || r.abs() > 1.45).then_some(Cut {
+        comb: 1.0 + 3.0 * (1.0 - broad),
+        lock: 0.0,
+        long,
+        half: 0.45 + 0.075 * long * (1.0 - broad) + 0.36 * long * broad,
+        point: 0.55 * (1.0 - broad),
+        loose: 0.40,
+        fall: 0.0,
+        lift: 0.35 + 0.03 * long,
+        base: 0.2,
+    })
 }
 
 /// What the paint takes the bristles of a beard for, and feathers that curl.
@@ -486,6 +511,8 @@ fn part(q: f32, r: f32) -> Part {
 fn cut(q: f32, r: f32) -> Option<Cut> {
     let r = r.abs();
     let hackle = |long: f32| Cut {
+        comb: 1.0,
+        lock: 0.0,
         long,
         half: 1.2 + 0.024 * long,
         point: 0.9,
@@ -512,6 +539,8 @@ fn cut(q: f32, r: f32) -> Option<Cut> {
                 q,
             );
             Cut {
+        comb: 1.0,
+        lock: 0.0,
                 fall: 0.85 * smooth(0.55, 1.1, q) * smooth(0.05, 0.7, r) * (1.0 - front),
                 base: 0.3 + 13.0 * smooth(0.52, 0.76, q) * (1.0 - front) * side,
                 lift: (1.5 + 0.055 * long) * smooth(0.10, 0.60, q),
@@ -521,11 +550,15 @@ fn cut(q: f32, r: f32) -> Option<Cut> {
             }
         }
         Part::Back => Cut {
+        comb: 1.0,
+        lock: 0.0,
             half: 3.4,
             fall: 0.7 * smooth(0.0, 0.6, r),
             ..hackle(62.0)
         },
         Part::Saddle => Cut {
+        comb: 1.0,
+        lock: 0.0,
             // Down over the wing and the thigh.
             fall: (1.46 + 0.22 * smooth(2.3, 2.8, q)) * smooth(0.0, 0.40, r),
             point: 0.65,
@@ -537,6 +570,8 @@ fn cut(q: f32, r: f32) -> Option<Cut> {
             )
         },
         Part::Fluff => Cut {
+        comb: 1.0,
+        lock: 0.0,
             long: 62.0,
             half: 11.0,
             point: 0.0,

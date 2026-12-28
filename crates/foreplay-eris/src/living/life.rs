@@ -1411,9 +1411,11 @@ pub struct Person {
     pub ties: Vec<Tie>,
     /// Derived hot key array mirroring `ties[i].who` for the first 32 ties (zero bytes in `pack`).
     pub(crate) tie_ids: [Id; 32],
-    /// Derived eviction scores mirroring `ties[0..32]` when `!tie_least_dirty` (zero bytes in `pack`).
+    /// Derived eviction scores mirroring `ties[0..32]` for slots whose bit in `tie_least_dirty` is 0.
     pub(crate) tie_least: [f32; 32],
-    pub(crate) tie_least_dirty: bool,
+    pub(crate) tie_least_dirty: u32,
+    /// Weakest tie index in `0..32` when `tie_least_dirty == 0`, or `u8::MAX` if unknown.
+    pub(crate) tie_min_idx: u8,
     /// Conservative derived flag: true if any tie may have `spark > 0.0` (zero bytes in `pack`).
     pub(crate) has_spark: bool,
     /// Derived cache for `memories.mood(now)`; `mood_ref < 0.0` marks invalid (zero bytes in `pack`).
@@ -1490,7 +1492,8 @@ impl Person {
             ties: Vec::new(),
             tie_ids: [Id::MAX; 32],
             tie_least: [0.0; 32],
-            tie_least_dirty: false,
+            tie_least_dirty: 0,
+            tie_min_idx: u8::MAX,
             has_spark: false,
             mood_ref: -1.0,
             mood_mem_num: 0.0,
@@ -1536,23 +1539,55 @@ impl Person {
         self.tie_ids = [Id::MAX; 32];
         self.tie_least = [0.0; 32];
         let mut has_spark = false;
+        let mut min_i = 0usize;
+        let mut min_sc = f32::INFINITY;
         for (i, t) in self.ties.iter().enumerate() {
             if i < 32 {
                 self.tie_ids[i] = t.who;
-                self.tie_least[i] = tie_least_score(t);
+                let sc = tie_least_score(t);
+                self.tie_least[i] = sc;
+                if sc.total_cmp(&min_sc).is_lt() {
+                    min_sc = sc;
+                    min_i = i;
+                }
             }
             if t.spark > 0.0 {
                 has_spark = true;
             }
         }
-        self.tie_least_dirty = false;
+        self.tie_least_dirty = 0;
+        self.tie_min_idx = if self.ties.len() >= 32 {
+            min_i as u8
+        } else {
+            u8::MAX
+        };
         self.has_spark = has_spark;
     }
 
     #[inline]
     pub(crate) fn update_tie_least(&mut self, i: usize) {
-        if i < 32 && !self.tie_least_dirty {
-            self.tie_least[i] = tie_least_score(&self.ties[i]);
+        if i < 32 {
+            let sc = tie_least_score(&self.ties[i]);
+            let old = self.tie_least[i];
+            let bit = 1u32 << i;
+            let was_dirty = (self.tie_least_dirty & bit) != 0;
+            self.tie_least[i] = sc;
+            self.tie_least_dirty &= !bit;
+            let mi = self.tie_min_idx as usize;
+            if mi < 32 {
+                if self.tie_least_dirty != 0 {
+                    self.tie_min_idx = u8::MAX;
+                } else if i == mi {
+                    if was_dirty || sc.total_cmp(&old).is_gt() {
+                        self.tie_min_idx = u8::MAX;
+                    }
+                } else {
+                    let ord = sc.total_cmp(&self.tie_least[mi]);
+                    if ord.is_lt() || (ord.is_eq() && i < mi) {
+                        self.tie_min_idx = i as u8;
+                    }
+                }
+            }
         }
     }
 
@@ -1646,24 +1681,34 @@ impl Person {
                     self.ties.push(new);
                     self.tie_ids[len] = who;
                     self.tie_least[len] = 0.0;
+                    self.tie_least_dirty &= !(1u32 << len);
+                    self.tie_min_idx = u8::MAX;
                     (len, false)
                 } else {
                     let best_i = if len == 32 {
-                        if self.tie_least_dirty {
-                            for (i, t) in self.ties.iter().enumerate() {
-                                self.tie_least[i] = tie_least_score(t);
+                        let mut dirty = self.tie_least_dirty;
+                        if dirty != 0 {
+                            while dirty != 0 {
+                                let i = dirty.trailing_zeros() as usize;
+                                dirty &= dirty - 1;
+                                self.tie_least[i] = tie_least_score(&self.ties[i]);
                             }
-                            self.tie_least_dirty = false;
+                            self.tie_least_dirty = 0;
+                            self.tie_min_idx = u8::MAX;
                         }
-                        let mut bi = 0usize;
-                        let mut bs = self.tie_least[0];
-                        for (i, &sc) in self.tie_least.iter().enumerate().skip(1) {
-                            if sc.total_cmp(&bs).is_lt() {
-                                bs = sc;
-                                bi = i;
+                        if (self.tie_min_idx as usize) < 32 {
+                            self.tie_min_idx as usize
+                        } else {
+                            let mut bi = 0usize;
+                            let mut bs = self.tie_least[0];
+                            for (i, &sc) in self.tie_least.iter().enumerate().skip(1) {
+                                if sc.total_cmp(&bs).is_lt() {
+                                    bs = sc;
+                                    bi = i;
+                                }
                             }
+                            bi
                         }
-                        bi
                     } else {
                         let mut bi = 0usize;
                         let mut bs = tie_least_score(&self.ties[0]);
@@ -1677,9 +1722,19 @@ impl Person {
                         bi
                     };
                     self.ties[best_i] = new;
-                    if best_i < 32 {
+                    if len == 32 {
+                        let bs = self.tie_least[best_i];
                         self.tie_ids[best_i] = who;
                         self.tie_least[best_i] = 0.0;
+                        self.tie_min_idx = if 0.0f32.total_cmp(&bs).is_le() {
+                            best_i as u8
+                        } else {
+                            u8::MAX
+                        };
+                    } else if best_i < 32 {
+                        self.tie_ids[best_i] = who;
+                        self.tie_least[best_i] = 0.0;
+                        self.tie_min_idx = u8::MAX;
                     }
                     (best_i, true)
                 }
@@ -1696,7 +1751,10 @@ impl Person {
     /// Makes room by forgetting the one who matters least.
     pub fn tie_mut(&mut self, who: Id) -> &mut Tie {
         let i = self.tie_mut_idx(who);
-        self.tie_least_dirty = true;
+        if i < 32 {
+            self.tie_least_dirty |= 1u32 << i;
+            self.tie_min_idx = u8::MAX;
+        }
         &mut self.ties[i]
     }
 
@@ -1729,18 +1787,33 @@ pub struct Job {
 
 impl Job {
     /// The shift that is on now or next, as start and end times.
+    #[inline]
     pub fn shift(&self, now: Time) -> (Time, Time) {
-        let today = now / DAY;
-        for d in today.saturating_sub(1)..today + 9 {
-            if self.days >> (d % 7) & 1 == 1 {
-                let start = d * DAY + self.start * HOUR;
-                let end = start + self.hours * HOUR;
-                if end > now {
-                    return (start, end);
-                }
-            }
+        let mask = u32::from(self.days & 0x7f);
+        if mask == 0 {
+            return (Time::MAX, Time::MAX);
         }
-        (Time::MAX, Time::MAX)
+        let today = now / DAY;
+        let sec = now % DAY;
+        let start_sec = self.start * HOUR;
+        let dur_sec = self.hours * HOUR;
+        let end_sec = start_sec + dur_sec;
+        let first_d = today.saturating_sub(1);
+        let span = today + 9 - first_d;
+        let skip = if today > 0 {
+            u32::from(end_sec <= DAY + sec) + u32::from(end_sec <= sec)
+        } else {
+            u32::from(end_sec <= sec)
+        };
+        let week = mask | (mask << 7) | (mask << 14);
+        let rem = span - skip;
+        let bits = (week >> ((first_d + skip) % 7)) & ((1u32 << rem) - 1);
+        if bits == 0 {
+            return (Time::MAX, Time::MAX);
+        }
+        let d = first_d + skip + bits.trailing_zeros();
+        let start = d * DAY + start_sec;
+        (start, start + dur_sec)
     }
 
     /// The last shift that ended at or before now.
@@ -1810,4 +1883,236 @@ pub struct Case {
     /// Days in jail and cents to pay.
     pub days: f32,
     pub fine: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn first_min_idx(ties: &[Tie]) -> usize {
+        let mut bi = 0usize;
+        let mut bs = tie_least_score(&ties[0]);
+        for (i, t) in ties.iter().enumerate().skip(1).take(31) {
+            let sc = tie_least_score(t);
+            if sc.total_cmp(&bs).is_lt() {
+                bs = sc;
+                bi = i;
+            }
+        }
+        bi
+    }
+
+    fn assert_tie_cache_invariants(p: &Person) {
+        let n = p.ties.len().min(32);
+        for i in 0..n {
+            assert_eq!(p.tie_ids[i], p.ties[i].who, "tie_ids[{i}] mismatch");
+            if (p.tie_least_dirty & (1u32 << i)) == 0 {
+                assert_eq!(
+                    p.tie_least[i].to_bits(),
+                    tie_least_score(&p.ties[i]).to_bits(),
+                    "tie_least[{i}] stale"
+                );
+            }
+        }
+        if p.tie_min_idx != u8::MAX {
+            assert_eq!(p.tie_least_dirty, 0, "tie_min_idx set while dirty != 0");
+            assert!(p.ties.len() >= 32, "tie_min_idx set with len < 32");
+            assert_eq!(
+                p.tie_min_idx as usize,
+                first_min_idx(&p.ties),
+                "tie_min_idx mismatch"
+            );
+        }
+    }
+
+    #[test]
+    fn tie_min_idx_tracks_weakest_across_32_tie_churn_and_evictions() {
+        let mut p = Person::blank();
+        for id in 0..32u32 {
+            let (slot, evicted) = p.tie_mut_idx_ev(id);
+            assert_eq!(slot, id as usize);
+            assert!(!evicted);
+            let t = &mut p.ties[slot];
+            t.known = 1.0 + ((id * 7) % 11) as f32 * 0.25;
+            t.like = if id % 3 == 0 { -0.5 } else { 0.4 };
+            t.spark = if id == 5 { 0.8 } else { 0.0 };
+            t.owes = if id == 12 { 100 } else { 0 };
+            p.update_tie_least(slot);
+            assert_tie_cache_invariants(&p);
+        }
+
+        // Indebted tie (slot 12, owes > 0 adds +5.0) must never be the weakest.
+        assert_ne!(first_min_idx(&p.ties), 12);
+
+        // Full sync populates tie_min_idx accurately.
+        p.sync_tie_cache();
+        assert_eq!(p.tie_min_idx as usize, first_min_idx(&p.ties));
+        assert_tie_cache_invariants(&p);
+
+        // Lower a higher index (not indebted slot 12) to tie the current minimum — first index must win.
+        let min_i = first_min_idx(&p.ties);
+        let target_sc = tie_least_score(&p.ties[min_i]);
+        let higher = (min_i + 1..32).find(|&i| i != 12).expect("higher non-12 slot");
+        p.ties[higher].known = target_sc;
+        p.ties[higher].like = 0.0;
+        p.ties[higher].spark = 0.0;
+        p.ties[higher].owes = 0;
+        p.update_tie_least(higher);
+        assert_tie_cache_invariants(&p);
+        assert_eq!(first_min_idx(&p.ties), min_i);
+
+        // Update current minimum upward to invalidate tie_min_idx, then evict.
+        p.ties[min_i].known = 20.0;
+        p.update_tie_least(min_i);
+        assert_eq!(p.tie_min_idx, u8::MAX);
+        assert_tie_cache_invariants(&p);
+
+        let expected_victim = first_min_idx(&p.ties);
+        let victim_who = p.ties[expected_victim].who;
+        let (slot, evicted) = p.tie_mut_idx_ev(1000);
+        assert!(evicted);
+        assert_eq!(slot, expected_victim);
+        assert!(p.tie(victim_who).is_none());
+        assert_eq!(p.tie_min_idx as usize, slot);
+        assert_tie_cache_invariants(&p);
+
+        // Churn 120 mixed updates, dirty tie_mut calls, and evictions.
+        let mut x = 0x1234_5678u32;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x
+        };
+        for step in 0..120u32 {
+            match step % 4 {
+                0 => {
+                    // Insert a brand-new id causing eviction of the exact weakest slot.
+                    let victim = first_min_idx(&p.ties);
+                    let new_id = 2000 + step;
+                    let (ev_slot, evicted) = p.tie_mut_idx_ev(new_id);
+                    assert!(evicted);
+                    assert_eq!(ev_slot, victim, "step {step}: wrong eviction slot");
+                    // Keep some new entries weak (0.0) and raise others (always below indebted tie 12).
+                    if step % 8 == 0 {
+                        let t = &mut p.ties[ev_slot];
+                        t.known = (next() % 6) as f32 * 0.4;
+                        t.like = ((next() % 7) as f32 - 3.0) * 0.2;
+                        t.spark = if next() % 7 == 0 { 0.5 } else { 0.0 };
+                        t.owes = 0;
+                        p.update_tie_least(ev_slot);
+                    }
+                }
+                1 => {
+                    // Mutate via tie_mut (marks dirty bit and clears tie_min_idx).
+                    let existing = p.ties[(next() as usize) % 32].who;
+                    if existing == 12 {
+                        continue;
+                    }
+                    let t = p.tie_mut(existing);
+                    t.known = (next() % 6) as f32 * 0.3;
+                    t.like = ((next() % 7) as f32 - 3.0) * 0.2;
+                    assert_eq!(p.tie_min_idx, u8::MAX);
+                }
+                2 => {
+                    // Update a random slot cleanly via tie_mut_idx + update_tie_least.
+                    let existing = p.ties[(next() as usize) % 32].who;
+                    if existing == 12 {
+                        continue;
+                    }
+                    let s = p.tie_mut_idx(existing);
+                    let t = &mut p.ties[s];
+                    t.known = (next() % 5) as f32 * 0.25;
+                    t.spark = if next() % 5 == 0 { 0.7 } else { 0.0 };
+                    p.update_tie_least(s);
+                }
+                _ => {
+                    // Force a dirty flush via eviction while multiple bits may be dirty.
+                    let victim = first_min_idx(&p.ties);
+                    let new_id = 5000 + step;
+                    let (ev_slot, evicted) = p.tie_mut_idx_ev(new_id);
+                    assert!(evicted);
+                    assert_eq!(ev_slot, victim, "step {step}: dirty-flush wrong victim");
+                }
+            }
+            assert_tie_cache_invariants(&p);
+        }
+
+        // Indebted tie (who == 12) must have survived the entire churn.
+        assert!(p.tie(12).is_some());
+    }
+
+    fn naive_shift(j: &Job, now: Time) -> (Time, Time) {
+        let today = now / DAY;
+        for d in today.saturating_sub(1)..today + 9 {
+            if j.days >> (d % 7) & 1 == 1 {
+                let start = d * DAY + j.start * HOUR;
+                let end = start + j.hours * HOUR;
+                if end > now {
+                    return (start, end);
+                }
+            }
+        }
+        (Time::MAX, Time::MAX)
+    }
+
+    #[test]
+    fn job_shift_handles_midnight_and_weekend_wraparound() {
+        let make_job = |days: u8, start: u32, hours: u32| Job {
+            place: 0,
+            trade: Trade::Clerk,
+            start,
+            hours,
+            days,
+            holder: None,
+            settled: 0,
+        };
+
+        // Empty schedule.
+        assert_eq!(make_job(0, 9, 8).shift(0), (Time::MAX, Time::MAX));
+        assert_eq!(make_job(0x80, 9, 8).shift(DAY * 3), (Time::MAX, Time::MAX));
+
+        // Explicit Sunday overnight shift wrapping across week boundary into Monday.
+        let sun_night = make_job(1 << 6, 22, 8); // Sun 22:00 -> Mon 06:00
+        let sun_23 = 6 * DAY + 23 * HOUR;
+        assert_eq!(sun_night.shift(sun_23), (6 * DAY + 22 * HOUR, 7 * DAY + 6 * HOUR));
+        let mon_0559 = 7 * DAY + 5 * HOUR + 59 * MINUTE;
+        assert_eq!(sun_night.shift(mon_0559), (6 * DAY + 22 * HOUR, 7 * DAY + 6 * HOUR));
+        let mon_0600 = 7 * DAY + 6 * HOUR;
+        assert_eq!(sun_night.shift(mon_0600), (13 * DAY + 22 * HOUR, 14 * DAY + 6 * HOUR));
+
+        // Exhaustive parity vs naive reference across wraparound masks, hours, and boundaries.
+        let masks = [0b000_0000u8, 0b001_1111, 0b110_0000, 0b100_0001, 0b010_0000, 0b111_1111];
+        let schedules = [(0, 8), (9, 8), (18, 8), (22, 8), (23, 2), (0, 24), (18, 24)];
+        let days = [0u32, 1, 5, 6, 7, 13, 14, 144];
+        let secs = [
+            0u32,
+            HOUR - 1,
+            HOUR,
+            2 * HOUR - 1,
+            2 * HOUR,
+            6 * HOUR - 1,
+            6 * HOUR,
+            17 * HOUR,
+            18 * HOUR,
+            22 * HOUR,
+            23 * HOUR,
+            DAY - 1,
+        ];
+        for &mask in &masks {
+            for &(start, hours) in &schedules {
+                let job = make_job(mask, start, hours);
+                for &d in &days {
+                    for &s in &secs {
+                        let now = d * DAY + s;
+                        assert_eq!(
+                            job.shift(now),
+                            naive_shift(&job, now),
+                            "mask={mask:#09b} start={start} hours={hours} day={d} sec={s}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

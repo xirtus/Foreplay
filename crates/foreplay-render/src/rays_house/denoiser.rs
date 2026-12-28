@@ -29,7 +29,9 @@ use thiserror::Error;
 use wgpu::util::DeviceExt;
 
 use crate::WgpuRenderDevice;
-use crate::gaussian_causal_splats::{CausalSplatLayer1ScreenGuides, pack_f16x2};
+use crate::gaussian_causal_splats::{
+    CausalSplatLayer1ScreenGuides, f16_to_f32, f32_to_f16, pack_f16x2,
+};
 use crate::gpu_pathtracer::GpuPathCamera;
 use crate::rays_house::backend::{RayQueryDesc, trace_snapshot_cpu};
 use crate::rays_house::reference_pt::{
@@ -989,6 +991,8 @@ struct ShortLongLayerState {
 @group(0) @binding(9) var<storage, read_write> out_reactive_detail: array<vec2<f32>>;
 
 const INSTANCE_FLAG_LEANS: u32 = 1u;
+const SURFACE_FLAG_HISTORY_REJECTED: u32 = 64u;
+const SURFACE_FLAG_SAMPLE_SKIPPED: u32 = 128u;
 const INSTANCE_FLAG_GLASS_OR_WATER: u32 = 8u;
 
 fn sample_lut_16x16(ndotv: f32, roughness: f32) -> vec2<f32> {
@@ -1020,6 +1024,69 @@ fn specular_motion_at(world_pos: vec3<f32>, refl_dist: f32, gx: f32, gy: f32, w:
     let px = (ndc_x * 0.5 + 0.5) * w;
     let py = (0.5 - ndc_y * 0.5) * h;
     return vec2<f32>(px - gx, py - gy);
+}
+
+// Brightness of a pixel's new light with its own colour divided out.
+fn neighbour_luma(i: u32) -> f32 {
+    let s = curr_surf[i];
+    let c = noisy_in[i];
+    let albedo = max(s.albedo_metallic.xyz, vec3<f32>(0.0));
+    let metallic = clamp(s.albedo_metallic.w, 0.0, 1.0);
+    let v = normalize(u.cam_pos_floor.xyz - s.pos_depth.xyz);
+    let ndotv = clamp(dot(normalize(s.normal_roughness.xyz), v), 0.02, 1.0);
+    let lut = sample_lut_16x16(ndotv, clamp(s.normal_roughness.w, 0.04, 1.0));
+    let sf = mix(vec3<f32>(0.04), albedo, metallic) * lut.x + vec3<f32>(lut.y);
+    let floor_v = vec3<f32>(max(u.cam_pos_floor.w, 0.01));
+    return luma(c.diffuse_rgb_refl_dist.xyz / max(albedo * (1.0 - metallic) + vec3<f32>(1e-3), floor_v)
+        + c.specular_rgb_reactive.xyz / max(sf + vec3<f32>(1e-3), floor_v));
+}
+
+// Fourth root: one firefly must not drown out its neighbours. `long_mean` keeps the history's
+// average of the same quantity, so noise alone never looks like a change.
+fn evidence(l: f32) -> f32 {
+    return sqrt(sqrt(max(l, 0.0)));
+}
+
+const CHANGE_RADIUS: i32 = 2;
+const CHANGE_STEP: i32 = 2;
+
+// How many frames of history the light here still supports. One pixel can't tell a change from
+// noise, so the pixels around it on the same surface are asked together: how far is their new
+// light from their history (`t`, in units of what their scatter explains)? Keeping n frames of
+// wrong history costs that distance, dropping them costs noise; the balance is ~1/t^2.
+fn supported_history(gid: vec2<u32>, prev_shift: vec2<i32>, surf: RaysHouseSurface, layer: u32) -> f32 {
+    let size = vec2<i32>(u.dims.xy);
+    var n = 0.0;
+    var sum = 0.0;
+    var sum2 = 0.0;
+    for (var dy: i32 = -CHANGE_RADIUS; dy <= CHANGE_RADIUS; dy = dy + 1) {
+        for (var dx: i32 = -CHANGE_RADIUS; dx <= CHANGE_RADIUS; dx = dx + 1) {
+            let q = vec2<i32>(gid) + vec2<i32>(dx, dy) * CHANGE_STEP;
+            let p = q + prev_shift;
+            if (any(q < vec2<i32>(0)) || any(q >= size) || any(p < vec2<i32>(0)) || any(p >= size)) { continue; }
+            let qi = u32(q.y * size.x + q.x);
+            let sq = curr_surf[qi];
+            let sn = sq.normal_roughness;
+            let sm = sq.motion_flags_id;
+            let qf = bitcast<u32>(sm.z);
+            if (sm.w != surf.motion_flags_id.w || dot(sn.xyz, surf.normal_roughness.xyz) < 0.9
+                || (qf & (SURFACE_FLAG_HISTORY_REJECTED | SURFACE_FLAG_SAMPLE_SKIPPED)) != 0u) { continue; }
+            let pi = u32(p.y * size.x + p.x);
+            let st = prev_state[pi];
+            if ((st.layer_and_flags & 0xFFu) != layer || st.spec_history_len <= 0.0) { continue; }
+            let d = evidence(neighbour_luma(qi)) - st.long_mean;
+            n += 1.0;
+            sum += d;
+            sum2 += d * d;
+        }
+    }
+    if (n < 5.0) { return 1e6; }
+    let mean = sum / n;
+    let scatter = max(sum2 / n - mean * mean, 0.0) / (n - 1.0);
+    let t2 = mean * mean / max(scatter, 1e-12);
+    // Up to three times its scatter is taken for noise. The spatial filter after this averages
+    // about six samples, so fresh light is worth that much more than its own noise says.
+    return n / (6.0 * max(t2 - 9.0, 1e-4));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -1079,17 +1146,33 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let still_thresh = max(u.prev_cam_right_still.w, 0.15);
     let is_still = length(net_motion) < still_thresh;
     let diff_motion = select(raw_motion, vec2<f32>(0.0, 0.0), is_still);
+    // History is fetched from the nearest pixel, so each moving frame shifts it by up to half a
+    // pixel, and a "still" one by its small motion. Keep no more frames than stay sharp.
+    let motion_cap = max(4.0, select(0.0, 0.5 / max(length(net_motion), 1e-4), is_still));
+
+    // The prep pass found another surface at this pixel's previous position: start over.
+    let rejected = (s_flags & SURFACE_FLAG_HISTORY_REJECTED) != 0u;
+    // No rays were traced here this frame: carry the history, add nothing.
+    let skipped = (s_flags & SURFACE_FLAG_SAMPLE_SKIPPED) != 0u;
 
     let curr_luma = luma(demod_diff + demod_spec);
-    var hist_len = 1.0;
-    var spec_hist_len = 1.0;
+    // A skipped pixel that finds no history has no sample at all: length 0.
+    var hist_len = select(1.0, 0.0, skipped);
+    var spec_hist_len = hist_len;
     var fast_frames = 0.0;
     var acc_diff = demod_diff;
     var acc_spec = demod_spec;
     var short_mean = curr_luma;
     var long_mean = curr_luma;
 
-    if (u.dims.z > 0u) {
+    // Bit 1: neighbours vote on how much history a light change leaves.
+    let vote = (u.dims.w & 2u) != 0u;
+    var keep = 1e6;
+    if (vote) {
+        long_mean = evidence(curr_luma);
+    }
+
+    if (u.dims.z > 0u && !rejected) {
         // Diffuse reprojection
         let px_d = f32(gid.x) + 0.5 + diff_motion.x;
         let py_d = f32(gid.y) + 0.5 + diff_motion.y;
@@ -1099,35 +1182,52 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let p_st = prev_state[pidx];
             let p_layer = p_st.layer_and_flags & 0xFFu;
             if (p_layer == layer_id && p_mem.diff_rgb_history_len.w > 0.0) {
-                short_mean = mix(p_st.short_mean, curr_luma, 0.5);
-                long_mean = mix(p_st.long_mean, curr_luma, 0.05);
+                short_mean = select(mix(p_st.short_mean, curr_luma, 0.5), p_st.short_mean, skipped);
+                long_mean = select(mix(p_st.long_mean, curr_luma, 0.05), p_st.long_mean, skipped);
                 let disc = abs(short_mean - long_mean) / max(long_mean, 0.02);
                 let fast_thresh = max(u.prev_cam_up_fast.w, 0.25);
-                if (disc > fast_thresh) {
+                if (vote) {
+                    let shift = vec2<i32>(i32(floor(px_d)), i32(floor(py_d))) - vec2<i32>(gid.xy);
+                    keep = max(supported_history(gid.xy, shift, surf, layer_id), 1e-3);
+                    // For the upscaler only; the history below doesn't depend on it.
+                    fast_frames = select(max(p_mem.spec_rgb_fast_frames.w - 1.0, 0.0), u.temporal_params.y, keep < 4.0);
+                } else if (disc > fast_thresh) {
                     fast_frames = u.temporal_params.y;
                 } else {
                     fast_frames = max(p_mem.spec_rgb_fast_frames.w - 1.0, 0.0);
                 }
 
-                let moving_invalid = (u.dims.w != 0u) && !is_foliage;
+                let moving_invalid = (u.dims.w & 1u) != 0u && !is_foliage && !vote;
                 var prev_h = p_mem.diff_rgb_history_len.w;
                 if (moving_invalid) {
                     prev_h = min(prev_h, 2.0);
                 }
-                if (fast_frames > 0.0) {
+                let fast = fast_frames > 0.0 && !vote;
+                if (fast) {
                     prev_h = min(prev_h, 2.0);
                 }
+                prev_h = min(prev_h, keep);
+                if (vote) {
+                    prev_h = min(prev_h, motion_cap);
+                }
                 hist_len = min(prev_h + 1.0, u.temporal_params.x);
-                let alpha_d = max(1.0 / hist_len, select(0.0, 0.5, fast_frames > 0.0));
+                let alpha_d = max(1.0 / hist_len, select(0.0, 0.5, fast));
                 acc_diff = mix(p_mem.diff_rgb_history_len.xyz, demod_diff, alpha_d);
+                if (skipped) {
+                    acc_diff = p_mem.diff_rgb_history_len.xyz;
+                    hist_len = prev_h;
+                }
+                if (vote) {
+                    long_mean = select(mix(p_st.long_mean, evidence(curr_luma), alpha_d), p_st.long_mean, skipped);
+                }
             }
         }
 
         // Specular reprojection via SpecularMotionAt virtual reflection point
         let s_motion = select(
             specular_motion_at(pos, inp.diffuse_rgb_refl_dist.w, f32(gid.x) + 0.5, f32(gid.y) + 0.5, f32(w), f32(h)),
-            vec2<f32>(0.0, 0.0),
-            is_still
+            diff_motion,
+            is_still || skipped
         );
         let px_s = f32(gid.x) + 0.5 + s_motion.x;
         let py_s = f32(gid.y) + 0.5 + s_motion.y;
@@ -1138,12 +1238,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let p_layer_s = p_st_s.layer_and_flags & 0xFFu;
             if (p_layer_s == layer_id && p_st_s.spec_history_len > 0.0) {
                 var prev_sh = p_st_s.spec_history_len;
-                if (fast_frames > 0.0) {
+                let fast = fast_frames > 0.0 && !vote;
+                if (fast) {
                     prev_sh = min(prev_sh, 1.5);
                 }
+                prev_sh = min(prev_sh, keep);
+                if (vote) {
+                    prev_sh = min(prev_sh, motion_cap);
+                }
                 spec_hist_len = min(prev_sh + 1.0, mix(4.0, u.temporal_params.x, roughness));
-                let alpha_s = max(1.0 / spec_hist_len, select(0.0, 0.65, fast_frames > 0.0));
+                let alpha_s = max(1.0 / spec_hist_len, select(0.0, 0.65, fast));
                 acc_spec = mix(p_mem_s.spec_rgb_fast_frames.xyz, demod_spec, alpha_s);
+                if (skipped) {
+                    acc_spec = p_mem_s.spec_rgb_fast_frames.xyz;
+                    spec_hist_len = prev_sh;
+                }
             }
         }
     }
@@ -1157,7 +1266,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         0.0,
         1.0
     );
-    let jitter_detail = abs(curr_luma - luma(acc_diff + acc_spec));
+    let jitter_detail = select(abs(curr_luma - luma(acc_diff + acc_spec)), 0.0, skipped);
     out_reactive_detail[px] = vec2<f32>(reactive, jitter_detail);
 }
 "#;
@@ -1442,7 +1551,11 @@ pub fn foreplay_denoiser_temporal_packed_wgsl() -> String {
         WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE,
         "var<storage, read> curr_surf: array<RaysHouseSurface>;",
         "var<storage, read> curr_surf: array<PackedRaysHouseSurface>;",
-        &[("let surf = curr_surf[px];", "let surf = rh_unpack_surface(curr_surf[px]);")],
+        &[
+            ("let s = curr_surf[i];", "let s = rh_unpack_surface(curr_surf[i]);"),
+            ("let sq = curr_surf[qi];", "let sq = rh_unpack_surface(curr_surf[qi]);"),
+            ("let surf = curr_surf[px];", "let surf = rh_unpack_surface(curr_surf[px]);"),
+        ],
     )
 }
 
@@ -2666,7 +2779,8 @@ impl ForeplayDenoiser {
                 let mut short_m = curr_luma;
                 let mut long_m = curr_luma;
 
-                if self.frame_index > 0 {
+                let rejected = (flags & super::SURFACE_FLAG_HISTORY_REJECTED) != 0;
+                if self.frame_index > 0 && !rejected {
                     let dx = if is_still {
                         0.0
                     } else {
@@ -3527,9 +3641,48 @@ pub const PIXSOMA_V2_PARAM_COUNT: usize = 1368;
 pub const PIXSOMA_V2_WEIGHT_VEC4_COUNT: usize = PIXSOMA_V2_PARAM_COUNT / 4;
 /// Hard ceiling for the weight uniform buffer (`16 KiB`).
 pub const PIXSOMA_V2_MAX_WEIGHT_BYTES: u64 = 16 * 1024;
-/// Exact `var<workgroup>` storage footprint in bytes (`4.48 KiB << 16 KiB`):
-/// `tile_lum(144*4=576) + tile_w(100*4=400) + tile_w_tmp(100*4=400) + tile_h(100*8*4=3200) + tile_any(8)`.
-pub const PIXSOMA_V2_WORKGROUP_BYTES: usize = 4584;
+/// Exact `var<workgroup>` storage footprint in bytes (`8,168 B <= 16 KiB`) for `16×8` tile:
+/// `tile_lum(240*4=960) + tile_w(180*4=720) + tile_w_tmp(180*4=720) + tile_h01(180*16=2880)
+/// + tile_h23(180*16=2880) + tile_any(8)`.
+pub const PIXSOMA_V2_WORKGROUP_BYTES: usize = 8168;
+
+/// Spatial resolution scale factor for [`PixSomaV2GpuRunner`].
+///
+/// - [`Self::Full`] (`1`): single-pass fused compute at full `width × height`.
+/// - [`Self::Half`] (`2`): fused compute at `ceil(width/2) × ceil(height/2)` followed by
+///   depth/normal-aware bilateral residual upsample to full `width × height`.
+/// - [`Self::Quarter`] (`4`): fused compute at `ceil(width/4) × ceil(height/4)` followed by
+///   depth/normal-aware bilateral residual upsample to full `width × height`.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PixSomaV2Scale {
+    /// Full resolution (`scale = 1`).
+    #[default]
+    Full = 1,
+    /// Half resolution (`scale = 2`).
+    Half = 2,
+    /// Quarter resolution (`scale = 4`).
+    Quarter = 4,
+}
+
+impl PixSomaV2Scale {
+    /// Integer downscale factor (`1`, `2`, or `4`).
+    #[must_use]
+    pub const fn factor(self) -> u32 {
+        self as u32
+    }
+
+    /// Construct from an integer downscale factor (`1`, `2`, or `4`).
+    #[must_use]
+    pub const fn from_factor(scale: u32) -> Option<Self> {
+        match scale {
+            1 => Some(Self::Full),
+            2 => Some(Self::Half),
+            4 => Some(Self::Quarter),
+            _ => None,
+        }
+    }
+}
 
 const _: () = assert!(PIXSOMA_V2_PARAM_COUNT % 4 == 0);
 const _: () = assert!((PIXSOMA_V2_WEIGHT_VEC4_COUNT * 16) as u64 <= PIXSOMA_V2_MAX_WEIGHT_BYTES);
@@ -3603,11 +3756,12 @@ impl PixSomaV2SurfaceCompact {
     }
 }
 
-/// 32-byte uniform block for [`WGSL_PIXSOMA_V2_FUSED_TINY`].
+/// 32-byte uniform block for [`WGSL_PIXSOMA_V2_FUSED_TINY`] and [`WGSL_PIXSOMA_V2_UPSAMPLE`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct PixSomaV2Uniforms {
-    /// `x = width`, `y = height`, `z = frame_index`, `w = flags (reserved)`.
+    /// `x = width`, `y = height`, `z = frame_index (or packed full_w | full_h<<16 in lowres)`,
+    /// `w = scale (1 | 2 | 4)`.
     pub dims: [u32; 4],
     /// `x = adherence lambda [0,1]`, `y = surprise_lo`, `z = surprise_inv_span`, `w = sparse_floor`.
     pub lam_params: [f32; 4],
@@ -3618,7 +3772,7 @@ const _: () = assert!(std::mem::size_of::<PixSomaV2Uniforms>() == 32);
 impl Default for PixSomaV2Uniforms {
     fn default() -> Self {
         Self {
-            dims: [1, 1, 0, 0],
+            dims: [1, 1, 0, 1],
             lam_params: [1.0, 0.04, 1.0 / 0.28, 0.0],
         }
     }
@@ -3730,14 +3884,14 @@ impl PixSomaV2Weights {
     }
 }
 
-/// Standalone single-pass fused `@workgroup_size(8, 8, 1)` `var<workgroup>` WGSL compute shader
-/// for PixSoma-Cine v2 (`C_hid = 16`, `10×10` SoA halo tile, `12×12` scalar luma halo for
-/// tile-invariant Sobel surprise + separable `3×3` cosine feathering, zero intermediate DRAM
-/// activation tensors, zero local array spills, zero `f16` capability requirements,
-/// bit-exact `SURFACE_FLAG_LOCKED_TEXT_OR_UI` lock and `lambda == 0.0` identity).
+/// Standalone single-pass fused `@workgroup_size(16, 8, 1)` `var<workgroup>` WGSL compute shader
+/// for PixSoma-Cine v2 (`C_hid = 16`, `Rgba16Float` HDR I/O, `18×10` SoA halo tile, `20×12`
+/// scalar luma halo for tile-invariant Sobel surprise + separable `3×3` cosine feathering,
+/// zero intermediate DRAM activation tensors, zero local array spills, zero `f16` capability
+/// requirements, bit-exact `SURFACE_FLAG_LOCKED_TEXT_OR_UI` lock and `lambda == 0.0` identity).
 pub const WGSL_PIXSOMA_V2_FUSED_TINY: &str = r#"
 struct PixSomaV2Uniforms {
-    dims: vec4<u32>,       // x = w, y = h, z = frame_idx, w = flags
+    dims: vec4<u32>,       // x = w, y = h, z = frame_idx (or full_wh in lowres), w = scale
     lam_params: vec4<f32>, // x = lambda, y = surprise_lo, z = surprise_inv_span, w = sparse_floor
 };
 
@@ -3760,12 +3914,13 @@ struct Hidden16 {
 };
 
 @group(0) @binding(0) var<uniform> u: PixSomaV2Uniforms;
-@group(0) @binding(1) var<storage, read> input_hdr: array<vec4<f32>>;
+@group(0) @binding(1) var input_hdr_tex: texture_2d<f32>;
 @group(0) @binding(2) var<storage, read> surfaces: array<PixSomaV2SurfaceCompact>;
 @group(0) @binding(3) var<storage, read> temporal_in: array<vec2<u32>>;
 @group(0) @binding(4) var<uniform> wb: PixSomaV2WeightsBuf;
-@group(0) @binding(5) var<storage, read_write> output_hdr: array<vec4<f32>>;
+@group(0) @binding(5) var output_hdr_tex: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(6) var<storage, read_write> temporal_out: array<vec2<u32>>;
+//LOWRES_BINDING
 
 const SURFACE_FLAG_SSS_SKIN: u32 = 256u;
 const SURFACE_FLAG_SSS_SNOW: u32 = 512u;
@@ -3785,16 +3940,15 @@ const V_TGATE_B: u32 = 312u; // 4
 const V_HEAD: u32 = 316u;    // 6 x 4 = 24
 const V_HEAD_B: u32 = 340u;  // 2 (delta_log xyz in 340, log_ratio xyz in 341)
 
-const PI_F32: f32 = 3.14159265;
 const LN2_F32: f32 = 0.69314718;
 const F16_MAX_FINITE: f32 = 65504.0;
 
-// Workgroup storage (snorm16-packed C_hid=16): 4,584 B total (<< 16,384 B WebGPU minimum).
-var<workgroup> tile_lum: array<f32, 144>;
-var<workgroup> tile_w: array<f32, 100>;
-var<workgroup> tile_w_tmp: array<f32, 100>;
-var<workgroup> tile_h01: array<vec4<u32>, 100>; // 8 ch packed as 4x snorm16x2 (16 B)
-var<workgroup> tile_h23: array<vec4<u32>, 100>; // 8 ch packed as 4x snorm16x2 (16 B)
+// Workgroup storage (snorm16-packed C_hid=16, 16x8 tile): 8,168 B total (<= 16,384 B WebGPU minimum).
+var<workgroup> tile_lum: array<f32, 240>;       // 20 x 12 scalar log-luma halo
+var<workgroup> tile_w: array<f32, 180>;         // 18 x 10 surprise ramp
+var<workgroup> tile_w_tmp: array<f32, 180>;     // 18 x 10 horizontal feather
+var<workgroup> tile_h01: array<vec4<u32>, 180>; // 18 x 10, 8 ch packed as 4x snorm16x2 (16 B)
+var<workgroup> tile_h23: array<vec4<u32>, 180>; // 18 x 10, 8 ch packed as 4x snorm16x2 (16 B)
 var<workgroup> tile_any: atomic<u32>;
 var<workgroup> tile_any_u: u32;
 
@@ -3810,7 +3964,7 @@ fn sanitize_rgb(c: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(sanitize_hdr(c.x), sanitize_hdr(c.y), sanitize_hdr(c.z));
 }
 
-// Algebraic fast activations: ZERO exp()/tanh()/div() transcendentals in the hot MLP path.
+// Algebraic fast activations: ZERO exp()/tanh() transcendentals in the hot MLP path.
 fn fast_sigmoid4(v: vec4<f32>) -> vec4<f32> {
     return clamp(fma(v, vec4<f32>(0.25), vec4<f32>(0.5)), vec4<f32>(0.0), vec4<f32>(1.0));
 }
@@ -3886,10 +4040,16 @@ fn luma_log_of(rgb: vec3<f32>) -> f32 {
     return log(1.0 + l);
 }
 
-fn clamp_idx(gx: i32, gy: i32, wi: i32, hi: i32) -> u32 {
-    let cx = u32(clamp(gx, 0, wi - 1));
-    let cy = u32(clamp(gy, 0, hi - 1));
-    return cy * u32(wi) + cx;
+fn sample_coord(gx: i32, gy: i32, wi: i32, hi: i32) -> vec2<i32> {
+    return vec2<i32>(clamp(gx, 0, wi - 1), clamp(gy, 0, hi - 1));
+}
+
+fn surf_index(sc: vec2<i32>, wi: u32) -> u32 {
+    return u32(sc.y) * wi + u32(sc.x);
+}
+
+fn temp_index(gx: i32, gy: i32, wi: i32, hi: i32) -> u32 {
+    return u32(clamp(gy, 0, hi - 1)) * u32(wi) + u32(clamp(gx, 0, wi - 1));
 }
 
 fn dot6(row: u32, f0: vec4<f32>, f1: vec4<f32>, f2: vec4<f32>, f3: vec4<f32>, t0: vec4<f32>, t1: vec4<f32>) -> f32 {
@@ -3908,9 +4068,9 @@ fn dot4(row: u32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>) -> f32
         + dot(wb.w[row + 3u], d);
 }
 
-fn stem_eval_pixel(pidx: u32) -> Hidden16 {
-    let raw_rgb = sanitize_rgb(input_hdr[pidx].xyz);
-    let s = surfaces[pidx];
+fn stem_eval_pixel(sc: vec2<i32>, w: u32, tidx: u32, luma_l: f32) -> Hidden16 {
+    let raw_rgb = sanitize_rgb(textureLoad(input_hdr_tex, sc, 0).xyz);
+    let s = surfaces[surf_index(sc, w)];
     let n = unpack_oct_normal(s.normal_oct);
     let alb = unpack_rgb9e5(s.albedo_rgb9e5);
     let mot_x = f16_to_f32(s.motion_f16x2 & 0xFFFFu);
@@ -3918,14 +4078,13 @@ fn stem_eval_pixel(pidx: u32) -> Hidden16 {
     let d_f16 = f16_to_f32(s.depth_flags_rough & 0xFFFFu);
     let flags = (s.depth_flags_rough >> 16u) & 0x0FFFu;
     let rough = f32((s.depth_flags_rough >> 28u) & 0xFu) / 15.0;
-    let t_raw = temporal_in[pidx];
+    let t_raw = temporal_in[tidx];
     let t0 = unpack4x8snorm(t_raw.x);
     let t1 = unpack4x8snorm(t_raw.y);
 
     let f0 = vec4<f32>(log(1.0 + raw_rgb.x), log(1.0 + raw_rgb.y), log(1.0 + raw_rgb.z), n.x);
     let f1 = vec4<f32>(n.y, n.z, clamp(d_f16 * 0.01, 0.0, 1.0), rough);
     let f2 = vec4<f32>(alb.x, alb.y, alb.z, clamp(mot_x * 0.0625, -1.0, 1.0));
-    let luma_l = log(1.0 + max(0.0, 0.2126 * raw_rgb.x + 0.7152 * raw_rgb.y + 0.0722 * raw_rgb.z));
     let is_sky = select(0.0, 1.0, d_f16 < 0.0);
     let mat_flag = select(0.0, 1.0, (flags & (SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_SSS_SNOW | SURFACE_FLAG_CLEARCOAT_SHEEN)) != 0u);
     let f3 = vec4<f32>(clamp(mot_y * 0.0625, -1.0, 1.0), luma_l, is_sky, mat_flag);
@@ -3957,7 +4116,7 @@ fn stem_eval_pixel(pidx: u32) -> Hidden16 {
     return Hidden16(h0, h1, h2, h3);
 }
 
-@compute @workgroup_size(8, 8, 1)
+@compute @workgroup_size(16, 8, 1)
 fn main(
     @builtin(global_invocation_id) gid: vec3<u32>,
     @builtin(local_invocation_id) lid3: vec3<u32>,
@@ -3969,89 +4128,92 @@ fn main(
     let wi = i32(w);
     let hi = i32(h);
     let in_bounds = (gid.x < w) && (gid.y < h);
+    let out_coord = vec2<i32>(i32(min(gid.x, w - 1u)), i32(min(gid.y, h - 1u)));
     let out_idx = min(gid.y, h - 1u) * w + min(gid.x, w - 1u);
+    let center_sc = sample_coord(i32(gid.x), i32(gid.y), wi, hi);
+    let center_surf = surfaces[surf_index(center_sc, w)];
+    //LOWRES_GUIDE_WRITE
 
-    // Uniform fast-path: lambda <= 0.0 is guaranteed bit-exact identity.
+    // Uniform fast-path: lambda <= 0.0 is guaranteed bit-exact identity (or zero delta in lowres).
     let lam_u = select(0.0, clamp(u.lam_params.x, 0.0, 1.0), is_finite_f32(u.lam_params.x));
     if (lam_u <= 0.0) {
         if (in_bounds) {
-            output_hdr[out_idx] = input_hdr[out_idx];
+            //PASSTHROUGH_WRITE
             temporal_out[out_idx] = temporal_in[out_idx];
         }
         return;
     }
 
-    let base_gx = i32(wgid.x * 8u);
+    let base_gx = i32(wgid.x * 16u);
     let base_gy = i32(wgid.y * 8u);
 
-    // 1. Cooperative 12x12 scalar log-luma halo load (tile-invariant Sobel surprise).
+    // 1. Cooperative 20x12 scalar log-luma halo load (tile-invariant Sobel surprise).
     if (lid == 0u) {
         atomicStore(&tile_any, 0u);
     }
     var i: u32 = lid;
     loop {
-        if (i >= 144u) { break; }
-        let tx = i32(i % 12u);
-        let ty = i32(i / 12u);
-        let pidx = clamp_idx(base_gx + tx - 2, base_gy + ty - 2, wi, hi);
-        tile_lum[i] = luma_log_of(input_hdr[pidx].xyz);
-        i = i + 64u;
+        if (i >= 240u) { break; }
+        let tx = i32(i % 20u);
+        let ty = i32(i / 20u);
+        let sc = sample_coord(base_gx + tx - 2, base_gy + ty - 2, wi, hi);
+        tile_lum[i] = luma_log_of(textureLoad(input_hdr_tex, sc, 0).xyz);
+        i = i + 128u;
     }
     workgroupBarrier();
 
-    // 2. Cooperative 10x10 surprise score + smooth half-cosine confidence ramp.
+    // 2. Cooperative 18x10 surprise score + smooth cubic Hermite confidence ramp.
     let s_lo = select(0.04, u.lam_params.y, is_finite_f32(u.lam_params.y));
     let s_inv = select(3.5, max(u.lam_params.z, 1e-4), is_finite_f32(u.lam_params.z));
     let s_floor = select(0.0, clamp(u.lam_params.w, 0.0, 1.0), is_finite_f32(u.lam_params.w));
     i = lid;
     loop {
-        if (i >= 100u) { break; }
-        let tx = i % 10u;
-        let ty = i / 10u;
+        if (i >= 180u) { break; }
+        let tx = i % 18u;
+        let ty = i / 18u;
         let lx = tx + 1u;
         let ly = ty + 1u;
-        let l00 = tile_lum[(ly - 1u) * 12u + (lx - 1u)];
-        let l10 = tile_lum[(ly - 1u) * 12u + lx];
-        let l20 = tile_lum[(ly - 1u) * 12u + (lx + 1u)];
-        let l01 = tile_lum[ly * 12u + (lx - 1u)];
-        let l21 = tile_lum[ly * 12u + (lx + 1u)];
-        let l02 = tile_lum[(ly + 1u) * 12u + (lx - 1u)];
-        let l12 = tile_lum[(ly + 1u) * 12u + lx];
-        let l22 = tile_lum[(ly + 1u) * 12u + (lx + 1u)];
+        let l00 = tile_lum[(ly - 1u) * 20u + (lx - 1u)];
+        let l10 = tile_lum[(ly - 1u) * 20u + lx];
+        let l20 = tile_lum[(ly - 1u) * 20u + (lx + 1u)];
+        let l01 = tile_lum[ly * 20u + (lx - 1u)];
+        let l21 = tile_lum[ly * 20u + (lx + 1u)];
+        let l02 = tile_lum[(ly + 1u) * 20u + (lx - 1u)];
+        let l12 = tile_lum[(ly + 1u) * 20u + lx];
+        let l22 = tile_lum[(ly + 1u) * 20u + (lx + 1u)];
         let gx_s = (l20 + 2.0 * l21 + l22) - (l00 + 2.0 * l01 + l02);
         let gy_s = (l02 + 2.0 * l12 + l22) - (l00 + 2.0 * l10 + l20);
         let sobel = sqrt(gx_s * gx_s + gy_s * gy_s);
-        let pidx = clamp_idx(base_gx + i32(tx) - 1, base_gy + i32(ty) - 1, wi, hi);
-        let flags = (surfaces[pidx].depth_flags_rough >> 16u) & 0x0FFFu;
+        let sc = sample_coord(base_gx + i32(tx) - 1, base_gy + i32(ty) - 1, wi, hi);
+        let flags = (surfaces[surf_index(sc, w)].depth_flags_rough >> 16u) & 0x0FFFu;
         let mat_flag = select(0.0, 0.40, (flags & (SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_SSS_SNOW | SURFACE_FLAG_CLEARCOAT_SHEEN)) != 0u);
         let locked = (flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u;
         let t_ramp = clamp((sobel + mat_flag - s_lo) * s_inv, 0.0, 1.0);
-        // Smooth C1 cubic Hermite ramp (3t^2 - 2t^3): exact match to cosine bell, 0 cos() calls!
         let w_cos = t_ramp * t_ramp * (3.0 - 2.0 * t_ramp);
         tile_w[i] = select(max(s_floor, w_cos), 0.0, locked);
-        i = i + 64u;
+        i = i + 128u;
     }
     workgroupBarrier();
 
     // 3. Separable 3x3 cosine feather [0.25, 0.5, 0.25] inside var<workgroup> (zero seam).
     i = lid;
     loop {
-        if (i >= 100u) { break; }
-        let tx = i % 10u;
-        let ty = i / 10u;
+        if (i >= 180u) { break; }
+        let tx = i % 18u;
+        let ty = i / 18u;
         let xl = select(tx - 1u, 0u, tx == 0u);
-        let xr = select(tx + 1u, 9u, tx == 9u);
-        tile_w_tmp[i] = 0.25 * tile_w[ty * 10u + xl] + 0.5 * tile_w[i] + 0.25 * tile_w[ty * 10u + xr];
-        i = i + 64u;
+        let xr = select(tx + 1u, 17u, tx == 17u);
+        tile_w_tmp[i] = 0.25 * tile_w[ty * 18u + xl] + 0.5 * tile_w[i] + 0.25 * tile_w[ty * 18u + xr];
+        i = i + 128u;
     }
     workgroupBarrier();
 
     let h_tx = lid3.x + 1u;
     let h_ty = lid3.y + 1u;
-    let w_feathered = 0.25 * tile_w_tmp[(h_ty - 1u) * 10u + h_tx]
-        + 0.5 * tile_w_tmp[h_ty * 10u + h_tx]
-        + 0.25 * tile_w_tmp[(h_ty + 1u) * 10u + h_tx];
-    let c_flags = (surfaces[out_idx].depth_flags_rough >> 16u) & 0x0FFFu;
+    let w_feathered = 0.25 * tile_w_tmp[(h_ty - 1u) * 18u + h_tx]
+        + 0.5 * tile_w_tmp[h_ty * 18u + h_tx]
+        + 0.25 * tile_w_tmp[(h_ty + 1u) * 18u + h_tx];
+    let c_flags = (center_surf.depth_flags_rough >> 16u) & 0x0FFFu;
     let is_locked = (c_flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u;
     if (in_bounds && !is_locked && w_feathered > 1e-4) {
         atomicOr(&tile_any, 1u);
@@ -4063,38 +4225,43 @@ fn main(
     let any_active = workgroupUniformLoad(&tile_any_u) != 0u;
     if (!any_active) {
         if (in_bounds) {
-            output_hdr[out_idx] = input_hdr[out_idx];
+            //PASSTHROUGH_WRITE
             temporal_out[out_idx] = temporal_in[out_idx];
         }
         return;
     }
 
-    // 4. Cooperative 10x10 snorm16-packed stem load: 64 interior + 36 perimeter halo pixels.
-    let center_idx = clamp_idx(i32(gid.x), i32(gid.y), wi, hi);
-    let hc = stem_eval_pixel(center_idx);
-    let t_center = h_ty * 10u + h_tx;
+    // 4. Cooperative 18x10 snorm16-packed stem load: 128 interior + 52 perimeter halo pixels.
+    let center_tidx = temp_index(i32(gid.x), i32(gid.y), wi, hi);
+    let center_luma = tile_lum[(h_ty + 1u) * 20u + (h_tx + 1u)];
+    let hc = stem_eval_pixel(center_sc, w, center_tidx, center_luma);
+    let t_center = h_ty * 18u + h_tx;
     tile_h01[t_center] = pack_h8(hc.h0, hc.h1);
     tile_h23[t_center] = pack_h8(hc.h2, hc.h3);
 
-    if (lid < 36u) {
+    if (lid < 52u) {
         var hx: u32 = 0u;
         var hy: u32 = 0u;
-        if (lid < 10u) {
+        if (lid < 18u) {
             hx = lid;
             hy = 0u;
-        } else if (lid < 20u) {
-            hx = lid - 10u;
+        } else if (lid < 36u) {
+            hx = lid - 18u;
             hy = 9u;
-        } else if (lid < 28u) {
+        } else if (lid < 44u) {
             hx = 0u;
-            hy = lid - 19u;
+            hy = lid - 35u;
         } else {
-            hx = 9u;
-            hy = lid - 27u;
+            hx = 17u;
+            hy = lid - 43u;
         }
-        let pidx_h = clamp_idx(base_gx + i32(hx) - 1, base_gy + i32(hy) - 1, wi, hi);
-        let hh = stem_eval_pixel(pidx_h);
-        let t_halo = hy * 10u + hx;
+        let hgx = base_gx + i32(hx) - 1;
+        let hgy = base_gy + i32(hy) - 1;
+        let sc_h = sample_coord(hgx, hgy, wi, hi);
+        let tidx_h = temp_index(hgx, hgy, wi, hi);
+        let luma_h = tile_lum[(hy + 1u) * 20u + (hx + 1u)];
+        let hh = stem_eval_pixel(sc_h, w, tidx_h, luma_h);
+        let t_halo = hy * 18u + hx;
         tile_h01[t_halo] = pack_h8(hh.h0, hh.h1);
         tile_h23[t_halo] = pack_h8(hh.h2, hh.h3);
     }
@@ -4104,11 +4271,11 @@ fn main(
     if (!in_bounds) {
         return;
     }
-    let raw_px = input_hdr[out_idx];
+    let raw_px = textureLoad(input_hdr_tex, center_sc, 0);
     let prev_t_raw = temporal_in[out_idx];
     if (is_locked || w_feathered <= 1e-4) {
         // Bit-exact passthrough on locked text/logo/UI pixels (0.000000 drift!) and zero-weight flat pixels.
-        output_hdr[out_idx] = raw_px;
+        //LOCKED_WRITE
         temporal_out[out_idx] = prev_t_raw;
         return;
     }
@@ -4120,7 +4287,7 @@ fn main(
     var d3 = wb.w[V_DW_B + 3u];
     for (var dy: u32 = 0u; dy < 3u; dy = dy + 1u) {
         for (var dx: u32 = 0u; dx < 3u; dx = dx + 1u) {
-            let nidx = (h_ty + dy - 1u) * 10u + (h_tx + dx - 1u);
+            let nidx = (h_ty + dy - 1u) * 18u + (h_tx + dx - 1u);
             let p01 = tile_h01[nidx];
             let p23 = tile_h23[nidx];
             let tb = V_DW + (dy * 3u + dx) * 4u;
@@ -4135,7 +4302,7 @@ fn main(
     var h2 = hc.h2 + fast_silu4(d2);
     var h3 = hc.h3 + fast_silu4(d3);
 
-    // 6. K=3 shared Looped-Organ pointwise + FiLM adherence loop strictly in 4 named vec4 registers!
+    // 6. K=3 shared Looped-Organ pointwise + FiLM adherence loop strictly in 4 named vec4 registers.
     let g0 = vec4<f32>(1.0) + 0.25 * fast_tanh4(wb.w[V_FILM + 0u] * lam_u);
     let g1 = vec4<f32>(1.0) + 0.25 * fast_tanh4(wb.w[V_FILM + 1u] * lam_u);
     let g2 = vec4<f32>(1.0) + 0.25 * fast_tanh4(wb.w[V_FILM + 2u] * lam_u);
@@ -4230,34 +4397,295 @@ fn main(
     let lin = exp(blended_log) - vec3<f32>(1.0);
     let ratio_lin = raw_rgb * exp(lam_u * clamp(l_rat, vec3<f32>(-LN2_F32), vec3<f32>(LN2_F32)));
     let pred_rgb = sanitize_rgb(0.8 * lin + 0.2 * ratio_lin);
-    let out_rgb = sanitize_rgb(raw_rgb + w_conf * (pred_rgb - raw_rgb));
-    output_hdr[out_idx] = vec4<f32>(out_rgb, raw_px.w);
+    //FINAL_WRITE
 }
 "#;
 
-/// Zero-allocation, resident `wgpu 30` compute runner for [`WGSL_PIXSOMA_V2_FUSED_TINY`].
+/// Build the full-res (`scale = 1`) shader with exact passthrough & residual write hooks.
+#[must_use]
+pub fn pixsoma_v2_fullres_wgsl() -> String {
+    let mut s = WGSL_PIXSOMA_V2_FUSED_TINY.to_owned();
+    let pairs = [
+        ("//LOWRES_BINDING\n", ""),
+        ("//LOWRES_GUIDE_WRITE\n", ""),
+        (
+            "//PASSTHROUGH_WRITE",
+            "textureStore(output_hdr_tex, out_coord, textureLoad(input_hdr_tex, out_coord, 0));",
+        ),
+        (
+            "//LOCKED_WRITE",
+            "textureStore(output_hdr_tex, out_coord, raw_px);",
+        ),
+        (
+            "//FINAL_WRITE",
+            "let out_rgb = sanitize_rgb(raw_rgb + w_conf * (pred_rgb - raw_rgb));\n    textureStore(output_hdr_tex, out_coord, vec4<f32>(out_rgb, raw_px.w));",
+        ),
+    ];
+    for (needle, repl) in pairs {
+        assert!(s.contains(needle), "missing shader marker: {needle}");
+        s = s.replace(needle, repl);
+    }
+    s
+}
+
+/// Build the low-res Pass 1 (`scale = 2 | 4`) shader sharing the exact neural math and
+/// feathering of [`WGSL_PIXSOMA_V2_FUSED_TINY`]. Writes feathered linear HDR residual
+/// `delta = w_conf * (pred_rgb - raw_rgb)` into `output_hdr_tex` (`lowres_delta_tex`) and
+/// compact `(normal_oct, depth_flags_rough)` guides into `lowres_guide`.
+#[must_use]
+pub fn pixsoma_v2_lowres_wgsl() -> String {
+    let mut s = WGSL_PIXSOMA_V2_FUSED_TINY.to_owned();
+    let pairs = [
+        (
+            "//LOWRES_BINDING",
+            "@group(0) @binding(7) var<storage, read_write> lowres_guide: array<vec2<u32>>;",
+        ),
+        (
+            "fn sample_coord(gx: i32, gy: i32, wi: i32, hi: i32) -> vec2<i32> {\n    return vec2<i32>(clamp(gx, 0, wi - 1), clamp(gy, 0, hi - 1));\n}",
+            "fn sample_coord(gx: i32, gy: i32, wi: i32, hi: i32) -> vec2<i32> {\n    let sc_i = i32(u.dims.w);\n    let half_s = sc_i >> 1;\n    let fw = i32(u.dims.z & 0xFFFFu);\n    let fh = i32(u.dims.z >> 16u);\n    let cx = clamp(gx, 0, wi - 1);\n    let cy = clamp(gy, 0, hi - 1);\n    return vec2<i32>(min(cx * sc_i + half_s, fw - 1), min(cy * sc_i + half_s, fh - 1));\n}",
+        ),
+        (
+            "fn surf_index(sc: vec2<i32>, wi: u32) -> u32 {\n    return u32(sc.y) * wi + u32(sc.x);\n}",
+            "fn surf_index(sc: vec2<i32>, wi: u32) -> u32 {\n    _ = wi;\n    return u32(sc.y) * (u.dims.z & 0xFFFFu) + u32(sc.x);\n}",
+        ),
+        (
+            "//LOWRES_GUIDE_WRITE",
+            "if (in_bounds) {\n        lowres_guide[out_idx] = vec2<u32>(center_surf.normal_oct, center_surf.depth_flags_rough);\n    }",
+        ),
+        (
+            "//PASSTHROUGH_WRITE",
+            "textureStore(output_hdr_tex, out_coord, vec4<f32>(0.0, 0.0, 0.0, 0.0));",
+        ),
+        (
+            "//LOCKED_WRITE",
+            "textureStore(output_hdr_tex, out_coord, vec4<f32>(0.0, 0.0, 0.0, 0.0));",
+        ),
+        (
+            "//FINAL_WRITE",
+            "let delta_rgb = w_conf * (pred_rgb - raw_rgb);\n    textureStore(output_hdr_tex, out_coord, vec4<f32>(clamp(delta_rgb, vec3<f32>(-F16_MAX_FINITE), vec3<f32>(F16_MAX_FINITE)), w_conf));",
+        ),
+    ];
+    for (needle, repl) in pairs {
+        assert!(s.contains(needle), "missing shader marker: {needle}");
+        s = s.replace(needle, repl);
+    }
+    s
+}
+
+/// Pass 2 full-resolution depth/normal-aware bilateral residual upsample shader for
+/// [`PixSomaV2Scale::Half`] (`2`) and [`PixSomaV2Scale::Quarter`] (`4`).
+/// Preserves bit-exact `SURFACE_FLAG_LOCKED_TEXT_OR_UI` (`0.000000` drift) and `lambda == 0.0`
+/// identity, prevents foreground/background bleed across depth & normal discontinuities, and
+/// retains 100% of full-resolution HDR texture/edge sharpness via residual addition.
+pub const WGSL_PIXSOMA_V2_UPSAMPLE: &str = r#"
+struct PixSomaV2Uniforms {
+    dims: vec4<u32>,       // x = full_w, y = full_h, z = lw | (lh << 16), w = scale (2 | 4)
+    lam_params: vec4<f32>, // x = lambda, y = surprise_lo, z = surprise_inv_span, w = sparse_floor
+};
+
+struct PixSomaV2SurfaceCompact {
+    normal_oct: u32,
+    albedo_rgb9e5: u32,
+    motion_f16x2: u32,
+    depth_flags_rough: u32,
+};
+
+@group(0) @binding(0) var<uniform> u: PixSomaV2Uniforms;
+@group(0) @binding(1) var input_hdr_tex: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read> surfaces: array<PixSomaV2SurfaceCompact>;
+@group(0) @binding(3) var lowres_delta_tex: texture_2d<f32>;
+@group(0) @binding(4) var<storage, read> lowres_guide: array<vec2<u32>>;
+@group(0) @binding(5) var output_hdr_tex: texture_storage_2d<rgba16float, write>;
+
+const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
+const F16_MAX_FINITE: f32 = 65504.0;
+const DEPTH_REL_MAX: f32 = 0.20;
+const DEPTH_ABS_MIN: f32 = 0.25;
+const NORMAL_DOT_MIN: f32 = 0.25;
+
+fn is_finite_f32(x: f32) -> bool {
+    return (x > -1e30) && (x < 1e30);
+}
+
+fn sanitize_hdr(x: f32) -> f32 {
+    return select(0.0, clamp(x, 0.0, F16_MAX_FINITE), (x >= 0.0) && (x < 1e30));
+}
+
+fn sanitize_rgb(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(sanitize_hdr(c.x), sanitize_hdr(c.y), sanitize_hdr(c.z));
+}
+
+fn f16_to_f32(h: u32) -> f32 {
+    let s = (h & 0x8000u) << 16u;
+    let e = (h >> 10u) & 0x1Fu;
+    let m = h & 0x03FFu;
+    if (e == 0u) {
+        let mag = f32(m) * 5.96046448e-8;
+        return select(mag, -mag, s != 0u);
+    }
+    if (e == 31u) {
+        return 0.0;
+    }
+    return bitcast<f32>(s | ((e + 112u) << 23u) | (m << 13u));
+}
+
+fn unpack_oct_normal(packed: u32) -> vec3<f32> {
+    let s = unpack2x16snorm(packed);
+    var n = vec3<f32>(s.x, s.y, 1.0 - abs(s.x) - abs(s.y));
+    let t = max(-n.z, 0.0);
+    n.x += select(t, -t, n.x >= 0.0);
+    n.y += select(t, -t, n.y >= 0.0);
+    let len = length(n);
+    return select(vec3<f32>(0.0, 0.0, 1.0), n / len, len > 1e-6);
+}
+
+// Single source of truth for guide compatibility + bilateral weight (returns 0.0 when incompatible).
+fn bilateral_tap_weight(g: vec2<u32>, d_c: f32, n_c: vec3<f32>, sky_c: bool, d_inv: f32, bw: f32) -> f32 {
+    if (((g.y >> 16u) & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u) {
+        return 0.0;
+    }
+    let d_t = f16_to_f32(g.y & 0xFFFFu);
+    if ((d_t < 0.0) != sky_c) {
+        return 0.0;
+    }
+    let d_diff = abs(d_t - d_c);
+    let d_thresh = max(DEPTH_ABS_MIN, DEPTH_REL_MAX * min(abs(d_c), abs(d_t)));
+    if (d_diff > d_thresh) {
+        return 0.0;
+    }
+    let nd = dot(unpack_oct_normal(g.x), n_c);
+    if (nd < NORMAL_DOT_MIN) {
+        return 0.0;
+    }
+    let dd = d_diff * d_inv;
+    let nd2 = nd * nd;
+    return bw * (nd2 * nd2) / (1.0 + dd * dd);
+}
+
+@compute @workgroup_size(16, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let h = u.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let out_coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let raw_px = textureLoad(input_hdr_tex, out_coord, 0);
+    let lam_u = select(0.0, clamp(u.lam_params.x, 0.0, 1.0), is_finite_f32(u.lam_params.x));
+    let out_idx = gid.y * w + gid.x;
+    let surf_c = surfaces[out_idx];
+    let flags_c = (surf_c.depth_flags_rough >> 16u) & 0x0FFFu;
+    let is_locked = (flags_c & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u;
+    if (lam_u <= 0.0 || is_locked) {
+        // Bit-exact locked text/logo/UI passthrough (0.000000 drift!) & lambda==0 identity.
+        textureStore(output_hdr_tex, out_coord, raw_px);
+        return;
+    }
+
+    let lw = u.dims.z & 0xFFFFu;
+    let lh = u.dims.z >> 16u;
+    let scale_u = u.dims.w;
+    let scale_f = f32(scale_u);
+    let half_s = f32(scale_u >> 1u);
+
+    let d_c = f16_to_f32(surf_c.depth_flags_rough & 0xFFFFu);
+    let n_c = unpack_oct_normal(surf_c.normal_oct);
+    let sky_c = d_c < 0.0;
+    let d_inv = 1.0 / max(0.05 * max(abs(d_c), 0.5), 0.05);
+
+    let fx = clamp((f32(gid.x) - half_s) / scale_f, 0.0, f32(lw - 1u));
+    let fy = clamp((f32(gid.y) - half_s) / scale_f, 0.0, f32(lh - 1u));
+    let lx0 = i32(floor(fx));
+    let ly0 = i32(floor(fy));
+    let lx1 = min(lx0 + 1, i32(lw - 1u));
+    let ly1 = min(ly0 + 1, i32(lh - 1u));
+    let tx = fx - f32(lx0);
+    let ty = fy - f32(ly0);
+
+    let b00 = (1.0 - tx) * (1.0 - ty);
+    let b10 = tx * (1.0 - ty);
+    let b01 = (1.0 - tx) * ty;
+    let b11 = tx * ty;
+
+    var sum_d = vec3<f32>(0.0);
+    var sum_w = 0.0;
+
+    let t00 = vec2<i32>(lx0, ly0);
+    let w00 = bilateral_tap_weight(lowres_guide[u32(t00.y) * lw + u32(t00.x)], d_c, n_c, sky_c, d_inv, b00);
+    if (w00 > 0.0) {
+        sum_d = fma(textureLoad(lowres_delta_tex, t00, 0).xyz, vec3<f32>(w00), sum_d);
+        sum_w = sum_w + w00;
+    }
+
+    let t10 = vec2<i32>(lx1, ly0);
+    let w10 = bilateral_tap_weight(lowres_guide[u32(t10.y) * lw + u32(t10.x)], d_c, n_c, sky_c, d_inv, b10);
+    if (w10 > 0.0) {
+        sum_d = fma(textureLoad(lowres_delta_tex, t10, 0).xyz, vec3<f32>(w10), sum_d);
+        sum_w = sum_w + w10;
+    }
+
+    let t01 = vec2<i32>(lx0, ly1);
+    let w01 = bilateral_tap_weight(lowres_guide[u32(t01.y) * lw + u32(t01.x)], d_c, n_c, sky_c, d_inv, b01);
+    if (w01 > 0.0) {
+        sum_d = fma(textureLoad(lowres_delta_tex, t01, 0).xyz, vec3<f32>(w01), sum_d);
+        sum_w = sum_w + w01;
+    }
+
+    let t11 = vec2<i32>(lx1, ly1);
+    let w11 = bilateral_tap_weight(lowres_guide[u32(t11.y) * lw + u32(t11.x)], d_c, n_c, sky_c, d_inv, b11);
+    if (w11 > 0.0) {
+        sum_d = fma(textureLoad(lowres_delta_tex, t11, 0).xyz, vec3<f32>(w11), sum_d);
+        sum_w = sum_w + w11;
+    }
+
+    if (sum_w <= 1e-5) {
+        textureStore(output_hdr_tex, out_coord, raw_px);
+        return;
+    }
+    let raw_rgb = sanitize_rgb(raw_px.xyz);
+    let out_rgb = sanitize_rgb(raw_rgb + (sum_d / sum_w));
+    textureStore(output_hdr_tex, out_coord, vec4<f32>(out_rgb, raw_px.w));
+}
+"#;
+
+/// Zero-allocation, resident `wgpu 30` compute runner for PixSoma-Cine v2.
 ///
-/// Allocates all buffers, ping-pong bind groups, compute pipeline, and optional timestamp
-/// query set once at construction; steady-state dispatches perform zero allocations and
-/// zero rebuilds.
+/// Uses `Rgba16Float` HDR I/O textures (cutting HDR DRAM traffic `2×` vs `vec4<f32>` buffers)
+/// and supports full-resolution (`scale = 1`, single pass) as well as half/quarter-resolution
+/// (`scale = 2 | 4`, fused low-res pass + depth/normal-aware bilateral residual upsample).
+/// All textures, buffers, ping-pong bind groups, compute pipelines, and optional timestamp
+/// query sets are allocated once at construction; steady-state dispatches perform zero allocations.
 pub struct PixSomaV2GpuRunner {
     width: u32,
     height: u32,
+    low_w: u32,
+    low_h: u32,
+    scale: PixSomaV2Scale,
     pixel_count: usize,
+    low_pixel_count: usize,
     frame_index: u32,
     ping: bool,
     uniforms: PixSomaV2Uniforms,
+    upsample_uniforms: PixSomaV2Uniforms,
     uniform_buf: wgpu::Buffer,
-    input_hdr_buf: wgpu::Buffer,
+    upsample_uniform_buf: Option<wgpu::Buffer>,
+    input_hdr_tex: wgpu::Texture,
+    _input_hdr_view: wgpu::TextureView,
     surfaces_buf: wgpu::Buffer,
     temporal_a_buf: wgpu::Buffer,
     temporal_b_buf: wgpu::Buffer,
     weights_buf: wgpu::Buffer,
     weights_bytes: u64,
-    output_hdr_buf: wgpu::Buffer,
+    output_hdr_tex: wgpu::Texture,
+    _output_hdr_view: wgpu::TextureView,
+    _lowres_delta_tex: Option<wgpu::Texture>,
+    _lowres_delta_view: Option<wgpu::TextureView>,
+    _lowres_guide_buf: Option<wgpu::Buffer>,
     pipeline: wgpu::ComputePipeline,
+    upsample_pipeline: Option<wgpu::ComputePipeline>,
     bind_group_a: wgpu::BindGroup,
     bind_group_b: wgpu::BindGroup,
+    upsample_bind_group: Option<wgpu::BindGroup>,
     timing_queries: Option<wgpu::QuerySet>,
     timing_resolve: Option<wgpu::Buffer>,
     timing_staging: Option<wgpu::Buffer>,
@@ -4268,6 +4696,9 @@ impl std::fmt::Debug for PixSomaV2GpuRunner {
         f.debug_struct("PixSomaV2GpuRunner")
             .field("width", &self.width)
             .field("height", &self.height)
+            .field("scale", &self.scale)
+            .field("low_w", &self.low_w)
+            .field("low_h", &self.low_h)
             .field("weights_bytes", &self.weights_bytes)
             .field("workgroup_bytes", &PIXSOMA_V2_WORKGROUP_BYTES)
             .field("resident_vram_bytes", &self.resident_vram_bytes())
@@ -4277,7 +4708,7 @@ impl std::fmt::Debug for PixSomaV2GpuRunner {
 }
 
 impl PixSomaV2GpuRunner {
-    /// Allocate all resident buffers, ping-pong bind groups, and pipeline once for `width × height`.
+    /// Allocate all resident buffers/textures, bind groups, and pipelines once for full-res (`scale = 1`).
     #[must_use]
     pub fn new(
         device: &wgpu::Device,
@@ -4285,30 +4716,120 @@ impl PixSomaV2GpuRunner {
         height: u32,
         weights: &PixSomaV2Weights,
     ) -> Self {
+        Self::new_with_scale(device, width, height, weights, PixSomaV2Scale::Full)
+    }
+
+    /// Allocate all resident resources once for `width × height` at the given [`PixSomaV2Scale`].
+    #[must_use]
+    pub fn new_with_scale(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        weights: &PixSomaV2Weights,
+        scale: PixSomaV2Scale,
+    ) -> Self {
         let w = width.max(1);
         let h = height.max(1);
+        let s = scale.factor();
+        let low_w = w.div_ceil(s);
+        let low_h = h.div_ceil(s);
+        let is_lowres = scale != PixSomaV2Scale::Full;
         let pixel_count = (w as usize) * (h as usize);
-        let hdr_bytes = (pixel_count as u64) * 16;
+        let low_pixel_count = (low_w as usize) * (low_h as usize);
         let surf_bytes = (pixel_count as u64) * (std::mem::size_of::<PixSomaV2SurfaceCompact>() as u64);
-        let temp_bytes = (pixel_count as u64) * 8;
+        let temp_bytes = (low_pixel_count as u64) * 8;
         let weights_bytes = weights.byte_len();
         debug_assert!(weights_bytes <= PIXSOMA_V2_MAX_WEIGHT_BYTES);
 
-        let uniforms = PixSomaV2Uniforms {
-            dims: [w, h, 0, 0],
+        let uniforms = if is_lowres {
+            PixSomaV2Uniforms {
+                dims: [low_w, low_h, w | (h << 16), s],
+                ..PixSomaV2Uniforms::default()
+            }
+        } else {
+            PixSomaV2Uniforms {
+                dims: [w, h, 0, 1],
+                ..PixSomaV2Uniforms::default()
+            }
+        };
+        let upsample_uniforms = PixSomaV2Uniforms {
+            dims: [w, h, low_w | (low_h << 16), s],
             ..PixSomaV2Uniforms::default()
         };
+
         let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("pixsoma_v2_uniforms"),
             contents: bytemuck::bytes_of(&uniforms),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let input_hdr_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("pixsoma_v2_input_hdr"),
-            size: hdr_bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let upsample_uniform_buf = is_lowres.then(|| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("pixsoma_v2_upsample_uniforms"),
+                contents: bytemuck::bytes_of(&upsample_uniforms),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            })
         });
+
+        let input_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pixsoma_v2_input_hdr_rgba16f"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let input_hdr_view = input_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let output_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pixsoma_v2_output_hdr_rgba16f"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let output_hdr_view = output_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let (lowres_delta_tex, lowres_delta_view, lowres_guide_buf) = if is_lowres {
+            let dt = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("pixsoma_v2_lowres_delta_rgba16f"),
+                size: wgpu::Extent3d {
+                    width: low_w,
+                    height: low_h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let dv = dt.create_view(&wgpu::TextureViewDescriptor::default());
+            let gb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("pixsoma_v2_lowres_guide"),
+                size: temp_bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            });
+            (Some(dt), Some(dv), Some(gb))
+        } else {
+            (None, None, None)
+        };
+
         let surfaces_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pixsoma_v2_surfaces_compact"),
             size: surf_bytes,
@@ -4332,21 +4853,22 @@ impl PixSomaV2GpuRunner {
             contents: bytemuck::cast_slice(&weights.vec4_data),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let output_hdr_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("pixsoma_v2_output_hdr"),
-            size: hdr_bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
 
+        let main_wgsl = if is_lowres {
+            pixsoma_v2_lowres_wgsl()
+        } else {
+            pixsoma_v2_fullres_wgsl()
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("pixsoma_v2_fused_tiny_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(
-                WGSL_PIXSOMA_V2_FUSED_TINY,
-            )),
+            label: Some(if is_lowres {
+                "pixsoma_v2_lowres_wgsl"
+            } else {
+                "pixsoma_v2_fullres_wgsl"
+            }),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(main_wgsl)),
         });
 
-        let entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
+        let buf_entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Buffer {
@@ -4356,17 +4878,45 @@ impl PixSomaV2GpuRunner {
             },
             count: None,
         };
+        let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let stex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: wgpu::TextureFormat::Rgba16Float,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+            count: None,
+        };
+
+        let mut bgl_entries = vec![
+            buf_entry(0, wgpu::BufferBindingType::Uniform),
+            tex_entry(1),
+            buf_entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
+            buf_entry(3, wgpu::BufferBindingType::Storage { read_only: true }),
+            buf_entry(4, wgpu::BufferBindingType::Uniform),
+            stex_entry(5),
+            buf_entry(6, wgpu::BufferBindingType::Storage { read_only: false }),
+        ];
+        if is_lowres {
+            bgl_entries.push(buf_entry(
+                7,
+                wgpu::BufferBindingType::Storage { read_only: false },
+            ));
+        }
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pixsoma_v2_bgl"),
-            entries: &[
-                entry(0, wgpu::BufferBindingType::Uniform),
-                entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
-                entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
-                entry(3, wgpu::BufferBindingType::Storage { read_only: true }),
-                entry(4, wgpu::BufferBindingType::Uniform),
-                entry(5, wgpu::BufferBindingType::Storage { read_only: false }),
-                entry(6, wgpu::BufferBindingType::Storage { read_only: false }),
-            ],
+            entries: &bgl_entries,
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("pixsoma_v2_pipeline_layout"),
@@ -4382,18 +4932,102 @@ impl PixSomaV2GpuRunner {
             cache: None,
         });
 
+        let main_out_view = if is_lowres {
+            lowres_delta_view.as_ref().expect("lowres delta view")
+        } else {
+            &output_hdr_view
+        };
         let mk_bg = |label: &str, t_in: &wgpu::Buffer, t_out: &wgpu::Buffer| {
+            let mut entries = vec![
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&input_hdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: surfaces_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: t_in.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: weights_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(main_out_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: t_out.as_entire_binding(),
+                },
+            ];
+            if let Some(gb) = lowres_guide_buf.as_ref() {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: gb.as_entire_binding(),
+                });
+            }
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
                 layout: &bgl,
+                entries: &entries,
+            })
+        };
+        let bind_group_a = mk_bg("pixsoma_v2_bg_a", &temporal_a_buf, &temporal_b_buf);
+        let bind_group_b = mk_bg("pixsoma_v2_bg_b", &temporal_b_buf, &temporal_a_buf);
+
+        let (upsample_pipeline, upsample_bind_group) = if is_lowres {
+            let up_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("pixsoma_v2_upsample_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(
+                    WGSL_PIXSOMA_V2_UPSAMPLE,
+                )),
+            });
+            let up_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("pixsoma_v2_upsample_bgl"),
+                entries: &[
+                    buf_entry(0, wgpu::BufferBindingType::Uniform),
+                    tex_entry(1),
+                    buf_entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
+                    tex_entry(3),
+                    buf_entry(4, wgpu::BufferBindingType::Storage { read_only: true }),
+                    stex_entry(5),
+                ],
+            });
+            let up_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("pixsoma_v2_upsample_layout"),
+                bind_group_layouts: &[Some(&up_bgl)],
+                immediate_size: 0,
+            });
+            let up_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("pixsoma_v2_upsample_pipeline"),
+                layout: Some(&up_layout),
+                module: &up_shader,
+                entry_point: Some("main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            });
+            let up_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("pixsoma_v2_upsample_bg"),
+                layout: &up_bgl,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: uniform_buf.as_entire_binding(),
+                        resource: upsample_uniform_buf
+                            .as_ref()
+                            .expect("upsample uniform buf")
+                            .as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: input_hdr_buf.as_entire_binding(),
+                        resource: wgpu::BindingResource::TextureView(&input_hdr_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
@@ -4401,25 +5035,27 @@ impl PixSomaV2GpuRunner {
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
-                        resource: t_in.as_entire_binding(),
+                        resource: wgpu::BindingResource::TextureView(
+                            lowres_delta_view.as_ref().expect("lowres delta view"),
+                        ),
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
-                        resource: weights_buf.as_entire_binding(),
+                        resource: lowres_guide_buf
+                            .as_ref()
+                            .expect("lowres guide buf")
+                            .as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,
-                        resource: output_hdr_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: t_out.as_entire_binding(),
+                        resource: wgpu::BindingResource::TextureView(&output_hdr_view),
                     },
                 ],
-            })
+            });
+            (Some(up_pipe), Some(up_bg))
+        } else {
+            (None, None)
         };
-        let bind_group_a = mk_bg("pixsoma_v2_bg_a", &temporal_a_buf, &temporal_b_buf);
-        let bind_group_b = mk_bg("pixsoma_v2_bg_b", &temporal_b_buf, &temporal_a_buf);
 
         let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
         let (timing_queries, timing_resolve, timing_staging) = if has_ts {
@@ -4448,25 +5084,44 @@ impl PixSomaV2GpuRunner {
         Self {
             width: w,
             height: h,
+            low_w,
+            low_h,
+            scale,
             pixel_count,
+            low_pixel_count,
             frame_index: 0,
             ping: false,
             uniforms,
+            upsample_uniforms,
             uniform_buf,
-            input_hdr_buf,
+            upsample_uniform_buf,
+            input_hdr_tex,
+            _input_hdr_view: input_hdr_view,
             surfaces_buf,
             temporal_a_buf,
             temporal_b_buf,
             weights_buf,
             weights_bytes,
-            output_hdr_buf,
+            output_hdr_tex,
+            _output_hdr_view: output_hdr_view,
+            _lowres_delta_tex: lowres_delta_tex,
+            _lowres_delta_view: lowres_delta_view,
+            _lowres_guide_buf: lowres_guide_buf,
             pipeline,
+            upsample_pipeline,
             bind_group_a,
             bind_group_b,
+            upsample_bind_group,
             timing_queries,
             timing_resolve,
             timing_staging,
         }
+    }
+
+    /// Configured spatial resolution scale (`1`, `2`, or `4`).
+    #[must_use]
+    pub fn scale(&self) -> PixSomaV2Scale {
+        self.scale
     }
 
     /// True if hardware GPU timestamp queries are enabled on this device.
@@ -4475,7 +5130,7 @@ impl PixSomaV2GpuRunner {
         self.timing_queries.is_some()
     }
 
-    /// Exact byte size of the FP16 weight storage buffer (`<= 16 KiB`).
+    /// Exact byte size of the `vec4<f32>` uniform weight buffer (`<= 16 KiB`).
     #[must_use]
     pub fn weight_buffer_bytes(&self) -> u64 {
         self.weights_bytes
@@ -4485,11 +5140,29 @@ impl PixSomaV2GpuRunner {
     #[must_use]
     pub fn resident_vram_bytes(&self) -> u64 {
         let px = self.pixel_count as u64;
-        // input_hdr(16) + output_hdr(16) + surfaces(16) + temporal_a(8) + temporal_b(8) + weights + uniforms
-        px * 64 + self.weights_bytes + std::mem::size_of::<PixSomaV2Uniforms>() as u64
+        let lpx = self.low_pixel_count as u64;
+        // input_hdr(8) + output_hdr(8) + surfaces(16) + temporal_a/b(low * 16)
+        let mut bytes = px * 32 + lpx * 16 + self.weights_bytes + std::mem::size_of::<PixSomaV2Uniforms>() as u64;
+        if self.scale != PixSomaV2Scale::Full {
+            // lowres_delta_tex(8) + lowres_guide_buf(8) + upsample_uniforms(32)
+            bytes += lpx * 16 + std::mem::size_of::<PixSomaV2Uniforms>() as u64;
+        }
+        bytes
     }
 
-    /// Upload HDR frame and compact surface guides into resident buffers.
+    #[inline]
+    fn pack_hdr_f16(v: f32) -> u16 {
+        let clamped = if v.is_finite() {
+            v.clamp(-65_504.0, 65_504.0)
+        } else {
+            0.0
+        };
+        f32_to_f16(clamped)
+    }
+
+    /// Upload HDR frame (clamping finite values to binary16 range `[-65504, 65504]` and
+    /// sanitizing non-finite values to `0.0` before packing to `Rgba16Float`) and compact
+    /// surface guides into resident buffers.
     pub fn upload_frame(
         &self,
         queue: &wgpu::Queue,
@@ -4497,8 +5170,63 @@ impl PixSomaV2GpuRunner {
         surfaces: &[PixSomaV2SurfaceCompact],
     ) {
         debug_assert_eq!(input_hdr.len(), self.pixel_count);
+        let packed: Vec<[u16; 4]> = input_hdr
+            .iter()
+            .map(|p| {
+                [
+                    Self::pack_hdr_f16(p[0]),
+                    Self::pack_hdr_f16(p[1]),
+                    Self::pack_hdr_f16(p[2]),
+                    Self::pack_hdr_f16(p[3]),
+                ]
+            })
+            .collect();
+        self.upload_frame_f16(queue, &packed, surfaces);
+    }
+
+    /// Upload pre-packed `Rgba16Float` HDR pixels (`[u16; 4]`) and compact surface guides.
+    /// Fast path performs zero allocation when all lanes are finite; any non-finite binary16
+    /// lane (`Inf`/`NaN`, exponent `0x1F`) is sanitized to `0.0` so upload never introduces
+    /// non-finite pixels.
+    pub fn upload_frame_f16(
+        &self,
+        queue: &wgpu::Queue,
+        input_hdr_f16: &[[u16; 4]],
+        surfaces: &[PixSomaV2SurfaceCompact],
+    ) {
+        debug_assert_eq!(input_hdr_f16.len(), self.pixel_count);
         debug_assert_eq!(surfaces.len(), self.pixel_count);
-        queue.write_buffer(&self.input_hdr_buf, 0, bytemuck::cast_slice(input_hdr));
+        let has_non_finite = input_hdr_f16
+            .iter()
+            .any(|p| p.iter().any(|&h| (h & 0x7C00) == 0x7C00));
+        let sanitized: Option<Vec<[u16; 4]>> = has_non_finite.then(|| {
+            input_hdr_f16
+                .iter()
+                .map(|p| {
+                    p.map(|h| if (h & 0x7C00) == 0x7C00 { 0 } else { h })
+                })
+                .collect()
+        });
+        let upload_slice = sanitized.as_deref().unwrap_or(input_hdr_f16);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.input_hdr_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(upload_slice),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.width * 8),
+                rows_per_image: Some(self.height),
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
         queue.write_buffer(&self.surfaces_buf, 0, bytemuck::cast_slice(surfaces));
     }
 
@@ -4508,14 +5236,23 @@ impl PixSomaV2GpuRunner {
         queue.write_buffer(&self.weights_buf, 0, bytemuck::cast_slice(&weights.vec4_data));
     }
 
-    /// Update live adherence knob `lambda in [0, 1]` and surprise ramp parameters.
+    fn sync_uniforms(&self, queue: &wgpu::Queue) {
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&self.uniforms));
+        if let Some(up_buf) = self.upsample_uniform_buf.as_ref() {
+            queue.write_buffer(up_buf, 0, bytemuck::bytes_of(&self.upsample_uniforms));
+        }
+    }
+
+    /// Update live adherence knob `lambda in [0, 1]` and sync uniform blocks.
     pub fn set_lambda(&mut self, queue: &wgpu::Queue, lambda: f32) {
-        self.uniforms.lam_params[0] = if lambda.is_finite() {
+        let clamped = if lambda.is_finite() {
             lambda.clamp(0.0, 1.0)
         } else {
             0.0
         };
-        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&self.uniforms));
+        self.uniforms.lam_params[0] = clamped;
+        self.upsample_uniforms.lam_params[0] = clamped;
+        self.sync_uniforms(queue);
     }
 
     /// Update surprise ramp parameters `(lo, span, floor)` while keeping `lambda`.
@@ -4526,47 +5263,78 @@ impl PixSomaV2GpuRunner {
         surprise_span: f32,
         sparse_floor: f32,
     ) {
-        self.uniforms.lam_params[1] = surprise_lo.max(0.0);
-        self.uniforms.lam_params[2] = 1.0 / surprise_span.max(1e-4);
-        self.uniforms.lam_params[3] = sparse_floor.clamp(0.0, 1.0);
-        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&self.uniforms));
+        let lo = surprise_lo.max(0.0);
+        let inv = 1.0 / surprise_span.max(1e-4);
+        let fl = sparse_floor.clamp(0.0, 1.0);
+        self.uniforms.lam_params[1] = lo;
+        self.uniforms.lam_params[2] = inv;
+        self.uniforms.lam_params[3] = fl;
+        self.upsample_uniforms.lam_params[1] = lo;
+        self.upsample_uniforms.lam_params[2] = inv;
+        self.upsample_uniforms.lam_params[3] = fl;
+        self.sync_uniforms(queue);
     }
 
     /// Reset streaming temporal ping-pong buffers to zero (scene cut).
     pub fn reset_temporal(&mut self, queue: &wgpu::Queue) {
-        let zeros = vec![0_u8; self.pixel_count * 8];
+        let zeros = vec![0_u8; self.low_pixel_count * 8];
         queue.write_buffer(&self.temporal_a_buf, 0, &zeros);
         queue.write_buffer(&self.temporal_b_buf, 0, &zeros);
         self.ping = false;
         self.frame_index = 0;
     }
 
-    /// Encode one fused `@workgroup_size(8, 8, 1)` pass with zero allocations.
+    /// Encode one inference frame (1 pass for `scale = 1`, 2 passes for `scale = 2 | 4`) with zero allocations.
     pub fn encode_pass(&mut self, encoder: &mut wgpu::CommandEncoder, timed: bool) {
-        let ts = if timed {
-            self.timing_queries
-                .as_ref()
-                .map(|qs| wgpu::ComputePassTimestampWrites {
-                    query_set: qs,
-                    beginning_of_pass_write_index: Some(0),
-                    end_of_pass_write_index: Some(1),
-                })
-        } else {
-            None
-        };
+        let is_lowres = self.scale != PixSomaV2Scale::Full;
         let bg = if self.ping {
             &self.bind_group_b
         } else {
             &self.bind_group_a
         };
+        let ts_main = if timed {
+            self.timing_queries
+                .as_ref()
+                .map(|qs| wgpu::ComputePassTimestampWrites {
+                    query_set: qs,
+                    beginning_of_pass_write_index: Some(0),
+                    end_of_pass_write_index: if is_lowres { None } else { Some(1) },
+                })
+        } else {
+            None
+        };
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("pixsoma_v2_fused_tiny_pass"),
-                timestamp_writes: ts,
+                label: Some(if is_lowres {
+                    "pixsoma_v2_lowres_pass"
+                } else {
+                    "pixsoma_v2_fused_tiny_pass"
+                }),
+                timestamp_writes: ts_main,
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, bg, &[]);
-            pass.dispatch_workgroups(self.width.div_ceil(8), self.height.div_ceil(8), 1);
+            pass.dispatch_workgroups(self.low_w.div_ceil(16), self.low_h.div_ceil(8), 1);
+        }
+        if is_lowres {
+            let ts_up = if timed {
+                self.timing_queries
+                    .as_ref()
+                    .map(|qs| wgpu::ComputePassTimestampWrites {
+                        query_set: qs,
+                        beginning_of_pass_write_index: None,
+                        end_of_pass_write_index: Some(1),
+                    })
+            } else {
+                None
+            };
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("pixsoma_v2_upsample_pass"),
+                timestamp_writes: ts_up,
+            });
+            pass.set_pipeline(self.upsample_pipeline.as_ref().expect("upsample pipeline"));
+            pass.set_bind_group(0, self.upsample_bind_group.as_ref().expect("upsample bg"), &[]);
+            pass.dispatch_workgroups(self.width.div_ceil(16), self.height.div_ceil(8), 1);
         }
         if timed {
             if let (Some(qs), Some(resolve), Some(staging)) = (
@@ -4621,10 +5389,13 @@ impl PixSomaV2GpuRunner {
         Some(ms)
     }
 
-    /// Read back output HDR buffer (for verification tests; allocates a temporary staging buffer).
+    /// Read back raw `Rgba16Float` output pixels (`[u16; 4]`) for bit-exact verification tests.
     #[must_use]
-    pub fn readback_output_hdr(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<[f32; 4]> {
-        let size = (self.pixel_count as u64) * 16;
+    pub fn readback_output_hdr_f16(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<[u16; 4]> {
+        let unpadded_bpr = self.width * 8;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+        let size = (padded_bpr as u64) * (self.height as u64);
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pixsoma_v2_readback_tmp"),
             size,
@@ -4634,7 +5405,27 @@ impl PixSomaV2GpuRunner {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("pixsoma_v2_readback_enc"),
         });
-        encoder.copy_buffer_to_buffer(&self.output_hdr_buf, 0, &staging, 0, size);
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.output_hdr_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bpr),
+                    rows_per_image: Some(self.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
         queue.submit(std::iter::once(encoder.finish()));
 
         let slice = staging.slice(..);
@@ -4644,14 +5435,30 @@ impl PixSomaV2GpuRunner {
         });
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         let ok = rx.recv().ok().and_then(Result::ok).is_some();
-        let mut out = vec![[0.0_f32; 4]; self.pixel_count];
+        let mut out = vec![[0_u16; 4]; self.pixel_count];
         if ok {
             if let Ok(data) = slice.get_mapped_range() {
-                out.copy_from_slice(bytemuck::cast_slice(&data));
+                for y in 0..self.height as usize {
+                    let row_start = y * (padded_bpr as usize);
+                    let row_end = row_start + (unpadded_bpr as usize);
+                    let dst_start = y * (self.width as usize);
+                    let dst_end = dst_start + (self.width as usize);
+                    out[dst_start..dst_end]
+                        .copy_from_slice(bytemuck::cast_slice(&data[row_start..row_end]));
+                }
             }
         }
         staging.unmap();
         out
+    }
+
+    /// Read back output HDR texture unpacked to `[f32; 4]` (for verification tests).
+    #[must_use]
+    pub fn readback_output_hdr(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<[f32; 4]> {
+        self.readback_output_hdr_f16(device, queue)
+            .into_iter()
+            .map(|p| [f16_to_f32(p[0]), f16_to_f32(p[1]), f16_to_f32(p[2]), f16_to_f32(p[3])])
+            .collect()
     }
 }
 
@@ -5680,11 +6487,19 @@ mod tests {
     #[test]
     fn pixsoma_v2_fused_tiny_wgsl_naga_validate() {
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
-        let module = wgpu::naga::front::wgsl::parse_str(WGSL_PIXSOMA_V2_FUSED_TINY)
-            .expect("WGSL_PIXSOMA_V2_FUSED_TINY must parse cleanly");
-        Validator::new(ValidationFlags::all(), Capabilities::empty())
-            .validate(&module)
-            .expect("WGSL_PIXSOMA_V2_FUSED_TINY must pass strict Naga validation");
+        for (name, src) in [
+            ("fullres", pixsoma_v2_fullres_wgsl()),
+            ("lowres", pixsoma_v2_lowres_wgsl()),
+            ("upsample", WGSL_PIXSOMA_V2_UPSAMPLE.to_owned()),
+        ] {
+            let module = wgpu::naga::front::wgsl::parse_str(&src)
+                .unwrap_or_else(|e| panic!("pixsoma_v2 {name} WGSL must parse cleanly: {e}"));
+            Validator::new(ValidationFlags::all(), Capabilities::empty())
+                .validate(&module)
+                .unwrap_or_else(|e| {
+                    panic!("pixsoma_v2 {name} WGSL must pass strict Naga validation: {e}")
+                });
+        }
         let w = PixSomaV2Weights::deterministic_baseline();
         assert!(w.byte_len() <= PIXSOMA_V2_MAX_WEIGHT_BYTES);
         assert!(PIXSOMA_V2_WORKGROUP_BYTES <= 16 * 1024);
@@ -5698,11 +6513,13 @@ mod tests {
         };
         let weights = PixSomaV2Weights::deterministic_baseline();
 
-        // 1. Functional correctness: 64x64 locked text drift, lambda==0 identity, non-finite == 0.
+        // 1. Functional correctness across Full (1), Half (2), and Quarter (4):
+        //    locked_text_drift == 0.000000 (exact f16 bits!), lambda==0 identity, non-finite == 0.
         let vw = 64u32;
         let vh = 64u32;
         let vn = (vw * vh) as usize;
         let mut hdr = Vec::with_capacity(vn);
+        let mut hdr_f16 = Vec::with_capacity(vn);
         let mut surfs = Vec::with_capacity(vn);
         let mut is_locked_px = vec![false; vn];
         for y in 0..vh {
@@ -5720,6 +6537,7 @@ mod tests {
                     flags |= SURFACE_FLAG_SSS_SKIN;
                 }
                 hdr.push([r, g, b, 1.0]);
+                hdr_f16.push([f32_to_f16(r), f32_to_f16(g), f32_to_f16(b), f32_to_f16(1.0)]);
                 let s = RaysHouseSurface {
                     pos_depth: [x as f32 * 0.1, y as f32 * 0.1, 0.0, 5.0 + (x as f32) * 0.05],
                     normal_roughness: [0.0, 0.0, 1.0, 0.45],
@@ -5732,64 +6550,224 @@ mod tests {
         // Inject NaN / Inf / extreme HDR to confirm zero non-finite output.
         hdr[0] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0];
         hdr[1] = [120_000.0, 90_000.0, -5.0, 1.0];
+        hdr_f16[0] = [
+            f32_to_f16(hdr[0][0]),
+            f32_to_f16(hdr[0][1]),
+            f32_to_f16(hdr[0][2]),
+            f32_to_f16(hdr[0][3]),
+        ];
+        hdr_f16[1] = [
+            f32_to_f16(hdr[1][0]),
+            f32_to_f16(hdr[1][1]),
+            f32_to_f16(hdr[1][2]),
+            f32_to_f16(hdr[1][3]),
+        ];
 
-        let mut runner_v = PixSomaV2GpuRunner::new(&device, vw, vh, &weights);
-        runner_v.upload_frame(&queue, &hdr, &surfs);
-
-        // (a) lambda == 0.0 must be bit-exact identity (for finite + locked pixels, exact raw_px bits!).
-        runner_v.set_lambda(&queue, 0.0);
-        let _ = runner_v.dispatch_timed(&device, &queue);
-        let out_id = runner_v.readback_output_hdr(&device, &queue);
-        for i in 2..vn {
-            assert_eq!(
-                out_id[i][0].to_bits(),
-                hdr[i][0].to_bits(),
-                "lambda==0 must be bit-exact identity at px {i}"
-            );
-            assert_eq!(out_id[i][1].to_bits(), hdr[i][1].to_bits());
-            assert_eq!(out_id[i][2].to_bits(), hdr[i][2].to_bits());
-        }
-
-        // (b) lambda == 1.0: locked_text_drift == 0.000000 (bit-exact!), non_finite == 0, non-trivial unlocked change.
-        runner_v.set_lambda(&queue, 1.0);
-        let _ = runner_v.dispatch_timed(&device, &queue);
-        let out_1 = runner_v.readback_output_hdr(&device, &queue);
         let mut max_lock_drift = 0.0_f32;
-        let mut max_unlock_delta = 0.0_f32;
         let mut non_finite = 0usize;
-        for i in 0..vn {
-            for c in 0..3 {
-                if !out_1[i][c].is_finite() {
-                    non_finite += 1;
+        for scale in [PixSomaV2Scale::Full, PixSomaV2Scale::Half, PixSomaV2Scale::Quarter] {
+            let mut runner_v = PixSomaV2GpuRunner::new_with_scale(&device, vw, vh, &weights, scale);
+            runner_v.upload_frame_f16(&queue, &hdr_f16, &surfs);
+
+            // (a) lambda == 0.0 must be bit-exact f16 identity for all finite pixels.
+            runner_v.set_lambda(&queue, 0.0);
+            let _ = runner_v.dispatch_timed(&device, &queue);
+            let out_id = runner_v.readback_output_hdr_f16(&device, &queue);
+            for i in 2..vn {
+                assert_eq!(
+                    out_id[i], hdr_f16[i],
+                    "scale={scale:?} lambda==0 must be bit-exact f16 identity at px {i}"
+                );
+            }
+
+            // (b) lambda == 1.0: locked_text_drift == 0.000000 (bit-exact f16!), non_finite == 0.
+            runner_v.set_lambda(&queue, 1.0);
+            let _ = runner_v.dispatch_timed(&device, &queue);
+            let out_1_f16 = runner_v.readback_output_hdr_f16(&device, &queue);
+            let mut max_unlock_delta = 0.0_f32;
+            for i in 0..vn {
+                for c in 0..3 {
+                    let v = f16_to_f32(out_1_f16[i][c]);
+                    if !v.is_finite() {
+                        non_finite += 1;
+                    }
+                }
+                if is_locked_px[i] {
+                    assert_eq!(
+                        out_1_f16[i], hdr_f16[i],
+                        "scale={scale:?} locked text/UI pixel {i} must be bit-exact f16"
+                    );
+                    for c in 0..3 {
+                        let d = (f16_to_f32(out_1_f16[i][c]) - f16_to_f32(hdr_f16[i][c])).abs();
+                        max_lock_drift = max_lock_drift.max(d);
+                    }
+                } else if i >= 2 {
+                    for c in 0..3 {
+                        let d = (f16_to_f32(out_1_f16[i][c]) - f16_to_f32(hdr_f16[i][c])).abs();
+                        max_unlock_delta = max_unlock_delta.max(d);
+                    }
                 }
             }
-            if is_locked_px[i] {
-                for c in 0..3 {
-                    assert_eq!(
-                        out_1[i][c].to_bits(),
-                        hdr[i][c].to_bits(),
-                        "locked text/UI pixel {i} ch {c} must be bit-exact"
+            assert_eq!(non_finite, 0, "scale={scale:?} must emit zero non-finite values");
+            assert_eq!(max_lock_drift, 0.0, "scale={scale:?} locked_text_drift must be 0.000000");
+            assert!(
+                max_unlock_delta > 1e-4,
+                "scale={scale:?} unlocked residual must be active (got {max_unlock_delta})"
+            );
+        }
+
+        // 2. Depth/normal discontinuity guard for Quarter (4x) bilateral upsample:
+        //    foreground depth=2.0 (hdr=4.0, strong residual) next to background depth=40.0 (hdr=1.0).
+        //    At x=16, bilinear interpolation is 50/50 between fg cell (lx=3, sx=14) and bg cell (lx=4, sx=18),
+        //    so bilateral weights MUST reject lx=3 and match pure bg cell center x=18 (< 1e-4)!
+        {
+            let dw = 32u32;
+            let dh = 16u32;
+            let dn = (dw * dh) as usize;
+            let mut dhdr = Vec::with_capacity(dn);
+            let mut dsurfs = Vec::with_capacity(dn);
+            for y in 0..dh {
+                for x in 0..dw {
+                    let fg = x < 16;
+                    dhdr.push(if fg { [4.0, 4.0, 4.0, 1.0] } else { [1.0, 1.0, 1.0, 1.0] });
+                    let s = RaysHouseSurface {
+                        pos_depth: [x as f32, y as f32, 0.0, if fg { 2.0 } else { 40.0 }],
+                        normal_roughness: if fg { [0.0, 0.0, 1.0, 0.4] } else { [1.0, 0.0, 0.0, 0.8] },
+                        albedo_metallic: [0.5, 0.5, 0.5, 0.0],
+                        motion_flags_id: [0.0, 0.0, f32::from_bits(0), 1.0],
+                    };
+                    dsurfs.push(PixSomaV2SurfaceCompact::from_surface(&s));
+                }
+            }
+            let mut edge_vals = vec![0.0_f32; PIXSOMA_V2_PARAM_COUNT];
+            edge_vals[1360] = 0.5;
+            edge_vals[1361] = 0.5;
+            edge_vals[1362] = 0.5;
+            let edge_weights =
+                PixSomaV2Weights::from_f32_slice(&edge_vals).expect("exact 1,368 scalars");
+            let mut qr =
+                PixSomaV2GpuRunner::new_with_scale(&device, dw, dh, &edge_weights, PixSomaV2Scale::Quarter);
+            qr.upload_frame(&queue, &dhdr, &dsurfs);
+            qr.set_lambda(&queue, 1.0);
+            let _ = qr.dispatch_timed(&device, &queue);
+            let out_q = qr.readback_output_hdr(&device, &queue);
+            let fg_delta = out_q[(8 * dw + 14) as usize][0] - 4.0;
+            let bg_edge_delta = out_q[(8 * dw + 16) as usize][0] - 1.0;
+            let bg_center_delta = out_q[(8 * dw + 18) as usize][0] - 1.0;
+            assert!(
+                (fg_delta - bg_center_delta).abs() > 0.3,
+                "test requires distinct fg vs bg residuals (fg_d={fg_delta:.4}, bg_d={bg_center_delta:.4})"
+            );
+            assert!(
+                (bg_edge_delta - bg_center_delta).abs() < 1e-4,
+                "quarter-res bilateral upsample leaked foreground residual across depth/normal edge: \
+                 fg_d={fg_delta:.4} bg_edge_d={bg_edge_delta:.4} bg_center_d={bg_center_delta:.4}"
+            );
+        }
+
+        // 2b. Codex P2 regression tests:
+        // (i) Finite HDR > f16::MAX (90_000.0) clamps to 65_504.0 (zero Inf) through upload_frame
+        //     and lambda==0 raw passthrough / locked text passthrough, and upload_frame_f16 sanitizes raw Inf/NaN.
+        {
+            let sw = 8u32;
+            let sh = 8u32;
+            let sn = (sw * sh) as usize;
+            let mut shdr = vec![[90_000.0_f32, 90_000.0, 90_000.0, 1.0]; sn];
+            shdr[0] = [120_000.0, -90_000.0, f32::NAN, f32::INFINITY];
+            let ssurfs = vec![PixSomaV2SurfaceCompact::default(); sn];
+            let mut sr =
+                PixSomaV2GpuRunner::new_with_scale(&device, sw, sh, &weights, PixSomaV2Scale::Full);
+            sr.upload_frame(&queue, &shdr, &ssurfs);
+            sr.set_lambda(&queue, 0.0);
+            let _ = sr.dispatch_timed(&device, &queue);
+            let out_s = sr.readback_output_hdr(&device, &queue);
+            for (i, px) in out_s.iter().enumerate() {
+                for c in 0..4 {
+                    assert!(
+                        px[c].is_finite(),
+                        "upload_frame must clamp/sanitize pixel {i} ch {c}, got {}",
+                        px[c]
                     );
-                    max_lock_drift = max_lock_drift.max((out_1[i][c] - hdr[i][c]).abs());
                 }
-            } else if i >= 2 {
-                for c in 0..3 {
-                    max_unlock_delta = max_unlock_delta.max((out_1[i][c] - hdr[i][c]).abs());
-                }
+            }
+            assert_eq!(out_s[1][0], 65_504.0);
+            assert_eq!(out_s[1][1], 65_504.0);
+            assert_eq!(out_s[1][2], 65_504.0);
+            assert_eq!(out_s[0][0], 65_504.0);
+            assert_eq!(out_s[0][1], -65_504.0);
+            assert_eq!(out_s[0][2], 0.0);
+            assert_eq!(out_s[0][3], 0.0);
+
+            // upload_frame_f16 must sanitize pre-packed Inf/NaN lanes (0x7C00 / 0x7E00 / 0xFC00).
+            let raw_f16 = vec![[0x7C00_u16, 0xFC00_u16, 0x7E00_u16, f32_to_f16(1.0)]; sn];
+            sr.upload_frame_f16(&queue, &raw_f16, &ssurfs);
+            let _ = sr.dispatch_timed(&device, &queue);
+            let out_f16 = sr.readback_output_hdr(&device, &queue);
+            for (i, px) in out_f16.iter().enumerate() {
+                assert_eq!(px[0], 0.0, "upload_frame_f16 +Inf px {i} must sanitize to 0.0");
+                assert_eq!(px[1], 0.0, "upload_frame_f16 -Inf px {i} must sanitize to 0.0");
+                assert_eq!(px[2], 0.0, "upload_frame_f16 NaN px {i} must sanitize to 0.0");
+                assert_eq!(px[3], 1.0);
             }
         }
-        assert_eq!(non_finite, 0, "must emit zero non-finite values");
-        assert_eq!(max_lock_drift, 0.0, "locked_text_drift must be 0.000000");
-        assert!(
-            max_unlock_delta > 1e-4,
-            "unlocked residual must be active (got {max_unlock_delta})"
-        );
 
-        // 2. Real Apple Metal 1920x1080 GPU timestamp benchmark.
+        // (ii) Half/Quarter bilateral upsample with a single thin background pixel (depth=40.0)
+        //      surrounded by 4 active foreground taps (depth=2.0) with IDENTICAL normals must
+        //      reject all 4 taps and preserve the raw background pixel (0 drift).
+        for scale in [PixSomaV2Scale::Half, PixSomaV2Scale::Quarter] {
+            let tw = 16u32;
+            let th = 16u32;
+            let tn = (tw * th) as usize;
+            let thdr = vec![[1.0_f32, 1.0, 1.0, 1.0]; tn];
+            let mut tsurfs = Vec::with_capacity(tn);
+            // Choose a pixel guaranteed not to be a low-res cell center (lx*s + s/2) for both s=2 and s=4.
+            let bg_x = 8u32;
+            let bg_y = 8u32;
+            for y in 0..th {
+                for x in 0..tw {
+                    let is_bg = x == bg_x && y == bg_y;
+                    let s = RaysHouseSurface {
+                        pos_depth: [x as f32, y as f32, 0.0, if is_bg { 40.0 } else { 2.0 }],
+                        // Identical normals everywhere — ONLY depth distinguishes bg from the 4 fg taps!
+                        normal_roughness: [0.0, 0.0, 1.0, 0.4],
+                        albedo_metallic: [0.5, 0.5, 0.5, 0.0],
+                        motion_flags_id: [0.0, 0.0, f32::from_bits(SURFACE_FLAG_SSS_SKIN), 1.0],
+                    };
+                    tsurfs.push(PixSomaV2SurfaceCompact::from_surface(&s));
+                }
+            }
+            let mut vals = vec![0.0_f32; PIXSOMA_V2_PARAM_COUNT];
+            vals[1360] = std::f32::consts::LN_2;
+            vals[1361] = std::f32::consts::LN_2;
+            vals[1362] = std::f32::consts::LN_2;
+            let tw_weights = PixSomaV2Weights::from_f32_slice(&vals).expect("exact 1,368 scalars");
+            let mut tr = PixSomaV2GpuRunner::new_with_scale(&device, tw, th, &tw_weights, scale);
+            tr.upload_frame(&queue, &thdr, &tsurfs);
+            tr.set_surprise_ramp(&queue, 0.04, 0.28, 1.0);
+            tr.set_lambda(&queue, 1.0);
+            let _ = tr.dispatch_timed(&device, &queue);
+            let out_t = tr.readback_output_hdr_f16(&device, &queue);
+            let fg_px = out_t[(5 * tw + 5) as usize];
+            let bg_px = out_t[(bg_y * tw + bg_x) as usize];
+            assert!(
+                (f16_to_f32(fg_px[0]) - 2.6).abs() < 0.01,
+                "scale={scale:?} foreground must receive full residual (~2.6, got {})",
+                f16_to_f32(fg_px[0])
+            );
+            assert_eq!(
+                bg_px,
+                [f32_to_f16(1.0); 4],
+                "scale={scale:?} thin bg pixel (d=40) with 4 same-normal fg taps (d=2) must preserve raw 1.0 bit-exact, got {:?}",
+                bg_px.map(f16_to_f32)
+            );
+        }
+
+        // 3. Real Apple Metal 1920x1080 GPU timestamp benchmark across Full (1), Half (2), Quarter (4).
         let bw = 1920u32;
         let bh = 1080u32;
         let bn = (bw * bh) as usize;
         let mut bench_hdr = Vec::with_capacity(bn);
+        let mut dense_hdr = Vec::with_capacity(bn);
         let mut bench_surfs = Vec::with_capacity(bn);
         // Realistic 1080p B5 scene: ~15% surprise edges/hero silhouettes + flat background + locked HUD.
         for y in 0..bh {
@@ -5802,6 +6780,8 @@ mod tests {
                 };
                 let edge = 0.22 + detail;
                 bench_hdr.push([edge, edge * 0.95, edge * 1.05, 1.0]);
+                let dedge = if ((x / 16) + (y / 16)) % 2 == 0 { 0.65 } else { 0.22 };
+                dense_hdr.push([dedge, dedge * 0.95, dedge * 1.05, 1.0]);
                 let flags = if y < 64 && x < 256 {
                     SURFACE_FLAG_LOCKED_TEXT_OR_UI
                 } else {
@@ -5815,21 +6795,26 @@ mod tests {
                 });
             }
         }
-        let mut runner = PixSomaV2GpuRunner::new(&device, bw, bh, &weights);
-        runner.upload_frame(&queue, &bench_hdr, &bench_surfs);
-        runner.set_lambda(&queue, 1.0);
 
-        // Active-clock warmup burst (0 polls between encodes so Metal boosts to game-loop P-state).
-        let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("pixsoma_v2_warmup"),
-        });
-        for _ in 0..16 {
-            runner.encode_pass(&mut warm_enc, false);
-        }
-        queue.submit(std::iter::once(warm_enc.finish()));
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let bench_runner = |scale: PixSomaV2Scale, label: &str, dense: bool| {
+            let mut runner = PixSomaV2GpuRunner::new_with_scale(&device, bw, bh, &weights, scale);
+            runner.upload_frame(
+                &queue,
+                if dense { &dense_hdr } else { &bench_hdr },
+                &bench_surfs,
+            );
+            runner.set_lambda(&queue, 1.0);
 
-        let bench_once = |runner: &mut PixSomaV2GpuRunner, label: &str| {
+            // Active-clock warmup burst (0 polls between encodes so Metal boosts to game-loop P-state).
+            let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("pixsoma_v2_warmup"),
+            });
+            for _ in 0..16 {
+                runner.encode_pass(&mut warm_enc, false);
+            }
+            queue.submit(std::iter::once(warm_enc.finish()));
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
             let mut gpu_ms = Vec::with_capacity(25);
             let mut wall_ms = Vec::with_capacity(25);
             for _ in 0..25 {
@@ -5851,35 +6836,31 @@ mod tests {
                 let p99 = gpu_ms[gpu_ms.len() - 1];
                 let speedup = 344.317 / p50;
                 println!(
-                    "PIXSOMA_V2_BENCH_1080P[{label}]: gpu_ts min={min:.3} ms p50={p50:.3} ms p99={p99:.3} ms | \
+                    "PIXSOMA_V2_BENCH_1080P[{label}]: scale={} | gpu_ts min={min:.3} ms p50={p50:.3} ms p99={p99:.3} ms | \
                      wall p50={:.3} ms | weights={} B | workgroup={} B | resident_vram={resident_mib:.2} MiB | \
                      speedup_vs_t4={speedup:.1}x | locked_text_drift={max_lock_drift:.6} | non_finite={non_finite}",
+                    scale.factor(),
                     wall_ms[wall_ms.len() / 2],
                     runner.weight_buffer_bytes(),
                     PIXSOMA_V2_WORKGROUP_BYTES,
                 );
             } else {
                 println!(
-                    "PIXSOMA_V2_BENCH_1080P[{label}]: (no timestamp query) wall min={:.3} ms p50={:.3} ms p99={:.3} ms | \
+                    "PIXSOMA_V2_BENCH_1080P[{label}]: scale={} | (no timestamp query) wall min={:.3} ms p50={:.3} ms p99={:.3} ms | \
                      resident_vram={resident_mib:.2} MiB",
+                    scale.factor(),
                     wall_ms[0],
                     wall_ms[wall_ms.len() / 2],
                     wall_ms[wall_ms.len() - 1],
                 );
             }
         };
-        bench_once(&mut runner, "sparse_b5_15pct");
 
-        // Also benchmark 100%-dense worst case (every tile active).
-        let mut dense_hdr = Vec::with_capacity(bn);
-        for y in 0..bh {
-            for x in 0..bw {
-                let edge = if ((x / 16) + (y / 16)) % 2 == 0 { 0.65 } else { 0.22 };
-                dense_hdr.push([edge, edge * 0.95, edge * 1.05, 1.0]);
-            }
-        }
-        runner.upload_frame(&queue, &dense_hdr, &bench_surfs);
-        bench_once(&mut runner, "dense_100pct");
+        bench_runner(PixSomaV2Scale::Full, "full_sparse_b5_15pct", false);
+        bench_runner(PixSomaV2Scale::Full, "full_dense_100pct", true);
+        bench_runner(PixSomaV2Scale::Half, "half_sparse_b5_15pct", false);
+        bench_runner(PixSomaV2Scale::Quarter, "quarter_sparse_b5_15pct", false);
+        bench_runner(PixSomaV2Scale::Quarter, "quarter_dense_100pct", true);
     }
 
     #[test]
@@ -5938,26 +6919,35 @@ mod tests {
         let n = (w * h) as usize;
         let hdr = vec![[1.0_f32, 1.0, 1.0, 1.0]; n];
         let surfs = vec![PixSomaV2SurfaceCompact::default(); n];
-        let mut runner = PixSomaV2GpuRunner::new(&device, w, h, &weights);
-        runner.upload_frame(&queue, &hdr, &surfs);
 
         // Codex exact numeric case: raw=1.0, lambda=1.0, delta_log=ln(2), log_ratio=0.0, w=0.5
         // Decode first: lin = exp(ln(2)+ln(2)) - 1 = 3.0; ratio = 1.0; pred = 0.8*3.0 + 0.2*1.0 = 2.6
         // Blend after:  out = 1.0 + 0.5 * (2.6 - 1.0) = 1.8 (NOT ~1.663 from scaling inside exp!)
-        for (weight, expected) in [(0.5_f32, 1.8_f32), (0.25_f32, 1.4_f32), (1.0_f32, 2.6_f32)] {
-            runner.set_surprise_ramp(&queue, 0.04, 0.28, weight);
-            runner.set_lambda(&queue, 1.0);
-            let _ = runner.dispatch_timed(&device, &queue);
-            let out = runner.readback_output_hdr(&device, &queue);
-            let center = out[(8 * w + 8) as usize];
-            for c in 0..3 {
-                assert!(
-                    (center[c] - expected).abs() < 1e-4,
-                    "feather weight={weight} ch={c}: expected {expected:.6}, got {:.6} (old buggy w=0.5 gave ~1.662742)",
-                    center[c]
-                );
+        for scale in [PixSomaV2Scale::Full, PixSomaV2Scale::Half, PixSomaV2Scale::Quarter] {
+            let mut runner = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, scale);
+            runner.upload_frame(&queue, &hdr, &surfs);
+            for (weight, expected) in [(0.5_f32, 1.8_f32), (0.25_f32, 1.4_f32), (1.0_f32, 2.6_f32)] {
+                let expected_f16 = f16_to_f32(f32_to_f16(expected));
+                runner.set_surprise_ramp(&queue, 0.04, 0.28, weight);
+                runner.set_lambda(&queue, 1.0);
+                let _ = runner.dispatch_timed(&device, &queue);
+                let out = runner.readback_output_hdr(&device, &queue);
+                let center = out[(8 * w + 8) as usize];
+                for c in 0..3 {
+                    // Within 1 f16 ULP (~9.8e-4 in [1.0, 2.0)) of exact f32/f16 value (old buggy w=0.5 gave ~1.662742).
+                    assert!(
+                        (center[c] - expected_f16).abs() < 1.1e-3,
+                        "scale={scale:?} feather weight={weight} ch={c}: expected f16={expected_f16:.6} (f32={expected:.6}), got {:.6}",
+                        center[c]
+                    );
+                    assert!(
+                        (center[c] - expected).abs() < 1.5e-3,
+                        "scale={scale:?} feather weight={weight} ch={c}: got {:.6}, expected {expected:.6} (old buggy w=0.5 gave ~1.662742)",
+                        center[c]
+                    );
+                }
+                assert_eq!(center[3], 1.0);
             }
-            assert_eq!(center[3], 1.0);
         }
     }
 }

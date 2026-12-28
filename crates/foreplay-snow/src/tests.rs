@@ -694,3 +694,232 @@ fn melt_water_goes_into_the_soil_where_the_snow_stood() {
     assert!(sat(&shared) > before + 0.02);
     assert!(!shared.map.changed_since(&mut seen).is_empty());
 }
+
+fn decode_f16(bits: u16) -> f32 {
+    let sign = if (bits & 0x8000) != 0 { -1.0 } else { 1.0 };
+    let exp = ((bits >> 10) & 0x1f) as i32;
+    let frac = (bits & 0x3ff) as f32;
+    if exp == 0 {
+        sign * frac * 2.0f32.powi(-24)
+    } else if exp == 31 {
+        if frac == 0.0 {
+            sign * f32::INFINITY
+        } else {
+            f32::NAN
+        }
+    } else {
+        sign * (1.0 + frac / 1024.0) * 2.0f32.powi(exp - 15)
+    }
+}
+
+#[test]
+fn signed_half_preserves_refrozen_ice_and_nonneg_bits() {
+    let old_nonneg_half = |x: f32| -> u16 {
+        let b = x.max(0.0).to_bits();
+        let e = (b >> 23) as i32 - 112;
+        if e <= 0 {
+            0
+        } else {
+            ((e as u32) << 10 | (b >> 13) & 0x3ff).min(0x7bff) as u16 + ((b >> 12) & 1) as u16
+        }
+    };
+    for x in [
+        0.0f32,
+        1e-8,
+        5e-5,
+        6.103_515_6e-5,
+        0.001,
+        0.05,
+        0.1,
+        0.2,
+        0.35,
+        0.5,
+        0.6,
+        0.75,
+        0.9,
+        1.0,
+        1.5,
+        4.0,
+        100.0,
+        65504.0,
+        65519.0,
+    ] {
+        assert_eq!(half(x), old_nonneg_half(x), "non-negative mismatch at {x}");
+    }
+    assert_eq!(half(-0.0), 0);
+    assert_eq!(half(f32::NAN), 0);
+    assert_eq!(half(65520.0), 0x7bff);
+    assert_eq!(half(-65520.0), 0xfbff);
+    assert_eq!(half(f32::INFINITY), 0x7bff);
+    assert_eq!(half(f32::NEG_INFINITY), 0xfbff);
+
+    let mut f = Field::new(Grid::new(32, 0.02));
+    assert_eq!(f.wet_channel(0), 0.0);
+    f.liq = vec![0.0; f.h.len()];
+    f.ice = vec![0.0; f.h.len()];
+    f.ice[7] = 0.75;
+    let w_ice = decode_f16(half(f.wet_channel(7)));
+    assert!(
+        w_ice < -0.74 && w_ice > -0.76,
+        "negative -ice must round-trip through half(): got {w_ice}"
+    );
+    let crusted = smooth(0.2, 0.9, -w_ice);
+    assert!(crusted > 0.7, "surface.wgsl crusted must activate: {crusted}");
+
+    f.liq[7] = 0.25;
+    let w_liq = decode_f16(half(f.wet_channel(7)));
+    assert!(w_liq > 0.24 && w_liq < 0.26, "liquid wins over ice: {w_liq}");
+    assert_eq!(smooth(0.2, 0.9, -w_liq), 0.0);
+
+    for ice in [0.05f32, 0.2, 0.5, 0.6, 0.8, 0.95, 1.0] {
+        let got = decode_f16(half(-ice));
+        assert!(
+            got < 0.0 && (got + ice).abs() <= 1e-3,
+            "negative -{ice} decode mismatch: {got}"
+        );
+    }
+}
+
+#[test]
+fn snowfall_wind_shelters_lee_and_conserves_total_mass() {
+    let make = || {
+        let mut s = Snow::new(Detail {
+            cells: 128,
+            ..Detail::BROWSER
+        });
+        let Grid { gn, cell, half: hf, .. } = s.f.g;
+        let rho = props(-6.0).fresh_rho;
+        s.f.temp = -6.0;
+        for j in 0..gn {
+            for i in 0..gn {
+                let k = j * gn + i;
+                let x = i as f32 * cell - hf;
+                let dx = x - 0.55;
+                s.f.ground[k] = 0.0;
+                s.f.h[k] = 0.40 + 0.20 * (-dx * dx / 0.12).dexp();
+                s.f.rho[k] = rho;
+                s.f.loose[k] = 0.0;
+            }
+        }
+        s.f.stamp_foot(-0.45, 0.0, 0.0, 0.31, 0.115, 60.0, 1);
+        s.start_mass = s.f.mass();
+        s
+    };
+    let avg_dh = |before: &[f32], s: &Snow, x0: f32, x1: f32, z0: f32, z1: f32| -> f32 {
+        let Grid { gn, cell, half: hf, .. } = s.f.g;
+        let (mut sum, mut n) = (0.0f64, 0usize);
+        for j in 0..gn {
+            let z = j as f32 * cell - hf;
+            if z < z0 || z > z1 {
+                continue;
+            }
+            for i in 0..gn {
+                let x = i as f32 * cell - hf;
+                if x < x0 || x > x1 {
+                    continue;
+                }
+                let k = j * gn + i;
+                sum += (s.f.h[k] - before[k]) as f64;
+                n += 1;
+            }
+        }
+        assert!(n > 0);
+        (sum / n as f64) as f32
+    };
+
+    let mut s = make();
+    let before = s.f.h.clone();
+    let m0 = s.total();
+    let mut rng = Rng(42);
+    let kg_m2 = 2.0;
+    let field_area = (s.f.g.gn * s.f.g.gn) as f64 * s.f.g.area as f64;
+    let expected_kg = kg_m2 as f64 * field_area;
+    let added = s.snowfall_wind(kg_m2, &mut rng, 16, [6.0, 0.0]);
+    close(added, expected_kg, expected_kg * 1e-5);
+    close(s.total() - m0, expected_kg, expected_kg * 1e-5);
+    close(s.ledger().drift, 0.0, expected_kg * 1e-6);
+
+    let lee = avg_dh(&before, &s, -0.48, -0.42, -0.06, 0.06);
+    let ridge = avg_dh(&before, &s, 0.51, 0.59, -0.06, 0.06);
+    let flat = avg_dh(&before, &s, -0.96, -0.84, 0.54, 0.66);
+    let ratio = lee / ridge;
+    assert!(
+        ratio > 2.0 && lee > flat * 2.0,
+        "expected lee fill >2x ridge & flat under wind: lee={lee:.5} ridge={ridge:.5} flat={flat:.5} ratio={ratio:.2}x"
+    );
+
+    // Zero wind keeps uniform noise pattern while conserving total mass (including partial tile sweep).
+    let mut z = make();
+    let z_before = z.f.h.clone();
+    let zm0 = z.total();
+    let z_added = z.snowfall_wind(kg_m2, &mut Rng(42), 16, [0.0, 0.0]);
+    close(z_added, expected_kg, expected_kg * 1e-5);
+    close(z.total() - zm0, expected_kg, expected_kg * 1e-5);
+    close(z.ledger().drift, 0.0, expected_kg * 1e-6);
+    let z_lee = avg_dh(&z_before, &z, -0.48, -0.42, -0.06, 0.06);
+    let z_ridge = avg_dh(&z_before, &z, 0.51, 0.59, -0.06, 0.06);
+    assert!(
+        z_lee / z_ridge < 1.5,
+        "zero wind must not show strong lee bias: {z_lee:.5} vs {z_ridge:.5}"
+    );
+
+    let p_m0 = z.total();
+    let p_exp = 1.0 * field_area;
+    let p_added = z.snowfall_wind(1.0, &mut Rng(7), 4, [6.0, -3.0]);
+    close(p_added, p_exp, p_exp * 1e-5);
+    close(z.total() - p_m0, p_exp, p_exp * 1e-5);
+    close(z.ledger().drift, 0.0, p_exp * 1e-5);
+
+    // Non-positive / NaN / zero-tile calls are no-ops.
+    let before_noop = z.total();
+    assert_eq!(z.snowfall_wind(0.0, &mut Rng(1), 4, [6.0, 0.0]), 0.0);
+    assert_eq!(z.snowfall_wind(-1.0, &mut Rng(1), 4, [6.0, 0.0]), 0.0);
+    assert_eq!(z.snowfall_wind(f32::NAN, &mut Rng(1), 4, [6.0, 0.0]), 0.0);
+    assert_eq!(z.snowfall_wind(1.0, &mut Rng(1), 0, [6.0, 0.0]), 0.0);
+    assert_eq!(z.total(), before_noop);
+}
+
+#[cfg(not(feature = "render"))]
+#[test]
+fn shaders_translate_for_a_mac_default_features() {
+    use naga::{back::msl, front::wgsl, proc::BoundsCheckPolicies, valid};
+    let shaders = |fine: bool| {
+        let common = include_str!("render/shaders/common.wgsl").replace(
+            "//HEIGHT",
+            if fine {
+                "fn height(x: vec2f) -> f32 { return textureSampleLevel(height_t, lin_s, huv(x), 0.).r; }"
+            } else {
+                "fn height(x: vec2f) -> f32 { let q = clamp((x + g.ground.z) / g.ground.y, vec2f(0.), vec2f(g.ground.x - 1.001)); let i = vec2i(q); let f = fract(q);
+                    return mix(mix(textureLoad(height_t, i, 0).r, textureLoad(height_t, i + vec2i(1, 0), 0).r, f.x), mix(textureLoad(height_t, i + vec2i(0, 1), 0).r, textureLoad(height_t, i + vec2i(1, 1), 0).r, f.x), f.y); }"
+            },
+        );
+        let light = include_str!("render/shaders/light.wgsl");
+        let lit = |s: &str| [&common, light, s].concat();
+        [
+            ("snow surfaces", [&common, light, include_str!("render/shaders/surface.wgsl"), include_str!("render/shaders/machine.wgsl")].concat()),
+            ("snow powder", lit(include_str!("render/shaders/powder.wgsl"))),
+            ("snow shadows", [&common, include_str!("render/shaders/needle_depth.wgsl")].concat()),
+            ("snow finishing", include_str!("render/shaders/post.wgsl").into()),
+            ("snow distance", include_str!("render/shaders/resolve.wgsl").into()),
+        ]
+    };
+    for (name, s) in [true, false].into_iter().flat_map(shaders) {
+        let m = wgsl::parse_str(&s).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&s)));
+        let info =
+            valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::empty())
+                .validate(&m)
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let o = msl::Options {
+            lang_version: (2, 4),
+            fake_missing_bindings: true,
+            bounds_check_policies: BoundsCheckPolicies::default(),
+            ..Default::default()
+        };
+        let (out, info) = msl::write_string(&m, &info, &o, &msl::PipelineOptions::default())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(out.contains("metal_stdlib"));
+        for (e, r) in m.entry_points.iter().zip(info.entry_point_names) {
+            assert!(r.is_ok(), "{name}, {}: {r:?}", e.name);
+        }
+    }
+}

@@ -439,12 +439,14 @@ pub struct Seen {
 #[derive(Clone, Debug)]
 enum Ground {
     /// Grown from the seed, with so many homes each. Inner quarters reuse up to
-    /// 24 static templates (`t % lcm(6, 8)`) with precomputed Dijkstra tables.
+    /// 24 static templates (`t % lcm(6, 8)`) with precomputed Dijkstra tables;
+    /// outer quarters share one precomputed road-way template.
     Grown {
         seed: u64,
         of: usize,
         homes: usize,
         inner: Arc<Vec<Land>>,
+        outer: Option<Arc<Land>>,
     },
     /// Cut from a game's own map.
     Given(Arc<Vec<Land>>),
@@ -458,7 +460,8 @@ impl Ground {
                 of,
                 homes,
                 inner,
-            } => land_cached(*seed, i, *of, *homes, inner),
+                outer,
+            } => land_cached(*seed, i, *of, *homes, inner, outer.as_deref()),
             Self::Given(all) => all[i].clone(),
         }
     }
@@ -531,10 +534,29 @@ fn land(seed: u64, i: usize, of: usize, homes: usize) -> Land {
 }
 
 /// Clones a pre-built inner template when available (`!outer`), avoiding
-/// re-generating, sorting, and re-running Dijkstra every day.
-fn land_cached(seed: u64, i: usize, of: usize, homes: usize, inner: &[Land]) -> Land {
-    if is_outer(i, of) || inner.len() <= i % 24 {
-        return land(seed, i, of, homes);
+/// re-generating, sorting, and re-running Dijkstra every day. Outer quarters
+/// keep their own jittered wild positions while reusing the shared `outer`
+/// Dijkstra tables and warming `near_tbl` / `kind_ranges`.
+fn land_cached(
+    seed: u64,
+    i: usize,
+    of: usize,
+    homes: usize,
+    inner: &[Land],
+    outer: Option<&Land>,
+) -> Land {
+    if is_outer(i, of) {
+        let mut l = land(seed, i, of, homes);
+        match outer {
+            Some(tpl) => l.warm_ways_from(tpl),
+            None => l.warm_ways(),
+        }
+        return l;
+    }
+    if inner.len() <= i % 24 {
+        let mut l = land(seed, i, of, homes);
+        l.warm_ways();
+        return l;
     }
     let (x, y) = spiral(i);
     let span = Land::span(homes);
@@ -592,11 +614,17 @@ impl City {
                 l
             })
             .collect();
+        let outer = (quarters > 0).then(|| {
+            let mut l = Land::quarter(seed, 0, homes, Vec2::ZERO, true);
+            l.warm_ways();
+            Arc::new(l)
+        });
         let ground = Ground::Grown {
             seed,
             of: quarters,
             homes,
             inner: Arc::new(inner),
+            outer,
         };
         Self::found(seed, quarters, ground, |i| {
             let (x, y) = spiral(i);

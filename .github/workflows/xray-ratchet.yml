@@ -1,0 +1,34 @@
+name: Frame-call xray ratchet
+
+on:
+  pull_request:
+    paths:
+      - "crates/**/*.rs"
+      - "scripts/frame_call_xray.py"
+      - "scripts/tests/test_frame_call_xray.py"
+      - ".github/workflows/xray-ratchet.yml"
+  push:
+    branches: [master]
+    paths:
+      - "crates/**/*.rs"
+      - "scripts/frame_call_xray.py"
+      - "scripts/tests/test_frame_call_xray.py"
+      - ".github/workflows/xray-ratchet.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  xray-ratchet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run frame-call-xray unit tests
+        run: python3 -m unittest scripts/tests/test_frame_call_xray.py -v
+      - name: Enforce zero-regression strict categories (#948)
+        run: >
+          python3 scripts/frame_call_xray.py
+          --strict-categories egui_input_clone,egui_image_delta_full,ecs_remove_insert_resource,rapier_swap_to_port_faithful_in_step,rayshouse_soma_lobe_dead_bake,rayshouse_ht_cached_bg_usage
+          --json -
+          > /dev/null
