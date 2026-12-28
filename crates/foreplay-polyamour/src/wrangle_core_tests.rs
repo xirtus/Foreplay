@@ -385,9 +385,11 @@ fn maths_match_reference_values() {
 }
 
 #[test]
-fn rem_and_mod_use_single_rounding_fma() {
-    // Regression witnesses where Metal FMA contraction of `a - b * q` diverges by >10,000 ULPs
-    // from unfused two-rounding CPU arithmetic (points 7621 and 6727 in the 10k sweep).
+fn rem_and_mod_match_exact_ieee_f32_across_rounding_and_large_ratios() {
+    // Regression witnesses covering:
+    // - Metal FMA contraction divergence (points 7621 and 6727 in the 10k sweep)
+    // - Quotient rounding up to an integer (`0.5 % 0.1` previously gave `-7.4505806e-9`)
+    // - Large ratios where `a / b` loses integer precision (`1e8 % 0.1` gave `-1.4901161`)
     let run_pair = |src: &str, a: f32, b: f32| -> f32 {
         let mut g = GeoDetail::new();
         g.ensure_attr(AttrDomain::Point, "P", AttrType::Vec3, AttrInterpRule::Lerp);
@@ -398,41 +400,77 @@ fn rem_and_mod_use_single_rounding_fma() {
         vec3(&g, "out", 0)[0]
     };
 
-    for (a, b) in [
+    let cases = [
         (8.908_58_f32, 0.001_626_491_5_f32),
-        (0.3_f32, 0.1_f32),
-        (-0.3_f32, 0.1_f32),
-        (0.3_f32, -0.1_f32),
-        (-0.3_f32, -0.1_f32),
-    ] {
-        // Compute with the same f32 quotient so we specifically verify single-rounding FMA.
-        let q = (a / b).trunc();
-        let want = (f64::from(a) - f64::from(b) * f64::from(q)) as f32;
-        assert_eq!(wm::Fn2::Rem.eval(a, b).to_bits(), want.to_bits(), "Fn2::Rem({a}, {b})");
-        assert_eq!(run_pair("@out = @P.x % @P.y;", a, b).to_bits(), want.to_bits(), "rem({a}, {b})");
-    }
-
-    for (a, b) in [
         (-4.220_291_6_f32, 0.703_385_7_f32),
         (0.3_f32, 0.1_f32),
         (-0.3_f32, 0.1_f32),
         (0.3_f32, -0.1_f32),
-    ] {
-        // Compute with the same f32 quotient so we specifically verify single-rounding FMA.
-        let q = (a / b).floor();
-        let want = (f64::from(a) - f64::from(b) * f64::from(q)) as f32;
-        assert_eq!(
-            run_pair("@out = mod(@P.x, @P.y);", a, b).to_bits(),
-            want.to_bits(),
-            "mod({a}, {b})"
+        (-0.3_f32, -0.1_f32),
+        (0.5_f32, 0.1_f32),
+        (-0.5_f32, 0.1_f32),
+        (0.5_f32, -0.1_f32),
+        (-0.5_f32, -0.1_f32),
+        (1.0_f32, 0.1_f32),
+        (1e8_f32, 0.1_f32),
+        (-1e8_f32, 0.1_f32),
+        (1e8_f32, -0.1_f32),
+        (-1e8_f32, -0.1_f32),
+        (1e10_f32, 0.1_f32),
+        (1e20_f32, 0.1_f32),
+        (1e-6_f32, 1e-7_f32),
+        (0.1_f32, 0.1_f32),
+        (0.0_f32, 0.1_f32),
+        (-0.0_f32, 0.1_f32),
+        (3.4e38_f32, 1.000_1e-12_f32),
+    ];
+
+    for (a, b) in cases {
+        let want_rem = a % b;
+        let got_fn2 = wm::Fn2::Rem.eval(a, b);
+        let got_rem = run_pair("@out = @P.x % @P.y;", a, b);
+        let expected_rem = if want_rem == 0.0 { 0.0 } else { want_rem };
+        assert_eq!(got_fn2.to_bits(), expected_rem.to_bits(), "Fn2::Rem({a}, {b})");
+        assert_eq!(got_rem.to_bits(), expected_rem.to_bits(), "rem({a}, {b})");
+        assert!(got_rem.abs() < b.abs(), "rem({a}, {b}) = {got_rem} out of range");
+        assert!(
+            got_rem == 0.0 || got_rem.is_sign_positive() == a.is_sign_positive(),
+            "rem({a}, {b}) = {got_rem} wrong sign"
+        );
+
+        let want_mod = if expected_rem != 0.0 && (expected_rem < 0.0) != (b < 0.0) {
+            expected_rem + b
+        } else {
+            expected_rem
+        };
+        let got_mod = run_pair("@out = mod(@P.x, @P.y);", a, b);
+        assert_eq!(got_mod.to_bits(), want_mod.to_bits(), "mod({a}, {b})");
+        assert!(got_mod.abs() < b.abs(), "mod({a}, {b}) = {got_mod} out of range");
+        assert!(
+            got_mod == 0.0 || got_mod.is_sign_positive() == b.is_sign_positive(),
+            "mod({a}, {b}) = {got_mod} wrong sign"
         );
     }
 
+    // Small/zero/non-finite divisors safely yield 0.0 instead of NaN or hanging.
+    for (a, b) in [
+        (5.0_f32, 0.0_f32),
+        (5.0_f32, 1e-15_f32),
+        (f32::INFINITY, 0.1_f32),
+        (1.0_f32, f32::INFINITY),
+        (f32::NAN, 0.1_f32),
+    ] {
+        assert_eq!(wm::Fn2::Rem.eval(a, b), 0.0, "Fn2::Rem({a}, {b})");
+    }
+
     let wgsl = compile("@out = @P.x % @P.y;").unwrap().to_wgsl();
-    assert!(wgsl.contains("fma(-b, trunc(a / b), a)"), "w_rem must use explicit fma");
+    assert!(
+        wgsl.contains("fma(-y, q, x)") && wgsl.contains("cx << 23u"),
+        "w_rem must use exact hybrid reduction"
+    );
     let mod_wgsl = compile("@out = mod(@P.x, @P.y);").unwrap().to_wgsl();
     let body = mod_wgsl.split("fn cs_wrangle").nth(1).expect("cs_wrangle");
-    assert!(body.contains("fma("), "mod kernel body must use explicit fma");
+    assert!(body.contains("w_rem("), "mod kernel body must reuse w_rem");
 }
 
 #[test]
