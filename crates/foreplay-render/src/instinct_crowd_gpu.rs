@@ -1111,6 +1111,8 @@ fn main(
         store_out(row_base + 29u, 29u, a7.y, agent, is_active);
         store_out(row_base + 30u, 30u, a7.z, agent, is_active);
         store_out(row_base + 31u, 31u, a7.w, agent, is_active);
+        // Finish reading this tile's bias and scale before any lane replaces them.
+        workgroupBarrier();
     }
 }
 "#;
@@ -1150,12 +1152,15 @@ fn silu(x: f32) -> f32 {
     return x / (1.0 + exp(-xc));
 }
 
-fn load_in_norm(k: u32, agent: u32) -> f32 {
+fn load_in(k: u32, agent: u32) -> f32 {
     if (k >= u_layer.in_dim) {
         return 0.0;
     }
     let v = b_in[k * u_layer.agent_stride + agent];
-    return (v - b_norm[k]) * b_norm[u_layer.in_dim + k];
+    if (u_layer.apply_input_norm != 0u) {
+        return (v - b_norm[k]) * b_norm[u_layer.in_dim + k];
+    }
+    return v;
 }
 
 fn store_out(gr: u32, acc: f32, agent: u32) {
@@ -1233,7 +1238,7 @@ fn main(
         var wb = w_off + row_base;
         for (var kw = 0u; kw < num_kw; kw += 1u) {
             let k = kw * 2u;
-            let xv = vec2<f32>(load_in_norm(k, agent), load_in_norm(k + 1u, agent));
+            let xv = vec2<f32>(load_in(k, agent), load_in(k + 1u, agent));
             a0.x += dot(unpack2x16float(b_weights[wb + 0u]), xv);  a0.y += dot(unpack2x16float(b_weights[wb + 1u]), xv);
             a0.z += dot(unpack2x16float(b_weights[wb + 2u]), xv);  a0.w += dot(unpack2x16float(b_weights[wb + 3u]), xv);
             a1.x += dot(unpack2x16float(b_weights[wb + 4u]), xv);  a1.y += dot(unpack2x16float(b_weights[wb + 5u]), xv);
@@ -1249,13 +1254,7 @@ fn main(
         var wb = w_off + row_base;
         for (var kw = 0u; kw < num_kw; kw += 1u) {
             let k = kw * 2u;
-            var xv = vec2<f32>(0.0);
-            if (use_norm) {
-                xv = vec2<f32>(load_in_norm(k, agent), load_in_norm(k + 1u, agent));
-            } else {
-                if (k < u_layer.in_dim) { xv.x = b_in[k * stride + agent]; }
-                if ((k + 1u) < u_layer.in_dim) { xv.y = b_in[(k + 1u) * stride + agent]; }
-            }
+            let xv = vec2<f32>(load_in(k, agent), load_in(k + 1u, agent));
             if (n_rows > 0u)  { a0.x += dot(unpack2x16float(b_weights[wb + 0u]), xv); }
             if (n_rows > 1u)  { a0.y += dot(unpack2x16float(b_weights[wb + 1u]), xv); }
             if (n_rows > 2u)  { a0.z += dot(unpack2x16float(b_weights[wb + 2u]), xv); }
@@ -1612,5 +1611,65 @@ mod tests {
             InstinctGpuNetwork::from_fpinst03_bytes(FPINST03_MAGIC, WeightFormat::Int8RowScaled)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn gpu_matches_reference_across_padded_and_partial_tiles() {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            eprintln!("No GPU adapter available for Instinct parity");
+            return;
+        };
+        eprintln!("Instinct parity on {:?}", adapter.get_info().backend);
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
+            .expect("Instinct parity device");
+        let dims = [INSTINCT_IN_DIM, 65, 37, INSTINCT_OUT_DIM];
+        let mut bytes = FPINST03_MAGIC.to_vec();
+        for n in [FPINST03_VERSION, 0, dims.len() as u32]
+            .into_iter()
+            .chain(dims.map(|dim| dim as u32))
+            .chain([0])
+        {
+            bytes.extend(n.to_le_bytes());
+        }
+        let mean = (0..INSTINCT_IN_DIM).map(|i| (i as f32 - 5.0) / 16.0);
+        let scale = std::iter::repeat_n(0.75, INSTINCT_IN_DIM);
+        bytes.extend(mean.chain(scale).flat_map(f32::to_le_bytes));
+        for pair in dims.windows(2) {
+            let (input, output) = (pair[0], pair[1]);
+            for row in 0..output {
+                for col in 0..input {
+                    let value: f32 = if col == (row * 7 + 3) % input { 0.5 } else { 0.0 };
+                    bytes.extend(value.to_le_bytes());
+                }
+            }
+            for row in 0..output {
+                bytes.extend(((row as f32 - 35.0) / 128.0).to_le_bytes());
+            }
+        }
+        let inputs: Vec<_> = (0..65)
+            .map(|agent| std::array::from_fn(|i| ((agent * 7 + i * 17) % 103) as f32 / 32.0))
+            .collect();
+        for format in [WeightFormat::Int8RowScaled, WeightFormat::Fp16Packed] {
+            let net = InstinctGpuNetwork::from_fpinst03_bytes(&bytes, format).unwrap();
+            let runner = InstinctCrowdGpuRunner::new(&device, &queue, &net, inputs.len()).unwrap();
+            runner.upload_inputs(&queue, &inputs);
+            for _ in 0..3 {
+                let mut encoder = device.create_command_encoder(&Default::default());
+                runner.dispatch(&mut encoder, inputs.len());
+                queue.submit([encoder.finish()]);
+                let output = runner.read_outputs(&device, &queue, inputs.len()).unwrap();
+                for (input, actual) in inputs.iter().zip(output) {
+                    let expected = net.eval_cpu_reference_f32(input);
+                    assert!(actual.iter().all(|value| value.is_finite()));
+                    let error = actual
+                        .into_iter()
+                        .zip(expected)
+                        .map(|(actual, expected)| (actual - expected).abs())
+                        .fold(0.0_f32, f32::max);
+                    assert!(error < 1e-4, "{format:?} GPU/CPU error {error}");
+                }
+            }
+        }
     }
 }

@@ -595,27 +595,25 @@ def forward_film_np(
     s_vec: Any,
     layers: list[tuple[Any, Any]],
     adapters: list[tuple[Any, Any, Any]],
-    dtype: Any = None,
 ) -> Any:
-    """Reference forward pass matching FPINST03 (supports f32, fp16, or dequantized i8 weights)."""
-    cast = np.float32 if dtype is None else dtype
-    h = np.asarray(x_norm, dtype=cast)
-    s = np.asarray(s_vec, dtype=cast)
+    """FP32 forward pass with weights supplied at the desired precision."""
+    h = np.asarray(x_norm, dtype=np.float32)
+    s = np.asarray(s_vec, dtype=np.float32)
     n_layers = len(layers)
     for li, (w, b) in enumerate(layers):
-        wc = np.asarray(w, dtype=cast)
-        bc = np.asarray(b, dtype=cast)
+        wc = np.asarray(w, dtype=np.float32)
+        bc = np.asarray(b, dtype=np.float32)
         h = h @ wc.T + bc
         if li < n_layers - 1:
             if s.size > 0 and li < len(adapters):
                 p, g, bb = adapters[li]
-                pc = np.asarray(p, dtype=cast)
-                gc_ = np.asarray(g, dtype=cast)
-                bbc = np.asarray(bb, dtype=cast)
+                pc = np.asarray(p, dtype=np.float32)
+                gc_ = np.asarray(g, dtype=np.float32)
+                bbc = np.asarray(bb, dtype=np.float32)
                 z = s @ pc.T
-                h = h * (cast(1.0) + z @ gc_) + (z @ bbc)
-            h = exact_silu_np(h.astype(np.float32)).astype(cast)
-    return h.astype(np.float32)
+                h = h * (np.float32(1.0) + z @ gc_) + (z @ bbc)
+            h = exact_silu_np(h)
+    return h
 
 
 def evaluate_preset_precision_matrix_np(
@@ -631,6 +629,7 @@ def evaluate_preset_precision_matrix_np(
     xs = np.asarray(x_norm_val[:n], dtype=np.float32)
     ys = np.asarray(y_val[:n], dtype=np.float32)
 
+    layers_f16 = [(np.asarray(w, dtype=np.float16), b) for w, b in layers_f32]
     layers_i8 = []
     quant_stats: dict[str, Any] = {}
     for li, (w, b) in enumerate(layers_f32):
@@ -643,9 +642,9 @@ def evaluate_preset_precision_matrix_np(
     for preset_name in ("uncond", "fatigue", "superhero", "martial"):
         s_one = np.asarray(build_preset_style_list(preset_name), dtype=np.float32)
         sb = np.broadcast_to(s_one[None, :], (n, STYLE_DIM)).copy()
-        p_f32 = forward_film_np(xs, sb, layers_f32, adapters_f32, dtype=np.float32)
-        p_f16 = forward_film_np(xs, sb, layers_f32, adapters_f32, dtype=np.float16)
-        p_i8 = forward_film_np(xs, sb, layers_i8, adapters_f32, dtype=np.float32)
+        p_f32 = forward_film_np(xs, sb, layers_f32, adapters_f32)
+        p_f16 = forward_film_np(xs, sb, layers_f16, adapters_f32)
+        p_i8 = forward_film_np(xs, sb, layers_i8, adapters_f32)
         per_preset[preset_name] = {
             "style_vec": [round(float(v), 3) for v in s_one],
             "f32_vs_gt": angular_error_stats_np(p_f32, ys),
