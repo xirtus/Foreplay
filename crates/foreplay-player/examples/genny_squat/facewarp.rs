@@ -14,6 +14,14 @@ use std::{ops::Range, path::Path};
 struct Key {
     frame: u32,
     offset: [[f32; 2]; 3],
+    #[serde(default)]
+    jaw_open_degrees: f32,
+}
+
+#[derive(Deserialize)]
+struct CameraKey {
+    frame: u32,
+    degrees: [f32; 3],
 }
 
 #[derive(Deserialize)]
@@ -25,6 +33,8 @@ struct Profile {
     peak_frame: u32,
     keys: Vec<Key>,
     upper: Option<UpperProfile>,
+    #[serde(default)]
+    camera: Vec<CameraKey>,
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -33,6 +43,7 @@ pub struct Metrics {
     pub displacement_mm: [[f32; 2]; 3],
     pub measured_reference: bool,
     pub moved_skin_vertices: usize,
+    pub jaw_open_degrees: f32,
     pub(super) upper: Option<UpperMetrics>,
 }
 
@@ -51,6 +62,8 @@ pub struct FaceWarp {
     offsets: [[f32; 2]; 3],
     speeds: [[f32; 2]; 3],
     upper: Option<UpperFace>,
+    gape: f32,
+    gape_speed: f32,
 }
 
 impl FaceWarp {
@@ -64,6 +77,17 @@ impl FaceWarp {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut profile: Profile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         profile.check()?;
+        if profile
+            .camera
+            .windows(2)
+            .any(|pair| pair[0].frame >= pair[1].frame)
+            || profile.camera.iter().any(|key| {
+                key.frame >= profile.frames
+                    || key.degrees.iter().any(|v| !(-45.0..=45.0).contains(v))
+            })
+        {
+            return Err("invalid FaceWarp camera track".into());
+        }
         let anchors = profile.anchors.map(|p| nearest(rest, Vec3::from_array(p)));
         let anchors = match anchors {
             [Some(cheek), Some(lip), Some(jaw)] => [cheek, lip, jaw],
@@ -95,12 +119,32 @@ impl FaceWarp {
         Ok(Self {
             profile,
             upper,
+            gape: 0.0,
+            gape_speed: 0.0,
             anchors,
             weights,
             mouth,
             offsets: [[0.0; 2]; 3],
             speeds: [[0.0; 2]; 3],
         })
+    }
+
+    pub fn camera(&self, frame: u32) -> [f32; 3] {
+        let keys = &self.profile.camera;
+        let Some(first) = keys.first() else {
+            return [0.0; 3];
+        };
+        let i = keys.partition_point(|key| key.frame < frame);
+        let angles = if i == 0 {
+            first.degrees
+        } else if let Some(b) = keys.get(i) {
+            let a = &keys[i - 1];
+            let t = (frame - a.frame) as f32 / (b.frame - a.frame) as f32;
+            std::array::from_fn(|j| a.degrees[j] + t * (b.degrees[j] - a.degrees[j]))
+        } else {
+            keys[i - 1].degrees
+        };
+        angles.map(f32::to_radians)
     }
 
     pub fn frames(&self) -> u32 {
@@ -160,14 +204,26 @@ impl FaceWarp {
         let lever = (chin.z - hinge.z).max(0.025);
         // V5 starts with the teeth together. Fix the closed limit so
         // the rebound cannot drive the lower teeth through the upper jaw.
-        let jaw_angle = (-self.offsets[2][1] / lever).clamp(0.0, 0.24);
+        let goal = self.profile.gape(frame).clamp(0.0, 12.0).to_radians();
+        spring_exact(&mut self.gape, &mut self.gape_speed, goal, 0.043, DT);
+        let track_angle = (-self.offsets[2][1] / lever).clamp(0.0, 0.24);
+        let jaw_angle = (track_angle + self.gape).min(0.32);
+        metrics.jaw_open_degrees = jaw_angle.to_degrees();
         let jaw_rotation = Quat::from_rotation_x(jaw_angle);
         let jaw_delta =
             |p: Vec3| hinge + jaw_rotation * (p - hinge) - p + Vec3::X * self.offsets[2][0];
         let cheek_jaw = jaw_delta(before[0]).xy() * self.profile.weights(before[0]).jaw;
-        let lip_jaw = jaw_delta(before[1]).xy() * self.profile.weights(before[1]).jaw;
+        let lip_point = before[1];
+        let tracked_lip = hinge + Quat::from_rotation_x(track_angle) * (lip_point - hinge)
+            - lip_point
+            + Vec3::X * self.offsets[2][0];
+        let lip_jaw = tracked_lip.xy() * self.profile.weights(lip_point).jaw;
         let cheek = (Vec2::from_array(self.offsets[0]) - cheek_jaw).extend(0.0);
-        let lip = (Vec2::from_array(self.offsets[1]) - lip_jaw).extend(0.0);
+        // The skin near the lower vermilion follows the extra aperture
+        // even where its general mandible weight fades toward the mouth seam.
+        let aperture =
+            (jaw_delta(lip_point) - tracked_lip) * (1.0 - self.profile.weights(lip_point).jaw);
+        let lip = (Vec2::from_array(self.offsets[1]) - lip_jaw).extend(0.0) + aperture;
         for &(i, w) in &self.weights {
             let v = &mut mesh.vertices[i];
             let p = Vec3::from_array(v.pos);
@@ -242,6 +298,19 @@ impl Profile {
         Ok(())
     }
 
+    fn gape(&self, frame: u32) -> f32 {
+        let next = self.keys.partition_point(|key| key.frame < frame);
+        if next == 0 {
+            return self.keys[0].jaw_open_degrees;
+        }
+        let Some(b) = self.keys.get(next) else {
+            return 0.0;
+        };
+        let a = self.keys[next - 1];
+        let t = (frame - a.frame) as f32 / (b.frame - a.frame) as f32;
+        a.jaw_open_degrees + (b.jaw_open_degrees - a.jaw_open_degrees) * t
+    }
+
     fn sample(&self, frame: u32) -> [[f32; 2]; 3] {
         let next = self.keys.partition_point(|k| k.frame < frame);
         if next == 0 {
@@ -310,15 +379,18 @@ mod tests {
             jaw_hinge: [0.0, 1.73, 0.04],
             peak_frame: 24,
             upper: None,
+            camera: Vec::new(),
             frames: 60,
             keys: vec![
                 Key {
                     frame: 0,
                     offset: [[0.0; 2]; 3],
+                    jaw_open_degrees: 0.0,
                 },
                 Key {
                     frame: 24,
                     offset: [[0.2; 2]; 3],
+                    jaw_open_degrees: 0.0,
                 },
             ],
         };

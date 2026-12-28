@@ -46,6 +46,7 @@ struct SkinWeight {
     index: usize,
     eye: usize,
     lid: Vec3,
+    upper_lid: Vec3,
     brow: Vec3,
     nose: f32,
     cheek: Vec3,
@@ -116,6 +117,12 @@ impl UpperFace {
                     Vec3::from_array(wink[index]) * mirror * weight
                 })
         };
+        let upper_lid_at = |p: Vec3, eye: usize| {
+            let center = eyes[eye] + Vec3::new(0.0, 0.12, 0.14) * span;
+            let w = patch(p - center, Vec3::new(0.29, 0.18, 0.35) * span)
+                * ((p.y - eyes[eye].y) / (0.085 * span)).clamp(0.0, 1.0);
+            Vec3::new(0.0, -0.049, 0.020) * (span * w)
+        };
         let brow_at = |p: Vec3, eye: usize| {
             let center =
                 eyes[eye] + Vec3::new(if eye == 0 { -0.10 } else { 0.10 }, 0.26, 0.27) * span;
@@ -132,19 +139,26 @@ impl UpperFace {
                 lid_samples[eye] = (index, lid.y);
             }
             let brow = brow_at(p, eye);
+            let upper_lid = upper_lid_at(p, eye);
             let nose = patch(p - nose, Vec3::new(0.33, 0.44, 0.59) * span);
             let core = patch(p - contact, Vec3::new(0.41, 0.41, 0.50) * span);
             let spread = patch(p - contact, Vec3::new(0.63, 0.63, 0.66) * span);
             let cheek = Vec3::new(
-                0.065 * core,
-                0.10 * spread - 0.04 * core,
-                0.060 * spread - 0.15 * core,
+                0.127 * core,
+                0.15 * spread - 0.055 * core,
+                0.080 * spread - 0.195 * core,
             ) * span;
-            if lid != Vec3::ZERO || brow != Vec3::ZERO || nose > 0.0 || cheek != Vec3::ZERO {
+            if lid != Vec3::ZERO
+                || upper_lid != Vec3::ZERO
+                || brow != Vec3::ZERO
+                || nose > 0.0
+                || cheek != Vec3::ZERO
+            {
                 skin.push(SkinWeight {
                     index,
                     eye,
                     lid,
+                    upper_lid,
                     brow,
                     nose,
                     cheek,
@@ -157,11 +171,13 @@ impl UpperFace {
             let eye = usize::from(p.x < 0.0);
             let lid = lid_at(p, eye, None);
             let brow = brow_at(p, eye);
-            if lid != Vec3::ZERO || brow != Vec3::ZERO {
+            let upper_lid = upper_lid_at(p, eye);
+            if lid != Vec3::ZERO || upper_lid != Vec3::ZERO || brow != Vec3::ZERO {
                 skin.push(SkinWeight {
                     index,
                     eye,
                     lid,
+                    upper_lid,
                     brow,
                     nose: 0.0,
                     cheek: Vec3::ZERO,
@@ -214,14 +230,17 @@ impl UpperFace {
             spring_exact(&mut self.state[i], &mut self.speed[i], goal, 0.031, DT);
         }
         let [left, right, nx, ny, brow, compression] = self.state;
-        let lid_amount = [left, right];
+        let lid_amount = [
+            (left + 0.22 * compression).min(0.98),
+            (right + 0.31 * compression).min(0.98),
+        ];
         let nose_delta = Vec3::new(nx, ny, 0.0) * self.span;
         let pos = |mesh: &Mesh, i: usize| Vec3::from_array(mesh.vertices[i].pos);
         let lids_before = self.lids.map(|i| pos(mesh, i).y);
         let nose_before = pos(mesh, self.nose);
         let cheek_before = pos(mesh, self.cheek);
         for w in &self.skin {
-            let delta = w.lid * lid_amount[w.eye]
+            let delta = (w.lid + w.upper_lid) * lid_amount[w.eye]
                 + w.brow * brow
                 + nose_delta * w.nose
                 + w.cheek * compression;
@@ -246,5 +265,7 @@ fn patch(delta: Vec3, radii: Vec3) -> f32 {
 fn brow_delta(p: Vec3, center: Vec3, eye: usize, span: f32) -> Vec3 {
     let sign = if eye == 0 { -1.0 } else { 1.0 };
     let weight = patch(p - center, Vec3::new(0.34, 0.25, 0.37) * span);
-    Vec3::new(sign * 0.073, -0.054, 0.024) * (weight * span)
+    // The brow's inner edge pulls towards the bridge while its tail stays attached.
+    let medial = (1.0 - (p.x.abs() - 0.19 * span).abs() / (0.38 * span)).clamp(0.0, 1.0);
+    Vec3::new(sign * 0.116, -0.082, 0.034) * (weight * medial * span)
 }

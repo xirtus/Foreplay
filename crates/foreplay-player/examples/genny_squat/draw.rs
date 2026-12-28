@@ -335,9 +335,16 @@ impl Draw {
             self.depth = Some((size.width, size.height, z));
         }
         let relative_y = if self.face_closeup { 0.922 } else { 0.46 };
-        let elevation = if self.face_closeup { 0.0 } else { 1.30 };
+        let (yaw, elevation, roll) = scene.facewarp.as_ref().map_or(
+            (yaw, if self.face_closeup { 0.0 } else { 1.30 }, 0.0),
+            |warp| {
+                let [yaw, pitch, roll] = warp.camera(scene.face_frame);
+                (yaw, pitch.tan() * 4.8, roll)
+            },
+        );
         let aim = Vec3::new(0.0, scene.ground + relative_y * scene.height, 0.05);
         let eye = aim + Vec3::new(yaw.sin() * 4.8, elevation, yaw.cos() * 4.8);
+        let up = bevy_math::Quat::from_axis_angle((eye - aim).normalize(), roll) * Vec3::Y;
         let aspect = size.width as f32 / size.height as f32;
         let half = if self.face_closeup {
             0.085 * scene.height
@@ -349,7 +356,7 @@ impl Draw {
             &self.camera,
             0,
             bytemuck::bytes_of(&Camera {
-                matrix: (clip * Mat4::look_at_rh(eye, aim, Vec3::Y)).to_cols_array_2d(),
+                matrix: (clip * Mat4::look_at_rh(eye, aim, up)).to_cols_array_2d(),
                 eye: eye.extend(1.0).to_array(),
                 layer: [
                     if view == View::Cutaway { 1.0 } else { 0.0 },

@@ -214,3 +214,9 @@ the independent eyelids, and the tear line and eyebrow groom follow the
 local skin. The last two controls shape visible brow movement and
 cheek indentation. They are animation controls. The receipt reports
 model displacement in millimetres, including the procedural cheek inset.
+
+For matched footage, the optional `camera` track contains ordered
+`{frame, degrees: [yaw, pitch, roll]}` keys. The camera interpolates between
+keys and holds the last key during recovery. A lower-face key may also
+include `jaw_open_degrees` for additional aperture read from the reference.
+Both inputs default to zero. Use the same camera track in both runs.
