@@ -880,6 +880,7 @@ impl World {
         soa.fear.clear();
         soa.joy.clear();
         soa.mood.clear();
+        soa.asleep.clear();
         soa.last_t.clear();
         soa.dirty_mask.clear();
 
@@ -893,10 +894,20 @@ impl World {
             let Soul::Person(pi) = b.soul else {
                 continue;
             };
+            let asleep = matches!(b.act, Act::Sleep | Act::Rest) && b.trip.is_none();
             let fear = b.fear.iter().map(|f| f.1).fold(0.0f32, f32::max);
             let p = &mut self.folk[pi as usize];
             let joy = p.mood_cached(now_f).clamp(0.0, 1.0);
-            soa.push(b.hunger, b.tired, p.lonely, p.bored, fear, joy, b.felt as f32);
+            soa.push_with_sleep(
+                b.hunger,
+                b.tired,
+                p.lonely,
+                p.bored,
+                fear,
+                joy,
+                b.felt as f32,
+                asleep,
+            );
         }
 
         let wakes = soa.sweep_feel_branchless(now as f32);
@@ -912,11 +923,11 @@ impl World {
         let at = at.max(self.now);
         if let Some(wheel) = self.phase_wheel.as_mut() {
             let at_s = f64::from(at);
-            if at_s >= wheel.now_s() {
+            if at_s > wheel.now_s() {
                 wheel.push_wake(id, at_s);
             } else {
                 // Invalidate any prior queued entry for `id` in the wheel, then schedule
-                // the exact earlier intra-bucket wake in `self.alarms`.
+                // the exact immediate or earlier intra-bucket wake in `self.alarms`.
                 wheel.push_wake(id, f64::INFINITY);
                 self.alarms.push(Reverse((at, b.stamp, id)));
             }
@@ -1727,5 +1738,66 @@ impl World {
                 self.note(What::DiedOut, id, None, Some(at), event, 0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod turbo_tests {
+    use super::*;
+
+    #[test]
+    fn alarm_at_wheel_now_routes_to_heap_and_invalidates_prior_wheel_entry() {
+        let mut w = World::small(7);
+        w.enable_turbo();
+        w.advance(HOUR);
+        let id = *w.people.first().expect("living citizen");
+        let now = w.now;
+        let wheel_now = w.phase_wheel.as_ref().expect("wheel").now_s();
+        assert_eq!(wheel_now, f64::from(now));
+
+        // Queue a future wake in the wheel, then override it with an immediate alarm at wheel.now_s().
+        w.alarm(id, now + 500);
+        let stale_before = w.phase_wheel.as_ref().expect("wheel").stats().2;
+        w.alarm(id, now);
+        let immediate_stamp = w.beings[id as usize].stamp;
+        assert!(
+            w.alarms
+                .iter()
+                .any(|Reverse((at, st, who))| *at == now && *st == immediate_stamp && *who == id),
+            "alarm at wheel.now_s() must route through heap fallback"
+        );
+
+        // events_until(now) must dispatch the immediate wake before exiting.
+        w.events_until(now);
+        assert!(
+            !w.alarms
+                .iter()
+                .any(|Reverse((_, st, who))| *st == immediate_stamp && *who == id),
+            "immediate wake at wheel.now_s() must be dispatched before events_until exits"
+        );
+
+        // Advancing past the superseded +500s wake must skip the invalidated wheel node.
+        let mut due = Vec::new();
+        w.phase_wheel
+            .as_mut()
+            .expect("wheel")
+            .advance_to(f64::from(now + 600), &mut due);
+        assert!(
+            due.iter().all(|d| d.agent_id != id),
+            "superseded wheel wake for citizen {id} must be invalidated, got {due:?}"
+        );
+        let stale_after = w.phase_wheel.as_ref().expect("wheel").stats().2;
+        assert!(stale_after > stale_before, "expected invalidated wheel entry to count as stale");
+    }
+
+    #[test]
+    fn sweep_feel_batch_resets_asleep_buffer_and_preserves_sleep_state() {
+        let mut w = World::small(13);
+        w.enable_turbo();
+        let _ = w.sweep_feel_batch();
+        let _ = w.sweep_feel_batch();
+        let soa = w.feel_soa.as_ref().expect("feel_soa");
+        assert_eq!(soa.asleep.len(), soa.hunger.len());
+        assert_eq!(soa.asleep.len(), soa.last_t.len());
     }
 }
