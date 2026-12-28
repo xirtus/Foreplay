@@ -904,7 +904,7 @@ impl Field {
             || !bx.is_finite()
             || !bz.is_finite()
             || !r.is_finite()
-            || r < 0.0
+            || r <= 0.0
         {
             return (0.0, 0.0, 0.0);
         }
@@ -1416,5 +1416,28 @@ mod tests {
             removed2 > 0.0,
             "expected plough spanning [-1e10, 1e10] to carve center mound, got {removed2}"
         );
+    }
+
+    #[test]
+    fn plough_zero_radius_is_noop_without_nan_carve() {
+        let mut field = Field::new(16, 16, -1.0);
+        let mid = N / 2;
+        for j in (mid - 2)..=(mid + 2) {
+            for i in (mid - 2)..=(mid + 10) {
+                field.h[j * N + i] = 0.5;
+            }
+        }
+
+        let out = field.plough(0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.5, 0.0);
+        assert_eq!(out, (0.0, 0.0, 0.0), "zero-radius plough must be a no-op");
+        for j in (mid - 2)..=(mid + 2) {
+            for i in (mid - 2)..=(mid + 10) {
+                assert_eq!(
+                    field.h[j * N + i],
+                    0.5,
+                    "zero-radius plough must not carve cell ({i}, {j}) to bedrock via 0/0 NaN"
+                );
+            }
+        }
     }
 }
