@@ -143,6 +143,10 @@ GPU. Readback and hardware detection belong to the verification paths.
   replacement, hardware PBR and the shared world runtime.
 - `rockforge_cave_walk` reopens a saved scene and checks support,
   runoff, collision traversal, foreground depth and bark material edits.
+  The camera stays fixed while the tree is removed and restored. Exposure
+  changes must exceed that control by more than 10 foreground pixels.
+  The comparison accepts only channels that differ by over 4/255 from
+  both the initial and repeated frames.
 - `--terrain-gallery NEW_DIR` uses the atlas recipe for 12 hardware
   captures. It draws the heightfield normals, linear ground colors and
   mean roughness with a fixed camera per preset. Foliage instances,

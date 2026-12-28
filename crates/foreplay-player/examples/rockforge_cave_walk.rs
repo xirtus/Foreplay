@@ -389,7 +389,7 @@ fn verify(
         plant_support.point.y,
     );
     if let Some(folder) = capture {
-        let frame = player.render_offscreen_unified_hdr(720, 440)?;
+        let frame = still(&mut player)?;
         if !frame.used_hardware_gpu {
             return Err("native cave capture requires a hardware wgpu adapter".into());
         }
@@ -420,9 +420,9 @@ fn verify(
             "adapter={} backend={} width={} height={} covered_depth_pixels={covered}\n",
             frame.telemetry.adapter_name, frame.telemetry.backend, frame.width, frame.height
         ));
-        let (flora_pixels, aged_pixels) = capture_portal_flora(&mut player, folder)?;
+        let (flora_pixels, aged_pixels, repeat_pixels) = capture_portal_flora(&mut player, folder)?;
         report.push_str(&format!(
-            "native_portal_flora_foreground_depth_pixels={flora_pixels}\naged_bark_changed_pixels={aged_pixels}\n"
+            "native_portal_flora_foreground_depth_pixels={flora_pixels}\nrepeat_changed_pixels={repeat_pixels}\naged_bark_changed_pixels={aged_pixels}\n"
         ));
     }
     Ok(report)
@@ -444,10 +444,21 @@ fn set_fixture_property(
     Ok(())
 }
 
+// No temporal accumulation across the tree removal and restoration controls.
+// Retain the unified direct, indirect and shadow passes on the actual GPU.
+fn still(
+    player: &mut PlayerRuntime,
+) -> Result<foreplay_render::UnifiedRenderFrameOutput, Box<dyn Error>> {
+    let mut input = player.unified_scene_input(720, 440)?;
+    input.config.enable_taa = false;
+    input.config.enable_volumetric_fog = false;
+    Ok(player.render_device.render_scene_unified_hdr(&input)?)
+}
+
 fn capture_portal_flora(
     player: &mut PlayerRuntime,
     folder: &Path,
-) -> Result<(usize, usize), Box<dyn Error>> {
+) -> Result<(usize, usize, usize), Box<dyn Error>> {
     for (key, value) in [("position", [7.1, 1.85, 2.8]), ("target", [3.0, 0.95, 0.4])] {
         set_fixture_property(
             &mut player.scene_tree.active_scene,
@@ -456,7 +467,7 @@ fn capture_portal_flora(
             Some(IrValue::Vec3(value)),
         )?;
     }
-    let with_plant = player.render_offscreen_unified_hdr(720, 440)?;
+    let with_plant = still(player)?;
     let recipe =
         player.scene_tree.active_scene.nodes[&HORNBEAM].properties[FLORA_RECIPE_PROPERTY].clone();
     set_fixture_property(
@@ -465,7 +476,7 @@ fn capture_portal_flora(
         FLORA_RECIPE_PROPERTY,
         None,
     )?;
-    let control = player.render_offscreen_unified_hdr(720, 440);
+    let control = still(player);
     set_fixture_property(
         &mut player.scene_tree.active_scene,
         HORNBEAM,
@@ -473,6 +484,8 @@ fn capture_portal_flora(
         Some(recipe),
     )?;
     let control = control?;
+    let repeat = still(player)?;
+    assert!(repeat.used_hardware_gpu);
     let flora_pixels = with_plant
         .depth_ndc
         .iter()
@@ -499,9 +512,10 @@ fn capture_portal_flora(
     fs::write(folder.join("aged.fscn"), &saved)?;
     let reopened = IrScene::from_fscn_str(&saved)?;
     assert_eq!(surface_history(&reopened.nodes[&HORNBEAM]), history);
-    let aged = player.render_offscreen_unified_hdr(720, 440)?;
+    let aged = still(player)?;
     assert!(aged.used_hardware_gpu);
     assert_eq!(aged.depth_ndc.len(), with_plant.depth_ndc.len());
+    let mut repeat_pixels = 0;
     let mut aged_pixels = 0;
     for (i, (before, after)) in with_plant
         .rgba8
@@ -509,13 +523,21 @@ fn capture_portal_flora(
         .zip(aged.rgba8.chunks_exact(4))
         .enumerate()
     {
-        if with_plant.depth_ndc[i] < control.depth_ndc[i] - 1e-4
-            && (0..3).any(|c| before[c].abs_diff(after[c]) > 4)
-        {
-            aged_pixels += 1;
+        if with_plant.depth_ndc[i] < control.depth_ndc[i] - 1e-4 {
+            let repeated = &repeat.rgba8[4 * i..4 * i + 3];
+            if (0..3).any(|c| before[c].abs_diff(repeated[c]) > 4) {
+                repeat_pixels += 1;
+            } else if (0..3)
+                .any(|c| before[c].abs_diff(after[c]) > 4 && repeated[c].abs_diff(after[c]) > 4)
+            {
+                aged_pixels += 1;
+            }
         }
     }
-    assert!(aged_pixels > 10, "no visible change in hornbeam bark");
+    assert!(
+        aged_pixels > repeat_pixels + 10,
+        "aged bark change {aged_pixels} does not exceed repeat noise {repeat_pixels}"
+    );
     image::save_buffer(
         folder.join("cave-portal-aged.png"),
         &aged.rgba8,
@@ -523,7 +545,7 @@ fn capture_portal_flora(
         aged.height,
         image::ColorType::Rgba8,
     )?;
-    Ok((flora_pixels, aged_pixels))
+    Ok((flora_pixels, aged_pixels, repeat_pixels))
 }
 
 fn main() -> Result<(), Box<dyn Error>> {

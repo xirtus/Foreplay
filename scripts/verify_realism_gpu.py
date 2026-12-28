@@ -107,6 +107,11 @@ def main():
             report = (folder / "verification.txt").read_text()
             check("covered_depth_pixels=" in report and "ticks=432" in report,
                   "missing terrain support proof")
+            for key in ("repeat_changed_pixels", "aged_bark_changed_pixels"):
+                data[key] = int(next(line.split("=")[1] for line in report.splitlines()
+                                     if line.startswith(key + "=")))
+            check(data["aged_bark_changed_pixels"] > data["repeat_changed_pixels"] + 10,
+                  "age effect indistinguishable from repeat noise")
             frames = ["cave-seam", "cave-portal-flora", "cave-portal-aged"]
         elif name == "terrain":
             run(name, player, ["--terrain-gallery", folder])
@@ -115,7 +120,9 @@ def main():
                       for stage in ("initial", "storm", "recovery")]
             check([s["name"] for s in stages] == frames, "missing terrain stages")
         elif name == "trials":
-            run(name, player, ["--verify-gameplay", "--gallery", folder, *style])
+            text = run(name, player, ["--verify-gameplay", "--gallery", folder, *style])
+            data["procedural_fallbacks"] = [line.strip() for line in text.splitlines()
+                                            if "unmounted, using procedural actor" in line]
             trials = json.loads((folder / "results.json").read_text())
             check(len(trials) == 5, "expected five deterministic trial results")
             games = ["beacon", "adventure", "drive", "skate", "fly"]

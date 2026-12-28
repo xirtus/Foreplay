@@ -9,25 +9,24 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Deserialize)]
 struct Mesh {
-    #[serde(alias = "positions")]
     pos: Vec<f32>,
-    #[serde(alias = "colors")]
     rgb: Vec<f32>,
-    #[serde(alias = "indices")]
     tri: Vec<usize>,
-}
-#[derive(Deserialize)]
-struct Terrain {
-    #[serde(flatten)]
-    mesh: Mesh,
+    // Terrain carries instance placements alongside the ordinary mesh.
+    // Decode numeric arrays directly. serde(flatten) buffers decimals as
+    // maps when the workspace enables serde_json/arbitrary_precision.
+    #[serde(default)]
     plants: Vec<[f32; 5]>,
+    #[serde(default)]
     cabin: [f32; 3],
+    #[serde(default)]
     branch: [f32; 3],
 }
 #[derive(Deserialize)]
 struct Actor {
-    #[serde(flatten)]
-    mesh: Mesh,
+    positions: Vec<f32>,
+    colors: Vec<f32>,
+    indices: Vec<usize>,
     #[serde(rename = "inverseBind")]
     inverse: Vec<f32>,
     joints: Vec<usize>,
@@ -57,7 +56,7 @@ type Print = (f32, f32, f32, f32, f32, [f32; 3], f32, usize);
 #[derive(Deserialize)]
 struct Record {
     frames: Vec<([Pose; 2], [f32; 2])>,
-    terrain: Terrain,
+    terrain: Mesh,
     marks: Vec<Print>,
 }
 
@@ -154,8 +153,8 @@ impl Mesh {
 }
 impl Actor {
     fn skin(&self, p: &Pose, second: bool) -> Result<Mesh, String> {
-        let n = self.mesh.pos.len() / 3;
-        if self.mesh.rgb.len() != 3 * n
+        let n = self.positions.len() / 3;
+        if self.colors.len() != 3 * n
             || self.joints.len() != 4 * n
             || self.weights.len() != 4 * n
             || self.inverse.len() != 28 * 16
@@ -174,8 +173,8 @@ impl Actor {
                     * Mat4::from_cols_slice(m),
             );
         }
-        let mut pos = self.mesh.pos.clone();
-        let mut color = self.mesh.rgb.clone();
+        let mut pos = self.positions.clone();
+        let mut color = self.colors.clone();
         for c in color.chunks_exact_mut(3) {
             if second && c[0] > 3. * c[1] && c[0] > 4. * c[2] {
                 c.copy_from_slice(&[0.022, 0.32, 0.36]);
@@ -219,7 +218,10 @@ impl Actor {
         Ok(Mesh {
             pos,
             rgb: color,
-            tri: self.mesh.tri.clone(),
+            tri: self.indices.clone(),
+            plants: Vec::new(),
+            cabin: [0.; 3],
+            branch: [0.; 3],
         })
     }
 }
@@ -250,7 +252,7 @@ fn prep(
     let light_clip =
         proj::orthographic(-8., 8., -8., 8., 0.1, 80.) * look_at(focus + sun * 40., focus);
     let land = &r.terrain;
-    land.mesh.emit(out, Mat4::IDENTITY)?;
+    land.emit(out, Mat4::IDENTITY)?;
     let mut prop = |key: &str, at: Vec3, scale: Vec3, q: Quat| {
         g.scenery
             .get(key)
@@ -377,4 +379,33 @@ pub(crate) fn gallery(args: &[String]) -> Result<(), String> {
     fs::write(output.join("receipt.json"), receipt.to_string()).map_err(|e| e.to_string())?;
     println!("{receipt}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decimal_mesh_arrays_work_with_workspace_json_features() {
+        let terrain: Mesh = serde_json::from_str(
+            r#"{
+            "pos":[0.1,1.2,-2.3], "rgb":[0.25,0.5,0.75], "tri":[],
+            "plants":[[0.1,0.2,0.3,0.0,0.4]], "branch":[0.0,1.8,8.6],
+            "cabin":[1.0,0.0,2.0]
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(terrain.pos, [0.1, 1.2, -2.3]);
+        assert_eq!(terrain.plants[0][4], 0.4);
+        let actor: Actor = serde_json::from_str(
+            r#"{
+            "positions":[0.1,1.2,-2.3],"colors":[0.25,0.5,0.75],"indices":[],
+            "joints":[0,0,0,0],"weights":[1.0,0.0,0.0,0.0],
+            "inverseBind":[],"morphs":{"blink":[0.0,0.001]}
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(actor.positions, terrain.pos);
+        assert_eq!(actor.colors, terrain.rgb);
+    }
 }
