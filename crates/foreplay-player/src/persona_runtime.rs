@@ -101,6 +101,9 @@ pub struct PersonaResidentSlot {
     /// Reusable per-resident scratch buffer for 2-byte [`SkinOpticsVertex`] packing
     /// (zero steady-state heap allocations per `update_resident` frame).
     skin_optics_scratch: Vec<SkinOpticsVertex>,
+    /// Cache key `(scatter_radius_mm.to_bits(), identity_hash, vertex_count)` so
+    /// steady-state frames skip per-vertex `sin`/`cos` packing when unchanged.
+    skin_optics_key: Option<(u32, u64, usize)>,
 }
 
 impl PersonaResidentSlot {
@@ -150,6 +153,7 @@ impl PersonaResidentSlot {
             dna_v28: None,
             live_spectral_skin: None,
             skin_optics_scratch: Vec::new(),
+            skin_optics_key: None,
         };
         if let Some(bytes) = dna_bytes {
             slot.attach_dna_v28(&bytes)?;
@@ -412,12 +416,20 @@ fn build_frame_dispatch(slot: &mut PersonaResidentSlot) -> PersonaGpuFrameDispat
         PersonaLodTier::ImpostorLod3 => 0,
     };
 
-    fill_skin_optics_samples_into(
-        &slot.pack.skin_complexion,
+    let next_key = (
+        slot.pack.skin_complexion.scatter_radius_mm.to_bits(),
         slot.pack.identity_hash,
         active_vert_count,
-        &mut slot.skin_optics_scratch,
     );
+    if slot.skin_optics_key != Some(next_key) {
+        fill_skin_optics_samples_into(
+            &slot.pack.skin_complexion,
+            slot.pack.identity_hash,
+            active_vert_count,
+            &mut slot.skin_optics_scratch,
+        );
+        slot.skin_optics_key = Some(next_key);
+    }
 
     let hair_quads: &[HairCardQuad] = if budget.use_hair_cards {
         let limit = match slot.lod {
