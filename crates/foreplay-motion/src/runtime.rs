@@ -35,18 +35,40 @@ pub struct Output {
     pub frame: usize,
 }
 
-fn pose_vel(db: &Database, i: usize) -> PoseVel {
+fn pose_vel_into(db: &Database, i: usize, out: &mut PoseVel) {
     let f = &db.frames[i];
     let n = if f.runway > 0 || db.frames.get(i + 1).is_some_and(|g| g.clip == f.clip) { (i + 1).min(db.frames.len() - 1) } else { i };
     let g = &db.frames[n];
     let dt = 1.0 / db.fps;
     let same = g.clip == f.clip && n != i;
-    PoseVel {
-        rot: f.rot.clone(),
-        hips: f.hips,
-        ang: f.rot.iter().zip(&g.rot).map(|(a, b)| if same { ang_vel(*a, *b, dt) } else { Vec3::ZERO }).collect(),
-        hips_vel: if same { (g.hips - f.hips) / dt } else { Vec3::ZERO },
+    out.rot.clone_from(&f.rot);
+    out.hips = f.hips;
+    out.ang.resize(f.rot.len(), Vec3::ZERO);
+    for ((dst, a), b) in out.ang.iter_mut().zip(&f.rot).zip(&g.rot) {
+        *dst = if same { ang_vel(*a, *b, dt) } else { Vec3::ZERO };
     }
+    out.hips_vel = if same { (g.hips - f.hips) / dt } else { Vec3::ZERO };
+}
+
+fn pose_vel(db: &Database, i: usize) -> PoseVel {
+    let mut out = PoseVel { rot: Vec::new(), hips: Vec3::ZERO, ang: Vec::new(), hips_vel: Vec3::ZERO };
+    pose_vel_into(db, i, &mut out);
+    out
+}
+
+fn query_with(db: &Database, sim: &Simulation, cur: usize, pos: Vec3, yaw: f32, wish: &Wish) -> [f32; DIMS] {
+    let mut raw = db.frames[cur].raw;
+    let inv = yaw_quat(yaw).inverse();
+    for (k, (p, y)) in sim.predict(wish).iter().enumerate() {
+        let lp = inv * (*p - pos);
+        let d = yaw_quat(wrap_pi(*y - yaw)) * Vec3::Z;
+        raw[15 + k * 2] = lp.x;
+        raw[16 + k * 2] = lp.z;
+        raw[21 + k * 2] = d.x;
+        raw[22 + k * 2] = d.z;
+    }
+    let _ = FUTURE_S;
+    db.norm(&raw)
 }
 
 fn place(db: &Database, pose: &PoseVel, pos: Vec3, yaw: f32, out: &mut Output) {
@@ -66,6 +88,8 @@ fn yaw_of_dir(d: Vec3) -> f32 {
 /// Motion matching runtime.
 pub struct Matcher {
     pub db: Arc<Database>,
+    /// Optional quantized SoA index used for fast exact full-corpus searches.
+    pub index: Option<Arc<crate::flow_engine::kdtree::QuantizedSoaIndex>>,
     pub sim: Simulation,
     pub cur: usize,
     /// How much of the way to the next frame is done, and how fast it plays: whoever spares a leg
@@ -77,6 +101,8 @@ pub struct Matcher {
     inert: Inertializer,
     locks: FootLocks,
     shown: PoseVel,
+    scratch: PoseVel,
+    next_scratch: PoseVel,
     since_search: u32,
     /// Search every N frames (3 = 0.1 s at 30 fps).
     pub search_every: u32,
@@ -104,6 +130,7 @@ impl Matcher {
         let (joints, shown) = (db.skeleton.len(), pose_vel(&db, cur));
         Self {
             db,
+            index: None,
             sim: Simulation::new(pos, yaw),
             cur,
             part: 0.0,
@@ -113,6 +140,8 @@ impl Matcher {
             inert: Inertializer::new(joints, 0.1),
             locks: FootLocks::default(),
             shown,
+            scratch: PoseVel { rot: Vec::with_capacity(joints), hips: Vec3::ZERO, ang: Vec::with_capacity(joints), hips_vel: Vec3::ZERO },
+            next_scratch: PoseVel { rot: Vec::with_capacity(joints), hips: Vec3::ZERO, ang: Vec::with_capacity(joints), hips_vel: Vec3::ZERO },
             since_search: 0,
             search_every: 3,
             sync_halflife: 1.0,
@@ -125,17 +154,29 @@ impl Matcher {
         }
     }
 
+    /// Attach a [`QuantizedSoaIndex`](crate::flow_engine::kdtree::QuantizedSoaIndex)
+    /// so full-corpus searches (`allowed.is_empty()`) use L2-resident slab pruning
+    /// instead of `O(N * 27)` linear scanning.
+    #[must_use]
+    pub fn with_index(
+        mut self,
+        index: Arc<crate::flow_engine::kdtree::QuantizedSoaIndex>,
+    ) -> Self {
+        self.index = Some(index);
+        self
+    }
+
     /// Go into the current clip where leg `foot` (0 = left) comes down, as
     /// after a jump. A clip that never lifts it stays as it is.
     pub fn start_on(&mut self, foot: usize) {
         let clip = self.db.frames[self.cur].clip;
         let end = self.db.clip_start.get(clip + 1).copied().unwrap_or(self.db.frames.len());
         // Not in the first steps, whose speeds are smoothed from one side.
-        let from = self.cur + self.db.fps as usize / 2;
+        let from = (self.cur + self.db.fps as usize / 2).max(1);
         let down = |i: &usize| self.db.frames[*i].contact[foot] && !self.db.frames[*i - 1].contact[foot];
         if let Some(i) = (from..end).find(down) {
             (self.cur, self.part) = (i, 0.0);
-            self.shown = pose_vel(&self.db, i);
+            pose_vel_into(&self.db, i, &mut self.shown);
         }
     }
 
@@ -199,21 +240,6 @@ impl Matcher {
         self.sideways = 0;
     }
 
-    fn query(&self, wish: &Wish) -> [f32; DIMS] {
-        let mut raw = self.db.frames[self.cur].raw;
-        let inv = yaw_quat(self.yaw).inverse();
-        for (k, (p, y)) in self.sim.predict(wish).iter().enumerate() {
-            let lp = inv * (*p - self.pos);
-            let d = yaw_quat(wrap_pi(*y - self.yaw)) * Vec3::Z;
-            raw[15 + k * 2] = lp.x;
-            raw[16 + k * 2] = lp.z;
-            raw[21 + k * 2] = d.x;
-            raw[22 + k * 2] = d.z;
-        }
-        let _ = FUTURE_S;
-        self.db.norm(&raw)
-    }
-
     /// One frame on from the player's or AI's wish.
     pub fn step(&mut self, wish: &Wish, out: &mut Output) {
         self.sim.step(wish, 1.0 / self.db.fps);
@@ -255,38 +281,35 @@ impl Matcher {
         self.advance(&Wish { velocity, facing }, out);
     }
 
-    /// The pose where it plays now, with the speeds it has at that pace.
-    fn between(&self, db: &Database) -> PoseVel {
-        let mut p = pose_vel(db, self.cur);
+    /// Writes the interpolated pose at `self.cur + self.part` into `self.scratch`.
+    fn between_into(&mut self) {
+        let db = &*self.db;
+        pose_vel_into(db, self.cur, &mut self.scratch);
         if self.part > 0.0 && db.frames[self.cur].runway > 0 {
-            let next = pose_vel(db, self.cur + 1);
-            for (a, b) in p.rot.iter_mut().zip(&next.rot) {
+            pose_vel_into(db, self.cur + 1, &mut self.next_scratch);
+            for (a, b) in self.scratch.rot.iter_mut().zip(&self.next_scratch.rot) {
                 *a = a.slerp(*b, self.part);
             }
-            for (a, b) in p.ang.iter_mut().zip(&next.ang) {
+            for (a, b) in self.scratch.ang.iter_mut().zip(&self.next_scratch.ang) {
                 *a = a.lerp(*b, self.part);
             }
-            p.hips = p.hips.lerp(next.hips, self.part);
-            p.hips_vel = p.hips_vel.lerp(next.hips_vel, self.part);
+            self.scratch.hips = self.scratch.hips.lerp(self.next_scratch.hips, self.part);
+            self.scratch.hips_vel = self.scratch.hips_vel.lerp(self.next_scratch.hips_vel, self.part);
         }
         if self.pace != 1.0 {
-            p.ang.iter_mut().for_each(|a| *a *= self.pace);
-            p.hips_vel *= self.pace;
+            self.scratch.ang.iter_mut().for_each(|a| *a *= self.pace);
+            self.scratch.hips_vel *= self.pace;
         }
-        p
     }
 
     fn advance(&mut self, wish: &Wish, out: &mut Output) {
-        let db = self.db.clone();
-        let db = &*db;
-        let dt = 1.0 / db.fps;
+        let dt = 1.0 / self.db.fps;
         // Play on.
-        let banned = |m: &Self| !m.allowed.get(db.frames[m.cur].clip).copied().unwrap_or(true);
         let mut forced = false;
         let mut goes = self.pace.clamp(0.1, 3.0);
         while goes > 1e-4 {
             // Root motion of the frame being left.
-            let f = &db.frames[self.cur];
+            let f = &self.db.frames[self.cur];
             let by = goes.min(1.0 - self.part);
             self.pos += yaw_quat(self.yaw) * f.step_pos * by;
             self.yaw = wrap_pi(self.yaw + f.step_yaw * by);
@@ -301,21 +324,44 @@ impl Matcher {
                 break;
             }
             self.cur += 1;
-            forced = db.frames[self.cur].runway == 0;
+            forced = self.db.frames[self.cur].runway == 0;
         }
-        forced |= banned(self) || db.frames[self.cur].runway == 0;
+        let banned = !self.allowed.get(self.db.frames[self.cur].clip).copied().unwrap_or(true);
+        forced |= banned || self.db.frames[self.cur].runway == 0;
         self.since_search += 1;
         if forced || self.since_search >= self.search_every {
             self.since_search = 0;
-            let q = self.query(wish);
+            let q = query_with(&self.db, &self.sim, self.cur, self.pos, self.yaw, wish);
+            let allow_sideways = (wish.facing.is_some() && wish.velocity.length() > 0.3)
+                || self.db.is_sideways(self.db.frames[self.cur].clip);
             let t0 = std::time::Instant::now();
-            let (best, cost) = db.search(&q, &self.allowed, (wish.facing.is_some() && wish.velocity.length() > 0.3) || db.is_sideways(db.frames[self.cur].clip));
+            let (best, cost) = if self.allowed.is_empty() {
+                if let Some(idx) = &self.index {
+                    use crate::flow_engine::{FeatureIndex, SearchQuery};
+                    let hit = idx.search(&SearchQuery {
+                        features: q,
+                        allowed_groups: u64::MAX,
+                        allow_sideways,
+                        max_cost: f32::INFINITY,
+                    });
+                    if hit.frame < self.db.frames.len() && hit.cost.is_finite() {
+                        (hit.frame, hit.cost)
+                    } else {
+                        self.db.search(&q, &self.allowed, allow_sideways)
+                    }
+                } else {
+                    self.db.search(&q, &self.allowed, allow_sideways)
+                }
+            } else {
+                self.db.search(&q, &self.allowed, allow_sideways)
+            };
             self.last_search_us = t0.elapsed().as_secs_f64() * 1e6;
-            let cur_cost = if forced { f32::INFINITY } else { db.cost(self.cur, &q) };
-            let near = db.frames[best].clip == db.frames[self.cur].clip && db.frames[best].index.abs_diff(db.frames[self.cur].index) <= 3;
+            let cur_cost = if forced { f32::INFINITY } else { self.db.cost(self.cur, &q) };
+            let near = self.db.frames[best].clip == self.db.frames[self.cur].clip
+                && self.db.frames[best].index.abs_diff(self.db.frames[self.cur].index) <= 3;
             if forced || (!near && cost + self.stay < cur_cost) {
-                let dst = pose_vel(db, best);
-                self.inert.transition(&self.shown, &dst);
+                pose_vel_into(&self.db, best, &mut self.next_scratch);
+                self.inert.transition(&self.shown, &self.next_scratch);
                 (self.cur, self.part) = (best, 0.0);
                 self.transitions += 1;
             }
@@ -323,9 +369,8 @@ impl Matcher {
         // Pull the character toward the simulation (bounded lag).
         // Only a stepping body catches up; one that stands stays where it
         // stands, or its feet would creep.
-        let stepping = (db.frames[self.cur].step_pos.length() / dt / 0.5
-            + db.frames[self.cur].step_yaw.abs() / dt)
-            .min(1.0);
+        let cur_fr = &self.db.frames[self.cur];
+        let stepping = (cur_fr.step_pos.length() / dt / 0.5 + cur_fr.step_yaw.abs() / dt).min(1.0);
         let k = (1.0 - (-dt * std::f32::consts::LN_2 / self.sync_halflife).exp()) * stepping;
         self.pos = self.pos.lerp(self.sim.pos, k);
         let lag = self.sim.pos - self.pos;
@@ -333,20 +378,23 @@ impl Matcher {
             self.pos = self.sim.pos - lag.normalize() * self.sync_max;
         }
         self.yaw = wrap_pi(self.yaw + wrap_pi(self.sim.yaw - self.yaw) * k);
-        // Pose.
-        let mut p = self.between(db);
-        self.inert.apply(&mut p, dt);
-        self.shown = p.clone();
-        place(db, &p, self.pos, self.yaw, out);
-        let fr = &db.frames[self.cur];
+        // Zero-alloc pose evaluation into reusable scratch buffers.
+        self.between_into();
+        self.inert.apply(&mut self.scratch, dt);
+        self.shown.rot.clone_from(&self.scratch.rot);
+        self.shown.ang.clone_from(&self.scratch.ang);
+        self.shown.hips = self.scratch.hips;
+        self.shown.hips_vel = self.scratch.hips_vel;
+        place(&self.db, &self.scratch, self.pos, self.yaw, out);
+        let fr = &self.db.frames[self.cur];
         out.contact = fr.contact;
-        self.locks.solve(&db.skeleton, db.rig.legs, fr.contact, &mut out.rot, out.root, &mut out.globals, dt);
+        self.locks.solve(&self.db.skeleton, self.db.rig.legs, fr.contact, &mut out.rot, out.root, &mut out.globals, dt);
         for (c, f) in out.contact.iter_mut().zip(&self.locks.feet) {
             *c &= !f.wait_lift;
         }
         out.sim_pos = self.sim.pos;
         out.sim_yaw = self.sim.yaw;
-        out.clip.clone_from(&db.names[fr.clip]);
+        out.clip.clone_from(&self.db.names[fr.clip]);
         out.frame = fr.index;
     }
 }
@@ -362,7 +410,10 @@ struct LoopSeg {
 fn find_loop(db: &Database, clip: usize) -> LoopSeg {
     let s = db.clip_start[clip];
     let e = db.clip_start.get(clip + 1).copied().unwrap_or(db.frames.len());
-    let n = e - s;
+    let n = e.saturating_sub(s);
+    if n <= 3 {
+        return LoopSeg { start: s, len: n.max(1), speed: 0.0 };
+    }
     // Start where the clip moves fastest (the steady part of a gait), or a
     // third in for clips that stand still.
     let spd = |i: usize| (i..(i + 15).min(e - 1)).map(|k| db.frames[k].step_pos.length()).sum::<f32>();
@@ -370,14 +421,14 @@ fn find_loop(db: &Database, clip: usize) -> LoopSeg {
     let hi = (e - 1).saturating_sub(45).max(lo + 1);
     let fastest = (lo..hi).max_by(|x, y| spd(*x).total_cmp(&spd(*y))).unwrap_or(lo);
     let a = if spd(fastest) > 0.05 { fastest } else { s + n / 3 };
-    let mut best = (a + 30, f32::INFINITY);
+    let mut best = ((a + 30).min(e - 1), f32::INFINITY);
     for b in a + 18..(a + 60).min(e - 2) {
         let c: f32 = (0..15).map(|d| (db.features[a][d] - db.features[b][d]).powi(2)).sum();
         if c < best.1 {
             best = (b, c);
         }
     }
-    let len = best.0 - a;
+    let len = best.0.saturating_sub(a).max(1);
     let dist: f32 = (a..best.0).map(|i| db.frames[i].step_pos.length()).sum();
     LoopSeg { start: a, len, speed: dist / (len as f32 / db.fps) }
 }
@@ -414,37 +465,40 @@ impl<'a> LoopBaseline<'a> {
             let r = dt / self.fade;
             self.weight[k] = if goal > self.weight[k] { (self.weight[k] + r).min(goal) } else { (self.weight[k] - r).max(goal) };
             let rate = if k == 0 { 1.0 } else { (speed / self.loops[k].speed.max(0.1)).clamp(0.5, 1.6) };
-            self.phase[k] = (self.phase[k] + rate) % self.loops[k].len as f32;
+            let len = self.loops[k].len.max(1) as f32;
+            self.phase[k] = (self.phase[k] + rate) % len;
         }
         let total: f32 = self.weight.iter().sum();
         let mut pose: Option<PoseVel> = None;
         let mut acc = 0.0;
         let mut contact = [false; 2];
-        let mut top = (0usize, -1.0f32);
-        for k in 0..3 {
-            let w = self.weight[k] / total;
-            if w <= 0.0 {
-                continue;
-            }
-            let i = self.loops[k].start + self.phase[k] as usize;
-            let p = pose_vel(db, i);
-            if w > top.1 {
-                top = (i, w);
-                contact = db.frames[i].contact;
-            }
-            acc += w;
-            match &mut pose {
-                None => pose = Some(p),
-                Some(q) => {
-                    let t = w / acc;
-                    for (a, b) in q.rot.iter_mut().zip(&p.rot) {
-                        *a = a.slerp(*b, t);
+        let mut top = (self.loops[0].start, -1.0f32);
+        if total > 0.0 && total.is_finite() {
+            for k in 0..3 {
+                let w = self.weight[k] / total;
+                if w <= 0.0 {
+                    continue;
+                }
+                let i = (self.loops[k].start + self.phase[k] as usize).min(db.frames.len() - 1);
+                let p = pose_vel(db, i);
+                if w > top.1 {
+                    top = (i, w);
+                    contact = db.frames[i].contact;
+                }
+                acc += w;
+                match &mut pose {
+                    None => pose = Some(p),
+                    Some(q) => {
+                        let t = w / acc;
+                        for (a, b) in q.rot.iter_mut().zip(&p.rot) {
+                            *a = a.slerp(*b, t);
+                        }
+                        q.hips = q.hips.lerp(p.hips, t);
                     }
-                    q.hips = q.hips.lerp(p.hips, t);
                 }
             }
         }
-        let pose = pose.expect("one loop has weight");
+        let pose = pose.unwrap_or_else(|| pose_vel(db, self.loops[0].start));
         place(db, &pose, self.sim.pos, self.sim.yaw, out);
         out.contact = contact;
         out.sim_pos = self.sim.pos;
@@ -452,5 +506,39 @@ impl<'a> LoopBaseline<'a> {
         let fr = &db.frames[top.0];
         out.clip.clone_from(&db.names[fr.clip]);
         out.frame = fr.index;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::own::{self, Style};
+
+    #[test]
+    fn loop_baseline_handles_zero_weights_without_nan() {
+        let db = own::database(&Style::default());
+        let mut base = LoopBaseline::new(&db, "stand", "walk", "jog", Vec3::ZERO, 0.0);
+        base.weight = [0.0; 3];
+        let mut out = Output::default();
+        base.fade = f32::INFINITY;
+        base.step(&Wish::default(), &mut out);
+        assert!(out.root.is_finite());
+        assert!(out.rot.iter().all(|q| q.is_finite()));
+    }
+
+    #[test]
+    fn matcher_with_index_drives_steady_steps_without_nan() {
+        let db = Arc::new(own::database(&Style::default()));
+        let idx = Arc::new(
+            db.try_build_index()
+                .unwrap_or_else(|_| db.build_index_grouped(|_| 1u64)),
+        );
+        let mut m = Matcher::new(db, "walk", Vec3::ZERO, 0.0).with_index(idx);
+        let mut out = Output::default();
+        for _ in 0..30 {
+            m.step(&Wish { velocity: Vec3::Z * 1.4, facing: None }, &mut out);
+            assert!(out.root.is_finite());
+            assert!(out.rot.iter().all(|q| q.is_finite()));
+        }
     }
 }
