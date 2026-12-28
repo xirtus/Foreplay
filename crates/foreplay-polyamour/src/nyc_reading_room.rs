@@ -400,6 +400,36 @@ fn ceiling(w: &mut Works, r: &Room, y: f64, s: &Shapes) {
     });
 }
 
+/// Top of the unscaled chair seat above the floor.
+pub const READING_ROOM_SEAT_HEIGHT_M: f64 = 0.46;
+const SEAT_HALF_M: f64 = 0.21;
+const SEAT_BEVEL_M: f64 = 0.012;
+const SEAT_BOTTOM_M: f64 = 0.42;
+/// Half-width of the unscaled flat top. `soft_box` limits the bevel to 45%
+/// of its smallest half-extent, which is half the thickness here.
+pub const READING_ROOM_SEAT_HALF_FLAT_M: f64 =
+    SEAT_HALF_M - 0.45 * (READING_ROOM_SEAT_HEIGHT_M - SEAT_BOTTOM_M) / 2.0;
+
+/// The reading room's oak chair. In model space its back faces +X.
+pub fn reading_room_chair(k: f64) -> PieceMesh {
+    let mut chair = PieceMesh::default();
+    cube(
+        &mut chair,
+        [-SEAT_HALF_M, SEAT_BOTTOM_M, -SEAT_HALF_M],
+        [SEAT_HALF_M, READING_ROOM_SEAT_HEIGHT_M, SEAT_HALF_M],
+        k,
+        SEAT_BEVEL_M,
+    );
+    for (x, z) in [(-0.18, -0.18), (0.18, -0.18), (-0.18, 0.18), (0.18, 0.18)] {
+        let high = if x > 0.0 { 0.92 } else { 0.418 };
+        cube(&mut chair, [x - 0.02, 0.0, z - 0.02], [x + 0.02, high, z + 0.02], k, 0.004);
+    }
+    for y in [0.60, 0.72, 0.86] {
+        cube(&mut chair, [0.165, y - 0.03, -0.158], [0.19, y + 0.035, 0.158], k, 0.006);
+    }
+    chair
+}
+
 /// Tables with lamps and chairs, chandeliers and the delivery desk.
 fn furniture(w: &mut Works, r: &Room, ceiling: f64, s: &Shapes) {
     let k = r.k;
@@ -417,15 +447,7 @@ fn furniture(w: &mut Works, r: &Room, ceiling: f64, s: &Shapes) {
     }
     cube(&mut table, [-0.05, 0.20, -2.62], [0.05, 0.32, -0.08], k, 0.01);
     cube(&mut table, [-0.05, 0.20, 0.08], [0.05, 0.32, 2.62], k, 0.01);
-    let mut chair = PieceMesh::default();
-    cube(&mut chair, [-0.21, 0.42, -0.21], [0.21, 0.46, 0.21], k, 0.012);
-    for (x, z) in [(-0.18, -0.18), (0.18, -0.18), (-0.18, 0.18), (0.18, 0.18)] {
-        let high = if x > 0.0 { 0.92 } else { 0.418 };
-        cube(&mut chair, [x - 0.02, 0.0, z - 0.02], [x + 0.02, high, z + 0.02], k, 0.004);
-    }
-    for y in [0.60, 0.72, 0.86] {
-        cube(&mut chair, [0.165, y - 0.03, -0.158], [0.19, y + 0.035, 0.158], k, 0.006);
-    }
+    let chair = reading_room_chair(k);
     let lamp = lathe(&[[0.0, 0.0], [0.13, 0.0], [0.13, 0.02], [0.05, 0.05], [0.025, 0.09], [0.045, 0.16], [0.02, 0.24], [0.018, 0.42], [0.0, 0.42]].map(|p| v2(p[0], p[1]) * k), DVec3::ZERO, 14);
     let mut lamp = lamp;
     // shade of sheet bronze, open below

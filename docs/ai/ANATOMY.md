@@ -145,3 +145,35 @@ report horizontal ankle drift, vertical ankle error, sole clearance,
 CPU update and submission time, and GPU solver and raster timestamps.
 Add `--headless` to use the same draw path without a window. The receipt
 records how many frames reached the native swapchain.
+
+### V5 sit and stand
+
+Use that same V5 export for a sit-and-stand replay on the 460 mm oak chair
+from Polyamour's reading room. The chair uses its finite, flat seat top for
+contact. Hold Space to sit and release to stand. Press 1 for skin and 2 for
+cutaway.
+
+```sh
+target/release/examples/genny_squat --chair
+target/release/examples/genny_squat --chair --before --replay /tmp/genny-chair-before
+target/release/examples/genny_squat --chair --replay /tmp/genny-chair-after
+```
+
+The paired replays use identical authored motion, anatomy, camera, seat and
+foot anchors. `--before` disables the seat response. The actual pose after
+contact includes a small change in pelvis pitch and translation as the
+support builds. The projected overlap drives the existing critically damped
+motion spring, and the stance keeps both feet on their anchors. The contact pass compresses the posed
+skin and muscles against the seat after the Genny tissue step, and applies a
+local, damped sideways displacement. The receipt measures penetration by
+clipping the posed triangles to the seat footprint. It also records projected
+contact area near the top, lateral displacement and a fixed cross-section
+width. The pelvis metrics are measured relative to the authored pose at
+the same frame. The response is a one-way geometric approximation. The
+spring, damping and lateral spread are showcase estimates. A full
+rigid-body balance and garment contact require separate coupling.
+
+Both views are saved at matching phases, with profile and oblique views of
+the seated and standing poses. Add `--headless --record` for a 15 fps PNG
+sequence of both views while continuing to simulate at 60 Hz. Use the
+windowed replays without recording to measure presentation timing.
