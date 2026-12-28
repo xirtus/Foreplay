@@ -10,6 +10,12 @@ use crate::wild_coat::Wild;
 use bevy_math::{IVec3, Vec3, vec3};
 use std::collections::HashMap;
 
+#[path = "bone_profile.rs"]
+mod bone_profile;
+
+#[path = "giraffe_bones.rs"]
+mod giraffe;
+
 struct Bones<'a> {
     plan: &'a Plan,
     /// The flesh of the head alone.
@@ -114,7 +120,9 @@ impl Bones<'_> {
         use bone::*;
         let h = self.plan.hip;
         let curls = self.plan.sight == foreplay_eyes::AnimalEye::Squirrel;
-        let tail = if curls {
+        let tail = if self.plan.name == "giraffe" {
+            18
+        } else if curls {
             20
         } else if self.plan.tail_bones().is_empty() {
             9
@@ -129,7 +137,7 @@ impl Bones<'_> {
             (NAPE, 3, 0.032),
             (TAIL, tail, 0.013),
         ] {
-            if id == TAIL && self.croc().is_some() {
+            if (id == TAIL && self.croc().is_some()) || (id != TAIL && self.plan.name == "giraffe") {
                 continue;
             }
             let Bone { head, tail, .. } = self.plan.bones[id];
@@ -291,7 +299,9 @@ impl Bones<'_> {
                 bones[leg.cannon],
                 bones[leg.foot],
             );
-            if let Some(blade) = leg.blade {
+            if let Some(blade) = leg.blade.filter(|_| self.plan.name == "giraffe") {
+                giraffe::shoulder(self, blade);
+            } else if let Some(blade) = leg.blade {
                 // A flat triangle with a ridge down the middle.
                 let Bone { head, tail, .. } = bones[blade];
                 let long = head.distance(tail);
@@ -700,8 +710,11 @@ impl Plan {
             head: self.on(bone::HEAD),
             all: Vec::new(),
         };
+        let axial = (self.name == "giraffe").then(|| giraffe::axial(&mut b));
         b.spine();
-        b.ribs();
+        if axial.is_none() {
+            b.ribs();
+        }
         b.hips();
         b.legs();
         let croc = b.croc();
@@ -712,10 +725,16 @@ impl Plan {
         } else {
             b.far_tail();
             b.skull();
+            if axial.is_some() {
+                giraffe::ossicones(&mut b);
+            }
         }
         let bones = b.all;
         let rest = self.bones.iter().map(|b| b.head).collect();
         let mut body = cast(&bones, cell, self.hip, self.seed, rest);
+        if let Some(parts) = axial {
+            parts.join(&mut body, self, cell);
+        }
         if let Some(who) = croc {
             crate::croc_body::bare(who, &mut body, cell);
         }
@@ -744,18 +763,7 @@ pub(crate) fn cast(bones: &[Flesh], cell: f32, unit: f32, seed: u64, rest: Vec<V
                 .iter()
                 .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
                 .map_or(0, |f| f.bone);
-            let old = noise(p * 40.0 / unit, seed) * 0.5 + 0.5;
-            Vertex {
-                pos: p,
-                normal: n.normalize_or(Vec3::Y),
-                colour: vec3(0.68, 0.61, 0.47).lerp(vec3(0.52, 0.42, 0.28), old * 0.6),
-                rough: 0.55,
-                hair: 0.0,
-                grain: Vec3::Y,
-                loose: 0.0,
-                bones: [on as u8, 0, 0, 0],
-                weights: [1.0, 0.0, 0.0, 0.0],
-            }
+            bone_vertex(p, n, on, unit, seed)
         })
         .collect();
     Body {
@@ -763,5 +771,20 @@ pub(crate) fn cast(bones: &[Flesh], cell: f32, unit: f32, seed: u64, rest: Vec<V
         indices,
         rest,
         ..Default::default()
+    }
+}
+
+fn bone_vertex(p: Vec3, n: Vec3, on: usize, unit: f32, seed: u64) -> Vertex {
+    let old = noise(p * 40.0 / unit, seed) * 0.5 + 0.5;
+    Vertex {
+        pos: p,
+        normal: n.normalize_or(Vec3::Y),
+        colour: vec3(0.68, 0.61, 0.47).lerp(vec3(0.52, 0.42, 0.28), old * 0.6),
+        rough: 0.55,
+        hair: 0.0,
+        grain: Vec3::Y,
+        loose: 0.0,
+        bones: [on as u8, 0, 0, 0],
+        weights: [1.0, 0.0, 0.0, 0.0],
     }
 }

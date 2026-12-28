@@ -1090,6 +1090,8 @@ fn main() {
         plan.skeleton(
             if get(4, "side") == "head" {
                 0.003
+            } else if who == "giraffe" {
+                0.0045
             } else {
                 0.007
             } * plan.hip,
@@ -1270,13 +1272,24 @@ fn main() {
         let long = nose - if tailed { end } else { plan.bones[0].head.z };
         let k = (plan.hip / 0.85).max(long / if tailed { 2.35 } else { 1.75 });
         let mid = if tailed { 0.5 * (nose + end) } else { 0.05 * k };
-        let c = walker.at + vec3(0.0, 0.72 * plan.hip / 0.85, mid);
+        let giraffe_fit = (who == "giraffe" && matches!(view.as_str(), "side" | "flat"))
+            .then(|| plan.bones[foreplay_fauna::bone::HEAD].head.y);
+        let height = giraffe_fit.map_or(0.72 * plan.hip / 0.85, |poll| poll * 0.53);
+        let c = walker.at + vec3(0.0, height, mid);
         // It looks up after one that leaps, but keeps the ground in sight.
         let up = walker.pose().joints[0].1.y - walker.at.y - plan.hip;
         let c = if leaps { c + Vec3::Y * 0.6 * up.max(0.0) } else { c };
         // The camera goes round with an animal that turns.
         let turned = Quat::from_rotation_y(walker.yaw);
         let mut camera = match view.as_str() {
+            "side" | "flat" if giraffe_fit.is_some() => {
+                let poll = giraffe_fit.unwrap();
+                if view == "flat" {
+                    Camera::new(c + Vec3::X * (9.6 * poll), c, 8.0)
+                } else {
+                    Camera::new(c + vec3(2.45, 0.15, 0.38) * poll, c, 2.2)
+                }
+            }
             // From the open side of the ring, and from above.
             "front" if what == "curl" => {
                 let side = if plan.seed % 2 == 0 { 1.0 } else { -1.0 };
@@ -1341,7 +1354,8 @@ fn main() {
         };
         camera.fine = (plan.hip / 0.6).min(1.0);
         if view.starts_with("flat") {
-            println!("flat: {:.2} pixels a metre, middle at {:.4} {:.4}", 0.5 * h as f32 / k, c.y, c.z);
+            let zoom = camera.zoom * h as f32 / camera.eye.distance(c);
+            println!("flat: {zoom:.2} pixels a metre, middle at {:.4} {:.4}", c.y, c.z);
         }
         // `drawn`: as its body was drawn, before any walker bends it.
         let mut pose = walker.pose();
