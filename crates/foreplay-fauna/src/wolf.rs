@@ -386,9 +386,10 @@ pub(crate) fn sheet(male: bool) -> Sheet {
         rump: [0.0, 0.680, -0.450],
         ear: [
             skull.at([60.0, -212.0, 112.0]),
-            skull.at([86.0, -217.0, 189.0]),
+            // Keep the male's pinna upright as the tip curls back.
+            skull.at(if male { [73.0, -192.0, 189.85] } else { [86.0, -217.0, 189.0] }),
         ],
-        ear_cup: [0.40, 2.35],
+        ear_cup: if male { [0.43, 2.16] } else { [0.40, 2.35] },
         tail: [[0.0, 0.680, -0.450], [0.0, 0.250, -0.570]],
         fore: [
             [0.040, 0.770, 0.140],

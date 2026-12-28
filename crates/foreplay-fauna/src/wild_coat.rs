@@ -1395,12 +1395,20 @@ impl Skin {
                     // His is filled with pale hair, dark only at the bottom.
                     let c = if who == (Wild::Wolf { male: true }) {
                         let low = smooth(0.55, 0.20, up) * smooth(0.55, 0.15, across.abs());
-                        vec3(0.70, 0.655, 0.60).lerp(vec3(0.050, 0.038, 0.034), 0.70 * low.max(0.35 * deep))
+                        let pale = vec3(0.82, 0.765, 0.685);
+                        pale.lerp(vec3(0.050, 0.038, 0.034), 0.72 * low.max(0.16 * deep))
                     } else {
                         c
                     };
-                    let bare = if who == (Wild::Wolf { male: true }) { 0.25 } else { 0.6 };
-                    (c, (0.030 - 0.014 * up) * (1.0 - bare * deep))
+                    let hair = 0.030 - 0.014 * up;
+                    // Pale tufts grow in from both sides of his cup.
+                    let hair = if who == (Wild::Wolf { male: true }) {
+                        let tuft = smooth(0.20, 0.60, across.abs()) * smooth(0.78, 0.42, up);
+                        hair * (1.0 - 0.25 * deep) + 0.008 * tuft
+                    } else {
+                        hair * (1.0 - 0.6 * deep)
+                    };
+                    (c, hair)
                 } else if who == (Wild::Wolf { male: true }) {
                     (vec3(0.215, 0.158, 0.110), 0.012)
                 } else {
