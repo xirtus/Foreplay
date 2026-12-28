@@ -185,13 +185,14 @@ pub(crate) const MALE: Skull = Skull {
     // The loose fold of the upper lip before the corner of the mouth.
     (Side(HEAD), [32.0, -62.0, -9.5], [34.0, -90.0, -13.5], 13.0, 13.4, 1.0, 8.0),
     // Lower jaw: the chin, the body and its angle.
-    // It slopes: the lower lip lies behind the upper one and the chin
-    // farther back still, along the front of the jaw bone.
+    // The chin slopes back under the incisors of 037_C_WOLF. Keep its
+    // front behind the upper lip and carry the underside back in one arc.
+    // These are skin rows before drawn(), not measurements of the bone.
     (Mid(HEAD), [0.0, -12.5, -12.5], [0.0, -32.0, -22.5], 7.0, 18.0, 1.50, 4.0),
-    (Mid(HEAD), [0.0, -32.0, -22.5], [0.0, -50.0, -32.0], 18.0, 19.5, 1.36, 4.0),
+    (Mid(HEAD), [0.0, -34.0, -24.0], [0.0, -58.0, -34.5], 25.5, 19.5, 1.04, 9.0),
     // The upper lip hangs over it in front.
     (Mid(HEAD), [0.0, -11.0, -3.0], [0.0, -28.0, -4.0], 9.0, 12.0, 1.80, 5.0),
-    (Mid(HEAD), [0.0, -50.0, -32.0], [0.0, -94.0, -36.0], 18.0, 23.0, 1.22, 5.0),
+    (Mid(HEAD), [0.0, -58.0, -34.5], [0.0, -94.0, -36.0], 19.0, 23.0, 1.22, 2.0),
     (Side(HEAD), [19.0, -84.0, -27.0], [36.0, -166.0, -25.0], 14.0, 22.0, 1.0, 12.0),
     // The muscle that shuts the jaw: a round cushion behind the mouth, from the
     // cheekbone down to the angle of the jaw.
