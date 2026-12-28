@@ -81,7 +81,7 @@ const RECIPE_JSON: &str = include_str!(
     "../../../../../docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json"
 );
 const RECIPE_SHA256: &str = "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e";
-const SEED_SHA256: &str = "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5";
+const SEED_SHA256: &str = "7627d070c69b1f6d4c56efbd0747511b96a17eab85efa8088d3396a20f7b9c61";
 /// G4q zero-copy shared-content verified hashes (RGBA8, 192x192): off tick 3, step 1, step 24.
 const REF_OFF_SHA256: &str = "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340";
 const REF_STEP1_SHA256: &str = "9f26554f4016656ef14dfd63220dae9ae8783d6f0ece40b3e72094d82690201a";

@@ -12,6 +12,7 @@
 
 use crate::PhysicsWorldState;
 use bevy_math::{Quat, Vec3};
+use foreplay_core::det_math::{det_atan, det_atan2, det_quat_from_axis_angle, det_sin, det_tan};
 use foreplay_ir::FeelSpecKnob;
 use serde::{Deserialize, Serialize};
 
@@ -297,7 +298,7 @@ impl VehicleFeelSpec {
             1.0
         };
         let peak = normal_load.max(0.0) * self.lateral_grip * grip_mult;
-        peak * (self.pacejka_shape * (self.pacejka_stiffness * slip_angle_rad).atan()).sin()
+        peak * det_sin(self.pacejka_shape * det_atan(self.pacejka_stiffness * slip_angle_rad))
     }
 }
 
@@ -414,9 +415,9 @@ impl RaycastVehicle {
         let wheelbase = (rl.z - fl.z).abs().max(0.5);
         let track_width = (fr.x - fl.x).abs().max(0.4);
 
-        let turn_radius = wheelbase / base_rad.abs().tan();
-        let inner = (wheelbase / (turn_radius - track_width * 0.5).max(0.25)).atan();
-        let outer = (wheelbase / (turn_radius + track_width * 0.5)).atan();
+        let turn_radius = wheelbase / det_tan(base_rad.abs());
+        let inner = det_atan(wheelbase / (turn_radius - track_width * 0.5).max(0.25));
+        let outer = det_atan(wheelbase / (turn_radius + track_width * 0.5));
 
         if base_rad > 0.0 {
             // Turning left: left wheel is inner (larger +angle), right wheel is outer.
@@ -592,7 +593,7 @@ impl RaycastVehicle {
                 state.suspension_force = susp_force;
 
                 // Wheel basis rotated by steering angle around chassis up.
-                let steer_rot = Quat::from_axis_angle(chassis_up, state.steer_angle_rad);
+                let steer_rot = det_quat_from_axis_angle(chassis_up, state.steer_angle_rad);
                 let wheel_fwd = (steer_rot * chassis_fwd).normalize_or_zero();
                 let wheel_right = (steer_rot * chassis_right).normalize_or_zero();
 
@@ -635,7 +636,7 @@ impl RaycastVehicle {
                 let f_lon = wheel_fwd * f_lon_mag;
 
                 // 3. Pacejka-lite lateral grip force (with handbrake drift multiplier).
-                let slip_angle = (-v_lat).atan2(v_lon.abs().max(1.0));
+                let slip_angle = det_atan2(-v_lat, v_lon.abs().max(1.0));
                 state.slip_angle_rad = slip_angle;
                 let mut f_lat_mag = self.feel.pacejka_lite_lateral_force(
                     susp_force,
@@ -689,7 +690,8 @@ impl RaycastVehicle {
 
         let omega_len = self.angular_velocity.length();
         if omega_len > 1e-6 {
-            let delta_q = Quat::from_axis_angle(self.angular_velocity / omega_len, omega_len * dt);
+            let delta_q =
+                det_quat_from_axis_angle(self.angular_velocity / omega_len, omega_len * dt);
             self.rotation = (delta_q * self.rotation).normalize();
         }
 
@@ -771,7 +773,7 @@ impl RaycastVehicle {
                 let susp_force = (spring_f + damper_f).max(0.0);
                 state.suspension_force = susp_force;
 
-                let steer_rot = Quat::from_axis_angle(chassis_up, state.steer_angle_rad);
+                let steer_rot = det_quat_from_axis_angle(chassis_up, state.steer_angle_rad);
                 let wheel_fwd = (steer_rot * chassis_fwd).normalize_or_zero();
                 let wheel_right = (steer_rot * chassis_right).normalize_or_zero();
 
@@ -808,7 +810,7 @@ impl RaycastVehicle {
                 state.longitudinal_force = f_lon_mag;
                 let f_lon = wheel_fwd * f_lon_mag;
 
-                let slip_angle = (-v_lat).atan2(v_lon.abs().max(1.0));
+                let slip_angle = det_atan2(-v_lat, v_lon.abs().max(1.0));
                 state.slip_angle_rad = slip_angle;
                 let mut f_lat_mag = self.feel.pacejka_lite_lateral_force(
                     susp_force,
@@ -857,7 +859,8 @@ impl RaycastVehicle {
 
         let omega_len = self.angular_velocity.length();
         if omega_len > 1e-6 {
-            let delta_q = Quat::from_axis_angle(self.angular_velocity / omega_len, omega_len * dt);
+            let delta_q =
+                det_quat_from_axis_angle(self.angular_velocity / omega_len, omega_len * dt);
             self.rotation = (delta_q * self.rotation).normalize();
         }
 
