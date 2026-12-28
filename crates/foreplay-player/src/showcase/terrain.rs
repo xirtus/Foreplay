@@ -7,6 +7,7 @@
 
 use super::Game;
 use bevy_math::Vec3;
+use foreplay_render::det_math::det_sin;
 use std::sync::OnceLock;
 
 const GRASS: u32 = 11;
@@ -157,8 +158,8 @@ fn rectangle(x: f32, z: f32, cx: f32, cz: f32, w: f32, d: f32) -> f32 {
 /// Signed clearance to the network of town paths. Used by vegetation exclusion,
 /// ground material and player contacts. The northern climb bends around the ridge.
 pub fn village_clearance(x: f32, z: f32) -> f32 {
-    let trunk = rectangle(x + 1.05 * (z * 0.14).sin(), z, 0., -10., 2.25, 29.);
-    let trade = rectangle(x, z + 0.49 * (x * 0.25).sin(), 4., 4., 26., 1.7);
+    let trunk = rectangle(x + 1.05 * det_sin(z * 0.14), z, 0., -10., 2.25, 29.);
+    let trade = rectangle(x, z + 0.49 * det_sin(x * 0.25), 4., 4., 26., 1.7);
     let farm = rectangle(x, z, 8., -17., 10., 1.5);
     let grove = rectangle(x, z, -20., 0., 1.6, 5.);
     let square = (x + 0.7).hypot(z - 10.) - 5.3;
@@ -199,7 +200,7 @@ fn shore(game: Game, x: f32, z: f32) -> f32 {
     // Expose narrow reefs and inlets along the coast while protecting paths.
     let carve = match game {
         Game::Flying => {
-            let channel = (x - 6. - 9. * (z * 0.031).sin()).abs();
+            let channel = (x - 6. - 9. * det_sin(z * 0.031)).abs();
             ease(channel / 41.) * (0.50 + 0.55 * inlet + 0.21 * shelves) * 1.36
         }
         Game::Driving => ease((x.abs() - 21.) / 16.) * (0.28 + 0.47 * inlet + 0.31 * shelves),
@@ -222,33 +223,34 @@ fn height(game: Game, x: f32, z: f32, grit: f32) -> f32 {
             let cliffs = (1.8 + 1.1 * ridge + 0.72 * noise(x * 0.105, z * 0.1, 692)) * headland;
             let wharf = -0.48 * ease((x - 15.) / 13.);
             let spine =
-                0.163 * ((z - 17.) * 0.32 + x * 0.11).sin() + 0.065 * (x * 0.67 + z * 0.08).sin();
+                0.163 * det_sin((z - 17.) * 0.32 + x * 0.11) + 0.065 * det_sin(x * 0.67 + z * 0.08);
             let knolls = 0.42 * lawn + 0.55 * ridge + 0.14 * grit + cliffs;
             elevation + spine + wharf + ease(d / 4.8) * knolls + 0.017 * grit
         }
         Game::Adventure => {
             let t = z - 8.;
-            let path = 0.17 * (t * 0.22).sin() + 0.065 * (x * 0.8 + t * 0.38).sin() + 0.007 * grit;
+            let path =
+                0.17 * det_sin(t * 0.22) + 0.065 * det_sin(x * 0.8 + t * 0.38) + 0.007 * grit;
             path + ease(d / 2.) * (0.35 * lawn + 0.17 * ridge + 0.045 * grit - 0.045)
         }
         Game::Driving => {
             // Long grades, crossfall to the gutters and shallow wheel ruts.
             let r = x.abs().min(12.);
-            let road = 0.21 * (z * 0.083).sin() + 0.055 * (z * 0.25).sin()
+            let road = 0.21 * det_sin(z * 0.083) + 0.055 * det_sin(z * 0.25)
                 - 0.14 * (r / 12.).powi(2)
                 - 0.012 * (1. - (r - 1.).abs()).max(0.)
                 + 0.006 * grit;
             road - 0.20 * ease(d / 1.9) + ease(d / 7.) * (1.1 * ridge + 0.37 * lawn + 0.075 * grit)
         }
         Game::Skating => {
-            0.028 * (z * 0.27).sin() + 0.013 * (x * 0.78 + z * 0.33).sin()
+            0.028 * det_sin(z * 0.27) + 0.013 * det_sin(x * 0.78 + z * 0.33)
                 - 0.016 * (x / 6.).powi(2)
                 + 0.0025 * grit
         }
         Game::Flying => {
             let runway =
-                0.15 * (z * 0.044).sin() + 0.035 * (z * 0.15 + x * 0.2).sin() + 0.006 * grit;
-            let valley = (x - 1. - 12. * (0.019 * z + 0.4).sin()).abs();
+                0.15 * det_sin(z * 0.044) + 0.035 * det_sin(z * 0.15 + x * 0.2) + 0.006 * grit;
+            let valley = (x - 1. - 12. * det_sin(0.019 * z + 0.4)).abs();
             let mass = noise(x * 0.032, z * 0.026, 537);
             let rise = ease((valley - 11.) / 22.) * (1.1 + mass) * 2.7;
             // Runways retain gentle grade. Outside the flight path the

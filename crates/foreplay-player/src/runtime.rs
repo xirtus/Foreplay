@@ -2594,7 +2594,7 @@ mod tests {
         assert_eq!(producer.render_radius_scale(), 0.16);
         assert_eq!(
             producer.seed_sha256(),
-            "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5"
+            "7627d070c69b1f6d4c56efbd0747511b96a17eab85efa8088d3396a20f7b9c61"
         );
         assert_eq!(binding.seed_sha256, producer.seed_sha256());
 

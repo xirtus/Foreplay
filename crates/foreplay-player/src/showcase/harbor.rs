@@ -6,6 +6,7 @@ use super::{Game, mobility, terrain};
 use bevy_math::{Vec3, vec3};
 use foreplay_core::city_lanes::{Agent, Lane, Network, Role};
 use foreplay_ir::{IrScene, IrValue};
+use foreplay_render::det_math::det_sin_cos;
 
 pub const MEDIAN_X: f32 = -7.39;
 pub const MEDIAN_WIDTH: f32 = 0.34;
@@ -71,10 +72,8 @@ fn sidewalk() -> Vec<Vec3> {
         points.extend(span(center + radius * sign, from, to));
         for i in 1..8 {
             let theta = std::f32::consts::PI * i as f32 / 8.;
-            points.push(road(
-                center + sign * radius * theta.cos(),
-                to + sign * radius * theta.sin(),
-            ));
+            let (s, c) = det_sin_cos(theta);
+            points.push(road(center + sign * radius * c, to + sign * radius * s));
         }
     }
     points.push(points[0]);
@@ -260,7 +259,7 @@ mod tests {
     #[test]
     fn scripted_route_keeps_recorded_trace_and_freezes_at_finish() {
         let result = crate::showcase::verify_game(Game::Driving).unwrap();
-        assert_eq!(result.trace_hash, "367b54360d49145e");
+        assert_eq!(result.trace_hash, "5c7032826638b919");
         let mut drive = Session::new(Game::Driving, true).unwrap();
         let roster = |s: &Session| s.harbor().unwrap().travelers().collect::<Vec<_>>();
         let before = roster(&drive);
