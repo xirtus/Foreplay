@@ -467,6 +467,13 @@ impl World {
                 format!("{who} made {other} pay {} to get past {the}", dollars(n))
             }
             Threatened => format!("{who} would not let {other} past {the}"),
+            Insulted => format!("{who} insulted {other} {at}"),
+            DrewGun => format!("{who} pulled out a gun {at}"),
+            HeldUp if n > 0 => format!("{who} held up {other} at {the} and got {}", dollars(n)),
+            HeldUp => format!("{who} tried to hold up {other} at {the} and got nothing"),
+            TookCar if n > 0 => format!("{who} took {other}'s car from under their nose {at}"),
+            TookCar => format!("{who} drove off in {other}'s car {at}"),
+            Followed => format!("{other} noticed {who} following them {at}"),
             Gathered => format!("{who} brought home berries and mushrooms from {the}"),
             ShotGame => format!("{who} shot {other} {at}"),
             ShotByMistake => format!("{who} took {other} for a deer {at}, and fired"),

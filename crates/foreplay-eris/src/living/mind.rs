@@ -1177,7 +1177,7 @@ impl World {
             return;
         };
         let Some(place) = e.place else { return };
-        if !self.is_person(about) {
+        if !self.is_person(about) || self.hidden(about) {
             return;
         }
         let now = f64::from(self.now);
@@ -1946,6 +1946,9 @@ impl World {
 
     /// `who` thinks better (or worse) of `of`, and remembers why.
     pub(crate) fn warm(&mut self, who: Id, of: Id, by: f32, because: EventId) {
+        if self.hidden(of) {
+            return; // nobody knows whom to be cross with
+        }
         let pm = self.who_mut(who);
         let i = pm.tie_mut_idx(of);
         let t = &mut pm.ties[i];

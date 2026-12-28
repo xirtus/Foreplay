@@ -42,7 +42,9 @@ impl What {
         match self {
             Self::Mugged => (0.0, 0.8),
             Self::FoughtOffMugger => (0.4, 0.7),
-            Self::Threatened => (0.0, 0.6),
+            Self::Threatened | Self::HeldUp | Self::TookCar => (0.0, 0.6),
+            Self::DrewGun => (0.0, 0.5),
+            Self::Followed => (0.0, 0.35),
             Self::Fought => (0.1, 0.25),
             Self::Mauled => (0.0, 1.0),
             Self::Scared => (0.5, 0.0),

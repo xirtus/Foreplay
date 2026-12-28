@@ -25,6 +25,7 @@ live by themselves. Its README says what it does. This page is for whoever picks
 ## Where things are
 | What | Where |
 |---|---|
+| What people do about the player, and what the police know of them | `living/encounter.rs`, their words in `living/lines.rs`, `--example street` |
 | Injuries, healing, care | `living/wounds.rs`, `ways.rs`, `law.rs` |
 | Hunts second by second | `living/chase.rs`, `animal.rs` (`try_kill`) |
 | Hippos and crocodiles at the water | `living/shore.rs` |
