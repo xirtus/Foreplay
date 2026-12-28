@@ -7,7 +7,7 @@ use crate::down::{BARB, fluff};
 use crate::eye::{self, AnimalEye};
 use crate::flamingo_inside;
 use crate::hummingbird_inside::{self as inside, BONE, SOFT};
-use crate::macaw::{bill, hash, noise, quilt, tube};
+use crate::macaw::{hash, noise, quilt, tube};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -23,6 +23,7 @@ const CLAW: u16 = 8;
 const SAND: u16 = 9;
 const WATER: u16 = 11;
 const LID: u16 = 12;
+const CHEEK: u16 = 13;
 const PLUME: u16 = 64;
 
 const BREAST: u8 = 0;
@@ -64,7 +65,7 @@ fn neck() -> Loft {
     Loft::new(
         &[
             s(97.0, 72.0, 13.0, 14.0, 13.0),
-            s(106.0, 71.0, 20.0, 19.0, 16.5),
+            s(106.0, 71.0, 21.7, 19.0, 16.5),
             s(118.0, 69.0, 28.0, 25.0, 20.0),
             s(132.0, 69.0, 31.0, 29.0, 21.5),
             s(147.0, 74.0, 28.0, 28.0, 20.5),
@@ -253,10 +254,7 @@ pub struct Flamingo {
 
 /// Where the skin of the head is bare: white from the bill to round the eye.
 fn bare(a: f32, r: f32, eye: Vec2) -> f32 {
-    let r = r.abs();
-    let lore = (a - 13.0 - 7.0 * smooth(0.9, 1.3, r) + 9.0 * smooth(1.9, 2.4, r)) / 5.0;
-    let ring = (vec2(a - eye.x, (r - eye.y) * 21.0).length() - 6.9) / 1.6;
-    lore.min(ring)
+    foreplay_fauna::flamingo::lores(a, r, eye).0
 }
 
 fn shore(x: f32, z: f32) -> f32 {
@@ -355,17 +353,24 @@ impl Flamingo {
             }
         }
         if whole {
-            sheet(&mut tris, SKIN, 200, 700, |u, v| {
-                let (a, r) = (v * v.sqrt() * (neck.long() - 1.0), u * TAU - PI);
+            let face = |u: f32, v: f32| {
+                foreplay_fauna::flamingo::face_point(&neck, near, eye_at, u * 2.0 - 1.0, v * 20.0)
+            };
+            sheet(&mut tris, CHEEK, 200, 120, |u, v| {
+                let (p, colour, _, uv) = face(u, v);
+                let n = bent(|x, y| face(x, y).0, u, v);
+                let out = neck.out(uv.x, uv.y);
+                let mut c = corner(p, if n.dot(out) < 0.0 { -n } else { n }, colour);
+                c.uv = vec2((1.0 - v * 20.0 / 14.0).max(0.0),
+                    (((2.0 * u - 1.0).abs() * 32.0 - 4.0) / 28.0).max(0.0));
+                c
+            });
+            sheet(&mut tris, SKIN, 200, 580, |u, v| {
+                let a = 52.0 + v * (neck.long() - 53.0);
+                let r = u * TAU - PI;
                 let n = neck.out(a, r);
-                let hole = smooth(
-                    8.5,
-                    5.5,
-                    vec2(a - eye_at.x, (r.abs() - eye_at.y) * 21.0).length(),
-                );
-                // Fine wrinkles where it is bare.
-                let fold = 0.22 * noise(vec2(a * 0.9, r * 16.0)) * smooth(40.0, 30.0, a);
-                let mut c = corner(neck.at(a, r) + n * (fold - 3.2 * hole), n, Vec3::ZERO);
+                let sink = 0.10 * smooth(62.0, 52.0, a);
+                let mut c = corner(neck.at(a, r) - n * sink, n, Vec3::ZERO);
                 c.uv = vec2(a, r);
                 c
             });
@@ -395,23 +400,31 @@ impl Flamingo {
                 [BALL, 0.74 * BALL],
                 |p| p,
             );
-            let x = n.cross(Vec3::Y).normalize();
-            let y = n.cross(x);
-            let y = if y.y < 0.0 { -y } else { y };
-            for (big, fat) in [(5.5, 0.62), (6.6, 0.75)].into_iter().filter(|_| whole) {
-                let way: Vec<Vec3> = (0..=40)
-                    .map(|j| {
-                        let t = j as f32 / 40.0 * TAU;
-                        let q = vec2(t.cos(), t.sin() * 0.92) * big;
-                        at + x * q.x
-                            + y * q.y
-                            + n * ((BALL * BALL - q.length_squared()).max(0.0).sqrt() + 0.2)
-                    })
-                    .collect();
-                tube(&mut tris, LID, &way, |_| fat, 12, 160);
+            if whole {
+                let rim = |u: f32, v| foreplay_fauna::flamingo::eyelid(at, n, u * TAU, v);
+                sheet(&mut tris, LID, 96, 24, |u, v| {
+                    let (p, colour) = rim(u, v);
+                    let along = rim(u + 0.001, v).0 - rim(u - 0.001, v).0;
+                    let out = rim(u, v + 0.002).0 - rim(u, v - 0.002).0;
+                    let normal = along.cross(out).normalize_or(n);
+                    let mut c = corner(p, normal * normal.dot(n).signum(), colour);
+                    c.uv = vec2(u, v);
+                    c
+                });
             }
         }
         beak(&mut tris);
+        if whole {
+            for side in [-1.0, 1.0] {
+                foreplay_fauna::flamingo::cheek_down(&neck, near, eye_at, side, 8, |f, p, along, n, _| {
+                    let line = std::array::from_fn(|k| {
+                        let t = k as f32 / 3.0;
+                        (p + along * (f.vane.long * t) + n * (f.rise[1] * t * (1.6 - 0.6 * t)), n)
+                    });
+                    velvet_lock(&mut tris, &line, 0.085, foreplay_fauna::flamingo::tint(&f, 0.5, false));
+                });
+            }
+        }
 
         // Feathers of the body.
         let mut feathers = Vec::new();
@@ -538,47 +551,30 @@ impl Flamingo {
                     return plain(CORAL * 0.72, 0.8, 0.01, c.n);
                 }
                 let g = noise(vec2(a * 1.3, r * 20.0));
-                let pink = smooth(8.0, 24.0, a) * 0.5;
+                let pale = smooth(6.0, 20.0, a);
                 let colour =
-                    vec3(0.66, 0.50, 0.42).lerp(vec3(0.66, 0.30, 0.20), pink) * (0.95 + 0.10 * g);
+                    vec3(0.71, 0.60, 0.53).lerp(vec3(0.63, 0.61, 0.60), pale) * (0.95 + 0.10 * g);
                 plain(colour, 0.5, 0.03, (c.n + Vec3::splat(0.10 * g)).normalize())
+            }
+            CHEEK => {
+                let ridge = foreplay_fauna::flamingo::cheek_fold(c.uv.x, c.uv.y);
+                plain(c.colour, 0.56 - 0.10 * ridge, 0.03, c.n)
             }
             LID => {
                 let g = noise(vec2(c.uv.x * 12.0, c.uv.y * 1.2));
-                plain(vec3(0.70, 0.46, 0.30) * (0.92 + 0.14 * g), 0.45, 0.03, c.n)
+                plain(c.colour * (0.98 + 0.09 * g), 0.45, 0.03, c.n)
             }
             UPPER | LOWER => {
-                let g = noise(vec2(c.uv.x * 7.0, c.uv.y * 30.0));
-                let dents = noise(vec2(c.p.z * 0.45, c.p.y * 0.45));
-                // Black from the bend on, along one slanting line.
-                let (a, b) = (near(90.0, 300.0), near(180.0, 472.0));
-                let e = (b - a).normalize();
-                let past = (c.p - a).dot(vec3(0.0, e.z, -e.y)) + 1.2 * dents;
-                let past = if past.is_finite() { past } else { 0.0 };
-                let tip = smooth(-1.2, 1.6, past);
-                let out = c.p.z - near(330.0, 160.0).z;
-                let white = vec3(0.68, 0.56, 0.48);
-                let rose = vec3(0.76, 0.215, 0.075);
-                let base = if kind == LOWER {
-                    white.lerp(rose, smooth(6.0, 22.0, out) * 0.95)
-                } else {
-                    white.lerp(rose, smooth(26.0, 50.0, out) * 0.45)
-                };
-                let colour = (base * (0.95 + 0.08 * g)).lerp(Vec3::splat(0.012), tip);
-                // The nostril: a long slit in a groove.
-                let (p, q) = (near(262.0, 238.0), near(196.0, 264.0));
-                let d = q - p;
-                let t = ((c.p - p).dot(d) / d.length_squared()).clamp(0.0, 1.0);
-                let off = c.p - p - d * t;
-                let off = vec2(off.y, off.z).length();
-                let slit = if kind == UPPER {
-                    smooth(1.3, 0.5, off)
-                } else {
-                    0.0
-                };
-                let colour = colour.lerp(vec3(0.05, 0.020, 0.016), slit);
-                let n = (c.n + Vec3::splat(0.035 * dents + 0.02 * g)).normalize();
-                plain(colour, 0.36 - 0.08 * tip, 0.04, n)
+                // Small pores across the pale base, fine longitudinal ridges
+                // and cooler reflections on the black keratin.
+                let (r, s) = (c.uv.x, c.uv.y);
+                let pore = noise(vec2(r * 38.0, s * 2.4));
+                let ridge = (r * 120.0 + 1.2 * noise(vec2(r * 9.0, s * 0.18))).sin();
+                let dark = smooth(0.16, 0.025, c.colour.x);
+                let colour = c.colour * (1.0 + 0.082 * pore + 0.045 * ridge);
+                let n = (c.n + vec3(pore * 0.045, ridge * 0.034, pore * 0.036)).normalize();
+                let rough = foreplay_fauna::flamingo::horn_roughness(s, r, kind == LOWER, c.colour);
+                plain(colour, rough, 0.038 + 0.015 * dark, n)
             }
             LEG => {
                 // Broad rings in front, small nets behind; red at the ankle.
@@ -677,6 +673,7 @@ fn velvet(tris: &mut Vec<Tri>, neck: &Loft, eye: Vec2, many: usize, rng: &mut Rn
         let (a, r) = (rng.next() * (long - 4.0), (rng.next() - 0.5) * TAU);
         done += 1;
         // Even over the skin, thinner where it is narrow.
+        if !chest && foreplay_fauna::flamingo::cheek_cover(a, r) { continue; }
         if rng.next() * 40.0 > neck.stretch(a, r).y || !chest && bare(a, r, eye) < 0.0 && a < 45.0 {
             continue;
         }
@@ -699,6 +696,7 @@ fn velvet(tris: &mut Vec<Tri>, neck: &Loft, eye: Vec2, many: usize, rng: &mut Rn
             })
             * (0.45 + 0.55 * near)
             * (0.7 + 0.6 * rng.next());
+        let reach = reach * (0.25 + 0.75 * near);
         let turn = 0.5 * (own - 0.5) + 0.35 * (rng.next() - 0.5);
         let lift = 0.10 + 0.14 * hash(cell.y, cell.x) + 0.10 * rng.next();
         let wide = 0.085 + 0.03 * smooth(400.0, long, a);
@@ -712,6 +710,10 @@ fn velvet(tris: &mut Vec<Tri>, neck: &Loft, eye: Vec2, many: usize, rng: &mut Rn
                     0.25 * smooth(60.0, 20.0, a)
                 },
         );
+        // Stronger coral is confined to the crown and upper neck.
+        let head = if chest { 0.0 } else { smooth(145.0, 52.0, a) };
+        let c = c.lerp(vec3(0.73, 0.085, 0.039), head * (0.80 + 0.14 * wave));
+        let c = c.lerp(vec3(0.68, 0.42, 0.31), 0.65 * (1.0 - near));
         let c = c * (0.82 + 0.20 * own + 0.18 * rng.next());
         let mut q = vec2(a, r);
         let mut line = [(Vec3::ZERO, Vec3::Y); 4];
@@ -724,24 +726,28 @@ fn velvet(tris: &mut Vec<Tri>, neck: &Loft, eye: Vec2, many: usize, rng: &mut Rn
             );
             q += vec2(turn.cos(), turn.sin()) * (reach / 3.0) / run;
         }
-        for k in 0..3 {
-            let at = |k: usize, x: f32| {
-                let (p, n) = line[k];
-                let way = line[(k + 1).min(3)].0 - line[k.saturating_sub(1)].0;
-                let side = n.cross(way).normalize_or(Vec3::X);
-                let t = k as f32 / 3.0;
-                corner(
-                    p + side * x * wide * (1.0 - 0.75 * t),
-                    (n + side * x * 0.6).normalize(),
-                    c * (0.72 + 0.34 * t),
-                )
-            };
-            for c in [
-                [at(k, -1.0), at(k, 1.0), at(k + 1, -1.0)],
-                [at(k, 1.0), at(k + 1, 1.0), at(k + 1, -1.0)],
-            ] {
-                tris.push(Tri { c, kind: BARB });
-            }
+        velvet_lock(tris, &line, wide, c);
+    }
+}
+
+fn velvet_lock(tris: &mut Vec<Tri>, line: &[(Vec3, Vec3); 4], wide: f32, c: Vec3) {
+    for k in 0..3 {
+        let at = |k: usize, x: f32| {
+            let (p, n) = line[k];
+            let way = line[(k + 1).min(3)].0 - line[k.saturating_sub(1)].0;
+            let side = n.cross(way).normalize_or(Vec3::X);
+            let t = k as f32 / 3.0;
+            corner(
+                p + side * x * wide * (1.0 - 0.75 * t),
+                (n + side * x * 0.6).normalize(),
+                c * (0.72 + 0.34 * t),
+            )
+        };
+        for c in [
+            [at(k, -1.0), at(k, 1.0), at(k + 1, -1.0)],
+            [at(k, 1.0), at(k + 1, 1.0), at(k + 1, -1.0)],
+        ] {
+            tris.push(Tri { c, kind: BARB });
         }
     }
 }
@@ -758,11 +764,33 @@ fn beak(tris: &mut Vec<Tri>) {
             })
             .collect()
     };
+    let bill = |tris: &mut Vec<Tri>, kind, line: &[Slice], back, square| {
+        let mut l = Loft::new(line, back);
+        l.square = square;
+        let (a, b) = (near(90.0, 300.0), near(180.0, 472.0));
+        let e = (b - a).normalize();
+        let coat = |u: f32, v: f32| {
+            let (s, r) = (v.clamp(0.0, 1.0) * l.long(), u.rem_euclid(1.0) * TAU);
+            let p = l.at(s, r);
+            let (depth, colour) = foreplay_fauna::flamingo::keratin(
+                s, r, kind == LOWER, (p - a).dot(vec3(0.0, e.z, -e.y)),
+            );
+            let n = l.out(s.min(l.long() - 1.0), r);
+            (p + n * depth, colour, n)
+        };
+        sheet(tris, kind, 124, 168, |u, v| {
+            let (p, colour, hint) = coat(u, v);
+            let n = bent(|x, y| coat(x, y).0, u, v);
+            let mut c = corner(p, if n.dot(hint) < 0.0 { -n } else { n }, colour);
+            c.uv = vec2(u * TAU, v * l.long());
+            c
+        });
+    };
     bill(
         tris,
         UPPER,
         &line(&[
-            (420.0, 208.0, 66.0, 60.0, 15.0),
+            (420.0, 208.0, 62.0, 51.0, 11.5),
             (345.0, 218.0, 58.0, 52.0, 15.6),
             (270.0, 232.0, 46.0, 40.0, 14.6),
             (200.0, 254.0, 32.0, 25.0, 13.6),
@@ -780,8 +808,8 @@ fn beak(tris: &mut Vec<Tri>) {
         tris,
         LOWER,
         &line(&[
-            (440.0, 292.0, 24.0, 26.0, 13.0),
-            (380.0, 294.0, 34.0, 30.0, 15.0),
+            (440.0, 260.0, 17.0, 19.0, 6.2),
+            (380.0, 289.0, 31.0, 28.0, 13.8),
             (310.0, 306.0, 44.0, 40.0, 15.6),
             (245.0, 336.0, 74.0, 58.0, 15.0),
             (188.0, 378.0, 78.0, 56.0, 14.4),
