@@ -901,6 +901,7 @@ fn shaders_translate_for_a_mac_default_features() {
             ("snow shadows", [&common, include_str!("render/shaders/needle_depth.wgsl")].concat()),
             ("snow finishing", include_str!("render/shaders/post.wgsl").into()),
             ("snow distance", include_str!("render/shaders/resolve.wgsl").into()),
+            ("snow light glow", include_str!("render/shaders/light_glow.wgsl").into()),
         ]
     };
     for (name, s) in [true, false].into_iter().flat_map(shaders) {
@@ -922,4 +923,150 @@ fn shaders_translate_for_a_mac_default_features() {
             assert!(r.is_ok(), "{name}, {}: {r:?}", e.name);
         }
     }
+}
+
+/// CPU mirror of `render/shaders/light_glow.wgsl` (`cs_light_glow`) for dirty-rect parity checks.
+fn light_glow_texel_ref(
+    heights: &[f32],
+    gn: usize,
+    cell: f32,
+    half_w: f32,
+    sun: [f32; 3],
+    reach: f32,
+    ix: usize,
+    iy: usize,
+) -> [u8; 4] {
+    let ss = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let h_at = |x: f32, z: f32| {
+        let max_f = gn as f32 - 1.001;
+        let qx = ((x + half_w) / cell).clamp(0.0, max_f);
+        let qz = ((z + half_w) / cell).clamp(0.0, max_f);
+        let (i, j) = (qx.floor() as usize, qz.floor() as usize);
+        let (fx, fz) = (qx - i as f32, qz - j as f32);
+        let i1 = (i + 1).min(gn - 1);
+        let j1 = (j + 1).min(gn - 1);
+        let a = heights[j * gn + i] * (1.0 - fx) + heights[j * gn + i1] * fx;
+        let b = heights[j1 * gn + i] * (1.0 - fx) + heights[j1 * gn + i1] * fx;
+        a * (1.0 - fz) + b * fz
+    };
+    let xz = [ix as f32 * cell - half_w, iy as f32 * cell - half_w];
+    let y0 = heights[iy * gn + ix];
+    let (mut sh, mut rim, mut t) = (1.0f32, 0.0f32, 0.0155f32);
+    let py = y0 + 0.003;
+    for _ in 0..16 {
+        let x = xz[0] + sun[0] * t;
+        let z = xz[1] + sun[2] * t;
+        if x.abs().max(z.abs()) > half_w - 0.05 {
+            break;
+        }
+        let dh = h_at(x, z) - (py + sun[1] * t);
+        sh = sh.min(1.0 - ss(-0.13 * t - 0.004, 0.07 * t + 0.006, dh));
+        if t <= 0.25 {
+            rim = rim.max(dh * (-t * 8.0).exp());
+        }
+        t = t * 1.36 + 0.004;
+        if t > reach || sh <= 0.01 {
+            break;
+        }
+    }
+    let (mut o, mut a) = (0.0f32, 0.0f32);
+    for i in 0..10 {
+        let r = if i < 5 { 0.055 } else { 0.19 };
+        if i == 5 {
+            a += 0.6;
+        }
+        a += 1.2566;
+        let scale = r * (0.7 + 0.6 * (i as f32 * 0.618).fract());
+        let (qx, qz) = (a.cos() * scale, a.sin() * scale);
+        let len = (qx * qx + qz * qz).sqrt();
+        let e = ((h_at(xz[0] + qx, xz[1] + qz) - y0) / len).clamp(0.0, 3.0);
+        o += e / (1.0 + e);
+    }
+    let ao = (1.0 - o / 10.0 * 1.45).clamp(0.0, 1.0).max(1e-5).powf(1.15);
+    let glow = (ss(0.008, 0.11, rim) * (1.0 - sh) * ao).clamp(0.0, 1.0);
+    let q8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    [q8(sh), q8(ao), q8(glow), 255]
+}
+
+#[test]
+fn light_glow_dirty_rect_matches_full_recompute_and_glows_rims() {
+    let gn = 192usize;
+    let cell = 0.02f32;
+    let half_w = gn as f32 * cell * 0.5;
+    let reach = 1.9f32;
+    // Golden-hour sun azimuth -62 deg, elevation 23 deg.
+    let (az, el) = (-62.0f32.to_radians(), 23.0f32.to_radians());
+    let sun = [el.cos() * az.sin(), el.sin(), el.cos() * az.cos()];
+
+    let mut heights = vec![0.40f32; gn * gn];
+    let recompute = |h: &[f32], out: &mut [[u8; 4]], rects: &[DirtyRect]| {
+        for r in rects {
+            for y in r.y0..r.y1 {
+                for x in r.x0..r.x1 {
+                    out[y as usize * gn + x as usize] =
+                        light_glow_texel_ref(h, gn, cell, half_w, sun, reach, x as usize, y as usize);
+                }
+            }
+        }
+    };
+    let full_rect = [DirtyRect {
+        x0: 0,
+        y0: 0,
+        x1: gn as u32,
+        y1: gn as u32,
+    }];
+    let mut dirty_buf = vec![[0u8; 4]; gn * gn];
+    recompute(&heights, &mut dirty_buf, &full_rect);
+    // Flat snowfield: fully lit, open sky, zero glow.
+    let mid = gn / 2 * gn + gn / 2;
+    assert_eq!(dirty_buf[mid], [255, 255, 0, 255]);
+
+    // Carve a boot-sized print with a raised rim on a single tile run.
+    let (tx, tz, tw, th) = (96usize, 96usize, 12usize, 12usize);
+    for y in tz..tz + th {
+        for x in tx..tx + tw {
+            let dx = x as f32 - (tx as f32 + 5.5);
+            let dy = y as f32 - (tz as f32 + 5.5);
+            let d = (dx * dx + dy * dy).sqrt();
+            if d < 3.5 {
+                heights[y * gn + x] = 0.24;
+            } else if d < 5.5 {
+                heights[y * gn + x] = 0.46;
+            }
+        }
+    }
+    let rects = expand_light_rects(&[[tx as u32, tz as u32, tw as u32, th as u32]], gn, cell, sun, reach);
+    assert_eq!(rects.len(), 1);
+    let updated_texels = (rects[0].width() * rects[0].height()) as usize;
+    assert!(updated_texels < gn * gn, "dirty rect must be smaller than full grid");
+    recompute(&heights, &mut dirty_buf, &rects);
+
+    let mut full_buf = vec![[0u8; 4]; gn * gn];
+    recompute(&heights, &mut full_buf, &full_rect);
+    assert_eq!(dirty_buf, full_buf, "dirty-rect light+glow must match full recompute bit-for-bit");
+
+    // Verify shadow, AO cavity darkening, and backlit SSS glow all activate inside the carved print.
+    let (mut min_sh, mut min_ao, mut max_glow) = (255u8, 255u8, 0u8);
+    for px in &full_buf {
+        min_sh = min_sh.min(px[0]);
+        min_ao = min_ao.min(px[1]);
+        max_glow = max_glow.max(px[2]);
+    }
+    assert!(min_sh < 80, "expected crisp self-shadow in carved print: min_sh={min_sh}");
+    assert!(min_ao < 180, "expected cavity AO in carved print: min_ao={min_ao}");
+    assert!(max_glow > 20, "expected backlit SSS glow behind sunlit rim: max_glow={max_glow}");
+
+    // Scattered non-overlapping runs stay separate; > MAX_LG_RECTS collapses safely to 1 bounding rect.
+    let far_runs = [[4u32, 4, 8, 8], [180, 180, 8, 8]];
+    let sep = expand_light_rects(&far_runs, gn, cell, sun, reach);
+    assert_eq!(sep.len(), 2, "far-apart runs should not merge unnecessarily");
+    let many: Vec<[u32; 4]> = (0..=MAX_LG_RECTS)
+        .map(|k| [((k * 16) % gn) as u32, ((k * 32) % gn) as u32, 1, 1])
+        .collect();
+    assert!(expand_light_rects(&many, 512, cell, sun, 0.2).len() <= MAX_LG_RECTS);
+    assert!(expand_light_rects(&[], gn, cell, sun, reach).is_empty());
+    assert!(expand_light_rects(&far_runs, 0, cell, sun, reach).is_empty());
 }
