@@ -507,16 +507,65 @@ pub fn keratin(s: f32, angle: f32, lower: bool, tip: f32) -> (f32, Vec3) {
     (relief, colour)
 }
 
-/// Rest-space wear and moisture on the horn. Roughness is an estimated
-/// material response, not a measured specimen property.
+/// A worn surface sampled on the unposed horn. The millimetre scales and
+/// reflectance are visual estimates. Only the finish changes, never the
+/// profile, filter edge or joint. The portrait resolves an extra fine band.
 #[must_use]
-pub fn horn_roughness(s: f32, angle: f32, lower: bool, colour: Vec3) -> f32 {
+pub fn horn_finish(
+    s: f32, angle: f32, lower: bool, base: Vec3, n: Vec3, along: Vec3, footprint: f32,
+) -> (Vec3, f32, Vec3) {
     let r = PI - (angle - PI).abs();
-    let lip = if lower { r - 0.71 } else { r - 2.40 };
+    let lip = if lower { r - 0.71 } else { 2.40 - r };
     let wet = (-((lip - 0.04) / 0.17).powi(2)).exp();
-    let cut = (r * 13.0 + 0.8 * spots(vec2(s * 0.06, r * 3.0))).sin();
-    let dark = smooth(0.12, 0.025, colour.x);
-    (0.54 - 0.15 * dark - 0.17 * wet + 0.075 * cut).clamp(0.19, 0.63)
+    let dark = smooth(0.12, 0.025, base.x);
+    let ivory = smooth(0.26, 0.56, base.z);
+    let mut dry = smooth(0.09, 0.35, lip) * smooth(8.0, 25.0, s);
+    if !lower {
+        // Keep the inside of the nostril moist.
+        let x = (s - 42.5) / 15.875;
+        dry *= smooth(0.69, 1.08, x.hypot((r - 1.39 - 0.12 * x) / 0.29));
+    }
+    let polish = 0.52 - 0.15 * dark - 0.17 * wet;
+    if dry == 0.0 {
+        return (base, polish, n);
+    }
+
+    // Unroll each side with an approximate 12 mm radius. Shear the
+    // grain differently on either side but join at both midlines.
+    let fine = smooth(0.42, 0.12, footprint);
+    let field = |a: f32, b: f32| {
+        let x = a + 5.0 * b.sin() + if lower { 23.0 } else { 0.0 };
+        let y = 12.0 * (PI - (b.rem_euclid(TAU) - PI).abs()) + 0.74 * (0.092 * x).sin();
+        // Long growth striae, interrupted oblique scuffs and fine scoring.
+        let strand = spots(vec2(x / 13.5, y / 1.92));
+        let score = spots(vec2((x + 0.72 * y) / 3.2, (y - 0.72 * x) / 7.0));
+        let mut h = 0.69 * strand + 0.20 * score - 0.38 * smooth(-0.48, -0.88, score);
+        if fine > 0.0 {
+            let fibre = spots(vec2(x / 3.7, (y + 0.54 * strand) / 0.52));
+            let chip = spots(vec2((x + 0.36 * y) / 0.68, (y - 0.36 * x) / 1.18));
+            h += fine * (0.24 * fibre + 0.15 * chip - 0.44 * smooth(-0.43, -0.82, fibre + 0.3 * chip));
+        }
+        h
+    };
+    let h = field(s, angle);
+    let cavity = smooth(-0.27, -0.74, h);
+    let worn = smooth(0.30 - 0.06 * dark, 0.72 - 0.10 * dark, h);
+    let tint = Vec3::ONE - vec3(0.29, 0.38, 0.43) * cavity;
+    let chalk = vec3(0.057, 0.050, 0.042) * (worn + 0.12 * dark * cavity);
+    // Keep mesh-sized marks mostly in the gloss and normal. Pigment
+    // contrast recovers only when individual fibres are resolved.
+    let colour = base.lerp(base * tint * (0.96 + 0.12 * h) + chalk, dry * (0.72 + 0.28 * fine));
+    let matte = 0.67 + 0.10 * ivory + 0.14 * dark + 0.13 * cavity - 0.16 * worn;
+    let rough = polish + (matte.min(0.94) - polish) * dry;
+
+    // Central differences over the available footprint. Perturb only in
+    // the plane of the loft, so the highlight turns with the mandible.
+    let d = footprint.clamp(0.14, 1.0);
+    let ds = field(s + d, angle) - field(s - d, angle);
+    let dr = field(s, angle + d / 12.0) - field(s, angle - d / 12.0);
+    let t = (along - n * along.dot(n)).normalize_or_zero();
+    let slope = (t * ds + n.cross(t) * dr) * (0.17 * dry / d);
+    (colour, rough, (n - slope.clamp_length_max(0.38)).normalize_or(n))
 }
 
 /// Marginal plates inside the flying bird's articulated bill. Jenkin 1957,
@@ -862,8 +911,9 @@ fn beak(c: &mut Clay) {
         c.sheet(around, along, &grid, out, [0.36, 0.0], |_| lone(SKULL));
         for (k, v) in c.body.vertices[start..].iter_mut().enumerate() {
             let (s, r) = spot(k);
-            v.rough = horn_roughness(s, r, lower, v.colour);
-            v.normal = v.normal.lerp(out(k), 0.22).normalize_or(v.normal);
+            let n = v.normal.lerp(out(k), 0.22).normalize_or(v.normal);
+            let t = l.at(s + 1.0, r) - l.at(s - 1.0, r);
+            (v.colour, v.rough, v.normal) = horn_finish(s, r, lower, v.colour, n, t, long / along as f32);
         }
         filter_edge(c, &l, lower, &grid, around);
         if lower {
@@ -1125,6 +1175,34 @@ pub fn flight(at: Vec3, yaw: f32, time: f32) -> Flight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn horn_wear_joins_across_the_crown_and_spares_the_wet_margin() {
+        let ivory = vec3(0.70, 0.625, 0.58);
+        let rose = vec3(0.78, 0.183, 0.075);
+        let black = vec3(0.006, 0.007, 0.010);
+        for footprint in [1.6, 0.1] {
+            let at = |s, r, lower, base| horn_finish(s, r, lower, base, Vec3::X, Vec3::Z, footprint);
+            let a = at(61.0, 0.0, false, ivory);
+            let b = at(61.0, TAU, false, ivory);
+            assert!((a.0 - b.0).length() + (a.1 - b.1).abs() + (a.2 - b.2).length() < 0.001);
+            assert_eq!(at(42.5, 1.39, false, black).0, black);
+            for lower in [true, false] {
+                let lip = if lower { 0.71 } else { 2.40 };
+                let wet = at(48.0, lip, lower, rose);
+                assert!(wet.0 == rose && wet.2 == Vec3::X && wet.1 < 0.40);
+                for s in 28..124 {
+                    let sample = |base| at(s as f32, 1.84, lower, base);
+                    let (colour, rough, normal) = sample(rose);
+                    assert_eq!((colour, rough, normal), sample(rose));
+                    assert!(colour.is_finite() && colour.min_element() >= 0.0);
+                    assert!(normal.is_normalized() && normal.x > 0.92);
+                    assert!(rough > wet.1 && rough < sample(ivory).1 && rough < sample(black).1);
+                    assert!(sample(black).1 <= 1.0);
+                }
+            }
+        }
+    }
 
     #[test]
     fn it_flies_round_and_holds_together() {

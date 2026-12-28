@@ -565,15 +565,16 @@ impl Flamingo {
                 plain(c.colour * (0.98 + 0.09 * g), 0.45, 0.03, c.n)
             }
             UPPER | LOWER => {
-                // Small pores across the pale base, fine longitudinal ridges
-                // and cooler reflections on the black keratin.
                 let (r, s) = (c.uv.x, c.uv.y);
-                let pore = noise(vec2(r * 38.0, s * 2.4));
-                let ridge = (r * 120.0 + 1.2 * noise(vec2(r * 9.0, s * 0.18))).sin();
                 let dark = smooth(0.16, 0.025, c.colour.x);
-                let colour = c.colour * (1.0 + 0.082 * pore + 0.045 * ridge);
-                let n = (c.n + vec3(pore * 0.045, ridge * 0.034, pore * 0.036)).normalize();
-                let rough = foreplay_fauna::flamingo::horn_roughness(s, r, kind == LOWER, c.colour);
+                // Approximate the tangent of the sagittal profile through
+                // the bend. The material projects it onto the hit surface.
+                let pitch = if kind == LOWER { 0.37 + 0.78 * smooth(32.0, 94.0, s) }
+                    else { 0.16 + 1.27 * smooth(45.0, 95.0, s) };
+                let t = vec3(0.0, -pitch.sin(), pitch.cos());
+                let (colour, rough, n) = foreplay_fauna::flamingo::horn_finish(
+                    s, r, kind == LOWER, c.colour, c.n, t, fine,
+                );
                 plain(colour, rough, 0.038 + 0.015 * dark, n)
             }
             LEG => {
