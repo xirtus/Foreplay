@@ -324,42 +324,98 @@ pub(super) fn ossicones(b: &mut Bones) {
     }
 }
 
-pub(super) fn shoulder(b: &mut Bones, id: usize) {
-    let Bone { head, tail, .. } = b.plan.bones[id];
-    let axis = (head - tail).normalize();
-    let across = vec3(0.0, -axis.z, axis.y).normalize();
-    let span = head.distance(tail);
-    let side = Vec3::X * tail.x.signum();
-    let scale = b.plan.skin.size;
-    // MNHNL 132557 projected blade span is 0.40 of its long axis. The
-    // smaller cranial fossa takes one quarter of the width (Jahan et al.
-    // 2021, table 1 and description). The keel ends above the socket.
-    let [front, back] = [0.10 * span, -0.30 * span];
-    let neck = tail + axis * (0.14 * span);
-    let edge = |t: f32| {
-        head + across * (back + t * (front - back)) - axis * ((t - 0.58).powi(2) * (0.21 * span))
-            + side * (0.050 * scale)
-    };
-    for i in 0..=14 {
-        let t = i as f32 / 14.0;
-        b.put(
-            id,
-            neck + across * ((t - 0.5) * 0.037 * scale),
-            edge(t),
-            0.026 * scale,
-            0.016 * scale,
-            0.42,
-        );
+#[path = "giraffe_bone_fields.rs"]
+mod limb_fields;
+
+pub(super) fn limbs(body: &mut Body, plan: &Plan) {
+    use bone_profile::{Mount, Surface};
+    use limb_fields::*;
+    use std::sync::OnceLock;
+
+    // Both sides, different seeds, and the same shape across poses share the
+    // normalized field extraction. Their landmark mounts stay independent.
+    static SURFACES: OnceLock<[Surface; 7]> = OnceLock::new();
+    let [
+        scapula,
+        humerus,
+        radius,
+        metacarpus,
+        femur,
+        tibia,
+        metatarsus,
+    ] = SURFACES.get_or_init(|| {
+        [
+            SCAPULA,
+            HUMERUS,
+            RADIUS_ULNA,
+            METACARPE,
+            FEMUR,
+            TIBIA,
+            METATARSE,
+        ]
+        .map(|field| field.surface())
+    });
+
+    for leg in plan.legs {
+        let [upper, lower, shaft] = [leg.upper, leg.lower, leg.cannon];
+        let Bone {
+            head: shoulder,
+            tail: elbow,
+            ..
+        } = plan.bones[upper];
+        let Bone { tail: wrist, .. } = plan.bones[lower];
+        let Bone { tail: fetlock, .. } = plan.bones[shaft];
+        let mirrored = shoulder.x < 0.0;
+        let up = |a: Vec3, z: Vec3| (z - a).normalize();
+        let mut draw = |joint, first, last, profile: &Surface, roll: f32, breadth| {
+            let axis = up(first, last);
+            let c = vec3(0.0, -axis.z, axis.y).normalize();
+            let (s, k) = (roll.to_radians() * shoulder.x.signum()).sin_cos();
+            let cranial = c * k + axis.cross(c) * s;
+            let mount = Mount {
+                joint,
+                first,
+                last,
+                cranial,
+                breadth,
+                mirrored,
+            };
+            profile.attach(body, mount, plan.hip, plan.seed);
+        };
+        if let Some(blade) = leg.blade {
+            let dorsal = plan.bones[blade].head;
+            // The glenoid floor sits past the humeral head's rotation center
+            // along the registered scapular axis. 0.146 of the upper-arm
+            // span follows the neutral clearance study of the paired scans.
+            let socket = shoulder + up(shoulder, dorsal) * (0.146 * shoulder.distance(elbow));
+            draw(blade, socket, dorsal, scapula, 0.0, Vec2::ONE);
+        }
+        // Fit the wider bull epiphyses to the cow's shoulder and stifle.
+        // The following two rolls and breadths are scan-to-rig estimates
+        // checked against the existing soft-tissue envelope. Joint centers
+        // and span lengths remain fixed.
+        let breadth = Vec2::new(0.90, 0.775);
+        let scale = plan.skin.size / 0.9;
+        let lower_axis = up(wrist, elbow);
+        let shaft_axis = up(fetlock, wrist);
+        // The end of a dry bone is not the rig's rotation center. Preserve
+        // the articular interval and leave room for the carpal and tarsal
+        // series. These insets were fitted against the existing gait.
+        let distal = wrist + lower_axis * (0.015 * scale);
+        if leg.front {
+            let radial_head = elbow - lower_axis * (0.055 * scale);
+            let metacarpal_base = wrist - shaft_axis * (0.035 * scale);
+            draw(upper, elbow, shoulder, humerus, -25.0, breadth);
+            draw(lower, distal, radial_head, radius, 20.0, Vec2::ONE);
+            draw(shaft, fetlock, metacarpal_base, metacarpus, 0.0, Vec2::ONE);
+        } else {
+            let tibial_plateau = elbow - lower_axis * (0.065 * scale);
+            let metatarsal_base = wrist - shaft_axis * (0.036 * scale);
+            draw(upper, elbow, shoulder, femur, 0.0, Vec2::ONE);
+            draw(lower, distal, tibial_plateau, tibia, 25.0, breadth);
+            draw(shaft, fetlock, metatarsal_base, metatarsus, 0.0, Vec2::ONE);
+        }
     }
-    b.put(id, tail, neck, 0.030 * scale, 0.027 * scale, 0.85);
-    b.put(
-        id,
-        neck.lerp(head, 0.18) + side * (0.014 * scale),
-        edge(0.74) + side * (0.018 * scale),
-        0.016 * scale,
-        0.012 * scale,
-        0.78,
-    );
 }
 
 impl Axial {
@@ -412,12 +468,12 @@ mod tests {
         }
         let posed = bare.posed(&walker.pose());
         assert!(posed.iter().all(|(p, n, _)| p.is_finite() && n.is_finite()));
-        // Independently cast vertebrae and ribs must not weld across rig joints.
-        let mut axial_mesh = Body::default();
-        axial.join(&mut axial_mesh, &plan, 0.013);
-        let axial_indices = axial_mesh.indices.len();
+        // Each independently fitted bone follows exactly one rig joint.
+        let mut rigid = Body::default();
+        axial.join(&mut rigid, &plan, 0.013);
+        limbs(&mut rigid, &plan);
         assert!(
-            bare.indices[bare.indices.len() - axial_indices..]
+            bare.indices[bare.indices.len() - rigid.indices.len()..]
                 .chunks_exact(3)
                 .all(|tri| {
                     let [a, b, c] =
@@ -425,5 +481,38 @@ mod tests {
                     a == b && a == c
                 })
         );
+    }
+    #[test]
+    fn the_mirrored_limb_profiles_remain_closed_and_rigid() {
+        let plan = Plan::giraffe(3);
+        let mut body = Body {
+            rest: plan.bones.iter().map(|b| b.head).collect(),
+            ..Default::default()
+        };
+        limbs(&mut body, &plan);
+        let ids = body
+            .vertices
+            .iter()
+            .map(|v| v.bones[0])
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(ids.len(), 14);
+        let mut volume = 0.0;
+        let mut edges = std::collections::BTreeMap::new();
+        for tri in body.indices.chunks_exact(3) {
+            let points = [tri[0], tri[1], tri[2]].map(|i| &body.vertices[i as usize]);
+            let p = points[0].pos;
+            let q = points[1].pos;
+            let r = points[2].pos;
+            assert!((q - p).cross(r - p).length_squared() > 0.0);
+            assert_eq!(points[0].bones, points[1].bones);
+            assert_eq!(points[0].bones, points[2].bones);
+            assert!(points.iter().all(|v| v.normal.is_finite()));
+            volume += p.dot(q.cross(r)) / 6.0;
+            for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+                *edges.entry((a.min(b), a.max(b))).or_insert(0_i32) += if a < b { 1 } else { -1 };
+            }
+        }
+        assert!(volume > 0.0);
+        assert!(edges.values().all(|&n| n == 0));
     }
 }

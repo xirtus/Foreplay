@@ -291,6 +291,7 @@ impl Bones<'_> {
     fn legs(&mut self) {
         let h = self.plan.hip;
         self.paws();
+        let giraffe = self.plan.name == "giraffe";
         for (i, leg) in self.plan.legs.into_iter().enumerate() {
             let bones = &self.plan.bones;
             let (upper, lower, cannon, foot) = (
@@ -299,9 +300,7 @@ impl Bones<'_> {
                 bones[leg.cannon],
                 bones[leg.foot],
             );
-            if let Some(blade) = leg.blade.filter(|_| self.plan.name == "giraffe") {
-                giraffe::shoulder(self, blade);
-            } else if let Some(blade) = leg.blade {
+            if let Some(blade) = leg.blade.filter(|_| !giraffe) {
                 // A flat triangle with a ridge down the middle.
                 let Bone { head, tail, .. } = bones[blade];
                 let long = head.distance(tail);
@@ -323,17 +322,19 @@ impl Bones<'_> {
                     1.0,
                 );
             }
-            self.long(leg.upper, 0.085);
-            self.long(leg.lower, 0.062);
-            if !self.river_horse() && self.croc().is_none() {
-                self.long(leg.cannon, 0.050);
+            if !giraffe {
+                self.long(leg.upper, 0.085);
+                self.long(leg.lower, 0.062);
+                if !self.river_horse() && self.croc().is_none() {
+                    self.long(leg.cannon, 0.050);
+                }
             }
-            if leg.front {
+            if leg.front && !giraffe {
                 // The point of the elbow.
                 let up = (upper.head - upper.tail).normalize();
                 let tip = lower.head + (up * 0.6 + Vec3::NEG_Z).normalize() * 0.085 * h;
                 self.put(leg.lower, lower.head, tip, 0.028 * h, 0.017 * h, 0.8);
-            } else {
+            } else if !leg.front {
                 // Kneecap, and the point of the hock.
                 let knee = lower.head + vec3(0.0, 0.015 * h, 0.050 * h);
                 self.put(leg.lower, knee, knee, 0.024 * h, 0.024 * h, 0.9);
@@ -734,6 +735,7 @@ impl Plan {
         let mut body = cast(&bones, cell, self.hip, self.seed, rest);
         if let Some(parts) = axial {
             parts.join(&mut body, self, cell);
+            giraffe::limbs(&mut body, self);
         }
         if let Some(who) = croc {
             crate::croc_body::bare(who, &mut body, cell);

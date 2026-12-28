@@ -123,3 +123,112 @@ mod tests {
         );
     }
 }
+
+/// A sampled bone field in a landmark frame, with length given in joint spans.
+/// Data has literal or repeated runs of one-byte distances. Each distance is
+/// offset by 128 and quantized in 1/24 of a sample interval.
+pub(super) struct Field {
+    pub size: [usize; 3],
+    pub origin: [i32; 3],
+    pub per_span: f32,
+    pub data: &'static [u8],
+}
+
+pub(super) struct Surface {
+    vertices: Vec<(Vec3, Vec3)>,
+    indices: Vec<u32>,
+}
+
+impl Field {
+    pub(super) fn surface(&self) -> Surface {
+        let expected = self.size.iter().product();
+        let mut distances = Vec::with_capacity(expected);
+        let mut data = self.data;
+        // Center the isovalue between quantization bins. An exactly zero
+        // grid corner can collapse adjacent surface-net triangles onto it.
+        let distance = |byte| (f32::from(byte) - 128.5) / 24.0;
+        while let Some((&head, rest)) = data.split_first() {
+            let count = usize::from(head & 0x7f) + 1;
+            if head & 0x80 == 0 {
+                let (values, next) = rest.split_at(count);
+                distances.extend(values.iter().copied().map(distance));
+                data = next;
+            } else {
+                let (&value, next) = rest.split_first().expect("run has a distance");
+                distances.extend(std::iter::repeat_n(distance(value), count));
+                data = next;
+            }
+        }
+        assert_eq!(distances.len(), expected, "bone field dimensions");
+        let low = Vec3::from_array(self.origin.map(|i| i as f32));
+        let [nx, ny, nz] = self.size;
+        let sample = |at: Vec3| {
+            let p = (at * self.per_span - low).clamp(
+                Vec3::ZERO,
+                Vec3::new(nx as f32 - 1.01, ny as f32 - 1.01, nz as f32 - 1.01),
+            );
+            let corner = p.floor();
+            let [x, y, z] = corner.as_uvec3().to_array().map(|a| a as usize);
+            let t = p - corner;
+            let row = |j, k| {
+                let i = x + nx * (j + ny * k);
+                distances[i] + (distances[i + 1] - distances[i]) * t.x
+            };
+            let a = row(y, z) + (row(y + 1, z) - row(y, z)) * t.y;
+            let b = row(y, z + 1) + (row(y + 1, z + 1) - row(y, z + 1)) * t.y;
+            a + (b - a) * t.z
+        };
+        let step = self.per_span.recip();
+        let grid = crate::flesh::Net::of(self.size, low * step, step, distances.clone());
+        let (points, indices) = grid.skin();
+        let vertices = points
+            .into_iter()
+            .map(|p| {
+                let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|dir| {
+                    let d = dir * (0.85 * step);
+                    sample(p + d) - sample(p - d)
+                });
+                (p, Vec3::new(x, y, z))
+            })
+            .collect();
+        Surface { vertices, indices }
+    }
+}
+
+pub(super) struct Mount {
+    pub joint: usize,
+    pub first: Vec3,
+    pub last: Vec3,
+    pub cranial: Vec3,
+    pub breadth: Vec2,
+    /// Corrects anatomical handedness when using the left specimen's field.
+    pub mirrored: bool,
+}
+
+impl Surface {
+    pub(super) fn attach(&self, body: &mut Body, mount: Mount, unit: f32, seed: u64) {
+        let length = mount.first.distance(mount.last);
+        let u = (mount.last - mount.first) / length;
+        let c = mount.cranial.reject_from_normalized(u).normalize();
+        let l = u.cross(c) * if mount.mirrored { -1.0 } else { 1.0 };
+        let width = Vec3::new(1.0, mount.breadth.x, mount.breadth.y);
+        let transform = |p: Vec3| u * p.x + c * p.y + l * p.z;
+        let first = body.vertices.len() as u32;
+        body.vertices.extend(self.vertices.iter().map(|&(p, n)| {
+            super::bone_vertex(
+                mount.first + transform(p * width) * length,
+                transform(n / width),
+                mount.joint,
+                unit,
+                seed,
+            )
+        }));
+        for tri in self.indices.chunks_exact(3) {
+            let mut indices = [tri[0], tri[1], tri[2]].map(|i| first + i);
+            if mount.mirrored {
+                indices.swap(1, 2);
+            }
+            body.indices.extend(indices);
+        }
+    }
+}
