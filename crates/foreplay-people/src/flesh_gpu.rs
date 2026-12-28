@@ -1,0 +1,867 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Zero-CPU-skinning, GPU-resident batched `Flesh` solver (`wgpu`).
+//!
+//! Replaces the per-frame `29.5 MB` CPU-skinned `skin_buf` upload and `29.5 MB`
+//! readback in [`crate::ModalJiggleBatchGpu`] with:
+//! - Immutable template-shared `VertRest` (`32 B/v`: rest pos, 4 bones, 4 weights,
+//!   packed `ArmRaise` `moves`/`lowers` deltas scaled to the exact batch `arm_d_max`).
+//! - Compact per-frame `DualBone` upload (`32 B/bone`, `0.71 MB` for `100` people ×
+//!   `222` bones — **`43×` smaller** than `skin + mats`!).
+//! - Zero-readback `output_buffer()` ready to bind directly in rendering or GPU cloth.
+//!
+//! Strictly within `wgpu::Limits::default()` (`<= 8` storage buffers per stage).
+
+use crate::flesh::Flesh;
+use crate::jiggle::{CREEP_TIME, JiggleControls, SLACK_SOFT, TICK};
+use crate::jiggle_modal::{MODAL_COUNT, ModalJiggle};
+use crate::jiggle_modal_gpu::{
+    HangState, HangStatic, ModeState, ModeStatic, PersonTensionMap, ShareEntry, VertBulge,
+    VertModal, create_headless_device, make_buf, make_buf_init, make_pipe, pack_bones, pack_f16x2,
+    pack_mode_share_w0, pack_unorm16x2, pack_vert_bulge, sbe, ube,
+};
+use crate::muscles::MuscleState;
+use crate::person::Person;
+use bytemuck::{Pod, Zeroable};
+use foreplay_anatomy::pose::Affine;
+use foreplay_skin::BodyMotion;
+
+const WGSL_SRC: &str = include_str!("../shaders/flesh_resident.wgsl");
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct ResidentUniforms {
+    n_people: u32,
+    n_verts: u32,
+    n_bones: u32,
+    n_strands: u32,
+    dt: f32,
+    inv_dt: f32,
+    creep_back: f32,
+    arm_d_max: f32,
+    humerus_l: u32,
+    radius_l: u32,
+    humerus_r: u32,
+    radius_r: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct ResPersonCtrl {
+    amount: f32,
+    firmness: f32,
+    air: f32,
+    slack_ctrl: f32,
+    even: f32,
+    hang_firm: f32,
+    left: f32,
+    started: u32,
+    reset_req: u32,
+    flags_tpl: u32,
+    arm_l_p: u32,
+    arm_r_p: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct ResFrameCtrl {
+    amount: f32,
+    firmness: f32,
+    air: f32,
+    slack_ctrl: f32,
+    even: f32,
+    hang_firm: f32,
+    reset_req: u32,
+    arm_l_p: u32,
+    arm_r_p: u32,
+    _p0: u32,
+    _p1: u32,
+    _p2: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct DualBone {
+    real: [f32; 4],
+    dual: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct VertRest {
+    pos: [f32; 3],
+    bones_u8: u32,
+    w01: u32,
+    w23: u32,
+    arm_move: u32,
+    arm_lower: u32,
+}
+
+const _: () = assert!(size_of::<ResidentUniforms>() == 48);
+const _: () = assert!(size_of::<ResPersonCtrl>() == 48);
+const _: () = assert!(size_of::<ResFrameCtrl>() == 48);
+const _: () = assert!(size_of::<DualBone>() == 32);
+const _: () = assert!(size_of::<VertRest>() == 32);
+
+/// Converts a rigid affine transform into a unit dual quaternion (`skinning.rs::Dual::new`).
+/// Falls back to identity on zero/degenerate/non-finite transforms instead of emitting a 180° flip.
+#[inline]
+fn affine_to_dual(m: &Affine) -> DualBone {
+    if m.iter().flatten().any(|v| !v.is_finite()) {
+        return DualBone { real: [0.0, 0.0, 0.0, 1.0], dual: [0.0; 4] };
+    }
+    let row_l2 = |r: usize| m[r][0] * m[r][0] + m[r][1] * m[r][1] + m[r][2] * m[r][2];
+    if row_l2(0) < 0.25 || row_l2(1) < 0.25 || row_l2(2) < 0.25 {
+        return DualBone { real: [0.0, 0.0, 0.0, 1.0], dual: [0.0; 4] };
+    }
+    let (a, b, c) = (m[0][0], m[1][1], m[2][2]);
+    let q = if a + b + c > 0.0 {
+        [m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1], 1.0 + a + b + c]
+    } else if a >= b && a >= c {
+        [1.0 + a - b - c, m[0][1] + m[1][0], m[0][2] + m[2][0], m[2][1] - m[1][2]]
+    } else if b >= c {
+        [m[0][1] + m[1][0], 1.0 + b - a - c, m[1][2] + m[2][1], m[0][2] - m[2][0]]
+    } else {
+        [m[0][2] + m[2][0], m[1][2] + m[2][1], 1.0 + c - a - b, m[1][0] - m[0][1]]
+    };
+    let n2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    if !n2.is_finite() || n2 <= 1e-12 {
+        return DualBone { real: [0.0, 0.0, 0.0, 1.0], dual: [0.0; 4] };
+    }
+    let inv_n = n2.sqrt().recip();
+    let r = [q[0] * inv_n, q[1] * inv_n, q[2] * inv_n, q[3] * inv_n];
+    let [x, y, z, w] = r;
+    let t = [0.5 * m[0][3], 0.5 * m[1][3], 0.5 * m[2][3]];
+    DualBone {
+        real: r,
+        dual: [
+            t[0] * w + t[1] * z - t[2] * y,
+            -t[0] * z + t[1] * w + t[2] * x,
+            t[0] * y - t[1] * x + t[2] * w,
+            -(t[0] * x + t[1] * y + t[2] * z),
+        ],
+    }
+}
+
+fn pack_snorm10x3_side(d: [f32; 3], scale: f32, side: u32) -> u32 {
+    let q = |v: f32| -> u32 {
+        let s = ((v / scale).clamp(-1.0, 1.0) * 511.0).round() as i32;
+        (s.clamp(-511, 511) as u32) & 0x3ff
+    };
+    q(d[0]) | (q(d[1]) << 10) | (q(d[2]) << 20) | ((side & 0x3) << 30)
+}
+
+/// Per-person bone-only inputs for [`ResidentFleshBatchGpu::step_mats`] (zero CPU skinning!).
+pub struct ResidentFrame<'a> {
+    /// World-space bone affines (`len == n_bones`).
+    pub mats: &'a [Affine],
+    /// Optional muscle states (`len == n_strands` when created with `new_flesh`).
+    pub states: Option<&'a [MuscleState]>,
+    pub motion: BodyMotion,
+    pub controls: JiggleControls,
+}
+
+/// Zero-CPU-skinning, GPU-resident batched `Flesh` solver.
+pub struct ResidentFleshBatchGpu {
+    n_people: u32,
+    n_templates: u32,
+    n_verts: u32,
+    n_bones: u32,
+    n_strands: u32,
+    arm_d_max: f32,
+    tpl_arms: Vec<[(u32, u32, u32, f32, f32); 2]>,
+    template_ids: Vec<u32>,
+    adapter_name: String,
+
+    uniform_buf: wgpu::Buffer,
+    fctrl_buf: wgpu::Buffer,
+    duals_buf: wgpu::Buffer,
+    thick_buf: wgpu::Buffer,
+    tense_buf: wgpu::Buffer,
+    out_buf: wgpu::Buffer,
+    readback_buf: wgpu::Buffer,
+    pending_reset: Vec<u32>,
+
+    ts_query_set: Option<wgpu::QuerySet>,
+    ts_resolve_buf: Option<wgpu::Buffer>,
+    ts_readback_buf: Option<wgpu::Buffer>,
+
+    fctrl_stage: Vec<ResFrameCtrl>,
+    duals_stage: Vec<DualBone>,
+    thick_stage: Vec<f32>,
+    tense_stage: Vec<f32>,
+    tension_maps: Vec<PersonTensionMap>,
+
+    pipe_solve: wgpu::ComputePipeline,
+    pipe_recon: wgpu::ComputePipeline,
+    pipe_hang: wgpu::ComputePipeline,
+    bg_solve: wgpu::BindGroup,
+    bg_recon: wgpu::BindGroup,
+    bg_hang: wgpu::BindGroup,
+}
+
+impl ResidentFleshBatchGpu {
+    /// Creates a headless GPU device and builds a resident fused-`Flesh` batch.
+    ///
+    /// # Errors
+    /// Fails if no compatible GPU adapter exists or validation fails.
+    pub fn new_headless(
+        templates: &[&Person],
+        template_ids: &[u32],
+        modals: &[&ModalJiggle],
+        fleshes: Option<&[&Flesh]>,
+    ) -> Result<(wgpu::Device, wgpu::Queue, Self), String> {
+        let (device, queue, adapter_name) = create_headless_device("foreplay-people-resident-flesh-gpu")?;
+        let mut batch = Self::new(&device, &queue, templates, template_ids, modals, fleshes)?;
+        batch.adapter_name = adapter_name;
+        Ok((device, queue, batch))
+    }
+
+    /// Initializes the GPU-resident solver with template-shared `VertRest` (`32 B/v`).
+    ///
+    /// # Errors
+    /// Fails if slices are empty/mismatched, bone/strand indices overflow `u8`,
+    /// or `arm_raise` bone indices differ across templates.
+    pub fn new(
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        templates: &[&Person],
+        template_ids: &[u32],
+        modals: &[&ModalJiggle],
+        fleshes: Option<&[&Flesh]>,
+    ) -> Result<Self, String> {
+        let first_tpl = *templates.first().ok_or("templates slice must not be empty")?;
+        let n_templates = u32::try_from(templates.len()).map_err(|_| "too many templates")?;
+        let n_people = u32::try_from(modals.len()).map_err(|_| "too many people")?;
+        if template_ids.len() != modals.len() {
+            return Err(format!("template_ids/modals length mismatch: {} vs {}", template_ids.len(), modals.len()));
+        }
+        if let Some(fs) = fleshes
+            && fs.len() != modals.len()
+        {
+            return Err(format!("fleshes/modals length mismatch: {} vs {}", fs.len(), modals.len()));
+        }
+        let n_verts = u32::try_from(first_tpl.body.rest_positions.len()).map_err(|_| "too many vertices")?;
+        let n_bones = u32::try_from(first_tpl.anatomy.bones().len()).map_err(|_| "too many bones")?;
+        if n_people == 0 || n_verts == 0 || n_bones == 0 {
+            return Err("resident flesh requires non-zero people, vertices, and bones".into());
+        }
+        if n_bones > 255 {
+            return Err(format!("packed bone indices require n_bones <= 255, got {n_bones}"));
+        }
+        let tpl_arms: Vec<[(u32, u32, u32, f32, f32); 2]> = templates
+            .iter()
+            .map(|tpl| {
+                std::array::from_fn(|s| {
+                    let a = &tpl.body.arm_raise[s];
+                    (a.humerus, a.radius, a.chest, a.side, a.from)
+                })
+            })
+            .collect();
+        let arms = tpl_arms[0];
+        for (ti, tpl) in templates.iter().enumerate() {
+            if tpl.body.rest_positions.len() != n_verts as usize || tpl.anatomy.bones().len() != n_bones as usize {
+                return Err(format!("template {ti} vert/bone count mismatch"));
+            }
+            for s in 0..2 {
+                let a = &tpl.body.arm_raise[s];
+                if (a.humerus, a.radius) != (arms[s].0, arms[s].1) {
+                    return Err(format!("template {ti} arm_raise[{s}] bone mismatch"));
+                }
+            }
+            for (vi, bs) in tpl.body.bones.iter().enumerate() {
+                if bs.iter().any(|&b| b >= n_bones) {
+                    return Err(format!("template {ti} vert {vi} bone index out of bounds"));
+                }
+            }
+        }
+        let n_strands = if let Some(fs) = fleshes {
+            let ns = u32::try_from(fs[0].muscles.rig.strands.len()).map_err(|_| "too many strands")?;
+            if ns == 0 || ns > 255 {
+                return Err(format!("packed strand indices require 1 <= n_strands <= 255, got {ns}"));
+            }
+            for (pi, f) in fs.iter().enumerate() {
+                if f.share().len() != n_verts as usize || f.muscles.rig.skin_columns().len() != n_verts as usize {
+                    return Err(format!("flesh {pi} vertex count mismatch"));
+                }
+                if f.muscles.rig.strands.len() != ns as usize {
+                    return Err(format!("flesh {pi} strand count mismatch"));
+                }
+                for (vi, col) in f.muscles.rig.skin_columns().iter().enumerate() {
+                    if col.iter().any(|&(s, _)| u32::from(s) >= ns) {
+                        return Err(format!("flesh {pi} vert {vi} strand index out of bounds"));
+                    }
+                }
+                for (vi, ride) in f.muscles.rig.rig.skin_rides.iter().enumerate() {
+                    if ride.iter().any(|&(b, _)| u32::from(b) >= n_bones) {
+                        return Err(format!("flesh {pi} vert {vi} ride bone index out of bounds"));
+                    }
+                }
+            }
+            ns
+        } else {
+            0
+        };
+        for (pi, (&tid, mj)) in template_ids.iter().zip(modals).enumerate() {
+            if tid >= n_templates {
+                return Err(format!("person {pi} template_id {tid} >= n_templates {n_templates}"));
+            }
+            if mj.fat.len() != n_verts as usize || mj.stand.len() != n_bones as usize {
+                return Err(format!("person {pi} modal vert/bone count mismatch"));
+            }
+            if mj.hangs.len() != 2 {
+                return Err(format!("person {pi} expected 2 hangs, got {}", mj.hangs.len()));
+            }
+            for (vi, b) in mj.binds.iter().enumerate() {
+                if usize::from(b.m0) >= MODAL_COUNT || usize::from(b.m1) >= MODAL_COUNT {
+                    return Err(format!("person {pi} vert {vi} mode index out of bounds"));
+                }
+            }
+            for (hi, h) in mj.hangs.iter().enumerate() {
+                for &(vert, _) in &h.share {
+                    if vert >= n_verts {
+                        return Err(format!("person {pi} hang {hi} share vert {vert} >= {n_verts}"));
+                    }
+                }
+            }
+        }
+
+        // Compute tightest exact arm_d_max across all templates for maximum snorm10 precision.
+        let mut arm_d_max = 1e-4f32;
+        for tpl in templates {
+            for arm in &tpl.body.arm_raise {
+                for &(_, d) in arm.moves.iter().chain(&arm.lowers) {
+                    arm_d_max = arm_d_max.max(d[0].abs()).max(d[1].abs()).max(d[2].abs());
+                }
+            }
+        }
+
+        // Build template-shared VertRest buffer (uploaded ONCE, stays hot in L2 cache for crowds).
+        let mut vrest = Vec::with_capacity(n_templates as usize * n_verts as usize);
+        let mut move_slot = vec![0u32; n_verts as usize];
+        let mut lower_slot = vec![0u32; n_verts as usize];
+        for (ti, tpl) in templates.iter().enumerate() {
+            move_slot.fill(0);
+            lower_slot.fill(0);
+            for side in 0..2usize {
+                let tag = (side + 1) as u32;
+                for &(vi, d) in &tpl.body.arm_raise[side].moves {
+                    let idx = vi as usize;
+                    if idx >= n_verts as usize {
+                        return Err(format!("template {ti} arm_raise[{side}].moves vert {vi} out of bounds"));
+                    }
+                    if move_slot[idx] != 0 {
+                        return Err(format!("template {ti} vert {vi} appears in both arm_raise moves"));
+                    }
+                    move_slot[idx] = pack_snorm10x3_side(d, arm_d_max, tag);
+                }
+                for &(vi, d) in &tpl.body.arm_raise[side].lowers {
+                    let idx = vi as usize;
+                    if idx >= n_verts as usize {
+                        return Err(format!("template {ti} arm_raise[{side}].lowers vert {vi} out of bounds"));
+                    }
+                    if lower_slot[idx] != 0 {
+                        return Err(format!("template {ti} vert {vi} appears in both arm_raise lowers"));
+                    }
+                    lower_slot[idx] = pack_snorm10x3_side(d, arm_d_max, tag);
+                }
+            }
+            let rest = tpl.rest_skin();
+            for vi in 0..n_verts as usize {
+                let bs = tpl.body.bones[vi];
+                let ws = tpl.body.weights[vi];
+                vrest.push(VertRest {
+                    pos: rest[vi],
+                    bones_u8: pack_bones([bs[0] as u16, bs[1] as u16, bs[2] as u16, bs[3] as u16]),
+                    w01: pack_unorm16x2(ws[0], ws[1]),
+                    w23: pack_unorm16x2(ws[2], ws[3]),
+                    arm_move: move_slot[vi],
+                    arm_lower: lower_slot[vi],
+                });
+            }
+        }
+
+        let total_v = u64::from(n_people) * u64::from(n_verts);
+        let total_b = u64::from(n_people) * u64::from(n_bones);
+        let total_m = u64::from(n_people) * MODAL_COUNT as u64;
+        let total_s = u64::from(n_people) * u64::from(n_strands);
+
+        let mut ctrl_stage = Vec::with_capacity(n_people as usize);
+        let mut mstatic = Vec::with_capacity(total_m as usize);
+        let mut mstate = Vec::with_capacity(total_m as usize);
+        let mut vmodal = Vec::with_capacity(total_v as usize);
+        let mut vbulge = if n_strands > 0 { Vec::with_capacity(total_v as usize) } else { vec![VertBulge::default()] };
+        let mut stand = Vec::with_capacity(total_b as usize);
+        let mut hstatic = Vec::with_capacity(n_people as usize * 2);
+        let mut hstate = Vec::with_capacity(n_people as usize * 2);
+        let mut shares = Vec::new();
+        let mut tension_maps = if n_strands > 0 { Vec::with_capacity(n_people as usize) } else { Vec::new() };
+        let mut thick_stage = if n_strands > 0 { vec![0.0f32; total_s as usize] } else { vec![0.0f32; 4] };
+        let mut tense_stage = if n_strands > 0 { vec![0.0f32; total_m as usize] } else { vec![0.0f32; 4] };
+
+        for (pi, mj) in modals.iter().enumerate() {
+            let flesh = fleshes.map(|fs| fs[pi]);
+            let slack_ctrl = mj.controls.slack.clamp(0.0, 2.0);
+            let firm = mj.controls.firmness.max(0.05);
+            ctrl_stage.push(ResPersonCtrl {
+                amount: mj.controls.amount,
+                firmness: mj.controls.firmness,
+                air: 0.0,
+                slack_ctrl,
+                even: 1.0 - (-TICK / mj.controls.even.max(1e-6)).exp(),
+                hang_firm: (firm * firm) / (1.0 + 0.5 * SLACK_SOFT * slack_ctrl),
+                left: mj.left,
+                started: u32::from(mj.started),
+                reset_req: 0,
+                flags_tpl: template_ids[pi] << 2,
+                arm_l_p: 0,
+                arm_r_p: 0,
+            });
+            for md in &mj.modes {
+                let ai = md.anchor as usize;
+                let (bs, ws) = mj.rides[ai];
+                let n = mj.normals[ai];
+                mstatic.push(ModeStatic {
+                    anchor: md.anchor,
+                    active: u32::from(md.active),
+                    bones_u8: pack_bones(bs),
+                    _pad: 0,
+                    w01: pack_unorm16x2(ws[0], ws[1]),
+                    w23: pack_unorm16x2(ws[2], ws[3]),
+                    params_p: [pack_f16x2(md.fat, md.muscle), pack_f16x2(md.loose, md.support)],
+                    norm_tense_p: [pack_f16x2(n.x, n.y), pack_f16x2(n.z, 0.0)],
+                    _pad1: [0; 2],
+                });
+                mstate.push(ModeState {
+                    off: [md.off.x, md.off.y, md.off.z, 0.0],
+                    vel: [md.vel.x, md.vel.y, md.vel.z, 0.0],
+                    pace: [md.pace.x, md.pace.y, md.pace.z, 0.0],
+                    creep: [md.creep.x, md.creep.y, md.creep.z, 0.0],
+                    last: [md.last.x, md.last.y, md.last.z, 0.0],
+                    speed: [md.speed.x, md.speed.y, md.speed.z, 0.0],
+                    disp: [0.0; 4],
+                    out_n: [0.0, 1.0, 0.0, 0.0],
+                });
+            }
+            let f_share = flesh.map(Flesh::share);
+            for i in 0..n_verts as usize {
+                let b = mj.binds[i];
+                let sv = f_share.map_or(1.0, |s| s[i]);
+                vmodal.push(VertModal {
+                    mode_pack: pack_mode_share_w0(b.m0, b.m1, sv, b.w0),
+                    amp_breath: pack_f16x2(b.amp, mj.breath[i]),
+                });
+            }
+            if let Some(f) = flesh {
+                let cols = f.muscles.rig.skin_columns();
+                let rest_n = f.muscles.rig.rest_skin_normals(n_bones as usize);
+                let rides = &f.muscles.rig.rig.skin_rides;
+                for i in 0..n_verts as usize {
+                    vbulge.push(pack_vert_bulge(&cols[i], rest_n[i], &rides[i]));
+                }
+                let tmap = PersonTensionMap::from_flesh_and_modal(mj, f);
+                let states = f.muscles.states();
+                if states.len() == n_strands as usize {
+                    let s_base = pi * n_strands as usize;
+                    for (si, st) in states.iter().enumerate() {
+                        thick_stage[s_base + si] = st.thickness - 1.0;
+                    }
+                    let m_base = pi * MODAL_COUNT;
+                    for (mi, entries) in tmap.modes.iter().enumerate() {
+                        tense_stage[m_base + mi] = entries.iter().map(|&(si, c)| c * states[si as usize].effort).sum();
+                    }
+                }
+                tension_maps.push(tmap);
+            }
+            for s in &mj.stand {
+                stand.push([s.x, s.y, s.z, 0.0]);
+            }
+            for (hi, h) in mj.hangs.iter().enumerate() {
+                let share_start = shares.len() as u32;
+                for &(vert, weight) in &h.share {
+                    let vi = vert as usize;
+                    let (bs, ws) = mj.rides[vi];
+                    let n = mj.normals[vi];
+                    let sv = f_share.map_or(1.0, |s| s[vi]);
+                    shares.push(ShareEntry {
+                        vert,
+                        weight,
+                        bones_u8: pack_bones(bs),
+                        support_share_p: pack_f16x2(mj.support[vi], sv),
+                        w01: pack_unorm16x2(ws[0], ws[1]),
+                        w23: pack_unorm16x2(ws[2], ws[3]),
+                        norm_breath_p: [pack_f16x2(n.x, n.y), pack_f16x2(n.z, mj.breath[vi])],
+                    });
+                }
+                hstatic.push(HangStatic {
+                    share_start,
+                    share_len: h.share.len() as u32,
+                    depth: h.depth,
+                    stiffness: h.stiffness(),
+                });
+                hstate.push(HangState {
+                    off: [h.off.x, h.off.y, h.off.z, 0.0],
+                    vel: [h.vel.x, h.vel.y, h.vel.z, 0.0],
+                    trail: [h.trail.x, h.trail.y, h.trail.z, 0.0],
+                    trail_vel: [h.trail_vel.x, h.trail_vel.y, h.trail_vel.z, 0.0],
+                    pace: [mj.hang_pace[hi].x, mj.hang_pace[hi].y, mj.hang_pace[hi].z, 0.0],
+                    last: [mj.hang_last[hi].x, mj.hang_last[hi].y, mj.hang_last[hi].z, 0.0],
+                    speed: [mj.hang_speed[hi].x, mj.hang_speed[hi].y, mj.hang_speed[hi].z, 0.0],
+                    prev_left: mj.left,
+                    ..HangState::default()
+                });
+            }
+        }
+        if shares.is_empty() {
+            shares.push(ShareEntry::default());
+        }
+
+        let ro = wgpu::BufferUsages::STORAGE;
+        let rw = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
+        let unif = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
+
+        let uniform_buf = make_buf(device, "rf_uniforms", size_of::<ResidentUniforms>() as u64, unif);
+        let ctrl_buf = make_buf_init(device, "rf_ctrl", rw, &ctrl_stage);
+        let fctrl_buf = make_buf(device, "rf_fctrl", u64::from(n_people) * size_of::<ResFrameCtrl>() as u64, ro | wgpu::BufferUsages::COPY_DST);
+        let duals_buf = make_buf(device, "rf_duals", total_b * size_of::<DualBone>() as u64, ro | wgpu::BufferUsages::COPY_DST);
+        let stand_buf = make_buf_init(device, "rf_stand", ro, &stand);
+        let vrest_buf = make_buf_init(device, "rf_vrest", ro, &vrest);
+        let mstatic_buf = make_buf_init(device, "rf_mstatic", ro, &mstatic);
+        let mstate_buf = make_buf_init(device, "rf_mstate", rw, &mstate);
+        let vmodal_buf = make_buf_init(device, "rf_vmodal", ro, &vmodal);
+        let vbulge_buf = make_buf_init(device, "rf_vbulge", ro, &vbulge);
+        let thick_buf = make_buf_init(device, "rf_thick", ro, &thick_stage);
+        let tense_buf = make_buf_init(device, "rf_tense", ro, &tense_stage);
+        let hstatic_buf = make_buf_init(device, "rf_hstatic", ro, &hstatic);
+        let hstate_buf = make_buf_init(device, "rf_hstate", rw, &hstate);
+        let share_buf = make_buf_init(device, "rf_share", ro, &shares);
+        let out_buf = make_buf(device, "rf_out", total_v * 16, rw);
+        let readback_buf = make_buf(device, "rf_readback", total_v * 16, wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
+
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("flesh_resident_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_SRC.into()),
+        });
+
+        let (bgl_s, pipe_solve) = make_pipe(
+            device,
+            &module,
+            "res_solve",
+            &[ube(0), sbe(1, false), sbe(2, true), sbe(3, true), sbe(4, true), sbe(5, true), sbe(6, false), sbe(7, true), sbe(8, true)],
+        );
+        let (bgl_r, pipe_recon) = make_pipe(
+            device,
+            &module,
+            "res_reconstruct",
+            &[ube(0), sbe(1, true), sbe(2, true), sbe(3, true), sbe(4, true), sbe(5, false), sbe(6, true), sbe(7, true), sbe(8, true)],
+        );
+        let (bgl_h, pipe_hang) = make_pipe(
+            device,
+            &module,
+            "res_hang",
+            &[ube(0), sbe(1, true), sbe(2, true), sbe(3, true), sbe(4, true), sbe(5, true), sbe(6, false), sbe(7, true), sbe(8, false)],
+        );
+
+        let mk_bg = |label: &str, layout: &wgpu::BindGroupLayout, bufs: &[&wgpu::Buffer]| {
+            let entries: Vec<_> = bufs
+                .iter()
+                .enumerate()
+                .map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() })
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
+        };
+        let bg_solve = mk_bg(
+            "rf_s",
+            &bgl_s,
+            &[&uniform_buf, &ctrl_buf, &duals_buf, &stand_buf, &vrest_buf, &mstatic_buf, &mstate_buf, &tense_buf, &fctrl_buf],
+        );
+        let bg_recon = mk_bg(
+            "rf_r",
+            &bgl_r,
+            &[&uniform_buf, &ctrl_buf, &vrest_buf, &vmodal_buf, &mstate_buf, &out_buf, &vbulge_buf, &thick_buf, &duals_buf],
+        );
+        let bg_hang = mk_bg(
+            "rf_h",
+            &bgl_h,
+            &[&uniform_buf, &ctrl_buf, &duals_buf, &stand_buf, &vrest_buf, &hstatic_buf, &hstate_buf, &share_buf, &out_buf],
+        );
+
+        let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (ts_query_set, ts_resolve_buf, ts_readback_buf) = if has_ts {
+            let qs = device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("rf_ts"), ty: wgpu::QueryType::Timestamp, count: 2 });
+            let res = make_buf(device, "rf_ts_res", 16, wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC);
+            let rb = make_buf(device, "rf_ts_rb", 16, wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
+            (Some(qs), Some(res), Some(rb))
+        } else {
+            (None, None, None)
+        };
+
+        Ok(Self {
+            n_people,
+            n_templates,
+            n_verts,
+            n_bones,
+            n_strands,
+            arm_d_max,
+            tpl_arms,
+            template_ids: template_ids.to_vec(),
+            adapter_name: String::new(),
+            uniform_buf,
+            fctrl_buf,
+            duals_buf,
+            thick_buf,
+            tense_buf,
+            out_buf,
+            readback_buf,
+            pending_reset: vec![0; n_people as usize],
+            ts_query_set,
+            ts_resolve_buf,
+            ts_readback_buf,
+            fctrl_stage: vec![ResFrameCtrl::default(); n_people as usize],
+            duals_stage: vec![DualBone::default(); total_b as usize],
+            thick_stage,
+            tense_stage,
+            tension_maps,
+            pipe_solve,
+            pipe_recon,
+            pipe_hang,
+            bg_solve,
+            bg_recon,
+            bg_hang,
+        })
+    }
+
+    #[must_use]
+    pub fn adapter_name(&self) -> &str {
+        &self.adapter_name
+    }
+
+    #[must_use]
+    pub fn n_templates(&self) -> u32 {
+        self.n_templates
+    }
+
+    #[must_use]
+    pub fn arm_d_max(&self) -> f32 {
+        self.arm_d_max
+    }
+
+    /// Bytes uploaded to GPU per frame (bones + frame ctrls + optional muscle states, zero vertex upload).
+    #[must_use]
+    pub fn upload_bytes_per_frame(&self) -> u64 {
+        let duals = u64::from(self.n_people) * u64::from(self.n_bones) * size_of::<DualBone>() as u64;
+        let fctrl = u64::from(self.n_people) * size_of::<ResFrameCtrl>() as u64;
+        let muscles = if self.n_strands > 0 {
+            u64::from(self.n_people) * (u64::from(self.n_strands) + MODAL_COUNT as u64) * 4
+        } else {
+            0
+        };
+        duals + fctrl + muscles + size_of::<ResidentUniforms>() as u64
+    }
+
+    /// Static template-shared `VertRest` VRAM footprint in bytes.
+    #[must_use]
+    pub fn vrest_bytes(&self) -> u64 {
+        u64::from(self.n_templates) * u64::from(self.n_verts) * size_of::<VertRest>() as u64
+    }
+
+    /// GPU-resident skinned + deformed output positions (`vec4<f32>` per vertex, zero readback).
+    #[must_use]
+    pub fn output_buffer(&self) -> &wgpu::Buffer {
+        &self.out_buf
+    }
+
+    /// Queues a reset for `person` to take effect on the next [`Self::step_mats`] call.
+    pub fn reset_person(&mut self, person: usize) {
+        assert!(person < self.n_people as usize, "person index out of bounds");
+        self.pending_reset[person] = 1;
+    }
+
+    fn arm_pair(&self, tpl_idx: usize, side: usize, mats: &[Affine]) -> u32 {
+        let (hum, _rad, chest, sign, from) = self.tpl_arms[tpl_idx][side];
+        let lift = match (mats.get(hum as usize), mats.get(chest as usize)) {
+            (Some(arm), Some(ch)) => (0..3).map(|r| sign * arm[r][0] * ch[r][1]).sum::<f32>(),
+            _ => from,
+        };
+        let t_up = ((lift - from) / (-from).max(1e-3)).clamp(0.0, 1.0);
+        let share = t_up * t_up * (3.0 - 2.0 * t_up);
+        let from_ang = from.clamp(-1.0, 1.0).asin();
+        let lower = ((from_ang - lift.clamp(-1.0, 1.0).asin()) / (from_ang + std::f32::consts::FRAC_PI_2).max(1e-3)).clamp(0.0, 1.0);
+        pack_f16x2(share, lower)
+    }
+
+    /// Uploads only bone dual quaternions, one contiguous `ResFrameCtrl` buffer, and optional
+    /// muscle states (`4` total `write_buffer` calls instead of `200+`), then dispatches 3 passes.
+    pub fn step_mats(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frames: &[ResidentFrame<'_>], dt: f32) {
+        assert_eq!(frames.len(), self.n_people as usize, "frame count mismatch");
+        let nb = self.n_bones as usize;
+        let ns = self.n_strands as usize;
+        let mut wrote_muscles = false;
+        for (p, f) in frames.iter().enumerate() {
+            assert_eq!(f.mats.len(), nb);
+            let db_base = p * nb;
+            for (bi, m) in f.mats.iter().enumerate() {
+                self.duals_stage[db_base + bi] = affine_to_dual(m);
+            }
+            if ns > 0 {
+                let states = f.states.expect("fused resident flesh requires states: Some(...)");
+                assert_eq!(states.len(), ns, "person {p} strand count mismatch");
+                let s_base = p * ns;
+                for (si, st) in states.iter().enumerate() {
+                    self.thick_stage[s_base + si] = st.thickness - 1.0;
+                }
+                let m_base = p * MODAL_COUNT;
+                let tmap = &self.tension_maps[p];
+                for (mi, entries) in tmap.modes.iter().enumerate() {
+                    self.tense_stage[m_base + mi] = entries.iter().map(|&(si, c)| c * states[si as usize].effort).sum();
+                }
+                wrote_muscles = true;
+            }
+            let slack_ctrl = f.controls.slack.clamp(0.0, 2.0);
+            let firm = f.controls.firmness.max(0.05);
+            let reset_req = std::mem::take(&mut self.pending_reset[p]);
+            let tpl_idx = self.template_ids[p] as usize;
+            self.fctrl_stage[p] = ResFrameCtrl {
+                amount: f.controls.amount,
+                firmness: f.controls.firmness,
+                air: f.controls.breath * f.motion.breath,
+                slack_ctrl,
+                even: 1.0 - (-TICK / f.controls.even.max(1e-6)).exp(),
+                hang_firm: (firm * firm) / (1.0 + 0.5 * SLACK_SOFT * slack_ctrl),
+                reset_req,
+                arm_l_p: self.arm_pair(tpl_idx, 0, f.mats),
+                arm_r_p: self.arm_pair(tpl_idx, 1, f.mats),
+                _p0: 0,
+                _p1: 0,
+                _p2: 0,
+            };
+        }
+        queue.write_buffer(&self.fctrl_buf, 0, bytemuck::cast_slice(&self.fctrl_stage));
+        queue.write_buffer(&self.duals_buf, 0, bytemuck::cast_slice(&self.duals_stage));
+        if wrote_muscles {
+            queue.write_buffer(&self.thick_buf, 0, bytemuck::cast_slice(&self.thick_stage));
+            queue.write_buffer(&self.tense_buf, 0, bytemuck::cast_slice(&self.tense_stage));
+        }
+        let dt_ok = (1e-6..=0.25).contains(&dt);
+        let arms0 = self.tpl_arms[0];
+        let u = ResidentUniforms {
+            n_people: self.n_people,
+            n_verts: self.n_verts,
+            n_bones: self.n_bones,
+            n_strands: self.n_strands,
+            dt,
+            inv_dt: if dt != 0.0 { 1.0 / dt } else { 0.0 },
+            creep_back: if dt_ok { 1.0 - (-dt / CREEP_TIME).exp() } else { 0.0 },
+            arm_d_max: self.arm_d_max,
+            humerus_l: arms0[0].0,
+            radius_l: arms0[0].1,
+            humerus_r: arms0[1].0,
+            radius_r: arms0[1].1,
+        };
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("resident_flesh_step") });
+        self.encode_step(&mut enc);
+        queue.submit([enc.finish()]);
+    }
+
+    pub fn encode_step(&self, encoder: &mut wgpu::CommandEncoder) {
+        let total_v = self.n_people * self.n_verts;
+        let wg_v = total_v.div_ceil(256);
+        let ts_writes = self.ts_query_set.as_ref().map(|qs| wgpu::ComputePassTimestampWrites {
+            query_set: qs,
+            beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: Some(1),
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("resident_flesh_gpu"),
+            timestamp_writes: ts_writes,
+        });
+        pass.set_pipeline(&self.pipe_solve);
+        pass.set_bind_group(0, &self.bg_solve, &[]);
+        pass.dispatch_workgroups(self.n_people, 1, 1);
+
+        pass.set_pipeline(&self.pipe_recon);
+        pass.set_bind_group(0, &self.bg_recon, &[]);
+        pass.dispatch_workgroups(wg_v, 1, 1);
+
+        pass.set_pipeline(&self.pipe_hang);
+        pass.set_bind_group(0, &self.bg_hang, &[]);
+        pass.dispatch_workgroups(self.n_people * 2, 1, 1);
+        drop(pass);
+        if let (Some(qs), Some(res)) = (&self.ts_query_set, &self.ts_resolve_buf) {
+            encoder.resolve_query_set(qs, 0..2, res, 0);
+        }
+    }
+
+    pub fn read_last_gpu_ms(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<f32> {
+        let (res, rb) = (self.ts_resolve_buf.as_ref()?, self.ts_readback_buf.as_ref()?);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("rf_ts_copy") });
+        enc.copy_buffer_to_buffer(res, 0, rb, 0, 16);
+        queue.submit([enc.finish()]);
+        let slice = rb.slice(..16);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().ok()?.ok()?;
+        let data = slice.get_mapped_range().ok()?;
+        let ts: &[u64] = bytemuck::cast_slice(&data);
+        let dt_ticks = ts[1].saturating_sub(ts[0]);
+        drop(data);
+        rb.unmap();
+        Some((dt_ticks as f64 * f64::from(queue.get_timestamp_period()) * 1e-6) as f32)
+    }
+
+    /// Reads back positions (for parity verification / tests only — hot game loop keeps `output_buffer()` on GPU).
+    ///
+    /// # Errors
+    /// Fails if mapping fails.
+    pub fn read_positions(&self, device: &wgpu::Device, queue: &wgpu::Queue, out: &mut [[f32; 3]]) -> Result<(), String> {
+        let total = (self.n_people * self.n_verts) as usize;
+        assert_eq!(out.len(), total);
+        let bytes = (total as u64) * 16;
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("rf_readback") });
+        enc.copy_buffer_to_buffer(&self.out_buf, 0, &self.readback_buf, 0, bytes);
+        queue.submit([enc.finish()]);
+        let slice = self.readback_buf.slice(..bytes);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        let data = slice.get_mapped_range().map_err(|e| e.to_string())?;
+        let vec4s: &[[f32; 4]] = bytemuck::cast_slice(&data);
+        for (dst, src) in out.iter_mut().zip(vec4s) {
+            *dst = [src[0], src[1], src[2]];
+        }
+        drop(data);
+        self.readback_buf.unmap();
+        Ok(())
+    }
+
+    pub fn wait_idle(&self, device: &wgpu::Device) {
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn affine_to_dual_guards_zero_and_non_finite() {
+        let zero: Affine = [[0.0; 4]; 3];
+        let d0 = affine_to_dual(&zero);
+        assert_eq!(d0.real, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(d0.dual, [0.0; 4]);
+        let mut nan = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+        nan[0][3] = f32::NAN;
+        let dn = affine_to_dual(&nan);
+        assert_eq!(dn.real, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(dn.dual, [0.0; 4]);
+    }
+}
