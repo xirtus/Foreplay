@@ -137,13 +137,22 @@ const fn body([y, z, up, down, width]: [f32; 5]) -> [f32; 5] {
     ]
 }
 
+// Dorsal trim in mm, estimated from perched male profiles (iNaturalist
+// 53187208 and 45486482). Let the crown fall into the mantle sooner,
+// keeping the throat, shoulder and axial run of the starter.
+const fn nape(section: [f32; 5], trim: f32) -> [f32; 5] {
+    let mut ring = body(section);
+    ring[2] -= trim;
+    ring
+}
+
 const PERCHED: [[f32; 5]; 14] = [
     [0.2, -5.6, 8.9, 5.0, 6.7],
     [0.0, -10.2, 10.8, 7.4, 9.1],
     [-1.30, -14.4, 11.4, 9.9, 9.5],
-    body([-18.0, -62.0, 37.0, 42.0, 28.5]),
-    body([-38.0, -80.0, 41.0, 47.0, 36.0]),
-    body([-62.0, -102.0, 42.0, 50.0, 43.0]),
+    nape([-18.0, -62.0, 37.0, 42.0, 28.5], 0.8),
+    nape([-38.0, -80.0, 41.0, 47.0, 36.0], 1.4),
+    nape([-62.0, -102.0, 42.0, 50.0, 43.0], 0.6),
     body([-88.0, -130.0, 40.0, 50.0, 47.0]),
     body([-112.0, -162.0, 37.0, 47.0, 46.0]),
     body([-132.0, -196.0, 32.0, 39.0, 39.0]),
