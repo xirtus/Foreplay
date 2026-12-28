@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>#1058 Moonshots M1–M6 — AMOK Review</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --ok:#3fb950; --warn:#d29922; --bad:#f85149; --acc:#58a6ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:32px; background:var(--bg); color:var(--fg); font:14px/1.55 system-ui,-apple-system,sans-serif; }
+  .wrap { max-width:1040px; margin:0 auto; }
+  h1 { margin:0 0 6px; font-size:26px; }
+  .sub { color:var(--dim); margin-bottom:24px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin-bottom:24px; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .kpi .v { font-size:24px; font-weight:700; color:var(--ok); }
+  .kpi .l { font-size:12px; color:var(--dim); margin-top:4px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:20px; margin-bottom:20px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--dim); font-weight:600; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; }
+  .go { background:#12341c; color:var(--ok); border:1px solid #238636; }
+  .nogo { background:#3a2709; color:var(--warn); border:1px solid #9e6a03; }
+  img { width:100%; height:auto; border-radius:8px; border:1px solid var(--line); }
+  code { background:#0b0f14; padding:1px 5px; border-radius:4px; font-size:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>#1058 Moonshots M1–M6 — AMOK Visual Review</h1>
+  <div class="sub">Real <code>--release</code> falsification runs on Apple M5 (Metal UMA) · Branch <code>gemini/flesh-m1-m6-amok</code> stacked on PR <code>#1165</code></div>
+
+  <div class="grid">
+    <div class="kpi"><div class="v">4 / 6 GO</div><div class="l">M1, M4, M5 (<code>snorm16q_rel</code>), M6 cleared hard kill bars; M2 &amp; M3 honestly marked NO-GO</div></div>
+    <div class="kpi"><div class="v">72.2 µs</div><div class="l">M6 (20.2 µs) + M1 pull compute (52 µs) for 100 people</div></div>
+    <div class="kpi"><div class="v">86.0×</div><div class="l">M5 upload compression (30.64 MB → 356.4 KB, 0.153 mm max err)</div></div>
+    <div class="kpi"><div class="v">28.75 MB</div><div class="l">VRAM deleted by M1 pull vertex shader (no <code>out_buf</code>)</div></div>
+  </div>
+
+  <div class="card">
+    <img src="./assets/m1_m6_chart.svg" alt="M1-M6 measured benchmark comparison chart">
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Measured Falsification Matrix</h2>
+    <table>
+      <thead><tr><th>Bet</th><th>Verdict</th><th>Measured Evidence</th><th>Caveat / Next Step</th></tr></thead>
+      <tbody>
+        <tr><td><b>M1</b> Pull-Pipeline VS Flesh</td><td><span class="pill go">GO</span></td><td><code>pull_compute_ts=0.052 ms</code> (26.3× vs push <code>1.370 ms</code>); wall <code>2.472→1.707 ms</code> (−30.95%, <code>p99=15.188 ms</code>); <code>28.75 MB</code> VRAM saved; <code>33,562==33,562</code> pixels.</td><td><code>pull_draw_ts_ms=null</code> (<code>wall_fallback</code>) &amp; synthetic masks on M5 Metal; wire into <code>foreplay-render</code>.</td></tr>
+        <tr><td><b>M2</b> Workgroup <code>tinyNeDO</code> Cloth</td><td><span class="pill nogo">NO-GO</span></td><td><code>TS p50=2.586 ms</code> / <code>p99=3.257 ms</code> (<code>0.647 ms/iter</code> × 4 iters), <code>0</code> NaN, <code>0.0000 mm</code> capsule pen, <code>12,512 B</code> shared mem (<code>7/8</code> SB).</td><td><code>synthetic_weights_perf_probe: true</code> + row-0 chest-local rest-edge bug (<code>edge_stretch_p99=45.5</code>); fix &amp; re-test w/ <code>#1070</code> weights.</td></tr>
+        <tr><td><b>M3</b> 2-Level Multi-Grid <code>Hanger</code></td><td><span class="pill nogo">NO-GO</span></td><td><code>5.40–5.66×</code> faster (<code>6,601→1,221 ms</code>, <code>10,126→1,788 ms</code>), <code>re-dye=1.4 ms</code>; <code>crossings=[0,0,13]</code>.</td><td><code>0.06 m</code> bridges concave curves on <code>t-shirt</code>; test <code>0.045 m</code> + 24 steps or SDF pushout.</td></tr>
+        <tr><td><b>M4</b> Sleep/LOD <code>60 Hz</code> Crowd</td><td><span class="pill go">GO</span></td><td><code>2.98×</code> faster (<code>2,215.4→744.3 ms</code>); <code>5.0×</code> fewer sub-ticks (<code>23,600→4,720</code>); <code>near=0.0000 mm</code>, <code>mid_p99=0.755 mm</code>, <code>far_p99=0.039 mm</code>.</td><td>Skipped frames return cached world <code>last_out</code>; switch callers to <code>skin + last_disp</code>.</td></tr>
+        <tr><td><b>M5</b> <code>16 B/bone</code> <code>DualBone16</code></td><td><span class="pill go">GO</span></td><td><code>356,400 B</code> (<code>85.96×</code> vs <code>30.6 MB</code>, <code>1.99×</code> vs <code>32 B</code>); <code>sm3</code> 10-bit quat = <code>4.73 mm</code> (NO-GO) → <code>snorm16q_rel</code> = <b><code>0.1527 mm</code> max / <code>0.0602 mm</code> rms</b>.</td><td>Promote <code>snorm16q_rel</code> from bench probe into <code>src/dual_pack.rs</code> &amp; <code>flesh_gpu.rs</code>.</td></tr>
+        <tr><td><b>M6</b> GPU <code>MovingMuscles</code></td><td><span class="pill go">GO</span></td><td><code>TS p50=0.0202 ms</code> (20.2 µs) / <code>p99=0.0233 ms</code> across <code>19,200</code> strands; <code>effort_max_err=0.000000</code>, <code>thick_max_err=0.000000</code>.</td><td>Temporal filter only (<code>read_at_equilibrium_included: false</code>); port <code>read_at</code> next.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Honest Limits</h2>
+    <ul>
+      <li>All GPU numbers are measured on <b>Apple M5 Metal UMA</b>; x17 <b>RTX 3070</b> discrete PCIe numbers remain unmeasured until <code>#958</code> runs.</li>
+      <li>Unit tests: <code>11/12</code> passed (<code>dual_pack</code> 4/4, <code>flesh_lod</code> 4/4, <code>flesh_gpu</code> 1/1, <code>hanger</code> 2/3 — <code>multigrid_hangs_cleanly_with_zero_crossings</code> intentionally left un-suppressed documenting M3's <code>13</code> crossings at <code>0.06 m</code>).</li>
+    </ul>
+  </div>
+</div>
+</body>
+</html>

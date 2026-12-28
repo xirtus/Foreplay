@@ -19,6 +19,10 @@ const STEP: f32 = 1.0 / 60.0;
 /// Steps for the arms to come down in, and to stand still for afterwards.
 const DOWN: usize = 36;
 const STILL: usize = 30;
+/// Coarse multigrid arm-drop, still, and post-refinement settle steps.
+const DOWN_COARSE: usize = 16;
+const STILL_COARSE: usize = 6;
+const REFINE_STEPS: usize = 6;
 
 /// What is seen of the dressing.
 #[derive(Clone, Copy, Debug)]
@@ -37,9 +41,11 @@ pub struct Hanger {
     body: Vec<[f32; 3]>,
     shoes: f32,
     edge: f32,
+    /// Target fine edge when `on` / `settled` were produced by [`Self::hang_multigrid`].
+    multigrid_target: Option<f32>,
     /// After each garment (in the dressing pose).
     on: Vec<(Garment, Dressed)>,
-    /// Final settled outfit + exact target pose, so re-dyeing skips both `person.pose` and 66 settle steps.
+    /// Final settled outfit + exact target pose, so re-dyeing skips both `person.pose` and settle steps.
     settled: Option<(PoseSpec, Dressed)>,
 }
 
@@ -66,8 +72,8 @@ impl Hanger {
         // Faces change all the time, and no garment lies on one.
         let chin = person.height_m * 0.80;
         let moved = body_moved(&self.body, &body, chin);
-        if moved || self.shoes != shoes || self.edge != edge {
-            (self.body, self.shoes, self.edge) = (body, shoes, edge);
+        if moved || self.shoes != shoes || self.edge != edge || self.multigrid_target.is_some() {
+            (self.body, self.shoes, self.edge, self.multigrid_target) = (body, shoes, edge, None);
             self.on.clear();
             self.settled = None;
         }
@@ -137,6 +143,121 @@ impl Hanger {
         }
         Ok(Some(d))
     }
+
+    /// Two-level coarse-to-fine hanger: dresses and drops the arms on a coarser cloth
+    /// (`coarse_edge = (target_edge * 2.0).max(0.06)`), then subdivides once via
+    /// [`Dressed::finer`] when halving moves strictly closer to `target_edge` and settles for
+    /// `REFINE_STEPS` at `pose`. Keeps `self.on` coarse for fast garment swaps and caches the
+    /// refined result in `self.settled` for instant re-dyeing.
+    ///
+    /// # Errors
+    /// As [`Person::pose`].
+    pub fn hang_multigrid(
+        &mut self,
+        person: &Person,
+        pose: &PoseSpec,
+        sewn: &[Garment],
+        shoes: f32,
+        target_edge: f32,
+        see: &mut dyn FnMut(Moment) -> bool,
+    ) -> Result<Option<Dressed>, PersonError> {
+        let target = target_edge.max(0.012);
+        let coarse_edge = (target * 2.0).max(0.06);
+        let refine = target < coarse_edge * 0.75;
+        let start = Dressed::towards(pose, 0.0);
+        let body = person.pose(&start)?;
+        let chin = person.height_m * 0.80;
+        let moved = body_moved(&self.body, &body, chin);
+        if moved
+            || self.shoes != shoes
+            || self.edge != coarse_edge
+            || self.multigrid_target != Some(target)
+        {
+            (self.body, self.shoes, self.edge, self.multigrid_target) =
+                (body, shoes, coarse_edge, Some(target));
+            self.on.clear();
+            self.settled = None;
+        }
+        let still = self.on.iter().zip(sewn).take_while(|((g, _), s)| alike(g, s)).count();
+        if still < self.on.len() || still < sewn.len() {
+            self.settled = None;
+        }
+        self.on.truncate(still);
+        if still == sewn.len() && let Some((ref end_pose, ref final_d)) = self.settled {
+            if end_pose == pose {
+                if !see(Moment { dressed: final_d, pose, done: 1.0 }) {
+                    return Ok(None);
+                }
+                return Ok(Some(final_d.clone()));
+            }
+            self.settled = None;
+        }
+        let refine_steps = if refine { REFINE_STEPS } else { 0 };
+        let settle_total = DOWN_COARSE + STILL_COARSE + refine_steps;
+        let all = (sewn.len() * 34 + settle_total) as f32;
+        let mut now = 0.0;
+        let mut d = match self.on.last() {
+            Some((_, d)) => d.clone(),
+            None => {
+                let mut d = Dressed::new(person)?;
+                if shoes > 0.0 {
+                    d.leave_room_for_shoes(shoes);
+                }
+                d
+            }
+        };
+        for (i, g) in sewn.iter().enumerate().skip(still) {
+            let mut k = 0.0;
+            let design = foreplay_drape::Design { edge: coarse_edge, ..g.design };
+            let went_on = d.wear_seen(&design, &g.fabric, &mut |d| {
+                k += 1.0;
+                now = (i as f32 * 34.0 + f32::min(k, 34.0)) / all;
+                see(Moment { dressed: d, pose: &start, done: now })
+            });
+            if !went_on {
+                return Ok(None);
+            }
+            self.on.push((*g, d.clone()));
+        }
+        let mut settled: Option<(PoseSpec, Vec<[f32; 3]>)> = None;
+        for k in 1..=DOWN_COARSE + STILL_COARSE {
+            let done = now + (1.0 - now) * k as f32 / settle_total as f32;
+            if k <= DOWN_COARSE {
+                let s = k as f32 / DOWN_COARSE as f32;
+                let p = Dressed::towards(pose, s * s * (3.0 - 2.0 * s));
+                let b = person.pose(&p)?;
+                d.step(&b, STEP);
+                if !see(Moment { dressed: &d, pose: &p, done }) {
+                    return Ok(None);
+                }
+                if k == DOWN_COARSE {
+                    settled = Some((p, b));
+                }
+            } else {
+                let (p, b) = settled.as_ref().expect("settled at k == DOWN_COARSE");
+                d.step(b, STEP);
+                if !see(Moment { dressed: &d, pose: p, done }) {
+                    return Ok(None);
+                }
+            }
+        }
+        if refine {
+            let (p, b) = settled.as_ref().expect("settled at k == DOWN_COARSE");
+            d.finer();
+            for r in 1..=REFINE_STEPS {
+                let done =
+                    now + (1.0 - now) * (DOWN_COARSE + STILL_COARSE + r) as f32 / settle_total as f32;
+                d.step(b, STEP);
+                if !see(Moment { dressed: &d, pose: p, done }) {
+                    return Ok(None);
+                }
+            }
+        }
+        if settled.is_some() {
+            self.settled = Some((pose.clone(), d.clone()));
+        }
+        Ok(Some(d))
+    }
 }
 
 /// Cuts the cloth finer where it hangs and lets it settle; `see` as in [`Hanger::hang`].
@@ -193,6 +314,40 @@ mod tests {
         let mut looks_r = 0;
         let _ = h.hang(&p, &raised, &[skirt, top], 0.0, 0.045, &mut |_| { looks_r += 1; true }).unwrap().unwrap();
         assert!(looks_r > 1, "raised pose must re-settle, got {looks_r} look(s)");
+    }
+
+    #[test]
+    fn multigrid_hangs_cleanly_with_zero_crossings() {
+        let p = Person::new(&PersonRecipe::woman(1, 1.70, 60.0)).unwrap();
+        let pose = Motion::Idle.pose(&p.anatomy, 0.0);
+        let mut h = Hanger::default();
+        let skirt = *garment("skater skirt").unwrap();
+        let top = *garment("tank top").unwrap();
+        let tee = *garment("t-shirt").unwrap();
+        let hang = |h: &mut Hanger, sewn: &[Garment]| {
+            let mut looks = 0;
+            let d = h
+                .hang_multigrid(&p, &pose, sewn, 0.0, 0.030, &mut |_| {
+                    looks += 1;
+                    true
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!((d.worn.len(), d.cloth.crossings()), (sewn.len(), 0));
+            looks
+        };
+        let first = hang(&mut h, &[skirt, top]);
+        let dyed = hang(&mut h, &[skirt.dyed([0.9, 0.0, 0.3]), top]);
+        assert_eq!(dyed, 1);
+        let other = hang(&mut h, &[skirt, tee]);
+        assert!(dyed < other && other < first, "{first} {dyed} {other}");
+        // Cancel mid-way leaves cached coarse skirt intact.
+        assert!(
+            h.hang_multigrid(&p, &pose, &[skirt, top], 0.0, 0.030, &mut |_| false)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(h.on.len(), 1);
     }
 
     #[test]
