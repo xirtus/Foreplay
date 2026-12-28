@@ -517,6 +517,36 @@ fn organs_are_inside_and_weigh_what_they_should() {
     }
 }
 
+#[test]
+fn horse_stomach_sits_above_the_dorsal_colon() {
+    let plan = Plan::horse(3);
+    let cell = 0.006 * plan.hip;
+    let inside = plan.innards(cell);
+    let organ = |name: &str| inside.organs.iter().find(|o| o.name == name).unwrap();
+    // Check the chart's existing weight targets as well. Shrinking an
+    // organ out of the way would give a misleadingly clear section.
+    for (name, share) in [("stomach", 22.0), ("liver", 10.5), ("spleen", 2.2)] {
+        let ratio = organ(name).litres * 1.05 * 1000.0 / plan.mass / share;
+        assert!((0.8..1.2).contains(&ratio), "{name} at {ratio} of target");
+    }
+    // Compare opposing surfaces at the left gastric body. A narrow strip
+    // catches a sloping edge, so allow a few cells at each sample.
+    for x in [0.04, 0.08, 0.10] {
+        let section = |name: &str| {
+            inside.body.indices[organ(name).indices.clone()]
+                .iter()
+                .map(|&i| inside.body.vertices[i as usize].pos)
+                .filter(|p| (p.x - x).abs() < 2.0 * cell && p.z.abs() < 2.0 * cell)
+                .map(|p| p.y)
+                .fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(y), hi.max(y)))
+        };
+        let (floor, roof) = section("stomach");
+        let (low, high) = section("great colon");
+        assert!(floor < roof && low < high, "missing surface at {x} m");
+        assert!(high - floor < 4.0 * cell, "colon above stomach floor by {} m", high - floor);
+    }
+}
+
 /// Twelve horses in PMC7341236: skull 53.6 cm long, 22.6 across the cheekbones,
 /// jaw 27.2 deep. A live head has skin, lips and muscle on top of that.
 #[test]

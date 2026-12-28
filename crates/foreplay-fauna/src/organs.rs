@@ -367,6 +367,50 @@ const HORSE: Chart = Chart {
     weights: &[("heart", 7.6), ("stomach", 22.0), ("liver", 10.5), ("spleen", 2.2), ("pancreas", 0.7), ("right kidney", 1.4), ("left kidney", 1.35), ("brain", 1.3)],
 };
 
+/// A fed riding horse. The stomach lies high on the left, narrowing across
+/// the midline to the pylorus. See the pre-tube scans in Animals 12 (2022),
+/// 3433, table 1, and Sisson (1914) for the adjoining viscera. Rib stations,
+/// depths and radii are estimates. Keep the original organ weight targets.
+#[rustfmt::skip]
+const RIDING_HORSE: Chart = Chart {
+    masses: &[
+        HEART, HORSE.masses[1], HORSE.masses[2], // lungs
+        ("stomach", Stomach, Belly, 0.87, &[], &[
+            ([14.5, 0.49, 0.82], [13.2, 0.42, 0.74], 0.22, 0.27),
+            ([13.2, 0.42, 0.74], [11.8, -0.16, 0.64], 0.27, 0.10),
+        ]),
+        // The broad right lobe reaches back under the kidney. The left
+        // lobe fits between stomach and diaphragm.
+        ("liver", Liver, Belly, 0.86, &["stomach"], &[
+            ([9.9, -0.13, 0.51], [12.3, -0.54, 0.63], 0.30, 0.34),
+            ([12.3, -0.54, 0.63], [15.3, -0.58, 0.78], 0.30, 0.15),
+            ([9.9, 0.03, 0.52], [11.0, 0.42, 0.49], 0.27, 0.15),
+        ]),
+        // Base beside the left kidney, tapering forward along the ribs.
+        ("spleen", Spleen, Belly, 0.48, &["stomach"], &[
+            ([18.5, 0.73, 0.83], [16.6, 0.85, 0.67], 0.25, 0.20),
+            ([16.6, 0.85, 0.67], [12.6, 0.82, 0.43], 0.20, 0.07),
+        ]),
+        HORSE.masses[6], HORSE.masses[7], HORSE.masses[8], HORSE.masses[9], // pancreas, kidneys, bladder
+    ],
+    tubes: &[
+        HORSE.tubes[0], HORSE.tubes[1], // duodenum, caecum
+        ("great colon", Colon, 0.250, 0.07, &[
+            // Right ventral limb, sternal flexure and left ventral limb.
+            [18.0, -0.66, 0.56], [15.0, -0.72, 0.34], [11.6, -0.56, 0.18],
+            [9.8, 0.0, 0.16], [11.6, 0.50, 0.16], [16.0, 0.62, 0.19],
+            // Turn at the pelvis. The dorsal limb returns below the stomach
+            // and bends right at the diaphragm before rising under the liver.
+            [21.4, 0.50, 0.27], [22.0, 0.46, 0.46], [19.0, 0.56, 0.47],
+            [15.2, 0.62, 0.39], [12.5, 0.25, 0.33], [12.9, -0.28, 0.35],
+            [15.8, -0.35, 0.54],
+        ]),
+        HORSE.tubes[3], // small colon
+    ],
+    coils: ([17.2, -0.20, 0.60], [23.2, 0.56, 0.83], 15, 0.080),
+    ..HORSE
+};
+
 /// The paunch fills the left half and pushes the left kidney over the middle.
 /// Deer have no gall bladder.
 #[rustfmt::skip]
@@ -949,6 +993,7 @@ impl Innards {
 impl Plan {
     fn chart(&self) -> &'static Chart {
         match self.sight {
+            AnimalEye::Horse if self.name == "riding horse" => &RIDING_HORSE,
             AnimalEye::Horse | AnimalEye::Zebra | AnimalEye::Camel => &HORSE,
             AnimalEye::Deer | AnimalEye::Elk => &DEER,
             // The African ones have smooth kidneys.
