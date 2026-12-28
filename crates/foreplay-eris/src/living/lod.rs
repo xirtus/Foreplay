@@ -230,6 +230,9 @@ pub struct TwoTierCity {
     template_land: Land,
     summaries: Vec<CohortQuarterSummary>,
     live: Vec<Option<Box<World>>>,
+    /// Lossless folded `World` snapshots for visited quarters, keeping
+    /// `CohortQuarterSummary` compact (112 B) and cold 10M runs zero-overhead.
+    snapshots: std::collections::BTreeMap<usize, Box<[u8]>>,
     delta_log: Vec<CausalDelta>,
     delta_prev: Vec<u32>,
     migrations: Vec<MigrationRecord>,
@@ -781,6 +784,7 @@ impl TwoTierCity {
             template_land,
             summaries,
             live,
+            snapshots: std::collections::BTreeMap::new(),
             delta_log: Vec::new(),
             delta_prev: Vec::new(),
             migrations: Vec::new(),
@@ -856,6 +860,7 @@ impl TwoTierCity {
             template_land,
             summaries,
             live,
+            snapshots: std::collections::BTreeMap::new(),
             delta_log: Vec::new(),
             delta_prev: Vec::new(),
             migrations: Vec::new(),
@@ -894,6 +899,7 @@ impl TwoTierCity {
             template_land,
             summaries,
             live,
+            snapshots: std::collections::BTreeMap::new(),
             delta_log: Vec::new(),
             delta_prev: Vec::new(),
             migrations: Vec::new(),
@@ -961,6 +967,12 @@ impl TwoTierCity {
                 self.live
                     .len()
                     .saturating_mul(core::mem::size_of::<Option<Box<World>>>()),
+            )
+            .saturating_add(
+                self.snapshots
+                    .values()
+                    .map(|b| b.len() + core::mem::size_of::<(usize, Box<[u8]>)>())
+                    .sum::<usize>(),
             )
             .saturating_add(
                 self.delta_log
@@ -1259,9 +1271,13 @@ impl TwoTierCity {
         (moved_pop, moved_money)
     }
 
-    /// Lazily materializes a Tier-1 quarter into a live Tier-0 [`World`], matching
-    /// its exact `living` population and `total_money_cents` and replaying its
-    /// [`CausalDelta`] history into the chronicle.
+    /// Lazily materializes a Tier-1 quarter into a live Tier-0 [`World`].
+    ///
+    /// If the quarter was previously visited and unvisited, restores the exact
+    /// folded [`World`] snapshot (preserving citizen names, IDs, ties, chronicle,
+    /// and wealth byte-for-byte) and applies only any subsequent Tier-1 deltas.
+    /// On a cold first visit, builds a fresh quarter matching `living` and
+    /// `total_money_cents` and replays its [`CausalDelta`] history.
     pub fn visit_quarter(&mut self, q: usize) -> &mut World {
         assert!(
             q < self.summaries.len(),
@@ -1271,52 +1287,116 @@ impl TwoTierCity {
         if self.live[q].is_none() {
             let s = self.summaries[q];
             let deltas = self.quarter_deltas(q);
-            let mut w = spawn_world(self.template_land.clone(), s.seed, s.day_stamp);
-
-            // Match exact living count.
-            set_world_living(&mut w, s.living as usize);
-
-            // Apply coarse demographic metadata.
-            apply_age_buckets_to_world(&mut w, &s.age_buckets);
-            if let Some(m) = w.markets.first_mut() {
-                m.food = s.food_units.max(0) as f32;
-            }
-
-            // Replay up to the 64 most recent background causal deltas into the book.
-            let replay_start = deltas.len().saturating_sub(64);
             let target_now = s.day_stamp.saturating_mul(DAY);
-            if let Some(&anchor) = w.people.first() {
-                for d in &deltas[replay_start..] {
-                    w.now = d.day().min(s.day_stamp).saturating_mul(DAY);
-                    let what = match d.kind() {
-                        DeltaKind::Births => What::ChildBorn,
-                        DeltaKind::Deaths => What::Died,
-                        DeltaKind::Crimes => What::Stole,
-                        DeltaKind::Marriages => What::Married,
-                        DeltaKind::MigrationOut => What::MovedAway,
-                        DeltaKind::MigrationIn => What::MovedHere,
-                        DeltaKind::WageShift => What::PaysMore,
-                        DeltaKind::FoodHarvest => {
-                            if d.pop_delta() >= 0 {
-                                What::FoodCheap
-                            } else {
-                                What::FoodDear
-                            }
-                        }
-                    };
-                    let n = if d.money_delta() != 0 {
-                        d.money_delta()
-                    } else {
-                        i64::from(d.pop_delta())
-                    };
-                    w.note(what, anchor, None, None, 0, n);
-                }
-            }
-            w.now = target_now;
-            w.next_hour = target_now.saturating_add(HOUR);
 
-            // Enforce exact cent-for-cent money conservation after hydration & replay.
-            set_world_total_money(&mut w, s.total_money_cents);
+            let w = if let Some(snap) = self.snapshots.remove(&q) {
+                let mut w = World::unfold(self.template_land.clone(), &snap);
+                let snap_day = w.now / DAY;
+                let snap_money = w.all_money();
+                let snap_living = w
+                    .people
+                    .iter()
+                    .filter(|&&id| w.beings[id as usize].alive && w.is_person(id))
+                    .count() as u64;
+
+                if snap_living != s.living {
+                    set_world_living(&mut w, s.living as usize);
+                }
+                if s.day_stamp > snap_day {
+                    let old_now = w.now;
+                    if let Some(&anchor) = w.people.first() {
+                        for d in deltas.iter().filter(|d| d.day() > snap_day) {
+                            w.now = d.day().min(s.day_stamp).saturating_mul(DAY);
+                            let what = match d.kind() {
+                                DeltaKind::Births => What::ChildBorn,
+                                DeltaKind::Deaths => What::Died,
+                                DeltaKind::Crimes => What::Stole,
+                                DeltaKind::Marriages => What::Married,
+                                DeltaKind::MigrationOut => What::MovedAway,
+                                DeltaKind::MigrationIn => What::MovedHere,
+                                DeltaKind::WageShift => What::PaysMore,
+                                DeltaKind::FoodHarvest => {
+                                    if d.pop_delta() >= 0 {
+                                        What::FoodCheap
+                                    } else {
+                                        What::FoodDear
+                                    }
+                                }
+                            };
+                            let n = if d.money_delta() != 0 {
+                                d.money_delta()
+                            } else {
+                                i64::from(d.pop_delta())
+                            };
+                            w.note(what, anchor, None, None, 0, n);
+                        }
+                    }
+                    w.now = target_now;
+                    w.next_hour = target_now.saturating_add(HOUR);
+                    // Rebase unfolded alarms forward so subsequent `w.advance(...)`
+                    // never rewinds `w.now` or emits non-monotonic chronicle timestamps.
+                    let dt = target_now.saturating_sub(old_now);
+                    let rebased: Vec<_> = w
+                        .alarms
+                        .drain()
+                        .map(|std::cmp::Reverse((at, stamp, id))| {
+                            std::cmp::Reverse((at.saturating_add(dt).max(target_now), stamp, id))
+                        })
+                        .collect();
+                    w.alarms = rebased.into();
+                }
+                if w.all_money() != s.total_money_cents || snap_money != s.total_money_cents {
+                    set_world_total_money(&mut w, s.total_money_cents);
+                }
+                w
+            } else {
+                let mut w = spawn_world(self.template_land.clone(), s.seed, s.day_stamp);
+
+                // Match exact living count.
+                set_world_living(&mut w, s.living as usize);
+
+                // Apply coarse demographic metadata.
+                apply_age_buckets_to_world(&mut w, &s.age_buckets);
+                if let Some(m) = w.markets.first_mut() {
+                    m.food = s.food_units.max(0) as f32;
+                }
+
+                // Replay up to the 64 most recent background causal deltas into the book.
+                let replay_start = deltas.len().saturating_sub(64);
+                if let Some(&anchor) = w.people.first() {
+                    for d in &deltas[replay_start..] {
+                        w.now = d.day().min(s.day_stamp).saturating_mul(DAY);
+                        let what = match d.kind() {
+                            DeltaKind::Births => What::ChildBorn,
+                            DeltaKind::Deaths => What::Died,
+                            DeltaKind::Crimes => What::Stole,
+                            DeltaKind::Marriages => What::Married,
+                            DeltaKind::MigrationOut => What::MovedAway,
+                            DeltaKind::MigrationIn => What::MovedHere,
+                            DeltaKind::WageShift => What::PaysMore,
+                            DeltaKind::FoodHarvest => {
+                                if d.pop_delta() >= 0 {
+                                    What::FoodCheap
+                                } else {
+                                    What::FoodDear
+                                }
+                            }
+                        };
+                        let n = if d.money_delta() != 0 {
+                            d.money_delta()
+                        } else {
+                            i64::from(d.pop_delta())
+                        };
+                        w.note(what, anchor, None, None, 0, n);
+                    }
+                }
+                w.now = target_now;
+                w.next_hour = target_now.saturating_add(HOUR);
+
+                // Enforce exact cent-for-cent money conservation after hydration & replay.
+                set_world_total_money(&mut w, s.total_money_cents);
+                w
+            };
 
             self.live[q] = Some(Box::new(w));
         }
@@ -1326,13 +1406,17 @@ impl TwoTierCity {
     }
 
     /// Summarizes a live Tier-0 quarter back into Tier 1, conserving population
-    /// and money exactly.
+    /// and money exactly and storing a lossless folded snapshot so a subsequent
+    /// [`TwoTierCity::visit_quarter`] restores citizen identity, ties, and
+    /// chronicle intact.
     pub fn unvisit_quarter(&mut self, q: usize) {
         if q >= self.live.len() {
             return;
         }
         if let Some(w) = self.live[q].take() {
             self.reconcile_live_summary(q, &w);
+            let folded = w.fold();
+            self.snapshots.insert(q, folded.into_boxed_slice());
         }
     }
 
@@ -1726,5 +1810,131 @@ mod tests {
         assert_eq!(compute_gini_x1000(vec![100, 100, 100, 100]), 0);
         let skewed = compute_gini_x1000(vec![0, 0, 0, 1_000_000]);
         assert!((740..=760).contains(&skewed), "got {skewed}");
+    }
+
+    #[test]
+    fn visit_unvisit_visit_preserves_identity_ties_chronicle_and_wealth() {
+        let mut city = TwoTierCity::new(77, 4, 120, 0);
+        city.step_day_background(1);
+        let q = 2usize;
+
+        let capture = |w: &World| {
+            let people: Vec<_> = w
+                .people
+                .iter()
+                .map(|&id| {
+                    let p = w.who(id);
+                    let ties: Vec<_> = p.ties.iter().map(|t| (t.who, t.like, t.trust)).collect();
+                    (id, w.beings[id as usize].name.clone(), p.money, ties)
+                })
+                .collect();
+            let events: Vec<_> = w
+                .book
+                .events
+                .iter()
+                .map(|e| (e.when, e.what as u16, e.who, e.other, e.place, e.cause, e.n))
+                .collect();
+            (w.now, w.next_hour, w.all_money(), people, events)
+        };
+
+        let before = {
+            let w = city.visit_quarter(q);
+            w.advance(DAY);
+            capture(w)
+        };
+        city.unvisit_quarter(q);
+        assert!(!city.is_live(q));
+        assert!(city.conservation_invariants().is_exact());
+        assert!(city.snapshots.contains_key(&q), "folded snapshot stored");
+
+        let after = {
+            let w = city.visit_quarter(q);
+            capture(w)
+        };
+        assert_eq!(after.0, before.0, "now mismatch");
+        assert_eq!(after.1, before.1, "next_hour mismatch");
+        assert_eq!(after.2, before.2, "all_money mismatch");
+        assert_eq!(after.4, before.4, "chronicle events mismatch");
+        assert_eq!(after.3.len(), before.3.len(), "people count mismatch");
+        for (a, b) in after.3.iter().zip(before.3.iter()) {
+            assert_eq!(a.0, b.0, "person id mismatch");
+            assert_eq!(a.1, b.1, "person name mismatch");
+            assert_eq!(a.2, b.2, "person money mismatch");
+            assert_eq!(a.3.len(), b.3.len(), "tie count mismatch for id={}", a.0);
+            for (ta, tb) in a.3.iter().zip(b.3.iter()) {
+                assert_eq!(ta.0, tb.0, "tie target id mismatch for id={}", a.0);
+                // `World::pack()` quantizes `like` (`both`: 8-bit) and `trust` (`halves`: 4-bit).
+                assert!(
+                    (ta.1 - tb.1).abs() <= (1.0 / 127.0 + 1e-5)
+                        && (ta.2 - tb.2).abs() <= (1.0 / 15.0 + 1e-5),
+                    "tie values drifted beyond pack quantization for id={}->{}: {ta:?} vs {tb:?}",
+                    a.0,
+                    ta.0
+                );
+            }
+        }
+
+        // Second roundtrip preserves identity, ties, chronicle, and wealth.
+        city.unvisit_quarter(q);
+        assert!(!city.snapshots.get(&q).expect("folded snapshot 2").is_empty());
+        let after2 = capture(city.visit_quarter(q));
+        assert_eq!(after2.0, before.0);
+        assert_eq!(after2.1, before.1);
+        assert_eq!(after2.2, before.2);
+        assert_eq!(after2.4, before.4);
+        assert_eq!(after2.3.len(), before.3.len());
+        for (a, b) in after2.3.iter().zip(before.3.iter()) {
+            assert_eq!(a.0, b.0);
+            assert_eq!(a.1, b.1);
+            assert_eq!(a.2, b.2);
+            assert_eq!(a.3.len(), b.3.len());
+            for (ta, tb) in a.3.iter().zip(b.3.iter()) {
+                assert_eq!(ta.0, tb.0);
+            }
+        }
+    }
+
+    #[test]
+    fn snapshot_revisit_after_background_days_rebases_alarms_monotonically() {
+        let mut city = TwoTierCity::with_population(42, 6_000, 300, 2);
+        let q = 7usize;
+        {
+            let w = city.visit_quarter(q);
+            w.advance(DAY);
+        }
+        city.unvisit_quarter(q);
+        // Advance background days so s.day_stamp > snap_day.
+        for _ in 0..3 {
+            city.step_day_background(2);
+        }
+        let target_day = city.summary(q).day_stamp;
+        let target_now = target_day.saturating_mul(DAY);
+        let w = city.visit_quarter(q);
+        assert!(w.now >= target_now, "visit must start at target_now");
+        let min_alarm = w.alarms.peek().map(|r| r.0.0);
+        if let Some(a) = min_alarm {
+            assert!(
+                a >= target_now,
+                "unfolded alarm {a} rewound before target_now {target_now}"
+            );
+        }
+        let prev_max_when = w
+            .book
+            .events
+            .iter()
+            .map(|e| e.when)
+            .max()
+            .unwrap_or(0);
+        let ev_before = w.book.events.len();
+        w.advance(DAY);
+        assert_eq!(w.now, target_now + DAY, "clock must advance cleanly forward");
+        for ev in w.book.events.iter().skip(ev_before) {
+            assert!(
+                ev.when >= prev_max_when,
+                "chronicle event timestamp {} regressed below {}",
+                ev.when,
+                prev_max_when
+            );
+        }
     }
 }

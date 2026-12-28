@@ -564,7 +564,7 @@ impl World {
             })
             .map(|Reverse((at, _, id))| (at.saturating_sub(self.now), *id))
             .collect();
-        for (at, stamp, id) in self.wheel_due.drain(..) {
+        for Reverse((at, stamp, id)) in self.wheel_due.drain() {
             if let Some(b) = self.beings.get(id as usize)
                 && b.alive
                 && b.stamp == stamp
@@ -586,6 +586,15 @@ impl World {
         }
         alarms.sort_unstable();
         alarms.dedup();
+        #[cfg(debug_assertions)]
+        {
+            let mut ids: Vec<Id> = alarms.iter().map(|&(_, id)| id).collect();
+            ids.sort_unstable();
+            debug_assert!(
+                ids.windows(2).all(|w| w[0] != w[1]),
+                "folded alarms contain duplicate being IDs"
+            );
+        }
         let souls: Vec<u8> = self
             .beings
             .iter()
