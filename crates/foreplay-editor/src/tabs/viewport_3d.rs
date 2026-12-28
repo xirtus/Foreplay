@@ -190,6 +190,15 @@ pub struct Viewport3dResidentState {
     workspace_clear_color: [f32; 4],
     pub rgba_scratch: Vec<u8>,
     pub cached_tex: Option<egui::TextureHandle>,
+    /// Same-device GPU-resident target for `ViewMode3D::LitPbrAgx` zero-copy presentation.
+    pbr_bridge: foreplay_render::ZeroCopyViewportBridge,
+    /// Native `egui::TextureId` registered for `pbr_bridge` on the host's `egui_wgpu::Renderer`.
+    /// Call [`Self::release_pbr_native_present`] when dropping the `egui::Context` if the host's
+    /// `egui_wgpu::Renderer` outlives it, since this state holds no handle to the renderer.
+    pbr_native_present_tex: Option<egui::TextureId>,
+    /// `(Instance, Device)` that owns [`Self::pbr_native_present_tex`], guarding `free_texture`
+    /// against freeing an unrelated ID on a different host renderer after a device swap.
+    pbr_native_present_owner: Option<(eframe::wgpu::Instance, eframe::wgpu::Device)>,
     pub last_scene_signature: u64,
     pub last_render_size: [u32; 2],
     pub frame_index: u32,
@@ -292,6 +301,9 @@ impl Viewport3dResidentState {
             workspace_clear_color,
             rgba_scratch: Vec::new(),
             cached_tex: None,
+            pbr_bridge: foreplay_render::ZeroCopyViewportBridge::new(),
+            pbr_native_present_tex: None,
+            pbr_native_present_owner: None,
             last_scene_signature: 0,
             last_render_size: [0, 0],
             frame_index: 0,
@@ -545,20 +557,14 @@ impl Viewport3dResidentState {
         }
     }
 
-    /// Execute one unified resident frame and update `self.rgba_scratch` + live Rays House telemetry.
-    pub fn render_viewport_frame(
+    fn prepare_pbr_frame_input(
         &mut self,
         app: &ForeplayEditorApp,
         cam: foreplay_render::PerspectiveCamera3D,
-        width: u32,
-        height: u32,
-    ) -> &[u8] {
-        let w = width.max(16);
-        let h = height.max(16);
-        let expected_len = (w as usize) * (h as usize) * 4;
-        let needs_blocking_prime =
-            self.last_render_size != [w, h] || self.rgba_scratch.len() != expected_len;
-
+        w: u32,
+        h: u32,
+        readback_mode: UnifiedReadbackMode,
+    ) {
         self.sync_scene_into_reusable_input(app);
 
         self.frame_input.width = w;
@@ -576,11 +582,115 @@ impl Viewport3dResidentState {
         let screen_space_lighting = !studio && !self.frame_input.config.rays.any_enabled();
         self.frame_input.config.enable_ssgi = screen_space_lighting;
         self.frame_input.config.enable_ssr = screen_space_lighting;
-        self.frame_input.config.readback_mode = if needs_blocking_prime {
+        self.frame_input.config.readback_mode = readback_mode;
+    }
+
+    /// Release `pbr_native_present_tex` from `host`'s `egui_wgpu::Renderer` and clear it.
+    ///
+    /// Frees the texture only when `host` matches the `(Instance, Device)` that registered it,
+    /// so a device swap never drops an unrelated `TextureId` from a different renderer.
+    /// Teardown note: if the owning `egui::Context` drops while `egui_wgpu::Renderer` stays
+    /// alive, the host must call this helper before discarding the context (or drop the renderer),
+    /// because `Viewport3dResidentState` holds no handle to `egui_wgpu::Renderer`.
+    pub fn release_pbr_native_present(&mut self, host: &eframe::egui_wgpu::RenderState) {
+        let owner = self.pbr_native_present_owner.take();
+        if let Some(old) = self.pbr_native_present_tex.take()
+            && owner
+                .as_ref()
+                .is_some_and(|(inst, dev)| *inst == host.instance && *dev == host.device)
+        {
+            host.renderer.write().free_texture(&old);
+        }
+    }
+
+    /// Execute one unified resident frame directly into `self.pbr_bridge` with zero CPU readback
+    /// or `egui::ColorImage` upload when `host` shares the editor's `wgpu::Instance` and `Device`.
+    fn render_viewport_frame_zero_copy(
+        &mut self,
+        app: &ForeplayEditorApp,
+        host: &eframe::egui_wgpu::RenderState,
+        cam: foreplay_render::PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+    ) -> Option<egui::TextureId> {
+        let Some(editor) = app.render_device.as_ref() else {
+            self.release_pbr_native_present(host);
+            return None;
+        };
+        let Some(wgpu_device) = editor.device() else {
+            self.release_pbr_native_present(host);
+            return None;
+        };
+        if host.instance != *editor.instance() || host.device != *wgpu_device {
+            self.release_pbr_native_present(host);
+            return None;
+        }
+        let w = width.max(16);
+        let h = height.max(16);
+        if self.pbr_bridge.dimensions() != (w, h) || self.pbr_bridge.texture().is_none() {
+            // Free the old native binding before `ensure_target` drops its backing texture.
+            self.release_pbr_native_present(host);
+            self.pbr_bridge.ensure_target(wgpu_device, w, h);
+        }
+        self.prepare_pbr_frame_input(app, cam, w, h, UnifiedReadbackMode::ZeroCopyGpuOnly);
+        let output = self
+            .renderer
+            .render_frame_zero_copy(
+                Some(editor),
+                &self.frame_input,
+                Some(&mut self.pbr_bridge),
+            )
+            .ok()?;
+        if !output.used_hardware_gpu {
+            return None;
+        }
+        // Validate the view (and register if needed) before committing telemetry or advancing
+        // `frame_index`, so a `None` return leaves state clean for the CPU fallback path.
+        let view = self.pbr_bridge.texture_view()?;
+        let tex_id = if let Some(id) = self.pbr_native_present_tex {
+            id
+        } else {
+            let id = host.renderer.write().register_native_texture(
+                &host.device,
+                view,
+                eframe::wgpu::FilterMode::Linear,
+            );
+            self.pbr_native_present_tex = Some(id);
+            self.pbr_native_present_owner = Some((host.instance.clone(), host.device.clone()));
+            id
+        };
+        self.rt_shadow_pass_ms = output.rt_shadow_pass_ms;
+        self.rt_gi_pass_ms = output.rt_gi_pass_ms;
+        self.denoiser_ms = output.denoiser_ms;
+        self.rt_vram_bytes = output.rt_vram_bytes;
+        self.rt_backend_used = output.rt_backend_used;
+        self.total_frame_ms = output.total_frame_ms;
+        self.used_hardware_gpu = true;
+        self.last_render_size = [w, h];
+        self.frame_index = self.frame_index.wrapping_add(1);
+        Some(tex_id)
+    }
+
+    /// Execute one unified resident frame and update `self.rgba_scratch` + live Rays House telemetry.
+    pub fn render_viewport_frame(
+        &mut self,
+        app: &ForeplayEditorApp,
+        cam: foreplay_render::PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+    ) -> &[u8] {
+        let w = width.max(16);
+        let h = height.max(16);
+        let expected_len = (w as usize) * (h as usize) * 4;
+        let needs_blocking_prime =
+            self.last_render_size != [w, h] || self.rgba_scratch.len() != expected_len;
+
+        let readback_mode = if needs_blocking_prime {
             UnifiedReadbackMode::BlockingCapture
         } else {
             UnifiedReadbackMode::AsyncStagingRing
         };
+        self.prepare_pbr_frame_input(app, cam, w, h, readback_mode);
 
         let render_res = self
             .renderer
@@ -2779,7 +2889,14 @@ fn draw_pbr_agx_viewport(app: &mut ForeplayEditorApp, painter: &egui::Painter, r
     let ctx = painter.ctx().clone();
     let (pbr_w, pbr_h) = pbr_viewport_size(app, rect, ctx.pixels_per_point());
 
+    let host = app.tessera_egui_wgpu_host.clone();
     let tex_id = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+        if let Some(host) = host.as_ref()
+            && let Some(native_id) =
+                state.render_viewport_frame_zero_copy(app, host, cam, pbr_w, pbr_h)
+        {
+            return native_id;
+        }
         let rgba = state.render_viewport_frame(app, cam, pbr_w, pbr_h);
         let color_img =
             egui::ColorImage::from_rgba_unmultiplied([pbr_w as usize, pbr_h as usize], rgba);
