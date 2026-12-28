@@ -166,7 +166,9 @@ pub struct FlowEngine {
     slots: [Option<LayerSlot>; MAX_LAYERS],
     inertializer: SpringInertializer,
     pending_transition: Option<PendingTransition>,
+    last_base_pose: PoseFrame,
     last_pose: PoseFrame,
+    phase_offset: f32,
     has_stepped: bool,
     // Pre-allocated inline scratch buffers: zero heap allocation inside step().
     scratch_base: PoseFrame,
@@ -189,7 +191,9 @@ impl FlowEngine {
             slots: [None, None, None, None],
             inertializer: SpringInertializer::default(),
             pending_transition: None,
+            last_base_pose: PoseFrame::new(default_joints),
             last_pose: PoseFrame::new(default_joints),
+            phase_offset: 0.0,
             has_stepped: false,
             scratch_base: PoseFrame::new(default_joints),
             scratch_layer: PoseFrame::new(default_joints),
@@ -228,17 +232,16 @@ impl FlowEngine {
 
     /// Swap the `LayerTier::Base` source with explicit [`FlowTransition`] settings.
     ///
-    /// If the engine has already stepped at least once, captures the last displayed
-    /// pose and velocities so the next [`Self::step`] inertializes smoothly across
-    /// the domain boundary. Returns the previous `Base` source so callers can reuse
-    /// pre-allocated boxes with zero heap allocations.
+    /// If the engine has already stepped at least once, captures the last base-only
+    /// pose and velocities so unchanged higher-priority layers are not applied twice
+    /// when the next [`Self::step`] inertializes across the domain boundary.
     pub fn swap_base(
         &mut self,
         new_base: Box<dyn FlowSource>,
         config: FlowTransition,
     ) -> Option<Box<dyn FlowSource>> {
         if self.has_stepped {
-            self.pending_transition = Some(PendingTransition { src: self.last_pose, config });
+            self.pending_transition = Some(PendingTransition { src: self.last_base_pose, config });
         }
         let prev = self.slots[LayerTier::Base as usize].replace(LayerSlot {
             source: new_base,
@@ -275,7 +278,7 @@ impl FlowEngine {
     #[inline]
     pub fn arm_transition(&mut self, config: FlowTransition) {
         if self.has_stepped {
-            self.pending_transition = Some(PendingTransition { src: self.last_pose, config });
+            self.pending_transition = Some(PendingTransition { src: self.last_base_pose, config });
         }
     }
 
@@ -366,6 +369,7 @@ impl FlowEngine {
     pub fn reset(&mut self) {
         self.inertializer.reset();
         self.pending_transition = None;
+        self.phase_offset = 0.0;
         self.has_stepped = false;
     }
 
@@ -377,17 +381,20 @@ impl FlowEngine {
         let safe_dt = dt.max(0.0);
 
         // 1. Evaluate Base tier (index 0).
-        if let Some(base_slot) = &mut self.slots[LayerTier::Base as usize] {
+        let has_base = if let Some(base_slot) = &mut self.slots[LayerTier::Base as usize] {
             self.scratch_events.clear();
-            self.scratch_base.joint_count = out.joint_count.max(self.last_pose.joint_count);
+            self.scratch_base.joint_count = out.joint_count.max(self.last_base_pose.joint_count);
             base_slot.source.evaluate(bus, safe_dt, &mut self.scratch_base, &mut self.scratch_events);
             merge_events(&self.scratch_events, events);
+            true
         } else {
-            self.scratch_base = self.last_pose;
-        }
+            self.scratch_base = self.last_base_pose;
+            false
+        };
 
-        // 2. Apply pending or active SpringInertializer to Base pose.
-        self.apply_base_inertializer(safe_dt);
+        // 2. Apply pending or active SpringInertializer to Base pose and keep base-only history.
+        self.apply_base_inertializer(safe_dt, has_base);
+        self.last_base_pose = self.scratch_base;
 
         // 3. Compose higher-priority tiers in strict order: Overlay -> Additive -> Reflex.
         let mut current_in_base = true;
@@ -437,16 +444,19 @@ impl FlowEngine {
         events.clear();
         let safe_dt = dt.max(0.0);
 
-        if let Some(base) = &mut layers[LayerTier::Base as usize] {
+        let has_base = if let Some(base) = &mut layers[LayerTier::Base as usize] {
             self.scratch_events.clear();
-            self.scratch_base.joint_count = out.joint_count.max(self.last_pose.joint_count);
+            self.scratch_base.joint_count = out.joint_count.max(self.last_base_pose.joint_count);
             base.source.evaluate(bus, safe_dt, &mut self.scratch_base, &mut self.scratch_events);
             merge_events(&self.scratch_events, events);
+            true
         } else {
-            self.scratch_base = self.last_pose;
-        }
+            self.scratch_base = self.last_base_pose;
+            false
+        };
 
-        self.apply_base_inertializer(safe_dt);
+        self.apply_base_inertializer(safe_dt, has_base);
+        self.last_base_pose = self.scratch_base;
 
         let mut current_in_base = true;
         for tier in [LayerTier::Overlay, LayerTier::Additive, LayerTier::Reflex] {
@@ -481,11 +491,14 @@ impl FlowEngine {
         self.has_stepped = true;
     }
 
-    fn apply_base_inertializer(&mut self, dt: f32) {
+    fn apply_base_inertializer(&mut self, dt: f32, has_base: bool) {
         if let Some(pending) = self.pending_transition.take() {
             self.inertializer.config = pending.config;
             if pending.config.preserve_phase {
-                preserve_contact_phase(&pending.src.phase, &mut self.scratch_base.phase, dt);
+                self.phase_offset =
+                    preserve_contact_phase(&pending.src.phase, &mut self.scratch_base.phase, dt);
+            } else {
+                self.phase_offset = 0.0;
             }
             // Back-project the new base pose by `dt` to match `pending.src`'s timestamp
             // so the spring decay step yields exact C1 velocity continuity on the swap tick.
@@ -498,6 +511,9 @@ impl FlowEngine {
                 }
             }
             self.inertializer.transition(&pending.src, &dst_prev);
+        } else if has_base && self.phase_offset != 0.0 {
+            self.scratch_base.phase.cycle =
+                (self.scratch_base.phase.cycle + self.phase_offset).rem_euclid(1.0);
         }
         if self.inertializer.active_joints > 0 && dt > 0.0 {
             self.inertializer.apply(&mut self.scratch_base, dt);
@@ -534,20 +550,25 @@ fn merge_events(src: &EventSink, dst: &mut EventSink) {
     }
 }
 
+/// Align `dst.cycle` with `src.cycle` advanced by `dt` and return the persistent offset
+/// (`(target - raw_dst_cycle).rem_euclid(1.0)`) so subsequent evaluations keep phase continuity.
 #[inline]
-fn preserve_contact_phase(src: &PhaseState, dst: &mut PhaseState, dt: f32) {
+fn preserve_contact_phase(src: &PhaseState, dst: &mut PhaseState, dt: f32) -> f32 {
+    let raw_cycle = dst.cycle;
     let freq = if dst.freq_hz > 1e-4 { dst.freq_hz } else { src.freq_hz };
-    if freq > 1e-4 {
+    let target = if freq > 1e-4 {
         dst.freq_hz = freq;
-        dst.cycle = (src.cycle + freq * dt).rem_euclid(1.0);
+        (src.cycle + freq * dt).rem_euclid(1.0)
     } else {
-        dst.cycle = src.cycle;
-    }
+        src.cycle
+    };
+    dst.cycle = target;
     // Preserve non-zero DeepPhase manifold channels if the destination hasn't populated them.
     let dst_energy: f32 = dst.manifold.iter().map(|c| c[0] * c[0] + c[1] * c[1]).sum();
     if dst_energy < 1e-6 {
         dst.manifold = src.manifold;
     }
+    (target - raw_cycle).rem_euclid(1.0)
 }
 
 #[cfg(test)]
@@ -868,5 +889,151 @@ mod tests {
 
         let airborne = Senses { wish: Move::Fall, afloat: false, down: false, danger: false };
         assert!(from_choice_senses(&airborne).airborne);
+    }
+
+    #[test]
+    fn base_swap_does_not_double_count_additive_layer() {
+        let sk = own::skeleton();
+        let dt = 1.0 / 60.0;
+        let bus = FlowBus::default();
+        let mut engine = FlowEngine::new(sk.len());
+
+        struct StaticTier {
+            tier: LayerTier,
+            mask: LayerMask,
+            q: Quat,
+        }
+        impl FlowSource for StaticTier {
+            fn tier(&self) -> LayerTier {
+                self.tier
+            }
+            fn mask(&self) -> LayerMask {
+                self.mask
+            }
+            fn evaluate(&mut self, _b: &FlowBus, _dt: f32, out: &mut PoseFrame, _e: &mut EventSink) {
+                out.joint_count = own_joints::COUNT as u8;
+                out.rot = [self.q; MAX_JOINTS];
+                out.ang_vel = [Vec3::ZERO; MAX_JOINTS];
+            }
+        }
+
+        let q_base = Quat::from_rotation_y(0.15);
+        let q_add = Quat::from_rotation_x(0.35);
+        let expected_chest = (q_add * q_base).normalize();
+
+        engine.set_layer(Box::new(StaticTier {
+            tier: LayerTier::Base,
+            mask: LayerMask::FULL,
+            q: q_base,
+        }));
+        engine.set_layer(Box::new(StaticTier {
+            tier: LayerTier::Additive,
+            mask: spine_only(&sk),
+            q: q_add,
+        }));
+
+        let mut pose = PoseFrame::new(sk.len());
+        let mut events = EventSink::new();
+        engine.step(&bus, dt, &mut pose, &mut events);
+        assert!(pose.rot[own_joints::CHEST].dot(expected_chest).abs() > 0.9999);
+
+        // Swap to an identical Base while Additive remains active: must not double-apply q_add.
+        engine.swap_base(
+            Box::new(StaticTier {
+                tier: LayerTier::Base,
+                mask: LayerMask::FULL,
+                q: q_base,
+            }),
+            FlowTransition::default(),
+        );
+        for step in 0..10 {
+            engine.step(&bus, dt, &mut pose, &mut events);
+            assert!(
+                pose.rot[own_joints::CHEST].dot(expected_chest).abs() > 0.9999,
+                "additive double-applied on step {step}: {:?} vs {:?}",
+                pose.rot[own_joints::CHEST],
+                expected_chest
+            );
+        }
+
+        // Clearing Base must hold base-only history without stacking Additive each frame.
+        engine.clear_layer(LayerTier::Base);
+        for step in 0..5 {
+            engine.step(&bus, dt, &mut pose, &mut events);
+            assert!(
+                pose.rot[own_joints::CHEST].dot(expected_chest).abs() > 0.9999,
+                "additive accumulated without Base on step {step}"
+            );
+        }
+    }
+
+    #[test]
+    fn preserve_phase_offset_persists_across_subsequent_ticks_and_clears() {
+        let sk = own::skeleton();
+        let dt = 1.0 / 60.0;
+        let bus = FlowBus::default();
+        let mut engine = FlowEngine::new(sk.len());
+
+        let mut src_a = AnalyticSource::base(sk.len(), 1.0, 0.2, 0.94, 1.0);
+        src_a.time = 0.8 - dt;
+        engine.set_layer(Box::new(src_a));
+
+        let mut pose = PoseFrame::new(sk.len());
+        let mut events = EventSink::new();
+        engine.step(&bus, dt, &mut pose, &mut events);
+        assert!((pose.phase.cycle - 0.8).abs() < 1e-4, "initial cycle={}", pose.phase.cycle);
+
+        // Swap to a 1 Hz source starting at cycle 0.2 with preserve_phase=true.
+        let mut src_b = AnalyticSource::base(sk.len(), 1.0, 0.2, 0.94, 1.0);
+        src_b.time = 0.2;
+        engine.swap_base(
+            Box::new(src_b),
+            FlowTransition { preserve_phase: true, ..FlowTransition::default() },
+        );
+
+        let cyclic_err = |a: f32, b: f32| {
+            let d = (a - b).rem_euclid(1.0);
+            d.min(1.0 - d)
+        };
+        for tick in 1..=6 {
+            engine.step(&bus, dt, &mut pose, &mut events);
+            let want = (0.8 + tick as f32 * dt).rem_euclid(1.0);
+            assert!(
+                cyclic_err(pose.phase.cycle, want) < 1e-4,
+                "tick {tick}: got cycle {} want {want}",
+                pose.phase.cycle
+            );
+        }
+
+        // Chaining a second preserve_phase swap maintains continuity without double-offsetting.
+        let mut src_c = AnalyticSource::base(sk.len(), 1.0, 0.2, 0.94, 1.0);
+        src_c.time = 0.05;
+        engine.swap_base(
+            Box::new(src_c),
+            FlowTransition { preserve_phase: true, ..FlowTransition::default() },
+        );
+        for tick in 7..=10 {
+            engine.step(&bus, dt, &mut pose, &mut events);
+            let want = (0.8 + tick as f32 * dt).rem_euclid(1.0);
+            assert!(
+                cyclic_err(pose.phase.cycle, want) < 1e-4,
+                "chained tick {tick}: got cycle {} want {want}",
+                pose.phase.cycle
+            );
+        }
+
+        // Swapping with preserve_phase=false clears the offset and exposes raw source phase.
+        let mut src_d = AnalyticSource::base(sk.len(), 1.0, 0.2, 0.94, 1.0);
+        src_d.time = 0.35 - dt;
+        engine.swap_base(
+            Box::new(src_d),
+            FlowTransition { preserve_phase: false, ..FlowTransition::default() },
+        );
+        engine.step(&bus, dt, &mut pose, &mut events);
+        assert!(
+            cyclic_err(pose.phase.cycle, 0.35) < 1e-4,
+            "preserve_phase=false did not clear offset: got {}",
+            pose.phase.cycle
+        );
     }
 }
