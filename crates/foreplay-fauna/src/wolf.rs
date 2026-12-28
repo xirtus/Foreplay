@@ -177,6 +177,9 @@ pub(crate) const MALE: Skull = Skull {
     (Mid(HEAD), [0.0, -120.0, 78.0], [0.0, -90.0, 57.0], 21.0, 15.0, 1.10, 16.0),
     // The bridge of the muzzle: flat on top, from the stop to the nose.
     (Mid(HEAD), [0.0, -122.0, 54.5], [0.0, -20.0, 25.5], 18.0, 13.2, 1.70, 14.0),
+    // Over the middle of the nasal bones the projected 037_C_WOLF
+    // profile rises above that straight line. Blend into it at both ends.
+    (Mid(HEAD), [0.0, -48.0, 39.0], [0.0, -71.0, 46.0], 14.5, 14.5, 1.26, 8.0),
     // The upper jaw, deep and blunt, that widens under the eyes.
     (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 28.0, 25.0, 1.30, 12.0),
     // Lips that hang a little, full where the whiskers grow.
