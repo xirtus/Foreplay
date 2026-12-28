@@ -269,6 +269,71 @@ fn shore(x: f32, z: f32) -> f32 {
     slope.clamp(-60.0, 26.0) + soft
 }
 
+/// Standing landmarks, in mm. The skin, skeleton and muscles use the same
+/// knee and ankle. The hidden joints are estimates for this two-footed pose.
+#[derive(Clone, Copy)]
+pub(super) struct Leg {
+    pub hip: Vec3,
+    pub knee: Vec3,
+    pub hock: Vec3,
+    pub sole: Vec3,
+}
+
+const SHANK: f32 = 282.0;
+
+fn standing_leg(side: f32, mut hock: Vec3, sole: Vec3) -> Leg {
+    // Keep the footprint on the shore and the ankle above it, at one
+    // tarsometatarsus from the toes. Its height in the photo is approximate.
+    let run = (sole - hock).with_y(0.0);
+    hock.y = sole.y + (SHANK * SHANK - run.length_squared()).sqrt();
+
+    // Hip within the pelvis chosen to fit the two visible cuffs. Retain
+    // the old femur length. Tibiotarsus estimated near the middle of
+    // 285.6–304.3 mm for P. ruber (Howard 1955, USGS PP 264-J, p. 203).
+    let hip = at(385.0, 154.0) + Vec3::X * (27.0 * side);
+    let thigh = 76.87_f32;
+    let shin = 295.0_f32;
+    let x = 43.0 * side;
+    let upper = thigh * thigh - (x - hip.x).powi(2);
+    let lower = shin * shin - (x - hock.x).powi(2);
+    // Intersect the two circles in the plane of the knee. It bends forward.
+    let line = (hock - hip).with_x(0.0);
+    let d = line.length();
+    let along = (upper - lower + d * d) / (2.0 * d);
+    let ahead = (upper - along * along).sqrt();
+    let knee = hip.with_x(x) + (line * along + line.cross(Vec3::X) * ahead) / d;
+    Leg { hip, knee, hock, sole }
+}
+
+fn stance() -> ([Leg; 2], f32) {
+    let near_hock = at(345.0, 466.0) + Vec3::X * 30.0;
+    let far_hock = at(492.0, 446.0) - Vec3::X * 26.0;
+    let near_foot = near_hock + vec3(4.0, -SHANK, 6.0);
+    let far_foot = far_hock + vec3(-3.0, -0.972 * SHANK, -0.234 * SHANK);
+    let ground = near_foot.y;
+    let lift = |p: Vec3| ground + shore(p.x, p.z) - shore(near_foot.x, near_foot.z);
+    let feet = [near_foot, far_foot].map(|p| p.with_y(lift(p) + 5.0));
+    let legs = [
+        standing_leg(1.0, near_hock, feet[0]),
+        standing_leg(-1.0, far_hock, feet[1]),
+    ];
+    (legs, ground)
+}
+
+#[test]
+fn the_wading_legs_reach_the_ground_without_stretching() {
+    let (legs, ground) = stance();
+    for Leg { hip, knee, hock, sole } in legs {
+        assert!((hip.distance(knee) - 76.87).abs() < 0.01);
+        assert!((knee.distance(hock) - 295.0).abs() < 0.01);
+        assert!((hock.distance(sole) - SHANK).abs() < 0.01);
+        assert!(knee.z > hip.z && knee.y < hip.y && knee.y > hock.y);
+        let near = legs[0].sole;
+        let floor = ground + shore(sole.x, sole.z) - shore(near.x, near.z);
+        assert!((sole.y - floor - 5.0).abs() < 0.01);
+    }
+}
+
 impl Flamingo {
     /// `coat` is 2 with all its feathers, 1 down to the muscles, 0 opened.
     pub fn new(rng: &mut Rng, coat_: u8) -> Self {
@@ -386,40 +451,20 @@ impl Flamingo {
             put(&mut tris, f, &body, rng);
         }
         // Legs. The joint that bends backwards is the ankle, not the knee.
-        let shank = 282.0;
-        let near_hock = at(345.0, 466.0) + Vec3::X * 30.0;
-        let far_hock = at(492.0, 446.0) - Vec3::X * 26.0;
-        let near_foot = near_hock + vec3(4.0, -shank, 6.0);
-        let far_foot = {
-            let run = vec3(-4.0, -1.0, -0.235);
-            let _ = run;
-            far_hock + vec3(-3.0, -0.972, -0.234) * vec3(1.0, shank, shank)
-        };
-        let ground = near_foot.y;
-        let lift = |p: Vec3| ground + shore(p.x, p.z) - shore(near_foot.x, near_foot.z);
-        let mut feet = [near_foot, far_foot];
-        for (i, (hip, hock)) in [
-            (at(326.0, 236.0) + Vec3::X * 34.0, near_hock),
-            (at(372.0, 226.0) - Vec3::X * 30.0, far_hock),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let sole = &mut feet[i];
-            sole.y = lift(*sole) + 5.0;
-            leg(
-                &mut tris,
-                if whole { hip } else { hock + Vec3::Y * 30.0 },
-                hock,
-                *sole,
-            );
-            foot(&mut tris, *sole, if i == 0 { 1.0 } else { -1.0 }, &|p| {
-                lift(p)
-            });
-            // Feathers end in a cuff on the thigh.
-            let end = hip.lerp(hock, 0.30);
+        let (legs, ground) = stance();
+        let feet = legs.map(|l| l.sole);
+        let lift = |p: Vec3| ground + shore(p.x, p.z) - shore(feet[0].x, feet[0].z);
+        for (i, &Leg { knee, hock, sole, .. }) in legs.iter().enumerate() {
+            // Only the part below the feather cuff is visible.
+            let y = at(0.0, if i == 0 { 236.0 } else { 226.0 }).y;
+            let cuff = knee.lerp(hock, ((y - knee.y) / (hock.y - knee.y)).max(0.0));
+            if whole {
+                leg(&mut tris, cuff, hock, sole);
+            }
+            foot(&mut tris, sole, if i == 0 { 1.0 } else { -1.0 }, &lift);
+            let end = cuff.lerp(hock, 0.30);
             let one = |t: f32, big: f32| Slice {
-                at: hip.lerp(end, t),
+                at: cuff.lerp(end, t),
                 up: big,
                 down: big,
                 wide: big,
@@ -441,9 +486,9 @@ impl Flamingo {
             }
         }
         if !whole {
-            flamingo_inside::build(&mut tris, [near_hock, far_hock], coat_ == 0);
+            flamingo_inside::build(&mut tris, legs, coat_ == 0);
         }
-        land(&mut tris, ground, near_foot, &feet);
+        land(&mut tris, ground, feet[0], &feet);
         println!("{} feathers besides the velvet of the neck", feathers.len());
         Self {
             tris,
@@ -750,18 +795,18 @@ fn beak(tris: &mut Vec<Tri>) {
     );
 }
 
-fn leg(tris: &mut Vec<Tri>, hip: Vec3, hock: Vec3, sole: Vec3) {
+fn leg(tris: &mut Vec<Tri>, cuff: Vec3, hock: Vec3, sole: Vec3) {
     let from = tris.len();
-    let top = hip.lerp(hock, 0.12);
+    let top = cuff.lerp(hock, 0.12);
     tube(
         tris,
         LEG,
         &[
             top,
-            hip.lerp(hock, 0.5) + Vec3::Z * 1.0,
-            hock + Vec3::Y * 24.0,
+            cuff.lerp(hock, 0.5) + Vec3::Z * 1.0,
+            hock + (cuff - hock).normalize() * 24.0,
             hock,
-            hock - Vec3::Y * 24.0,
+            hock + (sole - hock).normalize() * 24.0,
             hock.lerp(sole, 0.5) + Vec3::Z * 1.5,
             sole + Vec3::Y * 16.0,
             sole + Vec3::Y * 1.0,

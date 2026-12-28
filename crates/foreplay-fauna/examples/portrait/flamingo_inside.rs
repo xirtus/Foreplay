@@ -2,11 +2,11 @@
 //! nerves.
 //!
 //! Nineteen vertebrae in the neck, each longer than it is wide; the thigh lies
-//! level inside the body with its knee under the feathers, and what bends back
+//! inside the body with its knee under the feathers, and what bends back
 //! halfway down is the ankle. Two very long blind guts, a strong gizzard.
 //! Places are dots of the photograph the outline came from.
 
-use crate::flamingo::at;
+use crate::flamingo::{Leg, at};
 use crate::hummingbird_inside::{BONE, Clay, DEEP, IVORY, RED, SINEW, SOFT};
 use crate::trace::Tri;
 use crate::{corner, sheet, smooth};
@@ -78,7 +78,7 @@ impl Bow {
 }
 
 /// `deep` opens its left side.
-pub fn build(tris: &mut Vec<Tri>, hocks: [Vec3; 2], deep: bool) {
+pub(super) fn build(tris: &mut Vec<Tri>, legs: [Leg; 2], deep: bool) {
     let mut c = Clay { tris, mm: 1.0 };
     let axes = |x: f32, y: f32, z: f32| [Vec3::X * x, Vec3::Y * y, Vec3::Z * z];
 
@@ -350,9 +350,7 @@ pub fn build(tris: &mut Vec<Tri>, hocks: [Vec3; 2], deep: bool) {
             }
         }
         // Leg. The thigh points forward, the knee never shows.
-        let hip = b(346.0, 154.0, 27.0 * side);
-        let knee = b(304.0, 212.0, 43.0 * side);
-        let hock = hocks[i];
+        let Leg { hip, knee, hock, sole } = legs[i];
         c.bone(hip, knee, 5.6);
         c.egg(
             BONE,
@@ -362,6 +360,7 @@ pub fn build(tris: &mut Vec<Tri>, hocks: [Vec3; 2], deep: bool) {
             0.0,
         );
         c.bone(knee, hock, 4.6);
+        c.bone(hock, sole, 4.2);
         c.bone(
             knee + vec3(3.0 * side, -8.0, -4.0),
             knee.lerp(hock, 0.5),
@@ -492,9 +491,7 @@ pub fn build(tris: &mut Vec<Tri>, hocks: [Vec3; 2], deep: bool) {
 
     // Drumsticks: every belly high up, only sinews reach the ankle.
     for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
-        let hip = b(346.0, 154.0, 27.0 * side);
-        let knee = b(304.0, 212.0, 43.0 * side);
-        let hock = hocks[i];
+        let Leg { hip, knee, hock, .. } = legs[i];
         let shank = |t: f32, x: f32, z: f32| knee.lerp(hock, t) + vec3(x * side, 0.0, z);
         if !(side > 0.0 && deep) {
             for (from, x, z, thick) in [
