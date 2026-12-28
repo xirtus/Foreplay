@@ -183,6 +183,7 @@ pub struct Draw {
     inside: Stream,
     bones: Stream,
     depth: Option<(u32, u32, wgpu::TextureView)>,
+    pub face_closeup: bool,
 }
 impl Draw {
     pub fn new(
@@ -262,6 +263,7 @@ impl Draw {
             inside: Stream::new(device),
             bones: Stream::new(device),
             depth: None,
+            face_closeup: false,
         }
     }
 
@@ -332,10 +334,16 @@ impl Draw {
                 .create_view(&Default::default());
             self.depth = Some((size.width, size.height, z));
         }
-        let aim = Vec3::new(0.0, scene.ground + 0.46 * scene.height, 0.05);
-        let eye = aim + Vec3::new(yaw.sin() * 4.8, 1.30, yaw.cos() * 4.8);
+        let relative_y = if self.face_closeup { 0.922 } else { 0.46 };
+        let elevation = if self.face_closeup { 0.0 } else { 1.30 };
+        let aim = Vec3::new(0.0, scene.ground + relative_y * scene.height, 0.05);
+        let eye = aim + Vec3::new(yaw.sin() * 4.8, elevation, yaw.cos() * 4.8);
         let aspect = size.width as f32 / size.height as f32;
-        let half = 1.17 * scene.height / 2.0;
+        let half = if self.face_closeup {
+            0.085 * scene.height
+        } else {
+            1.17 * scene.height / 2.0
+        };
         let clip = Mat4::orthographic_rh(-half * aspect, half * aspect, -half, half, 0.1, 18.0);
         queue.write_buffer(
             &self.camera,

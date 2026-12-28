@@ -196,6 +196,7 @@ fn sample_texture(image: &image::RgbaImage, uv: [f32; 2]) -> [f32; 3] {
 pub struct V5 {
     body: Surface,
     details: Vec<Surface>,
+    oral_surface: Option<usize>,
     skeleton: Surface,
     muscles: Surface,
     heads: [Vec3; 21],
@@ -255,6 +256,7 @@ impl V5 {
             .collect::<Result<Vec<_>, String>>()?;
         let mut surfaces = Vec::new();
         let mut body = None;
+        let mut oral_surface = None;
         for mesh in doc.meshes() {
             for primitive in mesh.primitives() {
                 let is_body = mesh.name() == Some("Body");
@@ -332,6 +334,9 @@ impl V5 {
                 if is_body {
                     body = Some(surface);
                 } else {
+                    if mesh.name() == Some("OralCavity") {
+                        oral_surface = Some(surfaces.len());
+                    }
                     surfaces.push(surface);
                 }
             }
@@ -356,6 +361,7 @@ impl V5 {
         Ok(Self {
             body,
             details: surfaces,
+            oral_surface,
             skeleton: layer(binary, meta.skeleton)?,
             muscles: layer(binary, meta.muscles)?,
             heads,
@@ -378,6 +384,16 @@ impl V5 {
 
     pub fn rest_positions(&self) -> &[[f32; 3]] {
         &self.body.at
+    }
+
+    pub fn oral_vertices(&self) -> Option<std::ops::Range<usize>> {
+        let index = self.oral_surface?;
+        let start = self.body.at.len()
+            + self.details[..index]
+                .iter()
+                .map(|part| part.at.len())
+                .sum::<usize>();
+        Some(start..start + self.details[index].at.len())
     }
 
     pub fn chair(&self) -> Seat {

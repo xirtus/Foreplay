@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+use super::facewarp::{FaceWarp, Metrics as FaceMetrics};
 use super::v5::V5;
 use bevy_math::{Vec3, Vec3Swizzles};
 use foreplay_anatomy::pose::{
@@ -8,6 +9,7 @@ use foreplay_anatomy::pose::{
 use foreplay_anatomy::rigged::fit_dna;
 use foreplay_anatomy::{AnatomyAsset, AnatomyDna, generate_anatomy};
 use foreplay_motion::face_instinct::FaceInstinct;
+use foreplay_people::FaceMuscles;
 use foreplay_people::inner_body::{BodyScan, Tissue};
 use foreplay_people::inner_rig::InnerRig;
 use foreplay_people::{LooseGarment, Person, Piece};
@@ -105,6 +107,9 @@ pub struct Scene {
     pub tissue_valid: bool,
     pub seat: Option<Seat>,
     pub contact: Option<ContactMetrics>,
+    pub facewarp: Option<FaceWarp>,
+    pub face_metrics: Option<FaceMetrics>,
+    pub face_frame: u32,
 }
 
 fn xyz(point: [f32; 4]) -> [f32; 3] {
@@ -279,7 +284,22 @@ impl Scene {
             tissue_valid: true,
             seat: None,
             contact: None,
+            facewarp: None,
+            face_metrics: None,
+            face_frame: 0,
         })
+    }
+
+    pub fn enable_facewarp(&mut self, profile: &Path) -> Result<(), String> {
+        let Body::V5(model) = &self.body else {
+            return Err("FaceWarp requires Genny V5".into());
+        };
+        self.facewarp = Some(FaceWarp::load(
+            profile,
+            model.rest_positions(),
+            model.oral_vertices(),
+        )?);
+        Ok(())
     }
 
     pub fn enable_chair(&mut self) -> Result<(), String> {
@@ -300,7 +320,8 @@ impl Scene {
         query: Option<(&wgpu::QuerySet, u32, u32)>,
     ) -> Result<(), String> {
         let chair = self.seat.is_some();
-        let planted = chair || corrected;
+        let face_replay = self.facewarp.is_some();
+        let planted = chair || face_replay || corrected;
         let relaxation = self.seat.as_ref().map_or(0.0, Seat::relaxation);
         let mut pose = squat(
             self.genny.asset(),
@@ -375,13 +396,25 @@ impl Scene {
                 let (mats, slip, vertical) = model.pose(depth, planted, chair, relaxation);
                 self.ankle_slip_mm = slip;
                 self.ankle_height_mm = vertical;
+                // Keep both replay arms at the same neutral expression so
+                // independent blinks cannot obscure the tracked deformation.
+                let neutral = FaceMuscles::default();
+                let face = if face_replay {
+                    &neutral
+                } else {
+                    &living.face.muscles
+                };
                 (self.sole_clearance_mm, self.contact) = model.skin(
                     &mats,
-                    &living.face.muscles,
+                    face,
                     &correction,
                     &mut self.skin,
                     self.seat.as_mut().map(|seat| (seat, corrected)),
                 );
+                if let Some(warp) = self.facewarp.as_mut() {
+                    self.face_metrics =
+                        Some(warp.apply(self.face_frame, &mut self.skin, corrected));
+                }
                 if let Some(metrics) = self.contact.as_mut() {
                     model.record_pelvis_shift(depth, &mats, metrics);
                 }

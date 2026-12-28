@@ -4,6 +4,8 @@
 //! rendering and simulation paths as interactive frames.
 #[path = "genny_squat/draw.rs"]
 mod draw;
+#[path = "genny_squat/facewarp.rs"]
+mod facewarp;
 #[path = "genny_squat/scene.rs"]
 mod scene;
 #[path = "genny_squat/seat.rs"]
@@ -42,13 +44,21 @@ struct Args {
     headless: bool,
     chair: bool,
     record: bool,
+    face_preview: Option<PathBuf>,
+    facewarp: Option<PathBuf>,
     family: Family,
     bundle: PathBuf,
 }
 
 impl Args {
     fn profile(&self) -> &'static str {
-        if self.chair { CHAIR_PROFILE } else { PROFILE }
+        if self.facewarp.is_some() {
+            "Genny V5 · FaceWarp replay"
+        } else if self.chair {
+            CHAIR_PROFILE
+        } else {
+            PROFILE
+        }
     }
 }
 
@@ -59,6 +69,8 @@ fn args() -> Result<Args, String> {
         headless: false,
         chair: false,
         record: false,
+        face_preview: None,
+        facewarp: None,
         family: Family::default(),
         bundle: std::env::var_os("GENNY_V5_BUNDLE")
             .map(PathBuf::from)
@@ -78,9 +90,17 @@ fn args() -> Result<Args, String> {
             "--headless" => args.headless = true,
             "--chair" => args.chair = true,
             "--record" => args.record = true,
+            "--facewarp" => {
+                args.facewarp = Some(PathBuf::from(argv.next().ok_or("--facewarp PROFILE.json")?));
+            }
+            "--face-preview" => {
+                args.face_preview = Some(PathBuf::from(
+                    argv.next().ok_or("--face-preview IMAGE.png")?,
+                ))
+            }
             _ => {
                 return Err(
-                    "genny_squat [--chair] [--before] [--replay DIRECTORY [--headless [--record]]]"
+                    "genny_squat [--chair] [--before] [--replay DIRECTORY [--headless [--record]]] [--face-preview IMAGE.png] [--facewarp PROFILE.json]"
                         .into(),
                 );
             }
@@ -92,8 +112,17 @@ fn args() -> Result<Args, String> {
     if args.chair && args.family != Family::V5 {
         return Err("--chair requires the V5 character".into());
     }
-    if args.record && !(args.chair && args.headless) {
-        return Err("--record requires --chair --headless --replay DIRECTORY".into());
+    if args.face_preview.is_some()
+        && (args.chair || args.replay.is_some() || args.family != Family::V5)
+    {
+        return Err("--face-preview uses the V5 character without a scene replay".into());
+    }
+    if args.facewarp.is_some() && (args.chair || args.replay.is_none() || args.family != Family::V5)
+    {
+        return Err("--facewarp requires the V5 character and --replay DIRECTORY".into());
+    }
+    if args.record && !(args.headless && (args.chair || args.facewarp.is_some())) {
+        return Err("--record requires --headless and either --chair or --facewarp".into());
     }
     Ok(args)
 }
@@ -134,6 +163,7 @@ struct Sample {
     capture: bool,
     tissue_valid: bool,
     contact: Option<seat::ContactMetrics>,
+    face: Option<facewarp::Metrics>,
 }
 
 struct Run {
@@ -158,6 +188,7 @@ impl Run {
         family: Family,
         bundle: &std::path::Path,
         chair: bool,
+        profile: Option<&std::path::Path>,
     ) -> Result<Self, String> {
         let info = adapter.get_info();
         eprintln!(
@@ -166,7 +197,14 @@ impl Run {
         );
         let mut scene = Scene::new(&device, &queue, family, bundle)?;
         let mut draw = Draw::new(&device, &queue, format, scene.ground);
-        let frames = if chair { seat::SIT_FRAMES } else { FRAMES };
+        if let Some(path) = profile {
+            scene.enable_facewarp(path)?;
+            draw.face_closeup = true;
+        }
+        let frames = scene.facewarp.as_ref().map_or(
+            if chair { seat::SIT_FRAMES } else { FRAMES },
+            facewarp::FaceWarp::frames,
+        );
         if chair {
             scene.enable_chair()?;
             draw.add_chair(&device, &queue, scene.seat.as_ref().expect("chair enabled"));
@@ -194,7 +232,9 @@ impl Run {
     }
 
     fn depth(&self, frame: u32) -> f32 {
-        if self.scene.seat.is_some() {
+        if self.scene.facewarp.is_some() {
+            0.0
+        } else if self.scene.seat.is_some() {
             seat::depth(frame)
         } else {
             replay_depth(frame)
@@ -217,6 +257,7 @@ impl Run {
             .map(|last| now.duration_since(last).as_secs_f64() * 1000.0);
         let mark = replay.map_or(0, |(frame, _, _)| frame * 4);
         let queries = self.queries.as_ref();
+        self.scene.face_frame = mark / 4;
         self.scene.step(
             &self.device,
             &self.queue,
@@ -244,7 +285,16 @@ impl Run {
         if let Some((frame, dir, record)) = replay {
             let chair = self.scene.seat.is_some();
             let chair_name = if chair { chair_still(frame) } else { None };
-            let name = if chair {
+            let face = self.scene.facewarp.as_ref();
+            let name = if let Some(warp) = face {
+                match frame {
+                    0 => Some("neutral"),
+                    f if f == warp.peak_frame() => Some("peak"),
+                    f if f == warp.last_reference_frame() => Some("release"),
+                    f if f + 1 == warp.frames() => Some("recovered"),
+                    _ => None,
+                }
+            } else if chair {
                 None
             } else {
                 match frame {
@@ -269,6 +319,7 @@ impl Run {
                 capture: name.is_some() || chair_name.is_some() || record && frame % 4 == 0,
                 tissue_valid: self.scene.tissue_valid,
                 contact: self.scene.contact,
+                face: self.scene.face_metrics,
             });
             if let Some(name) = name {
                 self.draw.capture(
@@ -279,7 +330,7 @@ impl Run {
                     yaw,
                     &dir.join(format!("{name}.png")),
                 )?;
-                if frame == WARMUP + DESCENT {
+                if face.is_none() && frame == WARMUP + DESCENT {
                     self.draw.capture(
                         &self.device,
                         &self.queue,
@@ -289,7 +340,7 @@ impl Run {
                         &dir.join("deep-three-quarter.png"),
                     )?;
                 }
-                if frame == PEAK {
+                if face.is_none() && frame == PEAK {
                     self.draw.capture(
                         &self.device,
                         &self.queue,
@@ -301,7 +352,13 @@ impl Run {
                 }
             }
             if chair_name.is_some() || record && frame % 4 == 0 {
-                for (layer, view) in [("skin", View::Skin), ("cutaway", View::Cutaway)] {
+                let layers = [("skin", View::Skin), ("cutaway", View::Cutaway)];
+                let layers = if face.is_some() {
+                    &layers[..1]
+                } else {
+                    &layers[..]
+                };
+                for &(layer, view) in layers {
                     if let Some(name) = chair_name {
                         self.draw.capture(
                             &self.device,
@@ -346,7 +403,10 @@ impl Run {
         before: bool,
         record: bool,
     ) -> Result<(), String> {
-        let cutaway = if self.scene.seat.is_some() {
+        let face = self.scene.facewarp.is_some();
+        let cutaway = if face {
+            false
+        } else if self.scene.seat.is_some() {
             (94..127).contains(&frame) || chair_still(frame).is_some() || record && frame % 4 == 0
         } else {
             (WARMUP + DESCENT + 2..PEAK + 4).contains(&frame)
@@ -357,7 +417,7 @@ impl Run {
             self.depth(frame),
             view,
             !before,
-            SIDE,
+            if face { 0.0 } else { SIDE },
             Some((frame, dir, record)),
         )
     }
@@ -391,11 +451,17 @@ impl Run {
                 "frame_interval_ms": percentiles(intervals), "gpu_tissue_ms": percentiles(solver), "gpu_draw_ms": percentiles(raster)})
         };
         let max = |read: fn(&Sample) -> f32| self.samples.iter().map(read).fold(0.0, f32::max);
-        let mode = match (self.scene.seat.is_some(), before) {
-            (false, false) => "planted-squat",
-            (false, true) => "reference-squat",
-            (true, false) => "chair-contact",
-            (true, true) => "chair-reference",
+        let mode = match (
+            self.scene.facewarp.is_some(),
+            self.scene.seat.is_some(),
+            before,
+        ) {
+            (true, _, true) => "facewarp-reference",
+            (true, _, false) => "facewarp-tracked",
+            (false, false, false) => "planted-squat",
+            (false, false, true) => "reference-squat",
+            (false, true, false) => "chair-contact",
+            (false, true, true) => "chair-reference",
         };
         let receipt = json!({
             "mode": mode,
@@ -413,6 +479,11 @@ impl Run {
             "max_skin_tissue_correction_mm": max(|s| s.skin_delta_mm),
             "heart_bpm": {"start": self.samples[0].heart_bpm, "peak": max(|s| s.heart_bpm)},
             "capture_frames_excluded_from_timing": true,
+            "facewarp": self.scene.facewarp.as_ref().map(|warp| json!({
+                "eye_span_m": warp.eye_span_m(),
+                "peak_frame": warp.peak_frame(),
+                "last_reference_frame": warp.last_reference_frame(),
+            })),
             "chair": self.scene.seat.as_ref().map(|seat| json!({
                 "seat_height_mm": (seat.top - self.scene.ground) * 1000.0,
                 "origin_m": seat.origin.to_array(),
@@ -427,6 +498,7 @@ impl Run {
                 "ankle_slide_mm": s.ankle_slide_mm, "ankle_height_error_mm": s.ankle_height_error_mm,
                 "sole_clearance_mm": s.sole_clearance_mm,
                 "contact": s.contact,
+                "facewarp": s.face,
             })).collect::<Vec<_>>()
         });
         std::fs::write(
@@ -547,6 +619,7 @@ impl App {
             self.args.family,
             &self.args.bundle,
             self.args.chair,
+            self.args.facewarp.as_deref(),
         )?);
         window.set_visible(true);
         window.focus_window();
@@ -717,14 +790,18 @@ fn main() -> Result<(), String> {
     if let Some(dir) = &args.replay {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         if args.record {
-            for layer in ["skin", "cutaway"] {
+            let layers: &[_] = if args.facewarp.is_some() {
+                &["skin"]
+            } else {
+                &["skin", "cutaway"]
+            };
+            for layer in layers {
                 std::fs::create_dir_all(dir.join(format!("motion-{layer}")))
                     .map_err(|e| e.to_string())?;
             }
         }
     }
-    if args.headless {
-        let dir = args.replay.as_deref().expect("replay path validated");
+    if args.headless || args.face_preview.is_some() {
         let instance = wgpu::Instance::default();
         let adapter = adapter(&instance, None)?;
         let (device, queue) = device(&adapter)?;
@@ -748,11 +825,21 @@ fn main() -> Result<(), String> {
             device,
             queue,
             format,
-            true,
+            args.replay.is_some(),
             args.family,
             &args.bundle,
             args.chair,
+            args.facewarp.as_deref(),
         )?;
+        if let Some(path) = &args.face_preview {
+            run.draw.face_closeup = true;
+            let yaw = 0.10;
+            run.draw(&texture, 0.0, View::Skin, true, yaw, None)?;
+            return run
+                .draw
+                .capture(&run.device, &run.queue, &run.scene, View::Skin, yaw, path);
+        }
+        let dir = args.replay.as_deref().expect("replay path validated");
         for frame in 0..run.frames {
             run.replay_frame(&texture, frame, dir, args.before, args.record)?;
         }

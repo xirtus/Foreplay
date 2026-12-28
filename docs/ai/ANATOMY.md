@@ -177,3 +177,30 @@ Both views are saved at matching phases, with profile and oblique views of
 the seated and standing poses. Add `--headless --record` for a 15 fps PNG
 sequence of both views while continuing to simulate at 60 Hz. Use the
 windowed replays without recording to measure presentation timing.
+
+### V5 FaceWarp replay
+
+This replay compares the same neutral V5 pose with local cheek, lower-lip and
+mandible deformation disabled or enabled. Both runs use the same camera and
+the same idle pose so independent expression and gaze animation stay out of
+the landmark comparison.
+
+```sh
+target/release/examples/genny_squat --facewarp /path/to/local-profile.json --before --replay /tmp/genny-face-before
+target/release/examples/genny_squat --facewarp /path/to/local-profile.json --replay /tmp/genny-face-after
+```
+
+Supply `eye_span_m`, `anchors` in cheek, lower-lip and chin order, and
+`jaw_hinge` in the exported bundle's rest coordinates in metres. Include
+`frames`, `peak_frame` and ordered `keys` beginning at frame zero. Each key
+has a `frame` and `offset` with three `[x,y]` pairs in rest eye-span units,
+with positive X toward the subject's left and positive Y upward. Include at
+least nine frames after the final key for recovery. Keep track data local.
+
+Cheek and lip tracks drive smoothly weighted skin displacement and the
+chin track drives mandible motion. The lower lip limits lateral travel to
+preserve the upper lip's attachment. Frame receipts report applied landmark
+motion in millimetres on the skinned V5 mesh. The reference is a
+head-stabilized image-plane track. It supplies no depth measurement, and
+the damped return after the final key is procedural. Add `--headless --record`
+to capture a 15 fps PNG sequence while advancing the replay at 60 Hz.
