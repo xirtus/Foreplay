@@ -865,4 +865,44 @@ mod tests {
         assert!(OpenXr68::from_gnm_json_row(&deep).is_err());
         assert!(OpenXr68::from_slice(&[0.0; 67]).is_err());
     }
+
+    #[test]
+    fn cross_verifies_sample_row_from_extract_gnm_script() {
+        let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scripts/extract_gnm_open_dataset.py");
+        let output = std::process::Command::new("python3")
+            .arg(&script)
+            .arg("--emit-sample-row")
+            .output()
+            .expect("invoke scripts/extract_gnm_open_dataset.py --emit-sample-row");
+        assert!(
+            output.status.success(),
+            "extractor failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let row = String::from_utf8(output.stdout).expect("UTF-8 sample row");
+        assert!(!row.contains("identity_253"), "identity vector leaked into exported row");
+
+        let parsed = OpenXr68::from_gnm_json_row(row.trim()).expect("parse extractor sample row");
+        assert!(parsed.weights.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+        assert!((parsed.weights[0] - 0.78).abs() < 1e-6); // brow_lowerer_l
+        assert!((parsed.weights[1] - 0.12).abs() < 1e-6); // brow_lowerer_r
+        assert!((parsed.weights[12] - 0.91).abs() < 1e-6); // eyes_closed_l
+        assert!((parsed.weights[13] - 0.08).abs() < 1e-6); // eyes_closed_r
+        assert!((parsed.weights[24] - 0.64).abs() < 1e-6); // jaw_drop
+        assert!((parsed.weights[32] - 0.85).abs() < 1e-6); // lip_corner_puller_l
+        assert!((parsed.weights[33] - 0.22).abs() < 1e-6); // lip_corner_puller_r
+        assert!((parsed.tongue_out() - 0.73).abs() < 1e-6);
+        assert!((parsed.weights[64] - 0.41).abs() < 1e-6); // tongue_left
+        assert!((parsed.weights[66] - 0.29).abs() < 1e-6); // tongue_up
+
+        let muscles = parsed.to_face_muscle_state();
+        assert!(muscles.values.iter().all(|v| v.is_finite()));
+        assert!((muscles.values[10] - 0.91).abs() < 1e-6); // blink_l
+        assert!((muscles.values[11] - 0.08).abs() < 1e-6); // blink_r
+        assert!((muscles.values[57] - 0.64).abs() < 1e-6); // jaw_open
+        assert!((muscles.values[62] - 0.73).abs() < 1e-6); // tongue_out
+        assert!((muscles.values[63] - 0.41).abs() < 1e-6); // tongue_side
+        assert!((muscles.values[64] - 0.29).abs() < 1e-6); // tongue_up
+    }
 }
