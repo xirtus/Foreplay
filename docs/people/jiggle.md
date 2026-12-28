@@ -43,13 +43,28 @@ let body = jiggle.step(&mats, &skin, &drive, dt);  // then LivingSkin::settle(bo
   measured ([doi](https://doi.org/10.1007/BF00375720), [doi](https://doi.org/10.1111/j.1600-0846.2008.00302.x)).
 - **Dials**: `controls.amount`, `controls.firmness`, `controls.breath`.
 - It ticks at 240 Hz inside, so 30, 60 and 120 frames per second agree to about 2 mm. Jumps
-  over 60 m/s count as a cut and start settled; call `reset()` for your own cuts.
+  over 60 m/s count as a cut and start settled. Call `reset()` for your own cuts. After a cut the
+  full solver initializes velocity from the first two positions, so waking it on a body already
+  travelling at steady speed leaves the tissue settled.
 - **Cost**: 2 to 3 ms a frame for one person on one CPU core. Use it for the people near the camera.
 
 Stiffness, damping and the ordinary fat and muscle map are marked `GUESS` in `jiggle.rs`: they sit
 inside published ranges and are not measured on one person.
 
 Not yet: flesh pressing against flesh, chairs or the ground.
+
+The walking probe records 1.25 m/s replay traces for abdomen, gluteal, and thigh
+patches across six builds. Offsets are measured relative to the undistorted
+skin from the same pose, in sacrum or femur axes.
+
+```sh
+scripts/fp-cargo.sh run --offline --release --locked -p foreplay-people --example body_fat_walk > walk.csv
+```
+
+The values describe this solver and replay. Published walking experiments report
+[whole-body soft-tissue work](https://pmc.ncbi.nlm.nih.gov/articles/PMC4422789/)
+and [relative motion between skin markers](https://pubmed.ncbi.nlm.nih.gov/18930462/),
+which differ from the local offsets in this CSV.
 
 The swing, stretch and softness near rest follow ideas from
 [JigglePhysics](https://github.com/naelstrof/JigglePhysics) (MIT); no code was taken.

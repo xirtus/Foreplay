@@ -187,8 +187,18 @@ pub struct Jiggle {
     pub(crate) speed: Vec<Vec3A>,
     pub(crate) pace: Vec<Vec3A>,
     pub(crate) left: f32,
-    pub(crate) started: bool,
+    pub(crate) history: MotionHistory,
     out: Vec<[f32; 3]>,
+}
+
+/// How many pose samples the solver can use to infer acceleration.
+/// Discriminants match the full and modal GPU state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub(crate) enum MotionHistory {
+    Empty = 0,
+    Position = 1,
+    Velocity = 2,
 }
 
 /// One breast: a mass on a soft spring, and how much of its movement each
@@ -451,7 +461,7 @@ impl Jiggle {
             speed: zero.clone(),
             pace: zero,
             left: 0.0,
-            started: false,
+            history: MotionHistory::Empty,
             out: vec![[0.0; 3]; n],
         })
     }
@@ -478,7 +488,7 @@ impl Jiggle {
 
     /// Starts over with settled flesh, for a cut or a teleport.
     pub fn reset(&mut self) {
-        self.started = false;
+        self.history = MotionHistory::Empty;
     }
 
     fn slack(&self, i: usize) -> f32 {
@@ -529,9 +539,10 @@ impl Jiggle {
 
         // Nobody goes 60 m/s from one frame to the next: that is a cut.
         let far = |i: usize| (goal[i] - self.last[i]).length();
-        let cut = !self.started || !(1e-6..=0.25).contains(&dt) || far(0).min(far(n / 2)) > 60.0 * dt;
+        let empty = self.history == MotionHistory::Empty;
+        let cut = empty || !(1e-6..=0.25).contains(&dt) || far(0).min(far(n / 2)) > 60.0 * dt;
         if cut {
-            if !self.started || dt != 0.0 {
+            if empty || dt != 0.0 {
                 for i in 0..n {
                     self.off[i] = held(pull[i] / stiff[i], reach[i]);
                     self.creep[i] = self.off[i] * (CREEP * self.slack(i));
@@ -543,10 +554,17 @@ impl Jiggle {
                     h.vel = Vec3A::ZERO;
                     (h.trail, h.trail_vel) = (Vec3A::ZERO, Vec3A::ZERO);
                 }
-                (self.left, self.started) = (0.0, true);
+                (self.left, self.history) = (0.0, MotionHistory::Position);
             }
         } else {
             let speed: Vec<Vec3A> = (0..n).map(|i| (goal[i] - self.last[i]) / dt).collect();
+            // The first velocity estimate comes from two samples. Starting
+            // its filter at zero invents a change of speed after a cut.
+            if self.history == MotionHistory::Position {
+                self.speed.copy_from_slice(&speed);
+                self.pace.copy_from_slice(&speed);
+                self.history = MotionHistory::Velocity;
+            }
             // What each breast feels: the ribs' speed at both ends of the frame.
             let firm: f32 = self.controls.firmness.max(0.05).powi(2) / (1.0 + 0.5 * SLACK_SOFT * self.controls.slack.clamp(0.0, 2.0));
             let mut hangs = std::mem::take(&mut self.hangs);

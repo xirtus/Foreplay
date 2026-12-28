@@ -55,6 +55,28 @@ fn standing_flesh_is_where_the_shape_says() {
 }
 
 #[test]
+fn waking_the_solver_during_steady_travel_does_not_shake_the_belly() {
+    let p = person(true, 105.0);
+    let mut jiggle = Jiggle::new(&p).unwrap();
+    let mats = p
+        .bone_matrices(&Motion::Idle.pose(&p.anatomy, 0.0))
+        .unwrap();
+    let skin = p.skin(&mats);
+    let belly = belly(&p);
+    let dt = 1.0 / 60.0;
+    let mut peak = 0.0_f32;
+    for frame in 0..60 {
+        // A pre-existing velocity is already steady when the detail solver wakes.
+        let z = frame as f32 * dt * 1.25;
+        let moved: Vec<_> = skin.iter().map(|q| [q[0], q[1], q[2] + z]).collect();
+        jiggle.step(&mats, &moved, &JiggleDrive::default(), dt);
+        peak = peak.max(len(&jiggle.offsets()[belly]));
+    }
+    println!("steady-travel belly displacement: {:.3} mm", peak * 1000.0);
+    assert!(peak < 0.001, "{peak} m");
+}
+
+#[test]
 fn heavy_bodies_move_more_and_slower_than_lean_ones() {
     for woman in [true, false] {
         let got: Vec<(f32, f32)> = [55.0, 85.0, 136.0]
