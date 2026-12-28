@@ -129,7 +129,12 @@ impl Thorax {
     pub(super) fn line(self, line: Line) -> Line {
         // A common neck attachment keeps the paired jugulars seated
         // on the cranial cava while the head descends. Estimated offset.
-        const INLET: super::Way = By(true, Trunk(NECK), 0., [0., -0.128, 0.]);
+        // The bovine mediastinal views in A Guided Tour of Veterinary
+        // Anatomy (pp. 80-81) are topology proxies. Keep the cava ventral,
+        // the arch to the animal's left of the trachea and both jugulars
+        // outside the carotids. Offsets allow for flexion at the inlet.
+        const INLET: super::Way = By(true, Trunk(NECK), 0., [0., -0.205, 0.051]);
+        const ROOT: super::Way = In([3.6, 0., 0.64]);
         let radius = |mm: f32| mm * 0.0005 / self.hip;
         let bull = |mm| radius(mm) * (self.kg / 1172.).cbrt();
         match line.0 {
@@ -137,14 +142,15 @@ impl Thorax {
                 "aorta",
                 Artery,
                 false,
-                // Midabdomen is the penultimate of six equally spaced
+                // Midabdomen is the penultimate of seven equally spaced
                 // spline keys. Continue the same taper to the iliacs.
-                [bull(46.473), bull(19.099 - (46.473 - 19.099) / 4.)],
+                [bull(46.473), bull(19.099 - (46.473 - 19.099) / 5.)],
                 &[
                     In([4.1, 0.03, 0.60]),
-                    In([3.6, 0., 0.76]),
-                    In([4.5, 0.16, 0.93]),
-                    In([7., 0.10, 0.98]),
+                    ROOT,
+                    In([3.7, 0.27, 0.76]),
+                    In([4.5, 0.38, 0.93]),
+                    In([7., 0.29, 0.98]),
                     In([13., 0.05, 1.]),
                     In([19.6, 0.04, 1.]),
                 ],
@@ -167,10 +173,10 @@ impl Thorax {
                 true,
                 [radius(13.8), radius(13.9)],
                 &[
-                    In([3.6, 0., 0.76]),
-                    In([1.0, 0.11, 0.74]),
-                    By(true, Trunk(NECK), 0.4, [0.032, -0.100, 0.0]),
-                    By(true, Trunk(NAPE), 0.30, [0.034, -0.085, 0.0]),
+                    ROOT,
+                    In([1.0, 0.25, 0.63]),
+                    By(true, Trunk(NECK), 0.4, [0.030, -0.124, 0.0]),
+                    By(true, Trunk(NAPE), 0.30, [0.030, -0.088, 0.0]),
                     By(true, Trunk(HEAD), 0.10, [0.040, -0.060, 0.0]),
                 ],
             ),
@@ -179,7 +185,19 @@ impl Thorax {
                 Vein,
                 false,
                 line.3,
-                &[In([3.6, -0.20, 0.68]), In([1.4, -0.06, 0.68]), INLET],
+                &[
+                    // Follow chest and neck alone. An abdominal anchor
+                    // would couple the inlet to the back in flexion.
+                    By(
+                        true,
+                        Trunk(super::bone::CHEST),
+                        0.50,
+                        [-0.029, -0.188, 0.002],
+                    ),
+                    By(true, Trunk(super::bone::CHEST), 0.73, [-0.020, -0.228, 0.0]),
+                    By(true, Trunk(super::bone::CHEST), 0.84, [-0.023, -0.250, 0.0]),
+                    INLET,
+                ],
             ),
             "jugular vein" => (
                 "jugular vein",
@@ -188,6 +206,7 @@ impl Thorax {
                 [radius(4.6), radius(13.9)],
                 &[
                     INLET,
+                    By(true, Trunk(NECK), 0.16, [0.045, -0.155, 0.0]),
                     By(true, Trunk(NECK), 0.45, [0.050, -0.120, 0.0]),
                     By(true, Trunk(NAPE), 0.30, [0.056, -0.100, 0.0]),
                     By(true, Trunk(HEAD), 0.14, [0.060, -0.090, 0.0]),
