@@ -58,6 +58,24 @@ pub const SHADOW_FLOOR_32_BYTES: usize = 32;
 /// Combined `FPCINE01` + `CLOB` v2 SRAM budget footprint (`14,244 B`).
 pub const COMBINED_FPCINE01_CLOB_V2_BYTES: usize = CINEMA_CARTRIDGE_BYTES + CLOB_V2_TOTAL_BYTES;
 
+/// Fixed byte size of the companion `FPCINE01` cartridge prefix (`12,432 B`).
+pub const FPCINE01_CARTRIDGE_BYTES: usize = 12_432;
+
+/// Expected magic header bytes for a companion `FPCINE01` cartridge.
+pub const FPCINE01_MAGIC: [u8; 8] = *b"FPCINE01";
+
+/// Exact serialized size of a paired `FPCINE01` + `CLOB` v2 cartridge (`14,244 B <= 16,384 B`).
+pub const PAIRED_CARTRIDGE_BYTES: usize = FPCINE01_CARTRIDGE_BYTES + CLOB_V2_TOTAL_BYTES;
+
+/// IEEE 802.3 CRC-32 reflected polynomial.
+const CRC32_IEEE_POLY: u32 = 0xEDB8_8320;
+
+/// Physical domain bounds for [`ShadowFloor32`].
+const SHADOW_LSB_ENTROPY_MIN: f32 = 0.0;
+const SHADOW_LSB_ENTROPY_MAX: f32 = 16.0;
+const SHADOW_TOE_EV_MIN: f32 = -32.0;
+const SHADOW_TOE_EV_MAX: f32 = 16.0;
+
 // Element counts for each payload section.
 pub const TEMPORAL_GRAIN_PSD_LEN: usize = 24;
 pub const RADIAL_MTF_CA_LEN: usize = 65;
@@ -92,8 +110,12 @@ const _: () = assert!(
 );
 const _: () = assert!(CLOB_V2_TOTAL_BYTES == 1_812);
 const _: () = assert!(CINEMA_CARTRIDGE_BYTES == 12_432);
+const _: () = assert!(FPCINE01_CARTRIDGE_BYTES == CINEMA_CARTRIDGE_BYTES);
 const _: () = assert!(COMBINED_FPCINE01_CLOB_V2_BYTES == 14_244);
 const _: () = assert!(COMBINED_FPCINE01_CLOB_V2_BYTES <= CINEMA_CARTRIDGE_MAX_BYTES);
+const _: () = assert!(PAIRED_CARTRIDGE_BYTES == 14_244);
+const _: () = assert!(PAIRED_CARTRIDGE_BYTES <= 16_384);
+const _: () = assert!(PAIRED_CARTRIDGE_BYTES <= CINEMA_CARTRIDGE_MAX_BYTES);
 
 // Payload field byte offsets (relative to start of payload).
 const OFF_TEMPORAL_GRAIN_PSD: usize = 0;
@@ -191,6 +213,14 @@ pub enum ClobV2Error {
     CrcMismatch { expected: u32, actual: u32 },
     /// A float field contains `NaN` or `±Inf`.
     NonFiniteFloat { field: &'static str, index: usize },
+    /// A field violates its physical domain contract.
+    DomainOutOfRange {
+        field: &'static str,
+        index: usize,
+        reason: &'static str,
+    },
+    /// Companion `FPCINE01` prefix magic bytes do not equal `b"FPCINE01"`.
+    InvalidFpcine01Magic { got: [u8; 8] },
 }
 
 impl fmt::Display for ClobV2Error {
@@ -217,28 +247,104 @@ impl fmt::Display for ClobV2Error {
             Self::NonFiniteFloat { field, index } => {
                 write!(f, "non-finite f32 in CLOB v2 field `{field}[{index}]`")
             }
+            Self::DomainOutOfRange {
+                field,
+                index,
+                reason,
+            } => {
+                write!(
+                    f,
+                    "out-of-domain value in CLOB v2 field `{field}[{index}]`: {reason}"
+                )
+            }
+            Self::InvalidFpcine01Magic { got } => {
+                write!(f, "invalid FPCINE01 companion magic: {got:?}")
+            }
         }
     }
 }
 
 impl std::error::Error for ClobV2Error {}
 
-/// Compute IEEE 802.3 CRC-32 (`0xEDB8_8320`, matching Python `zlib.crc32`).
+/// Precompute the 256-entry reflected IEEE 802.3 CRC-32 lookup table.
+const fn build_crc32_table() -> [u32; 256] {
+    let mut table = [0_u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut crc = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (CRC32_IEEE_POLY & mask);
+            bit += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+}
+
+const CRC32_IEEE_TABLE: [u32; 256] = build_crc32_table();
+
+/// Compute IEEE 802.3 CRC-32 (`0xEDB8_8320`, matching Python `zlib.crc32`)
+/// using a compile-time 256-entry lookup table.
 #[must_use]
 pub const fn ieee_crc32(data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFF_u32;
     let mut i = 0;
     while i < data.len() {
-        crc ^= data[i] as u32;
-        let mut bit = 0;
-        while bit < 8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-            bit += 1;
-        }
+        let idx = ((crc ^ (data[i] as u32)) & 0xFF) as usize;
+        crc = (crc >> 8) ^ CRC32_IEEE_TABLE[idx];
         i += 1;
     }
     !crc
+}
+
+/// Encode a companion `FPCINE01` (`12,432 B`) and [`ClobV2`] (`1,812 B`) into a
+/// contiguous `14,244 B` paired cartridge buffer with zero heap allocations.
+pub fn encode_paired_bytes(
+    fpcine01: &[u8],
+    clob: &ClobV2,
+) -> Result<[u8; PAIRED_CARTRIDGE_BYTES], ClobV2Error> {
+    if fpcine01.len() != FPCINE01_CARTRIDGE_BYTES {
+        return Err(ClobV2Error::InvalidLength {
+            got: fpcine01.len(),
+            expected: FPCINE01_CARTRIDGE_BYTES,
+        });
+    }
+    let mut magic = [0_u8; 8];
+    magic.copy_from_slice(&fpcine01[0..8]);
+    if magic != FPCINE01_MAGIC {
+        return Err(ClobV2Error::InvalidFpcine01Magic { got: magic });
+    }
+
+    let mut out = [0_u8; PAIRED_CARTRIDGE_BYTES];
+    let (head, tail) = out.split_at_mut(FPCINE01_CARTRIDGE_BYTES);
+    let tail_arr: &mut [u8; CLOB_V2_TOTAL_BYTES] = tail
+        .try_into()
+        .expect("PAIRED_CARTRIDGE_BYTES == FPCINE01_CARTRIDGE_BYTES + CLOB_V2_TOTAL_BYTES");
+    clob.encode_into(tail_arr)?;
+    head.copy_from_slice(fpcine01);
+    Ok(out)
+}
+
+/// Validate and split a `14,244 B` paired cartridge buffer into its `FPCINE01`
+/// slice (`12,432 B`) and decoded [`ClobV2`] companion (`1,812 B`).
+pub fn decode_paired_bytes(bytes: &[u8]) -> Result<(&[u8], ClobV2), ClobV2Error> {
+    if bytes.len() != PAIRED_CARTRIDGE_BYTES {
+        return Err(ClobV2Error::InvalidLength {
+            got: bytes.len(),
+            expected: PAIRED_CARTRIDGE_BYTES,
+        });
+    }
+    let mut magic = [0_u8; 8];
+    magic.copy_from_slice(&bytes[0..8]);
+    if magic != FPCINE01_MAGIC {
+        return Err(ClobV2Error::InvalidFpcine01Magic { got: magic });
+    }
+
+    let clob = ClobV2::from_bytes(&bytes[FPCINE01_CARTRIDGE_BYTES..])?;
+    Ok((&bytes[..FPCINE01_CARTRIDGE_BYTES], clob))
 }
 
 impl ClobV2 {
@@ -300,7 +406,7 @@ impl ClobV2 {
         COMBINED_FPCINE01_CLOB_V2_BYTES
     }
 
-    /// Validate that every floating-point element across all sections is finite.
+    /// Validate finiteness and physical domain bounds across all sections.
     pub fn validate(&self) -> Result<(), ClobV2Error> {
         check_finite_slice("temporal_grain_psd", &self.temporal_grain_psd)?;
         check_finite_slice("radial_mtf_ca", &self.radial_mtf_ca)?;
@@ -326,6 +432,56 @@ impl ClobV2 {
         check_finite_slice("aspect_vignette", &self.aspect_vignette)?;
         check_finite_slice("gate_weave_psd", &self.gate_weave_psd)?;
         check_finite_slice("cut_cadence_ev", &self.cut_cadence_ev)?;
+
+        // Physical domain bounds (matching extractor contract).
+        let sf = &self.shadow_floor;
+        if !(SHADOW_LSB_ENTROPY_MIN..=SHADOW_LSB_ENTROPY_MAX).contains(&sf.lsb_entropy) {
+            return Err(ClobV2Error::DomainOutOfRange {
+                field: "shadow_floor.lsb_entropy",
+                index: 0,
+                reason: "must be in [0.0, 16.0]",
+            });
+        }
+        if !(SHADOW_TOE_EV_MIN..=SHADOW_TOE_EV_MAX).contains(&sf.toe_ev) {
+            return Err(ClobV2Error::DomainOutOfRange {
+                field: "shadow_floor.toe_ev",
+                index: 0,
+                reason: "must be in [-32.0, 16.0]",
+            });
+        }
+        check_non_negative_slice("shadow_floor.slopes", &sf.slopes)?;
+        if sf.skip_u16 > sf.floor_u16 {
+            return Err(ClobV2Error::DomainOutOfRange {
+                field: "shadow_floor.skip_u16",
+                index: 0,
+                reason: "must be <= floor_u16 (or both 0)",
+            });
+        }
+        check_non_negative_slice("temporal_grain_psd", &self.temporal_grain_psd)?;
+        check_non_negative_slice("gate_weave_psd", &self.gate_weave_psd)?;
+        let wk = self.cut_cadence_ev[0];
+        let wlam = self.cut_cadence_ev[1];
+        if (wk == 0.0) != (wlam == 0.0) {
+            return Err(ClobV2Error::DomainOutOfRange {
+                field: "cut_cadence_ev",
+                index: 0,
+                reason: "Weibull (k, lambda) must both be zero or both > 0.0",
+            });
+        }
+        if wk < 0.0 {
+            return Err(ClobV2Error::DomainOutOfRange {
+                field: "cut_cadence_ev",
+                index: 0,
+                reason: "Weibull k must be > 0.0 when non-zero",
+            });
+        }
+        if wlam < 0.0 {
+            return Err(ClobV2Error::DomainOutOfRange {
+                field: "cut_cadence_ev",
+                index: 1,
+                reason: "Weibull lambda must be > 0.0 when non-zero",
+            });
+        }
         Ok(())
     }
 
@@ -403,7 +559,7 @@ impl ClobV2 {
             });
         }
 
-        Ok(Self {
+        let cartridge = Self {
             temporal_grain_psd: read_f32_array(payload, OFF_TEMPORAL_GRAIN_PSD, "temporal_grain_psd")?,
             radial_mtf_ca: read_f32_array(payload, OFF_RADIAL_MTF_CA, "radial_mtf_ca")?,
             highlight_chroma_path: read_f32_array(
@@ -420,7 +576,9 @@ impl ClobV2 {
             aspect_vignette: read_f32_array(payload, OFF_ASPECT_VIGNETTE, "aspect_vignette")?,
             gate_weave_psd: read_f32_array(payload, OFF_GATE_WEAVE_PSD, "gate_weave_psd")?,
             cut_cadence_ev: read_f32_array(payload, OFF_CUT_CADENCE_EV, "cut_cadence_ev")?,
-        })
+        };
+        cartridge.validate()?;
+        Ok(cartridge)
     }
 }
 
@@ -429,6 +587,20 @@ fn check_finite_slice(field: &'static str, values: &[f32]) -> Result<(), ClobV2E
     for (index, &v) in values.iter().enumerate() {
         if !v.is_finite() {
             return Err(ClobV2Error::NonFiniteFloat { field, index });
+        }
+    }
+    Ok(())
+}
+
+#[inline]
+fn check_non_negative_slice(field: &'static str, values: &[f32]) -> Result<(), ClobV2Error> {
+    for (index, &v) in values.iter().enumerate() {
+        if v < 0.0 {
+            return Err(ClobV2Error::DomainOutOfRange {
+                field,
+                index,
+                reason: "must be >= 0.0",
+            });
         }
     }
     Ok(())
@@ -528,6 +700,11 @@ fn read_shadow_floor(payload: &[u8], offset: usize) -> Result<ShadowFloor32, Clo
 mod tests {
     use super::*;
 
+    /// Deterministic in-domain synthetic cartridge covering every payload section.
+    ///
+    /// All fields satisfy physical domain bounds (`PSD >= 0`, `skip_u16 <= floor_u16`,
+    /// `lsb_entropy` in `[0, 16]`, `toe_ev` in `[-32, 16]`, `slopes >= 0`,
+    /// Weibull `(k, lambda) > 0`).
     fn sample_cartridge() -> ClobV2 {
         let mut c = ClobV2::neutral_identity();
         for (i, v) in c.temporal_grain_psd.iter_mut().enumerate() {
@@ -710,15 +887,243 @@ mod tests {
     }
 
     #[test]
-    fn matches_python_smoke_vector_if_present() {
-        let path = std::path::Path::new("/tmp/clob_v2_smoke.bin");
-        if let Ok(bytes) = std::fs::read(path) {
-            let decoded = ClobV2::from_bytes(&bytes).expect("decode python smoke .clob2");
-            let reencoded = decoded.to_bytes().expect("re-encode python smoke .clob2");
-            assert_eq!(reencoded.as_slice(), bytes.as_slice());
-            assert_eq!(decoded.shadow_floor.floor_u16, 64);
-            assert_eq!(decoded.shadow_floor.skip_u16, 3);
-            assert_eq!(decoded.shadow_floor.flags, [0x01, 0x02, 0x04, 0x80]);
+    fn pinned_header_crc32_and_roundtrip_contract() {
+        assert_eq!(CLOB_V2_MAGIC, *b"FPCLOB02");
+        assert_eq!(CLOB_V2_VERSION, 2);
+        assert_eq!(CLOB_V2_FLAGS, 0);
+        assert_eq!(CLOB_V2_TOTAL_BYTES, 1_812);
+        assert_eq!(ieee_crc32(b"123456789"), 0xcbf4_3926);
+
+        let original = sample_cartridge();
+        let bytes = original.to_bytes().expect("encode valid CLOB v2");
+        assert_eq!(&bytes[0..8], &CLOB_V2_MAGIC);
+        assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), CLOB_V2_VERSION);
+        assert_eq!(u16::from_le_bytes([bytes[10], bytes[11]]), CLOB_V2_FLAGS);
+        let stored_crc = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
+        assert_eq!(stored_crc, ieee_crc32(&bytes[CLOB_V2_HEADER_BYTES..]));
+
+        let decoded = ClobV2::from_bytes(&bytes).expect("decode valid CLOB v2");
+        assert_eq!(decoded, original);
+        assert_eq!(decoded.to_bytes().expect("re-encode"), bytes);
+        assert_eq!(decoded.shadow_floor.floor_u16, 64);
+        assert_eq!(decoded.shadow_floor.skip_u16, 3);
+        assert_eq!(decoded.shadow_floor.flags, [0x01, 0x02, 0x04, 0x80]);
+
+        let neutral = ClobV2::neutral_identity();
+        let neutral_bytes = neutral.to_bytes().expect("encode neutral identity");
+        assert_eq!(
+            ClobV2::from_bytes(&neutral_bytes).expect("decode neutral identity"),
+            neutral
+        );
+        assert_eq!(
+            neutral_bytes[CLOB_V2_HEADER_BYTES..].len(),
+            CLOB_V2_PAYLOAD_BYTES
+        );
+        let neutral_crc =
+            u32::from_le_bytes([neutral_bytes[12], neutral_bytes[13], neutral_bytes[14], neutral_bytes[15]]);
+        assert_eq!(neutral_crc, ieee_crc32(&neutral_bytes[CLOB_V2_HEADER_BYTES..]));
+    }
+
+    #[test]
+    fn crc32_table_matches_bitwise_reference() {
+        let payloads: [&[u8]; 4] = [
+            b"",
+            b"123456789",
+            b"FPCLOB02",
+            &[0x00, 0xFF, 0xA5, 0x5A, 0x13, 0x37, 0x42, 0x99],
+        ];
+        for data in payloads {
+            let mut crc = 0xFFFF_FFFF_u32;
+            for &b in data {
+                crc ^= b as u32;
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (CRC32_IEEE_POLY & mask);
+                }
+            }
+            assert_eq!(ieee_crc32(data), !crc);
         }
+    }
+
+    #[test]
+    fn rejects_shadow_floor_domain_violations() {
+        let assert_roundtrip_rejected = |mut c: ClobV2, field: &str, index: usize| {
+            let err = c.validate().expect_err("expected validate failure");
+            assert!(matches!(
+                err,
+                ClobV2Error::DomainOutOfRange { field: f, index: i, .. } if f == field && i == index
+            ));
+            assert_eq!(c.to_bytes(), Err(err));
+
+            // Also verify `from_bytes` rejects a properly CRC-signed out-of-domain buffer.
+            let mut raw = sample_cartridge().to_bytes().unwrap();
+            let payload = &mut raw[CLOB_V2_HEADER_BYTES..];
+            write_shadow_floor(payload, OFF_SHADOW_FLOOR, &c.shadow_floor);
+            resign_crc(&mut raw);
+            assert_eq!(ClobV2::from_bytes(&raw), Err(err));
+
+            c.shadow_floor = ShadowFloor32::default();
+            assert!(c.validate().is_ok());
+        };
+
+        let mut low_entropy = sample_cartridge();
+        low_entropy.shadow_floor.lsb_entropy = -0.01;
+        assert_roundtrip_rejected(low_entropy, "shadow_floor.lsb_entropy", 0);
+
+        let mut high_entropy = sample_cartridge();
+        high_entropy.shadow_floor.lsb_entropy = 16.01;
+        assert_roundtrip_rejected(high_entropy, "shadow_floor.lsb_entropy", 0);
+
+        let mut low_toe = sample_cartridge();
+        low_toe.shadow_floor.toe_ev = -32.01;
+        assert_roundtrip_rejected(low_toe, "shadow_floor.toe_ev", 0);
+
+        let mut high_toe = sample_cartridge();
+        high_toe.shadow_floor.toe_ev = 16.01;
+        assert_roundtrip_rejected(high_toe, "shadow_floor.toe_ev", 0);
+
+        let mut neg_slope = sample_cartridge();
+        neg_slope.shadow_floor.slopes[2] = -0.1;
+        assert_roundtrip_rejected(neg_slope, "shadow_floor.slopes", 2);
+
+        let mut bad_skip = sample_cartridge();
+        bad_skip.shadow_floor.floor_u16 = 16;
+        bad_skip.shadow_floor.skip_u16 = 17;
+        assert_roundtrip_rejected(bad_skip, "shadow_floor.skip_u16", 0);
+
+        let mut zero_floor_nonzero_skip = sample_cartridge();
+        zero_floor_nonzero_skip.shadow_floor.floor_u16 = 0;
+        zero_floor_nonzero_skip.shadow_floor.skip_u16 = 1;
+        assert_roundtrip_rejected(zero_floor_nonzero_skip, "shadow_floor.skip_u16", 0);
+
+        // Allowed boundary values: floor == skip == 0, extreme inclusive limits.
+        let mut valid_bounds = sample_cartridge();
+        valid_bounds.shadow_floor = ShadowFloor32 {
+            floor_u16: 0,
+            skip_u16: 0,
+            lsb_entropy: 16.0,
+            toe_ev: -32.0,
+            slopes: [0.0; 4],
+            flags: [0; 4],
+        };
+        assert!(valid_bounds.to_bytes().is_ok());
+        valid_bounds.shadow_floor.lsb_entropy = 0.0;
+        valid_bounds.shadow_floor.toe_ev = 16.0;
+        valid_bounds.shadow_floor.floor_u16 = 64;
+        valid_bounds.shadow_floor.skip_u16 = 64;
+        assert!(valid_bounds.to_bytes().is_ok());
+    }
+
+    #[test]
+    fn rejects_psd_and_weibull_domain_violations() {
+        let mut bad_grain = sample_cartridge();
+        bad_grain.temporal_grain_psd[7] = -1e-6;
+        let err = bad_grain.to_bytes().expect_err("negative grain PSD");
+        assert!(matches!(
+            err,
+            ClobV2Error::DomainOutOfRange {
+                field: "temporal_grain_psd",
+                index: 7,
+                ..
+            }
+        ));
+        let mut raw = sample_cartridge().to_bytes().unwrap();
+        let off = CLOB_V2_HEADER_BYTES + OFF_TEMPORAL_GRAIN_PSD + 7 * 4;
+        raw[off..off + 4].copy_from_slice(&(-1e-6_f32).to_le_bytes());
+        resign_crc(&mut raw);
+        assert_eq!(ClobV2::from_bytes(&raw), Err(err));
+
+        let mut bad_weave = sample_cartridge();
+        bad_weave.gate_weave_psd[11] = -0.25;
+        let err = bad_weave.to_bytes().expect_err("negative gate weave PSD");
+        assert!(matches!(
+            err,
+            ClobV2Error::DomainOutOfRange {
+                field: "gate_weave_psd",
+                index: 11,
+                ..
+            }
+        ));
+        let mut raw = sample_cartridge().to_bytes().unwrap();
+        let off = CLOB_V2_HEADER_BYTES + OFF_GATE_WEAVE_PSD + 11 * 4;
+        raw[off..off + 4].copy_from_slice(&(-0.25_f32).to_le_bytes());
+        resign_crc(&mut raw);
+        assert_eq!(ClobV2::from_bytes(&raw), Err(err));
+
+        let mut bad_k = sample_cartridge();
+        bad_k.cut_cadence_ev[0] = -1.0;
+        let err = bad_k.to_bytes().expect_err("negative Weibull k");
+        assert!(matches!(
+            err,
+            ClobV2Error::DomainOutOfRange {
+                field: "cut_cadence_ev",
+                index: 0,
+                ..
+            }
+        ));
+
+        let mut bad_lam = sample_cartridge();
+        bad_lam.cut_cadence_ev[1] = -0.5;
+        let err = bad_lam.to_bytes().expect_err("negative Weibull lambda");
+        assert!(matches!(
+            err,
+            ClobV2Error::DomainOutOfRange {
+                field: "cut_cadence_ev",
+                index: 1,
+                ..
+            }
+        ));
+
+        // Zero Weibull parameters are permitted (disabled/unset).
+        let mut zero_weibull = sample_cartridge();
+        zero_weibull.cut_cadence_ev[0] = 0.0;
+        zero_weibull.cut_cadence_ev[1] = 0.0;
+        assert!(zero_weibull.to_bytes().is_ok());
+    }
+
+    #[test]
+    fn paired_cartridge_roundtrip_and_rejection() {
+        assert_eq!(PAIRED_CARTRIDGE_BYTES, 14_244);
+        assert!(PAIRED_CARTRIDGE_BYTES <= 16_384);
+
+        let mut fpcine01 = [0x5A_u8; FPCINE01_CARTRIDGE_BYTES];
+        fpcine01[0..8].copy_from_slice(&FPCINE01_MAGIC);
+        let clob = sample_cartridge();
+
+        let paired = encode_paired_bytes(&fpcine01, &clob).expect("encode paired cartridge");
+        assert_eq!(paired.len(), PAIRED_CARTRIDGE_BYTES);
+        assert_eq!(&paired[..8], b"FPCINE01");
+        assert_eq!(&paired[FPCINE01_CARTRIDGE_BYTES..FPCINE01_CARTRIDGE_BYTES + 8], b"FPCLOB02");
+
+        let (head, decoded_clob) = decode_paired_bytes(&paired).expect("decode paired cartridge");
+        assert_eq!(head, &fpcine01[..]);
+        assert_eq!(decoded_clob, clob);
+
+        assert_eq!(
+            encode_paired_bytes(&fpcine01[..FPCINE01_CARTRIDGE_BYTES - 1], &clob),
+            Err(ClobV2Error::InvalidLength {
+                got: 12_431,
+                expected: 12_432,
+            })
+        );
+        let mut bad_prefix = fpcine01;
+        bad_prefix[7] = b'2';
+        assert_eq!(
+            encode_paired_bytes(&bad_prefix, &clob),
+            Err(ClobV2Error::InvalidFpcine01Magic { got: *b"FPCINE02" })
+        );
+        assert_eq!(
+            decode_paired_bytes(&paired[..PAIRED_CARTRIDGE_BYTES - 1]),
+            Err(ClobV2Error::InvalidLength {
+                got: 14_243,
+                expected: 14_244,
+            })
+        );
+        let mut bad_paired = paired;
+        bad_paired[0] = b'X';
+        assert_eq!(
+            decode_paired_bytes(&bad_paired),
+            Err(ClobV2Error::InvalidFpcine01Magic { got: *b"XPCINE01" })
+        );
     }
 }

@@ -142,6 +142,10 @@ pub use cine_postprocess::{
     COLOR_GRADE_LUT_LEN, COLOR_GRADE_LUT_SIZE, CineCameraLens, ColorGradeLut3D, ColorGradePreset,
     FilmPostConfig, FilmPostReceipt, UnifiedFilmPostPass,
 };
+pub use clob_v2::{
+    CLOB_V2_MAGIC, CLOB_V2_TOTAL_BYTES, ClobV2, ClobV2Error, PAIRED_CARTRIDGE_BYTES,
+    ShadowFloor32,
+};
 pub use clustered_lighting::{
     CLUSTER_BINNING_COMPUTE_WGSL, CSM_CASCADE_COUNT, ClusterAabb, ClusterGridConfig,
     ClusteredLight3D, CpuClusterBinResult, DEFAULT_CLUSTER_GRID_X, DEFAULT_CLUSTER_GRID_Y,
