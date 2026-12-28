@@ -116,3 +116,43 @@ benchmark describe its four interactive trials only.
 [Material and lighting checks](GENERATED_SURFACE_HISTORY.md) cover the
 Fernbank shader and the generated stone and bark paths. Keep all local
 weights, captures, mount paths and gallery output outside version control.
+
+### Native player suite
+
+Build the player and the RockForge fixture together. Give the verifier the
+profile directory from that build. Here the examples assume a local debug
+build and a fresh output directory. Use `--public-only` in place of
+`--mounts ...` to omit Fernbank and use the procedural trial style. Omit
+`--present` on machines without a desktop. Omit `--winter` if the local
+recording is unavailable.
+
+```sh
+cargo build --locked -p foreplay-player --bin foreplay-player --example rockforge_cave_walk
+python3 scripts/verify_realism_gpu.py assets-local/native-gpu \
+  --bin-dir "${CARGO_TARGET_DIR:-target}/debug" --mounts port_mounts \
+  --frames 30 --winter "$bank" --present
+```
+
+The verifier returns a failure if any requested check fails. Review
+`native.json` and the individual logs. Device type must identify integrated
+or discrete hardware. PNG hashes document the local run and can vary by
+GPU. Readback and hardware detection belong to the verification paths.
+
+- The player self-test exercises physics, scripts, live-link collision
+  replacement, hardware PBR and the shared world runtime.
+- `rockforge_cave_walk` reopens a saved scene and checks support,
+  runoff, collision traversal, foreground depth and bark material edits.
+- `--terrain-gallery NEW_DIR` uses the atlas recipe for 12 hardware
+  captures. It draws the heightfield normals, linear ground colors and
+  mean roughness with a fixed camera per preset. Foliage instances,
+  temporal antialiasing and fog are omitted to isolate ground changes.
+  The weather samples are illustrative. See `terrain.json` for the
+  simulated grass and erosion deltas and the rendered pixel counts.
+- Trial verification replays five games. The four 1280 × 720 benchmarks
+  discard six warmup frames each. Times include CPU preparation, two
+  simulation steps and waiting for GPU completion. They exclude readback.
+- The mounted run opens Fernbank, records the delivery walk and checks
+  replay checkpoints. `paint_through_gpu_ms` measures individual gallery
+  frames through completion before PNG readback. It includes cold frames
+  and is unsuitable as a steady gameplay frame rate.
+- `--present` opens a muted Adventure trial for 12 presented frames.
