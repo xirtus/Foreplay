@@ -8,6 +8,7 @@ pub mod canvas2d;
 pub mod canvas2d_gpu;
 pub mod celestial;
 pub mod cine_postprocess;
+pub mod clob_v2;
 pub mod clustered_decals;
 pub mod clustered_lighting;
 pub mod console_magic;
