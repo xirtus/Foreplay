@@ -405,7 +405,9 @@ fn rem_and_mod_use_single_rounding_fma() {
         (0.3_f32, -0.1_f32),
         (-0.3_f32, -0.1_f32),
     ] {
-        let want = (f64::from(a) - f64::from(b) * (f64::from(a) / f64::from(b)).trunc()) as f32;
+        // Compute with the same f32 quotient so we specifically verify single-rounding FMA.
+        let q = (a / b).trunc();
+        let want = (f64::from(a) - f64::from(b) * f64::from(q)) as f32;
         assert_eq!(wm::Fn2::Rem.eval(a, b).to_bits(), want.to_bits(), "Fn2::Rem({a}, {b})");
         assert_eq!(run_pair("@out = @P.x % @P.y;", a, b).to_bits(), want.to_bits(), "rem({a}, {b})");
     }
@@ -414,6 +416,7 @@ fn rem_and_mod_use_single_rounding_fma() {
         (-4.220_291_6_f32, 0.703_385_7_f32),
         (0.3_f32, 0.1_f32),
         (-0.3_f32, 0.1_f32),
+        (0.3_f32, -0.1_f32),
     ] {
         // Compute with the same f32 quotient so we specifically verify single-rounding FMA.
         let q = (a / b).floor();
@@ -428,7 +431,8 @@ fn rem_and_mod_use_single_rounding_fma() {
     let wgsl = compile("@out = @P.x % @P.y;").unwrap().to_wgsl();
     assert!(wgsl.contains("fma(-b, trunc(a / b), a)"), "w_rem must use explicit fma");
     let mod_wgsl = compile("@out = mod(@P.x, @P.y);").unwrap().to_wgsl();
-    assert!(mod_wgsl.contains("fma("), "mod must use explicit fma");
+    let body = mod_wgsl.split("fn cs_wrangle").nth(1).expect("cs_wrangle");
+    assert!(body.contains("fma("), "mod kernel body must use explicit fma");
 }
 
 #[test]
