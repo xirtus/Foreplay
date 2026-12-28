@@ -32,9 +32,9 @@ const QUILL: u8 = 3;
 const TAIL: u8 = 4;
 const THIGH: u8 = 5;
 
-const CORAL: Vec3 = Vec3::new(0.72, 0.170, 0.068);
-const PALE: Vec3 = Vec3::new(0.74, 0.40, 0.31);
-const FLAME: Vec3 = Vec3::new(0.74, 0.135, 0.030);
+const CORAL: Vec3 = Vec3::new(0.72, 0.232, 0.168);
+const PALE: Vec3 = Vec3::new(0.77, 0.546, 0.476);
+const FLAME: Vec3 = Vec3::new(0.74, 0.132, 0.068);
 
 /// Millimetres for a dot of the photograph.
 const DOT: f32 = 1.05;
@@ -590,10 +590,10 @@ impl Flamingo {
                 let front = smooth(-0.2, 0.3, c.n.z);
                 let h = bead + (seam - bead) * front;
                 let own = hash(ring.floor(), 3.0);
-                let grey = vec3(0.40, 0.215, 0.205).lerp(vec3(0.46, 0.27, 0.235), own);
+                let grey = vec3(0.40, 0.215, 0.295).lerp(vec3(0.46, 0.27, 0.358), own);
                 // The toes are lilac grey against their red web.
                 let grey = grey.lerp(vec3(0.33, 0.25, 0.265), c.colour.y);
-                let red = vec3(0.62, 0.110, 0.105);
+                let red = vec3(0.62, 0.110, 0.188);
                 let colour = grey.lerp(red, c.colour.x) * (0.62 + 0.38 * h);
                 let n = (c.n + vec3(0.0, (0.5 - cut) * 0.32 * front, 0.0)).normalize();
                 plain(colour, 0.42, 0.038, n)
@@ -608,7 +608,7 @@ impl Flamingo {
                     0.95,
                     noise(q * vec2(9.0, 0.35)) + 0.5 * noise(q * vec2(31.0, 1.1)),
                 );
-                let colour = vec3(0.60, 0.085, 0.085) * (0.88 + 0.20 * fold);
+                let colour = vec3(0.60, 0.085, 0.142) * (0.88 + 0.20 * fold);
                 let colour = colour.lerp(vec3(0.33, 0.27, 0.22), 0.22 * dust);
                 make(
                     colour,
