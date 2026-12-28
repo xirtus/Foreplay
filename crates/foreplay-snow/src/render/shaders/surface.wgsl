@@ -1,10 +1,10 @@
 @fragment fn fs_terrain(v: V) -> @location(0) vec4f {
     let p = v.p; let xz = p.xz; let dist = length(g.cam.xyz - p); let inside = on_square(p, .1); let frag = v.pos.xy;
-    var s = vec4f(p.y, .5, .17, 0.); if (inside) { s = hs(xz); }
+    var s = vec4f(.5, .17, 0., 0.); if (inside) { s = snow_data(xz); }
     var n: vec3f;
     if (inside && dist < 9.) { let c = hcubic(xz); n = normalize(vec3f(-c.y, 1., -c.z)); }
     else { let e = max(.02, dist * .0022); n = normalize(vec3f(land_height(xz - vec2f(e, 0.)) - land_height(xz + vec2f(e, 0.)), 2. * e, land_height(xz - vec2f(0., e)) - land_height(xz + vec2f(0., e)))); }
-    let dep = s.y; let dens = s.z; let loose = s.w;
+    let dep = s.x; let dens = s.y; let loose = s.z;
     // wind ripples and settled undulation on untouched snow
     let calm = (1. - ss(.05, .3, loose)) * ss(.06, .2, dep) * (1. - ss(.22, .4, dens)); let far = ss(40., 8., dist);
     if (calm * far > 0.) {
@@ -13,13 +13,19 @@
         n = normalize(n - vec3f(r.x, 0., r.y) * calm);
     }
     // water darkens and smooths it, refrozen crust is smooth and glossy
-    var w = 0.; if (inside && dep > .004) { w = textureSampleLevel(snow_t, lin_s, huv(xz), 0.).w; }
+    var w = 0.; if (inside && dep > .004) { w = s.w; }
     let slush = ss(.10, .26, w + .02 * vn(xz * 14.)); let crusted = ss(.2, .9, -w) * (1. - ss(.1, .4, loose));
     soak = max(max(ss(0., .06, w) * .35, .35 + .65 * slush) * step(.0005, w), crusted * .30);
     let gn = n; n = snow_relief(p, n, dist, (.13 + 1.25 * ss(.1, .8, loose)) * (1. - .8 * slush) * (1. - .6 * crusted), .75 * (1. - .8 * max(slush, crusted)));
-    let jit = h21(frag + .5); var ao = 1.; if (inside && dist < 30.) { ao = mix(ground_ao(p, jit), 1., ss(18., 30., dist)); }
-    var sh = sun_shadow(p, gn, frag); if (inside && dist < 45. && sh > .004) { sh = min(sh, ground_shadow(p + vec3f(0., .003, 0.), jit, 1.9)); }
+    var ao = 1.; var glow = 0.; var sh = sun_shadow(p, gn, frag);
+    if (inside && dist < 45.) {
+        let lg = light_glow(xz);
+        if (dist < 30.) { ao = mix(lg.g, 1., ss(18., 30., dist)); }
+        if (sh > .004) { sh = min(sh, lg.r); }
+        glow = lg.b * ss(30., 8., dist) * ss(.02, .10, dep);
+    }
     var c = shade_snow(p, n, gn, ao, sh, dens * 1.05, .12 * loose, 1.);
+    if (glow > 0.) { c += g.sun_c.rgb * vec3f(.55, .80, 1.15) * (glow * .035); }
     if (!inside && dist > 70.) {
         let st = ss(.80, .62, n.y + .10 * vn(xz * .09)); let fo = ss(.15, .5, vn(xz * .03) + .55 * vn(xz * .4) + .25) * ss(34., 12., p.y) * ss(80., 120., dist);
         c = mix(c, shade_cloth(p, n, vec3f(.13, .125, .135), 1., sh, .9, 0.), st * .8); c = mix(c, shade_cloth(p, n, vec3f(.018, .032, .03), .8, sh, .9, 0.), fo * .85);
@@ -40,11 +46,20 @@
 // everything made of snow that is not the ground
 @fragment fn fs_snow(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let p = v.p; let dist = length(g.cam.xyz - p); let frag = v.pos.xy; var n = normalize(v.n); if (!front) { n = -n; } var gn = n; let near = on_square(p, .1);
+    var ground_y = p.y;
+    if (near && (m.snow.w > 0. || dist < 14.)) { ground_y = height(p.xz); }
     // sink the foot of anything standing in the snow into the drift around it
-    if (m.snow.w > 0. && near) { let k = ss(m.snow.w, 0., p.y - height(p.xz)); if (k > 0.) { let c = hcubic(p.xz); n = normalize(mix(n, normalize(vec3f(-c.y, 1., -c.z)), k * .75)); gn = n; } }
+    if (m.snow.w > 0. && near) { let k = ss(m.snow.w, 0., p.y - ground_y); if (k > 0.) { let c = hcubic(p.xz); n = normalize(mix(n, normalize(vec3f(-c.y, 1., -c.z)), k * .75)); gn = n; } }
     n = snow_relief(v.l * m.snow.z, n, dist, 1., 1.);
     var ao = clamp(1. - max(v.t.x, 0.) * .85, .12, 1.) * mix(.72, 1., ss(-.9, .3, n.y)); var sh = sun_shadow(p, gn, frag);
-    if (near && dist < 14.) { let u = p.y - height(p.xz); if (u < 1.2 && sh > .004) { sh = min(sh, ground_shadow(p + gn * .006, .5, 1.4)); } if (u < .25) { ao *= mix(1., ground_ao(p + vec3f(0., .01, 0.), h21(frag)), ss(.25, 0., u)); } }
+    if (near && dist < 14.) {
+        let u = p.y - ground_y;
+        if (u < .35) {
+            let lg = light_glow(p.xz);
+            if (sh > .004) { sh = min(sh, mix(lg.r, 1., ss(.05, .35, u))); }
+            if (u < .25) { ao *= mix(1., lg.g, ss(.25, 0., u)); }
+        }
+    }
     return vec4f(fogged(shade_snow(p, n, gn, ao, sh, m.snow.x, m.snow.y, 1.), p), 1.);
 }
 
@@ -59,7 +74,8 @@ fn knit(q: vec2f) -> vec3f {
     let p = v.p; let vn0 = normalize(v.n); let e = normalize(g.cam.xyz - p); var n = vn0; if (dot(n, e) < -.15) { n = -n; }
     let dist = length(g.cam.xyz - p); let k = i32(floor(v.id + .5)); var alb = v.ln; var ro = .85; var sheen = .7;
     if (k == 1) { ro = .28; sheen = .1; } else if (k == 2) { ro = .48; sheen = .25; } else if (k == 3) { ro = .5; sheen = .06; alb *= .6; }
-    var sh = sun_shadow(p, vn0, v.pos.xy); if (on_square(p, .1) && dist < 14. && p.y - height(p.xz) < .7 && sh > .004) { sh = min(sh, ground_shadow(p + vn0 * .006, .5, 1.4)); }
+    var sh = sun_shadow(p, vn0, v.pos.xy);
+    if (on_square(p, .1) && dist < 14. && sh > .004) { let u = p.y - height(p.xz); if (u < .35) { sh = min(sh, mix(light_glow(p.xz).r, 1., ss(.05, .35, u))); } }
     // under a roof (`cake.x`) light comes in from the sides only
     let open = mix(mix(.62, 1., n.y * .5 + .5), .30 + .32 * (1. - abs(n.y)), m.cake.x);
     var c = shade_cloth(p, n, alb, open, sh, ro, sheen);
@@ -102,7 +118,8 @@ fn knit(q: vec2f) -> vec3f {
         case 14: { return vec4f(fogged(vec3f(4.6, 3.5, 2.1), p), 1.); }
         default: {}
     }
-    var sh = sun_shadow(p, vn0, frag); if (on_square(p, .1) && dist < 14. && p.y - height(p.xz) < .7 && sh > .004) { sh = min(sh, ground_shadow(p + vn0 * .006, .5, 1.4)); }
+    var sh = sun_shadow(p, vn0, frag);
+    if (on_square(p, .1) && dist < 14. && sh > .004) { let u = p.y - height(p.xz); if (u < .35) { sh = min(sh, mix(light_glow(p.xz).r, 1., ss(.05, .35, u))); } }
     ao *= mix(.62, 1., n.y * .5 + .5); var c = shade_cloth(p, n, alb, ao, sh, ro, sheen);
     // snow that stuck: palms and fingertips first, broken up by the weave
     var cake = 0.; let ck = m.cake;

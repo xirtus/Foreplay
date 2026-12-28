@@ -57,7 +57,8 @@ fn gleam(n: vec3f, v: vec3f, ro: f32, f0: vec3f) -> vec3f {
     else if (f.coat == 0. && f.metal == 0.) { n = normalize(n + vnd(q * 420.).yzw * .05 * near); }
     else if (f.metal > .5) { n = normalize(n + vnd(q * vec3f(60., 300., 300.)).yzw * .02 * near * f.ro); f.ro = clamp(f.ro + .10 * vn3(q * 22.), .08, 1.); }
     else { n = normalize(n + vnd(q * 5.).yzw * .004); }
-    var sh = sun_shadow(p, gn, v.pos.xy); if (on_square(p, .1) && dist < 14. && p.y - height(p.xz) < .7 && sh > .004) { sh = min(sh, ground_shadow(p + gn * .006, .5, 1.4)); }
+    var sh = sun_shadow(p, gn, v.pos.xy);
+    if (on_square(p, .1) && dist < 14. && sh > .004) { let u = p.y - height(p.xz); if (u < .35) { sh = min(sh, mix(light_glow(p.xz).r, 1., ss(.05, .35, u))); } }
     let nv = max(dot(n, e), 0.); let sc = g.sun_c.rgb * sh;
     let amb = mix(snow_light() * 1.05, mix(g.hor_c.rgb, g.sky_c.rgb, .6), n.y * .5 + .5) * ao;
     let f0 = mix(vec3f(.04), f.alb, f.metal); let fr = f0 + (max(vec3f(1. - f.ro), f0) - f0) * pow(1. - nv, 5.); let r = reflect(-e, n);

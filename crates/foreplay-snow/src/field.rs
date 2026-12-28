@@ -1100,6 +1100,107 @@ pub(crate) fn half(x: f32) -> u16 {
     }
 }
 
+/// Half-open texel rectangle `[x0, x1) × [y0, y1)` inside a square heightfield of side `gn`.
+#[cfg(any(feature = "render", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DirtyRect {
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
+}
+#[cfg(any(feature = "render", test))]
+impl DirtyRect {
+    pub(crate) fn width(self) -> u32 {
+        self.x1.saturating_sub(self.x0)
+    }
+    pub(crate) fn height(self) -> u32 {
+        self.y1.saturating_sub(self.y0)
+    }
+    fn touches(self, other: Self) -> bool {
+        self.x0 <= other.x1 && other.x0 <= self.x1 && self.y0 <= other.y1 && other.y0 <= self.y1
+    }
+    fn union(self, other: Self) -> Self {
+        DirtyRect {
+            x0: self.x0.min(other.x0),
+            y0: self.y0.min(other.y0),
+            x1: self.x1.max(other.x1),
+            y1: self.y1.max(other.y1),
+        }
+    }
+}
+
+#[cfg(any(feature = "render", test))]
+pub(crate) const MAX_LG_RECTS: usize = 16;
+
+/// Expand modified heightfield runs `[x, y, w, h]` to cover every texel whose directional
+/// shadow (up to `reach` m along `sun`) or ambient cavity (radius `0.25` m) can change.
+#[cfg(any(feature = "render", test))]
+pub(crate) fn expand_light_rects(
+    runs: &[[u32; 4]],
+    gn: usize,
+    cell: f32,
+    sun: [f32; 3],
+    reach: f32,
+) -> Vec<DirtyRect> {
+    if runs.is_empty() || gn == 0 || !cell.is_finite() || cell <= 0.0 {
+        return vec![];
+    }
+    let reach = if reach.is_finite() {
+        reach.max(0.0)
+    } else {
+        0.0
+    };
+    let max_g = gn as isize;
+    let ao_pad = (0.25 / cell).ceil() as isize + 1;
+    let sx = -sun[0] * reach / cell;
+    let sz = -sun[2] * reach / cell;
+    let px0 = ((sx.floor() as isize).min(0) - 1).min(-ao_pad);
+    let px1 = ((sx.ceil() as isize).max(0) + 1).max(ao_pad);
+    let pz0 = ((sz.floor() as isize).min(0) - 1).min(-ao_pad);
+    let pz1 = ((sz.ceil() as isize).max(0) + 1).max(ao_pad);
+
+    let mut rects: Vec<DirtyRect> = Vec::with_capacity(runs.len());
+    for &[x, y, w, h] in runs {
+        if w == 0 || h == 0 {
+            continue;
+        }
+        let x0 = (x as isize + px0).clamp(0, max_g) as u32;
+        let y0 = (y as isize + pz0).clamp(0, max_g) as u32;
+        let x1 = ((x + w) as isize + px1).clamp(0, max_g) as u32;
+        let y1 = ((y + h) as isize + pz1).clamp(0, max_g) as u32;
+        if x0 < x1 && y0 < y1 {
+            rects.push(DirtyRect { x0, y0, x1, y1 });
+        }
+    }
+    let mut i = 0;
+    while i < rects.len() {
+        let mut merged = false;
+        let mut j = i + 1;
+        while j < rects.len() {
+            if rects[i].touches(rects[j]) {
+                rects[i] = rects[i].union(rects[j]);
+                rects.swap_remove(j);
+                merged = true;
+            } else {
+                j += 1;
+            }
+        }
+        if !merged {
+            i += 1;
+        }
+    }
+    if rects.len() > MAX_LG_RECTS {
+        let mut bound = rects[0];
+        for &r in &rects[1..] {
+            bound = bound.union(r);
+        }
+        vec![bound]
+    } else {
+        rects
+    }
+}
+
 /// Marks the cells of a row that are steep enough against a neighbour to slide, or that stand alone. False: none.
 #[inline(always)]
 fn stir<const W: usize>(sf: &[f32], q: usize, steep: f32, lone: f32, hot: &mut [u32]) -> bool {
