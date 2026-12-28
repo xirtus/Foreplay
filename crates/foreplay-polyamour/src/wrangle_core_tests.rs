@@ -385,6 +385,57 @@ fn maths_match_reference_values() {
 }
 
 #[test]
+fn rem_and_mod_use_single_rounding_fma() {
+    // Regression witnesses where Metal FMA contraction of `a - b * q` diverges by >10,000 ULPs
+    // from unfused two-rounding CPU arithmetic (points 7621 and 6727 in the 10k sweep).
+    let run_pair = |src: &str, a: f32, b: f32| -> f32 {
+        let mut g = GeoDetail::new();
+        g.ensure_attr(AttrDomain::Point, "P", AttrType::Vec3, AttrInterpRule::Lerp);
+        g.add_point(Vec3::new(a, b, 0.0));
+        let c = compile(src).unwrap();
+        check_wgsl(&c);
+        c.execute(&mut g, &WrangleEvalContext::default()).unwrap();
+        vec3(&g, "out", 0)[0]
+    };
+
+    for (a, b) in [
+        (8.908_58_f32, 0.001_626_491_5_f32),
+        (0.3_f32, 0.1_f32),
+        (-0.3_f32, 0.1_f32),
+        (0.3_f32, -0.1_f32),
+        (-0.3_f32, -0.1_f32),
+    ] {
+        // Compute with the same f32 quotient so we specifically verify single-rounding FMA.
+        let q = (a / b).trunc();
+        let want = (f64::from(a) - f64::from(b) * f64::from(q)) as f32;
+        assert_eq!(wm::Fn2::Rem.eval(a, b).to_bits(), want.to_bits(), "Fn2::Rem({a}, {b})");
+        assert_eq!(run_pair("@out = @P.x % @P.y;", a, b).to_bits(), want.to_bits(), "rem({a}, {b})");
+    }
+
+    for (a, b) in [
+        (-4.220_291_6_f32, 0.703_385_7_f32),
+        (0.3_f32, 0.1_f32),
+        (-0.3_f32, 0.1_f32),
+        (0.3_f32, -0.1_f32),
+    ] {
+        // Compute with the same f32 quotient so we specifically verify single-rounding FMA.
+        let q = (a / b).floor();
+        let want = (f64::from(a) - f64::from(b) * f64::from(q)) as f32;
+        assert_eq!(
+            run_pair("@out = mod(@P.x, @P.y);", a, b).to_bits(),
+            want.to_bits(),
+            "mod({a}, {b})"
+        );
+    }
+
+    let wgsl = compile("@out = @P.x % @P.y;").unwrap().to_wgsl();
+    assert!(wgsl.contains("fma(-b, trunc(a / b), a)"), "w_rem must use explicit fma");
+    let mod_wgsl = compile("@out = mod(@P.x, @P.y);").unwrap().to_wgsl();
+    let body = mod_wgsl.split("fn cs_wrangle").nth(1).expect("cs_wrangle");
+    assert!(body.contains("fma("), "mod kernel body must use explicit fma");
+}
+
+#[test]
 fn operators_types_and_statements() {
     for (src, want) in [
         ("@out = 7 / 2;", 3.0),
