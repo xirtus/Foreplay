@@ -123,6 +123,53 @@ impl Shade {
 
 type Posed = Vec<(Vec3, Vec3, Vec3)>;
 
+/// The horse has a second, more detailed skeleton. Keep its bone, cartilage
+/// and tooth colours and its joint bindings as we join the three meshes.
+fn horse_bones(plan: &Plan) -> Body {
+    let mut body = Body::default();
+    body.rest = plan.bones.iter().map(|b| b.head).collect();
+    // The general side view samples at about 8.5 mm, missing the thin
+    // processes along the spine and the spaces between the horse's ribs.
+    for layer in plan.bare_bones(0.0035 * plan.skin.size) {
+        let base = body.vertices.len() as u32;
+        body.indices.extend(layer.faces.into_iter().map(|i| base + i));
+        body.vertices.extend(layer.points.into_iter().map(|p| Vertex {
+            pos: p.pos,
+            normal: p.normal,
+            colour: p.colour,
+            rough: 0.55,
+            hair: 0.0,
+            grain: Vec3::Y,
+            loose: 0.0,
+            bones: p.bones,
+            weights: p.weights,
+        }));
+    }
+    body
+}
+
+/// The cutaway removes the near legs. Remove their vessels and nerves
+/// with them, including the ends where they attach to the trunk.
+fn horse_cutaway(all: foreplay_fauna::Innards) -> Body {
+    use foreplay_fauna::Tissue::{Artery, Nerve, Vein};
+
+    let mut body = all.body;
+    let indices = std::mem::take(&mut body.indices);
+    for organ in all.organs {
+        let faces = &indices[organ.indices];
+        if matches!(organ.tissue, Artery | Vein | Nerve)
+            && faces.iter().any(|&i| {
+                let v = &body.vertices[i as usize];
+                v.bones[0] as usize >= bone::LEGS && v.pos.x > 0.0
+            })
+        {
+            continue;
+        }
+        body.indices.extend_from_slice(faces);
+    }
+    body
+}
+
 /// The animal in this pose, down to the layer asked for.
 fn layer(
     body: &Body,
@@ -1035,7 +1082,11 @@ fn main() {
         body.indices.len() / 3
     );
     let bones = !matches!(depth.as_str(), "skin" | "clay") && !depth.starts_with("game");
+    let horse = plan.name == "riding horse";
     let bones = bones.then(|| {
+        if horse {
+            return horse_bones(&plan);
+        }
         plan.skeleton(
             if get(4, "side") == "head" {
                 0.003
@@ -1049,7 +1100,7 @@ fn main() {
         for o in all.organs.iter().filter(|o| o.litres > 0.0) {
             println!("  {}: {:.1} ml", o.name, o.litres * 1000.0);
         }
-        all.body
+        if horse { horse_cutaway(all) } else { all.body }
     });
     let recipe = EyeRecipe::animal(body.eyes.first().map_or(plan.sight, |e| e.who), plan.seed as u32);
     let eye = Eye::new(recipe.anatomy, &recipe.iris, &recipe.sclera);
@@ -1310,9 +1361,16 @@ fn main() {
                 &pose,
             );
             let middle = walker.at + Vec3::Y * 0.6 * camera.fine;
+            // The bare skull has empty sockets. The eye camera still uses
+            // the living eye's position to frame the orbit.
+            let visible = if horse && depth == "bones" {
+                bones.as_ref().unwrap_or(&body)
+            } else {
+                &body
+            };
             draw(
                 &shape,
-                &body,
+                visible,
                 &eye,
                 (&pose, middle),
                 &camera,
