@@ -409,20 +409,71 @@ impl V5 {
     }
 
     pub fn wink(&self) -> Option<&[[f32; 3]]> {
+        self.face_morph(1)
+    }
+
+    pub fn jaw_open(&self) -> Option<&[[f32; 3]]> {
+        self.face_morph(5)
+    }
+
+    fn face_morph(&self, id: usize) -> Option<&[[f32; 3]]> {
         self.body
             .morphs
             .iter()
-            .find_map(|(channel, _, delta)| (*channel == Some(1)).then_some(delta.as_slice()))
+            .find_map(|(channel, _, delta)| (*channel == Some(id)).then_some(delta.as_slice()))
     }
 
-    pub fn oral_vertices(&self) -> Option<std::ops::Range<usize>> {
-        let index = self.oral_surface?;
+    pub fn lower_oral_vertices(&self) -> Vec<usize> {
+        let Some(index) = self.oral_surface else {
+            return Vec::new();
+        };
+        let mouth = &self.details[index];
         let start = self.body.at.len()
             + self.details[..index]
                 .iter()
                 .map(|part| part.at.len())
                 .sum::<usize>();
-        Some(start..start + self.details[index].at.len())
+        let mut parent: Vec<_> = (0..mouth.at.len()).collect();
+        fn root(parent: &[usize], mut i: usize) -> usize {
+            while parent[i] != i {
+                i = parent[i];
+            }
+            i
+        }
+        for [a, b, c] in mouth.triangles() {
+            let head = root(&parent, a as usize);
+            for adjacent in [b, c] {
+                let neighbor = root(&parent, adjacent as usize);
+                parent[neighbor] = head;
+            }
+        }
+        let mut sections = vec![(0usize, 0.0f32, f32::NEG_INFINITY); mouth.at.len()];
+        let mut front = f32::NEG_INFINITY;
+        for (i, &[_, y, z]) in mouth.at.iter().enumerate() {
+            let section = &mut sections[root(&parent, i)];
+            section.0 += 1;
+            section.1 += y;
+            section.2 = section.2.max(z);
+            front = front.max(z);
+        }
+        let moving = |&(count, _, z): &(usize, f32, f32)| count > 0 && z > front - 0.017;
+        let means = sections
+            .iter()
+            .filter(|s| moving(s))
+            .map(|&(n, y, _)| y / n as f32);
+        let (low, high) = means.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), y| {
+            (lo.min(y), hi.max(y))
+        });
+        let divide = (low + high) * 0.5;
+        // The lower arch and tongue are separate connected surfaces.
+        // Keep the upper arch and the deep throat hood on the head.
+        (0..mouth.at.len())
+            .filter(|&i| {
+                let section = &sections[root(&parent, i)];
+                moving(section) && section.1 / (section.0 as f32) < divide
+            })
+            .map(|i| start + i)
+            .collect()
     }
 
     pub fn chair(&self) -> Seat {

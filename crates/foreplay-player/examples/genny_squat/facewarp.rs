@@ -8,7 +8,7 @@ use super::{
 use bevy_math::{Quat, Vec2, Vec3, Vec3Swizzles};
 use foreplay_motion::control::spring_exact;
 use serde::{Deserialize, Serialize};
-use std::{ops::Range, path::Path};
+use std::path::Path;
 
 #[derive(Clone, Copy, Deserialize)]
 struct Key {
@@ -52,26 +52,31 @@ struct Weights {
     cheek: f32,
     lip: f32,
     jaw: f32,
+    mouth: f32,
+    upper_lip: f32,
+    jaw_morph: Vec3,
 }
 
 pub struct FaceWarp {
     profile: Profile,
     anchors: [usize; 3],
     weights: Vec<(usize, Weights)>,
-    mouth: Option<Range<usize>>,
+    mouth: Vec<usize>,
     offsets: [[f32; 2]; 3],
     speeds: [[f32; 2]; 3],
     upper: Option<UpperFace>,
     gape: f32,
     gape_speed: f32,
+    native_jaw: bool,
 }
 
 impl FaceWarp {
     pub fn load(
         path: &Path,
         rest: &[[f32; 3]],
-        mouth: Option<Range<usize>>,
+        mouth: Vec<usize>,
         wink: Option<&[[f32; 3]]>,
+        jaw_open: Option<&[[f32; 3]]>,
         upper_vertices: impl Iterator<Item = (usize, [f32; 3])>,
     ) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -97,8 +102,10 @@ impl FaceWarp {
             .iter()
             .enumerate()
             .filter_map(|(i, &p)| {
-                let w = profile.weights(Vec3::from_array(p));
-                (w.cheek + w.lip + w.jaw > 1e-5).then_some((i, w))
+                let mut w = profile.weights(Vec3::from_array(p));
+                w.jaw_morph = jaw_open.map_or(Vec3::ZERO, |jaw| Vec3::from_array(jaw[i]));
+                (w.cheek + w.lip + w.jaw + w.mouth > 1e-5 || w.jaw_morph.length_squared() > 1e-12)
+                    .then_some((i, w))
             })
             .collect();
         let last_frame = profile.keys.last().expect("checked keys").frame;
@@ -121,6 +128,7 @@ impl FaceWarp {
             upper,
             gape: 0.0,
             gape_speed: 0.0,
+            native_jaw: jaw_open.is_some(),
             anchors,
             weights,
             mouth,
@@ -219,29 +227,43 @@ impl FaceWarp {
             + Vec3::X * self.offsets[2][0];
         let lip_jaw = tracked_lip.xy() * self.profile.weights(lip_point).jaw;
         let cheek = (Vec2::from_array(self.offsets[0]) - cheek_jaw).extend(0.0);
-        // The skin near the lower vermilion follows the extra aperture
-        // even where its general mandible weight fades toward the mouth seam.
-        let aperture =
-            (jaw_delta(lip_point) - tracked_lip) * (1.0 - self.profile.weights(lip_point).jaw);
+        let aperture = if self.native_jaw {
+            Vec3::ZERO
+        } else {
+            (jaw_delta(lip_point) - tracked_lip) * (1.0 - self.profile.weights(lip_point).jaw)
+        };
         let lip = (Vec2::from_array(self.offsets[1]) - lip_jaw).extend(0.0) + aperture;
         for &(i, w) in &self.weights {
             let v = &mut mesh.vertices[i];
             let p = Vec3::from_array(v.pos);
-            let delta = cheek * w.cheek + lip * w.lip + jaw_delta(p) * w.jaw;
+            let round = (self.gape / 0.19).clamp(0.0, 1.0);
+            let mouth_center = self.profile.anchors[1][0];
+            let lateral = lip.x.clamp(-0.32 * max, 0.32 * max);
+            // The corners converge around the moving aperture. The upper
+            // vermilion lifts most at its centre and rolls slightly forward.
+            let funnel = Vec3::new(
+                lateral * (0.68 - w.lip) - (p.x - mouth_center) * 0.28,
+                w.upper_lip * max * 0.072,
+                (0.032 + 0.025 * w.upper_lip) * max,
+            ) * (w.mouth * round);
+            // V5's jaw morph also recesses the sealed inner mouth membrane.
+            // Use its authored opening to expose the oral cavity.
+            let jaw = if self.native_jaw {
+                let amount = (jaw_angle / 0.28).min(1.0);
+                w.jaw_morph * amount + Vec3::X * (self.offsets[2][0] * w.jaw)
+            } else {
+                jaw_delta(p) * w.jaw
+            };
+            let delta = cheek * w.cheek + lip * w.lip + jaw + funnel;
             if delta.length_squared() > 1e-12 {
                 v.pos = (p + delta).to_array();
                 metrics.moved_skin_vertices += 1;
             }
         }
-        if let Some(range) = &self.mouth {
-            let mouth_seam_y = self.profile.anchors[1][1] + 0.10 * max;
-            for v in &mut mesh.vertices[range.clone()] {
-                let p = Vec3::from_array(v.pos);
-                // The lower mouth follows the mandible. Upper teeth and
-                // palate are kept on the head.
-                let move_with_jaw = smooth((mouth_seam_y - p.y) / (0.055 * max));
-                v.pos = (p + jaw_delta(p) * move_with_jaw).to_array();
-            }
+        for &index in &self.mouth {
+            let vertex = &mut mesh.vertices[index];
+            let p = Vec3::from_array(vertex.pos);
+            vertex.pos = (p + jaw_delta(p)).to_array();
         }
         let after = self.anchors.map(|i| Vec3::from_array(mesh.vertices[i].pos));
         metrics.displacement_mm =
@@ -337,10 +359,16 @@ impl Profile {
         let jaw_height = smooth((lip.y + 0.10 * s - p.y) / (lip.y + 0.10 * s - jaw.y));
         let jaw_neck = smooth((p.y - jaw.y + 0.42 * s) / (0.42 * s));
         let jaw_depth = smooth((p.z - self.jaw_hinge[2]) / (0.70 * s));
+        let seam = lip + Vec3::Y * (0.10 * s);
+        let mouth = patch(p - seam, Vec3::new(0.64, 0.43, 0.45) * s);
+        let upper_lip = smooth((p.y - seam.y + 0.012 * s) / (0.060 * s));
         Weights {
             cheek: cheek_weight,
             lip: lip_weight,
             jaw: jaw_height * jaw_neck * jaw_depth,
+            mouth,
+            upper_lip,
+            jaw_morph: Vec3::ZERO,
         }
     }
 }

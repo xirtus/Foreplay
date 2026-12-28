@@ -297,8 +297,9 @@ impl Scene {
         self.facewarp = Some(FaceWarp::load(
             profile,
             model.rest_positions(),
-            model.oral_vertices(),
+            model.lower_oral_vertices(),
             model.wink(),
+            model.jaw_open(),
             model.upper_vertices(),
         )?);
         Ok(())

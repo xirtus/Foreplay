@@ -231,8 +231,8 @@ impl UpperFace {
         }
         let [left, right, nx, ny, brow, compression] = self.state;
         let lid_amount = [
-            (left + 0.22 * compression).min(0.98),
-            (right + 0.31 * compression).min(0.98),
+            (left + 0.065 * compression).min(0.93),
+            (right + 0.090 * compression).min(0.93),
         ];
         let nose_delta = Vec3::new(nx, ny, 0.0) * self.span;
         let pos = |mesh: &Mesh, i: usize| Vec3::from_array(mesh.vertices[i].pos);
@@ -267,5 +267,14 @@ fn brow_delta(p: Vec3, center: Vec3, eye: usize, span: f32) -> Vec3 {
     let weight = patch(p - center, Vec3::new(0.34, 0.25, 0.37) * span);
     // The brow's inner edge pulls towards the bridge while its tail stays attached.
     let medial = (1.0 - (p.x.abs() - 0.19 * span).abs() / (0.38 * span)).clamp(0.0, 1.0);
-    Vec3::new(sign * 0.116, -0.082, 0.034) * (weight * medial * span)
+    let inward = Vec3::new(sign * 0.116, -0.082, 0.034) * (weight * medial * span);
+    let h = (p.y - center.y) / span;
+    let fold_x = (p.x.abs() / span - 0.145 - 0.19 * h).abs();
+    let fade = patch(
+        p - Vec3::new(0.0, center.y + 0.10 * span, center.z),
+        Vec3::new(0.30, 0.31, 0.35) * span,
+    );
+    let groove = (1.0 - (fold_x / 0.065).powi(2)).max(0.0).powi(2);
+    let raised_edge = (1.0 - ((fold_x - 0.065) / 0.065).powi(2)).max(0.0).powi(2);
+    inward + Vec3::Z * (fade * span * (0.033 * raised_edge - 0.072 * groove))
 }
