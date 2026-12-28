@@ -92,3 +92,56 @@ exact provenance.
    (M01 isochoric active strain, M13 deterministic reductions/digest,
    M18 harmonic weights/SDF, M09 SDF-layer slide, M10 tension-only fascia).
    The 21-bet ledger and go/no-go probes are in `docs/genny/moonshot/`.
+
+## Native Genny squat scene
+
+The native scene opens Claude's authored Genny V5 model by default. Place the
+V5 showcase's neutral-pelvis rigged GLB and matching GSLY layers in
+`port_mounts/genny-v5/body.glb` and `port_mounts/genny-v5/layers.bin`, or
+pass `--bundle DIRECTORY`. The exported data crosses into Foreplay without
+linking Genny's GPL factory to the engine. The default displays an actionable
+asset error if its V5 assets are missing.
+
+With the standalone Genny V5 showcase running locally, export both files
+from the same build and preset. Use a Genny build that includes the distal
+limb binding fix.
+
+```sh
+mkdir -p port_mounts/genny-v5
+curl --fail --silent --show-error 'http://127.0.0.1:8765/api/model.glb?sex=male&pelvis=off&hair=on' \
+  -o port_mounts/genny-v5/body.glb
+curl --fail --silent --show-error 'http://127.0.0.1:8765/api/layers.bin?sex=male&pelvis=off' \
+  -o port_mounts/genny-v5/layers.bin
+```
+
+```sh
+scripts/fp-cargo.sh run --release --locked -p foreplay-player --example genny_squat
+```
+
+Hold Space to squat and release to stand. Press 1 for skin, 2 for cutaway,
+or 3 for bones. The arrow keys orbit and R repeats the squat. F1 selects V5,
+F2 Caveman, and F3 Character. You can also choose `--family
+v5|caveman|character` at launch. V5 cutaways use the matching exported
+V5 layers; the legacy cast options fit the BodyParts3D atlas (Database
+Center for Life Science, CC BY 4.0).
+
+The scene uses a procedural squat as its body-motion input. The player
+actor takes squat depth as an effort input, advances the physiology, and
+runs FaceInstinct on the resulting facial inputs. The tissue correction
+comes from Genny's GPU solver. The scene's high-resolution skin transfer
+currently stages the cage back to the CPU and times that cost separately.
+
+Use the same native scene and camera for a paired replay.
+
+```sh
+target/release/examples/genny_squat --before --bundle /path/to/original-v5 --replay /tmp/genny-squat-before
+target/release/examples/genny_squat --replay /tmp/genny-squat-after
+```
+
+Each replay writes images and a JSON receipt. The before run uses the
+unadjusted protocol root. The after run anchors it to the two talus
+landmarks and balances with controlled shin and trunk motion. The receipts
+report horizontal ankle drift, vertical ankle error, sole clearance,
+CPU update and submission time, and GPU solver and raster timestamps.
+Add `--headless` to use the same draw path without a window. The receipt
+records how many frames reached the native swapchain.

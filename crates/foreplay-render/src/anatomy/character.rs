@@ -138,7 +138,36 @@ impl GennyCharacter {
 
     /// Advance one frame: pose the bones, set muscle activation per group
     /// (missing groups = 0), run the tissue solve.
-    pub fn step(&mut self, _device: &wgpu::Device, queue: &wgpu::Queue, pose: &PoseSpec, activation: &[f32], dt: f32) -> Result<(), AnatomyError> {
+    pub fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, pose: &PoseSpec, activation: &[f32], dt: f32) -> Result<(), AnatomyError> {
+        self.step_inner(device, queue, pose, activation, dt, None)
+    }
+
+    /// Advance a single-step frame with GPU timestamps around the tissue pass.
+    /// The caller owns query resolution. Requires `steps_per_frame == 1`.
+    pub fn step_timed(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pose: &PoseSpec,
+        activation: &[f32],
+        dt: f32,
+        queries: (&wgpu::QuerySet, u32, u32),
+    ) -> Result<(), AnatomyError> {
+        if self.steps_per_frame != 1 {
+            return Err(AnatomyError::Invalid("timed Genny stepping requires one step per frame".into()));
+        }
+        self.step_inner(device, queue, pose, activation, dt, Some(queries))
+    }
+
+    fn step_inner(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pose: &PoseSpec,
+        activation: &[f32],
+        dt: f32,
+        queries: Option<(&wgpu::QuerySet, u32, u32)>,
+    ) -> Result<(), AnatomyError> {
         self.mats = skinning_matrices(&self.asset, pose).map_err(|e| AnatomyError::Invalid(e.to_string()))?;
         let mut bones: Vec<BoneAffine> = self.mats.iter().map(|m| BoneAffine::from_rows(*m)).collect();
         for w in &self.cage_weights {
@@ -152,10 +181,14 @@ impl GennyCharacter {
         self.solver.write_activation_targets(queue, &targets)?;
         let steps = self.steps_per_frame.max(1);
         let h = dt / steps as f32;
-        let device = _device;
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("genny step") });
         for _ in 0..steps {
-            self.solver.encode_frame(&mut enc, queue, &AnatomyFrame::with_schedule(h, self.schedule));
+            let frame = AnatomyFrame::with_schedule(h, self.schedule);
+            if let Some((set, start, end)) = queries {
+                self.solver.encode_frame_timed(&mut enc, queue, &frame, set, start, end);
+            } else {
+                self.solver.encode_frame(&mut enc, queue, &frame);
+            }
         }
         queue.submit(Some(enc.finish()));
         Ok(())
