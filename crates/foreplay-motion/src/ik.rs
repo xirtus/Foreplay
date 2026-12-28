@@ -144,6 +144,29 @@ impl Default for FootLocks {
 }
 
 impl FootLocks {
+    /// Vertical allowance needed to keep an existing plant in reach.
+    /// Use the rolled target, so a natural heel lift does not lower the body.
+    pub(crate) fn support_drop(&self, sk: &Skeleton, legs: [Leg; 2], contact: [bool; 2], g: &Globals) -> f32 {
+        let mut drop = 0.0_f32;
+        for (k, leg) in legs.iter().enumerate() {
+            let foot = self.feet[k];
+            if !contact[k] || !foot.locked {
+                continue;
+            }
+            let ahead = g.rot[leg.ankle] * Vec3::Z;
+            let pitch = -ahead.y.clamp(-1.0, 1.0).asin();
+            let target = foot.lock_pos + rolls(sk.offsets[leg.toe], ahead.with_y(0.0).normalize_or_zero(), foot.pitch, pitch);
+            if g.pos[leg.ankle].distance(target) > self.max_stretch {
+                continue;
+            }
+            let d = g.pos[leg.hip] - target;
+            let reach = sk.offsets[leg.knee].length() + sk.offsets[leg.ankle].length() - 0.001;
+            let vertical = (reach * reach - d.with_y(0.0).length_squared()).max(0.0).sqrt();
+            drop = drop.max(d.y - vertical);
+        }
+        drop
+    }
+
     /// Update locks from contact flags and pin feet. `g` holds globals of
     /// `rot`/`root` on entry and is updated.
     pub fn solve(&mut self, sk: &Skeleton, legs: [Leg; 2], contact: [bool; 2], rot: &mut [Quat], root: Vec3, g: &mut Globals, dt: f32) {

@@ -1,0 +1,43 @@
+/* Offline Foreplay tools. Mirror foreplay-editor theme.rs, SexOsDarkGlass.
+   CSS uses straight alpha for the editor's premultiplied fills. */
+:root {
+  color-scheme: dark;
+  --glass: rgb(13 16 23 / .824);
+  --card: rgb(24 28 40 / .843);
+  --hover: rgb(35 43 62 / .902);
+  --open: rgb(49 63 100 / .922);
+  --accent: #5e81ff;
+  --text: #f0f3f8;
+  --muted: #8e9bb0;
+  --highlight: #7a97ff;
+  --widget: 8px;
+  --window: 12px;
+}
+* { box-sizing:border-box }
+body {
+  margin:0; background:#090b10 radial-gradient(ellipse at 20% 0%,#151d33,transparent 60%) fixed;
+  color:var(--text); font:14px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+}
+h1 { font-size:clamp(22px,2.4vw,30px); letter-spacing:-.7px; font-weight:570; margin:5px 0 8px }
+small { font:600 11px ui-monospace,monospace; letter-spacing:1.4px; color:var(--highlight) }
+p { color:#adb8ca; font-size:13px; line-height:1.55; margin:8px 0 }
+button,select {
+  border:0; border-radius:var(--widget); background:var(--card); color:var(--text);
+  padding:7px 12px; cursor:pointer; font:500 13px system-ui; min-height:32px;
+}
+button:hover,select:hover { background:var(--hover); color:white }
+button[aria-pressed=true] { background:var(--open); color:white; box-shadow:inset 0 -2px var(--accent) }
+button:active,#play { background:var(--accent); color:#07090d; font-weight:650 }
+#play:hover { background:var(--highlight) }
+:focus-visible { outline:2px solid var(--highlight); outline-offset:3px }
+input { flex:1; min-width:120px; accent-color:var(--accent); cursor:pointer }
+output { font:13px ui-monospace,monospace; font-variant-numeric:tabular-nums }
+.glass,article,#stage {
+  background:var(--glass); border-radius:var(--window);
+  -webkit-backdrop-filter:blur(24px); backdrop-filter:blur(24px);
+}
+@media (prefers-reduced-transparency:reduce) {
+  :root { --glass:#0d1017; --card:#181c28; --hover:#232b3e; --open:#313f64 }
+  .glass,article,#stage { -webkit-backdrop-filter:none; backdrop-filter:none }
+}
+@media (pointer:coarse) { button,select { min-height:44px } }

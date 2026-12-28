@@ -132,6 +132,13 @@ impl Env {
         e.targets(s);
         e
     }
+    /// Static clearing geometry for offline rendering in the same world frame.
+    /// The meshes are logs and trim, foundation, window glass, snow and icicles.
+    /// Each vertex contains position, normal and two material parameters.
+    pub fn cabin_meshes(&self) -> [&crate::volume::Mesh; 5] {
+        [&self.wood.m, &self.stone.m, &self.panes.m, &self.roof, &self.ice.m]
+    }
+
     fn counts(&self) -> [usize; 3] {
         [0, 1, 2].map(|k| self.stands[k].0.len())
     }

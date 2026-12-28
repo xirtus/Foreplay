@@ -1,0 +1,55 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Instinct · Snow gait</title>
+<style>
+/*GLASS*/
+main{max-width:970px;margin:auto;padding:24px}
+header,section{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header{justify-content:space-between}canvas{width:100%;background:#101521;border-radius:var(--window);margin:12px 0}
+button{min-width:80px}section{padding:8px;margin-bottom:16px}b{color:white}
+</style><main><header><div><small>FOREPLAY / INSTINCT &nbsp; 01</small><h1>Walking through snow</h1></div><output id=time></output></header>
+<canvas id=c width=1800 height=1080 aria-label="Front and side views of the skeleton and head turn, eye turn and blink plots"></canvas>
+<section class="glass"><select id=style aria-label="Walking style"><option value="0">Relaxed</option><option value="1">Confident</option><option value="2">Tired</option></select><button id=play>Pause</button><input id=seek type=range min=0 max=719 value=0 aria-label="Simulation frame"><select id=speed aria-label="Speed"><option value=".25">¼ speed</option><option value=".5">½ speed</option><option value="1" selected>1× speed</option></select></section>
+<p><b>Watch the weight shift.</b> Switch styles at the same instant. At 3.5 seconds the walker looks left, then looks ahead again at 5.5 seconds. The walker crosses 32 cm of snow and starts braking at 8 seconds. At 9 seconds a snowball hits. Try quarter speed to see the blink and guard response. The camera follows the hips horizontally. The lower graph traces the head turn in white and the extra eye turn in gold. The shaded band shows undisturbed snow above the support layer.</p>
+<p>Joint positions sampled at 60 Hz from the 120 Hz Rust snowball simulation. Body height 1.75 m, seed 7. This diagnostic shows skeletal motion before skin, hair or clothing are rendered.</p></main>
+<script>
+const tracks=TRACKS, parents=PARENTS
+const el=id=>document.getElementById(id), ctx=el('c').getContext('2d')
+ctx.scale(2,2);ctx.lineCap='round'
+const mint='#91eed6', orange='#ffb685', white='#edf6fe',muted='#a6bdce'
+function line(x,y,X,Y,col,w=1){ctx.strokeStyle=col;ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(X,Y);ctx.stroke()}
+function dot(x,y,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()}
+function label(t,x,y,col=muted){ctx.fillStyle=col;ctx.font='15px system-ui';ctx.fillText(t,x,y)}
+function draw(i){
+let frames=tracks[+el('style').value], f=frames[i];ctx.clearRect(0,0,900,540)
+el('seek').value=i;el('time').value=(i/60).toFixed(2)+' / 12.00 s'
+ctx.fillStyle='#30485b';ctx.fillRect(0,332.4,900,39.6)
+line(0,332.4,900,332.4,'#7191a9');line(0,372,900,372,'#7191a9')
+label('FRONT',25,32);label('SIDE',477,32)
+label('Left',280,32,mint);label('Right',330,32,orange)
+label('Effort '+Math.round(f[0]*100)+'%',751,32)
+line(450,0,450,390,'#405b6e')
+for(let k=0;k<2;k++){
+ const x=j=>k?675+180*(f[6+j*3]-f[6]):225+180*f[4+j*3],y=j=>390-180*f[5+j*3]
+ if(k)for(let z=-2;z<10;z+=.25){let a=675+180*(z-f[6]);if(a>455&&a<900)line(a,371,a,364,'#9dbaca')}
+ for(let j=27;j>0;j--){let p=parents[j],color=j>=18?orange:j>=8?mint:white
+ line(x(j),y(j),x(p),y(p),color,4);dot(x(j),y(j),4.3,color)}
+ dot(x(0),y(0),6,white)
+}
+label('Head turn',25,414,white);label('Eye turn',122,414,orange);label('Look left',268,414,mint);label('Brake',584,414);label('Impact',660,414,mint);label('Blink '+Math.round(f.at(-3)*100)+'%',774,414,mint)
+let X=n=>25+850*n/719,Y=(n,j)=>477-frames[n].at(j)*0.91
+ctx.fillStyle='#253d49';ctx.fillRect(X(210),424,X(330)-X(210),86)
+for(let n=0;n<720;n+=120)line(X(n),425,X(n),505,'#3a5367')
+line(25,477,875,477,'#536875')
+for(let j of [-2,-1])for(let n=1;n<720;n++)line(X(n-1),Y(n-1,j),X(n),Y(n,j),j==-2?white:orange,1.6)
+for(let n=540;n<600;n++)line(X(n-1),504-76*frames[n-1].at(-3),X(n),504-76*frames[n].at(-3),mint,2)
+line(X(480),422,X(480),506,orange);line(X(i),425,X(i),510,white);dot(X(i),Y(i,-2),4.5,white)
+label('0 s',25,528);label('4 s',X(240)-9,528);label('8 s',X(480)-9,528);label('12 s',843,528)
+}
+let pos=0,last=0,running=!matchMedia('(prefers-reduced-motion: reduce)').matches
+function toggle(b){running=b;el('play').textContent=b?'Pause':'Play'}
+toggle(running);draw(0)
+el('style').onchange=()=>draw(Math.floor(pos))
+el('play').onclick=()=>toggle(!running)
+el('seek').oninput=e=>{toggle(false);pos=+e.target.value;draw(pos)}
+function step(t){if(running){pos=(pos+Math.min(100,t-last)*.06*Number(el('speed').value))%720;draw(Math.floor(pos))}last=t;requestAnimationFrame(step)}
+requestAnimationFrame(step)
+</script></html>

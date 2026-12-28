@@ -28,3 +28,4 @@ pub mod play;
 
 pub use foreplay_ai as toolkit;
 pub use foreplay_ai::brain;
+pub mod footing;

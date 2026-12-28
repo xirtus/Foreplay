@@ -19,8 +19,9 @@ use foreplay_ir::{
 use foreplay_physics::{CharacterBody3D, Collider3D, ShapeConfig3D};
 use foreplay_player::{
     road_neptune::{RoadNeptuneGridSpec, RoadNeptuneReceiver},
-    runtime::{PlayerRuntime, create_ir_node},
+    runtime::{PlayerRuntime, create_ir_node, surface_history, write_surface_history},
 };
+use foreplay_render::weather_surface::history::SurfaceHistory;
 use foreplay_terrain::roads::{
     authored::cook_bound_network,
     surface_state::{RoadDrainOutlet, RoadRainStep, RoadSurfaceState, RoadWearEvent},
@@ -419,9 +420,9 @@ fn verify(
             "adapter={} backend={} width={} height={} covered_depth_pixels={covered}\n",
             frame.telemetry.adapter_name, frame.telemetry.backend, frame.width, frame.height
         ));
-        let flora_pixels = capture_portal_flora(&mut player, folder)?;
+        let (flora_pixels, aged_pixels) = capture_portal_flora(&mut player, folder)?;
         report.push_str(&format!(
-            "native_portal_flora_foreground_depth_pixels={flora_pixels}\n"
+            "native_portal_flora_foreground_depth_pixels={flora_pixels}\naged_bark_changed_pixels={aged_pixels}\n"
         ));
     }
     Ok(report)
@@ -446,7 +447,7 @@ fn set_fixture_property(
 fn capture_portal_flora(
     player: &mut PlayerRuntime,
     folder: &Path,
-) -> Result<usize, Box<dyn Error>> {
+) -> Result<(usize, usize), Box<dyn Error>> {
     for (key, value) in [("position", [7.1, 1.85, 2.8]), ("target", [3.0, 0.95, 0.4])] {
         set_fixture_property(
             &mut player.scene_tree.active_scene,
@@ -486,7 +487,43 @@ fn capture_portal_flora(
         with_plant.height,
         image::ColorType::Rgba8,
     )?;
-    Ok(flora_pixels)
+    // Keep the camera and support fixed. Isolate the bark's changed material
+    // inside the measured plant silhouette, excluding the background.
+    let history = SurfaceHistory::new(0.8, 0.6, 0.45, 0.1);
+    let scene = &mut player.scene_tree.active_scene;
+    assert!(write_surface_history(
+        scene.nodes.get_mut(&HORNBEAM).ok_or("missing hornbeam")?,
+        history,
+    ));
+    let saved = scene.to_fscn_string();
+    fs::write(folder.join("aged.fscn"), &saved)?;
+    let reopened = IrScene::from_fscn_str(&saved)?;
+    assert_eq!(surface_history(&reopened.nodes[&HORNBEAM]), history);
+    let aged = player.render_offscreen_unified_hdr(720, 440)?;
+    assert!(aged.used_hardware_gpu);
+    assert_eq!(aged.depth_ndc.len(), with_plant.depth_ndc.len());
+    let mut aged_pixels = 0;
+    for (i, (before, after)) in with_plant
+        .rgba8
+        .chunks_exact(4)
+        .zip(aged.rgba8.chunks_exact(4))
+        .enumerate()
+    {
+        if with_plant.depth_ndc[i] < control.depth_ndc[i] - 1e-4
+            && (0..3).any(|c| before[c].abs_diff(after[c]) > 4)
+        {
+            aged_pixels += 1;
+        }
+    }
+    assert!(aged_pixels > 10, "no visible change in hornbeam bark");
+    image::save_buffer(
+        folder.join("cave-portal-aged.png"),
+        &aged.rgba8,
+        aged.width,
+        aged.height,
+        image::ColorType::Rgba8,
+    )?;
+    Ok((flora_pixels, aged_pixels))
 }
 
 fn main() -> Result<(), Box<dyn Error>> {

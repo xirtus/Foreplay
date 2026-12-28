@@ -384,6 +384,7 @@ pub fn falls_pass<'a>(enc: &'a mut wgpu::CommandEncoder, hdr: &wgpu::TextureView
 pub fn frame(viewm: Mat4, proj: Mat4, eye: Vec3, fov_deg: f32, iw: u32, ih: u32, near: f32, env: &crate::render::Env, time: f32) -> Frame {
     let view = View::from_matrices(viewm, proj, eye, fov_deg.to_radians(), iw, ih, near, None, true);
     let sun = env.sun_dir.normalize_or(crate::render::sun_dir());
+    let air = crate::play::weather::wind_at(env.wind, eye, time, 0.0);
     Frame {
         view,
         time,
@@ -395,7 +396,7 @@ pub fn frame(viewm: Mat4, proj: Mat4, eye: Vec3, fov_deg: f32, iw: u32, ih: u32,
             color: Vec3::new(0.34, 0.45, 0.62) * 1.05 * env.sky_tint * env.ambient,
             ground: Vec3::new(0.22, 0.20, 0.15) * 0.55 * env.ambient,
         },
-        wind: Wind { velocity: env.wind.to_array(), gusts: 0.5, time, drift: (env.wind * time).to_array() },
+        wind: Wind { velocity: air.to_array(), gusts: 0.5, time, drift: (env.wind * time).to_array() },
         weather: Weather { rain_mm_h: env.rain * 20.0, wetness: env.wet, snow_cover: 0.0 },
     }
 }

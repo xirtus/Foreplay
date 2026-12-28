@@ -1,0 +1,118 @@
+# Spatial Instinct and Eris
+
+The winter crossing is an opt-in engineering example. The default Apex bank
+remains unchanged. Rehearsal trains Terra, Powder and Aqua locally. Keep the
+weights and exported assets out of version control. See
+[the training comparison](INSTINCT_COVERAGE.md) and [workload](INSTINCT_WINTER.md).
+
+## Which system decides what
+
+- [Perception](../../crates/foreplay-gameplay/src/spatial.rs) reads support from
+  WorldQuery and material response from GCF-RCS. Gaussian quadrature around
+  two feet and five points along the projected trajectory reads up to 63
+  surface samples per forecast. A missing cell lowers confidence. The
+  lookahead grows with horizontal speed. Hands query visible holds, hips
+  query visible people and head clearance uses standing and crouched spans.
+  Feed collision-filtered opportunities into Observer::assess to rank
+  standing, sitting, vaulting, climbing, reaching or approaching warmth.
+  These scores still require a reachable path and a confirmed contact.
+- [Footing](../../crates/foreplay-eris/src/footing.rs) is level state keyed by
+  Eris identity, support and world metre. Learn once per confirmed contact
+  or fall. Never learn from a prediction or from the event log. Keep the
+  same identity mapping when restoring a level. Call forget on permanent
+  removal. Save the optional postcard sidecar with the matching Eris world.
+  The 32-place limit per walker, two-day half-life, sensing radii and pace
+  changes are tuning values.
+- [Crossing](../../crates/foreplay-showcase/src/play/spatial.rs) lets Eris
+  choose speed and correct heading toward visible tracks. Player input
+  keeps its direction and speed request. The town's ordinary walkers also
+  remember falls and consult surface grip along their authored routes.
+  Their existing collision, mood and speed limits still apply.
+- WorldQuery supplies actual water depth through Neptune. Powder receives
+  some lookahead. Swimming requires immersion. The wading and stroke
+  controllers set the moving targets. The three local advisers predict
+  joint rotations and the solver corrects contacts once. The models do
+  not predict the next navigation action or solve buoyancy.
+- Each actor owns one route and two sole loads. The bank can be shared.
+  The winter example samples perception at 20 Hz, steps gait at 120 Hz and
+  evaluates adviser poses at the 30 Hz export cadence. The sampler never
+  advances WorldField. The standalone example uses a flat Neptune surface,
+  a designed grade, a local ice response card and a seeded Highland backdrop.
+  The implicit boot load and slide impulse are tuned approximations.
+- The demo stores trail, sole loads, field differences and Eris recall.
+  A field difference needs its exact baseline. These files are diagnostics
+  and do not form a resumable whole-game save. Rendering does not feed state
+  back into the simulation.
+
+## Replay
+
+Supply a local Three.js
+0.160.0 package directory to the offline viewer builder. The resulting page
+contains the library and its license. It makes no network requests.
+
+```sh
+bank="$(mktemp -d)"
+FOREPLAY_ADVISER_DIR="$bank" cargo test --locked \
+  --config 'profile.test.package.foreplay-motion.opt-level=2' \
+  --config 'profile.test.package.foreplay-rehearsal.opt-level=2' \
+  -p foreplay-rehearsal --lib train_adviser_bank -- --ignored --nocapture
+cargo run --locked -p foreplay-showcase --features snowfield --example winter_crossing -- "$bank"
+cargo run --locked -p foreplay-showcase --features snowfield --example winter_crossing -- "$bank" --without-follow
+python3 scripts/winter_replay.py "$bank" /path/to/node_modules/three
+```
+
+The second crossing removes track guidance while leaving terrain and foot
+deformation enabled. It writes a separate control report. The preview uses
+Genny mesh data, eight facial controls, lightweight joint weights and
+simplified clothing. It cannot establish native skin or cloth solver
+performance. The two walkers share one cast mesh with different dyes.
+Body motion is computed in Rust. Camera, lighting, snowflakes and surface
+ripples in the viewer are presentation effects.
+
+## Verification
+
+```sh
+cargo test --locked -p foreplay-gameplay --lib spatial::
+cargo test --locked -p foreplay-eris --lib footing
+cargo test --locked -p foreplay-showcase --features snowfield --lib play::spatial::
+cargo test --locked -p foreplay-showcase --features snowfield --example winter_crossing
+```
+
+
+## Offline inspection
+
+The three standalone tools embed [the shared stylesheet](../../scripts/sexos-glass.css).
+Its panel, widget and selection states follow the editor’s SexOS Dark Glass
+preset. Keyboard focus is visible. Reduced transparency follows the browser’s
+media query. The exported HTML does not track live Silk settings.
+
+```sh
+cargo run --locked -p foreplay-terrain --example ecology_atlas -- terrain-atlas.html
+cargo run --locked -p foreplay-motion --example snow_gait -- snow-gait.html
+```
+
+## Native GPU gallery
+
+After training and exporting into the same `$bank` as above, use a new
+output directory for every run.
+
+```sh
+cargo run --locked -p foreplay-player --bin foreplay-player -- \
+  --winter-gallery "$bank" --gallery "$bank/native"
+```
+
+The player reads local JSON. It does not link the GPL showcase into the
+default player. The exported joints and expressions drive CPU skinning.
+The hardware renderer uses the trial shadow map, multisampling, sky and
+surface shaders. Water attenuation uses the crossing's flat waterline.
+The gallery checks for a hardware adapter and nonuniform opaque GPU
+readback. Seven poses are selected from measured movement, including a
+skid, a duck and a partial water blend. The receipt records the rendered
+frame, triangle count, adviser weights, expression, wind and contact data.
+The gallery tests rendering of a recorded run. For simulation checks, run
+the crossing and its control first. Timings from the separate native
+benchmark describe its four interactive trials only.
+
+[Material and lighting checks](GENERATED_SURFACE_HISTORY.md) cover the
+Fernbank shader and the generated stone and bark paths. Keep all local
+weights, captures, mount paths and gallery output outside version control.

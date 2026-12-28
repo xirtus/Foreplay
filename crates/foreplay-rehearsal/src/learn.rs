@@ -51,6 +51,16 @@ pub fn pairs(sk: &Skeleton, clip: &Clip, most: usize) -> Vec<Pair> {
     out
 }
 
+/// Keep clip boundaries when concatenating training rows. Mirrors and
+/// originals alternate, so a linked predecessor is two slots earlier.
+/// Long gaps from subsampling are unsuitable for short-time supervision.
+pub fn sequence(sk: &Skeleton, clip: &Clip, most: usize) -> impl Iterator<Item = (Pair, bool)> {
+    let dt = clip.len().div_ceil(most).max(1) as f32 / clip.fps;
+    pairs(sk, clip, most).into_iter().enumerate().map(move |(i, pair)| {
+        (pair, i >= 2 && dt > 0.0 && dt <= 0.1)
+    })
+}
+
 /// A move as `n` questions spread over it, and the same in a mirror.
 pub fn looks(sk: &Skeleton, clip: &Clip, n: usize) -> [Vec<[f32; IN]>; 2] {
     let tips = TIPS.map(|n| sk.find(&[n]).unwrap());
@@ -96,6 +106,21 @@ pub fn learn_with_progress(
     cancel: Option<&std::sync::atomic::AtomicBool>,
     on_progress: impl Fn(f32, f32),
 ) -> Instinct {
+    learn_sequence(data, &[], hidden, seconds, sources, cancel, on_progress)
+}
+
+/// Train with the predecessor flags from [`sequence`]. Untagged input keeps
+/// the original independent pose objective.
+pub fn learn_sequence(
+    data: &[Pair],
+    linked: &[bool],
+    hidden: &[usize],
+    seconds: f32,
+    sources: String,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    on_progress: impl Fn(f32, f32),
+) -> Instinct {
+    assert!(linked.is_empty() || linked.len() == data.len());
     let mut d = Dice(0x9E37_79B9_7F4A_7C15);
     let n = data.len() as f32;
     let (mut mean, mut scale) = ([0.0f32; IN], [0.0f32; IN]);
@@ -127,7 +152,9 @@ pub fn learn_with_progress(
         let pick: Vec<usize> = (0..BATCH).map(|_| (d.next() * n) as usize % data.len()).collect();
         let (g, loss) = pick.par_chunks(BATCH / 8).map(|c| {
             let mut g = zero(&net);
-            let l: f32 = c.iter().map(|i| back(&net, &data[*i], &mut g)).sum();
+            let l: f32 = c.iter().enumerate().map(|(slot, &i)| {
+                sample(&net, data, linked, i, slot, &mut g)
+            }).sum();
             (g, l)
         }).reduce(|| (zero(&net), 0.0), |mut a, b| {
             for (x, y) in a.0.iter_mut().zip(&b.0) {
@@ -166,8 +193,12 @@ pub fn learn_with_progress(
     net
 }
 
-/// Adds the slopes for one pair to `g`; returns its error.
-fn back(net: &Instinct, p: &Pair, g: &mut [(Vec<f32>, Vec<f32>)]) -> f32 {
+struct Pass {
+    v: Vec<Vec<f32>>,
+    slope: Vec<Vec<f32>>,
+}
+
+fn forward(net: &Instinct, p: &Pair) -> Pass {
     let mut v: Vec<Vec<f32>> = vec![(0..IN).map(|i| (p.x[i] - net.mean[i]) * net.scale[i]).collect()];
     let mut slope: Vec<Vec<f32>> = vec![];
     let last = net.layers.len() - 1;
@@ -183,12 +214,12 @@ fn back(net: &Instinct, p: &Pair, g: &mut [(Vec<f32>, Vec<f32>)]) -> f32 {
         v.push(o);
         slope.push(s);
     }
-    let mut loss = 0.0;
-    let mut e: Vec<f32> = v[last + 1].iter().zip(&p.y).enumerate().map(|(i, (a, b))| {
-        let w = weight(i / 6);
-        loss += w * (a - b).powi(2) / OUT as f32;
-        2.0 * w * (a - b) / OUT as f32
-    }).collect();
+    Pass { v, slope }
+}
+
+fn accumulate(net: &Instinct, pass: Pass, mut e: Vec<f32>, g: &mut [(Vec<f32>, Vec<f32>)]) {
+    let Pass { v, slope } = pass;
+    let last = net.layers.len() - 1;
     for l in (0..=last).rev() {
         let x = &v[l];
         let (w, _) = &net.layers[l];
@@ -205,6 +236,42 @@ fn back(net: &Instinct, p: &Pair, g: &mut [(Vec<f32>, Vec<f32>)]) -> f32 {
         }
         e = next;
     }
+}
+
+// Spend one extra forward/backward pass per four samples at most. Match
+// the recorded change in joint axes, so a fast nod has a fast target too.
+pub(crate) fn sample(
+    net: &Instinct, data: &[Pair], linked: &[bool], i: usize, slot: usize,
+    g: &mut [(Vec<f32>, Vec<f32>)],
+) -> f32 {
+    let previous = (slot % 4 == 0 && i >= 2 && linked.get(i) == Some(&true)).then(|| &data[i - 2]);
+    back(net, &data[i], previous, g)
+}
+
+fn back(net: &Instinct, p: &Pair, previous: Option<&Pair>, g: &mut [(Vec<f32>, Vec<f32>)]) -> f32 {
+    let current = forward(net, p);
+    let residual = |pass: &Pass, row: &Pair, i: usize| pass.v[net.layers.len()][i] - row.y[i];
+    let mut loss = 0.0;
+    let mut grad = vec![0.0; OUT];
+    for (i, d) in grad.iter_mut().enumerate() {
+        let w = weight(i / 6) / OUT as f32;
+        let r = residual(&current, p, i);
+        loss += w * r * r;
+        *d = 2.0 * w * r;
+    }
+    if let Some(prev) = previous {
+        let before = forward(net, prev);
+        let mut other = vec![0.0; OUT];
+        for i in 0..OUT {
+            let w = 0.5 * weight(i / 6) / OUT as f32;
+            let delta = residual(&current, p, i) - residual(&before, prev, i);
+            loss += w * delta * delta;
+            other[i] = -2.0 * w * delta;
+            grad[i] -= other[i];
+        }
+        accumulate(net, before, other, g);
+    }
+    accumulate(net, current, grad, g);
     loss
 }
 
@@ -585,6 +652,19 @@ mod tests {
         assert_eq!(Instinct::from_bytes(&net.to_bytes()), Some(net));
     }
 
+    #[test]
+    fn temporal_links_stay_in_take_and_on_the_same_side() {
+        let sk = own::skeleton();
+        let clip = own::walk(&own::Style::default());
+        let (data, links): (Vec<_>, Vec<_>) = (0..2).into_par_iter()
+            .flat_map_iter(|_| sequence(&sk, &clip, clip.len())).unzip();
+        for i in 0..data.len() {
+            assert_eq!(links[i], i % (2 * clip.len()) >= 2);
+            if i % 2 == 1 { assert_eq!(data[i - 1].x, mirror(&data[i].x)); }
+        }
+        assert!(sequence(&sk, &clip, 2).all(|(_, link)| !link));
+    }
+
     /// The slopes it learns by are the real ones.
     #[test]
     fn slopes_match_small_steps() {
@@ -592,11 +672,11 @@ mod tests {
         let data = pairs(&sk, &own::walk(&own::Style::default()), 10);
         let mut net = learn(&data, &[6], 0.05, String::new());
         let mut g: Vec<_> = net.layers.iter().map(|l| (vec![0.0; l.0.len()], vec![0.0; l.1.len()])).collect();
-        back(&net, &data[3], &mut g);
+        back(&net, &data[3], Some(&data[1]), &mut g);
         let mut dump = g.clone();
         for (l, i) in [(0, 5), (0, 40), (1, 17)] {
             let old = net.layers[l].0[i];
-            let mut at = |x: f32| { net.layers[l].0[i] = x; back(&net, &data[3], &mut dump) };
+            let mut at = |x: f32| { net.layers[l].0[i] = x; back(&net, &data[3], Some(&data[1]), &mut dump) };
             let slope = (at(old + 0.02) - at(old - 0.02)) / 0.04;
             at(old);
             assert!((slope - g[l].0[i]).abs() < 2e-3 + 0.05 * slope.abs(), "{slope} {}", g[l].0[i]);

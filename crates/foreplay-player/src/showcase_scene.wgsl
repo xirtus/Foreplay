@@ -117,6 +117,18 @@ fn illumination(p: vec3f, ndl: f32) -> f32 {
     let self_light = 0.21 * smoothstep(0.84, 1.0, luminous);
     let color = p.color * (ambient + vec3f(0.54,0.46,0.36)*sun + self_light)
         + vec3f(1.0,0.87,0.67) * (spec * sun + rim);
+    // The crossing's flat Neptune surface is at y=0. Attenuate the part of
+    // the sight line in water, keeping submerged joints visible near shore.
+    if frame.horizon.w < -0.5 && p.world.y < 0.0 {
+        let distance_in_water = min(length(eye), -p.world.y / max(view.y,0.001));
+        let transmit = exp(-distance_in_water * vec3f(2.4,1.25,0.86));
+        let at_surface = p.world.xz + view.xz * distance_in_water;
+        let ripple = sin(dot(at_surface, vec2f(12.,21.))+frame.eye.w*1.8)
+                    *sin(dot(at_surface,vec2f(15.,-8.))-frame.eye.w);
+        let fresnel = 0.025+0.75*pow(1.0-clamp(view.y+ripple*0.09,0.0,1.0),5.0);
+        let river = mix(vec3f(0.055,0.27,0.38),color,transmit);
+        return output_color(mix(river,frame.horizon.xyz,fresnel));
+    }
     let mist = 1.0 - exp(-0.000029 * dot(eye,eye) * frame.sun.w);
     return output_color(mix(color, frame.horizon.xyz, mist));
 }
