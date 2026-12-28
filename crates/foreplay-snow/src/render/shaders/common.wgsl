@@ -26,7 +26,7 @@ struct Mat {
 }
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var height_t: texture_2d<f32>;
-@group(0) @binding(2) var snow_t: texture_2d<f32>; // depth, density, looseness
+@group(0) @binding(2) var snow_t: texture_2d<f32>; // depth, density, looseness, water (+)/crust (-)
 @group(0) @binding(3) var lin_s: sampler;
 @group(0) @binding(4) var<storage, read> bones: array<mat4x4f>;
 @group(2) @binding(0) var<uniform> m: Mat;
