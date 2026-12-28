@@ -43,6 +43,8 @@ pub struct DriverState {
     pub panicked: bool,
     pub belt: bool,
     pub reason: DriverReason,
+    /// Metres traversed along `edge` since entering it (`0.0 <= edge_progress_m < edge_len`).
+    pub edge_progress_m: f32,
 }
 
 impl DriverState {
@@ -92,6 +94,7 @@ impl DriverState {
             panicked,
             belt: drunk < 0.35 && (diligent > 0.25 || u(32) > 0.15),
             reason,
+            edge_progress_m: 0.0,
         }
     }
 
@@ -271,6 +274,8 @@ pub struct MacroTraffic {
     pub supply_delay_events: u32,
     pub resolved_dispatches: u32,
     pub next_incident_id: u32,
+    /// Sub-1800s remainder accumulated across calls for continuous `bad_hours` decay.
+    pub decay_remainder_s: u32,
 }
 
 impl Default for MacroTraffic {
@@ -283,6 +288,7 @@ impl Default for MacroTraffic {
             supply_delay_events: 0,
             resolved_dispatches: 0,
             next_incident_id: 1,
+            decay_remainder_s: 0,
         }
     }
 }
@@ -443,8 +449,10 @@ impl MacroTraffic {
                 i += 1;
             }
         }
-        // 2. Decay circadian bad-hour memory gently (~2 units/hour).
-        let decay = ((dt_seconds / 1800).min(255)) as u8;
+        // 2. Decay circadian bad-hour memory gently (~2 units/hour), accumulating sub-1800s remainders.
+        let total_s = u64::from(self.decay_remainder_s).saturating_add(u64::from(dt_seconds));
+        let decay = (total_s / 1_800).min(255) as u8;
+        self.decay_remainder_s = (total_s % 1_800) as u32;
         if decay > 0 {
             for e in &mut self.edges {
                 e.decay_bad_hours(decay);
@@ -454,45 +462,76 @@ impl MacroTraffic {
         for e in &mut self.edges {
             e.recompute();
         }
-        // 4. Advance drivers strictly along graph neighbors (never teleports across components).
-        let n = self.edges.len();
-        for d in &mut self.drivers {
-            let cur = d.edge as usize;
-            if cur >= n {
-                continue;
-            }
-            let neighbors = graph.edge_neighbors(cur as u32);
-            if neighbors.is_empty() {
-                continue;
-            }
-            let next = if self.edges[cur].congestion > 0.35 || self.edges[cur].hazard_at(hour) > 0.15 {
-                let mut best = cur;
-                let mut best_cost = f32::INFINITY;
-                for &cand in neighbors {
-                    let ci = cand as usize;
-                    if ci >= n {
-                        continue;
-                    }
-                    let e = &self.edges[ci];
-                    let cost = graph.edge_length_m(cand) / e.current_speed_mps() + e.hazard_at(hour) * 40.0;
-                    if cost < best_cost {
-                        best_cost = cost;
-                        best = ci;
-                    }
+        // 4. Advance drivers strictly along graph neighbors scaled by elapsed simulation time.
+        if dt_seconds > 0 {
+            const MAX_HOPS_PER_STEP: usize = 1_024;
+            let n = self.edges.len();
+            for d in &mut self.drivers {
+                if !d.edge_progress_m.is_finite() || d.edge_progress_m < 0.0 {
+                    d.edge_progress_m = 0.0;
                 }
-                best
-            } else {
-                let pick = (d.resident as usize)
-                    .wrapping_add(cur)
-                    .wrapping_add(usize::from(hour))
-                    % neighbors.len();
-                let cand = neighbors[pick] as usize;
-                if cand < n { cand } else { cur }
-            };
-            if next != cur {
-                self.edges[cur].vehicles = self.edges[cur].vehicles.saturating_sub(1);
-                self.edges[next].vehicles = self.edges[next].vehicles.saturating_add(1);
-                d.edge = next as u32;
+                let mut remaining_s = dt_seconds as f32;
+                let mut hops = 0usize;
+                while remaining_s > 0.0 && hops < MAX_HOPS_PER_STEP {
+                    let cur = d.edge as usize;
+                    if cur >= n {
+                        break;
+                    }
+                    let neighbors = graph.edge_neighbors(cur as u32);
+                    if neighbors.is_empty() {
+                        break;
+                    }
+                    let edge_len = graph.edge_length_m(cur as u32);
+                    if !edge_len.is_finite() || edge_len <= 0.0 {
+                        break;
+                    }
+                    let speed = (self.edges[cur].current_speed_mps() * d.urgency_speed_scale())
+                        .max(0.1);
+                    let dist_left = (edge_len - d.edge_progress_m).max(0.0);
+                    let to_exit_s = dist_left / speed;
+                    if remaining_s < to_exit_s {
+                        d.edge_progress_m += speed * remaining_s;
+                        break;
+                    }
+                    remaining_s -= to_exit_s;
+                    let next = if self.edges[cur].congestion > 0.35
+                        || self.edges[cur].hazard_at(hour) > 0.15
+                    {
+                        let mut best = cur;
+                        let mut best_cost = f32::INFINITY;
+                        for &cand in neighbors {
+                            let ci = cand as usize;
+                            if ci >= n {
+                                continue;
+                            }
+                            let e = &self.edges[ci];
+                            let cost = graph.edge_length_m(cand) / e.current_speed_mps()
+                                + e.hazard_at(hour) * 40.0;
+                            if cost < best_cost {
+                                best_cost = cost;
+                                best = ci;
+                            }
+                        }
+                        best
+                    } else {
+                        let pick = (d.resident as usize)
+                            .wrapping_add(cur)
+                            .wrapping_add(usize::from(hour))
+                            % neighbors.len();
+                        let cand = neighbors[pick] as usize;
+                        if cand < n { cand } else { cur }
+                    };
+                    if next != cur {
+                        self.edges[cur].vehicles = self.edges[cur].vehicles.saturating_sub(1);
+                        self.edges[next].vehicles = self.edges[next].vehicles.saturating_add(1);
+                        d.edge = next as u32;
+                        d.edge_progress_m = 0.0;
+                    } else {
+                        d.edge_progress_m = edge_len;
+                        break;
+                    }
+                    hops += 1;
+                }
             }
         }
         for e in &mut self.edges {

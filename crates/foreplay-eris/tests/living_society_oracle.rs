@@ -204,6 +204,67 @@ fn edge_cases_interrupt_saturation_disconnected_graph_and_checksum_sensitivity()
 }
 
 #[test]
+fn step_edges_is_timestep_invariant_and_preserves_sub_half_hour_decay() {
+    let graph = SimpleRoadGraph::ring(16, 2);
+    let make = || {
+        let mut soc = SocietyState::new(&graph, SupplyLedger::new(0, 0, 0, 0));
+        soc.traffic
+            .add_driver(DriverState::from_resident(1, 0, 0, 8, 0.0, 0.0, false, false));
+        soc.traffic.edges[4].bad_hours[((soc.hour % 24) / 3) as usize] = 100;
+        soc
+    };
+    let bin = ((make().hour % 24) / 3) as usize;
+
+    // dt == 0 must not move drivers or decay bad_hours.
+    let mut zero = make();
+    zero.traffic.step_edges(&graph, zero.hour, 0, &mut zero.ledger);
+    assert_eq!(zero.traffic.drivers[0].edge, 0);
+    assert_eq!(zero.traffic.drivers[0].edge_progress_m, 0.0);
+    assert_eq!(zero.traffic.edges[4].bad_hours[bin], 100);
+
+    // 1x 3600s, 60x 60s, and 3600x 1s must produce identical bad_hours decay (100 -> 98)
+    // and identical edge traversal + progress within float rounding.
+    let mut coarse = make();
+    coarse
+        .traffic
+        .step_edges(&graph, coarse.hour, 3_600, &mut coarse.ledger);
+
+    let mut min_step = make();
+    for _ in 0..60 {
+        min_step
+            .traffic
+            .step_edges(&graph, min_step.hour, 60, &mut min_step.ledger);
+    }
+
+    let mut sec_step = make();
+    for _ in 0..3_600 {
+        sec_step
+            .traffic
+            .step_edges(&graph, sec_step.hour, 1, &mut sec_step.ledger);
+    }
+
+    assert_eq!(coarse.traffic.edges[4].bad_hours[bin], 98);
+    assert_eq!(min_step.traffic.edges[4].bad_hours[bin], 98);
+    assert_eq!(sec_step.traffic.edges[4].bad_hours[bin], 98);
+    assert_eq!(coarse.traffic.decay_remainder_s, 0);
+    assert_eq!(min_step.traffic.decay_remainder_s, 0);
+    assert_eq!(sec_step.traffic.decay_remainder_s, 0);
+
+    assert_eq!(min_step.traffic.drivers[0].edge, coarse.traffic.drivers[0].edge);
+    assert_eq!(sec_step.traffic.drivers[0].edge, coarse.traffic.drivers[0].edge);
+    assert!(
+        (min_step.traffic.drivers[0].edge_progress_m - coarse.traffic.drivers[0].edge_progress_m)
+            .abs()
+            < 0.5
+    );
+    assert!(
+        (sec_step.traffic.drivers[0].edge_progress_m - coarse.traffic.drivers[0].edge_progress_m)
+            .abs()
+            < 1.0
+    );
+}
+
+#[test]
 fn real_60_day_determinism_and_10k_resident_1day_bench() {
     // Part A: True 60 days (1,440 hours) determinism check.
     let g_small = SimpleRoadGraph::ring(64, 4);

@@ -140,6 +140,7 @@ impl SocietyState {
         mix(&mut h, &self.traffic.late_shift_events.to_le_bytes());
         mix(&mut h, &self.traffic.supply_delay_events.to_le_bytes());
         mix(&mut h, &self.traffic.resolved_dispatches.to_le_bytes());
+        mix(&mut h, &self.traffic.decay_remainder_s.to_le_bytes());
 
         mix(&mut h, &(self.traffic.edges.len() as u64).to_le_bytes());
         for e in &self.traffic.edges {
@@ -163,6 +164,7 @@ impl SocietyState {
             mix(&mut h, &d.drunk.to_bits().to_le_bytes());
             mix(&mut h, &d.tired.to_bits().to_le_bytes());
             mix(&mut h, &[u8::from(d.late), u8::from(d.panicked), u8::from(d.belt), d.reason as u8]);
+            mix(&mut h, &d.edge_progress_m.to_bits().to_le_bytes());
         }
         mix(&mut h, &(self.traffic.dispatches.len() as u64).to_le_bytes());
         for d in &self.traffic.dispatches {
