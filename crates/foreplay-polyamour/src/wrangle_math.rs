@@ -245,20 +245,68 @@ impl Fn1 {
     }
 }
 
+/// Exact IEEE-754 truncated remainder `a - b * trunc(a / b)` (returning `0.0` when `|b| <= 1e-12`
+/// or either operand is non-finite), computed in pure `f32` so CPU and WGSL agree bit-for-bit.
+///
+/// Uses single-rounding `fma` with a one-step correction when `exp(a) - exp(b) <= 22` (where
+/// `trunc(x / y)` is within `±1` of the exact integer quotient and the residual fits in 24 bits),
+/// and exact exponent-aligned binary subtraction for larger ratios so `1e8 % 0.1` never loses
+/// integer quotient bits.
+#[inline]
+fn rem(a: f32, b: f32) -> f32 {
+    let x0 = a.abs();
+    let y = b.abs();
+    if !a.is_finite() || !b.is_finite() || !(y > 1e-12) {
+        return 0.0;
+    }
+    if x0 == 0.0 {
+        return 0.0;
+    }
+    if x0 < y {
+        return a;
+    }
+    let xb = x0.to_bits();
+    let yb = y.to_bits();
+    let ex = (xb >> 23) & 0xFF;
+    let ey = (yb >> 23) & 0xFF;
+    let mut x = x0;
+    if ex - ey <= 22 {
+        let q = (x / y).trunc();
+        x = (-y).mul_add(q, x);
+        if x < 0.0 {
+            x += y;
+        } else if x >= y {
+            x -= y;
+        }
+    } else {
+        let y_mant = yb & 0x007F_FFFF;
+        for _ in 0..168 {
+            if x < y {
+                break;
+            }
+            let cx = (x.to_bits() >> 23) & 0xFF;
+            let mut s = f32::from_bits((cx << 23) | y_mant);
+            if s > x {
+                s *= 0.5;
+            }
+            x -= s;
+        }
+    }
+    if x == 0.0 {
+        0.0
+    } else if a < 0.0 {
+        -x
+    } else {
+        x
+    }
+}
+
 impl Fn2 {
     pub fn eval(self, a: f32, b: f32) -> f32 {
         match self {
             Self::Pow => pow(a, b),
             Self::Atan2 => atan2(a, b),
-            Self::Rem => {
-                // Single-rounding FMA matches WGSL `fma(-b, trunc(a / b), a)` and avoids Metal
-                // contracting `a - b * trunc(a / b)` differently from unfused CPU arithmetic.
-                if b.abs() > 1e-12 {
-                    (-b).mul_add((a / b).trunc(), a)
-                } else {
-                    0.0
-                }
-            }
+            Self::Rem => rem(a, b),
         }
     }
 
@@ -394,8 +442,32 @@ fn w_atan2(y: f32, x: f32) -> f32 {
 }
 
 fn w_rem(a: f32, b: f32) -> f32 {
-\tif (abs(b) <= 1e-12) { return 0.0; }
-\treturn fma(-b, trunc(a / b), a);
+\tvar x = abs(a);
+\tlet y = abs(b);
+\tlet xb = bitcast<u32>(x);
+\tlet yb = bitcast<u32>(y);
+\tlet ex = (xb >> 23u) & 0xFFu;
+\tlet ey = (yb >> 23u) & 0xFFu;
+\tif (ex == 0xFFu || ey == 0xFFu || !(y > 1e-12)) { return 0.0; }
+\tif (x == 0.0) { return 0.0; }
+\tif (x < y) { return a; }
+\tif (ex - ey <= 22u) {
+\t\tlet q = trunc(x / y);
+\t\tx = fma(-y, q, x);
+\t\tif (x < 0.0) { x = x + y; }
+\t\telse if (x >= y) { x = x - y; }
+\t} else {
+\t\tlet y_mant = yb & 0x007FFFFFu;
+\t\tfor (var i: u32 = 0u; i < 168u; i = i + 1u) {
+\t\t\tif (x < y) { break; }
+\t\t\tlet cx = (bitcast<u32>(x) >> 23u) & 0xFFu;
+\t\t\tvar s = bitcast<f32>((cx << 23u) | y_mant);
+\t\t\tif (s > x) { s = s * 0.5; }
+\t\t\tx = x - s;
+\t\t}
+\t}
+\tif (x == 0.0) { return 0.0; }
+\treturn select(x, -x, a < 0.0);
 }
 
 fn w_pcg(v: u32) -> u32 {
