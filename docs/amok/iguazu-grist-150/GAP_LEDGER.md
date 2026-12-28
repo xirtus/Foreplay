@@ -2,7 +2,7 @@
 
 - **Auditor:** Fresh zero-shared-history `GAP_AUDITOR`
 - **Branch / Base:** `gemini/iguazu-grist-amok` vs `8f18955a9`
-- **Worktree:** `/Users/xmacbookm5/Projects/deluxeSoftware/foreplay-iguazu-amok`
+- **Worktree:** `foreplay-iguazu-amok`
 - **Scope:** `grist.wgsl`, `grist.rs`, `lib.rs`, `tests.rs`, `grist_crystal_live.rs`, `receipt.json`, `git status` / `git diff --stat 8f18955a9`, cross-checked against `matsynth@8b407c5` (`src/grist_bridge.rs`, `src/shaders/grist_crystal_pack.wgsl`, `src/shaders/grist_crystal_draw.wgsl`) and `crates/foreplay-sand/src/render/mod.rs`.
 - **Verification mode:** Static audit + image inspection only (no `cargo build/test` executed).
 

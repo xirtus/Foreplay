@@ -330,7 +330,7 @@ jobs:
             local serial_args=()
             for p in "${crate_list[@]}"; do
               case "$p" in
-                foreplay-render|foreplay-rays-gate|foreplay-editor|foreplay-player)
+                foreplay-render|foreplay-rays-gate|foreplay-editor|foreplay-player|foreplay-iguazu)
                   serial_args+=(-p "$p")
                   ;;
                 *)
@@ -343,7 +343,7 @@ jobs:
             fi
             if [ "${#serial_args[@]}" -gt 0 ]; then
               # Mesa lavapipe (libvulkan_lvp.so) segfaults under concurrent wgpu device
-              # create/destroy threads across foreplay-{render,rays-gate,editor,player};
+              # create/destroy threads across foreplay-{render,rays-gate,editor,player,iguazu};
               # serialize libtest threads while LP_NUM_THREADS=2 still saturates the
               # 2-vCPU runner per dispatch.
               cargo test --locked --lib --no-fail-fast "${serial_args[@]}" -- --test-threads=1

@@ -2,7 +2,7 @@
 
 - **Plan Source:** `M-OUT-5` adapted `GO` (from `#1056` PR `#1142` scout probe + user `/amok`).
 - **Status:** COMPLETE (`0 P0 / 0 P1` open)
-- **Worktree:** `/Users/xmacbookm5/Projects/deluxeSoftware/foreplay-iguazu-amok` (`gemini/iguazu-grist-amok`, off `origin/master` @ `8f18955a9`)
+- **Worktree:** `foreplay-iguazu-amok` (`gemini/iguazu-grist-amok`, off `origin/master` @ `8f18955a9`)
 - **Critical Path:** `S0 (contract + scan) -> S1 (foreplay-iguazu) -> S2 (grist_crystal_live ablation) -> S3 (GAP_AUDITOR + Kintsugi fixes) -> S4 (review.html + PR)`
 - **Final Verified Delta (`docs/design/grist-crystal-live/receipt.json`, `Apple M5` Metal, `1280x720`, `4` warmup / `16` timed):**
   - `LEGACY`: `2×Grist + 2×out_grains` (`262,144` cap) = **`16.00 MiB`** grain VRAM (`16.61 MiB` total), `2` pack dispatches (`p50 0.0338 ms`), `2` draws, `total_p50 = 3.4978 ms` (`min 3.2775 ms`, `p99 4.4097 ms`).
