@@ -940,6 +940,17 @@ impl Field {
         }
         1
     }
+    /// Render texture `.w` channel: positive liquid fraction, negative refrozen crust fraction.
+    #[inline(always)]
+    pub(crate) fn wet_channel(&self, k: usize) -> f32 {
+        if !self.liq.is_empty() && self.liq[k] > 0.0 {
+            self.liq[k]
+        } else if !self.ice.is_empty() {
+            -self.ice[k]
+        } else {
+            0.0
+        }
+    }
     /// Uniform snowfall in kg/m2 on a few random tiles per call, so the trails slowly soften.
     pub fn snowfall(&mut self, kg_m2: f32, rng: &mut Rng, tiles: usize) {
         let Grid { gn, nt, .. } = self.g;
@@ -960,6 +971,132 @@ impl Field {
             }
             self.dirty[t] = 1;
         }
+    }
+    /// 5-tap upwind horizon shelter factor (Winstral-style slope along `(-ux, -uz)` upwind ray).
+    fn lee_shelter(&self, i: usize, j: usize, ux: f32, uz: f32, wind_k: f32) -> f32 {
+        const TAPS: [f32; 5] = [0.06, 0.12, 0.24, 0.48, 0.80];
+        let Grid { gn, cell, .. } = self.g;
+        let y0 = self.ground[j * gn + i] + self.h[j * gn + i];
+        let (mut sum_s, mut max_s) = (0.0f32, -1.0f32);
+        for (ti, &base_d) in TAPS.iter().enumerate() {
+            let d = base_d.max(cell * (ti + 1) as f32);
+            let si = (i as f32 + ux * d / cell)
+                .round()
+                .clamp(0.0, (gn - 1) as f32) as usize;
+            let sj = (j as f32 + uz * d / cell)
+                .round()
+                .clamp(0.0, (gn - 1) as f32) as usize;
+            let sk = sj * gn + si;
+            let s = clamp((self.ground[sk] + self.h[sk] - y0) / d, -1.0, 2.0);
+            sum_s += s;
+            max_s = max_s.max(s);
+        }
+        let occ = 0.5 * (sum_s * 0.2) + 0.5 * max_s;
+        clamp(1.0 + 3.0 * wind_k * occ, 0.25, 4.0)
+    }
+    /// Mass-conserving snowfall in kg/m2 (field average) with 5-tap upwind lee-shelter weighting.
+    /// `wind` is horizontal velocity `[wx, wz]` in m/s blowing toward `(wx, wz)`. When `tiles >= nt * nt`,
+    /// every tile is swept once; otherwise `tiles` random tiles are chosen. Zero wind keeps the
+    /// uniform noise pattern of [`Self::snowfall`] while strictly conserving mass. Returns exact kg added.
+    pub fn snowfall_wind(
+        &mut self,
+        kg_m2: f32,
+        rng: &mut Rng,
+        tiles: usize,
+        wind: [f32; 2],
+    ) -> f64 {
+        if !kg_m2.is_finite() || kg_m2 <= 0.0 || tiles == 0 {
+            return 0.0;
+        }
+        let Grid { gn, nt, area, .. } = self.g;
+        let n_tiles = nt * nt;
+        if n_tiles == 0 {
+            return 0.0;
+        }
+        let picked: Vec<usize> = if tiles >= n_tiles {
+            (0..n_tiles).collect()
+        } else {
+            (0..tiles).map(|_| rng.u() as usize % n_tiles).collect()
+        };
+        let speed2 = wind[0] * wind[0] + wind[1] * wind[1];
+        let (use_wind, ux, uz, wind_k) = if speed2.is_finite() && speed2 > 1e-8 {
+            let speed = speed2.sqrt();
+            (
+                true,
+                -wind[0] / speed,
+                -wind[1] / speed,
+                clamp(speed / 4.0, 0.0, 1.0),
+            )
+        } else {
+            (false, 0.0, 0.0, 0.0)
+        };
+        let mut weights = vec![0.0f32; picked.len() * TILE * TILE];
+        let mut w_sum = 0.0f64;
+        for (p_idx, &t) in picked.iter().enumerate() {
+            let (ti, tj) = (t % nt, t / nt);
+            let base = p_idx * TILE * TILE;
+            for j in tj * TILE..(tj + 1) * TILE {
+                for i in ti * TILE..(ti + 1) * TILE {
+                    let shelter = if use_wind {
+                        self.lee_shelter(i, j, ux, uz, wind_k)
+                    } else {
+                        1.0
+                    };
+                    let w = (0.5 + h2(i as i32, j as i32)) * shelter;
+                    weights[base + (j - tj * TILE) * TILE + (i - ti * TILE)] = w;
+                    w_sum += w as f64;
+                }
+            }
+        }
+        if w_sum <= 0.0 {
+            return 0.0;
+        }
+        let rho = (props(self.temp).fresh_rho * 0.8) as f64;
+        let total_kg_m2 = kg_m2 as f64 * (gn * gn) as f64;
+        let area64 = area as f64;
+        let mut added = 0.0f64;
+        for (p_idx, &t) in picked.iter().enumerate() {
+            let (ti, tj) = (t % nt, t / nt);
+            let base = p_idx * TILE * TILE;
+            for j in tj * TILE..(tj + 1) * TILE {
+                for i in ti * TILE..(ti + 1) * TILE {
+                    let k = j * gn + i;
+                    let w = weights[base + (j - tj * TILE) * TILE + (i - ti * TILE)] as f64;
+                    let dm_m2 = total_kg_m2 * (w / w_sum);
+                    let dh = dm_m2 / rho;
+                    let h0 = self.h[k] as f64;
+                    let m0 = h0 * self.rho[k] as f64;
+                    let nh = h0 + dh;
+                    if nh > 0.0 {
+                        let r1 = ((m0 + dm_m2) / nh) as f32;
+                        let h1 = nh as f32;
+                        added += (h1 as f64 * r1 as f64 - m0) * area64;
+                        self.rho[k] = r1;
+                        self.h[k] = h1;
+                        self.loose[k] *= 0.98;
+                    }
+                }
+            }
+            self.dirty[t] = 1;
+        }
+        added
+    }
+}
+
+/// Signed IEEE-754 binary16 encoding; NaN and magnitudes below the smallest normal half become zero,
+/// and finite rounding saturates at ±65504.0 (`0x7bff` / `0xfbff`).
+pub(crate) fn half(x: f32) -> u16 {
+    if x.is_nan() {
+        return 0;
+    }
+    let sign = ((x.to_bits() >> 16) & 0x8000) as u16;
+    let b = x.abs().to_bits();
+    let e = (b >> 23) as i32 - 112;
+    if e <= 0 {
+        0
+    } else {
+        let mag = (((e as u32) << 10) | ((b >> 13) & 0x3ff)).min(0x7bff) + ((b >> 12) & 1);
+        sign | mag.min(0x7bff) as u16
     }
 }
 
