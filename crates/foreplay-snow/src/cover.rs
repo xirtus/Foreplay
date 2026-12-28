@@ -476,6 +476,24 @@ impl Cover {
         })
     }
 
+    /// Press a shared [`foreplay_ground::GroundContact`] event into the snow cover.
+    ///
+    /// Ignores zero-load or degenerate-footprint contacts.
+    pub fn apply_contact(&mut self, land: &impl Land, contact: &foreplay_ground::GroundContact) {
+        let [ax, az] = contact.half;
+        if !(ax > 0.0 && az > 0.0 && contact.kpa > 0.0) {
+            return;
+        }
+        let plank = Plank {
+            x: contact.at[0],
+            z: contact.at[1],
+            along: (contact.heading.cos(), contact.heading.sin()),
+            half: ax,
+            wide: az,
+        };
+        self.press(land, &plank, contact.kpa);
+    }
+
     /// Press a plank into the snow with a pressure (kPa). Packs, never removes. A roof over a hollow may break under it.
     pub fn press(&mut self, land: &impl Land, p: &Plank, kpa: f32) {
         if self.bears(land, p, kpa) > 0 {
@@ -841,6 +859,17 @@ mod tests {
         let (now, was) = s.mass(&crack);
         println!("then {more:.0} kg; {now:.1} of {was:.1}");
         assert!(more > 1.1 * kg && (now / was - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn cover_apply_contact_compacts_and_ignores_empty() {
+        let mut s = Cover::new(0.05);
+        let before = s.top(&powder, 0.0, 0.0);
+        s.apply_contact(&powder, &foreplay_ground::GroundContact::foot([0.0, 0.0], 0.0, [0.14, 0.05], 0.0));
+        s.apply_contact(&powder, &foreplay_ground::GroundContact::foot([0.0, 0.0], 0.0, [0.0, 0.05], 40.0));
+        assert_eq!(s.top(&powder, 0.0, 0.0), before);
+        s.apply_contact(&powder, &foreplay_ground::GroundContact::foot([0.0, 0.0], 0.4, [0.14, 0.05], 20.0));
+        assert!(s.top(&powder, 0.0, 0.0) < before);
     }
 
     #[test]
