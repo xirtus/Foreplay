@@ -140,8 +140,16 @@ def main():
             data["count"] = len(captures)
         elif name == "winter":
             run(name, player, ["--winter-gallery", args.winter.resolve(), "--gallery", folder])
-            check(json.loads((folder / "receipt.json").read_text()), "no winter receipt")
+            winter = json.loads((folder / "receipt.json").read_text())
             frames = ["land", "powder", "branch", "ice", "river", "swim", "face"]
+            check(winter["renderer"] == "foreplay-snow/fine" and 0 < winter["cell_m"] <= 0.02001,
+                  "expected the Fine Snowfield renderer")
+            check(winter["cabin_groups"] == 6, "regenerate the crossing with Polyamour materials")
+            poses = winter["frames"]
+            check(sorted(p["view"] for p in poses) == sorted(frames), "incomplete winter poses")
+            check(all(p["firs"] > 0 and p["actor_triangles"] > 0 for p in poses),
+                  "missing Snowfield grove or cast")
+            data.update({k: winter[k] for k in ("renderer", "cell_m", "cabin_groups")})
         elif name == "benchmark":
             text = run(name, player, ["--benchmark-showcase", "--frames", str(args.frames), *style])
             bench = record(text, "foreplay.trial.bench/1")

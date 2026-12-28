@@ -84,6 +84,7 @@ impl Bank {
         let mut rgb = Vec::new();
         let mut tri = Vec::new();
         let mut plants = Vec::new();
+        let mut snow_depth = Vec::new();
         let map = &self.0;
         let mut zs: Vec<f32> = (-36..=132).map(|z| z as f32 * 0.25).collect();
         for i in 0..4 {
@@ -116,7 +117,9 @@ impl Bank {
                 } else {
                     [0.78, 0.87, 0.96]
                 };
-                y += depth(z) + side * (0.16 + 0.15 * sun);
+                let cover = depth(z) + side * (0.16 + 0.15 * sun);
+                snow_depth.push(cover);
+                y += cover;
                 pos.extend([x, y, z]);
                 let c = Vec3::from_array(tint).lerp(Vec3::new(0.76, 0.83, 0.94), side)
                     * (0.82 + 0.18 * sun - 0.26 * tree);
@@ -141,7 +144,7 @@ impl Bank {
                 }
             }
         }
-        json!({"pos":pos,"rgb":rgb,"tri":tri,"plants":plants,"branch":[0.,road(LIMB)+1.63,LIMB],"cabin":[0.,road(0.),-2.65]})
+        json!({"snow_depth":snow_depth,"pos":pos,"rgb":rgb,"tri":tri,"plants":plants,"branch":[0.,road(LIMB)+1.63,LIMB],"cabin":[0.,road(0.),-2.65]})
     }
 }
 impl WorldQuery for Bank {

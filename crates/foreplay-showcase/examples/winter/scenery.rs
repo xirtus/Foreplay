@@ -5,9 +5,11 @@
 use bevy_math::Vec3;
 use foreplay_flora::garden::{BarkSite, LandLod, LandPlant, Season, Style, Tissue};
 use foreplay_quarry::{Lithology, StoneSpec, quarry};
-use foreplay_snow::{Detail, Snow, play::env::Env};
 use foreplay_terrain::landform::GameMap;
 use serde_json::{Value, json};
+
+#[path = "architecture.rs"]
+mod architecture;
 
 #[derive(Default)]
 struct Mesh {
@@ -73,10 +75,10 @@ fn grove(map: &GameMap) -> BarkSite {
     }
 }
 
-fn fir(map: &GameMap) -> Mesh {
+fn fir(site: BarkSite) -> Mesh {
     let mut style = Style::new(LandPlant::Fir);
     style.season = Season::Winter;
-    style.bark_site = grove(map);
+    style.bark_site = site;
     let tree = style.grow_within(465, LandLod::Distant, 12000);
     let mut mesh = Mesh::default();
     for v in tree.vertices {
@@ -124,32 +126,6 @@ fn rock() -> Mesh {
         mesh.push(v.pos.into(), c.lerp(Vec3::new(0.76, 0.84, 0.93), snow));
     }
     mesh.tri = lod.indices.clone();
-    mesh
-}
-
-fn cabin() -> Mesh {
-    let mut snow = Snow::new(Detail::BROWSER);
-    snow.f.thaw = 1.0;
-    snow.reset(-5.0);
-    let env = Env::new(&mut snow);
-    let mut mesh = Mesh::default();
-    let [wood, stone, panes, roof, _ice] = env.cabin_meshes();
-    let origin = Vec3::new(-7.0, snow.f.ground_h(-7.0, -11.9), -14.1);
-    // Small icicles have a high triangle cost and are subpixel at replay distance.
-    for (k, part) in [wood, stone, panes, roof].into_iter().enumerate() {
-        let base = (mesh.pos.len() / 3) as u32;
-        for v in part.v.chunks_exact(8) {
-            let p = Vec3::new(v[0], v[1], v[2]) - origin;
-            let c = match k {
-                0 => Vec3::new(0.27, 0.165, 0.095) * v[7],
-                1 => Vec3::new(0.20, 0.20, 0.21) * v[7],
-                2 => Vec3::new(1.0, 0.59, 0.21),
-                _ => Vec3::new(0.80, 0.88, 0.98) * (0.84 + 0.16 * v[6].clamp(0.0, 1.0)),
-            };
-            mesh.push(p, c);
-        }
-        mesh.tri.extend(part.i.iter().map(|&i| base + i));
-    }
     mesh
 }
 
@@ -210,5 +186,12 @@ fn sack() -> Mesh {
 
 /// Export once per replay. The client can instance each prototype many times.
 pub fn scenery(map: &GameMap) -> Value {
-    json!({"tree":fir(map).export(),"rock":rock().export(),"cabin":cabin().export(),"bag":sack().export(),"branch":branch().export()})
+    let site = grove(map);
+    json!({
+        "tree":fir(site).export(),
+        "rock":rock().export(),
+        "cabin":architecture::cabin(site),
+        "bag":sack().export(),
+        "branch":branch().export()
+    })
 }

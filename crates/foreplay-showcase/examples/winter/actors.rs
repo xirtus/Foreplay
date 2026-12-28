@@ -24,6 +24,7 @@ struct Mesh {
     color: Vec<Vec3>,
     indices: Vec<u32>,
     remap: Vec<Vec<u32>>,
+    material: Vec<u8>,
 }
 
 impl Mesh {
@@ -210,13 +211,20 @@ pub fn export() -> Value {
         });
     }
     let mut mesh = Mesh::default();
-    let mut scale = 1.0;
+    let mut scale = 0.42;
     for _ in 0..12 {
         mesh = Mesh::default();
         for part in &parts {
+            let kind = match mesh.remap.len() {
+                i if i == head_part => 2,     // skin
+                i if i == head_part + 1 => 1, // eyes
+                i if i == head_part + 2 => 3, // hair
+                _ => 0,                       // cloth
+            };
             mesh.append(part, scale);
+            mesh.material.resize(mesh.pos.len(), kind);
         }
-        if mesh.indices.len() <= 60000 {
+        if mesh.indices.len() <= 300_000 {
             break;
         }
         scale *= 1.12;
@@ -286,14 +294,14 @@ pub fn export() -> Value {
             .flat_map(|p| p.to_array().map(|x| (x * 10000.).round() / 10000.))
             .collect::<Vec<_>>()
     };
-    assert!(mesh.indices.len() <= 60000 && !mesh.indices.is_empty());
+    assert!(mesh.indices.len() <= 300_000 && !mesh.indices.is_empty());
     assert!(mesh.pos.iter().all(|p| p.is_finite()));
     assert!(
         weights
             .chunks_exact(4)
             .all(|w| (w.iter().sum::<f32>() - 1.).abs() < 1e-5)
     );
-    json!({"morphs":morphs,"name":name,"positions":packed(mesh.pos),"colors":packed(mesh.color),"indices":mesh.indices,"joints":joints,"weights":weights,"inverseBind":inverse,"names":build.sk.names})
+    json!({"material":mesh.material,"morphs":morphs,"name":name,"positions":packed(mesh.pos),"colors":packed(mesh.color),"indices":mesh.indices,"joints":joints,"weights":weights,"inverseBind":inverse,"names":build.sk.names})
 }
 
 /// Genny muscle controls. Each endpoint is sampled independently of time.

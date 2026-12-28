@@ -104,12 +104,17 @@ cargo run --locked -p foreplay-player --bin foreplay-player -- \
 
 The player reads local JSON. It does not link the GPL showcase into the
 default player. The exported joints and expressions drive CPU skinning.
-The hardware renderer uses the trial shadow map, multisampling, sky and
-surface shaders. Water attenuation uses the crossing's flat waterline.
+The player uses the Fine Snowfield renderer with two sun shadow maps,
+contact shadows, HDR and AgX. It samples the exported terrain and cover
+onto a two-centimetre field, applies the recorded steps with `stamp_foot`,
+and grows snow-laden firs at selected vegetation sites. Polyamour supplies
+the cabin. Wet surfaces use a flat waterline with optical attenuation
+and sky reflections. These captures visualize recorded movement. The
+Snowfield impressions do not feed back into the recorded foot solver.
 The gallery checks for a hardware adapter and nonuniform opaque GPU
 readback. Seven poses are selected from measured movement, including a
 skid, a duck and a partial water blend. The receipt records the rendered
-frame, triangle count, adviser weights, expression, wind and contact data.
+frame, actor triangle count, fir count, adviser weights, expression, wind and contact data.
 The gallery tests rendering of a recorded run. For simulation checks, run
 the crossing and its control first. Timings from the separate native
 benchmark describe its four interactive trials only.

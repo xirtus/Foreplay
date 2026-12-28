@@ -18,6 +18,7 @@ path = "src/main.rs"
 gpl-showcase-genny = ["dep:foreplay-showcase"]
 
 [dependencies]
+foreplay-snow = { path = "../foreplay-snow", features = ["play"] }
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-assets = { path = "../foreplay-assets" }
 foreplay-persona = { path = "../foreplay-persona" }
