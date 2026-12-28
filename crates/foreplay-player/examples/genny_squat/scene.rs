@@ -8,9 +8,9 @@ use foreplay_anatomy::pose::{
 use foreplay_anatomy::rigged::fit_dna;
 use foreplay_anatomy::{AnatomyAsset, AnatomyDna, generate_anatomy};
 use foreplay_motion::face_instinct::FaceInstinct;
-use foreplay_people::{LooseGarment, Person, Piece};
 use foreplay_people::inner_body::{BodyScan, Tissue};
 use foreplay_people::inner_rig::InnerRig;
+use foreplay_people::{LooseGarment, Person, Piece};
 use foreplay_persona::face_cast::{CAST_SETS, cast_person};
 use foreplay_player::living_runtime::LivingPlayerActor;
 use foreplay_render::anatomy::{
@@ -20,6 +20,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::draw::{Mesh, Vertex};
+use super::seat::{self, ContactMetrics, Seat};
 pub const DT: f32 = 1.0 / 60.0;
 pub const WARMUP: u32 = 20;
 pub const DESCENT: u32 = 60;
@@ -102,6 +103,8 @@ pub struct Scene {
     pub heart_bpm: f32,
     pub transfer_ms: f64,
     pub tissue_valid: bool,
+    pub seat: Option<Seat>,
+    pub contact: Option<ContactMetrics>,
 }
 
 fn xyz(point: [f32; 4]) -> [f32; 3] {
@@ -112,7 +115,14 @@ fn posed_feet(asset: &AnatomyAsset, feet: [usize; 2], mats: &[Affine]) -> [Vec3;
     feet.map(|i| Vec3::from_array(affine_point(&mats[i], xyz(asset.bones()[i].head))))
 }
 
-fn squat(asset: &AnatomyAsset, feet: [usize; 2], depth: f32, planted: bool) -> PoseSpec {
+fn squat(
+    asset: &AnatomyAsset,
+    feet: [usize; 2],
+    depth: f32,
+    planted: bool,
+    chair: bool,
+    relaxation: f32,
+) -> PoseSpec {
     let phase = 24.0 * depth;
     let mut pose = protocol_pose(asset, ProtocolPose::Squat { frame: phase });
     let t = depth * depth * (3.0 - 2.0 * depth);
@@ -123,9 +133,18 @@ fn squat(asset: &AnatomyAsset, feet: [usize; 2], depth: f32, planted: bool) -> P
         // The added shin rotation and its opposite at the ankle keep the
         // foot flat. These angles are a demonstration pose, not a gait fit.
         let sagittal = [1.0, 0.0, 0.0];
-        pose.rotate_sym("tibia", sagittal, 12.0 * t);
-        pose.rotate_sym("talus", sagittal, -12.0 * t);
-        pose.rotate("lumbar_1", sagittal, 28.0 * t);
+        if chair {
+            let (thigh, shin, pitch) = seat::supported_angles(relaxation);
+            pose.rotate("root", sagittal, pitch * t);
+            pose.rotate_sym("femur", sagittal, (thigh - pitch + 90.0) * t);
+            pose.rotate_sym("tibia", sagittal, (shin - thigh - 90.0) * t);
+            pose.rotate_sym("talus", sagittal, -shin * t);
+            pose.rotate("lumbar_1", sagittal, seat::trunk_degrees(t) - pitch * t);
+        } else {
+            pose.rotate_sym("tibia", sagittal, 12.0 * t);
+            pose.rotate_sym("talus", sagittal, -12.0 * t);
+            pose.rotate("lumbar_1", sagittal, 28.0 * t);
+        }
         let mats = skinning_matrices(asset, &pose).expect("named squat bones are present");
         let now = posed_feet(asset, feet, &mats);
         let rest = feet.map(|i| Vec3::from_array(xyz(asset.bones()[i].head)));
@@ -206,14 +225,7 @@ impl Scene {
                         .map(|tri| [tri[0], tri[1], tri[2]])
                         .collect(),
                 };
-                (
-                    body,
-                    anatomy,
-                    ground,
-                    height,
-                    Mesh::empty(),
-                    Some(smoother),
-                )
+                (body, anatomy, ground, height, Mesh::empty(), Some(smoother))
             }
         };
         let mut actor = LivingPlayerActor::default();
@@ -265,7 +277,17 @@ impl Scene {
             heart_bpm: 0.0,
             transfer_ms: 0.0,
             tissue_valid: true,
+            seat: None,
+            contact: None,
         })
+    }
+
+    pub fn enable_chair(&mut self) -> Result<(), String> {
+        let Body::V5(model) = &self.body else {
+            return Err("chair contact requires the V5 character".into());
+        };
+        self.seat = Some(model.chair());
+        Ok(())
     }
 
     pub fn step(
@@ -274,10 +296,20 @@ impl Scene {
         queue: &wgpu::Queue,
         depth: f32,
         view: View,
-        planted: bool,
+        corrected: bool,
         query: Option<(&wgpu::QuerySet, u32, u32)>,
     ) -> Result<(), String> {
-        let mut pose = squat(self.genny.asset(), self.feet, depth, planted);
+        let chair = self.seat.is_some();
+        let planted = chair || corrected;
+        let relaxation = self.seat.as_ref().map_or(0.0, Seat::relaxation);
+        let mut pose = squat(
+            self.genny.asset(),
+            self.feet,
+            depth,
+            planted,
+            chair,
+            relaxation,
+        );
         if self.family == Family::V5 {
             // The external V5 rest shape already has arms down. The GPU T-pose
             // cage supplies lower-body tissue; V5 keeps its native arm rig.
@@ -340,17 +372,34 @@ impl Scene {
 
         match &mut self.body {
             Body::V5(model) => {
-                let (mats, slip, vertical) = model.pose(depth, planted);
+                let (mats, slip, vertical) = model.pose(depth, planted, chair, relaxation);
                 self.ankle_slip_mm = slip;
                 self.ankle_height_mm = vertical;
-                self.sole_clearance_mm =
-                    model.skin(&mats, &living.face.muscles, &correction, &mut self.skin);
+                (self.sole_clearance_mm, self.contact) = model.skin(
+                    &mats,
+                    &living.face.muscles,
+                    &correction,
+                    &mut self.skin,
+                    self.seat.as_mut().map(|seat| (seat, corrected)),
+                );
+                if let Some(metrics) = self.contact.as_mut() {
+                    model.record_pelvis_shift(depth, &mats, metrics);
+                }
                 if view != View::Skin {
                     model.cutaway(
                         &mats,
                         &mut self.bones,
                         (view == View::Cutaway).then_some(&mut self.inside),
                     );
+                    if let Some((seat, metrics)) = self.seat.as_mut().zip(self.contact.as_mut()) {
+                        metrics.bone_penetration_mm = Some(seat.measure(&self.bones).0);
+                        if view == View::Cutaway {
+                            if corrected {
+                                seat.deform(&mut self.inside, false);
+                            }
+                            metrics.muscle_penetration_mm = Some(seat.measure(&self.inside).0);
+                        }
+                    }
                 }
             }
             Body::Cast {
@@ -396,9 +445,10 @@ impl Scene {
                             Piece::Shoes => person.outfit.shoes,
                         };
                         self.skin.push(
-                            positions.into_iter().zip(normals).map(|(p, n)| {
-                                Vertex::surface(p.to_array(), rgb, n.to_array())
-                            }),
+                            positions
+                                .into_iter()
+                                .zip(normals)
+                                .map(|(p, n)| Vertex::surface(p.to_array(), rgb, n.to_array())),
                             &garment.triangles,
                         );
                     }
@@ -447,7 +497,7 @@ fn planted_squat_keeps_both_ankles_in_world_space() {
     let feet = ["talus.L", "talus.R"].map(|name| bone_index(&asset, name).unwrap());
     let rest = feet.map(|i| Vec3::from_array(xyz(asset.bones()[i].head)));
     let move_for = |depth, planted| {
-        let pose = squat(&asset, feet, depth, planted);
+        let pose = squat(&asset, feet, depth, planted, false, 0.0);
         let mats = skinning_matrices(&asset, &pose).unwrap();
         posed_feet(&asset, feet, &mats)
             .into_iter()

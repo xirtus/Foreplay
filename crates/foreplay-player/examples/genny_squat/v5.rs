@@ -7,7 +7,10 @@ use foreplay_people::FaceMuscles;
 use serde::Deserialize;
 use std::path::Path;
 
-use super::draw::{Mesh, Vertex};
+use super::{
+    draw::{Mesh, Vertex},
+    seat::{self, ContactMetrics, Seat},
+};
 
 const NAMES: [&str; 21] = [
     "Pelvis",
@@ -377,21 +380,48 @@ impl V5 {
         &self.body.at
     }
 
-    pub fn pose(&self, depth: f32, planted: bool) -> ([Mat4; 21], f32, f32) {
+    pub fn chair(&self) -> Seat {
+        let (mats, _, _) = self.pose(1.0, true, true, 0.0);
+        let hip_z = mats[0].transform_point3(self.heads[0]).z;
+        Seat::new(self.ground, hip_z - 0.025)
+    }
+
+    pub fn pose(
+        &self,
+        depth: f32,
+        planted: bool,
+        chair: bool,
+        relaxation: f32,
+    ) -> ([Mat4; 21], f32, f32) {
         let t = depth * depth * (3.0 - 2.0 * depth);
-        let rot = |x: f32| Quat::from_rotation_x(x.to_radians() * t);
+        let rotation = |x: f32| Quat::from_rotation_x(x.to_radians());
+        let rot = |x: f32| rotation(x * t);
         let mut angles = [Quat::IDENTITY; 21];
         for &(arm, elbow, side) in &[(6, 7, 1.0), (10, 11, -1.0)] {
             let along = self.heads[elbow] - self.heads[arm];
             let adduct = (along.x.abs().atan2(-along.y) - 8_f32.to_radians()).max(0.0);
-            angles[arm] = rot(-83.0) * Quat::from_rotation_z(-side * adduct);
+            let lift = if chair { -38.0 } else { -83.0 };
+            angles[arm] = rot(lift) * Quat::from_rotation_z(-side * adduct);
+            if chair {
+                angles[elbow] = rot(-21.0);
+            }
         }
+        let (thigh_angle, shin_angle, pelvis_pitch) = if chair {
+            seat::supported_angles(relaxation)
+        } else {
+            (-90.0, if planted { 12.0 } else { 0.0 }, 0.0)
+        };
+        angles[0] = rot(pelvis_pitch);
         for &(thigh, shin, foot) in &[(13, 14, 15), (16, 17, 18)] {
-            angles[thigh] = rot(-90.0);
-            angles[shin] = rot(if planted { 102.0 } else { 90.0 });
-            angles[foot] = rot(if planted { -12.0 } else { 0.0 });
+            angles[thigh] = rot(thigh_angle - pelvis_pitch);
+            angles[shin] = rot(shin_angle - thigh_angle);
+            angles[foot] = rot(-shin_angle);
         }
-        angles[1] = rot(if planted { 28.0 } else { 0.0 });
+        angles[1] = if chair {
+            rotation(seat::trunk_degrees(t) - pelvis_pitch * t)
+        } else {
+            rot(if planted { 28.0 } else { 0.0 })
+        };
 
         let length = self.heads[13].distance(self.heads[14]);
         let root = Mat4::from_translation(Vec3::NEG_Y * length * t);
@@ -422,23 +452,41 @@ impl V5 {
         (mats, horizontal, vertical)
     }
 
+    pub fn record_pelvis_shift(&self, depth: f32, mats: &[Mat4; 21], metrics: &mut ContactMetrics) {
+        let (reference, _, _) = self.pose(depth, true, true, 0.0);
+        let hip = self.heads[0];
+        let shift = mats[0].transform_point3(hip) - reference[0].transform_point3(hip);
+        let up = mats[0].transform_vector3(Vec3::Y);
+        metrics.pelvis_pitch_degrees = up.z.atan2(up.y).to_degrees();
+        metrics.pelvis_vertical_shift_mm = shift.y * 1000.0;
+        metrics.pelvis_forward_shift_mm = shift.z * 1000.0;
+    }
+
     pub fn skin(
         &self,
         mats: &[Mat4; 21],
         face: &FaceMuscles,
         delta: &[[f32; 3]],
         mesh: &mut Mesh,
-    ) -> f32 {
+        contact: Option<(&mut Seat, bool)>,
+    ) -> (f32, Option<ContactMetrics>) {
         mesh.clear();
         mesh.extend_surface(
             self.body.vertices(mats, face, delta, 1.0),
             self.body.triangles(),
         );
+        let contact_metrics = contact.map(|(seat, enabled)| {
+            seat.advance(mesh, super::scene::DT, enabled);
+            if enabled {
+                seat.deform(mesh, true);
+            }
+            seat.skin_metrics(mesh)
+        });
         let sole = mesh.min_y();
         for part in &self.details {
             mesh.extend_surface(part.vertices(mats, face, &[], 1.0), part.triangles());
         }
-        (sole - self.ground) * 1000.0
+        ((sole - self.ground) * 1000.0, contact_metrics)
     }
 
     pub fn cutaway(&self, mats: &[Mat4; 21], bones: &mut Mesh, muscles: Option<&mut Mesh>) {

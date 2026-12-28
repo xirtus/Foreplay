@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-use super::scene::{Scene, View};
+use super::{
+    scene::{Scene, View},
+    seat::Seat,
+};
 use bevy_math::{Mat4, Vec3};
 use bytemuck::{Pod, Zeroable};
 use std::path::Path;
@@ -8,7 +11,7 @@ use wgpu::util::DeviceExt;
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Vertex {
-    pos: [f32; 3],
+    pub(super) pos: [f32; 3],
     tint: [f32; 3],
     kind: f32,
     normal: [f32; 3],
@@ -38,7 +41,7 @@ impl Vertex {
 
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
-    indices: Vec<u32>,
+    pub(super) indices: Vec<u32>,
 }
 impl Mesh {
     pub fn empty() -> Self {
@@ -73,6 +76,26 @@ impl Mesh {
         let start = self.vertices.len() as u32;
         self.vertices.extend(points);
         self.indices.extend(tris.flatten().map(|i| start + i));
+    }
+
+    pub fn refresh_normals_near(&mut self, height: f32, band: f32) {
+        let mut normals = vec![Vec3::ZERO; self.vertices.len()];
+        for triangle in self.indices.chunks_exact(3) {
+            let ids = [triangle[0], triangle[1], triangle[2]].map(|i| i as usize);
+            let [a, b, c] = ids.map(|i| Vec3::from_array(self.vertices[i].pos));
+            let normal = (b - a).cross(c - a);
+            for i in ids {
+                normals[i] += normal;
+            }
+        }
+        for (vertex, n) in self.vertices.iter_mut().zip(normals) {
+            let t = (1.0 - (vertex.pos[1] - height).abs() / band).clamp(0.0, 1.0);
+            let old = Vec3::from_array(vertex.normal);
+            vertex.normal = old
+                .lerp(n.normalize_or(old), t)
+                .normalize_or(old)
+                .to_array();
+        }
     }
 }
 
@@ -155,6 +178,7 @@ pub struct Draw {
     camera: wgpu::Buffer,
     binding: wgpu::BindGroup,
     floor: Stream,
+    chair: Option<Stream>,
     skin: Stream,
     inside: Stream,
     bones: Stream,
@@ -233,11 +257,34 @@ impl Draw {
             camera,
             binding,
             floor,
+            chair: None,
             skin: Stream::new(device),
             inside: Stream::new(device),
             bones: Stream::new(device),
             depth: None,
         }
+    }
+
+    pub fn add_chair(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, seat: &Seat) {
+        let chair = foreplay_polyamour::reading_room_chair(1.0);
+        let mut stream = Stream::new(device);
+        let mut mesh = Mesh {
+            vertices: Vec::with_capacity(chair.vertices.len()),
+            indices: chair.indices,
+        };
+        mesh.vertices
+            .extend(chair.vertices.into_iter().map(|vertex| {
+                let [x, y, z] = vertex.pos;
+                let [nx, ny, nz] = vertex.normal;
+                Vertex::surface_layer(
+                    (seat.origin + Vec3::new(z, y, -x)).to_array(),
+                    [0.28, 0.17, 0.078],
+                    [nz, ny, -nx],
+                    3.0,
+                )
+            }));
+        stream.upload(device, queue, &mesh);
+        self.chair = Some(stream);
     }
 
     pub fn upload(
@@ -339,6 +386,9 @@ impl Draw {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.binding, &[]);
         self.floor.draw(&mut pass);
+        if let Some(chair) = &self.chair {
+            chair.draw(&mut pass);
+        }
         if view != View::Bones {
             self.skin.draw(&mut pass);
         }

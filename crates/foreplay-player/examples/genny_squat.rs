@@ -6,6 +6,8 @@
 mod draw;
 #[path = "genny_squat/scene.rs"]
 mod scene;
+#[path = "genny_squat/seat.rs"]
+mod seat;
 #[path = "genny_squat/v5.rs"]
 mod v5;
 
@@ -30,14 +32,24 @@ const WIDTH: u32 = 1152;
 const HEIGHT: u32 = 768;
 const SIDE: f32 = 1.39;
 const PROFILE: &str = "Space squat · 1 skin / 2 cutaway / 3 bones · F1 V5 / F2 Caveman / F3 Character · arrows orbit · R replay";
+const CHAIR_PROFILE: &str =
+    "Space sit / release stand · 1 skin / 2 cutaway / 3 bones · arrows orbit · R replay";
 const FRAME_DURATION: Duration = Duration::from_nanos(16_666_667);
 
 struct Args {
     replay: Option<PathBuf>,
     before: bool,
     headless: bool,
+    chair: bool,
+    record: bool,
     family: Family,
     bundle: PathBuf,
+}
+
+impl Args {
+    fn profile(&self) -> &'static str {
+        if self.chair { CHAIR_PROFILE } else { PROFILE }
+    }
 }
 
 fn args() -> Result<Args, String> {
@@ -45,6 +57,8 @@ fn args() -> Result<Args, String> {
         replay: None,
         before: false,
         headless: false,
+        chair: false,
+        record: false,
         family: Family::default(),
         bundle: std::env::var_os("GENNY_V5_BUNDLE")
             .map(PathBuf::from)
@@ -62,11 +76,24 @@ fn args() -> Result<Args, String> {
                 args.family = Family::parse(&argv.next().ok_or("--family v5|caveman|character")?)?
             }
             "--headless" => args.headless = true,
-            _ => return Err("genny_squat [--before] [--replay DIRECTORY [--headless]]".into()),
+            "--chair" => args.chair = true,
+            "--record" => args.record = true,
+            _ => {
+                return Err(
+                    "genny_squat [--chair] [--before] [--replay DIRECTORY [--headless [--record]]]"
+                        .into(),
+                );
+            }
         }
     }
     if args.headless && args.replay.is_none() {
         return Err("--headless requires --replay DIRECTORY".into());
+    }
+    if args.chair && args.family != Family::V5 {
+        return Err("--chair requires the V5 character".into());
+    }
+    if args.record && !(args.chair && args.headless) {
+        return Err("--record requires --chair --headless --replay DIRECTORY".into());
     }
     Ok(args)
 }
@@ -106,6 +133,7 @@ struct Sample {
     heart_bpm: f32,
     capture: bool,
     tissue_valid: bool,
+    contact: Option<seat::ContactMetrics>,
 }
 
 struct Run {
@@ -118,6 +146,7 @@ struct Run {
     samples: Vec<Sample>,
     last_frame: Option<Instant>,
     size: [u32; 2],
+    frames: u32,
 }
 impl Run {
     fn new(
@@ -128,20 +157,26 @@ impl Run {
         replay: bool,
         family: Family,
         bundle: &std::path::Path,
+        chair: bool,
     ) -> Result<Self, String> {
         let info = adapter.get_info();
         eprintln!(
             "Fitting the Genny actor and its anatomical atlas on {} ({:?})",
             info.name, info.backend
         );
-        let scene = Scene::new(&device, &queue, family, bundle)?;
-        let draw = Draw::new(&device, &queue, format, scene.ground);
+        let mut scene = Scene::new(&device, &queue, family, bundle)?;
+        let mut draw = Draw::new(&device, &queue, format, scene.ground);
+        let frames = if chair { seat::SIT_FRAMES } else { FRAMES };
+        if chair {
+            scene.enable_chair()?;
+            draw.add_chair(&device, &queue, scene.seat.as_ref().expect("chair enabled"));
+        }
         let queries =
             (replay && device.features().contains(wgpu::Features::TIMESTAMP_QUERY)).then(|| {
                 device.create_query_set(&wgpu::QuerySetDescriptor {
                     label: Some("Genny squat solver and draw"),
                     ty: wgpu::QueryType::Timestamp,
-                    count: FRAMES * 4,
+                    count: frames * 4,
                 })
             });
         Ok(Self {
@@ -151,10 +186,19 @@ impl Run {
             scene,
             draw,
             queries,
-            samples: Vec::with_capacity(FRAMES as usize),
+            samples: Vec::with_capacity(frames as usize),
             last_frame: None,
             size: [0; 2],
+            frames,
         })
+    }
+
+    fn depth(&self, frame: u32) -> f32 {
+        if self.scene.seat.is_some() {
+            seat::depth(frame)
+        } else {
+            replay_depth(frame)
+        }
     }
 
     fn draw(
@@ -164,14 +208,14 @@ impl Run {
         view: View,
         planted: bool,
         yaw: f32,
-        replay: Option<(u32, &std::path::Path)>,
+        replay: Option<(u32, &std::path::Path, bool)>,
     ) -> Result<(), String> {
         let now = Instant::now();
         let interval = self
             .last_frame
             .replace(now)
             .map(|last| now.duration_since(last).as_secs_f64() * 1000.0);
-        let mark = replay.map_or(0, |(frame, _)| frame * 4);
+        let mark = replay.map_or(0, |(frame, _, _)| frame * 4);
         let queries = self.queries.as_ref();
         self.scene.step(
             &self.device,
@@ -197,14 +241,20 @@ impl Run {
         self.queue.submit([encoder.finish()]);
         self.size = [texture.width(), texture.height()];
 
-        if let Some((frame, dir)) = replay {
-            let name = match frame {
-                0 => Some("idle-skin"),
-                f if f == WARMUP + DESCENT / 2 => Some("mid-skin"),
-                f if f == WARMUP + DESCENT => Some("deep-skin"),
-                PEAK => Some("deep-cutaway"),
-                f if f == FRAMES - 1 => Some("recovered-skin"),
-                _ => None,
+        if let Some((frame, dir, record)) = replay {
+            let chair = self.scene.seat.is_some();
+            let chair_name = if chair { chair_still(frame) } else { None };
+            let name = if chair {
+                None
+            } else {
+                match frame {
+                    0 => Some("idle-skin"),
+                    f if f == WARMUP + DESCENT / 2 => Some("mid-skin"),
+                    f if f == WARMUP + DESCENT => Some("deep-skin"),
+                    PEAK => Some("deep-cutaway"),
+                    f if f == FRAMES - 1 => Some("recovered-skin"),
+                    _ => None,
+                }
             };
             self.samples.push(Sample {
                 view,
@@ -216,8 +266,9 @@ impl Run {
                 sole_clearance_mm: self.scene.sole_clearance_mm,
                 skin_delta_mm: self.scene.skin_delta_mm,
                 heart_bpm: self.scene.heart_bpm,
-                capture: name.is_some(),
+                capture: name.is_some() || chair_name.is_some() || record && frame % 4 == 0,
                 tissue_valid: self.scene.tissue_valid,
+                contact: self.scene.contact,
             });
             if let Some(name) = name {
                 self.draw.capture(
@@ -249,6 +300,40 @@ impl Run {
                     )?;
                 }
             }
+            if chair_name.is_some() || record && frame % 4 == 0 {
+                for (layer, view) in [("skin", View::Skin), ("cutaway", View::Cutaway)] {
+                    if let Some(name) = chair_name {
+                        self.draw.capture(
+                            &self.device,
+                            &self.queue,
+                            &self.scene,
+                            view,
+                            yaw,
+                            &dir.join(format!("{name}-{layer}.png")),
+                        )?;
+                        if frame == seat::SEATED || frame == seat::STANDING {
+                            self.draw.capture(
+                                &self.device,
+                                &self.queue,
+                                &self.scene,
+                                view,
+                                0.66,
+                                &dir.join(format!("{name}-{layer}-oblique.png")),
+                            )?;
+                        }
+                    }
+                    if record && frame % 4 == 0 {
+                        self.draw.capture(
+                            &self.device,
+                            &self.queue,
+                            &self.scene,
+                            view,
+                            yaw,
+                            &dir.join(format!("motion-{layer}/{:03}.png", frame / 4)),
+                        )?;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -259,21 +344,26 @@ impl Run {
         frame: u32,
         dir: &std::path::Path,
         before: bool,
+        record: bool,
     ) -> Result<(), String> {
-        let cutaway = (WARMUP + DESCENT + 2..PEAK + 4).contains(&frame);
+        let cutaway = if self.scene.seat.is_some() {
+            (94..127).contains(&frame) || chair_still(frame).is_some() || record && frame % 4 == 0
+        } else {
+            (WARMUP + DESCENT + 2..PEAK + 4).contains(&frame)
+        };
         let view = if cutaway { View::Cutaway } else { View::Skin };
         self.draw(
             texture,
-            replay_depth(frame),
+            self.depth(frame),
             view,
             !before,
             SIDE,
-            Some((frame, dir)),
+            Some((frame, dir, record)),
         )
     }
 
     fn finish(&self, dir: &std::path::Path, before: bool, presented: u32) -> Result<(), String> {
-        if self.samples.len() as u32 != FRAMES {
+        if self.samples.len() as u32 != self.frames {
             return Err("incomplete replay".into());
         }
         let gpu = self.gpu_times()?;
@@ -301,13 +391,19 @@ impl Run {
                 "frame_interval_ms": percentiles(intervals), "gpu_tissue_ms": percentiles(solver), "gpu_draw_ms": percentiles(raster)})
         };
         let max = |read: fn(&Sample) -> f32| self.samples.iter().map(read).fold(0.0, f32::max);
+        let mode = match (self.scene.seat.is_some(), before) {
+            (false, false) => "planted-squat",
+            (false, true) => "reference-squat",
+            (true, false) => "chair-contact",
+            (true, true) => "chair-reference",
+        };
         let receipt = json!({
-            "mode": if before {"reference-squat"} else {"planted-squat"},
+            "mode": mode,
             "adapter": self.adapter,
             "family": self.scene.family.name(),
             "invalid_tissue_frames": self.samples.iter().filter(|frame| !frame.tissue_valid).count(),
             "size": self.size,
-            "frames": FRAMES,
+            "frames": self.frames,
             "presented_frames": presented,
             "fixed_hz": 60,
             "timings": {"skin": view_stats(View::Skin), "cutaway": view_stats(View::Cutaway)},
@@ -317,10 +413,20 @@ impl Run {
             "max_skin_tissue_correction_mm": max(|s| s.skin_delta_mm),
             "heart_bpm": {"start": self.samples[0].heart_bpm, "peak": max(|s| s.heart_bpm)},
             "capture_frames_excluded_from_timing": true,
+            "chair": self.scene.seat.as_ref().map(|seat| json!({
+                "seat_height_mm": (seat.top - self.scene.ground) * 1000.0,
+                "origin_m": seat.origin.to_array(),
+                "seated_frame": seat::SEATED,
+                "standing_frame": seat::STANDING,
+                "seated": self.samples[seat::SEATED as usize].contact,
+                "standing": self.samples[seat::STANDING as usize].contact,
+                "max_skin_penetration_mm": self.samples.iter().filter_map(|s| s.contact).map(|s| s.skin_penetration_mm).fold(0.0, f32::max),
+            })),
             "frames_data": self.samples.iter().enumerate().map(|(i,s)| json!({
-                "frame": i, "depth": replay_depth(i as u32), "view": s.view.name(),
+                "frame": i, "depth": self.depth(i as u32), "view": s.view.name(),
                 "ankle_slide_mm": s.ankle_slide_mm, "ankle_height_error_mm": s.ankle_height_error_mm,
-                "sole_clearance_mm": s.sole_clearance_mm
+                "sole_clearance_mm": s.sole_clearance_mm,
+                "contact": s.contact,
             })).collect::<Vec<_>>()
         });
         std::fs::write(
@@ -329,9 +435,10 @@ impl Run {
         )
         .map_err(|e| e.to_string())?;
         println!(
-            "{} on {}: {presented}/{FRAMES} presented. Receipt {}",
+            "{} on {}: {presented}/{} presented. Receipt {}",
             receipt["mode"],
             self.adapter,
+            self.frames,
             dir.display()
         );
         Ok(())
@@ -341,7 +448,7 @@ impl Run {
         let Some(queries) = &self.queries else {
             return Ok(Vec::new());
         };
-        let size = u64::from(FRAMES) * 32;
+        let size = u64::from(self.frames) * 32;
         let resolve = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Genny squat GPU queries"),
             size,
@@ -350,7 +457,7 @@ impl Run {
         });
         let read = draw::staging(&self.device, size);
         let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.resolve_query_set(queries, 0..FRAMES * 4, &resolve, 0);
+        enc.resolve_query_set(queries, 0..self.frames * 4, &resolve, 0);
         enc.copy_buffer_to_buffer(&resolve, 0, &read, 0, size);
         self.queue.submit([enc.finish()]);
         let bytes = draw::mapped(&self.device, &read)?;
@@ -378,6 +485,17 @@ fn percentiles(mut values: Vec<f64>) -> serde_json::Value {
     json!({"samples":values.len(),"p50":at(0.50),"p95":at(0.95)})
 }
 
+fn chair_still(frame: u32) -> Option<&'static str> {
+    match frame {
+        0 => Some("standing-start"),
+        70 => Some("lowering"),
+        seat::SEATED => Some("seated"),
+        seat::RISE => Some("rising"),
+        seat::STANDING => Some("standing-end"),
+        _ => None,
+    }
+}
+
 struct App {
     args: Args,
     window: Option<Arc<Window>>,
@@ -400,7 +518,7 @@ impl App {
             event
                 .create_window(
                     Window::default_attributes()
-                        .with_title(format!("Genny + Instinct · {PROFILE}"))
+                        .with_title(format!("Genny + Instinct · {}", self.args.profile()))
                         .with_inner_size(winit::dpi::PhysicalSize::new(WIDTH, HEIGHT))
                         .with_active(true)
                         .with_window_level(if self.args.replay.is_some() {
@@ -428,6 +546,7 @@ impl App {
             self.args.replay.is_some(),
             self.args.family,
             &self.args.bundle,
+            self.args.chair,
         )?);
         window.set_visible(true);
         window.focus_window();
@@ -441,7 +560,7 @@ impl App {
         let (Some(run), Some(surface)) = (&mut self.run, &self.surface) else {
             return Ok(());
         };
-        if self.args.replay.is_some() || run.scene.family == family {
+        if self.args.replay.is_some() || self.args.chair || run.scene.family == family {
             return Ok(());
         }
         let new = Scene::new(&run.device, &run.queue, family, &self.args.bundle)?;
@@ -454,14 +573,14 @@ impl App {
     }
 
     fn frame(&mut self, event: &ActiveEventLoop) -> Result<(), String> {
-        if self.args.replay.is_some() && self.frame >= FRAMES {
-            return Ok(());
-        }
         let (Some(run), Some(surface), Some(window)) =
             (&mut self.run, &mut self.surface, &self.window)
         else {
             return Ok(());
         };
+        if self.args.replay.is_some() && self.frame >= run.frames {
+            return Ok(());
+        }
         let frame = match surface.acquire_frame(&run.device) {
             Ok(frame) => frame,
             Err(error) => {
@@ -471,11 +590,11 @@ impl App {
             }
         };
         if let Some(dir) = &self.args.replay {
-            run.replay_frame(&frame.texture, self.frame, dir, self.args.before)?;
+            run.replay_frame(&frame.texture, self.frame, dir, self.args.before, false)?;
         } else {
             if let Some(replay) = self.auto {
-                self.depth = replay_depth(replay);
-                self.auto = ((replay + 1) < FRAMES).then_some(replay + 1);
+                self.depth = run.depth(replay);
+                self.auto = ((replay + 1) < run.frames).then_some(replay + 1);
             } else {
                 let direction = if self.input { 1.0 } else { -1.0 };
                 self.depth = (self.depth + direction * DT).clamp(0.0, 1.0);
@@ -495,14 +614,18 @@ impl App {
         self.presented += 1;
         if self.frame % 20 == 0 {
             window.set_title(&format!(
-                "Genny {} + Instinct · {} · {:.0} bpm · {:.1} mm ankle drift · {PROFILE}",
+                "Genny {} + Instinct · {} · {:.0} bpm · {} · {}",
                 run.scene.family.name(),
                 self.view.name(),
                 run.scene.heart_bpm,
-                run.scene.ankle_slip_mm
+                run.scene.contact.map_or_else(
+                    || format!("{:.1} mm ankle drift", run.scene.ankle_slip_mm),
+                    |contact| format!("{:.1} mm seat penetration", contact.skin_penetration_mm),
+                ),
+                self.args.profile()
             ));
         }
-        if self.frame == FRAMES
+        if self.frame == run.frames
             && let Some(dir) = &self.args.replay
         {
             run.finish(dir, self.args.before, self.presented)?;
@@ -593,6 +716,12 @@ fn main() -> Result<(), String> {
     let args = args()?;
     if let Some(dir) = &args.replay {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        if args.record {
+            for layer in ["skin", "cutaway"] {
+                std::fs::create_dir_all(dir.join(format!("motion-{layer}")))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
     }
     if args.headless {
         let dir = args.replay.as_deref().expect("replay path validated");
@@ -622,14 +751,15 @@ fn main() -> Result<(), String> {
             true,
             args.family,
             &args.bundle,
+            args.chair,
         )?;
-        for frame in 0..FRAMES {
-            run.replay_frame(&texture, frame, dir, args.before)?;
+        for frame in 0..run.frames {
+            run.replay_frame(&texture, frame, dir, args.before, args.record)?;
         }
         return run.finish(dir, args.before, 0);
     }
     let now = Instant::now();
-    println!("{PROFILE}");
+    println!("{}", args.profile());
     let mut app = App {
         args,
         window: None,

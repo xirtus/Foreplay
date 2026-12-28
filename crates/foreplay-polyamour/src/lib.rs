@@ -213,6 +213,7 @@ pub mod nyc_figures;
 pub mod nyc_library;
 mod nyc_library_rooms;
 mod nyc_reading_room;
+pub use nyc_reading_room::{READING_ROOM_SEAT_HALF_FLAT_M, READING_ROOM_SEAT_HEIGHT_M, reading_room_chair};
 pub mod nyc_masonry;
 pub mod nyc_brooklyn_bridge;
 pub mod dc_lincoln_statue;
