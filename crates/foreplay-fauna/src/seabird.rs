@@ -1653,9 +1653,14 @@ impl Kind {
         };
         let grain = spots(p * 13.0) * 0.6 + spots(p * 29.0 + 5.0) * 0.4;
         let mark = 0.65 * thread(11.0) + 0.45 * grain + 0.4 * (r - 0.6);
-        ground.lerp(colour, many * smooth(-0.15, 0.55, mark))
+        let iris = ground.lerp(colour, many * smooth(-0.15, 0.55, mark))
             * (1.0 + 0.16 * thread(17.0))
-            * (1.0 - 0.62 * smooth(0.74, 1.0, r))
+            * (1.0 - 0.62 * smooth(0.74, 1.0, r));
+        if self.who == foreplay_eyes::AnimalEye::Roadrunner {
+            crate::roadrunner::collarette(iris, p, self.pupil)
+        } else {
+            iris
+        }
     }
 
     /// Colour of its naked skin, where it is naked, how high its folds stand
