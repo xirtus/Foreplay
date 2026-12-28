@@ -734,7 +734,7 @@ impl Person {
         let body = GennyBody::from_rigged(&anatomy, &rig)?;
         let (glo, ghi) = y_range(&body.rest_positions);
         let head_scale = (ghi - glo) / recipe.height_m;
-        let outfit = Outfit::random(recipe.seed, recipe.sex);
+        let outfit = Outfit::random(recipe.seed, recipe.sex).base_body();
         let regions = outfit.regions(&body.rest_positions);
         Ok(Person {
             recipe: *recipe,
@@ -757,7 +757,8 @@ impl Person {
         })
     }
 
-    /// Change the painted outfit.
+    /// Change the outfit (`Person::new` defaults to [`Outfit::base_body`];
+    /// call `outfit.with_painted_clothes()` only for legacy street-distance crowds).
     pub fn set_outfit(&mut self, outfit: Outfit) {
         self.outfit = outfit;
         self.regions = outfit.regions(&self.body.rest_positions);
