@@ -1,6 +1,7 @@
 pub mod acoustic_raytrace;
 pub mod causal_chirplet;
 pub mod codecs;
+pub mod crowd_murmur;
 pub mod effects;
 pub mod fernbank_soundscape;
 pub mod fluid_flux_audio;
@@ -17,6 +18,7 @@ pub mod procedural_synth;
 pub mod spatial3d;
 pub mod train_voice;
 pub mod timeline;
+pub mod voice_daemon;
 pub mod voice_stream;
 pub mod voice_wire;
 
@@ -27,6 +29,7 @@ pub use codecs::{
     AudioCodecError, DecodedAudioAsset, ResampleQuality, decode_audio_bytes, decode_raw_pcm_i16,
     encode_pcm_wav_i16, resample_interleaved_stereo, resample_interleaved_stereo_with_quality,
 };
+pub use crowd_murmur::{CROWD_MURMUR_MAX_GAIN, CrowdMoodHistogram, CrowdMurmurBed};
 pub use effects::{
     AudioEffect, AudioEffectAmplify, AudioEffectBandPassFilter, AudioEffectCapture,
     AudioEffectChorus, AudioEffectCompressor, AudioEffectDelay, AudioEffectEq3Band,
@@ -55,8 +58,8 @@ pub use interactive::{
 pub use band_voice::BandStem;
 pub use train_voice::TrainTelemetry;
 pub use island_soundscape::{
-    EngineTelemetry, IslandAmbience, IslandSound, IslandSoundscape, MAX_ACTIVE_VOICES,
-    StepSurface, VoiceEffort,
+    AcousticPulse, EngineTelemetry, IslandAmbience, IslandSound, IslandSoundscape,
+    MAX_ACTIVE_VOICES, PULSE_SOURCE_RECORDED, PULSE_SOURCE_STREAMING, StepSurface, VoiceEffort,
 };
 pub use physical_metasound::*;
 pub use procedural_synth::{SkateFoleySynth, SpatialPanner3D, SpectrumAnalyzer32};
@@ -65,6 +68,15 @@ pub use spatial3d::{
     AttenuationModel, AudioListener3D, AudioStreamPlayer3D, ReverbBusSend, SpatialAudioFrame,
 };
 pub use timeline::{AudioClip, AudioTimeline, AudioTimelineTrack, SAMPLE_RATE};
+pub use voice_daemon::{
+    DAEMON_FRAME_HEADER_BYTES, DAEMON_PROTO_MAGIC, DEFAULT_MAX_PREWARM_JOBS, DaemonError,
+    DaemonFrameHeader, DaemonMessage, MAX_DAEMON_PAYLOAD_BYTES, MSG_AUDIO, MSG_CANCEL, MSG_DONE,
+    MSG_PING, MSG_PONG, MSG_SHUTDOWN, MSG_SYNTH, PrewarmJob, ResidentVoiceDaemon, SHM_CACHE_LINE,
+    SHM_DATA_OFFSET, SHM_FRAME_HEADER_BYTES, SHM_FRAME_STRIDE_BYTES, SHM_MAGIC, SHM_RING_FRAMES,
+    SHM_SLOT_COUNT, SHM_SLOT_TABLE_OFFSET, SHM_TOTAL_BYTES, SHM_USED_BYTES, SHM_VERSION,
+    ShmHeader, ShmPoolLayout, ShmSlotOffsets, VoiceDaemonClient, VoicePrewarmer, read_daemon_msg,
+    write_daemon_msg,
+};
 pub use voice_stream::{
     DEFAULT_RING_FRAMES, MAX_FRAME_VISEMES, PoppedVoiceFrame, StreamViseme, VOICE_FRAME_SAMPLES,
     VoiceStreamConsumer, VoiceStreamPool, VoiceStreamProducer, voice_stream_channel,
