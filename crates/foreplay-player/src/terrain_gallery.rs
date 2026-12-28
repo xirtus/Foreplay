@@ -70,7 +70,7 @@ pub(crate) fn gallery(output: &Path) -> Result<(), Box<dyn Error>> {
         let mut history = map.succession();
         let center = Vec3::new(240., map.height(240., 240.), 240.);
         let mut camera =
-            PerspectiveCamera3D::new(center + Vec3::new(0., 215., 210.), 46., 16. / 9.);
+            PerspectiveCamera3D::new(center + Vec3::new(0., 215., 210.), 29., 16. / 9.);
         camera.near = 2.;
         camera.far = 1100.;
         camera.look_at(center, Vec3::Y);

@@ -119,6 +119,124 @@ impl AdviserBank {
     }
 }
 
+/// Per-actor correction history for a continuous sequence on one skeleton.
+/// Reset after a warp or a change of rig. Route weights still control the
+/// locomotion plan. Only advice relative to that moving plan is filtered.
+#[derive(Default, Clone, Debug)]
+pub struct AdviserHistory {
+    correction: Vec<Quat>,
+    candidate: Globals,
+    plan: Globals,
+}
+
+impl AdviserHistory {
+    pub fn reset(&mut self) {
+        self.correction.clear();
+    }
+
+    /// Invoke at the pose rate. A pure role, the first sample and dry handoffs
+    /// exactly follow the stateless bank. A mixed water pose can otherwise
+    /// flip the elbow pole even after the route has almost settled.
+    #[allow(clippy::too_many_arguments)]
+    pub fn advise(
+        &mut self,
+        bank: &AdviserBank,
+        sk: &Skeleton,
+        body: &Body,
+        share: f32,
+        route: [f32; 3],
+        dt_s: f32,
+        g: &mut Globals,
+    ) {
+        let Some(w) = weights(route) else {
+            self.reset();
+            return;
+        };
+        if !share.is_finite() || share <= 0. {
+            self.reset();
+            return;
+        }
+        if sk.is_empty()
+            || g.pos.len() != sk.len()
+            || g.rot.len() != sk.len()
+            || g.pos.iter().any(|p| !p.is_finite())
+            || g.rot
+                .iter()
+                .any(|q| !q.is_finite() || (q.length_squared() - 1.).abs() > 0.01)
+        {
+            self.reset();
+            return;
+        }
+        self.plan.rot.clone_from(&g.rot);
+        self.plan.pos.clone_from(&g.pos);
+        bank.advise(sk, body, share, route, g);
+        let water = w[2];
+        if self.correction.len() == sk.len()
+            && water > 0.
+            && water < 1.
+            && dt_s.is_finite()
+            && dt_s > 0.
+        {
+            // 50 ms response. Release the filter smoothly over the last
+            // 0.2% before the route snaps a fading adviser to zero.
+            let carry = (-dt_s / 0.05).exp() * (water.min(1. - water) / 0.002).min(1.);
+            self.settle(sk, body, g, carry);
+        }
+        self.correction.clear();
+        self.correction.extend(
+            self.plan
+                .rot
+                .iter()
+                .zip(&g.rot)
+                .map(|(a, b)| a.inverse() * *b),
+        );
+    }
+
+    fn settle(&mut self, sk: &Skeleton, body: &Body, g: &mut Globals, carry: f32) {
+        let plan = &self.plan;
+        let [Some(lh), Some(rh), Some(lf), Some(rf), Some(head)] =
+            super::TIPS.map(|name| sk.find(&[name]))
+        else {
+            return;
+        };
+        let Some(spine) = sk.find(&["Spine1"]) else {
+            return;
+        };
+        let tips = [lh, rh, lf, rf, head];
+        let next = &mut self.candidate;
+        next.rot.clone_from(&g.rot);
+        next.pos.clone_from(&g.pos);
+        for j in 1..sk.len() {
+            let wanted = plan.rot[j].inverse() * g.rot[j];
+            next.rot[j] = (plan.rot[j] * self.correction[j].slerp(wanted, 1. - carry)).normalize();
+            if let Some(p) = sk.parents[j] {
+                next.pos[j] = next.pos[p] + next.rot[p] * sk.offsets[j];
+            }
+        }
+        // FK preserves lengths. Re-establish the moving end targets and
+        // retain the original solved pose if the filtered one cannot reach.
+        body.reach(
+            next,
+            &body.chain(spine, head),
+            head,
+            plan.pos[head],
+            &[head],
+        );
+        super::bring(sk, body, tips.map(|j| plan.pos[j]), next);
+        for &j in &tips[..4] {
+            body.spin(next, j, plan.rot[j] * next.rot[j].inverse());
+        }
+        if tips
+            .iter()
+            .all(|&j| next.pos[j].distance(plan.pos[j]) <= 0.012)
+            && next.rot.iter().all(|q| q.is_finite())
+            && next.pos.iter().all(|p| p.is_finite())
+        {
+            std::mem::swap(next, g);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +266,51 @@ mod tests {
                 assert!(a.distance(*b) < 1e-4);
             }
         }
+        let mut history = AdviserHistory::default();
+        for w in [[0., 1., 0.], [0., 0., 1.], [1., 0., 0.], [0.4, 0.6, 0.]] {
+            let mut mixing = original.clone();
+            history.advise(
+                &bank,
+                &sk,
+                &body,
+                0.5,
+                [0., 0.5, 0.5],
+                1. / 30.,
+                &mut mixing,
+            );
+            let mut reference = original.clone();
+            bank.advise(&sk, &body, 0.5, w, &mut reference);
+            let mut endpoint = original.clone();
+            history.advise(&bank, &sk, &body, 0.5, w, 1. / 30., &mut endpoint);
+            assert_eq!(endpoint.rot, reference.rot);
+            assert_eq!(endpoint.pos, reference.pos);
+        }
+        let mut incomplete = original.clone();
+        incomplete.rot.pop();
+        history.advise(
+            &bank,
+            &sk,
+            &body,
+            0.5,
+            [0., 0.5, 0.5],
+            1. / 30.,
+            &mut incomplete,
+        );
+        assert!(history.correction.is_empty());
+        assert_eq!(incomplete.rot.len(), sk.len() - 1);
+        assert_eq!(incomplete.pos, original.pos);
+        let mut stopped = original.clone();
+        history.advise(
+            &bank,
+            &sk,
+            &body,
+            0.,
+            [0., 0.5, 0.5],
+            1. / 30.,
+            &mut stopped,
+        );
+        assert!(history.correction.is_empty());
+        assert_eq!(stopped.rot, original.rot);
         let mut unchanged = original.clone();
         bank.advise(&sk, &body, 0.5, [0., f32::NAN, -1.], &mut unchanged);
         assert_eq!(unchanged.pos, original.pos);

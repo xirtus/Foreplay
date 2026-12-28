@@ -37,7 +37,7 @@ def record(log, schema):
                 candidate = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if candidate.get("schema") == schema:
+            if isinstance(candidate, dict) and candidate.get("schema") == schema:
                 return candidate
     raise ValueError(f"Missing {schema} in player output")
 
@@ -56,6 +56,8 @@ def main():
     if not 1 <= args.frames <= 240:
         parser.error("Use 1 to 240 frames per trial")
     out = args.output.resolve()
+    if out.exists():
+        parser.error("The output directory must be new")
     out.mkdir(mode=0o700, parents=True)
     exe = ".exe" if os.name == "nt" else ""
     player = args.bin_dir.resolve() / ("foreplay-player" + exe)
@@ -155,13 +157,17 @@ def main():
         tests.append("winter")
     if args.present:
         tests.append("present")
+    receipt["requested"] = tests
     for name in tests:
         try:
             receipt["runs"][name] = validate(name)
         except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, StopIteration) as err:
             receipt["failures"][name] = str(err)
             print(f"{name} failed: {err}", file=sys.stderr)
-        (out / "native.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        receipt["passed"] = len(receipt["runs"]) == len(tests)
+        pending = out / "native.json.tmp"
+        pending.write_text(json.dumps(receipt, indent=2) + "\n")
+        pending.replace(out / "native.json")
     print(out / "native.json")
     return int(bool(receipt["failures"]))
 

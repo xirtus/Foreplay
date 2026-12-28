@@ -5,7 +5,7 @@ use super::*;
 use bevy_math::Vec3;
 use foreplay_motion::{
     duo::Build,
-    instinct::{AdviserBank, AdviserRoute},
+    instinct::{AdviserBank, AdviserHistory, AdviserRoute},
     wade::{Wader, Wading, Wish},
 };
 use std::{io::Write, path::PathBuf};
@@ -105,6 +105,13 @@ fn kick_drills(sk: &Skeleton, swimming: &Cases) -> Cases {
     drills
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Handoff {
+    Switch,
+    Route,
+    Settled,
+}
+
 fn degree_steps(
     sk: &Skeleton,
     body: &Body,
@@ -112,11 +119,12 @@ fn degree_steps(
     a: usize,
     b: usize,
     c: &Clip,
-    smooth: bool,
+    method: Handoff,
 ) -> serde_json::Value {
     let mut plan = Globals::default();
     let mut prev: Option<(Globals, Globals)> = None;
     let mut route = AdviserRoute::default();
+    let mut history = AdviserHistory::default();
     let ids = JOINTS.map(|n| sk.find(&[n]).unwrap());
     let tips = TIPS.map(|n| sk.find(&[n]).unwrap());
     let mut peak = [0f32; 3];
@@ -127,10 +135,20 @@ fn degree_steps(
         let mut g = plan.clone();
         let mut weights = [0.; 3];
         weights[if t < c.len() / 2 { a } else { b }] = 1.;
-        if smooth {
+        if method != Handoff::Switch {
             weights = route.step(weights, 1. / c.fps);
         }
-        bank.advise(sk, body, 0.5, weights, &mut g);
+        if method == Handoff::Settled {
+            history.advise(bank, sk, body, 0.5, weights, 1. / c.fps, &mut g);
+            if weights.contains(&1.) || weights[2] == 0. {
+                let mut direct = plan.clone();
+                bank.advise(sk, body, 0.5, weights, &mut direct);
+                assert_eq!(direct.rot, g.rot);
+                assert_eq!(direct.pos, g.pos);
+            }
+        } else {
+            bank.advise(sk, body, 0.5, weights, &mut g);
+        }
         for (i, j) in tips.into_iter().enumerate() {
             let mm = 1000. * g.pos[j].distance(plan.pos[j]);
             assert!(mm.is_finite() && mm <= 12.1);
@@ -266,20 +284,68 @@ fn train_adviser_bank() {
         }
     }
     let bank = AdviserBank::load(&dir).unwrap();
-    for (a, b) in edges {
+    let baseline = handoffs(&sk, &body, &bank, &test, 0);
+    // Keep all three withheld stroke families. Move the start by eight
+    // frames and change the water cadence and breathing side independently.
+    for ((id, c), stroke) in test[2].iter_mut().zip([
+        swim::Stroke::Crawl,
+        swim::Stroke::Dolphin,
+        swim::Stroke::Frog,
+    ]) {
+        *id = format!("water/{stroke:?}/ease0.5/side1");
+        *c = swim_take(&swimmer, stroke, 0.5, 1.);
+    }
+    let varied = handoffs(&sk, &body, &bank, &test, 8);
+    for [route, settled] in [baseline, varied] {
+        assert!(
+            settled < route,
+            "expected lower mean peak on blended handoffs"
+        );
+    }
+}
+
+fn handoffs(
+    sk: &Skeleton,
+    body: &Body,
+    bank: &AdviserBank,
+    test: &[Cases; 3],
+    shift: usize,
+) -> [f64; 2] {
+    let mut overall = [0.; 2];
+    for (a, b) in [(0, 1), (1, 2), (0, 2)] {
         for (a, b) in [(a, b), (b, a)] {
+            let mut direction = [0.; 2];
             for k in 0..3 {
                 let (left, right) = (&test[a][k], &test[b][k]);
-                let c = bridge(&left.1, &right.1, 17 + k * 11);
+                let offset = 17 + k * 11 + shift;
+                let c = bridge(&left.1, &right.1, offset);
+                let run = |method| degree_steps(sk, body, bank, a, b, &c, method);
+                let hard = run(Handoff::Switch);
+                let route = run(Handoff::Route);
+                let smooth = run(Handoff::Settled);
+                for (i, result) in [&route, &smooth].iter().enumerate() {
+                    let v = result["peak_joint_change_error_deg"].as_f64().unwrap();
+                    overall[i] += v / 18.;
+                    direction[i] += v / 3.;
+                }
                 println!(
-                    "bank_bridge {}",
-                    json!({"from":left.0,"to":right.0,"offset":17+k*11,
-                    "hard":degree_steps(&sk,&body,&bank,a,b,&c,false),
-                    "smooth":degree_steps(&sk,&body,&bank,a,b,&c,true)})
+                    "{} {}",
+                    if shift == 0 {
+                        "bank_bridge"
+                    } else {
+                        "variant_bridge"
+                    },
+                    json!({"from":left.0,"to":right.0,"offset":offset,
+                    "hard":hard,"route":route,"smooth":smooth})
                 );
             }
+            assert!(
+                direction[1] <= direction[0] + 1e-5,
+                "handoff {a} to {b} regressed at shift {shift}: {direction:?}"
+            );
         }
     }
+    overall
 }
 
 /// The reference model is frozen before fitting Aqua. Both networks receive

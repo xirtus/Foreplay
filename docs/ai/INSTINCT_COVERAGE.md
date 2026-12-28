@@ -166,8 +166,16 @@ per actor. Advance `route.step([land, powder, water], dt_s)` on the simulation
 clock. Pass its result to `bank.advise(&sk, &body, 0.5, weights, &mut globals)`.
 Already smoothed inputs can bypass the route. The bank blends predicted
 turns before one contact solve. A 90 ms response smooths abrupt changes.
-The 18 handoff probes use synthetic interpolation, so verify real contacts
-in a game before changing any default.
+
+For water handoffs, keep one `AdviserHistory::default()` per actor. Call
+`history.advise(&bank, &sk, &body, 0.5, weights, pose_dt_s, &mut globals)`
+instead of also applying stateless advice. Supply elapsed time between
+evaluated poses. The crossing samples at 30 Hz while its route runs at
+120 Hz. Reset history after a teleport or a rig change. During a water
+blend it filters only the difference between plan and advice over 50 ms.
+A second contact pass reestablishes the moving targets. A residual over
+12 mm discards the filtered candidate. Pure endpoints and dry handoffs
+keep the stateless bank’s result exactly.
 
 ### Local comparison on the three excluded stroke families
 
@@ -184,9 +192,22 @@ residuals were 4.922, 0.171 and 0.736 mm. The second cadence set gave
 8.786° and 1.462°/frame for Aqua. The model file checksum (FNV-1a) was
 `e097dceb01c92c19`. Repeating training reproduced all three adviser files.
 
-Across the 18 handoff probes the mean peak error fell from 2.515° with
-a hard switch to 1.871° with smoothing. The largest remaining smooth peak,
-8.175°, occurred during the turn to Frog. Snow to water showed a regression
-against the previous bank (2.235° smooth versus 1.526°). Each probe measured
-one synthetic handoff. Physical swimming and observed human strokes remain
-separate validation tasks.
+Each synthetic handoff lasts 48 frames. The requested surface switches
+halfway through. Each probe tracks the largest frame-to-frame rotation
+change error relative to the plan, averaged across 22 world-space joints.
+The variant starts eight frames later and uses ease 0.5 and side +1 in water.
+
+| Mean peak error | Hard switch | Route alone | Route and history |
+|---|---:|---:|---:|
+| Original snow to water | 2.582° | 2.235° | 1.116° |
+| Variant snow to water | 2.014° | 0.922° | 0.858° |
+| All 18 original handoffs | 2.515° | 1.871° | 1.332° |
+| All 18 variants | 2.795° | 1.964° | 1.908° |
+
+The original snow to water mean improved over the previous bank’s 1.526°.
+Two original probes worsened against the new route alone. Snow to Dolphin
+rose from 0.671° to 0.742° and running to Dolphin from 0.714° to 0.833°.
+Largest contact errors were 4.787 mm for the originals and 9.726 mm for the
+variants. The training test prints `bank_bridge` and `variant_bridge`
+records and checks the means per direction and the pure endpoints. The
+procedural results do not establish agreement with recorded human swimming.

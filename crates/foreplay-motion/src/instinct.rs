@@ -12,7 +12,7 @@
 //! feet exactly where they belong.
 
 mod advisers;
-pub use advisers::{AdviserBank, AdviserRoute};
+pub use advisers::{AdviserBank, AdviserHistory, AdviserRoute};
 
 use crate::skeleton::{Globals, Skeleton};
 use bevy_math::{Mat3, Quat, Vec3};

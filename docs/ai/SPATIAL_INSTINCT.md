@@ -31,9 +31,10 @@ weights and exported assets out of version control. See
 - WorldQuery supplies actual water depth through Neptune. Powder receives
   some lookahead. Swimming requires immersion. The wading and stroke
   controllers set the moving targets. The three local advisers predict
-  joint rotations and the solver corrects contacts once. The models do
+  joint rotations. During water handoffs the solver rechecks contacts
+  after filtering the pose corrections. The models do
   not predict the next navigation action or solve buoyancy.
-- Each actor owns one route and two sole loads. The bank can be shared.
+- Each actor owns one route, its correction history and two sole loads. The bank can be shared.
   The winter example samples perception at 20 Hz, steps gait at 120 Hz and
   evaluates adviser poses at the 30 Hz export cadence. The sampler never
   advances WorldField. The standalone example uses a flat Neptune surface,
@@ -156,3 +157,9 @@ GPU. Readback and hardware detection belong to the verification paths.
   frames through completion before PNG readback. It includes cold frames
   and is unsuitable as a steady gameplay frame rate.
 - `--present` opens a muted Adventure trial for 12 presented frames.
+
+Review the local captures side by side with their receipt using
+`python3 scripts/realism_gallery.py assets-local/native-gpu`. Open
+`assets-local/native-gpu/review.html`. The builder checks every image
+against the verifier's checksum and only includes captured groups.
+An incomplete run stays visibly marked. Keep the whole directory local.

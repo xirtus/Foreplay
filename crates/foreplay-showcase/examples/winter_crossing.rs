@@ -18,7 +18,7 @@ use foreplay_gameplay::{
 use foreplay_motion::{
     comfort::Body,
     duo::Build,
-    instinct::{AdviserBank, AdviserRoute},
+    instinct::{AdviserBank, AdviserHistory, AdviserRoute},
     own::Style,
     skeleton::Globals,
     swim::{self, Moment, Stroke, Swimmer},
@@ -39,6 +39,7 @@ struct Walker {
     legs: Wader,
     now: Wading,
     route: AdviserRoute,
+    history: AdviserHistory,
     boot: [SoleLoad; 2],
     phase: f32,
     wet: f32,
@@ -69,6 +70,7 @@ impl Walker {
             legs,
             now,
             route: Default::default(),
+            history: Default::default(),
             boot: Default::default(),
             phase: 0.,
             wet: 0.,
@@ -102,7 +104,8 @@ fn blend(
         }
         sk.fk(pose.pos[0].lerp(at, mix[2]), &turns, &mut pose);
     }
-    models.advise(sk, body, 0.5, mix, &mut pose);
+    w.history
+        .advise(models, sk, body, 0.5, mix, 4. * DT, &mut pose);
     pose
 }
 fn main() {
