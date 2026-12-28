@@ -19,15 +19,19 @@
 //!   skateboard pop / land; the skateboard roll and grind is
 //!   [`SkateFoleySynth`].
 //! - Every world sound is placed relative to the listener with
-//!   [`AudioStreamPlayer3D`] attenuation, equal-power panning and air
+//!   inverse-distance attenuation, equal-power panning and air
 //!   absorption; the master bus is NaN-safe and soft-limited below 0 dBFS.
 
 use crate::band_voice::{BandStem, BandVoice, VOICE};
 use crate::fernbank_soundscape::{FernbankSoundscapeEngine, SoundscapeEnvState, SoundscapeEvent};
 use crate::physical_metasound::{ModalResonatorBank, SurfaceMaterialModalPreset};
 use crate::procedural_synth::SkateFoleySynth;
+use crate::spatial3d::AudioListener3D;
 use crate::train_voice::{TrainTelemetry, TrainVoice};
-use crate::spatial3d::{AttenuationModel, AudioListener3D, AudioStreamPlayer3D};
+use crate::voice_stream::{
+    DEFAULT_RING_FRAMES, PoppedVoiceFrame, StreamViseme, VoiceStreamConsumer, VoiceStreamProducer,
+    voice_stream_channel,
+};
 use bevy_math::Vec3;
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -200,14 +204,41 @@ pub(crate) struct Place {
 }
 
 pub(crate) fn place(listener: &AudioListener3D, pos: Vec3, unit: f32, max_d: f32) -> Place {
-    let mut e = AudioStreamPlayer3D::new();
-    e.position = pos;
-    e.unit_size = unit;
-    e.max_distance = max_d;
-    e.attenuation_model = AttenuationModel::InverseDistance;
-    let d = (pos - listener.position).length();
-    let g = if d > max_d { 0.0 } else { e.compute_distance_attenuation(d) * (1.0 - (d / max_d).powi(4)).max(0.0) };
-    let [l, r] = e.compute_equal_power_panning(listener);
+    if !pos.is_finite()
+        || !listener.position.is_finite()
+        || !unit.is_finite()
+        || !max_d.is_finite()
+        || max_d <= 0.0
+    {
+        return Place { l: 0.0, r: 0.0, air_hz: 18_000.0 };
+    }
+    let diff = pos - listener.position;
+    let d = diff.length();
+    if !d.is_finite() {
+        return Place { l: 0.0, r: 0.0, air_hz: 18_000.0 };
+    }
+    let g = if d > max_d {
+        0.0
+    } else {
+        let ref_dist = unit.max(0.001);
+        let max_dist = max_d.max(ref_dist + 0.001);
+        let atten = if d <= ref_dist {
+            1.0
+        } else if d >= max_dist {
+            0.0
+        } else {
+            let denom = ref_dist + (d - ref_dist);
+            if denom > 1e-6 { (ref_dist / denom).clamp(0.0, 1.0) } else { 1.0 }
+        };
+        atten * (1.0 - (d / max_d).powi(4)).max(0.0)
+    };
+    let [l, r] = if d <= 1e-6 {
+        [std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2]
+    } else {
+        let pan = (diff / d).dot(listener.right()).clamp(-1.0, 1.0);
+        let angle = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
+        [angle.cos(), angle.sin()]
+    };
     // equal power at centre is -3 dB: normalise so a centred sound keeps unit gain
     let k = std::f32::consts::SQRT_2 * g;
     Place { l: l * k, r: r * k, air_hz: (18_000.0 / (1.0 + d * 0.012)).max(900.0) }
@@ -273,6 +304,271 @@ struct Critter {
     bp: Svf,
 }
 
+/// One pre-allocated 3D spatial streaming voice slot inside [`IslandSoundscape`].
+///
+/// Consumes `20 ms` SPSC frames across arbitrary host render block sizes with
+/// zero dropped samples, zero heap allocations, and sample-locked viseme tracking.
+#[derive(Debug)]
+struct StreamVoiceSlot {
+    producer: Option<VoiceStreamProducer>,
+    consumer: VoiceStreamConsumer,
+    active: bool,
+    pos: Vec3,
+    effort: VoiceEffort,
+    gains: [f32; 2],
+    gains_initialized: bool,
+    air: Svf,
+    cur_frame: PoppedVoiceFrame,
+    cursor: usize,
+    phase: f64,
+    prev_sample: f32,
+    viseme_cursor: usize,
+    latest_viseme: Option<(u64, StreamViseme)>,
+}
+
+impl StreamVoiceSlot {
+    fn new(ring_frames: usize) -> Self {
+        let (producer, consumer) = voice_stream_channel(ring_frames);
+        Self {
+            producer: Some(producer),
+            consumer,
+            active: false,
+            pos: Vec3::ZERO,
+            effort: VoiceEffort::Conversational,
+            gains: [0.0; 2],
+            gains_initialized: false,
+            air: Svf::default(),
+            cur_frame: PoppedVoiceFrame::default(),
+            cursor: 0,
+            phase: 0.0,
+            prev_sample: 0.0,
+            viseme_cursor: 0,
+            latest_viseme: None,
+        }
+    }
+
+    fn reset_playback(&mut self) {
+        self.cur_frame.len = 0;
+        self.cur_frame.viseme_len = 0;
+        self.cursor = 0;
+        self.phase = 0.0;
+        self.prev_sample = 0.0;
+        self.viseme_cursor = 0;
+        self.latest_viseme = None;
+        self.air = Svf::default();
+    }
+
+    fn load_next_frame(&mut self) -> bool {
+        while self.consumer.pop_live_frame(&mut self.cur_frame) {
+            self.cursor = 0;
+            self.viseme_cursor = 0;
+            if self.cur_frame.len > 0 {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn render(&mut self, listener: &AudioListener3D, sr: f32, out: &mut [[f32; 2]]) {
+        if !self.active || out.is_empty() {
+            return;
+        }
+        let cur_epoch = self.consumer.epoch();
+        if self.cur_frame.len > 0 && self.cur_frame.epoch != cur_epoch {
+            self.reset_playback();
+        }
+
+        let pl = place(
+            listener,
+            self.pos,
+            self.effort.ref_distance_m(),
+            self.effort.max_distance_m(),
+        );
+        let now = [pl.l, pl.r];
+        let was = if self.gains_initialized {
+            self.gains
+        } else {
+            self.gains_initialized = true;
+            now
+        };
+        let culled = was == [0.0, 0.0] && now == [0.0, 0.0];
+        let stationary = was == now;
+        let (g, svf_k, a1) = if culled {
+            self.air = Svf::default();
+            (0.0, 0.0, 0.0)
+        } else {
+            Svf::coeffs(pl.air_hz, 0.7, sr)
+        };
+
+        let n_len = out.len();
+        let inv_n = 1.0 / (n_len as f32);
+        let mut idx = 0usize;
+
+        while idx < n_len {
+            // Ensure we have an active frame with remaining samples.
+            if self.cur_frame.len == 0 || self.cursor >= self.cur_frame.len || self.phase >= self.cur_frame.len as f64 {
+                if self.cur_frame.len > 0 {
+                    let old_len = self.cur_frame.len;
+                    self.prev_sample = self.cur_frame.samples[old_len - 1];
+                    if self.phase >= old_len as f64 {
+                        self.phase -= old_len as f64;
+                    } else {
+                        self.phase = 0.0;
+                    }
+                }
+                if !self.load_next_frame() {
+                    self.cur_frame.len = 0;
+                    self.cur_frame.viseme_len = 0;
+                    self.cursor = 0;
+                    self.phase = 0.0;
+                    self.prev_sample = 0.0;
+                    self.viseme_cursor = 0;
+                    self.latest_viseme = None;
+                    if !culled {
+                        // Drain remaining air filter state smoothly with silence.
+                        if stationary {
+                            let gl = now[0];
+                            let gr = now[1];
+                            for o in &mut out[idx..] {
+                                let (s, _, _) = self.air.run_coeffs(0.0, g, svf_k, a1);
+                                o[0] += s * gl;
+                                o[1] += s * gr;
+                            }
+                        } else {
+                            for (off, o) in out[idx..].iter_mut().enumerate() {
+                                let u = ((idx + off + 1) as f32) * inv_n;
+                                let (s, _, _) = self.air.run_coeffs(0.0, g, svf_k, a1);
+                                o[0] += s * (was[0] + (now[0] - was[0]) * u);
+                                o[1] += s * (was[1] + (now[1] - was[1]) * u);
+                            }
+                        }
+                    }
+                    break;
+                }
+                // Advance past short frames if fractional phase carried past frame length.
+                while self.phase >= self.cur_frame.len as f64 {
+                    while self.viseme_cursor < self.cur_frame.viseme_len {
+                        self.latest_viseme = Some((
+                            self.cur_frame.epoch,
+                            self.cur_frame.visemes[self.viseme_cursor],
+                        ));
+                        self.viseme_cursor += 1;
+                    }
+                    let old_len = self.cur_frame.len;
+                    self.prev_sample = self.cur_frame.samples[old_len - 1];
+                    self.phase -= old_len as f64;
+                    if !self.load_next_frame() {
+                        self.cur_frame.len = 0;
+                        self.cur_frame.viseme_len = 0;
+                        self.cursor = 0;
+                        self.phase = 0.0;
+                        self.prev_sample = 0.0;
+                        self.viseme_cursor = 0;
+                        self.latest_viseme = None;
+                        break;
+                    }
+                }
+                if self.cur_frame.len == 0 {
+                    continue;
+                }
+            }
+
+            let frame_sr = if self.cur_frame.sample_rate > 0 {
+                f64::from(self.cur_frame.sample_rate)
+            } else {
+                f64::from(sr)
+            };
+            let is_unity_rate = (frame_sr - f64::from(sr)).abs() < 0.5 && self.phase.fract() == 0.0;
+
+            if is_unity_rate {
+                let start = self.phase as usize;
+                self.cursor = start;
+                let avail = self.cur_frame.len - start;
+                let chunk = (n_len - idx).min(avail);
+                let end_cursor = start + chunk;
+
+                while self.viseme_cursor < self.cur_frame.viseme_len
+                    && usize::from(self.cur_frame.visemes[self.viseme_cursor].offset_samples)
+                        < end_cursor
+                {
+                    self.latest_viseme = Some((
+                        self.cur_frame.epoch,
+                        self.cur_frame.visemes[self.viseme_cursor],
+                    ));
+                    self.viseme_cursor += 1;
+                }
+
+                if !culled {
+                    let src = &self.cur_frame.samples[start..end_cursor];
+                    let dst = &mut out[idx..idx + chunk];
+                    if stationary {
+                        let gl = now[0];
+                        let gr = now[1];
+                        for (o, &raw) in dst.iter_mut().zip(src) {
+                            let (s, _, _) = self.air.run_coeffs(raw, g, svf_k, a1);
+                            o[0] += s * gl;
+                            o[1] += s * gr;
+                        }
+                    } else {
+                        for (off, (o, &raw)) in dst.iter_mut().zip(src).enumerate() {
+                            let u = ((idx + off + 1) as f32) * inv_n;
+                            let (s, _, _) = self.air.run_coeffs(raw, g, svf_k, a1);
+                            o[0] += s * (was[0] + (now[0] - was[0]) * u);
+                            o[1] += s * (was[1] + (now[1] - was[1]) * u);
+                        }
+                    }
+                }
+
+                self.cursor = end_cursor;
+                self.phase = end_cursor as f64;
+                idx += chunk;
+            } else {
+                let step = frame_sr / f64::from(sr);
+                let frame_len_f = self.cur_frame.len as f64;
+                while idx < n_len && self.phase < frame_len_f {
+                    let i = self.phase as usize;
+                    let frac = (self.phase - i as f64) as f32;
+                    let s0 = if i == 0 {
+                        self.prev_sample
+                    } else {
+                        self.cur_frame.samples[i - 1]
+                    };
+                    let s1 = self.cur_frame.samples[i];
+                    let raw = s0 + (s1 - s0) * frac;
+
+                    self.phase += step;
+                    while self.viseme_cursor < self.cur_frame.viseme_len
+                        && f64::from(self.cur_frame.visemes[self.viseme_cursor].offset_samples)
+                            < self.phase
+                    {
+                        self.latest_viseme = Some((
+                            self.cur_frame.epoch,
+                            self.cur_frame.visemes[self.viseme_cursor],
+                        ));
+                        self.viseme_cursor += 1;
+                    }
+
+                    if !culled {
+                        let (s, _, _) = self.air.run_coeffs(raw, g, svf_k, a1);
+                        if stationary {
+                            out[idx][0] += s * now[0];
+                            out[idx][1] += s * now[1];
+                        } else {
+                            let u = ((idx + 1) as f32) * inv_n;
+                            out[idx][0] += s * (was[0] + (now[0] - was[0]) * u);
+                            out[idx][1] += s * (was[1] + (now[1] - was[1]) * u);
+                        }
+                    }
+                    idx += 1;
+                }
+                self.cursor = (self.phase as usize).min(self.cur_frame.len);
+            }
+        }
+
+        self.gains = now;
+    }
+}
+
 /// Procedural island audio mixer (stereo, any sample rate).
 pub struct IslandSoundscape {
     sr: f32,
@@ -290,6 +586,8 @@ pub struct IslandSoundscape {
     band: Option<BandVoice>,
     /// People who talk or sing, by the number the game gave them.
     voices: Vec<(u32, BandVoice)>,
+    /// Pre-allocated SPSC spatial streaming voice slots (`MAX_ACTIVE_VOICES`).
+    stream_voices: Box<[StreamVoiceSlot]>,
     rng: Rng,
     bed_l: Vec<f32>,
     bed_r: Vec<f32>,
@@ -337,6 +635,18 @@ impl VoiceEffort {
             Self::Sung => [2.5, 80.0],
         }
     }
+
+    /// Near reference distance (m) inside which the voice keeps full gain.
+    #[must_use]
+    pub const fn ref_distance_m(self) -> f32 {
+        self.range_m()[0]
+    }
+
+    /// Maximum audible reach (m) beyond which the voice is culled.
+    #[must_use]
+    pub const fn max_distance_m(self) -> f32 {
+        self.range_m()[1]
+    }
 }
 
 impl IslandSoundscape {
@@ -361,6 +671,10 @@ impl IslandSoundscape {
             train: None,
             band: None,
             voices: Vec::new(),
+            stream_voices: (0..MAX_ACTIVE_VOICES)
+                .map(|_| StreamVoiceSlot::new(DEFAULT_RING_FRAMES))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
             rng: Rng(0x9e37_79b9_7f4a_7c15),
             bed_l: Vec::new(),
             bed_r: Vec::new(),
@@ -472,6 +786,10 @@ impl IslandSoundscape {
         t: f32,
         effort: VoiceEffort,
     ) {
+        if !mouth.is_finite() {
+            self.hush(who);
+            return;
+        }
         let range = effort.range_m();
         let dist = mouth.distance(self.listener.position);
         if let Some((_, v)) = self
@@ -491,6 +809,10 @@ impl IslandSoundscape {
             self.hush(who);
             return;
         }
+        let recorded_budget = MAX_ACTIVE_VOICES.saturating_sub(self.active_stream_voices());
+        if recorded_budget == 0 {
+            return;
+        }
         let mut active = 0usize;
         let mut farthest: Option<(usize, f32)> = None;
         let mut reuse_leaving: Option<usize> = None;
@@ -507,7 +829,7 @@ impl IslandSoundscape {
                 farthest = Some((idx, d));
             }
         }
-        if active >= MAX_ACTIVE_VOICES {
+        if active >= recorded_budget {
             match farthest {
                 Some((idx, fd)) if dist < fd => self.voices[idx].1.leave(),
                 _ => return,
@@ -530,16 +852,120 @@ impl IslandSoundscape {
         self.voices.iter_mut().filter(|(w, _)| *w == who).for_each(|(_, v)| v.leave());
     }
 
-    /// How many people are heard talking now (including voices fading out).
-    #[must_use]
-    pub fn voices(&self) -> usize {
-        self.voices.len()
+    /// Takes exclusive ownership of the SPSC [`VoiceStreamProducer`] for `slot`
+    /// (`0..MAX_ACTIVE_VOICES`). Subsequent calls for the same slot return `None`.
+    pub fn take_stream_producer(&mut self, slot: usize) -> Option<VoiceStreamProducer> {
+        self.stream_voices
+            .get_mut(slot)
+            .and_then(|s| s.producer.take())
     }
 
-    /// How many voices are actively speaking (excluding ones fading out).
+    /// Number of currently active 3D spatial streaming voice slots.
+    #[must_use]
+    pub fn active_stream_voices(&self) -> usize {
+        self.stream_voices.iter().filter(|s| s.active).count()
+    }
+
+    /// Number of currently active recorded voices (excluding ones fading out).
+    #[must_use]
+    pub fn active_recorded_voices(&self) -> usize {
+        self.voices.iter().filter(|(_, v)| !v.is_leaving()).count()
+    }
+
+    /// Activates or updates a 3D spatial streaming voice on `slot` at `pos` with `effort`.
+    ///
+    /// Ignores non-finite positions and enforces the combined [`MAX_ACTIVE_VOICES`]
+    /// cap across recorded and streaming voices by fading out the farthest active
+    /// recorded voice(s) when necessary.
+    pub fn set_stream_voice(&mut self, slot: usize, pos: Vec3, effort: VoiceEffort) {
+        if !pos.is_finite() || slot >= self.stream_voices.len() {
+            return;
+        }
+        let was_active = self.stream_voices[slot].active;
+        if !was_active {
+            let active_stream = self.active_stream_voices();
+            let active_recorded = self.active_recorded_voices();
+            let excess = (active_stream + active_recorded + 1).saturating_sub(MAX_ACTIVE_VOICES);
+            let lp = self.listener.position;
+            for _ in 0..excess {
+                if let Some((idx, _)) = self
+                    .voices
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, v))| !v.is_leaving())
+                    .map(|(i, (_, v))| (i, v.pos().distance(lp)))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                {
+                    self.voices[idx].1.leave();
+                } else {
+                    break;
+                }
+            }
+        }
+        let s = &mut self.stream_voices[slot];
+        if !was_active {
+            s.gains_initialized = false;
+        }
+        s.active = true;
+        s.pos = pos;
+        s.effort = effort;
+    }
+
+    /// Deactivates a 3D spatial streaming voice slot, barges in to stop any active
+    /// producer immediately, and clears all residual playback/filter state.
+    pub fn clear_stream_voice(&mut self, slot: usize) {
+        if let Some(s) = self.stream_voices.get_mut(slot) {
+            s.consumer.barge_in();
+            s.active = false;
+            s.gains = [0.0; 2];
+            s.gains_initialized = false;
+            s.reset_playback();
+        }
+    }
+
+    /// Wait-free atomic barge-in for streaming voice `slot`: immediately drops
+    /// any buffered residual samples, clears `latest_viseme`, and increments the
+    /// channel epoch so stale in-flight frames are discarded.
+    pub fn barge_in_stream(&mut self, slot: usize) -> Option<u64> {
+        let s = self.stream_voices.get_mut(slot)?;
+        let new_epoch = s.consumer.barge_in();
+        s.reset_playback();
+        Some(new_epoch)
+    }
+
+    /// Returns the most recent sample-locked `(epoch, StreamViseme)` leaving
+    /// streaming voice `slot` (`None` once the utterance finishes draining).
+    #[must_use]
+    pub fn latest_stream_viseme(&self, slot: usize) -> Option<(u64, StreamViseme)> {
+        self.stream_voices.get(slot).and_then(|s| s.latest_viseme)
+    }
+
+    /// Consumes and returns the most recent sample-locked `(epoch, StreamViseme)`
+    /// leaving streaming voice `slot`, preventing polling loops from re-feeding
+    /// stale visemes across ticks.
+    pub fn take_stream_viseme(&mut self, slot: usize) -> Option<(u64, StreamViseme)> {
+        self.stream_voices
+            .get_mut(slot)
+            .and_then(|s| s.latest_viseme.take())
+    }
+
+    /// Alias for [`Self::render`], matching block-oriented audio mixer APIs.
+    #[inline]
+    pub fn render_block(&mut self, out: &mut [[f32; 2]]) {
+        self.render(out);
+    }
+
+    /// How many people are heard talking now (recorded voices including ones
+    /// fading out, plus active streaming voices).
+    #[must_use]
+    pub fn voices(&self) -> usize {
+        self.voices.len() + self.active_stream_voices()
+    }
+
+    /// How many voices are actively speaking (recorded non-leaving + active streaming).
     #[cfg(test)]
     pub(crate) fn active_voices(&self) -> usize {
-        self.voices.iter().filter(|(_, v)| !v.is_leaving()).count()
+        self.active_recorded_voices() + self.active_stream_voices()
     }
 
     /// Start a one-shot.
@@ -662,6 +1088,9 @@ impl IslandSoundscape {
             v.stale += 1;
         }
         self.voices.retain(|(_, v)| !v.gone());
+        for s in self.stream_voices.iter_mut() {
+            s.render(&listener, sr, out);
+        }
         // skateboard
         if let Some(p) = self.skate_pos {
             self.skate_buf.resize(n, [0.0; 2]);
@@ -1162,5 +1591,62 @@ mod tests {
         let day = energy(IslandAmbience { daylight: 1.0, ..quiet });
         let night = energy(IslandAmbience { daylight: 0.0, ..quiet });
         assert!(day > 1e-3 && night > 1e-3, "wildlife audible: day {day} night {night}");
+    }
+
+    #[test]
+    fn place_matches_audio_stream_player_3d_and_guards_non_finite() {
+        use crate::spatial3d::{AttenuationModel, AudioStreamPlayer3D};
+
+        let listener = AudioListener3D {
+            position: Vec3::new(2.0, 1.5, -3.0),
+            forward: Vec3::new(0.6, 0.0, -0.8).normalize(),
+            up: Vec3::Y,
+            velocity: Vec3::ZERO,
+        };
+        let test_points = [
+            listener.position,
+            listener.position + Vec3::new(0.5, 0.0, 0.0),
+            listener.position + Vec3::new(-4.0, 1.0, -6.0),
+            listener.position + Vec3::new(15.0, -2.0, 10.0),
+            listener.position + Vec3::new(0.0, 0.0, -44.9),
+            listener.position + Vec3::new(0.0, 0.0, -46.0),
+        ];
+
+        for pos in test_points {
+            let unit = 1.5;
+            let max_d = 45.0;
+            let got = place(&listener, pos, unit, max_d);
+
+            let mut e = AudioStreamPlayer3D::new();
+            e.position = pos;
+            e.unit_size = unit;
+            e.max_distance = max_d;
+            e.attenuation_model = AttenuationModel::InverseDistance;
+            let d = (pos - listener.position).length();
+            let g = if d > max_d {
+                0.0
+            } else {
+                e.compute_distance_attenuation(d) * (1.0 - (d / max_d).powi(4)).max(0.0)
+            };
+            let [l, r] = e.compute_equal_power_panning(&listener);
+            let k = std::f32::consts::SQRT_2 * g;
+            let exp_air = (18_000.0 / (1.0 + d * 0.012)).max(900.0);
+
+            assert!((got.l - l * k).abs() < 1e-6, "pos={pos:?} l mismatch");
+            assert!((got.r - r * k).abs() < 1e-6, "pos={pos:?} r mismatch");
+            assert!((got.air_hz - exp_air).abs() < 1e-4, "pos={pos:?} air mismatch");
+        }
+
+        // Non-finite positions and overflow distances must return finite silence.
+        for bad in [
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(0.0, f32::INFINITY, 0.0),
+            Vec3::new(f32::MAX, f32::MAX, f32::MAX),
+        ] {
+            let p = place(&listener, bad, 1.5, 45.0);
+            assert_eq!(p.l, 0.0);
+            assert_eq!(p.r, 0.0);
+            assert!(p.air_hz.is_finite());
+        }
     }
 }
