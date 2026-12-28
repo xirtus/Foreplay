@@ -877,9 +877,16 @@ impl RiverDammingKernel {
             cell.spillway_overflow_m3_s = 0.0;
         }
 
+        if self.nx.checked_mul(self.nz) != Some(self.cells.len()) {
+            return;
+        }
+
         // Accumulate log cross-sectional blockage per cell.
         let mut dam_crest_y = vec![f32::NEG_INFINITY; self.cells.len()];
         for log in logs {
+            if !log.radius_m.is_finite() || log.radius_m <= 0.0 {
+                continue;
+            }
             let (a, b) = log.endpoints();
             let samples = ((log.length_m / (self.cell_size_m * 0.5)).ceil() as usize).clamp(3, 32);
             for s in 0..samples {
@@ -888,7 +895,7 @@ impl RiverDammingKernel {
                 let Some(idx) = self.cell_index(pt.x, pt.z) else {
                     continue;
                 };
-                if !pt.y.is_finite() || !log.radius_m.is_finite() {
+                if !pt.y.is_finite() {
                     continue;
                 }
                 let cell = &mut self.cells[idx];
@@ -1397,6 +1404,57 @@ mod tests {
             river.sample_water(12.75, -0.75),
             (dam.stage_y, dam.effective_velocity)
         );
+    }
+
+    #[test]
+    fn river_damming_skips_non_positive_radius_and_guards_mismatched_grid_dims() {
+        let make_reach =
+            || RiverDammingKernel::new_reach(16, 2, 1.5, [0.0, -1.5], 0.0, 0.9, [3.2, 0.0]);
+        let make_log = |radius_m: f32| {
+            let mut log = FelledLogBuoyancyBody::new(
+                Vec3::new(12.75, 0.50, 0.0),
+                std::f32::consts::FRAC_PI_2,
+                3.5,
+                0.44,
+                DEFAULT_WOOD_DENSITY_KG_M3,
+            );
+            log.radius_m = radius_m;
+            log
+        };
+
+        // Non-positive radius must be skipped cleanly without clamp panic.
+        let mut river = make_reach();
+        for bad_r in [0.0, -0.01, -0.44] {
+            river.update_obstructions(&[make_log(bad_r)]);
+            for (idx, cell) in river.cells.iter().enumerate() {
+                assert_eq!(
+                    cell.blockage_ratio, 0.0,
+                    "radius_m={bad_r}: cell {idx} blockage should remain 0"
+                );
+                assert!(
+                    (cell.stage_y - 0.9).abs() < 1e-6,
+                    "radius_m={bad_r}: cell {idx} stage should remain undisturbed"
+                );
+            }
+        }
+
+        // Mismatched pub nx/nz/cells dimensions must not overflow or panic.
+        let valid_log = make_log(0.44);
+        let mut trunc_river = make_reach();
+        trunc_river.cells.truncate(4);
+        trunc_river.update_obstructions(std::slice::from_ref(&valid_log));
+        assert!(trunc_river.cells.iter().all(|c| c.blockage_ratio == 0.0));
+
+        let mut wide_river = make_reach();
+        wide_river.nx = 999;
+        wide_river.update_obstructions(std::slice::from_ref(&valid_log));
+        assert!(wide_river.cells.iter().all(|c| c.blockage_ratio == 0.0));
+
+        let mut overflow_river = make_reach();
+        overflow_river.nx = usize::MAX;
+        overflow_river.nz = 2;
+        overflow_river.update_obstructions(std::slice::from_ref(&valid_log));
+        assert!(overflow_river.cells.iter().all(|c| c.blockage_ratio == 0.0));
     }
 
     #[test]
