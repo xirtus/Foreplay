@@ -926,7 +926,7 @@ impl Plan {
             "red fox" | "cartoon fox" => (0.10, Some((0.54, 0.29))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
-            "brown bear" => (0.32, Some((0.38, 0.24))),
+            "brown bear" | "polar bear" => (0.32, Some((0.38, 0.24))),
             // A broad leaf on a short stalk, with a soft point.
             "pig" => (0.35, Some((0.64, 0.08))),
             // Broad flaps with a blunt end.
@@ -989,7 +989,7 @@ impl Plan {
         // Measured on photographs: a round, shallow bowl that faces the front.
         let hyena = self.name == "spotted hyena";
         let bowl = self.masked().is_some() || hyena;
-        let shell = matches!(self.name, "house mouse" | "brown rat" | "brown bear");
+        let shell = matches!(self.name, "house mouse" | "brown rat" | "brown bear" | "polar bear");
         let place = |v: f32, u: f32, thick: f32| {
             if let Some((f, first, open, turn, line, front)) = &hung {
                 let k = (u * 60.0).clamp(0.0, 59.999);

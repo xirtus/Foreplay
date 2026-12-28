@@ -10,6 +10,7 @@ use bevy_math::{Vec3, vec2, vec3};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wild {
     Bear,
+    PolarBear,
     Raccoon,
     Mouse,
     Rat,
@@ -107,6 +108,7 @@ impl Skin {
         };
         let mut spot = match who {
             Wild::Bear => self.bear_at(&place),
+            Wild::PolarBear => crate::polar_bear::coat(&place, self.tint, self.bear_at(&place)),
             Wild::Raccoon => self.raccoon_at(&place, bones),
             Wild::Mouse => self.mouse_at(&place, bones),
             Wild::Rat => self.rat_at(&place, bones),
@@ -1344,11 +1346,17 @@ impl Skin {
             smooth(0.70, 0.95, across.abs()).max(smooth(0.80, 0.98, up))
         };
         let (c, edge, hair) = match who {
-            Wild::Bear => {
+            Wild::Bear | Wild::PolarBear => {
                 let base = vec3(0.066, 0.039, 0.025).lerp(vec3(0.140, 0.086, 0.049), self.tint);
                 let deep = smooth(0.70, 0.15, across.abs()) * smooth(0.85, 0.30, up);
                 let c = if inside { 1.3 - 0.70 * deep } else { 1.5 };
-                (base.lerp(vec3(0.30, 0.205, 0.115), 0.22) * c, vec3(0.30, 0.205, 0.115), if inside { 0.046 - 0.026 * up } else { 0.032 - 0.010 * up })
+                let hair = if inside { 0.046 - 0.026 * up } else { 0.032 - 0.010 * up };
+                if who == Wild::PolarBear {
+                    let white = vec3(0.76, 0.724, 0.61);
+                    (white * if inside { 1.0 - 0.86 * deep } else { 1.0 }, white, hair)
+                } else {
+                    (base.lerp(vec3(0.30, 0.205, 0.115), 0.22) * c, vec3(0.30, 0.205, 0.115), hair)
+                }
             }
             Wild::Raccoon => {
                 // Grey with a white edge all round, black behind the root.
@@ -1478,7 +1486,7 @@ impl Skin {
 
     pub(crate) fn claw(&self) -> Vec3 {
         match self.wild {
-            Some(Wild::Bear) => vec3(0.075, 0.055, 0.038) * (0.7 + 0.8 * dice(self.seed, 9)),
+            Some(Wild::Bear | Wild::PolarBear) => vec3(0.075, 0.055, 0.038) * (0.7 + 0.8 * dice(self.seed, 9)),
             _ => vec3(0.05, 0.042, 0.036),
         }
     }
@@ -1486,7 +1494,7 @@ impl Skin {
     pub(crate) fn whisker(&self) -> Vec3 {
         if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Coyote | Wild::Fox | Wild::FoxCartoon | Wild::Dog | Wild::Squirrel | Wild::Hyena)) {
             Vec3::splat(0.018)
-        } else if matches!(self.wild, Some(Wild::Bear)) {
+        } else if matches!(self.wild, Some(Wild::Bear | Wild::PolarBear)) {
             Vec3::splat(0.03)
         } else if self.wild.is_some() {
             Vec3::splat(0.62)

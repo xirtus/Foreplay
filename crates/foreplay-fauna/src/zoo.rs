@@ -763,6 +763,7 @@ pub static ALL: &[Entry] = &[
     is("alligator", "American alligator", "Alligator mississippiensis", Land, Ready, Walks(Plan::alligator)),
     is("horse", "riding horse", "Equus caballus", Land, Ready, Walks(Plan::horse)),
     is("bear", "brown bear", "Ursus arctos", Land, Ready, Walks(Plan::bear)).furry(),
+    is("polar-bear", "polar bear", "Ursus maritimus", Land, Growing, Walks(Plan::polar_bear)).furry(),
     is("raccoon", "raccoon", "Procyon lotor", Land, Ready, Walks(Plan::raccoon)).furry(),
     is("mouse", "house mouse", "Mus musculus", Land, Ready, Walks(Plan::mouse)).furry(),
     is("rat", "brown rat", "Rattus norvegicus", Land, Ready, Walks(Plan::rat)).furry(),

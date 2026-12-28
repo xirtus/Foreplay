@@ -20,6 +20,7 @@ fn main() {
         Plan::horse,
         Plan::zebra,
         Plan::bear,
+        Plan::polar_bear,
         Plan::raccoon,
         Plan::mouse,
         Plan::rat,

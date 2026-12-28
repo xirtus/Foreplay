@@ -94,6 +94,11 @@ pub(crate) const PAINT: Skull = Skull {
 impl Plan {
     /// A brown bear, dark or honey coloured, with a grizzled hump.
     pub fn bear(seed: u64) -> Self {
+        Self::bear_base(seed)
+    }
+
+    /// The original grizzly frame, before species-specific adjustments.
+    pub(crate) fn bear_base(seed: u64) -> Self {
         let paw = |claw: f32, wide: f32| Paw {
             toes: 5,
             wide,

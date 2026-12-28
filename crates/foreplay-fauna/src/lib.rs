@@ -28,6 +28,7 @@
 pub mod batray;
 pub mod beak;
 mod bear;
+mod polar_bear;
 mod bird;
 mod bird_inside;
 mod bighorn;
