@@ -820,7 +820,10 @@ impl Skin {
                     let shingle = (p.q.y * 26.0 + 0.9 * torn + 0.5 * tuft).rem_euclid(1.0);
                     // The ruff beside the cheeks stays long.
                     let ruff = smooth(0.36, 0.44, z) * smooth(0.70, 0.76, p.q.y);
-                    let long = 0.017 + 0.015 * shingle + 0.006 * tuft + 0.008 * ruff;
+                    // A fuller dorsal ruff tapers into the short crown and cheek coat.
+                    // The added 12 mm is an estimate for the guard hairs.
+                    let nape = smooth(-0.35, -0.75, p.under) * smooth(0.28, 0.45, z);
+                    let long = 0.017 + 0.015 * shingle + 0.006 * tuft + 0.008 * ruff + 0.012 * nape;
                     hair += (long - hair) * mane * (1.0 - jaw);
                     blend(&mut c, cream.lerp(black, 0.26).lerp(tan, 0.12), mane * 0.74);
                     blend(&mut c, cream, mane * smooth(-0.1, -0.6, layer) * 0.40);
