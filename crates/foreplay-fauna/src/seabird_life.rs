@@ -1239,7 +1239,7 @@ mod tests {
 
     #[test]
     fn they_pick_from_the_ground() {
-        for kind in ALL.into_iter().chain([&fowl::COCK, &crate::hen::HEN, &crate::chick::CHICK]) {
+        for kind in ALL.into_iter().chain([&crate::goldfinch::MALE, &fowl::COCK, &crate::hen::HEN, &crate::chick::CHICK]) {
             let mut bird = Perch::new(kind, vec3(1.0, 2.0, 3.0), 0.4, 0.0);
             bird.pick(2);
             let mut lowest = f32::MAX;

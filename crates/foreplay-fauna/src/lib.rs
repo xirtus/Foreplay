@@ -173,6 +173,7 @@ pub mod turkey;
 pub mod turtle;
 pub mod unlace;
 pub mod vulture;
+pub mod goldfinch;
 pub mod goose;
 pub mod griffon;
 pub mod webfoot;

@@ -844,6 +844,8 @@ pub static ALL: &[Entry] = &[
     is("pelican-standing", "brown pelican", "Pelecanus occidentalis", Shore, Ready, Own(|_| perches(&pelican::CALIFORNIAN))),
     is("cormorant", "double-crested cormorant in flight", "Nannopterum auritum", Shore, Ready, Own(|_| flies(&cormorant::DOUBLE_CRESTED))),
     is("cormorant-standing", "double-crested cormorant", "Nannopterum auritum", Shore, Ready, Own(|_| perches(&cormorant::DOUBLE_CRESTED))),
+    is("goldfinch", "American goldfinch in flight", "Spinus tristis", Air, Ready, Own(|_| flies(&goldfinch::MALE))),
+    is("goldfinch-standing", "American goldfinch", "Spinus tristis", Air, Ready, Own(|_| perches(&goldfinch::MALE))),
     is("tern", "elegant tern in flight", "Thalasseus elegans", Shore, Ready, Own(|_| flies(&tern::ELEGANT))),
     is("frigatebird", "magnificent frigatebird in flight", "Fregata magnificens", Shore, Ready, Own(|_| flies(&frigatebird::MAGNIFICENT))),
     is("emperor-penguin", "emperor penguin", "Aptenodytes forsteri", Shore, Ready, Own(|_| penguin(&penguin::EMPEROR))),

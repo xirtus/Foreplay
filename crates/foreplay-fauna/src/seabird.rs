@@ -1166,7 +1166,11 @@ impl Kind {
         let hands = self.hand.len();
         for (i, &long) in self.hand.iter().enumerate() {
             let (me, t) = (i as u64, i as f32 / (hands - 1) as f32);
-            let half = (22.0 - 7.0 * t) * s * 0.88;
+            let half = if self.who == foreplay_eyes::AnimalEye::Goldfinch {
+                crate::goldfinch::primary_half(t)
+            } else {
+                (22.0 - 7.0 * t) * s * 0.88
+            };
             let x = arm.wrist - 3.0 * s + (arm.tips - arm.wrist) * 0.98 * t;
             all.push(Laid {
                 feather: lone(
@@ -2530,6 +2534,7 @@ mod tests {
             &gull::WESTERN,
             &pelican::CALIFORNIAN,
             &cormorant::DOUBLE_CRESTED,
+            &crate::goldfinch::MALE,
             &tern::ELEGANT,
             &frigatebird::MAGNIFICENT,
             &eagle::GOLDEN,
