@@ -234,6 +234,10 @@ def validate_clip_license(entry: ClipEntry) -> tuple[bool, str]:
             return False, f"blocked restricted/copyrighted marker '{marker}' detected"
     if not entry.consent_or_url.strip():
         return False, "missing provenance URL or performer consent reference"
+    if not entry.path.strip() or not entry.source.strip():
+        return False, "missing clip path or source"
+    if not entry.clip_id or _CLIP_ID_SANITIZE_RE.search(entry.clip_id):
+        return False, "clip_id must contain only ASCII letters, digits, hyphens or underscores"
     return True, "ok"
 
 
@@ -328,16 +332,28 @@ def load_and_gate_manifest(manifest_path: Path) -> tuple[list[ClipEntry], list[d
         raise ValueError("manifest root must be a JSON list of clip entries")
     approved: list[ClipEntry] = []
     rejected: list[dict[str, str]] = []
-    for item in raw:
-        entry = ClipEntry(
-            clip_id=str(item.get("clip_id", "")),
-            path=str(item.get("path", "")),
-            license=str(item.get("license", "")),
-            source=str(item.get("source", "")),
-            archetype=str(item.get("archetype", "general")),
-            subject_id=str(item.get("subject_id", "anon")),
-            consent_or_url=str(item.get("consent_or_url", "")),
-        )
+    defaults = {
+        "clip_id": "",
+        "path": "",
+        "license": "",
+        "source": "",
+        "archetype": "general",
+        "subject_id": "anon",
+        "consent_or_url": "",
+    }
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            rejected.append({"clip_id": f"entry {index}", "reason": "clip entry must be a JSON object"})
+            continue
+        fields = {name: item.get(name, default) for name, default in defaults.items()}
+        invalid = [name for name, value in fields.items() if not isinstance(value, str)]
+        if invalid:
+            rejected.append({
+                "clip_id": f"entry {index}",
+                "reason": f"manifest fields must be JSON strings: {', '.join(invalid)}",
+            })
+            continue
+        entry = ClipEntry(**fields)
         ok, reason = validate_clip_license(entry)
         if ok:
             approved.append(entry)
@@ -493,7 +509,8 @@ def smoke_test_gnm_bundled(gnm_root: Path, out_dir: Path) -> dict[str, Any]:
         "elapsed_sec": elapsed,
         "openxr_68_count": len(OPENXR_68_NAMES),
         "expression_dim": GNM_EXPRESSION_DIM,
-        "identity_stripped": True,
+        "identity_stripped": False,
+        "training_ready": False,
         "extra_outputs": extra_outputs,
         "stdout_tail": proc.stdout[-500:],
     }
@@ -502,8 +519,8 @@ def smoke_test_gnm_bundled(gnm_root: Path, out_dir: Path) -> dict[str, Any]:
     return stats
 
 
-def extract_with_gnm(entry: ClipEntry, out_dir: Path, gnm_root: Path = Path("/content/GNM")) -> dict[str, Any]:
-    """Pass 2 runner invoking installed `google/GNM` (`gnm/prediction/examples/fit_gnm_to_video.py`)."""
+def render_gnm_preview(entry: ClipEntry, out_dir: Path, gnm_root: Path = Path("/content/GNM")) -> dict[str, Any]:
+    """Run the upstream fitter's overlay-video output for visual review."""
     gnm_script = gnm_root / "gnm" / "prediction" / "examples" / "fit_gnm_to_video.py"
     if not gnm_script.exists():
         raise FileNotFoundError(_gnm_install_hint(gnm_root))
@@ -530,7 +547,8 @@ def extract_with_gnm(entry: ClipEntry, out_dir: Path, gnm_root: Path = Path("/co
         "license": entry.license,
         "source": entry.source,
         "archetype": entry.archetype,
-        "identity_stripped": True,
+        "identity_stripped": False,
+        "training_ready": False,
         "sha256_input": hashlib.sha256(clip_path.read_bytes()).hexdigest()[:16],
         "preview_mp4": str(preview_mp4),
         "stdout_tail": proc.stdout[-500:],
@@ -625,6 +643,18 @@ def run_dry_run_unit_test() -> int:
         assert len(approved) == 2, f"expected 2 approved, got {approved}"
         assert len(rejected) == 5, f"expected 5 rejected, got {rejected}"
         print(f"[PASS] Heap-1 fail-closed license gate (approved={len(approved)}, rejected={len(rejected)})")
+        malformed = [
+            {**sample[0], "consent_or_url": None},
+            {**sample[0], "source": True},
+            {**sample[0], "license": 123},
+            {**sample[0], "clip_id": "../outside"},
+            {**sample[0], "path": ""},
+            None,
+        ]
+        mp.write_text(json.dumps(malformed), encoding="utf-8")
+        approved, rejected = load_and_gate_manifest(mp)
+        assert not approved and len(rejected) == len(malformed)
+        print("[PASS] malformed manifest types, empty clip paths, and unsafe clip identifiers rejected")
 
         # --build-manifest clean folder test
         clean_dir = td_path / "clean_clips"
@@ -713,6 +743,7 @@ def run_dry_run_unit_test() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Two-pass Apache-2.0 Google GNM open dataset extractor")
     ap.add_argument("--manifest", type=Path, help="JSON manifest of Heap-1 open video clips")
+    ap.add_argument("--preview-only", action="store_true", help="Render review videos from the manifest without producing training data")
     ap.add_argument("--out-dir", type=Path, default=Path("/content/gnm_out"))
     ap.add_argument("--gnm-root", type=Path, default=Path("/content/GNM"), help="Path to cloned google/GNM repo")
     ap.add_argument("--dry-run-unit-test", action="store_true")
@@ -771,6 +802,8 @@ def main() -> int:
 
     if not args.manifest:
         ap.error("provide --manifest, --build-manifest, --smoke-gnm-bundled, or --dry-run-unit-test")
+    if not args.preview_only:
+        ap.error("the upstream fitter exports overlay videos only. Use --preview-only for review; training requires fitted expression and OpenXR-68 frame export")
 
     approved, rejected = load_and_gate_manifest(args.manifest)
     print(f"[gate] approved={len(approved)} rejected={len(rejected)}")
@@ -778,7 +811,7 @@ def main() -> int:
         print(f"  [REJECT] {r['clip_id']}: {r['reason']}")
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for entry in approved:
-        extract_with_gnm(entry, args.out_dir, gnm_root=args.gnm_root)
+        render_gnm_preview(entry, args.out_dir, gnm_root=args.gnm_root)
     return 0
 
 
