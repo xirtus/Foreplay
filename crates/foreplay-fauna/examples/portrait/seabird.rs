@@ -800,7 +800,6 @@ impl Bird {
         };
         let lone = |b: u8| -> Held { ([b, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]) };
         // Feet under the tail.
-        let first = self.tris.len();
         for side in [1.0f32, -1.0] {
             shoe(
                 &mut self.tris,
@@ -808,14 +807,18 @@ impl Bird {
                 None,
             );
         }
-        // Trunk and head, by how far back they lie.
+        // Portrait triangles have positions but no bind weights. For the
+        // drake estimate station from the depth of its extended neck.
         let neck = kind.fly.marks[0];
-        let tail_at = kind.fly.marks[2];
+        let drake = (kind.who == foreplay_eyes::AnimalEye::Mallard)
+            .then(|| (kind.held(true), neck / -body.slice(neck).at.z));
         let held = |p: Vec3| -> Held {
+            if let Some((bind, scale)) = &drake {
+                return bind(false, -p.z * scale);
+            }
             let head = smooth(0.95 * neck, 0.30 * neck, -p.z);
             ([SKULL, TRUNK, 0, 0], [head, 1.0 - head, 0.0, 0.0])
         };
-        let _ = (first, tail_at);
         for t in &mut self.tris {
             let tail = t.kind >= PLUME && self.feathers[usize::from(t.kind - PLUME)].kind == TAIL;
             for c in &mut t.c {

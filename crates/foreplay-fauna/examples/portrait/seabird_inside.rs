@@ -11,7 +11,7 @@
 
 use crate::flamingo_inside::{ARTERY, NERVE, VEIN};
 use crate::hummingbird_inside::{BONE, Clay, DEEP, IVORY, RED, SOFT};
-use crate::macaw_inside::{Frame, below};
+use crate::macaw_inside::{Frame, below_with_neck};
 use crate::smooth;
 use crate::trace::Tri;
 use bevy_math::{Vec3, vec3};
@@ -246,6 +246,7 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
     let wings = crate::penguin::arm(kind, body).map(|[_, elbow, wrist, tip]| {
         [1.0f32, -1.0].map(|side| [elbow, wrist, tip].map(|p| p * vec3(side, 1.0, 1.0)))
     });
+    let mallard = kind.who == foreplay_eyes::AnimalEye::Mallard;
     let frame = Frame {
         shanks: false,
         body,
@@ -258,6 +259,9 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
             n if n.contains("cormorant") => 20,
             n if n.contains("pelican") => 17,
             n if n.contains("frigate") => 15,
+            // Proxy from Pekin x mallard F2, not an individual wild count
+            // (doi:10.3389/fcell.2022.1041088).
+            _ if mallard => 15,
             _ => 13,
         },
     };
@@ -266,7 +270,8 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
         let sole = kind.legs.foot + Vec3::Y * kind.legs.thick * 1.1;
         [kind.legs.hock * flip, sole * flip]
     });
-    below(tris, &frame, legs, deep, [false, true]);
+    let cervical = mallard.then(|| foreplay_fauna::duck::neck(body));
+    below_with_neck(tris, &frame, legs, deep, [false, true], cervical);
     if kind.fowl.is_some() {
         // A fowl is bred for its breast: thick slips fill it to the skin, over
         // the thin fan that a sea bird has there.

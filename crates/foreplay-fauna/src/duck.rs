@@ -140,13 +140,31 @@ static ARM: Arm = Arm {
     size: 0.47,
 };
 
+/// Estimated cervical centres, in mm from the bill. The standing loft
+/// already curves into the shoulder. Follow that curve from the skull to
+/// the nape, moving gradually towards the back as the chest deepens.
+/// Each pair gives distance along the loft and fraction towards the back.
+#[must_use]
+pub fn neck(body: &crate::Loft) -> [Vec3; 7] {
+    [
+        (48.0, 0.14),
+        (56.0, 0.15),
+        (64.0, 0.17),
+        (72.0, 0.19),
+        (80.0, 0.22),
+        (88.0, 0.29),
+        (96.0, 0.41),
+    ]
+    .map(|(a, share)| body.slice(a).at.lerp(body.at(a, 0.0), share))
+}
+
 pub static MALLARD: Kind = Kind {
     name: "mallard drake",
     who: foreplay_eyes::AnimalEye::Mallard,
     // Side profile checked against Frankyboy5, Mallard close-up.jpg
     // (Wikimedia Commons, public domain). Sweep the throat and nape back
-    // together. Width is estimated. The longer curve adds 7.3 mm before
-    // the breast, so move the marks with it, leaving the trunk in place.
+    // together. Width and the turn into the chest are estimated. Keep
+    // that turn gradual so the inside of the bend never pinches shut.
     stand: Shape {
         line: &[
             [6.4, -2.7, 27.1, 4.3, 11.8],
@@ -161,15 +179,16 @@ pub static MALLARD: Kind = Kind {
             [-0.2, -43.3, 33.5, 12.4, 21.4],
             [-5.3, -44.9, 30.6, 12.6, 21.1],
             [-11.0, -45.8, 30.0, 13.3, 20.7],
-            [-17.2, -45.8, 30.6, 14.8, 20.6],
-            [-26.1, -44.9, 26.5, 19.1, 21.8],
-            [-40.0, -44.8, 20.8, 33.4, 27.0],
-            [-49.7, -47.8, 21.0, 69.5, 39.1],
-            [-61.7, -55.4, 34.1, 90.0, 57.1],
-            [-75.0, -72.9, 40.6, 76.1, 63.7],
-            [-83.6, -91.5, 44.6, 60.2, 65.8],
-            [-88.0, -112.3, 46.4, 47.4, 63.7],
-            [-88.3, -134.3, 45.2, 37.2, 58.7],
+            [-19.0, -46.5, 30.0, 15.0, 20.8],
+            [-28.0, -47.9, 30.0, 21.5, 22.8],
+            [-38.0, -50.4, 30.0, 35.0, 27.8],
+            [-48.0, -54.3, 30.0, 55.0, 38.0],
+            [-58.0, -60.2, 32.0, 76.0, 51.0],
+            [-67.0, -68.7, 35.0, 90.0, 60.0],
+            [-75.0, -80.5, 38.0, 88.0, 64.1],
+            [-81.0, -95.2, 41.0, 74.0, 65.5],
+            [-85.0, -112.3, 44.0, 61.0, 63.7],
+            [-87.0, -134.3, 45.2, 47.4, 58.7],
             [-85.9, -155.5, 37.4, 28.7, 49.6],
             [-86.0, -166.4, 26.6, 26.6, 34.0],
             [-86.0, -174.7, 21.3, 21.3, 34.9],
@@ -177,11 +196,11 @@ pub static MALLARD: Kind = Kind {
             [-86.0, -203.2, 5.3, 5.3, 38.1],
             [-86.0, -223.5, 4.0, 4.0, 40.3],
         ],
-        marks: [97.9, 186.0, 237.1],
+        marks: [97.9, 178.7, 229.8],
         bow: 0.43,
     },
-    // From first_pass/fly.py (start 0.12). Ease the bend into the
-    // existing shoulder position so the flying nape stays continuous.
+    // From first_pass/fly.py (start 0.12), with the sweep and depth
+    // refitted through the shoulder in the extended flight pose.
     fly: Shape {
         line: &[
             [6.4, -2.7, 27.1, 4.3, 11.8],
@@ -191,17 +210,18 @@ pub static MALLARD: Kind = Kind {
             [10.7, -20.5, 47.8, 8.5, 19.0],
             [10.5, -26.2, 48.5, 9.4, 20.0],
             [9.3, -31.8, 46.1, 10.5, 20.7],
-            [7.3, -36.8, 42.8, 11.6, 21.2],
-            [4.9, -41.2, 38.5, 12.2, 21.5],
-            [1.8, -45.5, 33.5, 12.8, 21.4],
-            [-2.1, -49.7, 28.4, 14.1, 21.1],
-            [-6.1, -54.3, 25.0, 16.7, 20.7],
-            [-9.7, -59.4, 22.5, 19.2, 20.6],
-            [-12.8, -65.5, 21.0, 25.0, 21.8],
-            [-15.1, -72.5, 22.5, 42.0, 27.0],
-            [-16.2, -82.5, 25.8, 69.5, 39.1],
-            [-16.9, -96.4, 34.1, 83.0, 56.0],
-            [-18.0, -118.3, 40.6, 76.1, 63.7],
+            [7.2, -36.8, 42.8, 11.6, 21.2],
+            [4.4, -41.6, 38.6, 12.2, 21.5],
+            [1.0, -46.4, 33.7, 13.1, 21.4],
+            [-2.7, -51.4, 29.5, 14.7, 21.1],
+            [-6.5, -57.0, 26.0, 17.1, 20.7],
+            [-10.0, -63.4, 23.6, 21.0, 21.5],
+            [-13.0, -70.7, 22.5, 29.0, 25.7],
+            [-15.1, -79.0, 23.6, 44.0, 35.1],
+            [-16.3, -88.0, 26.4, 62.0, 46.5],
+            [-17.0, -98.0, 30.4, 76.0, 56.8],
+            [-17.6, -109.0, 35.0, 80.0, 61.7],
+            [-18.1, -120.6, 40.6, 75.0, 64.3],
             [-19.0, -138.8, 44.6, 60.2, 65.8],
             [-20.1, -160.0, 46.4, 47.4, 63.7],
             [-21.2, -182.0, 45.2, 37.2, 58.7],
@@ -212,7 +232,7 @@ pub static MALLARD: Kind = Kind {
             [-24.6, -250.9, 5.3, 5.3, 53.3],
             [-25.6, -271.2, 4.0, 4.0, 56.4],
         ],
-        marks: [89.8, 177.9, 229.0],
+        marks: [89.0, 177.1, 228.2],
         bow: 0.43,
     },
     bill: Bill {
@@ -257,7 +277,7 @@ pub static MALLARD: Kind = Kind {
     sleek: 1.0,
     crest: [0.72, 0.0, 0.0],
     shut: Shut {
-        bend: 125.3,
+        bend: 118.0,
         long: 190.0,
         top: &[[0.00, 1.00], [0.15, 0.62], [0.50, 0.42], [1.00, 0.40]],
         low: &[[0.00, 1.35], [0.20, 1.55], [0.60, 1.50], [1.00, 1.30]],
@@ -348,5 +368,36 @@ fn mallard_lids_follow_the_measured_opening_and_clear_the_cornea() {
         let (surface, _) = eye.outer_point(lid);
         let cornea = surface.length() * bird.ball / eye.globe_radius;
         assert!(lid.length() >= cornea, "buried wet edge at {i} degrees");
+    }
+}
+
+#[test]
+fn mallard_neck_turns_gradually_into_the_chest() {
+    use std::f32::consts::PI;
+    for flying in [false, true] {
+        let body = MALLARD.trunk(flying);
+        let n = MALLARD.shape(flying).marks[0];
+        let path = neck(&body);
+        if flying {
+            assert_eq!(MALLARD.bones()[1], path[0]);
+        } else {
+            let joints = MALLARD.joints();
+            assert_eq!(joints[1], path[0]);
+            assert_eq!(joints[3], path[6]);
+            for pair in path.windows(2) {
+                assert!(pair[1].y < pair[0].y && pair[1].z < pair[0].z);
+            }
+        }
+
+        // A fold can start below the collar, beyond the end of the neck.
+        // Check the turn between successive 3 mm chords on both surfaces.
+        for j in 0..=8 {
+            let p = |a| body.at(a, PI * j as f32 / 8.0);
+            for i in (0.53 * n) as i32..(1.35 * n) as i32 {
+                let a = i as f32;
+                let turn = (p(a) - p(a - 3.0)).angle_between(p(a + 3.0) - p(a));
+                assert!(turn.to_degrees() < 20.0, "flight={flying}, station {a}, meridian {j}");
+            }
+        }
     }
 }

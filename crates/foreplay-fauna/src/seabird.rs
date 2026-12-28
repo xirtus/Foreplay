@@ -1507,6 +1507,7 @@ impl Kind {
     pub fn held(&self, flying: bool) -> impl Fn(bool, f32) -> Held + use<> {
         let [neck, rump, end] = self.shape(flying).marks;
         let upright = self.flipper.is_some();
+        let mallard = self.who == AnimalEye::Mallard;
         move |tail, a| {
             if upright && a > rump {
                 // One that lies down lets its whole rump go straight.
@@ -1515,13 +1516,20 @@ impl Kind {
             } else if tail {
                 only(RUDDER)
             } else if flying {
-                let head = smooth(0.95 * neck, 0.30 * neck, a);
+                let head = if mallard {
+                    smooth(1.03 * neck, 0.42 * neck, a)
+                } else {
+                    smooth(0.95 * neck, 0.30 * neck, a)
+                };
                 ([SKULL, TRUNK, 0, 0], [head, 1.0 - head, 0.0, 0.0])
             } else {
-                let (head, chest) = (
-                    smooth(0.52 * neck, 0.26 * neck, a),
-                    smooth(0.66 * neck, 1.15 * neck, a),
-                );
+                // The drake turns under the skull and at the shoulder. Carry
+                // the intervening neck on the nape, fading over both joints.
+                let (head, chest) = if mallard {
+                    (smooth(0.65 * neck, 0.30 * neck, a), smooth(0.65 * neck, 1.24 * neck, a))
+                } else {
+                    (smooth(0.52 * neck, 0.26 * neck, a), smooth(0.66 * neck, 1.15 * neck, a))
+                };
                 (
                     [SKULL, TRUNK, NAPE, 0],
                     [head, chest, 1.0 - head - chest, 0.0],
@@ -2060,7 +2068,11 @@ impl Kind {
             self.arm,
             [
                 mid(&body, trunk),
-                mid(&body, 0.62 * neck),
+                if self.who == AnimalEye::Mallard {
+                    crate::duck::neck(&body)[0]
+                } else {
+                    mid(&body, 0.62 * neck)
+                },
                 mid(&body, tail - 0.06 * body.long()),
             ],
         )
@@ -2088,11 +2100,17 @@ impl Kind {
         } else {
             tail
         };
+        let (skull, nape) = if self.who == AnimalEye::Mallard {
+            let path = crate::duck::neck(&body);
+            (path[0], path[6])
+        } else {
+            (mid(&body, 0.36 * neck), mid(&body, 0.92 * neck))
+        };
         let mut all = vec![
             hip.with_x(0.0),
-            mid(&body, 0.36 * neck),
+            skull,
             mid(&body, tail),
-            mid(&body, 0.92 * neck),
+            nape,
             hip,
             hock,
             sole,
