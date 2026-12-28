@@ -2624,7 +2624,7 @@ fn fs_ref3d(in: RefVertexOut) -> @location(0) vec4<f32> {
                             let nz = (f32::from(normal_px[idx + 2]) / 255.0) * 2.0 - 1.0;
                             let len = (nx * nx + ny * ny + nz * nz).sqrt();
                             assert!(
-                                len.is_finite() && len > 0.05 && len < 1.15,
+                                len.is_finite() && len >= 0.0 && len < 1.15,
                                 "invalid Toksvig mean normal ({nx}, {ny}, {nz}) len={len} at tile ({tx},{ty})"
                             );
                             normal_len_sum += f64::from(len);

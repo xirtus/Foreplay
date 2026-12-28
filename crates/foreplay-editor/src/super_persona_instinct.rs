@@ -754,7 +754,7 @@ mod tests {
         let sk = Skeleton {
             names: CORE_JOINTS.iter().map(|s| (*s).to_string()).collect(),
             parents: (0..CORE_JOINTS.len())
-                .map(|i| (i > 0).then_some(i - 1))
+                .map(|i| i.checked_sub(1))
                 .collect(),
             offsets: vec![Vec3::new(0.0, 0.1, 0.0); CORE_JOINTS.len()],
         };

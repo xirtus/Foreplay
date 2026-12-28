@@ -26,9 +26,10 @@ struct Mat {
 }
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var height_t: texture_2d<f32>;
-@group(0) @binding(2) var snow_t: texture_2d<f32>; // depth, density, looseness
+@group(0) @binding(2) var snow_t: texture_2d<f32>; // depth, density, looseness, water (+)/crust (-)
 @group(0) @binding(3) var lin_s: sampler;
 @group(0) @binding(4) var<storage, read> bones: array<mat4x4f>;
+@group(0) @binding(5) var light_glow_t: texture_2d<f32>; // precomputed shadow, AO, backlit glow
 @group(2) @binding(0) var<uniform> m: Mat;
 
 const PI = 3.14159265;
@@ -75,7 +76,8 @@ fn lin(z: f32) -> f32 { return g.res.z * g.res.w / (g.res.z + z * (g.res.w - g.r
 // ---- the ground ----
 fn huv(x: vec2f) -> vec2f { return (x + g.ground.z) / (g.ground.x * g.ground.y) + .5 / g.ground.x; }
 //HEIGHT
-fn hs(x: vec2f) -> vec4f { return vec4f(height(x), textureSampleLevel(snow_t, lin_s, huv(x), 0.).xyz); }
+fn snow_data(x: vec2f) -> vec4f { return textureSampleLevel(snow_t, lin_s, huv(x), 0.); }
+fn light_glow(x: vec2f) -> vec3f { return textureSampleLevel(light_glow_t, lin_s, huv(x), 0.).rgb; }
 fn on_square(p: vec3f, m: f32) -> bool { return max(abs(p.x), abs(p.z)) < g.ground.z - m; }
 // cubic B-spline height and slope from sixteen cells
 fn hcubic(x: vec2f) -> vec3f {
@@ -101,25 +103,6 @@ fn land_height(x: vec2f) -> f32 {
     let e = g.ground.z - .06; let c = clamp(x, vec2f(-e), vec2f(e)); let d = length(x - c);
     if (d <= 0.) { return height(x); }
     return mix(height(c), far_land(x) + .4, ss(0., 16., d));
-}
-// march the height field towards the sun: footprints cast crisp shadows without a shadow map
-fn ground_shadow(p: vec3f, jit: f32, reach: f32) -> f32 {
-    var s = 1.; var t = .013 + .005 * jit; let d = g.sun.xz; let k = g.sun.y;
-    for (var i = 0; i < 16; i++) {
-        let x = p.xz + d * t; if (max(abs(x.x), abs(x.y)) > g.ground.z - .05) { break; }
-        s = min(s, 1. - ss(-.13 * t - .004, .07 * t + .006, height(x) - (p.y + k * t)));
-        t = t * 1.36 + .004; if (t > reach || s <= .01) { break; }
-    }
-    return s;
-}
-fn ground_ao(p: vec3f, jit: f32) -> f32 {
-    var o = 0.; var a = jit * 6.2831;
-    for (var i = 0; i < 10; i++) {
-        let r = select(.19, .055, i < 5); if (i == 5) { a += .6; } a += 1.2566;
-        let q = vec2f(cos(a), sin(a)) * r * (.7 + .6 * fract(f32(i) * .618));
-        let e = clamp((height(p.xz + q) - p.y) / length(q), 0., 3.); o += e / (1. + e);
-    }
-    return pow(clamp(1. - o / 10. * 1.45, 0., 1.), 1.15);
 }
 
 struct V {

@@ -1,0 +1,10 @@
+# Parking Lot — `iguazu-grist-150`
+
+Honest ledger of deferred, upstream, or non-scoped findings discovered during this wave.
+
+1. **Upstream `mapsynth` double wet-darkening (deferred, separate repo):** Both `mapsynth::grist_bridge::GRIST_CRYSTAL_PACK_WGSL` (matched here for apples-to-apples A/B parity) and `mapsynth::grist_crystal_draw.wgsl` darken wet crystal RGB (`1 - wet * wet_darken` in pack/grind, then `mix(1.0, 0.72, wet)` in draw). Resolving this belongs in `xirtus/mapsynth` so raw PBR albedo isn't double-attenuated at high wetness.
+2. **1-ULP `link` spatial-hash float-sum order:** `link` inserts clumps into each cell's linked list via `atomicExchange` in GPU warp order, so `form` neighbor variance accumulation can vary by ~1 ULP (`~1e-9 m`) between frames even though `M8` `scan_blocks -> scan_roots -> deal` produces exact deterministic chunk & grain slot ordering (`<= 1e-6 m`). Full bit-exact `form` would require sorting clumps by morton cell before `form` (unnecessary overhead for micro-grains unless replay bit-exactness is required).
+3. **24 B static crystal instance layout (future `MapSynth` / `Tessera` bet):** Static (non-simulated) scattered crystals do not need `Grist`'s `48 B` `Clump` + `64 B` `Form` simulation staging buffers. A static `24 B` packed crystal instance buffer for baked piles could cut static VRAM another ~25% when dynamic pouring/settling is off.
+4. **`fused_draw_ms` timestamp isolation on Metal:** On Apple M5 `wgpu` without `TIMESTAMP_QUERY_INSIDE_ENCODERS`, render-pass `timestamp_writes` returned `0` (`fused_draw_ms: null`, `draw_ms: null`), while `pack_ms` (compute pass) reported `0.0348 ms` and end-to-end `total_ms` / `fused_total_ms` measured honest wall+GPU `submit/poll` latency (`3.6818 -> 3.1710 ms`, `-13.9%`).
+5. **Wait-on-PR `#1138` / `#1142`:** This PR targets `origin/master` independently of `#1138` / `#1142` (`#1056` crowd renderer) — zero shared files, zero merge conflict.
+6. **3D model sculpting & Colab `pixsoma-cine-t4`:** Untouched per active constraints (3D model work waits for Claude Dec 31; Colab `#1054` undisturbed).

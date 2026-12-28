@@ -73,6 +73,8 @@ pub mod inner_rig;
 pub mod cheeks;
 pub mod jiggle;
 #[cfg(feature = "gpu")]
+pub mod flesh_gpu;
+#[cfg(feature = "gpu")]
 pub mod jiggle_gpu;
 pub mod jiggle_modal;
 #[cfg(feature = "gpu")]
@@ -114,6 +116,8 @@ pub use body_shape::{BodyArea, BodyDetail, BodyShape, BodyTape};
 pub use body_types::{BODY_TYPES, BodyType, body_type};
 pub use face::{Expression, FaceMuscles};
 pub use flesh::{Flesh, FleshDrive, MovingMuscles};
+#[cfg(feature = "gpu")]
+pub use flesh_gpu::{ResidentFleshBatchGpu, ResidentFrame};
 pub use foreplay_anatomy::pose::{PoseSpec, Side};
 pub use foreplay_motion::own::Style;
 pub use inner_body::{

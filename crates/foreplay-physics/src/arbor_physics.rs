@@ -778,7 +778,11 @@ impl RiverDammingKernel {
     ) -> Self {
         let nx = nx.max(4);
         let nz = nz.max(1);
-        let cs = cell_size_m.max(0.25);
+        let cs = if cell_size_m.is_finite() {
+            cell_size_m.max(0.25)
+        } else {
+            0.25
+        };
         let depth = base_depth_m.max(0.1);
         let mut cells = Vec::with_capacity(nx * nz);
         for iz in 0..nz {
@@ -807,6 +811,61 @@ impl RiverDammingKernel {
         }
     }
 
+    /// Convert world `(x, z)` to finite floored grid coordinates `(gx, gz)`,
+    /// rejecting invalid grid geometry and non-finite inputs.
+    #[inline]
+    fn grid_coords(&self, x: f32, z: f32) -> Option<(f32, f32)> {
+        if !self.cell_size_m.is_finite()
+            || self.cell_size_m <= 0.0
+            || self.nx == 0
+            || self.nz == 0
+        {
+            return None;
+        }
+        let gx = ((x - self.origin_xz[0]) / self.cell_size_m).floor();
+        let gz = ((z - self.origin_xz[1]) / self.cell_size_m).floor();
+        if !gx.is_finite() || !gz.is_finite() {
+            return None;
+        }
+        Some((gx, gz))
+    }
+
+    /// Map world `(x, z)` to an in-bounds flattened cell index, returning `None` for
+    /// non-finite coordinates, invalid grid geometry, or out-of-bounds positions.
+    #[inline]
+    fn cell_index(&self, x: f32, z: f32) -> Option<usize> {
+        let (gx, gz) = self.grid_coords(x, z)?;
+        if gx < 0.0 || gz < 0.0 {
+            return None;
+        }
+        let ix = gx as usize;
+        let iz = gz as usize;
+        if ix >= self.nx || iz >= self.nz {
+            return None;
+        }
+        let idx = iz.checked_mul(self.nx)?.checked_add(ix)?;
+        (idx < self.cells.len()).then_some(idx)
+    }
+
+    /// Map world `(x, z)` to the nearest clamped cell index for boundary-extended sampling,
+    /// returning `None` for non-finite coordinates or invalid grid geometry.
+    #[inline]
+    fn clamped_cell_index(&self, x: f32, z: f32) -> Option<usize> {
+        let (gx, gz) = self.grid_coords(x, z)?;
+        let ix = if gx <= 0.0 {
+            0
+        } else {
+            (gx as usize).min(self.nx - 1)
+        };
+        let iz = if gz <= 0.0 {
+            0
+        } else {
+            (gz as usize).min(self.nz - 1)
+        };
+        let idx = iz.checked_mul(self.nx)?.checked_add(ix)?;
+        (idx < self.cells.len()).then_some(idx)
+    }
+
     /// Solve log obstruction blockage, backwater upstream stage rise, and broad-crested
     /// spillway overflow across the river reach for a slice of [`FelledLogBuoyancyBody`] logs.
     pub fn update_obstructions(&mut self, logs: &[FelledLogBuoyancyBody]) {
@@ -818,20 +877,27 @@ impl RiverDammingKernel {
             cell.spillway_overflow_m3_s = 0.0;
         }
 
+        if self.nx.checked_mul(self.nz) != Some(self.cells.len()) {
+            return;
+        }
+
         // Accumulate log cross-sectional blockage per cell.
         let mut dam_crest_y = vec![f32::NEG_INFINITY; self.cells.len()];
         for log in logs {
+            if !log.radius_m.is_finite() || log.radius_m <= 0.0 {
+                continue;
+            }
             let (a, b) = log.endpoints();
             let samples = ((log.length_m / (self.cell_size_m * 0.5)).ceil() as usize).clamp(3, 32);
             for s in 0..samples {
                 let t = (s as f32) / ((samples - 1) as f32);
                 let pt = a.lerp(b, t);
-                let ix = ((pt.x - self.origin_xz[0]) / self.cell_size_m).floor() as isize;
-                let iz = ((pt.z - self.origin_xz[1]) / self.cell_size_m).floor() as isize;
-                if ix < 0 || iz < 0 || (ix as usize) >= self.nx || (iz as usize) >= self.nz {
+                let Some(idx) = self.cell_index(pt.x, pt.z) else {
+                    continue;
+                };
+                if !pt.y.is_finite() {
                     continue;
                 }
-                let idx = (iz as usize) * self.nx + (ix as usize);
                 let cell = &mut self.cells[idx];
                 let water_top = cell.bed_y + cell.base_depth_m;
                 let log_bot = pt.y - log.radius_m;
@@ -900,13 +966,15 @@ impl RiverDammingKernel {
     }
 
     /// Sample interpolated `(stage_y, effective_velocity_xz)` at world `(x, z)` for log buoyancy.
+    ///
+    /// Out-of-bounds finite coordinates clamp to the nearest reach cell; non-finite coordinates
+    /// or invalid grid geometry return `(0.0, [0.0, 0.0])`.
     #[must_use]
     pub fn sample_water(&self, x: f32, z: f32) -> (f32, [f32; 2]) {
-        let ix = (((x - self.origin_xz[0]) / self.cell_size_m).floor() as isize)
-            .clamp(0, (self.nx - 1) as isize) as usize;
-        let iz = (((z - self.origin_xz[1]) / self.cell_size_m).floor() as isize)
-            .clamp(0, (self.nz - 1) as isize) as usize;
-        let c = self.cells[iz * self.nx + ix];
+        let Some(idx) = self.clamped_cell_index(x, z) else {
+            return (0.0, [0.0, 0.0]);
+        };
+        let c = self.cells[idx];
         (c.stage_y, c.effective_velocity)
     }
 }
@@ -1222,6 +1290,171 @@ mod tests {
             dam_cell.spillway_overflow_m3_s > 0.0,
             "overtopped log crest must produce positive spillway overflow"
         );
+    }
+
+    #[test]
+    fn river_damming_ignores_non_finite_oob_and_invalid_cell_size() {
+        let make_reach =
+            || RiverDammingKernel::new_reach(16, 2, 1.5, [0.0, -1.5], 0.0, 0.9, [3.2, 0.0]);
+        let assert_undisturbed = |river: &RiverDammingKernel, label: &str| {
+            for (idx, cell) in river.cells.iter().enumerate() {
+                assert_eq!(
+                    cell.blockage_ratio, 0.0,
+                    "{label}: cell {idx} blockage corrupted: {}",
+                    cell.blockage_ratio
+                );
+                assert_eq!(
+                    cell.spillway_overflow_m3_s, 0.0,
+                    "{label}: cell {idx} spillway corrupted: {}",
+                    cell.spillway_overflow_m3_s
+                );
+                assert!(
+                    (cell.stage_y - 0.9).abs() < 1e-6,
+                    "{label}: cell {idx} stage corrupted: {}",
+                    cell.stage_y
+                );
+                assert_eq!(
+                    cell.effective_velocity, [3.2, 0.0],
+                    "{label}: cell {idx} velocity corrupted: {:?}",
+                    cell.effective_velocity
+                );
+            }
+        };
+
+        let make_log = |pos: Vec3| {
+            FelledLogBuoyancyBody::new(
+                pos,
+                std::f32::consts::FRAC_PI_2,
+                3.5,
+                0.44,
+                DEFAULT_WOOD_DENSITY_KG_M3,
+            )
+        };
+
+        // 1. Non-finite x/z (NaN, +inf, -inf) must never pass bounds check or corrupt cell (0, 0).
+        let mut river = make_reach();
+        let bad_coords = [
+            Vec3::new(f32::NAN, 0.5, 0.0),
+            Vec3::new(0.0, 0.5, f32::NAN),
+            Vec3::new(f32::NAN, 0.5, f32::NAN),
+            Vec3::new(f32::INFINITY, 0.5, 0.0),
+            Vec3::new(f32::NEG_INFINITY, 0.5, 0.0),
+            Vec3::new(0.0, 0.5, f32::INFINITY),
+            Vec3::new(0.0, 0.5, f32::NEG_INFINITY),
+            // Out-of-bounds finite coordinates.
+            Vec3::new(-10.0, 0.5, 0.0),
+            Vec3::new(100.0, 0.5, 0.0),
+            Vec3::new(12.0, 0.5, -10.0),
+            Vec3::new(12.0, 0.5, 10.0),
+            // Valid x/z with non-finite y.
+            Vec3::new(12.75, f32::NAN, 0.0),
+        ];
+        for pos in bad_coords {
+            river.update_obstructions(&[make_log(pos)]);
+            assert_undisturbed(&river, &format!("log at {pos:?}"));
+        }
+
+        // 2. Invalid cell_size_m (0, negative, NaN, inf) must not corrupt cells or sample_water.
+        let valid_log = make_log(Vec3::new(12.75, 0.50, 0.0));
+        for bad_cs in [0.0, -1.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut bad_river = make_reach();
+            bad_river.cell_size_m = bad_cs;
+            bad_river.update_obstructions(std::slice::from_ref(&valid_log));
+            assert_undisturbed(&bad_river, &format!("cell_size_m={bad_cs}"));
+            assert_eq!(
+                bad_river.sample_water(12.75, 0.0),
+                (0.0, [0.0, 0.0]),
+                "sample_water must return zero for cell_size_m={bad_cs}"
+            );
+        }
+
+        // 3. sample_water rejects non-finite coords instead of aliasing to cell (0, 0).
+        for (x, z) in [
+            (f32::NAN, 0.0),
+            (0.0, f32::NAN),
+            (f32::INFINITY, 0.0),
+            (f32::NEG_INFINITY, 0.0),
+            (0.0, f32::INFINITY),
+            (0.0, f32::NEG_INFINITY),
+        ] {
+            assert_eq!(
+                river.sample_water(x, z),
+                (0.0, [0.0, 0.0]),
+                "sample_water({x}, {z}) must not alias to cell (0, 0)"
+            );
+        }
+
+        // 4. Finite out-of-bounds sample_water clamps to edge cells; valid interior log blocks cell.
+        river.update_obstructions(&[valid_log]);
+        assert!(
+            river.cells[8].blockage_ratio > 0.5,
+            "valid interior log must still block dam cell"
+        );
+        assert_eq!(
+            river.sample_water(-10.0, -10.0),
+            (river.cells[0].stage_y, river.cells[0].effective_velocity)
+        );
+        let last = river.cells[river.cells.len() - 1];
+        assert_eq!(
+            river.sample_water(100.0, 100.0),
+            (last.stage_y, last.effective_velocity)
+        );
+        let dam = river.cells[8];
+        assert_eq!(
+            river.sample_water(12.75, -0.75),
+            (dam.stage_y, dam.effective_velocity)
+        );
+    }
+
+    #[test]
+    fn river_damming_skips_non_positive_radius_and_guards_mismatched_grid_dims() {
+        let make_reach =
+            || RiverDammingKernel::new_reach(16, 2, 1.5, [0.0, -1.5], 0.0, 0.9, [3.2, 0.0]);
+        let make_log = |radius_m: f32| {
+            let mut log = FelledLogBuoyancyBody::new(
+                Vec3::new(12.75, 0.50, 0.0),
+                std::f32::consts::FRAC_PI_2,
+                3.5,
+                0.44,
+                DEFAULT_WOOD_DENSITY_KG_M3,
+            );
+            log.radius_m = radius_m;
+            log
+        };
+
+        // Non-positive radius must be skipped cleanly without clamp panic.
+        let mut river = make_reach();
+        for bad_r in [0.0, -0.01, -0.44] {
+            river.update_obstructions(&[make_log(bad_r)]);
+            for (idx, cell) in river.cells.iter().enumerate() {
+                assert_eq!(
+                    cell.blockage_ratio, 0.0,
+                    "radius_m={bad_r}: cell {idx} blockage should remain 0"
+                );
+                assert!(
+                    (cell.stage_y - 0.9).abs() < 1e-6,
+                    "radius_m={bad_r}: cell {idx} stage should remain undisturbed"
+                );
+            }
+        }
+
+        // Mismatched pub nx/nz/cells dimensions must not overflow or panic.
+        let valid_log = make_log(0.44);
+        let mut trunc_river = make_reach();
+        trunc_river.cells.truncate(4);
+        trunc_river.update_obstructions(std::slice::from_ref(&valid_log));
+        assert!(trunc_river.cells.iter().all(|c| c.blockage_ratio == 0.0));
+
+        let mut wide_river = make_reach();
+        wide_river.nx = 999;
+        wide_river.update_obstructions(std::slice::from_ref(&valid_log));
+        assert!(wide_river.cells.iter().all(|c| c.blockage_ratio == 0.0));
+
+        let mut overflow_river = make_reach();
+        overflow_river.nx = usize::MAX;
+        overflow_river.nz = 2;
+        overflow_river.update_obstructions(std::slice::from_ref(&valid_log));
+        assert!(overflow_river.cells.iter().all(|c| c.blockage_ratio == 0.0));
     }
 
     #[test]

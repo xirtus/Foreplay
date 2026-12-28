@@ -2,13 +2,19 @@ t-shirt
 black t-shirt
 boxy t-shirt
 baby tee
+fitted t-shirt
+stretch t-shirt
+long sleeve top
 tank top
 tube top
 camisole
 blouse
 dress shirt
+fitted dress shirt
+fitted white shirt
 shirt and tie
 hawaiian shirt
+fitted hawaiian shirt
 sailor top
 sweatshirt
 fisherman sweater
@@ -23,6 +29,15 @@ suit jacket
 body armour
 cargo pants
 jeans
+bootcut jeans
+skinny jeans
+straight jeans
+slim jeans
+cuffed jeans
+stretch chinos
+fitted dress pants
+slim cords
+fitted capris
 ripped jeans
 cords
 dress pants

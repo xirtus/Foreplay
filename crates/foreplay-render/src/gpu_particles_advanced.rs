@@ -27,6 +27,7 @@
 //!    per-step child-pool budget, so children (`max_generation > 1`) can cascade to grandchildren
 //!    without a full-state upload or in-step slot-write race.
 
+use std::collections::VecDeque;
 use std::f32::consts::PI;
 use std::time::Instant;
 
@@ -5156,6 +5157,34 @@ mod tests {
     }
 
     #[test]
+    fn niagara_sim_cache_ring_evicts_fifo_and_interpolates_across_wrap() {
+        let mut cache = NiagaraSimCacheRing::new(2);
+        let mk = |x: f32| {
+            vec![AdvancedGpuParticle::new(
+                Vec3::new(x, 0.0, 0.0),
+                Vec3::X,
+                4.0,
+                [1.0; 3],
+                0.1,
+                1,
+                false,
+            )]
+        };
+        cache.record_frame(10, 0.0, &mk(0.0), 0, 0);
+        cache.record_frame(11, 1.0, &mk(2.0), 0, 0);
+        cache.record_frame(12, 2.0, &mk(6.0), 0, 0);
+
+        assert!(cache.scrub_to_tick(10).is_none());
+        assert!(cache.scrub_to_tick(11).is_some());
+        assert!(cache.scrub_to_tick(12).is_some());
+
+        let mid = cache.scrub_to_time(1.5).expect("interpolated wrapped frame");
+        assert!((mid[0].pos_age[0] - 4.0).abs() < 1e-4);
+        let late = cache.scrub_to_time(9.0).expect("clamped tail frame");
+        assert!((late[0].pos_age[0] - 6.0).abs() < 1e-4);
+    }
+
+    #[test]
     fn gpu_runner_step_resident_keeps_state_on_gpu_and_is_deterministic() {
         let gpu = WgpuRenderDevice::new_or_fallback();
         let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
@@ -7295,7 +7324,7 @@ pub struct NiagaraSimCacheFrame {
 #[derive(Clone, Debug)]
 pub struct NiagaraSimCacheRing {
     capacity: usize,
-    frames: Vec<NiagaraSimCacheFrame>,
+    frames: VecDeque<NiagaraSimCacheFrame>,
 }
 
 impl NiagaraSimCacheRing {
@@ -7304,7 +7333,7 @@ impl NiagaraSimCacheRing {
         let cap = capacity_frames.max(2);
         Self {
             capacity: cap,
-            frames: Vec::with_capacity(cap),
+            frames: VecDeque::with_capacity(cap),
         }
     }
 
@@ -7337,9 +7366,9 @@ impl NiagaraSimCacheRing {
     ) -> u64 {
         let digest = Self::frame_digest(particles);
         if self.frames.len() >= self.capacity {
-            self.frames.remove(0);
+            self.frames.pop_front();
         }
-        self.frames.push(NiagaraSimCacheFrame {
+        self.frames.push_back(NiagaraSimCacheFrame {
             tick,
             sim_time,
             particles: particles.to_vec(),
@@ -7366,13 +7395,13 @@ impl NiagaraSimCacheRing {
         if self.frames.len() == 1 || t <= self.frames[0].sim_time {
             return Some(self.frames[0].particles.clone());
         }
-        let last = self.frames.last().expect("non-empty");
+        let last = self.frames.back().expect("non-empty");
         if t >= last.sim_time {
             return Some(last.particles.clone());
         }
-        for win in self.frames.windows(2) {
-            let a = &win[0];
-            let b = &win[1];
+        for idx in 0..self.frames.len() - 1 {
+            let a = &self.frames[idx];
+            let b = &self.frames[idx + 1];
             if t >= a.sim_time && t <= b.sim_time {
                 let span = (b.sim_time - a.sim_time).max(1e-6);
                 let alpha = ((t - a.sim_time) / span).clamp(0.0, 1.0);

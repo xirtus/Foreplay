@@ -904,6 +904,7 @@ fn main() {
     let mut path = vec![];
     let mut still_cache: Option<StillCache> = None;
     let mut snow_look_cache = SnowLookCache::default();
+    let mut snow_bvh_cache = SnowBvhCache::default();
     let static_eye = film.is_some() && std::env::var("ALONG").is_err();
     let every = num_env("EVERY", 1.0) as usize;
     let forest_views: Vec<(Vec3, Vec3)> = film
@@ -1013,7 +1014,7 @@ fn main() {
                 continue;
             }
             let (camera, up) = view.as_ref().map_or((camera, Vec3::Y), |f| (Camera { ..f[made].0 }, f[made].1));
-            let bytes = picture(&run, &mut crew, (&camera, up), (w, h, rays), frames == 1 || rays > 6, &forest_views, &mut still_cache, &mut snow_look_cache);
+            let bytes = picture(&run, &mut crew, (&camera, up), (w, h, rays), frames == 1 || rays > 6, &forest_views, &mut still_cache, &mut snow_look_cache, &mut snow_bvh_cache);
             if let (Ok(to), true) = (std::env::var("GUIDES"), frames > 1) {
                 for name in ["c", "n"] {
                     std::fs::rename(format!("{to}.{name}"), format!("{to}_{made:03}.{name}")).expect("guides");
@@ -1240,6 +1241,23 @@ fn broken(p: Vec3) -> f32 {
 struct StillCache {
     scene: Arc<Scene>,
     has_forest: bool,
+}
+
+/// Edge size (in quads) for 2D cached snow BVH tiles (`FP_BVH_CACHE=1`).
+const SNOW_TILE: usize = 128;
+
+/// Cross-frame 2D tile BVH cache for the snow sheet (`FP_BVH_CACHE=1`).
+/// Only tiles whose vertices or neighbor normals (radius `[-3..+2]`) changed are rebuilt.
+#[derive(Default)]
+struct SnowBvhCache {
+    sig: Option<SnowGridSig>,
+    tiles_x: usize,
+    tiles_z: usize,
+    tiles: Vec<Arc<Scene>>,
+    last_rebuilt: usize,
+    last_total: usize,
+    last_bvh_ms: f64,
+    last_mesh_ms: f64,
 }
 
 /// Bit-exact cross-frame cache for `matsynth::snow::look` inside `snow()` (`FP_SNOW_LOOK_CACHE=1`).
@@ -1480,6 +1498,82 @@ fn add_snow_sheet(s: &mut Set, n: usize, grid: &[(Vec3, Vec3)], stuff: Stuff) {
     s.scene.add(&at, &normals, &colours, tris, |_| stuff);
 }
 
+/// Builds one `(r0..r1, c0..c1)` snow quad tile with exact bit-identical vertex normals matching
+/// [`add_snow_sheet`], returning `(ready_scene, mesh_ns, bvh_ns)`.
+fn build_snow_tile(
+    n: usize,
+    grid: &[(Vec3, Vec3)],
+    stuff: Stuff,
+    r0: usize,
+    r1: usize,
+    c0: usize,
+    c1: usize,
+) -> (Arc<Scene>, u64, u64) {
+    let t_mesh = std::time::Instant::now();
+    let rows_v = r1 - r0 + 1;
+    let cols_v = c1 - c0 + 1;
+    let v_count = rows_v * cols_v;
+    let mut at = Vec::with_capacity(v_count);
+    let mut colours = Vec::with_capacity(v_count);
+    let mut normals = Vec::with_capacity(v_count);
+    let face = |i0: usize, i1: usize, i2: usize| -> Vec3 {
+        (grid[i1].0 - grid[i0].0).cross(grid[i2].0 - grid[i0].0)
+    };
+    for r in r0..=r1 {
+        let base = r * n;
+        for c in c0..=c1 {
+            let i = base + c;
+            at.push(grid[i].0);
+            colours.push(grid[i].1);
+            let mut acc = Vec3::ZERO;
+            if r > 0 && c > 0 {
+                let b = (r - 1) * n + c;
+                let cc = r * n + c - 1;
+                acc += face(b, cc, i);
+            }
+            if r > 0 && c + 1 < n {
+                let a = (r - 1) * n + c;
+                let b = a + 1;
+                let d = i + 1;
+                acc += face(a, i, b);
+                acc += face(b, i, d);
+            }
+            if r + 1 < n && c > 0 {
+                let a = r * n + c - 1;
+                let cc = (r + 1) * n + c - 1;
+                let d = cc + 1;
+                acc += face(a, cc, i);
+                acc += face(i, cc, d);
+            }
+            if r + 1 < n && c + 1 < n {
+                let cc = (r + 1) * n + c;
+                let b = i + 1;
+                acc += face(i, cc, b);
+            }
+            normals.push(acc.normalize_or(Vec3::Y));
+        }
+    }
+    let cols_u32 = cols_v as u32;
+    let q_rows = (r1 - r0) as u32;
+    let q_cols = (c1 - c0) as u32;
+    let tris = (0..q_rows).flat_map(move |lr| {
+        (0..q_cols).flat_map(move |lc| {
+            let a = lr * cols_u32 + lc;
+            let b = a + 1;
+            let cc = a + cols_u32;
+            let d = cc + 1;
+            [[a, cc, b], [b, cc, d]]
+        })
+    });
+    let mut tile = Scene::default();
+    tile.add(&at, &normals, &colours, tris, |_| stuff);
+    let mesh_ns = t_mesh.elapsed().as_nanos() as u64;
+    let t_bvh = std::time::Instant::now();
+    tile.ready();
+    let bvh_ns = t_bvh.elapsed().as_nanos() as u64;
+    (Arc::new(tile), mesh_ns, bvh_ns)
+}
+
 /// Conservative per-cell lower bound built from `snow()`'s smoothed, displaced mesh.
 /// Returns `None` near bare rock, jumps, halfpipes, cliffs, or actors so BVH handles them.
 struct SnowHeight {
@@ -1512,9 +1606,10 @@ impl SnowHeight {
 /// The snow as it lies now, fine where the picture is.
 /// Returns an optional conservative lower-bound heightfield (`FP_SNOW_HEIGHT=1`) for skipping
 /// deep interior BVH calls during the 90-step snow random walk.
+#[allow(dead_code)]
 fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool, look_cache: Option<&mut SnowLookCache>) -> Option<photo::Height> {
     let use_snow_par = std::env::var("FP_SNOW_PAR").map_or(true, |v| v != "0");
-    snow_with_mode(s, run, near, want_height, look_cache, use_snow_par)
+    snow_with_mode(s, run, near, want_height, look_cache, None, use_snow_par)
 }
 
 fn snow_with_mode(
@@ -1523,6 +1618,7 @@ fn snow_with_mode(
     near: Vec3,
     want_height: bool,
     mut look_cache: Option<&mut SnowLookCache>,
+    mut bvh_cache: Option<&mut SnowBvhCache>,
     use_snow_par: bool,
 ) -> Option<photo::Height> {
     use rayon::prelude::*;
@@ -1714,6 +1810,13 @@ fn snow_with_mode(
     let mut local_grid: Vec<(Vec3, Vec3)> = Vec::new();
     let mut local_safe: Vec<u8> = Vec::new();
     let mut use_par_cached_grid = false;
+    let mut current_sig: Option<SnowGridSig> = None;
+    let tiles_x = if n >= 2 { (n - 1).div_ceil(SNOW_TILE) } else { 0 };
+    let tiles_z = tiles_x;
+    let tile_dirty_flags: Vec<std::sync::atomic::AtomicBool> = (0..tiles_x * tiles_z)
+        .map(|_| std::sync::atomic::AtomicBool::new(false))
+        .collect();
+    let mut tile_dirty_valid = false;
 
     if use_snow_par && dug.is_empty() && look_cache.is_some() {
         let cache = look_cache.as_deref_mut().unwrap();
@@ -1733,6 +1836,9 @@ fn snow_with_mode(
             down_bits: down.iter().map(|&(a, b)| [a.to_bits(), b.to_bits()]).collect(),
         };
         let grid_dirty = !cache.par_valid || cache.par_sig.as_ref() != Some(&sig);
+        if bvh_cache.is_some() {
+            current_sig = Some(sig.clone());
+        }
         if grid_dirty {
             cache.par_sig = Some(sig);
             cache.par_valid = false;
@@ -1748,8 +1854,10 @@ fn snow_with_mode(
                     let b = bytemuck::cast_slice::<[u32; 4], u32>(&prev_all[start..start + n]);
                     *changed = a != b;
                 });
+            tile_dirty_valid = !is_towers && tiles_x > 0;
         }
         let row_changed = &cache.par_row_changed;
+        let track_tiles = tile_dirty_valid && bvh_cache.is_some();
         let (hits_sum, dirty_sum): (usize, usize) = cache
             .par_grid
             .par_chunks_mut(n)
@@ -1768,6 +1876,10 @@ fn snow_with_mode(
                 let (z, long) = down[r];
                 let base = r * n;
                 let mut hits = 0usize;
+                let qr_lo = r.saturating_sub(3);
+                let qr_hi = (r + 2).min(n.saturating_sub(2));
+                let ty_lo = qr_lo / SNOW_TILE;
+                let ty_hi = qr_hi / SNOW_TILE;
                 for c in 0..n {
                     let i = base + c;
                     let [top, rho, loose, depth] = all[i];
@@ -1782,6 +1894,17 @@ fn snow_with_mode(
                     let broken_at = loose_eff.clamp(0.0, 1.0);
                     let groomed_at = groomed_eff * (1.0 - loose_eff).clamp(0.0, 1.0);
                     let in_bits = [top.to_bits(), rho.to_bits(), loose.to_bits(), depth.to_bits()];
+                    if track_tiles && prev_row[c] != in_bits {
+                        let qc_lo = c.saturating_sub(3);
+                        let qc_hi = (c + 2).min(n.saturating_sub(2));
+                        let tx_lo = qc_lo / SNOW_TILE;
+                        let tx_hi = qc_hi / SNOW_TILE;
+                        for ty in ty_lo..=ty_hi {
+                            for tx in tx_lo..=tx_hi {
+                                tile_dirty_flags[ty * tiles_x + tx].store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+                    }
                     let look_height = if !grid_dirty && prev_row[c][0..3] == in_bits[0..3] {
                         hits += 1;
                         h_row[c]
@@ -2096,12 +2219,89 @@ fn snow_with_mode(
         eprintln!("  snow_split sample={sample_ms:.1}ms smooth={smooth_ms:.1}ms look={look_ms:.1}ms add={:.1}ms height=off snow_par={} look_hits={look_hits}/{total_verts} dirty_rows={dirty_rows}/{n}", t_add.elapsed().as_secs_f64() * 1e3, u8::from(use_snow_par));
         return None;
     }
-    if use_snow_par {
+    let add_ms;
+    if let Some(cache) = bvh_cache.as_deref_mut() {
+        let total_tiles = tiles_x * tiles_z;
+        let can_reuse = tile_dirty_valid
+            && cache.tiles_x == tiles_x
+            && cache.tiles_z == tiles_z
+            && cache.tiles.len() == total_tiles
+            && current_sig.is_some()
+            && cache.sig == current_sig;
+        let t_tiles = std::time::Instant::now();
+        if !can_reuse {
+            cache.sig = current_sig;
+            cache.tiles_x = tiles_x;
+            cache.tiles_z = tiles_z;
+            cache.tiles.clear();
+            let built: Vec<(Arc<Scene>, u64, u64)> = (0..total_tiles)
+                .into_par_iter()
+                .map(|idx| {
+                    let ty = idx / tiles_x;
+                    let tx = idx % tiles_x;
+                    let r0 = ty * SNOW_TILE;
+                    let r1 = (r0 + SNOW_TILE).min(n - 1);
+                    let c0 = tx * SNOW_TILE;
+                    let c1 = (c0 + SNOW_TILE).min(n - 1);
+                    build_snow_tile(n, grid, Stuff::Snow { groomed }, r0, r1, c0, c1)
+                })
+                .collect();
+            let sum_mesh: u64 = built.iter().map(|b| b.1).sum();
+            let sum_bvh: u64 = built.iter().map(|b| b.2).sum();
+            let wall_ms = t_tiles.elapsed().as_secs_f64() * 1e3;
+            let frac = if sum_mesh + sum_bvh > 0 { sum_bvh as f64 / (sum_mesh + sum_bvh) as f64 } else { 0.0 };
+            cache.last_bvh_ms = wall_ms * frac;
+            cache.last_mesh_ms = wall_ms * (1.0 - frac);
+            cache.tiles = built.into_iter().map(|b| b.0).collect();
+            cache.last_rebuilt = total_tiles;
+            cache.last_total = total_tiles;
+        } else {
+            let dirty_indices: Vec<usize> = (0..total_tiles)
+                .filter(|&idx| tile_dirty_flags[idx].load(std::sync::atomic::Ordering::Relaxed))
+                .collect();
+            if !dirty_indices.is_empty() {
+                let rebuilt: Vec<(usize, Arc<Scene>, u64, u64)> = dirty_indices
+                    .into_par_iter()
+                    .map(|idx| {
+                        let ty = idx / tiles_x;
+                        let tx = idx % tiles_x;
+                        let r0 = ty * SNOW_TILE;
+                        let r1 = (r0 + SNOW_TILE).min(n - 1);
+                        let c0 = tx * SNOW_TILE;
+                        let c1 = (c0 + SNOW_TILE).min(n - 1);
+                        let (tile, m_ns, b_ns) = build_snow_tile(n, grid, Stuff::Snow { groomed }, r0, r1, c0, c1);
+                        (idx, tile, m_ns, b_ns)
+                    })
+                    .collect();
+                let sum_mesh: u64 = rebuilt.iter().map(|b| b.2).sum();
+                let sum_bvh: u64 = rebuilt.iter().map(|b| b.3).sum();
+                let wall_ms = t_tiles.elapsed().as_secs_f64() * 1e3;
+                let frac = if sum_mesh + sum_bvh > 0 { sum_bvh as f64 / (sum_mesh + sum_bvh) as f64 } else { 0.0 };
+                cache.last_bvh_ms = wall_ms * frac;
+                cache.last_mesh_ms = wall_ms * (1.0 - frac);
+                cache.last_rebuilt = rebuilt.len();
+                for (idx, tile, _, _) in rebuilt {
+                    cache.tiles[idx] = tile;
+                }
+            } else {
+                cache.last_bvh_ms = 0.0;
+                cache.last_mesh_ms = 0.0;
+                cache.last_rebuilt = 0;
+            }
+            cache.last_total = total_tiles;
+        }
+        let t_set = std::time::Instant::now();
+        s.scene.set_layers(cache.tiles.clone());
+        cache.last_bvh_ms += t_set.elapsed().as_secs_f64() * 1e3;
+        add_ms = cache.last_mesh_ms;
+    } else if use_snow_par {
         add_snow_sheet(s, n, grid, Stuff::Snow { groomed });
+        add_ms = t_add.elapsed().as_secs_f64() * 1e3;
     } else {
         s.painted(n, n, false, grid, Stuff::Snow { groomed });
+        add_ms = t_add.elapsed().as_secs_f64() * 1e3;
     }
-    let add_ms = t_add.elapsed().as_secs_f64() * 1e3;
+    let _ = add_ms;
     let height: Option<photo::Height> = if track_unsafe && n >= 2 {
         let min_y = if use_snow_par {
             let mut my = vec![f32::NEG_INFINITY; (n - 1) * (n - 1)];
@@ -3049,12 +3249,14 @@ fn snowfall(s: &mut Set, camera: &Camera, rate: f32, t: f32) {
     }
 }
 
-fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, rays): (usize, usize, u32), fine: bool, forest_views: &[(Vec3, Vec3)], still_cache: &mut Option<StillCache>, snow_look_cache: &mut SnowLookCache) -> Vec<u8> {
+fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, rays): (usize, usize, u32), fine: bool, forest_views: &[(Vec3, Vec3)], still_cache: &mut Option<StillCache>, snow_look_cache: &mut SnowLookCache, snow_bvh_cache: &mut SnowBvhCache) -> Vec<u8> {
     let use_snow_height = std::env::var("FP_SNOW_HEIGHT").map_or(true, |v| v != "0");
     let use_still_bvh = std::env::var("FP_STILL_BVH").map_or(true, |v| v != "0");
     let use_merge_guides = std::env::var("FP_MERGE_GUIDES").map_or(true, |v| v != "0");
     let use_snow_look_cache = std::env::var("FP_SNOW_LOOK_CACHE").map_or(true, |v| v != "0");
     let use_snow_par = std::env::var("FP_SNOW_PAR").map_or(true, |v| v != "0");
+    let use_snow_sss_lut = std::env::var("FP_SNOW_SSS_LUT").map_or(true, |v| v != "0");
+    let use_bvh_cache = std::env::var("FP_BVH_CACHE").map_or(true, |v| v != "0");
     let mut s = Set { scene: Scene::default() };
     s.scene.up = Some(up);
     let t_actors = std::time::Instant::now();
@@ -3079,14 +3281,20 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
         if std::env::var("AT_HERD").is_ok() || std::env::var("OVER").is_ok() { camera.target } else { run.rider.skier.at },
         use_snow_height,
         use_snow_look_cache.then_some(snow_look_cache),
+        (use_bvh_cache && !matches!(run.slope, Place::Towers(_))).then_some(snow_bvh_cache),
         use_snow_par,
     );
     let (look_hits, look_total) = if use_snow_look_cache { (snow_look_cache.last_hits, snow_look_cache.last_total) } else { (0, 0) };
+    let (tile_rebuilt, tile_total, tile_bvh_ms) = if use_bvh_cache && !matches!(run.slope, Place::Towers(_)) {
+        (snow_bvh_cache.last_rebuilt, snow_bvh_cache.last_total, snow_bvh_cache.last_bvh_ms)
+    } else {
+        (0, 0, 0.0)
+    };
     if let Place::Towers(t) = &run.slope {
         let limbs = if run.rider.tumble.is_some() { run.rider.limbs() } else { vec![] };
         towers::body(&mut s, run, t, &limbs, camera.eye);
     }
-    let snow_ms = clock.elapsed().as_secs_f64() * 1e3;
+    let snow_ms = (clock.elapsed().as_secs_f64() * 1e3 - tile_bvh_ms).max(0.0);
     eprintln!("snow {:.1?}", clock.elapsed());
     let t_misc = std::time::Instant::now();
     if let Some(slab) = &run.slab {
@@ -3154,8 +3362,8 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     let clock = std::time::Instant::now();
     s.scene.dot = 2.0 * (camera.fov * 0.5).tan() / h as f32;
     s.scene.ready();
-    let bvh_ms = clock.elapsed().as_secs_f64() * 1e3;
-    eprintln!("{} triangles sorted {:.1?}", s.scene_len(), clock.elapsed());
+    let bvh_ms = clock.elapsed().as_secs_f64() * 1e3 + tile_bvh_ms;
+    eprintln!("{} triangles sorted {:.1?} (+{} layers)", s.scene.total_len(), clock.elapsed(), s.scene.layer_count());
     if std::env::var("SKY").is_ok() {
         // `SKY=1`: which way one sees out from here, for `LIGHT_AT`.
         let ways: Vec<Vec3> = (0..20000).map(|k| { let (y, a) = (1.0 - 2.0 * (k as f32 + 0.5) / 20000.0, k as f32 * 2.399_963); v((1.0 - y * y).sqrt() * a.cos(), y, (1.0 - y * y).sqrt() * a.sin()) }).collect();
@@ -3197,15 +3405,18 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
         };
         let st = photo::take_stats();
         eprintln!(
-            "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} snow_par={} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides={guides_ms:.1}ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} skip_h={} bvh_hits={} shadow={}",
+            "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} snow_par={} sss_lut={} bvh_cache={} bvh_tiles={tile_rebuilt}/{tile_total} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides={guides_ms:.1}ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} sss_hits={} skip_h={} bvh_hits={} shadow={}",
             u8::from(use_snow_height),
             u8::from(use_still_bvh),
             u8::from(use_merge_guides),
             u8::from(use_snow_look_cache),
             u8::from(use_snow_par),
+            u8::from(use_snow_sss_lut),
+            u8::from(use_bvh_cache),
             st.primary,
             st.guides,
             st.snow_walk,
+            st.snow_sss_lut,
             st.snow_walk_skip_height,
             st.bvh_hits,
             st.shadow,
@@ -3217,15 +3428,18 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     let trace_ms = t_tr.elapsed().as_secs_f64() * 1e3;
     let st = photo::take_stats();
     eprintln!(
-        "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} snow_par={} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides=0.0ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} skip_h={} bvh_hits={} shadow={}",
+        "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} snow_par={} sss_lut={} bvh_cache={} bvh_tiles={tile_rebuilt}/{tile_total} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides=0.0ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} sss_hits={} skip_h={} bvh_hits={} shadow={}",
         u8::from(use_snow_height),
         u8::from(use_still_bvh),
         u8::from(use_merge_guides),
         u8::from(use_snow_look_cache),
         u8::from(use_snow_par),
+        u8::from(use_snow_sss_lut),
+        u8::from(use_bvh_cache),
         st.primary,
         st.guides,
         st.snow_walk,
+        st.snow_sss_lut,
         st.snow_walk_skip_height,
         st.bvh_hits,
         st.shadow,
@@ -3321,8 +3535,8 @@ mod tests {
             }
             let mut s_seq = Set { scene: Scene::default() };
             let mut s_par = Set { scene: Scene::default() };
-            let h_seq = snow_with_mode(&mut s_seq, &run, near, true, Some(&mut cache_seq), false).expect("seq height");
-            let h_par = snow_with_mode(&mut s_par, &run, near, true, Some(&mut cache_par), true).expect("par height");
+            let h_seq = snow_with_mode(&mut s_seq, &run, near, true, Some(&mut cache_seq), None, false).expect("seq height");
+            let h_par = snow_with_mode(&mut s_par, &run, near, true, Some(&mut cache_par), None, true).expect("par height");
 
             assert_eq!(cache_seq.last_hits, cache_par.last_hits, "frame {frame}: hit count mismatch");
             assert_eq!(cache_seq.last_total, cache_par.last_total, "frame {frame}: total mismatch");
@@ -3363,6 +3577,65 @@ mod tests {
             let px_seq = s_seq.scene.photograph(&cam, 16, 12, 1, 0.55);
             let px_par = s_par.scene.photograph(&cam, 16, 12, 1, 0.55);
             assert_eq!(px_seq, px_par, "frame {frame}: rendered pixels differ between FP_SNOW_PAR=0 and 1");
+        }
+    }
+
+    #[test]
+    fn snow_bvh_cache_reuses_clean_tiles_and_matches_monolithic() {
+        let crew = vec![Who::new(&LOOKS[1], Skis::PISTE)];
+        let mut run = Run::new("carve", &crew);
+        run.stage = Some([[0.0, 2.0], [3.0, 3.0]]);
+        let near = Vec3::new(0.0, 0.0, 2.0);
+        for i in 0..8 {
+            run.step(i as f32 * DT);
+        }
+
+        let mut look_mono = SnowLookCache::default();
+        let mut look_tile = SnowLookCache::default();
+        let mut bvh_cache = SnowBvhCache::default();
+        let mut prev_tiles: Vec<Arc<Scene>> = Vec::new();
+
+        for frame in 0..2 {
+            if frame == 1 {
+                for i in 8..14 {
+                    run.step(i as f32 * DT);
+                }
+            }
+            let mut s_mono = Set { scene: Scene::default() };
+            let mut s_tile = Set { scene: Scene::default() };
+            let h_mono = snow_with_mode(&mut s_mono, &run, near, true, Some(&mut look_mono), None, true).expect("mono height");
+            let h_tile = snow_with_mode(&mut s_tile, &run, near, true, Some(&mut look_tile), Some(&mut bvh_cache), true).expect("tile height");
+
+            if frame == 0 {
+                assert_eq!(bvh_cache.last_rebuilt, bvh_cache.last_total);
+                prev_tiles = bvh_cache.tiles.clone();
+            } else {
+                let reused = prev_tiles.iter().zip(&bvh_cache.tiles).filter(|(a, b)| Arc::ptr_eq(a, b)).count();
+                assert!(reused > 0, "expected clean snow tiles to be reused via Arc::ptr_eq");
+                assert!(
+                    bvh_cache.last_rebuilt < bvh_cache.last_total,
+                    "expected fewer rebuilt tiles than total, got {}/{}",
+                    bvh_cache.last_rebuilt,
+                    bvh_cache.last_total
+                );
+            }
+
+            s_mono.scene.height = Some(h_mono);
+            s_tile.scene.height = Some(h_tile);
+            s_mono.scene.sky = [v(0.62, 0.74, 0.92), v(0.10, 0.24, 0.62)];
+            s_tile.scene.sky = s_mono.scene.sky;
+            s_mono.scene.sun = Some((v(0.4, 0.7, 0.5).normalize(), v(4.6, 4.1, 3.5), 0.01));
+            s_tile.scene.sun = s_mono.scene.sun;
+            s_mono.scene.dot = 0.01;
+            s_tile.scene.dot = 0.01;
+            s_mono.scene.ready();
+            s_tile.scene.ready();
+            assert_eq!(s_mono.scene.total_len(), s_tile.scene.total_len());
+
+            let cam = Camera { eye: v(0.5, 2.5, -2.5), target: v(0.0, -0.5, 2.0), fov: 0.6, lens: 0.0 };
+            let px_mono = s_mono.scene.photograph(&cam, 16, 12, 1, 0.55);
+            let px_tile = s_tile.scene.photograph(&cam, 16, 12, 1, 0.55);
+            assert_eq!(px_mono, px_tile, "frame {frame}: cached tile BVH pixels differ from monolithic BVH");
         }
     }
 }

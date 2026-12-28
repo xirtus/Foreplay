@@ -476,10 +476,13 @@ impl World {
                     let like = self.rng.range(-0.35, 0.8);
                     let known = self.rng.range(0.3, 0.8);
                     for (a, b) in [(i, o), (o, i)] {
-                        let t = self.who_mut(a as Id).tie_mut(b as Id);
+                        let p = self.who_mut(a as Id);
+                        let slot = p.tie_mut_idx(b as Id);
+                        let t = &mut p.ties[slot];
                         t.like = like;
                         t.known = known;
                         t.friends = like > 0.45;
+                        p.update_tie_least(slot);
                     }
                 }
             }
@@ -942,11 +945,12 @@ impl World {
                 let dirty = if b.act == Act::Work { 30.0 } else { 48.0 };
                 p.grime = (p.grime + h / dirty).min(1.0);
                 p.urge = (p.urge + h / if asleep { 13.0 } else { 6.5 }).min(1.0);
+                let mood = p.mood_cached(f64::from(now));
                 let load = (b.hunger - 0.6).max(0.0)
                     + (b.tired - 0.8).max(0.0)
                     + 0.35 * p.poor()
                     + if p.heart.cross { 0.12 } else { 0.0 }
-                    - 0.5 * p.memories.mood(f64::from(now)).min(0.2);
+                    - 0.5 * mood.min(0.2);
                 p.strain.live(load.clamp(0.0, 1.0), p.nature.bold, h);
                 for f in &mut b.fear {
                     f.1 *= 1.0 - (h / 24.0 / danger::FORGETS).min(1.0);
@@ -1125,8 +1129,10 @@ impl World {
         let Some(trip) = self.beings[id as usize].trip.take() else {
             return;
         };
-        self.travelling.retain(|&o| o != id);
-        self.off_the_road(id);
+        self.remove_travelling(id);
+        if trip.mode == Mode::Drive {
+            self.off_the_road(id);
+        }
         let place = trip.plan.place;
         self.beings[id as usize].at = place;
         self.land.places[place as usize].here.push(id);
@@ -1182,6 +1188,13 @@ impl World {
         }
     }
 
+    #[inline]
+    fn remove_travelling(&mut self, id: Id) {
+        if let Some(i) = self.travelling.iter().rposition(|&o| o == id) {
+            self.travelling.swap_remove(i);
+        }
+    }
+
     pub(crate) fn off_the_road(&mut self, id: Id) {
         let t = self.beings[id as usize].town as usize;
         self.driving[t].retain(|&o| o != id);
@@ -1195,8 +1208,10 @@ impl World {
             return;
         }
         if let Some(trip) = self.beings[id as usize].trip.take() {
-            self.travelling.retain(|&o| o != id);
-            self.off_the_road(id);
+            self.remove_travelling(id);
+            if trip.mode == Mode::Drive {
+                self.off_the_road(id);
+            }
             // Counts as standing at the end it was nearer to.
             let half = trip.left + (trip.arrive - trip.left) / 2;
             let at = if self.now > half {
@@ -1430,11 +1445,13 @@ impl World {
         b.health = 0.0;
         b.stamp += 1;
         let (at, hungry) = (b.at, b.hunger >= 1.0);
-        let on_trip = b.trip.take().is_some();
+        let trip_mode = b.trip.take().map(|t| t.mode);
         let pos = self.land.places[at as usize].pos;
-        if on_trip {
-            self.travelling.retain(|&o| o != id);
-            self.off_the_road(id);
+        if let Some(mode) = trip_mode {
+            self.remove_travelling(id);
+            if mode == Mode::Drive {
+                self.off_the_road(id);
+            }
         } else {
             self.land.places[at as usize].here.retain(|&o| o != id);
         }
