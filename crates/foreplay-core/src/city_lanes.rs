@@ -10,6 +10,7 @@
 //! The caller owns agents and can close entry to specific lanes before a tick,
 //! e.g. from mass_city::TrafficIntersectionController. This is a kinematic
 //! background population. Tire and contact dynamics remain in foreplay-physics.
+use crate::det_math::det_hypot;
 use bevy_math::Vec3;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -146,7 +147,7 @@ impl Network {
                 if !next.is_finite()
                     || next <= length
                     || next > 1e7
-                    || delta.x.hypot(delta.z) < 0.0001
+                    || det_hypot(delta.x, delta.z) < 0.0001
                 {
                     return Err(format!("Degenerate lane {id}"));
                 }
@@ -268,7 +269,7 @@ impl Network {
             .partition_point(|&v| v <= d)
             .clamp(1, s.distances.len() - 1);
         let span = after - before;
-        let forward = if span.x.hypot(span.z) > 1e-5 {
+        let forward = if det_hypot(span.x, span.z) > 1e-5 {
             span.normalize()
         } else {
             (s.lane.points[idx] - s.lane.points[idx - 1]).normalize()

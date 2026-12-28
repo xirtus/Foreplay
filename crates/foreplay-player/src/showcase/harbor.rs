@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn scripted_route_keeps_recorded_trace_and_freezes_at_finish() {
         let result = crate::showcase::verify_game(Game::Driving).unwrap();
-        assert_eq!(result.trace_hash, "5c7032826638b919");
+        assert_eq!(result.trace_hash, "1456b2449bdf056e");
         let mut drive = Session::new(Game::Driving, true).unwrap();
         let roster = |s: &Session| s.harbor().unwrap().travelers().collect::<Vec<_>>();
         let before = roster(&drive);

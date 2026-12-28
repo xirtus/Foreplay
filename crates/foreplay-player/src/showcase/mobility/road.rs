@@ -8,6 +8,9 @@
 use super::super::{Game, harbor, terrain};
 use super::{DT, LabInput, PhysicsWorldState, RaycastVehicle, Vec3, VehicleInput, Zone, mix, vec3};
 use bevy_math::Quat;
+use foreplay_core::det_math::{
+    det_hypot, det_quat_from_rotation_y, det_quat_from_scaled_axis, det_quat_slerp,
+};
 use foreplay_physics::RayHit3D;
 
 pub(super) const SIZE: Vec3 = Vec3::new(1.8, 1.25, 3.8);
@@ -157,7 +160,7 @@ impl Handling {
         // spring motion. Let go as soon as a driver requests torque.
         if self.throttle == 0.
             && car.grounded_wheel_count() == 4
-            && car.linear_velocity.x.hypot(car.linear_velocity.z) < super::STOP_SPEED
+            && det_hypot(car.linear_velocity.x, car.linear_velocity.z) < super::STOP_SPEED
         {
             car.position.x = start.x;
             car.position.z = start.z;
@@ -213,7 +216,8 @@ impl Handling {
                 self.slip = self.slip.max(1. - scale);
                 wheel.lateral_force *= scale;
                 wheel.longitudinal_force *= scale;
-                let local = Quat::from_rotation_y(wheel.steer_angle_rad) * request * (scale - 1.);
+                let local =
+                    det_quat_from_rotation_y(wheel.steer_angle_rad) * request * (scale - 1.);
                 force += rotation * local;
                 torque += (rotation.inverse() * (wheel.contact_point - start)).cross(local);
             }
@@ -225,7 +229,7 @@ impl Handling {
         if dw.length_squared() > 0. {
             car.angular_velocity += dw;
             car.rotation =
-                (Quat::from_scaled_axis(car.angular_velocity * DT) * rotation).normalize();
+                (det_quat_from_scaled_axis(car.angular_velocity * DT) * rotation).normalize();
         }
     }
 }
@@ -242,7 +246,7 @@ impl Contact {
         let n = self.normal;
         let center = start.lerp(car.position, self.time);
         car.position = center + n * (self.depth + SKIN);
-        car.rotation = rotation.slerp(car.rotation, self.time);
+        car.rotation = det_quat_slerp(rotation, car.rotation, self.time);
         // Project the overlap of the contact faces onto their shared tangent.
         // A centered nose hit has no yaw arm. A clipped bumper twists away.
         let tangent = Vec3::Y.cross(n);
@@ -285,7 +289,7 @@ fn sweep(start: Vec3, end: Vec3, from: Quat, to: Quat, wall: Zone) -> Option<Con
     let b = horizontal(to * Vec3::X);
     let right = (a + b).normalize_or(a);
     let forward = Vec3::Y.cross(right);
-    let margin = (right - a).length().max((right - b).length()) * 0.5 * SIZE.x.hypot(SIZE.z);
+    let margin = (right - a).length().max((right - b).length()) * 0.5 * det_hypot(SIZE.x, SIZE.z);
     let delta = end - start;
     let distance = start + OFFSET - wall.p;
     let mut enter = f32::NEG_INFINITY;

@@ -7,7 +7,7 @@
 
 use super::Game;
 use bevy_math::Vec3;
-use foreplay_render::det_math::det_sin;
+use foreplay_render::det_math::{det_cbrt, det_hypot, det_sin};
 use std::sync::OnceLock;
 
 const GRASS: u32 = 11;
@@ -120,7 +120,7 @@ pub fn wetness(x: f32, z: f32, center: Vec3, size: Vec3) -> f32 {
     if u >= 1. || v >= 1. {
         return 0.;
     }
-    let outline = (u.powi(3) + v.powi(3)).cbrt();
+    let outline = det_cbrt(u.powi(3) + v.powi(3));
     let runoff = noise(x * 0.89, z * 0.44, 481);
     let ripple = noise(x * 2.47, z * 1.66, 34);
     // The centre of a spray source stays saturated. In the fringe, measured
@@ -152,7 +152,7 @@ fn bounds(game: Game) -> (f32, f32, f32, f32, f32) {
 fn rectangle(x: f32, z: f32, cx: f32, cz: f32, w: f32, d: f32) -> f32 {
     let a = (x - cx).abs() - w;
     let b = (z - cz).abs() - d;
-    a.max(0.).hypot(b.max(0.)) + a.max(b).min(0.)
+    det_hypot(a.max(0.), b.max(0.)) + a.max(b).min(0.)
 }
 
 /// Signed clearance to the network of town paths. Used by vegetation exclusion,
@@ -162,8 +162,8 @@ pub fn village_clearance(x: f32, z: f32) -> f32 {
     let trade = rectangle(x, z + 0.49 * det_sin(x * 0.25), 4., 4., 26., 1.7);
     let farm = rectangle(x, z, 8., -17., 10., 1.5);
     let grove = rectangle(x, z, -20., 0., 1.6, 5.);
-    let square = (x + 0.7).hypot(z - 10.) - 5.3;
-    let lookout = (x + 0.2).hypot(z + 36.) - 4.3;
+    let square = det_hypot(x + 0.7, z - 10.) - 5.3;
+    let lookout = det_hypot(x + 0.2, z + 36.) - 4.3;
     trunk
         .min(trade)
         .min(farm)
