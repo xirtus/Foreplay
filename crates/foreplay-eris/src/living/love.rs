@@ -773,6 +773,7 @@ impl World {
         }
         near_party_guests.sort_unstable();
         near_party_guests.dedup();
+        let has_parties = !near_feast_towns.is_empty() || !near_party_guests.is_empty();
         let mut wake = Vec::new();
         for &id in &self.people {
             let b = &self.beings[id as usize];
@@ -792,8 +793,10 @@ impl World {
                         && (p.likes(f.who) > 0.3 || p.parents.is_some_and(|pa| pa.contains(&f.who)))
                 });
             let met = !p.vows.is_empty() && self.expected(id).is_some_and(|(v, _)| near(v.by));
-            let party = near_feast_towns.contains(&b.town)
-                || (!near_party_guests.is_empty() && near_party_guests.binary_search(&id).is_ok());
+            let party = has_parties
+                && (near_feast_towns.contains(&b.town)
+                    || (!near_party_guests.is_empty()
+                        && near_party_guests.binary_search(&id).is_ok()));
             let circle = !p.circles.is_empty() && self.gathering(id).is_some_and(|g| near(g.2));
             if date || last || met || party || circle {
                 wake.push(id);

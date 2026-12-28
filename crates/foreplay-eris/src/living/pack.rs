@@ -59,9 +59,17 @@ const HALF_DEC: [f32; 16] = {
     t
 };
 
+const STAGE_CAP: usize = 1024;
+const STAGE_DIRECT: usize = usize::MAX;
+
 /// Writes, or reads the same things in the same order.
 struct Press<'a> {
     out: Vec<u8>,
+    /// Optional stack staging buffer used by `pack_all_into` so normal beings
+    /// avoid per-byte `Vec::push` capacity checks.
+    stage: Option<&'a mut [u8; STAGE_CAP]>,
+    /// Valid byte count in `stage`, or `STAGE_DIRECT` when writing directly to `out`.
+    stage_len: usize,
     /// What is read, and how far.
     from: Option<(&'a [u8], usize)>,
     now: Time,
@@ -75,6 +83,68 @@ struct Press<'a> {
 
 impl Press<'_> {
     #[inline]
+    fn begin_stage(&mut self) {
+        self.stage_len = 0;
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn flush_stage(&mut self) {
+        if let Some(buf) = self.stage.as_deref()
+            && self.stage_len > 0
+            && self.stage_len <= STAGE_CAP
+        {
+            self.out.extend_from_slice(&buf[..self.stage_len]);
+        }
+        self.stage_len = STAGE_DIRECT;
+    }
+
+    #[inline]
+    fn finish_stage(&mut self) {
+        if self.stage_len != STAGE_DIRECT {
+            if let Some(buf) = self.stage.as_deref()
+                && self.stage_len > 0
+                && self.stage_len <= STAGE_CAP
+            {
+                self.out.extend_from_slice(&buf[..self.stage_len]);
+            }
+            self.stage_len = STAGE_DIRECT;
+        }
+    }
+
+    #[inline]
+    fn push_byte(&mut self, b: u8) {
+        if let Some(buf) = self.stage.as_deref_mut()
+            && self.stage_len < STAGE_CAP
+        {
+            buf[self.stage_len] = b;
+            self.stage_len += 1;
+            return;
+        }
+        if self.stage_len != STAGE_DIRECT {
+            self.flush_stage();
+        }
+        self.out.push(b);
+    }
+
+    #[inline]
+    fn push_slice(&mut self, bytes: &[u8]) {
+        let n = bytes.len();
+        if let Some(buf) = self.stage.as_deref_mut()
+            && let Some(end) = self.stage_len.checked_add(n)
+            && end <= STAGE_CAP
+        {
+            buf[self.stage_len..end].copy_from_slice(bytes);
+            self.stage_len = end;
+            return;
+        }
+        if self.stage_len != STAGE_DIRECT {
+            self.flush_stage();
+        }
+        self.out.extend_from_slice(bytes);
+    }
+
+    #[inline]
     fn reads(&self) -> bool {
         self.from.is_some()
     }
@@ -86,7 +156,7 @@ impl Press<'_> {
                 *x = all[*at];
                 *at += 1;
             }
-            None => self.out.push(*x),
+            None => self.push_byte(*x),
         }
     }
 
@@ -102,7 +172,7 @@ impl Press<'_> {
         }
         let b = x.to_le_bytes();
         debug_assert!(b[n..].iter().all(|&b| b == 0), "{x} is too big");
-        self.out.extend_from_slice(&b[..n]);
+        self.push_slice(&b[..n]);
     }
 
     /// Small numbers take less room.
@@ -126,10 +196,10 @@ impl Press<'_> {
         let mut rest = *x;
         loop {
             if rest > 127 {
-                self.out.push((rest & 127) as u8 | 128);
+                self.push_byte((rest & 127) as u8 | 128);
                 rest >>= 7;
             } else {
-                self.out.push(rest as u8);
+                self.push_byte(rest as u8);
                 break;
             }
         }
@@ -254,7 +324,7 @@ impl Press<'_> {
             .wrapping_mul(1_664_525)
             .wrapping_add(1_013_904_223);
         let up = frac > 0.001 && (self.dice >> 8) as f32 * INV_LGC < frac;
-        self.out.push(steps as u8 + u8::from(up));
+        self.push_byte(steps as u8 + u8::from(up));
     }
 
     #[inline]
@@ -337,7 +407,7 @@ impl Press<'_> {
             (x.clamp(0.0, 1.0) * 15.0 + chance).min(15.0) as u8
         };
         let both = (four(*a) << 4) | four(*b);
-        self.out.push(both);
+        self.push_byte(both);
     }
 
     #[inline]
@@ -347,7 +417,7 @@ impl Press<'_> {
             *at += 4;
             *x = f32::from_le_bytes(b);
         } else {
-            self.out.extend_from_slice(&x.to_le_bytes());
+            self.push_slice(&x.to_le_bytes());
         }
     }
 
@@ -367,7 +437,7 @@ impl Press<'_> {
             | (u8::from(f[5]) << 5)
             | (u8::from(f[6]) << 6)
             | (u8::from(f[7]) << 7);
-        self.out.push(b);
+        self.push_byte(b);
         f
     }
 
@@ -409,7 +479,7 @@ impl Press<'_> {
             *at += 1;
             *a = ACTS[b as usize];
         } else {
-            self.out.push(act_tag(a));
+            self.push_byte(act_tag(a));
         }
         use Act::*;
         if let Ask(x) | Visit(x) | Circle(x) | Party(x) | Along(x) | Meet(x) | Date(x) | Mourn(x)
@@ -1441,6 +1511,8 @@ impl World {
     pub fn pack(&self, id: Id) -> Box<[u8]> {
         let mut s = Press {
             out: Vec::with_capacity(600),
+            stage: None,
+            stage_len: STAGE_DIRECT,
             from: None,
             now: self.now,
             book: &self.book,
@@ -1469,8 +1541,11 @@ impl World {
                 .saturating_mul(32),
         );
         out.reserve(cap);
+        let mut stage = [0u8; STAGE_CAP];
         let mut s = Press {
             out: std::mem::take(out),
+            stage: Some(&mut stage),
+            stage_len: STAGE_DIRECT,
             from: None,
             now: self.now,
             book: &self.book,
@@ -1482,7 +1557,8 @@ impl World {
             let b = &mut self.beings[id];
             // The last days of somebody can still matter to those who mourn.
             let past = !b.alive && b.felt + 5 * DAY < s.now;
-            s.out.push(u8::from(past));
+            s.begin_stage();
+            s.push_byte(u8::from(past));
             if past {
                 s.me = 0;
                 s.dice = 0;
@@ -1500,6 +1576,7 @@ impl World {
                     person(&mut s, p);
                 }
             }
+            s.finish_stage();
         }
         *out = s.out;
     }
@@ -1513,6 +1590,8 @@ impl World {
         self.folk.reserve(n_people);
         let mut s = Press {
             out: Vec::new(),
+            stage: None,
+            stage_len: STAGE_DIRECT,
             from: Some((packed, 0)),
             now: self.now,
             book: &self.book,
@@ -1590,6 +1669,8 @@ impl World {
         out.reserve(self.book.events.known().saturating_mul(12));
         let mut s = Press {
             out: std::mem::take(out),
+            stage: None,
+            stage_len: STAGE_DIRECT,
             from: None,
             now: 0,
             book: &self.book,
@@ -1612,6 +1693,8 @@ impl World {
         let blank = events[0];
         let mut s = Press {
             out: Vec::new(),
+            stage: None,
+            stage_len: STAGE_DIRECT,
             from: Some((packed, 0)),
             now: 0,
             book: &self.book,
@@ -1634,6 +1717,8 @@ impl World {
     pub fn unpack(&mut self, id: Id, packed: &[u8]) {
         let mut s = Press {
             out: Vec::new(),
+            stage: None,
+            stage_len: STAGE_DIRECT,
             from: Some((packed, 0)),
             now: self.now,
             book: &self.book,
