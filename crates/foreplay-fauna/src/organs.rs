@@ -17,6 +17,9 @@ use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
 
+#[path = "giraffe_organs.rs"]
+mod giraffe;
+
 /// What an organ is made of, which decides how it looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tissue {
@@ -1040,13 +1043,19 @@ impl Plan {
     /// Everything inside: organs, vessels and nerves. `cell` as in
     /// [`Plan::grow`].
     pub fn innards(&self, cell: f32) -> Innards {
+        // Capture physical mass before returning to the drawing's coordinates.
+        let cow = (self.name == "giraffe").then(|| giraffe::Thorax::new(self));
+        self.innards_at(cell, cow)
+    }
+
+    fn innards_at(&self, cell: f32, cow: Option<giraffe::Thorax>) -> Innards {
         // At the size it was drawn, as the skin is.
         let k = self.skin.size;
         if k != 1.0 {
             let mut drawn = self.clone();
             drawn.scale(1.0 / k);
             drawn.skin.size = 1.0;
-            let mut all = drawn.innards(cell / k);
+            let mut all = drawn.innards_at(cell / k, cow);
             all.body.scale(k);
             for o in &mut all.organs {
                 o.litres *= k.powi(3);
@@ -1061,6 +1070,11 @@ impl Plan {
         all.body.rest = self.bones.iter().map(|b| b.head).collect();
 
         let blobs = |mass: &Mass, grow: f32, k: f32| -> Vec<Flesh> {
+            if let Some(cow) = cow {
+                if mass.1 == Heart {
+                    return cow.heart(&hollow, grow, k);
+                }
+            }
             let soft = 0.10 * unit;
             let one = |a, b, ra, rb| Flesh {
                 bone: 0,
@@ -1105,6 +1119,9 @@ impl Plan {
                 .collect()
         };
         let weight = |name: &str| {
+            if let Some(volume) = cow.and_then(|c| c.volume(name)) {
+                return Some(volume);
+            }
             let share = chart.weights.iter().find(|w| w.0 == name)?.1;
             Some(share * 1e-3 * self.mass / 1050.0)
         };
@@ -1112,6 +1129,7 @@ impl Plan {
         let size =
             |sizes: &[(&str, f32)], name| sizes.iter().find(|s| s.0 == name).map_or(1.0, |s| s.1);
         for mass in chart.masses {
+            let mass = cow.map_or(mass, |c| c.lobes(mass));
             let &(name, tissue, room, _, others, _) = mass;
             let cut: Vec<Flesh> = chart
                 .masses
@@ -1119,12 +1137,24 @@ impl Plan {
                 .filter(|m| others.contains(&m.0))
                 .flat_map(|m| blobs(m, 0.02 * unit, size(&sizes, m.0)))
                 .collect();
+            let press = |p| {
+                let q = hollow.press(p, room);
+                match cow {
+                    Some(cow) if tissue == Lung => cow.lung_base(&hollow, q, name == "left lung"),
+                    _ => q,
+                }
+            };
+            let fit_cell = match (cow, tissue) {
+                (Some(_), Heart) => (cell * 2.).min(0.007),
+                (Some(_), Lung) => (cell * 2.).min(0.012),
+                _ => cell * 2.,
+            };
             // Grown or shrunk to what this organ weighs.
             let mut k = 1.0;
             for _ in 0..if weight(name).is_some() { 4 } else { 0 } {
                 let shape = blobs(mass, 0.0, k);
-                let (points, faces) = Net::sample(&shape, &cut, cell * 2.0).skin();
-                let points: Vec<Vec3> = points.iter().map(|&p| hollow.press(p, room)).collect();
+                let (points, faces) = Net::sample(&shape, &cut, fit_cell).skin();
+                let points: Vec<Vec3> = points.into_iter().map(press).collect();
                 let now = volume(&points, &faces).max(1e-9);
                 k *= (weight(name).unwrap_or(now) / now).cbrt().clamp(0.6, 1.6);
             }
@@ -1136,8 +1166,8 @@ impl Plan {
             for mut p in points {
                 let n = steepest(p, |p| carved(&shape, &cut, p));
                 p -= n * (carved(&shape, &cut, p) / n.length_squared().max(0.25));
-                let mut q = hollow.press(p, room);
-                if tissue == Lung {
+                let mut q = press(p);
+                if tissue == Lung && cow.is_none() {
                     // The two lungs never cross the middle.
                     let gap = 0.03 * unit;
                     q.x = if name.starts_with("left") {
@@ -1321,12 +1351,12 @@ impl Plan {
             all.body.indices.extend(indices.iter().map(|i| i + base));
             all.close(name, tissue, from);
         }
-        self.lines(&hollow, &mut all, fine);
+        self.lines(&hollow, &mut all, fine, cow);
         all
     }
 
     /// Windpipe, gullet, vessels and nerves.
-    fn lines(&self, hollow: &Trunkful, all: &mut Innards, fine: f32) {
+    fn lines(&self, hollow: &Trunkful, all: &mut Innards, fine: f32, cow: Option<giraffe::Thorax>) {
         // Counted for a dog, laid at the same places in this animal.
         let [ribs, loin] = hollow.chart.count;
         let own = |[v, x, y]: Spot| {
@@ -1337,7 +1367,8 @@ impl Plan {
             };
             [v, x, y]
         };
-        for &(name, tissue, both, [ra, rb], way) in LINES {
+        for &line in LINES {
+            let (name, tissue, both, [ra, rb], way) = cow.map_or(line, |c| c.line(line));
             for side in 0..if both { 2 } else { 1 } {
                 let s = if side == 0 { 1.0 } else { -1.0 };
                 let mut on = vec![bone::CHEST];
