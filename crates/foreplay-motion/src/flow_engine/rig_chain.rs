@@ -65,12 +65,12 @@ impl CompiledSpan {
     }
 
     #[inline]
-    fn push(&mut self, joint: u16) {
+    fn push(&mut self, joint: u16) -> Result<(), &'static str> {
         let idx = self.len as usize;
-        if idx < MAX_SPAN {
-            self.joints[idx] = joint;
-            self.len += 1;
-        }
+        let slot = self.joints.get_mut(idx).ok_or("joint span exceeds MAX_SPAN")?;
+        *slot = joint;
+        self.len += 1;
+        Ok(())
     }
 
     fn finalize(&mut self, offsets: &[Vec3]) {
@@ -463,7 +463,7 @@ impl RigCompiledChain {
     /// Compile any [`Skeleton`] once at load time into flat `u16` joint spans.
     ///
     /// Preserves `class` verbatim so downstream buses can enforce strict
-    /// [`RigClass`] isolation.
+    /// [`RigClass`] isolation. Returns an error if a span exceeds [`MAX_SPAN`].
     pub fn compile(sk: &Skeleton, class: RigClass) -> Result<Self, &'static str> {
         let n = sk.len();
         if n == 0 {
@@ -553,8 +553,8 @@ impl RigCompiledChain {
                 SpanRole::LeftLower => limb_c.push(j as u16),
                 SpanRole::RightLower => limb_d.push(j as u16),
                 SpanRole::Tail => tail.push(j as u16),
-                SpanRole::Unknown => {}
-            }
+                SpanRole::Unknown => Ok(()),
+            }?;
 
             let mut child = first_child[j];
             while child != u32::MAX {
@@ -569,7 +569,7 @@ impl RigCompiledChain {
 
         // Guarantee at least the root joint participates in the spine span.
         if spine.is_empty() {
-            spine.push(root as u16);
+            spine.push(root as u16)?;
         }
 
         // Fallback: attach any still-unclassified joints (e.g. generic custom rigs)
@@ -577,7 +577,7 @@ impl RigCompiledChain {
         if limb_a.is_empty() && limb_b.is_empty() && limb_c.is_empty() && limb_d.is_empty() {
             for &j in &queue {
                 if roles[j] == SpanRole::Unknown {
-                    limb_a.push(j as u16);
+                    limb_a.push(j as u16)?;
                 }
             }
         }
@@ -977,6 +977,31 @@ mod tests {
             offsets: vec![Vec3::ZERO, Vec3::Y],
         };
         assert!(RigCompiledChain::compile(&bad_parent, RigClass::BipedCore).is_err());
+    }
+
+    #[test]
+    fn rejects_spans_that_cannot_represent_all_their_joints() {
+        for prefix in ["Tail", "Custom"] {
+            let mut sk = Skeleton {
+                names: std::iter::once("Root".to_owned())
+                    .chain((0..MAX_SPAN).map(|i| format!("{prefix}{i}")))
+                    .collect(),
+                parents: std::iter::once(None).chain((0..MAX_SPAN).map(Some)).collect(),
+                offsets: vec![Vec3::Z; MAX_SPAN + 1],
+            };
+            let class = RigClass::Custom("long-rig".into());
+            let rig = RigCompiledChain::compile(&sk, class.clone()).unwrap();
+            let span = if prefix == "Tail" { rig.tail } else { rig.limb_a };
+            assert_eq!(span.as_slice().last(), Some(&(MAX_SPAN as u16)));
+
+            sk.names.push(format!("{prefix}extra"));
+            sk.parents.push(Some(MAX_SPAN));
+            sk.offsets.push(Vec3::Z);
+            assert_eq!(
+                RigCompiledChain::compile(&sk, class).unwrap_err(),
+                "joint span exceeds MAX_SPAN",
+            );
+        }
     }
 
     #[test]
