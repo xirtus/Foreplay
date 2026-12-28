@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Local, head-space deformation driven by measured 2D facial tracks.
-use super::{draw::Mesh, scene::DT};
+use super::{
+    draw::Mesh,
+    scene::DT,
+    upper_face::{UpperFace, UpperMetrics, UpperProfile},
+};
 use bevy_math::{Quat, Vec2, Vec3, Vec3Swizzles};
 use foreplay_motion::control::spring_exact;
 use serde::{Deserialize, Serialize};
@@ -20,6 +24,7 @@ struct Profile {
     frames: u32,
     peak_frame: u32,
     keys: Vec<Key>,
+    upper: Option<UpperProfile>,
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -28,6 +33,7 @@ pub struct Metrics {
     pub displacement_mm: [[f32; 2]; 3],
     pub measured_reference: bool,
     pub moved_skin_vertices: usize,
+    pub(super) upper: Option<UpperMetrics>,
 }
 
 #[derive(Clone, Copy)]
@@ -44,6 +50,7 @@ pub struct FaceWarp {
     mouth: Option<Range<usize>>,
     offsets: [[f32; 2]; 3],
     speeds: [[f32; 2]; 3],
+    upper: Option<UpperFace>,
 }
 
 impl FaceWarp {
@@ -51,9 +58,11 @@ impl FaceWarp {
         path: &Path,
         rest: &[[f32; 3]],
         mouth: Option<Range<usize>>,
+        wink: Option<&[[f32; 3]]>,
+        upper_vertices: impl Iterator<Item = (usize, [f32; 3])>,
     ) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let profile: Profile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let mut profile: Profile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         profile.check()?;
         let anchors = profile.anchors.map(|p| nearest(rest, Vec3::from_array(p)));
         let anchors = match anchors {
@@ -68,8 +77,24 @@ impl FaceWarp {
                 (w.cheek + w.lip + w.jaw > 1e-5).then_some((i, w))
             })
             .collect();
+        let last_frame = profile.keys.last().expect("checked keys").frame;
+        let upper = profile
+            .upper
+            .take()
+            .map(|upper| {
+                UpperFace::new(
+                    upper,
+                    rest,
+                    wink,
+                    upper_vertices,
+                    profile.eye_span_m,
+                    last_frame,
+                )
+            })
+            .transpose()?;
         Ok(Self {
             profile,
+            upper,
             anchors,
             weights,
             mouth,
@@ -102,6 +127,10 @@ impl FaceWarp {
             ..Default::default()
         };
         if !enabled {
+            metrics.upper = self
+                .upper
+                .as_mut()
+                .map(|upper| upper.apply(frame, mesh, false));
             return metrics;
         }
         let max = self.profile.eye_span_m;
@@ -161,8 +190,13 @@ impl FaceWarp {
         let after = self.anchors.map(|i| Vec3::from_array(mesh.vertices[i].pos));
         metrics.displacement_mm =
             std::array::from_fn(|i| ((after[i] - before[i]).xy() * 1000.0).to_array());
+        metrics.upper = self
+            .upper
+            .as_mut()
+            .map(|upper| upper.apply(frame, mesh, true));
         if metrics.moved_skin_vertices != 0 {
-            mesh.refresh_normals_near(before[1].y, 1.15 * max);
+            let center = before[1].y + if self.upper.is_some() { 0.5 * max } else { 0.0 };
+            mesh.refresh_normals_near(center, 1.15 * max);
         }
         metrics
     }
@@ -253,7 +287,7 @@ fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn nearest(rest: &[[f32; 3]], center: Vec3) -> Option<usize> {
+pub(super) fn nearest(rest: &[[f32; 3]], center: Vec3) -> Option<usize> {
     let (index, distance) = rest
         .iter()
         .enumerate()
@@ -275,6 +309,7 @@ mod tests {
             anchors: [[0.03, 1.7, 0.1], [0.0, 1.67, 0.14], [0.0, 1.62, 0.13]],
             jaw_hinge: [0.0, 1.73, 0.04],
             peak_frame: 24,
+            upper: None,
             frames: 60,
             keys: vec![
                 Key {

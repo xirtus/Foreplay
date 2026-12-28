@@ -204,3 +204,13 @@ motion in millimetres on the skinned V5 mesh. The reference is a
 head-stabilized image-plane track. It supplies no depth measurement, and
 the damped return after the final key is procedural. Add `--headless --record`
 to capture a 15 fps PNG sequence while advancing the replay at 60 Hz.
+
+For an upper-face comparison, include an optional `upper` object with two
+`eyes` centres in subject-left, subject-right order, a surface point at
+`nose` and ordered `keys` starting at frame zero. Each upper key provides
+`frame`, paired `closure` fractions, `nose_offset` in eye-span units,
+`brow_draw` and `cheek_compression` in [0, 1]. The mirrored V5 wink drives
+the independent eyelids, and the tear line and eyebrow groom follow the
+local skin. The last two controls shape visible brow movement and
+cheek indentation. They are animation controls. The receipt reports
+model displacement in millimetres, including the procedural cheek inset.

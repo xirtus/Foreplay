@@ -298,6 +298,8 @@ impl Scene {
             profile,
             model.rest_positions(),
             model.oral_vertices(),
+            model.wink(),
+            model.upper_vertices(),
         )?);
         Ok(())
     }

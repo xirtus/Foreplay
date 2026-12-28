@@ -10,6 +10,8 @@ mod facewarp;
 mod scene;
 #[path = "genny_squat/seat.rs"]
 mod seat;
+#[path = "genny_squat/upper_face.rs"]
+mod upper_face;
 #[path = "genny_squat/v5.rs"]
 mod v5;
 

@@ -197,6 +197,7 @@ pub struct V5 {
     body: Surface,
     details: Vec<Surface>,
     oral_surface: Option<usize>,
+    upper_surfaces: Vec<usize>,
     skeleton: Surface,
     muscles: Surface,
     heads: [Vec3; 21],
@@ -257,6 +258,7 @@ impl V5 {
         let mut surfaces = Vec::new();
         let mut body = None;
         let mut oral_surface = None;
+        let mut upper_surfaces = Vec::new();
         for mesh in doc.meshes() {
             for primitive in mesh.primitives() {
                 let is_body = mesh.name() == Some("Body");
@@ -337,6 +339,9 @@ impl V5 {
                     if mesh.name() == Some("OralCavity") {
                         oral_surface = Some(surfaces.len());
                     }
+                    if matches!(mesh.name(), Some("TearMeniscus" | "HairGroom")) {
+                        upper_surfaces.push(surfaces.len());
+                    }
                     surfaces.push(surface);
                 }
             }
@@ -362,6 +367,7 @@ impl V5 {
             body,
             details: surfaces,
             oral_surface,
+            upper_surfaces,
             skeleton: layer(binary, meta.skeleton)?,
             muscles: layer(binary, meta.muscles)?,
             heads,
@@ -384,6 +390,29 @@ impl V5 {
 
     pub fn rest_positions(&self) -> &[[f32; 3]] {
         &self.body.at
+    }
+
+    pub fn upper_vertices(&self) -> impl Iterator<Item = (usize, [f32; 3])> + '_ {
+        self.details
+            .iter()
+            .enumerate()
+            .scan(self.body.at.len(), |start, (i, part)| {
+                let base = *start;
+                *start += part.at.len();
+                Some((base, self.upper_surfaces.contains(&i).then_some(part)))
+            })
+            .flat_map(|(base, part)| {
+                part.into_iter().flat_map(move |part| {
+                    part.at.iter().enumerate().map(move |(i, &p)| (base + i, p))
+                })
+            })
+    }
+
+    pub fn wink(&self) -> Option<&[[f32; 3]]> {
+        self.body
+            .morphs
+            .iter()
+            .find_map(|(channel, _, delta)| (*channel == Some(1)).then_some(delta.as_slice()))
     }
 
     pub fn oral_vertices(&self) -> Option<std::ops::Range<usize>> {
