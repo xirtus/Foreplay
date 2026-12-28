@@ -61,17 +61,12 @@ impl Bones<'_> {
     fn stout(&self) -> f32 {
         match self.croc() {
             Some(_) => 1.35,
-            _ if self.river_horse() => 1.62,
             _ => 1.0,
         }
     }
 
     fn croc(&self) -> Option<crate::croc::Croc> {
         crate::croc_body::who(self.plan)
-    }
-
-    fn river_horse(&self) -> bool {
-        self.plan.sight == foreplay_eyes::AnimalEye::Hippo
     }
 
     /// A long bone: a waisted shaft with a pair of knuckles at each end.
@@ -325,7 +320,7 @@ impl Bones<'_> {
             if !giraffe {
                 self.long(leg.upper, 0.085);
                 self.long(leg.lower, 0.062);
-                if !self.river_horse() && self.croc().is_none() {
+                if self.croc().is_none() {
                     self.long(leg.cannon, 0.050);
                 }
             }
@@ -344,14 +339,6 @@ impl Bones<'_> {
                         * 0.065
                         * h;
                 self.put(leg.cannon, cannon.head, tip, 0.024 * h, 0.017 * h, 0.8);
-            }
-            if self.river_horse() {
-                let side = foot.head.x.signum();
-                for (toe, a, b, r) in crate::hippo::rays(leg.front, side) {
-                    let id = if toe { leg.foot } else { leg.cannon };
-                    self.put(id, a, b, r[0], r[1], 1.0);
-                }
-                continue;
             }
             if let Some(who) = self.croc() {
                 for (toe, a, b, r) in crate::croc_body::rays(who, i) {
@@ -418,12 +405,6 @@ impl Bones<'_> {
         use bone::HEAD;
         if let Some(Wild::Cat(who)) = self.plan.skin.wild {
             self.all.extend(self.plan.cat_skull(who));
-            return;
-        }
-        if self.river_horse() {
-            for (a, b, [ra, rb], wide) in crate::hippo::skull() {
-                self.put(HEAD, a, b, ra, rb, wide);
-            }
             return;
         }
         if self.plan.name == "elephant" {
@@ -706,6 +687,9 @@ impl Bones<'_> {
 impl Plan {
     /// The skeleton as a skinned mesh, one bone to a vertex.
     pub fn skeleton(&self, cell: f32) -> Body {
+        if self.sight == foreplay_eyes::AnimalEye::Hippo {
+            return crate::hippo::skeleton(self, cell);
+        }
         let mut b = Bones {
             plan: self,
             head: self.on(bone::HEAD),

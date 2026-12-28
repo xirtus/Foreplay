@@ -1083,6 +1083,7 @@ fn main() {
     );
     let bones = !matches!(depth.as_str(), "skin" | "clay") && !depth.starts_with("game");
     let horse = plan.name == "riding horse";
+    let hippo_bones = plan.name == "hippopotamus" && depth == "bones";
     let bones = bones.then(|| {
         if horse {
             return horse_bones(&plan);
@@ -1268,7 +1269,8 @@ fn main() {
         // With all of its tail in the picture, if it has one worth the name.
         let nose = plan.bones[5].tail.z;
         let end = plan.bones.iter().map(|b| b.tail.z).fold(f32::MAX, f32::min);
-        let tailed = nose - end > 5.0 * plan.hip;
+        // Frame the full bull, including the projecting incisors.
+        let tailed = hippo_bones || nose - end > 5.0 * plan.hip;
         let long = nose - if tailed { end } else { plan.bones[0].head.z };
         let k = (plan.hip / 0.85).max(long / if tailed { 2.35 } else { 1.75 });
         let mid = if tailed { 0.5 * (nose + end) } else { 0.05 * k };
@@ -1377,7 +1379,7 @@ fn main() {
             let middle = walker.at + Vec3::Y * 0.6 * camera.fine;
             // The bare skull has empty sockets. The eye camera still uses
             // the living eye's position to frame the orbit.
-            let visible = if horse && depth == "bones" {
+            let visible = if hippo_bones || (horse && depth == "bones") {
                 bones.as_ref().unwrap_or(&body)
             } else {
                 &body
