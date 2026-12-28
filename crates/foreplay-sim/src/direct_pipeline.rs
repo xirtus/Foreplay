@@ -978,7 +978,7 @@ mod tests {
                 for energy in q.iter() {
                     sum += f64::from(energy.value);
                 }
-                accum.total_bits = accum.total_bits.wrapping_add(sum.to_bits());
+                accum.total_bits = sum.to_bits();
             });
         };
 

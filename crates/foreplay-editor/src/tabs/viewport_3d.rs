@@ -717,6 +717,7 @@ impl Viewport3dResidentState {
 
         if !got_frame {
             // Backward-compatible software fallback when hardware GPU or async frame isn't ready.
+            let studio = app.worldcraft.character_studio_lighting;
             let fallback_meshes = collect_fallback_meshes(app);
             let params = foreplay_render::pbr_gi::PbrViewportParams {
                 width: w,
