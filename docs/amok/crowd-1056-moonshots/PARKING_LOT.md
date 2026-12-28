@@ -33,7 +33,7 @@ Every bet in this `/amok` wave was falsified on real Apple M5 Metal (`1280×720`
 - **Right fix (future `S2` ticket):** Tag `garment_zone` (`Top = 0`, `Bottom = 1`) from the **actual Savile garment slot ID** in `foreplay-persona/src/crowd_archetype.rs` — zero shader bleed, zero extra vertex bytes!
 
 ### `M-OUT-5` — `Iguazu::Grist` verbatim `M4` `64→32B` port
-- **Kill reason (scout probe `/Users/xmacbookm5/.gemini/antigravity/brain/c88af3e5-0977-4730-b2e7-f2ced76c1e40/scratch/m_out_5_probe.rs`, `rustc -O`, external scratch dir):** `Iguazu::Grist` `Grain` is **already `32 B`** (`GRIST_STRIDE=32`), so a verbatim `64→32 B` `M4` port is a no-op (`NO-GO`).
+- **Kill reason (isolated `rustc -O` probe):** `Iguazu::Grist` `Grain` is **already `32 B`** (`GRIST_STRIDE=32`), so a verbatim `64→32 B` `M4` port is a no-op (`NO-GO`).
 - **Adapted `GO` (separate follow-up PR outside `#1056`):** Fuse `GRIST_CRYSTAL_PACK_WGSL` in-place to kill the `32 B` `out_grains` mirror (**`-50%` live VRAM**: `-3.05 MiB` @ 100k, `-30.52 MiB` @ 1M; optional `24 B` static crystal = **`-62.5%`**), and adopt `M8`'s 1-wg exclusive prefix-sum to unify `K` multi-material piles and make `Grist::deal` deterministic (`0.0153 ms` p50 @ `6,250` chunks).
 
 ## Clean Shipped Final Run (`/tmp/amok-1056-final/metrics.json`, `M8 + M-OUT-1` ON, post-GAP_LEDGER fixes)

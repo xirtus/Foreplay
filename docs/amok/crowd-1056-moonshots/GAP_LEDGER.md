@@ -1,6 +1,6 @@
 # Adversarial Zero-Trust `GAP_LEDGER.md` — `crowd-1056-moonshots`
 
-- **Worktree:** `/Users/xmacbookm5/Projects/deluxeSoftware/foreplay-1056`
+- **Worktree:** `<repo-root>` (branch `gemini/crowd-1056-amok-all`)
 - **Branch / Base:** `gemini/crowd-1056-amok-all` (unstaged working-tree diff atop `81ab9daf5` / `gemini/crowd-1056-r3-skinned`)
 - **Modified tracked files:** `crates/foreplay-render/src/crowd_renderer.rs` (+672/-162 total across 2 files), `crates/foreplay-render/examples/ten_thousand_people_gate.rs`
 - **Untracked:** `docs/amok/crowd-1056-moonshots/`
