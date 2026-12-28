@@ -1232,7 +1232,8 @@ impl Skin {
             stroke(&[[51.0, 4.0], [60.0, -1.0], [72.0, -11.0], [96.0, -19.0]], 5.0, 7.0) * 0.95,
         );
         // Pale over the inner half of the eye and under it.
-        blend(&mut c, pale, stroke(&[[21.0, 12.0], [27.0, 18.0]], 3.0, 6.5) * 0.70);
+        // A soft arch of cream hairs above the fold, fading before the temple.
+        blend(&mut c, pale, stroke(&[[20.0, 11.0], [27.0, 17.0], [35.0, 18.5], [42.0, 16.5]], 4.0, 7.0) * 0.82);
         blend(&mut c, pale, stroke(&[[40.0, -11.0], [52.0, -8.0]], 6.0, 6.0) * 0.90);
         blend(&mut c, pale, stroke(&[[30.0, -20.0], [40.0, -18.0]], 4.0, 6.0) * 0.88);
         // The bridge, greyer between the eyes and towards the nose.

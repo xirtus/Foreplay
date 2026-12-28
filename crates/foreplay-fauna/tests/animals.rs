@@ -1456,7 +1456,7 @@ fn spots(body: &Body, (head, over): (usize, f32), now: &[(Vec3, Vec3, Vec3)], po
 /// they meet all along the slit: nothing of the front of the ball looks out between them.
 #[test]
 fn lids_meet_over_every_eye() {
-    let all: Vec<Plan> = vec![Plan::horse(3), Plan::deer(3), Plan::cow(3), Plan::bear(3), Plan::hare(3, 0.0), Plan::wolf(3), Plan::labrador(3), Plan::hippo(3), Plan::elephant(3), Plan::crocodile(3), Plan::alligator(3), Plan::puma(3).with_jaws()];
+    let all: Vec<Plan> = vec![Plan::horse(3), Plan::deer(3), Plan::cow(3), Plan::bear(3), Plan::hare(3, 0.0), Plan::wolf(3), Plan::wolf_male(3), Plan::labrador(3), Plan::hippo(3), Plan::elephant(3), Plan::crocodile(3), Plan::alligator(3), Plan::puma(3).with_jaws()];
     std::thread::scope(|each| {
         for plan in &all {
             each.spawn(move || {
