@@ -1883,7 +1883,15 @@ impl Walker {
         let leg = self.plan.legs[i];
         let foot = &self.feet[i];
         // A sole peels off the ground from the heel, over toes that stay.
-        let bent = if leg.sole { 0.4 * foot.roll } else { foot.roll };
+        let bent = if leg.sole {
+            0.4 * foot.roll
+        } else if self.plan.name == "llama" {
+            // The long pad bears weight under both distal phalanges. Keep
+            // it level under load, then let the heel lift at push-off.
+            foot.roll.max(0.0)
+        } else {
+            foot.roll
+        };
         let up = self.stands();
         let hoof = up * Quat::from_rotation_x(bent);
         let knuckle = self.plan.knuckle(i, foot.shown(), hoof, foot.toes.bend);
