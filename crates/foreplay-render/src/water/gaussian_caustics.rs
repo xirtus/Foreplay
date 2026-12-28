@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use bevy_math::{DVec3, Quat, Vec2, Vec3};
+use bytemuck::{Pod, Zeroable};
 use foreplay_core::causal_field::GaussianKernel3;
+use wgpu::util::DeviceExt;
 
 use super::{JerlovWaterOptics, WATER_IOR};
 
@@ -419,6 +421,670 @@ pub fn calibrate_gaussian_caustic_batch(
         samples_accepted,
         samples_rejected,
         samples_rejected_nonfinite,
+    }
+}
+
+// ============================================================================
+// Live wgpu 30 WGSL Compute Shader & Runner
+// ============================================================================
+
+/// Default fixed-point quantization scale (`2^16` units per watt) for `atomic<u32>` receiver
+/// splats. Precision is `1.53e-5 W`, max representable cell power is `65,535.99 W`.
+#[allow(dead_code)] // Re-exported in water.rs during Wave 4 integration.
+pub const DEFAULT_CAUSTIC_FIXED_POINT_SCALE: f32 = 65_536.0;
+
+/// GPU-ready 64-byte (`4 × vec4<f32>`) caustic sample for [`WGSL_GAUSSIAN_CAUSTICS_SPLAT`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[allow(dead_code)] // Re-exported in water.rs during Wave 4 integration.
+pub struct GaussianCausticSampleGpu {
+    /// `xyz = surface_position_m`, `w = receiver_sigma_xz_m.x`.
+    pub surface_pos_sigma_x: [f32; 4],
+    /// `xyz = outward_normal`, `w = receiver_sigma_xz_m.y`.
+    pub outward_normal_sigma_z: [f32; 4],
+    /// `xyz = direction_to_sun`, `w = occluded flag (0.0 unoccluded, 1.0 occluded)`.
+    pub sun_dir_flags: [f32; 4],
+    /// `xyz = incident_power_w`, `w = 0.0`.
+    pub incident_power_w: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GaussianCausticSampleGpu>() == 64);
+const _: () = assert!(std::mem::align_of::<GaussianCausticSampleGpu>() == 4);
+
+#[allow(dead_code)] // Re-exported in water.rs during Wave 4 integration.
+impl GaussianCausticSampleGpu {
+    #[must_use]
+    pub fn from_sample(sample: GaussianCausticSample, occluded: bool) -> Self {
+        Self {
+            surface_pos_sigma_x: [
+                sample.surface_position_m.x,
+                sample.surface_position_m.y,
+                sample.surface_position_m.z,
+                sample.receiver_sigma_xz_m.x,
+            ],
+            outward_normal_sigma_z: [
+                sample.outward_normal.x,
+                sample.outward_normal.y,
+                sample.outward_normal.z,
+                sample.receiver_sigma_xz_m.y,
+            ],
+            sun_dir_flags: [
+                sample.direction_to_sun.x,
+                sample.direction_to_sun.y,
+                sample.direction_to_sun.z,
+                if occluded { 1.0 } else { 0.0 },
+            ],
+            incident_power_w: [
+                sample.incident_power_w.x,
+                sample.incident_power_w.y,
+                sample.incident_power_w.z,
+                0.0,
+            ],
+        }
+    }
+}
+
+/// Uniform header (`64 B = 4 × vec4`) driving [`WGSL_GAUSSIAN_CAUSTICS_SPLAT`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+#[allow(dead_code)] // Re-exported in water.rs during Wave 4 integration.
+pub struct GaussianCausticsUniforms {
+    /// `[y_m, min_x_m, min_z_m, cell_size_m]`.
+    pub receiver_params: [f32; 4],
+    /// `[ext_r, ext_g, ext_b, water_ior]`.
+    pub extinction_ior: [f32; 4],
+    /// `[extent_x, extent_z, sample_count, 0]`.
+    pub grid_dims: [u32; 4],
+    /// `[fixed_point_scale, inv_fixed_point_scale, 0.0, 0.0]`.
+    pub scale_params: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GaussianCausticsUniforms>() == 64);
+const _: () = assert!(std::mem::align_of::<GaussianCausticsUniforms>() == 4);
+
+/// Baseline WebGPU-compliant WGSL compute shader (`Capabilities::empty()`) splatting
+/// 64-byte [`GaussianCausticSampleGpu`] beams onto an `atomic<u32>` fixed-point RGB receiver grid
+/// with exact Snell refraction, unpolarized Fresnel reflection, Jerlov Beer–Lambert attenuation,
+/// and separable `±3σ` normalized Gaussian cell integration.
+#[allow(dead_code)] // Re-exported in water.rs during Wave 4 integration.
+pub const WGSL_GAUSSIAN_CAUSTICS_SPLAT: &str = r#"
+struct CausticUniforms {
+    receiver_params: vec4<f32>, // y_m, min_x_m, min_z_m, cell_size_m
+    extinction_ior: vec4<f32>,  // ext_r, ext_g, ext_b, water_ior
+    grid_dims: vec4<u32>,       // extent_x, extent_z, sample_count, 0
+    scale_params: vec4<f32>,    // fixed_point_scale, inv_scale, 0, 0
+};
+
+struct GaussianCausticSampleGpu {
+    surface_pos_sigma_x: vec4<f32>,
+    outward_normal_sigma_z: vec4<f32>,
+    sun_dir_flags: vec4<f32>,
+    incident_power_w: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u_caustic: CausticUniforms;
+@group(0) @binding(1) var<storage, read> samples: array<GaussianCausticSampleGpu>;
+@group(0) @binding(2) var<storage, read_write> receiver_rgb: array<atomic<u32>>;
+
+const FRAC_1_SQRT_2: f32 = 0.7071067811865476;
+const MAX_U32_F32: f32 = 4294967040.0;
+
+fn is_finite_f32(x: f32) -> bool {
+    return (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn is_finite_vec3(v: vec3<f32>) -> bool {
+    return is_finite_f32(v.x) && is_finite_f32(v.y) && is_finite_f32(v.z);
+}
+
+fn try_normalize(v: vec3<f32>) -> vec4<f32> {
+    if (!is_finite_vec3(v)) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let len_sq = dot(v, v);
+    if (!is_finite_f32(len_sq) || len_sq <= 0.0) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let n = v * (1.0 / sqrt(len_sq));
+    if (!is_finite_vec3(n)) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    return vec4<f32>(n, 1.0);
+}
+
+// Abramowitz & Stegun 7.1.26 rational approximation for erfc(x), x >= 0.
+fn erfc_pos(x_in: f32) -> f32 {
+    let x = max(x_in, 0.0);
+    let t = 1.0 / (1.0 + 0.3275911 * x);
+    let poly = t * (0.254829592
+        + t * (-0.284496736
+            + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    return clamp(poly * exp(-x * x), 0.0, 1.0);
+}
+
+// Exact erf(x) in [-1, 1] using symmetry so consecutive cell boundaries reuse erf(edge).
+fn erf_signed(x: f32) -> f32 {
+    if (x >= 0.0) {
+        return 1.0 - erfc_pos(x);
+    }
+    return erfc_pos(-x) - 1.0;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let s_idx = gid.x;
+    if (s_idx >= u_caustic.grid_dims.z) {
+        return;
+    }
+    let extent_x = u_caustic.grid_dims.x;
+    let extent_z = u_caustic.grid_dims.y;
+    if (extent_x == 0u || extent_z == 0u) {
+        return;
+    }
+
+    let y_m = u_caustic.receiver_params.x;
+    let min_x_m = u_caustic.receiver_params.y;
+    let min_z_m = u_caustic.receiver_params.z;
+    let cell_m = u_caustic.receiver_params.w;
+    let ext = u_caustic.extinction_ior.xyz;
+    let n_water = u_caustic.extinction_ior.w;
+    let fp_scale = u_caustic.scale_params.x;
+
+    if (!is_finite_f32(y_m) || !is_finite_f32(min_x_m) || !is_finite_f32(min_z_m)
+        || !is_finite_f32(cell_m) || cell_m <= 0.0
+        || !is_finite_vec3(ext) || min(min(ext.x, ext.y), ext.z) < 0.0
+        || !is_finite_f32(n_water) || n_water <= 0.0
+        || !is_finite_f32(fp_scale) || fp_scale <= 0.0) {
+        return;
+    }
+
+    let s = samples[s_idx];
+    if (s.sun_dir_flags.w > 0.5) {
+        return;
+    }
+    let surf_pos = s.surface_pos_sigma_x.xyz;
+    let sigma = vec2<f32>(s.surface_pos_sigma_x.w, s.outward_normal_sigma_z.w);
+    let raw_normal = s.outward_normal_sigma_z.xyz;
+    let raw_sun = s.sun_dir_flags.xyz;
+    let incident_w = s.incident_power_w.xyz;
+
+    if (!is_finite_vec3(surf_pos) || !is_finite_vec3(raw_normal) || !is_finite_vec3(raw_sun)
+        || !is_finite_vec3(incident_w) || !is_finite_f32(sigma.x) || !is_finite_f32(sigma.y)) {
+        return;
+    }
+    if (surf_pos.y <= y_m
+        || min(min(incident_w.x, incident_w.y), incident_w.z) < 0.0
+        || min(sigma.x, sigma.y) <= 0.0) {
+        return;
+    }
+
+    let radii_m = sigma * 3.0;
+    if (!is_finite_f32(radii_m.x) || !is_finite_f32(radii_m.y) || min(radii_m.x, radii_m.y) <= 0.0) {
+        return;
+    }
+
+    let n_res = try_normalize(raw_normal);
+    let sun_res = try_normalize(raw_sun);
+    if (n_res.w <= 0.5 || sun_res.w <= 0.5) {
+        return;
+    }
+    let normal = n_res.xyz;
+    let sun = sun_res.xyz;
+    if (normal.y <= 0.0 || sun.y <= 0.0) {
+        return;
+    }
+
+    let cos_i = clamp(dot(sun, normal), -1.0, 1.0);
+    if (!is_finite_f32(cos_i) || cos_i <= 0.0) {
+        return;
+    }
+    let eta = 1.0 / n_water;
+    let sin_t_sq = eta * eta * (1.0 - cos_i * cos_i);
+    if (!is_finite_f32(sin_t_sq) || sin_t_sq >= 1.0) {
+        return;
+    }
+    let cos_t = sqrt(max(1.0 - sin_t_sq, 0.0));
+    let ray_res = try_normalize(-eta * sun + (eta * cos_i - cos_t) * normal);
+    if (ray_res.w <= 0.5) {
+        return;
+    }
+    let ray = ray_res.xyz;
+    if (ray.y >= -1e-8) {
+        return;
+    }
+
+    let path_length_m = (y_m - surf_pos.y) / ray.y;
+    if (!is_finite_f32(path_length_m) || path_length_m <= 0.0) {
+        return;
+    }
+    let hit_x = surf_pos.x + ray.x * path_length_m;
+    let hit_z = surf_pos.z + ray.z * path_length_m;
+    if (!is_finite_f32(hit_x) || !is_finite_f32(hit_z)) {
+        return;
+    }
+
+    // Unpolarized Fresnel reflectance at air->water interface.
+    let denom_s = cos_i + n_water * cos_t;
+    let denom_p = n_water * cos_i + cos_t;
+    if (denom_s <= 0.0 || denom_p <= 0.0) {
+        return;
+    }
+    let rs = (cos_i - n_water * cos_t) / denom_s;
+    let rp = (n_water * cos_i - cos_t) / denom_p;
+    let reflectance = clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
+    if (!is_finite_f32(reflectance)) {
+        return;
+    }
+
+    // Jerlov Beer-Lambert spectral attenuation.
+    let transmitted_w = incident_w * (1.0 - reflectance);
+    let tr = vec3<f32>(
+        exp(-ext.x * path_length_m),
+        exp(-ext.y * path_length_m),
+        exp(-ext.z * path_length_m),
+    );
+    let arriving_w = transmitted_w * tr;
+    if (!is_finite_vec3(arriving_w)) {
+        return;
+    }
+    if (arriving_w.x <= 0.0 && arriving_w.y <= 0.0 && arriving_w.z <= 0.0) {
+        return;
+    }
+
+    let edge_x = min_x_m - hit_x;
+    let edge_z = min_z_m - hit_z;
+    let lo_fx = (-radii_m.x - edge_x) / cell_m;
+    let hi_fx = (radii_m.x - edge_x) / cell_m;
+    let lo_fz = (-radii_m.y - edge_z) / cell_m;
+    let hi_fz = (radii_m.y - edge_z) / cell_m;
+    if (!is_finite_f32(lo_fx) || !is_finite_f32(hi_fx) || !is_finite_f32(lo_fz) || !is_finite_f32(hi_fz)) {
+        return;
+    }
+
+    let max_x = f32(extent_x);
+    let max_z = f32(extent_z);
+    let first_x = u32(clamp(floor(lo_fx), 0.0, max_x));
+    let end_x = min(u32(clamp(ceil(hi_fx), 0.0, max_x)), extent_x);
+    let first_z = u32(clamp(floor(lo_fz), 0.0, max_z));
+    let end_z = min(u32(clamp(ceil(hi_fz), 0.0, max_z)), extent_z);
+    if (first_x >= end_x || first_z >= end_z) {
+        return;
+    }
+
+    // Normalization over [-3*sigma, +3*sigma] is identical on both axes.
+    let inv_norm = 1.0 / (2.0 * (1.0 - erfc_pos(3.0 * FRAC_1_SQRT_2)));
+    let inv_s_sqrt2_x = FRAC_1_SQRT_2 / sigma.x;
+    let inv_s_sqrt2_z = FRAC_1_SQRT_2 / sigma.y;
+    let scaled_arriving = arriving_w * fp_scale;
+
+    let z_lo0 = max(edge_z + f32(first_z) * cell_m, -radii_m.y);
+    var erf_z_prev = erf_signed(z_lo0 * inv_s_sqrt2_z);
+
+    let x_lo0 = max(edge_x + f32(first_x) * cell_m, -radii_m.x);
+    let erf_x0 = erf_signed(x_lo0 * inv_s_sqrt2_x);
+
+    for (var iz = first_z; iz < end_z; iz = iz + 1u) {
+        let z_hi = min(edge_z + f32(iz + 1u) * cell_m, radii_m.y);
+        let erf_z_next = erf_signed(z_hi * inv_s_sqrt2_z);
+        let wz = max(erf_z_next - erf_z_prev, 0.0) * inv_norm;
+        erf_z_prev = erf_z_next;
+        if (wz <= 0.0) {
+            continue;
+        }
+        let row_base = iz * extent_x;
+        let row_power = scaled_arriving * wz;
+        var erf_x_prev = erf_x0;
+        for (var ix = first_x; ix < end_x; ix = ix + 1u) {
+            let x_hi = min(edge_x + f32(ix + 1u) * cell_m, radii_m.x);
+            let erf_x_next = erf_signed(x_hi * inv_s_sqrt2_x);
+            let wx = max(erf_x_next - erf_x_prev, 0.0) * inv_norm;
+            erf_x_prev = erf_x_next;
+            if (wx <= 0.0) {
+                continue;
+            }
+            let dep = row_power * wx;
+            let qr = u32(clamp(dep.x + 0.5, 0.0, MAX_U32_F32));
+            let qg = u32(clamp(dep.y + 0.5, 0.0, MAX_U32_F32));
+            let qb = u32(clamp(dep.z + 0.5, 0.0, MAX_U32_F32));
+            let base = (row_base + ix) * 3u;
+            if (qr > 0u) {
+                atomicAdd(&receiver_rgb[base], qr);
+            }
+            if (qg > 0u) {
+                atomicAdd(&receiver_rgb[base + 1u], qg);
+            }
+            if (qb > 0u) {
+                atomicAdd(&receiver_rgb[base + 2u], qb);
+            }
+        }
+    }
+}
+"#;
+
+/// Resident wgpu 30 compute runner for [`WGSL_GAUSSIAN_CAUSTICS_SPLAT`].
+///
+/// Allocates all buffers, bind group, pipeline, and optional timestamp queries once at
+/// construction; steady-state dispatches perform zero allocations and zero rebuilds.
+#[allow(dead_code)] // Re-exported in water.rs during Wave 4 integration.
+pub struct GaussianCausticsGpuRunner {
+    extent: [u32; 2],
+    cell_count: usize,
+    max_samples: u32,
+    fixed_point_scale: f32,
+    uniform_buf: wgpu::Buffer,
+    samples_buf: wgpu::Buffer,
+    receiver_buf: wgpu::Buffer,
+    pipeline: wgpu::ComputePipeline,
+    bind_group: wgpu::BindGroup,
+    timing_queries: Option<wgpu::QuerySet>,
+    timing_resolve: Option<wgpu::Buffer>,
+    timing_staging: Option<wgpu::Buffer>,
+}
+
+impl std::fmt::Debug for GaussianCausticsGpuRunner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GaussianCausticsGpuRunner")
+            .field("extent", &self.extent)
+            .field("max_samples", &self.max_samples)
+            .field("fixed_point_scale", &self.fixed_point_scale)
+            .field("has_timestamp_queries", &self.timing_queries.is_some())
+            .finish()
+    }
+}
+
+#[allow(dead_code)] // Re-exported in water.rs during Wave 4 integration.
+impl GaussianCausticsGpuRunner {
+    /// Allocate all resident buffers, bind group, pipeline, and optional timestamp queries.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, extent: [u32; 2], max_samples: u32) -> Self {
+        let ex = extent[0].max(1);
+        let ez = extent[1].max(1);
+        let cell_count = (ex as usize) * (ez as usize);
+        assert!(cell_count <= MAX_RECEIVER_CELLS);
+        let cap = max_samples.max(1);
+
+        let zero_uniforms = GaussianCausticsUniforms::zeroed();
+        let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("gaussian_caustics_uniforms"),
+            contents: bytemuck::bytes_of(&zero_uniforms),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let samples_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_caustics_samples_64b"),
+            size: (cap as u64) * (std::mem::size_of::<GaussianCausticSampleGpu>() as u64),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let receiver_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_caustics_receiver_atomic_rgb"),
+            size: (cell_count as u64) * 3 * 4,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gaussian_caustics_splat_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(
+                WGSL_GAUSSIAN_CAUSTICS_SPLAT,
+            )),
+        });
+
+        let entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gaussian_caustics_bgl"),
+            entries: &[
+                entry(0, wgpu::BufferBindingType::Uniform),
+                entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(2, wgpu::BufferBindingType::Storage { read_only: false }),
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("gaussian_caustics_pipeline_layout"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("gaussian_caustics_splat_pipeline"),
+            layout: Some(&layout),
+            module: &shader,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gaussian_caustics_bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: samples_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: receiver_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (timing_queries, timing_resolve, timing_staging) = if has_ts {
+            let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("gaussian_caustics_timing_queries"),
+                ty: wgpu::QueryType::Timestamp,
+                count: 2,
+            });
+            let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gaussian_caustics_timing_resolve"),
+                size: 16,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gaussian_caustics_timing_staging"),
+                size: 16,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            (Some(qs), Some(resolve), Some(staging))
+        } else {
+            (None, None, None)
+        };
+
+        Self {
+            extent: [ex, ez],
+            cell_count,
+            max_samples: cap,
+            fixed_point_scale: DEFAULT_CAUSTIC_FIXED_POINT_SCALE,
+            uniform_buf,
+            samples_buf,
+            receiver_buf,
+            pipeline,
+            bind_group,
+            timing_queries,
+            timing_resolve,
+            timing_staging,
+        }
+    }
+
+    #[must_use]
+    pub fn has_timestamp_queries(&self) -> bool {
+        self.timing_queries.is_some()
+    }
+
+    #[must_use]
+    pub fn resident_vram_bytes(&self) -> u64 {
+        (std::mem::size_of::<GaussianCausticsUniforms>() as u64)
+            + (self.max_samples as u64) * (std::mem::size_of::<GaussianCausticSampleGpu>() as u64)
+            + (self.cell_count as u64) * 12
+    }
+
+    /// Configure receiver geometry, Jerlov optics, sample count, and fixed-point scale.
+    pub fn set_receiver_and_optics(
+        &mut self,
+        queue: &wgpu::Queue,
+        y_m: f32,
+        min_xz_m: Vec2,
+        cell_size_m: f32,
+        optics: &JerlovWaterOptics,
+        sample_count: u32,
+        fixed_point_scale: f32,
+    ) {
+        assert!(sample_count <= self.max_samples);
+        let scale = if fixed_point_scale.is_finite() && fixed_point_scale > 0.0 {
+            fixed_point_scale
+        } else {
+            DEFAULT_CAUSTIC_FIXED_POINT_SCALE
+        };
+        self.fixed_point_scale = scale;
+        let ext = optics.extinction();
+        let uniforms = GaussianCausticsUniforms {
+            receiver_params: [y_m, min_xz_m.x, min_xz_m.y, cell_size_m],
+            extinction_ior: [ext.x, ext.y, ext.z, WATER_IOR],
+            grid_dims: [self.extent[0], self.extent[1], sample_count, 0],
+            scale_params: [scale, 1.0 / scale, 0.0, 0.0],
+        };
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+    }
+
+    /// Upload packed 64-byte [`GaussianCausticSampleGpu`] samples into the resident buffer.
+    pub fn upload_samples(&self, queue: &wgpu::Queue, samples: &[GaussianCausticSampleGpu]) {
+        assert!(samples.len() <= self.max_samples as usize);
+        if !samples.is_empty() {
+            queue.write_buffer(&self.samples_buf, 0, bytemuck::cast_slice(samples));
+        }
+    }
+
+    /// Clear receiver grid and encode one splat dispatch with zero allocations.
+    pub fn encode_pass(&self, encoder: &mut wgpu::CommandEncoder, sample_count: u32, timed: bool) {
+        assert!(sample_count <= self.max_samples);
+        encoder.clear_buffer(&self.receiver_buf, 0, None);
+        let ts = if timed {
+            self.timing_queries
+                .as_ref()
+                .map(|qs| wgpu::ComputePassTimestampWrites {
+                    query_set: qs,
+                    beginning_of_pass_write_index: Some(0),
+                    end_of_pass_write_index: Some(1),
+                })
+        } else {
+            None
+        };
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("gaussian_caustics_splat_pass"),
+                timestamp_writes: ts,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            if sample_count > 0 {
+                pass.dispatch_workgroups(sample_count.div_ceil(64), 1, 1);
+            }
+        }
+        if timed {
+            if let (Some(qs), Some(resolve), Some(staging)) = (
+                self.timing_queries.as_ref(),
+                self.timing_resolve.as_ref(),
+                self.timing_staging.as_ref(),
+            ) {
+                encoder.resolve_query_set(qs, 0..2, resolve, 0);
+                encoder.copy_buffer_to_buffer(resolve, 0, staging, 0, 16);
+            }
+        }
+    }
+
+    /// Submit one clear+splat dispatch and return GPU pass time in milliseconds when available.
+    pub fn dispatch_timed(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        sample_count: u32,
+    ) -> Option<f64> {
+        let timed = self.timing_queries.is_some();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gaussian_caustics_timed_dispatch"),
+        });
+        self.encode_pass(&mut encoder, sample_count, timed);
+        queue.submit(std::iter::once(encoder.finish()));
+
+        if !timed {
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            return None;
+        }
+        let staging = self.timing_staging.as_ref()?;
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let ok = rx.recv().ok()?.is_ok();
+        if !ok {
+            staging.unmap();
+            return None;
+        }
+        let ms = {
+            let Ok(data) = slice.get_mapped_range() else {
+                staging.unmap();
+                return None;
+            };
+            let ticks: &[u64] = bytemuck::cast_slice(&data);
+            let period_ns = queue.get_timestamp_period() as f64;
+            let dt = ticks[1].saturating_sub(ticks[0]) as f64;
+            (dt * period_ns) / 1_000_000.0
+        };
+        staging.unmap();
+        Some(ms)
+    }
+
+    /// Read back deposited RGB power in watts per cell (for verification tests).
+    #[must_use]
+    pub fn readback_cell_power_w(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<[f32; 3]> {
+        let size = (self.cell_count as u64) * 12;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_caustics_readback_tmp"),
+            size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gaussian_caustics_readback_enc"),
+        });
+        encoder.copy_buffer_to_buffer(&self.receiver_buf, 0, &staging, 0, size);
+        queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let ok = rx.recv().expect("map_async channel dropped").is_ok();
+        assert!(ok, "gaussian_caustics readback map failed");
+        let inv_scale = 1.0 / self.fixed_point_scale;
+        let out = {
+            let data = slice.get_mapped_range().expect("mapped range");
+            let vals: &[u32] = bytemuck::cast_slice(&data);
+            vals.chunks_exact(3)
+                .map(|c| [c[0] as f32 * inv_scale, c[1] as f32 * inv_scale, c[2] as f32 * inv_scale])
+                .collect()
+        };
+        staging.unmap();
+        out
     }
 }
 
@@ -1417,5 +2083,249 @@ mod tests {
              min={min_s:.1} samples/ms, p50={p50_s:.1} samples/ms ({:.1} ns/sample), max={max_s:.1} samples/ms",
             1e6 / p50_s
         );
+    }
+
+    fn gaussian_caustics_create_test_device() -> Option<(wgpu::Device, wgpu::Queue, wgpu::AdapterInfo)>
+    {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        }))
+        .ok()?;
+        let info = adapter.get_info();
+        let mut required_features = wgpu::Features::empty();
+        if adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+            required_features |= wgpu::Features::TIMESTAMP_QUERY;
+        }
+        let desc = wgpu::DeviceDescriptor {
+            label: Some("gaussian_caustics_test_device"),
+            required_features,
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&desc)).ok()?;
+        Some((device, queue, info))
+    }
+
+    #[test]
+    fn gaussian_caustics_wgsl_naga_strict_validation() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+        let module = wgpu::naga::front::wgsl::parse_str(WGSL_GAUSSIAN_CAUSTICS_SPLAT)
+            .unwrap_or_else(|e| {
+                panic!(
+                    "WGSL_GAUSSIAN_CAUSTICS_SPLAT parse failed:\n{}",
+                    e.emit_to_string(WGSL_GAUSSIAN_CAUSTICS_SPLAT)
+                )
+            });
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .expect("WGSL_GAUSSIAN_CAUSTICS_SPLAT must pass strict Naga validation");
+    }
+
+    #[test]
+    fn gaussian_caustics_gpu_parity_and_bench() {
+        let Some((device, queue, info)) = gaussian_caustics_create_test_device() else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+
+        // 1. CPU <-> GPU parity with Coastal3C (clear R < G < B Beer-Lambert trend), tilted normals,
+        //    occluded flag, and poisoned samples (NaN/Inf/negative/grazing/below receiver).
+        let optics = JerlovWaterOptics::from_jerlov_type(JerlovWaterType::Coastal3C);
+        let extent = [64u32, 64u32];
+        let y_m = -4.0_f32;
+        let min_xz = Vec2::splat(-3.2);
+        let cell_m = 0.1_f32;
+        let mut cpu_recv =
+            GaussianCausticReceiver::new(y_m, min_xz, cell_m, [extent[0] as usize, extent[1] as usize])
+                .unwrap();
+
+        let mut samples = Vec::new();
+        let mut occluded_flags = Vec::new();
+        let sun = Vec3::new(0.28, 0.96, -0.08).normalize();
+        for iz in -10..=10 {
+            for ix in -10..=10 {
+                let x = ix as f32 * 0.18;
+                let z = iz as f32 * 0.18;
+                let normal = Vec3::new(0.2 * (x * 1.3).sin(), 1.0, 0.18 * (z * 1.1).cos()).normalize();
+                samples.push(GaussianCausticSample {
+                    surface_position_m: Vec3::new(x, 0.08 * (x + z).cos(), z),
+                    outward_normal: normal,
+                    direction_to_sun: sun,
+                    incident_power_w: Vec3::new(2.0, 2.0, 2.0),
+                    receiver_sigma_xz_m: Vec2::new(0.11, 0.13),
+                });
+                occluded_flags.push(ix == 0 && iz == 0);
+            }
+        }
+        // Append poisoned samples: must be rejected cleanly with zero NaN/Inf.
+        let valid = samples[0];
+        let poisoned = [
+            GaussianCausticSample {
+                surface_position_m: Vec3::new(f32::NAN, 0.0, 0.0),
+                ..valid
+            },
+            GaussianCausticSample {
+                outward_normal: Vec3::ZERO,
+                ..valid
+            },
+            GaussianCausticSample {
+                direction_to_sun: Vec3::new(0.0, -1.0, 0.0),
+                ..valid
+            },
+            GaussianCausticSample {
+                incident_power_w: Vec3::new(1.0, -0.5, f32::INFINITY),
+                ..valid
+            },
+            GaussianCausticSample {
+                receiver_sigma_xz_m: Vec2::new(0.0, 0.1),
+                ..valid
+            },
+            GaussianCausticSample {
+                surface_position_m: Vec3::new(0.0, y_m - 0.5, 0.0),
+                ..valid
+            },
+        ];
+        for p in poisoned {
+            samples.push(p);
+            occluded_flags.push(false);
+        }
+
+        let mut gpu_samples = Vec::with_capacity(samples.len());
+        let mut cpu_incident_total = DVec3::ZERO;
+        for (&s, &occ) in samples.iter().zip(&occluded_flags) {
+            gpu_samples.push(GaussianCausticSampleGpu::from_sample(s, occ));
+            if let Some(r) = cpu_recv.accumulate(s, &optics, |_, _| occ) {
+                if !occ {
+                    cpu_incident_total += s.incident_power_w.as_dvec3();
+                }
+                let _ = r;
+            }
+        }
+
+        let mut runner = GaussianCausticsGpuRunner::new(&device, extent, gpu_samples.len() as u32);
+        runner.set_receiver_and_optics(
+            &queue,
+            y_m,
+            min_xz,
+            cell_m,
+            &optics,
+            gpu_samples.len() as u32,
+            DEFAULT_CAUSTIC_FIXED_POINT_SCALE,
+        );
+        runner.upload_samples(&queue, &gpu_samples);
+        let _ = runner.dispatch_timed(&device, &queue, gpu_samples.len() as u32);
+        let gpu_cells = runner.readback_cell_power_w(&device, &queue);
+
+        let mut max_cell_err = 0.0_f64;
+        let mut non_finite = 0usize;
+        let mut cpu_sum = DVec3::ZERO;
+        let mut gpu_sum = DVec3::ZERO;
+        for (c, g) in cpu_recv.cell_power_w().iter().zip(&gpu_cells) {
+            if g.iter().any(|v| !v.is_finite()) {
+                non_finite += 1;
+                continue;
+            }
+            cpu_sum += *c;
+            gpu_sum += DVec3::new(g[0] as f64, g[1] as f64, g[2] as f64);
+            for ch in 0..3 {
+                max_cell_err = max_cell_err.max((c[ch] - g[ch] as f64).abs());
+            }
+        }
+        assert_eq!(non_finite, 0, "GPU emitted non-finite caustic values");
+        let sum_rel_err = ((gpu_sum - cpu_sum) / cpu_sum.max(DVec3::splat(1e-9)))
+            .abs()
+            .max_element();
+        assert!(
+            max_cell_err < 5e-4 && sum_rel_err < 5e-4,
+            "CPU<->GPU caustic parity drift: max_cell_err={max_cell_err:.3e}, sum_rel_err={sum_rel_err:.3e}"
+        );
+        // Energy conservation trend: Coastal3C at 4 m depth strictly satisfies R < G < B.
+        assert!(
+            gpu_sum.x < gpu_sum.y && gpu_sum.y < gpu_sum.z,
+            "expected Jerlov Coastal3C R < G < B, got {gpu_sum:?}"
+        );
+        assert!(
+            gpu_sum.x <= cpu_incident_total.x * 1.001
+                && gpu_sum.y <= cpu_incident_total.y * 1.001
+                && gpu_sum.z <= cpu_incident_total.z * 1.001
+        );
+
+        // 2. Real Apple M5 Metal gpu_ts benchmark (100,000 samples on 160x160 receiver).
+        let bench_extent = [160u32, 160u32];
+        let bench_n = 100_000usize;
+        let bench_samples: Vec<GaussianCausticSampleGpu> = (0..bench_n)
+            .map(|i| {
+                let t = i as f32 * 0.001;
+                GaussianCausticSampleGpu::from_sample(
+                    GaussianCausticSample {
+                        surface_position_m: Vec3::new(t.sin() * 2.5, 0.0, (t * 1.3).cos() * 2.5),
+                        outward_normal: Vec3::new(
+                            0.12 * (t * 2.1).sin(),
+                            1.0,
+                            0.10 * (t * 1.7).cos(),
+                        )
+                        .normalize(),
+                        direction_to_sun: Vec3::new(0.25, 0.96, -0.1).normalize(),
+                        incident_power_w: Vec3::new(1.0, 0.95, 0.90),
+                        receiver_sigma_xz_m: Vec2::splat(0.055),
+                    },
+                    false,
+                )
+            })
+            .collect();
+        let mut bench_runner =
+            GaussianCausticsGpuRunner::new(&device, bench_extent, bench_n as u32);
+        bench_runner.set_receiver_and_optics(
+            &queue,
+            -2.5,
+            Vec2::splat(-4.0),
+            0.05,
+            &JerlovWaterOptics::from_jerlov_type(JerlovWaterType::OceanicI),
+            bench_n as u32,
+            1024.0,
+        );
+        bench_runner.upload_samples(&queue, &bench_samples);
+
+        // Active-clock warmup.
+        let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gaussian_caustics_warmup"),
+        });
+        for _ in 0..8 {
+            bench_runner.encode_pass(&mut warm_enc, bench_n as u32, false);
+        }
+        queue.submit(std::iter::once(warm_enc.finish()));
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+        let mut gpu_ms = Vec::with_capacity(25);
+        for _ in 0..25 {
+            if let Some(ms) = bench_runner.dispatch_timed(&device, &queue, bench_n as u32) {
+                if ms > 0.0 {
+                    gpu_ms.push(ms);
+                }
+            }
+        }
+        gpu_ms.sort_by(f64::total_cmp);
+        let resident_mib = bench_runner.resident_vram_bytes() as f64 / (1024.0 * 1024.0);
+        if !gpu_ms.is_empty() {
+            let min = gpu_ms[0];
+            let p50 = gpu_ms[gpu_ms.len() / 2];
+            let p99 = gpu_ms[gpu_ms.len() - 1];
+            let samples_per_ms = bench_n as f64 / p50;
+            println!(
+                "GAUSSIAN_CAUSTICS_BENCH[{} / {:?}]: 100k samples -> 160x160 | gpu_ts min={min:.3} ms p50={p50:.3} ms p99={p99:.3} ms | {samples_per_ms:.0} samples/ms | vram={resident_mib:.2} MiB | max_cell_err={max_cell_err:.3e} sum_rel_err={sum_rel_err:.3e} | R<G<B=({:.2}<{:.2}<{:.2}) | non_finite={non_finite}",
+                info.name, info.backend, gpu_sum.x, gpu_sum.y, gpu_sum.z
+            );
+        } else {
+            println!(
+                "GAUSSIAN_CAUSTICS_BENCH[{} / {:?}]: TIMESTAMP_QUERY unavailable | max_cell_err={max_cell_err:.3e} sum_rel_err={sum_rel_err:.3e} | non_finite={non_finite}",
+                info.name, info.backend
+            );
+        }
     }
 }

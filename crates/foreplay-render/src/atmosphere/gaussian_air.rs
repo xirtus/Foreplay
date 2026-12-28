@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use bevy_math::{DVec3, Quat, Vec3};
 use bytemuck::{Pod, Zeroable};
 use foreplay_core::causal_field::GaussianKernel3;
+use wgpu::util::DeviceExt;
 
 use super::AtmosphereState;
 
@@ -962,6 +963,1154 @@ pub fn eval_gaussian_air_ray_batch(
     stats
 }
 
+// ============================================================================
+// Live wgpu 30 WGSL Compute Shader & Runner
+// ============================================================================
+
+/// Uniform header (`128 B = 8 × vec4`) driving [`WGSL_GAUSSIAN_AIR_PASS`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+pub struct GaussianAirUniforms {
+    /// `xyz = camera world origin (m)`, `w = 0.0`.
+    pub cam_origin: [f32; 4],
+    /// `xyz = unit camera forward vector`, `w = 0.0`.
+    pub cam_forward: [f32; 4],
+    /// `xyz = unit camera right vector`, `w = tan(fov_y / 2) * aspect`.
+    pub cam_right: [f32; 4],
+    /// `xyz = unit camera up vector`, `w = tan(fov_y / 2)`.
+    pub cam_up: [f32; 4],
+    /// `xyz = direction pointing toward directional light`, `w = ambient_rgb.r`.
+    pub light_dir_amb_r: [f32; 4],
+    /// `xyz = directional light linear RGB radiance`, `w = ambient_rgb.g`.
+    pub light_rad_amb_g: [f32; 4],
+    /// `[width, height, packet_count, 0]`.
+    pub dims: [u32; 4],
+    /// `x = ambient_rgb.b`, `yzw = 0.0`.
+    pub misc: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GaussianAirUniforms>() == 128);
+const _: () = assert!(std::mem::align_of::<GaussianAirUniforms>() == 4);
+
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+impl GaussianAirUniforms {
+    /// Construct uniforms from a pinhole camera basis and [`GaussianAirLight`].
+    #[must_use]
+    pub fn from_camera(
+        width: u32,
+        height: u32,
+        packet_count: u32,
+        origin_m: Vec3,
+        forward: Vec3,
+        up_hint: Vec3,
+        fov_y_radians: f32,
+        light: GaussianAirLight,
+    ) -> Self {
+        let fwd = forward.normalize_or(Vec3::Z);
+        let right = fwd.cross(up_hint).normalize_or(Vec3::X);
+        let up = right.cross(fwd).normalize_or(Vec3::Y);
+        let aspect = (width.max(1) as f32) / (height.max(1) as f32);
+        let half_tan_y = (0.5 * fov_y_radians.clamp(0.01, std::f32::consts::PI - 0.01)).tan();
+        let half_tan_x = half_tan_y * aspect;
+        Self {
+            cam_origin: [origin_m.x, origin_m.y, origin_m.z, 0.0],
+            cam_forward: [fwd.x, fwd.y, fwd.z, 0.0],
+            cam_right: [right.x, right.y, right.z, half_tan_x],
+            cam_up: [up.x, up.y, up.z, half_tan_y],
+            light_dir_amb_r: [
+                light.to_light[0],
+                light.to_light[1],
+                light.to_light[2],
+                light.ambient_rgb[0],
+            ],
+            light_rad_amb_g: [
+                light.radiance_rgb[0],
+                light.radiance_rgb[1],
+                light.radiance_rgb[2],
+                light.ambient_rgb[1],
+            ],
+            dims: [width, height, packet_count, 0],
+            misc: [light.ambient_rgb[2], 0.0, 0.0, 0.0],
+        }
+    }
+
+    /// Exact unnormalized camera ray direction matching `WGSL_GAUSSIAN_AIR_PASS` pixel `(px, py)`.
+    #[must_use]
+    pub fn pixel_ray_direction(&self, px: u32, py: u32) -> [f32; 3] {
+        let w = self.dims[0].max(1) as f32;
+        let h = self.dims[1].max(1) as f32;
+        let u = ((px as f32 + 0.5) / w) * 2.0 - 1.0;
+        let v = 1.0 - ((py as f32 + 0.5) / h) * 2.0;
+        let fwd = Vec3::new(self.cam_forward[0], self.cam_forward[1], self.cam_forward[2]);
+        let right = Vec3::new(self.cam_right[0], self.cam_right[1], self.cam_right[2]);
+        let up = Vec3::new(self.cam_up[0], self.cam_up[1], self.cam_up[2]);
+        (fwd + right * (u * self.cam_right[3]) + up * (v * self.cam_up[3])).to_array()
+    }
+}
+
+/// Baseline WebGPU-compliant WGSL compute shader (`Capabilities::empty()`) evaluating
+/// 64-byte [`GaussianAirPacketGpu`] packets with:
+/// - Cooperative `16×16` tile frustum-cone & `t_max` culling into workgroup memory (~3.1 KiB)
+/// - Workgroup bitonic front-to-back sort by projected depth
+/// - Per-pixel out-of-order detection with 1-pass sorted insertion (up to 48 active hits) and
+///   bounded-256 exact depth-peel fallback on extreme overlap or tile overflow
+/// - Analytical Gaussian chord integral (`erfc`/`erf_diff`), Henyey–Greenstein phase scattering
+/// - Exact `t_max` opaque clipping and `MAX_OPTICAL_DEPTH = 88.0` clamp
+/// - Output packed losslessly as `vec4(inscatter.r, inscatter.g, inscatter.b, transmittance)`
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+pub const WGSL_GAUSSIAN_AIR_PASS: &str = r#"
+struct AirUniforms {
+    cam_origin: vec4<f32>,
+    cam_forward: vec4<f32>,
+    cam_right: vec4<f32>,
+    cam_up: vec4<f32>,
+    light_dir_amb_r: vec4<f32>,
+    light_rad_amb_g: vec4<f32>,
+    dims: vec4<u32>,
+    misc: vec4<f32>,
+};
+
+struct GaussianAirPacketGpu {
+    center_extinction: vec4<f32>,
+    inv_sigma_anisotropy: vec4<f32>,
+    orientation_xyzw: vec4<f32>,
+    scatter_albedo_mass: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u_air: AirUniforms;
+@group(0) @binding(1) var<storage, read> packets: array<GaussianAirPacketGpu>;
+@group(0) @binding(2) var<storage, read> depth_t_max: array<f32>;
+@group(0) @binding(3) var<storage, read_write> out_radiance_trans: array<vec4<f32>>;
+
+const SUPPORT_RADIUS_SQ: f32 = 9.0;
+const INV_FOUR_PI: f32 = 0.07957747154594767;
+const SQRT_PI_OVER_2: f32 = 1.2533141373155;
+const FRAC_1_SQRT_2: f32 = 0.7071067811865476;
+const TRANSMITTANCE_CUTOFF: f32 = 1e-5;
+const MAX_OPTICAL_DEPTH: f32 = 88.0;
+const MAX_HG_ANISOTROPY: f32 = 0.99;
+const MAX_TILE_HITS: u32 = 256u;
+const LOCAL_SORT_CAP: u32 = 48u;
+
+var<workgroup> wg_hit_idx: array<u32, 256>;
+var<workgroup> wg_hit_t_proj: array<f32, 256>;
+var<workgroup> wg_hit_t_near: array<f32, 256>;
+var<workgroup> wg_hit_count: atomic<u32>;
+var<workgroup> wg_tile_t_max_bits: atomic<u32>;
+var<workgroup> wg_tile_center_dir: vec3<f32>;
+var<workgroup> wg_tile_cos_half: f32;
+var<workgroup> wg_tile_sin_half: f32;
+var<workgroup> wg_tile_t_max: f32;
+var<workgroup> wg_tile_count: u32;
+var<workgroup> wg_tile_overflow: u32;
+
+fn is_finite_f32(x: f32) -> bool {
+    return (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn is_finite_vec3(v: vec3<f32>) -> bool {
+    return is_finite_f32(v.x) && is_finite_f32(v.y) && is_finite_f32(v.z);
+}
+
+fn is_finite_vec4(v: vec4<f32>) -> bool {
+    return is_finite_f32(v.x) && is_finite_f32(v.y) && is_finite_f32(v.z) && is_finite_f32(v.w);
+}
+
+fn sanitize_nonneg(x: f32) -> f32 {
+    if (is_finite_f32(x) && x > 0.0) {
+        return x;
+    }
+    return 0.0;
+}
+
+fn sanitize_hg(g: f32) -> f32 {
+    if (is_finite_f32(g)) {
+        return clamp(g, -MAX_HG_ANISOTROPY, MAX_HG_ANISOTROPY);
+    }
+    return 0.0;
+}
+
+fn henyey_greenstein_phase(cos_theta: f32, anisotropy_g: f32) -> f32 {
+    let g = sanitize_hg(anisotropy_g);
+    var mu = 0.0;
+    if (is_finite_f32(cos_theta)) {
+        mu = clamp(cos_theta, -1.0, 1.0);
+    }
+    let g2 = g * g;
+    let denom = max(1.0 + g2 - 2.0 * g * mu, 1e-6);
+    let phase = (1.0 - g2) * INV_FOUR_PI / (denom * sqrt(denom));
+    return sanitize_nonneg(phase);
+}
+
+fn erfc_pos(x_in: f32) -> f32 {
+    let x = max(x_in, 0.0);
+    let t = 1.0 / (1.0 + 0.3275911 * x);
+    let poly = t * (0.254829592
+        + t * (-0.284496736
+            + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    return clamp(poly * exp(-x * x), 0.0, 1.0);
+}
+
+fn erf_diff(lo: f32, hi: f32) -> f32 {
+    if (lo >= 0.0) {
+        return max(erfc_pos(lo) - erfc_pos(hi), 0.0);
+    } else if (hi <= 0.0) {
+        return max(erfc_pos(-hi) - erfc_pos(-lo), 0.0);
+    } else {
+        return max((1.0 - erfc_pos(hi)) + (1.0 - erfc_pos(-lo)), 0.0);
+    }
+}
+
+fn quat_conj_rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    let qc = vec3<f32>(-q.x, -q.y, -q.z);
+    let t = 2.0 * cross(qc, v);
+    return v + q.w * t + cross(qc, t);
+}
+
+fn camera_ray_dir_raw(px: u32, py: u32) -> vec3<f32> {
+    let w = max(f32(u_air.dims.x), 1.0);
+    let h = max(f32(u_air.dims.y), 1.0);
+    let u = ((f32(px) + 0.5) / w) * 2.0 - 1.0;
+    let v = 1.0 - ((f32(py) + 0.5) / h) * 2.0;
+    return u_air.cam_forward.xyz
+        + u_air.cam_right.xyz * (u * u_air.cam_right.w)
+        + u_air.cam_up.xyz * (v * u_air.cam_up.w);
+}
+
+fn normalize_checked(v: vec3<f32>) -> vec4<f32> {
+    if (!is_finite_vec3(v)) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let len_sq = dot(v, v);
+    if (!is_finite_f32(len_sq) || len_sq <= 1e-12) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    return vec4<f32>(v * inverseSqrt(len_sq), 1.0);
+}
+
+fn normalize_quat_checked(q: vec4<f32>) -> vec4<f32> {
+    if (!is_finite_vec4(q)) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let len_sq = dot(q, q);
+    if (!is_finite_f32(len_sq) || len_sq <= 1e-8) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    return q * inverseSqrt(len_sq);
+}
+
+// Returns vec3(t_mid, optical_depth, 1.0) on hit, or vec3(0.0, 0.0, 0.0) when culled/invalid.
+fn clip_and_integrate_packet(
+    pkt: GaussianAirPacketGpu,
+    origin: vec3<f32>,
+    dir: vec3<f32>,
+    t_max: f32,
+) -> vec3<f32> {
+    let peak_extinction = pkt.center_extinction.w;
+    if (!is_finite_f32(peak_extinction) || peak_extinction <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let center = pkt.center_extinction.xyz;
+    let inv_sigma = pkt.inv_sigma_anisotropy.xyz;
+    if (!is_finite_vec3(center) || !is_finite_vec3(inv_sigma)) {
+        return vec3<f32>(0.0);
+    }
+    if (min(min(inv_sigma.x, inv_sigma.y), inv_sigma.z) <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let q = normalize_quat_checked(pkt.orientation_xyzw);
+    if (dot(q, q) <= 0.5) {
+        return vec3<f32>(0.0);
+    }
+    let delta = origin - center;
+    if (!is_finite_vec3(delta)) {
+        return vec3<f32>(0.0);
+    }
+    let o_s = quat_conj_rotate(q, delta) * inv_sigma;
+    let d_s = quat_conj_rotate(q, dir) * inv_sigma;
+    if (!is_finite_vec3(o_s) || !is_finite_vec3(d_s)) {
+        return vec3<f32>(0.0);
+    }
+
+    let a = dot(d_s, d_s);
+    if (!is_finite_f32(a)) {
+        return vec3<f32>(0.0);
+    }
+    if (a <= 1e-16) {
+        let m_sq = dot(o_s, o_s);
+        if (!is_finite_f32(m_sq) || m_sq >= SUPPORT_RADIUS_SQ) {
+            return vec3<f32>(0.0);
+        }
+        let atten = exp(-0.5 * m_sq);
+        if (!is_finite_f32(atten) || atten <= 0.0) {
+            return vec3<f32>(0.0);
+        }
+        let od = min(peak_extinction * t_max * atten, MAX_OPTICAL_DEPTH);
+        if (od > 0.0) {
+            return vec3<f32>(0.5 * t_max, od, 1.0);
+        }
+        return vec3<f32>(0.0);
+    }
+
+    let inv_a = 1.0 / a;
+    let t_closest = -dot(o_s, d_s) * inv_a;
+    if (!is_finite_f32(t_closest)) {
+        return vec3<f32>(0.0);
+    }
+    let closest = o_s + d_s * t_closest;
+    let d_perp_sq = dot(closest, closest);
+    if (!is_finite_f32(d_perp_sq) || d_perp_sq >= SUPPORT_RADIUS_SQ) {
+        return vec3<f32>(0.0);
+    }
+
+    let half_chord = sqrt(max((SUPPORT_RADIUS_SQ - d_perp_sq) * inv_a, 0.0));
+    let t0 = max(t_closest - half_chord, 0.0);
+    let t1 = min(t_closest + half_chord, t_max);
+    if (!(t1 > t0)) {
+        return vec3<f32>(0.0);
+    }
+
+    let length_m = t1 - t0;
+    let d_s_len = sqrt(a);
+    let span = length_m * d_s_len;
+    var integral_m = 0.0;
+    if (span < 1e-4) {
+        let midpoint = o_s + d_s * (0.5 * (t0 + t1));
+        integral_m = length_m * exp(-0.5 * dot(midpoint, midpoint));
+    } else {
+        let inv_d_s_len = 1.0 / d_s_len;
+        let axial = (t0 - t_closest) * d_s_len;
+        let lo = axial * FRAC_1_SQRT_2;
+        let hi = (axial + span) * FRAC_1_SQRT_2;
+        integral_m = inv_d_s_len * SQRT_PI_OVER_2 * exp(-0.5 * d_perp_sq) * erf_diff(lo, hi);
+    }
+    let clamped_integral = clamp(integral_m, 0.0, length_m);
+    if (!is_finite_f32(clamped_integral) || clamped_integral <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let od = min(peak_extinction * clamped_integral, MAX_OPTICAL_DEPTH);
+    if (od > 0.0) {
+        return vec3<f32>(t0 + 0.5 * length_m, od, 1.0);
+    }
+    return vec3<f32>(0.0);
+}
+
+fn packet_cmp_fields(idx_a: u32, idx_b: u32) -> i32 {
+    let a = packets[idx_a];
+    let b = packets[idx_b];
+    if (a.center_extinction.x != b.center_extinction.x) { return select(-1, 1, a.center_extinction.x > b.center_extinction.x); }
+    if (a.center_extinction.y != b.center_extinction.y) { return select(-1, 1, a.center_extinction.y > b.center_extinction.y); }
+    if (a.center_extinction.z != b.center_extinction.z) { return select(-1, 1, a.center_extinction.z > b.center_extinction.z); }
+    if (a.center_extinction.w != b.center_extinction.w) { return select(-1, 1, a.center_extinction.w > b.center_extinction.w); }
+    if (a.inv_sigma_anisotropy.x != b.inv_sigma_anisotropy.x) { return select(-1, 1, a.inv_sigma_anisotropy.x > b.inv_sigma_anisotropy.x); }
+    if (a.inv_sigma_anisotropy.y != b.inv_sigma_anisotropy.y) { return select(-1, 1, a.inv_sigma_anisotropy.y > b.inv_sigma_anisotropy.y); }
+    if (a.inv_sigma_anisotropy.z != b.inv_sigma_anisotropy.z) { return select(-1, 1, a.inv_sigma_anisotropy.z > b.inv_sigma_anisotropy.z); }
+    if (a.inv_sigma_anisotropy.w != b.inv_sigma_anisotropy.w) { return select(-1, 1, a.inv_sigma_anisotropy.w > b.inv_sigma_anisotropy.w); }
+    if (a.orientation_xyzw.x != b.orientation_xyzw.x) { return select(-1, 1, a.orientation_xyzw.x > b.orientation_xyzw.x); }
+    if (a.orientation_xyzw.y != b.orientation_xyzw.y) { return select(-1, 1, a.orientation_xyzw.y > b.orientation_xyzw.y); }
+    if (a.orientation_xyzw.z != b.orientation_xyzw.z) { return select(-1, 1, a.orientation_xyzw.z > b.orientation_xyzw.z); }
+    if (a.orientation_xyzw.w != b.orientation_xyzw.w) { return select(-1, 1, a.orientation_xyzw.w > b.orientation_xyzw.w); }
+    if (a.scatter_albedo_mass.x != b.scatter_albedo_mass.x) { return select(-1, 1, a.scatter_albedo_mass.x > b.scatter_albedo_mass.x); }
+    if (a.scatter_albedo_mass.y != b.scatter_albedo_mass.y) { return select(-1, 1, a.scatter_albedo_mass.y > b.scatter_albedo_mass.y); }
+    if (a.scatter_albedo_mass.z != b.scatter_albedo_mass.z) { return select(-1, 1, a.scatter_albedo_mass.z > b.scatter_albedo_mass.z); }
+    if (a.scatter_albedo_mass.w != b.scatter_albedo_mass.w) { return select(-1, 1, a.scatter_albedo_mass.w > b.scatter_albedo_mass.w); }
+    return 0;
+}
+
+fn hit_order_cmp(ta: f32, oda: f32, ia: u32, tb: f32, odb: f32, ib: u32) -> i32 {
+    if (ta != tb) { return select(-1, 1, ta > tb); }
+    if (oda != odb) { return select(-1, 1, oda > odb); }
+    if (ia == ib) { return 0; }
+    let fc = packet_cmp_fields(ia, ib);
+    if (fc != 0) { return fc; }
+    return select(-1, 1, ia > ib);
+}
+
+// Returns vec3(d_along, t_near_bound, hit_flag) where t_mid >= t_near_bound for all rays in the tile.
+fn sphere_hits_tile_cone(
+    pkt: GaussianAirPacketGpu,
+    origin: vec3<f32>,
+    c_dir: vec3<f32>,
+    cos_a: f32,
+    sin_a: f32,
+    tile_t_max: f32,
+) -> vec3<f32> {
+    let peak_ext = pkt.center_extinction.w;
+    if (!is_finite_f32(peak_ext) || peak_ext <= 0.0) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let center = pkt.center_extinction.xyz;
+    let inv_s = pkt.inv_sigma_anisotropy.xyz;
+    if (!is_finite_vec3(center) || !is_finite_vec3(inv_s)) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let min_inv_s = min(min(inv_s.x, inv_s.y), inv_s.z);
+    if (min_inv_s <= 0.0) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let q = normalize_quat_checked(pkt.orientation_xyzw);
+    if (dot(q, q) <= 0.5) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let v = center - origin;
+    if (!is_finite_vec3(v)) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let r_sphere = (3.0 / min_inv_s) * 1.001 + 1e-4;
+    if (!is_finite_f32(r_sphere)) {
+        return vec3<f32>(dot(v, c_dir), 0.0, 1.0);
+    }
+    let d_along = dot(v, c_dir);
+    // Cheap bounding-sphere rejection first before oriented ellipsoid extent.
+    if (d_along + r_sphere <= 0.0) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    if (d_along - r_sphere >= tile_t_max) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let d_sq = dot(v, v);
+    var t_near_cone = 0.0;
+    if (cos_a > 0.0 && d_sq > r_sphere * r_sphere) {
+        let d_perp = sqrt(max(d_sq - d_along * d_along, 0.0));
+        if (d_along * cos_a + d_perp * sin_a < 0.0) {
+            return vec3<f32>(0.0, 0.0, 0.0);
+        }
+        if (d_perp * cos_a - d_along * sin_a > r_sphere) {
+            return vec3<f32>(0.0, 0.0, 0.0);
+        }
+        t_near_cone = max(sqrt(d_sq) - r_sphere, 0.0);
+    }
+    // Tighter oriented ellipsoid half-extent along c_dir for depth rejection & t_near bound.
+    let c_local = quat_conj_rotate(q, c_dir);
+    let semi_3s = vec3<f32>(3.0 / inv_s.x, 3.0 / inv_s.y, 3.0 / inv_s.z);
+    let r_along = length(c_local * semi_3s) * 1.001 + 1e-4;
+    let r_depth = min(r_sphere, r_along * max(cos_a, 0.0) + r_sphere * max(sin_a, 0.0) + 1e-4);
+    if (d_along + r_depth <= 0.0 || d_along - r_depth >= tile_t_max) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let t_near = max(d_along - r_depth, 0.0);
+    if (cos_a > 0.0 && d_sq > r_sphere * r_sphere) {
+        t_near_cone = min(t_near, t_near_cone);
+    }
+    return vec3<f32>(d_along, t_near_cone, 1.0);
+}
+
+fn accumulate_radiance(
+    pkt: GaussianAirPacketGpu,
+    od: f32,
+    ray_dir: vec3<f32>,
+    has_light: bool,
+    to_light: vec3<f32>,
+    light_rgb: vec3<f32>,
+    ambient_fill_rgb: vec3<f32>,
+    trans_io: ptr<function, f32>,
+    inscatter_io: ptr<function, vec3<f32>>,
+) {
+    var t_seg = 0.0;
+    if (od < MAX_OPTICAL_DEPTH) {
+        t_seg = clamp(exp(-od), 0.0, 1.0);
+    }
+    let one_minus_t = clamp(1.0 - t_seg, 0.0, 1.0);
+    var phase = 0.0;
+    if (has_light) {
+        phase = henyey_greenstein_phase(dot(ray_dir, to_light), pkt.inv_sigma_anisotropy.w);
+    }
+    let albedo = vec3<f32>(
+        sanitize_nonneg(pkt.scatter_albedo_mass.x),
+        sanitize_nonneg(pkt.scatter_albedo_mass.y),
+        sanitize_nonneg(pkt.scatter_albedo_mass.z),
+    );
+    let incident = light_rgb * phase + ambient_fill_rgb;
+    let contrib = (*trans_io) * one_minus_t * albedo * incident;
+    let safe_contrib = vec3<f32>(
+        sanitize_nonneg(contrib.x),
+        sanitize_nonneg(contrib.y),
+        sanitize_nonneg(contrib.z),
+    );
+    *inscatter_io = (*inscatter_io) + safe_contrib;
+    *trans_io = clamp((*trans_io) * t_seg, 0.0, 1.0);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn main(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(local_invocation_index) tid: u32,
+    @builtin(workgroup_id) wg_id: vec3<u32>,
+) {
+    let width = u_air.dims.x;
+    let height = u_air.dims.y;
+    let packet_count = u_air.dims.z;
+    let px = gid.x;
+    let py = gid.y;
+    let in_bounds = (px < width) && (py < height);
+    let pixel_idx = py * width + px;
+
+    var t_max = 0.0;
+    if (in_bounds) {
+        let raw_t = depth_t_max[pixel_idx];
+        if (is_finite_f32(raw_t) && raw_t > 0.0) {
+            t_max = raw_t;
+        }
+    }
+
+    if (tid == 0u) {
+        atomicStore(&wg_hit_count, 0u);
+        atomicStore(&wg_tile_t_max_bits, 0u);
+        let x0 = wg_id.x * 16u;
+        let x1 = min(x0 + 15u, max(width, 1u) - 1u);
+        let y0 = wg_id.y * 16u;
+        let y1 = min(y0 + 15u, max(height, 1u) - 1u);
+        let d00 = normalize_checked(camera_ray_dir_raw(x0, y0)).xyz;
+        let d10 = normalize_checked(camera_ray_dir_raw(x1, y0)).xyz;
+        let d01 = normalize_checked(camera_ray_dir_raw(x0, y1)).xyz;
+        let d11 = normalize_checked(camera_ray_dir_raw(x1, y1)).xyz;
+        let c_res = normalize_checked(d00 + d10 + d01 + d11);
+        let c_dir = select(vec3<f32>(0.0, 0.0, 1.0), c_res.xyz, c_res.w > 0.5);
+        let cos_min = min(min(dot(c_dir, d00), dot(c_dir, d10)), min(dot(c_dir, d01), dot(c_dir, d11)));
+        let cos_half = clamp(cos_min - 1e-4, -1.0, 1.0);
+        wg_tile_center_dir = c_dir;
+        wg_tile_cos_half = cos_half;
+        wg_tile_sin_half = sqrt(max(1.0 - cos_half * cos_half, 0.0));
+        wg_tile_count = 0u;
+        wg_tile_overflow = 0u;
+    }
+    workgroupBarrier();
+
+    if (in_bounds && t_max > 0.0) {
+        atomicMax(&wg_tile_t_max_bits, bitcast<u32>(t_max));
+    }
+    workgroupBarrier();
+
+    if (tid == 0u) {
+        wg_tile_t_max = bitcast<f32>(atomicLoad(&wg_tile_t_max_bits));
+    }
+    workgroupBarrier();
+
+    let origin = u_air.cam_origin.xyz;
+    let c_dir = wg_tile_center_dir;
+    let cos_a = wg_tile_cos_half;
+    let sin_a = wg_tile_sin_half;
+    let tile_t_max = wg_tile_t_max;
+    let origin_valid = is_finite_vec3(origin);
+
+    if (tile_t_max > 0.0 && packet_count > 0u && origin_valid) {
+        var idx = tid;
+        loop {
+            if (idx >= packet_count) {
+                break;
+            }
+            let res = sphere_hits_tile_cone(packets[idx], origin, c_dir, cos_a, sin_a, tile_t_max);
+            if (res.z > 0.5) {
+                let slot = atomicAdd(&wg_hit_count, 1u);
+                if (slot < MAX_TILE_HITS) {
+                    wg_hit_idx[slot] = idx;
+                    wg_hit_t_proj[slot] = res.x;
+                    wg_hit_t_near[slot] = res.y;
+                }
+            }
+            idx = idx + 256u;
+        }
+    }
+    workgroupBarrier();
+
+    if (tid == 0u) {
+        let total = atomicLoad(&wg_hit_count);
+        if (total > MAX_TILE_HITS) {
+            wg_tile_overflow = 1u;
+            wg_tile_count = MAX_TILE_HITS;
+        } else {
+            wg_tile_overflow = 0u;
+            wg_tile_count = total;
+        }
+    }
+    workgroupBarrier();
+
+    let n = wg_tile_count;
+    let overflow = wg_tile_overflow != 0u;
+
+    if (n == 0u && !overflow) {
+        if (in_bounds) {
+            out_radiance_trans[pixel_idx] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        }
+        return;
+    }
+
+    // Parallel bitonic sort of tile hit list by projected depth when no overflow occurred.
+    if (!overflow && n > 1u) {
+        var m = 1u;
+        loop {
+            if (m >= n) {
+                break;
+            }
+            m = m << 1u;
+        }
+        if (tid >= n && tid < m) {
+            wg_hit_t_proj[tid] = 3.4028234e38;
+            wg_hit_t_near[tid] = 3.4028234e38;
+            wg_hit_idx[tid] = 0xffffffffu;
+        }
+        workgroupBarrier();
+        var k = 2u;
+        loop {
+            if (k > m) {
+                break;
+            }
+            var j = k >> 1u;
+            loop {
+                if (j == 0u) {
+                    break;
+                }
+                if (tid < m) {
+                    let partner = tid ^ j;
+                    if (partner > tid) {
+                        let ascending = (tid & k) == 0u;
+                        let ta = wg_hit_t_proj[tid];
+                        let tb = wg_hit_t_proj[partner];
+                        let ia = wg_hit_idx[tid];
+                        let ib = wg_hit_idx[partner];
+                        let na = wg_hit_t_near[tid];
+                        let nb = wg_hit_t_near[partner];
+                        let swap_needed = select(
+                            (ta < tb) || (ta == tb && ia < ib),
+                            (ta > tb) || (ta == tb && ia > ib),
+                            ascending,
+                        );
+                        if (swap_needed) {
+                            wg_hit_t_proj[tid] = tb;
+                            wg_hit_t_proj[partner] = ta;
+                            wg_hit_t_near[tid] = nb;
+                            wg_hit_t_near[partner] = na;
+                            wg_hit_idx[tid] = ib;
+                            wg_hit_idx[partner] = ia;
+                        }
+                    }
+                }
+                workgroupBarrier();
+                j = j >> 1u;
+            }
+            k = k << 1u;
+        }
+    }
+
+    if (!in_bounds) {
+        return;
+    }
+    if (t_max <= 0.0 || !origin_valid || packet_count == 0u) {
+        out_radiance_trans[pixel_idx] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    let dir_res = normalize_checked(camera_ray_dir_raw(px, py));
+    if (dir_res.w <= 0.5) {
+        out_radiance_trans[pixel_idx] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+    let dir = dir_res.xyz;
+
+    let l_res = normalize_checked(u_air.light_dir_amb_r.xyz);
+    let has_light = l_res.w > 0.5;
+    let to_light = l_res.xyz;
+    let light_rgb = vec3<f32>(
+        sanitize_nonneg(u_air.light_rad_amb_g.x),
+        sanitize_nonneg(u_air.light_rad_amb_g.y),
+        sanitize_nonneg(u_air.light_rad_amb_g.z),
+    );
+    let ambient_fill_rgb = vec3<f32>(
+        sanitize_nonneg(u_air.light_dir_amb_r.w) * INV_FOUR_PI,
+        sanitize_nonneg(u_air.light_rad_amb_g.w) * INV_FOUR_PI,
+        sanitize_nonneg(u_air.misc.x) * INV_FOUR_PI,
+    );
+
+    var trans = 1.0;
+    var inscatter = vec3<f32>(0.0);
+    var need_exact_peel = overflow;
+
+    if (!overflow) {
+        var prev_t = -1.0;
+        var prev_od = -1.0;
+        var prev_idx = 0u;
+        var has_prev = false;
+        for (var i = 0u; i < n; i = i + 1u) {
+            let p_idx = wg_hit_idx[i];
+            if (p_idx == 0xffffffffu) {
+                continue;
+            }
+            let pkt = packets[p_idx];
+            let hit = clip_and_integrate_packet(pkt, origin, dir, t_max);
+            if (hit.z <= 0.5) {
+                continue;
+            }
+            if (has_prev && hit_order_cmp(hit.x, hit.y, p_idx, prev_t, prev_od, prev_idx) < 0) {
+                need_exact_peel = true;
+                break;
+            }
+            accumulate_radiance(pkt, hit.y, dir, has_light, to_light, light_rgb, ambient_fill_rgb, &trans, &inscatter);
+            prev_t = hit.x;
+            prev_od = hit.y;
+            prev_idx = p_idx;
+            has_prev = true;
+            if (trans <= TRANSMITTANCE_CUTOFF) {
+                // Only early-exit when no unvisited tile packet can start in front of prev_t.
+                var tail_can_precede = false;
+                for (var j = i + 1u; j < n; j = j + 1u) {
+                    if (wg_hit_t_near[j] <= prev_t) {
+                        tail_can_precede = true;
+                        break;
+                    }
+                }
+                if (tail_can_precede) {
+                    need_exact_peel = true;
+                }
+                break;
+            }
+        }
+    }
+
+    // Fast single-pass sorted insertion (up to LOCAL_SORT_CAP = 48 active hits) avoids O(n^2)
+    // re-evaluation when overlapping ellipsoids invert per-pixel t_mid vs tile t_proj.
+    var need_deep_peel = overflow;
+    if (need_exact_peel && !overflow) {
+        var local_t: array<f32, 48>;
+        var local_od: array<f32, 48>;
+        var local_idx: array<u32, 48>;
+        var local_count = 0u;
+        var local_overflow = false;
+
+        for (var i = 0u; i < n; i = i + 1u) {
+            let p_idx = wg_hit_idx[i];
+            if (p_idx == 0xffffffffu) {
+                continue;
+            }
+            let hit = clip_and_integrate_packet(packets[p_idx], origin, dir, t_max);
+            if (hit.z <= 0.5) {
+                continue;
+            }
+            if (local_count < LOCAL_SORT_CAP) {
+                var pos = local_count;
+                loop {
+                    if (pos == 0u) {
+                        break;
+                    }
+                    if (hit_order_cmp(hit.x, hit.y, p_idx, local_t[pos - 1u], local_od[pos - 1u], local_idx[pos - 1u]) >= 0) {
+                        break;
+                    }
+                    local_t[pos] = local_t[pos - 1u];
+                    local_od[pos] = local_od[pos - 1u];
+                    local_idx[pos] = local_idx[pos - 1u];
+                    pos = pos - 1u;
+                }
+                local_t[pos] = hit.x;
+                local_od[pos] = hit.y;
+                local_idx[pos] = p_idx;
+                local_count = local_count + 1u;
+            } else {
+                local_overflow = true;
+                let last = LOCAL_SORT_CAP - 1u;
+                if (hit_order_cmp(hit.x, hit.y, p_idx, local_t[last], local_od[last], local_idx[last]) < 0) {
+                    var pos = last;
+                    loop {
+                        if (pos == 0u) {
+                            break;
+                        }
+                        if (hit_order_cmp(hit.x, hit.y, p_idx, local_t[pos - 1u], local_od[pos - 1u], local_idx[pos - 1u]) >= 0) {
+                            break;
+                        }
+                        local_t[pos] = local_t[pos - 1u];
+                        local_od[pos] = local_od[pos - 1u];
+                        local_idx[pos] = local_idx[pos - 1u];
+                        pos = pos - 1u;
+                    }
+                    local_t[pos] = hit.x;
+                    local_od[pos] = hit.y;
+                    local_idx[pos] = p_idx;
+                }
+            }
+        }
+
+        trans = 1.0;
+        inscatter = vec3<f32>(0.0);
+        for (var i = 0u; i < local_count; i = i + 1u) {
+            accumulate_radiance(packets[local_idx[i]], local_od[i], dir, has_light, to_light, light_rgb, ambient_fill_rgb, &trans, &inscatter);
+            if (trans <= TRANSMITTANCE_CUTOFF) {
+                break;
+            }
+        }
+        if (local_overflow && trans > TRANSMITTANCE_CUTOFF) {
+            need_deep_peel = true;
+        }
+    }
+
+    // Exact front-to-back depth peel fallback (bounded at MAX_TILE_HITS = 256 nearest hits)
+    // triggered only on tile overflow (>256) or >32 transparent active hits on one pixel.
+    if (need_deep_peel) {
+        trans = 1.0;
+        inscatter = vec3<f32>(0.0);
+        let scan_count = select(n, packet_count, overflow);
+        var has_cursor = false;
+        var cur_t = 0.0;
+        var cur_od = 0.0;
+        var cur_idx = 0u;
+        for (var step = 0u; step < MAX_TILE_HITS; step = step + 1u) {
+            if (trans <= TRANSMITTANCE_CUTOFF) {
+                break;
+            }
+            var found = false;
+            var best_t = 0.0;
+            var best_od = 0.0;
+            var best_idx = 0u;
+            for (var j = 0u; j < scan_count; j = j + 1u) {
+                let p_idx = select(wg_hit_idx[j], j, overflow);
+                if (p_idx == 0xffffffffu) {
+                    continue;
+                }
+                let hit = clip_and_integrate_packet(packets[p_idx], origin, dir, t_max);
+                if (hit.z <= 0.5) {
+                    continue;
+                }
+                if (has_cursor && hit_order_cmp(hit.x, hit.y, p_idx, cur_t, cur_od, cur_idx) <= 0) {
+                    continue;
+                }
+                if (!found || hit_order_cmp(hit.x, hit.y, p_idx, best_t, best_od, best_idx) < 0) {
+                    found = true;
+                    best_t = hit.x;
+                    best_od = hit.y;
+                    best_idx = p_idx;
+                }
+            }
+            if (!found) {
+                break;
+            }
+            accumulate_radiance(packets[best_idx], best_od, dir, has_light, to_light, light_rgb, ambient_fill_rgb, &trans, &inscatter);
+            has_cursor = true;
+            cur_t = best_t;
+            cur_od = best_od;
+            cur_idx = best_idx;
+        }
+    }
+
+    let safe_t = select(1.0, clamp(trans, 0.0, 1.0), is_finite_f32(trans));
+    out_radiance_trans[pixel_idx] = vec4<f32>(
+        sanitize_nonneg(inscatter.x),
+        sanitize_nonneg(inscatter.y),
+        sanitize_nonneg(inscatter.z),
+        safe_t,
+    );
+}
+"#;
+
+/// Resident wgpu 30 compute runner for [`WGSL_GAUSSIAN_AIR_PASS`].
+///
+/// Allocates all buffers, bind group, compute pipeline, and optional timestamp query resources
+/// once at construction; steady-state dispatches perform zero allocations and zero rebuilds.
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+pub struct GaussianAirGpuRunner {
+    width: u32,
+    height: u32,
+    pixel_count: usize,
+    max_packets: u32,
+    uniform_buf: wgpu::Buffer,
+    packets_buf: wgpu::Buffer,
+    depth_buf: wgpu::Buffer,
+    output_buf: wgpu::Buffer,
+    pipeline: wgpu::ComputePipeline,
+    bind_group: wgpu::BindGroup,
+    timing_queries: Option<wgpu::QuerySet>,
+    timing_resolve: Option<wgpu::Buffer>,
+    timing_staging: Option<wgpu::Buffer>,
+}
+
+impl std::fmt::Debug for GaussianAirGpuRunner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GaussianAirGpuRunner")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("max_packets", &self.max_packets)
+            .field("has_timestamp_queries", &self.timing_queries.is_some())
+            .finish()
+    }
+}
+
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+impl GaussianAirGpuRunner {
+    /// Allocate all resident buffers, bind group, pipeline, and optional timestamp queries.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, width: u32, height: u32, max_packets: u32) -> Self {
+        let w = width.max(1);
+        let h = height.max(1);
+        let cap = max_packets.max(1);
+        let pixel_count = (w as usize) * (h as usize);
+
+        let zero_uniforms = GaussianAirUniforms::zeroed();
+        let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("gaussian_air_uniforms"),
+            contents: bytemuck::bytes_of(&zero_uniforms),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let packets_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_packets_64b"),
+            size: (cap as u64) * (std::mem::size_of::<GaussianAirPacketGpu>() as u64),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let depth_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_depth_t_max"),
+            size: (pixel_count as u64) * 4,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let output_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_output_radiance_trans"),
+            size: (pixel_count as u64) * 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gaussian_air_pass_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(WGSL_GAUSSIAN_AIR_PASS)),
+        });
+
+        let entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gaussian_air_bgl"),
+            entries: &[
+                entry(0, wgpu::BufferBindingType::Uniform),
+                entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(3, wgpu::BufferBindingType::Storage { read_only: false }),
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("gaussian_air_pipeline_layout"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("gaussian_air_pass_pipeline"),
+            layout: Some(&layout),
+            module: &shader,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gaussian_air_bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: packets_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: depth_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: output_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (timing_queries, timing_resolve, timing_staging) = if has_ts {
+            let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("gaussian_air_timing_queries"),
+                ty: wgpu::QueryType::Timestamp,
+                count: 2,
+            });
+            let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gaussian_air_timing_resolve"),
+                size: 16,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gaussian_air_timing_staging"),
+                size: 16,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            (Some(qs), Some(resolve), Some(staging))
+        } else {
+            (None, None, None)
+        };
+
+        Self {
+            width: w,
+            height: h,
+            pixel_count,
+            max_packets: cap,
+            uniform_buf,
+            packets_buf,
+            depth_buf,
+            output_buf,
+            pipeline,
+            bind_group,
+            timing_queries,
+            timing_resolve,
+            timing_staging,
+        }
+    }
+
+    #[must_use]
+    pub fn has_timestamp_queries(&self) -> bool {
+        self.timing_queries.is_some()
+    }
+
+    #[must_use]
+    pub fn resident_vram_bytes(&self) -> u64 {
+        (std::mem::size_of::<GaussianAirUniforms>() as u64)
+            + (self.max_packets as u64) * (std::mem::size_of::<GaussianAirPacketGpu>() as u64)
+            + (self.pixel_count as u64) * 20
+    }
+
+    /// Update camera and lighting uniforms without rebuilding pipeline or bind groups.
+    pub fn set_uniforms(&self, queue: &wgpu::Queue, uniforms: &GaussianAirUniforms) {
+        debug_assert!(uniforms.dims[2] <= self.max_packets);
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(uniforms));
+    }
+
+    /// Upload packed 64-byte [`GaussianAirPacketGpu`] packets into the resident storage buffer.
+    pub fn upload_packets(&self, queue: &wgpu::Queue, packets: &[GaussianAirPacketGpu]) {
+        assert!(
+            packets.len() <= self.max_packets as usize,
+            "packet count {} exceeds runner capacity {}",
+            packets.len(),
+            self.max_packets
+        );
+        if !packets.is_empty() {
+            queue.write_buffer(&self.packets_buf, 0, bytemuck::cast_slice(packets));
+        }
+    }
+
+    /// Upload per-pixel opaque hit distance `t_max_m`.
+    pub fn upload_depth_t_max(&self, queue: &wgpu::Queue, t_max_m: &[f32]) {
+        assert_eq!(t_max_m.len(), self.pixel_count);
+        queue.write_buffer(&self.depth_buf, 0, bytemuck::cast_slice(t_max_m));
+    }
+
+    /// Encode one `16×16` workgroup compute dispatch with zero allocations.
+    pub fn encode_pass(&self, encoder: &mut wgpu::CommandEncoder, timed: bool) {
+        let ts = if timed {
+            self.timing_queries
+                .as_ref()
+                .map(|qs| wgpu::ComputePassTimestampWrites {
+                    query_set: qs,
+                    beginning_of_pass_write_index: Some(0),
+                    end_of_pass_write_index: Some(1),
+                })
+        } else {
+            None
+        };
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("gaussian_air_pass"),
+                timestamp_writes: ts,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.dispatch_workgroups(self.width.div_ceil(16), self.height.div_ceil(16), 1);
+        }
+        if timed {
+            if let (Some(qs), Some(resolve), Some(staging)) = (
+                self.timing_queries.as_ref(),
+                self.timing_resolve.as_ref(),
+                self.timing_staging.as_ref(),
+            ) {
+                encoder.resolve_query_set(qs, 0..2, resolve, 0);
+                encoder.copy_buffer_to_buffer(resolve, 0, staging, 0, 16);
+            }
+        }
+    }
+
+    /// Submit one dispatch and return hardware GPU pass time in milliseconds when `TIMESTAMP_QUERY` is available.
+    pub fn dispatch_timed(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<f64> {
+        let timed = self.timing_queries.is_some();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gaussian_air_timed_dispatch"),
+        });
+        self.encode_pass(&mut encoder, timed);
+        queue.submit(std::iter::once(encoder.finish()));
+
+        if !timed {
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            return None;
+        }
+        let staging = self.timing_staging.as_ref()?;
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let ok = rx.recv().ok()?.is_ok();
+        if !ok {
+            staging.unmap();
+            return None;
+        }
+        let ms = {
+            let Ok(data) = slice.get_mapped_range() else {
+                staging.unmap();
+                return None;
+            };
+            let ticks: &[u64] = bytemuck::cast_slice(&data);
+            let period_ns = queue.get_timestamp_period() as f64;
+            let dt = ticks[1].saturating_sub(ticks[0]) as f64;
+            (dt * period_ns) / 1_000_000.0
+        };
+        staging.unmap();
+        Some(ms)
+    }
+
+    /// Read back packed `vec4(inscatter.r, inscatter.g, inscatter.b, transmittance)` (verification/tests).
+    #[must_use]
+    pub fn readback_output(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<[f32; 4]> {
+        let size = (self.pixel_count as u64) * 16;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_readback_tmp"),
+            size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gaussian_air_readback_enc"),
+        });
+        encoder.copy_buffer_to_buffer(&self.output_buf, 0, &staging, 0, size);
+        queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let ok = rx.recv().expect("map_async channel dropped").is_ok();
+        assert!(ok, "gaussian_air readback map failed");
+        let out = {
+            let data = slice.get_mapped_range().expect("mapped range");
+            let vals: &[[f32; 4]] = bytemuck::cast_slice(&data);
+            vals.to_vec()
+        };
+        staging.unmap();
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1744,5 +2893,390 @@ mod tests {
         assert!(normalize_quat_checked([f32::NAN, 0.0, 0.0, 1.0]).is_none());
         assert!(normalize_quat_checked([0.0, 0.0, 0.0, f32::INFINITY]).is_none());
         assert!(normalize_quat_checked([0.0, 0.0, 0.0, 1.0]).is_some());
+    }
+
+    fn gaussian_air_create_test_device() -> Option<(wgpu::Device, wgpu::Queue, wgpu::AdapterInfo)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        }))
+        .ok()?;
+        let info = adapter.get_info();
+        let mut required_features = wgpu::Features::empty();
+        if adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+            required_features |= wgpu::Features::TIMESTAMP_QUERY;
+        }
+        let desc = wgpu::DeviceDescriptor {
+            label: Some("gaussian_air_test_device"),
+            required_features,
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&desc)).ok()?;
+        Some((device, queue, info))
+    }
+
+    #[test]
+    fn gaussian_air_wgsl_naga_strict_validation() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+        let module = wgpu::naga::front::wgsl::parse_str(WGSL_GAUSSIAN_AIR_PASS).unwrap_or_else(|e| {
+            panic!(
+                "WGSL_GAUSSIAN_AIR_PASS parse failed:\n{}",
+                e.emit_to_string(WGSL_GAUSSIAN_AIR_PASS)
+            )
+        });
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .expect("WGSL_GAUSSIAN_AIR_PASS must pass strict Naga validation");
+    }
+
+    #[test]
+    fn gaussian_air_gpu_parity_and_bench_1080p() {
+        let Some((device, queue, info)) = gaussian_air_create_test_device() else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+
+        // 1. CPU <-> GPU parity across normal, anisotropic, overlapping, poisoned, and ultra-dense packets.
+        let vw = 64u32;
+        let vh = 36u32;
+        let vn = (vw * vh) as usize;
+        let light = GaussianAirLight {
+            to_light: [0.35, 0.25, 0.9],
+            radiance_rgb: [3.2, 2.9, 2.4],
+            ambient_rgb: [0.18, 0.21, 0.27],
+        };
+        let packets = vec![
+            // Ahead anisotropic rotated haze
+            make_packet(
+                [-1.5, 0.4, 12.0],
+                [2.2, 1.0, 1.4],
+                Quat::from_rotation_y(0.55).normalize(),
+                0.45,
+                0.72,
+                [0.92, 0.88, 0.84],
+            ),
+            // Overlapping near smoke + far sunlit beam (out-of-order center vs chord test)
+            make_packet(
+                [0.2, -0.1, 7.0],
+                [0.9, 0.8, 1.1],
+                Quat::from_rotation_x(0.3).normalize(),
+                1.1,
+                0.15,
+                [0.2, 0.14, 0.12],
+            ),
+            make_packet(
+                [0.2, -0.1, 10.5],
+                [1.8, 1.8, 5.0],
+                Quat::IDENTITY,
+                0.35,
+                0.8,
+                [1.0, 0.82, 0.55],
+            ),
+            // Behind camera (must cull cleanly)
+            make_packet(
+                [0.0, 0.0, -6.0],
+                [1.2, 1.2, 1.2],
+                Quat::IDENTITY,
+                2.0,
+                0.5,
+                [1.0, 1.0, 1.0],
+            ),
+            // Poisoned packets (NaN, Inf, zero quat, g = +-1)
+            GaussianAirPacketGpu {
+                center_extinction: [f32::NAN, 0.0, 8.0, 1.0],
+                inv_sigma_anisotropy: [1.0, 1.0, 1.0, 1.0],
+                orientation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                scatter_albedo_mass: [1.0, 1.0, 1.0, 1.0],
+            },
+            GaussianAirPacketGpu {
+                center_extinction: [0.0, 0.0, 8.0, f32::INFINITY],
+                inv_sigma_anisotropy: [1.0, 1.0, 1.0, -1.0],
+                orientation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                scatter_albedo_mass: [f32::NAN, -2.0, f32::INFINITY, 1.0],
+            },
+            GaussianAirPacketGpu {
+                center_extinction: [0.0, 0.0, 8.0, 1.0],
+                inv_sigma_anisotropy: [1.0, 1.0, 1.0, 0.0],
+                orientation_xyzw: [0.0, 0.0, 0.0, 0.0],
+                scatter_albedo_mass: [1.0, 1.0, 1.0, 1.0],
+            },
+            make_packet(
+                [3.0, 0.0, 11.0],
+                [1.2, 1.2, 1.2],
+                Quat::IDENTITY,
+                0.5,
+                1.0,
+                [0.9, 0.85, 0.8],
+            ),
+            // Ultra-dense fog packet testing MAX_OPTICAL_DEPTH = 88.0 clamp -> trans == 0.0
+            make_packet(
+                [-4.5, -1.0, 10.0],
+                [1.0, 1.0, 1.0],
+                Quat::IDENTITY,
+                1e38,
+                0.25,
+                [0.75, 0.8, 0.85],
+            ),
+        ];
+        let uniforms = GaussianAirUniforms::from_camera(
+            vw,
+            vh,
+            packets.len() as u32,
+            Vec3::ZERO,
+            Vec3::Z,
+            Vec3::Y,
+            55.0_f32.to_radians(),
+            light,
+        );
+        let mut t_max = Vec::with_capacity(vn);
+        let mut cpu_rays = Vec::with_capacity(vn);
+        for py in 0..vh {
+            for px in 0..vw {
+                let d = if py == 0 && px == 0 {
+                    f32::NAN
+                } else if py == 0 && px == 1 {
+                    0.0
+                } else if py == 0 && px == 2 {
+                    -5.0
+                } else if py == 0 && px == 3 {
+                    f32::INFINITY
+                } else if px < vw / 4 {
+                    8.5
+                } else if px < vw / 2 {
+                    11.5
+                } else {
+                    40.0
+                };
+                t_max.push(d);
+                cpu_rays.push(GaussianAirRay {
+                    origin_m: [0.0, 0.0, 0.0],
+                    direction: uniforms.pixel_ray_direction(px, py),
+                    t_max_m: d,
+                });
+            }
+        }
+        let mut cpu_t = vec![[0.0_f32; 3]; vn];
+        let mut cpu_i = vec![[0.0_f32; 3]; vn];
+        eval_gaussian_air_ray_batch(&packets, &cpu_rays, light, &mut cpu_t, &mut cpu_i);
+
+        let runner = GaussianAirGpuRunner::new(&device, vw, vh, packets.len() as u32);
+        runner.set_uniforms(&queue, &uniforms);
+        runner.upload_packets(&queue, &packets);
+        runner.upload_depth_t_max(&queue, &t_max);
+        let _ = runner.dispatch_timed(&device, &queue);
+        let gpu_out = runner.readback_output(&device, &queue);
+
+        let mut max_trans_err = 0.0_f32;
+        let mut max_insc_err = 0.0_f32;
+        let mut max_insc_rel_err = 0.0_f32;
+        let mut worst_insc_px = (0usize, 0.0_f32, [0.0_f32; 3], [0.0_f32; 4]);
+        let mut non_finite = 0usize;
+        for idx in 0..vn {
+            let g = gpu_out[idx];
+            if g.iter().any(|v| !v.is_finite()) {
+                non_finite += 1;
+                continue;
+            }
+            assert!((0.0..=1.0).contains(&g[3]), "trans out of [0,1] at px {idx}: {}", g[3]);
+            max_trans_err = max_trans_err.max((g[3] - cpu_t[idx][0]).abs());
+            for c in 0..3 {
+                assert!(g[c] >= 0.0);
+                let ae = (g[c] - cpu_i[idx][c]).abs();
+                let re = ae / cpu_i[idx][c].max(1e-3);
+                if ae > max_insc_err {
+                    max_insc_err = ae;
+                    worst_insc_px = (idx, re, cpu_i[idx], g);
+                }
+                max_insc_rel_err = max_insc_rel_err.max(re);
+            }
+        }
+        assert_eq!(non_finite, 0, "GPU emitted non-finite values");
+        if max_trans_err >= 2e-4 || max_insc_rel_err >= 1e-3 {
+            let (wi, wre, wc, wg) = worst_insc_px;
+            let wpx = wi % vw as usize;
+            let wpy = wi / vw as usize;
+            let wdir = normalize_vec3_checked(uniforms.pixel_ray_direction(wpx as u32, wpy as u32)).unwrap();
+            eprintln!(
+                "DIAG worst px=({wpx},{wpy}) t_max={} cpu_t={:.7} gpu_t={:.7} cpu_i={wc:?} gpu_i={wg:?} abs={max_insc_err:.3e} rel={wre:.3e}",
+                t_max[wi], cpu_t[wi][0], wg[3]
+            );
+            for (pi, pkt) in packets.iter().enumerate() {
+                if let Some((tm, od)) = clip_and_integrate_packet(pkt, Vec3::ZERO, wdir, t_max[wi]) {
+                    eprintln!("  CPU hit pkt[{pi}]: t_mid={tm:.7} od={od:.7} ext={} albedo={:?}", pkt.center_extinction[3], &pkt.scatter_albedo_mass[..3]);
+                }
+            }
+        }
+        assert!(
+            max_trans_err < 2e-4 && max_insc_rel_err < 1e-3,
+            "CPU<->GPU parity drift: max_trans_err={max_trans_err:.3e}, max_insc_err={max_insc_err:.3e}, max_insc_rel_err={max_insc_rel_err:.3e}"
+        );
+        // Invalid t_max pixels yield exact (0, 0, 0, 1).
+        for idx in 0..4 {
+            assert_eq!(gpu_out[idx], [0.0, 0.0, 0.0, 1.0]);
+        }
+
+        // 2. Overflow > 256 nearest-256 exact peel test (1 near white + 259 distant black).
+        let mut ov_packets = Vec::with_capacity(MAX_SORTED_HITS_PER_RAY + 4);
+        for i in 0..(MAX_SORTED_HITS_PER_RAY + 3) {
+            ov_packets.push(make_packet(
+                [0.0, 0.0, 20.0 + i as f32 * 10.0],
+                [1.0, 1.0, 1.0],
+                Quat::IDENTITY,
+                1.0,
+                0.0,
+                [0.0, 0.0, 0.0],
+            ));
+        }
+        ov_packets.push(make_packet(
+            [0.0, 0.0, 5.0],
+            [1.0, 1.0, 1.0],
+            Quat::IDENTITY,
+            1.0,
+            0.0,
+            [1.0, 1.0, 1.0],
+        ));
+        let ov_light = GaussianAirLight {
+            to_light: [0.0, 0.0, 1.0],
+            radiance_rgb: [0.0; 3],
+            ambient_rgb: [1.0; 3],
+        };
+        let ov_u = GaussianAirUniforms::from_camera(
+            1,
+            1,
+            ov_packets.len() as u32,
+            Vec3::ZERO,
+            Vec3::Z,
+            Vec3::Y,
+            45.0_f32.to_radians(),
+            ov_light,
+        );
+        let ov_runner = GaussianAirGpuRunner::new(&device, 1, 1, ov_packets.len() as u32);
+        ov_runner.set_uniforms(&queue, &ov_u);
+        ov_runner.upload_packets(&queue, &ov_packets);
+        ov_runner.upload_depth_t_max(&queue, &[5000.0]);
+        let _ = ov_runner.dispatch_timed(&device, &queue);
+        let ov_gpu = ov_runner.readback_output(&device, &queue);
+        let mut ov_cpu_t = [[0.0_f32; 3]; 1];
+        let mut ov_cpu_i = [[0.0_f32; 3]; 1];
+        eval_gaussian_air_ray_batch(
+            &ov_packets,
+            &[GaussianAirRay {
+                origin_m: [0.0; 3],
+                direction: ov_u.pixel_ray_direction(0, 0),
+                t_max_m: 5000.0,
+            }],
+            ov_light,
+            &mut ov_cpu_t,
+            &mut ov_cpu_i,
+        );
+        assert!(
+            (ov_gpu[0][0] - ov_cpu_i[0][0]).abs() < 1e-4 && ov_gpu[0][0] > 0.068,
+            "overflow nearest-256 peel mismatch: gpu={:?} cpu={:?}",
+            ov_gpu[0],
+            ov_cpu_i[0]
+        );
+
+        // 3. Real Apple M5 Metal 1920x1080 gpu_ts benchmarks (256 packets: dense overlap & sparse haze).
+        const BW: u32 = 1920;
+        const BH: u32 = 1080;
+        const N_PKTS: usize = 256;
+        let run_bench_1080p = |label: &str, packets_in: &[GaussianAirPacketGpu]| {
+            let bench_depth = vec![55.0_f32; (BW * BH) as usize];
+            let bench_u = GaussianAirUniforms::from_camera(
+                BW,
+                BH,
+                packets_in.len() as u32,
+                Vec3::new(0.0, 2.0, -5.0),
+                Vec3::Z,
+                Vec3::Y,
+                55.0_f32.to_radians(),
+                light,
+            );
+            let bench_runner = GaussianAirGpuRunner::new(&device, BW, BH, packets_in.len() as u32);
+            bench_runner.set_uniforms(&queue, &bench_u);
+            bench_runner.upload_packets(&queue, packets_in);
+            bench_runner.upload_depth_t_max(&queue, &bench_depth);
+
+            // Active-clock warmup burst.
+            let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("gaussian_air_warmup"),
+            });
+            for _ in 0..8 {
+                bench_runner.encode_pass(&mut warm_enc, false);
+            }
+            queue.submit(std::iter::once(warm_enc.finish()));
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+            let mut gpu_ms = Vec::with_capacity(25);
+            for _ in 0..25 {
+                if let Some(ms) = bench_runner.dispatch_timed(&device, &queue) {
+                    if ms > 0.0 {
+                        gpu_ms.push(ms);
+                    }
+                }
+            }
+            gpu_ms.sort_by(f64::total_cmp);
+            let resident_mib = bench_runner.resident_vram_bytes() as f64 / (1024.0 * 1024.0);
+            if !gpu_ms.is_empty() {
+                let min = gpu_ms[0];
+                let p50 = gpu_ms[gpu_ms.len() / 2];
+                let p99 = gpu_ms[gpu_ms.len() - 1];
+                println!(
+                    "GAUSSIAN_AIR_BENCH_1080P[{label} | {} / {:?}]: 256 packets @ 1920x1080 | gpu_ts min={min:.3} ms p50={p50:.3} ms p99={p99:.3} ms | vram={resident_mib:.2} MiB | max_trans_err={max_trans_err:.3e} max_insc_err={max_insc_err:.3e} | non_finite={non_finite}",
+                    info.name, info.backend
+                );
+            } else {
+                println!(
+                    "GAUSSIAN_AIR_BENCH_1080P[{label} | {} / {:?}]: TIMESTAMP_QUERY unavailable | max_trans_err={max_trans_err:.3e} max_insc_err={max_insc_err:.3e} | non_finite={non_finite}",
+                    info.name, info.backend
+                );
+            }
+        };
+
+        // (a) Dense overlapping 16x16 grid (matches CPU bench geometry; avg 13.3, max 37 active hits/ray)
+        let mut dense_packets = Vec::with_capacity(N_PKTS);
+        for i in 0..N_PKTS {
+            let fi = i as f32;
+            let row = (i / 16) as f32 - 7.5;
+            let col = (i % 16) as f32 - 7.5;
+            let center = [col * 4.5, (fi * 0.37).sin() * 3.0 + 1.5, 14.0 + row * 4.5];
+            let sigma = [
+                1.2 + (fi * 0.13).cos().abs() * 1.4,
+                0.7 + (fi * 0.19).sin().abs() * 0.8,
+                1.2 + (fi * 0.17).sin().abs() * 1.4,
+            ];
+            let q = Quat::from_rotation_y(fi * 0.21).normalize();
+            dense_packets.push(make_packet(center, sigma, q, 0.18, 0.65, [0.92, 0.9, 0.88]));
+        }
+        run_bench_1080p("dense_overlap", &dense_packets);
+
+        // (b) Sparse alpine/indoor haze field (256 separated 1.0m packets across frustum, ~1-3 active hits/ray)
+        let mut sparse_packets = Vec::with_capacity(N_PKTS);
+        for i in 0..N_PKTS {
+            let fi = i as f32;
+            let row = (i / 16) as f32;
+            let col = (i % 16) as f32 - 7.5;
+            let depth = 8.0 + row * 3.0;
+            let spread_x = depth * 0.11;
+            let center = [
+                col * spread_x,
+                ((fi * 1.73).sin() * 0.55) * depth * 0.45 + 2.0,
+                depth,
+            ];
+            let sigma = [
+                0.45 + (fi * 0.13).cos().abs() * 0.35,
+                0.35 + (fi * 0.19).sin().abs() * 0.25,
+                0.45 + (fi * 0.17).sin().abs() * 0.35,
+            ];
+            let q = Quat::from_rotation_y(fi * 0.21).normalize();
+            sparse_packets.push(make_packet(center, sigma, q, 0.22, 0.65, [0.92, 0.9, 0.88]));
+        }
+        run_bench_1080p("sparse_haze", &sparse_packets);
     }
 }
