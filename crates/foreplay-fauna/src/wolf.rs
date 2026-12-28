@@ -257,7 +257,7 @@ pub(crate) fn undrawn(q: bevy_math::Vec3) -> bevy_math::Vec3 {
 /// Where the coat paints the line between the lips, so far along the muzzle.
 pub(crate) fn lip(z: f32, male: bool) -> bevy_math::Vec3 {
     use crate::coat::Skin;
-    let p = [0.0, z, Skin::lip_line(z) - if male { Skin::MALE_LIP + 1.5 } else { 0.0 }];
+    let p = [0.0, z, Skin::lip_line(z) - if male { Skin::male_lip_drop(z) } else { 0.0 }];
     if male { MALE.at(drawn(p)) } else { SKULL.at(p) }.into()
 }
 

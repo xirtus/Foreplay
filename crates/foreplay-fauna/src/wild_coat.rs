@@ -875,7 +875,7 @@ impl Skin {
             hair *= least + (1.0 - least) * smooth(0.018, 0.038, eye);
             // It is short along the lips, so that they show.
             // His hang lower in front than hers.
-            let low = if male { Self::MALE_LIP + 1.5 } else { 0.0 };
+            let low = if male { Self::male_lip_drop(m.z) } else { 0.0 };
             let (edge, wide) = Self::wolf_lip(vec3(m.x.abs(), m.y + low, m.z));
             // Only below: from above it hangs over them and half hides them.
             let (least, bare_by) = if m.y + low > Self::lip_line(m.z) {
@@ -895,7 +895,9 @@ impl Skin {
             }
             hair *= 1.0 - 0.85 * Self::wolf_corner(vec3(m.x.abs(), m.y, m.z), male);
             if male {
-                hair += 0.016 * smooth(-160.0, -200.0, m.z) * smooth(66.0, 30.0, m.y);
+                // Keep the coat close behind the eye until the back of the cheek.
+                hair += 0.016 * smooth(-184.0, -218.0, m.z) * smooth(66.0, 30.0, m.y);
+                hair += (0.007 - hair) * Self::temple(m);
                 // Long under the jaw, where it hangs over the throat.
                 hair += 0.017 * smooth(-112.0, -142.0, m.z) * smooth(-14.0, -34.0, m.y);
                 hair += 0.012 * smooth(-46.0, -80.0, m.z) * smooth(-26.0, -36.0, m.y);
@@ -914,8 +916,12 @@ impl Skin {
         }
     }
 
-    /// How much lower the male's lip hangs under the nose, in millimetres.
-    pub(crate) const MALE_LIP: f32 = 3.4;
+    /// The male's upper lip dips over the chin and turns up at the cheek.
+    /// The jaw split, short hair and bare rim follow the same curve.
+    pub(crate) fn male_lip_drop(z: f32) -> f32 {
+        let dip = smooth(-16.0, -50.0, z) * smooth(-92.0, -50.0, z);
+        4.9 + 3.5 * dip - 1.2 * smooth(-65.0, -92.0, z)
+    }
 
     /// How far a place on the skull is from the bare edge of the lips, and how
     /// broad that edge is there: a line in front, a loose fold at the corner.
@@ -931,7 +937,7 @@ impl Skin {
     /// The loose black fold of the lip at the corner of the mouth.
     fn wolf_corner(m: Vec3, male: bool) -> f32 {
         let ([z, y], [long, high]) = if male {
-            ([-85.0, -24.5], [8.0, 2.2])
+            ([-85.0, Self::lip_line(m.z) - Self::male_lip_drop(m.z)], [10.0, 3.8])
         } else {
             ([-77.0, -13.0], [18.0, 7.5])
         };
@@ -1160,6 +1166,13 @@ impl Skin {
         0.013 + 0.003 * smooth(-165.0, -235.0, m.z)
     }
 
+    /// Short, swept-back hair between the outer corner and the ruff.
+    fn temple(m: Vec3) -> f32 {
+        smooth(-149.0, -164.0, m.z) * smooth(-219.0, -193.0, m.z)
+            * smooth(38.0, 54.0, m.x.abs())
+            * smooth(-2.0, 24.0, m.y) * smooth(104.0, 81.0, m.y)
+    }
+
     /// The hair of his head parts over the brow: out over the temples, and down
     /// over the cheeks into the ruff.
     pub(crate) fn wolf_hair(&self, pos: Vec3, way: Vec3) -> Vec3 {
@@ -1178,7 +1191,10 @@ impl Skin {
         let lift = noise(pos * vec3(31.0, 22.0, 31.0), self.seed + 29) * 0.5;
         let fan = pos.x.signum() * 0.55 * smooth(4.0, 60.0, at.x);
         let way = way + vec3(swing + fan, 0.0, lift) * loose * long;
-        way * (1.0 - 0.6 * under) + vec3(pos.x.signum() * (1.25 * out + 0.55 * cheek), -down, 0.0) * long
+        let way = way * (1.0 - 0.6 * under)
+            + vec3(pos.x.signum() * (1.25 * out + 0.55 * cheek), -down, 0.0) * long;
+        let back = vec3(pos.x.signum() * 0.28, -0.23, -1.0);
+        way.lerp(back * long, 0.88 * Self::temple(m))
     }
 
     /// Out from the middle and up from the eyes, as it is seen from the front.
@@ -1289,10 +1305,11 @@ impl Skin {
             blend(&mut c, black, smooth(1.8, 0.5, dot.length()) * dark);
         }
         // The bare lip shows from the front back to the corner of the mouth.
-        let low = Self::MALE_LIP + 1.5;
+        let low = Self::male_lip_drop(m.z);
         let (edge, wide) = Self::wolf_lip(m + Vec3::Y * low);
-        // A thin line to its end, not a wedge.
-        let wide = wide * (1.0 - 0.62 * smooth(-48.0, -80.0, m.z));
+        // A soft fold at the corner, tapering behind it.
+        let wide = wide * (1.0 - 0.43 * smooth(-48.0, -80.0, m.z))
+            * smooth(-103.0, -87.0, m.z);
         blend(
             &mut c,
             black,
