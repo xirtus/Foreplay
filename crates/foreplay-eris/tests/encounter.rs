@@ -298,3 +298,34 @@ fn the_same_seed_gives_the_same_answers() {
     };
     assert_eq!(run(), run());
 }
+
+/// A game with bodies says who sees the gun, and does the hitting and arresting itself.
+#[test]
+fn with_bodies_only_who_sees_the_gun_knows_and_the_game_does_the_rest() {
+    let (mut shot, mut hit) = (0, 0);
+    for seed in 1..=4 {
+        let (w0, p) = town(seed);
+        for o in awake(&w0, p) {
+            let mut w = w0.clone();
+            w.stages_player();
+            w.sees_gun(o);
+            let r = w.take_reactions();
+            assert!(!r.is_empty() && r.iter().all(|r| r.who == o && r.cue == Cue::GunOut));
+            assert!(w.guise().gun);
+            w.player_threatens(o);
+            for r in w.take_reactions() {
+                shot += usize::from(r.does == Does::Shoots);
+                hit += usize::from(r.does == Does::Fights);
+            }
+            w.puts_gun_away();
+            assert!(!w.guise().gun);
+            w.advance(6 * HOUR);
+            let me = w.who(p);
+            assert!(
+                me.injuries.is_empty() && me.jailed_until <= w.now,
+                "not by data alone"
+            );
+        }
+    }
+    assert!(shot > 0, "{shot} wanted to shoot, {hit} to hit");
+}

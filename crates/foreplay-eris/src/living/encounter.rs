@@ -133,6 +133,11 @@ pub struct Encounters {
     pub sought: Option<Sought>,
     /// The officer who has told the player to stop.
     pub(crate) stopped: Option<Id>,
+    /// The game shows these people and the player with bodies. Then blows, shots and arrests are
+    /// its own: the first two are only told ([`Does::Fights`], [`Does::Shoots`]).
+    pub(crate) staged: bool,
+    /// Since the gun came out: that event, and whether anybody has told the police.
+    drawn: Option<(EventId, bool)>,
     /// How cross the player has made somebody, and when.
     riled: BTreeMap<Id, (f32, Time)>,
     /// How sure somebody is that they are being followed, and when they last thought so.
@@ -323,6 +328,20 @@ impl World {
         b.alive && b.trip.is_none() && !matches!(b.act, Act::Sleep | Act::Heal | Act::Jail)
     }
 
+    /// The player says hello to `o`, face to face in the game.
+    pub fn player_greets(&mut self, o: Id) {
+        if let Some(id) = self.player.filter(|&id| id != o && self.is_person(o)) {
+            self.greets(id, o);
+        }
+    }
+
+    /// The player threatens `o`, face to face in the game: with the gun, if it is out.
+    pub fn player_threatens(&mut self, o: Id) {
+        if let Some(id) = self.player.filter(|&id| id != o && self.is_person(o)) {
+            self.threatens(id, o);
+        }
+    }
+
     pub(crate) fn greets(&mut self, id: Id, o: Id) {
         self.own_dice(u64::from(o) ^ 0x6e);
         let known = self.knows_of(o, id);
@@ -381,7 +400,9 @@ impl World {
     /// The player stands in somebody's home, and is nobody they know.
     pub(crate) fn stranger_at_home(&self, id: Id, o: Id) -> bool {
         let p = self.who(o);
-        p.home == Some(self.beings[o as usize].at)
+        // Where there are bodies, one meets them out of doors: at their door, at most.
+        !self.encounters.staged
+            && p.home == Some(self.beings[o as usize].at)
             && self.who(id).home != p.home
             && (self.hidden(id) || p.tie(id).is_none_or(|t| t.known < 0.25 && t.like < 0.2))
     }
@@ -414,7 +435,7 @@ impl World {
             self.warm(o, id, -0.12, e);
         }
         match does {
-            Does::Fights => self.fight(o, id, here, e),
+            Does::Fights => self.comes_to_blows(o, id, here, e),
             Does::Flees => self.runs(o, None),
             _ => {}
         }
@@ -472,7 +493,8 @@ impl World {
     fn does_it(&mut self, id: Id, o: Id, does: Does, e: EventId, days: f32, fine: i64) {
         let here = self.beings[o as usize].at;
         match does {
-            Does::Fights => self.fight(o, id, here, e),
+            Does::Shoots if self.encounters.staged => self.report(o, e, here, id, true, days, fine),
+            Does::Fights => self.comes_to_blows(o, id, here, e),
             Does::Shoots => {
                 // Most shots in a hurry miss. GUESS: one in three hits, worse in the dark.
                 if self.rng.chance(0.35 * (1.0 - 0.4 * dark(self.now))) {
@@ -497,6 +519,12 @@ impl World {
         }
     }
 
+    fn comes_to_blows(&mut self, o: Id, id: Id, here: PlaceId, e: EventId) {
+        if !self.encounters.staged {
+            self.fight(o, id, here, e);
+        }
+    }
+
     fn goes_to_police(&mut self, id: Id) {
         let b = &self.beings[id as usize];
         if let Some(station) = self.nearest(b.at, b.town, PlaceKind::Police) {
@@ -509,19 +537,51 @@ impl World {
     pub(crate) fn shows_gun(&mut self, id: Id, out: bool) {
         let was = std::mem::replace(&mut self.encounters.guise.gun, out);
         if !out || was {
+            self.encounters.drawn = self.encounters.drawn.filter(|_| out);
             return;
         }
         let here = self.beings[id as usize].at;
         let around = self.witnesses(here, id, id);
+        self.gun_before(id, here, &around);
+    }
+
+    /// The game moves the bodies of these people and of the player. From now on blows, shots and
+    /// arrests between them are its own to show: Eris tells who wants to hit or shoot
+    /// ([`Does::Fights`], [`Does::Shoots`]) and leaves the rest to it.
+    pub fn stages_player(&mut self) {
+        self.encounters.staged = true;
+    }
+
+    /// The gun is in the player's hand, and `o` has just seen it. For a game with bodies, which
+    /// knows who looks that way; without them [`Do::Gun`] tells whoever is there.
+    pub fn sees_gun(&mut self, o: Id) {
+        let Some(id) = self.player else { return };
+        if !self.is_person(o) || o == id {
+            return;
+        }
+        self.encounters.guise.gun = true;
+        let here = self.beings[o as usize].at;
+        self.gun_before(id, here, &[o]);
+    }
+
+    /// Nobody sees a gun on the player any more.
+    pub fn puts_gun_away(&mut self) {
+        self.encounters.guise.gun = false;
+        self.encounters.drawn = None;
+    }
+
+    fn gun_before(&mut self, id: Id, here: PlaceId, around: &[Id]) {
         if around.is_empty() {
             return;
         }
-        let e = self.note(What::DrewGun, id, None, Some(here), 0, 0);
-        self.own_dice(u64::from(here) ^ 0x60);
-        let mut told = false;
+        let (e, mut told) = match self.encounters.drawn {
+            Some(d) => d,
+            None => (self.note(What::DrewGun, id, None, Some(here), 0, 0), false),
+        };
+        self.own_dice(u64::from(here) ^ (u64::from(around[0]) << 20) ^ 0x60);
         // Whoever stands behind the till cannot get past the gun.
         let till = self.at_the_till(id, here);
-        for (k, o) in around.into_iter().take(12).enumerate() {
+        for (k, &o) in around.iter().take(12).enumerate() {
             let nerve = self.nerve(o);
             let honest = self.who(o).nature.honest;
             let officer = matches!(self.beings[o as usize].act, Act::Patrol | Act::Answer(_));
@@ -556,6 +616,7 @@ impl World {
                 _ => {}
             }
         }
+        self.encounters.drawn = Some((e, told));
     }
 
     // ---- the till ----
@@ -794,7 +855,7 @@ impl World {
         self.react(o, Cue::Followed, does, e);
         self.warm(o, id, -0.1, e);
         match does {
-            Does::Fights => self.fight(o, id, here, e),
+            Does::Fights => self.comes_to_blows(o, id, here, e),
             Does::TellsPolice => {
                 if times > 0 {
                     // Told them once already. Now it is a case.
@@ -819,7 +880,11 @@ impl World {
             return;
         };
         let b = &self.beings[id as usize];
-        if !b.alive || b.trip.is_some() || self.encounters.stopped.is_some() {
+        if self.encounters.staged
+            || !b.alive
+            || b.trip.is_some()
+            || self.encounters.stopped.is_some()
+        {
             return;
         }
         let here = b.at;
@@ -922,7 +987,8 @@ impl World {
         };
         let here = self.beings[officer as usize].at;
         let b = &self.beings[id as usize];
-        let there = b.alive && b.trip.is_none() && b.at == here;
+        // Where the player's body is, only the game knows: arresting it is not done here.
+        let there = !self.encounters.staged && b.alive && b.trip.is_none() && b.at == here;
         if self.encounters.stopped == Some(officer) {
             self.encounters.stopped = None;
             if there {

@@ -163,6 +163,15 @@ What a town does (`--example street`, 12 towns of about 80, people awake at 10 i
 
 Robbing a till and then sitting in the park for two days, 60 times each: 52 are caught with a bare face, 40 with a mask and the same jacket, 3 with a mask and another jacket.
 
+**When the game moves the bodies** (the hill town of the showcase, `play/crowd/street.rs`), it says who saw what, and Eris says what they do about it:
+
+```rust
+world.stages_player();                                  // blows, shots and arrests are the game's to show
+world.sees_gun(who);                                    // they have it in view; puts_gun_away() when it is gone
+world.player_threatens(who);                            // it points at them
+world.player_greets(who);
+```
+
 Not there yet: the shares are guesses about people and not measured, what the police know is lost when a quarter is folded away, and an officer never shoots.
 
 ## In a game

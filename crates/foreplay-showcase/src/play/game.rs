@@ -1105,6 +1105,8 @@ impl IslandGame {
                 self.at_thing = Some(AtThing { spot, since: 0.0, at_it: None, going: false });
             } else if key && hint.is_some() {
                 say = Some("Somebody is there, wait a moment");
+            } else if key && let Some(i) = crowd.passer_by(feet) {
+                crowd.hello(i);
             } else if key && let Some(i) = crowd.talker(feet) {
                 crowd.greets(i);
             } else if hint != self.hinted && let Some(i) = hint {
@@ -1583,6 +1585,13 @@ impl IslandGame {
         // ---- combat (on foot only)
         // (nor does anyone who stands and watches the traffic)
         self.combat.holstered = self.playing || self.alive.games.among(self.avatar.pos) || self.at_thing.is_some() || self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
+        if let Some(c) = self.alive.crowd.as_mut() {
+            c.street.gun = None;
+            if let Some(s) = c.street.said.pop() {
+                c.street.said.clear();
+                self.toast(format!("{}: {}", s.name, s.words));
+            }
+        }
         if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy && !self.combat.holstered {
             if lock_edge {
                 self.combat.toggle_lock_on();
@@ -1595,6 +1604,9 @@ impl IslandGame {
             self.combat.car_targets = DriveReact::car_targets(&self.garage, anim.pos);
             if let Some((feet, size)) = self.hero.fight_feet() {
                 (self.combat.fight.feet, self.combat.fight.scale) = (Some(feet), size);
+            }
+            if let Some(c) = self.alive.crowd.as_mut().filter(|_| (inp.aim || inp.fire) && self.combat.current_gun().is_some()) {
+                c.street.gun = Some(dir);
             }
             let ce = self.combat.step_120hz(&inp, &anim, eye, dir, first, &world, t);
             self.alive.on_combat(&ce, self.combat.weapon, anim.pos);
@@ -2973,6 +2985,37 @@ mod tests {
         assert!((g.free_pos - p0).length() > 10.0);
         let f = g.frame(0.5, t);
         assert!(!f.draws.is_empty() && f.view.eye.is_finite());
+    }
+
+    /// The keys reach the people of the town: E beside one says hello, and a raised gun is a raised gun.
+    #[test]
+    fn hello_and_a_raised_gun_reach_the_passers_by() {
+        let mut g = IslandGame::new(scene(), "plaza");
+        g.alive.weather.hour = 11.0;
+        let mut t = 0.0;
+        let beside = |g: &IslandGame| {
+            let c = g.alive.crowd.as_ref()?;
+            c.on_foot().filter(|w| w.2.length() > 0.8).map(|w| w.1 + Vec3::new(1.0, 0.0, 0.4)).find(|p| c.passer_by(*p).is_some())
+        };
+        let mut words = None;
+        for _ in 0..3_000 {
+            run(&mut g, 0.1, PlayInput::default(), &mut t);
+            if let Some(at) = beside(&g) {
+                let yaw = g.avatar.yaw;
+                g.avatar.place(at, yaw);
+                run(&mut g, 0.05, PlayInput { interact: true, ..Default::default() }, &mut t);
+                run(&mut g, 0.05, PlayInput::default(), &mut t);
+                words = g.toast.as_ref().map(|t| t.0.clone()).filter(|t| t.contains(": ") && !t.starts_with("E:"));
+                if words.is_some() {
+                    break;
+                }
+            }
+        }
+        println!("{words:?}");
+        assert!(words.is_some(), "nobody answers");
+        assert!(g.alive.crowd.as_ref().unwrap().street.gun.is_none(), "a gun that hangs down frightens nobody");
+        run(&mut g, 0.1, PlayInput { aim: true, ..Default::default() }, &mut t);
+        assert!(g.alive.crowd.as_ref().unwrap().street.gun.is_some());
     }
 
     #[test]

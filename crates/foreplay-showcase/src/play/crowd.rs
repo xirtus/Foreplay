@@ -15,8 +15,12 @@
 //! With [`Crowd::live_here`] they are people of the hill town instead: Eris's
 //! living world ([`super::lives`]) says when each works, eats, sleeps and meets
 //! whom, and where; only on the plaza with time to spare do they look for
-//! something to do as above.
+//! something to do as above. What they do about the player is in `crowd/street.rs`: raise a gun,
+//! point it at somebody, walk behind them, or press E beside them to say hello.
 
+mod street;
+
+use self::street::Street;
 use super::band;
 use super::brawl::{gives_way, Brawl, Fighter};
 use super::court::Baller;
@@ -320,6 +324,8 @@ pub struct Crowd {
     tells: Option<usize>,
     /// Where the player is on foot.
     pub player: Option<Vec3>,
+    /// What they make of the player.
+    pub street: Street,
     /// `FP_SAY=who,line,from`: for films, said once that walker has a body, not before `from` (s).
     /// `any` is whoever is about.
     asked: Option<(Option<usize>, String, f64)>,
@@ -626,7 +632,7 @@ impl Crowd {
             let who = v.next().filter(|w| *w != "any").map(str::parse).transpose().ok()?;
             Some((who, v.next()?.to_string(), v.next().map_or(Ok(0.0), str::parse).ok()?))
         });
-        Self { aside: false, walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, meetings: Vec::new(), lives: None, fights: Vec::new(), downs: Vec::new(), moves: None, beds: Vec::new(), eye: Vec3::INFINITY, provoked: None, voices: (0..n).map(|_| Voice::default()).collect(), stream_voices: vec![StreamingNpcVoice::new(); n], voice_efforts: vec![VoiceEffort::Conversational; n], stream_faces: vec![FaceMuscleState::neutral(); n], slot_walkers: [None; MAX_ACTIVE_VOICES], prewarmer: VoicePrewarmer::default(), stream_cache: VoiceStreamCache::new(PREWARM_CACHE_ENTRIES), witness_cry_cool: 0.0, lines: Lines::from_env(), tells: None, player: None, asked, told: 0, sound_lag: 0.0 }
+        Self { aside: false, walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, meetings: Vec::new(), lives: None, fights: Vec::new(), downs: Vec::new(), moves: None, beds: Vec::new(), eye: Vec3::INFINITY, provoked: None, voices: (0..n).map(|_| Voice::default()).collect(), stream_voices: vec![StreamingNpcVoice::new(); n], voice_efforts: vec![VoiceEffort::Conversational; n], stream_faces: vec![FaceMuscleState::neutral(); n], slot_walkers: [None; MAX_ACTIVE_VOICES], prewarmer: VoicePrewarmer::default(), stream_cache: VoiceStreamCache::new(PREWARM_CACHE_ENTRIES), witness_cry_cool: 0.0, lines: Lines::from_env(), tells: None, player: None, street: Street::default(), asked, told: 0, sound_lag: 0.0 }
     }
 
     /// Has walker `i` say something with an explicit vocal effort; `false` if they were to say it
@@ -1164,6 +1170,7 @@ impl Crowd {
         self.lives_on(dt, world, avoid);
         self.fights_on(dt, world, avoid);
         self.downs_on(dt, world);
+        self.street_on(dt, world);
         self.stands.step(dt, self.hour);
         let now = self.stands.clock as f32;
         for (i, v) in self.voices.iter_mut().enumerate() {
@@ -1234,6 +1241,9 @@ impl Crowd {
                     continue;
                 }
             }
+            if self.holds(i, dt) {
+                continue;
+            }
             // Who talks on their way stands still for it, and turns to the player if they
             // are the one they talk to.
             let w = &mut self.walkers[i];
@@ -1246,12 +1256,13 @@ impl Crowd {
                 continue;
             }
             // Who has said yes to a dance or a dyadic meeting goes nowhere else.
+            let flees = self.flees(i);
             let promised = self.couple.as_ref().is_some_and(|c| c.who.contains(&i)) || self.meeting_of(i).is_some();
-            if self.dances(i, dt, world) || self.meets(i, dt, world) || !promised && (self.plays(i, dt, world) || self.errand(i, dt, world)) {
+            if !flees && (self.dances(i, dt, world) || self.meets(i, dt, world) || !promised && (self.plays(i, dt, world) || self.errand(i, dt, world))) {
                 self.walkers[i].goal = None;
                 continue;
             }
-            if self.goes_home(i, dt, world) {
+            if !flees && self.goes_home(i, dt, world) {
                 continue;
             }
             let places = &self.places;
@@ -1345,7 +1356,7 @@ impl Crowd {
             let footing = if let Some(l) = self.lives.as_mut().filter(|l| i < l.steps.len()) {
                 l.steps[i].pace(world, &l.world, &mut l.footing, l.who[i], w.pos, dir, now)
             } else { 1.0 };
-            let target_speed = if blocked_ahead { 0.0 } else { w.pace * Bearing::of(&self.stands.mood(w.who).all()).pace * w.aches.pace() * footing };
+            let target_speed = if blocked_ahead { 0.0 } else { self.street.haste(i).unwrap_or_else(|| w.pace * Bearing::of(&self.stands.mood(w.who).all()).pace) * w.aches.pace() * footing };
             w.speed += (target_speed - w.speed) * (1.0 - (-4.0 * dt).exp());
             // Who stands in a doorway can leave it.
             let leaves = self.lives.is_some() && (w.tries > 3 || world.blocked(w.pos, 0.25));
@@ -1548,7 +1559,7 @@ impl Crowd {
             }
             let aim = lives.aim(i, w.pos, &mut self.stands);
             w.aim = Some(aim);
-            self.stands.days.insert(w.who, lives.world.feels(lives.who[i]).over(w.shock_feels(now).all()));
+            self.stands.days.insert(w.who, lives.world.feels(lives.who[i]).over(w.shock_feels(now).all()).over(self.street.feels(i).unwrap_or(Feels::CALM).all()));
             if aim != Aim::Out && let Some(l) = self.stands.cast.get_mut(w.who).life.as_mut() {
                 // Nothing on the plaza is for them now.
                 l.needs.fill(0.0);
