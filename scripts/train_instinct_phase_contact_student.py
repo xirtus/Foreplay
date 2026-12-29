@@ -14,8 +14,12 @@ single-pass fused auxiliary head designed to collapse ``DeepPhase PAE`` +
   - Self-supervised auxiliary labels derived directly from Heap-1 open BVH/NPZ
     frames:
       * ``foot_contact`` from ankle/toe vertical height above take floor + speed.
-      * ``phase`` from angle-velocity cycle (or optional FFT Hilbert transform)
-        of the root-relative anterior-posterior leg swing ``L_z - R_z``.
+      * ``phase`` defaults to ``pose_clearance`` — root-relative leg swing
+        ``local_z = (L - R)_z`` paired with vertical clearance
+        ``local_y = (L - R)_y`` — so ``(sin_phase, cos_phase)`` is observable
+        from the stateless 18-channel pose input ``X[t]`` without conflicting
+        under forward vs reversed traversal (``angle_velocity`` and ``hilbert``
+        remain available as explicit opt-in modes for temporal callers).
   - Dual export:
       * ``FPINST04`` (distinct magic, ``136``-dim fused contract,
         ``phase_contact_aux=true`` JSON metadata, FiLM adapters, per-row ``i8``
@@ -300,10 +304,12 @@ def compute_row_i8_stats(matrix_2d: Any, clip_pct: float | None = 0.995) -> tupl
 
 def build_fpinst04_metadata(
     clip_pct: float | None = 0.995,
+    phase_method: str = "pose_clearance",
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     meta: dict[str, Any] = {
         "phase_contact_aux": True,
+        "phase_method": phase_method,
         "aux_layout": list(AUX_NAMES),
         "pose_out_dim": INSTINCT_POSE_OUT,
         "aux_out_dim": PHASE_CONTACT_AUX_DIM,
@@ -613,8 +619,15 @@ def extract_phase_and_contact_py(
     height_ratio: float = 0.06,
     speed_ratio: float = 0.40,
     smooth_contact: bool = True,
+    phase_method: str = "pose_clearance",
 ) -> tuple[list[tuple[float, float, float, float]], list[float]]:
-    """Pure-Python self-supervised (sin_p, cos_p, left_c, right_c) + phase_conf extractor."""
+    """Pure-Python self-supervised (sin_p, cos_p, left_c, right_c) + phase_conf extractor.
+
+    Defaults to ``phase_method="pose_clearance"`` (hip-local swing ``L_z - R_z``
+    vs vertical foot clearance ``L_y - R_y``), which is observable from the
+    stateless 18-channel instantaneous pose input ``X[t]`` and invariant under
+    sequence reversal. ``"angle_velocity"`` remains available for temporal callers.
+    """
     n = len(hips_pos)
     if not (len(left_ankle) == len(left_toe) == len(right_ankle) == len(right_toe) == len(hips_rot) == n):
         raise ValueError("Mismatched sequence lengths in extract_phase_and_contact_py")
@@ -650,26 +663,33 @@ def extract_phase_and_contact_py(
         left_c = _median3_list(left_c)
         right_c = _median3_list(right_c)
 
-    # 2. Root-relative anterior-posterior (local +Z) leg swing phase plane.
+    # 2. Root-relative hip-local leg phase plane.
     swing: list[float] = []
+    clearance: list[float] = []
     for i in range(n):
-        # Local +Z = R_hip^T @ (p_L - p_R) = dot(column 2 of R_hip, p_L - p_R)
+        # Local axes = R_hip^T @ (p_L - p_R): col 1 = +Y (clearance), col 2 = +Z (swing).
         r = hips_rot[i]
         dx = 0.5 * ((left_ankle[i][0] + left_toe[i][0]) - (right_ankle[i][0] + right_toe[i][0]))
         dy = 0.5 * ((left_ankle[i][1] + left_toe[i][1]) - (right_ankle[i][1] + right_toe[i][1]))
         dz = 0.5 * ((left_ankle[i][2] + left_toe[i][2]) - (right_ankle[i][2] + right_toe[i][2]))
-        local_z = r[0][2] * dx + r[1][2] * dy + r[2][2] * dz
-        swing.append(local_z)
+        swing.append(r[0][2] * dx + r[1][2] * dy + r[2][2] * dz)
+        clearance.append(r[0][1] * dx + r[1][1] * dy + r[2][1] * dz)
 
     mean_s = sum(swing) / n
     s0 = [v - mean_s for v in swing]
-    vel = _deriv_1d_py(s0, fps)
     rms_s = math.sqrt(sum(v * v for v in s0) / n)
-    rms_v = math.sqrt(sum(v * v for v in vel) / n)
+    if phase_method == "pose_clearance":
+        mean_c = sum(clearance) / n
+        comp_b = [v - mean_c for v in clearance]
+    elif phase_method == "angle_velocity":
+        comp_b = _deriv_1d_py(s0, fps)
+    else:
+        raise ValueError(f"Unknown phase_method: {phase_method!r}")
+    rms_b = math.sqrt(sum(v * v for v in comp_b) / n)
 
     aux: list[tuple[float, float, float, float]] = []
     confs: list[float] = []
-    active = n >= 4 and rms_s > 1e-3 * eff_leg and rms_v > 1e-3 * eff_leg
+    active = n >= 4 and rms_s > 1e-3 * eff_leg and rms_b > 1e-3 * eff_leg
     if not active:
         for i in range(n):
             aux.append((0.0, 1.0, left_c[i], right_c[i]))
@@ -677,11 +697,11 @@ def extract_phase_and_contact_py(
     else:
         for i in range(n):
             us = s0[i] / rms_s
-            uv = vel[i] / rms_v
-            mag = math.hypot(us, uv)
+            ub = comp_b[i] / rms_b
+            mag = math.hypot(us, ub)
             if mag > 1e-6:
                 sp = us / mag
-                cp = uv / mag
+                cp = ub / mag
                 conf = min(1.0, mag / 0.5)
             else:
                 sp, cp, conf = 0.0, 1.0, 0.0
@@ -702,9 +722,14 @@ def extract_phase_and_contact_np(
     height_ratio: float = 0.06,
     speed_ratio: float = 0.40,
     smooth_contact: bool = True,
-    phase_method: str = "angle_velocity",
+    phase_method: str = "pose_clearance",
 ) -> tuple[Any, Any]:
-    """Vectorized NumPy self-supervised (T, 4) aux + (T,) phase_conf extractor."""
+    """Vectorized NumPy self-supervised (T, 4) aux + (T,) phase_conf extractor.
+
+    Defaults to ``phase_method="pose_clearance"`` (hip-local swing ``L_z - R_z``
+    vs vertical foot clearance ``L_y - R_y``) so targets are observable from the
+    stateless 18-channel pose input ``X[t]`` and invariant under reversal.
+    """
     la = np.asarray(left_ankle, dtype=np.float32)
     lt = np.asarray(left_toe, dtype=np.float32)
     ra = np.asarray(right_ankle, dtype=np.float32)
@@ -744,7 +769,12 @@ def extract_phase_and_contact_np(
     s0 = swing - float(np.mean(swing))
     rms_s = float(np.sqrt(np.mean(s0 * s0)))
 
-    if phase_method == "hilbert":
+    if phase_method == "pose_clearance":
+        clearance = np.einsum("ti,ti->t", hr[:, :, 1], diff).astype(np.float32)
+        comp_a = s0
+        comp_b = clearance - float(np.mean(clearance))
+        rms_b = float(np.sqrt(np.mean(comp_b * comp_b)))
+    elif phase_method == "hilbert":
         # Exact FFT-based discrete Hilbert transform for analytic signal s0 + i*H{s0}.
         spec = np.fft.fft(s0.astype(np.float64))
         h_mult = np.zeros(n, dtype=np.float64)
@@ -1464,6 +1494,36 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
         for a, am in zip(aux, aux_m)
     )
     assert max_sym_err < 1e-5, f"Mirror phase/contact symmetry violation: {max_sym_err}"
+    # Verify forward vs reversed traversal invariance for stateless FPINST04 pose inputs.
+    aux_rev, conf_rev = extract_phase_and_contact_py(
+        la[::-1], lt[::-1], ra[::-1], rt[::-1], hp[::-1], hr[::-1], fps=30.0, leg_len=0.84,
+    )
+    max_rev_err = max(
+        max(
+            abs(ar[0] - af[0]), abs(ar[1] - af[1]),
+            abs(ar[2] - af[2]), abs(ar[3] - af[3]),
+            abs(cr - cf),
+        )
+        for af, ar, cf, cr in zip(aux, aux_rev[::-1], conf, conf_rev[::-1])
+    )
+    assert max_rev_err < 1e-5, f"Reversal invariance violated under pose_clearance: {max_rev_err}"
+    # Confirm legacy opt-in angle_velocity flips cos sign on the same pose when reversed.
+    aux_av_fwd, conf_av_fwd = extract_phase_and_contact_py(
+        la, lt, ra, rt, hp, hr, fps=30.0, leg_len=0.84, phase_method="angle_velocity",
+    )
+    aux_av_rev, _ = extract_phase_and_contact_py(
+        la[::-1], lt[::-1], ra[::-1], rt[::-1], hp[::-1], hr[::-1],
+        fps=30.0, leg_len=0.84, phase_method="angle_velocity",
+    )
+    mid_idx = min(range(10, 110), key=lambda k: abs(aux_av_fwd[k][0]))
+    assert conf_av_fwd[mid_idx] > 0.9 and aux_av_fwd[mid_idx][1] * aux_av_rev[::-1][mid_idx][1] < -0.9
+    # Flat 1D sliding (zero vertical clearance) must deactivate cleanly instead of lying.
+    la_flat = [(x, 0.02, z) for x, _, z in la]
+    lt_flat = [(x, 0.0, z) for x, _, z in lt]
+    ra_flat = [(x, 0.02, z) for x, _, z in ra]
+    rt_flat = [(x, 0.0, z) for x, _, z in rt]
+    aux_flat, conf_flat = extract_phase_and_contact_py(la_flat, lt_flat, ra_flat, rt_flat, hp, hr, fps=30.0, leg_len=0.84)
+    assert all(a[0] == 0.0 and a[1] == 1.0 and c == 0.0 for a, c in zip(aux_flat, conf_flat))
     # Idle / standing sequence -> finite unit norm (0, 1) and zero confidence.
     n_idle = 16
     aux_idle, conf_idle = extract_phase_and_contact_py(
@@ -1474,7 +1534,8 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
     assert all(a[0] == 0.0 and a[1] == 1.0 and c == 0.0 for a, c in zip(aux_idle, conf_idle))
     print(
         f"[PASS] contact+phase extractor (acc_L={acc_l:.3f}, acc_R={acc_r:.3f}, "
-        f"max|r-1|={max(abs(nm - 1.0) for nm in norms):.2e}, mirror_err={max_sym_err:.2e})",
+        f"max|r-1|={max(abs(nm - 1.0) for nm in norms):.2e}, mirror_err={max_sym_err:.2e}, "
+        f"rev_err={max_rev_err:.2e})",
         flush=True,
     )
 
@@ -1536,6 +1597,7 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
     assert f4_parsed["pose_out_dim"] == 132 and f4_parsed["aux_out_dim"] == 4
     assert f4_parsed["tile_pad_out_dim"] == 144
     assert f4_parsed["metadata"]["phase_contact_aux"] is True
+    assert f4_parsed["metadata"]["phase_method"] == "pose_clearance"
     assert f4_parsed["has_row_i8_stats"] is True
     assert f4_parsed["sources"] == src_tag
     assert abs(f4_parsed["layers"][2][1][135] - layers_py[2][1][135]) < 1e-6
@@ -1601,6 +1663,14 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
         hr_np = np.asarray(hr, dtype=np.float32)
         aux_np, conf_np = extract_phase_and_contact_np(la_np, lt_np, ra_np, rt_np, hp_np, hr_np, fps=30.0)
         assert aux_np.shape == (120, 4) and np.allclose(np.hypot(aux_np[:, 0], aux_np[:, 1]), 1.0, atol=1e-5)
+        aux_np_rev, conf_np_rev = extract_phase_and_contact_np(
+            la_np[::-1], lt_np[::-1], ra_np[::-1], rt_np[::-1], hp_np[::-1], hr_np[::-1], fps=30.0,
+        )
+        np_rev_err = float(np.max(np.abs(aux_np_rev[::-1] - aux_np)))
+        np_conf_rev_err = float(np.max(np.abs(conf_np_rev[::-1] - conf_np)))
+        assert np_rev_err < 1e-5 and np_conf_rev_err < 1e-5, f"NumPy reversal mismatch: {np_rev_err}, {np_conf_rev_err}"
+        np_py_err = float(np.max(np.abs(aux_np - np.asarray(aux, dtype=np.float32))))
+        assert np_py_err < 1e-5, f"NumPy vs pure-Python pose_clearance mismatch: {np_py_err}"
         aux_h, _ = extract_phase_and_contact_np(
             la_np, lt_np, ra_np, rt_np, hp_np, hr_np, fps=30.0, phase_method="hilbert",
         )
@@ -1632,7 +1702,7 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
                 xva, yva, ava, cva, rep, "dry-run-np",
             )
             assert f4p.exists() and f3p.exists() and rp.exists()
-        print(f"[PASS] NumPy extractor (angle_velocity+hilbert) + split + dual export", flush=True)
+        print(f"[PASS] NumPy extractor (pose_clearance+hilbert, rev_err={np_rev_err:.2e}, py_err={np_py_err:.2e}) + split + dual export", flush=True)
 
     try:
         import torch
