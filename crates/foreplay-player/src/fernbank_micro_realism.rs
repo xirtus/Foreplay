@@ -175,6 +175,23 @@ impl SurfaceMaterial {
     }
 }
 
+#[path = "fernbank_footsteps.rs"]
+pub(crate) mod footsteps;
+
+/// Contact sampled independently of the capsule, including water at the shoe.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SoleSite {
+    pub position: [f32; 3],
+    pub surface: SurfaceMaterial,
+    pub depth: f32,
+}
+
+impl SoleSite {
+    pub fn wet_sound(self, rain: f32) -> bool {
+        self.depth > 0.01 || self.surface.inherent_wetness() > 0.25 || rain > 0.25
+    }
+}
+
 /// Which foot produced a footstep or footprint track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FootSide {
@@ -225,10 +242,35 @@ pub struct MicroRealismInput {
     pub waterfall_proximity: f32,
     /// Foot-plant event emitted on this tick, if any.
     pub foot_plant: Option<FootSide>,
+    /// Resolved ground under this foot, when available.
+    pub(crate) sole: Option<SoleSite>,
     /// Sharp directional cut while sprinting on this tick.
     pub sprint_cut: bool,
     /// Whether the camera/head is currently submerged underwater.
     pub camera_submerged: bool,
+}
+
+impl MicroRealismInput {
+    fn site(&self) -> SoleSite {
+        if let Some(foot) = self.foot_plant {
+            if let Some(site) = self.sole {
+                return site;
+            }
+            let [x, y, z] = self.position;
+            let right = right_from_yaw(self.yaw_rad);
+            let d = footsteps::lateral(foot);
+            return SoleSite {
+                position: [x + d * right[0], y, z + d * right[2]],
+                surface: self.surface,
+                depth: self.water_depth_m,
+            };
+        }
+        SoleSite {
+            position: self.position,
+            surface: self.surface,
+            depth: self.water_depth_m,
+        }
+    }
 }
 
 impl Default for MicroRealismInput {
@@ -249,6 +291,7 @@ impl Default for MicroRealismInput {
             sun_exposure: 1.0,
             waterfall_proximity: 0.0,
             foot_plant: None,
+            sole: None,
             sprint_cut: false,
             camera_submerged: false,
         }
@@ -273,6 +316,8 @@ pub enum SplashKind {
 /// Physically sized splash event emitted on water/puddle contact.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SplashEvent {
+    /// Footstep source. Water entry and continuous wake have no foot.
+    pub foot: Option<FootSide>,
     pub kind: SplashKind,
     pub position: [f32; 3],
     pub particle_count: u16,
@@ -389,6 +434,7 @@ impl WaterBodyInteraction {
             let splash = if down_speed >= 4.0 || depth >= 0.85 {
                 let scale = ((down_speed / 8.0) + (depth / 1.2)).clamp(0.6, 2.0);
                 SplashEvent {
+                    foot: None,
                     kind: SplashKind::DivePlunge,
                     position: surface_pos,
                     particle_count: (48.0 * scale).round().clamp(32.0, 110.0) as u16,
@@ -399,6 +445,7 @@ impl WaterBodyInteraction {
                 }
             } else if depth >= 0.25 || down_speed >= 1.8 {
                 SplashEvent {
+                    foot: None,
                     kind: SplashKind::ShinSplash,
                     position: surface_pos,
                     particle_count: (20.0 + horiz_speed * 2.5 + down_speed * 4.0)
@@ -412,6 +459,7 @@ impl WaterBodyInteraction {
                 }
             } else {
                 SplashEvent {
+                    foot: None,
                     kind: SplashKind::AnkleRipple,
                     position: surface_pos,
                     particle_count: (10.0 + horiz_speed * 2.0).round().clamp(8.0, 24.0) as u16,
@@ -428,18 +476,24 @@ impl WaterBodyInteraction {
 
         // 2) Footstep splashes in puddles or shallow/knee water.
         if input.foot_plant.is_some() {
-            if input.surface == SurfaceMaterial::Puddle && depth <= 0.06 {
+            let SoleSite {
+                position,
+                depth,
+                surface,
+            } = input.site();
+            if surface == SurfaceMaterial::Puddle && depth <= 0.06 {
                 let speed_f = (horiz_speed / 6.0).clamp(0.2, 1.5);
                 splashes.push(SplashEvent {
+                    foot: input.foot_plant,
                     kind: SplashKind::PuddleStep,
-                    position: input.position,
+                    position,
                     particle_count: (12.0 + 14.0 * speed_f).round() as u16,
                     upward_speed_mps: 0.9 + 1.1 * speed_f,
                     radial_speed_mps: 1.1 + 1.2 * speed_f,
                     droplet_size_m: 0.016,
                     audio_intensity: (0.22 + 0.38 * speed_f).clamp(0.2, 0.75),
                 });
-            } else if in_water {
+            } else if depth > 0.02 {
                 let kind = if depth >= 0.25 {
                     SplashKind::ShinSplash
                 } else {
@@ -463,8 +517,9 @@ impl WaterBodyInteraction {
                     ),
                 };
                 splashes.push(SplashEvent {
+                    foot: input.foot_plant,
                     kind,
-                    position: surface_pos,
+                    position: [position[0], position[1] + depth, position[2]],
                     particle_count: count,
                     upward_speed_mps: up,
                     radial_speed_mps: rad,
@@ -482,6 +537,7 @@ impl WaterBodyInteraction {
                 let depth_f = (depth / WAIST_DEPTH_M).clamp(0.2, 1.2);
                 let speed_f = (horiz_speed / 4.5).clamp(0.25, 1.5);
                 splashes.push(SplashEvent {
+                    foot: None,
                     kind: SplashKind::WadeWake,
                     position: surface_pos,
                     particle_count: (14.0 + 18.0 * depth_f * speed_f).round().clamp(12.0, 52.0)
@@ -648,7 +704,7 @@ impl WetnessAndTracks {
         if submerge_target > self.character_wetness_height_m {
             self.character_wetness_height_m = submerge_target;
         }
-        if input.surface == SurfaceMaterial::Puddle && input.foot_plant.is_some() {
+        if input.foot_plant.is_some() && input.site().surface == SurfaceMaterial::Puddle {
             self.character_wetness_height_m = self.character_wetness_height_m.max(0.18);
         }
 
@@ -730,39 +786,32 @@ impl WetnessAndTracks {
         }
 
         // 4) Emit wet/dry footprints on foot-plant (grounded, shallow or dry).
-        if input.grounded && depth < 0.25 {
+        let site = input.site();
+        if input.grounded && site.depth < 0.25 {
             if let Some(foot) = input.foot_plant {
                 let boot_wetness = (self.character_wetness_height_m / 0.35).clamp(0.0, 1.0);
-                let surface_wetness = input.surface.inherent_wetness();
+                let surface_wetness = site.surface.inherent_wetness();
                 let combined_wetness = boot_wetness.max(surface_wetness);
 
-                if input.surface.is_soft_imprintable() || boot_wetness > 0.05 {
-                    let right = right_from_yaw(input.yaw_rad);
-                    let lateral = match foot {
-                        FootSide::Left => -0.11,
-                        FootSide::Right => 0.11,
-                    };
-                    let track_pos = [
-                        input.position[0] + right[0] * lateral,
-                        input.position[1],
-                        input.position[2] + right[2] * lateral,
-                    ];
+                if site.surface.is_soft_imprintable() || boot_wetness > 0.05 {
+                    let track_pos = site.position;
                     let depth_scale = if input.sprinting { 1.25 } else { 1.0 };
                     self.push_track(SurfaceTrack {
                         position: track_pos,
                         yaw_rad: input.yaw_rad,
                         foot,
                         is_slide_skid: false,
-                        surface: input.surface,
+                        surface: site.surface,
                         wetness: combined_wetness,
-                        imprint_depth_m: input.surface.imprint_depth_m() * depth_scale,
+                        imprint_depth_m: site.surface.imprint_depth_m() * depth_scale,
                         age_s: 0.0,
                         max_age_s: TRACK_MAX_AGE_S,
                         fade_alpha: 1.0,
                     });
                 }
             }
-
+        }
+        if input.grounded && depth < 0.25 {
             // Continuous slide-skid tracks while sprint-sliding.
             if input.sliding && horiz_speed > 1.5 {
                 self.slide_track_timer_s += dt;
@@ -1230,12 +1279,13 @@ impl FernbankMicroRealism {
             return;
         }
 
-        match input.surface {
+        let site = input.site();
+        match site.surface {
             SurfaceMaterial::DrySand => {
                 self.surface_bursts.push(SurfaceReactionBurst {
                     kind: SurfaceBurstKind::SandSprayPuff,
                     surface: SurfaceMaterial::DrySand,
-                    position: input.position,
+                    position: site.position,
                     direction: kick_dir,
                     particle_count: (16.0 * trigger_strength).round().clamp(10.0, 36.0) as u16,
                     speed_mps: 1.6 + 1.4 * trigger_strength,
@@ -1247,11 +1297,7 @@ impl FernbankMicroRealism {
                     self.surface_bursts.push(SurfaceReactionBurst {
                         kind: SurfaceBurstKind::DustMoteCloud,
                         surface: SurfaceMaterial::DrySand,
-                        position: [
-                            input.position[0],
-                            input.position[1] + 0.12,
-                            input.position[2],
-                        ],
+                        position: [site.position[0], site.position[1] + 0.12, site.position[2]],
                         direction: [0.0, 1.0, 0.0],
                         particle_count: (10.0 * trigger_strength).round().clamp(6.0, 24.0) as u16,
                         speed_mps: 0.55 + 0.4 * trigger_strength,
@@ -1265,7 +1311,7 @@ impl FernbankMicroRealism {
                 self.surface_bursts.push(SurfaceReactionBurst {
                     kind: SurfaceBurstKind::GravelPebbleScatter,
                     surface: SurfaceMaterial::Rock,
-                    position: input.position,
+                    position: site.position,
                     direction: kick_dir,
                     particle_count: (12.0 * trigger_strength).round().clamp(6.0, 26.0) as u16,
                     speed_mps: 2.2 + 1.5 * trigger_strength,
@@ -1278,7 +1324,7 @@ impl FernbankMicroRealism {
                 self.surface_bursts.push(SurfaceReactionBurst {
                     kind: SurfaceBurstKind::WetSandClump,
                     surface: SurfaceMaterial::WetSand,
-                    position: input.position,
+                    position: site.position,
                     direction: kick_dir,
                     particle_count: (10.0 * trigger_strength).round().clamp(6.0, 22.0) as u16,
                     speed_mps: 1.3 + 1.0 * trigger_strength,
@@ -1291,7 +1337,7 @@ impl FernbankMicroRealism {
                 self.surface_bursts.push(SurfaceReactionBurst {
                     kind: SurfaceBurstKind::GrassBladeFlick,
                     surface: SurfaceMaterial::Grass,
-                    position: input.position,
+                    position: site.position,
                     direction: kick_dir,
                     particle_count: (10.0 * trigger_strength).round().clamp(6.0, 20.0) as u16,
                     speed_mps: 1.2 + 0.9 * trigger_strength,
@@ -1305,7 +1351,7 @@ impl FernbankMicroRealism {
                     self.surface_bursts.push(SurfaceReactionBurst {
                         kind: SurfaceBurstKind::WoodDustThud,
                         surface: SurfaceMaterial::WoodDock,
-                        position: input.position,
+                        position: site.position,
                         direction: [0.0, 1.0, 0.0],
                         particle_count: (8.0 * trigger_strength).round().clamp(5.0, 18.0) as u16,
                         speed_mps: 0.7 + 0.5 * trigger_strength,
@@ -1422,6 +1468,51 @@ mod tests {
     }
 
     #[test]
+    fn sound_print_and_splash_share_the_shoreline_contact() {
+        let mut engine = FernbankMicroRealism::new();
+        let shoe = SoleSite {
+            position: [0.24, -0.08, 0.11],
+            surface: SurfaceMaterial::ShallowWater,
+            depth: 0.08,
+        };
+        let mut input = MicroRealismInput {
+            velocity: [4., 0., 0.],
+            surface: SurfaceMaterial::DrySand,
+            foot_plant: Some(FootSide::Right),
+            sole: Some(shoe),
+            ..Default::default()
+        };
+        engine.step(&input);
+        assert!(shoe.wet_sound(0.));
+        assert_eq!(
+            engine.wetness.newest_track().unwrap().position,
+            shoe.position
+        );
+        assert_eq!(engine.splash_events().len(), 1);
+        assert_eq!(engine.splash_events()[0].position, [0.24, 0., 0.11]);
+        assert_eq!(engine.splash_events()[0].foot, Some(FootSide::Right));
+        assert!(engine.surface_bursts().is_empty());
+        // The capsule remains dry. One wet boot does not change body drag.
+        assert_eq!(engine.wading_drag_multiplier(), 1.);
+        let sand = SoleSite {
+            position: [-0.17, 0.06, -0.11],
+            surface: SurfaceMaterial::DrySand,
+            depth: 0.,
+        };
+        input.foot_plant = Some(FootSide::Left);
+        input.sole = Some(sand);
+        engine.step(&input);
+        assert!(!sand.wet_sound(0.));
+        assert!(engine.splash_events().is_empty());
+        assert_eq!(engine.surface_bursts()[0].position, sand.position);
+        assert_eq!(
+            engine.wetness.newest_track().unwrap().position,
+            sand.position
+        );
+        assert_eq!(engine.wetness.total_tracks_emitted(), 2);
+    }
+
+    #[test]
     fn water_entry_and_footsteps_emit_typed_splashes_and_wake() {
         let mut engine = FernbankMicroRealism::new();
 
@@ -1440,6 +1531,7 @@ mod tests {
         });
         assert_eq!(engine.splash_events().len(), 1);
         assert_eq!(engine.splash_events()[0].kind, SplashKind::DivePlunge);
+        assert_eq!(engine.splash_events()[0].foot, None);
         assert!(engine.splash_events()[0].particle_count >= 40);
         assert!(engine.wake_impulse().strength > 0.2);
 

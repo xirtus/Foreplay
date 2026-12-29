@@ -116,28 +116,30 @@ impl Actor {
         // so that there is somebody to see at once
         let mut now = Playing::default();
         me.step(1.0 / 60.0, &Wish::default(), &|x, z, l| under(s, x, z, l), &mut now);
+        let boots = now.wading.treads.map(|foot| foot.at);
         Actor {
             me,
             now,
             rolls: false,
             lays: None,
-            boots: [Vec3::ZERO; 2],
+            boots,
         }
     }
     /// Move on, and do to the snow what boots and shins do.
     pub fn step(&mut self, s: &mut Snow, wish: &Wish, dt: f32, out: &mut Vec<Event>) {
         self.me.step(dt, wish, &|x, z, l| under(s, x, z, l), &mut self.now);
+        let [length, width] = self.me.legs.boot_size();
         for (t, was) in self.now.wading.treads.into_iter().zip(&mut self.boots) {
             if t.lands {
                 let seed = (s.d.rng.f() * 1e6) as u32;
-                let r = s.stamp_foot(t.at.x, t.at.z, t.yaw, 0.31, 0.115, BOOT, seed);
+                let r = s.stamp_foot(t.at.x, t.at.z, t.yaw, length, width, BOOT, seed);
                 out.push(Event::Step {
                     sink: r.sink,
                     crust: r.broke,
                 });
             } else if t.swings && s.f.surf(t.at.x, t.at.z) > t.at.y + 0.02 && was.distance(t.at) < 0.3 {
                 // the boot drags the lip of the last print with it
-                s.plough((was.x, was.z), (t.at.x + 1e-4, t.at.z), 0.075, t.at.y, 0.45, 0.32, 0.9, dt.max(0.008));
+                s.plough((was.x, was.z), (t.at.x + 1e-4, t.at.z), width * (0.075 / 0.115), t.at.y, 0.45, 0.32, 0.9, dt.max(0.008));
             }
             *was = t.at;
         }

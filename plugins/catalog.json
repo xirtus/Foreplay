@@ -860,7 +860,8 @@
       "living::city::City",
       "living::plan::Plan",
       "living::isla::plan",
-      "living::player::Do"
+      "living::player::Do",
+      "Footing"
     ],
     "used_by": [
       "crates/foreplay-showcase/src/play/combat/enemies.rs",
@@ -887,7 +888,8 @@
     ],
     "license": "MPL-2.0",
     "docs": [
-      "crates/foreplay-eris/README.md"
+      "crates/foreplay-eris/README.md",
+      "docs/ai/SPATIAL_INSTINCT.md"
     ],
     "repo": "",
     "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Many spaces in one building: Land::house, World::guests, World::project. The player as one more person: World::join, choices, choose. Who finds whom: --example love; World::closeness says how two people are close, for animation. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
@@ -2218,7 +2220,9 @@
       "foreplay_people::lands::Lands",
       "foreplay_people::playing::Player",
       "ice::Glider",
-      "ice::Runners"
+      "ice::Runners",
+      "AdviserBank",
+      "AdviserRoute"
     ],
     "used_by": [],
     "controls": {},
@@ -2231,7 +2235,8 @@
     "license": "MPL-2.0",
     "docs": [
       "docs/LEARNED_ANIMATION.md",
-      "docs/design/instinct-animals.md"
+      "docs/design/instinct-animals.md",
+      "docs/ai/SPATIAL_INSTINCT.md"
     ],
     "repo": "",
     "notes": "Moves the player on foot in any direction (side steps, backing up, turning on the spot, jumps and landings included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
@@ -4013,13 +4018,17 @@
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
-      "crates/foreplay-gameplay/src/surface.rs"
+      "crates/foreplay-gameplay/src/surface.rs",
+      "crates/foreplay-gameplay/src/spatial.rs"
     ],
     "entry": [
       "SurfaceResponse",
       "MaterialMix",
       "Material",
-      "ContactPatch"
+      "ContactPatch",
+      "Perception",
+      "Observer",
+      "Forecast"
     ],
     "used_by": [
       "crates/foreplay-gameplay/src/vehicle/mod.rs"
@@ -4031,7 +4040,9 @@
       "core"
     ],
     "license": "MPL-2.0",
-    "docs": [],
+    "docs": [
+      "docs/ai/SPATIAL_INSTINCT.md"
+    ],
     "repo": "",
     "notes": ""
   },
@@ -4193,7 +4204,10 @@
       "paint_ground",
       "route_road_anisotropic",
       "grade_terrain_with_roads",
-      "GpuComputePool"
+      "GpuComputePool",
+      "advance_succession",
+      "ContactTrail",
+      "SoleLoad"
     ],
     "used_by": [
       "fernbank-island"
@@ -4208,7 +4222,8 @@
     "license": "MPL-2.0",
     "docs": [
       "docs/ai/README.md",
-      "docs/design/terrainforge.md"
+      "docs/design/terrainforge.md",
+      "docs/ai/SPATIAL_INSTINCT.md"
     ],
     "repo": "",
     "notes": "Called TerrainForge in docs/ai. Authoring and level generation: a game uses it to build or edit its world, and the island level reads the same height fields. Rocks bound to terrain come from RockForge (rockforge plugin)."

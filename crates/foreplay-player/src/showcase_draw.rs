@@ -5,6 +5,7 @@ use crate::{showcase_coast, showcase_hud, showcase_mesh, showcase_wisp};
 pub(crate) mod foliage;
 pub(crate) mod harbor;
 pub(crate) mod warmup;
+pub(crate) mod winter;
 use bevy_math::{Mat4, Vec3, proj, vec3};
 use foreplay_core::scene_residency::Progress;
 use foreplay_player::showcase::{Game, Session, api::LabView};
@@ -552,6 +553,100 @@ impl Graphics {
         })
     }
 
+    // Both galleries use the live shaders, shadow map and multisample resolve.
+    fn world_pass(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        target: &Texture,
+        camera: &Camera,
+        with_coast: bool,
+    ) -> Result<(wgpu::CommandEncoder, TextureView), String> {
+        let coast = self.coast.as_ref().filter(|_| with_coast);
+        let size = [target.width(), target.height()];
+        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(camera));
+        let data = bytemuck::cast_slice(&self.vertices);
+        if data.is_empty() {
+            return Err("Missing showcase geometry".into());
+        }
+        if self.upload.size() < data.len() as u64 {
+            self.upload = vertex_buffer(device, data.len().next_power_of_two() as u64);
+        }
+        queue.write_buffer(&self.upload, 0, data);
+        if self.targets.as_ref().is_none_or(|t| t.size != size) {
+            self.targets = Some(Targets {
+                size,
+                color: texture(device, size, target.format(), SAMPLES, Usage::empty())
+                    .create_view(&Default::default()),
+                depth: texture(device, size, DEPTH, SAMPLES, Usage::empty())
+                    .create_view(&Default::default()),
+            });
+        }
+        let targets = self.targets.as_ref().unwrap();
+        let output = target.create_view(&Default::default());
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let depth = |view| wgpu::RenderPassDepthStencilAttachment {
+            view,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(1.),
+                store: wgpu::StoreOp::Store,
+            }),
+            stencil_ops: None,
+        };
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Sun depth"),
+                depth_stencil_attachment: Some(depth(&self.shadow)),
+                ..Default::default()
+            });
+            self.sun.apply(&mut pass);
+            if let Some(coast) = coast {
+                coast.draw(&mut pass, camera.light_clip);
+            }
+            pass.set_vertex_buffer(0, self.upload.slice(..));
+            pass.draw(0..self.vertices.len() as u32, 0..1);
+            if let Some(coast) = coast.filter(|_| !self.moan) {
+                if let Some(w) = &coast.waterfront {
+                    self.district_sun.apply(&mut pass);
+                    w.draw(&mut pass, camera.light_clip);
+                }
+                self.models.draw(&mut pass, false);
+            }
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Coastal world"),
+                depth_stencil_attachment: Some(depth(&targets.depth)),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &targets.color,
+                    depth_slice: None,
+                    resolve_target: Some(&output),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Discard,
+                    },
+                })],
+                ..Default::default()
+            });
+            self.sky.apply(&mut pass);
+            pass.draw(0..3, 0..1);
+            self.scene.apply(&mut pass);
+            if let Some(coast) = coast {
+                coast.draw(&mut pass, camera.clip);
+            }
+            pass.set_vertex_buffer(0, self.upload.slice(..));
+            pass.draw(0..self.vertices.len() as u32, 0..1);
+            if let Some(coast) = coast.filter(|_| !self.moan) {
+                if let Some(w) = &coast.waterfront {
+                    self.district.apply(&mut pass);
+                    w.draw(&mut pass, camera.clip);
+                }
+                self.models.draw(&mut pass, true);
+            }
+        }
+        Ok((encoder, output))
+    }
+
     pub fn draw(
         &mut self,
         device: &Device,
@@ -588,7 +683,7 @@ impl Graphics {
                 device, game, view, self.moan,
             )?);
         }
-        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&camera));
+
         self.vertices.clear();
         let replacement = if self.moan {
             None
@@ -629,84 +724,7 @@ impl Graphics {
                 }
             }
         }
-        let data = bytemuck::cast_slice(&self.vertices);
-        if data.is_empty() {
-            return Err("Missing showcase geometry".into());
-        }
-        if self.upload.size() < data.len() as u64 {
-            self.upload = vertex_buffer(device, data.len().next_power_of_two() as u64);
-        }
-        queue.write_buffer(&self.upload, 0, data);
-        if self.targets.as_ref().is_none_or(|t| t.size != size) {
-            self.targets = Some(Targets {
-                size,
-                color: texture(device, size, target.format(), SAMPLES, Usage::empty())
-                    .create_view(&Default::default()),
-                depth: texture(device, size, DEPTH, SAMPLES, Usage::empty())
-                    .create_view(&Default::default()),
-            });
-        }
-        let targets = self.targets.as_ref().unwrap();
-        let output = target.create_view(&Default::default());
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let depth = |view| wgpu::RenderPassDepthStencilAttachment {
-            view,
-            depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Clear(1.),
-                store: wgpu::StoreOp::Store,
-            }),
-            stencil_ops: None,
-        };
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Sun depth"),
-                depth_stencil_attachment: Some(depth(&self.shadow)),
-                ..Default::default()
-            });
-            self.sun.apply(&mut pass);
-            self.coast
-                .as_ref()
-                .unwrap()
-                .draw(&mut pass, camera.light_clip);
-            pass.set_vertex_buffer(0, self.upload.slice(..));
-            pass.draw(0..self.vertices.len() as u32, 0..1);
-            if !self.moan {
-                if let Some(w) = &self.coast.as_ref().unwrap().waterfront {
-                    self.district_sun.apply(&mut pass);
-                    w.draw(&mut pass, camera.light_clip);
-                }
-                self.models.draw(&mut pass, false);
-            }
-        }
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Coastal world"),
-                depth_stencil_attachment: Some(depth(&targets.depth)),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &targets.color,
-                    depth_slice: None,
-                    resolve_target: Some(&output),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Discard,
-                    },
-                })],
-                ..Default::default()
-            });
-            self.sky.apply(&mut pass);
-            pass.draw(0..3, 0..1);
-            self.scene.apply(&mut pass);
-            self.coast.as_ref().unwrap().draw(&mut pass, camera.clip);
-            pass.set_vertex_buffer(0, self.upload.slice(..));
-            pass.draw(0..self.vertices.len() as u32, 0..1);
-            if !self.moan {
-                if let Some(w) = &self.coast.as_ref().unwrap().waterfront {
-                    self.district.apply(&mut pass);
-                    w.draw(&mut pass, camera.clip);
-                }
-                self.models.draw(&mut pass, true);
-            }
-        }
+        let (mut encoder, output) = self.world_pass(device, queue, target, &camera, true)?;
         let scale = (size[0] as f32 / 1280.)
             .min(size[1] as f32 / 720.)
             .clamp(0.5, 3.);
@@ -813,13 +831,6 @@ fn read_view<T>(
         1,
         Usage::COPY_SRC,
     );
-    let size = output.size();
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Showcase image"),
-        size: u64::from(w * h * 4),
-        mapped_at_creation: false,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-    });
     let motion = if session.tick() == session.game().replay_ticks() {
         0.0
     } else {
@@ -836,6 +847,24 @@ fn read_view<T>(
             motion,
         },
     )?;
+    read_pixels(device, queue, &output, session.game().id(), consume)
+}
+
+fn read_pixels<T>(
+    device: &Device,
+    queue: &Queue,
+    output: &Texture,
+    label: &str,
+    consume: impl FnOnce(&[u8], u32, u32) -> Result<T, String>,
+) -> Result<T, String> {
+    let (w, h) = (output.width(), output.height());
+    let size = output.size();
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Showcase image"),
+        size: u64::from(w * h * 4),
+        mapped_at_creation: false,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+    });
     let mut encoder = device.create_command_encoder(&Default::default());
     encoder.copy_texture_to_buffer(
         output.as_image_copy(),
@@ -865,9 +894,24 @@ fn read_view<T>(
     if pixels.chunks_exact(4).any(|p| p[3] != 255)
         || pixels.chunks_exact(4).all(|p| p == &pixels[..4])
     {
-        return Err(format!("Invalid gallery frame for {}", session.game().id()));
+        return Err(format!("Invalid gallery frame for {label}"));
     }
     consume(&pixels, w, h)
+}
+
+/// Capture receipts go to stderr so existing gallery JSON stays readable.
+/// A functioning wgpu device can be software. Keep the device type explicit.
+pub(crate) fn report_adapter(gpu: &foreplay_render::WgpuRenderDevice) {
+    if let Some(adapter) = gpu.adapter() {
+        let info = adapter.get_info();
+        let receipt = serde_json::json!({
+            "schema": "foreplay.player.adapter/1",
+            "adapter": info.name,
+            "backend": format!("{:?}", info.backend),
+            "deviceType": format!("{:?}", info.device_type),
+        });
+        eprintln!("{receipt}");
+    }
 }
 
 /// Offscreen wall clock including CPU scene preparation, dynamic uploads and
@@ -881,6 +925,7 @@ pub(crate) fn benchmark(samples: u64) -> Result<(), String> {
         return Err("Choose 1 to 240 frames per trial".into());
     }
     let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+    report_adapter(&gpu);
     let device = gpu.device().ok_or("missing benchmark GPU")?;
     let queue = gpu.queue().ok_or("missing benchmark queue")?;
     let info = gpu.adapter().ok_or("missing benchmark adapter")?.get_info();

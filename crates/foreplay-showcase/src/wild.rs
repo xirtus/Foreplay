@@ -44,6 +44,7 @@ struct Land {
     height: Vec<f32>,
     /// Bare trodden ground 0..1.
     worn: Vec<f32>,
+    ecology: Vec<[u8; 4]>,
     /// Kind (`-1` for a bike trail, else the width of a dirt road) and points of every line.
     lines: Vec<(f32, Vec<Vec3>)>,
 }
@@ -65,6 +66,7 @@ fn grow(lay: &mut Layout, config: &MapConfig) -> foreplay_terrain::Result<()> {
         land
     };
     lay.height.data = land.height;
+    lay.ecology = land.ecology;
     for (k, &worn) in land.worn.iter().enumerate() {
         let dirt = &mut lay.masks.data[k][2];
         *dirt = dirt.max(worn);
@@ -100,6 +102,7 @@ impl Land {
     fn to_bytes(&self) -> Vec<u8> {
         let mut all = self.height.clone();
         all.extend(&self.worn);
+        all.extend(self.ecology.iter().copied().map(f32::from_ne_bytes));
         for (kind, pts) in &self.lines {
             all.extend([*kind, pts.len() as f32]);
             all.extend(pts.iter().flat_map(|p| p.to_array()));
@@ -113,14 +116,15 @@ impl Land {
         }
         let all: Vec<f32> = bytemuck::pod_collect_to_vec(bytes);
         let (height, worn) = (all.get(..cells)?.to_vec(), all.get(cells..2 * cells)?.to_vec());
-        let mut rest = &all[2 * cells..];
+        let ecology = all.get(2 * cells..3 * cells)?.iter().copied().map(f32::to_ne_bytes).collect();
+        let mut rest = &all[3 * cells..];
         let mut lines = Vec::new();
         while let [kind, len, tail @ ..] = rest {
-            let (pts, after) = tail.split_at_checked(3 * *len as usize)?;
+            let (pts, after) = tail.split_at_checked(3usize.checked_mul(*len as usize)?)?;
             lines.push((*kind, pts.chunks_exact(3).map(Vec3::from_slice).collect()));
             rest = after;
         }
-        rest.is_empty().then_some(Self { height, worn, lines })
+        rest.is_empty().then_some(Self { height, worn, ecology, lines })
     }
 }
 
@@ -152,6 +156,7 @@ fn cook(lay: &Layout, config: &MapConfig) -> foreplay_terrain::Result<Land> {
     let map = config.grow_on(&ground)?;
 
     let mut height = lay.height.clone();
+    let mut ecology = Vec::with_capacity(nx * nz);
     let mut worn = vec![0.0; nx * nz];
     for k in 0..nx * nz {
         let s = share(k);
@@ -163,6 +168,9 @@ fn cook(lay: &Layout, config: &MapConfig) -> foreplay_terrain::Result<Land> {
         let road = map.land.footprint.get_f32(x, z);
         let path = smoothstep(0.08, 0.5, map.land.trodden.get_f32(x, z));
         worn[k] = road.max(path) * s;
+        let g = &map.ground;
+        ecology.push([g.trees.get_f32(x, z), g.grass.get_f32(x, z), g.debris.get_f32(x, z), s]
+            .map(|v| (255.0 * v.clamp(0.0, 1.0)).round() as u8));
     }
 
     // the parts of each line that lie in the grown land
@@ -183,7 +191,7 @@ fn cook(lay: &Layout, config: &MapConfig) -> foreplay_terrain::Result<Land> {
     for p in map.land.paths.iter().filter(|p| p.kind == PathKind::Bike) {
         open(-1.0, &p.stations, 25, 1);
     }
-    Ok(Land { height: height.data, worn, lines })
+    Ok(Land { height: height.data, worn, ecology, lines })
 }
 
 /// Ground under something that trails go around.
@@ -256,9 +264,16 @@ mod tests {
         assert!(new.roads.len() > old.roads.len() + 3);
         let wet = new.trails.iter().flatten().filter(|p| p.y < 0.3).count();
         assert_eq!(wet, 0, "trails stay ashore");
+        assert!(new.ecology.iter().any(|s| s[3] == 255 && s[1] > 0));
+        assert!(new.ecology.iter().any(|s| s[3] == 255 && s[2] > 0));
+        let k = new.ecology.iter().position(|s| s[3] == 255 && s[0] > 0).unwrap();
+        let site = new.height.world(k % new.height.nx, k / new.height.nx);
+        assert_eq!(new.site_density(site, 0, 0.0), f32::from(new.ecology[k][0]) / 255.0);
+        assert_eq!(old.site_density(site, 1, 0.42), 0.42);
         // the file gives back the same land
-        let land = Land { height: new.height.data.clone(), worn: vec![0.5; new.height.data.len()], lines: vec![(3.4, new.trails[0].clone())] };
+        let land = Land { ecology: new.ecology.clone(), height: new.height.data.clone(), worn: vec![0.5; new.height.data.len()], lines: vec![(3.4, new.trails[0].clone())] };
         let back = Land::from_bytes(&land.to_bytes(), land.height.len()).expect("read back");
+        assert_eq!(back.ecology, land.ecology);
         assert_eq!((back.height, back.worn, back.lines), (land.height, land.worn, land.lines));
     }
 }

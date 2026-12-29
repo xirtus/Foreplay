@@ -472,7 +472,7 @@ struct WheelNode {
 /// - Multi-day wakes land in `overflow` and are promoted lazily only when
 ///   `min_overflow_tick` enters the active wheel window.
 /// - `disrupted` bitset flags immediate interrupts that bypass sleep-ahead.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PhaseWheel {
     slots: usize,
     mask: usize,
@@ -847,6 +847,30 @@ impl PhaseWheel {
         // collide with buckets in `old_tick..=target_tick` and fire a day early.
         emitted += self.promote_overflow(target_tick, target_s, out);
         emitted
+    }
+
+    /// Drains every live wake from all ring buckets and `overflow` into `out`,
+    /// preserving exact `at_s` timestamps and resetting `overflow` state.
+    pub fn drain_all_live(&mut self, out: &mut Vec<DueWake>) -> usize {
+        let mut emitted = 0usize;
+        for slot in 0..self.slots {
+            emitted += self.drain_bucket(slot, out);
+        }
+        let mut overflow_emitted = 0usize;
+        for entry in self.overflow.drain(..) {
+            if self.stamps[entry.agent as usize] == entry.stamp {
+                out.push(DueWake {
+                    agent_id: entry.agent,
+                    at_s: entry.at_s,
+                });
+                overflow_emitted += 1;
+            } else {
+                self.stale_skips += 1;
+            }
+        }
+        self.min_overflow_tick = u64::MAX;
+        self.live_pops += overflow_emitted as u64;
+        emitted + overflow_emitted
     }
 }
 
