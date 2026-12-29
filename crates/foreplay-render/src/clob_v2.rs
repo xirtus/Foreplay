@@ -67,6 +67,435 @@ pub const FPCINE01_MAGIC: [u8; 8] = *b"FPCINE01";
 /// Exact serialized size of a paired `FPCINE01` + `CLOB` v2 cartridge (`14,244 B <= 16,384 B`).
 pub const PAIRED_CARTRIDGE_BYTES: usize = FPCINE01_CARTRIDGE_BYTES + CLOB_V2_TOTAL_BYTES;
 
+/// Number of `CLOB` v2 optical sections actively lowered into the live GPU uniform.
+pub const CLOB_V2_LIVE_GPU_SIGNALS: usize = 10;
+
+/// Bit flags for [`ClobV2GpuParams::active_signal_mask`] identifying active non-neutral signals.
+pub const CLOB_V2_SIGNAL_ASPECT_VIGNETTE: u32 = 1 << 0;
+pub const CLOB_V2_SIGNAL_SHADOW_FLOOR: u32 = 1 << 1;
+pub const CLOB_V2_SIGNAL_TEMPORAL_GRAIN_PSD: u32 = 1 << 2;
+pub const CLOB_V2_SIGNAL_SPATIAL_PSD_BETA: u32 = 1 << 3;
+pub const CLOB_V2_SIGNAL_HIGHLIGHT_CHROMA: u32 = 1 << 4;
+pub const CLOB_V2_SIGNAL_GATE_WEAVE_PSD: u32 = 1 << 5;
+pub const CLOB_V2_SIGNAL_RADIAL_MTF_CA: u32 = 1 << 6;
+pub const CLOB_V2_SIGNAL_MOFFAT_GLARE: u32 = 1 << 7;
+pub const CLOB_V2_SIGNAL_CLARITY_TENSOR_DOG: u32 = 1 << 8;
+pub const CLOB_V2_SIGNAL_KEY_LIGHT_DIPOLE: u32 = 1 << 9;
+
+/// All 10 live GPU optical signal bits combined (`0x03FF`).
+pub const CLOB_V2_SIGNAL_ALL_LIVE: u32 = (1 << CLOB_V2_LIVE_GPU_SIGNALS) - 1;
+
+/// Aligned 160-byte std140/WGSL uniform layout distilled from [`ClobV2`] covering
+/// 10 of 12 real optical signals on GPU:
+/// 1. `aspect_vignette` (radial polynomial + RGB edge tint)
+/// 2. `shadow_floor` (black/noise floor lift + shadow toe curve)
+/// 3. `temporal_grain_psd` (luma-band temporal grain scale)
+/// 4. `spatial_psd_beta` (spatial `1/f^beta` grain clump/scale modulation)
+/// 5. `highlight_chroma_path` (highlight roll-off tint + desaturation)
+/// 6. `gate_weave_psd` (deterministic per-frame sub-pixel UV weave `(dx, dy)`)
+/// 7. `radial_mtf_ca` (radial lateral R/B chromatic aberration + edge MTF softness)
+/// 8. `moffat_glare` (physical veiling glare floor + quarter-res Moffat halo weighting)
+/// 9. `clarity_tensor` (4-band spatial Difference-of-Gaussians local micro-contrast)
+/// 10. `key_light_dipole` (directional frame vertical/horizontal optical lighting tilt)
+///
+/// Bound at `@group(0) @binding(15)` and strictly gated by `CINEMA_GPU_FLAG_CLOB_V2`
+/// (`1 << 8`) so leaving it unset produces bit-exact baseline `FPCINE01` output.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ClobV2GpuParams {
+    /// Selected-aspect radial vignette polynomial `[c0, c1, c2, c3]`.
+    pub vignette: [f32; 4],
+    /// Selected-aspect radial RGB edge tint `[rt, gt, bt, 0.0]`.
+    pub vignette_tint: [f32; 4],
+    /// Shadow toe descriptor `[floor_lift_srgb, toe_exp, toe_slope_boost, 0.0]`.
+    pub shadow_toe: [f32; 4],
+    /// `[spatial_beta_scale, temporal_grain_scale, spatial_beta_clump, grain_chroma_mix]`
+    /// (`temporal_grain_psd` + `spatial_psd_beta`).
+    pub grain_clarity: [f32; 4],
+    /// Highlight chroma roll-off `[tint_r, tint_g, tint_b, desat_amt]`.
+    pub highlight_chroma: [f32; 4],
+    /// Gate weave PSD `[amp_x_px, amp_y_px, freq_x_rad, freq_y_rad]`.
+    pub gate_weave: [f32; 4],
+    /// Radial lens optics `[ca_radial_uv, edge_mtf_softness, edge_mtf_radius_px, 0.0]`.
+    pub mtf_ca: [f32; 4],
+    /// Moffat glare `[veil_floor_lin, halo_weight, alpha_qpx, beta_exp]`.
+    pub moffat_glare: [f32; 4],
+    /// Spatial DoG local micro-contrast gain across 4 luminance bands `[shadow, low_mid, high_mid, highlight]`.
+    pub clarity_dog_bands: [f32; 4],
+    /// Directional optical dipole & grain band multipliers `[horiz_tilt, vert_tilt, grain_shadow_mult, grain_hi_mult]`.
+    pub dipole_grain_bands: [f32; 4],
+}
+
+const _: () = assert!(core::mem::size_of::<ClobV2GpuParams>() == 160);
+const _: () = assert!(core::mem::size_of::<ClobV2GpuParams>() % 16 == 0);
+const _: () = assert!(core::mem::align_of::<ClobV2GpuParams>() == 4);
+
+impl Default for ClobV2GpuParams {
+    fn default() -> Self {
+        Self::neutral()
+    }
+}
+
+impl ClobV2GpuParams {
+    /// Exact mathematical identity uniform (zero shift, zero CA, zero veil, zero DoG, unit vignette/grain).
+    #[must_use]
+    pub const fn neutral() -> Self {
+        Self {
+            vignette: [1.0, 0.0, 0.0, 0.0],
+            vignette_tint: [0.0, 0.0, 0.0, 0.0],
+            shadow_toe: [0.0, 2.5, 0.0, 0.0],
+            grain_clarity: [1.0, 1.0, 0.38, 0.28],
+            highlight_chroma: [0.0, 0.0, 0.0, 0.0],
+            gate_weave: [0.0, 0.0, 0.0, 0.0],
+            mtf_ca: [0.0, 0.0, 0.0, 0.0],
+            moffat_glare: [0.0, 0.0, 1.5, 2.5],
+            clarity_dog_bands: [0.0, 0.0, 0.0, 0.0],
+            dipole_grain_bands: [0.0, 0.0, 1.0, 1.0],
+        }
+    }
+
+    #[inline]
+    fn fin(v: f32, fallback: f32) -> f32 {
+        if v.is_finite() { v } else { fallback }
+    }
+
+    /// Distill a [`ClobV2`] cartridge into [`ClobV2GpuParams`] targeting standard `16:9` aspect.
+    #[must_use]
+    pub fn from_clob_v2(clob: &ClobV2) -> Self {
+        Self::from_clob_v2_for_aspect(clob, 16.0 / 9.0)
+    }
+
+    /// Distill a [`ClobV2`] cartridge into [`ClobV2GpuParams`] selecting the closest aspect vignette slot.
+    #[must_use]
+    pub fn from_clob_v2_for_aspect(clob: &ClobV2, aspect: f32) -> Self {
+        let target_aspect = if aspect.is_finite() && aspect > 0.1 {
+            aspect
+        } else {
+            16.0 / 9.0
+        };
+
+        // 1. Nearest aspect slot radial vignette polynomial + RGB edge tint.
+        let av = &clob.aspect_vignette;
+        let mut best_slot = 0_usize;
+        let mut best_dist = f32::INFINITY;
+        for slot in 0..3_usize {
+            let slot_aspect = Self::fin(av[slot * 8], 0.0);
+            if slot_aspect > 0.1 {
+                let d = (slot_aspect - target_aspect).abs();
+                if d < best_dist {
+                    best_dist = d;
+                    best_slot = slot;
+                }
+            }
+        }
+        let sb = best_slot * 8;
+        let vignette = [
+            Self::fin(av[sb + 1], 1.0).clamp(0.25, 2.0),
+            Self::fin(av[sb + 2], 0.0).clamp(-2.0, 2.0),
+            Self::fin(av[sb + 3], 0.0).clamp(-2.0, 2.0),
+            Self::fin(av[sb + 4], 0.0).clamp(-2.0, 2.0),
+        ];
+        let vignette_tint = [
+            Self::fin(av[sb + 5], 0.0).clamp(-0.5, 0.5),
+            Self::fin(av[sb + 6], 0.0).clamp(-0.5, 0.5),
+            Self::fin(av[sb + 7], 0.0).clamp(-0.5, 0.5),
+            0.0,
+        ];
+
+        // 2. Shadow floor & toe lift (exact 0.0 lift for neutral floor_u16=0, slopes=1).
+        let sf = &clob.shadow_floor;
+        let floor_lin = (sf.floor_u16 as f32 / 65_535.0).clamp(0.0, 0.20);
+        let floor_lift_srgb = if floor_lin <= 0.003_130_8 {
+            floor_lin * 12.92
+        } else {
+            1.055 * floor_lin.powf(1.0 / 2.4) - 0.055
+        }
+        .clamp(0.0, 0.25);
+        let toe_ev = Self::fin(sf.toe_ev, -6.0).clamp(-32.0, 16.0);
+        let toe_exp = (2.5 + (toe_ev + 6.0) * 0.15).clamp(1.25, 4.0);
+        let slope_avg = (Self::fin(sf.slopes[0], 1.0)
+            + Self::fin(sf.slopes[1], 1.0)
+            + Self::fin(sf.slopes[2], 1.0)
+            + Self::fin(sf.slopes[3], 1.0))
+            * 0.25;
+        let toe_slope_boost = ((1.0 - slope_avg).clamp(-0.25, 0.25) * 0.08).max(0.0);
+        let shadow_toe = [floor_lift_srgb, toe_exp, toe_slope_boost, 0.0];
+
+        // 3 & 4. Temporal grain PSD (3 luma bands x 4 radial x 2 lags) + spatial 1/f^beta clumping.
+        let band_mean = |start: usize| -> f32 {
+            let mut s = 0.0_f32;
+            for i in 0..8_usize {
+                s += Self::fin(clob.temporal_grain_psd[start + i], 0.0).max(0.0);
+            }
+            s * 0.125
+        };
+        let shadow_psd = band_mean(0);
+        let mid_psd = band_mean(8);
+        let hi_psd = band_mean(16);
+        let t_mean = (shadow_psd + mid_psd + hi_psd) * (1.0 / 3.0);
+        let temporal_scale = (1.0 + t_mean * 2.0).clamp(0.25, 2.5);
+        let grain_shadow_mult = if t_mean > 1e-6 {
+            (shadow_psd / t_mean).clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        let grain_hi_mult = if t_mean > 1e-6 {
+            (hi_psd / t_mean).clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+
+        let mut beta_sum = 0.0_f32;
+        let mut beta_ch_sum = [0.0_f32; 3];
+        let mut beta_cnt = 0_u32;
+        for (idx, chunk) in clob.spatial_psd_beta.chunks_exact(3).enumerate() {
+            let b = Self::fin(chunk[0], 0.0);
+            beta_sum += b;
+            beta_ch_sum[idx % 3] += b;
+            beta_cnt += 1;
+        }
+        let beta_mean = if beta_cnt > 0 {
+            beta_sum / (beta_cnt as f32)
+        } else {
+            0.0
+        };
+        let beta_scale = (1.0 + (-beta_mean).clamp(0.0, 3.0) * 0.08).clamp(0.75, 1.35);
+        let spatial_beta_clump = (0.38 + (-beta_mean).clamp(0.0, 3.0) * 0.10).clamp(0.15, 0.75);
+        let ch_div = (beta_cnt / 3).max(1) as f32;
+        let b_r = beta_ch_sum[0] / ch_div;
+        let b_g = beta_ch_sum[1] / ch_div;
+        let b_b = beta_ch_sum[2] / ch_div;
+        let ch_spread = (b_r.max(b_g).max(b_b) - b_r.min(b_g).min(b_b)).clamp(0.0, 2.0);
+        // Exact 0.28 neutral chroma mix matching baseline emulsion_dye_cloud_grain.
+        let grain_chroma_mix = (0.28 + ch_spread * 0.08).clamp(0.15, 0.45);
+
+        // 5. Highlight chroma roll-off path (upper 8 luminance bins: 8..16).
+        let mut du_sum = 0.0_f32;
+        let mut dv_sum = 0.0_f32;
+        let mut sl_sum = 0.0_f32;
+        for bin in 8..16_usize {
+            let base = bin * 4;
+            du_sum += Self::fin(clob.highlight_chroma_path[base], 0.0);
+            dv_sum += Self::fin(clob.highlight_chroma_path[base + 1], 0.0);
+            sl_sum += Self::fin(clob.highlight_chroma_path[base + 2], 0.0);
+        }
+        let du_mean = du_sum * 0.125;
+        let dv_mean = dv_sum * 0.125;
+        let sl_mean = sl_sum * 0.125;
+        let tint_r = (du_mean * 1.6 - dv_mean * 0.4).clamp(-0.15, 0.15);
+        let tint_g = (-du_mean * 0.4 + dv_mean * 0.25).clamp(-0.15, 0.15);
+        let tint_b = (-du_mean * 1.1 - dv_mean * 1.2).clamp(-0.15, 0.15);
+        let desat_amt = (-sl_mean).clamp(0.0, 0.35);
+        let highlight_chroma = [tint_r, tint_g, tint_b, desat_amt];
+
+        // 6. Gate weave PSD (12 frequency bins x 3 axes -> RMS px amplitude & peak angular freq).
+        let mut px_pow = 0.0_f32;
+        let mut py_pow = 0.0_f32;
+        let mut peak_x_bin = 0_usize;
+        let mut peak_y_bin = 0_usize;
+        let mut peak_x_val = 0.0_f32;
+        let mut peak_y_val = 0.0_f32;
+        for fb in 0..12_usize {
+            let vx = Self::fin(clob.gate_weave_psd[fb * 3], 0.0).max(0.0);
+            let vy = Self::fin(clob.gate_weave_psd[fb * 3 + 1], 0.0).max(0.0);
+            px_pow += vx;
+            py_pow += vy;
+            if vx > peak_x_val {
+                peak_x_val = vx;
+                peak_x_bin = fb;
+            }
+            if vy > peak_y_val {
+                peak_y_val = vy;
+                peak_y_bin = fb;
+            }
+        }
+        let amp_x_px = px_pow.sqrt().clamp(0.0, 4.0);
+        let amp_y_px = py_pow.sqrt().clamp(0.0, 4.0);
+        let freq_x_rad = if amp_x_px > 1e-6 {
+            core::f32::consts::TAU * ((peak_x_bin as f32 + 1.0) / 24.0)
+        } else {
+            0.0
+        };
+        let freq_y_rad = if amp_y_px > 1e-6 {
+            core::f32::consts::TAU * ((peak_y_bin as f32 + 1.0) / 24.0)
+        } else {
+            0.0
+        };
+        let gate_weave = [amp_x_px, amp_y_px, freq_x_rad, freq_y_rad];
+
+        // 7. Radial MTF edge softness & lateral chromatic aberration (`radial_mtf_ca`).
+        let ca = |r: usize| Self::fin(clob.radial_mtf_ca[60 + r], 0.0).clamp(-1.0, 1.0);
+        let ca_raw = 0.10 * ca(1) + 0.20 * ca(2) + 0.35 * ca(3) + 0.35 * ca(4);
+        let ca_radial_uv = (ca_raw * 0.5).clamp(-0.025, 0.025);
+        let ring_mtf = |r: usize| -> f32 {
+            let mut sum = 0.0_f32;
+            for ch in 0..3_usize {
+                sum += Self::fin(clob.radial_mtf_ca[r * 12 + ch * 4], 1.0).clamp(0.0, 2.0);
+            }
+            sum * (1.0 / 3.0)
+        };
+        let inner_mtf = ring_mtf(0).max(1e-4);
+        let outer_mtf = 0.45 * ring_mtf(3) + 0.55 * ring_mtf(4);
+        let mtf_drop = (1.0 - outer_mtf / inner_mtf).clamp(0.0, 0.85);
+        let edge_mtf_softness = if mtf_drop > 1e-4 { mtf_drop } else { 0.0 };
+        let edge_mtf_radius_px = if edge_mtf_softness > 0.0 {
+            (0.75 + edge_mtf_softness * 2.25).clamp(0.75, 3.0)
+        } else {
+            0.0
+        };
+        let mtf_ca = [ca_radial_uv, edge_mtf_softness, edge_mtf_radius_px, 0.0];
+
+        // 8. Physical Moffat glare veil floor + wing halo weighting (`moffat_glare`).
+        let mg = &clob.moffat_glare;
+        let veil_raw = Self::fin(mg[18], 0.0).max(0.0);
+        // Scale normalized veil floor into physical linear HDR veiling glare (~-11..-8 EV under AgX).
+        let veil_floor_lin = (veil_raw * 0.0025).clamp(0.0, 0.0035);
+        let avg_amp = ((Self::fin(mg[0], 0.0).max(0.0)
+            + Self::fin(mg[6], 0.0).max(0.0)
+            + Self::fin(mg[12], 0.0).max(0.0))
+            * (1.0 / 3.0))
+            .max(0.0);
+        let avg_alpha = ((Self::fin(mg[1], 0.0).max(0.0)
+            + Self::fin(mg[7], 0.0).max(0.0)
+            + Self::fin(mg[13], 0.0).max(0.0))
+            * (1.0 / 3.0))
+            .max(0.0);
+        let avg_beta = ((Self::fin(mg[2], 0.0).max(0.0)
+            + Self::fin(mg[8], 0.0).max(0.0)
+            + Self::fin(mg[14], 0.0).max(0.0))
+            * (1.0 / 3.0))
+            .max(0.0);
+        let avg_tail = ((Self::fin(mg[5], 0.0).clamp(0.0, 1.0)
+            + Self::fin(mg[11], 0.0).clamp(0.0, 1.0)
+            + Self::fin(mg[17], 0.0).clamp(0.0, 1.0))
+            * (1.0 / 3.0))
+            .clamp(0.0, 1.0);
+        let (halo_weight, alpha_qpx, beta_exp) = if avg_amp <= 1e-6 && avg_tail <= 1e-6 {
+            (0.0, 1.5, 2.5)
+        } else {
+            let beta = if avg_beta > 0.5 {
+                avg_beta.clamp(1.2, 6.0)
+            } else {
+                2.5
+            };
+            let hw = (avg_tail * 1.2 + (avg_amp / (1.0 + avg_amp)) * (2.5 / beta) * 0.45)
+                .clamp(0.0, 1.5);
+            let aq = if avg_alpha > 1e-4 {
+                (avg_alpha * 6.0).clamp(0.75, 6.0)
+            } else {
+                2.0
+            };
+            (hw, aq, beta)
+        };
+        let moffat_glare = [veil_floor_lin, halo_weight, alpha_qpx, beta_exp];
+
+        // 9. Clarity tensor 4-band spatial DoG micro-contrast gains (`clarity_tensor`).
+        //    Symmetric zero-median distributions (p50 == 0, p10 == -p90) yield exact 0.0 gain.
+        let mut clarity_dog_bands = [0.0_f32; 4];
+        for bin in 0..4_usize {
+            let mut p50_sum = 0.0_f32;
+            let mut skew_sum = 0.0_f32;
+            for oct in 0..4_usize {
+                let base = oct * 12 + bin * 3;
+                let p10 = Self::fin(clob.clarity_tensor[base], 0.0);
+                let p50 = Self::fin(clob.clarity_tensor[base + 1], 0.0);
+                let p90 = Self::fin(clob.clarity_tensor[base + 2], 0.0);
+                p50_sum += p50;
+                skew_sum += (p90 + p10) * 0.5;
+            }
+            let p50_avg = p50_sum * 0.25;
+            let skew_avg = skew_sum * 0.25;
+            clarity_dog_bands[bin] = (p50_avg * 1.6 + skew_avg * 0.8).clamp(-0.65, 0.65);
+        }
+        let grain_clarity = [
+            beta_scale,
+            temporal_scale,
+            spatial_beta_clump,
+            grain_chroma_mix,
+        ];
+
+        // 10. Key-light optical dipole vertical/horizontal directional shading tilt.
+        let vert_tilt = Self::fin(clob.key_light_dipole[64], 0.0).clamp(-2.0, 2.0);
+        let horiz_tilt = Self::fin(clob.key_light_dipole[65], 0.0).clamp(-2.0, 2.0);
+        let dipole_grain_bands = [horiz_tilt, vert_tilt, grain_shadow_mult, grain_hi_mult];
+
+        Self {
+            vignette,
+            vignette_tint,
+            shadow_toe,
+            grain_clarity,
+            highlight_chroma,
+            gate_weave,
+            mtf_ca,
+            moffat_glare,
+            clarity_dog_bands,
+            dipole_grain_bands,
+        }
+    }
+
+    /// True when the spatial DoG clarity filter requires quarter-res `dir_tex`.
+    #[must_use]
+    pub fn needs_clarity_aux(&self) -> bool {
+        self.clarity_dog_bands.iter().any(|&v| v.abs() > 1e-5)
+    }
+
+    /// True when the physical Moffat glare wing halo requires quarter-res blur passes.
+    #[must_use]
+    pub fn needs_moffat_blur(&self) -> bool {
+        self.moffat_glare[1] > 1e-5
+    }
+
+    /// Bitmask of the 10 live GPU optical signals that depart from neutral identity.
+    #[must_use]
+    pub fn active_signal_mask(&self) -> u32 {
+        let mut mask = 0_u32;
+        if (self.vignette[0] - 1.0).abs() > 1e-5
+            || self.vignette[1].abs() > 1e-5
+            || self.vignette[2].abs() > 1e-5
+            || self.vignette[3].abs() > 1e-5
+            || self.vignette_tint[0].abs() > 1e-5
+            || self.vignette_tint[1].abs() > 1e-5
+            || self.vignette_tint[2].abs() > 1e-5
+        {
+            mask |= CLOB_V2_SIGNAL_ASPECT_VIGNETTE;
+        }
+        if self.shadow_toe[0] > 1e-6 || self.shadow_toe[2] > 1e-6 {
+            mask |= CLOB_V2_SIGNAL_SHADOW_FLOOR;
+        }
+        if (self.grain_clarity[1] - 1.0).abs() > 1e-5
+            || (self.dipole_grain_bands[2] - 1.0).abs() > 1e-5
+            || (self.dipole_grain_bands[3] - 1.0).abs() > 1e-5
+        {
+            mask |= CLOB_V2_SIGNAL_TEMPORAL_GRAIN_PSD;
+        }
+        if (self.grain_clarity[0] - 1.0).abs() > 1e-5
+            || (self.grain_clarity[2] - 0.38).abs() > 1e-5
+            || (self.grain_clarity[3] - 0.28).abs() > 1e-5
+        {
+            mask |= CLOB_V2_SIGNAL_SPATIAL_PSD_BETA;
+        }
+        if self.highlight_chroma.iter().any(|&v| v.abs() > 1e-5) {
+            mask |= CLOB_V2_SIGNAL_HIGHLIGHT_CHROMA;
+        }
+        if self.gate_weave[0] > 1e-6 || self.gate_weave[1] > 1e-6 {
+            mask |= CLOB_V2_SIGNAL_GATE_WEAVE_PSD;
+        }
+        if self.mtf_ca[0].abs() > 1e-6 || self.mtf_ca[1] > 1e-5 {
+            mask |= CLOB_V2_SIGNAL_RADIAL_MTF_CA;
+        }
+        if self.moffat_glare[0] > 1e-6 || self.moffat_glare[1] > 1e-5 {
+            mask |= CLOB_V2_SIGNAL_MOFFAT_GLARE;
+        }
+        if self.needs_clarity_aux() {
+            mask |= CLOB_V2_SIGNAL_CLARITY_TENSOR_DOG;
+        }
+        if self.dipole_grain_bands[0].abs() > 1e-5 || self.dipole_grain_bands[1].abs() > 1e-5 {
+            mask |= CLOB_V2_SIGNAL_KEY_LIGHT_DIPOLE;
+        }
+        mask
+    }
+}
+
 /// IEEE 802.3 CRC-32 reflected polynomial.
 const CRC32_IEEE_POLY: u32 = 0xEDB8_8320;
 
@@ -404,6 +833,18 @@ impl ClobV2 {
     #[must_use]
     pub const fn combined_sram_bytes() -> usize {
         COMBINED_FPCINE01_CLOB_V2_BYTES
+    }
+
+    /// Distill this cartridge into the 160-byte aligned GPU uniform (`16:9` default aspect).
+    #[must_use]
+    pub fn to_gpu_params(&self) -> ClobV2GpuParams {
+        ClobV2GpuParams::from_clob_v2(self)
+    }
+
+    /// Distill this cartridge into the 160-byte aligned GPU uniform for a target viewport aspect ratio.
+    #[must_use]
+    pub fn to_gpu_params_for_aspect(&self, aspect: f32) -> ClobV2GpuParams {
+        ClobV2GpuParams::from_clob_v2_for_aspect(self, aspect)
     }
 
     /// Validate finiteness and physical domain bounds across all sections.
@@ -1124,6 +1565,122 @@ mod tests {
         assert_eq!(
             decode_paired_bytes(&bad_paired),
             Err(ClobV2Error::InvalidFpcine01Magic { got: *b"XPCINE01" })
+        );
+    }
+
+    #[test]
+    fn clob_v2_gpu_params_10_of_12_alignment_neutral_and_signal_extraction() {
+        assert_eq!(core::mem::size_of::<ClobV2GpuParams>(), 160);
+        assert_eq!(core::mem::size_of::<ClobV2GpuParams>() % 16, 0);
+        assert_eq!(CLOB_V2_LIVE_GPU_SIGNALS, 10);
+
+        let neutral_gpu = ClobV2::neutral_identity().to_gpu_params();
+        assert_eq!(neutral_gpu, ClobV2GpuParams::neutral());
+        assert_eq!(neutral_gpu.active_signal_mask(), 0);
+        assert!(!neutral_gpu.needs_clarity_aux());
+        assert!(!neutral_gpu.needs_moffat_blur());
+
+        // Populate all 10 live GPU sections with physically meaningful signals.
+        let mut c = ClobV2::neutral_identity();
+        c.aspect_vignette[2] = -0.25;
+        c.aspect_vignette[5] = 0.05;
+        // Also populate slot 2 (2.39 anamorphic) differently to test aspect selection.
+        c.aspect_vignette[16] = 2.39;
+        c.aspect_vignette[17] = 1.0;
+        c.aspect_vignette[18] = -0.45;
+        c.shadow_floor.floor_u16 = 384;
+        c.shadow_floor.slopes = [0.6, 0.75, 0.9, 1.0];
+        for i in 0..8 {
+            c.temporal_grain_psd[i] = 0.24;
+            c.temporal_grain_psd[8 + i] = 0.12;
+            c.temporal_grain_psd[16 + i] = 0.06;
+        }
+        for chunk in c.spatial_psd_beta.chunks_exact_mut(3) {
+            chunk[0] = -1.75;
+        }
+        for bin in 8..16 {
+            c.highlight_chroma_path[bin * 4] = 0.03;
+            c.highlight_chroma_path[bin * 4 + 2] = -0.2;
+        }
+        // Gate weave PSD: peak in bin 2 for x and bin 5 for y.
+        c.gate_weave_psd[2 * 3] = 0.36;
+        c.gate_weave_psd[5 * 3 + 1] = 0.25;
+        // Radial MTF drop at outer rings + lateral CA shift.
+        for ch in 0..3 {
+            c.radial_mtf_ca[3 * 12 + ch * 4] = 0.70;
+            c.radial_mtf_ca[4 * 12 + ch * 4] = 0.55;
+        }
+        c.radial_mtf_ca[63] = 0.008;
+        c.radial_mtf_ca[64] = 0.012;
+        // Moffat glare veil + wing energy.
+        for ch in 0..3 {
+            c.moffat_glare[ch * 6] = 0.8;
+            c.moffat_glare[ch * 6 + 1] = 0.35;
+            c.moffat_glare[ch * 6 + 2] = 2.1;
+            c.moffat_glare[ch * 6 + 5] = 0.22;
+        }
+        c.moffat_glare[18] = 0.08;
+        // Clarity tensor across all 4 luma bands.
+        for oct in 0..4 {
+            for bin in 0..4 {
+                let base = oct * 12 + bin * 3;
+                c.clarity_tensor[base] = -0.08;
+                c.clarity_tensor[base + 1] = 0.10;
+                c.clarity_tensor[base + 2] = 0.24;
+            }
+        }
+        // Key light dipole tilt.
+        c.key_light_dipole[64] = 0.45;
+        c.key_light_dipole[65] = -0.30;
+
+        let gpu = c.to_gpu_params();
+        assert_eq!(
+            gpu.active_signal_mask(),
+            CLOB_V2_SIGNAL_ALL_LIVE,
+            "expected all 10 live GPU signals active, got mask {:#06x}",
+            gpu.active_signal_mask()
+        );
+        assert!(gpu.needs_clarity_aux());
+        assert!(gpu.needs_moffat_blur());
+        assert!(gpu.gate_weave[0] > 0.5 && gpu.gate_weave[1] > 0.4);
+        assert!(gpu.mtf_ca[0] > 0.002 && gpu.mtf_ca[1] > 0.3);
+        assert!(gpu.moffat_glare[0] > 1e-4 && gpu.moffat_glare[1] > 0.2);
+        assert!(gpu.clarity_dog_bands.iter().all(|&v| v > 0.1));
+        assert!((gpu.dipole_grain_bands[0] - (-0.30)).abs() < 1e-5);
+        assert!((gpu.dipole_grain_bands[1] - 0.45).abs() < 1e-5);
+        assert!(gpu.dipole_grain_bands[2] > gpu.dipole_grain_bands[3]);
+
+        // Aspect selection picks slot 2 for 2.39 scope aspect.
+        let scope = c.to_gpu_params_for_aspect(2.39);
+        assert!((scope.vignette[1] - (-0.45)).abs() < 1e-5);
+
+        // Symmetric zero-median clarity distribution (p10 = -0.1, p50 = 0.0, p90 = +0.1)
+        // must produce exact 0.0 DoG gain (no positive bias from symmetric spread).
+        let mut sym_clarity = ClobV2::neutral_identity();
+        for oct in 0..4 {
+            for bin in 0..4 {
+                let base = oct * 12 + bin * 3;
+                sym_clarity.clarity_tensor[base] = -0.12;
+                sym_clarity.clarity_tensor[base + 1] = 0.0;
+                sym_clarity.clarity_tensor[base + 2] = 0.12;
+            }
+        }
+        let sym_gpu = sym_clarity.to_gpu_params();
+        assert_eq!(sym_gpu.clarity_dog_bands, [0.0; 4]);
+        assert!(!sym_gpu.needs_clarity_aux());
+
+        // Non-finite fields must never leak NaN/Inf into the GPU uniform.
+        let mut poison = c;
+        poison.gate_weave_psd[0] = f32::NAN;
+        poison.radial_mtf_ca[64] = f32::INFINITY;
+        poison.moffat_glare[18] = f32::NEG_INFINITY;
+        poison.clarity_tensor[1] = f32::NAN;
+        poison.key_light_dipole[64] = f32::INFINITY;
+        let safe = poison.to_gpu_params();
+        let raw_floats: &[f32] = bytemuck::cast_slice(bytemuck::bytes_of(&safe));
+        assert!(
+            raw_floats.iter().all(|v| v.is_finite()),
+            "ClobV2GpuParams must never emit non-finite f32 lanes"
         );
     }
 }
