@@ -2853,6 +2853,7 @@ mod tests {
         for spawn in ["soccer", "hacky", "hockey", "roller"].into_iter().filter(|s| s.contains(&only)) {
             let mut g = IslandGame::new(scene(), spawn);
             assert!(g.alive.games.all.iter().any(|g| g.name.starts_with(spawn)), "no place for {spawn}");
+            g.alive.games.wait_ready(g.avatar.pos);
             let mut t = 0.0;
             let body = super::super::people::GamePerson::named(super::super::people::PLAYER, 300).unwrap();
             g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
