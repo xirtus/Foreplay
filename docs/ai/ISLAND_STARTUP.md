@@ -5,7 +5,9 @@ plugin selection and initial graphics. [IslandStart](../../crates/foreplay-showc
 coordinates preparation for the window, script runner and embedded host.
 The same terrain, motion, cloth, lighting and rendering systems produce
 the first frame. The work that can overlap starts as soon as its inputs
-are known.
+are known. The desktop event loop keeps the surface hidden until the
+scene is ready. It handles the adapter, input and presentation while a
+worker prepares the game. The timing probe includes this hidden interval.
 
 1. Resolve the graphics and plugin choices. Start the selected player's
    full Genny fitting and the original material arrays while building land.
@@ -20,8 +22,11 @@ are known.
    order, the complete mip chains, and every instance and shadow range.
    Graphics settings still decide what is drawn.
 4. Release upload-only CPU copies after the renderer and colliders have
-   consumed them. Gameplay retains the layout. Wait for the first fitted
-   outfit before exposing the player. Roster changes continue to stream.
+   consumed them. Drop the large static meshes before building the water
+   acceleration structures. Gameplay retains the layout. Wait for the first
+   fitted outfit before exposing the player. Cached NPC outfits can arrive
+   while other actors wait for a new fitting. A change of clothes cancels
+   delivery of the previous choice.
    Only the game-owned upload is consumed. A caller building a renderer
    from a borrowed scene can still inspect or reuse that scene.
 

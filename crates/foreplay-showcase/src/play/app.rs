@@ -589,6 +589,7 @@ pub fn run_window<G: Game + 'static>(_scene: Arc<Scene>, _game: G, _cfg: WindowC
 /// pressed twice (first Esc releases the cursor and shows the graphics
 /// settings, a click plays on).
 pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConfig) -> Result<(), String> {
+    crate::gpu_skin::enable_from_env();
     let settings = cfg.graphics;
     open_window(cfg, move |device, queue| {
         let renderer = Renderer::try_with_device(device, queue, &scene, settings)?;
@@ -603,6 +604,8 @@ pub(crate) fn run_window_with<G: Game + Send + 'static>(
     cfg: WindowConfig,
     open: impl FnOnce(std::sync::mpsc::Receiver<(wgpu::Device, wgpu::Queue)>) -> Result<(Renderer, G), String> + Send + 'static,
 ) -> Result<(), String> {
+    // Choose the same skinning mode before either startup path can run.
+    crate::gpu_skin::enable_from_env();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let worker = std::thread::Builder::new().name("island-start".into()).stack_size(16 << 20)
         .spawn(move || open(rx)).map_err(|e| format!("game startup: {e}"))?;
@@ -617,7 +620,6 @@ fn open_window<G: Game + 'static>(
     cfg: WindowConfig,
     open: impl FnOnce(wgpu::Device, wgpu::Queue) -> Result<Opening<G>, String> + 'static,
 ) -> Result<(), String> {
-    crate::gpu_skin::enable_from_env();
     let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
     el.set_control_flow(ControlFlow::Poll);
     let dynres = DynRes::new(cfg.budget_ms.unwrap_or(16.7), cfg.min_scale, cfg.render_scale);
