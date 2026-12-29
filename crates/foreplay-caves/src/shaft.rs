@@ -40,6 +40,14 @@ struct Shaft {
     steps: [(f32, f32); 2],
 }
 
+struct LayerShaft {
+    c: Vec2,
+    r: f32,
+    past: f32,
+    w: f32,
+    neck_ds: f32,
+}
+
 struct Bundle {
     kind: Growth,
     len: f32,
@@ -190,11 +198,12 @@ impl Bundle {
         }
     }
 
-    /// Distance to the calcite (positive outside) at `q` beside and `s` along the growth, and how
-    /// deep in a crease the point lies, 0..1.
-    fn at(&self, q: Vec2, s: f32, band: f32) -> (f32, f32) {
-        let mut d = f32::INFINITY;
-        let mut crease = 0.0f32;
+    /// Precomputed per-`y` slice data for every shaft in the bundle: `middle()`, `trunk()`,
+    /// `radius()`, `powf()`, `expf()`, and `noise()` depend only on `s`, not `(x, z)`.
+    fn layer_shafts(&self, s: f32) -> (Vec<LayerShaft>, Option<(Vec2, Vec2)>) {
+        let neck = 0.86 * self.len;
+        let mut head = None;
+        let mut out = Vec::with_capacity(self.shafts.len());
         let mut thick = self.r;
         for (k, sh) in self.shafts.iter().enumerate() {
             let along = if sh.back { self.len - s } else { s };
@@ -226,29 +235,61 @@ impl Bundle {
                 // a run swells out of the shaft it leaves
                 sh.radius(self.kind, t) * smooth(-0.25, 0.10, t)
             };
-            let out = q.distance(c) - r;
             let past = (along - u).abs();
-            let e = if past > 0.0 {
-                Vec2::new(out.max(0.0), past).length() + out.min(0.0) * 0.2
+            if k == 0 {
+                thick = r;
+                if self.kind == Growth::Stalagmite && s > neck {
+                    let size = Vec2::new(self.trunk(neck), self.len - neck);
+                    head = Some((size, size * size));
+                }
+            }
+            out.push(LayerShaft {
+                c,
+                r,
+                past,
+                w: (0.7 * r.min(thick)).max(0.004),
+                neck_ds: s - neck,
+            });
+        }
+        (out, head)
+    }
+
+    /// Distance to the calcite (positive outside) using precomputed per-`y` shaft data.
+    #[inline]
+    fn at_layer(
+        &self,
+        q: Vec2,
+        s: f32,
+        layer: &[LayerShaft],
+        head: Option<(Vec2, Vec2)>,
+        band: f32,
+        detail: bool,
+    ) -> (f32, f32) {
+        let mut d = f32::INFINITY;
+        let mut crease = 0.0f32;
+        for (k, sh) in layer.iter().enumerate() {
+            let dist = q.distance(sh.c);
+            let out = dist - sh.r;
+            let e = if k == 0 {
+                if let Some((size, size2)) = head {
+                    let at = Vec2::new(dist, sh.neck_ds);
+                    let k0 = (at / size).length();
+                    let k1 = (at / size2).length().max(1.0e-6);
+                    k0 * (k0 - 1.0) / k1
+                } else if sh.past > 0.0 {
+                    Vec2::new(out.max(0.0), sh.past).length() + out.min(0.0) * 0.2
+                } else {
+                    out
+                }
+            } else if sh.past > 0.0 {
+                Vec2::new(out.max(0.0), sh.past).length() + out.min(0.0) * 0.2
             } else {
                 out
             };
-            // the blunt head of a stalagmite, as a true distance so that its top comes out round
-            let neck = 0.86 * self.len;
-            let e = if k == 0 && self.kind == Growth::Stalagmite && s > neck {
-                let size = Vec2::new(self.trunk(neck), self.len - neck);
-                let at = Vec2::new(q.distance(c), s - neck);
-                let k0 = (at / size).length();
-                let k1 = (at / (size * size)).length().max(1.0e-6);
-                k0 * (k0 - 1.0) / k1
-            } else {
-                e
-            };
             if k == 0 {
                 d = e;
-                thick = r;
             } else {
-                let w = (0.7 * r.min(thick)).max(0.004);
+                let w = sh.w;
                 let j = -join(-d, -e, w);
                 crease = crease.max((d.min(e) - j) / (w * 0.25));
                 d = j;
@@ -257,6 +298,7 @@ impl Bundle {
         if d.abs() > band {
             return (d, crease);
         }
+        let thick = layer[0].r;
         let p = Vec3::new(q.x, s, q.y) + self.off;
         let r = thick.clamp(0.004, 0.30);
         // films side by side leave folds; they wander, meet and part
@@ -268,6 +310,10 @@ impl Bundle {
         let f = y - y.floor();
         let ledge = (smooth(0.0, 0.75, f) * smooth(1.0, 0.80, f) - 0.45)
             * (0.55 + 0.75 * noise(p * 5.0 + Vec3::splat(31.0)));
+        let low = 0.75 * smooth(0.10, -0.75, fold + 0.25 * ledge);
+        if !detail {
+            return (d, (crease * 0.8).max(low));
+        }
         let lump = noise(p * Vec3::new(0.8 * k, 0.45 * k, 0.8 * k)) + 0.45 * noise(p * 23.0);
         let bump = r * (self.fold * fold + self.ledge * ledge + 0.13 * lump);
         let corn = if self.corn > 0.0 {
@@ -276,12 +322,18 @@ impl Bundle {
         } else {
             0.0
         };
-        let low = 0.75 * smooth(0.10, -0.75, fold + 0.25 * ledge);
         // on a thick trunk the films are far narrower than the trunk
         let flute = 0.016
             * smooth(0.10, 0.26, self.r)
             * noise(Vec3::new(p.x * 13.0, p.y * 1.3, p.z * 13.0));
         (d - bump - flute - corn, (crease * 0.8).max(low))
+    }
+
+    /// Distance to the calcite (positive outside) at `q` beside and `s` along the growth, and how
+    /// deep in a crease the point lies, 0..1.
+    fn at_crease(&self, q: Vec2, s: f32) -> f32 {
+        let (layer, head) = self.layer_shafts(s);
+        self.at_layer(q, s, &layer, head, f32::INFINITY, false).1
     }
 
     /// Middle and radius of every shaft that is there `s` metres along.
@@ -324,22 +376,41 @@ impl Bundle {
             h,
         );
         let band = 0.55 * self.r + 2.0 * h;
-        // look only where the bundle can be at this height
+        // look only where the bundle can be at this height; hoist shaft math once per y-layer
         let [nx, ny, nz] = g.n;
+        let origin_x = g.origin.x;
+        let origin_z = g.origin.z;
+        let margin = 0.5 * self.r + 3.0 * h;
         for y in 0..ny {
-            let s = g.point(0, y, 0).y;
+            let s = g.origin.y + y as f32 * h;
             let (mut lo, mut hi) = (Vec2::splat(9e9), Vec2::splat(-9e9));
             for (c, r) in self.slice(s) {
                 lo = lo.min(c - r);
                 hi = hi.max(c + r);
             }
-            let m = 0.5 * self.r + 3.0 * h;
+            let (layer, head) = self.layer_shafts(s);
+            let y_off = y * nx;
             for z in 0..nz {
+                let pz = origin_z + z as f32 * h;
+                let far_z = (lo.y - pz).max(pz - hi.y);
+                let row_off = y_off + z * nx * ny;
+                if far_z > margin {
+                    for x in 0..nx {
+                        let px = origin_x + x as f32 * h;
+                        let far_x = (lo.x - px).max(px - hi.x);
+                        g.v[row_off + x] = far_x.max(far_z);
+                    }
+                    continue;
+                }
                 for x in 0..nx {
-                    let p = g.point(x, y, z);
-                    let q = Vec2::new(p.x, p.z);
-                    let far = (lo - q).max(q - hi).max_element();
-                    g.v[x + nx * (y + ny * z)] = if far > m { far } else { self.at(q, s, band).0 };
+                    let px = origin_x + x as f32 * h;
+                    let far = (lo.x - px).max(px - hi.x).max(far_z);
+                    g.v[row_off + x] = if far > margin {
+                        far
+                    } else {
+                        self.at_layer(Vec2::new(px, pz), s, &layer, head, band, true)
+                            .0
+                    };
                 }
             }
         }
@@ -353,7 +424,7 @@ impl Bundle {
             .iter()
             .zip(normals)
             .map(|(p, n)| {
-                let crease = self.at(Vec2::new(p.x, p.z), p.y, f32::INFINITY).1;
+                let crease = self.at_crease(Vec2::new(p.x, p.z), p.y);
                 let t = (p.y / self.len).clamp(0.0, 1.0);
                 let film = noise(Vec3::new(p.x * 14.0, p.y * 0.9, p.z * 14.0) + self.off);
                 Vertex {

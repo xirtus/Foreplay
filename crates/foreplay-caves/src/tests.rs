@@ -386,3 +386,40 @@ fn light_falls_off_from_the_mouth_and_the_lamp() {
         "{deep:?} {out:?}"
     );
 }
+
+#[test]
+#[ignore]
+fn bench_caves_hot_paths() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    for (name, kind, seed) in [
+        ("karst", CaveKind::Karst, 2),
+        ("lavatube", CaveKind::LavaTube, 2),
+        ("slot", CaveKind::Slot, 2),
+        ("hewn_blasted", CaveKind::Hewn, 3),
+    ] {
+        let mut s = hall(kind, seed);
+        if kind == CaveKind::Hewn {
+            s.works.drain = 0.16;
+            s.blasted = 1.0;
+        }
+        let mut ms = Vec::new();
+        let mut chk = 0usize;
+        for _ in 0..3 {
+            let t0 = Instant::now();
+            let c = carve(black_box(&s), None).unwrap();
+            ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            chk = c.tiles.iter().map(|t| t.levels[0].indices.len()).sum::<usize>()
+                + c.formations.len()
+                + c.stones.len();
+        }
+        ms.sort_by(|a, b| a.total_cmp(b));
+        println!(
+            "BENCH {name}: min={:.1} p50={:.1} p99={:.1} ms chk={chk}",
+            ms[0],
+            ms[ms.len() / 2],
+            ms[ms.len() - 1]
+        );
+    }
+}

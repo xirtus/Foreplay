@@ -375,16 +375,24 @@ impl Walls<'_> {
 /// Shallow cups with sharp rims between them, 0..1.
 fn scallop(p: Vec3) -> f32 {
     let f = p.floor();
-    let mut best = 9.0f32;
+    let mut best = 1.2f32;
     for k in 0..27 {
         let c = f + Vec3::new(
             (k % 3 - 1) as f32,
             (k / 3 % 3 - 1) as f32,
             (k / 9 - 1) as f32,
         );
+        // Exact lower bound: jitter lies in [0, 1]^3.
+        let r = p - c;
+        let dx = (r.x - 1.0).max(-r.x).max(0.0);
+        let dy = (r.y - 1.0).max(-r.y).max(0.0);
+        let dz = (r.z - 1.0).max(-r.z).max(0.0);
+        if dx * dx + dy * dy + dz * dz >= best {
+            continue;
+        }
         best = best.min(c.distance_squared(p - jitter(c)));
     }
-    1.0 - best.min(1.2)
+    1.0 - best
 }
 
 fn jitter(c: Vec3) -> Vec3 {
@@ -421,9 +429,21 @@ fn facet(p: Vec3) -> f32 {
             (k / 3 % 3 - 1) as f32,
             (k / 9 - 1) as f32,
         );
+        let r = p - c;
+        // Exact lower bound: jitter lies in [0, 1]^3 and expf(-60 * 0.2303) < 1e-6.
+        let dx = (r.x - 1.0).max(-r.x).max(0.0);
+        let dy = (r.y - 1.0).max(-r.y).max(0.0);
+        let dz = (r.z - 1.0).max(-r.z).max(0.0);
+        if dx * dx + dy * dy + dz * dz > 0.2303 {
+            continue;
+        }
         let j = jitter(c);
-        let d = p - c - j;
-        let w = libm::expf(-60.0 * d.length_squared());
+        let d = r - j;
+        let d2 = d.length_squared();
+        if d2 > 0.2303 {
+            continue;
+        }
+        let w = libm::expf(-60.0 * d2);
         if w < 1.0e-6 {
             continue;
         }
