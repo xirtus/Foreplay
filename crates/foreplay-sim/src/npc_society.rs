@@ -1663,20 +1663,23 @@ impl SocietyWorldEnv {
             return;
         }
         let extra_days_f = (total / 24.0).floor();
-        let extra_days = if extra_days_f >= f64::from(u32::MAX) {
+        let mut extra_days = if extra_days_f >= f64::from(u32::MAX) {
             u32::MAX
         } else if extra_days_f <= 0.0 {
             0
         } else {
             extra_days_f as u32
         };
-        self.day = self.day.saturating_add(extra_days);
         let rem = total.rem_euclid(24.0) as f32;
         self.hour_of_day = if rem.is_finite() && (0.0..24.0).contains(&rem) {
             rem
         } else {
+            if rem.is_finite() && rem >= 24.0 {
+                extra_days = extra_days.saturating_add(1);
+            }
             0.0
         };
+        self.day = self.day.saturating_add(extra_days);
     }
 }
 
@@ -3439,5 +3442,31 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&comp).unwrap()).unwrap();
         assert_eq!(comp, comp_rt);
         assert_eq!(comp.digest(), comp_rt.digest());
+    }
+
+    #[test]
+    fn society_world_env_carries_day_when_narrowing_rounds_to_midnight() {
+        let mut env = SocietyWorldEnv {
+            hour_of_day: 23.99972152709961_f32,
+            day: 5,
+            season: AiSeason::Spring,
+            weather_shelter_required: false,
+            hours_per_tick: 1.0_f32 / 3600.0_f32,
+        };
+        env.step_one_tick();
+        assert_eq!(env.day, 6);
+        assert_eq!(env.hour_of_day, 0.0);
+
+        // Saturated day count does not wrap.
+        let mut max_env = SocietyWorldEnv {
+            hour_of_day: 23.99972152709961_f32,
+            day: u32::MAX,
+            season: AiSeason::Winter,
+            weather_shelter_required: false,
+            hours_per_tick: 1.0_f32 / 3600.0_f32,
+        };
+        max_env.step_one_tick();
+        assert_eq!(max_env.day, u32::MAX);
+        assert_eq!(max_env.hour_of_day, 0.0);
     }
 }

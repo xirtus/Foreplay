@@ -22,7 +22,7 @@
 //!    (Levenberg-Marquardt) with central finite-difference Jacobians and coordinate
 //!    refinement to recover live UE 5.8 simulation parameters directly from trace residuals.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::f64::consts::PI;
 
 use foreplay_ir::oracle_trace::{OracleFrame, OracleTrace, diff_traces};
@@ -1293,6 +1293,15 @@ pub fn diagnose_trace_divergence(
     }
 }
 
+/// Source-index permutation restoring one frame's `events` sequence to match the reference order.
+///
+/// Applying this permutation sets `new_events[dst] = old_events[indices[dst]]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventFramePermutation {
+    pub frame_index: usize,
+    pub indices: Vec<usize>,
+}
+
 /// Atomic deterministic repair operation synthesized for an [`OracleTrace`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -1325,6 +1334,9 @@ pub enum RepairOp {
         len: usize,
     },
     CanonicalSortEvents,
+    ReorderEvents {
+        frame_permutations: Vec<EventFramePermutation>,
+    },
     RecomputeFrameDigests,
     OffsetCounter {
         key: String,
@@ -1524,7 +1536,53 @@ pub fn synthesize_repair_plan(
     }
 
     if need_event_sort {
-        ops.push(RepairOp::CanonicalSortEvents);
+        let all_expected_sorted = expected
+            .frames
+            .iter()
+            .all(|f| f.events.windows(2).all(|w| w[0] <= w[1]));
+        if all_expected_sorted {
+            ops.push(RepairOp::CanonicalSortEvents);
+        } else {
+            let mut frame_permutations = Vec::new();
+            for (frame_index, (exp_frame, act_frame)) in expected
+                .frames
+                .iter()
+                .zip(actual.frames.iter())
+                .enumerate()
+            {
+                if exp_frame.events == act_frame.events {
+                    continue;
+                }
+                let mut positions: BTreeMap<&str, VecDeque<usize>> = BTreeMap::new();
+                for (idx, ev) in act_frame.events.iter().enumerate() {
+                    positions.entry(ev.as_str()).or_default().push_back(idx);
+                }
+                let mut indices = Vec::with_capacity(exp_frame.events.len());
+                let mut exact = exp_frame.events.len() == act_frame.events.len();
+                if exact {
+                    for ev in &exp_frame.events {
+                        if let Some(src_idx) = positions
+                            .get_mut(ev.as_str())
+                            .and_then(VecDeque::pop_front)
+                        {
+                            indices.push(src_idx);
+                        } else {
+                            exact = false;
+                            break;
+                        }
+                    }
+                }
+                if exact && indices.len() == act_frame.events.len() {
+                    frame_permutations.push(EventFramePermutation {
+                        frame_index,
+                        indices,
+                    });
+                }
+            }
+            if !frame_permutations.is_empty() {
+                ops.push(RepairOp::ReorderEvents { frame_permutations });
+            }
+        }
     }
 
     if need_digest_recompute
@@ -1674,6 +1732,34 @@ pub fn apply_trace_repair(actual: &OracleTrace, patch: &RepairPatch) -> OracleTr
             RepairOp::CanonicalSortEvents => {
                 for frame in &mut repaired.frames {
                     frame.events.sort();
+                }
+            }
+            RepairOp::ReorderEvents { frame_permutations } => {
+                for perm in frame_permutations {
+                    let Some(frame) = repaired.frames.get_mut(perm.frame_index) else {
+                        continue;
+                    };
+                    let len = frame.events.len();
+                    if perm.indices.len() != len {
+                        continue;
+                    }
+                    let mut seen = vec![false; len];
+                    let is_bijection = perm.indices.iter().all(|&src| {
+                        if src < len && !seen[src] {
+                            seen[src] = true;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if !is_bijection {
+                        continue;
+                    }
+                    frame.events = perm
+                        .indices
+                        .iter()
+                        .map(|&src| frame.events[src].clone())
+                        .collect();
                 }
             }
             RepairOp::RecomputeFrameDigests => {

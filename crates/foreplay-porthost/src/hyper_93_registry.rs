@@ -582,7 +582,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         aliases: &[
             "sheet_32_guide_system",
             "sheet_guide_system",
-            "sheet_18_exploration_media",
             "sheet_w4_s1_exploration",
         ],
         schema_only_track_h: false,
@@ -605,7 +604,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
             "sheet_ai_statetree_smartobjects",
             "sheet_ai_encounter_director",
             "sheet_ai_goap_htn",
-            "sheet_17_npc_society",
             "sheet_w4_s2_ai",
         ],
         schema_only_track_h: false,
@@ -685,7 +683,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
             "sheet_38_memory",
             "sheet_memory",
             "sheet_ai_perception_memory",
-            "sheet_17_npc_society",
             "sheet_w4_s2_memory",
         ],
         schema_only_track_h: false,
@@ -778,7 +775,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         aliases: &[
             "sheet_44_farming_system",
             "sheet_farming_system",
-            "sheet_16_world_interaction",
             "sheet_w4_s1_farming",
         ],
         schema_only_track_h: true,
@@ -793,7 +789,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         aliases: &[
             "sheet_45_fishing",
             "sheet_fishing",
-            "sheet_16_world_interaction",
             "sheet_w4_s1_fishing",
         ],
         schema_only_track_h: true,
@@ -970,7 +965,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         aliases: &[
             "sheet_56_ui",
             "sheet_ui",
-            "sheet_18_exploration_media",
             "sheet_w4_s1_ui",
         ],
         schema_only_track_h: false,
@@ -985,7 +979,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         aliases: &[
             "sheet_57_main_menu",
             "sheet_main_menu",
-            "sheet_18_exploration_media",
             "sheet_w4_s1_ui",
         ],
         schema_only_track_h: false,
@@ -1000,7 +993,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         aliases: &[
             "sheet_58_information_prompt",
             "sheet_information_prompt",
-            "sheet_18_exploration_media",
             "sheet_w4_s1_ui",
         ],
         schema_only_track_h: false,
@@ -1015,7 +1007,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         aliases: &[
             "sheet_59_input_prompt_renderer",
             "sheet_input_prompt_renderer",
-            "sheet_18_exploration_media",
             "sheet_w4_s1_ui",
         ],
         schema_only_track_h: false,
@@ -1041,12 +1032,7 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         name: "PingSystem",
         domain: 9,
         canonical_sheet_id: "sheet_19_ping_system",
-        aliases: &[
-            "sheet_61_ping_system",
-            "sheet_ping_system",
-            "sheet_19_multiplayer_ops",
-            "sheet_w4_s1_multiplayer",
-        ],
+        aliases: &["sheet_61_ping_system", "sheet_ping_system"],
         schema_only_track_h: false,
         owning_crate: "foreplay-sim",
         owning_module: "multiplayer_ops",
@@ -1134,7 +1120,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         aliases: &[
             "sheet_67_respawn",
             "sheet_respawn",
-            "sheet_19_multiplayer_ops",
             "sheet_w4_s1_respawn",
         ],
         schema_only_track_h: false,
@@ -1149,7 +1134,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         aliases: &[
             "sheet_68_respawn_actor_manager",
             "sheet_respawn_actor_manager",
-            "sheet_19_multiplayer_ops",
             "sheet_w4_s1_respawn",
         ],
         schema_only_track_h: false,
@@ -1167,8 +1151,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         aliases: &[
             "sheet_69_online_multiplayer_framework",
             "sheet_online_multiplayer_framework",
-            "sheet_19_multiplayer_ops",
-            "sheet_w4_s1_multiplayer",
         ],
         schema_only_track_h: false,
         owning_crate: "foreplay-net",
@@ -1182,8 +1164,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         aliases: &[
             "sheet_70_hyper_online_integration",
             "sheet_hyper_online_integration",
-            "sheet_19_multiplayer_ops",
-            "sheet_w4_s1_multiplayer",
         ],
         schema_only_track_h: false,
         owning_crate: "foreplay-net",
@@ -1194,12 +1174,7 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         name: "SessionManager",
         domain: 11,
         canonical_sheet_id: "sheet_19_session_manager",
-        aliases: &[
-            "sheet_71_session_manager",
-            "sheet_session_manager",
-            "sheet_19_multiplayer_ops",
-            "sheet_w4_s1_multiplayer",
-        ],
+        aliases: &["sheet_71_session_manager", "sheet_session_manager"],
         schema_only_track_h: false,
         owning_crate: "foreplay-net",
         owning_module: "relay",
@@ -1209,12 +1184,7 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         name: "PlayerManager",
         domain: 11,
         canonical_sheet_id: "sheet_19_player_manager",
-        aliases: &[
-            "sheet_72_player_manager",
-            "sheet_player_manager",
-            "sheet_19_multiplayer_ops",
-            "sheet_w4_s1_multiplayer",
-        ],
+        aliases: &["sheet_72_player_manager", "sheet_player_manager"],
         schema_only_track_h: false,
         owning_crate: "foreplay-sim",
         owning_module: "multiplayer_ops",
@@ -1228,8 +1198,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
             "sheet_73_replication_sub_system",
             "sheet_replication_sub_system",
             "sheet_replication_subsystem",
-            "sheet_19_multiplayer_ops",
-            "sheet_w4_s1_multiplayer",
         ],
         schema_only_track_h: false,
         owning_crate: "foreplay-net",
@@ -1276,7 +1244,6 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         aliases: &[
             "sheet_76_event_trigger",
             "sheet_event_trigger",
-            "sheet_16_world_interaction",
             "sheet_w4_s1_events",
         ],
         schema_only_track_h: false,
@@ -2078,5 +2045,41 @@ mod tests {
             .join("../../docs/ports/hyper-gamedev-suite/parity.json");
         let summary = summarize_parity_coverage_readonly(&parity_path, &report).expect("summary");
         assert!(summary.unmatched_passed_candidates.is_empty());
+    }
+
+    #[test]
+    fn composite_wave4_sheets_only_credit_exercised_rows() {
+        assert_eq!(
+            resolve_sheet_to_row_ids("sheet_13_lock_system"),
+            vec![40, 41]
+        );
+        assert_eq!(
+            resolve_sheet_to_row_ids("sheet_14_time_weather_regions"),
+            vec![47, 48, 49, 53]
+        );
+        assert_eq!(
+            resolve_sheet_to_row_ids("sheet_15_progression_abilities"),
+            vec![8, 12, 25]
+        );
+        assert_eq!(
+            resolve_sheet_to_row_ids("sheet_16_world_interaction"),
+            vec![6, 39, 46]
+        );
+        assert_eq!(
+            resolve_sheet_to_row_ids("sheet_17_npc_society"),
+            vec![34, 35, 36, 37]
+        );
+        assert_eq!(
+            resolve_sheet_to_row_ids("sheet_18_exploration_media"),
+            vec![24, 29, 31, 63]
+        );
+        assert_eq!(
+            resolve_sheet_to_row_ids("sheet_19_multiplayer_ops"),
+            vec![74, 75, 79, 85]
+        );
+        assert_eq!(
+            resolve_sheet_to_row_ids("sheet_w4_s1_multiplayer"),
+            vec![74, 75, 79, 85]
+        );
     }
 }

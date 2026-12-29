@@ -173,7 +173,7 @@ impl WorldClock {
         }
         let total_hours = f64::from(base_hour) + f64::from(delta_hours);
         let days_f64 = (total_hours / 24.0).floor();
-        let extra_days = if days_f64.is_finite() && days_f64 >= 0.0 {
+        let mut extra_days = if days_f64.is_finite() && days_f64 >= 0.0 {
             if days_f64 >= f64::from(u32::MAX) {
                 u32::MAX
             } else {
@@ -182,8 +182,11 @@ impl WorldClock {
         } else {
             0
         };
+        let rem_hours = total_hours.rem_euclid(24.0) as f32;
+        if rem_hours.is_finite() && rem_hours >= 24.0 {
+            extra_days = extra_days.saturating_add(1);
+        }
         self.day = self.day.saturating_add(extra_days);
-        let rem_hours = (total_hours - days_f64 * 24.0) as f32;
         self.hour_of_day = normalize_hour(rem_hours);
     }
 }
@@ -2074,5 +2077,19 @@ mod tests {
         assert_ne!(run_a.1, 0);
         assert_ne!(run_a.2, 0);
         assert_ne!(run_a.3, 0);
+    }
+
+    #[test]
+    fn world_clock_advance_carries_day_when_narrowing_rounds_to_midnight() {
+        let mut clock = WorldClock::new(10, 23.99972152709961_f32, 5, Season::Autumn);
+        clock.advance(1, 1.0_f32 / 3600.0_f32);
+        assert_eq!(clock.tick, 11);
+        assert_eq!(clock.day, 6);
+        assert_eq!(clock.hour_of_day, 0.0);
+
+        let mut max_clock = WorldClock::new(0, 23.99972152709961_f32, u32::MAX, Season::Winter);
+        max_clock.advance(1, 1.0_f32 / 3600.0_f32);
+        assert_eq!(max_clock.day, u32::MAX);
+        assert_eq!(max_clock.hour_of_day, 0.0);
     }
 }

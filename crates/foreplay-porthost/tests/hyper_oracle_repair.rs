@@ -1044,3 +1044,50 @@ fn adversarial_repair_guards_frame_truncation_i64_min_and_sum_xx_inf() {
         assert_eq!(repaired.frames.len(), base.frames.len());
     }
 }
+
+#[test]
+fn event_reorder_preserves_non_lexicographic_reference_order_and_matching_frames() {
+    let mut expected = make_canonical_base_trace("sheet_7_combat_system", 4);
+    // Frame 0: non-sorted and already matching in actual (must stay untouched).
+    expected.frames[0].events = vec!["b".to_string(), "a".to_string()];
+    // Frame 1: non-sorted and reversed in actual (["z", "a"] vs ["a", "z"]).
+    expected.frames[1].events = vec!["z".to_string(), "a".to_string()];
+    // Frame 2: non-sorted with duplicate event names.
+    expected.frames[2].events = vec!["a".to_string(), "z".to_string(), "a".to_string()];
+
+    let mut actual = expected.clone();
+    actual.frames[1].events = vec!["a".to_string(), "z".to_string()];
+    actual.frames[2].events = vec!["z".to_string(), "a".to_string(), "a".to_string()];
+    canonicalize_digests(&mut expected);
+    canonicalize_digests(&mut actual);
+
+    let receipt = synthesize_and_verify_repair(&expected, &actual, BatchDiffTolerance::EXACT);
+    assert!(
+        receipt.verified_zero_divergence,
+        "expected zero divergence after permutation repair, got {:?}",
+        receipt
+    );
+    assert_eq!(receipt.after_trace_digest, expected.trace_digest());
+    assert!(
+        !receipt
+            .patch
+            .ops
+            .iter()
+            .any(|op| matches!(op, RepairOp::CanonicalSortEvents)),
+        "must not emit CanonicalSortEvents when reference frames are not sorted"
+    );
+    assert!(receipt.patch.ops.iter().any(|op| matches!(
+        op,
+        RepairOp::ReorderEvents { frame_permutations }
+            if frame_permutations.len() == 2
+                && frame_permutations[0].frame_index == 1
+                && frame_permutations[0].indices == vec![1, 0]
+                && frame_permutations[1].frame_index == 2
+                && frame_permutations[1].indices == vec![1, 0, 2]
+    )));
+
+    let repaired = apply_trace_repair(&actual, &receipt.patch);
+    assert_eq!(repaired.frames[0].events, vec!["b", "a"]);
+    assert_eq!(repaired.frames[1].events, vec!["z", "a"]);
+    assert_eq!(repaired.frames[2].events, vec!["a", "z", "a"]);
+}
