@@ -42,6 +42,7 @@ use foreplay_persona::crowd_lod::{
     DEFAULT_REFERENCE_VFOV_RAD, GAIT_STROLL, SwapMaskContext,
 };
 use serde::{Deserialize, Serialize};
+use wgpu::util::DeviceExt;
 
 use crate::PerspectiveCamera3D;
 use crate::crowd_impostor::{
@@ -541,7 +542,7 @@ pub struct CrowdRenderer {
     pose_bones_buf: wgpu::Buffer,
     dummy_live_palette_buf: wgpu::Buffer,
     dummy_bone_to_slot_buf: wgpu::Buffer,
-    live_pose_uniform_buf: wgpu::Buffer,
+    disabled_live_pose_uniform_buf: wgpu::Buffer,
 
     // Impostor atlas & runtime pipeline (S3).
     impostor_atlas: CrowdImpostorAtlas,
@@ -841,17 +842,12 @@ impl CrowdRenderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let live_pose_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("crowd_renderer_live_pose_uniforms"),
-            size: size_of::<[u32; 4]>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        queue.write_buffer(
-            &live_pose_uniform_buf,
-            0,
-            bytemuck::bytes_of(&[0u32, 0, 0, 0]),
-        );
+        let disabled_live_pose_uniform_buf =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("crowd_renderer_disabled_live_pose_uniforms"),
+                contents: bytemuck::bytes_of(&[0u32, 0, 0, 0]),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
 
         // 4. Create persistent uniform, O(N) instance, indirect, hair-cluster, and stats buffers.
         let frame_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1357,7 +1353,7 @@ impl CrowdRenderer {
             &pose_bones_buf,
             &dummy_live_palette_buf,
             &dummy_bone_to_slot_buf,
-            &live_pose_uniform_buf,
+            &disabled_live_pose_uniform_buf,
         );
         let skinned_frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("crowd_skinned_frame_bgl"),
@@ -1585,7 +1581,7 @@ impl CrowdRenderer {
             pose_bones_buf,
             dummy_live_palette_buf,
             dummy_bone_to_slot_buf,
-            live_pose_uniform_buf,
+            disabled_live_pose_uniform_buf,
             impostor_atlas,
             impostor_pipeline,
             frame_uniform_buf,
@@ -1787,6 +1783,11 @@ impl CrowdRenderer {
     ///
     /// Resolves bone-to-slot indirection via
     /// [`PaletteBoneMap::genny_default`](crate::instinct_skin_palette::PaletteBoneMap::genny_default).
+    /// Requires `pose_atlas.bone_count == map.bone_to_slot.len()` (`222` for `GENNY`) and
+    /// `palette.slot_stride() >= map.slots.len()` (`32` for `GENNY`); otherwise safely clears
+    /// back to the baked [`CrowdPoseAtlas`].
+    /// Allocates immutable per-bind `b_bone_to_slot` and `u_live_pose` buffers so previously
+    /// recorded command encoders keep their exact live-pose bounds until submitted.
     /// People tagged with [`CrowdPersonGpu::with_live_pose_slot`] (`Some(slot)`) skin from the
     /// live palette; untagged people (`None` / `0`) continue reading the baked pose atlas unchanged.
     pub fn set_live_skin_palette(
@@ -1796,22 +1797,23 @@ impl CrowdRenderer {
         palette: &crate::instinct_skin_palette::InstinctSkinPalettePass,
     ) {
         let map = match crate::instinct_skin_palette::PaletteBoneMap::genny_default() {
-            Ok(m) if m.slots.len() <= palette.slot_stride() => m,
+            Ok(m)
+                if m.bone_to_slot.len() == self.bone_count as usize
+                    && m.slots.len() <= palette.slot_stride() =>
+            {
+                m
+            }
             _ => {
                 self.clear_live_skin_palette(device, queue);
                 return;
             }
         };
         let packed_lut = map.pack_bone_to_slot_u32();
-        let lut_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        let lut_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("crowd_renderer_live_bone_to_slot"),
-            size: (packed_lut.len().max(1) * size_of::<u32>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+            contents: bytemuck::cast_slice(&packed_lut),
+            usage: wgpu::BufferUsages::STORAGE,
         });
-        if !packed_lut.is_empty() {
-            queue.write_buffer(&lut_buf, 0, bytemuck::cast_slice(&packed_lut));
-        }
 
         let live_pose_u: [u32; 4] = [
             palette.slot_stride() as u32,
@@ -1819,37 +1821,32 @@ impl CrowdRenderer {
             map.bone_to_slot.len() as u32,
             1,
         ];
-        queue.write_buffer(
-            &self.live_pose_uniform_buf,
-            0,
-            bytemuck::bytes_of(&live_pose_u),
-        );
+        let live_pose_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("crowd_renderer_live_pose_uniforms"),
+            contents: bytemuck::bytes_of(&live_pose_u),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
         self.skinned_pose_bg = create_skinned_pose_bg(
             device,
             &self.skinned_pose_bgl,
             &self.pose_bones_buf,
             palette.palette_buffer(),
             &lut_buf,
-            &self.live_pose_uniform_buf,
+            &live_pose_uniform_buf,
         );
     }
 
-    /// Detaches any live skin palette and restores default 1-element dummy bindings so all
-    /// instances skin from the baked [`CrowdPoseAtlas`].
-    pub fn clear_live_skin_palette(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let disabled: [u32; 4] = [0, 0, 0, 0];
-        queue.write_buffer(
-            &self.live_pose_uniform_buf,
-            0,
-            bytemuck::bytes_of(&disabled),
-        );
+    /// Detaches any live skin palette and restores default immutable dummy bindings so all
+    /// subsequent encodes skin from the baked [`CrowdPoseAtlas`].
+    /// Previously recorded command encoders retain their bound live-pose uniforms until submit.
+    pub fn clear_live_skin_palette(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue) {
         self.skinned_pose_bg = create_skinned_pose_bg(
             device,
             &self.skinned_pose_bgl,
             &self.pose_bones_buf,
             &self.dummy_live_palette_buf,
             &self.dummy_bone_to_slot_buf,
-            &self.live_pose_uniform_buf,
+            &self.disabled_live_pose_uniform_buf,
         );
     }
 
@@ -2365,11 +2362,14 @@ impl CrowdRenderer {
         self.mesh_bytes
     }
 
-    /// Total GPU bytes allocated for compacted 3D, pending 3D, & impostor instance buffers.
+    /// Total GPU bytes allocated for compacted 3D, live pose slot, pending 3D, & impostor instance buffers.
     #[inline]
     #[must_use]
     pub fn instance_buffers_bytes(&self) -> u64 {
-        self.instances_3d_buf.size() + self.pending_3d_buf.size() + self.instances_impostor_buf.size()
+        self.instances_3d_buf.size()
+            + self.inst_pose_slot_buf.size()
+            + self.pending_3d_buf.size()
+            + self.instances_impostor_buf.size()
     }
 
     #[inline]
@@ -3448,19 +3448,21 @@ fn skin_bone_single(
 ) -> mat2x3<f32> {
     if (u_live_pose.w != 0u && live_tag != 0u && (live_tag - 1u) < u_live_pose.y && b_idx < u_live_pose.z) {
         let slot = (b_bone_to_slot[b_idx >> 2u] >> ((b_idx & 3u) * 8u)) & 0xFFu;
-        let m = b_live_palette[(live_tag - 1u) * u_live_pose.x + slot];
-        return mat2x3<f32>(
-            vec3<f32>(
-                dot(m.row0.xyz, pos) + m.row0.w,
-                dot(m.row1.xyz, pos) + m.row1.w,
-                dot(m.row2.xyz, pos) + m.row2.w,
-            ),
-            vec3<f32>(
-                dot(m.row0.xyz, nrm),
-                dot(m.row1.xyz, nrm),
-                dot(m.row2.xyz, nrm),
-            ),
-        );
+        if (slot < u_live_pose.x) {
+            let m = b_live_palette[(live_tag - 1u) * u_live_pose.x + slot];
+            return mat2x3<f32>(
+                vec3<f32>(
+                    dot(m.row0.xyz, pos) + m.row0.w,
+                    dot(m.row1.xyz, pos) + m.row1.w,
+                    dot(m.row2.xyz, pos) + m.row2.w,
+                ),
+                vec3<f32>(
+                    dot(m.row0.xyz, nrm),
+                    dot(m.row1.xyz, nrm),
+                    dot(m.row2.xyz, nrm),
+                ),
+            );
+        }
     }
     let m0 = b_pose_bones[base0 + b_idx];
     var r0 = m0.row0;
@@ -4237,54 +4239,123 @@ mod tests {
         let cfg = CrowdRendererConfig {
             width: 320,
             height: 180,
-            max_people: 8,
+            max_people: 2, // intentionally tiny to test inst_pose_slot_buf reallocation & rebind
             ..CrowdRendererConfig::default()
         };
         let mut renderer = CrowdRenderer::new(device, queue, &bank, &pose_atlas, cfg)
             .expect("CrowdRenderer creation & WGSL compilation must succeed with 0 validation errors");
 
-        // Build a deterministic 3-layer FPINST03 network (18->64->64->132) whose output
-        // strongly articulates spine/limbs.
-        let dims = [INSTINCT_IN_DIM, 64, 64, INSTINCT_OUT_DIM];
-        let mut bytes = FPINST03_MAGIC.to_vec();
-        for n in [FPINST03_VERSION, 0, dims.len() as u32]
-            .into_iter()
-            .chain(dims.map(|d| d as u32))
-            .chain([0])
-        {
-            bytes.extend(n.to_le_bytes());
-        }
-        let mean = std::iter::repeat_n(0.0_f32, INSTINCT_IN_DIM);
-        let scale = std::iter::repeat_n(1.0_f32, INSTINCT_IN_DIM);
-        bytes.extend(mean.chain(scale).flat_map(f32::to_le_bytes));
-        for (l, pair) in dims.windows(2).enumerate() {
-            let (li, lo) = (pair[0], pair[1]);
-            bytes.extend(std::iter::repeat_n(0.0_f32, li * lo).flat_map(f32::to_le_bytes));
-            for row in 0..lo {
-                let b: f32 = if l == 2 {
-                    let c = row % 6;
-                    // ~60 deg yaw/pitch rotation in ortho6d across all joints.
-                    match c {
-                        0 => 0.5,
-                        2 => 0.866,
-                        4 => 1.0,
-                        _ => 0.0,
-                    }
-                } else {
-                    0.0
-                };
-                bytes.extend(b.to_le_bytes());
-            }
-        }
-        let net = InstinctGpuNetwork::from_fpinst03_bytes(&bytes, WeightFormat::Fp16Packed)
-            .expect("test FPINST03");
-        let mut runner = InstinctCrowdGpuRunner::new(device, queue, &net, 4).expect("crowd runner");
-        let map = PaletteBoneMap::genny_default().expect("GENNY map");
-        let palette = InstinctSkinPalettePass::from_runner(device, queue, &runner, &[map])
-            .expect("palette pass");
+        // Verify instance_buffers_bytes() includes inst_pose_slot_buf (G4).
+        let expected_inst_bytes = renderer.instances_3d_buf.size()
+            + renderer.inst_pose_slot_buf.size()
+            + renderer.pending_3d_buf.size()
+            + renderer.instances_impostor_buf.size();
+        assert_eq!(renderer.instance_buffers_bytes(), expected_inst_bytes);
+        assert_eq!(renderer.inst_pose_slot_buf.size(), 2 * 2 * 4);
 
-        let inputs = vec![[0.0_f32; INSTINCT_IN_DIM]; 1];
-        runner.upload_inputs_reuse(queue, &inputs);
+        // Helper building a deterministic 3-layer FPINST03 network (18->64->64->132) with
+        // input-sensitive weights and NON-UNIFORM per-joint biases across all 22 joints.
+        let build_net = |phase_offset: f32, input_gain: f32| -> InstinctGpuNetwork {
+            let dims = [INSTINCT_IN_DIM, 64, 64, INSTINCT_OUT_DIM];
+            let mut bytes = FPINST03_MAGIC.to_vec();
+            for n in [FPINST03_VERSION, 0, dims.len() as u32]
+                .into_iter()
+                .chain(dims.map(|d| d as u32))
+                .chain([0])
+            {
+                bytes.extend(n.to_le_bytes());
+            }
+            let mean = std::iter::repeat_n(0.0_f32, INSTINCT_IN_DIM);
+            let scale = std::iter::repeat_n(1.0_f32, INSTINCT_IN_DIM);
+            bytes.extend(mean.chain(scale).flat_map(f32::to_le_bytes));
+            for (l, pair) in dims.windows(2).enumerate() {
+                let (li, lo) = (pair[0], pair[1]);
+                for row in 0..lo {
+                    for col in 0..li {
+                        let w: f32 = if col == (row * 5 + l * 3 + 1) % li {
+                            input_gain
+                        } else if col == (row * 7 + l * 2) % li {
+                            -input_gain * 0.6
+                        } else {
+                            0.0
+                        };
+                        bytes.extend(w.to_le_bytes());
+                    }
+                }
+                for row in 0..lo {
+                    let b: f32 = if l == 2 {
+                        let j = row / 6;
+                        let c = row % 6;
+                        let angle = (j as f32 * 0.37 + phase_offset).sin() * 1.1;
+                        match c {
+                            0 => angle.cos(),
+                            2 => angle.sin(),
+                            4 => 1.0,
+                            _ => 0.0,
+                        }
+                    } else {
+                        0.0
+                    };
+                    bytes.extend(b.to_le_bytes());
+                }
+            }
+            InstinctGpuNetwork::from_fpinst03_bytes(&bytes, WeightFormat::Fp16Packed)
+                .expect("test FPINST03")
+        };
+
+        let readback_color = |dev: &wgpu::Device,
+                              q: &wgpu::Queue,
+                              enc: wgpu::CommandEncoder,
+                              rb: &wgpu::Buffer,
+                              bpr: u32,
+                              w: u32,
+                              h: u32|
+         -> Vec<u8> {
+            q.submit(Some(enc.finish()));
+            let slice = rb.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |res| {
+                let _ = tx.send(res);
+            });
+            let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().unwrap().unwrap();
+            let mapped = slice.get_mapped_range().unwrap();
+            let unpadded = (w * 4) as usize;
+            let mut out = Vec::with_capacity(unpadded * h as usize);
+            for row in 0..h as usize {
+                let start = row * bpr as usize;
+                out.extend_from_slice(&mapped[start..start + unpadded]);
+            }
+            drop(mapped);
+            rb.unmap();
+            out
+        };
+
+        let net_a = build_net(0.25, 0.45);
+        let net_b = build_net(2.15, 0.55);
+        let mut runner_a =
+            InstinctCrowdGpuRunner::new(device, queue, &net_a, 4).expect("crowd runner A");
+        let mut runner_b =
+            InstinctCrowdGpuRunner::new(device, queue, &net_b, 16).expect("crowd runner B");
+        let map = PaletteBoneMap::genny_default().expect("GENNY map");
+        let palette_a =
+            InstinctSkinPalettePass::from_runner(device, queue, &runner_a, std::slice::from_ref(&map))
+                .expect("palette A");
+        let palette_b =
+            InstinctSkinPalettePass::from_runner(device, queue, &runner_b, &[map])
+                .expect("palette B");
+
+        // Distinct input vectors for slot 0 and slot 1 so multi-agent stride produces distinct poses.
+        let inputs_a: Vec<[f32; INSTINCT_IN_DIM]> = vec![
+            std::array::from_fn(|i| if i % 2 == 0 { 1.8 } else { -1.2 }),
+            std::array::from_fn(|i| if i % 2 == 0 { -1.9 } else { 1.6 }),
+        ];
+        let inputs_b: Vec<[f32; INSTINCT_IN_DIM]> = vec![
+            std::array::from_fn(|i| (i as f32 * 0.4).sin() * 2.0),
+            std::array::from_fn(|i| (i as f32 * 0.4).cos() * -2.2),
+        ];
+        runner_a.upload_inputs_reuse(queue, &inputs_a);
+        runner_b.upload_inputs_reuse(queue, &inputs_b);
 
         let layout = generate_square_population(1, 1056);
         let mut base_person = CrowdPersonGpu::from_descriptor(
@@ -4313,15 +4384,15 @@ mod tests {
             swap_ctx,
         );
 
-        // 2. Bind live InstinctSkinPalettePass and chain runner -> palette -> crowd render on ONE
+        // 2. Bind palette_a and chain runner_a -> palette_a -> crowd render (2 agents) on ONE
         //    encoder with ZERO readbacks; confirm live_tag == 0 matches baked atlas bit-for-bit.
         let val_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        renderer.set_live_skin_palette(device, queue, &palette);
+        renderer.set_live_skin_palette(device, queue, &palette_a);
         let mut chain_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("g7_live_palette_zero_readback_chain"),
         });
-        runner.dispatch(&mut chain_enc, 1);
-        palette.encode(queue, &mut chain_enc, 1);
+        runner_a.dispatch(&mut chain_enc, 2);
+        palette_a.encode(queue, &mut chain_enc, 2);
         renderer.encode_frame(
             &mut chain_enc,
             queue,
@@ -4332,6 +4403,26 @@ mod tests {
         );
         queue.submit(Some(chain_enc.finish()));
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+        // Verify palette_a has non-uniform transforms across joints AND distinct slot 0 vs slot 1.
+        let pal_a_data = palette_a
+            .read_palette(device, queue, 2)
+            .expect("read palette A");
+        let stride = palette_a.slot_stride();
+        let joint_spread = (1..stride)
+            .map(|s| pal_a_data[s].max_abs_diff(pal_a_data[0]))
+            .fold(0.0_f32, f32::max);
+        assert!(
+            joint_spread > 0.1,
+            "test pose must be non-uniform across bone slots (spread={joint_spread})"
+        );
+        let slot_spread = (0..stride)
+            .map(|s| pal_a_data[s].max_abs_diff(pal_a_data[stride + s]))
+            .fold(0.0_f32, f32::max);
+        assert!(
+            slot_spread > 0.1,
+            "slot 0 and slot 1 must have distinct palettes (slot_spread={slot_spread})"
+        );
 
         let live_untagged_rgba = renderer.render_frame_rgba8(
             device,
@@ -4346,10 +4437,16 @@ mod tests {
             "live_tag == 0 must match baked atlas bit-for-bit when live palette is bound"
         );
 
-        // 3. Tag person with Some(0) -> live palette must articulate visibly differently from baked.
-        let tagged = base_person.with_live_pose_slot(Some(0));
-        renderer.set_population(device, queue, &[tagged]);
-        let live_tagged_rgba = renderer.render_frame_rgba8(
+        // 3. Multi-agent stride: slot 0 and slot 1 must both differ from baked AND from each other.
+        let count_diff = |a: &[u8], b: &[u8]| -> usize {
+            a.chunks_exact(4)
+                .zip(b.chunks_exact(4))
+                .filter(|(x, y)| x != y)
+                .count()
+        };
+        let tagged_0 = base_person.with_live_pose_slot(Some(0));
+        renderer.set_population(device, queue, &[tagged_0]);
+        let slot0_rgba = renderer.render_frame_rgba8(
             device,
             queue,
             &cam,
@@ -4357,18 +4454,123 @@ mod tests {
             RenderMode::FastMultiTier,
             swap_ctx,
         );
-        let diff_px = live_tagged_rgba
-            .chunks_exact(4)
-            .zip(baked_rgba.chunks_exact(4))
-            .filter(|(a, b)| a != b)
-            .count();
+        let diff_0_baked = count_diff(&slot0_rgba, &baked_rgba);
         assert!(
-            diff_px > 50,
-            "live palette slot 0 must visibly articulate away from baked atlas (diff_px={diff_px})"
+            diff_0_baked > 50,
+            "live slot 0 must visibly articulate away from baked atlas (diff={diff_0_baked})"
         );
 
-        // 4. OOB live slot tag (>= max_agents) must safely fall back to baked atlas bit-for-bit.
-        let oob_tagged = base_person.with_live_pose_slot(Some(palette.max_agents() as u32 + 5));
+        let tagged_1 = base_person.with_live_pose_slot(Some(1));
+        renderer.set_population(device, queue, &[tagged_1]);
+        let slot1_rgba = renderer.render_frame_rgba8(
+            device,
+            queue,
+            &cam,
+            0.0,
+            RenderMode::FastMultiTier,
+            swap_ctx,
+        );
+        let diff_1_baked = count_diff(&slot1_rgba, &baked_rgba);
+        let diff_0_1 = count_diff(&slot0_rgba, &slot1_rgba);
+        assert!(
+            diff_1_baked > 50,
+            "live slot 1 must visibly articulate away from baked atlas (diff={diff_1_baked})"
+        );
+        assert!(
+            diff_0_1 > 50,
+            "live slot 0 and slot 1 must produce distinct pixels (diff={diff_0_1})"
+        );
+
+        // 4. Cross-encoder immutable-uniform safety (G1 regression):
+        //    Encode enc1 with palette_a (max_agents=4) + slot 1, then call clear_live_skin_palette()
+        //    BEFORE submitting enc1. enc1 MUST still render slot1_rgba bit-for-bit identically.
+        let make_rb = |dev: &wgpu::Device, bpr: u32, h: u32| {
+            dev.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("g7_cross_enc_rb"),
+                size: u64::from(bpr) * u64::from(h),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let encode_copy = |enc: &mut wgpu::CommandEncoder, r: &CrowdRenderer, rb: &wgpu::Buffer| {
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &r.color_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: rb,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(r.readback_padded_bpr),
+                        rows_per_image: Some(r.config.height),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: r.config.width,
+                    height: r.config.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        };
+
+        let rb1 = make_rb(device, renderer.readback_padded_bpr, renderer.config.height);
+        let mut enc1 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("g7_enc1_before_clear"),
+        });
+        renderer.encode_frame(&mut enc1, queue, &cam, 0.0, RenderMode::FastMultiTier, swap_ctx);
+        encode_copy(&mut enc1, &renderer, &rb1);
+        renderer.clear_live_skin_palette(device, queue);
+        let enc1_rgba = readback_color(
+            device,
+            queue,
+            enc1,
+            &rb1,
+            renderer.readback_padded_bpr,
+            renderer.config.width,
+            renderer.config.height,
+        );
+        assert_eq!(
+            enc1_rgba, slot1_rgba,
+            "enc1 recorded with palette_a must remain unaffected by subsequent clear_live_skin_palette"
+        );
+
+        // Compute palette_b (max_agents=16) on GPU, bind palette_a, record enc2, then rebind
+        // palette_b BEFORE submitting enc2. enc2 MUST still match slot1_rgba bit-for-bit!
+        let mut enc_b = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("g7_dispatch_palette_b"),
+        });
+        runner_b.dispatch(&mut enc_b, 2);
+        palette_b.encode(queue, &mut enc_b, 2);
+        queue.submit(Some(enc_b.finish()));
+
+        renderer.set_live_skin_palette(device, queue, &palette_a);
+        let rb2 = make_rb(device, renderer.readback_padded_bpr, renderer.config.height);
+        let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("g7_enc2_before_rebind_b"),
+        });
+        renderer.encode_frame(&mut enc2, queue, &cam, 0.0, RenderMode::FastMultiTier, swap_ctx);
+        encode_copy(&mut enc2, &renderer, &rb2);
+        renderer.set_live_skin_palette(device, queue, &palette_b);
+        let enc2_rgba = readback_color(
+            device,
+            queue,
+            enc2,
+            &rb2,
+            renderer.readback_padded_bpr,
+            renderer.config.width,
+            renderer.config.height,
+        );
+        assert_eq!(
+            enc2_rgba, slot1_rgba,
+            "enc2 recorded with palette_a must remain unaffected by subsequent rebind to palette_b"
+        );
+
+        // 5. OOB live slot tag (>= max_agents) must safely fall back to baked atlas bit-for-bit.
+        renderer.set_live_skin_palette(device, queue, &palette_a);
+        let oob_tagged = base_person.with_live_pose_slot(Some(palette_a.max_agents() as u32 + 5));
         renderer.set_population(device, queue, &[oob_tagged]);
         let oob_rgba = renderer.render_frame_rgba8(
             device,
@@ -4383,8 +4585,37 @@ mod tests {
             "OOB live_tag must fall through to baked atlas bit-for-bit"
         );
 
-        // 5. clear_live_skin_palette restores baked atlas bit-for-bit even with tagged person.
-        renderer.set_population(device, queue, &[tagged]);
+        // 6. inst_pose_slot_buf reallocation & rebind test (capacity 2 -> 5 people).
+        //    Place 4 untagged people far behind camera, and the 5th person (index 4, past initial
+        //    capacity 2) at origin tagged with live slot 1.
+        let mut offscreen = base_person.with_live_pose_slot(None);
+        offscreen.world_pos_yaw = [0.0, 0.0, 100.0, 0.0];
+        let grown_pop = vec![offscreen, offscreen, offscreen, offscreen, tagged_1];
+        let bytes_before_grow = renderer.instance_buffers_bytes();
+        renderer.set_population(device, queue, &grown_pop);
+        assert!(
+            renderer.gpu_buffer_realloc_count() >= 1,
+            "growing 2 -> 5 must trigger buffer reallocation"
+        );
+        assert!(
+            renderer.instance_buffers_bytes() > bytes_before_grow,
+            "instance_buffers_bytes must grow after reallocation"
+        );
+        let realloc_rgba = renderer.render_frame_rgba8(
+            device,
+            queue,
+            &cam,
+            0.0,
+            RenderMode::FastMultiTier,
+            swap_ctx,
+        );
+        assert_eq!(
+            realloc_rgba, slot1_rgba,
+            "person past original capacity must skin from live slot 1 after inst_pose_slot_buf realloc"
+        );
+
+        // 7. clear_live_skin_palette restores baked atlas bit-for-bit even with tagged person.
+        renderer.set_population(device, queue, &[tagged_1]);
         renderer.clear_live_skin_palette(device, queue);
         let cleared_rgba = renderer.render_frame_rgba8(
             device,
@@ -4405,7 +4636,7 @@ mod tests {
         );
 
         println!(
-            "[G7 PR-B Metal] live_untagged==baked (exact) | live_slot0 diff_px={diff_px} | oob==baked (exact) | cleared==baked (exact) | validation_errors=0"
+            "[G7 PR-B Metal] spread(joint={joint_spread:.3}, slot={slot_spread:.3}) | diff(0vB={diff_0_baked}, 1vB={diff_1_baked}, 0v1={diff_0_1}) | cross_enc_clear==exact | cross_enc_rebind==exact | realloc_slot1==exact | oob==exact | cleared==exact | validation_errors=0"
         );
     }
 }
