@@ -37,6 +37,8 @@ struct Plan {
     lamps: Vec<Lamp>,
 }
 
+type SkyBalls = Vec<([f32; 4], f32)>;
+
 pub struct IslandCave {
     /// Distance to the rock, positive in the air.
     pub grid: Grid,
@@ -48,7 +50,7 @@ pub struct IslandCave {
     /// Timber sets: a body meets their posts.
     pub sets: Vec<TimberSet>,
     /// Balls along the ways (middle, radius) and the sky seen from the middle of each.
-    balls: Vec<([f32; 4], f32)>,
+    balls: SkyBalls,
     /// Height of the pool over each column of the grid; NaN where there is none.
     pools: Vec<f32>,
     /// What to draw, until the renderer takes it.
@@ -200,9 +202,10 @@ impl IslandCave {
             pools[i.x as usize + g.n[0] * i.z as usize] = v.pos[1];
         }
         mine::lanterns(&cave.sets, &cave.grid, &mut lamps);
-        let drawn = draw(&cave, &lamps, which, &ground);
+        let (drawn, mut balls) = draw(&cave, &spec, &lamps, which, &ground);
         let mut c = Self { lo: g.origin, hi, hole: cave.hole, sets: cave.sets, grid: cave.grid, lamps, spec, balls: Vec::new(), pools, drawn: Mutex::new(Some(drawn)) };
-        c.balls = c.seen_sky();
+        balls.retain(|(p, _)| c.inside(Vec3::new(p[0], p[1], p[2])));
+        c.balls = balls;
         c
     }
 
@@ -296,18 +299,19 @@ impl IslandCave {
         trim(lay, w, size, self.spec.cell, &|x, z| self.hole(x, z), tv, ti);
     }
 
-    fn seen_sky(&self) -> Vec<([f32; 4], f32)> {
-        let light = Light::bake(&self.grid, &[], 0.30);
+    /// Sky and lamp irradiance are independent channels, including after
+    /// each bounce. Sample the same field as the walls instead of tracing
+    /// another set of rays through the entire cave with the lamps removed.
+    fn seen_sky(spec: &CaveSpec, light: &Light<'_>) -> SkyBalls {
         // balls along the routes, each with the sky seen from its middle
-        let mut balls: Vec<(Vec3, f32)> = self.spec.rooms.iter().map(|r| (r.at + Vec3::Y * r.size.y * 0.35, r.size.x * 0.55)).collect();
-        for w in self.spec.routes.iter().flat_map(|r| r.windows(2)) {
+        let mut balls: Vec<(Vec3, f32)> = spec.rooms.iter().map(|r| (r.at + Vec3::Y * r.size.y * 0.35, r.size.x * 0.55)).collect();
+        for w in spec.routes.iter().flat_map(|r| r.windows(2)) {
             let n = (w[0].at.distance(w[1].at) / 4.0).ceil().max(2.0);
             for k in 0..n as u32 {
                 let p = w[0].at.lerp(w[1].at, k as f32 / n) + Vec3::Y * 1.4;
                 balls.push((p, w[0].half_width.max(2.0) + 1.0));
             }
         }
-        balls.retain(|b| self.inside(b.0));
         balls.iter().map(|(p, r)| (p.extend(*r).to_array(), light.at(*p, Vec3::Y).sky)).collect()
     }
 
@@ -428,7 +432,7 @@ fn under(ground: &dyn Fn(f32, f32) -> f32, p: [f32; 3]) -> bool {
 }
 
 /// The cave's surfaces as one mesh, lit.
-fn draw(cave: &Cave, lamps: &[Lamp], which: Which, ground: &dyn Fn(f32, f32) -> f32) -> Mesh {
+fn draw(cave: &Cave, spec: &CaveSpec, lamps: &[Lamp], which: Which, ground: &dyn Fn(f32, f32) -> f32) -> (Mesh, SkyBalls) {
     let number = which as u32 as f32 * KINDS;
     let t = std::time::Instant::now();
     let light = Light::bake(&cave.grid, lamps, 0.30);
@@ -536,7 +540,7 @@ fn draw(cave: &Cave, lamps: &[Lamp], which: Which, ground: &dyn Fn(f32, f32) -> 
         cave.kit[0].lods.iter().map(|l| l.indices.len() / 3).collect::<Vec<_>>(),
         t.elapsed()
     ));
-    m
+    (m, IslandCave::seen_sky(spec, &light))
 }
 
 /// The terrain square of `size` metres at `w` in triangles of `cell` metres, open where `hole` is.
