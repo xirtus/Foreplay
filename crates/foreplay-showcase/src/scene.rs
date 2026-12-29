@@ -52,6 +52,7 @@ impl Scene {
                 let city = city.as_ref();
                 let run = move || {
                     let made = match city {
+                        Some(city) if name == "marine" => crate::marine::build_for_scene(layout, Some(city)),
                         Some(city) => city.content(name, layout, || make(layout)),
                         None => make(layout),
                     };
@@ -84,7 +85,11 @@ impl Scene {
             content.opaque.append(&cave.lanterns(), bevy_math::Mat4::IDENTITY);
         }
         crate::railway::clear(&layout, &mut content.instanced);
-        content.merge(crate::railway::build(&layout));
+        let railway = || crate::railway::build(&layout);
+        content.merge(match &city {
+            Some(city) => city.content("railway", &layout, railway),
+            None => railway(),
+        });
         let atlas = crate::vegetation::foliage_atlas();
         let mut roads = crate::road::mesh(&layout);
         roads.append(&crate::road::dirt_mesh(&layout), bevy_math::Mat4::IDENTITY);

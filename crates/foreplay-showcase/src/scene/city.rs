@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The two settlements are expensive even when their corner lighting is
-//! known. Keep the complete draw input, including every prototype and LOD.
+//! The island's static districts are expensive even when their corner lighting
+//! is known. Keep the complete draw input, including every prototype and LOD.
 //! Neither simulation state nor objects from the renderer enter these files.
 
 use crate::cave::file;
@@ -54,22 +54,29 @@ impl City {
             (true, "harbour") => "trail-harbour",
             (false, "town") => "fernbank-town",
             (false, "harbour") => "fernbank-harbour",
+            (true, "tunnel") => "trail-tunnel",
+            (false, "tunnel") => "fernbank-tunnel",
+            (true, "boats") => "trail-boats",
+            (false, "boats") => "fernbank-boats",
+            (true, "railway") if layout.railway.is_some() => "trail-railway",
+            (false, "railway") if layout.railway.is_some() => "fernbank-railway",
             _ => return make(),
         };
+        let recipe = self.recipe(part, layout);
         let hulls = format!("{district}-hulls-");
         let restore = || {
             // A harbour hit includes both the visual buffers and their matching collision
             // readback. A damaged or missing member rebuilds them together.
             let volumes = if part == "harbour" {
                 Some(decode_volumes(&cooked::load(
-                    &self.dir, &hulls, self.key, MAX_HULLS,
+                    &self.dir, &hulls, recipe, MAX_HULLS,
                 )?)?)
             } else {
                 None
             };
-            let found = read(&self.dir, district, self.key)?;
+            let found = read(&self.dir, district, recipe)?;
             if let Some(volumes) = volumes {
-                layout.harbor_volumes.set((self.key, volumes)).ok()?;
+                layout.harbor_volumes.set((recipe, volumes)).ok()?;
             }
             Some(found)
         };
@@ -88,19 +95,45 @@ impl City {
                     return Err(std::io::Error::other("missing harbour measurements"));
                 };
                 let data = encode_volumes(volumes);
-                if *key != self.key || data.len() > MAX_HULLS {
+                if *key != recipe || data.len() > MAX_HULLS {
                     return Err(std::io::Error::other("unmatched harbour measurements"));
                 }
-                cooked::store(&self.dir, &hulls, self.key, &data)?;
+                cooked::store(&self.dir, &hulls, recipe, &data)?;
                 bytes += data.len();
             }
-            write(&self.dir, district, self.key, &made).map(|n| bytes + n)
+            write(&self.dir, district, recipe, &made).map(|n| bytes + n)
         };
         match keep() {
             Ok(n) => crate::load_log::note(&format!("[city] {district} cooked ({n} bytes)")),
             Err(e) => crate::load_log::note(&format!("[city] {district} not kept: {e}")),
         }
         made
+    }
+
+    fn recipe(&self, part: &str, layout: &Layout) -> u64 {
+        match part {
+            "tunnel" | "boats" => {
+                let key = file::hash(self.key, include_bytes!("../marine.rs"));
+                let key = file::hash(key, include_bytes!("../sea_door.rs"));
+                let key = file::hash(key, include_bytes!("../sea_life.rs"));
+                file::hash(
+                    key,
+                    format!("{:?} {:?}", layout.tunnel, layout.sea_stacks).as_bytes(),
+                )
+            }
+            "railway" => {
+                let route = layout
+                    .railway
+                    .as_ref()
+                    .map(|r| (&r.track, &r.stations, &r.arches));
+                let key = file::hash(
+                    self.key,
+                    include_bytes!("../../../foreplay-crumple/src/shape.rs"),
+                );
+                file::hash(key, format!("{route:?}").as_bytes())
+            }
+            _ => self.key,
+        }
     }
 }
 
@@ -482,6 +515,21 @@ mod tests {
         assert!(decode_detail(&buf, built.opaque.clone()).is_none());
         buf[16..24].fill(255);
         assert!(decode_detail(&buf, built.opaque).is_none());
+    }
+
+    #[test]
+    fn changing_tunnel_geometry_expires_the_marine_district_only() {
+        let mut lay = Layout::with_grid(16, 8, 1.0);
+        let city = City {
+            dir: Default::default(),
+            key: site_key(&lay),
+            trail: true,
+        };
+        let tunnel = city.recipe("tunnel", &lay);
+        let town = city.recipe("town", &lay);
+        lay.tunnel.radius += 0.01;
+        assert_ne!(tunnel, city.recipe("tunnel", &lay));
+        assert_eq!(town, city.recipe("town", &lay));
     }
 
     #[test]
