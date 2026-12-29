@@ -105,7 +105,7 @@ def verify(args):
         scene = record(log, "foreplay.island.start/1")
         check(scene["level"] == launch["level"] and scene["spawn"] == launch["spawn"],
               "player did not honor game launch")
-        check(scene["genny"] and scene["trails"] > 0, "missing cast or trails")
+        check(scene["genny"] and scene["clothed"] and scene["trails"] > 0, "missing cast, outfit or trails")
         graphics = record(log, "foreplay.island.graphics/1")
         check(all(graphics[key] for key in ("tessera", "grass", "neptune_falls")),
               "missing render systems")
@@ -141,7 +141,7 @@ def verify(args):
             items.append([name.replace("_", " ").title(), f"{source}-captures/{name}.png"])
         groups[source.title() if source != "fpkit" else source] = items
     checks = "".join(f"<li>{label} <span>Passed</span></li>" for label in (
-        "Identical starter files", "Studio reopen", "Trail spawn", "Genny body",
+        "Identical starter files", "Studio reopen", "Trail spawn", "Genny and outfit",
         "Tessera forest floor", "Grass", "Neptune falls", "Graphics settings",
         "Coastal scene · 240 ticks", "Arena · 240 ticks"))
     write_gallery(out, groups, checks, settings, receipt="receipt.json")

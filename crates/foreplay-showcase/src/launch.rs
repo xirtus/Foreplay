@@ -376,12 +376,16 @@ pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGam
     if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "learned-motion")) {
         g.use_learned_motion();
     }
-    // Start the body worker before the other producers, then join only the
-    // hero. Even a scripted shot at tick zero gets the fitted Genny skeleton.
-    let person = g.hero.finish_startup_body();
+    let person = g.hero.person.is_some();
+    let clothed = g.hero.person.as_ref().is_some_and(|p| p.body.is_clothed());
+    // Establish the same grounded idle and equipped hands for time-zero
+    // captures as the first simulation update of an interactive game.
+    if person && o.spawn == "trail" {
+        g.step_120hz(&PlayInput::default(), 0.0);
+    }
     eprintln!("{}", serde_json::json!({
         "schema": "foreplay.island.start/1",
-        "level": o.level, "spawn": o.spawn, "genny": person,
+        "level": o.level, "spawn": o.spawn, "genny": person, "clothed": clothed,
         "trails": trails,
     }));
     PluginGate { inner: g, on: gate.on }

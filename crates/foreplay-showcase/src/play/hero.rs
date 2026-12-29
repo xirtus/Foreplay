@@ -248,8 +248,29 @@ impl Hero {
                     b.0.body.skin = Some(crate::play::skin::GameSkin::new(&b.0.body.person));
                     b.0.body.flesh = Some(crate::play::flesh::GameFlesh::new(&b.0.body.person));
                     let of = b.0.body.fitting();
+                    // Publish the player and the first fitted outfit together. Skin
+                    // shading can hide painted colours while a garment is hanging.
+                    let mut dressed = None;
+                    if name == super::people::PLAYER && !cfg!(test)
+                        && !std::env::var("FP_SEWN").is_ok_and(|v| v == "0")
+                    {
+                        let set = super::wardrobe::chosen();
+                        let Some(first) = super::wardrobe::clothes(name, name, &of, &|| wanted.strong_count() > 0) else {
+                            eprintln!("[hero] initial fitting failed, retaining the original character");
+                            return;
+                        };
+                        b.0.body.change_into(first);
+                        dressed = Some(set);
+                    }
                     // Without a game to see them in, nobody needs clothes.
                     if tx.send(b).is_ok() && !cfg!(test) {
+                        if let Some(set) = dressed {
+                            if std::env::var_os("FP_WAIT_MODELS").is_some() { return; }
+                            while super::wardrobe::chosen() == set {
+                                if wanted.strong_count() == 0 { return; }
+                                std::thread::sleep(std::time::Duration::from_millis(200));
+                            }
+                        }
                         super::wardrobe::keep_dressed(&[((), name, name.to_string(), of)], &|| wanted.strong_count() > 0, |(), c| put.send(c).is_ok());
                     }
                 }
@@ -366,7 +387,7 @@ impl Hero {
         self.person.as_ref()?.wrinkles()
     }
 
-    /// Only wait for the fitted body at launch. Wardrobe streaming continues
+    /// Wait for the fitted player and first outfit. Wardrobe changes continue
     /// independently and later character switches remain asynchronous.
     pub(crate) fn finish_startup_body(&mut self) -> bool {
         if let Some(rx) = self.person_rx.take() {

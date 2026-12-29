@@ -566,6 +566,8 @@ impl IslandGame {
 
     pub fn use_persona_people(&mut self) {
         self.hero.use_person(super::people::PLAYER);
+        // Give the player the first fitting slot before the crowd queues.
+        self.hero.finish_startup_body();
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }
