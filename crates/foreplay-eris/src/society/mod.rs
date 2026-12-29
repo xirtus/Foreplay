@@ -21,12 +21,15 @@ pub mod living_adapter;
 pub mod media;
 pub mod scorecard;
 pub mod time_crystal;
+pub mod timeline;
 pub mod traffic;
 
-pub use acoustic_gossip::AcousticBroadcast;
+pub use acoustic_gossip::{AcousticBroadcast, AcousticRing, emit_town_acoustics};
 pub use cartridge::ErisCityCartridge;
 pub use causal_ledger::{CausalLedger, LedgerEntry};
-pub use culture_field::{CULTURE_AXES, CultureField, basis_for_kind};
+pub use culture_field::{
+    CULTURE_AXES, CultureField, DUAL_CULTURE_LANES, DualCultureField, basis_for_kind,
+};
 pub use host::{BodyBridge, DispatchKind, HostIncident, RoadGraph, SimpleEdge, SimpleRoadGraph};
 pub use living_adapter::{LivingBodyBridge, LivingLandRoadGraph, LivingSyncReport};
 pub use media::{
@@ -35,6 +38,7 @@ pub use media::{
 };
 pub use scorecard::SocietyScorecard;
 pub use time_crystal::{EventSchedule, RareEvent, RareEventKind, TimeCrystalCity, TimeCrystalQuarter};
+pub use timeline::{CounterfactualDiff, CounterfactualShock, TimeCrystalTimeline};
 pub use traffic::{DispatchOrder, DriverReason, DriverState, EdgeFlow, MacroTraffic, SupplyLedger};
 
 /// Unified society state over any host [`RoadGraph`].
@@ -124,6 +128,13 @@ impl SocietyState {
         if self.hour == 0 {
             self.day = self.day.wrapping_add(1);
         }
+    }
+
+    /// Projects active memes for `town` into zero-alloc [`AcousticBroadcast`] voice
+    /// packets inside `out`, prioritizing live non-debunked `barge_in` alerts first.
+    /// Adds zero bytes to [`SocietyState`] and preserves [`Self::state_checksum`].
+    pub fn collect_acoustics(&self, town: u16, out: &mut AcousticRing) -> usize {
+        emit_town_acoustics(&self.media, town, out)
     }
 
     /// Full deterministic FNV-1a 64-bit checksum over **every** field in `SocietyState`.

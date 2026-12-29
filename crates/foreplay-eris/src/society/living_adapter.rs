@@ -24,6 +24,8 @@ use super::traffic::SupplyLedger;
 const DEFAULT_LENGTH_M: f32 = 100.0;
 const DEFAULT_SPEED_MPS: f32 = 13.9;
 const MIN_CAPACITY: u32 = 4;
+const MAX_GRID_DIM: usize = 64;
+const MAX_CELLS_PER_ROAD: usize = 32;
 
 /// Summary returned by [`LivingLandRoadGraph::sync_world`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,6 +38,9 @@ pub struct LivingSyncReport {
 }
 
 /// Compact uniform spatial grid over road segment AABBs for exact amortized `O(1)` lookup.
+///
+/// Roads whose AABB spans more than [`MAX_CELLS_PER_ROAD`] cells (e.g., long diagonal
+/// highways) are stored once in `overflow` instead of flooding up to `dim^2` grid buckets.
 #[derive(Clone, Debug, Default)]
 struct RoadSpatialGrid {
     min_x: f32,
@@ -43,6 +48,7 @@ struct RoadSpatialGrid {
     cell_size: f32,
     dim: usize,
     buckets: Vec<Vec<u32>>,
+    overflow: Vec<u32>,
 }
 
 impl RoadSpatialGrid {
@@ -70,9 +76,10 @@ impl RoadSpatialGrid {
         if !span.is_finite() || span <= f32::EPSILON {
             return Self::default();
         }
-        let dim = ((land.roads.len() as f32).sqrt().ceil() as usize).clamp(4, 128);
+        let dim = ((land.roads.len() as f32).sqrt().ceil() as usize).clamp(4, MAX_GRID_DIM);
         let cell_size = (span / dim as f32).max(1.0);
         let mut buckets = vec![Vec::new(); dim * dim];
+        let mut overflow = Vec::new();
         for (i, road) in land.roads.iter().enumerate() {
             let (Some(&a), Some(&b)) =
                 (land.nodes.get(road.a as usize), land.nodes.get(road.b as usize))
@@ -82,17 +89,33 @@ impl RoadSpatialGrid {
             if !a.x.is_finite() || !a.y.is_finite() || !b.x.is_finite() || !b.y.is_finite() {
                 continue;
             }
-            let x0 = (((a.x.min(b.x) - min_x) / cell_size).floor() as isize).clamp(0, dim as isize - 1) as usize;
-            let x1 = (((a.x.max(b.x) - min_x) / cell_size).floor() as isize).clamp(0, dim as isize - 1) as usize;
-            let y0 = (((a.y.min(b.y) - min_y) / cell_size).floor() as isize).clamp(0, dim as isize - 1) as usize;
-            let y1 = (((a.y.max(b.y) - min_y) / cell_size).floor() as isize).clamp(0, dim as isize - 1) as usize;
+            let x0 = (((a.x.min(b.x) - min_x) / cell_size).floor() as isize)
+                .clamp(0, dim as isize - 1) as usize;
+            let x1 = (((a.x.max(b.x) - min_x) / cell_size).floor() as isize)
+                .clamp(0, dim as isize - 1) as usize;
+            let y0 = (((a.y.min(b.y) - min_y) / cell_size).floor() as isize)
+                .clamp(0, dim as isize - 1) as usize;
+            let y1 = (((a.y.max(b.y) - min_y) / cell_size).floor() as isize)
+                .clamp(0, dim as isize - 1) as usize;
+            let cell_count = (x1 - x0 + 1).saturating_mul(y1 - y0 + 1);
+            if cell_count > MAX_CELLS_PER_ROAD {
+                overflow.push(i as u32);
+                continue;
+            }
             for cy in y0..=y1 {
                 for cx in x0..=x1 {
                     buckets[cy * dim + cx].push(i as u32);
                 }
             }
         }
-        Self { min_x, min_y, cell_size, dim, buckets }
+        Self {
+            min_x,
+            min_y,
+            cell_size,
+            dim,
+            buckets,
+            overflow,
+        }
     }
 
     fn nearest(&self, land: &Land, pos: Vec2) -> Option<u32> {
@@ -102,51 +125,69 @@ impl RoadSpatialGrid {
         if self.dim == 0 || self.buckets.is_empty() {
             return nearest_road_edge(land, pos);
         }
-        let cx0 = (((pos.x - self.min_x) / self.cell_size).floor() as isize)
-            .clamp(0, self.dim as isize - 1);
-        let cy0 = (((pos.y - self.min_y) / self.cell_size).floor() as isize)
-            .clamp(0, self.dim as isize - 1);
+        let dim_i = self.dim as isize;
+        let cx0 = (((pos.x - self.min_x) / self.cell_size).floor() as isize).clamp(0, dim_i - 1);
+        let cy0 = (((pos.y - self.min_y) / self.cell_size).floor() as isize).clamp(0, dim_i - 1);
         let mut best_edge = None;
         let mut best_d2 = f32::INFINITY;
-        let max_r = self.dim as isize;
+
+        // Evaluate long/diagonal overflow roads once up front; any close hit also
+        // tightens `best_d2` so the expanding bucket ring terminates earlier.
+        for &edge in &self.overflow {
+            consider_road(land, pos, edge, &mut best_edge, &mut best_d2);
+        }
+
+        let max_r = cx0.max(dim_i - 1 - cx0).max(cy0).max(dim_i - 1 - cy0);
         for r in 0..=max_r {
-            if best_edge.is_some() {
-                let min_ring_dist = (r.saturating_sub(1) as f32) * self.cell_size;
-                if min_ring_dist * min_ring_dist >= best_d2 {
+            // Rings 0 and 1 can both touch `pos` (including exact `d2 == 0` ties with a
+            // smaller edge index than an overflow road), so pruning begins at `r >= 2`.
+            if r >= 2 && best_edge.is_some() {
+                let min_ring_dist = ((r - 1) as f32) * self.cell_size * 0.999;
+                if min_ring_dist * min_ring_dist > best_d2 {
                     break;
                 }
             }
             let y_lo = (cy0 - r).max(0);
-            let y_hi = (cy0 + r).min(self.dim as isize - 1);
+            let y_hi = (cy0 + r).min(dim_i - 1);
             let x_lo = (cx0 - r).max(0);
-            let x_hi = (cx0 + r).min(self.dim as isize - 1);
+            let x_hi = (cx0 + r).min(dim_i - 1);
             for cy in y_lo..=y_hi {
                 for cx in x_lo..=x_hi {
                     if r > 0 && cy != cy0 - r && cy != cy0 + r && cx != cx0 - r && cx != cx0 + r {
                         continue;
                     }
                     for &edge in &self.buckets[cy as usize * self.dim + cx as usize] {
-                        let road = land.roads[edge as usize];
-                        let (Some(&a), Some(&b)) =
-                            (land.nodes.get(road.a as usize), land.nodes.get(road.b as usize))
-                        else {
-                            continue;
-                        };
-                        if !a.x.is_finite() || !a.y.is_finite() || !b.x.is_finite() || !b.y.is_finite() {
-                            continue;
-                        }
-                        let d2 = point_to_segment_dist_sq(pos, a, b);
-                        if d2.is_finite()
-                            && (d2 < best_d2 || (d2 == best_d2 && Some(edge) < best_edge))
-                        {
-                            best_d2 = d2;
-                            best_edge = Some(edge);
-                        }
+                        consider_road(land, pos, edge, &mut best_edge, &mut best_d2);
                     }
                 }
             }
         }
         best_edge.or_else(|| nearest_road_edge(land, pos))
+    }
+}
+
+#[inline]
+fn consider_road(
+    land: &Land,
+    pos: Vec2,
+    edge: u32,
+    best_edge: &mut Option<u32>,
+    best_d2: &mut f32,
+) {
+    let Some(road) = land.roads.get(edge as usize) else {
+        return;
+    };
+    let (Some(&a), Some(&b)) = (land.nodes.get(road.a as usize), land.nodes.get(road.b as usize))
+    else {
+        return;
+    };
+    if !a.x.is_finite() || !a.y.is_finite() || !b.x.is_finite() || !b.y.is_finite() {
+        return;
+    }
+    let d2 = point_to_segment_dist_sq(pos, a, b);
+    if d2.is_finite() && (d2 < *best_d2 || (d2 == *best_d2 && Some(edge) < *best_edge)) {
+        *best_d2 = d2;
+        *best_edge = Some(edge);
     }
 }
 
@@ -529,4 +570,179 @@ fn point_to_segment_dist_sq(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     }
     let t = ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0);
     p.distance_squared(a + ab * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn synthetic_city_with_diagonal_highway() -> (Land, u32) {
+        let mut land = Land::default();
+        let cols = 8usize;
+        let rows = 8usize;
+        let step = 128.0_f32;
+        for y in 0..rows {
+            for x in 0..cols {
+                land.nodes.push(Vec2::new(x as f32 * step, y as f32 * step));
+            }
+        }
+        let node = |x: usize, y: usize| (y * cols + x) as u32;
+
+        // 56 horizontal + 43 vertical local streets = 99 local roads across [0, 896]^2.
+        for y in 0..rows {
+            for x in 0..(cols - 1) {
+                land.road(node(x, y), node(x + 1, y), 13.9);
+            }
+        }
+        'vert: for y in 0..(rows - 1) {
+            for x in 0..cols {
+                if land.roads.len() == 99 {
+                    break 'vert;
+                }
+                land.road(node(x, y), node(x, y + 1), 13.9);
+            }
+        }
+        // Road #99: full-map diagonal highway spanning (0, 0) -> (896, 896).
+        let diag_edge = land.road(node(0, 0), node(cols - 1, rows - 1), 27.8);
+        land.finish();
+        (land, diag_edge)
+    }
+
+    #[test]
+    fn road_spatial_grid_diagonal_guard_matches_brute_force_identically() {
+        let (land, diag_edge) = synthetic_city_with_diagonal_highway();
+        assert_eq!(land.roads.len(), 100);
+        assert_eq!(diag_edge, 99);
+
+        let grid = RoadSpatialGrid::build(&land);
+        assert_eq!(grid.dim, 10);
+        assert_eq!(
+            grid.overflow,
+            vec![diag_edge],
+            "full-map diagonal road must route to overflow instead of flooding dim^2 cells"
+        );
+        assert!(
+            !grid.buckets.iter().flatten().any(|&edge| edge == diag_edge),
+            "overflow road must not also be duplicated across grid buckets"
+        );
+        let bucket_entries: usize = grid.buckets.iter().map(Vec::len).sum();
+        assert!(
+            bucket_entries <= 99 * MAX_CELLS_PER_ROAD,
+            "unexpected bucket entry count: {bucket_entries}"
+        );
+
+        let mut queries = Vec::with_capacity(64);
+        // 8 points strictly closest to the diagonal highway (mid-block along y = x).
+        queries.extend([
+            Vec2::new(64.0, 64.0),
+            Vec2::new(192.0, 192.0),
+            Vec2::new(320.0, 320.0),
+            Vec2::new(448.0, 448.0),
+            Vec2::new(576.0, 576.0),
+            Vec2::new(704.0, 704.0),
+            Vec2::new(832.0, 832.0),
+            Vec2::new(440.0, 456.0),
+        ]);
+        // 4 exact-tie junctions shared by local streets (< diag_edge) and the diagonal highway.
+        queries.extend([
+            Vec2::new(0.0, 0.0),
+            Vec2::new(896.0, 896.0),
+            Vec2::new(128.0, 128.0),
+            Vec2::new(512.0, 512.0),
+        ]);
+        // 12 points far outside the map across all compass directions.
+        queries.extend([
+            Vec2::new(-5000.0, -5000.0),
+            Vec2::new(6000.0, 6000.0),
+            Vec2::new(-4000.0, 5000.0),
+            Vec2::new(5000.0, -4000.0),
+            Vec2::new(448.0, -3000.0),
+            Vec2::new(448.0, 4000.0),
+            Vec2::new(-3000.0, 448.0),
+            Vec2::new(4000.0, 448.0),
+            Vec2::new(-200.0, 20.0),
+            Vec2::new(1100.0, 880.0),
+            Vec2::new(10.0, -250.0),
+            Vec2::new(890.0, 1150.0),
+        ]);
+        // 40 interior local-street and cell-boundary points.
+        for iy in 0..5 {
+            for ix in 0..8 {
+                queries.push(Vec2::new(
+                    17.0 + ix as f32 * 123.0,
+                    23.0 + iy as f32 * 212.5,
+                ));
+            }
+        }
+        assert_eq!(queries.len(), 64);
+
+        let mut diag_hits = 0usize;
+        let mut local_hits = 0usize;
+        for p in queries {
+            let got = grid.nearest(&land, p);
+            let expected = nearest_road_edge(&land, p);
+            assert_eq!(got, expected, "RoadSpatialGrid::nearest mismatch at {p:?}");
+            match got {
+                Some(edge) if edge == diag_edge => diag_hits += 1,
+                Some(_) => local_hits += 1,
+                None => panic!("expected nearest road for finite query {p:?}"),
+            }
+        }
+        assert!(diag_hits >= 8, "expected >= 8 diagonal highway hits, got {diag_hits}");
+        assert!(local_hits >= 30, "expected >= 30 local street hits, got {local_hits}");
+
+        // Exact tie at (0, 0) between local edge 0 and overflow diag_edge 99 must pick edge 0.
+        assert_eq!(grid.nearest(&land, Vec2::ZERO), Some(0));
+        // Non-finite queries return None identically to brute force.
+        assert_eq!(grid.nearest(&land, Vec2::new(f32::NAN, 10.0)), None);
+        assert_eq!(grid.nearest(&land, Vec2::new(10.0, f32::INFINITY)), None);
+    }
+
+    #[test]
+    fn road_spatial_grid_caps_dim_at_64_without_diagonal_flood() {
+        let mut land = Land::default();
+        // 4_499 short roads across [0, 6600]^2 + 1 full-map diagonal road = 4_500 roads.
+        let per_side = 67usize;
+        let step = 100.0_f32;
+        for y in 0..per_side {
+            for x in 0..per_side {
+                land.nodes.push(Vec2::new(x as f32 * step, y as f32 * step));
+            }
+        }
+        let node = |x: usize, y: usize| (y * per_side + x) as u32;
+        'horiz: for y in 0..per_side {
+            for x in 0..(per_side - 1) {
+                if land.roads.len() == 4_499 {
+                    break 'horiz;
+                }
+                land.road(node(x, y), node(x + 1, y), 13.9);
+            }
+        }
+        'vert: for x in 0..per_side {
+            for y in 0..(per_side - 1) {
+                if land.roads.len() == 4_499 {
+                    break 'vert;
+                }
+                land.road(node(x, y), node(x, y + 1), 13.9);
+            }
+        }
+        let diag_edge = land.road(node(0, 0), node(per_side - 1, per_side - 1), 27.8);
+        assert_eq!(land.roads.len(), 4_500);
+        land.finish();
+
+        let grid = RoadSpatialGrid::build(&land);
+        assert_eq!(grid.dim, MAX_GRID_DIM);
+        assert_eq!(grid.buckets.len(), MAX_GRID_DIM * MAX_GRID_DIM);
+        assert_eq!(grid.overflow, vec![diag_edge]);
+
+        for p in [
+            Vec2::new(50.0, 50.0),
+            Vec2::new(3350.0, 3350.0),
+            Vec2::new(6550.0, 6550.0),
+            Vec2::new(-2000.0, -2000.0),
+            Vec2::new(9000.0, 9000.0),
+        ] {
+            assert_eq!(grid.nearest(&land, p), nearest_road_edge(&land, p));
+        }
+    }
 }

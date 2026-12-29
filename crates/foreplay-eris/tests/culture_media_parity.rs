@@ -269,7 +269,10 @@ fn culture_field_vs_town_media_react_positive_climate() {
     for &traits in &residents {
         let mut sum = 0.0_f32;
         for &id in &active_ids {
-            sum += pos_media.react(traits, id).unwrap().affinity;
+            sum += pos_media
+                .react(traits, id)
+                .expect("active positive-climate meme id must resolve in TownMedia::react")
+                .affinity;
         }
         react_sink += black_box(sum * inv_memes);
     }
@@ -341,6 +344,11 @@ fn culture_field_vs_town_media_react_positive_climate() {
         mix_stats.eval_max,
         mix_stats.react_min,
         mix_stats.react_max,
+    );
+    assert!(
+        mix_stats.sign_agree_pct >= 95.0,
+        "mixed-climate sign agreement fell below 95%: {:.2}%",
+        mix_stats.sign_agree_pct
     );
     assert!(
         mix_stats.pearson_r > 0.50,
@@ -430,7 +438,7 @@ fn culture_field_vs_town_media_react_backlash_and_fatigue() {
     let mut ad_media = TownMedia::new();
     let ad_id = ad_media
         .broadcast(0, MemeKind::ProductAd, OutletKind::Ad, u32::MAX, "Miracle cola")
-        .unwrap();
+        .expect("broadcast must succeed for fatigued/debunked ProductAd sweep");
     assert!(ad_media.repeat_broadcast(ad_id, 12));
     assert!(ad_media.apply_reality_check(ad_id, 0.95));
     let mut ad_h = 0u32;
@@ -490,7 +498,7 @@ fn culture_field_vs_town_media_react_corner_matrix() {
     let mut fresh_ad = TownMedia::new();
     let fresh_id = fresh_ad
         .broadcast(0, MemeKind::ProductAd, OutletKind::Ad, u32::MAX, "Glossy sneakers")
-        .unwrap();
+        .expect("broadcast must succeed for corner-matrix ProductAd");
     let fresh_field = CultureField::from_memes(fresh_ad.active_in(0));
 
     let mut fatigued_ad = fresh_ad.clone();

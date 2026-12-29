@@ -4,7 +4,7 @@
 
 //! Comprehensive C-ABI v2 contract tests for `foreplay_eris::society::cartridge`.
 
-use foreplay_eris::society::CULTURE_AXES;
+use foreplay_eris::society::{CULTURE_AXES, CultureField};
 use foreplay_eris::society::cartridge::{
     ERIS_ERR_BUFFER_TOO_SMALL, ERIS_ERR_INVALID_EDGES, ERIS_ERR_INVALID_TOWN,
     ERIS_ERR_INVALID_VALUE, ERIS_ERR_NOT_FOUND, ERIS_ERR_NULL, ERIS_ERR_OOB_EDGE, ERIS_ERR_PANIC,
@@ -174,11 +174,34 @@ fn null_pointers_return_err_null_across_all_v2_exports() {
             eris_cartridge_culture_field_for_town(ptr, 0, std::ptr::null_mut()),
             ERIS_ERR_NULL
         );
-        // Optional `out_incident_id == null` must still succeed for incident reporting.
+        // Optional `out_incident_id == null` must still succeed for all v2 incident reporters.
         assert_eq!(
             eris_cartridge_report_crash_v2(ptr, 0, 1, 2, std::ptr::null_mut()),
             ERIS_OK
         );
+        assert_eq!(
+            eris_cartridge_report_road_block(ptr, 2, 3, std::ptr::null_mut()),
+            ERIS_OK
+        );
+        let mut blocked_cong: f32 = 0.0;
+        assert_eq!(
+            eris_cartridge_edge_congestion(ptr, 2, &mut blocked_cong),
+            ERIS_OK
+        );
+        assert!(
+            blocked_cong > 0.9,
+            "null out_incident_id road block must still apply congestion, got {blocked_cong}"
+        );
+        assert_eq!(
+            eris_cartridge_report_supply_shortage(ptr, 1, 1, 20, std::ptr::null_mut()),
+            ERIS_OK
+        );
+        let mut shortage_delayed: u32 = 0;
+        assert_eq!(
+            eris_cartridge_delayed_units(ptr, &mut shortage_delayed),
+            ERIS_OK
+        );
+        assert_eq!(shortage_delayed, 20);
         eris_cartridge_free(ptr);
     }
 }
@@ -600,4 +623,185 @@ fn v1_and_v2_checksum_and_lifecycle_parity() {
         eris_cartridge_free(c1);
         eris_cartridge_free(c2);
     }
+}
+
+#[test]
+fn culture_eval_8_handles_null_nonfinite_overlap_and_unaligned_pointers() {
+    #[repr(align(4))]
+    struct Aligned64([u8; 64]);
+
+    let axes: [f32; CULTURE_AXES] = [0.8, -0.4, 0.25, 0.6, -0.2, 0.5, 0.75, -0.1];
+    let weights: [f32; CULTURE_AXES] = [1.0, 0.5, 0.25, 0.8, 0.4, 0.6, 0.9, 0.3];
+    let expected = CultureField { axes }.eval(&weights);
+
+    // SAFETY: Null pointers are explicitly handled by `eris_culture_eval_8` (returns 0.0);
+    // non-null pointers refer to valid 8-lane `[f32; CULTURE_AXES]` arrays.
+    unsafe {
+        assert_eq!(eris_culture_eval_8(std::ptr::null(), weights.as_ptr()), 0.0);
+        assert_eq!(eris_culture_eval_8(axes.as_ptr(), std::ptr::null()), 0.0);
+        assert_eq!(eris_culture_eval_8(std::ptr::null(), std::ptr::null()), 0.0);
+    }
+
+    // Non-finite (`NaN`, `+inf`, `-inf`) lanes in either input must sanitize to 0.0
+    // without poisoning finite lanes.
+    let nonfinite_axes: [f32; CULTURE_AXES] = [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        0.8,
+        -0.4,
+        f32::NAN,
+        0.5,
+        f32::INFINITY,
+    ];
+    let nonfinite_weights: [f32; CULTURE_AXES] = [
+        1.0,
+        1.0,
+        1.0,
+        f32::NAN,
+        0.5,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        1.0,
+    ];
+    let expected_nonfinite = CultureField { axes: nonfinite_axes }.eval(&nonfinite_weights);
+    let all_nonfinite: [f32; CULTURE_AXES] = [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        f32::INFINITY,
+    ];
+    // SAFETY: Each pointer refers to a valid 8-lane `[f32; CULTURE_AXES]` array.
+    unsafe {
+        let got_nonfinite =
+            eris_culture_eval_8(nonfinite_axes.as_ptr(), nonfinite_weights.as_ptr());
+        assert!(got_nonfinite.is_finite());
+        assert_eq!(got_nonfinite.to_bits(), expected_nonfinite.to_bits());
+        assert!((got_nonfinite - (-0.025_f32)).abs() < 1e-6);
+
+        let got_all_nonfinite =
+            eris_culture_eval_8(all_nonfinite.as_ptr(), all_nonfinite.as_ptr());
+        assert_eq!(got_all_nonfinite, 0.0);
+    }
+
+    // Identical (`axes == weights`) and partially overlapping pointers must match safe eval.
+    let expected_self = CultureField { axes }.eval(&axes);
+    let overlap: [f32; 12] = [
+        0.9, -0.3, 0.4, 0.7, 0.5, -0.6, 0.8, 0.2, 0.1, 0.6, 0.3, 0.9,
+    ];
+    let overlap_a: [f32; CULTURE_AXES] = [
+        overlap[0], overlap[1], overlap[2], overlap[3],
+        overlap[4], overlap[5], overlap[6], overlap[7],
+    ];
+    let overlap_w: [f32; CULTURE_AXES] = [
+        overlap[4], overlap[5], overlap[6], overlap[7],
+        overlap[8], overlap[9], overlap[10], overlap[11],
+    ];
+    let expected_overlap = CultureField { axes: overlap_a }.eval(&overlap_w);
+    // SAFETY: `axes` has 8 readable `f32` lanes; `overlap` has 12 lanes so offsets 0 and 4
+    // each provide 8 readable `f32` lanes. Overlapping reads are explicitly permitted.
+    unsafe {
+        let got_self = eris_culture_eval_8(axes.as_ptr(), axes.as_ptr());
+        assert_eq!(got_self.to_bits(), expected_self.to_bits());
+
+        let got_overlap = eris_culture_eval_8(overlap.as_ptr(), overlap.as_ptr().add(4));
+        assert_eq!(got_overlap.to_bits(), expected_overlap.to_bits());
+    }
+
+    // Genuinely 1-byte misaligned `[u8; 64]` buffers copied via `copy_nonoverlapping`
+    // within valid stack allocations must evaluate bit-identically.
+    let mut axes_buf = Aligned64([0xCC_u8; 64]);
+    let mut weights_buf = Aligned64([0xDD_u8; 64]);
+    let lane_bytes = std::mem::size_of::<[f32; CULTURE_AXES]>();
+    // SAFETY: `axes_buf.0` and `weights_buf.0` are 64-byte stack arrays with 4-byte aligned
+    // bases; offsets 1 and 3 leave 63 and 61 bytes (>= 32 bytes for `[f32; CULTURE_AXES]`)
+    // strictly inside each allocation and non-overlapping with the source arrays.
+    unsafe {
+        let axes_unaligned = axes_buf.0.as_mut_ptr().add(1);
+        let weights_unaligned = weights_buf.0.as_mut_ptr().add(3);
+        assert_eq!((axes_unaligned as usize) % std::mem::align_of::<f32>(), 1);
+        assert_eq!((weights_unaligned as usize) % std::mem::align_of::<f32>(), 3);
+
+        std::ptr::copy_nonoverlapping(axes.as_ptr().cast::<u8>(), axes_unaligned, lane_bytes);
+        std::ptr::copy_nonoverlapping(
+            weights.as_ptr().cast::<u8>(),
+            weights_unaligned,
+            lane_bytes,
+        );
+
+        let got_unaligned =
+            eris_culture_eval_8(axes_unaligned.cast::<f32>(), weights_unaligned.cast::<f32>());
+        assert_eq!(got_unaligned.to_bits(), expected.to_bits());
+
+        // Misaligned + identical pointer overlap simultaneously.
+        let got_unaligned_self =
+            eris_culture_eval_8(axes_unaligned.cast::<f32>(), axes_unaligned.cast::<f32>());
+        assert_eq!(got_unaligned_self.to_bits(), expected_self.to_bits());
+    }
+}
+
+#[test]
+fn culture_field_for_town_writes_unaligned_buffer_without_clobber() {
+    #[repr(align(4))]
+    struct Aligned64([u8; 64]);
+
+    let mut ptr: *mut ErisCityCartridge = std::ptr::null_mut();
+    let mut aligned_axes = [0_f32; CULTURE_AXES];
+    let mut raw = Aligned64([0xA5_u8; 64]);
+    let lane_bytes = std::mem::size_of::<[f32; CULTURE_AXES]>();
+
+    // SAFETY: `ptr` is uniquely owned here and freed before returning; `raw.0` is a 64-byte
+    // stack buffer with a 4-byte aligned base so offset 1 leaves 63 writable bytes (>= 32
+    // bytes for `[f32; CULTURE_AXES]`) strictly within bounds and disjoint from `ptr`.
+    unsafe {
+        assert_eq!(
+            eris_cartridge_create_v2(16, 4, 100_000, 50_000, 80_000, 500, &mut ptr),
+            ERIS_OK
+        );
+        assert_eq!(
+            eris_cartridge_report_crash_v2(ptr, 1, 7, 3, std::ptr::null_mut()),
+            ERIS_OK
+        );
+        assert_eq!(
+            eris_cartridge_report_supply_shortage(ptr, 1, 1, 40, std::ptr::null_mut()),
+            ERIS_OK
+        );
+
+        assert_eq!(
+            eris_cartridge_culture_field_for_town(ptr, 1, aligned_axes.as_mut_ptr()),
+            ERIS_OK
+        );
+        assert!(
+            aligned_axes.iter().any(|&v| v != 0.0),
+            "town 1 culture field should be non-zero after incidents"
+        );
+
+        let dst = raw.0.as_mut_ptr().add(1);
+        assert_eq!((dst as usize) % std::mem::align_of::<f32>(), 1);
+        assert_eq!(
+            eris_cartridge_culture_field_for_town(ptr, 1, dst.cast::<f32>()),
+            ERIS_OK
+        );
+
+        let unaligned_axes: [f32; CULTURE_AXES] = std::ptr::read_unaligned(dst.cast());
+        for i in 0..CULTURE_AXES {
+            assert_eq!(
+                unaligned_axes[i].to_bits(),
+                aligned_axes[i].to_bits(),
+                "lane {i} mismatch between unaligned and aligned readback"
+            );
+        }
+
+        eris_cartridge_free(ptr);
+    }
+
+    assert_eq!(raw.0[0], 0xA5, "leading guard byte was clobbered");
+    assert!(
+        raw.0[1 + lane_bytes..].iter().all(|&b| b == 0xA5),
+        "trailing guard bytes were clobbered"
+    );
 }
