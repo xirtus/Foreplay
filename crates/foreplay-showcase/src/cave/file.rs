@@ -49,28 +49,26 @@ pub(crate) fn folder() -> Option<PathBuf> {
     })
 }
 
-/// Where this cave is kept.
-pub(super) fn path(lay: &Layout, which: Which, plan: &Plan) -> Option<PathBuf> {
-    let dir = folder()?;
+/// The same recipe selects the latest in-process cook and the disk product.
+/// Hash the source grid itself. Sampling a patch can miss the lower corner
+/// of a terrain triangle that affects the cut, even when every probe agrees.
+pub(super) fn key(lay: &Layout, which: Which, plan: &Plan) -> u64 {
     let mut key = hash(foreplay_caves::cook_id(), include_bytes!("../cave.rs"));
     key = hash(key, include_bytes!("file.rs"));
-    if which == Which::Mine {
-        key = hash(key, include_bytes!("mine.rs"));
-    }
+    key = hash(key, include_bytes!("mine.rs"));
+    key = hash(key, include_bytes!("../cliff.rs"));
+    key = hash(key, include_bytes!("../layout.rs"));
+    key = hash(key, include_bytes!("../mesh.rs"));
+    key = hash(key, name(which).as_bytes());
     key = hash(key, format!("{:?} {:?}", plan.spec, plan.lamps).as_bytes());
-    // the hill over and around it, but no further, so that both islands can share the hall
-    let (site, long) = match (which, &lay.mine) {
-        (Which::Mine, Some([a, b])) => (*a, a.foot.distance(b.foot)),
-        _ => (lay.cave, 48.0),
-    };
-    for j in -20..=(long * 2.0) as i32 + 20 {
-        for i in -60..=60 {
-            let q = site.at(j as f32 * 0.5, i as f32 * 0.5);
-            if which == Which::Mine || q.distance(site.at(24.0, 0.0)) < 38.0 {
-                key = hash(key, &crate::cliff::h_render(lay, q.x, q.y).to_le_bytes());
-            }
-        }
-    }
+    let grid = &lay.height;
+    key = hash(key, bytemuck::cast_slice(&[grid.nx, grid.nz]));
+    key = hash(key, bytemuck::cast_slice(&grid.geometry()));
+    hash(key, bytemuck::cast_slice(&grid.data))
+}
+
+pub(super) fn path(which: Which, key: u64) -> Option<PathBuf> {
+    let dir = folder()?;
     Some(dir.join(format!("{}{key:016x}.bin", name(which))))
 }
 
@@ -248,6 +246,26 @@ pub(super) fn load(path: &Path, spec: &CaveSpec) -> Option<IslandCave> {
     })
 }
 
+
+#[cfg(test)]
+#[test]
+fn recent_cave_reuse_follows_the_complete_map_and_plan() {
+    let mut lay = Layout::with_grid(65, 65, 1.0);
+    let plan = Which::Hall.plan(&lay);
+    let slot = Mutex::new(None);
+    let select = |lay: &Layout, plan: &Plan| Recent::for_key(&slot, key(lay, Which::Hall, plan));
+    let original = select(&lay, &plan);
+    assert!(Arc::ptr_eq(&original, &select(&lay, &plan)));
+    // Change one source height independently of the cave's plan.
+    lay.height.data[0] = 0.125;
+    let edited = select(&lay, &plan);
+    assert!(!Arc::ptr_eq(&original, &edited));
+    assert!(Arc::ptr_eq(&edited, &select(&lay, &plan)));
+    let mut another = plan;
+    another.lamps[0].power += 1.0;
+    assert!(!Arc::ptr_eq(&edited, &select(&lay, &another)));
+    assert_eq!(Arc::strong_count(&original), 1, "the old map alone owns its revision");
+}
 
 #[cfg(test)]
 #[test]

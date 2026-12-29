@@ -207,6 +207,9 @@ impl Grid<f32> {
 }
 
 pub struct Layout {
+    /// Runtime data belongs to this finished map, even with several hosts in a process.
+    pub(crate) collision: std::sync::Arc<crate::play::world::Collision>,
+    pub(crate) caves: [std::sync::OnceLock<std::sync::Arc<crate::cave::IslandCave>>; 2],
     /// Exact collision readback from this scene's untransformed harbour mesh and site revision.
     pub(crate) harbor_volumes: std::sync::OnceLock<(u64, crate::harbor::Volumes)>,
     /// Optional local offline-fitted PBR replacement for the natural rock layer.
@@ -608,6 +611,8 @@ impl Layout {
         };
 
         Self {
+            collision: Default::default(),
+            caves: Default::default(),
             harbor_volumes: std::sync::OnceLock::new(),
             fitted_rock: None,
             film_materials: None,

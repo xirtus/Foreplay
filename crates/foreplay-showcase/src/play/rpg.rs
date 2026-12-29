@@ -128,6 +128,7 @@ pub const NPC_MODELS: [&str; 14] = [
 const CHAT_CLIPS: [&str; 4] = ["surf/wave", "surf/joyful", "surf/fistpump", "surf/dance"];
 
 pub struct Rpg {
+    roads: super::hero::ground::RoadIndex,
     cfg: RpgConfig,
     defs: Vec<NpcDef>,
     dialogues: Vec<Dialogue>,
@@ -272,6 +273,7 @@ impl Rpg {
             phys: (0..n).map(|_| crate::play::ragdoll::Physique::default()).collect(),
             lods: (0..n).map(|_| None).collect(),
             ground_n: vec![Vec3::Y; n],
+            roads: super::hero::ground::island_roads(lay).clone(),
             aside: false,
             waits: Arc::new(()),
             build_rx,
@@ -834,6 +836,7 @@ impl Rpg {
         let eye = self.cam.unwrap_or(self.player.pos);
         let talking_to = self.talking.as_ref().map(|tk| (tk.npc, tk.session.entry_finished));
         let (npcs, ground_n, frame, aside) = (&self.npcs, &self.ground_n, self.frame, self.aside);
+        let roads = &self.roads;
         // everybody has a body of their own, so they can take their poses side by side
         let mut town: Vec<_> = self.heroes.iter_mut().zip(&mut self.phys).zip(&mut self.lods).collect();
         let posed = crate::workers::each_mut(&mut town, |i, ((hero, phys), lod)| -> (Vec<DynDraw>, Vec<crate::play::TexturedDraw>) {
@@ -868,7 +871,7 @@ impl Rpg {
             }
             // standing on a road: the plane through the drawn ribbon top
             let mut at = a.pos;
-            if let Some(top) = crate::play::hero::ground::built_roads().and_then(|r| r.top(at.x, at.z)) {
+            if let Some(top) = roads.top(at.x, at.z) {
                 if top > at.y && top - at.y < 0.45 {
                     at.y = top;
                 }

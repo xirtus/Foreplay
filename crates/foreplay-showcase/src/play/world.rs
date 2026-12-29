@@ -5,10 +5,10 @@
 //!
 //! Static colliders (houses, church, town wall, harbour buildings, bridges,
 //! boardwalk and piers, lookout tower, spire, sea stacks, tunnel shell) are
-//! built once per process from the deterministic layout and shared, so
+//! built once per layout and shared, so
 //! `IslandWorld::new` stays cheap enough to call every frame. Trees, boulders
 //! and posts come from the scene's instanced sets through
-//! [`IslandWorld::register_props`] (also once per process).
+//! [`IslandWorld::register_props`] before the renderer takes those sets.
 //!
 //! The sea is the rendered one: `ocean::SeaSurface` mirrors the sea vertex
 //! shader on the CPU (the same GPU IFFT spectrum summed as cosines, the same
@@ -322,22 +322,28 @@ struct Props {
     cells: Cells,
 }
 
-static STATICS: OnceLock<Arc<Statics>> = OnceLock::new();
-
-/// Borrow the same ribbon data for foot placement if collision is already
-/// built. Standalone previews do not have to build an entire physics world.
-pub(super) fn built_road_decks() -> Option<Arc<crate::road::Decks>> {
-    STATICS.get().map(|st| Arc::clone(&st.roads))
+/// A game owns its map. Rebuilding an embedded host must not replace the
+/// first map's roads or turn its felled trees back into obstacles.
+#[derive(Default)]
+pub(crate) struct Collision {
+    statics: OnceLock<Arc<Statics>>,
+    props: OnceLock<Props>,
+    flora: OnceLock<FloraCols>,
+    skate: OnceLock<Arc<SkateSpot>>,
+    pub(super) roads: OnceLock<super::hero::ground::RoadIndex>,
+    pub(super) extracted: std::sync::Mutex<Option<super::flora::Flora>>,
 }
-
-static PROPS: OnceLock<Props> = OnceLock::new();
 
 /// What the solid touching `p` (within `r`) is made of: building and wall
 /// solids by their kind, rocks are stone, trunks and knockable flora wood,
 /// thin posts metal. `None` when nothing solid is there.
-pub fn solid_material_at(p: Vec3, r: f32) -> Option<SolidMat> {
+pub fn solid_material_at(lay: &Layout, p: Vec3, r: f32) -> Option<SolidMat> {
+    solid_material(&lay.collision, p, r)
+}
+
+pub(super) fn solid_material(cache: &Collision, p: Vec3, r: f32) -> Option<SolidMat> {
     let q = v2(p);
-    if let Some(st) = STATICS.get() {
+    if let Some(st) = cache.statics.get() {
         for &i in st.solid_cells.at(q) {
             let s = &st.solids[i as usize];
             if p.y > s.top + r || p.y < s.bottom - r {
@@ -348,7 +354,7 @@ pub fn solid_material_at(p: Vec3, r: f32) -> Option<SolidMat> {
             }
         }
     }
-    if let Some(props) = PROPS.get() {
+    if let Some(props) = cache.props.get() {
         for &i in props.cells.at(q) {
             let (c, rad, bottom, top, walk) = props.items[i as usize];
             if p.y > top + r || p.y < bottom - r || q.distance(c) > rad + r {
@@ -364,7 +370,7 @@ pub fn solid_material_at(p: Vec3, r: f32) -> Option<SolidMat> {
             });
         }
     }
-    if let Some(f) = FLORA.get() {
+    if let Some(f) = cache.flora.get() {
         for &i in f.cells.at(q) {
             let (c, rad, bottom, top) = f.items[i as usize];
             if f.standing[i as usize].load(Ordering::Relaxed) && p.y <= top + r && p.y >= bottom - r && q.distance(c) <= rad + r {
@@ -379,11 +385,9 @@ pub fn solid_material_at(p: Vec3, r: f32) -> Option<SolidMat> {
 /// Knockable flora colliders (see [`IslandWorld::register_flora`]).
 struct FloraCols {
     items: Vec<(Vec2, f32, f32, f32)>,
-    standing: Vec<AtomicBool>,
+    standing: Arc<[AtomicBool]>,
     cells: Cells,
 }
-
-static FLORA: OnceLock<FloraCols> = OnceLock::new();
 
 /// Breaking surf set tuned to the island's SW surf beach: 10 s groundswell,
 /// 1.35 m offshore, shoaling to 1.5-2.5 m faces that break where the beach
@@ -775,7 +779,7 @@ fn build_statics(lay: &Layout) -> Statics {
         -lay.h(p.x, p.y)
     });
 
-    let roads = Arc::new(crate::road::Decks::new(lay));
+    let roads = Arc::clone(&super::hero::ground::island_roads(lay).0);
     Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf, shelves, shelf_cells, face, solid_mats, roads }
 }
 
@@ -805,10 +809,9 @@ impl std::fmt::Debug for IslandWorld<'_> {
 }
 
 impl<'a> IslandWorld<'a> {
-    /// Cheap after the first call: the static colliders are built once per
-    /// process (the layout is deterministic) and shared.
+    /// Cheap after the first call. Each map builds its own colliders once.
     pub fn new(lay: &'a Layout) -> Self {
-        let st = STATICS.get_or_init(|| Arc::new(build_statics(lay))).clone();
+        let st = lay.collision.statics.get_or_init(|| Arc::new(build_statics(lay))).clone();
         Self { lay, st, flora: true, shared: true, cars: None, parked: &[] }
     }
 
@@ -839,27 +842,19 @@ impl<'a> IslandWorld<'a> {
 
     /// Register the knockable flora's trunk colliders: (centre, radius,
     /// bottom, top). Call once; later calls are ignored.
-    pub fn register_flora(items: &[(Vec2, f32, f32, f32)]) {
-        FLORA.get_or_init(|| {
+    pub fn register_flora(lay: &Layout, items: &[(Vec2, f32, f32, f32)]) -> Arc<[AtomicBool]> {
+        let flora = lay.collision.flora.get_or_init(|| {
             let mut cells = Cells::new();
             for (i, it) in items.iter().enumerate() {
                 cells.insert(i as u32, it.0 - Vec2::splat(it.1), it.0 + Vec2::splat(it.1));
             }
             FloraCols { items: items.to_vec(), standing: items.iter().map(|_| AtomicBool::new(true)).collect(), cells }
         });
-    }
-
-    /// A knocked palm or lamp stops colliding.
-    pub fn set_flora_standing(i: usize, standing: bool) {
-        if let Some(f) = FLORA.get()
-            && let Some(s) = f.standing.get(i)
-        {
-            s.store(standing, Ordering::Relaxed);
-        }
+        Arc::clone(&flora.standing)
     }
 
     fn flora_push(&self, q: Vec2, p: Vec3, r: f32, mut out: Vec2) -> Vec2 {
-        let Some(f) = FLORA.get().filter(|_| self.flora) else { return out };
+        let Some(f) = self.lay.collision.flora.get().filter(|_| self.flora && self.shared) else { return out };
         for &i in f.cells.at(q) {
             let (c, rad, bottom, top) = f.items[i as usize];
             if !f.standing[i as usize].load(Ordering::Relaxed) || p.y >= top || p.y + 1.7 < bottom {
@@ -879,13 +874,17 @@ impl<'a> IslandWorld<'a> {
     /// content; later calls are ignored. Trees collide on their trunk (bark
     /// vertices near the ground), rocks on their full bounds with a walkable
     /// top, and narrow tall props (lamps, bollards, pilings) as posts.
-    pub fn register_props(sets: &[InstancedSet]) {
-        PROPS.get_or_init(|| build_props(sets));
+    pub fn register_props(lay: &Layout, sets: &[InstancedSet]) {
+        lay.collision.props.get_or_init(|| build_props(sets));
+    }
+
+    fn props(&self) -> Option<&Props> {
+        self.lay.collision.props.get().filter(|_| self.shared)
     }
 
     /// Number of static solids and decks (diagnostics).
     pub fn collider_counts(&self) -> (usize, usize, usize) {
-        (self.st.solids.len(), self.st.decks.len(), PROPS.get().map_or(0, |p| p.items.len()))
+        (self.st.solids.len(), self.st.decks.len(), self.props().map_or(0, |p| p.items.len()))
     }
 
     /// The breaking surf set's parameters (see [`surf_wave_params`]).
@@ -904,6 +903,11 @@ impl<'a> IslandWorld<'a> {
     pub fn road_top(&self, x: f32, z: f32) -> Option<f32> {
         let h = self.lay.h(x, z);
         self.st.roads.top(Vec2::new(x, z), h, true, |y| y > h && y - h < ROAD_MAX_LIFT)
+    }
+
+    #[cfg(test)]
+    pub(super) fn road_decks(&self) -> Arc<crate::road::Decks> {
+        Arc::clone(&self.st.roads)
     }
 
     /// `p` is in the air of one of the island's caves.
@@ -958,7 +962,7 @@ impl<'a> IslandWorld<'a> {
                 g = s.top;
             }
         }
-        if let Some(props) = PROPS.get().filter(|_| self.shared) {
+        if let Some(props) = self.props() {
             for &i in props.cells.at(q) {
                 let (c, rad, bottom, top, walk) = props.items[i as usize];
                 if walk && q.distance(c) <= rad {
@@ -1069,7 +1073,7 @@ impl<'a> IslandWorld<'a> {
         }
         if p.y > h + 0.25 {
             // on a boulder (domed prop) or a walkable roof / wall top
-            let on_rock = PROPS.get().filter(|_| self.shared).is_some_and(|pr| pr.cells.at(q).iter().any(|&i| {
+            let on_rock = self.props().is_some_and(|pr| pr.cells.at(q).iter().any(|&i| {
                 let (c, rad, _, _, walk) = pr.items[i as usize];
                 walk && q.distance(c) <= rad
             }));
@@ -1295,7 +1299,7 @@ impl WorldQuery for IslandWorld<'_> {
         if let Some(face) = &st.face {
             out.y += face.push(Vec3::new(p.x + out.x, p.y, p.z + out.y), r);
         }
-        if let Some(props) = PROPS.get().filter(|_| self.shared) {
+        if let Some(props) = self.props() {
             for &i in props.cells.at(q) {
                 let (c, rad, bottom, top, walk) = props.items[i as usize];
                 // a rock's dome is a floor: only the part below the rim pushes
@@ -1483,8 +1487,6 @@ pub struct SkateSpot {
     pub stands: bevy_math::Mat4,
 }
 
-static SKATE: OnceLock<Arc<SkateSpot>> = OnceLock::new();
-
 impl SkateSpot {
     /// Highest skate-spot top at or below `p.y + step` under `p` (ledge tops,
     /// kicker surface), if any.
@@ -1515,9 +1517,9 @@ impl SkateSpot {
     }
 }
 
-/// The island's skateboarding geometry (built once per process).
+/// The island's skateboarding geometry (built once per map).
 pub fn skate_spot(lay: &Layout) -> Arc<SkateSpot> {
-    SKATE.get_or_init(|| Arc::new(build_skate_spot(lay))).clone()
+    lay.collision.skate.get_or_init(|| Arc::new(build_skate_spot(lay))).clone()
 }
 
 /// Every grind rail on the island (see [`SkateSpot::rails`]).

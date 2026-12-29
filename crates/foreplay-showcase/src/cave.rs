@@ -147,12 +147,39 @@ impl Which {
     }
 }
 
+/// Keep the latest exact revision of each cave available to a second host.
+/// A different map replaces the entry, never the first host's own Arc.
+struct Recent {
+    key: u64,
+    built: OnceLock<Arc<IslandCave>>,
+}
+
+impl Recent {
+    fn for_key(slot: &Mutex<Option<Arc<Self>>>, key: u64) -> Arc<Self> {
+        let mut latest = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(c) = latest.as_ref().filter(|c| c.key == key) {
+            return Arc::clone(c);
+        }
+        let next = Arc::new(Self { key, built: OnceLock::new() });
+        let old = latest.replace(Arc::clone(&next));
+        drop(latest);
+        drop(old);
+        next
+    }
+}
+
 impl IslandCave {
     /// The first start cooks a cave and keeps it in a file; later starts read the file until the
     /// cook, the settings or the hill change.
-    pub fn get(lay: &Layout, which: Which) -> &'static Arc<Self> {
-        static CAVES: [OnceLock<Arc<IslandCave>>; 2] = [const { OnceLock::new() }; 2];
-        CAVES[which as usize].get_or_init(|| Arc::new(Self::load_or_cook(lay, which)))
+    pub fn get(lay: &Layout, which: Which) -> &Arc<Self> {
+        static LATEST: [Mutex<Option<Arc<Recent>>>; 2] = [const { Mutex::new(None) }; 2];
+        lay.caves[which as usize].get_or_init(|| {
+            let plan = which.plan(lay);
+            let key = file::key(lay, which, &plan);
+            let entry = Recent::for_key(&LATEST[which as usize], key);
+            // Only callers asking for this exact recipe wait for the cook.
+            entry.built.get_or_init(|| Arc::new(Self::from_plan(lay, which, plan, key))).clone()
+        })
     }
 
     /// Every cave of this island.
@@ -161,17 +188,22 @@ impl IslandCave {
     }
 
     /// The cave that `p` may be in. Far from all of them none is cooked.
-    pub fn around(lay: &Layout, p: Vec3) -> Option<&'static Arc<Self>> {
+    pub fn around(lay: &Layout, p: Vec3) -> Option<&Arc<Self>> {
         let which = Which::all(lay).iter().find(|w| w.around(lay, Vec2::new(p.x, p.z)))?;
         Some(Self::get(lay, *which))
     }
 
     pub(crate) fn load_or_cook(lay: &Layout, which: Which) -> Self {
-        let t = std::time::Instant::now();
         let plan = which.plan(lay);
+        let key = file::key(lay, which, &plan);
+        Self::from_plan(lay, which, plan, key)
+    }
+
+    fn from_plan(lay: &Layout, which: Which, plan: Plan, key: u64) -> Self {
+        let t = std::time::Instant::now();
         // tests cook unless a folder is named
         let named = !cfg!(test) || std::env::var_os("FP_CACHE_DIR").is_some();
-        let path = if named { file::path(lay, which, &plan) } else { None };
+        let path = if named { file::path(which, key) } else { None };
         if let Some(path) = &path {
             if let Some(c) = file::load(path, &plan.spec) {
                 crate::load_log::note(&format!("[cave] read from {} in {:?}", path.display(), t.elapsed()));

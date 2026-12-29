@@ -513,7 +513,7 @@ impl Alive {
         let town = || {
             let Some(c) = crowd.as_mut() else { return Default::default() };
             // Feet on what is drawn, like the hero's.
-            let seen = crate::play::hero::ground::built_roads().map(|roads| crate::play::hero::ground::FootGround { world, roads });
+            let seen = crate::play::hero::ground::built_roads(world.lay).map(|roads| crate::play::hero::ground::FootGround { world, roads });
             c.draws(eye, seen.as_ref().map_or(world as &(dyn foreplay_gameplay::WorldQuery + Sync), |s| s), t)
         };
         let at_wheels = || {

@@ -13,8 +13,8 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_gameplay::{Surface, WaterSample, WorldQuery};
 
 /// The drawn asphalt, without the gravel beside it.
-#[derive(Debug, Default)]
-pub struct RoadIndex(std::sync::Arc<crate::road::Decks>);
+#[derive(Clone, Debug, Default)]
+pub struct RoadIndex(pub(in crate::play) std::sync::Arc<crate::road::Decks>);
 
 impl RoadIndex {
     pub fn new(lay: &Layout) -> Self {
@@ -80,16 +80,14 @@ impl WorldQuery for FootGround<'_> {
     }
 }
 
-static ROADS: std::sync::OnceLock<RoadIndex> = std::sync::OnceLock::new();
-
-/// The road index of the shared island layout (built once).
-pub fn island_roads(lay: &Layout) -> &'static RoadIndex {
-    ROADS.get_or_init(|| crate::play::world::built_road_decks().map(RoadIndex).unwrap_or_else(|| RoadIndex::new(lay)))
+/// Physics and foot placement share a single ribbon index for this map.
+pub fn island_roads(lay: &Layout) -> &RoadIndex {
+    lay.collision.roads.get_or_init(|| RoadIndex::new(lay))
 }
 
 /// The island road index if the game has built it.
-pub fn built_roads() -> Option<&'static RoadIndex> {
-    ROADS.get()
+pub fn built_roads(lay: &Layout) -> Option<&RoadIndex> {
+    lay.collision.roads.get()
 }
 
 #[cfg(test)]
@@ -106,7 +104,7 @@ mod tests {
         let world = IslandWorld::new(&lay);
         let roads = RoadIndex::new(&lay);
         let shared = island_roads(&lay);
-        let physics = crate::play::world::built_road_decks().unwrap();
+        let physics = world.road_decks();
         assert!(std::sync::Arc::ptr_eq(&shared.0, &physics));
         assert!(!std::sync::Arc::ptr_eq(&roads.0, &physics));
         assert!(!roads.is_empty());

@@ -588,7 +588,7 @@ impl IslandGame {
     }
 
     pub(crate) fn with_startup_hero(scene: Arc<Scene>, spawn: &str, startup: Option<Hero>) -> Self {
-        IslandWorld::register_props(&scene.content.instanced);
+        IslandWorld::register_props(&scene.layout, &scene.content.instanced);
         // `parts:denim,tweed` and `parts_crash:..` name the cars
         let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
@@ -811,7 +811,7 @@ impl IslandGame {
             }
         }
         let mut react = DriveReact::new(smash);
-        react.flora = super::flora::take();
+        react.flora = super::flora::take(lay);
         // a car lined up on a roadside palm / street lamp, 20 m back
         if spawn == "palms" || spawn == "lamps" {
             let kind = if spawn == "palms" { super::flora::FloraKind::Palm } else { super::flora::FloraKind::Lamp };
