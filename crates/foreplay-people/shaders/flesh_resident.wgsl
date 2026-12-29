@@ -6,12 +6,13 @@
 // + MuscleRig::bulge top-4 + ModalJiggle K=24 + M4 GPU Sleep/LOD + 2 Hang breasts + share[] rigid mask).
 //
 // Uploads per frame for 100 people (222 bones, 192 strands):
-//   - DualBone16 mats: 100 * 222 * 16 B = 0.355 MB (2.0x smaller than 32 B DualBone, 86x smaller than 30.6 MB!)
+//   - DualBone16 mats: 100 * 222 * 16 B = 0.355 MB (0 B when chained via Pass 0 res_pack_affines!)
 //   - Frame ctrls:     100 * 48 B       = 0.005 MB (includes root_t + M4 LOD flags)
 //   - Muscle states:   100 * (192 + 24) * 4 B = 0.086 MB (0 B when GPU muscles are attached!)
 //   - Skin upload:     0 B (immutable template-shared VertRest, ~5.9 MB for 10 templates)
 //   - Readback:        0 B (output_buffer stays GPU-resident for rendering / cloth)
 // Stays within wgpu::Limits::default() (<= 8 storage buffers per stage, no shader-f16).
+// Pass 0 (`res_pack_affines`): 4/8 SB, 0 B SRAM. Passes 1-3: 8/8 SB.
 
 const TICK: f32 = 1.0 / 240.0;
 const GRAVITY: vec3<f32> = vec3<f32>(0.0, -9.81, 0.0);
@@ -386,6 +387,138 @@ struct ResFrameCtrl {
     root_ty: f32,
     root_tz: f32,
 }; // 48 bytes
+
+struct PackAffineUniforms {
+    n_people: u32,
+    n_bones: u32,
+    pctrl_stride_vec4: u32,
+    apply_place: u32,
+}; // 16 bytes
+
+struct BoneAffine {
+    r0: vec4<f32>,
+    r1: vec4<f32>,
+    r2: vec4<f32>,
+}; // 48 bytes
+
+// ---------- Pass 0: res_pack_affines (shared GPU BoneAffine -> DualBone16; 4/8 SB, 0 B SRAM) ----------
+@group(0) @binding(0) var<uniform> u_pa: PackAffineUniforms;
+@group(0) @binding(1) var<storage, read> pa_bones: array<BoneAffine>;
+@group(0) @binding(2) var<storage, read> pa_pctrl: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> pa_fctrl: array<ResFrameCtrl>;
+@group(0) @binding(4) var<storage, read_write> pa_duals_out: array<DualBone16>;
+
+@compute @workgroup_size(256, 1, 1)
+fn res_pack_affines(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    let total = u_pa.n_people * u_pa.n_bones;
+    if (idx >= total || u_pa.n_bones == 0u) {
+        return;
+    }
+    let p = idx / u_pa.n_bones;
+    let bi = idx - p * u_pa.n_bones;
+
+    let m = pa_bones[idx];
+    let m0 = pa_bones[p * u_pa.n_bones];
+
+    var wr0 = m.r0;
+    var wr1 = m.r1;
+    var wr2 = m.r2;
+    var root_t_raw = vec3<f32>(m0.r0.w, m0.r1.w, m0.r2.w);
+
+    if (u_pa.apply_place != 0u) {
+        let p_off = p * u_pa.pctrl_stride_vec4;
+        let c0 = pa_pctrl[p_off];
+        let c1 = pa_pctrl[p_off + 1u];
+        let c2 = pa_pctrl[p_off + 2u];
+        // place_c0/c1/c2 store columns 0..2 of place.matrix3 (.xyz) and place.translation (.w).
+        // world_m = place * m: row_i(place) = (c0[i], c1[i], c2[i]), pt[i] = c_i.w.
+        wr0 = c0.x * m.r0 + c1.x * m.r1 + c2.x * m.r2 + vec4<f32>(0.0, 0.0, 0.0, c0.w);
+        wr1 = c0.y * m.r0 + c1.y * m.r1 + c2.y * m.r2 + vec4<f32>(0.0, 0.0, 0.0, c1.w);
+        wr2 = c0.z * m.r0 + c1.z * m.r1 + c2.z * m.r2 + vec4<f32>(0.0, 0.0, 0.0, c2.w);
+        let m0_t = vec3<f32>(m0.r0.w, m0.r1.w, m0.r2.w);
+        root_t_raw = c0.xyz * m0_t.x + c1.xyz * m0_t.y + c2.xyz * m0_t.z + vec3<f32>(c0.w, c1.w, c2.w);
+    }
+
+    let rt_ok = abs(root_t_raw.x) < 1e30 && abs(root_t_raw.y) < 1e30 && abs(root_t_raw.z) < 1e30;
+    let root_t = select(vec3<f32>(0.0), root_t_raw, rt_ok);
+
+    if (bi == 0u) {
+        pa_fctrl[p].root_tx = root_t.x;
+        pa_fctrl[p].root_ty = root_t.y;
+        pa_fctrl[p].root_tz = root_t.z;
+    }
+
+    // Exact 4-branch Shepperd quaternion extraction matching dual_pack.rs::affine_to_qt.
+    let rl0 = dot(wr0.xyz, wr0.xyz);
+    let rl1 = dot(wr1.xyz, wr1.xyz);
+    let rl2 = dot(wr2.xyz, wr2.xyz);
+    let t_raw = vec3<f32>(wr0.w, wr1.w, wr2.w);
+    let rows_ok = (rl0 >= 0.25 && rl0 < 1e38) && (rl1 >= 0.25 && rl1 < 1e38) && (rl2 >= 0.25 && rl2 < 1e38);
+    let t_ok = abs(t_raw.x) < 1e30 && abs(t_raw.y) < 1e30 && abs(t_raw.z) < 1e30;
+
+    var q = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    var t = root_t;
+
+    if (rows_ok && t_ok) {
+        let a = wr0.x;
+        let b = wr1.y;
+        let c = wr2.z;
+        var q_raw: vec4<f32>;
+        if (a + b + c > 0.0) {
+            q_raw = vec4<f32>(wr2.y - wr1.z, wr0.z - wr2.x, wr1.x - wr0.y, 1.0 + a + b + c);
+        } else if (a >= b && a >= c) {
+            q_raw = vec4<f32>(1.0 + a - b - c, wr0.y + wr1.x, wr0.z + wr2.x, wr2.y - wr1.z);
+        } else if (b >= c) {
+            q_raw = vec4<f32>(wr0.y + wr1.x, 1.0 + b - a - c, wr1.z + wr2.y, wr0.z - wr2.x);
+        } else {
+            q_raw = vec4<f32>(wr0.z + wr2.x, wr1.z + wr2.y, 1.0 + c - a - b, wr1.x - wr0.y);
+        }
+        let n2 = dot(q_raw, q_raw);
+        if (n2 > 1e-12 && n2 < 1e38) {
+            q = q_raw * inverseSqrt(n2);
+            t = t_raw;
+        }
+    }
+
+    // Canonicalize hemisphere so largest-magnitude component >= 0.0 (matches pack_quat_snorm16).
+    let aq = abs(q);
+    var best_val = q.x;
+    var best_abs = aq.x;
+    if (aq.y > best_abs) {
+        best_abs = aq.y;
+        best_val = q.y;
+    }
+    if (aq.z > best_abs) {
+        best_abs = aq.z;
+        best_val = q.z;
+    }
+    if (aq.w > best_abs) {
+        best_val = q.w;
+    }
+    if (best_val < 0.0) {
+        q = -q;
+    }
+
+    let q_xy = pack2x16snorm(q.xy);
+    let q_zw = pack2x16snorm(q.zw);
+
+    let rel = t - root_t;
+    let max_rel = max(max(abs(rel.x), abs(rel.y)), abs(rel.z));
+    var t_xy: u32;
+    var t_zm: u32;
+    if (max_rel <= 4.0) {
+        let scaled = rel * 0.25;
+        t_xy = pack2x16snorm(scaled.xy);
+        t_zm = (pack2x16snorm(vec2<f32>(scaled.z, 0.0)) & 0xffffu) | (1u << 16u);
+    } else {
+        let tc = clamp(t, vec3<f32>(-65504.0), vec3<f32>(65504.0));
+        t_xy = pack2x16float(tc.xy);
+        t_zm = pack2x16float(vec2<f32>(tc.z, 0.0)) & 0xffffu;
+    }
+
+    pa_duals_out[idx] = DualBone16(q_xy, q_zw, t_xy, t_zm);
+}
 
 // ---------- Pass 1: res_solve (1 workgroup of 32 threads per person; 8/8 SB) ----------
 @group(0) @binding(0) var<uniform> u_rs: ResidentUniforms;

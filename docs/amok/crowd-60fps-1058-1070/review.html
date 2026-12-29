@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMOK Wave 6 Project Review — 100-Person 60 FPS GPU Crowd (#1058 + #1070)</title>
+  <style>
+    :root {
+      --bg: #0a0b0f;
+      --surface: #12141c;
+      --surface-2: #181b26;
+      --border: #262a3a;
+      --text: #eef0f6;
+      --muted: #98a0b8;
+      --gold: #e5b85b;
+      --gold-dim: rgba(229, 184, 91, 0.14);
+      --cyan: #5ce1e6;
+      --cyan-dim: rgba(92, 225, 230, 0.12);
+      --green: #4ade80;
+      --green-dim: rgba(74, 222, 128, 0.12);
+      --amber: #f59e0b;
+      --red: #f87171;
+      --radius: 14px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background:
+        radial-gradient(900px 420px at 12% -5%, rgba(229,184,91,0.12), transparent 60%),
+        radial-gradient(760px 400px at 90% 0%, rgba(92,225,230,0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1220px; margin: 0 auto; padding: 36px 24px 80px; }
+    .hero {
+      padding: 40px 36px;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      background: linear-gradient(145deg, rgba(24,27,38,0.94), rgba(14,16,23,0.98));
+      box-shadow: 0 24px 70px rgba(0,0,0,0.45);
+      margin-bottom: 28px;
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 4px 12px; border-radius: 999px;
+      font: 600 12px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--green); background: var(--green-dim); border: 1px solid rgba(74,222,128,0.35);
+      margin-bottom: 16px;
+    }
+    h1 { margin: 0 0 10px; font-size: clamp(28px, 4.2vw, 44px); letter-spacing: -0.025em; line-height: 1.1; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 16.5px; max-width: 78ch; }
+    .caveat {
+      margin-top: 16px; padding: 10px 14px; border-radius: 10px;
+      font: 500 12.5px/1.5 var(--mono); color: var(--gold);
+      background: var(--gold-dim); border: 1px solid rgba(229,184,91,0.35);
+    }
+    .nav {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px;
+      padding-top: 18px; border-top: 1px solid var(--border);
+    }
+    .nav a {
+      padding: 6px 12px; border-radius: 8px; font-size: 13px; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .nav a:hover { border-color: var(--gold); color: var(--gold); text-decoration: none; }
+    .kpis {
+      display: grid; gap: 14px;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      margin-bottom: 32px;
+    }
+    .kpi {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 18px 20px;
+    }
+    .kpi .label { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .kpi .val { font-size: 28px; font-weight: 700; margin: 10px 0 4px; letter-spacing: -0.02em; }
+    .kpi .val.gold { color: var(--gold); }
+    .kpi .val.cyan { color: var(--cyan); }
+    .kpi .val.green { color: var(--green); }
+    .kpi .note { font-size: 12.5px; color: var(--muted); }
+    section { margin-bottom: 40px; }
+    h2 {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 21px; margin: 0 0 14px; letter-spacing: -0.015em;
+    }
+    h2 .tag {
+      font: 600 11px/1 var(--mono); padding: 4px 8px; border-radius: 6px;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--gold);
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 22px; margin-bottom: 18px;
+    }
+    .svg-frame { overflow-x: auto; text-align: center; }
+    .svg-frame svg { max-width: 100%; height: auto; border-radius: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { font: 600 11px/1.2 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    td.num { font-family: var(--mono); text-align: right; }
+    tr.win td { background: rgba(74,222,128,0.06); }
+    .pill {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font: 600 11px/1.4 var(--mono);
+    }
+    .pill.pass { background: var(--green-dim); color: var(--green); border: 1px solid rgba(74,222,128,0.35); }
+    .pill.gold { background: var(--gold-dim); color: var(--gold); border: 1px solid rgba(229,184,91,0.35); }
+    .pill.cyan { background: var(--cyan-dim); color: var(--cyan); border: 1px solid rgba(92,225,230,0.35); }
+    .pill.miss { background: rgba(248,113,113,0.12); color: var(--red); border: 1px solid rgba(248,113,113,0.35); }
+    .wave {
+      display: grid; grid-template-columns: 160px 1fr 120px; gap: 14px; align-items: center;
+      padding: 12px 0; border-bottom: 1px solid rgba(38,42,58,0.65);
+    }
+    .wave:last-child { border-bottom: none; }
+    .wave-name { font: 600 12.5px/1.3 var(--mono); color: var(--text); }
+    .wave-track { display: flex; flex-wrap: wrap; gap: 8px; background: var(--surface-2); border-radius: 8px; padding: 8px; }
+    .chip {
+      padding: 5px 10px; border-radius: 6px; font: 600 11.5px/1.2 var(--mono);
+      background: #202436; border: 1px solid #323852; color: var(--text);
+    }
+    .chip.gold { border-color: rgba(229,184,91,0.45); color: var(--gold); }
+    .chip.cyan { border-color: rgba(92,225,230,0.45); color: var(--cyan); }
+    .chip.green { border-color: rgba(74,222,128,0.45); color: var(--green); }
+    pre {
+      margin: 0; padding: 14px 16px; border-radius: 10px; overflow-x: auto;
+      background: #0b0d14; border: 1px solid var(--border);
+      font: 12px/1.55 var(--mono); color: #dbeafe;
+    }
+    details { margin-top: 10px; }
+    summary { cursor: pointer; font: 600 13px/1.4 var(--mono); color: var(--gold); }
+    @media (max-width: 720px) {
+      .wave { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="eyebrow">AMOK Wave 6 &#8226; VERDICT: SHIP (0 P0 / 0 P1) &#8226; 60 FPS SHATTERED</div>
+      <h1>100 Simultaneous People at 70.8 FPS GPU / 64.4 FPS Wall</h1>
+      <p class="subtitle">
+        Single-encoder zero-copy GPU crowd pipeline chaining <strong>19,200 muscle strands</strong>,
+        <strong>1,843,900 deformed flesh vertices</strong> (M4 <code>20H/30M/50S</code>), and
+        <strong>103,700 real <code>NEDO0001</code> cloth vertices</strong> (<code>20</code> Hero 4-round + <code>80</code> GPU skin-wrap + 17-capsule SDF)
+        in <strong>ONE <code>CommandEncoder</code></strong> and <strong>ONE <code>queue.submit()</code></strong> with
+        <strong>zero duplicate bone upload</strong>, <strong>zero CPU muscle upload</strong>, and <strong>zero frame readback</strong>.
+      </p>
+      <div class="caveat">
+        Hardware Gate (#958): All timings below are live <code>--release --locked</code> measurements on <strong>Apple M5 (Metal) UMA</strong>.
+        Target x17 <strong>NVIDIA RTX 3070 (8 GiB)</strong> remains explicitly unmeasured until x17 #958.
+      </div>
+      <nav class="nav">
+        <a href="#proof">Visual Proof</a>
+        <a href="#benchmarks">Live Benchmarks</a>
+        <a href="#architecture">Single-Encoder Pipeline</a>
+        <a href="#kintsugi">Kintsugi &amp; Audit Receipts</a>
+        <a href="#amdahl">Amdahl Parallel Waves</a>
+        <a href="#reproduce">Reproduce</a>
+      </nav>
+    </header>
+
+    <div class="kpis">
+      <div class="kpi">
+        <div class="label">100p Active GPU Compute</div>
+        <div class="val green">14.12 ms</div>
+        <div class="note"><strong>70.8 FPS</strong> &#8226; <code>5.94x</code> vs Wave 5's <code>83.94 ms</code></div>
+      </div>
+      <div class="kpi">
+        <div class="label">100p Full Wall Clock</div>
+        <div class="val green">15.53 ms</div>
+        <div class="note"><strong>64.4 FPS</strong> &#8226; upload + submit + GPU wait</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Flesh Host Upload</div>
+        <div class="val cyan">4,848 B/f</div>
+        <div class="note"><strong>-98.7%</strong> (<code>74.3x</code> cut from <code>360,048 B/f</code>)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">tmp_mlp_buf VRAM</div>
+        <div class="val cyan">3.15 MB</div>
+        <div class="note"><strong>8.0x</strong> cut from <code>25.17 MB</code> (SLC/L2 fit)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">1p SHADER_F16 Speedup</div>
+        <div class="val gold">4.32x</div>
+        <div class="note"><code>1.773 ms -> 0.410 ms</code> &#8226; <code>30.90%</code> exact E-drop</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Verification &amp; Audit</div>
+        <div class="val green">21 / 21</div>
+        <div class="note">GPU unit+integ PASS &#8226; <code>0 P0 / 0 P1</code></div>
+      </div>
+    </div>
+
+    <section id="proof">
+      <h2><span class="tag">VISUAL PROOF</span> Live Hardware Timing &amp; Memory Collapse</h2>
+      <div class="card svg-frame">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470">
+  <defs>
+    <linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#12141c"/>
+      <stop offset="100%" stop-color="#0b0d14"/>
+    </linearGradient>
+    <linearGradient id="barGold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e5b85b"/>
+      <stop offset="100%" stop-color="#f3d285"/>
+    </linearGradient>
+    <linearGradient id="barCyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#5ce1e6"/>
+    </linearGradient>
+    <linearGradient id="barGreen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#4ade80"/>
+    </linearGradient>
+    <linearGradient id="barRed" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ef4444"/>
+      <stop offset="100%" stop-color="#f87171"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="960" height="470" rx="16" fill="url(#bg1)" stroke="#262a3a" stroke-width="1.5"/>
+
+  <text x="28" y="38" fill="#eef0f6" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="19" font-weight="700">100-Person Full-Stack GPU Frame Time: Breaking the 16.67 ms (60 FPS) Barrier</text>
+  <text x="28" y="60" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5">19,200 muscle strands &#8226; 1,843,900 flesh verts (20H/30M/50S) &#8226; 103,700 real NEDO0001 cloth verts &#8226; Apple M5 (Metal) UMA</text>
+
+  <!-- Plot frame: x = 230..870 (width 640 => 0..90 ms => 7.111 px/ms) -->
+  <!-- Gridlines: 0, 16.67, 30, 45, 60, 75, 90 ms -->
+  <g stroke="#262a3a" stroke-width="1" opacity="0.8">
+    <line x1="230" y1="88" x2="230" y2="352"/>
+    <line x1="443.3" y1="88" x2="443.3" y2="352" stroke-dasharray="3,4"/>
+    <line x1="550.0" y1="88" x2="550.0" y2="352" stroke-dasharray="3,4"/>
+    <line x1="656.7" y1="88" x2="656.7" y2="352" stroke-dasharray="3,4"/>
+    <line x1="763.3" y1="88" x2="763.3" y2="352" stroke-dasharray="3,4"/>
+    <line x1="870.0" y1="88" x2="870.0" y2="352" stroke-dasharray="3,4"/>
+  </g>
+
+  <!-- 60 FPS ceiling at 16.67 ms => 230 + 16.67 * 7.1111 = 348.54 -->
+  <line x1="348.5" y1="82" x2="348.5" y2="364" stroke="#4ade80" stroke-width="2" stroke-dasharray="6,4"/>
+  <rect x="354" y="80" width="136" height="22" rx="6" fill="#0d261a" stroke="#4ade80" stroke-width="1"/>
+  <text x="422" y="95" text-anchor="middle" fill="#4ade80" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="700">60 FPS = 16.67 ms</text>
+
+  <!-- Axis labels -->
+  <g fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" text-anchor="middle">
+    <text x="230" y="374">0 ms</text>
+    <text x="348.5" y="374" fill="#4ade80" font-weight="700">16.67</text>
+    <text x="443.3" y="374">30 ms</text>
+    <text x="550.0" y="374">45 ms</text>
+    <text x="656.7" y="374">60 ms</text>
+    <text x="763.3" y="374">75 ms</text>
+    <text x="870.0" y="374">90 ms</text>
+  </g>
+
+  <!-- Row 1: Wave 5 Baseline (83.94 ms = 596.9 px; muscles 1.00=7.1, flesh 0.97=6.9, cloth 81.975=582.9) -->
+  <text x="218" y="132" text-anchor="end" fill="#eef0f6" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="13" font-weight="600">Wave 5 Baseline</text>
+  <text x="218" y="149" text-anchor="end" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5">100H FP32 &#8226; 3 submits</text>
+  <rect x="230" y="114" width="7.1" height="34" rx="2" fill="#a78bfa"/>
+  <rect x="237.1" y="114" width="6.9" height="34" fill="url(#barCyan)"/>
+  <rect x="244.0" y="114" width="582.9" height="34" rx="4" fill="url(#barRed)" opacity="0.88"/>
+  <text x="836" y="136" fill="#f87171" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12.5" font-weight="700">83.94 ms (11.9 FPS)</text>
+
+  <!-- Row 2: Wave 6 (C) f16_100p_hero_4r (61.557 ms = 437.7 px; m=0.30=2.1, f=0.84=6.0, c=60.42=429.6) -->
+  <text x="218" y="196" text-anchor="end" fill="#eef0f6" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="13" font-weight="600">Wave 6: 100H F16</text>
+  <text x="218" y="213" text-anchor="end" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5">100H SHADER_F16 &#8226; 1 enc</text>
+  <rect x="230" y="178" width="2.5" height="34" rx="2" fill="#a78bfa"/>
+  <rect x="232.5" y="178" width="6.0" height="34" fill="url(#barCyan)"/>
+  <rect x="238.5" y="178" width="429.2" height="34" rx="4" fill="url(#barGold)"/>
+  <text x="677" y="200" fill="#e5b85b" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12.5" font-weight="700">61.56 ms (1.36x cloth)</text>
+
+  <!-- Row 3: Wave 6 (A) f32_lod_20h_80w (17.078 ms = 121.4 px; m=0.295=2.1, f=0.885=6.3, h=15.691=111.6, w=0.219=1.5) -->
+  <text x="218" y="260" text-anchor="end" fill="#eef0f6" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="13" font-weight="600">Wave 6: 20H+80W F32</text>
+  <text x="218" y="277" text-anchor="end" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5">LOD + Chained &#8226; 1 enc</text>
+  <rect x="230" y="242" width="2.5" height="34" rx="2" fill="#a78bfa"/>
+  <rect x="232.5" y="242" width="6.3" height="34" fill="url(#barCyan)"/>
+  <rect x="238.8" y="242" width="111.6" height="34" fill="#f59e0b"/>
+  <rect x="350.4" y="242" width="2.0" height="34" rx="2" fill="#2dd4bf"/>
+  <text x="362" y="257" fill="#f59e0b" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="700">17.08 ms GPU &#8226; 18.70 ms wall (MISS)</text>
+  <text x="362" y="273" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5">0.30 mus + 0.89 fls + 15.69 hero + 0.22 wrap</text>
+
+  <!-- Row 4: Wave 6 (B) f16_lod_20h_80w (14.123 ms = 100.4 px; m=0.295=2.1, f=0.916=6.5, h=12.709=90.4, w=0.194=1.4) -->
+  <rect x="18" y="298" width="924" height="54" rx="10" fill="#0d261a" fill-opacity="0.55" stroke="#4ade80" stroke-width="1.2"/>
+  <text x="218" y="322" text-anchor="end" fill="#4ade80" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="13.5" font-weight="700">Wave 6: 20H+80W F16</text>
+  <text x="218" y="339" text-anchor="end" fill="#86efac" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5">SHADER_F16 + LOD &#8226; 1 enc</text>
+  <rect x="230" y="308" width="2.5" height="34" rx="2" fill="#a78bfa"/>
+  <rect x="232.5" y="308" width="6.5" height="34" fill="url(#barCyan)"/>
+  <rect x="239.0" y="308" width="90.4" height="34" fill="url(#barGreen)"/>
+  <rect x="329.4" y="308" width="2.0" height="34" rx="2" fill="#2dd4bf"/>
+  <!-- Wall tick at 15.532 ms => 230 + 15.532*7.111 = 340.4 -->
+  <line x1="340.4" y1="304" x2="340.4" y2="346" stroke="#eef0f6" stroke-width="2"/>
+  <text x="362" y="323" fill="#4ade80" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12.5" font-weight="700">14.12 ms GPU (70.8 FPS) &#8226; 15.53 ms wall (64.4 FPS) &#8226; 5.94x</text>
+  <text x="362" y="340" fill="#cbd5e1" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5">0.30 mus + 0.92 fls + 12.71 hero + 0.19 wrap &#8226; white tick = full wall p50</text>
+
+  <!-- Legend + Honest Hardware Caveat -->
+  <g transform="translate(28, 398)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="12" height="12" rx="3" fill="#a78bfa"/>
+    <text x="18" y="10">Muscles (19.2k)</text>
+    <rect x="135" y="0" width="12" height="12" rx="3" fill="#5ce1e6"/>
+    <text x="153" y="10">Flesh (1.84M, Pass 0-3)</text>
+    <rect x="320" y="0" width="12" height="12" rx="3" fill="#4ade80"/>
+    <text x="338" y="10">Hero NEDO0001 (F16)</text>
+    <rect x="490" y="0" width="12" height="12" rx="3" fill="#2dd4bf"/>
+    <text x="508" y="10">Wrap Cloth (80p, 0.19 ms)</text>
+  </g>
+  <text x="28" y="446" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5">Measured live via cargo run --release --locked -p foreplay-people --features gpu --example crowd_100p_60fps_bench -- --json &#8226; RTX 3070 unmeasured until x17 #958</text>
+</svg>
+
+      </div>
+      <div class="card svg-frame">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 410" width="960" height="410">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#12141c"/>
+      <stop offset="100%" stop-color="#0b0d14"/>
+    </linearGradient>
+    <linearGradient id="gGold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e5b85b"/>
+      <stop offset="100%" stop-color="#f3d285"/>
+    </linearGradient>
+    <linearGradient id="gCyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#5ce1e6"/>
+    </linearGradient>
+    <linearGradient id="gGreen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#4ade80"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="960" height="410" rx="16" fill="url(#bg2)" stroke="#262a3a" stroke-width="1.5"/>
+
+  <!-- Left Panel: Host Bandwidth & VRAM Footprint Collapse -->
+  <rect x="20" y="20" width="450" height="340" rx="12" fill="#161924" stroke="#262a3a"/>
+  <text x="38" y="48" fill="#eef0f6" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="16" font-weight="700">Memory &amp; Upload Collapse (Zero-Copy Chaining)</text>
+  <text x="38" y="66" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5">Before (Wave 5 FP32) vs After (Wave 6 Chained + F16)</text>
+
+  <!-- Metric 1: Flesh Upload -->
+  <text x="38" y="102" fill="#cbd5e1" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="12.5" font-weight="600">Flesh Host Upload / Frame (100p)</text>
+  <rect x="38" y="112" width="320" height="18" rx="4" fill="#334155"/>
+  <text x="366" y="125" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">360.0 KB</text>
+  <rect x="38" y="135" width="5" height="18" rx="2" fill="url(#gGreen)"/>
+  <text x="52" y="148" fill="#4ade80" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" font-weight="700">4.85 KB (-98.7% &#8226; 74.3x cut via Pass 0)</text>
+
+  <!-- Metric 2: tmp_mlp_buf VRAM -->
+  <text x="38" y="188" fill="#cbd5e1" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="12.5" font-weight="600">NEDO0001 tmp_mlp_buf VRAM (SLC/L2 Fit)</text>
+  <rect x="38" y="198" width="320" height="18" rx="4" fill="#334155"/>
+  <text x="366" y="211" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">25.17 MB</text>
+  <rect x="38" y="221" width="40" height="18" rx="4" fill="url(#gCyan)"/>
+  <text x="88" y="234" fill="#5ce1e6" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" font-weight="700">3.15 MB (8.0x &#8226; 4096 rows vec4&lt;f16&gt;)</text>
+
+  <!-- Metric 3: GEMM Weights Buffer -->
+  <text x="38" y="274" fill="#cbd5e1" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="12.5" font-weight="600">NEDO0001 GEMM Weights Buffer</text>
+  <rect x="38" y="284" width="320" height="18" rx="4" fill="#334155"/>
+  <text x="366" y="297" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">454.3 KB</text>
+  <rect x="38" y="307" width="160" height="18" rx="4" fill="url(#gGold)"/>
+  <text x="208" y="320" fill="#e5b85b" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" font-weight="700">227.2 KB (2.0x &#8226; f16 packed)</text>
+
+  <!-- Right Panel: SHADER_F16 Exact-Tile GEMM Scaling & Parity -->
+  <rect x="490" y="20" width="450" height="340" rx="12" fill="#161924" stroke="#262a3a"/>
+  <text x="508" y="48" fill="#eef0f6" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="16" font-weight="700">SHADER_F16 Exact-Tile GEMM (BM=64, BN=32, BK=32)</text>
+  <text x="508" y="66" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5">6,144 B SRAM &#8226; 4/8 SB &#8226; 100% lane util on out_d=96/384</text>
+
+  <!-- 1p Fwd -->
+  <text x="508" y="102" fill="#cbd5e1" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="12.5" font-weight="600">1-Person 1-Round Forward (SLC-Resident)</text>
+  <rect x="508" y="112" width="300" height="18" rx="4" fill="#334155"/>
+  <text x="816" y="125" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">1.773 ms F32</text>
+  <rect x="508" y="135" width="69" height="18" rx="4" fill="url(#gGreen)"/>
+  <text x="586" y="148" fill="#4ade80" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" font-weight="700">0.410 ms F16 (4.32x GPU ts)</text>
+
+  <!-- 20H Cloth 4r -->
+  <text x="508" y="188" fill="#cbd5e1" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="12.5" font-weight="600">20-Hero 4-Round Cloth (inside 100p Crowd)</text>
+  <rect x="508" y="198" width="300" height="18" rx="4" fill="#334155"/>
+  <text x="816" y="211" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">15.69 ms F32</text>
+  <rect x="508" y="221" width="243" height="18" rx="4" fill="url(#gCyan)"/>
+  <text x="760" y="234" fill="#5ce1e6" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" font-weight="700">12.71 ms (-2.98 ms)</text>
+
+  <!-- 100H Cloth 4r -->
+  <text x="508" y="274" fill="#cbd5e1" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="12.5" font-weight="600">100-Hero 4-Round Cloth (DRAM-Floor Bound)</text>
+  <rect x="508" y="284" width="300" height="18" rx="4" fill="#334155"/>
+  <text x="816" y="297" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">77.52 ms F32</text>
+  <rect x="508" y="307" width="231" height="18" rx="4" fill="url(#gGold)"/>
+  <text x="748" y="320" fill="#e5b85b" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" font-weight="700">59.80 ms (1.30x)</text>
+
+  <!-- Parity Footer Strip -->
+  <text x="28" y="388" fill="#cbd5e1" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">F16 Parity vs CPU/F32: energy drop = 30.90% vs 30.90% (exact) &#8226; dir max err = 7.18e-4 &#8226; capsule pen = 0.0000 mm &#8226; RTX 3070 unmeasured (#958)</text>
+</svg>
+
+      </div>
+    </section>
+
+    <section id="benchmarks">
+      <h2><span class="tag">BENCHMARKS</span> Full 100-Person Suite (<code>--release --locked</code>, Apple M5 Metal)</h2>
+      <div class="card">
+        <table>
+          <thead>
+            <tr>
+              <th>Mode / Benchmark</th>
+              <th class="num">GPU TS p50</th>
+              <th class="num">Wall p50</th>
+              <th class="num">Muscles</th>
+              <th class="num">Flesh</th>
+              <th class="num">Hero Cloth</th>
+              <th class="num">Wrap Cloth</th>
+              <th class="num">Upload / f</th>
+              <th>60 FPS Gate</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Wave 5 Baseline (<code>100H FP32</code>, 3 submits)</td>
+              <td class="num">83.940 ms</td>
+              <td class="num">~86+ ms</td>
+              <td class="num">0.996 ms</td>
+              <td class="num">0.973 ms</td>
+              <td class="num">81.975 ms</td>
+              <td class="num">—</td>
+              <td class="num">1,454,512 B</td>
+              <td><span class="pill miss">11.9 FPS</span></td>
+            </tr>
+            <tr>
+              <td>Wave 6 (A) <code>f32_lod_20h_80w</code> (1 enc)</td>
+              <td class="num">17.078 ms</td>
+              <td class="num">18.704 ms</td>
+              <td class="num">0.295 ms</td>
+              <td class="num">0.885 ms</td>
+              <td class="num">15.691 ms</td>
+              <td class="num">0.219 ms</td>
+              <td class="num">1,153,840 B</td>
+              <td><span class="pill miss">MISS (&gt;16.67)</span></td>
+            </tr>
+            <tr class="win">
+              <td><strong>Wave 6 (B) <code>f16_lod_20h_80w</code> (1 enc)</strong></td>
+              <td class="num"><strong>14.123 ms</strong></td>
+              <td class="num"><strong>15.532 ms</strong></td>
+              <td class="num"><strong>0.295 ms</strong></td>
+              <td class="num"><strong>0.916 ms</strong></td>
+              <td class="num"><strong>12.709 ms</strong></td>
+              <td class="num"><strong>0.194 ms</strong></td>
+              <td class="num"><strong>1,153,840 B</strong></td>
+              <td><span class="pill pass">PASS 70.8 FPS</span></td>
+            </tr>
+            <tr>
+              <td>Wave 6 (C) <code>f16_100p_hero_4r</code> (1 enc)</td>
+              <td class="num">61.557 ms</td>
+              <td class="num">63.416 ms</td>
+              <td class="num">0.300 ms</td>
+              <td class="num">0.838 ms</td>
+              <td class="num">60.056 ms</td>
+              <td class="num">0.000 ms</td>
+              <td class="num">1,153,792 B</td>
+              <td><span class="pill gold">1.36x Cloth</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card">
+        <table>
+          <thead>
+            <tr>
+              <th>Companion Suite</th>
+              <th>Key Live Metric</th>
+              <th>Parity / Gate</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>nedo_v2_gpu_bench --json</code></td>
+              <td><code>1p F16 = 0.410 ms</code> (<strong>4.32x</strong> vs <code>1.773 ms</code> F32) &#8226; <code>100p 4r F16 = 59.804 ms</code> (<strong>1.30x</strong> vs <code>77.520 ms</code>) &#8226; weights <code>227,152 B</code></td>
+              <td><span class="pill pass">30.90% E-drop exact &#8226; 0.0000 mm pen</span></td>
+            </tr>
+            <tr>
+              <td><code>flesh_100p_bench --json</code></td>
+              <td><code>resident_m4_lod_crowd = 0.795 ms</code> &#8226; <code>fused_flesh = 0.901 ms</code></td>
+              <td><span class="pill pass">dual16 f29: heavy 0.897 mm / lean 0.418 mm / rigid 0.114 mm</span></td>
+            </tr>
+            <tr>
+              <td><code>moonshot_m6_muscles_bench --json</code></td>
+              <td><code>gpu_ts_p50_ms = 0.9925 ms</code> &#8226; <code>wall_p99_ms = 4.0129 ms</code> &#8226; <code>38.41x</code> vs CPU</td>
+              <td><span class="pill pass">GO (&lt; 1.0 ms)</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <h2><span class="tag">ARCHITECTURE</span> Zero-Copy Single-Encoder Crowd Pipeline</h2>
+      <div class="card">
+        <p style="margin-top:0;color:var(--muted)">All 3 subsystems live inside <code>crates/foreplay-people</code> (<code>MPL-2.0</code>, <code>#![forbid(unsafe_code)]</code>, <code>wgpu::Limits::default()</code> with opt-in <code>SHADER_F16</code> automatic FP32 fallback).</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Stage</th>
+              <th>Module &amp; Shader</th>
+              <th>Limits &amp; SRAM</th>
+              <th>Key Innovation</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1. Muscles</strong></td>
+              <td><code>muscles_gpu.rs</code></td>
+              <td><code>&lt;= 8</code> SB</td>
+              <td>Single authoritative host upload of <code>BoneAffine</code> (48 B) + <code>PersonReadCtrl</code> (288 B, shared <code>PERSON_READ_CTRL_BYTES</code>); exports GPU buffers zero-copy.</td>
+            </tr>
+            <tr>
+              <td><strong>2. Flesh Pass 0–3</strong></td>
+              <td><code>flesh_gpu.rs</code> + <code>flesh_resident.wgsl</code></td>
+              <td>Pass 0: <code>4/8</code> SB, <code>0 B</code> SRAM<br/>Pass 1–3: <code>8/8</code> SB</td>
+              <td>Pass 0 <code>res_pack_affines</code> composes column-major <code>place * m</code>, updates <code>fctrl.root_t</code> race-free, and packs bit-for-bit <code>DualBone16</code> on GPU (<code>360 KB -> 4.85 KB/f</code>).</td>
+            </tr>
+            <tr>
+              <td><strong>3A. Hero Cloth</strong></td>
+              <td><code>nedo_gpu.rs</code> + <code>nedo_v2_gemm_f16.wgsl</code></td>
+              <td><code>4/8</code> SB, <code>6,144 B</code> SRAM</td>
+              <td>Isolated <code>enable f16;</code> module: <code>BM=64, BN=32, BK=32</code> (<code>64</code> threads, 100% lane util on <code>out_d=96/384</code>), 3 entry points keeping <code>tmp_mlp</code> in <code>3.15 MB</code> <code>vec4&lt;f16&gt;</code>; exact <code>f32</code> bias/SiLU/GELU/res_add + 16-sweep early-out capsule SDF.</td>
+            </tr>
+            <tr>
+              <td><strong>3B. Wrap Cloth</strong></td>
+              <td><code>cloth_lod_gpu.rs</code> + <code>cloth_lod_wrap.wgsl</code></td>
+              <td><code>5/8</code> SB, <code>0 B</code> SRAM</td>
+              <td>Un-poses <code>Dressed::new</code> <code>-32 deg</code> dressing pose via <code>M_ref^-1</code>, skins directly off shared GPU <code>BoneAffine</code> + <code>pctrl</code>, and runs 32-sweep early-out 17-capsule SDF in <code>0.194 ms</code> for 80 people.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="kintsugi">
+      <h2><span class="tag">KINTSUGI &amp; AUDIT</span> Real Cracks Caught &amp; Repaired with Gold</h2>
+      <div class="card">
+        <table>
+          <thead>
+            <tr>
+              <th>Crack Found Live / by Fresh Auditor</th>
+              <th>Root Cause</th>
+              <th>Kintsugi Gold Fix</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>ts_p50_ms = 0.000 ms</code> in v1 bench</td>
+              <td>Apple Metal executed independent dummy <code>TimestampBracket</code> passes concurrently with middle compute passes.</td>
+              <td>Removed dummy bracket; summed real per-pass hardware timestamps (<code>muscles + flesh + hero + wrap</code>) + strict GPU &amp; Wall 60 FPS gate.</td>
+            </tr>
+            <tr>
+              <td><code>all_finite = false</code> in v2 bench</td>
+              <td>Passing <code>reset_log_scale = false</code> across 40 frames let <code>nedo_pool_scale</code> accumulate <code>log_scale</code> past <code>exp(87)</code>.</td>
+              <td>Restored per-frame <code>reset_log_scale = true</code> (matching <code>savile::nedo</code>) + added upper clamp <code>clamp(..., MIN_LOG_SCALE, 10.0)</code> in <code>nedo_v2.wgsl</code>.</td>
+            </tr>
+            <tr>
+              <td><code>0.3136 mm</code> hero armpit capsule pen</td>
+              <td>Fixed 4-sweep projection under-converged on overlapping torso + raised-humerus capsules.</td>
+              <td>Early-out <code>if (!hit) break;</code> with 16 sweeps (<code>nedo_v2.wgsl</code>) &amp; 32 sweeps (<code>cloth_lod_wrap.wgsl</code>) + <code>max(goal_r, 0.0)</code>; <code>cloth_lod_gpu</code> passes <code>&lt; 0.05 mm</code>.</td>
+            </tr>
+            <tr>
+              <td>25% wasted GEMM lanes &amp; <code>25.2 MB</code> SLC spill</td>
+              <td><code>BN=64</code> left half of WG 1 idle on all four <code>out_d=96</code> layers; FP32 <code>tmp_mlp</code> spilled M5 SLC / RTX L2.</td>
+              <td>Exact-tile <code>BM=64, BN=32, BK=32</code> (<code>6,144 B</code> SRAM, 100% lane util) + <code>MLP_CHUNK_ROWS_F16 = 4096</code> <code>vec4&lt;f16&gt;</code> <code>tmp_mlp</code> (<code>3.15 MB</code>, <code>8x</code> cut).</td>
+            </tr>
+            <tr>
+              <td>Static &amp; Final Audit P2s (all 8 closed)</td>
+              <td>Unchecked <code>gpu_muscles_attached</code>, empty-person-0 ragged capsules, <code>n_wrap==0</code> timestamp read, duplicate stride constant, local path in JSON.</td>
+              <td>Added assertions, pre-empty uniform capsule validation + panic tests, <code>n_wrap==0</code> guard, shared <code>PERSON_READ_CTRL_BYTES</code>, repo-relative <code>weights_path</code>.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="amdahl">
+      <h2><span class="tag">AMDAHL WAVES</span> Zero-Cargo Parallel Execution &amp; Zero-Trust Gates</h2>
+      <div class="card">
+        <div class="wave">
+          <div class="wave-name">S0 Serial Spine</div>
+          <div class="wave-track">
+            <span class="chip gold">Weight f16 Range Audit (max 1.156)</span>
+            <span class="chip">lib.rs Exports</span>
+            <span class="chip">Opt-in SHADER_F16 Device</span>
+          </div>
+          <div><span class="pill pass">DONE</span></div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 1 (4x Parallel)</div>
+          <div class="wave-track">
+            <span class="chip cyan">W1: SHADER_F16 GEMM</span>
+            <span class="chip cyan">W2: CrowdClothLodBatchGpu</span>
+            <span class="chip cyan">W3: Pass 0 Chained Flesh</span>
+            <span class="chip cyan">W4: 100p 60FPS Bench</span>
+          </div>
+          <div><span class="pill pass">0 WARNINGS</span></div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Gate 1 (Parallel)</div>
+          <div class="wave-track">
+            <span class="chip gold">Fresh Static GAP_AUDITOR (SHIP 0/0)</span>
+            <span class="chip">Unified --release --locked Tests + 4 Benches</span>
+          </div>
+          <div><span class="pill gold">3 LIVE CATCHES</span></div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 2 (3x 150%)</div>
+          <div class="wave-track">
+            <span class="chip green">R1: BN=32 + 3.15MB f16 tmp_mlp</span>
+            <span class="chip green">R2: P2 Hardening + 32-Sweep SDF</span>
+            <span class="chip green">R3: Real Per-Pass TS + 60FPS Gate</span>
+          </div>
+          <div><span class="pill pass">21/21 PASS</span></div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Final Gate</div>
+          <div class="wave-track">
+            <span class="chip green">log_scale Clamp + Clean Bench Run</span>
+            <span class="chip green">Final Fresh GAP_AUDITOR (SHIP 0 P0 / 0 P1)</span>
+          </div>
+          <div><span class="pill pass">SHIP</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="reproduce">
+      <h2><span class="tag">REPRODUCE</span> Exact Verification Commands</h2>
+      <div class="card">
+        <pre>export CARGO_BUILD_JOBS=2 CARGO_TARGET_DIR=/tmp/target-crowd-60fps
+
+# 1. Non-GPU build check (ensures cfg(feature = "gpu") isolation)
+cargo check --release --locked -p foreplay-people --lib --tests --examples
+
+# 2. GPU unit tests (10/10) + all 5 GPU integration suites (11/11)
+cargo test --release --locked -p foreplay-people --features gpu --lib -- \
+  cloth_lod_gpu muscles_gpu flesh_gpu nedo_gpu dual_pack jiggle_modal_gpu
+cargo test --release --locked -p foreplay-people --features gpu \
+  --test cloth_lod_gpu --test nedo_v2_gpu --test crowd_100p_pipeline_gpu \
+  --test muscles_gpu --test flesh_resident_gpu
+
+# 3. Full-stack 100-person 60 FPS proof benchmark + companion benchmarks
+cargo run --release --locked -p foreplay-people --features gpu --example crowd_100p_60fps_bench -- --json
+cargo run --release --locked -p foreplay-people --features gpu --example nedo_v2_gpu_bench -- --json
+cargo run --release --locked -p foreplay-people --features gpu --example flesh_100p_bench -- --json
+cargo run --release --locked -p foreplay-people --features gpu --example moonshot_m6_muscles_bench -- --json</pre>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

@@ -12,11 +12,17 @@
 //!   (`<= 7` storage buffers per shader stage, `<= 8,192 B` workgroup shared
 //!   memory per entry point, `<= 256` invocations/workgroup, `<= 40 MiB` max
 //!   storage buffer binding at `100` people via `16,384`-row chunked MLP).
-//! - Zero `shader-f16` required (runs on Apple Metal, Vulkan RTX 3070, WebGPU).
+//! - Zero `shader-f16` required by default (`NedoGemmPrecision::F32` runs on Apple Metal,
+//!   Vulkan RTX 3070, WebGPU); opt-in `NedoGemmPrecision::F16` compiles a separate
+//!   `enable f16;` exact-tile GEMM module (`BM=64, BN=32, BK=32`, `@workgroup_size(4, 16, 1)`,
+//!   `227,152 B` packed `f16` weights, `6,144 B` SRAM, `4/8` storage buffers, and
+//!   SLC-resident `3.15 MB` `vec4<f16>` `tmp_mlp` chunks) when `wgpu::Features::SHADER_F16`
+//!   is present, falling back gracefully to `F32` otherwise.
 //! - Zero atomics: vertex-gather CSR incidence yields deterministic gradients.
 
 #![forbid(unsafe_code)]
 
+use crate::dual_pack::f32_to_f16;
 use crate::jiggle_modal_gpu::{
     create_headless_device, make_buf, make_buf_init, make_pipe, sbe, ube,
 };
@@ -33,11 +39,17 @@ use foreplay_drape::{Cloth, Fabric, Sewn};
 use std::collections::HashMap;
 
 const WGSL_SRC: &str = include_str!("../shaders/nedo_v2.wgsl");
+const WGSL_GEMM_F16_SRC: &str = include_str!("../shaders/nedo_v2_gemm_f16.wgsl");
 
-/// Chunk size (in rows) for `b_mlp0` / `b_mlp1` (`16,384 * 384 * 4 = 24 MiB`),
+/// Chunk size (in rows) for `F32` `b_mlp0` / `b_mlp1` (`16,384 * 384 * 4 = 24 MiB`),
 /// keeping `tmp_mlp` well below `wgpu::Limits::default().max_storage_buffer_binding_size`
-/// (`128 MiB`) and SLC-resident between `b_mlp0` and `b_mlp1`.
+/// (`128 MiB`).
 const MLP_CHUNK_ROWS: u32 = 16_384;
+
+/// Chunk size (in rows) for `SHADER_F16` `b_mlp0` / `b_mlp1` (`4,096 * 384 * 2 = 3.0 MiB`,
+/// `3,145,728 B`, `8x` smaller than `F32`), keeping `tmp_mlp` resident inside Apple M5 SLC
+/// and RTX 3070 L2 between `b_mlp0` and `b_mlp1`.
+const MLP_CHUNK_ROWS_F16: u32 = 4_096;
 
 /// Maximum rows supported in a single `[N, 96]` `f32` storage binding within
 /// `wgpu::Limits::default()` (`128 MiB / (96 * 4) = 349,525`).
@@ -82,6 +94,8 @@ const NEDO_PARAM_COUNT_PADDED: usize = NEDO_PARAM_COUNT.next_multiple_of(4);
 const _: () = assert!(OFF_SCL1_B + NEDO_OUT_FEATURES == NEDO_PARAM_COUNT);
 const _: () = assert!(NEDO_PARAM_COUNT_PADDED == 113_576);
 const _: () = assert!((NEDO_PARAM_COUNT_PADDED * size_of::<f32>()) % 16 == 0);
+const _: () = assert!((NEDO_PARAM_COUNT_PADDED * size_of::<u16>()) == 227_152);
+const _: () = assert!((NEDO_PARAM_COUNT_PADDED * size_of::<u16>()) % 8 == 0);
 const _: () = assert!((NEDO_WIDTH * size_of::<f32>()) % 16 == 0);
 const _: () = assert!(((4 * NEDO_WIDTH) * size_of::<f32>()) % 16 == 0);
 const _: () = assert!(NEDO_WIDTH % 4 == 0);
@@ -177,6 +191,19 @@ const _: () = assert!(size_of::<ClothSimUniforms>() == 80);
 const _: () = assert!(size_of::<GpuWeave>() == 48);
 const _: () = assert!(size_of::<GpuHinge>() == 48);
 const _: () = assert!(size_of::<GpuCapsule>() == 32);
+
+/// GEMM weight storage and inner-tile compute precision for [`NedoNetGpu`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NedoGemmPrecision {
+    /// Portable IEEE-754 `f32` weights and accumulators (`< 2e-4` CPU parity).
+    #[default]
+    F32,
+    /// Opt-in WGSL `SHADER_F16` (`enable f16;`) packed `f16` weights (`227,152 B`)
+    /// with `BK=32` `f16` inner-tile FMA and `f32` outer K-tile accumulation, bias,
+    /// LayerNorm, and activations. Falls back gracefully to `F32` when the device
+    /// does not enable `wgpu::Features::SHADER_F16`.
+    F16,
+}
 
 /// Outputs read back from [`NedoNetGpu::forward_batch`] for CPU parity verification.
 #[derive(Clone, Debug)]
@@ -322,6 +349,7 @@ pub struct NedoNetGpu {
     n_comp_tpl: u32,
     total_verts: u32,
     total_comps: u32,
+    f16_active: bool,
     adapter_name: String,
 
     module: wgpu::ShaderModule,
@@ -350,6 +378,8 @@ pub struct NedoNetGpu {
     pipe_rms: wgpu::ComputePipeline,
     pipe_enc0: wgpu::ComputePipeline,
     pipe_gemm: wgpu::ComputePipeline,
+    pipe_gemm_f16_out_f16: Option<wgpu::ComputePipeline>,
+    pipe_gemm_f16_in_f16: Option<wgpu::ComputePipeline>,
     pipe_ln: wgpu::ComputePipeline,
     pipe_graph: wgpu::ComputePipeline,
     pipe_dir1: wgpu::ComputePipeline,
@@ -372,7 +402,8 @@ pub struct NedoNetGpu {
 }
 
 impl NedoNetGpu {
-    /// Creates a headless GPU device and initializes a batched `NedoNetGpu`.
+    /// Creates a headless GPU device and initializes a batched `NedoNetGpu` using
+    /// portable `f32` GEMM precision.
     ///
     /// # Errors
     /// Fails if no compatible GPU adapter exists or input dimensions are invalid.
@@ -382,24 +413,68 @@ impl NedoNetGpu {
         pinned: &[bool],
         n_people: u32,
     ) -> Result<(wgpu::Device, wgpu::Queue, Self), String> {
+        Self::new_headless_with_precision(net, graph, pinned, n_people, NedoGemmPrecision::F32)
+    }
+
+    /// Creates a headless GPU device (requesting `SHADER_F16` when supported by the adapter)
+    /// and initializes a batched `NedoNetGpu` with the requested GEMM precision.
+    ///
+    /// # Errors
+    /// Fails if no compatible GPU adapter exists or input dimensions are invalid.
+    pub fn new_headless_with_precision(
+        net: &NedoNet,
+        graph: &MeshGraph,
+        pinned: &[bool],
+        n_people: u32,
+        precision: NedoGemmPrecision,
+    ) -> Result<(wgpu::Device, wgpu::Queue, Self), String> {
         let (device, queue, adapter_name) = create_headless_device("foreplay-people-nedo-v2-gpu")?;
-        let mut gpu = Self::new(&device, &queue, net, graph, pinned, n_people)?;
+        let mut gpu =
+            Self::new_with_precision(&device, &queue, net, graph, pinned, n_people, precision)?;
         gpu.adapter_name = adapter_name;
         Ok((device, queue, gpu))
     }
 
-    /// Initializes a batched `NedoNetGpu` on an existing `wgpu::Device`.
+    /// Initializes a batched `NedoNetGpu` on an existing `wgpu::Device` using portable
+    /// `f32` GEMM precision.
     ///
     /// # Errors
     /// Fails if mesh/pinned sizes mismatch, counts are zero, or total batch vertices
     /// exceed `wgpu::Limits::default()` storage binding capacity.
     pub fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        net: &NedoNet,
+        graph: &MeshGraph,
+        pinned: &[bool],
+        n_people: u32,
+    ) -> Result<Self, String> {
+        Self::new_with_precision(
+            device,
+            queue,
+            net,
+            graph,
+            pinned,
+            n_people,
+            NedoGemmPrecision::F32,
+        )
+    }
+
+    /// Initializes a batched `NedoNetGpu` on an existing `wgpu::Device` with opt-in
+    /// GEMM precision (`NedoGemmPrecision::F16` falls back gracefully to `F32` when
+    /// `wgpu::Features::SHADER_F16` is not enabled on `device`).
+    ///
+    /// # Errors
+    /// Fails if mesh/pinned sizes mismatch, counts are zero, or total batch vertices
+    /// exceed `wgpu::Limits::default()` storage binding capacity.
+    pub fn new_with_precision(
+        device: &wgpu::Device,
         _queue: &wgpu::Queue,
         net: &NedoNet,
         graph: &MeshGraph,
         pinned: &[bool],
         n_people: u32,
+        precision: NedoGemmPrecision,
     ) -> Result<Self, String> {
         let n_verts_tpl = u32::try_from(pinned.len()).map_err(|_| "too many vertices")?;
         if n_people == 0 || n_verts_tpl == 0 {
@@ -444,6 +519,8 @@ impl NedoNetGpu {
         }
 
         let packed_weights = pack_nedo_weights_transposed(net.as_flat_weights())?;
+        let f16_active = precision == NedoGemmPrecision::F16
+            && device.features().contains(wgpu::Features::SHADER_F16);
 
         // Build per-template vertex metadata (bits 0..30 = comp_id, bit 31 = pinned)
         // and component CSR vertex lists so arbitrary component topologies reduce cleanly.
@@ -476,6 +553,12 @@ impl NedoNetGpu {
         let rb_usage = wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ;
 
         let weights_buf = make_buf_init(device, "nedo_weights", ro, &packed_weights);
+        let weights_f16_buf = if f16_active {
+            let packed_f16: Vec<u16> = packed_weights.iter().map(|&v| f32_to_f16(v)).collect();
+            Some(make_buf_init(device, "nedo_weights_f16", ro, &packed_f16))
+        } else {
+            None
+        };
         let vinfo_buf = make_buf_init(device, "nedo_vinfo", ro, &vinfo);
         let cptr_buf = make_buf_init(device, "nedo_cptr", ro, &comp_ptr);
         let cverts_buf = make_buf_init(device, "nedo_cverts", ro, &comp_verts);
@@ -509,8 +592,14 @@ impl NedoNetGpu {
         let alpha_buf = make_buf(device, "nedo_alpha", tc * 4, rw);
 
         let act_bytes = tv * (NEDO_WIDTH as u64) * 4;
-        let mlp_rows = total_verts.min(MLP_CHUNK_ROWS);
-        let mlp_bytes = u64::from(mlp_rows) * ((4 * NEDO_WIDTH) as u64) * 4;
+        let mlp_chunk_rows = if f16_active {
+            MLP_CHUNK_ROWS_F16
+        } else {
+            MLP_CHUNK_ROWS
+        };
+        let mlp_elem_bytes: u64 = if f16_active { 2 } else { 4 };
+        let mlp_rows = total_verts.min(mlp_chunk_rows);
+        let mlp_bytes = u64::from(mlp_rows) * ((4 * NEDO_WIDTH) as u64) * mlp_elem_bytes;
         let h_buf = make_buf(device, "nedo_h", act_bytes, wgpu::BufferUsages::STORAGE);
         let tmp_w_buf = make_buf(device, "nedo_tmp_w", act_bytes, wgpu::BufferUsages::STORAGE);
         let tmp_w2_buf = make_buf(device, "nedo_tmp_w2", act_bytes, wgpu::BufferUsages::STORAGE);
@@ -559,12 +648,50 @@ impl NedoNetGpu {
                 sbe(7, false),
             ],
         );
-        let (bgl_gemm, pipe_gemm) = make_pipe(
-            device,
-            &module,
-            "nedo_gemm_tiled",
-            &[ube(0), sbe(1, true), sbe(2, true), sbe(3, false)],
-        );
+        let (bgl_gemm, pipe_gemm, pipe_gemm_f16_out_f16, pipe_gemm_f16_in_f16) = if f16_active {
+            let module_f16 = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("nedo_v2_gemm_f16_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(WGSL_GEMM_F16_SRC.into()),
+            });
+            let entries = [
+                ube(0),
+                sbe(1, true),
+                sbe(2, true),
+                sbe(3, false),
+                sbe(4, true),
+            ];
+            let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("nedo_gemm_tiled_f16"),
+                entries: &entries,
+            });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("nedo_gemm_tiled_f16"),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+            let mk_f16_pipe = |entry: &str| {
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(entry),
+                    layout: Some(&pl),
+                    module: &module_f16,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
+            };
+            let p_f32_f32 = mk_f16_pipe("nedo_gemm_tiled_f16");
+            let p_f32_f16 = mk_f16_pipe("nedo_gemm_tiled_f16_out_f16");
+            let p_f16_f32 = mk_f16_pipe("nedo_gemm_tiled_f16_in_f16");
+            (bgl, p_f32_f32, Some(p_f32_f16), Some(p_f16_f32))
+        } else {
+            let (bgl, pipe) = make_pipe(
+                device,
+                &module,
+                "nedo_gemm_tiled",
+                &[ube(0), sbe(1, true), sbe(2, true), sbe(3, false)],
+            );
+            (bgl, pipe, None, None)
+        };
         let (bgl_ln, pipe_ln) = make_pipe(
             device,
             &module,
@@ -618,7 +745,11 @@ impl NedoNetGpu {
                           src: &wgpu::Buffer,
                           dst: &wgpu::Buffer| {
             let ub = make_buf_init(device, label, unif, &[u]);
-            make_bg(device, label, &bgl_gemm, &[&ub, &weights_buf, src, dst])
+            if let Some(w_f16) = weights_f16_buf.as_ref() {
+                make_bg(device, label, &bgl_gemm, &[&ub, w_f16, src, dst, &weights_buf])
+            } else {
+                make_bg(device, label, &bgl_gemm, &[&ub, &weights_buf, src, dst])
+            }
         };
         let mk_ln_bg = |label: &str,
                         w_off: usize,
@@ -715,7 +846,7 @@ impl NedoNetGpu {
         let mut mlp_chunks = Vec::new();
         let mut row_start = 0u32;
         while row_start < total_verts {
-            let chunk_rows = (total_verts - row_start).min(MLP_CHUNK_ROWS);
+            let chunk_rows = (total_verts - row_start).min(mlp_chunk_rows);
             let bg_mlp0 = mk_gemm_bg(
                 "bg_nedo_mlp0",
                 GemmUniforms {
@@ -821,6 +952,7 @@ impl NedoNetGpu {
             n_comp_tpl,
             total_verts,
             total_comps,
+            f16_active,
             adapter_name: String::new(),
             module,
             grad_buf,
@@ -843,6 +975,8 @@ impl NedoNetGpu {
             pipe_rms,
             pipe_enc0,
             pipe_gemm,
+            pipe_gemm_f16_out_f16,
+            pipe_gemm_f16_in_f16,
             pipe_ln,
             pipe_graph,
             pipe_dir1,
@@ -869,6 +1003,24 @@ impl NedoNetGpu {
     #[must_use]
     pub fn weights_bytes(&self) -> u64 {
         (NEDO_PARAM_COUNT * size_of::<f32>()) as u64
+    }
+
+    /// Returns `true` if the opt-in `SHADER_F16` (`BK=32`, packed `f16` weights)
+    /// GEMM pipeline is active on this instance.
+    #[must_use]
+    pub fn is_f16_active(&self) -> bool {
+        self.f16_active
+    }
+
+    /// Returns the active GPU GEMM weight storage size (`227,152 B` packed `f16` when
+    /// [`Self::is_f16_active`] is `true`, otherwise `454,304 B` padded `f32`).
+    #[must_use]
+    pub fn gemm_weights_bytes(&self) -> u64 {
+        if self.f16_active {
+            (NEDO_PARAM_COUNT_PADDED * size_of::<u16>()) as u64
+        } else {
+            (NEDO_PARAM_COUNT_PADDED * size_of::<f32>()) as u64
+        }
     }
 
     #[must_use]
@@ -965,8 +1117,9 @@ impl NedoNetGpu {
         let wg_v32 = self.total_verts.div_ceil(32);
         let wg_v64 = self.total_verts.div_ceil(64);
         let wg_v256 = self.total_verts.div_ceil(256);
-        let wg_n96 = (NEDO_WIDTH as u32).div_ceil(64); // 2
-        let wg_n384 = ((4 * NEDO_WIDTH) as u32).div_ceil(64); // 6
+        let tile_n = if self.f16_active { 32 } else { 64 };
+        let wg_n96 = (NEDO_WIDTH as u32).div_ceil(tile_n); // 3 (F16) or 2 (F32)
+        let wg_n384 = ((4 * NEDO_WIDTH) as u32).div_ceil(tile_n); // 12 (F16) or 6 (F32)
 
         pass.set_pipeline(&self.pipe_rms);
         pass.set_bind_group(0, &self.bg_rms, &[]);
@@ -996,13 +1149,27 @@ impl NedoNetGpu {
         pass.set_bind_group(0, &self.bg_ln2, &[]);
         pass.dispatch_workgroups(wg_v32, 1, 1);
 
-        pass.set_pipeline(&self.pipe_gemm);
-        for chunk in &self.mlp_chunks {
-            let wg_cm = chunk.rows.div_ceil(64);
-            pass.set_bind_group(0, &chunk.bg_mlp0, &[]);
-            pass.dispatch_workgroups(wg_n384, wg_cm, 1);
-            pass.set_bind_group(0, &chunk.bg_mlp1, &[]);
-            pass.dispatch_workgroups(wg_n96, wg_cm, 1);
+        if let (Some(p_mlp0), Some(p_mlp1)) =
+            (&self.pipe_gemm_f16_out_f16, &self.pipe_gemm_f16_in_f16)
+        {
+            for chunk in &self.mlp_chunks {
+                let wg_cm = chunk.rows.div_ceil(64);
+                pass.set_pipeline(p_mlp0);
+                pass.set_bind_group(0, &chunk.bg_mlp0, &[]);
+                pass.dispatch_workgroups(wg_n384, wg_cm, 1);
+                pass.set_pipeline(p_mlp1);
+                pass.set_bind_group(0, &chunk.bg_mlp1, &[]);
+                pass.dispatch_workgroups(wg_n96, wg_cm, 1);
+            }
+        } else {
+            pass.set_pipeline(&self.pipe_gemm);
+            for chunk in &self.mlp_chunks {
+                let wg_cm = chunk.rows.div_ceil(64);
+                pass.set_bind_group(0, &chunk.bg_mlp0, &[]);
+                pass.dispatch_workgroups(wg_n384, wg_cm, 1);
+                pass.set_bind_group(0, &chunk.bg_mlp1, &[]);
+                pass.dispatch_workgroups(wg_n96, wg_cm, 1);
+            }
         }
 
         pass.set_pipeline(&self.pipe_ln);
@@ -1453,7 +1620,8 @@ pub struct NedoClothBatchGpu {
 }
 
 impl NedoClothBatchGpu {
-    /// Creates a headless GPU device and builds a batched cloth solver from `&[(&Sewn, &Fabric)]`.
+    /// Creates a headless GPU device and builds a batched cloth solver from `&[(&Sewn, &Fabric)]`
+    /// using portable `f32` GEMM precision.
     ///
     /// # Errors
     /// Fails if no compatible GPU adapter exists or mesh validation fails.
@@ -1463,16 +1631,39 @@ impl NedoClothBatchGpu {
         pinned: &[bool],
         n_people: u32,
     ) -> Result<(wgpu::Device, wgpu::Queue, Self), String> {
+        Self::new_headless_with_precision(
+            net,
+            garments,
+            pinned,
+            n_people,
+            NedoGemmPrecision::F32,
+        )
+    }
+
+    /// Creates a headless GPU device and builds a batched cloth solver from `&[(&Sewn, &Fabric)]`
+    /// with opt-in GEMM precision.
+    ///
+    /// # Errors
+    /// Fails if no compatible GPU adapter exists or mesh validation fails.
+    pub fn new_headless_with_precision(
+        net: &NedoNet,
+        garments: &[(&Sewn, &Fabric)],
+        pinned: &[bool],
+        n_people: u32,
+        precision: NedoGemmPrecision,
+    ) -> Result<(wgpu::Device, wgpu::Queue, Self), String> {
         let (device, queue, adapter_name) =
             create_headless_device("foreplay-people-nedo-cloth-gpu")?;
-        let mut solver = Self::new(&device, &queue, net, garments, pinned, n_people)?;
+        let mut solver =
+            Self::new_with_precision(&device, &queue, net, garments, pinned, n_people, precision)?;
         solver.adapter_name = adapter_name.clone();
         solver.net.adapter_name = adapter_name;
         Ok((device, queue, solver))
     }
 
     /// Creates a headless GPU device and builds a batched cloth solver copying initial
-    /// positions, velocities, inverse masses, drag, and gravity from `cloth`.
+    /// positions, velocities, inverse masses, drag, and gravity from `cloth` using
+    /// portable `f32` GEMM precision.
     ///
     /// # Errors
     /// Fails if no compatible GPU adapter exists or `cloth` does not match `garments`.
@@ -1482,15 +1673,40 @@ impl NedoClothBatchGpu {
         garments: &[(&Sewn, &Fabric)],
         n_people: u32,
     ) -> Result<(wgpu::Device, wgpu::Queue, Self), String> {
+        Self::from_cloth_headless_with_precision(
+            net,
+            cloth,
+            garments,
+            n_people,
+            NedoGemmPrecision::F32,
+        )
+    }
+
+    /// Creates a headless GPU device (requesting `SHADER_F16` when supported by the adapter)
+    /// and builds a batched cloth solver copying initial state from `cloth` with opt-in
+    /// GEMM precision.
+    ///
+    /// # Errors
+    /// Fails if no compatible GPU adapter exists or `cloth` does not match `garments`.
+    pub fn from_cloth_headless_with_precision(
+        net: &NedoNet,
+        cloth: &Cloth,
+        garments: &[(&Sewn, &Fabric)],
+        n_people: u32,
+        precision: NedoGemmPrecision,
+    ) -> Result<(wgpu::Device, wgpu::Queue, Self), String> {
         let (device, queue, adapter_name) =
             create_headless_device("foreplay-people-nedo-cloth-gpu")?;
-        let mut solver = Self::from_cloth(&device, &queue, net, cloth, garments, n_people)?;
+        let mut solver = Self::from_cloth_with_precision(
+            &device, &queue, net, cloth, garments, n_people, precision,
+        )?;
         solver.adapter_name = adapter_name.clone();
         solver.net.adapter_name = adapter_name;
         Ok((device, queue, solver))
     }
 
-    /// Initializes a batched GPU cloth solver from `&[(&Sewn, &Fabric)]` and `pinned`.
+    /// Initializes a batched GPU cloth solver from `&[(&Sewn, &Fabric)]` and `pinned`
+    /// using portable `f32` GEMM precision.
     ///
     /// # Errors
     /// Fails if `garments` is empty, `pinned` length mismatches, or batch limits are exceeded.
@@ -1501,6 +1717,31 @@ impl NedoClothBatchGpu {
         garments: &[(&Sewn, &Fabric)],
         pinned: &[bool],
         n_people: u32,
+    ) -> Result<Self, String> {
+        Self::new_with_precision(
+            device,
+            queue,
+            net,
+            garments,
+            pinned,
+            n_people,
+            NedoGemmPrecision::F32,
+        )
+    }
+
+    /// Initializes a batched GPU cloth solver from `&[(&Sewn, &Fabric)]` and `pinned`
+    /// with opt-in GEMM precision.
+    ///
+    /// # Errors
+    /// Fails if `garments` is empty, `pinned` length mismatches, or batch limits are exceeded.
+    pub fn new_with_precision(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        net: &NedoNet,
+        garments: &[(&Sewn, &Fabric)],
+        pinned: &[bool],
+        n_people: u32,
+        precision: NedoGemmPrecision,
     ) -> Result<Self, String> {
         let mut tpl = build_cloth_template(garments)?;
         if pinned.len() != tpl.at.len() {
@@ -1525,11 +1766,13 @@ impl NedoClothBatchGpu {
             DEFAULT_DRAG,
             DEFAULT_GRAVITY,
             n_people,
+            precision,
         )
     }
 
     /// Initializes a batched GPU cloth solver matching an existing Savile [`Cloth`]
-    /// (`at`, `speed`, `light`, `drag`, `gravity`) and its source `&[(&Sewn, &Fabric)]`.
+    /// (`at`, `speed`, `light`, `drag`, `gravity`) and its source `&[(&Sewn, &Fabric)]`
+    /// using portable `f32` GEMM precision.
     ///
     /// # Errors
     /// Fails if `cloth` vertex count mismatches `garments` or batch limits are exceeded.
@@ -1540,6 +1783,33 @@ impl NedoClothBatchGpu {
         cloth: &Cloth,
         garments: &[(&Sewn, &Fabric)],
         n_people: u32,
+    ) -> Result<Self, String> {
+        Self::from_cloth_with_precision(
+            device,
+            queue,
+            net,
+            cloth,
+            garments,
+            n_people,
+            NedoGemmPrecision::F32,
+        )
+    }
+
+    /// Initializes a batched GPU cloth solver matching an existing Savile [`Cloth`]
+    /// (`at`, `speed`, `light`, `drag`, `gravity`) and its source `&[(&Sewn, &Fabric)]`
+    /// with opt-in GEMM precision (`F16` falls back gracefully to `F32` if `SHADER_F16`
+    /// is not enabled on `device`).
+    ///
+    /// # Errors
+    /// Fails if `cloth` vertex count mismatches `garments` or batch limits are exceeded.
+    pub fn from_cloth_with_precision(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        net: &NedoNet,
+        cloth: &Cloth,
+        garments: &[(&Sewn, &Fabric)],
+        n_people: u32,
+        precision: NedoGemmPrecision,
     ) -> Result<Self, String> {
         let mut tpl = build_cloth_template(garments)?;
         if cloth.at.len() != tpl.at.len()
@@ -1563,6 +1833,7 @@ impl NedoClothBatchGpu {
             cloth.drag,
             cloth.gravity,
             n_people,
+            precision,
         )
     }
 
@@ -1576,9 +1847,11 @@ impl NedoClothBatchGpu {
         drag: f32,
         gravity: Vec3,
         n_people: u32,
+        precision: NedoGemmPrecision,
     ) -> Result<Self, String> {
         let pinned: Vec<bool> = tpl.light.iter().map(|&l| l <= 0.0).collect();
-        let net_gpu = NedoNetGpu::new(device, queue, net, &tpl.graph, &pinned, n_people)?;
+        let net_gpu =
+            NedoNetGpu::new_with_precision(device, queue, net, &tpl.graph, &pinned, n_people, precision)?;
 
         let n_verts_tpl = net_gpu.n_verts_tpl;
         let n_comp_tpl = net_gpu.n_comp_tpl;
@@ -1907,6 +2180,19 @@ impl NedoClothBatchGpu {
         self.net.weights_bytes()
     }
 
+    /// Returns `true` if the opt-in `SHADER_F16` GEMM pipeline is active.
+    #[must_use]
+    pub fn is_f16_active(&self) -> bool {
+        self.net.is_f16_active()
+    }
+
+    /// Returns the active GPU GEMM weight storage size (`227,152 B` packed `f16` when
+    /// [`Self::is_f16_active`] is `true`, otherwise `454,304 B` padded `f32`).
+    #[must_use]
+    pub fn gemm_weights_bytes(&self) -> u64 {
+        self.net.gemm_weights_bytes()
+    }
+
     #[must_use]
     pub fn body_margin(&self) -> f32 {
         self.body_margin
@@ -1958,9 +2244,6 @@ impl NedoClothBatchGpu {
             "capsules_per_person length must equal n_people"
         );
         let n_caps = capsules_per_person[0].len();
-        if n_caps == 0 {
-            return 0;
-        }
         for (pi, caps) in capsules_per_person.iter().enumerate() {
             assert_eq!(
                 caps.len(),
@@ -1968,6 +2251,9 @@ impl NedoClothBatchGpu {
                 "person {pi} capsule count ({}) != {n_caps}",
                 caps.len()
             );
+        }
+        if n_caps == 0 {
+            return 0;
         }
         let total_caps = self.n_people as usize * n_caps;
         if total_caps > self.caps_capacity {
@@ -2084,6 +2370,21 @@ impl NedoClothBatchGpu {
         queue.submit([enc.finish()]);
     }
 
+    /// Uploads per-person collision capsules and updates cloth simulation uniforms
+    /// without creating or submitting a `CommandEncoder`, so callers can encode
+    /// [`Self::encode_step`] into a shared multi-subsystem `CommandEncoder`.
+    pub fn prepare_step(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        capsules_per_person: &[&[Capsule]],
+        dt: f32,
+        reset_log_scale: bool,
+    ) {
+        let n_caps = self.upload_capsules(device, queue, capsules_per_person);
+        self.write_sim_uniforms(queue, dt, n_caps, reset_log_scale);
+    }
+
     /// Runs one full zero-readback GPU cloth step (`rounds` optimization rounds +
     /// analytic capsule collision + velocity & plastic crease writeback) in ONE
     /// single compute pass and ONE queue submission.
@@ -2096,8 +2397,7 @@ impl NedoClothBatchGpu {
         rounds: u32,
         reset_log_scale: bool,
     ) {
-        let n_caps = self.upload_capsules(device, queue, capsules_per_person);
-        self.write_sim_uniforms(queue, dt, n_caps, reset_log_scale);
+        self.prepare_step(device, queue, capsules_per_person, dt, reset_log_scale);
 
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("nedo_cloth_step_batch"),

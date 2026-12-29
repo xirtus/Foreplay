@@ -131,8 +131,17 @@ struct TensionEntry {
     coeff: f32,
 }
 
+/// Authoritative byte stride of `PersonReadCtrl` (`288 B`) shared across
+/// zero-copy GPU consumers (`flesh_gpu`, `cloth_lod_gpu`).
+pub(crate) const PERSON_READ_CTRL_BYTES: usize = size_of::<PersonReadCtrl>();
+/// Authoritative `vec4<f32>` stride of `PersonReadCtrl` (`18`) shared across
+/// zero-copy GPU consumers (`flesh_gpu`, `cloth_lod_gpu`).
+pub(crate) const PERSON_READ_CTRL_VEC4S: usize = PERSON_READ_CTRL_BYTES / 16;
+
 const _: () = assert!(size_of::<MuscleReadUniforms>() == 64);
-const _: () = assert!(size_of::<PersonReadCtrl>() == 288);
+const _: () = assert!(PERSON_READ_CTRL_BYTES == 288);
+const _: () = assert!(PERSON_READ_CTRL_BYTES % 16 == 0);
+const _: () = assert!(PERSON_READ_CTRL_VEC4S == 18);
 const _: () = assert!(size_of::<BoneAffine>() == 48);
 const _: () = assert!(size_of::<StrandGpuMeta>() == 32);
 const _: () = assert!(size_of::<StrandNodeGpu>() == 64);
@@ -824,6 +833,21 @@ impl MovingMusclesBatchGpu {
         &self.state_buf
     }
 
+    /// GPU-resident per-person row-major `3×4` bone affines (`n_people * n_bones * 48 B`),
+    /// ready to bind directly into [`crate::ResidentFleshBatchGpu::attach_gpu_affine_buffers`].
+    #[must_use]
+    pub fn bone_affines_buffer(&self) -> &wgpu::Buffer {
+        &self.bones_buf
+    }
+
+    /// GPU-resident per-person control buffer (`n_people * 288 B`; `place_c0/c1/c2` at `vec4`
+    /// indices `0..3` per person), ready to bind directly into
+    /// [`crate::ResidentFleshBatchGpu::attach_gpu_affine_buffers`].
+    #[must_use]
+    pub fn pctrl_buffer(&self) -> &wgpu::Buffer {
+        &self.pctrl_buf
+    }
+
     /// Queues a reset for `person` on the next frame.
     pub fn reset_person(&mut self, person: usize) {
         assert!(person < self.n_people as usize, "person index out of bounds");
@@ -1076,5 +1100,20 @@ mod tests {
         assert_eq!(dn.r0, [1.0, 0.0, 0.0, 0.0]);
         assert_eq!(dn.r1, [0.0, 1.0, 0.0, 0.0]);
         assert_eq!(dn.r2, [0.0, 0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn person_read_ctrl_place_columns_layout() {
+        let ctrl = PersonReadCtrl {
+            place_c0: [1.0, 2.0, 3.0, 4.0],
+            place_c1: [5.0, 6.0, 7.0, 8.0],
+            place_c2: [9.0, 10.0, 11.0, 12.0],
+            ..PersonReadCtrl::default()
+        };
+        let vec4s: &[[f32; 4]] = bytemuck::cast_slice(std::slice::from_ref(&ctrl));
+        assert_eq!(vec4s.len(), PERSON_READ_CTRL_VEC4S);
+        assert_eq!(vec4s[0], ctrl.place_c0);
+        assert_eq!(vec4s[1], ctrl.place_c1);
+        assert_eq!(vec4s[2], ctrl.place_c2);
     }
 }

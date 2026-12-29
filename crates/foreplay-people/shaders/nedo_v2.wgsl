@@ -154,10 +154,12 @@ fn normalize_or_zero(v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.0);
 }
 
-fn resolve_one_capsule(pos: vec3<f32>, cap: GpuCapsule, margin: f32) -> vec3<f32> {
+// Resolves penetration against one capsule (`max(radius + margin, 0.0)`).
+// Returns `vec4(resolved_pos, hit_flag)` where `hit_flag == 1.0` if pushed.
+fn resolve_one_capsule(pos: vec3<f32>, cap: GpuCapsule, margin: f32) -> vec4<f32> {
     let a = cap.a_rad.xyz;
     let b = cap.b_pad.xyz;
-    let goal_r = cap.a_rad.w + margin;
+    let goal_r = max(cap.a_rad.w + margin, 0.0);
     let ab = b - a;
     let ab2 = dot(ab, ab);
     var seg_t = 0.0;
@@ -168,8 +170,11 @@ fn resolve_one_capsule(pos: vec3<f32>, cap: GpuCapsule, margin: f32) -> vec3<f32
     let diff = pos - closest;
     let d2 = dot(diff, diff);
     if (d2 < goal_r * goal_r) {
+        // 1 um guard offsets f32 inverseSqrt rounding so post-push penetration is strictly 0
+        // and isolated-capsule hits early-out on the next sweep instead of bouncing.
+        let push_r = goal_r + 1.0e-6;
         if (d2 > 1.0e-12) {
-            return closest + diff * (goal_r * inverseSqrt(d2));
+            return vec4<f32>(closest + diff * (push_r * inverseSqrt(d2)), 1.0);
         }
         var axis_n = vec3<f32>(0.0, 0.0, 1.0);
         if (ab2 > 1.0e-10) {
@@ -177,9 +182,9 @@ fn resolve_one_capsule(pos: vec3<f32>, cap: GpuCapsule, margin: f32) -> vec3<f32
             let ortho = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(ab_n.z) < 0.9);
             axis_n = normalize_or_zero(cross(ab_n, ortho));
         }
-        return closest + axis_n * goal_r;
+        return vec4<f32>(closest + axis_n * push_r, 1.0);
     }
-    return pos;
+    return vec4<f32>(pos, 0.0);
 }
 
 // ============================================================================
@@ -784,7 +789,7 @@ fn nedo_pool_scale(
             safe_tanh(sh_ps_raw[1] * 0.5),
             safe_tanh(sh_ps_raw[2] * 0.5),
         ) - vec3<f32>(1.0);
-        let ls = max(cur.xyz + ctrl, vec3<f32>(MIN_LOG_SCALE));
+        let ls = clamp(cur.xyz + ctrl, vec3<f32>(MIN_LOG_SCALE), vec3<f32>(10.0));
         ps_comp_sr[gcid] = vec4<f32>(ls, cur.w);
         ps_alpha[gcid] = exp(clamp((ls.x + ls.y + ls.z) * (1.0 / 3.0), -87.0, 87.0));
     }
@@ -1013,7 +1018,7 @@ fn cloth_grad_hinge(@builtin(global_invocation_id) id: vec3<u32>) {
     gh_grad[gv] = vec4<f32>(gh_grad[gv].xyz + g_acc, 0.0);
 }
 
-// ---------- Pass B5: cloth_capsule_collide_update (x += dx + 4-sweep capsule SDF; 4 storage buffers) ----------
+// ---------- Pass B5: cloth_capsule_collide_update (x += dx + 16-sweep early-out capsule SDF; 4 storage buffers) ----------
 @group(0) @binding(0) var<uniform> u_cc: ClothSimUniforms;
 @group(0) @binding(1) var<storage, read> cc_vphys: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> cc_moves: array<vec4<f32>>;
@@ -1036,9 +1041,17 @@ fn cloth_capsule_collide_update(@builtin(global_invocation_id) id: vec3<u32>) {
         let p = gv / u_cc.n_verts_tpl;
         let c_base = p * u_cc.n_caps;
         let margin = vp.y + u_cc.body_margin;
-        for (var sweep = 0u; sweep < 4u; sweep = sweep + 1u) {
+        for (var sweep = 0u; sweep < 16u; sweep = sweep + 1u) {
+            var hit = false;
             for (var c = 0u; c < u_cc.n_caps; c = c + 1u) {
-                pos = resolve_one_capsule(pos, cc_caps[c_base + c], margin);
+                let res = resolve_one_capsule(pos, cc_caps[c_base + c], margin);
+                pos = res.xyz;
+                if (res.w > 0.5) {
+                    hit = true;
+                }
+            }
+            if (!hit) {
+                break;
             }
         }
     }
@@ -1066,9 +1079,17 @@ fn cloth_project_capsules(@builtin(global_invocation_id) id: vec3<u32>) {
     let c_base = p * u_pc.n_caps;
     let margin = vp.y + u_pc.body_margin;
     var pos = pc_x_cur[gv].xyz;
-    for (var sweep = 0u; sweep < 4u; sweep = sweep + 1u) {
+    for (var sweep = 0u; sweep < 16u; sweep = sweep + 1u) {
+        var hit = false;
         for (var c = 0u; c < u_pc.n_caps; c = c + 1u) {
-            pos = resolve_one_capsule(pos, pc_caps[c_base + c], margin);
+            let res = resolve_one_capsule(pos, pc_caps[c_base + c], margin);
+            pos = res.xyz;
+            if (res.w > 0.5) {
+                hit = true;
+            }
+        }
+        if (!hit) {
+            break;
         }
     }
     pc_x_cur[gv] = vec4<f32>(pos, 0.0);
