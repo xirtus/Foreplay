@@ -2445,7 +2445,7 @@ fn main() {
     let mode_label = if flat_aces {
         "Wave 4 Flat ACES Baseline (--flat-aces)"
     } else if cinema_mode {
-        "Real-Video M1+M4+M9+M12 + LIVE PixSomaV2 (Quarter 15% sparse) + FPCINE01 AlpineSnowDaylight"
+        "Real-Video M1+M4+M9+M12 + LIVE PixSomaV2 (Quarter snow-calibrated sparse) + FPCINE01 AlpineSnowDaylight"
     } else {
         "Real-Video M4+M9+M12 + ACES Filmic"
     };
