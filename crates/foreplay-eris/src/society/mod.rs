@@ -15,6 +15,7 @@
 pub mod acoustic_gossip;
 pub mod cartridge;
 pub mod causal_ledger;
+pub mod city_bridge;
 pub mod culture_field;
 pub mod host;
 pub mod living_adapter;
@@ -24,9 +25,13 @@ pub mod time_crystal;
 pub mod timeline;
 pub mod traffic;
 
-pub use acoustic_gossip::{AcousticBroadcast, AcousticRing, emit_town_acoustics};
+pub use acoustic_gossip::{
+    AcousticBroadcast, AcousticRing, CrowdAcousticProfile, emit_town_acoustics,
+    town_crowd_acoustic_profile,
+};
 pub use cartridge::ErisCityCartridge;
 pub use causal_ledger::{CausalLedger, LedgerEntry};
+pub use city_bridge::{CitySocietyBridge, QuarterSocietySnapshot};
 pub use culture_field::{
     CULTURE_AXES, CultureField, DUAL_CULTURE_LANES, DualCultureField, basis_for_kind,
 };
@@ -36,7 +41,7 @@ pub use media::{
     ActiveMeme, MAX_ACTIVE_MEMES, MemeKind, MemeReaction, OutletKind, PersonaTraits, PhoneFeedCard,
     TownMedia,
 };
-pub use scorecard::SocietyScorecard;
+pub use scorecard::{ConvergenceScorecard, SocietyScorecard};
 pub use time_crystal::{EventSchedule, RareEvent, RareEventKind, TimeCrystalCity, TimeCrystalQuarter};
 pub use timeline::{CounterfactualDiff, CounterfactualShock, TimeCrystalTimeline};
 pub use traffic::{DispatchOrder, DriverReason, DriverState, EdgeFlow, MacroTraffic, SupplyLedger};
@@ -135,6 +140,50 @@ impl SocietyState {
     /// Adds zero bytes to [`SocietyState`] and preserves [`Self::state_checksum`].
     pub fn collect_acoustics(&self, town: u16, out: &mut AcousticRing) -> usize {
         emit_town_acoustics(&self.media, town, out)
+    }
+
+    /// Exact 32-byte [`DualCultureField`] summary for `town`.
+    #[must_use]
+    pub fn town_dual_culture(&self, town: u16) -> DualCultureField {
+        DualCultureField::from_town(&self.media, town)
+    }
+
+    /// Closed-loop crowd acoustic profile (matching `foreplay-audio::CrowdMoodHistogram`
+    /// plus inverse-square `ambient_db_spl`) derived from `town`'s live media climate
+    /// and road congestion. Adds zero bytes to [`SocietyState`].
+    #[must_use]
+    pub fn town_acoustic_profile(
+        &self,
+        graph: &impl RoadGraph,
+        town: u16,
+        total_people: u32,
+        distance_m: f32,
+    ) -> CrowdAcousticProfile {
+        let mut cong_sum = 0.0_f64;
+        let mut edge_cnt = 0usize;
+        for (i, e) in self.traffic.edges.iter().enumerate() {
+            if graph.edge_town(i as u32) == town {
+                cong_sum += f64::from(if e.congestion.is_finite() {
+                    e.congestion.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                });
+                edge_cnt += 1;
+            }
+        }
+        let mean_congestion = if edge_cnt > 0 {
+            (cong_sum / edge_cnt as f64) as f32
+        } else {
+            0.0
+        };
+        let dual = self.town_dual_culture(town);
+        let barge_ins = self
+            .media
+            .active_in(town)
+            .iter()
+            .filter(|m| m.kind.is_interrupt() && m.sentiment.is_finite() && m.sentiment >= 0.0)
+            .count() as u32;
+        town_crowd_acoustic_profile(&dual, mean_congestion, barge_ins, total_people, distance_m)
     }
 
     /// Full deterministic FNV-1a 64-bit checksum over **every** field in `SocietyState`.

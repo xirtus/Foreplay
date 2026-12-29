@@ -2,14 +2,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //
-// Zero-CPU-skinning, GPU-resident Flesh solver (ArmRaise + Dual-Quat/Shoulder-LBS
-// + MuscleRig::bulge top-4 + ModalJiggle K=24 + 2 Hang breasts + share[] rigid mask).
+// Zero-CPU-skinning, GPU-resident Flesh solver (ArmRaise + DualBone16 DQS/Shoulder-LBS
+// + MuscleRig::bulge top-4 + ModalJiggle K=24 + M4 GPU Sleep/LOD + 2 Hang breasts + share[] rigid mask).
 //
 // Uploads per frame for 100 people (222 bones, 192 strands):
-//   - DualBone mats: 100 * 222 * 32 B = 0.71 MB (down from 30.6 MB skin+mats = 43x!)
-//   - Muscle states: 100 * (192 + 24) * 4 B = 0.086 MB
-//   - Skin upload:   0 B (immutable template-shared VertRest, ~5.9 MB for 10 templates)
-//   - Readback:      0 B (output_buffer stays GPU-resident for rendering / cloth)
+//   - DualBone16 mats: 100 * 222 * 16 B = 0.355 MB (2.0x smaller than 32 B DualBone, 86x smaller than 30.6 MB!)
+//   - Frame ctrls:     100 * 48 B       = 0.005 MB (includes root_t + M4 LOD flags)
+//   - Muscle states:   100 * (192 + 24) * 4 B = 0.086 MB (0 B when GPU muscles are attached!)
+//   - Skin upload:     0 B (immutable template-shared VertRest, ~5.9 MB for 10 templates)
+//   - Readback:        0 B (output_buffer stays GPU-resident for rendering / cloth)
 // Stays within wgpu::Limits::default() (<= 8 storage buffers per stage, no shader-f16).
 
 const TICK: f32 = 1.0 / 240.0;
@@ -31,6 +32,7 @@ const MUSCLE_REACH: f32 = 0.2;
 const SLACK_SOFT: f32 = 0.9;
 const SLACK_REACH: f32 = 0.4;
 const CREEP: f32 = 0.35;
+const CREEP_TIME: f32 = 0.45;
 const MODAL_COUNT: u32 = 24u;
 const FRAC_PI_2_SQ: f32 = 2.4674011002723395;
 const MAX_COL_T: f32 = 0.08;
@@ -60,18 +62,33 @@ struct PersonCtrl {
     left: f32,
     started: u32,
     reset_req: u32,
-    // bits 0..2: cut flags (bit 0 = cut, bit 1 = update_cut); bits 2..32: template_id
+    // bits 0..2: cut flags (bit 0 = cut, bit 1 = update_cut)
+    // bits 2..4: lod_tier (0 = Hero240Hz, 1 = Mid60HzNoHang, 2 = SleepSkip)
+    // bit 4: run_hang (1 = 240 Hz Hang, 0 = skip Hang tick and apply frozen sag)
+    // bit 5: step_this_frame (1 = step modal solver, 0 = sleep/skip frame)
+    // bits 8..32: template_id
     flags_tpl: u32,
     // f16x2: (arm_raise_share_l, arm_raise_lower_l)
     arm_l_p: u32,
     // f16x2: (arm_raise_share_r, arm_raise_lower_r)
     arm_r_p: u32,
-}; // 48 bytes
+    root_tx: f32,
+    root_ty: f32,
+    root_tz: f32,
+    dt_accum: f32,
+}; // 64 bytes
+
+struct DualBone16 {
+    q_xy: u32,
+    q_zw: u32,
+    t_xy: u32,
+    t_zm: u32,
+}; // 16 bytes (exact binary match to dual_pack::DualBone16)
 
 struct DualBone {
     real: vec4<f32>,
     dual: vec4<f32>,
-}; // 32 bytes
+}; // 32 bytes (decoded in registers)
 
 struct VertRest {
     pos_x: f32,
@@ -162,6 +179,46 @@ fn normalize_or(v: vec3<f32>, fb: vec3<f32>) -> vec3<f32> {
         }
     }
     return fb;
+}
+
+fn normalize4_or(v: vec4<f32>, fb: vec4<f32>) -> vec4<f32> {
+    let l2 = dot(v, v);
+    if (l2 > 1e-12 && l2 < 1e38) {
+        let inv = inverseSqrt(l2);
+        if (inv < 1e38) {
+            return v * inv;
+        }
+    }
+    return fb;
+}
+
+fn decode_dual16_real(p: DualBone16) -> vec4<f32> {
+    let q01 = unpack2x16snorm(p.q_xy);
+    let q23 = unpack2x16snorm(p.q_zw);
+    return normalize4_or(vec4<f32>(q01.x, q01.y, q23.x, q23.y), vec4<f32>(0.0, 0.0, 0.0, 1.0));
+}
+
+fn decode_dual16(p: DualBone16, root_t: vec3<f32>) -> DualBone {
+    let r = decode_dual16_real(p);
+    let enc_mode = p.t_zm >> 16u;
+    var t = vec3<f32>(0.0);
+    if (enc_mode == 1u) {
+        let tx_ty = unpack2x16snorm(p.t_xy);
+        let tz_m = unpack2x16snorm(p.t_zm);
+        t = root_t + vec3<f32>(tx_ty.x, tx_ty.y, tz_m.x) * 4.0;
+    } else {
+        let tx_ty = unpack2x16float(p.t_xy);
+        let tz_m = unpack2x16float(p.t_zm);
+        t = vec3<f32>(tx_ty.x, tx_ty.y, tz_m.x);
+    }
+    let h = 0.5 * t;
+    let d = vec4<f32>(
+        h.x * r.w + h.y * r.z - h.z * r.y,
+        -h.x * r.z + h.y * r.w + h.z * r.x,
+        h.x * r.y - h.y * r.x + h.z * r.w,
+        -(h.x * r.x + h.y * r.y + h.z * r.z),
+    );
+    return DualBone(r, d);
 }
 
 fn held(v: vec3<f32>, most: f32) -> vec3<f32> {
@@ -318,18 +375,22 @@ struct ResFrameCtrl {
     slack_ctrl: f32,
     even: f32,
     hang_firm: f32,
-    reset_req: u32,
+    // bit 0: reset_req
+    // bits 1..3: lod_tier (0 = Hero240Hz, 1 = Mid60HzNoHang, 2 = SleepSkip)
+    // bit 3: run_hang (1 = 240 Hz Hang, 0 = skip Hang tick and apply frozen sag)
+    // bit 4: step_this_frame (1 = step modal solver, 0 = sleep/skip frame)
+    ctrl_flags: u32,
     arm_l_p: u32,
     arm_r_p: u32,
-    _p0: u32,
-    _p1: u32,
-    _p2: u32,
+    root_tx: f32,
+    root_ty: f32,
+    root_tz: f32,
 }; // 48 bytes
 
 // ---------- Pass 1: res_solve (1 workgroup of 32 threads per person; 8/8 SB) ----------
 @group(0) @binding(0) var<uniform> u_rs: ResidentUniforms;
 @group(0) @binding(1) var<storage, read_write> rs_ctrl: array<PersonCtrl>;
-@group(0) @binding(2) var<storage, read> rs_duals: array<DualBone>;
+@group(0) @binding(2) var<storage, read> rs_duals: array<DualBone16>;
 @group(0) @binding(3) var<storage, read> rs_stand: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read> rs_vrest: array<VertRest>;
 @group(0) @binding(5) var<storage, read> rs_mstatic: array<ModeStatic>;
@@ -351,16 +412,24 @@ fn res_solve(
     let mi = lid.x;
     var ctrl = rs_ctrl[p];
     let fc = rs_fctrl[p];
+    let fc_reset = fc.ctrl_flags & 1u;
+    let lod_tier = (fc.ctrl_flags >> 1u) & 3u;
+    let run_hang_u = (fc.ctrl_flags >> 3u) & 1u;
+    let step_this_frame = ((fc.ctrl_flags >> 4u) & 1u) != 0u;
     ctrl.amount = fc.amount;
     ctrl.firmness = fc.firmness;
     ctrl.air = fc.air;
     ctrl.slack_ctrl = fc.slack_ctrl;
     ctrl.even = fc.even;
     ctrl.hang_firm = fc.hang_firm;
-    ctrl.reset_req = max(ctrl.reset_req, fc.reset_req);
+    ctrl.reset_req = max(ctrl.reset_req, fc_reset);
     ctrl.arm_l_p = fc.arm_l_p;
     ctrl.arm_r_p = fc.arm_r_p;
-    let tpl_id = ctrl.flags_tpl >> 2u;
+    ctrl.root_tx = fc.root_tx;
+    ctrl.root_ty = fc.root_ty;
+    ctrl.root_tz = fc.root_tz;
+    let root_t = vec3<f32>(ctrl.root_tx, ctrl.root_ty, ctrl.root_tz);
+    let tpl_id = ctrl.flags_tpl >> 8u;
     let vr_base = tpl_id * u_rs.n_verts;
     let b_base = p * u_rs.n_bones;
     let m_base = p * MODAL_COUNT;
@@ -406,7 +475,7 @@ fn res_solve(
                 let w = ws[k];
                 if (w > 0.0) {
                     let bi = b_base + unpack_bone(mst.bones_u8, k);
-                    let q = rs_duals[bi].real;
+                    let q = decode_dual16_real(rs_duals[bi]);
                     let sv = rs_stand[bi].xyz;
                     let tilt = GRAVITY - quat_mul_vec3(q, sv);
                     out_sum = out_sum + quat_mul_vec3(q, n_local) * w;
@@ -418,10 +487,10 @@ fn res_solve(
             let vr_a = rs_vrest[vr_base + mst.anchor];
             goal = skin_vert(
                 vr_a,
-                rs_duals[b_base + unpack_bone(vr_a.bones_u8, 0u)],
-                rs_duals[b_base + unpack_bone(vr_a.bones_u8, 1u)],
-                rs_duals[b_base + unpack_bone(vr_a.bones_u8, 2u)],
-                rs_duals[b_base + unpack_bone(vr_a.bones_u8, 3u)],
+                decode_dual16(rs_duals[b_base + unpack_bone(vr_a.bones_u8, 0u)], root_t),
+                decode_dual16(rs_duals[b_base + unpack_bone(vr_a.bones_u8, 1u)], root_t),
+                decode_dual16(rs_duals[b_base + unpack_bone(vr_a.bones_u8, 2u)], root_t),
+                decode_dual16(rs_duals[b_base + unpack_bone(vr_a.bones_u8, 3u)], root_t),
                 arm_l,
                 arm_r,
                 u_rs.arm_d_max,
@@ -445,13 +514,18 @@ fn res_solve(
     }
     workgroupBarrier();
 
-    let dt_ok = u_rs.dt >= 1e-6 && u_rs.dt <= 0.25;
+    let eff_dt = u_rs.dt + ctrl.dt_accum;
+    let dt_ok = eff_dt >= 1e-6 && eff_dt <= 0.25;
     let was_started = (ctrl.started != 0u) && (ctrl.reset_req == 0u);
-    let cut = (!was_started) || (!dt_ok) || (min(sh_cut_far[0], sh_cut_far[1]) > 60.0 * u_rs.dt);
+    let far_cut = (eff_dt >= 1e-6) && (min(sh_cut_far[0], sh_cut_far[1]) > 60.0 * eff_dt);
+    let cut_forced = (!was_started) || (u_rs.dt > 0.25) || far_cut;
+    let skip_frame = (!step_this_frame) && was_started && (!cut_forced);
+    let cut = (!was_started) || (!dt_ok) || far_cut;
+    let effective_cut = (!skip_frame) && cut;
     let update_cut = (!was_started) || (u_rs.dt != 0.0);
     var new_left = ctrl.left;
 
-    if (mi < MODAL_COUNT && mode_on) {
+    if (mi < MODAL_COUNT && mode_on && !skip_frame) {
         let slack = ctrl.slack_ctrl * loose;
         let tc = clamp(tense, 0.0, 1.0);
         let give = f * f / FAT + m * m / (MUSCLE * (1.0 + TENSED * tc));
@@ -474,16 +548,18 @@ fn res_solve(
                 st.last = vec4<f32>(goal, 0.0);
                 new_left = 0.0;
             }
-        } else {
-            let speed_cur = (goal - st.last.xyz) * u_rs.inv_dt;
+        } else if (lod_tier == 0u) {
+            let inv_eff_dt = select(u_rs.inv_dt, 1.0 / max(eff_dt, 1e-9), ctrl.dt_accum > 0.0);
+            let creep_back_eff = select(u_rs.creep_back, 1.0 - exp(-eff_dt / CREEP_TIME), ctrl.dt_accum > 0.0);
+            let speed_cur = (goal - st.last.xyz) * inv_eff_dt;
             var u = st.off.xyz;
             var vel = st.vel.xyz;
             var pace = st.pace.xyz;
             let prev_sp = st.speed.xyz;
             var at = TICK - ctrl.left;
             let c = 2.0 * damp * sqrt(k0);
-            while (at <= u_rs.dt + 1e-7) {
-                let s = min(at / u_rs.dt, 1.0);
+            while (at <= eff_dt + 1e-7) {
+                let s = min(at / eff_dt, 1.0);
                 let target_s = mix(prev_sp, speed_cur, s);
                 let next_pace = pace + held((target_s - pace) * ctrl.even, HARDEST * TICK);
                 let kick = pace - next_pace;
@@ -503,15 +579,48 @@ fn res_solve(
                 u = next_u;
                 at = at + TICK;
             }
-            new_left = u_rs.dt - (at - TICK);
+            new_left = eff_dt - (at - TICK);
             st.off = vec4<f32>(u, 0.0);
             st.vel = vec4<f32>(vel, 0.0);
             st.pace = vec4<f32>(pace, 0.0);
             st.speed = vec4<f32>(speed_cur, 0.0);
             st.last = vec4<f32>(goal, 0.0);
-            st.creep = vec4<f32>(mix(st.creep.xyz, u * (CREEP * slack), u_rs.creep_back), 0.0);
+            st.creep = vec4<f32>(mix(st.creep.xyz, u * (CREEP * slack), creep_back_eff), 0.0);
+        } else {
+            // Mid60HzNoHang or active SleepSkip (30/60 Hz): 1 single implicit modal step at eff_dt.
+            let inv_eff_dt = select(u_rs.inv_dt, 1.0 / max(eff_dt, 1e-9), ctrl.dt_accum > 0.0);
+            let creep_back_eff = select(u_rs.creep_back, 1.0 - exp(-eff_dt / CREEP_TIME), ctrl.dt_accum > 0.0);
+            let speed_cur = (goal - st.last.xyz) * inv_eff_dt;
+            let one_minus_even = max(1.0 - ctrl.even, 0.0);
+            let even_eff = select(1.0, 1.0 - pow(max(one_minus_even, 1e-7), eff_dt / TICK), one_minus_even > 1e-7);
+            let next_pace = st.pace.xyz + held((speed_cur - st.pace.xyz) * even_eff, HARDEST * eff_dt);
+            let kick = st.pace.xyz - next_pace;
+            let u = st.off.xyz;
+            let ul = length(u) / reach;
+            let k = k0 * (1.0 + 2.0 * ul * ul);
+            let c = 2.0 * damp * sqrt(k0);
+            let lift = out_n * dot(out_n, u) * (PRESS - 1.0) * k;
+            let force = pull - u * k - lift;
+            var vel = (st.vel.xyz + kick + force * eff_dt) / (1.0 + c * eff_dt + PRESS * k * eff_dt * eff_dt);
+            var next_u = u + vel * eff_dt;
+            let kept = held(next_u, reach);
+            if (any(kept != next_u)) {
+                vel = (kept - u) * inv_eff_dt;
+                next_u = kept;
+            }
+            new_left = 0.0;
+            st.off = vec4<f32>(next_u, 0.0);
+            st.vel = vec4<f32>(vel, 0.0);
+            st.pace = vec4<f32>(next_pace, 0.0);
+            st.speed = vec4<f32>(speed_cur, 0.0);
+            st.last = vec4<f32>(goal, 0.0);
+            st.creep = vec4<f32>(mix(st.creep.xyz, next_u * (CREEP * slack), creep_back_eff), 0.0);
         }
-        let disp = st.off.xyz + st.creep.xyz + st.vel.xyz * new_left;
+        let disp = select(
+            st.off.xyz + st.creep.xyz,
+            st.off.xyz + st.creep.xyz + st.vel.xyz * new_left,
+            lod_tier == 0u,
+        );
         st.disp = vec4<f32>(disp, 0.0);
         st.out_n = vec4<f32>(out_n, 0.0);
         rs_mstate[m_base + mi] = st;
@@ -519,22 +628,34 @@ fn res_solve(
 
     if (mi == 0u) {
         var next_ctrl = ctrl;
-        if (cut) {
-            if (update_cut) {
+        if (skip_frame) {
+            next_ctrl.dt_accum = min(ctrl.dt_accum + u_rs.dt, 1.0e6);
+        } else {
+            next_ctrl.dt_accum = 0.0;
+            if (cut) {
+                if (update_cut) {
+                    next_ctrl.left = 0.0;
+                    next_ctrl.started = 1u;
+                }
+            } else if (lod_tier == 0u) {
+                var at = TICK - ctrl.left;
+                while (at <= eff_dt + 1e-7) {
+                    at = at + TICK;
+                }
+                next_ctrl.left = eff_dt - (at - TICK);
+                next_ctrl.started = 1u;
+            } else {
                 next_ctrl.left = 0.0;
                 next_ctrl.started = 1u;
             }
-        } else {
-            var at = TICK - ctrl.left;
-            while (at <= u_rs.dt + 1e-7) {
-                at = at + TICK;
-            }
-            next_ctrl.left = u_rs.dt - (at - TICK);
-            next_ctrl.started = 1u;
         }
         next_ctrl.reset_req = 0u;
-        let cut_bits = select(0u, 1u, cut) | select(0u, 2u, update_cut);
-        next_ctrl.flags_tpl = (ctrl.flags_tpl & (~3u)) | cut_bits;
+        let low_flags = select(0u, 1u, effective_cut)
+            | select(0u, 2u, update_cut)
+            | (lod_tier << 2u)
+            | (run_hang_u << 4u)
+            | select(0u, 32u, step_this_frame);
+        next_ctrl.flags_tpl = (ctrl.flags_tpl & (~0xffu)) | low_flags;
         rs_ctrl[p] = next_ctrl;
     }
 }
@@ -548,7 +669,7 @@ fn res_solve(
 @group(0) @binding(5) var<storage, read_write> rr_out: array<vec4<f32>>;
 @group(0) @binding(6) var<storage, read> rr_vbulge: array<VertBulge>;
 @group(0) @binding(7) var<storage, read> rr_thick: array<f32>;
-@group(0) @binding(8) var<storage, read> rr_duals: array<DualBone>;
+@group(0) @binding(8) var<storage, read> rr_duals: array<DualBone16>;
 
 @compute @workgroup_size(256)
 fn res_reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -560,16 +681,17 @@ fn res_reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = gid / u_rr.n_verts;
     let lv = gid - p * u_rr.n_verts;
     let ctrl = rr_ctrl[p];
-    let tpl_id = ctrl.flags_tpl >> 2u;
+    let tpl_id = ctrl.flags_tpl >> 8u;
+    let root_t = vec3<f32>(ctrl.root_tx, ctrl.root_ty, ctrl.root_tz);
     let b_base = p * u_rr.n_bones;
     let arm_l = unpack2x16float(ctrl.arm_l_p);
     let arm_r = unpack2x16float(ctrl.arm_r_p);
 
     let vr_v = rr_vrest[tpl_id * u_rr.n_verts + lv];
-    let db0 = rr_duals[b_base + unpack_bone(vr_v.bones_u8, 0u)];
-    let db1 = rr_duals[b_base + unpack_bone(vr_v.bones_u8, 1u)];
-    let db2 = rr_duals[b_base + unpack_bone(vr_v.bones_u8, 2u)];
-    let db3 = rr_duals[b_base + unpack_bone(vr_v.bones_u8, 3u)];
+    let db0 = decode_dual16(rr_duals[b_base + unpack_bone(vr_v.bones_u8, 0u)], root_t);
+    let db1 = decode_dual16(rr_duals[b_base + unpack_bone(vr_v.bones_u8, 1u)], root_t);
+    let db2 = decode_dual16(rr_duals[b_base + unpack_bone(vr_v.bones_u8, 2u)], root_t);
+    let db3 = decode_dual16(rr_duals[b_base + unpack_bone(vr_v.bones_u8, 3u)], root_t);
     let pos0 = skin_vert(
         vr_v,
         db0,
@@ -622,14 +744,14 @@ fn res_reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
                 if (bn0 == rb1) { q0 = db1.real; }
                 else if (bn0 == rb2) { q0 = db2.real; }
                 else if (bn0 == rb3) { q0 = db3.real; }
-                else { q0 = rr_duals[b_base + bn0].real; }
+                else { q0 = decode_dual16_real(rr_duals[b_base + bn0]); }
             }
             var q1 = db1.real;
             if (bn1 != rb1) {
                 if (bn1 == rb0) { q1 = db0.real; }
                 else if (bn1 == rb2) { q1 = db2.real; }
                 else if (bn1 == rb3) { q1 = db3.real; }
-                else { q1 = rr_duals[b_base + bn1].real; }
+                else { q1 = decode_dual16_real(rr_duals[b_base + bn1]); }
             }
             let wb0 = f32((vb.bone_scale >> 16u) & 0xffu) / 255.0;
             let s1q = select(1.0 - wb0, -(1.0 - wb0), dot(q0, q1) < 0.0);
@@ -662,7 +784,7 @@ fn res_reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
 // ---------- Pass 3: res_hang (1 workgroup of 64 threads per breast, ~4% verts; 8/8 SB) ----------
 @group(0) @binding(0) var<uniform> u_rh: ResidentUniforms;
 @group(0) @binding(1) var<storage, read> rh_ctrl: array<PersonCtrl>;
-@group(0) @binding(2) var<storage, read> rh_duals: array<DualBone>;
+@group(0) @binding(2) var<storage, read> rh_duals: array<DualBone16>;
 @group(0) @binding(3) var<storage, read> rh_stand: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read> rh_vrest: array<VertRest>;
 @group(0) @binding(5) var<storage, read> rh_hstatic: array<HangStatic>;
@@ -691,17 +813,24 @@ fn res_hang(
     var p = 0u;
     var arm_l = vec2<f32>(0.0);
     var arm_r = vec2<f32>(0.0);
+    var root_t = vec3<f32>(0.0);
+    var cut_h = false;
+    var run_hang_h = false;
     if (valid) {
         p = hid / 2u;
         let ctrl_p = rh_ctrl[p];
         hs = rh_hstatic[hid];
         share_len = hs.share_len;
         v_base = p * u_rh.n_verts;
-        vr_base = (ctrl_p.flags_tpl >> 2u) * u_rh.n_verts;
+        vr_base = (ctrl_p.flags_tpl >> 8u) * u_rh.n_verts;
         b_base = p * u_rh.n_bones;
         arm_l = unpack2x16float(ctrl_p.arm_l_p);
         arm_r = unpack2x16float(ctrl_p.arm_r_p);
+        root_t = vec3<f32>(ctrl_p.root_tx, ctrl_p.root_ty, ctrl_p.root_tz);
+        cut_h = (ctrl_p.flags_tpl & 1u) != 0u;
+        run_hang_h = ((ctrl_p.flags_tpl >> 4u) & 1u) != 0u;
     }
+    let need_hang_forces = cut_h || run_hang_h;
     var at_acc = vec3<f32>(0.0);
     var pl_acc = vec3<f32>(0.0);
     var up_acc = vec3<f32>(0.0);
@@ -722,11 +851,13 @@ fn res_hang(
             let w = ws[k];
             if (w > 0.0) {
                 let bi = b_base + unpack_bone(se.bones_u8, k);
-                let q = rh_duals[bi].real;
-                let sv = rh_stand[bi].xyz;
+                let q = decode_dual16_real(rh_duals[bi]);
                 ou_v = ou_v + quat_mul_vec3(q, n_local) * w;
-                up_v = up_v + quat_mul_vec3(q, vec3<f32>(0.0, 1.0, 0.0)) * w;
-                pl_v = pl_v + (GRAVITY - quat_mul_vec3(q, sv)) * w;
+                if (need_hang_forces) {
+                    let sv = rh_stand[bi].xyz;
+                    up_v = up_v + quat_mul_vec3(q, vec3<f32>(0.0, 1.0, 0.0)) * w;
+                    pl_v = pl_v + (GRAVITY - quat_mul_vec3(q, sv)) * w;
+                }
             }
         }
         let on = normalize_or(ou_v, vec3<f32>(0.0, 1.0, 0.0));
@@ -734,10 +865,10 @@ fn res_hang(
         let vr_h1 = rh_vrest[vr_base + se.vert];
         let sk_p = skin_vert(
             vr_h1,
-            rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 0u)],
-            rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 1u)],
-            rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 2u)],
-            rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 3u)],
+            decode_dual16(rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 0u)], root_t),
+            decode_dual16(rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 1u)], root_t),
+            decode_dual16(rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 2u)], root_t),
+            decode_dual16(rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 3u)], root_t),
             arm_l,
             arm_r,
             u_rh.arm_d_max,
@@ -748,10 +879,12 @@ fn res_hang(
         );
         let g = sk_p + on * (nb_zb.y * air);
         at_acc = at_acc + g * se.weight;
-        pl_acc = pl_acc + pl_v * se.weight;
-        up_acc = up_acc + normalize_or(up_v, vec3<f32>(0.0, 1.0, 0.0)) * se.weight;
         ou_acc = ou_acc + on * se.weight;
-        sup_acc = sup_acc + unpack2x16float(se.support_share_p).x * se.weight;
+        if (need_hang_forces) {
+            pl_acc = pl_acc + pl_v * se.weight;
+            up_acc = up_acc + normalize_or(up_v, vec3<f32>(0.0, 1.0, 0.0)) * se.weight;
+            sup_acc = sup_acc + unpack2x16float(se.support_share_p).x * se.weight;
+        }
         w_acc = w_acc + se.weight;
         i = i + 64u;
     }
@@ -794,7 +927,7 @@ fn res_hang(
                 st.speed = vec4<f32>(0.0);
                 st.last = vec4<f32>(mean_at, 0.0);
             }
-        } else {
+        } else if (run_hang_h) {
             let s0 = st.speed.xyz;
             let s1 = (mean_at - st.last.xyz) * u_rh.inv_dt;
             let firm = ctrl.hang_firm * (1.0 + mean_sup);
@@ -838,6 +971,16 @@ fn res_hang(
             st.pace = vec4<f32>(pace, 0.0);
             st.speed = vec4<f32>(s1, 0.0);
             st.last = vec4<f32>(mean_at, 0.0);
+        } else {
+            // Distant (>= 15 m) or Mid/Sleep LOD: 0 spring ticks; keep frozen st.off sag,
+            // zero transient trail so mid-bounce offsets never freeze, and track mean_at
+            // in st.last so re-entering Hero240Hz never spikes velocity.
+            st.vel = vec4<f32>(0.0);
+            st.trail = vec4<f32>(0.0);
+            st.trail_vel = vec4<f32>(0.0);
+            st.pace = vec4<f32>(0.0);
+            st.speed = vec4<f32>(0.0);
+            st.last = vec4<f32>(mean_at, 0.0);
         }
         st.prev_left = ctrl.left;
         st.mean_out = vec4<f32>(mean_out, 0.0);
@@ -851,7 +994,7 @@ fn res_hang(
     }
     let ctrl = rh_ctrl[p];
     let st = rh_hstate[hid];
-    let ahead = ctrl.left;
+    let ahead = select(0.0, ctrl.left, run_hang_h);
     let long_len = hs.depth + 0.03;
     let axis = normalize_or(st.mean_out.xyz, vec3<f32>(0.0, 0.0, 1.0));
     let root = st.mean_at.xyz - axis * long_len;
@@ -869,10 +1012,10 @@ fn res_hang(
         let vr_h1 = rh_vrest[vr_base + se.vert];
         let sk_p = skin_vert(
             vr_h1,
-            rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 0u)],
-            rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 1u)],
-            rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 2u)],
-            rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 3u)],
+            decode_dual16(rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 0u)], root_t),
+            decode_dual16(rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 1u)], root_t),
+            decode_dual16(rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 2u)], root_t),
+            decode_dual16(rh_duals[b_base + unpack_bone(vr_h1.bones_u8, 3u)], root_t),
             arm_l,
             arm_r,
             u_rh.arm_d_max,

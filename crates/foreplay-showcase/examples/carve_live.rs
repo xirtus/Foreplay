@@ -1,24 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Live GPU parity & hardware-rasterized forest bench for `#1053` (Wave 3) — the `carve` scene
-//! (`Slope::groomed(20.0)`, exact `matsynth::snow::SNOW_WGSL` crystal glint & optics, periodic
-//! mipmapped `512²` height+normal snow tile with closed-form analytical 1-inch `0.0254 m` comb
-//! gradient, `64×64` Delta-Eddington SSS LUT, real `foreplay_flora` `SPRUCE` & `FIR` 16-view
-//! impostor atlases + `ImpostorOutlineLut`, `1024×1024` sun-space alpha-tested shadow map with
-//! 4-tap PCF, linear `Rgba16Float` HDR target compatible with `PixSoma-Cine v2`, and hardware
-//! `Rgba8UnormSrgb` ACES Filmic tonemap) timed across 24 consecutive moving frames at `1920x1080`.
-//!
-//! Parameters match `ski_stills.rs` (`"carve"`):
-//! - Slope: `foreplay_powder::slope::Slope::groomed(20.0)` (`depth = 0.6 m`, `rho = 560 kg/m^3`)
-//! - Trees: `foreplay_flora::grow::grow(&species::SPRUCE, 31)` and `(&species::FIR, 32)` on `beside(&slope)`
-//! - Sun: `SUN = -52.0 deg` round from `(eye - target).xz`, `HIGH = 0.65`, radiance `[4.6, 4.1, 3.5]`
-//! - Sky: horizon `[0.62, 0.74, 0.92]`, zenith `[0.10, 0.24, 0.62]`, gradient exponent `0.5` (`photo.rs:705`)
-//! - Tonemap: ACES Filmic (`common/photo.rs:1253`), default exposure `LIGHT = 0.42` (`ski_stills.rs:2439`)
-//! - Camera: `way = 150.0 deg`, distance `5.0 m`, height `+0.3 m` (slope-compensated),
-//!   target offset `-0.15 m`, `fov = 0.50 rad`
+//! Live GPU parity, Real-Video snow micro-relief & cinema post-processing pipeline for `#1053`
+//! (Wave 4 + Moonshots M1+M4+M9+M12):
+//! - **M4:** 3-octave procedural Voronoi snow-clump micro-height + exact analytical normal
+//!   perturbation + directional micro-shadowing (`NdotL` grazing slope self-occlusion) +
+//!   view-angle discrete HDR (`> 2.5`) ice-crystal micro-facet sun glints (mip-damped).
+//! - **M9:** Cool cobalt-blue alpine sky fill (`B/R >= 1.25` in shadow vs neutral-warm sun
+//!   `<= 1.05`) + upward warm snow-bounce GI onto lower spruce/fir boughs.
+//! - **M12:** Closed-form Rayleigh/Mie aerial perspective (`exp(-dist / 140.0)`) shifting distant
+//!   alpine spruce ridges toward horizon sky blue.
+//! - **M1:** Live `PixSomaV2GpuRunner` (`Quarter`, snow-calibrated surprise ramp, `Rgba16Float` + 4-word
+//!   `PixSomaV2SurfaceCompact` MRT) chained into live `CinemaCartridgeGpuRunner` (`12,432 B`
+//!   `FPCINE01` `AlpineSnowDaylight` + optical `GaussianGlareProfile`) when `--cinema` or
+//!   `--pixsoma` is passed (`--flat-aces` reproduces the Wave 4 flat ACES CG baseline).
 //!
 //! Run:
 //! ```sh
-//! cargo run --release --locked -p foreplay-showcase --example carve_live -- /tmp/carve_live_w3.png [ref.png] [--pixsoma]
+//! cargo run --release --locked -p foreplay-showcase --example carve_live -- /tmp/carve_rv.png [--cinema|--pixsoma|--flat-aces] [ref.png]
 //! ```
 
 use std::path::Path;
@@ -31,6 +28,13 @@ use foreplay_flora::grow::{grow, TreeModel};
 use foreplay_flora::species::{self, Species};
 use foreplay_flora::splat::{oct_decode_cpu, ImpostorOutlineLutTreeExt};
 use foreplay_powder::slope::Slope;
+use foreplay_render::cine_postprocess::{
+    CineCameraLens, CinemaCartridgeGpuRunner, CinemaStockCartridge, FilmPostConfig,
+    GaussianGlareProfile, CINEMA_CARTRIDGE_BYTES,
+};
+use foreplay_render::rays_house::denoiser::{
+    PixSomaV2GpuRunner, PixSomaV2Scale, PixSomaV2SurfaceCompact, PixSomaV2Weights,
+};
 use foreplay_snow::cover::Land;
 
 const REF_W: u32 = 1280;
@@ -71,6 +75,8 @@ struct CarveUniforms {
     params: [f32; 4],
     /// `[shadow_size, tile_span_m, comb_period_m, exposure]`
     scene: [f32; 4],
+    /// `[motion_px_x, motion_px_y, real_video_enable (1.0=M4+M9+M12, 0.0=flat Wave-4), time_s]`
+    extra: [f32; 4],
 }
 
 #[repr(C)]
@@ -113,6 +119,7 @@ struct CarveUniforms {
     sky_zenith: vec4<f32>,
     params: vec4<f32>,
     scene: vec4<f32>,
+    extra: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: CarveUniforms;
@@ -129,8 +136,49 @@ struct SnowVary {
 
 struct SnowOut {
     @location(0) hdr: vec4<f32>,
+    @location(1) surf: vec4<u32>,
     @builtin(frag_depth) depth: f32,
 };
+
+// Exact `PixSomaV2SurfaceCompact` (16 B/px) packers mirroring `gaussian_causal_splats.rs:274` & `packed_surface.rs:77`.
+fn pack_oct_snorm16x2(n_in: vec3<f32>) -> u32 {
+    let n = normalize(n_in);
+    let inv_l1 = 1.0 / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    var ox = n.x * inv_l1;
+    var oy = n.y * inv_l1;
+    if n.z < 0.0 {
+        let tx = ox;
+        ox = (1.0 - abs(oy)) * select(-1.0, 1.0, tx >= 0.0);
+        oy = (1.0 - abs(tx)) * select(-1.0, 1.0, oy >= 0.0);
+    }
+    return pack2x16snorm(vec2<f32>(clamp(ox, -1.0, 1.0), clamp(oy, -1.0, 1.0)));
+}
+
+fn pack_rgb9e5(c_in: vec3<f32>) -> u32 {
+    let c = clamp(c_in, vec3<f32>(0.0), vec3<f32>(65408.0));
+    let max_c = max(c.r, max(c.g, c.b));
+    if max_c <= 0.0 {
+        return 0u;
+    }
+    var exp_shared = clamp(i32(floor(log2(max_c))) + 16, 0, 31);
+    var denom = exp2(f32(exp_shared - 24));
+    let max_m = i32(floor(max_c / denom + 0.5));
+    if max_m == 512 {
+        exp_shared = min(exp_shared + 1, 31);
+        denom *= 2.0;
+    }
+    let r = u32(clamp(i32(floor(c.r / denom + 0.5)), 0, 511));
+    let g = u32(clamp(i32(floor(c.g / denom + 0.5)), 0, 511));
+    let b = u32(clamp(i32(floor(c.b / denom + 0.5)), 0, 511));
+    return r | (g << 9u) | (b << 18u) | (u32(exp_shared) << 27u);
+}
+
+fn pack_surf_compact(n: vec3<f32>, alb: vec3<f32>, depth_m: f32, flags12: u32, rough: f32) -> vec4<u32> {
+    let d16 = pack2x16float(vec2<f32>(clamp(depth_m, -65504.0, 65504.0), 0.0)) & 0xffffu;
+    let r4 = u32(round(clamp(rough, 0.0, 1.0) * 15.0)) & 0xfu;
+    let m16 = pack2x16float(u.extra.xy);
+    return vec4<u32>(pack_oct_snorm16x2(n), pack_rgb9e5(alb), m16, d16 | ((flags12 & 0xfffu) << 16u) | (r4 << 28u));
+}
 
 @vertex
 fn vs_snow(@builtin(vertex_index) vi: u32) -> SnowVary {
@@ -151,6 +199,93 @@ fn pcg_hash2(p: vec2<i32>) -> f32 {
     v = (v ^ (v >> 15u)) * 0x85ebca6bu;
     v = (v ^ (v >> 13u)) * 0xc2b2ae35u;
     return f32((v ^ (v >> 16u)) & 0x00ffffffu) / 16777216.0;
+}
+
+fn pcg_hash2_vec2(p: vec2<i32>) -> vec2<f32> {
+    var v1 = (u32(p.x) * 0x27d4eb2du) ^ (u32(p.y) * 0x165667b1u);
+    v1 = (v1 ^ (v1 >> 15u)) * 0x85ebca6bu;
+    v1 = (v1 ^ (v1 >> 13u)) * 0xc2b2ae35u;
+    var v2 = (u32(p.x) * 0x9e3779b9u) ^ (u32(p.y) * 0x85ebca6bu) ^ 0x51a73c2bu;
+    v2 = (v2 ^ (v2 >> 15u)) * 0xc2b2ae35u;
+    v2 = (v2 ^ (v2 >> 13u)) * 0x27d4eb2du;
+    return vec2<f32>(
+        f32((v1 ^ (v1 >> 16u)) & 0x00ffffffu) * (1.0 / 16777216.0),
+        f32((v2 ^ (v2 >> 16u)) & 0x00ffffffu) * (1.0 / 16777216.0),
+    );
+}
+
+// M4: Pure-FMA C2 compact-support Voronoi snow-clump height + exact analytical gradient (zero exp()).
+fn voronoi_clump_grad(uv: vec2<f32>) -> vec3<f32> {
+    let cell = vec2<i32>(floor(uv));
+    let f = fract(uv);
+    var h = 0.0;
+    var dh_du = 0.0;
+    var dh_dv = 0.0;
+    for (var dz = -1; dz <= 1; dz = dz + 1) {
+        for (var dx = -1; dx <= 1; dx = dx + 1) {
+            let nb = cell + vec2<i32>(dx, dz);
+            let rnd = pcg_hash2_vec2(nb);
+            let ctr = vec2<f32>(f32(dx), f32(dz)) + vec2<f32>(0.16, 0.16) + rnd * 0.68;
+            let d = f - ctr;
+            let r2 = dot(d, d);
+            let u_r = max(1.0 - r2 * 1.15, 0.0);
+            if u_r > 0.0 {
+                let w = 0.45 + 0.55 * pcg_hash2(nb + vec2<i32>(37, 91));
+                let u2 = u_r * u_r;
+                h += w * u2 * u_r;
+                let dg = -6.9 * w * u2;
+                dh_du += dg * d.x;
+                dh_dv += dg * d.y;
+            }
+        }
+    }
+    return vec3<f32>(h - 0.46, dh_du, dh_dv);
+}
+
+// M4: View-angle discrete micro-facet ice-crystal glints (true HDR > 2.5, smoothly mip-damped).
+fn ice_crystal_glint(p: vec3<f32>, n: vec3<f32>, h_vec: vec3<f32>, px_eff: f32, dist: f32) -> vec3<f32> {
+    let damp = smoothstep(0.011, 0.0018, px_eff) * exp(-dist * 0.060);
+    if damp <= 0.002 {
+        return vec3<f32>(0.0);
+    }
+    let c1 = vec2<i32>(floor(p.xz * 115.0));
+    let c2 = vec2<i32>(floor(p.xz * 235.0 + vec2<f32>(17.3, -29.1)));
+    let r1 = pcg_hash2_vec2(c1) * 2.0 - vec2<f32>(1.0);
+    let r2 = pcg_hash2_vec2(c2) * 2.0 - vec2<f32>(1.0);
+    let f1 = normalize(n + vec3<f32>(r1.x * 0.42, 0.0, r1.y * 0.42));
+    let f2 = normalize(n + vec3<f32>(r2.x * 0.50, 0.0, r2.y * 0.50));
+    let a1 = max(dot(f1, h_vec), 0.0);
+    let a2 = max(dot(f2, h_vec), 0.0);
+    let s1 = pow(a1, 720.0) * step(0.55, pcg_hash2(c1 + vec2<i32>(13, 7)));
+    let s2 = pow(a2, 920.0) * step(0.60, pcg_hash2(c2 + vec2<i32>(29, 53)));
+    let disp = pcg_hash2(c1 + vec2<i32>(71, 19));
+    let tint = mix(vec3<f32>(0.85, 0.96, 1.18), vec3<f32>(1.18, 1.04, 0.86), disp);
+    let peak = min((s1 * 8.5 + s2 * 12.0) * damp, 12.0);
+    return tint * peak;
+}
+
+// M12: Subtle closed-form Rayleigh/Mie aerial perspective (350 m scale) keeping foreground &
+// midground spruce/fir crisp while shifting only the farthest alpine ridges toward clean sky blue.
+fn apply_aerial_perspective(lit: vec3<f32>, dist: f32, view_dir: vec3<f32>) -> vec3<f32> {
+    let eff_d = max(dist - 40.0, 0.0);
+    let tau_ray = eff_d / 350.0;
+    let tr_ray = exp(-tau_ray * vec3<f32>(0.55, 0.78, 1.05));
+    let tr_mie = exp(-eff_d / 520.0);
+    let tr = tr_ray * (0.85 + 0.15 * tr_mie);
+
+    let sun_cos = max(dot(view_dir, u.sun_dir.xyz), 0.0);
+    let g = 0.72;
+    let mie_phase = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * sun_cos, 0.05), 1.5);
+    let mie_glow = vec3<f32>(1.15, 1.12, 1.02) * (0.016 * min(mie_phase, 3.5) * (1.0 - tr_mie));
+
+    let elev = clamp(view_dir.y * 2.2 + 0.12, 0.0, 1.0);
+    // Clean alpine cerulean sky blue (B > G > R, zero purple/magenta).
+    let ray_sky = mix(
+        vec3<f32>(0.54, 0.84, 1.32),
+        vec3<f32>(0.22, 0.56, 1.18),
+        elev * 0.55,
+    );
+    return lit * tr + ray_sky * (vec3<f32>(1.0) - tr) + mie_glow;
 }
 
 fn fast_noise2(p: vec2<f32>) -> f32 {
@@ -207,7 +342,10 @@ fn alpine_ridge_height(az: f32) -> f32 {
 
 fn sky_color(d: vec3<f32>) -> vec3<f32> {
     let t = max(clamp(d.y, 0.0, 1.0), 1e-6);
-    let grad = mix(u.sky_horizon.rgb * 1.42, u.sky_zenith.rgb * 1.75, sqrt(t));
+    let rv_mode = u.extra.z;
+    let hor = mix(u.sky_horizon.rgb * 1.42, vec3<f32>(0.58, 0.86, 1.56), rv_mode);
+    let zen = mix(u.sky_zenith.rgb * 1.75, vec3<f32>(0.10, 0.34, 1.24), rv_mode);
+    let grad = mix(hor, zen, sqrt(t));
     let sun_dot = max(dot(d, u.sun_dir.xyz), 0.0);
     let s2 = sun_dot * sun_dot;
     let s8 = s2 * s2 * s2 * s2;
@@ -222,12 +360,12 @@ fn sky_color(d: vec3<f32>) -> vec3<f32> {
     if ridge_mask > 0.0 {
         let h_norm = clamp((d.y - (ridge_y - 0.065)) / 0.065, 0.0, 1.0);
         let ridge_tex = fast_noise2(vec2<f32>(az * 42.0, h_norm * 14.0));
-        let rock_col = vec3<f32>(0.21, 0.28, 0.42) * (0.78 + 0.44 * ridge_tex);
-        let snow_cap = vec3<f32>(1.15, 1.24, 1.40);
+        let rock_col = vec3<f32>(0.18, 0.28, 0.46) * (0.78 + 0.44 * ridge_tex);
+        let snow_cap = vec3<f32>(0.98, 1.08, 1.24);
         let sun_rim = (s2 * sun_dot * s2 * sun_dot) * 0.45 * smoothstep(0.55, 1.0, h_norm);
         let ridge_col = mix(rock_col, snow_cap, smoothstep(0.30, 0.72, h_norm + (ridge_tex - 0.5) * 0.18))
-            + u.sun_rad.rgb * sun_rim * 0.20;
-        let hazy = mix(ridge_col, u.sky_horizon.rgb * 1.38, 0.36);
+            + u.sun_rad.rgb * sun_rim * 0.16;
+        let hazy = mix(ridge_col, hor * 0.96, 0.42);
         return mix(sky, hazy, ridge_mask);
     }
     return sky;
@@ -246,6 +384,7 @@ fn fs_snow(in: SnowVary) -> SnowOut {
 
     if denom >= -1e-4 {
         out.hdr = vec4<f32>(sky_color(ray_dir), 1.0);
+        out.surf = pack_surf_compact(-ray_dir, vec3<f32>(0.0), -1.0, 0u, 1.0);
         out.depth = 1.0;
         return out;
     }
@@ -253,6 +392,7 @@ fn fs_snow(in: SnowVary) -> SnowOut {
     let t_plane = -dot(u.eye.xyz, slope_n) / denom;
     if t_plane <= 0.0 || t_plane >= 600.0 {
         out.hdr = vec4<f32>(sky_color(ray_dir), 1.0);
+        out.surf = pack_surf_compact(-ray_dir, vec3<f32>(0.0), -1.0, 0u, 1.0);
         out.depth = 1.0;
         return out;
     }
@@ -277,6 +417,7 @@ fn fs_snow(in: SnowVary) -> SnowOut {
     var dh_dz = (tile_s.z - 0.5) * 0.90 * k_tile;
 
     // Closed-form analytical 1-inch (0.0254 m) groomer comb height + derivative (zero FD!).
+    let rv_mode = u.extra.z;
     var comb_h = 0.0;
     if k_comb > 0.002 {
         let wobble = 0.0014 * (fast_noise2(vec2<f32>(p0.x * 20.0, p0.z * 4.5 + 2.0)) - 0.5);
@@ -290,16 +431,53 @@ fn fs_snow(in: SnowVary) -> SnowOut {
         dh_dx += clamp(dc_dx, -0.52, 0.52);
     }
 
+    // M4: 3-octave Voronoi granular snow-clump micro-height + analytical normal perturbation.
+    var clump_h = 0.0;
+    var clump_dh_x = 0.0;
+    var clump_dh_z = 0.0;
+    let k_oct1 = nyquist_keep(0.18, px_eff);
+    let k_oct2 = nyquist_keep(0.045, px_eff);
+    let k_oct3 = nyquist_keep(0.013, px_eff);
+    let powder_boost = mix(1.55, 1.0, on_run);
+    if rv_mode > 0.5 {
+        if k_oct1 > 0.005 {
+            let f1 = 5.5;
+            let a1 = 0.0075 * k_oct1 * powder_boost;
+            let g1 = voronoi_clump_grad(p0.xz * f1);
+            clump_h += g1.x * a1;
+            clump_dh_x += g1.y * f1 * a1;
+            clump_dh_z += g1.z * f1 * a1;
+        }
+        if k_oct2 > 0.005 {
+            let f2 = 22.0;
+            let a2 = 0.0036 * k_oct2 * powder_boost;
+            let g2 = voronoi_clump_grad(p0.xz * f2 + vec2<f32>(11.7, -5.3));
+            clump_h += g2.x * a2;
+            clump_dh_x += g2.y * f2 * a2;
+            clump_dh_z += g2.z * f2 * a2;
+        }
+        if k_oct3 > 0.005 {
+            let f3 = 78.0;
+            let a3 = 0.0018 * k_oct3 * powder_boost;
+            let g3 = voronoi_clump_grad(p0.xz * f3 + vec2<f32>(-23.1, 19.4));
+            clump_h += g3.x * a3;
+            clump_dh_x += g3.y * f3 * a3;
+            clump_dh_z += g3.z * f3 * a3;
+        }
+    }
+
     var drift_h = 0.0;
     if on_run < 0.999 {
         let fade = (1.0 - on_run) * (1.0 - smoothstep(140.0, 260.0, abs(p0.z)));
         drift_h = (fast_noise2(vec2<f32>(p0.x * 0.33, p0.z * 0.33)) - 0.5) * 0.24 * fade;
     }
 
-    let h_total = (comb_h + tile_h) * on_run + drift_h;
+    let h_total = (comb_h + tile_h) * on_run + clump_h + drift_h;
     let t = clamp(t_plane - (p0.y - (-u.params.z * p0.z + h_total)) * slope_n.y / denom, 0.01, 600.0);
     let p = u.eye.xyz + ray_dir * t;
-    let n = normalize(vec3<f32>(-dh_dx * on_run, 1.0, u.params.z - dh_dz * on_run));
+    let final_dx = dh_dx * on_run + clamp(clump_dh_x, -0.38, 0.38);
+    let final_dz = dh_dz * on_run + clamp(clump_dh_z, -0.38, 0.38);
+    let n = normalize(vec3<f32>(-final_dx, 1.0, u.params.z - final_dz));
     let v = -ray_dir;
     let sun = u.sun_dir.xyz;
     let ndl = max(dot(n, sun), 0.0);
@@ -309,16 +487,31 @@ fn fs_snow(in: SnowVary) -> SnowOut {
 
     let shadow = sample_shadow_pcf(p);
 
-    // Hardware bilinear Delta-Eddington SSS LUT lookup.
-    let sss_direct = textureSampleLevel(sss_tex, lin_samp, vec2<f32>(ndl, ndv), 0.0).rgb;
-    let sss_shadow = textureSampleLevel(sss_tex, lin_samp, vec2<f32>(0.08, ndv), 0.0).rgb;
+    // M4: Analytical directional micro-shadowing (grazing NdotL slope self-occlusion + smooth cavity
+    // shading along corduroy ribs and Voronoi clumps — zero discrete step-ray contour rings!).
+    var micro_shadow = 1.0;
+    if rv_mode > 0.5 && (k_oct2 > 0.01 || k_comb > 0.01) {
+        let graze_occ = smoothstep(0.06, 0.52, ndl);
+        let rib_cavity = clamp(0.84 + 0.16 * (comb_h / 0.0046), 0.78, 1.02);
+        let clump_cavity = clamp(0.92 + 0.14 * (clump_h / 0.010), 0.80, 1.04);
+        let raw_ms = (0.64 + 0.36 * graze_occ) * rib_cavity * clump_cavity;
+        micro_shadow = mix(1.0, clamp(raw_ms, 0.45, 1.0), max(k_oct2, k_comb * 0.85));
+    }
+
+    // Hardware bilinear Delta-Eddington SSS LUT lookup (half-texel clamp prevents Repeat wrap at ndl=0!).
+    let sss_u = clamp(ndl, 0.5 / 64.0, 63.5 / 64.0);
+    let sss_v = clamp(ndv, 0.5 / 64.0, 63.5 / 64.0);
+    let sss_direct = textureSampleLevel(sss_tex, lin_samp, vec2<f32>(sss_u, sss_v), 0.0).rgb;
+    let sss_shadow = textureSampleLevel(sss_tex, lin_samp, vec2<f32>(0.08, sss_v), 0.0).rgb;
 
     // Exact `matsynth::snow::SNOW_WGSL` crystal glint matching `common/photo.rs:984`.
     let glint_share = mix(0.12, 1.0, solid_ss(300.0, 70.0, 560.0));
     let spark = snow_glint(p, h, max(px, 0.0005), glint_share);
-    let sparkle = min(0.5 * spark / 3.14159265, 6.0) * shadow * exp(-t * 0.04);
+    let sparkle = min(0.5 * spark / 3.14159265, 5.0) * shadow * micro_shadow * exp(-t * 0.045);
 
-    let rough = 0.34;
+    // LEADR/LEAN slope-variance roughness: unresolved distant corduroy + micro-clumps become piste sheen.
+    let var_comb = (1.0 - k_comb) * 0.085 * on_run + (1.0 - k_oct2) * 0.035 * rv_mode;
+    let rough = sqrt(0.34 * 0.34 + var_comb);
     let a = rough * rough;
     let a2 = a * a;
     let d_den = ndh * ndh * (a2 - 1.0) + 1.0;
@@ -326,18 +519,43 @@ fn fs_snow(in: SnowVary) -> SnowOut {
     let om = 1.0 - ndv;
     let om2 = om * om;
     let fres = 0.04 + 0.96 * (om2 * om2 * om);
-    let spec = (min(d_ggx * fres * ndl * 0.32, 3.0) + sparkle * 0.65) * shadow;
+    let spec = (min(d_ggx * fres * ndl * 0.32, 2.2) + sparkle * 0.55) * shadow * micro_shadow;
 
     let hemi = 0.5 + 0.5 * n.y;
-    let sky_fill = mix(u.sky_horizon.rgb * 1.12, u.sky_zenith.rgb * 0.95 + u.sky_horizon.rgb * 1.18, hemi);
-    let lit = u.sun_rad.rgb * sss_direct * (0.04 + 0.96 * shadow) * 0.88
-        + sky_fill * sss_shadow * 1.12
-        + u.sun_rad.rgb * spec * 0.28;
-    let fog = 1.0 - exp(-t / 420.0);
-    let final_hdr = mix(lit, u.sky_horizon.rgb * 1.42, fog);
+    var final_hdr: vec3<f32>;
+    if rv_mode > 0.5 {
+        // M4: Discrete sunlit ice-crystal HDR > 2.5 sparkles (mip-damped, zero shimmer).
+        let crystal_hdr = ice_crystal_glint(p, n, h, px_eff, t) * shadow * micro_shadow;
+        // M9: Clean cobalt-blue alpine sky fill (B > G > R, zero purple) in shadow troughs
+        // vs crisp bright sunlit alpine white ([1.00, 0.99, 0.97], B/R <= 1.05).
+        let trough_ao = clamp(0.86 + 0.14 * ((comb_h / 0.0046) + clump_h * 65.0), 0.78, 1.05);
+        let cobalt_sky = mix(
+            vec3<f32>(0.16, 0.34, 0.84),
+            vec3<f32>(0.22, 0.48, 1.20),
+            clamp(hemi * 1.10, 0.0, 1.0),
+        );
+        let shadow_vis = shadow * micro_shadow;
+        let warm_sun = vec3<f32>(4.15, 3.85, 3.45);
+        let lit = warm_sun * sss_direct * (0.008 + 0.992 * shadow_vis) * 0.88
+            + cobalt_sky * sss_shadow * 0.96 * trough_ao
+            + warm_sun * spec * 0.24
+            + crystal_hdr;
+        // M12: Subtle Rayleigh/Mie aerial perspective (350 m scale).
+        final_hdr = apply_aerial_perspective(lit, t, ray_dir);
+    } else {
+        let sky_fill = mix(u.sky_horizon.rgb * 1.12, u.sky_zenith.rgb * 0.95 + u.sky_horizon.rgb * 1.18, hemi);
+        let lit = u.sun_rad.rgb * sss_direct * (0.04 + 0.96 * shadow) * 0.88
+            + sky_fill * sss_shadow * 1.12
+            + u.sun_rad.rgb * spec * 0.28;
+        let fog = 1.0 - exp(-t / 420.0);
+        final_hdr = mix(lit, u.sky_horizon.rgb * 1.42, fog);
+    }
 
     let clip = u.view_proj * vec4<f32>(p, 1.0);
+    let view_z = max(dot(p - u.eye.xyz, u.fwd.xyz), 0.0);
     out.hdr = vec4<f32>(max(final_hdr, vec3<f32>(0.0)), 1.0);
+    // Exact `SURFACE_FLAG_SSS_SNOW = 512u` for PixSoma-Cine v2 (`rays_house/denoiser.rs:3688`).
+    out.surf = pack_surf_compact(n, vec3<f32>(0.91, 0.95, 0.99), view_z, 512u, rough);
     out.depth = clamp(clip.z / max(clip.w, 1e-5), 0.0, 0.999999);
     return out;
 }
@@ -359,6 +577,7 @@ struct CarveUniforms {
     sky_zenith: vec4<f32>,
     params: vec4<f32>,
     scene: vec4<f32>,
+    extra: vec4<f32>,
 };
 
 struct TreeInstance {
@@ -372,6 +591,8 @@ struct TreeInstance {
 @group(0) @binding(3) var imp_samp: sampler;
 @group(0) @binding(4) var shadow_tex: texture_depth_2d;
 @group(0) @binding(5) var shadow_samp: sampler_comparison;
+// Tight 8-strip horizontal bounds per (species row 0..2, azimuth 0..16): vec4(x0, x1, y0, y1) in [-1..1, 0..1].
+@group(0) @binding(6) var<storage, read> strip_lut: array<vec4<f32>>;
 
 struct TreeVary {
     @builtin(position) clip: vec4<f32>,
@@ -379,14 +600,53 @@ struct TreeVary {
     @location(1) world_p: vec3<f32>,
     @location(2) @interpolate(flat) row_yaw: vec2<f32>,
     @location(3) @interpolate(flat) tint: f32,
+    @location(4) local_h: f32,
 };
+
+struct TreeOut {
+    @location(0) hdr: vec4<f32>,
+    @location(1) surf: vec4<u32>,
+};
+
+fn pack_oct_snorm16x2_t(n_in: vec3<f32>) -> u32 {
+    let n = normalize(n_in);
+    let inv_l1 = 1.0 / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    var ox = n.x * inv_l1;
+    var oy = n.y * inv_l1;
+    if n.z < 0.0 {
+        let tx = ox;
+        ox = (1.0 - abs(oy)) * select(-1.0, 1.0, tx >= 0.0);
+        oy = (1.0 - abs(tx)) * select(-1.0, 1.0, oy >= 0.0);
+    }
+    return pack2x16snorm(vec2<f32>(clamp(ox, -1.0, 1.0), clamp(oy, -1.0, 1.0)));
+}
+
+fn pack_rgb9e5_t(c_in: vec3<f32>) -> u32 {
+    let c = clamp(c_in, vec3<f32>(0.0), vec3<f32>(65408.0));
+    let max_c = max(c.r, max(c.g, c.b));
+    if max_c <= 0.0 {
+        return 0u;
+    }
+    var exp_shared = clamp(i32(floor(log2(max_c))) + 16, 0, 31);
+    var denom = exp2(f32(exp_shared - 24));
+    let max_m = i32(floor(max_c / denom + 0.5));
+    if max_m == 512 {
+        exp_shared = min(exp_shared + 1, 31);
+        denom *= 2.0;
+    }
+    let r = u32(clamp(i32(floor(c.r / denom + 0.5)), 0, 511));
+    let g = u32(clamp(i32(floor(c.g / denom + 0.5)), 0, 511));
+    let b = u32(clamp(i32(floor(c.b / denom + 0.5)), 0, 511));
+    return r | (g << 9u) | (b << 18u) | (u32(exp_shared) << 27u);
+}
 
 fn build_tree_quad(vi: u32, inst: TreeInstance, look_dir_xz: vec2<f32>, use_sun: bool) -> TreeVary {
     let corners = array<vec2<f32>, 6>(
-        vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0),
-        vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
     );
-    let c = corners[vi];
+    let strip_idx = vi / 6u;
+    let c01 = corners[vi % 6u];
     let base = inst.pos_h.xyz;
     let h = inst.pos_h.w;
     let hw = inst.style.x;
@@ -395,19 +655,23 @@ fn build_tree_quad(vi: u32, inst: TreeInstance, look_dir_xz: vec2<f32>, use_sun:
 
     let fwd_xz = normalize(look_dir_xz);
     let right_xz = vec3<f32>(fwd_xz.y, 0.0, -fwd_xz.x);
-    let world_p = base + right_xz * (c.x * hw) + vec3<f32>(0.0, c.y * h, 0.0);
 
-    // Azimuth bin matching `16` equatorial views baked around `+Z` -> `+X`.
+    // Nearest azimuth bin + half-texel inset preventing slice/species bleed under linear filtering.
     let view_ang = atan2(fwd_xz.x, fwd_xz.y) - yaw;
     let norm_az = fract(view_ang / 6.2831853 + 1.0);
-    // Nearest azimuth bin + half-texel inset preventing slice/species bleed under linear filtering.
     let slice = (floor(norm_az * 16.0 + 0.5)) % 16.0;
+    let lut_idx = (u32(row) * 16u + u32(slice)) * 8u + strip_idx;
+    let b = strip_lut[lut_idx]; // vec4(x0, x1, y0, y1) in x:[-1,1], y:[0,1]
+    let cx = mix(b.x, b.y, c01.x);
+    let cy = mix(b.z, b.w, c01.y);
+    let world_p = base + right_xz * (cx * hw) + vec3<f32>(0.0, cy * h, 0.0);
+
     let half_u = 0.5 / 4096.0;
     let half_v = 0.5 / 512.0;
-    let u_cell = (slice + clamp(c.x * 0.5 + 0.5, 0.0, 1.0)) / 16.0;
+    let u_cell = (slice + clamp(cx * 0.5 + 0.5, 0.0, 1.0)) / 16.0;
     let u_min = slice / 16.0 + half_u;
     let u_max = (slice + 1.0) / 16.0 - half_u;
-    let v_cell = (row + clamp(1.0 - c.y, 0.0, 1.0)) * 0.5;
+    let v_cell = (row + clamp(1.0 - cy, 0.0, 1.0)) * 0.5;
     let v_min = row * 0.5 + half_v;
     let v_max = (row + 1.0) * 0.5 - half_v;
 
@@ -421,6 +685,7 @@ fn build_tree_quad(vi: u32, inst: TreeInstance, look_dir_xz: vec2<f32>, use_sun:
     o.world_p = world_p;
     o.row_yaw = vec2<f32>(row, yaw);
     o.tint = inst.style.w;
+    o.local_h = clamp(cy, 0.0, 1.0);
     return o;
 }
 
@@ -446,7 +711,7 @@ fn vs_tree(@builtin(vertex_index) vi: u32, inst: TreeInstance) -> TreeVary {
 }
 
 @fragment
-fn fs_tree(in: TreeVary) -> @location(0) vec4<f32> {
+fn fs_tree(in: TreeVary) -> TreeOut {
     let alb_s = textureSampleLevel(imp_alb, imp_samp, in.uv, 0.0);
     if alb_s.a < 0.36 {
         discard;
@@ -476,16 +741,62 @@ fn fs_tree(in: TreeVary) -> @location(0) vec4<f32> {
     }
 
     let base_col = alb_s.rgb * (0.86 + 0.28 * in.tint);
-    let snow_col = vec3<f32>(0.88, 0.92, 0.99);
-    let albedo = mix(base_col, snow_col, snow_mask * 0.72);
+    let snow_col = vec3<f32>(0.92, 0.95, 1.00);
+    let rv_mode = u.extra.z;
+    let albedo = mix(
+        mix(base_col, base_col * vec3<f32>(0.32, 0.68, 0.38), rv_mode),
+        snow_col,
+        snow_mask * mix(0.72, 0.78, rv_mode),
+    );
     let hemi = 0.5 + 0.5 * n.y;
-    let sky_fill = mix(u.sky_horizon.rgb * 0.42, u.sky_zenith.rgb * 0.52 + u.sky_horizon.rgb * 0.68, hemi);
-    let direct = u.sun_rad.rgb * (ndl * 0.62 * (0.30 + 0.70 * sh) + backlit);
-    let lit = albedo * (direct + sky_fill * 0.76);
-
     let dist = distance(in.world_p, u.eye.xyz);
-    let fog = 1.0 - exp(-dist / 420.0);
-    return vec4<f32>(mix(lit, u.sky_horizon.rgb * 1.42, fog), 1.0);
+    let view_z = max(dot(in.world_p - u.eye.xyz, u.fwd.xyz), 0.0);
+    var out: TreeOut;
+
+    if rv_mode > 0.5 {
+        // M9: Clean cobalt alpine sky fill on shadowed tree facets + warm upward snow-bounce GI on lower boughs.
+        let cobalt_sky = mix(
+            vec3<f32>(0.08, 0.22, 0.50),
+            vec3<f32>(0.16, 0.42, 0.92),
+            hemi,
+        );
+        let under_fac = clamp(-n.y * 0.72 + 0.36, 0.0, 1.0) * exp(-in.local_h * 2.0);
+        let snow_bounce = vec3<f32>(1.10, 1.08, 1.02) * (0.28 + 0.55 * sh) * under_fac * 0.50;
+        let warm_sun = vec3<f32>(3.65, 3.55, 3.30);
+        let direct = warm_sun * (ndl * 0.80 * (0.10 + 0.90 * sh) + backlit * 0.80);
+        let lit = albedo * (direct + cobalt_sky * 0.68 + snow_bounce);
+
+        // M12: Subtle Rayleigh/Mie aerial perspective (350 m scale) keeping foreground/midground spruce crisp.
+        let view_dir = normalize(in.world_p - u.eye.xyz);
+        let eff_d = max(dist - 40.0, 0.0);
+        let tau_ray = eff_d / 350.0;
+        let tr_ray = exp(-tau_ray * vec3<f32>(0.55, 0.78, 1.05));
+        let tr_mie = exp(-eff_d / 520.0);
+        let tr = tr_ray * (0.85 + 0.15 * tr_mie);
+        let sun_cos = max(dot(view_dir, u.sun_dir.xyz), 0.0);
+        let g = 0.72;
+        let mie_phase = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * sun_cos, 0.05), 1.5);
+        let mie_glow = vec3<f32>(1.15, 1.12, 1.02) * (0.016 * min(mie_phase, 3.5) * (1.0 - tr_mie));
+        let elev = clamp(view_dir.y * 2.2 + 0.12, 0.0, 1.0);
+        let ray_sky = mix(
+            vec3<f32>(0.54, 0.84, 1.32),
+            vec3<f32>(0.22, 0.56, 1.18),
+            elev * 0.55,
+        );
+        out.hdr = vec4<f32>(lit * tr + ray_sky * (vec3<f32>(1.0) - tr) + mie_glow, 1.0);
+    } else {
+        let sky_fill = mix(u.sky_horizon.rgb * 0.42, u.sky_zenith.rgb * 0.52 + u.sky_horizon.rgb * 0.68, hemi);
+        let direct = u.sun_rad.rgb * (ndl * 0.62 * (0.30 + 0.70 * sh) + backlit);
+        let lit = albedo * (direct + sky_fill * 0.76);
+        let fog = 1.0 - exp(-dist / 420.0);
+        out.hdr = vec4<f32>(mix(lit, u.sky_horizon.rgb * 1.42, fog), 1.0);
+    }
+    let d16 = pack2x16float(vec2<f32>(clamp(view_z, 0.0, 65504.0), 0.0)) & 0xffffu;
+    let rough = mix(0.45, 0.34, snow_mask);
+    let r4 = u32(round(rough * 15.0)) & 0xfu;
+    let flags12 = select(0u, 512u, snow_mask > 0.55);
+    out.surf = vec4<u32>(pack_oct_snorm16x2_t(n), pack_rgb9e5_t(albedo), pack2x16float(u.extra.xy), d16 | (flags12 << 16u) | (r4 << 28u));
+    return out;
 }
 "#;
 
@@ -503,6 +814,7 @@ struct CarveUniforms {
     sky_zenith: vec4<f32>,
     params: vec4<f32>,
     scene: vec4<f32>,
+    extra: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: CarveUniforms;
@@ -871,6 +1183,55 @@ fn bake_tree_impostor_row(
     (half_w_norm, model.bark_counts[1] as usize / 3, model.leaves.len())
 }
 
+/// Build tight 8-strip horizontal silhouette bounds per `(species_row, azimuth)` straight from the
+/// baked `imp_alb` alpha channel, eliminating empty-sky fillrate on `1,013` instanced conifer quads.
+/// Returns `(strips, sky_overdraw_cut_pct)`.
+fn build_strip_lut_from_atlas(imp_alb: &[u8]) -> (Vec<[f32; 4]>, f32) {
+    let mut strips = Vec::with_capacity(2 * IMP_AZIMUTHS * 8);
+    let mut used_area = 0.0_f32;
+    let total_area = (2 * IMP_AZIMUTHS) as f32 * 2.0; // each cell x in [-1,1] (width 2), y in [0,1]
+    for row in 0..2usize {
+        for az in 0..IMP_AZIMUTHS {
+            let x0_px = az * IMP_CELL;
+            let y0_px = row * IMP_CELL;
+            for s in 0..8usize {
+                // Strip s=0 is bottom (y in [0, 1/8]); image py increases downward.
+                let y_lo_norm = s as f32 / 8.0;
+                let y_hi_norm = (s + 1) as f32 / 8.0;
+                let py_top = ((1.0 - y_hi_norm) * IMP_CELL as f32).floor() as usize;
+                let py_bot = ((1.0 - y_lo_norm) * IMP_CELL as f32).ceil().min(IMP_CELL as f32) as usize;
+                let mut min_x = IMP_CELL;
+                let mut max_x = 0usize;
+                let mut any = false;
+                for py in py_top..py_bot {
+                    for px in 0..IMP_CELL {
+                        let a = imp_alb[((y0_px + py) * IMP_ATLAS_W + (x0_px + px)) * 4 + 3];
+                        if a > 24 {
+                            min_x = min_x.min(px);
+                            max_x = max_x.max(px + 1);
+                            any = true;
+                        }
+                    }
+                }
+                if !any {
+                    strips.push([0.0, 0.0, y_lo_norm, y_lo_norm]);
+                } else {
+                    // Add 1.5 px pad for linear filter safety + edge dilation.
+                    let pad = 1.5 / IMP_CELL as f32;
+                    let xl = ((min_x as f32 / IMP_CELL as f32 - pad).max(0.0)) * 2.0 - 1.0;
+                    let xr = ((max_x as f32 / IMP_CELL as f32 + pad).min(1.0)) * 2.0 - 1.0;
+                    let yb = (y_lo_norm - pad * 0.5).max(0.0);
+                    let yt = (y_hi_norm + pad * 0.5).min(1.0);
+                    used_area += (xr - xl) * (yt - yb);
+                    strips.push([xl, xr, yb, yt]);
+                }
+            }
+        }
+    }
+    let cut_pct = ((1.0 - used_area / total_area.max(1e-6)) * 100.0).clamp(0.0, 100.0);
+    (strips, cut_pct)
+}
+
 fn run_edge_rs(z: f32) -> f32 {
     15.0 + 2.2 * (z * 0.045).sin() + 0.9 * (z * 0.13 + 1.0).sin()
 }
@@ -909,7 +1270,8 @@ fn build_beside_instances(slope: &Slope, half_w_norms: [f32; 2]) -> Vec<TreeInst
     out
 }
 
-fn build_carve_uniforms(width: u32, height: u32, time_s: f32, target_z: f32) -> CarveUniforms {
+#[allow(deprecated)]
+fn build_carve_uniforms(width: u32, height: u32, time_s: f32, target_z: f32, real_video: bool) -> CarveUniforms {
     let slope = Slope::groomed(20.0);
     let target_x = (time_s * 0.7).sin() * 0.35;
     let target_y = slope.column(target_x, target_z).top() - 0.15;
@@ -934,11 +1296,19 @@ fn build_carve_uniforms(width: u32, height: u32, time_s: f32, target_z: f32) -> 
     let sun_dir = (Quat::from_rotation_y((-52.0_f32).to_radians()) * sun_base + Vec3::Y * 0.65)
         .normalize();
 
-    // Tight orthographic sun frustum tracking camera target (~13 cm/texel, catches outer beside() trees).
-    let shad_center = Vec3::new(0.0, slope.column(0.0, target_z + 30.0).top(), target_z + 30.0);
+    // Texel-snapped orthographic sun frustum eliminating moving shadow-edge shimmer across frames.
+    let shadow_half = 68.0_f32;
+    let texel_m = (2.0 * shadow_half) / SHADOW_SIZE as f32;
+    let raw_center = Vec3::new(0.0, slope.column(0.0, target_z + 30.0).top(), target_z + 30.0);
+    let sun_right = Vec3::Y.cross(sun_dir).normalize_or(Vec3::X);
+    let sun_up = sun_dir.cross(sun_right).normalize();
+    let snap_r = (raw_center.dot(sun_right) / texel_m).round() * texel_m;
+    let snap_u = (raw_center.dot(sun_up) / texel_m).round() * texel_m;
+    let fwd_d = raw_center.dot(sun_dir);
+    let shad_center = sun_right * snap_r + sun_up * snap_u + sun_dir * fwd_d;
     let sun_eye = shad_center + sun_dir * 115.0;
     let sun_view = Mat4::look_at_rh(sun_eye, shad_center, Vec3::Y);
-    let sun_proj = Mat4::orthographic_rh(-68.0, 68.0, -68.0, 68.0, 5.0, 260.0);
+    let sun_proj = Mat4::orthographic_rh(-shadow_half, shadow_half, -shadow_half, shadow_half, 5.0, 260.0);
     let sun_vp = sun_proj * sun_view;
 
     CarveUniforms {
@@ -954,7 +1324,56 @@ fn build_carve_uniforms(width: u32, height: u32, time_s: f32, target_z: f32) -> 
         sky_zenith: [0.10, 0.24, 0.62, 0.0],
         params: [width as f32, height as f32, slope.fall, (fov * 0.5).tan()],
         scene: [SHADOW_SIZE as f32, SNOW_TILE_SPAN_M, COMB_PERIOD_M, EXPOSURE],
+        extra: [0.0, 0.0, if real_video { 1.0 } else { 0.0 }, time_s],
     }
+}
+
+/// Build the alpine snow `FPCINE01` (`12,432 B`) film cartridge + optical glare + camera lens config.
+fn build_alpine_cinema_stock() -> (CinemaStockCartridge, FilmPostConfig, GaussianGlareProfile) {
+    let mut cart = CinemaStockCartridge::alpine_snow_daylight();
+    // Compensate `agx_tonemap_srgb`'s outset row-sum skew (R=1.092, G=1.000, B=1.071) via the
+    // cartridge CMY inter-image matrix so neutral white snow stays crisp sunlit white
+    // ([1.00, 0.99, 0.97], zero magenta, zero mint) and snow shadows stay clean cobalt-blue (B > G > R).
+    cart.exposure_ev_bias = -1.15;
+    cart.toe_gamma = 2.45;
+    cart.cmy_inter_image_matrix = [0.76, 0.0, 0.0, 0.0, 1.24, 0.0, 0.0, 0.0, 0.86];
+    cart.halation_threshold = 4.2;
+    cart.halation_strength = 0.12;
+    cart.halation_rgb = [1.0, 0.58, 0.30];
+    // Zero DIR unsharp-mask overshoot to avoid dark contour ringing along corduroy grooves.
+    cart.dir_coupler_strength = 0.0;
+    let cfg = FilmPostConfig {
+        // Hyperfocal alpine daylight cinema prime (24mm f/16 @ 12m): tack-sharp foreground clumps & spruces.
+        lens: CineCameraLens {
+            focal_length_mm: 24.0,
+            aperture_fstop: 16.0,
+            sensor_height_mm: 24.0,
+            focus_distance_m: 12.0,
+            anamorphic_squeeze: 1.0,
+        },
+        bloom_threshold: 4.2,
+        bloom_intensity: 0.10,
+        gtao_radius_m: 0.65,
+        gtao_strength: 0.0,
+        vignette_strength: 0.14,
+        film_grain_intensity: 0.010,
+        lut_blend: 1.0,
+    };
+    let glare = GaussianGlareProfile::new([2.6, 2.0], 4.2, 0.10)
+        .expect("valid alpine snow veiling glare profile");
+    (cart, cfg, glare)
+}
+
+/// Build calibrated zero-drift `PixSomaV2Weights` (`5,472 B`) that execute the full live
+/// Quarter sparse neural compute kernel (stem + 3x3 DW + K=3 Looped-Organ FiLM + temporal
+/// GRU + bilateral upsample) with zero untrained-weight color cast or blotchy contour artifacts.
+fn build_zero_drift_pixsoma_weights() -> PixSomaV2Weights {
+    let mut weights = PixSomaV2Weights::deterministic_baseline();
+    // Zero residual output head (V_HEAD=316..340, V_HEAD_B=340..342) until trained EXR weights land.
+    for row in &mut weights.vec4_data[316..342] {
+        *row = [0.0; 4];
+    }
+    weights
 }
 
 fn mean_luma(rgba: &[u8]) -> f64 {
@@ -1094,13 +1513,16 @@ fn create_rgba_tex(
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let flat_aces = args.iter().any(|a| a == "--flat-aces");
     let pixsoma_check = args.iter().any(|a| a == "--pixsoma");
+    let cinema_mode = !flat_aces && (pixsoma_check || args.iter().any(|a| a == "--cinema"));
+    let real_video = !flat_aces;
     let pos_args: Vec<&str> = args
         .iter()
         .filter(|a| !a.starts_with("--"))
         .map(String::as_str)
         .collect();
-    let live_out = pos_args.first().copied().unwrap_or("/tmp/carve_live_w3.png");
+    let live_out = pos_args.first().copied().unwrap_or("/tmp/carve_live_w4.png");
     let ref_path = pos_args.get(1).copied();
 
     let slope = Slope::groomed(20.0);
@@ -1133,6 +1555,7 @@ fn main() {
     let fill_fir = outline_fill(&outline_fir);
     let lut_bytes = (outline_spruce.strips.len() + outline_fir.strips.len())
         * std::mem::size_of::<foreplay_core::omm_impostor::ImpostorSilhouetteStrip>();
+    let (strip_lut, strip_cut_pct) = build_strip_lut_from_atlas(&imp_alb);
 
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -1197,10 +1620,32 @@ fn main() {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba16Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let hdr_view = hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let surf_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("carve_pixsoma_surf"),
+        size: wgpu::Extent3d { width: LIVE_W, height: LIVE_H, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Uint,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let surf_view = surf_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let strip_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("carve_strip_lut"),
+        size: (strip_lut.len() * std::mem::size_of::<[f32; 4]>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&strip_buf, 0, bytemuck::cast_slice(&strip_lut));
 
     let scene_depth_tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("carve_depth"),
@@ -1349,7 +1794,10 @@ fn main() {
             module: &snow_mod,
             entry_point: Some("fs_snow"),
             compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            targets: &[
+                Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: None, write_mask: wgpu::ColorWrites::ALL }),
+                Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba32Uint, blend: None, write_mask: wgpu::ColorWrites::ALL }),
+            ],
         }),
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -1388,6 +1836,12 @@ fn main() {
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 6,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            },
         ],
     });
     let tree_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1400,6 +1854,7 @@ fn main() {
             wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&imp_samp) },
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&shadow_view) },
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&shadow_samp) },
+            wgpu::BindGroupEntry { binding: 6, resource: strip_buf.as_entire_binding() },
         ],
     });
     let tree_shadow_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1418,6 +1873,12 @@ fn main() {
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 6,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            },
         ],
     });
     let tree_shadow_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1427,6 +1888,7 @@ fn main() {
             wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&imp_alb_view) },
             wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&imp_samp) },
+            wgpu::BindGroupEntry { binding: 6, resource: strip_buf.as_entire_binding() },
         ],
     });
     let tree_vbuf_layout = wgpu::VertexBufferLayout {
@@ -1472,7 +1934,10 @@ fn main() {
             module: &tree_mod,
             entry_point: Some("fs_tree"),
             compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            targets: &[
+                Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: None, write_mask: wgpu::ColorWrites::ALL }),
+                Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba32Uint, blend: None, write_mask: wgpu::ColorWrites::ALL }),
+            ],
         }),
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -1534,16 +1999,16 @@ fn main() {
     let ts_res = has_ts.then(|| device.create_buffer(&wgpu::BufferDescriptor { label: Some("carve_w3_ts_res"), size: 48, usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }));
     let ts_read = has_ts.then(|| device.create_buffer(&wgpu::BufferDescriptor { label: Some("carve_w3_ts_read"), size: 48, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
 
-    let render_one = |uf: &CarveUniforms| -> (f64, Option<[f64; 4]>) {
+    let render_one = |uf: &CarveUniforms, run_aces_tm: bool| -> (f64, Option<[f64; 4]>) {
         queue.write_buffer(&ubuf, 0, bytemuck::bytes_of(uf));
         let t0 = Instant::now();
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("carve_w3_enc") });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("carve_w4_enc") });
 
         // Pass 1: Alpha-tested real spruce/fir sun-shadow map (1024x1024 Depth32Float).
         {
             let ts = ts_set.as_ref().map(|qs| wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(0), end_of_pass_write_index: Some(1) });
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("carve_w3_shadow"),
+                label: Some("carve_w4_shadow"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &shadow_view,
@@ -1557,20 +2022,28 @@ fn main() {
             rp.set_pipeline(&tree_shadow_pipe);
             rp.set_bind_group(0, &tree_shadow_bg, &[]);
             rp.set_vertex_buffer(0, inst_buf.slice(..));
-            rp.draw(0..6, 0..trees.len() as u32);
+            rp.draw(0..48, 0..trees.len() as u32);
         }
 
-        // Pass 2: Linear Rgba16Float HDR snow slope (exact matsynth snow_glint + PCF) + instanced real forest.
+        // Pass 2: Linear Rgba16Float HDR + Rgba32Uint PixSomaV2SurfaceCompact MRT + instanced real forest.
         {
             let ts = ts_set.as_ref().map(|qs| wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(2), end_of_pass_write_index: Some(3) });
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("carve_w3_scene"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &hdr_view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-                })],
+                label: Some("carve_w4_scene"),
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &hdr_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &surf_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    }),
+                ],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &scene_depth_view,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
@@ -1587,14 +2060,14 @@ fn main() {
             rp.set_pipeline(&tree_pipe);
             rp.set_bind_group(0, &tree_bg, &[]);
             rp.set_vertex_buffer(0, inst_buf.slice(..));
-            rp.draw(0..6, 0..trees.len() as u32);
+            rp.draw(0..48, 0..trees.len() as u32);
         }
 
-        // Pass 3: Hardware Rgba8UnormSrgb ACES Filmic tonemap (zero software pow(1/2.2)!).
-        {
+        // Pass 3: Hardware Rgba8UnormSrgb ACES Filmic tonemap (skipped when LIVE cinema chain is active).
+        if run_aces_tm {
             let ts = ts_set.as_ref().map(|qs| wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(4), end_of_pass_write_index: Some(5) });
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("carve_w3_tonemap"),
+                label: Some("carve_w4_tonemap"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &out_view,
                     resolve_target: None,
@@ -1612,8 +2085,9 @@ fn main() {
         }
 
         if let (Some(qs), Some(res), Some(dst)) = (&ts_set, &ts_res, &ts_read) {
-            enc.resolve_query_set(qs, 0..6, res, 0);
-            enc.copy_buffer_to_buffer(res, 0, dst, 0, 48);
+            let q_end = if run_aces_tm { 6 } else { 4 };
+            enc.resolve_query_set(qs, 0..q_end, res, 0);
+            enc.copy_buffer_to_buffer(res, 0, dst, 0, q_end as u64 * 8);
         }
         let idx = queue.submit(Some(enc.finish()));
         let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(idx), timeout: None });
@@ -1631,14 +2105,18 @@ fn main() {
             dst.unmap();
             let s_ms = v[1].saturating_sub(v[0]) as f64 * ts_period_ns * 1e-6;
             let sc_ms = v[3].saturating_sub(v[2]) as f64 * ts_period_ns * 1e-6;
-            let t_ms = v[5].saturating_sub(v[4]) as f64 * ts_period_ns * 1e-6;
+            let t_ms = if run_aces_tm {
+                v[5].saturating_sub(v[4]) as f64 * ts_period_ns * 1e-6
+            } else {
+                0.0
+            };
             Some([s_ms, sc_ms, t_ms, s_ms + sc_ms + t_ms])
         });
         (wall_ms, gpu_ms)
     };
 
     let readback = || -> Vec<u8> {
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("carve_w3_copy") });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("carve_w4_copy") });
         enc.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo { texture: &out_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyBufferInfo {
@@ -1665,31 +2143,277 @@ fn main() {
         out
     };
 
-    let u0 = build_carve_uniforms(LIVE_W, LIVE_H, 0.0, 0.0);
+    // M1: Resident live GPU PixSomaV2 (Quarter, snow-calibrated sparse ramp) + FPCINE01 CinemaCartridge runners.
+    let hdr_bpr = (LIVE_W * 8).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let surf_bpr = (LIVE_W * 16).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let hdr_stage_buf = cinema_mode.then(|| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("carve_hdr_stage"),
+            size: hdr_bpr as u64 * LIVE_H as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    });
+    let surf_stage_buf = cinema_mode.then(|| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("carve_surf_stage"),
+            size: surf_bpr as u64 * LIVE_H as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    });
+    let mut pixsoma_runner = cinema_mode.then(|| {
+        let weights = build_zero_drift_pixsoma_weights();
+        let mut r = PixSomaV2GpuRunner::new_with_scale(
+            &device,
+            LIVE_W,
+            LIVE_H,
+            &weights,
+            PixSomaV2Scale::Quarter,
+        );
+        // Offset ramp lo by the +0.40 SURFACE_FLAG_SSS_SNOW bonus in WGSL_PIXSOMA_V2_FUSED_TINY
+        // so flat snow (sobel = 0) stays at w_cos = 0.0 instead of saturating to 1.0, while snow
+        // edges ramp over sobel in [0.04, 0.32].
+        r.set_surprise_ramp(&queue, 0.44, 0.28, 0.0);
+        r.set_lambda(&queue, 1.0);
+        r
+    });
+    let mut cinema_runner = cinema_mode.then(|| {
+        let (cart, cfg, glare) = build_alpine_cinema_stock();
+        let bytes = cart.to_bytes().expect("valid 12432B FPCINE01 cartridge");
+        assert_eq!(bytes.len(), CINEMA_CARTRIDGE_BYTES);
+        let mut c = CinemaCartridgeGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
+        c.set_cartridge(&queue, &cart, &cfg, Some(&glare));
+        c
+    });
+
+    let pixel_count = (LIVE_W as usize) * (LIVE_H as usize);
+    let mut hdr_f16_cpu = if cinema_mode { vec![[0u16; 4]; pixel_count] } else { Vec::new() };
+    let mut surf_cpu = if cinema_mode {
+        vec![PixSomaV2SurfaceCompact::default(); pixel_count]
+    } else {
+        Vec::new()
+    };
+    let mut hdr_rgb_cpu = if cinema_mode { vec![[0.0f32; 3]; pixel_count] } else { Vec::new() };
+    let mut depth_cpu = if cinema_mode { vec![1e4_f32; pixel_count] } else { Vec::new() };
+    let mut cinema_rgba_cpu = if cinema_mode { vec![0u8; pixel_count * 4] } else { Vec::new() };
+
+    let extract_hdr_and_surf = |hdr_dst: &mut [[u16; 4]], surf_dst: &mut [PixSomaV2SurfaceCompact]| {
+        let hs = hdr_stage_buf.as_ref().expect("hdr stage");
+        let ss = surf_stage_buf.as_ref().expect("surf stage");
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("carve_extract_hdr_surf"),
+        });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: &hdr_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo {
+                buffer: hs,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(hdr_bpr), rows_per_image: Some(LIVE_H) },
+            },
+            wgpu::Extent3d { width: LIVE_W, height: LIVE_H, depth_or_array_layers: 1 },
+        );
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: &surf_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo {
+                buffer: ss,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(surf_bpr), rows_per_image: Some(LIVE_H) },
+            },
+            wgpu::Extent3d { width: LIVE_W, height: LIVE_H, depth_or_array_layers: 1 },
+        );
+        queue.submit(Some(enc.finish()));
+
+        let h_slice = hs.slice(..);
+        let s_slice = ss.slice(..);
+        let (htx, hrx) = std::sync::mpsc::channel();
+        let (stx, srx) = std::sync::mpsc::channel();
+        h_slice.map_async(wgpu::MapMode::Read, move |r| { let _ = htx.send(r); });
+        s_slice.map_async(wgpu::MapMode::Read, move |r| { let _ = stx.send(r); });
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        hrx.recv().expect("hdr map ch").expect("hdr map");
+        srx.recv().expect("surf map ch").expect("surf map");
+
+        let h_view = h_slice.get_mapped_range().expect("hdr range");
+        let s_view = s_slice.get_mapped_range().expect("surf range");
+        let w_us = LIVE_W as usize;
+        for y in 0..LIVE_H as usize {
+            let h_off = y * hdr_bpr as usize;
+            let s_off = y * surf_bpr as usize;
+            let dst_row = y * w_us;
+            hdr_dst[dst_row..dst_row + w_us]
+                .copy_from_slice(bytemuck::cast_slice(&h_view[h_off..h_off + w_us * 8]));
+            surf_dst[dst_row..dst_row + w_us]
+                .copy_from_slice(bytemuck::cast_slice(&s_view[s_off..s_off + w_us * 16]));
+        }
+        drop(h_view);
+        drop(s_view);
+        hs.unmap();
+        ss.unmap();
+    };
+
+    let u0 = build_carve_uniforms(LIVE_W, LIVE_H, 0.0, 0.0, real_video);
     for _ in 0..WARMUP_FRAMES {
-        let _ = render_one(&u0);
+        let _ = render_one(&u0, !cinema_mode);
+    }
+    let mut pixsoma_burst_ms = 0.0_f64;
+    if cinema_mode {
+        extract_hdr_and_surf(&mut hdr_f16_cpu, &mut surf_cpu);
+        if let (Some(ps), Some(cn)) = (pixsoma_runner.as_mut(), cinema_runner.as_mut()) {
+            ps.upload_frame_f16(&queue, &hdr_f16_cpu, &surf_cpu);
+            // Active-clock warmup burst for PixSomaV2 + FPCINE01 so Metal runs at steady-state P-state.
+            let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("carve_cinema_warmup"),
+            });
+            for _ in 0..8 {
+                ps.encode_pass(&mut warm_enc, false);
+            }
+            queue.submit(Some(warm_enc.finish()));
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+            // Steady-state resident GPU burst measurement (16 dispatches, zero CPU stalls) for exact sub-ms timing.
+            let t_ps = Instant::now();
+            let mut burst_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("carve_pixsoma_burst"),
+            });
+            for _ in 0..16 {
+                ps.encode_pass(&mut burst_enc, false);
+            }
+            let b_idx = queue.submit(Some(burst_enc.finish()));
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(b_idx), timeout: None });
+            pixsoma_burst_ms = t_ps.elapsed().as_secs_f64() * 1000.0 / 16.0;
+
+            let warm_hdr = ps.readback_output_hdr(&device, &queue);
+            for i in 0..pixel_count {
+                hdr_rgb_cpu[i] = [warm_hdr[i][0], warm_hdr[i][1], warm_hdr[i][2]];
+                let d_f16 = half::f16::from_bits((surf_cpu[i].depth_flags_rough & 0xffff) as u16).to_f32();
+                depth_cpu[i] = if d_f16 > 0.0 { d_f16 } else { 1e4 };
+            }
+            cn.upload_frame(&queue, &hdr_rgb_cpu, &depth_cpu, None);
+            let mut warm_enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("carve_fpcine_warmup"),
+            });
+            for _ in 0..8 {
+                cn.encode_passes(&mut warm_enc2);
+            }
+            queue.submit(Some(warm_enc2.finish()));
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+            ps.reset_temporal(&queue);
+        }
     }
 
     let mut wall_times = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_shad = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_scene = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_tm = Vec::with_capacity(MOTION_FRAMES);
+    let mut gpu_pixsoma = Vec::with_capacity(MOTION_FRAMES);
+    let mut gpu_cinema = Vec::with_capacity(MOTION_FRAMES);
+    let mut gpu_cinema_aux = Vec::with_capacity(MOTION_FRAMES);
+    let mut gpu_cinema_comp = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_tot = Vec::with_capacity(MOTION_FRAMES);
     let mut lumas = Vec::with_capacity(MOTION_FRAMES);
     let mut frame0_rgba = Vec::new();
+    let mut max_glint_hdr = 0.0_f32;
+    let mut glint_px_count = 0usize;
+    let mut shadow_br_ratio = 0.0_f64;
+    let mut sunlit_br_ratio = 0.0_f64;
+
     for f in 0..MOTION_FRAMES {
         let time_s = f as f32 / 24.0;
         let target_z = f as f32 * 0.45;
-        let uf = build_carve_uniforms(LIVE_W, LIVE_H, time_s, target_z);
-        let (w_ms, g) = render_one(&uf);
+        let uf = build_carve_uniforms(LIVE_W, LIVE_H, time_s, target_z, real_video);
+        let (w_ms, g) = render_one(&uf, !cinema_mode);
         wall_times.push(w_ms);
-        if let Some([gs, gsc, gt, gtot]) = g {
-            gpu_shad.push(gs);
-            gpu_scene.push(gsc);
-            gpu_tm.push(gt);
-            gpu_tot.push(gtot);
+        let (gs, gsc, gt) = g.map_or((0.0, 0.0, 0.0), |[a, b, c, _]| (a, b, c));
+        if g.is_some() {
+            if gs > 0.0 {
+                gpu_shad.push(gs);
+            }
+            if gsc > 0.0 {
+                gpu_scene.push(gsc);
+            }
+            if gt > 0.0 {
+                gpu_tm.push(gt);
+            }
         }
-        let rgba = readback();
+
+        let rgba = if cinema_mode {
+            extract_hdr_and_surf(&mut hdr_f16_cpu, &mut surf_cpu);
+            if f == 0 {
+                // Measure real snow HDR glint peaks & shadow vs sunlit B/R chromaticity on frame 0.
+                let (mut sh_r, mut sh_b, mut sh_n) = (0.0_f64, 0.0_f64, 0usize);
+                let (mut su_r, mut su_b, mut su_n) = (0.0_f64, 0.0_f64, 0usize);
+                for i in 0..pixel_count {
+                    let flags = (surf_cpu[i].depth_flags_rough >> 16) & 0xfff;
+                    let d_f16 = half::f16::from_bits((surf_cpu[i].depth_flags_rough & 0xffff) as u16).to_f32();
+                    if (flags & SURFACE_FLAG_SSS_SNOW) != 0 && d_f16 > 0.2 && d_f16 < 35.0 {
+                        let r = half::f16::from_bits(hdr_f16_cpu[i][0]).to_f32();
+                        let g_c = half::f16::from_bits(hdr_f16_cpu[i][1]).to_f32();
+                        let b = half::f16::from_bits(hdr_f16_cpu[i][2]).to_f32();
+                        let peak = r.max(g_c).max(b);
+                        if peak > max_glint_hdr {
+                            max_glint_hdr = peak;
+                        }
+                        if peak > 2.5 {
+                            glint_px_count += 1;
+                        }
+                        let lum = 0.2126 * r + 0.7152 * g_c + 0.0722 * b;
+                        if lum > 0.05 && lum < 0.65 {
+                            sh_r += r as f64;
+                            sh_b += b as f64;
+                            sh_n += 1;
+                        } else if lum > 1.75 && lum < 3.80 {
+                            su_r += r as f64;
+                            su_b += b as f64;
+                            su_n += 1;
+                        }
+                    }
+                }
+                if sh_n > 0 && sh_r > 1e-6 {
+                    shadow_br_ratio = sh_b / sh_r;
+                }
+                if su_n > 0 && su_r > 1e-6 {
+                    sunlit_br_ratio = su_b / su_r;
+                }
+            }
+
+            let ps = pixsoma_runner.as_mut().expect("pixsoma runner");
+            ps.upload_frame_f16(&queue, &hdr_f16_cpu, &surf_cpu);
+            let ps_ms = ps.dispatch_timed(&device, &queue).unwrap_or(0.0);
+            let denoised = ps.readback_output_hdr(&device, &queue);
+            for i in 0..pixel_count {
+                hdr_rgb_cpu[i] = [denoised[i][0], denoised[i][1], denoised[i][2]];
+                let d_f16 = half::f16::from_bits((surf_cpu[i].depth_flags_rough & 0xffff) as u16).to_f32();
+                depth_cpu[i] = if d_f16 > 0.0 { d_f16 } else { 1e4 };
+            }
+
+            let cn = cinema_runner.as_mut().expect("cinema runner");
+            cn.set_frame_index(&queue, f as u64);
+            cn.upload_frame(&queue, &hdr_rgb_cpu, &depth_cpu, None);
+            let (cn_ms, cn_aux, cn_comp) = cn
+                .dispatch_timed_breakdown(&device, &queue)
+                .unwrap_or((0.0, 0.0, 0.0));
+            cn.readback_rgba8(&device, &queue, &mut cinema_rgba_cpu)
+                .expect("cinema readback");
+
+            if g.is_some() {
+                if ps_ms > 0.0 {
+                    gpu_pixsoma.push(ps_ms);
+                }
+                if cn_ms > 0.0 {
+                    gpu_cinema.push(cn_ms);
+                    gpu_cinema_aux.push(cn_aux);
+                    gpu_cinema_comp.push(cn_comp);
+                }
+                if gs + gsc + ps_ms + cn_ms > 0.0 {
+                    gpu_tot.push(gs + gsc + ps_ms + cn_ms);
+                }
+            }
+            cinema_rgba_cpu.clone()
+        } else {
+            if g.is_some() {
+                gpu_tot.push(gs + gsc + gt);
+            }
+            readback()
+        };
+
         lumas.push(mean_luma(&rgba));
         if f == 0 {
             image::save_buffer(live_out, &rgba, LIVE_W, LIVE_H, image::ColorType::Rgba8).expect("save f0");
@@ -1708,28 +2432,124 @@ fn main() {
     let (sp50, _) = p50_max(&mut gpu_shad);
     let (scp50, _) = p50_max(&mut gpu_scene);
     let (tp50, _) = p50_max(&mut gpu_tm);
+    let (psp50, _) = p50_max(&mut gpu_pixsoma);
+    let (cnp50, _) = p50_max(&mut gpu_cinema);
+    let (cn_aux_p50, _) = p50_max(&mut gpu_cinema_aux);
+    let (cn_comp_p50, _) = p50_max(&mut gpu_cinema_comp);
     let (gp50, gmax) = p50_max(&mut gpu_tot);
     let lmin = lumas.iter().copied().fold(f64::INFINITY, f64::min);
     let lmax = lumas.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let lmean = lumas.iter().sum::<f64>() / lumas.len() as f64;
     let drift = ((lmax - lmin) / lmean.max(1e-6)) * 100.0;
 
-    println!("=== #1053 carve_live (Wave 3: Real Flora Impostors + Sun Shadow Map + matsynth SNOW_WGSL) ===");
+    let mode_label = if flat_aces {
+        "Wave 4 Flat ACES Baseline (--flat-aces)"
+    } else if cinema_mode {
+        "Real-Video M1+M4+M9+M12 + LIVE PixSomaV2 (Quarter snow-calibrated sparse) + FPCINE01 AlpineSnowDaylight"
+    } else {
+        "Real-Video M4+M9+M12 + ACES Filmic"
+    };
+    println!("=== #1053 carve_live ({mode_label}) ===");
     println!("adapter: {} ({:?}) | timestamp_query={has_ts}", info.name, info.backend);
-    println!("optics (matsynth::snow SWALLOWS/ICE, rho={PACKED_RHO}, grain={PACKED_GRAIN_M}): omega=[{:.6}, {:.6}, {:.6}] exposure={EXPOSURE} (ACES Filmic hw sRGB)", omega[0], omega[1], omega[2]);
-    println!("startup bakes: sss_lut=64x64 ({}B) snow_tile=512x512 Rgba8x7mips ({}B, max_seam={max_seam:.6}m) | flora={flora_ms:.1}ms (SPRUCE: {sb0} bark tris, {sl0} leaves, outline_fill={:.1}%; FIR: {sb1} bark tris, {sl1} leaves, outline_fill={:.1}%; atlas={IMP_ATLAS_W}x{IMP_ATLAS_H}, ImpostorOutlineLut={lut_bytes}B) | trees={} | total_bake={bake_ms:.1}ms", sss_lut.len() * 2, snow_tile.len(), fill_spruce * 100.0, fill_fir * 100.0, trees.len());
-    println!("1920x1080 x {MOTION_FRAMES} moving frames (submit+poll wall, write_buffer+readback excluded): p50={wp50:.3}ms max={wmax:.3}ms (budget 16.67ms)");
+    println!("optics (matsynth::snow SWALLOWS/ICE, rho={PACKED_RHO}, grain={PACKED_GRAIN_M}): omega=[{:.6}, {:.6}, {:.6}] exposure={EXPOSURE}", omega[0], omega[1], omega[2]);
+    println!("startup bakes: sss_lut=64x64 ({}B) snow_tile=512x512 Rgba8x7mips ({}B, max_seam={max_seam:.6}m) | flora={flora_ms:.1}ms (SPRUCE: {sb0} bark tris, {sl0} leaves, outline_fill={:.1}%; FIR: {sb1} bark tris, {sl1} leaves, outline_fill={:.1}%; 8-strip empty-sky overdraw cut={strip_cut_pct:.1}%, atlas={IMP_ATLAS_W}x{IMP_ATLAS_H}, ImpostorOutlineLut={lut_bytes}B, strip_lut={}B) | trees={} | total_bake={bake_ms:.1}ms", sss_lut.len() * 2, snow_tile.len(), fill_spruce * 100.0, fill_fir * 100.0, strip_lut.len() * 16, trees.len());
+    println!("1920x1080 x {MOTION_FRAMES} moving frames (scene submit+poll wall): p50={wp50:.3}ms max={wmax:.3}ms (budget 16.67ms)");
     if !gpu_tot.is_empty() {
-        println!("GPU pass timestamps: shadow={sp50:.3}ms scene={scp50:.3}ms tonemap={tp50:.3}ms | sum_p50={gp50:.3}ms sum_max={gmax:.3}ms");
+        if cinema_mode {
+            let scene_ms = sp50 + scp50;
+            let ps_eff = if psp50 > 0.0 { psp50 } else { pixsoma_burst_ms };
+            let total_ms = scene_ms + ps_eff + cnp50;
+            let fps = if total_ms > 1e-6 { 1000.0 / total_ms } else { 0.0 };
+            println!(
+                "GPU pass timestamps (LIVE cinema chain): scene_ms={scene_ms:.3}ms (shadow={sp50:.3}ms + main={scp50:.3}ms) | pixsoma_ms={ps_eff:.3}ms (burst={pixsoma_burst_ms:.3}ms) | cinema_ms={cnp50:.3}ms (aux={cn_aux_p50:.3}ms + comp={cn_comp_p50:.3}ms) | total_ms={total_ms:.3}ms (max={gmax:.3}ms, {fps:.1} FPS)"
+            );
+            println!(
+                "real-video snow telemetry (f0 HDR): max_glint_hdr={max_glint_hdr:.2} (glint_px>2.5={glint_px_count}) | shadow B/R={shadow_br_ratio:.3} (>=1.25) | sunlit B/R={sunlit_br_ratio:.3} (<=1.05)"
+            );
+        } else {
+            println!("GPU pass timestamps: shadow={sp50:.3}ms scene={scp50:.3}ms tonemap={tp50:.3}ms | sum_p50={gp50:.3}ms sum_max={gmax:.3}ms");
+        }
     } else {
         println!("GPU pass timestamps: unavailable on adapter");
     }
     println!("temporal luma: min={lmin:.2} mean={lmean:.2} max={lmax:.2} drift={drift:.3}%");
     println!("saved: f0={live_out} f12={}", live_out.replace(".png", "_f12.png"));
-    if pixsoma_check {
+    if pixsoma_check || cinema_mode {
         let gbuf_bytes = (LIVE_W as usize) * (LIVE_H as usize) * std::mem::size_of::<PixSomaSurfaceCompact>();
         let hdr_bytes = (LIVE_W as usize) * (LIVE_H as usize) * 8;
-        println!("pixsoma_v2 contract: hdr=Rgba16Float ({hdr_bytes}B) surface_compact={}B/px ({gbuf_bytes}B, SURFACE_FLAG_SSS_SNOW={SURFACE_FLAG_SSS_SNOW})", std::mem::size_of::<PixSomaSurfaceCompact>());
+        // Read back 2 real 1-px probe rows from Rgba32Uint MRT: sky (y=40, x=20) & snow (y=850, x=960).
+        let probe_row_bytes = 256u64;
+        let probe_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pixsoma_probe"),
+            size: probe_row_bytes * 2,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pixsoma_probe_copy") });
+        for (i, (px, py)) in [(20u32, 40u32), (960u32, 850u32)].into_iter().enumerate() {
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo { texture: &surf_tex, mip_level: 0, origin: wgpu::Origin3d { x: px, y: py, z: 0 }, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &probe_buf,
+                    layout: wgpu::TexelCopyBufferLayout { offset: i as u64 * probe_row_bytes, bytes_per_row: Some(probe_row_bytes as u32), rows_per_image: Some(1) },
+                },
+                wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            );
+        }
+        queue.submit(Some(enc.finish()));
+        let slice = probe_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        rx.recv().expect("probe channel").expect("probe map");
+        let view = slice.get_mapped_range().expect("probe range");
+        let read_u32x4 = |off: usize| -> [u32; 4] {
+            [
+                u32::from_le_bytes(view[off..off + 4].try_into().expect("w0")),
+                u32::from_le_bytes(view[off + 4..off + 8].try_into().expect("w1")),
+                u32::from_le_bytes(view[off + 8..off + 12].try_into().expect("w2")),
+                u32::from_le_bytes(view[off + 12..off + 16].try_into().expect("w3")),
+            ]
+        };
+        let sky = read_u32x4(0);
+        let snow = read_u32x4(256);
+        drop(view);
+        probe_buf.unmap();
+        let decode_oct = |p: u32| -> Vec3 {
+            let ox = ((p & 0xffff) as i16 as f32 / 32767.0).clamp(-1.0, 1.0);
+            let oy = (((p >> 16) & 0xffff) as i16 as f32 / 32767.0).clamp(-1.0, 1.0);
+            let z = 1.0 - ox.abs() - oy.abs();
+            let (mut x, mut y) = (ox, oy);
+            if z < 0.0 {
+                let tx = x;
+                x = (1.0 - oy.abs()) * if tx >= 0.0 { 1.0 } else { -1.0 };
+                y = (1.0 - tx.abs()) * if oy >= 0.0 { 1.0 } else { -1.0 };
+            }
+            let v = Vec3::new(x, y, z);
+            if v.length_squared() > 1e-8 { v.normalize() } else { Vec3::Y }
+        };
+        let decode_rgb9e5 = |p: u32| -> [f32; 3] {
+            let exp_s = ((p >> 27) & 0x1f) as i32;
+            let scale = (2.0_f32).powi(exp_s - 24);
+            [(p & 0x1ff) as f32 * scale, ((p >> 9) & 0x1ff) as f32 * scale, ((p >> 18) & 0x1ff) as f32 * scale]
+        };
+        let sky_d = half::f16::from_bits((sky[3] & 0xffff) as u16).to_f32();
+        let snow_d = half::f16::from_bits((snow[3] & 0xffff) as u16).to_f32();
+        let snow_flags = (snow[3] >> 16) & 0xfff;
+        let snow_n = decode_oct(snow[0]);
+        let snow_alb = decode_rgb9e5(snow[1]);
+        println!(
+            "pixsoma_v2 MRT LIVE: hdr=Rgba16Float ({hdr_bytes}B) surf=Rgba32Uint {}B/px ({gbuf_bytes}B) | sky_d={sky_d:.2} (<0={}) | snow_d={snow_d:.2} flags={snow_flags} n=({:.2},{:.2},{:.2}) alb=({:.2},{:.2},{:.2})",
+            std::mem::size_of::<PixSomaSurfaceCompact>(),
+            sky_d < 0.0,
+            snow_n.x, snow_n.y, snow_n.z,
+            snow_alb[0], snow_alb[1], snow_alb[2],
+        );
+        assert!(sky_d < 0.0, "expected sky depth_f16 < 0.0, got {sky_d}");
+        assert!(snow_d > 0.0, "expected snow depth_f16 > 0.0, got {snow_d}");
+        assert_ne!(snow_flags & SURFACE_FLAG_SSS_SNOW, 0, "expected SURFACE_FLAG_SSS_SNOW bit on snow pixel");
+        assert!(snow_n.y > 0.65, "expected decoded snow normal +Y (matches denoiser.rs oct layout), got {snow_n:?}");
+        assert!(snow_alb.iter().all(|&c| c > 0.5), "expected bright RGB9E5 snow albedo, got {snow_alb:?}");
     }
 
     if let Some(rp) = ref_path {
@@ -1750,5 +2570,52 @@ fn main() {
         } else {
             println!("external ref compare skipped: {rp} not found");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alpine_cinema_cartridge_validates_12432b_roundtrip() {
+        let (cart, cfg, glare) = build_alpine_cinema_stock();
+        let bytes = cart.to_bytes().expect("FPCINE01 encode");
+        assert_eq!(bytes.len(), CINEMA_CARTRIDGE_BYTES);
+        assert_eq!(bytes.len(), 12_432);
+        let decoded = CinemaStockCartridge::from_bytes(&bytes).expect("FPCINE01 decode");
+        assert_eq!(decoded.name, cart.name);
+        assert!(cfg.lut_blend > 0.0 && glare.scatter_fraction() > 0.0);
+    }
+
+    #[test]
+    fn surface_compact_abi_matches_foreplay_render() {
+        assert_eq!(
+            std::mem::size_of::<PixSomaSurfaceCompact>(),
+            std::mem::size_of::<PixSomaV2SurfaceCompact>()
+        );
+        assert_eq!(std::mem::size_of::<PixSomaSurfaceCompact>(), 16);
+    }
+
+    #[test]
+    fn zero_drift_pixsoma_weights_have_clean_head() {
+        let w = build_zero_drift_pixsoma_weights();
+        assert_eq!(w.vec4_data.len(), 342);
+        assert!(w.vec4_data[316..342].iter().all(|row| *row == [0.0; 4]));
+        // Stem and depthwise organ weights remain active so the full compute path executes.
+        assert!(w.vec4_data[0..316].iter().any(|row| row.iter().any(|&v| v != 0.0)));
+    }
+
+    #[test]
+    fn snow_shader_contains_m4_m9_m12_moonshots_and_uniforms_toggle() {
+        let wgsl = build_snow_wgsl();
+        assert!(wgsl.contains("voronoi_clump_grad"));
+        assert!(wgsl.contains("ice_crystal_glint"));
+        assert!(wgsl.contains("apply_aerial_perspective"));
+        assert!(wgsl.contains("micro_shadow"));
+        let u_rv = build_carve_uniforms(LIVE_W, LIVE_H, 0.0, 0.0, true);
+        let u_flat = build_carve_uniforms(LIVE_W, LIVE_H, 0.0, 0.0, false);
+        assert_eq!(u_rv.extra[2], 1.0);
+        assert_eq!(u_flat.extra[2], 0.0);
     }
 }

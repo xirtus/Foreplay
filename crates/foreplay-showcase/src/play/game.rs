@@ -2853,6 +2853,7 @@ mod tests {
         for spawn in ["soccer", "hacky", "hockey", "roller"].into_iter().filter(|s| s.contains(&only)) {
             let mut g = IslandGame::new(scene(), spawn);
             assert!(g.alive.games.all.iter().any(|g| g.name.starts_with(spawn)), "no place for {spawn}");
+            g.alive.games.wait_ready(g.avatar.pos);
             let mut t = 0.0;
             let body = super::super::people::GamePerson::named(super::super::people::PLAYER, 300).unwrap();
             g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
@@ -2870,10 +2871,15 @@ mod tests {
                 // After the ball; every few seconds a kick.
                 let ball = g.alive.games.ball().unwrap();
                 let to = (ball - g.avatar.pos).with_y(0.0);
+                // In a 3v3 ice hockey match AI skaters move at 5.6-7.2 m/s while jogging is 3.6 m/s:
+                // sprint (5.4 m/s) and look toward the play instead of staring sideways across mid-ice.
+                if spawn == "hockey" && to.length() > 0.2 {
+                    g.cam_yaw = to.x.atan2(-to.z);
+                }
                 let (f, r) = yaw_axes(g.cam_yaw);
                 let mv = if spawn != "hacky" && to.length() > 0.9 { Vec2::new(to.dot(r), to.dot(f)).normalize() } else { Vec2::ZERO };
                 let was = g.avatar.pos;
-                run(&mut g, 0.1, PlayInput { mv, fire: i % 20 < 5, ..Default::default() }, &mut t);
+                run(&mut g, 0.1, PlayInput { mv, sprint: spawn == "hockey", fire: i % 20 < 5, ..Default::default() }, &mut t);
                 sent += usize::from(g.alive.games.guest_kicked());
                 most = most.max(was.distance(g.avatar.pos));
                 assert!(g.combat.holstered);
@@ -2889,7 +2895,15 @@ mod tests {
             let from = g.avatar.pos;
             // To where there is room: boards and goals are all round.
             let field = g.alive.games.all.iter().find(|g| g.name.starts_with(spawn)).unwrap().field;
-            let to = (field.at - from).with_y(0.0);
+            let local = field.local(from);
+            let aim = if field.floor != crate::grounds::Floor::Grass && local.z.abs() > field.half.y - 3.0 && local.x.abs() < 2.5 {
+                // Behind a goal cage: skate laterally into the open corner lane instead of into the net.
+                let side = if local.x >= 0.0 { 1.0 } else { -1.0 };
+                field.frame().transform_point3(Vec3::new(side * (field.half.x - 2.5).max(1.0), 0.0, local.z.clamp(-field.half.y + 2.5, field.half.y - 2.5)))
+            } else {
+                field.at
+            };
+            let to = (aim - from).with_y(0.0);
             let (f, r) = yaw_axes(g.cam_yaw);
             let mv = if to.length() > 2.0 { Vec2::new(to.dot(r), to.dot(f)).normalize() } else { Vec2::NEG_Y };
             run(&mut g, 1.0, PlayInput { mv, ..Default::default() }, &mut t);

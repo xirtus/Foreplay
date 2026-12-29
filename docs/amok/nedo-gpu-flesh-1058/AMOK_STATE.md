@@ -1,0 +1,14 @@
+# AMOK State — `nedo-gpu-flesh-1058` (`#1070` + `#1058` Wave 5)
+
+- **Branch:** `gemini/nedo-gpu-flesh-1058` (stacked on [`PR #1180`](https://github.com/xirtus/Foreplay/pull/1180))
+- **Status:** **`COMPLETE — SHIP (0 P0 / 0 P1)`** (`9/9` unified verification gates PASS, `0` warnings in `foreplay-people`)
+- **Serial Spine (`S0`):** `crates/foreplay-people/src/lib.rs` exports `muscles_gpu::MovingMusclesBatchGpu` and `nedo_gpu::{NedoNetGpu, NedoClothBatchGpu}` under `#[cfg(feature = "gpu")]`.
+
+## Verified Final Results (Apple M5 Metal UMA; RTX 3070 unmeasured until x17 `#958`)
+
+| Slice | Subsystem | Before (Baseline / v1) | After (Wave 5 v2 Verified) | Speedup / Gain | Parity & Safety | Status |
+|---|---|---|---|---|---|---|
+| **W1 + R1** | `#1070` Real `NEDO0001` GPU Cloth (`NedoNetGpu` + `NedoClothBatchGpu`) | CPU NEON `1p = 10.426 ms` (`100p = 1,042.6 ms`); GPU v1 scalar `100p fwd = 113.995 ms`, `4-round = 451.988 ms` | `vec4` `BM=64,BN=64,BK=16` (`8,192 B` SRAM, `7/8` SB): `1p = 1.775 ms` TS (`2.451 ms` wall), **`100p fwd = 20.084 ms` TS**, **`100p 4-round = 81.975 ms` TS** | **`51.9x` vs CPU NEON** (`5.68x` vs v1 GPU fwd, `5.51x` vs v1 4-round) | `moves=0.00000000`, `dirs=1.02e-6`, `alpha=0.00000000`, `grad_rel=1.2e-7`, `E=-30.90%`, `pen=0.0000 mm` | **PASS** |
+| **W2** | `#1058` `ResidentFleshBatchGpu` `DualBone16` + M4 LOD + GPU Muscle Hook + `GameFleshBatch` | Legacy `30.6 MB/f`; Wave 4 `801,648 B/f`, `1.698 ms` TS; `2.320 ms` full-Hero | **`446,448 B/f`** (**`360,048 B/f`** w/ GPU muscles), **`0.973 ms` TS p50** (`p99 = 1.618 ms`, `20H/30M/50S`), `8/8` SB, `4,608 B` SRAM | **`85x` upload cut** vs legacy (`2.23x` vs Wave 4); **`2.38x`** LOD speedup (`406x` vs 1-core CPU) | `DualBone16 max=0.108-0.147 mm`; 30f Flesh `rms=0.420-0.899 mm`; `rigid_max=0.000000 mm` | **PASS** |
+| **W3 + R2** | `#1058` M6 Full Zero-CPU `MovingMusclesBatchGpu` + GPU `MuscleRig::read_at` | CPU `100p = 48.566 ms`; GPU v1 `2.661 ms` (`stretch=0.0547`, `NO-GO`) | `BoneAffine` + `f32` weights + pure-reg `l0..l13` + `11` barriers (`10,768 B` SRAM, `8/8` SB): **`0.9964 ms` TS p50** (`p99 = 1.0345 ms`) | **`48.74x` vs CPU** (`2.67x` vs v1 GPU) | `stretch=0.005170` (`10.6x`), `effort=0.001378` (`13.0x`), `thick=0.006051` (`10.2x`), **`GO`** | **PASS** |
+| **W4** | `#1058` Kintsugi `Hanger::hang_multigrid` | Baseline `0.030 m`: `9,143.4 / 13,506.4 ms` (`hanger_bench`: `10,878.4 / 13,674.0 ms`); prior M3: `13` crossings (`NO-GO`) | Promoted `0.060 m / 600 Hz / down=20 / still=3..6 / refine=3` + `down_cache` + KE early-out: **`1,171.3 / 1,691.8 ms`** (`779.8 / 1,121.1 ms` quiet; `hanger_bench`: `1,354.2 / 2,164.4 ms`) | **`7.81x-8.03x` first**, **`6.32x-7.98x` swap** | **`0/0` crossings** across all `18/18` sweep points & outfits; `1,312` verts vs `1,382` baseline | **PASS (PARTIAL)** |

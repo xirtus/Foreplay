@@ -29,6 +29,13 @@ const MAX_EVENT_WEIGHT: f32 = 7.0;
 /// Popcount threshold at which a patron's 64-bit Bloom filter rolls to avoid saturation.
 const BLOOM_ROLL_BITS: u32 = 32;
 
+/// Topic bitflag in [`RumorSlot::topic_hash_u16`] marking `What::Flirted`.
+pub const TOPIC_FLAG_FLIRT: u16 = 0x8000;
+/// Topic bitflag in [`RumorSlot::topic_hash_u16`] marking danger/crime events.
+pub const TOPIC_FLAG_DANGER: u16 = 0x4000;
+/// Topic bitflag in [`RumorSlot::topic_hash_u16`] marking high-salience (`weight >= 4.0`) events.
+pub const TOPIC_FLAG_MAJOR: u16 = 0x2000;
+
 /// Compact 16-byte cached rumor record. Reads never dereference `book.events[e]`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -79,8 +86,28 @@ impl RumorSlot {
     /// Construct a slot directly from chronicle metadata (computed once on write).
     #[inline]
     pub fn from_event(event_id: EventId, what: What, timestamp_s: f32, origin_who: u32) -> Self {
-        let salience = (what.weight() / MAX_EVENT_WEIGHT).clamp(0.0, 1.0);
-        let topic = hash_topic_u16(what as u16, origin_who);
+        let weight = what.weight();
+        let salience = (weight / MAX_EVENT_WEIGHT).clamp(0.0, 1.0);
+        let mut flags = 0u16;
+        if what == What::Flirted {
+            flags |= TOPIC_FLAG_FLIRT;
+        }
+        if matches!(
+            what,
+            What::Mugged
+                | What::FoughtOffMugger
+                | What::Threatened
+                | What::Fought
+                | What::Mauled
+                | What::Scared
+                | What::ShotByMistake
+        ) {
+            flags |= TOPIC_FLAG_DANGER;
+        }
+        if weight >= 4.0 {
+            flags |= TOPIC_FLAG_MAJOR;
+        }
+        let topic = (hash_topic_u16(what as u16, origin_who) & 0x1FFF) | flags;
         Self::new(event_id, salience, topic, timestamp_s, origin_who)
     }
 
@@ -309,6 +336,53 @@ impl VenueRumorRing {
 
         self.slots[victim_idx] = rumor;
         self.set_cursor_and_min((victim_idx + 1) & (RING_SLOTS - 1), victim_idx);
+        self.rebuild_meta();
+        true
+    }
+
+    /// Post a rumor comparing decayed effective salience at `now_s` when full so
+    /// fresh rumors (including `What::Flirted` and fresh crimes) can replace stale
+    /// older slots instead of being permanently blocked by Day-1 entries.
+    #[inline]
+    pub fn post_decayed(&mut self, rumor: RumorSlot, now_s: f32, half_life_s: f32) -> bool {
+        if rumor.is_empty() {
+            return false;
+        }
+        let n = self.count as usize;
+        if n < RING_SLOTS {
+            return self.post(rumor);
+        }
+        let bits = RumorSlot::bloom_bits_for(rumor.event_id);
+        if (self.bloom & bits) == bits {
+            for i in 0..n {
+                let s = self.slots[i];
+                if s.event_id == rumor.event_id {
+                    if rumor.salience_u16 > s.salience_u16
+                        || (rumor.salience_u16 == s.salience_u16 && rumor.timestamp_s > s.timestamp_s)
+                    {
+                        self.slots[i] = rumor;
+                        self.rebuild_meta();
+                    }
+                    return false;
+                }
+            }
+        }
+        let u_q8_scale = 256.0 / half_life_s.max(1.0);
+        let in_score = rumor.effective_salience_key_scaled(now_s, u_q8_scale);
+        let mut victim = 0usize;
+        let mut min_score = self.slots[0].effective_salience_key_scaled(now_s, u_q8_scale);
+        for i in 1..RING_SLOTS {
+            let sc = self.slots[i].effective_salience_key_scaled(now_s, u_q8_scale);
+            if sc < min_score || (sc == min_score && self.slots[i].timestamp_s < self.slots[victim].timestamp_s) {
+                min_score = sc;
+                victim = i;
+            }
+        }
+        if in_score <= min_score {
+            return false;
+        }
+        self.slots[victim] = rumor;
+        self.set_cursor_and_min((victim + 1) & (RING_SLOTS - 1), victim);
         self.rebuild_meta();
         true
     }
@@ -557,7 +631,7 @@ impl VenueRumorRing {
     }
 }
 
-/// Compact 24-byte per-citizen rumor state paired with [`CityRumorBoard`].
+/// Compact per-citizen rumor state paired with [`CityRumorBoard`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PatronRumorState {
@@ -565,6 +639,9 @@ pub struct PatronRumorState {
     pub bloom: u64,
     /// Hottest / most recently learned rumor this patron carries into venues.
     pub top: RumorSlot,
+    /// Dedicated most-recent `What::Flirted` rumor so stale high-salience stories
+    /// can never silently evict romantic gossip.
+    pub recent_flirt: RumorSlot,
 }
 
 impl PatronRumorState {
@@ -578,9 +655,14 @@ impl PatronRumorState {
         let mut bloom = self.bloom;
         // Keep the citizen's Bloom crisp across multi-day runs (prevents all-ones saturation).
         if bloom.count_ones() >= BLOOM_ROLL_BITS {
-            bloom = self.top.bloom_bits();
+            bloom = self.top.bloom_bits() | self.recent_flirt.bloom_bits();
         }
         self.bloom = bloom | slot_bits;
+        if (slot.topic_hash_u16 & TOPIC_FLAG_FLIRT) != 0
+            && (self.recent_flirt.is_empty() || slot.timestamp_s >= self.recent_flirt.timestamp_s)
+        {
+            self.recent_flirt = slot;
+        }
         if self.top.is_empty() || slot.salience_u16 >= self.top.salience_u16 {
             self.top = slot;
         }
@@ -596,12 +678,50 @@ impl PatronRumorState {
         let slot_bits = RumorSlot::bloom_bits_for(slot.event_id);
         let mut bloom = self.bloom;
         if bloom.count_ones() >= BLOOM_ROLL_BITS {
-            bloom = self.top.bloom_bits();
+            bloom = self.top.bloom_bits() | self.recent_flirt.bloom_bits();
         }
         self.bloom = bloom | slot_bits;
+        if (slot.topic_hash_u16 & TOPIC_FLAG_FLIRT) != 0
+            && (self.recent_flirt.is_empty() || slot.timestamp_s >= self.recent_flirt.timestamp_s)
+        {
+            self.recent_flirt = slot;
+        }
         if self.top.is_empty()
             || slot.salience_u16 >= self.top.salience_u16
             || (slot.salience_u16 >= 45_000 && slot.timestamp_s >= self.top.timestamp_s)
+        {
+            self.top = slot;
+        }
+    }
+
+    /// Record a newly heard rumor comparing decayed effective salience at `now_s`
+    /// so stale Day-1 events never permanently shadow fresher stories or flirts.
+    #[inline]
+    pub fn record_learned_at(&mut self, slot: RumorSlot, now_s: f32, half_life_s: f32) {
+        if slot.is_empty() {
+            return;
+        }
+        let slot_bits = RumorSlot::bloom_bits_for(slot.event_id);
+        let mut bloom = self.bloom;
+        if bloom.count_ones() >= BLOOM_ROLL_BITS {
+            bloom = self.top.bloom_bits() | self.recent_flirt.bloom_bits();
+        }
+        self.bloom = bloom | slot_bits;
+        if (slot.topic_hash_u16 & TOPIC_FLAG_FLIRT) != 0
+            && (self.recent_flirt.is_empty() || slot.timestamp_s >= self.recent_flirt.timestamp_s)
+        {
+            self.recent_flirt = slot;
+        }
+        if self.top.is_empty() {
+            self.top = slot;
+            return;
+        }
+        let u_q8_scale = 256.0 / half_life_s.max(1.0);
+        let new_eff = slot.effective_salience_key_scaled(now_s, u_q8_scale);
+        let cur_eff = self.top.effective_salience_key_scaled(now_s, u_q8_scale);
+        if new_eff >= cur_eff
+            || ((slot.topic_hash_u16 & (TOPIC_FLAG_FLIRT | TOPIC_FLAG_DANGER)) != 0
+                && slot.timestamp_s >= self.top.timestamp_s)
         {
             self.top = slot;
         }
@@ -665,7 +785,11 @@ impl CityRumorBoard {
         let Some(ring) = self.rings.get_mut(venue) else {
             return false;
         };
-        ring.post(RumorSlot::from_event(event_id, what, timestamp_s, origin_who))
+        ring.post_decayed(
+            RumorSlot::from_event(event_id, what, timestamp_s, origin_who),
+            timestamp_s,
+            DEFAULT_HALF_LIFE_S,
+        )
     }
 
     /// Patron enters `venue` and drops their top rumor into the venue ring in O(1).
@@ -707,6 +831,35 @@ impl CityRumorBoard {
             return 0;
         };
         ring.sample_for_patron(patron_bloom, now_s, half_life_s, max_take, out)
+    }
+
+    /// Fused O(1) venue enter+exit exchange in one ring lookup: posts `patron_top`
+    /// (if non-empty) and samples up to `max_take` novel rumors for `patron_bloom`.
+    #[inline]
+    pub fn exchange(
+        &mut self,
+        venue: usize,
+        patron_top: Option<RumorSlot>,
+        patron_bloom: u64,
+        now_s: f32,
+        half_life_s: f32,
+        max_take: usize,
+        out: &mut [RumorSlot],
+    ) -> (bool, usize) {
+        let Some(ring) = self.rings.get_mut(venue) else {
+            return (false, 0);
+        };
+        let mut posted = false;
+        if let Some(mut rumor) = patron_top
+            && !rumor.is_empty()
+        {
+            if rumor.timestamp_s <= 0.0 && now_s > 0.0 {
+                rumor.timestamp_s = now_s;
+            }
+            posted = ring.post_decayed(rumor, now_s, half_life_s);
+        }
+        let got = ring.sample_for_patron(patron_bloom, now_s, half_life_s, max_take, out);
+        (posted, got)
     }
 
     /// Decay and prune every venue ring. Returns total slots removed.
@@ -1311,6 +1464,7 @@ mod tests {
         let mut a = PatronRumorState {
             bloom: crime.bloom_bits(),
             top: crime,
+            recent_flirt: RumorSlot::EMPTY,
         };
         let mut b = PatronRumorState::default();
         let mut c = PatronRumorState::default();

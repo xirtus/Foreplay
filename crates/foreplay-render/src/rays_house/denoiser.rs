@@ -34,9 +34,9 @@ use crate::gaussian_causal_splats::{
 };
 use crate::gpu_pathtracer::GpuPathCamera;
 use crate::rays_house::backend::{RayQueryDesc, trace_snapshot_cpu};
-use crate::rays_house::reference_pt::{
-    ReferencePathTracer, ReferencePtConfig, compute_linear_hdr_metrics,
-};
+use crate::rays_house::reference_pt::{ReferencePathTracer, ReferencePtConfig};
+#[cfg(test)]
+use crate::rays_house::reference_pt::compute_linear_hdr_metrics;
 use crate::rays_house::scene_contract::GpuSceneContract;
 use crate::rays_house::packed_surface::{
     PackedRaysHouseSurface, WGSL_PACKED_RAYS_HOUSE_SURFACE, WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC,
@@ -3778,22 +3778,226 @@ impl Default for PixSomaV2Uniforms {
     }
 }
 
-/// Error returned when a flat weight slice violates the exact
-/// [`PIXSOMA_V2_PARAM_COUNT`] (`1,368`-scalar) fused shader layout.
+/// Error returned when a weight slice or serialized binary payload violates the
+/// exact [`PIXSOMA_V2_PARAM_COUNT`] (`1,368`-scalar / `5,472 B`) fused shader layout
+/// or finite normal `f16`-range contract.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum PixSomaV2WeightsError {
     #[error("pixsoma v2 weight slice length mismatch: expected exactly {expected} scalars, got {actual}")]
     LengthMismatch { expected: usize, actual: usize },
+    #[error("pixsoma v2 weight byte length mismatch: expected exactly {expected} B, got {actual} B")]
+    ByteLengthMismatch { expected: usize, actual: usize },
+    #[error("pixsoma v2 weight scalar at index {index} is non-finite")]
+    NonFiniteScalar { index: usize },
+    #[error("pixsoma v2 weight scalar at index {index} exceeds finite f16 range (|v| > 65504.0)")]
+    OutOfRangeScalar { index: usize },
+    #[error("pixsoma v2 weight scalar at index {index} is subnormal (flushes to zero under GPU FTZ)")]
+    SubnormalScalar { index: usize },
+    #[error("pixsoma v2 weight buffer is all zeros")]
+    AllZeroPayload,
 }
+
+/// Exact serialized byte length of [`PixSomaV2Weights`] (`1,368 × 4 = 5,472 B <= 16 KiB`).
+pub const PIXSOMA_V2_WEIGHT_BYTES: usize = PIXSOMA_V2_PARAM_COUNT * 4;
 
 /// Hardware constant-memory `vec4<f32>` weight payload (`5,472 B <= 16 KiB`) for [`PixSomaV2GpuRunner`].
 /// Zero `f16` shader capability required — passes strict WebGPU `Capabilities::empty()` validation
 /// and hits Apple Silicon constant-cache broadcast with zero `unpack2x16float` ALU overhead.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PixSomaV2Weights {
     /// Aligned `vec4<f32>` weight vectors (`len == PIXSOMA_V2_WEIGHT_VEC4_COUNT`).
     pub vec4_data: Vec<[f32; 4]>,
 }
+
+/// Verified `5,472 B` (`1,368 × f32` IEEE-754 LE bit patterns) initial Open-HDR T4 checkpoint
+/// for `WGSL_PIXSOMA_V2_FUSED_TINY` (`#1054`).
+///
+/// Open-licensed training provenance (`OPEN_SOURCE_LICENSE_LEDGER.json`, `allowed_for_training: true`):
+/// - `Lez/wildrelight` (`CC-BY-4.0` — Lezhong Wang, Mehmet Onurcan Kaya, Siavash Bigdeli, Jeppe Revall Frisvad)
+/// - `iimmortall/S2R-HDR` (`CC-BY-4.0` — iimmortall)
+/// - `CaiYuanhao/HDR-GS` (`Apache-2.0` — CaiYuanhao et al.)
+///
+/// Known limitation of this initial T4 checkpoint: trained on `0.90x` synthetically darkened
+/// OpenEXR pairs (`target * 0.90 + noise`), baking in a `+10.3%..+11.4%` global exposure gain
+/// lift on clean neutral inputs and triggering `B5_sparse_seam: KILL` (`2.109` vs `<= 1.15` gate;
+/// `full` teacher `2.494`). Keep [`PixSomaV2Weights::deterministic_baseline`] as the default live
+/// runtime preset until the zero-bias (`target + noise`) T4 rerun completes.
+///
+/// SHA-256 of serialized `5,472 B` payload:
+/// `56d2973c97f5d244b06d79ee8356811d6ee573e04d625f9db387a2e32f8fa5e3`.
+const PIXSOMA_V2_OPEN_HDR_T4_BITS: [u32; PIXSOMA_V2_PARAM_COUNT] = [
+    0xBF00F4B4, 0xBEBED9E9, 0xBF016F47, 0x3E01E6B3, 0x3BFB64BE, 0xBDA07008, 0xBE01B450, 0xBC64FC21,
+    0x3DAC6F21, 0x3D3E6955, 0xBE157460, 0x3CF85FEC, 0xBD67860A, 0xBEEC1EE4, 0xBE2A1879, 0xBCA0A97A,
+    0xBCAFD641, 0x3E74C0EB, 0xBA5E00E6, 0x3DEADB58, 0x3DF5AC54, 0x3E706B99, 0x3EB2040D, 0x3D062307,
+    0x3C892E9F, 0xBE00D0F1, 0x3E2C86F3, 0xBD1ADF75, 0x3E110FB4, 0xBE36C70C, 0x3CA95414, 0x3DB762D0,
+    0x3E240E1F, 0xBD5700A6, 0x3DD3C28E, 0x3E1137ED, 0x3E24B537, 0xBDE258B8, 0x3E2BCC74, 0x3DCA0E8E,
+    0xBE4A94FB, 0xBE21CD0B, 0xBE18E967, 0x3BA8988F, 0x3E97AB76, 0xBD991FF4, 0x3DD63808, 0x3E8B2F24,
+    0x3D984BA6, 0xBD219D3E, 0xBDAA3E72, 0x3EA115CD, 0x3E3AE58B, 0x3E159365, 0xBCE5A43E, 0xBE004C73,
+    0x3E3A2867, 0x3D21E7AF, 0x3E824D3B, 0xBD4A8AE4, 0x3E29A775, 0xBE29AB09, 0x3D6C8083, 0xBDDE6387,
+    0xBD0CC544, 0xBCEC9DA5, 0xBE1A5D0C, 0x3D85F690, 0x3D8D4326, 0x3E2E4451, 0x3CA7E4CF, 0x3DE604E7,
+    0xBC96F32A, 0xBE07F3BA, 0x3D22063A, 0x3D6E9342, 0xBDDE56E4, 0x3DA8D0B0, 0xBE24E032, 0xBE44060B,
+    0xBDFF788C, 0x3DBFE558, 0xBDC47C0C, 0xBB973484, 0x3E0D09CB, 0x3E23C75E, 0xBE0A1632, 0xBE438D38,
+    0x3E345E31, 0x3B5A0231, 0xBD94679D, 0xBE1D6E12, 0xBD946C46, 0x3DC7878D, 0x3E38B655, 0x3DAC3FCB,
+    0x3E211B62, 0x3DF85A9B, 0x3E523FAB, 0x3C5022ED, 0xBC0C5A9F, 0x3D4E6CF7, 0xBD1A3964, 0x3D4AB47A,
+    0x3DF541B8, 0x3D1CB6C4, 0xBDDCDC68, 0x3E267C8F, 0xBE2AE470, 0x3DC02A63, 0xBE1B8483, 0x3D3CC2C3,
+    0x3E15C17F, 0x3D06AF56, 0xBD3E338E, 0x3D8C910A, 0x3E556482, 0xBDF81773, 0x3E05C70A, 0xBDFB7E6A,
+    0xBE547095, 0x3BAE25CB, 0x3E308D4D, 0xBED6D941, 0xBE260433, 0x3E1B6755, 0x3E3CB6E3, 0x3DACC979,
+    0x3DBFC904, 0xBB4A794B, 0xBE1B7ACF, 0xBDC9986E, 0x3E14C7F7, 0x3E2A1BA3, 0xBD545F28, 0xBDDCE361,
+    0xBDE6BFF5, 0xBE53FEF4, 0xBDDB7DCC, 0xBD559CFD, 0xBCA210E7, 0xBD9B0422, 0xBE3B78F9, 0xBDAA1A44,
+    0xBCF2A573, 0xBC58E53B, 0xBDBC9B8E, 0xBE560A9F, 0xBD8AFE0D, 0xBDCDF281, 0x3D5A59B0, 0xBC8EC4A0,
+    0xBC841598, 0x3D0436C4, 0x3DE449D4, 0x3E2B591D, 0x3D39B00B, 0x3CDFEC30, 0x3D91E088, 0x3D00E18C,
+    0x3DC7849B, 0x3E09F72A, 0x3D137785, 0x3CD2D9F8, 0x3E067AB9, 0xBE072F29, 0xBDB379ED, 0xBDED01B0,
+    0x3D99B046, 0xBDB03AD8, 0xBE61A0D5, 0xBD0680E6, 0x3E61154F, 0xBCB52E5E, 0x3CA317DE, 0x3D9437AB,
+    0x3E155972, 0x3D881031, 0xBE52CA7E, 0x3DDCFC32, 0xBD2085C8, 0xBE01CF6A, 0x3DCA2DFA, 0xBBCF1582,
+    0x3DC52987, 0x3E434631, 0x3D89C606, 0x3D9C8692, 0x3E9A0102, 0x3DD00544, 0xBE3D99B4, 0xBE6F5706,
+    0x3E304A20, 0x3DF34E72, 0xBD35122C, 0x3DE75019, 0x3E2E651D, 0xBD90D752, 0x3C5C99AC, 0x3D9AADA4,
+    0xBDD53767, 0x3E1CC5B6, 0x3D4558D1, 0xBE168686, 0x3E3FC2ED, 0x3E7792A5, 0x3CC3A7F3, 0x3D3FA310,
+    0x3D8EF220, 0x3DA542AC, 0x3E2A2D07, 0xBE3230D1, 0x3E74172C, 0x3D850C69, 0xBCFDB0E0, 0x3DEA6B65,
+    0xBDE36116, 0x3CDFFA84, 0xBE102FD5, 0xBE8C02D1, 0xBF1D3119, 0xBDFB2574, 0xBE0C3389, 0x3DFE9991,
+    0x3DA88BD1, 0xBD848371, 0xBD67D9A0, 0xBDB9E612, 0x3DF80068, 0xBD79D0BE, 0x3E00095B, 0xBD969127,
+    0x3E2D339B, 0xBB1B3A1F, 0xBE2CC1C3, 0xBE36CB1B, 0xBDD74D78, 0xBE0200C0, 0xBE398181, 0x3D62B9D1,
+    0xBD888646, 0x3CBB412A, 0xBD21CB75, 0xBDB17A87, 0xBC94690C, 0x3D5C9094, 0x3E15DCC7, 0xBDE06A66,
+    0x3DBFF125, 0xBE3A8E08, 0xBC92BAD4, 0x3C99838E, 0x3E085F52, 0xBE45C675, 0xBE1157C0, 0xBE3336B3,
+    0xBE4412A4, 0x3E009070, 0x3D8625C2, 0xBCF2AA30, 0x3E67372E, 0x3E3CC085, 0x3DACE639, 0xBDB5FEE4,
+    0x3E05163E, 0xBE433E97, 0xBD39F67C, 0xBA90FAE6, 0xBDD4D4C4, 0xBC8F029B, 0xBDB57EAC, 0xBE258909,
+    0xBCF84F1B, 0x3DF1CA34, 0xBD883EA7, 0x3C84E50F, 0xBDA7E633, 0x3E327568, 0xBD2FB12B, 0xBD6BCB20,
+    0xBDFAE561, 0x3E24ECB2, 0x3D0CA75A, 0x3DB554A3, 0x3CA15196, 0xBE0539D8, 0x3DE10712, 0x3DEBB467,
+    0x3E80F368, 0x3DDC5773, 0x3E8BFA31, 0x3D9CDD5E, 0x3D6D0215, 0xBE43C47F, 0x3D8CDCD8, 0x3E31EB59,
+    0x3DF0E4F9, 0xBDBA23CF, 0x3DA8CE32, 0x3DA9EB28, 0xBDB40671, 0x3DA61E5C, 0xBBDD6DC0, 0xBD247D81,
+    0x3E2552C0, 0x3CDF53B3, 0xBD7E658E, 0x3C9BB758, 0x3DA69CCA, 0x3C1740BB, 0x3E116E4F, 0xBD1AAA73,
+    0xBD84FE96, 0xBE0E3F23, 0xBE074F82, 0xBE9CA4FA, 0xBE8D593A, 0xBD0CA379, 0xBD9B4B67, 0x3E1BFAC6,
+    0xBDE10A6B, 0x3E3BB7EC, 0x3CB70A7F, 0x3DF1365A, 0xBE489856, 0xBBA3AE27, 0x3D1B3953, 0xBD21A55E,
+    0xBD7580C7, 0xBDE240F7, 0x3E499B5A, 0x3DBD61C3, 0x3C651A9F, 0x3D4AC6D8, 0x3CDCBDE8, 0x3CA15659,
+    0xBDD99016, 0x3CA72103, 0x3E478A67, 0x3C1F1F03, 0x3DAD7A29, 0x3E33EC8D, 0xBE2FFD47, 0xBD774D39,
+    0x3E226ABC, 0x3E1E1861, 0xBC65F005, 0xBB7511A0, 0x3DC67F37, 0xBE140355, 0xBCA37DEA, 0x3DA74855,
+    0xBE16A7EC, 0x3E61E566, 0xBDAF1F97, 0xBE190783, 0x3E115FF3, 0xBBC3946E, 0xBE503E41, 0xBE5500C6,
+    0xBDDCAF06, 0x3D8770EC, 0xBD675D41, 0xBD9B2FF0, 0xBCDA80ED, 0x3D6FBD48, 0xBD2ACBB1, 0x3E303520,
+    0xBD3CE8B2, 0x3C43D04D, 0xBD8961B3, 0x3DA9B70D, 0x3E15A820, 0x3CF1D075, 0x3DE598D6, 0x3DDD52A7,
+    0xBD04DCE7, 0x3D6D4A94, 0xBABEA4B3, 0x3E07C185, 0x3E2E0D5C, 0x3DBFB2BA, 0x3D2E6B58, 0xBE510498,
+    0x3E0C3F18, 0xBDE866DD, 0x3D6EEBD4, 0x3DAF4A34, 0xBDEB72C4, 0xBE2A159C, 0xBD73F31D, 0xBD192E69,
+    0x3C97FB2A, 0xBE193599, 0xBC339076, 0xBC1160A3, 0x3E072BB5, 0x3DAC33E0, 0x3DFD569E, 0xBDEA9967,
+    0xBE30398D, 0xBE18697F, 0xBEB24E60, 0xBE88E388, 0x3D86BCB3, 0x3E55AC36, 0xBE9647B5, 0xBC9184DD,
+    0xBE815105, 0xBE61FEFB, 0x3CAC99CA, 0xBD8D2A8F, 0xBE290415, 0xBE2BD2D9, 0x3E36B198, 0xBDD8E145,
+    0x3DC83DAF, 0xBE367738, 0x3E2E1383, 0x3E44A2D2, 0xBD65C91D, 0xBC3B94AC, 0x3DCC58D6, 0x3E764ACA,
+    0x3E084D30, 0x3DE808F9, 0x3E85D076, 0xBE8A4042, 0x3E3B5115, 0xBEA0B2B1, 0xBE505F09, 0x3D96E6F0,
+    0xBE39F576, 0xBD531D5C, 0x3D02EA47, 0xBCFE69D3, 0xBE6750DE, 0x3D9AFDE5, 0xBDC2AB84, 0x3E33E86D,
+    0x3E544A71, 0xBDC83065, 0xBE6D4741, 0xBD263217, 0x3D663699, 0x3E8645A3, 0x3E89B908, 0x3E7B6A27,
+    0xBE261F73, 0xBE7FF95F, 0x3E14EB32, 0x3E8FAAAC, 0xBDA37EA4, 0x3DACEBD7, 0x3DCE0A2C, 0xBE8E0555,
+    0x3E99621E, 0xBE953376, 0xBE2DF26C, 0x39C3AC17, 0xBD60F913, 0xBE88C71A, 0xBE20F681, 0x3E8E26CB,
+    0xBE489857, 0x3DAA9CF7, 0xBC073471, 0xBE87CDB0, 0xBD137F1D, 0xBDDF72F5, 0xBCC87864, 0xBDA66860,
+    0x3E4658DF, 0xBE7CDAF6, 0x3E2FB40D, 0x3E6DBD2A, 0x3DAC1914, 0xBE607505, 0xBE0CAB9C, 0x3E9399EC,
+    0x3E5C10AB, 0xBE9093D6, 0xBEA33B44, 0xBE220CCA, 0x3D91C618, 0x3BFE0F28, 0x3DE10F29, 0xBE7861B2,
+    0xBDC842C0, 0xBD076CE6, 0xBEA18D94, 0x3D6F70C3, 0x3E9427C2, 0xBB1CC32B, 0xBE3D9860, 0xBE221E14,
+    0xBE13241F, 0xBE5B87AA, 0xBD57ACFC, 0x3DCB77BB, 0x3E815304, 0x3E02BE96, 0xBD9BF061, 0x3E81B2EC,
+    0x3E712B5C, 0x3E52AADB, 0xBE782A60, 0x3E6C99A5, 0xBE256CC6, 0x3E19FB48, 0xBD8A8D27, 0xBDBBE14F,
+    0x3C80D043, 0xBE9EC522, 0xBDAE11B8, 0xBE61F9B4, 0xBE2B7A5E, 0xBEA0B1BD, 0xBCB801D7, 0x3E99A876,
+    0xBE5F02FF, 0x3E878FA1, 0xBEA5E490, 0x3D030060, 0x3E046D2B, 0x3CDD564C, 0xBE0736EF, 0x3E6FBFA7,
+    0x3D89300E, 0x3DC5F918, 0xBEADC5FC, 0xBE491C92, 0xBDBC3AD6, 0x3E88EDD9, 0x3DA6AF8B, 0xBE55DEB5,
+    0xBE8C7655, 0xBDED2856, 0x3E60AAA3, 0xBE677318, 0x3E630DFC, 0x3E44275C, 0x3C47C6B2, 0xBE8FD0EE,
+    0x3E85631A, 0x3E55EFEC, 0x3E05A385, 0x3E941759, 0x3E2D8CF8, 0xBD023815, 0xBE906D42, 0x3E3291B5,
+    0xBD071D20, 0x3E75F147, 0x3E61B7E3, 0x3E98D7E5, 0x3E2775B8, 0x3DF16185, 0x3E407A33, 0x3D2D1267,
+    0xBE51B64D, 0x3E033C9F, 0xBE1E4036, 0xBE21BD36, 0x3E4AE865, 0x3E024133, 0xBE88C70D, 0xBE4813BE,
+    0x3E14FDAD, 0x3DC21306, 0x3E199CB8, 0x3D174279, 0x3C7FAD74, 0x3E4D6041, 0x3E4A0382, 0xBDABD9C2,
+    0x3E163564, 0x3E59C5CE, 0xBE378234, 0x3E32BA17, 0xBE061AB0, 0x3DDEE4F8, 0x3E918FBA, 0x3CE23856,
+    0x3E31F61C, 0x3E73C978, 0x3E0CC503, 0xBE8A1CCD, 0xBE86EA7A, 0x3D85FBB6, 0x3CA5FBB6, 0x3E3DD48C,
+    0xBDEEEFF3, 0xBDAC42A8, 0xBE1E1276, 0xBD8C7C94, 0xBE65EFCF, 0xBE1D8FE5, 0xBDC25884, 0xBE7A243B,
+    0xBE251C84, 0x3D8327B1, 0xBE8A33C5, 0xBD09890C, 0x3E3D2724, 0xBD04A653, 0x3E375E98, 0xBD7D7FD2,
+    0xBE57CE81, 0xBD9E239A, 0xBDEDC12D, 0xBD77154A, 0x3C66B52C, 0x3D9AFA4F, 0xBE13F1F6, 0x3E47CA74,
+    0x3CA708F1, 0x3D4409AC, 0xBDA7FF1E, 0x3D2C6CD2, 0x3DD3B275, 0xBD5549A2, 0xBD91E5A9, 0xBC01997F,
+    0xBDFF464C, 0xBE3738A0, 0xBD96C6EB, 0xBE6081F0, 0x3D9EBD88, 0xBE270C47, 0xBD5FA3DE, 0x3E62193B,
+    0x3E7DE49A, 0x3C3EE927, 0xBE3028DB, 0x3E654401, 0xBD336808, 0xBE5537B8, 0x3DA779BA, 0xBE057E16,
+    0x3D0AC4CC, 0xBD44C476, 0x3E1A0645, 0x3E0EB925, 0x3E34EF18, 0xBD25B36D, 0xBD51D72E, 0x3E084CBF,
+    0x3E2F070C, 0x3E6E1494, 0x3DA4B044, 0xBE333734, 0xBE41E5A1, 0x3D7F874A, 0x3E0102DC, 0xBCB54104,
+    0x3D737EAF, 0x3D9A57FD, 0xBE0E5147, 0x3E4480D6, 0xBD4497F1, 0xBE86C250, 0xBE718A01, 0x3E74CB9A,
+    0x3E2724D1, 0xBDA26C0D, 0xBE50152E, 0x3D8726CA, 0x3DAC255E, 0xBE50975E, 0x3D98C21A, 0xBE6D188B,
+    0x3DD84F19, 0xBE5A6CC6, 0x3E3BEF72, 0xBE321E80, 0x3E5E5C5E, 0xBDB7110F, 0x3D2A48B5, 0xBE7B69CA,
+    0xBE67EA00, 0xBE522688, 0x3D78BAED, 0x3E40B085, 0xBD894F08, 0x3D22BCD5, 0xBE577F04, 0xBD29FB19,
+    0xBE6D7E0A, 0x3E6B6B08, 0x3E6F794C, 0x3B9A9BB4, 0x3CFFC89A, 0x3CDAC095, 0xBD24F450, 0xBD95FF90,
+    0xBD8FFAEE, 0x3DBB76BC, 0x3E004C2B, 0x3DEAD798, 0xBE6E924B, 0x3BA6F45C, 0xBD5DDEEE, 0xBCFD8777,
+    0x3DB6FB90, 0x3D7CD0E7, 0x3E3F59E4, 0x3D82E385, 0xBE6111E7, 0xBE2ED64E, 0x3E23A0E3, 0xBE2C50FF,
+    0x3DEBDAB2, 0xBE5593A2, 0xBE04B391, 0xBDAC1114, 0x3E2811FA, 0xBDD05659, 0xBE3695C0, 0x3DB00BBB,
+    0xBDDC488D, 0xBE47A2AE, 0x3E68190B, 0xBE5C16CA, 0x3DEAF6CC, 0xBE1AC815, 0xBDBE0EF7, 0x3DA4CFA3,
+    0xBE5C294F, 0xBD0E4DE3, 0xBE5E9140, 0xBE5938A2, 0x3E8A6B38, 0xBE85CB1E, 0x3DB88251, 0xBB6C4097,
+    0xBE4E26C9, 0x3DC3C7F0, 0xBE3628C2, 0x3D2CEE38, 0xBE57F0F6, 0x3E4B9790, 0x3C8E6ABA, 0x3E12B75E,
+    0xBE01ADD1, 0x3E8C47BD, 0x3E4442B7, 0x3DDC6AA5, 0x3DFC64FF, 0x3DEFF789, 0xBE53A571, 0xBD913EB0,
+    0x3D826CD8, 0xBE19977F, 0xBDA88259, 0x3D12E8AC, 0x3DD399DA, 0x3DB312FE, 0x3D9567D2, 0xBE4353EA,
+    0xBD063680, 0xBE6A691D, 0x3E02D14D, 0xBD697F87, 0xBDF78CE5, 0x3D0D528A, 0x3E191121, 0xBDFBA5A4,
+    0xBE857CD4, 0xBE059113, 0xBD3EDF7C, 0x3D9E4B05, 0x3D8576C4, 0x3DC650C6, 0x3E457F5D, 0xBD91F5A6,
+    0x3E084A50, 0x3E2A91E1, 0x3D17C55A, 0xBE5E57B2, 0x3DEE11F8, 0xBE627395, 0xBE3CC7C5, 0xBD8A0290,
+    0xBE99663D, 0x3BCC383F, 0x3E1ADDD9, 0x3E099793, 0x3CD072A9, 0x3CE16F7C, 0xBE377BDE, 0x3D8D39C7,
+    0xBE4B255A, 0x3E113765, 0xBDD498DD, 0x3E1B2010, 0xBDD57FCB, 0x3E7AA31F, 0x3D7CF033, 0xBC7CD227,
+    0xBE543FF5, 0xBE41D630, 0xBDCA046B, 0xBE4BD56F, 0x3DC4CEFB, 0xBDC96FD7, 0xBD4060D0, 0x3DEA6576,
+    0x3E280E1A, 0x3E34D27A, 0xBD75C9CE, 0xBE60B34A, 0x3D2A91F4, 0x3D8CB8E6, 0xBDBAD1DA, 0xBE85A98A,
+    0xBE4D622F, 0x3D347DDA, 0x3B583E7B, 0xBD511C14, 0x3D926B78, 0xBE45AF6A, 0x3E1E0777, 0xBD8CAF62,
+    0xBE39711C, 0x3E109F51, 0xBE2C87DF, 0x3D93AB92, 0xBE7EDC0D, 0x3C9486A0, 0x3C6197CE, 0x3DF9B41B,
+    0xBD643DD4, 0xBB88B9D4, 0xBBEC4DE6, 0xBCC4C337, 0xBC1E391C, 0xBAC158DB, 0xBC3853AD, 0xBA9D5010,
+    0xBD064DB3, 0xBAAB670A, 0x3C305080, 0xBD920CF4, 0xBC79F82E, 0xBD1CFB89, 0xBD6F9A28, 0xBD504255,
+    0x3D0BC631, 0xBD189143, 0xBD0E45A9, 0xBBA95C37, 0xBB076536, 0x3B1A7889, 0xBC404E09, 0xBC11F0A8,
+    0x3D2E9683, 0xBC3E60F9, 0xBB11EF32, 0xBD47E220, 0xBB8DB78B, 0x3CC9F2D0, 0xBC7B6E86, 0xBD3C8016,
+    0xBE8D2396, 0xBEB7CB42, 0x3E5D5845, 0xBE4E283D, 0x3EBDAA3F, 0xBE4940B4, 0x3DF86D7D, 0xBE4D5F91,
+    0x3E7F5DFA, 0x3E489CBA, 0xBD17129A, 0xBD6CFEB1, 0x3E838F15, 0x3E4DAE13, 0x3F00D43F, 0x3E371610,
+    0x3E8351B1, 0xBE1C6F34, 0x3D8BB5C8, 0xBE765BC0, 0xBE170B47, 0xBE5B2140, 0xBEC04F82, 0x3E0FB6B1,
+    0xBE657762, 0xBE287F51, 0x3EAB0CE3, 0x3DFCADB2, 0x3EA0CB18, 0xBE7AAE27, 0x3C92534F, 0x3D03C060,
+    0xBE0D882C, 0x3E073E79, 0x3E091BDF, 0xBE3737F4, 0xBC8E927D, 0x3DE3161A, 0x3EB98D6E, 0x3DCB09D6,
+    0x3D2BA52B, 0xBE4C9CE8, 0x3C81C1D5, 0xBE636B9E, 0xBDCD7DF0, 0xBD5CE8CA, 0xBE994F77, 0x3D1EC3C0,
+    0xBF019447, 0xBEB49B12, 0x3EF9E7B0, 0x3E47EAC6, 0x3EADE596, 0x3E8DB89D, 0x3F09408F, 0xBE7C3637,
+    0xBD76DBF2, 0x3ECB17A0, 0x3F233257, 0x3D1E68B3, 0x3F087F80, 0x3EF0EFE7, 0x3EE5022A, 0x3F08A7FD,
+    0x3DD5F27E, 0xBE1018F5, 0xBED74C9E, 0x3E239389, 0xBD7AA98E, 0xBE8D6891, 0xBE8322A7, 0xBF079A07,
+    0xBEB86557, 0xBD62C786, 0x3E8CBDF2, 0xBD00109D, 0xBB28D48F, 0xBE551A9A, 0x3DACD669, 0x3E0C6189,
+    0xBE1889ED, 0x3E906781, 0x3E3E2E7D, 0xBE9246B6, 0x3E2A65C6, 0x3E44126D, 0x3E2B311A, 0x3E12FF0F,
+    0x3E003C0C, 0xBE50F027, 0xBE8BD0D5, 0xBE1FDBF5, 0xBE961CEF, 0xBE42A5A0, 0xBDCC9F58, 0x3C550600,
+    0xBE23A58A, 0xBEB13663, 0x3F1DD8D7, 0xBE67BF15, 0x3E409C83, 0x3C556A12, 0x3E30533C, 0xBE87060A,
+    0x3D8D50BB, 0x3ED0D65B, 0x3DB3B4D9, 0xBE1A0254, 0x3EE37F35, 0x3EC1A6A9, 0x3EB25BDB, 0x3E868B1F,
+    0x3DB92414, 0xBEA42F01, 0xBD3551FA, 0xBD358F5C, 0xBEFC019C, 0xBE73D1D9, 0xBE1494CB, 0x3CB654C5,
+    0xBEA29F24, 0xBE785747, 0x3E3E33B7, 0xBD974917, 0x3E78D103, 0xBE1FB6CE, 0x3D2FFBFE, 0x3DCCBE46,
+    0x3E13F77C, 0xBE39F1E3, 0x3DF347B5, 0x3DE70F9F, 0x3E931384, 0xBDDBF72D, 0x3E688E4F, 0x3EB585DA,
+    0x3E155BDA, 0xBEC8EF25, 0xBF0C2115, 0x3E03F3A3, 0x3E3E1810, 0xBE2EA861, 0xBDDFADE0, 0xBED0B683,
+    0xBE9EFA02, 0xBDC21C9E, 0x3E62E8F4, 0x3D2D12B7, 0xBE36A0AE, 0xBE6B7AA0, 0xBD067A13, 0x3C5E9BC1,
+    0x3D820A85, 0xBE09C780, 0x3DBC86F8, 0xBE4CCB11, 0xBE5CA457, 0xBD02F991, 0x3E2CF41F, 0x3DE5A57E,
+    0xBE02C8C3, 0x3DAD5175, 0x3DCB7AE7, 0xBE045F74, 0xBD1222CA, 0x3D99AE22, 0x3DF996A2, 0xBCB4F418,
+    0xBEC6ACD4, 0xBEF4E5C6, 0x3EFD73B6, 0x3E403C30, 0x3E226261, 0x3E5F32CE, 0x3EB86E6F, 0xBD7D8989,
+    0xBDD39C69, 0xBC8A6ACD, 0x3E114DCC, 0xBE93E4B5, 0x3E80DF27, 0x3EA50BFE, 0x3F166AC4, 0x3E890986,
+    0x3DDB53EE, 0xBDA4CA51, 0xBE4B2FF3, 0x3B59304A, 0x3D6038B8, 0xBEEE55ED, 0xBEC6D4D5, 0xBE314528,
+    0xBEB1BAAE, 0x3E20E473, 0x3E195BE5, 0xBE0A6122, 0xBE291216, 0xBD21571A, 0xBDBC3206, 0xBE574207,
+    0x3E550966, 0x3E9EC6B6, 0x3E90049B, 0xBE1FC516, 0x3E4A8F83, 0xBDD95DCC, 0x3D86F02A, 0xBBB9B313,
+    0x3EA906F9, 0xBE0BD02E, 0xBDF15FAE, 0xBD87D28B, 0xBEF68371, 0x3D6FE079, 0xBE1728D8, 0x3E3383C3,
+    0x3E8FB72A, 0x3CD7639D, 0xBE8839C9, 0xBE146B42, 0xBD3B6F0E, 0x3E3BD634, 0xBE39E1C7, 0x3E3C8E62,
+    0x3D35500B, 0xBD916596, 0x3E2DB203, 0xBD8E775E, 0x3DA3FFF0, 0xBEAE3790, 0xBE06E275, 0xBC612189,
+    0xBE4F83AC, 0x3E3E9DB7, 0x3E20FA4A, 0x3D824B5A, 0x3E089186, 0x3DEAB457, 0x3CF04E5F, 0x3DB90B2C,
+    0x3F196AF1, 0x3D619BD9, 0x3E64070F, 0xBE2C449D, 0xBE1FADFB, 0xBC270EBC, 0xBE58A422, 0xBEAC45FA,
+    0xBE71DF90, 0x3F023503, 0xBE76956A, 0xBE980F9B, 0xBDEAD809, 0xBDDC9071, 0xBE3436A6, 0xBF192F29,
+    0x3E8BAB1D, 0x3E8A1B9F, 0x3F5883CF, 0xBE845FF7, 0xBEEC8101, 0x3F20EEF5, 0x3EAAB650, 0x3ECF31FF,
+    0x3C924463, 0xBDB6C535, 0xBE5183B7, 0x3E17898F, 0x3E028E12, 0x3DD1092A, 0xBE023F26, 0x3D1249F0,
+    0xBE905C3F, 0xBF074FA5, 0x3E91C93F, 0xBBCE8DE0, 0x3DBF3B67, 0xBE6B6F74, 0x3E571533, 0x3DB0F162,
+    0xBE6D95DA, 0x3D4196F5, 0xBEC67814, 0x3CC44866, 0x3EFB354B, 0xBE38A163, 0x3E546644, 0xBEBE29E2,
+    0x3DF9E32E, 0xBDE0FEFD, 0xBEBB523C, 0x3DD21C0C, 0x3EAB6BA9, 0x3E8856EB, 0x3C3A0457, 0x3E8A43D9,
+    0xBE95024A, 0xBEF79D50, 0xBDB1B964, 0x3E22419D, 0xBDDC5582, 0xBE8325D5, 0x3DDCCF12, 0xBD1F7E40,
+    0xBEC86E41, 0x3EB8E526, 0xBE6A876C, 0x3EEBBB82, 0x3EBC88CC, 0x3E26EFE3, 0x3E4FD6CE, 0xBE2DB057,
+    0x3DA2F6CB, 0x3E1F9DDA, 0xBDFDB180, 0xBDCDBCA9, 0xBE41B152, 0x3D991C0F, 0x3DABD0D2, 0x3CB9F7C2,
+    0xBD36AA26, 0x3C738984, 0xBE58744F, 0xBE09FB30, 0x3E24A5AE, 0xBE84EE7B, 0xBE732823, 0xBE4A2AED,
+    0xBD8DEC83, 0x3E9776A7, 0x3F1AFF1A, 0xBD907358, 0x3D9126C1, 0x3DC30F53, 0x3E1B18CC, 0x3E343067,
+    0x3EA895D1, 0xBD64702D, 0xBE9B7E92, 0x3DE690F0, 0xBDC9E100, 0xBE1618C9, 0xBE06A5B8, 0x3D8FE7F3,
+    0xBE63F06E, 0xBB9F8E93, 0x3DBED8CD, 0x3E4CAB32, 0x3DCCE400, 0xBE7D277F, 0xBE148E1A, 0xBD03FBE6,
+    0xBEC640F2, 0x3E99A0E1, 0x3E0F0556, 0x3E10E165, 0x3E44D778, 0x3E5092F2, 0x3E2209F8, 0x3D9F7EDE,
+    0x3E1DDDE3, 0xBD94E4D3, 0x3DA68C2A, 0x3DEAF626, 0xBE402429, 0x3D18D228, 0xBD35DE2E, 0xBE9ADAE0,
+    0xBDDFC9F9, 0x3ECC238F, 0xBE8662CA, 0xBE3A6239, 0xBE0E80D2, 0x3E11A8EE, 0xBD9FC6D7, 0x3D3BC153,
+    0x3DBE7FD0, 0xBD5E78E8, 0x3F2E9442, 0xBE8649A6, 0xBEC3BB52, 0x3EB02766, 0xBD548802, 0x3EE4C6F3,
+    0x3EAFD355, 0x3EC85308, 0x3F25EDF9, 0x3EA4B8CC, 0x3EAA4843, 0x3EB7E35A, 0xBDE45900, 0x3F1CCFFA,
+    0xBDF7E540, 0x3E439A08, 0x3DF59CDE, 0xBDAFD264, 0x3D7169EA, 0x3E4B6B55, 0x3E2672CC, 0x3D48140C,
+    0xBBD0ED93, 0xBBE2F2C1, 0xBBD3F43B, 0x3C32DC64, 0x3CC132A8, 0x3AAF782C, 0x3B2C09D7, 0xBB72CEBF,
+    0x3A858E99, 0x3C0966D4, 0x3BE1F29E, 0x3A54F2CD, 0x3CB5C45B, 0x3BCA9171, 0xBBA2D4C8, 0x3BFD9363,
+    0x3C0FC651, 0x3B9A9666, 0xBB3BC097, 0x3A03798B, 0x3CC29E0E, 0x3C586BC3, 0xBC0C4658, 0xBC8B0492,
+    0x3C54EC48, 0x3B9B3979, 0xBBEC7A4F, 0xBA91617B, 0x3C5E2E57, 0xBB58F557, 0xBB19F483, 0x3C3BD5D4,
+    0x3BD5CAD1, 0xBC3CD4F0, 0xBB56A4DC, 0xBA3C4C6E, 0x3C2AAEE5, 0xBB8799D9, 0xBB4B1A5D, 0xBCE12DA8,
+    0x3AD087A9, 0xBC3EDDF0, 0xB8EA7962, 0xBBEDB16A, 0x3CAF39C3, 0x3BE85595, 0xBB97B42A, 0x3B074381,
+    0xBC1726BF, 0xBC974C44, 0x3D51A3C9, 0x3BF445B3, 0x3D083FF4, 0x3C5FEA3D, 0x3CD1F45C, 0xBC02AF1B,
+    0xBC61BC06, 0xBB44CDBF, 0x3C80B2EB, 0x3CE6FEB0, 0x3CE0EDDA, 0x3C09AE28, 0x3E03BD3D, 0x3BB1ACB1,
+    0xBCF53D93, 0x3A2B7603, 0x3DE988C1, 0xBBE915EC, 0x3CB798C9, 0xB9B9DC00, 0x3CC23963, 0xBC9D40AD,
+    0xBC33B74B, 0x3D1ED09A, 0x3C8E857E, 0x3BFDF572, 0x3CC1C779, 0x3C41ED49, 0x3E18F822, 0x3C1E058D,
+    0xBCC33AFE, 0xBC5D4521, 0x3DB1A4CE, 0xB92A70A3, 0x3CA1EF1B, 0x3A1A2A06, 0x3CA870A6, 0xBCBF80B9,
+    0xBB96AB77, 0x3D166B81, 0x3BCD513D, 0xB8C887F4, 0x3CC1CF61, 0x3C9C1F43, 0x3E0EE1E2, 0x3C087EE8,
+    0x3B46A91F, 0x3B7AE353, 0x3B614E90, 0x00000000, 0x3D9A529F, 0x3DB6A58D, 0x3D97B1F4, 0x00000000,
+];
 
 impl PixSomaV2Weights {
     /// Pack `f32` weights (exact length [`PIXSOMA_V2_PARAM_COUNT`]) into aligned `vec4<f32>` rows.
@@ -3875,6 +4079,78 @@ impl PixSomaV2Weights {
         vals[1361] = 0.010;
         vals[1362] = -0.006;
         Self::from_f32_slice(&vals).expect("deterministic_baseline matches PIXSOMA_V2_PARAM_COUNT")
+    }
+
+    /// Decode exact `5,472 B` little-endian `<1368f` binary weight payload (`pixsoma_v2_fused_weights.bin`).
+    ///
+    /// Strictly rejects wrong lengths, non-finite (`NaN` / `±Inf`), subnormal (flushes to zero under GPU FTZ),
+    /// out-of-range (`|v| > 65_504.0`, preventing silent mutation on round-trip), and degenerate
+    /// all-zero (`±0.0`) payloads.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, PixSomaV2WeightsError> {
+        if bytes.len() != PIXSOMA_V2_WEIGHT_BYTES {
+            return Err(PixSomaV2WeightsError::ByteLengthMismatch {
+                expected: PIXSOMA_V2_WEIGHT_BYTES,
+                actual: bytes.len(),
+            });
+        }
+        let mut vec4_data = Vec::with_capacity(PIXSOMA_V2_WEIGHT_VEC4_COUNT);
+        let mut any_nonzero = false;
+        let mut row = [0.0_f32; 4];
+        for (index, chunk) in bytes.chunks_exact(4).enumerate() {
+            let v = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            if !v.is_finite() {
+                return Err(PixSomaV2WeightsError::NonFiniteScalar { index });
+            }
+            if v.is_subnormal() {
+                return Err(PixSomaV2WeightsError::SubnormalScalar { index });
+            }
+            if v.abs() > 65_504.0 {
+                return Err(PixSomaV2WeightsError::OutOfRangeScalar { index });
+            }
+            if v != 0.0 {
+                any_nonzero = true;
+            }
+            let lane = index & 3;
+            row[lane] = v;
+            if lane == 3 {
+                vec4_data.push(row);
+            }
+        }
+        if !any_nonzero {
+            return Err(PixSomaV2WeightsError::AllZeroPayload);
+        }
+        Ok(Self { vec4_data })
+    }
+
+    /// Serialize weights into exact `5,472 B` little-endian `<1368f` binary representation.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(PIXSOMA_V2_WEIGHT_BYTES);
+        for row in &self.vec4_data {
+            for &v in row {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// Embedded initial Open-HDR T4 trained weights (`5,472 B`, zero external file dependencies).
+    ///
+    /// Trained in clean FP32 on open-licensed linear-HDR OpenEXR pairs (`Lez/wildrelight` `CC-BY-4.0`,
+    /// `iimmortall/S2R-HDR` `CC-BY-4.0`, `CaiYuanhao/HDR-GS` `Apache-2.0`) aligned channel-for-channel
+    /// with [`WGSL_PIXSOMA_V2_FUSED_TINY`].
+    ///
+    /// **Caveat:** Because this initial T4 pass used `0.90x` synthetically darkened inputs, these
+    /// weights apply a `+10.3%..+11.4%` global exposure lift on clean neutral frames and triggered
+    /// `B5_sparse_seam: KILL` (`2.109` vs `<= 1.15`; `full` `2.494`). [`Self::deterministic_baseline`]
+    /// stays the default preset until the zero-bias T4 rerun completes.
+    #[must_use]
+    pub fn open_hdr_t4_trained() -> Self {
+        let mut vals = Vec::with_capacity(PIXSOMA_V2_PARAM_COUNT);
+        for &bits in &PIXSOMA_V2_OPEN_HDR_T4_BITS {
+            vals.push(f32::from_bits(bits));
+        }
+        Self::from_f32_slice(&vals).expect("open_hdr_t4_trained matches PIXSOMA_V2_PARAM_COUNT")
     }
 
     /// Exact byte size of the weight uniform buffer (`5,472 B <= 16 KiB`).
@@ -4648,6 +4924,213 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+/// Uniform block for [`WGSL_PIXSOMA_V2_PACK_EXTERNAL`] (`32 B`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct PixSomaV2PackExtUniforms {
+    /// `x = width`, `y = height`, `z = flags` (bit 0: `has_normal`, bit 1: `has_albedo`,
+    /// bit 2: `depth_is_ndc_01`, bit 3: `has_locked_ui_mask`), `w = reserved`.
+    dims_flags: [u32; 4],
+    /// `x = near_m`, `y = far_m` for standard-Z NDC `[0, 1]` perspective linearization.
+    depth_near_far: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<PixSomaV2PackExtUniforms>() == 32);
+
+/// Zero-readback GPU surface packer converting external `Rgba16Float` G-buffer/motion views,
+/// `R32Float`/`Depth32Float` depth views, and optional `R8Unorm` locked UI mask (matching
+/// `UnifiedResidentGpuHandles`) directly into `PixSomaV2SurfaceCompact` storage on GPU.
+pub const WGSL_PIXSOMA_V2_PACK_EXTERNAL: &str = r#"
+struct PackExtUniforms {
+    dims_flags: vec4<u32>,    // x = w, y = h, z = flags (1: normal, 2: albedo, 4: ndc_depth, 8: ui_mask), w = 0
+    depth_near_far: vec4<f32>, // x = near_m, y = far_m, z/w = 0
+};
+
+struct PixSomaV2SurfaceCompact {
+    normal_oct: u32,
+    albedo_rgb9e5: u32,
+    motion_f16x2: u32,
+    depth_flags_rough: u32,
+};
+
+@group(0) @binding(0) var<uniform> u: PackExtUniforms;
+@group(0) @binding(1) var depth_tex: texture_2d<f32>;
+@group(0) @binding(2) var motion_tex: texture_2d<f32>;
+@group(0) @binding(3) var normal_tex: texture_2d<f32>;
+@group(0) @binding(4) var albedo_tex: texture_2d<f32>;
+@group(0) @binding(5) var<storage, read_write> surfaces_out: array<PixSomaV2SurfaceCompact>;
+@group(0) @binding(6) var mask_tex: texture_2d<f32>;
+
+const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
+const F16_MAX_FINITE: f32 = 65504.0;
+
+fn sanitize_f(v: f32, fallback: f32) -> f32 {
+    return select(fallback, v, (v > -1e30) && (v < 1e30));
+}
+
+// Pure-u32 IEEE-754 binary32 -> binary16 encoder including subnormals
+// (passes strict Capabilities::empty() Naga validation).
+fn f32_to_f16_u16(val: f32) -> u32 {
+    let clamped = clamp(sanitize_f(val, 0.0), -F16_MAX_FINITE, F16_MAX_FINITE);
+    let bits = bitcast<u32>(clamped);
+    let sign = (bits >> 16u) & 0x8000u;
+    let exp_raw = i32((bits >> 23u) & 0xFFu) - 127;
+    let mant = bits & 0x007FFFFFu;
+    if (exp_raw < -24) {
+        return sign;
+    }
+    if (exp_raw < -14) {
+        let shift = u32(-14 - exp_raw);
+        let full_m = mant | 0x00800000u;
+        let sub_m = (full_m + (1u << (12u + shift))) >> (13u + shift);
+        return sign | min(sub_m, 0x03FFu);
+    }
+    if (exp_raw > 15) {
+        return sign | 0x7BFFu;
+    }
+    let h_exp = u32(exp_raw + 15) << 10u;
+    let h_mant = (mant + 0x00001000u) >> 13u;
+    return sign | (h_exp + h_mant);
+}
+
+fn pack_f16x2_u32(a: f32, b: f32) -> u32 {
+    return f32_to_f16_u16(a) | (f32_to_f16_u16(b) << 16u);
+}
+
+fn pack_oct_normal(n_in: vec3<f32>) -> u32 {
+    let len = length(n_in);
+    let n = select(vec3<f32>(0.0, 0.0, 1.0), n_in / len, len > 1e-6);
+    let inv_l1 = 1.0 / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    var p = n.xy * inv_l1;
+    if (n.z < 0.0) {
+        let sx = select(-1.0, 1.0, p.x >= 0.0);
+        let sy = select(-1.0, 1.0, p.y >= 0.0);
+        p = vec2<f32>((1.0 - abs(p.y)) * sx, (1.0 - abs(p.x)) * sy);
+    }
+    return pack2x16snorm(clamp(p, vec2<f32>(-1.0), vec2<f32>(1.0)));
+}
+
+fn pack_rgb9e5(rgb_in: vec3<f32>) -> u32 {
+    let r0 = clamp(sanitize_f(rgb_in.x, 0.0), 0.0, 65408.0);
+    let g0 = clamp(sanitize_f(rgb_in.y, 0.0), 0.0, 65408.0);
+    let b0 = clamp(sanitize_f(rgb_in.z, 0.0), 0.0, 65408.0);
+    let max_c = max(r0, max(g0, b0));
+    if (max_c <= 1e-7) {
+        return 0u;
+    }
+    let exp_shared = clamp(i32(floor(log2(max_c))) + 16, 0, 31);
+    let scale = exp2(f32(24 - exp_shared));
+    let r = min(u32(round(r0 * scale)), 511u);
+    let g = min(u32(round(g0 * scale)), 511u);
+    let b = min(u32(round(b0 * scale)), 511u);
+    return r | (g << 9u) | (b << 18u) | (u32(exp_shared) << 27u);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims_flags.x;
+    let h = u.dims_flags.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let flags = u.dims_flags.z;
+    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let raw_d = sanitize_f(textureLoad(depth_tex, coord, 0).x, -1.0);
+    var depth_val = raw_d;
+    if ((flags & 4u) != 0u) {
+        // Standard-Z perspective NDC depth in [0, 1] (Depth32Float):
+        // linearize via (near * far) / (far - raw_d * (far - near)); far plane marks sky (-1.0).
+        let near_m = max(sanitize_f(u.depth_near_far.x, 0.1), 1e-4);
+        let far_m = max(sanitize_f(u.depth_near_far.y, 1000.0), near_m + 1e-3);
+        let denom = max(far_m - raw_d * (far_m - near_m), 1e-6);
+        let lin_z = (near_m * far_m) / denom;
+        depth_val = select(clamp(lin_z, 0.01, F16_MAX_FINITE), -1.0, raw_d >= 0.99999 || raw_d <= 0.0);
+    } else {
+        depth_val = clamp(raw_d, -F16_MAX_FINITE, F16_MAX_FINITE);
+    }
+
+    // Resident `g3_motion_uv_sss.xy` stores `current_uv - previous_uv`; match
+    // `cs_pack_rays_house_surface` (`-motion_uv * viewport_dims`) to yield signed pixel motion.
+    let mot_uv = textureLoad(motion_tex, coord, 0);
+    let mx = clamp(sanitize_f(-mot_uv.x * f32(w), 0.0), -F16_MAX_FINITE, F16_MAX_FINITE);
+    let my = clamp(sanitize_f(-mot_uv.y * f32(h), 0.0), -F16_MAX_FINITE, F16_MAX_FINITE);
+
+    var n = vec3<f32>(0.0, 0.0, 1.0);
+    if ((flags & 1u) != 0u) {
+        let g0 = textureLoad(normal_tex, coord, 0);
+        n = vec3<f32>(sanitize_f(g0.x, 0.0), sanitize_f(g0.y, 0.0), sanitize_f(g0.z, 1.0));
+        // Surface validity comes from depth above; `g0_normal_sss.w` packs SSS/AO/receiver
+        // metadata (0.0 for ordinary non-SSS opaque geometry).
+    }
+
+    var alb = vec3<f32>(0.5, 0.5, 0.5);
+    var rough = 0.5;
+    if ((flags & 2u) != 0u) {
+        let g1 = textureLoad(albedo_tex, coord, 0);
+        alb = g1.xyz;
+        rough = clamp(sanitize_f(g1.w, 0.5), 0.0, 1.0);
+    }
+
+    var surf_flags = 0u;
+    if ((flags & 8u) != 0u) {
+        if (textureLoad(mask_tex, coord, 0).x > 0.0) {
+            surf_flags = surf_flags | SURFACE_FLAG_LOCKED_TEXT_OR_UI;
+        }
+    }
+
+    let depth_f16 = f32_to_f16_u16(depth_val);
+    let rough4 = min(u32(round(rough * 15.0)), 15u);
+    let idx = gid.y * w + gid.x;
+    surfaces_out[idx] = PixSomaV2SurfaceCompact(
+        pack_oct_normal(n),
+        pack_rgb9e5(alb),
+        pack_f16x2_u32(mx, my),
+        depth_f16 | (surf_flags << 16u) | (rough4 << 28u),
+    );
+}
+"#;
+
+/// Borrowed low-resolution (half/quarter) PixSoma-Cine v2 auxiliary views and buffers
+/// for zero-readback fused upsample + cinema post-processing.
+#[derive(Clone, Copy, Debug)]
+pub struct PixSomaV2QuarterAuxViews<'a> {
+    pub full_width: u32,
+    pub full_height: u32,
+    pub low_width: u32,
+    pub low_height: u32,
+    pub scale: PixSomaV2Scale,
+    pub lowres_delta_view: &'a wgpu::TextureView,
+    pub lowres_guide_buf: &'a wgpu::Buffer,
+    pub surfaces_buf: &'a wgpu::Buffer,
+    pub upsample_uniform_buf: &'a wgpu::Buffer,
+}
+
+/// Borrowed GPU-resident external `TextureView`s matching
+/// `UnifiedPipeline::resident_handles()` (`Rgba16Float` HDR & motion, `R32Float`/`Depth32Float`
+/// depth, optional `Rgba16Float` normal/albedo, optional `R8Unorm` locked UI mask) for
+/// zero-readback PixSoma-Cine v2 execution.
+#[derive(Clone, Copy, Debug)]
+pub struct PixSomaV2ExternalInputs<'a> {
+    /// Pre-tonemap linear HDR `Rgba16Float` view (e.g. `resident.final_hdr_tex.view`).
+    pub hdr_view: &'a wgpu::TextureView,
+    /// Scene depth `TextureView` (`R32Float` linear meters or `Depth32Float` NDC `[0, 1]`).
+    pub depth_view: &'a wgpu::TextureView,
+    /// Motion-vector `Rgba16Float` view (e.g. `resident.g3_motion_uv_sss.view`, `.xy` = `current_uv - previous_uv`).
+    pub motion_view: &'a wgpu::TextureView,
+    /// Optional normal `Rgba16Float` view (`resident.g0_normal_valid.view`; `.w` carries SSS/AO metadata, validity comes from `depth_view`).
+    pub normal_view: Option<&'a wgpu::TextureView>,
+    /// Optional albedo/roughness `Rgba16Float` view (`resident.g1_albedo_roughness.view`).
+    pub albedo_rough_view: Option<&'a wgpu::TextureView>,
+    /// Optional `R8Unorm` locked UI/text mask view (`> 0.0` sets `SURFACE_FLAG_LOCKED_TEXT_OR_UI`).
+    pub locked_ui_mask_view: Option<&'a wgpu::TextureView>,
+    /// Set `true` when `depth_view` stores standard-Z NDC `[0, 1]` (`Depth32Float`);
+    /// `false` when `depth_view` already stores linear view depth in meters (`R32Float`).
+    pub depth_is_ndc_01: bool,
+    /// Perspective `(near_m, far_m)` planes for standard-Z NDC `[0, 1]` linearization
+    /// when `depth_is_ndc_01 == true` (e.g. `[0.1, 1000.0]`).
+    pub depth_near_far: [f32; 2],
+}
+
 /// Zero-allocation, resident `wgpu 30` compute runner for PixSoma-Cine v2.
 ///
 /// Uses `Rgba16Float` HDR I/O textures (cutting HDR DRAM traffic `2×` vs `vec4<f32>` buffers)
@@ -4670,22 +5153,28 @@ pub struct PixSomaV2GpuRunner {
     uniform_buf: wgpu::Buffer,
     upsample_uniform_buf: Option<wgpu::Buffer>,
     input_hdr_tex: wgpu::Texture,
-    _input_hdr_view: wgpu::TextureView,
+    input_hdr_view: wgpu::TextureView,
     surfaces_buf: wgpu::Buffer,
     temporal_a_buf: wgpu::Buffer,
     temporal_b_buf: wgpu::Buffer,
     weights_buf: wgpu::Buffer,
     weights_bytes: u64,
     output_hdr_tex: wgpu::Texture,
-    _output_hdr_view: wgpu::TextureView,
+    output_hdr_view: wgpu::TextureView,
     _lowres_delta_tex: Option<wgpu::Texture>,
-    _lowres_delta_view: Option<wgpu::TextureView>,
-    _lowres_guide_buf: Option<wgpu::Buffer>,
+    lowres_delta_view: Option<wgpu::TextureView>,
+    lowres_guide_buf: Option<wgpu::Buffer>,
+    bgl: wgpu::BindGroupLayout,
+    upsample_bgl: Option<wgpu::BindGroupLayout>,
     pipeline: wgpu::ComputePipeline,
     upsample_pipeline: Option<wgpu::ComputePipeline>,
     bind_group_a: wgpu::BindGroup,
     bind_group_b: wgpu::BindGroup,
     upsample_bind_group: Option<wgpu::BindGroup>,
+    pack_ext_uniform_buf: wgpu::Buffer,
+    pack_ext_bgl: wgpu::BindGroupLayout,
+    pack_ext_pipeline: wgpu::ComputePipeline,
+    pack_ext_bind_group: Option<wgpu::BindGroup>,
     timing_queries: Option<wgpu::QuerySet>,
     timing_resolve: Option<wgpu::Buffer>,
     timing_staging: Option<wgpu::Buffer>,
@@ -4797,7 +5286,9 @@ impl PixSomaV2GpuRunner {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let output_hdr_view = output_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -4983,7 +5474,7 @@ impl PixSomaV2GpuRunner {
         let bind_group_a = mk_bg("pixsoma_v2_bg_a", &temporal_a_buf, &temporal_b_buf);
         let bind_group_b = mk_bg("pixsoma_v2_bg_b", &temporal_b_buf, &temporal_a_buf);
 
-        let (upsample_pipeline, upsample_bind_group) = if is_lowres {
+        let (upsample_bgl, upsample_pipeline, upsample_bind_group) = if is_lowres {
             let up_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("pixsoma_v2_upsample_wgsl"),
                 source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(
@@ -5052,27 +5543,68 @@ impl PixSomaV2GpuRunner {
                     },
                 ],
             });
-            (Some(up_pipe), Some(up_bg))
+            (Some(up_bgl), Some(up_pipe), Some(up_bg))
         } else {
-            (None, None)
+            (None, None, None)
         };
+
+        let pack_ext_uniforms = PixSomaV2PackExtUniforms {
+            dims_flags: [w, h, 0, 0],
+            depth_near_far: [0.1, 1000.0, 0.0, 0.0],
+        };
+        let pack_ext_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("pixsoma_v2_pack_ext_uniforms"),
+            contents: bytemuck::bytes_of(&pack_ext_uniforms),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let pack_ext_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("pixsoma_v2_pack_external_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(
+                WGSL_PIXSOMA_V2_PACK_EXTERNAL,
+            )),
+        });
+        let pack_ext_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("pixsoma_v2_pack_ext_bgl"),
+            entries: &[
+                buf_entry(0, wgpu::BufferBindingType::Uniform),
+                tex_entry(1),
+                tex_entry(2),
+                tex_entry(3),
+                tex_entry(4),
+                buf_entry(5, wgpu::BufferBindingType::Storage { read_only: false }),
+                tex_entry(6),
+            ],
+        });
+        let pack_ext_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("pixsoma_v2_pack_ext_layout"),
+            bind_group_layouts: &[Some(&pack_ext_bgl)],
+            immediate_size: 0,
+        });
+        let pack_ext_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("pixsoma_v2_pack_ext_pipeline"),
+            layout: Some(&pack_ext_layout),
+            module: &pack_ext_shader,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
 
         let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
         let (timing_queries, timing_resolve, timing_staging) = if has_ts {
             let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("pixsoma_v2_timing_queries"),
                 ty: wgpu::QueryType::Timestamp,
-                count: 2,
+                count: 4,
             });
             let resolve = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("pixsoma_v2_timing_resolve"),
-                size: 16,
+                size: 32,
                 usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             });
             let staging = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("pixsoma_v2_timing_staging"),
-                size: 16,
+                size: 32,
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -5096,32 +5628,451 @@ impl PixSomaV2GpuRunner {
             uniform_buf,
             upsample_uniform_buf,
             input_hdr_tex,
-            _input_hdr_view: input_hdr_view,
+            input_hdr_view,
             surfaces_buf,
             temporal_a_buf,
             temporal_b_buf,
             weights_buf,
             weights_bytes,
             output_hdr_tex,
-            _output_hdr_view: output_hdr_view,
+            output_hdr_view,
             _lowres_delta_tex: lowres_delta_tex,
-            _lowres_delta_view: lowres_delta_view,
-            _lowres_guide_buf: lowres_guide_buf,
+            lowres_delta_view,
+            lowres_guide_buf,
+            bgl,
+            upsample_bgl,
             pipeline,
             upsample_pipeline,
             bind_group_a,
             bind_group_b,
             upsample_bind_group,
+            pack_ext_uniform_buf,
+            pack_ext_bgl,
+            pack_ext_pipeline,
+            pack_ext_bind_group: None,
             timing_queries,
             timing_resolve,
             timing_staging,
         }
     }
 
+    /// Configured viewport width in pixels.
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Configured viewport height in pixels.
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Low-resolution pass width (`width.div_ceil(scale.factor())`).
+    #[must_use]
+    pub fn low_width(&self) -> u32 {
+        self.low_w
+    }
+
+    /// Low-resolution pass height (`height.div_ceil(scale.factor())`).
+    #[must_use]
+    pub fn low_height(&self) -> u32 {
+        self.low_h
+    }
+
     /// Configured spatial resolution scale (`1`, `2`, or `4`).
     #[must_use]
     pub fn scale(&self) -> PixSomaV2Scale {
         self.scale
+    }
+
+    /// Borrow the resident `Rgba16Float` denoised HDR output `TextureView`
+    /// (`STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC`) for zero-readback downstream passes.
+    #[must_use]
+    pub fn output_hdr_view(&self) -> &wgpu::TextureView {
+        &self.output_hdr_view
+    }
+
+    /// Borrow the resident `Rgba16Float` input HDR `TextureView`.
+    #[must_use]
+    pub fn input_hdr_view(&self) -> &wgpu::TextureView {
+        &self.input_hdr_view
+    }
+
+    /// Borrow the compact GPU `PixSomaV2SurfaceCompact` storage buffer.
+    #[must_use]
+    pub fn surfaces_buffer(&self) -> &wgpu::Buffer {
+        &self.surfaces_buf
+    }
+
+    /// Borrow the upsample uniform buffer (`Some` when `scale != Full`).
+    #[must_use]
+    pub fn upsample_uniform_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.upsample_uniform_buf.as_ref()
+    }
+
+    /// Borrow low-resolution (`Half` / `Quarter`) residual delta view, guide buffer, surface
+    /// buffer, and upsample uniforms for zero-readback fused upsample + cinema post-processing.
+    #[must_use]
+    pub fn quarter_aux_views(&self) -> Option<PixSomaV2QuarterAuxViews<'_>> {
+        let lowres_delta_view = self.lowres_delta_view.as_ref()?;
+        let lowres_guide_buf = self.lowres_guide_buf.as_ref()?;
+        let upsample_uniform_buf = self.upsample_uniform_buf.as_ref()?;
+        Some(PixSomaV2QuarterAuxViews {
+            full_width: self.width,
+            full_height: self.height,
+            low_width: self.low_w,
+            low_height: self.low_h,
+            scale: self.scale,
+            lowres_delta_view,
+            lowres_guide_buf,
+            surfaces_buf: &self.surfaces_buf,
+            upsample_uniform_buf,
+        })
+    }
+
+    fn build_main_bind_group(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+        hdr_view: &wgpu::TextureView,
+        t_in: &wgpu::Buffer,
+        t_out: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        let main_out_view = if self.scale != PixSomaV2Scale::Full {
+            self.lowres_delta_view.as_ref().expect("lowres delta view")
+        } else {
+            &self.output_hdr_view
+        };
+        let mut entries = vec![
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(hdr_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: self.surfaces_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: t_in.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: self.weights_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(main_out_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: t_out.as_entire_binding(),
+            },
+        ];
+        if let Some(gb) = self.lowres_guide_buf.as_ref() {
+            entries.push(wgpu::BindGroupEntry {
+                binding: 7,
+                resource: gb.as_entire_binding(),
+            });
+        }
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: &self.bgl,
+            entries: &entries,
+        })
+    }
+
+    fn build_upsample_bind_group(
+        &self,
+        device: &wgpu::Device,
+        hdr_view: &wgpu::TextureView,
+    ) -> Option<wgpu::BindGroup> {
+        let up_bgl = self.upsample_bgl.as_ref()?;
+        Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pixsoma_v2_upsample_bg_ext"),
+            layout: up_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self
+                        .upsample_uniform_buf
+                        .as_ref()
+                        .expect("upsample uniform buf")
+                        .as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(hdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.surfaces_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(
+                        self.lowres_delta_view.as_ref().expect("lowres delta view"),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self
+                        .lowres_guide_buf
+                        .as_ref()
+                        .expect("lowres guide buf")
+                        .as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&self.output_hdr_view),
+                },
+            ],
+        }))
+    }
+
+    /// Rebind the resident compute bind groups to sample directly from an external `Rgba16Float`
+    /// HDR `TextureView` (e.g. `UnifiedResidentGpuHandles::final_hdr_tex.view`) with zero CPU
+    /// copy and zero per-frame steady-state allocations.
+    pub fn bind_external_hdr(&mut self, device: &wgpu::Device, hdr_view: &wgpu::TextureView) {
+        self.bind_group_a = self.build_main_bind_group(
+            device,
+            "pixsoma_v2_bg_a_ext",
+            hdr_view,
+            &self.temporal_a_buf,
+            &self.temporal_b_buf,
+        );
+        self.bind_group_b = self.build_main_bind_group(
+            device,
+            "pixsoma_v2_bg_b_ext",
+            hdr_view,
+            &self.temporal_b_buf,
+            &self.temporal_a_buf,
+        );
+        self.upsample_bind_group = self.build_upsample_bind_group(device, hdr_view);
+    }
+
+    /// Restore the resident compute bind groups back to this runner's internal `input_hdr_tex`
+    /// and clear any external surface-pack binding.
+    pub fn rebind_internal_hdr(&mut self, device: &wgpu::Device) {
+        self.bind_group_a = self.build_main_bind_group(
+            device,
+            "pixsoma_v2_bg_a",
+            &self.input_hdr_view,
+            &self.temporal_a_buf,
+            &self.temporal_b_buf,
+        );
+        self.bind_group_b = self.build_main_bind_group(
+            device,
+            "pixsoma_v2_bg_b",
+            &self.input_hdr_view,
+            &self.temporal_b_buf,
+            &self.temporal_a_buf,
+        );
+        self.upsample_bind_group = self.build_upsample_bind_group(device, &self.input_hdr_view);
+        self.pack_ext_bind_group = None;
+    }
+
+    /// Bind external GPU-resident HDR, depth, motion, optional G-buffer, and optional locked UI
+    /// mask views matching `UnifiedPipeline::resident_handles()`.
+    ///
+    /// **Zero-allocation steady-state hot path:** call once when resident views are created or
+    /// resized, then call [`Self::encode_pack_external_surfaces`] + [`Self::encode_pass`] (or
+    /// [`Self::encode_lowres_pass`]) per frame with zero allocations and zero CPU readbacks.
+    pub fn bind_external_inputs(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        inputs: PixSomaV2ExternalInputs<'_>,
+    ) {
+        self.bind_external_hdr(device, inputs.hdr_view);
+        let mut flags = 0_u32;
+        if inputs.normal_view.is_some() {
+            flags |= 1;
+        }
+        if inputs.albedo_rough_view.is_some() {
+            flags |= 2;
+        }
+        if inputs.depth_is_ndc_01 {
+            flags |= 4;
+        }
+        if inputs.locked_ui_mask_view.is_some() {
+            flags |= 8;
+        }
+        let near_m = if inputs.depth_near_far[0].is_finite() && inputs.depth_near_far[0] > 0.0 {
+            inputs.depth_near_far[0]
+        } else {
+            0.1
+        };
+        let far_m = if inputs.depth_near_far[1].is_finite() && inputs.depth_near_far[1] > near_m {
+            inputs.depth_near_far[1]
+        } else {
+            1000.0
+        };
+        let u = PixSomaV2PackExtUniforms {
+            dims_flags: [self.width, self.height, flags, 0],
+            depth_near_far: [near_m, far_m, 0.0, 0.0],
+        };
+        queue.write_buffer(&self.pack_ext_uniform_buf, 0, bytemuck::bytes_of(&u));
+        let normal_v = inputs.normal_view.unwrap_or(inputs.motion_view);
+        let albedo_v = inputs.albedo_rough_view.unwrap_or(inputs.motion_view);
+        let mask_v = inputs.locked_ui_mask_view.unwrap_or(inputs.motion_view);
+        self.pack_ext_bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pixsoma_v2_pack_ext_bg"),
+            layout: &self.pack_ext_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.pack_ext_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(inputs.depth_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(inputs.motion_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(normal_v),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(albedo_v),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: self.surfaces_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(mask_v),
+                },
+            ],
+        }));
+    }
+
+    /// Encode the zero-readback GPU surface packing pass for inputs previously registered via
+    /// [`Self::bind_external_inputs`]. No-op if no external inputs are bound.
+    pub fn encode_pack_external_surfaces(&self, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(bg) = self.pack_ext_bind_group.as_ref() {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("pixsoma_v2_pack_external_surfaces"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pack_ext_pipeline);
+            pass.set_bind_group(0, bg, &[]);
+            pass.dispatch_workgroups(self.width.div_ceil(8), self.height.div_ceil(8), 1);
+        }
+    }
+
+    /// Encode ONLY Pass 1 (quarter/half-resolution neural inference into `lowres_delta_tex` and
+    /// `lowres_guide_buf`), skipping the standalone full-res bilateral upsample pass so a fused
+    /// downstream pass (e.g. `FusedPixSomaCineGpuRunner`) can upsample directly in registers
+    /// without writing the `16.6 MB` full-res intermediate `Rgba16Float` texture.
+    ///
+    /// # Panics
+    /// Panics if `self.scale == PixSomaV2Scale::Full`.
+    pub fn encode_lowres_pass(&mut self, encoder: &mut wgpu::CommandEncoder, timed: bool) {
+        assert_ne!(
+            self.scale,
+            PixSomaV2Scale::Full,
+            "encode_lowres_pass requires Half or Quarter scale"
+        );
+        let bg = if self.ping {
+            &self.bind_group_b
+        } else {
+            &self.bind_group_a
+        };
+        let ts = if timed {
+            self.timing_queries
+                .as_ref()
+                .map(|qs| wgpu::ComputePassTimestampWrites {
+                    query_set: qs,
+                    beginning_of_pass_write_index: Some(0),
+                    end_of_pass_write_index: Some(1),
+                })
+        } else {
+            None
+        };
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("pixsoma_v2_lowres_pass_only"),
+                timestamp_writes: ts,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, bg, &[]);
+            pass.dispatch_workgroups(self.low_w.div_ceil(16), self.low_h.div_ceil(8), 1);
+        }
+        if timed {
+            if let (Some(qs), Some(resolve), Some(staging)) = (
+                self.timing_queries.as_ref(),
+                self.timing_resolve.as_ref(),
+                self.timing_staging.as_ref(),
+            ) {
+                encoder.resolve_query_set(qs, 0..2, resolve, 0);
+                encoder.copy_buffer_to_buffer(resolve, 0, staging, 0, 16);
+            }
+        }
+        self.ping = !self.ping;
+        self.frame_index = self.frame_index.wrapping_add(1);
+    }
+
+    /// Encode ONLY Pass 1 with caller-supplied hardware timestamp writes (for unified multi-pass
+    /// timing inside `FusedPixSomaCineGpuRunner`).
+    ///
+    /// # Panics
+    /// Panics if `self.scale == PixSomaV2Scale::Full`.
+    pub fn encode_lowres_pass_with_ts(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
+        assert_ne!(
+            self.scale,
+            PixSomaV2Scale::Full,
+            "encode_lowres_pass_with_ts requires Half or Quarter scale"
+        );
+        let bg = if self.ping {
+            &self.bind_group_b
+        } else {
+            &self.bind_group_a
+        };
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("pixsoma_v2_lowres_pass_only"),
+                timestamp_writes,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, bg, &[]);
+            pass.dispatch_workgroups(self.low_w.div_ceil(16), self.low_h.div_ceil(8), 1);
+        }
+        self.ping = !self.ping;
+        self.frame_index = self.frame_index.wrapping_add(1);
+    }
+
+    /// One-shot convenience helper: rebind external HDR/depth/motion/G-buffer views, pack surfaces
+    /// on GPU, and encode full PixSoma-Cine v2 inference with zero CPU readback.
+    ///
+    /// Note: this convenience method rebuilds bind groups on every call; for zero-allocation
+    /// steady-state rendering, call [`Self::bind_external_inputs`] once on resize and invoke
+    /// [`Self::encode_pack_external_surfaces`] + [`Self::encode_pass`] per frame.
+    pub fn encode_pass_external(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        inputs: PixSomaV2ExternalInputs<'_>,
+        timed: bool,
+    ) {
+        self.bind_external_inputs(device, queue, inputs);
+        self.encode_pack_external_surfaces(encoder);
+        self.encode_pass(encoder, timed);
     }
 
     /// True if hardware GPU timestamp queries are enabled on this device.
@@ -5298,7 +6249,7 @@ impl PixSomaV2GpuRunner {
                 .map(|qs| wgpu::ComputePassTimestampWrites {
                     query_set: qs,
                     beginning_of_pass_write_index: Some(0),
-                    end_of_pass_write_index: if is_lowres { None } else { Some(1) },
+                    end_of_pass_write_index: Some(1),
                 })
         } else {
             None
@@ -5322,8 +6273,8 @@ impl PixSomaV2GpuRunner {
                     .as_ref()
                     .map(|qs| wgpu::ComputePassTimestampWrites {
                         query_set: qs,
-                        beginning_of_pass_write_index: None,
-                        end_of_pass_write_index: Some(1),
+                        beginning_of_pass_write_index: Some(2),
+                        end_of_pass_write_index: Some(3),
                     })
             } else {
                 None
@@ -5342,8 +6293,10 @@ impl PixSomaV2GpuRunner {
                 self.timing_resolve.as_ref(),
                 self.timing_staging.as_ref(),
             ) {
-                encoder.resolve_query_set(qs, 0..2, resolve, 0);
-                encoder.copy_buffer_to_buffer(resolve, 0, staging, 0, 16);
+                let count = if is_lowres { 4 } else { 2 };
+                let bytes = (count as u64) * 8;
+                encoder.resolve_query_set(qs, 0..count, resolve, 0);
+                encoder.copy_buffer_to_buffer(resolve, 0, staging, 0, bytes);
             }
         }
         self.ping = !self.ping;
@@ -5382,7 +6335,13 @@ impl PixSomaV2GpuRunner {
             };
             let ticks: &[u64] = bytemuck::cast_slice(&data);
             let period_ns = queue.get_timestamp_period() as f64;
-            let dt = ticks[1].saturating_sub(ticks[0]) as f64;
+            let dt = if self.scale != PixSomaV2Scale::Full {
+                ticks[1]
+                    .saturating_sub(ticks[0])
+                    .saturating_add(ticks[3].saturating_sub(ticks[2])) as f64
+            } else {
+                ticks[1].saturating_sub(ticks[0]) as f64
+            };
             (dt * period_ns) / 1_000_000.0
         };
         staging.unmap();
@@ -7788,6 +8747,7 @@ mod tests {
             ("fullres", pixsoma_v2_fullres_wgsl()),
             ("lowres", pixsoma_v2_lowres_wgsl()),
             ("upsample", WGSL_PIXSOMA_V2_UPSAMPLE.to_owned()),
+            ("pack_external", WGSL_PIXSOMA_V2_PACK_EXTERNAL.to_owned()),
         ] {
             let module = wgpu::naga::front::wgsl::parse_str(&src)
                 .unwrap_or_else(|e| panic!("pixsoma_v2 {name} WGSL must parse cleanly: {e}"));
@@ -8246,6 +9206,184 @@ mod tests {
                 assert_eq!(center[3], 1.0);
             }
         }
+    }
+
+    #[test]
+    fn pixsoma_v2_external_views_zero_readback_and_quarter_aux_metal() {
+        let Some((device, queue)) = pixsoma_v2_create_test_device() else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+        let w = 64_u32;
+        let h = 48_u32;
+        let pixels = (w * h) as usize;
+        let weights = PixSomaV2Weights::deterministic_baseline();
+        let mut runner = PixSomaV2GpuRunner::new_with_scale(
+            &device,
+            w,
+            h,
+            &weights,
+            PixSomaV2Scale::Quarter,
+        );
+        assert_eq!(runner.width(), w);
+        assert_eq!(runner.height(), h);
+        assert_eq!(runner.low_width(), w.div_ceil(4));
+        assert_eq!(runner.low_height(), h.div_ceil(4));
+        let aux = runner
+            .quarter_aux_views()
+            .expect("quarter-res PixSomaV2 exposes quarter_aux_views");
+        assert_eq!(aux.scale, PixSomaV2Scale::Quarter);
+        assert_eq!(aux.low_width, w.div_ceil(4));
+        assert_eq!(aux.low_height, h.div_ceil(4));
+
+        // Create external GPU textures matching UnifiedResidentGpuHandles layout.
+        let ext_hdr = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ext_final_hdr_rgba16f"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let ext_motion = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ext_g3_motion_rgba16f"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let ext_depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ext_depth_r32f"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+
+        let mut hdr_f16 = Vec::with_capacity(pixels);
+        let mut mot_f16 = Vec::with_capacity(pixels);
+        let mut depth_f32 = Vec::with_capacity(pixels);
+        for y in 0..h {
+            for x in 0..w {
+                let v = if ((x / 8) + (y / 8)) % 2 == 0 { 0.85 } else { 0.15 };
+                hdr_f16.push([f32_to_f16(v), f32_to_f16(v * 0.9), f32_to_f16(v * 1.1), f32_to_f16(1.0)]);
+                mot_f16.push([f32_to_f16(0.25), f32_to_f16(-0.15), 0, 0]);
+                depth_f32.push(5.0 + (x as f32) * 0.05);
+            }
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &ext_hdr,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&hdr_f16),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 8),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &ext_motion,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&mot_f16),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 8),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &ext_depth,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&depth_f32),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        let hdr_view = ext_hdr.create_view(&wgpu::TextureViewDescriptor::default());
+        let motion_view = ext_motion.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_view = ext_depth.create_view(&wgpu::TextureViewDescriptor::default());
+        let inputs = PixSomaV2ExternalInputs {
+            hdr_view: &hdr_view,
+            depth_view: &depth_view,
+            motion_view: &motion_view,
+            normal_view: None,
+            albedo_rough_view: None,
+            locked_ui_mask_view: None,
+            depth_is_ndc_01: false,
+            depth_near_far: [0.1, 1000.0],
+        };
+
+        runner.set_lambda(&queue, 1.0);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("pixsoma_v2_ext_test_enc"),
+        });
+        runner.encode_pass_external(&device, &queue, &mut enc, inputs, false);
+        queue.submit(std::iter::once(enc.finish()));
+        let out = runner.readback_output_hdr(&device, &queue);
+        let mut max_delta = 0.0_f32;
+        for (i, px) in out.iter().enumerate() {
+            for c in 0..3 {
+                assert!(px[c].is_finite(), "non-finite external HDR output at px {i} ch {c}");
+                max_delta = max_delta.max((px[c] - f16_to_f32(hdr_f16[i][c])).abs());
+            }
+        }
+        assert!(
+            max_delta > 1e-4,
+            "external HDR zero-readback PixSomaV2 must produce active residual (got {max_delta})"
+        );
+        // Confirm output_hdr_view() is directly bindable as TEXTURE_BINDING and rebind_internal_hdr works.
+        let _out_v: &wgpu::TextureView = runner.output_hdr_view();
+        runner.rebind_internal_hdr(&device);
     }
 
     #[test]
@@ -9655,6 +10793,448 @@ fn main() {
             before_path.display(),
             after_path.display(),
             gpu_ms
+        );
+    }
+
+    #[test]
+    fn pixsoma_v2_weights_from_bytes_roundtrip_and_guards() {
+        let trained = PixSomaV2Weights::open_hdr_t4_trained();
+        let bytes = trained.to_bytes();
+        assert_eq!(bytes.len(), PIXSOMA_V2_WEIGHT_BYTES);
+        assert_eq!(bytes.len(), 5_472);
+
+        let decoded = PixSomaV2Weights::from_bytes(&bytes)
+            .expect("verified open_hdr_t4_trained bytes must decode cleanly");
+        assert_eq!(decoded, trained);
+        assert_eq!(decoded.to_bytes(), bytes);
+
+        // Wrong lengths must fail loudly with typed ByteLengthMismatch.
+        for bad_len in [0usize, 4, 5_471, 5_473, 8_192] {
+            let err = PixSomaV2Weights::from_bytes(&vec![0x3Fu8; bad_len])
+                .expect_err("wrong byte length must be rejected");
+            assert_eq!(
+                err,
+                PixSomaV2WeightsError::ByteLengthMismatch {
+                    expected: PIXSOMA_V2_WEIGHT_BYTES,
+                    actual: bad_len,
+                }
+            );
+        }
+
+        // All-zero (+0.0 and -0.0) payloads must be rejected with AllZeroPayload.
+        let zeros = vec![0u8; PIXSOMA_V2_WEIGHT_BYTES];
+        assert_eq!(
+            PixSomaV2Weights::from_bytes(&zeros).expect_err("all-+0.0 payload must fail"),
+            PixSomaV2WeightsError::AllZeroPayload
+        );
+        let neg_zeros: Vec<u8> = (0..PIXSOMA_V2_PARAM_COUNT)
+            .flat_map(|_| (-0.0_f32).to_le_bytes())
+            .collect();
+        assert_eq!(
+            PixSomaV2Weights::from_bytes(&neg_zeros).expect_err("all--0.0 payload must fail"),
+            PixSomaV2WeightsError::AllZeroPayload
+        );
+
+        // Subnormal-only (flushes to zero under GPU FTZ) and single-subnormal payloads must be rejected.
+        let subnormals: Vec<u8> = (0..PIXSOMA_V2_PARAM_COUNT)
+            .flat_map(|_| 0x0000_0001_u32.to_le_bytes())
+            .collect();
+        assert_eq!(
+            PixSomaV2Weights::from_bytes(&subnormals).expect_err("subnormal-only payload must fail"),
+            PixSomaV2WeightsError::SubnormalScalar { index: 0 }
+        );
+        let mut one_subnormal = bytes.clone();
+        one_subnormal[40..44].copy_from_slice(&0x0000_0001_u32.to_le_bytes());
+        assert_eq!(
+            PixSomaV2Weights::from_bytes(&one_subnormal).expect_err("injected subnormal must fail"),
+            PixSomaV2WeightsError::SubnormalScalar { index: 10 }
+        );
+
+        // Non-finite (NaN / +Inf / -Inf) must be rejected with NonFiniteScalar.
+        for bad_f32 in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut corrupted = bytes.clone();
+            corrupted[40..44].copy_from_slice(&bad_f32.to_le_bytes());
+            assert_eq!(
+                PixSomaV2Weights::from_bytes(&corrupted).expect_err("non-finite weight must fail"),
+                PixSomaV2WeightsError::NonFiniteScalar { index: 10 }
+            );
+        }
+
+        // Out-of-range finite scalars (|v| > 65_504.0) must be rejected rather than silently clamped.
+        for bad_mag in [65_504.5_f32, -65_504.5_f32, 1e6_f32, -1e6_f32, f32::MAX, f32::MIN] {
+            let mut corrupted = bytes.clone();
+            corrupted[40..44].copy_from_slice(&bad_mag.to_le_bytes());
+            assert_eq!(
+                PixSomaV2Weights::from_bytes(&corrupted).expect_err("out-of-range scalar must fail"),
+                PixSomaV2WeightsError::OutOfRangeScalar { index: 10 }
+            );
+        }
+
+        // When the verified binary artifact is present locally, assert bit-exact parity.
+        let artifact = std::path::Path::new("/tmp/rayshouse-open-hdr-verified/pixsoma_v2_fused_weights.bin");
+        if artifact.exists() {
+            let disk = std::fs::read(artifact).expect("read verified pixsoma_v2_fused_weights.bin");
+            assert_eq!(
+                disk, bytes,
+                "embedded open_hdr_t4_trained() must match verified disk binary bit-for-bit"
+            );
+            let from_disk = PixSomaV2Weights::from_bytes(&disk).expect("from_bytes on disk binary");
+            assert_eq!(from_disk, trained);
+        }
+    }
+
+    #[test]
+    fn pixsoma_v2_open_hdr_clob2_and_fpcine01_paired_decode() {
+        let clob_path = std::path::Path::new("/tmp/rayshouse-open-hdr-verified/open_hdr.clob2");
+        let cine_path = std::path::Path::new("/tmp/rayshouse-open-hdr-verified/open_hdr.fpcine01");
+        if !clob_path.exists() || !cine_path.exists() {
+            eprintln!("SKIP: local Open-HDR cartridge artifacts not staged in /tmp/rayshouse-open-hdr-verified");
+            return;
+        }
+        let clob_raw = std::fs::read(clob_path).expect("read open_hdr.clob2");
+        assert_eq!(clob_raw.len(), crate::clob_v2::CLOB_V2_TOTAL_BYTES);
+        let clob = crate::clob_v2::ClobV2::from_bytes(&clob_raw)
+            .expect("open_hdr.clob2 must decode with valid IEEE CRC-32");
+        let gpu_params = crate::clob_v2::ClobV2GpuParams::from_clob_v2(&clob);
+        let active_mask = gpu_params.active_signal_mask();
+        assert_ne!(
+            active_mask, 0,
+            "real Open-HDR CLOB v2 cartridge must activate non-neutral GPU optical signals"
+        );
+
+        let cine_raw = std::fs::read(cine_path).expect("read open_hdr.fpcine01");
+        assert_eq!(cine_raw.len(), crate::cine_postprocess::CINEMA_CARTRIDGE_BYTES);
+        let cine = crate::cine_postprocess::CinemaStockCartridge::from_bytes(&cine_raw)
+            .expect("open_hdr.fpcine01 must decode with valid FNV-1a checksum");
+        assert_eq!(cine.stock_id, 1054);
+        assert_eq!(cine.name, "OpenHDR T4 Measured");
+
+        let paired = crate::clob_v2::encode_paired_bytes(&cine_raw, &clob)
+            .expect("encode paired FPCINE01 + CLOB v2 cartridge");
+        assert_eq!(paired.len(), 14_244);
+        assert!(paired.len() <= 16_384);
+        let (decoded_cine, decoded_clob) = crate::clob_v2::decode_paired_bytes(&paired)
+            .expect("decode_paired_bytes must succeed on 14,244 B paired cartridge");
+        assert_eq!(decoded_cine, cine_raw.as_slice());
+        assert_eq!(decoded_clob, clob);
+        println!(
+            "OPEN_HDR_CARTRIDGES_VERIFIED: clob2={}B (active_mask=0x{active_mask:03x}, floor_u16={}) | \
+             fpcine01={}B (name={:?}) | paired={}B <= 16384B",
+            clob_raw.len(),
+            clob.shadow_floor.floor_u16,
+            cine_raw.len(),
+            cine.name,
+            paired.len()
+        );
+    }
+
+    #[test]
+    fn pixsoma_v2_open_hdr_t4_metal_wgsl_parity_and_visual_proof() {
+        let Some((device, queue)) = pixsoma_v2_create_test_device() else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+        let trained = PixSomaV2Weights::open_hdr_t4_trained();
+        let baseline = PixSomaV2Weights::deterministic_baseline();
+
+        // Always verify embedded Open-HDR weights on live GPU across normal, extreme HDR,
+        // negative HDR, and NaN/±Inf inputs (identity lock, text lock, finiteness).
+        {
+            let sw = 32u32;
+            let sh = 32u32;
+            let sn = (sw * sh) as usize;
+            let mut hdr_f32 = Vec::with_capacity(sn);
+            let mut surfs = Vec::with_capacity(sn);
+            for y in 0..sh {
+                for x in 0..sw {
+                    let r = 0.25 + 1.5 * (x as f32 / sw as f32);
+                    let g = 0.20 + 1.2 * (y as f32 / sh as f32);
+                    let b = 0.15 + 0.8 * ((x ^ y) as f32 / sw as f32);
+                    hdr_f32.push([r, g, b, 1.0]);
+                    let flags = if x >= 4 && x < 12 && y >= 4 && y < 12 {
+                        SURFACE_FLAG_LOCKED_TEXT_OR_UI
+                    } else {
+                        0u32
+                    };
+                    let s = RaysHouseSurface {
+                        pos_depth: [x as f32, y as f32, 0.0, 12.0],
+                        normal_roughness: [0.0, 0.0, 1.0, 8.0 / 15.0],
+                        albedo_metallic: [0.7, 0.65, 0.6, 0.0],
+                        motion_flags_id: [0.0, 0.0, f32::from_bits(flags), 1.0],
+                    };
+                    surfs.push(PixSomaV2SurfaceCompact::from_surface(&s));
+                }
+            }
+            // Inject extreme HDR (>1000 / 65504 / >65504), negative HDR, and NaN/±Inf pixels.
+            hdr_f32[0] = [1500.0, 65_504.0, 120_000.0, 1.0];
+            hdr_f32[1] = [-5.0, -100.0, -0.01, 1.0];
+            hdr_f32[2] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0];
+
+            let expected_uploaded_f16: Vec<[u16; 4]> = hdr_f32
+                .iter()
+                .map(|p| {
+                    [
+                        if p[0].is_finite() { f32_to_f16(p[0].clamp(-65_504.0, 65_504.0)) } else { 0 },
+                        if p[1].is_finite() { f32_to_f16(p[1].clamp(-65_504.0, 65_504.0)) } else { 0 },
+                        if p[2].is_finite() { f32_to_f16(p[2].clamp(-65_504.0, 65_504.0)) } else { 0 },
+                        if p[3].is_finite() { f32_to_f16(p[3].clamp(-65_504.0, 65_504.0)) } else { 0 },
+                    ]
+                })
+                .collect();
+
+            let mut runner = PixSomaV2GpuRunner::new_with_scale(&device, sw, sh, &trained, PixSomaV2Scale::Full);
+            runner.upload_frame(&queue, &hdr_f32, &surfs);
+            runner.set_surprise_ramp(&queue, 0.04, 0.28, 1.0);
+            runner.set_lambda(&queue, 0.0);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let out0 = runner.readback_output_hdr_f16(&device, &queue);
+            for i in 0..sn {
+                if i != 2 {
+                    assert_eq!(
+                        out0[i], expected_uploaded_f16[i],
+                        "open_hdr_t4_trained lambda==0.0 must have exact 0.0 drift on finite px {i}"
+                    );
+                }
+                for c in 0..3 {
+                    assert!(f16_to_f32(out0[i][c]).is_finite());
+                }
+            }
+
+            runner.set_lambda(&queue, 1.0);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let out1 = runner.readback_output_hdr_f16(&device, &queue);
+            let mut non_finite_extreme = 0usize;
+            for y in 0..sh {
+                for x in 0..sw {
+                    let i = (y * sw + x) as usize;
+                    for c in 0..3 {
+                        let v = f16_to_f32(out1[i][c]);
+                        if !v.is_finite() {
+                            non_finite_extreme += 1;
+                        }
+                        assert!(
+                            v.is_finite() && v >= 0.0,
+                            "open_hdr_t4_trained lambda==1.0 px {i} ch {c} must be finite non-negative, got {v}"
+                        );
+                    }
+                    if x >= 4 && x < 12 && y >= 4 && y < 12 {
+                        assert_eq!(
+                            out1[i], expected_uploaded_f16[i],
+                            "locked text pixel {i} must stay bit-exact"
+                        );
+                    }
+                }
+            }
+            assert_eq!(non_finite_extreme, 0);
+        }
+
+        // Full cross-language PyTorch <-> Metal WGSL parity & before/after visual proof on real Open-HDR probe.
+        let probe_path = std::path::Path::new("/tmp/rayshouse-open-hdr-verified/wgsl_parity_probe.json");
+        if !probe_path.exists() {
+            eprintln!("SKIP: wgsl_parity_probe.json not present in /tmp/rayshouse-open-hdr-verified");
+            return;
+        }
+
+        #[derive(serde::Deserialize)]
+        struct WgslParityProbe {
+            width: u32,
+            height: u32,
+            dataset: String,
+            exr_relpath: String,
+            pytorch_raw_psnr_db: f32,
+            pytorch_pred_psnr_db: f32,
+            pytorch_psnr_gain_db: f32,
+            raw_hdr: Vec<f32>,
+            target_hdr: Vec<f32>,
+            normal_xyz: Vec<f32>,
+            depth_m: Vec<f32>,
+            rough: Vec<f32>,
+            albedo_xyz: Vec<f32>,
+            pytorch_pred_lam1: Vec<f32>,
+        }
+
+        let probe_text = std::fs::read_to_string(probe_path).expect("read wgsl_parity_probe.json");
+        let probe: WgslParityProbe =
+            serde_json::from_str(&probe_text).expect("parse wgsl_parity_probe.json");
+        let w = probe.width;
+        let h = probe.height;
+        let n = (w * h) as usize;
+        assert_eq!(probe.raw_hdr.len(), n * 3);
+        assert_eq!(probe.target_hdr.len(), n * 3);
+        assert_eq!(probe.normal_xyz.len(), n * 3);
+        assert_eq!(probe.depth_m.len(), n);
+        assert_eq!(probe.rough.len(), n);
+        assert_eq!(probe.albedo_xyz.len(), n * 3);
+        assert_eq!(probe.pytorch_pred_lam1.len(), n * 3);
+
+        let mut hdr_in = Vec::with_capacity(n);
+        let mut hdr_in_f16 = Vec::with_capacity(n);
+        let mut target_hdr = Vec::with_capacity(n);
+        let mut surfs = Vec::with_capacity(n);
+        for i in 0..n {
+            let r = probe.raw_hdr[i * 3];
+            let g = probe.raw_hdr[i * 3 + 1];
+            let b = probe.raw_hdr[i * 3 + 2];
+            hdr_in.push([r, g, b, 1.0]);
+            hdr_in_f16.push([f32_to_f16(r), f32_to_f16(g), f32_to_f16(b), f32_to_f16(1.0)]);
+            target_hdr.push([
+                probe.target_hdr[i * 3],
+                probe.target_hdr[i * 3 + 1],
+                probe.target_hdr[i * 3 + 2],
+                1.0,
+            ]);
+            let s = RaysHouseSurface {
+                pos_depth: [0.0, 0.0, 0.0, probe.depth_m[i]],
+                normal_roughness: [
+                    probe.normal_xyz[i * 3],
+                    probe.normal_xyz[i * 3 + 1],
+                    probe.normal_xyz[i * 3 + 2],
+                    probe.rough[i],
+                ],
+                albedo_metallic: [
+                    probe.albedo_xyz[i * 3],
+                    probe.albedo_xyz[i * 3 + 1],
+                    probe.albedo_xyz[i * 3 + 2],
+                    0.0,
+                ],
+                motion_flags_id: [0.0, 0.0, f32::from_bits(0u32), 1.0],
+            };
+            surfs.push(PixSomaV2SurfaceCompact::from_surface(&s));
+        }
+
+        // 1. Run trained Open-HDR weights on Metal GPU (lambda=0 identity + lambda=1 dense parity).
+        let mut runner = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &trained, PixSomaV2Scale::Full);
+        runner.upload_frame_f16(&queue, &hdr_in_f16, &surfs);
+        runner.set_surprise_ramp(&queue, 0.04, 0.28, 1.0);
+
+        runner.set_lambda(&queue, 0.0);
+        let _ = runner.dispatch_timed(&device, &queue);
+        let out_lam0_f16 = runner.readback_output_hdr_f16(&device, &queue);
+        let mut lam0_drift = 0.0_f32;
+        for i in 0..n {
+            assert_eq!(out_lam0_f16[i], hdr_in_f16[i], "lambda==0.0 must be bit-exact f16 at px {i}");
+            for c in 0..3 {
+                lam0_drift = lam0_drift.max((f16_to_f32(out_lam0_f16[i][c]) - f16_to_f32(hdr_in_f16[i][c])).abs());
+            }
+        }
+        assert_eq!(lam0_drift, 0.0);
+
+        // Fresh runner for clean zero temporal_in state matching PyTorch prev_feat = zeros.
+        let mut runner_t = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &trained, PixSomaV2Scale::Full);
+        runner_t.upload_frame_f16(&queue, &hdr_in_f16, &surfs);
+        runner_t.set_surprise_ramp(&queue, 0.04, 0.28, 1.0);
+        runner_t.set_lambda(&queue, 1.0);
+        let gpu_ms = runner_t.dispatch_timed(&device, &queue);
+        let out_trained = runner_t.readback_output_hdr(&device, &queue);
+
+        let mut max_abs_diff = 0.0_f32;
+        let mut sum_abs_diff = 0.0_f64;
+        let mut non_finite = 0usize;
+        for i in 0..n {
+            for c in 0..3 {
+                let got = out_trained[i][c];
+                let exp = probe.pytorch_pred_lam1[i * 3 + c];
+                if !got.is_finite() {
+                    non_finite += 1;
+                }
+                let d = (got - exp).abs();
+                max_abs_diff = max_abs_diff.max(d);
+                sum_abs_diff += d as f64;
+            }
+        }
+        let mean_abs_diff = (sum_abs_diff / ((n * 3) as f64)) as f32;
+        assert_eq!(non_finite, 0, "Metal GPU output must contain zero non-finite values");
+        assert!(
+            max_abs_diff < 5e-3,
+            "Metal WGSL vs PyTorch max_abs_diff={max_abs_diff:.6} exceeded 5e-3 (mean={mean_abs_diff:.6})"
+        );
+
+        // 2. Run deterministic_baseline on the exact same held-out Open-HDR probe frame for before/after comparison.
+        let mut runner_b = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &baseline, PixSomaV2Scale::Full);
+        runner_b.upload_frame_f16(&queue, &hdr_in_f16, &surfs);
+        runner_b.set_surprise_ramp(&queue, 0.04, 0.28, 1.0);
+        runner_b.set_lambda(&queue, 1.0);
+        let _ = runner_b.dispatch_timed(&device, &queue);
+        let out_baseline = runner_b.readback_output_hdr(&device, &queue);
+
+        let psnr_log1p = |pred: &[[f32; 4]], tgt: &[[f32; 4]]| -> f32 {
+            let mut mse = 0.0_f64;
+            let mut peak = 1.0_f64;
+            for i in 0..n {
+                for c in 0..3 {
+                    let lp = (1.0_f64 + pred[i][c].clamp(0.0, 65_504.0) as f64).ln();
+                    let lt = (1.0_f64 + tgt[i][c].clamp(0.0, 65_504.0) as f64).ln();
+                    peak = peak.max(lt);
+                    let d = lp - lt;
+                    mse += d * d;
+                }
+            }
+            mse /= (n * 3) as f64;
+            (10.0 * ((peak * peak) / mse.max(1e-12)).log10()) as f32
+        };
+
+        let raw_psnr_db = psnr_log1p(&hdr_in, &target_hdr);
+        let baseline_psnr_db = psnr_log1p(&out_baseline, &target_hdr);
+        let trained_psnr_db = psnr_log1p(&out_trained, &target_hdr);
+        let gpu_gain_db = trained_psnr_db - raw_psnr_db;
+        assert!(
+            gpu_gain_db > 0.0,
+            "Metal GPU open_hdr_t4_trained must achieve positive PSNR gain on held-out Open-HDR frame (got {gpu_gain_db:+.4} dB)"
+        );
+        assert!(
+            trained_psnr_db > baseline_psnr_db,
+            "open_hdr_t4_trained ({trained_psnr_db:.3} dB) must beat deterministic_baseline ({baseline_psnr_db:.3} dB)"
+        );
+
+        // 3. Optionally export AgX-tonemapped before/after visual proof PNGs when requested via env.
+        if let Some(proof_dir_os) = std::env::var_os("PIXSOMA_OPEN_HDR_PROOF_DIR") {
+            let proof_dir = std::path::PathBuf::from(proof_dir_os);
+            std::fs::create_dir_all(&proof_dir).expect("create PIXSOMA_OPEN_HDR_PROOF_DIR");
+            let save_hdr_png = |buf: &[[f32; 4]], path: &std::path::Path| {
+                // Upscale 4x nearest (128x128 -> 512x512) with identical -1.5 EV display exposure
+                // into AgX so bright daylight Open-HDR scenes preserve foliage/stone contrast.
+                let scale = 4u32;
+                let exposure = 0.35_f32;
+                let mut img = image::RgbImage::new(w * scale, h * scale);
+                for y in 0..h {
+                    for x in 0..w {
+                        let p = buf[(y * w + x) as usize];
+                        let srgb = crate::pbr_gi::agx_tonemap_srgb([
+                            p[0].max(0.0) * exposure,
+                            p[1].max(0.0) * exposure,
+                            p[2].max(0.0) * exposure,
+                        ]);
+                        let px = image::Rgb([
+                            (srgb[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                            (srgb[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                            (srgb[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                        ]);
+                        for dy in 0..scale {
+                            for dx in 0..scale {
+                                img.put_pixel(x * scale + dx, y * scale + dy, px);
+                            }
+                        }
+                    }
+                }
+                img.save(path).expect("save Open-HDR proof PNG");
+            };
+            save_hdr_png(&hdr_in, &proof_dir.join("raw_noisy_hdr.png"));
+            save_hdr_png(&out_baseline, &proof_dir.join("baseline_synthetic.png"));
+            save_hdr_png(&out_trained, &proof_dir.join("trained_open_hdr.png"));
+            save_hdr_png(&target_hdr, &proof_dir.join("target_reference_hdr.png"));
+        }
+
+        println!(
+            "OPEN_HDR_WGSL_METAL_PARITY: ds={} exr={} | max_abs_diff={max_abs_diff:.6} (<5e-3) \
+             mean_abs_diff={mean_abs_diff:.6} | lam0_drift={lam0_drift:.6} | non_finite={non_finite} | \
+             gpu_ms={gpu_ms:?} | raw_psnr={raw_psnr_db:.3}dB baseline_psnr={baseline_psnr_db:.3}dB \
+             trained_psnr={trained_psnr_db:.3}dB (gpu_gain={gpu_gain_db:+.3}dB, pytorch_gain={:+.3}dB, \
+             pytorch_raw={:.3}dB, pytorch_pred={:.3}dB)",
+            probe.dataset,
+            probe.exr_relpath,
+            probe.pytorch_psnr_gain_db,
+            probe.pytorch_raw_psnr_db,
+            probe.pytorch_pred_psnr_db
         );
     }
 }

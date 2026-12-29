@@ -365,7 +365,7 @@ fn dual_culture_exact_parity_all_climates() {
     let mut fresh_ad = TownMedia::new();
     let ad_id = fresh_ad
         .broadcast(town, MemeKind::ProductAd, OutletKind::Ad, u32::MAX, "Glossy sneakers")
-        .unwrap();
+        .expect("fresh ProductAd broadcast must succeed");
     let fresh_field = DualCultureField::from_town(&fresh_ad, town);
 
     let max_skeptic = PersonaTraits {
@@ -603,7 +603,12 @@ fn bench_dual_culture_100k_vs_react() {
     for &traits in &residents {
         let mut sum = 0.0_f64;
         for &id in &active_ids {
-            sum += f64::from(media.react(traits, id).unwrap().affinity);
+            sum += f64::from(
+                media
+                    .react(traits, id)
+                    .expect("active meme id must resolve in TownMedia::react")
+                    .affinity,
+            );
         }
         react_sink += black_box(sum * inv_memes);
     }

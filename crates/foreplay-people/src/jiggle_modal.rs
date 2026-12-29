@@ -328,6 +328,29 @@ impl ModalJiggle {
         self.started = false;
     }
 
+    /// Synchronizes full-solver positional history from reduced-rate LOD frames
+    /// so returning to `Hero240Hz` never mistakes ordinary motion for a teleport
+    /// or computes stale breast velocity.
+    pub(crate) fn sync_lod_history(&mut self, last_skin: &[Vec3A]) {
+        if self.last_skin.len() != last_skin.len() {
+            self.last_skin.resize(last_skin.len(), Vec3A::ZERO);
+        }
+        self.last_skin.copy_from_slice(last_skin);
+        for (hi, h) in self.hangs.iter().enumerate() {
+            if h.share.is_empty() {
+                continue;
+            }
+            let (mut at, mut wt) = (Vec3A::ZERO, 0.0f32);
+            for &(vi, k) in &h.share {
+                at += last_skin[vi as usize] * k;
+                wt += k;
+            }
+            self.hang_last[hi] = at / wt.max(1e-6);
+            self.hang_speed[hi] = Vec3A::ZERO;
+            self.hang_pace[hi] = Vec3A::ZERO;
+        }
+    }
+
     /// Steps the `24` soft modes + `2` `Hang` springs at exact `240 Hz` and reconstructs all vertices.
     pub fn step(&mut self, mats: &[Affine], skin: &[[f32; 3]], drive: &JiggleDrive, dt: f32) -> &[[f32; 3]] {
         let n = self.fat.len();

@@ -228,6 +228,16 @@ impl InnerRig {
         })
     }
 
+    #[cfg(feature = "gpu")]
+    pub(crate) fn undo(&self) -> &[Affine3A] {
+        &self.undo
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn knees(&self) -> [(usize, usize, Vec3A); 2] {
+        self.knees
+    }
+
     /// How each bone moves a point of the stance to the pose of `mats`, and
     /// after them the left and right kneecap.
     pub(crate) fn moves(&self, mats: &[Affine]) -> Vec<Affine3A> {

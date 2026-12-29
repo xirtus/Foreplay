@@ -1788,6 +1788,26 @@ impl World {
             }
         }
         for &o in &saw[..n_saw] {
+            if self.rumor_ring_replace {
+                let need = (o as usize) + 1;
+                if self.patron_rumors.len() < need {
+                    self.patron_rumors.resize(
+                        need,
+                        crate::living::rumor::PatronRumorState::default(),
+                    );
+                }
+                let slot = crate::living::rumor::RumorSlot::from_event(
+                    event,
+                    e.what,
+                    now as f32,
+                    about,
+                );
+                self.patron_rumors[o as usize].record_learned_at(
+                    slot,
+                    now as f32,
+                    crate::living::rumor::DEFAULT_HALF_LIFE_S,
+                );
+            }
             if self.who_mut(o).hearsay.learn(Word {
                 event,
                 about,
@@ -1851,6 +1871,227 @@ impl World {
             }
             None => 0.0,
         }
+    }
+
+    /// O(1) venue enter/exit rumor ring exchange called ONCE per patron visit in
+    /// `meet_people` when `rumor_ring_replace` (`FP_ERIS_RUMOR=1`) is enabled.
+    /// Drops the patron's top and recent flirt rumors into the venue ring and samples
+    /// at most 1 novel hot rumor behind the 1-cycle Bloom fast-skip, propagating
+    /// danger/crime, partner-flirt jealousy, and reputation updates into `hearsay`.
+    fn visit_rumor_ring(&mut self, id: Id, here: PlaceId) {
+        let need = (id as usize) + 1;
+        if self.patron_rumors.len() < need {
+            self.patron_rumors.resize(
+                need,
+                crate::living::rumor::PatronRumorState::default(),
+            );
+        }
+        let now_s = self.now as f32;
+        let venue = here as usize;
+        let state = self.patron_rumors[id as usize];
+        let mut one = [crate::living::rumor::RumorSlot::EMPTY; 1];
+        let (posted, got) = if let Some(board) = self.rumor_board.as_mut() {
+            board.exchange(
+                venue,
+                (!state.top.is_empty()).then_some(state.top),
+                state.bloom,
+                now_s,
+                crate::living::rumor::DEFAULT_HALF_LIFE_S,
+                1,
+                &mut one,
+            )
+        } else {
+            (false, 0)
+        };
+        if posted {
+            self.rumor_note_posts += 1;
+        }
+        if got == 0 {
+            return;
+        }
+        let slot = one[0];
+        let is_flirt_slot = (slot.topic_hash_u16 & crate::living::rumor::TOPIC_FLAG_FLIRT) != 0;
+        let fresh_flirt = is_flirt_slot && now_s - slot.timestamp_s <= 6.0 * HOUR as f32;
+        if is_flirt_slot && !fresh_flirt {
+            // Stale ambient flirt chatter from a venue ring updates Bloom/top without
+            // turning every later patron into a permanent romantic-gossip courier.
+            let st = &mut self.patron_rumors[id as usize];
+            st.bloom |= crate::living::rumor::RumorSlot::bloom_bits_for(slot.event_id);
+        } else {
+            self.patron_rumors[id as usize].record_learned_at(
+                slot,
+                now_s,
+                crate::living::rumor::DEFAULT_HALF_LIFE_S,
+            );
+        }
+        // Guard against Bloom rollover re-delivering an already-known event.
+        if self.who(id).hearsay.knows(slot.event_id).is_some() {
+            return;
+        }
+        self.rumor_learned += 1;
+        if self.prof_on {
+            self.adv_prof.gossip_told += 1;
+            self.adv_prof.gossip_learned += 1;
+        }
+        let e = self.book.events[slot.event_id as usize];
+        if e.what == What::Nothing {
+            return;
+        }
+        let flags = slot.topic_hash_u16;
+        let judged = e.what.judged(e.who, e.other);
+        let is_danger = (flags & crate::living::rumor::TOPIC_FLAG_DANGER) != 0;
+        let is_flirt = (flags & crate::living::rumor::TOPIC_FLAG_FLIRT) != 0
+            && e.what == What::Flirted;
+        let when = f64::from(self.now);
+        // Persist learned rumors in `hearsay` so gossip survives fold/unfold and
+        // never re-triggers duplicate reactions after Bloom rollover.
+        if let Some((about, worth)) = judged {
+            self.who_mut(id).hearsay.learn(Word {
+                event: slot.event_id,
+                about,
+                worth,
+                source: Source::Told(e.who),
+                passed: 1,
+                when,
+            });
+        } else if is_danger {
+            self.who_mut(id).hearsay.learn(Word {
+                event: slot.event_id,
+                about: e.who,
+                worth: -0.25,
+                source: Source::Told(e.who),
+                passed: 1,
+                when,
+            });
+        }
+        let trust = 0.55f32;
+        if is_flirt
+            && fresh_flirt
+            && self.partner(id).is_some()
+            && self.rng.chance(0.25)
+        {
+            let about = judged.map_or(e.who, |(who, _)| who);
+            self.takes_it_badly(id, about, slot.event_id);
+        }
+        if is_danger && e.place.is_some() {
+            self.hears_of_danger(id, slot.event_id, 0.7 * trust);
+        }
+        if let Some((about, worth)) = judged
+            && about != id
+            && self.is_person(about)
+        {
+            self.judge(id, about, worth, 0.3 * trust, slot.event_id);
+        }
+    }
+
+    /// O(1) partner-flirt jealousy fast-check and flirt-rumor courier relay inside
+    /// `meet(a, b, here)` when `rumor_ring_replace` (`FP_ERIS_RUMOR=1`) replaces
+    /// pairwise `gossip()`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn gossip_ring_pair_jealousy(
+        &mut self,
+        a: Id,
+        b: Id,
+        like_ab: f32,
+        trust_ab: f32,
+        like_ba: f32,
+        trust_ba: f32,
+    ) -> bool {
+        let len = self.patron_rumors.len();
+        let flirt_of = |id: Id| -> crate::living::rumor::RumorSlot {
+            let idx = id as usize;
+            if idx >= len {
+                return crate::living::rumor::RumorSlot::EMPTY;
+            }
+            let st = self.patron_rumors[idx];
+            if !st.recent_flirt.is_empty() {
+                st.recent_flirt
+            } else if (st.top.topic_hash_u16 & crate::living::rumor::TOPIC_FLAG_FLIRT) != 0 {
+                st.top
+            } else {
+                crate::living::rumor::RumorSlot::EMPTY
+            }
+        };
+        let a_flirt = flirt_of(a);
+        let b_flirt = flirt_of(b);
+        if a_flirt.is_empty() && b_flirt.is_empty() {
+            return false;
+        }
+        let need = (a.max(b) as usize) + 1;
+        if self.patron_rumors.len() < need {
+            self.patron_rumors.resize(
+                need,
+                crate::living::rumor::PatronRumorState::default(),
+            );
+        }
+        let now_s = self.now as f32;
+        let mut changed = false;
+        for (teller, to, teller_flirt, like_teller, like_to, trust_to) in [
+            (a, b, a_flirt, like_ab, like_ba, trust_ba),
+            (b, a, b_flirt, like_ba, like_ab, trust_ab),
+        ] {
+            if teller_flirt.is_empty()
+                || like_teller <= -0.1
+                || now_s - teller_flirt.timestamp_s > 3.0 * DAY as f32
+            {
+                continue;
+            }
+            let eid = teller_flirt.event_id;
+            if let Some(partner) = self.who(to).heart.partner
+                && partner != teller
+                && teller_flirt.origin_who == partner
+            {
+                // Exact duplicate-jealousy guard: check hearsay + Bloom before reacting.
+                if self.who(to).hearsay.knows(eid).is_some() {
+                    continue;
+                }
+                let ev = self.book.events[eid as usize];
+                let social = self.who(teller).nature.social;
+                if ev.what == What::Flirted
+                    && ev.who != teller
+                    && self.rng.chance(0.25 + 0.6 * social)
+                {
+                    self.patron_rumors[to as usize].record_learned_at(
+                        teller_flirt,
+                        now_s,
+                        crate::living::rumor::DEFAULT_HALF_LIFE_S,
+                    );
+                    let trust = (0.2 + 0.3 * like_to + 0.7 * trust_to).max(0.05);
+                    if trust > 0.3 {
+                        let when = f64::from(self.now);
+                        self.who_mut(to).hearsay.learn(Word {
+                            event: eid,
+                            about: partner,
+                            worth: -0.35,
+                            source: Source::Told(teller),
+                            passed: 1,
+                            when,
+                        });
+                        if self.takes_it_badly(to, partner, eid) {
+                            changed = true;
+                        }
+                    }
+                }
+            } else if teller_flirt.origin_who != to
+                && like_teller > 0.35
+                && now_s - teller_flirt.timestamp_s <= 12.0 * HOUR as f32
+            {
+                // O(1) close-friend relay so fresh flirt rumors can hop one meeting.
+                let cur_to = self.patron_rumors[to as usize].recent_flirt;
+                let social = self.who(teller).nature.social;
+                if cur_to.event_id != eid
+                    && (cur_to.is_empty() || teller_flirt.timestamp_s > cur_to.timestamp_s)
+                    && self.rng.chance(0.20 * social)
+                {
+                    self.patron_rumors[to as usize].record_learned_at(
+                        teller_flirt,
+                        now_s,
+                        crate::living::rumor::DEFAULT_HALF_LIFE_S,
+                    );
+                }
+            }
+        }
+        changed
     }
 
     /// Tells the best story it knows. It may come out wrong.
@@ -2265,6 +2506,13 @@ impl World {
         if here_list.is_empty() || (here_list.len() == 1 && here_list[0] == id) {
             return;
         }
+        if self.rumor_ring_replace {
+            let t_gos = self.prof_on.then(Instant::now);
+            self.visit_rumor_ring(id, here);
+            if let Some(t) = t_gos {
+                self.adv_prof.meet_gossip_ns += t.elapsed().as_nanos() as u64;
+            }
+        }
         let t_col = self.prof_on.then(Instant::now);
         let mut others = std::mem::take(&mut self.meet_buf);
         others.clear();
@@ -2502,11 +2750,17 @@ impl World {
         }
         // People who get along talk about others, and copy each other.
         let t_gos = self.prof_on.then(Instant::now);
-        if ta.like > -0.1 && self.gossip(a, b, here, tb.like, tb.trust, idxs[1]) {
-            (ta, tb) = self.pair_ties_cached(a, b, &mut idxs);
-        }
-        if tb.like > -0.1 && self.gossip(b, a, here, ta.like, ta.trust, idxs[0]) {
-            (ta, tb) = self.pair_ties_cached(a, b, &mut idxs);
+        if self.rumor_ring_replace {
+            if self.gossip_ring_pair_jealousy(a, b, ta.like, ta.trust, tb.like, tb.trust) {
+                (ta, tb) = self.pair_ties_cached(a, b, &mut idxs);
+            }
+        } else {
+            if ta.like > -0.1 && self.gossip(a, b, here, tb.like, tb.trust, idxs[1]) {
+                (ta, tb) = self.pair_ties_cached(a, b, &mut idxs);
+            }
+            if tb.like > -0.1 && self.gossip(b, a, here, ta.like, ta.trust, idxs[0]) {
+                (ta, tb) = self.pair_ties_cached(a, b, &mut idxs);
+            }
         }
         if let Some(t) = t_gos {
             self.adv_prof.meet_gossip_ns += t.elapsed().as_nanos() as u64;

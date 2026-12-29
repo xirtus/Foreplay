@@ -4,7 +4,7 @@
 
 //! Drift and C11/C++17 syntax/type smoke tests for `include/foreplay_eris_society.h`.
 //!
-//! 1. Confirms every `ERIS_*` constant and every `#[unsafe(no_mangle)]` v1+v2
+//! 1. Confirms every `ERIS_*` constant and every `#[unsafe(no_mangle)]` v1+v2+v3
 //!    export in `src/society/cartridge.rs` matches `include/foreplay_eris_society.h`
 //!    bidirectionally (zero drift).
 //! 2. Compiles a temporary smoke file with `cc -std=c11 -fsyntax-only -Wall
@@ -38,7 +38,7 @@ const EXPECTED_SYMBOLS: &[&str] = &[
     "eris_cartridge_report_crash",
     "eris_cartridge_checksum",
     "eris_culture_eval_8",
-    // v2 (14 symbols)
+    // v2 (15 symbols)
     "eris_cartridge_create_v2",
     "eris_cartridge_step_hour_v2",
     "eris_cartridge_report_crash_v2",
@@ -54,6 +54,12 @@ const EXPECTED_SYMBOLS: &[&str] = &[
     "eris_cartridge_active_meme_id",
     "eris_cartridge_active_meme_headline",
     "eris_cartridge_culture_field_for_town",
+    // v3 (5 symbols)
+    "eris_cartridge_dual_culture_for_town",
+    "eris_dual_culture_eval_5",
+    "eris_dual_culture_eval_traits",
+    "eris_cartridge_town_ambient_db",
+    "eris_cartridge_barge_in_count",
 ];
 
 fn manifest_path(rel: &str) -> PathBuf {
@@ -172,11 +178,14 @@ impl Drop for TempFileGuard {
 fn header_constants_and_symbols_match_rust_exports() {
     let header_path = manifest_path("include/foreplay_eris_society.h");
     let cartridge_path = manifest_path("src/society/cartridge.rs");
+    let culture_field_path = manifest_path("src/society/culture_field.rs");
 
     let header = fs::read_to_string(&header_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", header_path.display()));
     let cartridge = fs::read_to_string(&cartridge_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", cartridge_path.display()));
+    let culture_field = fs::read_to_string(&culture_field_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", culture_field_path.display()));
 
     let header_defs = parse_header_defines(&header);
     let rust_consts = parse_rust_i32_consts(&cartridge);
@@ -191,9 +200,27 @@ fn header_constants_and_symbols_match_rust_exports() {
         Some("8u"),
         "ERIS_CULTURE_AXES mismatch in header"
     );
+    assert_eq!(
+        header_defs.get("ERIS_DUAL_CULTURE_LANES").map(String::as_str),
+        Some("8u"),
+        "ERIS_DUAL_CULTURE_LANES mismatch in header"
+    );
+    assert_eq!(
+        header_defs.get("ERIS_DUAL_PROFILE_LANES").map(String::as_str),
+        Some("5u"),
+        "ERIS_DUAL_PROFILE_LANES mismatch in header"
+    );
     assert!(
         cartridge.contains("pub const MAX_CARTRIDGE_EDGES: u32 = 1_000_000;"),
         "MAX_CARTRIDGE_EDGES constant missing or changed in cartridge.rs"
+    );
+    assert!(
+        cartridge.contains("pub const DUAL_PROFILE_LANES: usize = 5;"),
+        "DUAL_PROFILE_LANES constant missing or changed in cartridge.rs"
+    );
+    assert!(
+        culture_field.contains("pub const DUAL_CULTURE_LANES: usize = 8;"),
+        "DUAL_CULTURE_LANES constant missing or changed in culture_field.rs"
     );
 
     for &(name, expected) in EXPECTED_STATUS_CODES {
@@ -220,11 +247,11 @@ fn header_constants_and_symbols_match_rust_exports() {
 
     assert_eq!(
         header_declared, expected_set,
-        "header declarations drifted from frozen 21-symbol C-ABI contract"
+        "header declarations drifted from frozen 26-symbol C-ABI contract"
     );
     assert_eq!(
         rust_exports, expected_set,
-        "cartridge.rs #[unsafe(no_mangle)] exports drifted from frozen 21-symbol C-ABI contract"
+        "cartridge.rs #[unsafe(no_mangle)] exports drifted from frozen 26-symbol C-ABI contract"
     );
 }
 
@@ -276,6 +303,8 @@ fn header_compiles_under_strict_c11_and_cpp17() {
 
 ERIS_STATIC_ASSERT(ERIS_MAX_CARTRIDGE_EDGES == 1000000u, "max edges");
 ERIS_STATIC_ASSERT(ERIS_CULTURE_AXES == 8u, "culture axes");
+ERIS_STATIC_ASSERT(ERIS_DUAL_CULTURE_LANES == 8u, "dual culture lanes");
+ERIS_STATIC_ASSERT(ERIS_DUAL_PROFILE_LANES == 5u, "dual profile lanes");
 ERIS_STATIC_ASSERT(ERIS_OK == 0, "ERIS_OK");
 ERIS_STATIC_ASSERT(ERIS_ERR_NULL == -1, "ERIS_ERR_NULL");
 ERIS_STATIC_ASSERT(ERIS_ERR_INVALID_EDGES == -2, "ERIS_ERR_INVALID_EDGES");
@@ -286,8 +315,8 @@ ERIS_STATIC_ASSERT(ERIS_ERR_NOT_FOUND == -6, "ERIS_ERR_NOT_FOUND");
 ERIS_STATIC_ASSERT(ERIS_ERR_INVALID_VALUE == -7, "ERIS_ERR_INVALID_VALUE");
 ERIS_STATIC_ASSERT(ERIS_ERR_PANIC == -8, "ERIS_ERR_PANIC");
 
-void eris_c_abi_smoke_all_20_symbols(void) {
-    /* Verify exact function-pointer signatures for all 6 v1 + 15 v2 exports. */
+void eris_c_abi_smoke_all_26_symbols(void) {
+    /* Verify exact function-pointer signatures for all 6 v1 + 15 v2 + 5 v3 exports. */
     ErisCityCartridge *(*p_new)(uint32_t, uint16_t, int64_t, int64_t, int64_t, uint32_t) =
         eris_cartridge_new;
     void (*p_free)(ErisCityCartridge *) = eris_cartridge_free;
@@ -324,6 +353,16 @@ void eris_c_abi_smoke_all_20_symbols(void) {
     int32_t (*p_cfield)(const ErisCityCartridge *, uint16_t, float *) =
         eris_cartridge_culture_field_for_town;
 
+    int32_t (*p_dual_field)(const ErisCityCartridge *, uint16_t, float *) =
+        eris_cartridge_dual_culture_for_town;
+    float (*p_dual_eval_5)(const float *, const float *) = eris_dual_culture_eval_5;
+    float (*p_dual_eval_traits)(const float *, uint8_t, uint8_t, uint8_t, uint8_t) =
+        eris_dual_culture_eval_traits;
+    int32_t (*p_ambient_db)(const ErisCityCartridge *, uint16_t, uint32_t, float, float *) =
+        eris_cartridge_town_ambient_db;
+    int32_t (*p_barge_in)(const ErisCityCartridge *, uint16_t, uint32_t *) =
+        eris_cartridge_barge_in_count;
+
     ErisCityCartridge *c = p_new(16u, 2u, 1000, 500, 500, 40u);
     uint32_t inc_id = 0u;
     uint64_t sum = p_sum(c);
@@ -332,6 +371,10 @@ void eris_c_abi_smoke_all_20_symbols(void) {
     int64_t delta = 0;
     float cong = 0.0f;
     float axes[ERIS_CULTURE_AXES] = {0.0f};
+    float dual_channels[ERIS_DUAL_CULTURE_LANES] = {0.0f};
+    float dual_profile[ERIS_DUAL_PROFILE_LANES] = {1.0f, 0.5f, 0.5f, 0.5f, 0.5f};
+    float ambient_db = 0.0f;
+    uint32_t barge_ins = 0u;
     uint8_t buf[128] = {0u};
     size_t len = 0u;
     int32_t rc = ERIS_OK;
@@ -352,10 +395,15 @@ void eris_c_abi_smoke_all_20_symbols(void) {
     rc |= p_mid(c, 0u, 0u, &meme_id);
     rc |= p_mhead(c, 0u, 0u, buf, sizeof(buf), &len);
     rc |= p_cfield(c, 0u, axes);
+    rc |= p_dual_field(c, 0u, dual_channels);
+    rc |= p_ambient_db(c, 0u, 500u, 10.0f, &ambient_db);
+    rc |= p_barge_in(c, 0u, &barge_ins);
 
     (void)p_step(c);
     (void)p_crash(c, 0u, 1u, 2u);
     (void)p_eval(axes, axes);
+    (void)p_dual_eval_5(dual_channels, dual_profile);
+    (void)p_dual_eval_traits(dual_channels, 64u, 128u, 128u, 192u);
     p_free(c);
     (void)rc;
 }

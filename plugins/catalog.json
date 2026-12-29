@@ -2198,7 +2198,8 @@
       "crates/foreplay-motion",
       "crates/foreplay-showcase/src/play/hero/learned.rs",
       "crates/foreplay-showcase/src/play/hero/jump.rs",
-      "crates/foreplay-showcase/src/play/hero/fight.rs"
+      "crates/foreplay-showcase/src/play/hero/fight.rs",
+      "crates/foreplay-render/src/instinct_skin_palette.rs"
     ],
     "entry": [
       "bvh::parse",
@@ -2256,7 +2257,8 @@
       "ice::Glider",
       "ice::Runners",
       "AdviserBank",
-      "AdviserRoute"
+      "AdviserRoute",
+      "InstinctSkinPalettePass"
     ],
     "used_by": [],
     "controls": {},

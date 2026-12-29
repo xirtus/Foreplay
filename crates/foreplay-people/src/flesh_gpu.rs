@@ -8,13 +8,18 @@
 //! readback in [`crate::ModalJiggleBatchGpu`] with:
 //! - Immutable template-shared `VertRest` (`32 B/v`: rest pos, 4 bones, 4 weights,
 //!   packed `ArmRaise` `moves`/`lowers` deltas scaled to the exact batch `arm_d_max`).
-//! - Compact per-frame `DualBone` upload (`32 B/bone`, `0.71 MB` for `100` people ×
-//!   `222` bones — **`43×` smaller** than `skin + mats`!).
+//! - Compact per-frame `DualBone16` upload (`16 B/bone`, `0.355 MB` for `100` people ×
+//!   `222` bones — **`2.0×` smaller** than `32 B` `DualBone` and **`86×` smaller** than `skin + mats`!).
+//! - Native M4 GPU Sleep/LOD (`Hero240Hz` / `Mid60HzNoHang` / `SleepSkip`) with `0` sub-ticks
+//!   on sleeping frames while continuing to skin sleepers onto moving bones.
+//! - Optional zero-CPU-muscle binding hook ([`ResidentFleshBatchGpu::attach_gpu_muscle_buffers`]).
 //! - Zero-readback `output_buffer()` ready to bind directly in rendering or GPU cloth.
 //!
 //! Strictly within `wgpu::Limits::default()` (`<= 8` storage buffers per stage).
 
+use crate::dual_pack::{DualBone16, pack_dual16_rel_slice};
 use crate::flesh::Flesh;
+use crate::flesh_lod::{FleshLodPlan, LodTier};
 use crate::jiggle::{CREEP_TIME, JiggleControls, SLACK_SOFT, TICK};
 use crate::jiggle_modal::{MODAL_COUNT, ModalJiggle};
 use crate::jiggle_modal_gpu::{
@@ -62,6 +67,10 @@ struct ResPersonCtrl {
     flags_tpl: u32,
     arm_l_p: u32,
     arm_r_p: u32,
+    root_tx: f32,
+    root_ty: f32,
+    root_tz: f32,
+    dt_accum: f32,
 }
 
 #[repr(C)]
@@ -73,19 +82,12 @@ struct ResFrameCtrl {
     slack_ctrl: f32,
     even: f32,
     hang_firm: f32,
-    reset_req: u32,
+    ctrl_flags: u32,
     arm_l_p: u32,
     arm_r_p: u32,
-    _p0: u32,
-    _p1: u32,
-    _p2: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-struct DualBone {
-    real: [f32; 4],
-    dual: [f32; 4],
+    root_tx: f32,
+    root_ty: f32,
+    root_tz: f32,
 }
 
 #[repr(C)]
@@ -100,49 +102,61 @@ struct VertRest {
 }
 
 const _: () = assert!(size_of::<ResidentUniforms>() == 48);
-const _: () = assert!(size_of::<ResPersonCtrl>() == 48);
+const _: () = assert!(size_of::<ResPersonCtrl>() == 64);
 const _: () = assert!(size_of::<ResFrameCtrl>() == 48);
-const _: () = assert!(size_of::<DualBone>() == 32);
+const _: () = assert!(size_of::<DualBone16>() == 16);
 const _: () = assert!(size_of::<VertRest>() == 32);
 
-/// Converts a rigid affine transform into a unit dual quaternion (`skinning.rs::Dual::new`).
-/// Falls back to identity on zero/degenerate/non-finite transforms instead of emitting a 180° flip.
+const HERO_PLAN: FleshLodPlan = FleshLodPlan {
+    tier: LodTier::Hero240Hz,
+    tick_hz: 240.0,
+    run_hang: true,
+    step_this_frame: true,
+};
+
 #[inline]
-fn affine_to_dual(m: &Affine) -> DualBone {
-    if m.iter().flatten().any(|v| !v.is_finite()) {
-        return DualBone { real: [0.0, 0.0, 0.0, 1.0], dual: [0.0; 4] };
+fn root_translation(mats: &[Affine]) -> [f32; 3] {
+    if let Some(m) = mats.first() {
+        let t = [m[0][3], m[1][3], m[2][3]];
+        if t.iter().all(|v| v.is_finite()) {
+            return t;
+        }
     }
-    let row_l2 = |r: usize| m[r][0] * m[r][0] + m[r][1] * m[r][1] + m[r][2] * m[r][2];
-    if row_l2(0) < 0.25 || row_l2(1) < 0.25 || row_l2(2) < 0.25 {
-        return DualBone { real: [0.0, 0.0, 0.0, 1.0], dual: [0.0; 4] };
-    }
-    let (a, b, c) = (m[0][0], m[1][1], m[2][2]);
-    let q = if a + b + c > 0.0 {
-        [m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1], 1.0 + a + b + c]
-    } else if a >= b && a >= c {
-        [1.0 + a - b - c, m[0][1] + m[1][0], m[0][2] + m[2][0], m[2][1] - m[1][2]]
-    } else if b >= c {
-        [m[0][1] + m[1][0], 1.0 + b - a - c, m[1][2] + m[2][1], m[0][2] - m[2][0]]
-    } else {
-        [m[0][2] + m[2][0], m[1][2] + m[2][1], 1.0 + c - a - b, m[1][0] - m[0][1]]
+    [0.0; 3]
+}
+
+#[inline]
+fn pack_ctrl_flags(reset_req: u32, plan: FleshLodPlan) -> u32 {
+    let tier_bits: u32 = match plan.tier {
+        LodTier::Hero240Hz => 0,
+        LodTier::Mid60HzNoHang => 1,
+        LodTier::SleepSkip => 2,
     };
-    let n2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-    if !n2.is_finite() || n2 <= 1e-12 {
-        return DualBone { real: [0.0, 0.0, 0.0, 1.0], dual: [0.0; 4] };
-    }
-    let inv_n = n2.sqrt().recip();
-    let r = [q[0] * inv_n, q[1] * inv_n, q[2] * inv_n, q[3] * inv_n];
-    let [x, y, z, w] = r;
-    let t = [0.5 * m[0][3], 0.5 * m[1][3], 0.5 * m[2][3]];
-    DualBone {
-        real: r,
-        dual: [
-            t[0] * w + t[1] * z - t[2] * y,
-            -t[0] * z + t[1] * w + t[2] * x,
-            t[0] * y - t[1] * x + t[2] * w,
-            -(t[0] * x + t[1] * y + t[2] * z),
-        ],
-    }
+    (reset_req & 1)
+        | (tier_bits << 1)
+        | (u32::from(plan.run_hang) << 3)
+        | (u32::from(plan.step_this_frame) << 4)
+}
+
+fn make_bind_group(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::BindGroupLayout,
+    bufs: &[&wgpu::Buffer],
+) -> wgpu::BindGroup {
+    let entries: Vec<_> = bufs
+        .iter()
+        .enumerate()
+        .map(|(i, b)| wgpu::BindGroupEntry {
+            binding: i as u32,
+            resource: b.as_entire_binding(),
+        })
+        .collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &entries,
+    })
 }
 
 fn pack_snorm10x3_side(d: [f32; 3], scale: f32, side: u32) -> u32 {
@@ -176,24 +190,34 @@ pub struct ResidentFleshBatchGpu {
     adapter_name: String,
 
     uniform_buf: wgpu::Buffer,
+    ctrl_buf: wgpu::Buffer,
     fctrl_buf: wgpu::Buffer,
     duals_buf: wgpu::Buffer,
+    stand_buf: wgpu::Buffer,
+    vrest_buf: wgpu::Buffer,
+    mstatic_buf: wgpu::Buffer,
+    mstate_buf: wgpu::Buffer,
+    vmodal_buf: wgpu::Buffer,
+    vbulge_buf: wgpu::Buffer,
     thick_buf: wgpu::Buffer,
     tense_buf: wgpu::Buffer,
     out_buf: wgpu::Buffer,
     readback_buf: wgpu::Buffer,
     pending_reset: Vec<u32>,
+    gpu_muscles_attached: bool,
 
     ts_query_set: Option<wgpu::QuerySet>,
     ts_resolve_buf: Option<wgpu::Buffer>,
     ts_readback_buf: Option<wgpu::Buffer>,
 
     fctrl_stage: Vec<ResFrameCtrl>,
-    duals_stage: Vec<DualBone>,
+    duals_stage: Vec<DualBone16>,
     thick_stage: Vec<f32>,
     tense_stage: Vec<f32>,
     tension_maps: Vec<PersonTensionMap>,
 
+    bgl_solve: wgpu::BindGroupLayout,
+    bgl_recon: wgpu::BindGroupLayout,
     pipe_solve: wgpu::ComputePipeline,
     pipe_recon: wgpu::ComputePipeline,
     pipe_hang: wgpu::ComputePipeline,
@@ -250,6 +274,9 @@ impl ResidentFleshBatchGpu {
         }
         if n_bones > 255 {
             return Err(format!("packed bone indices require n_bones <= 255, got {n_bones}"));
+        }
+        if n_templates > (1 << 24) {
+            return Err(format!("packed flags_tpl requires n_templates <= 16777216, got {n_templates}"));
         }
         let tpl_arms: Vec<[(u32, u32, u32, f32, f32); 2]> = templates
             .iter()
@@ -415,9 +442,13 @@ impl ResidentFleshBatchGpu {
                 left: mj.left,
                 started: u32::from(mj.started),
                 reset_req: 0,
-                flags_tpl: template_ids[pi] << 2,
+                flags_tpl: (template_ids[pi] << 8) | (1 << 4) | (1 << 5),
                 arm_l_p: 0,
                 arm_r_p: 0,
+                root_tx: 0.0,
+                root_ty: 0.0,
+                root_tz: 0.0,
+                dt_accum: 0.0,
             });
             for md in &mj.modes {
                 let ai = md.anchor as usize;
@@ -525,7 +556,7 @@ impl ResidentFleshBatchGpu {
         let uniform_buf = make_buf(device, "rf_uniforms", size_of::<ResidentUniforms>() as u64, unif);
         let ctrl_buf = make_buf_init(device, "rf_ctrl", rw, &ctrl_stage);
         let fctrl_buf = make_buf(device, "rf_fctrl", u64::from(n_people) * size_of::<ResFrameCtrl>() as u64, ro | wgpu::BufferUsages::COPY_DST);
-        let duals_buf = make_buf(device, "rf_duals", total_b * size_of::<DualBone>() as u64, ro | wgpu::BufferUsages::COPY_DST);
+        let duals_buf = make_buf(device, "rf_duals", total_b * size_of::<DualBone16>() as u64, ro | wgpu::BufferUsages::COPY_DST);
         let stand_buf = make_buf_init(device, "rf_stand", ro, &stand);
         let vrest_buf = make_buf_init(device, "rf_vrest", ro, &vrest);
         let mstatic_buf = make_buf_init(device, "rf_mstatic", ro, &mstatic);
@@ -564,25 +595,20 @@ impl ResidentFleshBatchGpu {
             &[ube(0), sbe(1, true), sbe(2, true), sbe(3, true), sbe(4, true), sbe(5, true), sbe(6, false), sbe(7, true), sbe(8, false)],
         );
 
-        let mk_bg = |label: &str, layout: &wgpu::BindGroupLayout, bufs: &[&wgpu::Buffer]| {
-            let entries: Vec<_> = bufs
-                .iter()
-                .enumerate()
-                .map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() })
-                .collect();
-            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
-        };
-        let bg_solve = mk_bg(
+        let bg_solve = make_bind_group(
+            device,
             "rf_s",
             &bgl_s,
             &[&uniform_buf, &ctrl_buf, &duals_buf, &stand_buf, &vrest_buf, &mstatic_buf, &mstate_buf, &tense_buf, &fctrl_buf],
         );
-        let bg_recon = mk_bg(
+        let bg_recon = make_bind_group(
+            device,
             "rf_r",
             &bgl_r,
             &[&uniform_buf, &ctrl_buf, &vrest_buf, &vmodal_buf, &mstate_buf, &out_buf, &vbulge_buf, &thick_buf, &duals_buf],
         );
-        let bg_hang = mk_bg(
+        let bg_hang = make_bind_group(
+            device,
             "rf_h",
             &bgl_h,
             &[&uniform_buf, &ctrl_buf, &duals_buf, &stand_buf, &vrest_buf, &hstatic_buf, &hstate_buf, &share_buf, &out_buf],
@@ -609,21 +635,31 @@ impl ResidentFleshBatchGpu {
             template_ids: template_ids.to_vec(),
             adapter_name: String::new(),
             uniform_buf,
+            ctrl_buf,
             fctrl_buf,
             duals_buf,
+            stand_buf,
+            vrest_buf,
+            mstatic_buf,
+            mstate_buf,
+            vmodal_buf,
+            vbulge_buf,
             thick_buf,
             tense_buf,
             out_buf,
             readback_buf,
             pending_reset: vec![0; n_people as usize],
+            gpu_muscles_attached: false,
             ts_query_set,
             ts_resolve_buf,
             ts_readback_buf,
             fctrl_stage: vec![ResFrameCtrl::default(); n_people as usize],
-            duals_stage: vec![DualBone::default(); total_b as usize],
+            duals_stage: vec![DualBone16::default(); total_b as usize],
             thick_stage,
             tense_stage,
             tension_maps,
+            bgl_solve: bgl_s,
+            bgl_recon: bgl_r,
             pipe_solve,
             pipe_recon,
             pipe_hang,
@@ -648,17 +684,40 @@ impl ResidentFleshBatchGpu {
         self.arm_d_max
     }
 
-    /// Bytes uploaded to GPU per frame (bones + frame ctrls + optional muscle states, zero vertex upload).
+    /// Returns `true` when external GPU-resident muscle buffers are attached via
+    /// [`Self::attach_gpu_muscle_buffers`].
+    #[must_use]
+    pub fn gpu_muscles_attached(&self) -> bool {
+        self.gpu_muscles_attached
+    }
+
+    /// Bytes uploaded to GPU per frame (`DualBone16` bones + frame ctrls + optional CPU muscle
+    /// states, zero vertex upload). Drops by `n_people * (n_strands + 24) * 4` once GPU muscle
+    /// buffers are attached.
     #[must_use]
     pub fn upload_bytes_per_frame(&self) -> u64 {
-        let duals = u64::from(self.n_people) * u64::from(self.n_bones) * size_of::<DualBone>() as u64;
+        let duals = u64::from(self.n_people) * u64::from(self.n_bones) * size_of::<DualBone16>() as u64;
         let fctrl = u64::from(self.n_people) * size_of::<ResFrameCtrl>() as u64;
-        let muscles = if self.n_strands > 0 {
+        let muscles = if self.n_strands > 0 && !self.gpu_muscles_attached {
             u64::from(self.n_people) * (u64::from(self.n_strands) + MODAL_COUNT as u64) * 4
         } else {
             0
         };
         duals + fctrl + muscles + size_of::<ResidentUniforms>() as u64
+    }
+
+    /// Per-vertex breast hang share weights for `modal` (for tests and diagnostics).
+    #[must_use]
+    pub fn hang_share_weights(modal: &ModalJiggle) -> Vec<f32> {
+        let mut weights = vec![0.0f32; modal.fat.len()];
+        for h in &modal.hangs {
+            for &(vi, w) in &h.share {
+                if let Some(slot) = weights.get_mut(vi as usize) {
+                    *slot = slot.max(w);
+                }
+            }
+        }
+        weights
     }
 
     /// Static template-shared `VertRest` VRAM footprint in bytes.
@@ -673,7 +732,73 @@ impl ResidentFleshBatchGpu {
         &self.out_buf
     }
 
-    /// Queues a reset for `person` to take effect on the next [`Self::step_mats`] call.
+    /// Attaches external GPU-resident muscle buffers (`thick_buf`: `n_people * n_strands` `f32`
+    /// thickness deltas `thickness - 1.0`, `tense_buf`: `n_people * MODAL_COUNT` `f32` mode
+    /// tensions) directly into `res_solve` and `res_reconstruct` bind groups (zero CPU muscle
+    /// upload, zero extra storage buffers).
+    ///
+    /// # Panics
+    /// Panics if this batch was created without flesh/muscles (`n_strands == 0`) or if either
+    /// buffer is smaller than required.
+    pub fn attach_gpu_muscle_buffers(
+        &mut self,
+        device: &wgpu::Device,
+        thick_buf: &wgpu::Buffer,
+        tense_buf: &wgpu::Buffer,
+    ) {
+        assert!(
+            self.n_strands > 0,
+            "attach_gpu_muscle_buffers requires a fused flesh batch (fleshes: Some(...))"
+        );
+        let min_thick = u64::from(self.n_people) * u64::from(self.n_strands) * 4;
+        let min_tense = u64::from(self.n_people) * MODAL_COUNT as u64 * 4;
+        assert!(
+            thick_buf.size() >= min_thick,
+            "thick_buf too small: {} < {min_thick}",
+            thick_buf.size()
+        );
+        assert!(
+            tense_buf.size() >= min_tense,
+            "tense_buf too small: {} < {min_tense}",
+            tense_buf.size()
+        );
+        self.bg_solve = make_bind_group(
+            device,
+            "rf_s_gpu_muscles",
+            &self.bgl_solve,
+            &[
+                &self.uniform_buf,
+                &self.ctrl_buf,
+                &self.duals_buf,
+                &self.stand_buf,
+                &self.vrest_buf,
+                &self.mstatic_buf,
+                &self.mstate_buf,
+                tense_buf,
+                &self.fctrl_buf,
+            ],
+        );
+        self.bg_recon = make_bind_group(
+            device,
+            "rf_r_gpu_muscles",
+            &self.bgl_recon,
+            &[
+                &self.uniform_buf,
+                &self.ctrl_buf,
+                &self.vrest_buf,
+                &self.vmodal_buf,
+                &self.mstate_buf,
+                &self.out_buf,
+                &self.vbulge_buf,
+                thick_buf,
+                &self.duals_buf,
+            ],
+        );
+        self.gpu_muscles_attached = true;
+    }
+
+    /// Queues a reset for `person` to take effect on the next [`Self::step_mats`] or
+    /// [`Self::step_mats_lod`] call.
     pub fn reset_person(&mut self, person: usize) {
         assert!(person < self.n_people as usize, "person index out of bounds");
         self.pending_reset[person] = 1;
@@ -692,20 +817,26 @@ impl ResidentFleshBatchGpu {
         pack_f16x2(share, lower)
     }
 
-    /// Uploads only bone dual quaternions, one contiguous `ResFrameCtrl` buffer, and optional
-    /// muscle states (`4` total `write_buffer` calls instead of `200+`), then dispatches 3 passes.
-    pub fn step_mats(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frames: &[ResidentFrame<'_>], dt: f32) {
+    fn upload_inputs(
+        &mut self,
+        queue: &wgpu::Queue,
+        frames: &[ResidentFrame<'_>],
+        lod_plans: Option<&[FleshLodPlan]>,
+        dt: f32,
+    ) {
         assert_eq!(frames.len(), self.n_people as usize, "frame count mismatch");
+        if let Some(plans) = lod_plans {
+            assert_eq!(plans.len(), self.n_people as usize, "lod_plans count mismatch");
+        }
         let nb = self.n_bones as usize;
         let ns = self.n_strands as usize;
         let mut wrote_muscles = false;
         for (p, f) in frames.iter().enumerate() {
             assert_eq!(f.mats.len(), nb);
+            let root_t = root_translation(f.mats);
             let db_base = p * nb;
-            for (bi, m) in f.mats.iter().enumerate() {
-                self.duals_stage[db_base + bi] = affine_to_dual(m);
-            }
-            if ns > 0 {
+            pack_dual16_rel_slice(f.mats, root_t, &mut self.duals_stage[db_base..db_base + nb]);
+            if ns > 0 && !self.gpu_muscles_attached {
                 let states = f.states.expect("fused resident flesh requires states: Some(...)");
                 assert_eq!(states.len(), ns, "person {p} strand count mismatch");
                 let s_base = p * ns;
@@ -722,6 +853,7 @@ impl ResidentFleshBatchGpu {
             let slack_ctrl = f.controls.slack.clamp(0.0, 2.0);
             let firm = f.controls.firmness.max(0.05);
             let reset_req = std::mem::take(&mut self.pending_reset[p]);
+            let plan = lod_plans.map_or(HERO_PLAN, |plans| plans[p]);
             let tpl_idx = self.template_ids[p] as usize;
             self.fctrl_stage[p] = ResFrameCtrl {
                 amount: f.controls.amount,
@@ -730,12 +862,12 @@ impl ResidentFleshBatchGpu {
                 slack_ctrl,
                 even: 1.0 - (-TICK / f.controls.even.max(1e-6)).exp(),
                 hang_firm: (firm * firm) / (1.0 + 0.5 * SLACK_SOFT * slack_ctrl),
-                reset_req,
+                ctrl_flags: pack_ctrl_flags(reset_req, plan),
                 arm_l_p: self.arm_pair(tpl_idx, 0, f.mats),
                 arm_r_p: self.arm_pair(tpl_idx, 1, f.mats),
-                _p0: 0,
-                _p1: 0,
-                _p2: 0,
+                root_tx: root_t[0],
+                root_ty: root_t[1],
+                root_tz: root_t[2],
             };
         }
         queue.write_buffer(&self.fctrl_buf, 0, bytemuck::cast_slice(&self.fctrl_stage));
@@ -761,9 +893,46 @@ impl ResidentFleshBatchGpu {
             radius_r: arms0[1].1,
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
+    }
+
+    /// Uploads `DualBone16` bones, per-person M4 LOD controls, and optional CPU muscle states,
+    /// then dispatches all 3 GPU-resident compute passes.
+    pub fn step_mats_lod(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frames: &[ResidentFrame<'_>],
+        lod_plans: &[FleshLodPlan],
+        dt: f32,
+    ) {
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("resident_flesh_step_lod"),
+        });
+        self.encode_step_lod(queue, &mut enc, frames, lod_plans, dt);
+        queue.submit([enc.finish()]);
+    }
+
+    /// Uploads only bone `DualBone16`s, one contiguous `ResFrameCtrl` buffer (all-`Hero240Hz`),
+    /// and optional muscle states, then dispatches 3 passes.
+    pub fn step_mats(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frames: &[ResidentFrame<'_>], dt: f32) {
+        self.upload_inputs(queue, frames, None, dt);
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("resident_flesh_step") });
         self.encode_step(&mut enc);
         queue.submit([enc.finish()]);
+    }
+
+    /// Uploads `DualBone16` bones + M4 LOD controls + optional CPU muscle states and encodes the
+    /// 3 resident compute passes into a caller-supplied command encoder (zero extra `queue.submit`).
+    pub fn encode_step_lod(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frames: &[ResidentFrame<'_>],
+        lod_plans: &[FleshLodPlan],
+        dt: f32,
+    ) {
+        self.upload_inputs(queue, frames, Some(lod_plans), dt);
+        self.encode_step(encoder);
     }
 
     pub fn encode_step(&self, encoder: &mut wgpu::CommandEncoder) {
@@ -853,15 +1022,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn affine_to_dual_guards_zero_and_non_finite() {
-        let zero: Affine = [[0.0; 4]; 3];
-        let d0 = affine_to_dual(&zero);
-        assert_eq!(d0.real, [0.0, 0.0, 0.0, 1.0]);
-        assert_eq!(d0.dual, [0.0; 4]);
-        let mut nan = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
-        nan[0][3] = f32::NAN;
-        let dn = affine_to_dual(&nan);
-        assert_eq!(dn.real, [0.0, 0.0, 0.0, 1.0]);
-        assert_eq!(dn.dual, [0.0; 4]);
+    fn root_translation_and_lod_flag_packing() {
+        assert_eq!(size_of::<ResPersonCtrl>(), 64);
+        assert_eq!(size_of::<ResFrameCtrl>(), 48);
+        assert_eq!(size_of::<DualBone16>(), 16);
+
+        let valid: Affine = [
+            [1.0, 0.0, 0.0, 1.5],
+            [0.0, 1.0, 0.0, 0.9],
+            [0.0, 0.0, 1.0, -2.25],
+        ];
+        assert_eq!(root_translation(&[valid]), [1.5, 0.9, -2.25]);
+        assert_eq!(root_translation(&[]), [0.0; 3]);
+        let mut nan_m = valid;
+        nan_m[1][3] = f32::NAN;
+        assert_eq!(root_translation(&[nan_m]), [0.0; 3]);
+
+        let hero_f = pack_ctrl_flags(0, HERO_PLAN);
+        assert_eq!(hero_f & 1, 0);
+        assert_eq!((hero_f >> 1) & 3, 0);
+        assert_eq!((hero_f >> 3) & 1, 1);
+        assert_eq!((hero_f >> 4) & 1, 1);
+
+        let mid_f = pack_ctrl_flags(
+            1,
+            FleshLodPlan {
+                tier: LodTier::Mid60HzNoHang,
+                tick_hz: 60.0,
+                run_hang: false,
+                step_this_frame: true,
+            },
+        );
+        assert_eq!(mid_f & 1, 1);
+        assert_eq!((mid_f >> 1) & 3, 1);
+        assert_eq!((mid_f >> 3) & 1, 0);
+        assert_eq!((mid_f >> 4) & 1, 1);
+
+        let sleep_f = pack_ctrl_flags(
+            0,
+            FleshLodPlan {
+                tier: LodTier::SleepSkip,
+                tick_hz: 0.0,
+                run_hang: false,
+                step_this_frame: false,
+            },
+        );
+        assert_eq!(sleep_f & 1, 0);
+        assert_eq!((sleep_f >> 1) & 3, 2);
+        assert_eq!((sleep_f >> 3) & 1, 0);
+        assert_eq!((sleep_f >> 4) & 1, 0);
     }
 }
