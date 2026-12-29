@@ -50,8 +50,11 @@ For games using `persona-people`, start
 [`StartupHero`](../../crates/foreplay-showcase/src/play/hero/startup.rs)
 when launch graphics resolve. The worker fits the requested player with the
 same Genny body, hair, skin and sewn outfit used in play. Island construction
-takes the finished character once, before starting the crowd. Runtime
-wardrobe changes continue through [the existing clothing worker](../../crates/foreplay-showcase/src/play/wardrobe.rs).
+takes the finished character once, before starting the crowd. Persona
+supplies both the story and pedestrian rosters. Their ordinary GLB and
+procedural mesh workers only run for launches using those models.
+`FP_WAIT_MODELS` still waits for the selected cast. Runtime wardrobe changes
+continue through [the existing clothing worker](../../crates/foreplay-showcase/src/play/wardrobe.rs).
 
 The native `foreplay.island.hero/1` record distinguishes elapsed worker time
 (`ready_ms`) from the time the game actually waited (`wait_ms`). These times

@@ -1023,6 +1023,13 @@ impl Crowd {
     /// townsfolk models. Bodies build on a worker thread (~0.1 s each), and then
     /// their clothes.
     pub fn use_persona_people(&mut self, seed: u64) {
+        // Direct callers can switch after creating an ordinary crowd. Drop
+        // the old queue so FP_WAIT_MODELS cannot wait on hidden characters
+        // and no cached GLB or SDF pose can outlive its actor.
+        if self.rx.take().is_some() {
+            self.heroes.iter_mut().for_each(|h| *h = None);
+            self.lods.iter_mut().for_each(|l| *l = None);
+        }
         let n = self.walkers.len();
         self.people = (0..n).map(|_| None).collect();
         if let Some(b) = &mut self.stands.band {
@@ -2697,6 +2704,20 @@ mod tests {
     use foreplay_eris::living::life::Act;
     use foreplay_eris::living::wounds::{Blow, How, Site};
     use crate::play::world::{test_layout, IslandWorld};
+
+    #[test]
+    fn persona_start_retires_the_ordinary_crowd_worker() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut crowd = Crowd::new(lay, &world, true);
+        assert!(crowd.rx.is_some());
+        let walkers = crowd.positions();
+        crowd.use_persona_people(7);
+        assert!(crowd.rx.is_none());
+        assert!(crowd.persona_people());
+        assert_eq!(crowd.positions(), walkers);
+        assert_eq!(crowd.people.len(), crowd.walkers.len());
+    }
 
     #[test]
     fn walkers_walk_the_town_and_stay_on_the_ground() {

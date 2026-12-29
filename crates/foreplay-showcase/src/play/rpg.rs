@@ -194,6 +194,10 @@ impl Rpg {
     }
 
     pub fn with_config(lay: &Layout, cfg: RpgConfig) -> Self {
+        Self::for_start(lay, cfg, false)
+    }
+
+    pub(super) fn for_start(lay: &Layout, cfg: RpgConfig, persona_follows: bool) -> Self {
         let defs = content::roster();
         let nav = NavGraph::build(lay);
         let places = Places::new(lay);
@@ -217,7 +221,9 @@ impl Rpg {
         for p in &pickups {
             pickup_meshes.entry(p.item).or_insert_with(|| Arc::new(pickups::mesh_for(p.item)));
         }
-        let build_rx = cfg.detail.map(|detail| {
+        // Keep cfg.detail intact. The Persona worker uses it to distinguish
+        // a real game from a simulation that should never request bodies.
+        let build_rx = cfg.detail.filter(|_| !persona_follows).map(|detail| {
             let (tx, rx) = mpsc::channel();
             let presets: Vec<_> = defs.iter().map(|d| d.preset).collect();
             let order = Self::build_order(&npcs);
@@ -760,6 +766,8 @@ impl Rpg {
         };
         std::thread::Builder::new().name("story-people".into()).spawn(work).ok();
         self.heroes.iter_mut().for_each(|h| *h = None);
+        self.lods.iter_mut().for_each(|l| *l = None);
+        self.textured.clear();
         self.build_rx = Some(rx);
     }
 

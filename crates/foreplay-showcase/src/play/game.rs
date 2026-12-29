@@ -602,7 +602,10 @@ impl IslandGame {
         if garage.cars.iter().all(|c| c.shell().is_none()) && !cfg!(test) {
             garage.order_parts_cars(lay, &world);
         }
-        let rpg = Rpg::new(lay);
+        // The launch installs the Persona cast before simulation starts.
+        // Don't queue a second roster of GLB/SDF figures that it would discard.
+        let persona_follows = startup.is_some();
+        let rpg = Rpg::for_start(lay, Default::default(), persona_follows);
         let combat = Combat::new(lay);
         let causal = CausalFields::new(lay);
         let mut avatar = avatar;
@@ -902,7 +905,7 @@ impl IslandGame {
             outlines: Default::default(),
             sim_t: 0.0,
             react,
-            alive: super::weather_fx::Alive::new(scene.clone()),
+            alive: super::weather_fx::Alive::for_start(scene.clone(), persona_follows),
             phys: Physique::new(1.82),
             strike_cool: Vec::new(),
             traverse: super::traverse::Traverse::default(),
