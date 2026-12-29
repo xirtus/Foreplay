@@ -1026,7 +1026,7 @@ impl IslandGame {
             let (tx, rx) = std::sync::mpsc::channel();
             let person = p.body.person.clone();
             let work = move || {
-                let own = foreplay_people::MotionLibrary::own(&foreplay_people::Style::default());
+                let own = super::people::shared_motion(&foreplay_people::Style::default());
                 tx.send(super::court::Baller::new(&person, &own, 2)).ok();
             };
             std::thread::Builder::new().name("player-ball".into()).spawn(work).ok();
