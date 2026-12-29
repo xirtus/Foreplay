@@ -1752,6 +1752,8 @@ mod tests {
         assert_eq!(small.albedo_rgba, again.albedo_rgba);
         assert_eq!(small.normal_rgba, again.normal_rgba);
         assert_eq!(small.srmf_rgba, again.srmf_rgba);
+        assert_eq!(small.fuzz_rgba, again.fuzz_rgba);
+        assert_eq!(small.mean_free_path_rgba, again.mean_free_path_rgba);
 
         // Sizes outside 64..=1024 are rejected (sane memory/time bound).
         assert!(skin_preview_textures(32).is_err());

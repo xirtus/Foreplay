@@ -605,6 +605,29 @@ fn vs_persona_skin(in: SkinVertexIn) -> SkinVertexOut {
     return out;
 }
 
+fn pack_oct_normal(n: vec3<f32>) -> vec2<f32> {
+    let denom = max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    var p = n.xy / denom;
+    if (n.z < 0.0) {
+        p = (vec2<f32>(1.0) - abs(p.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0));
+    }
+    return p;
+}
+
+fn unpack_oct_normal(e: vec2<f32>) -> vec3<f32> {
+    var v = vec3<f32>(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    if (v.z < 0.0) {
+        let t = max(-v.z, 0.0);
+        v.x = v.x + select(t, -t, v.x >= 0.0);
+        v.y = v.y + select(t, -t, v.y >= 0.0);
+    }
+    let l2 = dot(v, v);
+    if (l2 > 1e-8) {
+        return v * inverseSqrt(l2);
+    }
+    return vec3<f32>(0.0, 0.0, 1.0);
+}
+
 @fragment
 fn fs_persona_skin(in: SkinVertexOut) -> SkinMrtOut {
     let melanin = clamp(u_skin.pigment_scatter.x, 0.0, 1.0);
@@ -728,7 +751,8 @@ fn fs_persona_skin(in: SkinVertexOut) -> SkinMrtOut {
     var out: SkinMrtOut;
     out.diffuse_hdr = vec4<f32>(diffuse_hdr, local_scatter);
     out.spec_hdr = vec4<f32>(spec_hdr, 1.0);
-    out.depth_optics = vec4<f32>(linear_view_dist_m, local_scatter, n_base.x, n_base.y);
+    let oct_n = pack_oct_normal(n_base);
+    out.depth_optics = vec4<f32>(linear_view_dist_m, local_scatter, oct_n.x, oct_n.y);
     return out;
 }
 
@@ -743,14 +767,7 @@ fn vs_persona_sss_quad(@builtin(vertex_index) vid: u32) -> SssQuadOut {
 }
 
 fn unpack_depth_optics_normal(optics: vec4<f32>) -> vec3<f32> {
-    let xy = optics.zw;
-    let z = sqrt(max(1.0 - dot(xy, xy), 0.0));
-    let n = vec3<f32>(xy.x, xy.y, z);
-    let l2 = dot(n, n);
-    if (l2 > 1e-8) {
-        return n * inverseSqrt(l2);
-    }
-    return vec3<f32>(0.0, 0.0, 1.0);
+    return unpack_oct_normal(optics.zw);
 }
 
 @fragment
@@ -2136,6 +2153,15 @@ fn vs_persona_mesh(in: MeshVertexIn) -> MeshVertexOut {
     return out;
 }
 
+fn pack_oct_normal(n: vec3<f32>) -> vec2<f32> {
+    let denom = max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    var p = n.xy / denom;
+    if (n.z < 0.0) {
+        p = (vec2<f32>(1.0) - abs(p.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0));
+    }
+    return p;
+}
+
 fn shade_persona_mesh(in: MeshVertexOut, front_facing: bool) -> MeshMrtOut {
     let melanin = clamp(u_skin.pigment_scatter.x, 0.0, 1.0);
     let hemoglobin_flush = clamp(u_skin.pigment_scatter.y, 0.0, 1.0);
@@ -2303,7 +2329,8 @@ fn shade_persona_mesh(in: MeshVertexOut, front_facing: bool) -> MeshMrtOut {
     var out: MeshMrtOut;
     out.diffuse_hdr = vec4<f32>(diffuse_hdr, alpha);
     out.spec_hdr = vec4<f32>(spec_hdr, alpha);
-    out.depth_optics = vec4<f32>(linear_view_dist_m, local_scatter_mask, n_geom.x, n_geom.y);
+    let oct_n = pack_oct_normal(n_geom);
+    out.depth_optics = vec4<f32>(linear_view_dist_m, local_scatter_mask, oct_n.x, oct_n.y);
     return out;
 }
 
@@ -9914,6 +9941,239 @@ mod tests {
         assert!(
             sharpness_on > sharpness_diff + 35.0,
             "crisp specular peak-to-mean contrast must be preserved (on={sharpness_on:.2}, diffuse={sharpness_diff:.2})"
+        );
+    }
+
+    #[test]
+    fn sss_bilateral_blocks_opposite_z_normal_bleed() {
+        let device = crate::WgpuRenderDevice::new_or_fallback();
+        if device.device().is_none() {
+            return;
+        }
+        let (w, h) = (128_u32, 128_u32);
+        // Coplanar y-z quads at x = 0.0 viewed from +X (yaw = 90 deg, pitch = 0 deg).
+        // Winding faces +X so front_facing is true and n_geom keeps exact world-space z sign.
+        let quad_yz = |z0: f32, z1: f32, n: Vec3| -> (Vec<Vec3>, Vec<Vec3>, Vec<Vec2>, Vec<u32>) {
+            let y0 = -0.14_f32;
+            let y1 = 0.14_f32;
+            let nn = n.normalize();
+            (
+                vec![
+                    Vec3::new(0.0, y0, z0),
+                    Vec3::new(0.0, y0, z1),
+                    Vec3::new(0.0, y1, z1),
+                    Vec3::new(0.0, y1, z0),
+                ],
+                vec![nn; 4],
+                vec![
+                    Vec2::new(0.0, 1.0),
+                    Vec2::new(1.0, 1.0),
+                    Vec2::new(1.0, 0.0),
+                    Vec2::new(0.0, 0.0),
+                ],
+                vec![0, 1, 2, 0, 2, 3],
+            )
+        };
+        let bright_albedo = [245_u8, 224, 212, 255];
+        let dark_albedo = [38_u8, 26, 22, 255];
+        let matte_srmf = [0_u8, 250, 255, 128];
+        let complexion = SkinComplexionParams {
+            scatter_radius_mm: 3.5,
+            oil_sheen: 0.0,
+            sweat_amount: 0.0,
+            ..Default::default()
+        };
+        let optics = pack_skin_optics_vertices(&[1.0; 8], &[0.5; 8]);
+        let n_pos_z = Vec3::new(0.3, 0.0, 0.954).normalize();
+        let n_neg_z = Vec3::new(0.3, 0.0, -0.954).normalize();
+
+        let render = |right_n: Vec3, sss_on: bool| -> Vec<u8> {
+            let (lp, ln, lu, li) = quad_yz(0.14, 0.0, n_pos_z);
+            let (rp, rn, ru, ri) = quad_yz(0.0, -0.14, right_n);
+            let mut dispatch = PersonaGpuFrameDispatch::from_persona(
+                &complexion,
+                PersonaLodTier::HeroLod0,
+                &optics,
+                &[],
+            );
+            if !sss_on {
+                dispatch.lod_budget.sss_taps = 0;
+            }
+            let subs = [
+                PersonaCharacterSubmesh {
+                    mesh: PersonaMeshInput {
+                        positions: &lp,
+                        normals: &ln,
+                        uvs: &lu,
+                        indices: &li,
+                        albedo_rgba: Some((&bright_albedo, 1, 1)),
+                        normal_rgba: None,
+                        srmf_rgba: Some((&matte_srmf, 1, 1)),
+                        authored_skin: None,
+                    },
+                    base_color_tint: [1.0; 4],
+                    alpha_cutoff: 0.0,
+                    is_hair_or_eyelash: false,
+                    is_eye: false,
+                },
+                PersonaCharacterSubmesh {
+                    mesh: PersonaMeshInput {
+                        positions: &rp,
+                        normals: &rn,
+                        uvs: &ru,
+                        indices: &ri,
+                        albedo_rgba: Some((&dark_albedo, 1, 1)),
+                        normal_rgba: None,
+                        srmf_rgba: Some((&matte_srmf, 1, 1)),
+                        authored_skin: None,
+                    },
+                    base_color_tint: [1.0; 4],
+                    alpha_cutoff: 0.0,
+                    is_hair_or_eyelash: false,
+                    is_eye: false,
+                },
+            ];
+            device
+                .render_persona_character_view_rgba(
+                    &dispatch,
+                    &subs,
+                    [w, h],
+                    [90.0, 0.0],
+                    None,
+                    &[],
+                )
+                .expect("opposite-z normal rejection render succeeds")
+        };
+
+        let luma = |rgba: &[u8], x: usize, y: usize| -> f64 {
+            let i = (y * w as usize + x) * 4;
+            0.2126 * f64::from(rgba[i])
+                + 0.7152 * f64::from(rgba[i + 1])
+                + 0.0722 * f64::from(rgba[i + 2])
+        };
+        let row = (h / 2) as usize;
+        let find_edge = |img: &[u8]| -> usize {
+            let mut best_x = w as usize / 2;
+            let mut best_drop = -1.0_f64;
+            for x in 16..(w as usize - 16) {
+                let drop = luma(img, x, row) - luma(img, x + 1, row);
+                if drop > best_drop {
+                    best_drop = drop;
+                    best_x = x;
+                }
+            }
+            best_x
+        };
+
+        let opp_no_sss = render(n_neg_z, false);
+        let opp_sss = render(n_neg_z, true);
+        let same_no_sss = render(n_pos_z, false);
+        let same_sss = render(n_pos_z, true);
+
+        let opp_edge = find_edge(&opp_no_sss);
+        let same_edge = find_edge(&same_no_sss);
+        let opp_bleed =
+            (luma(&opp_sss, opp_edge + 1, row) - luma(&opp_no_sss, opp_edge + 1, row)).abs()
+                + (luma(&opp_sss, opp_edge + 2, row) - luma(&opp_no_sss, opp_edge + 2, row)).abs();
+        let same_bleed =
+            (luma(&same_sss, same_edge + 1, row) - luma(&same_no_sss, same_edge + 1, row)).abs()
+                + (luma(&same_sss, same_edge + 2, row) - luma(&same_no_sss, same_edge + 2, row))
+                    .abs();
+
+        println!(
+            "bilateral SSS opposite-z test: matching_z_bleed={same_bleed:.2}, opposite_z_bleed={opp_bleed:.2}, opp_edge={opp_edge}, same_edge={same_edge}"
+        );
+        assert!(
+            same_bleed > 8.0,
+            "coplanar matching-z normals must actively blur (same_bleed={same_bleed:.2})"
+        );
+        assert!(
+            opp_bleed <= 2.0,
+            "octahedral normal decode must preserve n.z sign and block opposite-z bleed (opp_bleed={opp_bleed:.2}, same_bleed={same_bleed:.2})"
+        );
+        assert!(
+            opp_bleed < same_bleed * 0.15,
+            "opposite-z bleed ({opp_bleed:.2}) must be < 15% of matching-z bleed ({same_bleed:.2})"
+        );
+    }
+
+    #[test]
+    fn skin_offscreen_path_preserves_specular_with_octahedral_mrt() {
+        let device = crate::WgpuRenderDevice::new_or_fallback();
+        if device.device().is_none() {
+            return;
+        }
+        let render = |oil: f32, sweat: f32, sss_on: bool| -> Vec<u8> {
+            let complexion = SkinComplexionParams {
+                melanin: 0.65,
+                hemoglobin_flush: 0.25,
+                scatter_radius_mm: 4.0,
+                oil_sheen: oil,
+                sweat_amount: sweat,
+                ..Default::default()
+            };
+            let mut dispatch = PersonaGpuFrameDispatch::new(&complexion, PersonaLodTier::HeroLod0);
+            if !sss_on {
+                dispatch.lod_budget.sss_taps = 0;
+            }
+            device
+                .render_persona_offscreen_rgba(&dispatch, 96, 96)
+                .expect("render_persona_offscreen_rgba with octahedral MRT succeeds")
+        };
+        let stats = |img: &[u8]| -> (f64, f64) {
+            let mut max_luma = 0.0_f64;
+            let mut sum = 0.0_f64;
+            let mut count = 0_usize;
+            for px in img.chunks_exact(4) {
+                let l = 0.2126 * f64::from(px[0])
+                    + 0.7152 * f64::from(px[1])
+                    + 0.0722 * f64::from(px[2]);
+                if l > 20.0 {
+                    sum += l;
+                    count += 1;
+                }
+                if l > max_luma {
+                    max_luma = l;
+                }
+            }
+            (max_luma, sum / count.max(1) as f64)
+        };
+
+        let glossy_on = render(1.0, 0.0, true);
+        let glossy_off = render(1.0, 0.0, false);
+        let diffuse_on = render(0.0, 0.0, true);
+        let diffuse_off = render(0.0, 0.0, false);
+        let isolated_spec_peak = |with_spec: &[u8], diff_only: &[u8]| -> f64 {
+            with_spec
+                .chunks_exact(4)
+                .zip(diff_only.chunks_exact(4))
+                .map(|(a, b)| {
+                    let la = 0.2126 * f64::from(a[0])
+                        + 0.7152 * f64::from(a[1])
+                        + 0.0722 * f64::from(a[2]);
+                    let lb = 0.2126 * f64::from(b[0])
+                        + 0.7152 * f64::from(b[1])
+                        + 0.0722 * f64::from(b[2]);
+                    la - lb
+                })
+                .fold(0.0_f64, f64::max)
+        };
+        let (peak_on, mean_on) = stats(&glossy_on);
+        let (peak_off, mean_off) = stats(&glossy_off);
+        let (peak_diff, mean_diff) = stats(&diffuse_on);
+        let spec_peak_on = isolated_spec_peak(&glossy_on, &diffuse_on);
+        let spec_peak_off = isolated_spec_peak(&glossy_off, &diffuse_off);
+        let spec_drop = (spec_peak_off - spec_peak_on).abs();
+        println!(
+            "skin offscreen MRT specular: peak_on={peak_on:.2} (mean={mean_on:.2}), peak_off={peak_off:.2} (mean={mean_off:.2}), diffuse_only_peak={peak_diff:.2} (mean={mean_diff:.2}), spec_peak_on={spec_peak_on:.2}, spec_peak_off={spec_peak_off:.2}, spec_drop={spec_drop:.2}"
+        );
+        assert!(
+            spec_peak_on > 40.0,
+            "skin offscreen glossy isolated specular peak ({spec_peak_on:.2}) must clearly rise above diffuse-only"
+        );
+        assert!(
+            spec_drop <= 2.0,
+            "isolated specular peak must bypass SSS blur identically (spec_peak_on={spec_peak_on:.2}, spec_peak_off={spec_peak_off:.2}, spec_drop={spec_drop:.2})"
         );
     }
 }
