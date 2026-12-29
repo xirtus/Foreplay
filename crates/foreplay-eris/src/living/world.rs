@@ -7,7 +7,7 @@ use crate::living::circles::{Circle, Mayor, Race, Values};
 use crate::living::city::{Household, View};
 use crate::living::danger;
 use crate::living::estate::Estate;
-use crate::living::land::{Land, PlaceId, PlaceKind};
+use crate::living::land::{Land, Leg, NodeId, PlaceId, PlaceKind, Road};
 use crate::living::life::*;
 use crate::living::love::{Funeral, Heart, Kid};
 use crate::living::market::Market;
@@ -102,6 +102,308 @@ impl AdvProfile {
         self.tie_evicts += o.tie_evicts;
         self.gossip_told += o.gossip_told;
         self.gossip_learned += o.gossip_learned;
+    }
+}
+
+const ROUTE_NOWHERE: u32 = u32::MAX;
+
+#[derive(PartialEq)]
+struct RouteNear(f32, NodeId);
+impl Eq for RouteNear {}
+impl PartialOrd for RouteNear {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for RouteNear {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        o.0.total_cmp(&self.0).then(o.1.cmp(&self.1))
+    }
+}
+
+/// Immutable, `Arc`-shareable shortest-path routing table mirroring `Land::ways`.
+/// Precomputes per-`(goal, start)` path length, hop count, and final incoming
+/// road so 4-corner route selection resolves in O(1) whenever a unique winner
+/// beats alternatives by > 1 cm, falling back to the exact hop walk on near-ties.
+#[derive(Debug)]
+pub(crate) struct RouteTable {
+    nodes_len: usize,
+    roads_len: usize,
+    roads_hash: u64,
+    total_road_len: f32,
+    ways: Vec<Box<[u32]>>,
+    dist_tbl: Box<[f32]>,
+    last_road: Box<[u32]>,
+    hops_tbl: Box<[u16]>,
+}
+
+impl RouteTable {
+    pub(crate) fn roads_signature(land: &Land) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for r in &land.roads {
+            for v in [r.a, r.b, r.length.to_bits(), r.limit.to_bits()] {
+                h ^= u64::from(v);
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        h
+    }
+
+    pub(crate) fn from_land(land: &Land) -> Option<Self> {
+        let n_nodes = land.nodes.len();
+        if n_nodes == 0 || n_nodes > 256 || land.roads.is_empty() || land.joins.len() != n_nodes {
+            return None;
+        }
+        let mut ways = Vec::with_capacity(n_nodes);
+        let mut best = vec![f32::INFINITY; n_nodes];
+        let mut open = BinaryHeap::new();
+        for to in 0..n_nodes as NodeId {
+            best.fill(f32::INFINITY);
+            let mut take = vec![ROUTE_NOWHERE; n_nodes];
+            open.clear();
+            best[to as usize] = 0.0;
+            open.push(RouteNear(0.0, to));
+            while let Some(RouteNear(t, n)) = open.pop() {
+                if t > best[n as usize] {
+                    continue;
+                }
+                for &r in &land.joins[n as usize] {
+                    let road = land.roads[r as usize];
+                    let next = if road.a == n { road.b } else { road.a };
+                    let t = t + road.length / road.limit + 4.0;
+                    if t < best[next as usize] {
+                        best[next as usize] = t;
+                        take[next as usize] = r;
+                        open.push(RouteNear(t, next));
+                    }
+                }
+            }
+            ways.push(take.into_boxed_slice());
+        }
+        let total_pairs = n_nodes * n_nodes;
+        let mut dist_tbl = vec![f32::INFINITY; total_pairs].into_boxed_slice();
+        let mut last_road = vec![ROUTE_NOWHERE; total_pairs].into_boxed_slice();
+        let mut hops_tbl = vec![0u16; total_pairs].into_boxed_slice();
+        let roads = land.roads.as_slice();
+        for goal in 0..n_nodes {
+            let way: &[u32] = &ways[goal];
+            let row = goal * n_nodes;
+            for start in 0..n_nodes {
+                if start == goal {
+                    dist_tbl[row + start] = 0.0;
+                    last_road[row + start] = ROUTE_NOWHERE;
+                    hops_tbl[row + start] = 0;
+                    continue;
+                }
+                let mut n = start as NodeId;
+                let mut prev = ROUTE_NOWHERE;
+                let mut sum = 0.0f32;
+                let mut hops = 0u16;
+                while n != goal as NodeId {
+                    let r = way[n as usize];
+                    if r == ROUTE_NOWHERE || r == prev || hops as usize >= n_nodes {
+                        break;
+                    }
+                    let road = roads[r as usize];
+                    sum += road.length;
+                    prev = r;
+                    hops += 1;
+                    n = if road.a == n { road.b } else { road.a };
+                }
+                if n == goal as NodeId {
+                    dist_tbl[row + start] = sum;
+                    last_road[row + start] = prev;
+                    hops_tbl[row + start] = hops;
+                }
+            }
+        }
+        let mut total_road_len = 0.0f32;
+        for r in roads {
+            total_road_len += r.length;
+        }
+        Some(Self {
+            nodes_len: n_nodes,
+            roads_len: land.roads.len(),
+            roads_hash: Self::roads_signature(land),
+            total_road_len,
+            ways,
+            dist_tbl,
+            last_road,
+            hops_tbl,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn total_road_len(&self) -> f32 {
+        self.total_road_len
+    }
+
+    #[inline]
+    pub(crate) fn matches(&self, land: &Land) -> bool {
+        self.nodes_len == land.nodes.len() && self.roads_len == land.roads.len()
+    }
+
+    #[inline]
+    pub(crate) fn matches_exact(&self, land: &Land) -> bool {
+        self.matches(land) && self.roads_hash == Self::roads_signature(land)
+    }
+
+    #[inline]
+    fn best_route_exact(
+        &self,
+        roads: &[Road],
+        from: (u32, f32),
+        to: (u32, f32),
+    ) -> Option<(f32, NodeId, f32, NodeId, f32, usize)> {
+        let (rf, rt) = (roads[from.0 as usize], roads[to.0 as usize]);
+        let mut best: Option<(f32, NodeId, f32, NodeId, f32, usize)> = None;
+        let mut best_total = f32::INFINITY;
+        for (goal, enter, tail) in [(rt.a, 0.0, to.1), (rt.b, rt.length, rt.length - to.1)] {
+            let way: &[u32] = &self.ways[goal as usize];
+            for (start, leave, head) in [(rf.a, 0.0, from.1), (rf.b, rf.length, rf.length - from.1)]
+            {
+                let mut total = head + tail;
+                if total >= best_total {
+                    continue;
+                }
+                let mut prev = from.0;
+                let mut n = start;
+                let mut hops = 0usize;
+                while n != goal {
+                    let r = way[n as usize];
+                    if r == ROUTE_NOWHERE || r == prev {
+                        break;
+                    }
+                    let road = roads[r as usize];
+                    total += road.length;
+                    if total >= best_total {
+                        break;
+                    }
+                    prev = r;
+                    hops += 1;
+                    n = if road.a == n { road.b } else { road.a };
+                }
+                if n != goal || to.0 == prev {
+                    continue;
+                }
+                if total.is_finite() && total < best_total {
+                    best_total = total;
+                    best = Some((total, goal, enter, start, leave, hops));
+                }
+            }
+        }
+        best
+    }
+
+    #[inline]
+    fn best_route(
+        &self,
+        roads: &[Road],
+        from: (u32, f32),
+        to: (u32, f32),
+    ) -> Option<(f32, NodeId, f32, NodeId, f32, usize)> {
+        let (rf, rt) = (roads[from.0 as usize], roads[to.0 as usize]);
+        let n_nodes = self.nodes_len;
+        let mut best_est = f32::INFINITY;
+        let mut second_est = f32::INFINITY;
+        let mut max_hops = 0usize;
+        let mut best_c: Option<(f32, NodeId, f32, NodeId, f32, usize)> = None;
+
+        for (goal, enter, tail) in [(rt.a, 0.0, to.1), (rt.b, rt.length, rt.length - to.1)] {
+            let g = goal as usize;
+            let row = g * n_nodes;
+            let way: &[u32] = &self.ways[g];
+            for (start, leave, head) in [(rf.a, 0.0, from.1), (rf.b, rf.length, rf.length - from.1)]
+            {
+                let s = start as usize;
+                let idx = row + s;
+                let mid = self.dist_tbl[idx];
+                if !mid.is_finite() {
+                    continue;
+                }
+                if start != goal && (way[s] == from.0 || self.last_road[idx] == to.0) {
+                    continue;
+                }
+                let hops = usize::from(self.hops_tbl[idx]);
+                max_hops = max_hops.max(hops);
+                let est = (head + tail) + mid;
+                if est < best_est {
+                    second_est = best_est;
+                    best_est = est;
+                    best_c = Some((est, goal, enter, start, leave, hops));
+                } else if est < second_est {
+                    second_est = est;
+                }
+            }
+        }
+        let best = best_c?;
+        let tie_eps = (best_est * (max_hops.max(1) as f32) * f32::EPSILON * 2.0).max(1e-2);
+        if second_est > best_est + tie_eps {
+            return Some(best);
+        }
+        self.best_route_exact(roads, from, to)
+    }
+
+    #[inline]
+    pub(crate) fn route_dist(&self, land: &Land, from: PlaceId, to: PlaceId) -> f32 {
+        let (f, t) = (&land.places[from as usize], &land.places[to as usize]);
+        let (from, to) = ((f.road, f.along), (t.road, t.along));
+        if from.0 == to.0 {
+            return (to.1 - from.1).abs();
+        }
+        self.best_route_exact(&land.roads, from, to).map_or(0.0, |b| b.0)
+    }
+
+    #[inline]
+    pub(crate) fn route_into(&self, land: &Land, from: PlaceId, to: PlaceId, out: &mut Vec<Leg>) {
+        out.clear();
+        let (f, t) = (&land.places[from as usize], &land.places[to as usize]);
+        let (from, to) = ((f.road, f.along), (t.road, t.along));
+        if from.0 == to.0 {
+            out.push(Leg {
+                road: from.0,
+                s0: from.1,
+                s1: to.1,
+            });
+            return;
+        }
+        let Some((_, goal, enter, start, leave, hops)) = self.best_route(&land.roads, from, to)
+        else {
+            return;
+        };
+        let way: &[u32] = &self.ways[goal as usize];
+        let roads = land.roads.as_slice();
+        let need = hops + 2;
+        out.reserve(need);
+        out.push(Leg {
+            road: from.0,
+            s0: from.1,
+            s1: leave,
+        });
+        let mut n = start;
+        while n != goal {
+            let r = way[n as usize];
+            let road = roads[r as usize];
+            out.push(if road.a == n {
+                Leg {
+                    road: r,
+                    s0: 0.0,
+                    s1: road.length,
+                }
+            } else {
+                Leg {
+                    road: r,
+                    s0: road.length,
+                    s1: 0.0,
+                }
+            });
+            n = if road.a == n { road.b } else { road.a };
+        }
+        out.push(Leg {
+            road: to.0,
+            s0: enter,
+            s1: to.1,
+        });
     }
 }
 
@@ -227,6 +529,12 @@ pub struct World {
     pub(crate) offers: crate::living::mind::OfferArena,
     /// Reused scratch list for `meet_people` (zero bytes in `Fold`/`pack`).
     pub(crate) meet_buf: Vec<Id>,
+    /// Reused `Vec<Leg>` buffers recycled across trip lifecycles (zero bytes in `Fold`/`pack`).
+    pub(crate) leg_pool: Vec<Vec<Leg>>,
+    /// Reused `Vec<Why>` buffers recycled across trip lifecycles (zero bytes in `Fold`/`pack`).
+    pub(crate) why_pool: Vec<Vec<Why>>,
+    /// Optional shared precomputed Dijkstra routing table (zero bytes in `Fold`/`pack`).
+    pub(crate) route_table: Option<Arc<RouteTable>>,
     /// Optional O(1) phase timing wheel, rumor board, and SoA feel buffer (zero bytes in `Fold`/`pack`).
     pub(crate) phase_wheel: Option<crate::living::wheel::PhaseWheel>,
     /// Intra-bucket wakes when `phase_wheel` is active (min-heap; zero bytes in `Fold`/`pack`).
@@ -359,6 +667,9 @@ impl World {
             has_stuff: false,
             offers: crate::living::mind::OfferArena::default(),
             meet_buf: Vec::new(),
+            leg_pool: Vec::new(),
+            why_pool: Vec::new(),
+            route_table: None,
             phase_wheel: None,
             wheel_due: BinaryHeap::new(),
             wheel_raw_buf: Vec::new(),
@@ -1247,6 +1558,85 @@ impl World {
 
     // ---- journeys ----
 
+    #[inline]
+    pub(crate) fn take_leg_buf(&mut self) -> Vec<Leg> {
+        let mut v = self.leg_pool.pop().unwrap_or_default();
+        v.clear();
+        v
+    }
+
+    #[inline]
+    pub(crate) fn recycle_leg_buf(&mut self, mut legs: Vec<Leg>) {
+        if legs.capacity() > 0 && self.leg_pool.len() < 64 {
+            legs.clear();
+            self.leg_pool.push(legs);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn take_why_buf(&mut self, slice: &[Why]) -> Vec<Why> {
+        let mut v = self.why_pool.pop().unwrap_or_default();
+        v.clear();
+        v.extend_from_slice(slice);
+        v
+    }
+
+    #[inline]
+    pub(crate) fn recycle_why_buf(&mut self, mut why: Vec<Why>) {
+        if why.capacity() > 0 && self.why_pool.len() < 64 {
+            why.clear();
+            self.why_pool.push(why);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn route_pooled(&mut self, from: PlaceId, to: PlaceId) -> Vec<Leg> {
+        let mut out = self.take_leg_buf();
+        let (f_road, f_along) = {
+            let fp = &self.land.places[from as usize];
+            (fp.road, fp.along)
+        };
+        let (t_road, t_along) = {
+            let tp = &self.land.places[to as usize];
+            (tp.road, tp.along)
+        };
+        if f_road == t_road {
+            out.push(Leg {
+                road: f_road,
+                s0: f_along,
+                s1: t_along,
+            });
+            return out;
+        }
+        if let Some(rt) = &self.route_table {
+            if rt.matches_exact(&self.land) {
+                rt.route_into(&self.land, from, to, &mut out);
+                return out;
+            }
+            self.route_table = None;
+        }
+        if self.land.nodes.len() <= 256
+            && let Some(rt) = RouteTable::from_land(&self.land)
+        {
+            rt.route_into(&self.land, from, to, &mut out);
+            self.route_table = Some(Arc::new(rt));
+            return out;
+        }
+        self.recycle_leg_buf(out);
+        self.land.route(from, to)
+    }
+
+    #[inline]
+    pub(crate) fn route_dist_fast(&mut self, from: PlaceId, to: PlaceId) -> f32 {
+        if let Some(rt) = &self.route_table {
+            if rt.matches_exact(&self.land) {
+                return rt.route_dist(&self.land, from, to);
+            }
+            self.route_table = None;
+        }
+        self.land.route_dist(from, to)
+    }
+
     /// Sets off to do `plan`, or starts at once when already there.
     pub(crate) fn set_off(&mut self, id: Id, plan: Plan) {
         let t_so = self.prof_on.then(Instant::now);
@@ -1260,6 +1650,9 @@ impl World {
         self.beings[id as usize].why.clone_from(&plan.why);
         let from = self.beings[id as usize].at;
         if plan.place == from {
+            let mut plan = plan;
+            let why = std::mem::take(&mut plan.why);
+            self.recycle_why_buf(why);
             self.begin(id, plan);
             return;
         }
@@ -1272,28 +1665,33 @@ impl World {
         let mut along = None;
         let (mode, legs, seconds) = if self.is_pet(id) {
             // Cats and dogs use the streets.
-            let legs = self.land.route(from, plan.place);
+            let legs = self.route_pooled(from, plan.place);
             let metres: f32 = legs.iter().map(|l| l.length()).sum();
             (Mode::Walk, legs, metres / self.mass_speed(id))
         } else if let Soul::Animal(s) = self.beings[id as usize].soul {
             (Mode::Wild, Vec::new(), a.distance(b) / s.nature().speed)
         } else {
-            let legs = self.land.route(from, plan.place);
-            let (legs, uneasy) = if plan.why.contains(&Why::Escorts) {
-                (legs, false)
-            } else {
-                self.careful_way(id, from, plan.place, legs)
-            };
+            let legs = self.route_pooled(from, plan.place);
+            let (legs, uneasy) =
+                if self.beings[id as usize].fear.is_empty() || plan.why.contains(&Why::Escorts) {
+                    (legs, false)
+                } else {
+                    self.careful_way(id, from, plan.place, legs)
+                };
             let metres: f32 = legs.iter().map(|l| l.length()).sum();
             let walk = metres / 1.4;
             let p = self.who(id);
-            let walk = walk / (1.0 - 0.45 * p.hampered(Part::Leg));
+            let walk = if p.injuries.is_empty() {
+                walk
+            } else {
+                walk / (1.0 - 0.45 * p.hampered(Part::Leg))
+            };
             let sober = p.drunk < 0.25 || p.nature.honest + p.nature.diligent * 0.5 < 0.62;
             let can = p.car == Some(from)
-                && !self.has_body(id)
                 && !p.car_broken
                 && p.jailed_until <= self.now
-                && !matches!(plan.act, Act::Heal | Act::Burgle);
+                && !matches!(plan.act, Act::Heal | Act::Burgle)
+                && (self.bodied.is_empty() || !self.has_body(id));
             // A car left at the shop has to come home, however short the way.
             if (can && sober && (walk > 240.0 || uneasy || p.home != Some(from)))
                 || matches!(plan.act, Act::Jail | Act::Heal | Act::Answer(_))
@@ -1325,6 +1723,8 @@ impl World {
         } else if !self.is_person(id) {
             self.cross_roads(id, a, b, seconds as f32);
             if !self.beings[id as usize].alive {
+                self.recycle_leg_buf(legs);
+                self.recycle_why_buf(plan.why);
                 return;
             }
         }
@@ -1414,9 +1814,13 @@ impl World {
                 self.adv_prof.steps_ns += t.elapsed().as_nanos() as u64;
             }
         }
+        let mut plan = trip.plan;
+        let why = std::mem::take(&mut plan.why);
+        self.recycle_leg_buf(trip.legs);
+        self.recycle_why_buf(why);
         if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
             let t_bg = self.prof_on.then(Instant::now);
-            self.begin(id, trip.plan);
+            self.begin(id, plan);
             if let Some(t) = t_bg {
                 self.adv_prof.begin_ns += t.elapsed().as_nanos() as u64;
             }
@@ -1461,6 +1865,8 @@ impl World {
             } else {
                 self.beings[id as usize].at
             };
+            self.recycle_leg_buf(trip.legs);
+            self.recycle_why_buf(trip.plan.why);
             self.beings[id as usize].at = at;
             self.land.places[at as usize].here.push(id);
         }
@@ -1687,9 +2093,12 @@ impl World {
         b.health = 0.0;
         b.stamp += 1;
         let (at, hungry) = (b.at, b.hunger >= 1.0);
-        let trip_mode = b.trip.take().map(|t| t.mode);
+        let trip = b.trip.take();
         let pos = self.land.places[at as usize].pos;
-        if let Some(mode) = trip_mode {
+        if let Some(trip) = trip {
+            let mode = trip.mode;
+            self.recycle_leg_buf(trip.legs);
+            self.recycle_why_buf(trip.plan.why);
             self.remove_travelling(id);
             if mode == Mode::Drive {
                 self.off_the_road(id);
@@ -1917,6 +2326,178 @@ mod turbo_tests {
             w.folk[pi as usize].mood_ref < 0.0,
             "sweep_feel_batch must not populate mood_cached (got mood_ref={})",
             w.folk[pi as usize].mood_ref
+        );
+    }
+
+    #[test]
+    fn route_pooled_and_route_table_match_land_route_bit_for_bit() {
+        for edge in [false, true] {
+            let mut land = Land::quarter(1, if edge { 0 } else { 5 }, 150, Vec2::new(-1200.0, 900.0), edge);
+            land.warm_ways();
+            let rt = Arc::new(RouteTable::from_land(&land).expect("small quarter route table"));
+            assert!(rt.matches_exact(&land));
+            let mut w = World::empty(land.clone(), 42);
+            w.route_table = Some(rt);
+
+            let n = w.land.places.len() as PlaceId;
+            let step = (n / 29).max(1);
+            let mut checked = 0usize;
+            let mut from = 0;
+            while from < n {
+                let mut to = 0;
+                while to < n {
+                    let expected = land.route(from, to);
+                    let got = w.route_pooled(from, to);
+                    assert_eq!(
+                        got.len(),
+                        expected.len(),
+                        "edge={edge} ({from}->{to}) len mismatch"
+                    );
+                    for (g, e) in got.iter().zip(&expected) {
+                        assert_eq!(
+                            (g.road, g.s0.to_bits(), g.s1.to_bits()),
+                            (e.road, e.s0.to_bits(), e.s1.to_bits()),
+                            "edge={edge} ({from}->{to}) leg bit mismatch"
+                        );
+                    }
+                    let exp_d = land.route_dist(from, to);
+                    let got_d = w.route_dist_fast(from, to);
+                    assert_eq!(
+                        got_d.to_bits(),
+                        exp_d.to_bits(),
+                        "edge={edge} ({from}->{to}) dist bit mismatch"
+                    );
+                    w.recycle_leg_buf(got);
+                    checked += 1;
+                    to += step;
+                }
+                from += step;
+            }
+            assert!(checked >= 400, "expected thorough pair coverage, got {checked}");
+            assert!(
+                w.leg_pool.len() == 1,
+                "repeated take/recycle should reuse 1 buffer, got {}",
+                w.leg_pool.len()
+            );
+        }
+
+        // End-to-end trip lifecycle recycles buffers and stays bounded.
+        let mut w = World::small(7);
+        w.advance(2 * DAY);
+        assert!(w.tally.trips > 100);
+        assert!(w.leg_pool.len() <= 64);
+        assert!(w.why_pool.len() <= 64);
+    }
+
+    #[test]
+    fn route_table_handles_large_scale_ties_and_invalidates_on_road_edits() {
+        // 1. Scale-aware tie margin: two 100-hop chains of ~800 km that differ
+        // only by f32 summation reassociation (> 1 cm) must fall back to exact walk.
+        let hops = 100usize;
+        let mut land = Land::default();
+        // Node 0 = start_a, Node 1 = start_b, Node 2 = goal_a, Node 3 = goal_b.
+        // Chain A: 0 -> 4..103 -> 2 (100 hops of 8000.146 m)
+        // Chain B: 1 -> 104..203 -> 3 (100 hops of 8000.1465 m)
+        let n_nodes = 4 + 2 * (hops - 1);
+        land.nodes = vec![Vec2::ZERO; n_nodes];
+        let mut push_road = |a: NodeId, b: NodeId, length: f32, limit: f32| -> u32 {
+            let id = land.roads.len() as u32;
+            land.roads.push(Road {
+                a,
+                b,
+                length,
+                limit,
+                half: 5.0,
+            });
+            id
+        };
+        let r_from = push_road(0, 1, 200.0, 10.0);
+        let r_to = push_road(2, 3, 200.0, 10.0);
+        let mut prev = 0u32;
+        for i in 0..(hops - 1) {
+            let next = (4 + i) as u32;
+            push_road(prev, next, 8000.146, 10.0);
+            prev = next;
+        }
+        push_road(prev, 2, 8000.146, 10.0);
+        let mut prev = 1u32;
+        for i in 0..(hops - 1) {
+            let next = (4 + (hops - 1) + i) as u32;
+            push_road(prev, next, 8000.1465, 10.0);
+            prev = next;
+        }
+        push_road(prev, 3, 8000.1465, 10.0);
+
+        use crate::living::land::{Place, Town as LandTown};
+        land.places.push(Place {
+            name: "from".into(),
+            kind: PlaceKind::Home,
+            town: 0,
+            pos: Vec2::ZERO,
+            size: 5.0,
+            road: r_from,
+            along: 80.0,
+            grass: 0.0,
+            grass_max: 0.0,
+            scraps: 0.0,
+            small: Default::default(),
+            house: None,
+            floor: 0,
+            here: Vec::new(),
+        });
+        land.places.push(Place {
+            name: "to".into(),
+            kind: PlaceKind::Grocery,
+            town: 0,
+            pos: Vec2::ZERO,
+            size: 5.0,
+            road: r_to,
+            along: 77.7,
+            grass: 0.0,
+            grass_max: 0.0,
+            scraps: 0.0,
+            small: Default::default(),
+            house: None,
+            floor: 0,
+            here: Vec::new(),
+        });
+        land.towns.push(LandTown {
+            name: "test".into(),
+            worth: 1.0,
+            places: 0..2,
+        });
+        land.finish();
+        land.warm_ways();
+
+        let rt = Arc::new(RouteTable::from_land(&land).expect("202-node route table"));
+        let expected = land.route(0, 1);
+        let mut got = Vec::new();
+        rt.route_into(&land, 0, 1, &mut got);
+        assert_eq!(got, expected, "large-scale tie must match Land::route bit-for-bit");
+
+        // 2. Road-geometry mutation invalidates cached RouteTable on World.
+        let mut w = World::small(3);
+        let n_places = w.land.places.len() as PlaceId;
+        let (p0, p1) = (0, n_places - 1);
+        let legs_before = w.route_pooled(p0, p1);
+        assert!(w.route_table.is_some());
+        let len_before: f32 = legs_before.iter().map(|l| l.length()).sum();
+        w.recycle_leg_buf(legs_before);
+
+        // Dramatically lengthen every road so road geometry changes while counts stay identical.
+        for r in &mut w.land.roads {
+            r.length *= 3.0;
+        }
+        let legs_after = w.route_pooled(p0, p1);
+        let len_after: f32 = legs_after.iter().map(|l| l.length()).sum();
+        assert!(
+            len_after > len_before * 2.0,
+            "edited road lengths must invalidate stale RouteTable (before={len_before}, after={len_after})"
+        );
+        let dist_after = w.route_dist_fast(p0, p1);
+        assert!(
+            (dist_after - len_after).abs() < 1e-2,
+            "route_dist_fast must reflect edited roads (dist={dist_after}, legs={len_after})"
         );
     }
 }
