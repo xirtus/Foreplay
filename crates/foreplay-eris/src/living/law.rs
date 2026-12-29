@@ -356,10 +356,18 @@ impl World {
         fine: i64,
     ) {
         let town = self.land.places[place as usize].town;
+        // For the player it counts what somebody could see.
+        let mut known = known;
+        if self.is_player(who) {
+            known = known || !self.witnesses(place, who, by).is_empty();
+            if known {
+                self.describes(place, days);
+            }
+        }
         self.note(
             What::ToldPolice,
             by,
-            if known { Some(who) } else { None },
+            if known && !self.hidden(who) { Some(who) } else { None },
             Some(place),
             crime,
             0,
@@ -370,7 +378,7 @@ impl World {
             place,
             who,
             known,
-            looked: false,
+            looked: known && self.is_player(who),
             officer: None,
             tries: 0,
             open: true,
@@ -415,6 +423,9 @@ impl World {
             self.think_person(id);
             return;
         };
+        if self.meets_player(id) {
+            return;
+        }
         let (start, end) = self.jobs[j as usize].shift(self.now);
         let hungry = self.beings[id as usize].hunger > 0.75;
         if self.now < start || end < self.now + 20 * MINUTE || self.beings[id as usize].health < 0.5
@@ -443,7 +454,9 @@ impl World {
         });
         if let Some(c) = open {
             let case = &self.cases[c];
-            let place = if case.known && case.looked {
+            let place = if case.known && self.is_player(case.who) {
+                self.last_seen(case.tries)
+            } else if case.known && case.looked {
                 self.where_to_look(case.who)
             } else {
                 case.place
@@ -535,6 +548,9 @@ impl World {
                     0,
                 );
                 self.cases[c as usize].crime = e;
+                if self.is_player(case.who) {
+                    self.worked_out(case.place, case.days);
+                }
             } else if case.tries >= 2 {
                 self.cases[c as usize].open = false;
                 self.note(
@@ -550,6 +566,12 @@ impl World {
         }
         self.cases[c as usize].looked = true;
         let who = case.who;
+        if self.is_player(who) {
+            if !self.meets_player(officer) {
+                self.looks_in_vain(officer, c as usize);
+            }
+            return;
+        }
         let present =
             self.beings[who as usize].trip.is_none() && self.beings[who as usize].at == here;
         if !present {

@@ -8796,6 +8796,1951 @@ impl RealVideoCameraGpuRunner {
     }
 }
 
+// ---------------------------------------------------------------------------
+// TemporalCinemaStabilizerGpuRunner — Moonshots M11 + M13
+//   Pass 1 (M13): 16-Bin Workgroup-Shared Log-Luminance Histogram + Trimmed-Mean
+//                 Asymmetric EMA Auto-Exposure Iris Adaptation
+//   Pass 2 (M11): LogC4 / YCoCg Variance-Clipped 5-Tap Catmull-Rom TAA-Lite
+//                 Zero-Readback Ping-Pong History Accumulation
+// ---------------------------------------------------------------------------
+
+/// GPU-ready 48-byte `#[repr(C)]` uniform configuration for [`TemporalCinemaStabilizerGpuRunner`].
+///
+/// Combines Moonshot **M11** (LogC4 / YCoCg variance-clipped 5-tap Catmull-Rom TAA-Lite with
+/// depth-discontinuity and motion-velocity rejection) and Moonshot **M13** (16-bin workgroup-local
+/// log-luminance histogram with trimmed-mean glint rejection and asymmetric EMA iris adaptation).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct TemporalCinemaConfig {
+    /// Maximum temporal history weight for static/sub-pixel-coherent pixels (`0.88` default; `0.0` disables TAA).
+    pub history_blend_max: f32,
+    /// Variance clipping box half-width multiplier `gamma` in YCoCg-LogC4 space (`1.25` default).
+    pub variance_clip_gamma: f32,
+    /// Relative depth discontinuity threshold `|d_curr - d_prev| / min(d_curr, d_prev)` rejecting disoccluded history (`0.12` default).
+    pub disocclusion_depth_rel: f32,
+    /// Per-pixel motion velocity attenuation factor `1 / (1 + |v| * scale)` reducing lag on fast motion (`0.04` default).
+    pub motion_rejection_scale: f32,
+
+    /// Enables M13 16-bin log-luminance auto-exposure iris adaptation (`1` = enabled, `0` = bypass at `exp_gain = 1.0`).
+    pub auto_exposure_enabled: u32,
+    /// Target middle-grey linear key luminance (`0.18` default).
+    pub target_key_ev: f32,
+    /// Minimum clamped exposure compensation in EV stops (`-4.0` => `exp_gain >= 0.0625`).
+    pub min_ev: f32,
+    /// Maximum clamped exposure compensation in EV stops (`+6.0` => `exp_gain <= 64.0`).
+    pub max_ev: f32,
+
+    /// Iris opening rate in `1/s` when adapting from bright scenes to dark scenes (`1.8` default).
+    pub adapt_speed_up: f32,
+    /// Iris closing rate in `1/s` when adapting from dark scenes to bright scenes (`3.2` default).
+    pub adapt_speed_down: f32,
+    /// Frame delta time in seconds (`1.0 / 60.0` default).
+    pub dt_sec: f32,
+    /// Monotonic frame counter (`0, 1, 2, ...`).
+    pub frame_index: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<TemporalCinemaConfig>() == 48);
+
+impl Default for TemporalCinemaConfig {
+    fn default() -> Self {
+        Self::real_video_60fps()
+    }
+}
+
+impl TemporalCinemaConfig {
+    /// Production 60 fps cinema temporal stabilization + smooth iris auto-exposure preset.
+    #[must_use]
+    pub const fn real_video_60fps() -> Self {
+        Self {
+            history_blend_max: 0.88,
+            variance_clip_gamma: 1.25,
+            disocclusion_depth_rel: 0.12,
+            motion_rejection_scale: 0.04,
+            auto_exposure_enabled: 1,
+            target_key_ev: 0.18,
+            min_ev: -4.0,
+            max_ev: 6.0,
+            adapt_speed_up: 1.8,
+            adapt_speed_down: 3.2,
+            dt_sec: 1.0 / 60.0,
+            frame_index: 0,
+        }
+    }
+
+    /// Clean bypass preset (disables temporal blending and auto-exposure; sanitizes non-finite input only).
+    #[must_use]
+    pub const fn neutral_bypass() -> Self {
+        Self {
+            history_blend_max: 0.0,
+            variance_clip_gamma: 1.25,
+            disocclusion_depth_rel: 0.12,
+            motion_rejection_scale: 0.04,
+            auto_exposure_enabled: 0,
+            target_key_ev: 0.18,
+            min_ev: -4.0,
+            max_ev: 6.0,
+            adapt_speed_up: 1.8,
+            adapt_speed_down: 3.2,
+            dt_sec: 1.0 / 60.0,
+            frame_index: 0,
+        }
+    }
+}
+
+/// GPU-resident 32-byte `#[repr(C)]` auto-exposure iris adaptation state written by
+/// [`WGSL_AUTO_EXPOSURE_SOLVE`] and consumed zero-readback by [`WGSL_TEMPORAL_CINEMA_TAA`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct TemporalExposureState {
+    /// Current smoothed exposure compensation `log2(exp_gain)`, clamped to `[min_ev, max_ev]`.
+    pub adapted_ev: f32,
+    /// Current linear exposure multiplier (`2^adapted_ev`).
+    pub exp_gain: f32,
+    /// Previous frame's linear exposure multiplier used to re-expose ping-pong history.
+    pub prev_exp_gain: f32,
+    /// Ratio `exp_gain / prev_exp_gain` transforming reprojected history into current exposure space.
+    pub exp_ratio: f32,
+    /// Trimmed-mean scene luminance (ignoring bottom 10% black clip and top 5% specular glints).
+    pub scene_luma: f32,
+    /// Clamped target exposure compensation `clamp(log2(target_key_ev / scene_luma), min_ev, max_ev)`.
+    pub target_ev: f32,
+    /// `0` before the first solved frame, `1` once initialized.
+    pub initialized: u32,
+    /// Reserved alignment padding (`0`).
+    pub _pad: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<TemporalExposureState>() == 32);
+
+impl Default for TemporalExposureState {
+    fn default() -> Self {
+        Self {
+            adapted_ev: 0.0,
+            exp_gain: 1.0,
+            prev_exp_gain: 1.0,
+            exp_ratio: 1.0,
+            scene_luma: 0.18,
+            target_ev: 0.0,
+            initialized: 0,
+            _pad: 0,
+        }
+    }
+}
+
+/// Pass 1a (`M13`) — Workgroup-shared 16-bin log-luminance histogram compute shader
+/// (`@compute @workgroup_size(16, 8, 1)`).
+///
+/// Uses an adaptive quarter-resolution stride (`4×4` at `>= 1280×720` = `129,600` samples at
+/// 1080p, `2×2` at `>= 512×512`, `1×1` full coverage below `512`), skipping `LOCKED_TEXT_UI`
+/// sentinel pixels, accumulating into `var<workgroup> local_hist: array<atomic<u32>, 16>`,
+/// and issuing at most 1 global `atomicAdd` per non-zero bin per tile (zero global contention).
+/// Bins span `[-8.5, +7.5]` `log2(L)` (`1.0` EV stop/bin, bin centers `-8..+7`).
+///
+/// Validates strictly under `wgpu::naga::valid::ValidationFlags::all()` with
+/// `Capabilities::empty()`.
+pub const WGSL_AUTO_EXPOSURE_HISTOGRAM: &str = r#"
+const LOCKED_UI_ALPHA_SENTINEL: f32 = -60000.0;
+
+@group(0) @binding(0) var hdr_in: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> global_hist: array<atomic<u32>, 16>;
+
+var<workgroup> local_hist: array<atomic<u32>, 16>;
+
+fn tc_is_finite_f32(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn tc_sanitize_hdr3(rgb: vec3<f32>) -> vec3<f32> {
+    let fin = (bitcast<vec3<u32>>(rgb) & vec3<u32>(0x7f800000u)) != vec3<u32>(0x7f800000u);
+    return select(vec3<f32>(0.0), clamp(rgb, vec3<f32>(0.0), vec3<f32>(65000.0)), fin);
+}
+
+fn tc_is_locked_ui_alpha(a: f32) -> bool {
+    return tc_is_finite_f32(a) && a < LOCKED_UI_ALPHA_SENTINEL;
+}
+
+fn tc_luma(rgb: vec3<f32>) -> f32 {
+    return 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
+}
+
+@compute @workgroup_size(16, 8, 1)
+fn cs_auto_exposure_histogram(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    if (lid < 16u) {
+        atomicStore(&local_hist[lid], 0u);
+    }
+    workgroupBarrier();
+
+    let dims = textureDimensions(hdr_in);
+    let step_xy = select(
+        1u,
+        select(2u, 4u, dims.x >= 1280u && dims.y >= 720u),
+        dims.x >= 512u && dims.y >= 512u,
+    );
+    let stride = 2u * step_xy;
+    let base_x = gid.x * stride;
+    let base_y = gid.y * stride;
+
+    for (var dy = 0u; dy < 2u; dy = dy + 1u) {
+        let py = base_y + dy * step_xy;
+        if (py >= dims.y) {
+            continue;
+        }
+        for (var dx = 0u; dx < 2u; dx = dx + 1u) {
+            let px = base_x + dx * step_xy;
+            if (px >= dims.x) {
+                continue;
+            }
+            let raw = textureLoad(hdr_in, vec2<i32>(i32(px), i32(py)), 0);
+            if (tc_is_locked_ui_alpha(raw.a)) {
+                continue;
+            }
+            let luma = tc_luma(tc_sanitize_hdr3(raw.rgb));
+            let log2_l = log2(max(luma, 0.000244140625));
+            let bin = u32(clamp(i32(floor(log2_l + 8.5)), 0, 15));
+            atomicAdd(&local_hist[bin], 1u);
+        }
+    }
+
+    workgroupBarrier();
+
+    if (lid < 16u) {
+        let count = atomicLoad(&local_hist[lid]);
+        if (count > 0u) {
+            atomicAdd(&global_hist[lid], count);
+        }
+    }
+}
+"#;
+
+/// Pass 1b (`M13`) — Trimmed-mean auto-exposure solver + asymmetric EMA iris adaptation
+/// (`@compute @workgroup_size(1, 1, 1)`).
+///
+/// Atomically reads and clears the 16-bin global histogram in one pass, discards the bottom 10%
+/// shadow/black tail and top 5% specular glint tail (guaranteeing total immunity to isolated
+/// `L=500` snow crystals), and advances `adapted_ev` smoothly with `adapt_speed_up` (bright->dark)
+/// vs `adapt_speed_down` (dark->bright), clamped strictly to `[min_ev, max_ev]`.
+///
+/// Validates strictly under `wgpu::naga::valid::ValidationFlags::all()` with
+/// `Capabilities::empty()`.
+pub const WGSL_AUTO_EXPOSURE_SOLVE: &str = r#"
+struct TemporalCinemaUniform {
+    history_blend_max: f32,
+    variance_clip_gamma: f32,
+    disocclusion_depth_rel: f32,
+    motion_rejection_scale: f32,
+    auto_exposure_enabled: u32,
+    target_key_ev: f32,
+    min_ev: f32,
+    max_ev: f32,
+    adapt_speed_up: f32,
+    adapt_speed_down: f32,
+    dt_sec: f32,
+    frame_index: u32,
+};
+
+struct TemporalExposureState {
+    adapted_ev: f32,
+    exp_gain: f32,
+    prev_exp_gain: f32,
+    exp_ratio: f32,
+    scene_luma: f32,
+    target_ev: f32,
+    initialized: u32,
+    _pad: u32,
+};
+
+@group(0) @binding(0) var<uniform> cfg: TemporalCinemaUniform;
+@group(0) @binding(1) var<storage, read_write> global_hist: array<atomic<u32>, 16>;
+@group(0) @binding(2) var<storage, read_write> exp_state: TemporalExposureState;
+
+fn tc_is_finite_f32(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+@compute @workgroup_size(1, 1, 1)
+fn cs_auto_exposure_solve() {
+    var counts: array<u32, 16>;
+    var total_u: u32 = 0u;
+    for (var i = 0u; i < 16u; i = i + 1u) {
+        let c = atomicExchange(&global_hist[i], 0u);
+        counts[i] = c;
+        total_u = total_u + c;
+    }
+
+    let lo_ev = min(cfg.min_ev, cfg.max_ev);
+    let hi_ev = max(cfg.min_ev, cfg.max_ev);
+    let key_luma = clamp(select(0.18, cfg.target_key_ev, tc_is_finite_f32(cfg.target_key_ev)), 0.001, 4.0);
+
+    if (total_u == 0u) {
+        let prev_gain = select(1.0, max(exp_state.exp_gain, 1e-4), exp_state.initialized != 0u);
+        exp_state.prev_exp_gain = prev_gain;
+        exp_state.exp_ratio = 1.0;
+        return;
+    }
+
+    let total_f = f32(total_u);
+    let low_cut = total_f * 0.10;
+    let high_cut = total_f * 0.95;
+
+    var cum = 0.0;
+    var weighted_ev = 0.0;
+    var weight_sum = 0.0;
+    var full_weighted_ev = 0.0;
+
+    for (var i = 0u; i < 16u; i = i + 1u) {
+        let cf = f32(counts[i]);
+        let bin_ev = f32(i) - 8.0;
+        full_weighted_ev = full_weighted_ev + cf * bin_ev;
+        let bin_start = cum;
+        let bin_end = cum + cf;
+        let ov_start = max(bin_start, low_cut);
+        let ov_end = min(bin_end, high_cut);
+        if (ov_end > ov_start) {
+            let w = ov_end - ov_start;
+            weighted_ev = weighted_ev + w * bin_ev;
+            weight_sum = weight_sum + w;
+        }
+        cum = bin_end;
+    }
+
+    let mean_log2_luma = select(full_weighted_ev / total_f, weighted_ev / weight_sum, weight_sum > 1e-5);
+    let scene_luma = exp2(clamp(mean_log2_luma, -12.0, 12.0));
+    let raw_target_ev = log2(key_luma / max(scene_luma, 1e-5));
+    let target_ev = clamp(raw_target_ev, lo_ev, hi_ev);
+
+    if (exp_state.initialized == 0u) {
+        let gain = exp2(target_ev);
+        exp_state.adapted_ev = target_ev;
+        exp_state.exp_gain = gain;
+        exp_state.prev_exp_gain = gain;
+        exp_state.exp_ratio = 1.0;
+        exp_state.scene_luma = scene_luma;
+        exp_state.target_ev = target_ev;
+        exp_state.initialized = 1u;
+    } else {
+        let prev_ev = clamp(exp_state.adapted_ev, lo_ev, hi_ev);
+        let prev_gain = max(exp_state.exp_gain, 1e-5);
+        let diff = target_ev - prev_ev;
+        // diff >= 0 => brightening dark scene (iris opens up, adapt_speed_up)
+        // diff <  0 => darkening bright scene (iris closes down, adapt_speed_down)
+        let speed_up = select(1.8, max(cfg.adapt_speed_up, 0.0), tc_is_finite_f32(cfg.adapt_speed_up));
+        let speed_dn = select(3.2, max(cfg.adapt_speed_down, 0.0), tc_is_finite_f32(cfg.adapt_speed_down));
+        let speed = select(speed_dn, speed_up, diff >= 0.0);
+        let dt = select(0.01666667, clamp(cfg.dt_sec, 0.0, 1.0), tc_is_finite_f32(cfg.dt_sec));
+        let alpha = clamp(1.0 - exp(-speed * dt), 0.0, 1.0);
+        let next_ev = clamp(prev_ev + diff * alpha, lo_ev, hi_ev);
+        let next_gain = exp2(next_ev);
+
+        exp_state.adapted_ev = next_ev;
+        exp_state.prev_exp_gain = prev_gain;
+        exp_state.exp_gain = next_gain;
+        exp_state.exp_ratio = clamp(next_gain / prev_gain, 0.01, 100.0);
+        exp_state.scene_luma = scene_luma;
+        exp_state.target_ev = target_ev;
+    }
+}
+"#;
+
+/// Pass 2 (`M11`) — Zero-threadgroup, low-register L1-cache-optimal LogC4 / YCoCg variance-clipped
+/// 5-tap Catmull-Rom TAA-Lite compute shader (`@compute @workgroup_size(8, 16, 1)`, `2×1` row-streaming
+/// over native `16×16` Apple Silicon tiles).
+///
+/// Features:
+/// - **Zero `var<workgroup>` / zero `workgroupBarrier()`** and low live-register footprint (`<= 32`
+///   floats across the `3×3` sweep and sequential `L` -> `R` Catmull-Rom resolves) for peak Apple
+///   Silicon SIMDgroup occupancy.
+/// - `2×1` horizontal row-streaming cuts `3×3` neighborhood `hdr_in` loads from 9 to 6 per pixel
+///   while reusing center pixels directly from registers.
+/// - **Zero-anchored Luminance-LogC4 + YCoCg** exact reversible transform (3× fewer `log2`/`exp2`
+///   SFU instructions with exact hue preservation from `0.0` to `65,000.0`).
+/// - Reprojects `prev_uv = (px + 0.5 + motion_px) / dims` via a crisp **5-tap Catmull-Rom cubic
+///   filter**, reusing the center Catmull-Rom tap's `.a` channel for early disocclusion detection
+///   (zero redundant `textureLoad(history_in)`, and zero extra taps on integer-aligned pixels).
+/// - Re-exposes ping-pong history by `exp_ratio = G_t / G_{t-1}` before YCoCg-LogC4 ray-to-AABB
+///   variance clipping (`[min(mu - gamma*sigma, curr), max(mu + gamma*sigma, curr)]`), preserving
+///   static sub-pixel highlights (`90_000.0 -> 65_000.0`) while eliminating disocclusion ghosting.
+/// - Bit-exact bypass on `LOCKED_TEXT_UI` pixels and IEEE-bitcast `NaN`/`Inf`/`>65000`
+///   sanitization on every input and output channel (`non_finite == 0`).
+///
+/// Validates strictly under `wgpu::naga::valid::ValidationFlags::all()` with
+/// `Capabilities::empty()`.
+pub const WGSL_TEMPORAL_CINEMA_TAA: &str = r#"
+const LOCKED_UI_ALPHA_SENTINEL: f32 = -60000.0;
+const LOCKED_UI_ALPHA_FLOOR: f32 = -65500.0;
+
+// Exact zero-anchored ARRI LogC4 forward & inverse transform constants (raw stops cancel out of variance/mix).
+const LOGC4_A_OVER_64: f32 = 34.872286;
+const LOGC4_64_OVER_A: f32 = 0.028676066;
+const LOGC4_INV_SLOPE0_STOPS: f32 = 0.01988769;
+
+struct TemporalCinemaUniform {
+    history_blend_max: f32,
+    variance_clip_gamma: f32,
+    disocclusion_depth_rel: f32,
+    motion_rejection_scale: f32,
+    auto_exposure_enabled: u32,
+    target_key_ev: f32,
+    min_ev: f32,
+    max_ev: f32,
+    adapt_speed_up: f32,
+    adapt_speed_down: f32,
+    dt_sec: f32,
+    frame_index: u32,
+};
+
+struct TemporalExposureState {
+    adapted_ev: f32,
+    exp_gain: f32,
+    prev_exp_gain: f32,
+    exp_ratio: f32,
+    scene_luma: f32,
+    target_ev: f32,
+    initialized: u32,
+    _pad: u32,
+};
+
+@group(0) @binding(0) var<uniform> cfg: TemporalCinemaUniform;
+@group(0) @binding(1) var hdr_in: texture_2d<f32>;
+@group(0) @binding(2) var motion_tex: texture_2d<f32>;
+@group(0) @binding(3) var history_in: texture_2d<f32>;
+@group(0) @binding(4) var linear_sampler: sampler;
+@group(0) @binding(5) var<storage, read> exp_state: TemporalExposureState;
+@group(0) @binding(6) var hdr_out: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(7) var<storage, read> prev_ui_tiles: array<u32>;
+
+fn tc_is_finite_f32(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn tc_sanitize_hdr3(rgb: vec3<f32>) -> vec3<f32> {
+    let fin = (bitcast<vec3<u32>>(rgb) & vec3<u32>(0x7f800000u)) != vec3<u32>(0x7f800000u);
+    return select(vec3<f32>(0.0), clamp(rgb, vec3<f32>(0.0), vec3<f32>(65000.0)), fin);
+}
+
+// Fast finite sentinel test: false for NaN, -Inf, and normal positive depths; true only for f16 -65000.
+fn tc_is_locked_ui_alpha(a: f32) -> bool {
+    return a < LOCKED_UI_ALPHA_SENTINEL && a > LOCKED_UI_ALPHA_FLOOR;
+}
+
+fn tc_sanitize_depth(d: f32) -> f32 {
+    return select(1e4, clamp(d, 0.001, 65000.0), tc_is_finite_f32(d) && d > 1e-4);
+}
+
+fn tc_sanitize_motion(m: vec2<f32>) -> vec2<f32> {
+    let fx = select(0.0, clamp(m.x, -4096.0, 4096.0), tc_is_finite_f32(m.x));
+    let fy = select(0.0, clamp(m.y, -4096.0, 4096.0), tc_is_finite_f32(m.y));
+    return vec2<f32>(fx, fy);
+}
+
+// Single-log2 Luminance-LogC4 (raw stops) + YCoCg forward transform (zero black singularity).
+fn tc_linear_to_ycg_logc4(rgb: vec3<f32>) -> vec3<f32> {
+    let y = 0.25 * rgb.r + 0.5 * rgb.g + 0.25 * rgb.b;
+    let ly = log2(y * LOGC4_A_OVER_64 + 1.0);
+    let s = ly / max(y, 1e-4);
+    return vec3<f32>(
+        ly,
+        0.5 * (rgb.r - rgb.b) * s,
+        (0.5 * rgb.g - 0.25 * (rgb.r + rgb.b)) * s,
+    );
+}
+
+// Single-exp2 analytical inverse YCoCg + Luminance-LogC4 (raw stops) -> linear HDR.
+fn tc_ycg_logc4_to_linear(ycg: vec3<f32>) -> vec3<f32> {
+    let tmp = ycg.x - ycg.z;
+    let c = max(vec3<f32>(tmp + ycg.y, ycg.x + ycg.z, tmp - ycg.y), vec3<f32>(0.0));
+    let ly = 0.25 * c.r + 0.5 * c.g + 0.25 * c.b;
+    let lin_y = max((exp2(clamp(ly, 0.0, 21.5)) - 1.0) * LOGC4_64_OVER_A, 0.0);
+    let inv_scale = select(LOGC4_INV_SLOPE0_STOPS, lin_y / ly, ly > 1e-4);
+    return c * inv_scale;
+}
+
+fn tc_clip_aabb(aabb_min: vec3<f32>, aabb_max: vec3<f32>, hist: vec3<f32>) -> vec3<f32> {
+    let center = 0.5 * (aabb_max + aabb_min);
+    let extents = max(0.5 * (aabb_max - aabb_min), vec3<f32>(1e-5));
+    let v_clip = hist - center;
+    let a_unit = abs(v_clip / extents);
+    let ma_unit = max(a_unit.x, max(a_unit.y, a_unit.z));
+    if (ma_unit > 1.0) {
+        return clamp(center + v_clip / ma_unit, aabb_min, aabb_max);
+    }
+    return clamp(hist, aabb_min, aabb_max);
+}
+
+fn tc_load_nb_ycg(c: vec2<i32>, exp_gain: f32) -> vec4<f32> {
+    let raw = textureLoad(hdr_in, c, 0);
+    if (tc_is_locked_ui_alpha(raw.a)) {
+        return vec4<f32>(0.0);
+    }
+    let rgb = tc_sanitize_hdr3(raw.rgb * exp_gain);
+    return vec4<f32>(tc_linear_to_ycg_logc4(rgb), 1.0);
+}
+
+fn tc_valid_hist_alpha(a: f32) -> bool {
+    return tc_is_finite_f32(a) && a > 1e-4;
+}
+
+fn tc_tile_near_prev_ui(prev_px: vec2<f32>, tiles_x: u32, tiles_y: u32) -> bool {
+    let tx = u32(clamp(i32(floor(prev_px.x)) >> 3, 0, i32(tiles_x) - 1));
+    let ty = u32(clamp(i32(floor(prev_px.y)) >> 3, 0, i32(tiles_y) - 1));
+    let bi = ty * tiles_x + tx;
+    return (prev_ui_tiles[bi >> 5u] & (1u << (bi & 31u))) != 0u;
+}
+
+// Inspect discrete integer history texels (textureLoad) across the 5-tap Catmull-Rom 4x4 support
+// with minimal register footprint (ONLY invoked within +/-8 px of a previous-frame locked-UI pixel).
+// Returns: 0u = reject history, 1u = center 2x2 UI-free (bilinear only), 2u = full 4x4 UI-free.
+fn tc_check_ui_4x4(
+    i1: vec2<i32>,
+    max_c: vec2<i32>,
+    f: vec2<f32>,
+    d_curr: f32,
+    disc_rel: f32,
+) -> u32 {
+    let x_hi = select(0, 1, f.x > 1e-4);
+    let y_hi = select(0, 1, f.y > 1e-4);
+    var d_min = 65000.0;
+    var d_max = 0.0;
+    var outer_ok = true;
+
+    for (var oy = -1; oy <= 2; oy = oy + 1) {
+        let in_cy = oy >= 0 && oy <= y_hi;
+        let in_ry = oy == 0 || oy == y_hi;
+        for (var ox = -1; ox <= 2; ox = ox + 1) {
+            let in_cx = ox >= 0 && ox <= x_hi;
+            let in_rx = ox == 0 || ox == x_hi;
+            let is_center = in_cx && in_cy;
+            let is_outer = (in_rx && (oy == -1 || oy == 2)) || (in_ry && (ox == -1 || ox == 2));
+            if (!is_center && !is_outer) {
+                continue;
+            }
+            let a = textureLoad(history_in, clamp(i1 + vec2<i32>(ox, oy), vec2<i32>(0, 0), max_c), 0).a;
+            if (is_center) {
+                if (!tc_valid_hist_alpha(a)) {
+                    return 0u;
+                }
+                d_min = min(d_min, a);
+                d_max = max(d_max, a);
+            } else if (!tc_valid_hist_alpha(a)) {
+                outer_ok = false;
+            }
+        }
+    }
+
+    let rel_lo = abs(d_curr - d_min) / max(min(d_curr, d_min), 1e-3);
+    let rel_hi = abs(d_curr - d_max) / max(min(d_curr, d_max), 1e-3);
+    if (max(rel_lo, rel_hi) > disc_rel) {
+        return 0u;
+    }
+    return select(1u, 2u, outer_ok);
+}
+
+fn tc_resolve_pixel(
+    coord: vec2<i32>,
+    max_c: vec2<i32>,
+    tiles_x: u32,
+    tiles_y: u32,
+    curr_exposed: vec3<f32>,
+    curr_ycg: vec3<f32>,
+    d_curr: f32,
+    clip_min: vec3<f32>,
+    clip_max: vec3<f32>,
+    tex_size: vec2<f32>,
+    inv_tex_size: vec2<f32>,
+    exp_ratio: f32,
+    blend_max: f32,
+    disc_rel: f32,
+    mot_scale: f32,
+) -> vec3<f32> {
+    let mot = tc_sanitize_motion(textureLoad(motion_tex, coord, 0).xy);
+    let prev_px = vec2<f32>(f32(coord.x) + 0.5, f32(coord.y) + 0.5) + mot;
+    if (prev_px.x < 0.0 || prev_px.x >= tex_size.x || prev_px.y < 0.0 || prev_px.y >= tex_size.y) {
+        return curr_exposed;
+    }
+
+    let blend = blend_max / (1.0 + length(mot) * mot_scale);
+    if (blend <= 1e-5) {
+        return curr_exposed;
+    }
+
+    let i1_f = floor(prev_px - vec2<f32>(0.5));
+    let tp1 = i1_f + vec2<f32>(0.5);
+    let f = prev_px - tp1;
+    var hist_raw = vec3<f32>(0.0);
+
+    if (dot(f, f) < 1e-5) {
+        // Exact integer texel alignment: inspect the single discrete texel directly (zero filter).
+        let p_coord = clamp(vec2<i32>(floor(prev_px)), vec2<i32>(0, 0), max_c);
+        let h_tap = textureLoad(history_in, p_coord, 0);
+        if (!tc_valid_hist_alpha(h_tap.a)) {
+            return curr_exposed;
+        }
+        let rel_d = abs(d_curr - h_tap.a) / max(min(d_curr, h_tap.a), 1e-3);
+        if (rel_d > disc_rel) {
+            return curr_exposed;
+        }
+        hist_raw = tc_sanitize_hdr3(h_tap.rgb);
+    } else {
+        var mode = 2u;
+        if (tc_tile_near_prev_ui(prev_px, tiles_x, tiles_y)) {
+            mode = tc_check_ui_4x4(vec2<i32>(i1_f), max_c, f, d_curr, disc_rel);
+            if (mode == 0u) {
+                return curr_exposed;
+            }
+        }
+
+        if (mode == 1u) {
+            // Center 2x2 is UI-free while an outer Catmull-Rom lobe touches locked UI -> bilinear.
+            hist_raw = tc_sanitize_hdr3(textureSampleLevel(history_in, linear_sampler, prev_px * inv_tex_size, 0.0).rgb);
+        } else {
+            // Single unified 5-tap Catmull-Rom path (low register footprint for peak occupancy).
+            let f2 = f * f;
+            let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+            let w1 = vec2<f32>(1.0) + f2 * (-2.5 + 1.5 * f);
+            let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+            let w3 = f2 * (-0.5 + 0.5 * f);
+            let w12 = w1 + w2;
+            let tp12 = (tp1 + w2 / max(w12, vec2<f32>(1e-5))) * inv_tex_size;
+
+            let sc = textureSampleLevel(history_in, linear_sampler, tp12, 0.0);
+            if (!tc_valid_hist_alpha(sc.a)) {
+                return curr_exposed;
+            }
+            let rel_d = abs(d_curr - sc.a) / max(min(d_curr, sc.a), 1e-3);
+            if (rel_d > disc_rel) {
+                return curr_exposed;
+            }
+
+            let tp0 = (tp1 - vec2<f32>(1.0)) * inv_tex_size;
+            let tp3 = (tp1 + vec2<f32>(2.0)) * inv_tex_size;
+
+            let wt_top = w12.x * w0.y;
+            let wt_left = w0.x * w12.y;
+            let wt_center = w12.x * w12.y;
+            let wt_right = w3.x * w12.y;
+            let wt_bottom = w12.x * w3.y;
+            let inv_wt = 1.0 / max(wt_top + wt_left + wt_center + wt_right + wt_bottom, 1e-5);
+
+            var acc = sc.rgb * wt_center;
+            acc = acc + textureSampleLevel(history_in, linear_sampler, vec2<f32>(tp12.x, tp0.y), 0.0).rgb * wt_top;
+            acc = acc + textureSampleLevel(history_in, linear_sampler, vec2<f32>(tp0.x, tp12.y), 0.0).rgb * wt_left;
+            acc = acc + textureSampleLevel(history_in, linear_sampler, vec2<f32>(tp3.x, tp12.y), 0.0).rgb * wt_right;
+            acc = acc + textureSampleLevel(history_in, linear_sampler, vec2<f32>(tp12.x, tp3.y), 0.0).rgb * wt_bottom;
+            hist_raw = tc_sanitize_hdr3(max(acc * inv_wt, vec3<f32>(0.0)));
+        }
+    }
+
+    let hist_ycg = tc_linear_to_ycg_logc4(tc_sanitize_hdr3(hist_raw * exp_ratio));
+    let hist_clipped = tc_clip_aabb(clip_min, clip_max, hist_ycg);
+    let blended_ycg = mix(curr_ycg, hist_clipped, blend);
+    return tc_sanitize_hdr3(tc_ycg_logc4_to_linear(blended_ycg));
+}
+
+@compute @workgroup_size(8, 16, 1)
+fn cs_temporal_cinema_taa(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let dims = textureDimensions(hdr_in);
+    let x0 = i32(gid.x * 2u);
+    let y = i32(gid.y);
+    if (x0 >= i32(dims.x) || y >= i32(dims.y)) {
+        return;
+    }
+
+    let max_c = vec2<i32>(max(i32(dims.x) - 1, 0), max(i32(dims.y) - 1, 0));
+    let x1 = x0 + 1;
+    let has_r = x1 < i32(dims.x);
+    let c_l = vec2<i32>(x0, y);
+    let c_r = vec2<i32>(min(x1, max_c.x), y);
+
+    let raw_l = textureLoad(hdr_in, c_l, 0);
+    let raw_r = select(vec4<f32>(0.0), textureLoad(hdr_in, c_r, 0), has_r);
+
+    let ui_l = tc_is_locked_ui_alpha(raw_l.a);
+    let ui_r = !has_r || tc_is_locked_ui_alpha(raw_r.a);
+    let tiles_x = (dims.x + 7u) >> 3u;
+    let tiles_y = (dims.y + 7u) >> 3u;
+
+    // Hard safety invariant #1: exact bypass on LOCKED_TEXT_UI pixels (store alpha=0.0).
+    if (ui_l) {
+        textureStore(hdr_out, c_l, vec4<f32>(tc_sanitize_hdr3(raw_l.rgb), 0.0));
+    }
+    if (has_r && ui_r) {
+        textureStore(hdr_out, c_r, vec4<f32>(tc_sanitize_hdr3(raw_r.rgb), 0.0));
+    }
+    if (ui_l && ui_r) {
+        return;
+    }
+
+    let ae_on = cfg.auto_exposure_enabled != 0u;
+    let raw_gain = select(1.0, exp_state.exp_gain, tc_is_finite_f32(exp_state.exp_gain));
+    let raw_ratio = select(1.0, exp_state.exp_ratio, tc_is_finite_f32(exp_state.exp_ratio));
+    let exp_gain = select(1.0, clamp(raw_gain, 0.001, 256.0), ae_on);
+    let exp_ratio = select(1.0, clamp(raw_ratio, 0.01, 100.0), ae_on);
+    let blend_max = clamp(select(0.0, cfg.history_blend_max, tc_is_finite_f32(cfg.history_blend_max)), 0.0, 0.98);
+
+    let d_l = tc_sanitize_depth(raw_l.a);
+    let d_r = tc_sanitize_depth(raw_r.a);
+    let curr_l = tc_sanitize_hdr3(raw_l.rgb * exp_gain);
+    let curr_r = tc_sanitize_hdr3(raw_r.rgb * exp_gain);
+
+    if (blend_max <= 1e-5) {
+        if (!ui_l) {
+            textureStore(hdr_out, c_l, vec4<f32>(curr_l, d_l));
+        }
+        if (!ui_r) {
+            textureStore(hdr_out, c_r, vec4<f32>(curr_r, d_r));
+        }
+        return;
+    }
+
+    let tex_size = vec2<f32>(f32(dims.x), f32(dims.y));
+    let inv_tex_size = vec2<f32>(1.0 / tex_size.x, 1.0 / tex_size.y);
+    let disc_rel = max(select(0.12, cfg.disocclusion_depth_rel, tc_is_finite_f32(cfg.disocclusion_depth_rel)), 1e-4);
+    let mot_scale = max(select(0.04, cfg.motion_rejection_scale, tc_is_finite_f32(cfg.motion_rejection_scale)), 0.0);
+    let gamma = clamp(select(1.25, cfg.variance_clip_gamma, tc_is_finite_f32(cfg.variance_clip_gamma)), 0.25, 4.0);
+
+    // Low-register row-streamed 3x3 YCoCg-LogC4 mean + std across both horizontal pixels
+    // (10 neighbor loads total = 5/px, zero var<workgroup>, zero workgroupBarrier()).
+    let cycg_l = select(vec4<f32>(0.0), vec4<f32>(tc_linear_to_ycg_logc4(curr_l), 1.0), !ui_l);
+    let cycg_r = select(vec4<f32>(0.0), vec4<f32>(tc_linear_to_ycg_logc4(curr_r), 1.0), !ui_r);
+
+    var m1_l = vec3<f32>(0.0);
+    var m2_l = vec3<f32>(0.0);
+    var cnt_l = 0.0;
+    var m1_r = vec3<f32>(0.0);
+    var m2_r = vec3<f32>(0.0);
+    var cnt_r = 0.0;
+
+    let xl = max(x0 - 1, 0);
+    let x1_c = min(x1, max_c.x);
+    let xr = min(x1 + 1, max_c.x);
+
+    // Row dy = 0 (reuses already-loaded raw_l and raw_r!).
+    {
+        let p0 = tc_load_nb_ycg(vec2<i32>(xl, y), exp_gain);
+        let p3 = tc_load_nb_ycg(vec2<i32>(xr, y), exp_gain);
+        let shared_m1 = cycg_l.xyz + cycg_r.xyz;
+        let shared_m2 = cycg_l.xyz * cycg_l.xyz + cycg_r.xyz * cycg_r.xyz;
+        let shared_cnt = cycg_l.w + cycg_r.w;
+        m1_l = p0.xyz + shared_m1;
+        m2_l = p0.xyz * p0.xyz + shared_m2;
+        cnt_l = p0.w + shared_cnt;
+        m1_r = shared_m1 + p3.xyz;
+        m2_r = shared_m2 + p3.xyz * p3.xyz;
+        cnt_r = shared_cnt + p3.w;
+    }
+    // Rows dy = -1 and dy = +1.
+    for (var dy = -1; dy <= 1; dy = dy + 2) {
+        let ry = clamp(y + dy, 0, max_c.y);
+        let p0 = tc_load_nb_ycg(vec2<i32>(xl, ry), exp_gain);
+        let p1 = tc_load_nb_ycg(vec2<i32>(x0, ry), exp_gain);
+        let p2 = tc_load_nb_ycg(vec2<i32>(x1_c, ry), exp_gain);
+        let p3 = tc_load_nb_ycg(vec2<i32>(xr, ry), exp_gain);
+        let shared_m1 = p1.xyz + p2.xyz;
+        let shared_m2 = p1.xyz * p1.xyz + p2.xyz * p2.xyz;
+        let shared_cnt = p1.w + p2.w;
+        m1_l = m1_l + p0.xyz + shared_m1;
+        m2_l = m2_l + p0.xyz * p0.xyz + shared_m2;
+        cnt_l = cnt_l + p0.w + shared_cnt;
+        m1_r = m1_r + shared_m1 + p3.xyz;
+        m2_r = m2_r + shared_m2 + p3.xyz * p3.xyz;
+        cnt_r = cnt_r + shared_cnt + p3.w;
+    }
+
+    // Collapse moments to clip bounds immediately and sequentially resolve L then R (minimal live regs!).
+    if (!ui_l) {
+        let inv_c = 1.0 / max(cnt_l, 1.0);
+        let mu = select(cycg_l.xyz, m1_l * inv_c, cnt_l > 0.5);
+        let sigma = sqrt(max(m2_l * inv_c - mu * mu, vec3<f32>(0.0)));
+        let clip_min = min(mu - sigma * gamma, cycg_l.xyz);
+        let clip_max = max(mu + sigma * gamma, cycg_l.xyz);
+        let out_l = tc_resolve_pixel(
+            c_l, max_c, tiles_x, tiles_y, curr_l, cycg_l.xyz, d_l, clip_min, clip_max,
+            tex_size, inv_tex_size, exp_ratio, blend_max, disc_rel, mot_scale,
+        );
+        textureStore(hdr_out, c_l, vec4<f32>(tc_sanitize_hdr3(out_l), d_l));
+    }
+    if (!ui_r) {
+        let inv_c = 1.0 / max(cnt_r, 1.0);
+        let mu = select(cycg_r.xyz, m1_r * inv_c, cnt_r > 0.5);
+        let sigma = sqrt(max(m2_r * inv_c - mu * mu, vec3<f32>(0.0)));
+        let clip_min = min(mu - sigma * gamma, cycg_r.xyz);
+        let clip_max = max(mu + sigma * gamma, cycg_r.xyz);
+        let out_r = tc_resolve_pixel(
+            c_r, max_c, tiles_x, tiles_y, curr_r, cycg_r.xyz, d_r, clip_min, clip_max,
+            tex_size, inv_tex_size, exp_ratio, blend_max, disc_rel, mot_scale,
+        );
+        textureStore(hdr_out, c_r, vec4<f32>(tc_sanitize_hdr3(out_r), d_r));
+    }
+}
+"#;
+
+/// Live `wgpu 30` zero-readback ping-pong temporal cinema stabilizer + auto-exposure iris runner
+/// (**Moonshots M11 + M13**).
+///
+/// Pre-allocates all resident textures (`hdr_in`, `motion_tex`, ping-pong `history_tex[2]` with
+/// `TEXTURE_BINDING | STORAGE_BINDING | COPY_SRC`), histogram/exposure storage buffers, bind
+/// groups, staging buffers, and optional `TIMESTAMP_QUERY` resources once in [`Self::new`] so
+/// steady-state frames execute with **zero per-frame heap allocations** and **zero GPU->CPU
+/// readbacks**.
+pub struct TemporalCinemaStabilizerGpuRunner {
+    width: u32,
+    height: u32,
+    config: TemporalCinemaConfig,
+    config_buf: wgpu::Buffer,
+    hdr_in_tex: wgpu::Texture,
+    motion_tex: wgpu::Texture,
+    history_tex: [wgpu::Texture; 2],
+    _dummy_cold_tex: wgpu::Texture,
+    curr_ui_tiles_buf: wgpu::Buffer,
+    ui_tiles_buf: [wgpu::Buffer; 2],
+    _dummy_ui_tiles_buf: wgpu::Buffer,
+    ui_tiles_staging: Vec<u32>,
+    ui_tiles_bytes: u64,
+    _hist_buf: wgpu::Buffer,
+    exposure_state_buf: wgpu::Buffer,
+    exposure_readback_buf: wgpu::Buffer,
+    readback_buf: wgpu::Buffer,
+    readback_bytes_per_row: u32,
+    hdr_staging: Vec<u16>,
+    motion_staging: Vec<u16>,
+    hdr_readback_scratch: Vec<[f32; 4]>,
+    hist_pipeline: wgpu::ComputePipeline,
+    hist_bind_group: wgpu::BindGroup,
+    solve_pipeline: wgpu::ComputePipeline,
+    solve_bind_group: wgpu::BindGroup,
+    taa_pipeline: wgpu::ComputePipeline,
+    taa_bg_cold: [wgpu::BindGroup; 2],
+    taa_bg_warm: [wgpu::BindGroup; 2],
+    ping: usize,
+    last_output_idx: usize,
+    history_valid: bool,
+    last_auto_exposure_enabled: Option<bool>,
+    timing_queries: Option<wgpu::QuerySet>,
+    timing_resolve: Option<wgpu::Buffer>,
+    timing_staging: Option<wgpu::Buffer>,
+}
+
+impl std::fmt::Debug for TemporalCinemaStabilizerGpuRunner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TemporalCinemaStabilizerGpuRunner")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("history_valid", &self.history_valid)
+            .field("has_timestamp_queries", &self.has_timestamp_queries())
+            .field("resident_vram_bytes", &self.resident_vram_bytes())
+            .finish()
+    }
+}
+
+impl TemporalCinemaStabilizerGpuRunner {
+    /// Allocate all resident textures, storage buffers, pipelines, and ping-pong bind groups once.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) -> Self {
+        let w = width.max(1);
+        let h = height.max(1);
+        let pixels = (w as usize) * (h as usize);
+        let unpadded_bpr = w * 8;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let readback_bytes_per_row = unpadded_bpr.div_ceil(align) * align;
+        let readback_size = u64::from(readback_bytes_per_row) * u64::from(h);
+
+        let hist_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("w2c_auto_exposure_histogram_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(
+                WGSL_AUTO_EXPOSURE_HISTOGRAM,
+            )),
+        });
+        let solve_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("w2c_auto_exposure_solve_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(
+                WGSL_AUTO_EXPOSURE_SOLVE,
+            )),
+        });
+        let taa_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("w2c_temporal_cinema_taa_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(
+                WGSL_TEMPORAL_CINEMA_TAA,
+            )),
+        });
+
+        let config = TemporalCinemaConfig::real_video_60fps();
+        let config_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w2c_temporal_config_uniform"),
+            size: std::mem::size_of::<TemporalCinemaConfig>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&config_buf, 0, bytemuck::bytes_of(&config));
+
+        let hist_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w2c_auto_exposure_hist_16bin"),
+            size: (16 * std::mem::size_of::<u32>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&hist_buf, 0, bytemuck::bytes_of(&[0u32; 16]));
+
+        let init_exp = TemporalExposureState::default();
+        let exposure_state_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w2c_auto_exposure_state"),
+            size: std::mem::size_of::<TemporalExposureState>() as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&exposure_state_buf, 0, bytemuck::bytes_of(&init_exp));
+
+        let exposure_readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w2c_auto_exposure_readback"),
+            size: std::mem::size_of::<TemporalExposureState>() as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let extent = wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        };
+        let hdr_in_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("w2c_hdr_in"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let motion_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("w2c_motion_rg16f"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rg16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mk_hist_tex = |label: &str| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            })
+        };
+        let history_tex = [mk_hist_tex("w2c_history_0"), mk_hist_tex("w2c_history_1")];
+
+        let dummy_cold_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("w2c_dummy_cold_history_1x1"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &dummy_cold_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&[0u16; 4]),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(8),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("w2c_history_linear_clamp"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w2c_hdr_readback"),
+            size: readback_size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let tiles_x = w.div_ceil(8);
+        let tiles_y = h.div_ceil(8);
+        let ui_tile_words = (u64::from(tiles_x) * u64::from(tiles_y)).div_ceil(32).max(1);
+        let ui_tiles_bytes = ui_tile_words * 4;
+        let curr_ui_tiles_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w2c_ui_tiles_curr_upload"),
+            size: ui_tiles_bytes,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mk_ui_tiles_buf = |label: &str| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: ui_tiles_bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let ui_tiles_buf = [
+            mk_ui_tiles_buf("w2c_ui_tiles_0"),
+            mk_ui_tiles_buf("w2c_ui_tiles_1"),
+        ];
+        let dummy_ui_tiles_buf = mk_ui_tiles_buf("w2c_ui_tiles_cold_zero");
+
+        // Pass 1a layout & pipeline (histogram).
+        let hist_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("w2c_hist_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        // Pass 1b layout & pipeline (trimmed-mean + EMA iris solve).
+        let solve_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("w2c_solve_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        // Pass 2 layout & pipeline (LogC4/YCoCg variance-clipped 5-tap Catmull-Rom TAA).
+        let taa_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("w2c_taa_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let mk_pipe =
+            |label: &str, entry: &str, module: &wgpu::ShaderModule, layout: &wgpu::BindGroupLayout| {
+                let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some(label),
+                    bind_group_layouts: &[Some(layout)],
+                    immediate_size: 0,
+                });
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&pl),
+                    module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
+            };
+
+        let hist_pipeline = mk_pipe(
+            "w2c_cs_auto_exposure_histogram",
+            "cs_auto_exposure_histogram",
+            &hist_shader,
+            &hist_bgl,
+        );
+        let solve_pipeline = mk_pipe(
+            "w2c_cs_auto_exposure_solve",
+            "cs_auto_exposure_solve",
+            &solve_shader,
+            &solve_bgl,
+        );
+        let taa_pipeline = mk_pipe(
+            "w2c_cs_temporal_cinema_taa",
+            "cs_temporal_cinema_taa",
+            &taa_shader,
+            &taa_bgl,
+        );
+
+        let hdr_in_view = hdr_in_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let motion_view = motion_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let hist_views = [
+            history_tex[0].create_view(&wgpu::TextureViewDescriptor::default()),
+            history_tex[1].create_view(&wgpu::TextureViewDescriptor::default()),
+        ];
+        let dummy_cold_view = dummy_cold_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let hist_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("w2c_hist_bg"),
+            layout: &hist_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&hdr_in_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: hist_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let solve_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("w2c_solve_bg"),
+            layout: &solve_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: config_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: hist_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: exposure_state_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mk_taa_bg = |label: &str,
+                         hist_in_view: &wgpu::TextureView,
+                         out_view: &wgpu::TextureView,
+                         prev_ui_buf: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &taa_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: config_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&hdr_in_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&motion_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(hist_in_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&linear_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: exposure_state_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(out_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: prev_ui_buf.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+
+        // ping == 0 writes history_tex[1]; ping == 1 writes history_tex[0].
+        let taa_bg_cold = [
+            mk_taa_bg(
+                "w2c_taa_bg_cold_to_1",
+                &dummy_cold_view,
+                &hist_views[1],
+                &dummy_ui_tiles_buf,
+            ),
+            mk_taa_bg(
+                "w2c_taa_bg_cold_to_0",
+                &dummy_cold_view,
+                &hist_views[0],
+                &dummy_ui_tiles_buf,
+            ),
+        ];
+        let taa_bg_warm = [
+            mk_taa_bg(
+                "w2c_taa_bg_warm_0_to_1",
+                &hist_views[0],
+                &hist_views[1],
+                &ui_tiles_buf[0],
+            ),
+            mk_taa_bg(
+                "w2c_taa_bg_warm_1_to_0",
+                &hist_views[1],
+                &hist_views[0],
+                &ui_tiles_buf[1],
+            ),
+        ];
+
+        let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (timing_queries, timing_resolve, timing_staging) = if has_ts {
+            let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("w2c_timing_queries"),
+                ty: wgpu::QueryType::Timestamp,
+                count: 16,
+            });
+            let size = 16 * 8_u64;
+            let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("w2c_timing_resolve"),
+                size,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("w2c_timing_staging"),
+                size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            (Some(qs), Some(resolve), Some(staging))
+        } else {
+            (None, None, None)
+        };
+
+        Self {
+            width: w,
+            height: h,
+            config,
+            config_buf,
+            hdr_in_tex,
+            motion_tex,
+            history_tex,
+            _dummy_cold_tex: dummy_cold_tex,
+            curr_ui_tiles_buf,
+            ui_tiles_buf,
+            _dummy_ui_tiles_buf: dummy_ui_tiles_buf,
+            ui_tiles_staging: vec![0u32; ui_tile_words as usize],
+            ui_tiles_bytes,
+            _hist_buf: hist_buf,
+            exposure_state_buf,
+            exposure_readback_buf,
+            readback_buf,
+            readback_bytes_per_row,
+            hdr_staging: vec![0u16; pixels * 4],
+            motion_staging: vec![0u16; pixels * 2],
+            hdr_readback_scratch: vec![[0.0_f32; 4]; pixels],
+            hist_pipeline,
+            hist_bind_group,
+            solve_pipeline,
+            solve_bind_group,
+            taa_pipeline,
+            taa_bg_cold,
+            taa_bg_warm,
+            ping: 0,
+            last_output_idx: 0,
+            history_valid: false,
+            last_auto_exposure_enabled: None,
+            timing_queries,
+            timing_resolve,
+            timing_staging,
+        }
+    }
+
+    /// Configured viewport width in pixels.
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Configured viewport height in pixels.
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Whether the backing device exposes `TIMESTAMP_QUERY`.
+    #[must_use]
+    pub fn has_timestamp_queries(&self) -> bool {
+        self.timing_queries.is_some()
+    }
+
+    /// Resident GPU VRAM bytes for `hdr_in` + `motion` + ping-pong `history[2]` + uniform/state buffers.
+    #[must_use]
+    pub fn resident_vram_bytes(&self) -> u64 {
+        let px = u64::from(self.width) * u64::from(self.height);
+        // hdr_in (8B) + motion Rg16F (4B) + history[2] (16B) = 28 B/px + buffers (144 B)
+        px * 28
+            + self.ui_tiles_bytes * 3
+            + std::mem::size_of::<TemporalCinemaConfig>() as u64
+            + std::mem::size_of::<TemporalExposureState>() as u64
+            + 64
+    }
+
+    /// Zero-readback resident `Rgba16Float` output texture (`TEXTURE_BINDING | STORAGE_BINDING | COPY_SRC`)
+    /// holding the most recently stabilized & auto-exposed frame.
+    #[must_use]
+    pub fn output_texture(&self) -> &wgpu::Texture {
+        &self.history_tex[self.last_output_idx]
+    }
+
+    /// Upload a new [`TemporalCinemaConfig`] (`48 B` uniform write, zero allocations).
+    ///
+    /// When `auto_exposure_enabled` toggles across dispatches, invalidates ping-pong history and
+    /// resets the auto-exposure EMA state so unexposed and auto-exposed radiance never blend.
+    pub fn set_config(&mut self, queue: &wgpu::Queue, config: &TemporalCinemaConfig) {
+        let next_ae = config.auto_exposure_enabled != 0;
+        let prev_ae = self.config.auto_exposure_enabled != 0;
+        if self
+            .last_auto_exposure_enabled
+            .is_some_and(|last| last != next_ae)
+        {
+            self.history_valid = false;
+        }
+        if prev_ae != next_ae {
+            self.reset_exposure(queue);
+        }
+        self.config = *config;
+        queue.write_buffer(&self.config_buf, 0, bytemuck::bytes_of(&self.config));
+    }
+
+    /// Update only `frame_index` (`4 B` uniform write).
+    pub fn set_frame_index(&mut self, queue: &wgpu::Queue, frame_index: u32) {
+        self.config.frame_index = frame_index;
+        queue.write_buffer(
+            &self.config_buf,
+            44,
+            bytemuck::bytes_of(&self.config.frame_index),
+        );
+    }
+
+    /// Invalidate temporal history in O(1) with zero GPU commands (use on hard camera cuts).
+    pub fn reset_history(&mut self) {
+        self.history_valid = false;
+        self.last_auto_exposure_enabled = None;
+    }
+
+    /// Reset auto-exposure iris adaptation state back to cold start (`initialized = 0`, `exp_gain = 1.0`).
+    pub fn reset_exposure(&mut self, queue: &wgpu::Queue) {
+        let init = TemporalExposureState::default();
+        queue.write_buffer(&self.exposure_state_buf, 0, bytemuck::bytes_of(&init));
+    }
+
+    /// Upload linear HDR radiance (`Rgba16Float`, packing depth / locked-UI sentinel in `.a`) and
+    /// sub-pixel screen-space motion (`Rg16Float`) into resident GPU textures with zero allocations.
+    ///
+    /// Clamps finite HDR channels to `[0.0, 65_000.0]` before f16 packing while preserving `NaN`/`Inf`
+    /// so the GPU shader's IEEE sanitization gate is genuinely exercised.
+    pub fn upload_frame(
+        &mut self,
+        queue: &wgpu::Queue,
+        hdr_rgb: &[[f32; 3]],
+        guide: &[RealVideoGuidePixel],
+    ) {
+        let pixels = (self.width as usize) * (self.height as usize);
+        debug_assert!(hdr_rgb.len() >= pixels && guide.len() >= pixels);
+
+        let ui_sentinel_f16 = rv_f32_to_f16_ieee(-65_000.0);
+        let clamp_finite_hdr = |c: f32| {
+            if c.is_finite() {
+                c.clamp(0.0, 65_000.0)
+            } else {
+                c
+            }
+        };
+        let clamp_finite_motion = |v: f32| {
+            if v.is_finite() {
+                v.clamp(-65_000.0, 65_000.0)
+            } else {
+                v
+            }
+        };
+
+        let w_usize = self.width as usize;
+        let tiles_x = self.width.div_ceil(8) as usize;
+        let tiles_y = self.height.div_ceil(8) as i32;
+        self.ui_tiles_staging.fill(0);
+
+        for (i, (((dst_hdr, dst_mot), &rgb), g)) in self
+            .hdr_staging
+            .chunks_exact_mut(4)
+            .zip(self.motion_staging.chunks_exact_mut(2))
+            .zip(&hdr_rgb[..pixels])
+            .zip(&guide[..pixels])
+            .enumerate()
+        {
+            dst_hdr[0] = rv_f32_to_f16_ieee(clamp_finite_hdr(rgb[0]));
+            dst_hdr[1] = rv_f32_to_f16_ieee(clamp_finite_hdr(rgb[1]));
+            dst_hdr[2] = rv_f32_to_f16_ieee(clamp_finite_hdr(rgb[2]));
+            let is_ui = (g.flags & REAL_VIDEO_FLAG_LOCKED_TEXT_UI) != 0;
+            dst_hdr[3] = if is_ui {
+                let utx = (i % w_usize) as i32 >> 3;
+                let uty = (i / w_usize) as i32 >> 3;
+                for dy in -1..=1_i32 {
+                    let nty = uty + dy;
+                    if nty < 0 || nty >= tiles_y {
+                        continue;
+                    }
+                    for dx in -1..=1_i32 {
+                        let ntx = utx + dx;
+                        if ntx < 0 || ntx >= tiles_x as i32 {
+                            continue;
+                        }
+                        let bi = (nty as usize) * tiles_x + (ntx as usize);
+                        self.ui_tiles_staging[bi >> 5] |= 1u32 << (bi & 31);
+                    }
+                }
+                ui_sentinel_f16
+            } else {
+                rv_f32_to_f16_ieee(g.depth)
+            };
+            dst_mot[0] = rv_f32_to_f16_ieee(clamp_finite_motion(g.motion_px[0]));
+            dst_mot[1] = rv_f32_to_f16_ieee(clamp_finite_motion(g.motion_px[1]));
+        }
+        queue.write_buffer(
+            &self.curr_ui_tiles_buf,
+            0,
+            bytemuck::cast_slice(&self.ui_tiles_staging),
+        );
+
+        let extent = wgpu::Extent3d {
+            width: self.width,
+            height: self.height,
+            depth_or_array_layers: 1,
+        };
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.hdr_in_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&self.hdr_staging),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.width * 8),
+                rows_per_image: Some(self.height),
+            },
+            extent,
+        );
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.motion_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&self.motion_staging),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.width * 4),
+                rows_per_image: Some(self.height),
+            },
+            extent,
+        );
+    }
+
+    /// Encode Pass 1 (M13 histogram + iris solve, when enabled) and Pass 2 (M11 Catmull-Rom TAA)
+    /// onto `encoder` and advance the zero-readback ping-pong history pointer.
+    pub fn encode_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        self.encode_frame_with_query_base(encoder, None);
+    }
+
+    fn encode_frame_with_query_base(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        query_base: Option<u32>,
+    ) {
+        let qs = query_base.and_then(|_| self.timing_queries.as_ref());
+        let use_ae = self.config.auto_exposure_enabled != 0;
+
+        if use_ae {
+            let ts0 = match (qs, query_base) {
+                (Some(query_set), Some(base)) => Some(wgpu::ComputePassTimestampWrites {
+                    query_set,
+                    beginning_of_pass_write_index: Some(base),
+                    end_of_pass_write_index: Some(base + 1),
+                }),
+                _ => None,
+            };
+            {
+                let step_xy: u32 = if self.width >= 1280 && self.height >= 720 {
+                    4
+                } else if self.width >= 512 && self.height >= 512 {
+                    2
+                } else {
+                    1
+                };
+                let mut p = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("w2c_auto_exposure_histogram_pass"),
+                    timestamp_writes: ts0,
+                });
+                p.set_pipeline(&self.hist_pipeline);
+                p.set_bind_group(0, &self.hist_bind_group, &[]);
+                p.dispatch_workgroups(
+                    self.width.div_ceil(32 * step_xy),
+                    self.height.div_ceil(16 * step_xy),
+                    1,
+                );
+            }
+            let ts1 = match (qs, query_base) {
+                (Some(query_set), Some(base)) => Some(wgpu::ComputePassTimestampWrites {
+                    query_set,
+                    beginning_of_pass_write_index: Some(base + 2),
+                    end_of_pass_write_index: Some(base + 3),
+                }),
+                _ => None,
+            };
+            {
+                let mut p = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("w2c_auto_exposure_solve_pass"),
+                    timestamp_writes: ts1,
+                });
+                p.set_pipeline(&self.solve_pipeline);
+                p.set_bind_group(0, &self.solve_bind_group, &[]);
+                p.dispatch_workgroups(1, 1, 1);
+            }
+        }
+
+        let write_idx = 1 - self.ping;
+        encoder.copy_buffer_to_buffer(
+            &self.curr_ui_tiles_buf,
+            0,
+            &self.ui_tiles_buf[write_idx],
+            0,
+            self.ui_tiles_bytes,
+        );
+        let ae_matches = self
+            .last_auto_exposure_enabled
+            .is_none_or(|last| last == use_ae);
+        let taa_bg = if self.history_valid && ae_matches {
+            &self.taa_bg_warm[self.ping]
+        } else {
+            &self.taa_bg_cold[self.ping]
+        };
+        let ts_taa = match (qs, query_base) {
+            (Some(query_set), Some(base)) => Some(wgpu::ComputePassTimestampWrites {
+                query_set,
+                beginning_of_pass_write_index: Some(base + if use_ae { 4 } else { 0 }),
+                end_of_pass_write_index: Some(base + if use_ae { 5 } else { 1 }),
+            }),
+            _ => None,
+        };
+        {
+            let mut p = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("w2c_temporal_cinema_taa_pass"),
+                timestamp_writes: ts_taa,
+            });
+            p.set_pipeline(&self.taa_pipeline);
+            p.set_bind_group(0, taa_bg, &[]);
+            p.dispatch_workgroups(self.width.div_ceil(16), self.height.div_ceil(16), 1);
+        }
+
+        self.last_output_idx = write_idx;
+        self.ping = write_idx;
+        self.history_valid = true;
+        self.last_auto_exposure_enabled = Some(use_ae);
+    }
+
+    /// Submit one compute dispatch and wait for completion. Returns `(total_ms, exposure_ms, taa_ms)`
+    /// when `TIMESTAMP_QUERY` is available.
+    pub fn dispatch_timed_breakdown(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<(f64, f64, f64)> {
+        let timed = self.timing_queries.is_some();
+        let use_ae = self.config.auto_exposure_enabled != 0;
+        let q_count: u32 = if use_ae { 6 } else { 2 };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("w2c_timed_dispatch"),
+        });
+        self.encode_frame_with_query_base(&mut encoder, if timed { Some(0) } else { None });
+        if let (Some(query_set), Some(resolve), Some(staging)) = (
+            if timed { self.timing_queries.as_ref() } else { None },
+            self.timing_resolve.as_ref(),
+            self.timing_staging.as_ref(),
+        ) {
+            encoder.resolve_query_set(query_set, 0..q_count, resolve, 0);
+            encoder.copy_buffer_to_buffer(resolve, 0, staging, 0, u64::from(q_count) * 8);
+        }
+        queue.submit(std::iter::once(encoder.finish()));
+
+        if !timed {
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            return None;
+        }
+        let staging = self.timing_staging.as_ref()?;
+        let slice = staging.slice(..u64::from(q_count) * 8);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let ok = rx.recv().ok()?.is_ok();
+        if !ok {
+            staging.unmap();
+            return None;
+        }
+        let Ok(data) = slice.get_mapped_range() else {
+            staging.unmap();
+            return None;
+        };
+        let ticks: &[u64] = bytemuck::cast_slice(&data);
+        let (exp_ticks, taa_ticks) = if use_ae {
+            (
+                ticks[1]
+                    .saturating_sub(ticks[0])
+                    .saturating_add(ticks[3].saturating_sub(ticks[2])),
+                ticks[5].saturating_sub(ticks[4]),
+            )
+        } else {
+            (0, ticks[1].saturating_sub(ticks[0]))
+        };
+        drop(data);
+        staging.unmap();
+        let period_ns = f64::from(queue.get_timestamp_period());
+        let exp_ms = (exp_ticks as f64) * period_ns * 1e-6;
+        let taa_ms = (taa_ticks as f64) * period_ns * 1e-6;
+        Some((exp_ms + taa_ms, exp_ms, taa_ms))
+    }
+
+    /// Submit one compute dispatch and wait for completion. Returns total GPU timestamp duration in ms.
+    pub fn dispatch_timed(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<f64> {
+        self.dispatch_timed_breakdown(device, queue).map(|(t, _, _)| t)
+    }
+
+    /// Run an active-clock warmup burst followed by `measured_runs` hardware-timed GPU dispatches
+    /// and return `min`/`p50`/`p99` ms plus VRAM MiB.
+    pub fn benchmark_gpu_ms(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        warmup_runs: u32,
+        measured_runs: u32,
+    ) -> Option<RealVideoGpuTiming> {
+        if !self.has_timestamp_queries() || measured_runs == 0 {
+            return None;
+        }
+        if warmup_runs > 0 {
+            let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("w2c_active_clock_warmup"),
+            });
+            for _ in 0..warmup_runs {
+                self.encode_frame_with_query_base(&mut warm_enc, None);
+            }
+            queue.submit(std::iter::once(warm_enc.finish()));
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        }
+        let mut samples = Vec::with_capacity(measured_runs as usize);
+        for frame in 0..measured_runs {
+            self.set_frame_index(queue, frame);
+            if let Some((total_ms, _, taa_ms)) = self.dispatch_timed_breakdown(device, queue) {
+                if total_ms > 0.0 && taa_ms > 0.0 {
+                    samples.push(total_ms);
+                }
+            }
+        }
+        if samples.is_empty() {
+            return None;
+        }
+        samples.sort_by(f64::total_cmp);
+        let n = samples.len();
+        Some(RealVideoGpuTiming {
+            min_ms: samples[0],
+            p50_ms: samples[n / 2],
+            p99_ms: samples[n - 1],
+            vram_mib: (self.resident_vram_bytes() as f64) / (1024.0 * 1024.0),
+        })
+    }
+
+    /// Read back the current GPU [`TemporalExposureState`] (`32 B`, for telemetry and verification).
+    pub fn readback_exposure_state(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<TemporalExposureState, wgpu::BufferAsyncError> {
+        let size = std::mem::size_of::<TemporalExposureState>() as u64;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("w2c_exposure_readback_enc"),
+        });
+        encoder.copy_buffer_to_buffer(&self.exposure_state_buf, 0, &self.exposure_readback_buf, 0, size);
+        queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = self.exposure_readback_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().map_err(|_| wgpu::BufferAsyncError)??;
+        let data = match slice.get_mapped_range() {
+            Ok(data) => data,
+            Err(_) => {
+                self.exposure_readback_buf.unmap();
+                return Err(wgpu::BufferAsyncError);
+            }
+        };
+        let state = match bytemuck::try_from_bytes::<TemporalExposureState>(&data) {
+            Ok(state) => *state,
+            Err(_) => {
+                drop(data);
+                self.exposure_readback_buf.unmap();
+                return Err(wgpu::BufferAsyncError);
+            }
+        };
+        drop(data);
+        self.exposure_readback_buf.unmap();
+        Ok(state)
+    }
+
+    /// Read back the active `Rgba16Float` ping-pong output texture into `out` as decoded `f32` RGBA tuples.
+    pub fn readback_hdr(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        out: &mut Vec<[f32; 4]>,
+    ) -> Result<(), wgpu::BufferAsyncError> {
+        let w = self.width as usize;
+        let h = self.height as usize;
+        out.resize(w * h, [0.0; 4]);
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("w2c_hdr_readback_enc"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: self.output_texture(),
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.readback_buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.readback_bytes_per_row),
+                    rows_per_image: Some(self.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = self.readback_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().map_err(|_| wgpu::BufferAsyncError)??;
+        let data = match slice.get_mapped_range() {
+            Ok(data) => data,
+            Err(_) => {
+                self.readback_buf.unmap();
+                return Err(wgpu::BufferAsyncError);
+            }
+        };
+        let bpr = self.readback_bytes_per_row as usize;
+        for y in 0..h {
+            let row_bytes = &data[y * bpr..y * bpr + w * 8];
+            let row_u16: &[u16] = bytemuck::cast_slice(row_bytes);
+            let dst_row = &mut out[y * w..(y + 1) * w];
+            for (dst, px) in dst_row.iter_mut().zip(row_u16.chunks_exact(4)) {
+                *dst = [
+                    rv_f16_to_f32_ieee(px[0]),
+                    rv_f16_to_f32_ieee(px[1]),
+                    rv_f16_to_f32_ieee(px[2]),
+                    rv_f16_to_f32_ieee(px[3]),
+                ];
+            }
+        }
+        drop(data);
+        self.readback_buf.unmap();
+        Ok(())
+    }
+
+    /// Execute one temporal stabilizer + auto-exposure frame and convert the resulting HDR frame
+    /// to display-ready ACES filmic RGBA8 (converting [`REAL_VIDEO_FLAG_LOCKED_TEXT_UI`] pixels
+    /// directly from original `f32` inputs for exact `0` byte drift).
+    pub fn render_to_rgba8(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        hdr_rgb: &[[f32; 3]],
+        guide: &[RealVideoGuidePixel],
+        config: &TemporalCinemaConfig,
+        out_rgba8: &mut Vec<u8>,
+    ) -> Result<(), wgpu::BufferAsyncError> {
+        let pixels = (self.width as usize) * (self.height as usize);
+        self.set_config(queue, config);
+        self.upload_frame(queue, hdr_rgb, guide);
+        let _ = self.dispatch_timed(device, queue);
+        let mut scratch = std::mem::take(&mut self.hdr_readback_scratch);
+        let res = self.readback_hdr(device, queue, &mut scratch);
+        self.hdr_readback_scratch = scratch;
+        res?;
+
+        out_rgba8.resize(pixels * 4, 255);
+        for i in 0..pixels {
+            let srgb = if (guide[i].flags & REAL_VIDEO_FLAG_LOCKED_TEXT_UI) != 0 {
+                [
+                    sanitize_unit(hdr_rgb[i][0]),
+                    sanitize_unit(hdr_rgb[i][1]),
+                    sanitize_unit(hdr_rgb[i][2]),
+                ]
+            } else {
+                let px = self.hdr_readback_scratch[i];
+                aces_filmic_tonemap_srgb([px[0], px[1], px[2]])
+            };
+            let b = i * 4;
+            out_rgba8[b] = (sanitize_unit(srgb[0]) * 255.0).round() as u8;
+            out_rgba8[b + 1] = (sanitize_unit(srgb[1]) * 255.0).round() as u8;
+            out_rgba8[b + 2] = (sanitize_unit(srgb[2]) * 255.0).round() as u8;
+            out_rgba8[b + 3] = 255;
+        }
+        Ok(())
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -13085,6 +15030,1268 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {{
             after_img
                 .save(dir.join("rv1_after_camera.png"))
                 .expect("save rv1_after_camera.png");
+        }
+    }
+
+    #[test]
+    fn temporal_cinema_wgsl_validates_strictly_with_naga() {
+        use wgpu::naga::{
+            front::wgsl::parse_str,
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+
+        let shaders = [
+            ("WGSL_AUTO_EXPOSURE_HISTOGRAM", WGSL_AUTO_EXPOSURE_HISTOGRAM),
+            ("WGSL_AUTO_EXPOSURE_SOLVE", WGSL_AUTO_EXPOSURE_SOLVE),
+            ("WGSL_TEMPORAL_CINEMA_TAA", WGSL_TEMPORAL_CINEMA_TAA),
+        ];
+        for (name, src) in shaders {
+            let module = parse_str(src).unwrap_or_else(|e| panic!("{name} WGSL parse failed: {e}"));
+            Validator::new(ValidationFlags::all(), Capabilities::empty())
+                .validate(&module)
+                .unwrap_or_else(|e| {
+                    panic!("{name} failed strict Naga validation (ValidationFlags::all + Capabilities::empty): {e}")
+                });
+        }
+
+        let live = TemporalCinemaConfig::real_video_60fps();
+        assert_eq!(live.history_blend_max, 0.88);
+        assert_eq!(live.variance_clip_gamma, 1.25);
+        assert_eq!(live.disocclusion_depth_rel, 0.12);
+        assert_eq!(live.motion_rejection_scale, 0.04);
+        assert_eq!(live.auto_exposure_enabled, 1);
+        assert_eq!(live.target_key_ev, 0.18);
+        assert_eq!(live.min_ev, -4.0);
+        assert_eq!(live.max_ev, 6.0);
+        assert_eq!(live.adapt_speed_up, 1.8);
+        assert_eq!(live.adapt_speed_down, 3.2);
+
+        let bypass = TemporalCinemaConfig::neutral_bypass();
+        assert_eq!(bypass.history_blend_max, 0.0);
+        assert_eq!(bypass.auto_exposure_enabled, 0);
+    }
+
+    #[test]
+    fn temporal_cinema_flicker_reduction_proof() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP temporal_cinema_flicker_reduction_proof: no GPU adapter");
+            return;
+        };
+
+        let w = 160_u32;
+        let h = 96_u32;
+        let pixels = (w * h) as usize;
+        let hash3 = |a: u32, b: u32, c: u32| -> f32 {
+            let mut v = a
+                .wrapping_mul(0x9e37_79b9)
+                .wrapping_add(b.wrapping_mul(0x85eb_ca6b))
+                .wrapping_add(c.wrapping_mul(0xc2b2_ae35));
+            v ^= v >> 13;
+            v = v.wrapping_mul(0x27d4_eb2d);
+            v ^= v >> 16;
+            (v as f32) * (1.0 / 4_294_967_295.0)
+        };
+
+        // 8-frame Halton sub-pixel camera jitter sequence exercising 5-tap Catmull-Rom reprojection
+        // over a sunlit snowfield with crawling sub-pixel snow crystal sparkles & pine ridge stripes.
+        let jitter: [[f32; 2]; 8] = [
+            [0.00, 0.00],
+            [0.42, -0.31],
+            [-0.36, 0.28],
+            [0.24, 0.44],
+            [-0.45, -0.19],
+            [0.33, -0.39],
+            [-0.22, 0.37],
+            [0.39, 0.18],
+        ];
+
+        let mut runner = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+        let mut cfg = TemporalCinemaConfig {
+            auto_exposure_enabled: 0,
+            ..TemporalCinemaConfig::real_video_60fps()
+        };
+
+        let mut raw_frames: Vec<Vec<[f32; 3]>> = Vec::with_capacity(8);
+        let mut stab_frames: Vec<Vec<[f32; 4]>> = Vec::with_capacity(8);
+        let mut hdr = vec![[0.0_f32; 3]; pixels];
+        let mut guide = vec![RealVideoGuidePixel::default(); pixels];
+
+        for frame in 0..8_usize {
+            let jx = jitter[frame][0];
+            let jy = jitter[frame][1];
+            let mot = if frame == 0 {
+                [0.0_f32, 0.0_f32]
+            } else {
+                [jx - jitter[frame - 1][0], jy - jitter[frame - 1][1]]
+            };
+
+            for y in 0..h as usize {
+                for x in 0..w as usize {
+                    let idx = y * w as usize + x;
+                    let sx = x as f32 + jx;
+                    let sy = y as f32 + jy;
+                    // Textured snow slope with subtle high-frequency contour ripples + crawling sub-pixel sparkles.
+                    let base = 0.55
+                        + 0.18 * (sx * 0.28 + sy * 0.14).sin()
+                        + 0.10 * (sx * 0.62 - sy * 0.41).cos();
+                    let phase = hash3(x as u32, y as u32, frame as u32);
+                    // Sub-pixel crystal specular shimmer alternating across frames (crawling sparkles).
+                    let sparkle = if phase > 0.72 { 1.45 } else if phase < 0.22 { -0.22 } else { 0.0 };
+                    let v = (base + sparkle).max(0.05);
+                    hdr[idx] = [v * 0.96, v, v * 1.06];
+                    guide[idx] = RealVideoGuidePixel {
+                        depth: 8.0 + 0.02 * y as f32,
+                        normal: [0.0, 0.85, 0.52],
+                        motion_px: mot,
+                        flags: 0,
+                    };
+                }
+            }
+
+            raw_frames.push(hdr.clone());
+            cfg.frame_index = frame as u32;
+            runner.set_config(&queue, &cfg);
+            runner.upload_frame(&queue, &hdr, &guide);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let mut out = Vec::new();
+            runner.readback_hdr(&device, &queue, &mut out).expect("taa readback");
+            stab_frames.push(out);
+        }
+
+        // Measure interior temporal flicker across settled frames 3..8 (avoids 4px border clamp).
+        let mut before_flicker_sum = 0.0_f64;
+        let mut after_flicker_sum = 0.0_f64;
+        let mut count = 0_u64;
+        for f in 3..8_usize {
+            for y in 4..(h as usize - 4) {
+                for x in 4..(w as usize - 4) {
+                    let idx = y * w as usize + x;
+                    for c in 0..3 {
+                        before_flicker_sum +=
+                            f64::from((raw_frames[f][idx][c] - raw_frames[f - 1][idx][c]).abs());
+                        after_flicker_sum +=
+                            f64::from((stab_frames[f][idx][c] - stab_frames[f - 1][idx][c]).abs());
+                        count += 1;
+                    }
+                }
+            }
+        }
+        let before_flicker = before_flicker_sum / count as f64;
+        let after_flicker = after_flicker_sum / count as f64;
+        let reduction = before_flicker / after_flicker.max(1e-9);
+        println!(
+            "w2c_flicker_proof: before={before_flicker:.4} after={after_flicker:.4} reduction={reduction:.2}x"
+        );
+        assert!(
+            reduction >= 3.0,
+            "expected >= 3.0x temporal flicker reduction, got {reduction:.2}x (before={before_flicker:.4}, after={after_flicker:.4})"
+        );
+    }
+
+    #[test]
+    fn temporal_cinema_disocclusion_zero_ghosting_proof() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP temporal_cinema_disocclusion_zero_ghosting_proof: no GPU adapter");
+            return;
+        };
+
+        let w = 160_u32;
+        let h = 64_u32;
+        let pixels = (w * h) as usize;
+        let bg_rgb = [0.06_f32, 0.08, 0.12];
+        let fg_rgb = [3.0_f32, 2.2, 1.5];
+
+        // Case 1: Fast-moving bright foreground object (d = 2.0 m) sweeping over dark background (d = 24.0 m).
+        // Case 2: Same-depth (d = 6.0 m everywhere) disocclusion proving YCoCg-LogC4 variance clipping alone kills ghosting.
+        for (label, fg_depth, bg_depth, margin) in [
+            ("depth_disocclusion", 2.0_f32, 24.0_f32, 0_usize),
+            ("same_depth_variance_clip", 6.0_f32, 6.0_f32, 2_usize),
+        ] {
+            let mut runner = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+            let mut cfg = TemporalCinemaConfig {
+                auto_exposure_enabled: 0,
+                ..TemporalCinemaConfig::real_video_60fps()
+            };
+
+            let mut hdr = vec![bg_rgb; pixels];
+            let mut guide = vec![RealVideoGuidePixel::default(); pixels];
+            let mut out = Vec::new();
+            let mut max_ghost_err = 0.0_f32;
+
+            for frame in 0..6_usize {
+                let x0 = 16 + frame * 18;
+                let x1 = x0 + 28;
+                for y in 0..h as usize {
+                    for x in 0..w as usize {
+                        let idx = y * w as usize + x;
+                        let in_fg = y >= 16 && y < 48 && x >= x0 && x < x1;
+                        if in_fg {
+                            hdr[idx] = fg_rgb;
+                            guide[idx] = RealVideoGuidePixel {
+                                depth: fg_depth,
+                                normal: [0.0, 0.0, 1.0],
+                                motion_px: [-18.0, 0.0],
+                                flags: 0,
+                            };
+                        } else {
+                            hdr[idx] = bg_rgb;
+                            guide[idx] = RealVideoGuidePixel {
+                                depth: bg_depth,
+                                normal: [0.0, 0.0, 1.0],
+                                motion_px: [0.0, 0.0],
+                                flags: 0,
+                            };
+                        }
+                    }
+                }
+
+                cfg.frame_index = frame as u32;
+                runner.set_config(&queue, &cfg);
+                runner.upload_frame(&queue, &hdr, &guide);
+                let _ = runner.dispatch_timed(&device, &queue);
+                runner.readback_hdr(&device, &queue, &mut out).expect("disocclusion readback");
+
+                if frame > 0 {
+                    let prev_x0 = 16 + (frame - 1) * 18;
+                    let uncovered_start = prev_x0 + margin;
+                    let uncovered_end = x0.saturating_sub(margin);
+                    for y in (16 + margin)..(48 - margin) {
+                        for x in uncovered_start..uncovered_end {
+                            let idx = y * w as usize + x;
+                            for c in 0..3 {
+                                max_ghost_err = max_ghost_err.max((out[idx][c] - bg_rgb[c]).abs());
+                            }
+                        }
+                    }
+                }
+            }
+
+            println!("w2c_disocclusion_proof[{label}]: max_ghost_err={max_ghost_err:.6}");
+            assert!(
+                max_ghost_err < 0.02,
+                "{label}: newly uncovered pixels must converge in 1 frame (ghost_err < 0.02), got {max_ghost_err:.6}"
+            );
+        }
+    }
+
+    #[test]
+    fn temporal_cinema_auto_exposure_iris_settle_proof() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP temporal_cinema_auto_exposure_iris_settle_proof: no GPU adapter");
+            return;
+        };
+
+        let w = 64_u32;
+        let h = 48_u32;
+        let pixels = (w * h) as usize;
+        let guide = vec![RealVideoGuidePixel::default(); pixels];
+
+        let mut runner = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+        let mut cfg = TemporalCinemaConfig::real_video_60fps();
+
+        // 1. Cold start in dark interior (L = 0.05).
+        let dark_hdr = vec![[0.05_f32, 0.05, 0.05]; pixels];
+        runner.set_config(&queue, &cfg);
+        runner.upload_frame(&queue, &dark_hdr, &guide);
+        let _ = runner.dispatch_timed(&device, &queue);
+        let state_dark = runner
+            .readback_exposure_state(&device, &queue)
+            .expect("readback dark exposure");
+        assert_eq!(state_dark.initialized, 1);
+        assert!(
+            state_dark.adapted_ev > 1.0 && state_dark.exp_gain > 2.0,
+            "dark interior (L=0.05) should snap to positive EV gain, got {state_dark:?}"
+        );
+
+        // 2. 60-frame step (1.0 s @ 60fps) into bright alpine snow (L = 4.0) with isolated L=500 glints.
+        let mut bright_hdr = vec![[4.0_f32, 4.0, 4.0]; pixels];
+        // Inject 1.5% isolated blazing L=500 snow glints (< 5% trim threshold).
+        for k in 0..(pixels / 70) {
+            bright_hdr[(k * 67) % pixels] = [500.0, 500.0, 500.0];
+        }
+        runner.upload_frame(&queue, &bright_hdr, &guide);
+
+        let mut ev_trace = Vec::with_capacity(61);
+        ev_trace.push(state_dark.adapted_ev);
+        let mut reversals = 0_usize;
+        for frame in 1..=60_u32 {
+            cfg.frame_index = frame;
+            runner.set_config(&queue, &cfg);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let st = runner
+                .readback_exposure_state(&device, &queue)
+                .expect("readback snow exposure");
+            assert!(
+                st.adapted_ev >= cfg.min_ev - 1e-5 && st.adapted_ev <= cfg.max_ev + 1e-5,
+                "adapted_ev out of [min_ev, max_ev] bounds: {st:?}"
+            );
+            let prev = *ev_trace.last().unwrap();
+            if st.adapted_ev > prev + 1e-5 {
+                reversals += 1;
+            }
+            ev_trace.push(st.adapted_ev);
+        }
+        assert_eq!(
+            reversals, 0,
+            "expected 0 oscillation/pumping reversals across 60-frame bright snow iris settle"
+        );
+
+        let ev_start = ev_trace[0];
+        let ev_target = cfg.min_ev; // log2(0.18 / 4.0) = -4.474 clamped to min_ev = -4.0
+        let total_span = (ev_start - ev_target).abs();
+        let step1_frac = (ev_start - ev_trace[1]).abs() / total_span;
+        let frame48_frac = (ev_start - ev_trace[48]).abs() / total_span; // 0.8 s
+        let frame60_frac = (ev_start - ev_trace[60]).abs() / total_span; // 1.0 s
+        println!(
+            "w2c_ae_settle_proof: ev_start={ev_start:.3} -> ev_f1={:.3} ({:.1}%) -> ev_f48={:.3} ({:.1}%) -> ev_f60={:.3} ({:.1}%) | reversals={reversals}",
+            ev_trace[1],
+            step1_frac * 100.0,
+            ev_trace[48],
+            frame48_frac * 100.0,
+            ev_trace[60],
+            frame60_frac * 100.0
+        );
+        assert!(
+            step1_frac > 0.02 && step1_frac < 0.15,
+            "iris must adapt smoothly (not snap in 1 frame), got step1_frac={step1_frac:.4}"
+        );
+        assert!(
+            frame48_frac > 0.90 && frame60_frac > 0.95,
+            "iris must settle within 0.8-1.5s: f48={frame48_frac:.3}, f60={frame60_frac:.3}"
+        );
+
+        // 3. Reverse step (bright -> dark, adapt_speed_up = 1.8 /s): verify strictly monotonic rise
+        //    and asymmetric slower adaptation compared to adapt_speed_down = 3.2 /s.
+        runner.upload_frame(&queue, &dark_hdr, &guide);
+        let mut up_trace = Vec::with_capacity(61);
+        up_trace.push(ev_trace[60]);
+        let mut up_reversals = 0_usize;
+        for frame in 61..=120_u32 {
+            cfg.frame_index = frame;
+            runner.set_config(&queue, &cfg);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let st = runner.readback_exposure_state(&device, &queue).unwrap();
+            if st.adapted_ev < *up_trace.last().unwrap() - 1e-5 {
+                up_reversals += 1;
+            }
+            up_trace.push(st.adapted_ev);
+        }
+        assert_eq!(up_reversals, 0, "expected 0 reversals during bright-to-dark rise");
+        let up_span = (ev_start - up_trace[0]).abs();
+        let up_f30_frac = (up_trace[30] - up_trace[0]).abs() / up_span;
+        let dn_f30_frac = (ev_start - ev_trace[30]).abs() / total_span;
+        assert!(
+            dn_f30_frac > up_f30_frac + 0.10,
+            "dark-to-bright ({dn_f30_frac:.3}) must adapt faster than bright-to-dark ({up_f30_frac:.3})"
+        );
+
+        // 4. Trimmed-mean immunity proof on an UNCLAMPED mid-tone scene (L = 0.25) with flashing
+        //    2% isolated L = 500.0 specular glints (a naive mean would collapse to min_ev = -4.0!).
+        runner.reset_exposure(&queue);
+        runner.reset_history();
+        let mid_clean = vec![[0.25_f32, 0.25, 0.25]; pixels];
+        let mut mid_glints = mid_clean.clone();
+        for k in 0..(pixels / 50) {
+            mid_glints[(k * 47) % pixels] = [500.0, 500.0, 500.0];
+        }
+        runner.upload_frame(&queue, &mid_clean, &guide);
+        let _ = runner.dispatch_timed(&device, &queue);
+        let st_clean = runner.readback_exposure_state(&device, &queue).unwrap();
+
+        let mut max_glint_ev_drift = 0.0_f32;
+        for f in 0..8_u32 {
+            cfg.frame_index = f;
+            runner.set_config(&queue, &cfg);
+            runner.upload_frame(&queue, if f % 2 == 0 { &mid_glints } else { &mid_clean }, &guide);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let st = runner.readback_exposure_state(&device, &queue).unwrap();
+            max_glint_ev_drift = max_glint_ev_drift.max((st.adapted_ev - st_clean.adapted_ev).abs());
+        }
+        println!(
+            "w2c_ae_glint_immunity: clean_ev={:.4} max_glint_ev_drift={max_glint_ev_drift:.6}",
+            st_clean.adapted_ev
+        );
+        assert!(
+            max_glint_ev_drift < 1e-4,
+            "trimmed-mean auto-exposure must be immune to <= 5% isolated L=500 glints, got drift={max_glint_ev_drift}"
+        );
+    }
+
+    #[test]
+    fn temporal_cinema_locked_ui_and_non_finite_proof() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP temporal_cinema_locked_ui_and_non_finite_proof: no GPU adapter");
+            return;
+        };
+
+        let w = 64_u32;
+        let h = 48_u32;
+        let pixels = (w * h) as usize;
+        let mut hdr = vec![[0.40_f32, 0.45, 0.50]; pixels];
+        let mut guide = vec![
+            RealVideoGuidePixel {
+                depth: 12.0,
+                normal: [0.0, 0.5, 0.866],
+                motion_px: [14.0, -6.0],
+                flags: 0,
+            };
+            pixels
+        ];
+
+        // Place blazing specular impulse immediately adjacent to locked HUD text.
+        hdr[12 * w as usize + 15] = [40.0, 28.0, 12.0];
+        let mut locked = Vec::new();
+        for y in 10..18_usize {
+            for x in 16..34_usize {
+                let idx = y * w as usize + x;
+                let rgb = if (x + y) % 2 == 0 {
+                    [1.0_f32, 0.875, 0.75]
+                } else {
+                    [0.125_f32, 0.125, 0.125]
+                };
+                hdr[idx] = rgb;
+                guide[idx] = RealVideoGuidePixel {
+                    depth: 1.5,
+                    normal: [0.0, 0.0, 1.0],
+                    motion_px: [24.0, 12.0],
+                    flags: REAL_VIDEO_FLAG_LOCKED_TEXT_UI,
+                };
+                locked.push((idx, rgb));
+            }
+        }
+
+        let mut runner = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+        let mut out = Vec::new();
+
+        for mut cfg in [
+            TemporalCinemaConfig::real_video_60fps(),
+            TemporalCinemaConfig::neutral_bypass(),
+        ] {
+            runner.reset_history();
+            runner.reset_exposure(&queue);
+            for frame in 0..4_u32 {
+                cfg.frame_index = frame;
+                runner.set_config(&queue, &cfg);
+                runner.upload_frame(&queue, &hdr, &guide);
+                let _ = runner.dispatch_timed(&device, &queue);
+                runner
+                    .readback_hdr(&device, &queue, &mut out)
+                    .expect("locked UI readback");
+                let mut max_drift = 0.0_f32;
+                for &(idx, exp) in &locked {
+                    for c in 0..3 {
+                        max_drift = max_drift.max((out[idx][c] - exp[c]).abs());
+                    }
+                }
+                assert_eq!(
+                    max_drift, 0.0,
+                    "locked_text_drift must be exact 0.000000, got {max_drift}"
+                );
+            }
+        }
+
+        // Exact f32 locked-UI conversion in render_to_rgba8: 0.9_f32 -> exact byte 230 (0 byte drift).
+        let f16_inexact_idx = 11 * w as usize + 17;
+        hdr[f16_inexact_idx] = [0.9_f32, 0.9_f32, 0.9_f32];
+        guide[f16_inexact_idx].flags = REAL_VIDEO_FLAG_LOCKED_TEXT_UI;
+        let mut rgba = Vec::new();
+        for cfg in [
+            TemporalCinemaConfig::real_video_60fps(),
+            TemporalCinemaConfig::neutral_bypass(),
+        ] {
+            runner
+                .render_to_rgba8(&device, &queue, &hdr, &guide, &cfg, &mut rgba)
+                .expect("render_to_rgba8 succeeds");
+            let b = f16_inexact_idx * 4;
+            assert_eq!(
+                &rgba[b..b + 4],
+                &[230u8, 230u8, 230u8, 255u8],
+                "locked UI 0.9_f32 must convert directly to exact byte 230 (0 byte drift)"
+            );
+        }
+
+        // Non-finite + 90_000.0 bright-highlight stress test across multiple temporal frames.
+        let mut poison_hdr = vec![[0.40_f32, 0.45, 0.50]; pixels];
+        let mut poison_guide = vec![RealVideoGuidePixel::default(); pixels];
+        let poisons = [
+            [f32::NAN, f32::INFINITY, f32::NEG_INFINITY],
+            [90_000.0, 90_000.0, 90_000.0],
+            [-50.0, f32::NAN, 90_000.0],
+            [f32::INFINITY, -1e9, f32::NAN],
+        ];
+        for (i, &p) in poisons.iter().enumerate() {
+            let idx = (4 + i * 5) * w as usize + (6 + i * 7);
+            poison_hdr[idx] = p;
+            poison_guide[idx] = RealVideoGuidePixel {
+                depth: match i {
+                    0 => f32::NAN,
+                    1 => 8.0,
+                    2 => f32::NEG_INFINITY,
+                    _ => -5.0,
+                },
+                normal: [f32::NAN, f32::INFINITY, f32::NEG_INFINITY],
+                motion_px: match i {
+                    0 => [f32::NAN, f32::INFINITY],
+                    1 => [0.0, 0.0],
+                    _ => [f32::NEG_INFINITY, f32::NAN],
+                },
+                flags: if i == 3 {
+                    REAL_VIDEO_FLAG_LOCKED_TEXT_UI
+                } else {
+                    0
+                },
+            };
+        }
+
+        let bright_idx = (4 + 5) * w as usize + (6 + 7);
+        for cfg in [
+            TemporalCinemaConfig::real_video_60fps(),
+            TemporalCinemaConfig::neutral_bypass(),
+        ] {
+            runner.reset_history();
+            runner.reset_exposure(&queue);
+            runner.set_config(&queue, &cfg);
+            for _ in 0..3 {
+                runner.upload_frame(&queue, &poison_hdr, &poison_guide);
+                let _ = runner.dispatch_timed(&device, &queue);
+            }
+            runner
+                .readback_hdr(&device, &queue, &mut out)
+                .expect("non_finite stress readback");
+            let mut non_finite = 0_usize;
+            for px in &out {
+                for &ch in px {
+                    if !ch.is_finite() || ch < 0.0 {
+                        non_finite += 1;
+                    }
+                }
+            }
+            assert_eq!(non_finite, 0, "expected non_finite == 0 after stress pass");
+            for c in 0..3 {
+                assert!(
+                    out[bright_idx][c] > 10_000.0 && out[bright_idx][c].is_finite(),
+                    "expected finite 90_000.0 highlight to stay bright (> 10_000.0) & finite, got {:?}",
+                    out[bright_idx]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn temporal_cinema_gpu_1080p_bench() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP temporal_cinema_gpu_1080p_bench: no GPU adapter");
+            return;
+        };
+
+        let w = 1920_u32;
+        let h = 1080_u32;
+        let pixels = (w * h) as usize;
+        let mut hdr = vec![[0.65_f32, 0.72, 0.82]; pixels];
+        let mut guide = vec![
+            RealVideoGuidePixel {
+                depth: 8.0,
+                normal: [0.0, 0.3, 0.954],
+                motion_px: [0.35, -0.20],
+                flags: 0,
+            };
+            pixels
+        ];
+
+        for y in 0..h as usize {
+            let row = y * w as usize;
+            for x in 0..w as usize {
+                let idx = row + x;
+                if y < 320 {
+                    guide[idx].depth = 60.0;
+                    hdr[idx] = [0.45, 0.78, 1.45];
+                } else if y > 620 && y < 860 && x > 620 && x < 1140 {
+                    guide[idx].depth = 4.5;
+                    guide[idx].motion_px = [-12.0, 3.0];
+                    hdr[idx] = [1.2, 0.28, 0.22];
+                }
+                if y < 48 && x < 240 {
+                    guide[idx].flags = REAL_VIDEO_FLAG_LOCKED_TEXT_UI;
+                    hdr[idx] = [1.0, 1.0, 1.0];
+                }
+            }
+        }
+        // Specular snow glints.
+        for k in 0..32_usize {
+            let gx = 120 + (k * 59) % (w as usize - 240);
+            let gy = 360 + (k * 37) % (h as usize - 420);
+            hdr[gy * w as usize + gx] = [120.0, 110.0, 95.0];
+        }
+
+        let mut runner = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+        let usage = runner.output_texture().usage();
+        assert!(
+            usage.contains(
+                wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC
+            ),
+            "output_texture must support TEXTURE_BINDING | STORAGE_BINDING | COPY_SRC"
+        );
+
+        runner.set_config(&queue, &TemporalCinemaConfig::real_video_60fps());
+        runner.upload_frame(&queue, &hdr, &guide);
+
+        if let Some(timing) = runner.benchmark_gpu_ms(&device, &queue, 20, 25) {
+            let bd = runner
+                .dispatch_timed_breakdown(&device, &queue)
+                .unwrap_or((0.0, 0.0, 0.0));
+            println!(
+                "w2c_bench_1080p real_video_60fps: gpu_ts min={:.3} ms p50={:.3} ms p99={:.3} ms [exposure={:.3} taa={:.3}] | vram={:.2} MiB",
+                timing.min_ms, timing.p50_ms, timing.p99_ms, bd.1, bd.2, timing.vram_mib
+            );
+            if std::env::var_os("FP_ENFORCE_TEMPORAL_GPU_BUDGET").is_some() {
+                assert!(
+                    timing.p50_ms <= 0.65,
+                    "expected 1080p TemporalCinema GPU p50 <= 0.65 ms, got {:.3} ms",
+                    timing.p50_ms
+                );
+            }
+        } else {
+            let _ = runner.dispatch_timed(&device, &queue);
+            println!(
+                "w2c_bench_1080p real_video_60fps (NO_TIMESTAMP_QUERY): vram={:.2} MiB",
+                (runner.resident_vram_bytes() as f64) / (1024.0 * 1024.0)
+            );
+        }
+    }
+
+    #[test]
+    fn temporal_cinema_visual_proof_ab() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP temporal_cinema_visual_proof_ab: no GPU adapter");
+            return;
+        };
+
+        let w = 960_u32;
+        let scene_h = 432_u32;
+        let strip_h = 108_u32;
+        let total_h = scene_h + strip_h;
+        let scene_px = (w * scene_h) as usize;
+
+        let hash3 = |a: i32, b: i32, c: i32| -> f32 {
+            let mut v = (a as u32)
+                .wrapping_mul(0x9e37_79b9)
+                .wrapping_add((b as u32).wrapping_mul(0x85eb_ca6b))
+                .wrapping_add((c as u32).wrapping_mul(0xc2b2_ae35));
+            v ^= v >> 13;
+            v = v.wrapping_mul(0x27d4_eb2d);
+            v ^= v >> 16;
+            (v as f32) * (1.0 / 4_294_967_295.0)
+        };
+
+        // 8-frame Halton sub-pixel jitter sequence with bright overexposed alpine snow (L ~ 2.4..3.8),
+        // crawling sub-pixel snow sparkles, jagged mountain peaks, pine treeline, a fast-moving red
+        // foreground racer (zero ghost trail!), blazing L=500 sun glint, and locked HUD text.
+        let jitter: [[f32; 2]; 8] = [
+            [0.00, 0.00],
+            [0.44, -0.32],
+            [-0.38, 0.29],
+            [0.25, 0.45],
+            [-0.46, -0.21],
+            [0.34, -0.41],
+            [-0.24, 0.38],
+            [0.41, 0.19],
+        ];
+
+        const HUD_FONT: [(u8, [&str; 5]); 11] = [
+            (b'T', ["111", "010", "010", "010", "010"]),
+            (b'A', ["010", "101", "111", "101", "101"]),
+            (b'+', ["000", "010", "111", "010", "000"]),
+            (b'E', ["111", "100", "110", "100", "111"]),
+            (b'6', ["111", "100", "111", "101", "111"]),
+            (b'0', ["111", "101", "101", "101", "111"]),
+            (b'F', ["111", "100", "110", "100", "100"]),
+            (b'P', ["111", "101", "111", "100", "100"]),
+            (b'S', ["111", "100", "111", "001", "111"]),
+            (b'M', ["101", "111", "101", "101", "101"]),
+            (b'1', ["010", "110", "010", "010", "111"]),
+        ];
+        let hud_text = b"TAA+AE 60FPS";
+
+        let mut runner = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, scene_h);
+        let mut cfg = TemporalCinemaConfig::real_video_60fps();
+
+        let mut hdr = vec![[0.0_f32; 3]; scene_px];
+        let mut guide = vec![RealVideoGuidePixel::default(); scene_px];
+        let mut before_rgba_prev = vec![0_u8; scene_px * 4];
+        let mut before_rgba_curr = vec![0_u8; scene_px * 4];
+        let mut after_rgba_prev = Vec::new();
+        let mut after_rgba_curr = Vec::new();
+        let mut before_hdr_frames: Vec<Vec<[f32; 3]>> = Vec::with_capacity(8);
+        let mut after_hdr_frames: Vec<Vec<[f32; 4]>> = Vec::with_capacity(8);
+        let mut locked_indices: Vec<usize> = Vec::new();
+
+        for frame in 0..8_usize {
+            let jx = jitter[frame][0];
+            let jy = jitter[frame][1];
+            let bg_mot = if frame == 0 {
+                [0.0_f32, 0.0_f32]
+            } else {
+                [jx - jitter[frame - 1][0], jy - jitter[frame - 1][1]]
+            };
+            let racer_cx = 260.0 + (frame as f32) * 38.0;
+            let racer_cy = 312.0;
+
+            for y in 0..scene_h as usize {
+                let fy = y as f32 + 0.5 + jy;
+                let v_norm = fy / scene_h as f32;
+                for x in 0..w as usize {
+                    let fx = x as f32 + 0.5 + jx;
+                    let u_norm = fx / w as f32;
+                    let idx = y * w as usize + x;
+
+                    // Bright high-altitude alpine sky (overexposed without auto-exposure!).
+                    let sky_t = (1.0 - v_norm * 1.45).clamp(0.0, 1.0);
+                    let mut col = [
+                        0.42 + 0.72 * (1.0 - sky_t),
+                        0.96 + 0.95 * (1.0 - sky_t),
+                        2.35 + 1.10 * sky_t,
+                    ];
+                    let mut depth = 110.0_f32;
+                    let mut mot = bg_mot;
+
+                    // Blazing solar disc (L=500 -> tests trimmed-mean glint immunity).
+                    let sdx = fx - 790.0;
+                    let sdy = fy - 72.0;
+                    let sd = (sdx * sdx + sdy * sdy).sqrt();
+                    if sd < 9.0 {
+                        col = [500.0, 440.0, 320.0];
+                    } else if sd < 52.0 {
+                        let h_gl = (1.0 - sd / 52.0).powi(3);
+                        col[0] += 3.2 * h_gl;
+                        col[1] += 2.6 * h_gl;
+                        col[2] += 1.5 * h_gl;
+                    }
+
+                    // Angular sunlit alpine peaks (smooth sunlit ivory vs deep cobalt shadow facets).
+                    let peak_h = |u: f32| -> f32 {
+                        let tri = |t: f32| 1.0 - (2.0 * (t - t.floor()) - 1.0).abs();
+                        204.0
+                            - 104.0 * tri(u * 2.2 + 0.14)
+                            - 36.0 * tri(u * 5.6 + 0.35)
+                            - 14.0 * tri(u * 12.1 + 0.19)
+                    };
+                    let ridge = peak_h(u_norm);
+                    let slope = (peak_h(u_norm + 0.008) - peak_h(u_norm - 0.008)) / 0.016;
+                    if fy >= ridge {
+                        let h_rel = ((fy - ridge) / 130.0).clamp(0.0, 1.0);
+                        let facet = 0.88 + 0.18 * (fx * 0.08 + fy * 0.10).sin();
+                        // Diagonal sunlit-to-shadow ridge transition (avoids hard vertical cliff steps).
+                        let sun_mix = ((slope * 0.012 + (fy - ridge) * 0.006 - 0.10) * 1.6 + 0.5).clamp(0.0, 1.0);
+                        let lit_col = [
+                            (3.5 - 0.55 * h_rel) * facet,
+                            (3.6 - 0.45 * h_rel) * facet,
+                            (3.9 - 0.30 * h_rel) * facet,
+                        ];
+                        let shd_col = [
+                            (0.42 + 0.16 * h_rel) * facet,
+                            (0.76 + 0.24 * h_rel) * facet,
+                            (1.48 + 0.32 * h_rel) * facet,
+                        ];
+                        col = [
+                            shd_col[0] + (lit_col[0] - shd_col[0]) * sun_mix,
+                            shd_col[1] + (lit_col[1] - shd_col[1]) * sun_mix,
+                            shd_col[2] + (lit_col[2] - shd_col[2]) * sun_mix,
+                        ];
+                        depth = 48.0;
+                    }
+
+                    // Conical alpine pine treeline along ridge_mid (high-frequency needles!).
+                    let ridge_mid = 232.0 - 16.0 * (u_norm * 4.4 + 0.5).sin();
+                    if fy >= ridge_mid - 26.0 {
+                        let slot = fx / 14.0;
+                        let tid = slot.floor() as i32;
+                        let tx_l = (slot - slot.floor()) - 0.5;
+                        let th = 16.0 + 14.0 * hash3(tid, 17, 0);
+                        let ttop = ridge_mid - th;
+                        if fy >= ttop && fy <= ridge_mid + 6.0 && tx_l.abs() < 0.45 * ((fy - ttop) / th.max(1.0)) {
+                            let lit = if tx_l > 0.05 { 1.35 } else { 0.70 };
+                            let needles = 0.82 + 0.32 * (fx * 1.1 + fy * 0.9).sin();
+                            col = [0.12 * lit * needles, 0.34 * lit * needles, 0.24 * lit * needles];
+                            depth = 22.0;
+                        }
+                    }
+
+                    // Bright sunlit alpine snowfield with fine corduroy ripples + intense crawling
+                    // sub-pixel snow-crystal shimmer (aliasing fireflies across frames 0..7!).
+                    let snow_y0 = 238.0 + 18.0 * (u_norm - 0.5) + 8.0 * (u_norm * 4.8).sin();
+                    if fy >= snow_y0 {
+                        let t_s = ((fy - snow_y0) / (scene_h as f32 - snow_y0)).clamp(0.0, 1.0);
+                        depth = 14.0 / (1.0 + 2.8 * t_s);
+                        let corduroy = 0.32 * (fx * 0.22 + fy * 0.08).sin()
+                            + 0.22 * (fx * 0.52 - fy * 0.28).cos();
+                        let base_snow = 2.65 + 0.95 * (1.0 - u_norm * 0.35) + corduroy;
+                        let r_spark = hash3(x as i32, y as i32, frame as i32);
+                        let shimmer = if r_spark > 0.74 {
+                            4.2
+                        } else if r_spark < 0.22 {
+                            -1.05
+                        } else {
+                            0.0
+                        };
+                        let v = (base_snow + shimmer).max(0.25);
+                        col = [v * 0.96, v, v * 1.08];
+                    }
+
+                    // Fast-moving alpine skier carving right (+38 px/frame -> disocclusion proof!).
+                    let sx = fx - racer_cx;
+                    let sy = fy - racer_cy;
+                    let ski_line = sy - (48.0 + sx * 0.16);
+                    if sx.abs() < 44.0 && (ski_line.abs() < 3.5 || (ski_line - 10.0).abs() < 3.2) {
+                        col = [0.22, 0.26, 0.34];
+                        depth = 3.15;
+                        mot = [-38.0 + bg_mot[0], bg_mot[1]];
+                    }
+                    let leg_l = ((sx + 8.0) / 10.0).powi(2) + ((sy - 26.0) / 22.0).powi(2);
+                    let leg_r = ((sx - 8.0) / 10.0).powi(2) + ((sy - 29.0) / 20.0).powi(2);
+                    if leg_l < 1.0 || leg_r < 1.0 {
+                        col = [0.18, 0.24, 0.36];
+                        depth = 3.22;
+                        mot = [-38.0 + bg_mot[0], bg_mot[1]];
+                    }
+                    let tx_r = (sx + sy * 0.20) / 20.0;
+                    let ty_r = (sy + 4.0) / 24.0;
+                    let torso_r2 = tx_r * tx_r + ty_r * ty_r;
+                    if torso_r2 < 1.0 {
+                        let nz = (1.0 - torso_r2).sqrt();
+                        let l = 0.55 + 2.4 * (tx_r * 0.65 - ty_r * 0.30 + nz * 0.70).max(0.0);
+                        let is_cobalt = ty_r > 0.28 || tx_r.abs() > 0.64;
+                        col = if is_cobalt {
+                            [0.20 * l, 0.45 * l, 1.10 * l]
+                        } else {
+                            [2.20 * l, 0.24 * l, 0.20 * l]
+                        };
+                        depth = 3.2 - 0.12 * nz;
+                        mot = [-38.0 + bg_mot[0], bg_mot[1]];
+                    }
+                    let hx_r = (sx + 6.0) / 11.5;
+                    let hy_r = (sy + 34.0) / 11.5;
+                    let head_r2 = hx_r * hx_r + hy_r * hy_r;
+                    if head_r2 < 1.0 {
+                        let nz = (1.0 - head_r2).sqrt();
+                        let is_visor = hy_r > -0.22 && hy_r < 0.36 && hx_r > -0.10 && hx_r < 0.92;
+                        if is_visor {
+                            col = [2.6, 1.15, 0.22];
+                        } else {
+                            let l = 0.45 + 2.1 * (hx_r * 0.65 - hy_r * 0.35 + nz * 0.67).max(0.0);
+                            col = [2.2 * l, 2.25 * l, 2.35 * l];
+                        }
+                        depth = 3.18 - 0.08 * nz;
+                        mot = [-38.0 + bg_mot[0], bg_mot[1]];
+                    }
+
+                    hdr[idx] = col;
+                    guide[idx] = RealVideoGuidePixel {
+                        depth,
+                        normal: [0.0, 0.8, 0.6],
+                        motion_px: mot,
+                        flags: 0,
+                    };
+                }
+            }
+
+            // Locked top-left camera HUD ("TAA+AE 60FPS") — exact 0 drift invariant.
+            let hud_x0 = 22_usize;
+            let hud_y0 = 18_usize;
+            let scale = 3_usize;
+            let hud_w = hud_text.len() * (4 * scale) + 22;
+            let hud_h = 5 * scale + 16;
+            if frame == 7 {
+                locked_indices.clear();
+            }
+            for y in hud_y0..(hud_y0 + hud_h) {
+                for x in hud_x0..(hud_x0 + hud_w) {
+                    let idx = y * w as usize + x;
+                    hdr[idx] = [0.0625, 0.0625, 0.0625];
+                    guide[idx].flags = REAL_VIDEO_FLAG_LOCKED_TEXT_UI;
+                    if frame == 7 {
+                        locked_indices.push(idx);
+                    }
+                }
+            }
+            for (ci, &ch) in hud_text.iter().enumerate() {
+                if let Some((_, glyph)) = HUD_FONT.iter().find(|(c, _)| *c == ch) {
+                    for (ry, row) in glyph.iter().enumerate() {
+                        for (rx, b) in row.bytes().enumerate() {
+                            if b == b'1' {
+                                for sy in 0..scale {
+                                    for sx in 0..scale {
+                                        let px = hud_x0 + 12 + ci * (4 * scale) + rx * scale + sx;
+                                        let py = hud_y0 + 8 + ry * scale + sy;
+                                        let idx = py * w as usize + px;
+                                        hdr[idx] = [0.9_f32, 0.9_f32, 0.9_f32];
+                                        guide[idx].flags = REAL_VIDEO_FLAG_LOCKED_TEXT_UI;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Raw BEFORE RGBA8 (no TAA, no auto-exposure, exact locked UI passthrough).
+            std::mem::swap(&mut before_rgba_prev, &mut before_rgba_curr);
+            for i in 0..scene_px {
+                let srgb = if (guide[i].flags & REAL_VIDEO_FLAG_LOCKED_TEXT_UI) != 0 {
+                    [
+                        sanitize_unit(hdr[i][0]),
+                        sanitize_unit(hdr[i][1]),
+                        sanitize_unit(hdr[i][2]),
+                    ]
+                } else {
+                    aces_filmic_tonemap_srgb(hdr[i])
+                };
+                let b = i * 4;
+                before_rgba_curr[b] = (sanitize_unit(srgb[0]) * 255.0).round() as u8;
+                before_rgba_curr[b + 1] = (sanitize_unit(srgb[1]) * 255.0).round() as u8;
+                before_rgba_curr[b + 2] = (sanitize_unit(srgb[2]) * 255.0).round() as u8;
+                before_rgba_curr[b + 3] = 255;
+            }
+            before_hdr_frames.push(hdr.clone());
+
+            // AFTER: TemporalCinemaStabilizerGpuRunner (M11 Catmull-Rom TAA + M13 Auto-Exposure).
+            cfg.frame_index = frame as u32;
+            std::mem::swap(&mut after_rgba_prev, &mut after_rgba_curr);
+            runner
+                .render_to_rgba8(&device, &queue, &hdr, &guide, &cfg, &mut after_rgba_curr)
+                .expect("visual proof render_to_rgba8");
+            let mut out_hdr = Vec::new();
+            runner.readback_hdr(&device, &queue, &mut out_hdr).unwrap();
+            after_hdr_frames.push(out_hdr);
+        }
+
+        // Verify exact 0 drift on locked HUD pixels (including 0.9_f32 -> exact byte 230!).
+        let mut max_hud_drift = 0_u32;
+        for &idx in &locked_indices {
+            let b = idx * 4;
+            for c in 0..4 {
+                max_hud_drift = max_hud_drift
+                    .max(u32::from(before_rgba_curr[b + c].abs_diff(after_rgba_curr[b + c])));
+            }
+        }
+        assert_eq!(max_hud_drift, 0, "locked HUD text must have exact 0 byte drift");
+
+        // Verify >= 3.0x temporal flicker reduction across snowfield frames 4..8 (normalized by exposure gain).
+        let exp_st = runner.readback_exposure_state(&device, &queue).unwrap();
+        let mut raw_snow_fl = 0.0_f64;
+        let mut stab_snow_fl = 0.0_f64;
+        let mut fl_cnt = 0_u64;
+        for f in 4..8_usize {
+            for y in 260..410_usize {
+                for x in 40..340_usize {
+                    let idx = y * w as usize + x;
+                    for c in 0..3 {
+                        raw_snow_fl += f64::from(
+                            (before_hdr_frames[f][idx][c] - before_hdr_frames[f - 1][idx][c]).abs()
+                                * exp_st.exp_gain,
+                        );
+                        stab_snow_fl += f64::from(
+                            (after_hdr_frames[f][idx][c] - after_hdr_frames[f - 1][idx][c]).abs(),
+                        );
+                        fl_cnt += 1;
+                    }
+                }
+            }
+        }
+        let snow_reduction = (raw_snow_fl / fl_cnt as f64) / (stab_snow_fl / fl_cnt as f64).max(1e-9);
+        println!(
+            "w2c_visual_proof_ab: exp_gain={:.4} (ev={:.2}) snow_flicker_reduction={snow_reduction:.2}x",
+            exp_st.exp_gain, exp_st.adapted_ev
+        );
+        assert!(
+            snow_reduction >= 3.0,
+            "expected >= 3.0x snow flicker suppression in visual proof, got {snow_reduction:.2}x"
+        );
+
+        // Append bottom 108px amplified temporal flicker delta heatmap strip (|frame[7] - frame[6]|)
+        // evaluated at matched display exposure so raw shimmer isn't masked by unexposed white clip.
+        let heat_color = |t: f32| -> [u8; 4] {
+            let x = t.clamp(0.0, 1.0);
+            let r = (255.0 * (x * 2.4).clamp(0.0, 1.0)).round() as u8;
+            let g = (255.0 * ((x - 0.25) * 1.9).clamp(0.0, 1.0)).round() as u8;
+            let b = (255.0 * (0.14 + 0.55 * (x * 1.8).sin().max(0.0) * (1.0 - x) + (x - 0.72).max(0.0) * 3.5).clamp(0.0, 1.0)).round() as u8;
+            [r, g, b, 255]
+        };
+
+        let mut before_exp_matched_prev = vec![255_u8; scene_px * 4];
+        let mut before_exp_matched_curr = vec![255_u8; scene_px * 4];
+        for i in 0..scene_px {
+            let b = i * 4;
+            let s6 = aces_filmic_tonemap_srgb([
+                before_hdr_frames[6][i][0] * exp_st.exp_gain,
+                before_hdr_frames[6][i][1] * exp_st.exp_gain,
+                before_hdr_frames[6][i][2] * exp_st.exp_gain,
+            ]);
+            let s7 = aces_filmic_tonemap_srgb([
+                before_hdr_frames[7][i][0] * exp_st.exp_gain,
+                before_hdr_frames[7][i][1] * exp_st.exp_gain,
+                before_hdr_frames[7][i][2] * exp_st.exp_gain,
+            ]);
+            for c in 0..3 {
+                before_exp_matched_prev[b + c] = (sanitize_unit(s6[c]) * 255.0).round() as u8;
+                before_exp_matched_curr[b + c] = (sanitize_unit(s7[c]) * 255.0).round() as u8;
+            }
+        }
+
+        let build_composite = |display_rgba: &[u8], curr_cmp: &[u8], prev_cmp: &[u8]| -> Vec<u8> {
+            let mut full = vec![255_u8; (w * total_h * 4) as usize];
+            full[..scene_px * 4].copy_from_slice(display_rgba);
+            for y in 0..strip_h as usize {
+                let dst_y = scene_h as usize + y;
+                for x in 0..w as usize {
+                    let dst_b = (dst_y * w as usize + x) * 4;
+                    if y < 3 {
+                        full[dst_b..dst_b + 4].copy_from_slice(&[28, 34, 46, 255]);
+                    } else {
+                        // Sample central snow+skier band (y = 260..365) aligned horizontally with scene.
+                        let src_y = (260 + (y - 3)).min(scene_h as usize - 1);
+                        let sb = (src_y * w as usize + x) * 4;
+                        let d = (u32::from(curr_cmp[sb].abs_diff(prev_cmp[sb]))
+                            + u32::from(curr_cmp[sb + 1].abs_diff(prev_cmp[sb + 1]))
+                            + u32::from(curr_cmp[sb + 2].abs_diff(prev_cmp[sb + 2])))
+                            as f32
+                            / (3.0 * 255.0);
+                        let px = heat_color(d * 6.0);
+                        full[dst_b..dst_b + 4].copy_from_slice(&px);
+                    }
+                }
+            }
+            full
+        };
+
+        let before_full = build_composite(&before_rgba_curr, &before_exp_matched_curr, &before_exp_matched_prev);
+        let after_full = build_composite(&after_rgba_curr, &after_rgba_curr, &after_rgba_prev);
+
+        // Save PNG proof ONLY when W2C_PROOF_DIR is set (never writes to disk during normal cargo test).
+        if let Some(dir_os) = std::env::var_os("W2C_PROOF_DIR") {
+            let dir = std::path::PathBuf::from(dir_os);
+            std::fs::create_dir_all(&dir).expect("create W2C_PROOF_DIR");
+            image::RgbaImage::from_raw(w, total_h, before_full)
+                .expect("before RgbaImage")
+                .save(dir.join("w2c_temporal_before.png"))
+                .expect("save w2c_temporal_before.png");
+            image::RgbaImage::from_raw(w, total_h, after_full)
+                .expect("after RgbaImage")
+                .save(dir.join("w2c_temporal_after.png"))
+                .expect("save w2c_temporal_after.png");
+        }
+    }
+
+    #[test]
+    fn temporal_cinema_auto_exposure_toggle_invalidates_history() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP temporal_cinema_auto_exposure_toggle_invalidates_history: no GPU adapter");
+            return;
+        };
+
+        let w = 64_u32;
+        let h = 48_u32;
+        let pixels = (w * h) as usize;
+        let cx = 32_usize;
+        let cy = 24_usize;
+        let cidx = cy * w as usize + cx;
+
+        // Uniform 1.0 background (so auto-exposure solves to ~0.18 gain) with mixed 0.01/10.0
+        // neighbors directly around (cx, cy) so the 3x3 variance box stays wide enough that stale
+        // unexposed 1.0 history would NOT be clipped if history were not invalidated!
+        let mut hdr = vec![[1.0_f32, 1.0, 1.0]; pixels];
+        let guide = vec![
+            RealVideoGuidePixel {
+                depth: 8.0,
+                normal: [0.0, 0.0, 1.0],
+                motion_px: [0.0, 0.0],
+                flags: 0,
+            };
+            pixels
+        ];
+        for dy in -1_isize..=1 {
+            for dx in -1_isize..=1 {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let idx = (cy as isize + dy) as usize * w as usize + (cx as isize + dx) as usize;
+                let v = if (dx + dy).rem_euclid(2) == 0 {
+                    10.0_f32
+                } else {
+                    0.01_f32
+                };
+                hdr[idx] = [v, v, v];
+            }
+        }
+
+        let mut runner = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+        let mut out = Vec::new();
+
+        // 1. Frame 0: neutral_bypass() (auto_exposure_enabled = 0) populates history with unexposed 1.0.
+        runner.set_config(&queue, &TemporalCinemaConfig::neutral_bypass());
+        runner.upload_frame(&queue, &hdr, &guide);
+        let _ = runner.dispatch_timed(&device, &queue);
+        runner.readback_hdr(&device, &queue, &mut out).unwrap();
+        assert!((out[cidx][0] - 1.0).abs() < 1e-3);
+
+        // 2. Frame 1: toggle ON -> real_video_60fps() (auto_exposure_enabled = 1, gain ~0.18).
+        //    Must invalidate unexposed history so center equals newly exposed ~0.18 (NOT ~0.82!).
+        runner.set_config(&queue, &TemporalCinemaConfig::real_video_60fps());
+        let _ = runner.dispatch_timed(&device, &queue);
+        let exp_st = runner.readback_exposure_state(&device, &queue).unwrap();
+        runner.readback_hdr(&device, &queue, &mut out).unwrap();
+        let expected_exposed = 1.0 * exp_st.exp_gain;
+        assert!(
+            expected_exposed < 0.30,
+            "expected scene gain ~0.18, got {exp_st:?}"
+        );
+        for c in 0..3 {
+            assert!(
+                (out[cidx][c] - expected_exposed).abs() < 1e-2,
+                "AE OFF->ON must invalidate unexposed history: channel {c} got {}, expected {expected_exposed} (exp={exp_st:?})",
+                out[cidx][c]
+            );
+        }
+
+        // 3. Frame 2: toggle OFF while keeping TAA active (history_blend_max = 0.88, AE = 0).
+        //    Must invalidate auto-exposed ~0.18 history so center equals exact unexposed 1.0!
+        let ae_off_taa_on = TemporalCinemaConfig {
+            auto_exposure_enabled: 0,
+            ..TemporalCinemaConfig::real_video_60fps()
+        };
+        runner.set_config(&queue, &ae_off_taa_on);
+        let _ = runner.dispatch_timed(&device, &queue);
+        runner.readback_hdr(&device, &queue, &mut out).unwrap();
+        for c in 0..3 {
+            assert!(
+                (out[cidx][c] - 1.0).abs() < 1e-2,
+                "AE ON->OFF must invalidate auto-exposed history: channel {c} got {}, expected 1.0",
+                out[cidx][c]
+            );
+        }
+
+        // 4. Toggle OFF -> ON on a dark interior (L = 0.05) must snap cleanly from reset EMA state
+        //    rather than slowly ramping up from the stale -2.5 EV bright exposure.
+        let dark_hdr = vec![[0.05_f32, 0.05, 0.05]; pixels];
+        runner.set_config(&queue, &TemporalCinemaConfig::real_video_60fps());
+        runner.upload_frame(&queue, &dark_hdr, &guide);
+        let _ = runner.dispatch_timed(&device, &queue);
+        let dark_st = runner.readback_exposure_state(&device, &queue).unwrap();
+        assert!(
+            dark_st.adapted_ev > 1.0 && dark_st.exp_gain > 2.0,
+            "re-enabling AE must snap cleanly from reset EMA state, got {dark_st:?}"
+        );
+    }
+
+    #[test]
+    fn temporal_cinema_locked_ui_boundary_zero_bleed() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP temporal_cinema_locked_ui_boundary_zero_bleed: no GPU adapter");
+            return;
+        };
+
+        let w = 64_u32;
+        let h = 48_u32;
+        let pixels = (w * h) as usize;
+
+        // Strictly neutral greyscale varied background (0.01 / 10.0 checkerboard around 0.40 probes)
+        // so the 3x3 YCoCg-LogC4 variance box is wide and CANNOT hide any magenta HUD bleed!
+        let make_neutral_bg = || {
+            let mut hdr = vec![[0.4_f32, 0.4, 0.4]; pixels];
+            for y in 0..h as usize {
+                for x in 0..w as usize {
+                    let idx = y * w as usize + x;
+                    let v = if (x + y) % 2 == 0 { 0.01_f32 } else { 10.0_f32 };
+                    hdr[idx] = [v, v, v];
+                }
+            }
+            // Keep probe cells strictly neutral mid-grey [0.4, 0.4, 0.4] surrounded by 0.01/10.0.
+            for &(px, py) in &[(19_usize, 15_usize), (20, 16), (18, 20), (19, 20)] {
+                hdr[py * w as usize + px] = [0.4, 0.4, 0.4];
+            }
+            hdr
+        };
+
+        let cfg = TemporalCinemaConfig {
+            auto_exposure_enabled: 0,
+            ..TemporalCinemaConfig::real_video_60fps()
+        };
+
+        for &(label, mot) in &[
+            ("quarter_px_025", [0.25_f32, 0.25_f32]),
+            ("sub_pct_005", [0.05_f32, 0.05_f32]),
+        ] {
+            let mut runner = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+            runner.set_config(&queue, &cfg);
+
+            // Frame 0: blazing magenta locked-UI block [20.0, 0.0, 20.0] at x in 20..36, y in 16..28.
+            let mut hdr0 = make_neutral_bg();
+            let mut guide0 = vec![
+                RealVideoGuidePixel {
+                    depth: 8.0,
+                    normal: [0.0, 0.0, 1.0],
+                    motion_px: [0.0, 0.0],
+                    flags: 0,
+                };
+                pixels
+            ];
+            for y in 16..28_usize {
+                for x in 20..36_usize {
+                    let idx = y * w as usize + x;
+                    hdr0[idx] = [20.0, 0.0, 20.0];
+                    guide0[idx].flags = REAL_VIDEO_FLAG_LOCKED_TEXT_UI;
+                }
+            }
+            runner.upload_frame(&queue, &hdr0, &guide0);
+            let _ = runner.dispatch_timed(&device, &queue);
+
+            // Frame 1: HUD removed completely; reproject fractionally across the former HUD boundary.
+            let hdr1 = make_neutral_bg();
+            let guide1 = vec![
+                RealVideoGuidePixel {
+                    depth: 8.0,
+                    normal: [0.0, 0.0, 1.0],
+                    motion_px: mot,
+                    flags: 0,
+                };
+                pixels
+            ];
+            runner.upload_frame(&queue, &hdr1, &guide1);
+            let _ = runner.dispatch_timed(&device, &queue);
+
+            let mut out = Vec::new();
+            runner.readback_hdr(&device, &queue, &mut out).unwrap();
+
+            // Check EVERY pixel around and inside the former HUD footprint (including 2x2 bilinear
+            // boundary (19,15), former HUD corner (20,16), and outer Catmull-Rom lobe neighbor (18,20)):
+            // because every scene pixel is strictly neutral greyscale (R == G == B), ANY magenta bleed
+            // immediately shows up as R - G > 0 or B - G > 0!
+            let mut max_magenta_bleed = 0.0_f32;
+            for y in 13..31_usize {
+                for x in 17..39_usize {
+                    let px = out[y * w as usize + x];
+                    let chroma = (px[0] - px[1]).abs().max((px[2] - px[1]).abs());
+                    max_magenta_bleed = max_magenta_bleed.max(chroma);
+                }
+            }
+            println!("w2c_ui_boundary_bleed[{label}]: max_magenta_bleed={max_magenta_bleed:.6}");
+            assert!(
+                max_magenta_bleed < 1e-3,
+                "{label}: locked-UI texels must be rejected before filtering history (zero magenta bleed), got {max_magenta_bleed:.6}"
+            );
+
+            // Also verify the newly uncovered corner (20,16) and adjacent (19,15) match neutral 0.4!
+            for &(px, py) in &[(19_usize, 15_usize), (20, 16)] {
+                let got = out[py * w as usize + px];
+                for c in 0..3 {
+                    assert!(
+                        (got[c] - 0.4).abs() < 1e-2,
+                        "{label}: pixel ({px},{py}) ch={c} drifted to {}, expected 0.4",
+                        got[c]
+                    );
+                }
+            }
         }
     }
 }

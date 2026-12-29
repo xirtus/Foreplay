@@ -206,6 +206,31 @@ fn a_cut_flows_into_the_next_one() {
 }
 
 #[test]
+fn cut_to_spin_transition_keeps_elbow_hinge_aligned() {
+    use crate::joints::{limit, Joint};
+    let (sk, rig) = body();
+    let arms = Arms::Dual;
+    let to = |b| Target::at(reach(b, arms) + 0.15, 1.25);
+    let one = Blow::Cut { angle: -90.0 };
+    let next = Blow::Spin { left: true };
+    let first = Move::new(one, arms, to(one), true, None);
+    let m = Move::after(&first, first.through, next, to(next), 0.0, None);
+    let r_fore = sk.find(&["RightForeArm"]).unwrap();
+    let mut f = Frame::default();
+    let mut worst = (0.0f32, 0.0f32);
+    for i in 0..=(m.end / DT) as usize {
+        let t = i as f32 * DT;
+        m.at(t, 0.0, &sk, &rig, &mut f);
+        let q = f.rot[r_fore];
+        let d = q.angle_between(limit(Joint::Elbow, false, q)).to_degrees();
+        if d > worst.0 {
+            worst = (d, t / m.hit);
+        }
+    }
+    assert!(worst.0 < 3.0, "R elbow {} deg past range at t/hit={}", worst.0, worst.1);
+}
+
+#[test]
 fn blows_are_as_fast_as_in_good_fights() {
     // Knuckles, feet and blade, metres a second (measured: punches 9 to 15,
     // kicks up to 26, blades well over 15).
