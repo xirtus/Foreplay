@@ -142,44 +142,70 @@ fn vertex_normals(p: &[[f32; 3]], tris: &[[u32; 3]]) -> Vec<[f32; 3]> {
     n.into_iter().map(norm).collect()
 }
 
-/// Closest point on triangle `abc` to `p` (Ericson, Real-Time Collision
-/// Detection, 5.1.5).
-fn closest_on_triangle(p: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
+/// Closest point and barycentric coordinates `[u, v, w]` on triangle `abc`
+/// to `p` (`point = u*a + v*b + w*c`), per Ericson 5.1.5.
+fn closest_on_triangle_bary(
+    p: [f32; 3],
+    a: [f32; 3],
+    b: [f32; 3],
+    c: [f32; 3],
+) -> ([f32; 3], [f32; 3]) {
     let ab = sub(b, a);
     let ac = sub(c, a);
     let ap = sub(p, a);
     let d1 = dot(ab, ap);
     let d2 = dot(ac, ap);
     if d1 <= 0.0 && d2 <= 0.0 {
-        return a;
+        return (a, [1.0, 0.0, 0.0]);
     }
     let bp = sub(p, b);
     let d3 = dot(ab, bp);
     let d4 = dot(ac, bp);
     if d3 >= 0.0 && d4 <= d3 {
-        return b;
+        return (b, [0.0, 1.0, 0.0]);
     }
     let vc = d1 * d4 - d3 * d2;
     if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
-        return add(a, mul(ab, d1 / (d1 - d3)));
+        let denom = d1 - d3;
+        let t = if denom > 1e-30 { d1 / denom } else { 0.0 };
+        return (add(a, mul(ab, t)), [1.0 - t, t, 0.0]);
     }
     let cp = sub(p, c);
     let d5 = dot(ab, cp);
     let d6 = dot(ac, cp);
     if d6 >= 0.0 && d5 <= d6 {
-        return c;
+        return (c, [0.0, 0.0, 1.0]);
     }
     let vb = d5 * d2 - d1 * d6;
     if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
-        return add(a, mul(ac, d2 / (d2 - d6)));
+        let denom = d2 - d6;
+        let t = if denom > 1e-30 { d2 / denom } else { 0.0 };
+        return (add(a, mul(ac, t)), [1.0 - t, 0.0, t]);
     }
     let va = d3 * d6 - d5 * d4;
     if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
-        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        return add(b, mul(sub(c, b), w));
+        let denom = (d4 - d3) + (d5 - d6);
+        let w = if denom > 1e-30 { (d4 - d3) / denom } else { 0.0 };
+        return (add(b, mul(sub(c, b), w)), [0.0, 1.0 - w, w]);
     }
-    let denom = 1.0 / (va + vb + vc);
-    add(a, add(mul(ab, vb * denom), mul(ac, vc * denom)))
+    let sum = va + vb + vc;
+    if sum.abs() <= 1e-30 {
+        return (a, [1.0, 0.0, 0.0]);
+    }
+    let denom = 1.0 / sum;
+    let v = vb * denom;
+    let w = vc * denom;
+    (add(a, add(mul(ab, v), mul(ac, w))), [1.0 - v - w, v, w])
+}
+
+/// Closest-point query result from [`TriGrid`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TriHit {
+    pub(crate) tri: u32,
+    pub(crate) point: [f32; 3],
+    pub(crate) bary: [f32; 3],
+    pub(crate) normal: [f32; 3],
+    pub(crate) dist: f32,
 }
 
 /// Uniform grid of triangles for closest-point queries.
@@ -224,16 +250,39 @@ impl<'a> TriGrid<'a> {
         }
     }
 
-    /// Closest point within `reach` and its face normal.
-    pub(crate) fn closest(&self, q: [f32; 3], reach: f32) -> Option<([f32; 3], [f32; 3], f32)> {
+    /// Closest point within `reach`, returning triangle index, point,
+    /// barycentric coordinates, face normal, and distance.
+    pub(crate) fn closest_hit(&self, q: [f32; 3], reach: f32) -> Option<TriHit> {
+        self.closest_hit_filtered(q, reach, None, -1.0)
+    }
+
+    /// Closest point within `reach` whose triangle face normal has
+    /// `dot(face_normal, expected_normal) >= min_dot`.
+    pub(crate) fn closest_hit_facing(
+        &self,
+        q: [f32; 3],
+        reach: f32,
+        expected_normal: [f32; 3],
+        min_dot: f32,
+    ) -> Option<TriHit> {
+        self.closest_hit_filtered(q, reach, Some(expected_normal), min_dot)
+    }
+
+    fn closest_hit_filtered(
+        &self,
+        q: [f32; 3],
+        reach: f32,
+        expected_normal: Option<[f32; 3]>,
+        min_dot: f32,
+    ) -> Option<TriHit> {
         let c = q.map(|v| (v / self.cell).floor() as i32);
         let r = (reach / self.cell).ceil() as i32;
-        let mut best: Option<([f32; 3], [f32; 3], f32)> = None;
+        let mut best: Option<TriHit> = None;
         // Grow the search ring by ring; stop once the ring is further than
         // the best found.
         for ring in 0..=r {
-            if let Some((_, _, d)) = best {
-                if d < (ring as f32 - 1.0).max(0.0) * self.cell {
+            if let Some(h) = best {
+                if h.dist < (ring as f32 - 1.0).max(0.0) * self.cell {
                     break;
                 }
             }
@@ -247,12 +296,24 @@ impl<'a> TriGrid<'a> {
                             continue;
                         };
                         for &k in list {
+                            let fnrm = self.normals[k as usize];
+                            if let Some(en) = expected_normal {
+                                if dot(fnrm, en) < min_dot {
+                                    continue;
+                                }
+                            }
                             let t = self.tris[k as usize];
                             let v = t.map(|i| self.p[i as usize]);
-                            let s = closest_on_triangle(q, v[0], v[1], v[2]);
+                            let (s, bary) = closest_on_triangle_bary(q, v[0], v[1], v[2]);
                             let d = dot(sub(s, q), sub(s, q)).sqrt();
-                            if d <= reach && best.is_none_or(|b| d < b.2) {
-                                best = Some((s, self.normals[k as usize], d));
+                            if d <= reach && best.is_none_or(|b| d < b.dist) {
+                                best = Some(TriHit {
+                                    tri: k,
+                                    point: s,
+                                    bary,
+                                    normal: fnrm,
+                                    dist: d,
+                                });
                             }
                         }
                     }
@@ -260,6 +321,68 @@ impl<'a> TriGrid<'a> {
             }
         }
         best
+    }
+
+    /// Nearest hit of a ray from `o` along unit `dir` within `len` whose face
+    /// normal satisfies `dot(face_normal, expected_normal) >= min_dot`.
+    pub(crate) fn ray_hit_facing(
+        &self,
+        o: [f32; 3],
+        dir: [f32; 3],
+        len: f32,
+        expected_normal: [f32; 3],
+        min_dot: f32,
+    ) -> Option<([f32; 3], [f32; 3], f32)> {
+        let steps = (len / (0.5 * self.cell)).ceil().max(1.0) as i32;
+        let mut seen: Vec<[i32; 3]> = Vec::new();
+        let mut best: Option<([f32; 3], [f32; 3], f32)> = None;
+        for k in 0..=steps {
+            let q = add(o, mul(dir, len * k as f32 / steps as f32));
+            let c = q.map(|v| (v / self.cell).floor() as i32);
+            if seen.contains(&c) {
+                continue;
+            }
+            seen.push(c);
+            let Some(list) = self.cells.get(&c) else {
+                continue;
+            };
+            for &t in list {
+                let fnrm = self.normals[t as usize];
+                if dot(fnrm, expected_normal) < min_dot {
+                    continue;
+                }
+                let v = self.tris[t as usize].map(|i| self.p[i as usize]);
+                let e1 = sub(v[1], v[0]);
+                let e2 = sub(v[2], v[0]);
+                let pv = cross(dir, e2);
+                let det = dot(e1, pv);
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let inv = 1.0 / det;
+                let tv = sub(o, v[0]);
+                let u = dot(tv, pv) * inv;
+                if !(0.0..=1.0).contains(&u) {
+                    continue;
+                }
+                let qv = cross(tv, e1);
+                let w = dot(dir, qv) * inv;
+                if w < 0.0 || u + w > 1.0 {
+                    continue;
+                }
+                let d = dot(e2, qv) * inv;
+                if d >= 0.0 && d <= len && best.is_none_or(|b| d < b.2) {
+                    best = Some((add(o, mul(dir, d)), fnrm, d));
+                }
+            }
+        }
+        best
+    }
+
+    /// Closest point within `reach` and its face normal.
+    pub(crate) fn closest(&self, q: [f32; 3], reach: f32) -> Option<([f32; 3], [f32; 3], f32)> {
+        self.closest_hit(q, reach)
+            .map(|h| (h.point, h.normal, h.dist))
     }
 }
 
