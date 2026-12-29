@@ -410,6 +410,19 @@ impl<'a> GroundColumns<'a> {
     }
 }
 
+/// Reference sampler for arbitrary mesh vertices and for verifying cached columns.
+#[cfg(test)]
+fn over(f: Ground, p: Vec3) -> f32 {
+    let y = p.y - f(p.x, p.z);
+    if y.abs() > 12.0 {
+        return y;
+    }
+    let e = 0.1;
+    let dx = (f(p.x + e, p.z) - f(p.x - e, p.z)) / (2.0 * e);
+    let dz = (f(p.x, p.z + e) - f(p.x, p.z - e)) / (2.0 * e);
+    y / (1.0 + dx * dx + dz * dz).sqrt()
+}
+
 #[cfg(test)]
 #[test]
 fn ground_columns_match_per_cell_sampling_across_the_slope_cutoff() {
@@ -429,15 +442,7 @@ fn ground_columns_match_per_cell_sampling_across_the_slope_cutoff() {
     let limited = GroundColumns::bounded(&g, &height, g.n[0]);
     for k in 0..g.v.len() {
         let p = g.place(k);
-        let dy = p.y - height(p.x, p.z);
-        let old = if dy.abs() > 12.0 {
-            dy
-        } else {
-            let e = 0.1;
-            let dx = (height(p.x + e, p.z) - height(p.x - e, p.z)) / (2.0 * e);
-            let dz = (height(p.x, p.z + e) - height(p.x, p.z - e)) / (2.0 * e);
-            dy / (1.0 + dx * dx + dz * dz).sqrt()
-        };
+        let old = over(&height, p);
         assert_eq!(columns.over(k, p).to_bits(), old.to_bits());
         assert_eq!(limited.over(k, p).to_bits(), old.to_bits());
     }
