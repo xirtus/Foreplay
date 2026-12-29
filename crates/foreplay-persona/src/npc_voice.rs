@@ -64,6 +64,26 @@ impl VisemeWeights {
             _ => Self { jaw: 0.0, funnel: 0.0, pucker: 0.0, smile: 0.0, press: 0.0 },
         }
     }
+
+    #[inline]
+    fn scaled(self, gain: f32) -> Self {
+        Self {
+            jaw: (self.jaw * gain).clamp(0.0, 1.0),
+            funnel: (self.funnel * gain).clamp(0.0, 1.0),
+            pucker: (self.pucker * gain).clamp(0.0, 1.0),
+            smile: (self.smile * gain).clamp(0.0, 1.0),
+            press: (self.press * gain).clamp(0.0, 1.0),
+        }
+    }
+
+    #[inline]
+    fn max_component(self) -> f32 {
+        self.jaw
+            .max(self.funnel)
+            .max(self.pucker)
+            .max(self.smile)
+            .max(self.press)
+    }
 }
 
 /// Computes a normalized `[0.0, 1.0]` RMS amplitude envelope from mono PCM samples.
@@ -268,11 +288,14 @@ pub enum Delivery {
 /// plus exact `0..=14` viseme spans locked to the same timeline clock.
 #[derive(Clone, Debug)]
 pub struct SpokenLine {
-    faces: Vec<Felt>,
-    spans: Vec<VisemeSpan>,
-    weights: Vec<VisemeWeights>,
-    prefix_max_end: Vec<f32>,
-    rms: Option<RmsEnvelope>,
+    person: u64,
+    faces: Arc<[Felt]>,
+    mouth: Arc<[FaceMuscleState]>,
+    sounds: Arc<[Sound]>,
+    spans: Arc<[VisemeSpan]>,
+    weights: Arc<[VisemeWeights]>,
+    prefix_max_end: Arc<[f32]>,
+    rms: Option<Arc<RmsEnvelope>>,
     delivery: Delivery,
     seconds: f32,
 }
@@ -315,11 +338,15 @@ impl SpokenLine {
             run = run.max(s.end_s);
             prefix_max_end.push(run);
         }
+        let faces = perform(&mouth, sounds, FPS, person);
         Self {
-            faces: perform(&mouth, sounds, FPS, person),
-            spans,
-            weights,
-            prefix_max_end,
+            person,
+            faces: Arc::from(faces),
+            mouth: Arc::from(mouth),
+            sounds: Arc::from(sounds),
+            spans: Arc::from(spans),
+            weights: Arc::from(weights),
+            prefix_max_end: Arc::from(prefix_max_end),
             rms: None,
             delivery: how,
             seconds,
@@ -335,12 +362,35 @@ impl SpokenLine {
         Some(Self::build(&parsed, spans, weights, how, person))
     }
 
+    /// Re-instantiates this parsed line (including cached viseme spans, weights,
+    /// mouth track, and attached RMS envelope) for another `person` seed without
+    /// re-parsing CSV text or re-evaluating the speech mouth model.
+    #[must_use]
+    pub fn with_person(&self, person: u64) -> Self {
+        if person == self.person {
+            return self.clone();
+        }
+        let faces = perform(&self.mouth, &self.sounds, FPS, person);
+        Self {
+            person,
+            faces: Arc::from(faces),
+            mouth: Arc::clone(&self.mouth),
+            sounds: Arc::clone(&self.sounds),
+            spans: Arc::clone(&self.spans),
+            weights: Arc::clone(&self.weights),
+            prefix_max_end: Arc::clone(&self.prefix_max_end),
+            rms: self.rms.as_ref().map(Arc::clone),
+            delivery: self.delivery,
+            seconds: self.seconds,
+        }
+    }
+
     /// Attaches a precomputed normalized `[0.0, 1.0]` RMS envelope sampled every `hop_s`.
     #[must_use]
     pub fn with_rms_envelope(mut self, hop_s: f32, values: Vec<f32>) -> Self {
         if hop_s.is_finite() && hop_s > 0.0 && !values.is_empty() {
             let clamped = values.into_iter().map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }).collect();
-            self.rms = Some(RmsEnvelope { hop_s, values: clamped });
+            self.rms = Some(Arc::new(RmsEnvelope { hop_s, values: clamped }));
         }
         self
     }
@@ -436,7 +486,7 @@ impl SpokenLine {
         if !start_s.is_finite() || !end_s.is_finite() || end_s <= start_s {
             return;
         }
-        for s in &self.spans {
+        for s in self.spans.iter() {
             if s.end_s <= start_s {
                 continue;
             }
@@ -600,6 +650,486 @@ impl<S: Send + Sync + 'static> NpcVoice<S> {
             _ => face,
         })
     }
+}
+
+/// Default fast attack time constant (s) for crisply opening on plosives/vowels.
+const STREAM_ATTACK_TAU_S: f32 = 0.028;
+/// Default natural release time constant (s) for closing without popping.
+const STREAM_RELEASE_TAU_S: f32 = 0.065;
+/// Automatic silence decay timeout (s) when no live viseme tick arrives.
+const STREAM_IDLE_TIMEOUT_S: f32 = 0.12;
+/// Activity floor above which a streaming voice counts as actively talking.
+const STREAM_SILENCE_EPS: f32 = 0.01;
+/// Sub-epsilon floor snapped to zero to eliminate denormal decay tails.
+const STREAM_SNAP_EPS: f32 = 1e-4;
+
+#[inline]
+fn asym_step(cur: f32, target: f32, alpha_atk: f32, alpha_rel: f32) -> f32 {
+    let alpha = if target > cur { alpha_atk } else { alpha_rel };
+    let next = (cur + (target - cur) * alpha).clamp(0.0, 1.0);
+    if target == 0.0 && next < STREAM_SNAP_EPS {
+        0.0
+    } else {
+        next
+    }
+}
+
+/// Zero-allocation real-time streaming lip-sync consumer (`#954`).
+///
+/// Consumes sample-locked `(epoch, phoneme_id, amp)` ticks compatible with
+/// `foreplay_audio::voice_stream::StreamViseme` without coupling `foreplay-persona`
+/// to `foreplay-audio`, applying asymmetric coarticulation (`28 ms` attack /
+/// `65 ms` release), monotonic wrapping-epoch barge-in reset (dropping stale
+/// pre-barge-in ticks), idle silence decay, and subtle brow/cheek prosody lift
+/// on loud vowels (`amp > 0.55`).
+#[derive(Clone, Debug, Component)]
+pub struct StreamingNpcVoice {
+    last_epoch: u64,
+    has_epoch: bool,
+    target_viseme: u8,
+    active_viseme: u8,
+    target_amp: f32,
+    current_amp: f32,
+    target_weights: VisemeWeights,
+    current_weights: VisemeWeights,
+    target_prosody: f32,
+    current_prosody: f32,
+    last_push_s: f64,
+    since_last_viseme_s: f32,
+    attack_tau_s: f32,
+    release_tau_s: f32,
+    idle_timeout_s: f32,
+}
+
+impl Default for StreamingNpcVoice {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StreamingNpcVoice {
+    /// Creates a new idle streaming lip-sync consumer with zero heap allocations.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            last_epoch: 0,
+            has_epoch: false,
+            target_viseme: 0,
+            active_viseme: 0,
+            target_amp: 0.0,
+            current_amp: 0.0,
+            target_weights: VisemeWeights {
+                jaw: 0.0,
+                funnel: 0.0,
+                pucker: 0.0,
+                smile: 0.0,
+                press: 0.0,
+            },
+            current_weights: VisemeWeights {
+                jaw: 0.0,
+                funnel: 0.0,
+                pucker: 0.0,
+                smile: 0.0,
+                press: 0.0,
+            },
+            target_prosody: 0.0,
+            current_prosody: 0.0,
+            last_push_s: 0.0,
+            since_last_viseme_s: STREAM_IDLE_TIMEOUT_S,
+            attack_tau_s: STREAM_ATTACK_TAU_S,
+            release_tau_s: STREAM_RELEASE_TAU_S,
+            idle_timeout_s: STREAM_IDLE_TIMEOUT_S,
+        }
+    }
+
+    /// Returns `true` when `epoch` lags behind `self.last_epoch` in wrapping
+    /// `u64` order (matching `foreplay_audio::voice_stream`'s `fetch_add(1)`
+    /// epoch counter), indicating a stale pre-barge-in tick or cancellation.
+    #[inline]
+    const fn is_stale_epoch(&self, epoch: u64) -> bool {
+        self.has_epoch
+            && epoch != self.last_epoch
+            && epoch.wrapping_sub(self.last_epoch) > (u64::MAX / 2)
+    }
+
+    /// Immediately cancels any active utterance and clears stale viseme state
+    /// for `new_epoch` so lips never exhibit ghost movement after interruption.
+    ///
+    /// Ignores stale `new_epoch` values behind `self.last_epoch` in wrapping
+    /// `u64` order so late cancellations cannot rewind the active epoch.
+    pub fn barge_in(&mut self, new_epoch: u64) {
+        if self.is_stale_epoch(new_epoch) {
+            return;
+        }
+        self.last_epoch = new_epoch;
+        self.has_epoch = true;
+        self.target_viseme = 0;
+        self.active_viseme = 0;
+        self.target_amp = 0.0;
+        self.current_amp = 0.0;
+        self.target_weights = VisemeWeights::default();
+        self.current_weights = VisemeWeights::default();
+        self.target_prosody = 0.0;
+        self.current_prosody = 0.0;
+        self.since_last_viseme_s = self.idle_timeout_s;
+    }
+
+    /// Feeds one live viseme tick `(epoch, phoneme_id, amp)` at `now_s`.
+    ///
+    /// Ignores non-finite `amp`/`now_s` cleanly, ignores stale pre-barge-in
+    /// epochs in wrapping `u64` order without touching state, clamps
+    /// `phoneme_id <= 14` and `amp` to `[0.0, 1.0]`, and triggers an instant
+    /// [`Self::barge_in`] reset whenever a genuinely newer epoch arrives.
+    /// Zero heap allocations.
+    pub fn push_viseme(&mut self, epoch: u64, phoneme_id: u8, amp: f32, now_s: f64) {
+        if !amp.is_finite() || !now_s.is_finite() || self.is_stale_epoch(epoch) {
+            return;
+        }
+        if self.has_epoch && epoch != self.last_epoch {
+            self.barge_in(epoch);
+        } else {
+            self.last_epoch = epoch;
+            self.has_epoch = true;
+        }
+        let id = phoneme_id.min(14);
+        let clean_amp = if id == 0 { 0.0 } else { amp.clamp(0.0, 1.0) };
+        self.target_viseme = id;
+        self.target_amp = clean_amp;
+        self.target_weights = VisemeWeights::for_viseme_id(id).scaled(clean_amp);
+        self.target_prosody = if (10..=14).contains(&id) && clean_amp > 0.55 {
+            ((clean_amp - 0.55) / 0.45).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if id > 0 && clean_amp > STREAM_SILENCE_EPS {
+            self.active_viseme = id;
+        }
+        self.last_push_s = now_s;
+        self.since_last_viseme_s = 0.0;
+    }
+
+    /// Advances the asymmetric coarticulation smoother by `dt_s` seconds and
+    /// returns the resulting `FACE_MUSCLE_CHANNELS` facial muscle state.
+    /// Zero heap allocations.
+    #[must_use]
+    pub fn step(&mut self, dt_s: f32) -> FaceMuscleState {
+        if dt_s.is_finite() && dt_s > 0.0 {
+            let dt = dt_s.min(1.0);
+            self.since_last_viseme_s = (self.since_last_viseme_s + dt).min(10.0);
+            if self.since_last_viseme_s >= self.idle_timeout_s {
+                self.target_viseme = 0;
+                self.target_amp = 0.0;
+                self.target_weights = VisemeWeights::default();
+                self.target_prosody = 0.0;
+            }
+            let alpha_atk = 1.0 - (-dt / self.attack_tau_s).exp();
+            let alpha_rel = 1.0 - (-dt / self.release_tau_s).exp();
+            self.current_weights = VisemeWeights {
+                jaw: asym_step(self.current_weights.jaw, self.target_weights.jaw, alpha_atk, alpha_rel),
+                funnel: asym_step(self.current_weights.funnel, self.target_weights.funnel, alpha_atk, alpha_rel),
+                pucker: asym_step(self.current_weights.pucker, self.target_weights.pucker, alpha_atk, alpha_rel),
+                smile: asym_step(self.current_weights.smile, self.target_weights.smile, alpha_atk, alpha_rel),
+                press: asym_step(self.current_weights.press, self.target_weights.press, alpha_atk, alpha_rel),
+            };
+            self.current_amp = asym_step(self.current_amp, self.target_amp, alpha_atk, alpha_rel);
+            self.current_prosody = asym_step(
+                self.current_prosody,
+                self.target_prosody,
+                (alpha_atk * 0.7).clamp(0.0, 1.0),
+                (alpha_rel * 0.7).clamp(0.0, 1.0),
+            );
+            if self.target_viseme != 0 && self.target_amp > STREAM_SILENCE_EPS {
+                self.active_viseme = self.target_viseme;
+            } else if !self.is_talking() {
+                self.active_viseme = 0;
+            }
+        }
+        self.to_face_muscle_state()
+    }
+
+    #[inline]
+    fn to_face_muscle_state(&self) -> FaceMuscleState {
+        let mut face = FaceMuscleState::neutral();
+        let w = self.current_weights;
+        let p = self.current_prosody;
+        let v = &mut face.values;
+        let inner_brow = (p * 0.22).clamp(0.0, 1.0);
+        let outer_brow = (p * 0.14).clamp(0.0, 1.0);
+        v[0] = inner_brow; // frontalis_inner_l
+        v[1] = inner_brow; // frontalis_inner_r
+        v[2] = outer_brow; // frontalis_outer_l
+        v[3] = outer_brow; // frontalis_outer_r
+        v[16] = w.smile; // zygomaticus_major_l
+        v[17] = w.smile; // zygomaticus_major_r
+        let risorius = (w.smile * 0.45).clamp(0.0, 1.0);
+        v[24] = risorius; // risorius_l
+        v[25] = risorius; // risorius_r
+        v[26] = w.pucker; // orbicularis_oris_l
+        v[27] = w.pucker; // orbicularis_oris_r
+        let cheek = (w.smile * 0.25 + p * 0.18).clamp(0.0, 1.0);
+        v[28] = cheek; // cheek_raiser_l
+        v[29] = cheek; // cheek_raiser_r
+        v[34] = w.funnel; // funnel_l
+        v[35] = w.funnel; // funnel_r
+        v[40] = w.press; // lip_press_l
+        v[41] = w.press; // lip_press_r
+        let seal = (w.press * 0.85).clamp(0.0, 1.0);
+        v[44] = seal; // lips_together_l
+        v[45] = seal; // lips_together_r
+        v[57] = w.jaw; // jaw_open
+        face
+    }
+
+    /// `true` while an active viseme or audible release tail is driving the face.
+    #[must_use]
+    pub fn is_talking(&self) -> bool {
+        self.target_amp > STREAM_SILENCE_EPS
+            || self.current_amp > STREAM_SILENCE_EPS
+            || self.current_weights.max_component() > STREAM_SILENCE_EPS
+    }
+
+    /// Currently active `0..=14` viseme ID (`0` when quiet).
+    #[must_use]
+    pub fn current_viseme(&self) -> u8 {
+        if self.is_talking() {
+            self.active_viseme
+        } else {
+            0
+        }
+    }
+
+    /// Current smoothed viseme articulation weights.
+    #[must_use]
+    pub const fn current_weights(&self) -> VisemeWeights {
+        self.current_weights
+    }
+
+    /// Most recent utterance epoch observed by this consumer.
+    #[must_use]
+    pub const fn last_epoch(&self) -> u64 {
+        self.last_epoch
+    }
+
+    /// Timestamp (s) of the most recent valid viseme tick received.
+    #[must_use]
+    pub const fn last_push_s(&self) -> f64 {
+        self.last_push_s
+    }
+}
+
+/// Grounded living-town speech cue categories for zero-LLM real-time dialogue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VoiceCue {
+    Greet,
+    Hurt,
+    Help,
+    Warn,
+    Gossip,
+    Mourn,
+    Sing,
+}
+
+#[inline]
+fn fold_latin(c: char) -> char {
+    match c {
+        'A'..='Z' => c.to_ascii_lowercase(),
+        'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'Á' | 'À' | 'Â' | 'Ä' | 'Ã' | 'Å' => 'a',
+        'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' | 'Ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' | 'Í' | 'Ì' | 'Î' | 'Ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'Ó' | 'Ò' | 'Ô' | 'Ö' | 'Õ' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' | 'Ú' | 'Ù' | 'Û' | 'Ü' => 'u',
+        'ñ' | 'Ñ' => 'n',
+        'ç' | 'Ç' => 's',
+        'ý' | 'ÿ' | 'Ý' | 'Ÿ' => 'y',
+        other => other,
+    }
+}
+
+/// Fast, zero-dependency English grapheme-digraph to canonical `0..=14`
+/// [`VisemeSpan`] timeline realizer.
+///
+/// Recognizes English digraphs (`th`, `sh`, `ch`, `ph`, `oo`, `ee`, `ou`, `ow`,
+/// `ai`, `ea`, plus `ng`/`ck`/`wh`/`aw`/`ay`), single letters, and punctuation
+/// pauses. Deterministic, finite, strictly monotonic (`start_s < end_s`), and
+/// clamps `words_per_sec` to `[1.0, 6.0]`.
+#[must_use]
+pub fn text_to_viseme_timeline(text: &str, words_per_sec: f32) -> Vec<VisemeSpan> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let wps = if words_per_sec.is_finite() {
+        f64::from(words_per_sec.clamp(1.0, 6.0))
+    } else {
+        3.0_f64
+    };
+    let base_s = (1.0 / (wps * 4.5)).max(0.02);
+    let mut spans: Vec<VisemeSpan> = Vec::with_capacity(trimmed.len().min(256));
+    let mut cursor = 0.0_f64;
+    let mut last_span_start = 0.0_f64;
+    let mut chars = trimmed.chars().map(fold_latin).peekable();
+
+    let push_span = |spans: &mut Vec<VisemeSpan>,
+                     cursor: &mut f64,
+                     last_span_start: &mut f64,
+                     dur: f64,
+                     phoneme_id: u8|
+     -> bool {
+        let next_cursor = *cursor + dur;
+        let start_s = *cursor as f32;
+        let end_s = next_cursor as f32;
+        if !start_s.is_finite() || !end_s.is_finite() || end_s <= start_s {
+            return false;
+        }
+        spans.push(VisemeSpan { start_s, end_s, phoneme_id });
+        *last_span_start = *cursor;
+        *cursor = next_cursor;
+        true
+    };
+
+    while let Some(c) = chars.next() {
+        let next = chars.peek().copied();
+        let digraph_id = match (c, next) {
+            ('t', Some('h')) => Some(3),
+            ('s', Some('h')) | ('c', Some('h')) => Some(6),
+            ('p', Some('h')) => Some(2),
+            ('o', Some('o')) | ('o', Some('u')) => Some(14),
+            ('e', Some('e')) | ('a', Some('i')) | ('e', Some('a')) | ('a', Some('y')) => Some(11),
+            ('o', Some('w')) => Some(13),
+            ('a', Some('w')) => Some(10),
+            ('n', Some('g')) => Some(8),
+            ('c', Some('k')) => Some(5),
+            ('w', Some('h')) => Some(9),
+            _ => None,
+        };
+        if let Some(id) = digraph_id {
+            chars.next();
+            let dur = if (10..=14).contains(&id) { base_s * 1.25 } else { base_s * 0.90 };
+            if !push_span(&mut spans, &mut cursor, &mut last_span_start, dur, id) {
+                break;
+            }
+            continue;
+        }
+
+        if c.is_ascii_lowercase() {
+            // Collapse doubled identical consonants (e.g. "ll", "tt", "ss").
+            let is_vowel = matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'y');
+            if !is_vowel && next == Some(c) {
+                chars.next();
+            }
+            let id = match c {
+                'a' => 10,
+                'b' | 'm' | 'p' => 1,
+                'c' => if matches!(chars.peek(), Some('e' | 'i' | 'y')) { 7 } else { 5 },
+                'd' | 'l' | 't' => 4,
+                'e' | 'i' => 12,
+                'f' | 'v' => 2,
+                'g' | 'h' | 'k' | 'q' | 'x' => 5,
+                'j' => 6,
+                'n' => 8,
+                'o' => 13,
+                'r' | 'w' => 9,
+                's' | 'z' => 7,
+                'u' => 14,
+                'y' => 11,
+                _ => 0,
+            };
+            let dur = if (10..=14).contains(&id) { base_s * 1.15 } else { base_s * 0.80 };
+            if !push_span(&mut spans, &mut cursor, &mut last_span_start, dur, id) {
+                break;
+            }
+            continue;
+        }
+
+        let pause_mult = match c {
+            '.' | '!' | '?' => 3.0_f64,
+            ',' | ';' | ':' | '—' => 1.8_f64,
+            '-' => 0.45_f64,
+            ch if ch.is_whitespace() => 0.45_f64,
+            _ => 0.0_f64,
+        };
+        if pause_mult > 0.0 && !spans.is_empty() {
+            let dur = base_s * pause_mult;
+            if let Some(last) = spans.last_mut()
+                && last.phoneme_id == 0
+            {
+                let cur_dur = cursor - last_span_start;
+                let merged_cursor = last_span_start + cur_dur.max(dur);
+                let merged_end = merged_cursor as f32;
+                if !merged_end.is_finite() || merged_end <= last.start_s {
+                    break;
+                }
+                last.end_s = merged_end;
+                cursor = merged_cursor;
+            } else if !push_span(&mut spans, &mut cursor, &mut last_span_start, dur, 0) {
+                break;
+            }
+        }
+    }
+
+    spans
+}
+
+/// Returns a grounded living-town line and its matching `0..=14` [`VisemeSpan`]
+/// timeline for `cue` and deterministic `seed`, ready to stream directly into
+/// a live contour synthesizer or out-of-process TTS sidecar.
+#[must_use]
+pub fn cue_phrase_and_timeline(cue: VoiceCue, seed: u64) -> (&'static str, Vec<VisemeSpan>) {
+    const GREET: [&str; 4] = [
+        "Good morning, neighbor.",
+        "Fair winds to you today.",
+        "Well met at the market.",
+        "Glad to see you back in town.",
+    ];
+    const HURT: [&str; 4] = [
+        "Ah, that stung!",
+        "Watch it, my ribs!",
+        "Ugh, I took a bad hit.",
+        "Ow, steady now, I'm bleeding.",
+    ];
+    const HELP: [&str; 4] = [
+        "Please, lend a hand here!",
+        "Someone help, right now!",
+        "Over here, I need a healer!",
+        "Hold on, pull me up!",
+    ];
+    const WARN: [&str; 4] = [
+        "Look out, step back!",
+        "Trouble down by the docks!",
+        "Careful, the bridge is slick.",
+        "Keep your guard up, stay sharp!",
+    ];
+    const GOSSIP: [&str; 4] = [
+        "Did you hear what the baker said?",
+        "Word is the ship arrived before dawn.",
+        "Keep it quiet, the mayor is furious.",
+        "They say the old mill ran all night.",
+    ];
+    const MOURN: [&str; 4] = [
+        "May they rest in quiet peace.",
+        "The hearth feels cold without them.",
+        "We will remember their kindness.",
+        "Gone too soon, fare thee well.",
+    ];
+    const SING: [&str; 4] = [
+        "Row the boat home through the silver tide.",
+        "Ooh, la la, the evening bells ring low.",
+        "Sail away, sail away, over the deep blue sea.",
+        "Moonlight shines upon the harbor stone.",
+    ];
+
+    let (pool, wps): (&[&'static str; 4], f32) = match cue {
+        VoiceCue::Greet => (&GREET, 3.0),
+        VoiceCue::Hurt => (&HURT, 3.5),
+        VoiceCue::Help => (&HELP, 3.4),
+        VoiceCue::Warn => (&WARN, 3.6),
+        VoiceCue::Gossip => (&GOSSIP, 3.1),
+        VoiceCue::Mourn => (&MOURN, 2.1),
+        VoiceCue::Sing => (&SING, 2.0),
+    };
+    let idx = (seed as usize) % pool.len();
+    let phrase = pool[idx];
+    (phrase, text_to_viseme_timeline(phrase, wps))
 }
 
 #[cfg(test)]
@@ -840,6 +1370,341 @@ mod tests {
             times_us[0], p50, p99, times_us[times_us.len() - 1]);
         if cfg!(not(debug_assertions)) {
             assert!(p99 < 4_500.0, "16-NPC persona p99={p99:.2}us exceeded 4500us");
+        }
+    }
+
+    #[test]
+    fn streaming_npc_voice_coarticulation_barge_in_sanitize_and_idle() {
+        let mut v = StreamingNpcVoice::new();
+        assert!(!v.is_talking());
+        assert_eq!(v.current_viseme(), 0);
+        assert_eq!(v.current_weights(), VisemeWeights::default());
+
+        // Loud open vowel AA (10): fast attack (~28ms) + brow/cheek prosody lift (amp > 0.55).
+        v.push_viseme(1, 10, 0.90, 0.0);
+        assert!(v.is_talking());
+        assert_eq!(v.current_viseme(), 10);
+        let after_atk = v.step(0.030);
+        let jaw_after_atk = after_atk.values[JAW];
+        let target_jaw = VisemeWeights::for_viseme_id(10).jaw * 0.90;
+        assert!(jaw_after_atk > target_jaw * 0.55, "attack too slow: jaw={jaw_after_atk}");
+        assert!(after_atk.values[0] > 0.02 && after_atk.values[28] > 0.01, "loud vowel should lift brow/cheek");
+        assert!(after_atk.values.iter().all(|x| x.is_finite()));
+
+        // NaN / Inf inputs are ignored cleanly without corrupting state; out-of-range clamps cleanly.
+        v.push_viseme(1, 10, f32::NAN, 0.03);
+        v.push_viseme(1, 10, 0.8, f64::NAN);
+        v.push_viseme(1, 10, f32::INFINITY, 0.04);
+        assert!(v.step(f32::NAN).values.iter().all(|x| x.is_finite()));
+        assert!(v.step(-0.1).values.iter().all(|x| x.is_finite()));
+        assert!((v.current_weights().jaw - jaw_after_atk).abs() < 1e-6);
+
+        // Out-of-range phoneme_id clamps to 14 (OU) and amp clamps to [0.0, 1.0].
+        v.push_viseme(1, 99, 3.5, 0.05);
+        assert_eq!(v.current_viseme(), 14);
+        let _ = v.step(0.08);
+        assert!(v.current_weights().pucker > 0.5);
+
+        // Measure release asymmetry: decay from peak toward silence is slower (~65ms) than attack (~28ms).
+        let mut atk_probe = StreamingNpcVoice::new();
+        atk_probe.push_viseme(1, 10, 1.0, 0.0);
+        let atk_frac = atk_probe.step(0.030).values[JAW] / VisemeWeights::for_viseme_id(10).jaw;
+
+        let mut rel_probe = StreamingNpcVoice::new();
+        rel_probe.push_viseme(1, 10, 1.0, 0.0);
+        for _ in 0..8 {
+            rel_probe.push_viseme(1, 10, 1.0, 0.0);
+            let _ = rel_probe.step(0.030);
+        }
+        let peak_jaw = rel_probe.current_weights().jaw;
+        rel_probe.push_viseme(1, 0, 0.0, 0.25);
+        let decayed_jaw = rel_probe.step(0.030).values[JAW];
+        let rel_frac = (peak_jaw - decayed_jaw) / peak_jaw;
+        assert!(atk_frac > rel_frac + 0.15, "expected fast attack ({atk_frac:.3}) > slower release ({rel_frac:.3})");
+
+        // Explicit barge_in resets stale viseme state immediately with zero ghost movement.
+        v.barge_in(2);
+        assert!(!v.is_talking());
+        assert_eq!(v.current_viseme(), 0);
+        assert_eq!(v.current_weights(), VisemeWeights::default());
+        assert_eq!(v.last_epoch(), 2);
+        assert_eq!(v.step(0.016), FaceMuscleState::neutral());
+
+        // Implicit epoch mismatch inside push_viseme clears prior AA jaw immediately before new PP press.
+        v.push_viseme(2, 10, 1.0, 0.30);
+        for _ in 0..5 {
+            v.push_viseme(2, 10, 1.0, 0.30);
+            let _ = v.step(0.020);
+        }
+        assert!(v.current_weights().jaw > 0.55);
+        v.push_viseme(3, 1, 0.8, 0.40);
+        let after_epoch_switch = v.step(0.016);
+        assert_eq!(after_epoch_switch.values[JAW], 0.0, "stale AA jaw must not ghost across epoch change");
+        assert!(after_epoch_switch.values[40] > 0.15, "new PP lip_press must engage immediately");
+
+        // Automatic idle timeout decay (0.12s without new viseme) settles to full silence.
+        for _ in 0..50 {
+            let f = v.step(0.020);
+            assert!(f.values.iter().all(|x| x.is_finite()));
+        }
+        assert!(!v.is_talking(), "voice must decay to silence after idle_timeout_s");
+        assert_eq!(v.current_viseme(), 0);
+        assert_eq!(v.step(0.020), FaceMuscleState::neutral());
+    }
+
+    #[test]
+    fn streaming_npc_voice_ignores_stale_pre_barge_in_epochs() {
+        let mut v = StreamingNpcVoice::new();
+        v.push_viseme(1, 10, 0.9, 0.0);
+        let opened = v.step(0.030);
+        assert!(v.is_talking());
+        assert!(opened.values[JAW] > 0.3);
+
+        // Barge in to epoch 2, then deliver a late in-flight viseme from epoch 1.
+        v.barge_in(2);
+        assert_eq!(v.last_epoch(), 2);
+        assert!(!v.is_talking());
+
+        v.push_viseme(1, 10, 0.9, 0.05);
+        assert_eq!(v.last_epoch(), 2, "stale epoch 1 must not rewind last_epoch");
+        assert!(!v.is_talking(), "stale epoch 1 must not re-activate talking");
+        assert_eq!(v.current_viseme(), 0);
+        assert_eq!(v.current_weights(), VisemeWeights::default());
+        assert_eq!(v.last_push_s(), 0.0, "stale epoch 1 must not touch last_push_s");
+        assert_eq!(v.step(0.016).values[JAW], 0.0, "stale epoch 1 must produce zero ghost jaw opening");
+
+        // Active viseme on epoch 2 succeeds; stale barge_in(1) must be ignored.
+        v.push_viseme(2, 11, 0.8, 0.10);
+        assert_eq!(v.last_epoch(), 2);
+        assert!(v.is_talking());
+        assert_eq!(v.current_viseme(), 11);
+        let smiling = v.step(0.030);
+        assert!(smiling.values[16] > 0.2, "epoch 2 EE viseme must drive smile");
+
+        v.barge_in(1);
+        assert_eq!(v.last_epoch(), 2, "stale barge_in(1) must not rewind epoch");
+        assert!(v.is_talking(), "stale barge_in(1) must not cancel epoch 2");
+        assert_eq!(v.current_viseme(), 11);
+
+        // Wrap-around across u64::MAX -> 0 -> 1 matches voice_stream's fetch_add(1).
+        let mut wrap = StreamingNpcVoice::new();
+        wrap.push_viseme(u64::MAX, 10, 0.9, 1.0);
+        assert_eq!(wrap.last_epoch(), u64::MAX);
+        assert!(wrap.is_talking());
+        assert_eq!(wrap.current_viseme(), 10);
+
+        // Stale u64::MAX - 1 is ignored.
+        wrap.push_viseme(u64::MAX - 1, 1, 0.8, 1.02);
+        assert_eq!(wrap.last_epoch(), u64::MAX);
+        assert_eq!(wrap.current_viseme(), 10);
+
+        // Wrapping barge-in u64::MAX -> 0 succeeds; late u64::MAX is ignored.
+        wrap.barge_in(0);
+        assert_eq!(wrap.last_epoch(), 0);
+        assert!(!wrap.is_talking());
+        wrap.push_viseme(u64::MAX, 10, 0.9, 1.05);
+        assert_eq!(wrap.last_epoch(), 0, "late u64::MAX must not rewind wrapped epoch 0");
+        assert!(!wrap.is_talking());
+        assert_eq!(wrap.step(0.016).values[JAW], 0.0);
+
+        // Live viseme on wrapped epoch 0 succeeds, then advances cleanly 0 -> 1.
+        wrap.push_viseme(0, 11, 0.8, 1.10);
+        assert_eq!(wrap.last_epoch(), 0);
+        assert!(wrap.is_talking());
+        assert_eq!(wrap.current_viseme(), 11);
+
+        wrap.push_viseme(1, 13, 0.85, 1.15);
+        assert_eq!(wrap.last_epoch(), 1);
+        assert!(wrap.is_talking());
+        assert_eq!(wrap.current_viseme(), 13);
+
+        // Stale 0 and u64::MAX after advancing to 1 are both ignored.
+        wrap.push_viseme(0, 10, 0.9, 1.20);
+        wrap.push_viseme(u64::MAX, 10, 0.9, 1.21);
+        wrap.barge_in(0);
+        assert_eq!(wrap.last_epoch(), 1);
+        assert!(wrap.is_talking());
+        assert_eq!(wrap.current_viseme(), 13);
+    }
+
+    #[test]
+    fn text_to_viseme_timeline_long_string_strict_monotonic_and_valid_ids() {
+        let long_text = "The quick brown fox jumps over the lazy dog, shouting loudly! ".repeat(500);
+        assert!(long_text.len() > 30_000);
+        let spans = text_to_viseme_timeline(&long_text, 6.0);
+        assert!(spans.len() > 10_000, "expected >10k spans, got {}", spans.len());
+        let mut prev_end = 0.0_f32;
+        for (i, s) in spans.iter().enumerate() {
+            assert!(s.start_s.is_finite() && s.end_s.is_finite(), "span {i} non-finite: {s:?}");
+            assert!(s.end_s > s.start_s, "span {i} not strictly positive: {s:?}");
+            assert!(s.start_s >= prev_end, "span {i} regressed: start={} prev_end={prev_end}", s.start_s);
+            assert!(s.phoneme_id <= 14, "span {i} invalid viseme_id={}", s.phoneme_id);
+            prev_end = s.end_s;
+        }
+        assert!(prev_end > 500.0, "expected long timeline >500s, got {prev_end}");
+    }
+
+    #[test]
+    fn text_to_viseme_timeline_digraphs_pauses_and_edge_cases() {
+        assert!(text_to_viseme_timeline("", 3.0).is_empty());
+        assert!(text_to_viseme_timeline("   ...  ", 3.0).is_empty());
+
+        let cases = [
+            ("th", 3u8),
+            ("sh", 6),
+            ("ch", 6),
+            ("ph", 2),
+            ("oo", 14),
+            ("ee", 11),
+            ("ou", 14),
+            ("ow", 13),
+            ("ai", 11),
+            ("ea", 11),
+        ];
+        for (digraph, expected) in cases {
+            let spans = text_to_viseme_timeline(digraph, 3.0);
+            assert_eq!(spans.len(), 1, "digraph={digraph} spans={spans:?}");
+            assert_eq!(spans[0].phoneme_id, expected, "digraph={digraph}");
+            assert!(spans[0].start_s < spans[0].end_s);
+        }
+
+        // Punctuation pauses, non-ASCII folding, emoji resilience, and strict monotonic bounds.
+        let spans = text_to_viseme_timeline("Hello, café! 🌊", f32::NAN);
+        assert!(!spans.is_empty());
+        let mut prev_end = 0.0_f32;
+        let mut comma_pause = 0.0_f32;
+        let mut end_pause = 0.0_f32;
+        for (i, s) in spans.iter().enumerate() {
+            assert!(s.start_s.is_finite() && s.end_s.is_finite());
+            assert!(s.start_s < s.end_s, "span {i} non-positive: {s:?}");
+            assert!(s.start_s >= prev_end - 1e-6, "span {i} non-monotonic");
+            assert!(s.phoneme_id <= 14);
+            if s.phoneme_id == 0 {
+                if i + 1 == spans.len() {
+                    end_pause = s.end_s - s.start_s;
+                } else {
+                    comma_pause = comma_pause.max(s.end_s - s.start_s);
+                }
+            }
+            prev_end = s.end_s;
+        }
+        assert!(comma_pause > 0.0 && end_pause > comma_pause, "comma={comma_pause} end={end_pause}");
+
+        // words_per_sec clamps safely to [1.0, 6.0].
+        let slow = text_to_viseme_timeline("Good morning", 0.01);
+        let clamped_slow = text_to_viseme_timeline("Good morning", 1.0);
+        let fast = text_to_viseme_timeline("Good morning", 99.0);
+        let clamped_fast = text_to_viseme_timeline("Good morning", 6.0);
+        assert_eq!(slow, clamped_slow);
+        assert_eq!(fast, clamped_fast);
+        assert!(clamped_slow.last().unwrap().end_s > clamped_fast.last().unwrap().end_s * 5.0);
+    }
+
+    #[test]
+    fn cue_phrase_and_timeline_covers_all_seven_cues() {
+        let cues = [
+            VoiceCue::Greet,
+            VoiceCue::Hurt,
+            VoiceCue::Help,
+            VoiceCue::Warn,
+            VoiceCue::Gossip,
+            VoiceCue::Mourn,
+            VoiceCue::Sing,
+        ];
+        for cue in cues {
+            for seed in 0..4u64 {
+                let (phrase, spans) = cue_phrase_and_timeline(cue, seed);
+                assert!(!phrase.is_empty(), "{cue:?} seed={seed}");
+                assert!(!spans.is_empty(), "{cue:?} seed={seed} phrase={phrase}");
+                let mut prev = 0.0_f32;
+                for s in &spans {
+                    assert!(s.start_s.is_finite() && s.end_s.is_finite());
+                    assert!(s.start_s < s.end_s && s.start_s >= prev - 1e-6);
+                    assert!(s.phoneme_id <= 14);
+                    prev = s.end_s;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn spoken_line_with_person_matches_fresh_parse_without_reparse() {
+        let csv = "sound,start_s,end_s,viseme_id,jaw,funnel,pucker,smile,press\n\
+                   sil,0.0,0.2,0,0.0,0.0,0.0,0.0,0.0\n\
+                   M,0.2,0.35,1,0.0,0.0,0.0,0.0,0.85\n\
+                   AA1,0.35,0.85,10,0.75,0.1,0.0,0.0,0.0\n\
+                   OW1,0.85,1.25,13,0.4,0.7,0.6,0.0,0.0\n";
+        let env: Vec<f32> = (0..125).map(|i| (i as f32 / 124.0).clamp(0.0, 1.0)).collect();
+        let template = SpokenLine::read(csv, Delivery::Said, 7)
+            .unwrap()
+            .with_rms_envelope(0.01, env.clone());
+        let cloned_same = template.with_person(7);
+        let instantiated = template.with_person(42);
+        let fresh = SpokenLine::read(csv, Delivery::Said, 42)
+            .unwrap()
+            .with_rms_envelope(0.01, env);
+
+        assert_eq!(instantiated.delivery(), fresh.delivery());
+        assert_eq!(instantiated.seconds(), fresh.seconds());
+        assert_eq!(instantiated.viseme_spans(), fresh.viseme_spans());
+        assert_eq!(cloned_same.at(0.5).face.values, template.at(0.5).face.values);
+
+        let mut gaze_diff = 0.0_f32;
+        for step in 0..140 {
+            let t = step as f32 * 0.01;
+            assert_eq!(instantiated.viseme_at(t), fresh.viseme_at(t));
+            assert_eq!(instantiated.viseme_weights_at(t), fresh.viseme_weights_at(t));
+            assert!((instantiated.amplitude_at(t) - fresh.amplitude_at(t)).abs() < 1e-6);
+            let a = instantiated.at(t);
+            let b = fresh.at(t);
+            assert_eq!(a.face.values, b.face.values, "face mismatch at t={t}");
+            assert_eq!(a.head, b.head, "head mismatch at t={t}");
+            gaze_diff = gaze_diff.max((a.face.values[EYES] - template.at(t).face.values[EYES]).abs());
+        }
+        assert!(gaze_diff > 1e-3, "different person seeds should produce distinct eye gaze");
+    }
+
+    #[test]
+    fn bench_16_streaming_npc_voices_under_2us_p50() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let mut npcs: Vec<StreamingNpcVoice> = (0..16).map(|_| StreamingNpcVoice::new()).collect();
+        let dt = 1.0_f32 / 120.0;
+        // Warmup caches & branch predictors.
+        for frame in 0..200usize {
+            let now_s = frame as f64 * f64::from(dt);
+            for (idx, npc) in npcs.iter_mut().enumerate() {
+                if frame % 3 == 0 {
+                    let id = ((frame + idx) % 15) as u8;
+                    npc.push_viseme(1, id, 0.75, now_s);
+                }
+                black_box(npc.step(dt));
+            }
+        }
+        let mut times_us = Vec::with_capacity(2000);
+        for frame in 0..2000usize {
+            let now_s = (frame + 200) as f64 * f64::from(dt);
+            let t0 = Instant::now();
+            for (idx, npc) in npcs.iter_mut().enumerate() {
+                if frame % 3 == 0 {
+                    let id = ((frame + idx) % 15) as u8;
+                    let amp = 0.2 + 0.75 * (((frame + idx) % 7) as f32 / 6.0);
+                    npc.push_viseme(1, id, amp, now_s);
+                }
+                black_box(npc.step(dt));
+            }
+            times_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        times_us.sort_by(f64::total_cmp);
+        let min = times_us[0];
+        let p50 = times_us[times_us.len() / 2];
+        let p99 = times_us[(times_us.len() * 99) / 100];
+        println!(
+            "16-NPC StreamingNpcVoice update: min={min:.3}us p50={p50:.3}us p99={p99:.3}us"
+        );
+        if cfg!(not(debug_assertions)) {
+            assert!(p50 < 2.0, "16-NPC StreamingNpcVoice p50={p50:.3}us exceeded 2.0us");
         }
     }
 }

@@ -18,6 +18,7 @@ pub mod spatial3d;
 pub mod train_voice;
 pub mod timeline;
 pub mod voice_stream;
+pub mod voice_wire;
 
 pub use acoustic_raytrace::{
     AcousticEnvironmentSample, AcousticFilterParams, AcousticRaytraceMixer,
@@ -67,6 +68,12 @@ pub use timeline::{AudioClip, AudioTimeline, AudioTimelineTrack, SAMPLE_RATE};
 pub use voice_stream::{
     DEFAULT_RING_FRAMES, MAX_FRAME_VISEMES, PoppedVoiceFrame, StreamViseme, VOICE_FRAME_SAMPLES,
     VoiceStreamConsumer, VoiceStreamPool, VoiceStreamProducer, voice_stream_channel,
+};
+pub use voice_wire::{
+    LiveContourCursor, LiveContourStreamer, SidecarVoiceConfig, SidecarVoiceRequest,
+    SidecarVoiceTransport, VOICE_WIRE_CHECKSUM_BYTES, VOICE_WIRE_HEADER_BYTES, VOICE_WIRE_MAGIC,
+    VOICE_WIRE_VERSION, VOICE_WIRE_VISEME_BYTES, VoiceStreamCache, VoiceWireCodec, VoiceWireError,
+    decode_frame_from_reader, encode_frame, stream_wire_into_producer, voice_cache_key,
 };
 
 use std::collections::BTreeMap;
