@@ -27,7 +27,13 @@ use crate::wgpu_backend::{RenderHardwareError, WgpuRenderDevice};
 
 mod gaussian_air;
 
-pub use gaussian_air::{GaussianAirForcing, GaussianAirOptics, GaussianAirTransport};
+pub use gaussian_air::{
+    GAUSSIAN_AIR_WGSL, GAUSSIAN_AIR_WGSL_MAX_SORTED_HITS, GAUSSIAN_AIR_SUPPORT_SIGMA,
+    GaussianAirBatchStats, GaussianAirForcing, GaussianAirLight, GaussianAirOptics,
+    GaussianAirPacketGpu, GaussianAirRay, GaussianAirRayGpu, GaussianAirTransport,
+    GaussianAirUniforms, MAX_HG_ANISOTROPY, MAX_SORTED_HITS_PER_RAY,
+    eval_gaussian_air_ray_batch, henyey_greenstein_phase,
+};
 
 /// Maximum stateless precipitation particle instances rendered in a single GPU draw call.
 pub const MAX_STATELESS_PRECIP_PARTICLES: u32 = 100_000;

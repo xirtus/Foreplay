@@ -67,6 +67,10 @@ impl Clothes {
             dressed.step(&person.pose(&pose).expect("pose"), 1.0 / 60.0);
         }
         for (i, g) in set.iter().enumerate() {
+            // A cuff with elastic grips the ankle, also when the wearer is upside down.
+            if g.name == "sweatpants" {
+                dressed.strap(i);
+            }
             if g.name == "ski jacket" {
                 if set.iter().any(|g| g.name == "snow pants") { dressed.strap_cuffs(i) } else { dressed.strap(i) }
             }

@@ -1194,21 +1194,28 @@ const NATURAL_SEEDS: [u64; NATURAL.len()] = [3, 5, 8, 12];
 const NEARER_HER: &[(&str, f32)] = &[("eye_long", -0.6), ("eye_scale", -0.25), ("jaw_width", 0.55)];
 const NEARER_HIM: &[(&str, f32)] = &[("eye_long", -0.5), ("eye_scale", -0.2)];
 
-/// The named sets of ready people, ordered oldest → newest so the last entry
-/// is always the newest face set. That is `"genny"`, the regular people of our
-/// games. `"characters"`, made like them but with features you remember, is
-/// there to be picked or mixed in and never comes by default. The sets before
-/// are kept as the "caveman pack".
-pub static CAST_SETS: [(&str, &[CastMember]); 9] = [
+/// Visible cast sets for pickers (`foreplay-face-studio` shelf), ordered oldest → newest so the
+/// last entry is always the newest face set: `"genny"`, the regular people of our games.
+/// `"characters"`, made like them but with features you remember, is there to
+/// be picked or mixed in and never comes by default. `"cavepeople"` stays as
+/// the "caveman pack". Intermediate waves live in [`LEGACY_CAST_SETS`] so saved
+/// drafts and lookup helpers keep resolving with zero data loss.
+pub static CAST_SETS: [(&str, &[CastMember]); 3] = [
     ("cavepeople", &CAVEPEOPLE),
+    ("characters", &CHARACTERS),
+    ("genny", &GENNY),
+];
+
+/// Intermediate cast sets kept out of the visible picker ([`CAST_SETS`]) while
+/// remaining resolvable through [`all_cast`], [`cast_member`], and
+/// [`cast_member_latest`] so existing saves, scenes, and tests keep working.
+pub static LEGACY_CAST_SETS: [(&str, &[CastMember]); 6] = [
     ("first real", &FIRST_REAL),
     ("real", &REAL),
     ("v3", &V3),
     ("natural", &NATURAL),
     ("eighth wave", &EIGHTH_WAVE),
     ("lifelike", &LIFELIKE),
-    ("characters", &CHARACTERS),
-    ("genny", &GENNY),
 ];
 
 /// Whether a set in [`CAST_SETS`] is one of the earlier ones, from before our
@@ -1250,9 +1257,13 @@ pub fn measured_cast() -> impl Iterator<Item = &'static CastMember> {
     GENNY.iter().chain(&CHARACTERS)
 }
 
-/// Everyone in every set.
+/// Everyone in every set (visible [`CAST_SETS`] and [`LEGACY_CAST_SETS`]).
 pub fn all_cast() -> impl Iterator<Item = &'static CastMember> {
-    CAST_SETS.iter().flat_map(|(_, set)| set.iter())
+    CAST_SETS[..1]
+        .iter()
+        .chain(&LEGACY_CAST_SETS)
+        .chain(&CAST_SETS[1..])
+        .flat_map(|(_, set)| set.iter())
 }
 
 /// Finds a cast member by name, ignoring case.
@@ -1263,13 +1274,18 @@ pub fn cast_member(name: &str) -> Option<&'static CastMember> {
 
 /// Finds a cast member by name preferring the newest face set first.
 ///
-/// Searches [`CAST_SETS`] from newest to oldest, and if a caller asks for an
-/// un-versioned woman from `first real`/`real` (e.g. `"Sky"`), upgrades to her
-/// newer `"Sky v3"` entry when present.
+/// Searches visible and legacy cast sets from newest to oldest, and if a caller
+/// asks for an un-versioned woman from `first real`/`real` (e.g. `"Sky"`),
+/// upgrades to her newer `"Sky v3"` entry when present.
 #[must_use]
 pub fn cast_member_latest(name: &str) -> Option<&'static CastMember> {
     let v3_candidate = format!("{name}{V3_NAME}");
-    for (_, set) in CAST_SETS.iter().rev() {
+    let newest_first = CAST_SETS[1..]
+        .iter()
+        .rev()
+        .chain(LEGACY_CAST_SETS.iter().rev())
+        .chain(CAST_SETS[..1].iter().rev());
+    for (_, set) in newest_first {
         if let Some(m) = set
             .iter()
             .find(|c| c.name.eq_ignore_ascii_case(&v3_candidate))
@@ -1597,5 +1613,19 @@ mod tests {
         );
         assert_eq!(cast_member_latest("Sky").map(|m| m.name), Some("Sky v3"));
         assert_eq!(cast_member_latest("Elowen").map(|m| m.name), Some("Elowen"));
+    }
+
+    #[test]
+    fn visible_cast_sets_trimmed_while_legacy_lookups_preserved() {
+        let visible: Vec<&str> = CAST_SETS.iter().map(|s| s.0).collect();
+        assert_eq!(visible, vec!["cavepeople", "characters", "genny"]);
+        let legacy: Vec<&str> = LEGACY_CAST_SETS.iter().map(|s| s.0).collect();
+        assert_eq!(
+            legacy,
+            vec!["first real", "real", "v3", "natural", "eighth wave", "lifelike"]
+        );
+        for name in ["Iris", "Nova", "Sky v3", "Luca natural", "Elowen"] {
+            assert!(cast_member(name).is_some(), "legacy preset `{name}` must still resolve");
+        }
     }
 }

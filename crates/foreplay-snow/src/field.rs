@@ -940,6 +940,17 @@ impl Field {
         }
         1
     }
+    /// Render texture `.w` channel: positive liquid fraction, negative refrozen crust fraction.
+    #[inline(always)]
+    pub(crate) fn wet_channel(&self, k: usize) -> f32 {
+        if !self.liq.is_empty() && self.liq[k] > 0.0 {
+            self.liq[k]
+        } else if !self.ice.is_empty() {
+            -self.ice[k]
+        } else {
+            0.0
+        }
+    }
     /// Uniform snowfall in kg/m2 on a few random tiles per call, so the trails slowly soften.
     pub fn snowfall(&mut self, kg_m2: f32, rng: &mut Rng, tiles: usize) {
         let Grid { gn, nt, .. } = self.g;
@@ -960,6 +971,233 @@ impl Field {
             }
             self.dirty[t] = 1;
         }
+    }
+    /// 5-tap upwind horizon shelter factor (Winstral-style slope along `(-ux, -uz)` upwind ray).
+    fn lee_shelter(&self, i: usize, j: usize, ux: f32, uz: f32, wind_k: f32) -> f32 {
+        const TAPS: [f32; 5] = [0.06, 0.12, 0.24, 0.48, 0.80];
+        let Grid { gn, cell, .. } = self.g;
+        let y0 = self.ground[j * gn + i] + self.h[j * gn + i];
+        let (mut sum_s, mut max_s) = (0.0f32, -1.0f32);
+        for (ti, &base_d) in TAPS.iter().enumerate() {
+            let d = base_d.max(cell * (ti + 1) as f32);
+            let si = (i as f32 + ux * d / cell)
+                .round()
+                .clamp(0.0, (gn - 1) as f32) as usize;
+            let sj = (j as f32 + uz * d / cell)
+                .round()
+                .clamp(0.0, (gn - 1) as f32) as usize;
+            let sk = sj * gn + si;
+            let s = clamp((self.ground[sk] + self.h[sk] - y0) / d, -1.0, 2.0);
+            sum_s += s;
+            max_s = max_s.max(s);
+        }
+        let occ = 0.5 * (sum_s * 0.2) + 0.5 * max_s;
+        clamp(1.0 + 3.0 * wind_k * occ, 0.25, 4.0)
+    }
+    /// Mass-conserving snowfall in kg/m2 (field average) with 5-tap upwind lee-shelter weighting.
+    /// `wind` is horizontal velocity `[wx, wz]` in m/s blowing toward `(wx, wz)`. When `tiles >= nt * nt`,
+    /// every tile is swept once; otherwise `tiles` random tiles are chosen. Zero wind keeps the
+    /// uniform noise pattern of [`Self::snowfall`] while strictly conserving mass. Returns exact kg added.
+    pub fn snowfall_wind(
+        &mut self,
+        kg_m2: f32,
+        rng: &mut Rng,
+        tiles: usize,
+        wind: [f32; 2],
+    ) -> f64 {
+        if !kg_m2.is_finite() || kg_m2 <= 0.0 || tiles == 0 {
+            return 0.0;
+        }
+        let Grid { gn, nt, area, .. } = self.g;
+        let n_tiles = nt * nt;
+        if n_tiles == 0 {
+            return 0.0;
+        }
+        let picked: Vec<usize> = if tiles >= n_tiles {
+            (0..n_tiles).collect()
+        } else {
+            (0..tiles).map(|_| rng.u() as usize % n_tiles).collect()
+        };
+        let speed2 = wind[0] * wind[0] + wind[1] * wind[1];
+        let (use_wind, ux, uz, wind_k) = if speed2.is_finite() && speed2 > 1e-8 {
+            let speed = speed2.sqrt();
+            (
+                true,
+                -wind[0] / speed,
+                -wind[1] / speed,
+                clamp(speed / 4.0, 0.0, 1.0),
+            )
+        } else {
+            (false, 0.0, 0.0, 0.0)
+        };
+        let mut weights = vec![0.0f32; picked.len() * TILE * TILE];
+        let mut w_sum = 0.0f64;
+        for (p_idx, &t) in picked.iter().enumerate() {
+            let (ti, tj) = (t % nt, t / nt);
+            let base = p_idx * TILE * TILE;
+            for j in tj * TILE..(tj + 1) * TILE {
+                for i in ti * TILE..(ti + 1) * TILE {
+                    let shelter = if use_wind {
+                        self.lee_shelter(i, j, ux, uz, wind_k)
+                    } else {
+                        1.0
+                    };
+                    let w = (0.5 + h2(i as i32, j as i32)) * shelter;
+                    weights[base + (j - tj * TILE) * TILE + (i - ti * TILE)] = w;
+                    w_sum += w as f64;
+                }
+            }
+        }
+        if w_sum <= 0.0 {
+            return 0.0;
+        }
+        let rho = (props(self.temp).fresh_rho * 0.8) as f64;
+        let total_kg_m2 = kg_m2 as f64 * (gn * gn) as f64;
+        let area64 = area as f64;
+        let mut added = 0.0f64;
+        for (p_idx, &t) in picked.iter().enumerate() {
+            let (ti, tj) = (t % nt, t / nt);
+            let base = p_idx * TILE * TILE;
+            for j in tj * TILE..(tj + 1) * TILE {
+                for i in ti * TILE..(ti + 1) * TILE {
+                    let k = j * gn + i;
+                    let w = weights[base + (j - tj * TILE) * TILE + (i - ti * TILE)] as f64;
+                    let dm_m2 = total_kg_m2 * (w / w_sum);
+                    let dh = dm_m2 / rho;
+                    let h0 = self.h[k] as f64;
+                    let m0 = h0 * self.rho[k] as f64;
+                    let nh = h0 + dh;
+                    if nh > 0.0 {
+                        let r1 = ((m0 + dm_m2) / nh) as f32;
+                        let h1 = nh as f32;
+                        added += (h1 as f64 * r1 as f64 - m0) * area64;
+                        self.rho[k] = r1;
+                        self.h[k] = h1;
+                        self.loose[k] *= 0.98;
+                    }
+                }
+            }
+            self.dirty[t] = 1;
+        }
+        added
+    }
+}
+
+/// Signed IEEE-754 binary16 encoding; NaN and magnitudes below the smallest normal half become zero,
+/// and finite rounding saturates at ±65504.0 (`0x7bff` / `0xfbff`).
+pub(crate) fn half(x: f32) -> u16 {
+    if x.is_nan() {
+        return 0;
+    }
+    let sign = ((x.to_bits() >> 16) & 0x8000) as u16;
+    let b = x.abs().to_bits();
+    let e = (b >> 23) as i32 - 112;
+    if e <= 0 {
+        0
+    } else {
+        let mag = (((e as u32) << 10) | ((b >> 13) & 0x3ff)).min(0x7bff) + ((b >> 12) & 1);
+        sign | mag.min(0x7bff) as u16
+    }
+}
+
+/// Half-open texel rectangle `[x0, x1) × [y0, y1)` inside a square heightfield of side `gn`.
+#[cfg(any(feature = "render", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DirtyRect {
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
+}
+#[cfg(any(feature = "render", test))]
+impl DirtyRect {
+    pub(crate) fn width(self) -> u32 {
+        self.x1.saturating_sub(self.x0)
+    }
+    pub(crate) fn height(self) -> u32 {
+        self.y1.saturating_sub(self.y0)
+    }
+    fn touches(self, other: Self) -> bool {
+        self.x0 <= other.x1 && other.x0 <= self.x1 && self.y0 <= other.y1 && other.y0 <= self.y1
+    }
+    fn union(self, other: Self) -> Self {
+        DirtyRect {
+            x0: self.x0.min(other.x0),
+            y0: self.y0.min(other.y0),
+            x1: self.x1.max(other.x1),
+            y1: self.y1.max(other.y1),
+        }
+    }
+}
+
+#[cfg(any(feature = "render", test))]
+pub(crate) const MAX_LG_RECTS: usize = 16;
+
+/// Expand modified heightfield runs `[x, y, w, h]` to cover every texel whose directional
+/// shadow (up to `reach` m along `sun`) or ambient cavity (radius `0.25` m) can change.
+#[cfg(any(feature = "render", test))]
+pub(crate) fn expand_light_rects(
+    runs: &[[u32; 4]],
+    gn: usize,
+    cell: f32,
+    sun: [f32; 3],
+    reach: f32,
+) -> Vec<DirtyRect> {
+    if runs.is_empty() || gn == 0 || !cell.is_finite() || cell <= 0.0 {
+        return vec![];
+    }
+    let reach = if reach.is_finite() {
+        reach.max(0.0)
+    } else {
+        0.0
+    };
+    let max_g = gn as isize;
+    let ao_pad = (0.25 / cell).ceil() as isize + 1;
+    let sx = -sun[0] * reach / cell;
+    let sz = -sun[2] * reach / cell;
+    let px0 = ((sx.floor() as isize).min(0) - 1).min(-ao_pad);
+    let px1 = ((sx.ceil() as isize).max(0) + 1).max(ao_pad);
+    let pz0 = ((sz.floor() as isize).min(0) - 1).min(-ao_pad);
+    let pz1 = ((sz.ceil() as isize).max(0) + 1).max(ao_pad);
+
+    let mut rects: Vec<DirtyRect> = Vec::with_capacity(runs.len());
+    for &[x, y, w, h] in runs {
+        if w == 0 || h == 0 {
+            continue;
+        }
+        let x0 = (x as isize + px0).clamp(0, max_g) as u32;
+        let y0 = (y as isize + pz0).clamp(0, max_g) as u32;
+        let x1 = ((x + w) as isize + px1).clamp(0, max_g) as u32;
+        let y1 = ((y + h) as isize + pz1).clamp(0, max_g) as u32;
+        if x0 < x1 && y0 < y1 {
+            rects.push(DirtyRect { x0, y0, x1, y1 });
+        }
+    }
+    let mut i = 0;
+    while i < rects.len() {
+        let mut merged = false;
+        let mut j = i + 1;
+        while j < rects.len() {
+            if rects[i].touches(rects[j]) {
+                rects[i] = rects[i].union(rects[j]);
+                rects.swap_remove(j);
+                merged = true;
+            } else {
+                j += 1;
+            }
+        }
+        if !merged {
+            i += 1;
+        }
+    }
+    if rects.len() > MAX_LG_RECTS {
+        let mut bound = rects[0];
+        for &r in &rects[1..] {
+            bound = bound.union(r);
+        }
+        vec![bound]
+    } else {
+        rects
     }
 }
 

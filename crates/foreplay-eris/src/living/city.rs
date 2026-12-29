@@ -439,12 +439,14 @@ pub struct Seen {
 #[derive(Clone, Debug)]
 enum Ground {
     /// Grown from the seed, with so many homes each. Inner quarters reuse up to
-    /// 24 static templates (`t % lcm(6, 8)`) with precomputed Dijkstra tables.
+    /// 24 static templates (`t % lcm(6, 8)`) with precomputed Dijkstra tables;
+    /// outer quarters share one precomputed road-way template.
     Grown {
         seed: u64,
         of: usize,
         homes: usize,
         inner: Arc<Vec<Land>>,
+        outer: Option<Arc<Land>>,
     },
     /// Cut from a game's own map.
     Given(Arc<Vec<Land>>),
@@ -458,7 +460,8 @@ impl Ground {
                 of,
                 homes,
                 inner,
-            } => land_cached(*seed, i, *of, *homes, inner),
+                outer,
+            } => land_cached(*seed, i, *of, *homes, inner, outer.as_deref()),
             Self::Given(all) => all[i].clone(),
         }
     }
@@ -484,6 +487,8 @@ pub struct City {
     pub moves: u64,
     /// Cores to use. 0 is as many as there are.
     pub cores: usize,
+    /// Opt-in flag enabling turbo/batched stepping on unfolded quarters.
+    pub turbo: bool,
 }
 
 /// Quarter `i` of a city lies on a spiral round the middle, so that any number of
@@ -531,10 +536,29 @@ fn land(seed: u64, i: usize, of: usize, homes: usize) -> Land {
 }
 
 /// Clones a pre-built inner template when available (`!outer`), avoiding
-/// re-generating, sorting, and re-running Dijkstra every day.
-fn land_cached(seed: u64, i: usize, of: usize, homes: usize, inner: &[Land]) -> Land {
-    if is_outer(i, of) || inner.len() <= i % 24 {
-        return land(seed, i, of, homes);
+/// re-generating, sorting, and re-running Dijkstra every day. Outer quarters
+/// keep their own jittered wild positions while reusing the shared `outer`
+/// Dijkstra tables and warming `near_tbl` / `kind_ranges`.
+fn land_cached(
+    seed: u64,
+    i: usize,
+    of: usize,
+    homes: usize,
+    inner: &[Land],
+    outer: Option<&Land>,
+) -> Land {
+    if is_outer(i, of) {
+        let mut l = land(seed, i, of, homes);
+        match outer {
+            Some(tpl) => l.warm_ways_from(tpl),
+            None => l.warm_ways(),
+        }
+        return l;
+    }
+    if inner.len() <= i % 24 {
+        let mut l = land(seed, i, of, homes);
+        l.warm_ways();
+        return l;
     }
     let (x, y) = spiral(i);
     let span = Land::span(homes);
@@ -592,11 +616,17 @@ impl City {
                 l
             })
             .collect();
+        let outer = (quarters > 0).then(|| {
+            let mut l = Land::quarter(seed, 0, homes, Vec2::ZERO, true);
+            l.warm_ways();
+            Arc::new(l)
+        });
         let ground = Ground::Grown {
             seed,
             of: quarters,
             homes,
             inner: Arc::new(inner),
+            outer,
         };
         Self::found(seed, quarters, ground, |i| {
             let (x, y) = spiral(i);
@@ -612,6 +642,57 @@ impl City {
             let c = &cuts[i];
             (c.land.towns[0].name.clone(), c.centre, c.size)
         })
+    }
+
+    /// Creates a two-tier city backed by [`crate::living::lod::TwoTierCity`].
+    pub fn new_two_tier(
+        seed: u64,
+        target_people: u64,
+        people_per_quarter: usize,
+        live_quarters: usize,
+    ) -> crate::living::lod::TwoTierCity {
+        crate::living::lod::TwoTierCity::with_population(
+            seed,
+            target_people,
+            people_per_quarter,
+            live_quarters,
+        )
+    }
+
+    /// Creates and advances a stock [`crate::living::lod::TwoTierCity`] for `days`
+    /// full days across both tiers, returning `(city, ms_per_day)`.
+    pub fn run_two_tier_days(
+        seed: u64,
+        target_people: u64,
+        people_per_quarter: usize,
+        live_quarters: usize,
+        days: u32,
+        threads: usize,
+    ) -> (crate::living::lod::TwoTierCity, f64) {
+        let mut city = Self::new_two_tier(seed, target_people, people_per_quarter, live_quarters);
+        let t0 = Instant::now();
+        for _ in 0..days {
+            city.step_day_background(threads);
+            city.step_day_foreground(threads);
+        }
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let ms_per_day = if days > 0 {
+            elapsed_ms / f64::from(days)
+        } else {
+            0.0
+        };
+        (city, ms_per_day)
+    }
+
+    /// Enables turbo stepping on open quarters and every quarter unfolded
+    /// during [`City::advance`] or [`City::watch`].
+    pub fn enable_turbo(&mut self) {
+        self.turbo = true;
+        for q in &mut self.quarters {
+            if let State::Open(w) = &mut q.state {
+                w.enable_turbo();
+            }
+        }
     }
 
     fn found(
@@ -653,6 +734,7 @@ impl City {
             view,
             moves: 0,
             cores: 0,
+            turbo: false,
         }
     }
 
@@ -874,6 +956,12 @@ impl City {
         let view = Arc::clone(&self.view);
         let (of, ground) = (self.quarters.len(), self.ground.clone());
         let rules = self.rules;
+        static ENV_TURBO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let turbo = self.turbo
+            || (!cfg!(target_arch = "wasm32")
+                && *ENV_TURBO.get_or_init(|| {
+                    std::env::var_os("FP_ERIS_TURBO").is_some_and(|v| v == "1")
+                }));
         let near: Vec<bool> = self.quarters.iter().map(|q| self.is_near(q)).collect();
         let mut wanted = vec![None; of];
         for &i in batch {
@@ -902,6 +990,9 @@ impl City {
                     Box::new(w)
                 }
             };
+            if turbo {
+                w.enable_turbo();
+            }
             w.rules = rules;
             w.city = Some(View {
                 here: *i as u32,

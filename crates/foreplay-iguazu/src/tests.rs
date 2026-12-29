@@ -500,3 +500,194 @@ fn small_grains_out_of_the_picture_are_not_made() {
     assert!(ground_up(&dev, &queue, 1 << 20, &heap, &above(0.5, 4000.0), &GristConfig::default()).is_empty());
     assert!(ground_up(&dev, &queue, 1 << 20, &[], &above(0.5, 4000.0), &GristConfig::default()).is_empty());
 }
+
+#[test]
+fn deterministic_m8_scan_preserves_order_and_attributes_every_frame() {
+    let Some((dev, queue)) = gpu() else { return };
+    let clumps = heap(8, 0.01);
+    let eye = above(0.5, 4000.0);
+    let cfg = GristConfig::default();
+    let mut g = Grist::new(&dev, 4096, 1 << 18).expect("grist");
+    assert_eq!(g.put(&queue, &clumps), clumps.len());
+    let run_once = || {
+        let mut enc = dev.create_command_encoder(&Default::default());
+        g.grind(&queue, &mut enc, &eye, &cfg);
+        queue.submit([enc.finish()]);
+        g.read(&dev, &queue)
+    };
+    let a = run_once();
+    let b = run_once();
+    assert!(!a.is_empty());
+    assert_eq!(a.len(), b.len());
+    // Exact slot-by-slot deterministic `M8` deal order (allow <= 1e-6 m for `link` warp-order float sum).
+    for (i, (ga, gb)) in a.iter().zip(&b).enumerate() {
+        for c in 0..4 {
+            let diff = (ga.0[c] - gb.0[c]).abs();
+            assert!(diff <= 1e-6, "grain {i}[{c}] drifted by {diff}: {:?} vs {:?}", ga.0, gb.0);
+        }
+        assert_eq!(ga.1[0], gb.1[0], "grain {i} speed drifted");
+        assert_eq!(ga.1[1], gb.1[1], "grain {i} oct_vel drifted");
+        // `oct_up` may vary by at most 1 LSB from `link` 1-ULP neighbor accumulation.
+        let up_a = [ga.1[2] & 0xffff, ga.1[2] >> 16];
+        let up_b = [gb.1[2] & 0xffff, gb.1[2] >> 16];
+        for (ax, (xa, xb)) in up_a.iter().zip(up_b.iter()).enumerate() {
+            let d = (*xa as i16 as i32 - *xb as i16 as i32).abs();
+            assert!(d <= 1, "grain {i} oct_up[{ax}] drifted by {d} LSB");
+        }
+        for byte in 0..4 {
+            let ba = ((ga.1[3] >> (byte * 8)) & 0xff) as i32;
+            let bb = ((gb.1[3] >> (byte * 8)) & 0xff) as i32;
+            assert!((ba - bb).abs() <= 1, "grain {i} packed[3] byte {byte} drifted: {ba} vs {bb}");
+        }
+    }
+}
+
+#[test]
+fn fused_inplace_multi_material_crystal_pack_preserves_abi_and_order() {
+    let Some((dev, queue)) = gpu() else { return };
+    let mut clumps_a = heap(5, 0.02);
+    let mut clumps_b = heap(5, 0.02);
+    for c in &mut clumps_a {
+        c.at[0] -= 0.15;
+        c.wet = 0.25;
+        *c = (*c).with_material(0);
+    }
+    for (idx, c) in clumps_b.iter_mut().enumerate() {
+        c.at[0] += 0.15;
+        c.wet = 0.50;
+        c.seed = 5000 + idx as u32;
+        *c = (*c).with_material(1);
+    }
+    let mut all = clumps_a;
+    all.extend(clumps_b);
+    let styles = [
+        GristCrystalStyle::new([0.01, 0.012, 0.016], [0.044, 0.048, 0.06], 0.62, 5, 0.95, 0.92, 0.10, 0x0b51_d1a0),
+        GristCrystalStyle::new([0.012, 0.145, 0.16], [0.078, 0.44, 0.415], 0.62, 3, 0.92, 0.95, 0.13, 0x7ea1_c475),
+    ];
+    let eye = above(0.5, 2500.0);
+    let cfg = GristConfig { grain: 0.002, pixels: 0.8, cover: 2.5, most: 256 };
+    let mut g = Grist::new(&dev, 1024, 1 << 17).expect("grist");
+    assert_eq!(g.put(&queue, &all), all.len());
+
+    let run_packed = || {
+        let mut enc = dev.create_command_encoder(&Default::default());
+        g.grind_packed_materials(&queue, &mut enc, &eye, &cfg, &styles);
+        queue.submit([enc.finish()]);
+        g.read(&dev, &queue)
+    };
+    let out1 = run_packed();
+    let out2 = run_packed();
+    assert_eq!(out1.len(), out2.len(), "fused crystal grain count must be identical across frames");
+    for (i, (a, b)) in out1.iter().zip(&out2).enumerate() {
+        for c in 0..4 {
+            assert!((a.0[c] - b.0[c]).abs() <= 1e-6, "fused grain {i}[{c}] drifted: {:?} vs {:?}", a.0, b.0);
+        }
+        // Persistent seed hash no longer depends on `oct_up`, so seed, color, and shape are exact!
+        assert_eq!(a.1[1], b.1[1], "fused grain {i} packed color/wet drifted");
+        assert_eq!(a.1[2], b.1[2], "fused grain {i} deterministic seed drifted");
+        assert_eq!(a.1[3], b.1[3], "fused grain {i} shape_bits drifted");
+    }
+
+    let vp = eye.view_proj;
+    let mut mat0 = 0usize;
+    let mut mat1 = 0usize;
+    let mut dead_tail = 0usize;
+    for (at_r, packed) in &out1 {
+        if at_r[3] == 0.0 {
+            let clip_w = vp[0][3] * at_r[0] + vp[1][3] * at_r[1] + vp[2][3] * at_r[2] + vp[3][3];
+            assert!(clip_w < -1.0, "dead tail slot must park behind near plane (clip.w={clip_w})");
+            dead_tail += 1;
+            continue;
+        }
+        assert!(at_r.iter().all(|v| v.is_finite()) && at_r[3] > 0.0);
+        // Decode packed[0] octahedral normal (octahedron L1 = 1.0, L2 in [1/sqrt(3), 1.0]).
+        let ex = ((packed[0] & 0xffff) as i16 as f32 / 32767.0).clamp(-1.0, 1.0);
+        let ey = (((packed[0] >> 16) & 0xffff) as i16 as f32 / 32767.0).clamp(-1.0, 1.0);
+        let ez = 1.0 - ex.abs() - ey.abs();
+        let (nx, ny) = if ez < 0.0 {
+            ((1.0 - ey.abs()) * ex.signum(), (1.0 - ex.abs()) * ey.signum())
+        } else {
+            (ex, ey)
+        };
+        let l1 = nx.abs() + ny.abs() + ez.abs();
+        let n_len = (nx * nx + ny * ny + ez * ez).sqrt();
+        assert!((l1 - 1.0).abs() < 0.005 && (0.57..=1.01).contains(&n_len), "invalid oct normal l1={l1} l2={n_len}");
+
+        let planes = packed[3] & 0xff;
+        let ang = (packed[3] >> 8) & 0xff;
+        let glint = (packed[3] >> 16) & 0xff;
+        let rough = (packed[3] >> 24) & 0xff;
+        let g_ch = (packed[1] >> 8) & 0xff;
+        let a_ch = (packed[1] >> 24) & 0xff;
+        assert!(planes == 3 || planes == 5, "unexpected cleavage_planes={planes}");
+        assert!(ang >= 230 && glint >= 140 && (18..=45).contains(&rough), "shape out of range: ang={ang} glint={glint} rough={rough}");
+        if planes == 5 {
+            assert!((60..=68).contains(&a_ch), "mat0 wet alpha expected ~64, got {a_ch}");
+            mat0 += 1;
+        } else {
+            assert!((124..=132).contains(&a_ch) && g_ch >= 15, "mat1 teal/wet mismatch: g={g_ch} a={a_ch}");
+            mat1 += 1;
+        }
+    }
+    assert!(mat0 > 100 && mat1 > 100, "both materials must emit grains: mat0={mat0}, mat1={mat1}");
+    assert!(dead_tail > 0, "expected at least one parked dead tail slot");
+}
+
+#[test]
+fn material_tag_and_edge_cases_are_ftz_safe_and_sanitized() {
+    // All material IDs 0..=7 must be normal IEEE-754 floats (never subnormal/FTZ-flushable).
+    for id in 0..8u32 {
+        let c = Clump::default().with_material(id);
+        assert!(c.pad[0].is_normal() && c.pad[0].is_finite(), "mat {id} tag must be normal float: {}", c.pad[0]);
+        assert_eq!(c.material_id(), id);
+    }
+    assert_eq!(Clump::default().material_id(), 0, "default 0.0 must map to material 0");
+    assert_eq!(Clump::default().with_material(8).material_id(), 7, "id >= 8 must clamp to 7, never wrap to 0");
+    assert_eq!(Clump::default().with_material(99).material_id(), 7);
+
+    // `GristCrystalStyle::new` must sanitize NaN/Inf and clamp cleavage_planes <= 8.
+    let bad = GristCrystalStyle::new([f32::NAN, f32::INFINITY, -1.0], [2.0, f32::NEG_INFINITY, 0.5], f32::NAN, 42, f32::NAN, 5.0, -0.5, 7);
+    assert_eq!(bad.shape_bits & 0xff, 8);
+    assert!(bad.color_a.iter().chain(&bad.color_b).all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+
+    let Some((dev, queue)) = gpu() else { return };
+    assert!(Grist::new(&dev, 65_535 * 64 + 1, 16).is_err(), "over-limit clumps must be refused");
+
+    // Empty count, empty materials slice, >8 materials, raw NaN style, and tight grain room.
+    let mut g = Grist::new(&dev, 16, 16).expect("tiny grist");
+    let eye = above(0.5, 2500.0);
+    let cfg = GristConfig { grain: 0.002, pixels: 0.8, cover: 2.5, most: 64 };
+    let mut enc = dev.create_command_encoder(&Default::default());
+    g.grind_packed_materials(&queue, &mut enc, &eye, &cfg, &[]);
+    queue.submit([enc.finish()]);
+    assert!(g.read(&dev, &queue).is_empty(), "count==0 must emit zero grains");
+
+    let mut clump = heap(1, 0.02);
+    clump[0].wet = f32::NAN;
+    clump[0].pad[0] = f32::from_bits(0x3f80_0000 | 9); // raw >7 tag
+    assert_eq!(g.put(&queue, &clump), 1);
+
+    let raw_nan_style = GristCrystalStyle {
+        color_a: [f32::NAN, f32::INFINITY, 0.5, f32::NAN],
+        color_b: [0.2, f32::NEG_INFINITY, 0.8, 0.0],
+        shape_bits: 19 | (200 << 8) | (180 << 16) | (40 << 24),
+        seed_salt: 123,
+        pad: [0; 2],
+    };
+    let mut nine = vec![raw_nan_style; 9];
+    nine[0] = GristCrystalStyle::new([0.5, 0.2, 0.1], [0.9, 0.4, 0.2], 0.5, 4, 0.8, 0.7, 0.2, 1);
+    let mut enc = dev.create_command_encoder(&Default::default());
+    g.grind_packed_materials(&queue, &mut enc, &eye, &cfg, &nine);
+    queue.submit([enc.finish()]);
+    let out = g.read(&dev, &queue);
+    assert!(out.len() <= 16);
+    for (at_r, packed) in &out {
+        assert!(at_r.iter().all(|v| v.is_finite()), "NaN/Inf leaked into grain position/radius: {at_r:?}");
+        assert!((packed[3] & 0xff) <= 8, "cleavage_planes must clamp <= 8");
+    }
+    let mut enc = dev.create_command_encoder(&Default::default());
+    g.grind_packed_materials(&queue, &mut enc, &eye, &cfg, &[]);
+    queue.submit([enc.finish()]);
+    let fallback = g.read(&dev, &queue);
+    assert!(fallback.len() <= 16 && fallback.iter().all(|(a, _)| a.iter().all(|v| v.is_finite())));
+}

@@ -216,8 +216,8 @@ _CODE_DETECTORS: list[tuple[str, str, str, str, re.Pattern[str], str]] = [
         "egui_nodes_clone",
         "egui_editor",
         "high",
-        "Deep scene/asset .nodes.clone() allocation (avoid cloning full node vecs on UI redraws).",
-        re.compile(r"\.nodes\.clone\s*\("),
+        "Deep scene/asset .nodes.clone() allocation (excludes Range<usize> slice indexing such as [l.nodes.clone()]).",
+        re.compile(r"(?<!\[)\b[A-Za-z_][A-Za-z0-9_]*\.nodes\.clone\s*\("),
         "hot_tracked",
     ),
     (

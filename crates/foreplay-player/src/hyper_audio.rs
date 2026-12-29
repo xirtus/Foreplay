@@ -79,8 +79,9 @@ fn read_clip(path: &Path, name: &str, max: u64) -> Result<DecodedAudioAsset, Str
 
     Ok(clip)
 }
-/// Scratch chunk length (in stereo frames) for zero-allocation sample-by-sample mixing.
-const FERNBANK_AUDIO_CHUNK: usize = 256;
+/// Two 200-frame chunks fit one 120 Hz simulation tick at the native
+/// 48 kHz rate. No pre-rendered tail delays an event at a tick boundary.
+const FERNBANK_AUDIO_CHUNK: usize = 200;
 
 /// Live 48 kHz procedural soundscape bridge for Fernbank (`--fernbank`).
 ///
@@ -273,23 +274,6 @@ impl FernbankAudioBridge {
     pub(crate) fn trigger_footstep(&mut self, surface: AudioMaterialSurface, speed_mps: f32) {
         self.engine
             .trigger(SoundscapeEvent::Footstep { surface, speed_mps });
-    }
-
-    /// Trigger a Fernbank coastal footstep (wet shoreline sand vs dry stone/sand).
-    pub(crate) fn trigger_fernbank_footstep(&mut self, wet_sand: bool) {
-        if wet_sand {
-            self.engine.trigger(SoundscapeEvent::Footstep {
-                surface: AudioMaterialSurface::WetAsphalt,
-                speed_mps: 4.8,
-            });
-            self.engine
-                .trigger(SoundscapeEvent::WaterSplash { intensity: 0.18 });
-        } else {
-            self.engine.trigger(SoundscapeEvent::Footstep {
-                surface: AudioMaterialSurface::Stone,
-                speed_mps: 4.8,
-            });
-        }
     }
 
     /// Trigger a crystalline coastal loot pickup chime.
@@ -512,11 +496,26 @@ impl Sound {
             fb.trigger_blade_slash(combo_step);
         }
     }
-    /// Trigger a Fernbank modal footstep on wet sand or dry stone/sand (no-op unless enabled).
-    #[allow(dead_code)]
-    pub(crate) fn trigger_fernbank_footstep(&mut self, wet_sand: bool) {
+    /// A single contact owns the material, speed and optional water transient.
+    pub(crate) fn trigger_fernbank_footstep(
+        &mut self,
+        site: crate::fernbank_micro_realism::SoleSite,
+        speed_mps: f32,
+        rain: f32,
+        splash: Option<f32>,
+    ) {
+        use crate::fernbank_micro_realism::SurfaceMaterial;
         if let Some(fb) = self.fernbank.as_mut() {
-            fb.trigger_fernbank_footstep(wet_sand);
+            let surface = match site.surface {
+                SurfaceMaterial::Grass => AudioMaterialSurface::Foliage,
+                SurfaceMaterial::WoodDock => AudioMaterialSurface::Wood,
+                _ if site.wet_sound(rain) => AudioMaterialSurface::WetAsphalt,
+                _ => AudioMaterialSurface::Stone,
+            };
+            fb.trigger_footstep(surface, speed_mps);
+            if let Some(intensity) = splash {
+                fb.trigger(SoundscapeEvent::WaterSplash { intensity });
+            }
         }
     }
     /// Trigger a Fernbank coastal loot pickup chime (no-op unless enabled).
@@ -636,15 +635,12 @@ impl Sound {
             self.click()
         }
         match (old.mode, state.mode) {
-            (Mode::Grounded, Mode::Grounded) => {
+            // Fernbank already emits one sound from the fixed-tick sole strike.
+            (Mode::Grounded, Mode::Grounded) if self.fernbank.is_none() => {
                 self.walk += delta.x.hypot(delta.z);
                 if self.walk >= 0.88 {
                     self.walk -= 0.88;
                     self.vary(0);
-                    if let Some(fb) = self.fernbank.as_mut() {
-                        let speed_mps = delta.x.hypot(delta.z) * 120.0;
-                        fb.trigger_footstep(AudioMaterialSurface::Stone, speed_mps);
-                    }
                 }
             }
             (Mode::Grounded, Mode::Airborne) if delta.y > 0. => self.vary(2),
@@ -756,6 +752,63 @@ fn sample(clip: &DecodedAudioAsset, pos: &mut f64, rate: u32, pitch: f64, gain: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn test_site(wet: bool) -> crate::fernbank_micro_realism::SoleSite {
+        use crate::fernbank_micro_realism::{SoleSite, SurfaceMaterial};
+        SoleSite {
+            position: [0.; 3],
+            surface: if wet {
+                SurfaceMaterial::WetSand
+            } else {
+                SurfaceMaterial::DrySand
+            },
+            depth: 0.,
+        }
+    }
+
+    #[test]
+    fn native_fernbank_ticks_leave_no_pre_rendered_footstep_tail() {
+        let mut bridge = FernbankAudioBridge::new();
+        bridge.set_env(SoundscapeEnvState::silent());
+        bridge.snap_env_smoothers();
+        let mut peak = 0.0_f32;
+        for tick in 0..12 {
+            if tick == 1 {
+                bridge.trigger_footstep(AudioMaterialSurface::Foliage, 2.1);
+            }
+            for _ in 0..400 {
+                for sample in bridge.next_frame_at_rate(48_000) {
+                    assert!(sample.is_finite());
+                    peak = peak.max(sample.abs());
+                }
+            }
+            assert_eq!(bridge.cursor, bridge.valid);
+            if tick == 0 {
+                assert!(peak < 0.0001);
+            } else {
+                assert!(peak > 0.0001);
+            }
+        }
+    }
+
+    #[test]
+    fn fernbank_has_no_independent_distance_steps() {
+        let mut sound = Sound::new(vec![]);
+        sound.enable_fernbank_soundscape();
+        for tick in 0..120 {
+            sound.update(
+                Motion {
+                    tick,
+                    position: Vec3::X * tick as f32 * 0.05,
+                    mode: Mode::Grounded,
+                    items: 0,
+                    buttons: 0,
+                },
+                false,
+            );
+            assert_eq!(sound.walk, 0.);
+        }
+    }
+
     #[test]
     fn contact_state_and_device_clock() {
         let mut mix = Sound::new(
@@ -1021,7 +1074,7 @@ mod tests {
         sound.trigger_fernbank_shot(0);
         sound.trigger_fernbank_parry(true);
         sound.trigger_fernbank_slash(2);
-        sound.trigger_fernbank_footstep(true);
+        sound.trigger_fernbank_footstep(test_site(true), 4.8, 0., Some(0.18));
         sound.trigger_fernbank_loot();
 
         for _ in 0..1024 {
@@ -1083,7 +1136,10 @@ mod tests {
             );
         }
         for wet_sand in [false, true] {
-            let peak = measure_trigger(&|s| s.trigger_fernbank_footstep(wet_sand), 2048);
+            let peak = measure_trigger(
+                &|s| s.trigger_fernbank_footstep(test_site(wet_sand), 4.8, 0., None),
+                2048,
+            );
             assert!(
                 peak > 0.01,
                 "trigger_fernbank_footstep({wet_sand}) must produce non-zero PCM, got {peak}"

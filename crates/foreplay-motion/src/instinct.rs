@@ -11,6 +11,9 @@
 //! the way people's bodies do. [`crate::comfort`] then brings the hands and
 //! feet exactly where they belong.
 
+mod advisers;
+pub use advisers::{AdviserBank, AdviserHistory, AdviserRoute};
+
 use crate::skeleton::{Globals, Skeleton};
 use bevy_math::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -58,7 +61,7 @@ pub fn ask(hips: (Vec3, Quat), tips: [Vec3; 5]) -> [f32; IN] {
 }
 
 /// Stack scratch width for zero-alloc forward passes.
-const STACK_SCRATCH: usize = 256;
+const STACK_SCRATCH: usize = 512;
 
 /// Pre-resolved skeleton joint indices for [`JOINTS`] so [`Instinct::pose_into`]
 /// skips all 22 linear name scans per frame.
@@ -528,6 +531,8 @@ impl Instinct {
             answer_into_stack::<64>(&self.mean, &self.scale, &self.layers, input, out)
         } else if max_h <= 128 {
             answer_into_stack::<128>(&self.mean, &self.scale, &self.layers, input, out)
+        } else if max_h <= 256 {
+            answer_into_stack::<256>(&self.mean, &self.scale, &self.layers, input, out)
         } else if max_h <= STACK_SCRATCH {
             answer_into_stack::<STACK_SCRATCH>(&self.mean, &self.scale, &self.layers, input, out)
         } else {
@@ -554,6 +559,8 @@ impl Instinct {
             answer_pair_into_stack::<64>(&self.mean, &self.scale, &self.layers, in_a, in_b, out_a, out_b)
         } else if max_h <= 128 {
             answer_pair_into_stack::<128>(&self.mean, &self.scale, &self.layers, in_a, in_b, out_a, out_b)
+        } else if max_h <= 256 {
+            answer_pair_into_stack::<256>(&self.mean, &self.scale, &self.layers, in_a, in_b, out_a, out_b)
         } else if max_h <= STACK_SCRATCH {
             answer_pair_into_stack::<STACK_SCRATCH>(&self.mean, &self.scale, &self.layers, in_a, in_b, out_a, out_b)
         } else {
@@ -624,22 +631,61 @@ impl Instinct {
     /// go with it: `share` of the way (`0..=1`) to what instinct says. Hips,
     /// hands, feet and head stay as they were planned, places and turns.
     pub fn advise(&self, sk: &Skeleton, body: &crate::comfort::Body, share: f32, g: &mut Globals) {
+        Self::advise_with(sk, body, share, g, |hips, tips, rot| self.pose(sk, hips, tips, rot));
+    }
+
+    fn advise_with(
+        sk: &Skeleton, body: &crate::comfort::Body, share: f32, g: &mut Globals,
+        predict: impl FnOnce((Vec3, Quat), [Vec3; 5], &mut [Quat]),
+    ) {
+        if share == 0.0 { return }
         let Some(at) = TIPS.iter().map(|n| sk.names.iter().position(|m| m == n)).collect::<Option<Vec<_>>>() else { return };
         let tips = std::array::from_fn(|k| g.pos[at[k]]);
         let hips = (g.pos[0], g.rot[0]);
         let mut rot = vec![Quat::IDENTITY; sk.len()];
-        self.pose(sk, hips, tips, &mut rot);
+        predict(hips, tips, &mut rot);
         let mut said = Globals::default();
         sk.fk(hips.0, &rot, &mut said);
         let keep = g.rot.clone();
         let planned = |j: usize| at.contains(&j) || !JOINTS.contains(&sk.names[j].as_str()) || sk.names[j].ends_with("ToeBase");
         // Turns in the world, then back to local ones.
-        let world: Vec<Quat> = (0..sk.len()).map(|j| if planned(j) { keep[j] } else { keep[j].slerp(said.rot[j], share) }).collect();
-        for j in 0..sk.len() {
-            rot[j] = sk.parents[j].map_or(world[j], |p| world[p].inverse() * world[j]).normalize();
+        let mut weight = share;
+        let mut world = keep.clone();
+        // When a prediction puts a target out of reach, reduce its influence
+        // and solve from the original plan. Never accumulate the failed IK.
+        for attempt in 0..3 {
+            for j in 0..sk.len() {
+                if !planned(j) {
+                    world[j] = keep[j].slerp(said.rot[j], weight);
+                }
+                rot[j] = sk.parents[j].map_or(world[j], |p| world[p].inverse() * world[j]).normalize();
+            }
+            sk.fk(hips.0, &rot, g);
+            // Settle the spine before reaching with the arms. Keeping only
+            // the head orientation lets its position drift with the chest.
+            let head = at[4];
+            if let Some(spine) = sk.find(&["Spine1"]) {
+                let chain = body.chain(spine, head);
+                if chain.first() == Some(&spine) {
+                    body.reach(g, &chain, head, tips[4], &[head]);
+                }
+            }
+            bring(sk, body, tips, g);
+            let miss = at.iter().zip(tips).map(|(&j, p)| g.pos[j].distance(p)).fold(0.0, f32::max);
+            const LIMIT_M: f32 = 0.012;
+            if miss <= LIMIT_M {
+                break;
+            }
+            if attempt == 2 {
+                // Rebuild from the original world turns, including descendants.
+                for j in 0..sk.len() {
+                    rot[j] = sk.parents[j].map_or(keep[j], |p| keep[p].inverse() * keep[j]).normalize();
+                }
+                sk.fk(hips.0, &rot, g);
+                return;
+            }
+            weight *= LIMIT_M / miss;
         }
-        sk.fk(hips.0, &rot, g);
-        bring(sk, body, tips, g);
         for &j in &at[..4] {
             body.spin(g, j, keep[j] * g.rot[j].inverse());
         }
@@ -854,22 +900,22 @@ mod advice {
     /// Whatever the network says (this one always says T-pose), hands, feet
     /// and head stay where the move wants them, turned as it wants them.
     #[test]
-    fn advice_leaves_hands_and_feet_in_their_places() {
+    fn advice_preserves_hands_feet_and_head_across_strokes() {
         let rest = axes(Quat::IDENTITY);
         let net = Instinct { mean: [0.0; IN], scale: [1.0; IN], sizes: vec![IN, OUT], layers: vec![(vec![0.0; IN * OUT], (0..OUT).map(|i| rest[i % 6]).collect())], sources: String::new() };
         let s = swim::Swimmer::default();
         let body = Body::human(&s.sk);
         let tips = TIPS.map(|n| s.sk.find(&[n]).expect("our own skeleton"));
         let mut m = swim::Moment::default();
-        for i in 0..20 {
-            s.at(swim::Stroke::Crawl, i as f32 / 20.0, 0.0, &mut m);
+        for (stroke, i) in swim::ALL.into_iter().flat_map(|s| (0..20).map(move |i| (s, i))) {
+            s.at(stroke, i as f32 / 20.0, 0.0, &mut m);
             let mut plan = Globals::default();
             s.sk.fk(m.root, &m.rot, &mut plan);
             let mut g = plan.clone();
             net.advise(&s.sk, &body, 0.5, &mut g);
-            for j in &tips[..4] {
+            for j in &tips {
                 let off = g.pos[*j].distance(plan.pos[*j]);
-                assert!(off < 0.02, "{} is {off} m off", s.sk.names[*j]);
+                assert!(off < 0.0121, "{stroke:?} {i}: {} is {off} m off", s.sk.names[*j]);
                 assert!(g.rot[*j].angle_between(plan.rot[*j]) < 0.01);
             }
             assert!(g.pos.iter().all(|p| p.is_finite()));

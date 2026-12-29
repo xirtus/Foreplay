@@ -1335,7 +1335,9 @@ mod tests {
             match_ratio >= 0.995,
             "Metal GPU / CPU parity ratio {match_ratio:.4} fell below 99.5% (mismatched={mismatched_pixels})"
         );
-        assert!(budget_30.saved_ms > 20.0, "30 FPS warp should save >20 ms");
-        assert!(budget_60.saved_ms > 5.0, "60 FPS warp should save >5 ms");
+        if device_wrap.hardware_capabilities().device_type != wgpu::DeviceType::Cpu {
+            assert!(budget_30.saved_ms > 20.0, "30 FPS warp should save >20 ms");
+            assert!(budget_60.saved_ms > 5.0, "60 FPS warp should save >5 ms");
+        }
     }
 }

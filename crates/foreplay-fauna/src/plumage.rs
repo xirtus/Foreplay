@@ -379,7 +379,10 @@ impl Feather3 {
             .min(f.width(v, side) + 0.02);
         // Barbs end in little brushes, some longer and some shorter.
         let brush = d(9, i.div_euclid(6));
-        let ragged = 1.0 - (0.02 + 0.10 * f.loose) * d(1, i) - 0.12 * f.loose * brush;
+        // Those that run almost along the shaft cling into strands.
+        let strand = smooth(1.8, 4.0, f.slant);
+        let bunch = i.div_euclid(7);
+        let ragged = 1.0 - 0.30 * strand * d(12, bunch) - (0.02 + 0.10 * f.loose) * d(1, i) - 0.12 * f.loose * brush;
         if ax > end * ragged || v > 1.0 || from < -0.12 * f.long {
             return None;
         }
@@ -406,10 +409,12 @@ impl Feather3 {
         // Barbules, a comb on both sides of every barb.
         let comb = ((ax * 1.25 + (across - 0.5).abs() * f.pitch * 1.6) / 0.034 * TAU).sin();
         let shade = (0.90 + 0.20 * d(7, i))
+            * (1.0 + 0.55 * strand * (d(10, bunch) - 0.5))
             * (1.0 + near * (0.11 * ridge - 0.04))
             * (1.0 + close * 0.35 * comb)
             * (1.0 - 0.25 * down);
-        let tilt = near * -0.30 * (across * TAU).sin() + (d(8, i) - 0.5) * 0.10;
+        let tilt = near * -0.30 * (across * TAU).sin() + (d(8, i) - 0.5) * 0.10
+            + strand * (d(11, bunch) - 0.5) * 0.40;
         // Across the barbs, which run out and up.
         let way = vec2(-x.signum() * f.slant, 1.0).normalize();
         Some(Barb {

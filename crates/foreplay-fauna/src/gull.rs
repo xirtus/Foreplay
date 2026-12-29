@@ -454,6 +454,7 @@ pub static WESTERN: Kind = Kind {
             [2.0, 7.5, 0.9, 5.0],
             [-8.0, 3.0, -0.5, 4.5],
         ],
+        closed: Some(|q, r| if q < 0.72 + 0.10 * (13.0 * r).sin() * (5.0 * r).cos() { crate::fowl::silk(q, r) } else { None }),
         ..Face::PLAIN
     },
     flipper: None,

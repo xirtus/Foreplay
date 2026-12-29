@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Foreplay #1057 Day-8 — Live City Integration Review</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #161a22;
+    --border: #262c38;
+    --text: #e6eaf2;
+    --muted: #8b95a7;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --accent: #60a5fa;
+    --gold: #eab308;
+    --stock: #94a3b8;
+    --turbo: #38bdf8;
+    --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 24px 64px;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.02em; }
+  h2 { font-size: 16px; margin: 28px 0 12px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 16px 0 24px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .kpi { font-size: 24px; font-weight: 700; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+  .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .ok { color: var(--ok); }
+  .warn { color: var(--warn); }
+  .gold { color: var(--gold); }
+  .bad { color: var(--bad); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 820px) { .two { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  th, td { padding: 8px 12px; border-bottom: 1px solid var(--border); text-align: left; font-variant-numeric: tabular-nums; }
+  th { font-size: 12px; text-transform: uppercase; color: var(--muted); background: #12161d; }
+  tr:last-child td { border-bottom: none; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .b-ok { background: rgba(52,211,153,.14); color: var(--ok); }
+  .b-warn { background: rgba(251,191,36,.14); color: var(--warn); }
+  .b-bad { background: rgba(248,113,113,.14); color: var(--bad); }
+  svg { width: 100%; height: auto; display: block; }
+  code { background: #1d2330; padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Foreplay #1057 Day-8 — Live World &amp; City Integration Review</h1>
+  <p class="sub">Stacked on <code>#1139</code> (Day-6) &rarr; <code>#1141</code> (Day-7 moonshots) &middot; Day-8 live integration &middot; 10-core Apple Silicon macOS (<code>--release</code>, offline)</p>
+
+  <div class="grid">
+    <div class="card">
+      <div class="label">Tests Passing</div>
+      <div class="kpi ok">96 / 96</div>
+      <div class="sub" style="margin:0">66 lib + 6 turbo + 6 city + 4 pack + 14 town</div>
+    </div>
+    <div class="card">
+      <div class="label">10-Seed &amp; Fold Parity</div>
+      <div class="kpi ok">0.00%</div>
+      <div class="sub" style="margin:0">852/852 pop &middot; 3,710/3,710 ev &middot; exact money</div>
+    </div>
+    <div class="card">
+      <div class="label">Live TwoTierCity 10M</div>
+      <div class="kpi ok">23.71 ms/d</div>
+      <div class="sub" style="margin:0">1.2M: 24.39 ms/d &middot; pop_err=0 &middot; money_err=0</div>
+    </div>
+    <div class="card">
+      <div class="label">120K Turbo vs Stock</div>
+      <div class="kpi warn">1.12&times; slower</div>
+      <div class="sub" style="margin:0">Additive zero-loss mode (default OFF)</div>
+    </div>
+  </div>
+
+  <div class="two">
+    <div class="card">
+      <h2 style="margin-top:0">Live TwoTierCity vs Day Budget (ms/day)</h2>
+      <svg viewBox="0 0 460 210" aria-label="TwoTierCity ms per day vs budget">
+        <line x1="60" y1="20" x2="60" y2="170" stroke="#334155"/>
+        <line x1="60" y1="170" x2="430" y2="170" stroke="#334155"/>
+        <!-- Budget scale: max 1500 ms = 140px -->
+        <line x1="60" y1="30" x2="430" y2="30" stroke="#f87171" stroke-dasharray="4 4"/>
+        <text x="426" y="25" fill="#f87171" font-size="10" text-anchor="end">10M budget: 1,500 ms/d</text>
+        <line x1="60" y1="100" x2="430" y2="100" stroke="#fbbf24" stroke-dasharray="4 4"/>
+        <text x="426" y="95" fill="#fbbf24" font-size="10" text-anchor="end">1.2M budget: 750 ms/d</text>
+        <!-- Bars (min visible height 6px with exact labels) -->
+        <rect x="115" y="164" width="76" height="6" rx="2" fill="#34d399"/>
+        <text x="153" y="156" fill="#e6eaf2" font-size="11" text-anchor="middle" font-weight="600">24.39 ms/d</text>
+        <text x="153" y="186" fill="#94a3b8" font-size="11" text-anchor="middle">1.2M (30.8&times; under)</text>
+        <rect x="275" y="164" width="76" height="6" rx="2" fill="#38bdf8"/>
+        <text x="313" y="156" fill="#e6eaf2" font-size="11" text-anchor="middle" font-weight="600">23.71 ms/d</text>
+        <text x="313" y="186" fill="#94a3b8" font-size="11" text-anchor="middle">10M (63.3&times; under)</text>
+        <text x="18" y="100" fill="#8b95a7" font-size="10" transform="rotate(-90 18 100)" text-anchor="middle">ms / day</text>
+      </svg>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">120K city 400 150 4 — Stock vs Zero-Loss Turbo (s/d)</h2>
+      <svg viewBox="0 0 460 210" aria-label="Stock vs Turbo seconds per day">
+        <line x1="55" y1="20" x2="55" y2="170" stroke="#334155"/>
+        <line x1="55" y1="170" x2="430" y2="170" stroke="#334155"/>
+        <!-- Y grid: 0 to 1.5s => 140px -->
+        <line x1="55" y1="76.7" x2="430" y2="76.7" stroke="#262c38"/>
+        <text x="48" y="80" fill="#8b95a7" font-size="10" text-anchor="end">1.0s</text>
+        <line x1="55" y1="123.3" x2="430" y2="123.3" stroke="#262c38"/>
+        <text x="48" y="126" fill="#8b95a7" font-size="10" text-anchor="end">0.5s</text>
+        <text x="48" y="173" fill="#8b95a7" font-size="10" text-anchor="end">0.0s</text>
+        <!-- Day 1: 0.125 vs 0.155 -->
+        <rect x="82" y="158.3" width="26" height="11.7" rx="2" fill="#94a3b8"/>
+        <rect x="112" y="155.5" width="26" height="14.5" rx="2" fill="#38bdf8"/>
+        <text x="110" y="186" fill="#94a3b8" font-size="11" text-anchor="middle">Day 1</text>
+        <!-- Day 2: 0.855 vs 1.095 -->
+        <rect x="172" y="90.2" width="26" height="79.8" rx="2" fill="#94a3b8"/>
+        <rect x="202" y="67.8" width="26" height="102.2" rx="2" fill="#38bdf8"/>
+        <text x="200" y="186" fill="#94a3b8" font-size="11" text-anchor="middle">Day 2</text>
+        <!-- Day 3: 1.125 vs 1.260 -->
+        <rect x="262" y="65.0" width="26" height="105.0" rx="2" fill="#94a3b8"/>
+        <rect x="292" y="52.4" width="26" height="117.6" rx="2" fill="#38bdf8"/>
+        <text x="290" y="186" fill="#94a3b8" font-size="11" text-anchor="middle">Day 3</text>
+        <!-- Day 4: 1.220 vs 1.225 -->
+        <rect x="352" y="56.1" width="26" height="113.9" rx="2" fill="#94a3b8"/>
+        <rect x="382" y="55.7" width="26" height="114.3" rx="2" fill="#38bdf8"/>
+        <text x="380" y="186" fill="#94a3b8" font-size="11" text-anchor="middle">Day 4</text>
+        <!-- Legend -->
+        <rect x="290" y="16" width="10" height="10" rx="2" fill="#94a3b8"/>
+        <text x="305" y="25" fill="#cbd5e1" font-size="11">Stock (median)</text>
+        <rect x="392" y="16" width="10" height="10" rx="2" fill="#38bdf8"/>
+        <text x="407" y="25" fill="#cbd5e1" font-size="11">Turbo</text>
+      </svg>
+    </div>
+  </div>
+
+  <h2>Kintsugi Audit Trail — Fake Speedup &amp; P0/P1 Bugs Caught &amp; Repaired</h2>
+  <table>
+    <thead>
+      <tr><th>Sev</th><th>Finding</th><th>Before</th><th>After (Kintsugi)</th><th>Status</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><span class="badge b-bad">P0</span></td>
+        <td><code>fold_profiled()</code> dropped <code>PhaseWheel</code> alarms</td>
+        <td>Day-2 wakes collapsed 3,709,239 &rarr; 38,667 (fake 0.13 s/d)</td>
+        <td><code>PhaseWheel::drain_all_live()</code> exports 100% of live wakes; fold/unfold <code>0.00%</code> ev diff</td>
+        <td><span class="badge b-ok">FIXED</span></td>
+      </tr>
+      <tr>
+        <td><span class="badge b-bad">P0</span></td>
+        <td><code>sweep_feel_batch()</code> wrote awake-rate needs over sleepers/starving</td>
+        <td>Clamped <code>hunger/tired</code> to 1.0, skipped thirst/health/sleep recovery</td>
+        <td>Strictly read-only wake-crossing estimator; <code>b.hunger</code>, <code>b.tired</code>, <code>b.felt</code> untouched</td>
+        <td><span class="badge b-ok">FIXED</span></td>
+      </tr>
+      <tr>
+        <td><span class="badge b-bad">P0</span></td>
+        <td><code>meet_people()</code> bypassed <code>self.gossip()</code></td>
+        <td>Silently dropped hearsay, reputation, jealousy, danger, <code>ToldWrong</code></td>
+        <td>Restored full <code>self.gossip()</code>; <code>CityRumorBoard</code> runs as additive index (<code>0.00%</code> 10-seed diff)</td>
+        <td><span class="badge b-ok">FIXED</span></td>
+      </tr>
+      <tr>
+        <td><span class="badge b-warn">P1</span></td>
+        <td><code>events_until()</code> <code>deferred</code> Vec &amp; <code>watch</code> 1s bucket churn</td>
+        <td>Allocated <code>deferred</code> &amp; bounced wakes back to wheel every 1s</td>
+        <td>Removed <code>deferred</code> (-30 lines); drains directly to <code>self.alarms</code></td>
+        <td><span class="badge b-ok">FIXED</span></td>
+      </tr>
+      <tr>
+        <td><span class="badge b-warn">P1</span></td>
+        <td><code>drain_all_live()</code> double-counted <code>live_pops</code></td>
+        <td>Added bucket pops twice to <code>live_pops</code></td>
+        <td>Tracks <code>overflow_emitted</code> separately; verified exact stats test</td>
+        <td><span class="badge b-ok">FIXED</span></td>
+      </tr>
+      <tr>
+        <td><span class="badge b-warn">P1</span></td>
+        <td><code>enable_phase_wheel()</code> duplicate-ID overwrite &amp; uncached env var</td>
+        <td>Later wake could overwrite earlier after <code>unfold</code>; re-read env every live batch</td>
+        <td><code>seen</code> guard keeps earliest wake; <code>OnceLock&lt;bool&gt;</code> caches <code>FP_ERIS_TURBO</code></td>
+        <td><span class="badge b-ok">FIXED</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Honest Next-Wave Engineering Takeaway</h2>
+  <div class="card">
+    <p style="margin:0 0 8px"><strong>What already wins big today:</strong> <code>City::new_two_tier</code> / <code>City::run_two_tier_days</code> deliver <strong>24.39 ms/d at 1.2M</strong> and <strong>23.71 ms/d at 10M</strong> with zero population and money drift and exact <code>visit_quarter</code> / <code>unvisit_quarter</code> hydration.</p>
+    <p style="margin:0"><strong>Why <code>FP_ERIS_TURBO=1</code> stays default OFF for 120K Tier-0:</strong> Once zero-loss semantics were restored, shadowing <code>BinaryHeap</code> with <code>PhaseWheel</code> and mirroring <code>self.gossip()</code> with <code>CityRumorBoard</code> ran ~1.12&times; slower overall (3.735 s vs 3.325 s sum of Day 1&ndash;4 medians; Day 4 tied at 1.225 s vs 1.220 s). Day-9 should replace (not shadow) <code>self.alarms</code>, fold <code>hearsay</code>/<code>judge</code>/<code>takes_it_badly</code>/<code>danger</code>/<code>ToldWrong</code> cleanly into <code>CityRumorBoard</code>, and verify on 4-core Linux <code>x86_64</code>.</p>
+  </div>
+</div>
+</body>
+</html>

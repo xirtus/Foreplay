@@ -9,5 +9,12 @@ A game made with **Foreplay**, our open source Rust engine, from the `{{template
 
 `Game.fpproject` says which engine plugins the game has. Remove an id from its `plugins` list to switch that activity off. `AGENTS.md` lists every plugin with its code and controls.
 
+## Snowfield
+
+Run `cargo run --release --features snowfield --bin {{crate}}-snow -- --fight normal`
+for the engine’s live snow clearing with Genny rivals and shared wind. The first
+launch prepares the cast’s clothes. This separate scene uses its own controls
+and snow simulation. The default game still uses Trail Island.
+
 The engine is at `{{engine}}`. List all engine plugins with
 `cargo run --manifest-path {{engine}}/Cargo.toml -p foreplay-kit --bin fpkit -- plugins`.

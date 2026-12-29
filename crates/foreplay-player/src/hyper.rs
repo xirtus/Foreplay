@@ -36,6 +36,33 @@ const MAX_INSTANCES: usize = 1_000_000;
 type Fields = BTreeMap<String, IrValue>;
 pub type Draw = (u32, Mat4, Vec<u32>);
 
+/// Mounted input modifiers and relay operations use tagged and untagged enums.
+/// Serde buffers their decimals as maps when arbitrary_precision is enabled.
+/// Canonicalize only floating-point literals for these game-data contracts,
+/// leaving integer IDs and strings intact.
+pub(crate) fn decode_gameplay_enums<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+) -> Result<T, String> {
+    fn normalize(value: &mut serde_json::Value) -> Result<(), String> {
+        use serde_json::Value;
+        match value {
+            Value::Number(n) if n.is_f64() => {
+                *n = n
+                    .as_f64()
+                    .and_then(serde_json::Number::from_f64)
+                    .ok_or("invalid gameplay decimal")?;
+            }
+            Value::Array(a) => a.iter_mut().try_for_each(normalize)?,
+            Value::Object(o) => o.values_mut().try_for_each(normalize)?,
+            _ => {}
+        }
+        Ok(())
+    }
+    let mut value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    normalize(&mut value)?;
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
 pub(crate) fn bounded(file: &Path, limit: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     File::open(file)

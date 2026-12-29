@@ -88,11 +88,38 @@ pub fn seen(injury: &Injury, now: Time) -> Vec<Mark> {
         FingerOut | CrushedFinger | LostFingertip | LostFinger if looked_after && days < 12.0 => vec![on(Kind::Dressing, 1.0, 12.0)],
         // Nothing shows outside.
         StrainedBack | PulledThigh | TornSpleen => vec![],
-        // Torn and shot flesh is more than a mark.
-        ShotArm | ShotLeg | ShotBody | TornLeg | TornBack | LostArm => vec![],
+        ShotArm if looked_after && days < 21.0 => vec![on(Kind::Dressing, 1.0, 21.0), on(Kind::Bandage, 0.9, 21.0), bruise(Site::Shoulder, 0.8)],
+        ShotArm => vec![on(Kind::Cut, 1.0, f.days), bruise(Site::Shoulder, 0.9)],
+        ShotLeg if looked_after && days < 21.0 => vec![on(Kind::Dressing, 1.0, 21.0), bruise(Site::Thigh, 0.85)],
+        ShotLeg => vec![on(Kind::Cut, 1.0, f.days), bruise(Site::Thigh, 0.95)],
+        ShotBody if looked_after && days < 28.0 => vec![on(Kind::Dressing, 1.0, 28.0), bruise(Site::Belly, 0.9)],
+        ShotBody => vec![on(Kind::Cut, 1.0, f.days), bruise(Site::Belly, 1.0)],
+        TornLeg if looked_after && days < 21.0 => vec![on(Kind::Dressing, 1.0, 21.0), bruise(Site::Thigh, 0.75)],
+        TornLeg => vec![on(Kind::Cut, 1.0, f.days), bruise(Site::Thigh, 0.85)],
+        TornBack if looked_after && days < 18.0 => vec![on(Kind::Dressing, 0.9, 18.0), bruise(Site::Back, 0.7)],
+        TornBack => vec![on(Kind::Cut, 0.9, f.days), bruise(Site::Back, 0.8)],
+        LostArm if looked_after && days < 35.0 => vec![on(Kind::Dressing, 1.0, 35.0), bruise(Site::Shoulder, 0.9)],
+        LostArm => vec![on(Kind::Cut, 1.0, f.days), bruise(Site::Shoulder, 1.0)],
         _ => vec![bruise(f.spot, f.worst.max(0.3))],
     };
-    all.into_iter().filter(|m| m.days < m.gone).collect()
+    let mut out: Vec<Mark> = all.into_iter().filter(|m| m.days < m.gone).collect();
+    // Persistent faded scar when a lasting injury has mostly healed or reached its permanent floor.
+    let external = !matches!(injury.what, StrainedBack | PulledThigh | TornSpleen);
+    if external && injury.stays > 0.0 && (days >= f.days * 0.75 || injury.bad <= injury.stays + 0.01) {
+        let already_marked = out.iter().any(|m| matches!(m.kind, Kind::Cut | Kind::Open(_) | Kind::Dressing | Kind::Bandage | Kind::Plaster));
+        if !already_marked {
+            let gone = f.days.max(1.0);
+            out.push(Mark {
+                site: f.spot,
+                left: injury.left,
+                kind: Kind::Cut,
+                bad: (injury.stays * 0.35).clamp(0.12, 0.35),
+                days: gone * 0.85,
+                gone,
+            });
+        }
+    }
+    out
 }
 
 /// The same marks on somebody of `age` years. Nobody under 18 is ever shown with open flesh:
@@ -448,5 +475,47 @@ mod tests {
             seen(&i, (days * DAY as f32) as Time)[0].kind
         };
         assert_eq!([bitten(false, 0.1), bitten(true, 3.0), bitten(true, 25.0)], [Kind::Open(gash::Kind::Bite), Kind::Bandage, Kind::Cut]);
+    }
+
+    #[test]
+    fn severe_wounds_emit_visible_marks_and_respect_under_18_gate() {
+        let on = body();
+        for wound in [Wound::ShotArm, Wound::ShotLeg, Wound::ShotBody, Wound::TornLeg, Wound::TornBack, Wound::LostArm] {
+            for treated in [false, true] {
+                let mut injury = Injury::new(wound, true, 0, 0);
+                if treated {
+                    injury.care = Care::Treated;
+                }
+                let marks = seen(&injury, 2 * DAY);
+                assert!(!marks.is_empty(), "{wound:?} treated={treated} must emit visible marks");
+                assert!(marks.iter().all(|m| !matches!(m.kind, Kind::Open(_))), "{wound:?} must not emit open flesh");
+                let fitted = fit_for(12.0, &marks);
+                assert!(fitted.iter().all(|m| !matches!(m.kind, Kind::Open(_))));
+                let t = touches(&fitted, &on);
+                let visible = t.iter().filter(|x| !x.is_nothing()).count();
+                assert!(visible > 0, "{wound:?} treated={treated} must affect body skin vertices");
+            }
+        }
+    }
+
+    #[test]
+    fn lasting_injuries_leave_persistent_faded_scar() {
+        for wound in [Wound::SplitBrow, Wound::DeepCut, Wound::BrokenArm, Wound::ShotArm, Wound::TornLeg, Wound::LostArm] {
+            let mut injury = Injury::new(wound, false, 0, 0);
+            injury.care = Care::Treated;
+            injury.bad = injury.stays;
+            let f = wound.facts();
+            // Well past acute healing window: persistent scar remains.
+            let later = ((f.days + 60.0) * DAY as f32) as Time;
+            let marks = seen(&injury, later);
+            assert_eq!(marks.len(), 1, "{wound:?} should keep one persistent scar after healing");
+            let scar = marks[0];
+            assert_eq!(scar.kind, Kind::Cut);
+            assert!(scar.days < scar.gone && scar.days / scar.gone > 0.8);
+            assert!((0.12..=0.35).contains(&scar.bad), "scar bad should stay subtle: {}", scar.bad);
+        }
+        // Temporary injury with stays == 0 leaves no scar after healing.
+        let bruise_only = Injury::new(Wound::BlackEye, true, 0, 0);
+        assert!(seen(&bruise_only, 40 * DAY).is_empty());
     }
 }

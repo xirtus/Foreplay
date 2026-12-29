@@ -3464,14 +3464,23 @@ impl Lowerer {
             }
             "mod" => {
                 // Floored: the result has the sign of the divisor (`%` keeps the dividend's).
+                // Reuse exact `Fn2::Rem` (`w_rem`) and shift by `b` when `r` is non-zero with the
+                // opposite sign of `b`, so CPU and WGSL stay bit-identical without quotient-rounding
+                // drift or large-ratio overflow (and `|b| <= 1e-12` yields `0.0`).
                 need(2, "x, period")?;
                 each(self, &mut |s, l| {
-                    let q = s.eg.add(ENode::Div(at(0, l), at(1, l)));
-                    let q = s.eg.add(ENode::Fn1(Fn1::Floor, q));
-                    let p = s.eg.add(ENode::Mul(q, at(1, l)));
-                    let r = s.eg.add(ENode::Sub(at(0, l), p));
+                    let (a, b) = (at(0, l), at(1, l));
+                    let r = s.eg.add(ENode::Fn2(Fn2::Rem, a, b));
                     let zero = s.eg.add_const(0.0);
-                    s.eg.add(ENode::Select(at(1, l), r, zero))
+                    let r_lt = s.eg.add(ENode::CmpLt(r, zero));
+                    let r_gt = s.eg.add(ENode::CmpLt(zero, r));
+                    let b_lt = s.eg.add(ENode::CmpLt(b, zero));
+                    let b_gt = s.eg.add(ENode::CmpLt(zero, b));
+                    let neg_pos = s.eg.add(ENode::Mul(r_lt, b_gt));
+                    let pos_neg = s.eg.add(ENode::Mul(r_gt, b_lt));
+                    let opp = s.eg.add(ENode::Add(neg_pos, pos_neg));
+                    let shifted = s.eg.add(ENode::Add(r, b));
+                    s.eg.add(ENode::Select(opp, shifted, r))
                 })
             }
             "step" => {

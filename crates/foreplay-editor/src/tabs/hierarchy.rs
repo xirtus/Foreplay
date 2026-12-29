@@ -147,7 +147,34 @@ impl SceneTreeAdjacency {
 struct HierarchyScratch {
     tree: SceneTreeAdjacency,
     rename_buf: String,
+    rename_node: Option<NodeId>,
+    rename_synced_name: String,
     search_lower: String,
+}
+
+impl HierarchyScratch {
+    /// Keep `rename_buf` intact while the user is editing the same node; only
+    /// re-seed from `node_name` when switching nodes or when an unfocused
+    /// node's name changed externally (e.g. undo/redo or script rename).
+    fn sync_rename_buf(&mut self, node_id: NodeId, node_name: &str, has_focus: bool) {
+        let switched_node = self.rename_node != Some(node_id);
+        let external_change = !has_focus && self.rename_synced_name != node_name;
+        if switched_node || external_change {
+            self.rename_buf.clear();
+            self.rename_buf.push_str(node_name);
+            self.rename_node = Some(node_id);
+            self.rename_synced_name.clear();
+            self.rename_synced_name.push_str(node_name);
+        }
+    }
+
+    fn reset_rename_sync(&mut self, node_id: NodeId, committed_name: &str) {
+        self.rename_node = Some(node_id);
+        self.rename_buf.clear();
+        self.rename_buf.push_str(committed_name);
+        self.rename_synced_name.clear();
+        self.rename_synced_name.push_str(committed_name);
+    }
 }
 
 thread_local! {
@@ -261,19 +288,30 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 ui.horizontal(|ui| {
                     ui.label("Rename:");
                     HIERARCHY_SCRATCH.with_borrow_mut(|scratch| {
-                        scratch.rename_buf.clear();
-                        scratch.rename_buf.push_str(&target_node.name);
-                        let resp = ui.text_edit_singleline(&mut scratch.rename_buf);
+                        let edit_id = ui.make_persistent_id((
+                            "hierarchy_rename",
+                            selected_id.index,
+                            selected_id.generation,
+                        ));
+                        let has_focus = ui.ctx().memory(|m| m.has_focus(edit_id));
+                        scratch.sync_rename_buf(selected_id, &target_node.name, has_focus);
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut scratch.rename_buf).id(edit_id),
+                        );
                         if (resp.lost_focus() || ui.button("Apply").clicked())
                             && scratch.rename_buf != target_node.name
                         {
                             let trimmed = scratch.rename_buf.trim();
                             if !trimmed.is_empty() {
+                                let new_name = trimmed.to_string();
+                                scratch.reset_rename_sync(selected_id, &new_name);
                                 pending_action = Some(PendingHierarchyAction::Rename {
                                     node_id: selected_id,
                                     old_name: target_node.name.clone(),
-                                    new_name: trimmed.to_string(),
+                                    new_name,
                                 });
+                            } else {
+                                scratch.reset_rename_sync(selected_id, &target_node.name);
                             }
                         }
                     });
@@ -683,5 +721,33 @@ mod tests {
             "BENCH hierarchy 2000 nodes:\n  old_O(N^2)_scan_only  min={old_min:.1}us p50={old_p50:.1}us p99={old_p99:.1}us\n  old_clone+O(N^2)_scan min={oldc_min:.1}us p50={oldc_p50:.1}us p99={oldc_p99:.1}us\n  new_O(N)_pooled_adj   min={new_min:.1}us p50={new_p50:.1}us p99={new_p99:.1}us\n  speedup_vs_clone+scan p50={:.1}x",
             oldc_p50 / new_p50.max(0.001)
         );
+    }
+
+    #[test]
+    fn inline_rename_buffer_survives_frames_while_editing() {
+        let mut s = HierarchyScratch::default();
+        let a = NodeId::new(1, 1).unwrap();
+        let b = NodeId::new(2, 1).unwrap();
+        // Selecting node A seeds its current name.
+        s.sync_rename_buf(a, "Camera", false);
+        assert_eq!(s.rename_buf, "Camera");
+        // User types a new name across frames while focused -> buffer is preserved!
+        s.rename_buf = "MainCamera".into();
+        s.sync_rename_buf(a, "Camera", true);
+        assert_eq!(s.rename_buf, "MainCamera");
+        // Even briefly unfocused with the same underlying node name -> preserved so Apply works!
+        s.sync_rename_buf(a, "Camera", false);
+        assert_eq!(s.rename_buf, "MainCamera");
+        // External rename (e.g. undo/redo) while unfocused updates buffer.
+        s.sync_rename_buf(a, "UndoCamera", false);
+        assert_eq!(s.rename_buf, "UndoCamera");
+        // Switching selection resets cleanly to the new node.
+        s.sync_rename_buf(b, "Sun", false);
+        assert_eq!(s.rename_buf, "Sun");
+        // Committing updates both buffer and synced name.
+        s.reset_rename_sync(b, "KeySun");
+        assert_eq!(s.rename_buf, "KeySun");
+        s.sync_rename_buf(b, "KeySun", false);
+        assert_eq!(s.rename_buf, "KeySun");
     }
 }

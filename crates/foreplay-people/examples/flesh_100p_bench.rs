@@ -19,7 +19,7 @@ fn main() {
     use bevy_math::Affine3A;
     use foreplay_people::{
         Flesh, FleshDrive, JiggleDrive, Life, ModalFrame, ModalJiggle, ModalJiggleBatchGpu, Motion,
-        Person, PersonRecipe,
+        Person, PersonRecipe, ResidentFleshBatchGpu, ResidentFrame,
     };
     use foreplay_skin::BodyMotion;
     use std::fmt::Write as _;
@@ -233,6 +233,52 @@ fn main() {
     }
     drop((dev_f, q_f, gpu_f));
 
+    // 2b. Benchmark Zero-CPU-Skinning GPU-Resident Flesh (100 people, DualBone upload only, template-shared VertRest)
+    let tpl_refs: Vec<&Person> = templates.iter().collect();
+    let tpl_ids: Vec<u32> = (0..N_PEOPLE).map(|k| (k % N_TEMPLATES) as u32).collect();
+    let r_frames_a: Vec<ResidentFrame<'_>> = (0..N_PEOPLE)
+        .map(|k| ResidentFrame { mats: &mats_a[k], states: Some(st_refs_a[k]), motion, controls: cpu_modals[k].controls })
+        .collect();
+    let r_frames_b: Vec<ResidentFrame<'_>> = (0..N_PEOPLE)
+        .map(|k| ResidentFrame { mats: &mats_b[k], states: Some(st_refs_b[k]), motion, controls: cpu_modals[k].controls })
+        .collect();
+    let (dev_r, q_r, mut gpu_r) =
+        ResidentFleshBatchGpu::new_headless(&tpl_refs, &tpl_ids, &modal_refs, Some(&flesh_refs)).expect("resident Flesh GPU");
+    let r_upload_bytes = gpu_r.upload_bytes_per_frame();
+    let r_vrest_bytes = gpu_r.vrest_bytes();
+    gpu_r.step_mats(&dev_r, &q_r, &r_frames_a, dt);
+    gpu_r.step_mats(&dev_r, &q_r, &r_frames_b, dt);
+    gpu_r.wait_idle(&dev_r);
+    for _ in 0..10 {
+        let mut enc = dev_r.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        gpu_r.encode_step(&mut enc);
+        q_r.submit([enc.finish()]);
+        gpu_r.wait_idle(&dev_r);
+    }
+    let mut r_disp = Vec::with_capacity(60);
+    let mut r_ts = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let t0 = Instant::now();
+        let mut enc = dev_r.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        gpu_r.encode_step(&mut enc);
+        q_r.submit([enc.finish()]);
+        gpu_r.wait_idle(&dev_r);
+        r_disp.push(t0.elapsed().as_secs_f32() * 1000.0);
+        if let Some(ms) = gpu_r.read_last_gpu_ms(&dev_r, &q_r) {
+            r_ts.push(ms);
+        }
+    }
+    // Real game-loop cost: pack DualBones + upload + encode + submit (zero CPU skin, zero readback).
+    let mut r_submit = Vec::with_capacity(40);
+    for f in 0..40usize {
+        let fr = if f % 2 == 0 { &r_frames_a } else { &r_frames_b };
+        let t0 = Instant::now();
+        gpu_r.step_mats(&dev_r, &q_r, fr, dt);
+        r_submit.push(t0.elapsed().as_secs_f32() * 1000.0);
+    }
+    gpu_r.wait_idle(&dev_r);
+    drop((dev_r, q_r, gpu_r));
+
     // 3. Representative 30-frame running parity vs CPU Flesh::step() (heavy woman + lean man)
     let rep_modals = [&template_modals[0], &template_modals[1]];
     let rep_flesh_refs = [&template_fleshes[0], &template_fleshes[1]];
@@ -345,22 +391,52 @@ fn main() {
         eprintln!("wrote SVG heatmap: {path}");
     }
 
-    let j_ts_p50 = if j_ts.is_empty() { -1.0 } else { pct(&mut j_ts, 0.5) };
-    let j_ts_p99 = if j_ts.is_empty() { -1.0 } else { pct(&mut j_ts, 0.99) };
-    let f_ts_p50 = if f_ts.is_empty() { -1.0 } else { pct(&mut f_ts, 0.5) };
-    let f_ts_p99 = if f_ts.is_empty() { -1.0 } else { pct(&mut f_ts, 0.99) };
-    let j_disp_p50 = pct(&mut j_disp, 0.5);
-    let j_disp_p99 = pct(&mut j_disp, 0.99);
-    let f_disp_p50 = pct(&mut f_disp, 0.5);
-    let f_disp_p99 = pct(&mut f_disp, 0.99);
-    let j_rt_p50 = pct(&mut j_rt, 0.5);
-    let j_rt_p99 = pct(&mut j_rt, 0.99);
-    let f_rt_p50 = pct(&mut f_rt, 0.5);
-    let f_rt_p99 = pct(&mut f_rt, 0.99);
-    let j_cpu_p50 = pct(&mut j_cpu, 0.5);
-    let j_cpu_p99 = pct(&mut j_cpu, 0.99);
-    let f_cpu_est = pct(&mut cpu_flesh_1p_ms, 0.5) * N_PEOPLE as f32;
-    let esc_adapter = adapter.replace('\\', "\\\\").replace('"', "\\\"");
+    let fmt_opt_ms = |v: &mut Vec<f32>, q: f32| -> String {
+        if v.is_empty() {
+            "null".to_string()
+        } else {
+            let x = pct(v, q);
+            if x.is_finite() { format!("{x:.3}") } else { "null".to_string() }
+        }
+    };
+    let fmt_f32 = |x: f32, dp: usize| -> String {
+        if x.is_finite() { format!("{x:.dp$}") } else { "null".to_string() }
+    };
+    let j_ts_p50 = fmt_opt_ms(&mut j_ts, 0.5);
+    let j_ts_p99 = fmt_opt_ms(&mut j_ts, 0.99);
+    let f_ts_p50 = fmt_opt_ms(&mut f_ts, 0.5);
+    let f_ts_p99 = fmt_opt_ms(&mut f_ts, 0.99);
+    let r_ts_p50 = fmt_opt_ms(&mut r_ts, 0.5);
+    let r_ts_p99 = fmt_opt_ms(&mut r_ts, 0.99);
+    let j_disp_p50 = fmt_f32(pct(&mut j_disp, 0.5), 3);
+    let j_disp_p99 = fmt_f32(pct(&mut j_disp, 0.99), 3);
+    let f_disp_p50 = fmt_f32(pct(&mut f_disp, 0.5), 3);
+    let f_disp_p99 = fmt_f32(pct(&mut f_disp, 0.99), 3);
+    let r_disp_p50 = fmt_f32(pct(&mut r_disp, 0.5), 3);
+    let r_disp_p99 = fmt_f32(pct(&mut r_disp, 0.99), 3);
+    let r_sub_p50 = fmt_f32(pct(&mut r_submit, 0.5), 3);
+    let r_sub_p99 = fmt_f32(pct(&mut r_submit, 0.99), 3);
+    let j_rt_p50 = fmt_f32(pct(&mut j_rt, 0.5), 3);
+    let j_rt_p99 = fmt_f32(pct(&mut j_rt, 0.99), 3);
+    let f_rt_p50 = fmt_f32(pct(&mut f_rt, 0.5), 3);
+    let f_rt_p99 = fmt_f32(pct(&mut f_rt, 0.99), 3);
+    let j_cpu_p50 = fmt_f32(pct(&mut j_cpu, 0.5), 2);
+    let j_cpu_p99 = fmt_f32(pct(&mut j_cpu, 0.99), 2);
+    let f_cpu_est = fmt_f32(pct(&mut cpu_flesh_1p_ms, 0.5) * N_PEOPLE as f32, 1);
+    let mut esc_adapter = String::with_capacity(adapter.len());
+    for ch in adapter.chars() {
+        match ch {
+            '\\' => esc_adapter.push_str("\\\\"),
+            '"' => esc_adapter.push_str("\\\""),
+            '\n' => esc_adapter.push_str("\\n"),
+            '\r' => esc_adapter.push_str("\\r"),
+            '\t' => esc_adapter.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(esc_adapter, "\\u{:04x}", c as u32);
+            }
+            c => esc_adapter.push(c),
+        }
+    }
 
     if emit_json {
         println!(
@@ -374,25 +450,35 @@ fn main() {
   \"n_strands\": {n_strands},\n\
   \"template_build_s\": {build_s:.2},\n\
   \"jiggle_only\": {{\n\
-    \"timestamp_p50_ms\": {j_ts_p50:.3},\n\
-    \"timestamp_p99_ms\": {j_ts_p99:.3},\n\
-    \"dispatch_p50_ms\": {j_disp_p50:.3},\n\
-    \"dispatch_p99_ms\": {j_disp_p99:.3},\n\
-    \"roundtrip_p50_ms\": {j_rt_p50:.3},\n\
-    \"roundtrip_p99_ms\": {j_rt_p99:.3},\n\
-    \"cpu_1core_modal_p50_ms\": {j_cpu_p50:.2},\n\
-    \"cpu_1core_modal_p99_ms\": {j_cpu_p99:.2},\n\
+    \"timestamp_p50_ms\": {j_ts_p50},\n\
+    \"timestamp_p99_ms\": {j_ts_p99},\n\
+    \"dispatch_p50_ms\": {j_disp_p50},\n\
+    \"dispatch_p99_ms\": {j_disp_p99},\n\
+    \"roundtrip_p50_ms\": {j_rt_p50},\n\
+    \"roundtrip_p99_ms\": {j_rt_p99},\n\
+    \"cpu_1core_modal_p50_ms\": {j_cpu_p50},\n\
+    \"cpu_1core_modal_p99_ms\": {j_cpu_p99},\n\
     \"reconstruct_bytes_per_vert\": 40\n\
   }},\n\
   \"fused_flesh\": {{\n\
-    \"timestamp_p50_ms\": {f_ts_p50:.3},\n\
-    \"timestamp_p99_ms\": {f_ts_p99:.3},\n\
-    \"dispatch_p50_ms\": {f_disp_p50:.3},\n\
-    \"dispatch_p99_ms\": {f_disp_p99:.3},\n\
-    \"roundtrip_p50_ms\": {f_rt_p50:.3},\n\
-    \"roundtrip_p99_ms\": {f_rt_p99:.3},\n\
-    \"cpu_1core_flesh_est_p50_ms\": {f_cpu_est:.1},\n\
+    \"timestamp_p50_ms\": {f_ts_p50},\n\
+    \"timestamp_p99_ms\": {f_ts_p99},\n\
+    \"dispatch_p50_ms\": {f_disp_p50},\n\
+    \"dispatch_p99_ms\": {f_disp_p99},\n\
+    \"roundtrip_p50_ms\": {f_rt_p50},\n\
+    \"roundtrip_p99_ms\": {f_rt_p99},\n\
+    \"cpu_1core_flesh_est_p50_ms\": {f_cpu_est},\n\
     \"reconstruct_bytes_per_vert\": 56\n\
+  }},\n\
+  \"resident_mats_only\": {{\n\
+    \"timestamp_p50_ms\": {r_ts_p50},\n\
+    \"timestamp_p99_ms\": {r_ts_p99},\n\
+    \"dispatch_p50_ms\": {r_disp_p50},\n\
+    \"dispatch_p99_ms\": {r_disp_p99},\n\
+    \"upload_submit_p50_ms\": {r_sub_p50},\n\
+    \"upload_submit_p99_ms\": {r_sub_p99},\n\
+    \"upload_bytes_per_frame\": {r_upload_bytes},\n\
+    \"vrest_template_bytes\": {r_vrest_bytes}\n\
   }},\n\
   \"parity_vs_cpu_flesh_f29\": {{\n\
     \"heavy_woman\": {{ \"rms_mm\": {:.3}, \"p99_mm\": {:.3}, \"max_mm\": {:.3}, \"rigid_max_mm\": {:.6} }},\n\
@@ -412,12 +498,15 @@ fn main() {
     } else {
         println!(
             "flesh_100p_bench | {} | {N_PEOPLE} ppl ({} verts) | bones={n_bones} strands={n_strands}\n\
-             jiggle-only (40 B/v): TS p50={j_ts_p50:.3} ms  p99={j_ts_p99:.3} ms | disp p50={j_disp_p50:.3} ms | rt p50={j_rt_p50:.2} ms\n\
-             fused Flesh (56 B/v): TS p50={f_ts_p50:.3} ms  p99={f_ts_p99:.3} ms | disp p50={f_disp_p50:.3} ms | rt p50={f_rt_p50:.2} ms\n\
+             jiggle-only (40 B/v): TS p50={j_ts_p50} ms  p99={j_ts_p99} ms | disp p50={j_disp_p50} ms | rt p50={j_rt_p50} ms\n\
+             fused Flesh (56 B/v): TS p50={f_ts_p50} ms  p99={f_ts_p99} ms | disp p50={f_disp_p50} ms | rt p50={f_rt_p50} ms\n\
+             resident mats-only:   TS p50={r_ts_p50} ms  p99={r_ts_p99} ms | disp p50={r_disp_p50} ms | submit p50={r_sub_p50} ms | up={:.2} MB | vrest={:.2} MB\n\
              parity heavy_woman:   rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm\n\
              parity lean_man:      rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm",
             adapter,
             N_PEOPLE * n_verts,
+            r_upload_bytes as f64 / (1024.0 * 1024.0),
+            r_vrest_bytes as f64 / (1024.0 * 1024.0),
             rep_stats[0].0,
             rep_stats[0].1,
             rep_stats[0].2,

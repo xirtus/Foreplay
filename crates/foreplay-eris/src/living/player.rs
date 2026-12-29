@@ -96,6 +96,11 @@ impl World {
         id
     }
 
+    /// The player's id, if one has joined this world.
+    pub fn player_id(&self) -> Option<Id> {
+        self.player
+    }
+
     pub(crate) fn is_player(&self, id: Id) -> bool {
         self.player == Some(id)
     }
