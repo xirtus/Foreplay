@@ -211,6 +211,12 @@ pub fn place(solid: &mut Mesh, water: &mut Mesh, role: &str, at: Vec3, yaw: f32)
 /// [`place`] with settings that only the level knows.
 pub fn place_with(solid: &mut Mesh, water: &mut Mesh, role: &str, own: &[(&str, f32)], at: Vec3, yaw: f32) -> f32 {
     let r = ready_with(role, own);
+    place_prepared(solid, water, &r, own, at, yaw)
+}
+
+/// Place an already baked role using the original wear and roof-face rules.
+/// Unique procedural lots can drop their prototype as soon as it is placed.
+pub(crate) fn place_prepared(solid: &mut Mesh, water: &mut Mesh, r: &Ready, own: &[(&str, f32)], at: Vec3, yaw: f32) -> f32 {
     let xf = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
     let first = solid.vertices.len();
     solid.append(&r.solid, xf);

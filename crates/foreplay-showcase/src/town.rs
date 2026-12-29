@@ -11,6 +11,7 @@
 //! lanterns are instanced.
 
 use crate::layout::Layout;
+use rayon::prelude::*;
 use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Paint, Rng};
 use crate::townlife::{Anchor, Kind};
 use foreplay_riviera::house::{Hole, MarkKind};
@@ -1272,7 +1273,10 @@ fn build_wall(m: &mut Mesh, lay: &Layout, plan: &TownPlan) {
     // where a run of bays starts and ends
     let mut stops: Vec<(f32, f32)> = towers.iter().map(|s| (*s, 0.0)).chain(gates.iter().map(|s| (*s, GATE_CUT))).collect();
     stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut water = Mesh::new();
+    // Keep the exact sequence of random draws and fitted heights, then bake
+    // the individually seeded sections in small groups. They are unique to
+    // this wall, so they need not remain in the shared prototype cache.
+    let mut sections = Vec::new();
     let mut tops: Vec<(f32, f32)> = Vec::new();
     for i in 0..stops.len() {
         let (a, b) = (stops[i], stops[(i + 1) % stops.len()]);
@@ -1297,7 +1301,7 @@ fn build_wall(m: &mut Mesh, lay: &Layout, plan: &TownPlan) {
             let top = ((high + 8.6) * 2.0).round() * 0.5;
             tops.push(((s[0] + s[1]) * 0.5, top));
             let own = [("long", p.distance(q)), ("high", top - high), ("drop", step((high - field).max(0.0))), ("sunk", step(high - low + 1.2)), ("seed", rng.f() * 4.0)];
-            crate::riviera::place_with(m, &mut water, "town.wall", &own, Vec3::new(mid.x, high, mid.y), out.x.atan2(out.y));
+            sections.push(("town.wall", own.to_vec(), Vec3::new(mid.x, high, mid.y), out.x.atan2(out.y)));
         }
     }
     let top_at = |s: f32| tops.iter().min_by(|a, b| away(a.0, s).abs().total_cmp(&away(b.0, s).abs())).map_or(0.0, |t| t.1);
@@ -1316,14 +1320,21 @@ fn build_wall(m: &mut Mesh, lay: &Layout, plan: &TownPlan) {
             ("sunk", 1.4),
             ("seed", k as f32),
         ];
-        crate::riviera::place_with(m, &mut water, "town.tower", &own, Vec3::new(c.x, high, c.y), n.x.atan2(n.y));
+        sections.push(("town.tower", own.to_vec(), Vec3::new(c.x, high, c.y), n.x.atan2(n.y)));
     }
     for ((g, dir), s) in plan.gates.iter().zip(&gates) {
         let f = Fr::new(Vec3::new(g.x, 0.0, g.y), *dir);
         let y = lay.h(g.x, g.y);
         let low = ground(&mut [(-6.4, -5.2), (6.4, -5.2), (6.4, 5.2), (-6.4, 5.2), (0.0, 5.2)].iter().map(|(x, z)| { let q = f.p(*x, 0.0, *z); Vec2::new(q.x, q.z) })).0;
         let own = [("high", (top_at(*s) + 2.8 - y).max(12.0)), ("drop", step((y - low).max(0.0))), ("sunk", 1.5)];
-        crate::riviera::place_with(m, &mut water, "town.gate", &own, Vec3::new(g.x, y, g.y), dir.x.atan2(dir.y));
+        sections.push(("town.gate", own.to_vec(), Vec3::new(g.x, y, g.y), dir.x.atan2(dir.y)));
+    }
+    let mut water = Mesh::new();
+    for group in sections.chunks(COOK_BATCH) {
+        let ready: Vec<_> = group.par_iter().map(|(role, own, _, _)| crate::riviera::fresh(role, own)).collect();
+        for (part, (_, own, at, yaw)) in ready.into_iter().zip(group) {
+            crate::riviera::place_prepared(m, &mut water, &part, own, *at, *yaw);
+        }
     }
 }
 
@@ -1375,18 +1386,49 @@ fn street_lamps(lay: &Layout, plan: &TownPlan) -> Vec<Instance> {
 // Entry point
 // ============================================================================
 
+// Bound simultaneous house models, lighting scratch and finished meshes.
+// Rayon shares workers with the inner bakes rather than starting a pool per lot.
+const COOK_BATCH: usize = 6;
+
+#[derive(Default)]
+struct Houses {
+    mesh: Mesh,
+    lanterns: Vec<Instance>,
+    life: Vec<Anchor>,
+    roofs: Vec<crate::rooftile::RoofFace>,
+}
+
+impl Houses {
+    fn build(lay: &Layout, plan: &TownPlan, lots: &[HLot]) -> Self {
+        let mut out = Self::default();
+        for group in lots.chunks(COOK_BATCH) {
+            let made: Vec<_> = group.par_iter().map(|lot| {
+                let mut house = Self::default();
+                let mut sink = HouseSink { m: &mut house.mesh, lanterns: &mut house.lanterns, life: &mut house.life };
+                house.roofs = crate::rooftile::collect(|| build_house(&mut sink, lay, plan, lot)).1;
+                house
+            }).collect();
+            for h in made {
+                // Positions and normals are already in world space. Only
+                // indices change. Preserve the order for tiles and town life.
+                let base = out.mesh.vertices.len() as u32;
+                out.mesh.vertices.extend(h.mesh.vertices);
+                out.mesh.indices.extend(h.mesh.indices.into_iter().map(|i| i + base));
+                out.life.extend(h.life);
+                out.lanterns.extend(h.lanterns);
+                out.roofs.extend(h.roofs);
+            }
+        }
+        out
+    }
+}
+
 pub fn build(lay: &Layout) -> Content {
     let plan = plan_town(lay);
-    let mut c = Content::default();
-    let mut lanterns = Vec::new();
-    let mut life = Vec::new();
-    let ((), roofs) = crate::rooftile::collect(|| {
-        let mut sink = HouseSink { m: &mut c.opaque, lanterns: &mut lanterns, life: &mut life };
-        for l in &plan.lots {
-            build_house(&mut sink, lay, &plan, l);
-        }
-        build_church(&mut c, lay);
-    });
+    let Houses { mesh, lanterns, mut life, mut roofs } = Houses::build(lay, &plan, &plan.lots);
+    let mut c = Content { opaque: mesh, ..Default::default() };
+    let ((), church) = crate::rooftile::collect(|| build_church(&mut c, lay));
+    roofs.extend(church);
     c.instanced.extend(crate::rooftile::tile_sets(&roofs));
     build_plaza(&mut c, lay, &mut life);
     build_wall(&mut c.opaque, lay, &plan);
@@ -1467,15 +1509,8 @@ pub fn build_district(lay: &Layout, lots: &[DistrictLot], lanes: &[(Vec<Vec2>, f
         grid.stamp(l.c, l.fwd, l.w, l.d, l.id, true);
     }
     let plan = TownPlan { lots: hlots, grid, streets: Vec::new(), gates: Vec::new(), wall_r: Vec::new() };
-    let mut c = Content::default();
-    let mut lanterns = Vec::new();
-    let mut life = Vec::new();
-    let ((), roofs) = crate::rooftile::collect(|| {
-        let mut sink = HouseSink { m: &mut c.opaque, lanterns: &mut lanterns, life: &mut life };
-        for l in &plan.lots {
-            build_house(&mut sink, lay, &plan, l);
-        }
-    });
+    let Houses { mesh, lanterns, life, roofs } = Houses::build(lay, &plan, &plan.lots);
+    let mut c = Content { opaque: mesh, ..Default::default() };
     c.instanced.extend(crate::rooftile::tile_sets(&roofs));
     if !lanterns.is_empty() {
         c.instanced.push(InstancedSet { name: "district_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false, ..InstancedSet::default() });
@@ -1610,6 +1645,27 @@ mod tests {
     }
 
     /// A front door is where the house itself has it, on ground somebody can stand on.
+    #[test]
+    fn batched_houses_match_sequential_geometry_roofs_and_dressing() {
+        let lay = lay();
+        let plan = plan_town(lay);
+        let lots = &plan.lots[..COOK_BATCH + 1];
+        let group = Houses::build(lay, &plan, lots);
+        let mut direct = Houses::default();
+        let mut sink = HouseSink { m: &mut direct.mesh, lanterns: &mut direct.lanterns, life: &mut direct.life };
+        direct.roofs = crate::rooftile::collect(|| {
+            for house in lots {
+                build_house(&mut sink, lay, &plan, house);
+            }
+        }).1;
+        assert!(!direct.mesh.indices.is_empty());
+        assert!(group.mesh.indices == direct.mesh.indices);
+        assert!(bytemuck::cast_slice::<_, u8>(&group.mesh.vertices) == bytemuck::cast_slice::<_, u8>(&direct.mesh.vertices));
+        assert_eq!(format!("{:?}", group.lanterns), format!("{:?}", direct.lanterns));
+        assert_eq!(format!("{:?}", group.life), format!("{:?}", direct.life));
+        assert_eq!(format!("{:?}", group.roofs), format!("{:?}", direct.roofs));
+    }
+
     #[test]
     fn front_doors_are_where_the_houses_have_them() {
         let lay = lay();
