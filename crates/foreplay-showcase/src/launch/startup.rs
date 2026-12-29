@@ -71,10 +71,12 @@ impl IslandStart {
             graphics,
             began,
         } = self;
+        // Both scripted and embedded sessions draw the HUD into OUT.
+        // Offscreen scene-only renderers can still omit a target entirely.
         let (view, stopped) = surface
             .as_ref()
-            .map(|s| (Some(s.view), Some(s.stopped)))
-            .unwrap_or_default();
+            .map(|s| (s.view, Some(s.stopped)))
+            .unwrap_or((crate::render::OUT, None));
         let active = || {
             if stopped.is_some_and(|s| s.load(std::sync::atomic::Ordering::Acquire)) {
                 Err(String::from("window closed during startup"))
@@ -93,7 +95,7 @@ impl IslandStart {
                 .name("island-pipelines".into())
                 .stack_size(8 << 20)
                 .spawn_scoped(s, || {
-                    IslandPipelines::compile_for_view(&device, &queue, &layout, view)
+                    IslandPipelines::compile_for_view(&device, &queue, &layout, Some(view))
                 })
                 .map_err(|e| format!("pipeline worker: {e}"))?;
             let assets = Scene::assets(&o.level, &layout);
@@ -119,7 +121,7 @@ impl IslandStart {
         active()?;
         let (game, (renderer, renderer_ms)) = std::thread::scope(|s| {
             let ground = &scene.layout;
-            let overlays = view.map(|_| (device.clone(), queue.clone()));
+            let (overlay_device, overlay_queue) = (device.clone(), queue.clone());
             let gpu = std::thread::Builder::new()
                 .name("island-upload".into())
                 .stack_size(8 << 20)
@@ -142,9 +144,7 @@ impl IslandStart {
             // Build gameplay and its colliders alongside the upload.
             let mut game = island_game_with_hero(scene.clone(), o, hero);
             active()?;
-            if let Some((d, q)) = overlays {
-                Renderer::prepare_overlays_on(&d, &q, &mut game.overlays());
-            }
+            Renderer::prepare_overlays_on(&overlay_device, &overlay_queue, &mut game.overlays());
             Ok::<_, String>((game, gpu.join().map_err(|_| "island GPU upload failed")??))
         })?;
         active()?;

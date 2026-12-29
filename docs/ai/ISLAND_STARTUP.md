@@ -5,9 +5,11 @@ plugin selection and initial graphics. [IslandStart](../../crates/foreplay-showc
 coordinates preparation for the window, script runner and embedded host.
 The same terrain, motion, cloth, lighting and rendering systems produce
 the first frame. The work that can overlap starts as soon as its inputs
-are known. The desktop event loop keeps the surface hidden until the
-scene is ready. It handles the adapter, input and presentation while a
-worker prepares the game. The timing probe includes this hidden interval.
+are known. While a worker prepares the game, the desktop event loop handles
+the adapter, input and presentation. The surface stays hidden until the
+scene is ready. The timing probe includes this hidden interval. If the first
+drawable needs a retry, the simulation clock, input and pose stay untouched
+until the window can present.
 
 1. Resolve the graphics and plugin choices. Start the selected player's
    full Genny fitting and the original material arrays while building land.
@@ -18,11 +20,14 @@ worker prepares the game. The timing probe includes this hidden interval.
    while TerrainForge grows roads and trails. Bake houses in small batches
    and assemble them in lot order, including roof faces, lanterns and plants.
    Build the moving actors’ sky samples from the full cave lighting field.
-   Compile the pipelines and HUD for the real window view while assembling
-   the scene. Restore or grow vegetation before extracting interactive flora.
+   Compile the pipelines and HUD for the real window view or offscreen
+   target while assembling the scene. Restore or grow vegetation before
+   extracting interactive flora.
 3. Register the original prop colliders. Start gameplay and GPU upload
-   together using the same terrain and instance revisions. Preserve mesh index
-   order, the complete mip chains, and every instance and shadow range.
+   together using the same terrain and instance revisions. Prepare rain
+   and causal overlays once during upload in all three launch paths.
+   Preserve mesh index order, the complete mip chains, and every instance
+   and shadow range.
    Compute meshlet bounds before allocating primary vertex buffers so both
    copies need not compete for unified memory during the scan. Graphics
    settings still decide what is drawn. For large owned forward meshes on

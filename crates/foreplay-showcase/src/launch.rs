@@ -12,7 +12,7 @@
 mod startup;
 pub(crate) use startup::IslandStart;
 
-use crate::play::app::{bench, run_script, PlayScript};
+use crate::play::app::{bench, run_prepared_script, PlayScript};
 #[cfg(not(target_os = "hermit"))]
 use crate::play::app::{run_window_with, WindowConfig};
 use crate::play::game::IslandGame;
@@ -255,6 +255,7 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         let script = PlayScript::load(path)?;
         let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures/play"));
         let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
+        crate::gpu_skin::enable_from_env();
         let mut start = IslandStart::begin(o, o.fixed_graphics()?);
         // FP_NEAR=80: only what is within so many metres of the start, for little memory
         if let Some(r) = std::env::var("FP_NEAR").ok().and_then(|r| r.parse().ok()) {
@@ -273,7 +274,7 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         }
         let (mut r, mut game) = start.finish(o, None)?;
         let t = std::time::Instant::now();
-        let shots = run_script(&mut r, &mut game, &script, &dir, w, h, o.render_scale)?;
+        let shots = run_prepared_script(&mut r, &mut game, &script, &dir, w, h, o.render_scale)?;
         let n = shots.len().max(1) as f32;
         eprintln!("[launch] {} shots in {:?}, mean frame {:.0} ms", shots.len(), t.elapsed(), shots.iter().map(|s| s.frame_ms).sum::<f32>() / n);
         if o.bench_frames > 0 {

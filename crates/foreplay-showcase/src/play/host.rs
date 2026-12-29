@@ -120,7 +120,6 @@ impl HostSession {
         // the host plays the sound: never open the machine's output device
         game.inner.alive.audio.use_virtual();
         renderer.live_ocean = true;
-        renderer.prepare_overlays(&mut game.overlays());
         crate::load_log::note("[start] people, cars and train ready to draw");
         let mut input = InputState::new();
         input.panel = panel;

@@ -901,10 +901,16 @@ pub struct ShotReport {
 /// re-warmed for each shot's time (`Renderer::live_ocean = false`).
 /// A shot at t = 0 renders the initial state, or the hour its event names.
 pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScript, dir: &Path, width: u32, height: u32, render_scale: f32) -> Result<Vec<ShotReport>, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     crate::gpu_skin::enable_from_env();
-    renderer.live_ocean = false;
     renderer.prepare_overlays(&mut game.overlays());
+    run_prepared_script(renderer, game, script, dir, width, height, render_scale)
+}
+
+/// IslandStart has already selected skinning and prepared these exact passes
+/// during the static upload. Other games use run_script to prepare them here.
+pub(crate) fn run_prepared_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScript, dir: &Path, width: u32, height: u32, render_scale: f32) -> Result<Vec<ShotReport>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    renderer.live_ocean = false;
     let mut player = ScriptPlayer::new(script);
     let mut out = Vec::new();
     let mut panel = SettingsPanel::new(renderer.graphics(), None);
