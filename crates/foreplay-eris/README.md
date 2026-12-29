@@ -173,6 +173,8 @@ world.player_greets(who);
 world.player_strikes(who, blow);                        // hit or shot by the player; what it did, for who saw it
 ```
 
+**Voices:** `--example sentences` prints every sentence people say to the player, for a voice to read. Lines that name somebody ("You held up Dot's Diner.") are not among them and stay words on the screen. The showcase gives each passer-by a voice that suits them from the folder in `FP_VOICES`.
+
 Not there yet: the shares are guesses about people and not measured, and an officer never shoots.
 
 ## In a game

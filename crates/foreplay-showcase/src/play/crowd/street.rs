@@ -80,6 +80,8 @@ pub struct Said {
     pub name: String,
     pub words: String,
     pub does: Does,
+    /// It is heard, too, and not only to be read.
+    pub aloud: bool,
 }
 
 /// The player among the passers-by.
@@ -300,7 +302,7 @@ impl Crowd {
         let Some(l) = &mut self.lives else { return };
         let n = self.walkers.len();
         self.street.busy.resize(n, None);
-        let mut again = Vec::new();
+        let (mut again, mut said) = (Vec::new(), Vec::new());
         for r in l.world.take_reactions() {
             let Some(i) = l.who.iter().position(|w| *w == r.who) else { continue };
             if self.walkers[i].inside.is_some() {
@@ -325,14 +327,35 @@ impl Crowd {
             }
             let hears = self.player.is_some_and(|p| p.distance(self.walkers[i].pos) < EARSHOT);
             if hears && !r.says.is_empty() {
-                self.street.said.push(Said { who: i, name: l.world.name(r.who).to_string(), words: r.says, does: r.does });
+                said.push(Said { who: i, name: l.world.name(r.who).to_string(), words: r.says, does: r.does, aloud: false });
             }
+        }
+        for mut s in said {
+            s.aloud = self.speaks(s.who, &s.words, s.does);
+            self.street.said.push(s);
         }
         for (i, gun) in again {
             self.squares_up(i, gun);
         }
         let k = self.street.said.len().saturating_sub(8);
         self.street.said.drain(..k);
+    }
+
+    /// Walker `i` says `words` to the player in their own voice. False when nobody has recorded
+    /// them.
+    fn speaks(&mut self, i: usize, words: &str, does: Does) -> bool {
+        let Some(cast) = &mut self.cast else { return false };
+        let voice = self.voice_of[i].unwrap_or_else(|| {
+            // GUESS: about 115 Hz for a man and 205 Hz for a woman, on the middle of what people speak at.
+            let sex = self.people.get(i).and_then(|p| p.as_ref()).map_or(if i.is_multiple_of(2) { 0.2 } else { 0.8 }, |p| p.body.person.recipe.sex);
+            let taken: Vec<usize> = self.voice_of.iter().flatten().copied().collect();
+            cast.suits(205.0 * (115.0f32 / 205.0).powf(sex.clamp(0.0, 1.0)), &taken)
+        });
+        self.voice_of[i] = Some(voice);
+        let Some(what) = cast.speaks(voice, words, self.walkers[i].rng) else { return false };
+        let loud = matches!(does, Does::Flees | Does::Fights | Does::Shoots | Does::Stops | Does::TellsPolice | Does::Alarms);
+        self.tells = Some(i);
+        self.say_with_effort(i, what, When::Now, if loud { VoiceEffort::Shouting } else { VoiceEffort::Conversational })
     }
 
     fn wears_off(&mut self, dt: f32) {
@@ -573,6 +596,7 @@ pub(super) mod tests {
             }
             c.hello(i);
             let l = c.street.said.pop().expect("says something");
+            assert!(!l.aloud, "without voices it can only be read");
             assert_eq!(l.who, i);
             println!("{}: {} ({:?})", l.name, l.words, l.does);
             said.push(l.words);
@@ -586,6 +610,26 @@ pub(super) mod tests {
             assert!(c.street.body(i).is_none(), "goes on with the day");
         }
         assert!(said.len() >= 4 && stops >= 1, "{said:?}, {stops} stopped");
+    }
+
+    /// With voices recorded, the answer is heard, in the same voice every time.
+    #[test]
+    fn a_recorded_answer_is_heard() {
+        let world = IslandWorld::new(test_layout());
+        let mut c = town(&world, 10.0);
+        let dir = crate::play::voices::tests::cast_folder("street");
+        c.cast = crate::play::voices::VoiceCast::read(&dir);
+        let (i, _) = somebody(&mut c, &world, 1.5);
+        c.player = Some(c.walkers[i].pos + Vec3::new(1.0, 0.0, 0.5));
+        assert!(c.speaks(i, "Good morning.", Does::Greets) && c.voices[i].talks());
+        let voice = c.voice_of[i];
+        assert!(voice.is_some() && c.speaks(i, "Get out!", Does::Flees) && c.voice_of[i] == voice);
+        assert_eq!(c.voice_efforts[i], VoiceEffort::Shouting);
+        assert!(!c.speaks(i, "You held up Dot's Diner.", Does::Warns));
+        // Another one gets the other voice.
+        let j = (i + 1) % c.walkers.len();
+        assert!(c.speaks(j, "Get out!", Does::Warns) && c.voice_of[j] != voice);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Close behind one person wherever they go, all their way: in the end they do something about

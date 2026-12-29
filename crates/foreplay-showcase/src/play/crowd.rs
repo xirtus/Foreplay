@@ -39,7 +39,7 @@ use super::rpg::content::{roster, Place};
 use super::rpg::nav::NavGraph;
 use super::rpg::npc::Places;
 use super::stands::{Hands, Spot, Stands, COMPANY};
-use super::voices::{help_cry, pain_cry, Heard, Lines, SpeechIntent, Voice};
+use super::voices::{VoiceCast, help_cry, pain_cry, Heard, Lines, SpeechIntent, Voice};
 use super::{DynDraw, TexturedDraw};
 use crate::layout::{Layout, RoadKind};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
@@ -321,6 +321,9 @@ pub struct Crowd {
     /// Rate-limit cooldown so nearby witnesses don't spam overlapping help cries (s).
     witness_cry_cool: f32,
     pub lines: Lines,
+    /// A voice for each of them, and which is whose.
+    pub cast: Option<VoiceCast>,
+    voice_of: Vec<Option<usize>>,
     /// Who talks to the player, and turns to them.
     tells: Option<usize>,
     /// Where the player is on foot.
@@ -633,7 +636,7 @@ impl Crowd {
             let who = v.next().filter(|w| *w != "any").map(str::parse).transpose().ok()?;
             Some((who, v.next()?.to_string(), v.next().map_or(Ok(0.0), str::parse).ok()?))
         });
-        Self { aside: false, walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, meetings: Vec::new(), lives: None, fights: Vec::new(), downs: Vec::new(), moves: None, beds: Vec::new(), eye: Vec3::INFINITY, provoked: None, voices: (0..n).map(|_| Voice::default()).collect(), stream_voices: vec![StreamingNpcVoice::new(); n], voice_efforts: vec![VoiceEffort::Conversational; n], stream_faces: vec![FaceMuscleState::neutral(); n], slot_walkers: [None; MAX_ACTIVE_VOICES], prewarmer: VoicePrewarmer::default(), stream_cache: VoiceStreamCache::new(PREWARM_CACHE_ENTRIES), witness_cry_cool: 0.0, lines: Lines::from_env(), tells: None, player: None, street: Street::default(), asked, told: 0, sound_lag: 0.0 }
+        Self { aside: false, walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, meetings: Vec::new(), lives: None, fights: Vec::new(), downs: Vec::new(), moves: None, beds: Vec::new(), eye: Vec3::INFINITY, provoked: None, voices: (0..n).map(|_| Voice::default()).collect(), stream_voices: vec![StreamingNpcVoice::new(); n], voice_efforts: vec![VoiceEffort::Conversational; n], stream_faces: vec![FaceMuscleState::neutral(); n], slot_walkers: [None; MAX_ACTIVE_VOICES], prewarmer: VoicePrewarmer::default(), stream_cache: VoiceStreamCache::new(PREWARM_CACHE_ENTRIES), witness_cry_cool: 0.0, lines: Lines::from_env(), cast: VoiceCast::from_env(), voice_of: vec![None; n], tells: None, player: None, street: Street::default(), asked, told: 0, sound_lag: 0.0 }
     }
 
     /// Has walker `i` say something with an explicit vocal effort; `false` if they were to say it
@@ -1254,7 +1257,7 @@ impl Crowd {
             // Who talks on their way stands still for it, and turns to the player if they
             // are the one they talk to.
             let w = &mut self.walkers[i];
-            if self.voices[i].talks() && !w.sits() && w.game.is_none() && !self.couple.as_ref().is_some_and(|c| c.who.contains(&i)) && !in_meeting {
+            if self.voices[i].talks() && self.street.haste(i).is_none() && !w.sits() && w.game.is_none() && !self.couple.as_ref().is_some_and(|c| c.who.contains(&i)) && !in_meeting {
                 w.speed = 0.0;
                 if let Some(at) = self.player.filter(|_| self.tells == Some(i)) {
                     let to = at - w.pos;
