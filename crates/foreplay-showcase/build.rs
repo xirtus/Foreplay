@@ -81,6 +81,18 @@ fn main() {
         material.finish()
     );
 
+    let mut animal = base.clone();
+    read("src/play/beasts.rs").hash(&mut animal);
+    for path in [
+        "../foreplay-fauna/src",
+        "../foreplay-eyes/src",
+        "../foreplay-motion/src",
+        "../foreplay-rive/src",
+    ] {
+        sources(&mut animal, Path::new(path));
+    }
+    println!("cargo:rustc-env=FP_ANIMAL_COOK_ID={:016x}", animal.finish());
+
     let mut city = base;
     for path in [
         "data/riviera.json",
