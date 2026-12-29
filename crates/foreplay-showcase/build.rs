@@ -94,6 +94,17 @@ fn main() {
     }
     println!("cargo:rustc-env=FP_ANIMAL_COOK_ID={:016x}", animal.finish());
 
+    let mut train = base.clone();
+    sources(&mut train, Path::new("../foreplay-rail/src"));
+    for path in [
+        "../foreplay-crumple/src/shape.rs",
+        "src/railway.rs",
+        "src/play/train/cache.rs",
+    ] {
+        read(path).hash(&mut train);
+    }
+    println!("cargo:rustc-env=FP_TRAIN_COOK_ID={:016x}", train.finish());
+
     let mut city = base;
     for path in [
         "data/riviera.json",
