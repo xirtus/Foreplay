@@ -130,6 +130,8 @@ struct Buttons {
 }
 
 pub struct Combat {
+    /// Impacts look up the material on this map, including felled trees.
+    collision: Option<Arc<super::world::Collision>>,
     /// Hit spheres of the cars this tick (set by the game before stepping;
     /// ids from [`CAR_ID_BASE`], 4 per car).
     pub car_targets: Vec<HitSphere>,
@@ -240,7 +242,9 @@ impl Combat {
     pub fn new(lay: &Layout) -> Self {
         let world = crate::play::world::IslandWorld::new(lay);
         let range = range::Range::new(&world, lay.lookout);
-        Self::with_spawns(&spawn_points(lay), range)
+        let mut combat = Self::with_spawns(&spawn_points(lay), range);
+        combat.collision = Some(Arc::clone(&lay.collision));
+        combat
     }
 
     /// Combat with explicit spawns (tests, other levels).
@@ -260,6 +264,7 @@ impl Combat {
         let mut player = DuelState::new(100.0, AtbGauge::default(), PostureState::new(100.0, 18, 90));
         player.poise = foreplay_abilities::duel::PoiseAndHyperarmor::new(40.0, 150, 0.8);
         Self {
+            collision: None,
             holstered: false,
             car_targets: Vec::new(),
             guns: [WeaponKind::Rifle, WeaponKind::Pistol, WeaponKind::Shotgun, WeaponKind::Sniper, WeaponKind::Coil].into_iter().map(gun).collect(),
@@ -824,8 +829,8 @@ impl Combat {
                 }
             }
             ShotEvent::Impact { hit, dir, ricochet, speed, .. } => {
-                self.fx.impact(&hit, dir, if ricochet { 0.7 } else { 1.0 });
-                let style = fx::impact_style(&hit);
+                let style = fx::impact_on(&hit, self.collision.as_deref());
+                self.fx.impact_styled(&hit, dir, if ricochet { 0.7 } else { 1.0 }, style);
                 let kind = match style {
                     fx::ImpactStyle::Splash => ImpulseKind::Splash,
                     _ => ImpulseKind::ImpactDust,

@@ -142,6 +142,9 @@ Use the explicit `coastal-sandbox` or `combat-arena` harness templates to create
 a standalone FSCN scene with `project.foreplay`. Verify new game templates with
 `cargo test --locked -p foreplay-kit` and the [native player](../FOREPLAY_GAME_STARTER.md).
 
+See [native island startup](ISLAND_STARTUP.md) for cache inputs, GPU uploads and
+fresh-process benchmarks.
+
 ## Known traps in the current tree
 
 - The root README's “19 crates” and test counts predate the 30-member workspace.

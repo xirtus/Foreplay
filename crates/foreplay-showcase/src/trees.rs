@@ -63,8 +63,18 @@ pub type Steps = Vec<(f32, Mesh)>;
 /// When the data file names a plant or a slider that Flora does not have.
 #[must_use]
 pub fn grow_all() -> BTreeMap<String, Steps> {
+    grow_where(|_| true)
+}
+
+/// Filter roles before growing any meshes. Each role carries its own seed.
+pub(crate) fn grow_where(keep: impl Fn(&str) -> bool) -> BTreeMap<String, Steps> {
     let t = std::time::Instant::now();
-    let out = roles().into_par_iter().map(|(name, r)| (name.clone(), grow(&name, &r))).collect();
+    let mut chosen = roles();
+    chosen.retain(|name, _| keep(name));
+    let out = chosen.into_par_iter().map(|(name, r)| {
+        let steps = grow(&name, &r);
+        (name, steps)
+    }).collect();
     crate::load_log::note(&format!("[trees] grown in {:?}", t.elapsed()));
     out
 }

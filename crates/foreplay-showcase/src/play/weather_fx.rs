@@ -122,10 +122,21 @@ fn soft(s: StepSurface) -> bool {
 
 impl Alive {
     pub fn new(scene: Arc<Scene>) -> Self {
+        Self::for_start(scene, false, None)
+    }
+
+    pub(super) fn for_start(scene: Arc<Scene>, persona_follows: bool, routes: Option<super::rpg::TownRoutes>) -> Self {
         let lay = &scene.layout;
         let world = IslandWorld::new(lay);
-        // the crowd needs no bodies in unit tests (FP_NO_CROWD skips it entirely)
-        let mut crowd = std::env::var_os("FP_NO_CROWD").is_none().then(|| Crowd::new(lay, &world, !cfg!(test)));
+        // Persona supplies its own bodies. The walkers, voices, stands and
+        // daily routines still start here for either choice of cast.
+        let mut crowd = std::env::var_os("FP_NO_CROWD").is_none().then(|| {
+            let bodies = !cfg!(test) && !persona_follows;
+            match routes {
+                Some(routes) => Crowd::with_routes(lay, &world, bodies, routes),
+                None => Crowd::new(lay, &world, bodies),
+            }
+        });
         let weather = WeatherSystem::from_args();
         if let Some(c) = &mut crowd {
             c.hour = weather.hour;
@@ -502,7 +513,7 @@ impl Alive {
         let town = || {
             let Some(c) = crowd.as_mut() else { return Default::default() };
             // Feet on what is drawn, like the hero's.
-            let seen = crate::play::hero::ground::built_roads().map(|roads| crate::play::hero::ground::FootGround { world, roads });
+            let seen = crate::play::hero::ground::built_roads(world.lay).map(|roads| crate::play::hero::ground::FootGround { world, roads });
             c.draws(eye, seen.as_ref().map_or(world as &(dyn foreplay_gameplay::WorldQuery + Sync), |s| s), t)
         };
         let at_wheels = || {
