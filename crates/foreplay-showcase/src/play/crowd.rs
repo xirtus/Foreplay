@@ -1065,9 +1065,11 @@ impl Crowd {
                 if cfg!(test) {
                     return;
                 }
-                for (i, name) in TOWN.iter().enumerate().take(n) {
-                    let more = GamePerson::named_in(name, HAIR, |o| wardrobe::painted(name, o));
-                    if let Some(p) = more && tx.send((i, Comes::Hair(Box::new(p.tresses())))).is_err() {
+                for (i, _, _, of) in &undressed {
+                    if waits.strong_count() == 0 {
+                        return;
+                    }
+                    if let Some(hair) = of.tresses(HAIR) && tx.send((*i, Comes::Hair(Box::new(hair)))).is_err() {
                         return;
                     }
                 }
