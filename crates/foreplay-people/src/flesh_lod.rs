@@ -731,7 +731,16 @@ mod tests {
         let mut mj = ModalJiggle::from_jiggle(&person, &jiggle);
         let mut cache = ModalLodCache::default();
         let pose = Motion::Idle.pose(&person.anatomy, 0.0);
-        let mats = person.bone_matrices(&pose).unwrap();
+        let mut mats = person.bone_matrices(&pose).unwrap();
+        // Pitch the whole body forward so gravity `tilt = GRAVITY - turn * stand` is nonzero
+        // (upright Idle is the zero-tilt reference pose).
+        let tilt_rot = Mat3A::from_rotation_x(0.6);
+        for m in &mut mats {
+            for k in 0..4 {
+                let col = tilt_rot * Vec3A::new(m[0][k], m[1][k], m[2][k]);
+                (m[0][k], m[1][k], m[2][k]) = (col.x, col.y, col.z);
+            }
+        }
         let skin = person.skin(&mats);
         let drive = JiggleDrive {
             tension: None,
