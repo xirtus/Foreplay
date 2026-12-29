@@ -5564,12 +5564,21 @@ impl PortraitSurfaceGuide {
         }
     }
 
-    /// Convert a canonical 64-byte [`RaysHouseSurface`] plus extra portrait flags into a
-    /// compact 16-byte [`PortraitSurfaceGuide`]. Automatically bridges
-    /// [`SURFACE_FLAG_SSS_SKIN`] -> [`PORTRAIT_FLAG_SKIN`] and
+    /// Convert a canonical 64-byte [`RaysHouseSurface`] (world-space shading normal) plus a
+    /// right-handed camera basis (`cam_right`, `cam_up`, `cam_fwd` in world space, where the
+    /// camera looks along `cam_fwd` so camera-space `+Z = -cam_fwd` points toward the viewer)
+    /// and extra portrait flags into a compact 16-byte [`PortraitSurfaceGuide`].
+    ///
+    /// Automatically bridges [`SURFACE_FLAG_SSS_SKIN`] -> [`PORTRAIT_FLAG_SKIN`] and
     /// [`SURFACE_FLAG_LOCKED_TEXT_OR_UI`] -> [`PORTRAIT_FLAG_LOCKED_TEXT`].
     #[must_use]
-    pub fn from_surface(s: &RaysHouseSurface, extra_portrait_flags: u32) -> Self {
+    pub fn from_surface(
+        s: &RaysHouseSurface,
+        cam_right: [f32; 3],
+        cam_up: [f32; 3],
+        cam_fwd: [f32; 3],
+        extra_portrait_flags: u32,
+    ) -> Self {
         let raw_flags = s.motion_flags_id[2].to_bits();
         let mut flags = extra_portrait_flags & 0xFF;
         if (raw_flags & SURFACE_FLAG_SSS_SKIN) != 0 {
@@ -5578,13 +5587,30 @@ impl PortraitSurfaceGuide {
         if (raw_flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0 {
             flags |= PORTRAIT_FLAG_LOCKED_TEXT;
         }
-        let n = Vec3::new(
+        let norm_or = |v: [f32; 3], fallback: Vec3| -> Vec3 {
+            let vec = Vec3::from_array(v);
+            if vec.is_finite() && vec.length_squared() > 1e-8 {
+                vec.normalize()
+            } else {
+                fallback
+            }
+        };
+        let r = norm_or(cam_right, Vec3::X);
+        let u = norm_or(cam_up, Vec3::Y);
+        let f = norm_or(cam_fwd, Vec3::NEG_Z);
+        let wn_raw = Vec3::new(
             s.normal_roughness[0],
             s.normal_roughness[1],
             s.normal_roughness[2],
         );
+        let n_cam = if wn_raw.is_finite() && wn_raw.length_squared() > 1e-8 {
+            let wn = wn_raw.normalize();
+            Vec3::new(wn.dot(r), wn.dot(u), wn.dot(-f))
+        } else {
+            Vec3::Z
+        };
         Self::new(
-            n,
+            n_cam,
             s.pos_depth[3],
             [s.albedo_metallic[0], s.albedo_metallic[1], s.albedo_metallic[2]],
             s.normal_roughness[3],
@@ -6315,7 +6341,9 @@ impl PortraitRealismGpuRunner {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let output_hdr_view = output_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -8229,6 +8257,232 @@ mod tests {
         assert!((cinema.pore_lobe_roughness - 0.45).abs() < 1e-6);
         assert!((cinema.pore_micro_contrast - 0.22).abs() < 1e-6);
         assert_eq!(PortraitRealismConfig::neutral_bypass().master_strength, 0.0);
+    }
+
+    #[test]
+    fn portrait_realism_from_surface_transforms_world_normal_to_camera_space() {
+        use crate::gaussian_causal_splats::unpack_oct_normal_snorm16x2;
+
+        let make_surf = |wn: [f32; 3], flags: u32| RaysHouseSurface {
+            pos_depth: [0.0, 0.0, 0.0, 1.35],
+            normal_roughness: [wn[0], wn[1], wn[2], 0.42],
+            albedo_metallic: [0.75, 0.55, 0.45, 0.0],
+            motion_flags_id: [0.0, 0.0, f32::from_bits(flags), 1.0],
+        };
+
+        // 1. 90-degree rotated camera looking along +X:
+        //    cam_fwd = (+1, 0, 0), cam_right = (0, 0, +1), cam_up = (0, +1, 0)
+        //    so right-handed camera +Z = -cam_fwd = (-1, 0, 0).
+        let cam_r = [0.0, 0.0, 1.0];
+        let cam_u = [0.0, 1.0, 0.0];
+        let cam_f = [1.0, 0.0, 0.0];
+
+        // World normal facing the camera (-X) must map to exact camera-space +Z (0, 0, 1).
+        let g_front = PortraitSurfaceGuide::from_surface(
+            &make_surf([-1.0, 0.0, 0.0], SURFACE_FLAG_SSS_SKIN),
+            cam_r,
+            cam_u,
+            cam_f,
+            0,
+        );
+        let n_front = unpack_oct_normal_snorm16x2(g_front.normal_oct);
+        assert!(
+            (n_front - Vec3::Z).length() < 1e-3,
+            "90-deg rotated camera front-facing world normal (-X) must map to camera +Z, got {n_front:?}"
+        );
+        assert_ne!(g_front.flags_rough_ao & PORTRAIT_FLAG_SKIN, 0);
+
+        // World normal pointing along +Z (camera right) must map to camera +X (1, 0, 0).
+        let g_right = PortraitSurfaceGuide::from_surface(
+            &make_surf([0.0, 0.0, 1.0], SURFACE_FLAG_LOCKED_TEXT_OR_UI),
+            cam_r,
+            cam_u,
+            cam_f,
+            0,
+        );
+        let n_right = unpack_oct_normal_snorm16x2(g_right.normal_oct);
+        assert!(
+            (n_right - Vec3::X).length() < 1e-3,
+            "90-deg rotated camera world +Z normal must map to camera +X, got {n_right:?}"
+        );
+        assert_ne!(g_right.flags_rough_ao & PORTRAIT_FLAG_LOCKED_TEXT, 0);
+
+        // Oblique world normal (-0.6, 0.48, 0.64) -> camera-space (+0.64, +0.48, +0.60).
+        let wn_oblique = Vec3::new(-0.6, 0.48, 0.64).normalize();
+        let expected_cam = Vec3::new(wn_oblique.z, wn_oblique.y, -wn_oblique.x).normalize();
+        let g_oblique = PortraitSurfaceGuide::from_surface(
+            &make_surf(wn_oblique.to_array(), 0),
+            cam_r,
+            cam_u,
+            cam_f,
+            PORTRAIT_FLAG_HAIR,
+        );
+        let n_oblique = unpack_oct_normal_snorm16x2(g_oblique.normal_oct);
+        assert!(
+            (n_oblique - expected_cam).length() < 1e-3,
+            "90-deg rotated camera oblique normal mismatch: got {n_oblique:?}, expected {expected_cam:?}"
+        );
+        assert_ne!(g_oblique.flags_rough_ao & PORTRAIT_FLAG_HAIR, 0);
+
+        // Identity camera looking along -Z preserves camera-space normals directly.
+        let g_ident = PortraitSurfaceGuide::from_surface(
+            &make_surf([0.0, 0.0, 1.0], 0),
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, -1.0],
+            0,
+        );
+        let n_ident = unpack_oct_normal_snorm16x2(g_ident.normal_oct);
+        assert!((n_ident - Vec3::Z).length() < 1e-3);
+    }
+
+    #[test]
+    fn portrait_realism_output_texture_supports_downstream_sampling_bind_group() {
+        let Some((device, queue)) = pixsoma_v2_create_test_device() else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+
+        let w = 16u32;
+        let h = 16u32;
+        let n = (w * h) as usize;
+        let mut runner = PortraitRealismGpuRunner::new(
+            &device,
+            w,
+            h,
+            PortraitRealismConfig::cinema_portrait(),
+        );
+
+        let usage = runner.output_texture().usage();
+        assert!(
+            usage.contains(wgpu::TextureUsages::TEXTURE_BINDING),
+            "output_texture must include TEXTURE_BINDING for zero-readback downstream compositors (got {usage:?})"
+        );
+        assert!(usage.contains(wgpu::TextureUsages::STORAGE_BINDING));
+        assert!(usage.contains(wgpu::TextureUsages::COPY_SRC));
+
+        let hdr = vec![[0.65_f32, 0.45, 0.35, 1.0]; n];
+        let surfs = vec![
+            PortraitSurfaceGuide::new(Vec3::Z, 1.25, [0.75, 0.55, 0.45], 0.45, PORTRAIT_FLAG_SKIN);
+            n
+        ];
+        runner.upload_frame(&queue, &hdr, &surfs);
+
+        // Bind runner.output_texture() directly as a sampled HDR texture in a downstream pass.
+        let sample_wgsl = r#"
+@group(0) @binding(0) var src_tex: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> out_px: array<vec4<f32>>;
+
+@compute @workgroup_size(1, 1, 1)
+fn main() {
+    out_px[0] = textureLoad(src_tex, vec2<i32>(8, 8), 0);
+}
+"#;
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("portrait_downstream_sample_test"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(sample_wgsl)),
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("portrait_downstream_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("portrait_downstream_layout"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("portrait_downstream_pipe"),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+
+        let out_view = runner
+            .output_texture()
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let dst_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("portrait_downstream_dst"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("portrait_downstream_staging"),
+            size: 16,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("portrait_downstream_bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&out_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: dst_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("portrait_downstream_chain"),
+        });
+        runner.encode_pass(&mut enc, false);
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("portrait_downstream_sample"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&pipe);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        enc.copy_buffer_to_buffer(&dst_buf, 0, &staging, 0, 16);
+        queue.submit(std::iter::once(enc.finish()));
+
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        assert!(rx.recv().ok().and_then(Result::ok).is_some());
+        let sampled: [f32; 4] = {
+            let data = slice.get_mapped_range().expect("mapped range");
+            *bytemuck::from_bytes(&data)
+        };
+        staging.unmap();
+        assert!(
+            sampled.iter().all(|v| v.is_finite()) && sampled[0] > 0.1 && sampled[3] == 1.0,
+            "downstream zero-readback sampled pixel must be finite and valid, got {sampled:?}"
+        );
     }
 
     #[test]
