@@ -23,9 +23,9 @@ pub struct Scene {
 }
 
 impl Scene {
-    /// Fernbank Island.
+    /// The same TerrainForge island as a new sandbox.
     pub fn build() -> Self {
-        Self::build_level(crate::launch::LEVELS[0])
+        Self::build_level(crate::launch::DEFAULT_LEVEL)
     }
 
     /// One of [`crate::launch::LEVELS`].
@@ -316,7 +316,7 @@ mod tests {
         for role in ["town.fountain", "harbour.fountain"] {
             same(role, &crate::riviera::fresh(role, &[]).solid, &crate::riviera::fresh(role, &[]).solid);
         }
-        let layouts = [0, 1].map(|_| crate::launch::level_layout(crate::launch::LEVELS[0]));
+        let layouts = [0, 1].map(|_| crate::launch::level_layout(crate::launch::DEFAULT_LEVEL));
         let [a, b] = &layouts;
         same("cascade", &a.cascade.mesh, &b.cascade.mesh);
         same("cliff", &a.cliff.mesh(a), &b.cliff.mesh(b));
