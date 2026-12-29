@@ -85,6 +85,9 @@ impl EventSchedule {
     }
 }
 
+/// Market adjustment window (in simulated days) used by [`TimeCrystalCity::fast_forward_elastic`].
+pub const ELASTIC_EPOCH_DAYS: u32 = 7;
+
 /// Compact `O(1)` quarter state (`80 B` exact on 64-bit, `align 16`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimeCrystalQuarter {
@@ -139,13 +142,26 @@ impl TimeCrystalQuarter {
     }
 
     fn advance_segment(&mut self, days: u32) {
+        self.advance_segment_with_rates(
+            days,
+            i128::from(self.daily_wages_cents),
+            i128::from(self.daily_rent_cents),
+        );
+    }
+
+    fn advance_segment_with_rates(
+        &mut self,
+        days: u32,
+        effective_wages_cents: i128,
+        effective_rent_cents: i128,
+    ) {
         if days == 0 {
             return;
         }
         let d = i128::from(days);
-        let net_to_households =
-            (i128::from(self.daily_wages_cents) - i128::from(self.daily_rent_cents))
-                .saturating_mul(d);
+        let net_to_households = effective_wages_cents
+            .saturating_sub(effective_rent_cents)
+            .saturating_mul(d);
         if net_to_households >= 0 {
             let max_send = i128::from(self.merchants_cents.max(0));
             let max_recv = i128::from(i64::MAX.saturating_sub(self.households_cents).max(0));
@@ -255,6 +271,80 @@ impl TimeCrystalQuarter {
         let in_window = schedule.in_window(self.day, target_day);
         self.fast_forward_sorted_slice(target_day, in_window);
     }
+
+    /// Steps `days` in [`ELASTIC_EPOCH_DAYS`]-day market adjustment windows where
+    /// food scarcity dampens effective rent drain (raising merchant cash pressure)
+    /// and food surplus boosts effective household wages, strictly conserving total
+    /// cash (`delta_cents() == 0`).
+    pub fn fast_forward_elastic(
+        &mut self,
+        days: u32,
+        scarcity_rent_relief_bps: u16,
+        surplus_wage_bonus_bps: u16,
+    ) {
+        let target_day = self.day.saturating_add(days);
+        let mut remaining = target_day - self.day;
+        if remaining == 0 {
+            return;
+        }
+        let max_relief_bps = i128::from(scarcity_rent_relief_bps.min(10_000));
+        let max_bonus_bps = i128::from(surplus_wage_bonus_bps.min(10_000));
+        if max_relief_bps == 0 && max_bonus_bps == 0 {
+            self.advance_segment(remaining);
+            return;
+        }
+
+        let daily_eaten = u128::from(self.population / 5);
+        let daily_produced = u128::from(self.daily_food_produced);
+        let weekly_need = daily_eaten * u128::from(ELASTIC_EPOCH_DAYS);
+        let base_wages = i128::from(self.daily_wages_cents);
+        let base_rent = i128::from(self.daily_rent_cents);
+        let nonneg_wages = i128::from(self.daily_wages_cents.max(0));
+        let nonneg_rent = i128::from(self.daily_rent_cents.max(0));
+
+        while remaining > 0 {
+            // Steady-state full scarcity: `food_stock` remains 0 for all remaining epochs.
+            if daily_eaten > 0 && self.food_stock == 0 && daily_produced <= daily_eaten {
+                let rent_relief = (nonneg_rent * max_relief_bps) / 10_000;
+                self.advance_segment_with_rates(remaining, base_wages, base_rent - rent_relief);
+                return;
+            }
+            // Steady-state full surplus: reserve cushion stays >= 2x weekly need for all remaining epochs.
+            if daily_produced > daily_eaten && u128::from(self.food_stock) >= weekly_need * 2 {
+                let wage_bonus = (nonneg_wages * max_bonus_bps) / 10_000;
+                self.advance_segment_with_rates(remaining, base_wages + wage_bonus, base_rent);
+                return;
+            }
+
+            let step = remaining.min(ELASTIC_EPOCH_DAYS);
+            let step_u128 = u128::from(step);
+            let projected_stock = (u128::from(self.food_stock) + daily_produced * step_u128)
+                .saturating_sub(daily_eaten * step_u128);
+
+            let mut effective_wages = base_wages;
+            let mut effective_rent = base_rent;
+
+            if daily_eaten > 0 && projected_stock < weekly_need {
+                let severity_bps =
+                    (((weekly_need - projected_stock) * 10_000) / weekly_need).min(10_000) as i128;
+                let eff_relief_bps = (max_relief_bps * severity_bps) / 10_000;
+                let rent_relief = (nonneg_rent * eff_relief_bps) / 10_000;
+                effective_rent -= rent_relief;
+            } else if daily_produced > daily_eaten && projected_stock > weekly_need {
+                let surplus_strength_bps = if weekly_need == 0 {
+                    10_000_i128
+                } else {
+                    (((projected_stock - weekly_need) * 10_000) / weekly_need).min(10_000) as i128
+                };
+                let eff_bonus_bps = (max_bonus_bps * surplus_strength_bps) / 10_000;
+                let wage_bonus = (nonneg_wages * eff_bonus_bps) / 10_000;
+                effective_wages += wage_bonus;
+            }
+
+            self.advance_segment_with_rates(step, effective_wages, effective_rent);
+            remaining -= step;
+        }
+    }
 }
 
 /// Collection of `TimeCrystalQuarter`s representing a metropolis of millions.
@@ -327,6 +417,24 @@ impl TimeCrystalCity {
             for q in &mut self.quarters {
                 q.fast_forward_scheduled(days, schedule);
             }
+        }
+    }
+
+    /// Steps the entire metropolis in [`ELASTIC_EPOCH_DAYS`]-day elastic market
+    /// adjustment windows where food shortages dampen effective rent drain
+    /// (raising merchant cash pressure) and food surpluses boost household wages,
+    /// strictly conserving total cash (`total_delta_cents() == 0`).
+    pub fn fast_forward_elastic(
+        &mut self,
+        days: u32,
+        scarcity_rent_relief_bps: u16,
+        surplus_wage_bonus_bps: u16,
+    ) {
+        if days == 0 {
+            return;
+        }
+        for q in &mut self.quarters {
+            q.fast_forward_elastic(days, scarcity_rent_relief_bps, surplus_wage_bonus_bps);
         }
     }
 }

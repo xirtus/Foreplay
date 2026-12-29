@@ -35,11 +35,13 @@ pub mod runtime;
 pub mod sandbox_wiring;
 pub mod showcase;
 pub mod sim_bridge;
+pub mod society_runtime;
 pub mod trim_mip_tail_materials;
 pub mod unified_godot_runtime;
 pub mod zero_parse_boot;
 pub mod zero_parse_pack;
 
+pub use foreplay_eris;
 pub use foreplay_platform::HostTarget;
 pub use foreplay_render;
 pub use fpck_v2_micro::*;
