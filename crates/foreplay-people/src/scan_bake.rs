@@ -347,6 +347,54 @@ fn tri_tangent_frame(
     Some((t, b))
 }
 
+/// Non-orthogonal cotangent basis aligned with unit normal `n`, matching
+/// `foreplay_render::persona_gpu::eval_cotangent_basis` verbatim.
+#[inline]
+fn cotangent_tbn(n: [f32; 3], raw: Option<([f32; 3], [f32; 3])>) -> ([f32; 3], [f32; 3], [f32; 3]) {
+    if let Some((t_raw, b_raw)) = raw {
+        let t_proj = sub3(t_raw, mul3(n, dot3(n, t_raw)));
+        let b_proj = sub3(b_raw, mul3(n, dot3(n, b_raw)));
+        let t_len2 = dot3(t_proj, t_proj);
+        let b_len2 = dot3(b_proj, b_proj);
+        if t_len2 > 1e-12 && b_len2 > 1e-12 {
+            let t = mul3(t_proj, t_len2.sqrt().recip());
+            let b = mul3(b_proj, b_len2.sqrt().recip());
+            let c = dot3(t, b);
+            if 1.0 - c * c > 1e-6 {
+                return (t, b, n);
+            }
+        }
+    }
+    let up = if n[1].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let t = normalize_or(cross3(up, n), [1.0, 0.0, 0.0]);
+    let b = cross3(n, t);
+    (t, b, n)
+}
+
+/// Projects world normal `src_n` into the inverse of `(t, b, n)` (where `t ⊥ n`, `b ⊥ n`,
+/// and `t`/`b` may be non-orthogonal), returning OpenGL (+Y up) tangent coordinates matching
+/// `persona_gpu.rs`'s `tbn[0]*x + tbn[1]*(-y) + n*z` reconstruction.
+#[inline]
+fn encode_in_cotangent_basis(
+    src_n: [f32; 3],
+    t: [f32; 3],
+    b: [f32; 3],
+    n: [f32; 3],
+) -> [f32; 3] {
+    let c = dot3(t, b);
+    let det = 1.0 - c * c;
+    let u = dot3(src_n, t);
+    let v = dot3(src_n, b);
+    let (mx, my_gpu) = if det > 1e-6 {
+        let inv = det.recip();
+        ((u - c * v) * inv, (v - c * u) * inv)
+    } else {
+        (u, v)
+    };
+    let mz = dot3(src_n, n);
+    normalize_or([mx, -my_gpu, mz], [0.0, 0.0, 1.0])
+}
+
 /// Orthonormal TBN basis aligned with unit normal `n`, preserving UV handedness.
 #[inline]
 fn orthonormal_tbn(n: [f32; 3], raw: Option<([f32; 3], [f32; 3])>) -> ([f32; 3], [f32; 3], [f32; 3]) {
@@ -650,14 +698,10 @@ pub fn bake_surface_maps(
                     );
                 }
 
-                let (tt, tb, tn) = orthonormal_tbn(tgt_n, raw_tgt_tb);
-                // Encode in OpenGL tangent-space convention (+Y up) matching
-                // persona_gpu.rs, which evaluates tbn[0]*x + tbn[1]*(-y) + n*z
-                // with tbn[1] aligned to +dP/dv.
-                let tan_n = normalize_or(
-                    [dot3(src_n, tt), -dot3(src_n, tb), dot3(src_n, tn)],
-                    [0.0, 0.0, 1.0],
-                );
+                let (tt, tb, tn) = cotangent_tbn(tgt_n, raw_tgt_tb);
+                // Encode in the inverse of persona_gpu::eval_cotangent_basis (OpenGL +Y up:
+                // renderer evaluates normalize(tbn[0]*x + tbn[1]*(-y) + n*z)).
+                let tan_n = encode_in_cotangent_basis(src_n, tt, tb, tn);
                 let o = idx * 4;
                 normal.rgba[o] = to_u8(tan_n[0] * 0.5 + 0.5);
                 normal.rgba[o + 1] = to_u8(tan_n[1] * 0.5 + 0.5);
@@ -1203,6 +1247,63 @@ mod tests {
         assert!(
             err_combined < 2.0,
             "top-left UV combined OpenGL normal map error {err_combined:.3}° >= 2° (got {dec_combined:?}, expected {combined_expected:?})"
+        );
+    }
+
+    #[test]
+    fn skewed_uv_chart_matches_persona_gpu_cotangent_basis() {
+        // Skewed parallelogram UVs create a 45° non-orthogonal cotangent basis (|T·B| = 1/sqrt(2)).
+        let tp = vec![
+            [-0.1, 0.1, 0.0],
+            [0.1, 0.1, 0.0],
+            [0.1, -0.1, 0.0],
+            [-0.1, -0.1, 0.0],
+        ];
+        let tuv = vec![[0.0, 0.0], [0.5, 0.0], [1.0, 1.0], [0.5, 1.0]];
+        let tt = vec![[0, 3, 2], [0, 2, 1]];
+        let target_n = [0.0, 0.0, 1.0];
+        let raw_tb = tri_tangent_frame(tp[0], tp[3], tp[2], tuv[0], tuv[3], tuv[2]);
+        let (tt_v, tb_v, tn_v) = cotangent_tbn(target_n, raw_tb);
+        assert!(
+            dot3(tt_v, tb_v).abs() > 0.65,
+            "expected skewed non-orthogonal tangent basis, got T·B={}",
+            dot3(tt_v, tb_v)
+        );
+
+        let expected = normalize_or([0.0, 0.5, 0.866], [0.0, 0.0, 1.0]);
+        let src = SourceSurface {
+            positions: tp.clone(),
+            triangles: tt.clone(),
+            normals: vec![expected; 4],
+            uvs: tuv.clone(),
+            ..Default::default()
+        };
+        let opts = BakeOptions {
+            size: 64,
+            max_dist_m: 0.02,
+            pad_px: 2,
+            normal_dot_min: 0.25,
+        };
+        let baked = bake_surface_maps(&tp, &tt, &tuv, &tt, &src, opts);
+        // Sample interior texel inside the parallelogram chart (center u=0.5, v=0.5 -> px=(32, 32)).
+        let o = ((32 * 64 + 32) * 4) as usize;
+        let map_raw = [
+            f32::from(baked.normal.rgba[o]) / 255.0 * 2.0 - 1.0,
+            f32::from(baked.normal.rgba[o + 1]) / 255.0 * 2.0 - 1.0,
+            f32::from(baked.normal.rgba[o + 2]) / 255.0 * 2.0 - 1.0,
+        ];
+        // Reconstruct with persona_gpu::perturb_normal_cotangent using non-orthogonal (tt_v, tb_v, tn_v).
+        let reconstructed = normalize_or(
+            add3(
+                add3(mul3(tt_v, map_raw[0]), mul3(tb_v, -map_raw[1])),
+                mul3(tn_v, map_raw[2]),
+            ),
+            [0.0, 0.0, 1.0],
+        );
+        let err_deg = dot3(reconstructed, expected).clamp(-1.0, 1.0).acos().to_degrees();
+        assert!(
+            err_deg < 2.0,
+            "skewed UV normal round-trip error {err_deg:.3}° >= 2° (got {reconstructed:?}, expected {expected:?})"
         );
     }
 }
