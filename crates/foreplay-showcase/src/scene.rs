@@ -2,7 +2,7 @@
 //! inland water (lake, plunge pool, river) and the waterfall curtains.
 
 mod city;
-pub(crate) use city::site_key as district_key;
+pub(crate) use city::{City, read as read_district, site_key as district_key, write as write_district};
 
 use crate::layout::{Layout, LAKE_LEVEL, POOL_LEVEL};
 use crate::mesh::{Content, Mesh, Vertex};

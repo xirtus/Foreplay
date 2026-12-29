@@ -18,7 +18,7 @@ const MAX_INDICES: usize = 256 << 20;
 const MAX_DETAIL: usize = 256 << 20;
 const MAX_HULLS: usize = 4 << 20;
 
-pub(super) struct City {
+pub(crate) struct City {
     dir: std::path::PathBuf,
     key: u64,
     trail: bool,
@@ -43,7 +43,7 @@ impl City {
         })
     }
 
-    pub(super) fn content(
+    pub(crate) fn content(
         &self,
         part: &str,
         layout: &Layout,
@@ -136,7 +136,7 @@ pub(crate) fn site_key(lay: &Layout) -> u64 {
     file::hash(key, format!("{terrain:?} {lots:?}").as_bytes())
 }
 
-fn write(dir: &Path, district: &str, key: u64, c: &Content) -> std::io::Result<usize> {
+pub(crate) fn write(dir: &Path, district: &str, key: u64, c: &Content) -> std::io::Result<usize> {
     let vertices: &[u8] = bytemuck::cast_slice(&c.opaque.vertices);
     let indices: &[u8] = bytemuck::cast_slice(&c.opaque.indices);
     if vertices.len() > MAX_VERTICES
@@ -157,7 +157,7 @@ fn write(dir: &Path, district: &str, key: u64, c: &Content) -> std::io::Result<u
     Ok(vertices.len() + indices.len() + detail.len())
 }
 
-fn read(dir: &Path, district: &str, key: u64) -> Option<Content> {
+pub(crate) fn read(dir: &Path, district: &str, key: u64) -> Option<Content> {
     let detail = cooked::load(dir, &format!("{district}-detail-"), key, MAX_DETAIL)?;
     let vertices =
         cooked::load_pod::<Vertex>(dir, &format!("{district}-vertices-"), key, MAX_VERTICES)?;
