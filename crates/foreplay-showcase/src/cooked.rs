@@ -91,9 +91,9 @@ pub(crate) fn load_pod<T: Pod>(
         return None;
     }
     let count = len / size_of::<T>();
-    let mut data = Vec::new();
-    data.try_reserve_exact(count).ok()?;
-    data.resize(count, T::zeroed());
+    // Let the allocator supply zeroed pages. Writing every vertex here
+    // before the read would fault the whole district into memory twice.
+    let mut data = bytemuck::allocation::try_zeroed_vec::<T>(count).ok()?;
     let bytes = bytemuck::cast_slice_mut(&mut data);
     file.read_exact(bytes).ok()?;
     if header[24..] != digest(hash(key, prefix.as_bytes()), bytes).to_le_bytes() {
