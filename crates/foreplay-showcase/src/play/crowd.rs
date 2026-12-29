@@ -3096,8 +3096,8 @@ mod tests {
     /// worse for it.
     #[test]
     fn two_fight_it_out_in_the_open() {
-        // With the pots, lamps and trees of the real game in the way.
-        let scene = crate::scene::Scene::build();
+        // With the pots, lamps and trees of the real game in the way (Fernbank, matching test_layout).
+        let scene = crate::scene::Scene::build_level("fernbank-island");
         let lay = &scene.layout;
         IslandWorld::register_props(&scene.content.instanced);
         let world = IslandWorld::new(lay);
