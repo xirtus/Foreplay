@@ -134,6 +134,7 @@ pub mod metrics;
 pub mod mood;
 pub mod mired;
 pub mod music;
+pub mod openxr_face;
 pub mod own;
 pub mod pack;
 pub mod performer;

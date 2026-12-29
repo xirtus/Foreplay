@@ -75,9 +75,48 @@ fn fold_mode() -> FoldMode {
 }
 
 #[inline]
-fn elz1_hash(src: &[u8], ip: usize) -> usize {
-    let v = u32::from_le_bytes([src[ip], src[ip + 1], src[ip + 2], src[ip + 3]]);
+fn read_u32_le(src: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(src[at..at + 4].try_into().unwrap())
+}
+
+#[inline]
+fn elz1_hash_u32(v: u32) -> usize {
     (v.wrapping_mul(0x9E37_79B1) >> (32 - ELZ1_HASH_BITS)) as usize
+}
+
+#[inline]
+fn elz1_hash(src: &[u8], ip: usize) -> usize {
+    elz1_hash_u32(read_u32_le(src, ip))
+}
+
+#[inline]
+fn elz1_match_len(src_c: &[u8], src_ip: &[u8]) -> usize {
+    let mut mlen = ELZ1_MIN_MATCH;
+    for (a, b) in src_c[ELZ1_MIN_MATCH..]
+        .chunks_exact(8)
+        .zip(src_ip[ELZ1_MIN_MATCH..].chunks_exact(8))
+    {
+        let av = u64::from_le_bytes(a.try_into().unwrap());
+        let bv = u64::from_le_bytes(b.try_into().unwrap());
+        if av != bv {
+            return mlen + ((av ^ bv).trailing_zeros() >> 3) as usize;
+        }
+        mlen += 8;
+    }
+    let rem_c = &src_c[mlen..];
+    let rem_ip = &src_ip[mlen..];
+    if let (Some(a), Some(b)) = (rem_c.get(..4), rem_ip.get(..4)) {
+        let av = u32::from_le_bytes(a.try_into().unwrap());
+        let bv = u32::from_le_bytes(b.try_into().unwrap());
+        if av != bv {
+            return mlen + ((av ^ bv).trailing_zeros() >> 3) as usize;
+        }
+        mlen += 4;
+    }
+    while mlen < src_ip.len() && mlen < src_c.len() && src_c[mlen] == src_ip[mlen] {
+        mlen += 1;
+    }
+    mlen
 }
 
 #[inline]
@@ -130,24 +169,16 @@ fn elz1_encode(src: &[u8]) -> Option<Vec<u8>> {
     let mut anchor = 0usize;
 
     while ip < limit {
-        let h = elz1_hash(src, ip);
+        let h_val = read_u32_le(src, ip);
+        let h = elz1_hash_u32(h_val);
         let cand = table[h];
         table[h] = ip as u32;
 
         if cand != u32::MAX {
             let c = cand as usize;
             let offset = ip - c;
-            if offset <= ELZ1_MAX_OFFSET && src[c..c + 4] == src[ip..ip + 4] {
-                let max_len = src.len() - ip;
-                let mut mlen = ELZ1_MIN_MATCH;
-                while mlen + 8 <= max_len
-                    && src[c + mlen..c + mlen + 8] == src[ip + mlen..ip + mlen + 8]
-                {
-                    mlen += 8;
-                }
-                while mlen < max_len && src[c + mlen] == src[ip + mlen] {
-                    mlen += 1;
-                }
+            if offset <= ELZ1_MAX_OFFSET && read_u32_le(src, c) == h_val {
+                let mlen = elz1_match_len(&src[c..], &src[ip..]);
 
                 let lit_len = ip - anchor;
                 let lit_code = lit_len.min(15) as u8;
@@ -527,11 +558,20 @@ impl World {
             .alarms
             .iter()
             .filter(|Reverse((_, stamp, id))| {
-                let b = &self.beings[*id as usize];
-                b.alive && b.stamp == *stamp
+                self.beings
+                    .get(*id as usize)
+                    .is_some_and(|b| b.alive && b.stamp == *stamp)
             })
             .map(|Reverse((at, _, id))| (at.saturating_sub(self.now), *id))
             .collect();
+        for (at, stamp, id) in self.wheel_due.drain(..) {
+            if let Some(b) = self.beings.get(id as usize)
+                && b.alive
+                && b.stamp == stamp
+            {
+                alarms.push((at.saturating_sub(self.now), id));
+            }
+        }
         if let Some(wheel) = self.phase_wheel.as_mut() {
             let mut due = Vec::new();
             wheel.drain_all_live(&mut due);
@@ -545,6 +585,7 @@ impl World {
             }
         }
         alarms.sort_unstable();
+        alarms.dedup();
         let souls: Vec<u8> = self
             .beings
             .iter()
@@ -718,9 +759,7 @@ impl World {
         for (i, h) in f.here {
             w.land.places[i as usize].here = h;
         }
-        for b in &mut w.beings {
-            b.stamp = 0;
-        }
+        debug_assert!(w.beings.iter().all(|b| b.stamp == 0));
         w.alarms = f
             .alarms
             .into_iter()
