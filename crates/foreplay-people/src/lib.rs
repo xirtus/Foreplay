@@ -84,6 +84,8 @@ pub mod jiggle_modal_gpu;
 #[cfg(feature = "gpu")]
 pub mod muscles_gpu;
 #[cfg(feature = "gpu")]
+pub mod cloth_lod_gpu;
+#[cfg(feature = "gpu")]
 pub mod nedo_gpu;
 pub mod lands;
 pub mod life;
@@ -128,7 +130,9 @@ pub use flesh_gpu::{ResidentFleshBatchGpu, ResidentFrame};
 #[cfg(feature = "gpu")]
 pub use muscles_gpu::MovingMusclesBatchGpu;
 #[cfg(feature = "gpu")]
-pub use nedo_gpu::{NedoClothBatchGpu, NedoNetGpu};
+pub use cloth_lod_gpu::CrowdClothLodBatchGpu;
+#[cfg(feature = "gpu")]
+pub use nedo_gpu::{NedoClothBatchGpu, NedoGemmPrecision, NedoNetGpu};
 pub use foreplay_anatomy::pose::{PoseSpec, Side};
 pub use foreplay_motion::own::Style;
 pub use inner_body::{
