@@ -34,6 +34,12 @@ cargo run --locked --release -p foreplay-player --features gpl-showcase-genny --
 To run your own Rust changes, use `cargo run --release` inside the generated
 game. Allow Cargo to prune the seeded engine lockfile on its first run.
 
+The first run builds terrain, architecture, lighting and caves. Keep the
+player cache for subsequent starts. On Macs with up to 16 GiB of unified
+memory, a static mesh with at least ten million triangles and no cached
+visibility clusters uses the forward renderer at full mesh resolution.
+An existing cluster cache or explicit `--visbuf` takes precedence.
+
 ## Create an editable scene starter
 
 Explicitly choose `coastal-sandbox` for Coastal Temple Island or

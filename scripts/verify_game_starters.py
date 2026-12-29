@@ -29,7 +29,7 @@ def verify(args):
     bins = args.bin_dir.resolve()
     env = os.environ.copy()
     # Isolate generated and cooked assets. Use ordinary player settings.
-    env["FP_CACHE_DIR"] = str(out / "cache")
+    env["FP_CACHE_DIR"] = str(args.cache_dir.resolve() if args.cache_dir else out / "cache")
     for key in ("FP_NEAR", "FP_LOD", "FP_TRYST"):
         env.pop(key, None)
     receipt = {"schema": "foreplay.starter-check/1", "passed": False,
@@ -152,4 +152,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--bin-dir", type=Path, required=True)
+    parser.add_argument("--cache-dir", type=Path, help="Reuse an existing local player cache")
     verify(parser.parse_args())

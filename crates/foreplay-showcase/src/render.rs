@@ -1142,10 +1142,10 @@ fn above_ground(m: &Mesh, low: impl Fn(f32, f32) -> f32) -> Vec<u32> {
 
 fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
     let verts: &[Vertex] = if m.vertices.is_empty() { &[Vertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], color: [0.0; 4], mat: 0, aux: 0.0, wind: 0.0, ao: 0.0 }] } else { &m.vertices };
-    let idx: Vec<u32> = if m.indices.is_empty() { vec![0, 0, 0] } else { m.indices.clone() };
+    let idx: &[u32] = if m.indices.is_empty() { &[0, 0, 0] } else { &m.indices };
     GpuMesh {
         vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(verts), usage: wgpu::BufferUsages::VERTEX }),
-        ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX }),
+        ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(idx), usage: wgpu::BufferUsages::INDEX }),
         count: if m.indices.is_empty() { 0 } else { m.indices.len() as u32 },
         cutout: m.vertices.iter().any(|v| CUTOUT_MATS.contains(&v.mat)),
         leaves: m.vertices.iter().any(|v| v.mat == mat::LEAF),
