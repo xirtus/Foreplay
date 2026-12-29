@@ -2785,7 +2785,10 @@ impl Renderer {
         if let Some((index, _, _)) = game.water {
             surface.hide(index);
         }
-        let actor = HyperActor::new(d, q, scene_format, SAMPLES, archive, root)?;
+        let mut actor = HyperActor::new(d, q, scene_format, SAMPLES, archive, root)?;
+        if profile == AssetProfile::Fernbank {
+            actor.prepare_fernbank_curves();
+        }
         let fernbank_enemy_actor = if profile == AssetProfile::Fernbank {
             Some(HyperActor::body_with_overrides(
                 d,
@@ -4041,6 +4044,9 @@ impl Renderer {
             use foreplay_physics::expedition::Mode;
             use foreplay_player::hyper::session::{CROUCH, INTERACT};
             self.actor.outfit(d, q, game.play.hero().equipped())?;
+            if self.profile == AssetProfile::Fernbank {
+                self.actor.prepare_fernbank_curves();
+            }
             self.link.look(self.actor.look());
             self.actor.equip_jetpack(game.jet);
             self.actor.mode(match game.player.mode {

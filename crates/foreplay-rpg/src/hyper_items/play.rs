@@ -45,8 +45,30 @@ pub struct Objective {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Reward {
-    Item { id: String, amount: u32 },
-    Xp { id: String, amount: f64 },
+    Item {
+        id: String,
+        amount: u32,
+    },
+    Xp {
+        id: String,
+        #[serde(deserialize_with = "xp_amount")]
+        amount: f64,
+    },
+}
+
+// Internally tagged enums buffer numeric literals through deserialize_any.
+// With serde_json arbitrary_precision a decimal arrives as a Number token.
+fn xp_amount<'de, D: serde::Deserializer<'de>>(de: D) -> Result<f64, D::Error> {
+    serde_json::Number::deserialize(de)?
+        .as_f64()
+        .ok_or_else(|| serde::de::Error::custom("invalid XP amount"))
+}
+
+#[test]
+fn mounted_decimal_xp_preserves_item_integer_contract() {
+    let reward: Reward = serde_json::from_str(r#"{"amount":100.50,"id":"x","kind":"xp"}"#).unwrap();
+    assert!(matches!(reward, Reward::Xp { amount: 100.5, .. }));
+    assert!(serde_json::from_str::<Reward>(r#"{"amount":1.5,"id":"x","kind":"item"}"#).is_err());
 }
 
 #[derive(Debug, Deserialize)]

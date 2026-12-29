@@ -214,6 +214,9 @@ pub struct Layout {
     /// rgba = road, paved, dirt, forest (0..1); `clear` grid separately.
     pub masks: Grid<[f32; 4]>,
     pub clear: Grid<f32>,
+    /// Tree, grass and debris suitability plus generated land share. Only
+    /// trail-island owns this grid. Keep it through late forest repaints.
+    pub(crate) ecology: Vec<[u8; 4]>,
     pub roads: Vec<Road>,
     pub town: Town,
     pub harbor: Harbor,
@@ -595,6 +598,7 @@ impl Layout {
             height,
             masks,
             clear,
+            ecology: Vec::new(),
             roads: Vec::new(),
             town: Town {
                 plaza: Vec3::ZERO,
@@ -693,6 +697,17 @@ impl Layout {
         let dx = self.h(x + e, z) - self.h(x - e, z);
         let dz = self.h(x, z + e) - self.h(x, z - e);
         Vec3::new(-dx, 2.0 * e, -dz).normalize()
+    }
+
+    /// Blend authored placement with the cooked biome away from settlements.
+    pub(crate) fn site_density(&self, p: Vec2, layer: usize, authored: f32) -> f32 {
+        if self.ecology.is_empty() { return authored; }
+        let i = ((p.x + EXT_X) / CELL).round().clamp(0.0, (self.masks.nx - 1) as f32) as usize;
+        let j = ((p.y + EXT_Z) / CELL).round().clamp(0.0, (self.masks.nz - 1) as f32) as usize;
+        let site = self.ecology[self.masks.idx(i, j)];
+        let local = f32::from(site[layer]) / 255.0;
+        let share = f32::from(site[3]) / 255.0;
+        authored + share * (local - authored)
     }
 
     pub fn masks(&self, x: f32, z: f32) -> Masks {
@@ -2050,7 +2065,7 @@ impl Layout {
                 let near_lake = 1.0 - smoothstep(60.0, 110.0, w.distance(lc));
                 let f = (plateau * smoothstep(0.35, 0.6, n) + (1.0 - plateau) * smoothstep(0.55, 0.75, n)) * (1.0 - near_lake * 0.6);
                 let f = f * smoothstep(0.03, 0.1, s);
-                self.masks.data[k][3] = f.clamp(0.0, 1.0) * (1.0 - self.clear.data[k]);
+                self.masks.data[k][3] = self.site_density(w, 0, f.clamp(0.0, 1.0)) * (1.0 - self.clear.data[k]);
             }
         }
     }

@@ -422,28 +422,33 @@ impl FrameUploadArena {
         }
         let aligned_start = align_up(self.cursor, align).ok_or(ArenaError::Overflow)?;
         let end = aligned_start.checked_add(len).ok_or(ArenaError::Overflow)?;
-        if end > self.capacity_per_frame {
+        // Pad the coalesced upload tail to COPY_BUFFER_ALIGNMENT (4 B) so
+        // `coalesced_flush_ranges()` / `active_flush_slice()` are always valid GPU copy sizes.
+        let flush_end =
+            align_up(end, WGPU_COPY_BUFFER_ALIGNMENT).ok_or(ArenaError::Overflow)?;
+        if flush_end > self.capacity_per_frame {
             self.overflow_fallbacks = self.overflow_fallbacks.saturating_add(1);
             return Err(ArenaError::CapacityExceeded {
-                requested: end.saturating_sub(self.cursor),
+                requested: flush_end.saturating_sub(self.cursor),
                 available: self.capacity_per_frame.saturating_sub(self.cursor),
                 capacity: self.capacity_per_frame,
             });
         }
 
-        if len > 0 {
-            self.cursor = end;
-            self.bytes_written_this_frame = end;
-            self.payload_bytes_this_frame = self.payload_bytes_this_frame.saturating_add(len);
-            if self.bytes_written_this_frame > self.high_water_bytes {
-                self.high_water_bytes = self.bytes_written_this_frame;
-            }
-            self.total_bytes_written = self.total_bytes_written.saturating_add(len as u64);
+        let frame_slot = self.active_frame_slot;
+        if flush_end > end {
+            self.slots[frame_slot][end..flush_end].fill(0);
         }
+        self.cursor = end;
+        self.bytes_written_this_frame = flush_end;
+        self.payload_bytes_this_frame = self.payload_bytes_this_frame.saturating_add(len);
+        if self.bytes_written_this_frame > self.high_water_bytes {
+            self.high_water_bytes = self.bytes_written_this_frame;
+        }
+        self.total_bytes_written = self.total_bytes_written.saturating_add(len as u64);
         self.alloc_count_this_frame = self.alloc_count_this_frame.saturating_add(1);
         self.total_allocs = self.total_allocs.saturating_add(1);
 
-        let frame_slot = self.active_frame_slot;
         let bytes = &mut self.slots[frame_slot][aligned_start..end];
         Ok(ArenaSlice {
             frame_slot,
@@ -688,7 +693,9 @@ mod tests {
         let z = arena.try_write_bytes(&[], 16).unwrap();
         assert_eq!(z.offset % 16, 0);
         assert!(z.is_empty());
-        assert_eq!(arena.bytes_written_this_frame(), 3);
+        assert_eq!(arena.payload_bytes_this_frame(), 3);
+        assert_eq!(arena.bytes_written_this_frame(), 4);
+        assert_eq!(arena.coalesced_flush_ranges(), (0, 0, 4));
 
         let a16 = arena.try_write_bytes(&[0xBB; 5], 16).unwrap();
         assert_eq!(a16.offset, 16);
@@ -763,6 +770,53 @@ mod tests {
         assert_eq!(stats.total_allocs, 4);
         assert_eq!(stats.high_water_bytes, 128);
         assert_eq!(stats.total_bytes_written, (64 + 96 + 128 + 32) as u64);
+    }
+
+    #[test]
+    fn coalesced_flush_pads_and_zeroes_trailing_bytes() {
+        let mut arena = FrameUploadArena::new(16);
+        // Poison slot 0 so stale bytes would show up if trailing pad were uninitialized.
+        let _ = arena.write_bytes(&[0xFFu8; 16], 1).unwrap();
+        assert_eq!(arena.begin_frame(), 1);
+        assert_eq!(arena.begin_frame(), 2);
+        assert_eq!(arena.begin_frame(), 0);
+
+        let a = arena.write_pod(&7_u8).unwrap();
+        assert_eq!(a.frame_slot, 0);
+        assert_eq!(a.offset, 0);
+        assert_eq!(a.len, 1);
+        assert_eq!(arena.payload_bytes_this_frame(), 1);
+        assert_eq!(arena.coalesced_flush_ranges(), (0, 0, 4));
+        assert_eq!(arena.active_flush_slice(), &[7, 0, 0, 0]);
+
+        // Subsequent 1-byte write at align 1 stays tightly packed before the shared padded tail.
+        let b = arena.write_bytes(&[9_u8], 1).unwrap();
+        assert_eq!(b.offset, 1);
+        assert_eq!(b.len, 1);
+        assert_eq!(arena.payload_bytes_this_frame(), 2);
+        assert_eq!(arena.coalesced_flush_ranges(), (0, 0, 4));
+        assert_eq!(arena.active_flush_slice(), &[7, 9, 0, 0]);
+
+        // Scalar POD writes align start to 4 B and still pad the trailing end to 4 B.
+        let c = arena.write_pod(&11_u8).unwrap();
+        assert_eq!(c.offset, 4);
+        assert_eq!(c.len, 1);
+        assert_eq!(arena.payload_bytes_this_frame(), 3);
+        assert_eq!(arena.coalesced_flush_ranges(), (0, 0, 8));
+        assert_eq!(arena.active_flush_slice(), &[7, 9, 0, 0, 11, 0, 0, 0]);
+
+        // Reject writes whose aligned flush tail would exceed slot capacity.
+        let mut tight = FrameUploadArena::new(5);
+        assert_eq!(
+            tight.try_write_bytes(&[1u8; 5], 1),
+            Err(ArenaError::CapacityExceeded {
+                requested: 8,
+                available: 5,
+                capacity: 5,
+            })
+        );
+        assert_eq!(tight.bytes_written_this_frame(), 0);
+        assert_eq!(tight.overflow_fallbacks(), 1);
     }
 
     #[test]

@@ -452,10 +452,10 @@ fn run_legacy(raw_args: &[String]) -> Result<(), String> {
         let test = |r: &report::Row| kins.binary_search(&kin(&r.name)).is_ok_and(|k| k % 7 == 3);
         let (exam, class): (Vec<&report::Row>, Vec<&report::Row>) =
             school.iter().copied().partition(|r| test(r));
-        let data: Vec<learn::Pair> = class
+        let (data, linked): (Vec<_>, Vec<_>) = class
             .par_iter()
-            .flat_map_iter(|r| learn::pairs(&sk, &r.clip, 200))
-            .collect();
+            .flat_map_iter(|r| learn::sequence(&sk, &r.clip, 200))
+            .unzip();
         println!(
             "training on {} poses from {} moves for {minutes} min, testing on {} others",
             data.len(),
@@ -474,11 +474,14 @@ fn run_legacy(raw_args: &[String]) -> Result<(), String> {
         } else {
             "private: do not publish"
         };
-        let net = learn::learn(
+        let net = learn::learn_sequence(
             &data,
+            &linked,
             &[size, size],
             minutes * 60.0,
             format!("{head}\n{}", from.join("\n")),
+            None,
+            |part, loss| eprintln!("  {:.0} %: error {:.4}", part * 100.0, loss),
         );
         let clips: Vec<_> = exam.iter().map(|r| &r.clip).collect();
         let e = learn::exam(&net, &sk, &body, &clips);

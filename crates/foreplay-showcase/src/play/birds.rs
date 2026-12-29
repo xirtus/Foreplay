@@ -357,12 +357,13 @@ impl Birds {
                 _ => None,
             })
             .collect();
-        let blows = Wind { blows: Vec3::new(wind.x, 0.0, wind.y).clamp_length_max(9.0), time: t, ..CALM };
         // eight at a time are worth handing over
         let step = |b: &mut Bird, goal: Option<Vec2>| {
             let mut splashes = Vec::new();
             b.want(world, goal, dark, frights, t);
-            b.life.fly.wind = blows;
+            let p = b.life.at();
+            let air = super::weather::wind_at(wind, p, t, super::weather::canopy(world.lay, p));
+            b.life.fly.wind = Wind { blows: Vec3::new(air.x, 0.0, air.y).clamp_length_max(9.0), time: t, ..CALM };
             let near = b.life.at().distance(eye) < WAVES;
             let sits = b.life.doing == Doing::Sitting || matches!(b.life.wish, Wish::Sit { .. });
             // one that stands on a pier need not know the waves under it

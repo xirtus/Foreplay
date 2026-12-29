@@ -102,7 +102,7 @@ fn hall(lay: &Layout) -> (CaveSpec, Vec<Lamp>) {
     c.rooms.push(Room {
         at: p(28.0, 0.0, -2.6),
         size: Vec3::new(18.0, 8.6, 18.0),
-        pool: Some(Pool { offset: site.at(0.0, 2.4) - site.foot, radius: 5.4, depth: 1.8, terraces: 4 }),
+        pool: Some(Pool { offset: site.at(0.0, 2.4) - site.foot, radius: 5.4, depth: 2.0, terraces: 4 }),
     });
     c.rooms.push(Room { at: p(48.0, 2.5, -2.4), size: Vec3::new(9.0, 4.0, 9.0), pool: None });
     c.shafts.push(Shaft { at: p(30.0, 3.0, 3.6), radius: 1.4 });

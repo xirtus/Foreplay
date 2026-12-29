@@ -9,7 +9,7 @@ struct Globals {
     lamp: array<vec4f, 3>, lamp_c: array<vec4f, 3>,
     res: vec4f,      // width, height, near, far
     ground: vec4f,   // cells a side, cell size, half width of the square, grains drawn for one
-    tex: vec4f,      // 0, 0, pixels per unit at one metre, shadow lookups
+    tex: vec4f,      // water level, water enabled, pixels per unit at one metre, shadow lookups
     flake: vec4f, flake_wind: vec4f, wake: vec4f,
     mark: vec4f,     // aim ring: x, z, strength, radius
     cab: vec4f,      // a machine's cab: x, z, heading, height of its roof (0: none)

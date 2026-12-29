@@ -16,7 +16,9 @@ See [the contract](../../crates/foreplay-gameplay/src/lib.rs).
 
 ## Use this
 
-**Neptune is the water system for new work.** The native player pins
+**Neptune is the water system for new work.** The workspace uses 0.4.0
+at `3fa867bb203f1cdae2bf841da6ea8ba9fe8938e2` for rendering and gameplay,
+including the [winter crossing](SPATIAL_INSTINCT.md). The native player pins
 `neptune v0.3.0` at `0d57c00959f6259fcd6a71a59f65233d08a516ee` with
 `default-features = false, features = ["vapor"]`; see
 [the manifest](../../crates/foreplay-player/Cargo.toml) and `Cargo.lock`.

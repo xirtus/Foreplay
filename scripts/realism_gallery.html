@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Foreplay · Native GPU review</title>
+<style>
+/*GLASS*/
+body{max-width:1512px;margin:auto;padding:3vw}
+header,nav,footer,li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+nav{justify-content:flex-start;margin:12px 0}
+main{display:grid;grid-template-columns:minmax(0,1fr) 246px;gap:12px}
+section{min-width:0}aside,footer{padding:14px}
+#shot{width:100%;aspect-ratio:16/9;display:block;object-fit:contain;background:#07090d;border-radius:12px}
+#strip{display:flex;gap:8px;overflow:auto;padding:6px}
+#strip button{flex:none;width:112px;padding:4px;font-size:12px}
+#strip img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;display:block;margin-bottom:5px}
+ul{list-style:none;padding:0;margin:12px 0 20px}li{font-size:13px;padding:6px 0}
+span{color:#a4dfce}a{color:#b4c5ff}table{margin:12px 0;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+td,th{padding:5px 0;text-align:right}td:first-child,th:first-child{text-align:left}
+@media(max-width:850px){main{display:block}aside{margin-top:12px}}
+</style>
+<header><div><small>FOREPLAY &nbsp; / &nbsp; PLAYER</small><h1>Native GPU review</h1></div>
+<output><!--SETTINGS--></output></header>
+<nav aria-label="Capture set"></nav>
+<main><section>
+<a id="open"><img id="shot" alt=""></a>
+<footer><button id="back">Previous</button><output aria-live="polite" id="frame"></output><button id="next">Next</button></footer>
+<div id="strip"></div>
+<p>Use the arrow keys to step through captures. Open a frame at its original resolution by selecting the image.</p>
+</section>
+<aside class="glass"><small>PLAYER CHECKS</small><ul><!--CHECKS--></ul>
+<div id="timing"><small>TRIAL FRAME TIME · MS</small>
+<table><thead><tr><th>Trial</th><th>Median</th><th>P95</th></tr></thead><tbody><!--ROWS--></tbody></table>
+<p>Each trial uses <!--COUNT--> measured frames at 1280 × 720. Includes CPU preparation and GPU completion. Excludes presentation and readback.</p></div>
+<a href="native.json">Verification receipt</a></aside></main>
+<script>
+const groups=/*GROUPS*/,el=id=>document.getElementById(id),nav=document.querySelector('nav');
+let frames=[],index=0;
+function show(i){
+ index=(i+frames.length)%frames.length;
+ const [name,url]=frames[index];
+ el('shot').src=url;el('shot').alt=name;el('open').href=url;
+ el('frame').textContent=(index+1)+' / '+frames.length+'   '+name;
+ [...el('strip').children].forEach((b,n)=>b.setAttribute('aria-pressed',n===index));
+ const b=el('strip').children[index],s=el('strip');
+ s.scrollLeft+=b.getBoundingClientRect().left-s.getBoundingClientRect().left-(s.clientWidth-b.clientWidth)/2;
+}
+for(const [label,items] of Object.entries(groups)){
+ const tab=document.createElement('button');tab.textContent=label;nav.append(tab);
+ tab.onclick=()=>{
+  [...nav.children].forEach(b=>b.setAttribute('aria-pressed',b===tab));
+  frames=items;el('strip').replaceChildren();
+  items.forEach(([name,url],i)=>{
+   const b=document.createElement('button'),img=new Image();img.alt='';img.src=url;
+   b.append(img,name);b.onclick=()=>show(i);el('strip').append(b)
+  });show(0)
+ }
+}
+el('back').onclick=()=>show(index-1);el('next').onclick=()=>show(index+1);
+document.onkeydown=e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();show(index+(e.key==='ArrowRight'?1:-1))}};
+el('timing').hidden=!document.querySelector('tbody tr');nav.firstChild.click()
+</script></html>
