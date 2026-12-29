@@ -27,6 +27,64 @@ pub struct RareEvent {
     pub kind: RareEventKind,
 }
 
+/// Pre-indexed, stably day-sorted rare-event stream for zero-allocation
+/// window queries (`O(log N)` binary search, zero per-window heap traffic).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EventSchedule {
+    events: Vec<RareEvent>,
+}
+
+impl EventSchedule {
+    /// Builds a schedule by cloning and stably sorting `events` by day.
+    #[must_use]
+    pub fn from_events(events: &[RareEvent]) -> Self {
+        Self::from_vec(events.to_vec())
+    }
+
+    /// Builds a schedule from an owned `Vec<RareEvent>`, stably sorted by day.
+    #[must_use]
+    pub fn from_vec(mut events: Vec<RareEvent>) -> Self {
+        events.sort_by_key(|ev| ev.day);
+        Self { events }
+    }
+
+    /// Number of scheduled events.
+    #[inline]
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Returns `true` when the schedule contains no events.
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    /// Returns the underlying stably day-sorted slice of events.
+    #[inline]
+    #[must_use]
+    pub fn as_slice(&self) -> &[RareEvent] {
+        &self.events
+    }
+
+    /// Returns all events with `after_day < ev.day && ev.day <= through_day`
+    /// in `O(log N)` time with zero heap allocations.
+    ///
+    /// Returns `&[]` when `after_day >= through_day`.
+    #[inline]
+    #[must_use]
+    pub fn in_window(&self, after_day: u32, through_day: u32) -> &[RareEvent] {
+        if after_day >= through_day {
+            return &[];
+        }
+        let start = self.events.partition_point(|ev| ev.day <= after_day);
+        let len = self.events[start..].partition_point(|ev| ev.day <= through_day);
+        &self.events[start..start + len]
+    }
+}
+
 /// Compact `O(1)` quarter state (`80 B` exact on 64-bit, `align 16`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimeCrystalQuarter {
@@ -167,6 +225,36 @@ impl TimeCrystalQuarter {
         let tail = target_day.saturating_sub(self.day);
         self.advance_segment(tail);
     }
+
+    #[inline]
+    fn fast_forward_sorted_slice(&mut self, target_day: u32, in_window: &[RareEvent]) {
+        if in_window.is_empty() {
+            self.advance_segment(target_day - self.day);
+            return;
+        }
+        for ev in in_window {
+            let step = ev.day.saturating_sub(self.day);
+            self.advance_segment(step);
+            self.apply_event(ev.kind);
+        }
+        let tail = target_day.saturating_sub(self.day);
+        self.advance_segment(tail);
+    }
+
+    /// Zero-allocation variant of [`Self::fast_forward`] over a pre-indexed
+    /// [`EventSchedule`] (`O(log N + K)` where `K` is events in `(day, target_day]`).
+    ///
+    /// Matches `fast_forward(days, raw_unsorted_events)` bit-for-bit across all
+    /// edge cases (including duplicate same-day events and day saturation).
+    #[inline]
+    pub fn fast_forward_scheduled(&mut self, days: u32, schedule: &EventSchedule) {
+        let target_day = self.day.saturating_add(days);
+        if target_day == self.day {
+            return;
+        }
+        let in_window = schedule.in_window(self.day, target_day);
+        self.fast_forward_sorted_slice(target_day, in_window);
+    }
 }
 
 /// Collection of `TimeCrystalQuarter`s representing a metropolis of millions.
@@ -210,6 +298,35 @@ impl TimeCrystalCity {
     pub fn step_days(&mut self, days: u32, events: &[RareEvent]) {
         for q in &mut self.quarters {
             q.fast_forward(days, events);
+        }
+    }
+
+    /// Fast-forwards the entire metropolis by `days` over a pre-indexed
+    /// [`EventSchedule`] with zero heap allocations and zero sorting.
+    ///
+    /// When every quarter starts on the same day, the window slice is resolved
+    /// once via binary search and shared across all quarters.
+    pub fn step_days_scheduled(&mut self, days: u32, schedule: &EventSchedule) {
+        if days == 0 {
+            return;
+        }
+        let Some(first) = self.quarters.first() else {
+            return;
+        };
+        let common_day = first.day;
+        if self.quarters.iter().all(|q| q.day == common_day) {
+            let target_day = common_day.saturating_add(days);
+            if target_day == common_day {
+                return;
+            }
+            let in_window = schedule.in_window(common_day, target_day);
+            for q in &mut self.quarters {
+                q.fast_forward_sorted_slice(target_day, in_window);
+            }
+        } else {
+            for q in &mut self.quarters {
+                q.fast_forward_scheduled(days, schedule);
+            }
         }
     }
 }

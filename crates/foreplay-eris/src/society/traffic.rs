@@ -463,74 +463,181 @@ impl MacroTraffic {
             e.recompute();
         }
         // 4. Advance drivers strictly along graph neighbors scaled by elapsed simulation time.
-        if dt_seconds > 0 {
+        //    Edge speeds, congestion, bad_hours, and neighbor lists are frozen across this pass,
+        //    so we precompute an O(E) cache once and collapse periodic ρ-orbits in O(1) hops.
+        if dt_seconds > 0 && !self.drivers.is_empty() {
             const MAX_HOPS_PER_STEP: usize = 1_024;
+            const ORBIT_TABLE_LEN: usize = 32;
+
+            #[derive(Clone, Copy)]
+            struct EdgeStepCache<'a> {
+                len_m: f32,
+                speed_mps: f32,
+                detour_next: u32,
+                neighbors: &'a [u32],
+            }
+
             let n = self.edges.len();
+            let hour_usize = usize::from(hour);
+            let mut cache: Vec<EdgeStepCache<'_>> = Vec::with_capacity(n);
+            let mut any_detour = false;
+            for (i, e) in self.edges.iter().enumerate() {
+                let raw_len = graph.edge_length_m(i as u32);
+                let len_m = if raw_len.is_finite() && raw_len > 0.0 {
+                    raw_len
+                } else {
+                    0.0
+                };
+                let needs_detour = e.congestion > 0.35 || e.hazard_at(hour) > 0.15;
+                any_detour |= needs_detour;
+                cache.push(EdgeStepCache {
+                    len_m,
+                    speed_mps: e.current_speed_mps(),
+                    detour_next: if needs_detour { 0 } else { u32::MAX },
+                    neighbors: graph.edge_neighbors(i as u32),
+                });
+            }
+            if any_detour {
+                for cur in 0..n {
+                    if cache[cur].detour_next == u32::MAX {
+                        continue;
+                    }
+                    let neighbors = cache[cur].neighbors;
+                    if neighbors.is_empty() {
+                        cache[cur].detour_next = u32::MAX;
+                        continue;
+                    }
+                    let mut best = cur;
+                    let mut best_cost = f32::INFINITY;
+                    for &cand in neighbors {
+                        let ci = cand as usize;
+                        if ci >= n {
+                            continue;
+                        }
+                        let cand_len = if cache[ci].len_m > 0.0 {
+                            cache[ci].len_m
+                        } else {
+                            graph.edge_length_m(cand)
+                        };
+                        let cost =
+                            cand_len / cache[ci].speed_mps + self.edges[ci].hazard_at(hour) * 40.0;
+                        if cost < best_cost {
+                            best_cost = cost;
+                            best = ci;
+                        }
+                    }
+                    cache[cur].detour_next = best as u32;
+                }
+            }
+
+            let dt_f64 = f64::from(dt_seconds);
+            let mut seen: [(u32, f64, usize); ORBIT_TABLE_LEN] =
+                [(u32::MAX, 0.0, 0); ORBIT_TABLE_LEN];
+
             for d in &mut self.drivers {
                 if !d.edge_progress_m.is_finite() || d.edge_progress_m < 0.0 {
                     d.edge_progress_m = 0.0;
                 }
-                let mut remaining_s = dt_seconds as f32;
+                let start_edge = d.edge as usize;
+                if start_edge >= n {
+                    continue;
+                }
+                let start_had_zero = self.edges[start_edge].vehicles == 0;
+                let urgency = d.urgency_speed_scale();
+                let resident_usize = d.resident as usize;
+                let mut moved = false;
+                let mut remaining_s = dt_f64;
                 let mut hops = 0usize;
+                let mut seen_len = 0usize;
+
                 while remaining_s > 0.0 && hops < MAX_HOPS_PER_STEP {
                     let cur = d.edge as usize;
-                    if cur >= n {
+                    let Some(&ec) = cache.get(cur) else {
+                        break;
+                    };
+                    if ec.neighbors.is_empty() || ec.len_m <= 0.0 {
                         break;
                     }
-                    let neighbors = graph.edge_neighbors(cur as u32);
-                    if neighbors.is_empty() {
-                        break;
+
+                    // Collapse deterministic ρ-orbits only at exact edge entry (`progress == 0.0`).
+                    if d.edge_progress_m == 0.0 {
+                        let cur_u32 = cur as u32;
+                        let mut found = None;
+                        for &(seen_edge, prev_rem, prev_hops) in &seen[..seen_len] {
+                            if seen_edge == cur_u32 {
+                                found = Some((prev_rem, prev_hops));
+                                break;
+                            }
+                        }
+                        if let Some((prev_rem, prev_hops)) = found {
+                            let cycle_hops = hops - prev_hops;
+                            let cycle_time = prev_rem - remaining_s;
+                            if cycle_hops > 0 && cycle_time.is_finite() && cycle_time > 1e-12 {
+                                let max_cycles_by_time = (remaining_s / cycle_time).floor();
+                                let max_cycles_by_hops = (MAX_HOPS_PER_STEP - hops) / cycle_hops;
+                                let full_cycles = max_cycles_by_time
+                                    .max(0.0)
+                                    .min(max_cycles_by_hops as f64)
+                                    as usize;
+                                if full_cycles > 0 {
+                                    hops += full_cycles * cycle_hops;
+                                    remaining_s =
+                                        (remaining_s - (full_cycles as f64) * cycle_time).max(0.0);
+                                    seen_len = 0;
+                                    if hops >= MAX_HOPS_PER_STEP || remaining_s <= 0.0 {
+                                        break;
+                                    }
+                                }
+                            }
+                        } else if seen_len < ORBIT_TABLE_LEN {
+                            seen[seen_len] = (cur_u32, remaining_s, hops);
+                            seen_len += 1;
+                        }
                     }
-                    let edge_len = graph.edge_length_m(cur as u32);
-                    if !edge_len.is_finite() || edge_len <= 0.0 {
-                        break;
-                    }
-                    let speed = (self.edges[cur].current_speed_mps() * d.urgency_speed_scale())
-                        .max(0.1);
-                    let dist_left = (edge_len - d.edge_progress_m).max(0.0);
+
+                    let speed = f64::from((ec.speed_mps * urgency).max(0.1));
+                    let edge_len = f64::from(ec.len_m);
+                    let progress = f64::from(d.edge_progress_m);
+                    let dist_left = (edge_len - progress).max(0.0);
                     let to_exit_s = dist_left / speed;
                     if remaining_s < to_exit_s {
-                        d.edge_progress_m += speed * remaining_s;
+                        d.edge_progress_m = (progress + speed * remaining_s) as f32;
                         break;
                     }
                     remaining_s -= to_exit_s;
-                    let next = if self.edges[cur].congestion > 0.35
-                        || self.edges[cur].hazard_at(hour) > 0.15
-                    {
-                        let mut best = cur;
-                        let mut best_cost = f32::INFINITY;
-                        for &cand in neighbors {
-                            let ci = cand as usize;
-                            if ci >= n {
-                                continue;
-                            }
-                            let e = &self.edges[ci];
-                            let cost = graph.edge_length_m(cand) / e.current_speed_mps()
-                                + e.hazard_at(hour) * 40.0;
-                            if cost < best_cost {
-                                best_cost = cost;
-                                best = ci;
-                            }
-                        }
-                        best
+
+                    let next = if ec.detour_next != u32::MAX {
+                        ec.detour_next as usize
                     } else {
-                        let pick = (d.resident as usize)
+                        let pick = resident_usize
                             .wrapping_add(cur)
-                            .wrapping_add(usize::from(hour))
-                            % neighbors.len();
-                        let cand = neighbors[pick] as usize;
+                            .wrapping_add(hour_usize)
+                            % ec.neighbors.len();
+                        let cand = ec.neighbors[pick] as usize;
                         if cand < n { cand } else { cur }
                     };
                     if next != cur {
-                        self.edges[cur].vehicles = self.edges[cur].vehicles.saturating_sub(1);
-                        self.edges[next].vehicles = self.edges[next].vehicles.saturating_add(1);
                         d.edge = next as u32;
                         d.edge_progress_m = 0.0;
+                        moved = true;
                     } else {
-                        d.edge_progress_m = edge_len;
+                        d.edge_progress_m = ec.len_m;
                         break;
                     }
                     hops += 1;
+                }
+
+                if moved {
+                    let end_edge = d.edge as usize;
+                    if end_edge != start_edge {
+                        self.edges[start_edge].vehicles =
+                            self.edges[start_edge].vehicles.saturating_sub(1);
+                        self.edges[end_edge].vehicles =
+                            self.edges[end_edge].vehicles.saturating_add(1);
+                    } else if start_had_zero {
+                        self.edges[start_edge].vehicles =
+                            self.edges[start_edge].vehicles.saturating_add(1);
+                    }
                 }
             }
         }
