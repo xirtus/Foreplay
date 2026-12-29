@@ -7,7 +7,7 @@ use super::StaticClusters;
 use crate::cave::file;
 use crate::mesh::{Mesh, mat};
 use bevy_math::Vec3;
-use foreplay_render::meshlet::{MAX_MESHLET_TRIANGLES, Meshlet, visit_meshlets_ordered};
+use foreplay_render::meshlet::{MAX_MESHLET_TRIANGLES, Meshlet, visit_meshlets_ordered_with_flags};
 
 const MAX_MESHLETS: usize = 24;
 const MAX_RADIUS: f32 = 14.0;
@@ -32,17 +32,14 @@ struct Piece {
 }
 
 impl Piece {
-    fn from_meshlet(m: &Mesh, q: &Meshlet) -> Self {
+    fn from_meshlet(q: &Meshlet, two_sided: bool) -> Self {
         Self {
             center: q.center,
             radius: q.radius,
             axis: q.axis,
             cutoff: q.cutoff,
             triangles: q.triangles.len(),
-            two_sided: q
-                .vertices
-                .iter()
-                .any(|&v| TWO_SIDED.contains(&m.vertices[v as usize].mat)),
+            two_sided,
         }
     }
 }
@@ -96,7 +93,10 @@ pub(super) fn mesh_key(m: &Mesh) -> Option<u64> {
 
 fn key(mesh: u64, cones: bool) -> u64 {
     let builder = foreplay_render::meshlet::ordered_cook_id();
-    let h = file::hash(builder ^ u64::from(cones), include_bytes!("static_clusters.rs"));
+    let h = file::hash(
+        builder ^ u64::from(cones),
+        include_bytes!("static_clusters.rs"),
+    );
     let limits = [
         foreplay_render::meshlet::MAX_MESHLET_VERTICES as u32,
         MAX_MESHLET_TRIANGLES as u32,
@@ -149,10 +149,13 @@ impl StaticClusters {
             ranges.push((first, n));
             first += n;
         };
-        visit_meshlets_ordered(
+        visit_meshlets_ordered_with_flags(
             &m.indices,
-            |i| m.vertices[i as usize].pos,
-            |q| {
+            |i| {
+                let v = &m.vertices[i as usize];
+                (v.pos, u32::from(cones && TWO_SIDED.contains(&v.mat)))
+            },
+            |q, two_sided| {
                 count += 1;
                 let radius = Vec3::splat(q.radius);
                 let (a, b) = (q.center - radius, q.center + radius);
@@ -164,7 +167,7 @@ impl StaticClusters {
                     run.clear();
                 }
                 (lo, hi) = if run.is_empty() { (a, b) } else { (l, h) };
-                run.push(Piece::from_meshlet(m, q));
+                run.push(Piece::from_meshlet(q, two_sided != 0));
             },
         );
         if !run.is_empty() {

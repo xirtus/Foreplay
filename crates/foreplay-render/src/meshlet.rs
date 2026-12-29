@@ -136,55 +136,83 @@ pub fn visit_meshlets_ordered(
     position: impl Fn(u32) -> [f32; 3],
     mut visit: impl FnMut(&Meshlet),
 ) {
-    // A small direct-mapped hint accelerates common contiguous vertex IDs.
-    // Collisions always fall back to the exact local lookup. An empty bucket
-    // proves the vertex has not appeared in this meshlet.
+    visit_meshlets_ordered_with_flags(indices, |i| (position(i), 0), |m, _| visit(m));
+}
+
+/// As [`visit_meshlets_ordered`], with the bitwise OR of the vertex flags.
+/// Read each distinct vertex once per meshlet, in first-use order.
+/// A material classification can share this read with the position gather.
+pub fn visit_meshlets_ordered_with_flags(
+    indices: &[u32],
+    mut vertex: impl FnMut(u32) -> ([f32; 3], u32),
+    mut visit: impl FnMut(&Meshlet, u32),
+) {
+    partition_ordered(indices, |m| {
+        let mut flags = 0;
+        finalize_with(m, |i| {
+            let (pos, bits) = vertex(i);
+            flags |= bits;
+            pos
+        });
+        visit(m, flags);
+    });
+}
+
+/// A rejected triangle only rolls back the newly added vertices. The hint
+/// table belongs to one meshlet and is cleared immediately on every split.
+fn partition_ordered(indices: &[u32], mut emit: impl FnMut(&mut Meshlet)) {
     let mut hints = [u8::MAX; 256];
     let mut current = Meshlet::new();
     for &triangle in indices.as_chunks::<3>().0 {
-        let mut before = current.vertices.len();
-        let added = try_add_with(&mut current, triangle, |ids, vertex| {
-            let slot = hints[vertex as u8 as usize];
-            if slot == u8::MAX {
-                None
-            } else if ids[slot as usize] == vertex {
-                Some(slot as usize)
-            } else {
-                ids.iter().position(|&v| v == vertex)
-            }
-        });
-        if !added {
-            finalize_with(&mut current, &position);
-            visit(&current);
+        if !append_ordered(&mut current, &mut hints, triangle) {
+            emit(&mut current);
             current.vertices.clear();
             current.triangles.clear();
             hints.fill(u8::MAX);
-            before = 0;
-            let added = try_add_triangle(&mut current, triangle);
+            let added = append_ordered(&mut current, &mut hints, triangle);
             debug_assert!(added);
-        }
-        for (i, &vertex) in current.vertices[before..].iter().enumerate() {
-            hints[vertex as u8 as usize] = (before + i) as u8;
         }
     }
     if !current.triangles.is_empty() {
-        finalize_with(&mut current, &position);
-        visit(&current);
+        emit(&mut current);
     }
 }
 
-fn try_add_triangle(meshlet: &mut Meshlet, triangle: [u32; 3]) -> bool {
-    try_add_with(meshlet, triangle, |ids, v| {
-        ids.iter().position(|&id| id == v)
-    })
+#[inline]
+fn append_ordered(m: &mut Meshlet, hints: &mut [u8; 256], triangle: [u32; 3]) -> bool {
+    if m.triangles.len() == MAX_MESHLET_TRIANGLES {
+        return false;
+    }
+    let before = m.vertices.len();
+    let mut local = [0u8; 3];
+    for (id, index) in triangle.into_iter().zip(&mut local) {
+        // Writing the hint immediately also handles a repeated new corner.
+        // A collision falls back to the same first-occurrence lookup.
+        let slot = &mut hints[id as u8 as usize];
+        if *slot != u8::MAX {
+            if m.vertices[*slot as usize] == id {
+                *index = *slot;
+                continue;
+            }
+            if let Some(k) = m.vertices.iter().position(|&v| v == id) {
+                *index = k as u8;
+                continue;
+            }
+        }
+        if m.vertices.len() == MAX_MESHLET_VERTICES {
+            m.vertices.truncate(before);
+            return false;
+        }
+        *slot = m.vertices.len() as u8;
+        *index = *slot;
+        m.vertices.push(id);
+    }
+    m.triangles.push(local);
+    true
 }
 
 /// Resolve local indices once and commit the triangle only if it fits.
-fn try_add_with(
-    meshlet: &mut Meshlet,
-    triangle: [u32; 3],
-    lookup: impl Fn(&[u32], u32) -> Option<usize>,
-) -> bool {
+fn try_add_triangle(meshlet: &mut Meshlet, triangle: [u32; 3]) -> bool {
     if meshlet.triangles.len() == MAX_MESHLET_TRIANGLES {
         return false;
     }
@@ -193,7 +221,7 @@ fn try_add_with(
     let mut new_vertices = [0; 3];
     let mut new_count = 0;
     let local = triangle.map(|vertex| {
-        if let Some(index) = lookup(&meshlet.vertices, vertex) {
+        if let Some(index) = meshlet.vertices.iter().position(|&id| id == vertex) {
             return index as u8;
         }
         if let Some(index) = new_vertices[..new_count]
@@ -223,23 +251,23 @@ fn finalize_meshlet_bounds(meshlet: &mut Meshlet, positions: &[[f32; 3]]) {
     finalize_with(meshlet, |i| positions[i as usize]);
 }
 
-fn finalize_with(meshlet: &mut Meshlet, position: impl Fn(u32) -> [f32; 3]) {
+fn finalize_with(meshlet: &mut Meshlet, mut position: impl FnMut(u32) -> [f32; 3]) {
     if meshlet.vertices.is_empty() {
         return;
     }
 
-    // 1. Bounding sphere: center = centroid of vertices
+    // Gather each interleaved source vertex once. The sphere and face
+    // normals reuse the same small local position table in original order.
+    let mut positions = [Vec3::ZERO; MAX_MESHLET_VERTICES];
     let mut center = Vec3::ZERO;
-    for &vi in &meshlet.vertices {
-        let p = position(vi);
-        center += Vec3::new(p[0], p[1], p[2]);
+    for (p, &vi) in positions.iter_mut().zip(&meshlet.vertices) {
+        *p = Vec3::from_array(position(vi));
+        center += *p;
     }
     center /= meshlet.vertices.len() as f32;
 
     let mut radius_sq = 0.0_f32;
-    for &vi in &meshlet.vertices {
-        let p = position(vi);
-        let v = Vec3::new(p[0], p[1], p[2]);
+    for &v in &positions[..meshlet.vertices.len()] {
         radius_sq = radius_sq.max(center.distance_squared(v));
     }
 
@@ -252,14 +280,7 @@ fn finalize_with(meshlet: &mut Meshlet, position: impl Fn(u32) -> [f32; 3]) {
     let mut face_count = 0;
 
     for tri in &meshlet.triangles {
-        let vi0 = meshlet.vertices[tri[0] as usize];
-        let vi1 = meshlet.vertices[tri[1] as usize];
-        let vi2 = meshlet.vertices[tri[2] as usize];
-
-        let p0 = Vec3::from_array(position(vi0));
-        let p1 = Vec3::from_array(position(vi1));
-        let p2 = Vec3::from_array(position(vi2));
-
+        let [p0, p1, p2] = tri.map(|i| positions[i as usize]);
         let e1 = p1 - p0;
         let e2 = p2 - p0;
         let fnorm = e1.cross(e2).normalize_or_zero();
@@ -1483,6 +1504,42 @@ mod tests {
             indices[..indices.len() - 2]
         );
         visit_meshlets_ordered(&[], |_| unreachable!(), |_| unreachable!());
+    }
+
+    #[test]
+    fn ordered_flags_and_gather_stop_at_the_exact_meshlet_boundary() {
+        // The first new vertex fits, the second overflows. All three new
+        // IDs alias the same hint, and some triangles repeat a corner.
+        let mut indices: Vec<u32> = (0..63).collect();
+        indices.extend([63, 319, 63, 319, 63, 575]);
+        indices.extend([575, 63, 319].repeat(MAX_MESHLET_TRIANGLES));
+        indices.extend([0, 1]); // incomplete tail
+        let positions: Vec<_> = (0..576)
+            .map(|i| [(i % 17) as f32, (i % 5) as f32, (i / 7) as f32])
+            .collect();
+        let expected = build_meshlets_ordered(&positions, &indices);
+        let mut reads = Vec::new();
+        let mut bits = Vec::new();
+        visit_meshlets_ordered_with_flags(
+            &indices,
+            |i| {
+                reads.push(i);
+                let flag = match i {
+                    63 => 2,
+                    319 => 4,
+                    575 => 8,
+                    _ => 1,
+                };
+                (positions[i as usize], flag)
+            },
+            |m, flags| {
+                assert_eq!(m, &expected[bits.len()]);
+                bits.push(flags);
+            },
+        );
+        assert_eq!(bits, [1, 14, 14]);
+        let order = expected.iter().flat_map(|m| m.vertices.iter().copied());
+        assert!(reads.into_iter().eq(order));
     }
 
     #[test]
