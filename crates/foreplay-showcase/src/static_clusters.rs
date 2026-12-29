@@ -85,15 +85,16 @@ fn combine(run: &[Piece], center: Vec3, cones: bool) -> (Meshlet, u32) {
     (bound(center, radius, axis, cutoff), tris as u32 * 3)
 }
 
-/// Hash contiguous pieces independently on the shared workers so large
-/// vertex arrays do not bottleneck on one serial chain of 64-bit operations.
-fn digest(seed: u64, bytes: &[u8]) -> u64 {
-    let pages: Vec<_> = bytes.chunks(1 << 20).collect();
-    let words = crate::workers::each(&pages, |p| file::hash(seed, p));
-    file::hash(seed ^ bytes.len() as u64, bytemuck::cast_slice(&words))
+/// The opaque mesh digest is shared by cover, culling and water reflections.
+/// A densified or coarsened mesh must use its own content key.
+pub(super) fn mesh_key(m: &Mesh) -> Option<u64> {
+    (m.triangle_count() >= MIN_CACHED_TRIANGLES
+        && (!cfg!(test) || std::env::var_os("FP_CACHE_DIR").is_some())
+        && file::folder().is_some())
+    .then(|| crate::cooked::mesh_key(m))
 }
 
-fn key(m: &Mesh, cones: bool) -> u64 {
+fn key(mesh: u64, cones: bool) -> u64 {
     let h = file::hash(u64::from(cones), include_bytes!("static_clusters.rs"));
     let limits = [
         foreplay_render::meshlet::MAX_MESHLET_VERTICES as u32,
@@ -101,17 +102,13 @@ fn key(m: &Mesh, cones: bool) -> u64 {
     ];
     let h = file::hash(h, bytemuck::cast_slice(&limits));
     let h = file::hash(h, bytemuck::cast_slice(&TWO_SIDED));
-    let h = digest(h, bytemuck::cast_slice(&m.vertices));
-    digest(h, bytemuck::cast_slice(&m.indices))
+    file::hash(h, &mesh.to_le_bytes())
 }
 
 impl StaticClusters {
-    pub(super) fn build(m: &Mesh, cones: bool, prefix: &'static str) -> Self {
+    pub(super) fn build(m: &Mesh, mesh: Option<u64>, cones: bool, prefix: &'static str) -> Self {
         let t0 = std::time::Instant::now();
-        let cache = file::folder()
-            .filter(|_| m.triangle_count() >= MIN_CACHED_TRIANGLES)
-            .filter(|_| !cfg!(test) || std::env::var_os("FP_CACHE_DIR").is_some())
-            .map(|dir| (dir, key(m, cones)));
+        let cache = mesh.and_then(|k| Some((file::folder()?, key(k, cones))));
         if let Some((dir, key)) = &cache
             && let Some(bytes) = crate::cooked::load(dir, prefix, *key, MAX_CACHE_BYTES)
             && let Some(clusters) = Self::decode(&bytes, m.indices.len())
@@ -295,13 +292,13 @@ mod tests {
     #[test]
     fn cached_clusters_reject_stale_or_invalid_data() {
         let mut m = triangles(1);
-        let k = key(&m, true);
-        assert_ne!(k, key(&m, false));
+        let k = key(crate::cooked::mesh_key(&m), true);
+        assert_ne!(k, key(crate::cooked::mesh_key(&m), false));
         m.indices.swap(1, 2);
-        assert_ne!(k, key(&m, true));
+        assert_ne!(k, key(crate::cooked::mesh_key(&m), true));
         m.indices.swap(1, 2);
         m.vertices[0].mat = mat::FABRIC;
-        assert_ne!(k, key(&m, true));
+        assert_ne!(k, key(crate::cooked::mesh_key(&m), true));
         let (c, _) = StaticClusters::fresh(&m, true);
         let mut bytes = c.encode();
         assert!(StaticClusters::decode(&bytes, 6).is_none());

@@ -336,6 +336,16 @@ struct DrawnGround {
 }
 
 impl DrawnGround {
+    /// Include the actually drawn heights, including openings in the cave
+    /// and tunnel cells, in the key for the submerged geometry filter.
+    fn visibility_key(&self, mesh_key: u64) -> u64 {
+        use crate::cave::file::hash;
+        let key = hash(mesh_key, b"drawn-ground-low-v1");
+        let key = hash(key, &(self.nx as u64).to_le_bytes());
+        let key = hash(key, bytemuck::cast_slice(&[self.origin.x, self.origin.y, self.cell]));
+        hash(key, bytemuck::cast_slice(&self.height))
+    }
+
     /// Lowest corner of the cell at this place: the drawn triangles are never below it.
     fn low(&self, x: f32, z: f32) -> f32 {
         let q = (Vec2::new(x, z) - self.origin) / self.cell;
@@ -1135,13 +1145,6 @@ fn settle(device: &wgpu::Device, queue: &wgpu::Queue) {
     let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
 }
 
-/// The triangles of `m` that are not wholly in the ground (`low`: the lowest ground near a place).
-fn above_ground(m: &Mesh, low: impl Fn(f32, f32) -> f32) -> Vec<u32> {
-    const DEEP: f32 = 0.5;
-    let buried: Vec<bool> = m.vertices.iter().map(|v| v.pos[1] < low(v.pos[0], v.pos[2]) - DEEP).collect();
-    m.indices.chunks_exact(3).filter(|t| !t.iter().all(|&i| buried[i as usize])).flatten().copied().collect()
-}
-
 fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
     let verts: &[Vertex] = if m.vertices.is_empty() { &[Vertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], color: [0.0; 4], mat: 0, aux: 0.0, wind: 0.0, ao: 0.0 }] } else { &m.vertices };
     let idx: &[u32] = if m.indices.is_empty() { &[0, 0, 0] } else { &m.indices };
@@ -1375,6 +1378,7 @@ impl Renderer {
         let over_water = lay.over_water();
         // ground cover for the per-blade grass (and the terrain / far cards that blend with it)
         let terrain_geometry = lay.height.geometry();
+        let opaque_key = static_clusters::mesh_key(&scene.content.opaque);
         let grass_field = (terrain_geometry[2] == crate::layout::CELL && std::env::var("GRASS_OFF").is_err()).then(|| crate::grassfield::GrassField::build(lay, &scene.content.opaque, &over_water));
         let height_cover: Vec<[u32; 4]> = lay.height.data.iter().enumerate().map(|(k, h)| [h.to_bits(), grass_field.as_ref().map_or(0, |f| f.cover[k]), over_water[k].to_bits(), 0]).collect();
         let height_tex = device.create_texture_with_data(
@@ -1691,10 +1695,7 @@ impl Renderer {
         let p_object_shadow_solid = mk("object shadow solid", &pl_main, &scene_mod, "vs_object_shadow", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let shade_layout = wgpu::VertexBufferLayout { array_stride: 16, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x4] };
         let p_shade = mk("shade", &pl_main, &scene_mod, "vs_shade", None, &[Some(shade_layout)], None, None, Some(depth_shadow.clone()));
-        let mut p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
-        let mut p_sea = mk_with(&[("INLAND", 0.0)], "sea", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
         let curl_layout = wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x3] };
-        let mut p_curl = mk("curl", &pl_water, &water_mod, "vs_breaker", Some("fs_breaker"), &[Some(curl_layout.clone())], Some(HDR), None, Some(depth_rev(true)));
         let part = |dst_factor| wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor, operation: wgpu::BlendOperation::Add };
         let blend_over = wgpu::BlendState { color: part(wgpu::BlendFactor::OneMinusSrcAlpha), alpha: part(wgpu::BlendFactor::One) };
         let p_curl_spray = mk("curl spray", &pl_water, &water_mod, "vs_spray", Some("fs_spray"), &[], Some(HDR), Some(blend_over), Some(depth_rev(false)));
@@ -1827,7 +1828,7 @@ impl Renderer {
         });
         let opaque = densified.as_ref().unwrap_or(&scene.content.opaque);
         let geographic_roads = (terrain_geometry[2] > crate::layout::CELL && scene.roads.triangle_count() > 0)
-            .then(|| StaticClusters::build(&scene.roads, true, "island-bounds-roads-"));
+            .then(|| StaticClusters::build(&scene.roads, static_clusters::mesh_key(&scene.roads), true, "island-bounds-roads-"));
         let mut visbuf = if visbuf::requested() {
             let indexed = device.features().contains(visbuf::INDEXED_FEATURES).then(|| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("visbuf indexed"), source: wgpu::ShaderSource::Wgsl(shader_src("visbuf_indexed", lay).into()) }));
             visbuf::VisbufStatic::new(&device, opaque, &bgl, &scene_mod, indexed.as_ref(), HDR, DEPTH)
@@ -1842,25 +1843,34 @@ impl Renderer {
         let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_mesh };
         let statics = vec![upload_statics(&device, plain, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
         settle(&device, &queue);
-        let static_clusters = StaticClusters::build(plain, visbuf.is_none(), "island-bounds-main-");
-        let wide_statics = simpler.as_ref().map(|s| (upload_statics(&device, &s.1, "opaque, wide shadows"), StaticClusters::build(&s.1, false, "island-bounds-wide-")));
+        let plain_key = if std::ptr::eq(plain, &scene.content.opaque) { opaque_key } else { static_clusters::mesh_key(plain) };
+        let rough_key = if std::ptr::eq(rough, plain) { plain_key } else { static_clusters::mesh_key(rough) };
+        let static_clusters = StaticClusters::build(plain, plain_key, visbuf.is_none(), "island-bounds-main-");
+        let wide_statics = simpler.as_ref().map(|s| (upload_statics(&device, &s.1, "opaque, wide shadows"), StaticClusters::build(&s.1, rough_key, false, "island-bounds-wide-")));
         // ray-traced water reflections when the GPU has ray queries (FP_RT=0 turns them off)
-        let water_rt = (crate::water_rt::supported(&device) && crate::water_rt::wanted()).then(|| {
+        // Build only the pipelines the adapter uses. On RT devices compile
+        // them while the GPU builds the acceleration structures, then wait
+        // for the uploads before allocating the next geometry batch.
+        let water_pipelines = |pl: &wgpu::PipelineLayout, module: &wgpu::ShaderModule| {
+            let water = mk("water", pl, module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
+            let curl = mk("curl", pl, module, "vs_breaker", Some("fs_breaker"), &[Some(curl_layout)], Some(HDR), None, Some(depth_rev(true)));
+            let sea = mk_with(&[("INLAND", 0.0)], "sea", pl, module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
+            (water, curl, sea)
+        };
+        let (water_rt, (p_water, p_curl, p_sea)) = if crate::water_rt::supported(&device) && crate::water_rt::wanted() {
             let t0 = std::time::Instant::now();
-            // the water sees nothing of what lies in the ground (caves, foundations)
-            let in_open = above_ground(rough, |x, z| ground.low(x, z));
-            eprintln!("[render] {} of {} reflected triangles lie in the ground", rough.triangle_count() - in_open.len() / 3, rough.triangle_count());
-            let rt = crate::water_rt::WaterRt::build(&device, &queue, &tv, &ti, &[(rough, &in_open), (&scene.roads, &scene.roads.indices)]);
-            settle(&device, &queue);
+            let visibility_key = rough_key.map(|k| ground.visibility_key(k));
+            let rt = crate::water_rt::WaterRt::build_island(&device, &queue, &tv, &ti, (rough, visibility_key), &scene.roads, |x, z| ground.low(x, z));
             let src = crate::water_rt::patch_water_src(&shader_src("water", lay)).expect("water.wgsl ray-query hook");
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water rt"), source: wgpu::ShaderSource::Wgsl(src.into()) });
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water rt"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl), Some(&rt.bgl)], immediate_size: 0 });
-            p_water = mk("water rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
-            p_curl = mk("curl rt", &pl, &module, "vs_breaker", Some("fs_breaker"), &[Some(curl_layout)], Some(HDR), None, Some(depth_rev(true)));
-            p_sea = mk_with(&[("INLAND", 0.0)], "sea rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
+            let pipelines = water_pipelines(&pl, &module);
+            settle(&device, &queue);
             crate::load_log::note(&format!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed()));
-            rt
-        });
+            (Some(rt), pipelines)
+        } else {
+            (None, water_pipelines(&pl_water, &water_mod))
+        };
         drop((simpler, densified));
         let terrain = GpuMesh {
             vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX }),
@@ -1870,6 +1880,7 @@ impl Renderer {
             cutout: false,
             leaves: false,
         };
+        drop((tv, ti));
         let glass = upload_mesh(&device, &scene.content.glass, "glass");
         let inland_water = upload_mesh(&device, &scene.inland_water, "inland water");
         let mut sets = Vec::new();
@@ -4279,6 +4290,20 @@ mod tests {
         }
         m.indices = vec![0, 1, 2, 0, 2, 3];
         m
+    }
+
+    #[test]
+    fn reflection_key_tracks_the_drawn_ground_and_mesh() {
+        let mut ground = DrawnGround { origin: Vec2::ZERO, cell: 1., nx: 2, height: vec![1.; 4] };
+        let key = ground.visibility_key(1234);
+        assert_ne!(key, ground.visibility_key(1235));
+        ground.height[1] = f32::NEG_INFINITY;
+        assert_ne!(key, ground.visibility_key(1234));
+        assert_eq!(ground.low(0.5, 0.5), f32::NEG_INFINITY);
+        ground.height[1] = 1.;
+        assert_eq!(key, ground.visibility_key(1234));
+        ground.origin.y = 1.;
+        assert_ne!(key, ground.visibility_key(1234));
     }
 
     #[test]

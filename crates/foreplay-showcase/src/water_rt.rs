@@ -164,6 +164,111 @@ fn terrain_albedo(y: f32, ny: f32) -> [f32; 3] {
     }
 }
 
+/// Compact indices are numbered by first appearance, exactly as in the
+/// original concatenated arrays. Geometry order matters to the reflection
+/// shader, which resolves a ray hit by geometry and primitive index.
+struct ReflectedMesh<'a> {
+    mesh: &'a Mesh,
+    order: Vec<u32>,
+    indices: Vec<u32>,
+}
+
+impl<'a> ReflectedMesh<'a> {
+    fn above_ground(mesh: &'a Mesh, key: Option<u64>, low: impl Fn(f32, f32) -> f32 + Sync) -> Self {
+        // Cache one bit per vertex. A crossing triangle keeps even its
+        // buried vertices, so the map is independent of the remapped IDs.
+        const PREFIX: &str = "island-reflection-mask-";
+        let size = mesh.vertices.len().div_ceil(8);
+        let cache = key.and_then(|k| {
+            let key = crate::cave::file::hash(k, include_bytes!("water_rt.rs"));
+            Some((crate::cave::file::folder()?, key))
+        });
+        let kept = cache.as_ref().and_then(|(dir, key)| {
+            crate::cooked::load(dir, PREFIX, *key, size).filter(|bits| bits.len() == size)
+        });
+        let buried = kept.unwrap_or_else(|| {
+            let mut bits = vec![0u8; size];
+            crate::workers::fill(&mut bits, |k, byte| {
+                for (bit, v) in mesh.vertices[k * 8..].iter().take(8).enumerate() {
+                    let [x, y, z] = v.pos;
+                    if y < low(x, z) - 0.5 {
+                        *byte |= 1 << bit;
+                    }
+                }
+            });
+            if let Some((dir, key)) = cache
+                && let Err(e) = crate::cooked::store(&dir, PREFIX, key, &bits)
+            {
+                crate::load_log::note(&format!("[render] reflection mask not cached: {e}"));
+            }
+            bits
+        });
+        Self::new(mesh, &mesh.indices, |tri| !tri.iter().all(|&i| buried[i as usize / 8] & (1 << (i % 8)) != 0))
+    }
+
+    fn new(mesh: &'a Mesh, picked: &[u32], keep: impl Fn(&[u32]) -> bool) -> Self {
+        let mut at = vec![u32::MAX; mesh.vertices.len()];
+        let mut order = Vec::with_capacity(mesh.vertices.len().min(picked.len()));
+        let mut indices = Vec::with_capacity(picked.len());
+        for tri in picked.chunks_exact(3).filter(|t| keep(t)) {
+            for &i in tri {
+                let slot = &mut at[i as usize];
+                if *slot == u32::MAX {
+                    *slot = order.len() as u32;
+                    order.push(i);
+                }
+                indices.push(*slot);
+            }
+        }
+        Self { mesh, order, indices }
+    }
+}
+
+/// Emit bounded batches of exactly the vertices in the BLAS, with the same
+/// slope-derived terrain and material-derived island albedos.
+fn stream_vertices(
+    terrain: &[[f32; 3]],
+    triangles: &[u32],
+    sections: &[ReflectedMesh<'_>],
+    mut send: impl FnMut(&[[f32; 3]], &[[f32; 4]]),
+) {
+    use bevy_math::Vec3;
+    const CHUNK: usize = 4096;
+    let mut colors = Vec::with_capacity(CHUNK);
+    {
+        let mut normals = vec![Vec3::ZERO; terrain.len()];
+        for tri in triangles.as_chunks::<3>().0 {
+            let [a, b, c] = tri.map(|i| Vec3::from_array(terrain[i as usize]));
+            let n = (b - a).cross(c - a);
+            for &i in tri {
+                normals[i as usize] += n;
+            }
+        }
+        for (p, n) in terrain.chunks(CHUNK).zip(normals.chunks(CHUNK)) {
+            colors.clear();
+            colors.extend(p.iter().zip(n).map(|(p, n)| {
+                let [r, g, b] = terrain_albedo(p[1], n.normalize_or(Vec3::Y).y.abs());
+                [r, g, b, 1.0]
+            }));
+            send(p, &colors);
+        }
+    }
+    let mut positions = Vec::with_capacity(CHUNK);
+    for section in sections {
+        for part in section.order.chunks(CHUNK) {
+            positions.clear();
+            colors.clear();
+            for &i in part {
+                let v = &section.mesh.vertices[i as usize];
+                positions.push(v.pos);
+                let [r, g, b] = vertex_albedo(v.mat, v.color);
+                colors.push([r, g, b, 1.0]);
+            }
+            send(&positions, &colors);
+        }
+    }
+}
+
 /// Ray-tracing scene for the water: one BLAS (terrain, opaque content, roads) in one TLAS.
 pub struct WaterRt {
     pub bgl: wgpu::BindGroupLayout,
@@ -174,6 +279,7 @@ pub struct WaterRt {
 }
 
 impl WaterRt {
+    /// Pack a list of triangle selections, keeping each geometry's local indices.
     pub fn build(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -181,61 +287,88 @@ impl WaterRt {
         terrain_idx: &[u32],
         meshes: &[(&Mesh, &[u32])],
     ) -> Self {
+        let sections = meshes.iter().filter(|(_, picked)| !picked.is_empty()).take(3)
+            .map(|(m, picked)| ReflectedMesh::new(m, picked, |_| true)).collect();
+        Self::from_sections(device, queue, terrain_pos, terrain_idx, sections)
+    }
+
+    /// Keep every triangle formerly selected by the above-ground filter.
+    /// Compact in the same pass instead of retaining a second island-sized
+    /// list of original corner IDs until after the BLAS build.
+    pub(crate) fn build_island(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        terrain_pos: &[[f32; 3]],
+        terrain_idx: &[u32],
+        (opaque, key): (&Mesh, Option<u64>),
+        roads: &Mesh,
+        low: impl Fn(f32, f32) -> f32 + Sync,
+    ) -> Self {
+        let visible = ReflectedMesh::above_ground(opaque, key, low);
+        eprintln!("[render] {} of {} reflected triangles lie in the ground", opaque.triangle_count() - visible.indices.len() / 3, opaque.triangle_count());
+        let roads = ReflectedMesh::new(roads, &roads.indices, |_| true);
+        Self::from_sections(device, queue, terrain_pos, terrain_idx, vec![visible, roads])
+    }
+
+    fn from_sections(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        terrain_pos: &[[f32; 3]],
+        terrain_idx: &[u32],
+        mut sections: Vec<ReflectedMesh<'_>>,
+    ) -> Self {
         use wgpu::util::DeviceExt;
-        // concatenated positions / indices / albedo; indices stay local to their geometry
-        let mut pos: Vec<[f32; 3]> = Vec::new();
-        let mut idx: Vec<u32> = Vec::new();
-        let mut alb: Vec<[f32; 4]> = Vec::new();
-        let mut parts: Vec<(u32, u32, u32, u32)> = Vec::new(); // first_vertex, vertex_count, first_index, index_count
-
-        // terrain: per-vertex normal from its triangles for the slope test
-        {
-            let fv = pos.len() as u32;
-            let fi = idx.len() as u32;
-            let mut ny = vec![[0.0f32; 3]; terrain_pos.len()];
-            for t in terrain_idx.chunks_exact(3) {
-                let [a, b, c] = [t[0], t[1], t[2]].map(|i| bevy_math::Vec3::from_array(terrain_pos[i as usize]));
-                let n = (b - a).cross(c - a);
-                for &i in t {
-                    let s = &mut ny[i as usize];
-                    s[0] += n.x;
-                    s[1] += n.y;
-                    s[2] += n.z;
-                }
-            }
-            for (p, n) in terrain_pos.iter().zip(&ny) {
-                let n = bevy_math::Vec3::from_array(*n).normalize_or(bevy_math::Vec3::Y);
-                let a = terrain_albedo(p[1], n.y.abs());
-                pos.push(*p);
-                alb.push([a[0], a[1], a[2], 1.0]);
-            }
-            idx.extend_from_slice(terrain_idx);
-            parts.push((fv, terrain_pos.len() as u32, fi, terrain_idx.len() as u32));
+        sections.retain(|s| !s.indices.is_empty());
+        let (mut vertices, mut indices) = (terrain_pos.len() as u32, terrain_idx.len() as u32);
+        let mut parts = vec![(0u32, vertices, 0u32, indices)];
+        for s in &sections {
+            let (v, i) = (s.order.len() as u32, s.indices.len() as u32);
+            parts.push((vertices, v, indices, i));
+            vertices += v;
+            indices += i;
         }
-        for (m, picked) in meshes.iter().filter(|(_, picked)| !picked.is_empty()) {
-            let fv = pos.len() as u32;
-            let fi = idx.len() as u32;
-            // only the vertices the picked triangles use
-            let mut at = vec![u32::MAX; m.vertices.len()];
-            for &i in *picked {
-                let slot = &mut at[i as usize];
-                if *slot == u32::MAX {
-                    *slot = pos.len() as u32 - fv;
-                    let v = &m.vertices[i as usize];
-                    pos.push(v.pos);
-                    let a = vertex_albedo(v.mat, v.color);
-                    alb.push([a[0], a[1], a[2], 1.0]);
-                }
-                idx.push(*slot);
-            }
-            parts.push((fv, pos.len() as u32 - fv, fi, picked.len() as u32));
-        }
-        parts.truncate(4);
 
+        // The three formats have strides of 12, 4 and 16 bytes respectively.
+        // Map the destination once per buffer, as create_buffer_init does,
+        // and feed it directly instead of creating three full CPU copies.
+        let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label), usage, size, mapped_at_creation: true,
+        });
         let usage = wgpu::BufferUsages::BLAS_INPUT | wgpu::BufferUsages::STORAGE;
-        let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("water rt positions"), contents: bytemuck::cast_slice(&pos), usage });
-        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("water rt indices"), contents: bytemuck::cast_slice(&idx), usage });
-        let ab = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("water rt albedo"), contents: bytemuck::cast_slice(&alb), usage: wgpu::BufferUsages::STORAGE });
+        let ib = buffer("water rt indices", indices as u64 * 4, usage);
+        {
+            let mut dst = ib.get_mapped_range_mut(..).expect("mapped water indices");
+            let mut offset = 0;
+            let mut append = |slice: &[u32]| {
+                let bytes = bytemuck::cast_slice(slice);
+                dst.slice(offset..offset + bytes.len()).copy_from_slice(bytes);
+                offset += bytes.len();
+            };
+            append(terrain_idx);
+            for s in &mut sections {
+                append(&std::mem::take(&mut s.indices));
+            }
+            debug_assert_eq!(offset, indices as usize * 4);
+        }
+        ib.unmap();
+
+        let vb = buffer("water rt positions", vertices as u64 * 12, usage);
+        let ab = buffer("water rt albedo", vertices as u64 * 16, wgpu::BufferUsages::STORAGE);
+        {
+            let mut pos = vb.get_mapped_range_mut(..).expect("mapped water positions");
+            let mut alb = ab.get_mapped_range_mut(..).expect("mapped water albedo");
+            let mut offset = 0;
+            stream_vertices(terrain_pos, terrain_idx, &sections, |p, a| {
+                let end = offset + p.len();
+                pos.slice(offset * 12..end * 12).copy_from_slice(bytemuck::cast_slice(p));
+                alb.slice(offset * 16..end * 16).copy_from_slice(bytemuck::cast_slice(a));
+                offset = end;
+            });
+            debug_assert_eq!(offset, vertices as usize);
+        }
+        drop(sections);
+        vb.unmap();
+        ab.unmap();
         let mut geom = [[0u32; 4]; 4];
         for (k, p) in parts.iter().enumerate() {
             geom[k] = [p.2, p.0, 0, 0];
@@ -314,7 +447,7 @@ impl WaterRt {
                 wgpu::BindGroupEntry { binding: 4, resource: gb.as_entire_binding() },
             ],
         });
-        Self { bgl, bg, _tlas: tlas, _blas: blas, triangles: idx.len() as u64 / 3 }
+        Self { bgl, bg, _tlas: tlas, _blas: blas, triangles: indices as u64 / 3 }
     }
 }
 
@@ -326,5 +459,68 @@ mod tests {
         let patched = super::patch_water_src(src).expect("hook region");
         assert!(patched.starts_with("enable wgpu_ray_query;"));
         assert_eq!(patched.matches("fn rt_reflect(").count(), 1);
+    }
+
+    #[test]
+    fn reflection_stream_keeps_triangle_order_and_materials() {
+        use super::*;
+        use crate::mesh::Vertex;
+        let mesh = Mesh {
+            vertices: [0., -1., -2., -3., -0.5].into_iter().enumerate().map(|(i, y)| Vertex {
+                pos: [i as f32, y, 0.],
+                color: [i as f32 * 0.1, 0.5, 0.75, 1.0],
+                mat: mat::PLASTER,
+                ..Vertex::default()
+            }).collect(),
+            indices: vec![2, 1, 3, 4, 1, 3, 0, 3, 4],
+        };
+        let selected = ReflectedMesh::above_ground(&mesh, None, |_, _| 0.);
+        assert_eq!(selected.order, [4, 1, 3, 0]);
+        assert_eq!(selected.indices, [0, 1, 2, 3, 2, 0]);
+        let underground = ReflectedMesh::above_ground(&mesh, None, |_, _| 5.);
+        assert!(underground.indices.is_empty());
+        assert!(underground.order.is_empty());
+        let all = ReflectedMesh::above_ground(&mesh, None, |_, _| f32::NEG_INFINITY);
+        assert_eq!(all.order, [2, 1, 3, 4, 0]);
+        assert_eq!(all.indices, [0, 1, 2, 3, 1, 2, 4, 2, 3]);
+
+        let terrain = [[0., 0., 0.], [0., 0., 1.], [1., 0., 0.]];
+        let mut positions = Vec::new();
+        let mut colors = Vec::new();
+        stream_vertices(&terrain, &[0, 1, 2], &[selected, all], |p, a| {
+            positions.extend_from_slice(p);
+            colors.extend_from_slice(a);
+        });
+        assert_eq!(positions[..3], terrain);
+        assert_eq!(colors[..3], [[0.36, 0.31, 0.23, 1.0]; 3]);
+        let order = [4, 1, 3, 0, 2, 1, 3, 4, 0];
+        for (k, i) in order.into_iter().enumerate() {
+            let v = mesh.vertices[i];
+            let [r, g, b] = vertex_albedo(v.mat, v.color);
+            assert_eq!(positions[3 + k], v.pos);
+            assert_eq!(colors[3 + k], [r, g, b, 1.0]);
+        }
+    }
+
+    #[test]
+    fn reflection_stream_crosses_batch_boundaries_without_reordering() {
+        use super::*;
+        use crate::mesh::Vertex;
+        let count = 3 * 4097;
+        let mesh = Mesh {
+            vertices: (0..count).map(|i| Vertex { pos: [i as f32, 1., 0.], ..Vertex::default() }).collect(),
+            indices: (0..count).rev().collect(),
+        };
+        let section = ReflectedMesh::above_ground(&mesh, None, |_, _| 0.);
+        let mut offset = 0;
+        stream_vertices(&[], &[], &[section], |p, colors| {
+            assert_eq!(p.len(), colors.len());
+            assert!(p.len() <= 4096);
+            for point in p {
+                assert_eq!(point[0], (count - 1 - offset) as f32);
+                offset += 1;
+            }
+        });
+        assert_eq!(offset, count);
     }
 }
