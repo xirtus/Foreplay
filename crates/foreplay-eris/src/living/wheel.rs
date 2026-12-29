@@ -552,6 +552,11 @@ impl PhaseWheel {
     }
 
     #[inline]
+    pub fn current_bucket_end_s(&self) -> f64 {
+        ((self.current_tick + 1) as f64) * self.tick_s
+    }
+
+    #[inline]
     pub fn now_s(&self) -> f64 {
         self.now_s
     }

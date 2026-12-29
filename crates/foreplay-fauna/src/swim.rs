@@ -555,9 +555,23 @@ pub(crate) fn try_out(mut fish: Swimmer, wide: f32) {
     ];
     for (i, place) in places.into_iter().cycle().take(6).enumerate() {
         let mut near = f32::MAX;
-        for _ in 0..60 * 90 {
+        // Scale the simulated leg budget for slow swimmers that drift by turns
+        // (Beat::drifts draws row/drift lengths from [0.4, 1.6] * spells via .fract()).
+        let hurry = i % 2 == 0;
+        let pace = if hurry { fish.stroke.fast } else { fish.stroke.slow }.max(1e-3);
+        let drift_factor = if hurry {
+            1.0
+        } else {
+            fish.water
+                .as_ref()
+                .and_then(|w| w.way.oars)
+                .and_then(|o| o.drifts)
+                .map_or(1.0, |d| 1.0 + 4.0 * d.spells[1] / d.spells[0].max(1e-3))
+        };
+        let secs = 90.0f32.max(fish.at.distance(place) / pace * drift_factor + if drift_factor > 1.0 { 20.0 } else { 0.0 });
+        for _ in 0..(60.0 * secs).ceil() as usize {
             let was = (fish.at, fish.yaw);
-            fish.step(1.0 / 60.0, place, i % 2 == 0);
+            fish.step(1.0 / 60.0, place, hurry);
             assert!(
                 fish.at.distance(was.0) <= 1.2 * fish.stroke.fast / 60.0,
                 "it jumped"

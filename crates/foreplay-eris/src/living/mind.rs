@@ -176,12 +176,8 @@ impl World {
         let now = f64::from(self.now);
         let mut tmp_with = [(FactId(0), 0.0f32); 8];
         let mut tmp_spill = Vec::new();
-        let mut best: Option<(f32, usize, TaskId, PlaceId)> = None;
-        let mut ties = [(TaskId(0), 0, 0usize); 8];
-        let mut tie_len = 0usize;
-        let mut tie_spill: Vec<(TaskId, PlaceId, usize)> = Vec::new();
         let mut look = self.beings[id as usize].brain.look_best(now);
-        for (i, o) in arena.items.iter().enumerate() {
+        for o in arena.items.iter() {
             let base = &arena.withs[o.with_start as usize..o.with_end as usize];
             let slice: &[(FactId, f32)] = match o.extra_with {
                 None => base,
@@ -197,50 +193,11 @@ impl World {
                     &tmp_spill
                 }
             };
-            let score = look.offer(o.task, o.place, slice);
-            if score > 0.0 {
-                match best {
-                    Some((bs, _, bt, bp)) if score == bs => {
-                        if (o.task != bt || o.place != bp)
-                            && !ties[..tie_len]
-                                .iter()
-                                .any(|&(t, p, _)| t == o.task && p == o.place)
-                            && !tie_spill
-                                .iter()
-                                .any(|&(t, p, _)| t == o.task && p == o.place)
-                        {
-                            if tie_len < ties.len() {
-                                ties[tie_len] = (o.task, o.place, i);
-                                tie_len += 1;
-                            } else {
-                                tie_spill.push((o.task, o.place, i));
-                            }
-                        }
-                    }
-                    Some((bs, _, _, _)) if score < bs => {}
-                    _ => {
-                        best = Some((score, i, o.task, o.place));
-                        tie_len = 0;
-                        tie_spill.clear();
-                    }
-                }
-            }
+            look.offer(o.task, o.place, slice);
         }
-        let outcome = look.choose();
+        let (outcome, best_idx) = look.choose_index();
         match outcome {
-            Choice::Start(d) => {
-                let best_idx = match best {
-                    Some((_, i, bt, bp)) if bt == d.task && bp == d.target => Some(i),
-                    _ => ties[..tie_len]
-                        .iter()
-                        .find(|&&(t, p, _)| t == d.task && p == d.target)
-                        .or_else(|| {
-                            tie_spill
-                                .iter()
-                                .find(|&&(t, p, _)| t == d.task && p == d.target)
-                        })
-                        .map(|&(_, _, i)| i),
-                };
+            Choice::Start(_) => {
                 if let Some(i) = best_idx {
                     let o = arena.items[i];
                     let whys = &arena.whys[o.why_start as usize..o.why_end as usize];
@@ -966,6 +923,7 @@ impl World {
                 // Single pass over woods/meadow for both berries and hunting stand.
                 let season = self.season() == Season::Autumn;
                 let hunts = (season || broke > 0.5) && health > 0.7 && self.hunts_game(id);
+                let has_deer = hunts && self.wild[town as usize][Species::Deer as usize] > 0;
                 let mut best_woods: Option<(f32, PlaceId, f32)> = None;
                 let mut best_stand: Option<(usize, PlaceId)> = None;
                 for k in [PlaceKind::Woods, PlaceKind::Meadow] {
@@ -981,16 +939,19 @@ impl World {
                             best_woods = Some((good, wp, berries));
                         }
                         if hunts {
-                            let count = pl
-                                .here
-                                .iter()
-                                .filter(|&&o| {
-                                    matches!(
-                                        self.beings[o as usize].soul,
-                                        Soul::Animal(Species::Deer)
-                                    )
-                                })
-                                .count();
+                            let count = if has_deer {
+                                pl.here
+                                    .iter()
+                                    .filter(|&&o| {
+                                        matches!(
+                                            self.beings[o as usize].soul,
+                                            Soul::Animal(Species::Deer)
+                                        )
+                                    })
+                                    .count()
+                            } else {
+                                0
+                            };
                             if best_stand.is_none_or(|(bc, _)| count >= bc) {
                                 best_stand = Some((count, wp));
                             }
@@ -1262,8 +1223,17 @@ impl World {
     }
 
     /// Tells the best story it knows. It may come out wrong.
-    /// Returns `true` if it may have changed ties (via jealousy or learning).
-    fn gossip(&mut self, teller: Id, to: Id, here: PlaceId, like_to: f32, trust_to: f32) -> bool {
+    /// Returns `true` if the pair `(teller, to)` ties may have changed (via
+    /// jealousy, bystander `witness`, judging either party, or tie eviction).
+    fn gossip(
+        &mut self,
+        teller: Id,
+        to: Id,
+        here: PlaceId,
+        like_to: f32,
+        trust_to: f32,
+        teller_hint: usize,
+    ) -> bool {
         let (a, b) = (self.who(teller), self.who(to));
         if a.hearsay.list.is_empty() {
             return false;
@@ -1311,12 +1281,40 @@ impl World {
         let trust = (0.2 + 0.3 * like_to + 0.7 * trust_to).max(0.05);
         let mut changed = false;
         if trust > 0.3 && self.partner(to).is_some() && e.what == What::Flirted {
-            self.takes_it_badly(to, told.about, word.event);
-            changed = true;
+            if self.takes_it_badly(to, told.about, word.event) {
+                changed = true;
+            }
         }
         if self.who_mut(to).hearsay.learn(told) {
             if self.prof_on {
                 self.adv_prof.gossip_learned += 1;
+            }
+            if self.rumor_board.is_some() {
+                let need = (to as usize) + 1;
+                if self.patron_rumors.len() < need {
+                    self.patron_rumors
+                        .resize(need, crate::living::rumor::PatronRumorState::default());
+                }
+                if let Some(board) = self.rumor_board.as_mut() {
+                    let now_s = self.now as f32;
+                    let venue = here as usize;
+                    let state = &mut self.patron_rumors[to as usize];
+                    let top = (!state.top.is_empty()).then_some(state.top);
+                    board.on_patron_enter(venue, top, state.bloom, now_s);
+                    let mut buf = [crate::living::rumor::RumorSlot::EMPTY; 2];
+                    let got = board.on_patron_exit(
+                        venue,
+                        state.bloom,
+                        now_s,
+                        crate::living::rumor::DEFAULT_HALF_LIFE_S,
+                        2,
+                        &mut buf,
+                    );
+                    for &slot in &buf[..got] {
+                        state.record_learned_courier(slot);
+                    }
+                    self.rumor_learned += got as u64;
+                }
             }
             let mut because = word.event;
             if twist == Twist::Blame {
@@ -1328,10 +1326,31 @@ impl World {
                     word.event,
                     i64::from(told.about),
                 );
+                // `note()` invokes `witness()`, which may judge or provoke jealousy.
+                changed = true;
             }
+            let pair_hit = told.about == teller || told.about == to;
+            let len_before = self.who(to).ties.len();
+            let had_teller_at_hint = !pair_hit
+                && len_before >= 32
+                && self
+                    .who(to)
+                    .ties
+                    .get(teller_hint)
+                    .is_some_and(|t| t.who == teller);
             self.judge(to, told.about, told.worth, 0.3 * trust, because);
             self.hears_of_danger(to, word.event, 0.7 * trust);
-            changed = true;
+            if pair_hit
+                || (len_before >= 32
+                    && (!had_teller_at_hint
+                        || self
+                            .who(to)
+                            .ties
+                            .get(teller_hint)
+                            .is_none_or(|t| t.who != teller)))
+            {
+                changed = true;
+            }
         }
         changed
     }
@@ -1395,32 +1414,57 @@ impl World {
         }
         let town = self.beings[id as usize].town;
         let at = self.land.places[self.beings[id as usize].at as usize].pos;
+        let has_asked = !p.asked.is_empty();
         let fresh = |place: PlaceId| {
-            !p.asked
-                .iter()
-                .any(|a| a.0 == place && self.now - a.1 < 5 * DAY)
+            !has_asked
+                || !p
+                    .asked
+                    .iter()
+                    .any(|a| a.0 == place && self.now - a.1 < 5 * DAY)
         };
-        self.jobs
-            .iter()
-            .filter(|j| self.land.places[j.place as usize].town == town && fresh(j.place))
-            .max_by(|a, b| {
-                let score = |j: &Job| {
-                    p.skill[j.trade as usize] * 1.2 + self.wage(town, j.trade) as f32 / 6000.0
-                        - self.land.places[j.place as usize].pos.distance(at) / 1500.0
-                };
-                score(a).total_cmp(&score(b)).then(b.place.cmp(&a.place))
-            })
-            .map(|j| (j.place, false))
+        let mut best: Option<(f32, PlaceId)> = None;
+        for j in &self.jobs {
+            let pl = &self.land.places[j.place as usize];
+            if pl.town != town {
+                continue;
+            }
+            let base = p.skill[j.trade as usize] * 1.2 + self.wage(town, j.trade) as f32 / 6000.0;
+            if best.is_some_and(|(bs, _)| base.is_finite() && bs.is_finite() && base < bs) {
+                continue;
+            }
+            if !fresh(j.place) {
+                continue;
+            }
+            let sc = base - pl.pos.distance(at) / 1500.0;
+            let take = match best {
+                None => true,
+                Some((bs, bp)) => !matches!(
+                    bs.total_cmp(&sc).then(j.place.cmp(&bp)),
+                    std::cmp::Ordering::Greater
+                ),
+            };
+            if take {
+                best = Some((sc, j.place));
+            }
+        }
+        best.map(|(_, place)| (place, false))
     }
 
     fn empty_home(&self, id: Id) -> Option<PlaceId> {
         let town = self.beings[id as usize].town;
         let own = self.who(id).home;
+        let start = self.rng_peek(id, 60_000) as usize;
+        let pick = |homes: &[PlaceId]| {
+            // Watches a few houses and takes the first that looks empty.
+            (0..5)
+                .map(|i| homes[(start + i * 7) % homes.len()])
+                .find(|&h| Some(h) != own && self.land.places[h as usize].here.is_empty())
+        };
+        if let Some(homes) = self.land.in_town_slice(town, PlaceKind::Home) {
+            return pick(homes);
+        }
         let homes: Vec<PlaceId> = self.land.in_town(town, PlaceKind::Home).collect();
-        // Watches a few houses and takes the first that looks empty.
-        (0..5)
-            .map(|i| homes[(self.rng_peek(id, 60_000) as usize + i * 7) % homes.len()])
-            .find(|&h| Some(h) != own && self.land.places[h as usize].here.is_empty())
+        pick(&homes)
     }
 
     /// How many live under this roof.
@@ -1787,44 +1831,11 @@ impl World {
         }
         // People who get along talk about others, and copy each other.
         let t_gos = self.prof_on.then(Instant::now);
-        if ta.like > -0.1 && self.gossip(a, b, here, tb.like, tb.trust) {
+        if ta.like > -0.1 && self.gossip(a, b, here, tb.like, tb.trust, idxs[1]) {
             (ta, tb) = self.pair_ties_cached(a, b, &mut idxs);
         }
-        if tb.like > -0.1 && self.gossip(b, a, here, ta.like, ta.trust) {
+        if tb.like > -0.1 && self.gossip(b, a, here, ta.like, ta.trust, idxs[0]) {
             (ta, tb) = self.pair_ties_cached(a, b, &mut idxs);
-        }
-        // Keep the optional O(1) venue rumor-ring index synchronized without
-        // dropping hearsay, reputation, jealousy, danger, or ToldWrong effects.
-        if self.rumor_board.is_some() {
-            let need = (a.max(b) as usize) + 1;
-            if self.patron_rumors.len() < need {
-                self.patron_rumors
-                    .resize(need, crate::living::rumor::PatronRumorState::default());
-            }
-            let now_s = self.now as f32;
-            let venue = here as usize;
-            let mut learned = 0u64;
-            let mut buf = [crate::living::rumor::RumorSlot::EMPTY; 2];
-            if let Some(board) = self.rumor_board.as_mut() {
-                for id in [a, b] {
-                    let state = &mut self.patron_rumors[id as usize];
-                    let top = (!state.top.is_empty()).then_some(state.top);
-                    board.on_patron_enter(venue, top, state.bloom, now_s);
-                    let got = board.on_patron_exit(
-                        venue,
-                        state.bloom,
-                        now_s,
-                        crate::living::rumor::DEFAULT_HALF_LIFE_S,
-                        2,
-                        &mut buf,
-                    );
-                    for &slot in &buf[..got] {
-                        state.record_learned_courier(slot);
-                    }
-                    learned += got as u64;
-                }
-            }
-            self.rumor_learned += learned;
         }
         if let Some(t) = t_gos {
             self.adv_prof.meet_gossip_ns += t.elapsed().as_nanos() as u64;
@@ -1931,8 +1942,11 @@ impl World {
                     {
                         let why = self.beings[y as usize].threads.work;
                         let e = self.note(What::ToldOfWork, x, Some(y), Some(place), why, 0);
-                        self.who_mut(y).tip = Some(place);
-                        self.who_mut(y).asked.retain(|a| a.0 != place);
+                        let y_p = self.who_mut(y);
+                        y_p.tip = Some(place);
+                        if !y_p.asked.is_empty() {
+                            y_p.asked.retain(|a| a.0 != place);
+                        }
                         self.beings[y as usize].threads.work = e;
                         dirty = true;
                     }
@@ -2236,7 +2250,9 @@ impl World {
         let heard = self.who_mut(id).tip.take_if(|t| *t == place).is_some();
         let now = self.now;
         let p = self.who_mut(id);
-        p.asked.retain(|a| now - a.1 < 6 * DAY && a.0 != place);
+        if !p.asked.is_empty() {
+            p.asked.retain(|a| now - a.1 < 6 * DAY && a.0 != place);
+        }
         p.asked.push((place, now));
         let why = self.beings[id as usize].threads.work;
         let why = if why == 0 {

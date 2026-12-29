@@ -317,12 +317,4 @@ impl World {
         }
     }
 
-    /// Friends of `id` that are here with it.
-    pub(crate) fn packmates(&self, id: Id, here: PlaceId) -> usize {
-        self.land.places[here as usize]
-            .here
-            .iter()
-            .filter(|&&o| self.regard(id, o) >= 0.5)
-            .count()
-    }
 }
