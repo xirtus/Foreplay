@@ -81,7 +81,7 @@ impl Area {
                 Self::Road
             }
             WalkedHome => Self::Friends,
-            Threatened => Self::Crime,
+            Threatened | DrewGun | HeldUp | TookCar | Insulted | Followed => Self::Crime,
             Gathered => Self::Trade,
             ShotGame => Self::Animals,
             Slipped | Cut | ShotByMistake | RefusedCare | Accident => Self::Body,
