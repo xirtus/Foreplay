@@ -145,11 +145,7 @@ fn code(k: &str) -> Option<KeyCode> {
 }
 impl Keys {
     pub(crate) fn load(archive: &Path) -> Result<Self, String> {
-        let path = archive.join("gameplay/input.json");
-        let map: InputMap = serde_json::from_slice(
-            &std::fs::read(&path).map_err(|e| format!("{}   {e}", path.display()))?,
-        )
-        .map_err(|e| e.to_string())?;
+        let map = load_input_map(archive)?;
         let original = Self::defaults(&map)?;
         let mut input = EnhancedInput::new(map)?;
         for name in [

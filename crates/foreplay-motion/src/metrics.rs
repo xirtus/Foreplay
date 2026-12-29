@@ -73,3 +73,43 @@ impl Recorder {
         }
     }
 }
+
+impl Recorder {
+    /// 99th percentile world angular acceleration, in degrees/s². Unlike
+    /// changes in speed magnitude this also catches an abrupt reversal at
+    /// constant speed. Evaluate per continuous take, excluding teleports.
+    pub fn angular_acceleration_p99(&self, fps: f32) -> f32 {
+        let dt = 1.0 / fps;
+        let mut acceleration = Vec::new();
+        for w in self.frames.windows(3) {
+            for ((a, b), c) in w[0].0.iter().zip(&w[1].0).zip(&w[2].0) {
+                let before = crate::inertia::ang_vel(*a, *b, dt);
+                let after = crate::inertia::ang_vel(*b, *c, dt);
+                acceleration.push(((after - before).length() * fps).to_degrees());
+            }
+        }
+        if acceleration.is_empty() {
+            return 0.0;
+        }
+        let k = acceleration.len() * 99 / 100;
+        *acceleration.select_nth_unstable_by(k, f32::total_cmp).1
+    }
+}
+
+#[cfg(test)]
+mod temporal {
+    use super::*;
+
+    #[test]
+    fn reversal_at_equal_speed_counts_as_acceleration() {
+        let mut rec = Recorder::default();
+        for angle in [0.0_f32, 1.0, 0.0] {
+            rec.frames.push((
+                vec![Quat::from_rotation_y(angle.to_radians())],
+                [Vec3::ZERO; 2], [false; 2], Vec3::ZERO, 0.0, Vec3::ZERO, 0.0,
+            ));
+        }
+        assert!((rec.angular_acceleration_p99(30.0) - 1800.0).abs() < 0.1);
+        assert!(rec.report(30.0).pop_p99_deg_s2 < 0.1);
+    }
+}

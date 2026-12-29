@@ -680,11 +680,17 @@ impl CausalFields {
             let gust = 0.35 + 0.15 * (self.time * 0.13).sin();
             for (gi, p) in self.pools.iter_mut().enumerate() {
                 p.field.time = self.time;
-                let mut w = wind;
-                if gi == Group::Surf as usize {
-                    // sea breeze is stronger and steadier over the break
-                    w = wind * 1.3;
-                }
+                // Each pool owns one advection field. Anchor continuous sources
+                // to their emitter, independent of camera movement.
+                let at = if gi == Group::Surf as usize {
+                    self.surf.map_or(self.cam, |s| s.center)
+                } else if gi == Group::Falls as usize {
+                    self.falls.map_or(self.cam, |f| f.foot)
+                } else {
+                    self.cam
+                };
+                let local = super::weather::wind_at(Vec2::new(wind.x, wind.z), at, self.time, 0.0);
+                let w = Vec3::new(local.x, wind.y, local.y);
                 p.field.wind_dir_gust = [w.x, w.y, w.z, gust];
                 p.field.shockwaves = waves;
                 p.field.shockwave_count = self.shocks.len() as u32;

@@ -1,0 +1,54 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Foreplay · TerrainForge atlas</title>
+<style>
+/*GLASS*/
+body{max-width:1220px;margin:auto;padding:3%}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:8px}
+article{padding:12px;background:var(--card)}
+canvas{width:100%;display:block;margin-top:10px;cursor:crosshair;border-radius:6px}
+output{float:right;color:#b8c8ff}nav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.period{display:flex;flex-wrap:wrap;align-items:center;gap:12px;color:#c2cbda}#coords{font:12px ui-monospace,monospace;color:var(--muted)}
+</style>
+<small>FOREPLAY / TERRAINFORGE</small><h1>How the land takes shape</h1>
+<p>Seed 7 · 480 m square · 192 × 192 cells. Select a landscape and tap a layer, hover or use the arrow keys to inspect the same point across all maps. Values are relative strengths from 0 to 1 unless marked in metres. Brighter regions have higher values.</p>
+<nav aria-label="Landscape"></nav>
+<div class="period"><select id="phase" aria-label="Weather event"><option>Initial terrain</option><option>After a storm</option><option>90 days later</option></select><span id="changes"></span></div><p id=coords></p><main></main>
+<script>
+const lands={/*LAND*/},nav=document.querySelector('nav'),area=document.querySelector('main');
+let tiles=[],at=[96,96];
+function inspect(x,y){
+ at=[x,y];document.querySelector('#coords').textContent='East '+(x*480/191).toFixed(1)+' m   /   Z '+(y*480/191).toFixed(1)+' m';
+ tiles.forEach(({ctx,src,o,values,factor})=>{
+ ctx.putImageData(src,0,0);ctx.strokeStyle='white';ctx.strokeRect(x-3.5,y-3.5,7,7);ctx.strokeStyle='#102124';ctx.strokeRect(x-4.5,y-4.5,9,9);
+ const v=values[y*192+x]/255;o.textContent=(factor*v).toFixed(2)+(factor>0?' m':'');if(!factor)o.textContent=v.toFixed(2)
+ })
+}
+let selected;
+const phase=document.getElementById('phase');
+phase.onchange=()=>choose(selected);
+function choose(key){
+ selected=key;
+ const sample=lands[key][phase.selectedIndex];
+ document.getElementById('changes').textContent=phase.selectedIndex
+  ? 'Erosion '+sample.erosion.toLocaleString()+' m³  ·  Grass cover change '+(sample.grass>0?'+':'')+sample.grass.toLocaleString()+' m² since previous stage'
+  : 'Compare this landscape after rain and recovery.';
+ area.replaceChildren();tiles=[];[...nav.children].forEach(e=>e.setAttribute('aria-pressed',e.textContent===key));
+ for(let [name,h] of Object.entries(sample.masks)){
+ let el=document.createElement('article'),c=document.createElement('canvas'),o=document.createElement('output');
+ area.append(el);el.append(o,name,c);o.id="v"+tiles.length;c.setAttribute("aria-describedby",o.id);c.width=c.height=192;
+ let ctx=c.getContext('2d'),src=ctx.createImageData(192,192),values=new Uint8Array(192*192);
+ let high=/Grass|Trees|Nutrients/.test(name)?[164,224,118]:/Moisture|Snow|Channel/.test(name)?[127,206,253]:[255,203,124];
+ for(let j=0;j<values.length;j++){let v=values[j]=parseInt(h.slice(j*2,j*2+2),16);
+ for(let k=0;k<3;k++){let l=[12,24,32][k];src.data[j*4+k]=l+(high[k]-l)*Math.sqrt(v/255)}src.data[j*4+3]=255}
+ tiles.push({ctx,src,o,values,factor:name.startsWith('Soil')?2:name.startsWith('Scree')?1:0});
+ c.tabIndex=0;c.setAttribute('aria-label',name+' sample. Use arrow keys to move.');
+ c.onkeydown=e=>{
+   const delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+   if(!delta)return;
+   e.preventDefault();inspect(...at.map((v,i)=>Math.max(0,Math.min(191,v+delta[i]))))
+ };
+ c.onpointerdown=c.onpointermove=e=>inspect(...[e.offsetX,e.offsetY].map(v=>Math.min(191,Math.max(0,Math.floor(v/c.clientWidth*192)))))
+ }inspect(...at)
+}
+for(let name in lands){let b=document.createElement('button');b.textContent=name;b.onclick=()=>choose(name);nav.append(b)}
+choose('Highland')
+</script></html>
