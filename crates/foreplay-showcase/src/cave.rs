@@ -179,10 +179,8 @@ impl IslandCave {
         }
         let c = Self::cook(lay, which, plan);
         if let Some(path) = &path {
-            match file::save(path, file::name(which), &c) {
-                // the file rounds a little: every start shows the same cave, this one too
-                Ok(()) => return file::load(path, &c.spec).unwrap_or(c),
-                Err(e) => crate::load_log::note(&format!("[cave] not kept in {}: {e}", path.display())),
+            if let Err(e) = file::save(path, file::name(which), &c, true) {
+                crate::load_log::note(&format!("[cave] not kept in {}: {e}", path.display()));
             }
         }
         c
@@ -210,7 +208,7 @@ impl IslandCave {
 
 #[cfg(test)]
     pub fn file_round_trip(&self, lay: &Layout, which: Which, path: &std::path::Path) -> Self {
-        file::save(path, file::name(which), self).expect("saved");
+        file::save(path, file::name(which), self, false).expect("saved");
         file::load(path, &which.plan(lay).spec).expect("read back")
     }
 
