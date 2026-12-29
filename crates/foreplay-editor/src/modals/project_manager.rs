@@ -43,6 +43,23 @@ pub enum ProjectManagerTab {
     ImportTscn,
 }
 
+// Desktop launchers can start in / or in the application bundle. Offer
+// a writable location and show the absolute destination before creating it.
+fn suggested_folder(name: &str) -> String {
+    let slug = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_lowercase();
+    std::env::home_dir()
+        .unwrap_or_default()
+        .join("Foreplay Games")
+        .join(if slug.is_empty() { "my-game" } else { &slug })
+        .display()
+        .to_string()
+}
+
 impl Default for ProjectManagerState {
     fn default() -> Self {
         Self {
@@ -51,7 +68,7 @@ impl Default for ProjectManagerState {
             player: None,
             open_path: String::new(),
             new_project_name: "My Game".into(),
-            new_project_path: "games/my-game".into(),
+            new_project_path: suggested_folder("My Game"),
             selected_renderer: ProjectRenderer::ForwardPlusWgpu,
             selected_template: ProjectTemplate::Sandbox,
             tscn_import_buffer: r#"[gd_scene format=3]
@@ -140,7 +157,14 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 fn show_new_project(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     let state = &mut app.project_manager_state;
     ui.label(RichText::new("Game name").strong());
-    ui.text_edit_singleline(&mut state.new_project_name);
+    let old_name = state.new_project_name.clone();
+    if ui
+        .text_edit_singleline(&mut state.new_project_name)
+        .changed()
+        && state.new_project_path == suggested_folder(&old_name)
+    {
+        state.new_project_path = suggested_folder(&state.new_project_name);
+    }
     ui.add_space(8.);
     ui.horizontal_wrapped(|ui| {
         for (choice, label) in [
@@ -156,12 +180,19 @@ fn show_new_project(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.add_space(8.);
     let native = state.selected_template == ProjectTemplate::Sandbox;
     if native {
-        egui::Frame::new().fill(crate::theme::SEXOS_GLASS_CARD).corner_radius(10.).inner_margin(14.).show(ui,|ui|{
-            ui.label(RichText::new("Trail Island").strong().size(18.));
-            ui.label("Start on a wooded trail above the harbor. Explore on foot, climb, swim or drive.");
-            ui.add_space(5.);
-            ui.colored_label(COLOR_SUCCESS_GREEN,"TerrainForge  ·  Flora  ·  Genny  ·  Neptune  ·  Instinct");
-        });
+        egui::Frame::new()
+            .fill(crate::theme::SEXOS_GLASS_CARD)
+            .corner_radius(10.)
+            .inner_margin(14.)
+            .show(ui, |ui| {
+                ui.label(RichText::new("Trail Island").strong().size(18.));
+                ui.label("Walk through woodland, climb, swim or drive to the harbor.");
+                ui.add_space(5.);
+                ui.colored_label(
+                    COLOR_SUCCESS_GREEN,
+                    "TerrainForge  ·  Flora  ·  Genny  ·  Neptune  ·  Instinct",
+                );
+            });
         ui.add_space(8.);
         ui.label("New folder");
         ui.add(

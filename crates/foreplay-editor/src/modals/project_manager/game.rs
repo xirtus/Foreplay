@@ -97,6 +97,16 @@ impl Game {
             );
         }
         let mut cmd = Command::new("cargo");
+        // Finder usually omits rustup from PATH. Supply its shims to the
+        // child process while keeping the user's configured tools first.
+        #[cfg(target_os = "macos")]
+        if let Some(home) = std::env::home_dir() {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let paths = std::env::split_paths(&path).chain([home.join(".cargo/bin")]);
+            if let Ok(path) = std::env::join_paths(paths) {
+                cmd.env("PATH", path);
+            }
+        }
         cmd.current_dir(root)
             .args([
                 "run",

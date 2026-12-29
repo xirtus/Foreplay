@@ -1665,6 +1665,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let icon = Arc::new(build_studio_icon_rgba64());
         let window_title = if persona_studio.is_some() && !flora_workspace {
             "Persona Studio"
+        } else if app.active_modal == Some(ActiveModal::ProjectManager) {
+            "Foreplay Project Manager"
         } else if fresh_sandbox {
             "Foreplay Sandbox"
         } else {
