@@ -119,7 +119,7 @@ fn main() {
         "../foreplay-riviera/src",
         "../foreplay-bouquet/src",
         "../foreplay-polyamour/src",
-        "../foreplay-flora/src/garden",
+        "../foreplay-flora/src",
         "../foreplay-armory/src",
         "../foreplay-quarry/src",
         "../foreplay-rail/src",
