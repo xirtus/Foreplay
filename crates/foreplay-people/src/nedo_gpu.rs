@@ -46,10 +46,9 @@ const WGSL_GEMM_F16_SRC: &str = include_str!("../shaders/nedo_v2_gemm_f16.wgsl")
 /// (`128 MiB`).
 const MLP_CHUNK_ROWS: u32 = 16_384;
 
-/// Chunk size (in rows) for `SHADER_F16` `b_mlp0` / `b_mlp1` (`4,096 * 384 * 2 = 3.0 MiB`,
-/// `3,145,728 B`, `8x` smaller than `F32`), keeping `tmp_mlp` resident inside Apple M5 SLC
-/// and RTX 3070 L2 between `b_mlp0` and `b_mlp1`.
-const MLP_CHUNK_ROWS_F16: u32 = 4_096;
+/// Unchunked all-`vec4<f16>` activation layout in `SHADER_F16` mode (keeps `pool`
+/// full-GPU in one dispatch); `tmp_mlp` is independently chunked to `16,384` rows (`12 MiB`).
+const F16_MLP_CHUNK_ROWS: u32 = 16_384;
 
 /// Maximum rows supported in a single `[N, 96]` `f32` storage binding within
 /// `wgpu::Limits::default()` (`128 MiB / (96 * 4) = 349,525`).
@@ -224,6 +223,41 @@ struct MlpChunk {
     bg_mlp1: wgpu::BindGroup,
 }
 
+struct PersonChunkF16 {
+    verts: u32,
+    comps: u32,
+    bg_enc0: wgpu::BindGroup,
+    bg_enc1: wgpu::BindGroup,
+    bg_ln1: wgpu::BindGroup,
+    bg_graph: wgpu::BindGroup,
+    bg_proj: wgpu::BindGroup,
+    bg_ln2: wgpu::BindGroup,
+    mlp_chunks: Vec<MlpChunk>,
+    bg_out_ln: wgpu::BindGroup,
+    bg_dir0: wgpu::BindGroup,
+    bg_dir1: wgpu::BindGroup,
+    bg_pool: wgpu::BindGroup,
+}
+
+struct F32ForwardBgs {
+    bg_enc0: wgpu::BindGroup,
+    bg_enc1: wgpu::BindGroup,
+    bg_ln1: wgpu::BindGroup,
+    bg_graph: wgpu::BindGroup,
+    bg_proj: wgpu::BindGroup,
+    bg_ln2: wgpu::BindGroup,
+    mlp_chunks: Vec<MlpChunk>,
+    bg_out_ln: wgpu::BindGroup,
+    bg_dir0: wgpu::BindGroup,
+    bg_dir1: wgpu::BindGroup,
+    bg_pool: wgpu::BindGroup,
+}
+
+enum ForwardPlan {
+    F32(Box<F32ForwardBgs>),
+    F16(Vec<PersonChunkF16>),
+}
+
 /// Pre-transposes every linear weight matrix `[out_d, in_d]` -> `[in_d, out_d]` inside a
 /// 16-byte aligned `NEDO_PARAM_COUNT_PADDED` (`113,576` `f32` = `454,304 B`, `+2` trailing
 /// zero floats) buffer so vectorized `array<vec4<f32>>` GPU GEMMs stream coalesced `B`
@@ -378,8 +412,6 @@ pub struct NedoNetGpu {
     pipe_rms: wgpu::ComputePipeline,
     pipe_enc0: wgpu::ComputePipeline,
     pipe_gemm: wgpu::ComputePipeline,
-    pipe_gemm_f16_out_f16: Option<wgpu::ComputePipeline>,
-    pipe_gemm_f16_in_f16: Option<wgpu::ComputePipeline>,
     pipe_ln: wgpu::ComputePipeline,
     pipe_graph: wgpu::ComputePipeline,
     pipe_dir1: wgpu::ComputePipeline,
@@ -387,17 +419,7 @@ pub struct NedoNetGpu {
     pipe_apply: wgpu::ComputePipeline,
 
     bg_rms: wgpu::BindGroup,
-    bg_enc0: wgpu::BindGroup,
-    bg_enc1: wgpu::BindGroup,
-    bg_ln1: wgpu::BindGroup,
-    bg_graph: wgpu::BindGroup,
-    bg_proj: wgpu::BindGroup,
-    bg_ln2: wgpu::BindGroup,
-    mlp_chunks: Vec<MlpChunk>,
-    bg_out_ln: wgpu::BindGroup,
-    bg_dir0: wgpu::BindGroup,
-    bg_dir1: wgpu::BindGroup,
-    bg_pool: wgpu::BindGroup,
+    plan: ForwardPlan,
     bg_apply: wgpu::BindGroup,
 }
 
@@ -591,25 +613,6 @@ impl NedoNetGpu {
         let moves_buf = make_buf(device, "nedo_moves", tv * 16, rw);
         let alpha_buf = make_buf(device, "nedo_alpha", tc * 4, rw);
 
-        let act_bytes = tv * (NEDO_WIDTH as u64) * 4;
-        let mlp_chunk_rows = if f16_active {
-            MLP_CHUNK_ROWS_F16
-        } else {
-            MLP_CHUNK_ROWS
-        };
-        let mlp_elem_bytes: u64 = if f16_active { 2 } else { 4 };
-        let mlp_rows = total_verts.min(mlp_chunk_rows);
-        let mlp_bytes = u64::from(mlp_rows) * ((4 * NEDO_WIDTH) as u64) * mlp_elem_bytes;
-        let h_buf = make_buf(device, "nedo_h", act_bytes, wgpu::BufferUsages::STORAGE);
-        let tmp_w_buf = make_buf(device, "nedo_tmp_w", act_bytes, wgpu::BufferUsages::STORAGE);
-        let tmp_w2_buf = make_buf(device, "nedo_tmp_w2", act_bytes, wgpu::BufferUsages::STORAGE);
-        let tmp_mlp_buf = make_buf(
-            device,
-            "nedo_tmp_mlp",
-            mlp_bytes,
-            wgpu::BufferUsages::STORAGE,
-        );
-
         let rb_moves_buf = make_buf(device, "nedo_rb_moves", tv * 16, rb_usage);
         let rb_dir_buf = make_buf(device, "nedo_rb_dir", tv * 16, rb_usage);
         let rb_comp_sr_buf = make_buf(device, "nedo_rb_comp_sr", tc * 16, rb_usage);
@@ -633,97 +636,6 @@ impl NedoNetGpu {
                 sbe(5, false),
             ],
         );
-        let (bgl_enc0, pipe_enc0) = make_pipe(
-            device,
-            &module,
-            "nedo_encode0",
-            &[
-                ube(0),
-                sbe(1, true),
-                sbe(2, true),
-                sbe(3, true),
-                sbe(4, true),
-                sbe(5, true),
-                sbe(6, true),
-                sbe(7, false),
-            ],
-        );
-        let (bgl_gemm, pipe_gemm, pipe_gemm_f16_out_f16, pipe_gemm_f16_in_f16) = if f16_active {
-            let module_f16 = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("nedo_v2_gemm_f16_wgsl"),
-                source: wgpu::ShaderSource::Wgsl(WGSL_GEMM_F16_SRC.into()),
-            });
-            let entries = [
-                ube(0),
-                sbe(1, true),
-                sbe(2, true),
-                sbe(3, false),
-                sbe(4, true),
-            ];
-            let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("nedo_gemm_tiled_f16"),
-                entries: &entries,
-            });
-            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("nedo_gemm_tiled_f16"),
-                bind_group_layouts: &[Some(&bgl)],
-                immediate_size: 0,
-            });
-            let mk_f16_pipe = |entry: &str| {
-                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                    label: Some(entry),
-                    layout: Some(&pl),
-                    module: &module_f16,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    cache: None,
-                })
-            };
-            let p_f32_f32 = mk_f16_pipe("nedo_gemm_tiled_f16");
-            let p_f32_f16 = mk_f16_pipe("nedo_gemm_tiled_f16_out_f16");
-            let p_f16_f32 = mk_f16_pipe("nedo_gemm_tiled_f16_in_f16");
-            (bgl, p_f32_f32, Some(p_f32_f16), Some(p_f16_f32))
-        } else {
-            let (bgl, pipe) = make_pipe(
-                device,
-                &module,
-                "nedo_gemm_tiled",
-                &[ube(0), sbe(1, true), sbe(2, true), sbe(3, false)],
-            );
-            (bgl, pipe, None, None)
-        };
-        let (bgl_ln, pipe_ln) = make_pipe(
-            device,
-            &module,
-            "nedo_layernorm",
-            &[ube(0), sbe(1, true), sbe(2, true), sbe(3, false)],
-        );
-        let (bgl_graph, pipe_graph) = make_pipe(
-            device,
-            &module,
-            "nedo_graph_mean",
-            &[ube(0), sbe(1, true), sbe(2, true), sbe(3, true), sbe(4, false)],
-        );
-        let (bgl_dir1, pipe_dir1) = make_pipe(
-            device,
-            &module,
-            "nedo_dir1_tanh",
-            &[ube(0), sbe(1, true), sbe(2, true), sbe(3, false)],
-        );
-        let (bgl_pool, pipe_pool) = make_pipe(
-            device,
-            &module,
-            "nedo_pool_scale",
-            &[
-                ube(0),
-                sbe(1, true),
-                sbe(2, true),
-                sbe(3, true),
-                sbe(4, true),
-                sbe(5, false),
-                sbe(6, false),
-            ],
-        );
         let (bgl_apply, pipe_apply) = make_pipe(
             device,
             &module,
@@ -739,37 +651,6 @@ impl NedoNetGpu {
                 sbe(7, false),
             ],
         );
-
-        let mk_gemm_bg = |label: &str,
-                          u: GemmUniforms,
-                          src: &wgpu::Buffer,
-                          dst: &wgpu::Buffer| {
-            let ub = make_buf_init(device, label, unif, &[u]);
-            if let Some(w_f16) = weights_f16_buf.as_ref() {
-                make_bg(device, label, &bgl_gemm, &[&ub, w_f16, src, dst, &weights_buf])
-            } else {
-                make_bg(device, label, &bgl_gemm, &[&ub, &weights_buf, src, dst])
-            }
-        };
-        let mk_ln_bg = |label: &str,
-                        w_off: usize,
-                        b_off: usize,
-                        src: &wgpu::Buffer,
-                        dst: &wgpu::Buffer| {
-            let u = GemmUniforms {
-                rows: total_verts,
-                in_d: NEDO_WIDTH as u32,
-                out_d: NEDO_WIDTH as u32,
-                w_off: w_off as u32,
-                b_off: b_off as u32,
-                act_kind: 0,
-                src_row_off: 0,
-                dst_row_off: 0,
-            };
-            let ub = make_buf_init(device, label, unif, &[u]);
-            make_bg(device, label, &bgl_ln, &[&ub, &weights_buf, src, dst])
-        };
-
         let bg_rms = make_bg(
             device,
             "bg_nedo_rms",
@@ -781,150 +662,6 @@ impl NedoNetGpu {
                 &cverts_buf,
                 &grad_buf,
                 &comp_sr_buf,
-            ],
-        );
-        let bg_enc0 = make_bg(
-            device,
-            "bg_nedo_enc0",
-            &bgl_enc0,
-            &[
-                &u_nedo_buf,
-                &weights_buf,
-                &vinfo_buf,
-                &grad_buf,
-                &last_grad_buf,
-                &last_upd_buf,
-                &comp_sr_buf,
-                &tmp_w_buf,
-            ],
-        );
-        let bg_enc1 = mk_gemm_bg(
-            "bg_nedo_enc1",
-            GemmUniforms {
-                rows: total_verts,
-                in_d: NEDO_WIDTH as u32,
-                out_d: NEDO_WIDTH as u32,
-                w_off: OFF_ENC1_W as u32,
-                b_off: OFF_ENC1_B as u32,
-                act_kind: 0,
-                src_row_off: 0,
-                dst_row_off: 0,
-            },
-            &tmp_w_buf,
-            &h_buf,
-        );
-        let bg_ln1 = mk_ln_bg("bg_nedo_ln1", OFF_B_LN1_W, OFF_B_LN1_B, &h_buf, &tmp_w_buf);
-        let bg_graph = make_bg(
-            device,
-            "bg_nedo_graph",
-            &bgl_graph,
-            &[
-                &u_nedo_buf,
-                &row_ptr_buf,
-                &neighbors_buf,
-                &tmp_w_buf,
-                &tmp_w2_buf,
-            ],
-        );
-        let bg_proj = mk_gemm_bg(
-            "bg_nedo_proj",
-            GemmUniforms {
-                rows: total_verts,
-                in_d: NEDO_WIDTH as u32,
-                out_d: NEDO_WIDTH as u32,
-                w_off: OFF_B_PROJ_W as u32,
-                b_off: OFF_B_PROJ_B as u32,
-                act_kind: 1,
-                src_row_off: 0,
-                dst_row_off: 0,
-            },
-            &tmp_w2_buf,
-            &h_buf,
-        );
-        let bg_ln2 = mk_ln_bg("bg_nedo_ln2", OFF_B_LN2_W, OFF_B_LN2_B, &h_buf, &tmp_w_buf);
-
-        let mut mlp_chunks = Vec::new();
-        let mut row_start = 0u32;
-        while row_start < total_verts {
-            let chunk_rows = (total_verts - row_start).min(mlp_chunk_rows);
-            let bg_mlp0 = mk_gemm_bg(
-                "bg_nedo_mlp0",
-                GemmUniforms {
-                    rows: chunk_rows,
-                    in_d: NEDO_WIDTH as u32,
-                    out_d: (4 * NEDO_WIDTH) as u32,
-                    w_off: OFF_B_MLP0_W as u32,
-                    b_off: OFF_B_MLP0_B as u32,
-                    act_kind: 3,
-                    src_row_off: row_start,
-                    dst_row_off: 0,
-                },
-                &tmp_w_buf,
-                &tmp_mlp_buf,
-            );
-            let bg_mlp1 = mk_gemm_bg(
-                "bg_nedo_mlp1",
-                GemmUniforms {
-                    rows: chunk_rows,
-                    in_d: (4 * NEDO_WIDTH) as u32,
-                    out_d: NEDO_WIDTH as u32,
-                    w_off: OFF_B_MLP1_W as u32,
-                    b_off: OFF_B_MLP1_B as u32,
-                    act_kind: 1,
-                    src_row_off: 0,
-                    dst_row_off: row_start,
-                },
-                &tmp_mlp_buf,
-                &h_buf,
-            );
-            mlp_chunks.push(MlpChunk {
-                rows: chunk_rows,
-                bg_mlp0,
-                bg_mlp1,
-            });
-            row_start += chunk_rows;
-        }
-
-        let bg_out_ln = mk_ln_bg(
-            "bg_nedo_out_ln",
-            OFF_OUT_LN_W,
-            OFF_OUT_LN_B,
-            &h_buf,
-            &tmp_w_buf,
-        );
-        let bg_dir0 = mk_gemm_bg(
-            "bg_nedo_dir0",
-            GemmUniforms {
-                rows: total_verts,
-                in_d: NEDO_WIDTH as u32,
-                out_d: NEDO_WIDTH as u32,
-                w_off: OFF_DIR0_W as u32,
-                b_off: OFF_DIR0_B as u32,
-                act_kind: 2,
-                src_row_off: 0,
-                dst_row_off: 0,
-            },
-            &tmp_w_buf,
-            &tmp_w2_buf,
-        );
-        let bg_dir1 = make_bg(
-            device,
-            "bg_nedo_dir1",
-            &bgl_dir1,
-            &[&u_nedo_buf, &weights_buf, &tmp_w2_buf, &dir_buf],
-        );
-        let bg_pool = make_bg(
-            device,
-            "bg_nedo_pool",
-            &bgl_pool,
-            &[
-                &u_nedo_buf,
-                &weights_buf,
-                &cptr_buf,
-                &cverts_buf,
-                &tmp_w_buf,
-                &comp_sr_buf,
-                &alpha_buf,
             ],
         );
         let bg_apply = make_bg(
@@ -942,6 +679,558 @@ impl NedoNetGpu {
                 &last_upd_buf,
             ],
         );
+
+        let (pipe_enc0, pipe_gemm, pipe_ln, pipe_graph, pipe_dir1, pipe_pool, plan) = if f16_active
+        {
+            let module_f16 = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("nedo_v2_gemm_f16_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(WGSL_GEMM_F16_SRC.into()),
+            });
+            let (bgl_enc0, pipe_enc0) = make_pipe(
+                device,
+                &module_f16,
+                "nedo_encode0_f16",
+                &[
+                    ube(0),
+                    sbe(1, true),
+                    sbe(2, true),
+                    sbe(3, true),
+                    sbe(4, true),
+                    sbe(5, true),
+                    sbe(6, true),
+                    sbe(7, false),
+                ],
+            );
+            let (bgl_gemm, pipe_gemm) = make_pipe(
+                device,
+                &module_f16,
+                "nedo_gemm_f16_io_64x64",
+                &[
+                    ube(0),
+                    sbe(1, true),
+                    sbe(2, true),
+                    sbe(3, false),
+                    sbe(4, true),
+                ],
+            );
+            let (bgl_ln, pipe_ln) = make_pipe(
+                device,
+                &module_f16,
+                "nedo_layernorm_f16",
+                &[ube(0), sbe(1, true), sbe(2, true), sbe(3, false)],
+            );
+            let (bgl_graph, pipe_graph) = make_pipe(
+                device,
+                &module_f16,
+                "nedo_graph_mean_f16",
+                &[ube(0), sbe(1, true), sbe(2, true), sbe(3, true), sbe(4, false)],
+            );
+            let (bgl_dir1, pipe_dir1) = make_pipe(
+                device,
+                &module_f16,
+                "nedo_dir1_tanh_f16",
+                &[ube(0), sbe(1, true), sbe(2, true), sbe(3, false)],
+            );
+            let (bgl_pool, pipe_pool) = make_pipe(
+                device,
+                &module_f16,
+                "nedo_pool_scale_f16",
+                &[
+                    ube(0),
+                    sbe(1, true),
+                    sbe(2, true),
+                    sbe(3, true),
+                    sbe(4, true),
+                    sbe(5, false),
+                    sbe(6, false),
+                ],
+            );
+
+            let mlp_chunk_rows = F16_MLP_CHUNK_ROWS;
+            let max_chunk_verts = total_verts;
+            let act_f16_bytes = u64::from(max_chunk_verts) * (NEDO_WIDTH as u64) * 2;
+            let mlp_alloc_rows = max_chunk_verts.min(mlp_chunk_rows);
+            let mlp_f16_bytes = u64::from(mlp_alloc_rows) * ((4 * NEDO_WIDTH) as u64) * 2;
+            let h_buf = make_buf(device, "nedo_h_f16", act_f16_bytes, wgpu::BufferUsages::STORAGE);
+            let tmp_w_buf =
+                make_buf(device, "nedo_tmp_w_f16", act_f16_bytes, wgpu::BufferUsages::STORAGE);
+            let tmp_w2_buf =
+                make_buf(device, "nedo_tmp_w2_f16", act_f16_bytes, wgpu::BufferUsages::STORAGE);
+            let tmp_mlp_buf =
+                make_buf(device, "nedo_tmp_mlp_f16", mlp_f16_bytes, wgpu::BufferUsages::STORAGE);
+            let w_f16 = weights_f16_buf.as_ref().expect("f16 weights");
+            let chunk_people = n_people;
+
+            let mk_gemm_bg = |label: &str,
+                              u: GemmUniforms,
+                              src: &wgpu::Buffer,
+                              dst: &wgpu::Buffer| {
+                let ub = make_buf_init(device, label, unif, &[u]);
+                make_bg(device, label, &bgl_gemm, &[&ub, w_f16, src, dst, &weights_buf])
+            };
+            let mk_ln_bg = |label: &str,
+                            rows: u32,
+                            w_off: usize,
+                            b_off: usize,
+                            src: &wgpu::Buffer,
+                            dst: &wgpu::Buffer| {
+                let u = GemmUniforms {
+                    rows,
+                    in_d: NEDO_WIDTH as u32,
+                    out_d: NEDO_WIDTH as u32,
+                    w_off: w_off as u32,
+                    b_off: b_off as u32,
+                    act_kind: 0,
+                    src_row_off: 0,
+                    dst_row_off: 0,
+                };
+                let ub = make_buf_init(device, label, unif, &[u]);
+                make_bg(device, label, &bgl_ln, &[&ub, &weights_buf, src, dst])
+            };
+
+            let mut chunks = Vec::new();
+            let mut p_start = 0u32;
+            while p_start < n_people {
+                let p_cnt = (n_people - p_start).min(chunk_people);
+                let c_verts = p_cnt * n_verts_tpl;
+                let c_comps = p_cnt * n_comp_tpl;
+                let u_c = NedoUniforms {
+                    n_people: p_cnt,
+                    n_verts_tpl,
+                    n_comp_tpl,
+                    total_verts: c_verts,
+                    total_comps: c_comps,
+                    _p0: p_start * n_verts_tpl,
+                    _p1: p_start * n_comp_tpl,
+                    _p2: 0,
+                };
+                let u_c_buf = make_buf_init(device, "nedo_f16_chunk_u", unif, &[u_c]);
+                let bg_enc0 = make_bg(
+                    device,
+                    "bg_nedo_enc0_f16",
+                    &bgl_enc0,
+                    &[
+                        &u_c_buf,
+                        &weights_buf,
+                        &vinfo_buf,
+                        &grad_buf,
+                        &last_grad_buf,
+                        &last_upd_buf,
+                        &comp_sr_buf,
+                        &tmp_w_buf,
+                    ],
+                );
+                let bg_enc1 = mk_gemm_bg(
+                    "bg_nedo_enc1_f16",
+                    GemmUniforms {
+                        rows: c_verts,
+                        in_d: NEDO_WIDTH as u32,
+                        out_d: NEDO_WIDTH as u32,
+                        w_off: OFF_ENC1_W as u32,
+                        b_off: OFF_ENC1_B as u32,
+                        act_kind: 0,
+                        src_row_off: 0,
+                        dst_row_off: 0,
+                    },
+                    &tmp_w_buf,
+                    &h_buf,
+                );
+                let bg_ln1 = mk_ln_bg(
+                    "bg_nedo_ln1_f16",
+                    c_verts,
+                    OFF_B_LN1_W,
+                    OFF_B_LN1_B,
+                    &h_buf,
+                    &tmp_w_buf,
+                );
+                let bg_graph = make_bg(
+                    device,
+                    "bg_nedo_graph_f16",
+                    &bgl_graph,
+                    &[&u_c_buf, &row_ptr_buf, &neighbors_buf, &tmp_w_buf, &tmp_w2_buf],
+                );
+                let bg_proj = mk_gemm_bg(
+                    "bg_nedo_proj_f16",
+                    GemmUniforms {
+                        rows: c_verts,
+                        in_d: NEDO_WIDTH as u32,
+                        out_d: NEDO_WIDTH as u32,
+                        w_off: OFF_B_PROJ_W as u32,
+                        b_off: OFF_B_PROJ_B as u32,
+                        act_kind: 1,
+                        src_row_off: 0,
+                        dst_row_off: 0,
+                    },
+                    &tmp_w2_buf,
+                    &h_buf,
+                );
+                let bg_ln2 = mk_ln_bg(
+                    "bg_nedo_ln2_f16",
+                    c_verts,
+                    OFF_B_LN2_W,
+                    OFF_B_LN2_B,
+                    &h_buf,
+                    &tmp_w_buf,
+                );
+                let mut mlp_chunks = Vec::new();
+                let mut row_start = 0u32;
+                while row_start < c_verts {
+                    let rows = (c_verts - row_start).min(mlp_chunk_rows);
+                    let bg_mlp0 = mk_gemm_bg(
+                        "bg_nedo_mlp0_f16",
+                        GemmUniforms {
+                            rows,
+                            in_d: NEDO_WIDTH as u32,
+                            out_d: (4 * NEDO_WIDTH) as u32,
+                            w_off: OFF_B_MLP0_W as u32,
+                            b_off: OFF_B_MLP0_B as u32,
+                            act_kind: 3,
+                            src_row_off: row_start,
+                            dst_row_off: 0,
+                        },
+                        &tmp_w_buf,
+                        &tmp_mlp_buf,
+                    );
+                    let bg_mlp1 = mk_gemm_bg(
+                        "bg_nedo_mlp1_f16",
+                        GemmUniforms {
+                            rows,
+                            in_d: (4 * NEDO_WIDTH) as u32,
+                            out_d: NEDO_WIDTH as u32,
+                            w_off: OFF_B_MLP1_W as u32,
+                            b_off: OFF_B_MLP1_B as u32,
+                            act_kind: 1,
+                            src_row_off: 0,
+                            dst_row_off: row_start,
+                        },
+                        &tmp_mlp_buf,
+                        &h_buf,
+                    );
+                    mlp_chunks.push(MlpChunk {
+                        rows,
+                        bg_mlp0,
+                        bg_mlp1,
+                    });
+                    row_start += rows;
+                }
+                let bg_out_ln = mk_ln_bg(
+                    "bg_nedo_out_ln_f16",
+                    c_verts,
+                    OFF_OUT_LN_W,
+                    OFF_OUT_LN_B,
+                    &h_buf,
+                    &tmp_w_buf,
+                );
+                let bg_dir0 = mk_gemm_bg(
+                    "bg_nedo_dir0_f16",
+                    GemmUniforms {
+                        rows: c_verts,
+                        in_d: NEDO_WIDTH as u32,
+                        out_d: NEDO_WIDTH as u32,
+                        w_off: OFF_DIR0_W as u32,
+                        b_off: OFF_DIR0_B as u32,
+                        act_kind: 2,
+                        src_row_off: 0,
+                        dst_row_off: 0,
+                    },
+                    &tmp_w_buf,
+                    &tmp_w2_buf,
+                );
+                let bg_dir1 = make_bg(
+                    device,
+                    "bg_nedo_dir1_f16",
+                    &bgl_dir1,
+                    &[&u_c_buf, &weights_buf, &tmp_w2_buf, &dir_buf],
+                );
+                let bg_pool = make_bg(
+                    device,
+                    "bg_nedo_pool_f16",
+                    &bgl_pool,
+                    &[
+                        &u_c_buf,
+                        &weights_buf,
+                        &cptr_buf,
+                        &cverts_buf,
+                        &tmp_w_buf,
+                        &comp_sr_buf,
+                        &alpha_buf,
+                    ],
+                );
+                chunks.push(PersonChunkF16 {
+                    verts: c_verts,
+                    comps: c_comps,
+                    bg_enc0,
+                    bg_enc1,
+                    bg_ln1,
+                    bg_graph,
+                    bg_proj,
+                    bg_ln2,
+                    mlp_chunks,
+                    bg_out_ln,
+                    bg_dir0,
+                    bg_dir1,
+                    bg_pool,
+                });
+                p_start += p_cnt;
+            }
+            (
+                pipe_enc0,
+                pipe_gemm,
+                pipe_ln,
+                pipe_graph,
+                pipe_dir1,
+                pipe_pool,
+                ForwardPlan::F16(chunks),
+            )
+        } else {
+            let act_bytes = tv * (NEDO_WIDTH as u64) * 4;
+            let mlp_rows = total_verts.min(MLP_CHUNK_ROWS);
+            let mlp_bytes = u64::from(mlp_rows) * ((4 * NEDO_WIDTH) as u64) * 4;
+            let h_buf = make_buf(device, "nedo_h", act_bytes, wgpu::BufferUsages::STORAGE);
+            let tmp_w_buf = make_buf(device, "nedo_tmp_w", act_bytes, wgpu::BufferUsages::STORAGE);
+            let tmp_w2_buf = make_buf(device, "nedo_tmp_w2", act_bytes, wgpu::BufferUsages::STORAGE);
+            let tmp_mlp_buf =
+                make_buf(device, "nedo_tmp_mlp", mlp_bytes, wgpu::BufferUsages::STORAGE);
+
+            let (bgl_enc0, pipe_enc0) = make_pipe(
+                device,
+                &module,
+                "nedo_encode0",
+                &[
+                    ube(0),
+                    sbe(1, true),
+                    sbe(2, true),
+                    sbe(3, true),
+                    sbe(4, true),
+                    sbe(5, true),
+                    sbe(6, true),
+                    sbe(7, false),
+                ],
+            );
+            let (bgl_gemm, pipe_gemm) = make_pipe(
+                device,
+                &module,
+                "nedo_gemm_tiled",
+                &[ube(0), sbe(1, true), sbe(2, true), sbe(3, false)],
+            );
+            let (bgl_ln, pipe_ln) = make_pipe(
+                device,
+                &module,
+                "nedo_layernorm",
+                &[ube(0), sbe(1, true), sbe(2, true), sbe(3, false)],
+            );
+            let (bgl_graph, pipe_graph) = make_pipe(
+                device,
+                &module,
+                "nedo_graph_mean",
+                &[ube(0), sbe(1, true), sbe(2, true), sbe(3, true), sbe(4, false)],
+            );
+            let (bgl_dir1, pipe_dir1) = make_pipe(
+                device,
+                &module,
+                "nedo_dir1_tanh",
+                &[ube(0), sbe(1, true), sbe(2, true), sbe(3, false)],
+            );
+            let (bgl_pool, pipe_pool) = make_pipe(
+                device,
+                &module,
+                "nedo_pool_scale",
+                &[
+                    ube(0),
+                    sbe(1, true),
+                    sbe(2, true),
+                    sbe(3, true),
+                    sbe(4, true),
+                    sbe(5, false),
+                    sbe(6, false),
+                ],
+            );
+
+            let mk_gemm_bg = |label: &str,
+                              u: GemmUniforms,
+                              src: &wgpu::Buffer,
+                              dst: &wgpu::Buffer| {
+                let ub = make_buf_init(device, label, unif, &[u]);
+                make_bg(device, label, &bgl_gemm, &[&ub, &weights_buf, src, dst])
+            };
+            let mk_ln_bg = |label: &str,
+                            w_off: usize,
+                            b_off: usize,
+                            src: &wgpu::Buffer,
+                            dst: &wgpu::Buffer| {
+                let u = GemmUniforms {
+                    rows: total_verts,
+                    in_d: NEDO_WIDTH as u32,
+                    out_d: NEDO_WIDTH as u32,
+                    w_off: w_off as u32,
+                    b_off: b_off as u32,
+                    act_kind: 0,
+                    src_row_off: 0,
+                    dst_row_off: 0,
+                };
+                let ub = make_buf_init(device, label, unif, &[u]);
+                make_bg(device, label, &bgl_ln, &[&ub, &weights_buf, src, dst])
+            };
+
+            let bg_enc0 = make_bg(
+                device,
+                "bg_nedo_enc0",
+                &bgl_enc0,
+                &[
+                    &u_nedo_buf,
+                    &weights_buf,
+                    &vinfo_buf,
+                    &grad_buf,
+                    &last_grad_buf,
+                    &last_upd_buf,
+                    &comp_sr_buf,
+                    &tmp_w_buf,
+                ],
+            );
+            let bg_enc1 = mk_gemm_bg(
+                "bg_nedo_enc1",
+                GemmUniforms {
+                    rows: total_verts,
+                    in_d: NEDO_WIDTH as u32,
+                    out_d: NEDO_WIDTH as u32,
+                    w_off: OFF_ENC1_W as u32,
+                    b_off: OFF_ENC1_B as u32,
+                    act_kind: 0,
+                    src_row_off: 0,
+                    dst_row_off: 0,
+                },
+                &tmp_w_buf,
+                &h_buf,
+            );
+            let bg_ln1 = mk_ln_bg("bg_nedo_ln1", OFF_B_LN1_W, OFF_B_LN1_B, &h_buf, &tmp_w_buf);
+            let bg_graph = make_bg(
+                device,
+                "bg_nedo_graph",
+                &bgl_graph,
+                &[
+                    &u_nedo_buf,
+                    &row_ptr_buf,
+                    &neighbors_buf,
+                    &tmp_w_buf,
+                    &tmp_w2_buf,
+                ],
+            );
+            let bg_proj = mk_gemm_bg(
+                "bg_nedo_proj",
+                GemmUniforms {
+                    rows: total_verts,
+                    in_d: NEDO_WIDTH as u32,
+                    out_d: NEDO_WIDTH as u32,
+                    w_off: OFF_B_PROJ_W as u32,
+                    b_off: OFF_B_PROJ_B as u32,
+                    act_kind: 1,
+                    src_row_off: 0,
+                    dst_row_off: 0,
+                },
+                &tmp_w2_buf,
+                &h_buf,
+            );
+            let bg_ln2 = mk_ln_bg("bg_nedo_ln2", OFF_B_LN2_W, OFF_B_LN2_B, &h_buf, &tmp_w_buf);
+            let mut mlp_chunks = Vec::new();
+            let mut row_start = 0u32;
+            while row_start < total_verts {
+                let chunk_rows = (total_verts - row_start).min(MLP_CHUNK_ROWS);
+                let bg_mlp0 = mk_gemm_bg(
+                    "bg_nedo_mlp0",
+                    GemmUniforms {
+                        rows: chunk_rows,
+                        in_d: NEDO_WIDTH as u32,
+                        out_d: (4 * NEDO_WIDTH) as u32,
+                        w_off: OFF_B_MLP0_W as u32,
+                        b_off: OFF_B_MLP0_B as u32,
+                        act_kind: 3,
+                        src_row_off: row_start,
+                        dst_row_off: 0,
+                    },
+                    &tmp_w_buf,
+                    &tmp_mlp_buf,
+                );
+                let bg_mlp1 = mk_gemm_bg(
+                    "bg_nedo_mlp1",
+                    GemmUniforms {
+                        rows: chunk_rows,
+                        in_d: (4 * NEDO_WIDTH) as u32,
+                        out_d: NEDO_WIDTH as u32,
+                        w_off: OFF_B_MLP1_W as u32,
+                        b_off: OFF_B_MLP1_B as u32,
+                        act_kind: 1,
+                        src_row_off: 0,
+                        dst_row_off: row_start,
+                    },
+                    &tmp_mlp_buf,
+                    &h_buf,
+                );
+                mlp_chunks.push(MlpChunk {
+                    rows: chunk_rows,
+                    bg_mlp0,
+                    bg_mlp1,
+                });
+                row_start += chunk_rows;
+            }
+            let bg_out_ln =
+                mk_ln_bg("bg_nedo_out_ln", OFF_OUT_LN_W, OFF_OUT_LN_B, &h_buf, &tmp_w_buf);
+            let bg_dir0 = mk_gemm_bg(
+                "bg_nedo_dir0",
+                GemmUniforms {
+                    rows: total_verts,
+                    in_d: NEDO_WIDTH as u32,
+                    out_d: NEDO_WIDTH as u32,
+                    w_off: OFF_DIR0_W as u32,
+                    b_off: OFF_DIR0_B as u32,
+                    act_kind: 2,
+                    src_row_off: 0,
+                    dst_row_off: 0,
+                },
+                &tmp_w_buf,
+                &tmp_w2_buf,
+            );
+            let bg_dir1 = make_bg(
+                device,
+                "bg_nedo_dir1",
+                &bgl_dir1,
+                &[&u_nedo_buf, &weights_buf, &tmp_w2_buf, &dir_buf],
+            );
+            let bg_pool = make_bg(
+                device,
+                "bg_nedo_pool",
+                &bgl_pool,
+                &[
+                    &u_nedo_buf,
+                    &weights_buf,
+                    &cptr_buf,
+                    &cverts_buf,
+                    &tmp_w_buf,
+                    &comp_sr_buf,
+                    &alpha_buf,
+                ],
+            );
+            (
+                pipe_enc0,
+                pipe_gemm,
+                pipe_ln,
+                pipe_graph,
+                pipe_dir1,
+                pipe_pool,
+                ForwardPlan::F32(Box::new(F32ForwardBgs {
+                    bg_enc0,
+                    bg_enc1,
+                    bg_ln1,
+                    bg_graph,
+                    bg_proj,
+                    bg_ln2,
+                    mlp_chunks,
+                    bg_out_ln,
+                    bg_dir0,
+                    bg_dir1,
+                    bg_pool,
+                })),
+            )
+        };
 
         let (ts_query_set, ts_resolve_buf, ts_readback_buf) =
             create_timestamp_resources(device, "nedo_net_ts");
@@ -975,25 +1264,13 @@ impl NedoNetGpu {
             pipe_rms,
             pipe_enc0,
             pipe_gemm,
-            pipe_gemm_f16_out_f16,
-            pipe_gemm_f16_in_f16,
             pipe_ln,
             pipe_graph,
             pipe_dir1,
             pipe_pool,
             pipe_apply,
             bg_rms,
-            bg_enc0,
-            bg_enc1,
-            bg_ln1,
-            bg_graph,
-            bg_proj,
-            bg_ln2,
-            mlp_chunks,
-            bg_out_ln,
-            bg_dir0,
-            bg_dir1,
-            bg_pool,
+            plan,
             bg_apply,
         })
     }
@@ -1114,79 +1391,126 @@ impl NedoNetGpu {
 
     /// Appends all `NedoNet` forward compute dispatches into an active `ComputePass`.
     pub fn encode_forward_into_pass(&self, pass: &mut wgpu::ComputePass<'_>) {
-        let wg_v32 = self.total_verts.div_ceil(32);
-        let wg_v64 = self.total_verts.div_ceil(64);
         let wg_v256 = self.total_verts.div_ceil(256);
-        let tile_n = if self.f16_active { 32 } else { 64 };
-        let wg_n96 = (NEDO_WIDTH as u32).div_ceil(tile_n); // 3 (F16) or 2 (F32)
-        let wg_n384 = ((4 * NEDO_WIDTH) as u32).div_ceil(tile_n); // 12 (F16) or 6 (F32)
 
         pass.set_pipeline(&self.pipe_rms);
         pass.set_bind_group(0, &self.bg_rms, &[]);
         pass.dispatch_workgroups(self.total_comps, 1, 1);
 
-        pass.set_pipeline(&self.pipe_enc0);
-        pass.set_bind_group(0, &self.bg_enc0, &[]);
-        pass.dispatch_workgroups(wg_v32, 1, 1);
+        match &self.plan {
+            ForwardPlan::F16(chunks) => {
+                const WG_N96: u32 = (NEDO_WIDTH as u32).div_ceil(64); // 2
+                const WG_N384: u32 = ((4 * NEDO_WIDTH) as u32).div_ceil(64); // 6
+                for c in chunks {
+                    let wg_v32 = c.verts.div_ceil(32);
+                    let wg_v64 = c.verts.div_ceil(64);
 
-        pass.set_pipeline(&self.pipe_gemm);
-        pass.set_bind_group(0, &self.bg_enc1, &[]);
-        pass.dispatch_workgroups(wg_n96, wg_v64, 1);
+                    pass.set_pipeline(&self.pipe_enc0);
+                    pass.set_bind_group(0, &c.bg_enc0, &[]);
+                    pass.dispatch_workgroups(wg_v32, 1, 1);
 
-        pass.set_pipeline(&self.pipe_ln);
-        pass.set_bind_group(0, &self.bg_ln1, &[]);
-        pass.dispatch_workgroups(wg_v32, 1, 1);
+                    pass.set_pipeline(&self.pipe_gemm);
+                    pass.set_bind_group(0, &c.bg_enc1, &[]);
+                    pass.dispatch_workgroups(WG_N96, wg_v64, 1);
 
-        pass.set_pipeline(&self.pipe_graph);
-        pass.set_bind_group(0, &self.bg_graph, &[]);
-        pass.dispatch_workgroups(wg_v32, 1, 1);
+                    pass.set_pipeline(&self.pipe_ln);
+                    pass.set_bind_group(0, &c.bg_ln1, &[]);
+                    pass.dispatch_workgroups(wg_v32, 1, 1);
 
-        pass.set_pipeline(&self.pipe_gemm);
-        pass.set_bind_group(0, &self.bg_proj, &[]);
-        pass.dispatch_workgroups(wg_n96, wg_v64, 1);
+                    pass.set_pipeline(&self.pipe_graph);
+                    pass.set_bind_group(0, &c.bg_graph, &[]);
+                    pass.dispatch_workgroups(wg_v32, 1, 1);
 
-        pass.set_pipeline(&self.pipe_ln);
-        pass.set_bind_group(0, &self.bg_ln2, &[]);
-        pass.dispatch_workgroups(wg_v32, 1, 1);
+                    pass.set_pipeline(&self.pipe_gemm);
+                    pass.set_bind_group(0, &c.bg_proj, &[]);
+                    pass.dispatch_workgroups(WG_N96, wg_v64, 1);
 
-        if let (Some(p_mlp0), Some(p_mlp1)) =
-            (&self.pipe_gemm_f16_out_f16, &self.pipe_gemm_f16_in_f16)
-        {
-            for chunk in &self.mlp_chunks {
-                let wg_cm = chunk.rows.div_ceil(64);
-                pass.set_pipeline(p_mlp0);
-                pass.set_bind_group(0, &chunk.bg_mlp0, &[]);
-                pass.dispatch_workgroups(wg_n384, wg_cm, 1);
-                pass.set_pipeline(p_mlp1);
-                pass.set_bind_group(0, &chunk.bg_mlp1, &[]);
-                pass.dispatch_workgroups(wg_n96, wg_cm, 1);
+                    pass.set_pipeline(&self.pipe_ln);
+                    pass.set_bind_group(0, &c.bg_ln2, &[]);
+                    pass.dispatch_workgroups(wg_v32, 1, 1);
+
+                    pass.set_pipeline(&self.pipe_gemm);
+                    for mc in &c.mlp_chunks {
+                        let wg_cm = mc.rows.div_ceil(64);
+                        pass.set_bind_group(0, &mc.bg_mlp0, &[]);
+                        pass.dispatch_workgroups(WG_N384, wg_cm, 1);
+                        pass.set_bind_group(0, &mc.bg_mlp1, &[]);
+                        pass.dispatch_workgroups(WG_N96, wg_cm, 1);
+                    }
+
+                    pass.set_pipeline(&self.pipe_ln);
+                    pass.set_bind_group(0, &c.bg_out_ln, &[]);
+                    pass.dispatch_workgroups(wg_v32, 1, 1);
+
+                    pass.set_pipeline(&self.pipe_gemm);
+                    pass.set_bind_group(0, &c.bg_dir0, &[]);
+                    pass.dispatch_workgroups(WG_N96, wg_v64, 1);
+
+                    pass.set_pipeline(&self.pipe_dir1);
+                    pass.set_bind_group(0, &c.bg_dir1, &[]);
+                    pass.dispatch_workgroups(wg_v32, 1, 1);
+
+                    pass.set_pipeline(&self.pipe_pool);
+                    pass.set_bind_group(0, &c.bg_pool, &[]);
+                    pass.dispatch_workgroups(c.comps, 1, 1);
+                }
             }
-        } else {
-            pass.set_pipeline(&self.pipe_gemm);
-            for chunk in &self.mlp_chunks {
-                let wg_cm = chunk.rows.div_ceil(64);
-                pass.set_bind_group(0, &chunk.bg_mlp0, &[]);
-                pass.dispatch_workgroups(wg_n384, wg_cm, 1);
-                pass.set_bind_group(0, &chunk.bg_mlp1, &[]);
-                pass.dispatch_workgroups(wg_n96, wg_cm, 1);
+            ForwardPlan::F32(bgs) => {
+                let wg_v32 = self.total_verts.div_ceil(32);
+                let wg_v64 = self.total_verts.div_ceil(64);
+                const WG_N96: u32 = (NEDO_WIDTH as u32).div_ceil(64);
+                const WG_N384: u32 = ((4 * NEDO_WIDTH) as u32).div_ceil(64);
+
+                pass.set_pipeline(&self.pipe_enc0);
+                pass.set_bind_group(0, &bgs.bg_enc0, &[]);
+                pass.dispatch_workgroups(wg_v32, 1, 1);
+
+                pass.set_pipeline(&self.pipe_gemm);
+                pass.set_bind_group(0, &bgs.bg_enc1, &[]);
+                pass.dispatch_workgroups(WG_N96, wg_v64, 1);
+
+                pass.set_pipeline(&self.pipe_ln);
+                pass.set_bind_group(0, &bgs.bg_ln1, &[]);
+                pass.dispatch_workgroups(wg_v32, 1, 1);
+
+                pass.set_pipeline(&self.pipe_graph);
+                pass.set_bind_group(0, &bgs.bg_graph, &[]);
+                pass.dispatch_workgroups(wg_v32, 1, 1);
+
+                pass.set_pipeline(&self.pipe_gemm);
+                pass.set_bind_group(0, &bgs.bg_proj, &[]);
+                pass.dispatch_workgroups(WG_N96, wg_v64, 1);
+
+                pass.set_pipeline(&self.pipe_ln);
+                pass.set_bind_group(0, &bgs.bg_ln2, &[]);
+                pass.dispatch_workgroups(wg_v32, 1, 1);
+
+                pass.set_pipeline(&self.pipe_gemm);
+                for chunk in &bgs.mlp_chunks {
+                    let wg_cm = chunk.rows.div_ceil(64);
+                    pass.set_bind_group(0, &chunk.bg_mlp0, &[]);
+                    pass.dispatch_workgroups(WG_N384, wg_cm, 1);
+                    pass.set_bind_group(0, &chunk.bg_mlp1, &[]);
+                    pass.dispatch_workgroups(WG_N96, wg_cm, 1);
+                }
+
+                pass.set_pipeline(&self.pipe_ln);
+                pass.set_bind_group(0, &bgs.bg_out_ln, &[]);
+                pass.dispatch_workgroups(wg_v32, 1, 1);
+
+                pass.set_pipeline(&self.pipe_gemm);
+                pass.set_bind_group(0, &bgs.bg_dir0, &[]);
+                pass.dispatch_workgroups(WG_N96, wg_v64, 1);
+
+                pass.set_pipeline(&self.pipe_dir1);
+                pass.set_bind_group(0, &bgs.bg_dir1, &[]);
+                pass.dispatch_workgroups(wg_v32, 1, 1);
+
+                pass.set_pipeline(&self.pipe_pool);
+                pass.set_bind_group(0, &bgs.bg_pool, &[]);
+                pass.dispatch_workgroups(self.total_comps, 1, 1);
             }
         }
-
-        pass.set_pipeline(&self.pipe_ln);
-        pass.set_bind_group(0, &self.bg_out_ln, &[]);
-        pass.dispatch_workgroups(wg_v32, 1, 1);
-
-        pass.set_pipeline(&self.pipe_gemm);
-        pass.set_bind_group(0, &self.bg_dir0, &[]);
-        pass.dispatch_workgroups(wg_n96, wg_v64, 1);
-
-        pass.set_pipeline(&self.pipe_dir1);
-        pass.set_bind_group(0, &self.bg_dir1, &[]);
-        pass.dispatch_workgroups(wg_v32, 1, 1);
-
-        pass.set_pipeline(&self.pipe_pool);
-        pass.set_bind_group(0, &self.bg_pool, &[]);
-        pass.dispatch_workgroups(self.total_comps, 1, 1);
 
         pass.set_pipeline(&self.pipe_apply);
         pass.set_bind_group(0, &self.bg_apply, &[]);
