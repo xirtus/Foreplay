@@ -1660,6 +1660,10 @@ impl Renderer {
             plain_key = None;
         }
         settle(&device, &queue);
+        // Finish the CPU's large vertex scan before the GPU allocation
+        // competes for the same physical pages on unified memory machines.
+        let plain_key = plain_key.or_else(|| static_clusters::mesh_key(&plain));
+        let static_clusters = StaticClusters::build(&plain, plain_key, visbuf.is_none(), "island-bounds-main-");
         let upload = static_upload_usage(&device);
         let shared_geometry = upload.contains(wgpu::BufferUsages::MAP_WRITE);
         let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_with_usage };
@@ -1667,13 +1671,12 @@ impl Renderer {
         // No ray queries means no further consumer of the original road data.
         let reflection = rt_layout.map(|layout| (layout, scene.roads));
         if !shared_geometry { settle(&device, &queue); }
-        let plain_key = plain_key.or_else(|| static_clusters::mesh_key(&plain));
-        let static_clusters = StaticClusters::build(&plain, plain_key, visbuf.is_none(), "island-bounds-main-");
         let (rough, rough_key, wide_statics) = if let Some(v) = &mut visbuf {
             drop(plain);
             let rough = std::mem::take(&mut v.rough);
             let key = static_clusters::mesh_key(&rough);
-            let wide = (upload_statics(&device, &rough, "opaque, wide shadows", upload), StaticClusters::build(&rough, key, false, "island-bounds-wide-"));
+            let clusters = StaticClusters::build(&rough, key, false, "island-bounds-wide-");
+            let wide = (upload_statics(&device, &rough, "opaque, wide shadows", upload), clusters);
             (Cow::Owned(rough), key, Some(wide))
         } else {
             (plain, plain_key, None)
