@@ -131,11 +131,16 @@ Do not copy a pin from a guide, a sibling checkout or a branch without checking
 | Sisko | — | — | `foreplay-swell` enables `sisko-core v0.1.0` through its optional `surfer` feature. See [Sisko](COMBAT_SISKO.md) for adapter status. |
 | Kotor Drive | — | — | Not in this Cargo graph. Treat it as a transfer-case/replay boundary, not an installed physics engine. |
 
-`fpkit new` (above) makes a full playable game with every sandbox system.
-The `foreplay-harness template` generator makes small FSCN editor starters
-(a scene plus `project.foreplay`); use it for an editor-first level, and
-`fpkit` for a game. Codex's `codex/project-capabilities` branch adds the
-sisko-combat template and the tactical-weapons adapter; it is not merged yet.
+Full-game creation goes through
+[`foreplay_kit::scaffold::new_game`](../../crates/foreplay-kit/src/scaffold.rs).
+Studio, `fpkit new` and `foreplay-harness template new` use the same
+[`sandbox` manifest](../../templates/sandbox/template.fptemplate).
+Its graphics, level and spawn become `Game.fpproject` launch settings.
+Keep new defaults aligned with `foreplay_showcase::launch` and
+`GraphicsSettings`. The launcher applies available saved settings during live play.
+Use the explicit `coastal-sandbox` or `combat-arena` harness templates to create
+a standalone FSCN scene with `project.foreplay`. Verify new game templates with
+`cargo test --locked -p foreplay-kit` and the [native player](../FOREPLAY_GAME_STARTER.md).
 
 ## Known traps in the current tree
 

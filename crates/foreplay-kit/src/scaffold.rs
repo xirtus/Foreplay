@@ -33,7 +33,22 @@ pub fn crate_name(name: &str) -> String {
         }
     }
     let s = s.trim_end_matches('-').to_string();
-    if s.is_empty() || s.chars().next().is_some_and(|c| c.is_ascii_digit()) { format!("game-{s}") } else { s }
+    // The title is kept verbatim in Game.fpproject. The package doubles
+    // as the default binary, so it must also avoid Cargo's build folders.
+    if s.is_empty() {
+        return "game".into();
+    }
+    let reserved = matches!(
+        s.as_str(),
+        "build" | "deps" | "examples" | "incremental" | "test" | "std" | "core" | "proc-macro"
+            | "as" | "break" | "const" | "continue" | "crate" | "else" | "enum" | "extern" | "false"
+            | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop" | "match" | "mod" | "move"
+            | "mut" | "pub" | "ref" | "return" | "self" | "static" | "struct" | "super" | "trait"
+            | "true" | "type" | "unsafe" | "use" | "where" | "while" | "async" | "await" | "dyn"
+            | "abstract" | "become" | "box" | "do" | "final" | "gen" | "macro" | "override" | "priv"
+            | "try" | "typeof" | "unsized" | "virtual" | "yield"
+    );
+    if reserved || s.as_bytes()[0].is_ascii_digit() { format!("game-{s}") } else { s }
 }
 
 /// Path from `from` (a folder) to `to`, relative when they share a root.
