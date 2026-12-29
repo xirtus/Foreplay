@@ -83,7 +83,6 @@ fn main() {
     );
 
     let mut animal = base.clone();
-    read("src/play/beasts.rs").hash(&mut animal);
     for path in [
         "../foreplay-fauna/src",
         "../foreplay-eyes/src",
@@ -92,6 +91,17 @@ fn main() {
     ] {
         sources(&mut animal, Path::new(path));
     }
+    // The swimming films depend on the animation and fauna sources as
+    // well as the reef. A low-detail sample of one fish cannot cover them.
+    let mut sea = animal.clone();
+    for path in ["../foreplay-reef/src", "../foreplay-quarry/src"] {
+        sources(&mut sea, Path::new(path));
+    }
+    for path in ["src/sea_life.rs", "data/sea_life.json"] {
+        read(path).hash(&mut sea);
+    }
+    println!("cargo:rustc-env=FP_SEA_LIFE_COOK_ID={:016x}", sea.finish());
+    read("src/play/beasts.rs").hash(&mut animal);
     println!("cargo:rustc-env=FP_ANIMAL_COOK_ID={:016x}", animal.finish());
 
     let mut train = base.clone();
