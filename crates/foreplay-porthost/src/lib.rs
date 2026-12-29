@@ -8,7 +8,9 @@ pub mod archive;
 pub mod bvh_mocap;
 pub mod conformance;
 pub mod gltf_import;
+pub mod hyper_93_registry;
 pub mod hyper_batch_oracle;
+pub mod hyper_oracle_repair;
 pub mod oracle;
 pub mod recomp_manifest;
 pub mod resource_loader;
@@ -32,11 +34,26 @@ pub use gltf_import::{
     GlbInterpolation, GlbMaterialData, GlbMeshData, GlbPrimitiveData, GlbSkinData, GlbTrackValues,
     build_sample_rigged_character_glb, import_glb_bytes_to_ir,
 };
+pub use hyper_93_registry::{
+    HYPER_93_AUDIT_MATRIX_SCHEMA_VERSION, HYPER_93_PARITY_REGISTRY, HYPER_93_ROW_COUNT,
+    Hyper93AuditMatrix, Hyper93RowAuditEntry, HyperParityRowSpec, RowAuditStatus,
+    build_parity_93_audit_matrix, lookup_row_spec, lookup_row_spec_by_name,
+    resolve_sheet_to_row_ids,
+};
 pub use hyper_batch_oracle::{
     BatchDiffTolerance, BatchOracleError, HYPER_BATCH_ORACLE_SCHEMA_VERSION,
     HyperBatchOracleReport, ParityCoverageSummary, TraceComparisonEntry, TraceComparisonStatus,
-    compare_trace_directories, compare_trace_maps, summarize_parity_coverage_readonly,
-    validate_report_output_path,
+    compare_trace_directories, compare_trace_maps, load_trace_directory,
+    summarize_parity_coverage_readonly, validate_report_output_path,
+};
+pub use hyper_oracle_repair::{
+    ChannelDiagnosis, ChannelKind, CounterSample, DivergenceClass, DivergenceSeries,
+    EventFrameDiff, HYPER_ORACLE_REPAIR_SCHEMA_VERSION, KeyAbsenceEntry, ParamAutoRepairConfig,
+    ParamAutoRepairReceipt, RepairOp, RepairPatch, RepairVerificationReceipt,
+    RepairableTraceHarness, ScalarSample, TagFrameDiff, TraceDiagnosis, apply_trace_repair,
+    auto_repair_harness_params, compute_canonical_frame_digest, diagnose_trace_divergence,
+    extract_divergence_series, synthesize_and_verify_repair, synthesize_repair_plan,
+    verify_closed_loop_repair,
 };
 pub use oracle::{
     DifferentialReport, FrameDifferentialVerdict, OracleFrameSample, evaluate_trace,
