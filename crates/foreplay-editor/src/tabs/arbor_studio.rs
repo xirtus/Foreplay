@@ -1264,7 +1264,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let mut viewer = EditorTabViewer::new(&mut app);
-            viewer.ui(ui, &mut tab);
+            egui_dock::TabViewer::ui(&mut viewer, ui, &mut tab);
         });
         assert!(!out.shapes.is_empty());
         assert!(!app.arbor_studio.cache_dirty);
