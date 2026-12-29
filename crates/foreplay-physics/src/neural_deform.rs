@@ -3642,10 +3642,14 @@ fn gradients_from_matrix(df: &Mat3, dm_inv_t: &Mat3) -> [Vec3; 4] {
     [g0, g1, g2, g3]
 }
 
-/// Extract the proper rotation $R \in SO(3)$ ($\det(R) = +1$) closest to $F$ via signed
-/// 3x3 Jacobi SVD of $F^T F$, handling inverted ($\det(F) < 0$) and rank-deficient matrices.
+/// Compute the four right-handed proper rotations $R \in SO(3)$ ($\det(R) = +1$) formed from
+/// the signed 3x3 Jacobi SVD of $F^T F$.
+///
+/// The first entry matches standard closest-rotation polar projection; the remaining three
+/// flip pairs of singular axes so callers can avoid picking a rotated mirror that traps a
+/// constrained/pinned element on an inverted face.
 #[must_use]
-fn proper_rotation_so3(f: &Mat3) -> Mat3 {
+fn proper_rotation_so3_candidates(f: &Mat3) -> [Mat3; 4] {
     let ata = f.transpose() * *f;
     let mut d = [
         [ata.x_axis.x, ata.y_axis.x, ata.z_axis.x],
@@ -3713,16 +3717,13 @@ fn proper_rotation_so3(f: &Mat3) -> Mat3 {
     let v_mat = Mat3::from_cols(cols[0], cols[1], cols[2]);
     let s0 = vals[0].sqrt();
     let s1 = vals[1].sqrt();
-    let s2 = vals[2].sqrt();
+
+    if s0 <= 1e-6 {
+        return [Mat3::IDENTITY; 4];
+    }
 
     let fv0 = *f * cols[0];
     let fv1 = *f * cols[1];
-    let fv2 = *f * cols[2];
-
-    if s0 <= 1e-6 {
-        return Mat3::IDENTITY;
-    }
-
     let u0 = (fv0 / s0).normalize_or_zero();
     let u1 = if s1 > 1e-6 {
         let proj = fv1 / s1;
@@ -3735,17 +3736,19 @@ fn proper_rotation_so3(f: &Mat3) -> Mat3 {
     } else {
         any_perpendicular_unit(u0)
     };
-    let mut u2 = u0.cross(u1).normalize_or_zero();
-    if s2 > 1e-6 && f.determinant() >= 0.0 {
-        let candidate = fv2 / s2;
-        if candidate.dot(u2) < 0.0 {
-            u2 = -u2;
-        }
-    }
+    let u2 = u0.cross(u1).normalize_or_zero();
+    let vt = v_mat.transpose();
 
-    let u_mat = Mat3::from_cols(u0, u1, u2);
-    let r = u_mat * v_mat.transpose();
-    if r.is_finite() { r } else { Mat3::IDENTITY }
+    const SIGNS: [[f32; 3]; 4] = [
+        [1.0, 1.0, 1.0],
+        [-1.0, -1.0, 1.0],
+        [-1.0, 1.0, -1.0],
+        [1.0, -1.0, -1.0],
+    ];
+    SIGNS.map(|[a, b, c]| {
+        let r = Mat3::from_cols(u0 * a, u1 * b, u2 * c) * vt;
+        if r.is_finite() { r } else { Mat3::IDENTITY }
+    })
 }
 
 #[inline]
@@ -3779,30 +3782,58 @@ fn solve_tet_element_xpbd(
     let dt2_vol = (sub_dt * sub_dt * elem.rest_volume).max(1e-12);
 
     // When J <= inversion threshold, recover proper SO(3) orientation via SVD polar projection
-    // before engaging coupled Neo-Hookean hydrostatic/deviatoric XPBD.
+    // before engaging coupled Neo-Hookean hydrostatic/deviatoric XPBD. Evaluate all four
+    // right-handed SO(3) SVD sign-pair rotations and pick the one whose mass-weighted XPBD step
+    // yields the largest first-order signed-volume increase dJ. Because the four rotations sum
+    // to 0 and <cof(F), F>_W = det(F) * sum_k w_k |c_k|^2 < 0 when det(F) < 0, at least one
+    // candidate is guaranteed to ascend signed volume even when a pinned base causes standard
+    // closest-rotation SVD to select a rotated mirror trap (e.g. R = diag(1, -1, -1)).
     if j <= 1e-3 {
         elem.lambda_dev = 0.0;
         elem.lambda_vol = 0.0;
 
-        let r = proper_rotation_so3(&f);
-        let diff = f - r;
-        let c_polar = frobenius_norm_sq(&diff).sqrt();
-        if c_polar > 1e-6 {
+        let alpha_p = 1.0 / (elem.mu * dt2_vol);
+        let g_vol = gradients_from_matrix(&matrix_cofactor(&f), &dm_inv_t);
+        let candidates = proper_rotation_so3_candidates(&f);
+
+        let mut best: Option<(f32, f32, f32, [Vec3; 4])> = None;
+        for (i, r) in candidates.iter().enumerate() {
+            let diff = f - *r;
+            let c_polar = frobenius_norm_sq(&diff).sqrt();
+            if c_polar <= 1e-6 || !c_polar.is_finite() {
+                continue;
+            }
             let df = diff / c_polar;
             let grads = gradients_from_matrix(&df, &dm_inv_t);
-            let alpha_p = 1.0 / (elem.mu * dt2_vol);
             let mut denom = alpha_p;
+            let mut dj_dir = 0.0_f32;
             for k in 0..4 {
-                denom += w[k] * grads[k].length_squared();
+                let wk = w[k];
+                if wk > 0.0 {
+                    denom += wk * grads[k].length_squared();
+                    dj_dir -= wk * g_vol[k].dot(grads[k]);
+                }
             }
-            if denom > 1e-12 {
-                let d_lambda = -c_polar / denom;
-                for k in 0..4 {
-                    if w[k] > 0.0 {
-                        let delta = grads[k] * (w[k] * d_lambda);
-                        if delta.is_finite() {
-                            particles[idx[k]].position += delta;
-                        }
+            if denom <= 1e-12 || !denom.is_finite() {
+                continue;
+            }
+            let dj_step = (c_polar / denom) * dj_dir;
+            let replace = match best {
+                None => true,
+                Some((best_dj, _, _, _)) => i > 0 && dj_step > best_dj + 1e-7,
+            };
+            if replace {
+                best = Some((dj_step, c_polar, denom, grads));
+            }
+        }
+
+        if let Some((_, c_polar, denom, grads)) = best {
+            let d_lambda = -c_polar / denom;
+            for k in 0..4 {
+                if w[k] > 0.0 {
+                    let delta = grads[k] * (w[k] * d_lambda);
+                    if delta.is_finite() {
+                        particles[idx[k]].position += delta;
                     }
                 }
             }
@@ -4492,6 +4523,44 @@ mod tests {
                 .iter()
                 .all(|p| p.position.is_finite() && p.velocity.is_finite())
         );
+    }
+
+    #[test]
+    fn chaos_flesh_mirror_inverted_pinned_base_recovers_positive_volume() {
+        // Reproduces proptest failure: inversion_y >= 1.0 makes Y the largest singular value,
+        // so global SO(3) polar projection selects R = diag(1, -1, -1) and traps the free apex.
+        let rest = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(0.25, 1.0, 0.25),
+        ];
+        for (inversion_y, youngs, nu) in [
+            (1.0006889_f32, 8_000.0_f32, 0.35_f32),
+            (1.0, 8_000.0, 0.35),
+            (1.8, 8_000.0, 0.35),
+            (1.0006889, 8_000.0, 0.0),
+        ] {
+            let mut tet = ChaosFleshTetMesh::new(&rest, &[[0, 1, 2, 3]], 1000.0, youngs, nu);
+            tet.gravity = Vec3::ZERO;
+            tet.damping = 6.0;
+            tet.pin_particle(0);
+            tet.pin_particle(1);
+            tet.pin_particle(2);
+            tet.particles[3].position.y = -inversion_y;
+            tet.particles[3].prev_position = tet.particles[3].position;
+            assert_eq!(tet.inverted_element_count(), 1);
+
+            for _ in 0..90 {
+                tet.step(1.0 / 60.0);
+            }
+            let min_det = tet.min_det_f();
+            let vol = tet.total_current_volume();
+            assert!(
+                min_det.is_finite() && min_det > 0.0 && vol.is_finite() && vol > 0.0,
+                "failed for inversion_y={inversion_y} youngs={youngs} nu={nu}: min_det={min_det}, vol={vol}"
+            );
+        }
     }
 
     #[test]
