@@ -172,7 +172,8 @@ pub fn plan_person(
             step_this_frame: true,
         },
         LodTier::SleepSkip => {
-            if d > cfg.far_dist_m {
+            if d > cfg.far_dist_m || v >= cfg.slow_speed_mps {
+                state.settled_sleep = false;
                 let step_this_frame = (frame_index.wrapping_add(person_index as u64)).is_multiple_of(2);
                 FleshLodPlan {
                     tier: LodTier::SleepSkip,
@@ -272,7 +273,6 @@ fn cache_static_hang(
     turns: &[Mat3A],
     last_skin: &[Vec3A],
 ) {
-    let amount = mj.controls.amount;
     for (hi, h) in mj.hangs.iter().enumerate() {
         cache.cached_hang[hi].clear();
         if h.share.is_empty() {
@@ -308,7 +308,8 @@ fn cache_static_hang(
             let along = axis * axis.dot(r);
             let front = (axis.dot(r) / long).clamp(0.0, 1.0);
             let swing = rot * (along * stretch + (r - along) / stretch.sqrt()) - r;
-            let add = (slide + swing + h.trail * (front * front)) * k * amount;
+            // Cache unscaled hang offsets so changes to `mj.controls.amount` take effect immediately.
+            let add = (slide + swing + h.trail * (front * front)) * k;
             cache.cached_hang[hi].push((vi, add));
         }
     }
@@ -521,12 +522,15 @@ pub fn step_modal_lod<'a>(
     for hi in 0..2 {
         for &(vi, add) in &cache.cached_hang[hi] {
             let i = vi as usize;
-            let disp = cache.last_disp[i] + add;
+            let disp = cache.last_disp[i] + add * amount;
             cache.last_disp[i] = disp;
             cache.last_out[i] = (Vec3A::from_array(skin[i]) + disp).to_array();
         }
     }
 
+    // Keep full-solver history synchronized so returning to `Hero240Hz` never treats
+    // ordinary reduced-rate motion as a teleport or computes stale breast velocity.
+    mj.sync_lod_history(&cache.last_skin);
     cache.initialized = true;
     (&cache.last_out, subticks)
 }
@@ -685,6 +689,124 @@ mod tests {
             mean_z1 - mean_z0 > 0.015,
             "sleeping mover froze in world space: mean_z0={mean_z0}, mean_z1={mean_z1}"
         );
+    }
+
+    #[test]
+    fn active_person_in_far_hysteresis_band_keeps_ticking_30hz() {
+        let cfg = FleshLodConfig::default();
+        let mut state = FleshLodState::new(LodTier::SleepSkip);
+        let p0 = plan_person(
+            0,
+            0,
+            FleshLodInput { distance_m: 41.0, speed_mps: 1.4 },
+            &mut state,
+            &cfg,
+        );
+        assert_eq!(p0.tier, LodTier::SleepSkip);
+        assert_eq!(p0.tick_hz, 30.0);
+        // Move inward to 39 m (> 38.5 m hysteresis threshold) while still moving 1.4 m/s.
+        let mut stepped = 0usize;
+        for frame in 1..=4 {
+            let p = plan_person(
+                0,
+                frame,
+                FleshLodInput { distance_m: 39.0, speed_mps: 1.4 },
+                &mut state,
+                &cfg,
+            );
+            assert_eq!(p.tier, LodTier::SleepSkip);
+            assert_eq!(p.tick_hz, 30.0, "active mover in far hysteresis band must not freeze at 0 Hz");
+            stepped += usize::from(p.step_this_frame);
+        }
+        assert_eq!(stepped, 2);
+    }
+
+    #[test]
+    fn cached_hang_respects_updated_amount_immediately() {
+        use crate::{Jiggle, Motion, Person, PersonRecipe};
+        use foreplay_skin::BodyMotion;
+
+        let person = Person::new(&PersonRecipe::woman(1, 1.68, 62.0)).unwrap();
+        let jiggle = Jiggle::new(&person).unwrap();
+        let mut mj = ModalJiggle::from_jiggle(&person, &jiggle);
+        let mut cache = ModalLodCache::default();
+        let pose = Motion::Idle.pose(&person.anatomy, 0.0);
+        let mats = person.bone_matrices(&pose).unwrap();
+        let skin = person.skin(&mats);
+        let drive = JiggleDrive {
+            tension: None,
+            motion: BodyMotion { breath: 0.0, ..BodyMotion::default() },
+        };
+        let mid_plan = FleshLodPlan {
+            tier: LodTier::Mid60HzNoHang,
+            tick_hz: 60.0,
+            run_hang: false,
+            step_this_frame: true,
+        };
+        mj.controls.amount = 1.0;
+        let _ = step_modal_lod(&mut mj, &mut cache, &mats, &skin, &drive, 1.0 / 60.0, mid_plan);
+        assert!(cache.hang_cached);
+        let max_hang_before = cache
+            .cached_hang
+            .iter()
+            .flatten()
+            .map(|&(_, v)| v.length())
+            .fold(0.0_f32, f32::max);
+        assert!(max_hang_before > 1e-5, "expected nonzero cached hang offset");
+
+        mj.controls.amount = 0.0;
+        let (out, _) =
+            step_modal_lod(&mut mj, &mut cache, &mats, &skin, &drive, 1.0 / 60.0, mid_plan);
+        let max_err = out
+            .iter()
+            .zip(&skin)
+            .map(|(a, b)| (Vec3A::from_array(*a) - Vec3A::from_array(*b)).length())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_err < 1e-6,
+            "setting amount=0 must eliminate cached hang immediately, got max_err={max_err}"
+        );
+    }
+
+    #[test]
+    fn reduced_rate_syncs_modal_jiggle_history_before_hero_return() {
+        use crate::{Jiggle, Motion, Person, PersonRecipe};
+        use foreplay_skin::BodyMotion;
+
+        let person = Person::new(&PersonRecipe::woman(1, 1.68, 62.0)).unwrap();
+        let jiggle = Jiggle::new(&person).unwrap();
+        let mut mj = ModalJiggle::from_jiggle(&person, &jiggle);
+        let mut cache = ModalLodCache::default();
+        let drive = JiggleDrive {
+            tension: None,
+            motion: BodyMotion { breath: 0.0, ..BodyMotion::default() },
+        };
+        let mid_plan = FleshLodPlan {
+            tier: LodTier::Mid60HzNoHang,
+            tick_hz: 60.0,
+            run_hang: false,
+            step_this_frame: true,
+        };
+        let mut pose0 = Motion::Idle.pose(&person.anatomy, 0.0);
+        let mats0 = person.bone_matrices(&pose0).unwrap();
+        let skin0 = person.skin(&mats0);
+        let _ = step_modal_lod(&mut mj, &mut cache, &mats0, &skin0, &drive, 1.0 / 60.0, mid_plan);
+        let hang0 = mj.hang_last;
+
+        pose0.root_translation[2] += 0.25;
+        let mats1 = person.bone_matrices(&pose0).unwrap();
+        let skin1 = person.skin(&mats1);
+        let _ = step_modal_lod(&mut mj, &mut cache, &mats1, &skin1, &drive, 1.0 / 60.0, mid_plan);
+        for (hi, h) in mj.hangs.iter().enumerate() {
+            if !h.share.is_empty() {
+                assert!(
+                    (mj.hang_last[hi].z - hang0[hi].z - 0.25).abs() < 1e-4,
+                    "hang_last[{hi}] did not sync with reduced-rate motion: {} -> {}",
+                    hang0[hi].z,
+                    mj.hang_last[hi].z
+                );
+            }
+        }
     }
 
     impl FleshLodState {
