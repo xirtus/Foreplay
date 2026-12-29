@@ -24,7 +24,7 @@ struct Book;
 impl LightBook for Book {
     fn find(&self, name: u64) -> Option<Vec<f32>> {
         let mut pages = PAGES.lock().ok()?;
-        let page = pages.as_mut()?.of.get_mut(&name)?;
+        let page = pages.get_or_insert_with(read_pages).of.get_mut(&name)?;
         page.1 = true;
         Some(page.0.clone())
     }
@@ -44,23 +44,26 @@ fn path() -> Option<PathBuf> {
     Some(dir.join(format!("{NAME}{:016x}.bin", file::hash(bake::code_id(), include_bytes!("light_book.rs")))))
 }
 
-/// Before the first house: read the book of the last start.
+/// Install the book without touching its file. Whole-district hits need no per-corner data.
 pub(crate) fn open() {
-    let Some(path) = path() else { return };
-    let of = file::read(&path).and_then(|b| from_bytes(&b)).unwrap_or_default();
-    crate::load_log::note(&format!("[light] {} shapes known from {}", of.len(), path.display()));
-    if let Ok(mut p) = PAGES.lock() {
-        *p = Some(Pages { of, new: 0 });
+    if path().is_none() { return; }
+    if let Ok(mut pages) = PAGES.lock() {
+        *pages = None;
     }
     bake::set_book(Box::new(Book));
 }
 
-/// After the last house: write it if there is something new, without what nobody asked for. The
-/// book stays open, for the game builds some houses again to know where their walls are.
+fn read_pages() -> Pages {
+    let Some(path) = path() else { return Pages::default() };
+    let of = file::read(&path).and_then(|b| from_bytes(&b)).unwrap_or_default();
+    crate::load_log::note(&format!("[light] {} shapes known from {}", of.len(), path.display()));
+    Pages { of, new: 0 }
+}
+
+/// Release the corner data after scene construction. A later standalone bake can load it again.
 pub(crate) fn save() {
-    let Ok(mut pages) = PAGES.lock() else { return };
-    let Some(pages) = pages.as_mut().filter(|p| p.new > 0) else { return };
-    pages.new = 0;
+    let Some(pages) = PAGES.lock().ok().and_then(|mut p| p.take()) else { return };
+    if pages.new == 0 { return; }
     let Some(path) = path() else { return };
     if let Err(e) = file::write(&path, NAME, &to_bytes(&pages.of)) {
         crate::load_log::note(&format!("[light] not kept: {e}"));

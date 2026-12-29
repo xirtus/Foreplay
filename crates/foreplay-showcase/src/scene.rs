@@ -1,6 +1,7 @@
 //! Assembles the whole island: layout + every content module + road ribbons,
 //! inland water (lake, plunge pool, river) and the waterfall curtains.
 
+mod assembly;
 mod city;
 pub(crate) use city::{City, read as read_district, site_key as district_key, write as write_district};
 
@@ -37,7 +38,7 @@ impl Scene {
         let layout = crate::launch::level_layout(level);
         crate::load_log::note(&format!("[scene] layout {:?}", t.elapsed()));
         let t = std::time::Instant::now();
-        let mut content = Content::default();
+        let mut pieces = assembly::Assembly::default();
         let city = city::City::new(level, &layout);
         crate::light_book::open();
         // the parts know nothing of each other; plain threads, as some wait for a lock while others
@@ -62,38 +63,52 @@ impl Scene {
                 part(name).spawn_scoped(s, run).expect("a thread")
             });
             for m in made {
-                content.merge(m.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+                pieces.push(m.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
             }
             caves.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
         });
-        crate::light_book::save();
+        crate::riviera::release_unused();
         crate::load_log::note(&format!("[scene] all parts {:?}", t.elapsed()));
-        // high-detail escarpment rock over the stretched heightfield cliff band
-        content.opaque.append(&layout.cliff.mesh(&layout), bevy_math::Mat4::IDENTITY);
-        content.opaque.append(&crate::ledge::mesh(&layout.shelves), bevy_math::Mat4::IDENTITY);
-        // tiered boulder cascade under the falls
-        content.opaque.append(&crate::skatepark::mesh(&layout), bevy_math::Mat4::IDENTITY);
-        for rink in layout.rinks().map(crate::rink::mesh) {
-            content.opaque.append(&rink[0], bevy_math::Mat4::IDENTITY);
-            content.glass.append(&rink[1], bevy_math::Mat4::IDENTITY);
+
+        // Once the district builders have released their prototypes, overlap the independent
+        // terrain, rail and atlas passes. Keep the same mesh order whichever finishes first.
+        let ((atlas, roads, inland_water), (cliff, railway)) = crate::workers::both(
+            || {
+                let atlas = crate::vegetation::foliage_atlas();
+                let mut roads = crate::road::mesh(&layout);
+                roads.append(&crate::road::dirt_mesh(&layout), bevy_math::Mat4::IDENTITY);
+                (atlas, roads, build_inland_water(&layout))
+            },
+            || crate::workers::both(
+                || layout.cliff.mesh(&layout),
+                || {
+                    let railway = || crate::railway::build(&layout);
+                    match &city {
+                        Some(city) => city.content("railway", &layout, railway),
+                        None => railway(),
+                    }
+                },
+            ),
+        );
+        crate::light_book::save();
+        crate::riviera::release_unused();
+        pieces.solid(cliff);
+        pieces.solid(crate::ledge::mesh(&layout.shelves));
+        pieces.solid(crate::skatepark::mesh(&layout));
+        for [opaque, glass] in layout.rinks().map(crate::rink::mesh) {
+            pieces.push(Content { opaque, glass, ..Content::default() });
         }
-        content.opaque.append(&layout.cascade.mesh, bevy_math::Mat4::IDENTITY);
-        // the limestone cave in the hillside, and the mine
+        pieces.cascade(&layout.cascade.mesh);
         for &which in crate::cave::Which::all(&layout) {
             let cave = crate::cave::IslandCave::get(&layout, which);
-            content.opaque.append(&cave.mesh(&layout, which), bevy_math::Mat4::IDENTITY);
-            content.opaque.append(&cave.lanterns(), bevy_math::Mat4::IDENTITY);
+            pieces.solid(cave.mesh(&layout, which));
+            pieces.solid(cave.lanterns());
         }
-        crate::railway::clear(&layout, &mut content.instanced);
-        let railway = || crate::railway::build(&layout);
-        content.merge(match &city {
-            Some(city) => city.content("railway", &layout, railway),
-            None => railway(),
-        });
-        let atlas = crate::vegetation::foliage_atlas();
-        let mut roads = crate::road::mesh(&layout);
-        roads.append(&crate::road::dirt_mesh(&layout), bevy_math::Mat4::IDENTITY);
-        let inland_water = build_inland_water(&layout);
+        crate::railway::clear(&layout, &mut pieces.instanced);
+        pieces.push(railway);
+        let merging = std::time::Instant::now();
+        let content = pieces.finish();
+        crate::load_log::note(&format!("[scene] ordered mesh merge {:?}", merging.elapsed()));
         let inst: usize = content.instanced.iter().map(|s| s.mesh.triangle_count() * s.instances.len()).sum();
         crate::load_log::note(&format!(
             "[scene] opaque {} tris, glass {} tris, roads {} tris, {} instanced sets ({} tris)",

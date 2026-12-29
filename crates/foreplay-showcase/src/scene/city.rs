@@ -187,14 +187,20 @@ pub(crate) fn write(dir: &Path, district: &str, key: u64, c: &Content) -> std::i
     }
     // Publish the description last. A failed or interrupted write just
     // sends the next game through the usual procedural builders.
-    cooked::store(dir, &format!("{district}-vertices-"), key, vertices)?;
-    cooked::store(dir, &format!("{district}-indices-"), key, indices)?;
+    if !vertices.is_empty() || !indices.is_empty() {
+        cooked::store(dir, &format!("{district}-vertices-"), key, vertices)?;
+        cooked::store(dir, &format!("{district}-indices-"), key, indices)?;
+    }
     cooked::store(dir, &format!("{district}-detail-"), key, &detail)?;
     Ok(vertices.len() + indices.len() + detail.len())
 }
 
 pub(crate) fn read(dir: &Path, district: &str, key: u64) -> Option<Content> {
     let detail = cooked::load(dir, &format!("{district}-detail-"), key, MAX_DETAIL)?;
+    // Instance-only shards have no opaque buffers. Their first two counts are both zero.
+    if detail.starts_with(&[0; 16]) {
+        return decode_detail(&detail, Mesh::new());
+    }
     let vertices =
         cooked::load_pod::<Vertex>(dir, &format!("{district}-vertices-"), key, MAX_VERTICES)?;
     let indices = cooked::load_pod::<u32>(dir, &format!("{district}-indices-"), key, MAX_INDICES)?;
@@ -504,6 +510,21 @@ mod tests {
             assert_eq!(crate::harbor::building_volumes(&back), direct);
             assert_eq!(encode_volumes(&direct), data);
         }
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn instanced_only_shards_need_just_one_file() {
+        let tmp = std::env::temp_dir().join(format!("fp-instance-shard-{}", std::process::id()));
+        let built = Content {
+            opaque: Mesh::new(),
+            glass: Mesh::new(),
+            ..fixture()
+        };
+        write(&tmp, "bays", 12, &built).unwrap();
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 1);
+        let back = read(&tmp, "bays", 12).unwrap();
+        assert_eq!(encode_detail(&back), encode_detail(&built));
         std::fs::remove_dir_all(tmp).unwrap();
     }
 

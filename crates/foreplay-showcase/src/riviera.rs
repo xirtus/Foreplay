@@ -53,6 +53,29 @@ pub struct Ready {
     pub raised: bool,
 }
 
+static KEPT: LazyLock<Mutex<HashMap<String, Arc<Ready>>>> = LazyLock::new(Mutex::default);
+
+/// Placement copies each role into the destination mesh. Drop prototypes used only by the
+/// finished batch before assembling the island. Retain anything still held by another caller.
+pub(crate) fn release_unused() {
+    let Ok(mut kept) = KEPT.lock() else { return };
+    let (mut count, mut bytes) = (0, 0);
+    kept.retain(|_, ready| {
+        if Arc::strong_count(ready) > 1 {
+            return true;
+        }
+        count += 1;
+        for mesh in [&ready.solid, &ready.water] {
+            bytes += std::mem::size_of_val(mesh.vertices.as_slice()) + std::mem::size_of_val(mesh.indices.as_slice());
+        }
+        false
+    });
+    drop(kept);
+    if count > 0 {
+        crate::load_log::note(&format!("[riviera] released {count} prototypes ({bytes} mesh bytes)"));
+    }
+}
+
 /// Grows a role; the second time it is only looked up.
 #[must_use]
 pub fn ready(role: &str) -> Arc<Ready> {
@@ -66,7 +89,6 @@ pub fn ready(role: &str) -> Arc<Ready> {
 /// When the data file names a role, kind or setting that does not exist: the tests grow them all.
 #[must_use]
 pub fn ready_with(role: &str, own: &[(&str, f32)]) -> Arc<Ready> {
-    static KEPT: LazyLock<Mutex<HashMap<String, Arc<Ready>>>> = LazyLock::new(Mutex::default);
     let key = format!("{role} {own:?}");
     if let Some(r) = KEPT.lock().unwrap().get(&key) {
         return r.clone();
