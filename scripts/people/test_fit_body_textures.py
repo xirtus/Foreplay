@@ -177,6 +177,71 @@ class FitBodyTexturesTest(unittest.TestCase):
             manifest = json.loads(Path(assets["manifest_path"]).read_text())
             self.assertEqual(manifest["vertices"], 4)
             self.assertEqual(manifest["triangles"], 2)
+            fpsm_path = Path(assets["surface_mesh_path"])
+            self.assertEqual(manifest["surface_mesh"], str(fpsm_path))
+            raw_fpsm = fpsm_path.read_bytes()
+            self.assertEqual(raw_fpsm[:8], b"FPSM0001")
+            nv, nt, flags = struct.unpack_from("<III", raw_fpsm, 8)
+            self.assertEqual((nv, nt, flags), (4, 2, 3))
+            offset = 20
+            pos_f = struct.unpack_from(f"<{nv * 3}f", raw_fpsm, offset)
+            offset += nv * 12
+            nrm_f = struct.unpack_from(f"<{nv * 3}f", raw_fpsm, offset)
+            offset += nv * 12
+            uv_f = struct.unpack_from(f"<{nv * 2}f", raw_fpsm, offset)
+            offset += nv * 8
+            idx_u = struct.unpack_from(f"<{nt * 3}I", raw_fpsm, offset)
+            self.assertEqual(offset + nt * 12, len(raw_fpsm))
+            self.assertAlmostEqual(pos_f[7], 2.0)
+            self.assertAlmostEqual(nrm_f[2], 1.0)
+            self.assertEqual(uv_f[4:6], (1.0, 1.0))
+            self.assertEqual(idx_u, (0, 1, 2, 0, 2, 3))
+
+    def test_bake_maps_cli_wiring_and_fpsm_without_optional_attrs(self):
+        import types
+
+        with tempfile.TemporaryDirectory(prefix="fp-fpsm-test-") as tmp:
+            p = Path(tmp) / "minimal.fpsm"
+            fit_body.write_fpsm(p, [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], [(0, 1, 2)])
+            raw = p.read_bytes()
+            self.assertEqual(raw[:8], b"FPSM0001")
+            nv, nt, flags = struct.unpack_from("<III", raw, 8)
+            self.assertEqual((nv, nt, flags), (3, 1, 0))
+            self.assertEqual(len(raw), 20 + 3 * 12 + 1 * 12)
+
+            args = types.SimpleNamespace(
+                fat=0.25,
+                sex=None,
+                height=None,
+                wrap=True,
+                keep_head=True,
+                keep_feet=False,
+                reach_m=None,
+                rounds=None,
+                min_cos=None,
+                along_normal=None,
+                face=True,
+                face_warp=True,
+                bake_maps=1024,
+            )
+            cmd = fit_body.build_fit_command(
+                Path("/tmp/model.fpm"),
+                Path("/tmp/out"),
+                "hero",
+                args,
+                surface_assets_dir=Path("/tmp/out/hero-textures"),
+            )
+            self.assertIn("--surface-assets", cmd)
+            self.assertEqual(cmd[cmd.index("--surface-assets") + 1], "/tmp/out/hero-textures")
+            self.assertIn("--bake-maps", cmd)
+            self.assertEqual(cmd[cmd.index("--bake-maps") + 1], "1024")
+            self.assertIn("--face-warp", cmd)
+            self.assertIn("--wrap", cmd)
+
+            # Without surface_assets_dir (e.g. non-glTF input), bake flags are omitted.
+            cmd_no_tex = fit_body.build_fit_command(Path("/tmp/model.fpm"), Path("/tmp/out"), "hero", args)
+            self.assertNotIn("--bake-maps", cmd_no_tex)
+            self.assertNotIn("--surface-assets", cmd_no_tex)
 
     def test_extract_gltf_data_uri_and_external_uri(self):
         albedo_png = _make_png_rgba(4, 4, lambda x, _y: (200, x * 50, 80, 255))
@@ -288,6 +353,73 @@ class FitBodyTexturesTest(unittest.TestCase):
             esc_path.write_text(json.dumps(doc))
             with self.assertRaises(ValueError):
                 fit_body.extract_gltf_surface_assets(esc_path, tmp_path / "out2")
+
+    def test_relative_out_manifest_paths_and_multi_material_count(self):
+        import os
+
+        alb0 = _make_png_rgba(2, 2, lambda _x, _y: (255, 0, 0, 255))
+        alb1 = _make_png_rgba(2, 2, lambda _x, _y: (0, 255, 0, 255))
+        raw_buf = struct.pack(
+            "<9f6f3H",
+            0, 0, 0, 1, 0, 0, 0, 1, 0,
+            0, 0, 1, 0, 0, 1,
+            0, 1, 2,
+        )
+        buf_b64 = base64.b64encode(raw_buf).decode("ascii")
+        a0_b64 = base64.b64encode(alb0).decode("ascii")
+        a1_b64 = base64.b64encode(alb1).decode("ascii")
+
+        with tempfile.TemporaryDirectory(prefix="fp-rel-test-") as tmp:
+            tmp_path = Path(tmp)
+            doc = {
+                "asset": {"version": "2.0"},
+                "nodes": [{"mesh": 0}],
+                "buffers": [{"uri": f"data:application/octet-stream;base64,{buf_b64}", "byteLength": len(raw_buf)}],
+                "bufferViews": [
+                    {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+                    {"buffer": 0, "byteOffset": 36, "byteLength": 24},
+                    {"buffer": 0, "byteOffset": 60, "byteLength": 6},
+                ],
+                "accessors": [
+                    {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+                    {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"},
+                    {"bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR"},
+                ],
+                "images": [
+                    {"uri": f"data:image/png;base64,{a0_b64}"},
+                    {"uri": f"data:image/png;base64,{a1_b64}"},
+                ],
+                "textures": [{"source": 0}, {"source": 1}],
+                "materials": [
+                    {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+                    {"pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}},
+                ],
+                "meshes": [
+                    {
+                        "primitives": [
+                            {"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "indices": 2, "material": 0},
+                            {"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "indices": 2, "material": 1},
+                        ]
+                    }
+                ],
+            }
+            gltf_path = tmp_path / "multi.gltf"
+            gltf_path.write_text(json.dumps(doc))
+            prev_cwd = os.getcwd()
+            try:
+                os.chdir(tmp_path)
+                rel_out = Path("out") / "hero-textures"
+                assets = fit_body.extract_gltf_surface_assets(gltf_path, rel_out)
+            finally:
+                os.chdir(prev_cwd)
+
+            manifest_path = tmp_path / rel_out / "surface_assets.json"
+            manifest = json.loads(manifest_path.read_text())
+            self.assertEqual(manifest["textures"]["baseColorTexture"], "baseColorTexture.png")
+            self.assertEqual((manifest_path.parent / manifest["textures"]["baseColorTexture"]).read_bytes(), alb0)
+            self.assertEqual(manifest["material_count"], 2)
+            self.assertEqual(assets["material_count"], 2)
+            self.assertEqual([tf["path"] for tf in manifest["texture_files"]], ["baseColorTexture.png", "baseColorTexture_1.png"])
 
 
 if __name__ == "__main__":

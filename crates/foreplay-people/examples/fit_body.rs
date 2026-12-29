@@ -12,6 +12,7 @@
 //!     [--name NAME] [--sex woman|man|0..1] [--height METRES] [--fat 0.25]
 //!     [--wrap] [--keep-head] [--keep-feet] [--reach-m M] [--rounds LIST|N]
 //!     [--min-cos C] [--along-normal A] [--face] [--face-warp]
+//!     [--surface-assets DIR] [--bake-maps [SIZE]]
 //! ```
 //!
 //! `--wrap` also lays our body onto the model's skin
@@ -25,6 +26,15 @@
 //! run, `keep_head` is enabled automatically and the wrap is computed on top of the fitted
 //! face person so outputs compose cleanly without overwriting each other.
 //!
+//! `--surface-assets DIR --bake-maps SIZE` loads `surface_mesh.fpsm` and PBR textures
+//! extracted from a glTF/GLB source, aligns them into `BodyFit` space, bakes them onto
+//! the final composed `Person` (with `face` + `face_warp` + `wrap`), and writes
+//! `NAME-albedo.png`, `NAME-normal.png`, `NAME-srmf.png`, `NAME-disp16.png`
+//! (16-bit grayscale `L16`, `u16 = i16 + 32768`, `0.01 mm` units, zero = `32768`),
+//! `NAME-disp16-preview.png` (false-color 8-bit RGBA preview), `NAME-disp16.raw`,
+//! and `NAME-bake-sheet.png` (2×2 visual contact sheet). Multi-material surface
+//! assets are explicitly rejected instead of baking mismatched material maps.
+//!
 //! Writes `OUT_DIR/NAME.fpbody` (the preset), `OUT_DIR/NAME-compare.png`
 //! (the model and our body side by side, front, side and back, and both outlines
 //! on top of each other), `OUT_DIR/NAME-report.txt`, `OUT_DIR/NAME-report.json`
@@ -33,14 +43,18 @@
 use foreplay_anatomy::landmarks::{LANDMARK_DEFS, LandmarkId};
 use foreplay_anatomy::soa::fixed_name_str;
 use foreplay_people::BodyArea;
-use foreplay_people::body_fit::{BodyFit, FitMesh, FitOptions, Profile, fit, read_fpm, read_obj};
+use foreplay_people::body_fit::{BodyFit, FitMesh, FitOptions, Profile, align, fit, read_fpm, read_obj};
 use foreplay_people::body_wrap::{WrapOptions, silhouette_iou, wrap, wrap_person, write_wrap};
 use foreplay_people::face_fit::{FaceOptions, Likeness, fit_face, fit_face_warp};
+use foreplay_people::scan_bake::{
+    BakeOptions, BakedImage, SourceSurface, bake_person_surface_maps, encode_disp16_visual,
+    render_bake_contact_sheet,
+};
 use foreplay_people::Person;
-use image::{Rgb, RgbImage};
+use image::{Luma, Rgb, RgbImage, RgbaImage};
 use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const PELVIS_BONES: &[&str] = &[
@@ -122,6 +136,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut do_wrap = false;
     let mut do_face = false;
     let mut do_face_warp = false;
+    let mut surface_assets_dir: Option<PathBuf> = None;
+    let mut bake_maps_size: Option<u32> = None;
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -160,6 +176,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 wrap_opt.along_normal = v;
             }
+            "--surface-assets" => surface_assets_dir = Some(PathBuf::from(val()?)),
+            "--bake-maps" => {
+                if let Some(next) = args.get(i + 1)
+                    && !next.starts_with("--")
+                {
+                    if let Ok(sz) = next.parse::<u32>() {
+                        if !(16..=4096).contains(&sz) {
+                            return Err("--bake-maps SIZE must be in 16..=4096".into());
+                        }
+                        bake_maps_size = Some(sz);
+                        i += 2;
+                        continue;
+                    }
+                    if pos.len() >= 2 {
+                        return Err(format!("invalid --bake-maps size: {next}").into());
+                    }
+                }
+                bake_maps_size = Some(512);
+                i += 1;
+                continue;
+            }
             "--keep-head" => {
                 wrap_opt.keep_head = true;
                 i += 1;
@@ -194,8 +231,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         i += 2;
     }
+    if bake_maps_size.is_some() && surface_assets_dir.is_none() {
+        return Err("--bake-maps requires --surface-assets DIR (with surface_mesh.fpsm)".into());
+    }
     if pos.len() != 2 {
-        return Err("usage: fit_body MODEL.obj|MODEL.fpm OUT_DIR [--name N] [--sex woman|man] [--height M] [--fat F] [--wrap] [--keep-head] [--keep-feet] [--reach-m M] [--rounds LIST|N] [--min-cos C] [--along-normal A] [--face] [--face-warp]".into());
+        return Err("usage: fit_body MODEL.obj|MODEL.fpm OUT_DIR [--name N] [--sex woman|man] [--height M] [--fat F] [--wrap] [--keep-head] [--keep-feet] [--reach-m M] [--rounds LIST|N] [--min-cos C] [--along-normal A] [--face] [--face-warp] [--surface-assets DIR] [--bake-maps [SIZE]]".into());
     }
     let input = PathBuf::from(&pos[0]);
     let out = PathBuf::from(&pos[1]);
@@ -216,7 +256,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     f.preset.name = name.clone();
     let secs = t.elapsed().as_secs_f32();
     std::fs::write(out.join(format!("{name}.fpbody")), f.preset.to_text())?;
-    let report = report(&f, secs);
+    let mut report = report(&f, secs);
     std::fs::write(out.join(format!("{name}-report.txt")), &report)?;
     picture(&f).save(out.join(format!("{name}-compare.png")))?;
     print!("{report}");
@@ -270,9 +310,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let phys_json = physiology_json(&f, &anchor_person);
     let phys_path = out.join(format!("{name}-physiology.json"));
     std::fs::write(&phys_path, format!("{phys_json}\n"))?;
-    std::fs::write(out.join(format!("{name}-report.json")), json(&f, &phys_json))?;
     println!("wrote {}", phys_path.display());
 
+    let mut applied_wrap_offsets: Option<Vec<[f32; 3]>> = None;
     if do_wrap {
         println!(
             "wrap: this copies the model's own shape; only wrap your own, CC0 or permitted adult models"
@@ -386,8 +426,206 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         g.fitted_profile = prof;
         picture(&g).save(out.join(format!("{name}-wrap-compare.png")))?;
         println!("wrote {}", path.display());
+        applied_wrap_offsets = Some(w.offsets);
     }
+
+    let mut bake_json: Option<String> = None;
+    if let Some(bake_size) = bake_maps_size {
+        let assets_dir = surface_assets_dir
+            .as_deref()
+            .ok_or("--bake-maps requires --surface-assets DIR")?;
+        let t_load = Instant::now();
+        let mut surface = read_surface_assets(assets_dir)?;
+        let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
+        align_surface_to_body_fit(&mut surface, &mesh.positions, &f.source.positions, opt.height_m)?;
+
+        let mut bake_person = anchor_person.clone();
+        if let Some(offsets) = applied_wrap_offsets.as_ref() {
+            bake_person.add_rest_offsets(offsets);
+        }
+        let posed_positions: Vec<[f32; 3]> = bake_person
+            .pose(&f.pose)?
+            .into_iter()
+            .map(|p| [p[0] + f.shift[0], p[1] + f.shift[1], p[2] + f.shift[2]])
+            .collect();
+        bake_person.body.rest_positions = posed_positions;
+
+        let t_bake = Instant::now();
+        let maps = bake_person_surface_maps(
+            &bake_person,
+            &surface,
+            BakeOptions {
+                size: bake_size,
+                ..BakeOptions::default()
+            },
+        );
+        let bake_ms = t_bake.elapsed().as_secs_f64() * 1000.0;
+        let disp_l16 = encode_disp16_l16(&maps.disp_mm_i16, maps.size)?;
+        let disp_vis = encode_disp16_visual(&maps.disp_mm_i16, maps.size);
+        let sheet = render_bake_contact_sheet(&maps);
+
+        let albedo_path = out.join(format!("{name}-albedo.png"));
+        let normal_path = out.join(format!("{name}-normal.png"));
+        let srmf_path = out.join(format!("{name}-srmf.png"));
+        let disp_png_path = out.join(format!("{name}-disp16.png"));
+        let disp_preview_path = out.join(format!("{name}-disp16-preview.png"));
+        let disp_raw_path = out.join(format!("{name}-disp16.raw"));
+        let sheet_path = out.join(format!("{name}-bake-sheet.png"));
+
+        save_baked_png(&maps.albedo, &albedo_path)?;
+        save_baked_png(&maps.normal, &normal_path)?;
+        save_baked_png(&maps.srmf, &srmf_path)?;
+        disp_l16.save(&disp_png_path)?;
+        save_baked_png(&disp_vis, &disp_preview_path)?;
+        let mut raw_bytes = Vec::with_capacity(maps.disp_mm_i16.len() * 2);
+        for &d in &maps.disp_mm_i16 {
+            raw_bytes.extend_from_slice(&d.to_le_bytes());
+        }
+        std::fs::write(&disp_raw_path, raw_bytes)?;
+        save_baked_png(&sheet, &sheet_path)?;
+
+        let cov_pct = maps.coverage * 100.0;
+        let mut bs = String::new();
+        let _ = writeln!(bs, "Surface bake ({bake_size}x{bake_size}):");
+        let _ = writeln!(
+            bs,
+            "  coverage: {cov_pct:.2}%, mean |disp|: {:.3} mm, max |disp|: {:.3} mm",
+            maps.mean_abs_disp_mm, maps.max_abs_disp_mm
+        );
+        let _ = writeln!(
+            bs,
+            "  disp16.png: L16 grayscale, u16 = disp_i16 + 32768 (0.01 mm/unit, zero=32768, range=[-327.68, +327.67] mm)"
+        );
+        let _ = writeln!(bs, "  elapsed: load {load_ms:.1} ms, bake {bake_ms:.1} ms");
+        let _ = writeln!(bs, "  sheet: {}", sheet_path.display());
+        print!("{bs}");
+        report.push_str(&bs);
+        std::fs::write(out.join(format!("{name}-report.txt")), &report)?;
+
+        println!("wrote {}", albedo_path.display());
+        println!("wrote {}", normal_path.display());
+        println!("wrote {}", srmf_path.display());
+        println!("wrote {}", disp_png_path.display());
+        println!("wrote {}", disp_preview_path.display());
+        println!("wrote {}", disp_raw_path.display());
+        println!("wrote {}", sheet_path.display());
+
+        bake_json = Some(format!(
+            "{{\"size\": {bake_size}, \"coverage_pct\": {cov_pct:.3}, \"mean_abs_disp_mm\": {:.4}, \"max_abs_disp_mm\": {:.4}, \"disp16_encoding\": \"l16_offset_32768_unit_0.01mm\", \"disp16_zero_u16\": 32768, \"disp16_scale_mm\": 0.01, \"load_ms\": {load_ms:.2}, \"bake_ms\": {bake_ms:.2}, \"files\": {{\"albedo\": {}, \"normal\": {}, \"srmf\": {}, \"disp16_png\": {}, \"disp16_preview_png\": {}, \"disp16_raw\": {}, \"bake_sheet\": {}}}}}",
+            maps.mean_abs_disp_mm,
+            maps.max_abs_disp_mm,
+            json_escape_str(&albedo_path.to_string_lossy()),
+            json_escape_str(&normal_path.to_string_lossy()),
+            json_escape_str(&srmf_path.to_string_lossy()),
+            json_escape_str(&disp_png_path.to_string_lossy()),
+            json_escape_str(&disp_preview_path.to_string_lossy()),
+            json_escape_str(&disp_raw_path.to_string_lossy()),
+            json_escape_str(&sheet_path.to_string_lossy()),
+        ));
+    }
+
+    std::fs::write(
+        out.join(format!("{name}-report.json")),
+        json(&f, &phys_json, bake_json.as_deref()),
+    )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDirGuard(PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn resolve_texture_path_handles_relative_legacy_and_fallback_without_duplication() {
+        let root = std::env::temp_dir().join(format!("fp_fit_body_tex_{}", std::process::id()));
+        let _guard = TempDirGuard(root.clone());
+        let _ = std::fs::remove_dir_all(&root);
+        let tex_dir = root.join("out").join("hero-textures");
+        std::fs::create_dir_all(&tex_dir).unwrap();
+        let tex_file = tex_dir.join("baseColorTexture.png");
+        std::fs::write(&tex_file, b"png").unwrap();
+        let escape_file = root.join("escape.png");
+        std::fs::write(&escape_file, b"bad").unwrap();
+        let expected = tex_file.canonicalize().unwrap();
+
+        // 1. Bare filename relative to manifest dir.
+        let m_rel = r#"{"textures": {"baseColorTexture": "baseColorTexture.png"}}"#;
+        assert_eq!(
+            resolve_texture_path(&tex_dir, "baseColorTexture", Some(m_rel)).unwrap(),
+            Some(expected.clone())
+        );
+
+        // 2. Fallback discovery when manifest is absent (no dir/dir duplication).
+        assert_eq!(
+            resolve_texture_path(&tex_dir, "baseColorTexture", None).unwrap(),
+            Some(expected.clone())
+        );
+
+        // 3. Legacy cwd-prefixed manifest path (`dir` joined directly when cwd == `root`).
+        let legacy_prefixed = tex_dir.to_string_lossy().replace('\\', "/");
+        let m_abs = format!(r#"{{"textures": {{"baseColorTexture": "{legacy_prefixed}/baseColorTexture.png"}}}}"#);
+        assert_eq!(
+            resolve_texture_path(&tex_dir, "baseColorTexture", Some(&m_abs)).unwrap(),
+            Some(expected)
+        );
+
+        // 4. Path escaping surface-assets directory must still fail.
+        let m_esc = r#"{"textures": {"baseColorTexture": "../../escape.png"}}"#;
+        assert!(resolve_texture_path(&tex_dir, "baseColorTexture", Some(m_esc)).is_err());
+    }
+
+    #[test]
+    fn reject_multi_material_surface_blocks_corrupted_bakes() {
+        let root = std::env::temp_dir().join(format!("fp_fit_body_mat_{}", std::process::id()));
+        let _guard = TempDirGuard(root.clone());
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let single = r#"{"material_count": 1, "texture_files": [{"slot": "baseColorTexture", "path": "baseColorTexture.png"}]}"#;
+        assert!(reject_multi_material_surface(&root, Some(single)).is_ok());
+
+        let multi_count = r#"{"material_count": 2, "texture_files": []}"#;
+        assert!(reject_multi_material_surface(&root, Some(multi_count)).is_err());
+
+        let multi_slot = r#"{"texture_files": [{"slot": "baseColorTexture", "path": "baseColorTexture.png"}, {"slot": "baseColorTexture", "path": "baseColorTexture_1.png"}]}"#;
+        assert!(reject_multi_material_surface(&root, Some(multi_slot)).is_err());
+
+        // Suffixed duplicate texture file on disk is rejected even without manifest.
+        std::fs::write(root.join("baseColorTexture_1.png"), b"dup").unwrap();
+        assert!(reject_multi_material_surface(&root, None).is_err());
+    }
+
+    #[test]
+    fn encode_disp16_l16_preserves_exact_signed_heights() {
+        let raw = vec![i16::MIN, -125, 0, 450, i16::MAX, 0, 0, 0, 0];
+        let img = encode_disp16_l16(&raw, 3).unwrap();
+        assert_eq!(img.get_pixel(0, 0)[0], 0);
+        assert_eq!(img.get_pixel(1, 0)[0], 32_643);
+        assert_eq!(img.get_pixel(2, 0)[0], 32_768);
+        assert_eq!(img.get_pixel(0, 1)[0], 33_218);
+        assert_eq!(img.get_pixel(1, 1)[0], 65_535);
+
+        let root = std::env::temp_dir().join(format!("fp_fit_body_disp_{}", std::process::id()));
+        let _guard = TempDirGuard(root.clone());
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("disp16.png");
+        img.save(&path).unwrap();
+        let loaded = image::open(&path).unwrap().into_luma16();
+        for (i, &want_i16) in raw.iter().enumerate() {
+            let x = (i % 3) as u32;
+            let y = (i / 3) as u32;
+            let got_i16 = (i32::from(loaded.get_pixel(x, y)[0]) - 32_768) as i16;
+            assert_eq!(got_i16, want_i16, "disp16 mismatch at ({x},{y})");
+        }
+    }
 }
 
 fn report(f: &BodyFit, secs: f32) -> String {
@@ -650,7 +888,7 @@ fn physiology_json(f: &BodyFit, person: &Person) -> String {
     let ready = bones_missing.is_empty() && lm_missing.is_empty();
     let qlist = |xs: &[&str]| {
         xs.iter()
-            .map(|s| format!("{s:?}"))
+            .map(|s| json_escape_str(s))
             .collect::<Vec<_>>()
             .join(", ")
     };
@@ -664,17 +902,632 @@ fn physiology_json(f: &BodyFit, person: &Person) -> String {
     )
 }
 
+// ------------------------------------------------------------ surface assets & bake
+
+fn read_fpsm(bytes: &[u8]) -> Result<SourceSurface, Box<dyn std::error::Error>> {
+    if bytes.len() < 20 || &bytes[..8] != b"FPSM0001" {
+        return Err("surface_mesh.fpsm: invalid FPSM0001 header".into());
+    }
+    let u32_at = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
+    let f32_at = |o: usize| -> Result<f32, Box<dyn std::error::Error>> {
+        let v = f32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
+        if !v.is_finite() {
+            return Err("non-finite float in FPSM mesh".into());
+        }
+        Ok(v)
+    };
+    let nv = u32_at(8) as usize;
+    let nt = u32_at(12) as usize;
+    let flags = u32_at(16);
+    let has_normals = (flags & 1) != 0;
+    let has_uvs = (flags & 2) != 0;
+
+    let pos_bytes = nv.checked_mul(12).ok_or("surface_mesh.fpsm: vertex overflow")?;
+    let nrm_bytes = if has_normals { pos_bytes } else { 0 };
+    let uv_bytes = if has_uvs {
+        nv.checked_mul(8).ok_or("surface_mesh.fpsm: uv overflow")?
+    } else {
+        0
+    };
+    let tri_bytes = nt.checked_mul(12).ok_or("surface_mesh.fpsm: triangle overflow")?;
+    let expected = 20usize
+        .checked_add(pos_bytes)
+        .and_then(|s| s.checked_add(nrm_bytes))
+        .and_then(|s| s.checked_add(uv_bytes))
+        .and_then(|s| s.checked_add(tri_bytes))
+        .ok_or("surface_mesh.fpsm: size overflow")?;
+    if bytes.len() < expected {
+        return Err(format!("surface_mesh.fpsm: truncated ({} < {expected})", bytes.len()).into());
+    }
+    let mut off = 20usize;
+    let mut positions = Vec::with_capacity(nv);
+    for i in 0..nv {
+        let o = off + i * 12;
+        positions.push([f32_at(o)?, f32_at(o + 4)?, f32_at(o + 8)?]);
+    }
+    off += pos_bytes;
+    let normals: Vec<[f32; 3]> = if has_normals {
+        let mut v = Vec::with_capacity(nv);
+        for i in 0..nv {
+            let o = off + i * 12;
+            v.push([f32_at(o)?, f32_at(o + 4)?, f32_at(o + 8)?]);
+        }
+        off += nrm_bytes;
+        v
+    } else {
+        Vec::new()
+    };
+    let uvs: Vec<[f32; 2]> = if has_uvs {
+        let mut v = Vec::with_capacity(nv);
+        for i in 0..nv {
+            let o = off + i * 8;
+            v.push([f32_at(o)?, f32_at(o + 4)?]);
+        }
+        off += uv_bytes;
+        v
+    } else {
+        Vec::new()
+    };
+    let mut triangles = Vec::with_capacity(nt);
+    for i in 0..nt {
+        let o = off + i * 12;
+        let t = [u32_at(o), u32_at(o + 4), u32_at(o + 8)];
+        if t.iter().any(|&idx| idx as usize >= nv) {
+            return Err(format!("surface_mesh.fpsm: triangle {i} index out of range").into());
+        }
+        triangles.push(t);
+    }
+    Ok(SourceSurface {
+        positions,
+        triangles,
+        normals,
+        uvs,
+        ..Default::default()
+    })
+}
+
+fn json_escape_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{0008}' => out.push_str("\\b"),
+            '\u{000C}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn skip_json_ws(s: &str) -> &str {
+    s.trim_start_matches([' ', '\t', '\r', '\n'])
+}
+
+fn parse_json_string(s: &str) -> Option<(String, &str)> {
+    let body = s.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = body.char_indices();
+    let read_hex4 = |cs: &mut std::str::CharIndices<'_>| -> Option<u32> {
+        let mut hex = 0u32;
+        for _ in 0..4 {
+            let (_, h) = cs.next()?;
+            hex = (hex << 4) | h.to_digit(16)?;
+        }
+        Some(hex)
+    };
+    while let Some((idx, ch)) = chars.next() {
+        match ch {
+            '"' => return Some((out, &body[idx + 1..])),
+            '\\' => {
+                let (_, esc) = chars.next()?;
+                match esc {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000C}'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'u' => {
+                        let code = read_hex4(&mut chars)?;
+                        let scalar = if (0xD800..=0xDBFF).contains(&code) {
+                            let (_, slash) = chars.next()?;
+                            let (_, u_ch) = chars.next()?;
+                            if slash != '\\' || u_ch != 'u' {
+                                return None;
+                            }
+                            let low = read_hex4(&mut chars)?;
+                            if !(0xDC00..=0xDFFF).contains(&low) {
+                                return None;
+                            }
+                            0x10000 + (((code - 0xD800) << 10) | (low - 0xDC00))
+                        } else {
+                            code
+                        };
+                        out.push(char::from_u32(scalar)?);
+                    }
+                    _ => return None,
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+fn skip_json_value(s: &str) -> Option<&str> {
+    let s = skip_json_ws(s);
+    if s.starts_with('"') {
+        return parse_json_string(s).map(|(_, rest)| rest);
+    }
+    if s.starts_with('{') || s.starts_with('[') {
+        let mut depth = 0usize;
+        let mut in_str = false;
+        let mut escaped = false;
+        for (idx, ch) in s.char_indices() {
+            if in_str {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_str = true,
+                '{' | '[' => depth += 1,
+                '}' | ']' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(&s[idx + ch.len_utf8()..]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        return None;
+    }
+    let end = s
+        .find(|c: char| matches!(c, ' ' | '\t' | '\r' | '\n' | ',' | '}' | ']'))
+        .unwrap_or(s.len());
+    if end == 0 {
+        return None;
+    }
+    Some(&s[end..])
+}
+
+fn find_json_object_member<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
+    let mut s = skip_json_ws(obj).strip_prefix('{')?;
+    loop {
+        s = skip_json_ws(s);
+        if s.starts_with('}') {
+            return None;
+        }
+        let (k, rest) = parse_json_string(s)?;
+        let val_start = skip_json_ws(skip_json_ws(rest).strip_prefix(':')?);
+        if k == key {
+            return Some(val_start);
+        }
+        let after_val = skip_json_ws(skip_json_value(val_start)?);
+        s = after_val.strip_prefix(',')?;
+    }
+}
+
+fn parse_manifest_texture(manifest: &str, slot: &str) -> Option<String> {
+    let root = manifest.trim_start_matches('\u{feff}');
+    let textures_val = find_json_object_member(root, "textures")?;
+    let slot_val = find_json_object_member(textures_val, slot)?;
+    let (path, _) = parse_json_string(slot_val)?;
+    Some(path)
+}
+
+fn parse_json_u64(s: &str) -> Option<u64> {
+    let s = skip_json_ws(s);
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    if end == 0 {
+        return None;
+    }
+    s[..end].parse::<u64>().ok()
+}
+
+fn parse_json_object_array_slots(arr: &str) -> Vec<String> {
+    let mut slots = Vec::new();
+    let Some(mut s) = skip_json_ws(arr).strip_prefix('[') else {
+        return slots;
+    };
+    loop {
+        s = skip_json_ws(s);
+        if s.starts_with(']') || s.is_empty() {
+            break;
+        }
+        if let Some(slot_val) = find_json_object_member(s, "slot")
+            && let Some((slot, _)) = parse_json_string(slot_val)
+        {
+            slots.push(slot);
+        }
+        let Some(after) = skip_json_value(s) else {
+            break;
+        };
+        s = skip_json_ws(after);
+        if let Some(rest) = s.strip_prefix(',') {
+            s = rest;
+        } else {
+            break;
+        }
+    }
+    slots
+}
+
+fn reject_multi_material_surface(dir: &Path, manifest: Option<&str>) -> Result<(), String> {
+    const SLOTS: [&str; 3] = [
+        "baseColorTexture",
+        "normalTexture",
+        "metallicRoughnessTexture",
+    ];
+    if let Some(m) = manifest {
+        let root = m.trim_start_matches('\u{feff}');
+        if let Some(mc_val) = find_json_object_member(root, "material_count")
+            && let Some(mc) = parse_json_u64(mc_val)
+            && mc > 1
+        {
+            return Err(format!(
+                "multi-material surface assets are not supported for --bake-maps (material_count={mc}); merge or bake to a single material first"
+            ));
+        }
+        if let Some(tf_val) = find_json_object_member(root, "texture_files") {
+            let mut counts = std::collections::HashMap::<String, usize>::new();
+            for slot in parse_json_object_array_slots(tf_val) {
+                if SLOTS.contains(&slot.as_str()) {
+                    *counts.entry(slot).or_insert(0) += 1;
+                }
+            }
+            for slot in SLOTS {
+                if let Some(&n) = counts.get(slot)
+                    && n > 1
+                {
+                    return Err(format!(
+                        "multi-material surface assets are not supported for --bake-maps (slot '{slot}' has {n} textures); merge or bake to a single material first"
+                    ));
+                }
+            }
+        }
+    }
+    for slot in SLOTS {
+        for ext in ["png", "jpg", "jpeg", "webp"] {
+            let dup = dir.join(format!("{slot}_1.{ext}"));
+            if dup.exists() {
+                return Err(format!(
+                    "multi-material surface assets are not supported for --bake-maps (found {}); merge or bake to a single material first",
+                    dup.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolve_texture_path(
+    dir: &Path,
+    slot: &str,
+    manifest: Option<&str>,
+) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
+    let dir_canon = dir.canonicalize()?;
+    let candidate = manifest
+        .and_then(|m| parse_manifest_texture(m, slot))
+        .map(PathBuf::from)
+        .or_else(|| {
+            ["png", "jpg", "jpeg", "webp"]
+                .into_iter()
+                .map(|ext| PathBuf::from(format!("{slot}.{ext}")))
+                .find(|p| dir.join(p).exists())
+        });
+    let Some(path) = candidate else {
+        return Ok(None);
+    };
+    let resolved = if path.is_absolute() {
+        path
+    } else {
+        let joined = dir.join(&path);
+        // Accept legacy manifests that recorded a cwd-relative path already prefixed with `dir`.
+        if joined.exists() || !path.exists() {
+            joined
+        } else {
+            path
+        }
+    };
+    let canon = resolved.canonicalize()?;
+    if !canon.starts_with(&dir_canon) {
+        return Err(format!("texture path escapes surface-assets dir: {}", resolved.display()).into());
+    }
+    Ok(Some(canon))
+}
+
+fn load_texture_image(
+    dir: &Path,
+    slot: &str,
+    manifest: Option<&str>,
+) -> Result<Option<BakedImage>, Box<dyn std::error::Error>> {
+    let Some(canon) = resolve_texture_path(dir, slot, manifest)? else {
+        return Ok(None);
+    };
+    let img = image::open(&canon)?.to_rgba8();
+    Ok(Some(BakedImage {
+        width: img.width(),
+        height: img.height(),
+        rgba: img.into_raw(),
+    }))
+}
+
+fn read_surface_assets(dir: &Path) -> Result<SourceSurface, Box<dyn std::error::Error>> {
+    let mesh_path = dir.join("surface_mesh.fpsm");
+    let bytes = std::fs::read(&mesh_path)
+        .map_err(|e| format!("failed reading {}: {e}", mesh_path.display()))?;
+    let mut surface = read_fpsm(&bytes)?;
+    let manifest_path = dir.join("surface_assets.json");
+    let manifest = std::fs::read_to_string(&manifest_path).ok();
+    reject_multi_material_surface(dir, manifest.as_deref())?;
+    surface.albedo_rgba = load_texture_image(dir, "baseColorTexture", manifest.as_deref())?;
+    surface.normal_rgba = load_texture_image(dir, "normalTexture", manifest.as_deref())?;
+    surface.roughness_rgba = load_texture_image(dir, "metallicRoughnessTexture", manifest.as_deref())?;
+    Ok(surface)
+}
+
+/// Encode signed displacement (`0.01 mm` units, `i16`) as a lossless 16-bit grayscale PNG.
+///
+/// Mapping: `u16 = disp_i16 + 32768`, so `-327.68 mm` maps to `0`, `0.00 mm` maps to
+/// `32768`, and `+327.67 mm` maps to `65535`. Decode with `((u16 as i32) - 32768) * 0.01` mm.
+fn encode_disp16_l16(
+    disp_mm_i16: &[i16],
+    size: u32,
+) -> Result<image::ImageBuffer<Luma<u16>, Vec<u16>>, String> {
+    let total = (size as usize)
+        .checked_mul(size as usize)
+        .ok_or_else(|| "disp16 size overflow".to_string())?;
+    if disp_mm_i16.len() < total {
+        return Err(format!(
+            "disp16 buffer too short: {} < {total}",
+            disp_mm_i16.len()
+        ));
+    }
+    let pixels: Vec<u16> = disp_mm_i16[..total]
+        .iter()
+        .map(|&d| (i32::from(d) + 32_768) as u16)
+        .collect();
+    image::ImageBuffer::<Luma<u16>, Vec<u16>>::from_raw(size, size, pixels)
+        .ok_or_else(|| format!("invalid L16 image buffer for {size}x{size}"))
+}
+
+fn save_baked_png(img: &BakedImage, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let out = RgbaImage::from_raw(img.width, img.height, img.rgba.clone())
+        .ok_or_else(|| format!("invalid RGBA buffer for {}", path.display()))?;
+    out.save(path)?;
+    Ok(())
+}
+
+fn jacobi_sym4(mut a: [[f64; 4]; 4]) -> ([f64; 4], [[f64; 4]; 4]) {
+    let mut v = [[0.0f64; 4]; 4];
+    for i in 0..4 {
+        v[i][i] = 1.0;
+    }
+    for _ in 0..64 {
+        let (mut p, mut q, mut max_off) = (0usize, 1usize, 0.0f64);
+        for i in 0..4 {
+            for j in (i + 1)..4 {
+                if a[i][j].abs() > max_off {
+                    max_off = a[i][j].abs();
+                    p = i;
+                    q = j;
+                }
+            }
+        }
+        if max_off < 1e-15 {
+            break;
+        }
+        let diff = a[q][q] - a[p][p];
+        let t = if a[p][q].abs() < diff.abs() * 1e-18 {
+            a[p][q] / diff
+        } else {
+            let phi = diff / (2.0 * a[p][q]);
+            let root = (phi * phi + 1.0).sqrt();
+            if phi >= 0.0 {
+                1.0 / (phi + root)
+            } else {
+                -1.0 / (-phi + root)
+            }
+        };
+        let c = (1.0 + t * t).sqrt().recip();
+        let s = t * c;
+        let (app, aqq, apq) = (a[p][p], a[q][q], a[p][q]);
+        a[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq;
+        a[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq;
+        a[p][q] = 0.0;
+        a[q][p] = 0.0;
+        for k in 0..4 {
+            if k != p && k != q {
+                let (akp, akq) = (a[k][p], a[k][q]);
+                a[k][p] = c * akp - s * akq;
+                a[p][k] = a[k][p];
+                a[k][q] = s * akp + c * akq;
+                a[q][k] = a[k][q];
+            }
+            let (vkp, vkq) = (v[k][p], v[k][q]);
+            v[k][p] = c * vkp - s * vkq;
+            v[k][q] = s * vkp + c * vkq;
+        }
+    }
+    ([a[0][0], a[1][1], a[2][2], a[3][3]], v)
+}
+
+fn quat_rotate(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+    let (w, x, y, z) = (q[0], q[1], q[2], q[3]);
+    let tx = 2.0 * (y * v[2] - z * v[1]);
+    let ty = 2.0 * (z * v[0] - x * v[2]);
+    let tz = 2.0 * (x * v[1] - y * v[0]);
+    [
+        v[0] + w * tx + (y * tz - z * ty),
+        v[1] + w * ty + (z * tx - x * tz),
+        v[2] + w * tz + (x * ty - y * tx),
+    ]
+}
+
+fn similarity_transform(src: &[[f32; 3]], dst: &[[f32; 3]]) -> Option<(f64, [f64; 4], [f64; 3])> {
+    if src.len() != dst.len() || src.len() < 3 {
+        return None;
+    }
+    let step = (src.len() / 2048).max(1);
+    let (mut mp, mut mq) = ([0.0f64; 3], [0.0f64; 3]);
+    let mut count = 0.0f64;
+    for i in (0..src.len()).step_by(step) {
+        for k in 0..3 {
+            mp[k] += f64::from(src[i][k]);
+            mq[k] += f64::from(dst[i][k]);
+        }
+        count += 1.0;
+    }
+    for k in 0..3 {
+        mp[k] /= count;
+        mq[k] /= count;
+    }
+    let mut s = [[0.0f64; 3]; 3];
+    let mut p_var = 0.0f64;
+    for i in (0..src.len()).step_by(step) {
+        let dp = [
+            f64::from(src[i][0]) - mp[0],
+            f64::from(src[i][1]) - mp[1],
+            f64::from(src[i][2]) - mp[2],
+        ];
+        let dq = [
+            f64::from(dst[i][0]) - mq[0],
+            f64::from(dst[i][1]) - mq[1],
+            f64::from(dst[i][2]) - mq[2],
+        ];
+        p_var += dp[0] * dp[0] + dp[1] * dp[1] + dp[2] * dp[2];
+        for r in 0..3 {
+            for c in 0..3 {
+                s[r][c] += dp[r] * dq[c];
+            }
+        }
+    }
+    if p_var <= 1e-18 {
+        return None;
+    }
+    let n_mat = [
+        [s[0][0] + s[1][1] + s[2][2], s[1][2] - s[2][1], s[2][0] - s[0][2], s[0][1] - s[1][0]],
+        [s[1][2] - s[2][1], s[0][0] - s[1][1] - s[2][2], s[0][1] + s[1][0], s[2][0] + s[0][2]],
+        [s[2][0] - s[0][2], s[0][1] + s[1][0], -s[0][0] + s[1][1] - s[2][2], s[1][2] + s[2][1]],
+        [s[0][1] - s[1][0], s[2][0] + s[0][2], s[1][2] + s[2][1], -s[0][0] - s[1][1] + s[2][2]],
+    ];
+    let (evals, evecs) = jacobi_sym4(n_mat);
+    let best = (0..4).max_by(|&a, &b| evals[a].total_cmp(&evals[b])).unwrap_or(0);
+    let mut q = [evecs[0][best], evecs[1][best], evecs[2][best], evecs[3][best]];
+    let ql = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt().max(1e-18);
+    for c in &mut q {
+        *c /= ql;
+    }
+    let mut cross = 0.0f64;
+    for i in (0..src.len()).step_by(step) {
+        let dp = [
+            f64::from(src[i][0]) - mp[0],
+            f64::from(src[i][1]) - mp[1],
+            f64::from(src[i][2]) - mp[2],
+        ];
+        let dq = [
+            f64::from(dst[i][0]) - mq[0],
+            f64::from(dst[i][1]) - mq[1],
+            f64::from(dst[i][2]) - mq[2],
+        ];
+        let rp = quat_rotate(q, dp);
+        cross += rp[0] * dq[0] + rp[1] * dq[1] + rp[2] * dq[2];
+    }
+    if !cross.is_finite() || !p_var.is_finite() || cross <= 1e-12 {
+        return None;
+    }
+    let scale = cross / p_var;
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let rmp = quat_rotate(q, mp);
+    let t = [mq[0] - scale * rmp[0], mq[1] - scale * rmp[1], mq[2] - scale * rmp[2]];
+    if !t.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    Some((scale, q, t))
+}
+
+fn align_surface_to_body_fit(
+    surface: &mut SourceSurface,
+    raw_fit_positions: &[[f32; 3]],
+    aligned_fit_positions: &[[f32; 3]],
+    height_m: Option<f32>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let apply_xf = |surface: &mut SourceSurface, scale: f64, q: [f64; 4], t: [f64; 3]| {
+        for p in &mut surface.positions {
+            let rp = quat_rotate(q, [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]);
+            *p = [
+                (scale * rp[0] + t[0]) as f32,
+                (scale * rp[1] + t[1]) as f32,
+                (scale * rp[2] + t[2]) as f32,
+            ];
+        }
+        for n in &mut surface.normals {
+            let rn = quat_rotate(q, [f64::from(n[0]), f64::from(n[1]), f64::from(n[2])]);
+            let l = (rn[0] * rn[0] + rn[1] * rn[1] + rn[2] * rn[2]).sqrt().max(1e-12);
+            *n = [(rn[0] / l) as f32, (rn[1] / l) as f32, (rn[2] / l) as f32];
+        }
+    };
+
+    if surface.positions.len() == raw_fit_positions.len()
+        && raw_fit_positions.len() == aligned_fit_positions.len()
+        && let Some((scale, q, t)) = similarity_transform(raw_fit_positions, aligned_fit_positions)
+    {
+        apply_xf(surface, scale, q, t);
+        return Ok(());
+    }
+
+    let (aligned, _) = align(
+        &FitMesh {
+            positions: surface.positions.clone(),
+            triangles: surface.triangles.clone(),
+        },
+        height_m,
+    )?;
+    let prof = Profile::measure(&aligned.positions, &aligned.triangles);
+    let mut dst = aligned.positions;
+    for p in &mut dst {
+        p[2] -= prof.mid_z;
+    }
+    if let Some((scale, q, t)) = similarity_transform(&surface.positions, &dst) {
+        apply_xf(surface, scale, q, t);
+    } else {
+        surface.positions = dst;
+        surface.normals.clear();
+    }
+    Ok(())
+}
+
 /// Numbers only, for batch summaries.
-fn json(f: &BodyFit, phys_json: &str) -> String {
+fn json(f: &BodyFit, phys_json: &str, bake_json: Option<&str>) -> String {
     let pairs = |v: &[(&str, f32)]| {
         v.iter()
-            .map(|(n, x)| format!("{n:?}: {x:.3}"))
+            .map(|(n, x)| format!("{}: {x:.3}", json_escape_str(n)))
             .collect::<Vec<_>>()
             .join(", ")
     };
     let sliders = BodyArea::ALL
         .iter()
-        .map(|a| format!("{:?}: {:.3}", a.name(), f.preset.shape.get(*a)))
+        .map(|a| format!("{}: {:.3}", json_escape_str(a.name()), f.preset.shape.get(*a)))
         .collect::<Vec<_>>()
         .join(", ");
     let scan = f.preset.scan.map_or(String::new(), |c| {
@@ -683,9 +1536,10 @@ fn json(f: &BodyFit, phys_json: &str) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     });
+    let bake_field = bake_json.map_or(String::new(), |b| format!(", \"bake\": {b}"));
     format!(
-        "{{\"name\": {:?}, \"sex\": {:.3}, \"height_m\": {:.3}, \"mass_kg\": {:.1}, \"rms_cm\": {:.3}, \"start_rms_cm\": {:.3}, \"model\": {{{}}}, \"ours\": {{{}}}, \"gaps\": {{{}}}, \"at_limit\": [{}], \"sliders\": {{{}}}, \"scan\": [{}], \"physiology\": {phys_json}}}\n",
-        f.preset.name,
+        "{{\"name\": {}, \"sex\": {:.3}, \"height_m\": {:.3}, \"mass_kg\": {:.1}, \"rms_cm\": {:.3}, \"start_rms_cm\": {:.3}, \"model\": {{{}}}, \"ours\": {{{}}}, \"gaps\": {{{}}}, \"at_limit\": [{}], \"sliders\": {{{}}}, \"scan\": [{}], \"physiology\": {phys_json}{bake_field}}}\n",
+        json_escape_str(&f.preset.name),
         f.preset.sex,
         f.preset.height_m,
         f.preset.mass_kg,
@@ -696,7 +1550,7 @@ fn json(f: &BodyFit, phys_json: &str) -> String {
         pairs(&f.gaps),
         f.at_limit
             .iter()
-            .map(|s| format!("{s:?}"))
+            .map(|s| json_escape_str(s))
             .collect::<Vec<_>>()
             .join(", "),
         sliders,
