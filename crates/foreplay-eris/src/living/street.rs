@@ -110,6 +110,13 @@ impl Car {
         }
     }
 
+    /// Current road edge index the car is driving on, if its route leg is valid.
+    #[inline]
+    #[must_use]
+    pub fn current_road(&self) -> Option<u32> {
+        self.legs.get(self.leg).map(|l| l.road)
+    }
+
     fn lane(&self, leg: usize) -> Option<Lane> {
         self.legs.get(leg).map(|l| (l.road, l.s1 >= l.s0))
     }
@@ -247,6 +254,14 @@ impl Street {
             .iter()
             .find(|c| c.id == id)
             .map(|c| place(land, c))
+    }
+
+    /// Zero-allocation `O(C)` iterator over `(car_id, road_edge)` for all active cars.
+    #[inline]
+    pub fn iter_car_roads(&self) -> impl Iterator<Item = (Id, u32)> + '_ {
+        self.cars
+            .iter()
+            .filter_map(|c| c.current_road().map(|road| (c.id, road)))
     }
 
     /// Takes the place of a car from a real car model: metres moved on along its way and its speed.

@@ -2,23 +2,145 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Moonshot 4 — **Acoustic Gossip Bridge** (`TownMedia` → zero-alloc voice packet).
+//! Moonshot 4 — **Acoustic Gossip Bridge** (`TownMedia` → zero-alloc voice packet)
+//! & **Closed-Loop Inverse-Square Crowd Acoustics** (`CrowdAcousticProfile`).
 //!
 //! Matches `foreplay-audio::VoiceEffort::range_m()` (`Whisper=8 m`,
-//! `Conversational=45 m`, `Shouting=90 m`, `Sung=80 m`) with zero cross-crate
-//! dependency, zero heap allocs, UTF-8 safe headline bytes, canonical `0..=14`
-//! viseme hints, and `barge_in` suppressed for debunked negative alerts.
+//! `Conversational=45 m`, `Shouting=90 m`, `Sung=80 m`) and
+//! `foreplay-audio::CrowdMoodHistogram` with zero cross-crate dependency,
+//! zero heap allocs, UTF-8 safe headline bytes, canonical `0..=14` viseme
+//! hints, `barge_in` suppressed for debunked negative alerts, and inverse-square
+//! SPL masking against live town crowd & traffic noise.
 
 use std::cmp::Ordering;
 
+use super::culture_field::DualCultureField;
 use super::media::{ActiveMeme, MAX_ACTIVE_MEMES, MemeKind, TownMedia};
+use crate::acoustic::{
+    ALERT_AUDIBILITY_THRESHOLD, CONVERSATION_DB_SPL, DEFAULT_AMBIENT_DB, SHOUT_DB_SPL,
+    SUNG_DB_SPL, WHISPER_DB_SPL, audibility, hearing_range_m,
+};
 
 /// Fixed per-town voice staging capacity matching [`MAX_ACTIVE_MEMES`].
 pub const ACOUSTIC_RING_CAP: usize = 32;
 
 const SEEN_RING_CAP: usize = 64;
+const MAX_CROWD_DISTANCE_M: f32 = 2_000.0;
+const MAX_CROWD_AMBIENT_DB: f32 = 82.0;
 
 const _: () = assert!(ACOUSTIC_RING_CAP == MAX_ACTIVE_MEMES);
+
+#[inline]
+fn finite_or_zero(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+/// Closed-loop crowd mood and ambient sound-pressure summary for a town.
+///
+/// Field-for-field compatible with `foreplay-audio::CrowdMoodHistogram`
+/// (first 7 fields) plus the closed-loop inverse-square `ambient_db_spl`
+/// noise floor in `DEFAULT_AMBIENT_DB..=82.0`, with zero cross-crate coupling.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct CrowdAcousticProfile {
+    /// Total people contributing incoherent acoustic energy.
+    pub total_people: u32,
+    /// Happy / cheerful / laughing energy weight (`0.0..=1.0`).
+    pub happy: f32,
+    /// Angry / agitated / shouting energy weight (`0.0..=1.0`).
+    pub angry: f32,
+    /// Panic / fleeing / screaming energy weight (`0.0..=1.0`).
+    pub panic: f32,
+    /// Mourning / subdued / hushed energy weight (`0.0..=1.0`).
+    pub mourn: f32,
+    /// Spatial crowd packing density (`0.0..=1.0`).
+    pub density: f32,
+    /// Effective distance from the listener to the crowd centroid (`0.0..=2000.0` m).
+    pub distance_m: f32,
+    /// Closed-loop inverse-square ambient noise floor (`DEFAULT_AMBIENT_DB..=82.0` dB SPL).
+    pub ambient_db_spl: f32,
+}
+
+const _: () = assert!(std::mem::size_of::<CrowdAcousticProfile>() == 32);
+
+/// Derives a closed-loop [`CrowdAcousticProfile`] (mood histogram + inverse-square
+/// `ambient_db_spl` floor) from a town's [`DualCultureField`], mean road congestion,
+/// live `barge_in` count, population, and listener distance.
+///
+/// Sanitizes all non-finite inputs (`NaN`/`±inf`): invalid mood or congestion
+/// values become `0.0`, while non-finite `distance_m` clamps to `2_000.0` m
+/// (matching `foreplay-audio::CrowdMoodHistogram::sanitize`).
+#[must_use]
+pub fn town_crowd_acoustic_profile(
+    dual: &DualCultureField,
+    mean_congestion: f32,
+    barge_in_count: u32,
+    total_people: u32,
+    distance_m: f32,
+) -> CrowdAcousticProfile {
+    let raw_cong = finite_or_zero(mean_congestion);
+    let cong = if raw_cong > 0.0 { raw_cong.min(1.0) } else { 0.0 };
+    let dist = if distance_m.is_finite() {
+        let clamped = distance_m.clamp(0.0, MAX_CROWD_DISTANCE_M);
+        if clamped == 0.0 { 0.0 } else { clamped }
+    } else {
+        MAX_CROWD_DISTANCE_M
+    };
+
+    let raw_c0 = finite_or_zero(dual.channels[0]);
+    let c0 = if raw_c0 > 0.0 { raw_c0.min(1.0) } else { 0.0 };
+    let c1 = finite_or_zero(dual.channels[1]);
+    let c2 = finite_or_zero(dual.channels[2]);
+    let c3 = finite_or_zero(dual.channels[3]);
+    let c4 = finite_or_zero(dual.channels[4]);
+
+    let pos_sum = f64::from(c1) + f64::from(c2) + f64::from(c3);
+    let pos_social = if pos_sum > 0.0 {
+        pos_sum.min(1.0) as f32
+    } else {
+        0.0
+    };
+    let backlash = if c4 < 0.0 { (-c4).min(1.0) } else { 0.0 };
+    let alert_pressure =
+        ((barge_in_count as f32 / 4.0) + dual.interrupt_ratio() * 0.5).clamp(0.0, 1.0);
+
+    let happy =
+        (pos_social * (1.0 - 0.5 * backlash) * (1.0 - 0.5 * alert_pressure)).clamp(0.0, 1.0);
+    let angry = (backlash * 0.75 + cong * 0.35).clamp(0.0, 1.0);
+    let panic = (alert_pressure * 0.65 + c0 * 0.45 + cong * 0.25).clamp(0.0, 1.0);
+    let mourn = (backlash * 0.40 * (1.0 - alert_pressure * 0.5)).clamp(0.0, 1.0);
+    let density = ((total_people as f32 / 1_000.0).sqrt().clamp(0.0, 1.0)
+        * (0.65 + 0.35 * cong))
+        .clamp(0.0, 1.0);
+
+    let ambient_db_spl = if total_people == 0 && cong == 0.0 && barge_in_count == 0 {
+        DEFAULT_AMBIENT_DB
+    } else {
+        let crowd_base = if total_people > 0 {
+            42.0 + 10.0 * (total_people as f32).log10()
+                + 14.0 * panic
+                + 10.0 * angry
+                + 5.0 * happy
+        } else {
+            DEFAULT_AMBIENT_DB
+        };
+        let traffic_db = DEFAULT_AMBIENT_DB + 26.0 * cong;
+        let source_at_d =
+            crowd_base.max(traffic_db) - 20.0 * dist.max(1.0).log10() + 12.0 * density;
+        source_at_d.clamp(DEFAULT_AMBIENT_DB, MAX_CROWD_AMBIENT_DB)
+    };
+
+    CrowdAcousticProfile {
+        total_people,
+        happy,
+        angry,
+        panic,
+        mourn,
+        density,
+        distance_m: dist,
+        ambient_db_spl,
+    }
+}
 
 const EMPTY_BROADCAST: AcousticBroadcast = AcousticBroadcast {
     meme_id: 0,
@@ -47,6 +169,8 @@ pub struct AcousticBroadcast {
     /// Deterministic `0..=14` mouth-animation starter hints for instant lip-lock.
     pub viseme_hints: [u8; 8],
 }
+
+const _: () = assert!(std::mem::size_of::<AcousticBroadcast>() == 120);
 
 impl AcousticBroadcast {
     /// Builds a zero-alloc voice packet from an [`ActiveMeme`].
@@ -87,6 +211,48 @@ impl AcousticBroadcast {
             len -= 1;
         }
         std::str::from_utf8(&self.headline_bytes[..len]).unwrap_or("")
+    }
+
+    /// Acoustic source level at 1 metre (dB SPL) mapped from `effort_code`.
+    #[inline]
+    #[must_use]
+    pub const fn db_spl_1m(&self) -> f32 {
+        match self.effort_code {
+            0 => WHISPER_DB_SPL,
+            1 => CONVERSATION_DB_SPL,
+            2 => SHOUT_DB_SPL,
+            3 => SUNG_DB_SPL,
+            _ => CONVERSATION_DB_SPL,
+        }
+    }
+
+    /// Inverse-square hearing range (metres) where SNR reaches `0 dB` against
+    /// `crowd_ambient_db`, subtracting `WALL_OCCLUSION_DB` (`18 dB`) when occluded.
+    #[inline]
+    #[must_use]
+    pub fn effective_range_m(&self, occluded: bool, crowd_ambient_db: f32) -> f32 {
+        hearing_range_m(self.db_spl_1m(), occluded, crowd_ambient_db)
+    }
+
+    /// Smooth perceptual audibility in `[0.0, 1.0]` at `distance_m` against
+    /// `crowd_ambient_db`, subtracting `WALL_OCCLUSION_DB` (`18 dB`) when occluded.
+    #[inline]
+    #[must_use]
+    pub fn audibility_at(&self, distance_m: f32, occluded: bool, crowd_ambient_db: f32) -> f32 {
+        audibility(self.db_spl_1m(), distance_m, occluded, crowd_ambient_db)
+    }
+
+    /// Returns `true` when this broadcast reaches [`ALERT_AUDIBILITY_THRESHOLD`]
+    /// (`0.35`) at `distance_m` against `crowd_ambient_db`.
+    #[inline]
+    #[must_use]
+    pub fn alerts_listener_at(
+        &self,
+        distance_m: f32,
+        occluded: bool,
+        crowd_ambient_db: f32,
+    ) -> bool {
+        self.audibility_at(distance_m, occluded, crowd_ambient_db) >= ALERT_AUDIBILITY_THRESHOLD
     }
 }
 
@@ -334,6 +500,59 @@ impl AcousticRing {
         }
         self.len = remaining;
         count
+    }
+
+    /// Copies every queued packet with
+    /// [`AcousticBroadcast::alerts_listener_at`]`(distance_m, occluded, crowd_ambient_db)`
+    /// into `out` in priority order, clearing `out`'s previously queued packets
+    /// while preserving `out`'s `seen_ids` dedup history. Zero heap allocations.
+    pub fn filter_audible(
+        &self,
+        distance_m: f32,
+        occluded: bool,
+        crowd_ambient_db: f32,
+        out: &mut AcousticRing,
+    ) -> usize {
+        out.clear();
+        if self.len == 0 || !distance_m.is_finite() || !crowd_ambient_db.is_finite() {
+            return 0;
+        }
+        if self.len <= 4 {
+            let mut n = 0usize;
+            for &pkt in self.as_slice() {
+                if pkt.alerts_listener_at(distance_m, occluded, crowd_ambient_db) {
+                    out.slots[n] = pkt;
+                    n += 1;
+                }
+            }
+            out.len = n;
+            return n;
+        }
+        let pass = [
+            audibility(WHISPER_DB_SPL, distance_m, occluded, crowd_ambient_db)
+                >= ALERT_AUDIBILITY_THRESHOLD,
+            audibility(CONVERSATION_DB_SPL, distance_m, occluded, crowd_ambient_db)
+                >= ALERT_AUDIBILITY_THRESHOLD,
+            audibility(SHOUT_DB_SPL, distance_m, occluded, crowd_ambient_db)
+                >= ALERT_AUDIBILITY_THRESHOLD,
+            audibility(SUNG_DB_SPL, distance_m, occluded, crowd_ambient_db)
+                >= ALERT_AUDIBILITY_THRESHOLD,
+        ];
+        let mut n = 0usize;
+        for &pkt in self.as_slice() {
+            let idx = match pkt.effort_code {
+                0 => 0,
+                2 => 2,
+                3 => 3,
+                _ => 1,
+            };
+            if pass[idx] {
+                out.slots[n] = pkt;
+                n += 1;
+            }
+        }
+        out.len = n;
+        n
     }
 }
 

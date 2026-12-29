@@ -6,6 +6,7 @@
 
 - **v1 (6 symbols, preserved unchanged):** `eris_cartridge_new`, `eris_cartridge_free`, `eris_cartridge_step_hour`, `eris_cartridge_report_crash`, `eris_cartridge_checksum`, `eris_culture_eval_8`.
 - **v2 (15 symbols, explicit `int32_t` status codes):** `eris_cartridge_create_v2`, `eris_cartridge_step_hour_v2`, `eris_cartridge_report_crash_v2`, `eris_cartridge_report_road_block`, `eris_cartridge_report_supply_shortage`, `eris_cartridge_apply_reality_check`, `eris_cartridge_checksum_v2`, `eris_cartridge_edge_count`, `eris_cartridge_edge_congestion`, `eris_cartridge_delayed_units`, `eris_cartridge_ledger_delta_cents`, `eris_cartridge_active_meme_count`, `eris_cartridge_active_meme_id`, `eris_cartridge_active_meme_headline`, `eris_cartridge_culture_field_for_town`.
+- **v3 (5 symbols, exact dual-culture & closed-loop crowd acoustics — 26 exports total):** `eris_cartridge_dual_culture_for_town`, `eris_dual_culture_eval_5`, `eris_dual_culture_eval_traits`, `eris_cartridge_town_ambient_db`, `eris_cartridge_barge_in_count`.
 
 ### Constants & Status Codes
 
@@ -13,6 +14,8 @@
 |---|---|---|
 | `ERIS_MAX_CARTRIDGE_EDGES` | `1000000u` | Allocation cap preventing `isize::MAX` overflow (`wasm32`) / OOM |
 | `ERIS_CULTURE_AXES` | `8u` | Lanes in a town's 32-byte `CultureField` vector |
+| `ERIS_DUAL_CULTURE_LANES` | `8u` | Channels in a town's 32-byte `DualCultureField` vector |
+| `ERIS_DUAL_PROFILE_LANES` | `5u` | Trait-profile lanes read by `eris_dual_culture_eval_5` / `eris_dual_culture_eval_traits` |
 | `ERIS_OK` | `0` | Success |
 | `ERIS_ERR_NULL` | `-1` | Required pointer argument was `NULL` |
 | `ERIS_ERR_INVALID_EDGES` | `-2` | `edges == 0` or `edges > ERIS_MAX_CARTRIDGE_EDGES` |
@@ -20,17 +23,18 @@
 | `ERIS_ERR_INVALID_TOWN` | `-4` | Town ID out of bounds |
 | `ERIS_ERR_BUFFER_TOO_SMALL` | `-5` | Headline buffer smaller than `*out_len` |
 | `ERIS_ERR_NOT_FOUND` | `-6` | Requested meme ID or index does not exist |
-| `ERIS_ERR_INVALID_VALUE` | `-7` | Invalid numeric input (e.g. non-finite `contradiction`) |
+| `ERIS_ERR_INVALID_VALUE` | `-7` | Invalid numeric input (e.g. non-finite `contradiction` or `distance_m`) |
 | `ERIS_ERR_PANIC` | `-8` | Internal Rust panic caught at the FFI firewall |
 
 ## Safety & Contract Rules
 
 1. **Thread safety:** Externally synchronized. No internal mutexes exist. Calls taking `ErisCityCartridge *` require exclusive access; calls taking `const ErisCityCartridge *` may run concurrently only when no writer is active.
 2. **Allocator match:** Release every non-`NULL` handle from `eris_cartridge_new` or `eris_cartridge_create_v2` via `eris_cartridge_free` at most once. Do not call `free()` or `delete` on it.
-3. **Panic firewall:** All v2 functions wrap execution in `catch_unwind(AssertUnwindSafe(...))` and return `ERIS_ERR_PANIC` rather than unwinding across `extern "C"`.
+3. **Panic firewall:** All v2 and v3 status-returning functions wrap execution in `catch_unwind(AssertUnwindSafe(...))` and return `ERIS_ERR_PANIC` rather than unwinding across `extern "C"`.
 4. **UTF-8 headline buffers:** `eris_cartridge_active_meme_headline` writes raw UTF-8 bytes without guaranteeing a trailing NUL byte. Always trust `*out_len`. On `ERIS_ERR_BUFFER_TOO_SMALL`, `*out_len` holds the required byte length for retry.
-5. **Unaligned / overlapping pointers:** `eris_culture_eval_8` uses unaligned loads (`read_unaligned`), so `axes` and `weights` may be unaligned or overlap (including pointing to the same array).
+5. **Unaligned / overlapping pointers & compact dual-culture buffers:** `eris_culture_eval_8` reads 8 `float` lanes and `eris_dual_culture_eval_5` / `eris_dual_culture_eval_traits` read only the first `ERIS_DUAL_PROFILE_LANES` (5) `float` lanes via `read_unaligned`. Callers may pass unaligned or overlapping pointers (including pointing to the same array), and may pass either a full 8-float `DualCultureField` buffer from `eris_cartridge_dual_culture_for_town` or a compact 5-float buffer. All v2/v3 scalar and vector readbacks write via `write_unaligned`.
 6. **Ledger delta precision:** `eris_cartridge_ledger_delta_cents` computes the sum in `i128` and saturates to `INT64_MIN..=INT64_MAX` (exact for all realistic ledgers).
+7. **Closed-loop acoustics & barge-in:** `eris_cartridge_town_ambient_db` rejects non-finite `distance_m` (`NaN`/`±inf`) with `ERIS_ERR_INVALID_VALUE` and returns the town's closed-loop crowd noise floor (`ambient_db_spl`). `eris_cartridge_barge_in_count` counts live, non-debunked breaking alerts (`kind.is_interrupt() && sentiment.is_finite() && sentiment >= 0.0`).
 
 ## Minimal C11 Host Example
 
@@ -51,8 +55,16 @@ int main(void) {
 
     uint64_t checksum = 0u;
     float axes[ERIS_CULTURE_AXES] = {0.0f};
+    float dual[ERIS_DUAL_CULTURE_LANES] = {0.0f};
+    float ambient_db = 0.0f;
+    uint32_t barge_ins = 0u;
     eris_cartridge_checksum_v2(city, &checksum);
     eris_cartridge_culture_field_for_town(city, 0u, axes);
+    eris_cartridge_dual_culture_for_town(city, 0u, dual);
+    eris_cartridge_town_ambient_db(city, 0u, 500u, 10.0f, &ambient_db);
+    eris_cartridge_barge_in_count(city, 0u, &barge_ins);
+    float affinity = eris_dual_culture_eval_traits(dual, 64u, 180u, 120u, 200u);
+    (void)affinity;
 
     uint8_t headline[256];
     size_t len = 0u;
@@ -110,6 +122,10 @@ Pair the artifact with `crates/foreplay-eris/include/foreplay_eris_society.h`. O
 - Header drift check + strict C11/C++17 syntax test:
   ```sh
   cargo test -p foreplay-eris --test c_abi_header_smoke
+  ```
+- Full v2 + v3 C-ABI contract tests:
+  ```sh
+  cargo test -p foreplay-eris --test cartridge_v2_abi --test cartridge_v3_abi
   ```
 - Direct compiler check without Cargo:
   ```sh

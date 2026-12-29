@@ -2,11 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Zero-edit adapter uniting [`crate::living::World`] with [`crate::society`].
+//! Adapter uniting [`crate::living::World`] with [`crate::society`].
 //!
 //! `living::World` retains single ownership of people, cash, streets, and cars:
-//! this module requires zero edits to `src/living/*`, adds `0 B` to
-//! `living::Person`, and is 100% safe Rust.
+//! live car projection runs in pure `O(C)` time with zero allocations via
+//! [`crate::living::street::Street::iter_car_roads`], adds `0 B` to
+//! `living::Person`, `living::street::Car`, and `living::street::Street`, and
+//! is 100% safe Rust.
 
 use std::collections::VecDeque;
 
@@ -345,8 +347,19 @@ impl LivingLandRoadGraph {
         self.lengths_m.len()
     }
 
+    /// Returns the nearest road edge to `pos` in amortized `O(1)` time using the
+    /// prebuilt spatial grid, matching [`LivingBodyBridge::focus_from_world_pos`]
+    /// identically (returning `None` on empty land or non-finite coordinates).
+    #[must_use]
+    pub fn nearest_road(&self, land: &Land, pos: Vec2) -> Option<u32> {
+        self.grid.nearest(land, pos)
+    }
+
     /// Projects live cars (`world.street.cars`) and active street danger/scars
     /// (`world.streets`) onto `society.traffic.edges` without mutating `world`.
+    ///
+    /// Live car projection runs in pure `O(C)` time with zero allocations via
+    /// [`crate::living::street::Street::iter_car_roads`].
     ///
     /// Calling `sync_world` repeatedly on the same `World` is idempotent:
     /// `edge.vehicles` is replaced from `world.street.cars` and `edge.bad_hours`
@@ -356,17 +369,8 @@ impl LivingLandRoadGraph {
             edge.vehicles = 0;
         }
 
-        // Note: `living::street::Street::place_of` performs an O(C) lookup because
-        // `Car::legs` is private under the zero-edit `src/living/*` rule; road
-        // matching itself uses `self.grid` for amortized O(1) exact lookup.
         let mut synced_cars = 0usize;
-        for car in &world.street.cars {
-            let Some((pos, _)) = world.street.place_of(car.id, &world.land) else {
-                continue;
-            };
-            let Some(road_edge) = self.grid.nearest(&world.land, pos) else {
-                continue;
-            };
+        for (_car_id, road_edge) in world.street.iter_car_roads() {
             if let Some(edge) = society.traffic.edges.get_mut(road_edge as usize) {
                 edge.vehicles = edge.vehicles.saturating_add(1);
                 synced_cars += 1;
