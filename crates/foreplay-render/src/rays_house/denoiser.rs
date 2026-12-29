@@ -5564,16 +5564,22 @@ impl PortraitSurfaceGuide {
         }
     }
 
-    /// Convert a canonical 64-byte [`RaysHouseSurface`] (world-space shading normal) plus a
-    /// right-handed camera basis (`cam_right`, `cam_up`, `cam_fwd` in world space, where the
-    /// camera looks along `cam_fwd` so camera-space `+Z = -cam_fwd` points toward the viewer)
-    /// and extra portrait flags into a compact 16-byte [`PortraitSurfaceGuide`].
+    /// Convert a canonical 64-byte [`RaysHouseSurface`] (world-space hit position, ray distance,
+    /// and world-space shading normal) plus camera origin and right-handed camera basis
+    /// (`cam_origin`, `cam_right`, `cam_up`, `cam_fwd` in world space, where the camera looks
+    /// along `cam_fwd` so camera-space `+Z = -cam_fwd` points toward the viewer) and extra
+    /// portrait flags into a compact 16-byte [`PortraitSurfaceGuide`].
     ///
-    /// Automatically bridges [`SURFACE_FLAG_SSS_SKIN`] -> [`PORTRAIT_FLAG_SKIN`] and
+    /// Converts ray-hit distance into planar camera-space linear view depth
+    /// `view_z = dot(pos - cam_origin, normalize(cam_fwd))` so flat off-axis planes keep
+    /// uniform depth without radial crevice-AO artifacts, while preserving `-1.0` for sky/miss
+    /// (`pos_depth[3] < 0.0`, non-finite, or `view_z <= 0.0`). Automatically bridges
+    /// [`SURFACE_FLAG_SSS_SKIN`] -> [`PORTRAIT_FLAG_SKIN`] and
     /// [`SURFACE_FLAG_LOCKED_TEXT_OR_UI`] -> [`PORTRAIT_FLAG_LOCKED_TEXT`].
     #[must_use]
     pub fn from_surface(
         s: &RaysHouseSurface,
+        cam_origin: [f32; 3],
         cam_right: [f32; 3],
         cam_up: [f32; 3],
         cam_fwd: [f32; 3],
@@ -5609,9 +5615,21 @@ impl PortraitSurfaceGuide {
         } else {
             Vec3::Z
         };
+        let view_z = if s.pos_depth[3].is_finite() && s.pos_depth[3] >= 0.0 {
+            let origin = Vec3::from_array(cam_origin);
+            let pos = Vec3::new(s.pos_depth[0], s.pos_depth[1], s.pos_depth[2]);
+            if origin.is_finite() && pos.is_finite() {
+                let z = (pos - origin).dot(f);
+                if z.is_finite() && z > 0.0 { z } else { -1.0 }
+            } else {
+                -1.0
+            }
+        } else {
+            -1.0
+        };
         Self::new(
             n_cam,
-            s.pos_depth[3],
+            view_z,
             [s.albedo_metallic[0], s.albedo_metallic[1], s.albedo_metallic[2]],
             s.normal_roughness[3],
             flags,
@@ -8263,23 +8281,26 @@ mod tests {
     fn portrait_realism_from_surface_transforms_world_normal_to_camera_space() {
         use crate::gaussian_causal_splats::unpack_oct_normal_snorm16x2;
 
-        let make_surf = |wn: [f32; 3], flags: u32| RaysHouseSurface {
-            pos_depth: [0.0, 0.0, 0.0, 1.35],
+        let make_surf = |pos: [f32; 3], ray_t: f32, wn: [f32; 3], flags: u32| RaysHouseSurface {
+            pos_depth: [pos[0], pos[1], pos[2], ray_t],
             normal_roughness: [wn[0], wn[1], wn[2], 0.42],
             albedo_metallic: [0.75, 0.55, 0.45, 0.0],
             motion_flags_id: [0.0, 0.0, f32::from_bits(flags), 1.0],
         };
 
-        // 1. 90-degree rotated camera looking along +X:
+        // 1. 90-degree rotated camera at [2, 1, -3] looking along +X:
         //    cam_fwd = (+1, 0, 0), cam_right = (0, 0, +1), cam_up = (0, +1, 0)
         //    so right-handed camera +Z = -cam_fwd = (-1, 0, 0).
+        let cam_o = [2.0, 1.0, -3.0];
         let cam_r = [0.0, 0.0, 1.0];
         let cam_u = [0.0, 1.0, 0.0];
         let cam_f = [1.0, 0.0, 0.0];
 
-        // World normal facing the camera (-X) must map to exact camera-space +Z (0, 0, 1).
+        // World normal facing the camera (-X) must map to exact camera-space +Z (0, 0, 1)
+        // and planar depth along +X from x=2 to x=7 must equal 5.0.
         let g_front = PortraitSurfaceGuide::from_surface(
-            &make_surf([-1.0, 0.0, 0.0], SURFACE_FLAG_SSS_SKIN),
+            &make_surf([7.0, 1.0, -3.0], 5.0, [-1.0, 0.0, 0.0], SURFACE_FLAG_SSS_SKIN),
+            cam_o,
             cam_r,
             cam_u,
             cam_f,
@@ -8290,11 +8311,14 @@ mod tests {
             (n_front - Vec3::Z).length() < 1e-3,
             "90-deg rotated camera front-facing world normal (-X) must map to camera +Z, got {n_front:?}"
         );
+        assert!((g_front.depth - 5.0).abs() < 1e-6);
         assert_ne!(g_front.flags_rough_ao & PORTRAIT_FLAG_SKIN, 0);
 
-        // World normal pointing along +Z (camera right) must map to camera +X (1, 0, 0).
+        // World normal pointing along +Z (camera right) must map to camera +X (1, 0, 0),
+        // and off-axis hit on the same plane (x=7, y=4, z=1, ray_t=7.071) must also map to view_z == 5.0.
         let g_right = PortraitSurfaceGuide::from_surface(
-            &make_surf([0.0, 0.0, 1.0], SURFACE_FLAG_LOCKED_TEXT_OR_UI),
+            &make_surf([7.0, 4.0, 1.0], 50.0_f32.sqrt(), [0.0, 0.0, 1.0], SURFACE_FLAG_LOCKED_TEXT_OR_UI),
+            cam_o,
             cam_r,
             cam_u,
             cam_f,
@@ -8305,13 +8329,15 @@ mod tests {
             (n_right - Vec3::X).length() < 1e-3,
             "90-deg rotated camera world +Z normal must map to camera +X, got {n_right:?}"
         );
+        assert!((g_right.depth - 5.0).abs() < 1e-6);
         assert_ne!(g_right.flags_rough_ao & PORTRAIT_FLAG_LOCKED_TEXT, 0);
 
         // Oblique world normal (-0.6, 0.48, 0.64) -> camera-space (+0.64, +0.48, +0.60).
         let wn_oblique = Vec3::new(-0.6, 0.48, 0.64).normalize();
         let expected_cam = Vec3::new(wn_oblique.z, wn_oblique.y, -wn_oblique.x).normalize();
         let g_oblique = PortraitSurfaceGuide::from_surface(
-            &make_surf(wn_oblique.to_array(), 0),
+            &make_surf([7.0, 1.0, -3.0], 5.0, wn_oblique.to_array(), 0),
+            cam_o,
             cam_r,
             cam_u,
             cam_f,
@@ -8324,16 +8350,67 @@ mod tests {
         );
         assert_ne!(g_oblique.flags_rough_ao & PORTRAIT_FLAG_HAIR, 0);
 
-        // Identity camera looking along -Z preserves camera-space normals directly.
-        let g_ident = PortraitSurfaceGuide::from_surface(
-            &make_surf([0.0, 0.0, 1.0], 0),
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, -1.0],
+        // 2. Flat camera-facing plane z = -5.0 from origin [0, 0, 0]:
+        //    on-axis [0, 0, -5] (ray_t = 5.0) and off-center [4, 3, -5] (ray_t = 7.071068)
+        //    must pack to the exact same planar view_z == 5.0!
+        let origin = [0.0, 0.0, 0.0];
+        let id_r = [1.0, 0.0, 0.0];
+        let id_u = [0.0, 1.0, 0.0];
+        let id_f = [0.0, 0.0, -1.0];
+        let g_on_axis = PortraitSurfaceGuide::from_surface(
+            &make_surf([0.0, 0.0, -5.0], 5.0, [0.0, 0.0, 1.0], PORTRAIT_FLAG_SKIN),
+            origin,
+            id_r,
+            id_u,
+            id_f,
             0,
         );
-        let n_ident = unpack_oct_normal_snorm16x2(g_ident.normal_oct);
+        let g_off_center = PortraitSurfaceGuide::from_surface(
+            &make_surf([4.0, 3.0, -5.0], 50.0_f32.sqrt(), [0.0, 0.0, 1.0], PORTRAIT_FLAG_SKIN),
+            origin,
+            id_r,
+            id_u,
+            id_f,
+            0,
+        );
+        let n_ident = unpack_oct_normal_snorm16x2(g_on_axis.normal_oct);
         assert!((n_ident - Vec3::Z).length() < 1e-3);
+        assert_eq!(g_on_axis.depth, 5.0);
+        assert_eq!(
+            g_off_center.depth, 5.0,
+            "off-center point [4, 3, -5] with ray_t=7.071 must pack to exact planar view_z=5.0, got {}",
+            g_off_center.depth
+        );
+
+        // 3. Negative ray-distance miss sentinel (pos_depth[3] < 0.0), non-finite ray_t,
+        //    and behind-camera hits must all preserve the negative miss sentinel (-1.0).
+        let g_miss = PortraitSurfaceGuide::from_surface(
+            &make_surf([0.0, 0.0, -5.0], -1.0, [0.0, 0.0, 1.0], 0),
+            origin,
+            id_r,
+            id_u,
+            id_f,
+            0,
+        );
+        assert_eq!(g_miss.depth, -1.0, "negative pos_depth[3] must preserve -1.0 miss sentinel");
+        let g_nan = PortraitSurfaceGuide::from_surface(
+            &make_surf([0.0, 0.0, -5.0], f32::NAN, [0.0, 0.0, 1.0], 0),
+            origin,
+            id_r,
+            id_u,
+            id_f,
+            0,
+        );
+        assert_eq!(g_nan.depth, -1.0, "NaN pos_depth[3] must preserve -1.0 miss sentinel");
+        let g_behind = PortraitSurfaceGuide::from_surface(
+            &make_surf([0.0, 0.0, 2.0], 2.0, [0.0, 0.0, 1.0], 0),
+            origin,
+            id_r,
+            id_u,
+            id_f,
+            0,
+        );
+        assert_eq!(g_behind.depth, -1.0, "behind-camera hit (view_z <= 0) must fall back to -1.0");
     }
 
     #[test]
