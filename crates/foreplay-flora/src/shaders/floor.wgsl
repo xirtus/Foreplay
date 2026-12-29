@@ -77,6 +77,6 @@ fn scatter_gbuffer(s: ScatterSurface, n_in: vec3f) -> GBufferOut {
     }
     var o: GBufferOut;
     o.hdr = vec4<f32>(apply_fog(lit, wp), 1.0);
-    o.aux = vec4<f32>(distance(wp, flora.cam_pos.xyz), 0.0, 0.0, 1.0);
+    o.aux = vec4<f32>(min(distance(wp, flora.cam_pos.xyz), 200.0), 0.0, 0.0, 1.0);
     return o;
 }

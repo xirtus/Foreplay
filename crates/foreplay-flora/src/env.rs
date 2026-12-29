@@ -90,10 +90,24 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 impl Env {
+    /// Construct an environment aligned with a northern-hemisphere calendar day (`1..=365`,
+    /// with day `80` = spring equinox `season = 0.0`), matching
+    /// `foreplay_core::arbor_catalog::SpeciesDnaTable::evaluate_phenology`.
+    #[must_use]
+    pub fn from_day_of_year(day_of_year: u16) -> Self {
+        let day = f32::from(day_of_year.clamp(1, 365));
+        let season = ((day - 80.0) / 365.0).rem_euclid(1.0);
+        Self {
+            season,
+            ..Self::default()
+        }
+    }
+
     /// Is precipitation snow right now?
     #[must_use]
     pub fn cold(&self) -> bool {
-        self.snow_weather || (self.season > 0.7 && self.season < 0.95)
+        let ph = self.season.rem_euclid(1.0);
+        self.snow_weather || (ph > 0.73 && ph < 0.95)
     }
 
     /// Deciduous leaf share for a year phase.
@@ -105,7 +119,7 @@ impl Env {
         } else {
             smooth(-0.03, 0.08, ph)
         };
-        bud * (1.0 - smooth(0.55, 0.70, ph))
+        bud * (1.0 - smooth(0.60, 0.74, ph))
     }
 
     /// Advance clocks, wetness and snow by `dt` seconds of play.
@@ -176,19 +190,19 @@ impl Env {
             + mist * 0.00035
             + if self.snow_weather { 0.0008 } else { 0.0 };
         let leaf = Self::leaf_share(ph);
-        let autumn = if ph > 0.3 && ph < 0.75 {
-            smooth(0.40, 0.60, ph)
+        let autumn = if ph > 0.32 {
+            smooth(0.42, 0.58, ph) * (1.0 - smooth(0.74, 0.80, ph))
         } else {
             0.0
         };
         let snow_season = smooth(0.74, 0.80, ph) * (1.0 - smooth(0.93, 0.99, ph));
         let snow = snow_season.max(self.snow_pack);
         let litter = if ph > 0.5 {
-            smooth(0.54, 0.68, ph) * (1.0 - smooth(0.85, 1.0, ph) * 0.4)
+            smooth(0.56, 0.70, ph) * (1.0 - smooth(0.85, 1.0, ph) * 0.4)
         } else {
             (1.0 - smooth(0.0, 0.2, ph)) * 0.5
         };
-        let leaf_fall = smooth(0.52, 0.58, ph) * (1.0 - smooth(0.66, 0.71, ph));
+        let leaf_fall = smooth(0.57, 0.63, ph) * (1.0 - smooth(0.70, 0.75, ph));
         let gust = 1.0 + 0.4 * (self.time * 0.11).sin() * (self.time * 0.037).sin();
         let wind_s =
             self.wind * gust * (1.0 + self.rain * 1.8 + if self.snow_weather { 0.6 } else { 0.0 });
@@ -220,5 +234,92 @@ impl Env {
             daylight: day,
             time: self.time,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_core::arbor_catalog::{PhenologyStage, SpeciesDnaTable};
+
+    #[test]
+    fn peak_autumn_holds_full_foliage_and_exits_smoothly_into_winter() {
+        for ph in [0.56, 0.58, 0.60] {
+            assert!(
+                (Env::leaf_share(ph) - 1.0).abs() < 1e-6,
+                "peak autumn {ph} should keep 100% foliage, got {}",
+                Env::leaf_share(ph)
+            );
+        }
+        let peak = Env {
+            season: 0.59,
+            ..Env::default()
+        }
+        .light();
+        assert!((peak.season[2] - 1.0).abs() < 1e-6, "autumn should peak at 1.0");
+        assert!(peak.leaf_fall > 0.0, "gentle leaf fall begins at peak autumn");
+
+        // Verify smooth winter exit with no hard cliff at 0.75
+        let before = Env {
+            season: 0.745,
+            ..Env::default()
+        }
+        .light();
+        let after = Env {
+            season: 0.755,
+            ..Env::default()
+        }
+        .light();
+        assert!(
+            (before.season[2] - after.season[2]).abs() < 0.20,
+            "autumn snapped across 0.75: {} -> {}",
+            before.season[2],
+            after.season[2]
+        );
+        let winter = Env {
+            season: 0.81,
+            ..Env::default()
+        };
+        assert!(winter.cold());
+        assert_eq!(winter.light().season[2], 0.0);
+        assert_eq!(Env::leaf_share(0.75), 0.0);
+
+        let late_autumn = Env {
+            season: 0.72,
+            ..Env::default()
+        };
+        assert!(!late_autumn.cold(), "0.72 should not yet trigger cold()");
+    }
+
+    #[test]
+    fn from_day_of_year_aligns_equinox_peak_autumn_and_arbor_catalog() {
+        let equinox = Env::from_day_of_year(80);
+        assert!(equinox.season.abs() < 1e-6);
+
+        let summer = Env::from_day_of_year(172);
+        assert!((summer.season - 0.252).abs() < 0.01);
+        assert!(!summer.cold());
+        let summer_l = summer.light();
+        assert!((summer_l.season[1] - 1.0).abs() < 1e-6);
+        assert_eq!(summer_l.season[2], 0.0);
+
+        let tbl = SpeciesDnaTable::embedded();
+        let peak_autumn = Env::from_day_of_year(295);
+        let autumn_l = peak_autumn.light();
+        let cat_autumn = tbl
+            .evaluate_phenology(1455, 295, 42)
+            .expect("phenology 1455");
+        assert_eq!(cat_autumn.stage, PhenologyStage::Fall);
+        assert!((autumn_l.season[1] - 1.0).abs() < 1e-6);
+        assert!((autumn_l.season[2] - 1.0).abs() < 1e-6);
+
+        let winter = Env::from_day_of_year(15);
+        let winter_l = winter.light();
+        let cat_winter = tbl
+            .evaluate_phenology(1455, 15, 42)
+            .expect("phenology 1455");
+        assert!(winter.cold());
+        assert!(winter_l.season[3] > 0.8 && cat_winter.weather.snow > 0.5);
+        assert_eq!(winter_l.season[1], 0.0);
     }
 }
