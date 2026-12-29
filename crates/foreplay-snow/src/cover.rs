@@ -478,7 +478,9 @@ impl Cover {
 
     /// Press a shared [`foreplay_ground::GroundContact`] event into the snow cover.
     ///
-    /// Ignores zero-load or degenerate-footprint contacts.
+    /// Preserves rounded foot/paw and rectangular tyre footprints via
+    /// [`foreplay_ground::GroundContact::weight_at`], while checking roof collapse over
+    /// the contact's bounding plank. Ignores zero-load or degenerate-footprint contacts.
     pub fn apply_contact(&mut self, land: &impl Land, contact: &foreplay_ground::GroundContact) {
         let [ax, az] = contact.half;
         if !(ax > 0.0 && az > 0.0 && contact.kpa > 0.0) {
@@ -491,7 +493,35 @@ impl Cover {
             half: ax,
             wide: az,
         };
-        self.press(land, &plank, contact.kpa);
+        if self.bears(land, &plank, contact.kpa) > 0 {
+            self.loosen(land, &Plank { half: plank.half + 0.35, wide: plank.wide + 0.35, ..plank }, 1.0);
+            return;
+        }
+        let cell = self.cell;
+        let reach = contact.reach() + cell;
+        let range = |m: f32| {
+            (
+                ((m - reach) / cell).floor() as i32,
+                ((m + reach) / cell).ceil() as i32,
+            )
+        };
+        let ((i0, i1), (j0, j1)) = (range(contact.at[0]), range(contact.at[1]));
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let share = contact.weight_at(i as f32 * cell, j as f32 * cell);
+                if share <= 0.0 {
+                    continue;
+                }
+                self.edit(land, i, j, |c| {
+                    let to = lerp(c.top(), c.under(contact.kpa), share) - c.bed;
+                    if to < c.depth - 1e-5 && to > 1e-4 {
+                        c.rho *= c.depth / to;
+                        c.depth = to;
+                        c.loose *= 1.0 - 0.7 * share;
+                    }
+                });
+            }
+        }
     }
 
     /// Press a plank into the snow with a pressure (kPa). Packs, never removes. A roof over a hollow may break under it.
@@ -870,6 +900,22 @@ mod tests {
         assert_eq!(s.top(&powder, 0.0, 0.0), before);
         s.apply_contact(&powder, &foreplay_ground::GroundContact::foot([0.0, 0.0], 0.4, [0.14, 0.05], 20.0));
         assert!(s.top(&powder, 0.0, 0.0) < before);
+    }
+
+    #[test]
+    fn cover_apply_contact_preserves_rounded_footprints() {
+        let mut s = Cover::new(0.01);
+        let before = s.cell_at(&powder, 0, 0).top();
+        s.apply_contact(&powder, &foreplay_ground::GroundContact::paw([0.0, 0.0], 0.0, 0.1, 20.0));
+        assert!(s.cell_at(&powder, 0, 0).top() < before);
+        // Cell (8, 8) = (0.08, 0.08): u^2 + v^2 = 1.28 >= 1.0, outside the rounded paw outline.
+        assert_eq!(s.cell_at(&powder, 8, 8).top(), before);
+
+        let mut foot = Cover::new(0.01);
+        foot.apply_contact(&powder, &foreplay_ground::GroundContact::foot([0.0, 0.0], 0.0, [0.14, 0.05], 20.0));
+        assert!(foot.cell_at(&powder, 0, 0).top() < before);
+        // Cell (12, 4) = (0.12, 0.04): inside bounding rectangle, outside the tapered sole outline.
+        assert_eq!(foot.cell_at(&powder, 12, 4).top(), before);
     }
 
     #[test]
