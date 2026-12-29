@@ -786,7 +786,8 @@ impl PlayerLivingRuntime {
     /// [`Self::poll_starter`] hot-swap.
     #[must_use]
     pub fn retained_agent_body_output(&self, agent_idx: usize) -> Option<&[f32]> {
-        if let Some(&(start, len)) = self.retained_body_ranges.get(agent_idx)
+        if self.retained_body_stale.get(agent_idx).copied().unwrap_or(false)
+            && let Some(&(start, len)) = self.retained_body_ranges.get(agent_idx)
             && let Some(slice) = self.retained_body_outputs.get(start..start + len)
         {
             return Some(slice);
@@ -986,8 +987,6 @@ impl PlayerLivingRuntime {
                         self.retained_face_states[idx] = *face;
                     }
                     self.retained_face_stale[idx] = false;
-                } else {
-                    self.retained_face_stale[idx] = false;
                 }
             }
             if let Some(drive) = self.crowd.agent_gait_drive(idx) {
@@ -1004,11 +1003,7 @@ impl PlayerLivingRuntime {
     fn encode_gpu_crowd_inputs(&mut self, dt_s: f32) {
         let vitals = self.crowd.vitals();
         let v_len = vitals.len();
-        let dt = if dt_s.is_finite() && dt_s > 0.0 {
-            dt_s
-        } else {
-            0.0
-        };
+        let dt = clean_dt(dt_s);
 
         for (slot, &agent_idx) in self.crowd_gpu_biped_indices.iter().enumerate() {
             if slot >= self.crowd_gpu_inputs.len() {
@@ -1226,7 +1221,7 @@ impl PlayerLivingRuntime {
                 seed,
             });
         }
-        if !self.retained_body_ranges.is_empty() {
+        if self.gpu_pose_bridge_enabled || !self.retained_body_ranges.is_empty() {
             let slice = self.crowd.agent_body_output(idx).unwrap_or(&[]);
             let start = self.retained_body_outputs.len();
             self.retained_body_ranges.push((start, slice.len()));
@@ -1289,12 +1284,8 @@ impl PlayerLivingRuntime {
                 Some(self.species_hashes[3]),
             ),
         ];
-        let stats = self.crowd.step_multi_species_checked(dt_s, &routes)?;
-        let dt_safe = if dt_s.is_finite() && dt_s > 0.0 {
-            dt_s
-        } else {
-            0.0
-        };
+        let dt_safe = clean_dt(dt_s);
+        let stats = self.crowd.step_multi_species_checked(dt_safe, &routes)?;
         self.retained_micro_life_elapsed_s += dt_safe;
         if self.gpu_pose_bridge_enabled || self.retained_stale_count > 0 || self.retained_gait_stale
         {
@@ -1304,6 +1295,15 @@ impl PlayerLivingRuntime {
             self.encode_gpu_crowd_inputs(dt_safe);
         }
         Ok(stats)
+    }
+}
+
+#[inline]
+fn clean_dt(dt_s: f32) -> f32 {
+    if dt_s.is_finite() && dt_s > 0.0 {
+        dt_s.clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }
 
@@ -1722,13 +1722,11 @@ mod tests {
         let mut runtime = PlayerLivingRuntime::build_crowd(24, &placeholder, true);
         assert!(runtime.is_awaiting_starter());
 
-        // Mutate LODs post-construction and drive exertion so body/face/gait/vitals are non-trivial.
-        runtime.crowd_mut().set_agent_lod(0, CrowdLod::HeroLod0);
-        runtime.crowd_mut().set_agent_lod(2, CrowdLod::CrowdLod2);
+        // Step while agent 0 (BipedCore) is HeroLod0 so its face/body/vitals evolve to non-trivial state.
         for i in 0..24 {
             assert!(runtime.set_agent_drive(i, 0.85, 0.35, 0.6));
         }
-        for _ in 0..12 {
+        for _ in 0..24 {
             let stats = runtime.step(1.0 / 60.0).expect("pre-swap crowd step");
             assert_eq!(stats.total_agents, 24);
         }
@@ -1738,19 +1736,26 @@ mod tests {
         // and drive it directly via `crowd_mut().step_living_crowd(...)` to test swap deterministically.
         if !runtime.is_awaiting_starter() {
             runtime = PlayerLivingRuntime::build_crowd(24, &placeholder, true);
-            runtime.crowd_mut().set_agent_lod(2, CrowdLod::CrowdLod2);
             for i in 0..24 {
                 assert!(runtime.set_agent_drive(i, 0.85, 0.35, 0.6));
             }
-            for _ in 0..12 {
+            for _ in 0..24 {
                 let _ = runtime.crowd_mut().step_living_crowd(1.0 / 60.0);
                 runtime.retained_micro_life_elapsed_s += 1.0 / 60.0;
             }
         }
         assert!(runtime.is_awaiting_starter());
 
+        // Mutate LODs AWAY from their `i % 3` constructor defaults so restoring stale `rec.lod` fails.
+        assert_eq!(runtime.crowd().agent_lod(0), Some(CrowdLod::HeroLod0));
+        assert_eq!(runtime.crowd().agent_lod(1), Some(CrowdLod::MidLod1));
+        assert_eq!(runtime.crowd().agent_lod(2), Some(CrowdLod::CrowdLod2));
+        runtime.crowd_mut().set_agent_lod(0, CrowdLod::CrowdLod2); // BipedCore -> non-face LOD
+        runtime.crowd_mut().set_agent_lod(1, CrowdLod::CrowdLod2); // Quadruped -> not due on frame 0
+        runtime.crowd_mut().set_agent_lod(2, CrowdLod::HeroLod0); // Avian -> due every tick
+
         let pre_elapsed = runtime.retained_micro_life_elapsed_s();
-        assert!(pre_elapsed > 0.19);
+        assert!(pre_elapsed > 0.39);
         let pre_lods: Vec<CrowdLod> = (0..24)
             .map(|i| runtime.crowd().agent_lod(i).unwrap())
             .collect();
@@ -1767,17 +1772,26 @@ mod tests {
             .map(|i| runtime.crowd().agent_gait_drive(i).unwrap())
             .collect();
         let pre_vitals = runtime.vitals().clone();
-        assert!(pre_bodies[2].iter().any(|&v| v != 0.0), "expected non-zero pre-swap body");
+        assert!(pre_bodies[1].iter().any(|&v| v != 0.0), "expected non-zero pre-swap body");
+        assert_ne!(
+            pre_faces[0],
+            FaceMuscleState::neutral(),
+            "expected non-neutral pre-swap face on BipedCore agent 0"
+        );
 
         let trained = FaceInstinct::train_default_starter();
         assert!(runtime.swap_starter_bank(&trained));
         assert!(!runtime.is_awaiting_starter());
         assert!(!runtime.swap_starter_bank(&trained), "swap must be one-shot");
+        assert!(!runtime.is_gpu_crowd_pose_bridge_enabled());
 
-        // All writable bank state + micro-life elapsed + retained body/face/gait snapshots preserved.
+        // All writable bank state (including MUTATED live LODs) + retained snapshots preserved.
         assert_eq!(runtime.vitals(), &pre_vitals);
         assert_eq!(runtime.retained_micro_life_elapsed_s(), pre_elapsed);
         assert!(!runtime.latest_crowd_body_outputs().is_empty());
+        assert_eq!(runtime.crowd().agent_lod(0), Some(CrowdLod::CrowdLod2));
+        assert_eq!(runtime.crowd().agent_lod(1), Some(CrowdLod::CrowdLod2));
+        assert_eq!(runtime.crowd().agent_lod(2), Some(CrowdLod::HeroLod0));
         for i in 0..24 {
             assert_eq!(runtime.crowd().agent_lod(i).unwrap(), pre_lods[i]);
             assert_eq!(runtime.crowd().agent_face_context(i).unwrap(), &pre_ctxs[i]);
@@ -1798,16 +1812,109 @@ mod tests {
             );
         }
 
-        // First post-swap step evaluates frame 0 in `next`; staggered CrowdLod2 agent 2 is NOT due,
-        // so its retained body output must still equal pre_bodies[2] instead of zero.
+        // First post-swap step evaluates frame 0 in `next`; staggered CrowdLod2 agent 1 is NOT due,
+        // so its retained body output must still equal pre_bodies[1] instead of zero.
         let post_stats = runtime.step(1.0 / 60.0).expect("post-swap step");
         assert_eq!(post_stats.frame, 0);
-        assert!(!CrowdLod::CrowdLod2.is_due(2, 0));
+        assert!(!CrowdLod::CrowdLod2.is_due(1, 0));
+        assert_eq!(
+            runtime.retained_agent_body_output(1).unwrap(),
+            pre_bodies[1].as_slice(),
+            "staggered CrowdLod2 agent 1 must retain pre-swap body output on swap tick"
+        );
+
+        // [G1] Past tick 16 with bridge disabled, mutating agent 2's input must update
+        // `retained_agent_body_output(2)` to match the live bank (never frozen at pre-swap!).
+        for _ in 0..16 {
+            let _ = runtime.step(1.0 / 60.0).expect("post-swap settle step");
+        }
+        runtime
+            .set_agent_input_checked(2, &RigClass::Avian, &[2.4, -2.1, 1.9])
+            .expect("update Avian agent 2 input");
+        for _ in 0..4 {
+            let _ = runtime.step(1.0 / 60.0).expect("post-input-change step");
+        }
         assert_eq!(
             runtime.retained_agent_body_output(2).unwrap(),
-            pre_bodies[2].as_slice(),
-            "staggered CrowdLod2 agent 2 must retain pre-swap body output on swap tick"
+            runtime.crowd().agent_body_output(2).unwrap(),
+            "retained_agent_body_output must read live bank output once stale flag clears"
         );
+        assert_ne!(
+            runtime.retained_agent_body_output(2).unwrap(),
+            pre_bodies[2].as_slice(),
+            "retained_agent_body_output must not stay frozen after input mutation"
+        );
+
+        // [G2] BipedCore agent 0 dropped to non-face CrowdLod2 across the swap must keep its
+        // prior non-neutral face state instead of flipping to neutral.
+        assert_eq!(
+            runtime.retained_agent_face_state(0).unwrap(),
+            &pre_faces[0],
+            "non-face LOD BipedCore agent 0 must retain pre-swap face state"
+        );
+        assert_ne!(
+            runtime.retained_agent_face_state(0).unwrap(),
+            &FaceMuscleState::neutral()
+        );
+    }
+
+    #[test]
+    fn gpu_crowd_pose_bridge_empty_crowd_add_agent_and_extreme_dt_are_safe() {
+        let neutral = FaceInstinct::neutral("bridge-empty-test");
+        let mut runtime = PlayerLivingRuntime::new_crowd_with_face_instinct(0, &neutral);
+        runtime.enable_gpu_crowd_pose_bridge();
+        assert!(runtime.is_gpu_crowd_pose_bridge_enabled());
+        assert!(runtime.crowd_gpu_inputs().is_empty());
+        assert!(runtime.latest_crowd_body_outputs().is_empty());
+
+        // [G3] Adding a BipedCore agent after enabling bridge on an empty crowd must keep
+        // retained body buffers and gait phase tracking synchronized.
+        let biped_id = runtime.species_id(&RigClass::BipedCore).unwrap();
+        let idx = runtime
+            .add_agent_checked(
+                biped_id,
+                &RigClass::BipedCore,
+                CrowdLod::HeroLod0,
+                &[0.15, -0.25, 0.4],
+                FaceContext::default(),
+                0xBEEF,
+            )
+            .expect("add BipedCore agent after bridge enable");
+        assert_eq!(idx, 0);
+        assert_eq!(runtime.crowd_gpu_inputs().len(), 1);
+        assert_eq!(runtime.latest_crowd_body_outputs().len(), 12);
+        assert!(runtime.set_agent_drive(0, 0.9, 0.2, 0.5));
+
+        let initial_vec = runtime.crowd_gpu_inputs()[0];
+        for _ in 0..10 {
+            let _ = runtime.step(1.0 / 60.0).expect("step after dynamic add");
+        }
+        assert_ne!(
+            runtime.crowd_gpu_inputs()[0],
+            initial_vec,
+            "dynamically added agent gait phase must advance instead of freezing at 0.0"
+        );
+        assert!(runtime.latest_crowd_body_outputs().iter().any(|&v| v != 0.0));
+
+        // [G4] Extreme/non-finite dt_s must never produce NaN/Inf in inputs or elapsed time.
+        for extreme_dt in [f32::MAX, f32::INFINITY, f32::NAN, -5.0] {
+            let _ = runtime.step(extreme_dt).expect("extreme dt step");
+            assert!(
+                runtime.retained_micro_life_elapsed_s().is_finite(),
+                "elapsed time became non-finite after dt={extreme_dt}"
+            );
+            for vec in runtime.crowd_gpu_inputs() {
+                assert!(
+                    vec.iter().all(|v| v.is_finite()),
+                    "non-finite GPU input after dt={extreme_dt}: {vec:?}"
+                );
+                let up_norm = (vec[15] * vec[15] + vec[16] * vec[16] + vec[17] * vec[17]).sqrt();
+                assert!(
+                    (up_norm - 1.0).abs() < 1e-4,
+                    "up vector not unit length after dt={extreme_dt}: {up_norm}"
+                );
+            }
+        }
     }
 
     #[test]
