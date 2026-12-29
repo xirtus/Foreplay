@@ -338,17 +338,17 @@ pub enum FlatMlpError {
 impl fmt::Display for FlatMlpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::BadMagic => write!(f, "invalid FPINST03 magic header"),
-            Self::UnsupportedVersion(v) => write!(f, "unsupported FPINST03 version {v}"),
-            Self::UnsupportedFlags(fl) => write!(f, "unsupported FPINST03 flags 0x{fl:x}"),
-            Self::Truncated => write!(f, "unexpected end of FPINST03 buffer"),
-            Self::InvalidLayerCount(n) => write!(f, "invalid FPINST03 layer count {n}"),
-            Self::InvalidDimension(d) => write!(f, "invalid FPINST03 layer dimension {d}"),
-            Self::InvalidSourcesLength(n) => write!(f, "invalid FPINST03 sources length {n}"),
-            Self::InvalidUtf8 => write!(f, "invalid UTF-8 in FPINST03 sources metadata"),
-            Self::NonFiniteFloat => write!(f, "non-finite f32 encountered in FPINST03 payload"),
-            Self::InvalidAdapterSchema => write!(f, "invalid FPINST03 StyleAdapter header"),
-            Self::TrailingBytes(n) => write!(f, "unexpected {n} trailing bytes in FPINST03 buffer"),
+            Self::BadMagic => write!(f, "invalid FPINST03/04 magic header"),
+            Self::UnsupportedVersion(v) => write!(f, "unsupported FPINST03/04 version {v}"),
+            Self::UnsupportedFlags(fl) => write!(f, "unsupported FPINST03/04 flags 0x{fl:x}"),
+            Self::Truncated => write!(f, "unexpected end of FPINST03/04 buffer"),
+            Self::InvalidLayerCount(n) => write!(f, "invalid FPINST03/04 layer count {n}"),
+            Self::InvalidDimension(d) => write!(f, "invalid FPINST03/04 layer dimension {d}"),
+            Self::InvalidSourcesLength(n) => write!(f, "invalid FPINST03/04 sources length {n}"),
+            Self::InvalidUtf8 => write!(f, "invalid UTF-8 in FPINST03/04 metadata"),
+            Self::NonFiniteFloat => write!(f, "non-finite f32 encountered in FPINST03/04 payload"),
+            Self::InvalidAdapterSchema => write!(f, "invalid FPINST03/04 StyleAdapter header"),
+            Self::TrailingBytes(n) => write!(f, "unexpected {n} trailing bytes in FPINST03/04 buffer"),
             Self::MissingPhaseContactFlag => {
                 write!(f, "FPINST04 buffer missing FLAG_PHASE_CONTACT_AUX")
             }
@@ -401,7 +401,9 @@ impl FlatMlp {
         if instinct.layers.len() != instinct.sizes.len() - 1 {
             return Err(FlatMlpError::InvalidLayerCount(instinct.layers.len()));
         }
-        if let Some(&bad) = instinct.sizes.iter().find(|&&s| s == 0 || pad_lane(s) > SCRATCH_CAP) {
+        if let Some(&bad) =
+            instinct.sizes.iter().find(|&&s| s == 0 || s > SCRATCH_CAP || pad_lane(s) > SCRATCH_CAP)
+        {
             return Err(FlatMlpError::InvalidDimension(bad));
         }
         if instinct.sizes[0] != instinct.mean.len() || instinct.sizes[0] != instinct.scale.len() {
@@ -446,7 +448,7 @@ impl FlatMlp {
         if instinct.layers.len() != instinct.sizes.len() - 1 {
             return None;
         }
-        if instinct.sizes.iter().any(|&s| s == 0 || pad_lane(s) > SCRATCH_CAP) {
+        if instinct.sizes.iter().any(|&s| s == 0 || s > SCRATCH_CAP || pad_lane(s) > SCRATCH_CAP) {
             return None;
         }
         if instinct.sizes[0] != instinct.mean.len() || instinct.sizes[0] != instinct.scale.len() {
@@ -1000,7 +1002,7 @@ impl FlatMlp {
         let mut sizes = Vec::with_capacity(count);
         for _ in 0..count {
             let d = cur.take_u32()? as usize;
-            if d == 0 || pad_lane(d) > SCRATCH_CAP {
+            if d == 0 || d > SCRATCH_CAP || pad_lane(d) > SCRATCH_CAP {
                 return Err(FlatMlpError::InvalidDimension(d));
             }
             sizes.push(d);
@@ -1040,7 +1042,7 @@ pub struct PhaseContactAux {
 /// quantization statistics.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fpinst04Model {
-    pub mlp: FlatMlp,
+    mlp: FlatMlp,
     pub metadata_json: String,
     pub tile_pad_out: usize,
     pub row_i8_scales: Vec<Vec<f32>>,
@@ -1048,6 +1050,13 @@ pub struct Fpinst04Model {
 }
 
 impl Fpinst04Model {
+    /// Returns a shared reference to the underlying fused [`FlatMlp`].
+    #[inline]
+    #[must_use]
+    pub const fn mlp(&self) -> &FlatMlp {
+        &self.mlp
+    }
+
     /// Deserialize and strictly validate an `FPINST04` byte buffer matching
     /// `scripts/train_instinct_phase_contact_student.py::pack_fpinst04`.
     ///
@@ -1079,7 +1088,7 @@ impl Fpinst04Model {
         let mut sizes = Vec::with_capacity(n_layers);
         for _ in 0..n_layers {
             let d = cur.take_u32()? as usize;
-            if d == 0 || pad_lane(d) > SCRATCH_CAP {
+            if d == 0 || d > SCRATCH_CAP || pad_lane(d) > SCRATCH_CAP {
                 return Err(FlatMlpError::InvalidDimension(d));
             }
             sizes.push(d);
@@ -1360,65 +1369,285 @@ fn stable_sigmoid(x: f32) -> f32 {
     }
 }
 
-/// Zero-allocation check that a JSON object contains a top-level
-/// `"phase_contact_aux":true` boolean field (ignoring optional whitespace).
-fn metadata_has_phase_contact_aux_true(meta: &str) -> bool {
-    let trimmed = meta.trim();
-    if !(trimmed.starts_with('{') && trimmed.ends_with('}')) {
-        return false;
+const MAX_JSON_DEPTH: usize = 64;
+
+struct JsonValidator<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonValidator<'a> {
+    #[inline]
+    fn new(s: &'a str) -> Self {
+        Self { bytes: s.as_bytes(), pos: 0 }
     }
-    let bytes = trimmed.as_bytes();
-    let key = b"\"phase_contact_aux\"";
-    let mut i = 0usize;
-    let mut depth = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' => {
-                if depth == 1 && bytes[i..].starts_with(key) {
-                    let mut j = i + key.len();
-                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                        j += 1;
-                    }
-                    if j < bytes.len() && bytes[j] == b':' {
-                        j += 1;
-                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                            j += 1;
-                        }
-                        if bytes[j..].starts_with(b"true") {
-                            let end = j + 4;
-                            if end == bytes.len()
-                                || matches!(bytes[end], b',' | b'}')
-                                || bytes[end].is_ascii_whitespace()
-                            {
-                                return true;
-                            }
-                        }
-                    }
-                }
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        i += 2;
-                    } else if bytes[i] == b'"' {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            b'{' | b'[' => {
-                depth += 1;
-                i += 1;
-            }
-            b'}' | b']' => {
-                depth = depth.saturating_sub(1);
-                i += 1;
-            }
-            _ => i += 1,
+
+    #[inline]
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    #[inline]
+    fn bump(&mut self) -> Option<u8> {
+        let b = self.bytes.get(self.pos).copied()?;
+        self.pos += 1;
+        Some(b)
+    }
+
+    #[inline]
+    fn consume_byte(&mut self, expected: u8) -> bool {
+        if self.peek() == Some(expected) {
+            self.pos += 1;
+            true
+        } else {
+            false
         }
     }
-    false
+
+    #[inline]
+    fn consume_bytes(&mut self, expected: &[u8]) -> bool {
+        if self.bytes[self.pos..].starts_with(expected) {
+            self.pos += expected.len();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// RFC 8259 Section 2 whitespace strictly: space, tab, LF, CR.
+    #[inline]
+    fn skip_ws(&mut self) {
+        while let Some(b' ' | b'\t' | b'\n' | b'\r') = self.peek() {
+            self.pos += 1;
+        }
+    }
+
+    fn parse_hex4(&mut self) -> Result<u16, ()> {
+        let mut val = 0u16;
+        for _ in 0..4 {
+            let b = self.bump().ok_or(())?;
+            let digit = match b {
+                b'0'..=b'9' => (b - b'0') as u16,
+                b'a'..=b'f' => (b - b'a' + 10) as u16,
+                b'A'..=b'F' => (b - b'A' + 10) as u16,
+                _ => return Err(()),
+            };
+            val = (val << 4) | digit;
+        }
+        Ok(val)
+    }
+
+    fn parse_string_with(&mut self, mut on_byte: impl FnMut(u8)) -> Result<(), ()> {
+        if !self.consume_byte(b'"') {
+            return Err(());
+        }
+        while let Some(b) = self.bump() {
+            match b {
+                b'"' => return Ok(()),
+                b'\\' => {
+                    let esc = self.bump().ok_or(())?;
+                    match esc {
+                        b'"' => on_byte(b'"'),
+                        b'\\' => on_byte(b'\\'),
+                        b'/' => on_byte(b'/'),
+                        b'b' => on_byte(0x08),
+                        b'f' => on_byte(0x0C),
+                        b'n' => on_byte(b'\n'),
+                        b'r' => on_byte(b'\r'),
+                        b't' => on_byte(b'\t'),
+                        b'u' => {
+                            let code = self.parse_hex4()?;
+                            let scalar = if (0xD800..=0xDBFF).contains(&code) {
+                                if !self.consume_bytes(b"\\u") {
+                                    return Err(());
+                                }
+                                let low = self.parse_hex4()?;
+                                if !(0xDC00..=0xDFFF).contains(&low) {
+                                    return Err(());
+                                }
+                                0x1_0000
+                                    + ((((code - 0xD800) as u32) << 10) | ((low - 0xDC00) as u32))
+                            } else if (0xDC00..=0xDFFF).contains(&code) {
+                                return Err(());
+                            } else {
+                                code as u32
+                            };
+                            let ch = char::from_u32(scalar).ok_or(())?;
+                            let mut utf8 = [0u8; 4];
+                            for &eb in ch.encode_utf8(&mut utf8).as_bytes() {
+                                on_byte(eb);
+                            }
+                        }
+                        _ => return Err(()),
+                    }
+                }
+                0x00..=0x1F => return Err(()),
+                _ => on_byte(b),
+            }
+        }
+        Err(())
+    }
+
+    fn parse_string_matches(&mut self, target: &[u8]) -> Result<bool, ()> {
+        let mut matched = true;
+        let mut idx = 0usize;
+        self.parse_string_with(|b| {
+            if matched {
+                if idx < target.len() && target[idx] == b {
+                    idx += 1;
+                } else {
+                    matched = false;
+                }
+            }
+        })?;
+        Ok(matched && idx == target.len())
+    }
+
+    fn parse_number(&mut self) -> Result<(), ()> {
+        self.consume_byte(b'-');
+        match self.bump().ok_or(())? {
+            b'0' => {}
+            b'1'..=b'9' => {
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+            }
+            _ => return Err(()),
+        }
+        if self.consume_byte(b'.') {
+            if !matches!(self.bump(), Some(b'0'..=b'9')) {
+                return Err(());
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            if !matches!(self.bump(), Some(b'0'..=b'9')) {
+                return Err(());
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Validates a JSON value and returns `true` iff it is the boolean literal `true`.
+    fn parse_value(&mut self, depth: usize) -> Result<bool, ()> {
+        match self.peek().ok_or(())? {
+            b'{' => {
+                if depth >= MAX_JSON_DEPTH {
+                    return Err(());
+                }
+                self.pos += 1;
+                self.skip_ws();
+                if self.consume_byte(b'}') {
+                    return Ok(false);
+                }
+                loop {
+                    self.parse_string_with(|_| {})?;
+                    self.skip_ws();
+                    if !self.consume_byte(b':') {
+                        return Err(());
+                    }
+                    self.skip_ws();
+                    let _ = self.parse_value(depth + 1)?;
+                    self.skip_ws();
+                    if self.consume_byte(b',') {
+                        self.skip_ws();
+                        continue;
+                    }
+                    if self.consume_byte(b'}') {
+                        return Ok(false);
+                    }
+                    return Err(());
+                }
+            }
+            b'[' => {
+                if depth >= MAX_JSON_DEPTH {
+                    return Err(());
+                }
+                self.pos += 1;
+                self.skip_ws();
+                if self.consume_byte(b']') {
+                    return Ok(false);
+                }
+                loop {
+                    let _ = self.parse_value(depth + 1)?;
+                    self.skip_ws();
+                    if self.consume_byte(b',') {
+                        self.skip_ws();
+                        continue;
+                    }
+                    if self.consume_byte(b']') {
+                        return Ok(false);
+                    }
+                    return Err(());
+                }
+            }
+            b'"' => {
+                self.parse_string_with(|_| {})?;
+                Ok(false)
+            }
+            b't' if self.consume_bytes(b"true") => Ok(true),
+            b'f' if self.consume_bytes(b"false") => Ok(false),
+            b'n' if self.consume_bytes(b"null") => Ok(false),
+            b'-' | b'0'..=b'9' => {
+                self.parse_number()?;
+                Ok(false)
+            }
+            _ => Err(()),
+        }
+    }
+
+    fn parse_root_phase_contact_aux(&mut self) -> Result<bool, ()> {
+        self.skip_ws();
+        if !self.consume_byte(b'{') {
+            return Err(());
+        }
+        self.skip_ws();
+        let mut phase_contact_aux = false;
+        if !self.consume_byte(b'}') {
+            loop {
+                let is_target = self.parse_string_matches(b"phase_contact_aux")?;
+                self.skip_ws();
+                if !self.consume_byte(b':') {
+                    return Err(());
+                }
+                self.skip_ws();
+                let is_true_bool = self.parse_value(1)?;
+                if is_target {
+                    phase_contact_aux = is_true_bool;
+                }
+                self.skip_ws();
+                if self.consume_byte(b',') {
+                    self.skip_ws();
+                    continue;
+                }
+                if self.consume_byte(b'}') {
+                    break;
+                }
+                return Err(());
+            }
+        }
+        self.skip_ws();
+        if self.pos != self.bytes.len() {
+            return Err(());
+        }
+        Ok(phase_contact_aux)
+    }
+}
+
+/// Strictly validates RFC 8259 JSON with bounded recursion depth and returns
+/// `true` iff the top-level object's final `"phase_contact_aux"` value
+/// (last-value-wins, including JSON-escaped keys) is boolean `true`.
+fn metadata_has_phase_contact_aux_true(meta: &str) -> bool {
+    JsonValidator::new(meta).parse_root_phase_contact_aux().unwrap_or(false)
 }
 
 // ---------------------------------------------------------------------------
@@ -2318,12 +2547,47 @@ mod tests {
             );
         }
 
-        // Invalid metadata (false, missing, spoofed nested string).
+        // Invalid metadata (false, missing, spoofed nested string, RFC 8259 violations).
+        let deep_array_in_obj = format!(
+            r#"{{"phase_contact_aux":true,"a":{}{}}}"#,
+            "[".repeat(200),
+            "]".repeat(200)
+        );
+        let deep_obj_in_obj = format!(
+            r#"{{"phase_contact_aux":true,"a":{}{}}}"#,
+            r#"{"x":"#.repeat(200),
+            "}".repeat(200)
+        );
+        let deep_bare_array = format!("{}{}", "[".repeat(200), "]".repeat(200));
         for bad_meta in [
             r#"{"phase_contact_aux":false}"#,
             r#"{"other":true}"#,
             r#"{"note":"\"phase_contact_aux\":true"}"#,
             r#"{"phase_contact_aux":"true"}"#,
+            // G1 required negative cases:
+            r#"{"phase_contact_aux":true,"phase_contact_aux":false}"#,
+            r#"{"phase_contact_aux":true,"\u0070hase_contact_aux":false}"#,
+            r#"{"\u0070hase_contact_aux":true,"phase_contact_aux":false}"#,
+            r#"{"phase_contact_aux":true,"phase_contact_aux":1}"#,
+            r#"{"note":"phase_contact_aux":true}"#,
+            r#"{"phase_contact_aux":true,}"#,
+            r#"{"phase_contact_aux":true, garbage}"#,
+            r#"{"phase_contact_aux":true}{"phase_contact_aux":false}"#,
+            r#"{"a":{}},{"phase_contact_aux":true}"#,
+            r#"{"a":1}]{"phase_contact_aux":true}"#,
+            "{\"a\":1,\"phase_contact_aux\":\x0ctrue}",
+            // Strict RFC 8259 edge cases:
+            r#"{"phase_contact_aux":true,"n":01}"#,
+            r#"{"phase_contact_aux":true,"n":1.}"#,
+            r#"{"phase_contact_aux":true,"n":1e}"#,
+            r#"{"phase_contact_aux":true,"n":+1}"#,
+            "{\"phase_contact_aux\":true,\"s\":\"bad\x01ctrl\"}",
+            r#"{"phase_contact_aux":true,"s":"\uD800"}"#,
+            r#"{"phase_contact_aux":true,"s":"\uDC00"}"#,
+            r#"{"nested":{"phase_contact_aux":true}}"#,
+            deep_array_in_obj.as_str(),
+            deep_obj_in_obj.as_str(),
+            deep_bare_array.as_str(),
         ] {
             let buf = build_synthetic_fpinst04(
                 &sizes,
@@ -2337,34 +2601,139 @@ mod tests {
             assert_eq!(
                 Fpinst04Model::from_bytes(&buf),
                 Err(FlatMlpError::InvalidMetadata),
-                "metadata {bad_meta} must be rejected"
+                "metadata {bad_meta:?} must be rejected"
             );
         }
+
+        // Valid RFC 8259 metadata edge cases (last-value-wins, escaped key, whitespace, surrogate pair).
+        for good_meta in [
+            " \t\n\r{\"phase_contact_aux\"\t:\r\ntrue}\n ",
+            r#"{"phase_contact_aux":false,"phase_contact_aux":true}"#,
+            r#"{"\u0070hase_contact_aux":true}"#,
+            r#"{"phase_contact_aux":true,"nested":{"phase_contact_aux":false},"emoji":"\uD83D\uDE00"}"#,
+            r#"{"phase_contact_aux":true,"nums":[0,-0,1.5e-3,-42E+2,null,false]}"#,
+        ] {
+            let buf = build_synthetic_fpinst04(
+                &sizes,
+                FPINST04_POSE_OUT,
+                FPINST04_AUX_OUT,
+                144,
+                FLAG_PHASE_CONTACT_AUX,
+                good_meta,
+                None,
+            );
+            assert!(
+                Fpinst04Model::from_bytes(&buf).is_ok(),
+                "valid RFC 8259 metadata {good_meta:?} must be accepted"
+            );
+        }
+
+        // G2: u32::MAX dimension rejected safely with no wrap/panic.
+        let mut huge_dim_buf = FPINST04_MAGIC.to_vec();
+        huge_dim_buf.extend_from_slice(&FPINST04_VERSION.to_le_bytes());
+        huge_dim_buf.extend_from_slice(&FLAG_PHASE_CONTACT_AUX.to_le_bytes());
+        huge_dim_buf.extend_from_slice(&3u32.to_le_bytes());
+        huge_dim_buf.extend_from_slice(&u32::MAX.to_le_bytes());
+        huge_dim_buf.extend_from_slice(&16u32.to_le_bytes());
+        huge_dim_buf.extend_from_slice(&(FPINST04_FUSED_OUT as u32).to_le_bytes());
+        assert_eq!(
+            Fpinst04Model::from_bytes(&huge_dim_buf),
+            Err(FlatMlpError::InvalidDimension(u32::MAX as usize))
+        );
+
+        // G3: n_layers out of bounds (1 and 17).
+        for bad_n_layers in [1u32, 17u32] {
+            let mut buf = FPINST04_MAGIC.to_vec();
+            buf.extend_from_slice(&FPINST04_VERSION.to_le_bytes());
+            buf.extend_from_slice(&FLAG_PHASE_CONTACT_AUX.to_le_bytes());
+            buf.extend_from_slice(&bad_n_layers.to_le_bytes());
+            assert_eq!(
+                Fpinst04Model::from_bytes(&buf),
+                Err(FlatMlpError::InvalidLayerCount(bad_n_layers as usize))
+            );
+        }
+
+        // G3: hidden_cache > STYLE_CACHE_CAP ([18, 512, 512, 512, 136] => 1536 > 1024).
+        let mut over_cache = FPINST04_MAGIC.to_vec();
+        over_cache.extend_from_slice(&FPINST04_VERSION.to_le_bytes());
+        over_cache.extend_from_slice(&FLAG_PHASE_CONTACT_AUX.to_le_bytes());
+        over_cache.extend_from_slice(&5u32.to_le_bytes());
+        for d in [FPINST04_IN, 512, 512, 512, FPINST04_FUSED_OUT] {
+            over_cache.extend_from_slice(&(d as u32).to_le_bytes());
+        }
+        assert_eq!(
+            Fpinst04Model::from_bytes(&over_cache),
+            Err(FlatMlpError::InvalidDimension(1536))
+        );
+
+        // G3: InvalidSourcesLength & InvalidMetadataLength.
+        let mut header_base = FPINST04_MAGIC.to_vec();
+        header_base.extend_from_slice(&FPINST04_VERSION.to_le_bytes());
+        header_base.extend_from_slice(&FLAG_PHASE_CONTACT_AUX.to_le_bytes());
+        header_base.extend_from_slice(&(sizes.len() as u32).to_le_bytes());
+        for &s in &sizes {
+            header_base.extend_from_slice(&(s as u32).to_le_bytes());
+        }
+        header_base.extend_from_slice(&(FPINST04_POSE_OUT as u32).to_le_bytes());
+        header_base.extend_from_slice(&(FPINST04_AUX_OUT as u32).to_le_bytes());
+        header_base.extend_from_slice(&144u32.to_le_bytes());
+
+        let mut bad_src_len = header_base.clone();
+        bad_src_len.extend_from_slice(&((MAX_SOURCES_BYTES + 1) as u32).to_le_bytes());
+        assert_eq!(
+            Fpinst04Model::from_bytes(&bad_src_len),
+            Err(FlatMlpError::InvalidSourcesLength(MAX_SOURCES_BYTES + 1))
+        );
+
+        let mut bad_meta_len = header_base.clone();
+        bad_meta_len.extend_from_slice(&0u32.to_le_bytes());
+        bad_meta_len.extend_from_slice(&((MAX_METADATA_BYTES + 1) as u32).to_le_bytes());
+        assert_eq!(
+            Fpinst04Model::from_bytes(&bad_meta_len),
+            Err(FlatMlpError::InvalidMetadataLength(MAX_METADATA_BYTES + 1))
+        );
+
+        // G3: InvalidUtf8 in sources and metadata_json.
+        let mut bad_src_utf8 = header_base.clone();
+        bad_src_utf8.extend_from_slice(&2u32.to_le_bytes());
+        bad_src_utf8.extend_from_slice(&[0xFF, 0xFE]);
+        assert_eq!(Fpinst04Model::from_bytes(&bad_src_utf8), Err(FlatMlpError::InvalidUtf8));
+
+        let mut bad_meta_utf8 = header_base;
+        bad_meta_utf8.extend_from_slice(&1u32.to_le_bytes());
+        bad_meta_utf8.push(b'x');
+        bad_meta_utf8.extend_from_slice(&2u32.to_le_bytes());
+        bad_meta_utf8.extend_from_slice(&[0xFF, 0xFE]);
+        assert_eq!(Fpinst04Model::from_bytes(&bad_meta_utf8), Err(FlatMlpError::InvalidUtf8));
 
         // Trailing bytes rejected.
         let mut trailing = valid.clone();
         trailing.push(0x55);
         assert_eq!(Fpinst04Model::from_bytes(&trailing), Err(FlatMlpError::TrailingBytes(1)));
 
-        // Non-finite float rejected (NaN in last row_i8_clip).
-        let mut nan_buf = valid.clone();
-        let last_f32 = nan_buf.len() - 4;
-        nan_buf[last_f32..].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert_eq!(Fpinst04Model::from_bytes(&nan_buf), Err(FlatMlpError::NonFiniteFloat));
+        // Non-finite float rejected (NaN, +Inf, -Inf in last row_i8_clip).
+        for non_finite in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut nf_buf = valid.clone();
+            let last_f32 = nf_buf.len() - 4;
+            nf_buf[last_f32..].copy_from_slice(&non_finite.to_le_bytes());
+            assert_eq!(Fpinst04Model::from_bytes(&nf_buf), Err(FlatMlpError::NonFiniteFloat));
+        }
 
-        // Non-positive row_i8_stats rejected (0.0 and negative).
-        let mut zero_sc = sc.clone();
-        zero_sc[0][0] = 0.0;
-        let zero_buf = build_synthetic_fpinst04(
-            &sizes,
-            FPINST04_POSE_OUT,
-            FPINST04_AUX_OUT,
-            144,
-            flags_all,
-            meta,
-            Some((&zero_sc, &cl)),
-        );
-        assert_eq!(Fpinst04Model::from_bytes(&zero_buf), Err(FlatMlpError::InvalidRowI8Stats));
+        // Non-positive row_i8_stats rejected (0.0, -0.0, negative).
+        for bad_scale in [0.0f32, -0.0f32] {
+            let mut bad_sc = sc.clone();
+            bad_sc[0][0] = bad_scale;
+            let buf = build_synthetic_fpinst04(
+                &sizes,
+                FPINST04_POSE_OUT,
+                FPINST04_AUX_OUT,
+                144,
+                flags_all,
+                meta,
+                Some((&bad_sc, &cl)),
+            );
+            assert_eq!(Fpinst04Model::from_bytes(&buf), Err(FlatMlpError::InvalidRowI8Stats));
+        }
 
         let mut neg_cl = cl.clone();
         neg_cl[1][3] = -0.1;
@@ -2379,6 +2748,66 @@ mod tests {
         );
         assert_eq!(Fpinst04Model::from_bytes(&neg_buf), Err(FlatMlpError::InvalidRowI8Stats));
 
+        // G3: num_stat_layers mismatch and stat_out mismatch.
+        let short_sc = vec![sc[0].clone()];
+        let short_cl = vec![cl[0].clone()];
+        let bad_num_stats = build_synthetic_fpinst04(
+            &sizes,
+            FPINST04_POSE_OUT,
+            FPINST04_AUX_OUT,
+            144,
+            flags_all,
+            meta,
+            Some((&short_sc, &short_cl)),
+        );
+        assert_eq!(
+            Fpinst04Model::from_bytes(&bad_num_stats),
+            Err(FlatMlpError::InvalidRowI8Stats)
+        );
+
+        let mut bad_out_sc = sc.clone();
+        let mut bad_out_cl = cl.clone();
+        bad_out_sc[0].push(0.01);
+        bad_out_cl[0].push(0.5);
+        let bad_stat_out = build_synthetic_fpinst04(
+            &sizes,
+            FPINST04_POSE_OUT,
+            FPINST04_AUX_OUT,
+            144,
+            flags_all,
+            meta,
+            Some((&bad_out_sc, &bad_out_cl)),
+        );
+        assert_eq!(
+            Fpinst04Model::from_bytes(&bad_stat_out),
+            Err(FlatMlpError::InvalidRowI8Stats)
+        );
+
+        // G3: InvalidAdapterSchema (wrong STYLE_RANK and wrong StyleVector::DIM).
+        let with_ad_only = build_synthetic_fpinst04(
+            &sizes,
+            FPINST04_POSE_OUT,
+            FPINST04_AUX_OUT,
+            144,
+            FLAG_HAS_ADAPTERS | FLAG_PHASE_CONTACT_AUX,
+            meta,
+            None,
+        );
+        let adapter_bytes = 8 + (STYLE_RANK * StyleVector::DIM + 2 * STYLE_RANK * 16) * 4;
+        let ad_header_off = with_ad_only.len() - adapter_bytes;
+        let mut bad_rank = with_ad_only.clone();
+        bad_rank[ad_header_off..ad_header_off + 4]
+            .copy_from_slice(&((STYLE_RANK + 1) as u32).to_le_bytes());
+        assert_eq!(Fpinst04Model::from_bytes(&bad_rank), Err(FlatMlpError::InvalidAdapterSchema));
+
+        let mut bad_style_dim = with_ad_only;
+        bad_style_dim[ad_header_off + 4..ad_header_off + 8]
+            .copy_from_slice(&((StyleVector::DIM + 1) as u32).to_le_bytes());
+        assert_eq!(
+            Fpinst04Model::from_bytes(&bad_style_dim),
+            Err(FlatMlpError::InvalidAdapterSchema)
+        );
+
         // Without optional adapters or row_i8_stats loads cleanly with empty stats.
         let minimal = build_synthetic_fpinst04(
             &sizes,
@@ -2390,7 +2819,7 @@ mod tests {
             None,
         );
         let min_model = Fpinst04Model::from_bytes(&minimal).expect("minimal FPINST04");
-        assert!(!min_model.mlp.has_adapters());
+        assert!(!min_model.mlp().has_adapters());
         assert!(min_model.row_i8_scales.is_empty());
         assert!(min_model.row_i8_clips.is_empty());
     }
@@ -2454,8 +2883,8 @@ mod = importlib.util.module_from_spec(spec)
 sys.modules["pc"] = mod
 spec.loader.exec_module(mod)
 
-sizes = [18, 24, 16, 136]
-seed = 0x13572468
+sizes = [int(x) for x in sys.argv[3].split(",")]
+seed = 0x13572468 + len(sizes) * 17 + sum(sizes)
 def rng():
     global seed
     seed = (seed * 1664525 + 1013904223) & 0xFFFFFFFF
@@ -2540,49 +2969,19 @@ print(json.dumps({
     "left_foot_contact": lc,
     "right_foot_contact": rc,
     "row_scales_l0": row_stats[0][0],
-    "row_clips_l2": row_stats[2][1],
+    "row_clips_last": row_stats[-1][1],
     "bytes": len(blob),
 }))
 "#;
 
-        let tmp_bin = std::env::temp_dir().join(format!(
-            "fpinst04_xlang_{}_{}.bin",
-            std::process::id(),
-            line!()
-        ));
-        let output = Command::new("python3")
-            .arg("-B")
-            .arg("-c")
-            .arg(py_code)
-            .arg(&script)
-            .arg(&tmp_bin)
-            .output()
-            .expect("run python3 -B with pack_fpinst04");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "python3 failed:\nstdout={stdout}\nstderr={stderr}");
-
-        let blob = std::fs::read(&tmp_bin).expect("read python-packed FPINST04");
-        let _ = std::fs::remove_file(&tmp_bin);
-
-        let model = Fpinst04Model::from_bytes(&blob).expect("Rust must parse Python FPINST04");
-        assert_eq!(model.mlp.sizes, vec![18, 24, 16, 136]);
-        assert!(model.mlp.has_adapters());
-        assert_eq!(model.tile_pad_out, 144);
-        assert_eq!(model.row_i8_scales.len(), 3);
-        assert_eq!(model.row_i8_clips.len(), 3);
-        assert_eq!(model.row_i8_scales[0].len(), 24);
-        assert_eq!(model.row_i8_clips[2].len(), 136);
-        assert!(model.metadata_json.contains("\"phase_contact_aux\":true"));
-
         // Minimal JSON array/field extraction for stdlib-only reference verification.
-        let extract_f32_array = |key: &str| -> Vec<f32> {
+        let extract_f32_array = |json_str: &str, key: &str| -> Vec<f32> {
             let needle = format!("\"{key}\": [");
-            let start = stdout.find(&needle).unwrap_or_else(|| {
+            let start = json_str.find(&needle).unwrap_or_else(|| {
                 let compact = format!("\"{key}\":[");
-                stdout.find(&compact).expect("key present") + compact.len()
+                json_str.find(&compact).expect("key present") + compact.len()
             });
-            let rest = &stdout[start..];
+            let rest = &json_str[start..];
             let rest = rest.strip_prefix(&needle).unwrap_or(rest);
             let end = rest.find(']').expect("closing bracket");
             rest[..end]
@@ -2590,70 +2989,123 @@ print(json.dumps({
                 .map(|s| s.trim().parse::<f32>().expect("float"))
                 .collect()
         };
-        let extract_f32 = |key: &str| -> f32 {
+        let extract_f32 = |json_str: &str, key: &str| -> f32 {
             let needle = format!("\"{key}\": ");
-            let start = stdout.find(&needle).expect("scalar key") + needle.len();
-            let end = stdout[start..]
+            let start = json_str.find(&needle).expect("scalar key") + needle.len();
+            let end = json_str[start..]
                 .find([',', '}'])
                 .map(|i| start + i)
-                .unwrap_or(stdout.len());
-            stdout[start..end].trim().parse::<f32>().expect("scalar float")
+                .unwrap_or(json_str.len());
+            json_str[start..end].trim().parse::<f32>().expect("scalar float")
         };
 
-        let inp_vec = extract_f32_array("input");
-        let style_vec = extract_f32_array("style");
-        let ref_pose = extract_f32_array("pose");
-        let ref_sp = extract_f32("sin_phase");
-        let ref_cp = extract_f32("cos_phase");
-        let ref_lc = extract_f32("left_foot_contact");
-        let ref_rc = extract_f32("right_foot_contact");
-        let ref_scales_l0 = extract_f32_array("row_scales_l0");
-        let ref_clips_l2 = extract_f32_array("row_clips_l2");
+        for (case_idx, sizes) in [
+            vec![18usize, 24, 16, 136],
+            vec![18usize, 21, 13, 136],
+            vec![18usize, 136],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sizes_arg = sizes.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
+            let tmp_bin = std::env::temp_dir().join(format!(
+                "fpinst04_xlang_{}_{}_{}.bin",
+                std::process::id(),
+                line!(),
+                case_idx
+            ));
+            let output = Command::new("python3")
+                .arg("-B")
+                .arg("-c")
+                .arg(py_code)
+                .arg(&script)
+                .arg(&tmp_bin)
+                .arg(&sizes_arg)
+                .output()
+                .expect("run python3 -B with pack_fpinst04");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success(),
+                "python3 failed for {sizes_arg}:\nstdout={stdout}\nstderr={stderr}"
+            );
 
-        let inp: [f32; FPINST04_IN] = inp_vec.try_into().expect("18 inputs");
-        let style_arr: [f32; StyleVector::DIM] = style_vec.try_into().expect("12 style dims");
-        let style = StyleVector::from_array(style_arr);
+            let blob = std::fs::read(&tmp_bin).expect("read python-packed FPINST04");
+            let _ = std::fs::remove_file(&tmp_bin);
 
-        let mut scratch = MlpScratch::new();
-        let (pose, aux) = model.eval_pose_and_aux(&inp, &style, &mut scratch);
+            let model = Fpinst04Model::from_bytes(&blob)
+                .unwrap_or_else(|e| panic!("Rust must parse Python FPINST04 {sizes_arg}: {e}"));
+            let expected_layers = sizes.len() - 1;
+            assert_eq!(model.mlp().sizes, sizes);
+            assert!(model.mlp().has_adapters());
+            assert_eq!(model.tile_pad_out, 144);
+            assert_eq!(model.row_i8_scales.len(), expected_layers);
+            assert_eq!(model.row_i8_clips.len(), expected_layers);
+            assert_eq!(model.row_i8_scales[0].len(), sizes[1]);
+            assert_eq!(model.row_i8_clips[expected_layers - 1].len(), 136);
+            assert!(model.metadata_json.contains("\"phase_contact_aux\":true"));
 
-        let mut max_pose_err = 0.0f32;
-        for (a, b) in pose.iter().zip(&ref_pose) {
-            max_pose_err = max_pose_err.max((a - b).abs());
-        }
-        assert!(max_pose_err < 5e-4, "cross-lang pose max err {max_pose_err:.3e} >= 5e-4");
-        assert!(
-            (aux.sin_phase - ref_sp).abs() < 5e-4,
-            "sin_phase mismatch: {} vs {}",
-            aux.sin_phase,
-            ref_sp
-        );
-        assert!(
-            (aux.cos_phase - ref_cp).abs() < 5e-4,
-            "cos_phase mismatch: {} vs {}",
-            aux.cos_phase,
-            ref_cp
-        );
-        assert!(
-            (aux.left_foot_contact - ref_lc).abs() < 5e-4,
-            "left_foot_contact mismatch: {} vs {}",
-            aux.left_foot_contact,
-            ref_lc
-        );
-        assert!(
-            (aux.right_foot_contact - ref_rc).abs() < 5e-4,
-            "right_foot_contact mismatch: {} vs {}",
-            aux.right_foot_contact,
-            ref_rc
-        );
-        let unit_norm = aux.sin_phase.hypot(aux.cos_phase);
-        assert!((unit_norm - 1.0).abs() < 1e-5, "phase not unit norm: {unit_norm}");
+            let inp_vec = extract_f32_array(&stdout, "input");
+            let style_vec = extract_f32_array(&stdout, "style");
+            let ref_pose = extract_f32_array(&stdout, "pose");
+            let ref_sp = extract_f32(&stdout, "sin_phase");
+            let ref_cp = extract_f32(&stdout, "cos_phase");
+            let ref_lc = extract_f32(&stdout, "left_foot_contact");
+            let ref_rc = extract_f32(&stdout, "right_foot_contact");
+            let ref_scales_l0 = extract_f32_array(&stdout, "row_scales_l0");
+            let ref_clips_last = extract_f32_array(&stdout, "row_clips_last");
 
-        for (a, b) in model.row_i8_scales[0].iter().zip(&ref_scales_l0) {
-            assert!((a - b).abs() < 1e-6);
-        }
-        for (a, b) in model.row_i8_clips[2].iter().zip(&ref_clips_l2) {
-            assert!((a - b).abs() < 1e-6);
+            let inp: [f32; FPINST04_IN] = inp_vec.try_into().expect("18 inputs");
+            let style_arr: [f32; StyleVector::DIM] = style_vec.try_into().expect("12 style dims");
+            let style = StyleVector::from_array(style_arr);
+
+            let mut scratch = MlpScratch::new();
+            let (pose, aux) = model.eval_pose_and_aux(&inp, &style, &mut scratch);
+
+            let mut max_pose_err = 0.0f32;
+            for (a, b) in pose.iter().zip(&ref_pose) {
+                max_pose_err = max_pose_err.max((a - b).abs());
+            }
+            assert!(
+                max_pose_err < 5e-4,
+                "cross-lang pose max err for {sizes_arg}: {max_pose_err:.3e} >= 5e-4"
+            );
+            assert!(
+                (aux.sin_phase - ref_sp).abs() < 5e-4,
+                "sin_phase mismatch for {sizes_arg}: {} vs {}",
+                aux.sin_phase,
+                ref_sp
+            );
+            assert!(
+                (aux.cos_phase - ref_cp).abs() < 5e-4,
+                "cos_phase mismatch for {sizes_arg}: {} vs {}",
+                aux.cos_phase,
+                ref_cp
+            );
+            assert!(
+                (aux.left_foot_contact - ref_lc).abs() < 5e-4,
+                "left_foot_contact mismatch for {sizes_arg}: {} vs {}",
+                aux.left_foot_contact,
+                ref_lc
+            );
+            assert!(
+                (aux.right_foot_contact - ref_rc).abs() < 5e-4,
+                "right_foot_contact mismatch for {sizes_arg}: {} vs {}",
+                aux.right_foot_contact,
+                ref_rc
+            );
+            let unit_norm = aux.sin_phase.hypot(aux.cos_phase);
+            assert!(
+                (unit_norm - 1.0).abs() < 1e-5,
+                "phase not unit norm for {sizes_arg}: {unit_norm}"
+            );
+
+            for (a, b) in model.row_i8_scales[0].iter().zip(&ref_scales_l0) {
+                assert!((a - b).abs() < 1e-6);
+            }
+            for (a, b) in model.row_i8_clips[expected_layers - 1].iter().zip(&ref_clips_last) {
+                assert!((a - b).abs() < 1e-6);
+            }
         }
     }
 }
