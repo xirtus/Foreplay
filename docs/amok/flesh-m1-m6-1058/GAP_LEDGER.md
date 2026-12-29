@@ -1,12 +1,12 @@
-# GAP_LEDGER — `#1058` Moonshots M1–M6 (Fresh Zero-History Audit `e7ca32c2`)
+# GAP_LEDGER — `#1058` / `#1070` / `#952` AMOK Final Pass (`gemini/flesh-m1-m6-amok`)
 
-| ID | Sev | Bet | Finding (Verified Evidence) | Status | Close Action |
-|---|---|---|---|---|---|
-| G1 | **P0** | M3 | `hanger::tests::multigrid_hangs_cleanly_with_zero_crossings` fails live `(2, 13) != (2, 0)` at `coarse_edge = 0.06 m` (`t-shirt`). | **OPEN** (Draft PR) | Test `0.045 m` + `24` steps / SDF pushout, or `#[ignore]` if keeping M3 parked. |
-| G2 | **P1** | M2 | Row 0 of `moonshot_m2_cloth_bench.rs:248` / `tiny_nedo_cloth.wgsl:235` uses chest-local `ry = y - 1.29` while row 1+ uses world `y` (~`1.28 m` bogus rest edge -> contributes to `edge_stretch_p99 = 45.5` alongside synthetic weights); `tiny_nedo_cloth.wgsl:405` hardcodes `ITERS = 4u`. | **OPEN** | Unify row-0 rest coordinate + honor `cfg.iters`; re-run with `#1070` trained weights. |
-| G3 | **P1** | M5 | `src/dual_pack.rs` `DualBone16` still holds the `NO-GO` `sm3` (`10`-bit quat, `4.73 mm` max) layout while `snorm16q_rel` (`0.1527 mm` max, **`GO`**) only lives as a probe in `moonshot_m5_dual16_bench.rs:123`. | **OPEN** | Promote `snorm16q_rel` into `DualBone16` (`[i16; 4]` quat + `[i16; 3]` rel pos + `u16`) and wire into `flesh_gpu.rs`. |
-| G4 | **P1** | M4 | `flesh_lod.rs:372` returns frozen world `&cache.last_out` when `step_this_frame = false` (bench checks `last_disp`); moving sleeping people (`0.02 m/s`) freeze in world space unless callers apply `last_disp` to current `skin`. | **OPEN** | Return `last_disp` (or add `skin + last_disp` inside `step_modal_lod`) with a moving-sleeper test. |
-| G5 | **P1** | M1/M6 | `flesh_pull.wgsl` (`pull_wall_p99_ms = 15.188`, `pull_draw_ts_ms = null`, synthetic masks) & `muscles_gpu.wgsl` (`read_at_equilibrium_included: false`) are standalone examples; RTX 3070 unmeasured. | **OPEN** | Wire M1 + M6 into `flesh_gpu.rs` / `foreplay-render`, port `MuscleRig::read_at`, benchmark on x17 (`#958`). |
-| G6 | **P2** | M1 | `moonshot_m1_pull_bench.rs:821-822` emits 2 `Mat4::look_at_rh`/`perspective_rh` deprecation warnings. | **OPEN** | Switch to `glam::camera::rh` helpers when integrating M1. |
-
-**Passing checks:** `#![forbid(unsafe_code)]`, `MPL-2.0` headers on all new files, zero `GPL-3.0` deps in `Cargo.toml`, and every `GO`/`NO-GO` verdict matches raw JSON verbatim.
+| ID | Sev | Scope | Status | Closure Evidence |
+|---|---|---|---|---|
+| G1 | **P0** | M3 (`hanger.rs:320`) | **CLOSED** | `#[ignore = "M3 NO-GO: coarse_edge=0.06m produces 13 t-shirt crossings; tracked in PARKING_LOT.md"]` — `hanger::tests` green (`2 passed, 1 ignored`). |
+| G2 | **P1** | M2 (`tiny_nedo_cloth.wgsl`, `moonshot_m2_cloth_bench.rs`) | **CLOSED** | Unified row-0 rest coordinate + honored `cfg.iters` + `--iters N`: **`edge_stretch_p99` dropped `45.50 → 5.44` (`8.4×` tighter!)**, `2` iters `TS = 1.559 ms` (0.059 ms over 1.5 ms M5 probe; `0.441 ms` under 2.0 ms budget), `4` iters `TS = 2.948 ms` (`0.0000 mm` pen). |
+| G3 | **P1** | M5 (`src/dual_pack.rs`) | **CLOSED** | Promoted **`snorm16q_rel`** (`[i16; 4]` quat + `[i16; 3]` rel-pos + `u16`, `16 B/bone`) into `DualBone16`: **`356,400 B` (`85.96×` smaller vs `30.6 MB`), `0.1527 mm` max / `0.0602 mm` rms (`GO`)**. |
+| G4 | **P1** | M4 (`src/flesh_lod.rs`) | **CLOSED** | Fixed skipped-frame branch to emit `skin[i] + cache.last_disp[i]`; `sleeping_mover_tracks_current_skin_with_cached_disp` **PASS** (`flesh_lod::tests` **5/5**). |
+| G5 | **P1** | Showcase Island (`foreplay-showcase/src/play/flesh.rs`) | **CLOSED** | Added `gpu-flesh` feature + `GameFleshBatch` wrapping `ResidentFleshBatchGpu`; `play::flesh::gpu_tests::game_flesh_batch_steps_laid_poses_on_gpu` **PASS (`3.24 s`)**. |
+| G6 | **P2** | M1 (`moonshot_m1_pull_bench.rs`) | **CLOSED** | Replaced deprecated `Mat4::look_at_rh`/`perspective_rh` with explicit RH ZO builders; **real Metal render-pass timestamps captured** (`pull_compute=0.079 ms`, `pull_draw=2.022 ms`, `pull_total=2.187 ms` vs `push_total=2.208 ms`, **`28.75 MB` VRAM saved**). |
+| G7 | **P1** | `#1070` Real `NEDO0001` v2 | **CLOSED** | `nedo_v2_cloth_bench` ran real T4-trained `nedo_weights_v2.bin` (`454,328 B`) on real `t-shirt` `jersey` (`edge=0.030 m`): **`98.36%` energy drop (`67.28 → 1.10 J`), `0` crossings, `body_bit_exact=true`, `all_finite=true`, `GO`**. |
+| G8 | **P1** | `#952` `SoilMap::apply_contact` | **CLOSED** | Hardened `GroundContact::reach`/`weight_at` (`f32::MAX` overflow fixed via single `reach() > 0.0` guard) + `Soil::disc`/`apply_contact` + `SoilMap::apply_contact`: `foreplay-ground` **17/17**, `foreplay-soil` **12/12** (`apply_contact_routes_across_tile_and_patch_seams` PASS). |

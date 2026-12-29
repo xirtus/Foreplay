@@ -6,17 +6,20 @@
 //! workgroup-resident `tinyNeDO`-style `C_hid=16` cloth optimizer + analytic `DualBone` capsules.
 //!
 //! Benchmarks `100` dressed torsos (`1,536` cloth verts each = `153,600` verts total,
-//! `~5.92` edges/vert) running `4` optimization iterations/frame completely on-GPU:
-//! - `NEDO0001`-sized `C_hid=16` MLP (`6,144` `f32` = `24,576` B) loaded ONCE per workgroup
-//!   into `var<workgroup>` shared memory (`12,288` B packed `f16x2` via core WGSL
-//!   `pack2x16float` — zero `shader-f16` extension, strictly inside `wgpu::Limits::default()`).
+//! `~5.92` edges/vert) running `--iters <N>` (default `2`) optimization iterations/frame
+//! completely on-GPU:
+//! - `NEDO0001`-sized `C_hid=16` MLP (`6,144` `f32` = `24,576` B, 4 iteration weight banks)
+//!   loaded ONCE per workgroup into `var<workgroup>` shared memory (`12,288` B packed `f16x2`
+//!   via core WGSL `pack2x16float` — zero `shader-f16` extension, strictly inside
+//!   `wgpu::Limits::default()`).
 //! - Analytic collision against `6` torso/arm/hip/ribcage capsules derived from posed `DualBone`
 //!   joints (zero BVH rebuilds, zero CPU readback during the timed loop).
-//! - Clearly marked `synthetic_weights_perf_probe: true` until `#1070` trained weights land.
+//! - Clearly marked `synthetic_weights_perf_probe: true`; see `nedo_v2_cloth_bench` for real
+//!   trained `#1070` `NEDO0001` weights.
 //!
 //! Usage:
 //!   cargo run --release --offline -p foreplay-people --features gpu \
-//!     --example moonshot_m2_cloth_bench -- [--json]
+//!     --example moonshot_m2_cloth_bench -- [--json] [--iters <N>]
 
 #[cfg(not(feature = "gpu"))]
 fn main() {
@@ -38,8 +41,8 @@ fn main() {
     const TOTAL_VERTS: usize = N_PEOPLE * VERTS_PER_PERSON; // 153,600
     const BONES_PER_PERSON: usize = 10;
     const CAPS_PER_PERSON: usize = 6;
-    const ITERS_PER_FRAME: usize = 4;
-    const WEIGHT_F32_COUNT: usize = 6144; // 4 iters * 1,536 f32 = 24,576 B (NEDO0001-sized)
+    const WEIGHT_BANKS: usize = 4;
+    const WEIGHT_F32_COUNT: usize = 6144; // 4 weight banks * 1,536 f32 = 24,576 B (NEDO0001-sized)
     const WEIGHT_BYTES: usize = WEIGHT_F32_COUNT * size_of::<f32>();
     const WG_WEIGHT_BYTES: usize = 3072 * size_of::<u32>(); // 12,288 B packed f16x2
     const WG_SHARED_BYTES: usize = WG_WEIGHT_BYTES + 12 * 16 + 2 * 16; // 12,512 B <= 16,384 B
@@ -52,9 +55,38 @@ fn main() {
     const DT: f32 = 1.0 / 60.0;
 
     let mut emit_json = false;
-    for arg in std::env::args().skip(1) {
+    let mut iters_per_frame: usize = 2;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" => emit_json = true,
+            "--iters" => {
+                let raw = args.next().unwrap_or_else(|| {
+                    eprintln!("--iters requires an integer value >= 1");
+                    std::process::exit(2);
+                });
+                let parsed: usize = raw.parse().unwrap_or_else(|_| {
+                    eprintln!("invalid --iters value: {raw}");
+                    std::process::exit(2);
+                });
+                if parsed == 0 {
+                    eprintln!("--iters must be >= 1");
+                    std::process::exit(2);
+                }
+                iters_per_frame = parsed;
+            }
+            s if s.starts_with("--iters=") => {
+                let raw = &s["--iters=".len()..];
+                let parsed: usize = raw.parse().unwrap_or_else(|_| {
+                    eprintln!("invalid --iters value: {raw}");
+                    std::process::exit(2);
+                });
+                if parsed == 0 {
+                    eprintln!("--iters must be >= 1");
+                    std::process::exit(2);
+                }
+                iters_per_frame = parsed;
+            }
             other => {
                 eprintln!("unknown flag: {other}");
                 std::process::exit(2);
@@ -240,7 +272,9 @@ fn main() {
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
 
     // Build shared template cloth torso cylinder (32 cols x 48 rows = 1,536 verts).
-    // Row 0 is pinned to chest bone 2 (local space stored in rest_pos.xyz, inv_mass = 0.0).
+    // rest_pos stores uniform world-rest coordinates across ALL rows (matching rest_world0) so
+    // spring_edge_term uses exact rest edge lengths; row 0 is pinned to chest bone 2 (inv_mass = 0)
+    // by subtracting chest_rest_y before applying the posed chest DualBone transform.
     let mut rest_pos = Vec::with_capacity(VERTS_PER_PERSON);
     let mut rest_world0 = Vec::with_capacity(VERTS_PER_PERSON);
     let chest_rest_y = 1.29f32;
@@ -266,8 +300,7 @@ fn main() {
             let ang = col as f32 * (std::f32::consts::TAU / COLS as f32);
             let x = rx * ang.cos();
             let z = rz * ang.sin();
-            let ry = if row == 0 { y - chest_rest_y } else { y };
-            rest_pos.push([x, ry, z, inv_mass]);
+            rest_pos.push([x, y, z, inv_mass]);
             rest_world0.push([x, y, z]);
         }
     }
@@ -284,7 +317,7 @@ fn main() {
         ((z >> 40) as f32 / ((1u32 << 24) as f32)) * 2.0 - 1.0
     };
     let mut weights = vec![0.0f32; WEIGHT_F32_COUNT];
-    for it in 0..ITERS_PER_FRAME {
+    for it in 0..WEIGHT_BANKS {
         let base = it * 1536;
         for j in 0..1536 {
             let scale = if (1360..1412).contains(&j) {
@@ -320,7 +353,7 @@ fn main() {
         for vi in 0..VERTS_PER_PERSON {
             let r = rest_pos[vi];
             let mut pos = if r[3] <= 0.0 {
-                dual_apply_point(chest_db, [r[0], r[1], r[2]])
+                dual_apply_point(chest_db, [r[0], r[1] - chest_rest_y, r[2]])
             } else {
                 rest_world0[vi]
             };
@@ -513,7 +546,7 @@ fn main() {
             mlp_scale: 0.008,
             skin_margin: SKIN_MARGIN_M,
             max_speed: 4.0,
-            iters: ITERS_PER_FRAME as u32,
+            iters: iters_per_frame as u32,
             frame_idx: frame_idx as u32,
         };
         queue.write_buffer(&uniform_buf, 0, bytemuck::bytes_of(&u));
@@ -755,7 +788,7 @@ fn main() {
   \"edges_total_checked\": {edges_total_checked},\n\
   \"capsules_per_person\": {CAPS_PER_PERSON},\n\
   \"bones_per_person\": {BONES_PER_PERSON},\n\
-  \"iters_per_frame\": {ITERS_PER_FRAME},\n\
+  \"iters_per_frame\": {iters_per_frame},\n\
   \"weight_bytes\": {WEIGHT_BYTES},\n\
   \"weight_f32_count\": {WEIGHT_F32_COUNT},\n\
   \"workgroup_weight_bytes\": {WG_WEIGHT_BYTES},\n\
@@ -785,7 +818,7 @@ fn main() {
     } else {
         println!(
             "moonshot_m2_cloth_bench | {adapter_name} | synthetic_weights_perf_probe=true\n\
-             {N_PEOPLE} ppl x {VERTS_PER_PERSON} verts = {TOTAL_VERTS} cloth verts | ~{edges_per_vert_avg:.2} edges/v | {CAPS_PER_PERSON} capsules | {ITERS_PER_FRAME} iters/f\n\
+             {N_PEOPLE} ppl x {VERTS_PER_PERSON} verts = {TOTAL_VERTS} cloth verts | ~{edges_per_vert_avg:.2} edges/v | {CAPS_PER_PERSON} capsules | {iters_per_frame} iters/f\n\
              weights: {WEIGHT_BYTES} B ({WEIGHT_F32_COUNT} f32) -> wg_w {WG_WEIGHT_BYTES} B packed f16x2 | total shared {WG_SHARED_BYTES} / 16384 B\n\
              timing ({TIMED_FRAMES}f, {WARMUP_FRAMES}f warmup): TS p50={ts_p50_s} ms p99={ts_p99_s} ms | disp p50={disp_p50_s} ms p99={disp_p99_s} ms\n\
              stability (f{STABILITY_FRAME}): nan_or_inf={nan_or_inf_count} | max_penetration={pen_s} mm | edge_stretch_p99={stretch_s} (ratio {stretch_ratio_s})\n\

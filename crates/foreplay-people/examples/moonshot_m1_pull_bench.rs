@@ -818,8 +818,31 @@ fn fs_lit(v_in: VsOut) -> @location(0) vec4<f32> {
     // Spatial crowd layout: 30 people inside camera frustum, 70 strictly behind camera.
     let eye = Vec3::new(0.0, 2.4, 12.0);
     let center = Vec3::new(0.0, 1.0, -2.0);
-    let view = Mat4::look_at_rh(eye, center, Vec3::Y);
-    let proj = Mat4::perspective_rh(50.0f32.to_radians(), WIDTH as f32 / HEIGHT as f32, 0.2, 150.0);
+    let look_at_rh = |eye: Vec3, center: Vec3, up: Vec3| -> Mat4 {
+        let f = (center - eye).normalize();
+        let s = f.cross(up).normalize();
+        let u = s.cross(f);
+        Mat4::from_cols(
+            Vec3::new(s.x, u.x, -f.x).extend(0.0),
+            Vec3::new(s.y, u.y, -f.y).extend(0.0),
+            Vec3::new(s.z, u.z, -f.z).extend(0.0),
+            Vec3::new(-eye.dot(s), -eye.dot(u), eye.dot(f)).extend(1.0),
+        )
+    };
+    let perspective_rh_zo = |fov_y_rad: f32, aspect: f32, z_near: f32, z_far: f32| -> Mat4 {
+        let (sin_fov, cos_fov) = (0.5 * fov_y_rad).sin_cos();
+        let h = cos_fov / sin_fov;
+        let w = h / aspect;
+        let r = z_far / (z_near - z_far);
+        Mat4::from_cols(
+            bevy_math::Vec4::new(w, 0.0, 0.0, 0.0),
+            bevy_math::Vec4::new(0.0, h, 0.0, 0.0),
+            bevy_math::Vec4::new(0.0, 0.0, r, -1.0),
+            bevy_math::Vec4::new(0.0, 0.0, r * z_near, 0.0),
+        )
+    };
+    let view = look_at_rh(eye, center, Vec3::Y);
+    let proj = perspective_rh_zo(50.0f32.to_radians(), WIDTH as f32 / HEIGHT as f32, 0.2, 150.0);
     let view_proj = proj * view;
     let vp_cols = view_proj.to_cols_array_2d();
 

@@ -163,7 +163,6 @@ fn main() {
 
     // Moonshot M4 LOD across the same 100 people and 60 frames.
     let mut lod_outs = Vec::with_capacity(N_PEOPLE);
-    let mut lod_disps = Vec::with_capacity(N_PEOPLE);
     let mut lod_subticks: usize = 0;
     let t_lod = Instant::now();
     for f in 0..N_FRAMES {
@@ -181,21 +180,18 @@ fn main() {
             lod_subticks += ticks;
             if f + 1 == N_FRAMES {
                 lod_outs.push(out.to_vec());
-                lod_disps.push(lod_caches[k].last_disp.clone());
             }
         }
     }
     let lod_ms = t_lod.elapsed().as_secs_f32() * 1000.0;
 
-    // Measure final-frame accuracy per LOD band.
-    let last_skins = &frames_skins[N_FRAMES - 1];
+    // Measure final-frame accuracy per LOD band directly on last_out vs baseline.
     let mut near_max_err_mm = 0.0_f32;
     let mut mid_errs = Vec::new();
     let mut far_errs = Vec::new();
     for k in 0..N_PEOPLE {
         let r = &ref_outs[k];
         let l = &lod_outs[k];
-        let s = &last_skins[k];
         if k < 10 {
             for (&rv, &lv) in r.iter().zip(l.iter()) {
                 near_max_err_mm = near_max_err_mm.max(dist3(rv, lv) * 1000.0);
@@ -205,11 +201,8 @@ fn main() {
                 mid_errs.push(dist3(rv, lv) * 1000.0);
             }
         } else {
-            // Compare cached flesh displacement relative to current posed skin (zero false root drift).
-            let ld = &lod_disps[k];
-            for ((&rv, &sv), &dv) in r.iter().zip(s.iter()).zip(ld.iter()) {
-                let ref_disp = [rv[0] - sv[0], rv[1] - sv[1], rv[2] - sv[2]];
-                far_errs.push(dist3(ref_disp, dv.to_array()) * 1000.0);
+            for (&rv, &lv) in r.iter().zip(l.iter()) {
+                far_errs.push(dist3(rv, lv) * 1000.0);
             }
         }
     }

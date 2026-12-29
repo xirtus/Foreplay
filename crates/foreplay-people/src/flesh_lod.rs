@@ -322,7 +322,8 @@ fn cache_static_hang(
 ///   bit-exact `240 Hz` + `Hang` parity (`0.000 mm` error).
 /// - On [`LodTier::Mid60HzNoHang`] and active [`LodTier::SleepSkip`] frames, executes one implicit
 ///   modal substep with no per-frame `Hang` spring stepping (reusing cached static gravity sag).
-/// - On skipped [`LodTier::SleepSkip`] frames, executes `0` subticks and `0` vertex updates.
+/// - On skipped [`LodTier::SleepSkip`] frames, executes `0` modal subticks while re-anchoring
+///   cached flesh displacement onto the current `skin` so moving sleepers never freeze in world space.
 pub fn step_modal_lod<'a>(
     mj: &'a mut ModalJiggle,
     cache: &'a mut ModalLodCache,
@@ -343,9 +344,12 @@ pub fn step_modal_lod<'a>(
     let n = mj.fat.len();
     assert_eq!(skin.len(), n, "skin of another body");
 
-    // Skipped sleep/far frame: zero subticks, zero vertex reconstruction.
+    // Skipped sleep/far frame: zero modal subticks, keep cached displacement glued to current skin.
     if !plan.step_this_frame && cache.initialized && mj.started {
         cache.dt_accum += dt;
+        for (out, (&sk, &disp)) in cache.last_out.iter_mut().zip(skin.iter().zip(&cache.last_disp)) {
+            *out = (Vec3A::from_array(sk) + disp).to_array();
+        }
         return (&cache.last_out, 0);
     }
 
@@ -623,6 +627,64 @@ mod tests {
         assert_eq!(p1[0].tick_hz, 0.0);
         assert_eq!(p1[1].step_this_frame, !p0[1].step_this_frame);
         assert_eq!(p1[2].step_this_frame, !p0[2].step_this_frame);
+    }
+
+    #[test]
+    fn sleeping_mover_tracks_current_skin_with_cached_disp() {
+        use crate::{Jiggle, Motion, Person, PersonRecipe};
+        use foreplay_skin::BodyMotion;
+
+        let person = Person::new(&PersonRecipe::woman(1, 1.68, 62.0)).unwrap();
+        let jiggle = Jiggle::new(&person).unwrap();
+        let mut mj = ModalJiggle::from_jiggle(&person, &jiggle);
+        let mut cache = ModalLodCache::default();
+        let cfg = FleshLodConfig::default();
+        let mut state = FleshLodState::new(LodTier::SleepSkip);
+        let dt = 1.0 / 60.0;
+        let drive = JiggleDrive {
+            tension: None,
+            motion: BodyMotion { breath: 0.65, ..BodyMotion::default() },
+        };
+
+        // Frame 0: settle once inside SleepSkip at 30 m moving slowly (0.02 m/s).
+        let input = FleshLodInput { distance_m: 30.0, speed_mps: 0.02 };
+        let plan0 = plan_person(0, 0, input, &mut state, &cfg);
+        assert!(plan0.step_this_frame);
+        let pose0 = Motion::Idle.pose(&person.anatomy, 0.0);
+        let mats0 = person.bone_matrices(&pose0).unwrap();
+        let skin0 = person.skin(&mats0);
+        let _ = step_modal_lod(&mut mj, &mut cache, &mats0, &skin0, &drive, dt, plan0);
+        let settled_disp = cache.last_disp.clone();
+
+        // Advance 60 sleeping frames (1.0 s at 0.02 m/s => +0.02 m root translation along +Z).
+        let shift_z = 0.02_f32;
+        let mut pose1 = Motion::Idle.pose(&person.anatomy, 1.0);
+        pose1.root_translation[2] += shift_z;
+        let mats1 = person.bone_matrices(&pose1).unwrap();
+        let skin1 = person.skin(&mats1);
+        let plan1 = plan_person(0, 1, input, &mut state, &cfg);
+        assert!(!plan1.step_this_frame);
+        let (out1, ticks) =
+            step_modal_lod(&mut mj, &mut cache, &mats1, &skin1, &drive, dt, plan1);
+        assert_eq!(ticks, 0);
+        assert_eq!(out1.len(), skin1.len());
+
+        let mut max_err = 0.0_f32;
+        for ((&got, &sk), &disp) in out1.iter().zip(skin1.iter()).zip(&settled_disp) {
+            let want = (Vec3A::from_array(sk) + disp).to_array();
+            for k in 0..3 {
+                max_err = max_err.max((got[k] - want[k]).abs());
+            }
+        }
+        assert!(max_err < 1e-6, "sleeping mover deviated from skin + cached disp: {max_err}");
+
+        // Confirm output moved forward in world space instead of freezing at frame 0.
+        let mean_z0: f32 = skin0.iter().map(|p| p[2]).sum::<f32>() / skin0.len() as f32;
+        let mean_z1: f32 = out1.iter().map(|p| p[2]).sum::<f32>() / out1.len() as f32;
+        assert!(
+            mean_z1 - mean_z0 > 0.015,
+            "sleeping mover froze in world space: mean_z0={mean_z0}, mean_z1={mean_z1}"
+        );
     }
 
     impl FleshLodState {

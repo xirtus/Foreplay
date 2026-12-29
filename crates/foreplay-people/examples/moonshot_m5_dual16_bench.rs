@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Moonshot M5 benchmark: `DualBone16` (`16 B/bone`) smallest-3 quaternion +
+//! Moonshot M5 benchmark: `DualBone16` (`16 B/bone`) `snorm16x4` quaternion +
 //! translation packing vs `Person::skin(&mats)` over 30 running frames.
 //!
 //! Compares BOTH raw IEEE-754 `f16` world translation AND root-relative
@@ -120,36 +120,6 @@ fn skin_from_duals(person: &Person, mats: &[Affine], duals: &[([f32; 4], [f32; 4
         .collect()
 }
 
-fn pack_unpack_snorm16q_rel(m: &Affine, root_t: [f32; 3]) -> ([f32; 4], [f32; 4]) {
-    let d16 = foreplay_people::dual_pack::pack_affine_16_rel(m, root_t);
-    let (_, t) = foreplay_people::dual_pack::unpack_affine_16_rel(d16, root_t);
-    let (a, b, c) = (m[0][0], m[1][1], m[2][2]);
-    let q = if a + b + c > 0.0 {
-        [m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1], 1.0 + a + b + c]
-    } else if a >= b && a >= c {
-        [1.0 + a - b - c, m[0][1] + m[1][0], m[0][2] + m[2][0], m[2][1] - m[1][2]]
-    } else if b >= c {
-        [m[0][1] + m[1][0], 1.0 + b - a - c, m[1][2] + m[2][1], m[0][2] - m[2][0]]
-    } else {
-        [m[0][2] + m[2][0], m[1][2] + m[2][1], 1.0 + c - a - b, m[1][0] - m[0][1]]
-    };
-    let inv_n = dot4(q, q).sqrt().max(1e-9).recip();
-    let q4 = q.map(|v| (((v * inv_n).clamp(-1.0, 1.0) * 32767.0).round() as i16) as f32 / 32767.0);
-    let inv_q = dot4(q4, q4).sqrt().max(1e-9).recip();
-    let r = q4.map(|v| v * inv_q);
-    let [x, y, z, w] = r;
-    let ht = [0.5 * t[0], 0.5 * t[1], 0.5 * t[2]];
-    (
-        r,
-        [
-            ht[0] * w + ht[1] * z - ht[2] * y,
-            -ht[0] * z + ht[1] * w + ht[2] * x,
-            ht[0] * y - ht[1] * x + ht[2] * w,
-            -(ht[0] * x + ht[1] * y + ht[2] * z),
-        ],
-    )
-}
-
 fn pct(sorted: &[f32], q: f32) -> f32 {
     if sorted.is_empty() {
         return 0.0;
@@ -180,12 +150,9 @@ fn main() {
 
     let mut raw_f16_errs_mm: Vec<f32> = Vec::new();
     let mut rel_snorm16_errs_mm: Vec<f32> = Vec::new();
-    let mut q16_errs_mm: Vec<f32> = Vec::new();
     let mut raw_f16_max_mm = 0.0_f32;
     let mut rel_snorm16_max_mm = 0.0_f32;
-    let mut q16_max_mm = 0.0_f32;
     let mut rel_rms_sq_sum = 0.0_f64;
-    let mut q16_rms_sq_sum = 0.0_f64;
     let mut rel_count = 0usize;
 
     let mut packed_raw = vec![DualBone16::default(); n_bones];
@@ -211,15 +178,13 @@ fn main() {
                 .collect();
             let got_raw = skin_from_duals(person, &mats, &duals_raw);
 
-            // Root-relative snorm16x3 mode
+            // Root-relative snorm16x3 mode (promoted snorm16q_rel DualBone16)
             pack_dual16_rel_slice(&mats, root_t, &mut packed_rel);
             let duals_rel: Vec<_> = packed_rel
                 .iter()
                 .map(|&d| unpack_dual16_wgsl_equivalent(d, root_t))
                 .collect();
             let got_rel = skin_from_duals(person, &mats, &duals_rel);
-            let duals_q16: Vec<_> = mats.iter().map(|m| pack_unpack_snorm16q_rel(m, root_t)).collect();
-            let got_q16 = skin_from_duals(person, &mats, &duals_q16);
 
             for i in 0..want.len() {
                 let dr = [
@@ -241,40 +206,31 @@ fn main() {
                 rel_rms_sq_sum += f64::from(el) * f64::from(el);
                 rel_count += 1;
                 rel_snorm16_errs_mm.push(el);
-
-                let dq = [
-                    got_q16[i][0] - want[i][0],
-                    got_q16[i][1] - want[i][1],
-                    got_q16[i][2] - want[i][2],
-                ];
-                let eq = dot3(dq, dq).sqrt() * 1000.0;
-                q16_max_mm = q16_max_mm.max(eq);
-                q16_rms_sq_sum += f64::from(eq) * f64::from(eq);
-                q16_errs_mm.push(eq);
             }
         }
     }
 
     raw_f16_errs_mm.sort_by(f32::total_cmp);
     rel_snorm16_errs_mm.sort_by(f32::total_cmp);
-    q16_errs_mm.sort_by(f32::total_cmp);
     let raw_p99_mm = pct(&raw_f16_errs_mm, 0.99);
     let rel_p99_mm = pct(&rel_snorm16_errs_mm, 0.99);
     let rel_rms_mm = (rel_rms_sq_sum / rel_count.max(1) as f64).sqrt() as f32;
-    let q16_p99_mm = pct(&q16_errs_mm, 0.99);
-    let q16_rms_mm = (q16_rms_sq_sum / rel_count.max(1) as f64).sqrt() as f32;
 
     let dual32_bytes_100p = N_PEOPLE_REF * n_bones * 32;
     let upload_bytes_100p = N_PEOPLE_REF * n_bones * size_of::<DualBone16>() + N_PEOPLE_REF * 12;
     let upload_reduction_vs_32b = dual32_bytes_100p as f64 / upload_bytes_100p as f64;
     let upload_reduction_vs_legacy = LEGACY_BYTES_100P as f64 / upload_bytes_100p as f64;
-    let verdict_sm3 = if rel_snorm16_max_mm < 0.5 && upload_reduction_vs_32b >= 1.9 { "GO" } else { "NO-GO" };
-    let verdict = if q16_max_mm < 0.5 && upload_reduction_vs_32b >= 1.9 { "GO" } else { "NO-GO" };
+    let verdict = if rel_snorm16_max_mm < 0.5 && upload_reduction_vs_32b >= 1.9 {
+        "GO"
+    } else {
+        "NO-GO"
+    };
 
     if emit_json {
         println!(
             "{{\n\
   \"moonshot\": \"M5_DualBone16\",\n\
+  \"quat_encoding\": \"snorm16x4\",\n\
   \"n_people_ref\": {N_PEOPLE_REF},\n\
   \"n_bones\": {n_bones},\n\
   \"n_frames\": {N_FRAMES},\n\
@@ -289,10 +245,6 @@ fn main() {
   \"rel_snorm16_max_err_mm\": {},\n\
   \"rel_snorm16_rms_err_mm\": {},\n\
   \"p99_err_mm\": {},\n\
-  \"sm3_verdict\": \"{verdict_sm3}\",\n\
-  \"snorm16q_rel_max_err_mm\": {},\n\
-  \"snorm16q_rel_p99_err_mm\": {},\n\
-  \"snorm16q_rel_rms_err_mm\": {},\n\
   \"verdict\": \"{verdict}\"\n\
 }}",
             size_of::<DualBone16>(),
@@ -303,9 +255,6 @@ fn main() {
             fmt_f32(rel_snorm16_max_mm, 4),
             fmt_f32(rel_rms_mm, 4),
             fmt_f32(rel_p99_mm, 4),
-            fmt_f32(q16_max_mm, 4),
-            fmt_f32(q16_p99_mm, 4),
-            fmt_f32(q16_rms_mm, 4),
         );
     } else {
         println!(

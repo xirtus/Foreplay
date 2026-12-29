@@ -9,15 +9,18 @@
 //   workgroup size 256, zero shader-f16 extension, zero ptr<storage, ...> function parameters).
 // - NEDO0001-sized C_hid=16 MLP weight bank: 6,144 f32 (24,576 B) stored in binding(1) and
 //   loaded ONCE per workgroup into var<workgroup> wg_w: array<u32, 3072> (12,288 B via core WGSL
-//   pack2x16float / unpack2x16float). Zero global weight reads occur inside the 4 inner iterations.
+//   pack2x16float / unpack2x16float). Zero global weight reads occur inside the inner iterations.
 // - Per-person torso cloth ring: 32 cols x 48 rows = 1,536 verts (~5.92 edges/vert, 4,544 unique
 //   undirected edges/person). 1 workgroup owns 1 person (6 verts/thread), using storageBarrier()
 //   between ping-pong iterations in a single compute pass dispatch.
+// - rest_pos stores uniform world-rest coordinates across ALL rows (0..ROWS) so spring_edge_term
+//   measures true rest edge lengths everywhere; pinned row 0 (inv_mass == 0.0) subtracts
+//   CHEST_REST_Y before applying the posed chest DualBone transform.
 // - Analytic body collision: 6 torso/arm/hip/ribcage capsules derived once per workgroup from
 //   posed DualBone transforms (zero BVH rebuilds, zero CPU readback).
 //
 // NOTE: Paired bench uses seeded deterministic synthetic weights (synthetic_weights_perf_probe:
-// true) because #1070 trained NEDO0001 weights are still pending.
+// true); see examples/nedo_v2_cloth_bench.rs for real trained #1070 NEDO0001 weights.
 //
 // Weight layout inside wg_w (4 iterations x 768 u32 = 3,072 u32 = 12,288 B packed f16x2):
 //   base = it * 768u
@@ -37,8 +40,9 @@ const VERTS_PER_PERSON: u32 = 1536u;
 const WEIGHT_PAIRS: u32 = 3072u;
 const ITER_STRIDE_U32: u32 = 768u;
 const MAX_CAPS: u32 = 6u;
-const ITERS: u32 = 4u;
+const MAX_ITERS: u32 = 4u;
 const CHEST_BONE_IDX: u32 = 2u;
+const CHEST_REST_Y: f32 = 1.29;
 
 struct ClothUniforms {
     n_people: u32,
@@ -181,7 +185,7 @@ fn res_block16(off: u32, h: Vec16) -> Vec16 {
 }
 
 fn eval_tiny_nedo_mlp(it: u32, inp_v: Vec16) -> vec3<f32> {
-    let w_base = it * ITER_STRIDE_U32;
+    let w_base = (it % MAX_ITERS) * ITER_STRIDE_U32;
     let h_in = linear16(w_base, inp_v);
     var h = Vec16(silu4(h_in.v0), silu4(h_in.v1), silu4(h_in.v2), silu4(h_in.v3));
     h = res_block16(w_base + 136u, h);
@@ -367,7 +371,8 @@ fn tiny_nedo_cloth_step(
 
         var p_pred = p_old;
         if (inv_mass <= 0.0) {
-            p_pred = dual_apply_point(chest_db, r_info.xyz);
+            let chest_local = r_info.xyz - vec3<f32>(0.0, CHEST_REST_Y, 0.0);
+            p_pred = dual_apply_point(chest_db, chest_local);
         } else {
             let v_cur = vel_buf[g_idx].xyz;
             p_pred = p_old + v_cur * (dt * cfg.damping) + grav * (0.5 * dt2);
@@ -377,11 +382,14 @@ fn tiny_nedo_cloth_step(
     }
     storageBarrier();
 
-    // 4. Four workgroup-resident NeDO-style optimization iterations (ping-pong pos_a <-> pos_b).
-    //    it=0: pos_a -> pos_b, it=1: pos_b -> pos_a, it=2: pos_a -> pos_b, it=3: pos_b -> pos_a.
-    for (var it = 0u; it < ITERS; it = it + 1u) {
+    // 4. Workgroup-resident NeDO-style optimization iterations honoring cfg.iters (ping-pong
+    //    pos_a <-> pos_b). Even cfg.iters ends in pos_a; odd cfg.iters ends in pos_b and is
+    //    copied back to pos_a in step 5.
+    let n_iters = cfg.iters;
+    let it_denom = select(1.0 / f32(max(n_iters, 2u) - 1u), 0.0, n_iters <= 1u);
+    for (var it = 0u; it < n_iters; it = it + 1u) {
         let read_a = (it & 1u) == 0u;
-        let it_norm = f32(it) * (1.0 / 3.0);
+        let it_norm = f32(it) * it_denom;
 
         for (var k = 0u; k < 6u; k = k + 1u) {
             let vi = tid + k * 256u;
@@ -455,7 +463,8 @@ fn tiny_nedo_cloth_step(
 
             var p_next = p_cur;
             if (inv_mass <= 0.0) {
-                p_next = dual_apply_point(chest_db, r_cur);
+                let chest_local = r_cur - vec3<f32>(0.0, CHEST_REST_Y, 0.0);
+                p_next = dual_apply_point(chest_db, chest_local);
             } else {
                 var s_step = g_spring * cfg.spring_relax;
                 let s_l2 = dot(s_step, s_step);
@@ -475,11 +484,17 @@ fn tiny_nedo_cloth_step(
         storageBarrier();
     }
 
-    // 5. Commit clamped velocity back for next frame; final positions sit in pos_a.
+    // 5. Commit clamped velocity back for next frame; ensure final positions sit in pos_a.
+    let final_in_a = (n_iters & 1u) == 0u;
     for (var k = 0u; k < 6u; k = k + 1u) {
         let vi = tid + k * 256u;
         let g_idx = base_v + vi;
-        let p_final = pos_a[g_idx].xyz;
+        var p_final = pos_a[g_idx].xyz;
+        if (!final_in_a) {
+            let pv = pos_b[g_idx];
+            pos_a[g_idx] = pv;
+            p_final = pv.xyz;
+        }
         let p_old_k = pick_vec3(k, old0, old1, old2, old3, old4, old5);
         var v_new = (p_final - p_old_k) * cfg.inv_dt;
         let sp2 = dot(v_new, v_new);

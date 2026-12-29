@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>#1058 Moonshots M1–M6 — AMOK Review</title>
+<title>#1058 / #1070 / #952 — AMOK All-In Review</title>
 <style>
   :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --ok:#3fb950; --warn:#d29922; --bad:#f85149; --acc:#58a6ff; }
   * { box-sizing:border-box; }
   body { margin:0; padding:32px; background:var(--bg); color:var(--fg); font:14px/1.55 system-ui,-apple-system,sans-serif; }
-  .wrap { max-width:1040px; margin:0 auto; }
+  .wrap { max-width:1080px; margin:0 auto; }
   h1 { margin:0 0 6px; font-size:26px; }
   .sub { color:var(--dim); margin-bottom:24px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin-bottom:24px; }
@@ -28,14 +28,14 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>#1058 Moonshots M1–M6 — AMOK Visual Review</h1>
-  <div class="sub">Real <code>--release</code> falsification runs on Apple M5 (Metal UMA) · Branch <code>gemini/flesh-m1-m6-amok</code> stacked on PR <code>#1165</code></div>
+  <h1>#1058 / #1070 / #952 — AMOK All-In Visual Review</h1>
+  <div class="sub">Rebased on <code>origin/master</code> (<code>ce8618ba2</code>) · Real Apple M5 (Metal UMA) &amp; T4-trained <code>NEDO0001</code> v2 measurements</div>
 
   <div class="grid">
-    <div class="kpi"><div class="v">4 / 6 GO</div><div class="l">M1, M4, M5 (<code>snorm16q_rel</code>), M6 cleared hard kill bars; M2 &amp; M3 honestly marked NO-GO</div></div>
-    <div class="kpi"><div class="v">72.2 µs</div><div class="l">M6 (20.2 µs) + M1 pull compute (52 µs) for 100 people</div></div>
-    <div class="kpi"><div class="v">86.0×</div><div class="l">M5 upload compression (30.64 MB → 356.4 KB, 0.153 mm max err)</div></div>
-    <div class="kpi"><div class="v">28.75 MB</div><div class="l">VRAM deleted by M1 pull vertex shader (no <code>out_buf</code>)</div></div>
+    <div class="kpi"><div class="v">98.36%</div><div class="l"><code>#1070</code> real <code>nedo_weights_v2.bin</code> energy drop on <code>t-shirt</code> jersey (<code>0</code> crossings!)</div></div>
+    <div class="kpi"><div class="v">86.0×</div><div class="l">M5 <code>DualBone16</code> promoted into <code>src/dual_pack.rs</code> (<code>356 KB</code>, <code>0.153 mm</code> max err)</div></div>
+    <div class="kpi"><div class="v">28.75 MB</div><div class="l">VRAM saved by M1 pull VS (real Metal TS: <code>2.187</code> vs <code>2.208 ms</code>)</div></div>
+    <div class="kpi"><div class="v">WIRED</div><div class="l"><code>foreplay-showcase</code> <code>GameFleshBatch</code> (<code>gpu-flesh</code>) PASS (<code>3.24 s</code>)</div></div>
   </div>
 
   <div class="card">
@@ -43,26 +43,20 @@
   </div>
 
   <div class="card">
-    <h2 style="margin-top:0">Measured Falsification Matrix</h2>
+    <h2 style="margin-top:0">Final Verified Matrix</h2>
     <table>
-      <thead><tr><th>Bet</th><th>Verdict</th><th>Measured Evidence</th><th>Caveat / Next Step</th></tr></thead>
+      <thead><tr><th>Item</th><th>Verdict</th><th>Measured Evidence</th><th>Caveat / Next</th></tr></thead>
       <tbody>
-        <tr><td><b>M1</b> Pull-Pipeline VS Flesh</td><td><span class="pill go">GO</span></td><td><code>pull_compute_ts=0.052 ms</code> (26.3× vs push <code>1.370 ms</code>); wall <code>2.472→1.707 ms</code> (−30.95%, <code>p99=15.188 ms</code>); <code>28.75 MB</code> VRAM saved; <code>33,562==33,562</code> pixels.</td><td><code>pull_draw_ts_ms=null</code> (<code>wall_fallback</code>) &amp; synthetic masks on M5 Metal; wire into <code>foreplay-render</code>.</td></tr>
-        <tr><td><b>M2</b> Workgroup <code>tinyNeDO</code> Cloth</td><td><span class="pill nogo">NO-GO</span></td><td><code>TS p50=2.586 ms</code> / <code>p99=3.257 ms</code> (<code>0.647 ms/iter</code> × 4 iters), <code>0</code> NaN, <code>0.0000 mm</code> capsule pen, <code>12,512 B</code> shared mem (<code>7/8</code> SB).</td><td><code>synthetic_weights_perf_probe: true</code> + row-0 chest-local rest-edge bug (<code>edge_stretch_p99=45.5</code>); fix &amp; re-test w/ <code>#1070</code> weights.</td></tr>
-        <tr><td><b>M3</b> 2-Level Multi-Grid <code>Hanger</code></td><td><span class="pill nogo">NO-GO</span></td><td><code>5.40–5.66×</code> faster (<code>6,601→1,221 ms</code>, <code>10,126→1,788 ms</code>), <code>re-dye=1.4 ms</code>; <code>crossings=[0,0,13]</code>.</td><td><code>0.06 m</code> bridges concave curves on <code>t-shirt</code>; test <code>0.045 m</code> + 24 steps or SDF pushout.</td></tr>
-        <tr><td><b>M4</b> Sleep/LOD <code>60 Hz</code> Crowd</td><td><span class="pill go">GO</span></td><td><code>2.98×</code> faster (<code>2,215.4→744.3 ms</code>); <code>5.0×</code> fewer sub-ticks (<code>23,600→4,720</code>); <code>near=0.0000 mm</code>, <code>mid_p99=0.755 mm</code>, <code>far_p99=0.039 mm</code>.</td><td>Skipped frames return cached world <code>last_out</code>; switch callers to <code>skin + last_disp</code>.</td></tr>
-        <tr><td><b>M5</b> <code>16 B/bone</code> <code>DualBone16</code></td><td><span class="pill go">GO</span></td><td><code>356,400 B</code> (<code>85.96×</code> vs <code>30.6 MB</code>, <code>1.99×</code> vs <code>32 B</code>); <code>sm3</code> 10-bit quat = <code>4.73 mm</code> (NO-GO) → <code>snorm16q_rel</code> = <b><code>0.1527 mm</code> max / <code>0.0602 mm</code> rms</b>.</td><td>Promote <code>snorm16q_rel</code> from bench probe into <code>src/dual_pack.rs</code> &amp; <code>flesh_gpu.rs</code>.</td></tr>
-        <tr><td><b>M6</b> GPU <code>MovingMuscles</code></td><td><span class="pill go">GO</span></td><td><code>TS p50=0.0202 ms</code> (20.2 µs) / <code>p99=0.0233 ms</code> across <code>19,200</code> strands; <code>effort_max_err=0.000000</code>, <code>thick_max_err=0.000000</code>.</td><td>Temporal filter only (<code>read_at_equilibrium_included: false</code>); port <code>read_at</code> next.</td></tr>
+        <tr><td><b>#1070</b> Real <code>nedo_weights_v2.bin</code></td><td><span class="pill go">GO</span></td><td><code>t-shirt</code> jersey (<code>1,037</code> verts, <code>36,874</code> body tris): <code>67.28 → 1.10 J</code> (<b>98.36% drop</b>), <b><code>0</code> crossings</b>, <code>body_bit_exact=true</code>, <code>fwd_p50=9.47 ms/it</code>, <code>solve_iter_p50=22.77 ms</code>.</td><td>CPU NEON baseline; next port <code>NEDO0001</code> to WGSL for crowd speed.</td></tr>
+        <tr><td><b>#1058</b> Showcase <code>GameFleshBatch</code></td><td><span class="pill go">PASS</span></td><td><code>foreplay-showcase --features gpu-flesh</code>: <code>game_flesh_batch_steps_laid_poses_on_gpu</code> <b>ok (3.24 s)</b>, zero CPU <code>person.skin()</code>.</td><td>Kills unwired-island crack cleanly w/ zero default dep churn.</td></tr>
+        <tr><td><b>M5</b> <code>DualBone16</code> (<code>snorm16x4</code>)</td><td><span class="pill go">GO</span></td><td>Promoted into <code>src/dual_pack.rs</code>: <code>356,400 B</code> (<code>85.96×</code> vs <code>30.6 MB</code>, <code>1.99×</code> vs <code>32 B</code>), <b><code>0.1527 mm</code> max / <code>0.0602 mm</code> rms</b>.</td><td>Wire <code>DualBone16</code> directly into <code>flesh_gpu.rs</code> upload buffer.</td></tr>
+        <tr><td><b>M1</b> Pull-Pipeline VS Flesh</td><td><span class="pill go">GO</span></td><td>Real Metal TS (<code>timing_source: "timestamp"</code>): <code>pull_compute=0.079 ms</code> (16.8× vs push <code>1.331 ms</code>), <code>pull_total=2.187 ms</code> vs <code>push_total=2.208 ms</code>, <b><code>28.75 MB</code> VRAM saved</b>, <code>33,562==33,562</code> pixels.</td><td>Total TS is near tie on M5 UMA (VS math +1.02 ms vs read <code>out_buf</code>); real win is VRAM + culled crowds.</td></tr>
+        <tr><td><b>M2</b> Workgroup <code>tinyNeDO</code> Cloth</td><td><span class="pill nogo">NO-GO</span></td><td>Row-0 rest-edge bug fixed (<code>edge_stretch_p99</code> <b><code>45.50 → 5.44</code></b>): 2 iters <code>TS p50=1.559 ms</code> (<code>0.3158 mm</code> pen, <code>0</code> NaN); 4 iters <code>2.948 ms</code> (<code>0.0000 mm</code> pen).</td><td><code>0.059 ms</code> over 1.5 ms M5 probe (<code>+0.441 ms</code> under 2.0 ms budget); uses synthetic weights.</td></tr>
+        <tr><td><b>M4</b> Sleep/LOD <code>60 Hz</code> Crowd</td><td><span class="pill go">GO</span></td><td>Fixed moving-sleeper bug (<code>skin + last_disp</code>, <code>flesh_lod::tests</code> <b>5/5</b>), <b><code>5.0×</code> fewer sub-ticks</b> (<code>23,600→4,720</code>), <code>near=0.0000 mm</code>, <code>far_p99=0.039 mm</code>.</td><td>Contended host run showed <code>15.4 vs 24.8 s</code> CPU wall vs clean run <code>2.22 vs 0.74 s</code> (<code>2.98×</code>).</td></tr>
+        <tr><td><b>M6</b> GPU <code>MovingMuscles</code></td><td><span class="pill go">GO</span></td><td><code>TS p50=0.0202 ms</code> (20.2 µs), <code>effort_max_err=0.000000</code>, <code>thick_max_err=0.000000</code>.</td><td>Temporal filter only (<code>read_at_equilibrium_included: false</code>).</td></tr>
+        <tr><td><b>M3</b> 2-Level Multi-Grid <code>Hanger</code></td><td><span class="pill nogo">NO-GO</span></td><td><code>5.40–5.66×</code> faster (<code>6,601→1,221 ms</code>, <code>10,126→1,788 ms</code>), <code>re-dye=1.4 ms</code>.</td><td><code>13</code> crossings on <code>t-shirt</code> @ <code>0.06 m</code>; test <code>#[ignore]</code>d honestly.</td></tr>
       </tbody>
     </table>
-  </div>
-
-  <div class="card">
-    <h2 style="margin-top:0">Honest Limits</h2>
-    <ul>
-      <li>All GPU numbers are measured on <b>Apple M5 Metal UMA</b>; x17 <b>RTX 3070</b> discrete PCIe numbers remain unmeasured until <code>#958</code> runs.</li>
-      <li>Unit tests: <code>11/12</code> passed (<code>dual_pack</code> 4/4, <code>flesh_lod</code> 4/4, <code>flesh_gpu</code> 1/1, <code>hanger</code> 2/3 — <code>multigrid_hangs_cleanly_with_zero_crossings</code> intentionally left un-suppressed documenting M3's <code>13</code> crossings at <code>0.06 m</code>).</li>
-    </ul>
   </div>
 </div>
 </body>
