@@ -51,6 +51,15 @@ class StartupChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare(baseline, dict(candidate, **{key: changed}))
 
+    def test_reject_missing_or_reduced_reflection_geometry(self):
+        self.graphics["ray_traced_water"] = True
+        with self.assertRaisesRegex(ValueError, "missing reflection geometry"):
+            self.window()
+        del self.graphics["ray_traced_water"]
+        baseline = dict(self.window(), ray_tracing=True, reflection_triangles=17007776)
+        with self.assertRaisesRegex(ValueError, "unmatched reflection geometry"):
+            compare(baseline, dict(baseline, reflection_triangles=14044123))
+
     def test_reject_repeated_frame(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp)

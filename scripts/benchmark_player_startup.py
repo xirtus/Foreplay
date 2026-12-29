@@ -109,8 +109,14 @@ def verify_run(log, dest, launch, shots, at):
               [launch["width"], launch["height"]], "wrong resolution")
     if shots is not None:
         check(len({r["sha256"] for r in frames}) > 1, "no movement")
+    reflection = re.search(r"^\[render\] ray-traced water: (\d+) triangles", log, re.M)
+    if "ray_traced_water" in graphics:
+        check(bool(reflection) == graphics["ray_traced_water"], "missing reflection geometry")
+    if reflection:
+        check(int(reflection[1]) > 0, "empty reflection geometry")
     run = {"gpu": gpu, "scene": scene, "graphics": graphics, "mesh": list(map(int, mesh)),
            "at_ms": at, "frames": frames, "ray_tracing": "reflections" in at,
+           "reflection_triangles": int(reflection[1]) if reflection else 0,
            "startup": [r for r in records if r.get("schema") in
                        ("foreplay.island.cache/1", "foreplay.island.hero/1",
                         "foreplay.island.upload/1", "foreplay.island.first-frame/1")]}
@@ -130,6 +136,9 @@ def compare(previous, current):
         check(current["graphics"].get(k) == v, f"unmatched graphics {k}")
     for k in ("gpu", "scene", "mesh", "ray_tracing"):
         check(previous[k] == current[k], f"unmatched {k}")
+    if "reflection_triangles" in previous:
+        check(previous["reflection_triangles"] == current["reflection_triangles"],
+              "unmatched reflection geometry")
 
 
 def benchmark(args):
@@ -180,9 +189,10 @@ def benchmark(args):
         cmd = [player, "--project", manifest]
         if not args.window:
             cmd.extend(["--play-script", playback, "--capture", dest])
+        load = os.getloadavg() if hasattr(os, "getloadavg") else None
         at, log = timed_run(cmd, env, out / (label + ".log"))
         run = verify_run(log, dest, launch, None if args.window else shots, at)
-        run.update(cache_before=before, cache_after=cache_bytes(cache))
+        run.update(cache_before=before, cache_after=cache_bytes(cache), load_before=load)
         report["runs"][label] = run
         save()
         if i:
