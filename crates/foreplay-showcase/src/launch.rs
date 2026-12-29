@@ -197,7 +197,11 @@ pub const LEVELS: &[&str] = &[DEFAULT_LEVEL, "fernbank-island", "kotor-vrmac", "
 
 /// The ground, roads and landmarks of a level. Unknown names give Fernbank Island.
 pub fn level_layout(level: &str) -> crate::layout::Layout {
-    if level == DEFAULT_LEVEL { crate::wild::layout(1) } else { crate::layout::Layout::new() }
+    level_layout_while(level, &|| true).expect("unconditional level layout")
+}
+
+pub(crate) fn level_layout_while(level: &str, wanted: &(dyn Fn() -> bool + Sync)) -> Option<crate::layout::Layout> {
+    if level == DEFAULT_LEVEL { crate::wild::layout_while(1, wanted) } else { crate::layout::Layout::new_while(wanted) }
 }
 
 /// Read `Game.fpproject`, apply command-line flags, and run. Plays in a window
@@ -306,7 +310,8 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         let options = o.clone();
         return run_window_with(cfg, move |device, progress| {
             progress.stage("Preparing the landscape");
-            let start = IslandStart::begin(&options, settings);
+            let start = IslandStart::begin_while(&options, settings, &|| !progress.cancelled())
+                .ok_or("window closed during startup")?;
             let (device, queue, view) = device.recv().map_err(|_| "window closed during setup")?;
             start.finish(&options, Some(startup::SurfaceStart { device, queue, view, progress }))
         });

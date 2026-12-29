@@ -25,19 +25,25 @@ fn config(seed: u64) -> MapConfig {
 
 /// The island's layout with the grown land in it.
 pub fn layout(seed: u64) -> Layout {
-    let (mut lay, fields) = Layout::with_earthworks(|lay, fields| {
-        grow(lay, &config(seed), fields).expect("the island's land");
-    });
+    layout_while(seed, &|| true).expect("unconditional trail layout")
+}
+
+pub(crate) fn layout_while(seed: u64, wanted: &(dyn Fn() -> bool + Sync)) -> Option<Layout> {
+    let (mut lay, fields) = Layout::with_earthworks(wanted, |lay, fields| {
+        grow(lay, &config(seed), fields, wanted).expect("the island's land")
+    })?;
     lay.open_mine(&fields);
+    wanted().then_some(())?;
     // last, so the land and its ledges don't depend on them
     lay.build_skatepark(&fields);
     drop(fields);
     lay.level_greek_square();
     crate::sea_door::SeaDoor::form(&mut lay);
+    wanted().then_some(())?;
     let railway = crate::railway::Railway::survey(&lay);
     railway.form(&mut lay);
     lay.railway = Some(std::sync::Arc::new(railway));
-    lay
+    wanted().then_some(lay)
 }
 
 /// What grows, on the grid of the layout. It goes into a file, because growing takes seconds.
@@ -51,7 +57,9 @@ struct Land {
     lines: Vec<(f32, Vec<Vec3>)>,
 }
 
-fn grow(lay: &mut Layout, config: &MapConfig, fields: &[Field]) -> foreplay_terrain::Result<()> {
+fn grow(
+    lay: &mut Layout, config: &MapConfig, fields: &[Field], wanted: &(dyn Fn() -> bool + Sync),
+) -> foreplay_terrain::Result<Option<()>> {
     let t = std::time::Instant::now();
     // tests always grow it
     let path = if cfg!(test) { None } else { file::folder().map(|d| d.join(name(lay, config))) };
@@ -61,12 +69,14 @@ fn grow(lay: &mut Layout, config: &MapConfig, fields: &[Field]) -> foreplay_terr
         land
     } else {
         crate::load_log::note("[wild] growing the island's land; later starts read it from a file");
-        let land = cook(lay, config, fields)?;
+        let Some(land) = cook(lay, config, fields, wanted)? else { return Ok(None) };
+        if !wanted() { return Ok(None); }
         if let Some(Err(e)) = path.map(|p| file::write(&p, NAME, &land.to_bytes())) {
             crate::load_log::note(&format!("[wild] not kept: {e}"));
         }
         land
     };
+    if !wanted() { return Ok(None); }
     lay.height.data = land.height;
     lay.ecology = land.ecology;
     for (k, &worn) in land.worn.iter().enumerate() {
@@ -81,11 +91,14 @@ fn grow(lay: &mut Layout, config: &MapConfig, fields: &[Field]) -> foreplay_terr
             lay.roads.push(Road { pts, width, kind: RoadKind::Dirt, closed: false });
         }
     }
+    if !wanted() { return Ok(None); }
     lay.paint_forest(fields);
+    if !wanted() { return Ok(None); }
     lay.cliff = crate::cliff::Cliff::build(lay);
+    if !wanted() { return Ok(None); }
     lay.shelves = crate::ledge::grow(lay);
     crate::load_log::note(&format!("[wild] {} trails, {} roads, {} in {:?}", lay.trails.len(), lay.roads.len(), if read { "read" } else { "grown" }, t.elapsed()));
-    Ok(())
+    Ok(Some(()))
 }
 
 const NAME: &str = "trail-island-";
@@ -149,7 +162,10 @@ impl Land {
     }
 }
 
-fn cook(lay: &Layout, config: &MapConfig, fields: &[Field]) -> foreplay_terrain::Result<Land> {
+fn cook(
+    lay: &Layout, config: &MapConfig, fields: &[Field], wanted: &(dyn Fn() -> bool + Sync),
+) -> foreplay_terrain::Result<Option<Land>> {
+    if !wanted() { return Ok(None); }
     let (nx, nz) = (lay.height.nx, lay.height.nz);
     let mut config = config.clone();
     let mut away = vec![f32::MAX; nx * nz];
@@ -165,6 +181,7 @@ fn cook(lay: &Layout, config: &MapConfig, fields: &[Field]) -> foreplay_terrain:
             config.paths.obstacles.push([w.x, w.y, 6.0]);
         }
     }
+    if !wanted() { return Ok(None); }
     distances(&mut away, nx);
     let share = |k: usize| smoothstep(MEET.0, MEET.1, away[k]);
     let mouth = lay.cave.at(-12.0, 0.0);
@@ -174,7 +191,7 @@ fn cook(lay: &Layout, config: &MapConfig, fields: &[Field]) -> foreplay_terrain:
     let low = lay.height.world(0, 0);
     let mut ground = HeightField::new(nx as u32, nz as u32, low, crate::layout::CELL)?;
     ground.data.copy_from_slice(&lay.height.data);
-    let map = config.grow_on(&ground)?;
+    let Some(map) = config.grow_on_while(&ground, wanted)? else { return Ok(None) };
 
     let mut height = lay.height.clone();
     let mut ecology = Vec::with_capacity(nx * nz);
@@ -212,7 +229,7 @@ fn cook(lay: &Layout, config: &MapConfig, fields: &[Field]) -> foreplay_terrain:
     for p in map.land.paths.iter().filter(|p| p.kind == PathKind::Bike) {
         open(-1.0, &p.stations, 25, 1);
     }
-    Ok(Land { height: height.data, worn, ecology, lines })
+    Ok(Some(Land { height: height.data, worn, ecology, lines }))
 }
 
 /// Ground under something that trails go around.
@@ -264,6 +281,16 @@ fn distances(d: &mut [f32], nx: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_land_cook_keeps_the_authored_ground() {
+        let mut lay = Layout::with_grid(5, 7, 1.0);
+        lay.height.data[2] = 8.0;
+        let h = lay.height.data.clone();
+        assert!(grow(&mut lay, &config(1), &[], &|| false).unwrap().is_none());
+        assert_eq!(lay.height.data, h);
+        assert!(lay.ecology.is_empty() && lay.trails.is_empty());
+    }
 
     #[test]
     fn moved_trail_obstacles_expire_the_land_even_on_level_ground() {

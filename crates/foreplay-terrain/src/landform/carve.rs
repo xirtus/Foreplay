@@ -10,7 +10,10 @@
 //!    upwind march from low ground to high, so nothing is iterated to taste.
 //! 4. Cliffs shed scree, stored as its own layer in metres.
 
-use std::{cmp::Ordering, collections::BinaryHeap};
+use std::{
+    cmp::{Ordering, Reverse},
+    collections::BinaryHeap,
+};
 
 use bevy_math::Vec2;
 use serde::{Deserialize, Serialize};
@@ -117,6 +120,17 @@ impl PartialOrd for Front {
 
 /// Carve `ground` down to its beds.
 pub fn carve_bedrock(ground: &HeightField, config: &CarveConfig) -> Result<CarveOutput> {
+    Ok(carve_bedrock_while(ground, config, &|| true)?.expect("always wanted"))
+}
+
+pub(super) fn carve_bedrock_while<F: Fn() -> bool + Sync + ?Sized>(
+    ground: &HeightField,
+    config: &CarveConfig,
+    wanted: &F,
+) -> Result<Option<CarveOutput>> {
+    if !wanted() {
+        return Ok(None);
+    }
     let positive = [
         config.channel_area_m2,
         config.headward_reach_m + 1.0,
@@ -133,15 +147,31 @@ pub fn carve_bedrock(ground: &HeightField, config: &CarveConfig) -> Result<Carve
         ));
     }
     let bedrock = Bedrock::new(config.bedrock);
-    let reaches = grow_network(ground, config, &bedrock)?;
+    let Some(reaches) = grow_network(ground, config, &bedrock, wanted)? else {
+        return Ok(None);
+    };
 
+    if !wanted() {
+        return Ok(None);
+    }
     let mut rock = ground.clone();
     let mut channel = vec![0.0_f32; rock.data.len()];
     draw_channels(&mut rock, &mut channel, &reaches);
-    lay_back_walls(&mut rock, &bedrock, config, 1.0);
+    if !lay_back_walls_while(&mut rock, &bedrock, config, 1.0, wanted) {
+        return Ok(None);
+    }
     let layers = beds_at_surface(&rock, &bedrock);
+    if !wanted() {
+        return Ok(None);
+    }
     let soil = settle_soil(&mut rock, &channel, config);
+    if !wanted() {
+        return Ok(None);
+    }
     let scree = shed_scree(&rock, &channel, config);
+    if !wanted() {
+        return Ok(None);
+    }
 
     let (w, h) = (ground.width, ground.height);
     let mut height = rock.clone();
@@ -161,7 +191,7 @@ pub fn carve_bedrock(ground: &HeightField, config: &CarveConfig) -> Result<Carve
         .zip(&rock.data)
         .map(|(a, b)| (a - b).max(0.0))
         .collect();
-    Ok(CarveOutput {
+    Ok(Some(CarveOutput {
         height,
         scree_m: MaskField::from_f32("scree_m", w, h, scree)?,
         hardness: MaskField::from_f32("hardness", w, h, hardness)?,
@@ -170,7 +200,7 @@ pub fn carve_bedrock(ground: &HeightField, config: &CarveConfig) -> Result<Carve
         cut_m: MaskField::from_f32("cut_m", w, h, cut)?,
         soil_m: MaskField::from_f32("soil_m", w, h, soil)?,
         rock,
-    })
+    }))
 }
 
 /// Strength of a bed under this much soil.
@@ -344,11 +374,12 @@ pub(super) fn drainage(
     (receiver, order)
 }
 
-fn grow_network(
+fn grow_network<F: Fn() -> bool + Sync + ?Sized>(
     ground: &HeightField,
     config: &CarveConfig,
     bedrock: &Bedrock,
-) -> Result<Vec<Reach>> {
+    wanted: &F,
+) -> Result<Option<Vec<Reach>>> {
     // The working cell follows the channel spacing so every output resolution
     // sees the same network.
     let extent = ground.world_extent();
@@ -358,6 +389,9 @@ fn grow_network(
     let h = (extent.y / cell).round().max(4.0) as u32 + 1;
     let mut work = HeightField::new(w, h, ground.bounds_min, extent.x / (w - 1) as f32)?;
     for z in 0..h {
+        if z.is_multiple_of(32) && !wanted() {
+            return Ok(None);
+        }
         for x in 0..w {
             // Average the footprint of the working cell.
             let at = ground.bounds_min
@@ -386,6 +420,9 @@ fn grow_network(
     let mut tree = (Vec::new(), Vec::new());
     let mut area = Vec::new();
     for round in 0..rounds {
+        if !wanted() {
+            return Ok(None);
+        }
         tree = drainage(&work.data, wu, hu, f64::from(cell), seed);
         let (receiver, order) = &tree;
         area = vec![cell_area; receiver.len()];
@@ -429,8 +466,8 @@ fn grow_network(
             let grown = f64::from(smoothstep(0.9, 2.2, (area[i] / threshold) as f32));
             work.data[i] = (own + (cut - own) * (0.15 + 0.85 * grown)) as f32;
         }
-        if round + 1 < rounds {
-            lay_back_walls(&mut work, bedrock, config, 1.0);
+        if round + 1 < rounds && !lay_back_walls_while(&mut work, bedrock, config, 1.0, wanted) {
+            return Ok(None);
         }
     }
 
@@ -461,19 +498,21 @@ fn grow_network(
         }
     }
     let strongest = area.iter().copied().fold(threshold, f64::max);
-    Ok(order
-        .iter()
-        .filter(|&&i| is_channel(i) && receiver[i] != i)
-        .map(|&i| Reach {
-            from: points[i],
-            to: points[receiver[i]],
-            height: [work.data[i], work.data[receiver[i]]],
-            half_width: config.channel_half_width_m.max(0.0)
-                * libm::pow(area[i] / 1.0e6, 0.4) as f32,
-            strength: (libm::log(area[i] / threshold) / libm::log(strongest / threshold).max(1.0))
-                as f32,
-        })
-        .collect())
+    Ok(Some(
+        order
+            .iter()
+            .filter(|&&i| is_channel(i) && receiver[i] != i)
+            .map(|&i| Reach {
+                from: points[i],
+                to: points[receiver[i]],
+                height: [work.data[i], work.data[receiver[i]]],
+                half_width: config.channel_half_width_m.max(0.0)
+                    * libm::pow(area[i] / 1.0e6, 0.4) as f32,
+                strength: (libm::log(area[i] / threshold)
+                    / libm::log(strongest / threshold).max(1.0)) as f32,
+            })
+            .collect(),
+    ))
 }
 
 fn draw_channels(rock: &mut HeightField, channel: &mut [f32], reaches: &[Reach]) {
@@ -507,15 +546,133 @@ fn draw_channels(rock: &mut HeightField, channel: &mut [f32], reaches: &[Reach])
     }
 }
 
-/// Lower every cell to the highest surface that its bed can hold above its
-/// lower neighbours. Cells that are already gentle enough stay bit for bit.
-/// `steepen` above 1 lets a fresh cut stand steeper than a weathered wall.
+/// Every wall priority comes from an f32 height, including the rounded
+/// result of each solve. Order its bits like total_cmp, then by cell as
+/// in Front. In particular, -0 sorts before +0. No height is quantized.
+fn wall_key(index: usize, height: f32) -> u64 {
+    let bits = height.to_bits();
+    let ordered = if height.is_sign_negative() {
+        !bits
+    } else {
+        bits ^ (1 << 31)
+    };
+    (u64::from(ordered) << 32) | index as u64
+}
+
+/// Sort the original cells once. Only decreases need a heap. Both sources
+/// stay ordered even when a fresh cut drops below the current elevation.
+/// The original full heap also supports fields with wider indices.
+enum WallOrder {
+    Sorted {
+        initial: std::iter::Peekable<std::vec::IntoIter<u64>>,
+        lowered: BinaryHeap<Reverse<u64>>,
+    },
+    Full(BinaryHeap<Front>),
+}
+
+impl WallOrder {
+    fn new(height: &[f32]) -> Self {
+        if height.len() > u32::MAX as usize || height.iter().any(|h| !h.is_finite()) {
+            return Self::full(height);
+        }
+        let mut initial: Vec<_> = height
+            .iter()
+            .enumerate()
+            .map(|(i, &h)| wall_key(i, h))
+            .collect();
+        initial.sort_unstable();
+        Self::Sorted {
+            initial: initial.into_iter().peekable(),
+            lowered: BinaryHeap::new(),
+        }
+    }
+
+    fn full(height: &[f32]) -> Self {
+        Self::Full(
+            height
+                .iter()
+                .enumerate()
+                .map(|(index, &h)| Front {
+                    key: f64::from(h),
+                    index,
+                })
+                .collect(),
+        )
+    }
+
+    fn next(&mut self, height: &[f32]) -> Option<usize> {
+        match self {
+            Self::Sorted { initial, lowered } => {
+                let head = match (initial.peek(), lowered.peek()) {
+                    (Some(a), Some(Reverse(b))) if b < a => lowered.pop()?.0,
+                    (Some(_), _) => initial.next()?,
+                    (None, _) => lowered.pop()?.0,
+                };
+                // A cell is only requeued at a strictly lower height, so an
+                // obsolete entry always follows a cell already marked done.
+                Some(head as u32 as usize)
+            }
+            Self::Full(heap) => loop {
+                let Front { key, index } = heap.pop()?;
+                if key > f64::from(height[index]) {
+                    continue;
+                }
+                return Some(index);
+            },
+        }
+    }
+
+    fn lower(&mut self, index: usize, h: f32) {
+        match self {
+            Self::Sorted { lowered, .. } => lowered.push(Reverse(wall_key(index, h))),
+            Self::Full(heap) => heap.push(Front {
+                key: f64::from(h),
+                index,
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
 pub(super) fn lay_back_walls(
     rock: &mut HeightField,
     bedrock: &Bedrock,
     config: &CarveConfig,
     steepen: f32,
 ) {
+    lay_back_walls_while(rock, bedrock, config, steepen, &|| true);
+}
+
+/// Lower every cell to the highest surface that its bed can hold above its
+/// lower neighbours. Cells that are already gentle enough stay bit for bit.
+/// `steepen` above 1 lets a fresh cut stand steeper than a weathered wall.
+/// A cancelled pass may have changed the local working copy. The caller
+/// discards that copy instead of publishing a partial terrain.
+pub(super) fn lay_back_walls_while<F: Fn() -> bool + Sync + ?Sized>(
+    rock: &mut HeightField,
+    bedrock: &Bedrock,
+    config: &CarveConfig,
+    steepen: f32,
+    wanted: &F,
+) -> bool {
+    if !wanted() {
+        return false;
+    }
+    let order = WallOrder::new(&rock.data);
+    march_walls(rock, bedrock, config, steepen, order, wanted)
+}
+
+fn march_walls<F: Fn() -> bool + Sync + ?Sized>(
+    rock: &mut HeightField,
+    bedrock: &Bedrock,
+    config: &CarveConfig,
+    steepen: f32,
+    mut order: WallOrder,
+    wanted: &F,
+) -> bool {
+    if !wanted() {
+        return false;
+    }
     let (w, h) = (rock.width as usize, rock.height as usize);
     let cell = f64::from(rock.cell_size);
     let seed = fold_seed_u64(config.bedrock.seed) ^ 0x0A1C_07E5;
@@ -534,19 +691,15 @@ pub(super) fn lay_back_walls(
             }
         });
     }
-    let mut heap: BinaryHeap<Front> = rock
-        .data
-        .iter()
-        .enumerate()
-        .map(|(index, &height)| Front {
-            key: f64::from(height),
-            index,
-        })
-        .collect();
     let mut done = vec![false; w * h];
     let height = &mut rock.data;
-    while let Some(Front { index, key }) = heap.pop() {
-        if done[index] || key > f64::from(height[index]) {
+    let mut seen = 0usize;
+    while let Some(index) = order.next(height) {
+        if seen.is_multiple_of(16_384) && !wanted() {
+            return false;
+        }
+        seen += 1;
+        if done[index] {
             continue;
         }
         done[index] = true;
@@ -600,13 +753,11 @@ pub(super) fn lay_back_walls(
             let allowed = (bedrock.height_after(reached) + f64::from(shift)) as f32;
             if allowed < height[near] {
                 height[near] = allowed;
-                heap.push(Front {
-                    key: f64::from(allowed),
-                    index: near,
-                });
+                order.lower(near, allowed);
             }
         }
     }
+    wanted()
 }
 
 /// Scree in metres. Broken rock starts on the lower part of each cliff and
@@ -781,6 +932,76 @@ mod tests {
             }
         }
         f
+    }
+
+    #[test]
+    fn compact_wall_order_keeps_height_bits_and_cell_ties() {
+        let heights = [0.0, -0.0, 1.0, -1.0, f32::MIN, -0.0, 0.0, f32::MAX, 1.0];
+        let mut merged = WallOrder::new(&heights);
+        let mut full = WallOrder::full(&heights);
+        while let Some(index) = full.next(&heights) {
+            assert_eq!(merged.next(&heights), Some(index));
+        }
+        assert_eq!(merged.next(&heights), None);
+    }
+
+    #[test]
+    fn wall_march_matches_the_original_heap_bit_for_bit() {
+        let mut rough = HeightField::new(133, 79, Vec2::new(-430.5, 130.25), 0.65).unwrap();
+        for (i, v) in rough.data.iter_mut().enumerate() {
+            // Repeated cuts and whole rows at the same level below sea level.
+            *v = if i % 17 == 0 {
+                -82.0
+            } else {
+                130.0 * hash2_unit(i as i32, 7, 99) - 61.0
+            };
+        }
+        let fields = [rough, slot(94, 1.0), hills(73)];
+        for config in [CarveConfig::default(), plain(BedrockConfig::default())] {
+            let beds = Bedrock::new(config.bedrock);
+            for ground in &fields {
+                for steepen in [1.0, 2.0] {
+                    let mut expected = ground.clone();
+                    let mut actual = ground.clone();
+                    let full = WallOrder::full(&ground.data);
+                    assert!(march_walls(
+                        &mut expected,
+                        &beds,
+                        &config,
+                        steepen,
+                        full,
+                        &|| true
+                    ));
+                    lay_back_walls(&mut actual, &beds, &config, steepen);
+                    for (i, (a, b)) in actual.data.iter().zip(&expected.data).enumerate() {
+                        assert_eq!(a.to_bits(), b.to_bits(), "cell {i}, steepen {steepen}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cancelled_wall_stops_during_the_march_and_discards_the_carve() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mut field = slot(192, 1.0);
+        let config = CarveConfig::default();
+        let bedrock = Bedrock::new(config.bedrock);
+        let polls = AtomicUsize::new(0);
+        let active = || polls.fetch_add(1, Ordering::Relaxed) < 3;
+        assert!(!lay_back_walls_while(
+            &mut field, &bedrock, &config, 1.0, &active
+        ));
+        assert_eq!(polls.load(Ordering::Relaxed), 4);
+        assert!(
+            carve_bedrock_while(&field, &config, &|| false)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            carve_bedrock_while(&field, &config, &|| true).unwrap(),
+            Some(carve_bedrock(&field, &config).unwrap())
+        );
     }
 
     #[test]

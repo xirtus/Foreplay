@@ -39,7 +39,7 @@ pub(super) fn wants_motion(o: &LaunchOptions) -> bool {
 }
 
 fn check_window(progress: Option<&crate::play::app::WindowProgress>) -> Result<(), String> {
-    if progress.is_some_and(|p| p.stopped.load(std::sync::atomic::Ordering::Acquire)) {
+    if progress.is_some_and(|p| p.cancelled()) {
         Err(String::from("window closed during startup"))
     } else {
         Ok(())
@@ -60,20 +60,29 @@ fn join_stage<A, B>(
 
 impl IslandStart {
     pub(crate) fn begin(o: &LaunchOptions, graphics: GraphicsSettings) -> Self {
+        Self::begin_while(o, graphics, &|| true).expect("unconditional island start")
+    }
+
+    pub(super) fn begin_while(
+        o: &LaunchOptions,
+        graphics: GraphicsSettings,
+        wanted: &(dyn Fn() -> bool + Sync),
+    ) -> Option<Self> {
+        wanted().then_some(())?;
         let began = Instant::now();
         crate::load_log::begin();
         crate::play::wardrobe::choose(graphics.clothes);
         let hero = wants_person(o).then(|| StartupHero::begin(graphics.clothes, wants_motion(o)));
         let materials = Materials::bundled();
-        let layout = Scene::level_layout(&o.level);
-        Self {
+        let layout = Scene::level_layout_while(&o.level, wanted)?;
+        Some(Self {
             layout,
             near: None,
             hero,
             materials,
             graphics,
             began,
-        }
+        })
     }
 
     /// The window owns adapter selection. Build GPU pipelines against the
@@ -212,6 +221,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cancelled_landscape_never_starts_an_island() {
+        for level in super::super::LEVELS {
+            let opts = LaunchOptions { level: (*level).into(), ..Default::default() };
+            let graphics = opts.fixed_graphics().unwrap();
+            assert!(IslandStart::begin_while(&opts, graphics, &|| false).is_none());
+            assert!(Scene::level_layout_while(level, &|| false).is_none());
+        }
+    }
+
+    #[test]
     fn cancelled_stage_joins_worker_before_returning() {
         let progress = crate::play::app::WindowProgress::default();
         let (release, next_pass) = std::sync::mpsc::channel();
@@ -226,7 +245,7 @@ mod tests {
             });
             let result = join_stage(worker, "worker failed", || {
                 check_window(window)?;
-                progress.stopped.store(true, std::sync::atomic::Ordering::Release);
+                progress.cancel();
                 release.send(()).unwrap();
                 check_window(window)
             });

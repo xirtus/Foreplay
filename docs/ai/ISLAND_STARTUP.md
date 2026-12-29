@@ -20,6 +20,13 @@ when the game window takes over or cancellation finishes. If Metal cannot
 supply a drawable yet, the player waits between retries and wakes when
 exposed. The progress window never counts as a frame.
 
+Closing during terrain generation stops the landscape and waterfall
+workers at checkpoints. Trail planning drains any batches already in
+flight, then joins its workers. The cook discards unfinished terrain
+before publication. Direct callers of `MapConfig::grow_on_while` supply
+a thread-safe predicate and receive `Ok(None)` when it returns false.
+The existing `grow_on` entry point still builds the complete map.
+
 1. Resolve the graphics and plugin choices. Start the selected player's
    full Genny fitting and the original material arrays while building land.
    An explicit project without `persona-people` skips the fitting.
@@ -53,6 +60,17 @@ exposed. The progress window never counts as a frame.
    A cook or GPU upload already running can finish before shutdown.
    Only the game-owned upload is consumed. A caller building a renderer
    from a borrowed scene can still inspect or reuse that scene.
+
+## Embedding an island
+
+Project manifests and the `HostSession` entry point work as before. If
+you assemble a world by hand, pass its `&Layout` as the first argument
+to `IslandWorld::register_props`, `IslandWorld::register_flora`,
+`world::solid_material_at`, `flora::take`, `hero::ground::built_roads`,
+`IslandCave::get` and `IslandCave::around`. Keep the shared standing
+flags returned by `register_flora` with that map's trees. Updating those
+flags replaces the old process-wide `set_flora_standing` call. The
+standard launch path handles this automatically.
 
 ## Cache ownership
 

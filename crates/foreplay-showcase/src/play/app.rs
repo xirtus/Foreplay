@@ -298,18 +298,17 @@ type WindowDevice = (wgpu::Device, wgpu::Queue, wgpu::TextureFormat);
 /// Jobs in other windows and offscreen sessions never share this status.
 #[derive(Default)]
 pub(crate) struct WindowProgress {
-    pub(crate) stopped: std::sync::atomic::AtomicBool,
+    stopped: std::sync::atomic::AtomicBool,
     phase: std::sync::Mutex<&'static str>,
 }
 
 impl WindowProgress {
-    #[cfg(not(target_os = "hermit"))]
-    fn cancel(&self) {
+    #[cfg(any(test, not(target_os = "hermit")))]
+    pub(crate) fn cancel(&self) {
         self.stopped.store(true, std::sync::atomic::Ordering::Release);
     }
 
-    #[cfg(not(target_os = "hermit"))]
-    fn cancelled(&self) -> bool {
+    pub(crate) fn cancelled(&self) -> bool {
         self.stopped.load(std::sync::atomic::Ordering::Acquire)
     }
 
@@ -1164,7 +1163,7 @@ mod tests {
         other.stage("Finishing graphics");
         assert_eq!(*state.phase.lock().unwrap(), "Building the island");
         job.join().unwrap();
-        assert!(!state.stopped.load(std::sync::atomic::Ordering::Acquire));
+        assert!(!state.cancelled());
     }
 
     #[cfg(not(target_os = "hermit"))]
@@ -1173,7 +1172,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let job = WindowCook::start(move |device, progress| {
             assert!(device.recv().is_err());
-            tx.send(progress.stopped.load(std::sync::atomic::Ordering::Acquire)).unwrap();
+            tx.send(progress.cancelled()).unwrap();
         }).unwrap();
         drop(job);
         // try_recv also verifies that returning to the host waits for cleanup.

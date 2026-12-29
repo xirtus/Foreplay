@@ -429,7 +429,12 @@ impl Plan {
 }
 
 /// Find the lines of the whole network. Runs that share a line are kept once.
-fn plan_paths(plan: &mut Plan, network: &PathNetwork, routes: &[FormedRoute]) -> Vec<Line> {
+fn plan_paths<F: Fn() -> bool + Sync + ?Sized>(
+    plan: &mut Plan,
+    network: &PathNetwork,
+    routes: &[FormedRoute],
+    wanted: &F,
+) -> Option<Vec<Line>> {
     let mut lines = Vec::new();
     let pins: Vec<IVec2> = network
         .places
@@ -449,6 +454,7 @@ fn plan_paths(plan: &mut Plan, network: &PathNetwork, routes: &[FormedRoute]) ->
         if amount <= 0.0 {
             continue;
         }
+        wanted().then_some(())?;
         plan.brush(kind);
         let spacing = network.spacing_m * traits(kind).reach / amount.sqrt();
         // Legs after this many are lines of their own.
@@ -474,22 +480,26 @@ fn plan_paths(plan: &mut Plan, network: &PathNetwork, routes: &[FormedRoute]) ->
             }
             legs
         };
-        lines.extend(route_legs(plan, network, kind, &legs, joined, workers));
+        lines.extend(route_legs(
+            plan, network, kind, &legs, joined, workers, wanted,
+        )?);
     }
-    lines
+    Some(lines)
 }
 
 /// A search changes later routes. Use a single group of workers for this
 /// kind of traffic. Only the planner updates path usage, between batches.
 /// The original leg order sets the seed for each tread, so preserve it.
-fn route_legs(
+fn route_legs<F: Fn() -> bool + Sync + ?Sized>(
     plan: &mut Plan,
     network: &PathNetwork,
     kind: PathKind,
     legs: &[[IVec2; 2]],
     joined: usize,
     workers: usize,
-) -> Vec<Line> {
+    wanted: &F,
+) -> Option<Vec<Line>> {
+    wanted().then_some(())?;
     let batches = if workers > 1 && legs.len() >= 8 {
         plan.batches(legs, joined)
     } else {
@@ -499,11 +509,12 @@ fn route_legs(
     if workers <= 1 {
         let mut lines = Vec::new();
         for (n, &[from, to]) in legs.iter().enumerate() {
+            wanted().then_some(())?;
             if let Some(cells) = plan.search(kind, n >= joined, from, to) {
                 record_line(plan, network, kind, cells, &mut lines);
             }
         }
-        return lines;
+        return Some(lines);
     }
     let mut output: Vec<Vec<Line>> = (0..legs.len()).map(|_| Vec::new()).collect();
     // Workers share the plan while searching. The planner takes the write
@@ -542,6 +553,9 @@ fn route_legs(
         }
         let workers = 1 + pool.len();
         for batch in &batches {
+            // Only the planner polls. Finish receiving a dispatched batch
+            // before cancelling, then drop the senders and join the workers.
+            wanted().then_some(())?;
             let mut chunks = batch.chunks(batch.len().div_ceil(workers));
             let local = chunks.next().unwrap();
             let active = &pool[..chunks.len()];
@@ -552,6 +566,7 @@ fn route_legs(
             for (_, recv) in active {
                 found.extend(recv.recv().unwrap());
             }
+            wanted().then_some(())?;
             let mut plan = state.write().unwrap();
             for (&n, cells) in batch.iter().zip(found) {
                 if let Some(cells) = cells {
@@ -559,8 +574,9 @@ fn route_legs(
                 }
             }
         }
-    });
-    output.into_iter().flatten().collect()
+        Some(())
+    })?;
+    Some(output.into_iter().flatten().collect())
 }
 
 /// Accept a path and keep each new run once, even when it joins another.
@@ -785,12 +801,14 @@ fn walls(plan: &Plan, spacing: f32) -> Vec<[IVec2; 2]> {
 }
 
 /// Plan the network on the formed land, then wear it in.
-pub(super) fn wear_paths(
+pub(super) fn wear_paths<F: Fn() -> bool + Sync + ?Sized>(
     land: &mut CarveOutput,
     formed: &mut Formed,
     routes: &[FormedRoute],
     network: &PathNetwork,
-) -> Vec<LandPath> {
+    wanted: &F,
+) -> Option<Vec<LandPath>> {
+    wanted().then_some(())?;
     let seed = fold_seed_u64(network.seed) ^ 0x7A11_5EED;
     let extent = land.height.world_extent();
     let cell = land
@@ -835,7 +853,8 @@ pub(super) fn wear_paths(
             let i = plan.at(plan.cell_of(Vec2::new(s.center.x, s.center.z)));
             plan.road[i] = true;
         }
-        let lines = plan_paths(&mut plan, network, routes);
+        let lines = plan_paths(&mut plan, network, routes, wanted)?;
+        wanted().then_some(())?;
         lines
             .into_iter()
             .map(|line| {
@@ -850,18 +869,19 @@ pub(super) fn wear_paths(
             .collect::<Vec<(PathKind, Vec<Vec2>, Vec<f32>)>>()
     };
     if network.shelves > 0.0 {
+        wanted().then_some(())?;
         shelve_walls(land, formed, network, seed);
     }
-    lines
-        .into_iter()
-        .enumerate()
-        .filter_map(|(n, (kind, points, passes))| {
-            let seed = seed ^ (n as u32 + 1).wrapping_mul(0x9E37_79B1);
-            let mut path = lay_path(&land.height, kind, &points, &passes, network, seed)?;
+    let mut paths = Vec::new();
+    for (n, (kind, points, passes)) in lines.into_iter().enumerate() {
+        wanted().then_some(())?;
+        let seed = seed ^ (n as u32 + 1).wrapping_mul(0x9E37_79B1);
+        if let Some(mut path) = lay_path(&land.height, kind, &points, &passes, network, seed) {
             tread(land, formed, &mut path, seed);
-            Some(path)
-        })
-        .collect()
+            paths.push(path);
+        }
+    }
+    Some(paths)
 }
 
 /// Round the line, sample the ground under it and settle its grade.
@@ -1259,6 +1279,40 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_trail_batches_joins_workers_without_publishing_partial_paths() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+        let mut plan = Plan::new(Vec2::ZERO, 240, 48, 1.0, 73);
+        plan.height.resize(240 * 48, 0.0);
+        plan.water.resize(240 * 48, 0.0);
+        plan.brush(PathKind::Track);
+        let legs: Vec<_> = (0..12)
+            .map(|n| {
+                let start = IVec2::new(12 + 60 * (n % 4), 24);
+                [start, start + IVec2::new(10, 0)]
+            })
+            .collect();
+        // Four disjoint windows repeated three times. Cancel on return
+        // from the second batch, before its traffic is recorded.
+        assert_eq!(plan.batches(&legs, legs.len()).len(), 3);
+        let polls = AtomicUsize::new(0);
+        let result = route_legs(
+            &mut plan,
+            &PathNetwork::default(),
+            PathKind::Track,
+            &legs,
+            legs.len(),
+            4,
+            &|| polls.fetch_add(1, Relaxed) < 4,
+        );
+        assert!(result.is_none());
+        assert_eq!(polls.load(Relaxed), 5);
+        for [start, _] in &legs[..4] {
+            assert_eq!(plan.passes[plan.at(*start)], 1);
+        }
+    }
+
+    #[test]
     fn independent_trail_searches_reproduce_serial_paths_and_traffic() {
         let fresh = || {
             let mut plan = Plan::new(Vec2::ZERO, 255, 130, 1.0, 73);
@@ -1293,8 +1347,8 @@ mod tests {
             } else {
                 legs.len()
             };
-            let a = route_legs(&mut serial, &network, kind, &legs, joined, 1);
-            let b = route_legs(&mut parallel, &network, kind, &legs, joined, 4);
+            let a = route_legs(&mut serial, &network, kind, &legs, joined, 1, &|| true).unwrap();
+            let b = route_legs(&mut parallel, &network, kind, &legs, joined, 4, &|| true).unwrap();
             assert_eq!(a, b);
             assert_eq!(serial.passes, parallel.passes);
             assert_eq!(serial.first, parallel.first);

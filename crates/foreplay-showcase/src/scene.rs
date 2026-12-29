@@ -98,15 +98,15 @@ impl Scene {
 
     /// One of [`crate::launch::LEVELS`].
     pub fn build_level(level: &str) -> Self {
-        let layout = Self::level_layout(level);
+        let layout = Self::level_layout_while(level, &|| true).expect("unconditional scene layout");
         Self::assets(level, &layout).with_layout(layout)
     }
 
-    pub(crate) fn level_layout(level: &str) -> Layout {
+    pub(crate) fn level_layout_while(level: &str, wanted: &(dyn Fn() -> bool + Sync)) -> Option<Layout> {
         let t = std::time::Instant::now();
-        let layout = crate::launch::level_layout(level);
+        let layout = crate::launch::level_layout_while(level, wanted)?;
         crate::load_log::note(&format!("[scene] layout {:?}", t.elapsed()));
-        layout
+        Some(layout)
     }
 
     pub(crate) fn assets(level: &str, layout: &Layout) -> IslandAssets {

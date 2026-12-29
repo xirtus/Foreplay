@@ -667,34 +667,48 @@ impl Layout {
     }
 
     pub fn new() -> Self {
-        let (mut lay, fields) = Self::bare_with_fields();
+        Self::new_while(&|| true).expect("unconditional island layout")
+    }
+
+    pub(crate) fn new_while(wanted: &(dyn Fn() -> bool + Sync)) -> Option<Self> {
+        let (mut lay, fields) = Self::bare_with_fields(wanted)?;
+        wanted().then_some(())?;
         lay.build_skatepark(&fields);
         lay.build_pitch();
         lay.build_rink();
         crate::sea_door::SeaDoor::form(&mut lay);
         lay.build_court();
-        lay
+        Some(lay)
     }
 
     /// The island before the skate park, for land that grows on it first.
     #[cfg(test)]
     pub(crate) fn bare() -> Self {
-        Self::bare_with_fields().0
+        Self::bare_with_fields(&|| true).expect("unconditional island layout").0
     }
 
-    fn bare_with_fields() -> (Self, Vec<Field>) {
-        Self::with_earthworks(|lay, _| lay.cliff = crate::cliff::Cliff::build(lay))
+    fn bare_with_fields(wanted: &(dyn Fn() -> bool + Sync)) -> Option<(Self, Vec<Field>)> {
+        Self::with_earthworks(wanted, |lay, _| {
+            lay.cliff = crate::cliff::Cliff::build(lay);
+            Some(())
+        })
     }
 
     /// The falls settle against the authored height field, before the clinic
     /// and TerrainForge change the ground. They do not consume later dirt
     /// roads or cliffs. Each branch builds its final escarpment exactly once.
-    pub(crate) fn with_earthworks(earthworks: impl FnOnce(&mut Self, &[Field])) -> (Self, Vec<Field>) {
+    pub(crate) fn with_earthworks(
+        wanted: &(dyn Fn() -> bool + Sync),
+        earthworks: impl FnOnce(&mut Self, &[Field]) -> Option<()>,
+    ) -> Option<(Self, Vec<Field>)> {
+        wanted().then_some(())?;
         let mut lay = Self::blank();
         let fields = lay.analytic_terrain();
+        wanted().then_some(())?;
         lay.carve_lake_falls_river();
         lay.build_town();
         lay.build_harbor();
+        wanted().then_some(())?;
         lay.build_roads();
         lay.recarve_river();
         lay.carve_ford();
@@ -703,7 +717,9 @@ impl Layout {
         lay.place_landmarks();
         lay.paint_greek_village();
         lay.clear_cave_mouth(crate::cave::SITE);
+        wanted().then_some(())?;
         lay.paint_forest(&fields);
+        wanted().then_some(())?;
         let mut cas = std::mem::take(&mut lay.cascade);
         // Snapshot just the scalar grid. Nothing else in the layout needs
         // copying and the worker can free this grid as soon as it finishes.
@@ -711,14 +727,15 @@ impl Layout {
         lay.cascade = std::thread::scope(|scope| {
             let falls = std::thread::Builder::new().name("island-waterfall".into())
                 .stack_size(4 << 20).spawn_scoped(scope, move || {
-                    cas.finish(&|x, z| bed.sample(x, z));
-                    cas
+                    cas.finish_while(&|x, z| bed.sample(x, z), wanted).then_some(cas)
                 }).expect("waterfall worker");
             lay.clinic = crate::clinic::Clinic::form(&mut lay);
-            earthworks(&mut lay, &fields);
-            falls.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
-        });
-        (lay, fields)
+            let land = if wanted() { earthworks(&mut lay, &fields) } else { None };
+            // Join both paths before returning, even on a close during the land cook.
+            let cascade = falls.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+            land.and(cascade)
+        })?;
+        wanted().then_some((lay, fields))
     }
 
     pub fn h(&self, x: f32, z: f32) -> f32 {
