@@ -62,7 +62,7 @@
 
 | ID | Sev | Location | Trigger Found by Independent Auditor | Exact Fix (`23880fcf`) | Status |
 |---|---|---|---|---|---|
-| `AUD-1` | P0 | `hyper_93_registry.rs` | 12/21 Wave 4 emitted `sheet_id`s returned `[]` from `resolve_sheet_to_row_ids` + Row 41 missed `sheet_13_lock_system` | Added all 12 Wave 4 aliases + Row 41 mapping + cross-slice test asserting all 21 Wave 1–4 `sheet_id`s resolve non-empty | CLOSED |
+| `AUD-1` | P0 | `hyper_93_registry.rs` | 12/21 Wave 4 emitted `sheet_id`s returned `[]` from `resolve_sheet_to_row_ids` + Row 41 missed `sheet_13_lock_system` | Added all 12 Wave 4 aliases + Row 41 mapping + cross-slice test asserting all 21 Wave 4 (28 Wave 1–4) `sheet_id`s resolve non-empty | CLOSED |
 | `AUD-2` | P0 | `hyper_oracle_repair.rs:1939-2277` | `extract_residuals` truncated frame counts via `.min()`, causing OOB panic or false `converged=true` on truncated/empty trial traces in LM | Reject `expected.frames.len() != actual.frames.len()` in `extract_residuals` and require `cand_res.len() == m && cand_loss.is_finite()` + regression test | CLOSED |
 | `AUD-3` | P1 | `wingsuit_aerial.rs:282-291` | Wrapping `px/py/pz/t` mod `TAU` before non-integer frequency multipliers (`0.7, 0.6, 1.1, 1.3, 0.5, 0.8`) caused `1.618×` gust jump at `±PI` | Multiply frequencies in `f64` first and wrap only final trig arguments modulo `TAU` (C-infinity smooth) | CLOSED |
 | `AUD-4` | P1 | `hyper_batch_oracle.rs:1070-1099` | `if !matched` skipped Pass 4 when Pass 3 matched Row 16, falsely marking co-passing `sheet_fps_attachments` unmatched | Consume all matching candidates across all 4 passes + multi-alias regression test | CLOSED |

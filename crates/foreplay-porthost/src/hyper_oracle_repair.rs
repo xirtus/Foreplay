@@ -2004,16 +2004,22 @@ fn solve_linear_system(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>
         }
 
         let diag = a[col][col];
-        for row in (col + 1)..n {
-            let factor = a[row][col] / diag;
+        let b_pivot = b[col];
+        let (head, tail) = a.split_at_mut(col + 1);
+        let pivot_row = &head[col];
+        for (row_slice, b_row) in tail.iter_mut().zip(b[(col + 1)..n].iter_mut()) {
+            let factor = row_slice[col] / diag;
             if !factor.is_finite() {
                 return None;
             }
-            a[row][col] = 0.0;
-            for k in (col + 1)..n {
-                a[row][k] -= factor * a[col][k];
+            row_slice[col] = 0.0;
+            for (dst, &piv) in row_slice[(col + 1)..n]
+                .iter_mut()
+                .zip(pivot_row[(col + 1)..n].iter())
+            {
+                *dst -= factor * piv;
             }
-            b[row] -= factor * b[col];
+            *b_row -= factor * b_pivot;
         }
     }
 
@@ -2179,10 +2185,11 @@ pub fn auto_repair_harness_params<H: RepairableTraceHarness>(
                 }
                 grad[a] = g_sum;
                 for b in a..p {
-                    let mut dot = 0.0_f64;
-                    for i in 0..m {
-                        dot += jac_cols[a][i] * jac_cols[b][i];
-                    }
+                    let dot: f64 = jac_cols[a]
+                        .iter()
+                        .zip(jac_cols[b].iter())
+                        .map(|(&ja, &jb)| ja * jb)
+                        .sum();
                     jtj[a][b] = dot;
                     jtj[b][a] = dot;
                 }
@@ -2246,14 +2253,9 @@ pub fn auto_repair_harness_params<H: RepairableTraceHarness>(
                     let base_val = current_params[name];
                     let mut step_mag = base_val.abs().max(1.0) * 0.05;
                     for _ in 0..8 {
-                        let mut best_local: Option<(
-                            f64,
-                            BTreeMap<String, f64>,
-                            Vec<f64>,
-                            f64,
-                            f64,
-                            OracleTrace,
-                        )> = None;
+                        type CoordCandidate =
+                            (f64, BTreeMap<String, f64>, Vec<f64>, f64, f64, OracleTrace);
+                        let mut best_local: Option<CoordCandidate> = None;
                         for dir in [-1.0_f64, 1.0_f64] {
                             let cand_val =
                                 clamp_param(name, base_val + dir * step_mag, &config.param_bounds);

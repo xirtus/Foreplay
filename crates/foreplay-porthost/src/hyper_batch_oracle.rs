@@ -333,11 +333,8 @@ impl HyperBatchOracleReport {
         h = fnv1a_u64(h, self.extra_actual as u64);
         h = fnv1a_u64(h, self.parse_errors as u64);
 
-        let candidates: BTreeSet<&str> = self
-            .parity_candidates
-            .iter()
-            .map(String::as_str)
-            .collect();
+        let candidates: BTreeSet<&str> =
+            self.parity_candidates.iter().map(String::as_str).collect();
         h = fnv1a_u64(h, candidates.len() as u64);
         for candidate in candidates {
             h = fnv1a_str(h, candidate);
@@ -1178,12 +1175,12 @@ pub fn validate_report_output_path(
                 path: out_path.to_path_buf(),
             });
         }
-        if let Some(parity_path) = parity_json_path {
-            if resolved_target == best_effort_canonical_path(parity_path) {
-                return Err(BatchOracleError::ForbiddenOutputPath {
-                    path: out_path.to_path_buf(),
-                });
-            }
+        if let Some(parity_path) = parity_json_path
+            && resolved_target == best_effort_canonical_path(parity_path)
+        {
+            return Err(BatchOracleError::ForbiddenOutputPath {
+                path: out_path.to_path_buf(),
+            });
         }
     }
 

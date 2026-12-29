@@ -11,7 +11,7 @@
 //! Exit codes:
 //! - `0`: `report.all_passed()` is `true` (or standalone `--parity-matrix` succeeded)
 //! - `1`: at least one trace diverged, was missing/extra, failed to parse, or expected dir was empty
-//!        (preserved even under `--verify-repair` so CI gates never turn falsely green on unfixed code)
+//!   (preserved even under `--verify-repair` so CI gates never turn falsely green on unfixed code)
 //! - `2`: invalid CLI usage, forbidden output path (`parity.json`), or I/O error
 
 use std::env;
@@ -188,8 +188,12 @@ fn write_protected_json(
     payload: &str,
 ) -> Result<(), String> {
     validate_report_output_path(out_path, parity_json).map_err(|err| err.to_string())?;
-    fs::write(out_path, format!("{payload}\n"))
-        .map_err(|err| format!("failed to write report JSON to '{}': {err}", out_path.display()))
+    fs::write(out_path, format!("{payload}\n")).map_err(|err| {
+        format!(
+            "failed to write report JSON to '{}': {err}",
+            out_path.display()
+        )
+    })
 }
 
 fn run() -> ExitCode {

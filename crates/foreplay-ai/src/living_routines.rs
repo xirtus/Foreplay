@@ -47,9 +47,7 @@ pub fn normalize_hour(hour: f32) -> f32 {
         return 0.0;
     }
     let wrapped = hour.rem_euclid(24.0);
-    if wrapped >= 24.0 || !wrapped.is_finite() {
-        0.0
-    } else if wrapped == 0.0 {
+    if !wrapped.is_finite() || wrapped >= 24.0 || wrapped == 0.0 {
         0.0
     } else {
         wrapped
