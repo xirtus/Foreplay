@@ -1065,15 +1065,20 @@ impl Crowd {
                 if cfg!(test) {
                     return;
                 }
-                for (i, _, _, of) in &undressed {
-                    if waits.strong_count() == 0 {
-                        return;
-                    }
-                    if let Some(hair) = of.tresses(HAIR) && tx.send((*i, Comes::Hair(Box::new(hair)))).is_err() {
-                        return;
-                    }
-                }
-                wardrobe::keep_dressed(&undressed, &|| waits.strong_count() > 0, |i, c| tx.send((i, Comes::Clothes(Box::new(c)))).is_ok());
+                let wanted = || waits.strong_count() > 0;
+                wardrobe::keep_dressed_with(
+                    &undressed, &wanted,
+                    |i, c| tx.send((i, Comes::Clothes(Box::new(c)))).is_ok(),
+                    || {
+                        for (i, _, _, of) in &undressed {
+                            if !wanted() { return false; }
+                            if let Some(hair) = of.tresses(HAIR) && tx.send((*i, Comes::Hair(Box::new(hair)))).is_err() {
+                                return false;
+                            }
+                        }
+                        true
+                    },
+                );
             })
             .ok();
         self.people_rx = Some(rx);
