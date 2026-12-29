@@ -761,11 +761,12 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
             }
         }
         y += if pine {
-            rng.range(0.32, 0.55)
+            rng.range(0.45, 0.8)
         } else if column {
             rng.range(0.32, 0.50)
         } else {
-            rng.range(0.24, 0.40)
+            // Keep tier count inside the 330k showcase prototype budget with the fuller profile.
+            rng.range(0.36, 0.54)
         };
     }
     sk
