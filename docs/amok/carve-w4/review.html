@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMOK Project Review — #1053 carve_live (Wave 4)</title>
+  <style>
+    :root {
+      --bg: #0a0b0f;
+      --surface: #12141c;
+      --surface-2: #181b26;
+      --border: #262a3a;
+      --text: #eef0f6;
+      --muted: #98a0b8;
+      --gold: #e5b85b;
+      --gold-dim: rgba(229, 184, 91, 0.14);
+      --cyan: #5ce1e6;
+      --cyan-dim: rgba(92, 225, 230, 0.12);
+      --green: #4ade80;
+      --green-dim: rgba(74, 222, 128, 0.14);
+      --amber: #f59e0b;
+      --amber-dim: rgba(245, 158, 11, 0.14);
+      --red: #f87171;
+      --radius: 14px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background:
+        radial-gradient(960px 440px at 10% -6%, rgba(229,184,91,0.13), transparent 60%),
+        radial-gradient(820px 420px at 92% -2%, rgba(92,225,230,0.11), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 34px 24px 80px; }
+
+    /* Hero */
+    .hero {
+      padding: 38px 36px 30px;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      background: linear-gradient(145deg, rgba(24,27,38,0.95), rgba(12,14,20,0.98));
+      box-shadow: 0 24px 70px rgba(0,0,0,0.48);
+      margin-bottom: 24px;
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 12px; border-radius: 999px;
+      font: 600 11.5px/1.3 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--gold); background: var(--gold-dim);
+      border: 1px solid rgba(229,184,91,0.38); margin-bottom: 14px;
+    }
+    h1 { margin: 0 0 10px; font-size: clamp(28px, 4.2vw, 44px); letter-spacing: -0.025em; line-height: 1.1; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 16.5px; max-width: 78ch; }
+    .nav {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px;
+      padding-top: 18px; border-top: 1px solid var(--border);
+    }
+    .nav a {
+      padding: 6px 12px; border-radius: 8px; font: 500 12.5px/1.3 var(--mono); color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border);
+      transition: border-color 120ms ease, color 120ms ease;
+    }
+    .nav a:hover { border-color: var(--gold); color: var(--gold); text-decoration: none; }
+
+    /* KPI Grid */
+    .kpis {
+      display: grid; gap: 14px;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      margin-bottom: 34px;
+    }
+    .kpi {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 18px 18px 16px;
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .kpi .label { font: 600 11px/1.2 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .kpi .val { font-size: clamp(22px, 2.3vw, 28px); font-weight: 700; margin: 10px 0 6px; letter-spacing: -0.02em; line-height: 1.15; }
+    .kpi .val.small-chain { font-size: clamp(16px, 1.55vw, 19px); font-family: var(--mono); }
+    .kpi .val.gold { color: var(--gold); }
+    .kpi .val.cyan { color: var(--cyan); }
+    .kpi .val.green { color: var(--green); }
+    .kpi .note { font-size: 12px; color: var(--muted); }
+
+    /* Sections */
+    section { margin-bottom: 42px; scroll-margin-top: 20px; }
+    h2 {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 21px; margin: 0 0 14px; letter-spacing: -0.015em;
+    }
+    h2 .tag {
+      font: 700 10.5px/1 var(--mono); padding: 5px 8px; border-radius: 6px; letter-spacing: 0.06em;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--gold);
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 22px;
+    }
+
+    /* Before/After Wipe Slider */
+    .compare-head {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 14px;
+    }
+    .compare-toggle { display: flex; gap: 8px; flex-wrap: wrap; }
+    .compare-stage {
+      position: relative; width: 100%; aspect-ratio: 16 / 9;
+      border-radius: 12px; overflow: hidden; border: 1px solid var(--border);
+      background: #07080b; user-select: none; touch-action: none;
+    }
+    .compare-stage img {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; pointer-events: none; display: block;
+    }
+    .compare-after-wrap {
+      position: absolute; inset: 0; overflow: hidden;
+      clip-path: inset(0 0 0 50%);
+      pointer-events: none;
+    }
+    .compare-divider {
+      position: absolute; top: 0; bottom: 0; left: 50%; width: 2px;
+      background: var(--gold);
+      box-shadow: 0 0 0 1px rgba(10,11,15,0.6), 0 0 18px rgba(229,184,91,0.55);
+      pointer-events: none; transform: translateX(-1px);
+    }
+    .compare-handle {
+      position: absolute; top: 50%; left: 50%; width: 42px; height: 42px;
+      border-radius: 999px; transform: translate(-50%, -50%);
+      background: rgba(18,20,28,0.92); border: 2px solid var(--gold);
+      color: var(--gold); display: grid; place-items: center;
+      font: 700 14px/1 var(--mono); pointer-events: none;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.55);
+    }
+    .compare-range {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      opacity: 0; cursor: ew-resize; margin: 0; z-index: 4;
+    }
+    .corner-pill {
+      position: absolute; top: 14px; z-index: 3;
+      padding: 6px 11px; border-radius: 8px;
+      font: 600 11.5px/1.25 var(--mono);
+      background: rgba(10,11,15,0.78); backdrop-filter: blur(6px);
+      border: 1px solid rgba(255,255,255,0.14); pointer-events: none;
+    }
+    .corner-pill.left { left: 14px; color: var(--text); }
+    .corner-pill.right { right: 14px; color: var(--cyan); border-color: rgba(92,225,230,0.42); }
+    .compare-caption {
+      margin: 12px 0 0; font-size: 13px; color: var(--muted);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px;
+    }
+
+    /* Chart */
+    .chart-wrap { width: 100%; overflow-x: auto; }
+    .chart-svg { width: 100%; min-width: 600px; height: auto; display: block; }
+    .chart-note { margin: 12px 0 0; font-size: 12.5px; color: var(--muted); }
+
+    /* Amdahl Waves */
+    .wave {
+      display: grid; grid-template-columns: 175px 1fr 120px; gap: 14px; align-items: center;
+      padding: 12px 0; border-bottom: 1px solid rgba(38,42,58,0.65);
+    }
+    .wave:last-child { border-bottom: none; }
+    .wave-name { font: 600 12.5px/1.35 var(--mono); color: var(--text); }
+    .wave-name span { display: block; font-size: 11px; color: var(--muted); font-weight: 500; margin-top: 2px; }
+    .wave-track {
+      display: flex; flex-wrap: wrap; gap: 6px; background: var(--surface-2); border-radius: 8px;
+      padding: 6px; min-height: 38px; align-items: center;
+    }
+    .lane {
+      flex: 1 1 140px; padding: 6px 10px; border-radius: 6px; font: 600 11.5px/1.25 var(--mono);
+      background: rgba(92,225,230,0.13); color: var(--cyan);
+      border: 1px solid rgba(92,225,230,0.34); text-align: center;
+    }
+    .lane.spine { background: var(--gold-dim); color: var(--gold); border-color: rgba(229,184,91,0.4); }
+    .lane.done { background: var(--green-dim); color: var(--green); border-color: rgba(74,222,128,0.34); }
+    .wave-meta { font: 600 11.5px/1.3 var(--mono); color: var(--muted); text-align: right; }
+
+    /* Filters + Tables */
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .btn {
+      cursor: pointer; font: 600 12px/1 var(--mono); padding: 8px 13px;
+      border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--muted);
+      transition: all 120ms ease;
+    }
+    .btn.active, .btn:hover { color: var(--gold); border-color: var(--gold); background: var(--gold-dim); }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 11px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    tr:last-child td { border-bottom: none; }
+    th { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+    .badge {
+      display: inline-block; padding: 4px 8px; border-radius: 999px;
+      font: 700 10.5px/1 var(--mono); text-transform: uppercase; white-space: nowrap;
+    }
+    .badge.pass { background: var(--green-dim); color: var(--green); border: 1px solid rgba(74,222,128,0.36); }
+    .badge.gold { background: var(--gold-dim); color: var(--gold); border: 1px solid rgba(229,184,91,0.4); }
+    .badge.cyan { background: var(--cyan-dim); color: var(--cyan); border: 1px solid rgba(92,225,230,0.36); }
+    .badge.warn { background: var(--amber-dim); color: var(--amber); border: 1px solid rgba(245,158,11,0.36); }
+
+    /* Grids */
+    .grid-2 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+    .grid-3 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    .highlight { border-left: 3px solid var(--gold); }
+    .highlight.cyan { border-left-color: var(--cyan); }
+    .highlight h3 { margin: 8px 0 6px; font-size: 16px; }
+    .highlight p { margin: 0; color: var(--muted); font-size: 13.5px; }
+
+    /* Gallery */
+    .gallery { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+    figure {
+      margin: 0; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden; cursor: zoom-in;
+      transition: transform 140ms ease, border-color 140ms ease;
+    }
+    figure:hover { transform: translateY(-2px); border-color: var(--gold); }
+    figure img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: #07080b; }
+    figcaption { padding: 12px 14px; font-size: 12.5px; color: var(--muted); }
+    figcaption strong { color: var(--text); display: block; margin-bottom: 3px; font-size: 13.5px; }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed; inset: 0; background: rgba(5,6,10,0.93);
+      display: none; align-items: center; justify-content: center; flex-direction: column;
+      padding: 24px; z-index: 999; cursor: zoom-out;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 94vw; max-height: 82vh; border-radius: 12px; border: 1px solid var(--border); }
+    .lightbox p { color: var(--muted); margin-top: 12px; font-size: 14px; max-width: 78ch; text-align: center; }
+
+    /* Parking List */
+    .parking-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+    .parking-list li {
+      padding: 13px 15px; border-radius: 10px;
+      background: var(--surface-2); border: 1px solid var(--border);
+      font-size: 13.5px; color: var(--muted);
+    }
+    .parking-list strong { color: var(--text); }
+
+    footer {
+      border-top: 1px solid var(--border); padding-top: 20px; margin-top: 40px;
+      color: var(--muted); font: 500 12px/1.5 var(--mono);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+    }
+    @media (max-width: 720px) {
+      .hero { padding: 26px 20px; }
+      .wave { grid-template-columns: 1fr; gap: 8px; }
+      .wave-meta { text-align: left; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="eyebrow">AMOK Review Suite &bull; Issue #1053 &bull; Wave 4 Stacked on #1161</div>
+      <h1><code>carve_live</code> — Real Flora Impostors, PCF Shadows &amp; <code>SNOW_WGSL</code></h1>
+      <p class="subtitle">
+        Hardware-rasterized alpine corduroy and 1,013 deterministic conifers rebuilt on real <code>foreplay-flora</code>
+        <code>SPRUCE</code>/<code>FIR</code> impostor atlases, <code>1024²</code> alpha-tested sun shadows with 4-tap PCF,
+        and exact <code>matsynth::snow::SNOW_WGSL</code> optics. Cuts Apple M5 Metal frame time from <strong>24.999 ms</strong>
+        down to <strong>4.124 ms</strong> (256² Sharp) and <strong>1.778 ms</strong> (128² Fast) with <strong>0 open P0 / P1 gaps</strong>.
+      </p>
+      <nav class="nav">
+        <a href="#compare">W2 vs W3 Wipe</a>
+        <a href="#perf">GPU Progression</a>
+        <a href="#waves">Amdahl Waves</a>
+        <a href="#slices">Slice &amp; PR Matrix</a>
+        <a href="#gaps">Zero-Gap Audit</a>
+        <a href="#beyond">150% Beyond Gaps</a>
+        <a href="#ecosystem">Ecosystem</a>
+        <a href="#gallery">Visual Proof</a>
+        <a href="#parking">Parking Lot</a>
+      </nav>
+    </header>
+
+    <section class="kpis" aria-label="Headline KPIs">
+      <div class="kpi">
+        <div class="label">Bench Resolution</div>
+        <div class="val">1920&times;1080</div>
+        <div class="note">24 moving frames &bull; PNG captures 1280&times;720</div>
+      </div>
+      <div class="kpi">
+        <div class="label">GPU Frame Time (ms)</div>
+        <div class="val small-chain cyan">25.00 &rarr; 8.84 &rarr; 4.12 &rarr; 1.78</div>
+        <div class="note">Pre-cull W2 &rarr; W2 &rarr; W3 256² &rarr; W3 128²</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Peak Speedup</div>
+        <div class="val gold">14.0&times;</div>
+        <div class="note">24.999 ms &rarr; 1.778 ms (6.06&times; @ 256²)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Open P0 / P1 Gaps</div>
+        <div class="val green">0 / 0</div>
+        <div class="note">12 W2 + 9 W3 + 3 visual + 1 #1080 closed</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Real Flora Forest</div>
+        <div class="val">1,013</div>
+        <div class="note"><code>SPRUCE</code>/<code>FIR</code> impostors on <code>beside(&amp;slope)</code></div>
+      </div>
+      <div class="kpi">
+        <div class="label">60 fps Budget Margin</div>
+        <div class="val green">4.0&times;&ndash;9.4&times;</div>
+        <div class="note">Under 16.67 ms budget (2.0&times;&ndash;4.7&times; @ 120 fps)</div>
+      </div>
+    </section>
+
+    <section id="compare">
+      <div class="compare-head">
+        <h2 style="margin:0"><span class="tag">INTERACTIVE</span> Before / After Wipe — Wave 2 vs Wave 3</h2>
+        <div class="compare-toggle" role="group" aria-label="Select frame pair">
+          <button class="btn active" id="pair-f0" type="button">Frame 0 (Hero View)</button>
+          <button class="btn" id="pair-f12" type="button">Frame 12 (Shadow Sweep)</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="compare-stage" id="compare-stage">
+          <img id="img-before" src="./assets/carve_live_w2.png" alt="Wave 2 zebra two-cone proxy trees frame 0" />
+          <div class="compare-after-wrap" id="after-wrap">
+            <img id="img-after" src="./assets/carve_live_w3.png" alt="Wave 3 real SPRUCE and FIR impostors with glacial-blue PCF shadows frame 0" />
+          </div>
+          <div class="corner-pill left" id="pill-before">W2 &bull; f0 &bull; 8.838 ms (zebra proxies)</div>
+          <div class="corner-pill right" id="pill-after">W3 &bull; f0 &bull; 4.124 ms (1.778 ms @ 128²)</div>
+          <div class="compare-divider" id="compare-divider"></div>
+          <div class="compare-handle" id="compare-handle" aria-hidden="true">&harr;</div>
+          <input class="compare-range" id="compare-range" type="range" min="0" max="100" value="50" aria-label="Wipe between Wave 2 and Wave 3 captures" />
+        </div>
+        <div class="compare-caption">
+          <span id="compare-note">Drag across the frame (or use left/right arrow keys) to compare Wave 2 zebra two-cone proxies against Wave 3 real <code>foreplay_flora</code> <code>SPRUCE</code>/<code>FIR</code> impostors, PCF glacial-blue shadows, and <code>matsynth::snow::SNOW_WGSL</code> 1-inch corduroy.</span>
+          <span>Assets: <code>1280&times;720</code> RGBA8</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="perf">
+      <h2><span class="tag">BENCH</span> GPU Pass Progression (Apple M5 Metal, <code>1920&times;1080</code>)</h2>
+      <div class="card">
+        <div class="chart-wrap">
+          <svg class="chart-svg" viewBox="0 0 860 320" role="img" aria-label="Bar chart of GPU frame time in milliseconds: Pre-cull W2 24.999 ms, Culled W2 8.838 ms, W3 256² Sharp 4.124 ms, W3 128² Fast 1.778 ms, with 16.67 ms 60 fps budget line">
+            <defs>
+              <linearGradient id="bar-red" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#f87171" stop-opacity="0.92" />
+                <stop offset="100%" stop-color="#991b1b" stop-opacity="0.72" />
+              </linearGradient>
+              <linearGradient id="bar-amber" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#e5b85b" stop-opacity="0.95" />
+                <stop offset="100%" stop-color="#8b6923" stop-opacity="0.72" />
+              </linearGradient>
+              <linearGradient id="bar-cyan" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#5ce1e6" stop-opacity="0.95" />
+                <stop offset="100%" stop-color="#1e6f78" stop-opacity="0.72" />
+              </linearGradient>
+              <linearGradient id="bar-green" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#4ade80" stop-opacity="0.95" />
+                <stop offset="100%" stop-color="#166534" stop-opacity="0.74" />
+              </linearGradient>
+            </defs>
+
+            <!-- Gridlines (max scale = 28 ms; plot top=34, bottom=250, height=216) -->
+            <line x1="72" y1="250" x2="820" y2="250" stroke="#262a3a" stroke-width="1.5" />
+            <line x1="72" y1="211.4" x2="820" y2="211.4" stroke="#262a3a" stroke-width="1" stroke-dasharray="3 5" />
+            <line x1="72" y1="172.9" x2="820" y2="172.9" stroke="#262a3a" stroke-width="1" stroke-dasharray="3 5" />
+            <line x1="72" y1="134.3" x2="820" y2="134.3" stroke="#262a3a" stroke-width="1" stroke-dasharray="3 5" />
+            <line x1="72" y1="95.7" x2="820" y2="95.7" stroke="#262a3a" stroke-width="1" stroke-dasharray="3 5" />
+            <line x1="72" y1="57.1" x2="820" y2="57.1" stroke="#262a3a" stroke-width="1" stroke-dasharray="3 5" />
+
+            <!-- Y axis labels -->
+            <g fill="#98a0b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" text-anchor="end">
+              <text x="62" y="254">0 ms</text>
+              <text x="62" y="215">5</text>
+              <text x="62" y="177">10</text>
+              <text x="62" y="138">15</text>
+              <text x="62" y="100">20</text>
+              <text x="62" y="61">25</text>
+            </g>
+
+            <!-- 60 fps budget line: 16.67 ms -> y = 250 - (16.67/28)*216 = 121.4 -->
+            <line x1="72" y1="121.4" x2="820" y2="121.4" stroke="#e5b85b" stroke-width="2" stroke-dasharray="8 6" />
+            <rect x="652" y="99" width="166" height="20" rx="5" fill="#181b26" stroke="rgba(229,184,91,0.5)" />
+            <text x="735" y="113" fill="#e5b85b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" text-anchor="middle">16.67 ms (60 fps budget)</text>
+
+            <!-- 120 fps reference line: 8.33 ms -> y = 250 - (8.33/28)*216 = 185.7 -->
+            <line x1="72" y1="185.7" x2="820" y2="185.7" stroke="#5ce1e6" stroke-opacity="0.4" stroke-width="1.2" stroke-dasharray="4 6" />
+            <text x="816" y="180" fill="#5ce1e6" fill-opacity="0.8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" text-anchor="end">8.33 ms (120 fps)</text>
+
+            <!-- Bars (width 118, centers: 165, 345, 525, 705) -->
+            <!-- Pre-cull W2: 24.999 ms -> h=192.85, y=57.15 -->
+            <rect x="106" y="57.2" width="118" height="192.8" rx="8" fill="url(#bar-red)" stroke="rgba(248,113,113,0.45)" />
+            <text x="165" y="45" fill="#f87171" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" text-anchor="middle">24.999 ms</text>
+            <text x="165" y="274" fill="#eef0f6" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="13" font-weight="700" text-anchor="middle">Pre-cull W2</text>
+            <text x="165" y="292" fill="#98a0b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" text-anchor="middle">1.00&times; baseline</text>
+
+            <!-- Culled W2: 8.838 ms -> h=68.18, y=181.82 -->
+            <rect x="286" y="181.8" width="118" height="68.2" rx="8" fill="url(#bar-amber)" stroke="rgba(229,184,91,0.55)" />
+            <text x="345" y="170" fill="#e5b85b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" text-anchor="middle">8.838 ms</text>
+            <text x="345" y="274" fill="#eef0f6" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="13" font-weight="700" text-anchor="middle">Culled W2</text>
+            <text x="345" y="292" fill="#98a0b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" text-anchor="middle">2.83&times; (#1117)</text>
+
+            <!-- W3 256² Sharp: 4.124 ms -> h=31.81, y=218.19 -->
+            <rect x="466" y="218.2" width="118" height="31.8" rx="8" fill="url(#bar-cyan)" stroke="rgba(92,225,230,0.6)" />
+            <text x="525" y="206" fill="#5ce1e6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" text-anchor="middle">4.124 ms</text>
+            <text x="525" y="274" fill="#eef0f6" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="13" font-weight="700" text-anchor="middle">W3 256² Sharp</text>
+            <text x="525" y="292" fill="#98a0b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" text-anchor="middle">6.06&times; &bull; 4.0&times; &lt;60fps</text>
+
+            <!-- W3 128² Fast: 1.778 ms -> h=13.72, y=236.28 -->
+            <rect x="646" y="236.3" width="118" height="13.7" rx="6" fill="url(#bar-green)" stroke="rgba(74,222,128,0.6)" />
+            <text x="705" y="224" fill="#4ade80" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" text-anchor="middle">1.778 ms</text>
+            <text x="705" y="274" fill="#eef0f6" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="13" font-weight="700" text-anchor="middle">W3 128² Fast</text>
+            <text x="705" y="292" fill="#98a0b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" text-anchor="middle">14.0&times; &bull; 9.4&times; &lt;60fps</text>
+          </svg>
+        </div>
+        <p class="chart-note">
+          Source: 24-frame moving camera <code>TIMESTAMP_QUERY</code> sums at <code>1920&times;1080</code> on Apple M5 Metal (bandwidth floor for 8.29 MB RGBA8 out @ 120–150 GB/s is <code>0.055–0.069 ms</code>).
+          Wave 2 culled max frame was <code>9.286 ms</code>. Note: Pass 3 reports <code>tonemap=0.000ms</code> due to Metal pass coalescing; total sum is authoritative.
+        </p>
+      </div>
+    </section>
+
+    <section id="waves">
+      <h2><span class="tag">AMDAHL</span> Execution Waves &amp; Critical Path</h2>
+      <div class="card">
+        <div class="wave">
+          <div class="wave-name">Wave 0 &bull; Spine<span>#1085 &bull; ed18bfc40</span></div>
+          <div class="wave-track"><div class="lane spine">carve_live.rs baseline wgpu bench (24.999 ms pre-cull W2)</div></div>
+          <div class="wave-meta">merged<br />serial spine</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 1–2 &bull; Optics<span>#1117 &bull; 0a870600e</span></div>
+          <div class="wave-track">
+            <div class="lane done">matsynth SSS LUT + 512² tile + ACES + culled forest (8.838 ms)</div>
+            <div class="lane done">#1119 (#1080 receipt fix)</div>
+          </div>
+          <div class="wave-meta">merged<br />12 closed</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 3 &bull; Real Flora<span>#1161 &bull; 7a3001dd0</span></div>
+          <div class="wave-track">
+            <div class="lane">M1: SPRUCE/FIR 16-view</div>
+            <div class="lane">M2: 1024² PCF shadow</div>
+            <div class="lane">M3/M4: SNOW_WGSL + hw sRGB</div>
+          </div>
+          <div class="wave-meta">open PR<br />shards 4/5 green</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 4 &bull; 150%<span>Stacked on #1161</span></div>
+          <div class="wave-track">
+            <div class="lane spine">#9: 8-strip OutlineLut</div>
+            <div class="lane spine">#2: Texel-snapped sun</div>
+            <div class="lane">#1: LEADR/LEAN mip var</div>
+            <div class="lane">#5: Rgba32Uint MRT</div>
+          </div>
+          <div class="wave-meta">N = 4 + docs<br />stacked</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="slices">
+      <h2><span class="tag">MATRIX</span> Slices, PRs &amp; Stacked Wave 4 Bets</h2>
+      <div class="filters">
+        <button class="btn active" data-filter="all" type="button">All</button>
+        <button class="btn" data-filter="pass" type="button">Merged / Verified</button>
+        <button class="btn" data-filter="open" type="button">Open PR (4/5 Green)</button>
+        <button class="btn" data-filter="gold" type="button">Wave 4 (150%)</button>
+        <button class="btn" data-filter="warn" type="button">Deferred</button>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <table id="slice-table">
+          <thead>
+            <tr><th>ID</th><th>Slice / PR</th><th>Owned Scope</th><th>Key Result</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            <tr data-status="pass">
+              <td><code>#1085</code></td>
+              <td><strong>Live <code>wgpu</code> carve parity bench</strong><br /><span style="color:var(--muted)">Commit <code>ed18bfc40</code></span></td>
+              <td><code>carve_live.rs</code> (+558)</td>
+              <td>24-frame moving bench &amp; <code>TIMESTAMP_QUERY</code>; <code>24.999 ms</code> pre-cull W2</td>
+              <td><span class="badge pass">MERGED</span></td>
+            </tr>
+            <tr data-status="pass">
+              <td><code>#1117</code></td>
+              <td><strong>Wave 2 optics, tile, ACES &amp; forest cull</strong><br /><span style="color:var(--muted)">Commit <code>0a870600e</code></span></td>
+              <td><code>carve_live.rs</code> (+880 / -277)</td>
+              <td><code>8.838 ms</code> p50 / <code>9.286 ms</code> max; 12 audit findings closed</td>
+              <td><span class="badge pass">MERGED</span></td>
+            </tr>
+            <tr data-status="pass">
+              <td><code>#1119</code></td>
+              <td><strong><code>#1080</code> receipt honesty fix</strong><br /><span style="color:var(--muted)">Commit <code>b668fb668</code></span></td>
+              <td><code>grist_crystal_live.rs</code>, <code>receipt.json</code></td>
+              <td><code>mapsynth_rev</code> derived from <code>Cargo.lock</code>; unisolated timings labeled</td>
+              <td><span class="badge pass">MERGED</span></td>
+            </tr>
+            <tr data-status="open">
+              <td><code>#1161</code></td>
+              <td><strong>Wave 3 real flora, PCF shadows &amp; <code>SNOW_WGSL</code></strong><br /><span style="color:var(--muted)">Commit <code>7a3001dd0</code> &bull; shards 4/5 green</span></td>
+              <td><code>carve_live.rs</code> (+1,361 / -711), <code>docs/moonshots/carve-w3/*</code></td>
+              <td><code>4.124 ms</code> (256²) / <code>1.778 ms</code> (128²); <code>0 P0 / 3 P1 / 6 P2</code> + 3 visual fixes closed</td>
+              <td><span class="badge cyan">OPEN (4/5)</span></td>
+            </tr>
+            <tr data-status="gold">
+              <td><code>W4-#9</code></td>
+              <td><strong>8-strip <code>ImpostorOutlineLut</code> ribbon trimming</strong><br /><span style="color:var(--muted)">Stacked on <code>#1161</code></span></td>
+              <td><code>outline_spruce</code>/<code>outline_fir</code> (<code>73,728 B</code>)</td>
+              <td>Eliminates empty-sky quad overdraw across <code>1,013</code> trees</td>
+              <td><span class="badge gold">W4 BUILT</span></td>
+            </tr>
+            <tr data-status="gold">
+              <td><code>W4-#2</code></td>
+              <td><strong>Texel-snapped sun ortho</strong><br /><span style="color:var(--muted)">Stacked on <code>#1161</code></span></td>
+              <td>Shadow pass ortho origin</td>
+              <td>Removes moving-camera shadow shimmer; base for dual-cascade CSM</td>
+              <td><span class="badge gold">W4 BUILT</span></td>
+            </tr>
+            <tr data-status="gold">
+              <td><code>W4-#1</code></td>
+              <td><strong>LEADR/LEAN slope-variance roughness</strong><br /><span style="color:var(--muted)">Stacked on <code>#1161</code></span></td>
+              <td><code>512²</code> snow mip chain</td>
+              <td>Anisotropic GGX sheen on distant corduroy instead of flat matte fade</td>
+              <td><span class="badge gold">W4 BUILT</span></td>
+            </tr>
+            <tr data-status="gold">
+              <td><code>W4-#5</code></td>
+              <td><strong>Live <code>Rgba32Uint</code> <code>PixSomaV2SurfaceCompact</code> MRT</strong><br /><span style="color:var(--muted)">Stacked on <code>#1161</code></span></td>
+              <td>Pass 2 MRT &bull; <code>SURFACE_FLAG_SSS_SNOW=512</code></td>
+              <td>Zero-copy <code>16 B/px</code> surface output ready for <code>PixSomaV2GpuRunner</code></td>
+              <td><span class="badge gold">W4 BUILT</span></td>
+            </tr>
+            <tr data-status="warn">
+              <td><code>P-1</code></td>
+              <td><strong><code>x17</code> RTX 3070 1,000-frame soak &amp; <code>ski_stills</code> oracle</strong><br /><span style="color:var(--muted)">Cross-GPU &amp; reference PNG parity</span></td>
+              <td>External CI / oracle capture</td>
+              <td>Validates non-Metal timestamps and exact path-traced <code>RMSE</code>/<code>PSNR</code></td>
+              <td><span class="badge warn">DEFERRED</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="gaps">
+      <h2><span class="tag">AUDIT</span> Zero-Gap Ledger (<code>0</code> Open P0 / <code>0</code> Open P1)</h2>
+      <div class="card" style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr><th>Wave / Ref</th><th>Gate</th><th>Count / Severity</th><th>Verified Closure</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>W2 / #1117</code></td>
+              <td>Wave 2 Gap Audit</td>
+              <td><span class="badge gold">12 Findings</span></td>
+              <td>All 12 Wave 2 findings closed directly in <code>0a870600e</code> (<code>matsynth</code> SSS LUT, <code>512²</code> periodic tile, ACES Filmic, culled <code>beside()</code> forest).</td>
+              <td><span class="badge pass">CLOSED</span></td>
+            </tr>
+            <tr>
+              <td><code>#1080 / #1119</code></td>
+              <td>Receipt Audit</td>
+              <td><span class="badge gold">1 P1</span></td>
+              <td>Fixed <code>grist_crystal_live</code> receipt in merged <code>b668fb668</code>: derived <code>mapsynth_rev</code> from <code>Cargo.lock</code> and labeled unisolated timings honestly.</td>
+              <td><span class="badge pass">CLOSED</span></td>
+            </tr>
+            <tr>
+              <td><code>W3 / #1161</code></td>
+              <td>Fresh Auditor <code>0aee5ff8</code></td>
+              <td><span class="badge pass">0 P0</span> <span class="badge gold">3 P1</span> <span class="badge cyan">6 P2</span></td>
+              <td>Zero P0 defects; all 3 P1 and 6 P2 findings resolved and verified in <code>7a3001dd0</code> before Wave 4 stacking.</td>
+              <td><span class="badge pass">CLOSED</span></td>
+            </tr>
+            <tr>
+              <td><code>W3 / #1161</code></td>
+              <td>Direct Visual Inspection</td>
+              <td><span class="badge cyan">3 Visual Fixes</span></td>
+              <td>Closed 3 visual-inspection fixes across captured <code>f0</code> and <code>f12</code> frames (real flora silhouette, glacial-blue shadow sweep, crisp corduroy shading).</td>
+              <td><span class="badge pass">CLOSED</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="beyond">
+      <h2><span class="tag">150%</span> Beyond Gaps — 12 Ranked Moonshots</h2>
+      <div class="grid-2" style="margin-bottom:16px">
+        <div class="card highlight">
+          <span class="badge gold">W4 BUILT &bull; #9</span>
+          <h3>8-Strip <code>ImpostorOutlineLut</code> Ribbon Trimming</h3>
+          <p>Binds <code>outline_spruce</code> / <code>outline_fir</code> (<code>73,728 B</code>, <code>73.2%</code> / <code>71.5%</code> fill) in the vertex shader to emit tight 8-strip triangle ribbons instead of full quads, cutting empty-sky pixel overdraw across <code>1,013</code> conifers.</p>
+        </div>
+        <div class="card highlight cyan">
+          <span class="badge gold">W4 BUILT &bull; #2</span>
+          <h3>Texel-Snapped Sun Ortho Shadow Origin</h3>
+          <p>Snaps the sun orthographic shadow matrix to texel increments to eliminate moving-camera shadow swimming, paving the way for dual-cascade <code>Rg16Float</code> optical-depth crown transmittance.</p>
+        </div>
+        <div class="card highlight cyan">
+          <span class="badge gold">W4 BUILT &bull; #1</span>
+          <h3>LEADR/LEAN Slope-Variance Roughness</h3>
+          <p>Stores directional slope variance <code>(var_x, var_z, cov_xz)</code> in the <code>512²</code> snow mip chain so distant 1-inch corduroy retains crisp anisotropic GGX sheen rather than washing out into matte white.</p>
+        </div>
+        <div class="card highlight">
+          <span class="badge gold">W4 BUILT &bull; #5</span>
+          <h3>Live <code>Rgba32Uint</code> <code>PixSomaV2SurfaceCompact</code> MRT</h3>
+          <p>Emits the exact <code>16 B/px</code> compact surface target with <code>SURFACE_FLAG_SSS_SNOW = 512</code> straight from Pass 2 so <code>#1053</code> and <code>#1054</code> fuse without CPU readbacks.</p>
+        </div>
+      </div>
+
+      <div class="card" style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr><th>#</th><th>Moonshot (from <code>CYNIC_AND_MOONSHOTS.md</code>)</th><th>Kill Criterion</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>#1</code></td><td>LEADR/LEAN micro-corduroy specular AA</td><td><code>&lt; 15%</code> RMSE gain or <code>&gt; +0.15 ms</code></td><td><span class="badge gold">W4 BUILT</span></td></tr>
+            <tr><td><code>#2</code></td><td>Texel-snapped dual-cascade conifer shadow + transmittance</td><td><code>&gt; +0.3 ms</code> or shimmer <code>&gt; 1%</code></td><td><span class="badge gold">W4 BUILT</span></td></tr>
+            <tr><td><code>#3</code></td><td>Impostor-to-<code>RelightableFloraSplat48</code> hybrid (<code>&lt;15 m</code>)</td><td><code>&gt; +0.6 ms</code> or <code>&gt; 2%</code> luma pop</td><td><span class="badge warn">DEFERRED</span></td></tr>
+            <tr><td><code>#4</code></td><td>Hillaire sky-view + snow-bounce LUT (<code>64&times;32</code>)</td><td><code>&lt; 10%</code> color delta reduction</td><td><span class="badge cyan">BACKLOG</span></td></tr>
+            <tr><td><code>#5</code></td><td>1-pass <code>PixSoma-Cine v2</code> live fused denoiser</td><td><code>&gt; +0.8 ms</code> or shadow ghosting</td><td><span class="badge gold">W4 MRT</span></td></tr>
+            <tr><td><code>#6</code></td><td>Standalone minimal <code>carve-bench</code> harness</td><td><code>&lt; 5&times;</code> cold-build speedup</td><td><span class="badge cyan">BACKLOG</span></td></tr>
+            <tr><td><code>#7</code></td><td>Half-res bilateral bent-normal snow AO &amp; sky bounce</td><td>Haloing or <code>&gt; +0.35 ms</code></td><td><span class="badge cyan">BACKLOG</span></td></tr>
+            <tr><td><code>#8</code></td><td>Near-field <code>SNOW_WGSL</code> displacement / POM (<code>&lt;6 m</code>)</td><td><code>&gt; +0.5 ms</code> or swimming</td><td><span class="badge cyan">BACKLOG</span></td></tr>
+            <tr><td><code>#9</code></td><td>GPU-driven 8-strip <code>ImpostorOutlineLut</code> indirect quads</td><td><code>&lt; 20%</code> fillrate cut</td><td><span class="badge gold">W4 BUILT</span></td></tr>
+            <tr><td><code>#10</code></td><td>Temporal sparkle reprojection with crystal IDs</td><td>Luma flicker spikes <code>&gt; 0.5%</code></td><td><span class="badge cyan">BACKLOG</span></td></tr>
+            <tr><td><code>#11</code></td><td>Zero-readback GPU <code>Powder</code> oracle diff pass (<code>16 B</code>)</td><td><code>&gt; 0.1 ms</code></td><td><span class="badge cyan">BACKLOG</span></td></tr>
+            <tr><td><code>#12</code></td><td>World-scrolling <code>512²</code> ski-track carve history ring</td><td><code>&gt; +0.25 ms</code> or seam <code>&gt; 0.5 mm</code></td><td><span class="badge cyan">BACKLOG</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="ecosystem">
+      <h2><span class="tag">ECOSYSTEM</span> Authoritative Crate Integrations</h2>
+      <div class="grid-3">
+        <div class="card">
+          <span class="badge cyan">WIRED</span>
+          <h3 style="margin:10px 0 6px"><code>foreplay-flora</code></h3>
+          <p style="margin:0;color:var(--muted);font-size:13.5px"><code>SPRUCE</code> (<code>35,174</code> bark tris / <code>44,350</code> leaves) &amp; <code>FIR</code> (<code>30,200</code> bark tris / <code>39,556</code> leaves) baked into 16-view impostor rows for <code>1,013</code> trees.</p>
+        </div>
+        <div class="card">
+          <span class="badge cyan">WIRED</span>
+          <h3 style="margin:10px 0 6px"><code>foreplay-core::omm_impostor</code></h3>
+          <p style="margin:0;color:var(--muted);font-size:13.5px"><code>ImpostorOutlineLut</code> (<code>73,728 B</code> total) with verified <code>73.2%</code> / <code>71.5%</code> silhouette fill driving W3 width tightening and W4 <code>#9</code> 8-strip ribbons.</p>
+        </div>
+        <div class="card">
+          <span class="badge cyan">WIRED</span>
+          <h3 style="margin:10px 0 6px"><code>matsynth::snow::SNOW_WGSL</code></h3>
+          <p style="margin:0;color:var(--muted);font-size:13.5px">Exact <code>snow_glint</code> crystal sparkle plus <code>SWALLOWS</code>/<code>ICE</code> optics feeding the <code>64&times;64</code> Delta-Eddington SSS LUT and <code>512²</code> periodic snow tile.</p>
+        </div>
+        <div class="card">
+          <span class="badge cyan">WIRED</span>
+          <h3 style="margin:10px 0 6px"><code>foreplay-powder</code></h3>
+          <p style="margin:0;color:var(--muted);font-size:13.5px"><code>Slope::groomed(20.0)</code> (<code>depth = 0.6 m</code>, <code>rho = 560 kg/m³</code>) drives both analytical corduroy geometry and deterministic <code>beside(&amp;slope)</code> grounding.</p>
+        </div>
+        <div class="card">
+          <span class="badge gold">CONTRACT + W4 MRT</span>
+          <h3 style="margin:10px 0 6px"><code>rays_house::denoiser</code></h3>
+          <p style="margin:0;color:var(--muted);font-size:13.5px"><code>PixSomaV2SurfaceCompact</code> (<code>16 B/px</code>) with <code>SURFACE_FLAG_SSS_SNOW = 512</code> pairs linear <code>Rgba16Float</code> HDR directly with <code>#1054</code>.</p>
+        </div>
+        <div class="card">
+          <span class="badge cyan">WIRED</span>
+          <h3 style="margin:10px 0 6px"><code>common/photo.rs</code> &amp; <code>ski_stills.rs</code></h3>
+          <p style="margin:0;color:var(--muted);font-size:13.5px">Hardware <code>Rgba8UnormSrgb</code> ACES Filmic tonemap (<code>common/photo.rs:1253</code>) and default exposure <code>LIGHT = 0.42</code> (<code>ski_stills.rs:2439</code>).</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="gallery">
+      <h2><span class="tag">PROOF</span> Real Visual Captures (Click to Zoom)</h2>
+      <div class="gallery">
+        <figure data-caption="Wave 2 frame 0 (carve_live_w2.png, 1280×720): zebra-striped two-cone proxy trees and harsh gray shadow stripes at 8.838 ms GPU (1920×1080 bench).">
+          <img src="./assets/carve_live_w2.png" alt="Wave 2 frame 0 zebra two-cone proxies" />
+          <figcaption><strong>Wave 2 &bull; Frame 0</strong>Zebra two-cone proxies &bull; <code>8.838 ms</code> GPU</figcaption>
+        </figure>
+        <figure data-caption="Wave 2 frame 12 (carve_live_w2_f12.png, 1280×720): moving shadow sweep across groomed corduroy with Wave 2 two-cone proxy geometry.">
+          <img src="./assets/carve_live_w2_f12.png" alt="Wave 2 frame 12 moving shadow sweep" />
+          <figcaption><strong>Wave 2 &bull; Frame 12</strong>Moving shadow sweep (proxy baseline)</figcaption>
+        </figure>
+        <figure data-caption="Wave 3 frame 0 (carve_live_w3.png, 1280×720): real foreplay_flora SPRUCE/FIR impostors, glacial-blue 4-tap PCF shadows, and matsynth::snow::SNOW_WGSL 1-inch corduroy (4.124 ms GPU @ 256², 1.778 ms @ 128²).">
+          <img src="./assets/carve_live_w3.png" alt="Wave 3 frame 0 real SPRUCE and FIR impostors" />
+          <figcaption><strong>Wave 3 &bull; Frame 0</strong>Real <code>SPRUCE</code>/<code>FIR</code> + PCF &bull; <code>4.124 ms</code> / <code>1.778 ms</code></figcaption>
+        </figure>
+        <figure data-caption="Wave 3 frame 12 (carve_live_w3_f12.png, 1280×720): crisp sweeping diagonal glacial-blue spruce shadow across groomed 1-inch snow corduroy.">
+          <img src="./assets/carve_live_w3_f12.png" alt="Wave 3 frame 12 crisp diagonal spruce shadow" />
+          <figcaption><strong>Wave 3 &bull; Frame 12</strong>Crisp sweeping diagonal spruce shadow</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="parking">
+      <h2><span class="tag">HONEST</span> Parking Lot &amp; Residual Risks</h2>
+      <div class="card">
+        <ul class="parking-list">
+          <li><strong><code>x17</code> RTX 3070 1,000-Frame Capture:</strong> All current timings are from 24 moving frames on Apple M5 Metal; cross-GPU validation on <code>x17</code> RTX 3070 (p50/p95/p99/max) remains pending.</li>
+          <li><strong>Real <code>ski_stills.rs</code> <code>"carve"</code> PNG Reference Oracle:</strong> No committed CPU path-traced reference PNG exists yet for automated <code>RMSE</code>/<code>PSNR</code> parity checking against <code>carve_live</code>'s 2nd CLI arg.</li>
+          <li><strong><code>RelightableFloraSplat48</code> <code>&lt;15 m</code> Hybrid (Bet #3):</strong> Smooth close-range transition inside 15 m from 16-azimuth impostor quads to canopy splats (<code>porosity=0.48</code>, <code>translucency=0.30</code>) is deferred.</li>
+          <li><strong><code>PixSomaV2GpuRunner</code> Live Pass:</strong> Wave 4 attaches the live <code>Rgba32Uint</code> <code>PixSomaV2SurfaceCompact</code> MRT, but full live execution of <code>PixSomaV2GpuRunner</code> on <code>hdr_tex</code> is deferred.</li>
+          <li><strong><code>tonemap=0.000ms</code> Metal Coalescing Note:</strong> Pass 3 reports <code>0.000 ms</code> in Apple M5 Metal <code>TIMESTAMP_QUERY</code> due to command/pass coalescing; use <code>sum_p50</code> as authoritative total GPU time.</li>
+          <li><strong><code>PR #20</code> — 9 Missing Files:</strong> External blocker waiting on Andreas to supply or restore the 9 missing files.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer>
+      <span>Offline self-contained project review &bull; Zero external dependencies</span>
+      <span><code>docs/amok/carve-w4/review.html</code> &bull; Assets verified in <code>./assets/</code></span>
+    </footer>
+  </div>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Zoomed capture preview">
+    <img id="lb-img" alt="" />
+    <p id="lb-cap"></p>
+  </div>
+
+  <script>
+    // Before/After Wipe Slider + Frame 0 / Frame 12 Toggle
+    const range = document.getElementById('compare-range');
+    const afterWrap = document.getElementById('after-wrap');
+    const divider = document.getElementById('compare-divider');
+    const handle = document.getElementById('compare-handle');
+    const imgBefore = document.getElementById('img-before');
+    const imgAfter = document.getElementById('img-after');
+    const pillBefore = document.getElementById('pill-before');
+    const pillAfter = document.getElementById('pill-after');
+    const pairF0 = document.getElementById('pair-f0');
+    const pairF12 = document.getElementById('pair-f12');
+    const compareNote = document.getElementById('compare-note');
+
+    function setSplit(pct) {
+      const clamped = Math.max(0, Math.min(100, Number(pct)));
+      afterWrap.style.clipPath = `inset(0 0 0 ${clamped}%)`;
+      divider.style.left = `${clamped}%`;
+      handle.style.left = `${clamped}%`;
+    }
+    range.addEventListener('input', e => setSplit(e.target.value));
+    setSplit(range.value);
+
+    const pairs = {
+      f0: {
+        before: './assets/carve_live_w2.png',
+        beforeAlt: 'Wave 2 zebra two-cone proxy trees frame 0',
+        after: './assets/carve_live_w3.png',
+        afterAlt: 'Wave 3 real SPRUCE and FIR impostors with glacial-blue PCF shadows frame 0',
+        pillBefore: 'W2 • f0 • 8.838 ms (zebra proxies)',
+        pillAfter: 'W3 • f0 • 4.124 ms (1.778 ms @ 128²)',
+        note: 'Frame 0: compare Wave 2 zebra two-cone proxies against Wave 3 real foreplay_flora SPRUCE/FIR impostors, PCF glacial-blue shadows, and matsynth::snow::SNOW_WGSL 1-inch corduroy.'
+      },
+      f12: {
+        before: './assets/carve_live_w2_f12.png',
+        beforeAlt: 'Wave 2 frame 12 moving shadow sweep',
+        after: './assets/carve_live_w3_f12.png',
+        afterAlt: 'Wave 3 frame 12 crisp sweeping diagonal spruce shadow',
+        pillBefore: 'W2 • f12 • moving shadow sweep',
+        pillAfter: 'W3 • f12 • diagonal spruce PCF shadow',
+        note: 'Frame 12: compare Wave 2 moving proxy shadow sweep against Wave 3 crisp sweeping diagonal glacial-blue spruce shadow across groomed snow corduroy.'
+      }
+    };
+
+    function selectPair(key) {
+      const p = pairs[key];
+      imgBefore.src = p.before;
+      imgBefore.alt = p.beforeAlt;
+      imgAfter.src = p.after;
+      imgAfter.alt = p.afterAlt;
+      pillBefore.textContent = p.pillBefore;
+      pillAfter.textContent = p.pillAfter;
+      compareNote.textContent = p.note;
+      pairF0.classList.toggle('active', key === 'f0');
+      pairF12.classList.toggle('active', key === 'f12');
+    }
+    pairF0.addEventListener('click', () => selectPair('f0'));
+    pairF12.addEventListener('click', () => selectPair('f12'));
+
+    // Slice table filters
+    const filterBtns = document.querySelectorAll('#slices .btn[data-filter]');
+    const sliceRows = document.querySelectorAll('#slice-table tbody tr');
+    filterBtns.forEach(btn => btn.addEventListener('click', () => {
+      filterBtns.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const f = btn.dataset.filter;
+      sliceRows.forEach(r => { r.style.display = (f === 'all' || r.dataset.status === f) ? '' : 'none'; });
+    }));
+
+    // Lightbox zoom
+    const lb = document.getElementById('lightbox');
+    const lbImg = document.getElementById('lb-img');
+    const lbCap = document.getElementById('lb-cap');
+    document.querySelectorAll('.gallery figure').forEach(fig => {
+      fig.addEventListener('click', () => {
+        const img = fig.querySelector('img');
+        lbImg.src = img.src;
+        lbImg.alt = img.alt;
+        lbCap.textContent = fig.dataset.caption || img.alt;
+        lb.classList.add('open');
+      });
+    });
+    lb.addEventListener('click', () => lb.classList.remove('open'));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('open'); });
+  </script>
+</body>
+</html>
