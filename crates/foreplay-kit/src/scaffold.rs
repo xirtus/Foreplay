@@ -55,92 +55,118 @@ pub fn relative(from: &Path, to: &Path) -> PathBuf {
     if p.as_os_str().is_empty() { PathBuf::from(".") } else { p }
 }
 
-fn absolute(p: &Path) -> PathBuf {
-    let p = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
-    // normalise `..` without touching the disk (the folder may not exist yet)
-    let mut out = PathBuf::new();
-    for c in p.components() {
-        match c {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
+/// The CLI, editor and harness all select the same full-game template.
+pub const DEFAULT_TEMPLATE: &str = "sandbox";
+
+fn single_name(s: &str) -> bool {
+    !s.trim().is_empty() && !s.contains(['/', '\\']) && !s.chars().any(char::is_control)
+        && matches!(Path::new(s).components().next(), Some(Component::Normal(_)))
 }
 
-/// Make a game. `dest` must not exist or be empty.
+/// Make a game. Accept an unused path or an existing empty directory.
+/// Never follow a final symlink or overwrite a file from a concurrent creator.
 pub fn new_game(c: &Catalog, template: &str, name: &str, dest: &Path) -> Result<NewGame, String> {
     let t = c.template(template).ok_or_else(|| {
         format!("no template \"{template}\" (have: {})", c.templates.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", "))
     })?;
+    let name = name.trim();
+    if !single_name(name) {
+        return Err("Use a game title without path separators or control characters".into());
+    }
+    if dest.file_name().is_none() {
+        return Err("Choose a game directory".into());
+    }
     let (plugins, missing) = c.resolve(&t.plugins)?;
-    let dest = absolute(dest);
-    if dest.exists() && std::fs::read_dir(&dest).map_err(|e| e.to_string())?.next().is_some() {
+    let root = c.root.canonicalize().map_err(|e| e.to_string())?;
+    let src = root.join("templates").join(&t.id).join(if t.files.is_empty() { "files" } else { &t.files });
+    let src = src.canonicalize().map_err(|e| format!("{}: {e}", src.display()))?;
+    if !src.is_dir() || !src.starts_with(root.join("templates")) {
+        return Err("Template files must be inside the templates folder".into());
+    }
+    std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    if !dest.symlink_metadata().map_err(|e| e.to_string())?.is_dir() {
+        return Err(format!("{} must be a directory, not a symbolic link", dest.display()));
+    }
+    if std::fs::read_dir(dest).map_err(|e| e.to_string())?.next().is_some() {
         return Err(format!("{} already exists and is not empty", dest.display()));
     }
-    let root = absolute(&c.root);
+    // Resolve symlinked parents (e.g. /tmp on macOS) before computing Cargo paths.
+    let dest = dest.canonicalize().map_err(|e| e.to_string())?;
+    if dest.starts_with(&src) {
+        return Err("Cannot scaffold inside template files".into());
+    }
     let engine = relative(&dest, &root);
-    let engine = engine.to_string_lossy().replace('\\', "/");
+    let engine = engine.to_str().ok_or("Cargo requires a UTF-8 path to the engine")?.replace(std::path::MAIN_SEPARATOR, "/");
     let krate = crate_name(name);
-    let fill = |s: &str| {
-        s.replace("{{name}}", name)
-            .replace("{{crate}}", &krate)
-            .replace("{{engine}}", &engine)
+    let fill = |s: &str, toml: bool| {
+        let escape = |s: &str| if toml { s.replace('\\', "\\\\").replace('"', "\\\"") } else { s.to_owned() };
+        s.replace("{{crate}}", &krate)
             .replace("{{level}}", &t.level)
             .replace("{{spawn}}", &t.spawn)
             .replace("{{template}}", &t.id)
+            .replace("{{engine}}", &escape(&engine))
+            .replace("{{name}}", &escape(name))
     };
-    let src = c.root.join("templates").join(&t.id).join(if t.files.is_empty() { "files" } else { &t.files });
     let mut made = Vec::new();
-    copy_tree(&src, &dest, &fill, &mut made)?;
-
-    let project = project_json(name, t, &plugins);
-    write(&dest.join("Game.fpproject"), &project, &mut made)?;
+    // Every creator exclusively claims the same file first. Publish the
+    // launch manifest last, after the project's entry point is ready.
     let guide = agent_guide(c, name, t.id.as_str(), &engine, &plugins, &missing);
-    write(&dest.join("AGENTS.md"), &guide, &mut made)?;
+    write(&dest.join("AGENTS.md"), guide.as_bytes(), &mut made)?;
+    copy_tree(&src, &dest, &fill, &mut made)?;
+    // A fresh standalone workspace would otherwise resolve git tags and
+    // transitive versions again. Cargo prunes unused entries on first build.
+    let lock = root.join("Cargo.lock");
+    if dest.join("Cargo.toml").is_file() && !dest.join("Cargo.lock").exists() && lock.is_file() {
+        write(&dest.join("Cargo.lock"), &std::fs::read(lock).map_err(|e| e.to_string())?, &mut made)?;
+    }
     write(
         &dest.join("CLAUDE.md"),
-        "# CLAUDE.md\n\nThis game is built on Foreplay, our Rust engine. Read `AGENTS.md` first: it lists every engine plugin this game has and where its code is.\n\n@AGENTS.md\n",
+        b"# CLAUDE.md\n\nThis game is built on Foreplay, our Rust engine. Read `AGENTS.md` first for the plugin list and code locations.\n\n@AGENTS.md\n",
         &mut made,
     )?;
+    let project = project_json(name, t, &plugins);
+    write(&dest.join("Game.fpproject"), project.as_bytes(), &mut made)?;
     Ok(NewGame { dir: dest, plugins, missing, files: made })
 }
 
-fn write(p: &Path, text: &str, made: &mut Vec<PathBuf>) -> Result<(), String> {
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-    }
-    std::fs::write(p, text).map_err(|e| format!("{}: {e}", p.display()))?;
+fn write(p: &Path, bytes: &[u8], made: &mut Vec<PathBuf>) -> Result<(), String> {
+    use std::io::Write;
+    std::fs::File::create_new(p).and_then(|mut f| f.write_all(bytes)).map_err(|e| format!("{}: {e}", p.display()))?;
     made.push(p.to_path_buf());
     Ok(())
 }
 
-fn copy_tree(src: &Path, dst: &Path, fill: &dyn Fn(&str) -> String, made: &mut Vec<PathBuf>) -> Result<(), String> {
-    let rd = std::fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))?;
-    let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    entries.sort();
-    for e in entries {
-        let name = e.file_name().and_then(|s| s.to_str()).unwrap_or_default().to_string();
-        if e.is_dir() {
-            copy_tree(&e, &dst.join(&name), fill, made)?;
+fn copy_tree(src: &Path, dst: &Path, fill: &dyn Fn(&str, bool) -> String, made: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = std::fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let mut entries = entries.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        let e = entry.path();
+        let kind = entry.file_type().map_err(|x| x.to_string())?;
+        let name = e.file_name().and_then(|s| s.to_str()).ok_or("Non-UTF8 template file")?;
+        if kind.is_dir() {
+            let sub = dst.join(name);
+            std::fs::create_dir(&sub).map_err(|x| format!("{}: {x}", sub.display()))?;
+            copy_tree(&e, &sub, fill, made)?;
+        } else if !kind.is_file() {
+            return Err(format!("Expected a regular file in the template: {}", e.display()));
         } else if let Some(base) = name.strip_suffix(".fptmpl") {
             let text = std::fs::read_to_string(&e).map_err(|x| format!("{}: {x}", e.display()))?;
-            write(&dst.join(fill(base)), &fill(&text), made)?;
+            let base = fill(base, false);
+            if !single_name(&base) {
+                return Err(format!("Invalid template filename {base:?}"));
+            }
+            write(&dst.join(&base), fill(&text, base.ends_with(".toml")).as_bytes(), made)?;
         } else {
-            std::fs::create_dir_all(dst).map_err(|x| format!("{}: {x}", dst.display()))?;
-            let to = dst.join(&name);
-            std::fs::copy(&e, &to).map_err(|x| format!("{}: {x}", e.display()))?;
-            made.push(to);
+            let bytes = std::fs::read(&e).map_err(|x| format!("{}: {x}", e.display()))?;
+            write(&dst.join(name), &bytes, made)?;
         }
     }
     Ok(())
 }
 
 fn project_json(name: &str, t: &crate::Template, plugins: &[String]) -> String {
-    let v = serde_json::json!({
+    let mut v = serde_json::json!({
         "file_version": 1,
         "name": name,
         "template": t.id,
@@ -155,6 +181,9 @@ fn project_json(name: &str, t: &crate::Template, plugins: &[String]) -> String {
         },
         "plugins": plugins,
     });
+    if !t.graphics.is_empty() {
+        v["launch"]["graphics"] = serde_json::Value::Object(t.graphics.clone());
+    }
     let mut s = serde_json::to_string_pretty(&v).unwrap_or_default();
     s.push('\n');
     s
