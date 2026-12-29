@@ -9,6 +9,8 @@ license = "GPL-3.0-only"
 # The snow clearing with finished people in it:
 # `cargo run --release -p foreplay-showcase --features snowfield --bin snowfight`
 snowfield = ["dep:foreplay-snow"]
+# GPU-resident batched flesh solver (`GameFleshBatch` -> `ResidentFleshBatchGpu`).
+gpu-flesh = ["foreplay-people/gpu"]
 
 [[bin]]
 name = "snowfight"
