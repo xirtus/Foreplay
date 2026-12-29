@@ -23,6 +23,7 @@
 //!   absorption; the master bus is NaN-safe and soft-limited below 0 dBFS.
 
 use crate::band_voice::{BandStem, BandVoice, VOICE};
+use crate::crowd_murmur::{CrowdMoodHistogram, CrowdMurmurBed};
 use crate::fernbank_soundscape::{FernbankSoundscapeEngine, SoundscapeEnvState, SoundscapeEvent};
 use crate::physical_metasound::{ModalResonatorBank, SurfaceMaterialModalPreset};
 use crate::procedural_synth::SkateFoleySynth;
@@ -304,10 +305,107 @@ struct Critter {
     bp: Svf,
 }
 
+/// [`AcousticPulse::source_kind`] tag for a recorded [`BandVoice`] emission.
+pub const PULSE_SOURCE_RECORDED: u8 = 0;
+/// [`AcousticPulse::source_kind`] tag for a streaming [`StreamVoiceSlot`] emission.
+pub const PULSE_SOURCE_STREAMING: u8 = 1;
+
+/// Acoustic emission pulse recorded during [`IslandSoundscape::render`] for each
+/// active voice (`28 B` exact POD, zero heap allocations).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AcousticPulse {
+    pub slot: u32,
+    pub pos: [f32; 3],
+    pub db_spl: f32,
+    pub effort_kind: u8,
+    pub source_kind: u8,
+    pub rms: f32,
+}
+
+const _: () = assert!(std::mem::size_of::<AcousticPulse>() == 28);
+
+#[inline]
+fn make_acoustic_pulse(
+    slot: u32,
+    pos: Vec3,
+    effort: VoiceEffort,
+    source_kind: u8,
+    rms: f32,
+) -> AcousticPulse {
+    let clean_rms = if rms.is_finite() { rms.max(0.0) } else { 0.0 };
+    let db_raw = effort.db_spl_1m() + 20.0 * (clean_rms / 0.15).max(1e-3).log10();
+    let db_spl = if db_raw.is_finite() {
+        db_raw.clamp(0.0, 110.0)
+    } else {
+        0.0
+    };
+    AcousticPulse {
+        slot,
+        pos: [pos.x, pos.y, pos.z],
+        db_spl,
+        effort_kind: effort.effort_kind(),
+        source_kind,
+        rms: clean_rms,
+    }
+}
+
+/// Computes pre-attenuation source RMS across `[start_s, start_s + n/sr)` from raw stems.
+fn stem_slice_rms(stems: &[BandStem], start_s: f64, n: usize, sr: f32) -> f32 {
+    if stems.is_empty() || n == 0 {
+        return 0.0;
+    }
+    let step = 1.0 / f64::from(sr);
+    let mut sum_sq = 0.0_f64;
+    for i in 0..n {
+        let t = start_s + (i as f64) * step;
+        if !(t >= 0.0) {
+            continue;
+        }
+        let mut s = 0.0_f32;
+        for stem in stems {
+            let x = t * f64::from(stem.rate);
+            if x >= 0.0 {
+                if let Some(&v) = stem.samples.get(x as usize) {
+                    s += v;
+                }
+            }
+        }
+        sum_sq += f64::from(s) * f64::from(s);
+    }
+    (sum_sq / (n as f64)).sqrt() as f32
+}
+
+struct RecordedVoice {
+    who: u32,
+    voice: BandVoice,
+    effort: VoiceEffort,
+    source: Arc<[BandStem]>,
+    source_told: f64,
+    source_played: f64,
+}
+
+/// Causal 4-tap Catmull-Rom cubic Hermite interpolation over `[p0, p1, p2, p3]`
+/// at fractional offset `t` in `[0.0, 1.0)` on interval `[p1, p2]`.
+#[inline]
+fn catmull_rom(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
+    let raw = p1
+        + 0.5
+            * t
+            * (p2 - p0
+                + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3
+                    + t * (3.0 * (p1 - p2) + p3 - p0)));
+    if raw.is_finite() {
+        raw.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 /// One pre-allocated 3D spatial streaming voice slot inside [`IslandSoundscape`].
 ///
 /// Consumes `20 ms` SPSC frames across arbitrary host render block sizes with
-/// zero dropped samples, zero heap allocations, and sample-locked viseme tracking.
+/// zero dropped samples, zero heap allocations, 4-tap Catmull-Rom resampling,
+/// and sample-locked viseme tracking.
 #[derive(Debug)]
 struct StreamVoiceSlot {
     producer: Option<VoiceStreamProducer>,
@@ -321,7 +419,9 @@ struct StreamVoiceSlot {
     cur_frame: PoppedVoiceFrame,
     cursor: usize,
     phase: f64,
-    prev_sample: f32,
+    /// Last 3 source samples carried seamlessly across `20 ms` frame boundaries
+    /// for causal 4-tap Catmull-Rom interpolation.
+    hist: [f32; 3],
     viseme_cursor: usize,
     latest_viseme: Option<(u64, StreamViseme)>,
 }
@@ -341,7 +441,7 @@ impl StreamVoiceSlot {
             cur_frame: PoppedVoiceFrame::default(),
             cursor: 0,
             phase: 0.0,
-            prev_sample: 0.0,
+            hist: [0.0; 3],
             viseme_cursor: 0,
             latest_viseme: None,
         }
@@ -352,10 +452,22 @@ impl StreamVoiceSlot {
         self.cur_frame.viseme_len = 0;
         self.cursor = 0;
         self.phase = 0.0;
-        self.prev_sample = 0.0;
+        self.hist = [0.0; 3];
         self.viseme_cursor = 0;
         self.latest_viseme = None;
         self.air = Svf::default();
+    }
+
+    #[inline]
+    fn push_hist(hist: &mut [f32; 3], samples: &[f32]) {
+        let n = samples.len();
+        if n >= 3 {
+            *hist = [samples[n - 3], samples[n - 2], samples[n - 1]];
+        } else if n == 2 {
+            *hist = [hist[2], samples[0], samples[1]];
+        } else if n == 1 {
+            *hist = [hist[1], hist[2], samples[0]];
+        }
     }
 
     fn load_next_frame(&mut self) -> bool {
@@ -369,9 +481,9 @@ impl StreamVoiceSlot {
         false
     }
 
-    fn render(&mut self, listener: &AudioListener3D, sr: f32, out: &mut [[f32; 2]]) {
+    fn render(&mut self, listener: &AudioListener3D, sr: f32, out: &mut [[f32; 2]]) -> f32 {
         if !self.active || out.is_empty() {
-            return;
+            return 0.0;
         }
         let cur_epoch = self.consumer.epoch();
         if self.cur_frame.len > 0 && self.cur_frame.epoch != cur_epoch {
@@ -403,13 +515,18 @@ impl StreamVoiceSlot {
         let n_len = out.len();
         let inv_n = 1.0 / (n_len as f32);
         let mut idx = 0usize;
+        let mut sum_sq = 0.0_f32;
+        let mut rendered_samples = 0usize;
 
         while idx < n_len {
             // Ensure we have an active frame with remaining samples.
-            if self.cur_frame.len == 0 || self.cursor >= self.cur_frame.len || self.phase >= self.cur_frame.len as f64 {
+            if self.cur_frame.len == 0
+                || self.cursor >= self.cur_frame.len
+                || self.phase >= self.cur_frame.len as f64
+            {
                 if self.cur_frame.len > 0 {
                     let old_len = self.cur_frame.len;
-                    self.prev_sample = self.cur_frame.samples[old_len - 1];
+                    Self::push_hist(&mut self.hist, &self.cur_frame.samples[..old_len]);
                     if self.phase >= old_len as f64 {
                         self.phase -= old_len as f64;
                     } else {
@@ -421,7 +538,7 @@ impl StreamVoiceSlot {
                     self.cur_frame.viseme_len = 0;
                     self.cursor = 0;
                     self.phase = 0.0;
-                    self.prev_sample = 0.0;
+                    self.hist = [0.0; 3];
                     self.viseme_cursor = 0;
                     self.latest_viseme = None;
                     if !culled {
@@ -455,14 +572,14 @@ impl StreamVoiceSlot {
                         self.viseme_cursor += 1;
                     }
                     let old_len = self.cur_frame.len;
-                    self.prev_sample = self.cur_frame.samples[old_len - 1];
+                    Self::push_hist(&mut self.hist, &self.cur_frame.samples[..old_len]);
                     self.phase -= old_len as f64;
                     if !self.load_next_frame() {
                         self.cur_frame.len = 0;
                         self.cur_frame.viseme_len = 0;
                         self.cursor = 0;
                         self.phase = 0.0;
-                        self.prev_sample = 0.0;
+                        self.hist = [0.0; 3];
                         self.viseme_cursor = 0;
                         self.latest_viseme = None;
                         break;
@@ -478,7 +595,8 @@ impl StreamVoiceSlot {
             } else {
                 f64::from(sr)
             };
-            let is_unity_rate = (frame_sr - f64::from(sr)).abs() < 0.5 && self.phase.fract() == 0.0;
+            let is_unity_rate =
+                (frame_sr - f64::from(sr)).abs() < 0.5 && self.phase.fract() == 0.0;
 
             if is_unity_rate {
                 let start = self.phase as usize;
@@ -505,18 +623,26 @@ impl StreamVoiceSlot {
                         let gl = now[0];
                         let gr = now[1];
                         for (o, &raw) in dst.iter_mut().zip(src) {
+                            sum_sq += raw * raw;
                             let (s, _, _) = self.air.run_coeffs(raw, g, svf_k, a1);
                             o[0] += s * gl;
                             o[1] += s * gr;
                         }
                     } else {
                         for (off, (o, &raw)) in dst.iter_mut().zip(src).enumerate() {
+                            sum_sq += raw * raw;
                             let u = ((idx + off + 1) as f32) * inv_n;
                             let (s, _, _) = self.air.run_coeffs(raw, g, svf_k, a1);
                             o[0] += s * (was[0] + (now[0] - was[0]) * u);
                             o[1] += s * (was[1] + (now[1] - was[1]) * u);
                         }
                     }
+                    rendered_samples += chunk;
+                } else {
+                    for &raw in &self.cur_frame.samples[start..end_cursor] {
+                        sum_sq += raw * raw;
+                    }
+                    rendered_samples += chunk;
                 }
 
                 self.cursor = end_cursor;
@@ -524,17 +650,23 @@ impl StreamVoiceSlot {
                 idx += chunk;
             } else {
                 let step = frame_sr / f64::from(sr);
-                let frame_len_f = self.cur_frame.len as f64;
+                let frame_len = self.cur_frame.len;
+                let frame_len_f = frame_len as f64;
+                let h0 = self.hist[0];
+                let h1 = self.hist[1];
+                let h2 = self.hist[2];
+                let samples = &self.cur_frame.samples[..frame_len];
                 while idx < n_len && self.phase < frame_len_f {
                     let i = self.phase as usize;
                     let frac = (self.phase - i as f64) as f32;
-                    let s0 = if i == 0 {
-                        self.prev_sample
-                    } else {
-                        self.cur_frame.samples[i - 1]
+                    let (p0, p1, p2) = match i {
+                        0 => (h0, h1, h2),
+                        1 => (h1, h2, samples[0]),
+                        2 => (h2, samples[0], samples[1]),
+                        _ => (samples[i - 3], samples[i - 2], samples[i - 1]),
                     };
-                    let s1 = self.cur_frame.samples[i];
-                    let raw = s0 + (s1 - s0) * frac;
+                    let p3 = samples[i];
+                    let raw = catmull_rom(p0, p1, p2, p3, frac);
 
                     self.phase += step;
                     while self.viseme_cursor < self.cur_frame.viseme_len
@@ -548,6 +680,8 @@ impl StreamVoiceSlot {
                         self.viseme_cursor += 1;
                     }
 
+                    sum_sq += raw * raw;
+                    rendered_samples += 1;
                     if !culled {
                         let (s, _, _) = self.air.run_coeffs(raw, g, svf_k, a1);
                         if stationary {
@@ -561,11 +695,16 @@ impl StreamVoiceSlot {
                     }
                     idx += 1;
                 }
-                self.cursor = (self.phase as usize).min(self.cur_frame.len);
+                self.cursor = (self.phase as usize).min(frame_len);
             }
         }
 
         self.gains = now;
+        if rendered_samples > 0 {
+            (sum_sq / rendered_samples as f32).sqrt()
+        } else {
+            0.0
+        }
     }
 }
 
@@ -585,9 +724,15 @@ pub struct IslandSoundscape {
     train: Option<TrainVoice>,
     band: Option<BandVoice>,
     /// People who talk or sing, by the number the game gave them.
-    voices: Vec<(u32, BandVoice)>,
+    voices: Vec<RecordedVoice>,
     /// Pre-allocated SPSC spatial streaming voice slots (`MAX_ACTIVE_VOICES`).
     stream_voices: Box<[StreamVoiceSlot]>,
+    /// Unified 10,000-person acoustic crowd murmur bed (1 single DSP slot).
+    murmur: CrowdMurmurBed,
+    /// Zero-alloc fixed pool of per-block voice [`AcousticPulse`] emissions.
+    pulses: [AcousticPulse; MAX_ACTIVE_VOICES],
+    pulse_len: usize,
+    voice_scratch: Vec<[f32; 2]>,
     rng: Rng,
     bed_l: Vec<f32>,
     bed_r: Vec<f32>,
@@ -647,6 +792,28 @@ impl VoiceEffort {
     pub const fn max_distance_m(self) -> f32 {
         self.range_m()[1]
     }
+
+    /// Reference sound-pressure level (dB SPL) at 1 meter from the mouth.
+    #[must_use]
+    pub const fn db_spl_1m(self) -> f32 {
+        match self {
+            Self::Whisper => 40.0,
+            Self::Conversational => 62.0,
+            Self::Sung => 78.0,
+            Self::Shouting => 88.0,
+        }
+    }
+
+    /// Compact numeric tag for [`AcousticPulse::effort_kind`].
+    #[must_use]
+    pub const fn effort_kind(self) -> u8 {
+        match self {
+            Self::Whisper => 0,
+            Self::Conversational => 1,
+            Self::Shouting => 2,
+            Self::Sung => 3,
+        }
+    }
 }
 
 impl IslandSoundscape {
@@ -675,6 +842,10 @@ impl IslandSoundscape {
                 .map(|_| StreamVoiceSlot::new(DEFAULT_RING_FRAMES))
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
+            murmur: CrowdMurmurBed::new(sr),
+            pulses: [AcousticPulse::default(); MAX_ACTIVE_VOICES],
+            pulse_len: 0,
+            voice_scratch: Vec::with_capacity(1024),
             rng: Rng(0x9e37_79b9_7f4a_7c15),
             bed_l: Vec::new(),
             bed_r: Vec::new(),
@@ -792,17 +963,19 @@ impl IslandSoundscape {
         }
         let range = effort.range_m();
         let dist = mouth.distance(self.listener.position);
-        if let Some((_, v)) = self
+        if let Some(rv) = self
             .voices
             .iter_mut()
-            .find(|(w, v)| *w == who && v.plays(line) && !v.is_leaving())
+            .find(|rv| rv.who == who && rv.voice.plays(line) && !rv.voice.is_leaving())
         {
             if dist >= range[1] {
-                v.leave();
+                rv.voice.leave();
                 return;
             }
-            v.set_range(range);
-            v.tell(line, &[mouth], t);
+            rv.effort = effort;
+            rv.voice.set_range(range);
+            rv.voice.tell(line, &[mouth], t);
+            rv.source_told = f64::from(t);
             return;
         }
         if dist >= range[1] {
@@ -816,40 +989,52 @@ impl IslandSoundscape {
         let mut active = 0usize;
         let mut farthest: Option<(usize, f32)> = None;
         let mut reuse_leaving: Option<usize> = None;
-        for (idx, (w, v)) in self.voices.iter().enumerate() {
-            if v.is_leaving() {
-                if *w == who && v.plays(line) && reuse_leaving.is_none() {
+        for (idx, rv) in self.voices.iter().enumerate() {
+            if rv.voice.is_leaving() {
+                if rv.who == who && rv.voice.plays(line) && reuse_leaving.is_none() {
                     reuse_leaving = Some(idx);
                 }
                 continue;
             }
             active += 1;
-            let d = v.pos().distance(self.listener.position);
+            let d = rv.voice.pos().distance(self.listener.position);
             if farthest.is_none_or(|(_, fd)| d > fd) {
                 farthest = Some((idx, d));
             }
         }
         if active >= recorded_budget {
             match farthest {
-                Some((idx, fd)) if dist < fd => self.voices[idx].1.leave(),
+                Some((idx, fd)) if dist < fd => self.voices[idx].voice.leave(),
                 _ => return,
             }
         }
         self.hush(who);
         if let Some(idx) = reuse_leaving {
-            let v = &mut self.voices[idx].1;
-            v.set_range(range);
-            v.tell(line, &[mouth], t);
+            let rv = &mut self.voices[idx];
+            rv.effort = effort;
+            rv.voice.set_range(range);
+            rv.voice.tell(line, &[mouth], t);
+            rv.source_told = f64::from(t);
             return;
         }
         let mut v = BandVoice::alone(line, t).with_range(range);
         v.tell(line, &[mouth], t);
-        self.voices.push((who, v));
+        self.voices.push(RecordedVoice {
+            who,
+            voice: v,
+            effort,
+            source: Arc::clone(line),
+            source_told: f64::from(t),
+            source_played: f64::from(t),
+        });
     }
 
     /// `who` stops in the middle of what they say.
     pub fn hush(&mut self, who: u32) {
-        self.voices.iter_mut().filter(|(w, _)| *w == who).for_each(|(_, v)| v.leave());
+        self.voices
+            .iter_mut()
+            .filter(|rv| rv.who == who)
+            .for_each(|rv| rv.voice.leave());
     }
 
     /// Takes exclusive ownership of the SPSC [`VoiceStreamProducer`] for `slot`
@@ -869,7 +1054,7 @@ impl IslandSoundscape {
     /// Number of currently active recorded voices (excluding ones fading out).
     #[must_use]
     pub fn active_recorded_voices(&self) -> usize {
-        self.voices.iter().filter(|(_, v)| !v.is_leaving()).count()
+        self.voices.iter().filter(|rv| !rv.voice.is_leaving()).count()
     }
 
     /// Activates or updates a 3D spatial streaming voice on `slot` at `pos` with `effort`.
@@ -892,11 +1077,11 @@ impl IslandSoundscape {
                     .voices
                     .iter()
                     .enumerate()
-                    .filter(|(_, (_, v))| !v.is_leaving())
-                    .map(|(i, (_, v))| (i, v.pos().distance(lp)))
+                    .filter(|(_, rv)| !rv.voice.is_leaving())
+                    .map(|(i, rv)| (i, rv.voice.pos().distance(lp)))
                     .max_by(|a, b| a.1.total_cmp(&b.1))
                 {
-                    self.voices[idx].1.leave();
+                    self.voices[idx].voice.leave();
                 } else {
                     break;
                 }
@@ -947,6 +1132,19 @@ impl IslandSoundscape {
         self.stream_voices
             .get_mut(slot)
             .and_then(|s| s.latest_viseme.take())
+    }
+
+    /// Zero-allocation slice of [`AcousticPulse`] events emitted by audible
+    /// recorded and streaming voices during the most recent [`Self::render`] call.
+    #[must_use]
+    pub fn acoustic_pulses(&self) -> &[AcousticPulse] {
+        &self.pulses[..self.pulse_len]
+    }
+
+    /// Updates the unified 10,000-person [`CrowdMurmurBed`] histogram mixed into
+    /// [`Self::render`] as a single stereo bed slot.
+    pub fn set_crowd_murmur(&mut self, hist: CrowdMoodHistogram) {
+        self.murmur.set_histogram(hist);
     }
 
     /// Alias for [`Self::render`], matching block-oriented audio mixer APIs.
@@ -1083,13 +1281,52 @@ impl IslandSoundscape {
             v.stale += 1;
         }
         self.band = self.band.take().filter(|v| v.stale < blocks_quarter_s || !v.silent());
-        for (_, v) in &mut self.voices {
-            v.render(&listener, sr, out);
-            v.stale += 1;
+        self.pulse_len = 0;
+        self.murmur.render_stereo(out);
+        if !self.voices.is_empty() {
+            self.voice_scratch.resize(n, [0.0; 2]);
+            let block_dt = (n as f64) / f64::from(sr);
+            for rv in &mut self.voices {
+                self.voice_scratch.fill([0.0; 2]);
+                rv.voice.render(&listener, sr, &mut self.voice_scratch);
+                rv.voice.stale += 1;
+                for (o, &s) in out.iter_mut().zip(&self.voice_scratch) {
+                    o[0] += s[0];
+                    o[1] += s[1];
+                }
+                if (rv.source_told - rv.source_played).abs() > 0.15 {
+                    rv.source_played = rv.source_told;
+                }
+                if !rv.voice.is_leaving() {
+                    let src_rms = stem_slice_rms(&rv.source, rv.source_played, n, sr);
+                    if src_rms > 1e-4 && self.pulse_len < MAX_ACTIVE_VOICES {
+                        self.pulses[self.pulse_len] = make_acoustic_pulse(
+                            rv.who,
+                            rv.voice.pos(),
+                            rv.effort,
+                            PULSE_SOURCE_RECORDED,
+                            src_rms,
+                        );
+                        self.pulse_len += 1;
+                    }
+                }
+                rv.source_played += block_dt;
+                rv.source_told += block_dt;
+            }
+            self.voices.retain(|rv| !rv.voice.gone());
         }
-        self.voices.retain(|(_, v)| !v.gone());
-        for s in self.stream_voices.iter_mut() {
-            s.render(&listener, sr, out);
+        for (slot_idx, s) in self.stream_voices.iter_mut().enumerate() {
+            let rms = s.render(&listener, sr, out);
+            if rms > 1e-4 && self.pulse_len < MAX_ACTIVE_VOICES {
+                self.pulses[self.pulse_len] = make_acoustic_pulse(
+                    slot_idx as u32,
+                    s.pos,
+                    s.effort,
+                    PULSE_SOURCE_STREAMING,
+                    rms,
+                );
+                self.pulse_len += 1;
+            }
         }
         // skateboard
         if let Some(p) = self.skate_pos {

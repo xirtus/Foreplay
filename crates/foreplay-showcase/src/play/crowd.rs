@@ -49,8 +49,19 @@ use foreplay_motion::choice::{Chooser, Move, Senses, Word};
 use foreplay_motion::duo::{Build as DuoBuild, Duo, Kind as DuoKind, Place as DuoPlace, Together};
 use foreplay_motion::mood::Bearing;
 use foreplay_motion::reflex::{Aches, Wits};
-use foreplay_audio::{IslandSoundscape, VoiceEffort};
-use foreplay_persona::{Delivery, Utterance, When};
+use foreplay_audio::{
+    CrowdMoodHistogram, IslandSoundscape, LiveContourStreamer, MAX_ACTIVE_VOICES,
+    PULSE_SOURCE_RECORDED, PULSE_SOURCE_STREAMING, VoiceEffort, VoicePrewarmer, VoiceStreamCache,
+    VoiceWireCodec, voice_cache_key,
+};
+use foreplay_eris::acoustic::{ALERT_AUDIBILITY_THRESHOLD, DEFAULT_AMBIENT_DB};
+use foreplay_eris::cast::Ground;
+use foreplay_motion::face_instinct::FaceMuscleState;
+use foreplay_motion::feeling::Felt;
+use foreplay_persona::{
+    CrowdMoodSample, Delivery, StreamingNpcVoice, Utterance, VoiceCue, When,
+    cue_phrase_and_timeline, text_to_viseme_timeline,
+};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
 use crate::workers::Away;
 
@@ -203,6 +214,52 @@ impl Lod {
     }
 }
 
+/// Bounded in-memory LRU cache capacity for pre-warmed `FPVS1` streams.
+const PREWARM_CACHE_ENTRIES: usize = 32;
+/// Maximum approaching meeting lines warmed per tick.
+const MAX_PREWARM_PER_TICK: usize = 2;
+/// Sample rate used for pre-warmed `FPVS1` streams.
+const PREWARM_SAMPLE_RATE: u32 = 48_000;
+
+/// Minimal [`Ground`] adapter exposing [`super::combat::raycast::line_of_sight`]
+/// to Eris closed-loop acoustic perception.
+struct QueryGround<'a> {
+    world: &'a dyn WorldQuery,
+    time: f32,
+}
+
+impl Ground for QueryGround<'_> {
+    fn sees(&self, from: Vec3, to: Vec3) -> bool {
+        super::combat::raycast::line_of_sight(self.world, from, to, self.time)
+    }
+}
+
+fn blend_stream_face(recorded: Option<Felt>, streaming: Option<FaceMuscleState>) -> Option<Felt> {
+    match (recorded, streaming) {
+        (Some(mut felt), Some(sf)) => {
+            for (dst, src) in felt.face.values.iter_mut().zip(&sf.values) {
+                if src.abs() > dst.abs() {
+                    *dst = *src;
+                }
+            }
+            Some(felt)
+        }
+        (Some(felt), None) => Some(felt),
+        (None, Some(sf)) => Some(Felt { face: sf, head: [0.0; 3] }),
+        (None, None) => None,
+    }
+}
+
+/// Active vocal effort corresponding to a decoupled [`VoiceCue::effort_hint`].
+const fn cue_voice_effort(cue: VoiceCue) -> VoiceEffort {
+    match cue.effort_hint() {
+        0 => VoiceEffort::Whisper,
+        1 => VoiceEffort::Conversational,
+        2 => VoiceEffort::Shouting,
+        _ => VoiceEffort::Sung,
+    }
+}
+
 pub struct Crowd {
     /// Skin and clothes are laid beside the game, and seen a picture later.
     pub aside: bool,
@@ -244,8 +301,18 @@ pub struct Crowd {
     provoked: Option<(f32, Option<[usize; 2]>)>,
     /// What each says now, and what there is to say.
     voices: Vec<Voice>,
+    /// Per-walker zero-allocation streaming lip-sync consumers (`1:1` with `voices`).
+    stream_voices: Vec<StreamingNpcVoice>,
     /// Active vocal effort per walker (e.g. `Shouting` for urgent pain/help cries).
     voice_efforts: Vec<VoiceEffort>,
+    /// Computed streaming lip-sync muscle state per walker (`1:1` with `stream_voices`).
+    stream_faces: Vec<FaceMuscleState>,
+    /// Maps `IslandSoundscape` streaming mixer slot (`0..MAX_ACTIVE_VOICES`) to walker index.
+    slot_walkers: [Option<usize>; MAX_ACTIVE_VOICES],
+    /// Bounded causal scheduler pre-warming approaching meeting lines into `stream_cache`.
+    prewarmer: VoicePrewarmer,
+    /// Bounded in-memory LRU cache of encoded `FPVS1` voice streams (zero disk writes).
+    stream_cache: VoiceStreamCache,
     /// Rate-limit cooldown so nearby witnesses don't spam overlapping help cries (s).
     witness_cry_cool: f32,
     pub lines: Lines,
@@ -336,6 +403,7 @@ struct Meeting {
     starts: [(Vec3, f32); 2],
     since: f32,
     begun: Option<MeetingBegun>,
+    prewarm_key: Option<u64>,
 }
 
 struct MeetingBegun {
@@ -351,7 +419,7 @@ impl Meeting {
         let places = Duo::new(kind, b, 0).places();
         let rot = Quat::from_rotation_y(yaw);
         let starts = [0, 1].map(|k| (mid + rot * places[k].at.with_y(0.0), wrap_pi(yaw + places[k].yaw)));
-        Self { who, social, mid, yaw, starts, since: 0.0, begun: None }
+        Self { who, social, mid, yaw, starts, since: 0.0, begun: None, prewarm_key: None }
     }
 
     fn frame(&self) -> Mat4 {
@@ -558,7 +626,7 @@ impl Crowd {
             let who = v.next().filter(|w| *w != "any").map(str::parse).transpose().ok()?;
             Some((who, v.next()?.to_string(), v.next().map_or(Ok(0.0), str::parse).ok()?))
         });
-        Self { aside: false, walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, meetings: Vec::new(), lives: None, fights: Vec::new(), downs: Vec::new(), moves: None, beds: Vec::new(), eye: Vec3::INFINITY, provoked: None, voices: (0..n).map(|_| Voice::default()).collect(), voice_efforts: vec![VoiceEffort::Conversational; n], witness_cry_cool: 0.0, lines: Lines::from_env(), tells: None, player: None, asked, told: 0, sound_lag: 0.0 }
+        Self { aside: false, walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, meetings: Vec::new(), lives: None, fights: Vec::new(), downs: Vec::new(), moves: None, beds: Vec::new(), eye: Vec3::INFINITY, provoked: None, voices: (0..n).map(|_| Voice::default()).collect(), stream_voices: vec![StreamingNpcVoice::new(); n], voice_efforts: vec![VoiceEffort::Conversational; n], stream_faces: vec![FaceMuscleState::neutral(); n], slot_walkers: [None; MAX_ACTIVE_VOICES], prewarmer: VoicePrewarmer::default(), stream_cache: VoiceStreamCache::new(PREWARM_CACHE_ENTRIES), witness_cry_cool: 0.0, lines: Lines::from_env(), tells: None, player: None, asked, told: 0, sound_lag: 0.0 }
     }
 
     /// Has walker `i` say something with an explicit vocal effort; `false` if they were to say it
@@ -629,8 +697,7 @@ impl Crowd {
         }
     }
 
-    /// Lets it be heard what they say: at the time that also moves their faces.
-    pub fn sounds(&self, mix: &mut IslandSoundscape) {
+    fn set_individual_voices(&self, mix: &mut IslandSoundscape) {
         for (i, (w, v)) in self.walkers.iter().zip(&self.voices).enumerate() {
             if let Some((line, t)) = v.sound(self.stands.clock).filter(|_| w.inside.is_none()) {
                 let effort = match v.delivery() {
@@ -640,6 +707,236 @@ impl Crowd {
                 mix.set_voice_with_effort(i as u32, line, w.pos + Vec3::Y * MOUTH, t, effort);
             }
         }
+    }
+
+    /// Binds an `IslandSoundscape` streaming voice `slot` (`0..MAX_ACTIVE_VOICES`)
+    /// to `walker_idx`, clearing any prior slot mapped to that same walker.
+    pub fn bind_stream_slot(&mut self, slot: usize, walker_idx: usize) {
+        if slot >= MAX_ACTIVE_VOICES || walker_idx >= self.walkers.len() {
+            return;
+        }
+        for entry in &mut self.slot_walkers {
+            if *entry == Some(walker_idx) {
+                *entry = None;
+            }
+        }
+        self.slot_walkers[slot] = Some(walker_idx);
+    }
+
+    /// Unbinds an `IslandSoundscape` streaming voice `slot`, resetting that
+    /// walker's cached streaming face state to neutral.
+    pub fn unbind_stream_slot(&mut self, slot: usize) {
+        let Some(entry) = self.slot_walkers.get_mut(slot) else { return };
+        if let Some(walker_idx) = entry.take()
+            && let Some(face) = self.stream_faces.get_mut(walker_idx)
+        {
+            *face = FaceMuscleState::neutral();
+        }
+    }
+
+    /// Pulls sample-locked visemes from bound `IslandSoundscape` streaming voice
+    /// slots into per-walker [`StreamingNpcVoice`] consumers, steps them in
+    /// zero-allocation chunks, and persists each [`FaceMuscleState`]. Returns
+    /// the active talking count.
+    pub fn sync_streaming_faces(&mut self, mix: &mut IslandSoundscape, dt: f32) -> usize {
+        let clock = self.stands.clock;
+        for slot in 0..MAX_ACTIVE_VOICES {
+            if let Some((ep, v)) = mix.take_stream_viseme(slot)
+                && let Some(walker_idx) = self.slot_walkers[slot]
+                && let Some(sv) = self.stream_voices.get_mut(walker_idx)
+            {
+                sv.push_viseme(ep, v.phoneme_id, v.amp, clock);
+            }
+        }
+        let mut buf = [FaceMuscleState::neutral(); MAX_ACTIVE_VOICES];
+        let len = self.stream_voices.len().min(self.stream_faces.len());
+        let mut active = 0usize;
+        let mut offset = 0usize;
+        while offset < len {
+            let end = (offset + MAX_ACTIVE_VOICES).min(len);
+            let chunk = end - offset;
+            active += StreamingNpcVoice::step_batch(
+                &mut self.stream_voices[offset..end],
+                dt,
+                &mut buf[..chunk],
+            );
+            self.stream_faces[offset..end].copy_from_slice(&buf[..chunk]);
+            offset = end;
+        }
+        active
+    }
+
+    /// Read-only access to walker `i`'s [`StreamingNpcVoice`] consumer.
+    #[must_use]
+    pub fn stream_voice(&self, i: usize) -> Option<&StreamingNpcVoice> {
+        self.stream_voices.get(i)
+    }
+
+    /// Read-only access to walker `walker_idx`'s persisted streaming [`FaceMuscleState`].
+    #[must_use]
+    pub fn stream_face(&self, walker_idx: usize) -> Option<&FaceMuscleState> {
+        self.stream_faces.get(walker_idx)
+    }
+
+    /// Summarizes outdoor walkers' moods into a compact [`CrowdMoodHistogram`]
+    /// attenuated against `eye`, suitable for [`IslandSoundscape::set_crowd_murmur`].
+    #[must_use]
+    pub fn crowd_mood_histogram(&self, eye: Vec3) -> CrowdMoodHistogram {
+        let mut sample = CrowdMoodSample::default();
+        let mut centroid = Vec3::ZERO;
+        for w in self.walkers.iter().filter(|w| w.inside.is_none()) {
+            let m = self.stands.mood(w.who);
+            sample.accumulate(m.happy, m.sad, m.angry, m.afraid, m.surprised, m.pain);
+            centroid += w.pos;
+        }
+        let finalized = sample.finalize();
+        if finalized.total_people == 0 {
+            return CrowdMoodHistogram::CALM_EMPTY;
+        }
+        centroid /= finalized.total_people as f32;
+        let distance_m = if eye.is_finite() { centroid.distance(eye) } else { 2_000.0 };
+        let density = (finalized.total_people as f32 / 32.0).clamp(0.0, 1.0);
+        CrowdMoodHistogram {
+            total_people: finalized.total_people,
+            happy: finalized.happy,
+            angry: finalized.angry,
+            panic: finalized.panic,
+            mourn: finalized.mourn,
+            density,
+            distance_m,
+        }
+    }
+
+    /// Lets it be heard what they say: at the time that also moves their faces.
+    pub fn sounds(&self, mix: &mut IslandSoundscape) {
+        self.sounds_at(mix, self.eye);
+    }
+
+    /// Like [`Self::sounds`], attenuating the unified [`foreplay_audio::CrowdMurmurBed`]
+    /// relative to an explicit camera `eye`.
+    pub fn sounds_at(&self, mix: &mut IslandSoundscape, eye: Vec3) {
+        self.set_individual_voices(mix);
+        let hist = if eye.is_finite() {
+            self.crowd_mood_histogram(eye)
+        } else {
+            CrowdMoodHistogram::CALM_EMPTY
+        };
+        mix.set_crowd_murmur(hist);
+    }
+
+    /// Outdoor ambient noise floor (dB SPL) scaled cleanly by crowd size.
+    fn crowd_ambient_db(&self) -> f32 {
+        let outdoor = self.walkers.iter().filter(|w| w.inside.is_none()).count() as f32;
+        let load = (outdoor / 32.0).clamp(0.0, 1.5);
+        DEFAULT_AMBIENT_DB + 20.0 * load
+    }
+
+    /// Feeds audible rendered [`foreplay_audio::AcousticPulse`] emissions from `mix`
+    /// back into Eris inverse-square acoustic perception, turning alerted idle
+    /// walkers slightly toward the sound source. Returns total hearing events.
+    pub fn react_to_acoustic_pulses(&mut self, mix: &IslandSoundscape, world: &dyn WorldQuery) -> usize {
+        let pulses = mix.acoustic_pulses();
+        if pulses.is_empty() {
+            return 0;
+        }
+        let ambient_db = self.crowd_ambient_db();
+        let ground = QueryGround { world, time: self.stands.clock as f32 };
+        let mut total = 0usize;
+        for pulse in pulses {
+            let source_who = match pulse.source_kind {
+                PULSE_SOURCE_RECORDED => self.walkers.get(pulse.slot as usize).map(|w| w.who),
+                PULSE_SOURCE_STREAMING => self
+                    .slot_walkers
+                    .get(pulse.slot as usize)
+                    .and_then(|&idx| idx)
+                    .and_then(|idx| self.walkers.get(idx))
+                    .map(|w| w.who),
+                _ => None,
+            };
+            let pos = Vec3::from_array(pulse.pos);
+            let heard = self.stands.cast.hear_acoustic(source_who, pos, pulse.db_spl, ambient_db, &ground);
+            total += heard.len();
+            for ev in heard {
+                if ev.audibility < ALERT_AUDIBILITY_THRESHOLD {
+                    continue;
+                }
+                let Some(j) = self.walkers.iter().position(|w| w.who == ev.listener) else { continue };
+                if self.fighting(j) || self.is_down(j) || self.meetings.iter().any(|m| m.active() && m.who.contains(&j)) || self.couple.as_ref().is_some_and(|c| c.who.contains(&j)) {
+                    continue;
+                }
+                let w = &mut self.walkers[j];
+                if w.aim == Some(Aim::Taken) || w.inside.is_some() || w.sits() || w.game.is_some() || w.lies.is_some() {
+                    continue;
+                }
+                let to = pos - w.pos;
+                if to.x * to.x + to.z * to.z > 1e-4 {
+                    let want = to.x.atan2(to.z);
+                    w.yaw = wrap_pi(w.yaw + wrap_pi(want - w.yaw).clamp(-0.6, 0.6));
+                }
+            }
+        }
+        total
+    }
+
+    /// Watches approaching [`Deed::Meet`] pairs, schedules mood-matched greeting
+    /// cues on [`VoicePrewarmer`], and warms up to 2 pending lines per tick into
+    /// the bounded in-memory `FPVS1` [`VoiceStreamCache`]. Returns newly warmed count.
+    pub fn prewarm_approaching_meetings(&mut self) -> usize {
+        for m in &mut self.meetings {
+            if m.active() || m.prewarm_key.is_some() {
+                continue;
+            }
+            let speaker_idx = m.who[0];
+            let Some(w) = self.walkers.get(speaker_idx) else { continue };
+            let mood = self.stands.mood(w.who);
+            let cue = VoiceCue::from_mood(mood.happy, mood.sad, mood.angry, mood.afraid, mood.surprised, mood.pain);
+            let (text, _) = cue_phrase_and_timeline(cue, w.rng);
+            let effort = cue_voice_effort(cue);
+            let sung = cue.is_sung();
+            let speaker_id = w.who as u64;
+            let key = voice_cache_key(speaker_id, text, effort, sung);
+            let eta_s = (w.pos.distance(m.place(0).0) / w.pace.max(0.5)).max(0.0);
+            if self.prewarmer.schedule_approach(key, speaker_id, text, effort, sung, PREWARM_SAMPLE_RATE, eta_s)
+                || self.prewarmer.has_warmed(&mut self.stream_cache, key)
+            {
+                m.prewarm_key = Some(key);
+            }
+        }
+        self.prewarmer.warm_into_cache(&mut self.stream_cache, MAX_PREWARM_PER_TICK, |job| {
+            let wps = if job.sung { 2.0 } else { 3.1 };
+            let visemes = text_to_viseme_timeline(&job.text, wps);
+            let spans: Vec<(u8, f32)> = visemes
+                .iter()
+                .map(|v| (v.phoneme_id, (v.end_s - v.start_s).max(0.02)))
+                .collect();
+            let streamer = LiveContourStreamer::new(job.speaker_id, job.effort, job.sung)
+                .with_sample_rate(job.sample_rate);
+            let mut bytes = Vec::new();
+            let _ = streamer.encode_to_wire(&spans, VoiceWireCodec::Pcm16, 1, &mut bytes);
+            bytes
+        })
+    }
+
+    /// Cancels any pending pre-warm job associated with `speaker_idx`'s meeting.
+    pub fn cancel_meeting_prewarm(&mut self, speaker_idx: usize) {
+        for m in &mut self.meetings {
+            if m.who.contains(&speaker_idx)
+                && let Some(key) = m.prewarm_key.take()
+            {
+                self.prewarmer.cancel_approach(key);
+            }
+        }
+    }
+
+    /// Retrieves a pre-warmed `FPVS1` PCM16 stream for `speaker_idx`'s meeting
+    /// directly from [`VoiceStreamCache`] (`0` cold synthesis on arrival).
+    pub fn take_prewarmed_line(&mut self, speaker_idx: usize) -> Option<Arc<[u8]>> {
+        let key = self
+            .meetings
+            .iter()
+            .find(|m| m.who.contains(&speaker_idx))
+            .and_then(|m| m.prewarm_key)?;
+        self.stream_cache.get(key)
     }
 
     /// From now on the walkers are people of the hill town, with homes, jobs and friends. It is
@@ -682,7 +979,10 @@ impl Crowd {
     /// The clock has jumped ahead: whatever they were at is over.
     fn later(&mut self, world: &dyn WorldQuery) {
         let Some(mut lives) = self.lives.take() else { return };
-        for m in self.meetings.drain(..) {
+        for mut m in self.meetings.drain(..) {
+            if let Some(key) = m.prewarm_key.take() {
+                self.prewarmer.cancel_approach(key);
+            }
             self.stands.cast.end_meeting(self.walkers[m.who[0]].who);
         }
         for mut f in std::mem::take(&mut self.fights) {
@@ -900,6 +1200,9 @@ impl Crowd {
         }
         self.pair_up(dt);
         self.meetings_on(world);
+        if self.lives.is_some() || !self.meetings.is_empty() {
+            self.prewarm_approaching_meetings();
+        }
         for i in 0..n {
             if self.walkers[i].inside.is_some() || self.fighting(i) || self.is_down(i) {
                 continue;
@@ -1543,16 +1846,13 @@ impl Crowd {
                     }
                 }
                 for i in who {
-                    if let Some(idx) = self.meetings.iter().position(|m| m.who.contains(&i)) {
-                        let m = self.meetings.swap_remove(idx);
-                        self.stands.cast.end_meeting(self.walkers[m.who[0]].who);
-                        for w_idx in m.who {
-                            let w = &mut self.walkers[w_idx];
-                            w.route.clear();
-                            w.linger = 0.4;
-                            w.speed = 0.0;
-                        }
-                    }
+                    Self::cancel_meeting_fields(
+                        &mut self.meetings,
+                        &mut self.prewarmer,
+                        &mut self.stands.cast,
+                        &mut self.walkers,
+                        i,
+                    );
                     (self.walkers[i].goal, self.walkers[i].body, self.walkers[i].shock) = (None, Chooser::default(), None);
                     self.walkers[i].route.clear();
                 }
@@ -1783,16 +2083,35 @@ impl Crowd {
         self.meetings.iter().enumerate().find_map(|(idx, m)| m.who.iter().position(|w| *w == i).map(|k| (idx, k)))
     }
 
-    fn cancel_meeting(&mut self, i: usize) {
-        let Some((idx, _)) = self.meeting_of(i) else { return };
-        let m = self.meetings.swap_remove(idx);
-        self.stands.cast.end_meeting(self.walkers[m.who[0]].who);
+    fn cancel_meeting_fields(
+        meetings: &mut Vec<Meeting>,
+        prewarmer: &mut VoicePrewarmer,
+        cast: &mut foreplay_eris::cast::Cast,
+        walkers: &mut [Walker],
+        i: usize,
+    ) {
+        let Some(idx) = meetings.iter().position(|m| m.who.contains(&i)) else { return };
+        let mut m = meetings.swap_remove(idx);
+        if let Some(key) = m.prewarm_key.take() {
+            prewarmer.cancel_approach(key);
+        }
+        cast.end_meeting(walkers[m.who[0]].who);
         for w_idx in m.who {
-            let w = &mut self.walkers[w_idx];
+            let w = &mut walkers[w_idx];
             w.route.clear();
             w.linger = 0.4;
             w.speed = 0.0;
         }
+    }
+
+    fn cancel_meeting(&mut self, i: usize) {
+        Self::cancel_meeting_fields(
+            &mut self.meetings,
+            &mut self.prewarmer,
+            &mut self.stands.cast,
+            &mut self.walkers,
+            i,
+        );
     }
 
     fn can_meet(&self, i: usize) -> bool {
@@ -1823,7 +2142,10 @@ impl Crowd {
                 && self.stands.cast.order(wb).deed == Deed::Meet(wa, m.social)
                 && (m.active() || m.since < 20.0);
             if !still {
-                let m = self.meetings.swap_remove(idx);
+                let mut m = self.meetings.swap_remove(idx);
+                if let Some(key) = m.prewarm_key.take() {
+                    self.prewarmer.cancel_approach(key);
+                }
                 self.stands.cast.end_meeting(wa);
                 for w_idx in m.who {
                     let w = &mut self.walkers[w_idx];
@@ -2011,7 +2333,12 @@ impl Crowd {
         let mut tex = Vec::new();
         // everybody has a body of their own, so they can take their poses side by side
         let aside = self.aside;
-        let (voices, heard) = (&self.voices, self.stands.clock - f64::from(self.sound_lag));
+        let (voices, stream_voices, stream_faces, heard) = (
+            &self.voices,
+            &self.stream_voices,
+            &self.stream_faces,
+            self.stands.clock - f64::from(self.sound_lag),
+        );
         let (frame, stands, couple, meetings) = (self.frame, &self.stands, self.couple.as_ref().filter(|c| c.dances()), &self.meetings);
         let mut posed: Vec<Vec<DynDraw>> = vec![Vec::new(); self.walkers.len()];
         let abed: Vec<Option<Walker>> = self.walkers.iter().map(Walker::abed).collect();
@@ -2022,7 +2349,12 @@ impl Crowd {
             let near = jobs.filter(|(_, w, ..)| w.inside.is_none() && w.pos.distance(eye) <= SEEN);
             let work = |(i, w, body, lod, out): (usize, &Walker, &mut PersonBody, &mut Option<Lod>, &mut Vec<DynDraw>)| {
                 let d = w.pos.distance(eye);
-                body.body.says = voices[i].face(heard);
+                let streaming = stream_voices
+                    .get(i)
+                    .filter(|sv| sv.is_talking())
+                    .and_then(|_| stream_faces.get(i))
+                    .copied();
+                body.body.says = blend_stream_face(voices[i].face(heard), streaming);
                 let meeting = meetings.iter().find_map(|m| if m.active() { m.who.iter().position(|w| *w == i).map(|k| (m, k)) } else { None });
                 *out = body.draws(w, d, (frame + i as u64) % every(d) == 0, lod, &Around { stands, world, dance: couple.and_then(|c| Some((c, c.who.iter().position(|w| *w == i)?))), meeting, aside }, i, t);
             };
@@ -3177,5 +3509,172 @@ mod tests {
         w.sling = None;
         let _ = pb.draws(&w, 4.0, true, &mut lod, &Around { stands: &c.stands, world: &world, dance: None, meeting: None, aside: false }, 0, 1.05);
         assert!(pb.body.sling.is_none(), "busy/hospitalized walker must clear sling when healed");
+    }
+
+    #[test]
+    fn voice_moonshots_streaming_faces_and_murmur_histogram() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        c.bind_stream_slot(0, 0);
+        let mut mix = IslandSoundscape::new(48_000.0);
+        let mut producer = mix.take_stream_producer(0).expect("stream producer slot 0");
+        let speaker_pos = c.walkers[0].pos + Vec3::Y * MOUTH;
+        mix.set_listener(speaker_pos + Vec3::Z * 2.0, Vec3::NEG_Z, Vec3::ZERO);
+        mix.set_stream_voice(0, speaker_pos, VoiceEffort::Conversational);
+
+        let streamer = LiveContourStreamer::new(c.walkers[0].who as u64, VoiceEffort::Conversational, false)
+            .with_sample_rate(48_000);
+        let epoch = producer.epoch();
+        let spans = [(10u8, 0.25f32), (12u8, 0.20f32)];
+        assert!(streamer.stream_into_producer(&spans, &mut producer, epoch) > 0);
+
+        let mut block = [[0.0f32; 2]; 480];
+        let mut active = 0usize;
+        for _ in 0..8 {
+            c.stands.clock += 480.0 / 48_000.0;
+            mix.render(&mut block);
+            active = active.max(c.sync_streaming_faces(&mut mix, 0.01));
+        }
+        assert!(active >= 1, "streaming viseme must activate StreamingNpcVoice");
+        let sv = c.stream_voice(0).expect("walker 0 streaming voice");
+        assert!(sv.is_talking() && sv.current_weights().jaw > 0.02, "expected open jaw on vowel, got {:?}", sv.current_weights());
+        let sf = c.stream_face(0).expect("walker 0 persisted FaceMuscleState");
+        assert!(sf.values.iter().any(|&v| v > 0.02), "persisted FaceMuscleState must hold active lip-sync weights");
+        c.unbind_stream_slot(0);
+        assert_eq!(c.stream_face(0), Some(&FaceMuscleState::neutral()), "unbinding slot must reset persisted stream face");
+
+        // CrowdMoodHistogram shifts distinctly between calm and panicked walkers.
+        let eye = c.walkers[0].pos + Vec3::Z * 5.0;
+        let calm = c.crowd_mood_histogram(eye);
+        assert_eq!(calm.total_people, c.walkers.len() as u32);
+        assert!(calm.panic < 0.05, "calm crowd should have near-zero panic: {calm:?}");
+        for w in &c.walkers {
+            c.stands.days.insert(w.who, Feels { afraid: 0.9, surprised: 0.8, ..Feels::CALM });
+        }
+        let panicked = c.crowd_mood_histogram(eye);
+        assert!(panicked.panic > 0.7 && panicked.panic > calm.panic + 0.6, "panic histogram must shift: calm={calm:?} panicked={panicked:?}");
+        c.sounds_at(&mut mix, eye);
+    }
+
+    #[test]
+    fn voice_moonshots_closed_loop_acoustic_pulse_alerts_listener() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        let (plaza, _) = c.places.resolve(Place::Plaza(0.0, 0.0));
+        let (p0, p1) = (0..24)
+            .find_map(|k| {
+                let a = k as f32 * std::f32::consts::TAU / 24.0;
+                let mid = plaza + Vec2::from_angle(a) * 7.5;
+                let side = Vec2::from_angle(a + std::f32::consts::FRAC_PI_2) * 3.0;
+                let (q0, q1) = (mid - side, mid + side);
+                let ok = [q0, q1].into_iter().all(|q| {
+                    let y = c.nav.stand_height(&world, q);
+                    !world.blocked(Vec3::new(q.x, y, q.y), 0.35)
+                });
+                ok.then_some((q0, q1))
+            })
+            .expect("clear open plaza spots for acoustic test");
+        c.walkers[0].pos = Vec3::new(p0.x, c.nav.stand_height(&world, p0), p0.y);
+        c.walkers[1].pos = Vec3::new(p1.x, c.nav.stand_height(&world, p1), p1.y);
+        c.walkers[0].inside = None;
+        c.walkers[1].inside = None;
+        c.walkers[1].yaw = 0.0;
+        c.bind_stream_slot(0, 0);
+        // Aim::Taken walker must not turn on hearing an acoustic pulse.
+        c.walkers[1].aim = Some(Aim::Taken);
+        for w in &c.walkers {
+            c.stands.cast.get_mut(w.who).at = w.pos;
+        }
+        let listener_who = c.walkers[1].who;
+        assert!(c.stands.cast.get(listener_who).heard().is_none());
+
+        let mut mix = IslandSoundscape::new(48_000.0);
+        let mut producer = mix.take_stream_producer(0).expect("stream producer slot 0");
+        let shout_pos = c.walkers[0].pos + Vec3::Y * MOUTH;
+        mix.set_listener(c.walkers[1].pos + Vec3::Y * MOUTH, Vec3::NEG_Z, Vec3::ZERO);
+        mix.set_stream_voice(0, shout_pos, VoiceEffort::Shouting);
+        let streamer = LiveContourStreamer::new(c.walkers[0].who as u64, VoiceEffort::Shouting, false)
+            .with_sample_rate(48_000);
+        let epoch = producer.epoch();
+        let spans = [(10u8, 0.30f32)];
+        assert!(streamer.stream_into_producer(&spans, &mut producer, epoch) > 0);
+
+        let mut block = [[0.0f32; 2]; 480];
+        let mut heard_events = 0usize;
+        for _ in 0..8 {
+            c.stands.clock += 480.0 / 48_000.0;
+            mix.render(&mut block);
+            if !mix.acoustic_pulses().is_empty() {
+                heard_events += c.react_to_acoustic_pulses(&mix, &world);
+                if heard_events > 0 {
+                    break;
+                }
+            }
+        }
+        assert!(!mix.acoustic_pulses().is_empty(), "shouting voice must emit an AcousticPulse");
+        assert!(heard_events >= 1, "nearby listener must hear rendered shouting AcousticPulse");
+        let (heard_at, _) = c.stands.cast.get(listener_who).heard().expect("listener must record heard memory");
+        assert!(heard_at.distance(shout_pos) < 0.25, "heard position should match shout source");
+        assert_eq!(c.walkers[1].yaw, 0.0, "Aim::Taken listener must not turn toward acoustic pulse");
+
+        // Active listener (no Aim::Taken) does turn toward the streaming speaker.
+        c.walkers[1].aim = None;
+        assert!(c.react_to_acoustic_pulses(&mix, &world) >= 1);
+        assert!(c.walkers[1].yaw.abs() > 0.01, "alerted idle listener must turn toward acoustic pulse");
+    }
+
+    #[test]
+    fn voice_moonshots_prewarm_approaching_meeting_hits_cache() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        let (plaza, _) = c.places.resolve(Place::Plaza(0.0, 0.0));
+        let (p0, p1) = (0..24)
+            .find_map(|k| {
+                let a = k as f32 * std::f32::consts::TAU / 24.0;
+                let mid = plaza + Vec2::from_angle(a) * 7.5;
+                let side = Vec2::from_angle(a + std::f32::consts::FRAC_PI_2) * 1.4;
+                let (q0, q1) = (mid - side, mid + side);
+                let ok = [q0, mid, q1].into_iter().all(|q| {
+                    let y = c.nav.stand_height(&world, q);
+                    !world.blocked(Vec3::new(q.x, y, q.y), 0.35)
+                });
+                ok.then_some((q0, q1))
+            })
+            .expect("open spot on plaza for prewarm test");
+        c.walkers[0].pos = Vec3::new(p0.x, c.nav.stand_height(&world, p0), p0.y);
+        c.walkers[1].pos = Vec3::new(p1.x, c.nav.stand_height(&world, p1), p1.y);
+        let (w0, w1) = (c.walkers[0].who, c.walkers[1].who);
+        for who in [w0, w1] {
+            if let Some(life) = c.stands.cast.get_mut(who).life.as_mut() {
+                life.needs.fill(0.0);
+            }
+        }
+        c.stands.cast.get_mut(w0).at = c.walkers[0].pos;
+        c.stands.cast.get_mut(w1).at = c.walkers[1].pos;
+        assert!(c.stands.cast.pair_meet(w0, w1, Social::Talk, 10.0));
+        c.meetings_on(&world);
+        assert_eq!(c.meetings.len(), 1);
+        assert!(!c.meetings[0].active(), "meeting should still be approaching");
+
+        let warmed = c.prewarm_approaching_meetings();
+        assert_eq!(warmed, 1, "should warm exactly 1 approaching meeting line");
+        assert_eq!(c.prewarm_approaching_meetings(), 0, "already warmed meeting must not re-synthesize");
+
+        let bytes = c.take_prewarmed_line(0).expect("stream_cache must hit for approaching meeting speaker");
+        assert!(bytes.starts_with(foreplay_audio::VOICE_WIRE_MAGIC), "cached payload must be FPVS1 wire stream");
+        let mut cursor = std::io::Cursor::new(&bytes[..]);
+        let mut frame = foreplay_audio::PoppedVoiceFrame::default();
+        let sample_rate = foreplay_audio::decode_frame_from_reader(&mut cursor, &mut frame)
+            .expect("first FPVS1 frame must decode cleanly")
+            .expect("expected at least one decoded frame");
+        assert_eq!(sample_rate, PREWARM_SAMPLE_RATE);
+        assert!(frame.len > 0);
+
+        // Canceling the meeting cleans up any pending pre-warm key cleanly.
+        c.cancel_meeting_prewarm(0);
+        assert!(c.meetings[0].prewarm_key.is_none());
     }
 }
