@@ -80,3 +80,74 @@ impl SocietyScorecard {
         )
     }
 }
+
+/// Compact single-line verification receipt for a multi-quarter Living Society
+/// convergence run (City + RoadGraph + DualCultureField + Closed-Loop Acoustics
+/// + Counterfactual Timeline).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ConvergenceScorecard {
+    pub quarters: usize,
+    pub total_people: u64,
+    pub synced_cars: usize,
+    pub town_ambient_db: f32,
+    pub barge_in_count: u32,
+    pub dual_culture_active_load: f32,
+    pub counterfactual_cash_drift: i128,
+    pub step_us_p99: f64,
+    pub dual_eval_ns: f64,
+    pub counterfactual_ms: f64,
+}
+
+impl ConvergenceScorecard {
+    /// Whether every convergence invariant holds.
+    #[must_use]
+    pub const fn pass(&self) -> bool {
+        self.quarters > 0
+            && self.counterfactual_cash_drift == 0
+            && self.town_ambient_db.is_finite()
+            && self.town_ambient_db >= 30.0
+            && self.town_ambient_db <= 90.0
+            && self.dual_culture_active_load.is_finite()
+            && self.dual_culture_active_load >= 0.0
+            && self.dual_culture_active_load <= 1.0
+            && self.step_us_p99.is_finite()
+            && self.step_us_p99 >= 0.0
+            && self.dual_eval_ns.is_finite()
+            && self.dual_eval_ns >= 0.0
+            && self.counterfactual_ms.is_finite()
+            && self.counterfactual_ms >= 0.0
+    }
+
+    /// Emits strict zero-dependency RFC-8259 JSON (`NaN`/inf/neg emit `null`).
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        format!(
+            concat!(
+                "{{",
+                "\"pass\":{},",
+                "\"quarters\":{},",
+                "\"total_people\":{},",
+                "\"synced_cars\":{},",
+                "\"town_ambient_db\":{},",
+                "\"barge_in_count\":{},",
+                "\"dual_culture_active_load\":{},",
+                "\"counterfactual_cash_drift\":{},",
+                "\"step_us_p99\":{},",
+                "\"dual_eval_ns\":{},",
+                "\"counterfactual_ms\":{}",
+                "}}"
+            ),
+            self.pass(),
+            self.quarters,
+            self.total_people,
+            self.synced_cars,
+            json_nonneg_f64(f64::from(self.town_ambient_db)),
+            self.barge_in_count,
+            json_nonneg_f64(f64::from(self.dual_culture_active_load)),
+            self.counterfactual_cash_drift,
+            json_nonneg_f64(self.step_us_p99),
+            json_nonneg_f64(self.dual_eval_ns),
+            json_nonneg_f64(self.counterfactual_ms),
+        )
+    }
+}

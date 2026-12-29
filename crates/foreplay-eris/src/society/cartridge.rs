@@ -9,20 +9,25 @@
 //! safely (`MAX_CARTRIDGE_EDGES` cap + `catch_unwind` firewall so Rust never
 //! unwinds across `extern "C"`).
 //!
-//! All v1 symbols remain intact for backwards compatibility. v2 symbols return
-//! explicit `ERIS_*` status codes (`i32`), support all incident kinds, and
-//! expose readback accessors for edges, congestion, supply conservation, active
-//! memes, and per-town 8-axis [`CultureField`] vectors.
+//! All v1 and v2 symbols remain intact for backwards compatibility. v2 symbols
+//! return explicit `ERIS_*` status codes (`i32`), support all incident kinds,
+//! and expose readback accessors for edges, congestion, supply conservation,
+//! active memes, and per-town 8-axis [`CultureField`] vectors. v3 symbols add
+//! exact 5-lane [`DualCultureField`] readback and evaluation plus closed-loop
+//! crowd ambient dB SPL and live `barge_in` breaking-alert counts.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::SocietyState;
-use super::culture_field::{CULTURE_AXES, CultureField};
+use super::culture_field::{CULTURE_AXES, CultureField, DUAL_CULTURE_LANES, DualCultureField};
 use super::host::{HostIncident, RoadGraph, SimpleRoadGraph};
+use super::media::PersonaTraits;
 use super::traffic::SupplyLedger;
 
 /// Hard allocation cap preventing `isize::MAX` overflow (`wasm32`) or OOM DoS.
 pub const MAX_CARTRIDGE_EDGES: u32 = 1_000_000;
+/// Number of `f32` trait-profile lanes consumed by [`eris_dual_culture_eval_5`].
+pub const DUAL_PROFILE_LANES: usize = 5;
 
 /// Operation succeeded.
 pub const ERIS_OK: i32 = 0;
@@ -725,6 +730,206 @@ pub unsafe extern "C" fn eris_cartridge_culture_field_for_town(
         // SAFETY: Caller guarantees `out_axes` is writable for 8 `f32` lanes (32 bytes)
         // and non-overlapping; `write_unaligned` permits unaligned buffers.
         unsafe { std::ptr::write_unaligned(out_axes.cast::<[f32; CULTURE_AXES]>(), field.axes) };
+        ERIS_OK
+    })
+}
+
+// ---------------------------------------------------------------------------
+// v3 C-ABI (exact DualCultureField, inline traits eval, crowd acoustics, barge-in)
+// ---------------------------------------------------------------------------
+
+/// Projects all active memes for `town` onto 8 `f32` [`DualCultureField`] channels
+/// and writes them to `out_channels`.
+///
+/// Channel layout: `[pos_interrupt, pos_ad, pos_rumor, pos_cultural, neg_backlash,
+/// active_load, mean_freshness, interrupt_ratio]`.
+///
+/// # Safety
+/// - `ptr` must be null or a valid, externally synchronized shared pointer returned by
+///   [`eris_cartridge_new`] or [`eris_cartridge_create_v2`].
+/// - `out_channels` must be null or writable for at least `DUAL_CULTURE_LANES` (8)
+///   contiguous `f32` values (32 bytes) and must not overlap `ptr` (unaligned pointers
+///   are allowed).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eris_cartridge_dual_culture_for_town(
+    ptr: *const ErisCityCartridge,
+    town: u16,
+    out_channels: *mut f32,
+) -> i32 {
+    if ptr.is_null() || out_channels.is_null() {
+        return ERIS_ERR_NULL;
+    }
+    guard_ffi_i32(|| {
+        // SAFETY: Caller guarantees `ptr` is valid for shared read during this call.
+        let c = unsafe { &*ptr };
+        if town >= c.towns {
+            return ERIS_ERR_INVALID_TOWN;
+        }
+        let field = DualCultureField::from_town(&c.state.media, town);
+        // SAFETY: Caller guarantees `out_channels` is writable for `DUAL_CULTURE_LANES` (8)
+        // `f32` lanes (32 bytes) and non-overlapping; `write_unaligned` permits unaligned buffers.
+        unsafe {
+            std::ptr::write_unaligned(
+                out_channels.cast::<[f32; DUAL_CULTURE_LANES]>(),
+                field.channels,
+            );
+        }
+        ERIS_OK
+    })
+}
+
+/// Zero-alloc `NaN`-safe exact 5-lane [`DualCultureField`] evaluation callable from
+/// any C/WASM host. Returns `0.0` if either pointer is null.
+///
+/// Reads only the first `DUAL_PROFILE_LANES` (5) `f32` channels (`[pos_interrupt,
+/// pos_ad, pos_rumor, pos_cultural, neg_backlash]`) from `channels`, so callers may
+/// soundly pass either a full 8-float [`DualCultureField::channels`] buffer (from
+/// [`eris_cartridge_dual_culture_for_town`]) or a compact 5-float buffer.
+///
+/// # Safety
+/// - If non-null, `channels` must point to at least `DUAL_PROFILE_LANES` (5) readable
+///   `f32` values (20 bytes); passing an 8-`f32` `DualCultureField::channels` buffer
+///   (32 bytes) is also sound.
+/// - If non-null, `profile` must point to at least `DUAL_PROFILE_LANES` (5) readable
+///   `f32` values (20 bytes).
+/// - Unaligned and overlapping pointers (including `channels == profile`) are allowed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eris_dual_culture_eval_5(
+    channels: *const f32,
+    profile: *const f32,
+) -> f32 {
+    if channels.is_null() || profile.is_null() {
+        return 0.0;
+    }
+    // SAFETY: Caller guarantees at least `DUAL_PROFILE_LANES` (5) readable `f32` lanes;
+    // `read_unaligned` permits unaligned and overlapping pointers.
+    let c: [f32; DUAL_PROFILE_LANES] = unsafe { std::ptr::read_unaligned(channels.cast()) };
+    // SAFETY: Same contract for `profile`.
+    let p: [f32; DUAL_PROFILE_LANES] = unsafe { std::ptr::read_unaligned(profile.cast()) };
+    let field = DualCultureField {
+        channels: [c[0], c[1], c[2], c[3], c[4], 0.0, 0.0, 0.0],
+    };
+    field.eval(&p)
+}
+
+/// Zero-alloc `NaN`-safe inline [`DualCultureField`] evaluation directly from
+/// 4 resident trait bytes (`0..=255`). Returns `0.0` if `channels` is null.
+///
+/// Reads only the first `DUAL_PROFILE_LANES` (5) `f32` channels from `channels`, so
+/// callers may soundly pass either a full 8-float [`DualCultureField::channels`] buffer
+/// or a compact 5-float buffer.
+///
+/// # Safety
+/// - If non-null, `channels` must point to at least `DUAL_PROFILE_LANES` (5) readable
+///   `f32` values (20 bytes); passing an 8-`f32` `DualCultureField::channels` buffer
+///   (32 bytes) is also sound.
+/// - Unaligned pointers are allowed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eris_dual_culture_eval_traits(
+    channels: *const f32,
+    skepticism: u8,
+    social: u8,
+    status: u8,
+    impulsive: u8,
+) -> f32 {
+    if channels.is_null() {
+        return 0.0;
+    }
+    // SAFETY: Caller guarantees at least `DUAL_PROFILE_LANES` (5) readable `f32` lanes;
+    // `read_unaligned` permits unaligned buffers.
+    let c: [f32; DUAL_PROFILE_LANES] = unsafe { std::ptr::read_unaligned(channels.cast()) };
+    let field = DualCultureField {
+        channels: [c[0], c[1], c[2], c[3], c[4], 0.0, 0.0, 0.0],
+    };
+    let traits = PersonaTraits {
+        skepticism,
+        social,
+        status,
+        impulsive,
+        town: 0,
+        salt: 0,
+    };
+    field.eval_traits(traits)
+}
+
+/// Writes the closed-loop crowd ambient noise floor (`ambient_db_spl`) for `town`
+/// given `total_people` and listener `distance_m` to `out_ambient_db`.
+///
+/// Returns [`ERIS_ERR_INVALID_VALUE`] for non-finite `distance_m` (`NaN` or `±inf`).
+///
+/// # Safety
+/// - `ptr` must be null or a valid, externally synchronized shared pointer returned by
+///   [`eris_cartridge_new`] or [`eris_cartridge_create_v2`].
+/// - `out_ambient_db` must be null or writable for one `f32` and must not overlap `ptr`
+///   (unaligned pointers are allowed).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eris_cartridge_town_ambient_db(
+    ptr: *const ErisCityCartridge,
+    town: u16,
+    total_people: u32,
+    distance_m: f32,
+    out_ambient_db: *mut f32,
+) -> i32 {
+    if ptr.is_null() || out_ambient_db.is_null() {
+        return ERIS_ERR_NULL;
+    }
+    if !distance_m.is_finite() {
+        return ERIS_ERR_INVALID_VALUE;
+    }
+    guard_ffi_i32(|| {
+        // SAFETY: Caller guarantees `ptr` is valid for shared read during this call.
+        let c = unsafe { &*ptr };
+        if town >= c.towns {
+            return ERIS_ERR_INVALID_TOWN;
+        }
+        let db = c
+            .state
+            .town_acoustic_profile(&c.graph, town, total_people, distance_m)
+            .ambient_db_spl;
+        // SAFETY: Caller guarantees `out_ambient_db` is writable for `f32` and non-overlapping;
+        // `write_unaligned` permits unaligned buffers.
+        unsafe { std::ptr::write_unaligned(out_ambient_db, db) };
+        ERIS_OK
+    })
+}
+
+/// Writes the number of live, non-debunked breaking alerts (`barge_in`) in `town`
+/// to `out_count`.
+///
+/// Counts active entries in `town` where `kind.is_interrupt()` and `sentiment` is
+/// finite and `>= 0.0`.
+///
+/// # Safety
+/// - `ptr` must be null or a valid, externally synchronized shared pointer returned by
+///   [`eris_cartridge_new`] or [`eris_cartridge_create_v2`].
+/// - `out_count` must be null or writable for one `u32` and must not overlap `ptr`
+///   (unaligned pointers are allowed).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eris_cartridge_barge_in_count(
+    ptr: *const ErisCityCartridge,
+    town: u16,
+    out_count: *mut u32,
+) -> i32 {
+    if ptr.is_null() || out_count.is_null() {
+        return ERIS_ERR_NULL;
+    }
+    guard_ffi_i32(|| {
+        // SAFETY: Caller guarantees `ptr` is valid for shared read during this call.
+        let c = unsafe { &*ptr };
+        if town >= c.towns {
+            return ERIS_ERR_INVALID_TOWN;
+        }
+        let count = c
+            .state
+            .media
+            .active_in(town)
+            .iter()
+            .filter(|m| m.kind.is_interrupt() && m.sentiment.is_finite() && m.sentiment >= 0.0)
+            .count();
+        let count_u32 = u32::try_from(count).unwrap_or(u32::MAX);
+        // SAFETY: Caller guarantees `out_count` is writable for `u32` and non-overlapping;
+        // `write_unaligned` permits unaligned buffers.
+        unsafe { std::ptr::write_unaligned(out_count, count_u32) };
         ERIS_OK
     })
 }

@@ -41,7 +41,7 @@ fn acoustic_broadcast_layout_defaults_and_checksum_invariance() {
     let mut society = SocietyState::new(&graph, SupplyLedger::new(50_000, 20_000, 30_000, 200));
     let _ = society
         .report_incident(&graph, HostIncident::Crash { edge: 0, driver: 1, severity_u8: 2 }, None)
-        .unwrap();
+        .expect("crash incident on valid edge 0 must succeed");
     let before = society.state_checksum();
     assert_eq!(society.collect_acoustics(0, &mut ring), 1);
     assert_eq!(
@@ -69,42 +69,42 @@ fn society_incidents_priority_debunk_drain_mutation_and_reset_dedup() {
     let rumor_id = society
         .media
         .broadcast(0, MemeKind::Rumor, OutletKind::Eristagram, u32::MAX, "whisper by the pier")
-        .unwrap();
+        .expect("town 0 rumor broadcast must succeed");
     let ad_id = society
         .media
         .broadcast(0, MemeKind::ProductAd, OutletKind::Tv, u32::MAX, "MegaCola summer sale")
-        .unwrap();
+        .expect("town 0 product ad broadcast must succeed");
     let town1_alert = society
         .report_incident(&graph, HostIncident::Fire { edge: 1, severity_u8: 3 }, None)
-        .unwrap()
+        .expect("town 1 fire incident on valid edge 1 must succeed")
         .1
-        .unwrap();
+        .expect("town 1 fire incident must emit media alert");
 
     // All four physical incident classes into town 0.
     let crash_id = society
         .report_incident(&graph, HostIncident::Crash { edge: 0, driver: 7, severity_u8: 3 }, None)
-        .unwrap()
+        .expect("town 0 crash incident on valid edge 0 must succeed")
         .1
-        .unwrap();
+        .expect("town 0 crash incident must emit traffic alert");
     let block_id = society
         .report_incident(&graph, HostIncident::RoadBlock { edge: 2, severity_u8: 2 }, None)
-        .unwrap()
+        .expect("town 0 road block incident on valid edge 2 must succeed")
         .1
-        .unwrap();
+        .expect("town 0 road block incident must emit traffic alert");
     let supply_id = society
         .report_incident(
             &graph,
             HostIncident::SupplyShortage { town: 0, depot_edge: 4, deficit_units: 35 },
             None,
         )
-        .unwrap()
+        .expect("town 0 supply shortage incident on valid edge 4 must succeed")
         .1
-        .unwrap();
+        .expect("town 0 supply shortage incident must emit supply alert");
     let fire_id = society
         .report_incident(&graph, HostIncident::Fire { edge: 6, severity_u8: 3 }, None)
-        .unwrap()
+        .expect("town 0 fire incident on valid edge 6 must succeed")
         .1
-        .unwrap();
+        .expect("town 0 fire incident must emit news alert");
 
     let mut ring = AcousticRing::new();
     let n = society.collect_acoustics(0, &mut ring);
@@ -168,11 +168,11 @@ fn society_incidents_priority_debunk_drain_mutation_and_reset_dedup() {
     let mutated_ad_id = society
         .media
         .mutate(ad_id, "MegaCola roasted across town")
-        .unwrap();
+        .expect("mutating active product ad with distinct headline must succeed");
     let fresh_news_id = society
         .media
         .broadcast(0, MemeKind::News, OutletKind::Radio, 8, "Harbor siren test live")
-        .unwrap();
+        .expect("fresh town 0 harbor siren news broadcast must succeed");
     assert_eq!(society.collect_acoustics(0, &mut ring), 6);
     assert_eq!(
         ring.as_slice().iter().map(|p| p.meme_id).collect::<Vec<_>>(),
@@ -208,7 +208,7 @@ fn ring_saturation_priority_eviction_sanitization_and_dedup_wrap() {
         let id = society
             .media
             .broadcast(0, MemeKind::TrafficAlert, OutletKind::Radio, i as u32, format!("Alert {i}"))
-            .unwrap();
+            .expect("saturating ring with 32 unique traffic alerts must succeed");
         assert_eq!(id as usize, i + 1);
     }
     // TownMedia itself also rejects a rumor when full of interrupts.
@@ -349,22 +349,22 @@ fn bench_collect_acoustics_32_memes_1000_refreshes_under_2us() {
     // Populate a realistic 32-meme town mixing all incident alerts, debunked news, ads, culture, rumors.
     let _ = society
         .report_incident(&graph, HostIncident::Crash { edge: 0, driver: 1, severity_u8: 3 }, None)
-        .unwrap();
+        .expect("benchmark crash incident on valid edge 0 must succeed");
     let _ = society
         .report_incident(&graph, HostIncident::RoadBlock { edge: 1, severity_u8: 2 }, None)
-        .unwrap();
+        .expect("benchmark road block incident on valid edge 1 must succeed");
     let _ = society
         .report_incident(
             &graph,
             HostIncident::SupplyShortage { town: 0, depot_edge: 2, deficit_units: 20 },
             None,
         )
-        .unwrap();
+        .expect("benchmark supply shortage incident on valid edge 2 must succeed");
     let fire_id = society
         .report_incident(&graph, HostIncident::Fire { edge: 3, severity_u8: 3 }, None)
-        .unwrap()
+        .expect("benchmark fire incident on valid edge 3 must succeed")
         .1
-        .unwrap();
+        .expect("benchmark fire incident must emit news alert");
     assert!(society.media.apply_reality_check(fire_id, 1.0));
 
     for i in 4..MAX_ACTIVE_MEMES {
@@ -379,7 +379,7 @@ fn bench_collect_acoustics_32_memes_1000_refreshes_under_2us() {
         let id = society
             .media
             .broadcast(0, kind, outlet, i as u32, format!("Town bulletin #{i} — avenue status"))
-            .unwrap();
+            .expect("benchmark bulletin broadcast up to MAX_ACTIVE_MEMES must succeed");
         if i == 12 {
             assert!(society.media.apply_reality_check(id, 1.0));
         }

@@ -19,15 +19,17 @@
  *   `eris_cartridge_new()` or `eris_cartridge_create_v2()` must be released
  *   via `eris_cartridge_free()` at most once. Never pass a handle to `free()`
  *   or `delete`.
- * - **Panic firewall:** All v2 functions execute inside
+ * - **Panic firewall:** All v2 and v3 status-returning functions execute inside
  *   `catch_unwind(AssertUnwindSafe(...))` and return `ERIS_ERR_PANIC` rather
  *   than unwinding across `extern "C"`.
  * - **UTF-8 headline buffers:** `eris_cartridge_active_meme_headline()` writes
  *   raw UTF-8 bytes without guaranteeing a trailing NUL terminator. Always
  *   use `*out_len` as the authoritative byte length.
- * - **Alignment and aliasing:** `eris_culture_eval_8()` reads 8 `float` lanes
- *   using unaligned loads; `axes` and `weights` may be unaligned and may
- *   overlap (including pointing to the same array).
+ * - **Alignment and aliasing:** `eris_culture_eval_8()` reads 8 `float` lanes,
+ *   and `eris_dual_culture_eval_5()` / `eris_dual_culture_eval_traits()` read
+ *   the first 5 `float` lanes using unaligned loads (`read_unaligned`), so
+ *   callers may pass unaligned or overlapping buffers (and either an 8-float
+ *   `DualCultureField` buffer or a compact 5-float buffer for the v3 evals).
  */
 
 #ifndef FOREPLAY_ERIS_SOCIETY_H
@@ -47,7 +49,16 @@ extern "C" {
  *  `[danger, scarcity, status, humor, outrage, novelty, trust, local]`. */
 #define ERIS_CULTURE_AXES 8u
 
-/** @name Status codes (`int32_t`) returned by all v2 functions.
+/** Number of `float` channels in a town's 32-byte `DualCultureField` vector:
+ *  `[pos_interrupt, pos_ad, pos_rumor, pos_cultural, neg_backlash,
+ *    active_load, mean_freshness, interrupt_ratio]`. */
+#define ERIS_DUAL_CULTURE_LANES 8u
+
+/** Number of `float` trait-profile lanes consumed by `eris_dual_culture_eval_5()`:
+ *  `[interrupt_pull, ad_pull, rumor_pull, cultural_pull, backlash_gain]`. */
+#define ERIS_DUAL_PROFILE_LANES 5u
+
+/** @name Status codes (`int32_t`) returned by v2 and v3 functions.
  *  @{ */
 #define ERIS_OK                   0
 #define ERIS_ERR_NULL             (-1)
@@ -284,6 +295,85 @@ int32_t eris_cartridge_culture_field_for_town(
     const ErisCityCartridge *ptr,
     uint16_t town,
     float *out_axes);
+
+/* ==========================================================================
+ * v3 API (exact DualCultureField, inline traits eval, crowd acoustics, barge-in)
+ * ========================================================================== */
+
+/**
+ * Projects all active memes for `town` onto the 8-lane `DualCultureField`
+ * vector and writes them to `out_channels`:
+ * `[pos_interrupt, pos_ad, pos_rumor, pos_cultural, neg_backlash,
+ *   active_load, mean_freshness, interrupt_ratio]`.
+ *
+ * `out_channels` must point to writable storage for at least
+ * `ERIS_DUAL_CULTURE_LANES` (8) `float` values (32 bytes); unaligned buffers
+ * are allowed (implemented with `write_unaligned`).
+ * Returns `ERIS_OK`, `ERIS_ERR_NULL`, `ERIS_ERR_INVALID_TOWN`, or `ERIS_ERR_PANIC`.
+ */
+int32_t eris_cartridge_dual_culture_for_town(
+    const ErisCityCartridge *ptr,
+    uint16_t town,
+    float *out_channels);
+
+/**
+ * Zero-alloc, NaN-safe exact 5-lane `DualCultureField` dot product.
+ * Returns `0.0f` if either pointer is NULL.
+ *
+ * Reads only the first `ERIS_DUAL_PROFILE_LANES` (5) `float` channels from
+ * `channels`, so callers may soundly pass either a full `ERIS_DUAL_CULTURE_LANES`
+ * (8-float) buffer from `eris_cartridge_dual_culture_for_town()` or a compact
+ * `ERIS_DUAL_PROFILE_LANES` (5-float) buffer. `profile` must point to at least
+ * `ERIS_DUAL_PROFILE_LANES` (5) readable `float` values. Unaligned and
+ * overlapping pointers (including `channels == profile`) are allowed
+ * (implemented with `read_unaligned`).
+ */
+float eris_dual_culture_eval_5(const float *channels, const float *profile);
+
+/**
+ * Zero-alloc, NaN-safe inline `DualCultureField` evaluation directly from 4
+ * resident trait bytes (`0..=255`). Returns `0.0f` if `channels` is NULL.
+ *
+ * Reads only the first `ERIS_DUAL_PROFILE_LANES` (5) `float` channels from
+ * `channels`, so callers may soundly pass either an 8-float
+ * `DualCultureField` buffer or a compact 5-float buffer. Unaligned pointers
+ * are allowed (implemented with `read_unaligned`).
+ */
+float eris_dual_culture_eval_traits(
+    const float *channels,
+    uint8_t skepticism,
+    uint8_t social,
+    uint8_t status,
+    uint8_t impulsive);
+
+/**
+ * Writes the closed-loop crowd ambient noise floor (`ambient_db_spl`) for
+ * `town` given `total_people` and listener `distance_m` to `*out_ambient_db`.
+ *
+ * `distance_m` must be finite (non-finite values return `ERIS_ERR_INVALID_VALUE`).
+ * `out_ambient_db` may be unaligned (implemented with `write_unaligned`).
+ * Returns `ERIS_OK`, `ERIS_ERR_NULL`, `ERIS_ERR_INVALID_VALUE`,
+ * `ERIS_ERR_INVALID_TOWN`, or `ERIS_ERR_PANIC`.
+ */
+int32_t eris_cartridge_town_ambient_db(
+    const ErisCityCartridge *ptr,
+    uint16_t town,
+    uint32_t total_people,
+    float distance_m,
+    float *out_ambient_db);
+
+/**
+ * Writes the number of live, non-debunked breaking alerts (`barge_in`) active
+ * in `town` to `*out_count` (entries where `kind.is_interrupt()` and
+ * `sentiment` is finite and `>= 0.0`).
+ *
+ * `out_count` may be unaligned (implemented with `write_unaligned`).
+ * Returns `ERIS_OK`, `ERIS_ERR_NULL`, `ERIS_ERR_INVALID_TOWN`, or `ERIS_ERR_PANIC`.
+ */
+int32_t eris_cartridge_barge_in_count(
+    const ErisCityCartridge *ptr,
+    uint16_t town,
+    uint32_t *out_count);
 
 #ifdef __cplusplus
 } /* extern "C" */
