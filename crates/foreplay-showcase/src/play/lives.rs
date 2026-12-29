@@ -688,8 +688,8 @@ mod tests {
     /// where that is done; the workers work, some sit at the café, some talk, and nobody jumps.
     #[test]
     fn a_day_in_the_hill_town() {
-        // With the pots, lamps and trees of the real game in the way.
-        let scene = crate::scene::Scene::build();
+        // With the pots, lamps and trees of the real game in the way (Fernbank, matching test_layout).
+        let scene = crate::scene::Scene::build_level("fernbank-island");
         let lay = &scene.layout;
         IslandWorld::register_props(&scene.content.instanced);
         let world = IslandWorld::new(lay);

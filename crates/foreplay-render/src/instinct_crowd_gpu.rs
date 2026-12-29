@@ -404,6 +404,7 @@ pub struct InstinctCrowdGpuRunner {
     input_buffer: wgpu::Buffer,
     output_buffer: wgpu::Buffer,
     readback_buffer: wgpu::Buffer,
+    soa_scratch: Vec<f32>,
     /// Scratch buffers kept alive for the lifetime of the pre-built bind groups.
     _weights_buffer: wgpu::Buffer,
     _biases_buffer: wgpu::Buffer,
@@ -646,6 +647,7 @@ impl InstinctCrowdGpuRunner {
             input_buffer,
             output_buffer,
             readback_buffer,
+            soa_scratch: vec![0.0_f32; in_dim * agent_stride],
             _weights_buffer: weights_buffer,
             _biases_buffer: biases_buffer,
             _scales_buffer: scales_buffer,
@@ -672,6 +674,13 @@ impl InstinctCrowdGpuRunner {
     #[must_use]
     pub const fn format(&self) -> WeightFormat {
         self.format
+    }
+
+    /// Maximum agent capacity configured for this runner.
+    #[inline]
+    #[must_use]
+    pub const fn max_agents(&self) -> usize {
+        self.max_agents
     }
 
     /// Padded SoA agent stride (multiple of `64`).
@@ -712,6 +721,37 @@ impl InstinctCrowdGpuRunner {
             }
         }
         queue.write_buffer(&self.input_buffer, 0, &f32_slice_to_le_bytes(&soa));
+
+        let uniforms = [
+            LayerUniforms::for_layer(count, self.agent_stride, &self.layers[0], true, true),
+            LayerUniforms::for_layer(count, self.agent_stride, &self.layers[1], false, true),
+            LayerUniforms::for_layer(count, self.agent_stride, &self.layers[2], false, false),
+        ];
+        for (ub, u) in self.uniform_buffers.iter().zip(&uniforms) {
+            queue.write_buffer(ub, 0, &u.to_le_bytes());
+        }
+    }
+
+    /// Zero-allocation variant of [`Self::upload_inputs`] reusing an internal persistent
+    /// SoA staging buffer. On little-endian hosts this performs zero heap allocations per frame.
+    pub fn upload_inputs_reuse(&mut self, queue: &wgpu::Queue, inputs: &[[f32; INSTINCT_IN_DIM]]) {
+        let count = inputs.len().min(self.max_agents);
+        if count == 0 {
+            return;
+        }
+        for (agent, inp) in inputs.iter().take(count).enumerate() {
+            for (feat, &v) in inp.iter().enumerate() {
+                self.soa_scratch[feat * self.agent_stride + agent] = v;
+            }
+        }
+        #[cfg(target_endian = "little")]
+        queue.write_buffer(&self.input_buffer, 0, bytemuck::cast_slice(&self.soa_scratch));
+        #[cfg(not(target_endian = "little"))]
+        queue.write_buffer(
+            &self.input_buffer,
+            0,
+            &f32_slice_to_le_bytes(&self.soa_scratch),
+        );
 
         let uniforms = [
             LayerUniforms::for_layer(count, self.agent_stride, &self.layers[0], true, true),

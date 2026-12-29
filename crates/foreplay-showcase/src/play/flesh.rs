@@ -13,6 +13,8 @@ use std::sync::{Mutex, mpsc};
 #[cfg(feature = "gpu-flesh")]
 use foreplay_anatomy::pose::{Affine, affine_mul};
 #[cfg(feature = "gpu-flesh")]
+use foreplay_people::flesh_lod::FleshLodPlan;
+#[cfg(feature = "gpu-flesh")]
 use foreplay_people::{
     JiggleControls, ModalJiggle, MuscleState, ResidentFleshBatchGpu, ResidentFrame,
 };
@@ -267,15 +269,9 @@ impl GameFleshBatch {
         Ok((device, queue, Self { inner, world_mats: Vec::new() }))
     }
 
-    /// Transforms each laid pose's bone affines via rigid `model * bone_mat`
-    /// into world space and dispatches [`ResidentFleshBatchGpu::step_mats`]
-    /// with zero CPU `person.skin()` and zero readback.
-    pub fn step_laid(
+    fn prepare_world_mats(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
         frames: &[(&Laid, Mat4, BodyMotion, JiggleControls, Option<&[MuscleState]>)],
-        dt: f32,
     ) {
         let total_bones: usize = frames.iter().map(|f| f.0.mats.len()).sum();
         self.world_mats.clear();
@@ -291,6 +287,19 @@ impl GameFleshBatch {
                 self.world_mats.push(affine_mul(&row, m));
             }
         }
+    }
+
+    /// Transforms each laid pose's bone affines via rigid `model * bone_mat`
+    /// into world space and dispatches [`ResidentFleshBatchGpu::step_mats`]
+    /// with zero CPU `person.skin()` and zero readback.
+    pub fn step_laid(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frames: &[(&Laid, Mat4, BodyMotion, JiggleControls, Option<&[MuscleState]>)],
+        dt: f32,
+    ) {
+        self.prepare_world_mats(frames);
         let mut offset = 0usize;
         let mut res_frames = Vec::with_capacity(frames.len());
         for (laid, _, motion, controls, states) in frames {
@@ -304,6 +313,33 @@ impl GameFleshBatch {
             offset += len;
         }
         self.inner.step_mats(device, queue, &res_frames, dt);
+    }
+
+    /// Transforms each laid pose's bone affines via rigid `model * bone_mat`
+    /// into world space and dispatches [`ResidentFleshBatchGpu::step_mats_lod`]
+    /// with per-person M4 crowd LOD plans (`Hero240Hz` / `Mid60HzNoHang` / `SleepSkip`).
+    pub fn step_laid_lod(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frames: &[(&Laid, Mat4, BodyMotion, JiggleControls, Option<&[MuscleState]>)],
+        lod_plans: &[FleshLodPlan],
+        dt: f32,
+    ) {
+        self.prepare_world_mats(frames);
+        let mut offset = 0usize;
+        let mut res_frames = Vec::with_capacity(frames.len());
+        for (laid, _, motion, controls, states) in frames {
+            let len = laid.mats.len();
+            res_frames.push(ResidentFrame {
+                mats: &self.world_mats[offset..offset + len],
+                states: *states,
+                motion: *motion,
+                controls: *controls,
+            });
+            offset += len;
+        }
+        self.inner.step_mats_lod(device, queue, &res_frames, lod_plans, dt);
     }
 
     /// GPU-resident skinned and deformed output positions (`vec4<f32>` per vertex).
@@ -338,6 +374,7 @@ mod tests;
 mod gpu_tests {
     use super::*;
     use bevy_math::Quat;
+    use foreplay_people::flesh_lod::LodTier;
     use foreplay_people::{Jiggle, Motion, PersonRecipe};
 
     #[test]
@@ -365,8 +402,8 @@ mod gpu_tests {
         assert!(batch.vrest_bytes() > 0);
         let upload = batch.upload_bytes_per_frame();
         assert!(
-            upload < 200_000,
-            "expected < 200 KB/frame upload for 2 people, got {upload} B"
+            upload < 20_000,
+            "expected DualBone16 upload < 20 KB/frame for 2 people, got {upload} B"
         );
 
         let pose_mats = [0usize, 1].map(|k| {
@@ -421,5 +458,56 @@ mod gpu_tests {
                 "person {k} max pose mismatch {max_err_mm:.4} mm >= 2.0 mm"
             );
         }
+
+        // Exercise `step_laid_lod` with Mid60HzNoHang (person 0) + SleepSkip moving sleeper (person 1).
+        let mean_x = |slice: &[[f32; 3]]| -> f32 {
+            (slice.iter().map(|p| f64::from(p[0])).sum::<f64>() / slice.len().max(1) as f64) as f32
+        };
+        let x_start = mean_x(&gpu_pos[nv..2 * nv]);
+        let lod_ctrl = modals[0].controls;
+        let lod_plans = [
+            FleshLodPlan {
+                tier: LodTier::Mid60HzNoHang,
+                tick_hz: 60.0,
+                run_hang: false,
+                step_this_frame: true,
+            },
+            FleshLodPlan {
+                tier: LodTier::SleepSkip,
+                tick_hz: 0.0,
+                run_hang: false,
+                step_this_frame: false,
+            },
+        ];
+        for step in 1..=10usize {
+            let dx = 0.05 * step as f32;
+            let m0 = Mat4::from_rotation_translation(
+                Quat::from_rotation_y(0.6),
+                Vec3::new(1.5 + dx, 0.0, -2.0),
+            );
+            let m1 = Mat4::from_rotation_translation(
+                Quat::from_rotation_y(-1.1),
+                Vec3::new(-3.0 + dx, 0.5, 4.0),
+            );
+            let lod_frames = [
+                (&laid[0], m0, BodyMotion::default(), lod_ctrl, None),
+                (&laid[1], m1, BodyMotion::default(), lod_ctrl, None),
+            ];
+            batch.step_laid_lod(&device, &queue, &lod_frames, &lod_plans, 1.0 / 60.0);
+        }
+        batch
+            .inner
+            .read_positions(&device, &queue, &mut gpu_pos)
+            .expect("read_positions after step_laid_lod");
+        assert!(
+            gpu_pos.iter().all(|p| p.iter().all(|c| c.is_finite())),
+            "non-finite positions after step_laid_lod"
+        );
+        let x_end = mean_x(&gpu_pos[nv..2 * nv]);
+        assert!(
+            ((x_end - x_start) - 0.50).abs() < 0.05,
+            "moving sleeper did not follow shifted model in step_laid_lod: dx={:.4} m",
+            x_end - x_start
+        );
     }
 }
