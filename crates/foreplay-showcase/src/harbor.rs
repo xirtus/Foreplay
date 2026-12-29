@@ -282,6 +282,17 @@ pub fn build(lay: &Layout) -> Content {
     build_inner(lay).0
 }
 
+pub(crate) type Volumes = Vec<(Vec<Vec2>, f32, f32)>;
+
+/// The play world needs the top of each building. Measure it while this exact mesh and its
+/// foundations are in hand, before the scene merges it with town, trees, boats and cave rock.
+pub(crate) fn build_for_scene(lay: &Layout) -> Content {
+    let (content, stats) = build_inner(lay);
+    let volumes = mesh_volumes(lay, &content.opaque, stats.foundations);
+    let _ = lay.harbor_volumes.set((crate::scene::district_key(lay), volumes));
+    content
+}
+
 fn build_inner(lay: &Layout) -> (Content, Stats) {
     let mut b = B::new();
     let mut occ: Vec<(Vec2, f32)> = Vec::new();
@@ -1209,19 +1220,28 @@ fn surf_beach(b: &mut B, lay: &Layout) {
 /// footprint polygon (xz, convex) with its foundation bottom and the highest
 /// built point inside it, read back from the built mesh. The lookout tower
 /// and the spire are left out (open frames the play world models itself).
-/// Builds the harbour content once, so call it at load time.
+/// A standalone or edited layout falls back to the same measurement from a fresh build.
 pub fn building_volumes(lay: &Layout) -> Vec<(Vec<Vec2>, f32, f32)> {
+    if let Some((key, volumes)) = lay.harbor_volumes.get() {
+        if *key == crate::scene::district_key(lay) {
+            return volumes.clone();
+        }
+    }
     let (c, st) = build_inner(lay);
+    mesh_volumes(lay, &c.opaque, st.foundations)
+}
+
+pub(crate) fn mesh_volumes(lay: &Layout, opaque: &Mesh, foundations: Vec<(Vec<Vec2>, f32)>) -> Volumes {
     // bucket opaque vertices on a 4 m grid for the top read-back
     const CELL_M: f32 = 4.0;
     let key = |x: f32, z: f32| ((x / CELL_M).floor() as i32, (z / CELL_M).floor() as i32);
     let mut grid: std::collections::HashMap<(i32, i32), f32> = std::collections::HashMap::new();
-    for v in &c.opaque.vertices {
+    for v in &opaque.vertices {
         let e = grid.entry(key(v.pos[0], v.pos[2])).or_insert(f32::MIN);
         *e = e.max(v.pos[1]);
     }
     let open_frames = [v2(lay.lookout), v2(lay.spire)];
-    st.foundations
+    foundations
         .into_iter()
         .filter(|(pts, _)| {
             let c = pts.iter().copied().sum::<Vec2>() / pts.len().max(1) as f32;

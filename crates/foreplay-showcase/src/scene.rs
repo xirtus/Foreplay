@@ -2,6 +2,7 @@
 //! inland water (lake, plunge pool, river) and the waterfall curtains.
 
 mod city;
+pub(crate) use city::site_key as district_key;
 
 use crate::layout::{Layout, LAKE_LEVEL, POOL_LEVEL};
 use crate::mesh::{Content, Mesh, Vertex};
@@ -42,7 +43,7 @@ impl Scene {
         // the parts know nothing of each other; plain threads, as some wait for a lock while others
         // share their work out
         type Part = fn(&Layout) -> Content;
-        let parts: [(&str, Part); 4] = [("town", crate::town::build), ("harbour", crate::harbor::build), ("marine", crate::marine::build), ("vegetation", crate::vegetation::build)];
+        let parts: [(&str, Part); 4] = [("town", crate::town::build), ("harbour", crate::harbor::build_for_scene), ("marine", crate::marine::build), ("vegetation", crate::vegetation::build)];
         std::thread::scope(|s| {
             let part = |name: &str| std::thread::Builder::new().name(name.into()).stack_size(8 << 20);
             let caves = part("caves").spawn_scoped(s, || crate::cave::IslandCave::all(&layout)).expect("a thread");
@@ -51,7 +52,7 @@ impl Scene {
                 let city = city.as_ref();
                 let run = move || {
                     let made = match city {
-                        Some(city) => city.content(name, || make(layout)),
+                        Some(city) => city.content(name, layout, || make(layout)),
                         None => make(layout),
                     };
                     crate::load_log::note(&format!("[scene] {name} {:?}", t.elapsed()));

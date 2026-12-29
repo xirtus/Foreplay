@@ -204,6 +204,8 @@ impl Grid<f32> {
 }
 
 pub struct Layout {
+    /// Exact collision readback from this scene's untransformed harbour mesh and site revision.
+    pub(crate) harbor_volumes: std::sync::OnceLock<(u64, crate::harbor::Volumes)>,
     /// Optional local offline-fitted PBR replacement for the natural rock layer.
     pub(crate) fitted_rock: Option<std::path::PathBuf>,
     /// Photometric references used by the Kotor film stage.
@@ -593,6 +595,7 @@ impl Layout {
         };
 
         Self {
+            harbor_volumes: std::sync::OnceLock::new(),
             fitted_rock: None,
             film_materials: None,
             height,

@@ -5,6 +5,7 @@
 
 use crate::cave::file;
 use crate::cooked;
+use crate::harbor::Volumes;
 use crate::layout::Layout;
 use crate::mesh::{Content, Instance, InstancedSet, Mesh, Vertex};
 use bevy_math::{Vec2, Vec3};
@@ -15,6 +16,7 @@ use std::path::Path;
 const MAX_VERTICES: usize = 1024 << 20;
 const MAX_INDICES: usize = 256 << 20;
 const MAX_DETAIL: usize = 256 << 20;
+const MAX_HULLS: usize = 4 << 20;
 
 pub(super) struct City {
     dir: std::path::PathBuf,
@@ -41,7 +43,12 @@ impl City {
         })
     }
 
-    pub(super) fn content(&self, part: &str, make: impl FnOnce() -> Content) -> Content {
+    pub(super) fn content(
+        &self,
+        part: &str,
+        layout: &Layout,
+        make: impl FnOnce() -> Content,
+    ) -> Content {
         let district = match (self.trail, part) {
             (true, "town") => "trail-town",
             (true, "harbour") => "trail-harbour",
@@ -49,7 +56,24 @@ impl City {
             (false, "harbour") => "fernbank-harbour",
             _ => return make(),
         };
-        if let Some(found) = read(&self.dir, district, self.key) {
+        let hulls = format!("{district}-hulls-");
+        let restore = || {
+            // A harbour hit includes both the visual buffers and their matching collision
+            // readback. A damaged or missing member rebuilds them together.
+            let volumes = if part == "harbour" {
+                Some(decode_volumes(&cooked::load(
+                    &self.dir, &hulls, self.key, MAX_HULLS,
+                )?)?)
+            } else {
+                None
+            };
+            let found = read(&self.dir, district, self.key)?;
+            if let Some(volumes) = volumes {
+                layout.harbor_volumes.set((self.key, volumes)).ok()?;
+            }
+            Some(found)
+        };
+        if let Some(found) = restore() {
             crate::load_log::note(&format!(
                 "[city] {district} restored ({} opaque triangles)",
                 found.opaque.triangle_count()
@@ -57,7 +81,22 @@ impl City {
             return found;
         }
         let made = make();
-        match write(&self.dir, district, self.key, &made) {
+        let keep = || {
+            let mut bytes = 0;
+            if part == "harbour" {
+                let Some((key, volumes)) = layout.harbor_volumes.get() else {
+                    return Err(std::io::Error::other("missing harbour measurements"));
+                };
+                let data = encode_volumes(volumes);
+                if *key != self.key || data.len() > MAX_HULLS {
+                    return Err(std::io::Error::other("unmatched harbour measurements"));
+                }
+                cooked::store(&self.dir, &hulls, self.key, &data)?;
+                bytes += data.len();
+            }
+            write(&self.dir, district, self.key, &made).map(|n| bytes + n)
+        };
+        match keep() {
             Ok(n) => crate::load_log::note(&format!("[city] {district} cooked ({n} bytes)")),
             Err(e) => crate::load_log::note(&format!("[city] {district} not kept: {e}")),
         }
@@ -67,7 +106,7 @@ impl City {
 
 /// The builders see the final ground, including roads, clinic and railway
 /// cuts. Key that exact revision in addition to the generators themselves.
-fn site_key(lay: &Layout) -> u64 {
+pub(crate) fn site_key(lay: &Layout) -> u64 {
     let mut key = file::hash(0, env!("FP_CITY_COOK_ID").as_bytes());
     key = file::hash(key, include_bytes!("city.rs"));
     key = file::hash(key, bytemuck::cast_slice(&lay.height.data));
@@ -124,6 +163,46 @@ fn read(dir: &Path, district: &str, key: u64) -> Option<Content> {
         cooked::load_pod::<Vertex>(dir, &format!("{district}-vertices-"), key, MAX_VERTICES)?;
     let indices = cooked::load_pod::<u32>(dir, &format!("{district}-indices-"), key, MAX_INDICES)?;
     decode_detail(&detail, Mesh { vertices, indices })
+}
+
+fn encode_volumes(volumes: &Volumes) -> Vec<u8> {
+    let mut data = Vec::new();
+    data.extend_from_slice(&(volumes.len() as u64).to_le_bytes());
+    for (points, bottom, top) in volumes {
+        data.extend_from_slice(&(points.len() as u64).to_le_bytes());
+        data.extend_from_slice(&bottom.to_le_bytes());
+        data.extend_from_slice(&top.to_le_bytes());
+        for p in points {
+            data.extend_from_slice(&p.x.to_le_bytes());
+            data.extend_from_slice(&p.y.to_le_bytes());
+        }
+    }
+    data
+}
+
+fn decode_volumes(data: &[u8]) -> Option<Volumes> {
+    let mut r = Reader(data);
+    let mut volumes = Vec::new();
+    for _ in 0..r.count()? {
+        let count = r.count()?;
+        let bottom = f32::from_le_bytes(r.take(4)?.try_into().ok()?);
+        let top = f32::from_le_bytes(r.take(4)?.try_into().ok()?);
+        if !bottom.is_finite() || !top.is_finite() || top < bottom || count < 3 {
+            return None;
+        }
+        let bytes = r.take(count.checked_mul(8)?)?;
+        let mut points = Vec::with_capacity(count);
+        for b in bytes.chunks_exact(8) {
+            let x = f32::from_le_bytes(b[..4].try_into().ok()?);
+            let y = f32::from_le_bytes(b[4..].try_into().ok()?);
+            if !x.is_finite() || !y.is_finite() {
+                return None;
+            }
+            points.push(Vec2::new(x, y));
+        }
+        volumes.push((points, bottom, top));
+    }
+    r.0.is_empty().then_some(volumes)
 }
 
 fn encode_detail(c: &Content) -> Vec<u8> {
@@ -345,6 +424,50 @@ mod tests {
         )
         .unwrap();
         assert!(read(&tmp, "trail-town", 17).is_none());
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn restored_harbour_collisions_match_direct_mesh_readback_on_both_maps() {
+        let tmp = std::env::temp_dir().join(format!("fp-harbour-hulls-{}", std::process::id()));
+        let mut built = fixture();
+        built.opaque.vertices[0].pos = [21.0, 13.5, 23.0];
+        built.opaque.vertices[1].pos = [22.0, 12.0, 23.0];
+        built.opaque.vertices[2].pos = [11.0, 31.0, 22.0];
+        let corners = vec![
+            Vec2::new(20.0, 21.0),
+            Vec2::new(22.0, 21.0),
+            Vec2::new(22.0, 23.0),
+        ];
+        let foundations = vec![(corners.clone(), -0.75), (vec![Vec2::ZERO; 3], -1.0)];
+        for trail in [false, true] {
+            let lay = Layout::with_grid(16, 8, 1.0);
+            let city = City {
+                dir: tmp.clone(),
+                key: site_key(&lay),
+                trail,
+            };
+            let measured = crate::harbor::mesh_volumes(&lay, &built.opaque, foundations.clone());
+            assert_eq!(measured, vec![(corners.clone(), -0.75, 13.5)]);
+            let data = encode_volumes(&measured);
+            for end in 0..data.len() {
+                assert!(decode_volumes(&data[..end]).is_none());
+            }
+            city.content("harbour", &lay, || {
+                lay.harbor_volumes
+                    .set((city.key, measured.clone()))
+                    .unwrap();
+                Content {
+                    opaque: built.opaque.clone(),
+                    ..fixture()
+                }
+            });
+            let back = Layout::with_grid(16, 8, 1.0);
+            let cached = city.content("harbour", &back, || panic!("unexpected recook"));
+            let direct = crate::harbor::mesh_volumes(&back, &cached.opaque, foundations.clone());
+            assert_eq!(crate::harbor::building_volumes(&back), direct);
+            assert_eq!(encode_volumes(&direct), data);
+        }
         std::fs::remove_dir_all(tmp).unwrap();
     }
 
