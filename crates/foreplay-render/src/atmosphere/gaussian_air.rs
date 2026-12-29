@@ -7,6 +7,12 @@ use bytemuck::{Pod, Zeroable};
 use foreplay_core::causal_field::GaussianKernel3;
 
 use super::AtmosphereState;
+use crate::rays_house::backend::{MAX_DISPATCH_WORKGROUPS_PER_AXIS, compute_2d_dispatch_dims};
+
+/// Maximum rays fitting in a 2D `@workgroup_size(64, 1, 1)` dispatch without
+/// exceeding `65,535` workgroups per axis or wrapping `u32` flattened indices.
+const MAX_AIR_DISPATCH_RAYS: u32 =
+    ((u32::MAX / 64) / MAX_DISPATCH_WORKGROUPS_PER_AXIS) * MAX_DISPATCH_WORKGROUPS_PER_AXIS * 64;
 
 /// Support radius in standard deviations used for sparse ray-ellipsoid culling and exact
 /// `t_max` opaque clipping, matching [`GaussianKernel3::weight_within_three_sigma`].
@@ -1225,24 +1231,37 @@ fn clip_and_integrate_packet(pkt: GaussianAirPacketGpu, origin: vec3<f32>, dir: 
     return ClipResult(1u, t0 + 0.5 * length_m, tau, 0.0);
 }
 
-fn cmp_vec4(a: vec4<f32>, b: vec4<f32>) -> i32 {
-    if (a.x != b.x) { return select(1, -1, a.x < b.x); }
-    if (a.y != b.y) { return select(1, -1, a.y < b.y); }
-    if (a.z != b.z) { return select(1, -1, a.z < b.z); }
-    if (a.w != b.w) { return select(1, -1, a.w < b.w); }
+fn total_ord_key_f32(x: f32) -> i32 {
+    let bits = bitcast<i32>(x);
+    let mask = i32(bitcast<u32>(bits >> 31u) >> 1u);
+    return bits ^ mask;
+}
+
+fn cmp_f32_total(a: f32, b: f32) -> i32 {
+    let ka = total_ord_key_f32(a);
+    let kb = total_ord_key_f32(b);
+    if (ka != kb) { return select(1, -1, ka < kb); }
     return 0;
 }
 
+fn cmp_vec4(a: vec4<f32>, b: vec4<f32>) -> i32 {
+    var o = cmp_f32_total(a.x, b.x);
+    if (o != 0) { return o; }
+    o = cmp_f32_total(a.y, b.y);
+    if (o != 0) { return o; }
+    o = cmp_f32_total(a.z, b.z);
+    if (o != 0) { return o; }
+    return cmp_f32_total(a.w, b.w);
+}
+
 fn cmp_packet_hit(a: PacketHit, b: PacketHit) -> i32 {
-    if (a.t_mid != b.t_mid) {
-        return select(1, -1, a.t_mid < b.t_mid);
-    }
-    if (a.optical_depth != b.optical_depth) {
-        return select(1, -1, a.optical_depth < b.optical_depth);
-    }
+    var o = cmp_f32_total(a.t_mid, b.t_mid);
+    if (o != 0) { return o; }
+    o = cmp_f32_total(a.optical_depth, b.optical_depth);
+    if (o != 0) { return o; }
     let pa = packets[a.packet_idx];
     let pb = packets[b.packet_idx];
-    var o = cmp_vec4(pa.center_extinction, pb.center_extinction);
+    o = cmp_vec4(pa.center_extinction, pb.center_extinction);
     if (o != 0) { return o; }
     o = cmp_vec4(pa.inv_sigma_anisotropy, pb.inv_sigma_anisotropy);
     if (o != 0) { return o; }
@@ -1252,10 +1271,16 @@ fn cmp_packet_hit(a: PacketHit, b: PacketHit) -> i32 {
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_gaussian_air_eval(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let ray_idx = gid.x;
+fn cs_gaussian_air_eval(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wg: vec3<u32>,
+) {
+    let ray_idx = gid.y * (num_wg.x * 64u) + gid.x;
     let ray_count = u.counts.x;
-    if (ray_idx >= ray_count || ray_idx >= arrayLength(&rays)) {
+    if (ray_idx >= ray_count
+        || ray_idx >= arrayLength(&rays)
+        || ray_idx >= arrayLength(&out_transmittance)
+        || ray_idx >= arrayLength(&out_inscatter)) {
         return;
     }
     let packet_count = min(u.counts.y, arrayLength(&packets));
@@ -1289,11 +1314,9 @@ fn cs_gaussian_air_eval(@builtin(global_invocation_id) gid: vec3<u32>) {
     var prev_cursor = PacketHit(0.0, 0.0, 0u);
     var prev_eq_consumed: u32 = 0u;
     var done: bool = false;
+    let max_rounds = (packet_count + MAX_SORTED_HITS - 1u) / MAX_SORTED_HITS;
 
-    loop {
-        if (done) {
-            break;
-        }
+    for (var round: u32 = 0u; round < max_rounds && !done; round = round + 1u) {
         var hit_count: u32 = 0u;
         var overflow: bool = false;
         var skipped_eq: u32 = 0u;
@@ -1401,6 +1424,707 @@ fn cs_gaussian_air_eval(@builtin(global_invocation_id) gid: vec3<u32>) {
     out_inscatter[ray_idx] = vec4<f32>(inscatter, 0.0);
 }
 "#;
+
+/// Hardware GPU timestamp summary for [`GaussianAirGpuRunner::benchmark_gpu_ms`].
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GaussianAirGpuTiming {
+    pub min_ms: f64,
+    pub p50_ms: f64,
+    pub p99_ms: f64,
+    pub vram_mib: f64,
+}
+
+/// Live `wgpu 30` zero-readback GPU compute runner compiling [`GAUSSIAN_AIR_WGSL`] directly.
+///
+/// Pre-allocates all uniform, storage, output, and optional hardware timestamp query buffers in
+/// [`Self::new`] so steady-state frame uploads and dispatches perform zero GPU buffer allocations
+/// and zero CPU readbacks. Downstream passes composite directly from
+/// [`Self::output_buffer`] (in-scattering) and [`Self::transmittance_output_buffer`].
+#[allow(dead_code)]
+pub struct GaussianAirGpuRunner {
+    max_packets: u32,
+    max_rays: u32,
+    active_packets: u32,
+    active_rays: u32,
+    pipeline: wgpu::ComputePipeline,
+    bind_group: wgpu::BindGroup,
+    uniform_buf: wgpu::Buffer,
+    packet_buf: wgpu::Buffer,
+    ray_buf: wgpu::Buffer,
+    out_transmittance_buf: wgpu::Buffer,
+    out_inscatter_buf: wgpu::Buffer,
+    timing_queries: Option<wgpu::QuerySet>,
+    timing_resolve: Option<wgpu::Buffer>,
+    timing_staging: Option<wgpu::Buffer>,
+    resident_vram_bytes: u64,
+}
+
+impl std::fmt::Debug for GaussianAirGpuRunner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GaussianAirGpuRunner")
+            .field("max_packets", &self.max_packets)
+            .field("max_rays", &self.max_rays)
+            .field("active_packets", &self.active_packets)
+            .field("active_rays", &self.active_rays)
+            .field("has_timestamp_queries", &self.has_timestamp_queries())
+            .field("resident_vram_bytes", &self.resident_vram_bytes)
+            .finish()
+    }
+}
+
+#[allow(dead_code)]
+impl GaussianAirGpuRunner {
+    /// Compile [`GAUSSIAN_AIR_WGSL`] and pre-allocate all resident GPU buffers for up to
+    /// `max_packets` Gaussian air packets and `max_rays` evaluation rays.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, max_packets: u32, max_rays: u32) -> Self {
+        let max_packets = max_packets.max(1);
+        let max_rays = max_rays.max(1);
+        assert!(
+            max_rays <= MAX_AIR_DISPATCH_RAYS,
+            "max_rays {max_rays} exceeds 2D dispatch capacity {MAX_AIR_DISPATCH_RAYS}"
+        );
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gaussian_air_gpu_runner_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(GAUSSIAN_AIR_WGSL.into()),
+        });
+
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gaussian_air_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: std::num::NonZeroU64::new(
+                            std::mem::size_of::<GaussianAirUniforms>() as u64,
+                        ),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("gaussian_air_pipeline_layout"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("gaussian_air_eval_pipeline"),
+            layout: Some(&pipeline_layout),
+            module: &shader,
+            entry_point: Some("cs_gaussian_air_eval"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let uniform_bytes = std::mem::size_of::<GaussianAirUniforms>() as u64;
+        let packet_bytes = u64::from(max_packets) * std::mem::size_of::<GaussianAirPacketGpu>() as u64;
+        let ray_bytes = u64::from(max_rays) * std::mem::size_of::<GaussianAirRayGpu>() as u64;
+        let out_bytes = u64::from(max_rays) * std::mem::size_of::<[f32; 4]>() as u64;
+
+        let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_uniforms"),
+            size: uniform_bytes,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let packet_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_packets"),
+            size: packet_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ray_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_rays"),
+            size: ray_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let out_transmittance_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_out_transmittance"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let out_inscatter_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_out_inscatter"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gaussian_air_bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: packet_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: ray_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: out_transmittance_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: out_inscatter_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (timing_queries, timing_resolve, timing_staging, timing_bytes) = if has_ts {
+            let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("gaussian_air_timing_queries"),
+                ty: wgpu::QueryType::Timestamp,
+                count: 2,
+            });
+            let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gaussian_air_timing_resolve"),
+                size: 256,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gaussian_air_timing_staging"),
+                size: 16,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            (Some(qs), Some(resolve), Some(staging), 256 + 16)
+        } else {
+            (None, None, None, 0)
+        };
+
+        let resident_vram_bytes =
+            uniform_bytes + packet_bytes + ray_bytes + out_bytes * 2 + timing_bytes;
+
+        Self {
+            max_packets,
+            max_rays,
+            active_packets: 0,
+            active_rays: 0,
+            pipeline,
+            bind_group,
+            uniform_buf,
+            packet_buf,
+            ray_buf,
+            out_transmittance_buf,
+            out_inscatter_buf,
+            timing_queries,
+            timing_resolve,
+            timing_staging,
+            resident_vram_bytes,
+        }
+    }
+
+    #[must_use]
+    pub fn max_packets(&self) -> u32 {
+        self.max_packets
+    }
+
+    #[must_use]
+    pub fn max_rays(&self) -> u32 {
+        self.max_rays
+    }
+
+    #[must_use]
+    pub fn active_packets(&self) -> u32 {
+        self.active_packets
+    }
+
+    #[must_use]
+    pub fn active_rays(&self) -> u32 {
+        self.active_rays
+    }
+
+    #[must_use]
+    pub fn has_timestamp_queries(&self) -> bool {
+        self.timing_queries.is_some()
+    }
+
+    #[must_use]
+    pub fn resident_vram_bytes(&self) -> u64 {
+        self.resident_vram_bytes
+    }
+
+    /// Resident GPU storage buffer (`array<vec4<f32>>`) holding per-ray linear RGB in-scattering
+    /// radiance for zero-readback downstream compositing.
+    #[must_use]
+    pub fn output_buffer(&self) -> &wgpu::Buffer {
+        &self.out_inscatter_buf
+    }
+
+    /// Resident GPU storage buffer (`array<vec4<f32>>`) holding per-ray linear RGB in-scattering.
+    #[must_use]
+    pub fn inscatter_output_buffer(&self) -> &wgpu::Buffer {
+        &self.out_inscatter_buf
+    }
+
+    /// Resident GPU storage buffer (`array<vec4<f32>>`) holding per-ray RGB transmittance in
+    /// `[0.0, 1.0]` for zero-readback Beer–Lambert scene compositing.
+    #[must_use]
+    pub fn transmittance_output_buffer(&self) -> &wgpu::Buffer {
+        &self.out_transmittance_buf
+    }
+
+    /// Upload packets into the pre-allocated storage buffer (clamped to `max_packets`).
+    pub fn upload_packets(&mut self, queue: &wgpu::Queue, packets: &[GaussianAirPacketGpu]) -> u32 {
+        let count = packets.len().min(self.max_packets as usize);
+        if count > 0 {
+            queue.write_buffer(&self.packet_buf, 0, bytemuck::cast_slice(&packets[..count]));
+        }
+        self.active_packets = count as u32;
+        self.active_packets
+    }
+
+    /// Upload rays into the pre-allocated storage buffer (clamped to `max_rays`).
+    pub fn upload_rays(&mut self, queue: &wgpu::Queue, rays: &[GaussianAirRayGpu]) -> u32 {
+        let count = rays.len().min(self.max_rays as usize);
+        if count > 0 {
+            queue.write_buffer(&self.ray_buf, 0, bytemuck::cast_slice(&rays[..count]));
+        }
+        self.active_rays = count as u32;
+        self.active_rays
+    }
+
+    /// Upload packed [`GaussianAirUniforms`] into the pre-allocated uniform buffer.
+    pub fn upload_uniforms(&self, queue: &wgpu::Queue, uniforms: &GaussianAirUniforms) {
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(uniforms));
+    }
+
+    /// Upload packets, rays, and light uniforms in one zero-allocation frame preparation step.
+    pub fn prepare_frame(
+        &mut self,
+        queue: &wgpu::Queue,
+        packets: &[GaussianAirPacketGpu],
+        rays: &[GaussianAirRayGpu],
+        light: GaussianAirLight,
+    ) -> u32 {
+        let active_packets = self.upload_packets(queue, packets);
+        let active_rays = self.upload_rays(queue, rays);
+        let uniforms = GaussianAirUniforms::from_light(light, active_rays, active_packets);
+        self.upload_uniforms(queue, &uniforms);
+        active_rays
+    }
+
+    fn encode_pass_internal(&self, encoder: &mut wgpu::CommandEncoder, ray_count: u32, timed: bool) {
+        let active = ray_count.min(self.max_rays);
+        if active == 0 {
+            return;
+        }
+        let (wg_x, wg_y) = compute_2d_dispatch_dims(active, 64);
+        assert!(
+            wg_x <= MAX_DISPATCH_WORKGROUPS_PER_AXIS && wg_y <= MAX_DISPATCH_WORKGROUPS_PER_AXIS,
+            "dispatch ({wg_x}, {wg_y}) exceeds per-axis limit {MAX_DISPATCH_WORKGROUPS_PER_AXIS}"
+        );
+        let qs = if timed {
+            self.timing_queries.as_ref()
+        } else {
+            None
+        };
+        let timestamp_writes = qs.map(|query_set| wgpu::ComputePassTimestampWrites {
+            query_set,
+            beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: Some(1),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("gaussian_air_eval_pass"),
+                timestamp_writes,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
+        }
+        if let (Some(query_set), Some(resolve), Some(staging)) = (
+            qs,
+            self.timing_resolve.as_ref(),
+            self.timing_staging.as_ref(),
+        ) {
+            encoder.resolve_query_set(query_set, 0..2, resolve, 0);
+            encoder.copy_buffer_to_buffer(resolve, 0, staging, 0, 16);
+        }
+    }
+
+    /// Record the zero-readback Gaussian air evaluation compute pass into `encoder`.
+    pub fn encode_pass(&self, encoder: &mut wgpu::CommandEncoder, ray_count: u32) {
+        self.encode_pass_internal(encoder, ray_count, false);
+    }
+
+    /// Submit one zero-readback dispatch using the currently prepared buffers.
+    pub fn dispatch(&self, device: &wgpu::Device, queue: &wgpu::Queue, ray_count: u32) {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gaussian_air_dispatch"),
+        });
+        self.encode_pass(&mut encoder, ray_count);
+        queue.submit(std::iter::once(encoder.finish()));
+    }
+
+    /// Submit one dispatch and return hardware GPU pass time in milliseconds when
+    /// `TIMESTAMP_QUERY` is available on `device`.
+    pub fn dispatch_timed(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ray_count: u32,
+    ) -> Option<f64> {
+        let active = ray_count.min(self.max_rays);
+        if active == 0 {
+            return Some(0.0);
+        }
+        let timed = self.timing_queries.is_some();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gaussian_air_timed_dispatch"),
+        });
+        self.encode_pass_internal(&mut encoder, active, timed);
+        queue.submit(std::iter::once(encoder.finish()));
+        if !timed {
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            return None;
+        }
+        let staging = self.timing_staging.as_ref()?;
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        if !rx.recv().ok()?.is_ok() {
+            staging.unmap();
+            return None;
+        }
+        let Ok(data) = slice.get_mapped_range() else {
+            staging.unmap();
+            return None;
+        };
+        let ticks: &[u64] = bytemuck::cast_slice(&data);
+        let elapsed_ticks = ticks[1].saturating_sub(ticks[0]);
+        drop(data);
+        staging.unmap();
+        let period_ns = f64::from(queue.get_timestamp_period());
+        Some((elapsed_ticks as f64) * period_ns * 1e-6)
+    }
+
+    /// Run `warmup_runs` active-clock warmups followed by `measured_runs` hardware-timed passes.
+    pub fn benchmark_gpu_ms(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ray_count: u32,
+        warmup_runs: u32,
+        measured_runs: u32,
+    ) -> Option<GaussianAirGpuTiming> {
+        let active = ray_count.min(self.max_rays);
+        if !self.has_timestamp_queries() || active == 0 || measured_runs == 0 {
+            return None;
+        }
+        if warmup_runs > 0 {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("gaussian_air_warmup"),
+            });
+            for _ in 0..warmup_runs {
+                self.encode_pass(&mut enc, active);
+            }
+            queue.submit(std::iter::once(enc.finish()));
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        }
+        let mut samples = Vec::with_capacity(measured_runs as usize);
+        for _ in 0..measured_runs {
+            if let Some(ms) = self.dispatch_timed(device, queue, active) {
+                if ms > 0.0 {
+                    samples.push(ms);
+                }
+            }
+        }
+        if samples.is_empty() {
+            return None;
+        }
+        samples.sort_by(f64::total_cmp);
+        let n = samples.len();
+        Some(GaussianAirGpuTiming {
+            min_ms: samples[0],
+            p50_ms: samples[n / 2],
+            p99_ms: samples[n - 1],
+            vram_mib: (self.resident_vram_bytes as f64) / (1024.0 * 1024.0),
+        })
+    }
+
+    /// Diagnostic / test readback of per-ray transmittance and in-scattering buffers.
+    /// Live rendering paths should bind [`Self::output_buffer`] and
+    /// [`Self::transmittance_output_buffer`] directly without readback.
+    pub fn readback_outputs(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ray_count: u32,
+        out_transmittance: &mut Vec<[f32; 4]>,
+        out_inscatter: &mut Vec<[f32; 4]>,
+    ) -> Result<(), wgpu::BufferAsyncError> {
+        let active = ray_count.min(self.max_rays) as usize;
+        out_transmittance.clear();
+        out_inscatter.clear();
+        if active == 0 {
+            return Ok(());
+        }
+        let bytes = (active * std::mem::size_of::<[f32; 4]>()) as u64;
+        let trans_rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_trans_readback"),
+            size: bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let insc_rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_inscatter_readback"),
+            size: bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gaussian_air_readback"),
+        });
+        encoder.copy_buffer_to_buffer(&self.out_transmittance_buf, 0, &trans_rb, 0, bytes);
+        encoder.copy_buffer_to_buffer(&self.out_inscatter_buf, 0, &insc_rb, 0, bytes);
+        queue.submit(std::iter::once(encoder.finish()));
+
+        let read_vec4 = |rb: &wgpu::Buffer, dst: &mut Vec<[f32; 4]>| -> Result<(), wgpu::BufferAsyncError> {
+            let slice = rb.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |res| {
+                let _ = tx.send(res);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().expect("gaussian_air readback channel")?;
+            let view = slice.get_mapped_range().expect("mapped gaussian_air buffer");
+            dst.extend_from_slice(bytemuck::cast_slice(&view));
+            drop(view);
+            rb.unmap();
+            Ok(())
+        };
+        read_vec4(&trans_rb, out_transmittance)?;
+        read_vec4(&insc_rb, out_inscatter)?;
+        Ok(())
+    }
+}
+
+/// Paired warm alpine sun key + cool cobalt sky ambient lighting for
+/// [`backlit_powder_plume_packets`].
+#[allow(dead_code)]
+#[must_use]
+pub fn backlit_powder_plume_light(to_sun: Vec3) -> GaussianAirLight {
+    let sun_dir = if to_sun.is_finite() && to_sun.length_squared() > 1e-8 {
+        to_sun.normalize()
+    } else {
+        Vec3::new(0.32, 0.20, -0.926).normalize()
+    };
+    GaussianAirLight {
+        to_light: sun_dir.to_array(),
+        radiance_rgb: [3.8, 2.85, 1.75],
+        ambient_rgb: [0.28, 0.68, 1.85],
+    }
+}
+
+#[inline]
+fn deterministic_unit_hash(seed: u32) -> f32 {
+    let mut x = seed.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
+    x = ((x >> ((x >> 28).wrapping_add(4))) ^ x).wrapping_mul(277_803_737);
+    x ^= x >> 22;
+    ((x >> 8) as f32) * (1.0 / 16_777_216.0)
+}
+
+/// Generate a realistic multi-scale anisotropic alpine snow-spray plume (`anisotropy_g = 0.82`
+/// Mie forward scatter) designed to pair with [`backlit_powder_plume_light`] (warm sun key +
+/// cool cobalt alpine sky ambient).
+///
+/// Layers three physical scales along a curling rooster-tail trajectory:
+/// 1. Dense, self-shadowed cobalt-tinted snow-kick core billows near the carve edge.
+/// 2. Wind-sheared anisotropic mid-body eddies rising and expanding downwind.
+/// 3. Feathery backlit halo wisps that catch luminous golden-white Mie forward scattering.
+#[allow(dead_code)]
+#[must_use]
+pub fn backlit_powder_plume_packets(
+    origin_m: Vec3,
+    wind_drift_dir: Vec3,
+    plume_length_m: f32,
+    packet_count: usize,
+) -> Vec<GaussianAirPacketGpu> {
+    const MIE_POWDER_ANISOTROPY_G: f32 = 0.82;
+    if packet_count == 0 || !origin_m.is_finite() {
+        return Vec::new();
+    }
+    let length_m = if plume_length_m.is_finite() && plume_length_m > 0.25 {
+        plume_length_m
+    } else {
+        7.5
+    };
+    let drift = if wind_drift_dir.is_finite() && wind_drift_dir.length_squared() > 1e-8 {
+        wind_drift_dir.normalize()
+    } else {
+        Vec3::X
+    };
+    let up_ref = if drift.y.abs() < 0.92 {
+        Vec3::Y
+    } else {
+        Vec3::Z
+    };
+    let side = drift.cross(up_ref).normalize();
+    let up = side.cross(drift).normalize();
+
+    let mut packets = Vec::with_capacity(packet_count);
+    let denom = (packet_count.saturating_sub(1)).max(1) as f32;
+
+    for i in 0..packet_count {
+        let u = i as f32 / denom;
+        let h0 = deterministic_unit_hash(i as u32 * 3 + 11) * 2.0 - 1.0;
+        let h1 = deterministic_unit_hash(i as u32 * 3 + 29) * 2.0 - 1.0;
+        let h2 = deterministic_unit_hash(i as u32 * 3 + 47) * 2.0 - 1.0;
+
+        // Tier assignment: 0 = dense cobalt shadow core, 1 = billowing mid-body, 2 = backlit rim wisp.
+        let tier = match i % 10 {
+            0 | 3 | 6 => 0_u32,
+            1 | 4 | 7 | 9 => 1_u32,
+            _ => 2_u32,
+        };
+
+        // Graceful upward-curling rooster-tail carve arc with organic turbulent billow crests.
+        let arc_along = u.powf(0.90) * length_m;
+        let billow_wave = (u * 13.5).sin() * 0.032 * length_m * (0.3 + u);
+        let arc_rise = (u.powf(0.68) * (1.0 - 0.16 * u)) * (0.38 * length_m) + billow_wave;
+        let spread = 0.075 * length_m * (0.28 + 1.15 * u);
+
+        let (offset_up, offset_side, offset_along, sigma_along, sigma_up, sigma_side, peak_ext, albedo) =
+            match tier {
+                0 => {
+                    // Dense shadowed lower-inner snow core: compact, high extinction, deep cobalt shadow.
+                    let s = (0.026 + 0.022 * u) * length_m;
+                    (
+                        -0.34 * spread + h0 * 0.22 * spread,
+                        0.28 * spread + h1 * 0.24 * spread,
+                        h2 * 0.12 * spread,
+                        s * (1.42 + 0.22 * h2.abs()),
+                        s * 0.78,
+                        s * 0.82,
+                        (2.10 - 0.95 * u).max(0.65),
+                        [0.10, 0.24, 0.64],
+                    )
+                }
+                1 => {
+                    // Mid-scale billowing anisotropic eddies along the carving crest.
+                    let s = (0.034 + 0.034 * u) * length_m;
+                    (
+                        0.18 * spread + h0 * 0.44 * spread,
+                        h1 * 0.42 * spread,
+                        h2 * 0.18 * spread,
+                        s * (1.92 + 0.28 * h0.abs()),
+                        s * 0.84,
+                        s * 0.86,
+                        (0.92 - 0.44 * u).max(0.26),
+                        [0.66, 0.75, 0.88],
+                    )
+                }
+                _ => {
+                    // Feathery outer backlit rim & fine spray tendrils catching golden Mie forward scatter.
+                    let s = (0.042 + 0.044 * u) * length_m;
+                    (
+                        0.58 * spread + h0 * 0.56 * spread,
+                        -0.18 * spread + h1 * 0.54 * spread,
+                        h2 * 0.24 * spread,
+                        s * (2.20 + 0.35 * h1.abs()),
+                        s * 0.86,
+                        s * 0.90,
+                        (0.28 - 0.14 * u).max(0.075),
+                        [1.0, 0.92, 0.74],
+                    )
+                }
+            };
+
+        let center = origin_m
+            + drift * (arc_along + offset_along)
+            + up * (arc_rise + offset_up)
+            + side * offset_side;
+
+        // Tangent pitch along the rising arc plus gentle turbulent shear roll/yaw.
+        let arc_pitch = (0.46 * (1.0 - 0.62 * u)) + h0 * 0.18;
+        let yaw = h1 * 0.32;
+        let roll = h2 * 0.40;
+        let basis_q = Quat::from_rotation_arc(Vec3::X, drift);
+        let q = (basis_q
+            * Quat::from_rotation_y(yaw)
+            * Quat::from_rotation_z(arc_pitch)
+            * Quat::from_rotation_x(roll))
+        .normalize();
+
+        let sx = sigma_along.max(0.08);
+        let sy = sigma_up.max(0.06);
+        let sz = sigma_side.max(0.06);
+        let volume_m3 = std::f32::consts::TAU.powf(1.5) * sx * sy * sz;
+        let mass_kg = (peak_ext * volume_m3 * 0.35).max(1e-3);
+
+        packets.push(GaussianAirPacketGpu {
+            center_extinction: [center.x, center.y, center.z, peak_ext],
+            inv_sigma_anisotropy: [1.0 / sx, 1.0 / sy, 1.0 / sz, MIE_POWDER_ANISOTROPY_G],
+            orientation_xyzw: [q.x, q.y, q.z, q.w],
+            scatter_albedo_mass: [albedo[0], albedo[1], albedo[2], mass_kg],
+        });
+    }
+
+    packets
+}
 
 #[cfg(test)]
 mod tests {
@@ -2467,5 +3191,540 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn gaussian_air_gpu_runner_overflow_64_out_of_order_and_nan_albedo_matches_cpu() {
+        let rd = crate::WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (rd.device(), rd.queue()) else {
+            return;
+        };
+
+        // 64 overlapping packets out of order: near bright white packet buried at index 63 behind
+        // 63 distant semi-transparent dark packets in reversed/shuffled order (> 32 WGSL window).
+        let mut packets = Vec::with_capacity(64);
+        for i in 0..63 {
+            let z = 68.0 - (i as f32) * 0.85;
+            let perm_albedo = ((i * 19 + 7) % 100) as f32 / 100.0;
+            packets.push(make_packet(
+                [0.0, 0.0, z],
+                [1.1, 1.0, 0.9],
+                Quat::from_rotation_y((i as f32) * 0.13).normalize(),
+                0.045,
+                0.62,
+                [0.12 + 0.35 * perm_albedo, 0.18, 0.25 + 0.25 * (1.0 - perm_albedo)],
+            ));
+        }
+        // Nearest packet placed LAST in input slice to stress nearest-hit eviction in Round 0.
+        packets.push(make_packet(
+            [0.0, 0.0, 4.5],
+            [0.95, 0.95, 0.95],
+            Quat::IDENTITY,
+            0.75,
+            0.82,
+            [1.0, 0.96, 0.90],
+        ));
+        // Also verify overflow with a NaN-albedo packet (exercises total_ord_key_f32 cursor safety).
+        let mut packets_with_nan = packets.clone();
+        packets_with_nan[17].scatter_albedo_mass = [f32::NAN, 0.4, 0.6, 1.0];
+        packets_with_nan[31].inv_sigma_anisotropy[3] = f32::NAN;
+
+        let rays = vec![
+            GaussianAirRay {
+                origin_m: [0.0, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: 120.0,
+            },
+            GaussianAirRay {
+                origin_m: [0.0, 0.2, 0.0],
+                direction: [0.01, -0.005, 1.0],
+                t_max_m: 42.0,
+            },
+            GaussianAirRay {
+                origin_m: [0.0, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: 24.0,
+            },
+        ];
+        let gpu_rays: Vec<GaussianAirRayGpu> = rays
+            .iter()
+            .copied()
+            .map(GaussianAirRayGpu::from_ray)
+            .collect();
+        let light = GaussianAirLight {
+            to_light: [0.15, 0.20, 0.968],
+            radiance_rgb: [5.5, 4.6, 3.4],
+            ambient_rgb: [0.35, 0.55, 0.95],
+        };
+
+        let mut runner = GaussianAirGpuRunner::new(device, 64, 8);
+        assert_eq!(runner.max_packets(), 64);
+        assert_eq!(runner.max_rays(), 8);
+        let _ = runner.output_buffer();
+        let _ = runner.inscatter_output_buffer();
+        let _ = runner.transmittance_output_buffer();
+
+        for (case_name, pkts) in [("64_out_of_order", &packets), ("64_with_nan_albedo", &packets_with_nan)] {
+            let mut cpu_t = vec![[1.0; 3]; rays.len()];
+            let mut cpu_i = vec![[0.0; 3]; rays.len()];
+            eval_gaussian_air_ray_batch(pkts, &rays, light, &mut cpu_t, &mut cpu_i);
+
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let active = runner.prepare_frame(queue, pkts, &gpu_rays, light);
+            assert_eq!(active, rays.len() as u32);
+            runner.dispatch(device, queue, active);
+            let mut gpu_t = Vec::new();
+            let mut gpu_i = Vec::new();
+            runner
+                .readback_outputs(device, queue, active, &mut gpu_t, &mut gpu_i)
+                .expect("gaussian_air overflow readback");
+            let err = pollster::block_on(scope.pop());
+            assert!(err.is_none(), "{case_name}: wgpu validation error {err:?}");
+
+            let non_finite = gpu_t
+                .iter()
+                .chain(gpu_i.iter())
+                .flat_map(|v| v.iter())
+                .filter(|x| !x.is_finite())
+                .count();
+            assert_eq!(non_finite, 0, "{case_name}: non-finite GPU output");
+
+            for r in 0..rays.len() {
+                for c in 0..3 {
+                    let dt = (gpu_t[r][c] - cpu_t[r][c]).abs();
+                    let di = (gpu_i[r][c] - cpu_i[r][c]).abs();
+                    assert!(
+                        dt < 1e-3,
+                        "{case_name} ray={r} c={c} trans mismatch: gpu={} cpu={} diff={dt}",
+                        gpu_t[r][c],
+                        cpu_t[r][c]
+                    );
+                    assert!(
+                        di < 1e-3,
+                        "{case_name} ray={r} c={c} inscatter mismatch: gpu={} cpu={} diff={di}",
+                        gpu_i[r][c],
+                        cpu_i[r][c]
+                    );
+                }
+            }
+        }
+
+        // Verify zero per-frame GPU buffer & bind-group allocations across steady-state dispatches.
+        let active = runner.prepare_frame(queue, &packets, &gpu_rays, light);
+        for _ in 0..2 {
+            runner.dispatch(device, queue, active);
+        }
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let hal_before = device.get_internal_counters().hal;
+        let bufs_before = hal_before.buffers.read();
+        let bgs_before = hal_before.bind_groups.read();
+        for _ in 0..8 {
+            let n = runner.prepare_frame(queue, &packets, &gpu_rays, light);
+            runner.dispatch(device, queue, n);
+        }
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let hal_after = device.get_internal_counters().hal;
+        assert_eq!(
+            hal_after.buffers.read(),
+            bufs_before,
+            "steady-state GaussianAirGpuRunner allocated GPU buffers"
+        );
+        assert_eq!(
+            hal_after.bind_groups.read(),
+            bgs_before,
+            "steady-state GaussianAirGpuRunner allocated GPU bind groups"
+        );
+    }
+
+    #[test]
+    fn gaussian_air_gpu_runner_backlit_powder_plume_forward_vs_side_scatter_and_gpu_ts() {
+        let rd = crate::WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (rd.device(), rd.queue()) else {
+            return;
+        };
+
+        let plume = backlit_powder_plume_packets(
+            Vec3::new(-3.2, 0.2, 13.5),
+            Vec3::new(0.95, 0.16, 0.26).normalize(),
+            7.4,
+            48,
+        );
+        assert_eq!(plume.len(), 48);
+        assert!(plume.iter().all(|p| (p.hg_anisotropy() - 0.82).abs() < 1e-6));
+
+        // 64x36 camera ray fan centered squarely on the backlit powder plume.
+        const W: usize = 64;
+        const H: usize = 36;
+        let mut rays = Vec::with_capacity(W * H);
+        let cam_origin = Vec3::new(0.0, 1.8, 0.0);
+        let cam_target = Vec3::new(0.4, 1.85, 14.0);
+        let fwd = (cam_target - cam_origin).normalize();
+        let right = fwd.cross(Vec3::Y).normalize();
+        let up = right.cross(fwd).normalize();
+        let aspect = W as f32 / H as f32;
+        let tan_half_fov = (22.0_f32).to_radians().tan();
+        for y in 0..H {
+            for x in 0..W {
+                let ndc_x = ((x as f32 + 0.5) / W as f32) * 2.0 - 1.0;
+                let ndc_y = 1.0 - ((y as f32 + 0.5) / H as f32) * 2.0;
+                let dir = (fwd + right * (ndc_x * aspect * tan_half_fov) + up * (ndc_y * tan_half_fov))
+                    .normalize();
+                rays.push(GaussianAirRayGpu::from_ray(GaussianAirRay {
+                    origin_m: cam_origin.to_array(),
+                    direction: dir.to_array(),
+                    t_max_m: 60.0,
+                }));
+            }
+        }
+
+        // Exact same plume & exact same rays: compare backlit sun (dot(V, -L) > 0.75) vs
+        // perpendicular side-scatter sun (dot(V, -L) ~ 0.0).
+        let backlit_sun = (fwd + right * 0.14 + up * 0.16).normalize();
+        let side_sun = (right * 0.96 + up * 0.28).normalize();
+        assert!(fwd.dot(backlit_sun) > 0.75);
+        assert!(fwd.dot(side_sun).abs() < 0.05);
+
+        let backlit_light = backlit_powder_plume_light(backlit_sun);
+        let side_light = backlit_powder_plume_light(side_sun);
+
+        let mut runner = GaussianAirGpuRunner::new(device, plume.len() as u32, rays.len() as u32);
+        let eval_mean_luma = |runner: &mut GaussianAirGpuRunner, light: GaussianAirLight| -> f64 {
+            let n = runner.prepare_frame(queue, &plume, &rays, light);
+            runner.dispatch(device, queue, n);
+            let mut t_out = Vec::new();
+            let mut i_out = Vec::new();
+            runner
+                .readback_outputs(device, queue, n, &mut t_out, &mut i_out)
+                .expect("plume readback");
+            let mut sum_luma = 0.0_f64;
+            let mut covered = 0_usize;
+            for (t, i) in t_out.iter().zip(&i_out) {
+                assert!(t.iter().all(|v| v.is_finite()) && i.iter().all(|v| v.is_finite()));
+                if t[0] < 0.98 {
+                    let luma = 0.2126 * f64::from(i[0])
+                        + 0.7152 * f64::from(i[1])
+                        + 0.0722 * f64::from(i[2]);
+                    sum_luma += luma;
+                    covered += 1;
+                }
+            }
+            assert!(covered > 150, "expected plume coverage > 150 rays, got {covered}");
+            sum_luma / covered as f64
+        };
+
+        let backlit_luma = eval_mean_luma(&mut runner, backlit_light);
+        let side_luma = eval_mean_luma(&mut runner, side_light);
+        let ratio = backlit_luma / side_luma.max(1e-9);
+        assert!(
+            ratio >= 2.0,
+            "expected backlit Mie forward scatter >= 2.0x side scatter, got {ratio:.3}x (backlit={backlit_luma:.4}, side={side_luma:.4})"
+        );
+
+        let n = runner.prepare_frame(queue, &plume, &rays, backlit_light);
+        if let Some(ts) = runner.benchmark_gpu_ms(device, queue, n, 4, 12) {
+            println!(
+                "gaussian_air_gpu_runner backlit plume (48 pkts x {} rays): forward/side={ratio:.2}x (backlit={backlit_luma:.4}, side={side_luma:.4}) | gpu_ts min={:.3} ms p50={:.3} ms p99={:.3} ms | vram={:.2} MiB",
+                rays.len(),
+                ts.min_ms,
+                ts.p50_ms,
+                ts.p99_ms,
+                ts.vram_mib
+            );
+            if std::env::var_os("FP_ENFORCE_GAUSS_GPU_BUDGET").is_some() {
+                assert!(
+                    ts.p50_ms <= 2.5,
+                    "gaussian_air_gpu_runner exceeded GPU budget: p50={:.3} ms",
+                    ts.p50_ms
+                );
+            }
+        } else {
+            let _ = runner.dispatch_timed(device, queue, n);
+            println!(
+                "gaussian_air_gpu_runner backlit plume (NO_TIMESTAMP_QUERY): forward/side={ratio:.2}x | vram={:.2} MiB",
+                (runner.resident_vram_bytes() as f64) / (1024.0 * 1024.0)
+            );
+        }
+    }
+
+    #[test]
+    fn gaussian_air_gpu_runner_visual_proof_backlit_powder_plume() {
+        let Some(proof_dir) = std::env::var_os("W2D_PROOF_DIR") else {
+            return;
+        };
+        let rd = crate::WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (rd.device(), rd.queue()) else {
+            return;
+        };
+
+        const W: u32 = 960;
+        const H: u32 = 540;
+        let pixel_count = (W * H) as usize;
+        // Right-handed alpine camera looking along -Z so +X is screen-right and +Y is up.
+        let cam_origin = Vec3::new(0.0, 2.0, 15.5);
+        let cam_target = Vec3::new(0.2, 2.15, 0.0);
+        let fwd = (cam_target - cam_origin).normalize();
+        let right = fwd.cross(Vec3::Y).normalize();
+        let up = right.cross(fwd).normalize();
+        let aspect = W as f32 / H as f32;
+        let tan_half_fov = (19.0_f32).to_radians().tan();
+        // Low golden alpine sun positioned upper-right behind the rising powder plume crest.
+        let sun_dir = (fwd + right * 0.34 + up * 0.195).normalize();
+
+        let mut rays = Vec::with_capacity(pixel_count);
+        let mut backdrop = Vec::with_capacity(pixel_count);
+
+        // Build crisp alpine backlit mountain backdrop + primary rays with exact terrain t_max.
+        let ridged = |x: f32| -> f32 { 1.0 - x.sin().abs() };
+        for py in 0..H {
+            let ndc_y = 1.0 - ((py as f32 + 0.5) / H as f32) * 2.0;
+            for px in 0..W {
+                let ndc_x = ((px as f32 + 0.5) / W as f32) * 2.0 - 1.0;
+                let dir = (fwd + right * (ndc_x * aspect * tan_half_fov) + up * (ndc_y * tan_half_fov))
+                    .normalize();
+
+                // Gently canted foreground snowfield (`y = -0.30 + 0.045 * x + 0.015 * z`).
+                let denom = dir.y - 0.045 * dir.x - 0.015 * dir.z;
+                let mut t_hit = 180.0_f32;
+                let mut hit_ground = false;
+                if denom < -1e-4 {
+                    let t_g =
+                        (-0.30 + 0.045 * cam_origin.x + 0.015 * cam_origin.z - cam_origin.y) / denom;
+                    if t_g > 0.5 && t_g < 45.0 {
+                        t_hit = t_g;
+                        hit_ground = true;
+                    }
+                }
+
+                // Deep alpine sapphire-cobalt zenith sky transitioning to crisp sunlit horizon.
+                let elev = dir.y.clamp(0.0, 1.0);
+                let sky_zenith = Vec3::new(0.032, 0.115, 0.34);
+                let sky_horizon = Vec3::new(0.32, 0.45, 0.66);
+                let mut bg = sky_horizon.lerp(sky_zenith, elev.powf(0.58));
+                let mu_sun = dir.dot(sun_dir).clamp(-1.0, 1.0);
+                let sun_halo = (mu_sun.max(0.0)).powf(20.0) * 0.48
+                    + (mu_sun.max(0.0)).powf(180.0) * 2.6;
+                let sun_disc = if mu_sun > 0.99945 { 18.0 } else { 0.0 };
+                bg += Vec3::new(1.0, 0.74, 0.40) * (sun_halo + sun_disc);
+
+                // Sharp jagged alpine granite peak silhouettes behind the backlit powder plume.
+                let az = dir.x.atan2(-dir.z);
+                let ridge_far = 0.075
+                    + 0.115 * ridged(az * 2.9 + 0.55).powf(1.6)
+                    + 0.042 * ridged(az * 7.8 - 0.9)
+                    + 0.014 * ridged(az * 19.5 + 0.3);
+                let ridge_near = 0.018
+                    + 0.098 * ridged(az * 2.35 - 0.25).powf(1.75)
+                    + 0.032 * ridged(az * 6.4 + 1.1)
+                    + 0.011 * ridged(az * 16.0 - 0.7);
+
+                if hit_ground {
+                    let p = cam_origin + dir * t_hit;
+                    // Backlit powder snowfield: deep cobalt shadow troughs + golden grazing rim.
+                    let ripple = (p.x * 1.9 - p.z * 0.9).sin() * 0.038
+                        + (p.x * 4.7 + p.z * 2.3).cos() * 0.022;
+                    let n = Vec3::new(-0.045 + ripple, 1.0, -0.015 + ripple * 0.5).normalize();
+                    let ndotl = n.dot(sun_dir).max(0.0);
+                    let spec = n.dot((sun_dir - dir).normalize()).max(0.0).powf(36.0);
+                    let mut snow = Vec3::new(0.09, 0.19, 0.40)
+                        + Vec3::new(0.95, 0.76, 0.50) * (ndotl * 0.52 + spec * 0.55);
+                    // Carved ski arc sweeping cleanly into the powder plume root at (-3.7, 0.1, 0.4).
+                    let dx = p.x + 3.7;
+                    let track_z = 0.4 - dx * 0.42 + 0.055 * dx * dx;
+                    let d_track = (p.z - track_z).abs();
+                    if p.x < -2.6 && d_track < 0.55 {
+                        let groove = (1.0 - d_track / 0.55).powi(2);
+                        snow *= 1.0 - 0.55 * groove;
+                        snow += Vec3::new(0.03, 0.09, 0.24) * groove;
+                    }
+                    let fog = ((t_hit - 14.0) / 38.0).clamp(0.0, 0.32);
+                    bg = snow.lerp(sky_horizon * 0.60, fog);
+                } else if dir.y < ridge_near {
+                    // Shadowed near alpine granite face: dark indigo/slate silhouette with sunlit snow gullies.
+                    let crest_rim = (1.0 - ((ridge_near - dir.y) / 0.014).clamp(0.0, 1.0)).powi(2);
+                    let gully = ((az * 24.0 + dir.y * 38.0).sin() * 0.5 + 0.5).powf(3.0);
+                    bg = Vec3::new(0.024, 0.052, 0.125)
+                        + Vec3::new(0.045, 0.088, 0.19) * gully
+                        + Vec3::new(0.95, 0.68, 0.38) * (crest_rim * 0.42 * mu_sun.max(0.0).powi(3));
+                    t_hit = 95.0;
+                } else if dir.y < ridge_far {
+                    // Distant glacier ridge catching atmospheric blue perspective.
+                    let h_frac = ((ridge_far - dir.y) / 0.13).clamp(0.0, 1.0);
+                    let snow_patch = ((az * 18.0 - dir.y * 28.0).cos() * 0.5 + 0.5).powf(2.5);
+                    bg = Vec3::new(0.08, 0.15, 0.30).lerp(Vec3::new(0.20, 0.31, 0.50), h_frac * 0.55)
+                        + Vec3::new(0.08, 0.11, 0.18) * snow_patch;
+                    t_hit = 140.0;
+                }
+
+                backdrop.push(bg);
+                rays.push(GaussianAirRayGpu::from_ray(GaussianAirRay {
+                    origin_m: cam_origin.to_array(),
+                    direction: dir.to_array(),
+                    t_max_m: t_hit,
+                }));
+            }
+        }
+
+        // Rooster-tail alpine powder carve sweeping from lower-left up toward the golden backlit sun.
+        let origin = Vec3::new(-3.7, 0.12, 0.4);
+        let drift = Vec3::new(0.95, 0.25, -0.18).normalize();
+        let after_plume = backlit_powder_plume_packets(origin, drift, 7.6, 64);
+        let after_light = backlit_powder_plume_light(sun_dir);
+
+        // Tight subtle multi-scatter golden rim halo evaluated through the exact same GPU runner.
+        let mut after_halo = Vec::with_capacity(16);
+        for p in after_plume.iter().step_by(4).take(16) {
+            let mut h = *p;
+            h.center_extinction[3] *= 0.11;
+            h.inv_sigma_anisotropy[0] *= 0.72;
+            h.inv_sigma_anisotropy[1] *= 0.74;
+            h.inv_sigma_anisotropy[2] *= 0.74;
+            h.inv_sigma_anisotropy[3] = 0.58; // Soft secondary multi-scatter halo lobe.
+            h.scatter_albedo_mass = [1.0, 0.86, 0.62, p.mass_kg() * 0.35];
+            after_halo.push(h);
+        }
+
+        // BEFORE: flat isotropic alpha dots (g = 0.0, uniform small spheres, flat unshaded albedo,
+        // no Mie forward scatter rim, no multi-scatter halo, no cobalt shadow core).
+        let before_dots: Vec<GaussianAirPacketGpu> = after_plume
+            .iter()
+            .map(|p| {
+                let r = 0.34_f32;
+                GaussianAirPacketGpu {
+                    center_extinction: [
+                        p.center_extinction[0],
+                        p.center_extinction[1],
+                        p.center_extinction[2],
+                        1.05,
+                    ],
+                    inv_sigma_anisotropy: [1.0 / r, 1.0 / r, 1.0 / r, 0.0],
+                    orientation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                    scatter_albedo_mass: [0.76, 0.78, 0.80, 1.0],
+                }
+            })
+            .collect();
+        let before_light = GaussianAirLight {
+            to_light: sun_dir.to_array(),
+            radiance_rgb: [3.8, 2.85, 1.75],
+            ambient_rgb: [0.28, 0.68, 1.85],
+        };
+
+        let mut runner = GaussianAirGpuRunner::new(device, 64, pixel_count as u32);
+        // Active-clock warmup so both BEFORE and AFTER GPU timestamps reflect steady-state Metal speed.
+        let warm_n = runner.prepare_frame(queue, &before_dots, &rays, before_light);
+        for _ in 0..2 {
+            runner.dispatch(device, queue, warm_n);
+        }
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+        let run_pass = |runner: &mut GaussianAirGpuRunner,
+                        pkts: &[GaussianAirPacketGpu],
+                        light: GaussianAirLight|
+         -> (Vec<[f32; 4]>, Vec<[f32; 4]>, Option<f64>) {
+            let n = runner.prepare_frame(queue, pkts, &rays, light);
+            let ms = runner.dispatch_timed(device, queue, n);
+            let mut t_out = Vec::with_capacity(pixel_count);
+            let mut i_out = Vec::with_capacity(pixel_count);
+            runner
+                .readback_outputs(device, queue, n, &mut t_out, &mut i_out)
+                .expect("proof readback");
+            (t_out, i_out, ms)
+        };
+
+        let (t_before, i_before, ms_before) = run_pass(&mut runner, &before_dots, before_light);
+        let (t_after, i_after, ms_after) = run_pass(&mut runner, &after_plume, after_light);
+        let (t_halo, i_halo, _) = run_pass(&mut runner, &after_halo, after_light);
+
+        let aces_srgb = |hdr: Vec3| -> [u8; 3] {
+            let x = hdr.max(Vec3::ZERO) * 0.90;
+            let num = x * (2.51 * x + Vec3::splat(0.03));
+            let den = x * (2.43 * x + Vec3::splat(0.59)) + Vec3::splat(0.14);
+            let mapped = (num / den).clamp(Vec3::ZERO, Vec3::ONE);
+            let to_u8 = |c: f32| -> u8 {
+                let s = if c <= 0.003_130_8 {
+                    12.92 * c
+                } else {
+                    1.055 * c.powf(1.0 / 2.4) - 0.055
+                };
+                (s.clamp(0.0, 1.0) * 255.0).round() as u8
+            };
+            [to_u8(mapped.x), to_u8(mapped.y), to_u8(mapped.z)]
+        };
+
+        let dir_path = std::path::PathBuf::from(proof_dir);
+        std::fs::create_dir_all(&dir_path).expect("create W2D_PROOF_DIR");
+
+        let mut img_before = image::RgbImage::new(W, H);
+        let mut img_after = image::RgbImage::new(W, H);
+        let mut sum_before_plume = 0.0_f64;
+        let mut sum_after_plume = 0.0_f64;
+
+        for idx in 0..pixel_count {
+            let px = (idx as u32) % W;
+            let py = (idx as u32) / W;
+            let bg = backdrop[idx];
+
+            let tb = Vec3::new(t_before[idx][0], t_before[idx][1], t_before[idx][2]);
+            let ib = Vec3::new(i_before[idx][0], i_before[idx][1], i_before[idx][2]);
+            assert!(tb.is_finite() && ib.is_finite());
+            let hdr_before = bg * tb + ib;
+            img_before.put_pixel(px, py, image::Rgb(aces_srgb(hdr_before)));
+
+            let ta = Vec3::new(t_after[idx][0], t_after[idx][1], t_after[idx][2]);
+            let ia = Vec3::new(i_after[idx][0], i_after[idx][1], i_after[idx][2]);
+            let th = Vec3::new(t_halo[idx][0], t_halo[idx][1], t_halo[idx][2]);
+            let ih = Vec3::new(i_halo[idx][0], i_halo[idx][1], i_halo[idx][2]);
+            assert!(ta.is_finite() && ia.is_finite() && th.is_finite() && ih.is_finite());
+            let hdr_after = bg * (ta * th) + ia + ih * 0.28;
+            img_after.put_pixel(px, py, image::Rgb(aces_srgb(hdr_after)));
+
+            if ta.x < 0.96 {
+                sum_before_plume += f64::from(ib.x + ib.y + ib.z);
+                sum_after_plume += f64::from(ia.x + ia.y + ia.z + ih.x + ih.y + ih.z);
+            }
+        }
+
+        let before_path = dir_path.join("w2d_plume_before_alpha.png");
+        let after_path = dir_path.join("w2d_plume_after_mie.png");
+        img_before
+            .save(&before_path)
+            .expect("save w2d_plume_before_alpha.png");
+        img_after
+            .save(&after_path)
+            .expect("save w2d_plume_after_mie.png");
+        assert!(
+            sum_after_plume > sum_before_plume * 2.0,
+            "expected AFTER Mie plume radiance > 2x BEFORE isotropic dots (after={sum_after_plume:.1}, before={sum_before_plume:.1})"
+        );
+        println!(
+            "W2D_PROOF_960x540: before_gpu_ts={:?} ms, after_gpu_ts={:?} ms, plume_radiance_boost={:.2}x | saved {} & {}",
+            ms_before,
+            ms_after,
+            sum_after_plume / sum_before_plume.max(1e-6),
+            before_path.display(),
+            after_path.display()
+        );
+    }
+
+    #[test]
+    fn gaussian_air_2d_dispatch_covers_2048x2048_and_max_capacity() {
+        const COUNT_2048: u32 = 2048 * 2048; // 4,194,304 > 65,535 * 64 (4,194,240)
+        let (wx, wy) = compute_2d_dispatch_dims(COUNT_2048, 64);
+        assert_eq!((wx, wy), (MAX_DISPATCH_WORKGROUPS_PER_AXIS, 2));
+        assert!(wx <= MAX_DISPATCH_WORKGROUPS_PER_AXIS && wy <= MAX_DISPATCH_WORKGROUPS_PER_AXIS);
+        let covered = u64::from(wx) * u64::from(wy) * 64;
+        assert!(covered >= u64::from(COUNT_2048));
+        // Final 64 rays (indices 4,194,240..4,194,304) live in row wg_y=1, wg_x=0.
+        let tail_start = 1u32.checked_mul(wx * 64).unwrap();
+        assert_eq!(tail_start, 4_194_240);
+        assert_eq!(tail_start + 63, COUNT_2048 - 1);
+
+        let (mw_x, mw_y) = compute_2d_dispatch_dims(MAX_AIR_DISPATCH_RAYS, 64);
+        assert!(mw_x <= MAX_DISPATCH_WORKGROUPS_PER_AXIS && mw_y <= MAX_DISPATCH_WORKGROUPS_PER_AXIS);
+        assert_eq!(
+            u64::from(mw_x) * u64::from(mw_y) * 64,
+            u64::from(MAX_AIR_DISPATCH_RAYS)
+        );
+        assert!(GAUSSIAN_AIR_WGSL.contains("@builtin(num_workgroups) num_wg: vec3<u32>"));
+        assert!(GAUSSIAN_AIR_WGSL.contains("gid.y * (num_wg.x * 64u) + gid.x"));
     }
 }
