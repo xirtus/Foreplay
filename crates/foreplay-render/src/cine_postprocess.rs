@@ -15136,6 +15136,9 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {{
             None,
         );
         assert!(fused.has_ui_mask() && !fused.has_external_ui_mask && !fused.ui_mask_flag_dirty);
+    }
+
+    #[test]
     fn temporal_cinema_wgsl_validates_strictly_with_naga() {
         use wgpu::naga::{
             front::wgsl::parse_str,
