@@ -17,6 +17,7 @@ pub(super) type Changes = (mpsc::Receiver<Clothed>, Arc<()>);
 pub(super) struct Fitted {
     pub(super) body: PersonBody,
     pub(super) sk: Skeleton,
+    board_model: Option<Arc<crate::mesh::Mesh>>,
     ready_ms: f64,
     outfit_cache: &'static str,
 }
@@ -28,10 +29,14 @@ pub(crate) struct StartupHero {
 
 impl StartupHero {
     pub(crate) fn begin(set: Clothes) -> Self {
-        Self::spawn(PLAYER, set)
+        Self::start(PLAYER, set, true)
     }
 
     pub(super) fn spawn(name: &'static str, set: Clothes) -> Self {
+        Self::start(name, set, false)
+    }
+
+    fn start(name: &'static str, set: Clothes, initial: bool) -> Self {
         let start = Instant::now();
         // A rendezvous keeps the worker from fitting a second, default outfit
         // while the live settings are still being loaded by another thread.
@@ -73,11 +78,23 @@ impl StartupHero {
                 } else {
                     "disabled"
                 };
+                if !wanted() {
+                    return;
+                }
+                // A mounted roster may need a full model import and clip
+                // retargeting to resolve the original board. Finish this
+                // beside world generation. Live cast changes keep their board.
+                let board_model = if initial && crate::play::models::hero_asset().is_some() {
+                    board_mesh()
+                } else {
+                    None
+                };
                 let ready_ms = start.elapsed().as_secs_f64() * 1000.0;
                 if tx
                     .send(Fitted {
                         body,
                         sk,
+                        board_model,
                         ready_ms,
                         outfit_cache,
                     })
@@ -112,18 +129,29 @@ impl StartupHero {
         }
     }
 
-    pub(crate) fn finish(self) -> Hero {
+    pub(crate) fn finish(self, active: impl Fn() -> Result<(), String>) -> Result<Hero, String> {
         let at = Instant::now();
-        let Ok(Fitted {
+        // Closing a window while the fitting is queued must drop the owner
+        // token, not wait for a blocking handoff or start a fallback actor.
+        let Fitted {
             body,
             sk,
+            board_model,
             ready_ms,
             outfit_cache,
-        }) = self.body.recv()
-        else {
-            eprintln!("[hero] startup fitting unavailable, restoring the original hero");
-            return Hero::andreas();
+        } = loop {
+            active()?;
+            match self.body.recv_timeout(std::time::Duration::from_millis(25)) {
+                Ok(fitted) => break fitted,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    active()?;
+                    eprintln!("[hero] startup fitting unavailable, restoring the original hero");
+                    return Ok(Hero::andreas());
+                }
+            }
         };
+        active()?;
         let wait_ms = at.elapsed().as_secs_f64() * 1000.0;
         // Construct the animation rig once from the real person's proportions.
         // A temporary procedural SDF body here would never be displayed.
@@ -137,10 +165,7 @@ impl StartupHero {
         h.person = Some(body);
         h.anim.fight = fight::Fight::new(&h.ch.sk);
         h.clothes_rx = Some(self.changes);
-        // Preserve the imported board used by a mounted character roster.
-        if crate::play::models::hero_asset().is_some() {
-            h.board_model = board_mesh();
-        }
+        h.board_model = board_model;
         eprintln!(
             "{}",
             serde_json::json!({
@@ -148,7 +173,7 @@ impl StartupHero {
                 "wait_ms": wait_ms, "outfit_cache": outfit_cache,
             })
         );
-        h
+        Ok(h)
     }
 }
 
@@ -157,8 +182,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn startup_hero_releases_a_queued_fitting_when_the_window_closes() {
+        let (tx, body) = mpsc::sync_channel(0);
+        let (put, changes) = mpsc::channel();
+        let until = Arc::new(());
+        let keep = Arc::downgrade(&until);
+        let job = StartupHero {
+            body,
+            changes: (changes, until),
+        };
+        let open = std::cell::Cell::new(true);
+        let result = job.finish(|| {
+            if open.replace(false) {
+                Ok(())
+            } else {
+                Err("closed".into())
+            }
+        });
+        assert_eq!(result.unwrap_err(), "closed");
+        assert!(keep.upgrade().is_none());
+        drop((tx, put));
+    }
+
+    #[test]
     fn startup_hero_uses_the_requested_palette_and_fitted_skeleton() {
-        let player = StartupHero::begin(Clothes::Dark).finish();
+        let player = StartupHero::begin(Clothes::Dark).finish(|| Ok(())).unwrap();
         let body = &player.person.as_ref().expect("fitted player").body;
         assert!(body.skin.is_some() && body.flesh.is_some());
         assert!((player.ch.sk.prop.height - body.person.height_m).abs() < 1e-3);

@@ -22,7 +22,7 @@ use super::drive::react::DriveReact;
 use super::drive::Garage;
 use super::smash::Smash;
 use super::ragdoll::{fall_damage, landing_knocks_down, Hit, Physique, Zone};
-use super::hero::{Held, Hero, StartupHero};
+use super::hero::{Held, Hero};
 use super::rpg::{Rpg, Unlock};
 use super::screen::*;
 use super::skate::{SkateControls, SkateEvent, SkateSession};
@@ -583,7 +583,7 @@ impl IslandGame {
         Self::with_startup_hero(scene, spawn, None)
     }
 
-    pub(crate) fn with_startup_hero(scene: Arc<Scene>, spawn: &str, startup: Option<StartupHero>) -> Self {
+    pub(crate) fn with_startup_hero(scene: Arc<Scene>, spawn: &str, startup: Option<Hero>) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
         // `parts:denim,tweed` and `parts_crash:..` name the cars
         let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
@@ -857,7 +857,7 @@ impl IslandGame {
         }
         let mut me = Self {
             avatar,
-            hero: startup.map_or_else(Hero::andreas, StartupHero::finish),
+            hero: startup.unwrap_or_else(Hero::andreas),
             garage,
             driving,
             skate,

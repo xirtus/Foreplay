@@ -359,7 +359,7 @@ pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGam
     island_game_with_hero(scene, o, None)
 }
 
-fn island_game_with_hero(scene: Arc<Scene>, o: &LaunchOptions, hero: Option<crate::play::hero::StartupHero>) -> PluginGate<IslandGame> {
+fn island_game_with_hero(scene: Arc<Scene>, o: &LaunchOptions, hero: Option<crate::play::hero::Hero>) -> PluginGate<IslandGame> {
     let trails = scene.layout.trails.len();
     let mut g = IslandGame::with_startup_hero(scene, &o.spawn, hero);
     let gate = PluginGate::new((), o.plugins.as_deref());

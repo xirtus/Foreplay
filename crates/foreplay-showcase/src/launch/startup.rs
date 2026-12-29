@@ -110,6 +110,7 @@ impl IslandStart {
         let upload = scene.take_upload();
         let scene = Arc::new(scene);
         let scene_ms = began.elapsed().as_secs_f64() * 1000.;
+        active()?;
         let (game, (renderer, renderer_ms)) = std::thread::scope(|s| {
             let ground = &scene.layout;
             let overlays = view.map(|_| (device.clone(), queue.clone()));
@@ -128,6 +129,10 @@ impl IslandStart {
                     Ok::<_, String>((renderer, began.elapsed().as_secs_f64() * 1000.))
                 })
                 .map_err(|e| format!("upload worker: {e}"))?;
+            // Keep the handoff cancellable until the first outfit is ready.
+            // Do not start a crowd or fauna workers for a closed window.
+            let hero = hero.map(|job| job.finish(active)).transpose()?;
+            active()?;
             // Build gameplay and its colliders alongside the upload.
             let mut game = island_game_with_hero(scene.clone(), o, hero);
             active()?;
@@ -136,6 +141,7 @@ impl IslandStart {
             }
             Ok::<_, String>((game, gpu.join().map_err(|_| "island GPU upload failed")??))
         })?;
+        active()?;
         let colliders = IslandWorld::new(&scene.layout).collider_counts();
         eprintln!(
             "{}",
