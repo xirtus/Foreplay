@@ -5,7 +5,7 @@
 //! - `import-tscn <path>`: parses Godot 4 `.tscn` file, steps 60 ticks, and prints converted `.fscn` + Atlas summary.
 //! - `mcp-stdio`: line-delimited JSON-RPC 2.0 stdio server for LLM agents.
 //! - `project context SCENE [ID ...] [--details] [--links] | run-context EXHIBIT TICKS | capabilities | mcp-stdio`.
-//! - `template list | show ID | new DIR [ID]`: discover and copy editable Foreplay starters.
+//! - `template list | show ID | new DIR [ID]`: create a playable game or an explicit scene fixture.
 //! - `hyper scorecard [ID] | inspect SCENE | smoke | mcp-stdio`: read-only Hyper trial tools.
 //! - `verify-all-gates`: comprehensive verification runner across Phases 1, 2, 5 & 6.
 
@@ -14,7 +14,7 @@ use foreplay_ir::IrScene;
 use std::env;
 use std::io::{self, BufRead, Write};
 
-mod template;
+use foreplay_harness::template;
 
 fn main() {
     let args: Vec<String> = env::args().collect();

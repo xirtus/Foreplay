@@ -1,9 +1,6 @@
-//! Project Manager Modal (`foreplay-editor`).
-//!
-//! Mirrors Godot 4's Project Manager startup screen & project creator:
-//! - Recent project cards with renderer tagging (`Forward+ (wgpu)`, `Mobile`, `Compatibility / SexOS Scanout`)
-//! - Template selectors (`3D Skate Park`, `2D Platformer`, `UI Menu`, `Empty`)
-//! - Import Godot `.tscn` scene loader.
+//! Project creation uses the same sandbox as fpkit and the harness.
+//! Explicit scene starters remain available for IR work.
+mod game;
 
 use crate::ForeplayEditorApp;
 use crate::theme::{COLOR_ACCENT_BLUE, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED};
@@ -18,6 +15,7 @@ pub enum ProjectRenderer {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ProjectTemplate {
+    Sandbox,
     SkatePark3D,
     Platformer2D,
     UiMenu,
@@ -27,6 +25,9 @@ pub enum ProjectTemplate {
 #[derive(Debug)]
 pub struct ProjectManagerState {
     pub active_tab: ProjectManagerTab,
+    game: Option<game::Game>,
+    player: Option<std::process::Child>,
+    open_path: String,
     pub new_project_name: String,
     pub new_project_path: String,
     pub selected_renderer: ProjectRenderer,
@@ -42,14 +43,34 @@ pub enum ProjectManagerTab {
     ImportTscn,
 }
 
+// Desktop launchers can start in / or in the application bundle. Offer
+// a writable location and show the absolute destination before creating it.
+fn suggested_folder(name: &str) -> String {
+    let slug = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_lowercase();
+    std::env::home_dir()
+        .unwrap_or_default()
+        .join("Foreplay Games")
+        .join(if slug.is_empty() { "my-game" } else { &slug })
+        .display()
+        .to_string()
+}
+
 impl Default for ProjectManagerState {
     fn default() -> Self {
         Self {
-            active_tab: ProjectManagerTab::Projects,
-            new_project_name: "ForeplaySkatePlaza".into(),
-            new_project_path: "res://projects/ForeplaySkatePlaza/".into(),
+            active_tab: ProjectManagerTab::NewProject,
+            game: None,
+            player: None,
+            open_path: String::new(),
+            new_project_name: "My Game".into(),
+            new_project_path: suggested_folder("My Game"),
             selected_renderer: ProjectRenderer::ForwardPlusWgpu,
-            selected_template: ProjectTemplate::SkatePark3D,
+            selected_template: ProjectTemplate::Sandbox,
             tscn_import_buffer: r#"[gd_scene format=3]
 [node name="SkaterPlazaRoot" type="Node3D"]
 [node name="Skater" type="CharacterBody3D" parent="."]
@@ -61,6 +82,29 @@ impl Default for ProjectManagerState {
     }
 }
 
+/// Keep the launch manifest separate from the scene workspace. A project
+/// opened here must never appear to be a skate demo or a blank world.
+pub(crate) fn launcher(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    egui::CentralPanel::default().show(ui, |ui| {
+        let available = ui.available_size();
+        ScrollArea::vertical().show(ui, |ui| {
+            ui.add_space(((available.y - 440.) / 2.).max(8.));
+            ui.horizontal(|ui| {
+                let margin = ((available.x - 700.) / 2.).max(0.);
+                ui.add_space(margin);
+                egui::Frame::new()
+                    .fill(crate::theme::SEXOS_GLASS_BG)
+                    .corner_radius(14.)
+                    .inner_margin(22.)
+                    .show(ui, |ui| {
+                        ui.set_width((available.x - 2. * margin - 60.).max(180.));
+                        ui.vertical(|ui| show(app, ui));
+                    });
+            });
+        });
+    });
+}
+
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.label(
@@ -70,7 +114,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 .color(COLOR_ACCENT_BLUE),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("✖ Close").clicked() {
+            if ui.button("Scene workspace").clicked() {
                 app.active_modal = None;
             }
         });
@@ -82,162 +126,100 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         ui.selectable_value(
             &mut app.project_manager_state.active_tab,
             ProjectManagerTab::Projects,
-            "📁 Local Projects",
+            "Local game",
         );
         ui.selectable_value(
             &mut app.project_manager_state.active_tab,
             ProjectManagerTab::NewProject,
-            "➕ New Project",
+            "New project",
         );
         ui.selectable_value(
             &mut app.project_manager_state.active_tab,
             ProjectManagerTab::ImportTscn,
-            "📥 Import Godot .tscn",
+            "Import Godot .tscn",
         );
     });
 
     ui.separator();
 
     match app.project_manager_state.active_tab {
-        ProjectManagerTab::Projects => show_recent_projects(app, ui),
+        ProjectManagerTab::Projects => app.project_manager_state.show_game(ui),
         ProjectManagerTab::NewProject => show_new_project(app, ui),
         ProjectManagerTab::ImportTscn => show_import_tscn(app, ui),
     }
 
     if let Some(ref msg) = app.project_manager_state.status_message {
         ui.separator();
-        ui.colored_label(COLOR_SUCCESS_GREEN, msg);
+        ui.label(msg);
     }
 }
 
-fn show_recent_projects(app: &mut ForeplayEditorApp, ui: &mut Ui) {
-    ScrollArea::vertical().show(ui, |ui| {
-        let projects = [
-            (
-                "ForeplayParkDemo",
-                "res://scenes/park_demo.fscn",
-                "Forward+ (wgpu)",
-                "2 mins ago",
-            ),
-            (
-                "SanVanelonaMegaRamp",
-                "port://skate2/megaramp.geo",
-                "Compatibility / SexOS Scanout",
-                "1 hour ago",
-            ),
-            (
-                "KenneyPlatformer2D",
-                "res://scenes/platformer_level1.fscn",
-                "Forward+ (wgpu)",
-                "Yesterday",
-            ),
-            (
-                "SexOS_SilkUI_HUD",
-                "res://scenes/hud.fscn",
-                "Mobile",
-                "3 days ago",
-            ),
-        ];
-
-        for (name, path, renderer, modified) in projects {
-            ui.group(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(name)
-                            .strong()
-                            .size(14.0)
-                            .color(COLOR_ACCENT_BLUE),
-                    );
-                    ui.colored_label(COLOR_TEXT_MUTED, format!("({renderer})"));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Open / Edit").clicked() {
-                            app.open_or_switch_scene(name, Some(path.to_string()));
-                            app.active_modal = None;
-                        }
-                    });
-                });
-                ui.horizontal(|ui| {
-                    ui.colored_label(COLOR_SUCCESS_GREEN, path);
-                    ui.colored_label(COLOR_TEXT_MUTED, format!("• Modified {modified}"));
-                });
-            });
-            ui.add_space(4.0);
+fn show_new_project(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    let state = &mut app.project_manager_state;
+    ui.label(RichText::new("Game name").strong());
+    let old_name = state.new_project_name.clone();
+    if ui
+        .text_edit_singleline(&mut state.new_project_name)
+        .changed()
+        && state.new_project_path == suggested_folder(&old_name)
+    {
+        state.new_project_path = suggested_folder(&state.new_project_name);
+    }
+    ui.add_space(8.);
+    ui.horizontal_wrapped(|ui| {
+        for (choice, label) in [
+            (ProjectTemplate::Sandbox, "Sandbox"),
+            (ProjectTemplate::SkatePark3D, "3D Skate Park"),
+            (ProjectTemplate::Platformer2D, "2D Platformer"),
+            (ProjectTemplate::UiMenu, "UI Menu"),
+            (ProjectTemplate::Empty, "Empty scene"),
+        ] {
+            ui.selectable_value(&mut state.selected_template, choice, label);
         }
     });
-}
-
-fn show_new_project(app: &mut ForeplayEditorApp, ui: &mut Ui) {
-    ui.label(RichText::new("Create New Project").strong());
-    ui.add_space(6.0);
-
-    ui.horizontal(|ui| {
-        ui.label("Project Name:");
-        ui.text_edit_singleline(&mut app.project_manager_state.new_project_name);
-    });
-
-    ui.horizontal(|ui| {
-        ui.label("Project Path:");
-        ui.text_edit_singleline(&mut app.project_manager_state.new_project_path);
-    });
-
-    ui.separator();
-
-    ui.label(RichText::new("Renderer:").strong());
-    ui.horizontal(|ui| {
-        ui.radio_value(
-            &mut app.project_manager_state.selected_renderer,
-            ProjectRenderer::ForwardPlusWgpu,
-            "Forward+ (wgpu high-end)",
+    ui.add_space(8.);
+    let native = state.selected_template == ProjectTemplate::Sandbox;
+    if native {
+        egui::Frame::new()
+            .fill(crate::theme::SEXOS_GLASS_CARD)
+            .corner_radius(10.)
+            .inner_margin(14.)
+            .show(ui, |ui| {
+                ui.label(RichText::new("Trail Island").strong().size(18.));
+                ui.label("Walk through woodland, climb, swim or drive to the harbor.");
+                ui.add_space(5.);
+                ui.colored_label(
+                    COLOR_SUCCESS_GREEN,
+                    "TerrainForge  ·  Flora  ·  Genny  ·  Neptune  ·  Instinct",
+                );
+            });
+        ui.add_space(8.);
+        ui.label("New folder");
+        ui.add(
+            egui::TextEdit::singleline(&mut state.new_project_path).desired_width(f32::INFINITY),
         );
-        ui.radio_value(
-            &mut app.project_manager_state.selected_renderer,
-            ProjectRenderer::Mobile,
-            "Mobile (tiled / low bandwidth)",
-        );
-        ui.radio_value(
-            &mut app.project_manager_state.selected_renderer,
-            ProjectRenderer::CompatibilitySexOs,
-            "Compatibility / SexOS Scanout",
-        );
-    });
-
-    ui.separator();
-
-    ui.label(RichText::new("Starter Template:").strong());
-    ui.horizontal(|ui| {
-        ui.radio_value(
-            &mut app.project_manager_state.selected_template,
-            ProjectTemplate::SkatePark3D,
-            "🛹 3D Skate Park",
-        );
-        ui.radio_value(
-            &mut app.project_manager_state.selected_template,
-            ProjectTemplate::Platformer2D,
-            "🎮 2D Platformer",
-        );
-        ui.radio_value(
-            &mut app.project_manager_state.selected_template,
-            ProjectTemplate::UiMenu,
-            "🖥 UI Menu",
-        );
-        ui.radio_value(
-            &mut app.project_manager_state.selected_template,
-            ProjectTemplate::Empty,
-            "📄 Empty Scene",
-        );
-    });
-
-    ui.add_space(10.0);
-
-    if ui
-        .button(RichText::new("🚀 Create & Edit Project").strong())
-        .clicked()
-    {
-        let name = app.project_manager_state.new_project_name.clone();
-        app.create_new_project_scene(&name, app.project_manager_state.selected_template);
-        app.project_manager_state.status_message =
-            Some(format!("Created and opened project '{name}'"));
-        app.active_modal = None;
+        ui.weak("Use a new directory. The editor will open its Game.fpproject.");
+    } else {
+        ui.weak("Create an unsaved scene tab in Studio. No game folder will be written.");
+    }
+    ui.add_space(10.);
+    let label = if native {
+        "Create and open game"
+    } else {
+        "Create scene"
+    };
+    if ui.button(RichText::new(label).strong()).clicked() {
+        let name = state.new_project_name.trim().to_owned();
+        if name.is_empty() {
+            state.status_message = Some("Enter a name.".into());
+            return;
+        }
+        let template = state.selected_template;
+        app.create_new_project_scene(&name, template);
+        if !native {
+            app.project_manager_state.status_message = None;
+            app.active_modal = None;
+        }
     }
 }
 
@@ -260,5 +242,31 @@ fn show_import_tscn(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         app.project_manager_state.status_message =
             Some(format!("Successfully imported {count} nodes from .tscn"));
         app.active_modal = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_scene_templates_open_separate_tabs_without_creating_games() {
+        let mut app = ForeplayEditorApp::new("ProjectManager");
+        assert_eq!(
+            app.project_manager_state.selected_template,
+            ProjectTemplate::Sandbox
+        );
+        for (template, nodes) in [
+            (ProjectTemplate::Platformer2D, 2),
+            (ProjectTemplate::UiMenu, 2),
+            (ProjectTemplate::SkatePark3D, 9),
+            (ProjectTemplate::Empty, 0),
+        ] {
+            let count = app.open_scenes.len();
+            app.create_new_project_scene("Scene", template);
+            assert_eq!(app.open_scenes.len(), count + 1);
+            assert_eq!(app.session.tree.active_scene.nodes.len(), nodes);
+            assert!(app.project_manager_state.game_path().is_none());
+        }
     }
 }

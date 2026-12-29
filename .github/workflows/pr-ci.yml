@@ -63,61 +63,72 @@ jobs:
           # check starts and summary starts after check finishes, so all 20 run together.
           MAX_SHARDS = 20
 
-          # Measured Linux CI (2-vCPU ubuntu-latest debug) libtest runtimes in minutes,
-          # rounded up from recent 14-shard logs (runs 52208571947..52226100908).
+          # Measured Linux CI (2-vCPU ubuntu-latest, CARGO_PROFILE_DEV_OPT_LEVEL=2)
+          # libtest runtimes in minutes from run 52415364736 (#1175) and 52414321663 (#1194).
           CRATE_WEIGHTS = {
-              "foreplay-gameplay": 41,     # 2,409s (40.1m) - TIMEOUT
-              "foreplay-fauna": 38,        # TIMEOUT (>37m, 27 tests >60s)
-              "foreplay-showcase": 38,     # TIMEOUT (>35m, 13+ tests >60s)
-              "foreplay-polyamour": 35,    # 1,794s-TIMEOUT (29.9m-40m)
-              "foreplay-persona": 28,      # 1,634-1,640s (27.3m)
-              "foreplay-render": 16,       # 530-927s (15.5m)
-              "foreplay-people": 15,       # 876s (14.6m)
-              "foreplay-rail": 14,         # 504-805s (13.4m)
-              "foreplay-homestead": 12,    # 449-716s (11.9m)
-              "foreplay-verifier": 11,     # 434-491s (8.2m)
-              "foreplay-editor": 10,       # 419-438s (7.3m)
-              "foreplay-sand": 9,          # 277-490s (8.2m)
-              "foreplay-soil": 7,          # 325-394s (6.6m)
-              "foreplay-player": 6,        # 112-213s (3.6m)
-              "foreplay-causeway": 4,      # 151-227s (3.8m)
-              "foreplay-isla": 4,          # 133-189s (3.2m)
-              "foreplay-export": 4,        # 132-177s (3.0m)
-              "foreplay-rays-gate": 3,     # 79-163s (2.7m)
-              "foreplay-riviera": 3,       # 110-142s (2.4m)
-              "foreplay-snow": 3,          # 90-141s (2.4m)
-              "foreplay-powder": 3,        # 99-130s (2.2m)
-              "foreplay-terrain": 2,       # 50-87s (1.5m)
-              "foreplay-face-studio": 2,   # 85-87s (1.5m)
-              "foreplay-flora": 2,         # 48-63s (1.1m)
+              "foreplay-showcase": 56,     # 4 slices ~13.2-14.4m each (~56m total, 411 tests)
+              "foreplay-polyamour": 12,    # 4 slices ~1.8-4.8m each (~12m total)
+              "foreplay-gameplay": 12,     # 4 slices ~1.1-4.0m each (~11m total)
+              "foreplay-fauna": 10,        # fauna[3/4] 124s (~8.4m total)
+              "foreplay-render": 8,        # ~1-4m per slice
+              "foreplay-persona": 6,       # 3 slices ~0.6-1.9m each (~4m total)
+              "foreplay-people": 4,
+              "foreplay-rail": 4,
+              "foreplay-homestead": 3,
+              "foreplay-verifier": 3,
+              "foreplay-editor": 2,
+              "foreplay-sand": 3,
+              "foreplay-soil": 2,
+              "foreplay-player": 2,
+              "foreplay-causeway": 2,
+              "foreplay-isla": 2,
+              "foreplay-export": 2,
+              "foreplay-rays-gate": 2,
+              "foreplay-riviera": 2,
+              "foreplay-snow": 2,
+              "foreplay-powder": 2,
+              "foreplay-terrain": 1,
+              "foreplay-face-studio": 1,
+              "foreplay-flora": 1,
           }
 
-          # Estimated compile + clippy minutes so heavy-compile crates stay spread out.
+          # Measured opt-level=2 compile + clippy minutes so heavy crates stay spread out
+          # and never starve slow test slices of runner budget.
           COMPILE_WEIGHTS = {
-              "foreplay-editor": 12,
-              "foreplay-verifier": 11,
-              "foreplay-player": 7,
-              "foreplay-render": 6,
-              "foreplay-people": 5,
-              "foreplay-persona": 5,
-              "foreplay-polyamour": 5,
-              "foreplay-showcase": 5,
-              "foreplay-gameplay": 4,
-              "foreplay-fauna": 4,
-              "foreplay-harness": 4,
+              "foreplay-editor": 22,       # Shard 1: 26.7m w/ rehearsal (1.1m tests)
+              "foreplay-player": 20,       # Shard 19: 30.6m w/ polyamour[2/4] (2.3m tests)
+              "foreplay-showcase": 16,     # measured 15.6-16.2m solo compile
+              "foreplay-verifier": 14,     # Shard 2: 18.0m w/ sim (0.7m tests)
+              "foreplay-render": 12,
+              "foreplay-tableau": 10,      # Shard 12: 25.1m w/ export + persona[2/3]
+              "foreplay-persona": 8,
+              "foreplay-people": 7,
+              "foreplay-polyamour": 7,
+              "foreplay-gameplay": 6,
+              "foreplay-fauna": 6,
+              "foreplay-harness": 5,
+              "foreplay-physics": 4,
+              "foreplay-rehearsal": 4,
+              "foreplay-sim": 4,
           }
 
-          # Crates whose single-shard libtest approaches or exceeds 15 min on 2-vCPU
-          # debug CI. Split deterministically via sorted `--list --format terse`
+          # Crates split deterministically via sorted `--list --format terse`
           # round-robin `tests[k::n]` with `--exact` (zero manual lists, 100% coverage).
+          # Under opt-level=2, showcase is the lone >15m suite while gameplay/polyamour/
+          # fauna/persona/render/people dropped 5-9x; reclaiming unnecessary duplicate-compile
+          # slices funds 6 dedicated showcase shards within MAX_SHARDS=20.
           SPLIT_CRATES = {
-              "foreplay-gameplay": 4,
-              "foreplay-fauna": 4,
-              "foreplay-showcase": 4,
-              "foreplay-polyamour": 4,
-              "foreplay-persona": 3,
-              "foreplay-render": 2,
-              "foreplay-people": 2,
+              "foreplay-showcase": 6,      # 411 tests -> ~69 tests (~10m) + ~16m solo compile
+              "foreplay-polyamour": 2,
+              "foreplay-gameplay": 2,
+              "foreplay-fauna": 2,
+          }
+
+          # Heavy crates whose slices compile nearly the full workspace dep graph and
+          # suffer feature-unification recompiles when co-scheduled with unsplit crates.
+          # Reserve dedicated shards (one slice per shard) when MAX_SHARDS allows.
+          SOLO_SLICE_CRATES = {
+              "foreplay-showcase",
           }
 
           root = pathlib.Path(".")
@@ -254,6 +265,7 @@ jobs:
 
           # Build work items: compact dicts {"p": pkg, "d": rel_dir, "k": slice, "n": total, "c": clippy, "t": test}.
           items = []
+          solo_items = []
           for pkg in selected:
               run_tests = (mode != "workspace") or (pkg in direct)
               n_slices = SPLIT_CRATES.get(pkg, 1) if run_tests else 1
@@ -261,30 +273,46 @@ jobs:
               base_comp = COMPILE_WEIGHTS.get(pkg, 1)
               rel_dir = pkg_to_dir[pkg]
               if n_slices > 1:
-                  slice_w = math.ceil(base_test / n_slices) + max(2, math.ceil(base_comp * 0.6))
+                  # Each slice compiles its crate's dep graph independently (use full base_comp).
+                  slice_w = math.ceil(base_test / n_slices) + base_comp
+                  target = solo_items if pkg in SOLO_SLICE_CRATES else items
                   for k in range(n_slices):
-                      items.append((
+                      target.append((
                           slice_w + (1 if k == 0 else 0),
                           {"p": pkg, "d": rel_dir, "k": k, "n": n_slices, "c": k == 0, "t": True},
                       ))
               else:
-                  w = base_test + max(1, math.ceil(base_comp * 0.6)) if run_tests else base_comp
+                  w = base_test + base_comp if run_tests else base_comp
                   items.append((
                       w,
                       {"p": pkg, "d": rel_dir, "k": 0, "n": 1, "c": True, "t": run_tests},
                   ))
 
           shards = []
-          if items:
-              n_shards = min(MAX_SHARDS, len(items))
-              # Longest-processing-time (LPT) greedy bin packing across crate + slice items.
-              items.sort(key=lambda x: (-x[0], x[1]["p"], x[1]["k"]))
-              buckets = [[] for _ in range(n_shards)]
-              loads = [0] * n_shards
-              for w, item in items:
-                  idx = min(range(n_shards), key=lambda i: (loads[i], len(buckets[i]), i))
-                  buckets[idx].append(item)
-                  loads[idx] += w
+          all_items = solo_items + items
+          if all_items:
+              use_solo = bool(solo_items) and (len(solo_items) + (1 if items else 0) <= MAX_SHARDS)
+              if not use_solo:
+                  items = solo_items + items
+                  solo_items = []
+              buckets = []
+              loads = []
+              for w, item in sorted(solo_items, key=lambda x: (x[1]["p"], x[1]["k"])):
+                  buckets.append([item])
+                  loads.append(w)
+              if items:
+                  n_lpt = min(MAX_SHARDS - len(buckets), len(items))
+                  # Longest-processing-time (LPT) greedy bin packing across remaining crate + slice items.
+                  items.sort(key=lambda x: (-x[0], x[1]["p"], x[1]["k"]))
+                  lpt_buckets = [[] for _ in range(n_lpt)]
+                  lpt_loads = [0] * n_lpt
+                  for w, item in items:
+                      idx = min(range(n_lpt), key=lambda i: (lpt_loads[i], len(lpt_buckets[i]), i))
+                      lpt_buckets[idx].append(item)
+                      lpt_loads[idx] += w
+                  buckets.extend(lpt_buckets)
+                  loads.extend(lpt_loads)
+              n_shards = len(buckets)
               for idx, bucket in enumerate(buckets, start=1):
                   bucket.sort(key=lambda x: (x["p"], x["k"]))
                   shards.append({
@@ -292,7 +320,7 @@ jobs:
                       "label": f"{idx}/{n_shards}",
                       "items": bucket,
                   })
-              print(f"LPT shard loads (est. min): min={min(loads)} max={max(loads)} avg={sum(loads)/len(loads):.1f}")
+              print(f"Shard loads (est. min, solo={len(solo_items)}, lpt={n_shards - len(solo_items)}): min={min(loads)} max={max(loads)} avg={sum(loads)/len(loads):.1f}")
 
           out_path = pathlib.Path(os.environ["GITHUB_OUTPUT"])
           with out_path.open("a", encoding="utf-8") as out:
@@ -301,7 +329,7 @@ jobs:
               out.write(f"crate_count={len(selected)}\n")
               out.write(f"shards={json.dumps(shards, separators=(',', ':'))}\n")
 
-          print(f"Emitted {len(shards)} shard(s) covering {len(items)} item(s) / {len(selected)}/{len(all_pkgs)} crates")
+          print(f"Emitted {len(shards)} shard(s) covering {len(all_items)} item(s) / {len(selected)}/{len(all_pkgs)} crates")
           PY
 
   check:

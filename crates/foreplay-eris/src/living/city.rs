@@ -957,11 +957,16 @@ impl City {
         let (of, ground) = (self.quarters.len(), self.ground.clone());
         let rules = self.rules;
         static ENV_TURBO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let turbo = self.turbo
-            || (!cfg!(target_arch = "wasm32")
-                && *ENV_TURBO.get_or_init(|| {
-                    std::env::var_os("FP_ERIS_TURBO").is_some_and(|v| v == "1")
-                }));
+        static ENV_RUMOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let self_turbo = self.turbo;
+        let env_turbo = !cfg!(target_arch = "wasm32")
+            && *ENV_TURBO.get_or_init(|| {
+                std::env::var_os("FP_ERIS_TURBO").is_some_and(|v| v == "1")
+            });
+        let env_rumor = !cfg!(target_arch = "wasm32")
+            && *ENV_RUMOR.get_or_init(|| {
+                std::env::var_os("FP_ERIS_RUMOR").is_some_and(|v| v == "1")
+            });
         let near: Vec<bool> = self.quarters.iter().map(|q| self.is_near(q)).collect();
         let mut wanted = vec![None; of];
         for &i in batch {
@@ -990,8 +995,13 @@ impl City {
                     Box::new(w)
                 }
             };
-            if turbo {
+            if self_turbo {
                 w.enable_turbo();
+            } else if env_turbo {
+                w.enable_phase_wheel();
+            }
+            if env_rumor {
+                w.enable_rumor_ring();
             }
             w.rules = rules;
             w.city = Some(View {

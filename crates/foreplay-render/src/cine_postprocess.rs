@@ -1110,6 +1110,40 @@ impl UnifiedFilmPostPass {
         glare_profile: Option<&GaussianGlareProfile>,
         locked_ui_mask: Option<&[u8]>,
     ) -> FilmPostReceipt {
+        self.apply_cinema_cartridge_with_clob_v2(
+            hdr_rgb,
+            depths_m,
+            width,
+            height,
+            frame_index,
+            config,
+            cartridge,
+            glare_profile,
+            locked_ui_mask,
+            None,
+        )
+    }
+
+    /// Execute the single-pass `FPCINE01` cinema cartridge pipeline with an optional
+    /// companion [`crate::clob_v2::ClobV2`] optical statistics cartridge (`1,812 B`).
+    ///
+    /// When `clob` is `None`, behavior is bit-exact identical to [`Self::apply_cinema_cartridge`].
+    /// Any pixel where `locked_ui_mask[idx] != 0` bypasses every effect for exact `0` drift.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_cinema_cartridge_with_clob_v2(
+        &mut self,
+        hdr_rgb: &[[f32; 3]],
+        depths_m: &[f32],
+        width: u32,
+        height: u32,
+        frame_index: u64,
+        config: &FilmPostConfig,
+        cartridge: &CinemaStockCartridge,
+        glare_profile: Option<&GaussianGlareProfile>,
+        locked_ui_mask: Option<&[u8]>,
+        clob: Option<&crate::clob_v2::ClobV2>,
+    ) -> FilmPostReceipt {
+        let clob_params = clob.map(ClobV2GpuParams::from_clob_v2);
         let w = width as usize;
         let h = height as usize;
         let Some((pixel_count, required_bytes)) = checked_frame_bytes(w, h) else {
@@ -1463,7 +1497,7 @@ impl UnifiedFilmPostPass {
                 }
 
                 // 8. Cartridge packed 16×16×16 RGB8 3D LUT with tetrahedral interpolation.
-                let graded = if lut_blend > 0.0 {
+                let mut graded = if lut_blend > 0.0 {
                     let sampled = cartridge.sample_lut_tetrahedral(srgb);
                     [
                         lerp(srgb[0], sampled[0], lut_blend),
@@ -1474,21 +1508,73 @@ impl UnifiedFilmPostPass {
                     srgb
                 };
 
+                // 8b. Optional CLOB v2 midtone clarity modulation & highlight chroma roll-off.
+                if let Some(cp) = &clob_params {
+                    let c_luma =
+                        (0.2126 * graded[0] + 0.7152 * graded[1] + 0.0722 * graded[2])
+                            .clamp(0.0, 1.0);
+                    let mid_w = 4.0 * c_luma * (1.0 - c_luma);
+                    let c_k = cp.grain_clarity[1] * mid_w;
+                    graded[0] += (graded[0] - 0.5) * c_k;
+                    graded[1] += (graded[1] - 0.5) * c_k;
+                    graded[2] += (graded[2] - 0.5) * c_k;
+
+                    let hl_luma = 0.2126 * graded[0] + 0.7152 * graded[1] + 0.0722 * graded[2];
+                    let hl_w = ((hl_luma.clamp(0.0, 1.0) - 0.65) / 0.35).clamp(0.0, 1.0);
+                    let hl_w2 = hl_w * hl_w;
+                    let hl_desat = cp.highlight_chroma[3] * hl_w2;
+                    graded[0] = lerp(graded[0], hl_luma, hl_desat) + cp.highlight_chroma[0] * hl_w2;
+                    graded[1] = lerp(graded[1], hl_luma, hl_desat) + cp.highlight_chroma[1] * hl_w2;
+                    graded[2] = lerp(graded[2], hl_luma, hl_desat) + cp.highlight_chroma[2] * hl_w2;
+                }
+
                 // 9. Optical cos^4 lens vignette.
                 let nx = ((x as f32 + 0.5) * inv_w) * 2.0 - 1.0;
                 let r2 = nx * nx + ny * ny;
                 let inv_vig = 1.0 + vignette_strength * 0.35 * r2;
                 let vignette = 1.0 / (inv_vig * inv_vig);
 
-                let lit_r = graded[0] * vignette;
-                let lit_g = graded[1] * vignette;
-                let lit_b = graded[2] * vignette;
+                let mut lit_r = graded[0] * vignette;
+                let mut lit_g = graded[1] * vignette;
+                let mut lit_b = graded[2] * vignette;
+
+                // 9b. Optional CLOB v2 aspect vignette (16:9 slot 0 radial falloff + RGB edge tint)
+                //     and shadow floor / toe lift.
+                if let Some(cp) = &clob_params {
+                    let r2_n = (r2 * 0.5).clamp(0.0, 1.0);
+                    let r4_n = r2_n * r2_n;
+                    let r6_n = r4_n * r2_n;
+                    let vig_luma = (cp.vignette[0]
+                        + cp.vignette[1] * r2_n
+                        + cp.vignette[2] * r4_n
+                        + cp.vignette[3] * r6_n)
+                        .clamp(0.15, 2.0);
+                    lit_r *= (vig_luma * (1.0 + cp.vignette_tint[0] * r2_n)).clamp(0.10, 2.0);
+                    lit_g *= (vig_luma * (1.0 + cp.vignette_tint[1] * r2_n)).clamp(0.10, 2.0);
+                    lit_b *= (vig_luma * (1.0 + cp.vignette_tint[2] * r2_n)).clamp(0.10, 2.0);
+
+                    let sh_luma =
+                        (0.2126 * lit_r + 0.7152 * lit_g + 0.0722 * lit_b).clamp(0.0, 1.0);
+                    let inv_luma = (1.0 - sh_luma).clamp(0.0, 1.0);
+                    let shadow_w = if inv_luma > 0.0 {
+                        inv_luma.powf(cp.shadow_toe[1])
+                    } else {
+                        0.0
+                    };
+                    let toe_lift = (cp.shadow_toe[0] + cp.shadow_toe[2]).max(0.0) * shadow_w;
+                    lit_r = (lit_r * (1.0 - toe_lift) + toe_lift).clamp(0.0, 1.0);
+                    lit_g = (lit_g * (1.0 - toe_lift) + toe_lift).clamp(0.0, 1.0);
+                    lit_b = (lit_b * (1.0 - toe_lift) + toe_lift).clamp(0.0, 1.0);
+                }
 
                 // 10. Luminance-weighted stochastic emulsion dye-cloud grain.
                 let (out_r, out_g, out_b) = if grain_shadow > 0.0 || grain_highlight > 0.0 {
                     let luma = (0.2126 * lit_r + 0.7152 * lit_g + 0.0722 * lit_b).clamp(0.0, 1.0);
                     let shadow_t = (1.0 - luma).powf(1.35);
-                    let amp = lerp(grain_highlight, grain_shadow, shadow_t);
+                    let mut amp = lerp(grain_highlight, grain_shadow, shadow_t);
+                    if let Some(cp) = &clob_params {
+                        amp *= cp.grain_clarity[0];
+                    }
                     let g_rgb = emulsion_dye_cloud_grain(x as u32, y as u32, frame_index);
                     (
                         (lit_r + g_rgb[0] * amp).clamp(0.0, 1.0),
@@ -2295,6 +2381,8 @@ const CINEMA_GPU_FLAG_GRAIN: u32 = 1 << 4;
 const CINEMA_GPU_FLAG_GTAO: u32 = 1 << 5;
 const CINEMA_GPU_FLAG_HAS_UI_MASK: u32 = 1 << 6;
 const CINEMA_GPU_FLAG_HAS_DOF: u32 = 1 << 7;
+/// Enable the optional companion [`crate::clob_v2::ClobV2`] uniform in `cs_composite`.
+pub const CINEMA_GPU_FLAG_CLOB_V2: u32 = 1 << 8;
 
 /// Zero-threadgroup, zero-overlap `wgpu 30` WGSL compute shader lowering `FPCINE01`
 /// ([`CinemaStockCartridge`]):
@@ -2321,6 +2409,7 @@ const FLAG_GRAIN: u32 = 16u;
 const FLAG_GTAO: u32 = 32u;
 const FLAG_HAS_UI_MASK: u32 = 64u;
 const FLAG_HAS_DOF: u32 = 128u;
+const FLAG_CLOB_V2: u32 = 256u;
 
 const LUT_SIZE: u32 = 16u;
 const LUT_MAX_F: f32 = 15.0;
@@ -2359,6 +2448,16 @@ struct CinemaGpuParams {
 @group(0) @binding(12) var hal_b_tex: texture_2d<f32>;
 @group(0) @binding(13) var dir_out_tex: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(14) var dir_tex: texture_2d<f32>;
+
+struct ClobV2GpuParams {
+    vignette: vec4<f32>,
+    vignette_tint: vec4<f32>,
+    shadow_toe: vec4<f32>,
+    grain_clarity: vec4<f32>,
+    highlight_chroma: vec4<f32>,
+};
+
+@group(0) @binding(15) var<uniform> clob_v2: ClobV2GpuParams;
 
 fn sanitize_hdr_s(v: f32) -> f32 {
     return select(0.0, v, v >= 0.0 && v < 3.4e38);
@@ -2849,17 +2948,60 @@ fn cs_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
         srgb = mix(srgb, sampled, params.tone.w);
     }
 
+    let use_clob = (flags & FLAG_CLOB_V2) != 0u;
+    if (use_clob) {
+        let c_luma = clamp(0.2126 * srgb.r + 0.7152 * srgb.g + 0.0722 * srgb.b, 0.0, 1.0);
+        let mid_w = 4.0 * c_luma * (1.0 - c_luma);
+        let c_k = clob_v2.grain_clarity.y * mid_w;
+        srgb = srgb + (srgb - vec3<f32>(0.5)) * c_k;
+
+        let hl_luma = 0.2126 * srgb.r + 0.7152 * srgb.g + 0.0722 * srgb.b;
+        let hl_w = clamp((clamp(hl_luma, 0.0, 1.0) - 0.65) / 0.35, 0.0, 1.0);
+        let hl_w2 = hl_w * hl_w;
+        let hl_desat = clob_v2.highlight_chroma.w * hl_w2;
+        srgb = mix(srgb, vec3<f32>(hl_luma), hl_desat) + clob_v2.highlight_chroma.xyz * hl_w2;
+    }
+
     let nx = ((f32(gid.x) + 0.5) * inv_w) * 2.0 - 1.0;
     let ny = ((f32(gid.y) + 0.5) * inv_h) * 2.0 - 1.0;
     let r2 = nx * nx + ny * ny;
     let inv_vig = 1.0 + params.dir_grain_params.w * 0.35 * r2;
-    let lit = srgb * (1.0 / (inv_vig * inv_vig));
+    var lit = srgb * (1.0 / (inv_vig * inv_vig));
+
+    if (use_clob) {
+        let r2_n = clamp(r2 * 0.5, 0.0, 1.0);
+        let r4_n = r2_n * r2_n;
+        let r6_n = r4_n * r2_n;
+        let vig_luma = clamp(
+            clob_v2.vignette.x
+                + clob_v2.vignette.y * r2_n
+                + clob_v2.vignette.z * r4_n
+                + clob_v2.vignette.w * r6_n,
+            0.15,
+            2.0,
+        );
+        let edge_rgb = clamp(
+            vig_luma * (vec3<f32>(1.0) + clob_v2.vignette_tint.xyz * r2_n),
+            vec3<f32>(0.10),
+            vec3<f32>(2.0),
+        );
+        lit = lit * edge_rgb;
+
+        let sh_luma = clamp(0.2126 * lit.r + 0.7152 * lit.g + 0.0722 * lit.b, 0.0, 1.0);
+        let inv_luma = clamp(1.0 - sh_luma, 0.0, 1.0);
+        let shadow_w = select(0.0, pow(inv_luma, clob_v2.shadow_toe.y), inv_luma > 0.0);
+        let toe_lift = max(clob_v2.shadow_toe.x + clob_v2.shadow_toe.z, 0.0) * shadow_w;
+        lit = clamp(lit * (1.0 - toe_lift) + vec3<f32>(toe_lift), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
 
     var out_rgb = clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0));
     if ((flags & FLAG_GRAIN) != 0u) {
         let luma = clamp(0.2126 * lit.r + 0.7152 * lit.g + 0.0722 * lit.b, 0.0, 1.0);
         let shadow_t = pow(1.0 - luma, 1.35);
-        let amp = mix(params.dir_grain_params.z, params.dir_grain_params.y, shadow_t);
+        var amp = mix(params.dir_grain_params.z, params.dir_grain_params.y, shadow_t);
+        if (use_clob) {
+            amp = amp * clob_v2.grain_clarity.x;
+        }
         let g_rgb = emulsion_dye_cloud_grain(gid.x, gid.y, params.frame_flags.x);
         out_rgb = clamp(lit + g_rgb * amp, vec3<f32>(0.0), vec3<f32>(1.0));
     }
@@ -2891,6 +3033,160 @@ struct CinemaGpuParams {
 }
 
 const _: () = assert!(std::mem::size_of::<CinemaGpuParams>() == 384);
+
+/// Compact 80-byte std140/WGSL uniform layout distilled from [`crate::clob_v2::ClobV2`].
+///
+/// Bound only on `comp_bgl` at `@group(0) @binding(15)` and strictly gated by
+/// [`CINEMA_GPU_FLAG_CLOB_V2`] (`params.frame_flags.z & 256u`) so leaving it unset is
+/// bit-exact identical to `FPCINE01`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct ClobV2GpuParams {
+    /// Slot-0 (`16:9`) radial vignette polynomial `[c0, c1, c2, c3]`.
+    vignette: [f32; 4],
+    /// Slot-0 (`16:9`) radial RGB edge tint `[rt, gt, bt, 0.0]`.
+    vignette_tint: [f32; 4],
+    /// Shadow toe descriptor `[floor_lift_srgb, toe_exp, toe_slope_boost, 0.0]`.
+    shadow_toe: [f32; 4],
+    /// `[grain_scale, clarity_mod, temporal_grain_scale, spatial_beta_scale]`.
+    grain_clarity: [f32; 4],
+    /// Highlight chroma roll-off `[tint_r, tint_g, tint_b, desat_amt]`.
+    highlight_chroma: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<ClobV2GpuParams>() == 80);
+
+impl Default for ClobV2GpuParams {
+    fn default() -> Self {
+        Self::neutral()
+    }
+}
+
+impl ClobV2GpuParams {
+    #[inline]
+    fn neutral() -> Self {
+        Self {
+            vignette: [1.0, 0.0, 0.0, 0.0],
+            vignette_tint: [0.0, 0.0, 0.0, 0.0],
+            shadow_toe: [0.0, 2.5, 0.0, 0.0],
+            grain_clarity: [1.0, 0.0, 1.0, 1.0],
+            highlight_chroma: [0.0, 0.0, 0.0, 0.0],
+        }
+    }
+
+    #[inline]
+    fn fin(v: f32, fallback: f32) -> f32 {
+        if v.is_finite() { v } else { fallback }
+    }
+
+    fn from_clob_v2(clob: &crate::clob_v2::ClobV2) -> Self {
+        // 1. Slot 0 (16:9) radial vignette polynomial + RGB edge tint.
+        let av = &clob.aspect_vignette;
+        let vignette = [
+            Self::fin(av[1], 1.0).clamp(0.25, 2.0),
+            Self::fin(av[2], 0.0).clamp(-2.0, 2.0),
+            Self::fin(av[3], 0.0).clamp(-2.0, 2.0),
+            Self::fin(av[4], 0.0).clamp(-2.0, 2.0),
+        ];
+        let vignette_tint = [
+            Self::fin(av[5], 0.0).clamp(-0.5, 0.5),
+            Self::fin(av[6], 0.0).clamp(-0.5, 0.5),
+            Self::fin(av[7], 0.0).clamp(-0.5, 0.5),
+            0.0,
+        ];
+
+        // 2. Shadow floor & toe lift (exact 0.0 lift for neutral floor_u16=0, slopes=1).
+        let sf = &clob.shadow_floor;
+        let floor_lin = (sf.floor_u16 as f32 / 65_535.0).clamp(0.0, 0.20);
+        let floor_lift_srgb = if floor_lin <= 0.003_130_8 {
+            floor_lin * 12.92
+        } else {
+            1.055 * floor_lin.powf(1.0 / 2.4) - 0.055
+        }
+        .clamp(0.0, 0.25);
+        let toe_ev = Self::fin(sf.toe_ev, -6.0).clamp(-32.0, 16.0);
+        let toe_exp = (2.5 + (toe_ev + 6.0) * 0.15).clamp(1.25, 4.0);
+        let slope_avg = (Self::fin(sf.slopes[0], 1.0)
+            + Self::fin(sf.slopes[1], 1.0)
+            + Self::fin(sf.slopes[2], 1.0)
+            + Self::fin(sf.slopes[3], 1.0))
+            * 0.25;
+        let toe_slope_boost = ((1.0 - slope_avg).clamp(-0.25, 0.25) * 0.08).max(0.0);
+        let shadow_toe = [floor_lift_srgb, toe_exp, toe_slope_boost, 0.0];
+
+        // 3. Temporal grain PSD + spatial 1/f^beta scale.
+        let mut t_sum = 0.0_f32;
+        for &v in &clob.temporal_grain_psd {
+            t_sum += Self::fin(v, 0.0).max(0.0);
+        }
+        let t_mean = t_sum / (clob.temporal_grain_psd.len() as f32);
+        let temporal_scale = (1.0 + t_mean * 2.0).clamp(0.25, 2.5);
+
+        let mut beta_sum = 0.0_f32;
+        let mut beta_cnt = 0_u32;
+        for chunk in clob.spatial_psd_beta.chunks_exact(3) {
+            beta_sum += Self::fin(chunk[0], 0.0);
+            beta_cnt += 1;
+        }
+        let beta_mean = if beta_cnt > 0 {
+            beta_sum / (beta_cnt as f32)
+        } else {
+            0.0
+        };
+        let beta_scale = (1.0 + (-beta_mean).clamp(0.0, 3.0) * 0.08).clamp(0.75, 1.35);
+        let grain_scale = (temporal_scale * beta_scale).clamp(0.25, 3.0);
+
+        // 4. Midtone clarity tensor (octaves 0..4, middle luma bins 1..3).
+        let mut mid_p50 = 0.0_f32;
+        let mut mid_spread = 0.0_f32;
+        let mut mid_cnt = 0_u32;
+        for oct in 0..4_usize {
+            for bin in 1..3_usize {
+                let base = oct * 12 + bin * 3;
+                let p10 = Self::fin(clob.clarity_tensor[base], 0.0);
+                let p50 = Self::fin(clob.clarity_tensor[base + 1], 0.0);
+                let p90 = Self::fin(clob.clarity_tensor[base + 2], 0.0);
+                mid_p50 += p50;
+                mid_spread += (p90 - p10).max(0.0);
+                mid_cnt += 1;
+            }
+        }
+        let clarity_mod = if mid_cnt > 0 {
+            let inv = 1.0 / (mid_cnt as f32);
+            (mid_p50 * inv * 0.5 + (mid_spread * inv * 0.25).clamp(0.0, 0.25)).clamp(-0.25, 0.25)
+        } else {
+            0.0
+        };
+        let grain_clarity = [grain_scale, clarity_mod, temporal_scale, beta_scale];
+
+        // 5. Highlight chroma roll-off path (upper 8 luminance bins: 8..16).
+        let mut du_sum = 0.0_f32;
+        let mut dv_sum = 0.0_f32;
+        let mut sl_sum = 0.0_f32;
+        for bin in 8..16_usize {
+            let base = bin * 4;
+            du_sum += Self::fin(clob.highlight_chroma_path[base], 0.0);
+            dv_sum += Self::fin(clob.highlight_chroma_path[base + 1], 0.0);
+            sl_sum += Self::fin(clob.highlight_chroma_path[base + 2], 0.0);
+        }
+        let du_mean = du_sum * 0.125;
+        let dv_mean = dv_sum * 0.125;
+        let sl_mean = sl_sum * 0.125;
+        let tint_r = (du_mean * 1.6 - dv_mean * 0.4).clamp(-0.15, 0.15);
+        let tint_g = (-du_mean * 0.4 + dv_mean * 0.25).clamp(-0.15, 0.15);
+        let tint_b = (-du_mean * 1.1 - dv_mean * 1.2).clamp(-0.15, 0.15);
+        let desat_amt = (-sl_mean).clamp(0.0, 0.35);
+        let highlight_chroma = [tint_r, tint_g, tint_b, desat_amt];
+
+        Self {
+            vignette,
+            vignette_tint,
+            shadow_toe,
+            grain_clarity,
+            highlight_chroma,
+        }
+    }
+}
 
 fn is_identity_lut_u8(lut: &[[u8; 3]]) -> bool {
     if lut.len() != COLOR_GRADE_LUT_LEN {
@@ -2968,6 +3264,8 @@ pub struct CinemaCartridgeGpuRunner {
     q_h: u32,
     params: CinemaGpuParams,
     params_buf: wgpu::Buffer,
+    clob_v2: ClobV2GpuParams,
+    clob_v2_buf: wgpu::Buffer,
     lut_tex: wgpu::Texture,
     lut_staging: Vec<u8>,
     hdr_tex: wgpu::Texture,
@@ -3028,6 +3326,14 @@ impl CinemaCartridgeGpuRunner {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let clob_v2_default = ClobV2GpuParams::neutral();
+        let clob_v2_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fpcine01_clob_v2_uniform"),
+            size: std::mem::size_of::<ClobV2GpuParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&clob_v2_buf, 0, bytemuck::bytes_of(&clob_v2_default));
         let lut_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("fpcine01_lut_16x16x16_3d"),
             size: wgpu::Extent3d {
@@ -3267,6 +3573,16 @@ impl CinemaCartridgeGpuRunner {
                     count: None,
                 },
                 tex_entry(14, true),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 15,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -3433,6 +3749,10 @@ impl CinemaCartridgeGpuRunner {
                     binding: 14,
                     resource: wgpu::BindingResource::TextureView(&dir_q_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: clob_v2_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -3471,6 +3791,8 @@ impl CinemaCartridgeGpuRunner {
                 ..CinemaGpuParams::default()
             },
             params_buf,
+            clob_v2: clob_v2_default,
+            clob_v2_buf,
             lut_tex,
             lut_staging: vec![0u8; COLOR_GRADE_LUT_LEN * 4],
             hdr_tex,
@@ -3612,7 +3934,8 @@ impl CinemaCartridgeGpuRunner {
         let fstop = config.lens.aperture_fstop.max(0.5);
         let focus_m = config.lens.focus_distance_m;
 
-        let mut flags = self.params.frame_flags[2] & CINEMA_GPU_FLAG_HAS_UI_MASK;
+        let mut flags = self.params.frame_flags[2]
+            & (CINEMA_GPU_FLAG_HAS_UI_MASK | CINEMA_GPU_FLAG_CLOB_V2);
         let (glare_params, (gx_n, glare_taps_x), (gy_n, glare_taps_y)) =
             if let Some(p) = glare_profile.filter(|p| p.scatter_fraction() > 0.0) {
                 flags |= CINEMA_GPU_FLAG_GLARE;
@@ -3708,6 +4031,29 @@ impl CinemaCartridgeGpuRunner {
             hal_out_taps,
         };
         queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
+    }
+
+    /// Upload or clear the optional companion [`crate::clob_v2::ClobV2`] (`1,812 B`) uniform.
+    ///
+    /// Passing `None` clears [`CINEMA_GPU_FLAG_CLOB_V2`] and resets the companion uniform to
+    /// its neutral identity so `cs_composite` produces bit-exact `FPCINE01` output.
+    pub fn set_clob_v2(&mut self, queue: &wgpu::Queue, clob: Option<&crate::clob_v2::ClobV2>) {
+        match clob {
+            Some(c) => {
+                self.clob_v2 = ClobV2GpuParams::from_clob_v2(c);
+                self.params.frame_flags[2] |= CINEMA_GPU_FLAG_CLOB_V2;
+            }
+            None => {
+                self.clob_v2 = ClobV2GpuParams::neutral();
+                self.params.frame_flags[2] &= !CINEMA_GPU_FLAG_CLOB_V2;
+            }
+        }
+        queue.write_buffer(&self.clob_v2_buf, 0, bytemuck::bytes_of(&self.clob_v2));
+        queue.write_buffer(
+            &self.params_buf,
+            24,
+            bytemuck::bytes_of(&self.params.frame_flags[2]),
+        );
     }
 
     /// Update only the temporal grain `frame_index` (`8 B` uniform write).
@@ -4641,6 +4987,183 @@ mod tests {
         assert!(!r1.reallocated_output);
         assert_eq!(pass.output_capacity_bytes(), initial_cap);
         assert_eq!(pass.output_rgba8().as_ptr(), initial_ptr);
+    }
+
+    #[test]
+    fn apply_cinema_cartridge_with_clob_v2_none_is_bit_exact() {
+        let w = 24_u32;
+        let h = 16_u32;
+        let pixels = (w * h) as usize;
+        let mut hdr = vec![[0.0_f32; 3]; pixels];
+        let depths = vec![5.0_f32; pixels];
+        let mut mask = vec![0u8; pixels];
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                let idx = y * w as usize + x;
+                hdr[idx] = [
+                    (x as f32 / w as f32) * 1.6,
+                    (y as f32 / h as f32) * 1.2,
+                    0.08 + 0.02 * ((x + y) % 5) as f32,
+                ];
+                if x >= 8 && x < 14 && y >= 5 && y < 9 {
+                    mask[idx] = 255;
+                }
+            }
+        }
+        let cfg = FilmPostConfig::default();
+        let cartridge = CinemaStockCartridge::neon_anamorphic_1982();
+        let glare = GaussianGlareProfile::new([2.0, 1.0], 0.8, 0.3).unwrap();
+
+        let mut p_base = UnifiedFilmPostPass::new(w, h);
+        let r_base = p_base.apply_cinema_cartridge(
+            &hdr,
+            &depths,
+            w,
+            h,
+            7,
+            &cfg,
+            &cartridge,
+            Some(&glare),
+            Some(&mask),
+        );
+        let mut p_none = UnifiedFilmPostPass::new(w, h);
+        let r_none = p_none.apply_cinema_cartridge_with_clob_v2(
+            &hdr,
+            &depths,
+            w,
+            h,
+            7,
+            &cfg,
+            &cartridge,
+            Some(&glare),
+            Some(&mask),
+            None,
+        );
+        assert_eq!(p_base.output_rgba8(), p_none.output_rgba8());
+        assert_eq!(r_base.mean_coc_px.to_bits(), r_none.mean_coc_px.to_bits());
+        assert_eq!(
+            r_base.mean_gtao_factor.to_bits(),
+            r_none.mean_gtao_factor.to_bits()
+        );
+        assert_eq!(
+            r_base.mean_bloom_energy.to_bits(),
+            r_none.mean_bloom_energy.to_bits()
+        );
+    }
+
+    #[test]
+    fn apply_cinema_cartridge_with_clob_v2_some_modulates_corners_shadows_preserves_ui() {
+        let w = 32_u32;
+        let h = 18_u32;
+        let pixels = (w * h) as usize;
+        let mut hdr = vec![[0.25_f32, 0.25, 0.25]; pixels];
+        let depths = vec![5.0_f32; pixels];
+        let mut mask = vec![0u8; pixels];
+        // Bottom-left strip: deep shadow patch (unmasked).
+        for y in 7..11 {
+            for x in 14..18 {
+                hdr[y * w as usize + x] = [0.0, 0.0, 0.0];
+            }
+        }
+        // Locked UI/text block with bright saturated color.
+        for y in 1..4 {
+            for x in 14..19 {
+                let idx = y * w as usize + x;
+                hdr[idx] = [0.92, 0.45, 0.12];
+                mask[idx] = 255;
+            }
+        }
+
+        let mut cfg = FilmPostConfig::default();
+        cfg.gtao_strength = 0.0;
+        cfg.vignette_strength = 0.0;
+        let cartridge = CinemaStockCartridge::neutral();
+
+        let mut sample = crate::clob_v2::ClobV2::neutral_identity();
+        // Slot 0 (16:9) strong optical vignette + warm edge tint.
+        sample.aspect_vignette[1] = 1.0;
+        sample.aspect_vignette[2] = -0.35;
+        sample.aspect_vignette[3] = -0.10;
+        sample.aspect_vignette[4] = 0.0;
+        sample.aspect_vignette[5] = 0.06;
+        sample.aspect_vignette[6] = 0.0;
+        sample.aspect_vignette[7] = -0.06;
+        // Lifted shadow floor & gentler toe slope.
+        sample.shadow_floor = crate::clob_v2::ShadowFloor32 {
+            floor_u16: 512,
+            skip_u16: 4,
+            lsb_entropy: 0.9,
+            toe_ev: -5.5,
+            slopes: [0.5, 0.7, 0.9, 1.0],
+            flags: [0, 1, 1, 0],
+        };
+        sample.temporal_grain_psd.fill(0.15);
+        for chunk in sample.spatial_psd_beta.chunks_exact_mut(3) {
+            chunk[0] = -1.5;
+        }
+        for bin in 8..16 {
+            sample.highlight_chroma_path[bin * 4] = 0.04;
+            sample.highlight_chroma_path[bin * 4 + 2] = -0.15;
+        }
+        for oct in 0..4 {
+            for bin in 1..3 {
+                let b = oct * 12 + bin * 3;
+                sample.clarity_tensor[b] = -0.1;
+                sample.clarity_tensor[b + 1] = 0.08;
+                sample.clarity_tensor[b + 2] = 0.25;
+            }
+        }
+
+        let mut p_base = UnifiedFilmPostPass::new(w, h);
+        p_base.apply_cinema_cartridge(&hdr, &depths, w, h, 3, &cfg, &cartridge, None, Some(&mask));
+        let mut p_clob = UnifiedFilmPostPass::new(w, h);
+        p_clob.apply_cinema_cartridge_with_clob_v2(
+            &hdr,
+            &depths,
+            w,
+            h,
+            3,
+            &cfg,
+            &cartridge,
+            None,
+            Some(&mask),
+            Some(&sample),
+        );
+
+        let base = p_base.output_rgba8();
+        let clob = p_clob.output_rgba8();
+
+        // Corner pixel (0, 0) must darken measurably under aspect_vignette.
+        let corner = 0_usize;
+        let base_c = base[corner] as f32 + base[corner + 1] as f32 + base[corner + 2] as f32;
+        let clob_c = clob[corner] as f32 + clob[corner + 1] as f32 + clob[corner + 2] as f32;
+        assert!(
+            clob_c < base_c - 40.0,
+            "expected vignette corner darkening, got base={base_c} clob={clob_c}"
+        );
+
+        // Deep shadow pixel (16, 9) must lift measurably under shadow_floor.
+        let shadow = (9 * w as usize + 16) * 4;
+        assert!(
+            clob[shadow] > base[shadow] + 10
+                && clob[shadow + 1] > base[shadow + 1] + 10
+                && clob[shadow + 2] > base[shadow + 2] + 10,
+            "expected shadow toe lift, got base={:?} clob={:?}",
+            &base[shadow..shadow + 4],
+            &clob[shadow..shadow + 4]
+        );
+
+        // Locked UI/text pixels must stay bit-exact (0.0 drift).
+        for y in 1..4 {
+            for x in 14..19 {
+                let off = (y * w as usize + x) * 4;
+                assert_eq!(
+                    &clob[off..off + 4],
+                    &base[off..off + 4],
+                    "locked UI pixel ({x}, {y}) drifted under ClobV2"
+                );
+            }
+        }
     }
 
     fn write_ppm(path: &std::path::Path, width: u32, height: u32, rgba: &[u8]) {

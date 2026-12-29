@@ -229,9 +229,13 @@ pub struct World {
     pub(crate) meet_buf: Vec<Id>,
     /// Optional O(1) phase timing wheel, rumor board, and SoA feel buffer (zero bytes in `Fold`/`pack`).
     pub(crate) phase_wheel: Option<crate::living::wheel::PhaseWheel>,
+    /// Intra-bucket wakes when `phase_wheel` is active (min-heap; zero bytes in `Fold`/`pack`).
+    pub(crate) wheel_due: BinaryHeap<Reverse<(Time, u32, Id)>>,
+    wheel_raw_buf: Vec<crate::living::wheel::DueWake>,
     pub(crate) rumor_board: Option<crate::living::rumor::CityRumorBoard>,
     pub(crate) patron_rumors: Vec<crate::living::rumor::PatronRumorState>,
-    pub(crate) rumor_posts: u64,
+    pub(crate) rumor_seed_posts: u64,
+    pub(crate) rumor_note_posts: u64,
     pub(crate) rumor_learned: u64,
     pub(crate) feel_soa: Option<crate::living::batch::CitizenFeelSoa>,
     pub(crate) prof_on: bool,
@@ -356,9 +360,12 @@ impl World {
             offers: crate::living::mind::OfferArena::default(),
             meet_buf: Vec::new(),
             phase_wheel: None,
+            wheel_due: BinaryHeap::new(),
+            wheel_raw_buf: Vec::new(),
             rumor_board: None,
             patron_rumors: Vec::new(),
-            rumor_posts: 0,
+            rumor_seed_posts: 0,
+            rumor_note_posts: 0,
             rumor_learned: 0,
             feel_soa: None,
             prof_on: false,
@@ -742,13 +749,11 @@ impl World {
             }
         }
         self.marks_the_place(e);
-        if let (Some(pl), Some(board)) = (place, self.rumor_board.as_mut()) {
-            let (m, o) = what.felt();
-            if (m != 0.0 || o != 0.0)
-                && board.post_event(pl as usize, e, what, who, self.now as f32)
-            {
-                self.rumor_posts += 1;
-            }
+        if let (Some(pl), Some(board)) = (place, self.rumor_board.as_mut())
+            && (mine != 0.0 || theirs != 0.0)
+            && board.post_event(pl as usize, e, what, who, self.now as f32)
+        {
+            self.rumor_note_posts += 1;
         }
         e
     }
@@ -806,7 +811,9 @@ impl World {
         );
         let mut scratch = Vec::new();
         wheel.advance_to(f64::from(self.now), &mut scratch);
+        let wheel_tick = wheel.current_tick();
         let mut seen = vec![false; self.beings.len()];
+        let mut due = Vec::new();
         while let Some(Reverse((at, stamp, id))) = self.alarms.pop() {
             let idx = id as usize;
             if let Some(b) = self.beings.get(idx)
@@ -815,9 +822,16 @@ impl World {
                 && !seen[idx]
             {
                 seen[idx] = true;
-                wheel.push_wake(id, f64::from(at.max(self.now)));
+                let at = at.max(self.now);
+                let at_s = f64::from(at);
+                if wheel.tick_of(at_s) > wheel_tick {
+                    wheel.push_wake(id, at_s);
+                } else {
+                    due.push(Reverse((at, b.stamp, id)));
+                }
             }
         }
+        self.wheel_due = BinaryHeap::from(due);
         self.phase_wheel = Some(wheel);
     }
 
@@ -842,7 +856,7 @@ impl World {
         self.patron_rumors =
             vec![crate::living::rumor::PatronRumorState::default(); self.beings.len()];
         self.rumor_board = Some(board);
-        self.rumor_posts += posts;
+        self.rumor_seed_posts += posts;
     }
 
     /// Enables both the [`PhaseWheel`] scheduler and the [`CityRumorBoard`] rumor ring.
@@ -858,12 +872,16 @@ impl World {
 
     /// Returns `(rumor_posts, rumor_learned)` recorded since the rumor ring was enabled.
     pub fn rumor_stats(&self) -> (u64, u64) {
-        (self.rumor_posts, self.rumor_learned)
+        (
+            self.rumor_seed_posts + self.rumor_note_posts,
+            self.rumor_learned,
+        )
     }
 
     /// Projects living citizens' needs into the reusable branchless SoA buffer
     /// for read-only wake-crossing estimation at `self.now` without mutating
-    /// citizen needs, sleep recovery, starvation state, or `b.felt`.
+    /// citizen needs, cached mood, sleep recovery, starvation state, or `b.felt`.
+    /// Only the scratch buffer `self.feel_soa` is updated.
     pub fn sweep_feel_batch(&mut self) -> usize {
         let now = self.now;
         let now_f = f64::from(now);
@@ -896,8 +914,8 @@ impl World {
             };
             let asleep = matches!(b.act, Act::Sleep | Act::Rest) && b.trip.is_none();
             let fear = b.fear.iter().map(|f| f.1).fold(0.0f32, f32::max);
-            let p = &mut self.folk[pi as usize];
-            let joy = p.mood_cached(now_f).clamp(0.0, 1.0);
+            let p = &self.folk[pi as usize];
+            let joy = p.memories.mood(now_f).clamp(0.0, 1.0);
             soa.push_with_sleep(
                 b.hunger,
                 b.tired,
@@ -923,13 +941,13 @@ impl World {
         let at = at.max(self.now);
         if let Some(wheel) = self.phase_wheel.as_mut() {
             let at_s = f64::from(at);
-            if at_s > wheel.now_s() {
+            if wheel.tick_of(at_s) > wheel.current_tick() {
                 wheel.push_wake(id, at_s);
             } else {
                 // Invalidate any prior queued entry for `id` in the wheel, then schedule
-                // the exact immediate or earlier intra-bucket wake in `self.alarms`.
+                // the exact immediate or intra-bucket wake in `self.wheel_due` (`self.alarms` stays empty).
                 wheel.push_wake(id, f64::INFINITY);
-                self.alarms.push(Reverse((at, b.stamp, id)));
+                self.wheel_due.push(Reverse((at, b.stamp, id)));
             }
         } else {
             self.alarms.push(Reverse((at, b.stamp, id)));
@@ -971,21 +989,24 @@ impl World {
 
     fn events_until(&mut self, end: Time) {
         if self.phase_wheel.is_some() {
-            let mut due = Vec::new();
             loop {
-                let next = self.alarms.peek().map_or(Time::MAX, |a| a.0.0);
+                let next = self.wheel_due.peek().map_or(Time::MAX, |a| a.0.0);
                 let limit = self.next_hour.min(end);
                 let wheel_now = self.phase_wheel.as_ref().map_or(0.0, |w| w.now_s()) as Time;
                 if next > wheel_now && wheel_now < limit {
+                    // Advance at most one bucket, and never past the earliest pending
+                    // `wheel_due` wake or `limit`, so `wheel.now_s()` stays honest.
                     let next_step = {
                         let w = self.phase_wheel.as_ref().expect("checked is_some");
-                        (((w.current_tick() + 1) as f64) * w.tick_s()).floor() as Time
+                        w.current_bucket_end_s().ceil() as Time
                     };
-                    let step_to = next_step.max(wheel_now.saturating_add(1)).min(limit);
+                    let step_to = next_step.max(wheel_now.saturating_add(1)).min(limit).min(next);
+                    let mut raw = std::mem::take(&mut self.wheel_raw_buf);
+                    raw.clear();
                     if let Some(w) = self.phase_wheel.as_mut() {
-                        w.advance_to(f64::from(step_to), &mut due);
+                        w.advance_to(f64::from(step_to), &mut raw);
                     }
-                    for d in due.drain(..) {
+                    for d in raw.drain(..) {
                         let id = d.agent_id;
                         let Some(b) = self.beings.get(id as usize) else {
                             continue;
@@ -997,8 +1018,9 @@ impl World {
                             continue;
                         }
                         let at = d.at_s.max(f64::from(self.now)) as Time;
-                        self.alarms.push(Reverse((at, b.stamp, id)));
+                        self.wheel_due.push(Reverse((at, b.stamp, id)));
                     }
+                    self.wheel_raw_buf = raw;
                     continue;
                 }
                 if self.next_hour <= next.min(end) {
@@ -1011,7 +1033,7 @@ impl World {
                 if next > end {
                     break;
                 }
-                let Some(Reverse((at, stamp, id))) = self.alarms.pop() else {
+                let Some(Reverse((at, stamp, id))) = self.wheel_due.pop() else {
                     break;
                 };
                 let b = &self.beings[id as usize];
@@ -1166,12 +1188,18 @@ impl World {
                     + if p.heart.cross { 0.12 } else { 0.0 }
                     - 0.5 * mood.min(0.2);
                 p.strain.live(load.clamp(0.0, 1.0), p.nature.bold, h);
-                for f in &mut b.fear {
-                    f.1 *= 1.0 - (h / 24.0 / danger::FORGETS).min(1.0);
+                if !b.fear.is_empty() {
+                    for f in &mut b.fear {
+                        f.1 *= 1.0 - (h / 24.0 / danger::FORGETS).min(1.0);
+                    }
+                    b.fear.retain(|f| f.1 > 0.05);
                 }
-                b.fear.retain(|f| f.1 > 0.05);
-                let fear = &b.fear;
-                b.bad_hours.retain(|h| fear.iter().any(|f| f.0 == h.0));
+                // Cannot gate solely on `b.fear.len()` shrinking: `shore.rs:65` records `bad_hours`
+                // on a mauling without pushing `fear`, so check `!b.bad_hours.is_empty()` for bit-exactness.
+                if !b.bad_hours.is_empty() {
+                    let fear = &b.fear;
+                    b.bad_hours.retain(|h| fear.iter().any(|f| f.0 == h.0));
+                }
                 // The town has taps. Only the wild has thirst.
                 if b.trip.is_none() {
                     b.thirst = 0.0;
@@ -1761,18 +1789,19 @@ mod turbo_tests {
         w.alarm(id, now);
         let immediate_stamp = w.beings[id as usize].stamp;
         assert!(
-            w.alarms
+            w.wheel_due
                 .iter()
-                .any(|Reverse((at, st, who))| *at == now && *st == immediate_stamp && *who == id),
-            "alarm at wheel.now_s() must route through heap fallback"
+                .any(|&Reverse((at, st, who))| at == now && st == immediate_stamp && who == id),
+            "alarm at wheel.now_s() must route through wheel_due fallback"
         );
+        assert!(w.alarms.is_empty(), "heap must remain empty under PhaseWheel");
 
         // events_until(now) must dispatch the immediate wake before exiting.
         w.events_until(now);
         assert!(
-            !w.alarms
+            !w.wheel_due
                 .iter()
-                .any(|Reverse((_, st, who))| *st == immediate_stamp && *who == id),
+                .any(|&Reverse((_, st, who))| st == immediate_stamp && who == id),
             "immediate wake at wheel.now_s() must be dispatched before events_until exits"
         );
 
@@ -1799,5 +1828,95 @@ mod turbo_tests {
         let soa = w.feel_soa.as_ref().expect("feel_soa");
         assert_eq!(soa.asleep.len(), soa.hunger.len());
         assert_eq!(soa.asleep.len(), soa.last_t.len());
+    }
+
+    #[test]
+    fn wheel_watermark_and_non_dyadic_tick_routing() {
+        let mut w = World::small(11);
+        w.phase_wheel = Some(crate::living::wheel::PhaseWheel::with_config(
+            w.beings.len().max(64),
+            7, // non-dyadic slot count where f64 bucket_end can drift from tick_of
+            DAY as f64,
+        ));
+        let id = *w.people.first().expect("living citizen");
+        let id2 = w.people[1];
+
+        // Schedule a pending intra-bucket alarm at 337 while wheel_now is 0.
+        w.alarm(id, 337);
+        // Verify tick_of boundary: with default 256 slots tick_s = 337.5, tick_of(337) == 0, tick_of(338) == 1.
+        let mut wd = World::small(11);
+        wd.enable_phase_wheel();
+        wd.wheel_due.clear();
+        let pid = *wd.people.first().expect("living citizen");
+        let pid2 = wd.people[1];
+        wd.alarm(pid, 337);
+        assert_eq!(
+            wd.wheel_due.peek().map(|r| r.0.0),
+            Some(337),
+            "t=337 must sit in wheel_due when tick_s=337.5"
+        );
+        // Schedule t=338 (tick 1 > current_tick 0): must route into the wheel.
+        wd.alarm(pid2, 338);
+        assert!(
+            wd.wheel_due.iter().all(|r| r.0.2 != pid2),
+            "t=338 must route to the phase wheel"
+        );
+        // Advance to 337: wheel.now_s() must not overshoot 337 into 338.
+        wd.events_until(337);
+        assert_eq!(wd.now, 337);
+        assert_eq!(
+            wd.phase_wheel.as_ref().expect("wheel").now_s(),
+            337.0,
+            "wheel.now_s() must stop at pending wake t=337"
+        );
+        // Now re-alarming pid at 337 stays in wheel_due, while 338 goes to the wheel.
+        wd.alarm(pid, 337);
+        assert!(wd.wheel_due.iter().any(|r| r.0.2 == pid && r.0.0 == 337));
+        wd.alarm(pid, 338);
+        assert_eq!(
+            wd.phase_wheel.as_ref().expect("wheel").tick_of(338.0),
+            1
+        );
+        wd.events_until(338);
+        assert_eq!(wd.now, 338);
+
+        // Non-dyadic wheel stays consistent when advancing through a full hour.
+        let tick_s = w.phase_wheel.as_ref().expect("wheel").tick_s();
+        let probe = (tick_s * 1.0) as Time;
+        w.alarm(id2, probe);
+        w.events_until(HOUR);
+        assert_eq!(w.now, HOUR);
+    }
+
+    #[test]
+    fn sweep_feel_batch_preserves_starvation_clamps_and_does_not_mutate_mood_cache() {
+        let mut w = World::small(13);
+        w.enable_phase_wheel();
+        w.advance(DAY);
+        let id = *w.people.first().expect("living citizen");
+        let Soul::Person(pi) = w.beings[id as usize].soul else {
+            unreachable!()
+        };
+        w.beings[id as usize].hunger = 1.25;
+        w.beings[id as usize].tired = 1.15;
+        w.folk[pi as usize].invalidate_mood();
+        let _ = w.sweep_feel_batch();
+        let soa = w.feel_soa.as_ref().expect("feel_soa");
+        assert!(
+            soa.hunger[0] > 1.0 && soa.hunger[0] <= 1.5,
+            "expected hunger in (1.0, 1.5], got {}",
+            soa.hunger[0]
+        );
+        assert!(
+            soa.tired[0] > 1.0 && soa.tired[0] <= 1.3,
+            "expected tired in (1.0, 1.3], got {}",
+            soa.tired[0]
+        );
+        // Verify `mood_cached` state was not mutated by `sweep_feel_batch`.
+        assert!(
+            w.folk[pi as usize].mood_ref < 0.0,
+            "sweep_feel_batch must not populate mood_cached (got mood_ref={})",
+            w.folk[pi as usize].mood_ref
+        );
     }
 }

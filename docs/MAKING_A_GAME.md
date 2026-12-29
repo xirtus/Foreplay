@@ -1,6 +1,8 @@
 # Making a game with Foreplay
 
-Foreplay is our Rust engine. A new game never starts from an empty `main.rs`: it starts from a **template** that already has every system we built switched on, tuned and playable, and you cut it down from there. This is the same idea as an Unreal project template plus plugins, in plain Rust files.
+New Foreplay games share a playable sandbox. Its launch settings and enabled
+systems come from [one template](../templates/sandbox/template.fptemplate).
+The generated project is a Rust workspace that references the engine checkout.
 
 ## 1. Make the game
 
@@ -13,9 +15,29 @@ cd games/my-game
 cargo run --release                                                 # play
 ```
 
+Studio’s Project Manager, `foreplay-editor --headless --new-game DIR [NAME]`
+and `foreplay-harness template new DIR` use the same generator. Use a fresh
+directory. To edit a standalone Coastal or Combat Arena scene, specify
+`coastal-sandbox` or `combat-arena` after the harness destination.
+
+From the engine checkout, these commands open the generated game in Studio
+and the native player. The player feature links the GPL showcase runtime.
+
+```sh
+cargo run --locked -p foreplay-editor -- --gui games/my-game/Game.fpproject
+cargo run --locked -p foreplay-player --features gpl-showcase-genny -- --project games/my-game/Game.fpproject
+```
+
 You land on a bike trail on Trail Island (Fernbank Island with its open country grown by TerrainForge: rough dirt roads, bike trails, animal trails, ledges to climb, and an old mine that goes through a hill) with the whole sandbox: parkour, swimming, surfing, wingsuit and parachute, jetpack, Skate v2, cars that crush and lose panels, guns and blade with enemies, Voyager first person (V), town life with quests, Neptune water, the island renderer. `--spawn trail|plaza|harbor|surf_beach|lookout|falls|lake|cave|mine|car|skydive` starts elsewhere, and `--level fernbank-island` gives the older smooth island.
 
-The game folder gets:
+The default picture uses Tessera’s full forest floor, brighter woods, fine
+shadows, contact shading and Neptune’s glassy falls. Change `launch.graphics`
+in `Game.fpproject` for your game. The renderer supplies defaults for omitted
+fields. Saved preferences override the project in live play. For a separate
+snow clearing with the Genny cast and deformable snow, see the Snowfield
+command in the generated README.
+
+The game folder contains these files.
 
 | File | What it is |
 |---|---|
@@ -23,6 +45,7 @@ The game folder gets:
 | `AGENTS.md` / `CLAUDE.md` | Written by fpkit for this game: every plugin it has, where the code is, the entry types, example code and controls. Agents read this first. |
 | `src/main.rs` | Calls `foreplay_showcase::launch::run_project`. Your game code grows from here. |
 | `play-scripts/smoke.json` | Headless run with screenshots: `cargo run --release -- --play-script play-scripts/smoke.json --capture captures`. |
+| `Cargo.lock` | Starts from the engine’s dependency pins. Cargo trims the graph on the first ordinary build. |
 | `.cargo/config.toml` | Builds into the engine's `target/` so the engine compiles once for all games. |
 
 ## 2. The land
@@ -66,7 +89,7 @@ When you add, move or rename a system: add or fix its `.fplugin`, then `fpkit sc
 
 ## 5. Templates
 
-`templates/<id>/template.fptemplate` picks plugins (`"skate"`, `"tag:sandbox"`, `"category:water"`, `"!jetpack"` to drop one), the start level and spawn, and a `files/` folder that is copied with `{{name}}`, `{{crate}}`, `{{engine}}`, `{{level}}`, `{{spawn}}` filled in (`.fptmpl` files lose that suffix).
+`templates/<id>/template.fptemplate` picks plugins (`"skate"`, `"tag:sandbox"`, `"category:water"`, `"!jetpack"` to drop one), the start level and spawn, optional `graphics` settings, and a `files/` folder that is copied with `{{name}}`, `{{crate}}`, `{{engine}}`, `{{level}}`, `{{spawn}}` filled in (`.fptmpl` files lose that suffix).
 
 Today there is one full template, `sandbox`. The older folders under `templates/` (skate-sandbox, voyager-fps, hyper-rpg, neptune-aaa-starter...) are data presets without a `template.fptemplate`; `fpkit templates` lists them.
 
@@ -75,7 +98,6 @@ Today there is one full template, `sandbox`. The older folders under `templates/
 - Levels: the runtime hosts Fernbank Island and Trail Island, which share one coast, town and harbour (`foreplay_showcase::launch::LEVELS`). Next step is splitting the island out of `IslandGame` so a template can bring its own level through `WorldQuery` + `Scene`.
 - Plugin switches act on player actions (the buttons of wingsuit, jetpack, surf, skate, cars, combat, town life, first person). Render and world plugins are always on in the island.
 - Persona humans and cloth are `mac-only` until Gemini's tree is committed; the sandbox picks them up automatically once their code is in the checkout.
-- The editor has no "New project from template" dialog yet; `fpkit new` is the way in.
 
 ## Water and survival in your own levels
 

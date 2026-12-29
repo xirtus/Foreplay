@@ -3162,6 +3162,14 @@ fn evaluate_style_overlay_pose(
 mod tests {
     use super::*;
 
+    /// Numerically stable shortest-arc geodesic angle between two unit quaternions.
+    /// Avoids `glam::Quat::angle_between`'s `acos_approx(abs(dot))` cancellation,
+    /// where a single `f32` ULP near `dot == 1.0` produces `6.91e-4 rad` (above `1e-4`).
+    fn quat_angle_exact(a: Quat, b: Quat) -> f32 {
+        let dq = a.normalize().conjugate() * b.normalize();
+        2.0 * Vec3::new(dq.x, dq.y, dq.z).length().atan2(dq.w.abs())
+    }
+
     fn yaw_from_quat(q: Quat) -> f32 {
         let fwd = q * Vec3::Z;
         fwd.x.atan2(fwd.z)
@@ -3386,11 +3394,10 @@ mod tests {
         let eval0 = inert.evaluate_at(&in_pose, 0.0);
         for i in 0..rig.bone_count() {
             assert!((eval0.joints[i].translation - out_pose.joints[i].translation).length() < 1e-4);
+            let angle = quat_angle_exact(eval0.joints[i].rotation, out_pose.joints[i].rotation);
             assert!(
-                eval0.joints[i]
-                    .rotation
-                    .angle_between(out_pose.joints[i].rotation)
-                    < 1e-4
+                angle < 1e-4,
+                "joint {i}: angle {angle:.3e} rad >= 1e-4"
             );
         }
 
@@ -3752,11 +3759,11 @@ mod tests {
                     .length()
                     < 1e-4
             );
+            let angle =
+                quat_angle_exact(eval_after_interrupt.joints[i].rotation, mid_pose.joints[i].rotation);
             assert!(
-                eval_after_interrupt.joints[i]
-                    .rotation
-                    .angle_between(mid_pose.joints[i].rotation)
-                    < 1e-4
+                angle < 1e-4,
+                "joint {i}: angle {angle:.3e} rad >= 1e-4"
             );
         }
     }

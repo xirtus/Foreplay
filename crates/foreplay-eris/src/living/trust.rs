@@ -390,16 +390,18 @@ impl World {
     }
 
     /// When what somebody saw or was told is about the one they love.
-    pub(crate) fn takes_it_badly(&mut self, id: Id, about: Id, event: EventId) {
+    pub(crate) fn takes_it_badly(&mut self, id: Id, about: Id, event: EventId) -> bool {
         let e = self.book.events[event as usize];
         let Some(love) = self.partner(id).filter(|_| e.what == What::Flirted) else {
-            return;
+            return false;
         };
         // It may have reached them with the wrong name in it.
         let third = if love == e.who { e.other } else { Some(e.who) };
         if let Some(third) = third.filter(|&t| love == about && t != love) {
             self.jealous(id, third, event);
+            return true;
         }
+        false
     }
 
     // ---- pestering, and being sorry ----

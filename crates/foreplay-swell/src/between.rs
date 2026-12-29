@@ -76,11 +76,11 @@ impl Pace {
 }
 
 /// How suddenly the bones of an animal move, for the tests of all of them.
-#[cfg(test)]
+#[cfg(all(test, feature = "surfer"))]
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Jerks(std::collections::VecDeque<Vec<Vec3>>);
 
-#[cfg(test)]
+#[cfg(all(test, feature = "surfer"))]
 impl Jerks {
     /// By how much the hardest push (m/s²) of three steps ago is more than twice those round it.
     pub fn step(&mut self, pose: &foreplay_fauna::Pose, dt: f32) -> f32 {

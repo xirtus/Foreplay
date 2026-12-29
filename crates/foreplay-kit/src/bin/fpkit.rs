@@ -106,9 +106,18 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         "new" => {
             let name = args.get(1).filter(|a| !a.starts_with("--")).ok_or("new needs a game name: fpkit new my-game")?;
-            let template = flag(args, "--template").unwrap_or_else(|| "sandbox".into());
-            let dir = flag(args, "--dir").map(PathBuf::from).unwrap_or_else(|| root.join("games").join(scaffold::crate_name(name)));
-            let g = scaffold::new_game(&c, &template, name, &dir)?;
+            let mut template = scaffold::DEFAULT_TEMPLATE;
+            let mut dir = root.join("games").join(scaffold::crate_name(name));
+            for pair in args[2..].chunks(2) {
+                let value = pair.get(1).filter(|s| !s.starts_with("--") && !s.trim().is_empty())
+                    .ok_or_else(|| format!("{} needs a value", pair[0]))?;
+                match pair[0].as_str() {
+                    "--template" => template = value,
+                    "--dir" => dir = PathBuf::from(value),
+                    key => return Err(format!("unknown option for new: {key}")),
+                }
+            }
+            let g = scaffold::new_game(&c, template, name, &dir)?;
             println!("made {} from template \"{template}\" with {} plugins:", g.dir.display(), g.plugins.len());
             println!("  {}", g.plugins.join(", "));
             if !g.missing.is_empty() {
