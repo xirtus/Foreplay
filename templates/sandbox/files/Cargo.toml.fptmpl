@@ -3,13 +3,25 @@ name = "{{crate}}"
 version = "0.1.0"
 edition = "2024"
 publish = false
+default-run = "{{crate}}"
 license = "GPL-3.0-only"
 description = "{{name}}: a Foreplay game (template {{template}})"
 
 # A game is its own workspace; it builds against the engine checkout by path.
 [workspace]
 
+# Use the engine's live clearing, Genny cast and shared wind without copying
+# the scene into this project. The normal launch still opens Trail Island.
+[[bin]]
+name = "{{crate}}-snow"
+path = "{{engine}}/crates/foreplay-showcase/src/bin/snowfight.rs"
+required-features = ["snowfield"]
+
+[features]
+snowfield = ["foreplay-showcase/snowfield", "dep:foreplay-snow"]
+
 [dependencies]
+foreplay-snow = { path = "{{engine}}/crates/foreplay-snow", optional = true, features = ["app"] }
 foreplay-showcase = { path = "{{engine}}/crates/foreplay-showcase" }
 foreplay-gameplay = { path = "{{engine}}/crates/foreplay-gameplay" }
 foreplay-physics = { path = "{{engine}}/crates/foreplay-physics" }

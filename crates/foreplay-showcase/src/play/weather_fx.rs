@@ -480,7 +480,7 @@ impl Alive {
                 distance_to_shore_m: shore,
                 wave_energy: 0.35 + st.surf_chop * 1.2,
                 rain: st.rain_intensity,
-                wind_mps: env.wind.length(),
+                wind_mps: super::weather::wind_at(env.wind, e, t, super::weather::canopy(lay, e)).length(),
                 daylight: 1.0 - a.weather.night(),
                 vegetation: veg,
                 underwater_depth_m: under,
@@ -780,7 +780,8 @@ impl OverlayPass for RainPass {
         let Some(g) = self.gpu.as_mut() else { return };
         // drops catch the sky light, the lamps at night and the lightning
         let sky = env.sky_tint * (env.sky_scale * 0.55 + env.ambient * 0.15) + Vec3::new(1.0, 0.7, 0.45) * env.night * 0.05 + Vec3::splat(env.flash * 1.5);
-        let u = RainUniforms { view_proj: view_proj.to_cols_array_2d(), cam: [cam_pos.x, cam_pos.y, cam_pos.z, time], wind: [env.wind.x * 0.6, env.wind.y * 0.6, env.rain.min(1.0) * 0.55, 0.0], light: [sky.x, sky.y, sky.z, 0.0] };
+        let air = super::weather::wind_at(env.wind, cam_pos, time, 0.0);
+        let u = RainUniforms { view_proj: view_proj.to_cols_array_2d(), cam: [cam_pos.x, cam_pos.y, cam_pos.z, time], wind: [air.x * 0.6, air.y * 0.6, env.rain.min(1.0) * 0.55, 0.0], light: [sky.x, sky.y, sky.z, 0.0] };
         queue.write_buffer(&g.ubuf, 0, bytemuck::bytes_of(&u));
         if self.segs.len() > g.cap {
             g.cap = self.segs.len().next_power_of_two();

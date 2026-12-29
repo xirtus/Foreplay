@@ -46,6 +46,7 @@ const SNAP: f32 = 1.15;
 const ACROSS: f32 = 0.17;
 /// How heavy the snow of a ball is that was rolled, kg/m³. A guess between settled and wet snow.
 const HEAVY: f32 = 400.0;
+const GUARD_DECAY: f32 = 1.1;
 /// How far the balance moves their hips at most (m): they bend about as deep as hips go already.
 const SWAYS: f32 = 0.05;
 /// How high a cut block stands, m; its length and depth are told. A guess.
@@ -575,11 +576,34 @@ impl Thrower {
         } else if let Act::Scoop { spot, .. } = self.act {
             wish.look = Some(spot);
         }
-        self.legs.step(dt, &wish, snow, &mut now.wading);
+        let load = self.load.map_or(0.0, |l| self.weight_fraction(l));
+        // A stationary shovel stroke still costs effort. These weights are
+        // animation tuning. The load is already accounted for separately.
+        let work = match self.act {
+            Act::Heave { .. } | Act::Lift { .. } | Act::Throw { .. } => 0.55,
+            Act::Dig { .. } | Act::Push | Act::Scoop { .. } => 0.40,
+            Act::Set { .. } | Act::Lay { .. } | Act::Press | Act::Rise => 0.18,
+            _ => 0.0,
+        };
+        self.legs.step_working(dt, &wish, snow, &mut now.wading, 1.5 * load + work);
         self.shape(dt, now);
         self.flows(dt, now);
         self.hands(dt, now);
         self.release(dt, now);
+        // Let the action own its contact poses. Send only its remaining
+        // carried mass to Genny, without counting the lift effort twice.
+        if let Some(held) = self.load {
+            let per_hand = 0.5 * self.weight_fraction(held) * 75.0 * self.build().size.powi(3);
+            for kg in &mut now.wading.load_kg {
+                *kg += per_hand;
+            }
+        }
+        now.wading.recruit(work);
+        self.legs.follow_focus(&mut now.wading);
+        // Close before the hands come up, then reopen as they guard.
+        // Tuning uses the same decay as jolted(), with no second timer.
+        let elapsed = (1.0 - self.guard) / GUARD_DECAY;
+        now.wading.flinch = smooth(elapsed / 0.045) * smooth((0.21 - elapsed) / 0.12);
     }
 
     /// What they do now.
@@ -880,21 +904,25 @@ impl Thrower {
         let [x, v] = &mut self.jolt;
         *v = (*v - *x * (q * q * dt)) / (1.0 + 1.3 * q * dt);
         *x += *v * dt;
-        self.guard = (self.guard - 1.1 * dt).max(0.0);
+        self.guard = (self.guard - GUARD_DECAY * dt).max(0.0);
+    }
+
+    /// Same body-relative load for balance and breathing.
+    fn weight_fraction(&self, l: Held) -> f32 {
+        let room = if self.block {
+            4.0 * l.radius * self.ends.map_or(0.15, |e| e[2]) * THICK
+        } else {
+            4.0 / 3.0 * PI * l.radius.powi(3)
+        };
+        (room * HEAVY / (75.0 * self.build().size.powi(3))).min(0.35)
     }
 
     /// From what they did into what they do now, on their feet all the time.
     fn flows(&mut self, dt: f32, now: &mut Playing) {
-        let build = self.build();
-        // Nobody holds more than a good third of themselves out before them.
-        let weighs = |l: Held| {
-            let room = if self.block { 4.0 * l.radius * self.ends.map_or(0.15, |e| e[2]) * THICK } else { 4.0 / 3.0 * PI * l.radius.powi(3) };
-            (room * HEAVY / (75.0 * build.size.powi(3))).min(0.35)
-        };
         let treads = self.legs.treads();
         let holds = Holds {
             feet: treads.map(|t| t.unwrap_or(0.0)),
-            load: self.load.map(|l| (l.at, weighs(l))),
+            load: self.load.map(|l| (l.at, self.weight_fraction(l))),
             stands: if treads.iter().all(Option::is_some) { 1.0 } else { 0.0 },
             ..Holds::default()
         };
@@ -1007,7 +1035,7 @@ impl Thrower {
                     one.eased(j, g);
                 }
             }
-            now.wading.fingers[k] = Fingers { curl: if self.shovel { 0.85 } else if self.ball.is_some() && (k == 1 || wants[k] > 0.0) { 0.42 } else if wants[k] > 0.0 { 0.30 } else { 0.32 }, ..Fingers::default() };
+            now.wading.fingers[k] = Fingers { curl: if self.shovel { 0.85 } else if self.ball.is_some() && (k == 1 || wants[k] > 0.0) { 0.42 } else if wants[k] > 0.0 { 0.30 } else { now.wading.fingers[k].curl.max(0.32) }, ..Fingers::default() };
         }
         if let Some(flow) = &mut self.flow {
             let holds = [0, 1].map(|k| if rides.is_some() || wants[k] > 0.0 { self.by_ball[k] } else { 0.0 });
@@ -1313,6 +1341,52 @@ mod tests {
 
     const DT: f32 = 1.0 / 60.0;
 
+    #[test]
+    fn powder_keeps_head_motion_without_moving_the_boots() {
+        let snow = |_: f32, _: f32, load: f32| 0.32 - 0.22 * (load * 1.6).min(1.0).sqrt();
+        let mut walker = Thrower::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 7);
+        let mut stiff = walker.clone();
+        stiff.give = None;
+        let head = walker.build().sk.find(&["Head"]).unwrap();
+        let (mut a, mut b) = (Playing::default(), Playing::default());
+        let mut peak = 0.0_f32;
+        let mut count = 0;
+        for i in 0..960 {
+            let wish = Wish { velocity: Vec3::Z * 1.2, ..Default::default() };
+            walker.step(1.0 / 120.0, &wish, &snow, &mut a);
+            stiff.step(1.0 / 120.0, &wish, &snow, &mut b);
+            for (f, other) in a.wading.treads.iter().zip(b.wading.treads) {
+                assert_eq!(f.at, other.at);
+                count += usize::from(f.lands);
+            }
+            if i > 240 {
+                let angle = a.wading.body.rot[head].angle_between(b.wading.body.rot[head]).to_degrees();
+                assert!(angle.is_finite());
+                peak = peak.max(angle);
+            }
+        }
+        println!("peak head response {peak:.3} degrees across {count} landings");
+        assert!(count >= 6 && (0.1..15.0).contains(&peak));
+    }
+
+    #[test]
+    fn impact_blink_releases_and_retriggers_on_the_guard_clock() {
+        let snow = |_: f32, _: f32, _: f32| 0.0;
+        for hz in [30, 60, 120] {
+            let mut person = Thrower::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 7);
+            let mut now = Playing::default();
+            for _ in 0..2 {
+                person.struck(Vec3::NEG_Z * 8.0, Vec3::Y * 1.5);
+                let mut peak = 0.0_f32;
+                for _ in 0..hz / 3 {
+                    person.step(1.0 / hz as f32, &Wish::default(), &snow, &mut now);
+                    peak = peak.max(now.wading.flinch);
+                }
+                assert!(peak > 0.95 && now.wading.flinch == 0.0);
+            }
+        }
+    }
+
     /// Clears a path: cuts, throws to one side and the other, lays one down.
     #[test]
     fn a_shovel_digs_heaves_and_lays() {
@@ -1326,6 +1400,7 @@ mod tests {
             let (mut last, mut before) = ([Vec3::ZERO; 6], [Vec3::ZERO; 6]);
             let (mut cut, mut stiff, mut wood) = (0, 0.0f32, None);
             let mut close = 9.0f32;
+            let mut effort = 0.0_f32;
             for f in 0..60 * 16 {
                 let t = f as f32 * DT;
                 if f > 60 && f % 30 == 0 && me.free() && me.has_it() && let Some(o) = todo.pop() {
@@ -1336,6 +1411,7 @@ mod tests {
                 me.step(DT, &wish, &snow, &mut now);
                 let g = &now.wading.body;
                 let j = me.legs.one.joints;
+                if t < 12.0 { effort = effort.max(now.wading.exertion); }
                 let tool = now.shovel.unwrap();
                 cut += usize::from(tool.cuts);
                 deep = deep.min(tool.tip.y);
@@ -1375,6 +1451,7 @@ mod tests {
                     wood = Some(t);
                 }
             }
+            assert!(effort > 0.20, "shovelling effort {effort}");
             println!("{n}: hands {close:.2} apart, pain {pain:.2?}, hands off the wood {off:.3?}, blade at {fast:?} m/s, change of speed {jump:.0?}, deepest {deep:.2}, {cut} moments in the snow, bends {stiff:.4}");
             assert!(todo.is_empty() && fast.len() == 3, "{todo:?} {fast:?}");
             assert!(pain.0 < 1.05 && off.0 < 0.08 && jump.0 < 260.0 && close > 0.15, "{pain:?} {off:?} {jump:?} {close}");

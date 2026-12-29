@@ -194,19 +194,7 @@ pub fn cabin_on(s: &CabinSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Build
                 let (lo, hi) = (floor + sill, floor + head);
                 if y + r * 0.3 > lo && y - r * 0.3 < hi {
                     let (h0, h1) = (mid - wd * 0.5, mid + wd * 0.5);
-                    cuts = cuts
-                        .into_iter()
-                        .flat_map(|(c0, c1)| {
-                            let mut v = Vec::new();
-                            if h0 - c0 > 0.2 {
-                                v.push((c0, h0));
-                            }
-                            if c1 - h1 > 0.2 {
-                                v.push((h1, c1));
-                            }
-                            v
-                        })
-                        .collect();
+                    cuts = cut_opening(cuts, h0, h1, 0.2);
                 }
             }
             let flip = rng.next() < 0.5;
@@ -363,25 +351,32 @@ pub fn cabin_on(s: &CabinSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Build
     Ok(m)
 }
 
+// A second opening can only shorten a surviving span. Extending an
+// unrelated span to the new jamb would seal the first opening again.
+fn cut_opening(runs: Vec<(f64, f64)>, lo: f64, hi: f64, min_len: f64) -> Vec<(f64, f64)> {
+    let mut out = Vec::with_capacity(runs.len() + 1);
+    for (a, b) in runs {
+        if b <= lo || a >= hi {
+            out.push((a, b));
+            continue;
+        }
+        if lo - a > min_len {
+            out.push((a, lo));
+        }
+        if b - hi > min_len {
+            out.push((hi, b));
+        }
+    }
+    out
+}
+
 /// Spans of chinking along a wall at height `y`, cut round the openings.
 fn chink_runs(w: &Wall, y: f64, floor: f64, r: f64, span: f64) -> Vec<(f64, f64)> {
     let mut runs = vec![(r * 0.9, span - r * 0.9)];
     for &(mid, wd, sill, head) in &w.holes {
         if y > floor + sill - 0.05 && y < floor + head + 0.05 {
             let (h0, h1) = (mid - wd * 0.5 - 0.03, mid + wd * 0.5 + 0.03);
-            runs = runs
-                .into_iter()
-                .flat_map(|(a, b)| {
-                    let mut v = Vec::new();
-                    if h0 - a > 0.1 {
-                        v.push((a, h0));
-                    }
-                    if b - h1 > 0.1 {
-                        v.push((h1, b));
-                    }
-                    v
-                })
-                .collect();
+            runs = cut_opening(runs, h0, h1, 0.1);
         }
     }
     runs
@@ -779,6 +774,19 @@ pub const SET: &[Landmark] = &[Landmark {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_cannot_bridge_the_door() {
+        for minimum in [0.1, 0.2] {
+            let wall = vec![(0., 6.)];
+            let door = cut_opening(wall.clone(), 1., 2., minimum);
+            let window = cut_opening(wall, 4., 5., minimum);
+            let frame = vec![(0., 1.), (2., 4.), (5., 6.)];
+            assert_eq!(cut_opening(door, 4., 5., minimum), frame);
+            assert_eq!(cut_opening(window, 1., 2., minimum), frame);
+            assert_eq!(cut_opening(frame, 0.5, 4.5, minimum), [(0., 0.5), (5., 6.)]);
+        }
+    }
 
     #[test]
     fn cabin_has_measured_size_and_parts() {
