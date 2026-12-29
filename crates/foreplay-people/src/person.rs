@@ -7,7 +7,7 @@
 use crate::basis::{Basis, SparseBlock};
 use crate::body_form;
 use crate::body_frame::{keep_frame, soft_nape, straight_front};
-use crate::body_layers::BodyLayers;
+use crate::body_layers::{BodyLayers, SoftTissueProfile};
 use crate::body_shape::{BodyArea, BodyShape, BodyTape};
 use crate::breast::free_breasts;
 use crate::extremities::{self, Extremity, LimbEnd};
@@ -15,6 +15,7 @@ use crate::face::{FaceMuscles, FACE_SHAPES};
 use crate::life::{Hormones, Life};
 use crate::measured;
 use crate::motion::Motion;
+use crate::muscles::{MuscleRig, VoluntaryFlex};
 use crate::outfit::{Outfit, Region};
 use crate::resting::RestingFace;
 use crate::scan_face::{SCAN_EXPRESSIONS, ScanExpression, ScanFaces};
@@ -980,6 +981,31 @@ impl Person {
     /// Triangles of the welded skin (same vertex order as [`Person::skin`]).
     pub fn triangles(&self) -> &[[u32; 3]] {
         &Basis::builtin().triangles
+    }
+
+    /// Builds a [`MuscleRig`] wired to this person's [`BodyLayers`] muscles,
+    /// tone, brawn, and body fat.
+    #[must_use]
+    pub fn muscle_rig(&self) -> MuscleRig {
+        MuscleRig::from_person_layers(self)
+    }
+
+    /// Computes regional soft-tissue biomechanics (stiffness, damping, hang,
+    /// firmness) from this person's body layers, body fat, and voluntary flex.
+    #[must_use]
+    pub fn soft_tissue_profile(&self, flex: &VoluntaryFlex) -> SoftTissueProfile {
+        SoftTissueProfile::compute(&self.recipe.layers, flex, self.recipe.body_fat)
+    }
+
+    /// Rest-pose skin positions (Genny T-pose space) with this person's muscle
+    /// layers, tone, fat attenuation, and voluntary isometric flex applied.
+    #[must_use]
+    pub fn flexed_rest_positions(&self, flex: &VoluntaryFlex) -> Vec<[f32; 3]> {
+        let mats = self
+            .bone_matrices(&PoseSpec::rest())
+            .expect("rest pose bone matrices");
+        let rest = self.rest_skin();
+        self.muscle_rig().bulge_with_flex(&mats, &rest, flex)
     }
 
     /// A simple linear-sRGB skin albedo for the recipe's tone (stand-in

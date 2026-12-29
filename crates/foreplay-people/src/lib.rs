@@ -118,7 +118,10 @@ pub mod scan_face;
 pub mod scan_feature;
 
 pub use attire::Attire;
-pub use body_layers::{BodyLayers, Bone, FatPad, Muscle};
+pub use body_layers::{
+    BodyArchetype, BodyLayers, Bone, FatPad, Muscle, SOFT_TISSUE_REGIONS, SoftTissueProfile,
+    SoftTissueRegion, SoftTissueRegionControl,
+};
 pub use body_shape::{BodyArea, BodyDetail, BodyShape, BodyTape};
 pub use body_types::{BODY_TYPES, BodyType, body_type};
 pub use face::{Expression, FaceMuscles};
@@ -150,7 +153,7 @@ pub use musician::{Held, Musician};
 pub use together::Partner;
 pub use using::User;
 pub use vessels::{Vessel, surface_veins, vessels as limb_vessels};
-pub use muscles::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, MuscleState};
+pub use muscles::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, MuscleState, VoluntaryFlex};
 pub use inner_rig::{InnerRig, fit_stance};
 pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};

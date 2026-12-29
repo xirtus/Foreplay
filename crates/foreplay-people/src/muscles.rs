@@ -28,9 +28,153 @@ use std::collections::HashMap;
 use bevy_math::{Affine3A, Vec3};
 use foreplay_anatomy::pose::{Affine, bone_index};
 
+use crate::body_layers::{MUSCLES, Muscle};
 use crate::inner_body::{Fibre, Tissue, Tree, parallel};
 use crate::inner_rig::{InnerRig, KNEECAP, Ride, affine, mix};
 use crate::person::{Person, PersonError};
+
+/// Voluntary isometric muscle flex activations (17 bilateral muscles matching
+/// [`Muscle`]) plus vascular blood engorgement (`pump`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VoluntaryFlex {
+    activations: [[f32; 2]; MUSCLES],
+    /// Vascular blood engorgement ("the pump"), `0.0..=1.0`.
+    pub pump: f32,
+}
+
+const fn clamp01(v: f32) -> f32 {
+    if v.is_finite() {
+        if v < 0.0 {
+            0.0
+        } else if v > 1.0 {
+            1.0
+        } else {
+            v
+        }
+    } else {
+        0.0
+    }
+}
+
+impl VoluntaryFlex {
+    const fn preset(items: &[(Muscle, f32)], pump: f32) -> Self {
+        let mut out = Self {
+            activations: [[0.0; 2]; MUSCLES],
+            pump: clamp01(pump),
+        };
+        let mut i = 0;
+        while i < items.len() {
+            let v = clamp01(items[i].1);
+            out.activations[items[i].0 as usize] = [v; 2];
+            i += 1;
+        }
+        out
+    }
+
+    /// Completely relaxed muscles, zero pump.
+    pub const RELAXED: Self = Self::preset(&[], 0.0);
+
+    /// Classic double-biceps pose.
+    pub const DOUBLE_BICEPS: Self = Self::preset(
+        &[
+            (Muscle::Biceps, 1.0),
+            (Muscle::Forearms, 0.7),
+            (Muscle::Delts, 0.55),
+            (Muscle::Lats, 0.5),
+            (Muscle::Abs, 0.45),
+            (Muscle::Traps, 0.35),
+            (Muscle::Calves, 0.3),
+            (Muscle::Quads, 0.25),
+        ],
+        0.55,
+    );
+
+    /// High-tension most-muscular chest/arm/trap squeeze.
+    pub const MOST_MUSCULAR: Self = Self::preset(
+        &[
+            (Muscle::Pecs, 1.0),
+            (Muscle::Delts, 0.95),
+            (Muscle::Traps, 0.95),
+            (Muscle::Biceps, 0.85),
+            (Muscle::Triceps, 0.75),
+            (Muscle::Forearms, 0.75),
+            (Muscle::Abs, 0.85),
+            (Muscle::Obliques, 0.65),
+            (Muscle::Serratus, 0.7),
+            (Muscle::Quads, 0.65),
+            (Muscle::Lats, 0.55),
+        ],
+        0.75,
+    );
+
+    /// Braced trunk and pelvic stability posture.
+    pub const CORE_BRACE: Self = Self::preset(
+        &[
+            (Muscle::Abs, 1.0),
+            (Muscle::Obliques, 0.9),
+            (Muscle::LowerBack, 0.85),
+            (Muscle::Glutes, 0.65),
+            (Muscle::Serratus, 0.45),
+            (Muscle::Quads, 0.35),
+        ],
+        0.25,
+    );
+
+    /// Sprint drive leg/hip/arm co-contraction.
+    pub const SPRINT_DRIVE: Self = Self::preset(
+        &[
+            (Muscle::Quads, 0.9),
+            (Muscle::Hamstrings, 0.85),
+            (Muscle::Glutes, 0.95),
+            (Muscle::Calves, 0.9),
+            (Muscle::Abs, 0.6),
+            (Muscle::Obliques, 0.5),
+            (Muscle::Delts, 0.55),
+            (Muscle::Biceps, 0.5),
+            (Muscle::Triceps, 0.5),
+            (Muscle::LowerBack, 0.5),
+        ],
+        0.45,
+    );
+
+    /// Left and right activation (`0.0..=1.0`) for `m`.
+    #[must_use]
+    pub fn flex(&self, m: Muscle) -> [f32; 2] {
+        self.activations[m as usize]
+    }
+
+    /// Activation on one side (`0` = left, `1` = right) for `m`.
+    #[must_use]
+    pub fn flex_side(&self, m: Muscle, side: usize) -> f32 {
+        self.activations[m as usize][side.min(1)]
+    }
+
+    /// Sets `m` on both sides, clamped to `0.0..=1.0`.
+    pub fn set_flex(&mut self, m: Muscle, v: f32) {
+        self.activations[m as usize] = [clamp01(v); 2];
+    }
+
+    /// Sets `m` on one side (`0` = left, `1` = right), clamped to `0.0..=1.0`.
+    pub fn set_flex_side(&mut self, m: Muscle, side: usize, v: f32) {
+        self.activations[m as usize][side.min(1)] = clamp01(v);
+    }
+
+    /// Expands to the 18-group [`Flex`] array (`hip_flexors` left at `0.0`).
+    #[must_use]
+    pub fn to_flex(&self) -> Flex {
+        let mut f = Flex::default();
+        for (dst, &src) in f.iter_mut().zip(&self.activations) {
+            *dst = src;
+        }
+        f
+    }
+}
+
+impl Default for VoluntaryFlex {
+    fn default() -> Self {
+        Self::RELAXED
+    }
+}
 
 /// Muscle groups, in the order of the body's single-muscle sliders.
 pub const MUSCLE_GROUPS: [&str; 18] = [
@@ -208,10 +352,16 @@ pub struct MuscleRig {
     /// Columns and outward directions of the scan's muscles and sheets.
     inner_columns: Vec<Vec<(Column, Vec3)>>,
     joints: Vec<Joint>,
+    /// Joint head positions in `fit_stance`, aligned with `joints`.
+    joint_heads_stance: Vec<Vec3>,
     bodies: Vec<Mass>,
     feet: [[usize; 2]; 2],
     hands: [[usize; 2]; 2],
     weight: f32,
+    layer_muscles: [[f32; 2]; MUSCLES],
+    layer_tone: f32,
+    layer_brawn: f32,
+    body_fat: f32,
 }
 
 /// A joint and the bones beyond it.
@@ -486,10 +636,18 @@ impl MuscleRig {
             let belly = 1.0 - part.fibres.iter().map(|f| f.tendon).sum::<f32>() / part.fibres.len() as f32;
             let m = strands.len() as u16;
             flesh.points.extend(pos.iter().zip(&part.fibres).map(|(&p, f)| (p, m, swell(f))));
+            let side = usize::from(!part.name.contains("left"));
+            let layer_m = if group < MUSCLES {
+                person.recipe.layers.muscle(Muscle::ALL[group])[side]
+            } else {
+                0.0
+            };
+            let strength_scale =
+                (1.0 + 0.25 * (layer_m + 0.5 * person.recipe.layers.brawn)).clamp(0.45, 2.4);
             strands.push(Strand {
                 name: part.name.clone(),
                 group,
-                side: usize::from(!part.name.contains("left")),
+                side,
                 line,
                 over: Vec::new(),
                 wraps,
@@ -497,7 +655,8 @@ impl MuscleRig {
                 belly: belly.clamp(0.35, 1.0),
                 // Fibres run at a slant, over about half of the belly.
                 strength: TENSION * volume / (0.5 * length * belly.clamp(0.35, 1.0)).min(fibres_of(&part.name))
-                    * measured(MUSCLE_GROUPS[group]),
+                    * measured(MUSCLE_GROUPS[group])
+                    * strength_scale,
             });
         }
         for (i, p) in flesh.points.iter().enumerate() {
@@ -581,7 +740,40 @@ impl MuscleRig {
             let line = s.taut(s.line.iter().map(|x| x.0).collect(), &heads);
             s.length = line.windows(2).map(|w| w[0].distance(w[1])).sum();
         }
-        Ok(Self { rig, strands, skin_columns, skin_normals, inner_columns, joints, bodies, feet, hands, weight: person.mass_kg * 9.81 })
+        let mut layer_muscles = [[0.0_f32; 2]; MUSCLES];
+        for m in Muscle::ALL {
+            layer_muscles[m as usize] = person.recipe.layers.muscle(m);
+        }
+        Ok(Self {
+            rig,
+            strands,
+            skin_columns,
+            skin_normals,
+            inner_columns,
+            joints,
+            joint_heads_stance: heads,
+            bodies,
+            feet,
+            hands,
+            weight: person.mass_kg * 9.81,
+            layer_muscles,
+            layer_tone: person.recipe.layers.tone,
+            layer_brawn: person.recipe.layers.brawn,
+            body_fat: person.recipe.body_fat,
+        })
+    }
+
+    /// Builds a [`MuscleRig`] directly from `person`, wiring
+    /// `person.recipe.layers.muscles`, `tone`, `brawn`, and `body_fat` into
+    /// strand strengths and [`Self::bulge_with_flex`].
+    ///
+    /// Closes the gap where `Person` previously ignored `BodyLayers::muscles`
+    /// outside `foreplay-persona`.
+    #[must_use]
+    pub fn from_person_layers(person: &Person) -> Self {
+        let rig = InnerRig::new(person, crate::inner_body::BodyScan::builtin())
+            .expect("builtin BodyScan fits Person skeleton");
+        Self::new(person, rig).expect("MuscleRig builds on Person skeleton")
     }
 
     /// Length, effort and thickness of every strand in a pose.
@@ -805,6 +997,113 @@ impl MuscleRig {
         (1..line.len()).map(|k| (line[k - 1] - line[k]).normalize_or_zero().dot(goes(k) - goes(k - 1))).sum()
     }
 
+    /// Combines anatomical joint-driven contraction, voluntary isometric flex,
+    /// blood-flow pump engorgement, layer hypertrophy, and subcutaneous fat
+    /// attenuation directly onto `rest` skin positions in the pose `mats`.
+    ///
+    /// Lean, low-fat bodies reveal crisp muscle separation and belly crests;
+    /// higher-fat bodies soften smoothly.
+    ///
+    /// # Panics
+    /// If `rest.len()` does not match the skin vertex count.
+    #[must_use]
+    pub fn bulge_with_flex(
+        &self,
+        mats: &[Affine],
+        rest: &[[f32; 3]],
+        flex: &VoluntaryFlex,
+    ) -> Vec<[f32; 3]> {
+        assert_eq!(
+            rest.len(),
+            self.skin_columns.len(),
+            "one rest position per skin vertex"
+        );
+        let moves = self.rig.moves(mats);
+        let heads: Vec<Vec3> = self
+            .joints
+            .iter()
+            .zip(&self.joint_heads_stance)
+            .map(|(j, &h)| moves[j.bone].transform_point3(h))
+            .collect();
+        let flex_arr = flex.to_flex();
+        let pump = clamp01(flex.pump);
+        let deltas: Vec<f32> = self
+            .strands
+            .iter()
+            .map(|s| {
+                let line = s.taut(
+                    s.line
+                        .iter()
+                        .map(|(p, r)| mix(&moves, r).transform_point3(*p))
+                        .collect(),
+                    &heads,
+                );
+                let stretch = line.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() / s.length;
+                let act = clamp01(flex_arr[s.group][s.side]);
+                let st = s.shape(stretch, act);
+                let hyp = if s.group < MUSCLES {
+                    self.layer_muscles[s.group][s.side] + 0.5 * self.layer_brawn
+                } else {
+                    0.5 * self.layer_brawn
+                };
+                let dynamic_gain = (1.0 + 0.22 * hyp).clamp(0.55, 2.2);
+                // Voluntary isometric squeeze adds transverse rounding even on
+                // broad thin-belly sheet muscles (e.g. pectoralis major) plus
+                // vascular blood engorgement ("pump"). Zero when relaxed.
+                let iso_rounding = 0.08 * act;
+                let pump_delta = 0.09 * pump * (0.35 + 0.65 * act);
+                let static_delta = 0.14 * hyp.clamp(-1.2, 4.0);
+                (st.thickness - 1.0) * dynamic_gain + iso_rounding + pump_delta + static_delta
+            })
+            .collect();
+        let fat = if self.body_fat.is_finite() {
+            self.body_fat.clamp(0.04, 0.50)
+        } else {
+            0.22
+        };
+        let fat_atten = (-(fat - 0.08).max(0.0) * 3.4).exp().clamp(0.28, 1.0);
+        let tone = if self.layer_tone.is_finite() {
+            self.layer_tone.clamp(0.0, 3.0)
+        } else {
+            1.0
+        };
+        let tone_gain = (0.72 + 0.28 * tone.min(2.2)).clamp(0.45, 1.35);
+        let mut out = Vec::with_capacity(rest.len());
+        for (((c, &n), r), &p) in self
+            .skin_columns
+            .iter()
+            .zip(&self.skin_normals)
+            .zip(&self.rig.skin_rides)
+            .zip(rest)
+        {
+            let (total, dom, sum) =
+                c.iter()
+                    .fold((0.0_f32, 0.0_f32, 0.0_f32), |(tot, d, s), &(m, t)| {
+                        if t <= 0.0 {
+                            (tot, d, s)
+                        } else {
+                            (tot + t, d.max(t), s + t * deltas[m as usize])
+                        }
+                    });
+            if sum == 0.0 {
+                out.push(p);
+                continue;
+            }
+            let base_up = 0.03 * (sum / 0.03).tanh();
+            let dom_share = if total > 1e-6 { dom / total } else { 0.5 };
+            let separation =
+                1.0 + 0.25 * (tone - 1.0).clamp(-0.8, 2.0) * fat_atten * (2.0 * dom_share - 1.0);
+            let up = (base_up * fat_atten * tone_gain * separation).clamp(-0.025, 0.032);
+            let dir = turn(&moves, r, n);
+            out.push([
+                p[0] + dir.x * up,
+                p[1] + dir.y * up,
+                p[2] + dir.z * up,
+            ]);
+        }
+        out
+    }
+
     /// The skin's move and tension for these states, on top of [`Person::skin`].
     #[must_use]
     pub fn bulge(&self, mats: &[Affine], states: &[MuscleState]) -> Bulge {
@@ -938,4 +1237,255 @@ fn rise(c: &Column, states: &[MuscleState]) -> f32 {
     let sum: f32 = c.iter().filter(|x| x.1 > 0.0).map(|&(m, t)| t * (states[m as usize].thickness - 1.0)).sum();
     // Skin and sheath hold on: past a centimetre or so it takes ever more.
     0.03 * (sum / 0.03).tanh()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body_layers::{BodyArchetype, SoftTissueRegion};
+    use crate::body_shape::BodyArea;
+    use crate::inner_rig::fit_stance;
+    use crate::person::{PersonRecipe, mesh_volume};
+    use foreplay_anatomy::pose::PoseSpec;
+    use std::fmt::Write as _;
+
+    fn peak_group_bulge_mm(rig: &MuscleRig, base: &[[f32; 3]], flexed: &[[f32; 3]], group_name: &str) -> f32 {
+        let g = MUSCLE_GROUPS
+            .iter()
+            .position(|&x| x == group_name)
+            .expect("group");
+        let mut best = 0.0_f32;
+        for ((c, a), b) in rig.skin_columns.iter().zip(base).zip(flexed) {
+            let belongs = c.iter().any(|&(m, t)| t > 0.004 && rig.strands[m as usize].group == g);
+            if belongs {
+                let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+                best = best.max(d);
+            }
+        }
+        best * 1000.0
+    }
+
+    #[test]
+    fn muscle_enum_matches_muscle_groups_prefix() {
+        assert_eq!(MUSCLES, 17);
+        for m in Muscle::ALL {
+            assert_eq!(m.name(), MUSCLE_GROUPS[m as usize]);
+        }
+    }
+
+    #[test]
+    fn voluntary_flex_presets_and_clamping() {
+        let mut f = VoluntaryFlex::RELAXED;
+        assert_eq!(f.pump, 0.0);
+        f.set_flex(Muscle::Biceps, 2.5);
+        f.set_flex_side(Muscle::Pecs, 1, -0.5);
+        f.set_flex_side(Muscle::Pecs, 0, f32::NAN);
+        assert_eq!(f.flex(Muscle::Biceps), [1.0, 1.0]);
+        assert_eq!(f.flex(Muscle::Pecs), [0.0, 0.0]);
+        assert!(VoluntaryFlex::DOUBLE_BICEPS.flex(Muscle::Biceps)[0] > 0.9);
+        assert!(VoluntaryFlex::MOST_MUSCULAR.flex(Muscle::Pecs)[0] > 0.9);
+        assert!(VoluntaryFlex::CORE_BRACE.flex(Muscle::Abs)[0] > 0.9);
+        assert!(VoluntaryFlex::SPRINT_DRIVE.flex(Muscle::Glutes)[0] > 0.9);
+    }
+
+    #[test]
+    fn flex_double_biceps_and_most_muscular_bulge_and_fat_attenuation() {
+        let lean_r = PersonRecipe {
+            seed: 3,
+            sex: 1.0,
+            height_m: 1.80,
+            mass_kg: Some(78.0),
+            body_fat: 0.10,
+            variety: 0.0,
+            ..PersonRecipe::default()
+        };
+        let high_r = PersonRecipe {
+            body_fat: 0.35,
+            mass_kg: Some(96.0),
+            ..lean_r
+        };
+        let lean_p = Person::new(&lean_r).expect("lean person");
+        let high_p = Person::new(&high_r).expect("high fat person");
+        let lean_rig = lean_p.muscle_rig();
+        let high_rig = high_p.muscle_rig();
+
+        let stance = fit_stance();
+        let lean_mats = lean_p.bone_matrices(&stance).expect("lean mats");
+        let high_mats = high_p.bone_matrices(&stance).expect("high mats");
+        let lean_rest = lean_p.skin(&lean_mats);
+        let high_rest = high_p.skin(&high_mats);
+
+        // Relaxed stance with zero muscle layers produces exact zero bulge.
+        let relaxed_out = lean_rig.bulge_with_flex(&lean_mats, &lean_rest, &VoluntaryFlex::RELAXED);
+        let relaxed_max = lean_rest
+            .iter()
+            .zip(&relaxed_out)
+            .map(|(a, b)| ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt())
+            .fold(0.0_f32, f32::max);
+        assert!(relaxed_max < 1e-5, "relaxed zero-layer delta {relaxed_max}");
+
+        // DOUBLE_BICEPS and MOST_MUSCULAR on lean body vs high-fat body.
+        let lean_db = lean_rig.bulge_with_flex(&lean_mats, &lean_rest, &VoluntaryFlex::DOUBLE_BICEPS);
+        let high_db = high_rig.bulge_with_flex(&high_mats, &high_rest, &VoluntaryFlex::DOUBLE_BICEPS);
+        let lean_mm = lean_rig.bulge_with_flex(&lean_mats, &lean_rest, &VoluntaryFlex::MOST_MUSCULAR);
+        let high_mm = high_rig.bulge_with_flex(&high_mats, &high_rest, &VoluntaryFlex::MOST_MUSCULAR);
+
+        assert!(lean_db.iter().flatten().all(|x| x.is_finite()));
+        assert!(lean_mm.iter().flatten().all(|x| x.is_finite()));
+        assert!(high_db.iter().flatten().all(|x| x.is_finite()));
+        assert!(high_mm.iter().flatten().all(|x| x.is_finite()));
+
+        let lean_bicep_mm = peak_group_bulge_mm(&lean_rig, &lean_rest, &lean_db, "biceps");
+        let high_bicep_mm = peak_group_bulge_mm(&high_rig, &high_rest, &high_db, "biceps");
+        let lean_pec_mm = peak_group_bulge_mm(&lean_rig, &lean_rest, &lean_mm, "pecs");
+        let high_pec_mm = peak_group_bulge_mm(&high_rig, &high_rest, &high_mm, "pecs");
+
+        let vol_rest = mesh_volume(&lean_rest, lean_p.triangles());
+        let vol_db_ratio = mesh_volume(&lean_db, lean_p.triangles()) / vol_rest;
+        let vol_mm_ratio = mesh_volume(&lean_mm, lean_p.triangles()) / vol_rest;
+
+        println!(
+            "flex bulge: lean_bicep={lean_bicep_mm:.2}mm high_bicep={high_bicep_mm:.2}mm | lean_pec={lean_pec_mm:.2}mm high_pec={high_pec_mm:.2}mm | vol_db={vol_db_ratio:.4} vol_mm={vol_mm_ratio:.4}"
+        );
+        assert!(lean_bicep_mm > 4.0, "lean bicep bulge {lean_bicep_mm:.2} mm <= 4 mm");
+        assert!(lean_pec_mm > 4.0, "lean pec bulge {lean_pec_mm:.2} mm <= 4 mm");
+        assert!(
+            high_bicep_mm < lean_bicep_mm * 0.7,
+            "fat should attenuate bicep bulge: lean={lean_bicep_mm:.2} high={high_bicep_mm:.2}"
+        );
+        assert!(
+            high_pec_mm < lean_pec_mm * 0.7,
+            "fat should attenuate pec bulge: lean={lean_pec_mm:.2} high={high_pec_mm:.2}"
+        );
+        assert!((0.98..1.08).contains(&vol_db_ratio), "db volume ratio {vol_db_ratio}");
+        assert!((0.98..1.10).contains(&vol_mm_ratio), "mm volume ratio {vol_mm_ratio}");
+    }
+
+    #[test]
+    fn layer_hypertrophy_flows_into_muscle_rig_and_flexed_rest() {
+        let mut r = PersonRecipe::man(5, 1.80, 82.0);
+        r.body_fat = 0.11;
+        let plain_p = Person::new(&r).expect("plain");
+        let plain_rig = MuscleRig::from_person_layers(&plain_p);
+
+        r.layers.set_muscle(Muscle::Biceps, 2.0);
+        r.layers.set_muscle(Muscle::Pecs, 2.0);
+        r.layers.tone = 1.6;
+        let built_p = Person::new(&r).expect("built");
+        let built_rig = MuscleRig::from_person_layers(&built_p);
+
+        let b_plain = plain_rig
+            .strands
+            .iter()
+            .find(|s| s.name == "long head of left biceps brachii")
+            .unwrap()
+            .strength;
+        let b_built = built_rig
+            .strands
+            .iter()
+            .find(|s| s.name == "long head of left biceps brachii")
+            .unwrap()
+            .strength;
+        assert!(b_built > b_plain * 1.35, "strength {b_built} vs {b_plain}");
+
+        let flexed = built_p.flexed_rest_positions(&VoluntaryFlex::DOUBLE_BICEPS);
+        let relaxed = built_p.rest_skin();
+        assert_eq!(flexed.len(), relaxed.len());
+        assert!(flexed.iter().flatten().all(|x| x.is_finite()));
+        let peak_rest_delta_mm = flexed
+            .iter()
+            .zip(&relaxed)
+            .map(|(a, b)| ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt())
+            .fold(0.0_f32, f32::max)
+            * 1000.0;
+        println!("flexed_rest peak delta (hypertrophied DOUBLE_BICEPS): {peak_rest_delta_mm:.2}mm");
+        assert!(peak_rest_delta_mm > 4.0, "expected >4mm flexed rest delta");
+    }
+
+    #[test]
+    fn write_body_biomechanics_metrics_json() {
+        let base = PersonRecipe {
+            seed: 7,
+            sex: 0.5,
+            height_m: 1.74,
+            variety: 0.0,
+            ..PersonRecipe::default()
+        };
+        let mut json = String::from("{\n  \"archetypes\": [\n");
+        for (idx, arch) in BodyArchetype::ALL.iter().enumerate() {
+            let r = arch.apply_to_recipe(base);
+            let p = Person::new(&r).expect("archetype");
+            let v = p.pose(&PoseSpec::rest()).expect("rest");
+            let (lo, hi) = v
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(l, h), pt| (l.min(pt[1]), h.max(pt[1])));
+            let st_rel = p.soft_tissue_profile(&VoluntaryFlex::RELAXED);
+            let st_mm = p.soft_tissue_profile(&VoluntaryFlex::MOST_MUSCULAR);
+            let arm_rel = st_rel.region(SoftTissueRegion::UpperArms);
+            let arm_mm = st_mm.region(SoftTissueRegion::UpperArms);
+            let belly_rel = st_rel.region(SoftTissueRegion::Belly);
+            let comma = if idx + 1 < BodyArchetype::ALL.len() { "," } else { "" };
+            writeln!(
+                json,
+                "    {{\"name\":\"{}\",\"mass_kg\":{:.2},\"height_m\":{:.4},\"body_fat\":{:.2},\"tone\":{:.2},\"shoulder_cm\":{:.2},\"chest_cm\":{:.2},\"waist_cm\":{:.2},\"hips_cm\":{:.2},\"arm_stiffness_relaxed\":{:.3},\"arm_stiffness_flexed\":{:.3},\"belly_hang_relaxed\":{:.3},\"upper_arm_firmness_relaxed\":{:.3},\"upper_arm_firmness_flexed\":{:.3}}}{comma}",
+                arch.name(),
+                p.mass_kg,
+                hi - lo,
+                p.recipe.body_fat,
+                p.recipe.layers.tone,
+                p.tape.cm(BodyArea::ShoulderWidth),
+                p.tape.cm(BodyArea::Chest),
+                p.tape.cm(BodyArea::Waist),
+                p.tape.cm(BodyArea::Hips),
+                arm_rel.stiffness,
+                arm_mm.stiffness,
+                belly_rel.hang,
+                arm_rel.firmness,
+                arm_mm.firmness,
+            )
+            .unwrap();
+        }
+        json.push_str("  ],\n  \"flex_deltas\": [\n");
+        let stance = fit_stance();
+        for (idx, (label, bf, mass, preset_name, preset)) in [
+            ("lean_double_biceps", 0.10, 78.0, "double_biceps", VoluntaryFlex::DOUBLE_BICEPS),
+            ("high_fat_double_biceps", 0.35, 96.0, "double_biceps", VoluntaryFlex::DOUBLE_BICEPS),
+            ("lean_most_muscular", 0.10, 78.0, "most_muscular", VoluntaryFlex::MOST_MUSCULAR),
+            ("high_fat_most_muscular", 0.35, 96.0, "most_muscular", VoluntaryFlex::MOST_MUSCULAR),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let r = PersonRecipe {
+                seed: 3,
+                sex: 1.0,
+                height_m: 1.80,
+                mass_kg: Some(*mass),
+                body_fat: *bf,
+                variety: 0.0,
+                ..PersonRecipe::default()
+            };
+            let p = Person::new(&r).expect("person");
+            let rig = p.muscle_rig();
+            let mats = p.bone_matrices(&stance).expect("mats");
+            let rest = p.skin(&mats);
+            let flexed = rig.bulge_with_flex(&mats, &rest, preset);
+            let bicep_mm = peak_group_bulge_mm(&rig, &rest, &flexed, "biceps");
+            let pec_mm = peak_group_bulge_mm(&rig, &rest, &flexed, "pecs");
+            let abs_mm = peak_group_bulge_mm(&rig, &rest, &flexed, "abs");
+            let vol_ratio = mesh_volume(&flexed, p.triangles()) / mesh_volume(&rest, p.triangles());
+            let comma = if idx + 1 < 4 { "," } else { "" };
+            writeln!(
+                json,
+                "    {{\"case\":\"{label}\",\"pose\":\"{preset_name}\",\"body_fat\":{bf:.2},\"bicep_peak_mm\":{bicep_mm:.2},\"pec_peak_mm\":{pec_mm:.2},\"abs_peak_mm\":{abs_mm:.2},\"volume_ratio\":{vol_ratio:.4}}}{comma}"
+            )
+            .unwrap();
+        }
+        json.push_str("  ]\n}\n");
+        let path = std::path::Path::new("/tmp/amok-photoreal-assets/body_biomechanics_metrics.json");
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create assets dir");
+        }
+        std::fs::write(path, json).expect("write metrics json");
+    }
 }
