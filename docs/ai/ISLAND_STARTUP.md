@@ -14,13 +14,18 @@ worker prepares the game. The timing probe includes this hidden interval.
    An explicit project without `persona-people` skips the fitting.
 2. Grow land on the full relief grid. Reuse the original shoreline and
    grove samples while repainting forest density against the edited soil.
-   Compile pipelines from the same cave and water inputs that the scene
-   workers use. Build or restore eligible districts and vegetation, then
-   extract the interactive flora.
+   Let the waterfall settle against a snapshot of the authored ground
+   while TerrainForge grows roads and trails. Bake houses in small batches
+   and assemble them in lot order, including roof faces, lanterns and plants.
+   Build the moving actors’ sky samples from the full cave lighting field.
+   Compile the pipelines and HUD for the real window view while assembling
+   the scene. Restore or grow vegetation before extracting interactive flora.
 3. Register the original prop colliders. Start gameplay and GPU upload
    together using the same terrain and instance revisions. Preserve mesh index
    order, the complete mip chains, and every instance and shadow range.
-   Graphics settings still decide what is drawn.
+   Compute meshlet bounds before allocating primary vertex buffers so both
+   copies need not compete for unified memory during the scan. Graphics
+   settings still decide what is drawn.
 4. Release upload-only CPU copies after the renderer and colliders have
    consumed them. Drop the large static meshes before building the water
    acceleration structures. Gameplay retains the layout. Wait for the first
