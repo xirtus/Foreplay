@@ -905,17 +905,20 @@ mod tests {
     #[test]
     fn cover_apply_contact_preserves_rounded_footprints() {
         let mut s = Cover::new(0.01);
-        let before = s.cell_at(&powder, 0, 0).top();
+        let center_before = s.cell_at(&powder, 0, 0).top();
+        let paw_corner_before = s.cell_at(&powder, 8, 8).top();
         s.apply_contact(&powder, &foreplay_ground::GroundContact::paw([0.0, 0.0], 0.0, 0.1, 20.0));
-        assert!(s.cell_at(&powder, 0, 0).top() < before);
+        assert!(s.cell_at(&powder, 0, 0).top() < center_before);
         // Cell (8, 8) = (0.08, 0.08): u^2 + v^2 = 1.28 >= 1.0, outside the rounded paw outline.
-        assert_eq!(s.cell_at(&powder, 8, 8).top(), before);
+        // Compare against its own baseline because `powder` slopes along z (`bed = -0.5 * z`).
+        assert_eq!(s.cell_at(&powder, 8, 8).top(), paw_corner_before);
 
         let mut foot = Cover::new(0.01);
+        let foot_corner_before = foot.cell_at(&powder, 12, 4).top();
         foot.apply_contact(&powder, &foreplay_ground::GroundContact::foot([0.0, 0.0], 0.0, [0.14, 0.05], 20.0));
-        assert!(foot.cell_at(&powder, 0, 0).top() < before);
+        assert!(foot.cell_at(&powder, 0, 0).top() < center_before);
         // Cell (12, 4) = (0.12, 0.04): inside bounding rectangle, outside the tapered sole outline.
-        assert_eq!(foot.cell_at(&powder, 12, 4).top(), before);
+        assert_eq!(foot.cell_at(&powder, 12, 4).top(), foot_corner_before);
     }
 
     #[test]
