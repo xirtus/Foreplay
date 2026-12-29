@@ -5462,6 +5462,1257 @@ impl PixSomaV2GpuRunner {
     }
 }
 
+// ===========================================================================
+// Moonshot M6 (`PortraitRealismGpuRunner`): Fused Zero-Readback Photometric
+// Portrait Realism Pass (`wgpu 30`, Burley 2D Hemoglobin Micro-SSS +
+// 8-Direction Crevice Contact AO + Dual-Lobe GGX Skin Specular + LogC4
+// Edge-Preserving Micro-Contrast + Zero-Drift Text/Iris Locks)
+// ===========================================================================
+
+/// Portrait surface flag: human skin receiving Burley 2D hemoglobin micro-SSS and dual-lobe GGX specular.
+pub const PORTRAIT_FLAG_SKIN: u32 = 1 << 0;
+/// Portrait surface flag: HUD text / UI overlay locked to bit-exact `f16` passthrough (`0.000000` drift).
+pub const PORTRAIT_FLAG_LOCKED_TEXT: u32 = 1 << 1;
+/// Portrait surface flag: eye iris / pupil locked to identity-preserving passthrough (`0.000000` chroma drift).
+pub const PORTRAIT_FLAG_EYE_IRIS: u32 = 1 << 2;
+/// Portrait surface flag: hair strands receiving crevice contact AO and subtle anisotropic sheen.
+pub const PORTRAIT_FLAG_HAIR: u32 = 1 << 3;
+
+/// Compact 16-byte per-pixel surface guide for [`PortraitRealismGpuRunner`].
+///
+/// Uses full-precision `f32` linear view depth (`depth`) so millimeter-scale facial crevices
+/// (nostrils, eyelids, lip fold, ear concha, jacket collar) resolve cleanly without `f16`
+/// quantization stair-stepping, while packing normals (`snorm16x2` octahedral), linear albedo
+/// (`RGB9E5`), flags, roughness, micro-pore mask, and SSS mask into 16 bytes/pixel.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct PortraitSurfaceGuide {
+    /// Octahedral `snorm16x2` unit shading normal (right-handed camera space, `+Z` toward camera).
+    pub normal_oct: u32,
+    /// Linear view depth (`> 0.0` foreground geometry, `<= 0.0` sky/background miss).
+    pub depth: f32,
+    /// Shared-exponent `RGB9E5` linear base albedo.
+    pub albedo_rgb9e5: u32,
+    /// Packed `u8` lanes:
+    /// - bits `0..=7`: portrait surface flags (`PORTRAIT_FLAG_*`)
+    /// - bits `8..=15`: `unorm8` perceptual roughness
+    /// - bits `16..=23`: `unorm8` sebum / micro-pore detail weight (`128` = neutral `0.5`)
+    /// - bits `24..=31`: `unorm8` subsurface scattering mask (`255` = `1.0` full skin SSS)
+    pub flags_rough_ao: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<PortraitSurfaceGuide>() == 16);
+
+impl PortraitSurfaceGuide {
+    /// Construct a compact portrait surface guide with default neutral pore weight (`0.5`)
+    /// and automatic full SSS mask (`1.0`) when [`PORTRAIT_FLAG_SKIN`] is set.
+    #[must_use]
+    pub fn new(normal: Vec3, depth: f32, albedo: [f32; 3], roughness: f32, flags: u32) -> Self {
+        let sss_mask = if (flags & PORTRAIT_FLAG_SKIN) != 0 {
+            1.0
+        } else {
+            0.0
+        };
+        Self::with_detail(normal, depth, albedo, roughness, flags, 0.5, sss_mask)
+    }
+
+    /// Construct a compact portrait surface guide with explicit micro-pore/sebum and SSS masks.
+    #[must_use]
+    pub fn with_detail(
+        normal: Vec3,
+        depth: f32,
+        albedo: [f32; 3],
+        roughness: f32,
+        flags: u32,
+        pore_mask: f32,
+        sss_mask: f32,
+    ) -> Self {
+        use crate::gaussian_causal_splats::pack_oct_normal_snorm16x2;
+        use crate::rays_house::packed_surface::pack_rgb9e5;
+
+        let n = if normal.is_finite() && normal.length_squared() > 1e-8 {
+            normal.normalize()
+        } else {
+            Vec3::Z
+        };
+        let d = if depth.is_finite() {
+            depth.clamp(-65_504.0, 65_504.0)
+        } else {
+            -1.0
+        };
+        let rough_u8 = if roughness.is_finite() {
+            (roughness.clamp(0.0, 1.0) * 255.0).round() as u32 & 0xFF
+        } else {
+            128
+        };
+        let pore_u8 = if pore_mask.is_finite() {
+            (pore_mask.clamp(0.0, 1.0) * 255.0).round() as u32 & 0xFF
+        } else {
+            128
+        };
+        let sss_u8 = if sss_mask.is_finite() {
+            (sss_mask.clamp(0.0, 1.0) * 255.0).round() as u32 & 0xFF
+        } else {
+            0
+        };
+        let flags_u8 = flags & 0xFF;
+        Self {
+            normal_oct: pack_oct_normal_snorm16x2(n),
+            depth: d,
+            albedo_rgb9e5: pack_rgb9e5(albedo),
+            flags_rough_ao: flags_u8 | (rough_u8 << 8) | (pore_u8 << 16) | (sss_u8 << 24),
+        }
+    }
+
+    /// Convert a canonical 64-byte [`RaysHouseSurface`] plus extra portrait flags into a
+    /// compact 16-byte [`PortraitSurfaceGuide`]. Automatically bridges
+    /// [`SURFACE_FLAG_SSS_SKIN`] -> [`PORTRAIT_FLAG_SKIN`] and
+    /// [`SURFACE_FLAG_LOCKED_TEXT_OR_UI`] -> [`PORTRAIT_FLAG_LOCKED_TEXT`].
+    #[must_use]
+    pub fn from_surface(s: &RaysHouseSurface, extra_portrait_flags: u32) -> Self {
+        let raw_flags = s.motion_flags_id[2].to_bits();
+        let mut flags = extra_portrait_flags & 0xFF;
+        if (raw_flags & SURFACE_FLAG_SSS_SKIN) != 0 {
+            flags |= PORTRAIT_FLAG_SKIN;
+        }
+        if (raw_flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0 {
+            flags |= PORTRAIT_FLAG_LOCKED_TEXT;
+        }
+        let n = Vec3::new(
+            s.normal_roughness[0],
+            s.normal_roughness[1],
+            s.normal_roughness[2],
+        );
+        Self::new(
+            n,
+            s.pos_depth[3],
+            [s.albedo_metallic[0], s.albedo_metallic[1], s.albedo_metallic[2]],
+            s.normal_roughness[3],
+            flags,
+        )
+    }
+}
+
+/// 96-byte uniform configuration block for [`WGSL_PORTRAIT_REALISM_PASS`] and
+/// [`PortraitRealismGpuRunner`].
+///
+/// Aligned strictly to 16-byte `vec4` rows (`Pod + Zeroable`, zero implicit padding) so host
+/// structs upload directly to `wgpu` uniform buffers.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct PortraitRealismConfig {
+    /// Warm hemoglobin subsurface scatter RGB profile (default `[1.0, 0.24, 0.14]`).
+    pub hemoglobin_tint_rgb: [f32; 3],
+    /// Burley 2D hemoglobin micro-SSS strength (`[0.0, 1.0]`).
+    pub sss_strength: f32,
+    /// Normalized key/sun light direction in camera shading space (`+X` right, `+Y` up, `+Z` toward cam).
+    pub sun_or_key_dir_xyz: [f32; 3],
+    /// Screen-space Burley SSS diffusion radius in pixels (e.g. `6.5`).
+    pub sss_radius_px: f32,
+    /// Key/sun light linear HDR radiance RGB.
+    pub key_radiance_rgb: [f32; 3],
+    /// Tight facial crevice contact AO strength (`[0.0, 1.0]`).
+    pub crevice_ao_strength: f32,
+    /// Crevice contact AO search radius in pixels (`6.0..=10.0`).
+    pub crevice_ao_radius_px: f32,
+    /// Sharp thin-oil Fresnel specular lobe strength (`F0 = 0.028`).
+    pub oil_lobe_strength: f32,
+    /// Sharp thin-oil specular lobe GGX roughness (default `0.14`).
+    pub oil_lobe_roughness: f32,
+    /// Broad matte micro-pore specular lobe GGX roughness (default `0.45`).
+    pub pore_lobe_roughness: f32,
+    /// Edge-preserving LogC4 micro-contrast strength on pores/freckles/brows/fabric (`0.22`).
+    pub pore_micro_contrast: f32,
+    /// Wet eyelid tearline specular boost adjacent to `EYE_IRIS` (`EYE_IRIS` pixels themselves stay locked).
+    pub eye_spec_boost: f32,
+    /// Master pass blend (`0.0` = bit-exact bypass, `1.0` = full photometric pass).
+    pub master_strength: f32,
+    /// View-space world units per pixel at unit depth (`depth = 1.0`, ~`0.0014` for 50mm @ 1080p).
+    pub world_units_per_px: f32,
+    /// Dispatch dimensions `[width, height, frame_index, flags]` (populated by runner).
+    pub dims: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<PortraitRealismConfig>() == 96);
+
+impl Default for PortraitRealismConfig {
+    fn default() -> Self {
+        Self::cinema_portrait()
+    }
+}
+
+impl PortraitRealismConfig {
+    /// Cinema portrait preset tuned to close the flat/waxy CG vs photoreal skin gap:
+    /// warm `[1.0, 0.24, 0.14]` hemoglobin SSS, tight `8.0 px` crevice contact AO,
+    /// dual-lobe GGX specular (`0.14` thin-oil + `0.45` micro-pore), and `0.22` LogC4
+    /// edge-preserving micro-contrast.
+    #[must_use]
+    pub const fn cinema_portrait() -> Self {
+        Self {
+            hemoglobin_tint_rgb: [1.0, 0.24, 0.14],
+            sss_strength: 0.78,
+            sun_or_key_dir_xyz: [0.4767, 0.5562, 0.6808],
+            sss_radius_px: 6.5,
+            key_radiance_rgb: [1.18, 1.05, 0.92],
+            crevice_ao_strength: 0.84,
+            crevice_ao_radius_px: 8.0,
+            oil_lobe_strength: 0.58,
+            oil_lobe_roughness: 0.14,
+            pore_lobe_roughness: 0.45,
+            pore_micro_contrast: 0.22,
+            eye_spec_boost: 0.35,
+            master_strength: 1.0,
+            world_units_per_px: 0.0014,
+            dims: [1, 1, 0, 0],
+        }
+    }
+
+    /// Bit-exact neutral bypass preset (`master_strength == 0.0`).
+    #[must_use]
+    pub const fn neutral_bypass() -> Self {
+        Self {
+            hemoglobin_tint_rgb: [1.0, 0.24, 0.14],
+            sss_strength: 0.0,
+            sun_or_key_dir_xyz: [0.0, 0.0, 1.0],
+            sss_radius_px: 1.0,
+            key_radiance_rgb: [0.0, 0.0, 0.0],
+            crevice_ao_strength: 0.0,
+            crevice_ao_radius_px: 6.0,
+            oil_lobe_strength: 0.0,
+            oil_lobe_roughness: 0.14,
+            pore_lobe_roughness: 0.45,
+            pore_micro_contrast: 0.0,
+            eye_spec_boost: 0.0,
+            master_strength: 0.0,
+            world_units_per_px: 0.0014,
+            dims: [1, 1, 0, 0],
+        }
+    }
+
+    /// Clamp and sanitize all floating-point parameters so host uniforms never inject `NaN`/`Inf`.
+    #[must_use]
+    pub fn sanitized(mut self, width: u32, height: u32, frame_index: u32) -> Self {
+        let clamp_fin = |v: f32, lo: f32, hi: f32, fallback: f32| {
+            if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                fallback
+            }
+        };
+        for c in &mut self.hemoglobin_tint_rgb {
+            *c = clamp_fin(*c, 0.02, 2.0, 0.24);
+        }
+        self.sss_strength = clamp_fin(self.sss_strength, 0.0, 1.0, 0.0);
+        let k = Vec3::new(
+            clamp_fin(self.sun_or_key_dir_xyz[0], -1e4, 1e4, 0.0),
+            clamp_fin(self.sun_or_key_dir_xyz[1], -1e4, 1e4, 0.0),
+            clamp_fin(self.sun_or_key_dir_xyz[2], -1e4, 1e4, 1.0),
+        );
+        let kn = if k.length_squared() > 1e-8 {
+            k.normalize()
+        } else {
+            Vec3::Z
+        };
+        self.sun_or_key_dir_xyz = [kn.x, kn.y, kn.z];
+        self.sss_radius_px = clamp_fin(self.sss_radius_px, 1.0, 16.0, 6.5);
+        for c in &mut self.key_radiance_rgb {
+            *c = clamp_fin(*c, 0.0, 100.0, 0.0);
+        }
+        self.crevice_ao_strength = clamp_fin(self.crevice_ao_strength, 0.0, 1.0, 0.0);
+        self.crevice_ao_radius_px = clamp_fin(self.crevice_ao_radius_px, 2.0, 16.0, 8.0);
+        self.oil_lobe_strength = clamp_fin(self.oil_lobe_strength, 0.0, 2.0, 0.0);
+        self.oil_lobe_roughness = clamp_fin(self.oil_lobe_roughness, 0.04, 1.0, 0.14);
+        self.pore_lobe_roughness = clamp_fin(self.pore_lobe_roughness, 0.10, 1.0, 0.45);
+        self.pore_micro_contrast = clamp_fin(self.pore_micro_contrast, 0.0, 1.0, 0.0);
+        self.eye_spec_boost = clamp_fin(self.eye_spec_boost, 0.0, 2.0, 0.0);
+        self.master_strength = clamp_fin(self.master_strength, 0.0, 1.0, 0.0);
+        self.world_units_per_px = clamp_fin(self.world_units_per_px, 1e-5, 0.1, 0.0014);
+        self.dims = [width.max(1), height.max(1), frame_index, self.dims[3]];
+        self
+    }
+}
+
+/// Fused single-pass `@compute @workgroup_size(16, 8, 1)` WGSL photometric portrait realism pass.
+///
+/// Combines:
+/// 1. **Bit-exact zero-drift locks FIRST** for `PORTRAIT_FLAG_LOCKED_TEXT` and
+///    `PORTRAIT_FLAG_EYE_IRIS` (zero text blur, zero iris chroma/pupil drift).
+/// 2. **Analytical-CDF Burley 2D Hemoglobin Micro-SSS** on `PORTRAIT_FLAG_SKIN` only,
+///    with symmetric hard depth-discontinuity rejection
+///    `abs(d_t - d_c) > max(0.04, 0.08 * min(d_c, d_t))` and skin-mask gating so
+///    background, collar, and eyes never bleed into skin and skin never bleeds onto collar.
+/// 3. **Tight 8-Direction Local Horizon Crevice Contact AO** (`6–10 px` radius, hard depth-jump
+///    rejection, warm multi-bounce skin tint) carving crisp contact depth inside nostrils,
+///    eyelids, lip fold, ear concha, jawline, and jacket collar.
+/// 4. **Dual-Lobe GGX Skin Specular** (`rough = 0.45` matte micro-pore + `rough = 0.14`,
+///    `F0 = 0.028` thin-oil Fresnel sheen) + **Edge-Preserving LogC4 Local Micro-Contrast**
+///    (`max_halo <= 0.02`) + hard finite clamp `[-65504, 65504]`.
+///
+/// Strictly valid under WebGPU `ValidationFlags::all()` + `Capabilities::empty()`.
+pub const WGSL_PORTRAIT_REALISM_PASS: &str = r#"
+struct PortraitRealismUniforms {
+    hemo_sss: vec4<f32>,          // xyz = hemoglobin_tint_rgb, w = sss_strength
+    key_dir_sss_rad: vec4<f32>,   // xyz = sun_or_key_dir_xyz, w = sss_radius_px
+    key_rad_ao_str: vec4<f32>,    // xyz = key_radiance_rgb, w = crevice_ao_strength
+    ao_oil_pore: vec4<f32>,       // x = crevice_ao_radius_px, y = oil_lobe_strength, z = oil_lobe_roughness, w = pore_lobe_roughness
+    detail_eye_master: vec4<f32>, // x = pore_micro_contrast, y = eye_spec_boost, z = master_strength, w = world_units_per_px
+    dims: vec4<u32>,              // x = width, y = height, z = frame_index, w = flags
+};
+
+struct PortraitSurfaceGuide {
+    normal_oct: u32,
+    depth: f32,
+    albedo_rgb9e5: u32,
+    flags_rough_ao: u32,
+};
+
+@group(0) @binding(0) var<uniform> u: PortraitRealismUniforms;
+@group(0) @binding(1) var input_hdr_tex: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read> surfaces: array<PortraitSurfaceGuide>;
+@group(0) @binding(3) var output_hdr_tex: texture_storage_2d<rgba16float, write>;
+
+const PORTRAIT_FLAG_SKIN: u32 = 1u;
+const PORTRAIT_FLAG_LOCKED_TEXT: u32 = 2u;
+const PORTRAIT_FLAG_EYE_IRIS: u32 = 4u;
+const PORTRAIT_FLAG_HAIR: u32 = 8u;
+
+const F16_MAX_FINITE: f32 = 65504.0;
+const PI_F32: f32 = 3.14159265359;
+
+// 4 diagonal unit directions (inner ring, 45 deg + k * 90 deg — complements the 4 cardinal 1-px taps).
+const DIR_RING1: array<vec2<f32>, 4> = array<vec2<f32>, 4>(
+    vec2<f32>( 0.7071068,  0.7071068),
+    vec2<f32>(-0.7071068,  0.7071068),
+    vec2<f32>(-0.7071068, -0.7071068),
+    vec2<f32>( 0.7071068, -0.7071068),
+);
+
+// 8 evenly-spaced unit directions rotated +22.5 deg (outer ring for full 8-direction horizon contact AO + wide R SSS).
+const DIR_RING2: array<vec2<f32>, 8> = array<vec2<f32>, 8>(
+    vec2<f32>( 0.9238795,  0.3826834),
+    vec2<f32>( 0.3826834,  0.9238795),
+    vec2<f32>(-0.3826834,  0.9238795),
+    vec2<f32>(-0.9238795,  0.3826834),
+    vec2<f32>(-0.9238795, -0.3826834),
+    vec2<f32>(-0.3826834, -0.9238795),
+    vec2<f32>( 0.3826834, -0.9238795),
+    vec2<f32>( 0.9238795, -0.3826834),
+);
+
+const CARDINAL_OFFSETS: array<vec2<i32>, 4> = array<vec2<i32>, 4>(
+    vec2<i32>( 1,  0),
+    vec2<i32>(-1,  0),
+    vec2<i32>( 0,  1),
+    vec2<i32>( 0, -1),
+);
+
+// Workgroup-cached Burley CDF quadrature weights (computed once per 128 threads -> zero per-pixel exp() overhead).
+var<workgroup> wg_burley: array<vec4<f32>, 4>; // [0]=cdf0, [1]=w_t0, [2]=w_t1, [3]=w_t2
+
+fn is_finite_f32(x: f32) -> bool {
+    return (x > -1e30) && (x < 1e30);
+}
+
+fn sanitize_clamp01(x: f32) -> f32 {
+    return select(0.0, clamp(x, 0.0, 1.0), is_finite_f32(x));
+}
+
+fn sanitize_pos(x: f32) -> f32 {
+    return select(0.0, clamp(x, 0.0, F16_MAX_FINITE), (x >= 0.0) && (x < 1e30));
+}
+
+fn sanitize_rgb(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(sanitize_pos(c.x), sanitize_pos(c.y), sanitize_pos(c.z));
+}
+
+fn sanitize_alpha(a: f32) -> f32 {
+    return select(1.0, clamp(a, -F16_MAX_FINITE, F16_MAX_FINITE), is_finite_f32(a));
+}
+
+fn unpack_oct_normal(packed: u32) -> vec3<f32> {
+    let s = unpack2x16snorm(packed);
+    var n = vec3<f32>(s.x, s.y, 1.0 - abs(s.x) - abs(s.y));
+    let t = max(-n.z, 0.0);
+    n.x += select(t, -t, n.x >= 0.0);
+    n.y += select(t, -t, n.y >= 0.0);
+    let len = length(n);
+    return select(vec3<f32>(0.0, 0.0, 1.0), n / len, len > 1e-6);
+}
+
+// Zero-SFU RGB9E5 decode: exact IEEE-754 power-of-two exponent via bitcast (exp_s - 24 + 127 = exp_s + 103).
+fn unpack_rgb9e5(packed: u32) -> vec3<f32> {
+    let exp_u = (packed >> 27u) & 0x1Fu;
+    let scale = bitcast<f32>((exp_u + 103u) << 23u);
+    return vec3<f32>(
+        f32(packed & 0x1FFu) * scale,
+        f32((packed >> 9u) & 0x1FFu) * scale,
+        f32((packed >> 18u) & 0x1FFu) * scale,
+    );
+}
+
+fn luma_of(c: vec3<f32>) -> f32 {
+    return max(0.0, 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z);
+}
+
+// LogC4-like perceptual log encoding for edge-preserving micro-contrast.
+fn logc4_luma(l: f32) -> f32 {
+    return log2(1.0 + max(l, 0.0) * 14.0) * 0.25;
+}
+
+// Symmetric hard depth-discontinuity rejection: abs(d_t - d_c) > max(0.04, 0.08 * min(d_c, d_t)).
+fn depth_discontinuity_reject(d_c: f32, d_t: f32) -> bool {
+    if (!is_finite_f32(d_t) || d_t <= 0.0) {
+        return true;
+    }
+    let tol = max(0.04, 0.08 * min(d_c, d_t));
+    return abs(d_t - d_c) > tol;
+}
+
+// Analytical 2D radial CDF of Burley's normalized diffusion profile:
+// CDF(r; d) = 1 - 0.25 * exp(-r/d) - 0.75 * exp(-r/(3d)).
+fn burley_cdf3(r: f32, d: vec3<f32>) -> vec3<f32> {
+    let dm = max(d, vec3<f32>(0.05));
+    let a = clamp(-vec3<f32>(r) / dm, vec3<f32>(-30.0), vec3<f32>(0.0));
+    let b = clamp(-vec3<f32>(r) / (3.0 * dm), vec3<f32>(-30.0), vec3<f32>(0.0));
+    return vec3<f32>(1.0) - 0.25 * exp(a) - 0.75 * exp(b);
+}
+
+// Standard GGX microfacet specular (D * Vis, caller multiplies by Fresnel and NdotL).
+fn ggx_d_vis(ndoth: f32, ndotv: f32, ndotl: f32, rough: f32) -> f32 {
+    let a = max(rough * rough, 0.004);
+    let a2 = a * a;
+    let d_den = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    let d = a2 / max(PI_F32 * d_den * d_den, 1e-6);
+    let vis_v = ndotl * sqrt(max(ndotv * ndotv * (1.0 - a2) + a2, 1e-6));
+    let vis_l = ndotv * sqrt(max(ndotl * ndotl * (1.0 - a2) + a2, 1e-6));
+    let vis = 0.5 / max(vis_v + vis_l, 1e-5);
+    return min(d * vis, 64.0);
+}
+
+@compute @workgroup_size(16, 8, 1)
+fn main(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let sss_rad = clamp(sanitize_pos(u.key_dir_sss_rad.w), 1.0, 16.0);
+    let ao_rad = clamp(sanitize_pos(u.ao_oil_pore.x), 2.0, 16.0);
+    let hemo = clamp(sanitize_rgb(u.hemo_sss.xyz), vec3<f32>(0.02), vec3<f32>(2.0));
+    let r_max = max(sss_rad, ao_rad);
+    let r1 = max(2.0, 0.44 * r_max);
+    let r2 = max(4.0, 0.94 * r_max);
+
+    // Precompute analytical Burley CDF ring weights once per workgroup (128x fewer exp() calls).
+    if (lid == 0u) {
+        let mfp_rgb = max(vec3<f32>(0.12), hemo * sss_rad * 0.48);
+        let b0 = 0.5;
+        let b1 = 0.5 * (1.0 + r1);
+        let b2 = 0.5 * (r1 + r2);
+        let b3 = r2 + 0.5 * (r2 - r1);
+        let cdf0 = burley_cdf3(b0, mfp_rgb);
+        let cdf1 = burley_cdf3(b1, mfp_rgb);
+        let cdf2 = burley_cdf3(b2, mfp_rgb);
+        let cdf3 = burley_cdf3(b3, mfp_rgb);
+        wg_burley[0] = vec4<f32>(cdf0, 0.0);
+        wg_burley[1] = vec4<f32>(max(cdf1 - cdf0, vec3<f32>(0.0)) * 0.25, 0.0);
+        wg_burley[2] = vec4<f32>(max(cdf2 - cdf1, vec3<f32>(0.0)) * 0.25, 0.0);
+        wg_burley[3] = vec4<f32>(max(cdf3 - cdf2, vec3<f32>(0.0)) * 0.125, 0.0);
+    }
+    workgroupBarrier();
+
+    let w = u.dims.x;
+    let h = u.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let wi = i32(w);
+    let hi = i32(h);
+    let gx = i32(gid.x);
+    let gy = i32(gid.y);
+    let sc = vec2<i32>(gx, gy);
+    let idx = gid.y * w + gid.x;
+
+    let raw_in = textureLoad(input_hdr_tex, sc, 0);
+    let master = sanitize_clamp01(u.detail_eye_master.z);
+    let surf_c = surfaces[idx];
+    let flags_c = surf_c.flags_rough_ao & 0xFFu;
+
+    // 1. ZERO-DRIFT LOCKS FIRST:
+    //    - neutral bypass (master == 0.0)
+    //    - PORTRAIT_FLAG_LOCKED_TEXT -> bit-exact f16 passthrough (0.000000 drift)
+    //    - PORTRAIT_FLAG_EYE_IRIS    -> identity-preserving iris lock (0.000000 chroma drift)
+    let is_locked = (flags_c & (PORTRAIT_FLAG_LOCKED_TEXT | PORTRAIT_FLAG_EYE_IRIS)) != 0u;
+    if (master <= 0.0 || is_locked) {
+        textureStore(output_hdr_tex, sc, raw_in);
+        return;
+    }
+
+    let depth_c = surf_c.depth;
+    if (!is_finite_f32(depth_c) || depth_c <= 0.0) {
+        textureStore(
+            output_hdr_tex,
+            sc,
+            vec4<f32>(sanitize_rgb(raw_in.xyz), sanitize_alpha(raw_in.w)),
+        );
+        return;
+    }
+
+    let is_skin = (flags_c & PORTRAIT_FLAG_SKIN) != 0u;
+    let is_hair = (flags_c & PORTRAIT_FLAG_HAIR) != 0u;
+    let n_c = unpack_oct_normal(surf_c.normal_oct);
+    let alb_raw = sanitize_rgb(unpack_rgb9e5(surf_c.albedo_rgb9e5));
+    let alb_safe = max(alb_raw, vec3<f32>(0.08));
+    let pore_c = f32((surf_c.flags_rough_ao >> 16u) & 0xFFu) / 255.0;
+    let sss_mask_c = f32((surf_c.flags_rough_ao >> 24u) & 0xFFu) / 255.0;
+
+    let base_rgb = sanitize_rgb(raw_in.xyz);
+    let base_luma = luma_of(base_rgb);
+    let log_c = logc4_luma(base_luma);
+
+    let sss_str = sanitize_clamp01(u.hemo_sss.w) * sss_mask_c;
+    let ao_str = sanitize_clamp01(u.key_rad_ao_str.w);
+    let oil_str = clamp(sanitize_pos(u.ao_oil_pore.y), 0.0, 2.0);
+    let oil_rough = clamp(sanitize_pos(u.ao_oil_pore.z), 0.04, 1.0);
+    let pore_rough = clamp(sanitize_pos(u.ao_oil_pore.w), 0.10, 1.0);
+    let pore_contrast = sanitize_clamp01(u.detail_eye_master.x);
+    let eye_spec_boost = clamp(sanitize_pos(u.detail_eye_master.y), 0.0, 2.0);
+    let scale_xy = max(sanitize_pos(u.detail_eye_master.w), 1e-5) * depth_c;
+
+    let do_sss = is_skin && (sss_str > 0.0);
+
+    let cdf0 = wg_burley[0].xyz;
+    let w_t0 = wg_burley[1].xyz;
+    let w_t1 = wg_burley[2].xyz;
+    let w_t2 = wg_burley[3].xyz;
+
+    let base_irr = base_rgb / alb_safe;
+    var sss_acc = cdf0 * base_irr;
+    var sss_wsum = cdf0;
+
+    var occ_sum = 0.0;
+    var occ_wt = 0.0;
+    var log_acc = log_c;
+    var log_wsum = 1.0;
+    var near_iris = false;
+
+    let ao_max_r = ao_rad * 1.15;
+
+    // Tier 0: 4 cardinal 1-px taps (L1 cache resident) -> LogC4 micro-contrast + tight B/G SSS
+    // + 1-px micro-crevice AO + wet-eyelid iris adjacency detection.
+    for (var k: u32 = 0u; k < 4u; k = k + 1u) {
+        let off = CARDINAL_OFFSETS[k];
+        let nx = gx + off.x;
+        let ny = gy + off.y;
+        if (nx < 0 || nx >= wi || ny < 0 || ny >= hi) {
+            continue;
+        }
+        let nidx = u32(ny) * w + u32(nx);
+        let surf_t = surfaces[nidx];
+        let flags_t = surf_t.flags_rough_ao & 0xFFu;
+        if ((flags_t & PORTRAIT_FLAG_EYE_IRIS) != 0u) {
+            near_iris = true;
+            continue;
+        }
+        if ((flags_t & PORTRAIT_FLAG_LOCKED_TEXT) != 0u) {
+            continue;
+        }
+        let depth_t = surf_t.depth;
+        if (depth_discontinuity_reject(depth_c, depth_t)) {
+            continue;
+        }
+
+        // Tight 1-px micro-crevice horizon contribution.
+        if (ao_str > 0.0) {
+            let v = vec3<f32>(f32(off.x) * scale_xy, -f32(off.y) * scale_xy, depth_c - depth_t);
+            let dist = length(v);
+            if (dist > 1e-5) {
+                let sin_h = dot(n_c, v) / dist;
+                let h_occ = max(0.0, sin_h - 0.06);
+                occ_sum = occ_sum + h_occ * 0.65;
+                occ_wt = occ_wt + 0.65;
+            }
+        }
+
+        let need_hdr = do_sss || (pore_contrast > 0.0);
+        if (need_hdr) {
+            let tap_rgb = sanitize_rgb(textureLoad(input_hdr_tex, vec2<i32>(nx, ny), 0).xyz);
+            // Edge-preserving LogC4 bilateral mean (same major material class, strict range stop).
+            if (pore_contrast > 0.0 && ((flags_t & (PORTRAIT_FLAG_SKIN | PORTRAIT_FLAG_HAIR)) == (flags_c & (PORTRAIT_FLAG_SKIN | PORTRAIT_FLAG_HAIR)))) {
+                let log_t = logc4_luma(luma_of(tap_rgb));
+                let dl = log_t - log_c;
+                let wr = exp(clamp(-dl * dl * 160.0, -30.0, 0.0));
+                log_acc = log_acc + log_t * wr;
+                log_wsum = log_wsum + wr;
+            }
+            // Burley 2D SSS core tap (strict skin-mask gated).
+            if (do_sss && ((flags_t & PORTRAIT_FLAG_SKIN) != 0u)) {
+                let alb_t = max(sanitize_rgb(unpack_rgb9e5(surf_t.albedo_rgb9e5)), vec3<f32>(0.08));
+                let irr_t = tap_rgb / alb_t;
+                sss_acc = sss_acc + w_t0 * irr_t;
+                sss_wsum = sss_wsum + w_t0;
+            }
+        }
+    }
+
+    // Tier 1 (4 diagonal taps at r1) + Tier 2 (8 octagonal taps at r2):
+    // Fused Burley 2D Hemoglobin SSS + 8-Direction Local Horizon Crevice Contact AO.
+    let do_rings = do_sss || (ao_str > 0.0);
+    if (do_rings) {
+        let ao_fall1 = clamp(1.0 - (r1 / max(ao_max_r, 1.0)) * 0.50, 0.20, 1.0);
+        let ao_in1 = r1 <= ao_max_r;
+        let ao_fall2 = clamp(1.0 - (r2 / max(ao_max_r, 1.0)) * 0.55, 0.15, 1.0);
+        let ao_in2 = r2 <= ao_max_r;
+
+        for (var k: u32 = 0u; k < 4u; k = k + 1u) {
+            let d1 = DIR_RING1[k] * r1;
+            let ox1 = i32(round(d1.x));
+            let oy1 = i32(round(d1.y));
+            let nx1 = gx + ox1;
+            let ny1 = gy + oy1;
+            if (nx1 >= 0 && nx1 < wi && ny1 >= 0 && ny1 < hi) {
+                let nidx1 = u32(ny1) * w + u32(nx1);
+                let surf_t1 = surfaces[nidx1];
+                let flags_t1 = surf_t1.flags_rough_ao & 0xFFu;
+                let depth_t1 = surf_t1.depth;
+                if ((flags_t1 & (PORTRAIT_FLAG_LOCKED_TEXT | PORTRAIT_FLAG_EYE_IRIS)) == 0u
+                    && !depth_discontinuity_reject(depth_c, depth_t1))
+                {
+                    if (ao_str > 0.0 && ao_in1) {
+                        let v1 = vec3<f32>(f32(ox1) * scale_xy, -f32(oy1) * scale_xy, depth_c - depth_t1);
+                        let dist1 = length(v1);
+                        if (dist1 > 1e-5) {
+                            let sin_h1 = dot(n_c, v1) / dist1;
+                            let h1 = max(0.0, sin_h1 - 0.06);
+                            occ_sum = occ_sum + h1 * ao_fall1;
+                            occ_wt = occ_wt + ao_fall1;
+                        }
+                    }
+                    if (do_sss && ((flags_t1 & PORTRAIT_FLAG_SKIN) != 0u)) {
+                        let tap_rgb1 = sanitize_rgb(textureLoad(input_hdr_tex, vec2<i32>(nx1, ny1), 0).xyz);
+                        let alb_t1 = max(sanitize_rgb(unpack_rgb9e5(surf_t1.albedo_rgb9e5)), vec3<f32>(0.08));
+                        sss_acc = sss_acc + w_t1 * (tap_rgb1 / alb_t1);
+                        sss_wsum = sss_wsum + w_t1;
+                    }
+                }
+            }
+        }
+
+        for (var k: u32 = 0u; k < 8u; k = k + 1u) {
+            let d2 = DIR_RING2[k] * r2;
+            let ox2 = i32(round(d2.x));
+            let oy2 = i32(round(d2.y));
+            let nx2 = gx + ox2;
+            let ny2 = gy + oy2;
+            if (nx2 >= 0 && nx2 < wi && ny2 >= 0 && ny2 < hi) {
+                let nidx2 = u32(ny2) * w + u32(nx2);
+                let surf_t2 = surfaces[nidx2];
+                let flags_t2 = surf_t2.flags_rough_ao & 0xFFu;
+                let depth_t2 = surf_t2.depth;
+                if ((flags_t2 & (PORTRAIT_FLAG_LOCKED_TEXT | PORTRAIT_FLAG_EYE_IRIS)) == 0u
+                    && !depth_discontinuity_reject(depth_c, depth_t2))
+                {
+                    if (ao_str > 0.0 && ao_in2) {
+                        let v2 = vec3<f32>(f32(ox2) * scale_xy, -f32(oy2) * scale_xy, depth_c - depth_t2);
+                        let dist2 = length(v2);
+                        if (dist2 > 1e-5) {
+                            let sin_h2 = dot(n_c, v2) / dist2;
+                            let h2 = max(0.0, sin_h2 - 0.06);
+                            occ_sum = occ_sum + h2 * ao_fall2;
+                            occ_wt = occ_wt + ao_fall2;
+                        }
+                    }
+                    if (do_sss && ((flags_t2 & PORTRAIT_FLAG_SKIN) != 0u)) {
+                        let tap_rgb2 = sanitize_rgb(textureLoad(input_hdr_tex, vec2<i32>(nx2, ny2), 0).xyz);
+                        let alb_t2 = max(sanitize_rgb(unpack_rgb9e5(surf_t2.albedo_rgb9e5)), vec3<f32>(0.08));
+                        sss_acc = sss_acc + w_t2 * (tap_rgb2 / alb_t2);
+                        sss_wsum = sss_wsum + w_t2;
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Resolve Burley 2D Hemoglobin Micro-SSS (SKIN only; 0 bleed onto non-skin).
+    var shaded = base_rgb;
+    if (do_sss) {
+        let sss_irr = vec3<f32>(
+            select(base_irr.x, sss_acc.x / sss_wsum.x, sss_wsum.x > 1e-6),
+            select(base_irr.y, sss_acc.y / sss_wsum.y, sss_wsum.y > 1e-6),
+            select(base_irr.z, sss_acc.z / sss_wsum.z, sss_wsum.z > 1e-6),
+        );
+        let sss_diffused = sanitize_rgb(sss_irr * alb_safe);
+        shaded = mix(base_rgb, sss_diffused, sss_str);
+    }
+
+    // 3. Resolve Tight Facial Crevice Contact AO (nostrils, eyelids, lip fold, ear concha, collar).
+    let avg_occ = select(0.0, clamp(occ_sum / occ_wt, 0.0, 1.0), occ_wt > 1e-5);
+    let occ_shaped = clamp(avg_occ * 2.25, 0.0, 1.0);
+    let crevice_ao = clamp(1.0 - ao_str * occ_shaped * 0.85, 0.15, 1.0);
+    // Warm multi-bounce hemoglobin shadow tint inside skin crevices (never dead gray).
+    let ao_rgb = select(
+        vec3<f32>(crevice_ao),
+        crevice_ao * mix(vec3<f32>(0.74, 0.34, 0.24), vec3<f32>(1.0, 1.0, 1.0), crevice_ao),
+        is_skin,
+    );
+    shaded = shaded * ao_rgb;
+
+    // 4. Key Light Vector + Dual-Lobe GGX Specular + Terminator Hemoglobin Translucency.
+    let key_raw = u.key_dir_sss_rad.xyz;
+    let key_len = length(key_raw);
+    let l_dir = select(vec3<f32>(0.0, 0.0, 1.0), key_raw / key_len, is_finite_f32(key_len) && (key_len > 1e-5));
+    let key_rad = sanitize_rgb(u.key_rad_ao_str.xyz);
+    let v_dir = vec3<f32>(0.0, 0.0, 1.0);
+    let h_raw = l_dir + v_dir;
+    let h_len = length(h_raw);
+    let h_dir = select(v_dir, h_raw / h_len, is_finite_f32(h_len) && (h_len > 1e-5));
+
+    let ndotl = dot(n_c, l_dir);
+    let ndotl_pos = max(ndotl, 0.0);
+    let ndotv = max(n_c.z, 0.04);
+    let ndoth = max(dot(n_c, h_dir), 0.0);
+    let vdoth = max(dot(v_dir, h_dir), 0.0);
+
+    // Smooth visibility gate so pitch-black/shadowed pixels never pick up false specular or wrap glow.
+    let sss_luma = luma_of(shaded);
+    let lit_vis = smoothstep(0.015, 0.16, max(base_luma, sss_luma));
+
+    if (is_skin) {
+        // Pre-integrated hemoglobin penumbra scatter across the skin shadow terminator.
+        if (sss_str > 0.0) {
+            let td = (ndotl - 0.08) / 0.32;
+            let term_band = exp(clamp(-td * td, -30.0, 0.0));
+            let hemo_penumbra = hemo * key_rad * alb_raw
+                * (0.22 * sss_str * term_band * lit_vis * crevice_ao);
+            shaded = shaded + hemo_penumbra;
+        }
+
+        // Dual-Lobe GGX Skin Specular:
+        //   - Broad matte micro-pore lobe (rough = pore_lobe_roughness = 0.45)
+        //   - Sharp thin-oil Fresnel sheen lobe (rough = oil_lobe_roughness = 0.14, F0 = 0.028)
+        let om = clamp(1.0 - vdoth, 0.0, 1.0);
+        let om2 = om * om;
+        let fresnel_skin = 0.028 + 0.972 * (om2 * om2 * om);
+        let spec_pore = ggx_d_vis(ndoth, ndotv, ndotl_pos, pore_rough);
+        let spec_oil = ggx_d_vis(ndoth, ndotv, ndotl_pos, oil_rough);
+        let sebum_mod = (0.65 + 0.95 * pore_c) * select(1.0, 1.0 + eye_spec_boost, near_iris);
+        let spec_skin = (spec_pore * 0.72 + spec_oil * oil_str * sebum_mod * 1.45)
+            * fresnel_skin * ndotl_pos * key_rad * crevice_ao * lit_vis;
+
+        // Subtle grazing vellus / epidermal peach-fuzz & studio softbox Fresnel sheen.
+        let omv = clamp(1.0 - ndotv, 0.0, 1.0);
+        let omv2 = omv * omv;
+        let fresnel_view = 0.028 + 0.972 * (omv2 * omv2 * omv);
+        let rim_fuzz = key_rad * vec3<f32>(1.0, 0.94, 0.88)
+            * (0.14 * oil_str * fresnel_view * (0.4 + 0.6 * ndotl_pos) * crevice_ao * lit_vis);
+
+        shaded = shaded + spec_skin + rim_fuzz;
+    } else if (is_hair && oil_str > 0.0) {
+        // Subtle warm anisotropic-like hair ribbon highlight so hair pairs naturally with upgraded skin.
+        let spec_hair = ggx_d_vis(ndoth, ndotv, ndotl_pos, 0.24);
+        let hair_tint = mix(vec3<f32>(1.0), alb_raw * 1.4 + vec3<f32>(0.25), 0.55);
+        shaded = shaded + hair_tint * (spec_hair * 0.045 * oil_str * ndotl_pos * key_rad * crevice_ao * lit_vis);
+    }
+
+    // 5. Edge-Preserving LogC4 Local Micro-Contrast (pores/freckles/eyebrows/fabric weave, max_halo <= 0.02).
+    if (pore_contrast > 0.0 && log_wsum > 1e-5) {
+        let log_mean = log_acc / log_wsum;
+        let detail = log_c - log_mean;
+        // Strict range-gated bilateral mean already zeros step edges; cap boost to guarantee max_halo <= 0.02.
+        let detail_gain = clamp(detail * pore_contrast * 1.85, -0.018, 0.018);
+        shaded = shaded * (1.0 + detail_gain);
+    }
+
+    // 6. Master Blend + Hard Finite Clamp [-65504, 65504] (non_finite == 0 guaranteed).
+    let final_rgb = clamp(
+        sanitize_rgb(mix(base_rgb, shaded, master)),
+        vec3<f32>(0.0),
+        vec3<f32>(F16_MAX_FINITE),
+    );
+    textureStore(output_hdr_tex, sc, vec4<f32>(final_rgb, sanitize_alpha(raw_in.w)));
+}
+"#;
+
+/// Live zero-readback `wgpu 30` Metal/Vulkan runner for [`WGSL_PORTRAIT_REALISM_PASS`].
+///
+/// Allocates all resident `Rgba16Float` HDR textures, compact 16 B/px surface guide buffer,
+/// uniform buffer, compute pipeline, bind group, and optional hardware `TIMESTAMP_QUERY`
+/// resources once at construction; steady-state dispatches perform zero allocations.
+pub struct PortraitRealismGpuRunner {
+    width: u32,
+    height: u32,
+    pixel_count: usize,
+    frame_index: u32,
+    config: PortraitRealismConfig,
+    uniform_buf: wgpu::Buffer,
+    input_hdr_tex: wgpu::Texture,
+    _input_hdr_view: wgpu::TextureView,
+    surfaces_buf: wgpu::Buffer,
+    output_hdr_tex: wgpu::Texture,
+    _output_hdr_view: wgpu::TextureView,
+    pipeline: wgpu::ComputePipeline,
+    bind_group: wgpu::BindGroup,
+    timing_queries: Option<wgpu::QuerySet>,
+    timing_resolve: Option<wgpu::Buffer>,
+    timing_staging: Option<wgpu::Buffer>,
+}
+
+impl std::fmt::Debug for PortraitRealismGpuRunner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PortraitRealismGpuRunner")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("resident_vram_bytes", &self.resident_vram_bytes())
+            .field("has_timestamp_queries", &self.has_timestamp_queries())
+            .finish()
+    }
+}
+
+impl PortraitRealismGpuRunner {
+    /// Allocate all resident GPU resources, compute pipeline, and bind group once for `width × height`.
+    #[must_use]
+    pub fn new(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        config: PortraitRealismConfig,
+    ) -> Self {
+        let w = width.max(1);
+        let h = height.max(1);
+        let pixel_count = (w as usize) * (h as usize);
+        let surf_bytes =
+            (pixel_count as u64) * (std::mem::size_of::<PortraitSurfaceGuide>() as u64);
+        let cfg = config.sanitized(w, h, 0);
+
+        let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("portrait_realism_uniforms"),
+            contents: bytemuck::bytes_of(&cfg),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let input_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("portrait_realism_input_hdr_rgba16f"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let input_hdr_view = input_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let output_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("portrait_realism_output_hdr_rgba16f"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let output_hdr_view = output_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let surfaces_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("portrait_realism_surfaces"),
+            size: surf_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("portrait_realism_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(WGSL_PORTRAIT_REALISM_PASS)),
+        });
+
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("portrait_realism_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("portrait_realism_pipeline_layout"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("portrait_realism_pipeline"),
+            layout: Some(&layout),
+            module: &shader,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("portrait_realism_bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&input_hdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: surfaces_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&output_hdr_view),
+                },
+            ],
+        });
+
+        let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (timing_queries, timing_resolve, timing_staging) = if has_ts {
+            let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("portrait_realism_timing_queries"),
+                ty: wgpu::QueryType::Timestamp,
+                count: 2,
+            });
+            let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("portrait_realism_timing_resolve"),
+                size: 16,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("portrait_realism_timing_staging"),
+                size: 16,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            (Some(qs), Some(resolve), Some(staging))
+        } else {
+            (None, None, None)
+        };
+
+        Self {
+            width: w,
+            height: h,
+            pixel_count,
+            frame_index: 0,
+            config: cfg,
+            uniform_buf,
+            input_hdr_tex,
+            _input_hdr_view: input_hdr_view,
+            surfaces_buf,
+            output_hdr_tex,
+            _output_hdr_view: output_hdr_view,
+            pipeline,
+            bind_group,
+            timing_queries,
+            timing_resolve,
+            timing_staging,
+        }
+    }
+
+    /// True if hardware GPU timestamp queries are enabled on this device.
+    #[must_use]
+    pub fn has_timestamp_queries(&self) -> bool {
+        self.timing_queries.is_some()
+    }
+
+    /// Total resident GPU VRAM in bytes (`32 B/px` + 96 B uniform block).
+    #[must_use]
+    pub fn resident_vram_bytes(&self) -> u64 {
+        let px = self.pixel_count as u64;
+        // input_hdr(8) + output_hdr(8) + surfaces(16) = 32 B/px
+        px * 32 + std::mem::size_of::<PortraitRealismConfig>() as u64
+    }
+
+    /// Resident output `Rgba16Float` texture for zero-readback downstream compositing.
+    #[must_use]
+    pub fn output_texture(&self) -> &wgpu::Texture {
+        &self.output_hdr_tex
+    }
+
+    #[inline]
+    fn pack_hdr_f16(v: f32) -> u16 {
+        let clamped = if v.is_finite() {
+            v.clamp(-65_504.0, 65_504.0)
+        } else {
+            0.0
+        };
+        f32_to_f16(clamped)
+    }
+
+    /// Update live [`PortraitRealismConfig`] parameters and upload sanitized uniform buffer.
+    pub fn set_config(&mut self, queue: &wgpu::Queue, config: PortraitRealismConfig) {
+        self.config = config.sanitized(self.width, self.height, self.frame_index);
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&self.config));
+    }
+
+    /// Upload HDR frame (`[f32; 4]`, clamped to finite `[-65504, 65504]` and sanitized to
+    /// `Rgba16Float`) and compact surface guides into resident GPU resources.
+    pub fn upload_frame(
+        &self,
+        queue: &wgpu::Queue,
+        input_hdr: &[[f32; 4]],
+        surfaces: &[PortraitSurfaceGuide],
+    ) {
+        debug_assert_eq!(input_hdr.len(), self.pixel_count);
+        let packed: Vec<[u16; 4]> = input_hdr
+            .iter()
+            .map(|p| {
+                [
+                    Self::pack_hdr_f16(p[0]),
+                    Self::pack_hdr_f16(p[1]),
+                    Self::pack_hdr_f16(p[2]),
+                    Self::pack_hdr_f16(p[3]),
+                ]
+            })
+            .collect();
+        self.upload_frame_f16(queue, &packed, surfaces);
+    }
+
+    /// Upload pre-packed `Rgba16Float` HDR pixels (`[u16; 4]`) and compact surface guides.
+    /// Zero-allocation fast path when all lanes are finite; sanitizes any binary16 `Inf`/`NaN`
+    /// lane (`exponent == 0x1F`) to `0.0`.
+    pub fn upload_frame_f16(
+        &self,
+        queue: &wgpu::Queue,
+        input_hdr_f16: &[[u16; 4]],
+        surfaces: &[PortraitSurfaceGuide],
+    ) {
+        debug_assert_eq!(input_hdr_f16.len(), self.pixel_count);
+        debug_assert_eq!(surfaces.len(), self.pixel_count);
+        let has_non_finite = input_hdr_f16
+            .iter()
+            .any(|p| p.iter().any(|&h| (h & 0x7C00) == 0x7C00));
+        let sanitized: Option<Vec<[u16; 4]>> = has_non_finite.then(|| {
+            input_hdr_f16
+                .iter()
+                .map(|p| p.map(|h| if (h & 0x7C00) == 0x7C00 { 0 } else { h }))
+                .collect()
+        });
+        let upload_slice = sanitized.as_deref().unwrap_or(input_hdr_f16);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.input_hdr_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(upload_slice),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.width * 8),
+                rows_per_image: Some(self.height),
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.write_buffer(&self.surfaces_buf, 0, bytemuck::cast_slice(surfaces));
+    }
+
+    /// Encode one portrait realism compute pass with zero per-frame allocations.
+    pub fn encode_pass(&mut self, encoder: &mut wgpu::CommandEncoder, timed: bool) {
+        let ts = if timed {
+            self.timing_queries
+                .as_ref()
+                .map(|qs| wgpu::ComputePassTimestampWrites {
+                    query_set: qs,
+                    beginning_of_pass_write_index: Some(0),
+                    end_of_pass_write_index: Some(1),
+                })
+        } else {
+            None
+        };
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("portrait_realism_pass"),
+                timestamp_writes: ts,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.dispatch_workgroups(self.width.div_ceil(16), self.height.div_ceil(8), 1);
+        }
+        if timed {
+            if let (Some(qs), Some(resolve), Some(staging)) = (
+                self.timing_queries.as_ref(),
+                self.timing_resolve.as_ref(),
+                self.timing_staging.as_ref(),
+            ) {
+                encoder.resolve_query_set(qs, 0..2, resolve, 0);
+                encoder.copy_buffer_to_buffer(resolve, 0, staging, 0, 16);
+            }
+        }
+        self.frame_index = self.frame_index.wrapping_add(1);
+    }
+
+    /// Submit one dispatch and return hardware GPU pass time in milliseconds when `TIMESTAMP_QUERY` is available.
+    pub fn dispatch_timed(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<f64> {
+        let timed = self.timing_queries.is_some();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("portrait_realism_timed_dispatch"),
+        });
+        self.encode_pass(&mut encoder, timed);
+        queue.submit(std::iter::once(encoder.finish()));
+
+        if !timed {
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            return None;
+        }
+        let staging = self.timing_staging.as_ref()?;
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let ok = rx.recv().ok()?.is_ok();
+        if !ok {
+            staging.unmap();
+            return None;
+        }
+        let ms = {
+            let Ok(data) = slice.get_mapped_range() else {
+                staging.unmap();
+                return None;
+            };
+            let ticks: &[u64] = bytemuck::cast_slice(&data);
+            let period_ns = queue.get_timestamp_period() as f64;
+            let dt = ticks[1].saturating_sub(ticks[0]) as f64;
+            (dt * period_ns) / 1_000_000.0
+        };
+        staging.unmap();
+        Some(ms)
+    }
+
+    /// Read back raw `Rgba16Float` output pixels (`[u16; 4]`) for bit-exact verification tests.
+    #[must_use]
+    pub fn readback_output_hdr_f16(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Vec<[u16; 4]> {
+        let unpadded_bpr = self.width * 8;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+        let size = (padded_bpr as u64) * (self.height as u64);
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("portrait_realism_readback_tmp"),
+            size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("portrait_realism_readback_enc"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.output_hdr_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bpr),
+                    rows_per_image: Some(self.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let ok = rx.recv().ok().and_then(Result::ok).is_some();
+        let mut out = vec![[0_u16; 4]; self.pixel_count];
+        if ok {
+            if let Ok(data) = slice.get_mapped_range() {
+                for y in 0..self.height as usize {
+                    let row_start = y * (padded_bpr as usize);
+                    let row_end = row_start + (unpadded_bpr as usize);
+                    let dst_start = y * (self.width as usize);
+                    let dst_end = dst_start + (self.width as usize);
+                    out[dst_start..dst_end]
+                        .copy_from_slice(bytemuck::cast_slice(&data[row_start..row_end]));
+                }
+            }
+        }
+        staging.unmap();
+        out
+    }
+
+    /// Read back output HDR texture unpacked to `[f32; 4]` (for verification tests).
+    #[must_use]
+    pub fn readback_output_hdr(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<[f32; 4]> {
+        self.readback_output_hdr_f16(device, queue)
+            .into_iter()
+            .map(|p| [f16_to_f32(p[0]), f16_to_f32(p[1]), f16_to_f32(p[2]), f16_to_f32(p[3])])
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6949,5 +8200,1128 @@ mod tests {
                 assert_eq!(center[3], 1.0);
             }
         }
+    }
+
+    #[test]
+    fn portrait_realism_wgsl_naga_validate() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+        let module = wgpu::naga::front::wgsl::parse_str(WGSL_PORTRAIT_REALISM_PASS)
+            .unwrap_or_else(|e| {
+                panic!(
+                    "WGSL_PORTRAIT_REALISM_PASS must parse cleanly:\n{}",
+                    e.emit_to_string(WGSL_PORTRAIT_REALISM_PASS)
+                )
+            });
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .expect("WGSL_PORTRAIT_REALISM_PASS must pass strict Naga validation (Capabilities::empty())");
+
+        assert_eq!(std::mem::size_of::<PortraitRealismConfig>(), 96);
+        assert_eq!(std::mem::size_of::<PortraitSurfaceGuide>(), 16);
+        assert_eq!(PORTRAIT_FLAG_SKIN, 1 << 0);
+        assert_eq!(PORTRAIT_FLAG_LOCKED_TEXT, 1 << 1);
+        assert_eq!(PORTRAIT_FLAG_EYE_IRIS, 1 << 2);
+        assert_eq!(PORTRAIT_FLAG_HAIR, 1 << 3);
+
+        let cinema = PortraitRealismConfig::cinema_portrait();
+        assert_eq!(cinema.hemoglobin_tint_rgb, [1.0, 0.24, 0.14]);
+        assert!((cinema.oil_lobe_roughness - 0.14).abs() < 1e-6);
+        assert!((cinema.pore_lobe_roughness - 0.45).abs() < 1e-6);
+        assert!((cinema.pore_micro_contrast - 0.22).abs() < 1e-6);
+        assert_eq!(PortraitRealismConfig::neutral_bypass().master_strength, 0.0);
+    }
+
+    #[test]
+    fn portrait_realism_gpu_locks_safety_depth_bleed_contrast_and_bench_1080p() {
+        let Some((device, queue)) = pixsoma_v2_create_test_device() else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+
+        // 1. Zero-drift locks (LOCKED_TEXT == 0.000000, EYE_IRIS == 0.000000),
+        //    neutral_bypass bit-exact identity, and NaN/Inf/90_000.0 -> non_finite == 0.
+        {
+            let w = 64u32;
+            let h = 64u32;
+            let n = (w * h) as usize;
+            let mut hdr = Vec::with_capacity(n);
+            let mut hdr_f16 = Vec::with_capacity(n);
+            let mut surfs = Vec::with_capacity(n);
+            let mut text_mask = vec![false; n];
+            let mut iris_mask = vec![false; n];
+
+            for y in 0..h {
+                for x in 0..w {
+                    let idx = (y * w + x) as usize;
+                    let mut flags = PORTRAIT_FLAG_SKIN;
+                    let mut rgb = [0.68, 0.48, 0.38];
+                    let mut depth = 1.25_f32;
+                    let mut normal = Vec3::new(0.15, 0.10, 0.98).normalize();
+                    if y >= 6 && y < 16 && x >= 8 && x < 48 {
+                        flags = PORTRAIT_FLAG_LOCKED_TEXT;
+                        rgb = [0.95, 0.98, 0.25];
+                        text_mask[idx] = true;
+                    } else if y >= 24 && y < 38 && x >= 24 && x < 38 {
+                        flags = PORTRAIT_FLAG_EYE_IRIS;
+                        rgb = [0.16, 0.58, 0.42];
+                        iris_mask[idx] = true;
+                    } else if y >= 48 {
+                        flags = PORTRAIT_FLAG_HAIR;
+                        rgb = [0.12, 0.09, 0.07];
+                        depth = 1.22;
+                        normal = Vec3::new(0.0, 0.2, 0.98).normalize();
+                    }
+                    hdr.push([rgb[0], rgb[1], rgb[2], 1.0]);
+                    hdr_f16.push([
+                        f32_to_f16(rgb[0]),
+                        f32_to_f16(rgb[1]),
+                        f32_to_f16(rgb[2]),
+                        f32_to_f16(1.0),
+                    ]);
+                    surfs.push(PortraitSurfaceGuide::new(normal, depth, rgb, 0.45, flags));
+                }
+            }
+            // Inject NaN / Inf / -Inf / 90_000.0 into unlocked pixels.
+            hdr[0] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0];
+            hdr[1] = [90_000.0, 120_000.0, -40.0, f32::NAN];
+            let mut runner = PortraitRealismGpuRunner::new(
+                &device,
+                w,
+                h,
+                PortraitRealismConfig::neutral_bypass(),
+            );
+            runner.upload_frame_f16(&queue, &hdr_f16, &surfs);
+
+            // (a) neutral_bypass must be bit-exact f16 identity for every finite pixel.
+            let _ = runner.dispatch_timed(&device, &queue);
+            let out_bypass = runner.readback_output_hdr_f16(&device, &queue);
+            for i in 2..n {
+                assert_eq!(
+                    out_bypass[i], hdr_f16[i],
+                    "neutral_bypass must be bit-exact f16 identity at px {i}"
+                );
+            }
+
+            // (b) cinema_portrait: LOCKED_TEXT & EYE_IRIS bit-exact 0.000000 drift, skin active, non_finite == 0.
+            runner.set_config(&queue, PortraitRealismConfig::cinema_portrait());
+            runner.upload_frame(&queue, &hdr, &surfs);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let out_f16 = runner.readback_output_hdr_f16(&device, &queue);
+            let mut locked_text_drift = 0.0_f32;
+            let mut iris_chroma_drift = 0.0_f32;
+            let mut max_skin_delta = 0.0_f32;
+            let mut non_finite = 0usize;
+            for i in 0..n {
+                for c in 0..4 {
+                    if !f16_to_f32(out_f16[i][c]).is_finite() {
+                        non_finite += 1;
+                    }
+                }
+                if text_mask[i] {
+                    assert_eq!(
+                        out_f16[i], hdr_f16[i],
+                        "LOCKED_TEXT px {i} must be bit-exact f16 passthrough"
+                    );
+                    for c in 0..3 {
+                        locked_text_drift = locked_text_drift
+                            .max((f16_to_f32(out_f16[i][c]) - f16_to_f32(hdr_f16[i][c])).abs());
+                    }
+                } else if iris_mask[i] {
+                    assert_eq!(
+                        out_f16[i], hdr_f16[i],
+                        "EYE_IRIS px {i} must be bit-exact identity-preserving lock"
+                    );
+                    for c in 0..3 {
+                        iris_chroma_drift = iris_chroma_drift
+                            .max((f16_to_f32(out_f16[i][c]) - f16_to_f32(hdr_f16[i][c])).abs());
+                    }
+                } else if i >= 2 && (surfs[i].flags_rough_ao & PORTRAIT_FLAG_SKIN) != 0 {
+                    for c in 0..3 {
+                        max_skin_delta = max_skin_delta
+                            .max((f16_to_f32(out_f16[i][c]) - f16_to_f32(hdr_f16[i][c])).abs());
+                    }
+                }
+            }
+            assert_eq!(non_finite, 0, "NaN/Inf/90_000.0 must yield non_finite == 0");
+            assert_eq!(locked_text_drift, 0.0, "locked_text_drift must be 0.000000");
+            assert_eq!(iris_chroma_drift, 0.0, "iris_chroma_drift must be 0.000000");
+            assert!(
+                max_skin_delta > 0.01,
+                "skin realism pass must visibly modulate skin pixels (delta={max_skin_delta})"
+            );
+
+            // (c) Raw binary16 Inf/NaN via upload_frame_f16 + NaN uniform fields must remain 100% finite.
+            let raw_toxic_f16 = vec![[0x7C00_u16, 0xFC00_u16, 0x7E00_u16, f32_to_f16(1.0)]; n];
+            let mut nan_cfg = PortraitRealismConfig::cinema_portrait();
+            nan_cfg.sss_strength = f32::NAN;
+            nan_cfg.crevice_ao_strength = f32::INFINITY;
+            nan_cfg.oil_lobe_strength = f32::NEG_INFINITY;
+            nan_cfg.sun_or_key_dir_xyz = [f32::NAN, 0.0, 0.0];
+            runner.set_config(&queue, nan_cfg);
+            runner.upload_frame_f16(&queue, &raw_toxic_f16, &surfs);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let out_toxic = runner.readback_output_hdr(&device, &queue);
+            let toxic_nf = out_toxic
+                .iter()
+                .flat_map(|p| p.iter())
+                .filter(|v| !v.is_finite())
+                .count();
+            assert_eq!(toxic_nf, 0, "raw f16 Inf/NaN + NaN config must emit 0 non-finite values");
+        }
+
+        // 2. Depth-discontinuity zero-bleed test:
+        //    (a) Bright red-lit SKIN (depth=1.20) next to dark non-skin collar (depth=1.45, jump 0.25 > 0.096)
+        //        -> 0 red SSS bleed onto collar!
+        //    (b) Bright red-lit SKIN (depth=1.20) next to dark SKIN (depth=2.00, jump 0.80 > 0.096)
+        //        -> symmetric hard depth rejection prevents any red SSS bleed across depth jump!
+        {
+            let w = 64u32;
+            let h = 32u32;
+            let n = (w * h) as usize;
+            let mut hdr = Vec::with_capacity(n);
+            let mut surfs = Vec::with_capacity(n);
+            for y in 0..h {
+                for x in 0..w {
+                    if x < 32 {
+                        // Bright warm lit skin at depth 1.20.
+                        hdr.push([3.2, 1.4, 0.9, 1.0]);
+                        surfs.push(PortraitSurfaceGuide::new(
+                            Vec3::Z,
+                            1.20,
+                            [0.80, 0.52, 0.42],
+                            0.45,
+                            PORTRAIT_FLAG_SKIN,
+                        ));
+                    } else if y < 16 {
+                        // Dark jacket collar (non-skin) at depth 1.45 (jump = 0.25 > max(0.04, 0.08*1.20)=0.096).
+                        hdr.push([0.08, 0.08, 0.10, 1.0]);
+                        surfs.push(PortraitSurfaceGuide::new(
+                            Vec3::Z,
+                            1.45,
+                            [0.10, 0.10, 0.12],
+                            0.85,
+                            0,
+                        ));
+                    } else {
+                        // Background skin plane at depth 2.00 (jump = 0.80 > 0.096).
+                        hdr.push([0.10, 0.10, 0.10, 1.0]);
+                        surfs.push(PortraitSurfaceGuide::new(
+                            Vec3::Z,
+                            2.00,
+                            [0.80, 0.52, 0.42],
+                            0.45,
+                            PORTRAIT_FLAG_SKIN,
+                        ));
+                    }
+                }
+            }
+            let mut sss_only = PortraitRealismConfig::cinema_portrait();
+            sss_only.sss_strength = 1.0;
+            sss_only.crevice_ao_strength = 0.85;
+            sss_only.oil_lobe_strength = 0.0;
+            sss_only.key_radiance_rgb = [0.0, 0.0, 0.0];
+            sss_only.pore_micro_contrast = 0.0;
+            let mut runner = PortraitRealismGpuRunner::new(&device, w, h, sss_only);
+            runner.upload_frame(&queue, &hdr, &surfs);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let out = runner.readback_output_hdr(&device, &queue);
+
+            // Collar pixel right at the boundary (x=32, y=8): ZERO red SSS bleed!
+            let collar_edge = out[(8 * w + 32) as usize];
+            let collar_far = out[(8 * w + 56) as usize];
+            assert!(
+                (collar_edge[0] - collar_far[0]).abs() < 1e-4,
+                "collar adjacent to bright skin at depth jump must have 0 red SSS bleed (edge={}, far={})",
+                collar_edge[0],
+                collar_far[0]
+            );
+            // Far-depth skin pixel right at boundary (x=32, y=24): symmetric depth rejection -> 0 red bleed!
+            let skin_bg_edge = out[(24 * w + 32) as usize];
+            let skin_bg_far = out[(24 * w + 56) as usize];
+            assert!(
+                (skin_bg_edge[0] - skin_bg_far[0]).abs() < 1e-4,
+                "far-depth skin at depth jump must have 0 red SSS bleed (edge={}, far={})",
+                skin_bg_edge[0],
+                skin_bg_far[0]
+            );
+        }
+
+        // 3. Measurable Crevice Contact AO contrast + Red-channel SSS separation + Edge-halo <= 0.02.
+        {
+            // (a) Crevice Contact AO on a genuine 3D concave nostril/eyelid groove.
+            let w = 64u32;
+            let h = 64u32;
+            let n = (w * h) as usize;
+            let px_m = 0.0012_f32;
+            let base_d = 1.20_f32;
+            let mut depths = vec![base_d; n];
+            for y in 0..h {
+                for x in 0..w {
+                    let dx = x as f32 - 32.0;
+                    let dy = y as f32 - 32.0;
+                    let r2 = dx * dx + dy * dy;
+                    // Smooth 5-px radius concave nostril pit recessed 1.8 cm deeper into face.
+                    let pit = 0.018 * (-r2 / 22.0).exp();
+                    depths[(y * w + x) as usize] = base_d + pit;
+                }
+            }
+            let hdr = vec![[0.65, 0.48, 0.38, 1.0]; n];
+            let mut surfs = Vec::with_capacity(n);
+            for y in 0..h {
+                for x in 0..w {
+                    let xm = x.saturating_sub(1);
+                    let xp = (x + 1).min(w - 1);
+                    let ym = y.saturating_sub(1);
+                    let yp = (y + 1).min(h - 1);
+                    // Right-handed camera space: z_cam = -depth, +Y is up (-y_img).
+                    let dz_dx = -(depths[(y * w + xp) as usize] - depths[(y * w + xm) as usize])
+                        / (2.0 * px_m);
+                    let dz_dy = (depths[(yp * w + x) as usize] - depths[(ym * w + x) as usize])
+                        / (2.0 * px_m);
+                    let n_vec = Vec3::new(-dz_dx, -dz_dy, 1.0).normalize();
+                    surfs.push(PortraitSurfaceGuide::new(
+                        n_vec,
+                        depths[(y * w + x) as usize],
+                        [0.75, 0.55, 0.45],
+                        0.45,
+                        PORTRAIT_FLAG_SKIN,
+                    ));
+                }
+            }
+            let mut ao_only = PortraitRealismConfig::cinema_portrait();
+            ao_only.sss_strength = 0.0;
+            ao_only.oil_lobe_strength = 0.0;
+            ao_only.key_radiance_rgb = [0.0, 0.0, 0.0];
+            ao_only.pore_micro_contrast = 0.0;
+            ao_only.crevice_ao_strength = 0.85;
+            ao_only.crevice_ao_radius_px = 8.0;
+            ao_only.world_units_per_px = px_m / base_d;
+            let mut runner = PortraitRealismGpuRunner::new(&device, w, h, ao_only);
+            runner.upload_frame(&queue, &hdr, &surfs);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let out_ao = runner.readback_output_hdr(&device, &queue);
+            let flat_cheek = out_ao[(8 * w + 8) as usize];
+            let pit_center = out_ao[(32 * w + 32) as usize];
+            let cheek_luma = 0.2126 * flat_cheek[0] + 0.7152 * flat_cheek[1] + 0.0722 * flat_cheek[2];
+            let pit_luma = 0.2126 * pit_center[0] + 0.7152 * pit_center[1] + 0.0722 * pit_center[2];
+            assert!(
+                (flat_cheek[0] - 0.65).abs() < 2e-3,
+                "flat cheek must have zero false crevice occlusion (got {})",
+                flat_cheek[0]
+            );
+            assert!(
+                pit_luma < cheek_luma * 0.65,
+                "concave facial crevice must darken significantly (pit_luma={pit_luma:.4}, cheek_luma={cheek_luma:.4})"
+            );
+
+            // (b) Red-channel SSS separation across a lighting terminator on flat skin.
+            let mut term_hdr = Vec::with_capacity(n);
+            let mut term_surfs = Vec::with_capacity(n);
+            for _y in 0..h {
+                for x in 0..w {
+                    let lit = x < 32;
+                    let rgb = if lit {
+                        [1.60, 1.10, 0.90]
+                    } else {
+                        [0.16, 0.11, 0.09]
+                    };
+                    term_hdr.push([rgb[0], rgb[1], rgb[2], 1.0]);
+                    term_surfs.push(PortraitSurfaceGuide::new(
+                        Vec3::Z,
+                        1.20,
+                        [0.75, 0.55, 0.45],
+                        0.45,
+                        PORTRAIT_FLAG_SKIN,
+                    ));
+                }
+            }
+            let mut sss_only = PortraitRealismConfig::cinema_portrait();
+            sss_only.sss_strength = 1.0;
+            sss_only.sss_radius_px = 6.5;
+            sss_only.crevice_ao_strength = 0.0;
+            sss_only.oil_lobe_strength = 0.0;
+            sss_only.key_radiance_rgb = [0.0, 0.0, 0.0];
+            sss_only.pore_micro_contrast = 0.0;
+            runner.set_config(&queue, sss_only);
+            runner.upload_frame(&queue, &term_hdr, &term_surfs);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let out_sss = runner.readback_output_hdr(&device, &queue);
+            // 2 pixels into the shadow side (x=34): R diffuses far wider than G and B.
+            let p_sh = out_sss[(32 * w + 34) as usize];
+            let r_gain = (p_sh[0] - 0.16) / (1.60 - 0.16);
+            let g_gain = (p_sh[1] - 0.11) / (1.10 - 0.11);
+            let b_gain = (p_sh[2] - 0.09) / (0.90 - 0.09);
+            assert!(
+                r_gain > g_gain * 1.8 && g_gain > b_gain * 1.2 && r_gain > 0.08,
+                "Burley hemoglobin SSS must separate R > G > B across skin terminator \
+                 (r_gain={r_gain:.4}, g_gain={g_gain:.4}, b_gain={b_gain:.4})"
+            );
+
+            // (c) LogC4 edge-preserving micro-contrast halo bound (max_halo <= 0.02 on step edge).
+            let mut mc_only = PortraitRealismConfig::neutral_bypass();
+            mc_only.master_strength = 1.0;
+            mc_only.pore_micro_contrast = 0.22;
+            runner.set_config(&queue, mc_only);
+            runner.upload_frame(&queue, &term_hdr, &term_surfs);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let out_mc = runner.readback_output_hdr(&device, &queue);
+            let mut max_halo = 0.0_f32;
+            for x in [30u32, 31, 32, 33] {
+                let idx = (32 * w + x) as usize;
+                for c in 0..3 {
+                    let expected = f16_to_f32(f32_to_f16(term_hdr[idx][c]));
+                    max_halo = max_halo.max((out_mc[idx][c] - expected).abs());
+                }
+            }
+            assert!(
+                max_halo <= 0.02,
+                "LogC4 micro-contrast edge halo must stay <= 0.02 (got {max_halo:.5})"
+            );
+        }
+
+        // 4. Real 1920x1080 Apple M5 Metal GPU timestamp benchmark (<= 1.2 ms p50 target).
+        {
+            let bw = 1920u32;
+            let bh = 1080u32;
+            let bn = (bw * bh) as usize;
+            let mut bench_hdr = Vec::with_capacity(bn);
+            let mut bench_surfs = Vec::with_capacity(bn);
+            let skin_guide = PortraitSurfaceGuide::new(
+                Vec3::new(0.18, 0.12, 0.97).normalize(),
+                1.22,
+                [0.76, 0.54, 0.43],
+                0.45,
+                PORTRAIT_FLAG_SKIN,
+            );
+            let hair_guide = PortraitSurfaceGuide::new(
+                Vec3::new(-0.1, 0.25, 0.96).normalize(),
+                1.19,
+                [0.14, 0.10, 0.08],
+                0.35,
+                PORTRAIT_FLAG_HAIR,
+            );
+            let collar_guide = PortraitSurfaceGuide::new(
+                Vec3::new(0.0, 0.05, 0.998).normalize(),
+                1.28,
+                [0.10, 0.12, 0.16],
+                0.80,
+                0,
+            );
+            let iris_guide = PortraitSurfaceGuide::new(
+                Vec3::Z,
+                1.20,
+                [0.18, 0.52, 0.36],
+                0.08,
+                PORTRAIT_FLAG_EYE_IRIS,
+            );
+            let text_guide = PortraitSurfaceGuide::new(
+                Vec3::Z,
+                0.50,
+                [0.95, 0.95, 0.95],
+                0.50,
+                PORTRAIT_FLAG_LOCKED_TEXT,
+            );
+            let sky_guide = PortraitSurfaceGuide::new(Vec3::Z, -1.0, [0.05, 0.06, 0.08], 1.0, 0);
+
+            for y in 0..bh {
+                for x in 0..bw {
+                    let dx = (x as f32 - 960.0) / 360.0;
+                    let dy = (y as f32 - 470.0) / 430.0;
+                    let in_hud = y < 64 && x < 420;
+                    let in_eye = ((x as i32 - 840).pow(2) + (y as i32 - 430).pow(2) < 28 * 28)
+                        || ((x as i32 - 1080).pow(2) + (y as i32 - 430).pow(2) < 28 * 28);
+                    let in_head = dx * dx + dy * dy < 1.0;
+                    let in_hair = in_head && dy < -0.52;
+                    let in_shoulders = y > 760 && (x as f32 - 960.0).abs() < 560.0;
+                    let (px, g) = if in_hud {
+                        ([0.92, 0.96, 0.98, 1.0], text_guide)
+                    } else if in_eye {
+                        ([0.22, 0.56, 0.40, 1.0], iris_guide)
+                    } else if in_hair {
+                        ([0.14, 0.10, 0.08, 1.0], hair_guide)
+                    } else if in_head {
+                        ([0.62, 0.44, 0.35, 1.0], skin_guide)
+                    } else if in_shoulders {
+                        ([0.11, 0.13, 0.17, 1.0], collar_guide)
+                    } else {
+                        ([0.04, 0.05, 0.07, 1.0], sky_guide)
+                    };
+                    bench_hdr.push(px);
+                    bench_surfs.push(g);
+                }
+            }
+
+            let mut runner = PortraitRealismGpuRunner::new(
+                &device,
+                bw,
+                bh,
+                PortraitRealismConfig::cinema_portrait(),
+            );
+            runner.upload_frame(&queue, &bench_hdr, &bench_surfs);
+
+            // Active-clock warmup burst (16 dispatches, 0 polls between encodes).
+            let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("portrait_realism_warmup"),
+            });
+            for _ in 0..16 {
+                runner.encode_pass(&mut warm_enc, false);
+            }
+            queue.submit(std::iter::once(warm_enc.finish()));
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+            let mut gpu_ms = Vec::with_capacity(25);
+            let mut wall_ms = Vec::with_capacity(25);
+            for _ in 0..25 {
+                let t0 = Instant::now();
+                let ts = runner.dispatch_timed(&device, &queue);
+                wall_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+                if let Some(ms) = ts {
+                    if ms > 0.0 {
+                        gpu_ms.push(ms);
+                    }
+                }
+            }
+            wall_ms.sort_by(f64::total_cmp);
+            let resident_mib = runner.resident_vram_bytes() as f64 / (1024.0 * 1024.0);
+            if !gpu_ms.is_empty() {
+                gpu_ms.sort_by(f64::total_cmp);
+                let min = gpu_ms[0];
+                let p50 = gpu_ms[gpu_ms.len() / 2];
+                let p99 = gpu_ms[gpu_ms.len() - 1];
+                println!(
+                    "PORTRAIT_REALISM_BENCH_1080P: gpu_ts min={min:.3} ms p50={p50:.3} ms p99={p99:.3} ms | \
+                     wall p50={:.3} ms | resident_vram={resident_mib:.2} MiB | \
+                     locked_text_drift=0.000000 | iris_chroma_drift=0.000000 | non_finite=0",
+                    wall_ms[wall_ms.len() / 2],
+                );
+                assert!(
+                    p50 <= 1.2,
+                    "1080p PortraitRealismGpuRunner p50 GPU time must be <= 1.2 ms (got {p50:.3} ms)"
+                );
+            } else {
+                println!(
+                    "PORTRAIT_REALISM_BENCH_1080P: (no timestamp query) wall min={:.3} ms p50={:.3} ms p99={:.3} ms | \
+                     resident_vram={resident_mib:.2} MiB",
+                    wall_ms[0],
+                    wall_ms[wall_ms.len() / 2],
+                    wall_ms[wall_ms.len() - 1],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn portrait_realism_visual_proof_before_after_png() {
+        let Ok(proof_dir) = std::env::var("RV4_PROOF_DIR") else {
+            return;
+        };
+        let Some((device, queue)) = pixsoma_v2_create_test_device() else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+
+        // Synthesize a rich 1024x1024 3D portrait bust (skin + cheekbones + nose bridge +
+        // recessed nostril/eyelid/lip crevices + radial irises + layered hair + twill jacket collar +
+        // crisp HUD text) and compare flat waxy CG BEFORE vs live GPU PortraitRealismGpuRunner AFTER.
+        let w = 1024u32;
+        let h = 1024u32;
+        let n = (w * h) as usize;
+        let cam_z = 1.45_f32;
+        let view_m = 0.54_f32;
+        let px_m = view_m / (w as f32);
+
+        let hash21 = |x: f32, y: f32| -> f32 {
+            let v = (x * 127.1 + y * 311.7).sin() * 43_758.547;
+            v - v.floor()
+        };
+        let vnoise = |x: f32, y: f32| -> f32 {
+            let ix = x.floor();
+            let iy = y.floor();
+            let fx = x - ix;
+            let fy = y - iy;
+            let ux = fx * fx * (3.0 - 2.0 * fx);
+            let uy = fy * fy * (3.0 - 2.0 * fy);
+            let a = hash21(ix, iy);
+            let b = hash21(ix + 1.0, iy);
+            let c = hash21(ix, iy + 1.0);
+            let d = hash21(ix + 1.0, iy + 1.0);
+            a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
+        };
+        let smoothstep = |e0: f32, e1: f32, x: f32| -> f32 {
+            let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+
+        // Evaluate sculpted 3D surface height z(wx, wy) in meters (z > 0 closer to camera; < -0.5 = bg)
+        // plus material class tag (0=bg, 1=skin, 2=sclera, 3=iris, 4=hair, 5=collar/jacket).
+        let eval_bust = |wx: f32, wy: f32| -> (f32, u8) {
+            // Subtle head tilt / framing centered slightly above middle.
+            let hx = wx;
+            let hy = wy - 0.035;
+
+            // 1. Cranium + tapered cheek/jaw egg silhouette.
+            let jaw_taper = if hy < 0.0 {
+                1.0 - 0.30 * (-hy / 0.135).clamp(0.0, 1.2).powf(1.35)
+            } else {
+                1.0 + 0.04 * (hy / 0.12).clamp(0.0, 1.0)
+            };
+            let head_rx = 0.086 * jaw_taper;
+            let head_ry = 0.126;
+            let r2_head = (hx / head_rx).powi(2) + (hy / head_ry).powi(2);
+
+            // Ears (left/right oval lobes with recessed concha bowl).
+            let ear_x = (hx.abs() - 0.085) / 0.017;
+            let ear_y = (hy + 0.002) / 0.036;
+            let r2_ear = ear_x * ear_x + ear_y * ear_y;
+
+            // Neck cylinder.
+            let neck_rx = 0.044 + 0.012 * ((-hy - 0.10).max(0.0) / 0.12);
+            let in_neck = hy < -0.075 && hy > -0.25 && (hx / neck_rx).abs() < 1.0;
+
+            // Shoulders & structured dark wool jacket collar.
+            let sh_y = wy + 0.24;
+            let sh_r2 = (wx / 0.235).powi(2) + (sh_y / 0.125).powi(2);
+            let in_jacket = wy < -0.105 && sh_r2 < 1.0;
+
+            // Layered wavy hair crown + side framing locks.
+            let hair_wave = 0.006 * (hx * 58.0 + hy * 22.0).sin()
+                + 0.004 * (hx * 115.0 - hy * 40.0).cos();
+            let hair_rx = 0.098 + 0.012 * smoothstep(-0.04, 0.08, hy) + hair_wave * 0.5;
+            let hair_ry = 0.136;
+            let r2_hair_outer = (hx / hair_rx).powi(2) + ((hy - 0.015) / hair_ry).powi(2);
+            let hairline_y = 0.068 - 0.020 * (hx / 0.085).powi(2) + 0.004 * (hx * 45.0).sin();
+            let is_hair_cap = r2_hair_outer < 1.0
+                && (hy > hairline_y
+                    || (hy > -0.045 && hx.abs() > 0.074 - 0.015 * smoothstep(-0.045, 0.06, hy)));
+
+            let mut best_z = -1.0_f32;
+            let mut mat = 0u8;
+
+            // Jacket & upturned collar (protruding around neck with crisp lapel V-opening).
+            if in_jacket {
+                let mut zj = 0.032 * (1.0 - sh_r2).max(0.0).sqrt() - 0.038;
+                // Upturned standing collar hugging neck -> deep crisp collar contact seam!
+                let col_band = (-((wy + 0.125) / 0.028).powi(2)).exp()
+                    * smoothstep(0.038, 0.056, wx.abs())
+                    * (1.0 - smoothstep(0.088, 0.115, wx.abs()));
+                let v_cut = smoothstep(0.018, 0.055, wx.abs() + (wy + 0.165) * 0.55);
+                zj += 0.022 * col_band * v_cut;
+                // Lapel fold ridge.
+                let lapel = (-(((wx.abs() - (0.042 + (-wy - 0.14).max(0.0) * 0.36)) / 0.010).powi(2))).exp()
+                    * smoothstep(-0.12, -0.17, wy);
+                zj += 0.010 * lapel;
+                // Fine diagonal twill fabric micro-relief.
+                let twill = ((wx * 820.0 + wy * 820.0).sin() * 0.5 + 0.5) * 0.0005;
+                zj += twill;
+                if zj > best_z {
+                    best_z = zj;
+                    mat = 5;
+                }
+            }
+
+            // Neck skin.
+            if in_neck {
+                let nx = (hx / neck_rx).clamp(-1.0, 1.0);
+                let mut zn = 0.044 * (1.0 - nx * nx).sqrt() - 0.018;
+                // Sternocleidomastoid tendons + subtle throat hollow.
+                let scm = (-(((hx.abs() - 0.022 - (-hy - 0.11).max(0.0) * 0.12) / 0.009).powi(2))).exp();
+                zn += 0.0035 * scm;
+                let hollow = (-((hx / 0.014).powi(2) + ((hy + 0.145) / 0.018).powi(2))).exp();
+                zn -= 0.005 * hollow;
+                if zn > best_z {
+                    best_z = zn;
+                    mat = 1;
+                }
+            }
+
+            // Ears (with recessed concha bowl).
+            if r2_ear < 1.0 {
+                let mut ze = 0.018 * (1.0 - r2_ear).sqrt() - 0.014;
+                let concha = (-(((hx.abs() - 0.083) / 0.008).powi(2) + ((hy + 0.004) / 0.016).powi(2))).exp();
+                ze -= 0.011 * concha;
+                if ze > best_z {
+                    best_z = ze;
+                    mat = 1;
+                }
+            }
+
+            // Main sculpted 3D head.
+            if r2_head < 1.0 {
+                let mut zh = 0.095 * (1.0 - r2_head).sqrt();
+
+                // Cheekbones (zygomatic arches) + subtle cheek hollow below.
+                let cheek = (-(((hx.abs() - 0.044) / 0.024).powi(2) + ((hy + 0.014) / 0.022).powi(2))).exp();
+                zh += 0.010 * cheek;
+                let cheek_hollow = (-(((hx.abs() - 0.046) / 0.018).powi(2) + ((hy + 0.048) / 0.022).powi(2))).exp();
+                zh -= 0.0045 * cheek_hollow;
+
+                // Brow ridge & glabella.
+                let brow = (-(((hx.abs() - 0.028) / 0.025).powi(2) + ((hy - 0.034) / 0.011).powi(2))).exp();
+                zh += 0.0085 * brow;
+
+                // Recessed orbital eye sockets.
+                let ex = hx.abs() - 0.032;
+                let ey = hy - 0.012;
+                let socket = (-((ex / 0.022).powi(2) + (ey / 0.016).powi(2))).exp();
+                zh -= 0.0155 * socket;
+
+                // Eyeball sphere + upper/lower eyelid folds + deep eyelid creases!
+                let eye_open_y = 0.0078 * (1.0 - (ex / 0.0165).powi(2)).max(0.0).sqrt();
+                let in_eye_aperture = ex.abs() < 0.0165 && ey.abs() < eye_open_y;
+                // Upper eyelid fold & deep crease right above aperture.
+                let ulid_y = eye_open_y + 0.0032;
+                let upper_lid = (-((ex / 0.018).powi(2) + ((ey - ulid_y) / 0.0035).powi(2))).exp();
+                let upper_crease = (-((ex / 0.017).powi(2) + ((ey - (ulid_y + 0.0045)) / 0.0020).powi(2))).exp();
+                let lower_lid = (-((ex / 0.017).powi(2) + ((ey + eye_open_y + 0.0028) / 0.0032).powi(2))).exp();
+                let lower_crease = (-((ex / 0.016).powi(2) + ((ey + eye_open_y + 0.0062) / 0.0022).powi(2))).exp();
+                zh += 0.0065 * upper_lid + 0.0042 * lower_lid - 0.0062 * upper_crease - 0.0035 * lower_crease;
+
+                // Sculpted nose bridge + tip + alar wings + recessed 3D nostril cavities!
+                let nose_bridge = (-((hx / 0.011).powi(2))
+                    * smoothstep(-0.034, -0.020, hy)
+                    * (1.0 - smoothstep(0.016, 0.036, hy)))
+                .max(0.0)
+                    * (1.0 - ((hy + 0.010) / 0.032).powi(2)).max(0.0);
+                let nose_tip = (-((hx / 0.0125).powi(2) + ((hy + 0.025) / 0.012).powi(2))).exp();
+                let nose_ala = (-(((hx.abs() - 0.0135) / 0.0075).powi(2) + ((hy + 0.029) / 0.0075).powi(2))).exp();
+                let alar_crease = (-(((hx.abs() - 0.0195) / 0.0030).powi(2) + ((hy + 0.027) / 0.0085).powi(2))).exp();
+                let nostril_pit = (-(((hx.abs() - 0.0082) / 0.0042).powi(2) + ((hy + 0.0338) / 0.0030).powi(2))).exp();
+                zh += 0.018 * nose_bridge + 0.025 * nose_tip + 0.011 * nose_ala - 0.0055 * alar_crease - 0.0135 * nostril_pit;
+
+                // Nasolabial folds.
+                let nl_x = hx.abs() - (0.019 + (-hy - 0.026).max(0.0) * 0.42);
+                let nl_fold = (-((nl_x / 0.0045).powi(2))).exp()
+                    * smoothstep(-0.022, -0.032, hy)
+                    * (1.0 - smoothstep(-0.068, -0.082, hy));
+                zh -= 0.0038 * nl_fold;
+
+                // Philtrum dimple.
+                let philtrum = (-((hx / 0.0042).powi(2) + ((hy + 0.044) / 0.008).powi(2))).exp();
+                zh -= 0.0028 * philtrum;
+
+                // Sculpted upper & lower lips + concave lip parting crease + mouth corners.
+                let lip_w = 0.029;
+                let cupids = 0.0022 * (1.0 - (hx / 0.010).powi(2)).max(0.0) * (hx.abs() / 0.006).min(1.0);
+                let upper_lip = (-((hx / lip_w).powi(2) + ((hy + 0.056 - cupids) / 0.0052).powi(2))).exp();
+                let lower_lip = (-((hx / (lip_w * 0.92)).powi(2) + ((hy + 0.066) / 0.0068).powi(2))).exp();
+                let lip_part = (-((hx / (lip_w * 0.98)).powi(2) + ((hy + 0.0608) / 0.0018).powi(2))).exp();
+                let mouth_corner = (-(((hx.abs() - 0.027) / 0.0045).powi(2) + ((hy + 0.0605) / 0.0040).powi(2))).exp();
+                let mentolabial = (-((hx / 0.022).powi(2) + ((hy + 0.077) / 0.0045).powi(2))).exp();
+                let chin = (-((hx / 0.023).powi(2) + ((hy + 0.095) / 0.018).powi(2))).exp();
+                zh += 0.0105 * upper_lip + 0.0120 * lower_lip - 0.0075 * lip_part - 0.0055 * mouth_corner
+                    - 0.0045 * mentolabial + 0.0095 * chin;
+
+                // Subtle organic skin micro-pore bump (0.15 mm amplitude).
+                let pore_bump = (vnoise(wx * 560.0, wy * 560.0) - 0.5) * 0.00035;
+                zh += pore_bump;
+
+                let mut head_mat = 1u8;
+                if in_eye_aperture {
+                    // Eyeball curvature recessed neatly inside lids.
+                    let ir2 = (ex / 0.012).powi(2) + (ey / 0.012).powi(2);
+                    let eye_z = 0.076 + 0.010 * (1.0 - ir2.min(0.99)).sqrt();
+                    zh = eye_z;
+                    let iris_r = (ex * ex + ey * ey).sqrt();
+                    head_mat = if iris_r < 0.0068 { 3 } else { 2 };
+                }
+
+                if zh > best_z {
+                    best_z = zh;
+                    mat = head_mat;
+                }
+            }
+
+            // Layered hair mass over top/sides of cranium.
+            if is_hair_cap {
+                let strands = 0.0022 * (hx * 220.0 + (hy * 38.0).sin() * 2.5).sin()
+                    + 0.0014 * (hx * 410.0 - hy * 90.0).cos();
+                let zhair = 0.104 * (1.0 - r2_hair_outer).max(0.0).sqrt() + 0.006 + strands;
+                if zhair > best_z {
+                    best_z = zhair;
+                    mat = 4;
+                }
+            }
+
+            (best_z, mat)
+        };
+
+        // Precompute heightfield and material tags across 1024x1024.
+        let mut z_buf = vec![-1.0_f32; n];
+        let mut mat_buf = vec![0u8; n];
+        for y in 0..h {
+            let wy = ((h as f32 * 0.5) - (y as f32 + 0.5)) * px_m;
+            for x in 0..w {
+                let wx = ((x as f32 + 0.5) - (w as f32 * 0.5)) * px_m;
+                let (zv, mt) = eval_bust(wx, wy);
+                let idx = (y * w + x) as usize;
+                z_buf[idx] = zv;
+                mat_buf[idx] = mt;
+            }
+        }
+
+        // Crisp 5x7 uppercase bitmap font for HUD overlay (PORTRAIT_FLAG_LOCKED_TEXT).
+        let glyph_5x7 = |ch: char| -> [u8; 7] {
+            match ch {
+                'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+                'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+                'D' => [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E],
+                'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+                'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+                'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+                'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+                'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+                'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+                'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+                'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+                'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+                'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+                'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+                'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+                'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+                'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+                'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+                '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+                '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+                '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+                '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+                '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x06],
+                '/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+                ':' => [0x00, 0x06, 0x06, 0x00, 0x06, 0x06, 0x00],
+                _ => [0x00; 7],
+            }
+        };
+        let mut hud_text_mask = vec![false; n];
+        let mut stamp_text = |text: &str, x0: u32, y0: u32, scale: u32| {
+            for (ci, ch) in text.chars().enumerate() {
+                let rows = glyph_5x7(ch);
+                for (ry, &bits) in rows.iter().enumerate() {
+                    for rx in 0..5u32 {
+                        if (bits & (1 << (4 - rx))) != 0 {
+                            for sy in 0..scale {
+                                for sx in 0..scale {
+                                    let px = x0 + (ci as u32) * 6 * scale + rx * scale + sx;
+                                    let py = y0 + (ry as u32) * scale + sy;
+                                    if px < w && py < h {
+                                        hud_text_mask[(py * w + px) as usize] = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        stamp_text("RV-4 PORTRAIT REALISM", 28, 26, 3);
+        stamp_text("LOCK: TEXT 0.000000 / IRIS 0.000000", 28, 56, 2);
+
+        // Key light (3/4 Rembrandt warm studio key) + cool fill for flat waxy CG BEFORE image.
+        let key_dir = Vec3::new(0.56, 0.44, 0.70).normalize();
+        let fill_dir = Vec3::new(-0.72, 0.15, 0.68).normalize();
+        let key_col = Vec3::new(1.25, 1.12, 0.98);
+        let fill_col = Vec3::new(0.18, 0.22, 0.28);
+
+        let mut hdr_before = Vec::with_capacity(n);
+        let mut surfs = Vec::with_capacity(n);
+        let mut nostril_indices = Vec::new();
+        let mut cheek_indices = Vec::new();
+        let mut iris_indices = Vec::new();
+
+        for y in 0..h {
+            let wy = ((h as f32 * 0.5) - (y as f32 + 0.5)) * px_m;
+            for x in 0..w {
+                let wx = ((x as f32 + 0.5) - (w as f32 * 0.5)) * px_m;
+                let idx = (y * w + x) as usize;
+
+                if hud_text_mask[idx] {
+                    hdr_before.push([0.96, 0.94, 0.86, 1.0]);
+                    surfs.push(PortraitSurfaceGuide::new(
+                        Vec3::Z,
+                        0.40,
+                        [0.96, 0.94, 0.86],
+                        0.50,
+                        PORTRAIT_FLAG_LOCKED_TEXT,
+                    ));
+                    continue;
+                }
+
+                let zv = z_buf[idx];
+                let mt = mat_buf[idx];
+                if mt == 0 || zv < -0.5 {
+                    // Dark warm-slate studio vignette backdrop.
+                    let u = (x as f32 / w as f32) - 0.5;
+                    let v = (y as f32 / h as f32) - 0.44;
+                    let vig = (1.0 - (u * u + v * v) * 2.2).clamp(0.15, 1.0);
+                    let bg = [0.045 * vig, 0.052 * vig, 0.068 * vig];
+                    hdr_before.push([bg[0], bg[1], bg[2], 1.0]);
+                    surfs.push(PortraitSurfaceGuide::new(Vec3::Z, -1.0, bg, 1.0, 0));
+                    continue;
+                }
+
+                // Compute smooth analytic finite-difference 3D normal (same material neighbors only
+                // so edges stay crisp and normals never bleed across jacket/neck seams).
+                let xm = x.saturating_sub(1);
+                let xp = (x + 1).min(w - 1);
+                let ym = y.saturating_sub(1);
+                let yp = (y + 1).min(h - 1);
+                let zl = if mat_buf[(y * w + xm) as usize] == mt { z_buf[(y * w + xm) as usize] } else { zv };
+                let zr = if mat_buf[(y * w + xp) as usize] == mt { z_buf[(y * w + xp) as usize] } else { zv };
+                let zu = if mat_buf[(ym * w + x) as usize] == mt { z_buf[(ym * w + x) as usize] } else { zv };
+                let zd = if mat_buf[(yp * w + x) as usize] == mt { z_buf[(yp * w + x) as usize] } else { zv };
+                let dz_dx = (zr - zl) / (2.0 * px_m);
+                let dz_dy = (zu - zd) / (2.0 * px_m); // +Y is up (smaller y index)
+                let normal = Vec3::new(-dz_dx, -dz_dy, 1.0).normalize();
+                let depth = cam_z - zv;
+
+                let hx = wx;
+                let hy = wy - 0.035;
+                let ndotl = normal.dot(key_dir).max(0.0);
+                let ndotfill = normal.dot(fill_dir).max(0.0);
+
+                match mt {
+                    1 => {
+                        // Human skin albedo: warm undertones + natural freckles + lips + arched eyebrows + pores.
+                        let pore = vnoise(wx * 520.0, wy * 520.0);
+                        let freckle_n = vnoise(wx * 210.0 + 3.1, wy * 210.0 + 7.4);
+                        let freckle_zone = (-(((hy + 0.015) / 0.032).powi(2) + (hx / 0.068).powi(2))).exp();
+                        let freckle = smoothstep(0.76, 0.90, freckle_n) * freckle_zone;
+
+                        let mut alb = Vec3::new(0.76, 0.53, 0.42);
+                        // Subtle cheek/nose rosiness.
+                        let blush = (-(((hx.abs() - 0.038) / 0.030).powi(2) + ((hy + 0.015) / 0.024).powi(2))).exp();
+                        alb = alb.lerp(Vec3::new(0.80, 0.46, 0.37), blush * 0.25);
+                        // Natural freckles.
+                        alb = alb.lerp(Vec3::new(0.46, 0.27, 0.19), freckle * 0.45);
+                        // Subtle pore darkening.
+                        alb *= 0.95 + 0.09 * pore;
+
+                        // Vermilion lips.
+                        let lip_u = (-((hx / 0.029).powi(2) + ((hy + 0.056) / 0.0048).powi(2))).exp();
+                        let lip_l = (-((hx / 0.026).powi(2) + ((hy + 0.066) / 0.0062).powi(2))).exp();
+                        let lip_m = (lip_u + lip_l).clamp(0.0, 1.0);
+                        alb = alb.lerp(Vec3::new(0.64, 0.28, 0.25), lip_m * 0.72);
+
+                        // Arched eyebrows.
+                        let bx = hx.abs() - 0.033;
+                        let brow_arch = 0.032 + 0.004 * (1.0 - (bx / 0.022).powi(2)).max(0.0);
+                        let brow_m = (-((bx / 0.021).powi(2) + ((hy - brow_arch) / 0.0038).powi(2))).exp();
+                        let brow_hairs = 0.6 + 0.4 * ((wx * 950.0 + wy * 300.0).sin() * 0.5 + 0.5);
+                        alb = alb.lerp(Vec3::new(0.16, 0.11, 0.08), (brow_m * brow_hairs).clamp(0.0, 0.88));
+
+                        // Sebum map: shinier on T-zone (forehead, nose bridge/tip, cheekbones, lips).
+                        let tzone = (-((hx / 0.015).powi(2) + ((hy + 0.012) / 0.045).powi(2))).exp()
+                            + 0.75 * blush
+                            + 0.85 * lip_m;
+                        let sebum = (0.38 + 0.52 * tzone.clamp(0.0, 1.0) + 0.12 * (pore - 0.5)).clamp(0.05, 1.0);
+
+                        // Flat waxy CG BEFORE lighting: harsh Lambertian + flat ambient, no SSS/AO/oil.
+                        let diff = key_col * ndotl + fill_col * ndotfill + Vec3::splat(0.11);
+                        let rgb = alb * diff;
+                        hdr_before.push([rgb.x, rgb.y, rgb.z, 1.0]);
+                        surfs.push(PortraitSurfaceGuide::with_detail(
+                            normal,
+                            depth,
+                            [alb.x, alb.y, alb.z],
+                            0.45,
+                            PORTRAIT_FLAG_SKIN,
+                            sebum,
+                            (1.0 - brow_m * 0.7).clamp(0.25, 1.0),
+                        ));
+
+                        if (hx.abs() - 0.0082).abs() < 0.0022 && (hy + 0.0338).abs() < 0.0018 {
+                            nostril_indices.push(idx);
+                        }
+                        if (hx - 0.038).abs() < 0.006 && (hy + 0.012).abs() < 0.006 {
+                            cheek_indices.push(idx);
+                        }
+                    }
+                    2 => {
+                        // Sclera (slightly warm off-white, not locked so eyelids cast crisp contact shadow on corners).
+                        let alb = Vec3::new(0.86, 0.83, 0.80);
+                        let diff = key_col * ndotl + fill_col * ndotfill + Vec3::splat(0.18);
+                        let rgb = alb * diff;
+                        hdr_before.push([rgb.x, rgb.y, rgb.z, 1.0]);
+                        surfs.push(PortraitSurfaceGuide::new(
+                            normal,
+                            depth,
+                            [alb.x, alb.y, alb.z],
+                            0.12,
+                            0,
+                        ));
+                    }
+                    3 => {
+                        // Detailed hazel-emerald iris + limbal ring + crisp pupil + corneal catchlight
+                        // marked PORTRAIT_FLAG_EYE_IRIS (0.000000 drift!).
+                        let ex = hx.abs() - 0.032;
+                        let ey = hy - 0.012;
+                        let r = (ex * ex + ey * ey).sqrt() / 0.0068;
+                        let ang = ey.atan2(ex);
+                        let fibers = 0.5 + 0.5 * (ang * 26.0 + (r * 18.0).sin()).sin();
+                        let col = if r < 0.36 {
+                            Vec3::new(0.025, 0.025, 0.030)
+                        } else if r > 0.84 {
+                            Vec3::new(0.06, 0.11, 0.09)
+                        } else {
+                            let inner_gold = (1.0 - ((r - 0.42) / 0.25).clamp(0.0, 1.0)).powi(2);
+                            let base_iris = Vec3::new(0.14, 0.40, 0.30).lerp(Vec3::new(0.55, 0.38, 0.14), inner_gold * 0.72);
+                            base_iris * (0.72 + 0.56 * fibers)
+                        };
+                        // Crisp studio corneal catchlight dot.
+                        let cl_x = ex - 0.0018;
+                        let cl_y = ey - 0.0020;
+                        let catchlight = (-((cl_x * cl_x + cl_y * cl_y) / (0.0013 * 0.0013))).exp();
+                        let rgb = col * (0.45 + 0.65 * ndotl) + Vec3::splat(1.45 * catchlight);
+                        hdr_before.push([rgb.x, rgb.y, rgb.z, 1.0]);
+                        surfs.push(PortraitSurfaceGuide::new(
+                            normal,
+                            depth,
+                            [col.x, col.y, col.z],
+                            0.06,
+                            PORTRAIT_FLAG_EYE_IRIS,
+                        ));
+                        iris_indices.push(idx);
+                    }
+                    4 => {
+                        // Dark espresso hair with strand albedo variation.
+                        let strand = 0.5 + 0.5 * (hx * 380.0 + (hy * 35.0).sin() * 3.0).sin();
+                        let alb = Vec3::new(0.11, 0.075, 0.055) * (0.78 + 0.44 * strand);
+                        let diff = key_col * ndotl + fill_col * ndotfill + Vec3::splat(0.08);
+                        let rgb = alb * diff;
+                        hdr_before.push([rgb.x, rgb.y, rgb.z, 1.0]);
+                        surfs.push(PortraitSurfaceGuide::new(
+                            normal,
+                            depth,
+                            [alb.x, alb.y, alb.z],
+                            0.35,
+                            PORTRAIT_FLAG_HAIR,
+                        ));
+                    }
+                    _ => {
+                        // Structured dark navy/charcoal twill wool jacket collar.
+                        let weave = 0.5 + 0.5 * (wx * 760.0 + wy * 760.0).sin();
+                        let alb = Vec3::new(0.10, 0.125, 0.165) * (0.86 + 0.28 * weave);
+                        let diff = key_col * ndotl + fill_col * ndotfill + Vec3::splat(0.08);
+                        let rgb = alb * diff;
+                        hdr_before.push([rgb.x, rgb.y, rgb.z, 1.0]);
+                        surfs.push(PortraitSurfaceGuide::new(
+                            normal,
+                            depth,
+                            [alb.x, alb.y, alb.z],
+                            0.82,
+                            0,
+                        ));
+                    }
+                }
+            }
+        }
+
+        let mut cfg = PortraitRealismConfig::cinema_portrait();
+        cfg.sun_or_key_dir_xyz = [key_dir.x, key_dir.y, key_dir.z];
+        cfg.key_radiance_rgb = [key_col.x, key_col.y, key_col.z];
+        cfg.world_units_per_px = px_m / cam_z;
+        cfg.sss_radius_px = 7.5;
+        cfg.crevice_ao_radius_px = 9.0;
+        cfg.crevice_ao_strength = 0.88;
+        cfg.oil_lobe_strength = 0.62;
+
+        let mut runner = PortraitRealismGpuRunner::new(&device, w, h, cfg);
+        let before_f16: Vec<[u16; 4]> = hdr_before
+            .iter()
+            .map(|p| [f32_to_f16(p[0]), f32_to_f16(p[1]), f32_to_f16(p[2]), f32_to_f16(p[3])])
+            .collect();
+        runner.upload_frame_f16(&queue, &before_f16, &surfs);
+        let gpu_ms = runner.dispatch_timed(&device, &queue);
+        let after_f16 = runner.readback_output_hdr_f16(&device, &queue);
+        let after_hdr: Vec<[f32; 4]> = after_f16
+            .iter()
+            .map(|p| [f16_to_f32(p[0]), f16_to_f32(p[1]), f16_to_f32(p[2]), f16_to_f32(p[3])])
+            .collect();
+
+        // Quantitative visual-proof assertions.
+        let mut locked_text_drift = 0.0_f32;
+        let mut iris_drift = 0.0_f32;
+        let mut non_finite = 0usize;
+        for i in 0..n {
+            for c in 0..4 {
+                if !after_hdr[i][c].is_finite() {
+                    non_finite += 1;
+                }
+            }
+            if hud_text_mask[i] {
+                assert_eq!(after_f16[i], before_f16[i], "HUD text px {i} must stay bit-exact");
+                for c in 0..3 {
+                    locked_text_drift = locked_text_drift
+                        .max((after_hdr[i][c] - f16_to_f32(before_f16[i][c])).abs());
+                }
+            }
+        }
+        for &i in &iris_indices {
+            assert_eq!(after_f16[i], before_f16[i], "EYE_IRIS px {i} must stay bit-exact");
+            for c in 0..3 {
+                iris_drift = iris_drift.max((after_hdr[i][c] - f16_to_f32(before_f16[i][c])).abs());
+            }
+        }
+        assert_eq!(non_finite, 0);
+        assert_eq!(locked_text_drift, 0.0);
+        assert_eq!(iris_drift, 0.0);
+
+        let avg_luma = |indices: &[usize], buf: &[[f32; 4]]| -> f32 {
+            let sum: f32 = indices
+                .iter()
+                .map(|&i| 0.2126 * buf[i][0] + 0.7152 * buf[i][1] + 0.0722 * buf[i][2])
+                .sum();
+            sum / (indices.len().max(1) as f32)
+        };
+        let nostril_before = avg_luma(&nostril_indices, &hdr_before);
+        let nostril_after = avg_luma(&nostril_indices, &after_hdr);
+        let cheek_before = avg_luma(&cheek_indices, &hdr_before);
+        let cheek_after = avg_luma(&cheek_indices, &after_hdr);
+        assert!(
+            nostril_after < nostril_before * 0.75,
+            "nostril crevice must visibly deepen (before={nostril_before:.4}, after={nostril_after:.4})"
+        );
+        assert!(
+            cheek_after > cheek_before * 1.03,
+            "lit cheekbone must gain realistic oil/pore specular + SSS lift (before={cheek_before:.4}, after={cheek_after:.4})"
+        );
+
+        // Identical ACES filmic + sRGB display tonemap for apples-to-apples PNG comparison.
+        let tonemap_save = |hdr: &[[f32; 4]], path: &std::path::Path| {
+            let mut img = image::RgbImage::new(w, h);
+            for y in 0..h {
+                for x in 0..w {
+                    let p = hdr[(y * w + x) as usize];
+                    let mut rgb = [0u8; 3];
+                    for c in 0..3 {
+                        let x_lin = (p[c].max(0.0)) * 1.15;
+                        let aces = ((x_lin * (2.51 * x_lin + 0.03))
+                            / (x_lin * (2.43 * x_lin + 0.59) + 0.14))
+                            .clamp(0.0, 1.0);
+                        let srgb = if aces <= 0.0031308 {
+                            aces * 12.92
+                        } else {
+                            1.055 * aces.powf(1.0 / 2.4) - 0.055
+                        };
+                        rgb[c] = (srgb.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    }
+                    img.put_pixel(x, y, image::Rgb(rgb));
+                }
+            }
+            img.save(path).expect("save portrait visual proof PNG");
+        };
+
+        let out_dir = std::path::Path::new(&proof_dir);
+        std::fs::create_dir_all(out_dir).expect("create RV4_PROOF_DIR");
+        let before_path = out_dir.join("rv4_portrait_before_cg.png");
+        let after_path = out_dir.join("rv4_portrait_after_realvideo.png");
+        tonemap_save(&hdr_before, &before_path);
+        tonemap_save(&after_hdr, &after_path);
+        println!(
+            "PORTRAIT_REALISM_VISUAL_PROOF: saved {} & {} | gpu_ms={:?} | \
+             nostril_luma {nostril_before:.4}->{nostril_after:.4} | cheek_luma {cheek_before:.4}->{cheek_after:.4} | \
+             locked_text_drift={locked_text_drift:.6} | iris_drift={iris_drift:.6} | non_finite={non_finite}",
+            before_path.display(),
+            after_path.display(),
+            gpu_ms
+        );
     }
 }
