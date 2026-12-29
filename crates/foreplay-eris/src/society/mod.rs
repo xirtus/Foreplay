@@ -12,17 +12,27 @@
 //! strictly unchanged in size and any game can reuse this layer cleanly.
 //! Planned thin `living::World` adapters follow `#1057` Day-6 and PR `#1135`.
 
+pub mod acoustic_gossip;
+pub mod cartridge;
+pub mod causal_ledger;
+pub mod culture_field;
 pub mod host;
 pub mod media;
 pub mod scorecard;
+pub mod time_crystal;
 pub mod traffic;
 
+pub use acoustic_gossip::AcousticBroadcast;
+pub use cartridge::ErisCityCartridge;
+pub use causal_ledger::{CausalLedger, LedgerEntry};
+pub use culture_field::{CULTURE_AXES, CultureField, basis_for_kind};
 pub use host::{BodyBridge, DispatchKind, HostIncident, RoadGraph, SimpleEdge, SimpleRoadGraph};
 pub use media::{
     ActiveMeme, MAX_ACTIVE_MEMES, MemeKind, MemeReaction, OutletKind, PersonaTraits, PhoneFeedCard,
     TownMedia,
 };
 pub use scorecard::SocietyScorecard;
+pub use time_crystal::{RareEvent, RareEventKind, TimeCrystalCity, TimeCrystalQuarter};
 pub use traffic::{DispatchOrder, DriverReason, DriverState, EdgeFlow, MacroTraffic, SupplyLedger};
 
 /// Unified society state over any host [`RoadGraph`].
