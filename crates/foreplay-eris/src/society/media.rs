@@ -157,6 +157,18 @@ impl TownMedia {
         self.by_town.values().map(Vec::len).sum()
     }
 
+    /// Number of live, non-debunked breaking alerts (`barge_in`) active in `town`.
+    ///
+    /// Matches the exact interrupt predicate: `kind.is_interrupt()`, finite
+    /// `sentiment`, and `sentiment >= 0.0`.
+    #[must_use]
+    pub fn barge_in_count(&self, town: u16) -> usize {
+        self.active_in(town)
+            .iter()
+            .filter(|m| m.kind.is_interrupt() && m.sentiment.is_finite() && m.sentiment >= 0.0)
+            .count()
+    }
+
     /// Iterates every town bucket in deterministic `town` order.
     pub fn towns(&self) -> impl Iterator<Item = (u16, &[ActiveMeme])> {
         self.by_town.iter().map(|(&t, v)| (t, v.as_slice()))

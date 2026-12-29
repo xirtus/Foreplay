@@ -4,11 +4,12 @@
 
 /**
  * @file foreplay_eris_society.h
- * @brief C11/C++17 ABI header for the Foreplay Eris living-society cartridge.
+ * @brief C11/C++17 ABI header for the Foreplay Eris living-society cartridge (ABI v3.1, 28 symbols).
  *
  * Exposes `foreplay-eris::society::cartridge` behind an opaque handle so C,
  * C++, Unity, Godot, Unreal, Python, or WASM hosts can embed a deterministic
  * city simulation without coupling to Rust internals or a renderer.
+ * Backwards-compatible with v1, v2, and v3 callers.
  *
  * Contract summary:
  * - **Thread safety:** Externally synchronized. The cartridge has no internal
@@ -19,7 +20,7 @@
  *   `eris_cartridge_new()` or `eris_cartridge_create_v2()` must be released
  *   via `eris_cartridge_free()` at most once. Never pass a handle to `free()`
  *   or `delete`.
- * - **Panic firewall:** All v2 and v3 status-returning functions execute inside
+ * - **Panic firewall:** All v2, v3, and v3.1 status-returning functions execute inside
  *   `catch_unwind(AssertUnwindSafe(...))` and return `ERIS_ERR_PANIC` rather
  *   than unwinding across `extern "C"`.
  * - **UTF-8 headline buffers:** `eris_cartridge_active_meme_headline()` writes
@@ -44,6 +45,9 @@ extern "C" {
 
 /** Hard allocation cap preventing `isize::MAX` overflow (e.g. `wasm32`) or OOM DoS. */
 #define ERIS_MAX_CARTRIDGE_EDGES 1000000u
+
+/** Hard allocation cap for `eris_time_crystal_forecast()` preventing OOM DoS. */
+#define ERIS_MAX_FORECAST_QUARTERS 100000u
 
 /** Number of semantic lanes in a town's 32-byte `CultureField` vector:
  *  `[danger, scarcity, status, humor, outrage, novelty, trust, local]`. */
@@ -73,6 +77,41 @@ extern "C" {
 
 /** Opaque handle owned by an external host. Must be freed via `eris_cartridge_free()`. */
 typedef struct ErisCityCartridge ErisCityCartridge;
+
+/**
+ * Output summary written by `eris_time_crystal_forecast()` (72 bytes exact,
+ * zero internal or trailing padding, matching Rust `#[repr(C)]` layout).
+ */
+typedef struct ErisForecastResult {
+    uint64_t final_population;
+    int64_t baseline_cash_drift_cents;
+    int64_t fork_cash_drift_cents;
+    int64_t delta_households_cents;
+    int64_t delta_merchants_cents;
+    int64_t delta_food_stock;
+    int64_t delta_shortages;
+    uint64_t timeline_checksum;
+    uint32_t final_day;
+    uint32_t quarters;
+} ErisForecastResult;
+
+#ifdef __cplusplus
+#define ERIS_INTERNAL_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
+#else
+#define ERIS_INTERNAL_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
+#endif
+ERIS_INTERNAL_STATIC_ASSERT(sizeof(ErisForecastResult) == 72u, "ErisForecastResult size must be 72 bytes");
+ERIS_INTERNAL_STATIC_ASSERT(offsetof(ErisForecastResult, final_population) == 0u, "final_population offset");
+ERIS_INTERNAL_STATIC_ASSERT(offsetof(ErisForecastResult, baseline_cash_drift_cents) == 8u, "baseline_cash_drift_cents offset");
+ERIS_INTERNAL_STATIC_ASSERT(offsetof(ErisForecastResult, fork_cash_drift_cents) == 16u, "fork_cash_drift_cents offset");
+ERIS_INTERNAL_STATIC_ASSERT(offsetof(ErisForecastResult, delta_households_cents) == 24u, "delta_households_cents offset");
+ERIS_INTERNAL_STATIC_ASSERT(offsetof(ErisForecastResult, delta_merchants_cents) == 32u, "delta_merchants_cents offset");
+ERIS_INTERNAL_STATIC_ASSERT(offsetof(ErisForecastResult, delta_food_stock) == 40u, "delta_food_stock offset");
+ERIS_INTERNAL_STATIC_ASSERT(offsetof(ErisForecastResult, delta_shortages) == 48u, "delta_shortages offset");
+ERIS_INTERNAL_STATIC_ASSERT(offsetof(ErisForecastResult, timeline_checksum) == 56u, "timeline_checksum offset");
+ERIS_INTERNAL_STATIC_ASSERT(offsetof(ErisForecastResult, final_day) == 64u, "final_day offset");
+ERIS_INTERNAL_STATIC_ASSERT(offsetof(ErisForecastResult, quarters) == 68u, "quarters offset");
+#undef ERIS_INTERNAL_STATIC_ASSERT
 
 /* ==========================================================================
  * v1 API (preserved unchanged for backwards compatibility)
@@ -374,6 +413,46 @@ int32_t eris_cartridge_barge_in_count(
     const ErisCityCartridge *ptr,
     uint16_t town,
     uint32_t *out_count);
+
+/* ==========================================================================
+ * v3.1 API (sub-hour stepping, bounded Time-Crystal counterfactual forecast)
+ * ========================================================================== */
+
+/**
+ * Advances the cartridge forward by a bounded finite duration `dt_seconds`.
+ *
+ * Whole hours crossed run traffic, `media.decay_hour()`, and hour/day rollover
+ * identically to `eris_cartridge_step_hour_v2()`. Sub-hour remainders accumulate
+ * across calls so `2 * 1800.0f` matches one full hour exactly. `0.0f` and
+ * `-0.0f` are no-ops returning `ERIS_OK`.
+ *
+ * `dt_seconds` must be finite, non-negative, and at most `2678400.0f` (31 days);
+ * invalid values return `ERIS_ERR_INVALID_VALUE`.
+ * Returns `ERIS_OK`, `ERIS_ERR_NULL`, `ERIS_ERR_INVALID_VALUE`, or `ERIS_ERR_PANIC`.
+ */
+int32_t eris_cartridge_step_seconds(
+    ErisCityCartridge *ptr,
+    float dt_seconds);
+
+/**
+ * Runs a bounded, deterministic `TimeCrystalTimeline` counterfactual forecast
+ * over `quarters` quarters (`1..=ERIS_MAX_FORECAST_QUARTERS`) for `days`
+ * simulated days and writes the 72-byte `ErisForecastResult` to `*out_result`.
+ *
+ * Applies optional zero-sum `TreasuryStimulus` (`stimulus_per_quarter_cents`)
+ * and `CitywideRationShock` (`ration_loss_units`) interventions to the forked
+ * branch while keeping the baseline branch unshocked.
+ *
+ * `out_result` may be unaligned (implemented with `write_unaligned`).
+ * Returns `ERIS_OK`, `ERIS_ERR_NULL`, `ERIS_ERR_INVALID_VALUE`, or `ERIS_ERR_PANIC`.
+ */
+int32_t eris_time_crystal_forecast(
+    uint32_t quarters,
+    uint32_t pop_per_quarter,
+    uint32_t days,
+    int64_t stimulus_per_quarter_cents,
+    uint32_t ration_loss_units,
+    ErisForecastResult *out_result);
 
 #ifdef __cplusplus
 } /* extern "C" */
