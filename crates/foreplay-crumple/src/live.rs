@@ -19,6 +19,7 @@ use crate::vehicle::MatterKind;
 use bevy_math::{Mat3, Quat, Vec3};
 use rayon::prelude::*;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 mod balance;
 mod cowl;
@@ -45,6 +46,94 @@ const JAMMED: f32 = 2.0e4;
 const GIVE: f32 = 0.03;
 /// Folds of crumpled sheet are about this long.
 const FOLD: f32 = 0.16;
+
+/// Builds a bounded dedicated Rayon thread pool (clamped to `1..=8`, including
+/// a dedicated 1-thread pool so `par_iter()` never leaks onto Rayon's global pool).
+/// Returns `None` only if OS thread creation fails.
+fn build_dedicated_pool(threads: usize, prefix: &'static str) -> Option<rayon::ThreadPool> {
+    let n = threads.clamp(1, 8);
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(n)
+        .thread_name(move |idx| format!("{prefix}-{idx}"))
+        .build()
+        .ok()
+}
+
+fn parse_pool_threads(var_name: &str, default_threads: usize) -> usize {
+    std::env::var(var_name)
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(default_threads)
+        .clamp(1, 8)
+}
+
+/// Bounded Rayon pool dedicated to live crash stepping, skinning, and settling.
+/// Returns `None` only if constructing the dedicated pool fails.
+fn live_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let default_threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        let threads = parse_pool_threads("FP_CRUMPLE_LIVE_THREADS", default_threads);
+        build_dedicated_pool(threads, "crumple-live")
+    })
+    .as_ref()
+}
+
+fn run_in_live<R: Send>(pool: Option<&rayon::ThreadPool>, f: impl FnOnce() -> R + Send) -> R {
+    match pool {
+        Some(pool) if pool.current_thread_index().is_some() => f(),
+        Some(pool) => pool.install(f),
+        None => f(),
+    }
+}
+
+/// Run `f` inside the dedicated live crumple pool, executing inline when already on it
+/// (zero re-install overhead for nested `skin`/`settle` -> `field`). Falls back inline
+/// only if pool creation failed.
+fn in_live_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    run_in_live(live_pool(), f)
+}
+
+/// Test-only hook for isolated integration verification of [`live_pool`] saturation behavior.
+#[doc(hidden)]
+pub fn has_live_pool_for_test() -> bool {
+    live_pool().is_some()
+}
+
+/// Test-only hook for isolated integration verification of [`in_live_pool`].
+#[doc(hidden)]
+pub fn run_in_live_pool_for_test<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    in_live_pool(f)
+}
+
+/// Bounded Rayon pool for background `Pattern::new` cooking when the caller has not
+/// already installed its own Rayon thread pool. Returns `None` only if pool creation fails.
+fn cook_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let default_threads =
+            std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).clamp(1, 2));
+        let threads = parse_pool_threads("FP_CRUMPLE_COOK_THREADS", default_threads);
+        build_dedicated_pool(threads, "crumple-cook")
+    })
+    .as_ref()
+}
+
+fn run_in_cook<R: Send>(pool: Option<&rayon::ThreadPool>, f: impl FnOnce() -> R + Send) -> R {
+    if rayon::current_thread_index().is_some() {
+        return f();
+    }
+    match pool {
+        Some(pool) => pool.install(f),
+        None => f(),
+    }
+}
+
+/// Run `f` on the caller's already-installed Rayon pool if any; otherwise install into
+/// the dedicated bounded cook pool. Falls back inline only if pool creation failed.
+fn in_cook_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    run_in_cook(cook_pool(), f)
+}
 
 /// How a body holds its shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,6 +364,10 @@ impl Pattern {
     /// Work out the light version of a car. Takes a second or so.
     #[must_use]
     pub fn new(car: &Car) -> Self {
+        in_cook_pool(|| Self::build(car))
+    }
+
+    fn build(car: &Car) -> Self {
         let stout = stout(car.name);
         let (pieces, fixes) = (car.make)();
         let finish: Vec<Finish> = pieces.iter().map(|p| p.finish).collect();
@@ -1024,9 +1117,15 @@ impl Wreck {
     /// Points and normals of everything drawn, as bent.
     #[must_use]
     pub fn skin(&self) -> (Vec<Vec3>, Vec<Vec3>) {
+        in_live_pool(|| {
+            let field = self.field();
+            self.skin_with_field(&field)
+        })
+    }
+
+    fn skin_with_field(&self, field: &[(Mat3, Vec3, f32, Vec3)]) -> (Vec<Vec3>, Vec<Vec3>) {
         let p = &self.pattern;
-        let field = self.field();
-        let done: Vec<_> = p.parts.par_iter().map(|part| self.bent(&field, part)).collect();
+        let done: Vec<_> = p.parts.par_iter().map(|part| self.bent(field, part)).collect();
         let (mut points, mut normals) = (Vec::with_capacity(p.skin.points.len()), Vec::with_capacity(p.skin.points.len()));
         for (x, n) in done {
             points.extend(x);
@@ -1037,6 +1136,10 @@ impl Wreck {
 
     /// Turn, stretch, normal and shortening at each node.
     fn field(&self) -> Vec<(Mat3, Vec3, f32, Vec3)> {
+        in_live_pool(|| self.field_here())
+    }
+
+    fn field_here(&self) -> Vec<(Mat3, Vec3, f32, Vec3)> {
         let p = &self.pattern;
         (0..self.at.len()).into_par_iter().with_min_len(64).map(|i| {
             if p.ring[i].is_empty() {
@@ -1266,6 +1369,10 @@ impl Wreck {
     /// The crash is over: bring the car back into its own frame, and hand out what has flown off.
     /// With `all`, also what lies loose inside.
     pub fn settle(&mut self, all: bool) -> Settled {
+        in_live_pool(|| self.settle_here(all))
+    }
+
+    fn settle_here(&mut self, all: bool) -> Settled {
         self.sort_out();
         let p = std::sync::Arc::clone(&self.pattern);
         let (at, turn) = self.firm_pose();
@@ -1281,7 +1388,7 @@ impl Wreck {
         let mut groups: Vec<u32> = (0..p.bodies.len()).filter(|k| self.loose[*k] && !self.taken[*k] && !self.gone[*k]).map(|k| self.group[k]).collect();
         groups.sort_unstable();
         groups.dedup();
-        let field = if groups.is_empty() { vec![] } else { self.field() };
+        let field = if groups.is_empty() { vec![] } else { self.field_here() };
         for g in groups {
             let of: Vec<u32> = (0..p.bodies.len() as u32).filter(|k| self.group[*k as usize] == g && !self.taken[*k as usize] && !self.gone[*k as usize]).collect();
             let (mut m, mut c, mut v) = (0.0, Vec3::ZERO, Vec3::ZERO);
@@ -1350,12 +1457,26 @@ impl Wreck {
 /// Step two cars side by side, `steps` times; after each step `meet` keeps them apart.
 /// One that has been stepped already for this moment (`moves` false) only takes the pushes.
 pub fn step_both(steps: usize, moves: [bool; 2], a: (&mut Wreck, &[(u32, Face)]), b: (&mut Wreck, &[(u32, Face)]), mut meet: impl FnMut(&mut Wreck, &mut Wreck) + Send) {
-    rayon::scope(|_| {
+    if steps > 0 && moves == [true, true] {
+        in_live_pool(|| step_both_parallel(steps, a, b, meet));
+    } else {
         for _ in 0..steps {
-            rayon::join(|| if moves[0] { a.0.step(a.1) }, || if moves[1] { b.0.step(b.1) });
+            if moves[0] {
+                a.0.step(a.1);
+            }
+            if moves[1] {
+                b.0.step(b.1);
+            }
             meet(a.0, b.0);
         }
-    });
+    }
+}
+
+fn step_both_parallel(steps: usize, a: (&mut Wreck, &[(u32, Face)]), b: (&mut Wreck, &[(u32, Face)]), mut meet: impl FnMut(&mut Wreck, &mut Wreck) + Send) {
+    for _ in 0..steps {
+        rayon::join(|| a.0.step(a.1), || b.0.step(b.1));
+        meet(a.0, b.0);
+    }
 }
 
 /// How a body hangs on the car.
@@ -1394,4 +1515,354 @@ pub struct Settled {
     pub spin: Vec3,
     pub middle: Vec3,
     pub off: Vec<Scrap>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kit::{Drives, Piece, metal};
+    use crate::rig::Fix;
+    use crate::shape::Mesh;
+    use std::sync::Arc;
+
+    fn test_plate(x0: f32, x1: f32, z0: f32, z1: f32, y: f32, nu: usize, nv: usize) -> Mesh {
+        Mesh::grid(nu, nv, move |u, v| Vec3::new(x0 + (x1 - x0) * u, y, z0 + (z1 - z0) * v))
+    }
+
+    fn test_box(mid: Vec3, half: Vec3) -> Mesh {
+        let mut m = Mesh::default();
+        for (a, u, v) in [(Vec3::X, Vec3::Y, Vec3::Z), (Vec3::Y, Vec3::Z, Vec3::X), (Vec3::Z, Vec3::X, Vec3::Y)] {
+            for s in [1.0_f32, -1.0] {
+                let g = Mesh::grid(2, 2, |p, q| {
+                    mid + u * ((p * 2.0 - 1.0) * half.dot(u))
+                        + v * ((q * 2.0 - 1.0) * half.dot(v))
+                        + a * (half.dot(a) * s)
+                });
+                m.add(&if s > 0.0 { g } else { g.flipped() });
+            }
+        }
+        m.weld(1e-5)
+    }
+
+    fn test_car_parts() -> (Vec<Piece>, Vec<Fix>) {
+        let steel = metal(2.2e8, 3.6e8, 0.35);
+        let sheet = |name: &str, mesh: Mesh, finish: Finish, thick: f32, mass: f32| Piece {
+            name: name.into(),
+            mesh,
+            finish,
+            sheet: thick,
+            mass,
+            stage: 0,
+            role: Role::Sheet(steel.clone()),
+            cage: None,
+        };
+        let tyre = |name: &str, wheel: &str, mid: Vec3| Piece {
+            name: name.into(),
+            mesh: test_box(mid, Vec3::new(0.10, 0.28, 0.28)),
+            finish: Finish::Tyre,
+            sheet: 0.0,
+            mass: 20.0,
+            stage: 0,
+            role: Role::Lump(wheel.into(), true),
+            cage: None,
+        };
+        let pieces = vec![
+            sheet("floor", test_plate(-0.65, 0.65, -1.10, 1.10, 0.35, 8, 14), Finish::Under, 0.0012, 120.0),
+            sheet("nose", test_plate(-0.60, 0.60, 1.05, 1.75, 0.35, 8, 6), Finish::Paint, 0.0009, 35.0),
+            sheet("hood", test_plate(-0.55, 0.55, 1.05, 1.70, 0.42, 8, 6), Finish::Paint, 0.0008, 18.0),
+            sheet("bumper", test_plate(-0.60, 0.60, 1.72, 1.98, 0.35, 8, 3), Finish::Paint, 0.0010, 16.0),
+            sheet("wing left", Mesh::grid(4, 14, |u, v| Vec3::new(0.65, 0.35 + 0.35 * u, -0.90 + 2.40 * v)), Finish::Paint, 0.0008, 22.0),
+            sheet("wing right", Mesh::grid(4, 14, |u, v| Vec3::new(-0.65, 0.35 + 0.35 * u, -0.90 + 2.40 * v)), Finish::Paint, 0.0008, 22.0),
+            sheet("roof", test_plate(-0.65, 0.65, -0.80, 0.60, 0.70, 8, 8), Finish::Paint, 0.0008, 25.0),
+            tyre("front tyre left", "front wheel left", Vec3::new(0.75, 0.30, 1.00)),
+            tyre("front tyre right", "front wheel right", Vec3::new(-0.75, 0.30, 1.00)),
+            tyre("rear tyre left", "rear wheel left", Vec3::new(0.75, 0.30, -1.00)),
+            tyre("rear tyre right", "rear wheel right", Vec3::new(-0.75, 0.30, -1.00)),
+        ];
+        let fixes = vec![
+            Fix::Seam { a: "nose".into(), b: "floor".into(), reach: 0.15, pitch: 0.20, strength: 20_000.0 },
+            Fix::Pin { a: "hood".into(), b: "nose".into(), at: Vec3::new(0.55, 0.42, 1.05), strength: 12_000.0, bridge: 0.36 },
+            Fix::Pin { a: "hood".into(), b: "nose".into(), at: Vec3::new(-0.55, 0.42, 1.05), strength: 12_000.0, bridge: 0.36 },
+            Fix::Pin { a: "bumper".into(), b: "nose".into(), at: Vec3::new(0.45, 0.35, 1.72), strength: 10_000.0, bridge: 0.36 },
+            Fix::Pin { a: "bumper".into(), b: "nose".into(), at: Vec3::new(-0.45, 0.35, 1.72), strength: 10_000.0, bridge: 0.36 },
+            Fix::Seam { a: "wing left".into(), b: "floor".into(), reach: 0.15, pitch: 0.25, strength: 20_000.0 },
+            Fix::Seam { a: "wing right".into(), b: "floor".into(), reach: 0.15, pitch: 0.25, strength: 20_000.0 },
+            Fix::Seam { a: "roof".into(), b: "wing left".into(), reach: 0.15, pitch: 0.25, strength: 20_000.0 },
+            Fix::Seam { a: "roof".into(), b: "wing right".into(), reach: 0.15, pitch: 0.25, strength: 20_000.0 },
+            Fix::Pin { a: "front tyre left".into(), b: "floor".into(), at: Vec3::new(0.65, 0.30, 1.00), strength: 40_000.0, bridge: 0.36 },
+            Fix::Pin { a: "front tyre right".into(), b: "floor".into(), at: Vec3::new(-0.65, 0.30, 1.00), strength: 40_000.0, bridge: 0.36 },
+            Fix::Pin { a: "rear tyre left".into(), b: "floor".into(), at: Vec3::new(0.65, 0.30, -1.00), strength: 40_000.0, bridge: 0.36 },
+            Fix::Pin { a: "rear tyre right".into(), b: "floor".into(), at: Vec3::new(-0.65, 0.30, -1.00), strength: 40_000.0, bridge: 0.36 },
+        ];
+        (pieces, fixes)
+    }
+
+    fn test_car(make: fn() -> (Vec<Piece>, Vec<Fix>)) -> Car {
+        Car {
+            name: "test-rig",
+            trim: Trim { paint: [0.4; 3], second: [1.0; 3], metal: 0.5, seats: [0.2; 3], carpet: [0.1; 3] },
+            weighs: 338.0,
+            drives: Drives { low: false, top_speed: 45.0, to_sixty: 9.0, grip: 1.0, front_drive: 0.0, redline_rpm: 5500.0, drag_area: 0.65, spring: 30_000.0 },
+            make,
+        }
+    }
+
+    fn assert_vec3_bits(a: Vec3, b: Vec3, label: &str) {
+        assert!(a.is_finite() && b.is_finite(), "{label}: non-finite {a:?} vs {b:?}");
+        assert_eq!(
+            [a.x.to_bits(), a.y.to_bits(), a.z.to_bits()],
+            [b.x.to_bits(), b.y.to_bits(), b.z.to_bits()],
+            "{label}: {a:?} != {b:?}"
+        );
+    }
+
+    fn assert_quat_bits(a: Quat, b: Quat, label: &str) {
+        assert!(a.is_finite() && b.is_finite(), "{label}: non-finite {a:?} vs {b:?}");
+        assert_eq!(
+            [a.x.to_bits(), a.y.to_bits(), a.z.to_bits(), a.w.to_bits()],
+            [b.x.to_bits(), b.y.to_bits(), b.z.to_bits(), b.w.to_bits()],
+            "{label}: {a:?} != {b:?}"
+        );
+    }
+
+    #[test]
+    fn live_pool_matches_single_thread_bit_exact() {
+        let pat = Arc::new(Pattern::new(&test_car(test_car_parts)));
+        assert!(pat.nodes() > 64, "fixture should exceed field min_len(64), got {}", pat.nodes());
+
+        let one = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .thread_name(|idx| format!("crumple-ref-{idx}"))
+            .build()
+            .expect("build 1-thread reference pool");
+
+        let make_pair = || {
+            let mut a = Wreck::new(Arc::clone(&pat));
+            a.place(Vec3::ZERO, Quat::IDENTITY, Vec3::Z * 14.0, Vec3::ZERO);
+            let mut b = Wreck::new(Arc::clone(&pat));
+            b.place(
+                Vec3::new(0.05, 0.0, 2.0 * pat.bounds.1.z + 0.02),
+                Quat::from_rotation_y(std::f32::consts::PI),
+                Vec3::NEG_Z * 12.0,
+                Vec3::ZERO,
+            );
+            (a, b)
+        };
+
+        let wall_a = Face { whose: Whose::World, at: Vec3::Z * (pat.bounds.1.z - 0.01), normal: Vec3::NEG_Z, velocity: Vec3::ZERO, friction: 0.5 };
+        let wall_b = Face { whose: Whose::World, at: Vec3::Z * (pat.bounds.1.z + 0.03), normal: Vec3::Z, velocity: Vec3::ZERO, friction: 0.5 };
+        let faces_a: Vec<(u32, Face)> = (0..pat.nodes() as u32).map(|i| (i, wall_a)).collect();
+        let faces_b: Vec<(u32, Face)> = (0..pat.nodes() as u32).map(|i| (i, wall_b)).collect();
+
+        let meet = |x: &mut Wreck, y: &mut Wreck| {
+            let n = x.at.len().min(y.at.len());
+            for i in 0..n {
+                let d = y.at[i] - x.at[i];
+                let l2 = d.length_squared();
+                if l2 > 1e-8 && l2 < 0.04 {
+                    let l = l2.sqrt();
+                    let push = d * ((0.2 - l) * 0.25 / l);
+                    x.shove(i, -push);
+                    y.shove(i, push);
+                }
+            }
+        };
+
+        let (mut w1a, mut w1b) = make_pair();
+        let (mut w2a, mut w2b) = make_pair();
+
+        one.install(|| step_both_parallel(30, (&mut w1a, &faces_a), (&mut w1b, &faces_b), meet));
+        step_both(30, [true, true], (&mut w2a, &faces_a), (&mut w2b, &faces_b), meet);
+
+        assert!(w1a.eaten > 0.0, "fixture must actually deform during crash");
+        assert_eq!(w1a.eaten.to_bits(), w2a.eaten.to_bits(), "step_both a.eaten mismatch");
+        assert_eq!(w1b.eaten.to_bits(), w2b.eaten.to_bits(), "step_both b.eaten mismatch");
+        for i in 0..w1a.at.len() {
+            assert_vec3_bits(w1a.at[i], w2a.at[i], "step_both a.at");
+            assert_vec3_bits(w1a.speed[i], w2a.speed[i], "step_both a.speed");
+            assert_vec3_bits(w1b.at[i], w2b.at[i], "step_both b.at");
+            assert_vec3_bits(w1b.speed[i], w2b.speed[i], "step_both b.speed");
+        }
+
+        // Single-mover step_both runs sequentially on the caller thread without entering live_pool.
+        let (mut w_seq_a, mut w_seq_b) = make_pair();
+        let caller_id = std::thread::current().id();
+        let mut meet_thread = None;
+        let b_before = w_seq_b.at.clone();
+        step_both(4, [true, false], (&mut w_seq_a, &faces_a), (&mut w_seq_b, &faces_b), |_, _| {
+            meet_thread = Some(std::thread::current().id());
+        });
+        assert_eq!(meet_thread, Some(caller_id), "single-mover step_both must stay on caller thread");
+        assert_eq!(w_seq_b.at, b_before, "non-moving car must not step when moves[1] is false");
+
+        // Wreck::skin bit-exact parity (1-thread reference vs live_pool).
+        let (pts1, nrm1) = one.install(|| {
+            let field = w1a.field_here();
+            w1a.skin_with_field(&field)
+        });
+        let (pts2, nrm2) = w2a.skin();
+        assert!(!pts1.is_empty());
+        assert_eq!(pts1.len(), pts2.len());
+        assert_eq!(nrm1.len(), nrm2.len());
+        for (a, b) in pts1.iter().zip(&pts2) {
+            assert_vec3_bits(*a, *b, "skin points");
+        }
+        for (a, b) in nrm1.iter().zip(&nrm2) {
+            assert_vec3_bits(*a, *b, "skin normals");
+        }
+
+        // Wreck::settle bit-exact parity with multiple detached panels.
+        let hood = pat.body(&["hood"]).expect("hood body");
+        let bumper = pat.body(&["bumper"]).expect("bumper body");
+        w1a.tear(hood);
+        w1a.tear(bumper);
+        w2a.tear(hood);
+        w2a.tear(bumper);
+
+        let s1 = one.install(|| w1a.settle_here(true));
+        let s2 = w2a.settle(true);
+        assert!(s1.off.len() >= 2, "expected at least hood and bumper scraps, got {}", s1.off.len());
+        assert_eq!(s1.off.len(), s2.off.len());
+        assert_vec3_bits(s1.at, s2.at, "settled.at");
+        assert_quat_bits(s1.turn, s2.turn, "settled.turn");
+        assert_vec3_bits(s1.speed, s2.speed, "settled.speed");
+        assert_vec3_bits(s1.spin, s2.spin, "settled.spin");
+        assert_vec3_bits(s1.middle, s2.middle, "settled.middle");
+        for (a, b) in w1a.at.iter().zip(&w2a.at) {
+            assert_vec3_bits(*a, *b, "post-settle wreck.at");
+        }
+        for (a, b) in s1.off.iter().zip(&s2.off) {
+            assert_eq!(a.parts, b.parts);
+            assert_eq!(a.bodies, b.bodies);
+            assert_vec3_bits(a.at, b.at, "scrap.at");
+            assert_quat_bits(a.turn, b.turn, "scrap.turn");
+            assert_vec3_bits(a.speed, b.speed, "scrap.speed");
+            assert_vec3_bits(a.spin, b.spin, "scrap.spin");
+            assert_eq!(a.mass.to_bits(), b.mass.to_bits(), "scrap.mass");
+            assert_vec3_bits(a.low, b.low, "scrap.low");
+            assert_vec3_bits(a.high, b.high, "scrap.high");
+            assert_eq!(a.mesh.tris, b.mesh.tris);
+            assert_eq!(a.mesh.points.len(), b.mesh.points.len());
+            assert_eq!(a.mesh.normals.len(), b.mesh.normals.len());
+            for (p1, p2) in a.mesh.points.iter().zip(&b.mesh.points) {
+                assert_vec3_bits(*p1, *p2, "scrap.mesh.points");
+            }
+            for (n1, n2) in a.mesh.normals.iter().zip(&b.mesh.normals) {
+                assert_vec3_bits(*n1, *n2, "scrap.mesh.normals");
+            }
+        }
+    }
+
+    #[test]
+    fn pattern_new_respects_caller_pool() {
+        fn make_asserting_caller_pool() -> (Vec<Piece>, Vec<Fix>) {
+            assert_eq!(
+                std::thread::current().name(),
+                Some("caller-cook-test-0"),
+                "Pattern::new escaped caller-installed Rayon pool"
+            );
+            test_car_parts()
+        }
+
+        let caller = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .thread_name(|idx| format!("caller-cook-test-{idx}"))
+            .build()
+            .expect("build caller pool");
+
+        caller.install(|| {
+            let outer_id = std::thread::current().id();
+            assert_eq!(std::thread::current().name(), Some("caller-cook-test-0"));
+
+            let (inner_id, inner_name, par_names) = in_cook_pool(|| {
+                let id = std::thread::current().id();
+                let name = std::thread::current().name().unwrap_or("").to_owned();
+                let par: Vec<String> = (0..16)
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|_| std::thread::current().name().unwrap_or("").to_owned())
+                    .collect();
+                (id, name, par)
+            });
+
+            assert_eq!(inner_id, outer_id, "in_cook_pool must stay on caller thread");
+            assert_eq!(inner_name, "caller-cook-test-0");
+            assert!(
+                par_names.iter().all(|n| n == "caller-cook-test-0"),
+                "parallel work inside in_cook_pool escaped caller pool: {par_names:?}"
+            );
+
+            let pat = Pattern::new(&test_car(make_asserting_caller_pool));
+            assert!(pat.nodes() > 0);
+            assert_eq!(std::thread::current().id(), outer_id);
+        });
+    }
+
+    #[test]
+    fn dedicated_single_thread_pools_isolate_from_global_rayon_pool() {
+        let caller_id = std::thread::current().id();
+        let global_ids: Vec<std::thread::ThreadId> =
+            rayon::broadcast(|_| std::thread::current().id());
+        assert!(
+            !global_ids.is_empty(),
+            "global Rayon pool should report at least one worker thread"
+        );
+
+        let live_one = build_dedicated_pool(1, "crumple-live")
+            .expect("build dedicated 1-thread live pool");
+        let cook_one = build_dedicated_pool(1, "crumple-cook")
+            .expect("build dedicated 1-thread cook pool");
+
+        let (live_num_threads, live_id, live_nested_id, live_name, live_par_ids) =
+            run_in_live(Some(&live_one), || {
+                let n = rayon::current_num_threads();
+                let id = std::thread::current().id();
+                let nested_id = run_in_live(Some(&live_one), || std::thread::current().id());
+                let name = std::thread::current().name().unwrap_or("").to_owned();
+                let par: Vec<std::thread::ThreadId> = (0..16)
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|_| std::thread::current().id())
+                    .collect();
+                (n, id, nested_id, name, par)
+            });
+        assert_eq!(live_num_threads, 1);
+        assert_eq!(live_name, "crumple-live-0");
+        assert_eq!(live_nested_id, live_id);
+        assert_ne!(live_id, caller_id);
+        assert!(
+            !global_ids.contains(&live_id),
+            "1-thread live pool must not run on a global Rayon worker"
+        );
+        assert!(
+            live_par_ids.iter().all(|&id| id == live_id),
+            "par_iter inside 1-thread live pool escaped dedicated worker"
+        );
+
+        let (cook_num_threads, cook_id, cook_nested_id, cook_name, cook_par_ids) =
+            run_in_cook(Some(&cook_one), || {
+                let n = rayon::current_num_threads();
+                let id = std::thread::current().id();
+                let nested_id = run_in_cook(Some(&cook_one), || std::thread::current().id());
+                let name = std::thread::current().name().unwrap_or("").to_owned();
+                let par: Vec<std::thread::ThreadId> = (0..16)
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|_| std::thread::current().id())
+                    .collect();
+                (n, id, nested_id, name, par)
+            });
+        assert_eq!(cook_num_threads, 1);
+        assert_eq!(cook_name, "crumple-cook-0");
+        assert_eq!(cook_nested_id, cook_id);
+        assert_ne!(cook_id, caller_id);
+        assert!(
+            !global_ids.contains(&cook_id),
+            "1-thread cook pool must not run on a global Rayon worker"
+        );
+        assert!(
+            cook_par_ids.iter().all(|&id| id == cook_id),
+            "par_iter inside 1-thread cook pool escaped dedicated worker"
+        );
+    }
 }

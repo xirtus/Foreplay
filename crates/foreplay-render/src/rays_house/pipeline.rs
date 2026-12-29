@@ -36,7 +36,9 @@ use crate::gpu_scratch::{
     ComputeBinding, FNV1A_64_OFFSET, GpuAllocMetrics, GpuBufferPool, bgl_buffer,
     create_compute_bgl, fnv1a_bytes, fnv1a_mix_u64,
 };
-use crate::gpu_visbuf_3dgs_sr::{ForeplaySrConfig, ForeplaySrUpscaler};
+use crate::gpu_visbuf_3dgs_sr::{
+    ForeplaySrConfig, ForeplaySrPreparedDispatch, ForeplaySrUpscaler,
+};
 use crate::hybrid_rt_gi::{ContactShadowSdfPass, GpuSdfOccluder};
 use crate::lumen_zero::{LumenZeroConfig, RadianceCascadeTier};
 use crate::neural_wavelet_gi::WaveletShCoeff16;
@@ -65,8 +67,9 @@ use super::denoiser::{
 };
 use super::handle_table::{BindingResourceKey, FixedBindingTable, PersistentBindingStats};
 use super::haar_nrc::{
-    HaarNrcEngine, HaarNrcUniforms, NRC_LEVEL_CAPACITY, NrcQueryVertex, NrcTrainingSample,
-    WGSL_HAAR_NRC_INFER_COMPUTE, WGSL_HAAR_NRC_TRAIN_COMPUTE, pack_mlp_fp16,
+    HaarNrcEngine, HaarNrcUniforms, NRC_LEVEL_CAPACITY, NRC_PACKED_FP16_WORDS, NRC_TOTAL_PARAMS,
+    NrcQueryVertex, NrcTrainingSample, WGSL_HAAR_NRC_INFER_COMPUTE,
+    WGSL_HAAR_NRC_TRAIN_PARALLEL_COMPUTE, pack_mlp_fp16,
 };
 use super::sun_nrc::{
     SUN_NRC_GPU_DEFAULT_MAX_QUERIES, SunNrcCache, SunNrcGpuRunner, SunNrcGpuTestSnapshot,
@@ -110,6 +113,19 @@ struct RayQueryInstanceMeta {
 // ============================================================================
 // Public Telemetry & Step Output
 // ============================================================================
+
+/// Per-frame pass-fusion telemetry recorded by [`RayPipeline::execute_pre_tonemap`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RayPipelinePassFusionStats {
+    /// Number of `wgpu::CommandEncoder`s created for the main pre-tonemap frame (`1`).
+    pub command_encoders: u32,
+    /// Number of `wgpu::ComputePass`es opened (`1` in production when `gpu_marks` is off).
+    pub compute_passes: u32,
+    /// Total compute dispatches encoded across all active Rays House stages.
+    pub dispatches: u32,
+    /// Number of `wgpu::Queue::submit` calls issued for the main pre-tonemap frame (`1`).
+    pub queue_submits: u32,
+}
 
 /// Result emitted by [`RayPipeline::execute_pre_tonemap`] for [`UnifiedRenderFrameOutput`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -2466,7 +2482,9 @@ struct RayPipelineGpuShaders {
     m3_shade_cwbvh8: wgpu::ComputePipeline,
     m3_shade_rq: Option<wgpu::ComputePipeline>,
     nrc_prep: wgpu::ComputePipeline,
-    nrc_train: wgpu::ComputePipeline,
+    nrc_train_grad: wgpu::ComputePipeline,
+    nrc_train_hash: wgpu::ComputePipeline,
+    nrc_train_sgd: wgpu::ComputePipeline,
     nrc_infer: wgpu::ComputePipeline,
     copy_vec4: wgpu::ComputePipeline,
     /// The arrayed (original) inference shader, kept for A/B checks.
@@ -2744,6 +2762,7 @@ impl RayPipelineGpuShaders {
                 CB::StorageRw,
                 CB::StorageRw,
                 CB::StorageRw,
+                CB::StorageRw,
             ],
         );
         let nrc_infer_bgl = create_compute_bgl(
@@ -2941,7 +2960,28 @@ impl RayPipelineGpuShaders {
             &nrc_prep_bgl,
             &format!("{common}\n{WGSL_PIPE_PREP_NRC_QUERIES}"),
         );
-        let nrc_train = make_pipe("rh_nrc_train", &nrc_train_bgl, WGSL_HAAR_NRC_TRAIN_COMPUTE);
+        let nrc_train_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rh_nrc_train_parallel"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_HAAR_NRC_TRAIN_PARALLEL_COMPUTE.into()),
+        });
+        let nrc_train_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("rh_nrc_train_parallel_pl"),
+            bind_group_layouts: &[Some(&nrc_train_bgl)],
+            immediate_size: 0,
+        });
+        let make_nrc_train = |label: &str, entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&nrc_train_pl),
+                module: &nrc_train_mod,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let nrc_train_grad = make_nrc_train("rh_nrc_train_grad", "cs_grad_accum");
+        let nrc_train_hash = make_nrc_train("rh_nrc_train_hash", "cs_hash_update");
+        let nrc_train_sgd = make_nrc_train("rh_nrc_train_sgd", "cs_sgd_pack");
         let nrc_infer = make_pipe(
             "rh_nrc_infer",
             &nrc_infer_bgl,
@@ -3095,7 +3135,9 @@ impl RayPipelineGpuShaders {
             m3_shade_cwbvh8,
             m3_shade_rq,
             nrc_prep,
-            nrc_train,
+            nrc_train_grad,
+            nrc_train_hash,
+            nrc_train_sgd,
             nrc_infer,
             copy_vec4,
             nrc_infer_arrayed,
@@ -3704,13 +3746,570 @@ impl MicroSssPipeState {
     }
 }
 
-/// Write a Rays House GPU timestamp mark when marks are switched on.
-macro_rules! rh_mark {
-    ($self:ident, $enc:ident, $name:expr) => {
-        if let Some(m) = $self.gpu_marks.as_mut() {
-            m.mark(&mut $enc, $name);
+#[derive(Clone, Copy, Debug)]
+struct LightTreePreparedBuild {
+    leaf_cap: usize,
+    levels_count: u32,
+    ubo_align: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SunNrcFramePlan {
+    sample_count: u32,
+    effective_query_count: u32,
+    blend_weight: f32,
+    train_read_idx: usize,
+    infer_read_idx: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FusedFramePlan {
+    tw: u32,
+    th: u32,
+    wg_x: u32,
+    wg_y: u32,
+    full_wg_x: u32,
+    full_wg_y: u32,
+    trace_pixels: usize,
+    nrc_samp_count: usize,
+    surf_bytes: u64,
+    even: bool,
+    use_rq: bool,
+    enable_restir_di: bool,
+    enable_rt_shadows: bool,
+    enable_haar_nrc: bool,
+    enable_foreplay_denoiser: bool,
+    gi_active: bool,
+    need_den: bool,
+    need_prev_surf: bool,
+    use_full_prev: bool,
+    sun_bake_on: bool,
+    has_relight_splats: bool,
+    has_occluders: bool,
+    micro_sss_active: bool,
+    light_tree_build: Option<LightTreePreparedBuild>,
+    sun_nrc_plan: Option<SunNrcFramePlan>,
+    sr_prepared: Option<ForeplaySrPreparedDispatch>,
+    blit_bg_key: Option<&'static str>,
+}
+
+struct FusedFrameRefs<'a> {
+    shaders: &'a RayPipelineGpuShaders,
+    pool: &'a GpuBufferPool,
+    causal_matsynth: &'a CausalMatsynthPipeline,
+    static_sun: &'a super::sun_time_bake::StaticSunTier,
+    sun_nrc_state: Option<&'a SunNrcPipeState>,
+    radiance_cascade: Option<&'a RadianceCascadeTier>,
+    rc_ext_bg: Option<&'a wgpu::BindGroup>,
+    contact_shadow: Option<&'a ContactShadowSdfPass>,
+    cs_ext_bg: Option<&'a wgpu::BindGroup>,
+    micro_sss_state: Option<&'a MicroSssPipeState>,
+    sr_upscaler: Option<&'a ForeplaySrUpscaler>,
+    shader_choice: RayShaderChoice,
+}
+
+#[derive(Default)]
+struct FusedFrameTimings {
+    rt_shadow_pass_ms: f64,
+    rt_gi_pass_ms: f64,
+    denoiser_encode_ms: f64,
+    sun_nrc_ms: f64,
+    micro_sss_ms: f64,
+}
+
+/// Cursor multiplexing the entire Rays House frame into **one** `wgpu::ComputePass` in production
+/// (`gpu_marks == None`), or scoped per-stage `ComputePass`es interleaved with
+/// `RayGpuMarks::mark(&mut enc, slot)` when GPU timestamp profiling is enabled.
+enum FusedPassHost<'a> {
+    Single {
+        pass: wgpu::ComputePass<'a>,
+        dispatches: &'a mut u32,
+    },
+    Marked {
+        enc: &'a mut wgpu::CommandEncoder,
+        marks: &'a mut super::gpu_marks::RayGpuMarks,
+        compute_passes: &'a mut u32,
+        dispatches: &'a mut u32,
+    },
+}
+
+impl<'a> FusedPassHost<'a> {
+    #[inline]
+    fn run_stage<F>(&mut self, label: &'static str, f: F)
+    where
+        F: for<'p, 'q> FnOnce(&'p mut wgpu::ComputePass<'q>, &'p mut u32),
+    {
+        match self {
+            Self::Single { pass, dispatches } => {
+                f(pass, *dispatches);
+            }
+            Self::Marked {
+                enc,
+                compute_passes,
+                dispatches,
+                ..
+            } => {
+                **compute_passes += 1;
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some(label),
+                    timestamp_writes: None,
+                });
+                f(&mut pass, *dispatches);
+            }
         }
-    };
+    }
+
+    #[inline]
+    fn mark(&mut self, name: &'static str) {
+        if let Self::Marked { enc, marks, .. } = self {
+            marks.mark(enc, name);
+        }
+    }
+}
+
+fn encode_rays_house_frame_stages(
+    host: &mut FusedPassHost<'_>,
+    refs: &FusedFrameRefs<'_>,
+    plan: &FusedFramePlan,
+    timings: &mut FusedFrameTimings,
+) {
+    let shaders = refs.shaders;
+    let pool = refs.pool;
+
+    // 0. Optional GPU LightTree build fused ahead of M2 consumers
+    if let Some(lt) = plan.light_tree_build {
+        host.run_stage("rh_light_tree_build_pass", |pass, dispatches| {
+            pass.set_pipeline(&shaders.light_leaves);
+            pass.set_bind_group(0, pool.bind_group("bg_rh_lt_leaves"), &[]);
+            let (wx, wy) = compute_2d_dispatch_dims(lt.leaf_cap as u32, 64);
+            pass.dispatch_workgroups(wx, wy, 1);
+            *dispatches += 1;
+
+            let levels_bg = pool.bind_group("bg_rh_lt_levels");
+            pass.set_pipeline(&shaders.light_levels);
+            for (i, d) in (0..lt.levels_count).rev().enumerate() {
+                let level_len = 1u32 << d;
+                pass.set_bind_group(0, levels_bg, &[(i * lt.ubo_align) as u32]);
+                let (lwx, lwy) = compute_2d_dispatch_dims(level_len, 64);
+                pass.dispatch_workgroups(lwx, lwy, 1);
+                *dispatches += 1;
+            }
+        });
+        host.mark("light_tree");
+    }
+
+    // 1. Prep + MatSynth Eval + Guide + M1/M2 Direct RT + RelightSplat Direct
+    let t_shadow = Instant::now();
+    host.run_stage("rh_prep_guide_pass", |pass, dispatches| {
+        if plan.use_rq {
+            pass.set_pipeline(shaders.prep_rq.as_ref().unwrap());
+            pass.set_bind_group(0, pool.bind_group("bg_rh_prep_rq"), &[]);
+        } else {
+            pass.set_pipeline(&shaders.prep_cwbvh8);
+            pass.set_bind_group(0, pool.bind_group("bg_rh_prep_cwbvh8"), &[]);
+        }
+        pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+        *dispatches += 1;
+    });
+    host.mark("prep_primary");
+
+    if refs.causal_matsynth.is_active() {
+        host.run_stage("cm_eval_pass", |pass, dispatches| {
+            if refs
+                .causal_matsynth
+                .encode_eval_into_pass(pass, pool, plan.tw, plan.th)
+            {
+                *dispatches += 1;
+            }
+        });
+        host.mark("matsynth_eval");
+    }
+
+    if plan.need_den {
+        host.run_stage("rh_guide_pass", |pass, dispatches| {
+            pass.set_pipeline(&shaders.build_guide);
+            pass.set_bind_group(0, pool.bind_group("bg_rh_guide"), &[]);
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("guide");
+    }
+
+    if plan.enable_restir_di {
+        let bg_init_key = if plan.even {
+            "bg_rh_m2_init_a"
+        } else {
+            "bg_rh_m2_init_b"
+        };
+        let bg_vis_key = if plan.use_rq {
+            if plan.even {
+                "bg_rh_m2_vis_rq_a"
+            } else {
+                "bg_rh_m2_vis_rq_b"
+            }
+        } else if plan.even {
+            "bg_rh_m2_vis_cwbvh8_a"
+        } else {
+            "bg_rh_m2_vis_cwbvh8_b"
+        };
+        let bg_spat_key = if plan.even {
+            "bg_rh_m2_spat_a"
+        } else {
+            "bg_rh_m2_spat_b"
+        };
+        if plan.sun_bake_on {
+            host.run_stage("rh_static_sun_prepass", |pass, dispatches| {
+                if refs.static_sun.encode_into_pass(pass, pool, plan.tw, plan.th) {
+                    *dispatches += 1;
+                }
+            });
+            host.mark("sun_prepass");
+        }
+        host.run_stage("rh_m2_restir_di_pass", |pass, dispatches| {
+            pass.set_pipeline(if plan.use_full_prev {
+                &shaders.m2_init
+            } else {
+                &shaders.m2_init_packed
+            });
+            pass.set_bind_group(0, pool.bind_group(bg_init_key), &[]);
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("m2_init");
+        host.run_stage("rh_m2_vis_pass", |pass, dispatches| {
+            if plan.use_rq {
+                pass.set_pipeline(shaders.m2_vis_rq.as_ref().unwrap());
+            } else {
+                pass.set_pipeline(&shaders.m2_vis_cwbvh8);
+            }
+            pass.set_bind_group(0, pool.bind_group(bg_vis_key), &[]);
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("m2_visibility");
+        host.run_stage("rh_m2_spatial_pass", |pass, dispatches| {
+            pass.set_pipeline(&shaders.m2_spatial);
+            pass.set_bind_group(0, pool.bind_group(bg_spat_key), &[]);
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("m2_spatial_shade");
+    } else if plan.enable_rt_shadows {
+        if plan.sun_bake_on {
+            host.run_stage("rh_static_sun_prepass", |pass, dispatches| {
+                if refs.static_sun.encode_into_pass(pass, pool, plan.tw, plan.th) {
+                    *dispatches += 1;
+                }
+            });
+            host.mark("sun_prepass");
+        }
+        host.run_stage("rh_m1_rt_shadows_pass", |pass, dispatches| {
+            if plan.use_rq {
+                pass.set_pipeline(shaders.m1_rq.as_ref().unwrap());
+                pass.set_bind_group(0, pool.bind_group("bg_rh_m1_rq"), &[]);
+            } else {
+                pass.set_pipeline(&shaders.m1_cwbvh8);
+                pass.set_bind_group(0, pool.bind_group("bg_rh_m1_cwbvh8"), &[]);
+            }
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("m1_shadows");
+    } else {
+        host.run_stage("rh_seed_denoiser_pass", |pass, dispatches| {
+            pass.set_pipeline(&shaders.seed_hdr);
+            pass.set_bind_group(0, pool.bind_group("bg_rh_seed_hdr"), &[]);
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+    }
+
+    if plan.has_relight_splats {
+        host.run_stage("rh_relight_splat_direct_pass", |pass, dispatches| {
+            pass.set_pipeline(&shaders.relight_splat_direct);
+            pass.set_bind_group(0, pool.bind_group("bg_rh_splat_direct"), &[]);
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("splat_direct");
+    }
+
+    if plan.enable_rt_shadows || plan.enable_restir_di {
+        timings.rt_shadow_pass_ms = (t_shadow.elapsed().as_secs_f64() * 1000.0).max(1e-6);
+    }
+
+    // 2. Milestone 3: 1-Bounce RT GI + ReSTIR PG + Haar-NRC + Sun-NRC + RadianceCascade + ContactShadow
+    if plan.gi_active {
+        let t_gi = Instant::now();
+        host.run_stage("rh_m3_bounce_pass", |pass, dispatches| {
+            if plan.use_rq {
+                pass.set_pipeline(shaders.m3_bounce_rq.as_ref().unwrap());
+                pass.set_bind_group(0, pool.bind_group("bg_rh_m3_bounce_rq"), &[]);
+            } else {
+                pass.set_pipeline(&shaders.m3_bounce_cwbvh8);
+                pass.set_bind_group(0, pool.bind_group("bg_rh_m3_bounce_cwbvh8"), &[]);
+            }
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("m3_bounce_trace");
+
+        host.run_stage("rh_m3_shade_pass", |pass, dispatches| {
+            if plan.use_rq {
+                pass.set_pipeline(shaders.m3_shade_rq.as_ref().unwrap());
+                pass.set_bind_group(0, pool.bind_group("bg_rh_m3_shade_rq"), &[]);
+            } else {
+                pass.set_pipeline(&shaders.m3_shade_cwbvh8);
+                pass.set_bind_group(0, pool.bind_group("bg_rh_m3_shade_cwbvh8"), &[]);
+            }
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("m3_bounce_shade");
+
+        if plan.enable_haar_nrc {
+            let (n_wx, n_wy) = compute_2d_dispatch_dims(plan.trace_pixels as u32, 64);
+            let samp_wg = (plan.nrc_samp_count as u32).div_ceil(64).max(1);
+            let pack_wg = (NRC_PACKED_FP16_WORDS as u32).div_ceil(64);
+            host.run_stage("rh_m3_haar_nrc_prep_pass", |pass, dispatches| {
+                pass.set_pipeline(&shaders.nrc_prep);
+                pass.set_bind_group(0, pool.bind_group("bg_rh_nrc_prep"), &[]);
+                pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+                *dispatches += 1;
+            });
+            host.mark("nrc_prep");
+
+            host.run_stage("rh_m3_haar_nrc_train_pass", |pass, dispatches| {
+                let train_bg = pool.bind_group("bg_rh_nrc_train");
+                pass.set_pipeline(&shaders.nrc_train_grad);
+                pass.set_bind_group(0, train_bg, &[]);
+                pass.dispatch_workgroups(samp_wg, 1, 1);
+
+                pass.set_pipeline(&shaders.nrc_train_hash);
+                pass.set_bind_group(0, train_bg, &[]);
+                pass.dispatch_workgroups(4, 1, 1);
+
+                pass.set_pipeline(&shaders.nrc_train_sgd);
+                pass.set_bind_group(0, train_bg, &[]);
+                pass.dispatch_workgroups(pack_wg, 1, 1);
+                *dispatches += 3;
+            });
+            host.mark("nrc_train");
+
+            host.run_stage("rh_m3_haar_nrc_infer_pass", |pass, dispatches| {
+                pass.set_pipeline(match refs.shader_choice.nrc_infer {
+                    NrcInferShader::Arrayed => &shaders.nrc_infer_arrayed,
+                    NrcInferShader::Unrolled => &shaders.nrc_infer,
+                    NrcInferShader::UnrolledVec4 => &shaders.nrc_infer_vec4,
+                });
+                pass.set_bind_group(0, pool.bind_group("bg_rh_nrc_infer"), &[]);
+                pass.dispatch_workgroups(n_wx, n_wy, 1);
+                *dispatches += 1;
+            });
+            host.mark("nrc_infer");
+        }
+
+        if let (Some(sn_plan), Some(st)) = (plan.sun_nrc_plan, refs.sun_nrc_state) {
+            let t_sn_enc = Instant::now();
+            host.run_stage("rh_sun_nrc_pass", |pass, dispatches| {
+                pass.set_pipeline(&st.prep_pipe);
+                pass.set_bind_group(0, st.prep_bg.as_ref().unwrap(), &[]);
+                pass.dispatch_workgroups(
+                    sn_plan
+                        .sample_count
+                        .max(sn_plan.effective_query_count)
+                        .div_ceil(64)
+                        .max(1),
+                    1,
+                    1,
+                );
+                *dispatches += 1;
+
+                if sn_plan.sample_count > 0 {
+                    st.runner.encode_train_step_into_pass(
+                        pass,
+                        sn_plan.train_read_idx,
+                        sn_plan.sample_count,
+                    );
+                    *dispatches += 4;
+                }
+                if sn_plan.blend_weight > 0.0 {
+                    st.runner.encode_infer_into_pass(
+                        pass,
+                        sn_plan.infer_read_idx,
+                        sn_plan.effective_query_count,
+                    );
+                    *dispatches += 1;
+
+                    pass.set_pipeline(&st.blend_pipe);
+                    pass.set_bind_group(0, st.blend_bg.as_ref().unwrap(), &[]);
+                    pass.dispatch_workgroups(plan.tw.div_ceil(8), plan.th.div_ceil(8), 1);
+                    *dispatches += 1;
+                }
+            });
+            host.mark("sun_nrc");
+            timings.sun_nrc_ms += t_sn_enc.elapsed().as_secs_f64() * 1000.0;
+        }
+
+        if let (Some(rc), Some(rc_bg)) = (refs.radiance_cascade, refs.rc_ext_bg) {
+            host.run_stage("cs_radiance_cascade_tier_pass", |pass, dispatches| {
+                rc.encode_bound_packed_into_pass(pass, rc_bg, plan.tw, plan.th);
+                *dispatches += 1;
+            });
+            host.mark("radiance_cascade");
+        }
+
+        if plan.has_occluders
+            && let (Some(cs_pass), Some(cs_bg)) = (refs.contact_shadow, refs.cs_ext_bg)
+        {
+            host.run_stage("cs_contact_shadow_sdf_pass", |pass, dispatches| {
+                cs_pass.encode_bound_packed_into_pass(pass, cs_bg, plan.tw, plan.th);
+                *dispatches += 1;
+            });
+            host.mark("contact_shadows");
+        }
+
+        if plan.has_relight_splats {
+            host.run_stage("rh_relight_splat_bounce_pass", |pass, dispatches| {
+                pass.set_pipeline(&shaders.relight_splat_bounce);
+                pass.set_bind_group(0, pool.bind_group("bg_rh_splat_bounce"), &[]);
+                pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+                *dispatches += 1;
+            });
+            host.mark("splat_bounce");
+        }
+
+        host.run_stage("rh_m3_combine_gi_pass", |pass, dispatches| {
+            pass.set_pipeline(&shaders.combine_gi);
+            pass.set_bind_group(0, pool.bind_group("bg_rh_combine_gi"), &[]);
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("combine_gi");
+        timings.rt_gi_pass_ms = (t_gi.elapsed().as_secs_f64() * 1000.0).max(1e-6);
+    }
+
+    // 3. MatSynth Shade + ForeplayDenoiser + Resolve + MicroSSS + Feedback + PrevSurf + ForeplaySR + Blit
+    let t_den = Instant::now();
+    if refs.causal_matsynth.is_active() {
+        host.run_stage("cm_shade_pass", |pass, dispatches| {
+            if refs
+                .causal_matsynth
+                .encode_shade_into_pass(pass, pool, plan.tw, plan.th)
+            {
+                *dispatches += 1;
+            }
+        });
+        host.mark("matsynth_shade");
+    }
+
+    if plan.enable_foreplay_denoiser {
+        let bg_dt = if plan.even {
+            "bg_rh_den_temp_a"
+        } else {
+            "bg_rh_den_temp_b"
+        };
+        let bg_du = if plan.even {
+            "bg_rh_den_unet_a"
+        } else {
+            "bg_rh_den_unet_b"
+        };
+        host.run_stage("rh_foreplay_denoiser_pass", |pass, dispatches| {
+            pass.set_pipeline(&shaders.denoiser_temp);
+            pass.set_bind_group(0, pool.bind_group(bg_dt), &[]);
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("denoiser_temporal");
+
+        host.run_stage("rh_foreplay_denoiser_unet_pass", |pass, dispatches| {
+            pass.set_pipeline(if refs.shader_choice.denoiser_unet_unrolled {
+                &shaders.denoiser_unet_unrolled
+            } else {
+                &shaders.denoiser_unet
+            });
+            pass.set_bind_group(0, pool.bind_group(bg_du), &[]);
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("denoiser_unet");
+    }
+
+    host.run_stage("rh_resolve_trace_hdr_pass", |pass, dispatches| {
+        pass.set_pipeline(&shaders.resolve_hdr);
+        pass.set_bind_group(0, pool.bind_group("bg_rh_resolve_hdr"), &[]);
+        pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+        *dispatches += 1;
+    });
+    host.mark("resolve_trace_hdr");
+
+    if plan.micro_sss_active
+        && let Some(st) = refs.micro_sss_state
+    {
+        let t_sss_enc = Instant::now();
+        host.run_stage("rh_micro_sss_pass", |pass, dispatches| {
+            pass.set_pipeline(&st.pipeline);
+            pass.set_bind_group(0, st.bind_group.as_ref().expect("bg_rh_micro_sss"), &[]);
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("micro_sss");
+        timings.micro_sss_ms += t_sss_enc.elapsed().as_secs_f64() * 1000.0;
+    }
+
+    if refs.causal_matsynth.needs_radiative_feedback() {
+        host.run_stage("cm_radiative_feedback_pass", |pass, dispatches| {
+            *dispatches += refs
+                .causal_matsynth
+                .encode_radiative_feedback_into_pass(pass, pool, plan.tw, plan.th);
+        });
+        host.mark("matsynth_feedback");
+    }
+
+    if plan.need_prev_surf && !plan.use_full_prev {
+        host.run_stage("rh_pack_prev_surf_pass", |pass, dispatches| {
+            pass.set_pipeline(&shaders.pack_prev_surf);
+            pass.set_bind_group(0, pool.bind_group("bg_rh_pack_prev_surf"), &[]);
+            pass.dispatch_workgroups(plan.wg_x, plan.wg_y, 1);
+            *dispatches += 1;
+        });
+        host.mark("copy_prev_surface");
+    } else if plan.need_prev_surf {
+        let (cx, cy) = compute_2d_dispatch_dims((plan.surf_bytes / 16) as u32, 256);
+        host.run_stage("rh_copy_prev_surf_pass", |pass, dispatches| {
+            pass.set_pipeline(&shaders.copy_vec4);
+            pass.set_bind_group(0, pool.bind_group("bg_rh_copy_prev_surf"), &[]);
+            pass.dispatch_workgroups(cx, cy, 1);
+            *dispatches += 1;
+        });
+        host.mark("copy_prev_surface");
+    }
+
+    if let (Some(sr_prep), Some(sr)) = (plan.sr_prepared, refs.sr_upscaler) {
+        host.run_stage("rh_foreplay_sr_pass", |pass, dispatches| {
+            sr.encode_prepared_into_pass(pass, sr_prep);
+            *dispatches += 2;
+        });
+        host.mark("upscale_sr_and_gap");
+    }
+
+    host.run_stage("rh_blit_final_pass", |pass, dispatches| {
+        pass.set_pipeline(&shaders.blit_final);
+        if let Some(blit_key) = plan.blit_bg_key {
+            pass.set_bind_group(0, pool.bind_group(blit_key), &[]);
+        } else {
+            let sss_bg = refs
+                .micro_sss_state
+                .and_then(|s| s.blit_direct_bg.as_ref())
+                .expect("bg_rh_blit_direct_sss");
+            pass.set_bind_group(0, sss_bg, &[]);
+        }
+        pass.dispatch_workgroups(plan.full_wg_x, plan.full_wg_y, 1);
+        *dispatches += 1;
+    });
+    host.mark("blit_final");
+
+    timings.denoiser_encode_ms = t_den.elapsed().as_secs_f64() * 1000.0;
 }
 
 #[derive(Debug)]
@@ -3718,12 +4317,15 @@ pub struct RayPipeline {
     contract: GpuSceneContract,
     shaders: Option<Arc<RayPipelineGpuShaders>>,
     pool: GpuBufferPool,
-    // Incremental scene sync state
+    // Incremental scene sync state (O(1) key lookup + zero steady-state scratch allocations)
     mesh_by_hash: HashMap<u64, MeshId>,
     mat_by_hash: HashMap<u64, MaterialId>,
-    draw_instance_ids: Vec<(u64, InstanceId)>,
+    draw_instance_map: HashMap<u64, InstanceId>,
+    scratch_desired_instances: HashMap<u64, InstanceId>,
     mm_instance_ids: Vec<Vec<InstanceId>>,
     light_ids: Vec<(LightId, RaysHouseLight)>,
+    scratch_combustion_lights: Vec<RaysHouseLight>,
+    scratch_sdf_occs: Vec<GpuSdfOccluder>,
     last_synced_versions: SceneDirtyState,
     last_synced_rq_versions: SceneDirtyState,
     cached_snapshot: GpuSceneSnapshot,
@@ -3799,6 +4401,7 @@ pub struct RayPipeline {
     rc_dummy_initialized: bool,
     scene_placeholders_initialized: bool,
     nrc_uniforms_ready: bool,
+    last_fusion_stats: RayPipelinePassFusionStats,
 }
 
 impl Default for RayPipeline {
@@ -3817,9 +4420,12 @@ impl RayPipeline {
             pool: GpuBufferPool::new(),
             mesh_by_hash: HashMap::new(),
             mat_by_hash: HashMap::new(),
-            draw_instance_ids: Vec::new(),
+            draw_instance_map: HashMap::new(),
+            scratch_desired_instances: HashMap::new(),
             mm_instance_ids: Vec::new(),
             light_ids: Vec::new(),
+            scratch_combustion_lights: Vec::new(),
+            scratch_sdf_occs: Vec::new(),
             last_synced_versions: SceneDirtyState::default(),
             last_synced_rq_versions: SceneDirtyState::default(),
             cached_snapshot: GpuSceneSnapshot::default(),
@@ -3879,7 +4485,16 @@ impl RayPipeline {
             rc_dummy_initialized: false,
             scene_placeholders_initialized: false,
             nrc_uniforms_ready: false,
+            last_fusion_stats: RayPipelinePassFusionStats::default(),
         }
+    }
+
+    /// Pass-fusion telemetry (command encoders, compute passes, dispatches, queue submits)
+    /// recorded on the most recent [`Self::execute_pre_tonemap`] frame.
+    #[inline]
+    #[must_use]
+    pub const fn last_frame_fusion_stats(&self) -> RayPipelinePassFusionStats {
+        self.last_fusion_stats
     }
 
     /// Borrow the underlying incremental [`GpuSceneContract`].
@@ -4491,8 +5106,7 @@ impl RayPipeline {
     /// `input.multimeshes`, and `input.lights` into [`GpuSceneContract`] preserving
     /// `StructureVersion` vs `TransformVersion` and [`LightRemap`] continuity.
     pub fn sync_scene_from_unified(&mut self, input: &UnifiedRenderFrameInput) -> SceneDirtyState {
-        let mut desired_instances: Vec<(u64, InstanceId)> =
-            Vec::with_capacity(input.draw_items.len());
+        self.scratch_desired_instances.clear();
         let mut any_moving_caster = false;
         let mut any_sun_dynamic = false;
         let sun_active = self.static_sun.is_active();
@@ -4575,12 +5189,9 @@ impl RayPipeline {
             let moved_from_extra = extra
                 .prev_model_matrix
                 .is_some_and(|pm| pm != item.model_matrix);
-            let prev_l2w = self
-                .draw_instance_ids
-                .iter()
-                .find(|&&(k, _)| k == stable_key)
-                .and_then(|&(_, id)| self.contract.instance(id))
-                .map(|e| e.local_to_world);
+            let existing = self.draw_instance_map.get(&stable_key).copied();
+            let prev_entry = existing.and_then(|id| self.contract.instance(id)).cloned();
+            let prev_l2w = prev_entry.as_ref().map(|e| e.local_to_world);
             if sun_active && (flags & INSTANCE_FLAG_LEANS) == 0 {
                 let moved = moved_from_extra
                     || prev_l2w.is_some_and(|m| m != item.model_matrix)
@@ -4596,16 +5207,8 @@ impl RayPipeline {
                     any_sun_dynamic = true;
                 }
             }
-            let existing = self
-                .draw_instance_ids
-                .iter()
-                .find(|&&(k, _)| k == stable_key)
-                .map(|&(_, id)| id);
             if let Some(inst_id) = existing {
-                let prev_entry = self.contract.instance(inst_id).cloned();
-                let moved_since_prev = prev_entry
-                    .as_ref()
-                    .is_some_and(|e| e.local_to_world != item.model_matrix);
+                let moved_since_prev = prev_l2w.is_some_and(|m| m != item.model_matrix);
                 if (moved_from_extra || moved_since_prev) && (flags & INSTANCE_FLAG_LEANS) == 0 {
                     flags |= GPU_INSTANCE_MOVING_CASTER;
                     any_moving_caster = true;
@@ -4629,7 +5232,11 @@ impl RayPipeline {
                         flags,
                     );
                 }
-                desired_instances.push((stable_key, inst_id));
+                if let Some(prev_id) = self.scratch_desired_instances.insert(stable_key, inst_id)
+                    && prev_id != inst_id
+                {
+                    self.contract.remove_instance(prev_id);
+                }
             } else {
                 if (moved_from_extra || (flags & GPU_INSTANCE_MOVING_CASTER) != 0)
                     && (flags & INSTANCE_FLAG_LEANS) == 0
@@ -4640,23 +5247,40 @@ impl RayPipeline {
                 let inst_id = self.contract.alloc_instance_id();
                 self.contract
                     .upsert_instance(inst_id, mesh_id, mat_id, item.model_matrix, flags);
-                desired_instances.push((stable_key, inst_id));
+                if let Some(prev_id) = self.scratch_desired_instances.insert(stable_key, inst_id)
+                    && prev_id != inst_id
+                {
+                    self.contract.remove_instance(prev_id);
+                }
             }
         }
 
-        // Remove draw instances that disappeared
-        for &(old_key, old_id) in &self.draw_instance_ids {
-            if !desired_instances.iter().any(|&(k, _)| k == old_key) {
+        // Remove draw instances that disappeared (O(N) via HashMap lookup)
+        for (&old_key, &old_id) in &self.draw_instance_map {
+            if !self.scratch_desired_instances.contains_key(&old_key) {
                 self.contract.remove_instance(old_id);
             }
         }
-        self.draw_instance_ids = desired_instances;
+        std::mem::swap(&mut self.draw_instance_map, &mut self.scratch_desired_instances);
+        self.scratch_desired_instances.clear();
 
-        // MultiMesh instances sync
-        let mut new_mm_ids: Vec<Vec<InstanceId>> = Vec::with_capacity(input.multimeshes.len());
+        // MultiMesh instances sync (in-place reuse -> 0 steady-state Vec allocations)
+        if self.mm_instance_ids.len() > input.multimeshes.len() {
+            for old_vec in self.mm_instance_ids.drain(input.multimeshes.len()..) {
+                for old_id in old_vec {
+                    self.contract.remove_instance(old_id);
+                }
+            }
+        }
+        if self.mm_instance_ids.len() < input.multimeshes.len() {
+            self.mm_instance_ids
+                .resize_with(input.multimeshes.len(), Vec::new);
+        }
         for (mm_idx, mm_draw) in input.multimeshes.iter().enumerate() {
             if mm_draw.vertices.is_empty() || mm_draw.indices.len() < 3 {
-                new_mm_ids.push(Vec::new());
+                for old_id in self.mm_instance_ids[mm_idx].drain(..) {
+                    self.contract.remove_instance(old_id);
+                }
                 continue;
             }
             let mut m_hash = FNV1A_64_OFFSET;
@@ -4686,13 +5310,13 @@ impl RayPipeline {
                     id
                 }
             };
-            let prev_ids = self
-                .mm_instance_ids
-                .get(mm_idx)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
             let insts = mm_draw.multimesh.instances();
-            let mut cur_ids = Vec::with_capacity(insts.len());
+            let cur_ids = &mut self.mm_instance_ids[mm_idx];
+            if cur_ids.len() > insts.len() {
+                for old_id in cur_ids.drain(insts.len()..) {
+                    self.contract.remove_instance(old_id);
+                }
+            }
             for (ii, inst) in insts.iter().enumerate() {
                 let xf = Mat4::from_cols_array_2d(&[
                     [
@@ -4749,7 +5373,7 @@ impl RayPipeline {
                         id
                     }
                 };
-                if let Some(&id) = prev_ids.get(ii) {
+                if let Some(&id) = cur_ids.get(ii) {
                     if self
                         .contract
                         .instance(id)
@@ -4760,7 +5384,6 @@ impl RayPipeline {
                         self.contract
                             .upsert_instance(id, mesh_id, mat_id, xf, INSTANCE_FLAG_NONE);
                     }
-                    cur_ids.push(id);
                 } else {
                     let id = self.contract.alloc_instance_id();
                     self.contract
@@ -4768,41 +5391,27 @@ impl RayPipeline {
                     cur_ids.push(id);
                 }
             }
-            for &old_id in prev_ids.iter().skip(insts.len()) {
-                self.contract.remove_instance(old_id);
-            }
-            new_mm_ids.push(cur_ids);
         }
-        for old_vec in self.mm_instance_ids.iter().skip(input.multimeshes.len()) {
-            for &old_id in old_vec {
-                self.contract.remove_instance(old_id);
-            }
-        }
-        self.mm_instance_ids = new_mm_ids;
 
-        // Incremental Light sync preserving LightRemap continuity across additions/deletions
-        let desired_lights: Vec<RaysHouseLight> =
-            input.lights.iter().map(clustered_to_rays_light).collect();
-        let mut new_light_ids: Vec<(LightId, RaysHouseLight)> =
-            Vec::with_capacity(desired_lights.len());
-        let mut removed_any = false;
-        if self.light_ids.len() > desired_lights.len() {
-            for &(old_lid, _) in self.light_ids.iter().skip(desired_lights.len()) {
+        // Incremental Light sync in place preserving LightRemap continuity (0 steady-state allocs)
+        if self.light_ids.len() > input.lights.len() {
+            for &(old_lid, _) in self.light_ids.iter().skip(input.lights.len()) {
                 self.contract.remove_light(old_lid);
-                removed_any = true;
             }
+            self.light_ids.truncate(input.lights.len());
         }
-        for (li, &rl) in desired_lights.iter().enumerate() {
-            if let Some(&(lid, prev_rl)) = self.light_ids.get(li) {
-                if prev_rl != rl {
+        for (li, src_l) in input.lights.iter().enumerate() {
+            let rl = clustered_to_rays_light(src_l);
+            if let Some(&mut (lid, ref mut prev_rl)) = self.light_ids.get_mut(li) {
+                if *prev_rl != rl {
                     self.contract.upsert_light(ContractLightEntry {
                         id: lid,
                         light: rl,
                         tri_vertices: None,
                         source_instance: None,
                     });
+                    *prev_rl = rl;
                 }
-                new_light_ids.push((lid, rl));
             } else {
                 let lid = self.contract.alloc_light_id();
                 self.contract.upsert_light(ContractLightEntry {
@@ -4811,33 +5420,32 @@ impl RayPipeline {
                     tri_vertices: None,
                     source_instance: None,
                 });
-                new_light_ids.push((lid, rl));
+                self.light_ids.push((lid, rl));
             }
         }
-        let _ = removed_any;
-        self.light_ids = new_light_ids;
 
-        // Incremental dynamic combustion lights extracted from Causal Matsynth burning cells -> LightTree
-        let desired_comb = self.causal_matsynth.combustion_lights();
-        self.last_combustion_light_count = desired_comb.len() as u32;
-        if self.combustion_light_ids.len() > desired_comb.len() {
-            for &(old_lid, _) in self.combustion_light_ids.iter().skip(desired_comb.len()) {
+        // Incremental dynamic combustion lights extracted from Causal Matsynth -> LightTree (0 steady-state allocs)
+        self.causal_matsynth
+            .fill_combustion_lights(&mut self.scratch_combustion_lights);
+        let comb_len = self.scratch_combustion_lights.len();
+        self.last_combustion_light_count = comb_len as u32;
+        if self.combustion_light_ids.len() > comb_len {
+            for &(old_lid, _) in self.combustion_light_ids.iter().skip(comb_len) {
                 self.contract.remove_light(old_lid);
             }
+            self.combustion_light_ids.truncate(comb_len);
         }
-        let mut new_comb_ids: Vec<(LightId, RaysHouseLight)> =
-            Vec::with_capacity(desired_comb.len());
-        for (ci, &cl) in desired_comb.iter().enumerate() {
-            if let Some(&(lid, prev_cl)) = self.combustion_light_ids.get(ci) {
-                if prev_cl != cl {
+        for (ci, &cl) in self.scratch_combustion_lights.iter().enumerate() {
+            if let Some(&mut (lid, ref mut prev_cl)) = self.combustion_light_ids.get_mut(ci) {
+                if *prev_cl != cl {
                     self.contract.upsert_light(ContractLightEntry {
                         id: lid,
                         light: cl,
                         tri_vertices: None,
                         source_instance: None,
                     });
+                    *prev_cl = cl;
                 }
-                new_comb_ids.push((lid, cl));
             } else {
                 let lid = self.contract.alloc_light_id();
                 self.contract.upsert_light(ContractLightEntry {
@@ -4846,10 +5454,9 @@ impl RayPipeline {
                     tri_vertices: None,
                     source_instance: None,
                 });
-                new_comb_ids.push((lid, cl));
+                self.combustion_light_ids.push((lid, cl));
             }
         }
-        self.combustion_light_ids = new_comb_ids;
         self.has_moving_caster = any_moving_caster;
         self.has_sun_dynamic = any_moving_caster || any_sun_dynamic;
 
@@ -5201,6 +5808,14 @@ impl RayPipeline {
                 wv_slice,
                 wgpu::BufferUsages::STORAGE,
             );
+            let zero_grads = vec![0_i32; NRC_TOTAL_PARAMS];
+            self.pool.write_slice(
+                device,
+                queue,
+                "rh_nrc_grad_q16",
+                &zero_grads,
+                wgpu::BufferUsages::STORAGE,
+            );
             self.nrc_initialized = true;
         }
 
@@ -5260,7 +5875,31 @@ impl RayPipeline {
             self.prev_trace_dims = (tw, th);
         }
 
-        // 4. Write per-frame uniforms
+        // 4. Prepare GPU LightTree before writing `rh_u` so `cached_light_tree_leaf_cap` is fresh
+        // on frame 0 (dispatches are fused into the main frame ComputePass; 0 readbacks).
+        let need_light_tree = ray_cfg.enable_restir_di
+            && (snap_lights_len > 0 && versions.light_version.0 != self.last_light_tree_version);
+        let light_tree_build = if need_light_tree {
+            let prepared = self.prepare_light_tree_gpu(device, queue);
+            self.last_light_tree_version = versions.light_version.0;
+            self.light_tree_ready = true;
+            Some(prepared)
+        } else {
+            if !self.light_tree_ready {
+                let dummy = [LightTreeNode::default(); 2];
+                self.pool.write_slice(
+                    device,
+                    queue,
+                    "rh_light_tree",
+                    &dummy,
+                    wgpu::BufferUsages::STORAGE,
+                );
+                self.light_tree_ready = true;
+            }
+            None
+        };
+
+        // 5. Write per-frame uniforms
         let amb_c = input.config.scene.gi.ambient_color;
         let amb_e = input.config.scene.gi.ambient_energy;
         let sun_bake_on =
@@ -5418,26 +6057,8 @@ impl RayPipeline {
             self.nrc_uniforms_ready = true;
         }
 
-        // 5. Build GPU LightTree if needed (0 readbacks)
-        let need_light_tree = ray_cfg.enable_restir_di
-            && (snap_lights_len > 0 && versions.light_version.0 != self.last_light_tree_version);
-        if need_light_tree {
-            self.build_light_tree_gpu(device, queue);
-            self.last_light_tree_version = versions.light_version.0;
-            self.light_tree_ready = true;
-        } else if !self.light_tree_ready {
-            let dummy = [LightTreeNode::default(); 2];
-            self.pool.write_slice(
-                device,
-                queue,
-                "rh_light_tree",
-                &dummy,
-                wgpu::BufferUsages::STORAGE,
-            );
-            self.light_tree_ready = true;
-        }
-
         // Prepare RadianceCascadeTier & ContactShadowSdfPass composable helpers when GI active
+        // (hoist ALL uniform writes + BG checks before opening the fused encoder/pass).
         if gi_active {
             let rc_needed = self.radiance_cascade.is_none();
             if rc_needed {
@@ -5454,16 +6075,25 @@ impl RayPipeline {
                     None,
                 ));
             }
+            if let Some(rc) = &self.radiance_cascade {
+                let mut lz_cfg = LumenZeroConfig::default();
+                lz_cfg.width = tw;
+                lz_cfg.height = th;
+                lz_cfg.sky_zenith = [
+                    (amb_c[0] * amb_e).max(0.002),
+                    (amb_c[1] * amb_e).max(0.002),
+                    (amb_c[2] * amb_e).max(0.002),
+                ];
+                rc.write_bound_uniforms(queue, &lz_cfg, u64::from(self.ray_frame_index), 0);
+            }
 
             if !input.occluders.is_empty() {
                 if self.contact_shadow.is_none() {
                     self.contact_shadow = Some(ContactShadowSdfPass::new(device, tw, th, 64));
                 }
-                let sdf_occs: Vec<GpuSdfOccluder> = input
-                    .occluders
-                    .iter()
-                    .take(64)
-                    .map(|o| {
+                self.scratch_sdf_occs.clear();
+                self.scratch_sdf_occs
+                    .extend(input.occluders.iter().take(64).map(|o| {
                         let c = o.transform.w_axis.truncate();
                         let he = match o.occluder {
                             Occluder3D::Box(ref b) => b.size * 0.5,
@@ -5487,13 +6117,12 @@ impl RayPipeline {
                             }
                         };
                         GpuSdfOccluder::box_occluder(c, he, Vec3::splat(0.7), 0.7)
-                    })
-                    .collect();
+                    }));
                 self.pool.write_slice(
                     device,
                     queue,
                     "rh_sdf_occluders",
-                    &sdf_occs,
+                    &self.scratch_sdf_occs,
                     wgpu::BufferUsages::STORAGE,
                 );
                 let occ_gen = self.pool.generation_hash(&["rh_sdf_occluders"], &[], &[]);
@@ -5512,6 +6141,24 @@ impl RayPipeline {
                         self.pool.buffer("rh_trace_surf"),
                         Some(self.pool.buffer("rh_sdf_occluders")),
                     ));
+                }
+                if let Some(cs_pass) = &self.contact_shadow {
+                    let sun_dir = input
+                        .lights
+                        .iter()
+                        .find(|l| l.light_type == HardwareLightType::Directional)
+                        .map_or(Vec3::new(0.4, 0.8, 0.4), |l| {
+                            -Vec3::from_array(l.direction)
+                        });
+                    cs_pass.write_bound_uniforms(
+                        queue,
+                        tw,
+                        th,
+                        sun_dir,
+                        2.0,
+                        input.occluders.len().min(64) as u32,
+                        8,
+                    );
                 }
             }
         }
@@ -5642,653 +6289,227 @@ impl RayPipeline {
         }
 
         let even = (self.ray_frame_index & 1) == 0;
-        let di_prev_key = if even { "rh_di_res_b" } else { "rh_di_res_a" };
-        let di_curr_key = if even { "rh_di_res_a" } else { "rh_di_res_b" };
-        let mem_prev_key = if even { "rh_mem8_b" } else { "rh_mem8_a" };
-        let mem_curr_key = if even { "rh_mem8_a" } else { "rh_mem8_b" };
-        let st_prev_key = if even { "rh_state_b" } else { "rh_state_a" };
-        let st_curr_key = if even { "rh_state_a" } else { "rh_state_b" };
-
         let (wg_x, wg_y) = compute_image_dispatch_dims(tw, th);
         let (full_wg_x, full_wg_y) = compute_image_dispatch_dims(w, h);
-        let shaders = self.shaders.as_ref().expect("shaders");
-        let use_rq = resolved_backend == RayBackendKind::WgpuRayQuery && shaders.prep_rq.is_some();
+        let use_rq = resolved_backend == RayBackendKind::WgpuRayQuery
+            && self.shaders.as_ref().is_some_and(|s| s.prep_rq.is_some());
 
-        let mut rt_shadow_pass_ms = 0.0_f64;
-        let mut rt_gi_pass_ms = 0.0_f64;
-        let mut denoiser_ms = 0.0_f64;
-        let mut sun_nrc_ms = 0.0_f64;
-        let mut micro_sss_ms = 0.0_f64;
         let micro_sss_active =
             self.micro_sss_params.strength.is_finite() && self.micro_sss_params.strength > 0.0;
 
-        // 7. Submit Prep + M1/M2 Direct RT Pass
-        let t_shadow = Instant::now();
-        {
-            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rh_m1_m2_encoder"),
-            });
-            if let Some(m) = self.gpu_marks.as_mut() {
-                m.begin_frame();
-            }
-            rh_mark!(self, enc, "frame_start");
-            {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_prep_guide_pass"),
-                    timestamp_writes: None,
-                });
-                if use_rq {
-                    pass.set_pipeline(shaders.prep_rq.as_ref().unwrap());
-                    pass.set_bind_group(0, self.pool.bind_group("bg_rh_prep_rq"), &[]);
-                } else {
-                    pass.set_pipeline(&shaders.prep_cwbvh8);
-                    pass.set_bind_group(0, self.pool.bind_group("bg_rh_prep_cwbvh8"), &[]);
-                }
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-            }
-            rh_mark!(self, enc, "prep_primary");
+        let mut timings = FusedFrameTimings::default();
 
-            if self.causal_matsynth.is_active() {
-                self.causal_matsynth
-                    .encode_eval_pass(&mut enc, &self.pool, tw, th);
-                rh_mark!(self, enc, "matsynth_eval");
-            }
-
-            if need_den {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_guide_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.build_guide);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_guide"), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-                drop(pass);
-                rh_mark!(self, enc, "guide");
-            }
-
-            if ray_cfg.enable_restir_di {
-                let bg_init_key = if even {
-                    "bg_rh_m2_init_a"
-                } else {
-                    "bg_rh_m2_init_b"
-                };
-                let bg_vis_key = if use_rq {
-                    if even {
-                        "bg_rh_m2_vis_rq_a"
-                    } else {
-                        "bg_rh_m2_vis_rq_b"
-                    }
-                } else if even {
-                    "bg_rh_m2_vis_cwbvh8_a"
-                } else {
-                    "bg_rh_m2_vis_cwbvh8_b"
-                };
-                let bg_spat_key = if even {
-                    "bg_rh_m2_spat_a"
-                } else {
-                    "bg_rh_m2_spat_b"
-                };
-                if sun_bake_on {
-                    self.static_sun.encode(&mut enc, &self.pool, tw, th);
-                    rh_mark!(self, enc, "sun_prepass");
-                }
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_m2_restir_di_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(if use_full_prev {
-                    &shaders.m2_init
-                } else {
-                    &shaders.m2_init_packed
-                });
-                pass.set_bind_group(0, self.pool.bind_group(bg_init_key), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-                drop(pass);
-                rh_mark!(self, enc, "m2_init");
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_m2_vis_pass"),
-                    timestamp_writes: None,
-                });
-                if use_rq {
-                    pass.set_pipeline(shaders.m2_vis_rq.as_ref().unwrap());
-                } else {
-                    pass.set_pipeline(&shaders.m2_vis_cwbvh8);
-                }
-                pass.set_bind_group(0, self.pool.bind_group(bg_vis_key), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-                drop(pass);
-                rh_mark!(self, enc, "m2_visibility");
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_m2_spatial_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.m2_spatial);
-                pass.set_bind_group(0, self.pool.bind_group(bg_spat_key), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-                drop(pass);
-                rh_mark!(self, enc, "m2_spatial_shade");
-            } else if ray_cfg.enable_rt_shadows {
-                if sun_bake_on {
-                    self.static_sun.encode(&mut enc, &self.pool, tw, th);
-                    rh_mark!(self, enc, "sun_prepass");
-                }
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_m1_rt_shadows_pass"),
-                    timestamp_writes: None,
-                });
-                if use_rq {
-                    pass.set_pipeline(shaders.m1_rq.as_ref().unwrap());
-                    pass.set_bind_group(0, self.pool.bind_group("bg_rh_m1_rq"), &[]);
-                } else {
-                    pass.set_pipeline(&shaders.m1_cwbvh8);
-                    pass.set_bind_group(0, self.pool.bind_group("bg_rh_m1_cwbvh8"), &[]);
-                }
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-                drop(pass);
-                rh_mark!(self, enc, "m1_shadows");
+        // Hoist Sun-NRC v2 uniform writes, bind groups, and ping-pong state before opening encoder.
+        let sun_nrc_plan = if gi_active && self.sun_nrc_enabled {
+            let t_sn_setup = Instant::now();
+            let st = self
+                .sun_nrc_state
+                .get_or_insert_with(|| Box::new(SunNrcPipeState::new(device, queue)));
+            let sun_dir = input
+                .lights
+                .iter()
+                .find(|l| l.light_type == HardwareLightType::Directional)
+                .map(|l| -Vec3::from_array(l.direction))
+                .or_else(|| self.static_sun.sun_dir())
+                .unwrap_or(Vec3::new(0.4, 0.8, 0.4))
+                .normalize_or(Vec3::Y);
+            let sample_count = trace_pixels
+                .min(SUN_NRC_PIPE_MAX_SAMPLES_PER_FRAME as usize)
+                .min(st.runner.max_samples) as u32;
+            let (query_w, query_h) = sun_nrc_query_grid(tw, th, st.runner.max_queries);
+            let sample_stride = ((trace_pixels as u32) / sample_count.max(1)).max(1);
+            let warmup = (st.runner.adam_step as f32 / 12.0).clamp(0.0, 1.0);
+            let blend_weight = 0.25 * warmup;
+            // Skip query prep, inference, and blend passes on warmup frame 0 (blend_weight == 0).
+            let effective_query_count = if blend_weight > 0.0 {
+                query_w.saturating_mul(query_h)
             } else {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_seed_denoiser_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.seed_hdr);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_seed_hdr"), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-            }
-            if has_relight_splats {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_relight_splat_direct_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.relight_splat_direct);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_splat_direct"), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-                drop(pass);
-                rh_mark!(self, enc, "splat_direct");
-            }
-            queue.submit(Some(enc.finish()));
-            if let Some(err) = pollster::block_on(scope.pop()) {
-                return Err(RenderHardwareError::Execution(format!(
-                    "Rays House M1/M2 validation error: {err}"
-                )));
-            }
-        }
-        if ray_cfg.enable_rt_shadows || ray_cfg.enable_restir_di {
-            rt_shadow_pass_ms = t_shadow.elapsed().as_secs_f64() * 1000.0;
-        }
-
-        // 8. Milestone 3: 1-Bounce RT GI + ReSTIR PG + Haar-NRC + RadianceCascadeTier + ContactShadowSdfPass
-        if gi_active {
-            let t_gi = Instant::now();
-            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rh_m3_gi_encoder"),
-            });
-            rh_mark!(self, enc, "gap_before_gi");
-            {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_m3_bounce_shade_pass"),
-                    timestamp_writes: None,
-                });
-                if use_rq {
-                    pass.set_pipeline(shaders.m3_bounce_rq.as_ref().unwrap());
-                    pass.set_bind_group(0, self.pool.bind_group("bg_rh_m3_bounce_rq"), &[]);
-                } else {
-                    pass.set_pipeline(&shaders.m3_bounce_cwbvh8);
-                    pass.set_bind_group(0, self.pool.bind_group("bg_rh_m3_bounce_cwbvh8"), &[]);
-                }
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-                drop(pass);
-                rh_mark!(self, enc, "m3_bounce_trace");
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_m3_shade_pass"),
-                    timestamp_writes: None,
-                });
-                if use_rq {
-                    pass.set_pipeline(shaders.m3_shade_rq.as_ref().unwrap());
-                    pass.set_bind_group(0, self.pool.bind_group("bg_rh_m3_shade_rq"), &[]);
-                } else {
-                    pass.set_pipeline(&shaders.m3_shade_cwbvh8);
-                    pass.set_bind_group(0, self.pool.bind_group("bg_rh_m3_shade_cwbvh8"), &[]);
-                }
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-            }
-            rh_mark!(self, enc, "m3_bounce_shade");
-
-            if ray_cfg.enable_haar_nrc {
-                let (n_wx, n_wy) = compute_2d_dispatch_dims(trace_pixels as u32, 64);
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_m3_haar_nrc_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.nrc_prep);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_nrc_prep"), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-                drop(pass);
-                rh_mark!(self, enc, "nrc_prep");
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_m3_haar_nrc_train_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.nrc_train);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_nrc_train"), &[]);
-                pass.dispatch_workgroups(1, 1, 1);
-                drop(pass);
-                rh_mark!(self, enc, "nrc_train");
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_m3_haar_nrc_infer_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(match self.shader_choice.nrc_infer {
-                    NrcInferShader::Arrayed => &shaders.nrc_infer_arrayed,
-                    NrcInferShader::Unrolled => &shaders.nrc_infer,
-                    NrcInferShader::UnrolledVec4 => &shaders.nrc_infer_vec4,
-                });
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_nrc_infer"), &[]);
-                pass.dispatch_workgroups(n_wx, n_wy, 1);
-                drop(pass);
-                rh_mark!(self, enc, "nrc_infer");
-            }
-
-            if self.sun_nrc_enabled {
-                let t_sn = Instant::now();
-                let st = self
-                    .sun_nrc_state
-                    .get_or_insert_with(|| Box::new(SunNrcPipeState::new(device, queue)));
-                let sun_dir = input
-                    .lights
-                    .iter()
-                    .find(|l| l.light_type == HardwareLightType::Directional)
-                    .map(|l| -Vec3::from_array(l.direction))
-                    .or_else(|| self.static_sun.sun_dir())
-                    .unwrap_or(Vec3::new(0.4, 0.8, 0.4))
-                    .normalize_or(Vec3::Y);
-                let sample_count = trace_pixels
-                    .min(SUN_NRC_PIPE_MAX_SAMPLES_PER_FRAME as usize)
-                    .min(st.runner.max_samples) as u32;
-                let (query_w, query_h) = sun_nrc_query_grid(tw, th, st.runner.max_queries);
-                let sample_stride = ((trace_pixels as u32) / sample_count.max(1)).max(1);
-                let warmup = (st.runner.adam_step as f32 / 12.0).clamp(0.0, 1.0);
-                let blend_weight = 0.25 * warmup;
-                // Skip query prep, inference, and blend passes on warmup frame 0 (blend_weight == 0).
-                let effective_query_count = if blend_weight > 0.0 {
-                    query_w.saturating_mul(query_h)
-                } else {
-                    0
-                };
-                let prep_u = SunNrcPrepUniforms {
-                    dims_counts: [tw, th, sample_count, effective_query_count],
-                    sun_dir_blend: [sun_dir.x, sun_dir.y, sun_dir.z, blend_weight],
-                    cam_pos_pad: [
-                        active_cam.position.x,
-                        active_cam.position.y,
-                        active_cam.position.z,
-                        0.0,
-                    ],
-                    strides_frame: [sample_stride, query_w, query_h, self.ray_frame_index],
-                };
-                queue.write_buffer(&st.prep_u_buf, 0, bytemuck::bytes_of(&prep_u));
-
-                let surf_buf = self.pool.buffer("rh_trace_surf");
-                let bgi_buf = self.pool.buffer("rh_bounce_gi");
-                let surf_gen = self.pool.generation_hash(&["rh_trace_surf"], &[], &[]);
-                let bgi_gen = self.pool.generation_hash(&["rh_bounce_gi"], &[], &[]);
-                let bg_keys = [
-                    BindingResourceKey::new(1, surf_gen, surf_buf.size()),
-                    BindingResourceKey::new(2, bgi_gen, bgi_buf.size()),
-                ];
-                if st.prep_bg_table.sync_if_dirty(&bg_keys) || st.prep_bg.is_none() {
-                    st.prep_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("bg_rh_sun_nrc_prep"),
-                        layout: &st.prep_bgl,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: st.prep_u_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: surf_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: bgi_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 3,
-                                resource: st.runner.samples_buffer().as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 4,
-                                resource: st.runner.queries_buffer().as_entire_binding(),
-                            },
-                        ],
-                    }));
-                }
-                if blend_weight > 0.0
-                    && (st.blend_bg_table.sync_if_dirty(&bg_keys) || st.blend_bg.is_none())
-                {
-                    st.blend_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("bg_rh_sun_nrc_blend"),
-                        layout: &st.blend_bgl,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: st.prep_u_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: surf_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: st.out_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 3,
-                                resource: bgi_buf.as_entire_binding(),
-                            },
-                        ],
-                    }));
-                }
-
-                {
-                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: Some("rh_sun_nrc_prep_pass"),
-                        timestamp_writes: None,
-                    });
-                    pass.set_pipeline(&st.prep_pipe);
-                    pass.set_bind_group(0, st.prep_bg.as_ref().unwrap(), &[]);
-                    pass.dispatch_workgroups(
-                        sample_count.max(effective_query_count).div_ceil(64),
-                        1,
-                        1,
-                    );
-                }
-                if sample_count > 0 {
-                    // Returns `sun_jumped` (already counted in `st.runner.sun_jumps_detected`), not success.
-                    let _sun_jumped = st.runner.encode_train_step_gpu(
-                        &mut enc,
-                        queue,
-                        sample_count,
-                        sun_dir,
-                        0.0025,
-                        0.35,
-                    );
-                }
-                if blend_weight > 0.0 {
-                    st.runner.encode_infer_gpu(
-                        &mut enc,
-                        queue,
-                        effective_query_count,
-                        sun_dir,
-                        &st.out_buf,
-                    );
-                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: Some("rh_sun_nrc_blend_pass"),
-                        timestamp_writes: None,
-                    });
-                    pass.set_pipeline(&st.blend_pipe);
-                    pass.set_bind_group(0, st.blend_bg.as_ref().unwrap(), &[]);
-                    pass.dispatch_workgroups(tw.div_ceil(8), th.div_ceil(8), 1);
-                }
-                rh_mark!(self, enc, "sun_nrc");
-                if sample_count > 0 {
-                    self.sun_nrc_samples_trained = self
-                        .sun_nrc_samples_trained
-                        .saturating_add(u64::from(sample_count));
-                }
-                sun_nrc_ms = t_sn.elapsed().as_secs_f64() * 1000.0;
-            }
-
-            if let (Some(rc), Some(rc_bg)) = (&self.radiance_cascade, &self.rc_ext_bg) {
-                let mut lz_cfg = LumenZeroConfig::default();
-                lz_cfg.width = tw;
-                lz_cfg.height = th;
-                lz_cfg.sky_zenith = [
-                    (amb_c[0] * amb_e).max(0.002),
-                    (amb_c[1] * amb_e).max(0.002),
-                    (amb_c[2] * amb_e).max(0.002),
-                ];
-                rc.encode_bound_packed_pass(
-                    queue,
-                    &mut enc,
-                    rc_bg,
-                    &lz_cfg,
-                    u64::from(self.ray_frame_index),
-                    0,
-                );
-                rh_mark!(self, enc, "radiance_cascade");
-            }
-            if !input.occluders.is_empty()
-                && let (Some(cs_pass), Some(cs_bg)) = (&self.contact_shadow, &self.cs_ext_bg)
-            {
-                let sun_dir = input
-                    .lights
-                    .iter()
-                    .find(|l| l.light_type == HardwareLightType::Directional)
-                    .map_or(Vec3::new(0.4, 0.8, 0.4), |l| -Vec3::from_array(l.direction));
-                cs_pass.encode_bound_packed_pass(
-                    queue,
-                    &mut enc,
-                    cs_bg,
-                    tw,
-                    th,
-                    sun_dir,
-                    2.0,
-                    input.occluders.len().min(64) as u32,
-                    8,
-                );
-                rh_mark!(self, enc, "contact_shadows");
-            }
-
-            if has_relight_splats {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_relight_splat_bounce_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.relight_splat_bounce);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_splat_bounce"), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-                drop(pass);
-                rh_mark!(self, enc, "splat_bounce");
-            }
-
-            {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_m3_combine_gi_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.combine_gi);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_combine_gi"), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-            }
-            rh_mark!(self, enc, "combine_gi");
-            queue.submit(Some(enc.finish()));
-            if let Some(err) = pollster::block_on(scope.pop()) {
-                return Err(RenderHardwareError::Execution(format!(
-                    "Rays House M3 GI validation error: {err}"
-                )));
-            }
-            rt_gi_pass_ms = t_gi.elapsed().as_secs_f64() * 1000.0;
-        }
-
-        // 9. Causal Matsynth Shade + ForeplayDenoiser + Resolve + Radiative Drying Feedback + ForeplaySR + Blit
-        let t_den = Instant::now();
-        {
-            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rh_denoise_resolve_encoder"),
-            });
-            rh_mark!(self, enc, "gap_before_denoise");
-            if self.causal_matsynth.is_active() {
-                self.causal_matsynth
-                    .encode_shade_pass(&mut enc, &self.pool, tw, th);
-                rh_mark!(self, enc, "matsynth_shade");
-            }
-            if ray_cfg.enable_foreplay_denoiser {
-                let bg_dt = if even {
-                    "bg_rh_den_temp_a"
-                } else {
-                    "bg_rh_den_temp_b"
-                };
-                let bg_du = if even {
-                    "bg_rh_den_unet_a"
-                } else {
-                    "bg_rh_den_unet_b"
-                };
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_foreplay_denoiser_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.denoiser_temp);
-                pass.set_bind_group(0, self.pool.bind_group(bg_dt), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-                drop(pass);
-                rh_mark!(self, enc, "denoiser_temporal");
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_foreplay_denoiser_unet_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(if self.shader_choice.denoiser_unet_unrolled {
-                    &shaders.denoiser_unet_unrolled
-                } else {
-                    &shaders.denoiser_unet
-                });
-                pass.set_bind_group(0, self.pool.bind_group(bg_du), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-                drop(pass);
-                rh_mark!(self, enc, "denoiser_unet");
-            }
-            {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_resolve_trace_hdr_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.resolve_hdr);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_resolve_hdr"), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-            }
-            rh_mark!(self, enc, "resolve_trace_hdr");
-            if micro_sss_active {
-                let t_sss = Instant::now();
-                let st = self
-                    .micro_sss_state
-                    .get_or_insert_with(|| Box::new(MicroSssPipeState::new(device)));
-                st.ensure_size(device, tw, th);
-                st.write_uniforms(queue, self.micro_sss_params, active_cam.position, tw, th);
-                let hdr_buf = self.pool.buffer("rh_trace_hdr");
-                let surf_buf = self.pool.buffer("rh_trace_surf");
-                let hdr_gen = self.pool.generation_hash(&["rh_trace_hdr"], &[], &[]);
-                let surf_gen = self.pool.generation_hash(&["rh_trace_surf"], &[], &[]);
-                let out_buf = st.output_hdr_buf.as_ref().expect("micro_sss_out_hdr");
-                let mask_buf = st.text_mask_buf.as_ref().expect("micro_sss_text_mask");
-                let bg_keys = [
-                    BindingResourceKey::new(1, hdr_gen, hdr_buf.size()),
-                    BindingResourceKey::new(2, surf_gen, surf_buf.size()),
-                    BindingResourceKey::new(4, st.buf_alloc_gen, out_buf.size()),
-                ];
-                if st.bg_table.sync_if_dirty(&bg_keys) || st.bind_group.is_none() {
-                    st.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("bg_rh_micro_sss"),
-                        layout: &st.bgl,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: st.u_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: hdr_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: surf_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 3,
-                                resource: mask_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 4,
-                                resource: out_buf.as_entire_binding(),
-                            },
-                        ],
-                    }));
-                }
-                {
-                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: Some("rh_micro_sss_pass"),
-                        timestamp_writes: None,
-                    });
-                    pass.set_pipeline(&st.pipeline);
-                    pass.set_bind_group(0, st.bind_group.as_ref().expect("bg_rh_micro_sss"), &[]);
-                    pass.dispatch_workgroups(wg_x, wg_y, 1);
-                }
-                rh_mark!(self, enc, "micro_sss");
-                micro_sss_ms = t_sss.elapsed().as_secs_f64() * 1000.0;
-            }
-            if self.causal_matsynth.is_active() {
-                self.causal_matsynth
-                    .encode_radiative_feedback_pass(&mut enc, &self.pool, tw, th);
-                rh_mark!(self, enc, "matsynth_feedback");
-            }
-            if need_prev_surf && !use_full_prev {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_pack_prev_surf_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.pack_prev_surf);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_pack_prev_surf"), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-                drop(pass);
-                rh_mark!(self, enc, "copy_prev_surface");
-            } else if need_prev_surf {
-                // A compute copy: on NVK (x17 RTX) copy_buffer_to_buffer of these 33 MB took
-                // 0.95 ms at 1080p, about a tenth of the memory bandwidth.
-                let (cx, cy) = compute_2d_dispatch_dims((surf_bytes / 16) as u32, 256);
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_copy_prev_surf_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.copy_vec4);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_copy_prev_surf"), &[]);
-                pass.dispatch_workgroups(cx, cy, 1);
-                drop(pass);
-                rh_mark!(self, enc, "copy_prev_surface");
-            }
-            queue.submit(Some(enc.finish()));
-            if let Some(err) = pollster::block_on(scope.pop()) {
-                return Err(RenderHardwareError::Execution(format!(
-                    "Rays House denoiser/resolve validation error: {err}"
-                )));
-            }
-        }
-
-        // Upscale via ForeplaySR if trace_resolution_scale < 1.0, then blit straight to u_final_hdr
-        let sr_tag = if use_sr {
-            let sr = self.sr_upscaler.as_mut().expect("sr_upscaler");
-            let trace_mv_buf = self.pool.buffer("rh_trace_mv");
-            let (trace_hdr_buf, sr_in_tag) = if micro_sss_active {
-                let st = self.micro_sss_state.as_ref().expect("micro_sss_state");
-                let out_buf = st.output_hdr_buf.as_ref().expect("micro_sss_out_hdr");
-                let tag = self.pool.generation_hash(
-                    &["rh_trace_mv"],
-                    &[],
-                    &[1, out_buf.size(), st.buf_alloc_gen],
-                );
-                (out_buf, tag)
-            } else {
-                let buf = self.pool.buffer("rh_trace_hdr");
-                let tag = self
-                    .pool
-                    .generation_hash(&["rh_trace_hdr", "rh_trace_mv"], &[], &[]);
-                (buf, tag)
+                0
             };
-            let sr_res =
-                sr.upscale_resident_buffers(device, queue, trace_hdr_buf, trace_mv_buf, sr_in_tag)?;
-            let sr_final_buf = sr_res.final_hdr_buf;
+            let prep_u = SunNrcPrepUniforms {
+                dims_counts: [tw, th, sample_count, effective_query_count],
+                sun_dir_blend: [sun_dir.x, sun_dir.y, sun_dir.z, blend_weight],
+                cam_pos_pad: [
+                    active_cam.position.x,
+                    active_cam.position.y,
+                    active_cam.position.z,
+                    0.0,
+                ],
+                strides_frame: [sample_stride, query_w, query_h, self.ray_frame_index],
+            };
+            queue.write_buffer(&st.prep_u_buf, 0, bytemuck::bytes_of(&prep_u));
+
+            let surf_buf = self.pool.buffer("rh_trace_surf");
+            let bgi_buf = self.pool.buffer("rh_bounce_gi");
+            let surf_gen = self.pool.generation_hash(&["rh_trace_surf"], &[], &[]);
+            let bgi_gen = self.pool.generation_hash(&["rh_bounce_gi"], &[], &[]);
+            let bg_keys = [
+                BindingResourceKey::new(1, surf_gen, surf_buf.size()),
+                BindingResourceKey::new(2, bgi_gen, bgi_buf.size()),
+            ];
+            if st.prep_bg_table.sync_if_dirty(&bg_keys) || st.prep_bg.is_none() {
+                st.prep_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("bg_rh_sun_nrc_prep"),
+                    layout: &st.prep_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: st.prep_u_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: surf_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: bgi_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: st.runner.samples_buffer().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: st.runner.queries_buffer().as_entire_binding(),
+                        },
+                    ],
+                }));
+            }
+            if blend_weight > 0.0
+                && (st.blend_bg_table.sync_if_dirty(&bg_keys) || st.blend_bg.is_none())
+            {
+                st.blend_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("bg_rh_sun_nrc_blend"),
+                    layout: &st.blend_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: st.prep_u_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: surf_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: st.out_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: bgi_buf.as_entire_binding(),
+                        },
+                    ],
+                }));
+            }
+
+            let train_read_idx = if sample_count > 0 {
+                let (read_idx, _sun_jumped) = st.runner.prepare_train_step_gpu(
+                    queue,
+                    sample_count,
+                    sun_dir,
+                    0.0025,
+                    0.35,
+                );
+                self.sun_nrc_samples_trained = self
+                    .sun_nrc_samples_trained
+                    .saturating_add(u64::from(sample_count));
+                read_idx
+            } else {
+                0
+            };
+            let infer_read_idx = if blend_weight > 0.0 {
+                st.runner
+                    .prepare_infer_gpu(queue, effective_query_count, sun_dir, &st.out_buf)
+            } else {
+                0
+            };
+            timings.sun_nrc_ms = t_sn_setup.elapsed().as_secs_f64() * 1000.0;
+            Some(SunNrcFramePlan {
+                sample_count,
+                effective_query_count,
+                blend_weight,
+                train_read_idx,
+                infer_read_idx,
+            })
+        } else {
+            None
+        };
+
+        // Hoist Micro-SSS buffer sizing, uniform writes, and bind group before opening encoder.
+        if micro_sss_active {
+            let t_sss_setup = Instant::now();
+            let st = self
+                .micro_sss_state
+                .get_or_insert_with(|| Box::new(MicroSssPipeState::new(device)));
+            st.ensure_size(device, tw, th);
+            st.write_uniforms(queue, self.micro_sss_params, active_cam.position, tw, th);
+            let hdr_buf = self.pool.buffer("rh_trace_hdr");
+            let surf_buf = self.pool.buffer("rh_trace_surf");
+            let hdr_gen = self.pool.generation_hash(&["rh_trace_hdr"], &[], &[]);
+            let surf_gen = self.pool.generation_hash(&["rh_trace_surf"], &[], &[]);
+            let out_buf = st.output_hdr_buf.as_ref().expect("micro_sss_out_hdr");
+            let mask_buf = st.text_mask_buf.as_ref().expect("micro_sss_text_mask");
+            let bg_keys = [
+                BindingResourceKey::new(1, hdr_gen, hdr_buf.size()),
+                BindingResourceKey::new(2, surf_gen, surf_buf.size()),
+                BindingResourceKey::new(4, st.buf_alloc_gen, out_buf.size()),
+            ];
+            if st.bg_table.sync_if_dirty(&bg_keys) || st.bind_group.is_none() {
+                st.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("bg_rh_micro_sss"),
+                    layout: &st.bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: st.u_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: hdr_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: surf_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: mask_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: out_buf.as_entire_binding(),
+                        },
+                    ],
+                }));
+            }
+            timings.micro_sss_ms = t_sss_setup.elapsed().as_secs_f64() * 1000.0;
+        }
+
+        // Hoist ForeplaySR preparation + BlitFinal bind group before opening encoder.
+        let t_sr_setup = Instant::now();
+        let (sr_prepared, blit_bg_key) = if use_sr {
+            let sr = self.sr_upscaler.as_mut().expect("sr_upscaler");
+            let sr_prep = {
+                let trace_mv_buf = self.pool.buffer("rh_trace_mv");
+                let (trace_hdr_buf, sr_in_tag) = if micro_sss_active {
+                    let st = self.micro_sss_state.as_ref().expect("micro_sss_state");
+                    let out_buf = st.output_hdr_buf.as_ref().expect("micro_sss_out_hdr");
+                    let tag = self.pool.generation_hash(
+                        &["rh_trace_mv"],
+                        &[],
+                        &[1, out_buf.size(), st.buf_alloc_gen],
+                    );
+                    (out_buf, tag)
+                } else {
+                    let buf = self.pool.buffer("rh_trace_hdr");
+                    let tag = self
+                        .pool
+                        .generation_hash(&["rh_trace_hdr", "rh_trace_mv"], &[], &[]);
+                    (buf, tag)
+                };
+                sr.prepare_resident_buffers(device, queue, trace_hdr_buf, trace_mv_buf, sr_in_tag)
+            };
+            let sr_final_buf = sr.final_hdr_buffer();
             let blit_gen = self.pool.generation_hash(
                 &["rh_u"],
                 &[],
@@ -6326,7 +6547,7 @@ impl RayPipeline {
                         ],
                     })
                 });
-            Some("bg_rh_blit_sr")
+            (Some(sr_prep), Some("bg_rh_blit_sr"))
         } else if micro_sss_active {
             let bgl = &self.shaders.as_ref().unwrap().layouts.blit_final_bgl;
             let u_buf = self.pool.buffer("rh_u");
@@ -6362,7 +6583,7 @@ impl RayPipeline {
                     ],
                 }));
             }
-            None
+            (None, None)
         } else {
             let blit_gen = self.pool.generation_hash(
                 &["rh_u", "rh_trace_hdr"],
@@ -6400,53 +6621,142 @@ impl RayPipeline {
                         ],
                     })
                 });
-            None
+            (None, Some("bg_rh_blit_direct"))
+        };
+        let sr_setup_ms = if use_sr {
+            t_sr_setup.elapsed().as_secs_f64() * 1000.0
+        } else {
+            0.0
         };
 
-        {
-            let blit_key = sr_tag.unwrap_or("bg_rh_blit_direct");
-            let shaders = self.shaders.as_ref().unwrap();
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rh_blit_final_encoder"),
-            });
-            rh_mark!(self, enc, "upscale_sr_and_gap");
-            {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_blit_final_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.blit_final);
-                if sr_tag.is_none() && micro_sss_active {
-                    let sss_bg = self
-                        .micro_sss_state
-                        .as_ref()
-                        .and_then(|s| s.blit_direct_bg.as_ref())
-                        .expect("bg_rh_blit_direct_sss");
-                    pass.set_bind_group(0, sss_bg, &[]);
-                } else {
-                    pass.set_bind_group(0, self.pool.bind_group(blit_key), &[]);
-                }
-                pass.dispatch_workgroups(full_wg_x, full_wg_y, 1);
-            }
-            rh_mark!(self, enc, "blit_final");
-            queue.submit(Some(enc.finish()));
-        }
+        // 7. Single Fused CommandEncoder + Single ComputePass (production) + Single queue.submit()
+        let plan = FusedFramePlan {
+            tw,
+            th,
+            wg_x,
+            wg_y,
+            full_wg_x,
+            full_wg_y,
+            trace_pixels,
+            nrc_samp_count,
+            surf_bytes,
+            even,
+            use_rq,
+            enable_restir_di: ray_cfg.enable_restir_di,
+            enable_rt_shadows: ray_cfg.enable_rt_shadows,
+            enable_haar_nrc: ray_cfg.enable_haar_nrc,
+            enable_foreplay_denoiser: ray_cfg.enable_foreplay_denoiser,
+            gi_active,
+            need_den,
+            need_prev_surf,
+            use_full_prev,
+            sun_bake_on,
+            has_relight_splats,
+            has_occluders: !input.occluders.is_empty(),
+            micro_sss_active,
+            light_tree_build,
+            sun_nrc_plan,
+            sr_prepared,
+            blit_bg_key,
+        };
 
-        if ray_cfg.enable_foreplay_denoiser || ray_cfg.enable_foreplay_sr {
-            denoiser_ms = t_den.elapsed().as_secs_f64() * 1000.0;
-        }
+        let mut compute_passes = 0u32;
+        let mut dispatches = 0u32;
+        let submit_ms = {
+            #[cfg(debug_assertions)]
+            let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rh_fused_frame_enc"),
+            });
+
+            // Hoist all encoder-level buffer clears before opening the fused ComputePass.
+            // Verified hazard-free: neither buffer is accessed earlier in the frame.
+            if self.causal_matsynth.needs_radiative_feedback() {
+                enc.clear_buffer(self.pool.buffer("cm_cell_accum"), 0, None);
+            }
+            if let Some(sr) = self.sr_upscaler.as_ref().filter(|_| sr_prepared.is_some()) {
+                enc.clear_buffer(sr.stats_buffer(), 0, None);
+            }
+
+            {
+                let refs = FusedFrameRefs {
+                    shaders: self.shaders.as_ref().expect("shaders"),
+                    pool: &self.pool,
+                    causal_matsynth: &self.causal_matsynth,
+                    static_sun: &self.static_sun,
+                    sun_nrc_state: self.sun_nrc_state.as_deref(),
+                    radiance_cascade: self.radiance_cascade.as_ref(),
+                    rc_ext_bg: self.rc_ext_bg.as_ref(),
+                    contact_shadow: self.contact_shadow.as_ref(),
+                    cs_ext_bg: self.cs_ext_bg.as_ref(),
+                    micro_sss_state: self.micro_sss_state.as_deref(),
+                    sr_upscaler: self.sr_upscaler.as_ref(),
+                    shader_choice: self.shader_choice,
+                };
+
+                if let Some(marks) = self.gpu_marks.as_mut() {
+                    marks.begin_frame();
+                    marks.mark(&mut enc, "frame_start");
+                    let mut host = FusedPassHost::Marked {
+                        enc: &mut enc,
+                        marks,
+                        compute_passes: &mut compute_passes,
+                        dispatches: &mut dispatches,
+                    };
+                    encode_rays_house_frame_stages(&mut host, &refs, &plan, &mut timings);
+                } else {
+                    compute_passes = 1;
+                    let pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("rh_fused_frame_pass"),
+                        timestamp_writes: None,
+                    });
+                    let mut host = FusedPassHost::Single {
+                        pass,
+                        dispatches: &mut dispatches,
+                    };
+                    encode_rays_house_frame_stages(&mut host, &refs, &plan, &mut timings);
+                }
+            }
+
+            let t_sub = Instant::now();
+            queue.submit(Some(enc.finish()));
+            #[cfg(debug_assertions)]
+            if let Some(err) = pollster::block_on(error_scope.pop()) {
+                return Err(RenderHardwareError::Execution(format!(
+                    "Rays House fused frame validation error: {err}"
+                )));
+            }
+            t_sub.elapsed().as_secs_f64() * 1000.0
+        };
+
+        self.last_fusion_stats = RayPipelinePassFusionStats {
+            command_encoders: 1,
+            compute_passes,
+            dispatches,
+            queue_submits: 1,
+        };
+
+        let rt_shadow_pass_ms = timings.rt_shadow_pass_ms;
+        let rt_gi_pass_ms = timings.rt_gi_pass_ms;
+        let sun_nrc_ms = if plan.sun_nrc_plan.is_some() {
+            timings.sun_nrc_ms.max(1e-6)
+        } else {
+            0.0
+        };
+        let micro_sss_ms = if micro_sss_active {
+            timings.micro_sss_ms
+        } else {
+            0.0
+        };
+        let denoiser_ms = if ray_cfg.enable_foreplay_denoiser || ray_cfg.enable_foreplay_sr {
+            (timings.denoiser_encode_ms + sr_setup_ms + submit_ms).max(1e-6)
+        } else {
+            0.0
+        };
 
         self.prev_cam = Some(*active_cam);
         self.prev_jitter = jitter_px;
         self.ray_frame_index = self.ray_frame_index.wrapping_add(1);
-        let _ = (
-            di_prev_key,
-            di_curr_key,
-            mem_prev_key,
-            mem_curr_key,
-            st_prev_key,
-            st_curr_key,
-        );
 
         let live_trace_bytes = surf_bytes
             + prev_surf_bytes
@@ -6950,7 +7260,11 @@ impl RayPipeline {
         self.scene_placeholders_initialized = true;
     }
 
-    fn build_light_tree_gpu(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    fn prepare_light_tree_gpu(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> LightTreePreparedBuild {
         let prep = LightTree::build_cpu(&self.cached_snapshot.lights);
         let leaf_cap = prep.leaf_capacity.max(1);
         self.cached_light_tree_leaf_cap = leaf_cap as u32;
@@ -7052,36 +7366,11 @@ impl RayPipeline {
                 })
             });
 
-        let shaders = self.shaders.as_ref().unwrap();
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("rh_light_tree_build_enc"),
-        });
-        {
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("rh_light_tree_leaves_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&shaders.light_leaves);
-            pass.set_bind_group(0, self.pool.bind_group("bg_rh_lt_leaves"), &[]);
-            let (wx, wy) = compute_2d_dispatch_dims(leaf_cap as u32, 64);
-            pass.dispatch_workgroups(wx, wy, 1);
+        LightTreePreparedBuild {
+            leaf_cap,
+            levels_count,
+            ubo_align,
         }
-        for (i, d) in (0..levels_count).rev().enumerate() {
-            let level_len = 1u32 << d;
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("rh_light_tree_levels_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&shaders.light_levels);
-            pass.set_bind_group(
-                0,
-                self.pool.bind_group("bg_rh_lt_levels"),
-                &[(i * ubo_align) as u32],
-            );
-            let (wx, wy) = compute_2d_dispatch_dims(level_len, 64);
-            pass.dispatch_workgroups(wx, wy, 1);
-        }
-        queue.submit(Some(enc.finish()));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -7714,6 +8003,7 @@ impl RayPipeline {
                     "rh_nrc_cells",
                     "rh_nrc_w_sgd",
                     "rh_nrc_w_ema",
+                    "rh_nrc_grad_q16",
                 ],
             );
             let nrc_infer_bgl = &self.shaders.as_ref().unwrap().layouts.nrc_infer_bgl;

@@ -322,6 +322,9 @@ pub struct TesseraVisBufViewState {
     pub counts: TesseraVisBufSceneCounts,
     renderer: HardwareCompressedVisBufRenderer,
     bridge: ZeroCopyViewportBridge,
+    /// Persistent staging buffer `(width, height, padded_bytes_per_row, buffer)` reused across
+    /// fallback CPU presentation readbacks to avoid per-frame `device.create_buffer` churn.
+    readback_staging: Option<(u32, u32, u32, wgpu::Buffer)>,
     /// Frames submitted through [`Self::render_frame`] since construction.
     pub frames_rendered: u64,
     /// Copy of the composed bridge texture made after the draw submission so the editor's egui
@@ -396,6 +399,7 @@ impl TesseraVisBufViewState {
             counts: scene.counts,
             renderer,
             bridge,
+            readback_staging: None,
             frames_rendered: 0,
             presentation_readbacks: 0,
             zero_copy_present_frames: 0,
@@ -617,8 +621,15 @@ impl TesseraVisBufViewState {
             .bridge
             .texture()
             .ok_or("Tessera VisBuf view: bridge target texture missing")?;
-        let rgba = read_texture_rgba8(wgpu_device, queue, texture, self.width, self.height)?;
-        self.last_frame_rgba = rgba;
+        read_texture_rgba8(
+            wgpu_device,
+            queue,
+            texture,
+            self.width,
+            self.height,
+            &mut self.readback_staging,
+            &mut self.last_frame_rgba,
+        )?;
         self.presentation_readbacks += 1;
         self.frames_rendered += 1;
         Ok(())
@@ -659,64 +670,95 @@ impl TesseraVisBufViewState {
 
 /// Read the composed `Rgba8Unorm` target back for the editor's egui texture upload.
 ///
-/// `width * 4` is a multiple of `COPY_BYTES_PER_ROW_ALIGNMENT` because the view enforces a
-/// multiple-of-64 width, so no row padding is needed.
+/// Reuses `staging_cache` across fallback frames whenever `(width, height, padded_bpr)` matches so
+/// repeated CPU presentation readbacks avoid per-frame `device.create_buffer` churn.
 fn read_texture_rgba8(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
     width: u32,
     height: u32,
-) -> Result<Vec<u8>, String> {
-    let bytes_per_row = width * 4;
-    let staging = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("tessera_editor_view_presentation_staging"),
-        size: u64::from(bytes_per_row) * u64::from(height),
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("tessera_editor_view_presentation_readback"),
-    });
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &staging,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(bytes_per_row),
-                rows_per_image: Some(height),
+    staging_cache: &mut Option<(u32, u32, u32, wgpu::Buffer)>,
+    out_rgba: &mut Vec<u8>,
+) -> Result<(), String> {
+    let unpadded_bpr = width * 4;
+    let padded_bpr = unpadded_bpr.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let reuse = staging_cache
+        .as_ref()
+        .is_some_and(|(w, h, bpr, _)| *w == width && *h == height && *bpr == padded_bpr);
+    if !reuse {
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("tessera_editor_view_presentation_staging"),
+            size: u64::from(padded_bpr) * u64::from(height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        *staging_cache = Some((width, height, padded_bpr, buf));
+    }
+    let read_result = (|| -> Result<(), String> {
+        let staging = &staging_cache
+            .as_ref()
+            .expect("presentation staging buffer initialized")
+            .3;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("tessera_editor_view_presentation_readback"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
             },
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
-    queue.submit(Some(encoder.finish()));
-    let slice = staging.slice(..);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |res| {
-        let _ = tx.send(res);
-    });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|e| format!("Tessera VisBuf presentation copy poll failed: {e:?}"))?;
-    rx.recv()
-        .map_err(|e| format!("Tessera VisBuf presentation copy map channel closed: {e}"))?
-        .map_err(|e| format!("Tessera VisBuf presentation copy map failed: {e:?}"))?;
-    let data = slice
-        .get_mapped_range()
-        .map_err(|e| format!("Tessera VisBuf presentation copy mapped range failed: {e:?}"))?
-        .to_vec();
-    staging.unmap();
-    Ok(data)
+            wgpu::TexelCopyBufferInfo {
+                buffer: staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bpr),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(encoder.finish()));
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("Tessera VisBuf presentation copy poll failed: {e:?}"))?;
+        rx.recv()
+            .map_err(|e| format!("Tessera VisBuf presentation copy map channel closed: {e}"))?
+            .map_err(|e| format!("Tessera VisBuf presentation copy map failed: {e:?}"))?;
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|e| format!("Tessera VisBuf presentation copy mapped range failed: {e:?}"))?;
+        let bytes: &[u8] = &mapped;
+        let expected_len = (unpadded_bpr as usize) * (height as usize);
+        out_rgba.clear();
+        if padded_bpr == unpadded_bpr {
+            out_rgba.extend_from_slice(bytes);
+        } else {
+            out_rgba.reserve(expected_len);
+            for row in bytes.chunks_exact(padded_bpr as usize) {
+                out_rgba.extend_from_slice(&row[..unpadded_bpr as usize]);
+            }
+        }
+        drop(mapped);
+        staging.unmap();
+        Ok(())
+    })();
+    if let Err(err) = read_result {
+        *staging_cache = None;
+        return Err(err);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

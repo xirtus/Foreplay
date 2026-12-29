@@ -4183,6 +4183,17 @@ struct ForeplaySrResidentMeta {
     last_taau_key: &'static str,
 }
 
+/// Prepared dispatch metadata returned by [`ForeplaySrUpscaler::prepare_resident_buffers`]
+/// so callers can fuse `ForeplaySR` TAAU + RCAS into a shared `ComputePass` with zero extra
+/// `CommandEncoder`s or `queue.submit()`s.
+#[derive(Clone, Copy, Debug)]
+pub struct ForeplaySrPreparedDispatch {
+    taau_bg_key: &'static str,
+    rcas_bg_key: &'static str,
+    output_width: u32,
+    output_height: u32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct SrUniforms {
@@ -4426,6 +4437,62 @@ impl ForeplaySrUpscaler {
         self.upscale_resident_impl(device, queue, None)
     }
 
+    /// Prepare uniforms, resident buffers, and bind groups for `ForeplaySR` TAAU + RCAS from
+    /// caller-owned GPU-resident buffers so the caller can clear [`Self::stats_buffer`] on its
+    /// own `CommandEncoder` and fuse both dispatches into a shared `ComputePass` via
+    /// [`Self::encode_prepared_into_pass`].
+    pub fn prepare_resident_buffers(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        lowres_hdr_buf: &wgpu::Buffer,
+        motion_vectors_buf: &wgpu::Buffer,
+        inputs_tag: u64,
+    ) -> ForeplaySrPreparedDispatch {
+        self.prepare_resident_impl(
+            device,
+            queue,
+            Some((lowres_hdr_buf, motion_vectors_buf, inputs_tag)),
+        )
+    }
+
+    /// Borrow the resident `sr_stats` storage buffer (valid after [`Self::prepare_resident_buffers`])
+    /// so callers can hoist `encoder.clear_buffer(sr.stats_buffer(), 0, None)` before opening a
+    /// fused `ComputePass`.
+    #[inline]
+    #[must_use]
+    pub fn stats_buffer(&self) -> &wgpu::Buffer {
+        self.pool.buffer("sr_stats")
+    }
+
+    /// Borrow the resident `sr_final_out` HDR storage buffer (valid after
+    /// [`Self::prepare_resident_buffers`]).
+    #[inline]
+    #[must_use]
+    pub fn final_hdr_buffer(&self) -> &wgpu::Buffer {
+        self.pool.buffer("sr_final_out")
+    }
+
+    /// Encode prepared `ForeplaySR` TAAU + RCAS dispatches into an already-open `ComputePass`.
+    ///
+    /// Callers MUST clear [`Self::stats_buffer`] via `encoder.clear_buffer(..., 0, None)` before
+    /// opening `pass`.
+    pub fn encode_prepared_into_pass(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        prepared: ForeplaySrPreparedDispatch,
+    ) {
+        let wx = prepared.output_width.div_ceil(8);
+        let wy = prepared.output_height.div_ceil(8);
+        pass.set_pipeline(self.taau_pipeline.as_ref().expect("taau_pipeline"));
+        pass.set_bind_group(0, self.pool.bind_group(prepared.taau_bg_key), &[]);
+        pass.dispatch_workgroups(wx, wy, 1);
+
+        pass.set_pipeline(self.rcas_pipeline.as_ref().expect("rcas_pipeline"));
+        pass.set_bind_group(0, self.pool.bind_group(prepared.rcas_bg_key), &[]);
+        pass.dispatch_workgroups(wx, wy, 1);
+    }
+
     /// Execute `ForeplaySR` TAAU + RCAS directly from caller-owned GPU-resident `lowres_hdr_buf`
     /// and `motion_vectors_buf` with ping-pong GPU-resident history and **zero** CPU readbacks.
     pub fn upscale_resident_buffers(
@@ -4443,12 +4510,12 @@ impl ForeplaySrUpscaler {
         )
     }
 
-    fn upscale_resident_impl(
+    fn prepare_resident_impl(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         ext_inputs: Option<(&wgpu::Buffer, &wgpu::Buffer, u64)>,
-    ) -> Result<ForeplaySrResidentOutput<'_>, RenderHardwareError> {
+    ) -> ForeplaySrPreparedDispatch {
         self.ensure_gpu_pipelines(device);
 
         let rw = self.config.render_width;
@@ -4526,12 +4593,11 @@ impl ForeplaySrUpscaler {
             out_bytes.max(16),
             wgpu::BufferUsages::COPY_SRC,
         );
-        self.pool.write_pod(
+        self.pool.ensure_storage(
             device,
-            queue,
             "sr_stats",
-            &SrStats::default(),
-            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            std::mem::size_of::<SrStats>() as u64,
+            wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
         );
 
         let taau_bgl = self.taau_bgl.as_ref().expect("taau_bgl");
@@ -4624,29 +4690,6 @@ impl ForeplaySrUpscaler {
                 })
             });
 
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("foreplay_sr_resident_encoder"),
-        });
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("sr_taau_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(self.taau_pipeline.as_ref().expect("taau_pipeline"));
-            pass.set_bind_group(0, self.pool.bind_group(taau_bg_key), &[]);
-            pass.dispatch_workgroups(ow.div_ceil(8), oh.div_ceil(8), 1);
-        }
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("sr_rcas_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(self.rcas_pipeline.as_ref().expect("rcas_pipeline"));
-            pass.set_bind_group(0, self.pool.bind_group(rcas_bg_key), &[]);
-            pass.dispatch_workgroups(ow.div_ceil(8), oh.div_ceil(8), 1);
-        }
-        queue.submit(Some(encoder.finish()));
-
         self.has_gpu_history = true;
         self.history.valid = true;
         self.history.frame_index = self.history.frame_index.wrapping_add(1);
@@ -4656,6 +4699,35 @@ impl ForeplaySrUpscaler {
             jitter_px: jitter,
             last_taau_key: hist_write_key,
         });
+
+        ForeplaySrPreparedDispatch {
+            taau_bg_key,
+            rcas_bg_key,
+            output_width: ow,
+            output_height: oh,
+        }
+    }
+
+    fn upscale_resident_impl(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ext_inputs: Option<(&wgpu::Buffer, &wgpu::Buffer, u64)>,
+    ) -> Result<ForeplaySrResidentOutput<'_>, RenderHardwareError> {
+        let prepared = self.prepare_resident_impl(device, queue, ext_inputs);
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("foreplay_sr_resident_encoder"),
+        });
+        encoder.clear_buffer(self.stats_buffer(), 0, None);
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("sr_taau_rcas_fused_pass"),
+                timestamp_writes: None,
+            });
+            self.encode_prepared_into_pass(&mut pass, prepared);
+        }
+        queue.submit(Some(encoder.finish()));
 
         Ok(self
             .resident_output()
