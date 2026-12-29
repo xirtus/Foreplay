@@ -493,21 +493,26 @@ pub fn leaf_sdf_cpu(shape: LeafShape, uv: [f32; 2], _aspect: f32) -> f32 {
             u - w
         }
         LeafShape::SpruceShoot => {
-            let env = (1.0 - v * v * v * 0.6) * wgsl_smoothstep(0.0, 0.08, v);
+            let env = (1.0 - v.max(0.0).powf(2.2) * 0.78)
+                * wgsl_smoothstep(0.0, 0.08, v)
+                * (1.0 - wgsl_smoothstep(0.90, 1.0, v));
             if u > env {
                 return u - env;
             }
-            let k = wgsl_fract(v * 26.0 - u * 1.6);
-            let needle = (k - 0.5).abs() - 0.17;
-            (needle * 0.6).min(u - 0.05)
+            let k = wgsl_fract(v * 11.0 - u * 1.35);
+            let needle = (k - 0.5).abs() - 0.34;
+            (needle * 0.55).min(u - 0.24 * env)
         }
         LeafShape::PineTuft => {
-            let ang = (uv[0] * 0.6).atan2(v + 0.05);
-            if ang.abs() > 0.55 || v > 0.98 {
-                return 0.1;
+            let ang = (uv[0] * 0.85).atan2(v + 0.06);
+            let r = ((uv[0] * 0.75).powi(2) + v * v).sqrt();
+            let tip_r = 0.88 + 0.12 * (ang * 14.0).cos();
+            if ang.abs() > 0.82 || r > tip_r {
+                return 0.12;
             }
-            let k = wgsl_fract(ang * 7.0 + 0.5);
-            ((k - 0.5).abs() - 0.13) * (v + 0.15) * 0.8
+            let k = wgsl_fract(ang * 6.5 + 0.5);
+            let needles = ((k - 0.5).abs() - 0.31) * (v + 0.18) * 0.75;
+            needles.min(r - 0.36)
         }
         LeafShape::FernFrond => {
             let w = 0.95 - 0.2 * v;

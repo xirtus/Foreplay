@@ -26,6 +26,8 @@ struct Frame {
     relief: vec4<f32>,       // parallax depth in uv units: ground, bark, rock, litter (0 = flat)
     gusts: vec4<f32>,        // xy = how far the air has moved (m), z = gustiness 0..1
     haze: vec4<f32>,         // under the trees: per metre at the ground, that height, 1/m thinning, reach (m)
+    causal_a: vec4<f32>,     // precomputed: leaf_retention, chlorophyll_browning, porosity_darken, char_blackening
+    causal_b: vec4<f32>,     // precomputed: wet_sheen, snow_bend, ember_glow, 0.0
 };
 
 struct Arch {
@@ -91,8 +93,8 @@ fn oct_decode(p: u32) -> vec3<f32> {
     var n = vec3<f32>(v.x, 1.0 - abs(v.x) - abs(v.y), v.y);
     if (n.y < 0.0) {
         let ox = n.x;
-        n.x = (1.0 - abs(n.z)) * sign(ox);
-        n.z = (1.0 - abs(ox)) * sign(n.z);
+        n.x = (1.0 - abs(n.z)) * select(-1.0, 1.0, ox >= 0.0);
+        n.z = (1.0 - abs(ox)) * select(-1.0, 1.0, n.z >= 0.0);
     }
     return normalize(n);
 }
@@ -196,11 +198,12 @@ fn leaf_colour(a: Arch, t: Tree, tint: f32) -> vec3<f32> {
     let spring = clamp(1.0 - ph / 0.16, 0.0, 1.0) * select(1.0, 0.0, ph > 0.5);
     var c = mix(a.col_summer.rgb, a.col_spring.rgb, spring);
     if ((a.flags & 1u) == 0u) {
-        let turn = clamp(frame.season.z * 1.25 + (t.hue - 0.5) * 0.5 + (tint - 0.5) * 0.45 + a.autumn_shift, 0.0, 1.0);
-        let mid = mix(a.col_summer.rgb, vec3<f32>(0.32, 0.30, 0.04), 0.6);
-        c = mix(c, mix(mid, a.col_autumn.rgb, smoothstep(0.3, 1.0, turn)), smoothstep(0.0, 0.6, turn));
-        // brown, curled leaves at the very end
-        c = mix(c, vec3<f32>(0.16, 0.08, 0.03), smoothstep(0.85, 1.0, turn) * 0.6);
+        let turn = clamp(frame.season.z * 1.05 + (t.hue - 0.5) * 0.42 + (tint - 0.5) * 0.30 + a.autumn_shift, 0.0, 1.0);
+        let mid = mix(a.col_summer.rgb, vec3<f32>(0.54, 0.46, 0.04), 0.75);
+        c = mix(c, mix(mid, a.col_autumn.rgb, smoothstep(0.22, 0.82, turn)), smoothstep(0.0, 0.52, turn));
+        // brown, curled leaves gated on actual late defoliation
+        let late_drop = 1.0 - smoothstep(0.05, 0.65, frame.season.y);
+        c = mix(c, vec3<f32>(0.22, 0.11, 0.035), smoothstep(0.55, 1.0, turn) * late_drop * 0.45);
     }
     let v = 0.82 + 0.36 * tint;
     let yel = (tint - 0.5) * 0.1;
@@ -218,7 +221,7 @@ fn sky_ambient(n: vec3<f32>) -> vec3<f32> {
 // What leaves do to the light they let through, by season: green in summer, gold in autumn, and
 // hardly anything once they have fallen.
 fn leaf_light() -> vec3<f32> {
-    let leaves = mix(vec3<f32>(0.080, 0.110, 0.030), vec3<f32>(0.130, 0.090, 0.024), frame.season.z);
+    let leaves = mix(vec3<f32>(0.080, 0.110, 0.030), vec3<f32>(0.185, 0.120, 0.026), frame.season.z);
     return mix(vec3<f32>(0.085, 0.088, 0.086), leaves, frame.season.y);
 }
 
@@ -281,12 +284,12 @@ fn leaf_sdf(shape: u32, uv: vec2<f32>, aspect: f32) -> f32 {
     }
     switch shape {
         case 0u: { // oval, pointed tip (beech)
-            let w = pow(sin(PI * pow(v, 0.85)), 0.75) * (1.0 - 0.15 * v);
+            let w = pow(max(sin(PI * pow(max(v, 0.0), 0.85)), 0.0), 0.75) * (1.0 - 0.15 * v);
             return u - w * (1.0 + 0.03 * sin(v * 70.0));
         }
         case 1u: { // oak: rounded lobes
             let lobes = 0.62 + 0.38 * abs(sin(v * PI * 4.5 + 0.6));
-            let w = pow(sin(PI * min(v * 1.05, 1.0)), 0.6) * lobes;
+            let w = pow(max(sin(PI * min(v * 1.05, 1.0)), 0.0), 0.6) * lobes;
             return u - w;
         }
         case 2u: { // maple: five pointed lobes around the leaf centre
@@ -298,25 +301,28 @@ fn leaf_sdf(shape: u32, uv: vec2<f32>, aspect: f32) -> f32 {
             return (r - rr) * 2.0;
         }
         case 3u: { // birch: triangular-ovate, toothed
-            let w = pow(sin(PI * pow(v, 0.65)), 0.9) * (1.0 + 0.07 * abs(sin(v * 55.0)));
+            let w = pow(max(sin(PI * pow(max(v, 0.0), 0.65)), 0.0), 0.9) * (1.0 + 0.07 * abs(sin(v * 55.0)));
             return u - w;
         }
-        case 4u: { // spruce shoot: stem with angled needles both sides
-            let env = (1.0 - pow(v, 3.0) * 0.6) * smoothstep(0.0, 0.08, v);
+        case 4u: { // spruce shoot: dense layered needle spray with fuller woody core
+            let env = (1.0 - pow(max(v, 0.0), 2.2) * 0.78) * smoothstep(0.0, 0.08, v) * (1.0 - smoothstep(0.90, 1.0, v));
             if (u > env) {
                 return u - env;
             }
-            let k = fract(v * 26.0 - u * 1.6);
-            let needle = abs(k - 0.5) - 0.17;
-            return min(needle * 0.6, u - 0.05);
+            let k = fract(v * 11.0 - u * 1.35);
+            let needle = abs(k - 0.5) - 0.34;
+            return min(needle * 0.55, u - 0.24 * env);
         }
-        case 5u: { // pine tuft: a fan of long needles from the base
-            let ang = atan2(uv.x * 0.6, v + 0.05);
-            if (abs(ang) > 0.55 || v > 0.98) {
-                return 0.1;
+        case 5u: { // pine tuft: lush fan of long needles from a dense fascicle core
+            let ang = atan2(uv.x * 0.85, v + 0.06);
+            let r = length(vec2<f32>(uv.x * 0.75, v));
+            let tip_r = 0.88 + 0.12 * cos(ang * 14.0);
+            if (abs(ang) > 0.82 || r > tip_r) {
+                return 0.12;
             }
-            let k = fract(ang * 7.0 + 0.5);
-            return (abs(k - 0.5) - 0.13) * (v + 0.15) * 0.8;
+            let k = fract(ang * 6.5 + 0.5);
+            let needles = (abs(k - 0.5) - 0.31) * (v + 0.18) * 0.75;
+            return min(needles, r - 0.36);
         }
         case 6u: { // fern frond segment: rachis and leaflets
             let w = 0.95 - 0.2 * v;
@@ -328,11 +334,11 @@ fn leaf_sdf(shape: u32, uv: vec2<f32>, aspect: f32) -> f32 {
             return min(leaflet * 0.5, u - 0.04);
         }
         case 8u: { // grass blade: long, tapering to a point
-            let w = 0.9 * pow(1.0 - v, 0.8) * smoothstep(0.0, 0.03, v + 0.02);
+            let w = 0.9 * pow(max(1.0 - v, 0.0), 0.8) * smoothstep(0.0, 0.03, v + 0.02);
             return u - w;
         }
         case 9u: { // whole fern frond: lance-shaped, pinnae along a rachis
-            let env = pow(sin(PI * pow(v, 0.75)), 0.7) * (1.0 - 0.35 * v);
+            let env = pow(max(sin(PI * pow(max(v, 0.0), 0.75)), 0.0), 0.7) * (1.0 - 0.35 * v);
             if (u > env) {
                 return u - env;
             }
@@ -341,7 +347,7 @@ fn leaf_sdf(shape: u32, uv: vec2<f32>, aspect: f32) -> f32 {
             return min(leaflet * 0.35, u - 0.025);
         }
         default: { // hazel: round, toothed
-            let w = pow(sin(PI * pow(v, 0.8)), 0.55) * (1.0 - 0.25 * v * v) * (1.0 + 0.04 * sin(v * 60.0));
+            let w = pow(max(sin(PI * pow(max(v, 0.0), 0.8)), 0.0), 0.55) * (1.0 - 0.25 * v * v) * (1.0 + 0.04 * sin(v * 60.0));
             return u - w;
         }
     }
@@ -418,34 +424,26 @@ fn omm4_quad_decision(q: LeafQuadOmm, uv: vec2<f32>) -> u32 {
     return eval_software_omm4(q.omm4_tri1_lo, q.omm4_tri1_hi, bary);
 }
 
-fn omm64_quad_skip(q: LeafQuadOmm, uv: vec2<f32>) -> bool {
-    let tb = quad_uv_to_tri_bary(uv);
-    let mask = select(q.omm2_tri0, q.omm2_tri1, tb.w >= 0.5);
-    return omm64_alpha_skip(mask, tb.xyz);
-}
-
 struct LeafCardOmmGrid {
     cells: array<LeafQuadOmm, 4>,
 };
 
-fn omm4_card_grid_decision(grid: LeafCardOmmGrid, uv: vec2<f32>) -> u32 {
-    let s = clamp((uv.x + 1.0) * 0.5, 0.0, 1.0);
-    let t = clamp(uv.y, 0.0, 1.0);
-    let qx = select(0u, 1u, s >= 0.5);
-    let qy = select(0u, 1u, t >= 0.5);
-    let local_s = clamp(s * 2.0 - f32(qx), 0.0, 1.0);
-    let local_t = clamp(t * 2.0 - f32(qy), 0.0, 1.0);
-    return omm4_quad_decision(grid.cells[qy * 2u + qx], vec2<f32>(local_s * 2.0 - 1.0, local_t));
-}
+struct CardGridLookup {
+    cell_idx: u32,
+    local_uv: vec2<f32>,
+};
 
-fn omm64_card_grid_skip(grid: LeafCardOmmGrid, uv: vec2<f32>) -> bool {
+// Maps leaf quad UV (x in [-1, 1], y in [0, 1]) to its 2x2 OMM sub-quad cell index and local UV.
+// Callers index `leaf_omms[species].cells[lu.cell_idx]` directly so Metal/Naga never copies the
+// full 192 B LeafCardOmmGrid struct by value (which miscompiles to all-zero transparent on Metal).
+fn card_grid_lookup(uv: vec2<f32>) -> CardGridLookup {
     let s = clamp((uv.x + 1.0) * 0.5, 0.0, 1.0);
     let t = clamp(uv.y, 0.0, 1.0);
     let qx = select(0u, 1u, s >= 0.5);
     let qy = select(0u, 1u, t >= 0.5);
     let local_s = clamp(s * 2.0 - f32(qx), 0.0, 1.0);
     let local_t = clamp(t * 2.0 - f32(qy), 0.0, 1.0);
-    return omm64_quad_skip(grid.cells[qy * 2u + qx], vec2<f32>(local_s * 2.0 - 1.0, local_t));
+    return CardGridLookup(qy * 2u + qx, vec2<f32>(local_s * 2.0 - 1.0, local_t));
 }
 
 // =====================================================================
