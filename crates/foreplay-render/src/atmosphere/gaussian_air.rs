@@ -7,6 +7,12 @@ use bytemuck::{Pod, Zeroable};
 use foreplay_core::causal_field::GaussianKernel3;
 
 use super::AtmosphereState;
+use crate::rays_house::backend::{MAX_DISPATCH_WORKGROUPS_PER_AXIS, compute_2d_dispatch_dims};
+
+/// Maximum rays fitting in a 2D `@workgroup_size(64, 1, 1)` dispatch without
+/// exceeding `65,535` workgroups per axis or wrapping `u32` flattened indices.
+const MAX_AIR_DISPATCH_RAYS: u32 =
+    ((u32::MAX / 64) / MAX_DISPATCH_WORKGROUPS_PER_AXIS) * MAX_DISPATCH_WORKGROUPS_PER_AXIS * 64;
 
 /// Support radius in standard deviations used for sparse ray-ellipsoid culling and exact
 /// `t_max` opaque clipping, matching [`GaussianKernel3::weight_within_three_sigma`].
@@ -1265,8 +1271,11 @@ fn cmp_packet_hit(a: PacketHit, b: PacketHit) -> i32 {
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_gaussian_air_eval(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let ray_idx = gid.x;
+fn cs_gaussian_air_eval(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wg: vec3<u32>,
+) {
+    let ray_idx = gid.y * (num_wg.x * 64u) + gid.x;
     let ray_count = u.counts.x;
     if (ray_idx >= ray_count
         || ray_idx >= arrayLength(&rays)
@@ -1472,6 +1481,10 @@ impl GaussianAirGpuRunner {
     pub fn new(device: &wgpu::Device, max_packets: u32, max_rays: u32) -> Self {
         let max_packets = max_packets.max(1);
         let max_rays = max_rays.max(1);
+        assert!(
+            max_rays <= MAX_AIR_DISPATCH_RAYS,
+            "max_rays {max_rays} exceeds 2D dispatch capacity {MAX_AIR_DISPATCH_RAYS}"
+        );
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gaussian_air_gpu_runner_wgsl"),
@@ -1755,7 +1768,11 @@ impl GaussianAirGpuRunner {
         if active == 0 {
             return;
         }
-        let wg_x = active.div_ceil(64).min(65_535);
+        let (wg_x, wg_y) = compute_2d_dispatch_dims(active, 64);
+        assert!(
+            wg_x <= MAX_DISPATCH_WORKGROUPS_PER_AXIS && wg_y <= MAX_DISPATCH_WORKGROUPS_PER_AXIS,
+            "dispatch ({wg_x}, {wg_y}) exceeds per-axis limit {MAX_DISPATCH_WORKGROUPS_PER_AXIS}"
+        );
         let qs = if timed {
             self.timing_queries.as_ref()
         } else {
@@ -1773,7 +1790,7 @@ impl GaussianAirGpuRunner {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.dispatch_workgroups(wg_x, 1, 1);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
         }
         if let (Some(query_set), Some(resolve), Some(staging)) = (
             qs,
@@ -3686,5 +3703,28 @@ mod tests {
             before_path.display(),
             after_path.display()
         );
+    }
+
+    #[test]
+    fn gaussian_air_2d_dispatch_covers_2048x2048_and_max_capacity() {
+        const COUNT_2048: u32 = 2048 * 2048; // 4,194,304 > 65,535 * 64 (4,194,240)
+        let (wx, wy) = compute_2d_dispatch_dims(COUNT_2048, 64);
+        assert_eq!((wx, wy), (MAX_DISPATCH_WORKGROUPS_PER_AXIS, 2));
+        assert!(wx <= MAX_DISPATCH_WORKGROUPS_PER_AXIS && wy <= MAX_DISPATCH_WORKGROUPS_PER_AXIS);
+        let covered = u64::from(wx) * u64::from(wy) * 64;
+        assert!(covered >= u64::from(COUNT_2048));
+        // Final 64 rays (indices 4,194,240..4,194,304) live in row wg_y=1, wg_x=0.
+        let tail_start = 1u32.checked_mul(wx * 64).unwrap();
+        assert_eq!(tail_start, 4_194_240);
+        assert_eq!(tail_start + 63, COUNT_2048 - 1);
+
+        let (mw_x, mw_y) = compute_2d_dispatch_dims(MAX_AIR_DISPATCH_RAYS, 64);
+        assert!(mw_x <= MAX_DISPATCH_WORKGROUPS_PER_AXIS && mw_y <= MAX_DISPATCH_WORKGROUPS_PER_AXIS);
+        assert_eq!(
+            u64::from(mw_x) * u64::from(mw_y) * 64,
+            u64::from(MAX_AIR_DISPATCH_RAYS)
+        );
+        assert!(GAUSSIAN_AIR_WGSL.contains("@builtin(num_workgroups) num_wg: vec3<u32>"));
+        assert!(GAUSSIAN_AIR_WGSL.contains("gid.y * (num_wg.x * 64u) + gid.x"));
     }
 }

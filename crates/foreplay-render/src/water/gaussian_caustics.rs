@@ -5,6 +5,12 @@ use bytemuck::{Pod, Zeroable};
 use foreplay_core::causal_field::GaussianKernel3;
 
 use super::{JerlovWaterOptics, WATER_IOR};
+use crate::rays_house::backend::{MAX_DISPATCH_WORKGROUPS_PER_AXIS, compute_2d_dispatch_dims};
+
+/// Maximum cells or samples fitting in a 2D `@workgroup_size(64, 1, 1)` dispatch without
+/// exceeding `65,535` workgroups per axis or wrapping `u32` flattened indices.
+const MAX_CAUSTICS_DISPATCH_ITEMS: u32 =
+    ((u32::MAX / 64) / MAX_DISPATCH_WORKGROUPS_PER_AXIS) * MAX_DISPATCH_WORKGROUPS_PER_AXIS * 64;
 
 /// Fixed-point power quantization factor (`u32` ticks per watt) used by
 /// [`GAUSSIAN_CAUSTICS_WGSL`] for race-free `atomicAdd` accumulation (~0.98 mW resolution,
@@ -598,9 +604,12 @@ fn quantize_power(watts: f32, scale: f32) -> u32 {
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_gaussian_caustics_clear(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn cs_gaussian_caustics_clear(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wg: vec3<u32>,
+) {
     let total = u.dims_count.x * u.dims_count.y;
-    let idx = gid.x;
+    let idx = gid.y * (num_wg.x * 64u) + gid.x;
     if (idx >= total || idx >= arrayLength(&out_irradiance)) {
         return;
     }
@@ -615,8 +624,11 @@ fn cs_gaussian_caustics_clear(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_gaussian_caustics_splat(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let sample_idx = gid.x;
+fn cs_gaussian_caustics_splat(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wg: vec3<u32>,
+) {
+    let sample_idx = gid.y * (num_wg.x * 64u) + gid.x;
     if (sample_idx >= u.dims_count.z || sample_idx >= arrayLength(&samples)) {
         return;
     }
@@ -739,9 +751,12 @@ fn cs_gaussian_caustics_splat(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_gaussian_caustics_resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn cs_gaussian_caustics_resolve(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wg: vec3<u32>,
+) {
     let total = u.dims_count.x * u.dims_count.y;
-    let idx = gid.x;
+    let idx = gid.y * (num_wg.x * 64u) + gid.x;
     if (idx >= total || idx >= arrayLength(&out_irradiance)) {
         return;
     }
@@ -825,6 +840,14 @@ impl GaussianCausticsGpuRunner {
         let grid_w = grid_w.max(1);
         let grid_h = grid_h.max(1);
         let cell_count = u64::from(grid_w) * u64::from(grid_h);
+        assert!(
+            max_samples <= MAX_CAUSTICS_DISPATCH_ITEMS,
+            "max_samples {max_samples} exceeds 2D dispatch capacity {MAX_CAUSTICS_DISPATCH_ITEMS}"
+        );
+        assert!(
+            cell_count <= u64::from(MAX_CAUSTICS_DISPATCH_ITEMS),
+            "receiver grid {grid_w}x{grid_h} ({cell_count} cells) exceeds 2D dispatch capacity {MAX_CAUSTICS_DISPATCH_ITEMS}"
+        );
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gaussian_caustics_gpu_runner_wgsl"),
@@ -1080,10 +1103,23 @@ impl GaussianCausticsGpuRunner {
         sample_count: u32,
         timed: bool,
     ) {
-        let cell_count = self.grid_w.saturating_mul(self.grid_h);
-        let cell_wg = cell_count.div_ceil(64).clamp(1, 65_535);
+        let cell_count = self
+            .grid_w
+            .checked_mul(self.grid_h)
+            .expect("caustics receiver grid cell count fits in u32");
+        let (cell_wx, cell_wy) = compute_2d_dispatch_dims(cell_count, 64);
+        assert!(
+            cell_wx <= MAX_DISPATCH_WORKGROUPS_PER_AXIS
+                && cell_wy <= MAX_DISPATCH_WORKGROUPS_PER_AXIS,
+            "cell dispatch ({cell_wx}, {cell_wy}) exceeds per-axis limit {MAX_DISPATCH_WORKGROUPS_PER_AXIS}"
+        );
         let active_samples = sample_count.min(self.max_samples);
-        let splat_wg = active_samples.div_ceil(64).clamp(1, 65_535);
+        let (splat_wx, splat_wy) = compute_2d_dispatch_dims(active_samples, 64);
+        assert!(
+            splat_wx <= MAX_DISPATCH_WORKGROUPS_PER_AXIS
+                && splat_wy <= MAX_DISPATCH_WORKGROUPS_PER_AXIS,
+            "splat dispatch ({splat_wx}, {splat_wy}) exceeds per-axis limit {MAX_DISPATCH_WORKGROUPS_PER_AXIS}"
+        );
 
         let qs = if timed {
             self.timing_queries.as_ref()
@@ -1105,7 +1141,7 @@ impl GaussianCausticsGpuRunner {
             });
             pass.set_pipeline(&self.clear_pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.dispatch_workgroups(cell_wg, 1, 1);
+            pass.dispatch_workgroups(cell_wx, cell_wy, 1);
         }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -1114,7 +1150,7 @@ impl GaussianCausticsGpuRunner {
             });
             pass.set_pipeline(&self.splat_pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.dispatch_workgroups(splat_wg, 1, 1);
+            pass.dispatch_workgroups(splat_wx, splat_wy, 1);
         }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -1123,7 +1159,7 @@ impl GaussianCausticsGpuRunner {
             });
             pass.set_pipeline(&self.resolve_pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.dispatch_workgroups(cell_wg, 1, 1);
+            pass.dispatch_workgroups(cell_wx, cell_wy, 1);
         }
 
         if let (Some(query_set), Some(resolve), Some(staging)) = (
@@ -2911,6 +2947,39 @@ mod tests {
         assert!(
             sum.x > 0.0 && sum.x < sum.y && sum.y < sum.z,
             "expected positive Coastal3C R < G < B sum for 100k dispatch, got {sum}"
+        );
+    }
+
+    #[test]
+    fn gaussian_caustics_2d_dispatch_covers_2048x2048_and_max_capacity() {
+        const COUNT_2048: u32 = 2048 * 2048; // 4,194,304 > 65,535 * 64 (4,194,240)
+        let (wx, wy) = compute_2d_dispatch_dims(COUNT_2048, 64);
+        assert_eq!((wx, wy), (MAX_DISPATCH_WORKGROUPS_PER_AXIS, 2));
+        assert!(wx <= MAX_DISPATCH_WORKGROUPS_PER_AXIS && wy <= MAX_DISPATCH_WORKGROUPS_PER_AXIS);
+        let covered = u64::from(wx) * u64::from(wy) * 64;
+        assert!(covered >= u64::from(COUNT_2048));
+        // Final 64 cells/samples (indices 4,194,240..4,194,304) live in row wg_y=1, wg_x=0.
+        let tail_start = 1u32.checked_mul(wx * 64).unwrap();
+        assert_eq!(tail_start, 4_194_240);
+        assert_eq!(tail_start + 63, COUNT_2048 - 1);
+
+        let (mw_x, mw_y) = compute_2d_dispatch_dims(MAX_CAUSTICS_DISPATCH_ITEMS, 64);
+        assert!(mw_x <= MAX_DISPATCH_WORKGROUPS_PER_AXIS && mw_y <= MAX_DISPATCH_WORKGROUPS_PER_AXIS);
+        assert_eq!(
+            u64::from(mw_x) * u64::from(mw_y) * 64,
+            u64::from(MAX_CAUSTICS_DISPATCH_ITEMS)
+        );
+        assert_eq!(
+            GAUSSIAN_CAUSTICS_WGSL
+                .matches("@builtin(num_workgroups) num_wg: vec3<u32>")
+                .count(),
+            3
+        );
+        assert_eq!(
+            GAUSSIAN_CAUSTICS_WGSL
+                .matches("gid.y * (num_wg.x * 64u) + gid.x")
+                .count(),
+            3
         );
     }
 }
