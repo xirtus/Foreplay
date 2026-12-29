@@ -376,11 +376,43 @@ impl Hero {
 
     /// Bodies and motions that finished building move in.
     fn move_in(&mut self) {
-        if let Some(fitted) = self.person_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        use std::sync::mpsc::TryRecvError::{Disconnected, Empty};
+
+        // A cached style can beat the fitting worker even to frame zero.
+        // Keep the current actor moving as before until the requested rig
+        // arrives. Starting the new blend on the outgoing skeleton would
+        // carry its pose into the new body and fit the same motion twice.
+        let fitted = match self.person_rx.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(fitted)) => Some(fitted),
+            Some(Err(Empty)) => return,
+            Some(Err(Disconnected)) => {
+                self.person_rx = None;
+                self.clothes_rx = None;
+                None
+            }
+            None => None,
+        };
+        let new_motion = match self.learned_rx.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(db)) => {
+                self.learned_db = Some(db);
+                self.learned_rx = None;
+                true
+            }
+            Some(Err(Disconnected)) => {
+                self.learned_rx = None;
+                false
+            }
+            _ => false,
+        };
+        if let Some(fitted) = fitted {
             self.install_person(fitted.body, fitted.sk);
+        } else if new_motion {
+            self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
+            if self.body_model.is_none() {
+                self.anim.fight = fight::Fight::new(&self.ch.sk);
+            }
         }
-        if self.person_rx.is_none()
-            && let Some(p) = &mut self.person
+        if let Some(p) = &mut self.person
             && !p.body.keeps_on
             && let Some((rx, _)) = &self.clothes_rx
         {
@@ -388,14 +420,6 @@ impl Hero {
             if let Some(c) = if wait { rx.recv().ok() } else { rx.try_recv().ok() } {
                 p.body.change_into(c);
             }
-        }
-        if let Some(db) = self.learned_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.anim.learned = learned::Learned::new(db.clone(), &self.ch.sk);
-            if self.body_model.is_none() {
-                self.anim.fight = fight::Fight::new(&self.ch.sk);
-            }
-            self.learned_db = Some(db);
-            self.learned_rx = None;
         }
     }
 

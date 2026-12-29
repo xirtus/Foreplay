@@ -182,6 +182,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn startup_hero_binds_cached_motion_to_the_requested_rig_or_the_surviving_actor() {
+        let db = crate::play::people::shared_motion(&foreplay_motion::own::Style::confident())
+            .database();
+        for success in [true, false] {
+            let mut h = Hero::from_character(
+                Arc::new(Character {
+                    sk: Skeleton::new(super::super::rig::Proportions::andreas()),
+                    mesh: Default::default(),
+                }),
+                Gait::BRAWLER,
+            );
+            let (send_fit, fit) = mpsc::channel();
+            let (send_motion, motion) = mpsc::channel();
+            h.person_rx = Some(fit);
+            h.learned_rx = Some(motion);
+            send_motion.send(db.clone()).unwrap();
+            // No sleeps. The database is available before the first draw
+            // while the body is still held by the fitting worker.
+            h.move_in();
+            assert!(h.anim.learned.is_none() && h.learned_db.is_none());
+            if success {
+                let job = StartupHero::begin(Clothes::Dark);
+                send_fit.send(job.body.recv().unwrap()).unwrap();
+            }
+            drop(send_fit);
+            h.move_in();
+            assert_eq!(h.person.is_some(), success);
+            assert!(h.person_rx.is_none() && h.learned_rx.is_none());
+            assert!(h.anim.learned.is_some());
+            assert!(Arc::ptr_eq(h.learned_db.as_ref().unwrap(), &db));
+        }
+    }
+
+    #[test]
     fn startup_hero_releases_a_queued_fitting_when_the_window_closes() {
         let (tx, body) = mpsc::sync_channel(0);
         let (put, changes) = mpsc::channel();
