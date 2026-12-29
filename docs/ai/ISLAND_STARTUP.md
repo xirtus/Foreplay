@@ -68,6 +68,12 @@ procedural generators remain the source of truth.
 * [City geometry](../../crates/foreplay-showcase/src/scene/city.rs) also
   depends on the generated site. Keep prototype, instance, glass, detail
   and LOD data together for the same revision.
+* [Train carriages](../../crates/foreplay-showcase/src/play/train/cache.rs)
+  keep the original collision cells, roof and door frames with the distant
+  model. A warm train restores six models for eight vehicles. It reads the
+  finest step on approach and can rebuild that step if the file is damaged.
+  Track bays use the actual track dimensions. The `[train] ready` message
+  counts restored and newly built models when this background work finishes.
 * The shared opaque mesh fingerprint covers positions, triangle order
   and material IDs. It is for placement, bounds and visibility only.
   A product that uses normals or colors needs its own shading inputs.
