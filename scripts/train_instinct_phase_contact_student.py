@@ -1371,13 +1371,17 @@ def export_dual_fpinst04_and_fpinst03(
     report: dict[str, Any],
     sources_prefix: str,
     write_fpinst01: bool = True,
+    clip_pct: float | None = 0.995,
     val_sources: Any = None,
     max_eval_samples: int = 4096,
 ) -> tuple[Path, Path, Path, Path | None]:
-    """Export FPINST04 (136-dim fused) + backward-compatible FPINST03 (132-dim pose) + JSON report."""
+    """Export FPINST04 (136-dim fused) + backward-compatible FPINST03 (132-dim pose) + JSON report.
+
+    Applies percentile clipping (`clip_pct`, default `0.995`) once as the single export
+    authority so stored weights, `row_i8_stats`, and `i8_qat_vs_f32` metrics stay exact.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     pose_sizes = list(sizes_fused[:-1]) + [INSTINCT_POSE_OUT]
-    layers_pose_f32 = slice_fused_layers_to_pose(layers_fused_f32)
 
     if val_sources is None and isinstance(report.get("split"), dict) and report["split"].get("val_spans"):
         val_sources = s5.expand_val_spans_labels(report["split"]["val_spans"], len(xva_norm_np))
@@ -1391,20 +1395,36 @@ def export_dual_fpinst04_and_fpinst03(
         flush=True,
     )
 
+    row_i8_stats_pairs: list[tuple[list[float], list[float]]] = []
+    quant_summary: dict[str, Any] = {}
+    layers_fused_eff: list[tuple[Any, Any]] = []
+    for li, (w, b) in enumerate(layers_fused_f32):
+        r_sc, r_cl, st = compute_row_i8_stats(w, clip_pct=clip_pct)
+        row_i8_stats_pairs.append((r_sc, r_cl))
+        quant_summary[f"fc{li + 1}"] = st
+        if np is not None:
+            lims = np.asarray(r_cl, dtype=np.float32)[:, None]
+            wc = np.clip(np.asarray(w, dtype=np.float32), -lims, lims)
+            layers_fused_eff.append((wc, np.asarray(b, dtype=np.float32)))
+        else:
+            wc = [
+                [max(-lim, min(lim, float(v))) for v in row]
+                for row, lim in zip(w, r_cl)
+            ]
+            layers_fused_eff.append((wc, list(b)))
+
+    layers_pose_f32 = slice_fused_layers_to_pose(layers_fused_eff)
+
+    # Weights in `layers_fused_eff` are already clipped to `clip_pct`; pass `None` here
+    # so evaluation measures the exact stored weights without double-clipping rows.
     preset_metrics, _ = s5.evaluate_preset_precision_matrix_np(
         xva_norm_np, yva_pose_np, layers_pose_f32, adapters_f32, clip_pct=None, val_indices=val_idx,
     )
     aux_metrics = evaluate_aux_metrics_np(
-        xva_norm_np, ava_np, cva_np, layers_fused_f32, adapters_f32, val_indices=val_idx,
+        xva_norm_np, ava_np, cva_np, layers_fused_eff, adapters_f32, val_indices=val_idx,
     )
     aux_metrics["n_sources_covered"] = val_cov["n_sources_covered"]
     aux_metrics["source_counts"] = val_cov["source_counts"]
-    row_i8_stats_pairs: list[tuple[list[float], list[float]]] = []
-    quant_summary: dict[str, Any] = {}
-    for li, (w, _) in enumerate(layers_fused_f32):
-        r_sc, r_cl, st = compute_row_i8_stats(w, clip_pct=None)
-        row_i8_stats_pairs.append((r_sc, r_cl))
-        quant_summary[f"fc{li + 1}"] = st
 
     compact_summary = {
         p: {
@@ -1413,15 +1433,16 @@ def export_dual_fpinst04_and_fpinst03(
         }
         for p, m in preset_metrics.items()
     }
+    eff_clip_meta = clip_pct if clip_pct is not None else report.get("clip_pct")
     sources = (
         f"{sources_prefix} | fused=136(132+4,m4pad={METAL4_PADDED_OUT}) "
-        f"| qat_clip={report.get('clip_pct')} | preset_err={json.dumps(compact_summary, separators=(',', ':'))}"
+        f"| qat_clip={eff_clip_meta} | preset_err={json.dumps(compact_summary, separators=(',', ':'))}"
     )
     if len(sources.encode("utf-8")) > FPINST04_MAX_SOURCES_BYTES:
         sources = sources_prefix
 
     meta = build_fpinst04_metadata(
-        clip_pct=report.get("clip_pct"),
+        clip_pct=eff_clip_meta,
         extra={
             "aux_metrics": aux_metrics,
             "quant_summary": quant_summary,
@@ -1429,7 +1450,7 @@ def export_dual_fpinst04_and_fpinst03(
         },
     )
     f4_bytes = pack_fpinst04(
-        sizes_fused, mean_np, scale_np, layers_fused_f32, adapters_f32,
+        sizes_fused, mean_np, scale_np, layers_fused_eff, adapters_f32,
         sources, metadata=meta, row_i8_stats=row_i8_stats_pairs,
     )
     unpack_fpinst04(f4_bytes, decode_tensors=False)
@@ -1824,9 +1845,15 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
             rep: dict[str, Any] = {"suite": "phase_contact_student_dry_run", "clip_pct": clip_pct, "split": smeta}
             f4p, f3p, rp, _ = export_dual_fpinst04_and_fpinst03(
                 Path(td), "dry_run_s4", sizes_fused, mean_np, scale_np, layers_np, adapters_np,
-                xva, yva, ava, cva, rep, "dry-run-np",
+                xva, yva, ava, cva, rep, "dry-run-np", clip_pct=clip_pct,
             )
             assert f4p.exists() and f3p.exists() and rp.exists()
+            fc1_st = rep["quant_weight_stats_fused"]["fc1"]
+            assert fc1_st["clipped_frac"] > 0.0, f"Export failed to apply clip_pct={clip_pct}: {fc1_st}"
+            assert fc1_st["max_abs_after"] < 1.0, f"Export failed to clip outlier spike: {fc1_st}"
+            exported_parsed = unpack_fpinst04(f4p.read_bytes(), decode_tensors=True)
+            assert abs(exported_parsed["layers"][0][0][0][0]) < 1.0, "Stored FPINST04 weight still contains raw outlier spike!"
+            assert exported_parsed["row_i8_stats"][0][1][0] < 1.0, "Stored row_i8_stats clip limit still unclipped!"
         print(f"[PASS] NumPy extractor (pose_clearance+hilbert, rev_err={np_rev_err:.2e}, py_err={np_py_err:.2e}) + split + dual export", flush=True)
 
     try:
@@ -2283,6 +2310,7 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     # 5. Dual Export: FPINST04 (136) + backward-compatible FPINST03 (132) + JSON report.
+    # Export applies `args.clip_pct` once so stored weights, `row_i8_stats`, and metrics agree.
     chosen_best_path = s5.resolve_best_checkpoint_path(best_ckpt_path, args.resume)
     if chosen_best_path is not None:
         best_ckpt = s5.load_checkpoint_for_resume(chosen_best_path)
@@ -2307,7 +2335,6 @@ def main(argv: list[str] | None = None) -> int:
         export_best_epoch = None
         export_best_val_loss = None
         export_best_qat_active = bool(args.epochs >= args.qat_start_epoch)
-    ema_net.apply_percentile_clip_()
     ema_net.eval()
     mc = ema_net.cpu()
 
@@ -2371,7 +2398,7 @@ def main(argv: list[str] | None = None) -> int:
     f4_path, f3_path, rep_path, f1_path = export_dual_fpinst04_and_fpinst03(
         out, args.stem, sizes_fused, mean_np, scale_np, layers_fused_f32, adapters_f32,
         Xva.detach().cpu().numpy(), Yva_np.astype(np.float32), Ava_np.astype(np.float32), Cva_np.astype(np.float32),
-        report, sources_prefix, val_sources=val_sources_list,
+        report, sources_prefix, clip_pct=args.clip_pct, val_sources=val_sources_list,
     )
     s5.atomic_save_checkpoint(
         out / f"{args.stem}_state.pt",
