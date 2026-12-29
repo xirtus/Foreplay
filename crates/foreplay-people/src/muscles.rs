@@ -216,19 +216,49 @@ pub struct MuscleRig {
 
 /// A joint and the bones beyond it.
 #[derive(Clone, Debug)]
-struct Joint {
+pub(crate) struct Joint {
     bone: usize,
     /// 1 for a bone that turns with the joint, less for a kneecap.
     beyond: Vec<f32>,
 }
 
+#[cfg(feature = "gpu")]
+impl Joint {
+    pub(crate) fn bone(&self) -> usize {
+        self.bone
+    }
+
+    pub(crate) fn beyond(&self) -> &[f32] {
+        &self.beyond
+    }
+}
+
 /// A piece of the body: its share of the mass, between the heads of two bones.
 #[derive(Clone, Copy, Debug)]
-struct Mass {
+pub(crate) struct Mass {
     share: f32,
     from: usize,
     to: usize,
     at: f32,
+}
+
+#[cfg(feature = "gpu")]
+impl Mass {
+    pub(crate) fn share(&self) -> f32 {
+        self.share
+    }
+
+    pub(crate) fn from(&self) -> usize {
+        self.from
+    }
+
+    pub(crate) fn to(&self) -> usize {
+        self.to
+    }
+
+    pub(crate) fn at(&self) -> f32 {
+        self.at
+    }
 }
 
 /// Full in the middle of the belly, nothing where it turns to tendon.
@@ -795,6 +825,31 @@ impl MuscleRig {
         &self.skin_columns
     }
 
+    #[cfg(feature = "gpu")]
+    pub(crate) fn joints(&self) -> &[Joint] {
+        &self.joints
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn bodies(&self) -> &[Mass] {
+        &self.bodies
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn feet(&self) -> [[usize; 2]; 2] {
+        self.feet
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn hands(&self) -> [[usize; 2]; 2] {
+        self.hands
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn weight(&self) -> f32 {
+        self.weight
+    }
+
     /// Skin normals rotated from [`crate::fit_stance`] back into rest space.
     #[cfg(feature = "gpu")]
     pub(crate) fn rest_skin_normals(&self, n_bones: usize) -> Vec<Vec3> {
@@ -834,6 +889,21 @@ fn head(person: &Person, mats: &[Affine], bone: usize) -> Vec3 {
 }
 
 impl Strand {
+    #[cfg(feature = "gpu")]
+    pub(crate) fn line(&self) -> &[(Vec3, Ride)] {
+        &self.line
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn over(&self) -> &[usize] {
+        &self.over
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn wraps(&self) -> bool {
+        self.wraps
+    }
+
     /// The muscle at this length and effort.
     pub(crate) fn shape(&self, stretch: f32, effort: f32) -> MuscleState {
         // Only the belly changes length, and a tense one more so.
