@@ -1056,7 +1056,7 @@ fn jacobi_sym<const N: usize>(mut a: [[f64; N]; N]) -> ([f64; N], [[f64; N]; N])
                 }
             }
         }
-        if max_off < 1e-15 {
+        if !max_off.is_finite() || max_off < 1e-15 {
             break;
         }
         let diff = a[q][q] - a[p][p];
@@ -1073,6 +1073,9 @@ fn jacobi_sym<const N: usize>(mut a: [[f64; N]; N]) -> ([f64; N], [[f64; N]; N])
         };
         let c = (1.0 + t * t).sqrt().recip();
         let s = t * c;
+        if !t.is_finite() || !c.is_finite() || !s.is_finite() {
+            break;
+        }
         let app = a[p][p];
         let aqq = a[q][q];
         let apq = a[p][q];
@@ -1112,14 +1115,17 @@ fn mesh_pca(positions: &[[f32; 3]], tris: &[[u32; 3]]) -> (DVec3, f64, DMat3) {
         let a = DVec3::from(positions[i0].map(f64::from));
         let b = DVec3::from(positions[i1].map(f64::from));
         let c = DVec3::from(positions[i2].map(f64::from));
+        if !a.is_finite() || !b.is_finite() || !c.is_finite() {
+            continue;
+        }
         let w = (b - a).cross(c - a).length();
-        if w > 0.0 {
+        if w.is_finite() && w > 0.0 {
             sum += (a + b + c) * (w / 3.0);
             w_total += w;
         }
     }
-    if w_total <= 1e-18 {
-        return (DVec3::ZERO, 1.0, DMat3::IDENTITY);
+    if !w_total.is_finite() || w_total <= 1e-18 || !sum.is_finite() {
+        return (DVec3::ZERO, 0.0, DMat3::IDENTITY);
     }
     let mean = sum / w_total;
     let mut cov = [[0.0f64; 3]; 3];
@@ -1132,11 +1138,17 @@ fn mesh_pca(positions: &[[f32; 3]], tris: &[[u32; 3]]) -> (DVec3, f64, DMat3) {
         let a = DVec3::from(positions[i0].map(f64::from));
         let b = DVec3::from(positions[i1].map(f64::from));
         let c = DVec3::from(positions[i2].map(f64::from));
+        if !a.is_finite() || !b.is_finite() || !c.is_finite() {
+            continue;
+        }
         let w = (b - a).cross(c - a).length();
-        if w <= 0.0 {
+        if !w.is_finite() || w <= 0.0 {
             continue;
         }
         let d = (a + b + c) / 3.0 - mean;
+        if !d.is_finite() {
+            continue;
+        }
         r2_sum += w * d.length_squared();
         let arr = d.to_array();
         for r in 0..3 {
@@ -1145,10 +1157,16 @@ fn mesh_pca(positions: &[[f32; 3]], tris: &[[u32; 3]]) -> (DVec3, f64, DMat3) {
             }
         }
     }
-    let rms_r = (r2_sum / w_total).sqrt().max(1e-6);
+    if !r2_sum.is_finite() || r2_sum <= 1e-18 {
+        return (mean, 0.0, DMat3::IDENTITY);
+    }
+    let rms_r = (r2_sum / w_total).sqrt();
     for row in &mut cov {
         for val in row {
             *val /= w_total;
+            if !val.is_finite() {
+                return (mean, 0.0, DMat3::IDENTITY);
+            }
         }
     }
     let (vals, vecs) = jacobi_sym(cov);
@@ -1169,26 +1187,31 @@ fn mesh_pca(positions: &[[f32; 3]], tris: &[[u32; 3]]) -> (DVec3, f64, DMat3) {
 /// `sum w_i ||q_i - (s * R * p_i + t)||^2` over `SO(3)`.
 fn horn_similarity(pairs: &[(DVec3, DVec3, f64)], s_min: f64, s_max: f64) -> Option<(f64, DQuat, DVec3)> {
     let mut wsum = 0.0f64;
+    let mut valid_pairs = 0usize;
     let (mut mp, mut mq) = (DVec3::ZERO, DVec3::ZERO);
     for &(p, q, w) in pairs {
-        if w <= 0.0 {
+        if !p.is_finite() || !q.is_finite() || !w.is_finite() || w <= 0.0 {
             continue;
         }
         mp += p * w;
         mq += q * w;
         wsum += w;
+        valid_pairs += 1;
     }
-    if pairs.len() < 3 || wsum <= 1e-18 {
+    if valid_pairs < 3 || !wsum.is_finite() || wsum <= 1e-18 {
         return None;
     }
     mp /= wsum;
     mq /= wsum;
+    if !mp.is_finite() || !mq.is_finite() {
+        return None;
+    }
     let (mut sxx, mut sxy, mut sxz) = (0.0, 0.0, 0.0);
     let (mut syx, mut syy, mut syz) = (0.0, 0.0, 0.0);
     let (mut szx, mut szy, mut szz) = (0.0, 0.0, 0.0);
     let mut p_var = 0.0f64;
     for &(p, q, w) in pairs {
-        if w <= 0.0 {
+        if !p.is_finite() || !q.is_finite() || !w.is_finite() || w <= 0.0 {
             continue;
         }
         let dp = p - mp;
@@ -1204,7 +1227,7 @@ fn horn_similarity(pairs: &[(DVec3, DVec3, f64)], s_min: f64, s_max: f64) -> Opt
         szy += w * dp.z * dq.y;
         szz += w * dp.z * dq.z;
     }
-    if p_var <= 1e-18 {
+    if !p_var.is_finite() || p_var <= 1e-18 {
         return None;
     }
     let n_mat = [
@@ -1213,25 +1236,37 @@ fn horn_similarity(pairs: &[(DVec3, DVec3, f64)], s_min: f64, s_max: f64) -> Opt
         [szx - sxz, sxy + syx, -sxx + syy - szz, syz + szy],
         [sxy - syx, szx + sxz, syz + szy, -sxx - syy + szz],
     ];
+    if n_mat.iter().flatten().any(|v| !v.is_finite()) {
+        return None;
+    }
     let (evals, evecs) = jacobi_sym(n_mat);
     let best = (0..4)
         .max_by(|&a, &b| evals[a].total_cmp(&evals[b]))
         .unwrap_or(0);
-    let q_rot = DQuat::from_xyzw(
+    let q_raw = DQuat::from_xyzw(
         evecs[1][best],
         evecs[2][best],
         evecs[3][best],
         evecs[0][best],
-    )
-    .normalize();
+    );
+    if !q_raw.is_finite() || q_raw.length_squared() <= 1e-24 {
+        return None;
+    }
+    let q_rot = q_raw.normalize();
     let mut cross = 0.0f64;
     for &(p, q, w) in pairs {
-        if w > 0.0 {
+        if p.is_finite() && q.is_finite() && w.is_finite() && w > 0.0 {
             cross += w * (q_rot * (p - mp)).dot(q - mq);
         }
     }
+    if !cross.is_finite() || cross <= 1e-12 {
+        return None;
+    }
     let scale = (cross / p_var).clamp(s_min, s_max);
     let t = mq - q_rot * mp * scale;
+    if !scale.is_finite() || scale <= 0.0 || !t.is_finite() {
+        return None;
+    }
     Some((scale, q_rot, t))
 }
 
@@ -1252,9 +1287,12 @@ fn area_sample_surface(
         let a = DVec3::from(positions[i0].map(f64::from));
         let b = DVec3::from(positions[i1].map(f64::from));
         let c = DVec3::from(positions[i2].map(f64::from));
+        if !a.is_finite() || !b.is_finite() || !c.is_finite() {
+            continue;
+        }
         let cross = (b - a).cross(c - a);
         let area = cross.length();
-        if area > 1e-12 {
+        if area.is_finite() && area > 1e-12 {
             total_area += area;
             cumulative.push((total_area, (a + b + c) / 3.0, cross / area));
         }
@@ -1378,19 +1416,54 @@ fn candidate_rotations(src_axes: DMat3, ref_axes: DMat3) -> Vec<DQuat> {
 /// output with `±35°` or larger tilt) onto [`Basis::builtin`]'s canonical head frame.
 #[must_use]
 pub fn align_head_pose_for_fit(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -> HeadAlignment {
-    if positions.is_empty() || triangles.is_empty() {
-        return HeadAlignment::default();
+    let failed = HeadAlignment {
+        residual_m: f32::INFINITY,
+        ..HeadAlignment::default()
+    };
+    let finite_count = positions
+        .iter()
+        .filter(|p| p.iter().all(|v| v.is_finite()))
+        .count();
+    if finite_count < 3 || triangles.is_empty() {
+        return failed;
     }
+    let filtered_tris: Vec<[u32; 3]>;
+    let tris: &[[u32; 3]] = if finite_count != positions.len() {
+        filtered_tris = triangles
+            .iter()
+            .copied()
+            .filter(|t| {
+                t.iter().all(|&idx| {
+                    positions
+                        .get(idx as usize)
+                        .is_some_and(|p| p.iter().all(|v| v.is_finite()))
+                })
+            })
+            .collect();
+        if filtered_tris.is_empty() {
+            return failed;
+        }
+        &filtered_tris
+    } else {
+        triangles
+    };
+
     let head = canonical_head_data();
     let grid = canonical_head_grid();
-    let (src_c, src_r, src_axes) = mesh_pca(positions, triangles);
-    let s0 = head.rms_r / src_r.max(1e-6);
+    let (src_c, src_r, src_axes) = mesh_pca(positions, tris);
+    if !src_c.is_finite() || !src_r.is_finite() || src_r <= 1e-6 || !head.rms_r.is_finite() {
+        return failed;
+    }
+    let s0 = head.rms_r / src_r;
+    if !s0.is_finite() || s0 <= 0.0 {
+        return failed;
+    }
     let s_min = s0 * 0.45;
     let s_max = s0 * 2.2;
-    let coarse = area_sample_surface(positions, triangles, 128);
-    let fine = area_sample_surface(positions, triangles, 360);
+    let coarse = area_sample_surface(positions, tris, 128);
+    let fine = area_sample_surface(positions, tris, 360);
     if coarse.len() < 6 {
-        return HeadAlignment::default();
+        return failed;
     }
 
     let score_pose = |scale: f64, q: DQuat, t: DVec3, samples: &[(DVec3, DVec3)], reach: f32, ndot_min: f32| -> f64 {
@@ -1441,7 +1514,7 @@ pub fn align_head_pose_for_fit(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -
                     let hn = DVec3::from(hit.normal.map(f64::from));
                     let d = f64::from(hit.dist);
                     let w = tn.dot(hn).max(0.0) / (1.0 + (d / 0.015).powi(2));
-                    if w > 0.01 {
+                    if w.is_finite() && w > 0.01 {
                         pairs.push((p, hq, w));
                         dist_sum += d;
                     }
@@ -1480,6 +1553,9 @@ pub fn align_head_pose_for_fit(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -
         }
     }
     let (scale, q, t, _) = run_icp(best.1, best.2, best.3, &fine, 22, 0.050, 0.015);
+    if !scale.is_finite() || scale <= 0.0 || !q.is_finite() || !t.is_finite() {
+        return failed;
+    }
     let mut err_sum = 0.0f64;
     let mut err_n = 0usize;
     for &(p, n) in &fine {
@@ -1491,14 +1567,17 @@ pub fn align_head_pose_for_fit(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -
             [tn.x as f32, tn.y as f32, tn.z as f32],
             0.3,
         ) {
-            err_sum += f64::from(hit.dist);
-            err_n += 1;
+            let d = f64::from(hit.dist);
+            if d.is_finite() {
+                err_sum += d;
+                err_n += 1;
+            }
         }
     }
-    let residual_m = if err_n > 0 {
+    let residual_m = if err_n > 0 && err_sum.is_finite() {
         (err_sum / err_n as f64) as f32
     } else {
-        0.0
+        f32::INFINITY
     };
     HeadAlignment {
         scale: scale as f32,
@@ -2342,6 +2421,50 @@ mod tests {
         assert!(err_deg < 1.5, "head alignment angular error {err_deg:.3}° >= 1.5°");
         assert!(scale_err < 0.03, "head alignment scale error {scale_err:.4} >= 0.03");
         assert!(xf.residual_m < 0.004, "head alignment residual {:.3}mm >= 4mm", xf.residual_m * 1000.0);
+    }
+
+    #[test]
+    fn align_head_pose_handles_non_finite_and_degenerate_inputs() {
+        let assert_identity_inf = |label: &str, xf: HeadAlignment| {
+            assert!(
+                xf.scale.is_finite() && xf.scale == 1.0,
+                "{label}: expected scale=1.0, got {}",
+                xf.scale
+            );
+            assert!(
+                xf.rotation.iter().all(|v| v.is_finite()) && xf.rotation == [0.0, 0.0, 0.0, 1.0],
+                "{label}: expected identity rotation, got {:?}",
+                xf.rotation
+            );
+            assert!(
+                xf.translation.iter().all(|v| v.is_finite()) && xf.translation == [0.0; 3],
+                "{label}: expected zero translation, got {:?}",
+                xf.translation
+            );
+            assert!(
+                xf.residual_m.is_infinite(),
+                "{label}: expected infinite residual, got {}",
+                xf.residual_m
+            );
+        };
+
+        let tris: Vec<[u32; 3]> = (0..8).map(|i| [0, i + 1, i + 2]).collect();
+        assert_identity_inf("empty", align_head_pose_for_fit(&[], &[]));
+
+        let all_nan = vec![[f32::NAN; 3]; 10];
+        assert_identity_inf("all_nan", align_head_pose_for_fit(&all_nan, &tris));
+
+        let mut mixed_nan = vec![[f32::NAN; 3]; 10];
+        mixed_nan[0] = [0.0, 0.0, 0.0];
+        mixed_nan[1] = [1.0, 0.0, 0.0];
+        mixed_nan[2] = [0.0, f32::INFINITY, 0.0];
+        assert_identity_inf("mixed_nan_lt3", align_head_pose_for_fit(&mixed_nan, &tris));
+
+        let all_zero = vec![[0.0; 3]; 10];
+        assert_identity_inf("all_zero", align_head_pose_for_fit(&all_zero, &tris));
+
+        let collinear: Vec<[f32; 3]> = (0..10).map(|i| [i as f32 * 0.01, 0.0, 0.0]).collect();
+        assert_identity_inf("collinear", align_head_pose_for_fit(&collinear, &tris));
     }
 
     #[test]

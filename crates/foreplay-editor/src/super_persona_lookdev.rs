@@ -10,6 +10,7 @@
 
 use bevy_math::Vec3;
 use egui::{Color32, RichText, Ui};
+use foreplay_render::persona_portrait::PortraitLookdevPreset;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
 
@@ -315,6 +316,21 @@ impl StudioLightRigPreset {
             Self::RimDrama => "Rim Drama",
             Self::DaylightNeutral => "Daylight Neutral",
             Self::CinemaNoir => "Cinema Noir",
+        }
+    }
+
+    /// Maps this 5-preset Studio lighting rig onto `foreplay-render`'s live
+    /// GPU portrait lookdev presets (`Dario`, `Ellis`, `Malik`).
+    ///
+    /// `CinemaNoir` shares the obsidian low-key `PortraitLookdevPreset::RimDrama`
+    /// rig until a dedicated chiaroscuro portrait preset lands in `foreplay-render`.
+    #[must_use]
+    pub const fn to_portrait_lookdev_preset(self) -> PortraitLookdevPreset {
+        match self {
+            Self::StudioSoftbox => PortraitLookdevPreset::StudioNeutral,
+            Self::RembrandtWarm => PortraitLookdevPreset::RembrandtWarm,
+            Self::RimDrama | Self::CinemaNoir => PortraitLookdevPreset::RimDrama,
+            Self::DaylightNeutral => PortraitLookdevPreset::DaylightSoft,
         }
     }
 
@@ -775,8 +791,9 @@ impl StudioLookdevRig {
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.live_auto_preview, "Live auto-preview")
                 .on_hover_text(
-                    "Automatically invalidate and refresh the Studio preview whenever body, skin, \
-                     fabric, lens, lighting, or orbit parameters change.",
+                    "Automatically invalidate and refresh wired MHR previews (body controls, \
+                     skin look, complexion). Lookdev lighting presets re-light the live GPU \
+                     Library Portrait directly without thrashing unwired MHR renders.",
                 );
             ui.label(
                 RichText::new(self.summary_line())
@@ -1005,6 +1022,26 @@ mod tests {
     #[test]
     fn all_five_studio_light_presets_produce_normalized_vectors_and_valid_rgb() {
         assert_eq!(StudioLightRigPreset::ALL.len(), 5);
+        assert_eq!(
+            StudioLightRigPreset::StudioSoftbox.to_portrait_lookdev_preset(),
+            PortraitLookdevPreset::StudioNeutral
+        );
+        assert_eq!(
+            StudioLightRigPreset::RembrandtWarm.to_portrait_lookdev_preset(),
+            PortraitLookdevPreset::RembrandtWarm
+        );
+        assert_eq!(
+            StudioLightRigPreset::RimDrama.to_portrait_lookdev_preset(),
+            PortraitLookdevPreset::RimDrama
+        );
+        assert_eq!(
+            StudioLightRigPreset::DaylightNeutral.to_portrait_lookdev_preset(),
+            PortraitLookdevPreset::DaylightSoft
+        );
+        assert_eq!(
+            StudioLightRigPreset::CinemaNoir.to_portrait_lookdev_preset(),
+            PortraitLookdevPreset::RimDrama
+        );
         for preset in StudioLightRigPreset::ALL {
             let spec = preset.spec();
             let gain = spec.exposure_gain();

@@ -2,12 +2,14 @@
 
 //! Biological body workbench state for Super Persona Studio:
 //! - Mirror/asymmetric bilateral controls for all 17 [`Muscle`] groups,
-//!   13 [`FatPad`]s, 15 [`Bone`]s, plus `tone`, `brawn`, and `flesh`, building
-//!   a live [`BodyLayers`] value directly.
-//! - Pose presets, per-muscle voluntary flex sliders (`0..=1`), vascular pump,
-//!   regional soft-tissue dynamics (`Chest`, `Belly`, `Glutes`, `Thighs`,
-//!   `Arms`, `Cheeks`), and interactive jiggle poke impulses.
-//! - Safe 1-click Tripo / 3D-scan import & bake command builder targeting
+//!   13 bilateral [`FatPad`]s, 15 [`Bone`]s, plus `tone`, `brawn`, and `flesh`,
+//!   building a live [`BodyLayers`] value directly.
+//! - S3 [`BodyArchetype::ALL`] (10 archetypes), S3 [`VoluntaryFlex`] presets,
+//!   pose presets, per-muscle voluntary flex sliders (`0..=1`), vascular pump,
+//!   unified 8-region S3 [`SoftTissueRegion`] / [`SoftTissueProfile`] dynamics
+//!   (`Chest`, `Belly`, `Flanks`, `Glutes`, `Thighs`, `UpperArms`, `Calves`,
+//!   `Cheeks`), and interactive jiggle poke impulses.
+//! - Safe Tripo / 3D-scan import & bake command builder targeting
 //!   `scripts/people/fit_body.py` via explicit validated `argv` (zero shell
 //!   interpolation).
 
@@ -16,10 +18,54 @@ use std::process::Command;
 
 use egui::{RichText, Ui};
 use foreplay_people::body_layers::{BONES, BodyLayers, Bone, FAT_PADS, FatPad, MUSCLES, Muscle};
-use foreplay_people::{Flex, JiggleControls, MUSCLE_GROUPS, Motion};
-use serde::{Deserialize, Serialize};
+use foreplay_people::{Flex, JiggleControls, MUSCLE_GROUPS, Motion, PersonRecipe};
+pub use foreplay_people::{
+    BodyArchetype, SOFT_TISSUE_REGIONS, SoftTissueProfile, SoftTissueRegion,
+    SoftTissueRegionControl, VoluntaryFlex,
+};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 use crate::theme::{CHROMA_CYAN_2D, CHROMA_MAGENTA_AI, STUDIO_OBSIDIAN_TEXT_MUTED, STUDIO_OBSIDIAN_TEXT_NORMAL};
+
+mod serde_soft_tissue_region {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(
+        region: &SoftTissueRegion,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(region.name())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<SoftTissueRegion, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        SoftTissueRegion::from_name(&s)
+            .ok_or_else(|| D::Error::custom(format!("unknown SoftTissueRegion '{s}'")))
+    }
+}
+
+mod serde_body_archetype {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(
+        arch: &BodyArchetype,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(arch.name())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BodyArchetype, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        BodyArchetype::ALL
+            .into_iter()
+            .find(|a| a.name() == s)
+            .ok_or_else(|| D::Error::custom(format!("unknown BodyArchetype '{s}'")))
+    }
+}
 
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -154,66 +200,74 @@ impl StudioPosePreset {
     }
 }
 
-/// Anatomical region with independent soft-tissue jiggle & poke response.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[repr(usize)]
-pub enum SoftTissueRegion {
-    #[default]
-    Chest = 0,
-    Belly = 1,
-    Glutes = 2,
-    Thighs = 3,
-    Arms = 4,
-    Cheeks = 5,
+/// Five canonical S3 [`VoluntaryFlex`] presets exposed in Studio.
+pub const VOLUNTARY_FLEX_PRESETS: [(&'static str, VoluntaryFlex); 5] = [
+    ("Relaxed", VoluntaryFlex::RELAXED),
+    ("Double Biceps", VoluntaryFlex::DOUBLE_BICEPS),
+    ("Most Muscular", VoluntaryFlex::MOST_MUSCULAR),
+    ("Core Brace", VoluntaryFlex::CORE_BRACE),
+    ("Sprint Drive", VoluntaryFlex::SPRINT_DRIVE),
+];
+
+/// Human-readable UI label for an S3 [`BodyArchetype`].
+#[must_use]
+pub const fn body_archetype_label(arch: BodyArchetype) -> &'static str {
+    match arch {
+        BodyArchetype::AverageNatural => "Average Natural",
+        BodyArchetype::AthleticSprinter => "Athletic Sprinter",
+        BodyArchetype::Powerlifter => "Powerlifter",
+        BodyArchetype::Swimmer => "Swimmer",
+        BodyArchetype::Dancer => "Dancer",
+        BodyArchetype::PlusCurvy => "Plus / Curvy",
+        BodyArchetype::LeanEndurance => "Lean Endurance",
+        BodyArchetype::BroadShouldered => "Broad-Shouldered",
+        BodyArchetype::PearSilhouette => "Pear Silhouette",
+        BodyArchetype::SeniorNatural => "Senior Natural",
+    }
 }
 
-impl SoftTissueRegion {
-    pub const COUNT: usize = 6;
-    pub const ALL: [Self; Self::COUNT] = [
-        Self::Chest,
-        Self::Belly,
-        Self::Glutes,
-        Self::Thighs,
-        Self::Arms,
-        Self::Cheeks,
-    ];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Chest => "Chest",
-            Self::Belly => "Belly",
-            Self::Glutes => "Glutes",
-            Self::Thighs => "Thighs",
-            Self::Arms => "Arms",
-            Self::Cheeks => "Cheeks",
-        }
+/// Human-readable UI label for an S3 [`SoftTissueRegion`].
+#[must_use]
+pub const fn soft_tissue_region_label(region: SoftTissueRegion) -> &'static str {
+    match region {
+        SoftTissueRegion::Chest => "Chest",
+        SoftTissueRegion::Belly => "Belly",
+        SoftTissueRegion::Flanks => "Flanks",
+        SoftTissueRegion::Glutes => "Glutes",
+        SoftTissueRegion::Thighs => "Thighs",
+        SoftTissueRegion::UpperArms => "Upper Arms",
+        SoftTissueRegion::Calves => "Calves",
+        SoftTissueRegion::Cheeks => "Cheeks",
     }
+}
 
-    /// Approximate effective moving tissue mass in kilograms for impulse response.
-    #[must_use]
-    pub const fn effective_mass_kg(self) -> f32 {
-        match self {
-            Self::Chest => 0.85,
-            Self::Belly => 1.60,
-            Self::Glutes => 1.85,
-            Self::Thighs => 1.25,
-            Self::Arms => 0.45,
-            Self::Cheeks => 0.14,
-        }
+/// Approximate effective moving tissue mass in kilograms for impulse response.
+#[must_use]
+pub const fn soft_tissue_effective_mass_kg(region: SoftTissueRegion) -> f32 {
+    match region {
+        SoftTissueRegion::Chest => 0.85,
+        SoftTissueRegion::Belly => 1.60,
+        SoftTissueRegion::Flanks => 1.15,
+        SoftTissueRegion::Glutes => 1.85,
+        SoftTissueRegion::Thighs => 1.25,
+        SoftTissueRegion::UpperArms => 0.45,
+        SoftTissueRegion::Calves => 0.65,
+        SoftTissueRegion::Cheeks => 0.14,
     }
+}
 
-    /// Natural undamped frequency in Hz at `firmness == 1.0`.
-    #[must_use]
-    pub const fn base_hz(self) -> f32 {
-        match self {
-            Self::Chest => 3.6,
-            Self::Belly => 2.5,
-            Self::Glutes => 3.1,
-            Self::Thighs => 4.4,
-            Self::Arms => 5.0,
-            Self::Cheeks => 6.2,
-        }
+/// Natural undamped frequency in Hz at `firmness == 1.0`.
+#[must_use]
+pub const fn soft_tissue_base_hz(region: SoftTissueRegion) -> f32 {
+    match region {
+        SoftTissueRegion::Chest => 3.6,
+        SoftTissueRegion::Belly => 2.5,
+        SoftTissueRegion::Flanks => 3.0,
+        SoftTissueRegion::Glutes => 3.1,
+        SoftTissueRegion::Thighs => 4.4,
+        SoftTissueRegion::UpperArms => 5.0,
+        SoftTissueRegion::Calves => 5.4,
+        SoftTissueRegion::Cheeks => 6.2,
     }
 }
 
@@ -262,6 +316,7 @@ impl RegionalSoftTissue {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PokeImpulseEvent {
     pub sequence: u64,
+    #[serde(with = "serde_soft_tissue_region")]
     pub region: SoftTissueRegion,
     pub impulse_ns: f32,
     pub peak_velocity_mm_s: f32,
@@ -296,7 +351,7 @@ impl BakeMapResolution {
 
 const ALLOWED_SCAN_EXTENSIONS: [&str; 5] = ["glb", "gltf", "obj", "fbx", "ply"];
 
-/// Configuration for the 1-click Tripo / 3D-scan import & bake command builder.
+/// Configuration for the Tripo / 3D-scan import & bake command builder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanBakeConfig {
     pub input_model_path: String,
@@ -431,22 +486,26 @@ pub fn build_fit_body_command(cfg: &ScanBakeConfig) -> Result<FitBodyCommand, St
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BiologicalBodyStudioState {
     pub mirror_bilateral: bool,
+    #[serde(with = "serde_body_archetype")]
+    pub selected_archetype: BodyArchetype,
     pub muscles: [[f32; 2]; MUSCLES],
-    pub fat_pads: [f32; FAT_PADS],
+    pub fat_pads: [[f32; 2]; FAT_PADS],
     pub bones: [f32; BONES],
     pub tone: f32,
     pub brawn: f32,
     pub flesh: f32,
+    pub body_fat: f32,
     pub pose_preset: StudioPosePreset,
     pub voluntary_flex: [[f32; 2]; MUSCLES],
     pub vascular_pump: f32,
-    pub soft_tissue: [RegionalSoftTissue; SoftTissueRegion::COUNT],
+    pub soft_tissue: [RegionalSoftTissue; SOFT_TISSUE_REGIONS],
+    #[serde(with = "serde_soft_tissue_region")]
     pub poke_region: SoftTissueRegion,
     pub poke_impulse_ns: f32,
     pub poke_count: u64,
     pub last_poke: Option<PokeImpulseEvent>,
-    pub region_disp_mm: [f32; SoftTissueRegion::COUNT],
-    pub region_vel_mm_s: [f32; SoftTissueRegion::COUNT],
+    pub region_disp_mm: [f32; SOFT_TISSUE_REGIONS],
+    pub region_vel_mm_s: [f32; SOFT_TISSUE_REGIONS],
     pub scan_bake: ScanBakeConfig,
     pub scan_status: String,
 }
@@ -455,22 +514,24 @@ impl Default for BiologicalBodyStudioState {
     fn default() -> Self {
         Self {
             mirror_bilateral: true,
+            selected_archetype: BodyArchetype::AverageNatural,
             muscles: [[0.0; 2]; MUSCLES],
-            fat_pads: [0.0; FAT_PADS],
+            fat_pads: [[0.0; 2]; FAT_PADS],
             bones: [0.0; BONES],
             tone: 1.0,
             brawn: 0.0,
             flesh: 0.0,
+            body_fat: 0.22,
             pose_preset: StudioPosePreset::APose,
             voluntary_flex: [[0.0; 2]; MUSCLES],
             vascular_pump: 0.0,
-            soft_tissue: [RegionalSoftTissue::default(); SoftTissueRegion::COUNT],
+            soft_tissue: [RegionalSoftTissue::default(); SOFT_TISSUE_REGIONS],
             poke_region: SoftTissueRegion::Chest,
             poke_impulse_ns: 4.5,
             poke_count: 0,
             last_poke: None,
-            region_disp_mm: [0.0; SoftTissueRegion::COUNT],
-            region_vel_mm_s: [0.0; SoftTissueRegion::COUNT],
+            region_disp_mm: [0.0; SOFT_TISSUE_REGIONS],
+            region_vel_mm_s: [0.0; SOFT_TISSUE_REGIONS],
             scan_bake: ScanBakeConfig::default(),
             scan_status: "Select a .glb/.gltf/.obj/.fbx/.ply scan to validate a fit_body.py command."
                 .to_string(),
@@ -491,9 +552,22 @@ impl BiologicalBodyStudioState {
         }
     }
 
-    /// Sets one fat pad thickness in centimetres (`-2.0..=8.0`).
+    /// Sets one fat pad thickness symmetrically on both sides in centimetres (`-2.0..=8.0`).
     pub fn set_fat_pad(&mut self, pad: FatPad, cm: f32) {
-        self.fat_pads[pad as usize] = clamp_finite(cm, -2.0, 8.0, 0.0);
+        let v = clamp_finite(cm, -2.0, 8.0, 0.0);
+        self.fat_pads[pad as usize] = [v, v];
+    }
+
+    /// Sets one side of a bilateral fat pad in centimetres (`-2.0..=8.0`),
+    /// mirroring both sides when `mirror_bilateral` is enabled.
+    pub fn set_fat_pad_side(&mut self, pad: FatPad, side: usize, cm: f32) {
+        let v = clamp_finite(cm, -2.0, 8.0, 0.0);
+        let idx = pad as usize;
+        if self.mirror_bilateral {
+            self.fat_pads[idx] = [v, v];
+        } else {
+            self.fat_pads[idx][side.min(1)] = v;
+        }
     }
 
     /// Sets one bone control in standard deviations (`-4.0..=4.0`).
@@ -512,23 +586,63 @@ impl BiologicalBodyStudioState {
         }
     }
 
+    /// Applies one of S3's 10 [`BodyArchetype`] presets onto bilateral
+    /// muscles, fat pads, bones, `tone`, `brawn`, `flesh`, and `body_fat`.
+    pub fn apply_archetype(&mut self, arch: BodyArchetype) {
+        self.selected_archetype = arch;
+        self.load_from_body_layers(&arch.layers());
+        let bf = arch.apply_to_recipe(PersonRecipe::default()).body_fat;
+        self.body_fat = clamp_finite(bf, 0.04, 0.50, 0.22);
+    }
+
+    /// Applies an S3 [`VoluntaryFlex`] preset onto bilateral flex activations
+    /// and vascular `pump`.
+    pub fn apply_flex_preset(&mut self, preset: VoluntaryFlex) {
+        for m in Muscle::ALL {
+            let [l, r] = preset.flex(m);
+            self.voluntary_flex[m as usize] = [
+                clamp_finite(l, 0.0, 1.0, 0.0),
+                clamp_finite(r, 0.0, 1.0, 0.0),
+            ];
+        }
+        self.vascular_pump = clamp_finite(preset.pump, 0.0, 1.0, 0.0);
+    }
+
+    /// Exports Studio's bilateral voluntary flex activations and vascular pump
+    /// as an S3 [`VoluntaryFlex`].
+    #[must_use]
+    pub fn to_voluntary_flex(&self) -> VoluntaryFlex {
+        let mut flex = VoluntaryFlex::RELAXED;
+        for m in Muscle::ALL {
+            let [l, r] = self.voluntary_flex[m as usize];
+            flex.set_flex_side(m, 0, clamp_finite(l, 0.0, 1.0, 0.0));
+            flex.set_flex_side(m, 1, clamp_finite(r, 0.0, 1.0, 0.0));
+        }
+        flex.pump = clamp_finite(self.vascular_pump, 0.0, 1.0, 0.0);
+        flex
+    }
+
     /// Switches the pose preset and applies its baseline voluntary flex profile.
     pub fn apply_pose_preset(&mut self, preset: StudioPosePreset) {
         self.pose_preset = preset;
         self.voluntary_flex = preset.default_flex_profile();
     }
 
-    /// Resets all 17 muscles, 13 fat pads, 15 bones, tone, brawn, and flesh.
+    /// Resets all 17 muscles, 13 bilateral fat pads, 15 bones, tone, brawn,
+    /// flesh, archetype selection, and body-fat fraction.
     pub fn reset_body_layers(&mut self) {
+        self.selected_archetype = BodyArchetype::AverageNatural;
         self.muscles = [[0.0; 2]; MUSCLES];
-        self.fat_pads = [0.0; FAT_PADS];
+        self.fat_pads = [[0.0; 2]; FAT_PADS];
         self.bones = [0.0; BONES];
         self.tone = 1.0;
         self.brawn = 0.0;
         self.flesh = 0.0;
+        self.body_fat = 0.22;
     }
 
-    /// Builds a real [`foreplay_people::BodyLayers`] value from the Studio state.
+    /// Builds a real [`foreplay_people::BodyLayers`] value from the Studio state,
+    /// preserving full left/right asymmetry for both muscles and fat pads.
     #[must_use]
     pub fn to_body_layers(&self) -> BodyLayers {
         let mut layers = BodyLayers::NONE;
@@ -538,7 +652,9 @@ impl BiologicalBodyStudioState {
             layers.set_muscle_side(m, 1, r);
         }
         for p in FatPad::ALL {
-            layers.set_fat(p, self.fat_pads[p as usize]);
+            let [l, r] = self.fat_pads[p as usize];
+            layers.set_fat_side(p, 0, l);
+            layers.set_fat_side(p, 1, r);
         }
         for b in Bone::ALL {
             layers.set_bone(b, self.bones[b as usize]);
@@ -549,14 +665,15 @@ impl BiologicalBodyStudioState {
         layers
     }
 
-    /// Loads bilateral muscles, fat pads, bones, tone, brawn, and flesh from a
-    /// [`foreplay_people::BodyLayers`] instance.
+    /// Loads bilateral muscles, bilateral fat pads, bones, tone, brawn, and
+    /// flesh from a [`foreplay_people::BodyLayers`] instance without losing L/R
+    /// asymmetry.
     pub fn load_from_body_layers(&mut self, layers: &BodyLayers) {
         for m in Muscle::ALL {
             self.muscles[m as usize] = layers.muscle(m);
         }
         for p in FatPad::ALL {
-            self.fat_pads[p as usize] = layers.fat(p);
+            self.fat_pads[p as usize] = [layers.fat_side(p, 0), layers.fat_side(p, 1)];
         }
         for b in Bone::ALL {
             self.bones[b as usize] = layers.bone(b);
@@ -564,6 +681,39 @@ impl BiologicalBodyStudioState {
         self.tone = clamp_finite(layers.tone, 0.0, 3.0, 1.0);
         self.brawn = clamp_finite(layers.brawn, -1.2, 1.5, 0.0);
         self.flesh = clamp_finite(layers.flesh, -1.2, 1.5, 0.0);
+    }
+
+    /// Computes S3's live 8-region [`SoftTissueProfile`] directly from
+    /// [`Self::to_body_layers`], [`Self::to_voluntary_flex`], and `body_fat`,
+    /// applying any user-modified regional slider overrides.
+    #[must_use]
+    pub fn live_soft_tissue_profile(&self) -> SoftTissueProfile {
+        let layers = self.to_body_layers();
+        let flex = self.to_voluntary_flex();
+        let mut profile = SoftTissueProfile::compute(&layers, &flex, self.body_fat);
+        let default = RegionalSoftTissue::default();
+        for region in SoftTissueRegion::ALL {
+            let cfg = self.soft_tissue[region as usize];
+            let modified = (cfg.firmness - default.firmness).abs() > 1e-4
+                || (cfg.jiggle_amount - default.jiggle_amount).abs() > 1e-4
+                || (cfg.damping - default.damping).abs() > 1e-4;
+            if modified {
+                let base = profile.base_region(region);
+                let firm = clamp_finite(cfg.firmness, 0.2, 3.0, 1.0);
+                let jiggle = clamp_finite(cfg.jiggle_amount, 0.0, 2.0, 1.0);
+                let damp_scale = clamp_finite(cfg.damping / default.damping, 0.15, 4.0, 1.0);
+                profile.set_override(
+                    region,
+                    Some(SoftTissueRegionControl {
+                        stiffness: base.stiffness * firm,
+                        damping: base.damping * damp_scale,
+                        hang: base.hang * jiggle,
+                        firmness: base.firmness * firm,
+                    }),
+                );
+            }
+        }
+        profile
     }
 
     /// Maps the 17 Studio voluntary flex channels onto [`foreplay_people::Flex`]
@@ -590,7 +740,7 @@ impl BiologicalBodyStudioState {
         let impulse_ns = clamp_finite(self.poke_impulse_ns, 0.1, 25.0, 4.5);
         let cfg = self.soft_tissue[idx];
         let amount = clamp_finite(cfg.jiggle_amount, 0.0, 2.0, 1.0);
-        let mass = region.effective_mass_kg().max(0.05);
+        let mass = soft_tissue_effective_mass_kg(region).max(0.05);
         let dv_mm_s = (impulse_ns / mass) * 100.0 * amount;
         self.region_vel_mm_s[idx] = (self.region_vel_mm_s[idx] + dv_mm_s).clamp(-2000.0, 2000.0);
         self.poke_count = self.poke_count.wrapping_add(1);
@@ -604,32 +754,39 @@ impl BiologicalBodyStudioState {
         event
     }
 
-    /// Advances the damped harmonic oscillator preview for poked soft tissue.
-    /// Returns `true` if any region still has non-negligible motion.
+    /// Advances the damped harmonic oscillator preview for poked soft tissue,
+    /// coupled to the live 8-region [`SoftTissueProfile`]. Returns `true` if
+    /// any region still has non-negligible motion.
     pub fn step_poke_response(&mut self, dt_sec: f32) -> bool {
         if !dt_sec.is_finite() || dt_sec <= 0.0 {
             return false;
         }
         let dt = dt_sec.clamp(0.0, 0.05);
+        const SUBSTEPS: usize = 4;
+        let sub_dt = dt / SUBSTEPS as f32;
+        let profile = self.live_soft_tissue_profile();
         let mut active = false;
         for region in SoftTissueRegion::ALL {
             let idx = region as usize;
             let cfg = self.soft_tissue[idx];
-            let firmness = clamp_finite(cfg.firmness, 0.2, 3.0, 1.0);
-            let zeta = clamp_finite(cfg.damping, 0.05, 1.2, 0.30);
-            let omega = std::f32::consts::TAU * region.base_hz() * firmness;
-            let x = self.region_disp_mm[idx];
-            let v = self.region_vel_mm_s[idx];
+            let ctrl = profile.region(region);
+            let firmness = clamp_finite(ctrl.firmness, 0.2, 3.0, 1.0);
+            let zeta = clamp_finite(cfg.damping * ctrl.damping, 0.05, 1.2, 0.30);
+            let omega = std::f32::consts::TAU * soft_tissue_base_hz(region) * firmness;
+            let mut x = self.region_disp_mm[idx];
+            let mut v = self.region_vel_mm_s[idx];
             if x.abs() < 0.01 && v.abs() < 0.1 {
                 self.region_disp_mm[idx] = 0.0;
                 self.region_vel_mm_s[idx] = 0.0;
                 continue;
             }
-            let accel = -(omega * omega) * x - 2.0 * zeta * omega * v;
-            let next_v = (v + accel * dt).clamp(-2000.0, 2000.0);
-            let next_x = (x + next_v * dt).clamp(-60.0, 60.0);
-            self.region_disp_mm[idx] = next_x;
-            self.region_vel_mm_s[idx] = next_v;
+            for _ in 0..SUBSTEPS {
+                let accel = -(omega * omega) * x - 2.0 * zeta * omega * v;
+                v = (v + accel * sub_dt).clamp(-2000.0, 2000.0);
+                x = (x + v * sub_dt).clamp(-60.0, 60.0);
+            }
+            self.region_disp_mm[idx] = x;
+            self.region_vel_mm_s[idx] = v;
             active = true;
         }
         active
@@ -649,18 +806,26 @@ impl BiologicalBodyStudioState {
         }
     }
 
-    /// Deterministic FNV-1a 64-bit hash over all preview-affecting body, pose,
-    /// flex, soft-tissue, and poke state.
+    /// Deterministic FNV-1a 64-bit hash over all body, archetype, pose, flex,
+    /// soft-tissue, and poke state.
     #[must_use]
     pub fn state_hash(&self) -> u64 {
         let mut h = FNV_OFFSET_BASIS;
-        fnv_u64(&mut h, &[u8::from(self.mirror_bilateral), self.pose_preset as u8]);
+        fnv_u64(
+            &mut h,
+            &[
+                u8::from(self.mirror_bilateral),
+                self.selected_archetype as u8,
+                self.pose_preset as u8,
+            ],
+        );
         for pair in &self.muscles {
             fnv_f32(&mut h, pair[0]);
             fnv_f32(&mut h, pair[1]);
         }
-        for &pad in &self.fat_pads {
-            fnv_f32(&mut h, pad);
+        for pair in &self.fat_pads {
+            fnv_f32(&mut h, pair[0]);
+            fnv_f32(&mut h, pair[1]);
         }
         for &bone in &self.bones {
             fnv_f32(&mut h, bone);
@@ -668,6 +833,7 @@ impl BiologicalBodyStudioState {
         fnv_f32(&mut h, self.tone);
         fnv_f32(&mut h, self.brawn);
         fnv_f32(&mut h, self.flesh);
+        fnv_f32(&mut h, self.body_fat);
         for pair in &self.voluntary_flex {
             fnv_f32(&mut h, pair[0]);
             fnv_f32(&mut h, pair[1]);
@@ -680,8 +846,9 @@ impl BiologicalBodyStudioState {
         h
     }
 
-    /// Draws the bilateral body layers, pose, voluntary flex, soft tissue, and
-    /// jiggle poke controls. Returns `true` when preview-affecting state changed.
+    /// Draws the archetype, bilateral body layers, pose, voluntary flex,
+    /// 8-region soft tissue, and jiggle poke controls. Returns `true` when
+    /// workbench state changed.
     pub fn draw_ui(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
 
@@ -705,12 +872,27 @@ impl BiologicalBodyStudioState {
                 .count();
             ui.label(
                 RichText::new(format!(
-                    "17 Muscles ({active_muscles} tuned) · 13 Fat Pads · 15 Bones · {active_flex} flexed"
+                    "17 Muscles ({active_muscles} tuned) · 13 Bilateral Fat Pads · 15 Bones · {active_flex} flexed"
                 ))
                 .small()
                 .monospace()
                 .color(CHROMA_CYAN_2D),
             );
+        });
+
+        ui.label(
+            RichText::new("Body Archetypes (10 Presets)")
+                .strong()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+        ui.horizontal_wrapped(|ui| {
+            for arch in BodyArchetype::ALL {
+                let selected = self.selected_archetype == arch;
+                if ui.selectable_label(selected, body_archetype_label(arch)).clicked() {
+                    self.apply_archetype(arch);
+                    changed = true;
+                }
+            }
         });
 
         ui.horizontal_wrapped(|ui| {
@@ -724,11 +906,30 @@ impl BiologicalBodyStudioState {
                 .add(egui::Slider::new(&mut self.flesh, -1.2..=1.5).text("Flesh"))
                 .changed();
             changed |= ui
+                .add(egui::Slider::new(&mut self.body_fat, 0.04..=0.50).text("Body Fat"))
+                .changed();
+            changed |= ui
                 .add(egui::Slider::new(&mut self.vascular_pump, 0.0..=1.0).text("Vascular Pump"))
                 .changed();
         });
 
         ui.separator();
+        ui.label(
+            RichText::new("Voluntary Flex Presets")
+                .strong()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+        ui.horizontal_wrapped(|ui| {
+            let current_flex = self.to_voluntary_flex();
+            for (label, preset) in VOLUNTARY_FLEX_PRESETS {
+                let selected = current_flex == preset;
+                if ui.selectable_label(selected, label).clicked() {
+                    self.apply_flex_preset(preset);
+                    changed = true;
+                }
+            }
+        });
+
         ui.label(
             RichText::new("Pose Preset & Voluntary Muscle Flex")
                 .strong()
@@ -809,16 +1010,39 @@ impl BiologicalBodyStudioState {
                 });
         });
 
-        ui.collapsing("13 Subcutaneous Fat Pads (cm)", |ui| {
+        ui.collapsing("13 Bilateral Subcutaneous Fat Pads (cm)", |ui| {
             for pad in FatPad::ALL {
-                let mut cm = self.fat_pads[pad as usize];
-                if ui
-                    .add(egui::Slider::new(&mut cm, -2.0..=8.0).text(pad.name()))
-                    .changed()
-                {
-                    self.set_fat_pad(pad, cm);
-                    changed = true;
-                }
+                let idx = pad as usize;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(pad.name()).monospace().small());
+                    if self.mirror_bilateral {
+                        let mut cm = self.fat_pads[idx][0];
+                        if ui
+                            .add(egui::Slider::new(&mut cm, -2.0..=8.0).text("L=R"))
+                            .changed()
+                        {
+                            self.set_fat_pad_side(pad, 0, cm);
+                            changed = true;
+                        }
+                    } else {
+                        let mut l = self.fat_pads[idx][0];
+                        let mut r = self.fat_pads[idx][1];
+                        if ui
+                            .add(egui::Slider::new(&mut l, -2.0..=8.0).text("L"))
+                            .changed()
+                        {
+                            self.set_fat_pad_side(pad, 0, l);
+                            changed = true;
+                        }
+                        if ui
+                            .add(egui::Slider::new(&mut r, -2.0..=8.0).text("R"))
+                            .changed()
+                        {
+                            self.set_fat_pad_side(pad, 1, r);
+                            changed = true;
+                        }
+                    }
+                });
             }
         });
 
@@ -835,12 +1059,14 @@ impl BiologicalBodyStudioState {
             }
         });
 
-        ui.collapsing("Regional Soft-Tissue Dynamics & Jiggle Poke", |ui| {
+        let live_profile = self.live_soft_tissue_profile();
+        ui.collapsing("Regional Soft-Tissue Dynamics & Jiggle Poke (8 Regions)", |ui| {
             for region in SoftTissueRegion::ALL {
                 let idx = region as usize;
                 let disp = self.region_disp_mm[idx];
+                let ctrl = live_profile.region(region);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(region.label()).strong());
+                    ui.label(RichText::new(soft_tissue_region_label(region)).strong());
                     changed |= ui
                         .add(
                             egui::Slider::new(&mut self.soft_tissue[idx].firmness, 0.2..=3.0)
@@ -860,17 +1086,24 @@ impl BiologicalBodyStudioState {
                         )
                         .changed();
                     ui.label(
-                        RichText::new(format!("Δ {disp:+.1} mm"))
-                            .small()
-                            .monospace()
-                            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+                        RichText::new(format!(
+                            "stiff {:.2}× · damp {:.2}× · hang {:.2}× · firm {:.2}× · Δ {disp:+.1} mm",
+                            ctrl.stiffness, ctrl.damping, ctrl.hang, ctrl.firmness
+                        ))
+                        .small()
+                        .monospace()
+                        .color(STUDIO_OBSIDIAN_TEXT_MUTED),
                     );
                 });
             }
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 for region in SoftTissueRegion::ALL {
-                    ui.selectable_value(&mut self.poke_region, region, region.label());
+                    ui.selectable_value(
+                        &mut self.poke_region,
+                        region,
+                        soft_tissue_region_label(region),
+                    );
                 }
             });
             ui.horizontal_wrapped(|ui| {
@@ -888,7 +1121,7 @@ impl BiologicalBodyStudioState {
                         RichText::new(format!(
                             "#{} {} {:.1} N·s → {:+.0} mm/s",
                             ev.sequence,
-                            ev.region.label(),
+                            soft_tissue_region_label(ev.region),
                             ev.impulse_ns,
                             ev.peak_velocity_mm_s
                         ))
@@ -902,10 +1135,10 @@ impl BiologicalBodyStudioState {
         changed
     }
 
-    /// Draws the 1-click Tripo / 3D-scan import & bake command builder.
+    /// Draws the Tripo / 3D-scan import & bake command builder.
     pub fn draw_scan_bake_ui(&mut self, ui: &mut Ui) {
         ui.label(
-            RichText::new("1-Click Tripo / 3D-Scan Import & Bake (fit_body.py)")
+            RichText::new("Tripo / 3D-Scan Import & Bake Command Builder")
                 .strong()
                 .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
         );
@@ -1013,6 +1246,8 @@ mod tests {
         let layers = studio.to_body_layers();
         assert_eq!(layers.muscle(Muscle::Biceps), [1.8, 0.9]);
         assert_eq!(layers.fat(FatPad::LowerBelly), 2.5);
+        assert_eq!(layers.fat_side(FatPad::LowerBelly, 0), 2.5);
+        assert_eq!(layers.fat_side(FatPad::LowerBelly, 1), 2.5);
         assert_eq!(layers.bone(Bone::Collarbones), 1.2);
         assert_eq!(layers.tone, 1.6);
 
@@ -1042,6 +1277,91 @@ mod tests {
         let back: BiologicalBodyStudioState =
             serde_json::from_str(&json).expect("body studio deserializes");
         assert_eq!(back, studio);
+    }
+
+    #[test]
+    fn asymmetric_fat_pads_archetypes_voluntary_flex_and_8_region_profile() {
+        assert_eq!(SOFT_TISSUE_REGIONS, 8);
+        assert_eq!(SoftTissueRegion::ALL.len(), 8);
+        assert!(SoftTissueRegion::ALL.contains(&SoftTissueRegion::Flanks));
+        assert!(SoftTissueRegion::ALL.contains(&SoftTissueRegion::Calves));
+
+        let mut studio = BiologicalBodyStudioState::default();
+        studio.mirror_bilateral = false;
+        studio.set_fat_pad_side(FatPad::Hips, 0, 3.2);
+        studio.set_fat_pad_side(FatPad::Hips, 1, 0.7);
+        studio.set_fat_pad_side(FatPad::Buttocks, 0, 1.1);
+        studio.set_fat_pad_side(FatPad::Buttocks, 1, 2.9);
+
+        let layers = studio.to_body_layers();
+        assert_eq!(layers.fat_side(FatPad::Hips, 0), 3.2);
+        assert_eq!(layers.fat_side(FatPad::Hips, 1), 0.7);
+        assert_eq!(layers.fat_side(FatPad::Buttocks, 0), 1.1);
+        assert_eq!(layers.fat_side(FatPad::Buttocks, 1), 2.9);
+
+        let mut restored = BiologicalBodyStudioState::default();
+        restored.load_from_body_layers(&layers);
+        assert_eq!(restored.fat_pads[FatPad::Hips as usize], [3.2, 0.7]);
+        assert_eq!(restored.fat_pads[FatPad::Buttocks as usize], [1.1, 2.9]);
+        assert_eq!(restored.to_body_layers(), layers);
+
+        // Serde preserves asymmetric fat pads, BodyArchetype, and Flanks/Calves poke region.
+        studio.poke_region = SoftTissueRegion::Flanks;
+        studio.apply_archetype(BodyArchetype::Powerlifter);
+        let power_profile = studio.live_soft_tissue_profile();
+        studio.set_fat_pad_side(FatPad::Flanks, 0, 2.4);
+        studio.set_fat_pad_side(FatPad::Flanks, 1, 0.4);
+        studio.soft_tissue[SoftTissueRegion::Flanks as usize].firmness = 1.4;
+        assert!(
+            studio
+                .live_soft_tissue_profile()
+                .override_for(SoftTissueRegion::Flanks)
+                .is_some()
+        );
+        let json = serde_json::to_string(&studio).expect("studio serializes");
+        let back: BiologicalBodyStudioState =
+            serde_json::from_str(&json).expect("studio deserializes");
+        assert_eq!(back, studio);
+
+        // All 10 S3 BodyArchetype::ALL load losslessly with finite 8-region controls.
+        for arch in BodyArchetype::ALL {
+            studio.apply_archetype(arch);
+            assert_eq!(studio.selected_archetype, arch);
+            assert_eq!(studio.to_body_layers(), arch.layers());
+            let p = studio.live_soft_tissue_profile();
+            for region in SoftTissueRegion::ALL {
+                let c = p.region(region);
+                assert!(c.stiffness.is_finite() && c.stiffness > 0.0);
+                assert!(c.damping.is_finite() && c.damping > 0.0);
+                assert!(c.hang.is_finite() && c.hang >= 0.0);
+                assert!(c.firmness.is_finite() && c.firmness > 0.0);
+            }
+        }
+        studio.apply_archetype(BodyArchetype::PlusCurvy);
+        let curvy_profile = studio.live_soft_tissue_profile();
+        assert!(
+            power_profile.base_region(SoftTissueRegion::Thighs).stiffness
+                > curvy_profile.base_region(SoftTissueRegion::Thighs).stiffness
+        );
+
+        // S3 VoluntaryFlex presets round-trip and stiffen flexed regions.
+        studio.apply_archetype(BodyArchetype::AverageNatural);
+        studio.apply_flex_preset(VoluntaryFlex::RELAXED);
+        let relaxed_profile = studio.live_soft_tissue_profile();
+        for (_, preset) in VOLUNTARY_FLEX_PRESETS {
+            studio.apply_flex_preset(preset);
+            assert_eq!(studio.to_voluntary_flex(), preset);
+        }
+        studio.apply_flex_preset(VoluntaryFlex::MOST_MUSCULAR);
+        let flexed_profile = studio.live_soft_tissue_profile();
+        assert!(
+            flexed_profile.base_region(SoftTissueRegion::Chest).stiffness
+                > relaxed_profile.base_region(SoftTissueRegion::Chest).stiffness
+        );
+        assert!(
+            flexed_profile.base_region(SoftTissueRegion::UpperArms).hang
+                < relaxed_profile.base_region(SoftTissueRegion::UpperArms).hang
+        );
     }
 
     #[test]

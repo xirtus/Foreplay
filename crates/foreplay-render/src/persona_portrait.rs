@@ -232,7 +232,7 @@ pub fn render_library_face_with_lookdev(
     .with_hero_strands(strands, Some(volume));
     dispatch.hero_strand_radii_m = [0.00001, 0.00007];
     dispatch.hair_sheen.base_color = look.hair;
-    dispatch.eye_iris_rgb = Some(look.iris.map(|v| (v / 255.0).powf(2.2) * 1.65));
+    dispatch.eye_iris_rgb = Some(look.iris.map(|v| (v / 255.0).powf(2.2) * 1.15));
     dispatch.hair_sheen.dual_lobe_gain = 0.26;
     dispatch.hair_sheen.roughness_longitudinal = 0.40;
     dispatch.hair_sheen.roughness_azimuthal = 0.49;
@@ -401,6 +401,17 @@ fn skin_layers(
             let macro_noise = noise(dx * 0.09, dy * 0.09, look.seed);
             let cheek = falloff(ax - 0.053, y - 1.584, 0.026, 0.024);
             let under_eye = falloff(ax - 0.033, y - 1.602, 0.023, 0.012);
+            let eye_span =
+                smoothstep(0.014, 0.021, ax) * (1.0 - smoothstep(0.043, 0.052, ax));
+            let upper_lid_y = 1.626 + 0.0038 * (1.0 - ((ax - 0.032) / 0.014).powi(2));
+            let lower_lid_y = 1.6172 - 0.0020 * (1.0 - ((ax - 0.032) / 0.014).powi(2));
+            let lid_crease_y = 1.6305 + 0.0038 * (1.0 - ((ax - 0.032) / 0.015).powi(2));
+            let lid_crease = falloff(0.0, y - lid_crease_y, 1.0, 0.0021) * eye_span;
+            let lashline_ao = (falloff(0.0, y - upper_lid_y, 1.0, 0.0018)
+                + 0.55 * falloff(0.0, y - lower_lid_y, 1.0, 0.0024)
+                + 0.25 * falloff(ax - 0.032, y - 1.618, 0.016, 0.0052))
+            .min(1.0)
+                * eye_span;
             let ear = falloff(ax - 0.082, y - 1.595, 0.012, 0.043);
             let nose = falloff(x, y - 1.585, 0.018, 0.023);
             let nose_wings = falloff(ax - 0.015, y - 1.576, 0.0085, 0.0095);
@@ -439,6 +450,8 @@ fn skin_layers(
                 };
                 c += (brow_color[channel] - c) * brow * 0.47;
                 c += (source.0[channel] - c) * source.1;
+                let orbital_depth = (0.10 * lid_crease + 0.13 * lashline_ao).min(0.14);
+                c *= 1.0 - orbital_depth * [0.88, 1.0, 1.04][channel];
                 let scalp_color = 255.0 * look.hair[channel].powf(0.48) * 0.68;
                 c += (scalp_color - c) * scalp;
                 c += (look.shirt[channel] - c + (grain - 0.5) * 8.0 - rib * 5.0) * fabric;
@@ -450,7 +463,9 @@ fn skin_layers(
             srmf.extend([
                 (104.0 + 25.0 * nose - 54.0 * fabric) as u8,
                 (153.0 - 32.0 * nose - 21.0 * lip + 55.0 * fabric + 13.0 * beard) as u8,
-                251 - (10.0 * under_eye) as u8,
+                (251.0 - 10.0 * under_eye - 28.0 * lid_crease - 38.0 * lashline_ao)
+                    .round()
+                    .clamp(0.0, 255.0) as u8,
                 (128.0 + 46.0 * cheek + 42.0 * ear - 124.0 * fabric) as u8,
             ]);
             // Vellus peach-fuzz (linear R): higher on cheeks, jaw, and ear rims; low on nose tip and lips.
@@ -655,11 +670,11 @@ fn ellipsoid(center: Vec3, radii: Vec3, steps: u32, power: f32) -> Surface {
 }
 
 fn eye_texture(identity: PersonaFaceId, seed: u32) -> Vec<u8> {
-    // Tune melanin/lipochrome per library identity: Dario warm brown, Ellis hazel-green,
-    // Malik deep brown with legible stromal depth under the corneal catchlight.
+    // Tune melanin/lipochrome per library identity: Dario rich warm chestnut,
+    // Ellis natural hazel-green, Malik deep espresso with legible stromal depth.
     let (inner, outer, light) = match identity {
         PersonaFaceId::Dario => (Pigment::new(2.7, 1.6), Pigment::new(2.2, 1.2), false),
-        PersonaFaceId::Ellis => (Pigment::new(1.15, 2.0), Pigment::new(0.68, 0.85), true),
+        PersonaFaceId::Ellis => (Pigment::new(1.42, 1.85), Pigment::new(0.92, 0.78), true),
         PersonaFaceId::Malik => (Pigment::new(4.1, 0.7), Pigment::new(3.5, 0.45), false),
     };
     let anatomy = EyeAnatomy {

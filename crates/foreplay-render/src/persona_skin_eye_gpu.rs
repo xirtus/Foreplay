@@ -1751,10 +1751,16 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
 "#;
 
 /// Vertex/fragment shader (`vs_persona_skin_micro`, `fs_persona_skin_micro`,
-/// `vs_persona_sss_quad`, `fs_persona_sss_separable`) extending Separable SSS with:
+/// `fs_persona_skin_micro_mrt`, `vs_persona_sss_quad`, `fs_persona_sss_separable`)
+/// extending Separable SSS with:
 /// - 3×3 Voronoi sweat micro-droplet normal perturbation & aqueous bead specular,
 /// - `u32`-packed tight-garment strain/wetness contact indentation & blush,
 /// - `oral_jaw_open`-driven oral-cavity AO darkening.
+///
+/// `fs_persona_skin_micro` keeps single-target forward compatibility (`diffuse + spec`)
+/// for `persona_frame_graph.rs`, while `fs_persona_skin_micro_mrt` emits the exact
+/// 3-target MRT contract (`diffuse_hdr`, `spec_hdr`, octahedral `depth_optics`)
+/// consumed by `fs_persona_sss_separable`.
 pub const PERSONA_SKIN_MICRO_WGSL: &str = r#"
 struct PersonaSkinFrameUniforms {
     view_proj: mat4x4<f32>,
@@ -1784,6 +1790,8 @@ struct PersonaSkinMicroUniforms {
 
 @group(1) @binding(0) var t_skin_irradiance: texture_2d<f32>;
 @group(1) @binding(1) var t_skin_depth_optics: texture_2d<f32>;
+// Retained at binding 2 for @group(1) layout parity with persona_gpu.rs;
+// fs_persona_sss_separable samples exact texels via textureLoad.
 @group(1) @binding(2) var s_skin_linear: sampler;
 @group(1) @binding(3) var t_skin_specular: texture_2d<f32>;
 
@@ -1970,8 +1978,21 @@ fn vs_persona_skin_micro(in: SkinMicroVertexIn) -> SkinMicroVertexOut {
     return out;
 }
 
-@fragment
-fn fs_persona_skin_micro(in: SkinMicroVertexOut) -> @location(0) vec4<f32> {
+struct SkinMicroShaded {
+    diffuse_hdr: vec3<f32>,
+    spec_hdr: vec3<f32>,
+    linear_view_dist_m: f32,
+    local_scatter: f32,
+    world_normal: vec3<f32>,
+};
+
+struct SkinMicroMrtOut {
+    @location(0) diffuse_hdr: vec4<f32>,
+    @location(1) spec_hdr: vec4<f32>,
+    @location(2) depth_optics: vec4<f32>,
+};
+
+fn eval_persona_skin_micro(in: SkinMicroVertexOut) -> SkinMicroShaded {
     let melanin = clamp(u_skin.pigment_scatter.x, 0.0, 1.0);
     let base_flush = clamp(u_skin.pigment_scatter.y, 0.0, 1.0);
     let scatter_radius_mm = max(u_skin.pigment_scatter.z, 0.05);
@@ -2117,8 +2138,33 @@ fn fs_persona_skin_micro(in: SkinMicroVertexOut) -> @location(0) vec4<f32> {
     let spec_drop = ggx_ndf_micro(n_dot_h, 0.025) * fresnel_drop * droplets.z * 1.35;
     let specular = vec3<f32>(spec_base + spec_oil + spec_drop) * clamp(n_dot_l, 0.0, 1.0) / max(4.0 * n_dot_v, 0.1);
 
-    let color = (diffuse_sss + specular) * light_radiance * total_ao;
-    return vec4<f32>(max(color, vec3<f32>(0.0)), local_scatter);
+    let diffuse_hdr = max(diffuse_sss * light_radiance * total_ao, vec3<f32>(0.0));
+    let spec_hdr = max(specular * light_radiance * total_ao, vec3<f32>(0.0));
+    let linear_view_dist_m = clamp(length(u_frame.camera_pos_time.xyz - in.world_pos), 1e-4, 60000.0);
+    return SkinMicroShaded(
+        diffuse_hdr,
+        spec_hdr,
+        linear_view_dist_m,
+        local_scatter,
+        n_base,
+    );
+}
+
+@fragment
+fn fs_persona_skin_micro(in: SkinMicroVertexOut) -> @location(0) vec4<f32> {
+    let s = eval_persona_skin_micro(in);
+    return vec4<f32>(s.diffuse_hdr + s.spec_hdr, 1.0);
+}
+
+@fragment
+fn fs_persona_skin_micro_mrt(in: SkinMicroVertexOut) -> SkinMicroMrtOut {
+    let s = eval_persona_skin_micro(in);
+    let oct_n = pack_oct_normal(s.world_normal);
+    var out: SkinMicroMrtOut;
+    out.diffuse_hdr = vec4<f32>(s.diffuse_hdr, s.local_scatter);
+    out.spec_hdr = vec4<f32>(s.spec_hdr, 1.0);
+    out.depth_optics = vec4<f32>(s.linear_view_dist_m, s.local_scatter, oct_n.x, oct_n.y);
+    return out;
 }
 
 @vertex
@@ -2544,7 +2590,12 @@ mod tests {
         assert!(PERSONA_EYE_WGSL.contains("fn intersect_cornea_sphere"));
         assert!(PERSONA_EYE_WGSL.contains("t_eye_albedo"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn vs_persona_skin_micro"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("struct SkinMicroShaded"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("struct SkinMicroMrtOut"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn eval_persona_skin_micro"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn fs_persona_skin_micro"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn fs_persona_skin_micro_mrt"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("pack_oct_normal(s.world_normal)"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn eval_voronoi_sweat_droplets"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn unpack_garment_contact_u32"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("u_skin.separable_sss_weights[0].w"));
@@ -2656,6 +2707,35 @@ mod tests {
                 entry_point: Some("fs_persona_skin_micro"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let _skin_micro_mrt_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("persona_skin_micro_mrt_pipeline"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &skin_micro_sm,
+                entry_point: Some("vs_persona_skin_micro"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 48,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &vertex_attrs,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &skin_micro_sm,
+                entry_point: Some("fs_persona_skin_micro_mrt"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[
+                    Some(wgpu::TextureFormat::Rgba16Float.into()),
+                    Some(wgpu::TextureFormat::Rgba16Float.into()),
+                    Some(wgpu::TextureFormat::Rgba16Float.into()),
+                ],
             }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,

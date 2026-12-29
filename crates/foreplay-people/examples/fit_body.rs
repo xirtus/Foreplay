@@ -500,15 +500,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("wrote {}", sheet_path.display());
 
         bake_json = Some(format!(
-            "{{\"size\": {bake_size}, \"coverage_pct\": {cov_pct:.3}, \"mean_abs_disp_mm\": {:.4}, \"max_abs_disp_mm\": {:.4}, \"load_ms\": {load_ms:.2}, \"bake_ms\": {bake_ms:.2}, \"files\": {{\"albedo\": {:?}, \"normal\": {:?}, \"srmf\": {:?}, \"disp16_png\": {:?}, \"disp16_raw\": {:?}, \"bake_sheet\": {:?}}}}}",
+            "{{\"size\": {bake_size}, \"coverage_pct\": {cov_pct:.3}, \"mean_abs_disp_mm\": {:.4}, \"max_abs_disp_mm\": {:.4}, \"load_ms\": {load_ms:.2}, \"bake_ms\": {bake_ms:.2}, \"files\": {{\"albedo\": {}, \"normal\": {}, \"srmf\": {}, \"disp16_png\": {}, \"disp16_raw\": {}, \"bake_sheet\": {}}}}}",
             maps.mean_abs_disp_mm,
             maps.max_abs_disp_mm,
-            albedo_path.to_string_lossy(),
-            normal_path.to_string_lossy(),
-            srmf_path.to_string_lossy(),
-            disp_png_path.to_string_lossy(),
-            disp_raw_path.to_string_lossy(),
-            sheet_path.to_string_lossy(),
+            json_escape_str(&albedo_path.to_string_lossy()),
+            json_escape_str(&normal_path.to_string_lossy()),
+            json_escape_str(&srmf_path.to_string_lossy()),
+            json_escape_str(&disp_png_path.to_string_lossy()),
+            json_escape_str(&disp_raw_path.to_string_lossy()),
+            json_escape_str(&sheet_path.to_string_lossy()),
         ));
     }
 
@@ -779,7 +779,7 @@ fn physiology_json(f: &BodyFit, person: &Person) -> String {
     let ready = bones_missing.is_empty() && lm_missing.is_empty();
     let qlist = |xs: &[&str]| {
         xs.iter()
-            .map(|s| format!("{s:?}"))
+            .map(|s| json_escape_str(s))
             .collect::<Vec<_>>()
             .join(", ")
     };
@@ -800,7 +800,13 @@ fn read_fpsm(bytes: &[u8]) -> Result<SourceSurface, Box<dyn std::error::Error>> 
         return Err("surface_mesh.fpsm: invalid FPSM0001 header".into());
     }
     let u32_at = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
-    let f32_at = |o: usize| f32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
+    let f32_at = |o: usize| -> Result<f32, Box<dyn std::error::Error>> {
+        let v = f32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
+        if !v.is_finite() {
+            return Err("non-finite float in FPSM mesh".into());
+        }
+        Ok(v)
+    };
     let nv = u32_at(8) as usize;
     let nt = u32_at(12) as usize;
     let flags = u32_at(16);
@@ -825,32 +831,29 @@ fn read_fpsm(bytes: &[u8]) -> Result<SourceSurface, Box<dyn std::error::Error>> 
         return Err(format!("surface_mesh.fpsm: truncated ({} < {expected})", bytes.len()).into());
     }
     let mut off = 20usize;
-    let positions: Vec<[f32; 3]> = (0..nv)
-        .map(|i| {
-            let o = off + i * 12;
-            [f32_at(o), f32_at(o + 4), f32_at(o + 8)]
-        })
-        .collect();
+    let mut positions = Vec::with_capacity(nv);
+    for i in 0..nv {
+        let o = off + i * 12;
+        positions.push([f32_at(o)?, f32_at(o + 4)?, f32_at(o + 8)?]);
+    }
     off += pos_bytes;
     let normals: Vec<[f32; 3]> = if has_normals {
-        let v = (0..nv)
-            .map(|i| {
-                let o = off + i * 12;
-                [f32_at(o), f32_at(o + 4), f32_at(o + 8)]
-            })
-            .collect();
+        let mut v = Vec::with_capacity(nv);
+        for i in 0..nv {
+            let o = off + i * 12;
+            v.push([f32_at(o)?, f32_at(o + 4)?, f32_at(o + 8)?]);
+        }
         off += nrm_bytes;
         v
     } else {
         Vec::new()
     };
     let uvs: Vec<[f32; 2]> = if has_uvs {
-        let v = (0..nv)
-            .map(|i| {
-                let o = off + i * 8;
-                [f32_at(o), f32_at(o + 4)]
-            })
-            .collect();
+        let mut v = Vec::with_capacity(nv);
+        for i in 0..nv {
+            let o = off + i * 8;
+            v.push([f32_at(o)?, f32_at(o + 4)?]);
+        }
         off += uv_bytes;
         v
     } else {
@@ -874,52 +877,151 @@ fn read_fpsm(bytes: &[u8]) -> Result<SourceSurface, Box<dyn std::error::Error>> 
     })
 }
 
-fn json_unescape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            match chars.next() {
-                Some('"') => out.push('"'),
-                Some('\\') => out.push('\\'),
-                Some('/') => out.push('/'),
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some('t') => out.push('\t'),
-                Some(other) => out.push(other),
-                None => break,
+fn json_escape_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{0008}' => out.push_str("\\b"),
+            '\u{000C}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
             }
-        } else {
-            out.push(ch);
+            c => out.push(c),
         }
     }
+    out.push('"');
     out
 }
 
-fn parse_manifest_texture(manifest: &str, slot: &str) -> Option<String> {
-    let tex_key = manifest.find("\"textures\"")?;
-    let brace_open = manifest[tex_key..].find('{')? + tex_key + 1;
-    let rest = &manifest[brace_open..];
-    let brace_close = rest.find('}')?;
-    let block = &rest[..brace_close];
-    let needle = format!("\"{slot}\"");
-    let pos = block.find(&needle)? + needle.len();
-    let after_colon = block[pos..].find(':')? + pos + 1;
-    let trimmed = block[after_colon..].trim_start();
-    let body = trimmed.strip_prefix('"')?;
-    let mut escaped = false;
-    for (idx, ch) in body.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
+fn skip_json_ws(s: &str) -> &str {
+    s.trim_start_matches([' ', '\t', '\r', '\n'])
+}
+
+fn parse_json_string(s: &str) -> Option<(String, &str)> {
+    let body = s.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = body.char_indices();
+    let read_hex4 = |cs: &mut std::str::CharIndices<'_>| -> Option<u32> {
+        let mut hex = 0u32;
+        for _ in 0..4 {
+            let (_, h) = cs.next()?;
+            hex = (hex << 4) | h.to_digit(16)?;
         }
-        if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            return Some(json_unescape(&body[..idx]));
+        Some(hex)
+    };
+    while let Some((idx, ch)) = chars.next() {
+        match ch {
+            '"' => return Some((out, &body[idx + 1..])),
+            '\\' => {
+                let (_, esc) = chars.next()?;
+                match esc {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000C}'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'u' => {
+                        let code = read_hex4(&mut chars)?;
+                        let scalar = if (0xD800..=0xDBFF).contains(&code) {
+                            let (_, slash) = chars.next()?;
+                            let (_, u_ch) = chars.next()?;
+                            if slash != '\\' || u_ch != 'u' {
+                                return None;
+                            }
+                            let low = read_hex4(&mut chars)?;
+                            if !(0xDC00..=0xDFFF).contains(&low) {
+                                return None;
+                            }
+                            0x10000 + (((code - 0xD800) << 10) | (low - 0xDC00))
+                        } else {
+                            code
+                        };
+                        out.push(char::from_u32(scalar)?);
+                    }
+                    _ => return None,
+                }
+            }
+            c => out.push(c),
         }
     }
     None
+}
+
+fn skip_json_value(s: &str) -> Option<&str> {
+    let s = skip_json_ws(s);
+    if s.starts_with('"') {
+        return parse_json_string(s).map(|(_, rest)| rest);
+    }
+    if s.starts_with('{') || s.starts_with('[') {
+        let mut depth = 0usize;
+        let mut in_str = false;
+        let mut escaped = false;
+        for (idx, ch) in s.char_indices() {
+            if in_str {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_str = true,
+                '{' | '[' => depth += 1,
+                '}' | ']' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(&s[idx + ch.len_utf8()..]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        return None;
+    }
+    let end = s
+        .find(|c: char| matches!(c, ' ' | '\t' | '\r' | '\n' | ',' | '}' | ']'))
+        .unwrap_or(s.len());
+    if end == 0 {
+        return None;
+    }
+    Some(&s[end..])
+}
+
+fn find_json_object_member<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
+    let mut s = skip_json_ws(obj).strip_prefix('{')?;
+    loop {
+        s = skip_json_ws(s);
+        if s.starts_with('}') {
+            return None;
+        }
+        let (k, rest) = parse_json_string(s)?;
+        let val_start = skip_json_ws(skip_json_ws(rest).strip_prefix(':')?);
+        if k == key {
+            return Some(val_start);
+        }
+        let after_val = skip_json_ws(skip_json_value(val_start)?);
+        s = after_val.strip_prefix(',')?;
+    }
+}
+
+fn parse_manifest_texture(manifest: &str, slot: &str) -> Option<String> {
+    let root = manifest.trim_start_matches('\u{feff}');
+    let textures_val = find_json_object_member(root, "textures")?;
+    let slot_val = find_json_object_member(textures_val, slot)?;
+    let (path, _) = parse_json_string(slot_val)?;
+    Some(path)
 }
 
 fn load_texture_image(dir: &Path, slot: &str, manifest: Option<&str>) -> Result<Option<BakedImage>, Box<dyn std::error::Error>> {
@@ -1108,9 +1210,18 @@ fn similarity_transform(src: &[[f32; 3]], dst: &[[f32; 3]]) -> Option<(f64, [f64
         let rp = quat_rotate(q, dp);
         cross += rp[0] * dq[0] + rp[1] * dq[1] + rp[2] * dq[2];
     }
-    let scale = (cross / p_var).max(1e-6);
+    if !cross.is_finite() || !p_var.is_finite() || cross <= 1e-12 {
+        return None;
+    }
+    let scale = cross / p_var;
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
     let rmp = quat_rotate(q, mp);
     let t = [mq[0] - scale * rmp[0], mq[1] - scale * rmp[1], mq[2] - scale * rmp[2]];
+    if !t.iter().all(|v| v.is_finite()) {
+        return None;
+    }
     Some((scale, q, t))
 }
 
@@ -1160,6 +1271,7 @@ fn align_surface_to_body_fit(
         apply_xf(surface, scale, q, t);
     } else {
         surface.positions = dst;
+        surface.normals.clear();
     }
     Ok(())
 }
@@ -1168,13 +1280,13 @@ fn align_surface_to_body_fit(
 fn json(f: &BodyFit, phys_json: &str, bake_json: Option<&str>) -> String {
     let pairs = |v: &[(&str, f32)]| {
         v.iter()
-            .map(|(n, x)| format!("{n:?}: {x:.3}"))
+            .map(|(n, x)| format!("{}: {x:.3}", json_escape_str(n)))
             .collect::<Vec<_>>()
             .join(", ")
     };
     let sliders = BodyArea::ALL
         .iter()
-        .map(|a| format!("{:?}: {:.3}", a.name(), f.preset.shape.get(*a)))
+        .map(|a| format!("{}: {:.3}", json_escape_str(a.name()), f.preset.shape.get(*a)))
         .collect::<Vec<_>>()
         .join(", ");
     let scan = f.preset.scan.map_or(String::new(), |c| {
@@ -1185,8 +1297,8 @@ fn json(f: &BodyFit, phys_json: &str, bake_json: Option<&str>) -> String {
     });
     let bake_field = bake_json.map_or(String::new(), |b| format!(", \"bake\": {b}"));
     format!(
-        "{{\"name\": {:?}, \"sex\": {:.3}, \"height_m\": {:.3}, \"mass_kg\": {:.1}, \"rms_cm\": {:.3}, \"start_rms_cm\": {:.3}, \"model\": {{{}}}, \"ours\": {{{}}}, \"gaps\": {{{}}}, \"at_limit\": [{}], \"sliders\": {{{}}}, \"scan\": [{}], \"physiology\": {phys_json}{bake_field}}}\n",
-        f.preset.name,
+        "{{\"name\": {}, \"sex\": {:.3}, \"height_m\": {:.3}, \"mass_kg\": {:.1}, \"rms_cm\": {:.3}, \"start_rms_cm\": {:.3}, \"model\": {{{}}}, \"ours\": {{{}}}, \"gaps\": {{{}}}, \"at_limit\": [{}], \"sliders\": {{{}}}, \"scan\": [{}], \"physiology\": {phys_json}{bake_field}}}\n",
+        json_escape_str(&f.preset.name),
         f.preset.sex,
         f.preset.height_m,
         f.preset.mass_kg,
@@ -1197,7 +1309,7 @@ fn json(f: &BodyFit, phys_json: &str, bake_json: Option<&str>) -> String {
         pairs(&f.gaps),
         f.at_limit
             .iter()
-            .map(|s| format!("{s:?}"))
+            .map(|s| json_escape_str(s))
             .collect::<Vec<_>>()
             .join(", "),
         sliders,

@@ -763,6 +763,17 @@ impl MuscleRig {
         })
     }
 
+    /// Fallible version of [`Self::from_person_layers`] returning
+    /// [`PersonError`] instead of panicking if the builtin
+    /// [`crate::inner_body::BodyScan`] or skeleton fails to bind.
+    ///
+    /// # Errors
+    /// If the builtin body scan or muscle rig cannot bind to `person`'s skeleton.
+    pub fn try_from_person_layers(person: &Person) -> Result<Self, PersonError> {
+        let rig = InnerRig::new(person, crate::inner_body::BodyScan::builtin())?;
+        Self::new(person, rig)
+    }
+
     /// Builds a [`MuscleRig`] directly from `person`, wiring
     /// `person.recipe.layers.muscles`, `tone`, `brawn`, and `body_fat` into
     /// strand strengths and [`Self::bulge_with_flex`].
@@ -771,9 +782,8 @@ impl MuscleRig {
     /// outside `foreplay-persona`.
     #[must_use]
     pub fn from_person_layers(person: &Person) -> Self {
-        let rig = InnerRig::new(person, crate::inner_body::BodyScan::builtin())
-            .expect("builtin BodyScan fits Person skeleton");
-        Self::new(person, rig).expect("MuscleRig builds on Person skeleton")
+        Self::try_from_person_layers(person)
+            .expect("MuscleRig builds on Person skeleton with builtin BodyScan")
     }
 
     /// Length, effort and thickness of every strand in a pose.
@@ -803,7 +813,7 @@ impl MuscleRig {
             .zip(&lines)
             .zip(held)
             .map(|((s, line), held)| {
-                let stretch = line.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() / s.length;
+                let stretch = line.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() / s.length.max(1e-4);
                 s.shape(stretch, flex[s.group][s.side].max(held).clamp(0.0, 1.0))
             })
             .collect()
@@ -1038,7 +1048,7 @@ impl MuscleRig {
                         .collect(),
                     &heads,
                 );
-                let stretch = line.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() / s.length;
+                let stretch = line.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() / s.length.max(1e-4);
                 let act = clamp01(flex_arr[s.group][s.side]);
                 let st = s.shape(stretch, act);
                 let hyp = if s.group < MUSCLES {
