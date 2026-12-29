@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+try:
+    from .benchmark_player_startup import compare, verify_run, START, GRAPHICS, PRESENT
+except ImportError:
+    from benchmark_player_startup import compare, verify_run, START, GRAPHICS, PRESENT
+
+
+class StartupChecks(unittest.TestCase):
+    def setUp(self):
+        self.launch = {"width": 1600, "height": 900, "render_scale": 1.0,
+                       "level": "trail-island", "spawn": "trail", "graphics": {"floor": "full"}}
+        self.gpu = {"schema": "foreplay.player.adapter/1", "deviceType": "IntegratedGpu",
+                    "backend": "Metal", "adapter": "Test"}
+        self.scene = {"schema": START, "level": "trail-island", "spawn": "trail",
+                      "genny": True, "clothed": True, "trails": 10}
+        self.graphics = {"schema": GRAPHICS, "graphics": {"floor": "full"},
+                         "grass": True, "neptune_falls": True, "tessera": True}
+        self.present = {"schema": PRESENT, "width": 1600, "height": 900, "scale": 1.0,
+                        "triangles": [1000, 400, 50], "kind": "present"}
+
+    def window(self):
+        log = "[scene] opaque 123 tris, glass 4 tris, roads 5 tris, 12 instanced sets (10000 tris)\n"
+        log += "\n".join(map(json.dumps, [self.gpu, self.scene, self.graphics, self.present]))
+        return verify_run(log, None, self.launch, None, {"present": 9, "exit": 10})
+
+    def test_native_receipts_require_real_frames_on_hardware(self):
+        self.assertEqual(self.window()["mesh"], [123, 4, 5, 12, 10000])
+        for fields, key, invalid in ((self.gpu, "deviceType", "Cpu"),
+                                     (self.scene, "clothed", False),
+                                     (self.graphics, "tessera", False),
+                                     (self.present, "scale", 0.5),
+                                     (self.present, "triangles", [0, 0, 0])):
+            with self.subTest(key=key):
+                old = fields[key]
+                fields[key] = invalid
+                with self.assertRaises(ValueError):
+                    self.window()
+                fields[key] = old
+
+    def test_cannot_compare_reduced_content_or_different_renderer(self):
+        baseline = self.window()
+        self.graphics["shared_geometry"] = True
+        candidate = self.window()
+        compare(baseline, candidate)
+        for key, changed in (("mesh", [111, 4, 5, 12, 10000]), ("ray_tracing", True)):
+            with self.assertRaises(ValueError):
+                compare(baseline, dict(candidate, **{key: changed}))
+
+    def test_reject_repeated_frame(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            names = ["opening", "run"]
+            rows = [self.gpu, self.scene, self.graphics]
+            for n, name in enumerate(names):
+                data = b"\x89PNG\r\n\x1a\n" + bytes(8) + (1600).to_bytes(4, "big") + (900).to_bytes(4, "big")
+                (dest / (name + ".png")).write_bytes(data)
+                rows.append({"schema": "foreplay.player.shot/1", "name": name, "t": n,
+                             "graphics": self.graphics["graphics"], "triangles": [1000, 400, 50]})
+            log = "[scene] opaque 123 tris, glass 4 tris, roads 5 tris, 12 instanced sets (10000 tris)\n"
+            log += "\n".join(map(json.dumps, rows))
+            with self.assertRaisesRegex(ValueError, "no movement"):
+                verify_run(log, dest, self.launch, names, {"first_capture": 9, "exit": 10})
+
+
+if __name__ == "__main__":
+    unittest.main()
