@@ -141,8 +141,9 @@ def compare(previous, current):
               "unmatched reflection geometry")
 
 
-def benchmark(args):
-    out, player, game = args.output.resolve(), args.player.resolve(), args.project.resolve()
+def series(args, out, player, base):
+    """Yield the initial receipt and each completed trial. Finalize on exhaustion."""
+    game = args.project.resolve()
     manifest = game / "Game.fpproject" if game.is_dir() else game
     launch = json.loads(manifest.read_bytes())["launch"]
     check(launch["level"] == "trail-island" and launch["spawn"] == "trail", "use the sandbox")
@@ -171,18 +172,18 @@ def benchmark(args):
               "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
               "script_sha256": hashlib.sha256(playback.read_bytes()).hexdigest(),
               "player_sha256": player_hash}
-    base = json.loads(args.baseline.read_text()) if args.baseline else None
     if base:
-        check(base["endpoint"] == endpoint and base["passed"] and base["manifest_sha256"] == report["manifest_sha256"] and
+        check(base["endpoint"] == endpoint and base["manifest_sha256"] == report["manifest_sha256"] and
               base["script_sha256"] == report["script_sha256"], "different project or script")
 
     def save():
         (out / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
 
     save()
+    yield report
     for i in range(args.warm + 1):
         label = "cold" if i == 0 else f"warm-{i}"
-        print(label, flush=True)
+        print(out.name, label, flush=True)
         before = cache_bytes(cache)
         check((before == 0) == (i == 0), "expected a cold start followed by warm starts")
         dest = out / label
@@ -199,14 +200,44 @@ def benchmark(args):
             compare(report["runs"]["cold"], run)
         if base:
             compare(base["runs"]["cold"], run)
+        yield report
     times = [run["at_ms"][endpoint] for run in report["runs"].values()]
     report[endpoint + "_ms"] = {"cold": times[0], "warm_median": statistics.median(times[1:])}
     if base:
+        check(base["passed"], "baseline did not finish")
+        report["baseline_sha256"] = base["player_sha256"]
         report["speedup"] = {k: base[endpoint + "_ms"][k] / v
                              for k, v in report[endpoint + "_ms"].items()}
     report["passed"] = True
     save()
     print(out / "receipt.json", report[endpoint + "_ms"], report.get("speedup", {}))
+
+
+def benchmark(args):
+    out = args.output.resolve()
+    if not args.reference_player:
+        base = json.loads(args.baseline.read_text()) if args.baseline else None
+        if base:
+            check(base["passed"], "baseline did not finish")
+        for _ in series(args, out, args.player.resolve(), base):
+            pass
+        return
+
+    # A B, B A, A B, ... keeps the two builds close together in time
+    # without overlapping their GPU work or sharing a game cache.
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    reference = series(args, out / "reference", args.reference_player.resolve(), None)
+    base = next(reference)
+    candidate = series(args, out / "candidate", args.player.resolve(), base)
+    next(candidate)
+    for i in range(args.warm + 1):
+        first, second = (candidate, reference) if i % 2 else (reference, candidate)
+        next(first)
+        next(second)
+    # Finalize the reference before calculating speedups for the candidate.
+    for runs in (reference, candidate):
+        for _ in runs:
+            pass
 
 
 if __name__ == "__main__":
@@ -216,5 +247,7 @@ if __name__ == "__main__":
     cli.add_argument("--player", required=True, type=Path)
     cli.add_argument("--window", action="store_true", help="Open and exit after the first native present")
     cli.add_argument("--warm", type=int, default=2)
-    cli.add_argument("--baseline", type=Path, help="Matching receipt.json from an earlier build")
+    control = cli.add_mutually_exclusive_group()
+    control.add_argument("--reference-player", type=Path, help="Alternate two builds with isolated caches")
+    control.add_argument("--baseline", type=Path, help="Matching receipt.json from an earlier build")
     benchmark(cli.parse_args())

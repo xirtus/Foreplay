@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from argparse import Namespace
+from unittest.mock import patch
 
 try:
     from .benchmark_player_startup import compare, verify_run, START, GRAPHICS, PRESENT
@@ -59,6 +61,39 @@ class StartupChecks(unittest.TestCase):
         baseline = dict(self.window(), ray_tracing=True, reflection_triangles=17007776)
         with self.assertRaisesRegex(ValueError, "unmatched reflection geometry"):
             compare(baseline, dict(baseline, reflection_triangles=14044123))
+
+    def test_paired_trials_alternate_and_keep_separate_game_caches(self):
+        if __package__:
+            from . import benchmark_player_startup as bench
+        else:
+            import benchmark_player_startup as bench
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / "play-scripts").mkdir()
+            (root / "play-scripts/smoke.json").write_text("[]")
+            (root / "Game.fpproject").write_text(json.dumps({"launch": self.launch}))
+            for name in ("a", "b"):
+                (root / name).write_bytes(b"FP_STARTUP_PROBE" + name.encode())
+            calls = []
+
+            def fake_launch(cmd, env, log):
+                build, cache = cmd[0].name, Path(env["FP_CACHE_DIR"])
+                calls.append((build, cache))
+                (cache / "derived").write_bytes(b"cooked")
+                text = "[scene] opaque 123 tris, glass 4 tris, roads 5 tris, 12 instanced sets (10000 tris)\n"
+                text += "\n".join(map(json.dumps, [self.gpu, self.scene, self.graphics, self.present]))
+                return {"present": 8 if build == "a" else 4, "exit": 10}, text
+
+            args = Namespace(output=root / "pair", reference_player=root / "a", player=root / "b",
+                             project=root, warm=2, window=True, baseline=None)
+            with patch.object(bench, "timed_run", fake_launch):
+                bench.benchmark(args)
+            self.assertEqual("".join(k for k, _ in calls), "abbaab")
+            self.assertEqual(len(set(calls)), 2)
+            self.assertNotEqual(calls[0][1], calls[1][1])
+            report = json.loads((root / "pair/candidate/receipt.json").read_text())
+            self.assertTrue(report["passed"])
+            self.assertEqual(report["speedup"], {"cold": 2, "warm_median": 2})
 
     def test_reject_repeated_frame(self):
         with tempfile.TemporaryDirectory() as tmp:

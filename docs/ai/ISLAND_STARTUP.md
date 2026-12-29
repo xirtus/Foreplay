@@ -10,10 +10,13 @@ are known.
 1. Resolve the graphics and plugin choices. Start the selected player's
    full Genny fitting and the original material arrays while building land.
    An explicit project without `persona-people` skips the fitting.
-2. Build the island, reuse eligible district buffers and extract interactive
-   flora. Use this complete scene for collision, occupancy, culling and
-   reflections. The terrain and instance revisions must agree.
-3. Construct the original colliders during GPU upload. Preserve mesh index
+2. Grow land on the full relief grid. Reuse the original shoreline and
+   grove samples while repainting forest density against the edited soil.
+   Compile pipelines from the same cave and water inputs that the scene
+   workers use. Build or restore eligible districts and vegetation, then
+   extract the interactive flora.
+3. Register the original prop colliders. Start gameplay and GPU upload
+   together using the same terrain and instance revisions. Preserve mesh index
    order, the complete mip chains, and every instance and shadow range.
    Graphics settings still decide what is drawn.
 4. Release upload-only CPU copies after the renderer and colliders have
@@ -38,6 +41,9 @@ procedural generators remain the source of truth.
   materials and the district generators. Track new source and data inputs
   there as the recipes evolve. Unrelated game edits should preserve hits.
   Private fitted or film material directories bypass the bundled atlas cache.
+* [Relief](../../crates/foreplay-showcase/src/layout/fields.rs) caches
+  analytic height, coast and grove inputs for the authored island only.
+  Each map still runs its own placement and earthworks.
 * [City geometry](../../crates/foreplay-showcase/src/scene/city.rs) also
   depends on the generated site. Keep prototype, instance, glass, detail
   and LOD data together for the same revision.
@@ -74,6 +80,12 @@ are left alone. The default is one cold and two warm processes. Use
 `--warm 5` for a longer series. The script records the warm median,
 individual runs, frame digests, geometry totals, enabled systems,
 milestones and macOS process memory when available.
+
+On busy development machines, pass `--reference-player /path/to/old-player`
+instead of `--baseline`. The runner alternates reference and candidate
+processes with two isolated game caches, records system load where
+available and checks the old geometry and graphics for each new run.
+The `--window` form requires both players to have the same probe.
 
 * The scripted endpoint measures process start through the first saved
   1600 × 900 frame, including readback and PNG encoding. Subsequent
