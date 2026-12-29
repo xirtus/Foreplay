@@ -8362,15 +8362,22 @@ impl RealVideoCameraGpuRunner {
         debug_assert!(hdr_rgb.len() >= pixels && guide.len() >= pixels);
 
         let ui_sentinel_f16 = rv_f32_to_f16_ieee(-65_000.0);
+        let clamp_finite_hdr = |c: f32| {
+            if c.is_finite() {
+                c.clamp(0.0, 65_000.0)
+            } else {
+                c
+            }
+        };
         for ((dst, &rgb), g) in self
             .hdr_staging
             .chunks_exact_mut(4)
             .zip(&hdr_rgb[..pixels])
             .zip(&guide[..pixels])
         {
-            dst[0] = rv_f32_to_f16_ieee(rgb[0]);
-            dst[1] = rv_f32_to_f16_ieee(rgb[1]);
-            dst[2] = rv_f32_to_f16_ieee(rgb[2]);
+            dst[0] = rv_f32_to_f16_ieee(clamp_finite_hdr(rgb[0]));
+            dst[1] = rv_f32_to_f16_ieee(clamp_finite_hdr(rgb[1]));
+            dst[2] = rv_f32_to_f16_ieee(clamp_finite_hdr(rgb[2]));
             dst[3] = if (g.flags & REAL_VIDEO_FLAG_LOCKED_TEXT_UI) != 0 {
                 ui_sentinel_f16
             } else {
@@ -8711,14 +8718,14 @@ impl RealVideoCameraGpuRunner {
 
         out_rgba8.resize(pixels * 4, 255);
         for i in 0..pixels {
-            let px = self.hdr_readback_scratch[i];
             let srgb = if (guide[i].flags & REAL_VIDEO_FLAG_LOCKED_TEXT_UI) != 0 {
                 [
-                    sanitize_unit(px[0]),
-                    sanitize_unit(px[1]),
-                    sanitize_unit(px[2]),
+                    sanitize_unit(hdr_rgb[i][0]),
+                    sanitize_unit(hdr_rgb[i][1]),
+                    sanitize_unit(hdr_rgb[i][2]),
                 ]
             } else {
+                let px = self.hdr_readback_scratch[i];
                 aces_filmic_tonemap_srgb([px[0], px[1], px[2]])
             };
             let b = i * 4;
@@ -12279,6 +12286,28 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {{
                 );
             }
         }
+
+        // Verify render_to_rgba8 converts locked UI pixels directly from original f32 inputs
+        // so non-exact f16 values like 0.9_f32 map to exact byte 230 (never 229).
+        let f16_inexact_idx = 11 * w as usize + 17;
+        hdr[f16_inexact_idx] = [0.9_f32, 0.9_f32, 0.9_f32];
+        guide[f16_inexact_idx].flags = REAL_VIDEO_FLAG_LOCKED_TEXT_UI;
+        let mut rgba = Vec::new();
+        for cfg in [
+            RealVideoCameraConfig::alpine_action_60fps(),
+            RealVideoCameraConfig::cinema_24fps_anamorphic(),
+            RealVideoCameraConfig::neutral_bypass(),
+        ] {
+            runner
+                .render_to_rgba8(&device, &queue, &hdr, &guide, &cfg, &mut rgba)
+                .expect("render_to_rgba8 succeeds");
+            let b = f16_inexact_idx * 4;
+            assert_eq!(
+                &rgba[b..b + 4],
+                &[230u8, 230u8, 230u8, 255u8],
+                "locked UI 0.9_f32 must convert directly to exact byte 230 (0 byte drift)"
+            );
+        }
     }
 
     #[test]
@@ -12338,6 +12367,17 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {{
             }
         }
         assert_eq!(non_finite, 0, "expected non_finite == 0 after stress pass");
+
+        // Finite highlight 90_000.0 must saturate brightly (clamped to 65_000.0 before f16 upload),
+        // NOT overflow to +Inf and sanitize to black (0.0).
+        let bright_idx = (4 + 5) * w as usize + (6 + 7);
+        for c in 0..3 {
+            assert!(
+                out[bright_idx][c] > 10_000.0 && out[bright_idx][c].is_finite(),
+                "expected finite 90_000.0 highlight to remain bright (> 10_000.0), got {:?}",
+                out[bright_idx]
+            );
+        }
     }
 
     #[test]
