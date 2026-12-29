@@ -4124,6 +4124,10 @@ mod tests {
                 ..Tie::default()
             });
             p_a.sync_tie_cache();
+            // Assign unique names outside the 48x40 FIRST/LAST generator pool so
+            // post-hydration lookup cannot collide with an existing resident in q1.
+            w0.beings[a as usize].name = "MigrationTest Alpha".to_owned();
+            w0.beings[b as usize].name = "MigrationTest Beta".to_owned();
             let now = w0.now;
             let k_idx = w0.child([a, b], now + 10 * crate::living::nature::YEAR * DAY);
             let kid_name = w0.kids[k_idx].name.clone();
