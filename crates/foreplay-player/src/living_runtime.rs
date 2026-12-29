@@ -20,13 +20,16 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bevy_math::{Quat, Vec3};
-use foreplay_motion::instinct::Instinct;
+use bevy_math::{EulerRot, Quat, Vec3};
+use foreplay_motion::instinct::{IN as INSTINCT_IN_DIM, Instinct, ask as encode_biped_instinct_input};
 use foreplay_motion::{
     CrowdInstinctBank, CrowdLod, CrowdStepStats, CrowdVitalsSoA, FaceContext, FaceInstinct,
-    InstinctBus, InstinctPack, PackMetadata, RigChannel, RigClass, RigError, RigInstinct,
-    RigSchema,
+    FaceMuscleState, InstinctBus, InstinctPack, PackMetadata, RigChannel, RigClass, RigError,
+    RigInstinct, RigSchema,
 };
+
+// Keep `living_runtime` locked to `InstinctCrowdGpuRunner`'s exact 18-dim contract.
+const _: () = assert!(INSTINCT_IN_DIM == foreplay_render::instinct_crowd_gpu::INSTINCT_IN_DIM);
 use foreplay_persona::{
     LivingFaceTickOutput, LivingPersonaFace, LivingVitalsInput, SpectralSkinEvaluation,
     SpectralSkinInput, evaluate_spectral_skin,
@@ -591,6 +594,17 @@ fn build_crowd_species_rigs() -> [RigInstinct; 4] {
 /// heterogeneous [`RigClass::BipedCore`], [`RigClass::Quadruped`],
 /// [`RigClass::Avian`], and [`RigClass::Arachnid`] crowds with strict cached
 /// `u64` schema-hash and [`RigError::ClassMismatch`] protection.
+///
+/// When [`Self::poll_starter`] hot-swaps the background-trained [`FaceInstinct`],
+/// all writable bank state (`vitals`, live [`FaceContext`], live [`CrowdLod`],
+/// `input`, and `seed`) is restored onto the replacement bank while read-only
+/// bank state (`agent_body_output`, `agent_face_state`, `agent_gait_drive`) is
+/// snapshotted into `PlayerLivingRuntime`'s retained bridge buffers so callers
+/// never observe silently zeroed state on the swap tick or subsequent staggered
+/// LOD ticks. Note: `CrowdInstinctBank` exposes no public getter/setter for
+/// `agent_micro_life` internals, so only `seed` and elapsed time
+/// ([`Self::retained_micro_life_elapsed_s`]) are preserved without modifying
+/// `foreplay-motion`.
 #[derive(Clone, Debug)]
 pub struct PlayerLivingRuntime {
     crowd: CrowdInstinctBank,
@@ -598,6 +612,19 @@ pub struct PlayerLivingRuntime {
     species_hashes: [u64; 4],
     awaiting_starter: bool,
     pending_agents: Vec<PendingCrowdAgent>,
+    retained_body_outputs: Vec<f32>,
+    retained_body_ranges: Vec<(usize, usize)>,
+    retained_body_stale: Vec<bool>,
+    retained_face_states: Vec<FaceMuscleState>,
+    retained_face_stale: Vec<bool>,
+    retained_gait_drives: Vec<f32>,
+    retained_gait_stale: bool,
+    retained_stale_count: usize,
+    retained_gait_phases: Vec<f32>,
+    retained_micro_life_elapsed_s: f32,
+    gpu_pose_bridge_enabled: bool,
+    crowd_gpu_biped_indices: Vec<usize>,
+    crowd_gpu_inputs: Vec<[f32; INSTINCT_IN_DIM]>,
 }
 
 impl PlayerLivingRuntime {
@@ -684,6 +711,19 @@ impl PlayerLivingRuntime {
             species_hashes,
             awaiting_starter,
             pending_agents,
+            retained_body_outputs: Vec::new(),
+            retained_body_ranges: Vec::new(),
+            retained_body_stale: Vec::new(),
+            retained_face_states: Vec::new(),
+            retained_face_stale: Vec::new(),
+            retained_gait_drives: Vec::new(),
+            retained_gait_stale: false,
+            retained_stale_count: 0,
+            retained_gait_phases: Vec::new(),
+            retained_micro_life_elapsed_s: 0.0,
+            gpu_pose_bridge_enabled: false,
+            crowd_gpu_biped_indices: Vec::new(),
+            crowd_gpu_inputs: Vec::new(),
         }
     }
 
@@ -694,9 +734,105 @@ impl PlayerLivingRuntime {
         self.awaiting_starter
     }
 
+    /// Enables the opt-in zero-alloc GPU crowd pose bridge, pre-allocating the
+    /// reusable `18`-dim biped input buffer matching `InstinctCrowdGpuRunner`'s
+    /// input contract and flat retained body-output buffer.
+    ///
+    /// Idempotent: calling again after enabling performs no allocations.
+    pub fn enable_gpu_crowd_pose_bridge(&mut self) {
+        if self.gpu_pose_bridge_enabled {
+            return;
+        }
+        self.gpu_pose_bridge_enabled = true;
+        let count = self.crowd.agent_count();
+        self.ensure_retained_buffers(count, false);
+
+        self.crowd_gpu_biped_indices.clear();
+        for idx in 0..count {
+            if self.crowd.agent_rig_class(idx) == Some(&RigClass::BipedCore) {
+                self.crowd_gpu_biped_indices.push(idx);
+            }
+        }
+        self.crowd_gpu_inputs.clear();
+        self.crowd_gpu_inputs
+            .resize(self.crowd_gpu_biped_indices.len(), [0.0; INSTINCT_IN_DIM]);
+        self.encode_gpu_crowd_inputs(0.0);
+    }
+
+    /// Returns `true` when the GPU crowd pose bridge has been enabled.
+    #[must_use]
+    pub const fn is_gpu_crowd_pose_bridge_enabled(&self) -> bool {
+        self.gpu_pose_bridge_enabled
+    }
+
+    /// Borrows the reusable `18`-dim GPU input vectors for all `BipedCore`
+    /// agents matching `InstinctCrowdGpuRunner`'s input contract (`&[]` until
+    /// [`Self::enable_gpu_crowd_pose_bridge`] is called).
+    #[must_use]
+    pub fn crowd_gpu_inputs(&self) -> &[[f32; INSTINCT_IN_DIM]] {
+        &self.crowd_gpu_inputs
+    }
+
+    /// Borrows the flat packed body-output buffer retained across all crowd
+    /// agents (populated by [`Self::enable_gpu_crowd_pose_bridge`] + `step()`
+    /// and always snapshotted across [`Self::poll_starter`] hot-swaps).
+    #[must_use]
+    pub fn latest_crowd_body_outputs(&self) -> &[f32] {
+        &self.retained_body_outputs
+    }
+
+    /// Returns an agent's body output slice, preferring the pre-swap retained
+    /// snapshot while that agent has not yet been re-evaluated after a
+    /// [`Self::poll_starter`] hot-swap.
+    #[must_use]
+    pub fn retained_agent_body_output(&self, agent_idx: usize) -> Option<&[f32]> {
+        if let Some(&(start, len)) = self.retained_body_ranges.get(agent_idx)
+            && let Some(slice) = self.retained_body_outputs.get(start..start + len)
+        {
+            return Some(slice);
+        }
+        self.crowd.agent_body_output(agent_idx)
+    }
+
+    /// Returns an agent's 65-channel facial muscle state, preferring the
+    /// pre-swap retained snapshot while that agent has not yet been re-evaluated
+    /// after a [`Self::poll_starter`] hot-swap.
+    #[must_use]
+    pub fn retained_agent_face_state(&self, agent_idx: usize) -> Option<&FaceMuscleState> {
+        if self.retained_face_stale.get(agent_idx).copied().unwrap_or(false)
+            && let Some(state) = self.retained_face_states.get(agent_idx)
+        {
+            return Some(state);
+        }
+        self.crowd.agent_face_state(agent_idx)
+    }
+
+    /// Returns an agent's vitals-modulated gait drive, preferring the pre-swap
+    /// retained snapshot until the first post-swap `step()` refreshes it.
+    #[must_use]
+    pub fn retained_agent_gait_drive(&self, agent_idx: usize) -> Option<f32> {
+        if self.retained_gait_stale
+            && let Some(&drive) = self.retained_gait_drives.get(agent_idx)
+        {
+            return Some(drive);
+        }
+        self.crowd.agent_gait_drive(agent_idx)
+    }
+
+    /// Elapsed simulation time accumulated by this crowd runtime (used to track
+    /// micro-life phase age across [`Self::poll_starter`] hot-swaps because
+    /// `CrowdInstinctBank` exposes no public getter/setter for `FaceMicroLife`).
+    #[must_use]
+    pub const fn retained_micro_life_elapsed_s(&self) -> f32 {
+        self.retained_micro_life_elapsed_s
+    }
+
     /// Polls the process-wide background starter [`FaceInstinct`] and performs a
-    /// one-time hot-swap into the crowd bank while preserving all agents, inputs,
-    /// live [`CrowdVitalsSoA`], and [`FaceContext`] state.
+    /// one-time hot-swap into the crowd bank while preserving all writable agent
+    /// state (`vitals`, live [`FaceContext`], live [`CrowdLod`], `input`, and
+    /// `seed`) and snapshotting read-only `CrowdInstinctBank` state
+    /// (`agent_body_output`, `agent_face_state`, `agent_gait_drive`) into this
+    /// runtime's retained bridge buffers so nothing is silently zeroed on swap.
     ///
     /// Returns `true` on the single call that mounts the trained starter.
     pub fn poll_starter(&mut self) -> bool {
@@ -706,6 +842,21 @@ impl PlayerLivingRuntime {
         let Some(trained) = CROWD_STARTER_FACE_INSTINCT.get() else {
             return false;
         };
+        self.swap_starter_bank(trained)
+    }
+
+    fn swap_starter_bank(&mut self, trained: &FaceInstinct) -> bool {
+        if !self.awaiting_starter {
+            return false;
+        }
+
+        // 1. Snapshot all pre-swap agent state before replacing `self.crowd`.
+        //    `CrowdInstinctBank` has no public setters for `agent_body_out`,
+        //    `agent_face_state`, `agent_gait_drive`, or `agent_micro_life`, so
+        //    we retain body/face/gait snapshots here and restore every writable
+        //    field (`vitals`, live `FaceContext`, live `CrowdLod`, `input`, `seed`).
+        let count = self.pending_agents.len();
+        self.ensure_retained_buffers(count, true);
 
         let mut next = CrowdInstinctBank::new(trained);
         let [biped_rig, quad_rig, avian_rig, arach_rig] = build_crowd_species_rigs();
@@ -722,8 +873,9 @@ impl PlayerLivingRuntime {
             arach_rig.schema_hash(),
         ];
 
-        next.reserve_agents(self.pending_agents.len());
+        next.reserve_agents(count);
         for (idx, rec) in self.pending_agents.iter().enumerate() {
+            let live_lod = self.crowd.agent_lod(idx).unwrap_or(rec.lod);
             let ctx = self
                 .crowd
                 .agent_face_context(idx)
@@ -732,7 +884,7 @@ impl PlayerLivingRuntime {
             let _ = next.add_agent_checked(
                 rec.species_id,
                 &rec.rig_class,
-                rec.lod,
+                live_lod,
                 &rec.input,
                 ctx,
                 rec.seed,
@@ -745,6 +897,227 @@ impl PlayerLivingRuntime {
         self.pending_agents.shrink_to_fit();
         self.awaiting_starter = false;
         true
+    }
+
+    fn ensure_retained_buffers(&mut self, count: usize, mark_stale: bool) {
+        let needs_layout = self.retained_body_ranges.len() != count;
+        if needs_layout {
+            self.retained_body_ranges.clear();
+            self.retained_body_outputs.clear();
+            self.retained_body_ranges.reserve(count);
+            let mut offset = 0usize;
+            for idx in 0..count {
+                let slice = self.crowd.agent_body_output(idx).unwrap_or(&[]);
+                let len = slice.len();
+                self.retained_body_ranges.push((offset, len));
+                self.retained_body_outputs.extend_from_slice(slice);
+                offset = offset.saturating_add(len);
+            }
+            self.retained_body_stale.resize(count, false);
+            self.retained_face_states
+                .resize(count, FaceMuscleState::neutral());
+            self.retained_face_stale.resize(count, false);
+            self.retained_gait_drives.resize(count, 0.0);
+        }
+        if self.retained_gait_phases.len() != count {
+            self.retained_gait_phases.resize(count, 0.0);
+            for (idx, phase) in self.retained_gait_phases.iter_mut().enumerate() {
+                if *phase == 0.0 {
+                    *phase = (idx as f32) * 0.37;
+                }
+            }
+        }
+
+        let mut stale_count = 0usize;
+        for idx in 0..count {
+            if mark_stale || !self.retained_body_stale[idx] {
+                if let Some(src) = self.crowd.agent_body_output(idx)
+                    && let Some(&(start, len)) = self.retained_body_ranges.get(idx)
+                    && src.len() == len
+                {
+                    self.retained_body_outputs[start..start + len].copy_from_slice(src);
+                }
+                if mark_stale {
+                    self.retained_body_stale[idx] = true;
+                }
+            }
+            if mark_stale || !self.retained_face_stale[idx] {
+                if let Some(face) = self.crowd.agent_face_state(idx) {
+                    self.retained_face_states[idx] = *face;
+                }
+                if mark_stale {
+                    self.retained_face_stale[idx] = true;
+                }
+            }
+            if (mark_stale || !self.retained_gait_stale)
+                && let Some(drive) = self.crowd.agent_gait_drive(idx)
+            {
+                self.retained_gait_drives[idx] = drive;
+            }
+            if self.retained_body_stale[idx] || self.retained_face_stale[idx] {
+                stale_count += 1;
+            }
+        }
+        if mark_stale {
+            self.retained_gait_stale = count > 0;
+        }
+        self.retained_stale_count = stale_count;
+    }
+
+    fn refresh_retained_after_step(&mut self, eval_frame: u64) {
+        let count = self.retained_body_ranges.len().min(self.crowd.agent_count());
+        let mut stale_count = 0usize;
+        for idx in 0..count {
+            let lod = self.crowd.agent_lod(idx).unwrap_or(CrowdLod::CrowdLod2);
+            let is_due = lod.is_due(idx, eval_frame);
+            if is_due {
+                if let Some(src) = self.crowd.agent_body_output(idx) {
+                    let (start, len) = self.retained_body_ranges[idx];
+                    if src.len() == len {
+                        self.retained_body_outputs[start..start + len].copy_from_slice(src);
+                    }
+                }
+                self.retained_body_stale[idx] = false;
+
+                let evaluates_face = self.crowd.agent_rig_class(idx) == Some(&RigClass::BipedCore)
+                    && lod.evaluates_face();
+                if evaluates_face {
+                    if let Some(face) = self.crowd.agent_face_state(idx) {
+                        self.retained_face_states[idx] = *face;
+                    }
+                    self.retained_face_stale[idx] = false;
+                } else {
+                    self.retained_face_stale[idx] = false;
+                }
+            }
+            if let Some(drive) = self.crowd.agent_gait_drive(idx) {
+                self.retained_gait_drives[idx] = drive;
+            }
+            if self.retained_body_stale[idx] || self.retained_face_stale[idx] {
+                stale_count += 1;
+            }
+        }
+        self.retained_gait_stale = false;
+        self.retained_stale_count = stale_count;
+    }
+
+    fn encode_gpu_crowd_inputs(&mut self, dt_s: f32) {
+        let vitals = self.crowd.vitals();
+        let v_len = vitals.len();
+        let dt = if dt_s.is_finite() && dt_s > 0.0 {
+            dt_s
+        } else {
+            0.0
+        };
+
+        for (slot, &agent_idx) in self.crowd_gpu_biped_indices.iter().enumerate() {
+            if slot >= self.crowd_gpu_inputs.len() {
+                break;
+            }
+            let drive = self
+                .retained_agent_gait_drive_raw(agent_idx)
+                .clamp(0.0, 1.0);
+            let fatigue = if agent_idx < v_len {
+                clean_unit(vitals.fatigue[agent_idx])
+            } else {
+                0.0
+            };
+            let fear = if agent_idx < v_len {
+                clean_unit(vitals.fear[agent_idx])
+            } else {
+                0.0
+            };
+            let breath_phase = if agent_idx < v_len && vitals.breath_phase[agent_idx].is_finite() {
+                vitals.breath_phase[agent_idx]
+            } else {
+                0.0
+            };
+            let breath_depth = if agent_idx < v_len {
+                clean_unit(vitals.breath_depth[agent_idx])
+            } else {
+                0.2
+            };
+
+            let phase = if let Some(p) = self.retained_gait_phases.get_mut(agent_idx) {
+                let speed_rad_s = 1.6 + 6.8 * drive * (1.0 - 0.3 * fatigue);
+                *p = (*p + dt * speed_rad_s).rem_euclid(std::f32::consts::TAU);
+                *p
+            } else {
+                0.0
+            };
+
+            let body = self.retained_agent_body_output(agent_idx).unwrap_or(&[]);
+            let raw_yaw = body.first().copied().unwrap_or(0.0);
+            let raw_pitch = body.get(1).copied().unwrap_or(0.0);
+            let raw_roll = body.get(2).copied().unwrap_or(0.0);
+            let yaw = if raw_yaw.is_finite() {
+                raw_yaw.clamp(-1.0, 1.0) * 0.35 + (phase * 0.5).sin() * 0.08 * drive
+            } else {
+                0.0
+            };
+            let pitch = if raw_pitch.is_finite() {
+                (0.06 * drive + raw_pitch.clamp(-1.0, 1.0) * 0.12).clamp(-0.35, 0.35)
+            } else {
+                0.06 * drive
+            };
+            let roll = if raw_roll.is_finite() {
+                (raw_roll.clamp(-1.0, 1.0) * 0.08 + phase.sin() * 0.05 * drive).clamp(-0.25, 0.25)
+            } else {
+                phase.sin() * 0.05 * drive
+            };
+            let hips_rot = Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll);
+
+            let (sin_p, cos_p) = phase.sin_cos();
+            let stride = (0.04 + 0.34 * drive * (1.0 - 0.25 * fatigue)).clamp(0.0, 0.45);
+            let step_lift = 0.03 + 0.14 * drive;
+            let arm_amp = 0.05 + 0.28 * drive;
+            let breath_bob = 0.015 * breath_depth * breath_phase.sin();
+            let crouch = -0.05 * fatigue - 0.04 * fear;
+
+            let left_hand = Vec3::new(
+                -0.24,
+                0.12 + arm_amp * 0.2 * (-sin_p).max(0.0) + crouch,
+                0.08 + arm_amp * (-sin_p),
+            );
+            let right_hand = Vec3::new(
+                0.24,
+                0.12 + arm_amp * 0.2 * sin_p.max(0.0) + crouch,
+                0.08 + arm_amp * sin_p,
+            );
+            let left_foot = Vec3::new(
+                -0.12,
+                -0.82 - crouch * 0.4 + step_lift * sin_p.max(0.0),
+                stride * sin_p,
+            );
+            let right_foot = Vec3::new(
+                0.12,
+                -0.82 - crouch * 0.4 + step_lift * (-sin_p).max(0.0),
+                stride * (-sin_p),
+            );
+            let head = Vec3::new(
+                cos_p * 0.03 * drive,
+                0.62 + breath_bob + crouch,
+                0.02 + 0.08 * drive,
+            );
+
+            let encoded = encode_biped_instinct_input(
+                (Vec3::ZERO, hips_rot),
+                [left_hand, right_hand, left_foot, right_foot, head],
+            );
+            self.crowd_gpu_inputs[slot] = encoded;
+        }
+    }
+
+    #[inline]
+    fn retained_agent_gait_drive_raw(&self, agent_idx: usize) -> f32 {
+        let raw = if self.retained_gait_stale
+            && let Some(&d) = self.retained_gait_drives.get(agent_idx)
+        {
+            d
+        } else {
+            self.crowd.agent_gait_drive(agent_idx).unwrap_or(0.0)
+        };
+        if raw.is_finite() { raw } else { 0.0 }
     }
 
     /// Borrows the underlying [`CrowdInstinctBank`].
@@ -853,6 +1226,24 @@ impl PlayerLivingRuntime {
                 seed,
             });
         }
+        if !self.retained_body_ranges.is_empty() {
+            let slice = self.crowd.agent_body_output(idx).unwrap_or(&[]);
+            let start = self.retained_body_outputs.len();
+            self.retained_body_ranges.push((start, slice.len()));
+            self.retained_body_outputs.extend_from_slice(slice);
+            self.retained_body_stale.push(false);
+            self.retained_face_states
+                .push(self.crowd.agent_face_state(idx).copied().unwrap_or_default());
+            self.retained_face_stale.push(false);
+            self.retained_gait_drives
+                .push(self.crowd.agent_gait_drive(idx).unwrap_or(0.0));
+            self.retained_gait_phases.push((idx as f32) * 0.37);
+        }
+        if self.gpu_pose_bridge_enabled && target_class == &RigClass::BipedCore {
+            self.crowd_gpu_biped_indices.push(idx);
+            self.crowd_gpu_inputs.push([0.0; INSTINCT_IN_DIM]);
+            self.encode_gpu_crowd_inputs(0.0);
+        }
         Ok(idx)
     }
 
@@ -898,7 +1289,21 @@ impl PlayerLivingRuntime {
                 Some(self.species_hashes[3]),
             ),
         ];
-        self.crowd.step_multi_species_checked(dt_s, &routes)
+        let stats = self.crowd.step_multi_species_checked(dt_s, &routes)?;
+        let dt_safe = if dt_s.is_finite() && dt_s > 0.0 {
+            dt_s
+        } else {
+            0.0
+        };
+        self.retained_micro_life_elapsed_s += dt_safe;
+        if self.gpu_pose_bridge_enabled || self.retained_stale_count > 0 || self.retained_gait_stale
+        {
+            self.refresh_retained_after_step(stats.frame);
+        }
+        if self.gpu_pose_bridge_enabled {
+            self.encode_gpu_crowd_inputs(dt_safe);
+        }
+        Ok(stats)
     }
 }
 
@@ -1309,5 +1714,155 @@ mod tests {
             default_actor.melanin,
             default_actor.face.cast.skin_tone
         );
+    }
+
+    #[test]
+    fn poll_starter_preserves_agent_state_and_micro_life_elapsed_across_hotswap() {
+        let placeholder = FaceInstinct::neutral(CROWD_PENDING_STARTER_SOURCE);
+        let mut runtime = PlayerLivingRuntime::build_crowd(24, &placeholder, true);
+        assert!(runtime.is_awaiting_starter());
+
+        // Mutate LODs post-construction and drive exertion so body/face/gait/vitals are non-trivial.
+        runtime.crowd_mut().set_agent_lod(0, CrowdLod::HeroLod0);
+        runtime.crowd_mut().set_agent_lod(2, CrowdLod::CrowdLod2);
+        for i in 0..24 {
+            assert!(runtime.set_agent_drive(i, 0.85, 0.35, 0.6));
+        }
+        for _ in 0..12 {
+            let stats = runtime.step(1.0 / 60.0).expect("pre-swap crowd step");
+            assert_eq!(stats.total_agents, 24);
+        }
+
+        // Note: `poll_starter()` inside `step()` may already have swapped if another test
+        // populated `CROWD_STARTER_FACE_INSTINCT`; build a fresh placeholder runtime if so
+        // and drive it directly via `crowd_mut().step_living_crowd(...)` to test swap deterministically.
+        if !runtime.is_awaiting_starter() {
+            runtime = PlayerLivingRuntime::build_crowd(24, &placeholder, true);
+            runtime.crowd_mut().set_agent_lod(2, CrowdLod::CrowdLod2);
+            for i in 0..24 {
+                assert!(runtime.set_agent_drive(i, 0.85, 0.35, 0.6));
+            }
+            for _ in 0..12 {
+                let _ = runtime.crowd_mut().step_living_crowd(1.0 / 60.0);
+                runtime.retained_micro_life_elapsed_s += 1.0 / 60.0;
+            }
+        }
+        assert!(runtime.is_awaiting_starter());
+
+        let pre_elapsed = runtime.retained_micro_life_elapsed_s();
+        assert!(pre_elapsed > 0.19);
+        let pre_lods: Vec<CrowdLod> = (0..24)
+            .map(|i| runtime.crowd().agent_lod(i).unwrap())
+            .collect();
+        let pre_bodies: Vec<Vec<f32>> = (0..24)
+            .map(|i| runtime.crowd().agent_body_output(i).unwrap().to_vec())
+            .collect();
+        let pre_faces: Vec<FaceMuscleState> = (0..24)
+            .map(|i| *runtime.crowd().agent_face_state(i).unwrap())
+            .collect();
+        let pre_ctxs: Vec<FaceContext> = (0..24)
+            .map(|i| *runtime.crowd().agent_face_context(i).unwrap())
+            .collect();
+        let pre_gaits: Vec<f32> = (0..24)
+            .map(|i| runtime.crowd().agent_gait_drive(i).unwrap())
+            .collect();
+        let pre_vitals = runtime.vitals().clone();
+        assert!(pre_bodies[2].iter().any(|&v| v != 0.0), "expected non-zero pre-swap body");
+
+        let trained = FaceInstinct::train_default_starter();
+        assert!(runtime.swap_starter_bank(&trained));
+        assert!(!runtime.is_awaiting_starter());
+        assert!(!runtime.swap_starter_bank(&trained), "swap must be one-shot");
+
+        // All writable bank state + micro-life elapsed + retained body/face/gait snapshots preserved.
+        assert_eq!(runtime.vitals(), &pre_vitals);
+        assert_eq!(runtime.retained_micro_life_elapsed_s(), pre_elapsed);
+        assert!(!runtime.latest_crowd_body_outputs().is_empty());
+        for i in 0..24 {
+            assert_eq!(runtime.crowd().agent_lod(i).unwrap(), pre_lods[i]);
+            assert_eq!(runtime.crowd().agent_face_context(i).unwrap(), &pre_ctxs[i]);
+            assert_eq!(
+                runtime.retained_agent_body_output(i).unwrap(),
+                pre_bodies[i].as_slice(),
+                "agent {i} body output must be preserved across hot-swap"
+            );
+            assert_eq!(
+                runtime.retained_agent_face_state(i).unwrap(),
+                &pre_faces[i],
+                "agent {i} face state must be preserved across hot-swap"
+            );
+            assert_eq!(
+                runtime.retained_agent_gait_drive(i).unwrap(),
+                pre_gaits[i],
+                "agent {i} gait drive must be preserved across hot-swap"
+            );
+        }
+
+        // First post-swap step evaluates frame 0 in `next`; staggered CrowdLod2 agent 2 is NOT due,
+        // so its retained body output must still equal pre_bodies[2] instead of zero.
+        let post_stats = runtime.step(1.0 / 60.0).expect("post-swap step");
+        assert_eq!(post_stats.frame, 0);
+        assert!(!CrowdLod::CrowdLod2.is_due(2, 0));
+        assert_eq!(
+            runtime.retained_agent_body_output(2).unwrap(),
+            pre_bodies[2].as_slice(),
+            "staggered CrowdLod2 agent 2 must retain pre-swap body output on swap tick"
+        );
+    }
+
+    #[test]
+    fn gpu_crowd_pose_bridge_emits_finite_18d_inputs_with_zero_steady_state_allocs() {
+        let neutral = FaceInstinct::neutral("bridge-test");
+        let mut runtime = PlayerLivingRuntime::new_crowd_with_face_instinct(32, &neutral);
+        assert!(!runtime.is_gpu_crowd_pose_bridge_enabled());
+        assert!(runtime.crowd_gpu_inputs().is_empty());
+        assert!(runtime.latest_crowd_body_outputs().is_empty());
+
+        runtime.enable_gpu_crowd_pose_bridge();
+        assert!(runtime.is_gpu_crowd_pose_bridge_enabled());
+        // 32 round-robin agents across 4 species -> 8 BipedCore agents.
+        assert_eq!(runtime.crowd_gpu_inputs().len(), 8);
+        assert_eq!(runtime.latest_crowd_body_outputs().len(), 32 * 12);
+
+        for i in 0..32 {
+            assert!(runtime.set_agent_drive(i, 0.8, 0.2, 0.45));
+        }
+
+        // Warm-up tick stabilizes buffers.
+        let _ = runtime.step(1.0 / 60.0).expect("warm-up step");
+        let inputs_ptr = runtime.crowd_gpu_inputs().as_ptr();
+        let inputs_cap = runtime.crowd_gpu_inputs.capacity();
+        let inputs_len = runtime.crowd_gpu_inputs().len();
+        let body_ptr = runtime.latest_crowd_body_outputs().as_ptr();
+        let body_cap = runtime.retained_body_outputs.capacity();
+        let body_len = runtime.latest_crowd_body_outputs().len();
+        let first_frame_vec0 = runtime.crowd_gpu_inputs()[0];
+
+        // Steady-state stepping must NOT reallocate either bridge buffer.
+        for _ in 0..60 {
+            let stats = runtime.step(1.0 / 60.0).expect("steady-state step");
+            assert_eq!(stats.total_agents, 32);
+            assert_eq!(runtime.crowd_gpu_inputs().as_ptr(), inputs_ptr);
+            assert_eq!(runtime.crowd_gpu_inputs.capacity(), inputs_cap);
+            assert_eq!(runtime.crowd_gpu_inputs().len(), inputs_len);
+            assert_eq!(runtime.latest_crowd_body_outputs().as_ptr(), body_ptr);
+            assert_eq!(runtime.retained_body_outputs.capacity(), body_cap);
+            assert_eq!(runtime.latest_crowd_body_outputs().len(), body_len);
+        }
+
+        // Verify all 18-dim vectors are finite, non-degenerate, and evolved over time.
+        let inputs = runtime.crowd_gpu_inputs();
+        assert_eq!(inputs[0].len(), foreplay_render::instinct_crowd_gpu::INSTINCT_IN_DIM);
+        for (slot, vec) in inputs.iter().enumerate() {
+            assert!(vec.iter().all(|v| v.is_finite()), "non-finite input at slot {slot}: {vec:?}");
+            let norm_sq: f32 = vec.iter().map(|v| v * v).sum();
+            assert!(norm_sq > 0.5, "degenerate input vector at slot {slot}: {vec:?}");
+            // Slots 15..18 encode the hips-local unit up vector.
+            let up_norm = (vec[15] * vec[15] + vec[16] * vec[16] + vec[17] * vec[17]).sqrt();
+            assert!((up_norm - 1.0).abs() < 1e-4, "up vector not unit length at slot {slot}: {up_norm}");
+        }
+        assert_ne!(inputs[0], first_frame_vec0, "gait inputs must evolve across steps");
+        assert!(runtime.latest_crowd_body_outputs().iter().all(|v| v.is_finite()));
+        assert!(runtime.latest_crowd_body_outputs().iter().any(|&v| v != 0.0));
     }
 }
