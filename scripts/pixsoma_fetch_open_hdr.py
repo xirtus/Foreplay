@@ -25,9 +25,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import math
+import random
 import sys
 import tempfile
 from pathlib import Path
@@ -301,6 +303,93 @@ def _load_linear_image_numpy(img_path: Path) -> Any:
     raise ValueError(f"Unsupported image extension: {suffix}")
 
 
+def _synthesize_zero_bias_noisy_rows(
+    rgb_rows: List[List[List[float]]],
+    seed_key: str,
+    noise_scale: float = 0.015,
+) -> List[List[List[float]]]:
+    """
+    Synthesize zero-bias heteroscedastic sensor noise around `rgb_rows` when no
+    paired low-spp render is supplied (`--input-dir`).
+
+    Guarantees:
+      - returns `[]` for empty input rows
+      - rejects non-finite inputs with `NonFiniteDataError` (no silent NaN/Inf coercion)
+      - deterministic output per `seed_key` (SHA-256 seeded PRNG)
+      - leaves pure-black pixels (`val <= 1e-9`) and all-black channels at exact `0.0`
+        so bright HDR highlights cannot bleed noise into black neighbors
+      - subtracts noise mean and renormalizes per channel strictly across active
+        (`val > 1e-9`) pixels so `mean(raw_hdr_c) / mean(target_c) == 1.0`
+        (strictly inside [0.99, 1.01]) while preserving non-negative finite outputs
+    """
+    h = len(rgb_rows)
+    if h == 0:
+        return []
+    w = len(rgb_rows[0])
+    if w == 0:
+        return [[] for _ in range(h)]
+
+    digest = hashlib.sha256(seed_key.encode("utf-8")).digest()
+    seed = int.from_bytes(digest[:8], "little")
+    rng = random.Random(seed)
+
+    # Validate finiteness and generate heteroscedastic perturbations only on active pixels.
+    clean: List[List[List[float]]] = [[[0.0, 0.0, 0.0] for _ in range(w)] for _ in range(h)]
+    noise: List[List[List[float]]] = [[[0.0, 0.0, 0.0] for _ in range(w)] for _ in range(h)]
+    active_count = [0, 0, 0]
+    noise_sum = [0.0, 0.0, 0.0]
+    tgt_sum = [0.0, 0.0, 0.0]
+    for y in range(h):
+        row = rgb_rows[y]
+        for x in range(w):
+            px = row[x]
+            for c in range(3):
+                raw_v = float(px[c])
+                if not math.isfinite(raw_v):
+                    raise NonFiniteDataError(f"Non-finite pixel detected at ({y}, {x}, {c}): {raw_v}")
+                val = max(0.0, raw_v)
+                clean[y][x][c] = val
+                if val > 1e-9:
+                    tgt_sum[c] += val
+                    active_count[c] += 1
+                    sigma = noise_scale * math.sqrt(max(val, 0.01))
+                    eps = rng.gauss(0.0, sigma)
+                    noise[y][x][c] = eps
+                    noise_sum[c] += eps
+
+    noise_mean = [
+        (noise_sum[c] / active_count[c]) if active_count[c] > 0 else 0.0
+        for c in range(3)
+    ]
+    raw: List[List[List[float]]] = [[[0.0, 0.0, 0.0] for _ in range(w)] for _ in range(h)]
+    raw_sum = [0.0, 0.0, 0.0]
+    for y in range(h):
+        for x in range(w):
+            for c in range(3):
+                val = clean[y][x][c]
+                if val <= 1e-9:
+                    raw[y][x][c] = 0.0
+                else:
+                    noisy = max(0.0, val + noise[y][x][c] - noise_mean[c])
+                    raw[y][x][c] = noisy
+                    raw_sum[c] += noisy
+
+    # Re-center per-channel mean strictly over active pixels after clamping at 0.0.
+    scales = [1.0, 1.0, 1.0]
+    for c in range(3):
+        if active_count[c] > 0 and tgt_sum[c] > 1e-9 and raw_sum[c] > 1e-9:
+            scales[c] = tgt_sum[c] / raw_sum[c]
+    for y in range(h):
+        for x in range(w):
+            for c in range(3):
+                if clean[y][x][c] > 1e-9:
+                    v = raw[y][x][c] * scales[c]
+                    if not math.isfinite(v) or v < 0.0:
+                        raise NonFiniteDataError(f"Invalid synthesized value at ({y}, {x}, {c}): {v}")
+                    raw[y][x][c] = v
+    return raw
+
+
 def build_converted_frame_dict(
     rgb_rows: List[List[List[float]]],
     dataset_key: str,
@@ -312,18 +401,24 @@ def build_converted_frame_dict(
     Build a schema-compliant frame dict using nested Python lists and zero-filled masks.
 
     FALLBACK STUB NOTICE: When no paired low-spp render is supplied via `raw_hdr_rows`
-    (`--input-dir`), `raw_hdr` is synthesized as `rgb * 0.90` as a fallback stub solely
-    to satisfy the paired-input tensor contract. Replace with real paired low-spp renders
-    before evaluating denoising/upscaling quality.
+    (`--input-dir`), `raw_hdr` is synthesized as zero-bias heteroscedastic sensor noise
+    `(rgb + zero_mean_sensor_noise).clamp(min=0.0)` with exact per-channel mean preservation
+    (`mean(raw_hdr_c) / mean(rgb_c) == 1.0`) to avoid baking exposure bias into denoiser
+    weights. Replace with real paired low-spp renders before final denoising evaluation.
     """
     h = len(rgb_rows)
     w = len(rgb_rows[0]) if h > 0 else 0
     if h == 0 or w == 0:
         raise ValueError("Empty image rows")
     gbuf: List[List[List[float]]] = []
-    raw_hdr: List[List[List[float]]] = []
     target_hdr: List[List[List[float]]] = []
     used_fallback_stub = raw_hdr_rows is None
+    synth_raw = (
+        _synthesize_zero_bias_noisy_rows(rgb_rows, seed_key=f"{dataset_key}:{source_file}")
+        if used_fallback_stub
+        else None
+    )
+    raw_hdr: List[List[List[float]]] = []
     for y in range(h):
         g_row: List[List[float]] = []
         r_row: List[List[float]] = []
@@ -344,8 +439,9 @@ def build_converted_frame_dict(
                 ]
             )
             if used_fallback_stub:
-                # Fallback stub when no paired low-spp render is supplied.
-                r_row.append([r * 0.90, g * 0.90, b * 0.90])
+                assert synth_raw is not None
+                sr, sg, sb = synth_raw[y][x]
+                r_row.append([sr, sg, sb])
             else:
                 rr, rg, rb = (max(0.0, float(v)) for v in raw_hdr_rows[y][x])  # type: ignore[index]
                 r_row.append([rr, rg, rb])
@@ -386,7 +482,8 @@ def convert_folder_to_pt(
     and `landmark_mask`).
 
     FALLBACK STUB NOTICE: If `input_dir` (paired low-spp renders sharing filenames)
-    is omitted, `raw_hdr` falls back to `rgb * 0.90` (`raw_hdr_is_fallback_stub=True`).
+    is omitted, `raw_hdr` falls back to zero-bias noisy input with exact per-channel
+    mean preservation (`raw_hdr_is_fallback_stub=True`).
     """
     if max_items < 0:
         raise ValueError(f"max_items must be non-negative, got {max_items}")
@@ -444,6 +541,80 @@ def convert_folder_to_pt(
         "fallback_stub_frames": used_stub_count,
         "out_dir": str(out_dir),
     }
+
+
+def run_zero_bias_self_test() -> Dict[str, Any]:
+    """Verify zero-bias synthetic fallback preserves per-channel means within [0.99, 1.01]."""
+    h, w = 32, 32
+    cases = [
+        ("dark_0.02", 0.02),
+        ("mid_grey_0.18", 0.18),
+        ("bright_1.50", 1.50),
+    ]
+    ratios: Dict[str, List[float]] = {}
+    for label, level in cases:
+        target = [[[level, level, level] for _ in range(w)] for _ in range(h)]
+        raw_a = _synthesize_zero_bias_noisy_rows(target, seed_key=f"selftest:{label}")
+        raw_b = _synthesize_zero_bias_noisy_rows(target, seed_key=f"selftest:{label}")
+        if raw_a != raw_b:
+            raise ValueError(f"SELF-TEST FAIL: non-deterministic noise for {label}")
+        n_px = h * w
+        ch_ratios: List[float] = []
+        ch_vars: List[float] = []
+        for c in range(3):
+            vals = [raw_a[y][x][c] for y in range(h) for x in range(w)]
+            if any((not math.isfinite(v)) or v < 0.0 for v in vals):
+                raise ValueError(f"SELF-TEST FAIL: invalid pixel value in {label} ch={c}")
+            mean_v = sum(vals) / n_px
+            ratio = mean_v / level
+            if not (0.99 <= ratio <= 1.01):
+                raise ValueError(
+                    f"SELF-TEST FAIL: {label} ch={c} mean(raw)/mean(rgb)={ratio:.6f} outside [0.99, 1.01]"
+                )
+            var_v = sum((v - mean_v) ** 2 for v in vals) / n_px
+            ch_ratios.append(round(ratio, 6))
+            ch_vars.append(var_v)
+        if max(ch_vars) <= 1e-8:
+            raise ValueError(f"SELF-TEST FAIL: noise variance collapsed to zero for {label}")
+        ratios[label] = ch_ratios
+    # Empty input must return empty list cleanly.
+    if _synthesize_zero_bias_noisy_rows([], seed_key="selftest:empty") != []:
+        raise ValueError("SELF-TEST FAIL: empty input did not return []")
+
+    # Non-finite input must be rejected instead of silently coerced to 0.0.
+    for bad_val in (float("nan"), float("inf"), float("-inf")):
+        bad_target = [[[bad_val, 0.18, 0.18]]]
+        caught = False
+        try:
+            _synthesize_zero_bias_noisy_rows(bad_target, seed_key="selftest:nonfinite")
+        except NonFiniteDataError:
+            caught = True
+        if not caught:
+            raise ValueError(f"SELF-TEST FAIL: non-finite input {bad_val} was not rejected")
+
+    # Pure black edge case must remain strictly exact 0.0 on every pixel/channel.
+    zero_target = [[[0.0, 0.0, 0.0] for _ in range(8)] for _ in range(8)]
+    zero_raw = _synthesize_zero_bias_noisy_rows(zero_target, seed_key="selftest:black")
+    if count_non_finite_nested(zero_raw) != 0:
+        raise ValueError("SELF-TEST FAIL: non-finite values on black target")
+    if not all(v == 0.0 for row in zero_raw for px in row for v in px):
+        raise ValueError("SELF-TEST FAIL: pure black target did not stay strictly 0.0")
+
+    # Huge HDR highlight on black: bright pixel at (0,0) must not bleed noise into black neighbors.
+    spike_target = [[[0.0, 0.0, 0.0] for _ in range(8)] for _ in range(8)]
+    spike_target[0][0] = [1.0e6, 1.0e6, 1.0e6]
+    spike_raw = _synthesize_zero_bias_noisy_rows(spike_target, seed_key="selftest:hdr_spike")
+    for y in range(8):
+        for x in range(8):
+            for c in range(3):
+                v = spike_raw[y][x][c]
+                if not math.isfinite(v) or v < 0.0:
+                    raise ValueError(f"SELF-TEST FAIL: invalid hdr_spike value at ({y},{x},{c}): {v}")
+                if (y, x) != (0, 0) and v != 0.0:
+                    raise ValueError(f"SELF-TEST FAIL: HDR highlight bled into black neighbor ({y},{x},{c}): {v}")
+
+    print(f"[SELF-TEST PASS] zero_bias_mean_ratios={ratios} | black_exact_zero=True | hdr_spike_isolated=True | non_finite_rejected=True")
+    return ratios
 
 
 def run_smoke(ledger_path: Path) -> int:
@@ -506,6 +677,7 @@ def run_smoke(ledger_path: Path) -> int:
     schema_stats = validate_sequence_dict(valid_frame)
     if schema_stats["non_finite"] != 0 or schema_stats["gbuf_channels"] != 16:
         raise ValueError(f"Unexpected schema stats: {schema_stats}")
+    run_zero_bias_self_test()
 
     # Missing masks must be rejected by validator
     no_mask_frame = {k: v for k, v in valid_frame.items() if k not in ("text_mask", "landmark_mask")}
@@ -549,16 +721,20 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--out-dir", type=Path, default=Path("pixsoma_open_hdr"), help="Destination directory for downloads / .pt outputs")
     p.add_argument("--manifest", type=Path, default=None, help="Write JSON manifest here (default: <out-dir>/fetch_manifest.json)")
     p.add_argument("--convert-dir", type=Path, default=None, help="Optional folder of .exr/.hdr/.png target frames to convert to .pt")
-    p.add_argument("--input-dir", type=Path, default=None, help="Optional paired low-spp raw_hdr folder (if omitted, raw_hdr falls back to rgb * 0.90 stub)")
+    p.add_argument("--input-dir", type=Path, default=None, help="Optional paired low-spp raw_hdr folder (if omitted, raw_hdr uses zero-bias noisy stub)")
     p.add_argument("--max-files", type=int, default=None, help="Maximum repository files to download from Hugging Face (enforced via allow_patterns)")
     p.add_argument("--max-items", type=int, default=200, help="Maximum images to convert when --convert-dir is given")
     p.add_argument("--dry-run", action="store_true", help="Print install + download plan without downloading")
+    p.add_argument("--self-test", action="store_true", help="Run zero-bias fallback mean-preservation self-test")
     p.add_argument("--smoke", action="store_true", help="Run pure-stdlib license/schema smoke verification")
     return p.parse_args(argv)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
+    if args.self_test:
+        run_zero_bias_self_test()
+        return 0
     if args.smoke:
         return run_smoke(args.ledger)
 
