@@ -108,6 +108,7 @@ pub mod together;
 pub mod musician;
 pub mod playing;
 pub mod using;
+pub mod scan_bake;
 pub mod scan_cast;
 pub mod scan_face;
 pub mod scan_feature;
