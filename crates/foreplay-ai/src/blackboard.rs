@@ -6,6 +6,10 @@ use bevy_math::Vec3;
 use foreplay_ir::FeelSpecKnob;
 use serde::{Deserialize, Serialize};
 
+use crate::finite_math::{
+    fnv1a_init, mix_bool, mix_f64, mix_i64, mix_str, mix_u8, mix_u64, mix_usize, mix_vec3,
+    safe_clamp_f64, sanitize_bounds_f64,
+};
 use crate::serde_math;
 
 /// Deterministic, rollback-safe entity identifier used across AI perception, blackboard, and crowd steering.
@@ -37,8 +41,8 @@ impl BlackboardValue {
         match self {
             Self::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
             Self::Int(i) => Some(*i as f64),
-            Self::Float(f) => Some(*f),
-            Self::Vec3(_) | Self::String(_) | Self::EntityId(_) => None,
+            Self::Float(f) if f.is_finite() => Some(*f),
+            Self::Float(_) | Self::Vec3(_) | Self::String(_) | Self::EntityId(_) => None,
         }
     }
 }
@@ -65,7 +69,26 @@ impl Blackboard {
     }
 
     pub fn set(&mut self, key: impl Into<String>, value: BlackboardValue) {
-        self.entries.insert(key.into(), value);
+        let sanitized = match value {
+            BlackboardValue::Float(v) => {
+                if !v.is_finite() {
+                    return;
+                }
+                BlackboardValue::Float(if v == 0.0 { 0.0 } else { v })
+            }
+            BlackboardValue::Vec3(v) => {
+                if !v.is_finite() {
+                    return;
+                }
+                BlackboardValue::Vec3(Vec3::new(
+                    if v.x == 0.0 { 0.0 } else { v.x },
+                    if v.y == 0.0 { 0.0 } else { v.y },
+                    if v.z == 0.0 { 0.0 } else { v.z },
+                ))
+            }
+            other => other,
+        };
+        self.entries.insert(key.into(), sanitized);
     }
 
     pub fn get(&self, key: &str) -> Option<&BlackboardValue> {
@@ -89,11 +112,18 @@ impl Blackboard {
     }
 
     pub fn set_float(&mut self, key: impl Into<String>, value: f64) {
-        self.set(key, BlackboardValue::Float(value));
+        if value.is_finite() {
+            self.set(
+                key,
+                BlackboardValue::Float(if value == 0.0 { 0.0 } else { value }),
+            );
+        }
     }
 
     pub fn set_vec3(&mut self, key: impl Into<String>, value: Vec3) {
-        self.set(key, BlackboardValue::Vec3(value));
+        if value.is_finite() {
+            self.set(key, BlackboardValue::Vec3(value));
+        }
     }
 
     pub fn set_str(&mut self, key: impl Into<String>, value: impl Into<String>) {
@@ -162,14 +192,15 @@ impl Blackboard {
         intent: impl Into<String>,
     ) {
         let key_str = key.into();
-        let clamped = default_value.clamp(min, max);
+        let (lo, hi) = sanitize_bounds_f64(min, max);
+        let clamped = safe_clamp_f64(default_value, lo, hi);
         self.entries
             .insert(key_str.clone(), BlackboardValue::Float(clamped));
         self.knob_ranges.insert(
             key_str,
             KnobRange {
-                min,
-                max,
+                min: lo,
+                max: hi,
                 unit: unit.into(),
                 intent: intent.into(),
             },
@@ -181,18 +212,19 @@ impl Blackboard {
         let mut out = Vec::new();
         for (key, value) in &self.entries {
             let default_value = match value {
-                BlackboardValue::Float(v) => *v,
+                BlackboardValue::Float(v) if v.is_finite() => *v,
                 BlackboardValue::Int(v) => *v as f64,
                 _ => continue,
             };
             if let Some(range) = self.knob_ranges.get(key) {
+                let (min, max) = sanitize_bounds_f64(range.min, range.max);
                 out.push(FeelSpecKnob {
                     key: format!("{prefix}.{key}"),
                     intent: range.intent.clone(),
                     unit: range.unit.clone(),
-                    min: range.min,
-                    max: range.max,
-                    default_value,
+                    min,
+                    max,
+                    default_value: safe_clamp_f64(default_value, min, max),
                 });
             } else {
                 let min = default_value.min(0.0);
@@ -208,5 +240,50 @@ impl Blackboard {
             }
         }
         out
+    }
+
+    /// Computes a canonical FNV-1a state digest over all entries and knob metadata.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = fnv1a_init();
+        h = mix_usize(h, self.entries.len());
+        for (key, value) in &self.entries {
+            h = mix_str(h, key);
+            match value {
+                BlackboardValue::Bool(b) => {
+                    h = mix_u8(h, 0);
+                    h = mix_bool(h, *b);
+                }
+                BlackboardValue::Int(i) => {
+                    h = mix_u8(h, 1);
+                    h = mix_i64(h, *i);
+                }
+                BlackboardValue::Float(f) => {
+                    h = mix_u8(h, 2);
+                    h = mix_f64(h, *f);
+                }
+                BlackboardValue::Vec3(v) => {
+                    h = mix_u8(h, 3);
+                    h = mix_vec3(h, *v);
+                }
+                BlackboardValue::String(s) => {
+                    h = mix_u8(h, 4);
+                    h = mix_str(h, s);
+                }
+                BlackboardValue::EntityId(id) => {
+                    h = mix_u8(h, 5);
+                    h = mix_u64(h, id.0);
+                }
+            }
+        }
+        h = mix_usize(h, self.knob_ranges.len());
+        for (key, range) in &self.knob_ranges {
+            h = mix_str(h, key);
+            h = mix_f64(h, range.min);
+            h = mix_f64(h, range.max);
+            h = mix_str(h, &range.unit);
+            h = mix_str(h, &range.intent);
+        }
+        h
     }
 }

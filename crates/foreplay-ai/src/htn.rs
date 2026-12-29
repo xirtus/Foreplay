@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::blackboard::{Blackboard, BlackboardValue};
+use crate::finite_math::{fnv1a_init, mix_f32, mix_str, mix_u32, mix_usize, sanitize_f32};
 
 /// Errors produced by [`HtnPlanner`].
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -39,10 +40,16 @@ impl WorldCondition {
             Self::Equals { key, value } => world.get(key) == Some(value),
             Self::NotEquals { key, value } => world.get(key) != Some(value),
             Self::GreaterThan { key, threshold } => {
-                world.get_number(key).is_some_and(|v| v > *threshold)
+                threshold.is_finite()
+                    && world
+                        .get_number(key)
+                        .is_some_and(|v| v.is_finite() && v > *threshold)
             }
             Self::LessThan { key, threshold } => {
-                world.get_number(key).is_some_and(|v| v < *threshold)
+                threshold.is_finite()
+                    && world
+                        .get_number(key)
+                        .is_some_and(|v| v.is_finite() && v < *threshold)
             }
             Self::Exists { key } => world.contains(key),
         }
@@ -65,8 +72,15 @@ impl WorldEffect {
                 world.set(key.clone(), value.clone());
             }
             Self::AddFloat { key, delta } => {
-                let cur = world.get_number(key).unwrap_or(0.0);
-                world.set_float(key.clone(), cur + *delta);
+                if delta.is_finite() {
+                    let cur = world.get_number(key).unwrap_or(0.0);
+                    if cur.is_finite() {
+                        let next = cur + *delta;
+                        if next.is_finite() {
+                            world.set_float(key.clone(), next);
+                        }
+                    }
+                }
             }
             Self::AddInt { key, delta } => {
                 let cur = world.get_int(key).unwrap_or(0);
@@ -170,6 +184,20 @@ impl HtnPlan {
 
     pub fn task_ids(&self) -> Vec<&str> {
         self.steps.iter().map(|s| s.task_id.as_str()).collect()
+    }
+
+    /// Computes a canonical FNV-1a state digest over root task, steps, cursor, and total cost.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = fnv1a_init();
+        h = mix_str(h, &self.root_task);
+        h = mix_usize(h, self.steps.len());
+        for step in &self.steps {
+            h = mix_str(h, &step.task_id);
+            h = mix_u32(h, step.remaining_ticks);
+        }
+        h = mix_usize(h, self.current_index);
+        mix_f32(h, self.total_cost)
     }
 }
 
@@ -279,7 +307,13 @@ impl HtnPlanner {
                 task_id: prim.id.clone(),
                 remaining_ticks: prim.duration_ticks.max(1),
             });
-            *total_cost += prim.cost;
+            let step_cost = sanitize_f32(prim.cost, 0.0).max(0.0);
+            let next_cost = *total_cost + step_cost;
+            *total_cost = if next_cost.is_finite() {
+                next_cost
+            } else {
+                f32::MAX
+            };
 
             if self.decompose(
                 domain,

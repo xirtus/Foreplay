@@ -25,6 +25,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::blackboard::{Blackboard, EntityId};
+use crate::finite_math::{
+    fnv1a_init, mix_bool, mix_f32, mix_quat, mix_str, mix_u8, mix_u32, mix_u64, mix_usize,
+    mix_vec3, safe_clamp_f32, sanitize_f32, sanitize_quat, sanitize_unit_vec3, sanitize_vec3,
+};
 use crate::htn::{WorldCondition, WorldEffect};
 use crate::serde_math;
 use crate::utility::Consideration;
@@ -32,6 +36,8 @@ use crate::utility::Consideration;
 mod quat_serde {
     use bevy_math::Quat;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::finite_math::sanitize_quat;
 
     pub(crate) fn serialize<S: Serializer>(q: &Quat, serializer: S) -> Result<S::Ok, S::Error> {
         [q.x, q.y, q.z, q.w].serialize(serializer)
@@ -41,7 +47,7 @@ mod quat_serde {
         deserializer: D,
     ) -> Result<Quat, D::Error> {
         let [x, y, z, w] = <[f32; 4]>::deserialize(deserializer)?;
-        Ok(Quat::from_xyzw(x, y, z, w))
+        Ok(sanitize_quat(Quat::from_xyzw(x, y, z, w)))
     }
 }
 
@@ -465,11 +471,7 @@ impl StateTreeAsset {
                     })
                     .collect();
 
-                candidates.sort_by(|a, b| {
-                    b.2.partial_cmp(&a.2)
-                        .unwrap_or(Ordering::Equal)
-                        .then_with(|| a.0.cmp(&b.0))
-                });
+                candidates.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
 
                 for (_, child_id, _) in candidates {
                     let saved_len = out_path.len();
@@ -1034,6 +1036,77 @@ impl StateTreeInstance {
         }
         entered
     }
+
+    /// Computes a canonical FNV-1a state digest over the active path, tick counters,
+    /// queued events, delayed transitions, completion state, and run status.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        fn mix_status(h: u64, status: StateRunStatus) -> u64 {
+            let tag = match status {
+                StateRunStatus::Running => 0u8,
+                StateRunStatus::Succeeded => 1,
+                StateRunStatus::Failed => 2,
+                StateRunStatus::Stopped => 3,
+            };
+            mix_u8(h, tag)
+        }
+
+        let mut h = fnv1a_init();
+        h = mix_usize(h, self.active_path.len());
+        for &id in &self.active_path {
+            h = mix_usize(h, id.0);
+        }
+        h = mix_usize(h, self.state_ticks.len());
+        for (&id, &ticks) in &self.state_ticks {
+            h = mix_usize(h, id.0);
+            h = mix_u32(h, ticks);
+        }
+        h = mix_usize(h, self.pending_events.len());
+        for ev in &self.pending_events {
+            h = mix_str(h, &ev.tag);
+            match &ev.origin {
+                Some(origin) => {
+                    h = mix_u8(h, 1);
+                    h = mix_str(h, origin);
+                }
+                None => {
+                    h = mix_u8(h, 0);
+                }
+            }
+        }
+        match &self.delayed_transition {
+            Some(delayed) => {
+                h = mix_u8(h, 1);
+                h = mix_usize(h, delayed.source_state.0);
+                h = mix_usize(h, delayed.transition_index);
+                h = mix_u32(h, delayed.remaining_ticks);
+                match &delayed.event_tag {
+                    Some(tag) => {
+                        h = mix_u8(h, 1);
+                        h = mix_str(h, tag);
+                    }
+                    None => {
+                        h = mix_u8(h, 0);
+                    }
+                }
+            }
+            None => {
+                h = mix_u8(h, 0);
+            }
+        }
+        match self.pending_completion {
+            Some((state_id, status)) => {
+                h = mix_u8(h, 1);
+                h = mix_usize(h, state_id.0);
+                h = mix_status(h, status);
+            }
+            None => {
+                h = mix_u8(h, 0);
+            }
+        }
+        h = mix_status(h, self.run_status);
+        mix_u64(h, self.total_ticks)
+    }
 }
 
 // ============================================================================
@@ -1133,7 +1206,7 @@ impl SmartObjectSlotTemplate {
     }
 
     pub fn with_entry_rotation(mut self, rotation: Quat) -> Self {
-        self.entry_rotation = rotation;
+        self.entry_rotation = sanitize_quat(rotation);
         self
     }
 
@@ -1218,8 +1291,8 @@ impl SmartObjectSlot {
             slot_kind: t.slot_kind.clone(),
             activity_tags: t.activity_tags.clone(),
             required_user_tags: t.required_user_tags.clone(),
-            entry_offset: t.entry_offset,
-            entry_rotation: t.entry_rotation,
+            entry_offset: sanitize_vec3(t.entry_offset, Vec3::ZERO),
+            entry_rotation: sanitize_quat(t.entry_rotation),
             reservation_ttl_ticks: t.reservation_ttl_ticks,
             enabled: t.enabled,
             state: SmartObjectSlotState::Free,
@@ -1286,8 +1359,12 @@ impl SmartObjectInstance {
     /// Computes world-space entry `(position, rotation)` for `slot_index`.
     pub fn slot_world_transform(&self, slot_index: usize) -> Option<(Vec3, Quat)> {
         let slot = self.slots.get(slot_index)?;
-        let world_pos = self.position + self.rotation * slot.entry_offset;
-        let world_rot = (self.rotation * slot.entry_rotation).normalize();
+        let rot = sanitize_quat(self.rotation);
+        let entry_rot = sanitize_quat(slot.entry_rotation);
+        let base_pos = sanitize_vec3(self.position, Vec3::ZERO);
+        let entry_offset = sanitize_vec3(slot.entry_offset, Vec3::ZERO);
+        let world_pos = sanitize_vec3(base_pos + rot * entry_offset, base_pos);
+        let world_rot = sanitize_quat(rot * entry_rot);
         Some((world_pos, world_rot))
     }
 }
@@ -1405,8 +1482,8 @@ impl SmartObjectRegistry {
             SmartObjectInstance {
                 id,
                 def_id: def.def_id.clone(),
-                position,
-                rotation: rotation.normalize(),
+                position: sanitize_vec3(position, Vec3::ZERO),
+                rotation: sanitize_quat(rotation),
                 enabled: true,
                 activity_tags: def.activity_tags.clone(),
                 required_user_tags: def.required_user_tags.clone(),
@@ -1492,11 +1569,16 @@ impl SmartObjectRegistry {
         &mut self,
         query: &SmartObjectClaimQuery,
     ) -> Option<SlotClaimHandle> {
+        if !query.query_pos.is_finite() {
+            return None;
+        }
+        let max_dist_sq = match query.max_distance {
+            None => None,
+            Some(d) if d.is_nan() || d < 0.0 => return None,
+            Some(d) if d.is_infinite() => None,
+            Some(d) => Some(d * d),
+        };
         let req_refs: Vec<&str> = query.required_tags.iter().map(String::as_str).collect();
-        let max_dist_sq = query
-            .max_distance
-            .filter(|d| d.is_finite() && *d >= 0.0)
-            .map(|d| d * d);
 
         // Candidate tuple: (needs_preemption, dist_sq, object_id, slot_index)
         let mut best: Option<(bool, f32, SmartObjectId, usize)> = None;
@@ -1525,9 +1607,12 @@ impl SmartObjectRegistry {
                     SmartObjectSlotState::Claimed {
                         agent_id: holder,
                         priority: holder_prio,
+                        expires_at_tick,
                         ..
                     } => {
-                        if holder != query.agent_id && query.priority > holder_prio {
+                        if expires_at_tick.is_some_and(|exp| self.current_tick >= exp) {
+                            false
+                        } else if holder != query.agent_id && query.priority > holder_prio {
                             true
                         } else {
                             continue;
@@ -1540,6 +1625,9 @@ impl SmartObjectRegistry {
                     continue;
                 };
                 let dist_sq = query.query_pos.distance_squared(entry_pos);
+                if !dist_sq.is_finite() {
+                    continue;
+                }
                 if let Some(limit_sq) = max_dist_sq
                     && dist_sq > limit_sq
                 {
@@ -1550,8 +1638,12 @@ impl SmartObjectRegistry {
                 let replace = match best {
                     None => true,
                     Some(cur) => {
-                        (cand.0, cand.1.to_bits(), cand.2, cand.3)
-                            < (cur.0, cur.1.to_bits(), cur.2, cur.3)
+                        cand.0
+                            .cmp(&cur.0)
+                            .then_with(|| cand.1.total_cmp(&cur.1))
+                            .then_with(|| cand.2.cmp(&cur.2))
+                            .then_with(|| cand.3.cmp(&cur.3))
+                            == Ordering::Less
                     }
                 };
                 if replace {
@@ -1600,6 +1692,10 @@ impl SmartObjectRegistry {
 
         match slot.state {
             SmartObjectSlotState::Free => {}
+            SmartObjectSlotState::Claimed {
+                expires_at_tick: Some(exp),
+                ..
+            } if self.current_tick >= exp => {}
             SmartObjectSlotState::Claimed {
                 agent_id: holder,
                 priority: holder_prio,
@@ -1650,6 +1746,14 @@ impl SmartObjectRegistry {
         if !obj.enabled {
             return Err(SmartObjectError::Disabled(handle.object_id));
         }
+        let slot_enabled = obj
+            .slots
+            .get(handle.slot_index)
+            .ok_or(SmartObjectError::InvalidClaimHandle(handle))?
+            .enabled;
+        if !slot_enabled {
+            return Err(SmartObjectError::Disabled(handle.object_id));
+        }
         let world_tf = obj
             .slot_world_transform(handle.slot_index)
             .ok_or(SmartObjectError::InvalidClaimHandle(handle))?;
@@ -1690,10 +1794,16 @@ impl SmartObjectRegistry {
             .objects
             .get_mut(&handle.object_id)
             .ok_or(SmartObjectError::InvalidClaimHandle(handle))?;
+        if !obj.enabled {
+            return Err(SmartObjectError::Disabled(handle.object_id));
+        }
         let slot = obj
             .slots
             .get_mut(handle.slot_index)
             .ok_or(SmartObjectError::InvalidClaimHandle(handle))?;
+        if !slot.enabled {
+            return Err(SmartObjectError::Disabled(handle.object_id));
+        }
 
         let valid = match slot.state {
             SmartObjectSlotState::Claimed {
@@ -1811,6 +1921,79 @@ impl SmartObjectRegistry {
         }
         expired
     }
+
+    /// Computes a canonical FNV-1a state digest over all registered objects, slots, and claims.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = fnv1a_init();
+        h = mix_u64(h, self.current_tick);
+        h = mix_u64(h, self.next_object_id);
+        h = mix_u64(h, self.next_claim_generation);
+        h = mix_usize(h, self.objects.len());
+        for (&obj_id, obj) in &self.objects {
+            h = mix_u64(h, obj_id.0);
+            h = mix_str(h, &obj.def_id);
+            h = mix_vec3(h, obj.position);
+            h = mix_quat(h, obj.rotation);
+            h = mix_bool(h, obj.enabled);
+            h = mix_u8(
+                h,
+                match obj.tag_merging_policy {
+                    TagMergingPolicy::Combine => 0,
+                    TagMergingPolicy::Override => 1,
+                },
+            );
+            h = mix_usize(h, obj.slots.len());
+            for slot in &obj.slots {
+                h = mix_str(h, &slot.name);
+                h = mix_str(h, &slot.slot_kind);
+                h = mix_vec3(h, slot.entry_offset);
+                h = mix_quat(h, slot.entry_rotation);
+                h = mix_u32(h, slot.reservation_ttl_ticks);
+                h = mix_bool(h, slot.enabled);
+                match slot.state {
+                    SmartObjectSlotState::Free => {
+                        h = mix_u8(h, 0);
+                    }
+                    SmartObjectSlotState::Claimed {
+                        agent_id,
+                        priority,
+                        claim_generation,
+                        claimed_at_tick,
+                        expires_at_tick,
+                    } => {
+                        h = mix_u8(h, 1);
+                        h = mix_u64(h, agent_id.0);
+                        h = mix_u8(h, priority as u8);
+                        h = mix_u64(h, claim_generation);
+                        h = mix_u64(h, claimed_at_tick);
+                        match expires_at_tick {
+                            Some(exp) => {
+                                h = mix_u8(h, 1);
+                                h = mix_u64(h, exp);
+                            }
+                            None => {
+                                h = mix_u8(h, 0);
+                            }
+                        }
+                    }
+                    SmartObjectSlotState::Occupied {
+                        agent_id,
+                        priority,
+                        claim_generation,
+                        started_at_tick,
+                    } => {
+                        h = mix_u8(h, 2);
+                        h = mix_u64(h, agent_id.0);
+                        h = mix_u8(h, priority as u8);
+                        h = mix_u64(h, claim_generation);
+                        h = mix_u64(h, started_at_tick);
+                    }
+                }
+            }
+        }
+        h
+    }
 }
 
 // ============================================================================
@@ -1902,8 +2085,8 @@ impl ZoneLane {
             zone_id,
             points,
             cumulative_distances: Vec::new(),
-            width: width.max(0.25),
-            speed_limit: speed_limit.max(0.1),
+            width: sanitize_f32(width, 0.25).max(0.25),
+            speed_limit: sanitize_f32(speed_limit, 0.1).max(0.1),
             direction: LaneDirection::Forward,
             tags: BTreeSet::new(),
             closed: false,
@@ -1936,7 +2119,13 @@ impl ZoneLane {
         self.cumulative_distances.push(0.0);
         let mut total = 0.0f32;
         for pair in self.points.windows(2) {
-            total += (pair[1] - pair[0]).length();
+            let seg = (pair[1] - pair[0]).length();
+            if seg.is_finite() {
+                let next = total + seg;
+                if next.is_finite() {
+                    total = next;
+                }
+            }
             self.cumulative_distances.push(total);
         }
     }
@@ -1963,28 +2152,42 @@ impl ZoneLane {
 
     /// Samples `(world_position, forward_tangent)` at `distance` along the lane.
     pub fn sample_at_distance(&self, distance: f32) -> Option<(Vec3, Vec3)> {
-        if self.points.is_empty() {
+        if self.points.is_empty() || !distance.is_finite() {
             return None;
         }
         if self.points.len() == 1 {
-            return Some((self.points[0], Vec3::X));
+            let p0 = self.points[0];
+            return p0.is_finite().then_some((p0, Vec3::X));
         }
-        let clamped = distance.clamp(0.0, self.total_length());
+        if self.cumulative_distances.len() != self.points.len() {
+            return None;
+        }
+        let total_len = self.total_length();
+        if !total_len.is_finite() || total_len < 0.0 {
+            return None;
+        }
+        let clamped = distance.clamp(0.0, total_len);
         for i in 0..(self.points.len() - 1) {
             let d0 = self.cumulative_distances[i];
             let d1 = self.cumulative_distances[i + 1];
+            if !d0.is_finite() || !d1.is_finite() {
+                return None;
+            }
             if clamped <= d1 || i + 2 == self.points.len() {
+                let p0 = self.points[i];
+                let p1 = self.points[i + 1];
+                if !p0.is_finite() || !p1.is_finite() {
+                    return None;
+                }
                 let seg_len = d1 - d0;
                 let t = if seg_len > f32::EPSILON {
-                    ((clamped - d0) / seg_len).clamp(0.0, 1.0)
+                    safe_clamp_f32((clamped - d0) / seg_len, 0.0, 1.0)
                 } else {
                     0.0
                 };
-                let p0 = self.points[i];
-                let p1 = self.points[i + 1];
                 let pos = p0.lerp(p1, t);
-                let tan = (p1 - p0).normalize_or(Vec3::X);
-                return Some((pos, tan));
+                let tan = sanitize_unit_vec3(p1 - p0, Vec3::X);
+                return pos.is_finite().then_some((pos, tan));
             }
         }
         None
@@ -1992,37 +2195,53 @@ impl ZoneLane {
 
     /// Finds `(distance_along_lane, distance_squared, closest_point)` for `point`.
     pub fn nearest_point(&self, point: Vec3) -> Option<(f32, f32, Vec3)> {
-        if self.points.is_empty() {
+        if self.points.is_empty() || !point.is_finite() {
             return None;
         }
         if self.points.len() == 1 {
             let p = self.points[0];
-            return Some((0.0, point.distance_squared(p), p));
+            if !p.is_finite() {
+                return None;
+            }
+            let dist_sq = point.distance_squared(p);
+            return dist_sq.is_finite().then_some((0.0, dist_sq, p));
+        }
+        if self.cumulative_distances.len() != self.points.len() {
+            return None;
         }
         let mut best_dist_sq = f32::INFINITY;
         let mut best_along = 0.0;
         let mut best_pos = self.points[0];
+        let mut found = false;
         for i in 0..(self.points.len() - 1) {
             let a = self.points[i];
             let b = self.points[i + 1];
+            let d0 = self.cumulative_distances[i];
+            let d1 = self.cumulative_distances[i + 1];
+            if !a.is_finite() || !b.is_finite() || !d0.is_finite() || !d1.is_finite() {
+                continue;
+            }
             let ab = b - a;
             let ab_len_sq = ab.length_squared();
-            let t = if ab_len_sq > f32::EPSILON {
-                ((point - a).dot(ab) / ab_len_sq).clamp(0.0, 1.0)
+            let t = if ab_len_sq.is_finite() && ab_len_sq > f32::EPSILON {
+                safe_clamp_f32((point - a).dot(ab) / ab_len_sq, 0.0, 1.0)
             } else {
                 0.0
             };
             let proj = a + ab * t;
             let dist_sq = point.distance_squared(proj);
-            if dist_sq < best_dist_sq {
+            if dist_sq.is_finite() && dist_sq < best_dist_sq {
                 best_dist_sq = dist_sq;
-                let d0 = self.cumulative_distances[i];
-                let d1 = self.cumulative_distances[i + 1];
                 best_along = d0 + (d1 - d0) * t;
                 best_pos = proj;
+                found = true;
             }
         }
-        Some((best_along, best_dist_sq, best_pos))
+        if found && best_along.is_finite() && best_pos.is_finite() {
+            Some((best_along, best_dist_sq, best_pos))
+        } else {
+            None
+        }
     }
 }
 
@@ -2175,6 +2394,9 @@ impl ZoneGraphTopology {
         world_pos: Vec3,
         required_tags: &[&str],
     ) -> Option<(LaneId, f32, Vec3)> {
+        if !world_pos.is_finite() {
+            return None;
+        }
         let mut best: Option<(f32, LaneId, f32, Vec3)> = None;
         for (&id, lane) in &self.lanes {
             if !lane.is_traversable(required_tags) {
@@ -2183,10 +2405,13 @@ impl ZoneGraphTopology {
             let Some((along, dist_sq, closest)) = lane.nearest_point(world_pos) else {
                 continue;
             };
+            if !dist_sq.is_finite() || !along.is_finite() || !closest.is_finite() {
+                continue;
+            }
             let replace = match best {
                 None => true,
                 Some((best_sq, best_id, _, _)) => {
-                    (dist_sq.to_bits(), id) < (best_sq.to_bits(), best_id)
+                    dist_sq.total_cmp(&best_sq).then_with(|| id.cmp(&best_id)) == Ordering::Less
                 }
             };
             if replace {
@@ -2239,12 +2464,9 @@ impl ZoneGraphTopology {
                 continue;
             }
 
-            // Encode speed_limit descending deterministically via Reverse(f32::to_bits).
-            let key = (
-                side_rank,
-                Reverse(dest.speed_limit.max(0.0).to_bits()),
-                dest.id,
-            );
+            // Encode sanitized speed_limit descending deterministically via Reverse(f32::to_bits).
+            let safe_speed = sanitize_f32(dest.speed_limit, 0.0).max(0.0);
+            let key = (side_rank, Reverse(safe_speed.to_bits()), dest.id);
             let replace = match best {
                 None => true,
                 Some(cur) => key < cur,
@@ -2288,8 +2510,16 @@ impl ZoneGraphTopology {
             });
         }
 
+        let start_anchor = start.end_point();
         let goal_anchor = goal.end_point();
-        let penalty = self.lane_change_penalty.max(0.0);
+        if !start_anchor.is_finite() || !goal_anchor.is_finite() {
+            return None;
+        }
+        let initial_h = start_anchor.distance(goal_anchor);
+        if !initial_h.is_finite() {
+            return None;
+        }
+        let penalty = sanitize_f32(self.lane_change_penalty, 0.0).max(0.0);
 
         let mut g_scores: BTreeMap<LaneId, f32> = BTreeMap::new();
         let mut came_from: BTreeMap<LaneId, (LaneId, LaneLinkKind)> = BTreeMap::new();
@@ -2298,7 +2528,7 @@ impl ZoneGraphTopology {
 
         g_scores.insert(start_lane, 0.0);
         open.push(AStarQueueEntry {
-            f_score: start.end_point().distance(goal_anchor),
+            f_score: initial_h,
             g_score: 0.0,
             lane_id: start_lane,
         });
@@ -2335,6 +2565,10 @@ impl ZoneGraphTopology {
             let Some(cur_lane) = self.lanes.get(&current.lane_id) else {
                 continue;
             };
+            let cur_end = cur_lane.end_point();
+            if !cur_end.is_finite() {
+                continue;
+            }
 
             for link in &cur_lane.links {
                 let traversable_link = match link.kind {
@@ -2361,28 +2595,50 @@ impl ZoneGraphTopology {
                 if !next_lane.is_traversable(required_tags) {
                     continue;
                 }
+                let next_end = next_lane.end_point();
+                if !next_end.is_finite() {
+                    continue;
+                }
 
-                let anchor_dist = cur_lane.end_point().distance(next_lane.end_point());
+                let anchor_dist = cur_end.distance(next_end);
+                if !anchor_dist.is_finite() {
+                    continue;
+                }
                 let step_cost = match link.kind {
                     LaneLinkKind::AdjacentLeft | LaneLinkKind::AdjacentRight => {
-                        let min_lateral = 0.5 * (cur_lane.width + next_lane.width);
+                        let cur_w = sanitize_f32(cur_lane.width, 0.25).max(0.25);
+                        let next_w = sanitize_f32(next_lane.width, 0.25).max(0.25);
+                        let min_lateral = 0.5 * (cur_w + next_w);
                         anchor_dist.max(min_lateral) + penalty
                     }
-                    _ => next_lane.total_length().max(anchor_dist).max(0.01),
+                    _ => {
+                        let next_len = sanitize_f32(next_lane.total_length(), 0.0).max(0.0);
+                        next_len.max(anchor_dist).max(0.01)
+                    }
                 };
+                if !step_cost.is_finite() {
+                    continue;
+                }
 
                 let tentative_g = current.g_score + step_cost;
+                if !tentative_g.is_finite() {
+                    continue;
+                }
                 let prev_best = g_scores.get(&next_id).copied().unwrap_or(f32::INFINITY);
                 if tentative_g < prev_best {
-                    g_scores.insert(next_id, tentative_g);
-                    came_from.insert(next_id, (current.lane_id, link.kind));
                     let h = if next_id == goal_lane {
                         0.0
                     } else {
-                        next_lane.end_point().distance(goal_anchor)
+                        next_end.distance(goal_anchor)
                     };
+                    let f = tentative_g + h;
+                    if !h.is_finite() || !f.is_finite() {
+                        continue;
+                    }
+                    g_scores.insert(next_id, tentative_g);
+                    came_from.insert(next_id, (current.lane_id, link.kind));
                     open.push(AStarQueueEntry {
-                        f_score: tentative_g + h,
+                        f_score: f,
                         g_score: tentative_g,
                         lane_id: next_id,
                     });
@@ -2391,6 +2647,69 @@ impl ZoneGraphTopology {
         }
 
         None
+    }
+
+    /// Computes a canonical FNV-1a state digest over the lane graph topology and settings.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = fnv1a_init();
+        h = mix_f32(h, self.lane_change_penalty);
+        h = mix_usize(h, self.lanes.len());
+        for (&lane_id, lane) in &self.lanes {
+            h = mix_u32(h, lane_id.0);
+            h = mix_u32(h, lane.zone_id);
+            h = mix_usize(h, lane.points.len());
+            for &pt in &lane.points {
+                h = mix_vec3(h, pt);
+            }
+            h = mix_f32(h, lane.width);
+            h = mix_f32(h, lane.speed_limit);
+            h = mix_u8(
+                h,
+                match lane.direction {
+                    LaneDirection::None => 0,
+                    LaneDirection::Forward => 1,
+                    LaneDirection::Backward => 2,
+                },
+            );
+            h = mix_bool(h, lane.closed);
+            h = mix_usize(h, lane.tags.len());
+            for tag in &lane.tags {
+                h = mix_str(h, tag);
+            }
+            h = mix_usize(h, lane.links.len());
+            for link in &lane.links {
+                h = mix_u32(h, link.target_lane.0);
+                h = mix_u8(
+                    h,
+                    match link.kind {
+                        LaneLinkKind::Outgoing => 0,
+                        LaneLinkKind::Incoming => 1,
+                        LaneLinkKind::AdjacentLeft => 2,
+                        LaneLinkKind::AdjacentRight => 3,
+                        LaneLinkKind::Merging => 4,
+                        LaneLinkKind::Splitting => 5,
+                        LaneLinkKind::Intersecting => 6,
+                    },
+                );
+                h = mix_bool(h, link.opposite_direction);
+                match link.source_distance {
+                    Some(d) => {
+                        h = mix_u8(h, 1);
+                        h = mix_f32(h, d);
+                    }
+                    None => h = mix_u8(h, 0),
+                }
+                match link.target_distance {
+                    Some(d) => {
+                        h = mix_u8(h, 1);
+                        h = mix_f32(h, d);
+                    }
+                    None => h = mix_u8(h, 0),
+                }
+            }
+        }
+        h
     }
 }
 

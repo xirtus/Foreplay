@@ -93,6 +93,9 @@ impl MemoryBank {
                 let log_weight = f64::from(waypoint.prior_weight).ln()
                     + (-f64::from(waypoint.cleared_detection_probability)).ln_1p()
                     - sq_distance / (2.0 * variance);
+                if !log_weight.is_finite() {
+                    return None;
+                }
                 Some(SearchHypothesis {
                     waypoint,
                     probability: log_weight,
