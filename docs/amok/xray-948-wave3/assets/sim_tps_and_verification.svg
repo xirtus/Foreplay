@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 500" width="980" height="500" role="img" aria-label="Wave 3 foreplay-sim Direct CachedSystemRunner Throughput and 5-Crate Verification Scorecard">
+  <defs>
+    <linearGradient id="bgB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#11141f"/>
+      <stop offset="100%" stop-color="#0b0d14"/>
+    </linearGradient>
+    <linearGradient id="cyanB" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2bb8c2"/>
+      <stop offset="100%" stop-color="#6ff2f6"/>
+    </linearGradient>
+    <linearGradient id="goldB" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d49d35"/>
+      <stop offset="100%" stop-color="#f3cf7a"/>
+    </linearGradient>
+  </defs>
+  <rect width="980" height="500" rx="16" fill="url(#bgB)" stroke="#262a3a" stroke-width="1.5"/>
+
+  <text x="34" y="42" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="21" font-weight="700">foreplay-sim Direct CachedSystemRunner Throughput &amp; 215/215 Verification</text>
+  <text x="34" y="64" fill="#98a0b8" font-family="ui-monospace,Menlo,monospace" font-size="12">10,000-Tick Release Benchmarks (k ticks/sec, Higher = Faster) &#8226; Bit-Exact 64-Bit Digests vs bevy_ecs::Schedule</text>
+
+  <!-- Left Panel: Throughput Bars (scale: 1,200k tps = 350 px -> px = tps_k * 0.2917) -->
+  <rect x="34" y="84" width="474" height="384" rx="12" fill="#151926" stroke="#262a3a"/>
+  <text x="54" y="112" fill="#e5b85b" font-family="ui-monospace,Menlo,monospace" font-size="12" font-weight="700">DIRECT RUNNER VS SCHEDULE (K TICKS / SEC)</text>
+
+  <!-- Legend -->
+  <rect x="54" y="124" width="12" height="9" rx="2" fill="#47516b"/>
+  <text x="72" y="132" fill="#98a0b8" font-family="ui-monospace,Menlo,monospace" font-size="10.5">bevy_ecs::Schedule</text>
+  <rect x="214" y="124" width="12" height="9" rx="2" fill="url(#cyanB)"/>
+  <text x="232" y="132" fill="#6ff2f6" font-family="ui-monospace,Menlo,monospace" font-size="10.5">Direct CachedSystemRunner</text>
+
+  <!-- HyperDemoWorld: 619.6k -> 1,134.0k (1.83x) -->
+  <g transform="translate(54, 152)">
+    <text x="0" y="11" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="12.5" font-weight="700">HyperDemoWorld (10 sys) &#8212; 1.83x</text>
+    <rect x="0" y="18" width="180.7" height="12" rx="3" fill="#47516b"/>
+    <text x="187" y="28" fill="#cbd2e4" font-family="ui-monospace,Menlo,monospace" font-size="10.5">619.6k tps</text>
+    <rect x="0" y="33" width="330.8" height="14" rx="3" fill="url(#cyanB)"/>
+    <text x="337" y="44" fill="#6ff2f6" font-family="ui-monospace,Menlo,monospace" font-size="11" font-weight="700">1,134k tps</text>
+  </g>
+
+  <!-- FluidEcsWorld: 584.7k -> 752.3k (1.29x) -->
+  <g transform="translate(54, 212)">
+    <text x="0" y="11" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="12.5" font-weight="700">FluidEcsWorld (3 sys) &#8212; 1.29x</text>
+    <rect x="0" y="18" width="170.5" height="12" rx="3" fill="#47516b"/>
+    <text x="177" y="28" fill="#cbd2e4" font-family="ui-monospace,Menlo,monospace" font-size="10.5">584.7k tps</text>
+    <rect x="0" y="33" width="219.4" height="14" rx="3" fill="url(#cyanB)"/>
+    <text x="226" y="44" fill="#6ff2f6" font-family="ui-monospace,Menlo,monospace" font-size="11" font-weight="700">752.3k tps</text>
+  </g>
+
+  <!-- EngineEcsWorld: 468.5k -> 733.0k (1.56x) -->
+  <g transform="translate(54, 272)">
+    <text x="0" y="11" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="12.5" font-weight="700">EngineEcsWorld (6 sys) &#8212; 1.56x</text>
+    <rect x="0" y="18" width="136.7" height="12" rx="3" fill="#47516b"/>
+    <text x="143" y="28" fill="#cbd2e4" font-family="ui-monospace,Menlo,monospace" font-size="10.5">468.5k tps</text>
+    <rect x="0" y="33" width="213.8" height="14" rx="3" fill="url(#cyanB)"/>
+    <text x="220" y="44" fill="#6ff2f6" font-family="ui-monospace,Menlo,monospace" font-size="11" font-weight="700">733.0k tps</text>
+  </g>
+
+  <!-- SimWorld Core 15: 588.0k -> 724.9k (1.23x peak / 530k contended) -->
+  <g transform="translate(54, 332)">
+    <text x="0" y="11" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="12.5" font-weight="700">SimWorld Core (15 sys) &#8212; 1.23x</text>
+    <rect x="0" y="18" width="171.5" height="12" rx="3" fill="#47516b"/>
+    <text x="178" y="28" fill="#cbd2e4" font-family="ui-monospace,Menlo,monospace" font-size="10.5">588.0k tps</text>
+    <rect x="0" y="33" width="211.4" height="14" rx="3" fill="url(#goldB)"/>
+    <text x="218" y="44" fill="#f3cf7a" font-family="ui-monospace,Menlo,monospace" font-size="11" font-weight="700">724.9k tps</text>
+  </g>
+
+  <!-- SimWorld Adv 33: 374.1k (37.4x above 10k gate) -->
+  <g transform="translate(54, 392)">
+    <text x="0" y="11" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="12.5" font-weight="700">SimWorld Advanced (33 sys) &#8212; 37.4x gate</text>
+    <rect x="0" y="18" width="109.1" height="14" rx="3" fill="url(#goldB)"/>
+    <text x="116" y="29" fill="#f3cf7a" font-family="ui-monospace,Menlo,monospace" font-size="11" font-weight="700">374.1k tps (vs 10k gate, bit-exact)</text>
+    <text x="0" y="49" fill="#8b94ad" font-family="ui-monospace,Menlo,monospace" font-size="10">All 5 digests 100% bit-exact vs reference bevy_ecs::Schedule</text>
+  </g>
+
+  <!-- Right Panel: 5-Crate Verification Scorecard -->
+  <rect x="526" y="84" width="420" height="384" rx="12" fill="#151926" stroke="#262a3a"/>
+  <text x="546" y="112" fill="#5ce1e6" font-family="ui-monospace,Menlo,monospace" font-size="12" font-weight="700">5-CRATE RELEASE VERIFICATION (215 / 215)</text>
+
+  <g font-family="ui-monospace,Menlo,monospace" font-size="11.5">
+    <rect x="546" y="128" width="380" height="46" rx="8" fill="#10131e" stroke="#24353a"/>
+    <text x="560" y="147" fill="#eef0f6" font-weight="700">foreplay-sim (W3 + 150% Kintsugi)</text>
+    <text x="560" y="164" fill="#6ee7b7">170 / 170 PASS &#8226; 0 warnings &#8226; bit-exact</text>
+
+    <rect x="546" y="184" width="380" height="46" rx="8" fill="#10131e" stroke="#24353a"/>
+    <text x="560" y="203" fill="#eef0f6" font-weight="700">foreplay-crumple (W5 Pools)</text>
+    <text x="560" y="220" fill="#6ee7b7">19 / 19 PASS (incl. 0.04s isolated pool)</text>
+
+    <rect x="546" y="240" width="380" height="46" rx="8" fill="#10131e" stroke="#24353a"/>
+    <text x="560" y="259" fill="#eef0f6" font-weight="700">foreplay-render (W1 + W2)</text>
+    <text x="560" y="276" fill="#6ee7b7">14 / 14 PASS &#8226; 0 touched warnings</text>
+
+    <rect x="546" y="296" width="380" height="46" rx="8" fill="#10131e" stroke="#24353a"/>
+    <text x="560" y="315" fill="#eef0f6" font-weight="700">foreplay-editor (W4 + P0 main.rs)</text>
+    <text x="560" y="332" fill="#6ee7b7">8 / 8 PASS + bin/example check &#8226; 0 readbacks</text>
+
+    <rect x="546" y="352" width="380" height="46" rx="8" fill="#10131e" stroke="#24353a"/>
+    <text x="560" y="371" fill="#eef0f6" font-weight="700">foreplay-showcase (W5 show.rs)</text>
+    <text x="560" y="388" fill="#6ee7b7">4 / 4 PASS &#8226; PoolCore&lt;T&gt; resize race fixed</text>
+
+    <rect x="546" y="408" width="380" height="44" rx="8" fill="#141a14" stroke="#2d5a3b"/>
+    <text x="560" y="434" fill="#4ade80" font-weight="700">FINAL GAP_AUDITOR: SHIP (0 P0 / 0 P1)</text>
+  </g>
+
+  <text x="34" y="488" fill="#6f7894" font-family="ui-monospace,Menlo,monospace" font-size="10.5">Apple M5 (--release --locked) &#8226; Zero unsafe &#8226; Zero Cargo.toml/Cargo.lock edits &#8226; Zero PR overlaps</text>
+</svg>

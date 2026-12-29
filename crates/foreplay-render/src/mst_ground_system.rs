@@ -211,8 +211,13 @@ pub struct GroundDeformField {
     origin_xz: [f32; 2],
     size_xz: [f32; 2],
     cells: Vec<[f32; 4]>,
-    packed_f16: Vec<u16>,
+    upload_scratch: Vec<u8>,
+    berm_scratch: Vec<(usize, f32)>,
     dirty: bool,
+    active_cells: bool,
+    last_uniform_wet: f32,
+    dirty_z_range: Option<(u32, u32)>,
+    last_upload_bytes: usize,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
 }
@@ -247,13 +252,50 @@ impl GroundDeformField {
             origin_xz,
             size_xz: safe_size,
             cells: vec![[0.0, 0.0, 0.0, 600.0]; GROUND_DEFORM_CELL_COUNT],
-            packed_f16: vec![0u16; GROUND_DEFORM_CELL_COUNT * 4],
+            upload_scratch: Vec::new(),
+            berm_scratch: Vec::new(),
             dirty: true,
+            active_cells: false,
+            last_uniform_wet: 0.0,
+            dirty_z_range: Some((0, GROUND_DEFORM_GRID_DIM - 1)),
+            last_upload_bytes: 0,
             texture,
             view,
         };
         field.upload_if_dirty(queue);
         field
+    }
+
+    #[inline]
+    fn expand_dirty_z(&mut self, z0: u32, z1: u32) {
+        let max_row = GROUND_DEFORM_GRID_DIM - 1;
+        let lo = z0.min(max_row);
+        let hi = z1.min(max_row);
+        self.dirty_z_range = Some(match self.dirty_z_range {
+            Some((prev_lo, prev_hi)) => (prev_lo.min(lo), prev_hi.max(hi)),
+            None => (lo, hi),
+        });
+    }
+
+    /// Zero-copy view of all `256×256` CPU cells (`[height_delta_m, compaction, wetness, trail_age]`).
+    #[inline]
+    #[must_use]
+    pub fn cells(&self) -> &[[f32; 4]] {
+        &self.cells
+    }
+
+    /// Mark the CPU field clean without issuing a GPU upload (e.g. after an external coalesced upload).
+    #[inline]
+    pub fn clear_dirty(&mut self) {
+        self.dirty = false;
+        self.dirty_z_range = None;
+    }
+
+    /// Exact byte payload uploaded by the most recent [`Self::upload_if_dirty`] call.
+    #[inline]
+    #[must_use]
+    pub const fn last_upload_bytes(&self) -> usize {
+        self.last_upload_bytes
     }
 
     /// World-space `[origin_x, origin_z, 1.0 / size_x, 1.0 / size_z]` uniform for WGSL sampling.
@@ -389,7 +431,8 @@ impl GroundDeformField {
         let speed_bias = (vel_len * 0.15).clamp(0.0, 0.40);
 
         let mut total_displaced = 0.0_f32;
-        let mut berm_cells: Vec<(usize, f32)> = Vec::new();
+        let mut touched = false;
+        self.berm_scratch.clear();
         let mut berm_weight_sum = 0.0_f32;
 
         // Pass 1: depress inner bowl and collect outer rim berm weights.
@@ -403,6 +446,7 @@ impl GroundDeformField {
                 let idx = gz * dim + gx;
 
                 if r < radius {
+                    touched = true;
                     let q = 1.0 - (r / radius) * (r / radius);
                     let bowl = q * q;
                     let cell = &mut self.cells[idx];
@@ -431,7 +475,7 @@ impl GroundDeformField {
                     };
                     let w = (base_w * dir_bias).max(0.0);
                     if w > 1e-6 {
-                        berm_cells.push((idx, w));
+                        self.berm_scratch.push((idx, w));
                         berm_weight_sum += w;
                     }
                 }
@@ -447,7 +491,7 @@ impl GroundDeformField {
                     break;
                 }
                 let mut avail_weight = 0.0_f32;
-                for &(idx, w) in &berm_cells {
+                for &(idx, w) in &self.berm_scratch {
                     if self.cells[idx][0] < GROUND_DEFORM_MAX_HEIGHT_M - 1e-6 {
                         avail_weight += w;
                     }
@@ -456,7 +500,7 @@ impl GroundDeformField {
                     break;
                 }
                 let mut deposited = 0.0_f32;
-                for &(idx, w) in &berm_cells {
+                for &(idx, w) in &self.berm_scratch {
                     let cell = &mut self.cells[idx];
                     let headroom = (GROUND_DEFORM_MAX_HEIGHT_M - cell[0]).max(0.0);
                     if headroom <= 1e-6 {
@@ -477,8 +521,10 @@ impl GroundDeformField {
             }
         }
 
-        if total_displaced > 0.0 {
+        if total_displaced > 0.0 || touched {
             self.dirty = true;
+            self.active_cells = true;
+            self.expand_dirty_z(min_z as u32, max_z as u32);
         }
         total_displaced
     }
@@ -491,52 +537,123 @@ impl GroundDeformField {
         }
         let target_wet = weather_wetness.clamp(0.0, 1.0);
         let snow_add = snow_rate.max(0.0) * dt;
-        let wet_blend = (dt * 0.35).clamp(0.0, 1.0);
-        let snow_comp_blend = (snow_add * 3.0).clamp(0.0, 1.0);
-
-        for cell in &mut self.cells {
-            let h = cell[0];
-            let comp = cell[1];
-            let wet = cell[2];
-            let age = cell[3];
-
-            // Dry uncompacted sand/grass relaxes faster; compacted mud/snow holds tracks longer.
-            let relax_rate = lerp_f32(0.055, 0.008, comp.clamp(0.0, 1.0))
-                * lerp_f32(1.0, 0.45, wet.clamp(0.0, 1.0));
-            let decay = (-relax_rate * dt).exp();
-            let mut new_h = h * decay;
-
-            // Snowfall accumulates evenly and gently fills depressed footprints via drift.
-            let mut new_comp = comp * (-0.015 * dt).exp();
-            if snow_add > 0.0 {
-                let fill_bonus = if new_h < 0.0 { (-new_h * 0.6).min(snow_add) } else { 0.0 };
-                new_h = (new_h + snow_add + fill_bonus).clamp(
-                    GROUND_DEFORM_MIN_HEIGHT_M,
-                    GROUND_DEFORM_MAX_HEIGHT_M,
-                );
-                new_comp = lerp_f32(new_comp, 0.08, snow_comp_blend);
-            }
-
-            // Rain & dampness pool into depressed footprints/ruts.
-            let puddle_bonus = if new_h < -0.008 && target_wet > 0.15 {
-                ((-new_h) * 6.5 * target_wet).clamp(0.0, 0.65)
-            } else {
-                0.0
-            };
-            let desired_wet = (target_wet + puddle_bonus).clamp(0.0, 1.0);
-            let new_wet = lerp_f32(wet, desired_wet, wet_blend);
-
-            cell[0] = new_h;
-            cell[1] = new_comp.clamp(0.0, 1.0);
-            cell[2] = new_wet;
-            cell[3] = (age + dt).min(600.0);
+        // O(1) steady-state fast path once all cells have converged and weather is stationary.
+        if !self.active_cells && snow_add == 0.0 && (target_wet - self.last_uniform_wet).abs() <= 1e-4
+        {
+            return;
         }
 
-        self.dirty = true;
+        let wet_blend = (dt * 0.35).clamp(0.0, 1.0);
+        let snow_comp_blend = (snow_add * 3.0).clamp(0.0, 1.0);
+        let comp_decay = (-0.015 * dt).exp();
+
+        let dim = GROUND_DEFORM_GRID_DIM as usize;
+        let mut any_changed = false;
+        let mut any_still_active = false;
+        let mut min_dirty_z = u32::MAX;
+        let mut max_dirty_z = 0u32;
+
+        for gz in 0..dim {
+            let row_start = gz * dim;
+            let mut row_changed = false;
+            for cell in &mut self.cells[row_start..row_start + dim] {
+                let h = cell[0];
+                let comp = cell[1];
+                let wet = cell[2];
+                let age = cell[3];
+
+                if h == 0.0
+                    && comp == 0.0
+                    && snow_add == 0.0
+                    && (wet - target_wet).abs() <= 1e-4
+                    && age >= 600.0
+                {
+                    if wet != target_wet {
+                        cell[2] = target_wet;
+                        row_changed = true;
+                    }
+                    continue;
+                }
+
+                // Dry uncompacted sand/grass relaxes faster; compacted mud/snow holds tracks longer.
+                let relax_rate = lerp_f32(0.055, 0.008, comp.clamp(0.0, 1.0))
+                    * lerp_f32(1.0, 0.45, wet.clamp(0.0, 1.0));
+                let decay = (-relax_rate * dt).exp();
+                let mut new_h = h * decay;
+
+                // Snowfall accumulates evenly and gently fills depressed footprints via drift.
+                let mut new_comp = comp * comp_decay;
+                if snow_add > 0.0 {
+                    let fill_bonus = if new_h < 0.0 {
+                        (-new_h * 0.6).min(snow_add)
+                    } else {
+                        0.0
+                    };
+                    new_h = (new_h + snow_add + fill_bonus).clamp(
+                        GROUND_DEFORM_MIN_HEIGHT_M,
+                        GROUND_DEFORM_MAX_HEIGHT_M,
+                    );
+                    new_comp = lerp_f32(new_comp, 0.08, snow_comp_blend);
+                } else {
+                    if new_h.abs() < 1e-5 {
+                        new_h = 0.0;
+                    }
+                    if new_comp < 1e-4 {
+                        new_comp = 0.0;
+                    }
+                }
+                new_comp = new_comp.clamp(0.0, 1.0);
+
+                // Rain & dampness pool into depressed footprints/ruts.
+                let puddle_bonus = if new_h < -0.008 && target_wet > 0.15 {
+                    ((-new_h) * 6.5 * target_wet).clamp(0.0, 0.65)
+                } else {
+                    0.0
+                };
+                let desired_wet = (target_wet + puddle_bonus).clamp(0.0, 1.0);
+                let mut new_wet = lerp_f32(wet, desired_wet, wet_blend);
+                if puddle_bonus == 0.0 && (new_wet - target_wet).abs() < 1e-4 {
+                    new_wet = target_wet;
+                }
+                let new_age = (age + dt).min(600.0);
+
+                if new_h != h || new_comp != comp || new_wet != wet || new_age != age {
+                    cell[0] = new_h;
+                    cell[1] = new_comp;
+                    cell[2] = new_wet;
+                    cell[3] = new_age;
+                    row_changed = true;
+                }
+
+                if new_h != 0.0
+                    || new_comp != 0.0
+                    || (new_wet - target_wet).abs() > 1e-4
+                    || new_age < 600.0
+                {
+                    any_still_active = true;
+                }
+            }
+            if row_changed {
+                any_changed = true;
+                let z_u32 = gz as u32;
+                min_dirty_z = min_dirty_z.min(z_u32);
+                max_dirty_z = max_dirty_z.max(z_u32);
+            }
+        }
+
+        if any_changed {
+            self.dirty = true;
+            self.expand_dirty_z(min_dirty_z, max_dirty_z);
+        }
+        self.active_cells = any_still_active;
+        if !any_still_active && snow_add == 0.0 {
+            self.last_uniform_wet = target_wet;
+        }
     }
 
     /// Re-anchor the `256×256` window around `center_xz` whenever the camera/player moves farther
-    /// than `snap_step_m`, shifting existing footprints cell-accurately without blurring.
+    /// than `snap_step_m`, shifting existing footprints cell-accurately in-place with zero heap
+    /// allocation and without blurring.
     pub fn recenter_if_needed(&mut self, center_xz: [f32; 2], snap_step_m: f32) -> bool {
         let cur_cx = self.origin_xz[0] + 0.5 * self.size_xz[0];
         let cur_cz = self.origin_xz[1] + 0.5 * self.size_xz[1];
@@ -556,60 +673,111 @@ impl GroundDeformField {
             return false;
         }
 
-        let mut next = vec![[0.0, 0.0, 0.0, 600.0]; GROUND_DEFORM_CELL_COUNT];
-        for nz in 0..dim {
-            let oz = nz + shift_z;
-            if oz < 0 || oz >= dim {
-                continue;
-            }
-            for nx in 0..dim {
-                let ox = nx + shift_x;
-                if ox < 0 || ox >= dim {
-                    continue;
+        const DEFAULT_CELL: [f32; 4] = [0.0, 0.0, 0.0, 600.0];
+        if shift_x.abs() >= dim || shift_z.abs() >= dim {
+            self.cells.fill(DEFAULT_CELL);
+        } else {
+            let dim_u = dim as usize;
+            let mut shift_row = |nz: isize| {
+                let oz = nz + shift_z;
+                let dst_row = (nz as usize) * dim_u;
+                if oz < 0 || oz >= dim {
+                    self.cells[dst_row..dst_row + dim_u].fill(DEFAULT_CELL);
+                    return;
                 }
-                next[(nz * dim + nx) as usize] = self.cells[(oz * dim + ox) as usize];
+                let src_row = (oz as usize) * dim_u;
+                if shift_x >= 0 {
+                    for nx in 0..dim {
+                        let ox = nx + shift_x;
+                        self.cells[dst_row + nx as usize] = if ox < dim {
+                            self.cells[src_row + ox as usize]
+                        } else {
+                            DEFAULT_CELL
+                        };
+                    }
+                } else {
+                    for nx in (0..dim).rev() {
+                        let ox = nx + shift_x;
+                        self.cells[dst_row + nx as usize] = if ox >= 0 {
+                            self.cells[src_row + ox as usize]
+                        } else {
+                            DEFAULT_CELL
+                        };
+                    }
+                }
+            };
+            if shift_z >= 0 {
+                for nz in 0..dim {
+                    shift_row(nz);
+                }
+            } else {
+                for nz in (0..dim).rev() {
+                    shift_row(nz);
+                }
             }
         }
-        self.cells = next;
         self.origin_xz[0] += (shift_x as f32) * cell_dx;
         self.origin_xz[1] += (shift_z as f32) * cell_dz;
         self.dirty = true;
+        self.active_cells = true;
+        self.dirty_z_range = Some((0, GROUND_DEFORM_GRID_DIM - 1));
         true
     }
 
-    /// Upload CPU cell data to the hardware `Rgba16Float` texture if dirty. Returns `true` if uploaded.
+    /// Upload ONLY the dirty Z-row band of CPU cells to the hardware `Rgba16Float` texture if dirty.
+    /// Returns `true` if a texture write was issued.
     pub fn upload_if_dirty(&mut self, queue: &wgpu::Queue) -> bool {
         if !self.dirty {
             return false;
         }
-        for (i, cell) in self.cells.iter().enumerate() {
-            let base = i * 4;
-            self.packed_f16[base] = f32_to_f16(cell[0]);
-            self.packed_f16[base + 1] = f32_to_f16(cell[1]);
-            self.packed_f16[base + 2] = f32_to_f16(cell[2]);
-            self.packed_f16[base + 3] = f32_to_f16(cell[3]);
+        let max_row = GROUND_DEFORM_GRID_DIM - 1;
+        let (z0, z1) = match self.dirty_z_range {
+            Some((a, b)) if a <= b => (a.min(max_row), b.min(max_row)),
+            _ => (0, max_row),
+        };
+        let dim = GROUND_DEFORM_GRID_DIM as usize;
+        let row_count = (z1 - z0 + 1) as usize;
+        let byte_count = row_count * dim * 8;
+        self.upload_scratch.clear();
+        if self.upload_scratch.capacity() < byte_count {
+            self.upload_scratch
+                .reserve(byte_count - self.upload_scratch.capacity());
+        }
+        let start_cell = (z0 as usize) * dim;
+        let end_cell = ((z1 as usize) + 1) * dim;
+        for cell in &self.cells[start_cell..end_cell] {
+            self.upload_scratch
+                .extend_from_slice(&f32_to_f16(cell[0]).to_le_bytes());
+            self.upload_scratch
+                .extend_from_slice(&f32_to_f16(cell[1]).to_le_bytes());
+            self.upload_scratch
+                .extend_from_slice(&f32_to_f16(cell[2]).to_le_bytes());
+            self.upload_scratch
+                .extend_from_slice(&f32_to_f16(cell[3]).to_le_bytes());
         }
 
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin: wgpu::Origin3d { x: 0, y: z0, z: 0 },
                 aspect: wgpu::TextureAspect::All,
             },
-            bytemuck::cast_slice(&self.packed_f16),
+            &self.upload_scratch,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(GROUND_DEFORM_GRID_DIM * 8), // 256 * 8 = 2048 B (aligned)
-                rows_per_image: Some(GROUND_DEFORM_GRID_DIM),
+                rows_per_image: Some(z1 - z0 + 1),
             },
             wgpu::Extent3d {
                 width: GROUND_DEFORM_GRID_DIM,
-                height: GROUND_DEFORM_GRID_DIM,
+                height: z1 - z0 + 1,
                 depth_or_array_layers: 1,
             },
         );
+        self.last_upload_bytes = byte_count;
         self.dirty = false;
+        self.dirty_z_range = None;
         true
     }
 }

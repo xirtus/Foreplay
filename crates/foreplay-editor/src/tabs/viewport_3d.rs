@@ -231,6 +231,10 @@ pub struct Viewport3dResidentState {
     /// Wave F G3g: a registered native TextureId whose bridge texture was dropped by a rebuild and
     /// must be released (`egui_wgpu::Renderer::free_texture`) before the next registration.
     pub tessera_native_present_stale: Option<egui::TextureId>,
+    /// `(Instance, Device)` that owns [`Self::tessera_native_present_tex`] (or its retired
+    /// [`Self::tessera_native_present_stale`] binding), guarding `free_texture` against freeing an
+    /// unrelated ID on a different host renderer after a device swap.
+    pub(crate) tessera_native_present_owner: Option<(eframe::wgpu::Instance, eframe::wgpu::Device)>,
     /// Number of `egui_wgpu::Renderer::register_native_texture` calls for the Tessera bridge.
     pub tessera_native_present_registrations: u32,
     /// Number of stale native registrations released with `free_texture` (view rebuilds).
@@ -248,8 +252,26 @@ pub struct Viewport3dResidentState {
     /// actual viewport draw items, GPU hierarchy cull + GPU-produced visbuf work items).
     pub tessera_gpu_driven_view:
         Option<crate::tessera_gpu_driven_view::TesseraGpuDrivenViewState>,
-    /// egui texture showing the GPU-driven view frame.
+    /// egui texture showing the GPU-driven view frame (CPU fallback when no same-device host is
+    /// installed).
     pub tessera_gpu_driven_view_tex: Option<egui::TextureHandle>,
+    /// Same-device zero-copy native `egui::TextureId` registered for
+    /// [`crate::tessera_gpu_driven_view::TesseraGpuDrivenViewState::composite_texture`].
+    pub tessera_gpu_driven_native_present_tex: Option<egui::TextureId>,
+    /// Retired GPU-driven native `TextureId` whose bridge texture was dropped by a rebuild and
+    /// must be released (`egui_wgpu::Renderer::free_texture`) on the owning host before reuse.
+    pub tessera_gpu_driven_native_present_stale: Option<egui::TextureId>,
+    /// `(Instance, Device)` that owns [`Self::tessera_gpu_driven_native_present_tex`] (or its
+    /// retired [`Self::tessera_gpu_driven_native_present_stale`] binding), guarding `free_texture`
+    /// against freeing a foreign ID on another renderer.
+    pub(crate) tessera_gpu_driven_native_present_owner:
+        Option<(eframe::wgpu::Instance, eframe::wgpu::Device)>,
+    /// Number of `register_native_texture` calls for the GPU-driven Tessera bridge.
+    pub tessera_gpu_driven_native_present_registrations: u32,
+    /// Number of retired GPU-driven native registrations released with `free_texture`.
+    pub tessera_gpu_driven_native_present_releases: u32,
+    /// Last GPU-driven native-present registration error (for example mismatched host device).
+    pub tessera_gpu_driven_native_present_error: Option<String>,
     /// Number of times the persistent GPU-driven view was (re)built for this resident state.
     pub tessera_gpu_driven_view_builds: u32,
     /// Last GPU-driven view construction/render error (shown in the viewport when set).
@@ -319,6 +341,7 @@ impl Viewport3dResidentState {
             tessera_view_tex: None,
             tessera_native_present_tex: None,
             tessera_native_present_stale: None,
+            tessera_native_present_owner: None,
             tessera_native_present_registrations: 0,
             tessera_native_present_releases: 0,
             tessera_native_present_error: None,
@@ -327,6 +350,12 @@ impl Viewport3dResidentState {
             tessera_last_camera: None,
             tessera_gpu_driven_view: None,
             tessera_gpu_driven_view_tex: None,
+            tessera_gpu_driven_native_present_tex: None,
+            tessera_gpu_driven_native_present_stale: None,
+            tessera_gpu_driven_native_present_owner: None,
+            tessera_gpu_driven_native_present_registrations: 0,
+            tessera_gpu_driven_native_present_releases: 0,
+            tessera_gpu_driven_native_present_error: None,
             tessera_gpu_driven_view_builds: 0,
             tessera_gpu_driven_view_error: None,
             tessera_gpu_driven_last_camera: None,
@@ -914,6 +943,40 @@ impl Viewport3dResidentState {
         width: u32,
         height: u32,
     ) -> bool {
+        self.render_tessera_gpu_driven_frame_impl(app, cam, width, height, false)
+    }
+
+    /// Same GPU-driven draw path **without** the CPU presentation copy: the composed
+    /// `ZeroCopyViewportBridge` texture stays GPU-resident for a same-device egui-wgpu present
+    /// (`Viewport3dResidentState::tessera_gpu_driven_native_present_tex`). No staging buffer,
+    /// no `map_async`, no `device.poll`, and no `ctx.load_texture`.
+    pub fn render_tessera_gpu_driven_frame_gpu_only(
+        &mut self,
+        app: &ForeplayEditorApp,
+        cam: &foreplay_render::PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+    ) -> bool {
+        self.render_tessera_gpu_driven_frame_impl(app, cam, width, height, true)
+    }
+
+    /// A rebuild drops the GPU-driven bridge texture and with it the egui-wgpu native binding.
+    /// Remember the old `TextureId` BEFORE dropping the old view so the owning same-device host
+    /// can `free_texture` it on the next registration.
+    fn retire_tessera_gpu_driven_native_present(&mut self) {
+        if let Some(old) = self.tessera_gpu_driven_native_present_tex.take() {
+            self.tessera_gpu_driven_native_present_stale = Some(old);
+        }
+    }
+
+    fn render_tessera_gpu_driven_frame_impl(
+        &mut self,
+        app: &ForeplayEditorApp,
+        cam: &foreplay_render::PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+        gpu_only_present: bool,
+    ) -> bool {
         let Some(device) = app.render_device.as_ref() else {
             self.tessera_gpu_driven_view_error = Some("no wgpu render device".into());
             return false;
@@ -932,6 +995,9 @@ impl Viewport3dResidentState {
             view.width != width || view.height != height || view.scene_digest != digest
         });
         if rebuild {
+            // The old bridge texture (and any egui-wgpu native texture id that pointed at it) is
+            // gone after a rebuild; retire the registration BEFORE dropping the old view.
+            self.retire_tessera_gpu_driven_native_present();
             match crate::tessera_gpu_driven_view::TesseraGpuDrivenScene::from_draw_items(
                 &self.frame_input.draw_items,
             ) {
@@ -972,7 +1038,12 @@ impl Viewport3dResidentState {
         let Some(view) = self.tessera_gpu_driven_view.as_mut() else {
             return false;
         };
-        match view.render_frame(device, cam, time_sec, &lights) {
+        let result = if gpu_only_present {
+            view.render_frame_gpu_only(device, cam, time_sec, &lights)
+        } else {
+            view.render_frame(device, cam, time_sec, &lights)
+        };
+        match result {
             Ok(_) => true,
             Err(error) => {
                 self.tessera_gpu_driven_view_error = Some(error);
@@ -2973,24 +3044,50 @@ fn draw_tessera_visbuf_viewport(app: &mut ForeplayEditorApp, painter: &egui::Pai
     let host = app.tessera_egui_wgpu_host.clone();
     let tex_id = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
         state.sync_scene_into_reusable_input(app);
-        // Register the persistent bridge texture view with the same-device egui-wgpu renderer
-        // as soon as it exists (and after a view rebuild retires the old TextureId).
+        // Same-device zero-copy present path (including frame 0 and resize/rebuild): build or
+        // reuse the persistent view and composite directly into its bridge texture with ZERO CPU
+        // readback, then register (and retire any stale binding) on `host.renderer`.
         if let Some(host) = host.as_ref() {
-            crate::tessera_eframe_host::ensure_native_present_registration(
-                state,
+            if crate::tessera_eframe_host::host_matches_render_device(
                 host,
                 app.render_device.as_ref(),
-            );
+            ) {
+                if !state.render_tessera_visbuf_frame_gpu_only(app, &cam, width, height) {
+                    crate::tessera_eframe_host::ensure_native_present_registration(
+                        state,
+                        host,
+                        app.render_device.as_ref(),
+                    );
+                    return None;
+                }
+                if crate::tessera_eframe_host::ensure_native_present_registration(
+                    state,
+                    host,
+                    app.render_device.as_ref(),
+                ) && let Some(native_id) = state.tessera_native_present_tex
+                {
+                    return Some(native_id);
+                }
+            } else {
+                // Record the device mismatch without freeing foreign bindings, then fall back to
+                // the CPU presentation copy below.
+                crate::tessera_eframe_host::ensure_native_present_registration(
+                    state,
+                    host,
+                    app.render_device.as_ref(),
+                );
+            }
         }
-        // Wave E G3c: same-device zero-copy present path (no RGBA copy, no TextureHandle upload).
-        // Only take it while the persistent view is current for this digest/size: a rebuild would
-        // drop the texture the native TextureId points at.
+        // Wave E G3c manual zero-copy hook (no host installed, e.g. a capture harness registered
+        // `composite_texture()` externally and wrote `tessera_native_present_tex`). Only take it
+        // while the persistent view is current for this digest/size: a rebuild would drop the
+        // texture the manual TextureId points at.
         let digest =
             crate::tessera_view::scene_digest(&state.frame_input.draw_items, width, height);
         let view_current = state.tessera_view.as_ref().is_some_and(|view| {
             view.width == width && view.height == height && view.scene_digest == digest
         });
-        if view_current {
+        if view_current && host.is_none() {
             if let Some(native_id) = state.tessera_native_present_tex {
                 if state.render_tessera_visbuf_frame_gpu_only(app, &cam, width, height)
                     && state.tessera_native_present_tex.is_some()
@@ -3001,18 +3098,6 @@ fn draw_tessera_visbuf_viewport(app: &mut ForeplayEditorApp, painter: &egui::Pai
         }
         if !state.render_tessera_visbuf_frame(app, &cam, width, height) {
             return None;
-        }
-        // First frame of a view (or a rebuild): the CPU presentation copy above produced the
-        // pixels. Register the new bridge texture now and paint the native id from this frame on.
-        if let Some(host) = host.as_ref() {
-            crate::tessera_eframe_host::ensure_native_present_registration(
-                state,
-                host,
-                app.render_device.as_ref(),
-            );
-            if let Some(native_id) = state.tessera_native_present_tex {
-                return Some(native_id);
-            }
         }
         let view = state.tessera_view.as_ref()?;
         let color_img = egui::ColorImage::from_rgba_unmultiplied(
@@ -3062,9 +3147,10 @@ fn draw_tessera_visbuf_viewport(app: &mut ForeplayEditorApp, painter: &egui::Pai
 /// width is padded to a multiple of 64 for the visbuf GPU copy and the projection uses the
 /// padded target aspect. The persistent view is built from the viewport's actual draw items:
 /// real cluster DAG → GPU hierarchy cull → GPU-produced visbuf work items → indirect raster →
-/// shade → composite. Pixels are presented through the editor's existing CPU presentation copy
-/// (`ZeroCopyViewportBridge` texture → `ColorImage` → egui `TextureHandle`), not a zero-copy
-/// present.
+/// shade → composite. When a same-device `egui_wgpu::RenderState` host is installed on the app,
+/// every frame (including frame 0 and rebuilds) renders GPU-only into `ZeroCopyViewportBridge`
+/// and presents its registered native `egui::TextureId` zero-copy; headless or mismatched hosts
+/// fall back to the CPU presentation copy (`ColorImage` → egui `TextureHandle`).
 fn draw_tessera_gpu_driven_viewport(app: &mut ForeplayEditorApp, painter: &egui::Painter, rect: Rect) {
     let ctx = painter.ctx().clone();
     let (raw_w, raw_h) = pbr_viewport_size(app, rect, ctx.pixels_per_point());
@@ -3087,8 +3173,61 @@ fn draw_tessera_gpu_driven_viewport(app: &mut ForeplayEditorApp, painter: &egui:
         near: 0.1,
         far: 1000.0,
     };
+    let host = app.tessera_egui_wgpu_host.clone();
     let tex_id = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
         state.sync_scene_into_reusable_input(app);
+        // Same-device zero-copy present path (including frame 0 and resize/rebuild): build or
+        // reuse the persistent GPU-driven view and composite directly into its bridge texture with
+        // ZERO CPU readback, then register (and retire any stale binding) on `host.renderer`.
+        if let Some(host) = host.as_ref() {
+            if crate::tessera_eframe_host::host_matches_render_device(
+                host,
+                app.render_device.as_ref(),
+            ) {
+                if !state.render_tessera_gpu_driven_frame_gpu_only(app, &cam, width, height) {
+                    crate::tessera_eframe_host::ensure_gpu_driven_native_present_registration(
+                        state,
+                        host,
+                        app.render_device.as_ref(),
+                    );
+                    return None;
+                }
+                if crate::tessera_eframe_host::ensure_gpu_driven_native_present_registration(
+                    state,
+                    host,
+                    app.render_device.as_ref(),
+                ) && let Some(native_id) = state.tessera_gpu_driven_native_present_tex
+                {
+                    return Some(native_id);
+                }
+            } else {
+                // Record the device mismatch without freeing foreign bindings, then fall back to
+                // the CPU presentation copy below.
+                crate::tessera_eframe_host::ensure_gpu_driven_native_present_registration(
+                    state,
+                    host,
+                    app.render_device.as_ref(),
+                );
+            }
+        }
+        // Manual zero-copy hook when no host is installed (mirrors `draw_tessera_visbuf_viewport`).
+        let digest = crate::tessera_gpu_driven_view::gpu_driven_scene_digest(
+            &state.frame_input.draw_items,
+            width,
+            height,
+        );
+        let view_current = state.tessera_gpu_driven_view.as_ref().is_some_and(|view| {
+            view.width == width && view.height == height && view.scene_digest == digest
+        });
+        if view_current && host.is_none() {
+            if let Some(native_id) = state.tessera_gpu_driven_native_present_tex {
+                if state.render_tessera_gpu_driven_frame_gpu_only(app, &cam, width, height)
+                    && state.tessera_gpu_driven_native_present_tex.is_some()
+                {
+                    return Some(native_id);
+                }
+            }
+        }
         if !state.render_tessera_gpu_driven_frame(app, &cam, width, height) {
             return None;
         }

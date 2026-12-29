@@ -295,6 +295,10 @@ struct WindowHostSnapshot {
     gpu_driven_draw_only_frames: u64,
     gpu_driven_view_error: Option<String>,
     gpu_driven_tex_set: bool,
+    gpu_driven_native_present_tex_set: bool,
+    gpu_driven_native_present_registrations: u32,
+    gpu_driven_native_present_releases: u32,
+    gpu_driven_native_present_error: Option<String>,
     gpu_driven_scene_counts: Option<serde_json::Value>,
     gpu_driven_dispatch_counts: Option<serde_json::Value>,
     gpu_driven_validation_render_scopes: u64,
@@ -408,6 +412,16 @@ fn snapshot_window_host_state(
                 gpu_driven_draw_only_frames: gd.map_or(0, |v| v.draw_only_frames),
                 gpu_driven_view_error: state.tessera_gpu_driven_view_error.clone(),
                 gpu_driven_tex_set: state.tessera_gpu_driven_view_tex.is_some(),
+                gpu_driven_native_present_tex_set: state
+                    .tessera_gpu_driven_native_present_tex
+                    .is_some(),
+                gpu_driven_native_present_registrations: state
+                    .tessera_gpu_driven_native_present_registrations,
+                gpu_driven_native_present_releases: state
+                    .tessera_gpu_driven_native_present_releases,
+                gpu_driven_native_present_error: state
+                    .tessera_gpu_driven_native_present_error
+                    .clone(),
                 gpu_driven_scene_counts: gd.map(|v| {
                     serde_json::json!({
                         "draw_items": v.counts.draw_items,
@@ -639,16 +653,25 @@ impl WindowProbeApp {
             && snapshot.queue_same;
         let captured = self.status == "captured";
         let gpu_driven_mode = self.inner.view_mode_3d == ViewMode3D::TesseraVisBufGpuDriven;
+        let gpu_driven_zero_copy_active = snapshot.host_installed
+            && host_same
+            && snapshot.gpu_driven_native_present_tex_set
+            && snapshot.gpu_driven_draw_only_frames > 0
+            && snapshot.gpu_driven_presentation_readbacks == 0;
         let zero_copy_verified = captured
-            && !gpu_driven_mode
             && snapshot.host_installed
             && host_same
-            && snapshot.native_present_tex_set
-            && snapshot.zero_copy_present_frames > 0;
+            && if gpu_driven_mode {
+                gpu_driven_zero_copy_active
+            } else {
+                snapshot.native_present_tex_set && snapshot.zero_copy_present_frames > 0
+            };
+        let gpu_driven_presented =
+            snapshot.gpu_driven_native_present_tex_set || snapshot.gpu_driven_tex_set;
         let gpu_driven_captured = captured
             && gpu_driven_mode
             && snapshot.gpu_driven_frames_rendered > 0
-            && snapshot.gpu_driven_tex_set;
+            && gpu_driven_presented;
         let gpu_driven_scene_triangles = snapshot
             .gpu_driven_scene_counts
             .as_ref()
@@ -664,7 +687,11 @@ impl WindowProbeApp {
             limitations.push(format!("capture_host.surface_status.acquire_occluded_calls={occluded_calls} counts every non-success surface acquire observed during this run (for example the first frames before the capture window was frontmost). The capture only commits after a successful surface acquire and a delivered screenshot."));
             limitations.push("Counters are per editor UI pass (egui may run more than one pass per presented window frame); they show the production draw path was reached, not a timing measurement.".to_string());
             if gpu_driven_mode {
-                limitations.push("ViewMode3D::TesseraVisBufGpuDriven presents through the editor's CPU presentation copy (ZeroCopyViewportBridge texture -> ColorImage -> egui TextureHandle), NOT the same-device zero-copy bridge: g3o_actual_eframe_window_zero_copy_verified is false for this run.".to_string());
+                if gpu_driven_zero_copy_active {
+                    limitations.push("ViewMode3D::TesseraVisBufGpuDriven presents through the same-device egui-wgpu native TextureId zero-copy bridge (0 CPU presentation readbacks).".to_string());
+                } else {
+                    limitations.push("ViewMode3D::TesseraVisBufGpuDriven fell back to the editor's CPU presentation copy (composite texture -> ColorImage -> egui TextureHandle) instead of the same-device zero-copy bridge.".to_string());
+                }
                 limitations.push("The GPU-driven scene is an empty active IrScene plus one persistent MeshInstance3D node inserted with EditorCommand::InsertNode (polyamour_primitive=tessera_displaced_sphere, 700x720, radius 5.0); the starter scene was cleared because the hierarchical culler traverses one shared ClusteredMesh per view (a second distinct geometry is rejected). No frame_input.draw_items injection. Not a general scene or a timing measurement; t01_closed remains false.".to_string());
             } else {
                 limitations.push("Only ViewMode3D::TesseraVisBuf with the gate-style Polyamour sphere scene is exercised; the 1M GPU-driven window capture is a separate receipt.".to_string());
@@ -672,7 +699,6 @@ impl WindowProbeApp {
             limitations.push("The window was launched from a background terminal session; no interactive user input (menu/drag/focus) was given to the window.".to_string());
         } else if gpu_driven_mode {
             limitations.push(format!("TIMEOUT: no egui::Event::Screenshot arrived within the window capture timeout (surface_status.acquire_occluded_calls={occluded_calls}). This run does not verify any presented-frame capture."));
-            limitations.push("ViewMode3D::TesseraVisBufGpuDriven presents through the editor's CPU presentation copy, not the same-device zero-copy bridge.".to_string());
             limitations.push("t01_closed remains false.".to_string());
         } else {
             limitations.push(format!("TIMEOUT: no egui::Event::Screenshot arrived within the window capture timeout (surface_status.acquire_occluded_calls={occluded_calls}). A non-zero count means wgpu reported Occluded/other non-success surface acquires and egui-wgpu skipped the paint/present; g3o_actual_eframe_window_zero_copy_verified is false."));
@@ -767,6 +793,10 @@ impl WindowProbeApp {
                 "presentation_readbacks": snapshot.gpu_driven_presentation_readbacks,
                 "draw_only_frames": snapshot.gpu_driven_draw_only_frames,
                 "texture_handle_set": snapshot.gpu_driven_tex_set,
+                "registered_native_texture": snapshot.gpu_driven_native_present_tex_set,
+                "native_present_registrations": snapshot.gpu_driven_native_present_registrations,
+                "native_present_releases": snapshot.gpu_driven_native_present_releases,
+                "native_present_error": snapshot.gpu_driven_native_present_error,
                 "error": snapshot.gpu_driven_view_error,
                 "scene_counts": snapshot.gpu_driven_scene_counts,
                 "source_triangles": gpu_driven_scene_triangles,
@@ -774,7 +804,11 @@ impl WindowProbeApp {
                 "validation_render_scopes": snapshot.gpu_driven_validation_render_scopes,
                 "validation_render_error": snapshot.gpu_driven_validation_render_error,
                 "validation_creation_error": snapshot.gpu_driven_validation_creation_error,
-                "basis": "production editor UI passes in the real eframe window reaching ViewMode3D::TesseraVisBufGpuDriven: sync_scene_into_reusable_input -> render_tessera_gpu_driven_frame (cluster DAG cull + GPU-produced visbuf work items + indirect raster/shade/composite) -> last_frame_rgba -> egui::TextureHandle via the CPU presentation copy. NOT a zero-copy native-texture present."
+                "basis": if gpu_driven_zero_copy_active {
+                    "production editor UI passes in the real eframe window reaching ViewMode3D::TesseraVisBufGpuDriven: sync_scene_into_reusable_input -> render_tessera_gpu_driven_frame_gpu_only (cluster DAG cull + GPU-produced visbuf work items + indirect raster/shade/composite) -> same-device egui-wgpu native TextureId zero-copy present (0 CPU readbacks)."
+                } else {
+                    "production editor UI passes in the real eframe window reaching ViewMode3D::TesseraVisBufGpuDriven: sync_scene_into_reusable_input -> render_tessera_gpu_driven_frame (cluster DAG cull + GPU-produced visbuf work items + indirect raster/shade/composite) -> CPU presentation fallback."
+                }
             },
             "frame_history": self.history,
             "gate_flags": {
@@ -1013,14 +1047,27 @@ impl WindowProbeApp {
                 "gpu_driven_view_builds": snapshot.gpu_driven_view_builds,
                 "gpu_driven_frames_rendered": snapshot.gpu_driven_frames_rendered,
                 "gpu_driven_presentation_readbacks": snapshot.gpu_driven_presentation_readbacks,
+                "gpu_driven_draw_only_frames": snapshot.gpu_driven_draw_only_frames,
                 "gpu_driven_texture_handle_set": snapshot.gpu_driven_tex_set,
+                "gpu_driven_native_present_tex_set": snapshot.gpu_driven_native_present_tex_set,
                 "gpu_driven_view_error": snapshot.gpu_driven_view_error,
             }));
         }
         let gpu_driven_mode = self.inner.view_mode_3d == ViewMode3D::TesseraVisBufGpuDriven;
+        let gpu_driven_host_same = snapshot.host_installed
+            && snapshot.instance_same
+            && snapshot.adapter_same
+            && snapshot.device_same
+            && snapshot.queue_same;
         let capture_ready = if gpu_driven_mode {
+            let presented = if gpu_driven_host_same {
+                snapshot.gpu_driven_native_present_tex_set
+                    && snapshot.gpu_driven_draw_only_frames >= cfg.zero_copy_frames
+            } else {
+                snapshot.gpu_driven_tex_set
+            };
             snapshot.gpu_driven_view_builds > 0
-                && snapshot.gpu_driven_tex_set
+                && presented
                 && snapshot.gpu_driven_frames_rendered >= cfg.zero_copy_frames
                 && snapshot.gpu_driven_view_error.is_none()
         } else {
