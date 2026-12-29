@@ -1477,6 +1477,21 @@ impl Renderer {
         materials: crate::material_stream::Materials,
         prepared: IslandPipelines,
     ) -> Result<Self, String> {
+        Self::try_with_stream_checked(device, queue, scene, graphics, materials, prepared, &|| Ok(()))
+    }
+
+    /// Check between large startup passes, never inside a draw, buffer
+    /// writer, or submitted acceleration structure build.
+    pub(crate) fn try_with_stream_checked(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        scene: crate::scene::DrawInputs<'_>,
+        graphics: crate::settings::GraphicsSettings,
+        materials: crate::material_stream::Materials,
+        prepared: IslandPipelines,
+        active: &dyn Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        active()?;
         let lay = scene.layout;
         // ---- textures
         let hdims = (lay.height.nx as u32, lay.height.nz as u32);
@@ -1485,6 +1500,7 @@ impl Renderer {
         let terrain_geometry = lay.height.geometry();
         let opaque_key = static_clusters::mesh_key(&scene.opaque);
         let grass_field = prepared.blades.as_ref().map(|_| crate::grassfield::GrassField::cached(lay, &scene.opaque, &over_water, opaque_key));
+        active()?;
         let height_cover: Vec<[u32; 4]> = lay.height.data.iter().enumerate().map(|(k, h)| [h.to_bits(), grass_field.as_ref().map_or(0, |f| f.cover[k]), over_water[k].to_bits(), 0]).collect();
         let height_tex = device.create_texture_with_data(
             &queue,
@@ -1542,8 +1558,10 @@ impl Renderer {
             &atlas_bytes,
         );
         drop((atlas_bytes, mips, scene.atlas));
+        active()?;
         let [[rock_alb_tex, rock_dat_tex], [ground_alb_tex, ground_dat_tex], [wall_alb_tex, wall_dat_tex]]
             = materials.upload(&device, &queue)?;
+        active()?;
         let array_view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let sampler_repeat = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -1682,6 +1700,7 @@ impl Renderer {
             }
         }
         settle(&device, &queue);
+        active()?;
         // FP_DENSIFY=<levels>: stress geometry (rock / wall triangles split 4x per level)
         let mut plain = scene.opaque;
         let mut plain_key = opaque_key;
@@ -1708,10 +1727,12 @@ impl Renderer {
             plain_key = None;
         }
         settle(&device, &queue);
+        active()?;
         // Finish the CPU's large vertex scan before the GPU allocation
         // competes for the same physical pages on unified memory machines.
         let plain_key = plain_key.or_else(|| static_clusters::mesh_key(&plain));
         let static_clusters = StaticClusters::build(&plain, plain_key, visbuf.is_none(), "island-bounds-main-");
+        active()?;
         let upload = static_upload_usage(&device);
         let shared_geometry = upload.contains(wgpu::BufferUsages::MAP_WRITE);
         let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_with_usage };
@@ -1735,6 +1756,9 @@ impl Renderer {
         } else {
             (plain, plain_key, None)
         };
+        // The fused buffer has no live mapped view yet. Once we enter
+        // build_island, finish writing it and settle the BLAS before exiting.
+        active()?;
         let water_rt = reflection.map(|(rt_layout, roads)| {
             let t0 = std::time::Instant::now();
             let visibility_key = rough_key.map(|k| ground.visibility_key(k));
@@ -1744,6 +1768,7 @@ impl Renderer {
             crate::load_log::note(&format!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed()));
             rt
         });
+        active()?;
         let terrain = GpuMesh {
             vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX | upload }),
             ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX | upload }),
@@ -1805,6 +1830,7 @@ impl Renderer {
             Cow::Borrowed(sets) => sets.iter().for_each(upload_set),
             Cow::Owned(sets) => sets.into_iter().for_each(|s| upload_set(&s)),
         }
+        active()?;
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("identity instance"),
             contents: bytemuck::bytes_of(&InstanceRaw::identity()),
@@ -1969,6 +1995,7 @@ impl Renderer {
             device,
             queue,
         };
+        active()?;
         renderer.set_graphics(graphics);
         eprintln!("{}", serde_json::json!({
             "schema": "foreplay.island.graphics/1", "graphics": renderer.graphics(),

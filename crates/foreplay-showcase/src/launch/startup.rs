@@ -38,6 +38,26 @@ pub(super) fn wants_motion(o: &LaunchOptions) -> bool {
         .is_none_or(|l| l.iter().any(|p| p == "learned-motion"))
 }
 
+fn check_window(progress: Option<&crate::play::app::WindowProgress>) -> Result<(), String> {
+    if progress.is_some_and(|p| p.stopped.load(std::sync::atomic::Ordering::Acquire)) {
+        Err(String::from("window closed during startup"))
+    } else {
+        Ok(())
+    }
+}
+
+/// Join even on cancellation so a worker failure is handled here instead
+/// of unwinding the scope as it exits. Preserve the first local error.
+fn join_stage<A, B>(
+    worker: std::thread::ScopedJoinHandle<'_, Result<B, String>>,
+    failure: &'static str,
+    prepare: impl FnOnce() -> Result<A, String>,
+) -> Result<(A, B), String> {
+    let local = prepare();
+    let other = worker.join().map_err(|_| failure.to_owned());
+    Ok((local?, other??))
+}
+
 impl IslandStart {
     pub(crate) fn begin(o: &LaunchOptions, graphics: GraphicsSettings) -> Self {
         let began = Instant::now();
@@ -77,13 +97,7 @@ impl IslandStart {
             .as_ref()
             .map(|s| (s.view, Some(s.progress)))
             .unwrap_or((crate::render::OUT, None));
-        let active = || {
-            if progress.is_some_and(|s| s.stopped.load(std::sync::atomic::Ordering::Acquire)) {
-                Err(String::from("window closed during startup"))
-            } else {
-                Ok(())
-            }
-        };
+        let active = || check_window(progress);
         let stage = |message| {
             if let Some(p) = progress {
                 p.stage(message);
@@ -101,14 +115,13 @@ impl IslandStart {
                 .name("island-pipelines".into())
                 .stack_size(8 << 20)
                 .spawn_scoped(s, || {
-                    IslandPipelines::compile_for_view(&device, &queue, &layout, Some(view))
+                    active()?;
+                    Ok(IslandPipelines::compile_for_view(&device, &queue, &layout, Some(view)))
                 })
                 .map_err(|e| format!("pipeline worker: {e}"))?;
-            let assets = Scene::assets(&o.level, &layout);
-            Ok::<_, String>((
-                assets,
-                shaders.join().map_err(|_| "pipeline preparation failed")?,
-            ))
+            join_stage(shaders, "pipeline preparation failed", || {
+                Scene::assets_checked(&o.level, &layout, &active)
+            })
         })?;
         active()?;
         let mut scene = assets.with_layout(layout);
@@ -119,6 +132,7 @@ impl IslandStart {
 
         // Register from the full post-extraction instance set before the
         // game observes it. No GPU draw buffers are needed in the simulation.
+        active()?;
         IslandWorld::register_props(&scene.content.instanced);
         let released = upload_bytes(&scene);
         let upload = scene.take_upload();
@@ -133,28 +147,31 @@ impl IslandStart {
                 .name("island-upload".into())
                 .stack_size(8 << 20)
                 .spawn_scoped(s, move || {
-                    let renderer = Renderer::try_with_stream(
+                    let renderer = Renderer::try_with_stream_checked(
                         device,
                         queue,
                         upload.into_draw_inputs(ground),
                         graphics,
                         materials,
                         prepared,
+                        &active,
                     )?;
                     Ok::<_, String>((renderer, began.elapsed().as_secs_f64() * 1000.))
                 })
                 .map_err(|e| format!("upload worker: {e}"))?;
-            // Keep the handoff cancellable until the first outfit is ready.
-            // Do not start a crowd or fauna workers for a closed window.
-            let hero = hero.map(|job| job.finish(active)).transpose()?;
-            active()?;
-            // Build gameplay and its colliders alongside the upload.
-            stage("Setting up gameplay");
-            let mut game = island_game_with_hero(scene.clone(), o, hero);
-            active()?;
-            stage("Finishing graphics");
-            Renderer::prepare_overlays_on(&overlay_device, &overlay_queue, &mut game.overlays());
-            Ok::<_, String>((game, gpu.join().map_err(|_| "island GPU upload failed")??))
+            join_stage(gpu, "island GPU upload failed", || {
+                // Keep the handoff cancellable until the first outfit is ready.
+                // Do not start crowd or fauna workers for a closed window.
+                let hero = hero.map(|job| job.finish(active)).transpose()?;
+                active()?;
+                // Build gameplay and its colliders alongside the upload.
+                stage("Setting up gameplay");
+                let mut game = island_game_with_hero(scene.clone(), o, hero);
+                active()?;
+                stage("Finishing graphics");
+                Renderer::prepare_overlays_on(&overlay_device, &overlay_queue, &mut game.overlays());
+                Ok(game)
+            })
         })?;
         active()?;
         let colliders = IslandWorld::new(&scene.layout).collider_counts();
@@ -193,6 +210,32 @@ fn upload_bytes(scene: &Scene) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_stage_joins_worker_before_returning() {
+        let progress = crate::play::app::WindowProgress::default();
+        let (release, next_pass) = std::sync::mpsc::channel();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            let window = Some(&progress);
+            let worker = s.spawn(move || {
+                next_pass.recv().unwrap();
+                let state = check_window(window);
+                done.send(state.clone()).unwrap();
+                state
+            });
+            let result = join_stage(worker, "worker failed", || {
+                check_window(window)?;
+                progress.stopped.store(true, std::sync::atomic::Ordering::Release);
+                release.send(()).unwrap();
+                check_window(window)
+            });
+            let closed = String::from("window closed during startup");
+            assert_eq!(result, Err(closed.clone()));
+            assert_eq!(finished.try_recv(), Ok(Err(closed)));
+            assert!(check_window(None).is_ok());
+        });
+    }
 
     #[test]
     fn hero_job_respects_project_plugins() {

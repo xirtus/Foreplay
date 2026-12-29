@@ -110,6 +110,11 @@ impl Scene {
     }
 
     pub(crate) fn assets(level: &str, layout: &Layout) -> IslandAssets {
+        Self::assets_checked(level, layout, &|| Ok(())).expect("unconditional scene build")
+    }
+
+    pub(crate) fn assets_checked(level: &str, layout: &Layout, active: &dyn Fn() -> Result<(), String>) -> Result<IslandAssets, String> {
+        active()?;
         let t = std::time::Instant::now();
         let mut pieces = assembly::Assembly::default();
         let city = city::City::new(level, layout);
@@ -141,6 +146,9 @@ impl Scene {
         });
         crate::riviera::release_unused();
         crate::load_log::note(&format!("[scene] all parts {:?}", t.elapsed()));
+        // All district jobs have joined. Release their lighting pages even
+        // when we skip the remaining terrain, atlas and rail work.
+        active().inspect_err(|_| crate::light_book::save())?;
 
         // Once the district builders have released their prototypes, overlap the independent
         // terrain, rail and atlas passes. Keep the same mesh order whichever finishes first.
@@ -164,6 +172,7 @@ impl Scene {
         );
         crate::light_book::save();
         crate::riviera::release_unused();
+        active()?;
         pieces.solid(cliff);
         pieces.solid(crate::ledge::mesh(&layout.shelves));
         pieces.solid(crate::skatepark::mesh(layout));
@@ -178,6 +187,7 @@ impl Scene {
         }
         crate::railway::clear(layout, &mut pieces.instanced);
         pieces.push(railway);
+        active()?;
         let merging = std::time::Instant::now();
         let content = pieces.finish();
         crate::load_log::note(&format!("[scene] ordered mesh merge {:?}", merging.elapsed()));
@@ -190,7 +200,7 @@ impl Scene {
             content.instanced.len(),
             inst
         ));
-        IslandAssets { content, roads, inland_water, atlas }
+        Ok(IslandAssets { content, roads, inland_water, atlas })
     }
 
     /// Only what stands within `r` metres of `at`; the land stays, and with it its roads and the
