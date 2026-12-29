@@ -44,6 +44,22 @@ character once an approved character asset is available. Do not silently
 replace a Hyper, Fernbank or Persona asset with a different roster to make a
 test pass.
 
+## Island player startup
+
+For games using `persona-people`, start
+[`StartupHero`](../../crates/foreplay-showcase/src/play/hero/startup.rs)
+when launch graphics resolve. The worker fits the requested player with the
+same Genny body, hair, skin and sewn outfit used in play. Island construction
+takes the finished character once, before starting the crowd. Runtime
+wardrobe changes continue through [the existing clothing worker](../../crates/foreplay-showcase/src/play/wardrobe.rs).
+
+The native `foreplay.island.hero/1` record distinguishes elapsed worker time
+(`ready_ms`) from the time the game actually waited (`wait_ms`). These times
+can overlap. On a fresh cache expect `outfit_cache` to be `cooked`, then
+`hit` for the same body and outfit. Verify `clothed` in
+`foreplay.island.start/1` and inspect the opening frame. An explicit
+`FP_SEWN=0` disables garment simulation for diagnostics.
+
 ## Meshy workflow
 
 1. Find an existing approved roster entry before generating another asset.

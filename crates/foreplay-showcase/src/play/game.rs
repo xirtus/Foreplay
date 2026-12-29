@@ -22,7 +22,7 @@ use super::drive::react::DriveReact;
 use super::drive::Garage;
 use super::smash::Smash;
 use super::ragdoll::{fall_damage, landing_knocks_down, Hit, Physique, Zone};
-use super::hero::{Held, Hero};
+use super::hero::{Held, Hero, StartupHero};
 use super::rpg::{Rpg, Unlock};
 use super::screen::*;
 use super::skate::{SkateControls, SkateEvent, SkateSession};
@@ -565,9 +565,12 @@ impl IslandGame {
     }
 
     pub fn use_persona_people(&mut self) {
-        self.hero.use_person(super::people::PLAYER);
-        // Give the player the first fitting slot before the crowd queues.
-        self.hero.finish_startup_body();
+        // Callers constructing a game directly may not have had a chance to
+        // start the player alongside scene generation.
+        if self.hero.person.is_none() {
+            self.hero.use_person(super::people::PLAYER);
+            self.hero.finish_startup_body();
+        }
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }
@@ -577,6 +580,10 @@ impl IslandGame {
     }
 
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
+        Self::with_startup_hero(scene, spawn, None)
+    }
+
+    pub(crate) fn with_startup_hero(scene: Arc<Scene>, spawn: &str, startup: Option<StartupHero>) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
         // `parts:denim,tweed` and `parts_crash:..` name the cars
         let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
@@ -846,7 +853,7 @@ impl IslandGame {
         }
         let mut me = Self {
             avatar,
-            hero: Hero::andreas(),
+            hero: startup.map_or_else(Hero::andreas, StartupHero::finish),
             garage,
             driving,
             skate,

@@ -39,6 +39,9 @@ pub mod rig;
 pub mod sdf;
 pub mod skin;
 pub mod swimming;
+mod startup;
+
+pub(crate) use startup::StartupHero;
 
 use foreplay_gameplay::vehicle::seat::Cockpit;
 use crate::mesh::Mesh;
@@ -101,9 +104,9 @@ pub struct Hero {
     pub person: Option<person::PersonBody>,
     /// The air, rain and water around the hero, for their living skin.
     pub around: foreplay_skin::Surroundings,
-    person_rx: Option<std::sync::mpsc::Receiver<(person::PersonBody, rig::Skeleton)>>,
+    person_rx: Option<std::sync::mpsc::Receiver<startup::Fitted>>,
     /// Clothes on their way, and what keeps them coming ([`super::wardrobe::keep_dressed`]).
-    clothes_rx: Option<(std::sync::mpsc::Receiver<super::people::Clothed>, Arc<()>)>,
+    clothes_rx: Option<startup::Changes>,
 }
 
 impl std::fmt::Debug for Hero {
@@ -233,51 +236,12 @@ impl Hero {
         self.learned_rx = Some(learned::Learned::spawn(style));
     }
 
-    /// Someone from Persona's cast as the body, from the moment they are built
-    /// (well under a second on a worker thread), and then in their clothes.
+    /// A live cast change remains asynchronous. The player arrives with a
+    /// fitted outfit, while the other characters can change clothes later.
     pub fn use_person(&mut self, name: &'static str) {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (put, clothes) = std::sync::mpsc::channel();
-        let waits = Arc::new(());
-        let wanted = Arc::downgrade(&waits);
-        std::thread::Builder::new()
-            .name("hero-person".into())
-            .spawn(move || {
-                if let Some(mut b) = crate::play::people::GamePerson::named_in(name, crate::play::people::HAIR, |o| super::wardrobe::painted(name, o)).and_then(person::PersonBody::new) {
-                    b.0.body.wrinkle(1);
-                    b.0.body.skin = Some(crate::play::skin::GameSkin::new(&b.0.body.person));
-                    b.0.body.flesh = Some(crate::play::flesh::GameFlesh::new(&b.0.body.person));
-                    let of = b.0.body.fitting();
-                    // Publish the player and the first fitted outfit together. Skin
-                    // shading can hide painted colours while a garment is hanging.
-                    let mut dressed = None;
-                    if name == super::people::PLAYER && !cfg!(test)
-                        && !std::env::var("FP_SEWN").is_ok_and(|v| v == "0")
-                    {
-                        let set = super::wardrobe::chosen();
-                        let Some(first) = super::wardrobe::clothes(name, name, &of, &|| wanted.strong_count() > 0) else {
-                            eprintln!("[hero] initial fitting failed, retaining the original character");
-                            return;
-                        };
-                        b.0.body.change_into(first);
-                        dressed = Some(set);
-                    }
-                    // Without a game to see them in, nobody needs clothes.
-                    if tx.send(b).is_ok() && !cfg!(test) {
-                        if let Some(set) = dressed {
-                            if std::env::var_os("FP_WAIT_MODELS").is_some() { return; }
-                            while super::wardrobe::chosen() == set {
-                                if wanted.strong_count() == 0 { return; }
-                                std::thread::sleep(std::time::Duration::from_millis(200));
-                            }
-                        }
-                        super::wardrobe::keep_dressed(&[((), name, name.to_string(), of)], &|| wanted.strong_count() > 0, |(), c| put.send(c).is_ok());
-                    }
-                }
-            })
-            .ok();
-        self.person_rx = Some(rx);
-        self.clothes_rx = Some((clothes, waits));
+        let next = StartupHero::spawn(name, super::wardrobe::chosen());
+        self.person_rx = Some(next.body);
+        self.clothes_rx = Some(next.changes);
     }
 
     /// A person ready made, walking on `moves` (other fighters than the player).
@@ -392,7 +356,7 @@ impl Hero {
     pub(crate) fn finish_startup_body(&mut self) -> bool {
         if let Some(rx) = self.person_rx.take() {
             match rx.recv() {
-                Ok((body, sk)) => self.install_person(body, sk),
+                Ok(fitted) => self.install_person(fitted.body, fitted.sk),
                 Err(_) => eprintln!("[launch] Genny body unavailable, keeping the original hero"),
             }
         }
@@ -412,10 +376,11 @@ impl Hero {
 
     /// Bodies and motions that finished building move in.
     fn move_in(&mut self) {
-        if let Some((body, sk)) = self.person_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.install_person(body, sk);
+        if let Some(fitted) = self.person_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.install_person(fitted.body, fitted.sk);
         }
-        if let Some(p) = &mut self.person
+        if self.person_rx.is_none()
+            && let Some(p) = &mut self.person
             && !p.body.keeps_on
             && let Some((rx, _)) = &self.clothes_rx
         {
