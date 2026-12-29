@@ -90,14 +90,19 @@ class StartupChecks(unittest.TestCase):
             args = Namespace(output=root / "pair", reference_player=root / "a", player=root / "b",
                              project=root, warm=2, window=True, baseline=None)
             overrides = {key: "1" for key in (*bench.OVERRIDES, "FP_NEAR", "FP_SETTINGS")}
-            with patch.dict(bench.os.environ, overrides), patch.object(bench, "timed_run", fake_launch):
-                bench.benchmark(args)
-            self.assertEqual("".join(k for k, _ in calls), "abbaab")
-            self.assertEqual(len(set(calls)), 2)
-            self.assertNotEqual(calls[0][1], calls[1][1])
-            report = json.loads((root / "pair/candidate/receipt.json").read_text())
-            self.assertTrue(report["passed"])
-            self.assertEqual(report["speedup"], {"cold": 2, "warm_median": 2})
+            for first, order in [(False, "abbaab"), (True, "baabba")]:
+                calls.clear()
+                args.output = root / order
+                args.candidate_first = first
+                with patch.dict(bench.os.environ, overrides), patch.object(bench, "timed_run", fake_launch):
+                    bench.benchmark(args)
+                self.assertEqual("".join(k for k, _ in calls), order)
+                self.assertEqual(len(set(calls)), 2)
+                self.assertNotEqual(calls[0][1], calls[1][1])
+                report = json.loads((args.output / "candidate/receipt.json").read_text())
+                self.assertTrue(report["passed"])
+                self.assertEqual(report["speedup"], {"cold": 2, "warm_median": 2})
+                self.assertEqual(report["cold_order"][0], "candidate" if first else "reference")
 
     def test_reuse_requires_the_same_static_products_and_fitting(self):
         def part(name, action, size=11):

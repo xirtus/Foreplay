@@ -99,6 +99,8 @@ On busy development machines, pass `--reference-player /path/to/old-player`
 instead of `--baseline`. The runner alternates reference and candidate
 processes with two isolated game caches, records system load where
 available and checks the old geometry and graphics for each new run.
+Run the same command in another empty output directory with
+`--candidate-first` to balance which build gets the first cold start.
 The `--window` form requires both players to have the same probe.
 
 * The scripted endpoint measures process start through the first saved

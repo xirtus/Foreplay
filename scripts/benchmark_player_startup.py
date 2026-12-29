@@ -227,7 +227,7 @@ def series(args, out, player, base):
         if i:
             compare(report["runs"]["cold"], run)
             run["reuse"] = verify_reuse(report["runs"]["cold"], run)
-        if base:
+        if base and base["passed"]:
             compare(base["runs"]["cold"], run)
         yield report
     times = [run["at_ms"][endpoint] for run in report["runs"].values()]
@@ -245,6 +245,7 @@ def series(args, out, player, base):
 def benchmark(args):
     out = args.output.resolve()
     if not args.reference_player:
+        check(not args.candidate_first, "--candidate-first requires --reference-player")
         base = json.loads(args.baseline.read_text()) if args.baseline else None
         if base:
             check(base["passed"], "baseline did not finish")
@@ -258,11 +259,16 @@ def benchmark(args):
     reference = series(args, out / "reference", args.reference_player.resolve(), None)
     base = next(reference)
     candidate = series(args, out / "candidate", args.player.resolve(), base)
-    next(candidate)
+    current = next(candidate)
+    for report in (base, current):
+        report["cold_order"] = ["candidate", "reference"] if args.candidate_first else ["reference", "candidate"]
     for i in range(args.warm + 1):
-        first, second = (candidate, reference) if i % 2 else (reference, candidate)
+        reverse = args.candidate_first != bool(i % 2)
+        first, second = (candidate, reference) if reverse else (reference, candidate)
         next(first)
         next(second)
+        label = "cold" if i == 0 else f"warm-{i}"
+        compare(base["runs"][label], current["runs"][label])
     # Finalize the reference before calculating speedups for the candidate.
     for runs in (reference, candidate):
         for _ in runs:
@@ -276,6 +282,7 @@ if __name__ == "__main__":
     cli.add_argument("--player", required=True, type=Path)
     cli.add_argument("--window", action="store_true", help="Open and exit after the first native present")
     cli.add_argument("--warm", type=int, default=2)
+    cli.add_argument("--candidate-first", action="store_true", help="Reverse the order for a second paired series")
     control = cli.add_mutually_exclusive_group()
     control.add_argument("--reference-player", type=Path, help="Alternate two builds with isolated caches")
     control.add_argument("--baseline", type=Path, help="Matching receipt.json from an earlier build")
