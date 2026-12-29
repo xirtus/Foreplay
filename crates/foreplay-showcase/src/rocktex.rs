@@ -13,6 +13,10 @@
 //! Albedo array: sRGB rgb + a = 1. Data array: rg = GL normal xy (0..1),
 //! b = roughness, a = ambient occlusion.
 
+mod mipmaps;
+pub(crate) use mipmaps::mip_chain;
+pub use mipmaps::mips;
+
 use crate::mesh::Rng;
 use image::{Rgba, RgbaImage};
 
@@ -234,33 +238,6 @@ fn pack_data(nor: &RgbaImage, rough: &RgbaImage, diff: &RgbaImage) -> RgbaImage 
     for (k, (p, (q, (l, b)))) in nor.pixels().zip(rough.pixels().zip(lum.iter().zip(bl.iter()))).enumerate() {
         let ao = (1.0 + (l - b) / 255.0 * 1.4).clamp(0.5, 1.0);
         out.put_pixel((k % n) as u32, (k / n) as u32, Rgba([p[0], p[1], q[0], (ao * 255.0) as u8]));
-    }
-    out
-}
-
-/// Full mip chain of a wrapping RGBA8 image (box filter; `srgb` averages in linear).
-pub fn mips(img: &RgbaImage, srgb: bool) -> Vec<RgbaImage> {
-    let lin = |v: u8| if srgb { (v as f32 / 255.0).powf(2.2) } else { v as f32 / 255.0 };
-    let enc = |v: f32| ((if srgb { v.max(0.0).powf(1.0 / 2.2) } else { v }) * 255.0).round().clamp(0.0, 255.0) as u8;
-    let mut out = vec![img.clone()];
-    while out.last().unwrap().width() > 1 {
-        let cur = out.last().unwrap();
-        let (w, h) = (cur.width() / 2, cur.height() / 2);
-        let mut next = RgbaImage::new(w.max(1), h.max(1));
-        for y in 0..h.max(1) {
-            for x in 0..w.max(1) {
-                let mut acc = [0.0f32; 4];
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let p = cur.get_pixel((x * 2 + dx).min(cur.width() - 1), (y * 2 + dy).min(cur.height() - 1));
-                    for k in 0..3 {
-                        acc[k] += lin(p[k]);
-                    }
-                    acc[3] += p[3] as f32 / 255.0;
-                }
-                next.put_pixel(x, y, Rgba([enc(acc[0] / 4.0), enc(acc[1] / 4.0), enc(acc[2] / 4.0), ((acc[3] / 4.0) * 255.0).round() as u8]));
-            }
-        }
-        out.push(next);
     }
     out
 }

@@ -43,7 +43,7 @@ use super::voices::{VoiceCast, help_cry, pain_cry, Heard, Lines, SpeechIntent, V
 use super::{DynDraw, TexturedDraw};
 use crate::layout::{Layout, RoadKind};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use foreplay_people::{FaceMuscles, MotionLibrary, Mover, Partner, Person, PersonRecipe, Style};
+use foreplay_people::{FaceMuscles, Mover, Partner, Person, PersonRecipe, Style};
 use foreplay_eris::cast::{Deed, Social, Who};
 use foreplay_eris::inner::Feels;
 use foreplay_eris::living::land::PlaceId;
@@ -277,8 +277,8 @@ pub struct Crowd {
     heroes: Vec<Option<Hero>>,
     lods: Vec<Option<Lod>>,
     rx: Option<mpsc::Receiver<(usize, Hero)>>,
-    nav: NavGraph,
-    places: Places,
+    nav: Arc<NavGraph>,
+    places: Arc<Places>,
     frame: u64,
     /// What there is to use in town.
     pub stands: Stands,
@@ -560,8 +560,10 @@ pub(super) fn stranger(seed: u64) -> Option<Person> {
 impl Crowd {
     /// `with_bodies = false` simulates only (tests).
     pub fn new(lay: &Layout, world: &dyn WorldQuery, with_bodies: bool) -> Self {
-        let nav = NavGraph::build(lay);
-        let places = Places::new(lay);
+        Self::with_routes(lay, world, with_bodies, (Arc::new(NavGraph::build(lay)), Arc::new(Places::new(lay))))
+    }
+
+    pub(super) fn with_routes(lay: &Layout, world: &dyn WorldQuery, with_bodies: bool, (nav, places): super::rpg::TownRoutes) -> Self {
         let defs = roster();
         let mut stands = Stands::in_town(&places, world, &streets(lay), &crate::town::plaza_furniture(lay));
         // Register the plaza's stone benches and café tables with parametric knacks and Eris pulls
@@ -1039,6 +1041,13 @@ impl Crowd {
     /// townsfolk models. Bodies build on a worker thread (~0.1 s each), and then
     /// their clothes.
     pub fn use_persona_people(&mut self, seed: u64) {
+        // Direct callers can switch after creating an ordinary crowd. Drop
+        // the old queue so FP_WAIT_MODELS cannot wait on hidden characters
+        // and no cached GLB or SDF pose can outlive its actor.
+        if self.rx.take().is_some() {
+            self.heroes.iter_mut().for_each(|h| *h = None);
+            self.lods.iter_mut().for_each(|l| *l = None);
+        }
         let n = self.walkers.len();
         self.people = (0..n).map(|_| None).collect();
         if let Some(b) = &mut self.stands.band {
@@ -1051,7 +1060,7 @@ impl Crowd {
             .spawn(move || {
                 let mut undressed = Vec::new();
                 // A few ways of walking, shared between people.
-                let styles = [Style::default(), Style::confident(), Style::relaxed()].map(|s| MotionLibrary::own(&s));
+                let styles = [Style::default(), Style::confident(), Style::relaxed()].map(|s| super::people::shared_motion(&s));
                 tx.send((0, Comes::Moves(styles[1].database()))).ok();
                 for i in 0..n {
                     let body = match TOWN.get(i) {
@@ -1072,13 +1081,20 @@ impl Crowd {
                 if cfg!(test) {
                     return;
                 }
-                for (i, name) in TOWN.iter().enumerate().take(n) {
-                    let more = GamePerson::named_in(name, HAIR, |o| wardrobe::painted(name, o));
-                    if let Some(p) = more && tx.send((i, Comes::Hair(Box::new(p.tresses())))).is_err() {
-                        return;
-                    }
-                }
-                wardrobe::keep_dressed(&undressed, &|| waits.strong_count() > 0, |i, c| tx.send((i, Comes::Clothes(Box::new(c)))).is_ok());
+                let wanted = || waits.strong_count() > 0;
+                wardrobe::keep_dressed_with(
+                    &undressed, &wanted,
+                    |i, c| tx.send((i, Comes::Clothes(Box::new(c)))).is_ok(),
+                    || {
+                        for (i, _, _, of) in &undressed {
+                            if !wanted() { return false; }
+                            if let Some(hair) = of.tresses(HAIR) && tx.send((*i, Comes::Hair(Box::new(hair)))).is_err() {
+                                return false;
+                            }
+                        }
+                        true
+                    },
+                );
             })
             .ok();
         self.people_rx = Some(rx);
@@ -2765,6 +2781,20 @@ mod tests {
     use crate::play::world::{test_layout, IslandWorld};
 
     #[test]
+    fn persona_start_retires_the_ordinary_crowd_worker() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut crowd = Crowd::new(lay, &world, true);
+        assert!(crowd.rx.is_some());
+        let walkers = crowd.positions();
+        crowd.use_persona_people(7);
+        assert!(crowd.rx.is_none());
+        assert!(crowd.persona_people());
+        assert_eq!(crowd.positions(), walkers);
+        assert_eq!(crowd.people.len(), crowd.walkers.len());
+    }
+
+    #[test]
     fn walkers_walk_the_town_and_stay_on_the_ground() {
         let lay = test_layout();
         let world = IslandWorld::new(lay);
@@ -3135,7 +3165,7 @@ mod tests {
         // With the pots, lamps and trees of the real game in the way (Fernbank, matching test_layout).
         let scene = crate::scene::Scene::build_level("fernbank-island");
         let lay = &scene.layout;
-        IslandWorld::register_props(&scene.content.instanced);
+        IslandWorld::register_props(lay, &scene.content.instanced);
         let world = IslandWorld::new(lay);
         let mut c = Crowd::new(lay, &world, false);
         c.hour = 11.0;
@@ -3548,7 +3578,7 @@ mod tests {
         let lay = test_layout();
         let world = IslandWorld::new(lay);
         let c = Crowd::new(lay, &world, false);
-        let style = MotionLibrary::own(&Style::default());
+        let style = foreplay_people::MotionLibrary::own(&Style::default());
         let person = GamePerson::named_in(TOWN[0], FAR_HAIR, |o| wardrobe::painted(TOWN[0], o)).expect("named person");
         let mover = Mover::new(&style, &person.person, [0.0; 3], 0.0).expect("mover");
         let hands = Hands::new(&person, 5);

@@ -692,7 +692,7 @@ mod tests {
         // With the pots, lamps and trees of the real game in the way (Fernbank, matching test_layout).
         let scene = crate::scene::Scene::build_level("fernbank-island");
         let lay = &scene.layout;
-        IslandWorld::register_props(&scene.content.instanced);
+        IslandWorld::register_props(lay, &scene.content.instanced);
         let world = IslandWorld::new(lay);
         let mut c = Crowd::new(lay, &world, false);
         c.hour = 6.0;

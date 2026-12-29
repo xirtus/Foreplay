@@ -64,6 +64,11 @@ cargo build --release --locked -p foreplay-kit -p foreplay-harness -p foreplay-e
 python3 scripts/verify_game_starters.py assets-local/starter-review --bin-dir "${CARGO_TARGET_DIR:-target}/release"
 ```
 
+For [cold and warm startup checks](ai/ISLAND_STARTUP.md), keep the project and
+its graphics settings fixed across builds. The native player caches derived
+geometry, vegetation and material data locally and regenerates stale entries.
+The game needs no cache files in its project directory.
+
 ## Choose the gameplay code to reuse
 
 | Capability | Current Foreplay entry point | Path to the combined starter |

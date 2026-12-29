@@ -84,6 +84,8 @@ pub mod jiggle_modal_gpu;
 #[cfg(feature = "gpu")]
 pub mod muscles_gpu;
 #[cfg(feature = "gpu")]
+pub mod cloth_lod_gpu;
+#[cfg(feature = "gpu")]
 pub mod nedo_gpu;
 pub mod lands;
 pub mod life;
@@ -118,7 +120,10 @@ pub mod scan_face;
 pub mod scan_feature;
 
 pub use attire::Attire;
-pub use body_layers::{BodyLayers, Bone, FatPad, Muscle};
+pub use body_layers::{
+    BodyArchetype, BodyLayers, Bone, FatPad, Muscle, SOFT_TISSUE_REGIONS, SoftTissueProfile,
+    SoftTissueRegion, SoftTissueRegionControl,
+};
 pub use body_shape::{BodyArea, BodyDetail, BodyShape, BodyTape};
 pub use body_types::{BODY_TYPES, BodyType, body_type};
 pub use face::{Expression, FaceMuscles};
@@ -128,7 +133,9 @@ pub use flesh_gpu::{ResidentFleshBatchGpu, ResidentFrame};
 #[cfg(feature = "gpu")]
 pub use muscles_gpu::MovingMusclesBatchGpu;
 #[cfg(feature = "gpu")]
-pub use nedo_gpu::{NedoClothBatchGpu, NedoNetGpu};
+pub use cloth_lod_gpu::CrowdClothLodBatchGpu;
+#[cfg(feature = "gpu")]
+pub use nedo_gpu::{NedoClothBatchGpu, NedoGemmPrecision, NedoNetGpu};
 pub use foreplay_anatomy::pose::{PoseSpec, Side};
 pub use foreplay_motion::own::Style;
 pub use inner_body::{
@@ -150,7 +157,7 @@ pub use musician::{Held, Musician};
 pub use together::Partner;
 pub use using::User;
 pub use vessels::{Vessel, surface_veins, vessels as limb_vessels};
-pub use muscles::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, MuscleState};
+pub use muscles::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, MuscleState, VoluntaryFlex};
 pub use inner_rig::{InnerRig, fit_stance};
 pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};

@@ -23,6 +23,7 @@
     "crates/foreplay-showcase/src/groundtex.rs",
     "crates/foreplay-showcase/src/walltex.rs",
     "crates/foreplay-showcase/src/rocktex.rs",
+    "crates/foreplay-showcase/src/rocktex/mipmaps.rs",
     "crates/foreplay-showcase/src/views.rs",
     "crates/foreplay-showcase/src/wild.rs",
     "crates/foreplay-showcase/src/ledge.rs",
@@ -33,7 +34,17 @@
     "crates/foreplay-showcase/src/play/birds.rs",
     "crates/foreplay-showcase/src/play/beasts.rs",
     "crates/foreplay-showcase/src/play/screen.rs",
-    "crates/foreplay-showcase/src/play/parked.rs"
+    "crates/foreplay-showcase/src/play/parked.rs",
+    "crates/foreplay-showcase/build.rs",
+    "crates/foreplay-showcase/src/lib.rs",
+    "crates/foreplay-showcase/src/layout/fields.rs",
+    "crates/foreplay-showcase/src/cave.rs",
+    "crates/foreplay-showcase/src/cave/file.rs",
+    "crates/foreplay-showcase/src/cooked.rs",
+    "crates/foreplay-showcase/src/light_book.rs",
+    "crates/foreplay-showcase/src/scene/assembly.rs",
+    "crates/foreplay-showcase/src/scene/city.rs",
+    "crates/foreplay-showcase/src/vegetation/cache.rs"
   ],
   "entry": [
     "Scene",
@@ -48,7 +59,9 @@
     "level"
   ],
   "license": "GPL-3.0-only",
-  "docs": [],
+  "docs": [
+    "docs/ai/ISLAND_STARTUP.md"
+  ],
   "repo": "",
   "notes": "The sandbox template starts here. More levels register in foreplay_showcase::launch::LEVELS."
 }

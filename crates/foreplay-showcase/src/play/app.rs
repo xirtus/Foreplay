@@ -282,19 +282,105 @@ impl Default for WindowConfig {
 }
 
 #[cfg(not(target_os = "hermit"))]
-struct Gpu {
+struct Gpu<R = Renderer> {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     /// Non-sRGB view format the grade writes (may differ from `config.format`).
     view_format: wgpu::TextureFormat,
-    renderer: Renderer,
+    renderer: R,
 }
 
 #[cfg(not(target_os = "hermit"))]
+type WindowDevice = (wgpu::Device, wgpu::Queue, wgpu::TextureFormat);
+
+/// Per-launch state shared between the event loop and the cook.
+/// Jobs in other windows and offscreen sessions never share this status.
+#[derive(Default)]
+pub(crate) struct WindowProgress {
+    stopped: std::sync::atomic::AtomicBool,
+    phase: std::sync::Mutex<&'static str>,
+}
+
+impl WindowProgress {
+    #[cfg(any(test, not(target_os = "hermit")))]
+    pub(crate) fn cancel(&self) {
+        self.stopped.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn cancelled(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn stage(&self, message: &'static str) {
+        *self.phase.lock().unwrap_or_else(|e| e.into_inner()) = message;
+    }
+}
+
+/// Own both sides of the startup lifetime. On a failed adapter request or
+/// early quit, release the waiting cook and join it before returning to the
+/// host. Leaving it detached can keep an entire island and device resident.
+#[cfg(not(target_os = "hermit"))]
+struct WindowCook<T> {
+    device: Option<std::sync::mpsc::SyncSender<WindowDevice>>,
+    progress: Arc<WindowProgress>,
+    worker: Option<std::thread::JoinHandle<T>>,
+}
+
+#[cfg(not(target_os = "hermit"))]
+impl<T> WindowCook<T> {
+    fn start(
+        open: impl FnOnce(std::sync::mpsc::Receiver<WindowDevice>, &WindowProgress) -> T + Send + 'static,
+    ) -> Result<Self, String>
+    where T: Send + 'static {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let progress = Arc::new(WindowProgress::default());
+        let flag = progress.clone();
+        let worker = std::thread::Builder::new().name("island-start".into()).stack_size(16 << 20)
+            .spawn(move || open(rx, &flag)).map_err(|e| format!("game startup: {e}"))?;
+        Ok(Self { device: Some(tx), progress, worker: Some(worker) })
+    }
+
+    fn is_finished(&self) -> bool {
+        self.worker.as_ref().is_none_or(|w| w.is_finished())
+    }
+
+    fn join(mut self) -> std::thread::Result<T> {
+        self.worker.take().expect("pending startup").join()
+    }
+}
+
+#[cfg(not(target_os = "hermit"))]
+impl<T> Drop for WindowCook<T> {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            self.progress.cancel();
+            drop(self.device.take());
+            let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(not(target_os = "hermit"))]
+enum Opening<G> {
+    Ready(Box<(Renderer, G)>),
+    Worker(WindowCook<Result<(Renderer, G), String>>),
+}
+
+#[cfg(not(target_os = "hermit"))]
+type OpenGame<G> = Box<dyn FnOnce(wgpu::Device, wgpu::Queue, wgpu::TextureFormat) -> Result<Opening<G>, String>>;
+
+#[cfg(target_os = "macos")]
+mod launch_macos;
+
+#[cfg(not(target_os = "hermit"))]
 struct LiveApp<G: Game> {
-    scene: Arc<Scene>,
-    game: G,
+    open: Option<OpenGame<G>>,
+    opening: Option<Gpu<Opening<G>>>,
+    #[cfg(target_os = "macos")]
+    launch: Option<launch_macos::Launch>,
+    game: Option<G>,
+    probe: bool,
     cfg: WindowConfig,
     gpu: Option<Gpu>,
     input: InputState,
@@ -308,11 +394,34 @@ struct LiveApp<G: Game> {
     error: Option<String>,
 }
 
+/// An unhidden surface can need a retry. Keep the clock, input and poses
+/// untouched until there is a drawable for time zero. Subsequent frames
+/// still acquire after CPU preparation to keep that work off the GPU wait.
+#[cfg(not(target_os = "hermit"))]
+fn begin_redraw<T>(last: &mut Option<Instant>, now: Instant, acquire: impl FnOnce() -> Option<T>) -> Option<(f64, Option<T>)> {
+    let first = if last.is_none() { Some(acquire()?) } else { None };
+    let dt = last.replace(now).map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(0.0).min(0.25);
+    Some((dt, first))
+}
+
+/// Metal can decline the first drawable while the window is obscured.
+/// Bound retries even if a platform silently skips a redraw request.
+#[cfg(not(target_os = "hermit"))]
+fn first_request_deadline(flow: ControlFlow, now: Instant) -> Option<Instant> {
+    if matches!(flow, ControlFlow::WaitUntil(next) if next > now) {
+        return None;
+    }
+    Some(now + std::time::Duration::from_millis(50))
+}
+
 #[cfg(not(target_os = "hermit"))]
 impl<G: Game> LiveApp<G> {
     fn grab(&mut self, on: bool) {
         let Some(g) = &self.gpu else { return };
         if on {
+            // A background launch may finish after the user changed apps.
+            // Never lock a cursor outside the focused game or during a probe.
+            if self.probe || !g.window.has_focus() { return; }
             let ok = g.window.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| g.window.set_cursor_grab(CursorGrabMode::Confined)).is_ok();
             g.window.set_cursor_visible(!ok);
             self.grabbed = ok;
@@ -324,16 +433,27 @@ impl<G: Game> LiveApp<G> {
         }
     }
 
-    fn redraw(&mut self) {
-        let now = Instant::now();
-        let frame_dt = self.last.map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(0.0).min(0.25);
-        self.last = Some(now);
+    fn redraw(&mut self, el: &ActiveEventLoop) {
+        let Some(game) = &mut self.game else { return };
+        let Some(g) = &mut self.gpu else { return };
+        let acquire = || match g.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
+            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                g.surface.configure(&g.renderer.device, &g.config);
+                None
+            }
+            _ => None,
+        };
+        let Some((frame_dt, first)) = begin_redraw(&mut self.last, Instant::now(), &acquire) else { return };
+        if first.is_some() {
+            el.set_control_flow(ControlFlow::Poll);
+        }
         self.acc += frame_dt;
         let mut ticks = 0;
         while self.acc >= TICK && ticks < MAX_TICKS_PER_FRAME {
             let input = self.input.take_tick();
             self.t += TICK;
-            self.game.step_120hz(&input, self.t as f32);
+            game.step_120hz(&input, self.t as f32);
             self.acc -= TICK;
             ticks += 1;
         }
@@ -350,24 +470,30 @@ impl<G: Game> LiveApp<G> {
             Some(_) => self.dynres.scale,
             None => self.cfg.render_scale,
         };
-        self.game.frame_stats(self.fps_ema, ms, scale);
-        let mut frame = self.game.frame(alpha, self.t as f32);
+        game.frame_stats(self.fps_ema, ms, scale);
+        let mut frame = game.frame(alpha, self.t as f32);
         self.input.panel.draw(&mut frame);
-        let Some(g) = &mut self.gpu else { return };
-        let tex = match g.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-                g.surface.configure(&g.renderer.device, &g.config);
-                return;
-            }
-            _ => return,
-        };
+        let Some(tex) = first.or_else(acquire) else { return };
         let view = tex.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(g.view_format), ..Default::default() });
         g.renderer.set_graphics(self.input.panel.settings);
-        let mut overlays = self.game.overlays();
+        let mut overlays = game.overlays();
         g.renderer.render_play(&frame, &mut overlays, &PlayTarget { view: &view, format: g.view_format, width: g.config.width, height: g.config.height, render_scale: scale });
         g.window.pre_present_notify();
         g.renderer.queue.present(tex);
+        // Optional native startup benchmark. Do not capture the pointer or
+        // include steady-state frames, and synchronize only for this probe.
+        if self.probe {
+            match g.renderer.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }) {
+                Ok(_) => eprintln!("{}", serde_json::json!({
+                    "schema": "foreplay.island.first-frame/1", "kind": "present",
+                    "width": g.config.width, "height": g.config.height,
+                    "scale": scale, "triangles": g.renderer.last_tris,
+                })),
+                Err(e) => self.error = Some(format!("first frame completion: {e:?}")),
+            }
+            el.exit();
+            return;
+        }
         self.title_timer += frame_dt as f32;
         if self.title_timer > 0.5 {
             self.title_timer = 0.0;
@@ -379,11 +505,13 @@ impl<G: Game> LiveApp<G> {
 #[cfg(not(target_os = "hermit"))]
 impl<G: Game> ApplicationHandler for LiveApp<G> {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.gpu.is_some() {
+        if self.gpu.is_some() || self.opening.is_some() {
             return;
         }
-        let attrs = WindowAttributes::default().with_title(self.cfg.title.clone()).with_inner_size(winit::dpi::PhysicalSize::new(self.cfg.width, self.cfg.height));
-        let built = (|| -> Result<Gpu, String> {
+        // The surface chooses the real adapter. Do not expose a blank
+        // drawable or capture input while the scene is being prepared.
+        let attrs = WindowAttributes::default().with_visible(false).with_title(self.cfg.title.clone()).with_inner_size(winit::dpi::PhysicalSize::new(self.cfg.width, self.cfg.height));
+        let built = (|| -> Result<Gpu<Opening<G>>, String> {
             let window = Arc::new(el.create_window(attrs).map_err(|e| format!("window: {e}"))?);
             let instance = wgpu::Instance::default();
             let surface = instance.create_surface(window.clone()).map_err(|e| format!("surface: {e}"))?;
@@ -413,19 +541,12 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
                 color_space: wgpu::SurfaceColorSpace::Auto,
             };
             surface.configure(&device, &config);
-            let t = Instant::now();
-            let renderer = Renderer::try_with_device(device, queue, &self.scene, self.input.panel.settings)?;
-            eprintln!("[play] renderer ready {:?}", t.elapsed());
+            let open = self.open.take().ok_or("the game was already opened")?;
+            let renderer = open(device, queue, view_format)?;
             Ok(Gpu { window, surface, config, view_format, renderer })
         })();
         match built {
-            Ok(mut g) => {
-                g.renderer.live_ocean = true;
-                g.renderer.prepare_overlays(&mut self.game.overlays());
-                self.gpu = Some(g);
-                self.grab(true);
-                self.last = None;
-            }
+            Ok(g) => self.opening = Some(g),
             Err(e) => {
                 self.error = Some(e);
                 el.exit();
@@ -441,9 +562,28 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
         }
     }
 
-    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // The auxiliary launch window can send resize/focus/close events
+        // after the game window has taken over. Never route them to play.
+        if self.gpu.as_ref().is_some_and(|g| g.window.id() != id) {
+            return;
+        }
+        if self.gpu.is_none() && !matches!(event, WindowEvent::CloseRequested) {
+            return;
+        }
         match event {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => {
+                if let Some(g) = &self.opening && let Opening::Worker(job) = &g.renderer {
+                    // Keep processing window events until the current batch
+                    // has stopped. Joining here can stall the native UI.
+                    job.progress.cancel();
+                    return;
+                }
+                el.exit();
+            }
+            WindowEvent::Occluded(false) if self.last.is_none() => {
+                el.set_control_flow(ControlFlow::Poll);
+            }
             WindowEvent::Resized(s) => {
                 if let Some(g) = &mut self.gpu {
                     g.config.width = s.width.max(1);
@@ -487,13 +627,68 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
                     }
                 }
             }
-            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::RedrawRequested => self.redraw(el),
             _ => {}
         }
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if el.exiting() { return; }
+        if let Some(g) = &self.opening {
+            if let Opening::Worker(job) = &g.renderer && !job.is_finished() {
+                #[cfg(target_os = "macos")]
+                if let Some(launch) = &mut self.launch {
+                    launch.update(el, &self.cfg.title, &job.progress);
+                }
+                // Keep the native event loop responsive. No frame ticks or
+                // busy polling while the worker is cooking the full scene.
+                el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + std::time::Duration::from_millis(20)));
+                return;
+            }
+            let Gpu { window, surface, mut config, view_format, renderer } = self.opening.take().expect("pending surface");
+            let result = match renderer {
+                Opening::Ready(pair) => Ok(*pair),
+                Opening::Worker(job) if job.progress.cancelled() => {
+                    // The close request wins even if preparation completed
+                    // between the click and this poll. Never open the game.
+                    drop(job.join());
+                    el.exit();
+                    return;
+                }
+                Opening::Worker(job) => job.join().unwrap_or_else(|_| Err("game startup worker failed".into())),
+            };
+            let (mut renderer, game) = match result {
+                Ok(pair) => pair,
+                Err(e) => {
+                    self.error = Some(e);
+                    el.exit();
+                    return;
+                }
+            };
+            // A display or scale change during the cook may have resized the window.
+            let size = window.inner_size();
+            if (config.width, config.height) != (size.width.max(1), size.height.max(1)) {
+                config.width = size.width.max(1);
+                config.height = size.height.max(1);
+                surface.configure(&renderer.device, &config);
+            }
+            renderer.live_ocean = true;
+            self.game = Some(game);
+            window.set_visible(true);
+            self.gpu = Some(Gpu { window, surface, config, view_format, renderer });
+            // A minimized game may have to wait indefinitely for a drawable.
+            // Release both the launch window and its activity on handoff.
+            #[cfg(target_os = "macos")]
+            drop(self.launch.take());
+            if !self.probe { self.grab(true); }
+            self.last = None;
+            el.set_control_flow(ControlFlow::Poll);
+        }
         if let Some(g) = &self.gpu {
+            if self.last.is_none() {
+                let Some(next) = first_request_deadline(el.control_flow(), Instant::now()) else { return };
+                el.set_control_flow(ControlFlow::WaitUntil(next));
+            }
             g.window.request_redraw();
         }
     }
@@ -530,12 +725,51 @@ pub fn run_window<G: Game + 'static>(_scene: Arc<Scene>, _game: G, _cfg: WindowC
 /// settings, a click plays on).
 pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConfig) -> Result<(), String> {
     crate::gpu_skin::enable_from_env();
+    let settings = cfg.graphics;
     let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
+    open_window(el, cfg, move |device, queue, _| {
+        let renderer = Renderer::try_with_device(device, queue, &scene, settings)?;
+        let mut game = game;
+        renderer.prepare_overlays(&mut game.overlays());
+        Ok(Opening::Ready(Box::new((renderer, game))))
+    })
+}
+
+/// The game grows its layout in parallel with native adapter selection.
+/// Surface creation, presentation and input stay on the event loop.
+#[cfg(not(target_os = "hermit"))]
+pub(crate) fn run_window_with<G: Game + Send + 'static>(
+    cfg: WindowConfig,
+    open: impl FnOnce(std::sync::mpsc::Receiver<WindowDevice>, &WindowProgress) -> Result<(Renderer, G), String> + Send + 'static,
+) -> Result<(), String> {
+    crate::gpu_skin::enable_from_env();
+    let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
+    let mut job = WindowCook::start(open)?;
+    open_window(el, cfg, move |device, queue, view| {
+        job.device.take().expect("first surface").send((device, queue, view))
+            .map_err(|_| "game stopped during adapter selection")?;
+        Ok(Opening::Worker(job))
+    })
+}
+
+#[cfg(not(target_os = "hermit"))]
+fn open_window<G: Game + 'static>(
+    el: EventLoop<()>,
+    cfg: WindowConfig,
+    open: impl FnOnce(wgpu::Device, wgpu::Queue, wgpu::TextureFormat) -> Result<Opening<G>, String> + 'static,
+) -> Result<(), String> {
     el.set_control_flow(ControlFlow::Poll);
     let dynres = DynRes::new(cfg.budget_ms.unwrap_or(16.7), cfg.min_scale, cfg.render_scale);
     let mut input = InputState::new();
     input.panel = SettingsPanel::new(cfg.graphics, cfg.graphics_file.clone());
-    let mut app = LiveApp { scene, game, cfg, gpu: None, input, grabbed: false, acc: 0.0, t: 0.0, last: None, dynres, fps_ema: 60.0, title_timer: 0.0, error: None };
+    let probe = std::env::var("FP_STARTUP_PROBE").is_ok_and(|s| s == "1");
+    let mut app = LiveApp {
+        open: Some(Box::new(open)), opening: None, game: None,
+        #[cfg(target_os = "macos")]
+        launch: Some(launch_macos::Launch::begin()),
+        probe, cfg, gpu: None, input, grabbed: false, acc: 0.0, t: 0.0,
+        last: None, dynres, fps_ema: 60.0, title_timer: 0.0, error: None,
+    };
     el.run_app(&mut app).map_err(|e| format!("event loop: {e}"))?;
     match app.error {
         Some(e) => Err(e),
@@ -750,10 +984,16 @@ pub struct ShotReport {
 /// re-warmed for each shot's time (`Renderer::live_ocean = false`).
 /// A shot at t = 0 renders the initial state, or the hour its event names.
 pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScript, dir: &Path, width: u32, height: u32, render_scale: f32) -> Result<Vec<ShotReport>, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     crate::gpu_skin::enable_from_env();
-    renderer.live_ocean = false;
     renderer.prepare_overlays(&mut game.overlays());
+    run_prepared_script(renderer, game, script, dir, width, height, render_scale)
+}
+
+/// IslandStart has already selected skinning and prepared these exact passes
+/// during the static upload. Other games use run_script to prepare them here.
+pub(crate) fn run_prepared_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScript, dir: &Path, width: u32, height: u32, render_scale: f32) -> Result<Vec<ShotReport>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    renderer.live_ocean = false;
     let mut player = ScriptPlayer::new(script);
     let mut out = Vec::new();
     let mut panel = SettingsPanel::new(renderer.graphics(), None);
@@ -860,6 +1100,84 @@ pub fn bench(renderer: &mut Renderer, game: &mut dyn Game, t0: f32, frames: u32,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "hermit"))]
+    #[test]
+    fn first_drawable_retries_at_time_zero_then_acquires_late() {
+        use std::time::Duration;
+        let mut last = None;
+        let start = Instant::now();
+        let ready = start + Duration::from_secs(1);
+        let mut surfaces = [None, None, Some(1), Some(2)].into_iter();
+        let mut acquire = || surfaces.next().expect("one drawable per redraw");
+        for now in [start, start + Duration::from_millis(500)] {
+            assert!(begin_redraw(&mut last, now, &mut acquire).is_none());
+            assert_eq!(last, None);
+        }
+        let (dt, first) = begin_redraw(&mut last, ready, &mut acquire).unwrap();
+        assert_eq!((dt, first.or_else(&mut acquire)), (0.0, Some(1)));
+        assert_eq!(last, Some(ready));
+        let (dt, next) = begin_redraw(&mut last, ready + Duration::from_millis(10), &mut acquire).unwrap();
+        assert_eq!((dt, next), (0.01, None));
+        assert_eq!(next.or_else(acquire), Some(2));
+    }
+
+    #[cfg(not(target_os = "hermit"))]
+    #[test]
+    fn first_drawable_retries_wait_until_due_but_wake_on_exposure() {
+        let now = Instant::now();
+        let next = first_request_deadline(ControlFlow::Poll, now).unwrap();
+        let waiting = ControlFlow::WaitUntil(next);
+        assert!(next > now);
+        assert!(first_request_deadline(waiting, now).is_none());
+        assert!(first_request_deadline(waiting, next).is_some());
+        // Occluded(false) resets the event loop to Poll.
+        assert!(first_request_deadline(ControlFlow::Poll, now).is_some());
+    }
+
+    #[cfg(not(target_os = "hermit"))]
+    #[test]
+    fn close_request_survives_a_late_stage_change() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let job = WindowCook::start(move |_, progress| {
+            rx.recv().unwrap();
+            progress.stage("Finishing graphics");
+            progress.cancelled()
+        }).unwrap();
+        job.progress.cancel();
+        tx.send(()).unwrap();
+        assert!(job.join().unwrap());
+    }
+
+    #[cfg(not(target_os = "hermit"))]
+    #[test]
+    fn launch_progress_is_local_and_finishing_does_not_cancel() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let job = WindowCook::start(move |_, progress| {
+            progress.stage("Building the island");
+            tx.send(()).unwrap();
+        }).unwrap();
+        let state = job.progress.clone();
+        rx.recv().unwrap();
+        let other = WindowProgress::default();
+        other.stage("Finishing graphics");
+        assert_eq!(*state.phase.lock().unwrap(), "Building the island");
+        job.join().unwrap();
+        assert!(!state.cancelled());
+    }
+
+    #[cfg(not(target_os = "hermit"))]
+    #[test]
+    fn closing_during_adapter_selection_stops_and_joins_the_cook() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let job = WindowCook::start(move |device, progress| {
+            assert!(device.recv().is_err());
+            tx.send(progress.cancelled()).unwrap();
+        }).unwrap();
+        drop(job);
+        // try_recv also verifies that returning to the host waits for cleanup.
+        assert_eq!(rx.try_recv(), Ok(true));
+    }
 
     #[test]
     fn script_parses_and_sorts() {
@@ -1019,20 +1337,13 @@ mod tests {
         struct G {
             inner: crate::play::game::IslandGame,
             probe: Probe,
-            fresh_every_frame: bool,
         }
         impl Game for G {
             fn step_120hz(&mut self, i: &PlayInput, t: f32) {
                 self.inner.step_120hz(i, t)
             }
             fn frame(&mut self, a: f32, t: f32) -> PlayFrame {
-                let mut f = self.inner.frame(a, t);
-                if self.fresh_every_frame {
-                    // a "vehicle" whose mesh is rebuilt every frame
-                    let m = crate::play::game::capsule_body();
-                    f.draws.push(DynDraw { skin: None, mesh: Arc::new(m), model: Mat4::from_translation(f.view.target) });
-                }
-                f
+                self.inner.frame(a, t)
             }
             fn overlays(&mut self) -> Vec<&mut dyn OverlayPass> {
                 vec![&mut self.probe]
@@ -1040,18 +1351,41 @@ mod tests {
         }
         let scene = Arc::new(Scene::build());
         let mut r = Renderer::new(&scene).expect("renderer");
-        let mut g = G { inner: crate::play::game::IslandGame::new(scene.clone(), "plaza"), probe: Probe::default(), fresh_every_frame: true };
+        let mut g = G { inner: crate::play::game::IslandGame::new(scene.clone(), "plaza"), probe: Probe::default() };
         let script = PlayScript::parse(r#"[{"t":0,"mv":[0,1],"shot":"a"},{"t":0.05,"shot":"b"},{"t":0.1,"shot":"c"}]"#).unwrap();
         let dir = std::env::temp_dir().join("fb_gpu_play_test");
         let shots = run_script(&mut r, &mut g, &script, &dir, 160, 90, 1.0).unwrap();
         assert_eq!(shots.len(), 3);
         assert_eq!(g.probe.prepared, 1);
         assert_eq!(g.probe.recorded, 3);
-        // body Arc persists (cached from the 2nd frame); the fresh mesh always streams
-        let s = r.last_play_stats;
-        assert_eq!(s.draws, 2);
-        assert_eq!(s.streamed_vertices as usize, crate::play::game::capsule_body().vertices.len());
+        // Exercise the complete living island before isolating the cache.
+        // Its cast streams in asynchronously, so the draw count varies.
+        assert!(r.last_play_stats.draws > 2, "missing live island draws");
         let img = image::open(&shots[2].path).unwrap().to_rgba8();
         assert!(img.pixels().any(|p| p[0] > 200 && p[1] > 200 && p[2] > 200), "HUD text missing");
+
+        // Two controlled meshes in the same GPU renderer. A changing paint
+        // value prevents the moving-geometry cache reusing the second mesh.
+        // Check the promotion frame as well as steady-state streaming.
+        let mut frame = g.inner.frame(0.0, 0.1);
+        frame.textured.clear();
+        let body = Arc::new(crate::play::game::capsule_body());
+        let vertices = body.vertices.len();
+        for n in 1..=crate::render::KEPT_FROM + 1 {
+            let mut fresh = crate::play::game::capsule_body();
+            fresh.vertices[0].color[0] = n as f32 * 0.01;
+            let at = frame.view.target;
+            frame.draws = vec![
+                DynDraw { skin: None, mesh: body.clone(), model: Mat4::from_translation(at) },
+                DynDraw { skin: None, mesh: Arc::new(fresh), model: Mat4::from_translation(at + Vec3::X) },
+            ];
+            let _ = r.render_play_image(&frame, &mut [], 160, 90, 1.0);
+            let stats = r.last_play_stats;
+            assert_eq!(stats.draws, 2);
+            assert_eq!(stats.uploads, u32::from(n == crate::render::KEPT_FROM));
+            if n >= crate::render::KEPT_FROM {
+                assert_eq!(stats.streamed_vertices as usize, vertices);
+            }
+        }
     }
 }

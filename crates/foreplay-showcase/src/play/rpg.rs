@@ -29,7 +29,7 @@ pub use content::Unlock;
 use foreplay_abilities::{GameplayTag, GameplayTagContainer};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use foreplay_motion::database::Database;
-use foreplay_people::{MotionLibrary, Style};
+use foreplay_people::Style;
 use foreplay_rpg::{CinematicDlgSession, CraftingRegistry, Inventory, ItemCatalog, KotorSkill, QuestDef, QuestLog, SaveLedger};
 use nav::NavGraph;
 use npc::{NpcState, Places};
@@ -128,6 +128,7 @@ pub const NPC_MODELS: [&str; 14] = [
 const CHAT_CLIPS: [&str; 4] = ["surf/wave", "surf/joyful", "surf/fistpump", "surf/dance"];
 
 pub struct Rpg {
+    roads: super::hero::ground::RoadIndex,
     cfg: RpgConfig,
     defs: Vec<NpcDef>,
     dialogues: Vec<Dialogue>,
@@ -146,8 +147,8 @@ pub struct Rpg {
     textured: Vec<crate::play::TexturedDraw>,
     /// Camera position for the animation LOD (defaults to the player).
     cam: Option<Vec3>,
-    nav: NavGraph,
-    places: Places,
+    nav: Arc<NavGraph>,
+    places: Arc<Places>,
     catalog: ItemCatalog,
     inv: Inventory,
     quests: QuestLog,
@@ -186,7 +187,14 @@ impl std::fmt::Debug for Rpg {
     }
 }
 
+/// Shared by the named cast and the passers-by on this particular map.
+pub(super) type TownRoutes = (Arc<NavGraph>, Arc<Places>);
+
 impl Rpg {
+    pub(super) fn town_routes(&self) -> TownRoutes {
+        (Arc::clone(&self.nav), Arc::clone(&self.places))
+    }
+
     /// Town life for the island with default settings (townsfolk meshes are
     /// built on a background thread and appear as they finish).
     pub fn new(lay: &Layout) -> Self {
@@ -194,9 +202,13 @@ impl Rpg {
     }
 
     pub fn with_config(lay: &Layout, cfg: RpgConfig) -> Self {
+        Self::for_start(lay, cfg, false)
+    }
+
+    pub(super) fn for_start(lay: &Layout, cfg: RpgConfig, persona_follows: bool) -> Self {
         let defs = content::roster();
-        let nav = NavGraph::build(lay);
-        let places = Places::new(lay);
+        let nav = Arc::new(NavGraph::build(lay));
+        let places = Arc::new(Places::new(lay));
         let world = crate::play::world::IslandWorld::new(lay);
         let npcs: Vec<NpcState> = defs.iter().enumerate().map(|(i, d)| NpcState::new(d, i, cfg.start_hour, &places, &nav, &world)).collect();
         let dialogues = defs.iter().map(|d| Dialogue::compile(d.script.clone(), d.key)).collect();
@@ -217,7 +229,9 @@ impl Rpg {
         for p in &pickups {
             pickup_meshes.entry(p.item).or_insert_with(|| Arc::new(pickups::mesh_for(p.item)));
         }
-        let build_rx = cfg.detail.map(|detail| {
+        // Keep cfg.detail intact. The Persona worker uses it to distinguish
+        // a real game from a simulation that should never request bodies.
+        let build_rx = cfg.detail.filter(|_| !persona_follows).map(|detail| {
             let (tx, rx) = mpsc::channel();
             let presets: Vec<_> = defs.iter().map(|d| d.preset).collect();
             let order = Self::build_order(&npcs);
@@ -259,6 +273,7 @@ impl Rpg {
             phys: (0..n).map(|_| crate::play::ragdoll::Physique::default()).collect(),
             lods: (0..n).map(|_| None).collect(),
             ground_n: vec![Vec3::Y; n],
+            roads: super::hero::ground::island_roads(lay).clone(),
             aside: false,
             waits: Arc::new(()),
             build_rx,
@@ -743,7 +758,7 @@ impl Rpg {
         let (tx, rx) = mpsc::channel();
         let (order, waits) = (Self::build_order(&self.npcs), Arc::downgrade(&self.waits));
         let work = move || {
-            let moves = MotionLibrary::own(&Style::default()).database();
+            let moves = super::people::shared_motion(&Style::default()).database();
             let mut undressed = Vec::new();
             for i in order {
                 let Some(name) = STORY.get(i) else { continue };
@@ -760,6 +775,8 @@ impl Rpg {
         };
         std::thread::Builder::new().name("story-people".into()).spawn(work).ok();
         self.heroes.iter_mut().for_each(|h| *h = None);
+        self.lods.iter_mut().for_each(|l| *l = None);
+        self.textured.clear();
         self.build_rx = Some(rx);
     }
 
@@ -819,6 +836,7 @@ impl Rpg {
         let eye = self.cam.unwrap_or(self.player.pos);
         let talking_to = self.talking.as_ref().map(|tk| (tk.npc, tk.session.entry_finished));
         let (npcs, ground_n, frame, aside) = (&self.npcs, &self.ground_n, self.frame, self.aside);
+        let roads = &self.roads;
         // everybody has a body of their own, so they can take their poses side by side
         let mut town: Vec<_> = self.heroes.iter_mut().zip(&mut self.phys).zip(&mut self.lods).collect();
         let posed = crate::workers::each_mut(&mut town, |i, ((hero, phys), lod)| -> (Vec<DynDraw>, Vec<crate::play::TexturedDraw>) {
@@ -853,7 +871,7 @@ impl Rpg {
             }
             // standing on a road: the plane through the drawn ribbon top
             let mut at = a.pos;
-            if let Some(top) = crate::play::hero::ground::built_roads().and_then(|r| r.top(at.x, at.z)) {
+            if let Some(top) = roads.top(at.x, at.z) {
                 if top > at.y && top - at.y < 0.45 {
                     at.y = top;
                 }

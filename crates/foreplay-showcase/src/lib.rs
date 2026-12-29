@@ -8,6 +8,8 @@
 pub mod cascade;
 pub mod cave;
 mod cull;
+mod cooked;
+mod material_stream;
 mod draw_aside;
 pub mod cliff;
 pub mod clinic;

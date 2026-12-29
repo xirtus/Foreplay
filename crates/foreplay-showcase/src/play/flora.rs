@@ -17,7 +17,8 @@ use crate::mesh::{mat, Instance, Mesh};
 use crate::scene::Scene;
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_gameplay::{Vehicle, WorldQuery};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloraKind {
@@ -61,12 +62,12 @@ pub struct FloraHit {
 #[derive(Debug, Default)]
 pub struct Flora {
     items: Vec<Item>,
+    /// Shared only with the colliders of the island this batch came from.
+    standing: Arc<[AtomicBool]>,
     /// Each from so many metres on, nearest first.
     meshes: Vec<Vec<(f32, Arc<Mesh>)>>,
     hits: Vec<FloraHit>,
 }
-
-static STASH: Mutex<Option<Flora>> = Mutex::new(None);
 
 /// Palms within this distance of a road's edge become knockable.
 const ROADSIDE: f32 = 7.0;
@@ -146,14 +147,16 @@ pub fn extract(scene: &mut Scene) {
             flora.meshes.push(near.chain(set.far.iter().map(|(d, m)| (*d, Arc::new(m.clone())))).collect());
         }
     }
-    IslandWorld::register_flora(&flora.items.iter().map(|it| (Vec2::new(it.inst.pos.x, it.inst.pos.z), it.radius, it.inst.pos.y - 0.5, it.inst.pos.y + it.height)).collect::<Vec<_>>());
+    flora.standing = IslandWorld::register_flora(&scene.layout, &flora.items.iter().map(|it| {
+        (Vec2::new(it.inst.pos.x, it.inst.pos.z), it.radius, it.inst.pos.y - 0.5, it.inst.pos.y + it.height)
+    }).collect::<Vec<_>>());
     eprintln!("[flora] {} knockable palms, {} lamps", flora.items.iter().filter(|i| i.kind == FloraKind::Palm).count(), flora.items.iter().filter(|i| i.kind == FloraKind::Lamp).count());
-    *STASH.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(flora);
+    *scene.layout.collision.extracted.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(flora);
 }
 
 /// The flora [`extract`] lifted out (empty when it never ran).
-pub fn take() -> Flora {
-    STASH.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().unwrap_or_default()
+pub fn take(lay: &crate::layout::Layout) -> Flora {
+    lay.collision.extracted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().unwrap_or_default()
 }
 
 impl Flora {
@@ -238,7 +241,9 @@ impl Flora {
                         FloraKind::Palm => State::Felled { axis, angle: 0.05, vel: w0 },
                         FloraKind::Lamp => State::Folded { axis, angle: 0.05, vel: w0 * 2.5 },
                     };
-                    IslandWorld::set_flora_standing(idx, false);
+                    if let Some(standing) = self.standing.get(idx) {
+                        standing.store(false, Ordering::Relaxed);
+                    }
                     self.hits.push(FloraHit { pos: Vec3::new(base.x, car.pos.y, base.z), vel: n * vn, impulse: m * vn * (1.0 - keep), fx, broke: true });
                 } else {
                     // the trunk springs and holds: the car stops against it
@@ -353,6 +358,59 @@ mod tests {
 
     fn palm_at(z: f32) -> Flora {
         item_at(FloraKind::Palm, z)
+    }
+
+    #[test]
+    fn overlapping_launches_keep_props_lamps_and_felled_state_on_their_map() {
+        use crate::mesh::{Content, InstancedSet, Vertex};
+        use crate::play::world::{SolidMat, solid_material_at};
+        let map = |x: f32| {
+            let set = |name: &str, pos| InstancedSet {
+                name: name.into(),
+                instances: vec![Instance::new(pos, 0.0, 1.0)],
+                mesh: Mesh {
+                    vertices: [[-0.1, 0.0, 0.0], [0.1, 4.5, 0.0]].map(|pos| Vertex {
+                        pos, ..Vertex::default()
+                    }).to_vec(),
+                    ..Mesh::default()
+                },
+                ..InstancedSet::default()
+            };
+            let mut scene = Scene {
+                layout: crate::layout::Layout::with_grid(65, 65, 1.0),
+                content: Content {
+                    instanced: vec![set("town_street_lamp", Vec3::new(x, 0.0, 6.0)), set("rock", Vec3::X * x)],
+                    ..Content::default()
+                },
+                roads: Mesh::default(),
+                inland_water: Mesh::default(),
+                atlas: Default::default(),
+            };
+            extract(&mut scene);
+            IslandWorld::register_props(&scene.layout, &scene.content.instanced);
+            scene.layout
+        };
+        let (a, b) = (map(0.0), map(12.0));
+        let (mut one, two) = (take(&a), take(&b));
+        // Both batches were waiting for their games at the same time.
+        assert_eq!(one.standing(FloraKind::Lamp), vec![Vec3::Z * 6.0]);
+        assert_eq!(two.standing(FloraKind::Lamp), vec![Vec3::new(12.0, 0.0, 6.0)]);
+        let at = |lay: &crate::layout::Layout, x, z| solid_material_at(lay, Vec3::new(x, 1.0, z), 0.05);
+        assert_eq!(at(&a, 0.0, 0.0), Some(SolidMat::Stone));
+        assert_eq!(at(&a, 12.0, 0.0), None);
+        assert_eq!(at(&b, 0.0, 0.0), None);
+        assert_eq!(at(&b, 12.0, 0.0), Some(SolidMat::Stone));
+        assert_eq!(at(&a, 0.0, 6.0), Some(SolidMat::Metal));
+        let flat = TestWorld::flat();
+        let mut car = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &flat);
+        car.pos = Vec3::new(0.0, 1.0, 6.0 - car.spec.half_extents[2] + 0.05);
+        car.rot = Quat::IDENTITY;
+        car.vel = Vec3::Z * 7.0;
+        one.step(std::slice::from_mut(&mut car), &flat, 1.0 / 120.0);
+        assert_eq!(one.knocked(), (0, 1));
+        assert_eq!(at(&a, 0.0, 6.0), None);
+        assert_eq!(at(&b, 12.0, 6.0), Some(SolidMat::Metal));
+        assert_eq!(two.knocked(), (0, 0));
     }
 
     #[test]

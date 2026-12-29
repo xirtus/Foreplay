@@ -8,11 +8,14 @@
 pub mod ocean;
 #[path = "visbuf.rs"]
 pub mod visbuf;
+#[path = "static_clusters.rs"]
+mod static_clusters;
 
 use crate::mesh::{mat, Instance, Mesh, Vertex};
 use crate::play::{DynDraw, OverlayPass, PlayFrame, TexturedDraw};
 use crate::scene::Scene;
 use crate::steps::{self, Step};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use bevy_math::{Mat3, Mat4, Vec2, Vec3};
@@ -176,7 +179,7 @@ pub const WRINKLED: usize = 4;
 /// Light points from every emissive (`mat::EMISSIVE`) vertex cluster of the
 /// static scene and the instanced props (street lamps, wall lanterns, the
 /// harbour lamp posts, the lighthouse): `[x, y, z, strength]`.
-fn alive_lamp_lights(scene: &Scene) -> Vec<[f32; 4]> {
+fn alive_lamp_lights(opaque: &Mesh, instanced: &[crate::mesh::InstancedSet]) -> Vec<[f32; 4]> {
     use std::collections::BTreeMap;
     let mut cells: BTreeMap<(i32, i32, i32), (Vec3, f32, f32)> = BTreeMap::new();
     let mut add = |p: Vec3, c: [f32; 4]| {
@@ -186,10 +189,10 @@ fn alive_lamp_lights(scene: &Scene) -> Vec<[f32; 4]> {
         e.1 += 1.0;
         e.2 += (c[0] + c[1] + c[2]) / 3.0;
     };
-    for v in scene.content.opaque.vertices.iter().filter(|v| v.mat == mat::EMISSIVE) {
+    for v in opaque.vertices.iter().filter(|v| v.mat == mat::EMISSIVE) {
         add(Vec3::from(v.pos), v.color);
     }
-    for set in &scene.content.instanced {
+    for set in instanced {
         let em: Vec<&Vertex> = set.mesh.vertices.iter().filter(|v| v.mat == mat::EMISSIVE).collect();
         if em.is_empty() {
             continue;
@@ -334,6 +337,16 @@ struct DrawnGround {
 }
 
 impl DrawnGround {
+    /// Include the actually drawn heights, including openings in the cave
+    /// and tunnel cells, in the key for the submerged geometry filter.
+    fn visibility_key(&self, mesh_key: u64) -> u64 {
+        use crate::cave::file::hash;
+        let key = hash(mesh_key, b"drawn-ground-low-v1");
+        let key = hash(key, &(self.nx as u64).to_le_bytes());
+        let key = hash(key, bytemuck::cast_slice(&[self.origin.x, self.origin.y, self.cell]));
+        hash(key, bytemuck::cast_slice(&self.height))
+    }
+
     /// Lowest corner of the cell at this place: the drawn triangles are never below it.
     fn low(&self, x: f32, z: f32) -> f32 {
         let q = (Vec2::new(x, z) - self.origin) / self.cell;
@@ -588,7 +601,7 @@ struct DynEntry {
 
 /// A mesh that is drawn in this many frames on end gets buffers of its own. People and their clothes
 /// are made anew every few frames, and are not worth it.
-const KEPT_FROM: u32 = 5;
+pub(crate) const KEPT_FROM: u32 = 5;
 
 impl DynEntry {
     /// One that is still somebody's stays for ~2 s unseen when it has buffers of its own. One that
@@ -1133,23 +1146,98 @@ fn settle(device: &wgpu::Device, queue: &wgpu::Queue) {
     let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
 }
 
-/// The triangles of `m` that are not wholly in the ground (`low`: the lowest ground near a place).
-fn above_ground(m: &Mesh, low: impl Fn(f32, f32) -> f32) -> Vec<u32> {
-    const DEEP: f32 = 0.5;
-    let buried: Vec<bool> = m.vertices.iter().map(|v| v.pos[1] < low(v.pos[0], v.pos[2]) - DEEP).collect();
-    m.indices.chunks_exact(3).filter(|t| !t.iter().all(|&i| buried[i as usize])).flatten().copied().collect()
+/// On integrated Metal, mapping the primary buffers writes directly to
+/// unified memory. Other adapters retain wgpu's normal staging path.
+fn can_share_geometry(backend: wgpu::Backend, kind: wgpu::DeviceType, features: wgpu::Features) -> bool {
+    backend == wgpu::Backend::Metal && kind == wgpu::DeviceType::IntegratedGpu &&
+        features.contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
+}
+
+pub(crate) fn static_upload_usage(device: &wgpu::Device) -> wgpu::BufferUsages {
+    let info = device.adapter_info();
+    if can_share_geometry(info.backend, info.device_type, device.features()) {
+        wgpu::BufferUsages::MAP_WRITE
+    } else {
+        wgpu::BufferUsages::empty()
+    }
 }
 
 fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
+    upload_with_usage(device, m, label, wgpu::BufferUsages::empty())
+}
+
+/// Decide both material flags in one pass over the interleaved vertices.
+fn material_flags(vertices: &[Vertex]) -> (bool, bool) {
+    let (mut cutout, mut leaves) = (false, false);
+    for v in vertices {
+        cutout |= CUTOUT_MATS.contains(&v.mat);
+        leaves |= v.mat == mat::LEAF;
+        if cutout && leaves {
+            break;
+        }
+    }
+    (cutout, leaves)
+}
+
+fn upload_with_usage(device: &wgpu::Device, m: &Mesh, label: &str, extra: wgpu::BufferUsages) -> GpuMesh {
+    let (cutout, leaves) = material_flags(&m.vertices);
     let verts: &[Vertex] = if m.vertices.is_empty() { &[Vertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], color: [0.0; 4], mat: 0, aux: 0.0, wind: 0.0, ao: 0.0 }] } else { &m.vertices };
     let idx: &[u32] = if m.indices.is_empty() { &[0, 0, 0] } else { &m.indices };
     GpuMesh {
-        vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(verts), usage: wgpu::BufferUsages::VERTEX }),
-        ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(idx), usage: wgpu::BufferUsages::INDEX }),
+        vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(verts), usage: wgpu::BufferUsages::VERTEX | extra }),
+        ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(idx), usage: wgpu::BufferUsages::INDEX | extra }),
         count: if m.indices.is_empty() { 0 } else { m.indices.len() as u32 },
-        cutout: m.vertices.iter().any(|v| CUTOUT_MATS.contains(&v.mat)),
-        leaves: m.vertices.iter().any(|v| v.mat == mat::LEAF),
+        cutout,
+        leaves,
         shade: false,
+    }
+}
+
+/// A large, one-shot forward mesh on unified Metal shares its CPU read
+/// with the reflections. Save the original indices before RT remaps them.
+fn reserve_forward(device: &wgpu::Device, m: &Mesh, usage: wgpu::BufferUsages) -> GpuMesh {
+    debug_assert!(usage.contains(wgpu::BufferUsages::MAP_WRITE));
+    let vb = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("opaque"),
+        usage: wgpu::BufferUsages::VERTEX | usage,
+        size: std::mem::size_of_val(m.vertices.as_slice()) as u64,
+        mapped_at_creation: true,
+    });
+    let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("opaque"),
+        contents: bytemuck::cast_slice(&m.indices),
+        usage: wgpu::BufferUsages::INDEX | usage,
+    });
+    GpuMesh { vb, ib, count: m.indices.len() as u32, cutout: false, leaves: false, shade: false }
+}
+
+/// Only stores original, contiguous vertex bytes. The mapped GPU buffer
+/// is write-only, so all material tests use the same CPU source pages.
+pub(crate) struct ForwardUpload<'a> {
+    gpu: &'a mut GpuMesh,
+    dst: wgpu::BufferViewMut,
+}
+
+impl<'a> ForwardUpload<'a> {
+    fn new(gpu: &'a mut GpuMesh) -> Self {
+        let dst = gpu.vb.get_mapped_range_mut(..).expect("mapped forward vertices");
+        Self { gpu, dst }
+    }
+
+    pub(crate) fn write(&mut self, first: usize, vertices: &[Vertex]) {
+        if !self.gpu.cutout || !self.gpu.leaves {
+            let (cutout, leaves) = material_flags(vertices);
+            self.gpu.cutout |= cutout;
+            self.gpu.leaves |= leaves;
+        }
+        let start = first * size_of::<Vertex>();
+        let bytes = bytemuck::cast_slice(vertices);
+        self.dst.slice(start..start + bytes.len()).copy_from_slice(bytes);
+    }
+
+    pub(crate) fn finish(self) {
+        drop(self.dst);
+        self.gpu.vb.unmap();
     }
 }
 
@@ -1179,10 +1267,10 @@ fn shade_of(m: &Mesh) -> Option<(Vec<[f32; 4]>, Vec<u32>)> {
 }
 
 /// For a mesh that is drawn into shadow maps only.
-fn upload_shade(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
-    let Some((corners, idx)) = shade_of(m) else { return upload_mesh(device, m, label) };
+fn upload_shade(device: &wgpu::Device, m: &Mesh, label: &str, extra: wgpu::BufferUsages) -> GpuMesh {
+    let Some((corners, idx)) = shade_of(m) else { return upload_with_usage(device, m, label, extra) };
     crate::load_log::note(&format!("[render] {label}: {} vertices are {} corners for shadows", m.vertices.len(), corners.len()));
-    let buf = |contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
+    let buf = |contents: &[u8], usage: wgpu::BufferUsages| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage: usage | extra });
     GpuMesh { vb: buf(bytemuck::cast_slice(&corners), wgpu::BufferUsages::VERTEX), ib: buf(bytemuck::cast_slice(&idx), wgpu::BufferUsages::INDEX), count: idx.len() as u32, cutout: false, leaves: false, shade: true }
 }
 
@@ -1289,12 +1377,20 @@ fn atlas_mips(img: &image::RgbaImage) -> Vec<image::RgbaImage> {
     out
 }
 
+mod pipelines;
+pub(crate) use pipelines::IslandPipelines;
+
 impl Renderer {
     pub fn new(scene: &Scene) -> Result<Self, String> {
         Self::new_with_graphics(scene, Default::default())
     }
 
     pub(crate) fn new_with_graphics(scene: &Scene, graphics: crate::settings::GraphicsSettings) -> Result<Self, String> {
+        let (device, queue) = Self::offscreen_device()?;
+        Self::try_with_device(device, queue, scene, graphics)
+    }
+
+    pub(crate) fn offscreen_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -1304,8 +1400,7 @@ impl Renderer {
         }))
         .map_err(|e| format!("adapter: {e:?}"))?;
         eprintln!("[render] adapter: {:?}", adapter.get_info().name);
-        let (device, queue) = Self::request_device(&adapter)?;
-        Self::try_with_device(device, queue, scene, graphics)
+        Self::request_device(&adapter)
     }
 
     /// Open a device on `adapter` with the limits the island needs (large
@@ -1340,6 +1435,9 @@ impl Renderer {
         // the indexed visibility-buffer raster (FP_VISBUF + FP_VISBUF_INDEXED=1)
         let mut required_features = if crate::gpu_timer::GpuTimer::wanted(adapter.features()) { crate::gpu_timer::GpuTimer::FEATURES } else { wgpu::Features::empty() };
         required_features |= if visbuf::requested() && std::env::var("FP_VISBUF_INDEXED").is_ok_and(|v| v != "0") { adapter.features() & visbuf::INDEXED_FEATURES } else { wgpu::Features::empty() };
+        if can_share_geometry(info.backend, info.device_type, adapter.features()) {
+            required_features |= wgpu::Features::MAPPABLE_PRIMARY_BUFFERS;
+        }
         // Hardware ray queries (Metal, VK_KHR_ray_query, DXR 1.1) light the water's reflections.
         let ray_query = adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) && crate::water_rt::wanted();
         if ray_query {
@@ -1366,14 +1464,33 @@ impl Renderer {
     }
 
     pub(crate) fn try_with_device(device: wgpu::Device, queue: wgpu::Queue, scene: &Scene, graphics: crate::settings::GraphicsSettings) -> Result<Self, String> {
-        let lay = &scene.layout;
-        crate::load_log::note("[render] device open");
+        let materials = crate::material_stream::Materials::for_layout(&scene.layout, None);
+        let prepared = IslandPipelines::compile(&device, &queue, &scene.layout);
+        let materials = materials.upload(&device, &queue, &|| Ok(()))?;
+        Self::try_with_stream_checked(device, queue, scene.draw_inputs(), graphics, materials, prepared, &|| Ok(()))
+    }
+
+    /// Check between large startup passes, never inside a draw, buffer
+    /// writer, or submitted acceleration structure build.
+    pub(crate) fn try_with_stream_checked(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        scene: crate::scene::DrawInputs<'_>,
+        graphics: crate::settings::GraphicsSettings,
+        materials: crate::material_stream::MaterialTextures,
+        prepared: IslandPipelines,
+        active: &dyn Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        active()?;
+        let lay = scene.layout;
         // ---- textures
         let hdims = (lay.height.nx as u32, lay.height.nz as u32);
         let over_water = lay.over_water();
         // ground cover for the per-blade grass (and the terrain / far cards that blend with it)
         let terrain_geometry = lay.height.geometry();
-        let grass_field = (terrain_geometry[2] == crate::layout::CELL && std::env::var("GRASS_OFF").is_err()).then(|| crate::grassfield::GrassField::build(lay, &scene.content.opaque, &over_water));
+        let opaque_key = static_clusters::mesh_key(&scene.opaque);
+        let grass_field = prepared.blades.as_ref().map(|_| crate::grassfield::GrassField::cached(lay, &scene.opaque, &over_water, opaque_key));
+        active()?;
         let height_cover: Vec<[u32; 4]> = lay.height.data.iter().enumerate().map(|(k, h)| [h.to_bits(), grass_field.as_ref().map_or(0, |f| f.cover[k]), over_water[k].to_bits(), 0]).collect();
         let height_tex = device.create_texture_with_data(
             &queue,
@@ -1390,6 +1507,7 @@ impl Renderer {
             wgpu::util::TextureDataOrder::LayerMajor,
             bytemuck::cast_slice(&height_cover),
         );
+        drop((height_cover, over_water));
         let mask_bytes: Vec<u8> = lay.masks.data.iter().flat_map(|m| m.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)).collect();
         let masks_tex = device.create_texture_with_data(
             &queue,
@@ -1406,6 +1524,9 @@ impl Renderer {
             wgpu::util::TextureDataOrder::LayerMajor,
             &mask_bytes,
         );
+        drop(mask_bytes);
+        // Light clusters depend on the original, full-detail mesh and every instance.
+        let alive_lamps = alive_lamp_lights(&scene.opaque, &scene.instanced);
         let mips = atlas_mips(&scene.atlas);
         let mut atlas_bytes = Vec::new();
         for m in &mips {
@@ -1426,51 +1547,10 @@ impl Renderer {
             wgpu::util::TextureDataOrder::MipMajor,
             &atlas_bytes,
         );
-        // photoscan rock texture arrays (albedo sRGB + normal/rough/AO), full mips
-        let rock = match lay.fitted_rock.as_deref() {
-            Some(dir) => crate::rocktex::build_from_fit(dir)?,
-            None => crate::rocktex::build(),
-        };
-        let rock_array = |layers: &[image::RgbaImage], srgb: bool, label: &str| {
-            let size = layers[0].width();
-            let mut bytes = Vec::new();
-            let mut levels = 0;
-            for l in layers {
-                let m = crate::rocktex::mips(l, srgb);
-                levels = m.len() as u32;
-                for lv in &m {
-                    bytes.extend_from_slice(lv.as_raw());
-                }
-            }
-            device.create_texture_with_data(
-                &queue,
-                &wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers.len() as u32 },
-                    mip_level_count: levels,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: if srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                },
-                wgpu::util::TextureDataOrder::LayerMajor,
-                &bytes,
-            )
-        };
-        let rock_alb_tex = rock_array(&rock.albedo, true, "rock albedo");
-        let rock_dat_tex = rock_array(&rock.data, false, "rock data");
-        // land textures: painted lawn, sand, bark scan (groundtex.rs)
-        let mut ground = crate::groundtex::build();
-        if let Some(dir) = lay.film_materials.as_deref() {
-            crate::groundtex::append_film_materials(&mut ground, dir)?;
-        }
-        let ground_alb_tex = rock_array(&ground.albedo, true, "ground albedo");
-        let ground_dat_tex = rock_array(&ground.data, false, "ground data");
-        // house walls: lime plaster, rubble and brick under it (walltex.rs)
-        let wall = crate::walltex::build();
-        let wall_alb_tex = rock_array(&wall.albedo, true, "wall albedo");
-        let wall_dat_tex = rock_array(&wall.data, false, "wall data");
+        drop((atlas_bytes, mips, scene.atlas));
+        active()?;
+        let [[rock_alb_tex, rock_dat_tex], [ground_alb_tex, ground_dat_tex], [wall_alb_tex, wall_dat_tex]]
+            = materials;
         let array_view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let sampler_repeat = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -1523,225 +1603,19 @@ impl Renderer {
         });
 
         crate::load_log::note("[render] textures ready");
-        // ---- bind group layouts
-        use wgpu::{BindGroupLayoutEntry as E, BindingType as B, ShaderStages as S};
-        let tex = |binding: u32, filterable: bool| E {
-            binding,
-            visibility: S::VERTEX_FRAGMENT,
-            ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
-            count: None,
-        };
-        let dtex_array = |binding: u32| E {
-            binding,
-            visibility: S::VERTEX_FRAGMENT,
-            ty: B::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
-            count: None,
-        };
-        let dtex = |binding: u32| E {
-            binding,
-            visibility: S::VERTEX_FRAGMENT,
-            ty: B::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
-            count: None,
-        };
-        let tex_array = |binding: u32| E {
-            binding,
-            visibility: S::FRAGMENT,
-            ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
-            count: None,
-        };
-        let samp = |binding: u32, t: wgpu::SamplerBindingType| E { binding, visibility: S::VERTEX_FRAGMENT, ty: B::Sampler(t), count: None };
-        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("main bgl"),
-            entries: &[
-                E { binding: 0, visibility: S::VERTEX_FRAGMENT, ty: B::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                E { binding: 1, visibility: S::VERTEX_FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                tex(2, true),
-                tex(3, true),
-                samp(4, wgpu::SamplerBindingType::Filtering),
-                dtex_array(5),
-                samp(6, wgpu::SamplerBindingType::Comparison),
-                tex(7, true),
-                dtex(8),
-                samp(9, wgpu::SamplerBindingType::Filtering),
-                tex_array(10),
-                tex_array(11),
-                samp(12, wgpu::SamplerBindingType::Filtering),
-                tex_array(13),
-                tex_array(14),
-                tex_array(15),
-                tex_array(16),
-                // [alive] GroundDeformField cells (footprints, ruts, skid marks) as a
-                // storage buffer: the fragment stage is at its 16 sampled-texture limit
-                E { binding: 17, visibility: S::FRAGMENT, ty: B::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-            ],
-        });
-        let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("post bgl"),
-            entries: &[tex(0, true), dtex(1), tex(2, true), dtex(3)],
-        });
-        let globals = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("globals"),
-            size: std::mem::size_of::<Globals>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let globals_near = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("globals near cascade"),
-            size: std::mem::size_of::<Globals>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        // ---- pipelines
-        let scene_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scene"), source: wgpu::ShaderSource::Wgsl(shader_src("scene", lay).into()) });
-        let water_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water"), source: wgpu::ShaderSource::Wgsl(shader_src("water", lay).into()) });
-        let post_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(shader_src("post", lay).into()) });
-        let pl_main = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
-        let sea_ocean = ocean::SeaOcean::new(&device, &queue, lay);
-        let pl_water = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl)], immediate_size: 0 });
-        let pl_post = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl), Some(&post_bgl)], immediate_size: 0 });
-
-        let depth_rev = |write: bool| wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(write),
-            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-            stencil: Default::default(),
-            bias: Default::default(),
-        };
-        let depth_shadow = wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
-            stencil: Default::default(),
-            bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
-        };
-        let prim = wgpu::PrimitiveState { cull_mode: None, ..Default::default() };
-        let blend_alpha = wgpu::BlendState {
-            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
-            alpha: wgpu::BlendComponent::OVER,
-        };
-        #[allow(clippy::too_many_arguments)]
-        let mk_with = |constants: &[(&str, f64)],
-                  label: &str,
-                  layout: &wgpu::PipelineLayout,
-                  module: &wgpu::ShaderModule,
-                  vs: &str,
-                  fs: Option<&str>,
-                  buffers: &[Option<wgpu::VertexBufferLayout>],
-                  format: Option<wgpu::TextureFormat>,
-                  blend: Option<wgpu::BlendState>,
-                  depth: Option<wgpu::DepthStencilState>| {
-            let targets = [format.map(|f| wgpu::ColorTargetState { format: f, blend, write_mask: wgpu::ColorWrites::ALL })];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(layout),
-                vertex: wgpu::VertexState { module, entry_point: Some(vs), buffers, compilation_options: Default::default() },
-                fragment: fs.map(|fs| wgpu::FragmentState {
-                    module,
-                    entry_point: Some(fs),
-                    targets: if format.is_some() { &targets } else { &[] },
-                    compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
-                }),
-                primitive: prim,
-                depth_stencil: depth,
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let mk = |label: &str,
-                  layout: &wgpu::PipelineLayout,
-                  module: &wgpu::ShaderModule,
-                  vs: &str,
-                  fs: Option<&str>,
-                  buffers: &[Option<wgpu::VertexBufferLayout>],
-                  format: Option<wgpu::TextureFormat>,
-                  blend: Option<wgpu::BlendState>,
-                  depth: Option<wgpu::DepthStencilState>| mk_with(&[], label, layout, module, vs, fs, buffers, format, blend, depth);
-        let tlay = wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Vertex, attributes: &TERRAIN_ATTRS };
-        let sky_depth = wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::Always),
-            stencil: Default::default(),
-            bias: Default::default(),
-        };
-        let p_sky = mk("sky", &pl_main, &scene_mod, "vs_fullscreen", Some("fs_sky"), &[], Some(HDR), None, Some(sky_depth.clone()));
-        // reverse Z: 0 is where nothing was drawn, and where vs_fullscreen puts its triangle
-        let sky_last = wgpu::DepthStencilState { depth_compare: Some(wgpu::CompareFunction::Equal), ..sky_depth };
-        let p_sky_last = mk("sky last", &pl_main, &scene_mod, "vs_fullscreen", Some("fs_sky"), &[], Some(HDR), None, Some(sky_last));
-        let p_terrain_depth = mk("terrain depth", &pl_main, &scene_mod, "vs_terrain", None, &[Some(tlay.clone())], None, None, Some(depth_rev(true)));
-        let p_terrain = mk("terrain", &pl_main, &scene_mod, "vs_terrain", Some("fs_terrain"), &[Some(tlay.clone())], Some(HDR), None, Some(depth_rev(true)));
-        let p_terrain_shadow = mk("terrain shadow", &pl_main, &scene_mod, "vs_terrain_shadow", None, &[Some(tlay)], None, None, Some(depth_shadow.clone()));
-        let p_object = mk("object", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
-        let p_object_solid = mk_with(&[("CUTOUT", 0.0)], "object solid", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
-        // leaves and grass first draw their depth, then only what is seen is shaded
-        let seen_only = wgpu::DepthStencilState { depth_compare: Some(wgpu::CompareFunction::Equal), ..depth_rev(false) };
-        let p_cutout_z = {
-            let buffers = [Some(vlayout()), Some(ilayout())];
-            [
-                mk("cutout depth", &pl_main, &scene_mod, "vs_object", Some("fs_cutout_depth"), &buffers, None, None, Some(depth_rev(true))),
-                mk_with(&[("CUTOUT", 0.0)], "cutout seen", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &buffers, Some(HDR), None, Some(seen_only.clone())),
-            ]
-        };
-        let p_leaf_depth = mk("leaf depth", &pl_main, &scene_mod, "vs_object", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_rev(true)));
-        let p_object_shadow = mk("object shadow", &pl_main, &scene_mod, "vs_object_shadow", Some("fs_object_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
-        let p_object_shadow_solid = mk("object shadow solid", &pl_main, &scene_mod, "vs_object_shadow", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
-        let shade_layout = wgpu::VertexBufferLayout { array_stride: 16, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x4] };
-        let p_shade = mk("shade", &pl_main, &scene_mod, "vs_shade", None, &[Some(shade_layout)], None, None, Some(depth_shadow.clone()));
-        let mut p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
-        let mut p_sea = mk_with(&[("INLAND", 0.0)], "sea", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
-        let curl_layout = wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x3] };
-        let mut p_curl = mk("curl", &pl_water, &water_mod, "vs_breaker", Some("fs_breaker"), &[Some(curl_layout.clone())], Some(HDR), None, Some(depth_rev(true)));
-        let part = |dst_factor| wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor, operation: wgpu::BlendOperation::Add };
-        let blend_over = wgpu::BlendState { color: part(wgpu::BlendFactor::OneMinusSrcAlpha), alpha: part(wgpu::BlendFactor::One) };
-        let p_curl_spray = mk("curl spray", &pl_water, &water_mod, "vs_spray", Some("fs_spray"), &[], Some(HDR), Some(blend_over), Some(depth_rev(false)));
-        let p_glass = mk("glass", &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
-        let p_medium = mk("medium", &pl_post, &post_mod, "vs_post", Some("fs_medium"), &[], Some(HDR), None, None);
-        let p_ao = mk("gtao contact", &pl_post, &post_mod, "vs_post", Some("fs_ao"), &[], Some(HDR), None, None);
-        let p_bright = mk("bright", &pl_post, &post_mod, "vs_post", Some("fs_bright"), &[], Some(HDR), None, None);
-        let p_blur_h = mk("blur h", &pl_post, &post_mod, "vs_post", Some("fs_blur_h"), &[], Some(HDR), None, None);
-        let p_blur_v = mk("blur v", &pl_post, &post_mod, "vs_post", Some("fs_blur_v"), &[], Some(HDR), None, None);
-        let p_final = mk("final", &pl_post, &post_mod, "vs_post", Some("fs_final"), &[], Some(OUT), None, None);
-        // imported textured models: group 1 = albedo, normal, metal-rough, sampler
-        let tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("textured bgl"),
-            entries: &[
-                E { binding: 0, visibility: S::FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                E { binding: 1, visibility: S::FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                E { binding: 2, visibility: S::FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                E { binding: 3, visibility: S::FRAGMENT, ty: B::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
-            ],
-        });
-        let tex_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("textured"), source: wgpu::ShaderSource::Wgsl(shader_src("textured", lay).into()) });
-        let pl_tex = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("textured"), bind_group_layouts: &[Some(&bgl), Some(&tex_bgl)], immediate_size: 0 });
-        let glass_part = |part: f64, label: &str| mk_with(&[("GLASS_PART", part)], label, &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
-        let p_glass_under = glass_part(1.0, "glass under the sea");
-        let p_glass_over = glass_part(2.0, "glass over the sea");
-        let p_tex = mk("textured", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
-        let p_tex_shadow = mk("textured shadow", &pl_tex, &tex_mod, "vs_textured_shadow", Some("fs_textured_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
-        let p_tex_blend = mk("textured blend", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured_blend"), &[Some(vlayout()), Some(ilayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
-        // per-blade ground foliage (mst_ground_system scatter, GPU cull + indirect draws)
-        let grass = grass_field.and_then(|field| {
-            use foreplay_render::mst_ground_system::{GroundFoliageScatterGpu, GroundFoliageSpecies as Sp, GroundFoliageVertex};
-            let mut gpu = match GroundFoliageScatterGpu::with_capacity(&device, crate::grassfield::CAPACITY) {
-                Ok(g) => g,
-                Err(e) => {
-                    eprintln!("[render] ground foliage unavailable ({e:?})");
-                    return None;
-                }
-            };
-            for (sp, m) in [(Sp::GrassPatch, crate::grassfield::grass_tuft()), (Sp::ForestFernDebris, crate::grassfield::fern()), (Sp::Wildflower, crate::grassfield::wildflower()), (Sp::PebbleCluster, crate::grassfield::pebbles())] {
-                gpu.upload_species_mesh_lods(&device, &queue, sp, &m.vertices, &m.indices, m.lods);
-            }
-            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("grass"), bind_group_layouts: &[Some(&bgl), Some(gpu.frame_bind_group_layout()), Some(gpu.species_bind_group_layout())], immediate_size: 0 });
-            let pipeline = mk("grass", &pl, &scene_mod, "vs_grass", Some("fs_grass"), &[Some(GroundFoliageVertex::LAYOUT)], Some(HDR), None, Some(depth_rev(true)));
-            let blades = [Some(GroundFoliageVertex::LAYOUT)];
-            let seen = [
-                mk("grass depth", &pl, &scene_mod, "vs_grass", None, &blades, None, None, Some(depth_rev(true))),
-                mk("grass seen", &pl, &scene_mod, "vs_grass", Some("fs_grass"), &blades, Some(HDR), None, Some(seen_only.clone())),
-            ];
-            Some(GrassPass { gpu, field, stream: crate::grassfield::GrassStream::new(), pipeline, seen, resident: [0; 4] })
+        let IslandPipelines {
+            bgl, post_bgl, tex_bgl, globals, globals_near,
+            scene_mod, post_mod, pl_post, sea_ocean, blades,
+            rt_layout, p_sky, p_sky_last, p_terrain_depth, p_terrain,
+            p_terrain_shadow, p_object, p_object_solid, p_cutout_z, p_leaf_depth,
+            p_object_shadow, p_object_shadow_solid, p_shade, p_curl_spray, p_glass,
+            p_medium, p_ao, p_bright, p_blur_h, p_blur_v,
+            final_pipes, hud, p_glass_under, p_glass_over, p_tex, p_tex_shadow,
+            p_tex_blend, p_water, p_curl, p_sea,
+        } = prepared;
+        let grass = blades.zip(grass_field).map(|(b, field)| GrassPass {
+            gpu: b.gpu, field, stream: crate::grassfield::GrassStream::new(),
+            pipeline: b.pipeline, seen: b.seen, resident: [0; 4],
         });
         let tiny = |label: &str, px: [u8; 4]| {
             device
@@ -1774,7 +1648,6 @@ impl Renderer {
             ..Default::default()
         });
 
-        crate::load_log::note("[render] pipelines ready");
         // ---- geometry
         let step = if terrain_geometry[2] == crate::layout::CELL { 2 } else { 1 };
         let nx = (lay.height.nx - 1) / step + 1;
@@ -1816,64 +1689,92 @@ impl Renderer {
             }
         }
         settle(&device, &queue);
+        active()?;
         // FP_DENSIFY=<levels>: stress geometry (rock / wall triangles split 4x per level)
-        let densified = std::env::var("FP_DENSIFY").ok().and_then(|s| s.parse::<u32>().ok()).filter(|&n| n > 0).map(|n| {
+        let mut plain = scene.opaque;
+        let mut plain_key = opaque_key;
+        if let Some(n) = std::env::var("FP_DENSIFY").ok().and_then(|s| s.parse::<u32>().ok()).filter(|&n| n > 0) {
             let t0 = std::time::Instant::now();
-            let d = visbuf::densify(&scene.content.opaque, n);
-            eprintln!("[render] FP_DENSIFY={n}: static opaque {} -> {} tris ({:?})", scene.content.opaque.triangle_count(), d.triangle_count(), t0.elapsed());
-            d
-        });
-        let opaque = densified.as_ref().unwrap_or(&scene.content.opaque);
+            let d = visbuf::densify(&plain, n);
+            eprintln!("[render] FP_DENSIFY={n}: static opaque {} -> {} tris ({:?})", plain.triangle_count(), d.triangle_count(), t0.elapsed());
+            plain = Cow::Owned(d);
+            // A successful visibility pass replaces this mesh again before clustering.
+            plain_key = None;
+        }
         let geographic_roads = (terrain_geometry[2] > crate::layout::CELL && scene.roads.triangle_count() > 0)
-            .then(|| StaticClusters::build(&scene.roads, true));
+            .then(|| StaticClusters::build(&scene.roads, static_clusters::mesh_key(&scene.roads), true, "island-bounds-roads-"));
         let mut visbuf = if visbuf::requested() {
             let indexed = device.features().contains(visbuf::INDEXED_FEATURES).then(|| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("visbuf indexed"), source: wgpu::ShaderSource::Wgsl(shader_src("visbuf_indexed", lay).into()) }));
-            visbuf::VisbufStatic::new(&device, opaque, &bgl, &scene_mod, indexed.as_ref(), HDR, DEPTH)
+            visbuf::VisbufStatic::new(&device, &plain, &bgl, &scene_mod, indexed.as_ref(), HDR, DEPTH)
         } else {
             None
         };
+        // The main view now has its own data. Release the full source before
+        // the shadow uploads. On a visibility fallback keep the exact source.
+        if let Some(v) = &mut visbuf {
+            plain = Cow::Owned(std::mem::take(&mut v.coarse));
+            plain_key = None;
+        }
         settle(&device, &queue);
-        // the main view draws clusters; shadow maps and reflections take simpler shapes
-        let simpler = visbuf.as_mut().map(|v| (std::mem::take(&mut v.coarse), std::mem::take(&mut v.rough)));
-        let (plain, rough) = simpler.as_ref().map_or((opaque, opaque), |s| (&s.0, &s.1));
-        // with the visibility buffer it only casts shadows
-        let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_mesh };
-        let statics = vec![upload_statics(&device, plain, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
-        settle(&device, &queue);
-        let static_clusters = StaticClusters::build(plain, visbuf.is_none());
-        let wide_statics = simpler.as_ref().map(|s| (upload_statics(&device, &s.1, "opaque, wide shadows"), StaticClusters::build(&s.1, false)));
-        // ray-traced water reflections when the GPU has ray queries (FP_RT=0 turns them off)
-        let water_rt = (crate::water_rt::supported(&device) && crate::water_rt::wanted()).then(|| {
+        active()?;
+        // Finish the CPU's large vertex scan before the GPU allocation
+        // competes for the same physical pages on unified memory machines.
+        let plain_key = plain_key.or_else(|| static_clusters::mesh_key(&plain));
+        let static_clusters = StaticClusters::build(&plain, plain_key, visbuf.is_none(), "island-bounds-main-");
+        active()?;
+        let upload = static_upload_usage(&device);
+        let shared_geometry = upload.contains(wgpu::BufferUsages::MAP_WRITE);
+        let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_with_usage };
+        // Only the full forward route uses exactly the same CPU mesh for
+        // both consumers. Small scenes stay on the single-copy upload path.
+        let fuse = shared_geometry && rt_layout.is_some() && visbuf.is_none()
+            && matches!(plain, Cow::Owned(_)) && !plain.indices.is_empty()
+            && std::mem::size_of_val(plain.vertices.as_slice()) >= 64 << 20;
+        let opaque = if fuse { reserve_forward(&device, &plain, upload) } else { upload_statics(&device, &plain, "opaque", upload) };
+        let mut statics = vec![opaque, upload_with_usage(&device, &scene.roads, "roads", upload)];
+        // No ray queries means no further consumer of the original road data.
+        let reflection = rt_layout.map(|layout| (layout, scene.roads));
+        if !shared_geometry { settle(&device, &queue); }
+        let (rough, rough_key, wide_statics) = if let Some(v) = &mut visbuf {
+            drop(plain);
+            let rough = std::mem::take(&mut v.rough);
+            let key = static_clusters::mesh_key(&rough);
+            let clusters = StaticClusters::build(&rough, key, false, "island-bounds-wide-");
+            let wide = (upload_statics(&device, &rough, "opaque, wide shadows", upload), clusters);
+            (Cow::Owned(rough), key, Some(wide))
+        } else {
+            (plain, plain_key, None)
+        };
+        // The fused buffer has no live mapped view yet. Once we enter
+        // build_island, finish writing it and settle the BLAS before exiting.
+        active()?;
+        let water_rt = reflection.map(|(rt_layout, roads)| {
             let t0 = std::time::Instant::now();
-            // the water sees nothing of what lies in the ground (caves, foundations)
-            let in_open = above_ground(rough, |x, z| ground.low(x, z));
-            eprintln!("[render] {} of {} reflected triangles lie in the ground", rough.triangle_count() - in_open.len() / 3, rough.triangle_count());
-            let rt = crate::water_rt::WaterRt::build(&device, &queue, &tv, &ti, &[(rough, &in_open), (&scene.roads, &scene.roads.indices)]);
+            let visibility_key = rough_key.map(|k| ground.visibility_key(k));
+            let forward = fuse.then(|| ForwardUpload::new(&mut statics[0]));
+            let rt = crate::water_rt::WaterRt::build_island(&device, &queue, rt_layout, &tv, &ti, (rough, visibility_key, forward), roads, |x, z| ground.low(x, z));
             settle(&device, &queue);
-            let src = crate::water_rt::patch_water_src(&shader_src("water", lay)).expect("water.wgsl ray-query hook");
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water rt"), source: wgpu::ShaderSource::Wgsl(src.into()) });
-            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water rt"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl), Some(&rt.bgl)], immediate_size: 0 });
-            p_water = mk("water rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
-            p_curl = mk("curl rt", &pl, &module, "vs_breaker", Some("fs_breaker"), &[Some(curl_layout)], Some(HDR), None, Some(depth_rev(true)));
-            p_sea = mk_with(&[("INLAND", 0.0)], "sea rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
             crate::load_log::note(&format!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed()));
             rt
         });
-        drop((simpler, densified));
+        active()?;
         let terrain = GpuMesh {
-            vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX }),
-            ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX }),
+            vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX | upload }),
+            ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX | upload }),
             count: ti.len() as u32,
             shade: false,
             cutout: false,
             leaves: false,
         };
-        let glass = upload_mesh(&device, &scene.content.glass, "glass");
-        let inland_water = upload_mesh(&device, &scene.inland_water, "inland water");
+        drop((tv, ti));
+        let glass = upload_with_usage(&device, &scene.glass, "glass", upload);
+        drop(scene.glass);
+        let inland_water = upload_with_usage(&device, &scene.inland_water, "inland water", upload);
+        drop(scene.inland_water);
         let mut sets = Vec::new();
-        for s in &scene.content.instanced {
+        let mut upload_set = |s: &crate::mesh::InstancedSet| {
             if s.instances.is_empty() || s.mesh.indices.is_empty() {
-                continue;
+                return;
             }
             let (lo, hi) = s.mesh.bounds();
             let radius = lo.abs().max(hi.abs()).length();
@@ -1900,7 +1801,7 @@ impl Renderer {
                 (fi, if tris < 120 { 1 } else { 2 })
             });
             let float = (s.name.starts_with("boat_") || s.name.starts_with("buoy_")).then(|| Vec2::new((hi.z - lo.z).max(0.6) * 0.4, (hi.x - lo.x).max(0.6) * 0.4));
-            if sets.len() % 32 == 31 {
+            if !shared_geometry && sets.len() % 32 == 31 {
                 settle(&device, &queue);
             }
             let end = |k: usize| s.far.get(k).map_or(f32::MAX, |f| f.0);
@@ -1909,10 +1810,16 @@ impl Renderer {
                     // from here on it is not seen any more
                     continue;
                 }
-                sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, mesh, &s.name), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None, swim: s.swim.clone() }.gather());
+                sets.push(GpuSet { name: s.name.clone(), mesh: upload_with_usage(&device, mesh, &s.name, upload), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None, swim: s.swim.clone() }.gather());
             }
-            sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float, swim: s.swim.clone() }.gather());
+            sets.push(GpuSet { name: s.name.clone(), mesh: upload_with_usage(&device, &s.mesh, &s.name, upload), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float, swim: s.swim.clone() }.gather());
+        };
+        // Finish all LODs in scene order, then free each one-shot prototype.
+        match scene.instanced {
+            Cow::Borrowed(sets) => sets.iter().for_each(upload_set),
+            Cow::Owned(sets) => sets.into_iter().for_each(|s| upload_set(&s)),
         }
+        active()?;
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("identity instance"),
             contents: bytemuck::bytes_of(&InstanceRaw::identity()),
@@ -1938,8 +1845,6 @@ impl Renderer {
         };
         // [alive] footprints / tyre ruts around the camera
         let deform = foreplay_render::mst_ground_system::GroundDeformField::new(&device, &queue, [-DEFORM_SIZE * 0.5, -DEFORM_SIZE * 0.5], [DEFORM_SIZE, DEFORM_SIZE]);
-        let mut final_pipes = HashMap::new();
-        final_pipes.insert(OUT, p_final);
         let mut renderer = Self {
             falls_fx,
             clear_drops: None,
@@ -1978,7 +1883,7 @@ impl Renderer {
             last_tris: [0; 3],
             last_instances: [0; 3],
             shadow_cache: None,
-            hud: None,
+            hud,
             tex_bgl,
             tex_cache: TexCache::default(),
             tex_flat_normal,
@@ -1999,7 +1904,7 @@ impl Renderer {
             trample: Vec::new(),
             env: Env::default(),
             ground_stamps: Vec::new(),
-            alive_lamps: alive_lamp_lights(scene),
+            alive_lamps,
             caves,
             veins: None,
             creases: Default::default(),
@@ -2079,9 +1984,11 @@ impl Renderer {
             device,
             queue,
         };
+        active()?;
         renderer.set_graphics(graphics);
         eprintln!("{}", serde_json::json!({
             "schema": "foreplay.island.graphics/1", "graphics": renderer.graphics(),
+            "shared_geometry": shared_geometry, "ray_traced_water": renderer.water_rt_on(),
             "tessera": renderer.tryst_floor.is_some(), "grass": renderer.grass.is_some(),
             "neptune_falls": renderer.falls_fx.is_some() && graphics.falls.neptune(),
         }));
@@ -2229,29 +2136,10 @@ impl Renderer {
         (t, v)
     }
 
-    /// The grade pipeline writing `format` (the RGBA8 capture one is built at start).
+    /// The first target is ready at startup. Other formats, including an
+    /// RGBA capture from a BGRA window, use the same descriptor on demand.
     fn final_pipeline(&mut self, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
-        assert!(!format.is_srgb(), "render targets must be a non-sRGB view: the grade writes sRGB-encoded values (configure the surface with the non-sRGB view format)");
-        if !self.final_pipes.contains_key(&format) {
-            let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("final (target format)"),
-                layout: Some(&self.pl_post),
-                vertex: wgpu::VertexState { module: &self.post_mod, entry_point: Some("vs_post"), buffers: &[], compilation_options: Default::default() },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.post_mod,
-                    entry_point: Some("fs_final"),
-                    targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            });
-            self.final_pipes.insert(format, p);
-        }
-        &self.final_pipes[&format]
+        self.final_pipes.entry(format).or_insert_with(|| pipelines::grade_pipeline(&self.device, &self.pl_post, &self.post_mod, format))
     }
 
     /// Render a view to an RGBA8 image of `width` x `height` with `ss`x supersampling.
@@ -2311,8 +2199,14 @@ impl Renderer {
 
     /// Prepare a game's overlay passes once (call when play mode starts).
     pub fn prepare_overlays(&self, overlays: &mut [&mut dyn OverlayPass]) {
+        Self::prepare_overlays_on(&self.device, &self.queue, overlays);
+    }
+
+    /// Overlay pipelines need only the device and queue. A launching game
+    /// can prepare them while its world is still uploading on another thread.
+    pub(crate) fn prepare_overlays_on(device: &wgpu::Device, queue: &wgpu::Queue, overlays: &mut [&mut dyn OverlayPass]) {
         for o in overlays.iter_mut() {
-            o.prepare(&self.device, &self.queue, HDR);
+            o.prepare(device, queue, HDR);
         }
     }
 
@@ -4065,62 +3959,6 @@ struct StaticClusters {
 }
 
 impl StaticClusters {
-    const MAX_MESHLETS: usize = 24;
-    const MAX_RADIUS: f32 = 14.0;
-
-    /// `cones`: clusters that face away from the eye are left out (never for shadow maps).
-    fn build(m: &Mesh, cones: bool) -> Self {
-        use foreplay_render::meshlet::{build_meshlets_ordered, Meshlet};
-        let t0 = std::time::Instant::now();
-        let pos: Vec<[f32; 3]> = m.vertices.iter().map(|v| v.pos).collect();
-        let meshlets = build_meshlets_ordered(&pos, &m.indices);
-        let mut bounds = Vec::new();
-        let mut ranges = Vec::new();
-        let mut first = 0u32;
-        let mut i = 0;
-        while i < meshlets.len() {
-            // grow a run of consecutive, spatially close meshlets
-            let mut j = i + 1;
-            let (mut lo, mut hi) = (meshlets[i].center - Vec3::splat(meshlets[i].radius), meshlets[i].center + Vec3::splat(meshlets[i].radius));
-            while j < meshlets.len() && j - i < Self::MAX_MESHLETS {
-                let r = meshlets[j].radius;
-                let (l2, h2) = (lo.min(meshlets[j].center - Vec3::splat(r)), hi.max(meshlets[j].center + Vec3::splat(r)));
-                if (h2 - l2).length() * 0.5 > Self::MAX_RADIUS {
-                    break;
-                }
-                lo = l2;
-                hi = h2;
-                j += 1;
-            }
-            let run = &meshlets[i..j];
-            let c = (lo + hi) * 0.5;
-            let radius = run.iter().map(|q| q.center.distance(c) + q.radius).fold(0.0f32, f32::max);
-            let tris: usize = run.iter().map(|q| q.triangles.len()).sum();
-            // merged normal cone; two-sided materials (cards, cloth, glass) never cone-cull
-            let two_sided = run.iter().any(|q| q.vertices.iter().any(|&v| matches!(m.vertices[v as usize].mat, crate::mesh::mat::FOLIAGE | crate::mesh::mat::FABRIC | crate::mesh::mat::CLOTH | crate::mesh::mat::GLASS_DARK | crate::mesh::mat::GLASS_CLEAR)));
-            let axis = run.iter().fold(Vec3::ZERO, |a, q| a + q.axis * q.triangles.len() as f32).normalize_or_zero();
-            let mut cutoff = 0.0;
-            if cones && !two_sided && axis != Vec3::ZERO && run.iter().all(|q| q.cutoff > 0.0) {
-                let half = run.iter().map(|q| axis.dot(q.axis).clamp(-1.0, 1.0).acos() + q.cutoff.clamp(-1.0, 1.0).acos()).fold(0.0f32, f32::max);
-                if half < std::f32::consts::FRAC_PI_2 - 0.02 {
-                    cutoff = half.cos();
-                }
-            }
-            let mut b = Meshlet::new();
-            b.center = c;
-            b.radius = radius;
-            b.axis = axis;
-            b.cutoff = cutoff;
-            bounds.push(b);
-            ranges.push((first, tris as u32 * 3));
-            first += tris as u32 * 3;
-            i = j;
-        }
-        debug_assert_eq!(first as usize, m.indices.len());
-        crate::load_log::note(&format!("[render] static clusters: {} meshlets -> {} clusters ({:?})", meshlets.len(), bounds.len(), t0.elapsed()));
-        Self { bounds, ranges, enabled: std::env::var("FP_NO_CLUSTER_CULL").is_err() && first as usize == m.indices.len() }
-    }
-
     fn draw(&self, rp: &mut wgpu::RenderPass, m: &GpuMesh, inst: &wgpu::Buffer, vp: &Mat4, eye: Vec3) {
         if !self.enabled || self.bounds.is_empty() {
             draw(rp, m, inst, 1);
@@ -4333,6 +4171,62 @@ mod tests {
         }
         m.indices = vec![0, 1, 2, 0, 2, 3];
         m
+    }
+
+    #[test]
+    fn lamp_scan_includes_original_geometry_and_instanced_emissives() {
+        let mut mesh = quad(0., Vec3::Y, 0.);
+        for v in &mut mesh.vertices {
+            v.mat = mat::EMISSIVE;
+            v.color = [2.0; 4];
+        }
+        let set = crate::mesh::InstancedSet {
+            mesh: mesh.clone(),
+            instances: vec![Instance::new(Vec3::new(8., 1., 0.), 0., 2.)],
+            far: vec![(5., Mesh::new())],
+            ..Default::default()
+        };
+        let lamps = alive_lamp_lights(&mesh, &[set]);
+        assert_eq!(lamps, [[0.5, 0., 0.5, 0.5], [9., 1., 1., 0.5]]);
+    }
+
+    #[test]
+    fn material_flags_preserve_independent_cutouts_and_leaves() {
+        assert_eq!(material_flags(&[]), (false, false));
+        let mut m = quad(0., Vec3::Y, 0.);
+        for a in [mat::LEAF, mat::PLASTER, mat::FOLIAGE, mat::CLAY_TILE] {
+            for b in [mat::COAT, 24, mat::PLASTER, mat::LEAF] {
+                m.vertices[0].mat = a;
+                m.vertices[3].mat = b;
+                let cutout = m.vertices.iter().any(|v| CUTOUT_MATS.contains(&v.mat));
+                let leaves = m.vertices.iter().any(|v| v.mat == mat::LEAF);
+                assert_eq!(material_flags(&m.vertices), (cutout, leaves));
+            }
+        }
+    }
+
+    #[test]
+    fn shared_geometry_requires_mappable_integrated_metal() {
+        use wgpu::{Backend, DeviceType, Features};
+        let feature = Features::MAPPABLE_PRIMARY_BUFFERS;
+        assert!(can_share_geometry(Backend::Metal, DeviceType::IntegratedGpu, feature));
+        assert!(!can_share_geometry(Backend::Metal, DeviceType::IntegratedGpu, Features::empty()));
+        assert!(!can_share_geometry(Backend::Metal, DeviceType::DiscreteGpu, feature));
+        assert!(!can_share_geometry(Backend::Vulkan, DeviceType::IntegratedGpu, feature));
+    }
+
+    #[test]
+    fn reflection_key_tracks_the_drawn_ground_and_mesh() {
+        let mut ground = DrawnGround { origin: Vec2::ZERO, cell: 1., nx: 2, height: vec![1.; 4] };
+        let key = ground.visibility_key(1234);
+        assert_ne!(key, ground.visibility_key(1235));
+        ground.height[1] = f32::NEG_INFINITY;
+        assert_ne!(key, ground.visibility_key(1234));
+        assert_eq!(ground.low(0.5, 0.5), f32::NEG_INFINITY);
+        ground.height[1] = 1.;
+        assert_eq!(key, ground.visibility_key(1234));
+        ground.origin.y = 1.;
+        assert_ne!(key, ground.visibility_key(1234));
     }
 
     #[test]

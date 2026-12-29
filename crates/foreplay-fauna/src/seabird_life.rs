@@ -15,6 +15,7 @@ use crate::wink::Wink;
 use crate::{Effort, Pose};
 use bevy_math::{FloatExt, Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
 
 /// How much of the time a foot is on the ground.
 const DUTY: f32 = 0.62;
@@ -103,7 +104,7 @@ pub struct Perch {
     picks: f32,
     time: f32,
     turns: u32,
-    rest: Vec<Vec3>,
+    template: LifeTemplate,
     /// What it does on the spot, for how long already, and how it holds itself.
     habit: Option<(Habit, f32)>,
     /// Whether it does that with its left side; [`Perch::act`] picks one.
@@ -111,10 +112,18 @@ pub struct Perch {
     /// Its wings as they beat in the air, for those that open them on land.
     arms: Option<Box<Flight>>,
     pub(crate) hold: Hold,
-    /// Its lids, and where its left eye looks at rest.
     pub eyes: Wink,
-    gaze: Vec3,
     eyes_seed: f32,
+}
+
+/// Measurements shared by a flock of the same kind. Each bird still has
+/// its own flight, footfalls, eyes, wind response and clock.
+#[derive(Clone, Debug)]
+pub struct LifeTemplate {
+    kind: &'static Kind,
+    rest: Arc<[Vec3]>,
+    wings: Arc<[Vec3]>,
+    gaze: Vec3,
     /// The tip of the bill at rest.
     bill: Vec3,
     /// How far it turns to lie level, and how high its hips are then over the
@@ -198,14 +207,15 @@ impl Stroke {
     }
 }
 
-impl Perch {
+impl LifeTemplate {
     #[must_use]
-    pub fn new(kind: &'static Kind, at: Vec3, yaw: f32, time: f32) -> Self {
+    pub fn new(kind: &'static Kind) -> Self {
         let body = kind.trunk(false);
         let [neck, rump, _] = kind.stand.marks;
         let (a, b) = (mid(&body, neck), mid(&body, rump));
         let level = (a.y - b.y).atan2(a.z - b.z);
-        let rest = kind.joints();
+        let eye = kind.eye(&body, false);
+        let rest = kind.standing_joints(&body, eye);
         let turn = Quat::from_rotation_x(level);
         let (mut low, mut high) = (f32::MAX, f32::MIN);
         for i in 0..=24 {
@@ -213,7 +223,29 @@ impl Perch {
             low = low.min((turn * (body.at(a, PI) - rest[0])).y);
             high = high.max((turn * (body.at(a, 0.0) - rest[0])).y);
         }
+        let rest: Arc<[Vec3]> = rest.into();
+        // For a swimming bird the flippers are already in its standing rig.
+        let wings = if kind.flipper.is_some() { rest.clone() } else { kind.bones().into() };
         Self {
+            kind,
+            rest,
+            wings,
+            gaze: eye.1,
+            bill: kind.tip(false),
+            level,
+            rise: -low - kind.draft * (high - low),
+        }
+    }
+
+    fn flight(&self, at: Vec3, yaw: f32, time: f32) -> Flight {
+        Flight::new(self.kind.manner, &self.wings, at, yaw, time)
+    }
+
+    /// A new standing or floating bird at the given time.
+    #[must_use]
+    pub fn perch(&self, at: Vec3, yaw: f32, time: f32) -> Perch {
+        let kind = self.kind;
+        Perch {
             kind,
             at,
             yaw,
@@ -238,18 +270,21 @@ impl Perch {
             picks: 0.0,
             time,
             turns: 0,
-            rest,
+            template: self.clone(),
             habit: None,
             left: true,
-            arms: kind.flipper.is_none().then(|| Box::new(kind.flight(Vec3::ZERO, 0.0, 0.0))),
+            arms: kind.flipper.is_none().then(|| Box::new(self.flight(Vec3::ZERO, 0.0, 0.0))),
             hold: Hold::default(),
             eyes: Wink::default(),
-            gaze: kind.eye(&body, false).1,
             eyes_seed: luck(at.x * 3.1 + yaw, at.z * 5.7),
-            bill: kind.tip(false),
-            level,
-            rise: -low - kind.draft * (high - low),
         }
+    }
+}
+
+impl Perch {
+    #[must_use]
+    pub fn new(kind: &'static Kind, at: Vec3, yaw: f32, time: f32) -> Self {
+        LifeTemplate::new(kind).perch(at, yaw, time)
     }
 
     /// Has it pick `times` things up from the ground or the water before it.
@@ -273,7 +308,7 @@ impl Perch {
     /// Keeps a chick near its mother: it runs after her when she is off, to a
     /// place of its own round her, and else minds its own business.
     pub fn follow(&mut self, mother: &Self) {
-        let own = |k: f32| luck(self.rest.len() as f32 + 7.3 * self.eyes_seed, k);
+        let own = |k: f32| luck(self.template.rest.len() as f32 + 7.3 * self.eyes_seed, k);
         let round = mother.yaw + PI + (own(2.0) - 0.5) * 3.6;
         let near = 0.0011 * mother.leg() * (0.75 + 0.5 * own(3.0));
         // Out of the way of her wings.
@@ -302,12 +337,12 @@ impl Perch {
 
     /// Hip to sole, in millimetres.
     fn leg(&self) -> f32 {
-        self.rest[4].distance(self.rest[5]) + self.rest[5].distance(self.rest[6])
+        self.template.rest[4].distance(self.template.rest[5]) + self.template.rest[5].distance(self.template.rest[6])
     }
 
     /// Metres it gets ahead with two steps.
     fn stride(&self) -> f32 {
-        0.0018 * (self.rest[4].y - self.rest[6].y)
+        0.0018 * (self.template.rest[4].y - self.template.rest[6].y)
     }
 
     /// On by `dt` seconds. `ground` and `sea` are how high those are at a
@@ -401,7 +436,7 @@ impl Perch {
     fn watch(&mut self, dt: f32) {
         let own = |k: f32| luck(self.turns as f32 * 0.071 + self.yaw, k);
         if let Some(mark) = self.mark {
-            let eye = (self.rest[1].y - self.rest[6].y) * 0.001;
+            let eye = (self.template.rest[1].y - self.template.rest[6].y) * 0.001;
             let to = Quat::from_rotation_y(-self.yaw) * (mark - self.at - Vec3::Y * eye);
             // Eyes on its sides: it looks with one of them, not with both.
             let round = to.x.atan2(to.z);
@@ -458,7 +493,7 @@ impl Perch {
     /// Turns of trunk, nape and skull, and where nape, skull and tail are, with
     /// its bill so far down. In the bird's own frame.
     fn spine(&self, down: f32) -> [(Quat, Vec3); 4] {
-        let rest = &self.rest;
+        let rest = &self.template.rest;
         let (float, dry) = (self.float, 1.0 - self.float);
         let hold = &self.hold;
         // A chick sits as upright as it stands.
@@ -470,8 +505,8 @@ impl Perch {
         let sink = (-7.0 * go - 1.2 * go * (2.0 * beat).cos() - 10.0 * down * dry) * size;
         let stood = rest[0] + vec3(-3.0 * go * beat.sin() * size, sink, 0.0);
         let bob = 1.5 * (self.time * 2.1).sin();
-        let lain = rest[0].with_y(rest[6].y + (self.rise + bob) * (1.0 - self.under));
-        let sits = rest[0].with_y(rest[6].y + self.rise + 0.4 * bob);
+        let lain = rest[0].with_y(rest[6].y + (self.template.rise + bob) * (1.0 - self.under));
+        let sits = rest[0].with_y(rest[6].y + self.template.rise + 0.4 * bob);
         let hip = stood.lerp(lain, float).lerp(sits, hold.sit * dry);
         // One with a long neck bends that, not its back.
         let [lean, bend] = if self.kind.stand.marks[0] > 240.0 && self.leg() > 350.0 { [0.79, 1.52] } else { [0.95, 0.45] };
@@ -481,7 +516,7 @@ impl Perch {
         let trunk = nose
             * wave
             * Quat::from_rotation_x(
-                lean * down * (1.0 - 0.6 * float) + 0.05 * go + breath + self.level * float.max(squats)
+                lean * down * (1.0 - 0.6 * float) + 0.05 * go + breath + self.template.level * float.max(squats)
                     + hold.stoop,
             )
             * Quat::from_rotation_z(0.09 * go * beat.sin() + hold.lean);
@@ -490,7 +525,7 @@ impl Perch {
             * Quat::from_rotation_y(0.3 * self.look.x * (1.0 - down).max(0.0) + hold.round)
             * Quat::from_rotation_x(
                 bend * down * (1.0 + float) + nod
-                    - 0.85 * self.level * float.max(squats) * (1.0 - 0.8 * self.under)
+                    - 0.85 * self.template.level * float.max(squats) * (1.0 - 0.8 * self.under)
                     + hold.neck,
             );
         // Busy, it does not look about.
@@ -510,7 +545,7 @@ impl Perch {
     }
 
     fn tip(&self, spine: &[(Quat, Vec3); 4]) -> Vec3 {
-        spine[1].1 + spine[1].0 * (self.bill - self.rest[1])
+        spine[1].1 + spine[1].0 * (self.template.bill - self.template.rest[1])
     }
 
     /// The tip of its bill, in the world.
@@ -545,7 +580,7 @@ impl Perch {
 
     #[must_use]
     pub fn pose(&self) -> Pose {
-        let rest = &self.rest;
+        let rest = &self.template.rest;
         let spine = self.spine(self.lowered());
         let round = Quat::from_rotation_y(self.yaw);
         let mut all: Vec<(Quat, Vec3)> = spine.to_vec();
@@ -585,7 +620,7 @@ impl Perch {
             hip_at += vec3(0.0, 0.14, -0.20) * long * (-self.hold.stoop).max(0.0);
             // At the surface one foot shoves after the other, under water
             // both at once, and then they trail while the bird glides.
-            let level = spine[0].0 * Quat::from_rotation_x(-self.level);
+            let level = spine[0].0 * Quat::from_rotation_x(-self.template.level);
             let own = self.phase + 0.5 * i as f32;
             let row = Stroke::paddling(own.fract(), self.rows)
                 .lerp(Stroke::diving(self.phase), smooth(0.0, 1.0, self.under));
@@ -618,7 +653,7 @@ impl Perch {
             }
         }
         all.append(&mut toes);
-        all.extend(face(self.kind, rest, spine[1], self.gaze, self.hold.gape, &self.eyes));
+        all.extend(face(self.kind, rest, spine[1], self.template.gaze, self.hold.gape, &self.eyes));
         Pose {
             joints: all
                 .into_iter()
@@ -645,7 +680,7 @@ impl Perch {
         let Some(arms) = &self.arms else { return pose };
         let (trunk, on) = pose.joints[0];
         let (turn, from, to) = self.kind.girdle();
-        let root = to * 0.001 - self.rest[0] * 0.001;
+        let root = to * 0.001 - self.template.rest[0] * 0.001;
         // From the shoulder out to the flank, on which a shut one lies.
         let shape = self.kind.shape(false).marks;
         let body = self.kind.trunk(false);
@@ -770,21 +805,22 @@ pub struct Life {
     news: Vec<News>,
 }
 
-impl Life {
+impl LifeTemplate {
     /// One in the air. `own` sets it apart from the others of its kind.
     #[must_use]
-    pub fn new(kind: &'static Kind, at: Vec3, yaw: f32, own: f32) -> Self {
+    pub fn flying(&self, at: Vec3, yaw: f32, own: f32) -> Life {
+        let kind = self.kind;
         let wish = Wish::Circle {
             centre: at,
             round: 30.0,
         };
         let time = 40.0 * luck(own, 2.0);
-        Self {
+        Life {
             kind,
             wish,
             doing: Doing::Flying,
-            fly: kind.flight(at, yaw, time),
-            sit: Perch::new(kind, at, yaw, time),
+            fly: self.flight(at, yaw, time),
+            sit: self.perch(at, yaw, time),
             way: ahead(yaw) * kind.manner.speed,
             after: wish,
             since: 0.0,
@@ -796,13 +832,37 @@ impl Life {
 
     /// One that sits there already.
     #[must_use]
-    pub fn sitting(kind: &'static Kind, at: Vec3, yaw: f32, own: f32) -> Self {
-        let mut one = Self::new(kind, at, yaw, own);
+    pub fn sitting(&self, at: Vec3, yaw: f32, own: f32) -> Life {
+        let mut one = self.flying(at, yaw, own);
         one.wish = Wish::Sit { at };
         one.after = one.wish;
         one.doing = Doing::Sitting;
         one.way = Vec3::ZERO;
         one
+    }
+}
+
+impl Life {
+    /// One in the air. To make a flock, reuse one [`LifeTemplate`] per kind.
+    #[must_use]
+    pub fn new(kind: &'static Kind, at: Vec3, yaw: f32, own: f32) -> Self {
+        LifeTemplate::new(kind).flying(at, yaw, own)
+    }
+
+    /// One that sits there already.
+    #[must_use]
+    pub fn sitting(kind: &'static Kind, at: Vec3, yaw: f32, own: f32) -> Self {
+        LifeTemplate::new(kind).sitting(at, yaw, own)
+    }
+
+    // A game can replace the public kind or perch. Only reuse measurements
+    // for the same immutable recipe.
+    fn template(&self) -> LifeTemplate {
+        if std::ptr::eq(self.kind, self.sit.template.kind) {
+            self.sit.template.clone()
+        } else {
+            LifeTemplate::new(self.kind)
+        }
     }
 
     /// Whether it wears [`Kind::grow`] now, with its wings open, or else
@@ -1023,7 +1083,7 @@ impl Life {
             *settle = near;
             if near > 0.97 {
                 let yaw = self.fly.yaw;
-                self.sit = Perch::new(self.kind, spot, yaw, self.time);
+                self.sit = self.template().perch(spot, yaw, self.time);
                 self.sit.float = f32::from(self.kind.draft > 0.0 && sea(spot) >= spot.y - 0.01);
                 self.news.push(News::Landed { at: spot });
                 self.begin(Doing::Sitting);
@@ -1085,7 +1145,7 @@ impl Life {
         self.fly.pitch += (0.25 * level - self.fly.pitch) * soft(4.0 * level, dt);
         if self.since > 0.5 && self.way.y > 0.0 && under < 0.04 {
             let (at, yaw) = (self.fly.at, self.fly.yaw);
-            self.sit = Perch::new(self.kind, at.with_y(water), yaw, self.time);
+            self.sit = self.template().perch(at.with_y(water), yaw, self.time);
             self.sit.float = 1.0;
             // It lifts its head to swallow.
             self.sit.look = vec2(0.0, -0.35);
@@ -1169,7 +1229,7 @@ impl Life {
             let at = self.sit.at + Vec3::Y * self.tall();
             self.news.push(News::Left { at });
             let wind = self.fly.wind;
-            self.fly = self.kind.flight(at, yaw, self.time);
+            self.fly = self.template().flight(at, yaw, self.time);
             self.fly.wind = wind;
             self.fly.settle = 0.9;
             self.fly.beat = 1.0;
@@ -1201,6 +1261,43 @@ mod tests {
         &griffon::WHITE_BACKED,
     ];
     const DT: f32 = 1.0 / 60.0;
+
+    #[test]
+    fn flock_templates_share_measurements_but_keep_each_animation_independent() {
+        let at = vec3(1.0, 3.0, -2.0);
+        for kind in &ALL[..5] {
+            let template = LifeTemplate::new(kind);
+            assert_eq!(&*template.rest, kind.joints());
+            assert_eq!(&*template.wings, kind.bones());
+            let mut one = template.sitting(at, 0.3, 0.27);
+            let other = template.flying(-at, 1.2, 0.73);
+            assert!(Arc::ptr_eq(&one.sit.template.rest, &other.sit.template.rest));
+            assert!(Arc::ptr_eq(&one.sit.template.wings, &other.sit.template.wings));
+            assert_eq!(one.wish, Wish::Sit { at });
+            assert_eq!(one.way, Vec3::ZERO);
+            assert_eq!(other.wish, Wish::Circle { centre: -at, round: 30.0 });
+            let flight = kind.flight(-at, 1.2, 40.0 * luck(0.73, 2.0));
+            assert_eq!(other.fly.pose().joints, flight.pose().joints);
+            let resting = other.sit.pose().joints;
+            one.sit.pick(2);
+            one.sit.step(DT, |_| 3.0, |_| 0.0);
+            one.fly.rest[0].x += 1.0;
+            assert_eq!(other.sit.pose().joints, resting);
+            assert_eq!(other.fly.rest, flight.rest);
+        }
+    }
+
+    #[test]
+    fn flippers_reuse_standing_bones_and_replacing_a_kind_rebuilds_the_rig() {
+        let kind = &crate::penguin::EMPEROR;
+        let template = LifeTemplate::new(kind);
+        assert!(Arc::ptr_eq(&template.rest, &template.wings));
+        assert_eq!(&*template.rest, kind.joints());
+        let mut bird = template.sitting(Vec3::ZERO, 0.0, 0.0);
+        assert!(bird.sit.arms.is_none());
+        bird.kind = &gull::WESTERN;
+        assert_eq!(&*bird.template().wings, gull::WESTERN.bones());
+    }
 
     fn bed(_: Vec3) -> f32 {
         -6.0

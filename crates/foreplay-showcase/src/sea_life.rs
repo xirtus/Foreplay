@@ -10,6 +10,7 @@
 //! the shader plays that back ([`mat::SWIMMER`]).
 
 use crate::cave::file;
+use crate::cooked;
 use crate::mesh::{Mesh, Vertex, mat};
 use crate::trees::Steps;
 use bevy_math::{Quat, Vec3};
@@ -67,11 +68,13 @@ const PERCHES: usize = 14;
 #[must_use]
 pub fn corals(coral: u32) -> Vec<String> {
     let slug = slug(Coral::ALL[coral as usize]);
-    roles().into_iter().filter(|(_, r)| r.what == slug).map(|(name, _)| name).collect()
+    roles().iter().filter(|(_, r)| r.what == slug).map(|(name, _)| name.clone()).collect()
 }
 
-fn roles() -> BTreeMap<String, Role> {
-    serde_json::from_str(ROLES).expect("data/sea_life.json")
+fn roles() -> &'static BTreeMap<String, Role> {
+    static CAST: std::sync::LazyLock<BTreeMap<String, Role>> =
+        std::sync::LazyLock::new(|| serde_json::from_str(ROLES).expect("data/sea_life.json"));
+    &CAST
 }
 
 /// Grows it all, or takes it from the file where it is kept, because it takes a while.
@@ -81,18 +84,20 @@ fn roles() -> BTreeMap<String, Role> {
 #[must_use]
 pub fn all() -> Sea {
     const NAME: &str = "island-sea-life-";
-    let mut key = file::hash(foreplay_reef::cook_id(), include_bytes!("sea_life.rs"));
-    key = file::hash(key, ROLES.as_bytes());
-    // the animals have no number of their own for their builders: a small one of each tells
-    for f in roles().values().filter_map(|r| bony::called(&r.what)) {
-        key = f.grow(bony::Near::Far).vertices.iter().fold(key, |k, v| file::hash(k, bytemuck::cast_slice(&[v.pos.to_array(), v.colour.to_array()])));
-    }
-    let path = file::folder().map(|d| d.join(format!("{NAME}{key:016x}.bin")));
-    if let Some(all) = path.as_deref().and_then(file::read).and_then(|b| unpack(&b)) {
+    const MAX_BYTES: usize = 256 << 20;
+    let key = file::hash(1, env!("FP_SEA_LIFE_COOK_ID").as_bytes());
+    let folder = file::folder();
+    if let Some(all) = folder.as_deref()
+        .and_then(|dir| cooked::load(dir, NAME, key, MAX_BYTES))
+        .and_then(|b| unpack(&b))
+    {
         return all;
     }
     let t = std::time::Instant::now();
-    let grown: Vec<(String, Steps, Vec<Perch>)> = roles().into_par_iter().map(|(name, r)| { let (s, on) = grown(&name, &r); (name, s, on) }).collect();
+    let grown: Vec<_> = roles().par_iter().map(|(name, r)| {
+        let (s, on) = grown(name, r);
+        (name.clone(), s, on)
+    }).collect();
     let mut out = Sea::default();
     for (name, steps, on) in grown {
         if !on.is_empty() {
@@ -101,7 +106,9 @@ pub fn all() -> Sea {
         out.pieces.insert(name, steps);
     }
     crate::load_log::note(&format!("[sea life] {} grown in {:?}", out.pieces.len(), t.elapsed()));
-    if let Some(Err(e)) = path.map(|p| file::write(&p, NAME, &pack(&out))) {
+    if let Some(dir) = folder
+        && let Err(e) = cooked::store(&dir, NAME, key, &pack(&out))
+    {
         crate::load_log::note(&format!("[sea life] not kept: {e}"));
     }
     out
@@ -110,8 +117,8 @@ pub fn all() -> Sea {
 /// How fast a kind swims in its own time, metres a second.
 #[must_use]
 pub fn pace(name: &str) -> f32 {
-    let what = roles().get(name).unwrap_or_else(|| panic!("no {name} in data/sea_life.json")).what.clone();
-    match what.as_str() {
+    let role = roles().get(name).unwrap_or_else(|| panic!("no {name} in data/sea_life.json"));
+    match role.what.as_str() {
         "hammerhead" => hammerhead::GREAT_HAMMERHEAD.swimmer(Vec3::ZERO, 0.0, 0.0).way.stroke.slow,
         "batray" => batray::BAT_RAY.stroke.slow,
         fish => bony::called(fish).unwrap_or_else(|| panic!("{name} does not swim")).stroke.slow,
@@ -419,7 +426,7 @@ fn unpack(b: &[u8]) -> Option<Sea> {
         Some(a)
     };
     let mut out = Sea::default();
-    for name in roles().into_keys() {
+    for name in roles().keys() {
         let mut steps = Steps::new();
         loop {
             let head = take(12)?;
@@ -435,16 +442,16 @@ fn unpack(b: &[u8]) -> Option<Sea> {
                 break;
             }
         }
-        out.pieces.insert(name, steps);
+        out.pieces.insert(name.clone(), steps);
     }
-    for name in roles().into_keys() {
+    for name in roles().keys() {
         let n = u32::from_le_bytes(take(4)?.try_into().unwrap()) as usize;
         let on: Vec<Perch> = bytemuck::pod_collect_to_vec(take(n.checked_mul(size_of::<Perch>())?)?);
         if on.iter().any(|p| p.coral as usize >= Coral::ALL.len()) {
             return None;
         }
         if n > 0 {
-            out.perches.insert(name, on);
+            out.perches.insert(name.clone(), on);
         }
     }
     rest.is_empty().then_some(out)

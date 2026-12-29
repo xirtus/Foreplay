@@ -44,6 +44,40 @@ character once an approved character asset is available. Do not silently
 replace a Hyper, Fernbank or Persona asset with a different roster to make a
 test pass.
 
+## Island player startup
+
+For games using `persona-people`, start
+[`StartupHero`](../../crates/foreplay-showcase/src/play/hero/startup.rs)
+when launch graphics resolve. The worker fits the requested player with the
+same Genny body, hair, skin and sewn outfit used in play. Island construction
+takes the finished character once, before starting the crowd. Persona
+supplies both the story and pedestrian rosters. Their ordinary GLB and
+procedural mesh workers only run for launches using those models.
+`FP_WAIT_MODELS` still waits for the selected cast. Runtime wardrobe changes
+continue through [the existing clothing worker](../../crates/foreplay-showcase/src/play/wardrobe.rs).
+
+When both `persona-people` and `learned-motion` are enabled, the fitting
+worker prepares the shared confident motion library during the cook. The
+player binds it to the fitted skeleton before the first pose. There is no
+previous pose to fade from on that frame. Both hands already hold the
+weapon. Later changes still cross-fade. Check
+`startup_hero_has_both_hands_ready_before_the_first_blend` and the opening
+capture. If fitting fails, the fallback player takes over once and the NPC
+roster starts without waiting on a second player fitting.
+
+During a live cast change, [the hero](../../crates/foreplay-showcase/src/play/hero.rs)
+keeps the current animation until the requested actor arrives. Cached motion
+waits for the new skeleton. If the fitting fails, the current actor receives
+the queued motion. Run `startup_hero_binds_cached_motion` and
+`the_player_posed_aside_is_one_picture_late` when changing this handoff.
+
+The native `foreplay.island.hero/1` record distinguishes elapsed worker time
+(`ready_ms`) from the time the game actually waited (`wait_ms`). These times
+can overlap. On a fresh cache expect `outfit_cache` to be `cooked`, then
+`hit` for the same body and outfit. Verify `clothed` in
+`foreplay.island.start/1` and inspect the opening frame. An explicit
+`FP_SEWN=0` disables garment simulation for diagnostics.
+
 ## Meshy workflow
 
 1. Find an existing approved roster entry before generating another asset.

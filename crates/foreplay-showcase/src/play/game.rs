@@ -581,9 +581,16 @@ impl IslandGame {
     }
 
     pub fn use_persona_people(&mut self) {
-        self.hero.use_person(super::people::PLAYER);
-        // Give the player the first fitting slot before the crowd queues.
-        self.hero.finish_startup_body();
+        // Callers constructing a game directly may not have had a chance to
+        // start the player alongside scene generation.
+        if self.hero.person.is_none() {
+            self.hero.use_person(super::people::PLAYER);
+            self.hero.finish_startup_body();
+        }
+        self.use_persona_npcs();
+    }
+
+    pub(crate) fn use_persona_npcs(&mut self) {
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }
@@ -593,7 +600,11 @@ impl IslandGame {
     }
 
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
-        IslandWorld::register_props(&scene.content.instanced);
+        Self::with_startup_hero(scene, spawn, None)
+    }
+
+    pub(crate) fn with_startup_hero(scene: Arc<Scene>, spawn: &str, startup: Option<Hero>) -> Self {
+        IslandWorld::register_props(&scene.layout, &scene.content.instanced);
         // `parts:denim,tweed` and `parts_crash:..` name the cars
         let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
@@ -611,7 +622,11 @@ impl IslandGame {
         if garage.cars.iter().all(|c| c.shell().is_none()) && !cfg!(test) {
             garage.order_parts_cars(lay, &world);
         }
-        let rpg = Rpg::new(lay);
+        // The launch installs the Persona cast before simulation starts.
+        // Don't queue a second roster of GLB/SDF figures that it would discard.
+        let persona_follows = startup.is_some();
+        let rpg = Rpg::for_start(lay, Default::default(), persona_follows);
+        let routes = rpg.town_routes();
         let combat = Combat::new(lay);
         let causal = CausalFields::new(lay);
         let mut avatar = avatar;
@@ -812,7 +827,7 @@ impl IslandGame {
             }
         }
         let mut react = DriveReact::new(smash);
-        react.flora = super::flora::take();
+        react.flora = super::flora::take(lay);
         // a car lined up on a roadside palm / street lamp, 20 m back
         if spawn == "palms" || spawn == "lamps" {
             let kind = if spawn == "palms" { super::flora::FloraKind::Palm } else { super::flora::FloraKind::Lamp };
@@ -862,7 +877,7 @@ impl IslandGame {
         }
         let mut me = Self {
             avatar,
-            hero: Hero::andreas(),
+            hero: startup.unwrap_or_else(Hero::andreas),
             garage,
             driving,
             skate,
@@ -911,7 +926,7 @@ impl IslandGame {
             outlines: Default::default(),
             sim_t: 0.0,
             react,
-            alive: super::weather_fx::Alive::new(scene.clone()),
+            alive: super::weather_fx::Alive::for_start(scene.clone(), persona_follows, Some(routes)),
             phys: Physique::new(1.82),
             strike_cool: Vec::new(),
             traverse: super::traverse::Traverse::default(),
@@ -1031,7 +1046,7 @@ impl IslandGame {
             let (tx, rx) = std::sync::mpsc::channel();
             let person = p.body.person.clone();
             let work = move || {
-                let own = foreplay_people::MotionLibrary::own(&foreplay_people::Style::default());
+                let own = super::people::shared_motion(&foreplay_people::Style::default());
                 tx.send(super::court::Baller::new(&person, &own, 2)).ok();
             };
             std::thread::Builder::new().name("player-ball".into()).spawn(work).ok();
@@ -1039,6 +1054,9 @@ impl IslandGame {
         }
         if let Some(b) = self.baller_rx.as_ref().and_then(|rx| if std::env::var_os("FP_WAIT_MODELS").is_some() && self.baller.is_none() { rx.recv().ok() } else { rx.try_recv().ok() }) {
             self.baller = b;
+            if self.baller.is_some() {
+                self.baller_rx = None;
+            }
         }
         let near = feet.distance(court.ball.at) < 1.6;
         let said = std::mem::replace(&mut self.by_ball, near);
@@ -2864,8 +2882,10 @@ mod tests {
         let body = super::super::people::GamePerson::named(super::super::people::PLAYER, 300).unwrap();
         g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
         run(&mut g, 0.1, PlayInput::default(), &mut t);
-        let rx = g.baller_rx.take().expect("works out how to play");
-        g.baller = rx.recv().unwrap();
+        if g.baller.is_none() {
+            let rx = g.baller_rx.take().expect("works out how to play");
+            g.baller = rx.recv().unwrap();
+        }
         run(&mut g, 0.1, PlayInput { interact: true, ..Default::default() }, &mut t);
         assert!(!g.in_dialogue, "talks instead");
         assert!(g.playing, "at {} in {:?}", g.avatar.pos, g.avatar.mode);
