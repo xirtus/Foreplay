@@ -425,6 +425,7 @@ def extract_gltf_surface_assets(path, out_dir):
         return None, mime
 
     saved_textures = {}
+    manifest_textures = {}
     texture_files = []
     seen_slot_img = set()
     slot_counts = {}
@@ -461,11 +462,12 @@ def extract_gltf_surface_assets(path, out_dir):
             dest = out / filename
             dest.write_bytes(raw)
             if slot not in saved_textures:
-                saved_textures[slot] = str(dest)
+                saved_textures[slot] = str(dest.resolve())
+                manifest_textures[slot] = filename
             texture_files.append({
                 "slot": slot,
                 "image_index": img_idx,
-                "path": str(dest),
+                "path": filename,
                 "mime_type": mime,
                 "bytes": len(raw),
             })
@@ -479,6 +481,7 @@ def extract_gltf_surface_assets(path, out_dir):
         uvs=parsed["uvs"] if parsed["has_uvs"] else None,
     )
 
+    material_count = len(parsed["material_indices"])
     manifest = {
         "source": str(gltf_path),
         "surface_mesh": str(mesh_path),
@@ -486,7 +489,8 @@ def extract_gltf_surface_assets(path, out_dir):
         "triangles": len(parsed["triangles"]),
         "has_normals": parsed["has_normals"],
         "has_uvs": parsed["has_uvs"],
-        "textures": saved_textures,
+        "material_count": material_count,
+        "textures": manifest_textures,
         "texture_files": texture_files,
     }
     manifest_path = out / "surface_assets.json"
@@ -498,6 +502,7 @@ def extract_gltf_surface_assets(path, out_dir):
         "triangles": parsed["triangles"],
         "has_normals": parsed["has_normals"],
         "has_uvs": parsed["has_uvs"],
+        "material_count": material_count,
         "textures": saved_textures,
         "texture_files": texture_files,
         "surface_mesh_path": str(mesh_path),

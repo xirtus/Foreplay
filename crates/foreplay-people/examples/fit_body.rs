@@ -29,8 +29,11 @@
 //! `--surface-assets DIR --bake-maps SIZE` loads `surface_mesh.fpsm` and PBR textures
 //! extracted from a glTF/GLB source, aligns them into `BodyFit` space, bakes them onto
 //! the final composed `Person` (with `face` + `face_warp` + `wrap`), and writes
-//! `NAME-albedo.png`, `NAME-normal.png`, `NAME-srmf.png`, `NAME-disp16.png`,
-//! `NAME-disp16.raw`, and `NAME-bake-sheet.png` (2×2 visual contact sheet).
+//! `NAME-albedo.png`, `NAME-normal.png`, `NAME-srmf.png`, `NAME-disp16.png`
+//! (16-bit grayscale `L16`, `u16 = i16 + 32768`, `0.01 mm` units, zero = `32768`),
+//! `NAME-disp16-preview.png` (false-color 8-bit RGBA preview), `NAME-disp16.raw`,
+//! and `NAME-bake-sheet.png` (2×2 visual contact sheet). Multi-material surface
+//! assets are explicitly rejected instead of baking mismatched material maps.
 //!
 //! Writes `OUT_DIR/NAME.fpbody` (the preset), `OUT_DIR/NAME-compare.png`
 //! (the model and our body side by side, front, side and back, and both outlines
@@ -48,7 +51,7 @@ use foreplay_people::scan_bake::{
     render_bake_contact_sheet,
 };
 use foreplay_people::Person;
-use image::{Rgb, RgbImage, RgbaImage};
+use image::{Luma, Rgb, RgbImage, RgbaImage};
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -457,6 +460,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
         );
         let bake_ms = t_bake.elapsed().as_secs_f64() * 1000.0;
+        let disp_l16 = encode_disp16_l16(&maps.disp_mm_i16, maps.size)?;
         let disp_vis = encode_disp16_visual(&maps.disp_mm_i16, maps.size);
         let sheet = render_bake_contact_sheet(&maps);
 
@@ -464,13 +468,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let normal_path = out.join(format!("{name}-normal.png"));
         let srmf_path = out.join(format!("{name}-srmf.png"));
         let disp_png_path = out.join(format!("{name}-disp16.png"));
+        let disp_preview_path = out.join(format!("{name}-disp16-preview.png"));
         let disp_raw_path = out.join(format!("{name}-disp16.raw"));
         let sheet_path = out.join(format!("{name}-bake-sheet.png"));
 
         save_baked_png(&maps.albedo, &albedo_path)?;
         save_baked_png(&maps.normal, &normal_path)?;
         save_baked_png(&maps.srmf, &srmf_path)?;
-        save_baked_png(&disp_vis, &disp_png_path)?;
+        disp_l16.save(&disp_png_path)?;
+        save_baked_png(&disp_vis, &disp_preview_path)?;
         let mut raw_bytes = Vec::with_capacity(maps.disp_mm_i16.len() * 2);
         for &d in &maps.disp_mm_i16 {
             raw_bytes.extend_from_slice(&d.to_le_bytes());
@@ -486,6 +492,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "  coverage: {cov_pct:.2}%, mean |disp|: {:.3} mm, max |disp|: {:.3} mm",
             maps.mean_abs_disp_mm, maps.max_abs_disp_mm
         );
+        let _ = writeln!(
+            bs,
+            "  disp16.png: L16 grayscale, u16 = disp_i16 + 32768 (0.01 mm/unit, zero=32768, range=[-327.68, +327.67] mm)"
+        );
         let _ = writeln!(bs, "  elapsed: load {load_ms:.1} ms, bake {bake_ms:.1} ms");
         let _ = writeln!(bs, "  sheet: {}", sheet_path.display());
         print!("{bs}");
@@ -496,17 +506,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("wrote {}", normal_path.display());
         println!("wrote {}", srmf_path.display());
         println!("wrote {}", disp_png_path.display());
+        println!("wrote {}", disp_preview_path.display());
         println!("wrote {}", disp_raw_path.display());
         println!("wrote {}", sheet_path.display());
 
         bake_json = Some(format!(
-            "{{\"size\": {bake_size}, \"coverage_pct\": {cov_pct:.3}, \"mean_abs_disp_mm\": {:.4}, \"max_abs_disp_mm\": {:.4}, \"load_ms\": {load_ms:.2}, \"bake_ms\": {bake_ms:.2}, \"files\": {{\"albedo\": {}, \"normal\": {}, \"srmf\": {}, \"disp16_png\": {}, \"disp16_raw\": {}, \"bake_sheet\": {}}}}}",
+            "{{\"size\": {bake_size}, \"coverage_pct\": {cov_pct:.3}, \"mean_abs_disp_mm\": {:.4}, \"max_abs_disp_mm\": {:.4}, \"disp16_encoding\": \"l16_offset_32768_unit_0.01mm\", \"disp16_zero_u16\": 32768, \"disp16_scale_mm\": 0.01, \"load_ms\": {load_ms:.2}, \"bake_ms\": {bake_ms:.2}, \"files\": {{\"albedo\": {}, \"normal\": {}, \"srmf\": {}, \"disp16_png\": {}, \"disp16_preview_png\": {}, \"disp16_raw\": {}, \"bake_sheet\": {}}}}}",
             maps.mean_abs_disp_mm,
             maps.max_abs_disp_mm,
             json_escape_str(&albedo_path.to_string_lossy()),
             json_escape_str(&normal_path.to_string_lossy()),
             json_escape_str(&srmf_path.to_string_lossy()),
             json_escape_str(&disp_png_path.to_string_lossy()),
+            json_escape_str(&disp_preview_path.to_string_lossy()),
             json_escape_str(&disp_raw_path.to_string_lossy()),
             json_escape_str(&sheet_path.to_string_lossy()),
         ));
@@ -517,6 +529,103 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         json(&f, &phys_json, bake_json.as_deref()),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDirGuard(PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn resolve_texture_path_handles_relative_legacy_and_fallback_without_duplication() {
+        let root = std::env::temp_dir().join(format!("fp_fit_body_tex_{}", std::process::id()));
+        let _guard = TempDirGuard(root.clone());
+        let _ = std::fs::remove_dir_all(&root);
+        let tex_dir = root.join("out").join("hero-textures");
+        std::fs::create_dir_all(&tex_dir).unwrap();
+        let tex_file = tex_dir.join("baseColorTexture.png");
+        std::fs::write(&tex_file, b"png").unwrap();
+        let escape_file = root.join("escape.png");
+        std::fs::write(&escape_file, b"bad").unwrap();
+        let expected = tex_file.canonicalize().unwrap();
+
+        // 1. Bare filename relative to manifest dir.
+        let m_rel = r#"{"textures": {"baseColorTexture": "baseColorTexture.png"}}"#;
+        assert_eq!(
+            resolve_texture_path(&tex_dir, "baseColorTexture", Some(m_rel)).unwrap(),
+            Some(expected.clone())
+        );
+
+        // 2. Fallback discovery when manifest is absent (no dir/dir duplication).
+        assert_eq!(
+            resolve_texture_path(&tex_dir, "baseColorTexture", None).unwrap(),
+            Some(expected.clone())
+        );
+
+        // 3. Legacy cwd-prefixed manifest path (`dir` joined directly when cwd == `root`).
+        let legacy_prefixed = tex_dir.to_string_lossy().replace('\\', "/");
+        let m_abs = format!(r#"{{"textures": {{"baseColorTexture": "{legacy_prefixed}/baseColorTexture.png"}}}}"#);
+        assert_eq!(
+            resolve_texture_path(&tex_dir, "baseColorTexture", Some(&m_abs)).unwrap(),
+            Some(expected)
+        );
+
+        // 4. Path escaping surface-assets directory must still fail.
+        let m_esc = r#"{"textures": {"baseColorTexture": "../../escape.png"}}"#;
+        assert!(resolve_texture_path(&tex_dir, "baseColorTexture", Some(m_esc)).is_err());
+    }
+
+    #[test]
+    fn reject_multi_material_surface_blocks_corrupted_bakes() {
+        let root = std::env::temp_dir().join(format!("fp_fit_body_mat_{}", std::process::id()));
+        let _guard = TempDirGuard(root.clone());
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let single = r#"{"material_count": 1, "texture_files": [{"slot": "baseColorTexture", "path": "baseColorTexture.png"}]}"#;
+        assert!(reject_multi_material_surface(&root, Some(single)).is_ok());
+
+        let multi_count = r#"{"material_count": 2, "texture_files": []}"#;
+        assert!(reject_multi_material_surface(&root, Some(multi_count)).is_err());
+
+        let multi_slot = r#"{"texture_files": [{"slot": "baseColorTexture", "path": "baseColorTexture.png"}, {"slot": "baseColorTexture", "path": "baseColorTexture_1.png"}]}"#;
+        assert!(reject_multi_material_surface(&root, Some(multi_slot)).is_err());
+
+        // Suffixed duplicate texture file on disk is rejected even without manifest.
+        std::fs::write(root.join("baseColorTexture_1.png"), b"dup").unwrap();
+        assert!(reject_multi_material_surface(&root, None).is_err());
+    }
+
+    #[test]
+    fn encode_disp16_l16_preserves_exact_signed_heights() {
+        let raw = vec![i16::MIN, -125, 0, 450, i16::MAX, 0, 0, 0, 0];
+        let img = encode_disp16_l16(&raw, 3).unwrap();
+        assert_eq!(img.get_pixel(0, 0)[0], 0);
+        assert_eq!(img.get_pixel(1, 0)[0], 32_643);
+        assert_eq!(img.get_pixel(2, 0)[0], 32_768);
+        assert_eq!(img.get_pixel(0, 1)[0], 33_218);
+        assert_eq!(img.get_pixel(1, 1)[0], 65_535);
+
+        let root = std::env::temp_dir().join(format!("fp_fit_body_disp_{}", std::process::id()));
+        let _guard = TempDirGuard(root.clone());
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("disp16.png");
+        img.save(&path).unwrap();
+        let loaded = image::open(&path).unwrap().into_luma16();
+        for (i, &want_i16) in raw.iter().enumerate() {
+            let x = (i % 3) as u32;
+            let y = (i / 3) as u32;
+            let got_i16 = (i32::from(loaded.get_pixel(x, y)[0]) - 32_768) as i16;
+            assert_eq!(got_i16, want_i16, "disp16 mismatch at ({x},{y})");
+        }
+    }
 }
 
 fn report(f: &BodyFit, secs: f32) -> String {
@@ -1024,7 +1133,96 @@ fn parse_manifest_texture(manifest: &str, slot: &str) -> Option<String> {
     Some(path)
 }
 
-fn load_texture_image(dir: &Path, slot: &str, manifest: Option<&str>) -> Result<Option<BakedImage>, Box<dyn std::error::Error>> {
+fn parse_json_u64(s: &str) -> Option<u64> {
+    let s = skip_json_ws(s);
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    if end == 0 {
+        return None;
+    }
+    s[..end].parse::<u64>().ok()
+}
+
+fn parse_json_object_array_slots(arr: &str) -> Vec<String> {
+    let mut slots = Vec::new();
+    let Some(mut s) = skip_json_ws(arr).strip_prefix('[') else {
+        return slots;
+    };
+    loop {
+        s = skip_json_ws(s);
+        if s.starts_with(']') || s.is_empty() {
+            break;
+        }
+        if let Some(slot_val) = find_json_object_member(s, "slot")
+            && let Some((slot, _)) = parse_json_string(slot_val)
+        {
+            slots.push(slot);
+        }
+        let Some(after) = skip_json_value(s) else {
+            break;
+        };
+        s = skip_json_ws(after);
+        if let Some(rest) = s.strip_prefix(',') {
+            s = rest;
+        } else {
+            break;
+        }
+    }
+    slots
+}
+
+fn reject_multi_material_surface(dir: &Path, manifest: Option<&str>) -> Result<(), String> {
+    const SLOTS: [&str; 3] = [
+        "baseColorTexture",
+        "normalTexture",
+        "metallicRoughnessTexture",
+    ];
+    if let Some(m) = manifest {
+        let root = m.trim_start_matches('\u{feff}');
+        if let Some(mc_val) = find_json_object_member(root, "material_count")
+            && let Some(mc) = parse_json_u64(mc_val)
+            && mc > 1
+        {
+            return Err(format!(
+                "multi-material surface assets are not supported for --bake-maps (material_count={mc}); merge or bake to a single material first"
+            ));
+        }
+        if let Some(tf_val) = find_json_object_member(root, "texture_files") {
+            let mut counts = std::collections::HashMap::<String, usize>::new();
+            for slot in parse_json_object_array_slots(tf_val) {
+                if SLOTS.contains(&slot.as_str()) {
+                    *counts.entry(slot).or_insert(0) += 1;
+                }
+            }
+            for slot in SLOTS {
+                if let Some(&n) = counts.get(slot)
+                    && n > 1
+                {
+                    return Err(format!(
+                        "multi-material surface assets are not supported for --bake-maps (slot '{slot}' has {n} textures); merge or bake to a single material first"
+                    ));
+                }
+            }
+        }
+    }
+    for slot in SLOTS {
+        for ext in ["png", "jpg", "jpeg", "webp"] {
+            let dup = dir.join(format!("{slot}_1.{ext}"));
+            if dup.exists() {
+                return Err(format!(
+                    "multi-material surface assets are not supported for --bake-maps (found {}); merge or bake to a single material first",
+                    dup.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolve_texture_path(
+    dir: &Path,
+    slot: &str,
+    manifest: Option<&str>,
+) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
     let dir_canon = dir.canonicalize()?;
     let candidate = manifest
         .and_then(|m| parse_manifest_texture(m, slot))
@@ -1032,8 +1230,8 @@ fn load_texture_image(dir: &Path, slot: &str, manifest: Option<&str>) -> Result<
         .or_else(|| {
             ["png", "jpg", "jpeg", "webp"]
                 .into_iter()
-                .map(|ext| dir.join(format!("{slot}.{ext}")))
-                .find(|p| p.exists())
+                .map(|ext| PathBuf::from(format!("{slot}.{ext}")))
+                .find(|p| dir.join(p).exists())
         });
     let Some(path) = candidate else {
         return Ok(None);
@@ -1041,12 +1239,29 @@ fn load_texture_image(dir: &Path, slot: &str, manifest: Option<&str>) -> Result<
     let resolved = if path.is_absolute() {
         path
     } else {
-        dir.join(path)
+        let joined = dir.join(&path);
+        // Accept legacy manifests that recorded a cwd-relative path already prefixed with `dir`.
+        if joined.exists() || !path.exists() {
+            joined
+        } else {
+            path
+        }
     };
     let canon = resolved.canonicalize()?;
     if !canon.starts_with(&dir_canon) {
         return Err(format!("texture path escapes surface-assets dir: {}", resolved.display()).into());
     }
+    Ok(Some(canon))
+}
+
+fn load_texture_image(
+    dir: &Path,
+    slot: &str,
+    manifest: Option<&str>,
+) -> Result<Option<BakedImage>, Box<dyn std::error::Error>> {
+    let Some(canon) = resolve_texture_path(dir, slot, manifest)? else {
+        return Ok(None);
+    };
     let img = image::open(&canon)?.to_rgba8();
     Ok(Some(BakedImage {
         width: img.width(),
@@ -1062,10 +1277,36 @@ fn read_surface_assets(dir: &Path) -> Result<SourceSurface, Box<dyn std::error::
     let mut surface = read_fpsm(&bytes)?;
     let manifest_path = dir.join("surface_assets.json");
     let manifest = std::fs::read_to_string(&manifest_path).ok();
+    reject_multi_material_surface(dir, manifest.as_deref())?;
     surface.albedo_rgba = load_texture_image(dir, "baseColorTexture", manifest.as_deref())?;
     surface.normal_rgba = load_texture_image(dir, "normalTexture", manifest.as_deref())?;
     surface.roughness_rgba = load_texture_image(dir, "metallicRoughnessTexture", manifest.as_deref())?;
     Ok(surface)
+}
+
+/// Encode signed displacement (`0.01 mm` units, `i16`) as a lossless 16-bit grayscale PNG.
+///
+/// Mapping: `u16 = disp_i16 + 32768`, so `-327.68 mm` maps to `0`, `0.00 mm` maps to
+/// `32768`, and `+327.67 mm` maps to `65535`. Decode with `((u16 as i32) - 32768) * 0.01` mm.
+fn encode_disp16_l16(
+    disp_mm_i16: &[i16],
+    size: u32,
+) -> Result<image::ImageBuffer<Luma<u16>, Vec<u16>>, String> {
+    let total = (size as usize)
+        .checked_mul(size as usize)
+        .ok_or_else(|| "disp16 size overflow".to_string())?;
+    if disp_mm_i16.len() < total {
+        return Err(format!(
+            "disp16 buffer too short: {} < {total}",
+            disp_mm_i16.len()
+        ));
+    }
+    let pixels: Vec<u16> = disp_mm_i16[..total]
+        .iter()
+        .map(|&d| (i32::from(d) + 32_768) as u16)
+        .collect();
+    image::ImageBuffer::<Luma<u16>, Vec<u16>>::from_raw(size, size, pixels)
+        .ok_or_else(|| format!("invalid L16 image buffer for {size}x{size}"))
 }
 
 fn save_baked_png(img: &BakedImage, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
