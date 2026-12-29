@@ -130,7 +130,7 @@ fn starting_map() -> MapConfig {
 
 impl TerrainGraphPanelState {
     /// A new map as an editable graph: `Noise -> [Mountain] -> land with roads
-    /// and trails -> ground colour -> Output`, from [`MapConfig::nodes`].
+    /// and trails -> ground, ecology and debris -> Output`, from [`MapConfig::nodes`].
     #[must_use]
     pub fn map_preset(map: &MapConfig) -> Self {
         let nodes = match map.nodes() {
@@ -156,7 +156,7 @@ impl TerrainGraphPanelState {
                 TerrainNodeKind::NoiseFbm(_) => "Hills",
                 TerrainNodeKind::Mountain(_) => "Mountain",
                 TerrainNodeKind::CarveWithRoutes(_) => "Rock, Roads & Trails",
-                TerrainNodeKind::PaintGround(_) => "Ground Colour",
+                TerrainNodeKind::PaintGround(_) => "Ground & Ecology",
                 _ => "World Chunk Output",
             };
             let is_land = matches!(kind, TerrainNodeKind::CarveWithRoutes(_));
@@ -706,7 +706,7 @@ fn draw_node_list_section(ui: &mut Ui, state: &mut TerrainGraphPanelState) {
                     if quick_mini_pill(ui, "+ Ground", CHROMA_EMERALD_THREEJS).clicked() {
                         let _ = state.insert_node_before_output(
                             TerrainNodeKind::PaintGround(GroundConfig::default()),
-                            "Ground Colour",
+                            "Ground & Ecology",
                         );
                     }
                     if quick_mini_pill(ui, "+ Terrace", CHROMA_GOLD_POLYAMOUR).clicked() {
@@ -2105,6 +2105,7 @@ fn draw_feature_mask_params(ui: &mut Ui, cfg: &mut FeatureMaskConfig) {
 }
 
 fn draw_ground_params(ui: &mut Ui, cfg: &mut GroundConfig) {
+    ui.label("Root depth, drainage and light guide tree and grass cover. Traffic clears paths and exposes debris.");
     ui.horizontal_wrapped(|ui| {
         for (look, name) in [
             (GroundLook::RedCanyon, "Red canyon"),
@@ -2465,7 +2466,7 @@ fn kind_display_name(kind: &TerrainNodeKind) -> &'static str {
         TerrainNodeKind::Terrace(_) => "Terrace",
         TerrainNodeKind::Distort(_) => "Distort",
         TerrainNodeKind::FeatureMask(_) => "Feature Mask",
-        TerrainNodeKind::PaintGround(_) => "Ground Colour",
+        TerrainNodeKind::PaintGround(_) => "Ground & Ecology",
     }
 }
 
@@ -2611,6 +2612,9 @@ mod tests {
             let nodes = if place == MapPlace::Alpine { 5 } else { 4 };
             assert_eq!(state.graph.node_count(), nodes, "{place:?}");
             let output = &state.evaluate_dirty().expect("a new map evaluates").output;
+            for mask in ["soil_m", "ground_moisture", "ground_nutrients", "ground_sunlight", "ground_debris", "ground_weathering"] {
+                assert!(output.masks.contains_key(mask), "{place:?} missing {mask}");
+            }
             for mask in ["path_trodden", "road_footprint"] {
                 let mask = output.masks.get(mask).expect(mask);
                 let worn = (0..mask.width * mask.height)

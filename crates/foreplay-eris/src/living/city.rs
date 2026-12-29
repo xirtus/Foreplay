@@ -487,6 +487,8 @@ pub struct City {
     pub moves: u64,
     /// Cores to use. 0 is as many as there are.
     pub cores: usize,
+    /// Opt-in flag enabling turbo/batched stepping on unfolded quarters.
+    pub turbo: bool,
 }
 
 /// Quarter `i` of a city lies on a spiral round the middle, so that any number of
@@ -642,6 +644,57 @@ impl City {
         })
     }
 
+    /// Creates a two-tier city backed by [`crate::living::lod::TwoTierCity`].
+    pub fn new_two_tier(
+        seed: u64,
+        target_people: u64,
+        people_per_quarter: usize,
+        live_quarters: usize,
+    ) -> crate::living::lod::TwoTierCity {
+        crate::living::lod::TwoTierCity::with_population(
+            seed,
+            target_people,
+            people_per_quarter,
+            live_quarters,
+        )
+    }
+
+    /// Creates and advances a stock [`crate::living::lod::TwoTierCity`] for `days`
+    /// full days across both tiers, returning `(city, ms_per_day)`.
+    pub fn run_two_tier_days(
+        seed: u64,
+        target_people: u64,
+        people_per_quarter: usize,
+        live_quarters: usize,
+        days: u32,
+        threads: usize,
+    ) -> (crate::living::lod::TwoTierCity, f64) {
+        let mut city = Self::new_two_tier(seed, target_people, people_per_quarter, live_quarters);
+        let t0 = Instant::now();
+        for _ in 0..days {
+            city.step_day_background(threads);
+            city.step_day_foreground(threads);
+        }
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let ms_per_day = if days > 0 {
+            elapsed_ms / f64::from(days)
+        } else {
+            0.0
+        };
+        (city, ms_per_day)
+    }
+
+    /// Enables turbo stepping on open quarters and every quarter unfolded
+    /// during [`City::advance`] or [`City::watch`].
+    pub fn enable_turbo(&mut self) {
+        self.turbo = true;
+        for q in &mut self.quarters {
+            if let State::Open(w) = &mut q.state {
+                w.enable_turbo();
+            }
+        }
+    }
+
     fn found(
         seed: u64,
         quarters: usize,
@@ -681,6 +734,7 @@ impl City {
             view,
             moves: 0,
             cores: 0,
+            turbo: false,
         }
     }
 
@@ -902,6 +956,12 @@ impl City {
         let view = Arc::clone(&self.view);
         let (of, ground) = (self.quarters.len(), self.ground.clone());
         let rules = self.rules;
+        static ENV_TURBO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let turbo = self.turbo
+            || (!cfg!(target_arch = "wasm32")
+                && *ENV_TURBO.get_or_init(|| {
+                    std::env::var_os("FP_ERIS_TURBO").is_some_and(|v| v == "1")
+                }));
         let near: Vec<bool> = self.quarters.iter().map(|q| self.is_near(q)).collect();
         let mut wanted = vec![None; of];
         for &i in batch {
@@ -930,6 +990,9 @@ impl City {
                     Box::new(w)
                 }
             };
+            if turbo {
+                w.enable_turbo();
+            }
             w.rules = rules;
             w.city = Some(View {
                 here: *i as u32,

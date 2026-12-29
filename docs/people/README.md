@@ -130,10 +130,11 @@ Makeup, twenty styles and who wears them: [makeup.md](makeup.md).
 ## Hands and feet
 
 `Person::mesh` replaces the scan's smooth gloves with hands that have knuckles, tendons and nails
-(`Person::real_hands`, on by default; turn it off for far crowds). Set `Outfit::barefoot` for feet with
-real toes instead of shoes. Both ride on the body, so they fit every shape and pose.
-For clothes with a mesh of their own (`Dressed`, `LooseGarment`), call `person.set_outfit(person.outfit.base_body())`:
-the body is then plain skin from neck to toes, smooth like a doll's, with no painted clothes under the real ones.
+(`Person::real_hands`, on by default; turn it off for far crowds). `Person::new` defaults to
+`Outfit::base_body()` (`plain: true, barefoot: true`): clean even skin from neck to toes with real
+bare feet and no painted clothes, ready for real garments from **Savile (`foreplay-drape`)**.
+The painted clothes in `outfit.rs` are legacy opt-in only (`person.set_outfit(person.outfit.with_painted_clothes())`)
+for street-distance crowd callers. Both hands and feet ride on the body, so they fit every shape and pose.
 The fingers bend with Genny's finger bones: every built-in motion has relaxed hands, and
 `motion::curl_fingers(&mut pose, amount)` closes them (1 = a loose fist). They come from
 Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook_hands_feet`, then

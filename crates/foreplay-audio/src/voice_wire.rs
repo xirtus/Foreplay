@@ -15,6 +15,8 @@
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 use std::io::{ErrorKind, Read, Write};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -741,6 +743,33 @@ impl SidecarVoiceRequest {
     }
 }
 
+fn terminate_child_tree(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        // Spawned with `process_group(0)`, so the child PID is also its PGID.
+        // Signaling `-pgid` tears down descendants holding inherited stdout/stdin pipes
+        // before `child.wait()` can let the OS recycle the PID.
+        let pgid = format!("-{}", child.id());
+        let _ = Command::new("kill")
+            .args(["-9", "--", &pgid])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(windows)]
+    {
+        let pid = child.id().to_string();
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+}
+
 struct SharedChild {
     child: Mutex<Option<Child>>,
 }
@@ -755,7 +784,7 @@ impl SharedChild {
     fn kill_only(&self) {
         if let Ok(mut guard) = self.child.lock() {
             if let Some(child) = guard.as_mut() {
-                let _ = child.kill();
+                terminate_child_tree(child);
             }
         }
     }
@@ -763,17 +792,29 @@ impl SharedChild {
     fn kill_and_wait(&self) {
         let taken = self.child.lock().ok().and_then(|mut g| g.take());
         if let Some(mut child) = taken {
-            let _ = child.kill();
+            terminate_child_tree(&mut child);
             let _ = child.wait();
         }
     }
 
     fn wait_clean(&self) -> std::io::Result<std::process::ExitStatus> {
-        let taken = self.child.lock().ok().and_then(|mut g| g.take());
-        if let Some(mut child) = taken {
-            child.wait()
-        } else {
-            Err(std::io::Error::other("child already reaped"))
+        // Poll without holding the mutex across blocking wait so the cancellation
+        // watcher can always call `kill_only()` until the process actually exits.
+        loop {
+            {
+                let mut guard = self
+                    .child
+                    .lock()
+                    .map_err(|_| std::io::Error::other("sidecar child lock poisoned"))?;
+                let Some(child) = guard.as_mut() else {
+                    return Err(std::io::Error::other("child already reaped"));
+                };
+                if let Some(status) = child.try_wait()? {
+                    let _ = guard.take();
+                    return Ok(status);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 }
@@ -826,11 +867,14 @@ impl SidecarVoiceTransport {
             return Ok(0);
         }
 
-        let child = Command::new(&self.config.program)
-            .args(&self.config.args)
+        let mut cmd = Command::new(&self.config.program);
+        cmd.args(&self.config.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        cmd.process_group(0);
+        let child = cmd
             .spawn()
             .map_err(|e| VoiceWireError::Io(e.to_string()))?;
 
@@ -882,15 +926,14 @@ impl SidecarVoiceTransport {
         let stream_res = stream_wire_into_producer(&mut child_stdout, producer, expected_epoch);
         drop(child_stdout);
 
-        stop_watcher.store(true, Ordering::Release);
-        let _ = watcher_handle.join();
-
-        let barged_in = killed_by_watcher.load(Ordering::Acquire)
+        let early_barge_in = killed_by_watcher.load(Ordering::Acquire)
             || producer.epoch() != expected_epoch
             || producer.is_disconnected();
 
-        if barged_in {
+        if early_barge_in {
             reaper.0.kill_and_wait();
+            stop_watcher.store(true, Ordering::Release);
+            let _ = watcher_handle.join();
             let _ = writer_handle.join();
             return match stream_res {
                 Ok(pushed) => Ok(pushed),
@@ -901,15 +944,28 @@ impl SidecarVoiceTransport {
 
         if stream_res.is_err() {
             reaper.0.kill_and_wait();
+            stop_watcher.store(true, Ordering::Release);
+            let _ = watcher_handle.join();
             let _ = writer_handle.join();
             return stream_res;
         }
 
-        // Reap child BEFORE joining stdin_writer so a child ignoring stdin cannot deadlock join.
-        let status = reaper
-            .0
-            .wait_clean()
-            .map_err(|e| VoiceWireError::Io(e.to_string()))?;
+        // Keep the cancellation watcher live through exit wait so a child that closes
+        // stdout early can still be killed on barge-in or consumer disconnect.
+        let status_res = reaper.0.wait_clean();
+        stop_watcher.store(true, Ordering::Release);
+        let _ = watcher_handle.join();
+
+        let barged_in = killed_by_watcher.load(Ordering::Acquire)
+            || producer.epoch() != expected_epoch
+            || producer.is_disconnected();
+        if barged_in {
+            reaper.0.kill_and_wait();
+            let _ = writer_handle.join();
+            return stream_res;
+        }
+
+        let status = status_res.map_err(|e| VoiceWireError::Io(e.to_string()))?;
         let _ = writer_handle.join();
 
         let pushed = stream_res?;
@@ -1602,5 +1658,55 @@ mod tests {
         assert_eq!(res2, Err(VoiceWireError::BackpressureTimeout));
         assert!(t1.elapsed() >= Duration::from_millis(20));
         assert!(t1.elapsed() < Duration::from_millis(250));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sidecar_barge_in_kills_descendants_holding_stdout() {
+        let transport = SidecarVoiceTransport::new(SidecarVoiceConfig {
+            program: PathBuf::from("/bin/sh"),
+            args: vec!["-c".into(), "sleep 5 & wait".into()],
+        });
+        let (mut prod, mut cons) = voice_stream_channel(8);
+        let ep = prod.epoch();
+        let cancel = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            cons.barge_in();
+            cons
+        });
+        let t0 = Instant::now();
+        let res = transport.stream_stdin_bytes(b"", &mut prod, ep);
+        let _cons = cancel.join().expect("cancel thread");
+        assert_eq!(res, Ok(0));
+        assert!(
+            t0.elapsed() < Duration::from_secs(2),
+            "barge-in should kill descendant holding stdout, took {:?}",
+            t0.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sidecar_barge_in_cancels_after_clean_stdout_eof() {
+        let transport = SidecarVoiceTransport::new(SidecarVoiceConfig {
+            program: PathBuf::from("/bin/sh"),
+            args: vec!["-c".into(), "exec 1>&-; sleep 5".into()],
+        });
+        let (mut prod, mut cons) = voice_stream_channel(8);
+        let ep = prod.epoch();
+        let cancel = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            cons.barge_in();
+            cons
+        });
+        let t0 = Instant::now();
+        let res = transport.stream_stdin_bytes(b"", &mut prod, ep);
+        let _cons = cancel.join().expect("cancel thread");
+        assert_eq!(res, Ok(0));
+        assert!(
+            t0.elapsed() < Duration::from_secs(2),
+            "barge-in should still terminate sidecar after stdout EOF, took {:?}",
+            t0.elapsed()
+        );
     }
 }

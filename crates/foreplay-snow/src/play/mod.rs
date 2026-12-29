@@ -164,8 +164,13 @@ const WALLS: [WallLine; 6] = [
     ((-2.8, 0.4), (-1.6, 1.0), 0.70, 0.25, false),
 ];
 
+/// Optional host weather sampler (wind XZ, point, seconds, shelter).
+pub type AirSampler = fn(Vec2, Vec3, f32, f32) -> Vec2;
+
 #[derive(Debug)]
 pub struct Play {
+    /// Hosts can supply spatial gusts without bringing their renderer into snow.
+    pub sample_air: Option<AirSampler>,
     pub snow: Snow,
     pub env: Env,
     pub arms: Arms,
@@ -284,6 +289,7 @@ impl Play {
             clock: 0.0,
             pad: 0.0,
             mark: Vec4::ZERO,
+            sample_air: None,
             drift: Vec3::ZERO,
             shown: None,
             wipe: false,
@@ -548,15 +554,14 @@ impl Play {
             self.body.spheres(&mut self.snow);
         }
         let t = self.time;
-        self.snow.d.wind = v3(
-            0.55 + 0.35 * (t * 0.23).sin(),
-            0.0,
-            0.2 + 0.2 * (t * 0.17).sin(),
-        );
+        let base = Vec2::new(0.55 + 0.35 * (t * 0.23).sin(), 0.2 + 0.2 * (t * 0.17).sin());
+        let wind = self.sample_air.map_or(base, |sample| sample(base, eye.p, t, 0.0));
+        self.snow.d.wind = v3(wind.x, 0.0, wind.y);
         self.thaw(dt);
         self.snow.step(dt);
         self.env.update(&mut self.snow, &mut self.rng, eye.p, dt);
-        self.drift += Vec3::new(dt * 0.5, 0.0, dt * 0.2);
+        let flakes = if self.sample_air.is_some() { wind } else { Vec2::new(0.5, 0.2) };
+        self.drift += Vec3::new(dt * flakes.x, 0.0, dt * flakes.y);
     }
     /// Foreplay's own walker, slowed by the snow it wades through, with feet that leave real prints.
     fn locomotion(&mut self, dt: f32, i: &Input) {

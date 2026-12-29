@@ -1342,7 +1342,10 @@ impl Crowd {
                     blocked_ahead = true;
                 }
             }
-            let target_speed = if blocked_ahead { 0.0 } else { w.pace * Bearing::of(&self.stands.mood(w.who).all()).pace * w.aches.pace() };
+            let footing = if let Some(l) = self.lives.as_mut().filter(|l| i < l.steps.len()) {
+                l.steps[i].pace(world, &l.world, &mut l.footing, l.who[i], w.pos, dir, now)
+            } else { 1.0 };
+            let target_speed = if blocked_ahead { 0.0 } else { w.pace * Bearing::of(&self.stands.mood(w.who).all()).pace * w.aches.pace() * footing };
             w.speed += (target_speed - w.speed) * (1.0 - (-4.0 * dt).exp());
             // Who stands in a doorway can leave it.
             let leaves = self.lives.is_some() && (w.tries > 3 || world.blocked(w.pos, 0.25));
@@ -1654,6 +1657,9 @@ impl Crowd {
             let hard = (0.15 + 0.12 * self.walkers[i].speed.max(self.walkers[i].pace)).clamp(0.15, 0.42);
             if let Some(l) = &mut self.lives {
                 l.fell(i, hard);
+                if let Some(step) = l.steps.get_mut(i) {
+                    step.fall(&l.world, &mut l.footing, l.who[i], self.walkers[i].pos);
+                }
                 let w = &mut self.walkers[i];
                 w.aches = l.aches(i);
                 w.pale = l.pale(i);

@@ -70,7 +70,7 @@ const RECIPE_RES_PATH: &str =
 const RECIPE_SHA256: &str =
     "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e";
 const SEED_SHA256: &str =
-    "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5";
+    "7627d070c69b1f6d4c56efbd0747511b96a17eab85efa8088d3396a20f7b9c61";
 const RUNTIME_100K_RECEIPT: &str = "docs/design/continuum-100k-runtime-v1/receipt.json";
 const SCENE_FILE: &str = "continuum.ember_shell.scene_100k.fscn";
 const TARGET_PARTICLES: u32 = 100_000;
