@@ -1338,20 +1338,13 @@ mod tests {
         struct G {
             inner: crate::play::game::IslandGame,
             probe: Probe,
-            fresh_every_frame: bool,
         }
         impl Game for G {
             fn step_120hz(&mut self, i: &PlayInput, t: f32) {
                 self.inner.step_120hz(i, t)
             }
             fn frame(&mut self, a: f32, t: f32) -> PlayFrame {
-                let mut f = self.inner.frame(a, t);
-                if self.fresh_every_frame {
-                    // a "vehicle" whose mesh is rebuilt every frame
-                    let m = crate::play::game::capsule_body();
-                    f.draws.push(DynDraw { skin: None, mesh: Arc::new(m), model: Mat4::from_translation(f.view.target) });
-                }
-                f
+                self.inner.frame(a, t)
             }
             fn overlays(&mut self) -> Vec<&mut dyn OverlayPass> {
                 vec![&mut self.probe]
@@ -1359,18 +1352,41 @@ mod tests {
         }
         let scene = Arc::new(Scene::build());
         let mut r = Renderer::new(&scene).expect("renderer");
-        let mut g = G { inner: crate::play::game::IslandGame::new(scene.clone(), "plaza"), probe: Probe::default(), fresh_every_frame: true };
+        let mut g = G { inner: crate::play::game::IslandGame::new(scene.clone(), "plaza"), probe: Probe::default() };
         let script = PlayScript::parse(r#"[{"t":0,"mv":[0,1],"shot":"a"},{"t":0.05,"shot":"b"},{"t":0.1,"shot":"c"}]"#).unwrap();
         let dir = std::env::temp_dir().join("fb_gpu_play_test");
         let shots = run_script(&mut r, &mut g, &script, &dir, 160, 90, 1.0).unwrap();
         assert_eq!(shots.len(), 3);
         assert_eq!(g.probe.prepared, 1);
         assert_eq!(g.probe.recorded, 3);
-        // body Arc persists (cached from the 2nd frame); the fresh mesh always streams
-        let s = r.last_play_stats;
-        assert_eq!(s.draws, 2);
-        assert_eq!(s.streamed_vertices as usize, crate::play::game::capsule_body().vertices.len());
+        // Exercise the complete living island before isolating the cache.
+        // Its cast streams in asynchronously, so the draw count varies.
+        assert!(r.last_play_stats.draws > 2, "missing live island draws");
         let img = image::open(&shots[2].path).unwrap().to_rgba8();
         assert!(img.pixels().any(|p| p[0] > 200 && p[1] > 200 && p[2] > 200), "HUD text missing");
+
+        // Two controlled meshes in the same GPU renderer. A changing paint
+        // value prevents the moving-geometry cache reusing the second mesh.
+        // Check the promotion frame as well as steady-state streaming.
+        let mut frame = g.inner.frame(0.0, 0.1);
+        frame.textured.clear();
+        let body = Arc::new(crate::play::game::capsule_body());
+        let vertices = body.vertices.len();
+        for n in 1..=crate::render::KEPT_FROM + 1 {
+            let mut fresh = crate::play::game::capsule_body();
+            fresh.vertices[0].color[0] = n as f32 * 0.01;
+            let at = frame.view.target;
+            frame.draws = vec![
+                DynDraw { skin: None, mesh: body.clone(), model: Mat4::from_translation(at) },
+                DynDraw { skin: None, mesh: Arc::new(fresh), model: Mat4::from_translation(at + Vec3::X) },
+            ];
+            let _ = r.render_play_image(&frame, &mut [], 160, 90, 1.0);
+            let stats = r.last_play_stats;
+            assert_eq!(stats.draws, 2);
+            assert_eq!(stats.uploads, u32::from(n == crate::render::KEPT_FROM));
+            if n >= crate::render::KEPT_FROM {
+                assert_eq!(stats.streamed_vertices as usize, vertices);
+            }
+        }
     }
 }

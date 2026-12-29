@@ -601,7 +601,7 @@ struct DynEntry {
 
 /// A mesh that is drawn in this many frames on end gets buffers of its own. People and their clothes
 /// are made anew every few frames, and are not worth it.
-const KEPT_FROM: u32 = 5;
+pub(crate) const KEPT_FROM: u32 = 5;
 
 impl DynEntry {
     /// One that is still somebody's stays for ~2 s unseen when it has buffers of its own. One that
