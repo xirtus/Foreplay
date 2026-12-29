@@ -90,6 +90,10 @@ impl World {
         if self.prof_on {
             self.adv_prof.animal_dec += 1;
         }
+        if self.far_wildlife_lod && self.street.watch.is_none() {
+            self.think_animal_far_lod(id);
+            return;
+        }
         let s = self.species(id);
         let n = s.nature();
         if !self.is_pet(id) && n.sea {
@@ -110,6 +114,356 @@ impl World {
         }
         self.weigh_animal_into(id);
         self.decide_arena(id);
+    }
+
+    fn pick_wild_place(&self, town: u16, kind: PlaceKind, pick: usize) -> Option<PlaceId> {
+        if let Some(sl) = self.land.in_town_slice(town, kind) {
+            (!sl.is_empty()).then(|| sl[pick % sl.len()])
+        } else {
+            let count = self.land.in_town(town, kind).count();
+            if count == 0 {
+                None
+            } else {
+                self.land.in_town(town, kind).nth(pick % count)
+            }
+        }
+    }
+
+    fn find_wild_place_with(
+        &self,
+        town: u16,
+        kind: PlaceKind,
+        pred: impl Fn(PlaceId) -> bool,
+    ) -> Option<PlaceId> {
+        if let Some(sl) = self.land.in_town_slice(town, kind) {
+            sl.iter().copied().find(|&p| pred(p))
+        } else {
+            self.land.in_town(town, kind).find(|&p| pred(p))
+        }
+    }
+
+    fn move_animal_far(&mut self, id: Id, dest: PlaceId) {
+        let old = self.beings[id as usize].at;
+        if old == dest {
+            return;
+        }
+        self.land.places[old as usize].here.retain(|&o| o != id);
+        self.beings[id as usize].at = dest;
+        self.land.places[dest as usize].here.push(id);
+    }
+
+    /// 3-hour `part_of_day` macro-cadence step for animals in unwatched quarters
+    /// when `far_wildlife_lod` (`FP_ERIS_FAR_WILDLIFE=1`) is enabled. Skips
+    /// 70-minute `WildSpot` / town-place scans and brain offer allocation while
+    /// preserving real resource consumption (no phantom food), un-warmed `Land`
+    /// fallback, real predation, pack bonding, pet feeding, and breeding.
+    fn think_animal_far_lod(&mut self, id: Id) {
+        let next_part = (self.now / (3 * HOUR) + 1) * (3 * HOUR);
+        let macro_dur = next_part
+            .saturating_sub(self.now)
+            .max(2 * HOUR)
+            + (id % 5) * 7 * MINUTE;
+
+        if self.is_pet(id) {
+            let (hunger, owner) = {
+                let b = &self.beings[id as usize];
+                (b.hunger, b.owner)
+            };
+            if hunger > 0.35
+                && owner.is_none_or(|o| self.who(o).money > 200 || self.who(o).larder > 0)
+            {
+                self.eats_at_home(id);
+            }
+            self.beings[id as usize].thirst = 0.0;
+            self.start(id, Act::Rest, macro_dur);
+            return;
+        }
+
+        let s = self.species(id);
+        let n = s.nature();
+        let sleeps = s == Species::Bear && self.season() == Season::Winter;
+        if n.sea {
+            // Sea species stay on their real marine ecology, paced to the 3h macro cadence.
+            let awake = if sleeps {
+                0.0
+            } else {
+                n.hours.activity_weight(hour(self.now))
+            };
+            let awake = if sleeps || n.prey.is_empty() {
+                awake
+            } else {
+                awake.max(((self.beings[id as usize].hunger - STRAYS) * 2.0).clamp(0.0, 0.9))
+            };
+            let offers = self.weigh_sea(id, awake);
+            self.decide(id, offers);
+            return;
+        }
+
+        let (at, town, hunger, thirst) = {
+            let b = &self.beings[id as usize];
+            (b.at, b.town, b.hunger, b.thirst)
+        };
+        let part = part_of_day(self.now);
+        let day_idx = (self.now / DAY) as usize;
+        let pick = (id as usize).wrapping_add(part).wrapping_add(day_idx);
+        let awake = if sleeps {
+            0.0
+        } else {
+            let base = n.hours.activity_weight(hour(self.now));
+            if n.prey.is_empty() {
+                base
+            } else {
+                base.max(((hunger - STRAYS) * 2.0).clamp(0.0, 0.9))
+            }
+        };
+
+        // 1. Real drinking from a town Waterhole (also naturally aggregates prey & hunters).
+        if thirst > 0.45
+            && let Some(wp) = self.pick_wild_place(town, PlaceKind::Waterhole, pick)
+        {
+            if thirst > 0.55 || awake > 0.3 {
+                self.move_animal_far(id, wp);
+            }
+            self.beings[id as usize].thirst = 0.0;
+            self.learns_hour(id, wp, self.now, 0.0);
+            self.tally.drinks += 1;
+        } else if !sleeps && awake > 0.25 {
+            // 2. Rotate across real wild spots on 3h macro-cadence so herds meet and hunters find prey.
+            let dest = if !n.prey.is_empty() && hunger > 0.3 {
+                // Predators seek a wild tile carrying live prey (starting at waterholes/meadows/woods).
+                let has_prey = |p: PlaceId| {
+                    self.land.places[p as usize].here.iter().any(|&o| {
+                        o != id
+                            && self.beings[o as usize].alive
+                            && matches!(self.beings[o as usize].soul, Soul::Animal(os) if n.prey.iter().any(|pr| pr.0 == os))
+                    })
+                };
+                self.find_wild_place_with(town, PlaceKind::Waterhole, has_prey)
+                    .or_else(|| self.find_wild_place_with(town, PlaceKind::Meadow, has_prey))
+                    .or_else(|| self.find_wild_place_with(town, PlaceKind::Woods, has_prey))
+                    .or_else(|| self.pick_wild_place(town, PlaceKind::Waterhole, pick))
+            } else {
+                // Herd/pack species group by small cohort (`id / 3`) so pack-mates
+                // naturally co-locate across wild spots and form bonds.
+                let group_pick = if n.herd > 1 {
+                    (id as usize / 3)
+                        .wrapping_add(part)
+                        .wrapping_add(day_idx)
+                        .wrapping_add(s as usize)
+                } else {
+                    pick
+                };
+                let target_kind = match group_pick % 3 {
+                    0 => n.den,
+                    1 => PlaceKind::Meadow,
+                    _ => PlaceKind::Woods,
+                };
+                self.pick_wild_place(town, target_kind, group_pick)
+            };
+            if let Some(d) = dest {
+                self.move_animal_far(id, d);
+            }
+        }
+
+        // 3. Real grazing from actual grass (with un-warmed `in_town()` fallback and ZERO phantom food).
+        if !sleeps && self.beings[id as usize].hunger > 0.25 && n.grazes {
+            let cur_at = self.beings[id as usize].at;
+            let cur_h = self.beings[id as usize].hunger;
+            let want = (cur_h * n.mass * 0.08).min(n.mass * 0.05);
+            let min_bite = (n.mass * 0.05).min(0.01_f32.max(want * 0.1));
+            let graze_at = if self.land.places[cur_at as usize].grass >= min_bite
+                && matches!(
+                    self.land.places[cur_at as usize].kind,
+                    PlaceKind::Meadow | PlaceKind::Woods | PlaceKind::Farm
+                )
+                && (self.land.places[cur_at as usize].kind != PlaceKind::Farm
+                    || s == Species::Rabbit)
+            {
+                Some(cur_at)
+            } else {
+                let has_grass = |p: PlaceId| self.land.places[p as usize].grass > 0.0;
+                self.find_wild_place_with(town, PlaceKind::Meadow, has_grass)
+                    .or_else(|| self.find_wild_place_with(town, PlaceKind::Woods, has_grass))
+                    .or_else(|| {
+                        if s == Species::Rabbit {
+                            self.find_wild_place_with(town, PlaceKind::Farm, has_grass)
+                        } else {
+                            None
+                        }
+                    })
+            };
+            if let Some(gp) = graze_at {
+                self.move_animal_far(id, gp);
+                let place = &mut self.land.places[gp as usize];
+                let ate = want.min(place.grass);
+                if ate > 0.0 {
+                    place.grass -= ate;
+                    let drop = ate / (n.mass * 0.08);
+                    let b = &mut self.beings[id as usize];
+                    b.hunger = (b.hunger - drop).max(0.0);
+                    self.tally.meals += 1;
+                }
+            }
+        }
+
+        // 4. Real predation (with `Act::Hunt` active so `hunts()` triggers honestly) and same-species pack bonding.
+        let here = self.beings[id as usize].at;
+        if !sleeps && self.land.places[here as usize].here.len() > 1 {
+            if !n.prey.is_empty() && (awake > 0.2 || self.beings[id as usize].hunger > 0.3) {
+                self.beings[id as usize].act = Act::Hunt;
+                self.meet_wild(id, here);
+                if !self.beings[id as usize].alive || self.beings[id as usize].trip.is_some() {
+                    return;
+                }
+            } else {
+                // Co-located same-species encounter for herd/pack bonding (`What::Bonded`).
+                self.beings[id as usize].act = Act::Roam;
+                let my_soul = Soul::Animal(s);
+                let mut peers = [0u32; 2];
+                let mut n_peers = 0usize;
+                for &o in &self.land.places[here as usize].here {
+                    if o != id
+                        && self.beings[o as usize].alive
+                        && self.beings[o as usize].trip.is_none()
+                        && self.beings[o as usize].soul == my_soul
+                    {
+                        peers[n_peers] = o;
+                        n_peers += 1;
+                        if n_peers == 2 {
+                            break;
+                        }
+                    }
+                }
+                for &peer in &peers[..n_peers] {
+                    if self.beings[id as usize].alive && self.beings[peer as usize].alive {
+                        self.face(id, peer, here);
+                    }
+                }
+            }
+        }
+
+        // 5. Real secondary food sources (carcasses, mice, fish, berries, diner scraps) — ZERO phantom food!
+        if !sleeps && self.beings[id as usize].hunger > 0.3 {
+            if (n.scavenges || !n.prey.is_empty()) && !self.carcasses.is_empty() {
+                let scavenges = n.scavenges;
+                let found_c = self.carcasses.iter().enumerate().find_map(|(ci, c)| {
+                    if c.meat <= 0.1 || self.land.places[c.place as usize].town != town {
+                        return None;
+                    }
+                    if !scavenges && c.event != 0 && self.book.events[c.event as usize].who != id {
+                        return None;
+                    }
+                    Some((ci, c.place))
+                });
+                if let Some((ci, cp)) = found_c {
+                    self.move_animal_far(id, cp);
+                    let full = n.mass * 0.16;
+                    let ate = (self.beings[id as usize].hunger * full).min(self.carcasses[ci].meat);
+                    if ate > 0.0 {
+                        self.carcasses[ci].meat -= ate;
+                        let (of, event) = (self.carcasses[ci].of, self.carcasses[ci].event);
+                        let b = &mut self.beings[id as usize];
+                        b.hunger = (b.hunger - ate / full).max(0.0);
+                        self.tally.meals += 1;
+                        if ate > full * 0.3
+                            && s != Species::Crow
+                            && self.book.events[event as usize].who != id
+                        {
+                            self.note(What::Scavenged, id, Some(of), Some(cp), event, 0);
+                        }
+                    }
+                }
+            }
+            if self.beings[id as usize].hunger > 0.3 && n.mouses > 0.0 {
+                let has_mice = |p: PlaceId| self.land.places[p as usize].small.mice > 1.0;
+                let cur_at = self.beings[id as usize].at;
+                let mp = if has_mice(cur_at) {
+                    Some(cur_at)
+                } else {
+                    self.find_wild_place_with(town, PlaceKind::Meadow, has_mice)
+                        .or_else(|| self.find_wild_place_with(town, PlaceKind::Woods, has_mice))
+                        .or_else(|| self.find_wild_place_with(town, PlaceKind::Farm, has_mice))
+                };
+                if let Some(mp) = mp {
+                    self.move_animal_far(id, mp);
+                    let luck = self.rng.range(0.3, 1.0);
+                    let small = &mut self.land.places[mp as usize].small;
+                    let mousing = small.mousing();
+                    if mousing > 0.0 {
+                        let found = n.mouses * mousing * luck;
+                        small.mice = (small.mice - found * n.mass * 0.16 / 0.02 * 0.5).max(0.0);
+                        let b = &mut self.beings[id as usize];
+                        b.hunger = (b.hunger - found).max(0.0);
+                        if found > 0.3 && n.mouses > 0.5 {
+                            self.note(What::CaughtMice, id, None, Some(mp), 0, 0);
+                        }
+                    }
+                }
+            }
+            if self.beings[id as usize].hunger > 0.3 && n.fishes > 0.0 {
+                let has_fish = |p: PlaceId| self.land.places[p as usize].small.fishing() > 0.0;
+                if let Some(wp) = self.find_wild_place_with(town, PlaceKind::Waterhole, has_fish) {
+                    self.move_animal_far(id, wp);
+                    let got = self.catch_fish(id, wp, n.fishes);
+                    if got > 0.0 {
+                        let b = &mut self.beings[id as usize];
+                        b.hunger = (b.hunger - got * 2.5 / (n.mass * 0.16)).max(0.0);
+                        if got >= 1.0 {
+                            self.tally.meals += 1;
+                            self.note(What::CaughtFish, id, None, Some(wp), 0, got as i64);
+                        }
+                    }
+                }
+            }
+            if self.beings[id as usize].hunger > 0.3 && n.forages > 0.0 {
+                let has_berries = |p: PlaceId| self.land.places[p as usize].small.berries > 0.002;
+                let cur_at = self.beings[id as usize].at;
+                let fp = if has_berries(cur_at) {
+                    Some(cur_at)
+                } else {
+                    self.find_wild_place_with(town, PlaceKind::Woods, has_berries)
+                        .or_else(|| self.find_wild_place_with(town, PlaceKind::Meadow, has_berries))
+                };
+                if let Some(fp) = fp {
+                    self.move_animal_far(id, fp);
+                    let luck = self.rng.range(0.1, 0.42);
+                    let small = &mut self.land.places[fp as usize].small;
+                    let take = (0.002 * n.mass.sqrt()).min(small.berries);
+                    if take > 0.0 {
+                        let scale = take / (0.002 * n.mass.sqrt()).max(1e-6);
+                        small.berries -= take;
+                        let found = n.forages * luck * scale;
+                        let b = &mut self.beings[id as usize];
+                        b.hunger = (b.hunger - found).max(0.0);
+                    }
+                }
+            }
+            if self.beings[id as usize].hunger > 0.3
+                && s == Species::Raccoon
+                && dark(self.now) > 0.6
+            {
+                let has_scraps = |p: PlaceId| self.land.places[p as usize].scraps > 0.4;
+                if let Some(dp) = self.find_wild_place_with(town, PlaceKind::Diner, has_scraps) {
+                    self.move_animal_far(id, dp);
+                    let ate = self.land.places[dp as usize].scraps.min(1.2);
+                    self.land.places[dp as usize].scraps -= ate;
+                    let b = &mut self.beings[id as usize];
+                    b.hunger = (b.hunger - ate / 1.2).max(0.0);
+                    self.note(What::Bins, id, None, Some(dp), 0, 0);
+                }
+            }
+        }
+
+        // Preserve `at` reference in case animal stayed put.
+        let _ = at;
+        let resting = sleeps || awake <= 0.12 || self.beings[id as usize].tired > 0.72;
+        let next_act = if resting { Act::Rest } else { Act::Roam };
+        let dur = if resting && self.beings[id as usize].hunger < 0.7 && self.beings[id as usize].thirst < 0.7 {
+            macro_dur + 3 * HOUR
+        } else {
+            macro_dur
+        };
+        self.start(id, next_act, dur);
     }
 
     pub(crate) fn weigh_animal(&mut self, id: Id) -> Vec<Offer> {
