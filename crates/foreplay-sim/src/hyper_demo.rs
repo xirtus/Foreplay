@@ -1235,7 +1235,7 @@ type DemoSurvivalVitalsParams = (
     ResMut<'static, SimRng>,
     ResMut<'static, SimEventQueue<VitalsCmd>>,
     ResMut<'static, SimEventQueue<SimOutcome>>,
-    Local<'static, ()>,
+    Local<'static, crate::vitals::VitalsScratch>,
     Query<
         'static,
         'static,

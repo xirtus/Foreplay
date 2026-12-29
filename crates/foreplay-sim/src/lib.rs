@@ -139,7 +139,7 @@ pub use vitals::{
     CausalVitalsExposure, EffectRules, EffectTickAges, HYPER_BLEEDING_EARLY_TICKS,
     HYPER_BLEEDING_LATE_TICKS, HYPER_BLEEDING_RECOVERY_CHANCE, MeterDef, MeterRules, MeterState,
     RecoveryRngState, SimLivingSnapshot, StateEffectDef, SurvivalMeters, SurvivalSchema,
-    VitalsTickInput, activate_effect_in_world, apply_consumable_in_world,
+    VitalsScratch, VitalsTickInput, activate_effect_in_world, apply_consumable_in_world,
     apply_meter_delta_in_world, duration_to_ticks, pulse_to_ticks, remove_effect_in_world,
     step_causal_vitals_exposure_system, step_survival_vitals, step_vitals_authoritative_in_world,
     toggle_meter_enabled_in_world,
@@ -374,7 +374,7 @@ type SimSurvivalVitalsParams = (
     ResMut<'static, SimRng>,
     ResMut<'static, SimEventQueue<VitalsCmd>>,
     ResMut<'static, SimEventQueue<SimOutcome>>,
-    Local<'static, ()>,
+    Local<'static, VitalsScratch>,
     Query<
         'static,
         'static,
@@ -486,6 +486,12 @@ type SimFluidCoupledParams = (
     Query<'static, 'static, &'static mut SwimmingActorComponent>,
 );
 
+const CORE_BIT_TWEENS: u8 = 1 << 0;
+const CORE_BIT_CURVES: u8 = 1 << 1;
+const CORE_BIT_CROWD: u8 = 1 << 2;
+const CORE_BIT_SKELETON: u8 = 1 << 3;
+const CORE_BIT_FLUID: u8 = 1 << 4;
+
 struct SimCoreRunners {
     inventory_cmds: CachedSystemRunner<SimInventoryCmdParams>,
     perishables: CachedSystemRunner<SimPerishablesParams>,
@@ -500,6 +506,8 @@ struct SimCoreRunners {
     crowd: CachedSystemRunner<SimCrowdParams>,
     skeleton: CachedSystemRunner<SimSkeletonParams>,
     fluid_coupled: CachedSystemRunner<SimFluidCoupledParams>,
+    cached_archetype_len: usize,
+    present_mask: u8,
 }
 
 impl SimCoreRunners {
@@ -518,29 +526,79 @@ impl SimCoreRunners {
             crowd: CachedSystemRunner::new(world),
             skeleton: CachedSystemRunner::new(world),
             fluid_coupled: CachedSystemRunner::new(world),
+            cached_archetype_len: usize::MAX,
+            present_mask: 0,
         }
     }
 
     #[inline]
+    fn refresh_present_mask(&mut self, world: &World) -> u8 {
+        let len = world.archetypes().len();
+        if len != self.cached_archetype_len {
+            let comps = world.components();
+            let mut mask = 0u8;
+            if comps.component_id::<SimTween>().is_some() {
+                mask |= CORE_BIT_TWEENS;
+            }
+            if comps.component_id::<SimCurveFollower>().is_some() {
+                mask |= CORE_BIT_CURVES;
+            }
+            if comps.component_id::<SimNavCrowdAgent>().is_some() {
+                mask |= CORE_BIT_CROWD;
+            }
+            if comps.component_id::<SimSkeletonModifiers>().is_some() {
+                mask |= CORE_BIT_SKELETON;
+            }
+            if comps.component_id::<BuoyancyBodyComponent>().is_some()
+                || comps.component_id::<SwimmingActorComponent>().is_some()
+            {
+                mask |= CORE_BIT_FLUID;
+            }
+            self.cached_archetype_len = len;
+            self.present_mask = mask;
+        }
+        self.present_mask
+    }
+
+    #[inline]
     fn step(&mut self, world: &mut World) {
-        self.inventory_cmds
-            .run(
-                world,
-                |(commands, queue, outcomes, catalog, index, inventories)| {
-                    process_inventory_commands(commands, queue, outcomes, catalog, index, inventories);
-                },
-            )
-            .expect("process_inventory_commands params valid");
-        self.perishables
-            .run(world, |(commands, catalog, outcomes, inventories)| {
-                step_perishables(commands, catalog, outcomes, inventories);
-            })
-            .expect("step_perishables params valid");
-        self.crafting
-            .run(
+        let present = self.refresh_present_mask(world);
+        if world
+            .get_resource::<SimEventQueue<InventoryCmd>>()
+            .is_some_and(|q| !q.is_empty())
+        {
+            self.inventory_cmds
+                .run(
+                    world,
+                    |(commands, queue, outcomes, catalog, index, inventories)| {
+                        process_inventory_commands(
+                            commands,
+                            queue,
+                            outcomes,
+                            catalog,
+                            index,
+                            inventories,
+                        );
+                    },
+                )
+                .expect("process_inventory_commands params valid");
+        }
+        if world
+            .get_resource::<SimItemCatalog>()
+            .is_some_and(SimItemCatalog::has_perishables)
+        {
+            self.perishables
+                .run(world, |(commands, catalog, outcomes, inventories)| {
+                    step_perishables(commands, catalog, outcomes, inventories);
+                })
+                .expect("step_perishables params valid");
+        }
+        let crafting_dirty = self
+            .crafting
+            .run_deferred_manual(
                 world,
                 |(commands, cmd_queue, outcomes, recipes, items, index, queues, inventories)| {
-                    step_crafting(
+                    crafting::step_crafting_tracked(
                         commands,
                         cmd_queue,
                         outcomes,
@@ -549,37 +607,49 @@ impl SimCoreRunners {
                         index,
                         queues,
                         inventories,
-                    );
+                    )
                 },
             )
             .expect("step_crafting params valid");
-        self.modifier_cmds
-            .run_deferred_manual(world, |(queue, outcomes, index, stacks)| {
-                process_modifier_commands(queue, outcomes, index, stacks);
-            })
-            .expect("process_modifier_commands params valid");
+        if crafting_dirty {
+            self.crafting.apply(world);
+        }
+        if world
+            .get_resource::<SimEventQueue<ModifierCmd>>()
+            .is_some_and(|q| !q.is_empty())
+        {
+            self.modifier_cmds
+                .run_deferred_manual(world, |(queue, outcomes, index, stacks)| {
+                    process_modifier_commands(queue, outcomes, index, stacks);
+                })
+                .expect("process_modifier_commands params valid");
+        }
         self.recalc_stats
             .run_deferred_manual(world, |query| {
                 recalculate_dirty_stats(query);
             })
             .expect("recalculate_dirty_stats params valid");
-        self.causal_vitals
-            .run_deferred_manual(
-                world,
-                |(clock, schema, config, world_field, palette, causal_env, outcomes, query)| {
-                    step_causal_vitals_exposure_system(
-                        clock,
-                        schema,
-                        config,
-                        world_field,
-                        palette,
-                        causal_env,
-                        outcomes,
-                        query,
-                    );
-                },
-            )
-            .expect("step_causal_vitals_exposure_system params valid");
+        if world.get_resource::<CausalVitalsConfig>().is_some()
+            && world.get_resource::<CausalWorldFieldResource>().is_some()
+        {
+            self.causal_vitals
+                .run_deferred_manual(
+                    world,
+                    |(clock, schema, config, world_field, palette, causal_env, outcomes, query)| {
+                        step_causal_vitals_exposure_system(
+                            clock,
+                            schema,
+                            config,
+                            world_field,
+                            palette,
+                            causal_env,
+                            outcomes,
+                            query,
+                        );
+                    },
+                )
+                .expect("step_causal_vitals_exposure_system params valid");
+        }
         self.survival_vitals
             .run_deferred_manual(
                 world,
@@ -598,23 +668,14 @@ impl SimCoreRunners {
                 },
             )
             .expect("step_survival_vitals params valid");
-        self.building_cmds
-            .run(
-                world,
-                |(
-                    commands,
-                    cmd_queue,
-                    outcomes,
-                    graph,
-                    allocator,
-                    index,
-                    snap_config,
-                    interner,
-                    item_catalog,
-                    structures,
-                    inventories,
-                )| {
-                    building::process_building_commands(
+        if world
+            .get_resource::<SimEventQueue<BuildCmd>>()
+            .is_some_and(|q| !q.is_empty())
+        {
+            self.building_cmds
+                .run(
+                    world,
+                    |(
                         commands,
                         cmd_queue,
                         outcomes,
@@ -626,46 +687,62 @@ impl SimCoreRunners {
                         item_catalog,
                         structures,
                         inventories,
-                    );
-                },
-            )
-            .expect("process_building_commands params valid");
-        self.tweens
-            .run_deferred_manual(world, |(engine_clock, sim_clock, query)| {
-                step_sim_tweens_system(engine_clock, sim_clock, query);
-            })
-            .expect("step_sim_tweens_system params valid");
-        self.curves
-            .run_deferred_manual(world, |(engine_clock, sim_clock, query)| {
-                step_curve_followers_system(engine_clock, sim_clock, query);
-            })
-            .expect("step_curve_followers_system params valid");
-        self.crowd
-            .run_deferred_manual(world, |(engine_clock, sim_clock, crowd, query)| {
-                step_nav_crowd_system(engine_clock, sim_clock, crowd, query);
-            })
-            .expect("step_nav_crowd_system params valid");
-        self.skeleton
-            .run_deferred_manual(world, |(engine_clock, sim_clock, query)| {
-                step_skeleton_modifiers_system(engine_clock, sim_clock, query);
-            })
-            .expect("step_skeleton_modifiers_system params valid");
+                    )| {
+                        building::process_building_commands(
+                            commands,
+                            cmd_queue,
+                            outcomes,
+                            graph,
+                            allocator,
+                            index,
+                            snap_config,
+                            interner,
+                            item_catalog,
+                            structures,
+                            inventories,
+                        );
+                    },
+                )
+                .expect("process_building_commands params valid");
+        }
+        if (present & CORE_BIT_TWEENS) != 0 {
+            self.tweens
+                .run_deferred_manual(world, |(engine_clock, sim_clock, query)| {
+                    step_sim_tweens_system(engine_clock, sim_clock, query);
+                })
+                .expect("step_sim_tweens_system params valid");
+        }
+        if (present & CORE_BIT_CURVES) != 0 {
+            self.curves
+                .run_deferred_manual(world, |(engine_clock, sim_clock, query)| {
+                    step_curve_followers_system(engine_clock, sim_clock, query);
+                })
+                .expect("step_curve_followers_system params valid");
+        }
+        if (present & CORE_BIT_CROWD) != 0
+            || world
+                .get_resource::<SimCrowdResource>()
+                .is_some_and(|c| !c.manager.agents.is_empty())
+        {
+            self.crowd
+                .run_deferred_manual(world, |(engine_clock, sim_clock, crowd, query)| {
+                    step_nav_crowd_system(engine_clock, sim_clock, crowd, query);
+                })
+                .expect("step_nav_crowd_system params valid");
+        }
+        if (present & CORE_BIT_SKELETON) != 0 {
+            self.skeleton
+                .run_deferred_manual(world, |(engine_clock, sim_clock, query)| {
+                    step_skeleton_modifiers_system(engine_clock, sim_clock, query);
+                })
+                .expect("step_skeleton_modifiers_system params valid");
+        }
         step_causal_physics_world_system(world);
-        self.fluid_coupled
-            .run_deferred_manual(
-                world,
-                |(
-                    clock,
-                    sim_clock,
-                    fluid,
-                    coupling,
-                    world_field,
-                    palette,
-                    causal_env,
-                    body_q,
-                    swim_q,
-                )| {
-                    step_fluid_coupled_system(
+        if (present & CORE_BIT_FLUID) != 0 {
+            self.fluid_coupled
+                .run_deferred_manual(
+                    world,
+                    |(
                         clock,
                         sim_clock,
                         fluid,
@@ -675,10 +752,22 @@ impl SimCoreRunners {
                         causal_env,
                         body_q,
                         swim_q,
-                    );
-                },
-            )
-            .expect("step_fluid_coupled_system params valid");
+                    )| {
+                        step_fluid_coupled_system(
+                            clock,
+                            sim_clock,
+                            fluid,
+                            coupling,
+                            world_field,
+                            palette,
+                            causal_env,
+                            body_q,
+                            swim_q,
+                        );
+                    },
+                )
+                .expect("step_fluid_coupled_system params valid");
+        }
     }
 }
 
@@ -1629,9 +1718,11 @@ impl SimWorld {
     /// Advances the simulation by exactly one fixed tick.
     pub fn step_tick(&mut self) {
         self.world.increment_change_tick();
-        self.world
-            .resource_mut::<SimEventQueue<SimOutcome>>()
-            .clear();
+        if !self.world.resource::<SimEventQueue<SimOutcome>>().is_empty() {
+            self.world
+                .resource_mut::<SimEventQueue<SimOutcome>>()
+                .clear();
+        }
         let next_tick = {
             let mut clock = self.world.resource_mut::<SimClock>();
             clock.advance();

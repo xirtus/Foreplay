@@ -912,7 +912,9 @@ pub fn step_causal_physics_world_system(world: &mut World) {
         .components()
         .component_id::<CausalSemanticCluster>()
         .is_some();
-    ensure_causal_query_cache(world, need_cloth, need_rider, need_cluster);
+    if need_cloth || need_rider || need_cluster {
+        ensure_causal_query_cache(world, need_cloth, need_rider, need_cluster);
+    }
 
     let tick = causal_sim_tick(
         world.get_resource::<EngineEcsClock>(),
@@ -925,7 +927,9 @@ pub fn step_causal_physics_world_system(world: &mut World) {
     let cell = world.as_unsafe_world_cell();
 
     // SAFETY: Unique mutable access to `SimEventQueue<CausalStepEvent>`.
-    if let Some(mut ev) = unsafe { cell.get_resource_mut::<SimEventQueue<CausalStepEvent>>() } {
+    if let Some(mut ev) = unsafe { cell.get_resource_mut::<SimEventQueue<CausalStepEvent>>() }
+        && !ev.is_empty()
+    {
         ev.clear();
     }
 
