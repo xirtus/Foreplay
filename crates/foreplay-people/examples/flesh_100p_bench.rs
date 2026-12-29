@@ -17,9 +17,13 @@ fn main() {
 #[cfg(feature = "gpu")]
 fn main() {
     use bevy_math::Affine3A;
+    use foreplay_people::dual_pack::DualBone16;
+    use foreplay_people::flesh_lod::{
+        FleshLodConfig, FleshLodInput, FleshLodState, LodTier, plan_crowd,
+    };
     use foreplay_people::{
-        Flesh, FleshDrive, JiggleDrive, Life, ModalFrame, ModalJiggle, ModalJiggleBatchGpu, Motion,
-        Person, PersonRecipe, ResidentFleshBatchGpu, ResidentFrame,
+        Flesh, FleshDrive, JiggleDrive, Life, MODAL_COUNT, ModalFrame, ModalJiggle,
+        ModalJiggleBatchGpu, Motion, Person, PersonRecipe, ResidentFleshBatchGpu, ResidentFrame,
     };
     use foreplay_skin::BodyMotion;
     use std::fmt::Write as _;
@@ -233,7 +237,7 @@ fn main() {
     }
     drop((dev_f, q_f, gpu_f));
 
-    // 2b. Benchmark Zero-CPU-Skinning GPU-Resident Flesh (100 people, DualBone upload only, template-shared VertRest)
+    // 2b. Benchmark Zero-CPU-Skinning GPU-Resident Flesh (100 people, DualBone16 16 B/bone, all 240 Hz)
     let tpl_refs: Vec<&Person> = templates.iter().collect();
     let tpl_ids: Vec<u32> = (0..N_PEOPLE).map(|k| (k % N_TEMPLATES) as u32).collect();
     let r_frames_a: Vec<ResidentFrame<'_>> = (0..N_PEOPLE)
@@ -245,6 +249,8 @@ fn main() {
     let (dev_r, q_r, mut gpu_r) =
         ResidentFleshBatchGpu::new_headless(&tpl_refs, &tpl_ids, &modal_refs, Some(&flesh_refs)).expect("resident Flesh GPU");
     let r_upload_bytes = gpu_r.upload_bytes_per_frame();
+    let r_upload_bytes_gpu_muscles =
+        r_upload_bytes.saturating_sub((N_PEOPLE * (n_strands + MODAL_COUNT) * 4) as u64);
     let r_vrest_bytes = gpu_r.vrest_bytes();
     gpu_r.step_mats(&dev_r, &q_r, &r_frames_a, dt);
     gpu_r.step_mats(&dev_r, &q_r, &r_frames_b, dt);
@@ -268,13 +274,74 @@ fn main() {
             r_ts.push(ms);
         }
     }
-    // Real game-loop cost: pack DualBones + upload + encode + submit (zero CPU skin, zero readback).
+    // Real game-loop cost: pack DualBone16 + upload + encode + submit (zero CPU skin, zero readback).
     let mut r_submit = Vec::with_capacity(40);
     for f in 0..40usize {
         let fr = if f % 2 == 0 { &r_frames_a } else { &r_frames_b };
         let t0 = Instant::now();
         gpu_r.step_mats(&dev_r, &q_r, fr, dt);
         r_submit.push(t0.elapsed().as_secs_f32() * 1000.0);
+    }
+    gpu_r.wait_idle(&dev_r);
+
+    // 2c. Realistic Crowd M4-LOD 100p (20 Hero + 30 Mid + 50 Far/Sleep) on the same DualBone16 GPU batch.
+    let lod_cfg = FleshLodConfig::default();
+    let crowd_inputs: Vec<FleshLodInput> = (0..N_PEOPLE)
+        .map(|k| {
+            if k < 20 {
+                FleshLodInput { distance_m: 4.0 + k as f32 * 0.5, speed_mps: 3.0 }
+            } else if k < 50 {
+                FleshLodInput { distance_m: 16.0 + (k - 20) as f32 * 0.28, speed_mps: 1.4 }
+            } else if k < 80 {
+                FleshLodInput { distance_m: 28.0 + (k - 50) as f32 * 0.3, speed_mps: 0.02 }
+            } else {
+                FleshLodInput { distance_m: 44.0 + (k - 80) as f32 * 0.8, speed_mps: 1.2 }
+            }
+        })
+        .collect();
+    let mut crowd_states: Vec<FleshLodState> = (0..N_PEOPLE)
+        .map(|k| {
+            let tier = if k < 20 {
+                LodTier::Hero240Hz
+            } else if k < 50 {
+                LodTier::Mid60HzNoHang
+            } else {
+                LodTier::SleepSkip
+            };
+            FleshLodState::new(tier)
+        })
+        .collect();
+    let plans_f0 = plan_crowd(0, &crowd_inputs, &mut crowd_states, &lod_cfg);
+    let plans_f1 = plan_crowd(1, &crowd_inputs, &mut crowd_states, &lod_cfg);
+    gpu_r.step_mats_lod(&dev_r, &q_r, &r_frames_a, &plans_f0, dt);
+    gpu_r.step_mats_lod(&dev_r, &q_r, &r_frames_b, &plans_f1, dt);
+    gpu_r.wait_idle(&dev_r);
+    for _ in 0..10 {
+        let mut enc = dev_r.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        gpu_r.encode_step(&mut enc);
+        q_r.submit([enc.finish()]);
+        gpu_r.wait_idle(&dev_r);
+    }
+    let mut r_lod_disp = Vec::with_capacity(60);
+    let mut r_lod_ts = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let t0 = Instant::now();
+        let mut enc = dev_r.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        gpu_r.encode_step(&mut enc);
+        q_r.submit([enc.finish()]);
+        gpu_r.wait_idle(&dev_r);
+        r_lod_disp.push(t0.elapsed().as_secs_f32() * 1000.0);
+        if let Some(ms) = gpu_r.read_last_gpu_ms(&dev_r, &q_r) {
+            r_lod_ts.push(ms);
+        }
+    }
+    let mut r_lod_submit = Vec::with_capacity(40);
+    for f in 0..40usize {
+        let fr = if f % 2 == 0 { &r_frames_a } else { &r_frames_b };
+        let plans = plan_crowd((f + 2) as u64, &crowd_inputs, &mut crowd_states, &lod_cfg);
+        let t0 = Instant::now();
+        gpu_r.step_mats_lod(&dev_r, &q_r, fr, &plans, dt);
+        r_lod_submit.push(t0.elapsed().as_secs_f32() * 1000.0);
     }
     gpu_r.wait_idle(&dev_r);
     drop((dev_r, q_r, gpu_r));
@@ -408,6 +475,8 @@ fn main() {
     let f_ts_p99 = fmt_opt_ms(&mut f_ts, 0.99);
     let r_ts_p50 = fmt_opt_ms(&mut r_ts, 0.5);
     let r_ts_p99 = fmt_opt_ms(&mut r_ts, 0.99);
+    let r_lod_ts_p50 = fmt_opt_ms(&mut r_lod_ts, 0.5);
+    let r_lod_ts_p99 = fmt_opt_ms(&mut r_lod_ts, 0.99);
     let j_disp_p50 = fmt_f32(pct(&mut j_disp, 0.5), 3);
     let j_disp_p99 = fmt_f32(pct(&mut j_disp, 0.99), 3);
     let f_disp_p50 = fmt_f32(pct(&mut f_disp, 0.5), 3);
@@ -416,6 +485,10 @@ fn main() {
     let r_disp_p99 = fmt_f32(pct(&mut r_disp, 0.99), 3);
     let r_sub_p50 = fmt_f32(pct(&mut r_submit, 0.5), 3);
     let r_sub_p99 = fmt_f32(pct(&mut r_submit, 0.99), 3);
+    let r_lod_disp_p50 = fmt_f32(pct(&mut r_lod_disp, 0.5), 3);
+    let r_lod_disp_p99 = fmt_f32(pct(&mut r_lod_disp, 0.99), 3);
+    let r_lod_sub_p50 = fmt_f32(pct(&mut r_lod_submit, 0.5), 3);
+    let r_lod_sub_p99 = fmt_f32(pct(&mut r_lod_submit, 0.99), 3);
     let j_rt_p50 = fmt_f32(pct(&mut j_rt, 0.5), 3);
     let j_rt_p99 = fmt_f32(pct(&mut j_rt, 0.99), 3);
     let f_rt_p50 = fmt_f32(pct(&mut f_rt, 0.5), 3);
@@ -471,6 +544,7 @@ fn main() {
     \"reconstruct_bytes_per_vert\": 56\n\
   }},\n\
   \"resident_mats_only\": {{\n\
+    \"dual_bone_bytes\": {},\n\
     \"timestamp_p50_ms\": {r_ts_p50},\n\
     \"timestamp_p99_ms\": {r_ts_p99},\n\
     \"dispatch_p50_ms\": {r_disp_p50},\n\
@@ -478,7 +552,21 @@ fn main() {
     \"upload_submit_p50_ms\": {r_sub_p50},\n\
     \"upload_submit_p99_ms\": {r_sub_p99},\n\
     \"upload_bytes_per_frame\": {r_upload_bytes},\n\
+    \"upload_bytes_per_frame_gpu_muscles\": {r_upload_bytes_gpu_muscles},\n\
     \"vrest_template_bytes\": {r_vrest_bytes}\n\
+  }},\n\
+  \"resident_m4_lod_crowd\": {{\n\
+    \"hero_count\": 20,\n\
+    \"mid_count\": 30,\n\
+    \"far_sleep_count\": 50,\n\
+    \"timestamp_p50_ms\": {r_lod_ts_p50},\n\
+    \"timestamp_p99_ms\": {r_lod_ts_p99},\n\
+    \"dispatch_p50_ms\": {r_lod_disp_p50},\n\
+    \"dispatch_p99_ms\": {r_lod_disp_p99},\n\
+    \"upload_submit_p50_ms\": {r_lod_sub_p50},\n\
+    \"upload_submit_p99_ms\": {r_lod_sub_p99},\n\
+    \"upload_bytes_per_frame\": {r_upload_bytes},\n\
+    \"upload_bytes_per_frame_gpu_muscles\": {r_upload_bytes_gpu_muscles}\n\
   }},\n\
   \"parity_vs_cpu_flesh_f29\": {{\n\
     \"heavy_woman\": {{ \"rms_mm\": {:.3}, \"p99_mm\": {:.3}, \"max_mm\": {:.3}, \"rigid_max_mm\": {:.6} }},\n\
@@ -486,6 +574,7 @@ fn main() {
   }}\n\
 }}",
             N_PEOPLE * n_verts,
+            size_of::<DualBone16>(),
             rep_stats[0].0,
             rep_stats[0].1,
             rep_stats[0].2,
@@ -500,12 +589,12 @@ fn main() {
             "flesh_100p_bench | {} | {N_PEOPLE} ppl ({} verts) | bones={n_bones} strands={n_strands}\n\
              jiggle-only (40 B/v): TS p50={j_ts_p50} ms  p99={j_ts_p99} ms | disp p50={j_disp_p50} ms | rt p50={j_rt_p50} ms\n\
              fused Flesh (56 B/v): TS p50={f_ts_p50} ms  p99={f_ts_p99} ms | disp p50={f_disp_p50} ms | rt p50={f_rt_p50} ms\n\
-             resident mats-only:   TS p50={r_ts_p50} ms  p99={r_ts_p99} ms | disp p50={r_disp_p50} ms | submit p50={r_sub_p50} ms | up={:.2} MB | vrest={:.2} MB\n\
+             resident 240Hz (16B): TS p50={r_ts_p50} ms  p99={r_ts_p99} ms | disp p50={r_disp_p50} ms | submit p50={r_sub_p50} ms | up={r_upload_bytes} B (gpu_m={r_upload_bytes_gpu_muscles} B) | vrest={:.2} MB\n\
+             resident M4-LOD 100p: TS p50={r_lod_ts_p50} ms  p99={r_lod_ts_p99} ms | disp p50={r_lod_disp_p50} ms | submit p50={r_lod_sub_p50} ms | 20H/30M/50S | up={r_upload_bytes} B\n\
              parity heavy_woman:   rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm\n\
              parity lean_man:      rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm",
             adapter,
             N_PEOPLE * n_verts,
-            r_upload_bytes as f64 / (1024.0 * 1024.0),
             r_vrest_bytes as f64 / (1024.0 * 1024.0),
             rep_stats[0].0,
             rep_stats[0].1,
