@@ -14,7 +14,7 @@ use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_eris::living::land::{Land, PlaceKind, Spot};
 use foreplay_eris::living::life::{Act, HOUR, Id, Species};
 use foreplay_eris::living::world::World as Life;
-use foreplay_fauna::{Body, Eyeball, Head, Intent, Plan, Walker, fur, house};
+use foreplay_fauna::{Body, Eyeball, Head, Intent, Plan, Walker, WalkerTemplate, fur, house};
 use foreplay_gameplay::WorldQuery;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -72,9 +72,15 @@ const fn cat(called: &'static str, plan: fn() -> Plan) -> Kind {
     Kind { called, species: Species::Cat, plan, fine: 0.0032, locks: 26_000, shy: 1.3, walk: 0.62, run: 4.2 }
 }
 
-fn plans() -> &'static [Plan] {
-    static P: OnceLock<Vec<Plan>> = OnceLock::new();
-    P.get_or_init(|| KINDS.iter().map(|k| (k.plan)()).collect())
+// The same species can have different skeletons and coats. Share within
+// one exact plan, including across separate herds and subsequent visits.
+fn templates() -> &'static [WalkerTemplate] {
+    static PLANS: OnceLock<Vec<WalkerTemplate>> = OnceLock::new();
+    PLANS.get_or_init(|| KINDS.iter().map(|k| WalkerTemplate::new((k.plan)())).collect())
+}
+
+fn plan(kind: usize) -> &'static Plan {
+    templates()[kind].plan()
 }
 
 /// A body at rest, for the picture.
@@ -95,8 +101,8 @@ fn grow_all() {
         let waits = std::env::var_os("FP_WAIT_MODELS").is_some();
         let work = move || {
             let all = || {
-                for (k, plan) in plans().iter().enumerate() {
-                    BODIES[k].get_or_init(|| grown(k, plan));
+                for (k, template) in templates().iter().enumerate() {
+                    BODIES[k].get_or_init(|| grown(k, template.plan()));
                 }
             };
             // the other cores belong to the game, unless it stands and waits
@@ -399,7 +405,7 @@ fn turn(yaw: f32, to: f32, most: f32) -> f32 {
 }
 
 fn feet<'a, 'w>(world: &'a IslandWorld<'w>, kind: usize) -> Feet<'a, 'w> {
-    let hip = plans()[kind].hip;
+    let hip = plan(kind).hip;
     Feet { world, wide: (0.34 * hip).max(0.12), climbs: (0.5 * hip).clamp(0.22, 0.45) }
 }
 
@@ -449,6 +455,7 @@ impl Beasts {
     #[must_use]
     pub fn new(world: &IslandWorld, bodies: bool) -> Self {
         use PlaceKind::{Meadow, Ridge, Waterhole, Woods};
+        let start = std::time::Instant::now();
         let lay: &Layout = world.lay;
         let mut out = Self::default();
         if lay.river.is_empty() {
@@ -498,7 +505,7 @@ impl Beasts {
                 let mut b = Beast {
                     kind,
                     id,
-                    walker: Walker::new(&plans()[kind], at, 1.9 * i as f32),
+                    walker: templates()[kind].spawn(at, 1.9 * i as f32),
                     order: (Act::Idle, home),
                     way: Vec::new(),
                     doing: Doing::Standing,
@@ -519,6 +526,7 @@ impl Beasts {
             }
             out.herds.push(Herd { life, beasts, due: 0.0 });
         }
+        crate::load_log::note(&format!("[animals] {} walkers settled in {:?}", out.many(), start.elapsed()));
         out
     }
 
@@ -555,7 +563,7 @@ impl Beasts {
         let out = |b: &&Beast| {
             let at = b.at[0].lerp(b.at[1], part);
             let far = at.distance(eye);
-            let hip = plans()[b.kind].hip;
+            let hip = plan(b.kind).hip;
             if far > 320.0 * hip.max(0.25) {
                 return None;
             }
@@ -571,7 +579,7 @@ impl Beasts {
     #[must_use]
     pub fn whereabouts(&self, n: usize) -> Option<(Vec3, f32, f32)> {
         let b = self.herds.iter().flat_map(|h| &h.beasts).nth(n)?;
-        Some((b.walker.at, b.walker.yaw, plans()[b.kind].hip))
+        Some((b.walker.at, b.walker.yaw, plan(b.kind).hip))
     }
 }
 
@@ -677,7 +685,7 @@ impl Herd {
         let b = &mut self.beasts[i];
         let kind = &KINDS[b.kind];
         let feet = feet(world, b.kind);
-        let hip = plans()[b.kind].hip;
+        let hip = plan(b.kind).hip;
         b.since += STEP;
         b.calm += STEP;
         let place = b.walker.at;
@@ -769,7 +777,7 @@ mod tests {
 
     #[test]
     fn a_body_comes_back_from_its_file() {
-        let body = Dress::new(&plans()[HARE].grow(0.03));
+        let body = Dress::new(&plan(HARE).grow(0.03));
         let again = |d: &Dress| Dress { held: d.held.clone(), rest: d.rest.clone() };
         let all = [again(&body), again(&body), body];
         let bytes = pack(&all);
@@ -800,7 +808,7 @@ mod tests {
         }
         for (k, b) in all.herds.iter().flat_map(|h| &h.beasts).enumerate() {
             gone[k] = b.walker.at.distance(start[k]);
-            let (p, hip) = (b.walker.at, plans()[b.kind].hip);
+            let (p, hip) = (b.walker.at, plan(b.kind).hip);
             assert!(p.is_finite() && (p.y - world.ground_below(p + Vec3::Y * 0.6)).abs() < 0.3 * hip + 0.1, "{k} at {p}, ground {}", world.ground_below(p + Vec3::Y * 0.6));
             assert!(!world.blocked(p + Vec3::Y * 0.1, 0.02), "{k} stands in something at {p}");
         }
