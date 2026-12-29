@@ -12,7 +12,8 @@ use foreplay_drape::nedo::{
 };
 use foreplay_people::closet::garment;
 use foreplay_people::nedo_gpu::{
-    NedoClothBatchGpu, NedoNetGpu, max_capsule_penetration_m, posed_anatomy_capsules,
+    NedoClothBatchGpu, NedoGemmPrecision, NedoNetGpu, max_capsule_penetration_m,
+    posed_anatomy_capsules,
 };
 use foreplay_people::{Dressed, Person, PersonRecipe, PoseSpec};
 use std::path::PathBuf;
@@ -406,5 +407,430 @@ fn nedo_cloth_gpu_grad_matches_savile_and_reduces_energy() {
     assert!(
         max_pen_mm < 0.1,
         "max capsule penetration {max_pen_mm:.4} mm >= 0.1 mm"
+    );
+}
+
+fn verify_net_two_round_f16_parity(
+    label: &str,
+    net: &NedoNet,
+    graph: &MeshGraph,
+    pinned: &[bool],
+    grad0: &[Vec3],
+    grad1: &[Vec3],
+    n_people: u32,
+) {
+    let n_verts = grad0.len();
+    let n_comp = graph.num_components();
+    let init_ls = DEFAULT_INITIAL_SCALE.max(f32::MIN_POSITIVE).ln();
+
+    let mut cpu_hist = NedoHistory::zeros(n_verts, n_comp, DEFAULT_INITIAL_SCALE);
+    let mut cpu_scratch = NedoScratch::new();
+    let mut cpu_moves0 = vec![Vec3::ZERO; n_verts];
+    net.forward_into(
+        grad0,
+        &mut cpu_hist,
+        pinned,
+        graph,
+        &mut cpu_scratch,
+        &mut cpu_moves0,
+    );
+    let cpu_dirs0 = cpu_scratch.directions.clone();
+    let cpu_alpha0 = cpu_scratch.alpha.clone();
+
+    let mut cpu_moves1 = vec![Vec3::ZERO; n_verts];
+    net.forward_into(
+        grad1,
+        &mut cpu_hist,
+        pinned,
+        graph,
+        &mut cpu_scratch,
+        &mut cpu_moves1,
+    );
+    let cpu_dirs1 = cpu_scratch.directions.clone();
+    let cpu_alpha1 = cpu_scratch.alpha.clone();
+
+    let (dev, q, mut gpu) =
+        NedoNetGpu::new_headless_with_precision(net, graph, pinned, n_people, NedoGemmPrecision::F16)
+            .expect("NedoNetGpu::new_headless_with_precision(F16)");
+    let expected_f16 = dev.features().contains(wgpu::Features::SHADER_F16);
+    assert_eq!(
+        gpu.is_f16_active(),
+        expected_f16,
+        "{label}: is_f16_active must match device SHADER_F16 capability"
+    );
+    assert_eq!(gpu.weights_bytes(), (NEDO_PARAM_COUNT * 4) as u64);
+    assert_eq!(
+        gpu.gemm_weights_bytes(),
+        if expected_f16 { 227_152 } else { 454_304 },
+        "{label}: unexpected gemm_weights_bytes"
+    );
+
+    let mut batch_g0 = Vec::with_capacity(n_people as usize * n_verts);
+    let mut batch_g1 = Vec::with_capacity(n_people as usize * n_verts);
+    for _ in 0..n_people {
+        batch_g0.extend_from_slice(grad0);
+        batch_g1.extend_from_slice(grad1);
+    }
+    let init_ls_batch = vec![Vec3::splat(init_ls); n_people as usize * n_comp];
+
+    let out0 = gpu
+        .forward_batch(&dev, &q, &batch_g0, &init_ls_batch, true)
+        .expect("f16 round 0 forward_batch");
+    let out1 = gpu
+        .forward_batch(&dev, &q, &batch_g1, &[], false)
+        .expect("f16 round 1 forward_batch");
+
+    let (moves_tol, dirs_tol, alpha_tol) = if gpu.is_f16_active() {
+        (2.5e-3f32, 3.0e-3f32, 1.0e-2f32)
+    } else {
+        (2.0e-4f32, 2.0e-4f32, 2.0e-4f32)
+    };
+
+    for (round_idx, (out, ref_m, ref_d, ref_a)) in [
+        (&out0, &cpu_moves0, &cpu_dirs0, &cpu_alpha0),
+        (&out1, &cpu_moves1, &cpu_dirs1, &cpu_alpha1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(
+            out.moves.iter().all(|v| v.is_finite())
+                && out.directions.iter().all(|v| v.is_finite())
+                && out.alpha.iter().all(|v| v.is_finite())
+                && out.log_scale.iter().all(|v| v.is_finite()),
+            "{label} round {round_idx}: non-finite output detected"
+        );
+
+        let mut moves_err = 0.0f32;
+        let mut dirs_err = 0.0f32;
+        let mut alpha_err = 0.0f32;
+        for (a, b) in out.moves[..n_verts].iter().zip(ref_m) {
+            moves_err = moves_err.max((*a - *b).abs().max_element());
+        }
+        for (a, b) in out.directions[..n_verts].iter().zip(ref_d) {
+            dirs_err = dirs_err.max((*a - *b).abs().max_element());
+        }
+        for (a, b) in out.alpha[..n_comp].iter().zip(ref_a) {
+            alpha_err = alpha_err.max((*a - *b).abs());
+        }
+        assert!(
+            moves_err < moves_tol,
+            "{label} round {round_idx}: moves max err {moves_err:.6e} >= {moves_tol:.1e}"
+        );
+        assert!(
+            dirs_err < dirs_tol,
+            "{label} round {round_idx}: directions max err {dirs_err:.6e} >= {dirs_tol:.1e}"
+        );
+        assert!(
+            alpha_err < alpha_tol,
+            "{label} round {round_idx}: alpha max err {alpha_err:.6e} >= {alpha_tol:.1e}"
+        );
+
+        for p in 1..n_people as usize {
+            let v0 = p * n_verts;
+            let c0 = p * n_comp;
+            assert_eq!(
+                out.moves[v0..v0 + n_verts],
+                out.moves[..n_verts],
+                "{label} round {round_idx}: person {p} moves diverged"
+            );
+            assert_eq!(
+                out.directions[v0..v0 + n_verts],
+                out.directions[..n_verts],
+                "{label} round {round_idx}: person {p} directions diverged"
+            );
+            assert_eq!(
+                out.alpha[c0..c0 + n_comp],
+                out.alpha[..n_comp],
+                "{label} round {round_idx}: person {p} alpha diverged"
+            );
+        }
+    }
+}
+
+#[test]
+fn nedo_f16_gemm_matches_f32_and_cpu_within_tolerance() {
+    let (_person, mut dressed_pin, _fabric_pin) = make_tshirt_dressed();
+    let n_verts = dressed_pin.cloth.at.len();
+    let y_max = dressed_pin
+        .cloth
+        .at
+        .iter()
+        .map(|p| p.y)
+        .fold(f32::NEG_INFINITY, f32::max);
+    for i in 0..n_verts {
+        if dressed_pin.cloth.at[i].y > y_max - 0.015 {
+            dressed_pin.cloth.light[i] = 0.0;
+        }
+    }
+    let graph = MeshGraph::from_cloth(&dressed_pin.cloth);
+    let pinned: Vec<bool> = dressed_pin.cloth.light.iter().map(|&l| l <= 0.0).collect();
+
+    let y_pred = predicted_positions(&dressed_pin.cloth, DT);
+    let n0 = hinge_normals(&dressed_pin.cloth, &dressed_pin.cloth.at);
+    let mut grad0 = vec![Vec3::ZERO; n_verts];
+    let _ = energy_and_grad(
+        &dressed_pin.cloth,
+        &dressed_pin.cloth.at,
+        &y_pred,
+        DT,
+        &n0,
+        &mut grad0,
+    );
+    let grad1: Vec<Vec3> = grad0
+        .iter()
+        .enumerate()
+        .map(|(i, &g)| {
+            let phase = (i as f32) * 0.13;
+            g * 0.75 + Vec3::new(phase.sin() * 0.05, -0.03, phase.cos() * 0.04)
+        })
+        .collect();
+
+    let rich_net = make_nonzero_head_net(1070);
+
+    // 1. Explicitly verify graceful fallback to F32 on a device created without SHADER_F16.
+    {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .expect("GPU adapter");
+        let (dev_no_f16, q_no_f16) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("nedo_no_f16_fallback_test"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                memory_hints: wgpu::MemoryHints::Performance,
+                trace: wgpu::Trace::Off,
+            }))
+            .expect("no-f16 device");
+        let mut fallback_gpu = NedoNetGpu::new_with_precision(
+            &dev_no_f16,
+            &q_no_f16,
+            &rich_net,
+            &graph,
+            &pinned,
+            2,
+            NedoGemmPrecision::F16,
+        )
+        .expect("graceful F16->F32 fallback");
+        assert!(
+            !fallback_gpu.is_f16_active(),
+            "device without SHADER_F16 must fall back cleanly to F32"
+        );
+        assert_eq!(fallback_gpu.gemm_weights_bytes(), 454_304);
+
+        let n_comp = graph.num_components();
+        let init_ls = DEFAULT_INITIAL_SCALE.max(f32::MIN_POSITIVE).ln();
+        let mut cpu_hist = NedoHistory::zeros(n_verts, n_comp, DEFAULT_INITIAL_SCALE);
+        let mut cpu_scratch = NedoScratch::new();
+        let mut cpu_moves = vec![Vec3::ZERO; n_verts];
+        rich_net.forward_into(
+            &grad0,
+            &mut cpu_hist,
+            &pinned,
+            &graph,
+            &mut cpu_scratch,
+            &mut cpu_moves,
+        );
+        let mut batch_g = Vec::with_capacity(2 * n_verts);
+        batch_g.extend_from_slice(&grad0);
+        batch_g.extend_from_slice(&grad0);
+        let batch_ls = vec![Vec3::splat(init_ls); 2 * n_comp];
+        let out = fallback_gpu
+            .forward_batch(&dev_no_f16, &q_no_f16, &batch_g, &batch_ls, true)
+            .expect("fallback forward_batch");
+        let moves_err = out.moves[..n_verts]
+            .iter()
+            .zip(&cpu_moves)
+            .map(|(a, b)| (*a - *b).abs().max_element())
+            .fold(0.0f32, f32::max);
+        assert!(
+            moves_err < 2.0e-4,
+            "fallback F32 moves err {moves_err:.6e} >= 2e-4"
+        );
+    }
+
+    // 2. NedoNetGpu headless F16 parity (2 rounds with carryover) on synthetic + real weights.
+    // Ensure total_verts > 4,096 so multi-chunk vec4<f16> tmp_mlp (MLP_CHUNK_ROWS_F16 = 4,096),
+    // non-zero src_row_off/dst_row_off, and partial BM=64 tail rows are always exercised.
+    let n_people_f16 = (4_096u32 / (n_verts as u32)).max(3) + 1;
+    assert!(
+        (n_people_f16 as usize) * n_verts > 4_096,
+        "expected multi-chunk F16 batch > 4,096 rows"
+    );
+    verify_net_two_round_f16_parity(
+        "nonzero_1070_f16",
+        &rich_net,
+        &graph,
+        &pinned,
+        &grad0,
+        &grad1,
+        n_people_f16,
+    );
+
+    let real_net_opt = resolve_real_weights_path().map(|p| {
+        let bytes = std::fs::read(&p).expect("read nedo_weights_v2.bin");
+        NedoNet::from_bytes(&bytes).expect("decode nedo_weights_v2.bin")
+    });
+    if let Some(ref real_net) = real_net_opt {
+        verify_net_two_round_f16_parity(
+            "trained_v2_f16",
+            real_net,
+            &graph,
+            &pinned,
+            &grad0,
+            &grad1,
+            n_people_f16,
+        );
+    }
+
+    // 3. Closed-loop NedoClothBatchGpu F16 vs F32 (exercising prepare_step + encode_step).
+    let (person, dressed, fabric) = make_tshirt_dressed();
+    let n_verts_cloth = dressed.cloth.at.len();
+    let pinned_cloth: Vec<bool> = dressed.cloth.light.iter().map(|&l| l <= 0.0).collect();
+    let net = real_net_opt.unwrap_or_else(make_descent_fallback_net);
+
+    let garments = [(&dressed.worn[0].sewn, &fabric)];
+    let n_people = 2u32;
+
+    let (dev_f32, q_f32, mut cloth_f32) = NedoClothBatchGpu::from_cloth_headless_with_precision(
+        &net,
+        &dressed.cloth,
+        &garments,
+        n_people,
+        NedoGemmPrecision::F32,
+    )
+    .expect("NedoClothBatchGpu F32");
+    assert!(!cloth_f32.is_f16_active());
+
+    let (dev_f16, q_f16, mut cloth_f16) = NedoClothBatchGpu::from_cloth_headless_with_precision(
+        &net,
+        &dressed.cloth,
+        &garments,
+        n_people,
+        NedoGemmPrecision::F16,
+    )
+    .expect("NedoClothBatchGpu F16");
+    assert_eq!(
+        cloth_f16.is_f16_active(),
+        dev_f16.features().contains(wgpu::Features::SHADER_F16)
+    );
+
+    let mats = person
+        .bone_matrices(&dressing_pose())
+        .expect("dressing bone_matrices");
+    let caps = posed_anatomy_capsules(&person.anatomy, &mats);
+    assert_eq!(caps.len(), 17, "expected 17 anatomy capsules");
+    let caps_refs = [caps.as_slice(), caps.as_slice()];
+
+    cloth_f32.project_capsules(&dev_f32, &q_f32, &caps_refs);
+    cloth_f16.project_capsules(&dev_f16, &q_f16, &caps_refs);
+
+    let mut pos_f32 = vec![Vec3::ZERO; n_people as usize * n_verts_cloth];
+    let mut pos_f16 = vec![Vec3::ZERO; n_people as usize * n_verts_cloth];
+    cloth_f32
+        .read_positions(&dev_f32, &q_f32, &mut pos_f32)
+        .expect("read seated F32 positions");
+    cloth_f16
+        .read_positions(&dev_f16, &q_f16, &mut pos_f16)
+        .expect("read seated F16 positions");
+
+    let mut eval_cloth = dressed.cloth.clone();
+    eval_cloth.at.copy_from_slice(&pos_f32[..n_verts_cloth]);
+    eval_cloth.speed.fill(Vec3::ZERO);
+    let y_pred_eval = predicted_positions(&eval_cloth, DT);
+    let n0_eval = hinge_normals(&eval_cloth, &eval_cloth.at);
+    let mut grad_tmp = vec![Vec3::ZERO; n_verts_cloth];
+    let e0 = energy_and_grad(
+        &eval_cloth,
+        &eval_cloth.at,
+        &y_pred_eval,
+        DT,
+        &n0_eval,
+        &mut grad_tmp,
+    )
+    .total();
+
+    cloth_f32.reset_net_history(&q_f32);
+    cloth_f32.step_batch(&dev_f32, &q_f32, &caps_refs, DT, 4, true);
+    cloth_f32
+        .read_positions(&dev_f32, &q_f32, &mut pos_f32)
+        .expect("read post-step F32 positions");
+
+    // Exercise prepare_step + shared CommandEncoder + encode_step on the F16 batch.
+    cloth_f16.reset_net_history(&q_f16);
+    cloth_f16.prepare_step(&dev_f16, &q_f16, &caps_refs, DT, true);
+    let mut shared_enc = dev_f16.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("nedo_f16_prepare_encode_step"),
+    });
+    cloth_f16.encode_step(&mut shared_enc, 4);
+    q_f16.submit([shared_enc.finish()]);
+    cloth_f16
+        .read_positions(&dev_f16, &q_f16, &mut pos_f16)
+        .expect("read post-step F16 positions");
+
+    assert!(
+        pos_f16.iter().all(|p| p.is_finite()),
+        "non-finite vertex position after F16 encode_step"
+    );
+    assert_eq!(
+        pos_f16[n_verts_cloth..2 * n_verts_cloth],
+        pos_f16[..n_verts_cloth],
+        "batched F16 clones must stay bit-identical"
+    );
+
+    let ef_f32 = energy_and_grad(
+        &eval_cloth,
+        &pos_f32[..n_verts_cloth],
+        &y_pred_eval,
+        DT,
+        &n0_eval,
+        &mut grad_tmp,
+    )
+    .total();
+    let ef_f16 = energy_and_grad(
+        &eval_cloth,
+        &pos_f16[..n_verts_cloth],
+        &y_pred_eval,
+        DT,
+        &n0_eval,
+        &mut grad_tmp,
+    )
+    .total();
+    assert!(
+        ef_f16.is_finite() && ef_f16 < e0,
+        "expected F16 potential energy drop: E0={e0:.6} -> Ef_f16={ef_f16:.6}"
+    );
+
+    let drop_f32 = e0 - ef_f32;
+    let drop_f16 = e0 - ef_f16;
+    let rel_drop_diff = (drop_f16 - drop_f32).abs() / drop_f32.abs().max(1.0e-9);
+    assert!(
+        rel_drop_diff < 0.03,
+        "F16 closed-loop E_drop diverged from F32 by {:.3}% (>= 3%): E0={e0:.4}, Ef_f32={ef_f32:.4}, Ef_f16={ef_f16:.4}",
+        rel_drop_diff * 100.0
+    );
+
+    let clearance = fabric.thick + cloth_f16.body_margin();
+    let capsule_max_pen_mm =
+        max_capsule_penetration_m(&pos_f16[..n_verts_cloth], &pinned_cloth, &caps, clearance)
+            * 1000.0;
+    assert!(
+        capsule_max_pen_mm < 1.0e-4,
+        "F16 max capsule penetration {capsule_max_pen_mm:.6} mm >= 1e-4 mm"
+    );
+
+    // 4. Ragged capsule validation must reject an empty person 0 paired with non-empty person 1.
+    let ragged_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        cloth_f16.prepare_step(&dev_f16, &q_f16, &[&[], caps.as_slice()], DT, false);
+    }));
+    assert!(
+        ragged_res.is_err(),
+        "ragged capsules starting with empty person 0 must panic instead of silently dropping capsules"
     );
 }

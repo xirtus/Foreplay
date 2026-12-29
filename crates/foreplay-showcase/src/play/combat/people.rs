@@ -134,7 +134,7 @@ impl Raiders {
             .name("raider-people".into())
             .spawn(move || {
                 let mut undressed = Vec::new();
-                let moves = Arc::new(foreplay_motion::own::database(&foreplay_motion::own::Style::confident()));
+                let moves = crate::play::people::shared_motion(&foreplay_motion::own::Style::confident()).database();
                 for i in who {
                     let wears = wardrobe::FIGHTERS[i % wardrobe::FIGHTERS.len()];
                     let Some(body) = stranger(seed.wrapping_mul(1_000_003).wrapping_add(i as u64), wears) else { continue };
@@ -158,7 +158,7 @@ impl Raiders {
 
     /// These people, in the order of the enemies.
     pub fn of(people: Vec<GamePerson>) -> Self {
-        let moves = Arc::new(foreplay_motion::own::database(&foreplay_motion::own::Style::confident()));
+        let moves = crate::play::people::shared_motion(&foreplay_motion::own::Style::confident()).database();
         let (tx, rx) = mpsc::channel();
         let n = people.len();
         for (i, h) in people.into_iter().enumerate().filter_map(|(i, p)| Some((i, Hero::of_person(p, moves.clone())?))) {

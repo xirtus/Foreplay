@@ -1095,6 +1095,7 @@
       "crates/foreplay-showcase/src/groundtex.rs",
       "crates/foreplay-showcase/src/walltex.rs",
       "crates/foreplay-showcase/src/rocktex.rs",
+      "crates/foreplay-showcase/src/rocktex/mipmaps.rs",
       "crates/foreplay-showcase/src/views.rs",
       "crates/foreplay-showcase/src/wild.rs",
       "crates/foreplay-showcase/src/ledge.rs",
@@ -1105,7 +1106,17 @@
       "crates/foreplay-showcase/src/play/birds.rs",
       "crates/foreplay-showcase/src/play/beasts.rs",
       "crates/foreplay-showcase/src/play/screen.rs",
-      "crates/foreplay-showcase/src/play/parked.rs"
+      "crates/foreplay-showcase/src/play/parked.rs",
+      "crates/foreplay-showcase/build.rs",
+      "crates/foreplay-showcase/src/lib.rs",
+      "crates/foreplay-showcase/src/layout/fields.rs",
+      "crates/foreplay-showcase/src/cave.rs",
+      "crates/foreplay-showcase/src/cave/file.rs",
+      "crates/foreplay-showcase/src/cooked.rs",
+      "crates/foreplay-showcase/src/light_book.rs",
+      "crates/foreplay-showcase/src/scene/assembly.rs",
+      "crates/foreplay-showcase/src/scene/city.rs",
+      "crates/foreplay-showcase/src/vegetation/cache.rs"
     ],
     "entry": [
       "Scene",
@@ -1120,7 +1131,9 @@
       "level"
     ],
     "license": "GPL-3.0-only",
-    "docs": [],
+    "docs": [
+      "docs/ai/ISLAND_STARTUP.md"
+    ],
     "repo": "",
     "notes": "The sandbox template starts here. More levels register in foreplay_showcase::launch::LEVELS."
   },
@@ -2051,7 +2064,11 @@
       "crates/foreplay-showcase/src/steps.rs",
       "crates/foreplay-showcase/src/visbuf.rs",
       "crates/foreplay-showcase/src/visbuf_cook.rs",
-      "crates/foreplay-showcase/src/shaders"
+      "crates/foreplay-showcase/src/shaders",
+      "crates/foreplay-showcase/src/render/pipelines.rs",
+      "crates/foreplay-showcase/src/material_stream.rs",
+      "crates/foreplay-showcase/src/grassfield.rs",
+      "crates/foreplay-showcase/src/static_clusters.rs"
     ],
     "entry": [
       "Renderer",
@@ -2066,7 +2083,9 @@
       "core"
     ],
     "license": "GPL-3.0-only",
-    "docs": [],
+    "docs": [
+      "docs/ai/ISLAND_STARTUP.md"
+    ],
     "repo": "",
     "notes": "FP_GPU_TIMES=1 puts the GPU time of each pass and the triangles per view on the frame line. FP_SHADOW_EVERY=N redraws the wide shadow map every Nth frame while the light holds still (default 4). FP_GPU_SKIN=0 skins characters on the CPU, FP_CULL_THREADS sets the threads (workers.rs) that share the culling and the people's poses, skin and clothes; 1 leaves it all to the frame's own thread. Instances are looked at by neighbourhood (cull.rs); FP_HOODS=0 looks at every one, to compare. Leaves and grass draw their depth first and only what is seen of them is shaded (FP_CUTOUT_Z=0: every layer, to compare). Clusters, caves, cliffs and baked light are kept in FP_CACHE_DIR (else the user's cache folder), so only the first start builds them. Moving meshes get fewer triangles from afar, so that nothing shifts by a whole pixel (far.rs, FP_FAR=0 draws them whole). steps::now() names the step the last frame has reached, for a host that watches for freezes."
   },
@@ -3122,10 +3141,14 @@
     "crate": "foreplay-showcase",
     "paths": [
       "crates/foreplay-showcase/src/play/app.rs",
+      "crates/foreplay-showcase/src/play/app/launch_macos.rs",
       "crates/foreplay-showcase/src/play/game.rs",
       "crates/foreplay-showcase/src/play/hud.rs",
       "crates/foreplay-showcase/src/play/mod.rs",
-      "crates/foreplay-showcase/src/launch.rs"
+      "crates/foreplay-showcase/src/launch.rs",
+      "crates/foreplay-showcase/src/launch/startup.rs",
+      "crates/foreplay-showcase/src/play/host.rs",
+      "crates/foreplay-showcase/src/play/weather_fx.rs"
     ],
     "entry": [
       "Game",
@@ -3143,7 +3166,9 @@
       "core"
     ],
     "license": "GPL-3.0-only",
-    "docs": [],
+    "docs": [
+      "docs/ai/ISLAND_STARTUP.md"
+    ],
     "repo": "",
     "notes": "Next: split the island out of IslandGame so a template can bring its own level (WorldQuery + Scene)."
   },

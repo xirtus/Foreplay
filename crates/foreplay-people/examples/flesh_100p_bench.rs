@@ -8,6 +8,8 @@
 //!   cargo run --release --offline -p foreplay-people --features gpu \
 //!     --example flesh_100p_bench -- --json [--dump-errors path.csv] [--dump-svg path.svg]
 
+#![forbid(unsafe_code)]
+
 #[cfg(not(feature = "gpu"))]
 fn main() {
     eprintln!("flesh_100p_bench requires --features gpu");
@@ -347,10 +349,23 @@ fn main() {
     drop((dev_r, q_r, gpu_r));
 
     // 3. Representative 30-frame running parity vs CPU Flesh::step() (heavy woman + lean man)
+    //    Measures both legacy ModalJiggleBatchGpu and zero-CPU-skinning ResidentFleshBatchGpu (DualBone16).
+    let rep_tpls = [&templates[0], &templates[1]];
+    let rep_tpl_ids = [0u32, 1];
     let rep_modals = [&template_modals[0], &template_modals[1]];
     let rep_flesh_refs = [&template_fleshes[0], &template_fleshes[1]];
     let (dev_p, q_p, mut gpu_p) = ModalJiggleBatchGpu::new_headless_flesh(&rep_modals, &rep_flesh_refs).expect("parity GPU");
+    let mut gpu_res_p = ResidentFleshBatchGpu::new(
+        &dev_p,
+        &q_p,
+        &rep_tpls,
+        &rep_tpl_ids,
+        &rep_modals,
+        Some(&rep_flesh_refs),
+    )
+    .expect("resident parity GPU");
     let mut rep_gpu_out = vec![[0.0f32; 3]; 2 * n_verts];
+    let mut rep_res_out = vec![[0.0f32; 3]; 2 * n_verts];
     let mut last_skins = [Vec::new(), Vec::new()];
     let mut last_cpu_moved = [Vec::new(), Vec::new()];
     let mut cpu_flesh_1p_ms = Vec::with_capacity(30);
@@ -377,21 +392,33 @@ fn main() {
         let fr = [0, 1].map(|k| ModalFrame { mats: &mats[k], skin: &skins[k], motion: run_motion, controls: rep_modals[k].controls });
         let st_r = [st_vecs[0].as_slice(), st_vecs[1].as_slice()];
         gpu_p.step_flesh(&dev_p, &q_p, &fr, &st_r, dt);
+        let res_fr = [0, 1].map(|k| ResidentFrame {
+            mats: &mats[k],
+            states: Some(st_vecs[k].as_slice()),
+            motion: run_motion,
+            controls: rep_modals[k].controls,
+        });
+        gpu_res_p.step_mats(&dev_p, &q_p, &res_fr, dt);
         if f == 29 {
             gpu_p.read_positions(&dev_p, &q_p, &mut rep_gpu_out).expect("rep readback");
+            gpu_res_p.read_positions(&dev_p, &q_p, &mut rep_res_out).expect("resident rep readback");
             last_skins = skins;
         }
     }
     let mut rep_stats = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 2];
+    let mut res_rep_stats = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 2];
     let mut csv_buf = String::from("person,vert,x_m,y_m,z_m,cpu_flesh_mm,gpu_modal_flesh_mm,err_mm,rigid\n");
     let mut svg_pts: [Vec<(f32, f32, f32, f32, f32)>; 2] = [Vec::new(), Vec::new()];
     let labels = ["heavy_woman", "lean_man"];
     for k in 0..2 {
         let mut errs = Vec::with_capacity(n_verts);
         let mut rigid_max = 0.0f32;
+        let mut res_errs = Vec::with_capacity(n_verts);
+        let mut res_rigid_max = 0.0f32;
         for v in 0..n_verts {
             let s = last_skins[k][v];
             let g = rep_gpu_out[k * n_verts + v];
+            let rg = rep_res_out[k * n_verts + v];
             let cm = last_cpu_moved[k][v];
             let gd = [g[0] - s[0], g[1] - s[1], g[2] - s[2]];
             let cpu_mm = cm.length() * 1000.0;
@@ -399,8 +426,13 @@ fn main() {
             let err_m = ((gd[0] - cm.x).powi(2) + (gd[1] - cm.y).powi(2) + (gd[2] - cm.z).powi(2)).sqrt();
             let err_mm = err_m * 1000.0;
             errs.push(err_m);
+            let want = [s[0] + cm.x, s[1] + cm.y, s[2] + cm.z];
+            let res_err_m = ((rg[0] - want[0]).powi(2) + (rg[1] - want[1]).powi(2) + (rg[2] - want[2]).powi(2)).sqrt();
+            let res_err_mm = res_err_m * 1000.0;
+            res_errs.push(res_err_m);
             if cm.length() == 0.0 {
                 rigid_max = rigid_max.max(gpu_mm);
+                res_rigid_max = res_rigid_max.max(res_err_mm);
             }
             if dump_csv.is_some() {
                 let _ = writeln!(
@@ -422,6 +454,12 @@ fn main() {
         let p99_mm = pct(&mut errs, 0.99) * 1000.0;
         let max_mm = errs.last().copied().unwrap_or(0.0) * 1000.0;
         rep_stats[k] = (rms_mm, p99_mm, max_mm, rigid_max);
+
+        let res_sum_sq: f64 = res_errs.iter().map(|&e| f64::from(e) * f64::from(e)).sum();
+        let res_rms_mm = ((res_sum_sq / n_verts as f64).sqrt() * 1000.0) as f32;
+        let res_p99_mm = pct(&mut res_errs, 0.99) * 1000.0;
+        let res_max_mm = res_errs.last().copied().unwrap_or(0.0) * 1000.0;
+        res_rep_stats[k] = (res_rms_mm, res_p99_mm, res_max_mm, res_rigid_max);
     }
 
     if let Some(ref path) = dump_csv {
@@ -496,25 +534,36 @@ fn main() {
     let j_cpu_p50 = fmt_f32(pct(&mut j_cpu, 0.5), 2);
     let j_cpu_p99 = fmt_f32(pct(&mut j_cpu, 0.99), 2);
     let f_cpu_est = fmt_f32(pct(&mut cpu_flesh_1p_ms, 0.5) * N_PEOPLE as f32, 1);
-    let mut esc_adapter = String::with_capacity(adapter.len());
-    for ch in adapter.chars() {
-        match ch {
-            '\\' => esc_adapter.push_str("\\\\"),
-            '"' => esc_adapter.push_str("\\\""),
-            '\n' => esc_adapter.push_str("\\n"),
-            '\r' => esc_adapter.push_str("\\r"),
-            '\t' => esc_adapter.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(esc_adapter, "\\u{:04x}", c as u32);
+    let esc_json = |s: &str| -> String {
+        let mut out = String::with_capacity(s.len());
+        for ch in s.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '"' => out.push_str("\\\""),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 => {
+                    let _ = write!(out, "\\u{:04x}", c as u32);
+                }
+                c => out.push(c),
             }
-            c => esc_adapter.push(c),
         }
-    }
+        out
+    };
+    let hardware_note = if adapter.contains("RTX") {
+        format!("{adapter} (live RTX measurement)")
+    } else {
+        format!("{adapter}; RTX 3070 unmeasured until x17 #958")
+    };
+    let esc_adapter = esc_json(&adapter);
+    let esc_hw = esc_json(&hardware_note);
 
     if emit_json {
         println!(
             "{{\n\
   \"adapter\": \"{esc_adapter}\",\n\
+  \"hardware_note\": \"{esc_hw}\",\n\
   \"n_people\": {N_PEOPLE},\n\
   \"n_templates\": {N_TEMPLATES},\n\
   \"n_verts_per_person\": {n_verts},\n\
@@ -571,6 +620,10 @@ fn main() {
   \"parity_vs_cpu_flesh_f29\": {{\n\
     \"heavy_woman\": {{ \"rms_mm\": {:.3}, \"p99_mm\": {:.3}, \"max_mm\": {:.3}, \"rigid_max_mm\": {:.6} }},\n\
     \"lean_man\": {{ \"rms_mm\": {:.3}, \"p99_mm\": {:.3}, \"max_mm\": {:.3}, \"rigid_max_mm\": {:.6} }}\n\
+  }},\n\
+  \"resident_dual16_parity_f29\": {{\n\
+    \"heavy_woman\": {{ \"rms_mm\": {:.3}, \"p99_mm\": {:.3}, \"max_mm\": {:.3}, \"rigid_max_mm\": {:.6} }},\n\
+    \"lean_man\": {{ \"rms_mm\": {:.3}, \"p99_mm\": {:.3}, \"max_mm\": {:.3}, \"rigid_max_mm\": {:.6} }}\n\
   }}\n\
 }}",
             N_PEOPLE * n_verts,
@@ -583,17 +636,27 @@ fn main() {
             rep_stats[1].1,
             rep_stats[1].2,
             rep_stats[1].3,
+            res_rep_stats[0].0,
+            res_rep_stats[0].1,
+            res_rep_stats[0].2,
+            res_rep_stats[0].3,
+            res_rep_stats[1].0,
+            res_rep_stats[1].1,
+            res_rep_stats[1].2,
+            res_rep_stats[1].3,
         );
     } else {
         println!(
-            "flesh_100p_bench | {} | {N_PEOPLE} ppl ({} verts) | bones={n_bones} strands={n_strands}\n\
+            "flesh_100p_bench | {adapter} | {hardware_note}\n\
+             crowd: {N_PEOPLE} ppl ({} verts) | bones={n_bones} strands={n_strands}\n\
              jiggle-only (40 B/v): TS p50={j_ts_p50} ms  p99={j_ts_p99} ms | disp p50={j_disp_p50} ms | rt p50={j_rt_p50} ms\n\
              fused Flesh (56 B/v): TS p50={f_ts_p50} ms  p99={f_ts_p99} ms | disp p50={f_disp_p50} ms | rt p50={f_rt_p50} ms\n\
              resident 240Hz (16B): TS p50={r_ts_p50} ms  p99={r_ts_p99} ms | disp p50={r_disp_p50} ms | submit p50={r_sub_p50} ms | up={r_upload_bytes} B (gpu_m={r_upload_bytes_gpu_muscles} B) | vrest={:.2} MB\n\
              resident M4-LOD 100p: TS p50={r_lod_ts_p50} ms  p99={r_lod_ts_p99} ms | disp p50={r_lod_disp_p50} ms | submit p50={r_lod_sub_p50} ms | 20H/30M/50S | up={r_upload_bytes} B\n\
              parity heavy_woman:   rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm\n\
-             parity lean_man:      rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm",
-            adapter,
+             parity lean_man:      rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm\n\
+             res16  heavy_woman:   rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm\n\
+             res16  lean_man:      rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm",
             N_PEOPLE * n_verts,
             r_vrest_bytes as f64 / (1024.0 * 1024.0),
             rep_stats[0].0,
@@ -604,6 +667,14 @@ fn main() {
             rep_stats[1].1,
             rep_stats[1].2,
             rep_stats[1].3,
+            res_rep_stats[0].0,
+            res_rep_stats[0].1,
+            res_rep_stats[0].2,
+            res_rep_stats[0].3,
+            res_rep_stats[1].0,
+            res_rep_stats[1].1,
+            res_rep_stats[1].2,
+            res_rep_stats[1].3,
         );
     }
 }

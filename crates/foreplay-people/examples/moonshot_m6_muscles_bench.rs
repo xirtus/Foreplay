@@ -14,6 +14,8 @@
 //!   cargo run --release --offline -p foreplay-people --features gpu \
 //!     --example moonshot_m6_muscles_bench -- --json
 
+#![forbid(unsafe_code)]
+
 #[cfg(not(feature = "gpu"))]
 fn main() {
     eprintln!("moonshot_m6_muscles_bench requires --features gpu");
@@ -103,6 +105,11 @@ fn main() {
     .expect("MovingMusclesBatchGpu::new_headless");
 
     let adapter_name = gpu.adapter_name().to_string();
+    let hardware_note = if adapter_name.contains("RTX") {
+        format!("{adapter_name} (live RTX measurement)")
+    } else {
+        format!("{adapter_name}; RTX 3070 unmeasured until x17 #958")
+    };
     let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
     let upload_bytes_per_frame = gpu.upload_bytes_per_frame();
 
@@ -232,6 +239,7 @@ fn main() {
     let gpu_ts_p50_ms = pct(&ts_ms, 0.5);
     let gpu_ts_p99_ms = pct(&ts_ms, 0.99);
     let wall_p50_ms = pct(&wall_ms, 0.5);
+    let wall_p99_ms = pct(&wall_ms, 0.99);
     let denom_ms = if gpu_ts_p50_ms.is_finite() && gpu_ts_p50_ms > 0.0 {
         gpu_ts_p50_ms
     } else {
@@ -254,6 +262,7 @@ fn main() {
             "{{\n\
   \"moonshot\": \"M6_MovingMusclesGpu\",\n\
   \"adapter\": \"{}\",\n\
+  \"hardware_note\": \"{}\",\n\
   \"n_people\": {N_PEOPLE},\n\
   \"n_strands\": {n_strands},\n\
   \"total_strands\": {},\n\
@@ -279,11 +288,13 @@ fn main() {
   \"gpu_ts_p50_ms\": {},\n\
   \"gpu_ts_p99_ms\": {},\n\
   \"wall_p50_ms\": {},\n\
+  \"wall_p99_ms\": {},\n\
   \"cpu_ms\": {},\n\
   \"speedup_x\": {},\n\
   \"verdict\": \"{verdict}\"\n\
 }}",
             esc_json(&adapter_name),
+            esc_json(&hardware_note),
             N_PEOPLE * n_strands,
             fmt_opt_f32(stretch_max_err, 6),
             fmt_opt_f32(effort_max_err, 6),
@@ -296,16 +307,18 @@ fn main() {
             fmt_opt_f32(gpu_ts_p50_ms, 4),
             fmt_opt_f32(gpu_ts_p99_ms, 4),
             fmt_opt_f32(wall_p50_ms, 4),
+            fmt_opt_f32(wall_p99_ms, 4),
             fmt_opt_f32(cpu_ms, 3),
             fmt_opt_f32(speedup_x, 2),
         );
     } else {
         println!(
-            "moonshot_m6_muscles_bench | {adapter_name} | {N_PEOPLE} ppl x {n_strands} strands = {} strands\n\
+            "moonshot_m6_muscles_bench | {adapter_name} | {hardware_note}\n\
+             crowd: {N_PEOPLE} ppl x {n_strands} strands = {} strands\n\
              mode: full zero-CPU MovingMusclesBatchGpu (read_at + taut + hold + pace + RISE/FALL + PersonTensionMap)\n\
              parity ({PARITY_FRAMES} frames): stretch_max_err={stretch_max_err:.6}  effort_max_err={effort_max_err:.6}  thick_max_err={thick_max_err:.6}\n\
              worst_strand: ({worst_strand_name}, subject={w_si}, frame={w_frame}, gpu_stretch={:.6}, cpu_stretch={:.6}, gpu_effort={:.6}, cpu_effort={:.6})\n\
-             timing ({BENCH_FRAMES} frames): gpu_ts_p50_ms={}  gpu_ts_p99_ms={}  wall_p50_ms={}  cpu_ms={cpu_ms:.3}  speedup_x={}\n\
+             timing ({BENCH_FRAMES} frames): gpu_ts_p50_ms={}  gpu_ts_p99_ms={}  wall_p50_ms={}  wall_p99_ms={}  cpu_ms={cpu_ms:.3}  speedup_x={}\n\
              upload_bytes_per_frame: {upload_bytes_per_frame} B\n\
              verdict: {verdict}",
             N_PEOPLE * n_strands,
@@ -316,6 +329,7 @@ fn main() {
             fmt_opt_f32(gpu_ts_p50_ms, 4),
             fmt_opt_f32(gpu_ts_p99_ms, 4),
             fmt_opt_f32(wall_p50_ms, 4),
+            fmt_opt_f32(wall_p99_ms, 4),
             fmt_opt_f32(speedup_x, 2),
         );
     }

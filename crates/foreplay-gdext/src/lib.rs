@@ -34,6 +34,10 @@ mod tests {
     use foreplay_ir::IrValue;
     use std::ffi::{CStr, c_char};
 
+    // The sample registers the same class in the process-wide ABI registry
+    // for both hosts. One test must not unload it during the other's call.
+    static SKATE_SAMPLE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn test_supported_proc_names_exceeds_60_entries() {
         let procs = supported_proc_names();
@@ -429,6 +433,7 @@ compatibility_minimum = "4.2"
 
     #[test]
     fn test_end_to_end_c_abi_sample_plugin_roundtrip() {
+        let _sample = SKATE_SAMPLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut host = GdExtensionHost::new();
 
         // Load sample extension via C-ABI entry function
@@ -912,6 +917,7 @@ compatibility_minimum = "4.2"
 
     #[test]
     fn test_host_property_roundtrip_diagnostics_and_unload() {
+        let _sample = SKATE_SAMPLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut host = GdExtensionHost::new();
         host.load_plugin_from_entry_with_path(
             "skate_path_plugin",

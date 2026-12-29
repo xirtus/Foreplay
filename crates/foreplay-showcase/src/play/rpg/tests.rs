@@ -66,6 +66,25 @@ fn collect(r: &mut Rpg, w: &dyn WorldQuery, item: &str) {
 }
 
 #[test]
+fn persona_start_only_builds_the_requested_town_roster() {
+    let lay = layout();
+    let ordinary = Rpg::new(lay);
+    assert!(ordinary.build_rx.is_some());
+    let mut persona = Rpg::for_start(lay, RpgConfig::default(), true);
+    assert_eq!(persona.npc_count(), ordinary.npc_count());
+    drop(ordinary);
+    assert!(persona.build_rx.is_none());
+    assert!(persona.cfg.detail.is_some());
+    persona.use_persona_people();
+    let (_, first) = persona.build_rx.as_ref().unwrap().recv().unwrap();
+    assert!(matches!(first, Built::Person(..)));
+
+    let mut simulation = Rpg::for_start(lay, RpgConfig { detail: None, ..Default::default() }, true);
+    simulation.use_persona_people();
+    assert!(simulation.build_rx.is_none());
+}
+
+#[test]
 fn dialogue_graph_walk_accepts_quest_and_records_ledger() {
     let lay = layout();
     let w = IslandWorld::new(lay);

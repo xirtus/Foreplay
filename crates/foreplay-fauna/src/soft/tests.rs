@@ -12,6 +12,25 @@ fn a_cow_walks_and_her_udder_comes_after() {
 }
 
 #[test]
+fn udder_quarters_follow_the_pelvis_between_the_hind_legs() {
+    let plan = Plan::cow(1);
+    let body = plan.grow(0.03);
+    let soft = Soft::new(&plan, &body);
+    for quarter in ["fore udder", "hind udder"] {
+        let pads: Vec<_> = soft.swings.iter().filter(|s| s.pad.name == quarter).collect();
+        assert_eq!(pads.len(), 2);
+        for s in pads {
+            // Each quarter reaches the midline. Its strongest influence must
+            // be on skin carried by the pelvis or loin, never a leg.
+            assert!(s.pad.centre.x.abs() < s.pad.half.z);
+            let &(i, _, _) = s.skin.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+            let v = &body.vertices[i as usize];
+            assert!(s.pad.bones.contains(&usize::from(v.bones[0])), "{quarter} pulls on bone {}", v.bones[0]);
+        }
+    }
+}
+
+#[test]
 fn a_bull_walks_and_his_dewlap_comes_after() {
     walks(&Plan::bull(1, crate::Breed::Holstein));
 }

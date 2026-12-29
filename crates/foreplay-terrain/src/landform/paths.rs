@@ -22,9 +22,7 @@ use causeway::bmx::{BmxSection, BmxTrailProfile};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CarveOutput, FormedRoute, JumpLine, PlacedJump, RouteStation,
-    carve::Front,
-    fill_rows, fractal,
+    CarveOutput, FormedRoute, JumpLine, PlacedJump, RouteStation, fill_rows, fractal,
     jump::place_jumps,
     route::{Formed, resample},
     smoothstep,
@@ -185,8 +183,8 @@ const LEDGE_M: f32 = 2.4;
 const HOP_M: f32 = 0.7;
 
 /// Coarse copy of the land that the search runs on.
-struct Plan<'a> {
-    land: &'a CarveOutput,
+struct Plan {
+    origin: Vec2,
     height: Vec<f32>,
     water: Vec<f32>,
     /// Extra cost around obstacles.
@@ -205,20 +203,39 @@ struct Plan<'a> {
     seed: u32,
 }
 
-impl Plan<'_> {
+impl Plan {
+    fn new(origin: Vec2, cols: i32, rows: i32, cell: f32, seed: u32) -> Self {
+        let count = (cols * rows) as usize;
+        Self {
+            origin,
+            height: Vec::with_capacity(count),
+            water: Vec::with_capacity(count),
+            blocked: vec![0.0; count],
+            detour: vec![0.0; count],
+            passes: vec![0; count],
+            first: vec![None; count],
+            road: vec![false; count],
+            crowded: vec![false; count],
+            cols,
+            rows,
+            cell,
+            seed,
+        }
+    }
+
     fn at(&self, p: IVec2) -> usize {
         (p.y * self.cols + p.x) as usize
     }
 
     fn cell_of(&self, p: Vec2) -> IVec2 {
-        ((p - self.land.height.bounds_min) / self.cell)
+        ((p - self.origin) / self.cell)
             .round()
             .as_ivec2()
             .clamp(IVec2::ZERO, IVec2::new(self.cols - 1, self.rows - 1))
     }
 
     fn world(&self, p: IVec2) -> Vec2 {
-        self.land.height.bounds_min + p.as_vec2() * self.cell
+        self.origin + p.as_vec2() * self.cell
     }
 
     fn slope(&self, p: IVec2) -> Vec2 {
@@ -229,11 +246,7 @@ impl Plan<'_> {
 
     fn brush(&mut self, kind: PathKind) {
         let [strength, period] = traits(kind).wander;
-        let (from, cell, seed) = (
-            self.land.height.bounds_min,
-            self.cell,
-            self.seed ^ kind as u32,
-        );
+        let (from, cell, seed) = (self.origin, self.cell, self.seed ^ kind as u32);
         fill_rows(self.cols as usize, &mut self.detour, |z, row| {
             for (x, out) in row.iter_mut().enumerate() {
                 let at = from + Vec2::new(x as f32, z as f32) * cell;
@@ -252,7 +265,7 @@ impl Plan<'_> {
 
     /// Note a path here and keep later lines some metres away.
     fn crowd(&mut self, p: IVec2) {
-        let reach = (6.0 / self.cell).ceil() as i32;
+        let reach = self.crowd_reach();
         let top = IVec2::new(self.cols - 1, self.rows - 1);
         let (low, high) = ((p - reach).max(IVec2::ZERO), (p + reach).min(top));
         for z in low.y..=high.y {
@@ -261,14 +274,59 @@ impl Plan<'_> {
         }
     }
 
-    /// Cheapest way for this traffic, or nothing if there is no sane one.
-    /// With `own_line` it avoids other paths instead of joining them.
-    fn search(&self, kind: PathKind, own_line: bool, from: IVec2, to: IVec2) -> Option<Vec<IVec2>> {
-        let t = traits(kind);
+    fn crowd_reach(&self) -> i32 {
+        ((6.0 / self.cell).ceil() as i32).min(self.cols.max(self.rows))
+    }
+
+    fn window(&self, from: IVec2, to: IVec2) -> (IVec2, IVec2) {
         let span = (to - from).abs().max_element();
         let margin = IVec2::splat((span * 3 / 4).max(12));
         let low = (from.min(to) - margin).max(IVec2::ZERO);
         let high = (from.max(to) + margin).min(IVec2::new(self.cols - 1, self.rows - 1));
+        (low, high)
+    }
+
+    /// Parallel searches may neither observe nor change each other's trail
+    /// use. Schedule each leg after every earlier overlapping search window.
+    /// Rounding outward can only put independent legs into separate batches.
+    fn batches(&self, legs: &[[IVec2; 2]], joined: usize) -> Vec<Vec<usize>> {
+        const BLOCK: i32 = 8;
+        let stride = ((self.cols + BLOCK - 1) / BLOCK) as usize;
+        let mut depth = vec![0usize; stride * ((self.rows + BLOCK - 1) / BLOCK) as usize];
+        let mut batches = Vec::<Vec<usize>>::new();
+        let top = IVec2::new(self.cols - 1, self.rows - 1);
+        for (n, &[from, to]) in legs.iter().enumerate() {
+            let (low, high) = self.window(from, to);
+            // Only an independent downhill run reads the six-metre band
+            // left by previous tracks and bike trails.
+            let reach = if n >= joined { self.crowd_reach() } else { 0 };
+            let a = (low - reach).max(IVec2::ZERO) / BLOCK;
+            let b = (high + reach).min(top) / BLOCK;
+            let mut batch = 0;
+            for y in a.y..=b.y {
+                let row = y as usize * stride;
+                for &v in &depth[row + a.x as usize..=row + b.x as usize] {
+                    batch = batch.max(v);
+                }
+            }
+            if batch == batches.len() {
+                batches.push(Vec::new());
+            }
+            batches[batch].push(n);
+            let (a, b) = (low / BLOCK, high / BLOCK);
+            for y in a.y..=b.y {
+                let row = y as usize * stride;
+                depth[row + a.x as usize..=row + b.x as usize].fill(batch + 1);
+            }
+        }
+        batches
+    }
+
+    /// Cheapest way for this traffic, or nothing if there is no sane one.
+    /// With `own_line` it avoids other paths instead of joining them.
+    fn search(&self, kind: PathKind, own_line: bool, from: IVec2, to: IVec2) -> Option<Vec<IVec2>> {
+        let t = traits(kind);
+        let (low, high) = self.window(from, to);
         let size = high - low + 1;
         let index = |p: IVec2| ((p.y - low.y) * size.x + p.x - low.x) as usize;
         let mut cost = vec![f32::INFINITY; (size.x * size.y) as usize];
@@ -292,13 +350,21 @@ impl Plan<'_> {
             [1, -2],
             [2, -1],
         ];
+        let steps = STEPS.map(|step| {
+            let offset = IVec2::from_array(step);
+            let run = offset.as_vec2();
+            (offset, run.length() * self.cell, run.normalize())
+        });
         let ahead = |p: IVec2| (to - p).as_vec2().length() * self.cell * TRODDEN;
         cost[index(from)] = 0.0;
-        heap.push(Front {
-            key: f64::from(ahead(from)),
-            index: index(from),
-        });
-        while let Some(Front { key, index: i }) = heap.pop() {
+        // Nonnegative f32 priorities sort by their bits. Break ties with
+        // the local index as before. The grid has at most 1601² cells.
+        let item =
+            |key: f32, i: usize| std::cmp::Reverse((u64::from(key.to_bits()) << 32) | i as u64);
+        heap.push(item(ahead(from), index(from)));
+        while let Some(std::cmp::Reverse(packed)) = heap.pop() {
+            let i = packed as u32 as usize;
+            let key = f64::from(f32::from_bits((packed >> 32) as u32));
             let p = low + IVec2::new(i as i32 % size.x, i as i32 / size.x);
             if p == to {
                 break;
@@ -307,16 +373,21 @@ impl Plan<'_> {
                 continue;
             }
             let slope = self.slope(p);
-            for (s, step) in STEPS.iter().enumerate() {
-                let q = p + IVec2::from_array(*step);
+            let height = self.height[self.at(p)];
+            let here = cost[i];
+            for (s, &(step, length, direction)) in steps.iter().enumerate() {
+                let q = p + step;
                 if q.cmplt(low).any() || q.cmpgt(high).any() {
                     continue;
                 }
+                let k = index(q);
+                // Every step pays at least TRODDEN, including a worn road.
+                if here + TRODDEN * length >= cost[k] {
+                    continue;
+                }
                 let j = self.at(q);
-                let run = IVec2::from_array(*step).as_vec2();
-                let length = run.length() * self.cell;
-                let grade = (self.height[j] - self.height[self.at(p)]).abs() / length;
-                let across = (run.normalize().perp_dot(slope)).abs();
+                let grade = (self.height[j] - height).abs() / length;
+                let across = direction.perp_dot(slope).abs();
                 let hard = grade / t.grade;
                 let mut each = 1.0
                     + 1.5 * hard * hard
@@ -334,15 +405,11 @@ impl Plan<'_> {
                 } else if trodden || self.road[j] {
                     each *= TRODDEN;
                 }
-                let reached = cost[i] + each.max(TRODDEN) * length;
-                let k = index(q);
+                let reached = here + each.max(TRODDEN) * length;
                 if reached < cost[k] {
                     cost[k] = reached;
                     back[k] = s as u8;
-                    heap.push(Front {
-                        key: f64::from(reached + ahead(q)),
-                        index: k,
-                    });
+                    heap.push(item(reached + ahead(q), k));
                 }
             }
         }
@@ -362,7 +429,12 @@ impl Plan<'_> {
 }
 
 /// Find the lines of the whole network. Runs that share a line are kept once.
-fn plan_paths(plan: &mut Plan<'_>, network: &PathNetwork, routes: &[FormedRoute]) -> Vec<Line> {
+fn plan_paths<F: Fn() -> bool + Sync + ?Sized>(
+    plan: &mut Plan,
+    network: &PathNetwork,
+    routes: &[FormedRoute],
+    wanted: &F,
+) -> Option<Vec<Line>> {
     let mut lines = Vec::new();
     let pins: Vec<IVec2> = network
         .places
@@ -375,10 +447,14 @@ fn plan_paths(plan: &mut Plan<'_>, network: &PathNetwork, routes: &[FormedRoute]
         network.animals,
         network.climbs,
     ];
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(8);
     for (kind, amount) in KINDS.into_iter().zip(amounts) {
         if amount <= 0.0 {
             continue;
         }
+        wanted().then_some(())?;
         plan.brush(kind);
         let spacing = network.spacing_m * traits(kind).reach / amount.sqrt();
         // Legs after this many are lines of their own.
@@ -404,57 +480,158 @@ fn plan_paths(plan: &mut Plan<'_>, network: &PathNetwork, routes: &[FormedRoute]
             }
             legs
         };
-        for (n, [from, to]) in legs.into_iter().enumerate() {
-            let Some(cells) = plan.search(kind, n >= joined, from, to) else {
-                continue;
-            };
-            if network.sea_m.is_some() && cells.iter().any(|&p| plan.blocked[plan.at(p)] >= 60.0) {
-                continue;
+        lines.extend(route_legs(
+            plan, network, kind, &legs, joined, workers, wanted,
+        )?);
+    }
+    Some(lines)
+}
+
+/// A search changes later routes. Use a single group of workers for this
+/// kind of traffic. Only the planner updates path usage, between batches.
+/// The original leg order sets the seed for each tread, so preserve it.
+fn route_legs<F: Fn() -> bool + Sync + ?Sized>(
+    plan: &mut Plan,
+    network: &PathNetwork,
+    kind: PathKind,
+    legs: &[[IVec2; 2]],
+    joined: usize,
+    workers: usize,
+    wanted: &F,
+) -> Option<Vec<Line>> {
+    wanted().then_some(())?;
+    let batches = if workers > 1 && legs.len() >= 8 {
+        plan.batches(legs, joined)
+    } else {
+        Vec::new()
+    };
+    let workers = workers.min(batches.iter().map(Vec::len).max().unwrap_or(1));
+    if workers <= 1 {
+        let mut lines = Vec::new();
+        for (n, &[from, to]) in legs.iter().enumerate() {
+            wanted().then_some(())?;
+            if let Some(cells) = plan.search(kind, n >= joined, from, to) {
+                record_line(plan, network, kind, cells, &mut lines);
             }
-            // A blank wall is no way up for anyone.
-            let blank = |&&p: &&IVec2| plan.slope(p).length() > 3.2;
-            if cells.iter().filter(blank).count() * 6 > cells.len() {
-                continue;
-            }
-            let known: Vec<bool> = cells
-                .iter()
-                .map(|&p| {
-                    let i = plan.at(p);
-                    plan.first[i].is_some() || (plan.road[i] && kind < PathKind::Animal)
+        }
+        return Some(lines);
+    }
+    let mut output: Vec<Vec<Line>> = (0..legs.len()).map(|_| Vec::new()).collect();
+    // Workers share the plan while searching. The planner takes the write
+    // lock after collecting every result and releases it before the next batch.
+    let state = std::sync::RwLock::new(plan);
+    let search = |part: &[usize]| {
+        let plan = state.read().unwrap();
+        part.iter()
+            .map(|&n| {
+                let [from, to] = legs[n];
+                plan.search(kind, n >= joined, from, to)
+            })
+            .collect::<Vec<_>>()
+    };
+    std::thread::scope(|scope| {
+        let mut pool = Vec::new();
+        for worker in 1..workers {
+            let (send, work) = std::sync::mpsc::channel::<&[usize]>();
+            let (done, recv) = std::sync::mpsc::channel();
+            let search = &search;
+            let thread = std::thread::Builder::new().name(format!("trail-{worker}"));
+            if thread
+                .spawn_scoped(scope, move || {
+                    for part in work {
+                        if done.send(search(part)).is_err() {
+                            break;
+                        }
+                    }
                 })
-                .collect();
-            for &p in &cells {
-                let i = plan.at(p);
-                plan.passes[i] = plan.passes[i].saturating_add(1);
-                plan.first[i] = plan.first[i].or(Some(kind));
-                if kind <= PathKind::Bike {
-                    plan.crowd(p);
-                }
+                .is_err()
+            {
+                // The calling thread always participates, even under load.
+                break;
             }
-            let mut k = 0;
-            while k < cells.len() {
-                if known[k] {
-                    k += 1;
-                    continue;
-                }
-                let start = k;
-                while k < cells.len() && !known[k] {
-                    k += 1;
-                }
-                if k - start >= 3 {
-                    // Overlap what is there a little, so the ends run together.
-                    let run = start.saturating_sub(2)..(k + 2).min(cells.len());
-                    lines.push(Line {
-                        kind,
-                        cells: cells[run].to_vec(),
-                    });
+            pool.push((send, recv));
+        }
+        let workers = 1 + pool.len();
+        for batch in &batches {
+            // Only the planner polls. Finish receiving a dispatched batch
+            // before cancelling, then drop the senders and join the workers.
+            wanted().then_some(())?;
+            let mut chunks = batch.chunks(batch.len().div_ceil(workers));
+            let local = chunks.next().unwrap();
+            let active = &pool[..chunks.len()];
+            for ((send, _), work) in active.iter().zip(chunks) {
+                send.send(work).unwrap();
+            }
+            let mut found = search(local);
+            for (_, recv) in active {
+                found.extend(recv.recv().unwrap());
+            }
+            wanted().then_some(())?;
+            let mut plan = state.write().unwrap();
+            for (&n, cells) in batch.iter().zip(found) {
+                if let Some(cells) = cells {
+                    record_line(&mut plan, network, kind, cells, &mut output[n]);
                 }
             }
         }
-    }
-    lines
+        Some(())
+    })?;
+    Some(output.into_iter().flatten().collect())
 }
 
+/// Accept a path and keep each new run once, even when it joins another.
+fn record_line(
+    plan: &mut Plan,
+    network: &PathNetwork,
+    kind: PathKind,
+    cells: Vec<IVec2>,
+    lines: &mut Vec<Line>,
+) {
+    if network.sea_m.is_some() && cells.iter().any(|&p| plan.blocked[plan.at(p)] >= 60.0) {
+        return;
+    }
+    // A blank wall is no way up for anyone.
+    let blank = |&&p: &&IVec2| plan.slope(p).length() > 3.2;
+    if cells.iter().filter(blank).count() * 6 > cells.len() {
+        return;
+    }
+    let known: Vec<bool> = cells
+        .iter()
+        .map(|&p| {
+            let i = plan.at(p);
+            plan.first[i].is_some() || (plan.road[i] && kind < PathKind::Animal)
+        })
+        .collect();
+    for &p in &cells {
+        let i = plan.at(p);
+        plan.passes[i] = plan.passes[i].saturating_add(1);
+        plan.first[i] = plan.first[i].or(Some(kind));
+        if kind <= PathKind::Bike {
+            plan.crowd(p);
+        }
+    }
+    let mut k = 0;
+    while k < cells.len() {
+        if known[k] {
+            k += 1;
+            continue;
+        }
+        let start = k;
+        while k < cells.len() && !known[k] {
+            k += 1;
+        }
+        if k - start >= 3 {
+            // Overlap what is there a little, so the ends run together.
+            let run = start.saturating_sub(2)..(k + 2).min(cells.len());
+            lines.push(Line {
+                kind,
+                cells: cells[run].to_vec(),
+            });
+        }
+    }
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Line {
     kind: PathKind,
     cells: Vec<IVec2>,
@@ -462,7 +639,7 @@ struct Line {
 
 /// Places that this traffic heads for: views, water, gentle spots, the roads
 /// and the edge of the map.
-fn places(plan: &Plan<'_>, kind: PathKind, spacing: f32, routes: &[FormedRoute]) -> Vec<IVec2> {
+fn places(plan: &Plan, kind: PathKind, spacing: f32, routes: &[FormedRoute]) -> Vec<IVec2> {
     let step = (spacing / plan.cell).max(4.0);
     let (across, down) = (
         (plan.cols as f32 / step).ceil().max(1.0) as i32,
@@ -548,7 +725,7 @@ fn join_places(places: &[IVec2]) -> Vec<[IVec2; 2]> {
 }
 
 /// From each place, a ride to the spot a few places away that drops the most.
-fn downhill_runs(plan: &Plan<'_>, places: &[IVec2], spacing: f32) -> Vec<[IVec2; 2]> {
+fn downhill_runs(plan: &Plan, places: &[IVec2], spacing: f32) -> Vec<[IVec2; 2]> {
     let height = |p: IVec2| plan.height[plan.at(p)];
     places
         .iter()
@@ -573,7 +750,7 @@ fn downhill_runs(plan: &Plan<'_>, places: &[IVec2], spacing: f32) -> Vec<[IVec2;
 }
 
 /// Foot and top of the steepest wall in each part of the map.
-fn walls(plan: &Plan<'_>, spacing: f32) -> Vec<[IVec2; 2]> {
+fn walls(plan: &Plan, spacing: f32) -> Vec<[IVec2; 2]> {
     let step = (spacing / plan.cell).max(4.0) as i32;
     let seed = plan.seed ^ 0xC11B;
     let top = IVec2::new(plan.cols - 1, plan.rows - 1);
@@ -624,12 +801,14 @@ fn walls(plan: &Plan<'_>, spacing: f32) -> Vec<[IVec2; 2]> {
 }
 
 /// Plan the network on the formed land, then wear it in.
-pub(super) fn wear_paths(
+pub(super) fn wear_paths<F: Fn() -> bool + Sync + ?Sized>(
     land: &mut CarveOutput,
     formed: &mut Formed,
     routes: &[FormedRoute],
     network: &PathNetwork,
-) -> Vec<LandPath> {
+    wanted: &F,
+) -> Option<Vec<LandPath>> {
+    wanted().then_some(())?;
     let seed = fold_seed_u64(network.seed) ^ 0x7A11_5EED;
     let extent = land.height.world_extent();
     let cell = land
@@ -638,23 +817,8 @@ pub(super) fn wear_paths(
         .max(network.spacing_m / 55.0)
         .max(extent.max_element() / 1600.0);
     let (cols, rows) = ((extent.x / cell) as i32 + 1, (extent.y / cell) as i32 + 1);
-    let count = (cols * rows) as usize;
     let lines = {
-        let mut plan = Plan {
-            land,
-            height: Vec::with_capacity(count),
-            water: Vec::with_capacity(count),
-            blocked: vec![0.0; count],
-            detour: vec![0.0; count],
-            passes: vec![0; count],
-            first: vec![None; count],
-            road: vec![false; count],
-            crowded: vec![false; count],
-            cols,
-            rows,
-            cell,
-            seed,
-        };
+        let mut plan = Plan::new(land.height.bounds_min, cols, rows, cell, seed);
         for z in 0..rows {
             for x in 0..cols {
                 let p = plan.world(IVec2::new(x, z));
@@ -689,7 +853,8 @@ pub(super) fn wear_paths(
             let i = plan.at(plan.cell_of(Vec2::new(s.center.x, s.center.z)));
             plan.road[i] = true;
         }
-        let lines = plan_paths(&mut plan, network, routes);
+        let lines = plan_paths(&mut plan, network, routes, wanted)?;
+        wanted().then_some(())?;
         lines
             .into_iter()
             .map(|line| {
@@ -704,18 +869,19 @@ pub(super) fn wear_paths(
             .collect::<Vec<(PathKind, Vec<Vec2>, Vec<f32>)>>()
     };
     if network.shelves > 0.0 {
+        wanted().then_some(())?;
         shelve_walls(land, formed, network, seed);
     }
-    lines
-        .into_iter()
-        .enumerate()
-        .filter_map(|(n, (kind, points, passes))| {
-            let seed = seed ^ (n as u32 + 1).wrapping_mul(0x9E37_79B1);
-            let mut path = lay_path(&land.height, kind, &points, &passes, network, seed)?;
+    let mut paths = Vec::new();
+    for (n, (kind, points, passes)) in lines.into_iter().enumerate() {
+        wanted().then_some(())?;
+        let seed = seed ^ (n as u32 + 1).wrapping_mul(0x9E37_79B1);
+        if let Some(mut path) = lay_path(&land.height, kind, &points, &passes, network, seed) {
             tread(land, formed, &mut path, seed);
-            Some(path)
-        })
-        .collect()
+            paths.push(path);
+        }
+    }
+    Some(paths)
 }
 
 /// Round the line, sample the ground under it and settle its grade.
@@ -1100,6 +1266,96 @@ fn footholds(path: &LandPath, across: &[f32], half: f32, seed: u32) -> Vec<Ledge
 mod tests {
     use super::*;
     use crate::landform::{RouteCarveConfig, RouteCarveOutput, carve_with_routes};
+
+    #[test]
+    fn disjoint_searches_still_respect_the_crowding_band() {
+        let plan = Plan::new(Vec2::ZERO, 175, 40, 0.5, 9);
+        let leg = |x| [IVec2::new(x, 20), IVec2::new(x + 7, 20)];
+        let legs = [leg(20), leg(54), leg(135)];
+        // The first two search windows are separate, but the bike's
+        // six-metre avoidance band reaches into the neighbouring window.
+        assert_eq!(plan.batches(&legs, 3), vec![vec![0, 1, 2]]);
+        assert_eq!(plan.batches(&legs, 1), vec![vec![0, 2], vec![1]]);
+    }
+
+    #[test]
+    fn cancelling_trail_batches_joins_workers_without_publishing_partial_paths() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+        let mut plan = Plan::new(Vec2::ZERO, 240, 48, 1.0, 73);
+        plan.height.resize(240 * 48, 0.0);
+        plan.water.resize(240 * 48, 0.0);
+        plan.brush(PathKind::Track);
+        let legs: Vec<_> = (0..12)
+            .map(|n| {
+                let start = IVec2::new(12 + 60 * (n % 4), 24);
+                [start, start + IVec2::new(10, 0)]
+            })
+            .collect();
+        // Four disjoint windows repeated three times. Cancel on return
+        // from the second batch, before its traffic is recorded.
+        assert_eq!(plan.batches(&legs, legs.len()).len(), 3);
+        let polls = AtomicUsize::new(0);
+        let result = route_legs(
+            &mut plan,
+            &PathNetwork::default(),
+            PathKind::Track,
+            &legs,
+            legs.len(),
+            4,
+            &|| polls.fetch_add(1, Relaxed) < 4,
+        );
+        assert!(result.is_none());
+        assert_eq!(polls.load(Relaxed), 5);
+        for [start, _] in &legs[..4] {
+            assert_eq!(plan.passes[plan.at(*start)], 1);
+        }
+    }
+
+    #[test]
+    fn independent_trail_searches_reproduce_serial_paths_and_traffic() {
+        let fresh = || {
+            let mut plan = Plan::new(Vec2::ZERO, 255, 130, 1.0, 73);
+            for z in 0..plan.rows {
+                for x in 0..plan.cols {
+                    let i = plan.at(IVec2::new(x, z));
+                    plan.height.push(((31 * x + 17 * z) % 11) as f32 * 0.02);
+                    plan.water.push(if z == 23 { 0.6 } else { 0.0 });
+                    plan.blocked[i] = if x == 76 && z < 40 { 60.0 } else { 0.0 };
+                    plan.road[i] = z == 77;
+                }
+            }
+            plan
+        };
+        let (mut serial, mut parallel) = (fresh(), fresh());
+        let network = PathNetwork {
+            sea_m: Some(0.0),
+            ..Default::default()
+        };
+        let legs = (0..48)
+            .map(|n| {
+                let start = IVec2::new((n % 5) * 49, (n % 3) * 40);
+                [start, start + IVec2::new(15 + n % 11, 19 - n % 14)]
+            })
+            .collect::<Vec<_>>();
+        assert!(parallel.batches(&legs, 24).iter().any(|b| b.len() >= 3));
+        for kind in KINDS {
+            serial.brush(kind);
+            parallel.brush(kind);
+            let joined = if kind == PathKind::Bike {
+                24
+            } else {
+                legs.len()
+            };
+            let a = route_legs(&mut serial, &network, kind, &legs, joined, 1, &|| true).unwrap();
+            let b = route_legs(&mut parallel, &network, kind, &legs, joined, 4, &|| true).unwrap();
+            assert_eq!(a, b);
+            assert_eq!(serial.passes, parallel.passes);
+            assert_eq!(serial.first, parallel.first);
+            assert_eq!(serial.crowded, parallel.crowded);
+        }
+        assert!(serial.passes.iter().any(|&n| n > 1));
+    }
 
     /// Two shelves with a 58 degree wall between them and swells on both.
     fn wall() -> HeightField {

@@ -8,6 +8,8 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+mod wide;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
     pub pos: Vec3,
@@ -144,17 +146,29 @@ fn rays(n: usize) -> Vec<Vec3> {
 /// than about 25 degrees share theirs, sharper edges stay.
 fn rounded(v: &[PieceVertex]) -> Vec<Vec3> {
     let key = |p: [f32; 3]| p.map(|x| (x * 5000.0).round() as i32);
-    let mut at: HashMap<[i32; 3], Vec<u32>> = HashMap::with_capacity(v.len());
-    for (i, q) in v.iter().enumerate() {
-        at.entry(key(q.pos)).or_default().push(i as u32);
+    // Link coincident corners in input order. The previous bucket per distinct position
+    // allocated one small Vec each, then hashed all positions again to retrieve the neighbours.
+    // Inserting backwards keeps the exact order of every floating-point sum.
+    let mut at = HashMap::with_capacity(v.len());
+    let mut next = vec![u32::MAX; v.len()];
+    for (i, q) in v.iter().enumerate().rev() {
+        if let Some(old) = at.insert(key(q.pos), i as u32) {
+            next[i] = old;
+        }
     }
-    v.iter()
-        .map(|q| {
-            let n = Vec3::from(q.normal);
-            let near = at[&key(q.pos)].iter().map(|&j| Vec3::from(v[j as usize].normal));
-            near.filter(|m| m.dot(n) > 0.90).sum::<Vec3>().normalize_or(n)
-        })
-        .collect()
+    let linked = |first| std::iter::successors(Some(first), |&i| {
+        let j = next[i as usize];
+        (j != u32::MAX).then_some(j)
+    });
+    let mut smooth = vec![Vec3::ZERO; v.len()];
+    for first in at.into_values() {
+        for i in linked(first) {
+            let n = Vec3::from(v[i as usize].normal);
+            let near = linked(first).map(|j| Vec3::from(v[j as usize].normal));
+            smooth[i as usize] = near.filter(|m| m.dot(n) > 0.90).sum::<Vec3>().normalize_or(n);
+        }
+    }
+    smooth
 }
 
 /// How much care the light gets.
@@ -186,7 +200,7 @@ pub fn set_book(book: Box<dyn LightBook>) {
 #[must_use]
 pub fn code_id() -> u64 {
     let mut h = Name::new();
-    h.0 = include_bytes!("bake.rs").iter().fold(h.0, |a, b| (a ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+    h.0 = include_bytes!("bake.rs").iter().chain(include_bytes!("bake/wide.rs")).fold(h.0, |a, b| (a ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
     h.0
 }
 
@@ -235,7 +249,14 @@ const WALL_LIFT: f32 = 0.2;
 #[must_use]
 pub fn bake_with(model: &BuildingModel, care: Care) -> Baked {
     let reach = care.reach;
-    let mut out = Baked::default();
+    let (mut points, mut indices) = (0, 0);
+    for p in &model.pieces {
+        if let Some(lod) = model.shapes[p.shape as usize].lods.first() {
+            points += lod.mesh.vertices.len();
+            indices += lod.mesh.indices.len();
+        }
+    }
+    let mut out = Baked { points: Vec::with_capacity(points), indices: Vec::with_capacity(indices) };
     // first point of every piece, and whether it is so small that its sides are lit evenly
     let mut starts: Vec<(usize, bool, u32)> = Vec::new();
     let soft: Vec<Vec<Vec3>> = model.shapes.par_iter().map(|s| s.lods.first().map_or_else(Vec::new, |l| rounded(&l.mesh.vertices))).collect();
@@ -271,12 +292,16 @@ pub fn bake_with(model: &BuildingModel, care: Care) -> Baked {
             out.indices.extend(t.map(|i| i + base));
         }
     }
+    // The acceleration structure can be larger than the finished model. Release the
+    // per-shape corner normals before building it, including on a light-book hit.
+    drop(soft);
     let book = BOOK.get().map(|b| (b, name(&out, &starts, care)));
     if let Some(light) = book.as_ref().and_then(|(b, name)| b.find(*name)).filter(|l| l.len() == out.points.len()) {
         out.points.iter_mut().zip(light).for_each(|(p, open)| p.open = open);
         return out;
     }
     let tree = Tree::new(out.triangles());
+    let sky = wide::Sky::new(&tree);
     let all = rays(care.rays);
     let open_at = |p: &Point| {
         let from = p.pos + p.normal * if p.stuff == Stuff::Stucco { WALL_LIFT } else { 0.004 };
@@ -288,7 +313,7 @@ pub fn bake_with(model: &BuildingModel, care: Care) -> Baked {
             }
             sum += w;
             let ground = if d.y < 0.0 { from.y.max(0.0) / -d.y } else { f32::MAX };
-            let near = tree.hit(from, *d, reach.min(ground), false).map_or(ground, |h| h.0);
+            let near = sky.nearest(from, *d, reach.min(ground)).unwrap_or(ground);
             if near < reach {
                 lost += w * (1.0 - (near / reach) * (near / reach));
             }
@@ -389,6 +414,26 @@ impl Baked {
 mod tests {
     use super::*;
     use bevy_math::DVec3;
+
+    #[test]
+    fn linked_corners_preserve_the_order_and_bits_of_normal_smoothing() {
+        let normals = [
+            [1.0, 0.0, 0.0], [0.99, 0.12, 0.05], [0.0, -1.0, 0.0],
+            [0.99, -0.03, 0.11], [0.95, 0.12, -0.04], [0.0, 0.0, 0.0],
+        ];
+        let v: Vec<_> = (0..511).map(|i| PieceVertex {
+            pos: [(i % 7) as f32, (i % 5) as f32 * 0.000012, 0.0],
+            normal: normals[i % normals.len()],
+            ..PieceVertex::default()
+        }).collect();
+        let key = |p: [f32; 3]| p.map(|x| (x * 5000.0).round() as i32);
+        for (q, new) in v.iter().zip(rounded(&v)) {
+            let n = Vec3::from(q.normal);
+            let old = v.iter().filter(|p| key(p.pos) == key(q.pos)).map(|p| Vec3::from(p.normal))
+                .filter(|m| m.dot(n) > 0.90).sum::<Vec3>().normalize_or(n);
+            assert_eq!(old.to_array().map(f32::to_bits), new.to_array().map(f32::to_bits));
+        }
+    }
 
     #[test]
     fn a_corner_is_darker_than_a_top() {

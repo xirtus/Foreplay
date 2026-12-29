@@ -10,7 +10,9 @@ use foreplay_motion::body::{BodyBone, BodyDriver, BodyNames, BodyPose};
 use foreplay_motion::database::Database;
 use foreplay_motion::comfort::Body;
 use foreplay_motion::instinct::Instinct;
-use foreplay_motion::own::{self, Style};
+#[cfg(test)]
+use foreplay_motion::own;
+use foreplay_motion::own::Style;
 use foreplay_motion::reflex::{Reflex, Startle, Wits, within_reach};
 use foreplay_motion::runtime::{Matcher, Output};
 use foreplay_motion::skeleton::Globals as MotionGlobals;
@@ -129,7 +131,7 @@ impl Learned {
         std::thread::Builder::new()
             .name("learned-motion".into())
             .spawn(move || {
-                tx.send(Arc::new(own::database(&style))).ok();
+                tx.send(crate::play::people::shared_motion(&style).database()).ok();
             })
             .ok();
         rx

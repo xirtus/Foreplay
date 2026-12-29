@@ -385,14 +385,16 @@ pub(crate) fn create_headless_device(label: &str) -> Result<(wgpu::Device, wgpu:
     .map_err(|e| format!("no GPU adapter: {e}"))?;
     let info = adapter.get_info();
     let adapter_name = format!("{} ({:?})", info.name, info.backend);
-    let want_ts = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+    let mut required_features = wgpu::Features::empty();
+    if adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+        required_features |= wgpu::Features::TIMESTAMP_QUERY;
+    }
+    if adapter.features().contains(wgpu::Features::SHADER_F16) {
+        required_features |= wgpu::Features::SHADER_F16;
+    }
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some(label),
-        required_features: if want_ts {
-            wgpu::Features::TIMESTAMP_QUERY
-        } else {
-            wgpu::Features::empty()
-        },
+        required_features,
         required_limits: wgpu::Limits::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,

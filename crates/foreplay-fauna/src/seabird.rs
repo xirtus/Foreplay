@@ -1959,7 +1959,7 @@ impl Kind {
             let foot = self.trailing_foot(&body, side, fine);
             self.shod(&mut c, &foot, |_, _| only(TRUNK));
         }
-        self.fluffed(c.done(&self.bones()), few)
+        self.fluffed(c.done(&self.air_bones(&body)), few)
     }
 
     fn spread(&self, c: &mut Clay, side: f32, few: bool) {
@@ -2053,15 +2053,18 @@ impl Kind {
         if self.flipper.is_some() {
             return self.joints();
         }
-        let body = self.trunk(true);
+        self.air_bones(&self.trunk(true))
+    }
+
+    fn air_bones(&self, body: &Loft) -> Vec<Vec3> {
         let [neck, rump, tail] = self.fly.marks;
         let trunk = neck + 0.25 * (rump - neck);
         hinges(
             self.arm,
             [
-                mid(&body, trunk),
-                mid(&body, 0.62 * neck),
-                mid(&body, tail - 0.06 * body.long()),
+                mid(body, trunk),
+                mid(body, 0.62 * neck),
+                mid(body, tail - 0.06 * body.long()),
             ],
         )
     }
@@ -2077,6 +2080,11 @@ impl Kind {
     #[must_use]
     pub fn joints(&self) -> Vec<Vec3> {
         let body = self.trunk(false);
+        self.standing_joints(&body, self.eye(&body, false))
+    }
+
+    /// Use the same loft and fitted eye that the body or flock already has.
+    pub(crate) fn standing_joints(&self, body: &Loft, eye: (Vec3, Vec3)) -> Vec<Vec3> {
         let Legs {
             hip, hock, foot, ..
         } = self.legs;
@@ -2090,9 +2098,9 @@ impl Kind {
         };
         let mut all = vec![
             hip.with_x(0.0),
-            mid(&body, 0.36 * neck),
-            mid(&body, tail),
-            mid(&body, 0.92 * neck),
+            mid(body, 0.36 * neck),
+            mid(body, tail),
+            mid(body, 0.92 * neck),
             hip,
             hock,
             sole,
@@ -2104,7 +2112,7 @@ impl Kind {
             all.extend((1..self.legs.make.toes.len()).map(|_| sole));
         }
         if let Some(blade) = self.flipper {
-            let l = self.blade(&body);
+            let l = self.blade(body);
             let at = [0.0, blade.joints[0], blade.joints[1]].map(|s| l.slice(s).at);
             all.extend(at);
             all.extend(at.map(flip));
@@ -2112,7 +2120,7 @@ impl Kind {
         // The lower half of the bill, at the corner of the mouth.
         all.push(self.jaw());
         // The lids of the left eye and of the right.
-        let at = self.socket(self.eye(&body, false)).hinge;
+        let at = self.socket(eye).hinge;
         all.extend([at; 3]);
         all.extend([flip(at); 3]);
         all
@@ -2397,11 +2405,11 @@ impl Kind {
         let mut c = Clay::default();
         let body = self.trunk(false);
         self.paddle(&mut c, &body, few);
-        let jaw = self.joints().len() as u8 - 7;
+        let joints = self.standing_joints(&body, self.eye(&body, false));
+        let jaw = joints.len() as u8 - 7;
         self.face(&mut c, &body, false, few, jaw);
         self.cover(&mut c, &body, false, off, few);
         self.adorn(&mut c, false, few);
-        let joints = self.joints();
         if !few {
             self.lids(&mut c, &body, joints.len() - 6);
         }
