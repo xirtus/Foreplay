@@ -542,6 +542,9 @@ pub struct World {
     wheel_raw_buf: Vec<crate::living::wheel::DueWake>,
     pub(crate) rumor_board: Option<crate::living::rumor::CityRumorBoard>,
     pub(crate) patron_rumors: Vec<crate::living::rumor::PatronRumorState>,
+    pub(crate) rumor_ring_replace: bool,
+    pub(crate) routine_macros: bool,
+    pub(crate) far_wildlife_lod: bool,
     pub(crate) rumor_seed_posts: u64,
     pub(crate) rumor_note_posts: u64,
     pub(crate) rumor_learned: u64,
@@ -675,6 +678,9 @@ impl World {
             wheel_raw_buf: Vec::new(),
             rumor_board: None,
             patron_rumors: Vec::new(),
+            rumor_ring_replace: false,
+            routine_macros: false,
+            far_wildlife_lod: false,
             rumor_seed_posts: 0,
             rumor_note_posts: 0,
             rumor_learned: 0,
@@ -1060,11 +1066,32 @@ impl World {
             }
         }
         self.marks_the_place(e);
-        if let (Some(pl), Some(board)) = (place, self.rumor_board.as_mut())
-            && (mine != 0.0 || theirs != 0.0)
-            && board.post_event(pl as usize, e, what, who, self.now as f32)
-        {
-            self.rumor_note_posts += 1;
+        if let (Some(pl), Some(board)) = (place, self.rumor_board.as_mut()) {
+            let judged = what.judged(who, other);
+            let danger_or_key = matches!(
+                what,
+                What::Flirted
+                    | What::Stole
+                    | What::Died
+                    | What::Mugged
+                    | What::FoughtOffMugger
+                    | What::Threatened
+                    | What::Fought
+                    | What::Mauled
+                    | What::Scared
+                    | What::ShotByMistake
+            );
+            let postable = if self.rumor_ring_replace {
+                judged.is_some()
+                    || danger_or_key
+                    || ((mine != 0.0 || theirs != 0.0) && what.weight() >= 2.0)
+            } else {
+                judged.is_some() || danger_or_key || (mine != 0.0 || theirs != 0.0)
+            };
+            let origin = judged.map_or(who, |(about, _)| about);
+            if postable && board.post_event(pl as usize, e, what, origin, self.now as f32) {
+                self.rumor_note_posts += 1;
+            }
         }
         e
     }
@@ -1146,8 +1173,7 @@ impl World {
         self.phase_wheel = Some(wheel);
     }
 
-    /// Activates the venue-level [`CityRumorBoard`] and seeds up to the latest 256 notable events.
-    pub fn enable_rumor_ring(&mut self) {
+    fn init_rumor_board(&mut self) {
         if self.rumor_board.is_some() {
             return;
         }
@@ -1157,8 +1183,25 @@ impl World {
         for (eid, ev) in self.book.events.numbered().rev().take(cap) {
             if let Some(pl) = ev.place {
                 let (m, o) = ev.what.felt();
-                if (m != 0.0 || o != 0.0)
-                    && board.post_event(pl as usize, eid, ev.what, ev.who, ev.when as f32)
+                let judged = ev.what.judged(ev.who, ev.other);
+                let postable = (m != 0.0 || o != 0.0)
+                    || judged.is_some()
+                    || matches!(
+                        ev.what,
+                        What::Flirted
+                            | What::Stole
+                            | What::Died
+                            | What::Mugged
+                            | What::FoughtOffMugger
+                            | What::Threatened
+                            | What::Fought
+                            | What::Mauled
+                            | What::Scared
+                            | What::ShotByMistake
+                    );
+                let origin = judged.map_or(ev.who, |(about, _)| about);
+                if postable
+                    && board.post_event(pl as usize, eid, ev.what, origin, ev.when as f32)
                 {
                     posts += 1;
                 }
@@ -1170,15 +1213,84 @@ impl World {
         self.rumor_seed_posts += posts;
     }
 
-    /// Enables both the [`PhaseWheel`] scheduler and the [`CityRumorBoard`] rumor ring.
+    /// Activates the venue-level [`CityRumorBoard`] in replacement mode, substituting
+    /// O(1) venue enter/exit ring sampling for O(N) pairwise `gossip()` in `meet()`.
+    pub fn enable_rumor_ring(&mut self) {
+        self.init_rumor_board();
+        if self.rumor_ring_replace {
+            return;
+        }
+        self.rumor_ring_replace = true;
+        if self.patron_rumors.len() < self.beings.len() {
+            self.patron_rumors.resize(
+                self.beings.len(),
+                crate::living::rumor::PatronRumorState::default(),
+            );
+        }
+        let now_s = self.now as f32;
+        for &id in &self.people {
+            let b = &self.beings[id as usize];
+            if !b.alive {
+                continue;
+            }
+            let Soul::Person(pi) = b.soul else { continue };
+            let state = &mut self.patron_rumors[id as usize];
+            for w in &self.folk[pi as usize].hearsay.list {
+                let ev = self.book.events[w.event as usize];
+                if ev.what != What::Nothing {
+                    let slot = crate::living::rumor::RumorSlot::from_event(
+                        w.event,
+                        ev.what,
+                        w.when as f32,
+                        w.about,
+                    );
+                    state.record_learned_at(
+                        slot,
+                        now_s,
+                        crate::living::rumor::DEFAULT_HALF_LIFE_S,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Enables routine-compiled macro scheduling (`RoutineTemplate8` + `next_need_wake`)
+    /// to skip mid-shift/sleep `can_glance` micro-wakes (`FP_ERIS_MACRO=1`).
+    pub fn enable_routine_macros(&mut self) {
+        self.routine_macros = true;
+        self.enable_phase_wheel();
+    }
+
+    /// Enables 3-hour `part_of_day` macro-cadence stepping for unwatched far-quarter
+    /// animals (`FP_ERIS_FAR_WILDLIFE=1`).
+    pub fn enable_far_wildlife_lod(&mut self) {
+        self.far_wildlife_lod = true;
+    }
+
+    /// Enables both the [`PhaseWheel`] scheduler and non-lossy [`CityRumorBoard`] tracking.
     pub fn enable_turbo(&mut self) {
         self.enable_phase_wheel();
-        self.enable_rumor_ring();
+        self.init_rumor_board();
     }
 
     /// Whether either the phase wheel or rumor ring fast path is active.
     pub fn is_turbo(&self) -> bool {
         self.phase_wheel.is_some() || self.rumor_board.is_some()
+    }
+
+    /// Whether O(1) rumor ring replacement is active (`FP_ERIS_RUMOR=1`).
+    pub fn is_rumor_ring_enabled(&self) -> bool {
+        self.rumor_ring_replace
+    }
+
+    /// Whether routine macro scheduling is active (`FP_ERIS_MACRO=1`).
+    pub fn is_routine_macros_enabled(&self) -> bool {
+        self.routine_macros
+    }
+
+    /// Whether far-quarter wildlife LOD is active (`FP_ERIS_FAR_WILDLIFE=1`).
+    pub fn is_far_wildlife_lod_enabled(&self) -> bool {
+        self.far_wildlife_lod
     }
 
     /// Returns `(rumor_posts, rumor_learned)` recorded since the rumor ring was enabled.
@@ -1428,6 +1540,8 @@ impl World {
         let b = &self.beings[id as usize];
         if self.now < b.until && can_glance(b.act) {
             // Looks up from it: go on, or is something else more pressing?
+            // Under `routine_macros`, `start()` skips intermediate glance alarms so any
+            // wake arriving before `b.until` came from an explicit interrupt (`time_to_go`).
             if self.is_person(id) {
                 self.think_person(id);
             } else {
@@ -1450,6 +1564,31 @@ impl World {
             self.learn_from(id, before, part, at);
             if let Some(t) = t_lr {
                 self.adv_prof.learn_ns += t.elapsed().as_nanos() as u64;
+            }
+            if self.routine_macros
+                && !self.is_player(id)
+                && self.beings[id as usize].alive
+                && self.beings[id as usize].trip.is_none()
+            {
+                let cur_at = self.beings[id as usize].at;
+                let k = self.kind(cur_at);
+                if !k.wild() && k != PlaceKind::Park {
+                    let washed_home = {
+                        let p = self.who_mut(id);
+                        if p.urge > 0.35 {
+                            p.urge = 0.0;
+                        }
+                        if p.home == Some(cur_at) && p.grime > 0.35 {
+                            p.grime = 0.0;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if washed_home {
+                        self.beings[id as usize].on.clear();
+                    }
+                }
             }
             if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
                 self.think_person(id);
@@ -1878,8 +2017,158 @@ impl World {
         self.set_off(id, plan);
     }
 
+    fn citizen_routine(&self, id: Id) -> crate::living::wheel::RoutineTemplate8 {
+        use crate::living::wheel::RoutineTemplate8;
+        let p = self.who(id);
+        if let Some(j) = p.job {
+            RoutineTemplate8::from_job_with_lead(&self.jobs[j as usize])
+        } else if p.student.is_some() {
+            RoutineTemplate8::child(7.5, 7.5, 7.5, 15.0, 15.0, 22.0)
+        } else if p.pension {
+            RoutineTemplate8::retiree(8.0, 15.0, 15.0, 22.5)
+        } else {
+            RoutineTemplate8::worker(8.0, 8.0, 0.0, 15.0, 15.0, 22.5, 0)
+        }
+    }
+
+    fn macro_wake_until(&self, id: Id, act: Act, lasts: Time) -> Time {
+        use crate::living::trust::Pledge;
+        use crate::living::wheel::{next_analytic_wake, next_need_wake};
+
+        let now = self.now;
+        let base_until = now.saturating_add(lasts.max(MINUTE));
+        // Short errands (`Eat`, `EatOut`, `Shop`, `Soup`, `SeekWork`) and `Patrol`
+        // run their real durations (`base_until`) so meals, shopping, job applications,
+        // and police rounds execute promptly.
+        let is_dwell = matches!(
+            act,
+            Act::Idle
+                | Act::Sleep
+                | Act::Park
+                | Act::Bar
+                | Act::Visit(_)
+                | Act::Fish
+                | Act::Study
+                | Act::Make
+                | Act::Cards
+                | Act::Rest
+        );
+        if !is_dwell {
+            return base_until;
+        }
+
+        let b = &self.beings[id as usize];
+        let p = self.who(id);
+        let asleep = matches!(act, Act::Sleep | Act::Rest);
+        if b.hunger >= 0.80
+            || (!asleep && b.tired >= 0.90)
+            || p.jailed_until > now
+            || lasts <= 10 * MINUTE
+        {
+            return base_until;
+        }
+        let now_s = f64::from(now);
+
+        let mut appt_s = f64::INFINITY;
+        if let Some(j) = p.job {
+            let (start, end) = self.jobs[j as usize].shift(now);
+            // Never extend an awake dwell inside an active shift or within 30 min pre-shift.
+            if (start <= now && now < end)
+                || (start > now && start.saturating_sub(30 * MINUTE) <= now)
+            {
+                return base_until;
+            }
+            if start > now {
+                let leave = start.saturating_sub(30 * MINUTE);
+                if leave > now {
+                    appt_s = appt_s.min(f64::from(leave));
+                }
+            }
+        }
+        if let Some(d) = p.heart.date
+            && d.at > now
+        {
+            let lead = d.at.saturating_sub(30 * MINUTE);
+            if lead <= now {
+                return base_until;
+            }
+            appt_s = appt_s.min(f64::from(lead));
+        }
+        for v in &p.vows {
+            if matches!(v.what, Pledge::Meet(_)) && !v.came && v.by > now {
+                let lead = v.by.saturating_sub(30 * MINUTE);
+                if lead <= now {
+                    return base_until;
+                }
+                appt_s = appt_s.min(f64::from(lead));
+            }
+        }
+
+        let hr = if asleep {
+            1.0 / (40.0 * HOUR as f64)
+        } else {
+            1.0 / (17.0 * HOUR as f64)
+        };
+        let tr = if asleep {
+            -1.0 / (8.5 * HOUR as f64)
+        } else {
+            1.0 / (18.0 * HOUR as f64)
+        };
+        let lr = (0.4 + f64::from(p.nature.social)) / (55.0 * HOUR as f64);
+        let need_s = next_need_wake(
+            now_s,
+            f64::from(b.hunger),
+            hr,
+            0.82,
+            f64::from(b.tired),
+            tr,
+            0.90,
+            f64::from(p.lonely),
+            lr,
+            0.98,
+        );
+        let routine = self.citizen_routine(id);
+
+        if act == Act::Sleep {
+            let wake_s = routine.next_wake_transition(now_s);
+            let target_s = wake_s.min(need_s).min(appt_s);
+            let cap = now.saturating_add(10 * HOUR);
+            let target_t = (target_s.min(f64::from(cap)) as Time).max(now + MINUTE);
+            return if target_t > base_until {
+                target_t
+            } else {
+                base_until
+            };
+        }
+
+        let mut macro_s = next_analytic_wake(now_s, routine, false, need_s, appt_s);
+        // Merge short hops (< 4h) into the next coarse macro block only when unconstrained
+        // by critical needs or appointments.
+        if macro_s < now_s + f64::from(4 * HOUR) && macro_s < need_s && macro_s < appt_s {
+            let next_slot = routine.next_macro_transition(macro_s + 60.0, false);
+            macro_s = next_slot.min(need_s).min(appt_s);
+        }
+
+        let cap = now.saturating_add(9 * HOUR);
+        let macro_t = (macro_s.min(need_s).min(appt_s).min(f64::from(cap)) as Time).max(now + MINUTE);
+        if macro_t > base_until {
+            macro_t
+        } else {
+            base_until
+        }
+    }
+
     /// Does `act` here for a while.
     pub(crate) fn start(&mut self, id: Id, act: Act, lasts: Time) {
+        if self.routine_macros && self.is_person(id) && !self.is_player(id) {
+            let until = self.macro_wake_until(id, act, lasts);
+            let b = &mut self.beings[id as usize];
+            b.act = act;
+            b.since = self.now;
+            b.until = until;
+            self.alarm(id, until);
+            return;
+        }
         let b = &mut self.beings[id as usize];
         b.act = act;
         b.since = self.now;
@@ -2060,6 +2349,11 @@ impl World {
             self.rent_day();
         }
         if h == 4 {
+            if self.rumor_ring_replace
+                && let Some(board) = self.rumor_board.as_mut()
+            {
+                board.decay_all(self.now as f32, 7.0 * DAY as f32);
+            }
             for t in 0..self.land.towns.len() as u16 {
                 if !self.rules.closed {
                     self.wander_in(t);

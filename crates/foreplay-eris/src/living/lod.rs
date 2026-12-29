@@ -166,6 +166,7 @@ pub struct ConservationCheck {
     pub expected_money_cents: i64,
     pub money_err_cents: i64,
     pub total_births: u64,
+    pub total_newcomers: u64,
     pub total_deaths: u64,
     pub ledger_balanced: bool,
 }
@@ -179,9 +180,9 @@ impl ConservationCheck {
 
 /// Pending event produced inside a parallel Tier-1 step before deterministic merge.
 #[derive(Clone, Copy, Debug)]
-struct PendingDelta {
-    quarter: u32,
-    delta: CausalDelta,
+pub(crate) struct PendingDelta {
+    pub(crate) quarter: u32,
+    pub(crate) delta: CausalDelta,
 }
 
 /// Per-city benchmark metrics for [`bench_m4`].
@@ -223,9 +224,9 @@ pub struct M4Report {
 }
 
 #[derive(Debug)]
-struct QuarterSnapshot {
-    bytes: Box<[u8]>,
-    delta_head: u32,
+pub(crate) struct QuarterSnapshot {
+    pub(crate) bytes: Box<[u8]>,
+    pub(crate) delta_head: u32,
 }
 
 /// Two-tier city pairing live Tier-0 [`World`] quarters with compact Tier-1 cohorts.
@@ -253,7 +254,7 @@ pub struct TwoTierCity {
 }
 
 #[inline]
-fn mix64(mut x: u64) -> u64 {
+pub(crate) fn mix64(mut x: u64) -> u64 {
     x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
@@ -321,14 +322,14 @@ fn age_buckets_for_living(living: u64) -> [u32; 6] {
 }
 
 #[inline]
-fn age_buckets_add(buckets: &mut [u32; 6], idx: usize, count: u64) {
+pub(crate) fn age_buckets_add(buckets: &mut [u32; 6], idx: usize, count: u64) {
     buckets[idx] = u64::from(buckets[idx])
         .saturating_add(count)
         .min(u64::from(u32::MAX)) as u32;
 }
 
 #[inline]
-fn age_buckets_sub(buckets: &mut [u32; 6], order: [usize; 6], mut count: u64) {
+pub(crate) fn age_buckets_sub(buckets: &mut [u32; 6], order: [usize; 6], mut count: u64) {
     for idx in order {
         if count == 0 {
             break;
@@ -356,7 +357,7 @@ fn age_buckets_step_year(buckets: &mut [u32; 6]) {
 }
 
 #[inline]
-fn working_age(buckets: &[u32; 6]) -> u64 {
+pub(crate) fn working_age(buckets: &[u32; 6]) -> u64 {
     u64::from(buckets[1]) + u64::from(buckets[2]) + u64::from(buckets[3]) + u64::from(buckets[4])
 }
 
@@ -399,7 +400,7 @@ fn homes_for_quarter(people_per_quarter: usize) -> usize {
     target_homes.saturating_sub(12).max(24)
 }
 
-fn summarize_world(
+pub(crate) fn summarize_world(
     w: &World,
     prev: Option<&CohortQuarterSummary>,
     seed: u64,
@@ -479,7 +480,7 @@ fn spawn_world(land: Land, seed: u64, day_stamp: u32) -> World {
     w
 }
 
-fn set_world_total_money(w: &mut World, target_cents: i64) {
+pub(crate) fn set_world_total_money(w: &mut World, target_cents: i64) {
     let cur = i128::from(w.all_money());
     let diff = i128::from(target_cents) - cur;
     if let Some(next_out) = i128::from(w.outside).checked_add(diff)
@@ -512,12 +513,41 @@ fn remove_one_person(w: &mut World) -> Option<i64> {
             f.boss = None;
         }
     }
+    if let Some(partner) = w.partner(id) {
+        let pp = w.who_mut(partner);
+        pp.heart.partner = None;
+        pp.heart.date = None;
+    }
+    for fp in &mut w.folk {
+        if fp.heart.partner == Some(id) {
+            fp.heart.partner = None;
+        }
+        if fp.heart.date.is_some_and(|d| d.with == id) {
+            fp.heart.date = None;
+        }
+    }
+    for k in &mut w.kids {
+        if k.with == Some(id) {
+            k.with = None;
+        }
+    }
+    w.lurking.retain(|&o| o != id);
+    let town = w.beings[id as usize].town;
+    w.pass_on_pets(id, None);
+    w.pass_on(id, None, town);
     let at = w.beings[id as usize].at;
-    if w.beings[id as usize].trip.take().is_some() {
+    if let Some(trip) = w.beings[id as usize].trip.take() {
+        if trip.mode == crate::living::life::Mode::Drive {
+            w.off_the_road(id);
+        }
+        w.recycle_leg_buf(trip.legs);
+        w.recycle_why_buf(trip.plan.why);
         w.travelling.retain(|&o| o != id);
     } else {
         w.land.places[at as usize].here.retain(|&o| o != id);
     }
+    // Defensive cleanup in case `id` was still registered in town drivers.
+    w.driving[town as usize].retain(|&o| o != id);
     let p = w.who_mut(id);
     p.home = None;
     p.car = None;
@@ -529,7 +559,7 @@ fn remove_one_person(w: &mut World) -> Option<i64> {
     Some(money)
 }
 
-fn set_world_living(w: &mut World, target_living: usize) {
+pub(crate) fn set_world_living(w: &mut World, target_living: usize) {
     while w.people.len() > target_living {
         if remove_one_person(w).is_none() {
             break;
@@ -546,7 +576,7 @@ fn set_world_living(w: &mut World, target_living: usize) {
     }
 }
 
-fn apply_age_buckets_to_world(w: &mut World, buckets: &[u32; 6]) {
+pub(crate) fn apply_age_buckets_to_world(w: &mut World, buckets: &[u32; 6]) {
     let mut b_idx = 0usize;
     let mut left = buckets[0];
     let ranges: [(u32, u32); 6] = [(5, 13), (18, 12), (30, 15), (45, 15), (60, 15), (75, 16)];
@@ -565,7 +595,7 @@ fn apply_age_buckets_to_world(w: &mut World, buckets: &[u32; 6]) {
     }
 }
 
-fn make_bg_summary(seed: u64, quarter: usize, living: u64) -> CohortQuarterSummary {
+pub(crate) fn make_bg_summary(seed: u64, quarter: usize, living: u64) -> CohortQuarterSummary {
     let q_seed = mix64(seed ^ (quarter as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
     let h = mix64(q_seed ^ 0x42);
     let per_person_cents = 75_000i64 + (h % 65_000) as i64;
@@ -597,9 +627,222 @@ fn make_bg_summary(seed: u64, quarter: usize, living: u64) -> CohortQuarterSumma
     }
 }
 
+pub(crate) fn replay_causal_delta(
+    w: &mut World,
+    anchor: crate::living::life::Id,
+    d: CausalDelta,
+) {
+    let what = match d.kind() {
+        DeltaKind::Births => What::ChildBorn,
+        DeltaKind::Deaths => What::Died,
+        DeltaKind::Crimes => What::Stole,
+        DeltaKind::Marriages => What::Married,
+        DeltaKind::MigrationOut => What::MovedAway,
+        DeltaKind::MigrationIn => What::MovedHere,
+        DeltaKind::WageShift => What::PaysMore,
+        DeltaKind::FoodHarvest => {
+            if d.pop_delta() >= 0 {
+                What::FoodCheap
+            } else {
+                What::FoodDear
+            }
+        }
+    };
+    let n = if d.money_delta() != 0 {
+        d.money_delta()
+    } else {
+        i64::from(d.pop_delta())
+    };
+    w.note(what, anchor, None, None, 0, n);
+}
+
+/// Days per Tier-1 cohort year (shared by `step_bg_quarter` and snapshot aging).
+const COHORT_YEAR_DAYS: u32 = 365;
+
+/// Advances surviving citizens' ages and retirement transitions for every
+/// Tier-1 year boundary crossed between `old_day` (exclusive) and `new_day`
+/// (inclusive). Old-age mortality is intentionally omitted because Tier-1
+/// background deaths are reconciled separately via `set_world_living`.
+fn reconcile_elapsed_aging(w: &mut World, old_day: u32, new_day: u32) {
+    let elapsed_years = (new_day / COHORT_YEAR_DAYS).saturating_sub(old_day / COHORT_YEAR_DAYS);
+    if elapsed_years == 0 {
+        return;
+    }
+    let people = w.people.clone();
+    for id in people {
+        if !w.beings[id as usize].alive || !w.is_person(id) {
+            continue;
+        }
+        let retired_job = {
+            let p = w.who_mut(id);
+            p.age = p.age.saturating_add(elapsed_years);
+            if p.age > 64 && !p.pension {
+                p.pension = true;
+                p.job.take()
+            } else {
+                None
+            }
+        };
+        if let Some(j) = retired_job {
+            w.jobs[j as usize].holder = None;
+        }
+    }
+}
+
+/// Rebases an unfolded [`World`] forward monotonically by whole multiples of `DAY`
+/// so time-of-day routine phase (`w.now % DAY`) is preserved across multi-day
+/// background jumps. Any remaining sub-day gap (`target_now - w.now < DAY`) is left
+/// for the caller to advance smoothly through normal Tier-0 simulation after
+/// accelerators and routes are attached.
+pub(crate) fn rebase_world_forward(w: &mut World, target_now: u32, target_day: u32) {
+    let old_now = w.now;
+    if target_now <= old_now {
+        return;
+    }
+    let whole_days = target_now.saturating_sub(old_now) / DAY;
+    let dt = whole_days.saturating_mul(DAY);
+    if dt > 0 {
+        let rebased_now = old_now.saturating_add(dt);
+        w.now = rebased_now;
+        w.next_hour = (rebased_now / HOUR + 1).saturating_mul(HOUR);
+        for b in &mut w.beings {
+            b.felt = b.felt.saturating_add(dt).min(rebased_now);
+            b.since = b.since.saturating_add(dt).min(rebased_now);
+            b.until = b.until.saturating_add(dt);
+            if let Some(trip) = b.trip.as_mut() {
+                trip.left = trip.left.saturating_add(dt).min(rebased_now);
+                trip.arrive = trip.arrive.saturating_add(dt).max(rebased_now);
+            }
+        }
+        let rebased_day = rebased_now / DAY;
+        for j in &mut w.jobs {
+            if j.settled > 0 && j.settled < rebased_day {
+                j.settled = rebased_day;
+            }
+        }
+        let rebased: Vec<_> = w
+            .alarms
+            .drain()
+            .map(|std::cmp::Reverse((at, stamp, id))| {
+                std::cmp::Reverse((at.saturating_add(dt).max(rebased_now), stamp, id))
+            })
+            .collect();
+        w.alarms = rebased.into();
+    }
+    if target_day > 0 {
+        let cur_day = (w.now / DAY).min(target_day);
+        for j in &mut w.jobs {
+            if j.settled > 0 && j.settled < cur_day {
+                j.settled = cur_day;
+            }
+        }
+    }
+}
+
+/// Materializes a Tier-1 [`CohortQuarterSummary`] into a live [`World`], restoring
+/// an optional folded [`QuarterSnapshot`] losslessly (preserving citizen IDs, names,
+/// ties, chronicle, and wealth) or cold-spawning a fresh quarter matching `s`.
+pub(crate) fn hydrate_cohort_world(
+    land: Land,
+    rules: Rules,
+    s: &CohortQuarterSummary,
+    snap: Option<&QuarterSnapshot>,
+    deltas: &[CausalDelta],
+    target_now: u32,
+) -> World {
+    let day_now = s.day_stamp.saturating_mul(DAY);
+    let goal_now = target_now.max(day_now);
+    if let Some(snap) = snap {
+        let mut w = World::unfold(land, &snap.bytes);
+        w.rules = rules;
+        let old_now = w.now;
+        let old_day = old_now / DAY;
+        let effective_day = (goal_now / DAY).max(s.day_stamp);
+        let snap_money = w.all_money();
+        let snap_food = w.markets.first().map_or(0, |m| m.food.max(0.0) as i64);
+        let snap_living = w
+            .people
+            .iter()
+            .filter(|&&id| w.beings[id as usize].alive && w.is_person(id))
+            .count() as u64;
+
+        reconcile_elapsed_aging(&mut w, old_day, effective_day);
+        if snap_living != s.living {
+            set_world_living(&mut w, s.living as usize);
+        }
+        if goal_now > old_now {
+            rebase_world_forward(&mut w, goal_now, s.day_stamp);
+        }
+        if !deltas.is_empty() {
+            let cur_now = w.now;
+            let mut last_when = w
+                .book
+                .events
+                .iter()
+                .map(|e| e.when)
+                .max()
+                .unwrap_or(cur_now)
+                .max(old_now);
+            let day_cap = cur_now.max(last_when);
+            if let Some(&anchor) = w.people.first() {
+                for d in deltas {
+                    let ev_when = d
+                        .day()
+                        .min(s.day_stamp)
+                        .saturating_mul(DAY)
+                        .max(last_when)
+                        .min(day_cap);
+                    w.now = ev_when;
+                    replay_causal_delta(&mut w, anchor, *d);
+                    last_when = ev_when;
+                }
+            }
+            w.now = cur_now;
+        }
+        if snap_food != s.food_units
+            && let Some(m) = w.markets.first_mut()
+        {
+            m.food = s.food_units.max(0) as f32;
+        }
+        if w.all_money() != s.total_money_cents || snap_money != s.total_money_cents {
+            set_world_total_money(&mut w, s.total_money_cents);
+        }
+        w
+    } else {
+        let mut w = World::empty(land, s.seed);
+        w.rules = rules;
+        w.now = day_now;
+        w.next_hour = (day_now / HOUR + 1).saturating_mul(HOUR);
+        w.found(0);
+        set_world_living(&mut w, s.living as usize);
+        apply_age_buckets_to_world(&mut w, &s.age_buckets);
+        if let Some(m) = w.markets.first_mut() {
+            m.food = s.food_units.max(0) as f32;
+        }
+        let replay_start = deltas.len().saturating_sub(64);
+        if let Some(&anchor) = w.people.first() {
+            let mut last_when = 0u32;
+            for d in &deltas[replay_start..] {
+                let ev_when = d
+                    .day()
+                    .min(s.day_stamp)
+                    .saturating_mul(DAY)
+                    .max(last_when);
+                w.now = ev_when;
+                replay_causal_delta(&mut w, anchor, *d);
+                last_when = ev_when;
+            }
+        }
+        w.now = day_now;
+        w.next_hour = (day_now / HOUR + 1).saturating_mul(HOUR);
+        set_world_total_money(&mut w, s.total_money_cents);
+        w
+    }
+}
+
 /// Steps one background quarter forward by one day with pure integer arithmetic.
 #[inline]
-fn step_bg_quarter(
+pub(crate) fn step_bg_quarter(
     q: usize,
     s: &mut CohortQuarterSummary,
     target_day: u32,
@@ -644,7 +887,7 @@ fn step_bg_quarter(
             ),
         });
     }
-    if target_day > 0 && target_day.is_multiple_of(365) && end_living > 0 {
+    if target_day > 0 && target_day.is_multiple_of(COHORT_YEAR_DAYS) && end_living > 0 {
         age_buckets_step_year(&mut s.age_buckets);
     }
 
@@ -1302,28 +1545,7 @@ impl TwoTierCity {
             let target_now = s.day_stamp.saturating_mul(DAY);
 
             let replay_delta = |w: &mut World, anchor: crate::living::life::Id, d: CausalDelta| {
-                let what = match d.kind() {
-                    DeltaKind::Births => What::ChildBorn,
-                    DeltaKind::Deaths => What::Died,
-                    DeltaKind::Crimes => What::Stole,
-                    DeltaKind::Marriages => What::Married,
-                    DeltaKind::MigrationOut => What::MovedAway,
-                    DeltaKind::MigrationIn => What::MovedHere,
-                    DeltaKind::WageShift => What::PaysMore,
-                    DeltaKind::FoodHarvest => {
-                        if d.pop_delta() >= 0 {
-                            What::FoodCheap
-                        } else {
-                            What::FoodDear
-                        }
-                    }
-                };
-                let n = if d.money_delta() != 0 {
-                    d.money_delta()
-                } else {
-                    i64::from(d.pop_delta())
-                };
-                w.note(what, anchor, None, None, 0, n);
+                replay_causal_delta(w, anchor, d);
             };
 
             let w = if let Some(snap) = self.snapshots.remove(&q) {
@@ -1337,6 +1559,7 @@ impl TwoTierCity {
                     .filter(|&&id| w.beings[id as usize].alive && w.is_person(id))
                     .count() as u64;
 
+                reconcile_elapsed_aging(&mut w, snap_day, s.day_stamp);
                 if snap_living != s.living {
                     set_world_living(&mut w, s.living as usize);
                 }
@@ -1476,6 +1699,7 @@ impl TwoTierCity {
             expected_money_cents: self.expected_money_cents,
             money_err_cents,
             total_births: self.total_births,
+            total_newcomers: 0,
             total_deaths: self.total_deaths,
             ledger_balanced,
         }
@@ -2023,5 +2247,74 @@ mod tests {
         let w = city.visit_quarter(q);
         let food = w.markets.first().map(|m| m.food);
         assert_eq!(food, Some(123.0), "snapshot revisit must restore updated s.food_units");
+    }
+
+    #[test]
+    fn snapshot_revisit_after_tier1_year_advances_ages_and_retires_citizens() {
+        let mut city = TwoTierCity::with_population(42, 6_000, 300, 2);
+        let q = 7usize;
+        let mut expected_ages = Vec::new();
+        let mut tracked_retirees = Vec::new();
+        {
+            let w = city.visit_quarter(q);
+            let alive: Vec<_> = w
+                .people
+                .iter()
+                .copied()
+                .filter(|&id| w.beings[id as usize].alive && w.is_person(id))
+                .collect();
+            for &id in &alive {
+                if let Some(j) = w.who(id).job {
+                    let p = w.who_mut(id);
+                    p.age = 64;
+                    p.pension = false;
+                    tracked_retirees.push((id, j as usize));
+                } else {
+                    w.who_mut(id).age = 59;
+                }
+                expected_ages.push((id, w.who(id).age));
+            }
+            assert!(!tracked_retirees.is_empty());
+        }
+        city.unvisit_quarter(q);
+        for _ in 0..COHORT_YEAR_DAYS {
+            city.step_day_background(2);
+        }
+        let mut aged_59_survivors = 0usize;
+        let mut retired_survivors = 0usize;
+        {
+            let w = city.visit_quarter(q);
+            for &(id, age0) in &expected_ages {
+                if (id as usize) < w.beings.len()
+                    && w.beings[id as usize].alive
+                    && w.is_person(id)
+                {
+                    assert_eq!(w.who(id).age, age0 + 1);
+                    if age0 == 59 {
+                        aged_59_survivors += 1;
+                    }
+                }
+            }
+            for &(id, job_idx) in &tracked_retirees {
+                if (id as usize) < w.beings.len()
+                    && w.beings[id as usize].alive
+                    && w.is_person(id)
+                {
+                    assert!(w.who(id).pension);
+                    assert_eq!(w.who(id).job, None);
+                    assert_eq!(w.jobs[job_idx].holder, None);
+                    retired_survivors += 1;
+                }
+            }
+        }
+        assert!(aged_59_survivors > 0);
+        assert!(retired_survivors > 0);
+        city.unvisit_quarter(q);
+        let summary = city.summary(q);
+        assert!(
+            summary.age_buckets[4] >= (aged_59_survivors + retired_survivors) as u32,
+            "summary buckets reverted to stale ages: {:?}",
+            summary.age_buckets
+        );
     }
 }

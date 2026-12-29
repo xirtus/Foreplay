@@ -263,6 +263,50 @@ impl RoutineTemplate8 {
         }
     }
 
+    /// Compiles a routine from a [`Job`] with a 30-minute commute lead before
+    /// shift start so macro wakes leave enough time to arrive on schedule
+    /// without a redundant pre-shift morning micro-wake.
+    #[inline]
+    pub const fn from_job_with_lead(job: &Job) -> Self {
+        let night = job.start >= 19 || job.start < 5;
+        let shift_lead_h = job.start as f64 - 0.5;
+        let wake_h = shift_lead_h;
+        // When `job.start == 0`, the 30-minute lead wraps to 23:30 on the preceding weekday.
+        let days = if job.start == 0 {
+            (((job.days & 0x7f) >> 1) | ((job.days & 1) << 6)) & 0x7f
+        } else {
+            job.days & 0x7f
+        };
+        let lunch_h = ((job.start + job.hours / 2) % 24) as f64;
+        let evening_h = ((job.start + job.hours) % 24) as f64;
+        let sleep_h = if night {
+            ((job.start + job.hours + 2) % 24) as f64
+        } else {
+            ((job.start + 15) % 24) as f64
+        };
+        if night {
+            Self::night_worker(
+                wake_h,
+                shift_lead_h,
+                job.hours as f64,
+                lunch_h,
+                evening_h,
+                sleep_h,
+                days,
+            )
+        } else {
+            Self::worker(
+                wake_h,
+                shift_lead_h,
+                job.hours as f64,
+                lunch_h,
+                evening_h,
+                sleep_h,
+                days,
+            )
+        }
+    }
+
     #[inline]
     pub const fn kind(self) -> CitizenKind {
         CitizenKind::from_bits(self.kind_and_flags)
@@ -388,6 +432,16 @@ impl RoutineTemplate8 {
         } else {
             slot >= self.sleep_slot_u8 || slot < self.wake_min_u8
         }
+    }
+
+    /// Next scheduled morning/post-shift wake timestamp strictly after `now_s`.
+    #[inline]
+    pub fn next_wake_transition(self, now_s: f64) -> f64 {
+        let day_f = (now_s / DAY_F64).floor();
+        let tod_s = now_s - day_f * DAY_F64;
+        let today = forward_delta_s(self.wake_min_u8, tod_s, true);
+        let tomorrow = tomorrow_delta_s(self.wake_min_u8, tod_s, true);
+        now_s + today.min(tomorrow)
     }
 }
 
