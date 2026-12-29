@@ -3449,7 +3449,7 @@ mod tests {
         let mut env = SocietyWorldEnv {
             hour_of_day: 23.99972152709961_f32,
             day: 5,
-            season: AiSeason::Spring,
+            season: Season::Spring,
             weather_shelter_required: false,
             hours_per_tick: 1.0_f32 / 3600.0_f32,
         };
@@ -3461,7 +3461,7 @@ mod tests {
         let mut max_env = SocietyWorldEnv {
             hour_of_day: 23.99972152709961_f32,
             day: u32::MAX,
-            season: AiSeason::Winter,
+            season: Season::Winter,
             weather_shelter_required: false,
             hours_per_tick: 1.0_f32 / 3600.0_f32,
         };
