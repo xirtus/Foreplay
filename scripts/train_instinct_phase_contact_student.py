@@ -993,6 +993,8 @@ def build_whole_subject_aux_splits(
         rec0, _, _ = assigned[0]
         assigned[0] = (rec0, "train", "train")
 
+    va_spans: list[dict[str, Any]] = []
+    va_cursor = 0
     for rec, split, reason in assigned:
         take_key = (rec.dataset, rec.subject_id, rec.take_id)
         subj_key = (rec.dataset, rec.subject_id)
@@ -1006,11 +1008,20 @@ def build_whole_subject_aux_splits(
             va_X.extend((rec.X, xm)); va_Y.extend((rec.Y, ym))
             va_A.extend((rec.AUX, am)); va_C.extend((rec.CONF, cm))
             va_S.extend((rec.S, sm)); va_hn.extend((hn, hn))
+            n_added = int(len(rec.X) * 2)
+            va_spans.append({
+                "dataset": rec.dataset,
+                "subject_id": rec.subject_id,
+                "take_id": rec.take_id,
+                "start": va_cursor,
+                "end": va_cursor + n_added,
+            })
+            va_cursor += n_added
             va_takes.add(take_key); va_subjs.add(subj_key)
             if reason == "subject_holdout":
                 va_subj_holdout.add(subj_key)
             ds_stat["val_takes"] += 1
-            ds_stat["val_frames"] += int(len(rec.X) * 2)
+            ds_stat["val_frames"] += n_added
         else:
             tr_X.extend((rec.X, xm)); tr_Y.extend((rec.Y, ym))
             tr_A.extend((rec.AUX, am)); tr_C.extend((rec.CONF, cm))
@@ -1036,6 +1047,7 @@ def build_whole_subject_aux_splits(
         "zero_take_overlap": True,
         "zero_heldout_subject_overlap": True,
         "per_dataset": per_ds,
+        "val_spans": va_spans,
     }
     return (
         (
@@ -1186,19 +1198,35 @@ def parse_aistpp_motions_zip_aux(motions_zip: Path, cap: int = 450) -> tuple[lis
     return recs, ok
 
 
-def parse_beat2_all_aux(beat_dir: Path, body_cap: int = 300) -> tuple[list[TakeAuxRecord], int]:
+def parse_beat2_all_aux(
+    beat_dir: Path,
+    body_cap: int = 300,
+    *,
+    style_coverage_out: dict[str, Any] | None = None,
+) -> tuple[list[TakeAuxRecord], int]:
     validate_heap1_dataset("BEAT2")
     recs: list[TakeAuxRecord] = []
-    ok = 0
+    ok = fail = clips_with_style = 0
+    detected_keys: set[str] = set()
+    sample_keys: set[str] = set()
     for p in sorted(beat_dir.glob("*.npz")):
         try:
             d = np.load(p, allow_pickle=True)
+            keys_here = list(getattr(d, "files", ()))
+            if len(sample_keys) < 32:
+                sample_keys.update(keys_here)
+            meta_hits = [k for k in keys_here if k.lower() in s5.BEAT2_STYLE_META_KEYS]
+            if meta_hits:
+                clips_with_style += 1
+                detected_keys.update(meta_hits)
             poses = d["poses"].astype(np.float32)
             trans = d["trans"].astype(np.float32)
         except Exception:
+            fail += 1
             continue
         t_raw = min(poses.shape[0], trans.shape[0])
         if t_raw < 4 or poses.shape[1] < 66:
+            fail += 1
             continue
         bi = np.arange(0, min(t_raw, body_cap))
         X, Y, aux, conf = smpl_poses_to_instinct_aux(poses[bi, :66], trans[bi])
@@ -1211,7 +1239,13 @@ def parse_beat2_all_aux(beat_dir: Path, body_cap: int = 300) -> tuple[list[TakeA
                 np.zeros((len(X), STYLE_DIM), dtype=np.float16),
             ))
             ok += 1
-    print(f"[BEAT2] {ok} body takes | frames={sum(len(r.X) for r in recs):,}", flush=True)
+        else:
+            fail += 1
+    cov = s5.summarize_beat2_style_coverage(ok, clips_with_style, detected_keys, sample_keys)
+    cov["clips_failed"] = fail
+    if style_coverage_out is not None:
+        style_coverage_out.update(cov)
+    print(f"[BEAT2] {ok} body takes / {fail} skip | frames={sum(len(r.X) for r in recs):,}", flush=True)
     return recs, ok
 
 
@@ -1275,13 +1309,20 @@ def evaluate_aux_metrics_np(
     conf_val: Any,
     layers_f32: list[tuple[Any, Any]],
     adapters_f32: list[tuple[Any, Any, Any]],
-    max_samples: int = 2048,
+    max_samples: int = 4096,
+    val_sources: Any = None,
+    val_indices: list[int] | None = None,
 ) -> dict[str, Any]:
     """Measure phase angle error and foot-contact accuracy/F1 on the fused 136-dim head."""
-    n = min(len(x_norm_val), max_samples)
-    xs = np.asarray(x_norm_val[:n], dtype=np.float32)
-    at = np.asarray(aux_val[:n], dtype=np.float32)
-    cf = np.asarray(conf_val[:n], dtype=np.float32)
+    if val_indices is None:
+        val_indices, cov = s5.build_stratified_val_indices(len(x_norm_val), val_sources, max_samples=max_samples)
+    else:
+        cov = None
+    idx_arr = np.asarray(val_indices, dtype=np.int64)
+    n = int(len(idx_arr))
+    xs = np.asarray(x_norm_val[idx_arr], dtype=np.float32)
+    at = np.asarray(aux_val[idx_arr], dtype=np.float32)
+    cf = np.asarray(conf_val[idx_arr], dtype=np.float32)
     sb = np.zeros((n, STYLE_DIM), dtype=np.float32)
     pred = s5.forward_film_np(xs, sb, layers_f32, adapters_f32)[:, INSTINCT_POSE_OUT:]
 
@@ -1301,13 +1342,18 @@ def evaluate_aux_metrics_np(
     fp = float(np.sum((c_hat == 1.0) & (c_tgt == 0.0)))
     fn = float(np.sum((c_hat == 0.0) & (c_tgt == 1.0)))
     f1 = (2.0 * tp) / max(2.0 * tp + fp + fn, 1e-6)
-    return {
+    out = {
+        "n_samples": n,
         "phase_active_frames": int(np.sum(active)),
         "phase_mean_deg": round(phase_mean_deg, 4),
         "phase_raw_norm_mean": round(float(np.mean(p_norm)), 4),
         "contact_accuracy": round(acc, 4),
         "contact_f1": round(f1, 4),
     }
+    if cov is not None:
+        out["n_sources_covered"] = cov["n_sources_covered"]
+        out["source_counts"] = cov["source_counts"]
+    return out
 
 
 def export_dual_fpinst04_and_fpinst03(
@@ -1325,18 +1371,34 @@ def export_dual_fpinst04_and_fpinst03(
     report: dict[str, Any],
     sources_prefix: str,
     write_fpinst01: bool = True,
+    val_sources: Any = None,
+    max_eval_samples: int = 4096,
 ) -> tuple[Path, Path, Path, Path | None]:
     """Export FPINST04 (136-dim fused) + backward-compatible FPINST03 (132-dim pose) + JSON report."""
     out_dir.mkdir(parents=True, exist_ok=True)
     pose_sizes = list(sizes_fused[:-1]) + [INSTINCT_POSE_OUT]
     layers_pose_f32 = slice_fused_layers_to_pose(layers_fused_f32)
 
+    if val_sources is None and isinstance(report.get("split"), dict) and report["split"].get("val_spans"):
+        val_sources = s5.expand_val_spans_labels(report["split"]["val_spans"], len(xva_norm_np))
+    val_idx, val_cov = s5.build_stratified_val_indices(
+        len(xva_norm_np), val_sources, max_samples=max_eval_samples,
+    )
+    print(
+        f"[VAL-EVAL] strategy={val_cov['strategy']} n_samples={val_cov['n_samples']}/{val_cov['n_total']} "
+        f"n_sources_covered={val_cov['n_sources_covered']}/{val_cov['n_sources_total']} "
+        f"counts={val_cov['source_counts']}",
+        flush=True,
+    )
+
     preset_metrics, _ = s5.evaluate_preset_precision_matrix_np(
-        xva_norm_np, yva_pose_np, layers_pose_f32, adapters_f32, clip_pct=None,
+        xva_norm_np, yva_pose_np, layers_pose_f32, adapters_f32, clip_pct=None, val_indices=val_idx,
     )
     aux_metrics = evaluate_aux_metrics_np(
-        xva_norm_np, ava_np, cva_np, layers_fused_f32, adapters_f32,
+        xva_norm_np, ava_np, cva_np, layers_fused_f32, adapters_f32, val_indices=val_idx,
     )
+    aux_metrics["n_sources_covered"] = val_cov["n_sources_covered"]
+    aux_metrics["source_counts"] = val_cov["source_counts"]
     row_i8_stats_pairs: list[tuple[list[float], list[float]]] = []
     quant_summary: dict[str, Any] = {}
     for li, (w, _) in enumerate(layers_fused_f32):
@@ -1398,6 +1460,7 @@ def export_dual_fpinst04_and_fpinst03(
         "fpinst01_bytes": f1_bytes_len,
         "fpinst01_sha256": f1_sha,
         "aux_metrics": aux_metrics,
+        "val_eval_coverage": val_cov,
         "quant_weight_stats_fused": quant_summary,
         "preset_precision_errors_deg": preset_metrics,
         "worst_i8_vs_f32_max_deg": round(max(m["i8_qat_vs_f32"]["max_deg"] for m in preset_metrics.values()), 4),
@@ -1651,6 +1714,50 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
     assert s5.select_amp_config(_MockTorch((7, 5), False), "cpu") == ("f32", False, (0, 0))
     print("[PASS] sm_75 precision guard (T4->fp16+GradScaler, A100->bf16, CPU->f32)", flush=True)
 
+    # 4b. Stratified multi-corpus val sampling, checkpoint save/resume, & fail-loud corpus guard.
+    import pickle
+    mock_labels = ["100STYLE"] * 800 + ["BEAT2"] * 400 + ["AIST++"] * 20
+    assert set(mock_labels[:60]) == {"100STYLE"}
+    s_idx, s_cov = s5.build_stratified_val_indices(len(mock_labels), mock_labels, max_samples=60)
+    assert len(s_idx) == 60 and s_cov["n_sources_covered"] == 3
+    assert s_cov["source_counts"] == {"100STYLE": 20, "AIST++": 20, "BEAT2": 20}
+    with tempfile.TemporaryDirectory(prefix="instinct_fp04_ckpt_") as ctd:
+        cp = Path(ctd) / "student_latest_state.pt"
+        bp = Path(ctd) / "student_best_state.pt"
+        s5.atomic_save_checkpoint(
+            bp,
+            {"epoch": 1, "state_dict": {"fc3": [1.0]}, "best_val_loss": 0.55, "best_epoch": 1},
+            save_fn=lambda obj, p: p.write_bytes(pickle.dumps(obj)),
+        )
+        s5.atomic_save_checkpoint(
+            cp,
+            {"epoch": 1, "state_dict": {"fc3": [1.0]}, "optimizer_state": {"step": 1}, "best_val_loss": 0.55, "best_epoch": 1},
+            save_fn=lambda obj, p: p.write_bytes(pickle.dumps(obj)),
+        )
+        loaded = s5.load_checkpoint_for_resume(cp, load_fn=lambda p: pickle.loads(p.read_bytes()))
+        assert int(loaded["epoch"]) + 1 == 2 and abs(float(loaded["best_val_loss"]) - 0.55) < 1e-9
+        assert not cp.with_name(cp.name + ".tmp").exists()
+        s5.atomic_save_checkpoint(
+            cp,
+            {"epoch": 2, "state_dict": {"fc3": [2.0]}, "optimizer_state": {"step": 2}, "best_val_loss": 0.41, "best_epoch": 2},
+            save_fn=lambda obj, p: p.write_bytes(pickle.dumps(obj)),
+        )
+        loaded2 = s5.load_checkpoint_for_resume(cp, load_fn=lambda p: pickle.loads(p.read_bytes()))
+        assert loaded2["epoch"] == 2 and abs(float(loaded2["best_val_loss"]) - 0.41) < 1e-9
+    _assert_raises(
+        RuntimeError,
+        lambda: s5.validate_corpus_manifest({"100STYLE": {"takes": 0, "frames": 0}, "CMU": {"takes": 0, "frames": 0}}),
+        "empty total frames",
+    )
+    _assert_raises(
+        RuntimeError,
+        lambda: s5.validate_corpus_manifest({"100STYLE": {"takes": 0, "frames": 0}, "CMU": {"takes": 3, "frames": 300}}),
+        "missing required corpus",
+    )
+    beat_cov = s5.summarize_beat2_style_coverage(5, 0, set(), {"poses", "trans"})
+    assert beat_cov["has_real_style_labels"] is False
+    print(f"[PASS] stratified val ({s_cov['n_sources_covered']}/3 corpora) + checkpoint ep1->ep2 + fail-loud corpus/BEAT2 guards", flush=True)
+
     # 5. Optional NumPy / PyTorch checks when installed.
     mode = "stdlib"
     if np is not None:
@@ -1764,6 +1871,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--val-subject-frac", type=float, default=0.08)
     parser.add_argument("--val-take-frac", type=float, default=0.04)
     parser.add_argument("--lr", type=float, default=1.5e-3)
+    parser.add_argument("--val-every", type=int, default=1, help="Evaluate validation loss every N epochs (always evals ep 1, qat_start, final)")
+    parser.add_argument("--resume", type=Path, default=None, help="Resume training from a saved *_latest_state.pt checkpoint")
+    parser.add_argument("--allow-partial-corpora", action="store_true", help="Allow missing required corpora/BEAT2 below min_clips with warning banner")
     parser.add_argument("--dry-run-unit-test", action="store_true")
     parser.add_argument("--force", action="store_true")
     return parser.parse_args(argv)
@@ -1801,10 +1911,13 @@ def main(argv: list[str] | None = None) -> int:
     for d in (work, out, beat_dir, accad_dir, g1_dir, aist_dir):
         d.mkdir(parents=True, exist_ok=True)
 
+    if args.val_every < 1:
+        raise ValueError(f"--val-every must be >= 1, got {args.val_every}")
+
     f4_out = out / f"{args.stem}.fpinst04"
     f3_out = out / f"{args.stem}.fpinst03"
     rep_out = out / f"{args.stem}_report.json"
-    if (not args.force) and f4_out.exists() and f3_out.exists() and rep_out.exists():
+    if (not args.force) and (args.resume is None) and f4_out.exists() and f3_out.exists() and rep_out.exists():
         print(f"[cached] {f4_out} ({f4_out.stat().st_size / 1e6:.2f} MB)", flush=True)
         return 0
 
@@ -1814,7 +1927,11 @@ def main(argv: list[str] | None = None) -> int:
     s5.download_file_resumable("https://zenodo.org/records/8127870/files/100STYLE.zip", style_zip, "100STYLE (CC BY 4.0)", min_bytes=10_000_000, expect_zip=True)
     s5.download_file_resumable("https://github.com/una-dinosauria/cmu-mocap/archive/refs/heads/master.zip", cmu_zip, "CMU MoCap (Unrestricted)", min_bytes=10_000_000, expect_zip=True)
     cmu_index, cmu_index_src = s5.load_cmu_index(cmu_zip)
-    _, beat_lang_counts = s5.download_beat2_all_langs(beat_dir, max_per_speaker=args.max_per_speaker)
+    beat_dl_stats: dict[str, Any] = {}
+    beat_min_clips = 0 if args.allow_partial_corpora else 10
+    _, beat_lang_counts = s5.download_beat2_all_langs(
+        beat_dir, max_per_speaker=args.max_per_speaker, min_clips=beat_min_clips, stats_out=beat_dl_stats,
+    )
     accad_f_zip = accad_dir / "Female1_bvh.zip"
     accad_m_zip = accad_dir / "Male1_bvh.zip"
     s5.download_file_resumable("https://accad.osu.edu/sites/accad.osu.edu/files/Female1_bvh.zip", accad_f_zip, "ACCAD Female1", min_bytes=100_000, expect_zip=True, required=False)
@@ -1826,11 +1943,26 @@ def main(argv: list[str] | None = None) -> int:
     # 2. Parse corpora with self-supervised foot contact + leg-swing phase labels.
     r1, ok1 = parse_zip_corpus_aux(style_zip, "100STYLE", cap=750)
     r2, ok2 = parse_zip_corpus_aux(cmu_zip, "CMU", cmu_index=cmu_index, cap=750)
-    r3, ok3 = parse_beat2_all_aux(beat_dir, body_cap=300)
+    beat_style_cov: dict[str, Any] = {}
+    r3, ok3 = parse_beat2_all_aux(beat_dir, body_cap=300, style_coverage_out=beat_style_cov)
     r4f, ok4f = parse_zip_corpus_aux(accad_f_zip, "ACCAD_F1", cap=750)
     r4m, ok4m = parse_zip_corpus_aux(accad_m_zip, "ACCAD_M1", cap=750)
     r5, ok5 = parse_bvh_file_list_aux(g1_bvhs, "g1-moves", cap=900)
     r6, ok6 = parse_aistpp_motions_zip_aux(aist_motions_zip, cap=450)
+    corpus_manifest = s5.validate_corpus_manifest(
+        {
+            "100STYLE": {"takes": ok1, "frames": sum(len(r.X) for r in r1)},
+            "CMU": {"takes": ok2, "frames": sum(len(r.X) for r in r2)},
+            "BEAT2": {"takes": ok3, "frames": sum(len(r.X) for r in r3)},
+            "ACCAD_F1": {"takes": ok4f, "frames": sum(len(r.X) for r in r4f)},
+            "ACCAD_M1": {"takes": ok4m, "frames": sum(len(r.X) for r in r4m)},
+            "g1-moves": {"takes": ok5, "frames": sum(len(r.X) for r in r5)},
+            "AIST++": {"takes": ok6, "frames": sum(len(r.X) for r in r6)},
+        },
+        required_corpora=("100STYLE", "CMU"),
+        allow_partial=args.allow_partial_corpora,
+    )
+    print(f"[CORPUS-MANIFEST] total_takes={corpus_manifest['total_takes']} total_frames={corpus_manifest['total_frames']:,} partial_warn={corpus_manifest['partial_corpora_warning']}", flush=True)
     all_recs = r1 + r2 + r3 + r4f + r4m + r5 + r6
     del r1, r2, r3, r4f, r4m, r5, r6
     gc.collect()
@@ -1847,8 +1979,18 @@ def main(argv: list[str] | None = None) -> int:
     pair_tr_np = np.flatnonzero(hn_tr)
     pair_va_np = np.flatnonzero(hn_va)
     n_tr, n_va = len(Xtr_np), len(Xva_np)
+    val_sources_list = s5.expand_val_spans_labels(split_meta["val_spans"], n_va)
+    val_pair_sources = [val_sources_list[int(i)] for i in pair_va_np]
+    val_pair_sel, val_pair_cov = s5.build_stratified_val_indices(len(pair_va_np), val_pair_sources, max_samples=4096)
+    pair_va_eval_np = pair_va_np[np.asarray(val_pair_sel, dtype=np.int64)] if val_pair_sel else pair_va_np
     est_gb = ((n_tr + n_va) * (INSTINCT_IN + INSTINCT_FUSED_OUT + 1 + STYLE_DIM) * 4) / 1e9
     data_dev = device if (device == "cuda" and est_gb < max(2.0, vram_gb * 0.42)) else "cpu"
+    print(
+        f"[SPLIT] zero-leak whole-subject/take: tr={n_tr:,} va={n_va:,} "
+        f"val_eval_pairs={len(pair_va_eval_np):,} sources={val_pair_cov['n_sources_covered']}/{val_pair_cov['n_sources_total']} "
+        f"est={est_gb:.2f}GB -> {data_dev}",
+        flush=True,
+    )
 
     Xtr = torch.from_numpy(Xtr_np.astype(np.float32)).to(data_dev)
     Ytr = torch.from_numpy(Ytr_np.astype(np.float32)).to(data_dev)
@@ -1856,7 +1998,12 @@ def main(argv: list[str] | None = None) -> int:
     Ctr = torch.from_numpy(Ctr_np.astype(np.float32)).to(data_dev)
     Str = torch.from_numpy(Str_np.astype(np.float32)).to(data_dev)
     Xva = torch.from_numpy(Xva_np.astype(np.float32)).to(data_dev)
+    Yva = torch.from_numpy(Yva_np.astype(np.float32)).to(data_dev)
+    Ava = torch.from_numpy(Ava_np.astype(np.float32)).to(data_dev)
+    Cva = torch.from_numpy(Cva_np.astype(np.float32)).to(data_dev)
+    Sva = torch.from_numpy(Sva_np.astype(np.float32)).to(data_dev)
     pair_tr = torch.from_numpy(pair_tr_np.astype(np.int64)).to(data_dev)
+    pair_va_eval = torch.from_numpy(pair_va_eval_np.astype(np.int64)).to(data_dev)
     del Xtr_np, Ytr_np, Atr_np, Ctr_np, Str_np, hn_tr, Xva_np, Sva_np, hn_va
     gc.collect()
 
@@ -1909,8 +2056,70 @@ def main(argv: list[str] | None = None) -> int:
         )
         return total, mse, phase_loss, contact_loss
 
+    best_ckpt_path = out / f"{args.stem}_best_state.pt"
+    latest_ckpt_path = out / f"{args.stem}_latest_state.pt"
+    start_epoch = 1
+    best_val_loss = float("inf")
+    best_epoch = 0
+    val_history: list[dict[str, Any]] = []
+
+    if args.resume is not None:
+        ckpt = s5.load_checkpoint_for_resume(args.resume)
+        net.load_state_dict(ckpt["state_dict"])
+        if "ema_shadow" in ckpt:
+            ema.shadow = {k: v.to(device).float() for k, v in ckpt["ema_shadow"].items()}
+            ema.step = int(ckpt.get("ema_step", 0))
+        if "optimizer_state" in ckpt:
+            opt.load_state_dict(ckpt["optimizer_state"])
+        if use_scaler and ckpt.get("scaler_state") is not None:
+            scaler.load_state_dict(ckpt["scaler_state"])
+        start_epoch = int(ckpt["epoch"]) + 1
+        best_val_loss = float(ckpt["best_val_loss"])
+        best_epoch = int(ckpt.get("best_epoch", 0))
+        val_history = list(ckpt.get("val_history", []))
+        print(
+            f"[RESUME] loaded {args.resume}: start_epoch={start_epoch}/{args.epochs} "
+            f"best_val_loss={best_val_loss:.6f} (ep {best_epoch})",
+            flush=True,
+        )
+
+    def eval_val_loss(model_eval: Any) -> tuple[float, float, float, float]:
+        model_eval.eval()
+        tot_l = tot_m = tot_p = tot_c = 0.0
+        n_val_b = 0
+        with torch.no_grad():
+            for vi in range(0, len(pair_va_eval), bs_pairs):
+                pv = pair_va_eval[vi:vi + bs_pairs]
+                if len(pv) == 0:
+                    continue
+                xv = Xva[pv].to(device, non_blocking=True)
+                xv1 = Xva[pv + 1].to(device, non_blocking=True)
+                yv = Yva[pv].to(device, non_blocking=True)
+                yv1 = Yva[pv + 1].to(device, non_blocking=True)
+                av = Ava[pv].to(device, non_blocking=True)
+                av1 = Ava[pv + 1].to(device, non_blocking=True)
+                cv = Cva[pv].to(device, non_blocking=True)
+                cv1 = Cva[pv + 1].to(device, non_blocking=True)
+                sv = Sva[pv].to(device, non_blocking=True)
+                with torch.amp.autocast("cuda", enabled=(device == "cuda"), dtype=amp_dtype):
+                    pr_v = model_eval(torch.cat([xv, xv1], dim=0), torch.cat([sv, sv], dim=0))
+                    vl, vm, vp, vc = fused_pose_aux_loss(
+                        pr_v,
+                        torch.cat([yv, yv1], dim=0),
+                        torch.cat([av, av1], dim=0),
+                        torch.cat([cv, cv1], dim=0),
+                    )
+                w_b = float(len(pv))
+                tot_l += float(vl.item()) * w_b
+                tot_m += float(vm.item()) * w_b
+                tot_p += float(vp.item()) * w_b
+                tot_c += float(vc.item()) * w_b
+                n_val_b += len(pv)
+        denom = max(n_val_b, 1)
+        return tot_l / denom, tot_m / denom, tot_p / denom, tot_c / denom
+
     t0 = time.time()
-    for ep in range(1, args.epochs + 1):
+    for ep in range(start_epoch, args.epochs + 1):
         qat_active = ep >= args.qat_start_epoch
         net.set_qat(qat_active)
         if ep <= warmup_ep:
@@ -1992,16 +2201,71 @@ def main(argv: list[str] | None = None) -> int:
             tot_ct += ct_t.item()
             nb += 1
 
-        if ep in (1, args.qat_start_epoch, 50, 100, args.epochs):
+        val_msg = ""
+        if s5.should_run_val_epoch(ep, args.epochs, args.val_every, qat_start_epoch=args.qat_start_epoch):
+            ema.copy_into(ema_net)
+            ema_net.set_qat(qat_active)
+            val_loss, val_mse, val_ph, val_ct = eval_val_loss(ema_net)
+            is_best = val_loss < best_val_loss
+            if is_best:
+                best_val_loss = val_loss
+                best_epoch = ep
+                s5.atomic_save_checkpoint(
+                    best_ckpt_path,
+                    {
+                        "epoch": ep,
+                        "state_dict": {k: v.detach().cpu() for k, v in ema_net.state_dict().items()},
+                        "mean": mean_t.detach().cpu(),
+                        "scale": scale_t.detach().cpu(),
+                        "best_val_loss": best_val_loss,
+                        "best_epoch": best_epoch,
+                        "val_mse": val_mse,
+                        "val_phase": val_ph,
+                        "val_contact": val_ct,
+                    },
+                )
+            val_history.append({
+                "epoch": ep,
+                "val_loss": round(val_loss, 6),
+                "val_mse": round(val_mse, 6),
+                "val_phase": round(val_ph, 6),
+                "val_contact": round(val_ct, 6),
+                "best": is_best,
+            })
+            val_msg = f" | val={val_loss:.5f} val_mse={val_mse:.5f} v_ph={val_ph:.5f} v_ct={val_ct:.5f}{'*' if is_best else ''}"
+
+        s5.atomic_save_checkpoint(
+            latest_ckpt_path,
+            {
+                "epoch": ep,
+                "state_dict": {k: v.detach().cpu() for k, v in net.state_dict().items()},
+                "ema_shadow": {k: v.detach().cpu() for k, v in ema.shadow.items()},
+                "ema_step": ema.step,
+                "optimizer_state": opt.state_dict(),
+                "scaler_state": scaler.state_dict() if use_scaler else None,
+                "mean": mean_t.detach().cpu(),
+                "scale": scale_t.detach().cpu(),
+                "best_val_loss": best_val_loss,
+                "best_epoch": best_epoch,
+                "val_history": val_history,
+            },
+        )
+
+        if ep in (1, args.qat_start_epoch, 50, 100, args.epochs) or val_msg.endswith("*"):
             print(
                 f"[FPINST04] Ep {ep:03d}/{args.epochs} | qat={qat_active} | lr={lr_cur:.2e} | "
                 f"t={time.time() - t0:6.1f}s | pose_mse={tot_mse / max(nb, 1):.5f} "
-                f"phase={tot_ph / max(nb, 1):.5f} contact={tot_ct / max(nb, 1):.5f}",
+                f"phase={tot_ph / max(nb, 1):.5f} contact={tot_ct / max(nb, 1):.5f}{val_msg}",
                 flush=True,
             )
 
     # 5. Dual Export: FPINST04 (136) + backward-compatible FPINST03 (132) + JSON report.
-    ema.copy_into(ema_net)
+    if best_ckpt_path.is_file():
+        best_ckpt = s5.load_checkpoint_for_resume(best_ckpt_path)
+        ema_net.load_state_dict(best_ckpt["state_dict"])
+        print(f"[EXPORT] loaded best checkpoint ep={best_ckpt.get('best_epoch')} val_loss={best_ckpt.get('best_val_loss'):.6f}", flush=True)
+    else:
+        ema.copy_into(ema_net)
     ema_net.apply_percentile_clip_()
     ema_net.eval()
     mc = ema_net.cpu()
@@ -2027,6 +2291,10 @@ def main(argv: list[str] | None = None) -> int:
         "amp_dtype": str(amp_dtype),
         "use_grad_scaler": use_scaler,
         "epochs": args.epochs,
+        "val_every": args.val_every,
+        "best_epoch": best_epoch,
+        "best_val_loss": round(best_val_loss, 6) if math.isfinite(best_val_loss) else None,
+        "val_history": val_history,
         "qat_start_epoch": args.qat_start_epoch,
         "clip_pct": args.clip_pct,
         "ema_decay": args.ema_decay,
@@ -2039,6 +2307,9 @@ def main(argv: list[str] | None = None) -> int:
         "train_pairs": int(len(pair_tr)),
         "val_pairs": int(len(pair_va_np)),
         "split": split_meta,
+        "corpus_manifest": corpus_manifest,
+        "beat2_download": beat_dl_stats,
+        "beat2_style_coverage": beat_style_cov,
         "allowlist": sorted(HEAP1_ALLOWED_DATASETS),
         "licenses": s5.OPEN_LICENSES,
         "excluded_datasets": s5.EXCLUDED_DATASETS,
@@ -2055,11 +2326,11 @@ def main(argv: list[str] | None = None) -> int:
     f4_path, f3_path, rep_path, f1_path = export_dual_fpinst04_and_fpinst03(
         out, args.stem, sizes_fused, mean_np, scale_np, layers_fused_f32, adapters_f32,
         Xva.detach().cpu().numpy(), Yva_np.astype(np.float32), Ava_np.astype(np.float32), Cva_np.astype(np.float32),
-        report, sources_prefix,
+        report, sources_prefix, val_sources=val_sources_list,
     )
-    torch.save(
-        {"state_dict": mc.state_dict(), "mean": mean_t.detach().cpu(), "scale": scale_t.detach().cpu()},
+    s5.atomic_save_checkpoint(
         out / f"{args.stem}_state.pt",
+        {"state_dict": mc.state_dict(), "mean": mean_t.detach().cpu(), "scale": scale_t.detach().cpu(), "best_epoch": best_epoch, "best_val_loss": best_val_loss},
     )
     print(
         f"[DONE] fpinst04={f4_path} fpinst03={f3_path} fpinst01={f1_path} report={rep_path} | "
