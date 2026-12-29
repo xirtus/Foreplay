@@ -119,13 +119,15 @@ impl IslandStart {
             None => Renderer::offscreen_device()?,
         };
         let materials = Materials::for_layout(&layout, Some(materials));
-        let (assets, prepared) = std::thread::scope(|s| {
+        let (assets, (prepared, materials)) = std::thread::scope(|s| {
             let shaders = std::thread::Builder::new()
                 .name("island-pipelines".into())
                 .stack_size(8 << 20)
                 .spawn_scoped(s, || {
                     active()?;
-                    Ok(IslandPipelines::compile_for_view(&device, &queue, &layout, Some(view)))
+                    let pipelines = IslandPipelines::compile_for_view(&device, &queue, &layout, Some(view));
+                    let textures = materials.upload(&device, &queue, &active)?;
+                    Ok((pipelines, textures))
                 })
                 .map_err(|e| format!("pipeline worker: {e}"))?;
             join_stage(shaders, "pipeline preparation failed", || {

@@ -5,7 +5,8 @@
 use crate::{cave::file, cooked, groundtex, layout::Layout, rocktex, walltex};
 use image::RgbaImage;
 use std::path::Path;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::Duration;
 use wgpu::util::DeviceExt;
 
 type Layers = (Vec<RgbaImage>, Vec<RgbaImage>);
@@ -13,22 +14,26 @@ type Layers = (Vec<RgbaImage>, Vec<RgbaImage>);
 #[derive(Clone, Copy)]
 struct Recipe {
     name: &'static str,
+    source: &'static str,
     size: u32,
     layers: u32,
 }
 
 const ROCK: Recipe = Recipe {
     name: "island-material-rock-",
+    source: env!("FP_ROCK_MATERIAL_COOK_ID"),
     size: rocktex::SIZE,
     layers: rocktex::LAYERS,
 };
 const GROUND: Recipe = Recipe {
     name: "island-material-ground-",
+    source: env!("FP_GROUND_MATERIAL_COOK_ID"),
     size: groundtex::SIZE,
     layers: groundtex::LAYERS,
 };
 const WALL: Recipe = Recipe {
     name: "island-material-wall-",
+    source: env!("FP_WALL_MATERIAL_COOK_ID"),
     size: walltex::SIZE,
     layers: walltex::LAYERS,
 };
@@ -39,15 +44,15 @@ struct Atlas {
     bytes: Vec<u8>,
 }
 
-impl Recipe {
-    fn bytes(self) -> usize {
-        let level = |n| ((self.size >> n) as usize).pow(2);
-        (0..self.size.ilog2() + 1).map(level).sum::<usize>() * self.layers as usize * 4 * 2
-    }
+fn atlas_bytes(size: u32, layers: u32) -> usize {
+    let level = |n| ((size >> n) as usize).pow(2);
+    (0..size.ilog2() + 1).map(level).sum::<usize>() * layers as usize * 4 * 2
+}
 
+impl Recipe {
     fn cook(self, dir: Option<&Path>, make: impl FnOnce() -> Layers) -> Atlas {
-        let key = file::hash(1, env!("FP_MATERIAL_COOK_ID").as_bytes());
-        let len = self.bytes();
+        let key = file::hash(1, self.source.as_bytes());
+        let len = atlas_bytes(self.size, self.layers);
         if let Some(dir) = dir
             && let Some(bytes) = cooked::load(dir, self.name, key, len)
             && bytes.len() == len
@@ -76,19 +81,11 @@ impl Atlas {
     fn pack((albedo, data): Layers) -> Self {
         let size = albedo[0].width();
         let layers = albedo.len() as u32;
-        let mut bytes = Vec::with_capacity(
-            Recipe {
-                name: "",
-                size,
-                layers,
-            }
-            .bytes(),
-        );
-        assert_eq!(albedo.len(), data.len());
+        let mut bytes = Vec::with_capacity(atlas_bytes(size, layers));
         for (images, srgb) in [(albedo, true), (data, false)] {
             for image in images {
                 assert_eq!(image.dimensions(), (size, size));
-                for mip in rocktex::mips(&image, srgb) {
+                for mip in rocktex::mip_chain(image, srgb) {
                     bytes.extend_from_slice(mip.as_raw());
                 }
             }
@@ -134,6 +131,9 @@ impl Atlas {
         ]
     }
 }
+
+/// Albedo and surface data in rock, ground and wall order.
+pub(crate) type MaterialTextures = [[wgpu::Texture; 2]; 3];
 
 /// Starts independently of the terrain. A bounded channel avoids holding
 /// every atlas in the renderer. Dropping the consumer cancels pending cooks.
@@ -197,23 +197,41 @@ impl Materials {
         Self(rx)
     }
 
+    fn next(&self, active: &dyn Fn() -> Result<(), String>) -> Result<Atlas, String> {
+        loop {
+            active()?;
+            match self.0.recv_timeout(Duration::from_millis(40)) {
+                Ok(atlas) => return atlas,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("island material worker stopped".into());
+                }
+            }
+        }
+    }
+
     pub(crate) fn upload(
         self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) -> Result<[[wgpu::Texture; 2]; 3], String> {
+        active: &dyn Fn() -> Result<(), String>,
+    ) -> Result<MaterialTextures, String> {
         let next = |labels| -> Result<_, String> {
-            let atlas = self
-                .0
-                .recv()
-                .map_err(|_| "island material worker stopped")??;
+            let atlas = self.next(active)?;
+            active()?;
             Ok(atlas.upload(device, queue, labels))
         };
-        Ok([
+        let textures = [
             next(["rock albedo", "rock data"])?,
             next(["ground albedo", "ground data"])?,
             next(["wall albedo", "wall data"])?,
-        ])
+        ];
+        // Submit the six texture writes while the CPU still assembles
+        // the island. The queue can release staging pages before the
+        // static meshes arrive. Later draws observe the same queue order.
+        queue.submit([]);
+        crate::load_log::note("[render] material arrays submitted");
+        Ok(textures)
     }
 }
 
@@ -222,9 +240,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cancelled_atlas_wait_releases_the_producer_without_a_partial_upload() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let jobs = Materials(rx);
+        let polls = std::cell::Cell::new(0);
+        let result = jobs.next(&|| {
+            polls.set(polls.get() + 1);
+            if polls.get() == 1 {
+                Ok(())
+            } else {
+                Err("closed".into())
+            }
+        });
+        assert!(matches!(result, Err(e) if e == "closed"));
+        drop(jobs);
+        assert!(tx.send(Err("late material".into())).is_err());
+        let (tx, rx) = mpsc::sync_channel(1);
+        drop(tx);
+        assert!(matches!(Materials(rx).next(&|| Ok(())), Err(e) if e.contains("worker stopped")));
+    }
+
+    #[test]
     fn every_srgb_and_linear_mip_survives_cooking_and_reload() {
         let recipe = Recipe {
             name: "test-",
+            source: "test-v1",
             size: 4,
             layers: 2,
         };
@@ -264,6 +304,16 @@ mod tests {
         std::fs::write(path, b"interrupted").unwrap();
         let fixed = recipe.cook(Some(&dir), || (layers(15), layers(40)));
         assert_eq!(fixed.bytes, expected);
+        let changed = Recipe {
+            source: "test-v2",
+            ..recipe
+        };
+        let next = changed.cook(Some(&dir), || (layers(91), layers(40)));
+        assert_ne!(next.bytes, expected);
+        assert_eq!(
+            recipe.cook(Some(&dir), || panic!("previous version")).bytes,
+            expected
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

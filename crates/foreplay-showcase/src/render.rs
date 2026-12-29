@@ -1466,18 +1466,8 @@ impl Renderer {
     pub(crate) fn try_with_device(device: wgpu::Device, queue: wgpu::Queue, scene: &Scene, graphics: crate::settings::GraphicsSettings) -> Result<Self, String> {
         let materials = crate::material_stream::Materials::for_layout(&scene.layout, None);
         let prepared = IslandPipelines::compile(&device, &queue, &scene.layout);
-        Self::try_with_stream(device, queue, scene.draw_inputs(), graphics, materials, prepared)
-    }
-
-    pub(crate) fn try_with_stream(
-        device: wgpu::Device,
-        queue: wgpu::Queue,
-        scene: crate::scene::DrawInputs<'_>,
-        graphics: crate::settings::GraphicsSettings,
-        materials: crate::material_stream::Materials,
-        prepared: IslandPipelines,
-    ) -> Result<Self, String> {
-        Self::try_with_stream_checked(device, queue, scene, graphics, materials, prepared, &|| Ok(()))
+        let materials = materials.upload(&device, &queue, &|| Ok(()))?;
+        Self::try_with_stream_checked(device, queue, scene.draw_inputs(), graphics, materials, prepared, &|| Ok(()))
     }
 
     /// Check between large startup passes, never inside a draw, buffer
@@ -1487,7 +1477,7 @@ impl Renderer {
         queue: wgpu::Queue,
         scene: crate::scene::DrawInputs<'_>,
         graphics: crate::settings::GraphicsSettings,
-        materials: crate::material_stream::Materials,
+        materials: crate::material_stream::MaterialTextures,
         prepared: IslandPipelines,
         active: &dyn Fn() -> Result<(), String>,
     ) -> Result<Self, String> {
@@ -1560,8 +1550,7 @@ impl Renderer {
         drop((atlas_bytes, mips, scene.atlas));
         active()?;
         let [[rock_alb_tex, rock_dat_tex], [ground_alb_tex, ground_dat_tex], [wall_alb_tex, wall_dat_tex]]
-            = materials.upload(&device, &queue)?;
-        active()?;
+            = materials;
         let array_view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let sampler_repeat = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::Repeat,

@@ -33,6 +33,7 @@ SCENE = re.compile(r"^\[scene\] opaque (\d+) tris, glass (\d+) tris, roads (\d+)
 MILESTONES = {
     "[scene] layout ": "layout", "[scene] all parts ": "parts",
     "[scene] opaque ": "scene", "[render] device open": "device",
+    "[render] material arrays submitted": "materials",
     "[render] textures ready": "textures", "[render] pipelines ready": "pipelines",
     "[render] ray-traced water:": "reflections",
     "[play] shot ": "first_capture",

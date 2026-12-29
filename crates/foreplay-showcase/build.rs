@@ -60,27 +60,32 @@ fn main() {
     for path in ["src/mesh.rs", "src/noise.rs"] {
         read(path).hash(&mut base);
     }
+    // The packer and mip filter are shared. A change to one procedural
+    // generator or its bundled source images should only rebuild that atlas.
     let mut material = base.clone();
     read("src/material_stream.rs").hash(&mut material);
-    for path in [
-        "src/rocktex.rs",
-        "src/groundtex.rs",
-        "src/walltex.rs",
-        "../foreplay-render/src/pbr_material_atlas.rs",
+    read("src/rocktex/mipmaps.rs").hash(&mut material);
+    for (atlas, path) in [
+        ("ROCK", "src/rocktex.rs"),
+        ("GROUND", "src/groundtex.rs"),
+        ("WALL", "src/walltex.rs"),
     ] {
+        let mut key = material.clone();
+        if atlas == "GROUND" {
+            read("../foreplay-render/src/pbr_material_atlas.rs").hash(&mut key);
+        }
         let source = String::from_utf8(read(path)).unwrap();
-        source.hash(&mut material);
-        // As in the texture builders, only use bundled coastal assets.
+        source.hash(&mut key);
         for literal in source.split("tex!(\"").skip(1) {
             let file = literal.split('"').next().unwrap();
             assert!(!file.contains(['/', '\\']) && file.ends_with(".jpg"));
-            read(&format!("../../templates/coastal-materials/{file}")).hash(&mut material);
+            read(&format!("../../templates/coastal-materials/{file}")).hash(&mut key);
         }
+        println!(
+            "cargo:rustc-env=FP_{atlas}_MATERIAL_COOK_ID={:016x}",
+            key.finish()
+        );
     }
-    println!(
-        "cargo:rustc-env=FP_MATERIAL_COOK_ID={:016x}",
-        material.finish()
-    );
 
     let mut animal = base.clone();
     for path in [

@@ -37,8 +37,10 @@ The existing `grow_on` entry point still builds the complete map.
    and assemble them in lot order, including roof faces, lanterns and plants.
    Build the moving actors’ sky samples from the full cave lighting field.
    Compile the pipelines and HUD for the real window view or offscreen
-   target while assembling the scene. Restore or grow vegetation before
-   extracting interactive flora.
+   target while assembling the scene. Submit the six material arrays on
+   that queue as soon as the pipelines are ready. Their CPU staging
+   storage can be released before the static meshes arrive. Restore or
+   grow vegetation before extracting interactive flora.
 3. Register the original prop colliders. Start gameplay and GPU upload
    together using the same terrain and instance revisions. Prepare rain
    and causal overlays once during upload in all three launch paths.
@@ -88,7 +90,11 @@ procedural generators remain the source of truth.
 * [Build inputs](../../crates/foreplay-showcase/build.rs) cover the bundled
   materials and the district generators. Track new source and data inputs
   there as the recipes evolve. Unrelated game edits should preserve hits.
-  Private fitted or film material directories bypass the bundled atlas cache.
+  Each bundled rock, ground and wall atlas has its own source and image
+  key. Changing the shared mip filter expires all three. The filter decodes
+  each possible input byte once, preserving linear-light accumulation,
+  alpha and rounding. Private fitted or film material directories bypass
+  the bundled atlas cache.
 * [Relief](../../crates/foreplay-showcase/src/layout/fields.rs) caches
   analytic height, coast and grove inputs for the authored island only.
   Each map still runs its own placement and earthworks.
