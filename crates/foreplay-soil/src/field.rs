@@ -384,12 +384,15 @@ impl Soil {
     /// Cells within `r` of (x, z), with their distance.
     fn disc(&self, x: f32, z: f32, r: f32) -> Vec<(usize, f32)> {
         let mut out = Vec::new();
+        if !(x.is_finite() && z.is_finite() && r.is_finite() && r > 0.0 && self.cell > 0.0) {
+            return out;
+        }
         let n = self.n as i64;
         let ci = ((x - self.origin.0) / self.cell) as i64;
         let cj = ((z - self.origin.1) / self.cell) as i64;
-        let reach = (r / self.cell).ceil() as i64 + 1;
-        for j in (cj - reach).max(0)..=(cj + reach).min(n - 1) {
-            for i in (ci - reach).max(0)..=(ci + reach).min(n - 1) {
+        let reach = ((r / self.cell).ceil() as i64).saturating_add(1);
+        for j in cj.saturating_sub(reach).max(0)..=cj.saturating_add(reach).min(n - 1) {
+            for i in ci.saturating_sub(reach).max(0)..=ci.saturating_add(reach).min(n - 1) {
                 let (cx, cz) = self.centre(i as usize, j as usize);
                 let d = ((cx - x).powi(2) + (cz - z).powi(2)).sqrt();
                 if d < r {
@@ -623,12 +626,23 @@ impl Soil {
     pub fn apply_contact(&mut self, contact: &foreplay_ground::GroundContact) -> f32 {
         let [x, z] = contact.at;
         let [ax, az] = contact.half;
-        if !(ax > 0.0 && az > 0.0 && contact.kpa > 0.0) {
+        let reach = contact.reach();
+        if !(reach > 0.0
+            && reach.is_finite()
+            && x.is_finite()
+            && z.is_finite()
+            && ax.is_finite()
+            && az.is_finite()
+            && contact.heading.is_finite()
+            && contact.kpa.is_finite()
+            && contact.kpa > 0.0
+            && ax > 0.0
+            && az > 0.0)
+        {
             return 0.0;
         }
         let (s, c) = contact.heading.sin_cos();
         let load = (contact.kpa / 80.0).max(0.0);
-        let reach = contact.reach();
         let mut deepest: f32 = 0.0;
         for (k, _) in self.disc(x, z, reach) {
             let (cx, cz) = self.centre(k % self.n, k / self.n);
@@ -640,7 +654,7 @@ impl Soil {
                     let width = 0.70 + 0.30 * smooth(-0.35, 0.30, u)
                         - 0.12 * libm::expf(-((u + 0.05) / 0.22).powi(2));
                     let e = u * u + (v / width).powi(2);
-                    if e >= 1.0 {
+                    if !(e < 1.0) {
                         continue;
                     }
                     // soft rim; the heel and the ball press harder than the arch; lugs in the tread
@@ -657,14 +671,14 @@ impl Soil {
                 }
                 foreplay_ground::ContactKind::Paw => {
                     let e = u * u + v * v;
-                    if e >= 1.0 {
+                    if !(e < 1.0) {
                         continue;
                     }
                     smooth(1.0, 0.15, e)
                 }
                 foreplay_ground::ContactKind::Tyre => {
                     let m = u.abs().max(v.abs());
-                    if m >= 1.0 {
+                    if !(m < 1.0) {
                         continue;
                     }
                     let lug = if (u * 7.0 + 0.5 * v).rem_euclid(1.0) < 0.45 {

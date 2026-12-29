@@ -149,6 +149,8 @@ struct GateMetricsReport {
     pose_atlas_bytes: u64,
     unified_3d_mesh_bytes: u64,
     instance_buffers_bytes: u64,
+    instances_3d_bytes: u64,
+    pending_3d_bytes: u64,
     archetypes: Vec<ArchetypeSummary>,
     scaling_sweep: Vec<ScalingRow>,
     overview_10k_gpu_ms: f64,
@@ -690,12 +692,14 @@ fn main() {
     .expect("CrowdRenderer creation must succeed on Metal");
 
     println!(
-        "Built {} archetypes in {:.1} ms | PoseAtlas={:.1} KiB | 3D Meshes={:.2} MiB | InstanceBufs={:.2} MiB | ImpostorAtlas={:.2} MiB (baked in {:.1} ms)",
+        "Built {} archetypes in {:.1} ms | PoseAtlas={:.1} KiB | 3D Meshes={:.2} MiB | InstanceBufs={:.2} MiB (3d={:.2} + pending={:.2} + imp) | ImpostorAtlas={:.2} MiB (baked in {:.1} ms)",
         bank.len(),
         archetype_build_ms,
         renderer.pose_atlas_bytes() as f64 / 1024.0,
         renderer.total_3d_mesh_bytes() as f64 / (1024.0 * 1024.0),
         renderer.instance_buffers_bytes() as f64 / (1024.0 * 1024.0),
+        renderer.instances_3d_bytes() as f64 / (1024.0 * 1024.0),
+        renderer.pending_3d_bytes() as f64 / (1024.0 * 1024.0),
         renderer.impostor_atlas().vram_bytes as f64 / (1024.0 * 1024.0),
         renderer.impostor_atlas().bake_ms,
     );
@@ -1213,6 +1217,8 @@ fn main() {
         pose_atlas_bytes: renderer.pose_atlas_bytes(),
         unified_3d_mesh_bytes: renderer.total_3d_mesh_bytes(),
         instance_buffers_bytes: renderer.instance_buffers_bytes(),
+        instances_3d_bytes: renderer.instances_3d_bytes(),
+        pending_3d_bytes: renderer.pending_3d_bytes(),
         archetypes: archetype_summaries,
         scaling_sweep: scaling_rows,
         overview_10k_gpu_ms,
