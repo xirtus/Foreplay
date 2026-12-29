@@ -787,7 +787,7 @@ mod tests {
         let lay = test_layout();
         // props are always registered in game (and by other tests, globally):
         // register them here so the run is the same in any test order
-        IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
+        IslandWorld::register_props(&crate::scene::Scene::build_level("fernbank-island").content.instanced);
         let world = IslandWorld::new(lay);
         let mut garage = Garage::spawn_procedural(lay, &world);
         let parked = garage.cars.len();
@@ -825,7 +825,7 @@ mod tests {
     #[test]
     fn a_driver_who_nods_off_meets_the_oncoming_traffic() {
         let lay = test_layout();
-        IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
+        IslandWorld::register_props(&crate::scene::Scene::build_level("fernbank-island").content.instanced);
         let world = IslandWorld::new(lay);
         let mut garage = Garage::new();
         for (k, n) in ["denim", "poplin", "poplin", "denim", "batik-v2", "poplin"].into_iter().enumerate() {
@@ -863,7 +863,7 @@ mod tests {
     #[test]
     fn who_does_not_look_crashes_and_is_dazed() {
         let lay = test_layout();
-        IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
+        IslandWorld::register_props(&crate::scene::Scene::build_level("fernbank-island").content.instanced);
         let world = IslandWorld::new(lay);
         let mut garage = Garage::new();
         let mut tr = Traffic::new(lay);
