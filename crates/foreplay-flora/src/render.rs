@@ -1824,7 +1824,43 @@ impl FloraRenderer {
         reconstruct_impostor_parallax_cpu(uv, view_local, steps, sampler)
     }
 
+    /// Pack weather and causal uniforms so `causal_env.wetness` reaches shader `wetness()`
+    /// (`weather[1]`) without perturbing soil moisture (`causal[0]`).
+    fn pack_weather_and_causal(
+        light: &Light,
+        causal_env: &CausalEnvSample,
+    ) -> ([f32; 4], [f32; 4]) {
+        let weather = [
+            light.weather[0],
+            light.weather[1].max(causal_env.wetness.clamp(0.0, 1.0)),
+            light.weather[2],
+            light.weather[3],
+        ];
+        let causal = [
+            causal_env.moisture,
+            causal_env.temperature_c,
+            causal_env.burn_severity,
+            causal_env.char_severity,
+        ];
+        (weather, causal)
+    }
+
+    /// Sync per-frame simulation time, snow load, and wind (`light.wind[2]` strength -> m/s).
+    fn sync_dynamic_state(
+        state: &mut FloraDynamicState,
+        light: &Light,
+        causal_env: &CausalEnvSample,
+    ) {
+        const WIND_STRENGTH_TO_MPS: f32 = 3.0; // matches env::MPS, floor.rs, viewer.rs
+        state.prev_time_sec = state.curr_time_sec;
+        state.curr_time_sec = light.time;
+        state.wind_speed_mps = light.wind[2].max(0.0) * WIND_STRENGTH_TO_MPS;
+        state.snow_load = light.season[3].max(causal_env.snow_load);
+        state.koopman.wind_dir_xz = [light.wind[0], light.wind[1]];
+    }
+
     fn base_frame(&self, light: &Light) -> FrameU {
+        let (weather, causal) = Self::pack_weather_and_causal(light, &self.causal_env);
         FrameU {
             view_proj: m4(Mat4::IDENTITY),
             inv_view_proj: m4(Mat4::IDENTITY),
@@ -1841,7 +1877,7 @@ impl FloraRenderer {
             gusts: light.gusts,
             haze: [light.haze, 0.0, 1.0 / 14.0, 90.0],
             season: light.season,
-            weather: light.weather,
+            weather,
             lod: [
                 self.quality.leaf_density,
                 self.quality.imp_lo_px,
@@ -1858,12 +1894,7 @@ impl FloraRenderer {
                 light.litter,
             ],
             shadow_dir: [0.0, 1.0, 0.0, 0.0],
-            causal: [
-                self.causal_env.moisture,
-                self.causal_env.temperature_c,
-                self.causal_env.burn_severity,
-                self.causal_env.char_severity,
-            ],
+            causal,
             relief: self.relief,
         }
     }
@@ -2224,11 +2255,7 @@ impl FloraRenderer {
     /// Draw one frame into `target` (a view of `output_format`).
     pub fn render(&mut self, view: &View, light: &Light, target: &wgpu::TextureView, show: Show) {
         self.frame_index = self.frame_index.wrapping_add(1);
-        self.dynamic_state.prev_time_sec = self.dynamic_state.curr_time_sec;
-        self.dynamic_state.curr_time_sec = light.time;
-        self.dynamic_state.wind_speed_mps = light.wind[2];
-        self.dynamic_state.snow_load = light.season[3].max(self.causal_env.snow_load);
-        self.dynamic_state.koopman.wind_dir_xz = [light.wind[0], light.wind[1]];
+        Self::sync_dynamic_state(&mut self.dynamic_state, light, &self.causal_env);
         self.queue.write_buffer(
             &self.flora_dyn_buf,
             0,
@@ -2730,6 +2757,66 @@ mod tests {
                 entry.visibility
             );
         }
+    }
+
+    #[test]
+    fn pack_weather_and_causal_preserves_causal_wetness_without_corrupting_moisture() {
+        let mut light = Env::default().light();
+        light.weather = [0.2, 0.1, 0.0, 0.0];
+        let causal_env = CausalEnvSample {
+            moisture: 0.15,
+            temperature_c: 28.0,
+            burn_severity: 0.3,
+            char_severity: 0.4,
+            wetness: 0.85,
+            ..Default::default()
+        };
+        let (weather, causal) = FloraRenderer::pack_weather_and_causal(&light, &causal_env);
+        assert_eq!(weather, [0.2, 0.85, 0.0, 0.0]);
+        assert_eq!(causal, [0.15, 28.0, 0.3, 0.4]);
+
+        light.weather[1] = 0.92;
+        let (weather_hi, _) = FloraRenderer::pack_weather_and_causal(&light, &causal_env);
+        assert_eq!(weather_hi[1], 0.92);
+
+        light.weather[1] = 0.0;
+        let unclamped = CausalEnvSample {
+            wetness: 1.5,
+            ..causal_env
+        };
+        let (weather_clamped, _) = FloraRenderer::pack_weather_and_causal(&light, &unclamped);
+        assert_eq!(weather_clamped[1], 1.0);
+    }
+
+    #[test]
+    fn sync_dynamic_state_converts_wind_strength_to_mps() {
+        let env = Env {
+            wind: 2.5,
+            rain: 0.0,
+            time: 1.25,
+            ..Default::default()
+        };
+        let light = env.light();
+        let causal_env = CausalEnvSample {
+            snow_load: 0.4,
+            ..Default::default()
+        };
+        let mut state = FloraDynamicState::default();
+        FloraRenderer::sync_dynamic_state(&mut state, &light, &causal_env);
+        assert!((state.wind_speed_mps - light.wind[2] * 3.0).abs() < 1e-5);
+        assert_eq!(state.koopman.wind_dir_xz, [light.wind[0], light.wind[1]]);
+        assert_eq!(state.snow_load, light.season[3].max(0.4));
+        assert_eq!(state.curr_time_sec, 1.25);
+
+        let mut calm = light;
+        calm.wind = [1.0, 0.0, 0.0, 1.0];
+        FloraRenderer::sync_dynamic_state(&mut state, &calm, &CausalEnvSample::default());
+        assert_eq!(state.wind_speed_mps, 0.0);
+
+        let mut neg = light;
+        neg.wind[2] = -2.0;
+        FloraRenderer::sync_dynamic_state(&mut state, &neg, &CausalEnvSample::default());
+        assert_eq!(state.wind_speed_mps, 0.0);
     }
 
     #[test]

@@ -32,7 +32,7 @@ pub struct Env {
 }
 
 /// Metres per second of wind strength 1.
-const MPS: f32 = 3.0;
+pub(crate) const MPS: f32 = 3.0;
 
 impl Default for Env {
     fn default() -> Self {

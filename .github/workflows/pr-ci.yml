@@ -447,7 +447,7 @@ jobs:
 
           is_serial_crate() {
             case "$1" in
-              foreplay-render|foreplay-rays-gate|foreplay-editor|foreplay-player|foreplay-iguazu)
+              foreplay-render|foreplay-rays-gate|foreplay-editor|foreplay-player|foreplay-iguazu|foreplay-harness|foreplay-verifier|foreplay-polyamour|foreplay-terrain)
                 return 0
                 ;;
               *)
@@ -475,9 +475,9 @@ jobs:
             fi
             if [ "${#serial_args[@]}" -gt 0 ]; then
               # Mesa lavapipe (libvulkan_lvp.so) segfaults under concurrent wgpu device
-              # create/destroy threads across foreplay-{render,rays-gate,editor,player,iguazu};
-              # serialize libtest threads while LP_NUM_THREADS=2 still saturates the
-              # 2-vCPU runner per dispatch.
+              # create/destroy threads across foreplay-{render,rays-gate,editor,player,iguazu,
+              # harness,verifier,polyamour,terrain}; serialize libtest threads while
+              # LP_NUM_THREADS=2 still saturates the 2-vCPU runner per dispatch.
               cargo test --locked --lib --no-fail-fast "${serial_args[@]}" -- --test-threads=1 || failed=1
             fi
             echo "::endgroup::"

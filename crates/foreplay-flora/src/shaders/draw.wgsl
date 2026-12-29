@@ -694,7 +694,7 @@ fn fs_bark(in: BarkVary) -> MainOut {
         frame.season.w,
         false,
     );
-    albedo *= mix(1.0, 0.55, wet) * cr.porosity_darken;
+    albedo *= cr.porosity_darken;
     albedo = mix(albedo, vec3<f32>(0.02), cr.char_blackening);
     let snow = max(frame.season.w, cr.snow_bend) * smoothstep(0.35, 0.75, n.y);
     albedo = mix(albedo, vec3<f32>(0.85, 0.88, 0.92), snow);

@@ -33,7 +33,8 @@ pub use cartridge::ErisCityCartridge;
 pub use causal_ledger::{CausalLedger, LedgerEntry};
 pub use city_bridge::{CitySocietyBridge, QuarterSocietySnapshot};
 pub use culture_field::{
-    CULTURE_AXES, CultureField, DUAL_CULTURE_LANES, DualCultureField, basis_for_kind,
+    CULTURE_AXES, CultureField, DUAL_CULTURE_LANES, DualCultureField, SPLIT_KIND_LANES,
+    SplitCultureField, basis_for_kind,
 };
 pub use host::{BodyBridge, DispatchKind, HostIncident, RoadGraph, SimpleEdge, SimpleRoadGraph};
 pub use living_adapter::{LivingBodyBridge, LivingLandRoadGraph, LivingSyncReport};

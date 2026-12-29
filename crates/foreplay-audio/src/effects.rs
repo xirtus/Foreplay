@@ -2063,6 +2063,10 @@ pub enum SpectrumMagnitudeMode {
     Max,
 }
 
+/// Pre-allocated upper bound for `AudioEffectSpectrumAnalyzer::band_scratch`
+/// covering every unique bin of [`SpectrumFftSize::Fft4096`] (`4096 / 2 + 1`).
+const MAX_SPECTRUM_BAND_SCRATCH: usize = SpectrumFftSize::Fft4096 as usize / 2 + 1;
+
 /// Pass-through bus analyzer computing real-time Hann-windowed radix-2 FFT
 /// magnitude spectra for left and right channels.
 ///
@@ -2115,7 +2119,7 @@ impl AudioEffectSpectrumAnalyzer {
             work_r: vec![(0.0, 0.0); n],
             magnitudes_l: vec![0.0; bins],
             magnitudes_r: vec![0.0; bins],
-            band_scratch: Vec::with_capacity(64),
+            band_scratch: vec![[0.0, 0.0]; bins.max(MAX_SPECTRUM_BAND_SCRATCH)],
         }
     }
 
@@ -2226,15 +2230,16 @@ impl AudioEffectSpectrumAnalyzer {
         }
     }
 
-    /// Borrow `band_count` logarithmically spaced frequency bands backed by an internal scratch buffer
-    /// (zero heap allocations in steady state).
+    /// Borrow `band_count` logarithmically spaced frequency bands backed by a
+    /// pre-allocated internal scratch buffer (zero heap allocations; clamped to
+    /// `2049` bands, matching `Fft4096` bin resolution). Callers needing more
+    /// bands should use [`Self::fill_band_magnitudes`] or [`Self::band_magnitudes`].
     pub fn band_magnitudes_slice(
         &mut self,
         band_count: usize,
         mode: SpectrumMagnitudeMode,
     ) -> &[[f32; 2]] {
-        let count = band_count.max(1);
-        self.band_scratch.resize(count, [0.0, 0.0]);
+        let count = band_count.max(1).min(self.band_scratch.len());
         let mut scratch = std::mem::take(&mut self.band_scratch);
         self.fill_band_magnitudes(mode, &mut scratch[..count]);
         self.band_scratch = scratch;
@@ -2247,7 +2252,9 @@ impl AudioEffectSpectrumAnalyzer {
         band_count: usize,
         mode: SpectrumMagnitudeMode,
     ) -> Vec<[f32; 2]> {
-        self.band_magnitudes_slice(band_count, mode).to_vec()
+        let mut out = vec![[0.0, 0.0]; band_count.max(1)];
+        self.fill_band_magnitudes(mode, &mut out);
+        out
     }
 }
 
@@ -2783,5 +2790,45 @@ mod tests {
                 assert!(ol.is_finite() && or.is_finite());
             }
         }
+    }
+
+    #[test]
+    fn spectrum_band_magnitudes_slice_never_reallocates_beyond_prealloc() {
+        let sr = 48_000.0;
+        let mut spec = AudioEffectSpectrumAnalyzer::new(SpectrumFftSize::Fft1024);
+        spec.set_sample_rate(sr);
+        for i in 0..1024 {
+            let x = (TAU * 1000.0 * (i as f32) / sr).sin();
+            spec.process_stereo(x, x);
+        }
+
+        let ptr = spec.band_scratch.as_ptr();
+        let cap = spec.band_scratch.capacity();
+        assert!(cap >= MAX_SPECTRUM_BAND_SCRATCH);
+
+        for count in [16usize, 64, 128, 512, 1024, MAX_SPECTRUM_BAND_SCRATCH] {
+            let mut expected = vec![[0.0_f32; 2]; count];
+            spec.fill_band_magnitudes(SpectrumMagnitudeMode::Max, &mut expected);
+            let got = spec.band_magnitudes_slice(count, SpectrumMagnitudeMode::Max);
+            assert_eq!(got.len(), count);
+            assert_eq!(got, expected.as_slice());
+            assert_eq!(spec.band_scratch.as_ptr(), ptr);
+            assert_eq!(spec.band_scratch.capacity(), cap);
+        }
+
+        // Oversized slice request clamps to pre-allocated capacity without reallocating.
+        let clamped = spec.band_magnitudes_slice(4096, SpectrumMagnitudeMode::Average);
+        assert_eq!(clamped.len(), MAX_SPECTRUM_BAND_SCRATCH);
+        assert!(clamped.iter().all(|b| b[0].is_finite() && b[1].is_finite()));
+        assert_eq!(spec.band_scratch.as_ptr(), ptr);
+        assert_eq!(spec.band_scratch.capacity(), cap);
+
+        // Allocating convenience API supports arbitrary band counts without growing scratch.
+        let mut expected_large = vec![[0.0_f32; 2]; 3000];
+        spec.fill_band_magnitudes(SpectrumMagnitudeMode::Max, &mut expected_large);
+        let large = spec.band_magnitudes(3000, SpectrumMagnitudeMode::Max);
+        assert_eq!(large, expected_large);
+        assert_eq!(spec.band_scratch.as_ptr(), ptr);
+        assert_eq!(spec.band_scratch.capacity(), cap);
     }
 }

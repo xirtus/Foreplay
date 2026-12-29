@@ -65,14 +65,11 @@ fn fnv1a_vec3(hash: &mut u64, v: Vec3) {
 }
 
 #[inline]
-fn wrap_angle_pi(mut angle: f32) -> f32 {
-    while angle > PI {
-        angle -= TAU;
+fn wrap_angle_pi(angle: f32) -> f32 {
+    if !angle.is_finite() {
+        return 0.0;
     }
-    while angle < -PI {
-        angle += TAU;
-    }
-    angle
+    (angle + PI).rem_euclid(TAU) - PI
 }
 
 #[inline]
@@ -2323,5 +2320,17 @@ mod tests {
             (vol_after - vol_before).abs() < 1e-3,
             "boundary-clipped carves must conserve snow mass: before={vol_before}, after={vol_after}"
         );
+    }
+
+    #[test]
+    fn wrap_angle_pi_is_o1_and_finite_guarded() {
+        assert_eq!(wrap_angle_pi(0.0), 0.0);
+        for x in [PI, -PI, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle_pi(x);
+            assert!(w.is_finite() && (-PI..=PI).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle_pi(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NAN), 0.0);
     }
 }

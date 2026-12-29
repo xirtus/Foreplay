@@ -33,7 +33,7 @@ use crate::{GrindRail, PhysicsWorldState};
 use bevy_math::Vec3;
 use foreplay_ir::{FeelSpecKnob, NodeId};
 use serde::{Deserialize, Serialize};
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 
 /// Maximum simultaneous active layered moves stored inline in [`MoverSyncState`].
 pub const MAX_LAYERED_MOVES: usize = 16;
@@ -50,15 +50,13 @@ pub const MAX_MOVER_EVENTS: usize = 16;
 const MIN_REFUND_MS: f32 = 0.05;
 
 /// Wrap an angle in radians cleanly into `[-PI, PI]`.
+#[inline]
 #[must_use]
-fn wrap_angle_pi(mut angle: f32) -> f32 {
-    while angle > PI {
-        angle -= 2.0 * PI;
+fn wrap_angle_pi(angle: f32) -> f32 {
+    if !angle.is_finite() {
+        return 0.0;
     }
-    while angle < -PI {
-        angle += 2.0 * PI;
-    }
-    angle
+    (angle + PI).rem_euclid(TAU) - PI
 }
 
 /// Shortest signed angular delta from `from` to `to` in `[-PI, PI]`.
@@ -3132,5 +3130,17 @@ mod tests {
             assert!(knob.key.starts_with("mover2."));
             assert!(knob.min <= knob.default_value && knob.default_value <= knob.max);
         }
+    }
+
+    #[test]
+    fn wrap_angle_pi_is_o1_and_finite_guarded() {
+        assert_eq!(wrap_angle_pi(0.0), 0.0);
+        for x in [PI, -PI, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle_pi(x);
+            assert!(w.is_finite() && (-PI..=PI).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle_pi(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NAN), 0.0);
     }
 }

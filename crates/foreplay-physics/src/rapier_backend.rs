@@ -352,6 +352,14 @@ pub enum ShapeConfig3D {
 }
 
 #[inline]
+fn wrap_angle_pi(angle: f32) -> f32 {
+    if !angle.is_finite() {
+        return 0.0;
+    }
+    (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+#[inline]
 fn safe_unit_normal_3d(normal: Vec3) -> Vec3 {
     normal.safe_unit_normal()
 }
@@ -1626,7 +1634,10 @@ macro_rules! define_rapier_hooks_and_events {
                         } else {
                             AreaEvent::BodyExited { area_id, body_id }
                         };
-                        self.area_events.lock().unwrap().push(ev);
+                        self.area_events
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(ev);
                     }
                     return true;
                 }
@@ -1665,7 +1676,7 @@ macro_rules! define_rapier_hooks_and_events {
                         }
                         self.contact_events
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .push($ContactEvent::ContactStarted {
                                 body_a: self.collider_to_node.get(&h1).copied(),
                                 body_b: self.collider_to_node.get(&h2).copied(),
@@ -1684,7 +1695,7 @@ macro_rules! define_rapier_hooks_and_events {
                         }
                         self.contact_events
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .push($ContactEvent::ContactEnded {
                                 body_a: self.collider_to_node.get(&h1).copied(),
                                 body_b: self.collider_to_node.get(&h2).copied(),
@@ -3987,13 +3998,7 @@ impl RapierSpace2D {
                 let curr_rot = rb.rotation().angle();
                 if let Some(&(prev_pos, prev_rot)) = self.prev_body_poses.get(&node_id) {
                     let lin = curr_pos.sub(prev_pos).scale(1.0 / dt_seconds);
-                    let mut d_ang = curr_rot - prev_rot;
-                    while d_ang > std::f32::consts::PI {
-                        d_ang -= std::f32::consts::TAU;
-                    }
-                    while d_ang < -std::f32::consts::PI {
-                        d_ang += std::f32::consts::TAU;
-                    }
+                    let d_ang = wrap_angle_pi(curr_rot - prev_rot);
                     self.kinematic_frame_velocities
                         .insert(node_id, (lin, d_ang / dt_seconds));
                 }
@@ -4278,6 +4283,94 @@ pub struct PhysicsStateSnapshot3D {
 pub struct HotswapPhysicsBridge3D;
 
 impl HotswapPhysicsBridge3D {
+    /// Returns `true` when `rb` has at least one active non-sensor contact whose
+    /// world-space normal pushes upward onto `rb` (`cos 60° = 0.5`).
+    ///
+    /// A body sleeping in mid-air is not grounded; a body resting on a floor
+    /// (whether awake or sleeping) is grounded.
+    #[must_use]
+    fn is_body_grounded(space: &RapierSpace3D, rb: &r3d::RigidBody) -> bool {
+        const MIN_GROUND_NORMAL_Y: f32 = 0.5;
+        for &ch in rb.colliders() {
+            let Some(co) = space.colliders.get(ch) else {
+                continue;
+            };
+            if co.is_sensor() {
+                continue;
+            }
+            for pair in space.narrow_phase.contact_pairs_with(ch) {
+                if !pair.has_any_active_contact() {
+                    continue;
+                }
+                let other_ch = if pair.collider1 == ch {
+                    pair.collider2
+                } else {
+                    pair.collider1
+                };
+                if space
+                    .colliders
+                    .get(other_ch)
+                    .is_some_and(r3d::Collider::is_sensor)
+                {
+                    continue;
+                }
+                // `manifold.data.normal` points from collider1 toward collider2.
+                let sign = if pair.collider1 == ch {
+                    -1.0_f32
+                } else {
+                    1.0_f32
+                };
+                for manifold in pair.solver_manifolds() {
+                    if manifold.data.solver_contacts.is_empty() {
+                        continue;
+                    }
+                    let n = manifold.data.normal;
+                    let n_vec = Vec3::new(n.x, n.y, n.z);
+                    let n_len_sq = n_vec.length_squared();
+                    if !n_len_sq.is_finite() || n_len_sq <= 1e-8 {
+                        continue;
+                    }
+                    if n_vec.y * sign >= MIN_GROUND_NORMAL_Y * n_len_sq.sqrt() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    #[inline]
+    fn body_state_from_rapier(
+        space: &RapierSpace3D,
+        node_id: NodeId,
+        rb: &r3d::RigidBody,
+    ) -> (Vec3, Vec3, Vec3, bool, f32, u32, u32, f32) {
+        let trans = rb.translation();
+        let linvel = rb.linvel();
+        let angvel = rb.angvel();
+        let pos = Vec3::new(trans.x, trans.y, trans.z);
+        let vel = Vec3::new(linvel.x, linvel.y, linvel.z);
+        let ang = Vec3::new(angvel.x, angvel.y, angvel.z);
+        let grounded = Self::is_body_grounded(space, rb);
+        let final_mass = if rb.mass() > 0.0 {
+            rb.mass()
+        } else {
+            space.body_masses.get(&node_id).copied().unwrap_or(1.0)
+        };
+        let (col_layer, col_mask, rest) = space
+            .node_to_collider
+            .get(&node_id)
+            .and_then(|&ch| space.colliders.get(ch))
+            .map_or((1, 1, 0.0), |c| {
+                (
+                    c.collision_groups().memberships.bits(),
+                    c.collision_groups().filter.bits(),
+                    c.restitution(),
+                )
+            });
+        (pos, vel, ang, grounded, final_mass, col_layer, col_mask, rest)
+    }
+
     /// Extract a snapshot of physical state from `RapierSpace3D`.
     #[must_use]
     pub fn snapshot_rapier(space: &RapierSpace3D) -> PhysicsStateSnapshot3D {
@@ -4326,7 +4419,7 @@ impl HotswapPhysicsBridge3D {
                     angular_velocity: Vec3::new(angvel.x, angvel.y, angvel.z),
                     mass: final_mass,
                     restitution: rest,
-                    grounded: rb.is_sleeping(),
+                    grounded: Self::is_body_grounded(space, rb),
                     active: !rb.is_sleeping(),
                     collision_layer: col_layer,
                     collision_mask: col_mask,
@@ -4473,35 +4566,19 @@ impl HotswapPhysicsBridge3D {
     fn sync_rapier_to_world_state(space: &RapierSpace3D, world: &mut PhysicsWorldState) {
         world.gravity = space.gravity;
         world.time_elapsed = space.time_elapsed;
+        world.bodies.retain(|b| {
+            space
+                .node_to_body
+                .get(&b.id)
+                .is_some_and(|&h| space.bodies.get(h).is_some())
+        });
 
         for (&node_id, &handle) in &space.node_to_body {
             let Some(rb) = space.bodies.get(handle) else {
                 continue;
             };
-            let trans = rb.translation();
-            let linvel = rb.linvel();
-            let angvel = rb.angvel();
-            let pos = Vec3::new(trans.x, trans.y, trans.z);
-            let vel = Vec3::new(linvel.x, linvel.y, linvel.z);
-            let ang = Vec3::new(angvel.x, angvel.y, angvel.z);
-            let grounded = rb.is_sleeping();
-            let final_mass = if rb.mass() > 0.0 {
-                rb.mass()
-            } else {
-                space.body_masses.get(&node_id).copied().unwrap_or(1.0)
-            };
-
-            let (col_layer, col_mask, rest) = space
-                .node_to_collider
-                .get(&node_id)
-                .and_then(|&ch| space.colliders.get(ch))
-                .map_or((1, 1, 0.0), |c| {
-                    (
-                        c.collision_groups().memberships.bits(),
-                        c.collision_groups().filter.bits(),
-                        c.restitution(),
-                    )
-                });
+            let (pos, vel, ang, grounded, final_mass, col_layer, col_mask, rest) =
+                Self::body_state_from_rapier(space, node_id, rb);
 
             if let Some(b) = world.get_body_mut(node_id) {
                 b.position = pos;
@@ -4565,9 +4642,15 @@ impl PhysicsBackend for RapierBackend3D {
         if dt_seconds <= 0.0 || !dt_seconds.is_finite() {
             return;
         }
-        let mut space = self.space.write().unwrap();
+        let mut space = self
+            .space
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         space.step(dt_seconds);
-        let mut world = self.world_state.write().unwrap();
+        let mut world = self
+            .world_state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // NOTE: Lazy dirty-flag skip is NOT safe while `PhysicsServer3D::get_body` /
         // `extract_state` / `hotswap_preserving_bodies` in `lib.rs` read `world_state` directly.
         // Use direct zero-alloc sync instead of allocating `PhysicsStateSnapshot3D`.
@@ -4577,16 +4660,57 @@ impl PhysicsBackend for RapierBackend3D {
 
 impl StatefulPhysicsBackend for RapierBackend3D {
     fn extract_state(&self) -> PhysicsWorldState {
-        let space = self.space.read().unwrap();
-        let mut world = self.world_state.read().unwrap().clone();
-        HotswapPhysicsBridge3D::sync_rapier_to_world_state(&space, &mut world);
-        world
+        let space = self
+            .space
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let world_guard = self
+            .world_state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut bodies = Vec::with_capacity(space.node_to_body.len());
+        for (&node_id, &handle) in &space.node_to_body {
+            let Some(rb) = space.bodies.get(handle) else {
+                continue;
+            };
+            let (pos, vel, ang, grounded, final_mass, col_layer, col_mask, rest) =
+                HotswapPhysicsBridge3D::body_state_from_rapier(&space, node_id, rb);
+            let collider = world_guard
+                .get_body(node_id)
+                .map_or(Collider3D::Sphere { radius: 0.5 }, |b| b.collider.clone());
+            let mut body = PhysicsBody3D::new(node_id, pos, collider);
+            body.velocity = vel;
+            body.angular_velocity = ang;
+            body.grounded = grounded;
+            body.mass = final_mass;
+            body.restitution = rest;
+            body.collision_layer = col_layer;
+            body.collision_mask = col_mask;
+            bodies.push(body);
+        }
+        PhysicsWorldState {
+            bodies,
+            static_aabbs: world_guard.static_aabbs.clone(),
+            grind_rails: world_guard.grind_rails.clone(),
+            areas: world_guard.areas.clone(),
+            spring_joints: world_guard.spring_joints.clone(),
+            distance_joints: world_guard.distance_joints.clone(),
+            hinge_joints: world_guard.hinge_joints.clone(),
+            gravity: space.gravity,
+            time_elapsed: space.time_elapsed,
+        }
     }
 
     fn inject_state(&mut self, new_state: PhysicsWorldState) {
-        let mut space = self.space.write().unwrap();
+        let mut space = self
+            .space
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         HotswapPhysicsBridge3D::swap_to_rapier(&new_state, &mut space);
-        *self.world_state.write().unwrap() = new_state;
+        *self
+            .world_state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = new_state;
     }
 }
 
@@ -6396,5 +6520,114 @@ mod tests {
             "BENCH_BACKEND_64 min={:.1}us p50={:.1}us p99={:.1}us",
             backend_mins[1], backend_p50s[1], backend_p99s[1]
         );
+    }
+
+    #[test]
+    fn wrap_angle_pi_is_o1_and_finite_guarded() {
+        let pi = std::f32::consts::PI;
+        assert_eq!(wrap_angle_pi(0.0), 0.0);
+        for x in [pi, -pi, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle_pi(x);
+            assert!(w.is_finite() && (-pi..=pi).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle_pi(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn hotswap_sync_prunes_deleted_bodies_and_checks_ground_contact() {
+        let mut space = RapierSpace3D::new();
+        let floor_id = NodeId::new(9801, 1).unwrap();
+        let box_id = NodeId::new(9802, 1).unwrap();
+        let air_sleeper_id = NodeId::new(9803, 1).unwrap();
+
+        space.add_rigid_body(
+            floor_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(0.0, -0.5, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            floor_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(10.0, 0.5, 10.0),
+            },
+            0.0,
+            0.5,
+            1,
+            1,
+        );
+
+        space.add_rigid_body(
+            box_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(0.0, 0.52, 0.0),
+                can_sleep: false,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            box_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(0.5),
+            },
+            0.0,
+            0.5,
+            1,
+            1,
+        );
+
+        space.add_rigid_body(
+            air_sleeper_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(0.0, 12.0, 0.0),
+                can_sleep: true,
+                sleeping: true,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            air_sleeper_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(0.5),
+            },
+            0.0,
+            0.5,
+            1,
+            1,
+        );
+
+        for _ in 0..30 {
+            space.step(1.0 / 60.0);
+        }
+
+        let mut world = PhysicsWorldState::new();
+        HotswapPhysicsBridge3D::sync_rapier_to_world_state(&space, &mut world);
+        assert!(
+            world.get_body(box_id).unwrap().grounded,
+            "awake dynamic box resting on floor must be grounded"
+        );
+        assert!(
+            !world.get_body(air_sleeper_id).unwrap().grounded,
+            "body sleeping in mid-air must not be grounded"
+        );
+
+        // Removing a body from Rapier must prune it from PhysicsWorldState on sync and extract.
+        space.remove_rigid_body(air_sleeper_id);
+        HotswapPhysicsBridge3D::sync_rapier_to_world_state(&space, &mut world);
+        assert!(world.get_body(air_sleeper_id).is_none());
+
+        let backend = RapierBackend3D::new(
+            Arc::new(RwLock::new(space)),
+            Arc::new(RwLock::new(world)),
+        );
+        let extracted = backend.extract_state();
+        assert!(extracted.get_body(air_sleeper_id).is_none());
+        assert!(extracted.get_body(box_id).unwrap().grounded);
     }
 }

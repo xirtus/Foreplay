@@ -101,14 +101,11 @@ fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
 }
 
 #[inline]
-fn wrap_angle(mut a: f32) -> f32 {
-    while a > PI {
-        a -= TAU;
+fn wrap_angle(a: f32) -> f32 {
+    if !a.is_finite() {
+        return 0.0;
     }
-    while a < -PI {
-        a += TAU;
-    }
-    a
+    (a + PI).rem_euclid(TAU) - PI
 }
 
 /// Complete tuned surfing feel specification.
@@ -1827,5 +1824,17 @@ mod tests {
         assert_eq!(pos_a, pos_b);
         assert_eq!(vel_a, vel_b);
         assert_eq!(score_a, score_b);
+    }
+
+    #[test]
+    fn wrap_angle_is_o1_and_finite_guarded() {
+        assert_eq!(wrap_angle(0.0), 0.0);
+        for x in [PI, -PI, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle(x);
+            assert!(w.is_finite() && (-PI..=PI).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle(f32::NAN), 0.0);
     }
 }
