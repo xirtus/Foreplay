@@ -8,7 +8,7 @@
 //!   `<= 1.05`) + upward warm snow-bounce GI onto lower spruce/fir boughs.
 //! - **M12:** Closed-form Rayleigh/Mie aerial perspective (`exp(-dist / 140.0)`) shifting distant
 //!   alpine spruce ridges toward horizon sky blue.
-//! - **M1:** Live `PixSomaV2GpuRunner` (`Quarter`, 15% sparse, `Rgba16Float` + 4-word
+//! - **M1:** Live `PixSomaV2GpuRunner` (`Quarter`, snow-calibrated surprise ramp, `Rgba16Float` + 4-word
 //!   `PixSomaV2SurfaceCompact` MRT) chained into live `CinemaCartridgeGpuRunner` (`12,432 B`
 //!   `FPCINE01` `AlpineSnowDaylight` + optical `GaussianGlareProfile`) when `--cinema` or
 //!   `--pixsoma` is passed (`--flat-aces` reproduces the Wave 4 flat ACES CG baseline).
@@ -1365,7 +1365,7 @@ fn build_alpine_cinema_stock() -> (CinemaStockCartridge, FilmPostConfig, Gaussia
 }
 
 /// Build calibrated zero-drift `PixSomaV2Weights` (`5,472 B`) that execute the full live
-/// Quarter 15%-sparse neural compute kernel (stem + 3x3 DW + K=3 Looped-Organ FiLM + temporal
+/// Quarter sparse neural compute kernel (stem + 3x3 DW + K=3 Looped-Organ FiLM + temporal
 /// GRU + bilateral upsample) with zero untrained-weight color cast or blotchy contour artifacts.
 fn build_zero_drift_pixsoma_weights() -> PixSomaV2Weights {
     let mut weights = PixSomaV2Weights::deterministic_baseline();
@@ -2143,7 +2143,7 @@ fn main() {
         out
     };
 
-    // M1: Resident live GPU PixSomaV2 (Quarter, 15% sparse) + FPCINE01 CinemaCartridge runners.
+    // M1: Resident live GPU PixSomaV2 (Quarter, snow-calibrated sparse ramp) + FPCINE01 CinemaCartridge runners.
     let hdr_bpr = (LIVE_W * 8).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let surf_bpr = (LIVE_W * 16).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let hdr_stage_buf = cinema_mode.then(|| {
@@ -2171,8 +2171,10 @@ fn main() {
             &weights,
             PixSomaV2Scale::Quarter,
         );
-        // Full live Quarter 15%-sparse surprise ramp with calibrated zero-drift head (zero blotches!).
-        r.set_surprise_ramp(&queue, 0.04, 0.28, 0.0);
+        // Offset ramp lo by the +0.40 SURFACE_FLAG_SSS_SNOW bonus in WGSL_PIXSOMA_V2_FUSED_TINY
+        // so flat snow (sobel = 0) stays at w_cos = 0.0 instead of saturating to 1.0, while snow
+        // edges ramp over sobel in [0.04, 0.32].
+        r.set_surprise_ramp(&queue, 0.44, 0.28, 0.0);
         r.set_lambda(&queue, 1.0);
         r
     });
