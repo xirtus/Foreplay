@@ -8,6 +8,8 @@
 pub mod ocean;
 #[path = "visbuf.rs"]
 pub mod visbuf;
+#[path = "static_clusters.rs"]
+mod static_clusters;
 
 use crate::mesh::{mat, Instance, Mesh, Vertex};
 use crate::play::{DynDraw, OverlayPass, PlayFrame, TexturedDraw};
@@ -1825,7 +1827,7 @@ impl Renderer {
         });
         let opaque = densified.as_ref().unwrap_or(&scene.content.opaque);
         let geographic_roads = (terrain_geometry[2] > crate::layout::CELL && scene.roads.triangle_count() > 0)
-            .then(|| StaticClusters::build(&scene.roads, true));
+            .then(|| StaticClusters::build(&scene.roads, true, "island-bounds-roads-"));
         let mut visbuf = if visbuf::requested() {
             let indexed = device.features().contains(visbuf::INDEXED_FEATURES).then(|| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("visbuf indexed"), source: wgpu::ShaderSource::Wgsl(shader_src("visbuf_indexed", lay).into()) }));
             visbuf::VisbufStatic::new(&device, opaque, &bgl, &scene_mod, indexed.as_ref(), HDR, DEPTH)
@@ -1840,8 +1842,8 @@ impl Renderer {
         let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_mesh };
         let statics = vec![upload_statics(&device, plain, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
         settle(&device, &queue);
-        let static_clusters = StaticClusters::build(plain, visbuf.is_none());
-        let wide_statics = simpler.as_ref().map(|s| (upload_statics(&device, &s.1, "opaque, wide shadows"), StaticClusters::build(&s.1, false)));
+        let static_clusters = StaticClusters::build(plain, visbuf.is_none(), "island-bounds-main-");
+        let wide_statics = simpler.as_ref().map(|s| (upload_statics(&device, &s.1, "opaque, wide shadows"), StaticClusters::build(&s.1, false, "island-bounds-wide-")));
         // ray-traced water reflections when the GPU has ray queries (FP_RT=0 turns them off)
         let water_rt = (crate::water_rt::supported(&device) && crate::water_rt::wanted()).then(|| {
             let t0 = std::time::Instant::now();
@@ -4065,62 +4067,6 @@ struct StaticClusters {
 }
 
 impl StaticClusters {
-    const MAX_MESHLETS: usize = 24;
-    const MAX_RADIUS: f32 = 14.0;
-
-    /// `cones`: clusters that face away from the eye are left out (never for shadow maps).
-    fn build(m: &Mesh, cones: bool) -> Self {
-        use foreplay_render::meshlet::{build_meshlets_ordered, Meshlet};
-        let t0 = std::time::Instant::now();
-        let pos: Vec<[f32; 3]> = m.vertices.iter().map(|v| v.pos).collect();
-        let meshlets = build_meshlets_ordered(&pos, &m.indices);
-        let mut bounds = Vec::new();
-        let mut ranges = Vec::new();
-        let mut first = 0u32;
-        let mut i = 0;
-        while i < meshlets.len() {
-            // grow a run of consecutive, spatially close meshlets
-            let mut j = i + 1;
-            let (mut lo, mut hi) = (meshlets[i].center - Vec3::splat(meshlets[i].radius), meshlets[i].center + Vec3::splat(meshlets[i].radius));
-            while j < meshlets.len() && j - i < Self::MAX_MESHLETS {
-                let r = meshlets[j].radius;
-                let (l2, h2) = (lo.min(meshlets[j].center - Vec3::splat(r)), hi.max(meshlets[j].center + Vec3::splat(r)));
-                if (h2 - l2).length() * 0.5 > Self::MAX_RADIUS {
-                    break;
-                }
-                lo = l2;
-                hi = h2;
-                j += 1;
-            }
-            let run = &meshlets[i..j];
-            let c = (lo + hi) * 0.5;
-            let radius = run.iter().map(|q| q.center.distance(c) + q.radius).fold(0.0f32, f32::max);
-            let tris: usize = run.iter().map(|q| q.triangles.len()).sum();
-            // merged normal cone; two-sided materials (cards, cloth, glass) never cone-cull
-            let two_sided = run.iter().any(|q| q.vertices.iter().any(|&v| matches!(m.vertices[v as usize].mat, crate::mesh::mat::FOLIAGE | crate::mesh::mat::FABRIC | crate::mesh::mat::CLOTH | crate::mesh::mat::GLASS_DARK | crate::mesh::mat::GLASS_CLEAR)));
-            let axis = run.iter().fold(Vec3::ZERO, |a, q| a + q.axis * q.triangles.len() as f32).normalize_or_zero();
-            let mut cutoff = 0.0;
-            if cones && !two_sided && axis != Vec3::ZERO && run.iter().all(|q| q.cutoff > 0.0) {
-                let half = run.iter().map(|q| axis.dot(q.axis).clamp(-1.0, 1.0).acos() + q.cutoff.clamp(-1.0, 1.0).acos()).fold(0.0f32, f32::max);
-                if half < std::f32::consts::FRAC_PI_2 - 0.02 {
-                    cutoff = half.cos();
-                }
-            }
-            let mut b = Meshlet::new();
-            b.center = c;
-            b.radius = radius;
-            b.axis = axis;
-            b.cutoff = cutoff;
-            bounds.push(b);
-            ranges.push((first, tris as u32 * 3));
-            first += tris as u32 * 3;
-            i = j;
-        }
-        debug_assert_eq!(first as usize, m.indices.len());
-        crate::load_log::note(&format!("[render] static clusters: {} meshlets -> {} clusters ({:?})", meshlets.len(), bounds.len(), t0.elapsed()));
-        Self { bounds, ranges, enabled: std::env::var("FP_NO_CLUSTER_CULL").is_err() && first as usize == m.indices.len() }
-    }
-
     fn draw(&self, rp: &mut wgpu::RenderPass, m: &GpuMesh, inst: &wgpu::Buffer, vp: &Mat4, eye: Vec3) {
         if !self.enabled || self.bounds.is_empty() {
             draw(rp, m, inst, 1);

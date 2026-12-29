@@ -116,8 +116,65 @@ pub fn build_meshlets_ordered(positions: &[[f32; 3]], indices: &[u32]) -> Vec<Me
     meshlets
 }
 
-/// Resolve local indices once and commit the triangle only if it fits.
+/// Stream the ordered meshlets of an interleaved vertex buffer using one
+/// reusable meshlet. The callback receives the same ordered geometry, sphere
+/// and cone as [`build_meshlets_ordered`] without retaining each allocation or
+/// collecting a second position buffer. Only complete triangles are visited.
+/// Every referenced position must exist.
+pub fn visit_meshlets_ordered(
+    indices: &[u32],
+    position: impl Fn(u32) -> [f32; 3],
+    mut visit: impl FnMut(&Meshlet),
+) {
+    // A small direct-mapped hint accelerates common contiguous vertex IDs.
+    // Collisions always fall back to the exact local lookup. An empty bucket
+    // proves the vertex has not appeared in this meshlet.
+    let mut hints = [u8::MAX; 256];
+    let mut current = Meshlet::new();
+    for &triangle in indices.as_chunks::<3>().0 {
+        let mut before = current.vertices.len();
+        let added = try_add_with(&mut current, triangle, |ids, vertex| {
+            let slot = hints[vertex as u8 as usize];
+            if slot == u8::MAX {
+                None
+            } else if ids[slot as usize] == vertex {
+                Some(slot as usize)
+            } else {
+                ids.iter().position(|&v| v == vertex)
+            }
+        });
+        if !added {
+            finalize_with(&mut current, &position);
+            visit(&current);
+            current.vertices.clear();
+            current.triangles.clear();
+            hints.fill(u8::MAX);
+            before = 0;
+            let added = try_add_triangle(&mut current, triangle);
+            debug_assert!(added);
+        }
+        for (i, &vertex) in current.vertices[before..].iter().enumerate() {
+            hints[vertex as u8 as usize] = (before + i) as u8;
+        }
+    }
+    if !current.triangles.is_empty() {
+        finalize_with(&mut current, &position);
+        visit(&current);
+    }
+}
+
 fn try_add_triangle(meshlet: &mut Meshlet, triangle: [u32; 3]) -> bool {
+    try_add_with(meshlet, triangle, |ids, v| {
+        ids.iter().position(|&id| id == v)
+    })
+}
+
+/// Resolve local indices once and commit the triangle only if it fits.
+fn try_add_with(
+    meshlet: &mut Meshlet,
+    triangle: [u32; 3],
+    lookup: impl Fn(&[u32], u32) -> Option<usize>,
+) -> bool {
     if meshlet.triangles.len() == MAX_MESHLET_TRIANGLES {
         return false;
     }
@@ -126,7 +183,7 @@ fn try_add_triangle(meshlet: &mut Meshlet, triangle: [u32; 3]) -> bool {
     let mut new_vertices = [0; 3];
     let mut new_count = 0;
     let local = triangle.map(|vertex| {
-        if let Some(index) = meshlet.vertices.iter().position(|&entry| entry == vertex) {
+        if let Some(index) = lookup(&meshlet.vertices, vertex) {
             return index as u8;
         }
         if let Some(index) = new_vertices[..new_count]
@@ -153,6 +210,10 @@ fn try_add_triangle(meshlet: &mut Meshlet, triangle: [u32; 3]) -> bool {
 
 /// Compute bounding sphere and normal cone for a meshlet cluster.
 fn finalize_meshlet_bounds(meshlet: &mut Meshlet, positions: &[[f32; 3]]) {
+    finalize_with(meshlet, |i| positions[i as usize]);
+}
+
+fn finalize_with(meshlet: &mut Meshlet, position: impl Fn(u32) -> [f32; 3]) {
     if meshlet.vertices.is_empty() {
         return;
     }
@@ -160,14 +221,14 @@ fn finalize_meshlet_bounds(meshlet: &mut Meshlet, positions: &[[f32; 3]]) {
     // 1. Bounding sphere: center = centroid of vertices
     let mut center = Vec3::ZERO;
     for &vi in &meshlet.vertices {
-        let p = positions[vi as usize];
+        let p = position(vi);
         center += Vec3::new(p[0], p[1], p[2]);
     }
     center /= meshlet.vertices.len() as f32;
 
     let mut radius_sq = 0.0_f32;
     for &vi in &meshlet.vertices {
-        let p = positions[vi as usize];
+        let p = position(vi);
         let v = Vec3::new(p[0], p[1], p[2]);
         radius_sq = radius_sq.max(center.distance_squared(v));
     }
@@ -181,13 +242,13 @@ fn finalize_meshlet_bounds(meshlet: &mut Meshlet, positions: &[[f32; 3]]) {
     let mut face_count = 0;
 
     for tri in &meshlet.triangles {
-        let vi0 = meshlet.vertices[tri[0] as usize] as usize;
-        let vi1 = meshlet.vertices[tri[1] as usize] as usize;
-        let vi2 = meshlet.vertices[tri[2] as usize] as usize;
+        let vi0 = meshlet.vertices[tri[0] as usize];
+        let vi1 = meshlet.vertices[tri[1] as usize];
+        let vi2 = meshlet.vertices[tri[2] as usize];
 
-        let p0 = Vec3::from_array(positions[vi0]);
-        let p1 = Vec3::from_array(positions[vi1]);
-        let p2 = Vec3::from_array(positions[vi2]);
+        let p0 = Vec3::from_array(position(vi0));
+        let p1 = Vec3::from_array(position(vi1));
+        let p2 = Vec3::from_array(position(vi2));
 
         let e1 = p1 - p0;
         let e2 = p2 - p0;
@@ -1387,6 +1448,32 @@ impl ClusterPageTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamed_ordered_meshlets_match_buffered_bounds_and_order() {
+        let positions: Vec<[f32; 3]> = (0..2048)
+            .map(|i| [(i % 29) as f32, ((i * 43) % 13) as f32, (i / 29) as f32])
+            .collect();
+        let mut indices = Vec::new();
+        // Equal low bytes, repeated new corners, both limits, a final fragment.
+        for i in 0..500 {
+            indices.extend([i, i + 256, i + 512, i + 512, i, i]);
+        }
+        indices.extend([0, 0, 0].repeat(MAX_MESHLET_TRIANGLES + 2));
+        indices.extend([42, 42]);
+        let mut streamed = Vec::new();
+        visit_meshlets_ordered(
+            &indices,
+            |id| positions[id as usize],
+            |m| streamed.push(m.clone()),
+        );
+        assert_eq!(streamed, build_meshlets_ordered(&positions, &indices));
+        assert_eq!(
+            pack_meshlet_indices(&streamed),
+            indices[..indices.len() - 2]
+        );
+        visit_meshlets_ordered(&[], |_| unreachable!(), |_| unreachable!());
+    }
 
     #[test]
     fn meshlet_invariants_hold() {
