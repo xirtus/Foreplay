@@ -29,7 +29,7 @@ pub use content::Unlock;
 use foreplay_abilities::{GameplayTag, GameplayTagContainer};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use foreplay_motion::database::Database;
-use foreplay_people::{MotionLibrary, Style};
+use foreplay_people::Style;
 use foreplay_rpg::{CinematicDlgSession, CraftingRegistry, Inventory, ItemCatalog, KotorSkill, QuestDef, QuestLog, SaveLedger};
 use nav::NavGraph;
 use npc::{NpcState, Places};
@@ -756,7 +756,7 @@ impl Rpg {
         let (tx, rx) = mpsc::channel();
         let (order, waits) = (Self::build_order(&self.npcs), Arc::downgrade(&self.waits));
         let work = move || {
-            let moves = MotionLibrary::own(&Style::default()).database();
+            let moves = super::people::shared_motion(&Style::default()).database();
             let mut undressed = Vec::new();
             for i in order {
                 let Some(name) = STORY.get(i) else { continue };

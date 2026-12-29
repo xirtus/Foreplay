@@ -12,7 +12,7 @@ use crate::workers;
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_anatomy::pose::{affine_mul, Affine};
 use foreplay_people::attire::{Attire, CLOTH, Draw, PRINTED, SHINY};
-use foreplay_people::{Cheeks, FaceMuscles, LooseGarment, Outfit, Person, Piece, PoseSpec};
+use foreplay_people::{Cheeks, FaceMuscles, LooseGarment, MotionLibrary, Outfit, Person, Piece, PoseSpec, Style};
 use foreplay_people::face::FACE_SHAPES;
 use foreplay_eris::inner::Feels;
 use foreplay_motion::feeling::{Heart, Manner};
@@ -23,7 +23,29 @@ use foreplay_persona::face_space::FaceParams;
 use foreplay_persona::finished::{Finished, HairFall, LiveFace, Shape};
 use foreplay_persona::people_bridge::people_params;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+/// Only the two recurring presets share immutable clips. Custom styles
+/// are never retained, and each actor still owns its matcher and driver.
+pub(super) fn shared_motion(style: &Style) -> MotionLibrary {
+    static WALK: OnceLock<MotionLibrary> = OnceLock::new();
+    static CONFIDENT: OnceLock<MotionLibrary> = OnceLock::new();
+    let key = style_bits(*style);
+    let slot = if key == style_bits(Style::default()) {
+        &WALK
+    } else if key == style_bits(Style::confident()) {
+        &CONFIDENT
+    } else {
+        return MotionLibrary::own(style);
+    };
+    slot.get_or_init(|| MotionLibrary::own(style)).clone()
+}
+
+// Include every field, even if the preset gains another parameter later.
+fn style_bits(style: Style) -> [u32; 11] {
+    let Style { walk_speed, stride_s, bounce, sway, hip_drop, hip_turn, arm_swing, elbow, lean, head_down, foot_out } = style;
+    [walk_speed, stride_s, bounce, sway, hip_drop, hip_turn, arm_swing, elbow, lean, head_down, foot_out].map(f32::to_bits)
+}
 
 /// Who the player is, by name in Persona's cast (newest set, `GENNY`).
 pub const PLAYER: &str = "Mateo";
@@ -636,6 +658,20 @@ fn vertex(pos: Vec3, normal: Vec3, c: Vec3, mat: u32) -> Vertex {
 mod tests {
     use super::*;
     use crate::settings::Clothes;
+
+    #[test]
+    fn motion_databases_are_shared_only_for_exact_presets() {
+        let walk = shared_motion(&Style::default()).database();
+        let confident = shared_motion(&Style::confident()).database();
+        assert!(Arc::ptr_eq(&walk, &shared_motion(&Style::default()).database()));
+        assert!(Arc::ptr_eq(&confident, &shared_motion(&Style::confident()).database()));
+        assert!(!Arc::ptr_eq(&walk, &confident));
+        let mut custom = Style::confident();
+        custom.foot_out = f32::from_bits(custom.foot_out.to_bits() + 1);
+        let changed = shared_motion(&custom).database();
+        assert!(!Arc::ptr_eq(&confident, &changed));
+        assert!(!Arc::ptr_eq(&walk, &changed));
+    }
 
     #[test]
     fn streamed_hair_and_bare_skin_match_full_builds() {

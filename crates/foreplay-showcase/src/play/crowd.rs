@@ -38,7 +38,7 @@ use super::voices::{help_cry, pain_cry, Heard, Lines, SpeechIntent, Voice};
 use super::{DynDraw, TexturedDraw};
 use crate::layout::{Layout, RoadKind};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use foreplay_people::{FaceMuscles, MotionLibrary, Mover, Partner, Person, PersonRecipe, Style};
+use foreplay_people::{FaceMuscles, Mover, Partner, Person, PersonRecipe, Style};
 use foreplay_eris::cast::{Deed, Social, Who};
 use foreplay_eris::inner::Feels;
 use foreplay_eris::living::land::PlaceId;
@@ -1044,7 +1044,7 @@ impl Crowd {
             .spawn(move || {
                 let mut undressed = Vec::new();
                 // A few ways of walking, shared between people.
-                let styles = [Style::default(), Style::confident(), Style::relaxed()].map(|s| MotionLibrary::own(&s));
+                let styles = [Style::default(), Style::confident(), Style::relaxed()].map(|s| super::people::shared_motion(&s));
                 tx.send((0, Comes::Moves(styles[1].database()))).ok();
                 for i in 0..n {
                     let body = match TOWN.get(i) {
@@ -3507,7 +3507,7 @@ mod tests {
         let lay = test_layout();
         let world = IslandWorld::new(lay);
         let c = Crowd::new(lay, &world, false);
-        let style = MotionLibrary::own(&Style::default());
+        let style = foreplay_people::MotionLibrary::own(&Style::default());
         let person = GamePerson::named_in(TOWN[0], FAR_HAIR, |o| wardrobe::painted(TOWN[0], o)).expect("named person");
         let mover = Mover::new(&style, &person.person, [0.0; 3], 0.0).expect("mover");
         let hands = Hands::new(&person, 5);
