@@ -125,6 +125,11 @@ procedural generators remain the source of truth.
   Metal devices with the required feature. Other devices keep staging
   uploads. Do not change content, resolution or ray tracing to time startup.
 
+Run `python3 scripts/verify_island_recipes.py` after changing a generator
+or its inputs. The check runs the actual build script in a scratch copy,
+changes one input at a time and verifies which products expire. Restoring
+the input bytes must recover all original keys.
+
 ## Measure fresh processes
 
 Use a release build. Choose a new output directory for each series. Generate
