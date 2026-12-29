@@ -1,6 +1,8 @@
 //! Assembles the whole island: layout + every content module + road ribbons,
 //! inland water (lake, plunge pool, river) and the waterfall curtains.
 
+mod city;
+
 use crate::layout::{Layout, LAKE_LEVEL, POOL_LEVEL};
 use crate::mesh::{Content, Mesh, Vertex};
 use bevy_math::{Vec2, Vec3};
@@ -35,6 +37,7 @@ impl Scene {
         crate::load_log::note(&format!("[scene] layout {:?}", t.elapsed()));
         let t = std::time::Instant::now();
         let mut content = Content::default();
+        let city = city::City::new(level, &layout);
         crate::light_book::open();
         // the parts know nothing of each other; plain threads, as some wait for a lock while others
         // share their work out
@@ -45,8 +48,12 @@ impl Scene {
             let caves = part("caves").spawn_scoped(s, || crate::cave::IslandCave::all(&layout)).expect("a thread");
             let made = parts.map(|(name, make)| {
                 let layout = &layout;
+                let city = city.as_ref();
                 let run = move || {
-                    let made = make(layout);
+                    let made = match city {
+                        Some(city) => city.content(name, || make(layout)),
+                        None => make(layout),
+                    };
                     crate::load_log::note(&format!("[scene] {name} {:?}", t.elapsed()));
                     made
                 };
