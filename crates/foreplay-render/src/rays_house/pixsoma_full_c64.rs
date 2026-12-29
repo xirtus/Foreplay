@@ -421,7 +421,7 @@ impl PixSomaFullC64Weights {
         };
         let mut params = Vec::with_capacity(PIXSOMA_C64_PARAM_COUNT);
         for i in 0..PIXSOMA_C64_PARAM_COUNT {
-            let scale = if i >= OFF_HEAD_WEIGHT && i < 22_870 {
+            let scale = if (OFF_HEAD_WEIGHT..22_870).contains(&i) {
                 0.03
             } else {
                 0.06
@@ -1963,7 +1963,13 @@ mod tests {
                 timeout: None,
             });
             rx.recv().unwrap().unwrap();
-            let view = slice.get_mapped_range();
+            let view = match slice.get_mapped_range() {
+                Ok(view) => view,
+                Err(err) => {
+                    buf.unmap();
+                    panic!("map staging readback buffer failed: {err}");
+                }
+            };
             let vals: Vec<f32> = bytemuck::cast_slice(&view).to_vec();
             drop(view);
             buf.unmap();
