@@ -133,7 +133,7 @@ impl IslandStart {
         // Register from the full post-extraction instance set before the
         // game observes it. No GPU draw buffers are needed in the simulation.
         active()?;
-        IslandWorld::register_props(&scene.content.instanced);
+        IslandWorld::register_props(&scene.layout, &scene.content.instanced);
         let released = upload_bytes(&scene);
         let upload = scene.take_upload();
         let scene = Arc::new(scene);
