@@ -17,9 +17,14 @@ use super::time_crystal::{EventSchedule, TimeCrystalCity, TimeCrystalQuarter};
 use super::timeline::{CounterfactualDiff, CounterfactualShock, TimeCrystalTimeline};
 
 #[inline]
+fn norm_zero_f32(v: f32) -> f32 {
+    if v == 0.0 { 0.0 } else { v }
+}
+
+#[inline]
 fn sanitize_unit(v: f32) -> f32 {
     if v.is_finite() {
-        v.clamp(0.0, 1.0)
+        norm_zero_f32(v.clamp(0.0, 1.0))
     } else {
         0.0
     }
@@ -44,30 +49,33 @@ fn normalize_non_positive(v: f32) -> f32 {
 }
 
 fn synthesize_dual_culture(report: &Report, rough: f32) -> DualCultureField {
+    let rough = sanitize_unit(rough);
     let pop = report.people;
     let unemp = if pop > 0 {
-        (report.idle as f32 / pop as f32).clamp(0.0, 1.0)
+        norm_zero_f32((report.idle as f32 / pop as f32).clamp(0.0, 1.0))
     } else {
         0.0
     };
     let worth_non_neg = if report.worth.is_finite() {
-        report.worth.max(0.0)
+        norm_zero_f32(report.worth.max(0.0))
     } else {
         0.0
     };
-    let prosperity = ((worth_non_neg / 2.0).clamp(0.0, 1.0) * (1.0 - unemp)).clamp(0.0, 1.0);
-    let backlash = (rough * 0.55 + unemp * 0.45).clamp(0.0, 1.0);
+    let prosperity = norm_zero_f32(
+        ((worth_non_neg / 2.0).clamp(0.0, 1.0) * (1.0 - unemp)).clamp(0.0, 1.0),
+    );
+    let backlash = norm_zero_f32((rough * 0.55 + unemp * 0.45).clamp(0.0, 1.0));
     let neg_backlash = if backlash == 0.0 { 0.0 } else { -backlash };
     DualCultureField {
         channels: [
-            rough * 0.65,
-            prosperity * 0.55,
-            (0.3 + 0.4 * rough).min(1.0) * 0.4,
-            prosperity * 0.50,
+            norm_zero_f32(rough * 0.65),
+            norm_zero_f32(prosperity * 0.55),
+            norm_zero_f32((0.3 + 0.4 * rough).min(1.0) * 0.4),
+            norm_zero_f32(prosperity * 0.50),
             neg_backlash,
-            (rough + unemp).min(1.0),
+            norm_zero_f32((rough + unemp).min(1.0)),
             0.85,
-            (rough * 0.7).clamp(0.0, 1.0),
+            norm_zero_f32((rough * 0.7).clamp(0.0, 1.0)),
         ],
     }
 }
@@ -237,7 +245,11 @@ impl CitySocietyBridge {
         let mut channels = [0.0_f32; DUAL_CULTURE_LANES];
         for (dst, &sum) in channels.iter_mut().zip(&acc) {
             let avg = (sum / total_weight) as f32;
-            *dst = if avg.is_finite() { avg } else { 0.0 };
+            *dst = if avg.is_finite() {
+                norm_zero_f32(avg)
+            } else {
+                0.0
+            };
         }
         channels[4] = normalize_non_positive(channels[4]);
         DualCultureField { channels }

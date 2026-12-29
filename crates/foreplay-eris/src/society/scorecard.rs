@@ -21,9 +21,15 @@ pub struct SocietyScorecard {
     pub step_us_p99: f64,
 }
 
+#[inline]
+fn norm_zero(x: f64) -> f64 {
+    if x == 0.0 { 0.0 } else { x }
+}
+
 fn json_nonneg_f64(v: f64) -> String {
     if v.is_finite() && v >= 0.0 {
-        format!("{v:.2}")
+        let clean = norm_zero(v);
+        format!("{clean:.2}")
     } else {
         "null".to_string()
     }
@@ -43,7 +49,7 @@ impl SocietyScorecard {
             && self.step_us_p99 >= 0.0
     }
 
-    /// Emits strict zero-dependency RFC-8259 JSON (`NaN`/inf/neg emit `null`).
+    /// Emits strict zero-dependency RFC-8259 JSON (`NaN`/inf/neg emit `null`, `-0.0` emits `0.00`).
     #[must_use]
     pub fn to_json(&self) -> String {
         format!(
@@ -118,7 +124,7 @@ impl ConvergenceScorecard {
             && self.counterfactual_ms >= 0.0
     }
 
-    /// Emits strict zero-dependency RFC-8259 JSON (`NaN`/inf/neg emit `null`).
+    /// Emits strict zero-dependency RFC-8259 JSON (`NaN`/inf/neg emit `null`, `-0.0` emits `0.00`).
     #[must_use]
     pub fn to_json(&self) -> String {
         format!(

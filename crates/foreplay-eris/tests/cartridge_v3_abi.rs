@@ -15,14 +15,19 @@
 use foreplay_eris::acoustic::DEFAULT_AMBIENT_DB;
 use foreplay_eris::society::cartridge::{
     DUAL_PROFILE_LANES, ERIS_ERR_INVALID_TOWN, ERIS_ERR_INVALID_VALUE, ERIS_ERR_NULL, ERIS_OK,
-    ErisCityCartridge, eris_cartridge_active_meme_count, eris_cartridge_active_meme_id,
-    eris_cartridge_apply_reality_check, eris_cartridge_barge_in_count, eris_cartridge_create_v2,
-    eris_cartridge_dual_culture_for_town, eris_cartridge_free, eris_cartridge_report_crash_v2,
-    eris_cartridge_report_supply_shortage, eris_cartridge_town_ambient_db,
-    eris_dual_culture_eval_5, eris_dual_culture_eval_traits,
+    ErisCityCartridge, ErisForecastResult, MAX_FORECAST_QUARTERS,
+    eris_cartridge_active_meme_count, eris_cartridge_active_meme_id,
+    eris_cartridge_apply_reality_check, eris_cartridge_barge_in_count, eris_cartridge_checksum_v2,
+    eris_cartridge_create_v2, eris_cartridge_dual_culture_for_town, eris_cartridge_free,
+    eris_cartridge_report_crash_v2, eris_cartridge_report_supply_shortage,
+    eris_cartridge_step_hour_v2, eris_cartridge_step_seconds, eris_cartridge_town_ambient_db,
+    eris_dual_culture_eval_5, eris_dual_culture_eval_traits, eris_time_crystal_forecast,
 };
 use foreplay_eris::society::media::{MemeKind, OutletKind, PersonaTraits};
-use foreplay_eris::society::{DUAL_CULTURE_LANES, DualCultureField, SimpleRoadGraph};
+use foreplay_eris::society::{
+    CounterfactualShock, DUAL_CULTURE_LANES, DualCultureField, EventSchedule, SimpleRoadGraph,
+    TimeCrystalCity, TimeCrystalTimeline,
+};
 
 #[repr(align(4))]
 struct Aligned64([u8; 64]);
@@ -643,4 +648,198 @@ fn crash_raises_barge_in_and_ambient_db_and_reality_check_debunks_barge_in() {
 
         eris_cartridge_free(ptr);
     }
+}
+
+#[test]
+fn v3_1_step_seconds_validation_and_hour_parity() {
+    let mut ptr_h: *mut ErisCityCartridge = std::ptr::null_mut();
+    let mut ptr_s: *mut ErisCityCartridge = std::ptr::null_mut();
+    let mut ptr_q: *mut ErisCityCartridge = std::ptr::null_mut();
+    let mut sum_h = 0_u64;
+    let mut sum_s = 0_u64;
+    let mut sum_q = 0_u64;
+    let mut sum_zero = 0_u64;
+
+    // SAFETY: Null handle is rejected cleanly; all non-null handles are uniquely owned and freed.
+    unsafe {
+        assert_eq!(eris_cartridge_step_seconds(std::ptr::null_mut(), 60.0), ERIS_ERR_NULL);
+        assert_eq!(
+            eris_cartridge_step_seconds(std::ptr::null_mut(), f32::NAN),
+            ERIS_ERR_NULL
+        );
+
+        assert_eq!(
+            eris_cartridge_create_v2(16, 4, 100_000, 50_000, 80_000, 500, &mut ptr_h),
+            ERIS_OK
+        );
+        assert_eq!(
+            eris_cartridge_create_v2(16, 4, 100_000, 50_000, 80_000, 500, &mut ptr_s),
+            ERIS_OK
+        );
+        assert_eq!(
+            eris_cartridge_create_v2(16, 4, 100_000, 50_000, 80_000, 500, &mut ptr_q),
+            ERIS_OK
+        );
+
+        // Reject negative, non-finite, and oversized durations.
+        for bad in [-0.001_f32, -3600.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, 86_400.0 * 32.0] {
+            assert_eq!(
+                eris_cartridge_step_seconds(ptr_h, bad),
+                ERIS_ERR_INVALID_VALUE,
+                "expected ERIS_ERR_INVALID_VALUE for dt_seconds={bad}"
+            );
+        }
+
+        // Seed identical incidents on all three cartridges.
+        assert_eq!(
+            eris_cartridge_report_crash_v2(ptr_h, 2, 10, 4, std::ptr::null_mut()),
+            ERIS_OK
+        );
+        assert_eq!(
+            eris_cartridge_report_crash_v2(ptr_s, 2, 10, 4, std::ptr::null_mut()),
+            ERIS_OK
+        );
+        assert_eq!(
+            eris_cartridge_report_crash_v2(ptr_q, 2, 10, 4, std::ptr::null_mut()),
+            ERIS_OK
+        );
+
+        // `0.0` and `-0.0` are exact no-ops.
+        assert_eq!(eris_cartridge_checksum_v2(ptr_h, &mut sum_h), ERIS_OK);
+        assert_eq!(eris_cartridge_step_seconds(ptr_h, 0.0), ERIS_OK);
+        assert_eq!(eris_cartridge_step_seconds(ptr_h, -0.0), ERIS_OK);
+        assert_eq!(eris_cartridge_checksum_v2(ptr_h, &mut sum_zero), ERIS_OK);
+        assert_eq!(sum_zero, sum_h);
+
+        // Compare `step_hour_v2()`, `2 × 1800.0`, and `4 × 900.0`.
+        assert_eq!(eris_cartridge_step_hour_v2(ptr_h), ERIS_OK);
+        assert_eq!(eris_cartridge_step_seconds(ptr_s, 1_800.0), ERIS_OK);
+        assert_eq!(eris_cartridge_step_seconds(ptr_s, 1_800.0), ERIS_OK);
+        for _ in 0..4 {
+            assert_eq!(eris_cartridge_step_seconds(ptr_q, 900.0), ERIS_OK);
+        }
+
+        assert_eq!(eris_cartridge_checksum_v2(ptr_h, &mut sum_h), ERIS_OK);
+        assert_eq!(eris_cartridge_checksum_v2(ptr_s, &mut sum_s), ERIS_OK);
+        assert_eq!(eris_cartridge_checksum_v2(ptr_q, &mut sum_q), ERIS_OK);
+        assert_eq!(sum_s, sum_h, "2 × 1800.0s must match step_hour_v2()");
+        assert_eq!(sum_q, sum_h, "4 × 900.0s must match step_hour_v2()");
+        assert_eq!((*ptr_s).state.hour, (*ptr_h).state.hour);
+        assert_eq!((*ptr_s).state.day, (*ptr_h).state.day);
+
+        // Sub-second steps accumulate cleanly until crossing a full second.
+        let before_sub = (*ptr_s).state.traffic.decay_remainder_s;
+        assert_eq!(eris_cartridge_step_seconds(ptr_s, 0.5), ERIS_OK);
+        assert_eq!((*ptr_s).state.traffic.decay_remainder_s, before_sub);
+        assert_eq!(eris_cartridge_step_seconds(ptr_s, 0.5), ERIS_OK);
+        assert_eq!((*ptr_s).state.traffic.decay_remainder_s, before_sub + 1);
+
+        // Multi-hour single call (`5400.0s` = 1.5 hours) rolls hour by 1 and accumulates 1800s.
+        let hour_before = (*ptr_h).state.hour;
+        assert_eq!(eris_cartridge_step_seconds(ptr_h, 5_400.0), ERIS_OK);
+        assert_eq!((*ptr_h).state.hour, (hour_before + 1) % 24);
+
+        eris_cartridge_free(ptr_h);
+        eris_cartridge_free(ptr_s);
+        eris_cartridge_free(ptr_q);
+    }
+}
+
+#[test]
+fn v3_1_time_crystal_forecast_validation_parity_and_unaligned_write() {
+    let mut out = ErisForecastResult::default();
+
+    // SAFETY: Null pointer and invalid quarter bounds are rejected before writing.
+    unsafe {
+        assert_eq!(
+            eris_time_crystal_forecast(8, 250, 30, 0, 0, std::ptr::null_mut()),
+            ERIS_ERR_NULL
+        );
+        assert_eq!(
+            eris_time_crystal_forecast(0, 250, 30, 0, 0, &mut out),
+            ERIS_ERR_INVALID_VALUE
+        );
+        assert_eq!(
+            eris_time_crystal_forecast(MAX_FORECAST_QUARTERS + 1, 250, 30, 0, 0, &mut out),
+            ERIS_ERR_INVALID_VALUE
+        );
+    }
+
+    let quarters = 16_u32;
+    let pop_per_quarter = 500_u32;
+    let days = 30_u32;
+    let stimulus = 25_000_i64;
+    let ration_loss = 1_200_u32;
+
+    let city = TimeCrystalCity::metropolis(quarters as usize, pop_per_quarter);
+    let timeline = TimeCrystalTimeline::new(city);
+    let schedule = EventSchedule::default();
+    let shocks = [
+        CounterfactualShock::TreasuryStimulus {
+            per_quarter_cents: stimulus,
+        },
+        CounterfactualShock::CitywideRationShock {
+            units_lost: ration_loss,
+        },
+    ];
+    let (baseline_end, _fork_end, diff) =
+        timeline.simulate_counterfactual(days, &schedule, &shocks);
+    let expected_pop = baseline_end.total_population();
+    let expected_checksum = TimeCrystalTimeline::new(baseline_end).checksum();
+
+    #[repr(align(8))]
+    struct Aligned96([u8; 96]);
+
+    let mut second = ErisForecastResult::default();
+    let mut raw_wide = Aligned96([0xA5_u8; 96]);
+    let result_size = std::mem::size_of::<ErisForecastResult>();
+    assert_eq!(result_size, 72);
+
+    // SAFETY: `out`, `second`, and `raw_wide.0[3..3+72]` are writable for 72 bytes.
+    unsafe {
+        assert_eq!(
+            eris_time_crystal_forecast(quarters, pop_per_quarter, days, stimulus, ration_loss, &mut out),
+            ERIS_OK
+        );
+        assert_eq!(
+            eris_time_crystal_forecast(quarters, pop_per_quarter, days, stimulus, ration_loss, &mut second),
+            ERIS_OK
+        );
+        let unaligned_dst = raw_wide.0.as_mut_ptr().add(3);
+        assert_eq!((unaligned_dst as usize) % std::mem::align_of::<ErisForecastResult>(), 3);
+        assert_eq!(
+            eris_time_crystal_forecast(
+                quarters,
+                pop_per_quarter,
+                days,
+                stimulus,
+                ration_loss,
+                unaligned_dst.cast::<ErisForecastResult>(),
+            ),
+            ERIS_OK
+        );
+        let from_unaligned: ErisForecastResult = std::ptr::read_unaligned(unaligned_dst.cast());
+        assert_eq!(from_unaligned, out);
+    }
+
+    assert!(raw_wide.0[..3].iter().all(|&b| b == 0xA5));
+    assert!(raw_wide.0[3 + result_size..].iter().all(|&b| b == 0xA5));
+
+    assert_eq!(out, second, "forecast must be deterministic");
+    assert_eq!(out.final_population, expected_pop);
+    assert_eq!(out.baseline_cash_drift_cents, 0);
+    assert_eq!(out.fork_cash_drift_cents, 0);
+    assert_eq!(out.delta_households_cents, diff.delta_households_cents as i64);
+    assert_eq!(out.delta_merchants_cents, diff.delta_merchants_cents as i64);
+    assert_eq!(out.delta_food_stock, diff.delta_food_stock as i64);
+    assert_eq!(out.delta_shortages, diff.delta_shortages);
+    assert_eq!(out.timeline_checksum, expected_checksum);
+    assert_eq!(out.final_day, days);
+    assert_eq!(out.quarters, quarters);
+    assert_eq!(
+        out.delta_households_cents + out.delta_merchants_cents,
+        0,
+        "stimulus must remain strictly zero-sum across households and merchants"
+    );
+    assert!(out.delta_food_stock < 0, "ration shock must reduce food stock");
 }

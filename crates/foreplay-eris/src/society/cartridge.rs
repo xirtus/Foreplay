@@ -14,7 +14,9 @@
 //! and expose readback accessors for edges, congestion, supply conservation,
 //! active memes, and per-town 8-axis [`CultureField`] vectors. v3 symbols add
 //! exact 5-lane [`DualCultureField`] readback and evaluation plus closed-loop
-//! crowd ambient dB SPL and live `barge_in` breaking-alert counts.
+//! crowd ambient dB SPL and live `barge_in` breaking-alert counts. v3.1 adds
+//! sub-hour [`eris_cartridge_step_seconds`] stepping and bounded
+//! [`eris_time_crystal_forecast`] counterfactual forecasts (28 exports total).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -22,12 +24,21 @@ use super::SocietyState;
 use super::culture_field::{CULTURE_AXES, CultureField, DUAL_CULTURE_LANES, DualCultureField};
 use super::host::{HostIncident, RoadGraph, SimpleRoadGraph};
 use super::media::PersonaTraits;
+use super::time_crystal::{EventSchedule, TimeCrystalCity};
+use super::timeline::{CounterfactualShock, TimeCrystalTimeline};
 use super::traffic::SupplyLedger;
 
 /// Hard allocation cap preventing `isize::MAX` overflow (`wasm32`) or OOM DoS.
 pub const MAX_CARTRIDGE_EDGES: u32 = 1_000_000;
+/// Hard allocation cap for [`eris_time_crystal_forecast`] preventing OOM DoS.
+pub const MAX_FORECAST_QUARTERS: u32 = 100_000;
 /// Number of `f32` trait-profile lanes consumed by [`eris_dual_culture_eval_5`].
 pub const DUAL_PROFILE_LANES: usize = 5;
+
+const HOUR_SECONDS_U32: u32 = 3_600;
+const HOUR_SECONDS_F64: f64 = 3_600.0;
+/// Upper bound (31 simulated days) on a single [`eris_cartridge_step_seconds`] call.
+const MAX_STEP_SECONDS: f32 = 86_400.0 * 31.0;
 
 /// Operation succeeded.
 pub const ERIS_OK: i32 = 0;
@@ -54,7 +65,100 @@ pub struct ErisCityCartridge {
     graph: SimpleRoadGraph,
     towns: u16,
     pub state: SocietyState,
+    sub_hour_s: f64,
+    applied_in_hour_s: u32,
 }
+
+impl ErisCityCartridge {
+    fn finish_current_hour(&mut self) {
+        let whole_to_end = HOUR_SECONDS_U32.saturating_sub(self.applied_in_hour_s);
+        self.state.traffic.step_edges(
+            &self.graph,
+            self.state.hour,
+            whole_to_end,
+            &mut self.state.ledger,
+        );
+        self.state.media.decay_hour();
+        self.state.hour = (self.state.hour + 1) % 24;
+        if self.state.hour == 0 {
+            self.state.day = self.state.day.wrapping_add(1);
+        }
+        self.sub_hour_s = 0.0;
+        self.applied_in_hour_s = 0;
+    }
+
+    fn step_seconds(&mut self, dt_seconds: f32) {
+        let mut remaining = f64::from(dt_seconds);
+        while remaining > 0.0 {
+            let to_hour_end = HOUR_SECONDS_F64 - self.sub_hour_s;
+            if remaining >= to_hour_end {
+                self.finish_current_hour();
+                remaining -= to_hour_end;
+            } else {
+                self.sub_hour_s += remaining;
+                if self.sub_hour_s >= HOUR_SECONDS_F64 {
+                    self.finish_current_hour();
+                } else {
+                    let target_whole = self.sub_hour_s.floor() as u32;
+                    let step_u32 = target_whole.saturating_sub(self.applied_in_hour_s);
+                    if step_u32 > 0 {
+                        self.state.traffic.step_edges(
+                            &self.graph,
+                            self.state.hour,
+                            step_u32,
+                            &mut self.state.ledger,
+                        );
+                        self.applied_in_hour_s = target_whole;
+                    }
+                }
+                remaining = 0.0;
+            }
+        }
+    }
+}
+
+/// Output summary written by [`eris_time_crystal_forecast`].
+///
+/// Layout is `#[repr(C)]` with natural 8-byte alignment and zero internal or
+/// trailing padding (`72` bytes exact), matching `foreplay_eris_society.h`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ErisForecastResult {
+    /// Total population across all quarters at the end of the forecast horizon.
+    pub final_population: u64,
+    /// Zero-sum cash drift (saturated from `i128` to `i64`) across the baseline city.
+    pub baseline_cash_drift_cents: i64,
+    /// Zero-sum cash drift (saturated from `i128` to `i64`) across the forked city.
+    pub fork_cash_drift_cents: i64,
+    /// Change in household cash (`fork - baseline`, saturated from `i128` to `i64`).
+    pub delta_households_cents: i64,
+    /// Change in merchant cash (`fork - baseline`, saturated from `i128` to `i64`).
+    pub delta_merchants_cents: i64,
+    /// Change in total food stock (`fork - baseline`, saturated from `i128` to `i64`).
+    pub delta_food_stock: i64,
+    /// Change in cumulative shortages (`fork - baseline`).
+    pub delta_shortages: i64,
+    /// Deterministic FNV-1a 64-bit checksum of the final baseline timeline.
+    pub timeline_checksum: u64,
+    /// Simulated day reached by the forecast.
+    pub final_day: u32,
+    /// Number of quarters simulated (`1..=MAX_FORECAST_QUARTERS`).
+    pub quarters: u32,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ErisForecastResult>() == 72);
+    assert!(std::mem::offset_of!(ErisForecastResult, final_population) == 0);
+    assert!(std::mem::offset_of!(ErisForecastResult, baseline_cash_drift_cents) == 8);
+    assert!(std::mem::offset_of!(ErisForecastResult, fork_cash_drift_cents) == 16);
+    assert!(std::mem::offset_of!(ErisForecastResult, delta_households_cents) == 24);
+    assert!(std::mem::offset_of!(ErisForecastResult, delta_merchants_cents) == 32);
+    assert!(std::mem::offset_of!(ErisForecastResult, delta_food_stock) == 40);
+    assert!(std::mem::offset_of!(ErisForecastResult, delta_shortages) == 48);
+    assert!(std::mem::offset_of!(ErisForecastResult, timeline_checksum) == 56);
+    assert!(std::mem::offset_of!(ErisForecastResult, final_day) == 64);
+    assert!(std::mem::offset_of!(ErisForecastResult, quarters) == 68);
+};
 
 #[inline]
 fn guard_ffi_i32<F: FnOnce() -> i32>(f: F) -> i32 {
@@ -79,6 +183,8 @@ fn new_cartridge_box(
         graph,
         towns,
         state,
+        sub_hour_s: 0.0,
+        applied_in_hour_s: 0,
     })
 }
 
@@ -191,7 +297,7 @@ pub unsafe extern "C" fn eris_cartridge_step_hour(ptr: *mut ErisCityCartridge) -
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: Caller guarantees `ptr` is valid and exclusively borrowed for this call.
         let c = unsafe { &mut *ptr };
-        c.state.step_hour(&c.graph);
+        c.step_seconds(HOUR_SECONDS_U32 as f32);
         1
     }))
     .unwrap_or(0)
@@ -323,7 +429,7 @@ pub unsafe extern "C" fn eris_cartridge_step_hour_v2(ptr: *mut ErisCityCartridge
     guard_ffi_i32(|| {
         // SAFETY: Caller guarantees `ptr` is valid and exclusively borrowed for this call.
         let c = unsafe { &mut *ptr };
-        c.state.step_hour(&c.graph);
+        c.step_seconds(HOUR_SECONDS_U32 as f32);
         ERIS_OK
     })
 }
@@ -930,6 +1036,115 @@ pub unsafe extern "C" fn eris_cartridge_barge_in_count(
         // SAFETY: Caller guarantees `out_count` is writable for `u32` and non-overlapping;
         // `write_unaligned` permits unaligned buffers.
         unsafe { std::ptr::write_unaligned(out_count, count_u32) };
+        ERIS_OK
+    })
+}
+
+// ---------------------------------------------------------------------------
+// v3.1 C-ABI (sub-hour stepping, bounded Time-Crystal counterfactual forecast)
+// ---------------------------------------------------------------------------
+
+/// Advances the cartridge forward by a bounded finite duration `dt_seconds`.
+///
+/// Whole hours crossed during `dt_seconds` run traffic, `media.decay_hour()`,
+/// and hour/day rollover identically to [`eris_cartridge_step_hour_v2`].
+/// Sub-hour remainders accumulate across calls so `2 × 1800.0` matches one
+/// full hour exactly.
+///
+/// Returns [`ERIS_ERR_NULL`] for a null handle and [`ERIS_ERR_INVALID_VALUE`]
+/// when `dt_seconds` is non-finite (`NaN`/`±inf`), negative, or exceeds
+/// 31 simulated days (`2_678_400.0` seconds). `0.0` and `-0.0` are no-ops
+/// returning [`ERIS_OK`].
+///
+/// # Safety
+/// `ptr` must be null or a valid, exclusively synchronized pointer returned by
+/// [`eris_cartridge_new`] or [`eris_cartridge_create_v2`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eris_cartridge_step_seconds(
+    ptr: *mut ErisCityCartridge,
+    dt_seconds: f32,
+) -> i32 {
+    if ptr.is_null() {
+        return ERIS_ERR_NULL;
+    }
+    if !dt_seconds.is_finite() || dt_seconds < 0.0 || dt_seconds > MAX_STEP_SECONDS {
+        return ERIS_ERR_INVALID_VALUE;
+    }
+    if dt_seconds == 0.0 {
+        return ERIS_OK;
+    }
+    guard_ffi_i32(|| {
+        // SAFETY: Caller guarantees `ptr` is valid and exclusively borrowed for this call.
+        let c = unsafe { &mut *ptr };
+        c.step_seconds(dt_seconds);
+        ERIS_OK
+    })
+}
+
+/// Runs a bounded, deterministic [`TimeCrystalTimeline`] counterfactual forecast
+/// over `quarters` quarters (`1..=MAX_FORECAST_QUARTERS`) for `days` simulated days
+/// and writes the 72-byte [`ErisForecastResult`] summary to `out_result`.
+///
+/// Applies optional zero-sum `TreasuryStimulus` (`stimulus_per_quarter_cents`) and
+/// `CitywideRationShock` (`ration_loss_units`) interventions to the forked branch
+/// while leaving the baseline branch unshocked.
+///
+/// Returns [`ERIS_ERR_NULL`] if `out_result` is null and [`ERIS_ERR_INVALID_VALUE`]
+/// if `quarters == 0 || quarters > MAX_FORECAST_QUARTERS`.
+///
+/// # Safety
+/// `out_result` must be null or writable for one [`ErisForecastResult`] (72 bytes;
+/// unaligned buffers are allowed via `write_unaligned`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eris_time_crystal_forecast(
+    quarters: u32,
+    pop_per_quarter: u32,
+    days: u32,
+    stimulus_per_quarter_cents: i64,
+    ration_loss_units: u32,
+    out_result: *mut ErisForecastResult,
+) -> i32 {
+    if out_result.is_null() {
+        return ERIS_ERR_NULL;
+    }
+    if quarters == 0 || quarters > MAX_FORECAST_QUARTERS {
+        return ERIS_ERR_INVALID_VALUE;
+    }
+    guard_ffi_i32(|| {
+        let city = TimeCrystalCity::metropolis(quarters as usize, pop_per_quarter);
+        let timeline = TimeCrystalTimeline::new(city);
+        let schedule = EventSchedule::default();
+        let mut shocks = Vec::with_capacity(2);
+        if stimulus_per_quarter_cents != 0 {
+            shocks.push(CounterfactualShock::TreasuryStimulus {
+                per_quarter_cents: stimulus_per_quarter_cents,
+            });
+        }
+        if ration_loss_units != 0 {
+            shocks.push(CounterfactualShock::CitywideRationShock {
+                units_lost: ration_loss_units,
+            });
+        }
+        let (baseline_end, _fork_end, diff) =
+            timeline.simulate_counterfactual(days, &schedule, &shocks);
+        let final_population = baseline_end.total_population();
+        let timeline_checksum = TimeCrystalTimeline::new(baseline_end).checksum();
+        let clamp_i128 = |v: i128| v.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+        let result = ErisForecastResult {
+            final_population,
+            baseline_cash_drift_cents: clamp_i128(diff.baseline_cash_drift),
+            fork_cash_drift_cents: clamp_i128(diff.fork_cash_drift),
+            delta_households_cents: clamp_i128(diff.delta_households_cents),
+            delta_merchants_cents: clamp_i128(diff.delta_merchants_cents),
+            delta_food_stock: clamp_i128(diff.delta_food_stock),
+            delta_shortages: diff.delta_shortages,
+            timeline_checksum,
+            final_day: diff.baseline_day,
+            quarters,
+        };
+        // SAFETY: Caller guarantees `out_result` is writable for `ErisForecastResult`
+        // (72 bytes); `write_unaligned` permits unaligned buffers.
+        unsafe { std::ptr::write_unaligned(out_result, result) };
         ERIS_OK
     })
 }

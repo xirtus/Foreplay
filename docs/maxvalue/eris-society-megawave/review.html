@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMOK Project Review — Eris Society Megawave (Wave 3)</title>
+  <style>
+    :root {
+      --bg: #0a0b0f;
+      --surface: #12141c;
+      --surface-2: #181b26;
+      --border: #262a3a;
+      --text: #eef0f6;
+      --muted: #98a0b8;
+      --gold: #e5b85b;
+      --gold-dim: rgba(229, 184, 91, 0.14);
+      --cyan: #5ce1e6;
+      --cyan-dim: rgba(92, 225, 230, 0.12);
+      --green: #4ade80;
+      --amber: #f59e0b;
+      --radius: 14px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background:
+        radial-gradient(900px 420px at 12% -5%, rgba(229,184,91,0.12), transparent 60%),
+        radial-gradient(760px 400px at 90% 0%, rgba(92,225,230,0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 36px 24px 72px; }
+    .hero {
+      padding: 36px; border: 1px solid var(--border); border-radius: 20px;
+      background: linear-gradient(145deg, rgba(24,27,38,0.95), rgba(14,16,23,0.98));
+      margin-bottom: 24px;
+    }
+    .eyebrow {
+      display: inline-block; padding: 4px 12px; border-radius: 999px;
+      font: 600 12px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--gold); background: var(--gold-dim); border: 1px solid rgba(229,184,91,0.35);
+      margin-bottom: 14px;
+    }
+    h1 { margin: 0 0 10px; font-size: clamp(26px, 4vw, 42px); letter-spacing: -0.02em; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 16px; max-width: 78ch; }
+    .kpis {
+      display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      margin-bottom: 28px;
+    }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
+    .kpi .label { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .kpi .val { font-size: 28px; font-weight: 700; margin: 10px 0 4px; }
+    .kpi .val.gold { color: var(--gold); }
+    .kpi .val.cyan { color: var(--cyan); }
+    .kpi .val.green { color: var(--green); }
+    .kpi .note { font-size: 12.5px; color: var(--muted); }
+    section { margin-bottom: 32px; }
+    h2 { display: flex; align-items: center; gap: 10px; font-size: 20px; margin: 0 0 12px; }
+    h2 .tag {
+      font: 600 11px/1 var(--mono); padding: 4px 8px; border-radius: 6px;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--gold);
+    }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 11px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 2px 6px; border-radius: 5px; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font: 700 11px/1 var(--mono); text-transform: uppercase; }
+    .badge.pass { background: rgba(74,222,128,0.14); color: var(--green); border: 1px solid rgba(74,222,128,0.35); }
+    .badge.gold { background: var(--gold-dim); color: var(--gold); border: 1px solid rgba(229,184,91,0.4); }
+    .badge.cyan { background: var(--cyan-dim); color: var(--cyan); border: 1px solid rgba(92,225,230,0.35); }
+    .grid-2 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+    .highlight { border-left: 3px solid var(--gold); }
+    .highlight.cyan { border-left-color: var(--cyan); }
+    svg { width: 100%; height: auto; display: block; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="eyebrow">Wave 3 · Eris Society Megawave · Zero Boundary Violations</div>
+      <h1>Live Fernbank Bridge, Factory CLI &amp; C-ABI v3.1</h1>
+      <p class="subtitle">
+        Closes the #1 structural silo between <code>foreplay-eris::society</code> and playable Fernbank (<code>foreplay-showcase</code>),
+        ships the deterministic headless <code>eris --society</code> factory CLI, removes 240 allocs/sec from 120 Hz traffic stepping,
+        seals signed-zero P2 invariants, and expands the foreign-host C-ABI to 28 symbols — routed 100% around open PRs <code>#1232</code>, <code>#1235</code>, and <code>#1184</code>.
+      </p>
+    </header>
+
+    <div class="kpis">
+      <div class="kpi"><div class="label">GAP_AUDITOR Verdict</div><div class="val green">SHIP</div><div class="note">0 P0 · 0 P1 · 6/6 P2 closed in 150% sweep</div></div>
+      <div class="kpi"><div class="label">foreplay-eris --release</div><div class="val green">144 / 144</div><div class="note">0 warnings · C11 + C++17 strict probes PASS</div></div>
+      <div class="kpi"><div class="label">C-ABI Exports</div><div class="val cyan">28</div><div class="note">v3.1 backwards-compatible · 72 B zero-pad struct</div></div>
+      <div class="kpi"><div class="label">120 Hz Traffic Heap</div><div class="val gold">0 allocs</div><div class="note">Eliminated 240 Vec allocs/sec in steady state</div></div>
+      <div class="kpi"><div class="label">Parallel Width</div><div class="val gold">5-wide</div><div class="note">Disjoint M1–M5 · 0 Cargo.toml / PR conflicts</div></div>
+    </div>
+
+    <section>
+      <h2><span class="tag">AMDAHL</span> Parallel Execution &amp; Architecture Flow</h2>
+      <div class="card">
+        <svg viewBox="0 0 960 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Wave 3 Amdahl schedule and dataflow">
+          <rect x="0" y="0" width="960" height="230" rx="12" fill="#141722" />
+          <text x="20" y="28" fill="#98a0b8" font-family="ui-monospace,monospace" font-size="12">S0 SERIAL SPINE</text>
+          <rect x="20" y="40" width="135" height="165" rx="8" fill="rgba(229,184,91,0.14)" stroke="#e5b85b" />
+          <text x="34" y="96" fill="#e5b85b" font-family="ui-monospace,monospace" font-size="13" font-weight="700">play/mod.rs</text>
+          <text x="34" y="116" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="11">MEGAWAVE_PLAN</text>
+          <text x="34" y="134" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="11">VALUE_LEDGER</text>
+
+          <text x="180" y="28" fill="#98a0b8" font-family="ui-monospace,monospace" font-size="12">5-WIDE PARALLEL BLITZ (DISJOINT OWNERSHIP)</text>
+          <rect x="180" y="40" width="385" height="28" rx="6" fill="rgba(92,225,230,0.16)" stroke="#5ce1e6" />
+          <text x="192" y="59" fill="#5ce1e6" font-family="ui-monospace,monospace" font-size="12">M1 (EV 125) IslandSocietyBridge + GameAudio</text>
+          <rect x="180" y="74" width="385" height="28" rx="6" fill="rgba(92,225,230,0.16)" stroke="#5ce1e6" />
+          <text x="192" y="93" fill="#5ce1e6" font-family="ui-monospace,monospace" font-size="12">M2 (EV 125) eris --society Factory CLI</text>
+          <rect x="180" y="108" width="385" height="28" rx="6" fill="rgba(92,225,230,0.16)" stroke="#5ce1e6" />
+          <text x="192" y="127" fill="#5ce1e6" font-family="ui-monospace,monospace" font-size="12">M3 (EV 100) traffic.rs zero-alloc hooks</text>
+          <rect x="180" y="142" width="385" height="28" rx="6" fill="rgba(92,225,230,0.16)" stroke="#5ce1e6" />
+          <text x="192" y="161" fill="#5ce1e6" font-family="ui-monospace,monospace" font-size="12">M4 (EV 80)  Kintsugi P2 signed-zero + media</text>
+          <rect x="180" y="176" width="385" height="28" rx="6" fill="rgba(92,225,230,0.16)" stroke="#5ce1e6" />
+          <text x="192" y="195" fill="#5ce1e6" font-family="ui-monospace,monospace" font-size="12">M5 (EV 91)  C-ABI v3.1 (28 symbols + C11/C++17)</text>
+
+          <text x="590" y="28" fill="#98a0b8" font-family="ui-monospace,monospace" font-size="12">ZERO-GAP AUDIT + 150% SWEEP</text>
+          <rect x="590" y="40" width="165" height="165" rx="8" fill="rgba(74,222,128,0.12)" stroke="#4ade80" />
+          <text x="606" y="92" fill="#4ade80" font-family="ui-monospace,monospace" font-size="13" font-weight="700">GAP_AUDITOR</text>
+          <text x="606" y="112" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="11">0 P0 / 0 P1</text>
+          <text x="606" y="130" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="11">6 P2 Closed</text>
+          <text x="606" y="148" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="11">0 Violations</text>
+
+          <text x="778" y="28" fill="#98a0b8" font-family="ui-monospace,monospace" font-size="12">VERIFICATION</text>
+          <rect x="778" y="40" width="162" height="165" rx="8" fill="rgba(229,184,91,0.14)" stroke="#e5b85b" />
+          <text x="792" y="92" fill="#e5b85b" font-family="ui-monospace,monospace" font-size="13" font-weight="700">RELEASE + CI</text>
+          <text x="792" y="112" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="11">144/144 eris</text>
+          <text x="792" y="130" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="11">20-shard pr-ci</text>
+          <text x="792" y="148" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="11">6 showcase</text>
+        </svg>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="tag">SLICES</span> Delivered Vertical Cuts</h2>
+      <div class="card">
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Deliverable</th><th>Key Paths</th><th>Proof</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="badge cyan">M1</span></td>
+              <td><code>NetworkRoadGraph</code>, <code>IslandSocietyBridge</code>, <code>GameAudio::apply_society_acoustics</code>, exact crash-lane attribution, <code>O(towns)</code> cached edge counts</td>
+              <td><code>play/society_live.rs</code>, <code>play/audio.rs</code>, <code>tests/island_society_live.rs</code></td>
+              <td><span class="badge gold">6 tests · PR CI</span></td>
+            </tr>
+            <tr>
+              <td><span class="badge cyan">M2</span></td>
+              <td><code>eris --society</code> factory CLI (<code>--json</code>, <code>--forecast</code>, macro shocks, 100k safety caps, zero-horizon event guard)</td>
+              <td><code>src/bin/eris.rs</code>, <code>tests/eris_cli_society.rs</code></td>
+              <td><span class="badge pass">7/7 local + PR CI</span></td>
+            </tr>
+            <tr>
+              <td><span class="badge gold">M3</span></td>
+              <td><code>Lane::length_m</code>, <code>set_lane_speed_scale</code>, <code>active_driver_lanes</code>, <code>crashing_driver_lanes</code>, zero-alloc 120 Hz <code>Traffic::step</code> scratch buffers</td>
+              <td><code>play/traffic.rs</code></td>
+              <td><span class="badge gold">2 unit tests · PR CI</span></td>
+            </tr>
+            <tr>
+              <td><span class="badge gold">M4</span></td>
+              <td>Root signed-zero normalization (<code>-0.00 -&gt; 0.00</code>, <code>-0.0 -&gt; +0.0</code>) + canonical <code>TownMedia::barge_in_count</code></td>
+              <td><code>society/{scorecard,city_bridge,media}.rs</code>, <code>tests/society_kintsugi_invariants.rs</code></td>
+              <td><span class="badge pass">3/3 local + PR CI</span></td>
+            </tr>
+            <tr>
+              <td><span class="badge cyan">M5</span></td>
+              <td>C-ABI v3.1 (28 symbols: <code>eris_cartridge_step_seconds</code>, <code>eris_time_crystal_forecast</code>, 72 B <code>ErisForecastResult</code>, coherent mixed step)</td>
+              <td><code>society/cartridge.rs</code>, <code>include/foreplay_eris_society.h</code>, <code>docs/C_ABI.md</code></td>
+              <td><span class="badge pass">20/20 ABI + C11/C++17</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="tag">150% SWEEP</span> Beyond-Gaps Kintsugi Upgrades</h2>
+      <div class="grid-2">
+        <div class="card highlight">
+          <h3>Zero-Alloc 120 Hz Traffic Stepping</h3>
+          <p>Moved <code>snapshot</code> and <code>traffic_cars</code> in <code>Traffic::step</code> onto reusable scratch buffers, eliminating 240 heap allocations/sec on the main loop with identical simulation results.</p>
+        </div>
+        <div class="card highlight cyan">
+          <h3>Exact Crash-Lane Attribution &amp; Bounded Stepping</h3>
+          <p>Added zero-alloc <code>Traffic::crashing_driver_lanes()</code> so <code>IslandSocietyBridge::sync_traffic</code> routes new crashes directly to the crashing edge, capped <code>dt_s &lt;= 31d</code> against <code>f32::MAX</code> accumulator latching, and cached per-town edge counts.</p>
+        </div>
+        <div class="card highlight">
+          <h3>Coherent Mixed C-ABI Time Stepping</h3>
+          <p>Unified <code>eris_cartridge_step_hour</code> and <code>step_hour_v2</code> through <code>step_seconds(3600.0)</code> so mixed sub-hour and whole-hour FFI calls preserve exact hour-bin attribution.</p>
+        </div>
+        <div class="card highlight cyan">
+          <h3>Hardened Factory CLI Guardrails</h3>
+          <p>Reused <code>TownMedia::barge_in_count(0)</code> in <code>bin/eris.rs</code>, enforced <code>100_000</code> upper bounds on <code>--city-quarters</code> and <code>--forecast</code>, and prevented phantom day-1 alerts when <code>--forecast 0</code>.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

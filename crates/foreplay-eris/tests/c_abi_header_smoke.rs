@@ -4,7 +4,7 @@
 
 //! Drift and C11/C++17 syntax/type smoke tests for `include/foreplay_eris_society.h`.
 //!
-//! 1. Confirms every `ERIS_*` constant and every `#[unsafe(no_mangle)]` v1+v2+v3
+//! 1. Confirms every `ERIS_*` constant and every `#[unsafe(no_mangle)]` v1+v2+v3+v3.1
 //!    export in `src/society/cartridge.rs` matches `include/foreplay_eris_society.h`
 //!    bidirectionally (zero drift).
 //! 2. Compiles a temporary smoke file with `cc -std=c11 -fsyntax-only -Wall
@@ -60,6 +60,9 @@ const EXPECTED_SYMBOLS: &[&str] = &[
     "eris_dual_culture_eval_traits",
     "eris_cartridge_town_ambient_db",
     "eris_cartridge_barge_in_count",
+    // v3.1 (2 symbols — 28 exports total)
+    "eris_cartridge_step_seconds",
+    "eris_time_crystal_forecast",
 ];
 
 fn manifest_path(rel: &str) -> PathBuf {
@@ -196,6 +199,11 @@ fn header_constants_and_symbols_match_rust_exports() {
         "ERIS_MAX_CARTRIDGE_EDGES mismatch in header"
     );
     assert_eq!(
+        header_defs.get("ERIS_MAX_FORECAST_QUARTERS").map(String::as_str),
+        Some("100000u"),
+        "ERIS_MAX_FORECAST_QUARTERS mismatch in header"
+    );
+    assert_eq!(
         header_defs.get("ERIS_CULTURE_AXES").map(String::as_str),
         Some("8u"),
         "ERIS_CULTURE_AXES mismatch in header"
@@ -213,6 +221,10 @@ fn header_constants_and_symbols_match_rust_exports() {
     assert!(
         cartridge.contains("pub const MAX_CARTRIDGE_EDGES: u32 = 1_000_000;"),
         "MAX_CARTRIDGE_EDGES constant missing or changed in cartridge.rs"
+    );
+    assert!(
+        cartridge.contains("pub const MAX_FORECAST_QUARTERS: u32 = 100_000;"),
+        "MAX_FORECAST_QUARTERS constant missing or changed in cartridge.rs"
     );
     assert!(
         cartridge.contains("pub const DUAL_PROFILE_LANES: usize = 5;"),
@@ -247,11 +259,11 @@ fn header_constants_and_symbols_match_rust_exports() {
 
     assert_eq!(
         header_declared, expected_set,
-        "header declarations drifted from frozen 26-symbol C-ABI contract"
+        "header declarations drifted from frozen 28-symbol C-ABI contract"
     );
     assert_eq!(
         rust_exports, expected_set,
-        "cartridge.rs #[unsafe(no_mangle)] exports drifted from frozen 26-symbol C-ABI contract"
+        "cartridge.rs #[unsafe(no_mangle)] exports drifted from frozen 28-symbol C-ABI contract"
     );
 }
 
@@ -302,9 +314,11 @@ fn header_compiles_under_strict_c11_and_cpp17() {
 #endif
 
 ERIS_STATIC_ASSERT(ERIS_MAX_CARTRIDGE_EDGES == 1000000u, "max edges");
+ERIS_STATIC_ASSERT(ERIS_MAX_FORECAST_QUARTERS == 100000u, "max forecast quarters");
 ERIS_STATIC_ASSERT(ERIS_CULTURE_AXES == 8u, "culture axes");
 ERIS_STATIC_ASSERT(ERIS_DUAL_CULTURE_LANES == 8u, "dual culture lanes");
 ERIS_STATIC_ASSERT(ERIS_DUAL_PROFILE_LANES == 5u, "dual profile lanes");
+ERIS_STATIC_ASSERT(sizeof(ErisForecastResult) == 72u, "forecast result size");
 ERIS_STATIC_ASSERT(ERIS_OK == 0, "ERIS_OK");
 ERIS_STATIC_ASSERT(ERIS_ERR_NULL == -1, "ERIS_ERR_NULL");
 ERIS_STATIC_ASSERT(ERIS_ERR_INVALID_EDGES == -2, "ERIS_ERR_INVALID_EDGES");
@@ -315,8 +329,8 @@ ERIS_STATIC_ASSERT(ERIS_ERR_NOT_FOUND == -6, "ERIS_ERR_NOT_FOUND");
 ERIS_STATIC_ASSERT(ERIS_ERR_INVALID_VALUE == -7, "ERIS_ERR_INVALID_VALUE");
 ERIS_STATIC_ASSERT(ERIS_ERR_PANIC == -8, "ERIS_ERR_PANIC");
 
-void eris_c_abi_smoke_all_26_symbols(void) {
-    /* Verify exact function-pointer signatures for all 6 v1 + 15 v2 + 5 v3 exports. */
+void eris_c_abi_smoke_all_28_symbols(void) {
+    /* Verify exact function-pointer signatures for all 6 v1 + 15 v2 + 5 v3 + 2 v3.1 exports. */
     ErisCityCartridge *(*p_new)(uint32_t, uint16_t, int64_t, int64_t, int64_t, uint32_t) =
         eris_cartridge_new;
     void (*p_free)(ErisCityCartridge *) = eris_cartridge_free;
@@ -363,7 +377,12 @@ void eris_c_abi_smoke_all_26_symbols(void) {
     int32_t (*p_barge_in)(const ErisCityCartridge *, uint16_t, uint32_t *) =
         eris_cartridge_barge_in_count;
 
+    int32_t (*p_step_s)(ErisCityCartridge *, float) = eris_cartridge_step_seconds;
+    int32_t (*p_forecast)(uint32_t, uint32_t, uint32_t, int64_t, uint32_t, ErisForecastResult *) =
+        eris_time_crystal_forecast;
+
     ErisCityCartridge *c = p_new(16u, 2u, 1000, 500, 500, 40u);
+    ErisForecastResult forecast = {0, 0, 0, 0, 0, 0, 0, 0, 0u, 0u};
     uint32_t inc_id = 0u;
     uint64_t sum = p_sum(c);
     uint32_t count = 0u;
@@ -398,6 +417,8 @@ void eris_c_abi_smoke_all_26_symbols(void) {
     rc |= p_dual_field(c, 0u, dual_channels);
     rc |= p_ambient_db(c, 0u, 500u, 10.0f, &ambient_db);
     rc |= p_barge_in(c, 0u, &barge_ins);
+    rc |= p_step_s(c, 1800.0f);
+    rc |= p_forecast(8u, 250u, 30u, 5000, 10u, &forecast);
 
     (void)p_step(c);
     (void)p_crash(c, 0u, 1u, 2u);

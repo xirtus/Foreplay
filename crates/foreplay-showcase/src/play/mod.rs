@@ -33,6 +33,7 @@ pub mod smash;
 pub mod weather;
 pub mod weather_fx;
 pub mod audio;
+pub mod society_live;
 pub mod traffic;
 pub mod crowd;
 pub mod footpaths;

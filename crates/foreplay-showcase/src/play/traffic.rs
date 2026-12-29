@@ -56,7 +56,20 @@ pub struct Lane {
 
 impl Lane {
     fn len(&self) -> f32 {
-        *self.cum.last().unwrap_or(&0.0) + if self.closed { seg_len(self.pts[self.pts.len() - 1], self.pts[0]) } else { 0.0 }
+        if self.pts.len() < 2 {
+            return 0.0;
+        }
+        let open = if self.cum.len() == self.pts.len() {
+            self.cum.last().copied().unwrap_or(0.0)
+        } else {
+            self.pts.windows(2).map(|w| seg_len(w[0], w[1])).sum()
+        };
+        open + if self.closed { seg_len(self.pts[self.pts.len() - 1], self.pts[0]) } else { 0.0 }
+    }
+
+    /// Total arc length of the lane in metres (`0.0` when fewer than two points).
+    pub fn length_m(&self) -> f32 {
+        self.len()
     }
 
     fn wrap(&self, s: f32) -> f32 {
@@ -300,11 +313,60 @@ pub struct Traffic {
     time: f32,
     /// How often drivers look away, times what Eris gives them; 0 for a town of saints.
     pub mishaps: f32,
+    /// Per-lane cruise speed multipliers (`1.0` leaves traffic unchanged).
+    lane_speed_scales: Vec<f32>,
+    /// Reusable scratch buffers keeping 120 Hz `Traffic::step` zero-alloc in steady state.
+    snapshot_scratch: Vec<(Vec3, Vec3, bool)>,
+    active_cars_scratch: Vec<usize>,
 }
 
 impl Traffic {
     pub fn new(lay: &Layout) -> Self {
-        Self { net: Network::build(lay), drivers: Vec::new(), cfg: TrafficTierConfig::default().sanitized(), spawned: false, slots: Vec::new(), time: 0.0, mishaps: 2.0 }
+        let net = Network::build(lay);
+        let lane_speed_scales = vec![1.0; net.lanes.len()];
+        Self {
+            net,
+            drivers: Vec::new(),
+            cfg: TrafficTierConfig::default().sanitized(),
+            spawned: false,
+            slots: Vec::new(),
+            time: 0.0,
+            mishaps: 2.0,
+            lane_speed_scales,
+            snapshot_scratch: Vec::new(),
+            active_cars_scratch: Vec::new(),
+        }
+    }
+
+    /// Set the target speed multiplier for `lane`, clamped to `0.0..=2.0` (non-finite resets to `1.0`).
+    pub fn set_lane_speed_scale(&mut self, lane: usize, scale: f32) {
+        if let Some(slot) = self.lane_speed_scales.get_mut(lane) {
+            let v = if scale.is_finite() { scale.clamp(0.0, 2.0) } else { 1.0 };
+            *slot = if v == 0.0 { 0.0 } else { v };
+        }
+    }
+
+    /// Target speed multiplier for `lane` (`1.0` by default or if out of range).
+    pub fn lane_speed_scale(&self, lane: usize) -> f32 {
+        self.lane_speed_scales.get(lane).copied().unwrap_or(1.0)
+    }
+
+    /// Lane index of each driver currently under AI control.
+    pub fn active_driver_lanes(&self) -> impl Iterator<Item = usize> + '_ {
+        self.drivers.iter().filter(|d| !d.released).map(|d| d.lane)
+    }
+
+    /// Number of drivers currently dazed, knocked out, or released by a crash.
+    pub fn crashing_drivers(&self) -> usize {
+        self.crashing_driver_lanes().count()
+    }
+
+    /// Lane index of each driver currently dazed, knocked out, or released by a crash.
+    pub fn crashing_driver_lanes(&self) -> impl Iterator<Item = usize> + '_ {
+        self.drivers
+            .iter()
+            .filter(|d| d.thrown > 0.0 || self.time < d.dazed_until || (d.released && !d.ousted))
+            .map(|d| d.lane)
     }
 
     /// Put [`TRAFFIC_CARS`] cars on the roads (once), spread out, clear of
@@ -443,10 +505,15 @@ impl Traffic {
         for (slot, car) in garage.driven_cars() {
             self.drivers.push(Driver::new(car, self.slots[slot], self.mishaps));
         }
-        let net = &self.net;
         let n_cars = garage.cars.len();
-        let snapshot: Vec<(Vec3, Vec3, bool)> = garage.cars.iter().map(|c| (c.pos, c.vel, c.wrecked)).collect();
-        let traffic_cars: Vec<usize> = self.drivers.iter().filter(|d| !d.released).map(|d| d.car).collect();
+        self.snapshot_scratch.clear();
+        self.snapshot_scratch.extend(garage.cars.iter().map(|c| (c.pos, c.vel, c.wrecked)));
+        self.active_cars_scratch.clear();
+        self.active_cars_scratch.extend(self.drivers.iter().filter(|d| !d.released).map(|d| d.car));
+        let net = &self.net;
+        let lane_speed_scales = &self.lane_speed_scales;
+        let snapshot = &self.snapshot_scratch;
+        let traffic_cars = &self.active_cars_scratch;
         for d in &mut self.drivers {
             d.ousted |= player_car == Some(d.car);
             if d.released {
@@ -484,7 +551,7 @@ impl Traffic {
                 r => r,
             };
             d.s = s;
-            let mut target_v = lane.cruise * d.mind.haste.clamp(0.7, 1.4);
+            let mut target_v = lane.cruise * d.mind.haste.clamp(0.7, 1.4) * lane_speed_scales.get(d.lane).copied().unwrap_or(1.0);
             // curvature ahead: slow for bends
             // (all turning from just behind to 22 m on: the two halves of an S don't cancel out, and
             // nobody speeds up while still in the bend)
@@ -926,5 +993,91 @@ mod tests {
         };
         assert_eq!(got, [(0, 0)]);
         assert!(garage.cars[0].shell().is_some() && garage.cars[0].pos.distance(p) < 1.5);
+    }
+
+    #[test]
+    fn lane_speed_scale_defaults_to_one_and_clamps() {
+        let lay = test_layout();
+        let mut tr = Traffic::new(lay);
+        assert!(!tr.net.lanes.is_empty());
+        assert_eq!(tr.lane_speed_scales.len(), tr.net.lanes.len());
+        for i in 0..tr.net.lanes.len() {
+            let len = tr.net.lanes[i].length_m();
+            assert!(len.is_finite() && len > 0.0, "lane {i} length {len}");
+            assert_eq!(tr.lane_speed_scale(i), 1.0);
+        }
+
+        let empty = Lane { pts: Vec::new(), cum: Vec::new(), width: 6.0, closed: true, cruise: 10.0 };
+        let one = Lane { pts: vec![Vec3::ZERO], cum: vec![0.0], width: 6.0, closed: false, cruise: 10.0 };
+        assert_eq!(empty.length_m(), 0.0);
+        assert_eq!(one.length_m(), 0.0);
+
+        tr.set_lane_speed_scale(0, -0.5);
+        assert_eq!(tr.lane_speed_scale(0), 0.0);
+        assert!(!tr.lane_speed_scale(0).is_sign_negative());
+        tr.set_lane_speed_scale(0, -0.0);
+        assert_eq!(tr.lane_speed_scale(0), 0.0);
+        assert!(!tr.lane_speed_scale(0).is_sign_negative());
+        assert_eq!(tr.crashing_driver_lanes().count(), 0);
+        tr.set_lane_speed_scale(0, 3.5);
+        assert_eq!(tr.lane_speed_scale(0), 2.0);
+        tr.set_lane_speed_scale(0, f32::NAN);
+        assert_eq!(tr.lane_speed_scale(0), 1.0);
+        tr.set_lane_speed_scale(0, f32::INFINITY);
+        assert_eq!(tr.lane_speed_scale(0), 1.0);
+        tr.set_lane_speed_scale(0, f32::NEG_INFINITY);
+        assert_eq!(tr.lane_speed_scale(0), 1.0);
+        tr.set_lane_speed_scale(0, 0.5);
+        assert_eq!(tr.lane_speed_scale(0), 0.5);
+
+        let oob = tr.net.lanes.len() + 10;
+        assert_eq!(tr.lane_speed_scale(oob), 1.0);
+        tr.set_lane_speed_scale(oob, 0.25);
+        assert_eq!(tr.lane_speed_scale(oob), 1.0);
+        assert_eq!(Traffic::default().lane_speed_scale(0), 1.0);
+    }
+
+    #[test]
+    fn lane_speed_scale_throttles_traffic_and_queries_are_zero_alloc() {
+        let lay = test_layout();
+        IslandWorld::register_props(lay, &crate::scene::Scene::build_level("fernbank-island").content.instanced);
+        let world = IslandWorld::new(lay);
+        let player = lay.town.plaza;
+
+        let run = |scale: f32| -> (usize, usize, usize, f32) {
+            let mut garage = Garage::spawn_procedural(lay, &world);
+            let mut tr = Traffic::new(lay);
+            tr.cfg.meso_demote_m = 5000.0;
+            tr.mishaps = 0.0;
+            for li in 0..tr.net.lanes.len() {
+                tr.set_lane_speed_scale(li, scale);
+            }
+            tr.spawn(&mut garage, &world, player);
+            assert!(tr.drivers.len() >= 4, "{} cars spawned", tr.drivers.len());
+            let spawned = tr.active();
+            let mut lane_count = 0;
+            for li in tr.active_driver_lanes() {
+                assert!(li < tr.net.lanes.len());
+                lane_count += 1;
+            }
+            let crashing_start = tr.crashing_drivers();
+            let start: Vec<Vec3> = tr.drivers.iter().map(|d| garage.cars[d.car].pos).collect();
+            for _ in 0..(120 * 8) {
+                let cam = garage.cars[tr.drivers[0].car].pos;
+                tr.step(1.0 / 120.0, &mut garage, &world, None, cam, &[]);
+                garage.step_120hz(None, &world);
+            }
+            let dist: f32 = tr.drivers.iter().zip(&start).map(|(d, p0)| garage.cars[d.car].pos.distance(*p0)).sum();
+            (spawned, lane_count, crashing_start, dist)
+        };
+
+        let (spawned_full, lanes_full, crash_full, dist_full) = run(1.0);
+        let (spawned_slow, lanes_slow, crash_slow, dist_slow) = run(0.0);
+        assert_eq!(lanes_full, spawned_full);
+        assert_eq!(crash_full, 0);
+        assert_eq!(lanes_slow, spawned_slow);
+        assert_eq!(crash_slow, 0);
+        assert!(dist_full > 40.0, "full traffic barely moved: {dist_full} m");
+        assert!(dist_slow < dist_full * 0.5, "scale 0.0 did not throttle traffic: slow={dist_slow} m vs full={dist_full} m");
     }
 }

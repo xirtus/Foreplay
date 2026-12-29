@@ -6,13 +6,15 @@
 
 - **v1 (6 symbols, preserved unchanged):** `eris_cartridge_new`, `eris_cartridge_free`, `eris_cartridge_step_hour`, `eris_cartridge_report_crash`, `eris_cartridge_checksum`, `eris_culture_eval_8`.
 - **v2 (15 symbols, explicit `int32_t` status codes):** `eris_cartridge_create_v2`, `eris_cartridge_step_hour_v2`, `eris_cartridge_report_crash_v2`, `eris_cartridge_report_road_block`, `eris_cartridge_report_supply_shortage`, `eris_cartridge_apply_reality_check`, `eris_cartridge_checksum_v2`, `eris_cartridge_edge_count`, `eris_cartridge_edge_congestion`, `eris_cartridge_delayed_units`, `eris_cartridge_ledger_delta_cents`, `eris_cartridge_active_meme_count`, `eris_cartridge_active_meme_id`, `eris_cartridge_active_meme_headline`, `eris_cartridge_culture_field_for_town`.
-- **v3 (5 symbols, exact dual-culture & closed-loop crowd acoustics — 26 exports total):** `eris_cartridge_dual_culture_for_town`, `eris_dual_culture_eval_5`, `eris_dual_culture_eval_traits`, `eris_cartridge_town_ambient_db`, `eris_cartridge_barge_in_count`.
+- **v3 (5 symbols, exact dual-culture & closed-loop crowd acoustics):** `eris_cartridge_dual_culture_for_town`, `eris_dual_culture_eval_5`, `eris_dual_culture_eval_traits`, `eris_cartridge_town_ambient_db`, `eris_cartridge_barge_in_count`.
+- **v3.1 (2 symbols, sub-hour stepping & bounded Time-Crystal forecast — 28 exports total):** `eris_cartridge_step_seconds`, `eris_time_crystal_forecast`.
 
 ### Constants & Status Codes
 
 | Constant | Value | Meaning |
 |---|---|---|
 | `ERIS_MAX_CARTRIDGE_EDGES` | `1000000u` | Allocation cap preventing `isize::MAX` overflow (`wasm32`) / OOM |
+| `ERIS_MAX_FORECAST_QUARTERS` | `100000u` | Quarter cap for `eris_time_crystal_forecast` preventing OOM |
 | `ERIS_CULTURE_AXES` | `8u` | Lanes in a town's 32-byte `CultureField` vector |
 | `ERIS_DUAL_CULTURE_LANES` | `8u` | Channels in a town's 32-byte `DualCultureField` vector |
 | `ERIS_DUAL_PROFILE_LANES` | `5u` | Trait-profile lanes read by `eris_dual_culture_eval_5` / `eris_dual_culture_eval_traits` |
@@ -23,18 +25,34 @@
 | `ERIS_ERR_INVALID_TOWN` | `-4` | Town ID out of bounds |
 | `ERIS_ERR_BUFFER_TOO_SMALL` | `-5` | Headline buffer smaller than `*out_len` |
 | `ERIS_ERR_NOT_FOUND` | `-6` | Requested meme ID or index does not exist |
-| `ERIS_ERR_INVALID_VALUE` | `-7` | Invalid numeric input (e.g. non-finite `contradiction` or `distance_m`) |
+| `ERIS_ERR_INVALID_VALUE` | `-7` | Invalid numeric input (e.g. non-finite `contradiction`/`distance_m`, invalid `dt_seconds`, or `quarters` outside `1..=ERIS_MAX_FORECAST_QUARTERS`) |
 | `ERIS_ERR_PANIC` | `-8` | Internal Rust panic caught at the FFI firewall |
+
+### `ErisForecastResult` Layout (`72` bytes, `#[repr(C)]`)
+
+| Offset | Field | Type | Meaning |
+|---|---|---|---|
+| `0` | `final_population` | `uint64_t` | Total baseline population at forecast end |
+| `8` | `baseline_cash_drift_cents` | `int64_t` | Baseline zero-sum drift (saturated from `i128`) |
+| `16` | `fork_cash_drift_cents` | `int64_t` | Forked zero-sum drift (saturated from `i128`) |
+| `24` | `delta_households_cents` | `int64_t` | `fork - baseline` household cash (saturated) |
+| `32` | `delta_merchants_cents` | `int64_t` | `fork - baseline` merchant cash (saturated) |
+| `40` | `delta_food_stock` | `int64_t` | `fork - baseline` food stock (saturated) |
+| `48` | `delta_shortages` | `int64_t` | `fork - baseline` cumulative shortages |
+| `56` | `timeline_checksum` | `uint64_t` | FNV-1a 64-bit checksum of baseline end timeline |
+| `64` | `final_day` | `uint32_t` | Simulated day reached by the forecast |
+| `68` | `quarters` | `uint32_t` | Number of simulated quarters |
 
 ## Safety & Contract Rules
 
 1. **Thread safety:** Externally synchronized. No internal mutexes exist. Calls taking `ErisCityCartridge *` require exclusive access; calls taking `const ErisCityCartridge *` may run concurrently only when no writer is active.
 2. **Allocator match:** Release every non-`NULL` handle from `eris_cartridge_new` or `eris_cartridge_create_v2` via `eris_cartridge_free` at most once. Do not call `free()` or `delete` on it.
-3. **Panic firewall:** All v2 and v3 status-returning functions wrap execution in `catch_unwind(AssertUnwindSafe(...))` and return `ERIS_ERR_PANIC` rather than unwinding across `extern "C"`.
+3. **Panic firewall:** All v2, v3, and v3.1 status-returning functions wrap execution in `catch_unwind(AssertUnwindSafe(...))` and return `ERIS_ERR_PANIC` rather than unwinding across `extern "C"`.
 4. **UTF-8 headline buffers:** `eris_cartridge_active_meme_headline` writes raw UTF-8 bytes without guaranteeing a trailing NUL byte. Always trust `*out_len`. On `ERIS_ERR_BUFFER_TOO_SMALL`, `*out_len` holds the required byte length for retry.
-5. **Unaligned / overlapping pointers & compact dual-culture buffers:** `eris_culture_eval_8` reads 8 `float` lanes and `eris_dual_culture_eval_5` / `eris_dual_culture_eval_traits` read only the first `ERIS_DUAL_PROFILE_LANES` (5) `float` lanes via `read_unaligned`. Callers may pass unaligned or overlapping pointers (including pointing to the same array), and may pass either a full 8-float `DualCultureField` buffer from `eris_cartridge_dual_culture_for_town` or a compact 5-float buffer. All v2/v3 scalar and vector readbacks write via `write_unaligned`.
+5. **Unaligned / overlapping pointers & compact dual-culture buffers:** `eris_culture_eval_8` reads 8 `float` lanes and `eris_dual_culture_eval_5` / `eris_dual_culture_eval_traits` read only the first `ERIS_DUAL_PROFILE_LANES` (5) `float` lanes via `read_unaligned`. Callers may pass unaligned or overlapping pointers (including pointing to the same array), and may pass either a full 8-float `DualCultureField` buffer from `eris_cartridge_dual_culture_for_town` or a compact 5-float buffer. All v2/v3/v3.1 scalar and vector readbacks write via `write_unaligned`.
 6. **Ledger delta precision:** `eris_cartridge_ledger_delta_cents` computes the sum in `i128` and saturates to `INT64_MIN..=INT64_MAX` (exact for all realistic ledgers).
 7. **Closed-loop acoustics & barge-in:** `eris_cartridge_town_ambient_db` rejects non-finite `distance_m` (`NaN`/`±inf`) with `ERIS_ERR_INVALID_VALUE` and returns the town's closed-loop crowd noise floor (`ambient_db_spl`). `eris_cartridge_barge_in_count` counts live, non-debunked breaking alerts (`kind.is_interrupt() && sentiment.is_finite() && sentiment >= 0.0`).
+8. **Sub-hour stepping & bounded forecasts (v3.1):** `eris_cartridge_step_seconds` rejects non-finite, negative, or oversized (`> 2678400.0f` seconds = 31 days) `dt_seconds` with `ERIS_ERR_INVALID_VALUE`, treats `±0.0f` as a no-op, and accumulates sub-hour remainders so `2 * 1800.0f` matches `eris_cartridge_step_hour_v2()` exactly. `eris_time_crystal_forecast` rejects `NULL` `out_result` (`ERIS_ERR_NULL`) and `quarters == 0 || quarters > ERIS_MAX_FORECAST_QUARTERS` (`ERIS_ERR_INVALID_VALUE`), writing a deterministic `ErisForecastResult` matching `TimeCrystalTimeline::simulate_counterfactual`.
 
 ## Minimal C11 Host Example
 
@@ -50,7 +68,16 @@ int main(void) {
 
     uint32_t incident_id = 0u;
     if (eris_cartridge_report_crash_v2(city, 3u, 42u, 4u, &incident_id) == ERIS_OK) {
-        eris_cartridge_step_hour_v2(city);
+        eris_cartridge_step_seconds(city, 1800.0f);
+        eris_cartridge_step_seconds(city, 1800.0f);
+    }
+
+    ErisForecastResult forecast = {0, 0, 0, 0, 0, 0, 0, 0, 0u, 0u};
+    if (eris_time_crystal_forecast(16u, 500u, 30u, 25000, 100u, &forecast) == ERIS_OK) {
+        printf("forecast day=%u pop=%llu drift=%lld\n",
+               forecast.final_day,
+               (unsigned long long)forecast.final_population,
+               (long long)forecast.fork_cash_drift_cents);
     }
 
     uint64_t checksum = 0u;
