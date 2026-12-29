@@ -222,6 +222,12 @@ pub struct M4Report {
     pub verdict: &'static str,
 }
 
+#[derive(Debug)]
+struct QuarterSnapshot {
+    bytes: Box<[u8]>,
+    delta_head: u32,
+}
+
 /// Two-tier city pairing live Tier-0 [`World`] quarters with compact Tier-1 cohorts.
 #[derive(Debug)]
 pub struct TwoTierCity {
@@ -230,9 +236,10 @@ pub struct TwoTierCity {
     template_land: Land,
     summaries: Vec<CohortQuarterSummary>,
     live: Vec<Option<Box<World>>>,
-    /// Lossless folded `World` snapshots for visited quarters, keeping
-    /// `CohortQuarterSummary` compact (112 B) and cold 10M runs zero-overhead.
-    snapshots: std::collections::BTreeMap<usize, Box<[u8]>>,
+    /// Lossless folded `World` snapshots for visited quarters (plus the delta cursor
+    /// already represented by the snapshot), keeping `CohortQuarterSummary` compact (112 B)
+    /// and cold 10M runs zero-overhead.
+    snapshots: std::collections::BTreeMap<usize, QuarterSnapshot>,
     delta_log: Vec<CausalDelta>,
     delta_prev: Vec<u32>,
     migrations: Vec<MigrationRecord>,
@@ -971,7 +978,7 @@ impl TwoTierCity {
             .saturating_add(
                 self.snapshots
                     .values()
-                    .map(|b| b.len() + core::mem::size_of::<(usize, Box<[u8]>)>())
+                    .map(|s| s.bytes.len() + core::mem::size_of::<(usize, QuarterSnapshot)>())
                     .sum::<usize>(),
             )
             .saturating_add(
@@ -1001,11 +1008,12 @@ impl TwoTierCity {
         self.summaries[q].delta_log_head = idx;
     }
 
-    /// Returns quarter `q`'s recorded [`CausalDelta`] history in chronological order.
-    pub fn quarter_deltas(&self, q: usize) -> Vec<CausalDelta> {
+    /// Returns quarter `q`'s recorded [`CausalDelta`] entries added after `since_head`
+    /// in chronological order.
+    fn quarter_deltas_since(&self, q: usize, since_head: u32) -> Vec<CausalDelta> {
         let mut out = Vec::new();
         let mut cur = self.summaries[q].delta_log_head;
-        while cur != NO_DELTA {
+        while cur != NO_DELTA && cur != since_head {
             let idx = cur as usize;
             if let Some(&d) = self.delta_log.get(idx) {
                 out.push(d);
@@ -1016,6 +1024,11 @@ impl TwoTierCity {
         }
         out.reverse();
         out
+    }
+
+    /// Returns quarter `q`'s recorded [`CausalDelta`] history in chronological order.
+    pub fn quarter_deltas(&self, q: usize) -> Vec<CausalDelta> {
+        self.quarter_deltas_since(q, NO_DELTA)
     }
 
     /// Synchronizes `self.summaries[q]` and global birth/death counters with a live Tier-0 world.
@@ -1286,13 +1299,38 @@ impl TwoTierCity {
         );
         if self.live[q].is_none() {
             let s = self.summaries[q];
-            let deltas = self.quarter_deltas(q);
             let target_now = s.day_stamp.saturating_mul(DAY);
 
+            let replay_delta = |w: &mut World, anchor: crate::living::life::Id, d: CausalDelta| {
+                let what = match d.kind() {
+                    DeltaKind::Births => What::ChildBorn,
+                    DeltaKind::Deaths => What::Died,
+                    DeltaKind::Crimes => What::Stole,
+                    DeltaKind::Marriages => What::Married,
+                    DeltaKind::MigrationOut => What::MovedAway,
+                    DeltaKind::MigrationIn => What::MovedHere,
+                    DeltaKind::WageShift => What::PaysMore,
+                    DeltaKind::FoodHarvest => {
+                        if d.pop_delta() >= 0 {
+                            What::FoodCheap
+                        } else {
+                            What::FoodDear
+                        }
+                    }
+                };
+                let n = if d.money_delta() != 0 {
+                    d.money_delta()
+                } else {
+                    i64::from(d.pop_delta())
+                };
+                w.note(what, anchor, None, None, 0, n);
+            };
+
             let w = if let Some(snap) = self.snapshots.remove(&q) {
-                let mut w = World::unfold(self.template_land.clone(), &snap);
+                let mut w = World::unfold(self.template_land.clone(), &snap.bytes);
                 let snap_day = w.now / DAY;
                 let snap_money = w.all_money();
+                let snap_food = w.markets.first().map_or(0, |m| m.food.max(0.0) as i64);
                 let snap_living = w
                     .people
                     .iter()
@@ -1302,40 +1340,28 @@ impl TwoTierCity {
                 if snap_living != s.living {
                     set_world_living(&mut w, s.living as usize);
                 }
-                if s.day_stamp > snap_day {
-                    let old_now = w.now;
+                let old_now = w.now;
+                let new_deltas = self.quarter_deltas_since(q, snap.delta_head);
+                if !new_deltas.is_empty() {
                     if let Some(&anchor) = w.people.first() {
-                        for d in deltas.iter().filter(|d| d.day() > snap_day) {
-                            w.now = d.day().min(s.day_stamp).saturating_mul(DAY);
-                            let what = match d.kind() {
-                                DeltaKind::Births => What::ChildBorn,
-                                DeltaKind::Deaths => What::Died,
-                                DeltaKind::Crimes => What::Stole,
-                                DeltaKind::Marriages => What::Married,
-                                DeltaKind::MigrationOut => What::MovedAway,
-                                DeltaKind::MigrationIn => What::MovedHere,
-                                DeltaKind::WageShift => What::PaysMore,
-                                DeltaKind::FoodHarvest => {
-                                    if d.pop_delta() >= 0 {
-                                        What::FoodCheap
-                                    } else {
-                                        What::FoodDear
-                                    }
-                                }
-                            };
-                            let n = if d.money_delta() != 0 {
-                                d.money_delta()
-                            } else {
-                                i64::from(d.pop_delta())
-                            };
-                            w.note(what, anchor, None, None, 0, n);
+                        for d in &new_deltas {
+                            w.now = d.day().min(s.day_stamp).saturating_mul(DAY).max(old_now);
+                            replay_delta(&mut w, anchor, *d);
                         }
                     }
+                    w.now = old_now;
+                }
+                if s.day_stamp > snap_day {
                     w.now = target_now;
                     w.next_hour = target_now.saturating_add(HOUR);
-                    // Rebase unfolded alarms forward so subsequent `w.advance(...)`
-                    // never rewinds `w.now` or emits non-monotonic chronicle timestamps.
+                    // Rebase unfolded alarms and each being's physiological integration
+                    // cursor forward so `w.advance(...)` never rewinds `w.now` and
+                    // `World::feel` never applies the entire Tier-1 background gap as
+                    // sudden starvation/fatigue after demographics were already reconciled.
                     let dt = target_now.saturating_sub(old_now);
+                    for b in &mut w.beings {
+                        b.felt = b.felt.saturating_add(dt).min(target_now);
+                    }
                     let rebased: Vec<_> = w
                         .alarms
                         .drain()
@@ -1345,11 +1371,17 @@ impl TwoTierCity {
                         .collect();
                     w.alarms = rebased.into();
                 }
+                if snap_food != s.food_units {
+                    if let Some(m) = w.markets.first_mut() {
+                        m.food = s.food_units.max(0) as f32;
+                    }
+                }
                 if w.all_money() != s.total_money_cents || snap_money != s.total_money_cents {
                     set_world_total_money(&mut w, s.total_money_cents);
                 }
                 w
             } else {
+                let deltas = self.quarter_deltas(q);
                 let mut w = spawn_world(self.template_land.clone(), s.seed, s.day_stamp);
 
                 // Match exact living count.
@@ -1366,28 +1398,7 @@ impl TwoTierCity {
                 if let Some(&anchor) = w.people.first() {
                     for d in &deltas[replay_start..] {
                         w.now = d.day().min(s.day_stamp).saturating_mul(DAY);
-                        let what = match d.kind() {
-                            DeltaKind::Births => What::ChildBorn,
-                            DeltaKind::Deaths => What::Died,
-                            DeltaKind::Crimes => What::Stole,
-                            DeltaKind::Marriages => What::Married,
-                            DeltaKind::MigrationOut => What::MovedAway,
-                            DeltaKind::MigrationIn => What::MovedHere,
-                            DeltaKind::WageShift => What::PaysMore,
-                            DeltaKind::FoodHarvest => {
-                                if d.pop_delta() >= 0 {
-                                    What::FoodCheap
-                                } else {
-                                    What::FoodDear
-                                }
-                            }
-                        };
-                        let n = if d.money_delta() != 0 {
-                            d.money_delta()
-                        } else {
-                            i64::from(d.pop_delta())
-                        };
-                        w.note(what, anchor, None, None, 0, n);
+                        replay_delta(&mut w, anchor, *d);
                     }
                 }
                 w.now = target_now;
@@ -1416,7 +1427,14 @@ impl TwoTierCity {
         if let Some(w) = self.live[q].take() {
             self.reconcile_live_summary(q, &w);
             let folded = w.fold();
-            self.snapshots.insert(q, folded.into_boxed_slice());
+            let delta_head = self.summaries[q].delta_log_head;
+            self.snapshots.insert(
+                q,
+                QuarterSnapshot {
+                    bytes: folded.into_boxed_slice(),
+                    delta_head,
+                },
+            );
         }
     }
 
@@ -1876,7 +1894,7 @@ mod tests {
 
         // Second roundtrip preserves identity, ties, chronicle, and wealth.
         city.unvisit_quarter(q);
-        assert!(!city.snapshots.get(&q).expect("folded snapshot 2").is_empty());
+        assert!(!city.snapshots.get(&q).expect("folded snapshot 2").bytes.is_empty());
         let after2 = capture(city.visit_quarter(q));
         assert_eq!(after2.0, before.0);
         assert_eq!(after2.1, before.1);
@@ -1903,14 +1921,41 @@ mod tests {
             w.advance(DAY);
         }
         city.unvisit_quarter(q);
-        // Advance background days so s.day_stamp > snap_day.
-        for _ in 0..3 {
+        // Advance 7 background days so s.day_stamp > snap_day and physiological
+        // starvation would occur if `b.felt` were not rebased.
+        for _ in 0..7 {
             city.step_day_background(2);
         }
         let target_day = city.summary(q).day_stamp;
         let target_now = target_day.saturating_mul(DAY);
         let w = city.visit_quarter(q);
         assert!(w.now >= target_now, "visit must start at target_now");
+        let alive_ids: Vec<_> = w
+            .people
+            .iter()
+            .copied()
+            .filter(|&id| w.beings[id as usize].alive && w.is_person(id))
+            .collect();
+        assert!(!alive_ids.is_empty());
+        for &id in &alive_ids {
+            let felt = w.beings[id as usize].felt;
+            assert!(
+                target_now.saturating_sub(felt) <= DAY,
+                "being {id} felt timestamp {felt} lagged >1 day behind target_now {target_now}"
+            );
+        }
+        let health_before: Vec<_> = alive_ids
+            .iter()
+            .map(|&id| (id, w.beings[id as usize].health))
+            .collect();
+        for (id, hp_before) in health_before {
+            w.feel(id);
+            let hp_after = w.beings[id as usize].health;
+            assert!(
+                hp_before - hp_after < 0.15 && (hp_before <= 0.2 || w.beings[id as usize].alive),
+                "being {id} took sudden background starvation on first feel(): {hp_before} -> {hp_after}"
+            );
+        }
         let min_alarm = w.alarms.peek().map(|r| r.0.0);
         if let Some(a) = min_alarm {
             assert!(
@@ -1936,5 +1981,47 @@ mod tests {
                 prev_max_when
             );
         }
+    }
+
+    #[test]
+    fn snapshot_revisit_replays_same_day_migration_and_restores_food() {
+        let mut city = TwoTierCity::with_population(77, 6_000, 300, 2);
+        city.step_day_background(2);
+        let q = 3usize;
+        let ev_before = {
+            let w = city.visit_quarter(q);
+            w.book.events.len()
+        };
+        city.unvisit_quarter(q);
+
+        // Same-day migration (`d.day() == snap_day == 1`, zero extra `step_day_background` calls).
+        let (moved, _) = city.migrate(q, 4, 5, 10_000);
+        assert!(moved > 0, "migration should move citizens");
+        let ev_after_first = {
+            let w = city.visit_quarter(q);
+            let moved_away = w.book.events[ev_before..]
+                .iter()
+                .filter(|e| e.what == What::MovedAway)
+                .count();
+            assert_eq!(moved_away, 1, "same-day MigrationOut must replay on snapshot revisit");
+            w.book.events.len()
+        };
+        // A second roundtrip with no new deltas must not duplicate the replayed delta.
+        city.unvisit_quarter(q);
+        {
+            let w = city.visit_quarter(q);
+            assert_eq!(
+                w.book.events.len(),
+                ev_after_first,
+                "delta cursor must prevent duplicate replay"
+            );
+        }
+        city.unvisit_quarter(q);
+
+        // Background food changes must be restored onto the unfolded market.
+        city.summaries[q].food_units = 123;
+        let w = city.visit_quarter(q);
+        let food = w.markets.first().map(|m| m.food);
+        assert_eq!(food, Some(123.0), "snapshot revisit must restore updated s.food_units");
     }
 }
