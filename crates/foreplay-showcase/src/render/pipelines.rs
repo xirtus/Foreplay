@@ -42,7 +42,8 @@ pub(crate) struct IslandPipelines {
     pub(super) p_bright: wgpu::RenderPipeline,
     pub(super) p_blur_h: wgpu::RenderPipeline,
     pub(super) p_blur_v: wgpu::RenderPipeline,
-    pub(super) p_final: wgpu::RenderPipeline,
+    pub(super) final_pipes: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    pub(super) hud: Option<crate::play::hud::HudRenderer>,
     pub(super) p_glass_under: wgpu::RenderPipeline,
     pub(super) p_glass_over: wgpu::RenderPipeline,
     pub(super) p_tex: wgpu::RenderPipeline,
@@ -55,6 +56,17 @@ pub(crate) struct IslandPipelines {
 
 impl IslandPipelines {
     pub(crate) fn compile(device: &wgpu::Device, queue: &wgpu::Queue, lay: &crate::layout::Layout) -> Self {
+        Self::compile_for_view(device, queue, lay, None)
+    }
+
+    /// A window knows its actual non-sRGB view format before the island
+    /// cooks. Captures and callers without a surface retain the RGBA target.
+    pub(crate) fn compile_for_view(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        lay: &crate::layout::Layout,
+        view_format: Option<wgpu::TextureFormat>,
+    ) -> Self {
         crate::load_log::note("[render] device open");
         // ---- bind group layouts
         use wgpu::{BindGroupLayoutEntry as E, BindingType as B, ShaderStages as S};
@@ -332,7 +344,9 @@ impl IslandPipelines {
         let p_bright = mk("bright", &pl_post, &post_mod, "vs_post", Some("fs_bright"), &[], Some(HDR), None, None);
         let p_blur_h = mk("blur h", &pl_post, &post_mod, "vs_post", Some("fs_blur_h"), &[], Some(HDR), None, None);
         let p_blur_v = mk("blur v", &pl_post, &post_mod, "vs_post", Some("fs_blur_v"), &[], Some(HDR), None, None);
-        let p_final = mk("final", &pl_post, &post_mod, "vs_post", Some("fs_final"), &[], Some(OUT), None, None);
+        let (target, hud_format) = startup_formats(view_format, device.features());
+        let final_pipes = HashMap::from([(target, grade_pipeline(device, &pl_post, &post_mod, target))]);
+        let hud = hud_format.map(|format| crate::play::hud::HudRenderer::for_view(device, queue, format));
         // imported textured models: group 1 = albedo, normal, metal-rough, sampler
         let tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("textured bgl"),
@@ -527,7 +541,8 @@ impl IslandPipelines {
             p_bright,
             p_blur_h,
             p_blur_v,
-            p_final,
+            final_pipes,
+            hud,
             p_glass_under,
             p_glass_over,
             p_tex,
@@ -537,5 +552,48 @@ impl IslandPipelines {
             p_curl,
             p_sea,
         }
+    }
+}
+
+/// A frame with no HUD can still render to a target without alpha blending.
+/// Leave uncommon formats to the normal lazy HUD path unless blending is guaranteed.
+fn startup_formats(view: Option<wgpu::TextureFormat>, features: wgpu::Features) -> (wgpu::TextureFormat, Option<wgpu::TextureFormat>) {
+    let hud = view.filter(|f| f.guaranteed_format_features(features).flags.contains(wgpu::TextureFormatFeatureFlags::BLENDABLE));
+    (view.unwrap_or(OUT), hud)
+}
+
+pub(super) fn grade_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+    assert!(!format.is_srgb(), "render targets must be a non-sRGB view: the grade writes sRGB-encoded values (configure the surface with the non-sRGB view format)");
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(if format == OUT { "final" } else { "final (target format)" }),
+        layout: Some(layout),
+        vertex: wgpu::VertexState { module, entry_point: Some("vs_post"), buffers: &[], compilation_options: Default::default() },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_final"),
+            targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warm_only_the_selected_view_and_blendable_hud() {
+        use wgpu::TextureFormat as F;
+        let features = wgpu::Features::empty();
+        assert_eq!(startup_formats(None, features), (F::Rgba8Unorm, None));
+        for view in [F::Bgra8Unorm, F::Rgba8Unorm, F::Rgba16Float] {
+            assert_eq!(startup_formats(Some(view), features), (view, Some(view)));
+        }
+        assert_eq!(startup_formats(Some(F::Rgba32Float), features), (F::Rgba32Float, None));
     }
 }

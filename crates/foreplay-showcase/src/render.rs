@@ -1555,7 +1555,7 @@ impl Renderer {
             p_terrain_shadow, p_object, p_object_solid, p_cutout_z, p_leaf_depth,
             p_object_shadow, p_object_shadow_solid, p_shade, p_curl_spray, p_glass,
             p_medium, p_ao, p_bright, p_blur_h, p_blur_v,
-            p_final, p_glass_under, p_glass_over, p_tex, p_tex_shadow,
+            final_pipes, hud, p_glass_under, p_glass_over, p_tex, p_tex_shadow,
             p_tex_blend, p_water, p_curl, p_sea,
         } = prepared;
         let grass = blades.zip(grass_field).map(|(b, field)| GrassPass {
@@ -1772,8 +1772,6 @@ impl Renderer {
         };
         // [alive] footprints / tyre ruts around the camera
         let deform = foreplay_render::mst_ground_system::GroundDeformField::new(&device, &queue, [-DEFORM_SIZE * 0.5, -DEFORM_SIZE * 0.5], [DEFORM_SIZE, DEFORM_SIZE]);
-        let mut final_pipes = HashMap::new();
-        final_pipes.insert(OUT, p_final);
         let mut renderer = Self {
             falls_fx,
             clear_drops: None,
@@ -1812,7 +1810,7 @@ impl Renderer {
             last_tris: [0; 3],
             last_instances: [0; 3],
             shadow_cache: None,
-            hud: None,
+            hud,
             tex_bgl,
             tex_cache: TexCache::default(),
             tex_flat_normal,
@@ -2064,29 +2062,10 @@ impl Renderer {
         (t, v)
     }
 
-    /// The grade pipeline writing `format` (the RGBA8 capture one is built at start).
+    /// The first target is ready at startup. Other formats, including an
+    /// RGBA capture from a BGRA window, use the same descriptor on demand.
     fn final_pipeline(&mut self, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
-        assert!(!format.is_srgb(), "render targets must be a non-sRGB view: the grade writes sRGB-encoded values (configure the surface with the non-sRGB view format)");
-        if !self.final_pipes.contains_key(&format) {
-            let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("final (target format)"),
-                layout: Some(&self.pl_post),
-                vertex: wgpu::VertexState { module: &self.post_mod, entry_point: Some("vs_post"), buffers: &[], compilation_options: Default::default() },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.post_mod,
-                    entry_point: Some("fs_final"),
-                    targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            });
-            self.final_pipes.insert(format, p);
-        }
-        &self.final_pipes[&format]
+        self.final_pipes.entry(format).or_insert_with(|| pipelines::grade_pipeline(&self.device, &self.pl_post, &self.post_mod, format))
     }
 
     /// Render a view to an RGBA8 image of `width` x `height` with `ss`x supersampling.
@@ -2146,8 +2125,14 @@ impl Renderer {
 
     /// Prepare a game's overlay passes once (call when play mode starts).
     pub fn prepare_overlays(&self, overlays: &mut [&mut dyn OverlayPass]) {
+        Self::prepare_overlays_on(&self.device, &self.queue, overlays);
+    }
+
+    /// Overlay pipelines need only the device and queue. A launching game
+    /// can prepare them while its world is still uploading on another thread.
+    pub(crate) fn prepare_overlays_on(device: &wgpu::Device, queue: &wgpu::Queue, overlays: &mut [&mut dyn OverlayPass]) {
         for o in overlays.iter_mut() {
-            o.prepare(&self.device, &self.queue, HDR);
+            o.prepare(device, queue, HDR);
         }
     }
 
