@@ -35,6 +35,21 @@ pub struct Lit {
 const STEP: f32 = 0.6;
 const RAYS: usize = 64;
 
+/// Directions, hit points and lamp visibility are fixed for all three rounds. Only the probe
+/// samples at the wall change. Keep rays in their original order, including sky contributions.
+#[derive(Clone, Copy)]
+enum Path {
+    Dark,
+    Sky,
+    Wall { at: Vec3, direct: f32 },
+}
+
+struct AirProbe {
+    index: usize,
+    at: Vec3,
+    paths: Option<Box<[Path; RAYS]>>,
+}
+
 /// Where a ray meets rock: distance, or none when it leaves the cave.
 fn march(g: &Grid, from: Vec3, d: Vec3, far: f32) -> Option<f32> {
     let end = g.origin + Vec3::new(g.n[0] as f32, g.n[1] as f32, g.n[2] as f32) * g.h;
@@ -64,6 +79,14 @@ impl<'c> Light<'c> {
     /// `albedo` is the share of light the walls give back.
     #[must_use]
     pub fn bake(grid: &'c Grid, lamps: &[Lamp], albedo: f32) -> Self {
+        // Very large, open caves may exceed this temporary budget. Trace excess probes on
+        // demand so peak scratch space stays bounded and all probes keep all rays.
+        const PATH_BUDGET: usize = 64 * 1024 * 1024;
+        Self::bake_bounded(grid, lamps, albedo, PATH_BUDGET / size_of::<[Path; RAYS]>())
+    }
+
+    fn bake_bounded(grid: &'c Grid, lamps: &[Lamp], albedo: f32, max_cached: usize) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let size = Vec3::new(grid.n[0] as f32, grid.n[1] as f32, grid.n[2] as f32) * grid.h;
         let n = [size.x, size.y, size.z].map(|s| (s / STEP) as usize + 2);
         let mut l = Self {
@@ -74,44 +97,74 @@ impl<'c> Light<'c> {
             probe: vec![[f32::NAN; 2]; n[0] * n[1] * n[2]],
         };
         let top = grid.origin.y + size.y;
-        // each round adds one more bounce
+        let rays: [Vec3; RAYS] = std::array::from_fn(ray);
+        let plane = n[0] * n[1];
+        let mut air: Vec<Vec<AirProbe>> = (0..n[2]).map(|_| Vec::new()).collect();
+        let used = AtomicUsize::new(0);
+        layers(&mut air, 1, |z, slice| {
+            for index in 0..plane {
+                let at = l.origin
+                    + Vec3::new((index % n[0]) as f32, (index / n[0]) as f32, z as f32) * STEP;
+                if at.y > top || grid.sample(at) <= 0.05 {
+                    continue;
+                }
+                let paths = (used.fetch_add(1, Ordering::Relaxed) < max_cached)
+                    .then(|| Box::new(rays.map(|d| l.trace(at, d, true))));
+                slice[0].push(AirProbe { index, at, paths });
+            }
+        });
+
+        let mut next = l.probe.clone();
         for round in 0..3 {
-            let mut next = l.probe.clone();
-            let old = &l;
-            layers(&mut next, n[0] * n[1], |z, row| {
-                for (k, v) in row.iter_mut().enumerate() {
-                    let p = old.origin
-                        + Vec3::new((k % n[0]) as f32, (k / n[0]) as f32, z as f32) * STEP;
-                    if p.y > top || grid.sample(p) <= 0.05 {
-                        continue;
-                    }
+            layers(&mut next, plane, |z, row| {
+                for probe in &air[z] {
                     let mut sum = [0.0f32; 2];
-                    for r in 0..RAYS {
-                        let d = ray(r);
-                        if let Some(t) = march(grid, p, d, 80.0) {
-                            if round > 0 {
-                                let q = p + d * (t - grid.h).max(0.0);
-                                let m = grid.gradient(q).normalize_or_zero();
-                                let [s, w] = old.near(q + m * 0.3);
+                    for (r, &d) in rays.iter().enumerate() {
+                        let path = match &probe.paths {
+                            Some(paths) => paths[r],
+                            None => l.trace(probe.at, d, round > 0),
+                        };
+                        match path {
+                            Path::Sky => sum[0] += 1.0,
+                            Path::Wall { at, direct } if round > 0 => {
+                                let [s, w] = l.near(at);
                                 sum[0] += albedo * s;
-                                sum[1] += albedo * (w + old.direct(q, m));
+                                sum[1] += albedo * (w + direct);
                             }
-                        } else if d.y > -0.05 {
-                            sum[0] += 1.0;
+                            _ => {}
                         }
                     }
-                    *v = sum.map(|s| s / RAYS as f32);
+                    row[probe.index] = sum.map(|s| s / RAYS as f32);
                 }
             });
-            l.probe = next;
+            std::mem::swap(&mut next, &mut l.probe);
         }
         l
+    }
+
+    fn trace(&self, p: Vec3, d: Vec3, walls: bool) -> Path {
+        match march(self.grid, p, d, 80.0) {
+            Some(t) if walls => {
+                let q = p + d * (t - self.grid.h).max(0.0);
+                let m = self.grid.gradient(q).normalize_or_zero();
+                Path::Wall {
+                    at: q + m * 0.3,
+                    direct: self.direct(q, m),
+                }
+            }
+            None if d.y > -0.05 => Path::Sky,
+            _ => Path::Dark,
+        }
     }
 
     fn near(&self, p: Vec3) -> [f32; 2] {
         let q = (p - self.origin) / STEP;
         let i: [usize; 3] =
             std::array::from_fn(|a| (q[a].max(0.0) as usize).min(self.n[a].saturating_sub(2)));
+        let weights: [[f32; 2]; 3] = std::array::from_fn(|a| {
+            let t = (q[a] - i[a] as f32).clamp(0.0, 1.0);
+            [1.0 - t, t]
+        });
         let (mut s, mut all) = ([0.0f32; 2], 1.0e-6f32);
         for k in 0..8 {
             let c = [k & 1, k >> 1 & 1, k >> 2 & 1];
@@ -120,13 +173,7 @@ impl<'c> Light<'c> {
             if v[0].is_nan() {
                 continue;
             }
-            let w: f32 = (0..3)
-                .map(|a| {
-                    let t = (q[a] - i[a] as f32).clamp(0.0, 1.0);
-                    if c[a] == 1 { t } else { 1.0 - t }
-                })
-                .product::<f32>()
-                + 1.0e-3;
+            let w = weights[0][c[0]] * weights[1][c[1]] * weights[2][c[2]] + 1.0e-3;
             s[0] += v[0] * w;
             s[1] += v[1] * w;
             all += w;
@@ -161,6 +208,33 @@ impl<'c> Light<'c> {
         Lit {
             sky,
             lamp: back + self.direct(p, n),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn cached_and_retraced_light_paths_have_identical_probe_bits() {
+    let mut grid = Grid::new(Vec3::splat(-2.0), Vec3::splat(2.0), 0.2);
+    // An open shaft through a larger dome gives sky, shadow and multiple lamp bounces.
+    grid.update(|p, _, _| (1.75 - p.length()).max(0.8 - (p.x * p.x + p.z * p.z).sqrt()));
+    let lamps = [
+        Lamp {
+            at: Vec3::new(0.3, -0.1, 0.4),
+            power: 2.5,
+        },
+        Lamp {
+            at: Vec3::new(-0.6, -0.3, -0.2),
+            power: 0.1,
+        },
+    ];
+    let traced = Light::bake_bounded(&grid, &lamps, 0.6, 0);
+    assert!(traced.probe.iter().any(|p| p[0] > 0.0 && p[1] > 0.0));
+    assert!(traced.probe.iter().any(|p| p[0].is_nan()));
+    for budget in [3, usize::MAX] {
+        let cached = Light::bake_bounded(&grid, &lamps, 0.6, budget);
+        for (a, b) in traced.probe.iter().zip(&cached.probe) {
+            assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits));
         }
     }
 }

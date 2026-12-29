@@ -245,11 +245,12 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
             f32::NAN
         }
     });
-    g.update(|p, _, _| {
+    let columns = ground.map(|f| GroundColumns::new(&g, f));
+    g.update(|p, k, _| {
         let c = ((p - plain.origin) / wide).round();
         let far = plain.at(c.x as usize, c.y as usize, c.z as usize);
         if !far.is_nan() {
-            return ground.map_or(far, |f| far.max(over(f, p)));
+            return columns.as_ref().map_or(far, |c| far.max(c.over(k, p.y)));
         }
         let s = space.at(p);
         let mut d = s.vault;
@@ -265,7 +266,7 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
                 d = join(d, s.clear, 0.10);
             }
         }
-        ground.map_or(d, |f| d.max(over(f, p)))
+        columns.as_ref().map_or(d, |c| d.max(c.over(k, p.y)))
     });
     tidy(&mut g, spec);
     // proud corners wear back a little
@@ -295,11 +296,12 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
         }
     });
 
-    if let Some(f) = ground {
-        g.update(|p, _, d| if d < 0.0 { d.max(over(f, p)) } else { d });
+    if let Some(c) = &columns {
+        g.update(|p, k, d| if d < 0.0 { d.max(c.over(k, p.y)) } else { d });
     }
 
-    let hole = hole(&g, ground);
+    let hole = hole(&g, columns.as_ref());
+    drop(columns);
     let mut skin = nets(&g);
     if let Some(f) = ground {
         // the terrain draws the ground itself, away from the mouths
@@ -347,16 +349,70 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
     })
 }
 
-/// Distance to the ground, positive above it.
-fn over(f: Ground, p: Vec3) -> f32 {
-    let y = p.y - f(p.x, p.z);
-    if y.abs() > 12.0 {
-        return y;
+/// The two grid passes and the mouth cut share x/z coordinates. Sample the ground and its
+/// finite differences just once per column. Keep the divisor to preserve the original rounding.
+struct GroundColumns {
+    nx: usize,
+    layer: usize,
+    surface: Vec<[f32; 2]>,
+}
+
+impl GroundColumns {
+    fn new(g: &Grid, f: Ground) -> Self {
+        let [nx, ny, nz] = g.n;
+        let mut surface = vec![[0.0; 2]; nx * nz];
+        layers(&mut surface, nx, |z, row| {
+            for (x, column) in row.iter_mut().enumerate() {
+                let p = g.point(x, 0, z);
+                let e = 0.1;
+                let dx = (f(p.x + e, p.z) - f(p.x - e, p.z)) / (2.0 * e);
+                let dz = (f(p.x, p.z + e) - f(p.x, p.z - e)) / (2.0 * e);
+                *column = [f(p.x, p.z), (1.0 + dx * dx + dz * dz).sqrt()];
+            }
+        });
+        Self {
+            nx,
+            layer: nx * ny,
+            surface,
+        }
     }
-    let e = 0.1;
-    let dx = (f(p.x + e, p.z) - f(p.x - e, p.z)) / (2.0 * e);
-    let dz = (f(p.x, p.z + e) - f(p.x, p.z - e)) / (2.0 * e);
-    y / (1.0 + dx * dx + dz * dz).sqrt()
+
+    fn over(&self, index: usize, y: f32) -> f32 {
+        let [height, slope] = self.surface[index % self.nx + self.nx * (index / self.layer)];
+        let dy = y - height;
+        if dy.abs() > 12.0 { dy } else { dy / slope }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn ground_columns_match_per_cell_sampling_across_the_slope_cutoff() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let g = Grid::new(
+        Vec3::new(-2.0, -15.0, 0.0),
+        Vec3::new(2.0, 15.0, 1.75),
+        0.25,
+    );
+    let calls = AtomicUsize::new(0);
+    let height = |x: f32, z: f32| 0.7 * x + z * x * 0.3 + z.abs() * 0.2;
+    let columns = GroundColumns::new(&g, &|x, z| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        height(x, z)
+    });
+    for k in 0..g.v.len() {
+        let p = g.place(k);
+        let dy = p.y - height(p.x, p.z);
+        let old = if dy.abs() > 12.0 {
+            dy
+        } else {
+            let e = 0.1;
+            let dx = (height(p.x + e, p.z) - height(p.x - e, p.z)) / (2.0 * e);
+            let dz = (height(p.x, p.z + e) - height(p.x, p.z - e)) / (2.0 * e);
+            dy / (1.0 + dx * dx + dz * dz).sqrt()
+        };
+        assert_eq!(columns.over(k, p.y).to_bits(), old.to_bits());
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), g.n[0] * g.n[2] * 5);
 }
 
 fn bounds(spec: &CaveSpec, ground: Option<Ground>) -> (Vec3, Vec3) {
@@ -443,8 +499,8 @@ fn tidy(g: &mut Grid, spec: &CaveSpec) {
     }
 }
 
-fn hole(g: &Grid, ground: Option<Ground>) -> Hole {
-    let Some(f) = ground else {
+fn hole(g: &Grid, columns: Option<&GroundColumns>) -> Hole {
+    let Some(c) = columns else {
         return Hole::default();
     };
     let [nx, ny, nz] = g.n;
@@ -453,7 +509,7 @@ fn hole(g: &Grid, ground: Option<Ground>) -> Hole {
     for z in 0..nz {
         for x in 0..nx {
             let p = g.point(x, 0, z);
-            let y = f(p.x, p.z) - 1.5 * g.h - 0.05;
+            let y = c.surface[x + nx * z][0] - 1.5 * g.h - 0.05;
             if y > g.origin.y && y < top && g.sample(Vec3::new(p.x, y, p.z)) > 0.0 {
                 cut.push((x as isize, z as isize));
             }
