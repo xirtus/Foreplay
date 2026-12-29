@@ -242,8 +242,9 @@ pub use mhr_static::{
     MhrStaticEvaluation, MhrStaticModel,
 };
 pub use npc_voice::{
-    Delivery, NpcVoice, SpokenLine, Utterance, VisemeSpan, VisemeWeights, When,
-    arpabet_to_viseme_id, compute_rms_envelope, parse_sound_csv_visemes, phone_to_viseme_id,
+    CrowdMoodSample, Delivery, NpcVoice, SpokenLine, StreamingNpcVoice, Utterance, VisemeSpan,
+    VisemeWeights, VoiceCue, When, arpabet_to_viseme_id, compute_rms_envelope,
+    cue_phrase_and_timeline, parse_sound_csv_visemes, phone_to_viseme_id, text_to_viseme_timeline,
 };
 pub use neptune_cloth_bridge::{
     NeptuneBodyRegion, NeptuneFluidSample, NeptuneWetnessField, PackedClothStrainWetness,

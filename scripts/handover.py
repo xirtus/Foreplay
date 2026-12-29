@@ -238,6 +238,169 @@ def private_things(text: str) -> list[str]:
     return [f"it holds {what}, and this repository is public" for rule, what in PRIVATE if rule.search(text)]
 
 
+CLAUSE_SPLIT_RE = re.compile(r"(?:(?<=[.!?])\s+|\s*;\s*)")
+EPHEMERAL_PATH_RE = re.compile(
+    r"(?:/private)?/tmp/(?:wt|target|sexos|worktree)[-_][A-Za-z0-9._-]+"
+)
+CLEANUP_VERB_RE = re.compile(r"\b(?:removed|deleted|cleaned|pruned)\b", re.I)
+NEGATED_CLEANUP_RE = re.compile(
+    r"\b(?:(?:not|never|un-?)\s+(?:(?:yet|been)\s+)?|(?:isn't|aren't|wasn't|weren't|haven't|hasn't|didn't)\s+(?:(?:yet|been)\s+)?|un-?)(?:removed|deleted|cleaned|pruned)\b",
+    re.I,
+)
+BRANCH_REF_RE = re.compile(r"(?<![A-Za-z0-9_/-])(?:origin|wip)/[A-Za-z0-9._/-]+", re.I)
+PR_REF_RE = re.compile(
+    r"(?:https://github\.com/[^\s)]+/pull/\d+|https://codeberg\.org/[^\s)]+/pulls/\d+|\bPR\s*#\d+)",
+    re.I,
+)
+PUSHED_REF_RE = re.compile(
+    rf"(?:{BRANCH_REF_RE.pattern}|{PR_REF_RE.pattern})",
+    re.I,
+)
+REPO_ROOT = Path(__file__).resolve().parent.parent
+_UNSET = object()
+
+
+def _iter_clauses(text: str):
+    for line in (text or "").replace("\r\n", "\n").splitlines():
+        if not line.strip():
+            continue
+        for clause in CLAUSE_SPLIT_RE.split(line):
+            if clause.strip():
+                yield clause
+
+
+def _is_cleanup_clause(clause: str) -> bool:
+    return bool(CLEANUP_VERB_RE.search(clause)) and not bool(NEGATED_CLEANUP_RE.search(clause))
+
+
+def _normalize_branch_ref(raw: str) -> str:
+    ref = raw.rstrip(".,;:)]}'\"`/")
+    if ref.lower().startswith("origin/"):
+        ref = ref[len("origin/"):]
+    return "" if ref in ("", ".", "..") else ref
+
+
+def find_ephemeral_worktree_refs(text: str) -> list[str]:
+    """Return unexcluded ephemeral `/tmp/` worktree/cache paths scoped per clause."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for clause in _iter_clauses(text):
+        if _is_cleanup_clause(clause) or PUSHED_REF_RE.search(clause):
+            continue
+        for raw in EPHEMERAL_PATH_RE.findall(clause):
+            path = raw.rstrip(".,;:)]}'\"`")
+            if path and path not in seen:
+                seen.add(path)
+                found.append(path)
+    return found
+
+
+def branch_exists_on_remote(repo_root: Path, branch: str) -> bool | None:
+    """Return True if `branch` exists on `origin`, False if confirmed missing, None on network/error."""
+    name = branch.strip()
+    if name.startswith("origin/"):
+        name = name[len("origin/"):]
+    if not name:
+        return False
+    try:
+        run = subprocess.run(
+            ["git", "-C", str(repo_root), "ls-remote", "--exit-code", "--heads", "origin", name],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if run.returncode == 0 and run.stdout.strip():
+        return True
+    if run.returncode == 2:
+        return False
+    return None
+
+
+def _check_ephemeral_worktrees(
+    position: str,
+    *,
+    allow_local_tmp: bool = False,
+    repo_root: Path = REPO_ROOT,
+    remote_checker: Callable[[Path, str], bool | None] | None | object = _UNSET,
+) -> None:
+    if allow_local_tmp:
+        return
+    checker = branch_exists_on_remote if remote_checker is _UNSET else remote_checker
+    blocked: list[str] = []
+    blocked_seen: set[str] = set()
+    missing_refs: list[str] = []
+    missing_seen: set[str] = set()
+    remote_cache: dict[str, bool | None] = {}
+    warned_refs: set[str] = set()
+
+    for clause in _iter_clauses(position):
+        raw_paths = EPHEMERAL_PATH_RE.findall(clause)
+        if not raw_paths:
+            continue
+        if _is_cleanup_clause(clause) or PR_REF_RE.search(clause):
+            continue
+        paths = [p for raw in raw_paths if (p := raw.rstrip(".,;:)]}'\"`"))]
+        if not paths:
+            continue
+
+        branch_refs = [
+            ref for raw in BRANCH_REF_RE.findall(clause) if (ref := _normalize_branch_ref(raw))
+        ]
+        exempt = False
+        clause_missing: list[str] = []
+        if branch_refs:
+            if checker is None:
+                exempt = True
+            else:
+                for ref in branch_refs:
+                    if ref not in remote_cache:
+                        remote_cache[ref] = checker(repo_root, ref)
+                    status = remote_cache[ref]
+                    if status is True:
+                        exempt = True
+                        break
+                    if status is None:
+                        if ref not in warned_refs:
+                            warned_refs.add(ref)
+                            print(
+                                f"warning: could not verify remote branch origin/{ref} "
+                                "(offline or git error); skipping remote check",
+                                file=sys.stderr,
+                            )
+                        exempt = True
+                    else:
+                        clause_missing.append(ref)
+        if exempt:
+            continue
+        for ref in clause_missing:
+            if ref not in missing_seen:
+                missing_seen.add(ref)
+                missing_refs.append(ref)
+        for path in paths:
+            if path not in blocked_seen:
+                blocked_seen.add(path)
+                blocked.append(path)
+
+    if not blocked:
+        return
+    listed = ", ".join(blocked)
+    missing_note = (
+        f"\nConfirmed missing on remote origin: {', '.join(f'origin/{r}' for r in missing_refs)}"
+        if missing_refs
+        else ""
+    )
+    sys.exit(
+        f"Refused: phantom ephemeral worktree/cache path(s) referenced without a pushed branch or PR: {listed}"
+        f"{missing_note}\n"
+        "Ephemeral /tmp/wt*, /tmp/target*, /tmp/sexos*, and /tmp/worktree* directories vanish across sessions.\n"
+        "Push to a wip/<agent>/<topic> branch or PR first (and mention origin/, wip/, or the pull/ URL "
+        "in the same clause),\n"
+        "or pass --allow-local-tmp to explicitly override."
+    )
+
+
 def problems(position: str) -> list[str]:
     found = private_things(position)
     for name in SECTIONS:
@@ -602,7 +765,9 @@ def save(
     *,
     expected_updated_at: str | None = None,
     expected_body: str | None = None,
+    allow_local_tmp: bool = False,
 ) -> dict:
+    _check_ephemeral_worktrees(position, allow_local_tmp=allow_local_tmp)
     path = f"repos/{REPO}/issues/{number}"
     latest, server_now = issue_with_meta(number)
     expected_saved = split(expected_body)[1] if expected_body is not None else None
@@ -631,7 +796,10 @@ def free(
     *,
     expected_updated_at: str | None = None,
     expected_body: str | None = None,
+    allow_local_tmp: bool = False,
 ) -> dict:
+    if position is not None:
+        _check_ephemeral_worktrees(position, allow_local_tmp=allow_local_tmp)
     path = f"repos/{REPO}/issues/{number}"
     latest, server_now = issue_with_meta(number)
     expected_saved = split(expected_body)[1] if expected_body is not None else None
@@ -694,6 +862,8 @@ def main() -> None:
     parser.add_argument("--repo", default=REPO, help="for say: where the issue is")
     parser.add_argument("--days", type=int, default=3)
     parser.add_argument("--expected-updated-at", help="optional CAS guard: refuse save/free/done if updated_at changed")
+    parser.add_argument("--allow-local-tmp", action="store_true",
+                        help="allow saving references to unpushed /tmp/wt*, /tmp/target*, /tmp/sexos*, or /tmp/worktree* paths")
     args = parser.parse_args()
 
     if args.what == "list":
@@ -735,9 +905,23 @@ def main() -> None:
     if args.what == "new":
         if not args.title or not args.file:
             parser.error("a new piece needs --title and --file")
+        new_position = read_position(args.file)
+        _check_ephemeral_worktrees(new_position, allow_local_tmp=args.allow_local_tmp)
         made = api(f"repos/{REPO}/issues", "POST",
-                   {"title": args.title, "body": join(me, read_position(args.file), nonce=secrets.token_hex(12)), "labels": [LABEL]})
+                   {"title": args.title, "body": join(me, new_position, nonce=secrets.token_hex(12)), "labels": [LABEL]})
         return print(made["html_url"])
+
+    save_position = None
+    if args.what == "save":
+        if not args.file:
+            parser.error("save needs --file")
+        save_position = read_position(args.file)
+        _check_ephemeral_worktrees(save_position, allow_local_tmp=args.allow_local_tmp)
+
+    free_position = None
+    if args.what == "free" and args.file:
+        free_position = read_position(args.file)
+        _check_ephemeral_worktrees(free_position, allow_local_tmp=args.allow_local_tmp)
 
     found, server_now = issue_with_meta(args.number)
     expected_updated_at = args.expected_updated_at or found.get("updated_at")
@@ -752,13 +936,25 @@ def main() -> None:
 
     must_hold(found, me)
     if args.what == "save":
-        if not args.file:
-            parser.error("save needs --file")
-        save(args.number, me, read_position(args.file), expected_updated_at=expected_updated_at, expected_body=found["body"])
+        assert save_position is not None
+        save(
+            args.number,
+            me,
+            save_position,
+            expected_updated_at=expected_updated_at,
+            expected_body=found["body"],
+            allow_local_tmp=args.allow_local_tmp,
+        )
         return print(f"Saved #{args.number}.")
     if args.what == "free":
-        position = read_position(args.file) if args.file else None
-        free(args.number, me, position, expected_updated_at=expected_updated_at, expected_body=found["body"])
+        free(
+            args.number,
+            me,
+            free_position,
+            expected_updated_at=expected_updated_at,
+            expected_body=found["body"],
+            allow_local_tmp=args.allow_local_tmp,
+        )
         return print(f"#{args.number} is free.")
     if not args.note:
         parser.error("done needs --note: what came of it, with the pull request")

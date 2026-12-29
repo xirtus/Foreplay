@@ -17,6 +17,7 @@
 //! Every layer is plain Rust with no renderer, no global chance and no wall
 //! clock, so it runs on a server, in a browser and in a replay.
 
+pub mod acoustic;
 pub mod cast;
 pub mod clues;
 pub mod cradle;
@@ -25,6 +26,8 @@ pub mod hunt;
 pub mod inner;
 pub mod living;
 pub mod play;
+pub mod society;
 
 pub use foreplay_ai as toolkit;
 pub use foreplay_ai::brain;
+pub mod footing;

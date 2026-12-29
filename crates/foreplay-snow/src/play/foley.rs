@@ -64,6 +64,8 @@ pub struct Foley {
     clips: Vec<Clip>,
     seed: u32,
     wind: Biquad,
+    wind_gain: f32,
+    wind_target: f32,
     t: f32,
     n: u64,
 }
@@ -76,6 +78,8 @@ impl Foley {
             clips: vec![],
             seed: 0x9e37_79b9,
             wind: Biquad::default(),
+            wind_gain: 1.0,
+            wind_target: 1.0,
             t: 0.0,
             n: 0,
         }
@@ -295,6 +299,13 @@ impl Foley {
             }
         }
     }
+    /// Air speed beside the listener, in m/s. Match the quiet clearing at 0.6 m/s.
+    pub fn set_wind(&mut self, speed: f32) {
+        if speed.is_finite() {
+            self.wind_target = (speed / 0.6).clamp(0.0, 2.0);
+        }
+    }
+
     /// Mix into interleaved stereo `out`, adding the wind bed under everything.
     pub fn mix(&mut self, out: &mut [f32]) {
         // louder than the browser's 0.7: its compressor made up the level
@@ -308,7 +319,8 @@ impl Foley {
             self.n += 1;
             self.t += 1.0 / self.rate;
             let x = self.rnd() * 2.0 - 1.0;
-            let w = self.wind.run(x) * 0.035;
+            self.wind_gain += (self.wind_target - self.wind_gain) * (20.0 / self.rate).min(1.0);
+            let w = self.wind.run(x) * 0.035 * self.wind_gain;
             fr[0] = w;
             fr[1] = w;
         }
@@ -365,6 +377,19 @@ pub fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wind_bed_follows_air_speed_without_a_step() {
+        let power = |speed| {
+            let mut f = Foley::new(48000.0);
+            f.set_wind(speed);
+            let mut stereo = vec![0.0; 48000];
+            f.mix(&mut stereo);
+            stereo[24000..].iter().map(|s| s * s).sum::<f32>()
+        };
+        assert!(power(0.0) < power(0.6) * 0.001);
+        assert!(power(1.2) > power(0.6) * 3.0);
+    }
+
     #[test]
     fn each_sound_is_heard_and_ends() {
         let mut f = Foley::new(48000.0);

@@ -460,8 +460,7 @@ pub(crate) struct View {
     fernbank_guard_held: bool,
     fernbank_combat_pose: crate::fernbank_enemies::PlayerCombatPoseState,
     fernbank_micro: Box<crate::fernbank_micro_realism::FernbankMicroRealism>,
-    fernbank_step_dist: f32,
-    fernbank_next_foot: crate::fernbank_micro_realism::FootSide,
+    fernbank_steps: crate::fernbank_micro_realism::footsteps::Steps,
     fernbank_waterfall_site: crate::fernbank_waterfall::WaterfallCliffSite,
     fernbank_flood_pulse: crate::fernbank_waterfall::FloodPulseState,
     fernbank_waterfall_mesh: crate::fernbank_waterfall::WaterfallCascadeMesh,
@@ -797,8 +796,7 @@ impl View {
             fernbank_guard_held: false,
             fernbank_combat_pose: crate::fernbank_enemies::PlayerCombatPoseState::new(),
             fernbank_micro: Box::new(crate::fernbank_micro_realism::FernbankMicroRealism::new()),
-            fernbank_step_dist: 0.0,
-            fernbank_next_foot: crate::fernbank_micro_realism::FootSide::Left,
+            fernbank_steps: Default::default(),
             fernbank_waterfall_site,
             fernbank_flood_pulse,
             fernbank_waterfall_mesh,
@@ -1019,7 +1017,7 @@ impl View {
     }
     fn step_fernbank_environment(&mut self, dt_s: f32) {
         use crate::fernbank_micro_realism::{
-            FootSide, MicroRealismInput, SurfaceBurstKind, SurfaceMaterial,
+            MicroRealismInput, SoleSite, SurfaceBurstKind, SurfaceMaterial, footsteps,
         };
         use foreplay_render::gaussian_causal_splats::CausalMaterialKind;
         let driving = self.fernbank_vehicles.occupied;
@@ -1066,46 +1064,43 @@ impl View {
                 [0.0, 1.0, 0.0]
             };
 
-        let elev_above_sea = sea_level.map_or(pos.y, |wy| pos.y - wy);
-        let base_surface = if ground_normal[1] < 0.78 || elev_above_sea > 18.0 {
-            SurfaceMaterial::Rock
-        } else if elev_above_sea < 1.35 {
-            SurfaceMaterial::WetSand
-        } else if elev_above_sea < 2.6 {
-            SurfaceMaterial::DrySand
-        } else {
-            SurfaceMaterial::Grass
+        let classify = |elev_above_sea: f32, depth: f32| {
+            let base = if ground_normal[1] < 0.78 || elev_above_sea > 18.0 {
+                SurfaceMaterial::Rock
+            } else if elev_above_sea < 1.35 {
+                SurfaceMaterial::WetSand
+            } else if elev_above_sea < 2.6 {
+                SurfaceMaterial::DrySand
+            } else {
+                SurfaceMaterial::Grass
+            };
+            let puddle = rain_intensity > 0.35 && depth <= 0.03 && ground_normal[1] > 0.92;
+            SurfaceMaterial::classify(base, depth, puddle)
         };
-        let in_puddle = rain_intensity > 0.35 && water_depth_m <= 0.03 && ground_normal[1] > 0.92;
-        let surface = SurfaceMaterial::classify(base_surface, water_depth_m, in_puddle);
+        let surface = classify(sea_level.map_or(pos.y, |wy| pos.y - wy), water_depth_m);
 
-        // Footstep cadence for both micro-realism footprints/splashes and live modal audio (disabled while driving).
-        let mut foot_plant = None;
-        if !driving && grounded && horiz_speed > 0.35 {
-            self.fernbank_step_dist += horiz_speed * dt_s;
-            if self.fernbank_step_dist >= 0.92 {
-                self.fernbank_step_dist -= 0.92;
-                let foot = self.fernbank_next_foot;
-                self.fernbank_next_foot = match foot {
-                    FootSide::Left => FootSide::Right,
-                    FootSide::Right => FootSide::Left,
-                };
-                foot_plant = Some(foot);
-                let wet_sand = water_depth_m > 0.01
-                    || matches!(
-                        surface,
-                        SurfaceMaterial::WetSand
-                            | SurfaceMaterial::ShallowWater
-                            | SurfaceMaterial::Puddle
-                    )
-                    || rain_intensity > 0.25;
-                if let Some(sound) = &mut self.sound {
-                    sound.trigger_fernbank_footstep(wet_sand);
-                }
-            }
-        } else {
-            self.fernbank_step_dist = 0.0;
-        }
+        // One fixed-tick phase supplies both the mounted gait and its shoe
+        // contacts. Suppress steps during slides, boarding and mounted travel.
+        let walking = grounded && !driving && horiz_speed > 0.35
+            && !self.game.player.mounted && !self.game.riding()
+            && self.fernbank_loco.slide_ticks_remaining == 0
+            && !self.fernbank_loco.wingsuit_active
+            && self.fernbank_sports.active_sport == crate::fernbank_sports::ActiveSport::None;
+        let soles = self.renderer.actor.fernbank_soles(
+            &mut self.fernbank_steps, dt_s, vel, self.game.yaw,
+        );
+        let travel = if walking { horiz_speed * dt_s } else { 0. };
+        let airborne = !driving && self.game.player.mode == Mode::Airborne;
+        let contact = self.fernbank_steps.touchdown(dt_s, airborne, travel, soles).and_then(|(foot, offset)| {
+            let position = footsteps::ground_point(pos.to_array(), self.game.yaw, offset, |x, z, above| {
+                self.fernbank_effective_floor_at(x, z, above)
+            })?;
+            let water = self.game.water_surface_at(bevy_math::Vec3::from_array(position));
+            let height = water.map_or(position[1], |wy| position[1] - wy);
+            let depth = water.map_or(0., |wy| (wy - position[1]).max(0.));
+            Some((foot, SoleSite { position, surface: classify(height, depth), depth }))
+        });
+        let (foot_plant, sole) = contact.unzip();
 
         // Advance mountain flood pulse and compute waterfall proximity.
         self.fernbank_flood_pulse.update(dt_s);
@@ -1143,10 +1138,17 @@ impl View {
             sun_exposure: (sky_sample.day * (1.0 - rain_intensity * 0.7)).clamp(0.0, 1.0),
             waterfall_proximity,
             foot_plant,
+            sole,
             sprint_cut: false,
             camera_submerged: underwater,
         };
         self.fernbank_micro.step(&micro_input);
+        if let (Some(site), Some(sound)) = (sole, &mut self.sound) {
+            let splash = self.fernbank_micro.splash_events().iter()
+                .find(|s| s.foot == foot_plant)
+                .map(|s| s.audio_intensity);
+            sound.trigger_fernbank_footstep(site, horiz_speed, rain_intensity, splash);
+        }
 
         // Spawn real 3D HDR splash, drip, and surface kick-up bursts into fernbank_vfx_pass + causal splats.
         for splash in self.fernbank_micro.splash_events().to_vec() {
@@ -1391,6 +1393,7 @@ impl View {
         self.clear_fernbank_mode_inputs();
     }
     fn clear_fernbank_mode_inputs(&mut self) {
+        self.fernbank_steps.suspend();
         self.fernbank_held_w = false;
         self.fernbank_held_s = false;
         self.fernbank_held_a = false;
@@ -3435,7 +3438,7 @@ impl View {
                 self.fernbank_combat_pose.reset();
                 self.fernbank_micro =
                     Box::new(crate::fernbank_micro_realism::FernbankMicroRealism::new());
-                self.fernbank_step_dist = 0.0;
+                self.fernbank_steps = Default::default();
                 self.fernbank_flood_pulse = crate::fernbank_waterfall::FloodPulseState::default();
                 self.fernbank_waterfall_emit_accum = 0.0;
                 self.fernbank_zones = crate::fernbank_zones::ZoneFastTravel::new();
@@ -4902,6 +4905,7 @@ impl View {
     fn simulate(&mut self, dt: f64) -> Result<(), String> {
         self.handle_fernbank_zone_map_actions();
         if self.passage.confirm.is_some() && self.tour.is_none() {
+            self.fernbank_steps.suspend();
             return Ok(());
         }
         if let Some(p) = &mut self.preview {
@@ -4974,7 +4978,7 @@ impl View {
                         self.fernbank_combat_pose.reset();
                         self.fernbank_micro =
                             Box::new(crate::fernbank_micro_realism::FernbankMicroRealism::new());
-                        self.fernbank_step_dist = 0.0;
+                        self.fernbank_steps = Default::default();
                         self.fernbank_flood_pulse =
                             crate::fernbank_waterfall::FloodPulseState::default();
                         self.fernbank_waterfall_emit_accum = 0.0;
@@ -5696,6 +5700,7 @@ pub(crate) fn gallery(options: Options, folder: &Path) -> Result<(), String> {
     }
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+    crate::showcase_draw::report_adapter(&gpu);
     let d = gpu
         .device()
         .ok_or("A GPU is required for level presentation")?;
@@ -5730,11 +5735,16 @@ pub(crate) fn gallery(options: Options, folder: &Path) -> Result<(), String> {
     let mut snap = |v: &mut View, title: &str| -> Result<(), String> {
         let start = Instant::now();
         v.paint(d, q, &target)?;
+        // Gallery only. Measure through completion before readback and PNG encoding.
+        d.poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| e.to_string())?;
+        let paint_ms = start.elapsed().as_secs_f64() * 1e3;
         let digest = hyper_draw::capture(d, q, &target, &folder.join(format!("{title}.png")))?;
         let (visible, loaded, missing) = v.renderer.stats();
         let (people, residents) = v.renderer.people();
         let record = serde_json::json!({"frame":title,"pixel_hash":format!("{digest:016x}"),
-            "visible":visible,"loaded":loaded,"missing":missing,"cover":v.renderer.vegetation(),"resident_draws":people,"residents":residents,"secondary":v.renderer.actor.is_secondary(),"golden":v.renderer.golden,"status":v.game.play.status(),"time_including_png_ms":start.elapsed().as_secs_f64()*1e3,
+            "visible":visible,"loaded":loaded,"missing":missing,"cover":v.renderer.vegetation(),"resident_draws":people,"residents":residents,"secondary":v.renderer.actor.is_secondary(),"golden":v.renderer.golden,"status":v.game.play.status(),"paint_through_gpu_ms":paint_ms,
+            "time_including_png_ms":start.elapsed().as_secs_f64()*1e3,
             "position":v.game.player.position.to_array(),"tick":v.walk_tick(),"map":v.game.map,"scene_tick":v.game.tick,"instances":v.game.counts().instances,"digest":format!("{:016x}",v.game.digest())});
         println!("{record}");
         frames.push(record);

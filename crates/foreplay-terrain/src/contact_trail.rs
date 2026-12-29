@@ -7,6 +7,7 @@
 
 pub mod emitters;
 pub mod granular_snow;
+pub mod transfer;
 pub mod window;
 
 use std::collections::BTreeMap;
@@ -239,6 +240,12 @@ struct TrailCell {
     shear: u16,
     pigment: u16,
     water: u64,
+    #[serde(default, skip_serializing_if = "clear_residue")]
+    residue_nl: [u32; 3],
+}
+
+fn clear_residue(v: &[u32; 3]) -> bool {
+    *v == [0; 3]
 }
 
 impl TrailCell {
@@ -286,8 +293,17 @@ pub struct ContactTrailCheckpoint {
 pub struct PackedContactTrailCheckpoint {
     version: u32,
     config: ContactTrailConfig,
-    cells: Vec<(u64, [i32; 2], [u16; 5], u64)>,
+    cells: Vec<PackedCell>,
 }
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PackedCell(
+    u64,
+    [i32; 2],
+    [u16; 5],
+    u64,
+    #[serde(default, skip_serializing_if = "clear_residue")] [u32; 3],
+);
 
 impl ContactTrailCheckpoint {
     pub fn packed(&self) -> PackedContactTrailCheckpoint {
@@ -298,7 +314,7 @@ impl ContactTrailCheckpoint {
                 .cells
                 .iter()
                 .map(|(key, cell)| {
-                    (
+                    PackedCell(
                         key.support_id,
                         key.grid(),
                         [
@@ -309,6 +325,7 @@ impl ContactTrailCheckpoint {
                             cell.pigment,
                         ],
                         cell.water,
+                        cell.residue_nl,
                     )
                 })
                 .collect(),
@@ -325,7 +342,13 @@ impl PackedContactTrailCheckpoint {
                 .cells
                 .into_iter()
                 .map(
-                    |(support_id, grid, [depth, rim, compaction, shear, pigment], water)| {
+                    |PackedCell(
+                        support_id,
+                        grid,
+                        [depth, rim, compaction, shear, pigment],
+                        water,
+                        residue_nl,
+                    )| {
                         (
                             CellKey::new(support_id, grid),
                             TrailCell {
@@ -335,6 +358,7 @@ impl PackedContactTrailCheckpoint {
                                 shear,
                                 pigment,
                                 water,
+                                residue_nl,
                             },
                         )
                     },
@@ -355,6 +379,7 @@ struct StampCell {
     before: TrailCell,
     after: TrailCell,
     rim_weight: f32,
+    contact_weight: f32,
 }
 
 impl ContactTrail {
@@ -448,31 +473,40 @@ impl ContactTrail {
     /// Bilinear reconstruction at the same world-space cell centers on every
     /// tile. An absent support or unmarked cell contributes zero.
     pub fn sample(&self, support_id: u64, xz: [f32; 2]) -> TrailSample {
+        TrailSample::from_channels(self.interpolate(support_id, xz, TrailCell::channels))
+    }
+
+    fn interpolate<const N: usize>(
+        &self,
+        support_id: u64,
+        xz: [f32; 2],
+        channels: impl Fn(TrailCell) -> [f32; N],
+    ) -> [f32; N] {
         let point = Vec2::from_array(xz) / self.config.cell_size_m - Vec2::splat(0.5);
         if !point.is_finite() || point.abs().max_element() > MAX_CELL_COORD as f32 + 1.0 {
-            return TrailSample::default();
+            return [0.0; N];
         }
 
         let base = point.floor();
         let frac = point - base;
-        let mut result = [0.0; 6];
+        let mut result = [0.0; N];
         for z in 0..=1 {
             let weight_z = if z == 0 { 1.0 - frac.y } else { frac.y };
             for x in 0..=1 {
                 let weight_x = if x == 0 { 1.0 - frac.x } else { frac.x };
                 let key = CellKey::new(support_id, [base.x as i32 + x, base.y as i32 + z]);
                 if let Some(cell) = self.cells.get(&key) {
-                    for (out, value) in result.iter_mut().zip(cell.channels()) {
+                    for (out, value) in result.iter_mut().zip(channels(*cell)) {
                         *out += value * weight_z * weight_x;
                     }
                 }
             }
         }
-        TrailSample::from_channels(result)
+        result
     }
 
     pub fn apply_stamp(&mut self, stamp: ContactStamp) -> Result<StampReceipt, TrailError> {
-        self.apply_stamp_profile(stamp, None, None)
+        self.apply_stamp_profile(stamp, None, None, None)
     }
 
     /// The support solver can supply an unloaded residual cut in meters.
@@ -485,7 +519,7 @@ impl ContactTrail {
         if !cut_m.is_finite() || cut_m < 0.0 {
             return Err(TrailError::InvalidStamp);
         }
-        self.apply_stamp_profile(stamp, Some(cut_m), None)
+        self.apply_stamp_profile(stamp, Some(cut_m), None, None)
     }
 
     /// Cut and redistribute snow in the stamped neighborhood. The receipt
@@ -499,7 +533,7 @@ impl ContactTrail {
         if stamp.material != TrailMaterial::Snow {
             return Err(TrailError::InvalidStamp);
         }
-        self.apply_stamp_profile(stamp, Some(profile.cut_depth_m), Some(profile))
+        self.apply_stamp_profile(stamp, Some(profile.cut_depth_m), Some(profile), None)
     }
 
     fn apply_stamp_profile(
@@ -507,6 +541,7 @@ impl ContactTrail {
         stamp: ContactStamp,
         cut_m: Option<f32>,
         snow: Option<GranularSnowContact>,
+        exchange: Option<&mut transfer::Exchange>,
     ) -> Result<StampReceipt, TrailError> {
         let footprint = Footprint::new(&stamp, self.config.cell_size_m)?;
         if stamp.load_n == 0.0 && stamp.slip_work_j == 0.0 {
@@ -556,6 +591,7 @@ impl ContactTrail {
                 let before = self.cells.get(&key).copied().unwrap_or_default();
                 let mut after = before;
                 let mut rim_weight = 0.0;
+                let mut contact_weight = 0.0;
                 if distance < 1.0 {
                     let weight = if resolved_boot {
                         boot_tread_pressure(local, distance)
@@ -576,6 +612,7 @@ impl ContactTrail {
                     let weight = snow
                         .as_ref()
                         .map_or(weight, |snow| snow.cut_weight(center, weight));
+                    contact_weight = weight;
                     let cut = (response.depth_units * weight).round() as u16;
                     let from_rim = cut.min(after.rim);
                     after.rim -= from_rim;
@@ -598,6 +635,7 @@ impl ContactTrail {
                     before,
                     after,
                     rim_weight,
+                    contact_weight,
                 });
             }
         }
@@ -624,6 +662,10 @@ impl ContactTrail {
             && rim_added > 0
         {
             snow.settle(&mut cells, &footprint, self.config.cell_size_m);
+        }
+        if let Some(exchange) = exchange {
+            let exported_m3 = (excavated - rim_added) as f64 / HEIGHT_UNITS_M * self.cell_area();
+            exchange.apply(&mut cells, exported_m3, stamp);
         }
         let mut water_displaced = 0;
         let mut new_cells = 0;

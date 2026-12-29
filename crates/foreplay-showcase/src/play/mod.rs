@@ -268,3 +268,4 @@ pub trait Game {
     /// The camera watches `whom` from now on.
     fn watches(&mut self, _whom: &str) {}
 }
+pub mod spatial;

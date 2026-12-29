@@ -203,6 +203,11 @@ pub fn decode_raw_pcm_i16(
     sample_rate: u32,
     channels: u16,
 ) -> Result<DecodedAudioAsset, AudioCodecError> {
+    if sample_rate == 0 {
+        return Err(AudioCodecError::Symphonia(
+            "invalid zero sample rate".to_string(),
+        ));
+    }
     if !bytes.len().is_multiple_of(2) || channels == 0 {
         return Err(AudioCodecError::InvalidPcmLength);
     }
@@ -281,6 +286,11 @@ pub fn decode_audio_bytes(
         .ok_or(AudioCodecError::NoTrackFound)?;
 
     let sample_rate = audio_params.sample_rate.unwrap_or(44100);
+    if sample_rate == 0 {
+        return Err(AudioCodecError::Symphonia(
+            "invalid zero sample rate".to_string(),
+        ));
+    }
 
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(&audio_params, &AudioDecoderOptions::default())
@@ -488,5 +498,24 @@ mod tests {
     fn test_decode_audio_bytes_empty_input() {
         let res = decode_audio_bytes(&[], None);
         assert!(matches!(res, Err(AudioCodecError::EmptyStream)));
+    }
+
+    #[test]
+    fn test_decode_rejects_zero_sample_rate() {
+        let mut wav = encode_pcm_wav_i16(&[[0.25, -0.25]; 64], 48_000);
+        // Patch fmt chunk sample_rate (bytes 24..28) and byte_rate (bytes 28..32) to 0.
+        wav[24..28].copy_from_slice(&0u32.to_le_bytes());
+        wav[28..32].copy_from_slice(&0u32.to_le_bytes());
+        let res = decode_audio_bytes(&wav, Some("wav"));
+        assert!(
+            matches!(res, Err(AudioCodecError::Symphonia(_))),
+            "zero sample rate WAV must be rejected cleanly, got {res:?}"
+        );
+
+        let raw_res = decode_raw_pcm_i16(&[0, 0, 0, 0], 0, 2);
+        assert!(
+            matches!(raw_res, Err(AudioCodecError::Symphonia(_))),
+            "zero sample rate raw PCM must be rejected cleanly, got {raw_res:?}"
+        );
     }
 }

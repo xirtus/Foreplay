@@ -1,6 +1,7 @@
 //! Standalone native Foreplay Game Engine runtime executable (`foreplay-player`).
 //!
 //! Supports:
+//! - `--project Game.fpproject`: generated game in the GPL-enabled native player
 //! - Automatic embedded `FPCKEXEC` package boot
 //! - `--self-test`: Comprehensive end-to-end self-test suite exiting 0
 //! - `--run-fscn-headless <path> [ticks]`: Hydrate `.fscn` scene and run at 120 Hz
@@ -16,9 +17,13 @@
 //! - `--hyper --delivery|--circuits|--carpentry [--movie NEW.mp4]`: Guided walks
 //! - `--showcase [beacon|adventure|drive|skate|fly] [--replay]`: Interactive game trials
 //! - `--verify-gameplay [--gallery NEW_DIR]`: Replay and optionally capture all trials
+//! - `--winter-gallery INPUT --gallery NEW_DIR`: render a local winter crossing export on the GPU.
+//! - `--terrain-gallery NEW_DIR`: Render four TerrainForge presets through storm and recovery
 //! - `--benchmark-showcase [--frames N]`: Profile synchronized 720p trial renders
 
 mod baked_probe_view;
+mod game_project;
+mod terrain_gallery;
 mod fernbank_enemies;
 mod fernbank_grade;
 #[allow(dead_code)]
@@ -105,6 +110,14 @@ use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 
 fn main() {
     let mut args: Vec<String> = std::env::args().collect();
+    match game_project::launch(&args[1..]) {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(error) => {
+            eprintln!("Game launch failed: {error}");
+            std::process::exit(2);
+        }
+    }
     if let Err(e) = local_apps::launch(&mut args) {
         eprintln!("{e}");
         std::process::exit(2);
@@ -123,6 +136,7 @@ fn main() {
                         | "--atheneon"
                         | "--raingame"
                         | "--showcase"
+                        | "--terrain-gallery"
                         | "--benchmark-showcase"
                         | "--verify-gameplay"
                         | "--self-test"
@@ -223,6 +237,24 @@ fn main() {
             }
         } else {
             run_windowed(IrScene::new("MountedGame"), None, &args, None);
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--winter-gallery") {
+        if let Err(error) = showcase_draw::winter::gallery(&args) {
+            eprintln!("Winter gallery failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--terrain-gallery") {
+        let Some(path) = args.get(i + 1).filter(|s| !s.starts_with("--")) else {
+            eprintln!("Pass --terrain-gallery NEW_DIR");
+            std::process::exit(2);
+        };
+        if let Err(error) = terrain_gallery::gallery(std::path::Path::new(path)) {
+            eprintln!("{error}");
+            std::process::exit(1);
         }
         return;
     }
@@ -890,6 +922,9 @@ impl ApplicationHandler for PlayerApp {
                 self.window = Some(arc_win.clone());
 
                 let mut runtime = PlayerRuntime::new(self.scene.clone());
+                if self.max_frames.is_some() {
+                    showcase_draw::report_adapter(&runtime.render_device);
+                }
                 runtime.set_portable_personas(std::mem::take(&mut self.personas));
                 let has_personas = !runtime.portable_personas().instances().is_empty();
                 if let Some(ref addr) = self.debug_ipc_addr {

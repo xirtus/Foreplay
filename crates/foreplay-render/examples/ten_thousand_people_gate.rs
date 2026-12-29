@@ -1072,6 +1072,27 @@ fn main() {
         isolate_view_passes(&renderer, device, queue, "closeup", &cam_closeup),
     ];
 
+    // Fill-vs-vertex tripwire: compare closeup @ 1280x720 vs 640x360 (4x fewer pixels).
+    renderer.resize(device, WALK_WIDTH, WALK_HEIGHT);
+    let cam_closeup_half = make_camera(
+        Vec3::new(0.24, 1.44, 2.02),
+        Vec3::new(0.0, 1.32, 0.0),
+        42.0,
+        WALK_WIDTH,
+        WALK_HEIGHT,
+    );
+    let closeup_half_ms = measure_renderer_median_ms(
+        &renderer,
+        device,
+        queue,
+        &cam_closeup_half,
+        RenderMode::FastMultiTier,
+    );
+    println!(
+        "  [Fill-vs-Vert tripwire] closeup 1280x720={closeup_10k_gpu_ms:.2}ms vs 640x360={closeup_half_ms:.2}ms (ratio={:.2}x)",
+        closeup_10k_gpu_ms / closeup_half_ms.max(1e-4),
+    );
+
     // 5. 24-Frame Walk-In Sequence (`100 m -> 1.6 m` through 10,000 people @ 640x360 + 1920x720 strip).
     renderer.resize(device, WALK_WIDTH, WALK_HEIGHT);
     let mut walk_frames_rgba: Vec<Vec<u8>> = Vec::with_capacity(24);

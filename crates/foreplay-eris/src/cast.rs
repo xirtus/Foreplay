@@ -38,6 +38,7 @@
 //! nothing more urgent is going on, and plays with its own side and with
 //! [`Cast::toys`]: [`Deed::Play`], with the rest in [`Cast::wish`].
 
+use crate::acoustic::{ALERT_AUDIBILITY_THRESHOLD, HeardSound, audibility, db_at_distance};
 use crate::brain::{Brain, Choice, Curve, End, FactId, Is, Mind, Reason, Task, TaskId, Watch};
 use crate::inner::Feels;
 use crate::play::{Act, Around, Play, Sight, Sort, Wish};
@@ -441,6 +442,11 @@ impl Character {
         self.cover
     }
 
+    /// Last place a sound caught its attention, and when.
+    pub fn heard(&self) -> Option<(Vec3, f64)> {
+        self.heard
+    }
+
     fn eye(&self) -> Vec3 {
         self.at + Vec3::Y * if self.crouched { 0.9 } else { 1.6 }
     }
@@ -543,6 +549,79 @@ impl Cast {
             from,
             when: self.now,
         });
+    }
+
+    /// Broadcasts a rendered sound at its exact acoustic source origin `pos`
+    /// (metres — e.g. speaker mouth height `foot + Vec3::Y * 1.5`, **not** a
+    /// foot position) with source level `db_spl_1m` against `crowd_ambient_db`,
+    /// using exact inverse-square attenuation from each listener's ear/eye
+    /// height and `ground.sees(eye, pos)` wall occlusion with no implicit
+    /// vertical offset.
+    ///
+    /// Listeners with `audibility >= 0.35` record `heard` memory, turn toward
+    /// `pos` (when not engaged with a visible foe), and wake on the next
+    /// [`Cast::step`]. Returns every living listener (excluding `source`) that
+    /// received `audibility > 0.0`.
+    pub fn hear_acoustic(
+        &mut self,
+        source: Option<Who>,
+        pos: Vec3,
+        db_spl_1m: f32,
+        crowd_ambient_db: f32,
+        ground: &dyn Ground,
+    ) -> Vec<HeardSound> {
+        if !pos.is_finite() || !db_spl_1m.is_finite() || !crowd_ambient_db.is_finite() {
+            return Vec::new();
+        }
+        let now = self.now;
+        let mut heard_by = Vec::new();
+        for i in 0..self.all.len() {
+            let listener = i as Who;
+            if source == Some(listener) {
+                continue;
+            }
+            let (eye, health) = {
+                let c = &self.all[i];
+                (c.eye(), c.health)
+            };
+            if health <= 0.0 {
+                continue;
+            }
+            let dist = eye.distance(pos);
+            // Fast unoccluded cull avoids raycasting listeners beyond hearing range.
+            if db_at_distance(db_spl_1m, dist, false, crowd_ambient_db) <= 0.0 {
+                continue;
+            }
+            let occluded = !ground.sees(eye, pos);
+            let snr_db = db_at_distance(db_spl_1m, dist, occluded, crowd_ambient_db);
+            let aud = audibility(db_spl_1m, dist, occluded, crowd_ambient_db);
+            if aud <= 0.0 {
+                continue;
+            }
+            heard_by.push(HeardSound {
+                listener,
+                audibility: aud,
+                snr_db,
+                occluded,
+            });
+            if aud >= ALERT_AUDIBILITY_THRESHOLD {
+                let c = &mut self.all[i];
+                c.heard = Some((pos, now));
+                if c.role != Role::Player {
+                    c.next = now;
+                    if c.foe.is_none_or(|f| !f.seen_now) {
+                        let to_src = (pos - c.at).with_y(0.0);
+                        if to_src.length_squared() > 1e-4 {
+                            c.face = to_src.normalize();
+                        }
+                        if c.order.deed == Deed::Stand {
+                            c.order.face = Some(pos);
+                        }
+                    }
+                }
+            }
+        }
+        heard_by
     }
 
     /// Lets a character know where an enemy is, as if somebody had pointed.

@@ -14,7 +14,7 @@ the crate `foreplay-motion`, plugin `learned-motion`. It has two halves:
 Goal: characters that walk, turn, start, stop and react like people, learned
 from the motion we have, running live in Foreplay on every body Genny makes.
 
-## What exists already
+## Historical baseline before Rehearsal
 
 * `foreplay-core`: two-bone and FABRIK IK, a `PoseSearchDatabase`, the Bollo
   inertializer, phase-synced blend spaces, stride / orientation warping,
@@ -24,7 +24,7 @@ from the motion we have, running live in Foreplay on every body Genny makes.
   procedural clip crafter. Nothing calls the pose search.
 * `foreplay-people::Motion`: hand-tuned idle / walk / run curves on Genny's
   skeleton. No turns, starts or stops; the game slides and rotates the body.
-* No motion clips in the repo, and nothing that learns from data yet.
+* Rehearsal now trains pose completion from external clips. See [Rehearsal](REHEARSAL.md) for measurement, training and holdout rules.
 
 ## What others do (December 2026)
 

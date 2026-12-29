@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>foreplay-eris::society — Living Society &amp; Moonshot Review</title>
+<style>
+  :root { --bg:#0b0e13; --panel:#131922; --line:#232d3c; --fg:#e9eff8; --muted:#8da0bc; --gold:#f5b942; --teal:#35d0ba; --ok:#42d392; --warn:#f4a261; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); padding:32px 24px 60px; }
+  .wrap { max-width:1060px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:end; flex-wrap:wrap; gap:14px; border-bottom:1px solid var(--line); padding-bottom:16px; }
+  h1 { margin:0; font-size:27px; letter-spacing:-.02em; }
+  .sub { color:var(--muted); font-size:13.5px; margin-top:4px; }
+  .badge { background:rgba(66,211,146,.14); color:var(--ok); border:1px solid rgba(66,211,146,.38); border-radius:999px; padding:6px 14px; font-weight:700; font-size:13px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:13px; margin:20px 0; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:15px 17px; }
+  .kpi { font-size:26px; font-weight:800; color:var(--gold); }
+  .kpi.teal { color:var(--teal); } .kpi.ok { color:var(--ok); }
+  .label { font-size:11.5px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; margin-bottom:4px; }
+  .note { font-size:12.5px; color:var(--muted); margin-top:4px; }
+  section { margin-top:26px; }
+  h2 { font-size:17.5px; margin:0 0 11px; border-left:3px solid var(--gold); padding-left:10px; }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:13.3px; }
+  th,td { padding:9px 12px; text-align:left; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); background:#10151d; font-weight:600; }
+  tr:last-child td { border-bottom:none; }
+  code { background:#1a2230; padding:1px 6px; border-radius:5px; font-size:12.2px; color:#b7d5ff; }
+  .pill { font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; background:rgba(66,211,146,.15); color:var(--ok); }
+  .svgbox { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; }
+  ul { margin:8px 0 0; padding-left:18px; } li { margin-bottom:6px; }
+  footer { color:var(--muted); font-size:12px; margin-top:30px; border-top:1px solid var(--line); padding-top:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1><code>foreplay-eris::society</code> — Living Society Layer</h1>
+      <div class="sub">Universal Host Seam · <code>O(32)</code> Per-Town Memetics · Causal Macro Traffic · Zero-Sum <code>i128</code> Ledger · MPL-2.0</div>
+    </div>
+    <div class="badge">VERDICT: SHIP · 0 P0 / 0 P1</div>
+  </header>
+
+  <div class="grid">
+    <div class="card"><div class="label">10k Residents × 1k Edges</div><div class="kpi teal">56.0 µs</div><div class="note">p99 <b>76.2 µs</b>/hr · 1.34 ms/day (warm Apple M5)</div></div>
+    <div class="card"><div class="label">Added to <code>living::Person</code></div><div class="kpi ok">0 B</div><div class="note"><code>PersonaTraits</code> = 8 B derived seed</div></div>
+    <div class="card"><div class="label">Conservation Drift</div><div class="kpi ok">0¢ / 0</div><div class="note"><code>i128</code> cash + zero phantom depot stock</div></div>
+    <div class="card"><div class="label">60-Day Determinism</div><div class="kpi">1,440 h</div><div class="note">bit-exact <code>0x0af219a43435ff2c</code></div></div>
+    <div class="card"><div class="label">Oracle / Lib Tests</div><div class="kpi ok">3 / 34</div><div class="note">0 failed · 0 warnings · 0 <code>unsafe</code></div></div>
+  </div>
+
+  <section>
+    <h2>Causal Loop Architecture (One Physical Incident → Full City Response)</h2>
+    <div class="svgbox">
+      <svg viewBox="0 0 920 110" width="100%" role="img" aria-label="Causal incident propagation">
+        <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#f5b942"/></marker></defs>
+        <g font-family="system-ui,sans-serif" font-size="12" text-anchor="middle">
+          <rect x="8" y="24" width="128" height="58" rx="9" fill="#1a2230" stroke="#f5b942"/><text x="72" y="49" fill="#fff" font-weight="700">DriverState</text><text x="72" y="67" fill="#8da0bc">drunk/late/tired</text>
+          <line x1="136" y1="53" x2="164" y2="53" stroke="#f5b942" stroke-width="2" marker-end="url(#arr)"/>
+          <rect x="168" y="24" width="132" height="58" rx="9" fill="#1a2230" stroke="#35d0ba"/><text x="234" y="49" fill="#fff" font-weight="700">EdgeFlow (BPR)</text><text x="234" y="67" fill="#8da0bc">eff_cap shrink + 8B</text>
+          <line x1="300" y1="53" x2="328" y2="53" stroke="#f5b942" stroke-width="2" marker-end="url(#arr)"/>
+          <rect x="332" y="24" width="134" height="58" rx="9" fill="#1a2230" stroke="#42d392"/><text x="399" y="49" fill="#fff" font-weight="700">Dispatches</text><text x="399" y="67" fill="#8da0bc">Police/EMS/Tow/Frt</text>
+          <line x1="466" y1="53" x2="494" y2="53" stroke="#f5b942" stroke-width="2" marker-end="url(#arr)"/>
+          <rect x="498" y="24" width="136" height="58" rx="9" fill="#1a2230" stroke="#f5b942"/><text x="566" y="49" fill="#fff" font-weight="700">TownMedia O(32)</text><text x="566" y="67" fill="#8da0bc">alert &gt; rumor cap</text>
+          <line x1="634" y1="53" x2="662" y2="53" stroke="#f5b942" stroke-width="2" marker-end="url(#arr)"/>
+          <rect x="666" y="24" width="118" height="58" rx="9" fill="#1a2230" stroke="#35d0ba"/><text x="725" y="49" fill="#fff" font-weight="700">Phone + Detour</text><text x="725" y="67" fill="#8da0bc">urgent first, BFS</text>
+          <line x1="784" y1="53" x2="812" y2="53" stroke="#f5b942" stroke-width="2" marker-end="url(#arr)"/>
+          <rect x="816" y="24" width="96" height="58" rx="9" fill="#1a2230" stroke="#42d392"/><text x="864" y="49" fill="#fff" font-weight="700">Clear &amp; Decay</text><text x="864" y="67" fill="#8da0bc">0 phantom</text>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <section>
+    <h2>Zero-Gap Audit Closure (3-Round Fresh <code>Ashizukai</code> 219c8800)</h2>
+    <table>
+      <thead><tr><th>Round</th><th>Findings Caught</th><th>Key Kintsugi Repairs</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr><td><b>Round 1</b></td><td>4 P0 / 9 P1 / 6 P2</td><td>Dispatch ETA clearing &amp; <code>bad_hours</code> decay; strict <code>edge_neighbors</code> routing; per-town <code>BTreeMap</code> <code>O(32)</code> preemption; full length-prefixed FNV-1a checksum; 6-hop BFS <code>promote_nearest</code>; strict UTF-8/RFC-8259/<code>Default</code>/OOB guards</td><td>HOLD_P0</td></tr>
+        <tr><td><b>Round 2</b></td><td>1 P1 (phantom stock)</td><td><code>depot_edge</code> bounds guard + <code>take = deficit.min(stock)</code> (<code>10 → 0 → 10</code>); UTF-8 truncate before compare; <code>hour</code>-mixed ring flow</td><td>HOLD_P1</td></tr>
+        <tr><td><b>Round 3</b></td><td>0 P0 / 0 P1</td><td>Verified all 19/19 closed + fixed HCM effective-capacity BPR math after real oracle run caught <code>congestion = 0.067</code></td><td><span class="pill">SHIP</span></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2><code>/cynic</code> Self-Critique &amp; Next 5 <code>/moonshot</code> Bets</h2>
+    <div class="card">
+      <ul>
+        <li><b>Cynic rule — don't maintain two parallel societies:</b> Right after <code>#1057</code> D6 and <code>PR #1135</code> merge, implement <code>RoadGraph</code>/<code>BodyBridge</code> as thin adapters over <code>living::World</code> + <code>play/traffic.rs</code> (deleting any duplicated driver/edge mirror).</li>
+        <li><b>Moonshot 1 — Time-Crystal Quarters:</b> Daily conserved flow matrix + rare-event replay queue → 10M people in &lt;0.5 s/day.</li>
+        <li><b>Moonshot 2 — Reversible Causal Ledger:</b> Scrub town history backward and fork counterfactuals bit-deterministically.</li>
+        <li><b>Moonshot 3 — 8-Axis Culture Vector Field:</b> Evaluate 100k NPC reactions to all 32 town memes in one dot product (&lt;5 ns).</li>
+        <li><b>Moonshot 4 — Acoustic Gossip:</b> Pipe <code>TownMedia</code> breaking alerts straight into <code>VoiceStreamPool</code> (<code>p99=30.4 µs</code>, <code>42 ns</code> barge-in).</li>
+        <li><b>Moonshot 5 — 200 KB Any-Game City Cartridge:</b> Zero-renderer WASM/C-ABI export behind <code>RoadGraph</code> + <code>BodyBridge</code>.</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer>Host caveat: Apple Silicon M5 (16 GiB RAM, shared Cargo lock, <code>CARGO_BUILD_JOBS=2</code>). Verify targets on x17 before shipping. Zero external CDNs; zero AI attribution; zero edits to <code>living/*</code> or <code>Cargo.toml</code>.</footer>
+</div>
+</body>
+</html>

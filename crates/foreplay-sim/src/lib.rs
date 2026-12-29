@@ -16,6 +16,7 @@ pub mod clock;
 pub mod combat_defense;
 pub mod crafting;
 pub mod digest;
+pub mod direct_pipeline;
 pub mod engine_ecs;
 pub mod events;
 pub mod exploration_media;

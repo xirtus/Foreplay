@@ -340,11 +340,12 @@ impl PlayerRuntime {
             }
         }
 
-        let roads = road_surface::RoadScene::load(&scene, &mut physics_space);
+        let mut roads = road_surface::RoadScene::load(&scene, &mut physics_space);
         for diagnostic in &roads.diagnostics {
             eprintln!("Foreplay road: {diagnostic}");
         }
         let rocks = rock_scene::RockScene::load(&scene, &mut physics_space, &roads.cave_sources);
+        rocks.bake_contact(&mut roads.draws);
         for diagnostic in &rocks.diagnostics {
             eprintln!("Foreplay RockForge: {diagnostic}");
         }
@@ -632,10 +633,20 @@ impl PlayerRuntime {
 
         // 1. Step 3D physics
         self.physics_space.step(dt);
+        let contact = self.character_controller.get_slide_collisions().iter().find_map(|hit| {
+            let id = hit.collider_id?;
+            self.rocks.draws.contains_key(&id).then_some((id, hit.position, hit.normal))
+        });
+        self.rocks.record_slide(&mut self.scene_tree.active_scene, contact, dt);
 
         // Sync physics transforms back into scene nodes using a reusable scratch buffer.
         self.body_positions_scratch.clear();
         for &id in self.physics_space.node_to_body.keys() {
+            // Static RockForge colliders contain world-space vertices. The
+            // identity body pose is not the saved recipe's placement.
+            if self.rocks.draws.contains_key(&id) {
+                continue;
+            }
             if let Some(pos) = self.physics_space.get_body_position(id) {
                 self.body_positions_scratch.push((id, pos));
             }
@@ -2003,6 +2014,38 @@ fn extract_rgb_prop(node: &IrNode, prop: &str) -> Option<[f32; 3]> {
         Some(IrValue::Vec3([r, g, b])) => Some([*r, *g, *b]),
         _ => None,
     }
+}
+
+/// Read additional exposure separately from the saved generation recipe.
+pub fn surface_history(node: &IrNode) -> foreplay_render::weather_surface::history::SurfaceHistory {
+    let read = |key| extract_f32_prop(node, key).unwrap_or(0.0);
+    foreplay_render::weather_surface::history::SurfaceHistory::new(
+        read("surface_wetness"),
+        read("surface_stain"),
+        read("surface_scorch"),
+        read("surface_polish"),
+    )
+}
+
+/// Update only exposure channels of a generated stone or tree. An unrelated
+/// property with the same name blocks the entire write.
+pub fn write_surface_history(
+    node: &mut IrNode,
+    history: foreplay_render::weather_surface::history::SurfaceHistory,
+) -> bool {
+    if !rock_scene::is_rock(node) && !flora_scene::is_flora(node) {
+        return false;
+    }
+    let keys = ["surface_wetness", "surface_stain", "surface_scorch", "surface_polish"];
+    if keys.iter().any(|key| node.properties.contains_key(*key) && extract_f32_prop(node, key).is_none()) {
+        return false;
+    }
+    for (key, value) in keys.into_iter().zip(history.channels()) {
+        if extract_f32_prop(node, key).unwrap_or(0.0) != value {
+            node.properties.insert(key.into(), IrValue::F64(f64::from(value)));
+        }
+    }
+    true
 }
 
 fn extract_f32_prop(node: &IrNode, prop: &str) -> Option<f32> {

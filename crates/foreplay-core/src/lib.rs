@@ -34,6 +34,7 @@ pub mod det_math;
 pub mod experience;
 pub mod experience_switch;
 pub mod facade_grammar;
+pub mod frame_upload_arena;
 pub mod gameplay_query;
 pub mod gpu_traffic_tiers;
 pub mod feel_hub;

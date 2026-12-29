@@ -7,7 +7,7 @@ use crate::living::circles::{Circle, Mayor, Race, Values};
 use crate::living::city::{Household, View};
 use crate::living::danger;
 use crate::living::estate::Estate;
-use crate::living::land::{Land, PlaceId, PlaceKind};
+use crate::living::land::{Land, Leg, NodeId, PlaceId, PlaceKind, Road};
 use crate::living::life::*;
 use crate::living::love::{Funeral, Heart, Kid};
 use crate::living::market::Market;
@@ -102,6 +102,308 @@ impl AdvProfile {
         self.tie_evicts += o.tie_evicts;
         self.gossip_told += o.gossip_told;
         self.gossip_learned += o.gossip_learned;
+    }
+}
+
+const ROUTE_NOWHERE: u32 = u32::MAX;
+
+#[derive(PartialEq)]
+struct RouteNear(f32, NodeId);
+impl Eq for RouteNear {}
+impl PartialOrd for RouteNear {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for RouteNear {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        o.0.total_cmp(&self.0).then(o.1.cmp(&self.1))
+    }
+}
+
+/// Immutable, `Arc`-shareable shortest-path routing table mirroring `Land::ways`.
+/// Precomputes per-`(goal, start)` path length, hop count, and final incoming
+/// road so 4-corner route selection resolves in O(1) whenever a unique winner
+/// beats alternatives by > 1 cm, falling back to the exact hop walk on near-ties.
+#[derive(Debug)]
+pub(crate) struct RouteTable {
+    nodes_len: usize,
+    roads_len: usize,
+    roads_hash: u64,
+    total_road_len: f32,
+    ways: Vec<Box<[u32]>>,
+    dist_tbl: Box<[f32]>,
+    last_road: Box<[u32]>,
+    hops_tbl: Box<[u16]>,
+}
+
+impl RouteTable {
+    pub(crate) fn roads_signature(land: &Land) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for r in &land.roads {
+            for v in [r.a, r.b, r.length.to_bits(), r.limit.to_bits()] {
+                h ^= u64::from(v);
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        h
+    }
+
+    pub(crate) fn from_land(land: &Land) -> Option<Self> {
+        let n_nodes = land.nodes.len();
+        if n_nodes == 0 || n_nodes > 256 || land.roads.is_empty() || land.joins.len() != n_nodes {
+            return None;
+        }
+        let mut ways = Vec::with_capacity(n_nodes);
+        let mut best = vec![f32::INFINITY; n_nodes];
+        let mut open = BinaryHeap::new();
+        for to in 0..n_nodes as NodeId {
+            best.fill(f32::INFINITY);
+            let mut take = vec![ROUTE_NOWHERE; n_nodes];
+            open.clear();
+            best[to as usize] = 0.0;
+            open.push(RouteNear(0.0, to));
+            while let Some(RouteNear(t, n)) = open.pop() {
+                if t > best[n as usize] {
+                    continue;
+                }
+                for &r in &land.joins[n as usize] {
+                    let road = land.roads[r as usize];
+                    let next = if road.a == n { road.b } else { road.a };
+                    let t = t + road.length / road.limit + 4.0;
+                    if t < best[next as usize] {
+                        best[next as usize] = t;
+                        take[next as usize] = r;
+                        open.push(RouteNear(t, next));
+                    }
+                }
+            }
+            ways.push(take.into_boxed_slice());
+        }
+        let total_pairs = n_nodes * n_nodes;
+        let mut dist_tbl = vec![f32::INFINITY; total_pairs].into_boxed_slice();
+        let mut last_road = vec![ROUTE_NOWHERE; total_pairs].into_boxed_slice();
+        let mut hops_tbl = vec![0u16; total_pairs].into_boxed_slice();
+        let roads = land.roads.as_slice();
+        for goal in 0..n_nodes {
+            let way: &[u32] = &ways[goal];
+            let row = goal * n_nodes;
+            for start in 0..n_nodes {
+                if start == goal {
+                    dist_tbl[row + start] = 0.0;
+                    last_road[row + start] = ROUTE_NOWHERE;
+                    hops_tbl[row + start] = 0;
+                    continue;
+                }
+                let mut n = start as NodeId;
+                let mut prev = ROUTE_NOWHERE;
+                let mut sum = 0.0f32;
+                let mut hops = 0u16;
+                while n != goal as NodeId {
+                    let r = way[n as usize];
+                    if r == ROUTE_NOWHERE || r == prev || hops as usize >= n_nodes {
+                        break;
+                    }
+                    let road = roads[r as usize];
+                    sum += road.length;
+                    prev = r;
+                    hops += 1;
+                    n = if road.a == n { road.b } else { road.a };
+                }
+                if n == goal as NodeId {
+                    dist_tbl[row + start] = sum;
+                    last_road[row + start] = prev;
+                    hops_tbl[row + start] = hops;
+                }
+            }
+        }
+        let mut total_road_len = 0.0f32;
+        for r in roads {
+            total_road_len += r.length;
+        }
+        Some(Self {
+            nodes_len: n_nodes,
+            roads_len: land.roads.len(),
+            roads_hash: Self::roads_signature(land),
+            total_road_len,
+            ways,
+            dist_tbl,
+            last_road,
+            hops_tbl,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn total_road_len(&self) -> f32 {
+        self.total_road_len
+    }
+
+    #[inline]
+    pub(crate) fn matches(&self, land: &Land) -> bool {
+        self.nodes_len == land.nodes.len() && self.roads_len == land.roads.len()
+    }
+
+    #[inline]
+    pub(crate) fn matches_exact(&self, land: &Land) -> bool {
+        self.matches(land) && self.roads_hash == Self::roads_signature(land)
+    }
+
+    #[inline]
+    fn best_route_exact(
+        &self,
+        roads: &[Road],
+        from: (u32, f32),
+        to: (u32, f32),
+    ) -> Option<(f32, NodeId, f32, NodeId, f32, usize)> {
+        let (rf, rt) = (roads[from.0 as usize], roads[to.0 as usize]);
+        let mut best: Option<(f32, NodeId, f32, NodeId, f32, usize)> = None;
+        let mut best_total = f32::INFINITY;
+        for (goal, enter, tail) in [(rt.a, 0.0, to.1), (rt.b, rt.length, rt.length - to.1)] {
+            let way: &[u32] = &self.ways[goal as usize];
+            for (start, leave, head) in [(rf.a, 0.0, from.1), (rf.b, rf.length, rf.length - from.1)]
+            {
+                let mut total = head + tail;
+                if total >= best_total {
+                    continue;
+                }
+                let mut prev = from.0;
+                let mut n = start;
+                let mut hops = 0usize;
+                while n != goal {
+                    let r = way[n as usize];
+                    if r == ROUTE_NOWHERE || r == prev {
+                        break;
+                    }
+                    let road = roads[r as usize];
+                    total += road.length;
+                    if total >= best_total {
+                        break;
+                    }
+                    prev = r;
+                    hops += 1;
+                    n = if road.a == n { road.b } else { road.a };
+                }
+                if n != goal || to.0 == prev {
+                    continue;
+                }
+                if total.is_finite() && total < best_total {
+                    best_total = total;
+                    best = Some((total, goal, enter, start, leave, hops));
+                }
+            }
+        }
+        best
+    }
+
+    #[inline]
+    fn best_route(
+        &self,
+        roads: &[Road],
+        from: (u32, f32),
+        to: (u32, f32),
+    ) -> Option<(f32, NodeId, f32, NodeId, f32, usize)> {
+        let (rf, rt) = (roads[from.0 as usize], roads[to.0 as usize]);
+        let n_nodes = self.nodes_len;
+        let mut best_est = f32::INFINITY;
+        let mut second_est = f32::INFINITY;
+        let mut max_hops = 0usize;
+        let mut best_c: Option<(f32, NodeId, f32, NodeId, f32, usize)> = None;
+
+        for (goal, enter, tail) in [(rt.a, 0.0, to.1), (rt.b, rt.length, rt.length - to.1)] {
+            let g = goal as usize;
+            let row = g * n_nodes;
+            let way: &[u32] = &self.ways[g];
+            for (start, leave, head) in [(rf.a, 0.0, from.1), (rf.b, rf.length, rf.length - from.1)]
+            {
+                let s = start as usize;
+                let idx = row + s;
+                let mid = self.dist_tbl[idx];
+                if !mid.is_finite() {
+                    continue;
+                }
+                if start != goal && (way[s] == from.0 || self.last_road[idx] == to.0) {
+                    continue;
+                }
+                let hops = usize::from(self.hops_tbl[idx]);
+                max_hops = max_hops.max(hops);
+                let est = (head + tail) + mid;
+                if est < best_est {
+                    second_est = best_est;
+                    best_est = est;
+                    best_c = Some((est, goal, enter, start, leave, hops));
+                } else if est < second_est {
+                    second_est = est;
+                }
+            }
+        }
+        let best = best_c?;
+        let tie_eps = (best_est * (max_hops.max(1) as f32) * f32::EPSILON * 2.0).max(1e-2);
+        if second_est > best_est + tie_eps {
+            return Some(best);
+        }
+        self.best_route_exact(roads, from, to)
+    }
+
+    #[inline]
+    pub(crate) fn route_dist(&self, land: &Land, from: PlaceId, to: PlaceId) -> f32 {
+        let (f, t) = (&land.places[from as usize], &land.places[to as usize]);
+        let (from, to) = ((f.road, f.along), (t.road, t.along));
+        if from.0 == to.0 {
+            return (to.1 - from.1).abs();
+        }
+        self.best_route_exact(&land.roads, from, to).map_or(0.0, |b| b.0)
+    }
+
+    #[inline]
+    pub(crate) fn route_into(&self, land: &Land, from: PlaceId, to: PlaceId, out: &mut Vec<Leg>) {
+        out.clear();
+        let (f, t) = (&land.places[from as usize], &land.places[to as usize]);
+        let (from, to) = ((f.road, f.along), (t.road, t.along));
+        if from.0 == to.0 {
+            out.push(Leg {
+                road: from.0,
+                s0: from.1,
+                s1: to.1,
+            });
+            return;
+        }
+        let Some((_, goal, enter, start, leave, hops)) = self.best_route(&land.roads, from, to)
+        else {
+            return;
+        };
+        let way: &[u32] = &self.ways[goal as usize];
+        let roads = land.roads.as_slice();
+        let need = hops + 2;
+        out.reserve(need);
+        out.push(Leg {
+            road: from.0,
+            s0: from.1,
+            s1: leave,
+        });
+        let mut n = start;
+        while n != goal {
+            let r = way[n as usize];
+            let road = roads[r as usize];
+            out.push(if road.a == n {
+                Leg {
+                    road: r,
+                    s0: 0.0,
+                    s1: road.length,
+                }
+            } else {
+                Leg {
+                    road: r,
+                    s0: road.length,
+                    s1: 0.0,
+                }
+            });
+            n = if road.a == n { road.b } else { road.a };
+        }
+        out.push(Leg {
+            road: to.0,
+            s0: enter,
+            s1: to.1,
+        });
     }
 }
 
@@ -229,6 +531,23 @@ pub struct World {
     pub(crate) offers: crate::living::mind::OfferArena,
     /// Reused scratch list for `meet_people` (zero bytes in `Fold`/`pack`).
     pub(crate) meet_buf: Vec<Id>,
+    /// Reused `Vec<Leg>` buffers recycled across trip lifecycles (zero bytes in `Fold`/`pack`).
+    pub(crate) leg_pool: Vec<Vec<Leg>>,
+    /// Reused `Vec<Why>` buffers recycled across trip lifecycles (zero bytes in `Fold`/`pack`).
+    pub(crate) why_pool: Vec<Vec<Why>>,
+    /// Optional shared precomputed Dijkstra routing table (zero bytes in `Fold`/`pack`).
+    pub(crate) route_table: Option<Arc<RouteTable>>,
+    /// Optional O(1) phase timing wheel, rumor board, and SoA feel buffer (zero bytes in `Fold`/`pack`).
+    pub(crate) phase_wheel: Option<crate::living::wheel::PhaseWheel>,
+    /// Intra-bucket wakes when `phase_wheel` is active (min-heap; zero bytes in `Fold`/`pack`).
+    pub(crate) wheel_due: BinaryHeap<Reverse<(Time, u32, Id)>>,
+    wheel_raw_buf: Vec<crate::living::wheel::DueWake>,
+    pub(crate) rumor_board: Option<crate::living::rumor::CityRumorBoard>,
+    pub(crate) patron_rumors: Vec<crate::living::rumor::PatronRumorState>,
+    pub(crate) rumor_seed_posts: u64,
+    pub(crate) rumor_note_posts: u64,
+    pub(crate) rumor_learned: u64,
+    pub(crate) feel_soa: Option<crate::living::batch::CitizenFeelSoa>,
     pub(crate) prof_on: bool,
     pub(crate) adv_prof: AdvProfile,
     pub(crate) rng: Rng,
@@ -351,6 +670,18 @@ impl World {
             has_stuff: false,
             offers: crate::living::mind::OfferArena::default(),
             meet_buf: Vec::new(),
+            leg_pool: Vec::new(),
+            why_pool: Vec::new(),
+            route_table: None,
+            phase_wheel: None,
+            wheel_due: BinaryHeap::new(),
+            wheel_raw_buf: Vec::new(),
+            rumor_board: None,
+            patron_rumors: Vec::new(),
+            rumor_seed_posts: 0,
+            rumor_note_posts: 0,
+            rumor_learned: 0,
+            feel_soa: None,
             prof_on: false,
             adv_prof: AdvProfile::default(),
             rng: Rng::new(seed),
@@ -732,6 +1063,12 @@ impl World {
             }
         }
         self.marks_the_place(e);
+        if let (Some(pl), Some(board)) = (place, self.rumor_board.as_mut())
+            && (mine != 0.0 || theirs != 0.0)
+            && board.post_event(pl as usize, e, what, who, self.now as f32)
+        {
+            self.rumor_note_posts += 1;
+        }
         e
     }
 
@@ -774,12 +1111,161 @@ impl World {
             + self.outside
     }
 
+    // ---- turbo (phase wheel, rumor ring, SoA feel batch) ----
+
+    /// Activates the O(1) [`PhaseWheel`] scheduler and migrates all live alarms from `self.alarms`.
+    pub fn enable_phase_wheel(&mut self) {
+        if self.phase_wheel.is_some() {
+            return;
+        }
+        let mut wheel = crate::living::wheel::PhaseWheel::with_config(
+            self.beings.len().max(64),
+            crate::living::wheel::DEFAULT_WHEEL_SLOTS,
+            DAY as f64,
+        );
+        let mut scratch = Vec::new();
+        wheel.advance_to(f64::from(self.now), &mut scratch);
+        let wheel_tick = wheel.current_tick();
+        let mut seen = vec![false; self.beings.len()];
+        let mut due = Vec::new();
+        while let Some(Reverse((at, stamp, id))) = self.alarms.pop() {
+            let idx = id as usize;
+            if let Some(b) = self.beings.get(idx)
+                && b.alive
+                && b.stamp == stamp
+                && !seen[idx]
+            {
+                seen[idx] = true;
+                let at = at.max(self.now);
+                let at_s = f64::from(at);
+                if wheel.tick_of(at_s) > wheel_tick {
+                    wheel.push_wake(id, at_s);
+                } else {
+                    due.push(Reverse((at, b.stamp, id)));
+                }
+            }
+        }
+        self.wheel_due = BinaryHeap::from(due);
+        self.phase_wheel = Some(wheel);
+    }
+
+    /// Activates the venue-level [`CityRumorBoard`] and seeds up to the latest 256 notable events.
+    pub fn enable_rumor_ring(&mut self) {
+        if self.rumor_board.is_some() {
+            return;
+        }
+        let mut board = crate::living::rumor::CityRumorBoard::new(self.land.places.len());
+        let cap = self.book.events.len().min(256);
+        let mut posts = 0u64;
+        for (eid, ev) in self.book.events.numbered().rev().take(cap) {
+            if let Some(pl) = ev.place {
+                let (m, o) = ev.what.felt();
+                if (m != 0.0 || o != 0.0)
+                    && board.post_event(pl as usize, eid, ev.what, ev.who, ev.when as f32)
+                {
+                    posts += 1;
+                }
+            }
+        }
+        self.patron_rumors =
+            vec![crate::living::rumor::PatronRumorState::default(); self.beings.len()];
+        self.rumor_board = Some(board);
+        self.rumor_seed_posts += posts;
+    }
+
+    /// Enables both the [`PhaseWheel`] scheduler and the [`CityRumorBoard`] rumor ring.
+    pub fn enable_turbo(&mut self) {
+        self.enable_phase_wheel();
+        self.enable_rumor_ring();
+    }
+
+    /// Whether either the phase wheel or rumor ring fast path is active.
+    pub fn is_turbo(&self) -> bool {
+        self.phase_wheel.is_some() || self.rumor_board.is_some()
+    }
+
+    /// Returns `(rumor_posts, rumor_learned)` recorded since the rumor ring was enabled.
+    pub fn rumor_stats(&self) -> (u64, u64) {
+        (
+            self.rumor_seed_posts + self.rumor_note_posts,
+            self.rumor_learned,
+        )
+    }
+
+    /// Projects living citizens' needs into the reusable branchless SoA buffer
+    /// for read-only wake-crossing estimation at `self.now` without mutating
+    /// citizen needs, cached mood, sleep recovery, starvation state, or `b.felt`.
+    /// Only the scratch buffer `self.feel_soa` is updated.
+    pub fn sweep_feel_batch(&mut self) -> usize {
+        let now = self.now;
+        let now_f = f64::from(now);
+        let mut soa = self.feel_soa.take().unwrap_or_else(|| {
+            crate::living::batch::CitizenFeelSoa::with_capacity(
+                self.people.len(),
+                crate::living::batch::NeedRates::default(),
+            )
+        });
+        soa.hunger.clear();
+        soa.tired.clear();
+        soa.lonely.clear();
+        soa.bored.clear();
+        soa.fear.clear();
+        soa.joy.clear();
+        soa.mood.clear();
+        soa.asleep.clear();
+        soa.last_t.clear();
+        soa.dirty_mask.clear();
+
+        for &id in &self.people {
+            let Some(b) = self.beings.get(id as usize) else {
+                continue;
+            };
+            if !b.alive {
+                continue;
+            }
+            let Soul::Person(pi) = b.soul else {
+                continue;
+            };
+            let asleep = matches!(b.act, Act::Sleep | Act::Rest) && b.trip.is_none();
+            let fear = b.fear.iter().map(|f| f.1).fold(0.0f32, f32::max);
+            let p = &self.folk[pi as usize];
+            let joy = p.memories.mood(now_f).clamp(0.0, 1.0);
+            soa.push_with_sleep(
+                b.hunger,
+                b.tired,
+                p.lonely,
+                p.bored,
+                fear,
+                joy,
+                b.felt as f32,
+                asleep,
+            );
+        }
+
+        let wakes = soa.sweep_feel_branchless(now as f32);
+        self.feel_soa = Some(soa);
+        wakes
+    }
+
     // ---- time ----
 
     pub(crate) fn alarm(&mut self, id: Id, at: Time) {
         let b = &mut self.beings[id as usize];
         b.stamp += 1;
-        self.alarms.push(Reverse((at.max(self.now), b.stamp, id)));
+        let at = at.max(self.now);
+        if let Some(wheel) = self.phase_wheel.as_mut() {
+            let at_s = f64::from(at);
+            if wheel.tick_of(at_s) > wheel.current_tick() {
+                wheel.push_wake(id, at_s);
+            } else {
+                // Invalidate any prior queued entry for `id` in the wheel, then schedule
+                // the exact immediate or intra-bucket wake in `self.wheel_due` (`self.alarms` stays empty).
+                wheel.push_wake(id, f64::INFINITY);
+                self.wheel_due.push(Reverse((at, b.stamp, id)));
+            }
+        } else {
+            self.alarms.push(Reverse((at, b.stamp, id)));
+        }
     }
 
     /// Lives through `seconds` of game time.
@@ -816,6 +1302,67 @@ impl World {
     }
 
     fn events_until(&mut self, end: Time) {
+        if self.phase_wheel.is_some() {
+            loop {
+                let next = self.wheel_due.peek().map_or(Time::MAX, |a| a.0.0);
+                let limit = self.next_hour.min(end);
+                let wheel_now = self.phase_wheel.as_ref().map_or(0.0, |w| w.now_s()) as Time;
+                if next > wheel_now && wheel_now < limit {
+                    // Advance at most one bucket, and never past the earliest pending
+                    // `wheel_due` wake or `limit`, so `wheel.now_s()` stays honest.
+                    let next_step = {
+                        let w = self.phase_wheel.as_ref().expect("checked is_some");
+                        w.current_bucket_end_s().ceil() as Time
+                    };
+                    let step_to = next_step.max(wheel_now.saturating_add(1)).min(limit).min(next);
+                    let mut raw = std::mem::take(&mut self.wheel_raw_buf);
+                    raw.clear();
+                    if let Some(w) = self.phase_wheel.as_mut() {
+                        w.advance_to(f64::from(step_to), &mut raw);
+                    }
+                    for d in raw.drain(..) {
+                        let id = d.agent_id;
+                        let Some(b) = self.beings.get(id as usize) else {
+                            continue;
+                        };
+                        if !b.alive {
+                            if self.prof_on {
+                                self.adv_prof.stale_alarms += 1;
+                            }
+                            continue;
+                        }
+                        let at = d.at_s.max(f64::from(self.now)) as Time;
+                        self.wheel_due.push(Reverse((at, b.stamp, id)));
+                    }
+                    self.wheel_raw_buf = raw;
+                    continue;
+                }
+                if self.next_hour <= next.min(end) {
+                    self.now = self.next_hour;
+                    self.next_hour += HOUR;
+                    self.own_dice(u64::from(Id::MAX));
+                    self.hourly();
+                    continue;
+                }
+                if next > end {
+                    break;
+                }
+                let Some(Reverse((at, stamp, id))) = self.wheel_due.pop() else {
+                    break;
+                };
+                let b = &self.beings[id as usize];
+                if b.stamp != stamp || !b.alive {
+                    if self.prof_on {
+                        self.adv_prof.stale_alarms += 1;
+                    }
+                    continue;
+                }
+                self.now = at;
+                self.wake(id);
+            }
+            self.now = end;
+            return;
+        }
         loop {
             let next = self.alarms.peek().map_or(Time::MAX, |a| a.0.0);
             if self.next_hour <= next.min(end) {
@@ -955,12 +1502,18 @@ impl World {
                     + if p.heart.cross { 0.12 } else { 0.0 }
                     - 0.5 * mood.min(0.2);
                 p.strain.live(load.clamp(0.0, 1.0), p.nature.bold, h);
-                for f in &mut b.fear {
-                    f.1 *= 1.0 - (h / 24.0 / danger::FORGETS).min(1.0);
+                if !b.fear.is_empty() {
+                    for f in &mut b.fear {
+                        f.1 *= 1.0 - (h / 24.0 / danger::FORGETS).min(1.0);
+                    }
+                    b.fear.retain(|f| f.1 > 0.05);
                 }
-                b.fear.retain(|f| f.1 > 0.05);
-                let fear = &b.fear;
-                b.bad_hours.retain(|h| fear.iter().any(|f| f.0 == h.0));
+                // Cannot gate solely on `b.fear.len()` shrinking: `shore.rs:65` records `bad_hours`
+                // on a mauling without pushing `fear`, so check `!b.bad_hours.is_empty()` for bit-exactness.
+                if !b.bad_hours.is_empty() {
+                    let fear = &b.fear;
+                    b.bad_hours.retain(|h| fear.iter().any(|f| f.0 == h.0));
+                }
                 // The town has taps. Only the wild has thirst.
                 if b.trip.is_none() {
                     b.thirst = 0.0;
@@ -1008,6 +1561,85 @@ impl World {
 
     // ---- journeys ----
 
+    #[inline]
+    pub(crate) fn take_leg_buf(&mut self) -> Vec<Leg> {
+        let mut v = self.leg_pool.pop().unwrap_or_default();
+        v.clear();
+        v
+    }
+
+    #[inline]
+    pub(crate) fn recycle_leg_buf(&mut self, mut legs: Vec<Leg>) {
+        if legs.capacity() > 0 && self.leg_pool.len() < 64 {
+            legs.clear();
+            self.leg_pool.push(legs);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn take_why_buf(&mut self, slice: &[Why]) -> Vec<Why> {
+        let mut v = self.why_pool.pop().unwrap_or_default();
+        v.clear();
+        v.extend_from_slice(slice);
+        v
+    }
+
+    #[inline]
+    pub(crate) fn recycle_why_buf(&mut self, mut why: Vec<Why>) {
+        if why.capacity() > 0 && self.why_pool.len() < 64 {
+            why.clear();
+            self.why_pool.push(why);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn route_pooled(&mut self, from: PlaceId, to: PlaceId) -> Vec<Leg> {
+        let mut out = self.take_leg_buf();
+        let (f_road, f_along) = {
+            let fp = &self.land.places[from as usize];
+            (fp.road, fp.along)
+        };
+        let (t_road, t_along) = {
+            let tp = &self.land.places[to as usize];
+            (tp.road, tp.along)
+        };
+        if f_road == t_road {
+            out.push(Leg {
+                road: f_road,
+                s0: f_along,
+                s1: t_along,
+            });
+            return out;
+        }
+        if let Some(rt) = &self.route_table {
+            if rt.matches_exact(&self.land) {
+                rt.route_into(&self.land, from, to, &mut out);
+                return out;
+            }
+            self.route_table = None;
+        }
+        if self.land.nodes.len() <= 256
+            && let Some(rt) = RouteTable::from_land(&self.land)
+        {
+            rt.route_into(&self.land, from, to, &mut out);
+            self.route_table = Some(Arc::new(rt));
+            return out;
+        }
+        self.recycle_leg_buf(out);
+        self.land.route(from, to)
+    }
+
+    #[inline]
+    pub(crate) fn route_dist_fast(&mut self, from: PlaceId, to: PlaceId) -> f32 {
+        if let Some(rt) = &self.route_table {
+            if rt.matches_exact(&self.land) {
+                return rt.route_dist(&self.land, from, to);
+            }
+            self.route_table = None;
+        }
+        self.land.route_dist(from, to)
+    }
+
     /// Sets off to do `plan`, or starts at once when already there.
     pub(crate) fn set_off(&mut self, id: Id, plan: Plan) {
         let t_so = self.prof_on.then(Instant::now);
@@ -1021,6 +1653,9 @@ impl World {
         self.beings[id as usize].why.clone_from(&plan.why);
         let from = self.beings[id as usize].at;
         if plan.place == from {
+            let mut plan = plan;
+            let why = std::mem::take(&mut plan.why);
+            self.recycle_why_buf(why);
             self.begin(id, plan);
             return;
         }
@@ -1033,28 +1668,33 @@ impl World {
         let mut along = None;
         let (mode, legs, seconds) = if self.is_pet(id) {
             // Cats and dogs use the streets.
-            let legs = self.land.route(from, plan.place);
+            let legs = self.route_pooled(from, plan.place);
             let metres: f32 = legs.iter().map(|l| l.length()).sum();
             (Mode::Walk, legs, metres / self.mass_speed(id))
         } else if let Soul::Animal(s) = self.beings[id as usize].soul {
             (Mode::Wild, Vec::new(), a.distance(b) / s.nature().speed)
         } else {
-            let legs = self.land.route(from, plan.place);
-            let (legs, uneasy) = if plan.why.contains(&Why::Escorts) {
-                (legs, false)
-            } else {
-                self.careful_way(id, from, plan.place, legs)
-            };
+            let legs = self.route_pooled(from, plan.place);
+            let (legs, uneasy) =
+                if self.beings[id as usize].fear.is_empty() || plan.why.contains(&Why::Escorts) {
+                    (legs, false)
+                } else {
+                    self.careful_way(id, from, plan.place, legs)
+                };
             let metres: f32 = legs.iter().map(|l| l.length()).sum();
             let walk = metres / 1.4;
             let p = self.who(id);
-            let walk = walk / (1.0 - 0.45 * p.hampered(Part::Leg));
+            let walk = if p.injuries.is_empty() {
+                walk
+            } else {
+                walk / (1.0 - 0.45 * p.hampered(Part::Leg))
+            };
             let sober = p.drunk < 0.25 || p.nature.honest + p.nature.diligent * 0.5 < 0.62;
             let can = p.car == Some(from)
-                && !self.has_body(id)
                 && !p.car_broken
                 && p.jailed_until <= self.now
-                && !matches!(plan.act, Act::Heal | Act::Burgle);
+                && !matches!(plan.act, Act::Heal | Act::Burgle)
+                && (self.bodied.is_empty() || !self.has_body(id));
             // A car left at the shop has to come home, however short the way.
             if (can && sober && (walk > 240.0 || uneasy || p.home != Some(from)))
                 || matches!(plan.act, Act::Jail | Act::Heal | Act::Answer(_))
@@ -1086,6 +1726,8 @@ impl World {
         } else if !self.is_person(id) {
             self.cross_roads(id, a, b, seconds as f32);
             if !self.beings[id as usize].alive {
+                self.recycle_leg_buf(legs);
+                self.recycle_why_buf(plan.why);
                 return;
             }
         }
@@ -1178,9 +1820,13 @@ impl World {
                 self.adv_prof.steps_ns += t.elapsed().as_nanos() as u64;
             }
         }
+        let mut plan = trip.plan;
+        let why = std::mem::take(&mut plan.why);
+        self.recycle_leg_buf(trip.legs);
+        self.recycle_why_buf(why);
         if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
             let t_bg = self.prof_on.then(Instant::now);
-            self.begin(id, trip.plan);
+            self.begin(id, plan);
             if let Some(t) = t_bg {
                 self.adv_prof.begin_ns += t.elapsed().as_nanos() as u64;
             }
@@ -1225,6 +1871,8 @@ impl World {
             } else {
                 self.beings[id as usize].at
             };
+            self.recycle_leg_buf(trip.legs);
+            self.recycle_why_buf(trip.plan.why);
             self.beings[id as usize].at = at;
             self.land.places[at as usize].here.push(id);
         }
@@ -1451,9 +2099,12 @@ impl World {
         b.health = 0.0;
         b.stamp += 1;
         let (at, hungry) = (b.at, b.hunger >= 1.0);
-        let trip_mode = b.trip.take().map(|t| t.mode);
+        let trip = b.trip.take();
         let pos = self.land.places[at as usize].pos;
-        if let Some(mode) = trip_mode {
+        if let Some(trip) = trip {
+            let mode = trip.mode;
+            self.recycle_leg_buf(trip.legs);
+            self.recycle_why_buf(trip.plan.why);
             self.remove_travelling(id);
             if mode == Mode::Drive {
                 self.off_the_road(id);
@@ -1530,5 +2181,329 @@ impl World {
                 self.note(What::DiedOut, id, None, Some(at), event, 0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod turbo_tests {
+    use super::*;
+
+    #[test]
+    fn alarm_at_wheel_now_routes_to_heap_and_invalidates_prior_wheel_entry() {
+        let mut w = World::small(7);
+        w.enable_turbo();
+        w.advance(HOUR);
+        let id = *w.people.first().expect("living citizen");
+        let now = w.now;
+        let wheel_now = w.phase_wheel.as_ref().expect("wheel").now_s();
+        assert_eq!(wheel_now, f64::from(now));
+
+        // Queue a future wake in the wheel, then override it with an immediate alarm at wheel.now_s().
+        w.alarm(id, now + 500);
+        let stale_before = w.phase_wheel.as_ref().expect("wheel").stats().2;
+        w.alarm(id, now);
+        let immediate_stamp = w.beings[id as usize].stamp;
+        assert!(
+            w.wheel_due
+                .iter()
+                .any(|&Reverse((at, st, who))| at == now && st == immediate_stamp && who == id),
+            "alarm at wheel.now_s() must route through wheel_due fallback"
+        );
+        assert!(w.alarms.is_empty(), "heap must remain empty under PhaseWheel");
+
+        // events_until(now) must dispatch the immediate wake before exiting.
+        w.events_until(now);
+        assert!(
+            !w.wheel_due
+                .iter()
+                .any(|&Reverse((_, st, who))| st == immediate_stamp && who == id),
+            "immediate wake at wheel.now_s() must be dispatched before events_until exits"
+        );
+
+        // Advancing past the superseded +500s wake must skip the invalidated wheel node.
+        let mut due = Vec::new();
+        w.phase_wheel
+            .as_mut()
+            .expect("wheel")
+            .advance_to(f64::from(now + 600), &mut due);
+        assert!(
+            due.iter().all(|d| d.agent_id != id),
+            "superseded wheel wake for citizen {id} must be invalidated, got {due:?}"
+        );
+        let stale_after = w.phase_wheel.as_ref().expect("wheel").stats().2;
+        assert!(stale_after > stale_before, "expected invalidated wheel entry to count as stale");
+    }
+
+    #[test]
+    fn sweep_feel_batch_resets_asleep_buffer_and_preserves_sleep_state() {
+        let mut w = World::small(13);
+        w.enable_turbo();
+        let _ = w.sweep_feel_batch();
+        let _ = w.sweep_feel_batch();
+        let soa = w.feel_soa.as_ref().expect("feel_soa");
+        assert_eq!(soa.asleep.len(), soa.hunger.len());
+        assert_eq!(soa.asleep.len(), soa.last_t.len());
+    }
+
+    #[test]
+    fn wheel_watermark_and_non_dyadic_tick_routing() {
+        let mut w = World::small(11);
+        w.phase_wheel = Some(crate::living::wheel::PhaseWheel::with_config(
+            w.beings.len().max(64),
+            7, // non-dyadic slot count where f64 bucket_end can drift from tick_of
+            DAY as f64,
+        ));
+        let id = *w.people.first().expect("living citizen");
+        let id2 = w.people[1];
+
+        // Schedule a pending intra-bucket alarm at 337 while wheel_now is 0.
+        w.alarm(id, 337);
+        // Verify tick_of boundary: with default 256 slots tick_s = 337.5, tick_of(337) == 0, tick_of(338) == 1.
+        let mut wd = World::small(11);
+        wd.enable_phase_wheel();
+        wd.wheel_due.clear();
+        let pid = *wd.people.first().expect("living citizen");
+        let pid2 = wd.people[1];
+        wd.alarm(pid, 337);
+        assert_eq!(
+            wd.wheel_due.peek().map(|r| r.0.0),
+            Some(337),
+            "t=337 must sit in wheel_due when tick_s=337.5"
+        );
+        // Schedule t=338 (tick 1 > current_tick 0): must route into the wheel.
+        wd.alarm(pid2, 338);
+        assert!(
+            wd.wheel_due.iter().all(|r| r.0.2 != pid2),
+            "t=338 must route to the phase wheel"
+        );
+        // Advance to 337: wheel.now_s() must not overshoot 337 into 338.
+        wd.events_until(337);
+        assert_eq!(wd.now, 337);
+        assert_eq!(
+            wd.phase_wheel.as_ref().expect("wheel").now_s(),
+            337.0,
+            "wheel.now_s() must stop at pending wake t=337"
+        );
+        // Now re-alarming pid at 337 stays in wheel_due, while 338 goes to the wheel.
+        wd.alarm(pid, 337);
+        assert!(wd.wheel_due.iter().any(|r| r.0.2 == pid && r.0.0 == 337));
+        wd.alarm(pid, 338);
+        assert_eq!(
+            wd.phase_wheel.as_ref().expect("wheel").tick_of(338.0),
+            1
+        );
+        wd.events_until(338);
+        assert_eq!(wd.now, 338);
+
+        // Non-dyadic wheel stays consistent when advancing through a full hour.
+        let tick_s = w.phase_wheel.as_ref().expect("wheel").tick_s();
+        let probe = (tick_s * 1.0) as Time;
+        w.alarm(id2, probe);
+        w.events_until(HOUR);
+        assert_eq!(w.now, HOUR);
+    }
+
+    #[test]
+    fn sweep_feel_batch_preserves_starvation_clamps_and_does_not_mutate_mood_cache() {
+        let mut w = World::small(13);
+        w.enable_phase_wheel();
+        w.advance(DAY);
+        let id = *w.people.first().expect("living citizen");
+        let Soul::Person(pi) = w.beings[id as usize].soul else {
+            unreachable!()
+        };
+        w.beings[id as usize].hunger = 1.25;
+        w.beings[id as usize].tired = 1.15;
+        w.folk[pi as usize].invalidate_mood();
+        let _ = w.sweep_feel_batch();
+        let soa = w.feel_soa.as_ref().expect("feel_soa");
+        assert!(
+            soa.hunger[0] > 1.0 && soa.hunger[0] <= 1.5,
+            "expected hunger in (1.0, 1.5], got {}",
+            soa.hunger[0]
+        );
+        assert!(
+            soa.tired[0] > 1.0 && soa.tired[0] <= 1.3,
+            "expected tired in (1.0, 1.3], got {}",
+            soa.tired[0]
+        );
+        // Verify `mood_cached` state was not mutated by `sweep_feel_batch`.
+        assert!(
+            w.folk[pi as usize].mood_ref < 0.0,
+            "sweep_feel_batch must not populate mood_cached (got mood_ref={})",
+            w.folk[pi as usize].mood_ref
+        );
+    }
+
+    #[test]
+    fn route_pooled_and_route_table_match_land_route_bit_for_bit() {
+        for edge in [false, true] {
+            let mut land = Land::quarter(1, if edge { 0 } else { 5 }, 150, Vec2::new(-1200.0, 900.0), edge);
+            land.warm_ways();
+            let rt = Arc::new(RouteTable::from_land(&land).expect("small quarter route table"));
+            assert!(rt.matches_exact(&land));
+            let mut w = World::empty(land.clone(), 42);
+            w.route_table = Some(rt);
+
+            let n = w.land.places.len() as PlaceId;
+            let step = (n / 29).max(1);
+            let mut checked = 0usize;
+            let mut from = 0;
+            while from < n {
+                let mut to = 0;
+                while to < n {
+                    let expected = land.route(from, to);
+                    let got = w.route_pooled(from, to);
+                    assert_eq!(
+                        got.len(),
+                        expected.len(),
+                        "edge={edge} ({from}->{to}) len mismatch"
+                    );
+                    for (g, e) in got.iter().zip(&expected) {
+                        assert_eq!(
+                            (g.road, g.s0.to_bits(), g.s1.to_bits()),
+                            (e.road, e.s0.to_bits(), e.s1.to_bits()),
+                            "edge={edge} ({from}->{to}) leg bit mismatch"
+                        );
+                    }
+                    let exp_d = land.route_dist(from, to);
+                    let got_d = w.route_dist_fast(from, to);
+                    assert_eq!(
+                        got_d.to_bits(),
+                        exp_d.to_bits(),
+                        "edge={edge} ({from}->{to}) dist bit mismatch"
+                    );
+                    w.recycle_leg_buf(got);
+                    checked += 1;
+                    to += step;
+                }
+                from += step;
+            }
+            assert!(checked >= 400, "expected thorough pair coverage, got {checked}");
+            assert!(
+                w.leg_pool.len() == 1,
+                "repeated take/recycle should reuse 1 buffer, got {}",
+                w.leg_pool.len()
+            );
+        }
+
+        // End-to-end trip lifecycle recycles buffers and stays bounded.
+        let mut w = World::small(7);
+        w.advance(2 * DAY);
+        assert!(w.tally.trips > 100);
+        assert!(w.leg_pool.len() <= 64);
+        assert!(w.why_pool.len() <= 64);
+    }
+
+    #[test]
+    fn route_table_handles_large_scale_ties_and_invalidates_on_road_edits() {
+        // 1. Scale-aware tie margin: two 100-hop chains of ~800 km that differ
+        // only by f32 summation reassociation (> 1 cm) must fall back to exact walk.
+        let hops = 100usize;
+        let mut land = Land::default();
+        // Node 0 = start_a, Node 1 = start_b, Node 2 = goal_a, Node 3 = goal_b.
+        // Chain A: 0 -> 4..103 -> 2 (100 hops of 8000.146 m)
+        // Chain B: 1 -> 104..203 -> 3 (100 hops of 8000.1465 m)
+        let n_nodes = 4 + 2 * (hops - 1);
+        land.nodes = vec![Vec2::ZERO; n_nodes];
+        let mut push_road = |a: NodeId, b: NodeId, length: f32, limit: f32| -> u32 {
+            let id = land.roads.len() as u32;
+            land.roads.push(Road {
+                a,
+                b,
+                length,
+                limit,
+                half: 5.0,
+            });
+            id
+        };
+        let r_from = push_road(0, 1, 200.0, 10.0);
+        let r_to = push_road(2, 3, 200.0, 10.0);
+        let mut prev = 0u32;
+        for i in 0..(hops - 1) {
+            let next = (4 + i) as u32;
+            push_road(prev, next, 8000.146, 10.0);
+            prev = next;
+        }
+        push_road(prev, 2, 8000.146, 10.0);
+        let mut prev = 1u32;
+        for i in 0..(hops - 1) {
+            let next = (4 + (hops - 1) + i) as u32;
+            push_road(prev, next, 8000.1465, 10.0);
+            prev = next;
+        }
+        push_road(prev, 3, 8000.1465, 10.0);
+
+        use crate::living::land::{Place, Town as LandTown};
+        land.places.push(Place {
+            name: "from".into(),
+            kind: PlaceKind::Home,
+            town: 0,
+            pos: Vec2::ZERO,
+            size: 5.0,
+            road: r_from,
+            along: 80.0,
+            grass: 0.0,
+            grass_max: 0.0,
+            scraps: 0.0,
+            small: Default::default(),
+            house: None,
+            floor: 0,
+            here: Vec::new(),
+        });
+        land.places.push(Place {
+            name: "to".into(),
+            kind: PlaceKind::Grocery,
+            town: 0,
+            pos: Vec2::ZERO,
+            size: 5.0,
+            road: r_to,
+            along: 77.7,
+            grass: 0.0,
+            grass_max: 0.0,
+            scraps: 0.0,
+            small: Default::default(),
+            house: None,
+            floor: 0,
+            here: Vec::new(),
+        });
+        land.towns.push(LandTown {
+            name: "test".into(),
+            worth: 1.0,
+            places: 0..2,
+        });
+        land.finish();
+        land.warm_ways();
+
+        let rt = Arc::new(RouteTable::from_land(&land).expect("202-node route table"));
+        let expected = land.route(0, 1);
+        let mut got = Vec::new();
+        rt.route_into(&land, 0, 1, &mut got);
+        assert_eq!(got, expected, "large-scale tie must match Land::route bit-for-bit");
+
+        // 2. Road-geometry mutation invalidates cached RouteTable on World.
+        let mut w = World::small(3);
+        let n_places = w.land.places.len() as PlaceId;
+        let (p0, p1) = (0, n_places - 1);
+        let legs_before = w.route_pooled(p0, p1);
+        assert!(w.route_table.is_some());
+        let len_before: f32 = legs_before.iter().map(|l| l.length()).sum();
+        w.recycle_leg_buf(legs_before);
+
+        // Dramatically lengthen every road so road geometry changes while counts stay identical.
+        for r in &mut w.land.roads {
+            r.length *= 3.0;
+        }
+        let legs_after = w.route_pooled(p0, p1);
+        let len_after: f32 = legs_after.iter().map(|l| l.length()).sum();
+        assert!(
+            len_after > len_before * 2.0,
+            "edited road lengths must invalidate stale RouteTable (before={len_before}, after={len_after})"
+        );
+        let dist_after = w.route_dist_fast(p0, p1);
+        assert!(
+            (dist_after - len_after).abs() < 1e-2,
+            "route_dist_fast must reflect edited roads (dist={dist_after}, legs={len_after})"
+        );
     }
 }
