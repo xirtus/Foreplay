@@ -4,6 +4,7 @@
 //! - Desktop App Launch (when invoked as `Foreplay` inside macOS `Foreplay.app` or Linux AppDir,
 //!   or when `--gui` / `FOREPLAY_GUI=1` is passed): Launches the native desktop `eframe` IDE window
 //!   with embedded Studio Obsidian & Chroma app icon, Wayland/X11 `app_id`, and optional project or scene file open.
+//! - `--new-game DIR [NAME]` or `Game.fpproject` opens the game launcher. Add `--gui` to edit and run.
 //! - CLI / CI Smoke Mode (default when invoked as `foreplay-editor` without `--gui`, or whenever
 //!   `--headless` / `--smoke-test` is passed): Executes full headless verification across all 8 IDE workspaces,
 //!   7 bottom docks, and 5 modal dialogs, and exits 0 cleanly.
@@ -1496,18 +1497,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .filter(|id| !id.is_empty())
         .or_else(|| (launch_gui && persona_entry).then(|| persona_entry::APP_ID.to_owned()));
 
+    let new_game = extract_value_flag(&mut args, "--new-game")?;
     let inputs = args.iter().skip(1).filter(|arg| !arg.starts_with('-'));
+    let game_file = inputs.clone().map(Path::new).find(|p| {
+        p.extension().is_some_and(|ext| ext == "fpproject")
+            || p.join("Game.fpproject").is_file()
+    });
     let flora_workspace = args.iter().any(|arg| arg == "--flora-workspace");
     let project_file = inputs.clone().map(Path::new).find(|path| {
         path.extension()
             .is_some_and(|extension| extension == "foreplay")
     });
-    let fresh_sandbox = project_file.is_none()
+    let fresh_sandbox = new_game.is_none()
+        && game_file.is_none()
+        && project_file.is_none()
         && !flora_workspace
         && !inputs
             .clone()
             .any(|path| path.ends_with(".fscn") || path.ends_with(".tscn"));
-    let mut app = if flora_workspace {
+    let mut app = if new_game.is_some() || game_file.is_some() {
+        let mut app = ForeplayEditorApp::from_scene(IrScene::new("Untitled"), None);
+        let state = &mut app.project_manager_state;
+        if let Some(dir) = new_game {
+            let path = Path::new(&dir);
+            if dir.starts_with('-') || inputs.clone().count() > 1 {
+                return Err("Usage: foreplay-editor --new-game DIR [NAME]".into());
+            }
+            let name = inputs.clone().next().map(String::as_str)
+                .or_else(|| path.file_name()?.to_str())
+                .ok_or("Provide a game name")?;
+            state.create_game(path, name)?;
+        } else if let Some(path) = game_file {
+            state.open_game(path)?;
+        }
+        app.active_modal = Some(ActiveModal::ProjectManager);
+        app
+    } else if flora_workspace {
         let path = inputs
             .clone()
             .map(Path::new)
@@ -1545,6 +1570,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut app =
             ForeplayEditorApp::from_scene(scene, Some(path.to_string_lossy().into_owned()));
         app.focus_first_sandbox_person();
+        app
+    } else if fresh_sandbox && launch_gui && persona_studio.is_none()
+        && env::var_os("FOREPLAY_WINDOW_CAPTURE_DIR").is_none() {
+        let mut app = ForeplayEditorApp::from_scene(IrScene::new("Untitled"), None);
+        app.active_modal = Some(ActiveModal::ProjectManager);
         app
     } else if fresh_sandbox && persona_studio.is_some() {
         ForeplayEditorApp::from_scene(IrScene::new("Persona Studio"), None)
@@ -1754,6 +1784,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", outcome.message);
         }
     } else {
+        if let Some(path) = app.project_manager_state.game_path() {
+            println!("Game project: {}", path.display());
+            println!("GPU: {}", app.adapter_summary());
+            if app.run_headless_frame([960.0, 600.0]).shapes.is_empty() {
+                return Err("Project launcher produced no UI".into());
+            }
+            return Ok(());
+        }
         println!("Foreplay Game Engine Editor v1.1.0 (Headless Smoke Verification)");
         println!(
             "Project: '{}' | Nodes: {}",

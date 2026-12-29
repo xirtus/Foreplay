@@ -616,11 +616,26 @@ func _physics_process(delta: float) -> void:
         self.log(LogLevel::Info, format!("Closed scene '{closed_title}'"));
     }
 
-    /// Creates a new scene based on a project template.
+    /// Opens a generated game manifest or an explicitly requested scene starter.
     pub fn create_new_project_scene(&mut self, name: &str, template: ProjectTemplate) {
-        self.open_or_switch_scene(name, Some(format!("res://scenes/{name}.fscn")));
-
+        if template != ProjectTemplate::Sandbox {
+            let mut title = name.to_owned();
+            let mut suffix = 2;
+            while self.open_scenes.iter().any(|scene| scene.title == title) {
+                title = format!("{name} {suffix}");
+                suffix += 1;
+            }
+            self.open_or_switch_scene(title, None);
+        }
         match template {
+            ProjectTemplate::Sandbox => {
+                let state = &mut self.project_manager_state;
+                let folder = std::path::PathBuf::from(state.new_project_path.trim());
+                if let Err(error) = state.create_game(&folder, name) {
+                    state.status_message = Some(error);
+                }
+                self.active_modal = Some(ActiveModal::ProjectManager);
+            }
             ProjectTemplate::SkatePark3D => {
                 self.populate_starter_scene();
             }
@@ -1156,6 +1171,11 @@ func _physics_process(delta: float) -> void:
             worldcraft::WorkspaceShell::StudioObsidian => self.theme_preset,
         };
         crate::theme::apply_theme(ui.ctx(), effective_theme);
+        self.project_manager_state.poll_player(ui.ctx());
+        if self.active_modal == Some(ActiveModal::ProjectManager) {
+            crate::modals::project_manager::launcher(self, ui);
+            return;
+        }
 
         // Update frame timer / FPS calculation
         if let Some(prev) = self.last_frame_instant {
