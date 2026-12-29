@@ -200,3 +200,23 @@ fn the_locks_of_a_mane_swing() {
     // He still breathes and looks about.
     assert!(moves < 1e-3, "it stands, and an end moves by {moves}");
 }
+
+#[test]
+fn extrapolated_lay_stays_within_reach() {
+    let plan = Plan::cow(1);
+    let body = plan.grow(0.03);
+    let mut soft = Soft::new(&plan, &body);
+    let pose = Walker::new(&plan, Vec3::ZERO, 0.0).pose();
+    let base = body.posed(&pose);
+    let s = soft.swings.iter_mut().find(|s| s.pad.name == "hind udder").unwrap();
+    let reach = REACH * s.pad.deep;
+    let &(i, rides, _) = s.skin.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+    s.off = Vec3::X * reach;
+    s.vel = Vec3::X * 20.0;
+    s.swells = 0.0;
+    soft.left = TICK * 0.9;
+    let mut moved = base.clone();
+    soft.lay(&body, &mut moved);
+    let disp = moved[i as usize].0.distance(base[i as usize].0);
+    assert!(disp <= reach * rides + 1e-5, "lay extrapolated {disp} past {}", reach * rides);
+}
