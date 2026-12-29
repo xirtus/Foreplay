@@ -1,9 +1,9 @@
 //! The cooked cave in a file, so that only the first start has to cook it. The name of the file
 //! holds a key made of the cook's code, the settings and the hill; a change of any of them asks
-//! for another file, and saving that one removes the old one.
+//! for another file. The previous variant can still serve a second project.
 
 use super::*;
-use std::io::{Error, Read, Result, Write};
+use std::io::{Error, Read, Result};
 use std::mem::size_of_val;
 use std::path::{Path, PathBuf};
 
@@ -168,29 +168,10 @@ pub(super) fn save(path: &Path, name: &str, c: &IslandCave, round: bool) -> Resu
     Ok(())
 }
 
-/// Write a cooked file and remove the ones it replaces, whose names also start with `name`.
+/// Keep the original on-disk header and share atomic publication and
+/// revision retention with the other island cooks.
 pub(crate) fn write(path: &Path, name: &str, out: &[u8]) -> Result<()> {
-    let dir = path.parent().ok_or_else(|| Error::other("no folder"))?;
-    std::fs::create_dir_all(dir)?;
-    // whole or not at all, also when two games start at once
-    let half = path.with_extension(format!("{}.part", std::process::id()));
-    let written = std::fs::File::create(&half).and_then(|mut f| {
-        f.write_all(&MAGIC.to_le_bytes())?;
-        f.write_all(&hash(MAGIC, out).to_le_bytes())?;
-        f.write_all(out)
-    });
-    if let Err(e) = written.and_then(|()| std::fs::rename(&half, path)) {
-        let _ = std::fs::remove_file(&half);
-        return Err(e);
-    }
-    // the ones it replaces
-    for old in std::fs::read_dir(dir)?.flatten() {
-        let its = old.file_name().to_string_lossy().into_owned();
-        if its.starts_with(name) && its.ends_with(".bin") && old.path() != path {
-            let _ = std::fs::remove_file(old.path());
-        }
-    }
-    Ok(())
+    crate::cooked::publish(path, name, MAGIC.to_le_bytes(), || [hash(MAGIC, out)], out)
 }
 
 /// What [`write`] was given, if the file is there and whole.

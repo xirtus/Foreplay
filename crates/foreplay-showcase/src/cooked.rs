@@ -107,37 +107,59 @@ pub(crate) fn load(dir: &Path, prefix: &str, key: u64, max_bytes: usize) -> Opti
     load_pod(dir, prefix, key, max_bytes)
 }
 
-/// Publish through a private, same-directory file. Multiple games and
-/// overlapping builds of the same game can use one cache concurrently.
 pub(crate) fn store(dir: &Path, prefix: &str, key: u64, data: &[u8]) -> std::io::Result<()> {
     let began = Instant::now();
+    let fields = || {
+        [
+            key,
+            data.len() as u64,
+            digest(hash(key, prefix.as_bytes()), data),
+        ]
+    };
+    publish(&path(dir, prefix, key), prefix, MAGIC, fields, data)?;
+    trace(prefix, "stored", data.len(), began);
+    Ok(())
+}
+
+/// Publish through a private, same-directory file. The original cave format
+/// stores its checksum after the magic. Typed products also have a key and
+/// size. Neither format needs a second copy of the payload to add a header.
+pub(crate) fn publish<const N: usize>(
+    path: &Path,
+    prefix: &str,
+    magic: [u8; 8],
+    fields: impl FnOnce() -> [u64; N],
+    data: &[u8],
+) -> std::io::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no cache folder"))?;
     fs::create_dir_all(dir)?;
-    let path = path(dir, prefix, key);
     let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!("{}.{}.part", std::process::id(), nonce));
     let mut f = File::create_new(&tmp)?;
     let written = (|| {
-        f.write_all(&MAGIC)?;
-        f.write_all(&key.to_le_bytes())?;
-        f.write_all(&(data.len() as u64).to_le_bytes())?;
-        f.write_all(&digest(hash(key, prefix.as_bytes()), data).to_le_bytes())?;
+        f.write_all(&magic)?;
+        // Do not checksum hundreds of MiB for an unwritable cache.
+        for field in fields() {
+            f.write_all(&field.to_le_bytes())?;
+        }
         f.write_all(data)?;
         drop(f);
-        fs::rename(&tmp, &path)
+        fs::rename(&tmp, path)
     })();
     if let Err(e) = written {
         let _ = fs::remove_file(tmp);
         return Err(e);
     }
-    trace(prefix, "stored", data.len(), began);
-    prune(dir, prefix, &path);
+    prune(dir, prefix, path, magic);
     Ok(())
 }
 
 /// Two game projects with different maps can alternate in the same platform
 /// cache. Keep one previous revision per product alongside the current one.
 /// Check ownership before deleting, even if a file matches the naming rule.
-fn prune(dir: &Path, prefix: &str, current: &Path) {
+fn prune(dir: &Path, prefix: &str, current: &Path, magic: [u8; 8]) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -160,10 +182,10 @@ fn prune(dir: &Path, prefix: &str, current: &Path) {
         let Ok(mut file) = File::open(&path) else {
             continue;
         };
-        let mut header = [0; HEADER_LEN];
+        let mut header = [0; 16];
         if file.read_exact(&mut header).is_err()
-            || header[..8] != MAGIC
-            || header[8..16] != key.to_le_bytes()
+            || header[..8] != magic
+            || (magic == MAGIC && header[8..] != key.to_le_bytes())
         {
             continue;
         }
@@ -253,6 +275,39 @@ mod tests {
             assert_eq!(load(&dir, "map-", key, 8).unwrap(), key.to_le_bytes());
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_writers_keep_two_maps_and_never_prune_other_formats() {
+        use crate::cave::file;
+        let d = sandbox("legacy");
+        let prefix = "island-cave-";
+        let entry = |key| path(&d, prefix, key);
+        store(&d, prefix, 4, b"other format").unwrap();
+        fs::write(d.join("island-cave-archive.bin"), b"archive").unwrap();
+        file::write(&entry(1), prefix, b"old map").unwrap();
+        file::write(&entry(2), prefix, b"other map").unwrap();
+        assert_eq!(file::read(&entry(1)).unwrap(), b"old map");
+        assert_eq!(file::read(&entry(2)).unwrap(), b"other map");
+        std::thread::scope(|s| {
+            for n in 1..=4 {
+                let dest = entry(3);
+                s.spawn(move || file::write(&dest, prefix, &[n; 2048]).unwrap());
+            }
+        });
+        let data = file::read(&entry(3)).unwrap();
+        assert_eq!(data, vec![data[0]; 2048]);
+        assert_eq!(
+            usize::from(entry(1).exists()) + usize::from(entry(2).exists()),
+            1
+        );
+        assert_eq!(load(&d, prefix, 4, 16).unwrap(), b"other format");
+        assert_eq!(
+            fs::read(d.join("island-cave-archive.bin")).unwrap(),
+            b"archive"
+        );
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 4);
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
