@@ -135,7 +135,7 @@ pub fn choose(set: Clothes) {
     CHOSEN.store(set as u8, Relaxed);
 }
 
-fn chosen() -> Clothes {
+pub(super) fn chosen() -> Clothes {
     if CHOSEN.load(Relaxed) == Clothes::Dark as u8 { Clothes::Dark } else { Clothes::Colorful }
 }
 

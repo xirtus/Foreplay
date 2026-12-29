@@ -4,46 +4,65 @@
 > system for each game feature, the current pins, and the gameplay vs engine
 > R&D contract. This page covers the runnable starters.
 
-Use Foreplay Studio, the native Foreplay player, and the existing engine
-systems when the project's engine is open. Keep a project's scene and
-tuning in Foreplay IR. The runnable starters and gameplay references below
-give a new project a tested starting point and show where integration is
-still required for the all-in-one Fernbank sandbox.
+## Make a playable game
 
-## Make a playable game (start here)
+Choose one command from the engine checkout. Each creates the same sandbox
+in a fresh directory. Studio also offers **New Game** in its project manager.
 
 ```sh
-cargo run -p foreplay-kit --bin fpkit -- new "My Game"
-cd games/my-game && cargo run --release
+cargo run --locked -p foreplay-kit --bin fpkit -- new "My Game" --dir "/absolute/path/My Game"
+cargo run --locked -p foreplay-harness -- template new "/absolute/path/My Game"
+cargo run --locked -p foreplay-editor -- --gui --new-game "/absolute/path/My Game" "My Game"
 ```
 
-This gives a game on Trail Island (Fernbank Island with TerrainForge land) with every system tagged `sandbox`
-switched on (movement, swimming, surf, wingsuit, jetpack, skate, cars, combat,
-first person, town life, Neptune water, Oxide survival, Flora, Genny, Iguazu,
-RockForge, terrain) and an `AGENTS.md` that lists them. See
-[MAKING_A_GAME.md](MAKING_A_GAME.md) and [PLUGINS.md](PLUGINS.md).
+The game starts at the trail on Trail Island. TerrainForge shapes the land,
+Tessera fills the forest floor and Neptune renders water. The launch settings
+enable fine shadows, woodland lighting and corner shading. The player fits
+the Genny character before the opening frame. See the generated
+`Game.fpproject` for the launch settings and plugin list. Existing games keep
+their explicit settings. See [Making a game](MAKING_A_GAME.md) for customization.
+
+Open the manifest in Studio and use **Run**, or launch the same data from
+the engine checkout with the GPL showcase feature enabled. The native player
+reads the saved launch settings without compiling the game's own Rust code.
+
+```sh
+cargo run --locked -p foreplay-editor -- --gui "/absolute/path/My Game/Game.fpproject"
+cargo run --locked --release -p foreplay-player --features gpl-showcase-genny -- --project "/absolute/path/My Game"
+```
+
+To run your own Rust changes, use `cargo run --release` inside the generated
+game. Allow Cargo to prune the seeded engine lockfile on its first run.
+
+The first run builds terrain, architecture, lighting and caves. Keep the
+player cache for subsequent starts. On Macs with up to 16 GiB of unified
+memory, a static mesh with at least ten million triangles and no cached
+visibility clusters uses the forward renderer at full mesh resolution.
+An existing cluster cache or explicit `--visbuf` takes precedence.
 
 ## Create an editable scene starter
 
-For an editor-first scene rather than a whole game, from the Foreplay checkout, use an unused directory with an existing parent.
+Explicitly choose `coastal-sandbox` for Coastal Temple Island or
+`combat-arena` for an encounter with editable FeelSpec settings. Both write
+`main.fscn`, `project.foreplay`, a quick start and a scene-specific `AGENTS.md`.
 
 ```sh
 cargo run --locked -p foreplay-harness -- template list
-cargo run --locked -p foreplay-harness -- template show sandbox
-cargo run --locked -p foreplay-harness -- template new /absolute/path/MyGame
-cargo run --locked -p foreplay-editor -- --gui /absolute/path/MyGame/project.foreplay
-cargo run --locked -p foreplay-player -- --run-fscn-headless /absolute/path/MyGame/project.foreplay 240
+cargo run --locked -p foreplay-harness -- template new /absolute/path/MyScene coastal-sandbox
+cargo run --locked -p foreplay-editor -- --gui /absolute/path/MyScene/project.foreplay
+cargo run --locked -p foreplay-player -- --run-fscn-headless /absolute/path/MyScene/project.foreplay 240
 ```
 
-The default `sandbox` starter copies the Coastal Temple Island scene. The
-headless player exercises a camera following an authored walking route, water,
-sky, and audio probes. The `combat-arena` starter copies an editable encounter
-and its `FeelSpec` settings. The generator writes `main.fscn`,
-`project.foreplay`, a quick start, and a narrow `AGENTS.md` for the new game.
-Studio and the player open the project file and resolve the same main scene.
-You can also open the scene directly while working on a single level.
-Both starters opened from an external directory in Studio headless mode and
-produced the same 240-tick player receipts as opening their scene files directly.
+## Check a clean start on hardware
+
+Use a fresh output directory. This compares the three generated games, reopens
+them in headless Studio, simulates both editable scenes and captures the opening
+frame and shipped play script for each game on a hardware GPU.
+
+```sh
+cargo build --release --locked -p foreplay-kit -p foreplay-harness -p foreplay-editor -p foreplay-player --features foreplay-player/gpl-showcase-genny --bin fpkit --bin foreplay-harness --bin foreplay-editor --bin foreplay-player
+python3 scripts/verify_game_starters.py assets-local/starter-review --bin-dir "${CARGO_TARGET_DIR:-target}/release"
+```
 
 ## Choose the gameplay code to reuse
 

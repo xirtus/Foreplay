@@ -102,6 +102,8 @@ pub struct Template {
     /// Level the game starts on.
     pub level: String,
     pub spawn: String,
+    /// Starting rendering choices. Unspecified fields inherit the native renderer's defaults.
+    pub graphics: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Every plugin and template of a checkout.
@@ -151,6 +153,9 @@ impl Catalog {
             if m.is_file() {
                 let text = std::fs::read_to_string(&m).map_err(|e| format!("{}: {e}", m.display()))?;
                 let t: Template = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", m.display()))?;
+                if t.id != name {
+                    return Err(format!("{}: id \"{}\" must match the directory name", m.display(), t.id));
+                }
                 c.templates.push(t);
             } else {
                 c.legacy_templates.push(name);

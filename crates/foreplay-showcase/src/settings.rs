@@ -46,9 +46,9 @@ pub enum Spray {
 #[serde(rename_all = "lowercase")]
 pub enum Floor {
     /// Fernbank's own ferns.
-    #[default]
     Simple,
     /// Tessera's ferns, fallen leaves, moss, sorrel, twigs and mushrooms.
+    #[default]
     Full,
 }
 
@@ -90,7 +90,7 @@ impl Falls {
 
 impl Default for GraphicsSettings {
     fn default() -> Self {
-        Self { falls: Falls::default(), spray: Spray::default(), floor: Floor::default(), bright_woods: false, corner_shade: true, fine_shadows: true, numbers: false, clothes: Clothes::default() }
+        Self { falls: Falls::default(), spray: Spray::default(), floor: Floor::default(), bright_woods: true, corner_shade: true, fine_shadows: true, numbers: false, clothes: Clothes::default() }
     }
 }
 

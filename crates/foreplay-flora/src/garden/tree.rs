@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Trees and shrubs: the forest's own growers, then the bending that sliders ask for, then real
 //! leaves cut out of triangles.
+use super::bark::BarkPoint;
 use super::mesh::{Field, LandMesh, LandVertex, Tissue};
 use super::style::{Dial, Season, Style};
 use super::{LandLod, LandPlant};
@@ -242,6 +243,7 @@ fn bark(
     let m = &tree.model;
     let thick = style.at(Dial::Trunk);
     let moss = style.at(Dial::Moss);
+    let site = style.bark_site.bounded();
     // the recipe is the bark in the shade of a wood
     let natural = Vec3::from(sp.bark) * if sp.bark_pattern == 2 { 1.0 } else { 0.72 };
     let still = field.still();
@@ -301,6 +303,18 @@ fn bark(
                     natural * grey * (0.35 + 1.15 * ridge * ridge.sqrt())
                 }
             };
+            let position = mid + off * thick;
+            c = site.colour(
+                c,
+                BarkPoint {
+                    position,
+                    normal,
+                    openness: ao,
+                    radius_m: off.length() * thick,
+                },
+                field.seed,
+                lod,
+            );
             if moss > 0.0 {
                 // from the foot up, on top of limbs and on one side
                 let up = (pith.y / m.height).clamp(0.0, 1.0);
@@ -315,7 +329,7 @@ fn bark(
                 );
             }
             out.vertices.push(LandVertex {
-                position: (mid + off * thick).to_array(),
+                position: position.to_array(),
                 normal: normal.to_array(),
                 color: (c * (0.35 + 0.65 * ao)).to_array(),
                 leaf: [0.0; 2],

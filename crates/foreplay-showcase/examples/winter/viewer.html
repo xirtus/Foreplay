@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Winter crossing · Foreplay</title>
+<style>
+/*GLASS*/
+main{max-width:1440px;padding:20px 3vw;margin:auto}
+header,footer,section,.row,nav,#key{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{flex-wrap:wrap;margin-bottom:10px}
+section{align-items:stretch;overflow:hidden;gap:0}
+#scene{position:relative;flex:1;min-width:0;min-height:470px;cursor:grab;touch-action:none}
+#scene canvas{position:absolute;inset:0;width:100%;height:100%}
+#stage{position:absolute;bottom:16px;left:16px;padding:8px 12px;border-radius:8px;font-size:13px;pointer-events:none}
+aside{width:252px;padding:16px}b{font-weight:550}aside h2{margin:5px 0 8px;font-weight:520;font-size:21px}
+hr{border:0;height:1px;background:#ffffff12;margin:16px 0}
+.row{margin:9px 0;font-size:13px;color:#c2cbda}.row b{font:13px ui-monospace,monospace;color:white}
+.bar{height:5px;border-radius:6px;background:var(--hover)}.bar i{display:block;height:100%;border-radius:5px}
+#play{width:80px}nav,footer{justify-content:flex-start;flex-wrap:wrap;margin:10px 0}footer{padding:8px}
+#trace{width:100%;height:58px;display:block;cursor:pointer;border-radius:8px}
+#key{flex-wrap:wrap;justify-content:flex-start}#key select{max-width:165px}
+@media(max-width:800px){section{display:block}aside{width:auto}aside>div{max-width:100%}#scene{min-height:380px}header{flex-wrap:wrap;margin-bottom:12px}h1{margin-bottom:4px}main{padding:15px}.row{margin:7px 0}}
+
+</style>
+<main>
+<header><div><small>FOREPLAY &nbsp; / &nbsp; INSTINCT + ERIS</small><h1>Winter crossing</h1></div>
+<div id="key"><select id="who" aria-label="Character"><option value="0">Player · Carrying</option><option value="1">Eris · Following</option></select><select id="view" aria-label="View"><option>Follow</option><option>Portrait</option><option>Footing</option><option>Overhead</option></select><button id="probes" aria-pressed="false">Probes</button></div></header>
+<section class="glass"><div id="scene"><div id="stage"></div></div>
+<aside><small id="authority">ERIS</small><h2 id="reason"></h2><p id="detail"></p>
+<hr><small>INSTINCT BLEND</small><div id="mix"></div><hr>
+<small>PERCEPTION</small><div id="stats"></div>
+</aside></section>
+<footer class="glass"><button id="play">Pause</button><input type="range" id="seek" aria-label="Time" min="0" step="1" value="0"><output id="time"></output>
+<select id="speed" aria-label="Playback speed"><option value=".25">¼ speed</option><option value=".5">½ speed</option><option value="1" selected>1× speed</option><option value="2">2× speed</option></select></footer>
+<canvas id="trace" width="1800" height="120" aria-label="Instinct blend by time"></canvas><nav id="jumps"></nav>
+<p>Drag the camera to orbit. Scroll to zoom. Select Eris to see decisions from the follower’s own observations. Probes show the next five ground samples in mint, with low grip in orange. The chart shows Terra, Powder and Aqua over time.</p>
+<p>120 Hz Foreplay simulation · 30 Hz pose replay · Local experimental models · Genny, Flora, Quarry, Snow and Rainline assets. The portable WebGL viewer uses simplified skin, cloth, water and lighting.</p>
+</main>
+<script>window.onerror=(msg,url,line)=>{document.getElementById('detail').textContent=msg+' at '+line}</script>
+<script>/*THREE*/</script>
+<script>
+const data=/*RECORD*/;
+const {frames,terrain,marks,actor,scenery}=data,T=THREE,V=T.Vector3,Q=T.Quaternion,$=id=>document.getElementById(id),root=$('scene'), N=frames.length;
+const colors=['#f59e0b','#34d399','#38bdf8'],names=['Terra','Powder','Aqua'];
+const render=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+root.prepend(render.domElement);render.setPixelRatio(Math.min(devicePixelRatio,1.6));render.shadowMap.enabled=true;render.shadowMap.type=T.PCFSoftShadowMap;
+const scene=new T.Scene(),cam=new T.PerspectiveCamera(39,1,.035,100),sky=0xcadfe9;
+scene.background=new T.Color(sky);scene.fog=new T.FogExp2(sky,.057);
+const sun=new T.DirectionalLight(0xffe2bc,2.15);
+sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-8,right:8,bottom:-8,top:8,near:.3,far:42});sun.shadow.camera.updateProjectionMatrix();sun.shadow.bias=-.00016;sun.shadow.normalBias=.012;
+scene.add(sun,sun.target,new T.HemisphereLight(0xdcefff,0x9bb2ca,1.88));
+const mat=()=>new T.MeshStandardMaterial({vertexColors:true,roughness:.86,side:T.DoubleSide});
+function geom({pos,rgb,tri}){
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setAttribute('color',new T.Float32BufferAttribute(rgb,3));g.setIndex(tri);g.computeVertexNormals();return g
+}
+function add(g,m=mat(),cast=true){let mesh=new T.Mesh(g,m);mesh.castShadow=cast;mesh.receiveShadow=true;scene.add(mesh);return mesh}
+const shapes=Object.fromEntries(Object.entries(scenery).map(([k,v])=>[k,geom(v)]));
+const soil=add(geom(terrain),mat(),false),house=add(shapes.cabin),branch=add(shapes.branch),bag=add(shapes.bag);
+house.position.fromArray(terrain.cabin);branch.position.fromArray(terrain.branch);branch.scale.x=2.3;
+const forest=[];
+function cluster(type,arr){
+ const group=new T.InstancedMesh(shapes[type],mat(),arr.length),obj=new T.Object3D();group.receiveShadow=true;group.castShadow=true;
+ function wind(t,force){
+  arr.forEach(([x,y,z,kind,s],i)=>{obj.position.set(x,y,z);obj.rotation.set(0,i*2.4,type==='tree'?Math.sin(z*.44-t*1.8)*.003*force:0);obj.scale.setScalar(kind===1?s*3:s);obj.updateMatrix();group.setMatrixAt(i,obj.matrix)});
+  group.instanceMatrix.needsUpdate=true;
+ }
+ wind(0,0);scene.add(group);if(type==='tree')forest.push(wind);
+}
+cluster('tree',[...terrain.plants.filter(p=>p[3]===0),[-1.54,.5,terrain.branch[2],0,.32]]);
+cluster('rock',terrain.plants.filter(p=>p[3]===1));
+const water=add(new T.PlaneGeometry(38,28,124,88),new T.MeshPhysicalMaterial({color:0x206287,roughness:.22,transparent:true,opacity:.71,side:T.DoubleSide}),false);
+water.rotation.x=-Math.PI/2;water.position.z=27;
+const texture=document.createElement('canvas');texture.width=texture.height=64;const pen=texture.getContext('2d'),gradient=pen.createRadialGradient(32,32,0,32,32,32);
+gradient.addColorStop(0,'#fff');gradient.addColorStop(.6,'#ffffffaa');gradient.addColorStop(1,'#ffffff00');pen.fillStyle=gradient;pen.fillRect(0,0,64,64);const spot=new T.CanvasTexture(texture);
+function shade(w,h,tint,opacity){
+ const d=add(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:spot,color:tint,transparent:true,opacity,depthWrite:false}),false);
+ d.rotation.order='YXZ';d.rotation.x=-Math.PI/2;return d
+}
+const prints=marks.map(([t,x,y,z,yaw,rgb,ao])=>{const d=shade(.19,.39,new T.Color(...rgb).multiplyScalar(.44),.55+ao*.26);d.position.set(x,y+.008,z);d.rotation.y=yaw;return d});
+const probes=Array.from({length:5},()=>{let s=new T.Sprite(new T.SpriteMaterial({map:spot,transparent:true,depthTest:false}));s.scale.setScalar(.18);s.renderOrder=4;scene.add(s);return s});
+const flurry=new T.BufferGeometry(),snow=new Float32Array(4500);
+flurry.setAttribute('position',new T.BufferAttribute(snow,3));const flakes=new T.Points(flurry,new T.PointsMaterial({map:spot,size:.037,color:0xffffff,opacity:.85,transparent:true,depthWrite:false}));scene.add(flakes);flakes.frustumCulled=false;
+function person(i){
+ const geo=geom({pos:actor.positions,rgb:actor.colors,tri:actor.indices});
+ const neutral=geo.attributes.color.array.slice();
+ if(i)for(let j=0;j<neutral.length;j+=3){const r=neutral[j],g=neutral[j+1],b=neutral[j+2];if(r>g*3&&r>b*4){neutral[j]=.022;neutral[j+1]=.32;neutral[j+2]=.36}}
+ geo.setAttribute('skinIndex',new T.Uint16BufferAttribute(actor.joints,4));geo.setAttribute('skinWeight',new T.Float32BufferAttribute(actor.weights,4));
+ const mesh=new T.SkinnedMesh(geo,mat()),bones=actor.names.map(()=>new T.Bone());
+ const bind=bones.map((b,j)=>new T.Matrix4().fromArray(actor.inverseBind,j*16));
+ mesh.add(...bones);mesh.bind(new T.Skeleton(bones,bind),new T.Matrix4());mesh.castShadow=mesh.receiveShadow=true;mesh.frustumCulled=false;scene.add(mesh);
+ const feet=[shade(.29,.47,0x233848,.45),shade(.29,.47,0x233848,.45)];
+ const morphs=['blink','breath','smile','strain','left','right','up','down'].map(k=>actor.morphs[k]);
+ function update(f){
+  bones.forEach((b,j)=>{let k=j*7;b.position.fromArray(f.b,k).multiplyScalar(.0001);b.quaternion.fromArray(f.b,k+3).normalize()});
+  const p=geo.attributes.position,c=geo.attributes.color;p.array.set(actor.positions);c.array.set(neutral);
+  morphs.forEach((a,j)=>{let w=f.face[j];if(!w)return;for(let k=0;k<a.length;k+=7){let v=a[k]*3;for(let m=0;m<3;m++){p.array[v+m]+=a[k+1+m]*w;c.array[v+m]+=a[k+4+m]*w}}});
+  p.needsUpdate=c.needsUpdate=true;mesh.material.color.setScalar(1.-f.wet*.35);
+  feet.forEach((d,k)=>{let v=bones[k?25:15].position;d.position.set(v.x,f.path[0][1]+.014,v.z);d.material.opacity=Math.max(0,.52-1.4*(v.y-d.position.y))*(1.-f.mix[2])});
+ }
+ return {update,bones}
+}
+const actors=[person(0),person(1)];
+let selected=0,angle=1.06,zoom=1,mode='Follow',pos=0,running=false,last=0,prevIdx=-1;
+const trace=$('trace'),ctx=trace.getContext('2d'),percent=n=>Math.round(n*100)+'%',row=(a,b)=>'<div class="row"><span>'+a+'</span><b>'+b+'</b></div>';
+const released=frames.findIndex(([p])=>p[0].load===0),drop=frames[released][0][0].b;
+const bone=(f,j)=>new V().fromArray(f.b,j*7).multiplyScalar(.0001);
+function draw(index){
+ const i=Math.max(0,Math.min(N-1,Math.floor(index))),t=i/30,[pair,w]=frames[i],f=pair[selected];
+ prevIdx=i;
+ actors.forEach((a,n)=>a.update(pair[n]));
+ if(i<released){bag.position.copy(actors[0].bones[21].position);bag.rotation.z=.12;bag.rotation.x=Math.sin(t*6)*.1}
+ else{
+  let age=(i-released)/30;bag.position.fromArray(drop,21*7).multiplyScalar(.0001);
+  bag.position.y=Math.max(.98,bag.position.y-4.905*age*age);bag.rotation.set(0,.14,.15);
+ }
+ const hips=bone(f,0),head=bone(f,6);
+ let target=hips.clone(),dist=4.5,offset=.93;
+ target.y+=.12;
+ if(mode==='Portrait'){target.copy(head);target.y-=.08;dist=1.16;offset=.06}
+ if(mode==='Footing'){target.y=f.path[0][1]+.23;dist=1.87;offset=.68}
+ if(mode==='Overhead'){dist=.2;offset=8.7}
+ if(f.mix[2]>.4&&mode!=='Overhead'){target.y=Math.max(.05,target.y);offset=Math.max(.52,offset)}
+ cam.position.set(Math.sin(angle)*dist,offset,Math.cos(angle)*dist).multiplyScalar(zoom).add(target);cam.lookAt(target);
+ sun.target.position.copy(hips);sun.position.copy(hips).add(new V(6,12,5));
+ prints.forEach((p,j)=>{p.visible=marks[j][0]<=t});
+ probes.forEach((p,j)=>{let [x,y,z,g]=f.path[j];p.visible=$('probes').ariaPressed==='true';p.position.set(x,y+.09,z);p.material.color.set(g<.25?0xff712b:0x32ffb2)});
+ forest.forEach(fn=>fn(t,Math.hypot(...w)));
+ const wave=water.geometry.attributes.position;for(let j=0;j<wave.count;j++){let x=wave.getX(j),z=wave.getY(j);wave.setZ(j,.012*Math.sin(x*5+z*3+t*2)+.008*Math.cos(x*6+z*7-t*4))}
+ wave.needsUpdate=true;water.geometry.computeVertexNormals();
+ const mod=(n,d)=>((n%d)+d)%d;
+ for(let j=0;j<snow.length;j+=3){snow[j]=mod(j*7.318+t*w[0]*.19,16)-8;snow[j+1]=mod(j*.173-t*1.1,6);snow[j+2]=mod(j*9.127+t*w[1]*.17,36)-5}
+ flurry.attributes.position.needsUpdate=true;
+ render.render(scene,cam);
+ $('time').textContent=t.toFixed(2)+' / '+((N-1)/30).toFixed(2)+' s';$('seek').value=i;
+ let action=f.mix[2]>.85?'Swimming':f.depth>.05?'Water entry':f.slide>.015?'Slip recovery':f.duck>.12?'Duck under branch':f.grip<.2?'Ice':f.snow>.14?'Deep powder':hips.z<2.4?'Cabin steps':hips.z>12.8?'Riverbank':'Packed trail';
+ $('stage').textContent=action+'  ·  '+hips.z.toFixed(1)+' m';
+ $('authority').textContent=selected?'ERIS · MOVEMENT INTENT':'PLAYER · BODY RESPONSE';
+ let [reason,text]=({Explore:['Exploring','The ground ahead is unfamiliar.'],Slippery:['Bracing','Low grip ahead. Weight shifts over the planted boot.'],Familiar:['Familiar ground','Recent steps support the current pace.'],FollowTracks:['Following prints','The next step aims toward a recent impression.'],Yield:['Giving space','Another person is in the path ahead.'],RememberedSlip:['Remembering ice','A recent slip makes this patch feel risky.']})[f.plan]||[f.plan,''];
+ if(f.follow>.1&&selected){reason='Following prints';text='Eris steers toward a footprint while allowing for slip risk.'}
+ if(f.duck>.1){reason='Lowering head';text='The branch leaves too little room to pass standing upright.'}
+ if(f.mix[2]>.45){reason='Finding buoyancy';text='Water depth shifts the body into a breaststroke.'}
+ $('reason').textContent=reason;$('detail').textContent=text;
+ $('mix').innerHTML=names.map((name,k)=>row(name,percent(f.mix[k]))+'<div class="bar"><i style="background:'+colors[k]+';width:'+percent(f.mix[k])+'"></i></div>').join('');
+ $('stats').innerHTML=row('Surface grip μ',f.grip.toFixed(2))+row('Snow / water',Math.round(f.snow*100)+' / '+Math.round(f.depth*100)+' cm')+row('GCF coverage',percent(f.confidence))+row('Familiarity',percent(f.known))+row('Muscle activity',percent(f.flex))+row('Wind',Math.hypot(...w).toFixed(1)+' m/s');
+ ctx.clearRect(0,0,1800,120);frames.forEach(([p],j)=>{let y=111;p[selected].mix.forEach((v,k)=>{ctx.fillStyle=colors[k];ctx.fillRect(j*1800/N,y-v*100,1800/N+.6,v*100);y-=v*100})});
+ ctx.fillStyle='#fff';ctx.fillRect(i*1800/N,0,4,120);
+}
+function toggle(b){running=b;$('play').textContent=running?'Pause':'Play'}
+function show(n){toggle(false);pos=n;draw(n)}
+function resize(){const w=root.clientWidth,h=root.clientHeight;cam.aspect=w/h;cam.updateProjectionMatrix();render.setSize(w,h,false);draw(pos)}
+function change(){selected=+$('who').value;mode=$('view').value;zoom=1;angle=mode==='Portrait'?.35:1.06;draw(pos);
+ $('jumps').replaceChildren();for(const [label,match] of [['Cabin',a=>true],['Powder',a=>a.mix[1]>.93],['Branch',a=>a.duck>.7],['Ice',a=>a.grip<.18],['River',a=>a.depth>.5],['Swim',a=>a.mix[2]>.95]]){
+ let n=frames.findIndex(([p])=>match(p[selected]));if(n<0)continue;
+ let b=document.createElement('button');b.textContent=label;b.onclick=()=>show(n);$('jumps').append(b)
+ }}
+$('who').onchange=$('view').onchange=change;
+$('probes').onclick=()=>{$('probes').ariaPressed=String($('probes').ariaPressed!=='true');draw(pos)};
+$('seek').max=N-1;$('seek').oninput=e=>show(+e.target.value);
+$('play').onclick=()=>toggle(!running);trace.onclick=e=>show(Math.floor(e.offsetX/trace.clientWidth*N));
+root.onpointerdown=e=>root.setPointerCapture(e.pointerId);root.onpointermove=e=>{if(root.hasPointerCapture(e.pointerId)){angle-=e.movementX*.01;draw(pos)}};
+root.onwheel=e=>{e.preventDefault();zoom=Math.max(.55,Math.min(2.8,zoom*Math.exp(e.deltaY*.002)));draw(pos)};
+window.onresize=resize;resize();pos=Math.floor(N*.23);change();toggle(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+function step(t){if(running){pos=(pos+Math.min(t-last,100)*.03*Number($('speed').value))%N;if(prevIdx!==Math.floor(pos))draw(pos)}last=t;requestAnimationFrame(step)}
+requestAnimationFrame(step)
+</script></html>

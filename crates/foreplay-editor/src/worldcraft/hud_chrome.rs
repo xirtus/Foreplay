@@ -929,6 +929,10 @@ fn scene_options(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         }
     });
     ui.separator();
+    if ui.button("Project Manager…").clicked() {
+        app.active_modal = Some(ActiveModal::ProjectManager);
+        ui.close();
+    }
     ui.horizontal(|ui| {
         if Control::new(icon("plus"), "New scene", "Open a new scene tab")
             .show(ui, symbolic)

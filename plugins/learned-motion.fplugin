@@ -50,7 +50,8 @@
     "breaking::Breaker",
     "own::database",
     "speech::Talk",
-    "performer::perform", "speech::Mouth",
+    "performer::perform",
+    "speech::Mouth",
     "feeling::Mood",
     "feeling::Heart",
     "feeling::Manner",
@@ -64,7 +65,9 @@
     "foreplay_people::lands::Lands",
     "foreplay_people::playing::Player",
     "ice::Glider",
-    "ice::Runners"
+    "ice::Runners",
+    "AdviserBank",
+    "AdviserRoute"
   ],
   "used_by": [],
   "controls": {},
@@ -77,7 +80,8 @@
   "license": "MPL-2.0",
   "docs": [
     "docs/LEARNED_ANIMATION.md",
-    "docs/design/instinct-animals.md"
+    "docs/design/instinct-animals.md",
+    "docs/ai/SPATIAL_INSTINCT.md"
   ],
   "notes": "Moves the player on foot in any direction (side steps, backing up, turning on the spot, jumps and landings included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
 }
