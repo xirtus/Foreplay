@@ -51,6 +51,7 @@ pub mod gpu_visbuf_3dgs_sr;
 pub mod hybrid_rt_gi;
 pub mod hybrid_visbuf_sdf;
 pub mod instinct_crowd_gpu;
+pub mod instinct_skin_palette;
 pub mod late_frame_warp;
 pub mod lightmapper_bake;
 pub mod lumen_vsm_hair_volumes;
