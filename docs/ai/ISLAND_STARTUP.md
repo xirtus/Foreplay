@@ -1,0 +1,90 @@
+# Native island startup
+
+The sandbox launch settings in `Game.fpproject` still own the level, spawn,
+plugin selection and initial graphics. [IslandStart](../../crates/foreplay-showcase/src/launch/startup.rs)
+coordinates preparation for the window, script runner and embedded host.
+The same terrain, motion, cloth, lighting and rendering systems produce
+the first frame. The work that can overlap starts as soon as its inputs
+are known.
+
+1. Resolve the graphics and plugin choices. Start the selected player's
+   full Genny fitting and the original material arrays while building land.
+   An explicit project without `persona-people` skips the fitting.
+2. Build the island, reuse eligible district buffers and extract interactive
+   flora. Use this complete scene for collision, occupancy, culling and
+   reflections. The terrain and instance revisions must agree.
+3. Construct the original colliders during GPU upload. Preserve mesh index
+   order, the complete mip chains, and every instance and shadow range.
+   Graphics settings still decide what is drawn.
+4. Release upload-only CPU copies after the renderer and colliders have
+   consumed them. Gameplay retains the layout. Wait for the first fitted
+   outfit before exposing the player. Roster changes continue to stream.
+   Only the game-owned upload is consumed. A caller building a renderer
+   from a borrowed scene can still inspect or reuse that scene.
+
+## Cache ownership
+
+The player uses the existing platform cache directory, or `FP_CACHE_DIR`
+when set. These files are local, disposable and contain derived data.
+Never ship the directory with a project or commit it. The original
+procedural generators remain the source of truth.
+
+* [Cooked data](../../crates/foreplay-showcase/src/cooked.rs) reads into the
+  final typed allocation. It checks the recipe, element size, caller's byte
+  budget and checksum. A missing or damaged entry triggers a rebuild.
+  Writers publish complete files by rename. A write failure must leave
+  the generated data usable in memory.
+* [Build inputs](../../crates/foreplay-showcase/build.rs) cover the bundled
+  materials and the district generators. Track new source and data inputs
+  there as the recipes evolve. Unrelated game edits should preserve hits.
+  Private fitted or film material directories bypass the bundled atlas cache.
+* [City geometry](../../crates/foreplay-showcase/src/scene/city.rs) also
+  depends on the generated site. Keep prototype, instance, glass, detail
+  and LOD data together for the same revision.
+* The shared opaque mesh fingerprint covers positions, triangle order
+  and material IDs. It is for placement, bounds and visibility only.
+  A product that uses normals or colors needs its own shading inputs.
+  Grass also depends on ground, water, masks and mowing. Reflection
+  visibility depends on the actual drawn ground.
+* The renderer can map primary static buffers directly on integrated
+  Metal devices with the required feature. Other devices keep staging
+  uploads. Do not change content, resolution or ray tracing to time startup.
+
+## Measure fresh processes
+
+Use a release build. Choose a new output directory for each series. Generate
+the project once and reuse it for both builds. Keep the baseline executable
+before rebuilding the same checkout. Run one series at a time.
+
+```sh
+cargo build --locked --release -p foreplay-player -p foreplay-kit --features foreplay-player/gpl-showcase-genny --bin foreplay-player --bin fpkit
+bin="${CARGO_TARGET_DIR:-target}/release"
+mkdir -p assets-local
+"$bin/fpkit" new "First Frame" --dir "assets-local/First Frame"
+python3 scripts/benchmark_player_startup.py assets-local/before --player "$bin/foreplay-player" --project "assets-local/First Frame"
+# Rebuild with the changes, then compare the same manifest and route.
+python3 scripts/benchmark_player_startup.py assets-local/after --player "$bin/foreplay-player" --project "assets-local/First Frame" --baseline assets-local/before/receipt.json
+# With a graphical desktop, time a real surface using a probe-enabled build.
+python3 scripts/benchmark_player_startup.py assets-local/window --player "$bin/foreplay-player" --project "assets-local/First Frame" --window
+```
+
+A cold start has an empty Foreplay cache. Each warm start is a separate
+process using that same directory. OS file caches and GPU driver caches
+are left alone. The default is one cold and two warm processes. Use
+`--warm 5` for a longer series. The script records the warm median,
+individual runs, frame digests, geometry totals, enabled systems,
+milestones and macOS process memory when available.
+
+* The scripted endpoint measures process start through the first saved
+  1600 × 900 frame, including readback and PNG encoding. Subsequent
+  frames check the shipped movement script and do not affect that time.
+* The window endpoint uses `FP_STARTUP_PROBE=1` with a new settings path.
+  It opens the actual surface, skips cursor capture, presents the first
+  frame, waits for GPU completion and exits. It measures through GPU
+  completion and does not measure monitor scanout. Normal live play
+  does not insert this wait.
+* The two endpoints have different costs. Compare like with like. Check
+  the original captures at the same camera and simulation time alongside
+  the receipts. Check the wardrobe, contact, foliage, topology and
+  reflections whenever changing the schedule. Dynamic details can vary
+  slightly between fresh processes.
