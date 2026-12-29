@@ -30,7 +30,9 @@ use crate::wardrobe::Dressed;
 use crate::wash::{Wash, rubbed};
 
 /// Another number whenever clothes made by older code should be made again.
-const MADE: u32 = 17;
+// 18 uses the hanger's adaptive settling. A full 30-frame settle can
+// leave different folds even with the same pattern, body and edge length.
+const MADE: u32 = 18;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.
@@ -492,8 +494,12 @@ impl Attire {
     /// Names what [`Self::new`] would make: the same person in the same outfit has the same key.
     #[must_use]
     pub fn key(person: &Person, outfit: &Outfit, edge: f32, finer: bool) -> u64 {
+        Self::recipe_key(MADE, person, outfit, edge, finer)
+    }
+
+    fn recipe_key(revision: u32, person: &Person, outfit: &Outfit, edge: f32, finer: bool) -> u64 {
         let mut h = DefaultHasher::new();
-        h.write_u32(MADE);
+        h.write_u32(revision);
         h.write(outfit.to_string().as_bytes());
         h.write_u32(edge.to_bits());
         h.write_u8(finer.into());
@@ -571,6 +577,16 @@ mod tests {
     use super::*;
     use crate::PersonRecipe;
     use std::time::Instant;
+
+    #[test]
+    fn adaptive_settling_invalidates_fixed_duration_outfits() {
+        let person = Person::new(&PersonRecipe::man(1, 1.79, 77.0)).unwrap();
+        let outfit = Outfit::parse("jeans, black t-shirt, court sneakers").unwrap();
+        let old = Attire::recipe_key(17, &person, &outfit, 0.028, false);
+        let current = Attire::key(&person, &outfit, 0.028, false);
+        assert_ne!(current, old);
+        assert_eq!(current, Attire::key(&person, &outfit, 0.028, false));
+    }
 
     /// Dressed once, kept in a file, worn walking and sitting: the cloth stays on the body, the
     /// file gives the same clothes, and somebody else's or half a file gives none.

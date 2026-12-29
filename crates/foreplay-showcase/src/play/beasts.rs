@@ -101,13 +101,8 @@ fn grow_all() {
     ONCE.call_once(|| {
         let waits = std::env::var_os("FP_WAIT_MODELS").is_some();
         let work = move || {
-            let all = || {
-                for (k, template) in templates().iter().enumerate() {
-                    BODIES[k].get_or_init(|| grown(k, template.plan()));
-                }
-            };
             // the other cores belong to the game, unless it stands and waits
-            if waits { all() } else { foreplay_fauna::on_cores(2, all) }
+            if waits { load_and_grow() } else { foreplay_fauna::on_cores(2, load_and_grow) }
         };
         let thread = std::thread::Builder::new().name("animals".into()).spawn(work);
         if waits {
@@ -128,29 +123,48 @@ fn body_key(plan: &Plan, fine: f32, locks: usize) -> u64 {
     file::hash(key, format!("{plan:?}").as_bytes())
 }
 
-fn grown(k: usize, plan: &Plan) -> Wardrobe {
-    const MAX_BYTES: usize = 256 << 20;
-    let (kind, t) = (&KINDS[k], std::time::Instant::now());
-    let named = !cfg!(test) || std::env::var_os("FP_CACHE_DIR").is_some();
-    let name = format!("island-animal-{k}-");
-    let entry = file::folder().filter(|_| named).map(|dir| (dir, body_key(plan, kind.fine, kind.locks)));
-    if let Some((dir, key)) = &entry
-        && let Some(bytes) = cooked::load(dir, &name, *key, MAX_BYTES)
-        && let Some(kept) = unpack(&bytes)
-    {
-        return kept;
-    }
-    let all = grow_dresses(plan, kind.fine, kind.locks);
-    crate::load_log::note(&format!("[animals] {} grown in {:.1} s", kind.called, t.elapsed().as_secs_f32()));
-    if let Some((dir, key)) = entry {
-        let bytes = pack(&all);
-        if bytes.len() <= MAX_BYTES
-            && let Err(e) = cooked::store(&dir, &name, key, &bytes)
-        {
-            crate::load_log::note(&format!("[animals] not kept: {e}"));
+/// A missing deer must not hide a cached fox or cat. Publish each hit as
+/// soon as it decodes, then grow only the missing kinds in their usual order.
+fn stream_bodies<T>(slots: &[OnceLock<T>], mut load: impl FnMut(usize) -> Option<T>, mut grow: impl FnMut(usize) -> T) {
+    for (k, slot) in slots.iter().enumerate() {
+        if slot.get().is_none() && let Some(body) = load(k) {
+            slot.get_or_init(|| body);
         }
     }
-    all
+    for (k, slot) in slots.iter().enumerate() {
+        slot.get_or_init(|| grow(k));
+    }
+}
+
+fn load_and_grow() {
+    const MAX_BYTES: usize = 256 << 20;
+    let named = !cfg!(test) || std::env::var_os("FP_CACHE_DIR").is_some();
+    let dir = file::folder().filter(|_| named);
+    let entries: [_; KINDS.len()] = std::array::from_fn(|k| {
+        let kind = &KINDS[k];
+        dir.as_ref().map(|d| (d, format!("island-animal-{k}-"), body_key(plan(k), kind.fine, kind.locks)))
+    });
+    stream_bodies(
+        &BODIES,
+        |k| {
+            let (dir, name, key) = entries[k].as_ref()?;
+            unpack(&cooked::load(dir, name, *key, MAX_BYTES)?)
+        },
+        |k| {
+            let (kind, t) = (&KINDS[k], std::time::Instant::now());
+            let all = grow_dresses(plan(k), kind.fine, kind.locks);
+            crate::load_log::note(&format!("[animals] {} grown in {:.1} s", kind.called, t.elapsed().as_secs_f32()));
+            if let Some((dir, name, key)) = &entries[k] {
+                let bytes = pack(&all);
+                if bytes.len() <= MAX_BYTES
+                    && let Err(e) = cooked::store(dir, name, *key, &bytes)
+                {
+                    crate::load_log::note(&format!("[animals] not kept: {e}"));
+                }
+            }
+            all
+        },
+    );
 }
 
 fn grow_dresses(plan: &Plan, fine: f32, locks: usize) -> Wardrobe {
@@ -815,6 +829,32 @@ impl Beast {
 mod tests {
     use super::*;
     use crate::play::world::test_layout;
+
+    #[test]
+    fn cached_animals_appear_before_any_missing_kind_grows() {
+        let slots: [OnceLock<usize>; 4] = std::array::from_fn(|_| OnceLock::new());
+        let (mut read, mut grown) = (Vec::new(), Vec::new());
+        stream_bodies(
+            &slots,
+            |k| {
+                read.push(k);
+                if k == 2 {
+                    assert_eq!(slots[1].get(), Some(&101), "publish each hit immediately");
+                }
+                [None, Some(101), None, Some(103)][k]
+            },
+            |k| {
+                assert_eq!(slots[1].get(), Some(&101));
+                assert_eq!(slots[3].get(), Some(&103));
+                grown.push(k);
+                200 + k
+            },
+        );
+        assert_eq!(read, [0, 1, 2, 3]);
+        assert_eq!(grown, [0, 2]);
+        stream_bodies(&slots, |_| panic!("already loaded"), |_| panic!("already grown"));
+        assert_eq!(slots.map(|slot| slot.into_inner().unwrap()), [200, 101, 202, 103]);
+    }
 
     #[test]
     fn a_body_comes_back_from_its_file() {
