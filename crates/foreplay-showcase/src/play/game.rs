@@ -2496,7 +2496,9 @@ mod tests {
 
     fn scene() -> Arc<Scene> {
         static S: OnceLock<Arc<Scene>> = OnceLock::new();
-        S.get_or_init(|| Arc::new(Scene::build())).clone()
+        // These tests walk the authored plaza kerbs and join the sports
+        // pitches of Fernbank. The TerrainForge trail map has different sites.
+        S.get_or_init(|| Arc::new(Scene::build_level("fernbank-island"))).clone()
     }
 
     fn run(g: &mut IslandGame, secs: f32, input: PlayInput, t: &mut f32) {
