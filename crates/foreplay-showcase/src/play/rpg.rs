@@ -146,8 +146,8 @@ pub struct Rpg {
     textured: Vec<crate::play::TexturedDraw>,
     /// Camera position for the animation LOD (defaults to the player).
     cam: Option<Vec3>,
-    nav: NavGraph,
-    places: Places,
+    nav: Arc<NavGraph>,
+    places: Arc<Places>,
     catalog: ItemCatalog,
     inv: Inventory,
     quests: QuestLog,
@@ -186,7 +186,14 @@ impl std::fmt::Debug for Rpg {
     }
 }
 
+/// Shared by the named cast and the passers-by on this particular map.
+pub(super) type TownRoutes = (Arc<NavGraph>, Arc<Places>);
+
 impl Rpg {
+    pub(super) fn town_routes(&self) -> TownRoutes {
+        (Arc::clone(&self.nav), Arc::clone(&self.places))
+    }
+
     /// Town life for the island with default settings (townsfolk meshes are
     /// built on a background thread and appear as they finish).
     pub fn new(lay: &Layout) -> Self {
@@ -199,8 +206,8 @@ impl Rpg {
 
     pub(super) fn for_start(lay: &Layout, cfg: RpgConfig, persona_follows: bool) -> Self {
         let defs = content::roster();
-        let nav = NavGraph::build(lay);
-        let places = Places::new(lay);
+        let nav = Arc::new(NavGraph::build(lay));
+        let places = Arc::new(Places::new(lay));
         let world = crate::play::world::IslandWorld::new(lay);
         let npcs: Vec<NpcState> = defs.iter().enumerate().map(|(i, d)| NpcState::new(d, i, cfg.start_hour, &places, &nav, &world)).collect();
         let dialogues = defs.iter().map(|d| Dialogue::compile(d.script.clone(), d.key)).collect();

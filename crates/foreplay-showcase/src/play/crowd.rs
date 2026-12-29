@@ -272,8 +272,8 @@ pub struct Crowd {
     heroes: Vec<Option<Hero>>,
     lods: Vec<Option<Lod>>,
     rx: Option<mpsc::Receiver<(usize, Hero)>>,
-    nav: NavGraph,
-    places: Places,
+    nav: Arc<NavGraph>,
+    places: Arc<Places>,
     frame: u64,
     /// What there is to use in town.
     pub stands: Stands,
@@ -550,8 +550,10 @@ pub(super) fn stranger(seed: u64) -> Option<Person> {
 impl Crowd {
     /// `with_bodies = false` simulates only (tests).
     pub fn new(lay: &Layout, world: &dyn WorldQuery, with_bodies: bool) -> Self {
-        let nav = NavGraph::build(lay);
-        let places = Places::new(lay);
+        Self::with_routes(lay, world, with_bodies, (Arc::new(NavGraph::build(lay)), Arc::new(Places::new(lay))))
+    }
+
+    pub(super) fn with_routes(lay: &Layout, world: &dyn WorldQuery, with_bodies: bool, (nav, places): super::rpg::TownRoutes) -> Self {
         let defs = roster();
         let mut stands = Stands::in_town(&places, world, &streets(lay), &crate::town::plaza_furniture(lay));
         // Register the plaza's stone benches and café tables with parametric knacks and Eris pulls

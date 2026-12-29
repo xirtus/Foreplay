@@ -122,15 +122,21 @@ fn soft(s: StepSurface) -> bool {
 
 impl Alive {
     pub fn new(scene: Arc<Scene>) -> Self {
-        Self::for_start(scene, false)
+        Self::for_start(scene, false, None)
     }
 
-    pub(super) fn for_start(scene: Arc<Scene>, persona_follows: bool) -> Self {
+    pub(super) fn for_start(scene: Arc<Scene>, persona_follows: bool, routes: Option<super::rpg::TownRoutes>) -> Self {
         let lay = &scene.layout;
         let world = IslandWorld::new(lay);
         // Persona supplies its own bodies. The walkers, voices, stands and
         // daily routines still start here for either choice of cast.
-        let mut crowd = std::env::var_os("FP_NO_CROWD").is_none().then(|| Crowd::new(lay, &world, !cfg!(test) && !persona_follows));
+        let mut crowd = std::env::var_os("FP_NO_CROWD").is_none().then(|| {
+            let bodies = !cfg!(test) && !persona_follows;
+            match routes {
+                Some(routes) => Crowd::with_routes(lay, &world, bodies, routes),
+                None => Crowd::new(lay, &world, bodies),
+            }
+        });
         let weather = WeatherSystem::from_args();
         if let Some(c) = &mut crowd {
             c.hour = weather.hour;

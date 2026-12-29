@@ -293,7 +293,7 @@ struct Statics {
     solid_mats: Vec<SolidMat>,
     /// The drawn asphalt / lane ribbons (gameplay floor = visible road).
     /// The drawn road surfaces, which wheels and feet ride.
-    roads: crate::road::Decks,
+    roads: Arc<crate::road::Decks>,
 }
 
 /// What a solid is made of, for bullet impacts (sparks, chips, splinters).
@@ -323,6 +323,13 @@ struct Props {
 }
 
 static STATICS: OnceLock<Arc<Statics>> = OnceLock::new();
+
+/// Borrow the same ribbon data for foot placement if collision is already
+/// built. Standalone previews do not have to build an entire physics world.
+pub(super) fn built_road_decks() -> Option<Arc<crate::road::Decks>> {
+    STATICS.get().map(|st| Arc::clone(&st.roads))
+}
+
 static PROPS: OnceLock<Props> = OnceLock::new();
 
 /// What the solid touching `p` (within `r`) is made of: building and wall
@@ -768,7 +775,7 @@ fn build_statics(lay: &Layout) -> Statics {
         -lay.h(p.x, p.y)
     });
 
-    let roads = crate::road::Decks::new(lay);
+    let roads = Arc::new(crate::road::Decks::new(lay));
     Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf, shelves, shelf_cells, face, solid_mats, roads }
 }
 

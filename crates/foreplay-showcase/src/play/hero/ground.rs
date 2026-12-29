@@ -14,11 +14,11 @@ use foreplay_gameplay::{Surface, WaterSample, WorldQuery};
 
 /// The drawn asphalt, without the gravel beside it.
 #[derive(Debug, Default)]
-pub struct RoadIndex(crate::road::Decks);
+pub struct RoadIndex(std::sync::Arc<crate::road::Decks>);
 
 impl RoadIndex {
     pub fn new(lay: &Layout) -> Self {
-        Self(crate::road::Decks::new(lay))
+        Self(std::sync::Arc::new(crate::road::Decks::new(lay)))
     }
 
     /// Top of the drawn road at x, z (None off the asphalt).
@@ -84,7 +84,7 @@ static ROADS: std::sync::OnceLock<RoadIndex> = std::sync::OnceLock::new();
 
 /// The road index of the shared island layout (built once).
 pub fn island_roads(lay: &Layout) -> &'static RoadIndex {
-    ROADS.get_or_init(|| RoadIndex::new(lay))
+    ROADS.get_or_init(|| crate::play::world::built_road_decks().map(RoadIndex).unwrap_or_else(|| RoadIndex::new(lay)))
 }
 
 /// The island road index if the game has built it.
@@ -105,6 +105,10 @@ mod tests {
         let lay = Layout::new();
         let world = IslandWorld::new(&lay);
         let roads = RoadIndex::new(&lay);
+        let shared = island_roads(&lay);
+        let physics = crate::play::world::built_road_decks().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&shared.0, &physics));
+        assert!(!std::sync::Arc::ptr_eq(&roads.0, &physics));
         assert!(!roads.is_empty());
         let fg = FootGround { world: &world, roads: &roads };
         let (mut n, mut sum, mut max, mut err) = (0, 0.0f32, 0.0f32, 0.0f32);
