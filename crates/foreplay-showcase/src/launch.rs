@@ -299,10 +299,14 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     #[cfg(not(target_os = "hermit"))]
     if o.play {
         let panel = o.live_panel()?;
-        let start = IslandStart::begin(o, panel.settings);
+        let settings = panel.settings;
         let cfg = WindowConfig { graphics: panel.settings, graphics_file: crate::settings::settings_file(), width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
         let options = o.clone();
-        return run_window_with(cfg, move |device, queue| start.finish(&options, Some((device, queue))));
+        return run_window_with(cfg, move |device| {
+            let start = IslandStart::begin(&options, settings);
+            let pair = device.recv().map_err(|_| "window closed during setup")?;
+            start.finish(&options, Some(pair))
+        });
     }
 
     let (w, h) = (o.width.unwrap_or(1920), o.height.unwrap_or(1080));

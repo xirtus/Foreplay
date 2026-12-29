@@ -106,7 +106,7 @@ impl IslandStart {
                     Ok::<_, String>((renderer, began.elapsed().as_secs_f64() * 1000.))
                 })
                 .map_err(|e| format!("upload worker: {e}"))?;
-            // Keep game creation, audio and the event loop on the caller.
+            // Build gameplay and its colliders alongside the upload.
             let game = island_game_with_hero(scene.clone(), o, hero);
             Ok::<_, String>((game, gpu.join().map_err(|_| "island GPU upload failed")??))
         })?;

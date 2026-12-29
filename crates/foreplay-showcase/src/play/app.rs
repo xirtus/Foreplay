@@ -282,21 +282,28 @@ impl Default for WindowConfig {
 }
 
 #[cfg(not(target_os = "hermit"))]
-struct Gpu {
+struct Gpu<R = Renderer> {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     /// Non-sRGB view format the grade writes (may differ from `config.format`).
     view_format: wgpu::TextureFormat,
-    renderer: Renderer,
+    renderer: R,
 }
 
 #[cfg(not(target_os = "hermit"))]
-type OpenGame<G> = Box<dyn FnOnce(wgpu::Device, wgpu::Queue) -> Result<(Renderer, G), String>>;
+enum Opening<G> {
+    Ready(Box<(Renderer, G)>),
+    Worker(std::thread::JoinHandle<Result<(Renderer, G), String>>),
+}
+
+#[cfg(not(target_os = "hermit"))]
+type OpenGame<G> = Box<dyn FnOnce(wgpu::Device, wgpu::Queue) -> Result<Opening<G>, String>>;
 
 #[cfg(not(target_os = "hermit"))]
 struct LiveApp<G: Game> {
     open: Option<OpenGame<G>>,
+    opening: Option<Gpu<Opening<G>>>,
     game: Option<G>,
     probe: bool,
     cfg: WindowConfig,
@@ -398,11 +405,13 @@ impl<G: Game> LiveApp<G> {
 #[cfg(not(target_os = "hermit"))]
 impl<G: Game> ApplicationHandler for LiveApp<G> {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.gpu.is_some() {
+        if self.gpu.is_some() || self.opening.is_some() {
             return;
         }
-        let attrs = WindowAttributes::default().with_title(self.cfg.title.clone()).with_inner_size(winit::dpi::PhysicalSize::new(self.cfg.width, self.cfg.height));
-        let built = (|| -> Result<Gpu, String> {
+        // The surface chooses the real adapter. Do not expose a blank
+        // drawable or capture input while the scene is being prepared.
+        let attrs = WindowAttributes::default().with_visible(false).with_title(self.cfg.title.clone()).with_inner_size(winit::dpi::PhysicalSize::new(self.cfg.width, self.cfg.height));
+        let built = (|| -> Result<Gpu<Opening<G>>, String> {
             let window = Arc::new(el.create_window(attrs).map_err(|e| format!("window: {e}"))?);
             let instance = wgpu::Instance::default();
             let surface = instance.create_surface(window.clone()).map_err(|e| format!("surface: {e}"))?;
@@ -432,21 +441,12 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
                 color_space: wgpu::SurfaceColorSpace::Auto,
             };
             surface.configure(&device, &config);
-            let t = Instant::now();
             let open = self.open.take().ok_or("the game was already opened")?;
-            let (renderer, game) = open(device, queue)?;
-            self.game = Some(game);
-            eprintln!("[play] renderer ready {:?}", t.elapsed());
+            let renderer = open(device, queue)?;
             Ok(Gpu { window, surface, config, view_format, renderer })
         })();
         match built {
-            Ok(mut g) => {
-                g.renderer.live_ocean = true;
-                g.renderer.prepare_overlays(&mut self.game.as_mut().expect("opened game").overlays());
-                self.gpu = Some(g);
-                if !self.probe { self.grab(true); }
-                self.last = None;
-            }
+            Ok(g) => self.opening = Some(g),
             Err(e) => {
                 self.error = Some(e);
                 el.exit();
@@ -463,6 +463,9 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if self.gpu.is_none() && !matches!(event, WindowEvent::CloseRequested) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(s) => {
@@ -513,7 +516,43 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
         }
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if let Some(g) = &self.opening {
+            if let Opening::Worker(job) = &g.renderer && !job.is_finished() {
+                // Keep the native event loop responsive. No frame ticks or
+                // busy polling while the worker is cooking the full scene.
+                el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + std::time::Duration::from_millis(20)));
+                return;
+            }
+            let Gpu { window, surface, mut config, view_format, renderer } = self.opening.take().expect("pending surface");
+            let result = match renderer {
+                Opening::Ready(pair) => Ok(*pair),
+                Opening::Worker(job) => job.join().unwrap_or_else(|_| Err("game startup worker failed".into())),
+            };
+            let (mut renderer, mut game) = match result {
+                Ok(pair) => pair,
+                Err(e) => {
+                    self.error = Some(e);
+                    el.exit();
+                    return;
+                }
+            };
+            // A display or scale change during the cook may have resized the window.
+            let size = window.inner_size();
+            if (config.width, config.height) != (size.width.max(1), size.height.max(1)) {
+                config.width = size.width.max(1);
+                config.height = size.height.max(1);
+                surface.configure(&renderer.device, &config);
+            }
+            renderer.live_ocean = true;
+            renderer.prepare_overlays(&mut game.overlays());
+            self.game = Some(game);
+            window.set_visible(true);
+            self.gpu = Some(Gpu { window, surface, config, view_format, renderer });
+            if !self.probe { self.grab(true); }
+            self.last = None;
+            el.set_control_flow(ControlFlow::Poll);
+        }
         if let Some(g) = &self.gpu {
             g.window.request_redraw();
         }
@@ -551,17 +590,32 @@ pub fn run_window<G: Game + 'static>(_scene: Arc<Scene>, _game: G, _cfg: WindowC
 /// settings, a click plays on).
 pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConfig) -> Result<(), String> {
     let settings = cfg.graphics;
-    run_window_with(cfg, move |device, queue| {
-        Ok((Renderer::try_with_device(device, queue, &scene, settings)?, game))
+    open_window(cfg, move |device, queue| {
+        let renderer = Renderer::try_with_device(device, queue, &scene, settings)?;
+        Ok(Opening::Ready(Box::new((renderer, game))))
     })
 }
 
-/// Open the GPU on the window's surface before transferring ownership of
-/// the completed scene to gameplay. This keeps the main thread on winit.
+/// The game grows its layout in parallel with native adapter selection.
+/// Surface creation, presentation and input stay on the event loop.
 #[cfg(not(target_os = "hermit"))]
-pub(crate) fn run_window_with<G: Game + 'static>(
+pub(crate) fn run_window_with<G: Game + Send + 'static>(
     cfg: WindowConfig,
-    open: impl FnOnce(wgpu::Device, wgpu::Queue) -> Result<(Renderer, G), String> + 'static,
+    open: impl FnOnce(std::sync::mpsc::Receiver<(wgpu::Device, wgpu::Queue)>) -> Result<(Renderer, G), String> + Send + 'static,
+) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let worker = std::thread::Builder::new().name("island-start".into()).stack_size(16 << 20)
+        .spawn(move || open(rx)).map_err(|e| format!("game startup: {e}"))?;
+    open_window(cfg, move |device, queue| {
+        tx.send((device, queue)).map_err(|_| "game stopped during adapter selection")?;
+        Ok(Opening::Worker(worker))
+    })
+}
+
+#[cfg(not(target_os = "hermit"))]
+fn open_window<G: Game + 'static>(
+    cfg: WindowConfig,
+    open: impl FnOnce(wgpu::Device, wgpu::Queue) -> Result<Opening<G>, String> + 'static,
 ) -> Result<(), String> {
     crate::gpu_skin::enable_from_env();
     let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
@@ -570,7 +624,7 @@ pub(crate) fn run_window_with<G: Game + 'static>(
     let mut input = InputState::new();
     input.panel = SettingsPanel::new(cfg.graphics, cfg.graphics_file.clone());
     let probe = std::env::var("FP_STARTUP_PROBE").is_ok_and(|s| s == "1");
-    let mut app = LiveApp { open: Some(Box::new(open)), game: None, probe, cfg, gpu: None, input, grabbed: false, acc: 0.0, t: 0.0, last: None, dynres, fps_ema: 60.0, title_timer: 0.0, error: None };
+    let mut app = LiveApp { open: Some(Box::new(open)), opening: None, game: None, probe, cfg, gpu: None, input, grabbed: false, acc: 0.0, t: 0.0, last: None, dynres, fps_ema: 60.0, title_timer: 0.0, error: None };
     el.run_app(&mut app).map_err(|e| format!("event loop: {e}"))?;
     match app.error {
         Some(e) => Err(e),
