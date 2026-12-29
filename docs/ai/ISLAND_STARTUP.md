@@ -25,13 +25,18 @@ worker prepares the game. The timing probe includes this hidden interval.
    order, the complete mip chains, and every instance and shadow range.
    Compute meshlet bounds before allocating primary vertex buffers so both
    copies need not compete for unified memory during the scan. Graphics
-   settings still decide what is drawn.
+   settings still decide what is drawn. For large owned forward meshes on
+   integrated Metal, stream each static vertex batch alongside its water
+   reflection data. Even buried triangles remain in the forward draw. On
+   that route, the ray-traced water log line includes the static vertex copy.
 4. Release upload-only CPU copies after the renderer and colliders have
    consumed them. Drop the large static meshes before building the water
    acceleration structures. Gameplay retains the layout. Wait for the first
    fitted outfit before exposing the player. Cached NPC outfits can arrive
    while other actors wait for a new fitting. A change of clothes cancels
-   delivery of the previous choice.
+   delivery of the previous choice. Closing a window during the outfit
+   handoff releases the queued fitting and skips starting the crowd.
+   A cook or GPU upload already running can finish before shutdown.
    Only the game-owned upload is consumed. A caller building a renderer
    from a borrowed scene can still inspect or reuse that scene.
 
