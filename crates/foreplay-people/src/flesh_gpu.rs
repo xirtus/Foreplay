@@ -17,19 +17,21 @@
 //!
 //! Strictly within `wgpu::Limits::default()` (`<= 8` storage buffers per stage).
 
+use crate::body_layers::SoftTissueProfile;
 use crate::dual_pack::{DualBone16, pack_dual16_rel_slice};
 use crate::flesh::Flesh;
 use crate::flesh_lod::{FleshLodPlan, LodTier};
-use crate::jiggle::{CREEP_TIME, JiggleControls, SLACK_SOFT, TICK};
+use crate::jiggle::{CREEP_TIME, Jiggle, JiggleControls, SLACK_SOFT, TICK};
 use crate::jiggle_modal::{MODAL_COUNT, ModalJiggle};
 use crate::jiggle_modal_gpu::{
     HangState, HangStatic, ModeState, ModeStatic, PersonTensionMap, ShareEntry, VertBulge,
     VertModal, create_headless_device, make_buf, make_buf_init, make_pipe, pack_bones, pack_f16x2,
     pack_mode_share_w0, pack_unorm16x2, pack_vert_bulge, sbe, ube,
 };
-use crate::muscles::MuscleState;
+use crate::muscles::{MuscleState, VoluntaryFlex};
 use crate::muscles_gpu::{PERSON_READ_CTRL_BYTES, PERSON_READ_CTRL_VEC4S};
 use crate::person::Person;
+use crate::soft_tissue_gpu::vertex_soft_tissue_scales;
 use bytemuck::{Pod, Zeroable};
 use foreplay_anatomy::pose::Affine;
 use foreplay_skin::BodyMotion;
@@ -473,6 +475,16 @@ impl ResidentFleshBatchGpu {
                 let ai = md.anchor as usize;
                 let (bs, ws) = mj.rides[ai];
                 let n = mj.normals[ai];
+                let eff_support = if md.freq_scale == 1.0 {
+                    md.support
+                } else {
+                    let fs = if md.freq_scale.is_finite() {
+                        md.freq_scale.clamp(0.45, 2.2)
+                    } else {
+                        1.0
+                    };
+                    ((1.0 + md.support) * fs * fs - 1.0).max(-0.9)
+                };
                 mstatic.push(ModeStatic {
                     anchor: md.anchor,
                     active: u32::from(md.active),
@@ -480,7 +492,7 @@ impl ResidentFleshBatchGpu {
                     _pad: 0,
                     w01: pack_unorm16x2(ws[0], ws[1]),
                     w23: pack_unorm16x2(ws[2], ws[3]),
-                    params_p: [pack_f16x2(md.fat, md.muscle), pack_f16x2(md.loose, md.support)],
+                    params_p: [pack_f16x2(md.fat, md.muscle), pack_f16x2(md.loose, eff_support)],
                     norm_tense_p: [pack_f16x2(n.x, n.y), pack_f16x2(n.z, 0.0)],
                     _pad1: [0; 2],
                 });
@@ -545,11 +557,16 @@ impl ResidentFleshBatchGpu {
                         norm_breath_p: [pack_f16x2(n.x, n.y), pack_f16x2(n.z, mj.breath[vi])],
                     });
                 }
+                let h_fs = if mj.hang_freq_scale[hi].is_finite() {
+                    mj.hang_freq_scale[hi].clamp(0.45, 2.2)
+                } else {
+                    1.0
+                };
                 hstatic.push(HangStatic {
                     share_start,
                     share_len: h.share.len() as u32,
                     depth: h.depth,
-                    stiffness: h.stiffness(),
+                    stiffness: h.stiffness() * h_fs * h_fs,
                 });
                 hstate.push(HangState {
                     off: [h.off.x, h.off.y, h.off.z, 0.0],
@@ -772,6 +789,23 @@ impl ResidentFleshBatchGpu {
                 if let Some(slot) = weights.get_mut(vi as usize) {
                     *slot = slot.max(w);
                 }
+            }
+        }
+        weights
+    }
+
+    /// Per-vertex breast hang share weights modulated regionally by `profile`'s
+    /// `hang_scale`, preserving the `[0.0, 1.0]` bounds of [`Self::hang_share_weights`].
+    #[must_use]
+    pub fn hang_share_weights_with_profile(
+        modal: &ModalJiggle,
+        profile: &SoftTissueProfile,
+    ) -> Vec<f32> {
+        let mut weights = Self::hang_share_weights(modal);
+        let scales = vertex_soft_tissue_scales(profile);
+        for (w, &s) in weights.iter_mut().zip(&scales.hang_scale) {
+            if *w > 0.0 && s.is_finite() {
+                *w = (*w * s).clamp(0.0, 1.0);
             }
         }
         weights
@@ -1204,9 +1238,77 @@ impl ResidentFleshBatchGpu {
     }
 }
 
+/// Builds a [`ModalJiggle`] from `jiggle` on `person` and applies
+/// `person.soft_tissue_profile(flex)` across all anatomical modes and breast
+/// hang springs.
+#[must_use]
+pub fn build_person_modal_with_soft_tissue(
+    person: &Person,
+    jiggle: &Jiggle,
+    flex: &VoluntaryFlex,
+) -> ModalJiggle {
+    let mut modal = ModalJiggle::from_jiggle(person, jiggle);
+    let profile = person.soft_tissue_profile(flex);
+    modal.apply_soft_tissue_profile(&profile);
+    modal
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::body_layers::BodyArchetype;
+    use crate::person::PersonRecipe;
+
+    #[test]
+    fn hang_share_weights_with_profile_distinguishes_curvy_from_sprinter() {
+        let woman = Person::new(&PersonRecipe::woman(5, 1.66, 68.0)).expect("woman");
+        let jiggle = Jiggle::new(&woman).expect("jiggle");
+        let modal = ModalJiggle::from_jiggle(&woman, &jiggle);
+
+        let base = ResidentFleshBatchGpu::hang_share_weights(&modal);
+        let curvy_profile = SoftTissueProfile::compute(
+            &BodyArchetype::PlusCurvy.layers(),
+            &VoluntaryFlex::RELAXED,
+            0.36,
+        );
+        let sprinter_profile = SoftTissueProfile::compute(
+            &BodyArchetype::AthleticSprinter.layers(),
+            &VoluntaryFlex::DOUBLE_BICEPS,
+            0.12,
+        );
+
+        let curvy_w = ResidentFleshBatchGpu::hang_share_weights_with_profile(&modal, &curvy_profile);
+        let sprinter_w =
+            ResidentFleshBatchGpu::hang_share_weights_with_profile(&modal, &sprinter_profile);
+        assert_eq!(curvy_w.len(), base.len());
+        assert_eq!(sprinter_w.len(), base.len());
+
+        let mut max_diff = 0.0f32;
+        let mut curvy_sum = 0.0f32;
+        let mut sprinter_sum = 0.0f32;
+        for i in 0..base.len() {
+            assert!(curvy_w[i].is_finite() && (0.0..=1.0).contains(&curvy_w[i]));
+            assert!(sprinter_w[i].is_finite() && (0.0..=1.0).contains(&sprinter_w[i]));
+            if base[i] == 0.0 {
+                assert_eq!(curvy_w[i], 0.0);
+                assert_eq!(sprinter_w[i], 0.0);
+            } else {
+                assert!(curvy_w[i] >= sprinter_w[i]);
+            }
+            max_diff = max_diff.max((curvy_w[i] - sprinter_w[i]).abs());
+            curvy_sum += curvy_w[i];
+            sprinter_sum += sprinter_w[i];
+        }
+        assert!(max_diff > 1e-2, "expected distinct regional hang weights: max_diff={max_diff}");
+        assert!(curvy_sum > sprinter_sum, "expected curvy hang sum {curvy_sum} > sprinter {sprinter_sum}");
+
+        let m_rel = build_person_modal_with_soft_tissue(&woman, &jiggle, &VoluntaryFlex::RELAXED);
+        let m_db =
+            build_person_modal_with_soft_tissue(&woman, &jiggle, &VoluntaryFlex::DOUBLE_BICEPS);
+        let f_rel = m_rel.modal_frequencies_hz();
+        let f_db = m_db.modal_frequencies_hz();
+        assert!(f_db[14] > f_rel[14], "expected flexed upper-arm mode freq > relaxed");
+    }
 
     #[test]
     fn root_translation_and_lod_flag_packing() {

@@ -1,0 +1,135 @@
+{
+  "archetypes_and_flex_gallery": {
+    "mad_lean_vs_powerlifter": 5.916820436507937,
+    "mad_sprinter_relaxed_vs_double_biceps": 0.7941369047619048,
+    "tile_size": [
+      320,
+      420
+    ],
+    "tiles": [
+      {
+        "height_m": 1.7799999713897705,
+        "label": "LeanEndurance",
+        "mass_kg": 60.66167449951172,
+        "mean_luma": 48.223108514875214,
+        "render_ms": 34.565208
+      },
+      {
+        "height_m": 1.7799999713897705,
+        "label": "AthleticSprinter",
+        "mass_kg": 76.18170166015625,
+        "mean_luma": 49.07923135118624,
+        "render_ms": 8950.465459000001
+      },
+      {
+        "height_m": 1.7799999713897705,
+        "label": "Powerlifter",
+        "mass_kg": 106.22213745117188,
+        "mean_luma": 49.88432917559269,
+        "render_ms": 99.615083
+      },
+      {
+        "height_m": 1.659999966621399,
+        "label": "PlusCurvy",
+        "mass_kg": 94.9549789428711,
+        "mean_luma": 50.902423013389914,
+        "render_ms": 116.66291700000001
+      },
+      {
+        "height_m": 1.659999966621399,
+        "label": "PearSilhouette",
+        "mass_kg": 70.9769287109375,
+        "mean_luma": 50.146013748507634,
+        "render_ms": 104.321458
+      },
+      {
+        "height_m": 1.7799999713897705,
+        "label": "AthleticSprinter+DOUBLE_BICEPS",
+        "mass_kg": 76.18170166015625,
+        "mean_luma": 49.49125908184164,
+        "render_ms": 9588.368292000001
+      }
+    ]
+  },
+  "backend": "wgpu-hardware",
+  "lens_compression_strip": {
+    "mad_35mm_vs_135mm": 6.811175130208333,
+    "tile_size": [
+      320,
+      320
+    ],
+    "tiles": [
+      {
+        "focal_mm": 35.0,
+        "fov_y_deg": 37.84928894042969,
+        "mean_luma": 91.82794564647234,
+        "render_ms": 1989.8187919999998
+      },
+      {
+        "focal_mm": 50.0,
+        "fov_y_deg": 26.991466522216797,
+        "mean_luma": 91.23817101366286,
+        "render_ms": 19.5185
+      },
+      {
+        "focal_mm": 85.0,
+        "fov_y_deg": 16.071422576904297,
+        "mean_luma": 90.69244749022933,
+        "render_ms": 18.288833
+      },
+      {
+        "focal_mm": 135.0,
+        "fov_y_deg": 10.159215927124023,
+        "mean_luma": 90.49184260741714,
+        "render_ms": 81.480083
+      }
+    ]
+  },
+  "lighting_rigs_strip": {
+    "pairwise_mad_vs_studio_neutral": {
+      "StudioNeutral_vs_DaylightSoft": 9.654778645833334,
+      "StudioNeutral_vs_RembrandtWarm": 5.959879557291667,
+      "StudioNeutral_vs_RimDrama": 28.29766927083333
+    },
+    "tile_size": [
+      320,
+      320
+    ],
+    "tiles": [
+      {
+        "mean_luma": 62.846248701175234,
+        "preset": "StudioNeutral",
+        "render_ms": 5191.693208000001
+      },
+      {
+        "mean_luma": 61.19625169921499,
+        "preset": "RembrandtWarm",
+        "render_ms": 306.59725
+      },
+      {
+        "mean_luma": 36.57192317382478,
+        "preset": "RimDrama",
+        "render_ms": 184.99687500000002
+      },
+      {
+        "mean_luma": 66.985972517572,
+        "preset": "DaylightSoft",
+        "render_ms": 315.590334
+      }
+    ]
+  },
+  "scan_baked_person_gpu": {
+    "baked_mean_luma": 52.965500785337504,
+    "baked_render_ms": 125.33425000000001,
+    "mad_plain_vs_baked": 5.077036539713542,
+    "map_size": 256,
+    "max_abs_disp_mm": 3.4700000286102295,
+    "mean_abs_disp_mm": 1.0758980512619019,
+    "plain_mean_luma": 56.91993335675989,
+    "plain_render_ms": 132.354666,
+    "tile_size": [
+      384,
+      512
+    ]
+  }
+}

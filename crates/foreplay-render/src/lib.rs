@@ -90,6 +90,7 @@ pub mod persona_crowd_anim_gpu;
 pub mod persona_frame_graph;
 pub mod persona_gpu;
 pub mod persona_hair_gpu;
+pub mod persona_person_gpu;
 pub mod persona_portrait;
 pub mod persona_skin_eye_gpu;
 pub mod pipeline;
@@ -295,7 +296,8 @@ pub use persona_frame_graph::{
 };
 pub use persona_gpu::{
     PERSONA_DEFORM_COMPUTE_WGSL, PERSONA_HAIR_CARD_WGSL, PERSONA_MESH_SSS_WGSL,
-    PERSONA_SKIN_SSS_WGSL, PersonaAuthoredSkinChannels, PersonaCharacterSubmesh,
+    PERSONA_SKIN_SSS_WGSL, PersonaAuthoredSkinChannels, PersonaCameraOverride,
+    PersonaCharacterSubmesh,
     PersonaDeformUniforms, PersonaEyeIrisAuthored, PersonaEyeLookOverride, PersonaGpuFrameDispatch,
     PersonaHairCardQuadGpu, PersonaHairUniforms, PersonaLineupEntry, PersonaLodBudget,
     PersonaMeshInput, PersonaSkinFrameUniforms, PersonaSkinningMode, PersonaStudioLightingOverride,

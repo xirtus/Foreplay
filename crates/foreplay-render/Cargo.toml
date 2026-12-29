@@ -14,6 +14,7 @@ foreplay-anatomy = { path = "../foreplay-anatomy" }
 foreplay-eyes = { path = "../foreplay-eyes" }
 # MapSynth object bake: sun-time maps + sky visibility for static geometry (Rays House static tier).
 foreplay-matsynth = { workspace = true }
+foreplay-people = { path = "../foreplay-people" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-platform = { path = "../foreplay-platform" }
 bevy_math = { workspace = true }

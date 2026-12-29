@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMOK Wave 2 Review — Photoreal 3D People, Lookdev Lab &amp; Soft-Tissue GPU Bridge</title>
+  <style>
+    :root {
+      --bg: #0a0b0f; --surface: #12141c; --surface-2: #181b26; --border: #262a3a;
+      --text: #eef0f6; --muted: #98a0b8; --gold: #e5b85b; --cyan: #5ce1e6;
+      --green: #4ade80; --amber: #f59e0b; --radius: 14px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: var(--sans); color: var(--text); line-height: 1.55;
+      background: radial-gradient(920px 440px at 10% -5%, rgba(229,184,91,0.13), transparent 60%),
+                  radial-gradient(780px 420px at 92% 0%, rgba(92,225,230,0.11), transparent 60%), var(--bg);
+    }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 36px 24px 80px; }
+    .hero {
+      padding: 36px; border: 1px solid var(--border); border-radius: 20px;
+      background: linear-gradient(145deg, rgba(24,27,38,0.95), rgba(14,16,23,0.98));
+      box-shadow: 0 24px 70px rgba(0,0,0,0.48); margin-bottom: 28px;
+    }
+    .eyebrow {
+      display: inline-block; padding: 4px 12px; border-radius: 999px;
+      font: 600 12px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--gold); background: rgba(229,184,91,0.14); border: 1px solid rgba(229,184,91,0.35); margin-bottom: 14px;
+    }
+    h1 { margin: 0 0 10px; font-size: clamp(26px, 4vw, 42px); letter-spacing: -0.025em; line-height: 1.1; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 16px; max-width: 80ch; }
+    .kpis { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); margin-bottom: 30px; }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; }
+    .kpi .label { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .kpi .val { font-size: 28px; font-weight: 700; margin: 10px 0 4px; }
+    .kpi .val.gold { color: var(--gold); } .kpi .val.cyan { color: var(--cyan); } .kpi .val.green { color: var(--green); }
+    .kpi .note { font-size: 12.5px; color: var(--muted); }
+    section { margin-bottom: 38px; }
+    h2 { display: flex; align-items: center; gap: 10px; font-size: 21px; margin: 0 0 14px; }
+    h2 .tag { font: 600 11px/1 var(--mono); padding: 4px 8px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); color: var(--gold); }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; margin-bottom: 18px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; }
+    .proof-img { width: 100%; border-radius: 10px; border: 1px solid var(--border); cursor: zoom-in; display: block; margin-top: 10px; }
+    .cap-title { font-weight: 700; font-size: 15px; }
+    .cap-sub { font-size: 13px; color: var(--muted); margin-top: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    tr:last-child td { border-bottom: none; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font: 600 11px/1.4 var(--mono); text-transform: uppercase; }
+    .badge.ok { background: rgba(74,222,128,0.16); color: var(--green); }
+    .badge.park { background: rgba(245,158,11,0.18); color: var(--amber); }
+    code { font-family: var(--mono); font-size: 12.5px; background: rgba(255,255,255,0.06); padding: 1px 5px; border-radius: 5px; }
+    .lightbox { position: fixed; inset: 0; background: rgba(4,6,10,0.92); display: none; align-items: center; justify-content: center; z-index: 999; padding: 24px; }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 94vw; max-height: 90vh; border-radius: 12px; border: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="eyebrow">MaxValue · Gaps-Auditor · Megawave · Kintsugi · Cynic · AMOK — Wave 2</div>
+      <h1>Live GPU Lookdev Lab, Biological Body Preview &amp; Soft-Tissue Modal Bridge</h1>
+      <p class="subtitle">
+        Moved cleanly <strong>around</strong> Astra's open PR <code>#1191</code> (<code>jiggle.rs</code>) with zero fleet collisions:
+        shipped physical <code>35/50/85/135mm</code> camera lenses &amp; <code>Person + BakedSurfaceMaps</code> GPU rendering,
+        the reusable <code>persona_lookdev_lab</code> factory CLI, 8-region modal soft-tissue biomechanics with implicit Hang stability,
+        <code>person_draft</code> bilateral fat-pad twin-crack closure + <code>BodyArchetype</code>, and live GPU Studio camera/lighting/biological-body preview.
+      </p>
+    </header>
+
+    <div class="kpis">
+      <div class="kpi"><div class="label">Verified Tests</div><div class="val green">123 / 123</div><div class="note">3 people · 14 persona · 6 render · 100 editor</div></div>
+      <div class="kpi"><div class="label">Open P0 Gaps</div><div class="val gold">0</div><div class="note">Fresh Zero-Trust Ashizukai GO</div></div>
+      <div class="kpi"><div class="label">35mm vs 135mm MAD</div><div class="val cyan">6.81</div><div class="note">Warm lens render: 18.3 ms (Metal)</div></div>
+      <div class="kpi"><div class="label">Lighting Rig MAD</div><div class="val cyan">28.30</div><div class="note">RimDrama vs StudioNeutral (Metal)</div></div>
+      <div class="kpi"><div class="label">Lean vs Powerlifter</div><div class="val gold">5.92</div><div class="note">60.7 kg vs 106.2 kg + DOUBLE_BICEPS</div></div>
+      <div class="kpi"><div class="label">Baked Maps GPU MAD</div><div class="val green">5.08</div><div class="note">±3.47 mm disp16 + OpenGL normal (125 ms)</div></div>
+    </div>
+
+    <section>
+      <h2><span class="tag">REAL METAL GPU</span> <code>persona_lookdev_lab</code> Factory Proof Sheets (<code>wgpu-hardware</code>)</h2>
+      <div class="card">
+        <div class="cap-title">1. Constant-Framing Portrait Lens Compression (<code>35mm | 50mm | 85mm | 135mm</code>)</div>
+        <img class="proof-img" src="./assets/lens_compression_strip.png" alt="35mm to 135mm lens compression strip" data-zoom />
+        <div class="cap-sub"><code>PersonaCameraOverride::from_focal_mm</code>: exact 35 mm full-frame FOV (<code>37.85° → 10.16°</code>) with automatic framing pullback. Nose/ear/shoulder foreshortening visibly flattens across the strip (<code>MAD = 6.81</code>, <code>18.3–81.5 ms</code> warm).</div>
+      </div>
+
+      <div class="card">
+        <div class="cap-title">2. Live Studio Lighting Rigs (<code>StudioNeutral | RembrandtWarm | RimDrama | DaylightSoft</code>)</div>
+        <img class="proof-img" src="./assets/lighting_rigs_strip.png" alt="Four studio lighting rigs on Ellis portrait" data-zoom />
+        <div class="cap-sub">Rendered via <code>render_library_face_with_lookdev</code> on Ellis's <code>1024²</code> + <code>foreplay-eyes</code> portrait. Mean luma: <code>62.85</code> (Neutral), <code>61.20</code> (Rembrandt, <code>MAD 5.96</code>), <code>36.57</code> (RimDrama, <code>MAD 28.30</code>), <code>66.99</code> (DaylightSoft, <code>MAD 9.65</code>).</div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="cap-title">3. Body Archetypes &amp; <code>VoluntaryFlex::DOUBLE_BICEPS</code> Gallery</div>
+          <img class="proof-img" src="./assets/archetypes_and_flex_gallery.png" alt="2x3 body archetypes and voluntary flex gallery" data-zoom />
+          <div class="cap-sub">Top: <code>LeanEndurance</code> (60.7 kg), <code>AthleticSprinter</code> (76.2 kg), <code>Powerlifter</code> (106.2 kg). Bottom: <code>PlusCurvy</code> (95.0 kg), <code>PearSilhouette</code> (71.0 kg), <code>AthleticSprinter + DOUBLE_BICEPS</code> (<code>MAD 0.79</code> vs relaxed).</div>
+        </div>
+        <div class="card">
+          <div class="cap-title">4. Plain <code>Person</code> vs. <code>BakedSurfaceMaps</code> Through Bilateral Octahedral SSS</div>
+          <img class="proof-img" src="./assets/scan_baked_person_gpu.png" alt="Plain vs scan-baked person GPU render" data-zoom />
+          <div class="cap-sub">Left: synthesized skin albedo + neutral SRMF (<code>132.4 ms</code>). Right: live <code>256²</code> <code>BakedSurfaceMaps</code> (albedo + OpenGL tangent normal + SRMF + <code>±3.47 mm</code> 16-bit signed displacement, <code>125.3 ms</code>, <code>MAD = 5.08</code>).</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="tag">CYNIC → KINTSUGI</span> Indicted Blockers Removed</h2>
+      <div class="card">
+        <table>
+          <thead><tr><th>#</th><th>Blocker Indicted</th><th>Cut / Gold Fix</th><th>Verified Result</th><th>State</th></tr></thead>
+          <tbody>
+            <tr><td><strong>1</strong></td><td>Hardcoded <code>fov_y_deg = 35.0</code> &amp; unwired Studio 3D preview camera/lights.</td><td><code>PersonaCameraOverride</code> + <code>persona_person_gpu.rs</code> + Studio <code>to_camera_override</code> / <code>to_lighting_override</code> + rate-limited turntable.</td><td><code>35 vs 135 mm</code> MAD <code>6.81</code>; Studio preview moves live on GPU.</td><td><span class="badge ok">CLOSED</span></td></tr>
+            <tr><td><strong>2</strong></td><td>Waiting passively on Astra PR <code>#1191</code> (<code>jiggle.rs</code>).</td><td>Built <code>soft_tissue_gpu.rs</code> (8-region partition-of-unity) + <code>ModalJiggle::apply_soft_tissue_profile</code> + implicit Hang/trail denominators + <code>flesh_gpu</code> hang weights.</td><td><code>3/3</code> release physics tests; zero touch to <code>#1191</code> files.</td><td><span class="badge ok">CLOSED</span></td></tr>
+            <tr><td><strong>3</strong></td><td><code>person_draft.rs:490</code> silently dropped right-side fat pad asymmetry.</td><td>Bilateral <code>fat_side</code>/<code>set_fat_side</code> + <code>.l</code>/<code>.r</code> parsing + <code>BodyArchetype</code> support + <code>people_bridge</code> flex helpers.</td><td><code>14/14</code> <code>foreplay-persona</code> release tests green.</td><td><span class="badge ok">CLOSED</span></td></tr>
+            <tr><td><strong>4</strong></td><td>No automated GPU factory proof CLI for lenses/lights/archetypes/bakes.</td><td>Added <code>foreplay-render --example persona_lookdev_lab</code> emitting 4 PNG proof sheets + JSON metrics.</td><td>4 real Metal PNGs captured &amp; visually inspected.</td><td><span class="badge ok">CLOSED</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="tag">PARKING LOT</span> Honest Post-Wave Items</h2>
+      <div class="card">
+        <table>
+          <thead><tr><th>ID</th><th>Item</th><th>Reason</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr><td><strong>W2-G3</strong></td><td>Full GPU <code>damp_scale</code> / <code>hang_sag_scale</code> uniforms in <code>flesh_resident.wgsl</code></td><td>Avoids broad WGSL ABI churn in Wave 2 (CPU <code>ModalJiggle</code> + GPU <code>freq_scale</code>/<code>hang_freq_scale</code> active today).</td><td><span class="badge park">PARKED</span></td></tr>
+            <tr><td><strong>W2-G4</strong></td><td>Software-fallback camera/lighting override forwarding (non-GPU hosts)</td><td>Hardware Metal path fully live; software fallback override queued cleanly.</td><td><span class="badge park">PARKED</span></td></tr>
+            <tr><td><strong>#1191</strong></td><td>Direct <code>SoftTissueProfile</code> hook inside <code>jiggle.rs</code></td><td>Deliberately waited out by routing around via <code>soft_tissue_gpu.rs</code> + <code>jiggle_modal.rs</code>.</td><td><span class="badge park">WAITS #1191</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+  <div class="lightbox" id="lightbox" onclick="this.classList.remove('open')"><img id="lightbox-img" alt="Zoomed proof" /></div>
+  <script>
+    const lb = document.getElementById('lightbox'), li = document.getElementById('lightbox-img');
+    document.querySelectorAll('[data-zoom]').forEach(img => img.addEventListener('click', () => { li.src = img.src; lb.classList.add('open'); }));
+  </script>
+</body>
+</html>

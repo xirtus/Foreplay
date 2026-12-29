@@ -650,6 +650,25 @@ pub fn defined_person(recipe: &PersonRecipe, face: Option<&[f32]>) -> Result<Per
     })
 }
 
+/// Evaluates `person`'s rest-pose skin positions with their body layers, tone,
+/// body-fat attenuation, and `flex` applied.
+#[must_use]
+pub fn apply_voluntary_flex(
+    person: &foreplay_people::Person,
+    flex: &foreplay_people::VoluntaryFlex,
+) -> Vec<[f32; 3]> {
+    person.flexed_rest_positions(flex)
+}
+
+/// Computes `person`'s regional soft-tissue biomechanical profile under `flex`.
+#[must_use]
+pub fn person_soft_tissue_profile(
+    person: &foreplay_people::Person,
+    flex: &foreplay_people::VoluntaryFlex,
+) -> foreplay_people::SoftTissueProfile {
+    person.soft_tissue_profile(flex)
+}
+
 /// A person with Persona's natural face. Bodies with moved sliders
 /// ([`PersonRecipe::body`]) also get their muscle definition.
 ///

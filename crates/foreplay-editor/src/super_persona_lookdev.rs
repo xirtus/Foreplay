@@ -10,6 +10,7 @@
 
 use bevy_math::Vec3;
 use egui::{Color32, RichText, Ui};
+use foreplay_render::persona_gpu::{PersonaCameraOverride, PersonaStudioLightingOverride};
 use foreplay_render::persona_portrait::PortraitLookdevPreset;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -747,6 +748,103 @@ impl StudioLookdevRig {
         }
     }
 
+    /// Converts the active lens preset and orbit state into a GPU camera override
+    /// consumed by `render_persona_mesh_with_camera_and_lighting_rgba`.
+    #[must_use]
+    pub fn to_camera_override(&self) -> PersonaCameraOverride {
+        let mut cam = PersonaCameraOverride::from_focal_mm(self.lens_preset.focal_length_mm());
+        cam.yaw_deg = if self.yaw_deg.is_finite() {
+            self.yaw_deg
+        } else {
+            0.0
+        };
+        cam.pitch_deg = if self.pitch_deg.is_finite() {
+            self.pitch_deg.clamp(-60.0, 60.0)
+        } else {
+            0.0
+        };
+        cam.zoom = if self.zoom.is_finite() {
+            self.zoom.clamp(0.35, 3.0)
+        } else {
+            1.0
+        };
+        cam.target_y_bias = 0.0;
+        cam
+    }
+
+    /// Converts all 5 lighting rig presets plus user azimuth, elevation,
+    /// intensity, Kelvin, exposure, and bounce controls into finite normalized
+    /// world-space directional lights and linear RGB intensities for the GPU.
+    #[must_use]
+    pub fn to_lighting_override(&self) -> PersonaStudioLightingOverride {
+        let spec = self.lights;
+        let bounce = if spec.bounce_fill.is_finite() {
+            spec.bounce_fill.clamp(0.0, 1.0)
+        } else {
+            StudioLightRigPreset::StudioSoftbox.spec().bounce_fill
+        };
+        let exposure = (1.15 * spec.exposure_gain()).clamp(0.05, 8.0);
+        PersonaStudioLightingOverride {
+            key_direction: spec.key.direction().to_array(),
+            key_intensity: spec.key.clamped_intensity(),
+            key_color: spec.key.linear_rgb(),
+            fill_direction: spec.fill.direction().to_array(),
+            fill_intensity: spec.fill.clamped_intensity(),
+            fill_color: spec.fill.linear_rgb(),
+            rim_direction: spec.rim.direction().to_array(),
+            rim_intensity: spec.rim.clamped_intensity(),
+            rim_color: spec.rim.linear_rgb(),
+            ambient_scale: (bounce * 3.0).clamp(0.0, 3.0),
+            exposure,
+            black_background: matches!(
+                self.light_preset,
+                StudioLightRigPreset::RimDrama | StudioLightRigPreset::CinemaNoir
+            ),
+        }
+    }
+
+    /// Canonical FNV-1a 64-bit hash over ONLY the wired GPU camera and lighting
+    /// parameters (`to_camera_override()` + `to_lighting_override()`). Excludes
+    /// `live_auto_preview`, turntable flags, and unwired inspection controls so
+    /// toggling auto-preview never thrashes renders.
+    #[must_use]
+    pub fn camera_and_lighting_hash(&self) -> u64 {
+        let cam = self.to_camera_override();
+        let light = self.to_lighting_override();
+        let mut h = FNV_OFFSET_BASIS;
+        fnv_u64(&mut h, &[self.lens_preset as u8, self.light_preset as u8]);
+        fnv_f32(&mut h, cam.fov_y_deg);
+        fnv_f32(&mut h, cam.yaw_deg);
+        fnv_f32(&mut h, cam.pitch_deg);
+        fnv_f32(&mut h, cam.zoom);
+        fnv_f32(&mut h, cam.target_y_bias);
+        for v in light.key_direction {
+            fnv_f32(&mut h, v);
+        }
+        fnv_f32(&mut h, light.key_intensity);
+        for v in light.key_color {
+            fnv_f32(&mut h, v);
+        }
+        for v in light.fill_direction {
+            fnv_f32(&mut h, v);
+        }
+        fnv_f32(&mut h, light.fill_intensity);
+        for v in light.fill_color {
+            fnv_f32(&mut h, v);
+        }
+        for v in light.rim_direction {
+            fnv_f32(&mut h, v);
+        }
+        fnv_f32(&mut h, light.rim_intensity);
+        for v in light.rim_color {
+            fnv_f32(&mut h, v);
+        }
+        fnv_f32(&mut h, light.ambient_scale);
+        fnv_f32(&mut h, light.exposure);
+        fnv_u64(&mut h, &[u8::from(light.black_background)]);
+        h
+    }
+
     /// Canonical FNV-1a 64-bit hash over all render-affecting lookdev state.
     /// Deliberately excludes `live_auto_preview` so toggling auto-refresh does
     /// not discard an already-current render.
@@ -1097,5 +1195,77 @@ mod tests {
         let json = serde_json::to_string(&rig).expect("lookdev rig serializes");
         let back: StudioLookdevRig = serde_json::from_str(&json).expect("lookdev rig deserializes");
         assert_eq!(back, rig);
+    }
+
+    #[test]
+    fn camera_and_lighting_overrides_normalize_all_five_presets_and_hash_wired_only() {
+        let mut rig = StudioLookdevRig::default();
+        let mut seen_hashes = std::collections::BTreeSet::new();
+        for preset in StudioLightRigPreset::ALL {
+            rig.set_light_preset(preset);
+            let light = rig.to_lighting_override();
+            assert!(light.exposure.is_finite() && light.exposure > 0.0);
+            assert!(light.ambient_scale.is_finite() && light.ambient_scale >= 0.0);
+            for (label, dir, intensity, color) in [
+                ("key", light.key_direction, light.key_intensity, light.key_color),
+                ("fill", light.fill_direction, light.fill_intensity, light.fill_color),
+                ("rim", light.rim_direction, light.rim_intensity, light.rim_color),
+            ] {
+                let v = Vec3::from_array(dir);
+                assert!(v.is_finite(), "{preset:?} {label} dir not finite");
+                assert!(
+                    (v.length() - 1.0).abs() < 1e-5,
+                    "{preset:?} {label} dir length {} != 1",
+                    v.length()
+                );
+                assert!(
+                    intensity.is_finite() && intensity >= 0.0,
+                    "{preset:?} {label} intensity invalid"
+                );
+                for c in color {
+                    assert!(
+                        c.is_finite() && (0.0..=1.0).contains(&c),
+                        "{preset:?} {label} color {c} out of range"
+                    );
+                }
+            }
+            assert!(
+                seen_hashes.insert(rig.camera_and_lighting_hash()),
+                "{preset:?} must produce a distinct wired camera+lighting hash"
+            );
+        }
+        assert_eq!(seen_hashes.len(), 5);
+
+        rig.set_lens_preset(StudioLensPreset::Wide35mm);
+        let cam_35 = rig.to_camera_override();
+        let h_35 = rig.camera_and_lighting_hash();
+        rig.set_lens_preset(StudioLensPreset::Telephoto135mm);
+        let cam_135 = rig.to_camera_override();
+        let h_135 = rig.camera_and_lighting_hash();
+        assert!((cam_35.fov_y_deg - StudioLensPreset::Wide35mm.vfov_deg()).abs() < 1e-4);
+        assert!((cam_135.fov_y_deg - StudioLensPreset::Telephoto135mm.vfov_deg()).abs() < 1e-4);
+        assert!(cam_35.fov_y_deg > cam_135.fov_y_deg + 20.0);
+        assert_eq!(cam_35.target_y_bias, 0.0);
+        assert_ne!(h_35, h_135);
+
+        // Toggling live_auto_preview or changing unwired f_stop/framing must not change wired hash.
+        rig.live_auto_preview = false;
+        rig.f_stop = 8.0;
+        rig.framing = PortraitFraming::FullBody;
+        rig.compare_mode = CompareViewMode::SplitScanClay;
+        assert_eq!(rig.camera_and_lighting_hash(), h_135);
+
+        // Orbit & light slider edits must change wired hash.
+        rig.yaw_deg = 25.0;
+        let h_yaw = rig.camera_and_lighting_hash();
+        assert_ne!(h_yaw, h_135);
+        rig.pitch_deg = -10.0;
+        let h_pitch = rig.camera_and_lighting_hash();
+        assert_ne!(h_pitch, h_yaw);
+        rig.zoom = 1.6;
+        let h_zoom = rig.camera_and_lighting_hash();
+        assert_ne!(h_zoom, h_pitch);
+        rig.lights.key.kelvin = 3200.0;
+        assert_ne!(rig.camera_and_lighting_hash(), h_zoom);
     }
 }
