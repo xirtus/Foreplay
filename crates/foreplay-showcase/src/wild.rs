@@ -6,7 +6,7 @@
 //! valleys, rough dirt roads, bike trails, animal trails and ledges to climb.
 
 use crate::cave::file;
-use crate::layout::{cliff_halfwidth, cliff_z, coast_s, Layout, Road, RoadKind};
+use crate::layout::{cliff_halfwidth, cliff_z, Field, Layout, Road, RoadKind};
 use crate::noise::smoothstep;
 use bevy_math::{Vec2, Vec3};
 use foreplay_terrain::landform::{MapConfig, MapPlace, PathKind, RouteStation};
@@ -25,11 +25,12 @@ fn config(seed: u64) -> MapConfig {
 
 /// The island's layout with the grown land in it.
 pub fn layout(seed: u64) -> Layout {
-    let mut lay = Layout::bare();
-    grow(&mut lay, &config(seed)).expect("the island's land");
-    lay.open_mine();
+    let (mut lay, fields) = Layout::bare_with_fields();
+    grow(&mut lay, &config(seed), &fields).expect("the island's land");
+    lay.open_mine(&fields);
     // last, so the land and its ledges don't depend on them
-    lay.build_skatepark();
+    lay.build_skatepark(&fields);
+    drop(fields);
     lay.level_greek_square();
     crate::sea_door::SeaDoor::form(&mut lay);
     let railway = crate::railway::Railway::survey(&lay);
@@ -49,7 +50,7 @@ struct Land {
     lines: Vec<(f32, Vec<Vec3>)>,
 }
 
-fn grow(lay: &mut Layout, config: &MapConfig) -> foreplay_terrain::Result<()> {
+fn grow(lay: &mut Layout, config: &MapConfig, fields: &[Field]) -> foreplay_terrain::Result<()> {
     let t = std::time::Instant::now();
     // tests always grow it
     let path = if cfg!(test) { None } else { file::folder().map(|d| d.join(name(lay, config))) };
@@ -59,7 +60,7 @@ fn grow(lay: &mut Layout, config: &MapConfig) -> foreplay_terrain::Result<()> {
         land
     } else {
         crate::load_log::note("[wild] growing the island's land; later starts read it from a file");
-        let land = cook(lay, config)?;
+        let land = cook(lay, config, fields)?;
         if let Some(Err(e)) = path.map(|p| file::write(&p, NAME, &land.to_bytes())) {
             crate::load_log::note(&format!("[wild] not kept: {e}"));
         }
@@ -79,7 +80,7 @@ fn grow(lay: &mut Layout, config: &MapConfig) -> foreplay_terrain::Result<()> {
             lay.roads.push(Road { pts, width, kind: RoadKind::Dirt, closed: false });
         }
     }
-    lay.paint_forest();
+    lay.paint_forest(fields);
     lay.cliff = crate::cliff::Cliff::build(lay);
     lay.shelves = crate::ledge::grow(lay);
     crate::load_log::note(&format!("[wild] {} trails, {} roads, {} in {:?}", lay.trails.len(), lay.roads.len(), if read { "read" } else { "grown" }, t.elapsed()));
@@ -128,19 +129,19 @@ impl Land {
     }
 }
 
-fn cook(lay: &Layout, config: &MapConfig) -> foreplay_terrain::Result<Land> {
+fn cook(lay: &Layout, config: &MapConfig, fields: &[Field]) -> foreplay_terrain::Result<Land> {
     let (nx, nz) = (lay.height.nx, lay.height.nz);
     let mut config = config.clone();
     let mut away = vec![f32::MAX; nx * nz];
     for (k, d) in away.iter_mut().enumerate() {
         let (i, j) = (k % nx, k / nx);
         let w = lay.height.world(i, j);
-        let built = built(lay, k, w);
+        let built = built(lay, k, w, fields[k].coast);
         if built || crossed(lay, k) {
             *d = 0.0;
         }
         // trails may cross the roads, and go around everything that is built
-        if built && i % 8 == 0 && j % 8 == 0 && coast_s(w.x, w.y) > 0.0 {
+        if built && i % 8 == 0 && j % 8 == 0 && fields[k].coast > 0.0 {
             config.paths.obstacles.push([w.x, w.y, 6.0]);
         }
     }
@@ -195,12 +196,12 @@ fn cook(lay: &Layout, config: &MapConfig) -> foreplay_terrain::Result<Land> {
 }
 
 /// Ground under something that trails go around.
-fn built(lay: &Layout, k: usize, w: Vec2) -> bool {
+fn built(lay: &Layout, k: usize, w: Vec2, coast: f32) -> bool {
     let v2 = |p: Vec3| Vec2::new(p.x, p.z);
     let m = lay.masks.data[k];
     let near = |p: Vec2, r: f32| w.distance_squared(p) < r * r;
     let lake = (w - v2(lay.lake_center)) / Vec2::new(82.0, 50.0);
-    coast_s(w.x, w.y) < 0.03
+    coast < 0.03
         || m[1] > 0.05
         || (lay.clear.data[k] > 0.05 && m[0] <= 0.0 && m[2] <= 0.0)
         || near(v2(lay.town.plaza), lay.town.radius + 14.0)

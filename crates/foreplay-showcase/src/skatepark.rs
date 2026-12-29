@@ -159,7 +159,7 @@ impl Ground {
 
 impl Layout {
     /// Digs the park into the terrain and keeps the plants off it.
-    pub(crate) fn build_skatepark(&mut self) {
+    pub(crate) fn build_skatepark(&mut self, fields: &[crate::layout::Field]) {
         let g = Arc::new(Ground::new(&self.height));
         // Trails and dirt roads end where the grass runs up to the slab.
         let on = |p: &Vec3| g.lip(p.x, p.z).is_some_and(|d| d < SLAB + 1.0);
@@ -193,7 +193,7 @@ impl Layout {
             }
         });
         self.skatepark = Some(g);
-        self.paint_forest();
+        self.paint_forest(fields);
     }
 
     /// The ground to stand on: the terrain, or the concrete of the skate park.

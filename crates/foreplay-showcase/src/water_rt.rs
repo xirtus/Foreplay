@@ -289,7 +289,7 @@ impl WaterRt {
     ) -> Self {
         let sections = meshes.iter().filter(|(_, picked)| !picked.is_empty()).take(3)
             .map(|(m, picked)| ReflectedMesh::new(m, picked, |_| true)).collect();
-        Self::from_sections(device, queue, terrain_pos, terrain_idx, sections)
+        Self::from_sections(device, queue, terrain_pos, terrain_idx, sections, Self::binding_layout(device))
     }
 
     /// Keep every triangle formerly selected by the above-ground filter.
@@ -298,6 +298,7 @@ impl WaterRt {
     pub(crate) fn build_island(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        bgl: wgpu::BindGroupLayout,
         terrain_pos: &[[f32; 3]],
         terrain_idx: &[u32],
         (opaque, key): (&Mesh, Option<u64>),
@@ -307,7 +308,32 @@ impl WaterRt {
         let visible = ReflectedMesh::above_ground(opaque, key, low);
         eprintln!("[render] {} of {} reflected triangles lie in the ground", opaque.triangle_count() - visible.indices.len() / 3, opaque.triangle_count());
         let roads = ReflectedMesh::new(roads, &roads.indices, |_| true);
-        Self::from_sections(device, queue, terrain_pos, terrain_idx, vec![visible, roads])
+        Self::from_sections(device, queue, terrain_pos, terrain_idx, vec![visible, roads], bgl)
+    }
+
+    pub(crate) fn binding_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        let frag = wgpu::ShaderStages::FRAGMENT;
+        let storage = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: frag,
+            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("water rt"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry { binding: 0, visibility: frag, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
+                storage(1),
+                storage(2),
+                storage(3),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: frag,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+            ],
+        })
     }
 
     fn from_sections(
@@ -316,6 +342,7 @@ impl WaterRt {
         terrain_pos: &[[f32; 3]],
         terrain_idx: &[u32],
         mut sections: Vec<ReflectedMesh<'_>>,
+        bgl: wgpu::BindGroupLayout,
     ) -> Self {
         use wgpu::util::DeviceExt;
         sections.retain(|s| !s.indices.is_empty());
@@ -415,28 +442,6 @@ impl WaterRt {
         enc.build_acceleration_structures([&wgpu::BlasBuildEntry { blas: &blas, geometry: wgpu::BlasGeometries::TriangleGeometries(geoms) }], [&tlas]);
         queue.submit(Some(enc.finish()));
 
-        let frag = wgpu::ShaderStages::FRAGMENT;
-        let storage = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: frag,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
-            count: None,
-        };
-        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("water rt"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry { binding: 0, visibility: frag, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
-                storage(1),
-                storage(2),
-                storage(3),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: frag,
-                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
-                    count: None,
-                },
-            ],
-        });
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("water rt"),
             layout: &bgl,

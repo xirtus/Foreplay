@@ -2,16 +2,17 @@
 //! One startup schedule for windowed, embedded, and scripted island games.
 //! Overlap independent work. Do not present until all visible inputs are ready.
 
-use super::{IslandGame, LaunchOptions, PluginGate, Scene, island_game_with_hero, play_scene};
+use super::{IslandGame, LaunchOptions, PluginGate, Scene, island_game_with_hero};
 use crate::material_stream::Materials;
 use crate::play::{hero::StartupHero, world::IslandWorld};
-use crate::render::Renderer;
+use crate::render::{IslandPipelines, Renderer};
 use crate::settings::GraphicsSettings;
 use std::sync::Arc;
 use std::time::Instant;
 
 pub(crate) struct IslandStart {
-    pub(super) scene: Scene,
+    pub(super) layout: crate::layout::Layout,
+    pub(super) near: Option<(bevy_math::Vec3, f32)>,
     hero: Option<StartupHero>,
     materials: Materials,
     graphics: GraphicsSettings,
@@ -31,9 +32,10 @@ impl IslandStart {
         crate::play::wardrobe::choose(graphics.clothes);
         let hero = wants_person(o).then(|| StartupHero::begin(graphics.clothes));
         let materials = Materials::bundled();
-        let scene = play_scene(&o.level);
+        let layout = Scene::level_layout(&o.level);
         Self {
-            scene,
+            layout,
+            near: None,
             hero,
             materials,
             graphics,
@@ -41,46 +43,74 @@ impl IslandStart {
         }
     }
 
-    /// Keep the device and queue on their calling thread. The renderer takes
-    /// ownership of uploaded buffers while gameplay retains the exact layout.
+    /// The window owns adapter selection. Build GPU pipelines against the
+    /// exact same layout and cave data that the scene workers consume.
     pub(crate) fn finish(
         self,
         o: &LaunchOptions,
         surface_device: Option<(wgpu::Device, wgpu::Queue)>,
     ) -> Result<(Renderer, PluginGate<IslandGame>), String> {
         let Self {
-            scene,
+            layout,
+            near,
             hero,
             materials,
             graphics,
             began,
         } = self;
-        let scene_ms = began.elapsed().as_secs_f64() * 1000.;
-        let (renderer, colliders) = std::thread::scope(|s| {
-            let world = std::thread::Builder::new()
-                .name("island-collision".into())
+        let (device, queue) = match surface_device {
+            Some(pair) => pair,
+            None => Renderer::offscreen_device()?,
+        };
+        let materials = Materials::for_layout(&layout, Some(materials));
+        let (assets, prepared) = std::thread::scope(|s| {
+            let shaders = std::thread::Builder::new()
+                .name("island-pipelines".into())
                 .stack_size(8 << 20)
-                .spawn_scoped(s, || {
-                    // Same OnceLocks that IslandGame uses, including prop
-                    // bounds from the complete post-extraction instance list.
-                    IslandWorld::register_props(&scene.content.instanced);
-                    IslandWorld::new(&scene.layout).collider_counts()
-                })
-                .map_err(|e| format!("collision preparation: {e}"))?;
-            let renderer = match surface_device {
-                Some((device, queue)) => {
-                    Renderer::try_with_stream(device, queue, &scene, graphics, Some(materials))
-                }
-                None => Renderer::new_with_stream(&scene, graphics, Some(materials)),
-            }?;
+                .spawn_scoped(s, || IslandPipelines::compile(&device, &queue, &layout))
+                .map_err(|e| format!("pipeline worker: {e}"))?;
+            let assets = Scene::assets(&o.level, &layout);
             Ok::<_, String>((
-                renderer,
-                world.join().map_err(|_| "collision preparation failed")?,
+                assets,
+                shaders.join().map_err(|_| "pipeline preparation failed")?,
             ))
         })?;
-        let renderer_ms = began.elapsed().as_secs_f64() * 1000.;
-        let (scene, released) = release_uploads(scene);
-        let game = island_game_with_hero(scene, o, hero);
+        let mut scene = assets.with_layout(layout);
+        crate::play::flora::extract(&mut scene);
+        if let Some((at, radius)) = near {
+            scene = scene.within(at, radius);
+        }
+
+        // Register from the full post-extraction instance set before the
+        // game observes it. No GPU draw buffers are needed in the simulation.
+        IslandWorld::register_props(&scene.content.instanced);
+        let released = upload_bytes(&scene);
+        let upload = scene.take_upload();
+        let scene = Arc::new(scene);
+        let scene_ms = began.elapsed().as_secs_f64() * 1000.;
+        let (game, (renderer, renderer_ms)) = std::thread::scope(|s| {
+            let ground = &scene.layout;
+            let gpu = std::thread::Builder::new()
+                .name("island-upload".into())
+                .stack_size(8 << 20)
+                .spawn_scoped(s, move || {
+                    let renderer = Renderer::try_with_stream(
+                        device,
+                        queue,
+                        upload.draw_inputs(ground),
+                        graphics,
+                        materials,
+                        prepared,
+                    )?;
+                    drop(upload);
+                    Ok::<_, String>((renderer, began.elapsed().as_secs_f64() * 1000.))
+                })
+                .map_err(|e| format!("upload worker: {e}"))?;
+            // Keep game creation, audio and the event loop on the caller.
+            let game = island_game_with_hero(scene.clone(), o, hero);
+            Ok::<_, String>((game, gpu.join().map_err(|_| "island GPU upload failed")??))
+        })?;
+        let colliders = IslandWorld::new(&scene.layout).collider_counts();
         eprintln!(
             "{}",
             serde_json::json!({
@@ -97,7 +127,7 @@ impl IslandStart {
 /// CPU copies of the static triangles, instance prototypes and textures
 /// serve only the upload, grass/lighting pass and collider construction.
 /// Never strip caller-owned scenes used for inspection or additional views.
-fn release_uploads(mut scene: Scene) -> (Arc<Scene>, usize) {
+fn upload_bytes(scene: &Scene) -> usize {
     let bytes = |m: &crate::mesh::Mesh| {
         std::mem::size_of_val(m.vertices.as_slice()) + std::mem::size_of_val(m.indices.as_slice())
     };
@@ -110,11 +140,7 @@ fn release_uploads(mut scene: Scene) -> (Arc<Scene>, usize) {
         released += bytes(&set.mesh) + std::mem::size_of_val(set.instances.as_slice());
         released += set.far.iter().map(|(_, m)| bytes(m)).sum::<usize>();
     }
-    scene.content = Default::default();
-    scene.roads = Default::default();
-    scene.inland_water = Default::default();
-    scene.atlas = Default::default();
-    (Arc::new(scene), released)
+    released
 }
 
 #[cfg(test)]

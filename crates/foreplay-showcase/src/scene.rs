@@ -26,6 +26,52 @@ pub struct Scene {
     pub atlas: image::RgbaImage,
 }
 
+pub(crate) struct IslandAssets {
+    content: Content,
+    roads: Mesh,
+    inland_water: Mesh,
+    atlas: image::RgbaImage,
+}
+
+/// Static draw inputs, valid until the renderer takes ownership of GPU
+/// resources. A borrowed scene and a one-shot upload share this interface.
+pub(crate) struct DrawInputs<'a> {
+    pub layout: &'a Layout,
+    pub content: &'a Content,
+    pub roads: &'a Mesh,
+    pub inland_water: &'a Mesh,
+    pub atlas: &'a image::RgbaImage,
+}
+
+impl Scene {
+    pub(crate) fn draw_inputs(&self) -> DrawInputs<'_> {
+        let Self { layout, content, roads, inland_water, atlas } = self;
+        DrawInputs { layout, content, roads, inland_water, atlas }
+    }
+
+    pub(crate) fn take_upload(&mut self) -> IslandAssets {
+        use std::mem::take;
+        IslandAssets {
+            content: take(&mut self.content),
+            roads: take(&mut self.roads),
+            inland_water: take(&mut self.inland_water),
+            atlas: take(&mut self.atlas),
+        }
+    }
+}
+
+impl IslandAssets {
+    pub(crate) fn draw_inputs<'a>(&'a self, layout: &'a Layout) -> DrawInputs<'a> {
+        let Self { content, roads, inland_water, atlas } = self;
+        DrawInputs { layout, content, roads, inland_water, atlas }
+    }
+
+    pub(crate) fn with_layout(self, layout: Layout) -> Scene {
+        let Self { content, roads, inland_water, atlas } = self;
+        Scene { layout, content, roads, inland_water, atlas }
+    }
+}
+
 impl Scene {
     /// The same TerrainForge island as a new sandbox.
     pub fn build() -> Self {
@@ -34,12 +80,21 @@ impl Scene {
 
     /// One of [`crate::launch::LEVELS`].
     pub fn build_level(level: &str) -> Self {
+        let layout = Self::level_layout(level);
+        Self::assets(level, &layout).with_layout(layout)
+    }
+
+    pub(crate) fn level_layout(level: &str) -> Layout {
         let t = std::time::Instant::now();
         let layout = crate::launch::level_layout(level);
         crate::load_log::note(&format!("[scene] layout {:?}", t.elapsed()));
+        layout
+    }
+
+    pub(crate) fn assets(level: &str, layout: &Layout) -> IslandAssets {
         let t = std::time::Instant::now();
         let mut pieces = assembly::Assembly::default();
-        let city = city::City::new(level, &layout);
+        let city = city::City::new(level, layout);
         crate::light_book::open();
         // the parts know nothing of each other; plain threads, as some wait for a lock while others
         // share their work out
@@ -47,9 +102,8 @@ impl Scene {
         let parts: [(&str, Part); 4] = [("town", crate::town::build), ("harbour", crate::harbor::build_for_scene), ("marine", crate::marine::build), ("vegetation", crate::vegetation::build)];
         std::thread::scope(|s| {
             let part = |name: &str| std::thread::Builder::new().name(name.into()).stack_size(8 << 20);
-            let caves = part("caves").spawn_scoped(s, || crate::cave::IslandCave::all(&layout)).expect("a thread");
+            let caves = part("caves").spawn_scoped(s, || crate::cave::IslandCave::all(layout)).expect("a thread");
             let made = parts.map(|(name, make)| {
-                let layout = &layout;
                 let city = city.as_ref();
                 let run = move || {
                     let made = match city {
@@ -75,16 +129,16 @@ impl Scene {
         let ((atlas, roads, inland_water), (cliff, railway)) = crate::workers::both(
             || {
                 let atlas = crate::vegetation::foliage_atlas();
-                let mut roads = crate::road::mesh(&layout);
-                roads.append(&crate::road::dirt_mesh(&layout), bevy_math::Mat4::IDENTITY);
-                (atlas, roads, build_inland_water(&layout))
+                let mut roads = crate::road::mesh(layout);
+                roads.append(&crate::road::dirt_mesh(layout), bevy_math::Mat4::IDENTITY);
+                (atlas, roads, build_inland_water(layout))
             },
             || crate::workers::both(
-                || layout.cliff.mesh(&layout),
+                || layout.cliff.mesh(layout),
                 || {
-                    let railway = || crate::railway::build(&layout);
+                    let railway = || crate::railway::build(layout);
                     match &city {
-                        Some(city) => city.content("railway", &layout, railway),
+                        Some(city) => city.content("railway", layout, railway),
                         None => railway(),
                     }
                 },
@@ -94,17 +148,17 @@ impl Scene {
         crate::riviera::release_unused();
         pieces.solid(cliff);
         pieces.solid(crate::ledge::mesh(&layout.shelves));
-        pieces.solid(crate::skatepark::mesh(&layout));
+        pieces.solid(crate::skatepark::mesh(layout));
         for [opaque, glass] in layout.rinks().map(crate::rink::mesh) {
             pieces.push(Content { opaque, glass, ..Content::default() });
         }
         pieces.cascade(&layout.cascade.mesh);
-        for &which in crate::cave::Which::all(&layout) {
-            let cave = crate::cave::IslandCave::get(&layout, which);
-            pieces.solid(cave.mesh(&layout, which));
+        for &which in crate::cave::Which::all(layout) {
+            let cave = crate::cave::IslandCave::get(layout, which);
+            pieces.solid(cave.mesh(layout, which));
             pieces.solid(cave.lanterns());
         }
-        crate::railway::clear(&layout, &mut pieces.instanced);
+        crate::railway::clear(layout, &mut pieces.instanced);
         pieces.push(railway);
         let merging = std::time::Instant::now();
         let content = pieces.finish();
@@ -118,7 +172,7 @@ impl Scene {
             content.instanced.len(),
             inst
         ));
-        Self { layout, content, roads, inland_water, atlas }
+        IslandAssets { content, roads, inland_water, atlas }
     }
 
     /// Only what stands within `r` metres of `at`; the land stays, and with it its roads and the

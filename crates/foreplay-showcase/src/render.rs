@@ -178,7 +178,7 @@ pub const WRINKLED: usize = 4;
 /// Light points from every emissive (`mat::EMISSIVE`) vertex cluster of the
 /// static scene and the instanced props (street lamps, wall lanterns, the
 /// harbour lamp posts, the lighthouse): `[x, y, z, strength]`.
-fn alive_lamp_lights(scene: &Scene) -> Vec<[f32; 4]> {
+fn alive_lamp_lights(scene: &crate::scene::DrawInputs<'_>) -> Vec<[f32; 4]> {
     use std::collections::BTreeMap;
     let mut cells: BTreeMap<(i32, i32, i32), (Vec3, f32, f32)> = BTreeMap::new();
     let mut add = |p: Vec3, c: [f32; 4]| {
@@ -1328,12 +1328,20 @@ fn atlas_mips(img: &image::RgbaImage) -> Vec<image::RgbaImage> {
     out
 }
 
+mod pipelines;
+pub(crate) use pipelines::IslandPipelines;
+
 impl Renderer {
     pub fn new(scene: &Scene) -> Result<Self, String> {
         Self::new_with_graphics(scene, Default::default())
     }
 
     pub(crate) fn new_with_graphics(scene: &Scene, graphics: crate::settings::GraphicsSettings) -> Result<Self, String> {
+        let (device, queue) = Self::offscreen_device()?;
+        Self::try_with_device(device, queue, scene, graphics)
+    }
+
+    pub(crate) fn offscreen_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -1343,8 +1351,7 @@ impl Renderer {
         }))
         .map_err(|e| format!("adapter: {e:?}"))?;
         eprintln!("[render] adapter: {:?}", adapter.get_info().name);
-        let (device, queue) = Self::request_device(&adapter)?;
-        Self::try_with_device(device, queue, scene, graphics)
+        Self::request_device(&adapter)
     }
 
     /// Open a device on `adapter` with the limits the island needs (large
@@ -1408,15 +1415,27 @@ impl Renderer {
     }
 
     pub(crate) fn try_with_device(device: wgpu::Device, queue: wgpu::Queue, scene: &Scene, graphics: crate::settings::GraphicsSettings) -> Result<Self, String> {
-        let lay = &scene.layout;
-        crate::load_log::note("[render] device open");
+        let materials = crate::material_stream::Materials::for_layout(&scene.layout, None);
+        let prepared = IslandPipelines::compile(&device, &queue, &scene.layout);
+        Self::try_with_stream(device, queue, scene.draw_inputs(), graphics, materials, prepared)
+    }
+
+    pub(crate) fn try_with_stream(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        scene: crate::scene::DrawInputs<'_>,
+        graphics: crate::settings::GraphicsSettings,
+        materials: crate::material_stream::Materials,
+        prepared: IslandPipelines,
+    ) -> Result<Self, String> {
+        let lay = scene.layout;
         // ---- textures
         let hdims = (lay.height.nx as u32, lay.height.nz as u32);
         let over_water = lay.over_water();
         // ground cover for the per-blade grass (and the terrain / far cards that blend with it)
         let terrain_geometry = lay.height.geometry();
         let opaque_key = static_clusters::mesh_key(&scene.content.opaque);
-        let grass_field = (terrain_geometry[2] == crate::layout::CELL && std::env::var("GRASS_OFF").is_err()).then(|| crate::grassfield::GrassField::build(lay, &scene.content.opaque, &over_water));
+        let grass_field = prepared.blades.as_ref().map(|_| crate::grassfield::GrassField::cached(lay, &scene.content.opaque, &over_water, opaque_key));
         let height_cover: Vec<[u32; 4]> = lay.height.data.iter().enumerate().map(|(k, h)| [h.to_bits(), grass_field.as_ref().map_or(0, |f| f.cover[k]), over_water[k].to_bits(), 0]).collect();
         let height_tex = device.create_texture_with_data(
             &queue,
@@ -1433,6 +1452,7 @@ impl Renderer {
             wgpu::util::TextureDataOrder::LayerMajor,
             bytemuck::cast_slice(&height_cover),
         );
+        drop((height_cover, over_water));
         let mask_bytes: Vec<u8> = lay.masks.data.iter().flat_map(|m| m.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)).collect();
         let masks_tex = device.create_texture_with_data(
             &queue,
@@ -1449,7 +1469,8 @@ impl Renderer {
             wgpu::util::TextureDataOrder::LayerMajor,
             &mask_bytes,
         );
-        let mips = atlas_mips(&scene.atlas);
+        drop(mask_bytes);
+        let mips = atlas_mips(scene.atlas);
         let mut atlas_bytes = Vec::new();
         for m in &mips {
             atlas_bytes.extend_from_slice(m.as_raw());
@@ -1469,51 +1490,9 @@ impl Renderer {
             wgpu::util::TextureDataOrder::MipMajor,
             &atlas_bytes,
         );
-        // photoscan rock texture arrays (albedo sRGB + normal/rough/AO), full mips
-        let rock = match lay.fitted_rock.as_deref() {
-            Some(dir) => crate::rocktex::build_from_fit(dir)?,
-            None => crate::rocktex::build(),
-        };
-        let rock_array = |layers: &[image::RgbaImage], srgb: bool, label: &str| {
-            let size = layers[0].width();
-            let mut bytes = Vec::new();
-            let mut levels = 0;
-            for l in layers {
-                let m = crate::rocktex::mips(l, srgb);
-                levels = m.len() as u32;
-                for lv in &m {
-                    bytes.extend_from_slice(lv.as_raw());
-                }
-            }
-            device.create_texture_with_data(
-                &queue,
-                &wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers.len() as u32 },
-                    mip_level_count: levels,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: if srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                },
-                wgpu::util::TextureDataOrder::LayerMajor,
-                &bytes,
-            )
-        };
-        let rock_alb_tex = rock_array(&rock.albedo, true, "rock albedo");
-        let rock_dat_tex = rock_array(&rock.data, false, "rock data");
-        // land textures: painted lawn, sand, bark scan (groundtex.rs)
-        let mut ground = crate::groundtex::build();
-        if let Some(dir) = lay.film_materials.as_deref() {
-            crate::groundtex::append_film_materials(&mut ground, dir)?;
-        }
-        let ground_alb_tex = rock_array(&ground.albedo, true, "ground albedo");
-        let ground_dat_tex = rock_array(&ground.data, false, "ground data");
-        // house walls: lime plaster, rubble and brick under it (walltex.rs)
-        let wall = crate::walltex::build();
-        let wall_alb_tex = rock_array(&wall.albedo, true, "wall albedo");
-        let wall_dat_tex = rock_array(&wall.data, false, "wall data");
+        drop((atlas_bytes, mips));
+        let [[rock_alb_tex, rock_dat_tex], [ground_alb_tex, ground_dat_tex], [wall_alb_tex, wall_dat_tex]]
+            = materials.upload(&device, &queue)?;
         let array_view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let sampler_repeat = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -1566,222 +1545,19 @@ impl Renderer {
         });
 
         crate::load_log::note("[render] textures ready");
-        // ---- bind group layouts
-        use wgpu::{BindGroupLayoutEntry as E, BindingType as B, ShaderStages as S};
-        let tex = |binding: u32, filterable: bool| E {
-            binding,
-            visibility: S::VERTEX_FRAGMENT,
-            ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
-            count: None,
-        };
-        let dtex_array = |binding: u32| E {
-            binding,
-            visibility: S::VERTEX_FRAGMENT,
-            ty: B::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
-            count: None,
-        };
-        let dtex = |binding: u32| E {
-            binding,
-            visibility: S::VERTEX_FRAGMENT,
-            ty: B::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
-            count: None,
-        };
-        let tex_array = |binding: u32| E {
-            binding,
-            visibility: S::FRAGMENT,
-            ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
-            count: None,
-        };
-        let samp = |binding: u32, t: wgpu::SamplerBindingType| E { binding, visibility: S::VERTEX_FRAGMENT, ty: B::Sampler(t), count: None };
-        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("main bgl"),
-            entries: &[
-                E { binding: 0, visibility: S::VERTEX_FRAGMENT, ty: B::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                E { binding: 1, visibility: S::VERTEX_FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                tex(2, true),
-                tex(3, true),
-                samp(4, wgpu::SamplerBindingType::Filtering),
-                dtex_array(5),
-                samp(6, wgpu::SamplerBindingType::Comparison),
-                tex(7, true),
-                dtex(8),
-                samp(9, wgpu::SamplerBindingType::Filtering),
-                tex_array(10),
-                tex_array(11),
-                samp(12, wgpu::SamplerBindingType::Filtering),
-                tex_array(13),
-                tex_array(14),
-                tex_array(15),
-                tex_array(16),
-                // [alive] GroundDeformField cells (footprints, ruts, skid marks) as a
-                // storage buffer: the fragment stage is at its 16 sampled-texture limit
-                E { binding: 17, visibility: S::FRAGMENT, ty: B::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-            ],
-        });
-        let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("post bgl"),
-            entries: &[tex(0, true), dtex(1), tex(2, true), dtex(3)],
-        });
-        let globals = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("globals"),
-            size: std::mem::size_of::<Globals>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let globals_near = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("globals near cascade"),
-            size: std::mem::size_of::<Globals>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        // ---- pipelines
-        let scene_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scene"), source: wgpu::ShaderSource::Wgsl(shader_src("scene", lay).into()) });
-        let water_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water"), source: wgpu::ShaderSource::Wgsl(shader_src("water", lay).into()) });
-        let post_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(shader_src("post", lay).into()) });
-        let pl_main = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
-        let sea_ocean = ocean::SeaOcean::new(&device, &queue, lay);
-        let pl_water = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl)], immediate_size: 0 });
-        let pl_post = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl), Some(&post_bgl)], immediate_size: 0 });
-
-        let depth_rev = |write: bool| wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(write),
-            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-            stencil: Default::default(),
-            bias: Default::default(),
-        };
-        let depth_shadow = wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
-            stencil: Default::default(),
-            bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
-        };
-        let prim = wgpu::PrimitiveState { cull_mode: None, ..Default::default() };
-        let blend_alpha = wgpu::BlendState {
-            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
-            alpha: wgpu::BlendComponent::OVER,
-        };
-        #[allow(clippy::too_many_arguments)]
-        let mk_with = |constants: &[(&str, f64)],
-                  label: &str,
-                  layout: &wgpu::PipelineLayout,
-                  module: &wgpu::ShaderModule,
-                  vs: &str,
-                  fs: Option<&str>,
-                  buffers: &[Option<wgpu::VertexBufferLayout>],
-                  format: Option<wgpu::TextureFormat>,
-                  blend: Option<wgpu::BlendState>,
-                  depth: Option<wgpu::DepthStencilState>| {
-            let targets = [format.map(|f| wgpu::ColorTargetState { format: f, blend, write_mask: wgpu::ColorWrites::ALL })];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(layout),
-                vertex: wgpu::VertexState { module, entry_point: Some(vs), buffers, compilation_options: Default::default() },
-                fragment: fs.map(|fs| wgpu::FragmentState {
-                    module,
-                    entry_point: Some(fs),
-                    targets: if format.is_some() { &targets } else { &[] },
-                    compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
-                }),
-                primitive: prim,
-                depth_stencil: depth,
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let mk = |label: &str,
-                  layout: &wgpu::PipelineLayout,
-                  module: &wgpu::ShaderModule,
-                  vs: &str,
-                  fs: Option<&str>,
-                  buffers: &[Option<wgpu::VertexBufferLayout>],
-                  format: Option<wgpu::TextureFormat>,
-                  blend: Option<wgpu::BlendState>,
-                  depth: Option<wgpu::DepthStencilState>| mk_with(&[], label, layout, module, vs, fs, buffers, format, blend, depth);
-        let tlay = wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Vertex, attributes: &TERRAIN_ATTRS };
-        let sky_depth = wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::Always),
-            stencil: Default::default(),
-            bias: Default::default(),
-        };
-        let p_sky = mk("sky", &pl_main, &scene_mod, "vs_fullscreen", Some("fs_sky"), &[], Some(HDR), None, Some(sky_depth.clone()));
-        // reverse Z: 0 is where nothing was drawn, and where vs_fullscreen puts its triangle
-        let sky_last = wgpu::DepthStencilState { depth_compare: Some(wgpu::CompareFunction::Equal), ..sky_depth };
-        let p_sky_last = mk("sky last", &pl_main, &scene_mod, "vs_fullscreen", Some("fs_sky"), &[], Some(HDR), None, Some(sky_last));
-        let p_terrain_depth = mk("terrain depth", &pl_main, &scene_mod, "vs_terrain", None, &[Some(tlay.clone())], None, None, Some(depth_rev(true)));
-        let p_terrain = mk("terrain", &pl_main, &scene_mod, "vs_terrain", Some("fs_terrain"), &[Some(tlay.clone())], Some(HDR), None, Some(depth_rev(true)));
-        let p_terrain_shadow = mk("terrain shadow", &pl_main, &scene_mod, "vs_terrain_shadow", None, &[Some(tlay)], None, None, Some(depth_shadow.clone()));
-        let p_object = mk("object", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
-        let p_object_solid = mk_with(&[("CUTOUT", 0.0)], "object solid", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
-        // leaves and grass first draw their depth, then only what is seen is shaded
-        let seen_only = wgpu::DepthStencilState { depth_compare: Some(wgpu::CompareFunction::Equal), ..depth_rev(false) };
-        let p_cutout_z = {
-            let buffers = [Some(vlayout()), Some(ilayout())];
-            [
-                mk("cutout depth", &pl_main, &scene_mod, "vs_object", Some("fs_cutout_depth"), &buffers, None, None, Some(depth_rev(true))),
-                mk_with(&[("CUTOUT", 0.0)], "cutout seen", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &buffers, Some(HDR), None, Some(seen_only.clone())),
-            ]
-        };
-        let p_leaf_depth = mk("leaf depth", &pl_main, &scene_mod, "vs_object", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_rev(true)));
-        let p_object_shadow = mk("object shadow", &pl_main, &scene_mod, "vs_object_shadow", Some("fs_object_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
-        let p_object_shadow_solid = mk("object shadow solid", &pl_main, &scene_mod, "vs_object_shadow", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
-        let shade_layout = wgpu::VertexBufferLayout { array_stride: 16, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x4] };
-        let p_shade = mk("shade", &pl_main, &scene_mod, "vs_shade", None, &[Some(shade_layout)], None, None, Some(depth_shadow.clone()));
-        let curl_layout = wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x3] };
-        let part = |dst_factor| wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor, operation: wgpu::BlendOperation::Add };
-        let blend_over = wgpu::BlendState { color: part(wgpu::BlendFactor::OneMinusSrcAlpha), alpha: part(wgpu::BlendFactor::One) };
-        let p_curl_spray = mk("curl spray", &pl_water, &water_mod, "vs_spray", Some("fs_spray"), &[], Some(HDR), Some(blend_over), Some(depth_rev(false)));
-        let p_glass = mk("glass", &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
-        let p_medium = mk("medium", &pl_post, &post_mod, "vs_post", Some("fs_medium"), &[], Some(HDR), None, None);
-        let p_ao = mk("gtao contact", &pl_post, &post_mod, "vs_post", Some("fs_ao"), &[], Some(HDR), None, None);
-        let p_bright = mk("bright", &pl_post, &post_mod, "vs_post", Some("fs_bright"), &[], Some(HDR), None, None);
-        let p_blur_h = mk("blur h", &pl_post, &post_mod, "vs_post", Some("fs_blur_h"), &[], Some(HDR), None, None);
-        let p_blur_v = mk("blur v", &pl_post, &post_mod, "vs_post", Some("fs_blur_v"), &[], Some(HDR), None, None);
-        let p_final = mk("final", &pl_post, &post_mod, "vs_post", Some("fs_final"), &[], Some(OUT), None, None);
-        // imported textured models: group 1 = albedo, normal, metal-rough, sampler
-        let tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("textured bgl"),
-            entries: &[
-                E { binding: 0, visibility: S::FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                E { binding: 1, visibility: S::FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                E { binding: 2, visibility: S::FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                E { binding: 3, visibility: S::FRAGMENT, ty: B::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
-            ],
-        });
-        let tex_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("textured"), source: wgpu::ShaderSource::Wgsl(shader_src("textured", lay).into()) });
-        let pl_tex = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("textured"), bind_group_layouts: &[Some(&bgl), Some(&tex_bgl)], immediate_size: 0 });
-        let glass_part = |part: f64, label: &str| mk_with(&[("GLASS_PART", part)], label, &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
-        let p_glass_under = glass_part(1.0, "glass under the sea");
-        let p_glass_over = glass_part(2.0, "glass over the sea");
-        let p_tex = mk("textured", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
-        let p_tex_shadow = mk("textured shadow", &pl_tex, &tex_mod, "vs_textured_shadow", Some("fs_textured_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
-        let p_tex_blend = mk("textured blend", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured_blend"), &[Some(vlayout()), Some(ilayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
-        // per-blade ground foliage (mst_ground_system scatter, GPU cull + indirect draws)
-        let grass = grass_field.and_then(|field| {
-            use foreplay_render::mst_ground_system::{GroundFoliageScatterGpu, GroundFoliageSpecies as Sp, GroundFoliageVertex};
-            let mut gpu = match GroundFoliageScatterGpu::with_capacity(&device, crate::grassfield::CAPACITY) {
-                Ok(g) => g,
-                Err(e) => {
-                    eprintln!("[render] ground foliage unavailable ({e:?})");
-                    return None;
-                }
-            };
-            for (sp, m) in [(Sp::GrassPatch, crate::grassfield::grass_tuft()), (Sp::ForestFernDebris, crate::grassfield::fern()), (Sp::Wildflower, crate::grassfield::wildflower()), (Sp::PebbleCluster, crate::grassfield::pebbles())] {
-                gpu.upload_species_mesh_lods(&device, &queue, sp, &m.vertices, &m.indices, m.lods);
-            }
-            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("grass"), bind_group_layouts: &[Some(&bgl), Some(gpu.frame_bind_group_layout()), Some(gpu.species_bind_group_layout())], immediate_size: 0 });
-            let pipeline = mk("grass", &pl, &scene_mod, "vs_grass", Some("fs_grass"), &[Some(GroundFoliageVertex::LAYOUT)], Some(HDR), None, Some(depth_rev(true)));
-            let blades = [Some(GroundFoliageVertex::LAYOUT)];
-            let seen = [
-                mk("grass depth", &pl, &scene_mod, "vs_grass", None, &blades, None, None, Some(depth_rev(true))),
-                mk("grass seen", &pl, &scene_mod, "vs_grass", Some("fs_grass"), &blades, Some(HDR), None, Some(seen_only.clone())),
-            ];
-            Some(GrassPass { gpu, field, stream: crate::grassfield::GrassStream::new(), pipeline, seen, resident: [0; 4] })
+        let IslandPipelines {
+            bgl, post_bgl, tex_bgl, globals, globals_near,
+            scene_mod, post_mod, pl_post, sea_ocean, blades,
+            rt_layout, p_sky, p_sky_last, p_terrain_depth, p_terrain,
+            p_terrain_shadow, p_object, p_object_solid, p_cutout_z, p_leaf_depth,
+            p_object_shadow, p_object_shadow_solid, p_shade, p_curl_spray, p_glass,
+            p_medium, p_ao, p_bright, p_blur_h, p_blur_v,
+            p_final, p_glass_under, p_glass_over, p_tex, p_tex_shadow,
+            p_tex_blend, p_water, p_curl, p_sea,
+        } = prepared;
+        let grass = blades.zip(grass_field).map(|(b, field)| GrassPass {
+            gpu: b.gpu, field, stream: crate::grassfield::GrassStream::new(),
+            pipeline: b.pipeline, seen: b.seen, resident: [0; 4],
         });
         let tiny = |label: &str, px: [u8; 4]| {
             device
@@ -1814,7 +1590,6 @@ impl Renderer {
             ..Default::default()
         });
 
-        crate::load_log::note("[render] pipelines ready");
         // ---- geometry
         let step = if terrain_geometry[2] == crate::layout::CELL { 2 } else { 1 };
         let nx = (lay.height.nx - 1) / step + 1;
@@ -1865,7 +1640,7 @@ impl Renderer {
         });
         let opaque = densified.as_ref().unwrap_or(&scene.content.opaque);
         let geographic_roads = (terrain_geometry[2] > crate::layout::CELL && scene.roads.triangle_count() > 0)
-            .then(|| StaticClusters::build(&scene.roads, static_clusters::mesh_key(&scene.roads), true, "island-bounds-roads-"));
+            .then(|| StaticClusters::build(scene.roads, static_clusters::mesh_key(scene.roads), true, "island-bounds-roads-"));
         let mut visbuf = if visbuf::requested() {
             let indexed = device.features().contains(visbuf::INDEXED_FEATURES).then(|| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("visbuf indexed"), source: wgpu::ShaderSource::Wgsl(shader_src("visbuf_indexed", lay).into()) }));
             visbuf::VisbufStatic::new(&device, opaque, &bgl, &scene_mod, indexed.as_ref(), HDR, DEPTH)
@@ -1880,36 +1655,20 @@ impl Renderer {
         let upload = static_upload_usage(&device);
         let shared_geometry = upload.contains(wgpu::BufferUsages::MAP_WRITE);
         let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_with_usage };
-        let statics = vec![upload_statics(&device, plain, "opaque", upload), upload_with_usage(&device, &scene.roads, "roads", upload)];
+        let statics = vec![upload_statics(&device, plain, "opaque", upload), upload_with_usage(&device, scene.roads, "roads", upload)];
         if !shared_geometry { settle(&device, &queue); }
         let plain_key = if std::ptr::eq(plain, &scene.content.opaque) { opaque_key } else { static_clusters::mesh_key(plain) };
         let rough_key = if std::ptr::eq(rough, plain) { plain_key } else { static_clusters::mesh_key(rough) };
         let static_clusters = StaticClusters::build(plain, plain_key, visbuf.is_none(), "island-bounds-main-");
         let wide_statics = simpler.as_ref().map(|s| (upload_statics(&device, &s.1, "opaque, wide shadows", upload), StaticClusters::build(&s.1, rough_key, false, "island-bounds-wide-")));
-        // ray-traced water reflections when the GPU has ray queries (FP_RT=0 turns them off)
-        // Build only the pipelines the adapter uses. On RT devices compile
-        // them while the GPU builds the acceleration structures, then wait
-        // for the uploads before allocating the next geometry batch.
-        let water_pipelines = |pl: &wgpu::PipelineLayout, module: &wgpu::ShaderModule| {
-            let water = mk("water", pl, module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
-            let curl = mk("curl", pl, module, "vs_breaker", Some("fs_breaker"), &[Some(curl_layout)], Some(HDR), None, Some(depth_rev(true)));
-            let sea = mk_with(&[("INLAND", 0.0)], "sea", pl, module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
-            (water, curl, sea)
-        };
-        let (water_rt, (p_water, p_curl, p_sea)) = if crate::water_rt::supported(&device) && crate::water_rt::wanted() {
+        let water_rt = rt_layout.map(|rt_layout| {
             let t0 = std::time::Instant::now();
             let visibility_key = rough_key.map(|k| ground.visibility_key(k));
-            let rt = crate::water_rt::WaterRt::build_island(&device, &queue, &tv, &ti, (rough, visibility_key), &scene.roads, |x, z| ground.low(x, z));
-            let src = crate::water_rt::patch_water_src(&shader_src("water", lay)).expect("water.wgsl ray-query hook");
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water rt"), source: wgpu::ShaderSource::Wgsl(src.into()) });
-            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water rt"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl), Some(&rt.bgl)], immediate_size: 0 });
-            let pipelines = water_pipelines(&pl, &module);
+            let rt = crate::water_rt::WaterRt::build_island(&device, &queue, rt_layout, &tv, &ti, (rough, visibility_key), scene.roads, |x, z| ground.low(x, z));
             settle(&device, &queue);
             crate::load_log::note(&format!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed()));
-            (Some(rt), pipelines)
-        } else {
-            (None, water_pipelines(&pl_water, &water_mod))
-        };
+            rt
+        });
         drop((simpler, densified));
         let terrain = GpuMesh {
             vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX | upload }),
@@ -1921,7 +1680,7 @@ impl Renderer {
         };
         drop((tv, ti));
         let glass = upload_with_usage(&device, &scene.content.glass, "glass", upload);
-        let inland_water = upload_with_usage(&device, &scene.inland_water, "inland water", upload);
+        let inland_water = upload_with_usage(&device, scene.inland_water, "inland water", upload);
         let mut sets = Vec::new();
         for s in &scene.content.instanced {
             if s.instances.is_empty() || s.mesh.indices.is_empty() {
@@ -2051,7 +1810,7 @@ impl Renderer {
             trample: Vec::new(),
             env: Env::default(),
             ground_stamps: Vec::new(),
-            alive_lamps: alive_lamp_lights(scene),
+            alive_lamps: alive_lamp_lights(&scene),
             caves,
             veins: None,
             creases: Default::default(),

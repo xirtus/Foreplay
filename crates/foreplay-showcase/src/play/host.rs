@@ -25,12 +25,11 @@
 use super::app::{DynRes, InputState, TICK};
 use super::game::IslandGame;
 use super::Game;
-use crate::launch::{island_game, play_scene, project_options, LaunchOptions, PluginGate};
+use crate::launch::{IslandStart, project_options, LaunchOptions, PluginGate};
 use crate::draw_aside::{Drawer, Frame, Lent};
 use crate::late_look::{LateLook, LateMouse, Taken};
 use crate::show::{Picture, Shower};
 use crate::render::Renderer;
-use crate::scene::Scene;
 use crate::steps::{self, Step};
 use bevy_math::Vec2;
 use std::path::Path;
@@ -44,9 +43,6 @@ const MAX_TICKS: u32 = 24;
 
 /// One island game played inside a host program.
 pub struct HostSession {
-    /// Kept alive for the renderer and the game.
-    #[allow(dead_code)]
-    scene: Arc<Scene>,
     game: PluginGate<IslandGame>,
     renderer: Lent<Renderer>,
     /// Records a frame while the game works out the next, and that frame.
@@ -118,17 +114,11 @@ impl HostSession {
         if opts.level.starts_with("kotor-") {
             return Err(format!("{} runs in its own window, not inside another program", opts.level));
         }
-        crate::load_log::begin();
-        let scene = Arc::new(play_scene(&opts.level));
-        crate::load_log::note("[start] level built");
         let panel = opts.live_panel()?;
-        let renderer = Renderer::new_with_graphics(&scene, panel.settings).map_err(|e| format!("renderer: {e:?}"))?;
-        crate::load_log::note("[start] renderer ready");
-        let mut game = island_game(scene.clone(), &opts);
-        crate::load_log::note("[start] game ready");
+        let start = IslandStart::begin(&opts, panel.settings);
+        let (mut renderer, mut game) = start.finish(&opts, None)?;
         // the host plays the sound: never open the machine's output device
         game.inner.alive.audio.use_virtual();
-        let mut renderer = renderer;
         renderer.live_ocean = true;
         renderer.prepare_overlays(&mut game.overlays());
         crate::load_log::note("[start] people, cars and train ready to draw");
@@ -137,7 +127,6 @@ impl HostSession {
         let (width, height) = (opts.width.unwrap_or(1280), opts.height.unwrap_or(720));
         let dynres = DynRes::new(opts.budget_ms.unwrap_or(16.7), 0.5, opts.render_scale);
         Ok(Self {
-            scene,
             game,
             renderer: Lent::new(renderer),
             drawer: None,

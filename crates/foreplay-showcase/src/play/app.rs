@@ -292,9 +292,13 @@ struct Gpu {
 }
 
 #[cfg(not(target_os = "hermit"))]
+type OpenGame<G> = Box<dyn FnOnce(wgpu::Device, wgpu::Queue) -> Result<(Renderer, G), String>>;
+
+#[cfg(not(target_os = "hermit"))]
 struct LiveApp<G: Game> {
-    scene: Arc<Scene>,
-    game: G,
+    open: Option<OpenGame<G>>,
+    game: Option<G>,
+    probe: bool,
     cfg: WindowConfig,
     gpu: Option<Gpu>,
     input: InputState,
@@ -324,7 +328,8 @@ impl<G: Game> LiveApp<G> {
         }
     }
 
-    fn redraw(&mut self) {
+    fn redraw(&mut self, el: &ActiveEventLoop) {
+        let Some(game) = &mut self.game else { return };
         let now = Instant::now();
         let frame_dt = self.last.map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(0.0).min(0.25);
         self.last = Some(now);
@@ -333,7 +338,7 @@ impl<G: Game> LiveApp<G> {
         while self.acc >= TICK && ticks < MAX_TICKS_PER_FRAME {
             let input = self.input.take_tick();
             self.t += TICK;
-            self.game.step_120hz(&input, self.t as f32);
+            game.step_120hz(&input, self.t as f32);
             self.acc -= TICK;
             ticks += 1;
         }
@@ -350,8 +355,8 @@ impl<G: Game> LiveApp<G> {
             Some(_) => self.dynres.scale,
             None => self.cfg.render_scale,
         };
-        self.game.frame_stats(self.fps_ema, ms, scale);
-        let mut frame = self.game.frame(alpha, self.t as f32);
+        game.frame_stats(self.fps_ema, ms, scale);
+        let mut frame = game.frame(alpha, self.t as f32);
         self.input.panel.draw(&mut frame);
         let Some(g) = &mut self.gpu else { return };
         let tex = match g.surface.get_current_texture() {
@@ -364,10 +369,24 @@ impl<G: Game> LiveApp<G> {
         };
         let view = tex.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(g.view_format), ..Default::default() });
         g.renderer.set_graphics(self.input.panel.settings);
-        let mut overlays = self.game.overlays();
+        let mut overlays = game.overlays();
         g.renderer.render_play(&frame, &mut overlays, &PlayTarget { view: &view, format: g.view_format, width: g.config.width, height: g.config.height, render_scale: scale });
         g.window.pre_present_notify();
         g.renderer.queue.present(tex);
+        // Optional native startup benchmark. Do not capture the pointer or
+        // include steady-state frames, and synchronize only for this probe.
+        if self.probe {
+            match g.renderer.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }) {
+                Ok(_) => eprintln!("{}", serde_json::json!({
+                    "schema": "foreplay.island.first-frame/1", "kind": "present",
+                    "width": g.config.width, "height": g.config.height,
+                    "scale": scale, "triangles": g.renderer.last_tris,
+                })),
+                Err(e) => self.error = Some(format!("first frame completion: {e:?}")),
+            }
+            el.exit();
+            return;
+        }
         self.title_timer += frame_dt as f32;
         if self.title_timer > 0.5 {
             self.title_timer = 0.0;
@@ -414,16 +433,18 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
             };
             surface.configure(&device, &config);
             let t = Instant::now();
-            let renderer = Renderer::try_with_device(device, queue, &self.scene, self.input.panel.settings)?;
+            let open = self.open.take().ok_or("the game was already opened")?;
+            let (renderer, game) = open(device, queue)?;
+            self.game = Some(game);
             eprintln!("[play] renderer ready {:?}", t.elapsed());
             Ok(Gpu { window, surface, config, view_format, renderer })
         })();
         match built {
             Ok(mut g) => {
                 g.renderer.live_ocean = true;
-                g.renderer.prepare_overlays(&mut self.game.overlays());
+                g.renderer.prepare_overlays(&mut self.game.as_mut().expect("opened game").overlays());
                 self.gpu = Some(g);
-                self.grab(true);
+                if !self.probe { self.grab(true); }
                 self.last = None;
             }
             Err(e) => {
@@ -487,7 +508,7 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
                     }
                 }
             }
-            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::RedrawRequested => self.redraw(el),
             _ => {}
         }
     }
@@ -529,13 +550,27 @@ pub fn run_window<G: Game + 'static>(_scene: Arc<Scene>, _game: G, _cfg: WindowC
 /// pressed twice (first Esc releases the cursor and shows the graphics
 /// settings, a click plays on).
 pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConfig) -> Result<(), String> {
+    let settings = cfg.graphics;
+    run_window_with(cfg, move |device, queue| {
+        Ok((Renderer::try_with_device(device, queue, &scene, settings)?, game))
+    })
+}
+
+/// Open the GPU on the window's surface before transferring ownership of
+/// the completed scene to gameplay. This keeps the main thread on winit.
+#[cfg(not(target_os = "hermit"))]
+pub(crate) fn run_window_with<G: Game + 'static>(
+    cfg: WindowConfig,
+    open: impl FnOnce(wgpu::Device, wgpu::Queue) -> Result<(Renderer, G), String> + 'static,
+) -> Result<(), String> {
     crate::gpu_skin::enable_from_env();
     let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
     el.set_control_flow(ControlFlow::Poll);
     let dynres = DynRes::new(cfg.budget_ms.unwrap_or(16.7), cfg.min_scale, cfg.render_scale);
     let mut input = InputState::new();
     input.panel = SettingsPanel::new(cfg.graphics, cfg.graphics_file.clone());
-    let mut app = LiveApp { scene, game, cfg, gpu: None, input, grabbed: false, acc: 0.0, t: 0.0, last: None, dynres, fps_ema: 60.0, title_timer: 0.0, error: None };
+    let probe = std::env::var("FP_STARTUP_PROBE").is_ok_and(|s| s == "1");
+    let mut app = LiveApp { open: Some(Box::new(open)), game: None, probe, cfg, gpu: None, input, grabbed: false, acc: 0.0, t: 0.0, last: None, dynres, fps_ema: 60.0, title_timer: 0.0, error: None };
     el.run_app(&mut app).map_err(|e| format!("event loop: {e}"))?;
     match app.error {
         Some(e) => Err(e),

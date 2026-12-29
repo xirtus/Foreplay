@@ -9,9 +9,12 @@
 //! - scripted run that saves PNG shots (`--play-script FILE --capture DIR`),
 //! - still captures of the level's camera views (`--capture DIR` without `--play`).
 
+mod startup;
+pub(crate) use startup::IslandStart;
+
 use crate::play::app::{bench, run_script, PlayScript};
 #[cfg(not(target_os = "hermit"))]
-use crate::play::app::{run_window, WindowConfig};
+use crate::play::app::{run_window_with, WindowConfig};
 use crate::play::game::IslandGame;
 use crate::play::{Game, OverlayPass, PlayFrame, PlayInput};
 use crate::{render::{Renderer, View}, scene::Scene, views};
@@ -237,13 +240,6 @@ fn resolve_project(file: ProjectFile, args: &[String]) -> Result<(String, String
     Ok((file.name, o.level.clone(), o))
 }
 
-/// The island scene for playing: plants pulled out as interactive flora.
-pub(crate) fn play_scene(level: &str) -> Scene {
-    let mut scene = Scene::build_level(level);
-    crate::play::flora::extract(&mut scene);
-    scene
-}
-
 /// Run with explicit options.
 pub fn run(o: &LaunchOptions) -> Result<(), String> {
     if !LEVELS.contains(&o.level.as_str()) {
@@ -259,10 +255,10 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         let script = PlayScript::load(path)?;
         let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures/play"));
         let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
-        let mut scene = play_scene(&o.level);
+        let mut start = IslandStart::begin(o, o.fixed_graphics()?);
         // FP_NEAR=80: only what is within so many metres of the start, for little memory
         if let Some(r) = std::env::var("FP_NEAR").ok().and_then(|r| r.parse().ok()) {
-            let lay = &scene.layout;
+            let lay = &start.layout;
             let field = match o.spawn.as_str() {
                 "hockey" => lay.rink,
                 "roller" => lay.court,
@@ -273,11 +269,9 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
                 "bar" | "fountain" | "smoke" | "band" => lay.town.plaza,
                 _ => lay.harbor.plaza,
             });
-            scene = scene.within(at, r);
+            start.near = Some((at, r));
         }
-        let scene = Arc::new(scene);
-        let mut r = Renderer::new_with_graphics(&scene, o.fixed_graphics()?)?;
-        let mut game = island_game(scene.clone(), o);
+        let (mut r, mut game) = start.finish(o, None)?;
         let t = std::time::Instant::now();
         let shots = run_script(&mut r, &mut game, &script, &dir, w, h, o.render_scale)?;
         let n = shots.len().max(1) as f32;
@@ -304,12 +298,11 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     }
     #[cfg(not(target_os = "hermit"))]
     if o.play {
-        let scene = Arc::new(play_scene(&o.level));
         let panel = o.live_panel()?;
-        crate::play::wardrobe::choose(panel.settings.clothes);
-        let game = island_game(scene.clone(), o);
+        let start = IslandStart::begin(o, panel.settings);
         let cfg = WindowConfig { graphics: panel.settings, graphics_file: crate::settings::settings_file(), width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
-        return run_window(scene, game, cfg);
+        let options = o.clone();
+        return run_window_with(cfg, move |device, queue| start.finish(&options, Some((device, queue))));
     }
 
     let (w, h) = (o.width.unwrap_or(1920), o.height.unwrap_or(1080));
@@ -359,8 +352,12 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
 
 /// The island game with the project's plugin choices applied.
 pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGame> {
+    island_game_with_hero(scene, o, None)
+}
+
+fn island_game_with_hero(scene: Arc<Scene>, o: &LaunchOptions, hero: Option<crate::play::hero::StartupHero>) -> PluginGate<IslandGame> {
     let trails = scene.layout.trails.len();
-    let mut g = IslandGame::new(scene, &o.spawn);
+    let mut g = IslandGame::with_startup_hero(scene, &o.spawn, hero);
     let gate = PluginGate::new((), o.plugins.as_deref());
     g.combat_enabled = gate.enabled("combat");
     // Oxide survival vitals: on unless the project's plugin list leaves Oxide out
@@ -369,7 +366,7 @@ pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGam
     }
     // Persona people (foreplay-people): the player and the passers-by are real
     // scan-based people on Genny's skeleton. The skater's body needs one.
-    if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "persona-people")) {
+    if startup::wants_person(o) {
         g.use_persona_people();
     }
     // Learned walking and running for the player.

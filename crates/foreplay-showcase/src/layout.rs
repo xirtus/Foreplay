@@ -6,6 +6,9 @@
 //!
 //! Axes: +X east, -Z north, +Y up, metres, sea level y = 0.
 
+mod fields;
+pub(crate) use fields::Field;
+
 use crate::noise::{fbm, lerp, ridged, smoothstep};
 use bevy_math::{Vec2, Vec3};
 
@@ -429,8 +432,11 @@ fn rocky_coast(x: f32, z: f32) -> f32 {
 }
 
 /// Raw terrain before roads/features.
-fn base_height(x: f32, z: f32) -> f32 {
-    let s = coast_s(x, z);
+fn base_height(x: f32, z: f32, s: f32) -> f32 {
+    // Below both cliff bands the old blend was lerp(sea, sea, 0).
+    if s <= -0.03 {
+        return sea_height(x, z, s);
+    }
     let land = lowland_height(x, z, s);
     let sea = sea_height(x, z, s);
     let mut h = if s >= 0.0 { land } else { sea };
@@ -570,6 +576,13 @@ pub(crate) fn pull((d, y): (f32, f32), half: f32) -> (f32, f32) {
     (y, 1.0 - smoothstep(0.0, MOUTH, d - half))
 }
 
+fn blend_density(site: Option<&[u8; 4]>, layer: usize, authored: f32) -> f32 {
+    let Some(site) = site else { return authored };
+    let local = f32::from(site[layer]) / 255.0;
+    let share = f32::from(site[3]) / 255.0;
+    authored + share * (local - authored)
+}
+
 impl Layout {
     /// Empty renderer grids and neutral metadata for a separately authored level.
     pub(crate) fn blank() -> Self {
@@ -649,8 +662,8 @@ impl Layout {
     }
 
     pub fn new() -> Self {
-        let mut lay = Self::bare();
-        lay.build_skatepark();
+        let (mut lay, fields) = Self::bare_with_fields();
+        lay.build_skatepark(&fields);
         lay.build_pitch();
         lay.build_rink();
         crate::sea_door::SeaDoor::form(&mut lay);
@@ -659,16 +672,14 @@ impl Layout {
     }
 
     /// The island before the skate park, for land that grows on it first.
+    #[cfg(test)]
     pub(crate) fn bare() -> Self {
+        Self::bare_with_fields().0
+    }
+
+    pub(crate) fn bare_with_fields() -> (Self, Vec<Field>) {
         let mut lay = Self::blank();
-        // 1. analytic terrain
-        for j in 0..lay.height.nz {
-            for i in 0..lay.height.nx {
-                let w = lay.height.world(i, j);
-                let k = lay.height.idx(i, j);
-                lay.height.data[k] = base_height(w.x, w.y);
-            }
-        }
+        let fields = lay.analytic_terrain();
         lay.carve_lake_falls_river();
         lay.build_town();
         lay.build_harbor();
@@ -680,7 +691,7 @@ impl Layout {
         lay.place_landmarks();
         lay.paint_greek_village();
         lay.clear_cave_mouth(crate::cave::SITE);
-        lay.paint_forest();
+        lay.paint_forest(&fields);
         {
             let mut cas = std::mem::take(&mut lay.cascade);
             cas.finish(&|x, z| lay.h(x, z));
@@ -688,7 +699,7 @@ impl Layout {
         }
         lay.clinic = crate::clinic::Clinic::form(&mut lay);
         lay.cliff = crate::cliff::Cliff::build(&lay);
-        lay
+        (lay, fields)
     }
 
     pub fn h(&self, x: f32, z: f32) -> f32 {
@@ -707,10 +718,7 @@ impl Layout {
         if self.ecology.is_empty() { return authored; }
         let i = ((p.x + EXT_X) / CELL).round().clamp(0.0, (self.masks.nx - 1) as f32) as usize;
         let j = ((p.y + EXT_Z) / CELL).round().clamp(0.0, (self.masks.nz - 1) as f32) as usize;
-        let site = self.ecology[self.masks.idx(i, j)];
-        let local = f32::from(site[layer]) / 255.0;
-        let share = f32::from(site[3]) / 255.0;
-        authored + share * (local - authored)
+        blend_density(self.ecology.get(self.masks.idx(i, j)), layer, authored)
     }
 
     pub fn masks(&self, x: f32, z: f32) -> Masks {
@@ -2026,7 +2034,7 @@ impl Layout {
     }
 
     /// Open the mine: bare ground at its mouths and a footpath to each from the nearest road or trail.
-    pub(crate) fn open_mine(&mut self) {
+    pub(crate) fn open_mine(&mut self, fields: &[Field]) {
         let sites = crate::cave::mine::sites();
         self.mine = Some(sites);
         for site in sites {
@@ -2047,30 +2055,7 @@ impl Layout {
                 }
             }
         }
-        self.paint_forest();
-    }
-
-    pub(crate) fn paint_forest(&mut self) {
-        let lc = Vec2::new(self.lake_center.x, self.lake_center.z);
-        let nx = self.masks.nx;
-        for j in 0..self.masks.nz {
-            for i in 0..nx {
-                let w = self.masks.world(i, j);
-                let k = j * nx + i;
-                let s = coast_s(w.x, w.y);
-                if s < 0.02 {
-                    continue;
-                }
-                let n = fbm(w * 0.01, 4, 211) * 0.5 + 0.5;
-                // plateau + slopes: dense; lowland: patchy groves
-                let h = self.height.data[k];
-                let plateau = smoothstep(25.0, 40.0, h);
-                let near_lake = 1.0 - smoothstep(60.0, 110.0, w.distance(lc));
-                let f = (plateau * smoothstep(0.35, 0.6, n) + (1.0 - plateau) * smoothstep(0.55, 0.75, n)) * (1.0 - near_lake * 0.6);
-                let f = f * smoothstep(0.03, 0.1, s);
-                self.masks.data[k][3] = self.site_density(w, 0, f.clamp(0.0, 1.0)) * (1.0 - self.clear.data[k]);
-            }
-        }
+        self.paint_forest(fields);
     }
 }
 
