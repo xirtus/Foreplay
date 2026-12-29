@@ -22,6 +22,11 @@ use bevy_ecs::prelude::Component;
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
 
+use crate::finite_math::{
+    Fnv1a64, safe_clamp_f32, safe_dt, safe_normalize_vec3, sanitize_f32, sanitize_vec3,
+    step_spring_1d,
+};
+
 /// Discrete 1P parkour locomotion state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ParkourState {
@@ -589,13 +594,29 @@ impl FpParkourController {
 
     /// Normalized flow momentum ratio in `[0.0, 1.0]` over `[base_run_speed, max_flow_speed]`.
     pub fn flow_ratio(&self) -> f32 {
-        let span = (self.config.max_flow_speed_mps - self.config.base_run_speed_mps).max(1e-4);
-        ((self.horizontal_speed() - self.config.base_run_speed_mps) / span).clamp(0.0, 1.0)
+        let base_speed = sanitize_f32(self.config.base_run_speed_mps, 6.0).max(0.0);
+        let max_speed = sanitize_f32(self.config.max_flow_speed_mps, 9.8).max(base_speed + 1e-4);
+        let span = (max_speed - base_speed).max(1e-4);
+        safe_clamp_f32((self.horizontal_speed() - base_speed) / span, 0.0, 1.0, 0.0)
     }
 
     /// Current horizontal speed magnitude (m/s).
     pub fn horizontal_speed(&self) -> f32 {
-        Vec3::new(self.velocity.x, 0.0, self.velocity.z).length()
+        let vx = sanitize_f32(self.velocity.x, 0.0);
+        let vz = sanitize_f32(self.velocity.z, 0.0);
+        sanitize_f32(Vec3::new(vx, 0.0, vz).length(), 0.0).max(0.0)
+    }
+
+    fn sanitized_speed_bounds(&self) -> (f32, f32, f32) {
+        let base = sanitize_f32(self.config.base_run_speed_mps, 6.0).max(0.0);
+        let max_flow = sanitize_f32(self.config.max_flow_speed_mps, 9.8).max(1e-4);
+        let (lo_flow, hi_flow) = if base <= max_flow {
+            (base, max_flow)
+        } else {
+            (max_flow, base)
+        };
+        let wallrun_min = sanitize_f32(self.config.wallrun_min_speed_mps, 5.2).max(0.0);
+        (lo_flow, hi_flow, wallrun_min)
     }
 
     /// Advances the 1P parkour simulation by `dt` seconds (designed for 60–120 Hz fixed steps).
@@ -605,9 +626,82 @@ impl FpParkourController {
         input: ParkourInput,
         probe: ParkourSurfaceProbe,
     ) -> ParkourTickOutput {
-        let dt = dt.clamp(1.0 / 1000.0, 0.1);
+        self.position = sanitize_vec3(self.position, Vec3::ZERO);
+        self.velocity = sanitize_vec3(self.velocity, Vec3::ZERO);
+        self.flow_speed_mps = sanitize_f32(self.flow_speed_mps, 0.0).max(0.0);
+        self.state_timer_sec = sanitize_f32(self.state_timer_sec, 0.0).max(0.0);
+        self.hard_landing_stun_remaining_sec =
+            sanitize_f32(self.hard_landing_stun_remaining_sec, 0.0).max(0.0);
+        self.capsule_height_m = sanitize_f32(
+            self.capsule_height_m,
+            sanitize_f32(self.config.standing_height_m, 1.80).max(0.2),
+        )
+        .max(0.2);
+        self.roll_buffer_remaining_sec = sanitize_f32(self.roll_buffer_remaining_sec, 0.0).max(0.0);
+        self.same_wall_cooldown_sec = sanitize_f32(self.same_wall_cooldown_sec, 0.0).max(0.0);
+        self.roll_forward_dir = normalize_xz(self.roll_forward_dir, Vec3::Z);
+        self.roll_preserved_speed_mps = sanitize_f32(self.roll_preserved_speed_mps, 0.0).max(0.0);
+        self.slide_dir = normalize_xz(self.slide_dir, Vec3::Z);
+        self.camera_roll_deg = sanitize_f32(self.camera_roll_deg, 0.0);
+        self.camera_eye_height_m = sanitize_f32(
+            self.camera_eye_height_m,
+            sanitize_f32(self.config.standing_eye_height_m, 1.68).max(0.2),
+        );
+        self.camera_fov_kick_deg = sanitize_f32(self.camera_fov_kick_deg, 0.0);
+        self.landing_bob_m = safe_clamp_f32(self.landing_bob_m, -0.45, 0.2, 0.0);
+        self.landing_bob_vel_mps = sanitize_f32(self.landing_bob_vel_mps, 0.0);
+        self.footstep_phase = sanitize_f32(self.footstep_phase, 0.0).rem_euclid(1.0);
+
+        let raw_dt = safe_dt(dt, 0.1);
+        if raw_dt <= 0.0 {
+            let coil_boost = if self.state == ParkourState::CoilJump {
+                sanitize_f32(self.config.coil_clearance_boost_m, 0.35).max(0.0)
+            } else {
+                0.0
+            };
+            let camera = ParkourCameraCue {
+                fov_kick_deg: self.camera_fov_kick_deg,
+                roll_deg: self.camera_roll_deg,
+                pitch_offset_deg: 0.0,
+                eye_height_m: self.camera_eye_height_m,
+                landing_bob_m: self.landing_bob_m,
+                stride_bob_m: 0.0,
+                hand_plant: None,
+                foot_clearance_boost_m: coil_boost,
+            };
+            return ParkourTickOutput {
+                state: self.state,
+                position: self.position,
+                velocity: self.velocity,
+                horizontal_speed_mps: self.horizontal_speed(),
+                flow_ratio: self.flow_ratio(),
+                capsule_height_m: self.capsule_height_m,
+                foot_clearance_boost_m: coil_boost,
+                fall_damage: 0.0,
+                camera,
+                audio: ParkourAudioCue::default(),
+            };
+        }
+        let dt = raw_dt.max(1.0 / 1000.0);
         self.tick_count = self.tick_count.wrapping_add(1);
         self.last_fall_damage = 0.0;
+
+        let input = ParkourInput {
+            look_forward: normalize_xz(input.look_forward, Vec3::Z),
+            move_forward: safe_clamp_f32(input.move_forward, -1.0, 1.0, 0.0),
+            move_right: safe_clamp_f32(input.move_right, -1.0, 1.0, 0.0),
+            ..input
+        };
+        let probe = ParkourSurfaceProbe {
+            grounded: probe.grounded,
+            ground_y: sanitize_f32(probe.ground_y, self.position.y),
+            ground_normal: safe_normalize_vec3(probe.ground_normal, Vec3::Y),
+            left_wall: probe.left_wall.and_then(sanitize_wall),
+            right_wall: probe.right_wall.and_then(sanitize_wall),
+            front_wall: probe.front_wall.and_then(sanitize_wall),
+            ledge: probe.ledge.and_then(sanitize_ledge),
+            low_clearance_height_m: probe.low_clearance_height_m.filter(|h| h.is_finite()),
+        };
 
         let mut events = Vec::new();
         let mut hand_plant: Option<HandPlantCue> = None;
@@ -620,14 +714,15 @@ impl FpParkourController {
         self.hard_landing_stun_remaining_sec = (self.hard_landing_stun_remaining_sec - dt).max(0.0);
 
         if input.crouch_pressed {
-            self.roll_buffer_remaining_sec = self.config.roll_input_window_sec;
+            self.roll_buffer_remaining_sec =
+                sanitize_f32(self.config.roll_input_window_sec, 0.28).max(0.0);
         } else {
             self.roll_buffer_remaining_sec = (self.roll_buffer_remaining_sec - dt).max(0.0);
         }
 
         // Compute horizontal look basis (Y-up).
         let forward = normalize_xz(input.look_forward, Vec3::Z);
-        let right = Vec3::Y.cross(forward).normalize_or_zero();
+        let right = safe_normalize_vec3(Vec3::Y.cross(forward), Vec3::NEG_X);
         let wish_raw = forward * input.move_forward + right * input.move_right;
         let wish_dir = normalize_xz(wish_raw, Vec3::ZERO);
         let moving_forward = input.move_forward > 0.25;
@@ -711,7 +806,9 @@ impl FpParkourController {
         hand_plant: &mut Option<HandPlantCue>,
     ) {
         self.state_timer_sec += dt;
-        self.capsule_height_m = self.config.standing_height_m;
+        let standing_h = sanitize_f32(self.config.standing_height_m, 1.80).max(0.2);
+        let slide_h = sanitize_f32(self.config.slide_height_m, 0.85).max(0.2);
+        self.capsule_height_m = standing_h;
 
         // Lost ground support -> Airborne.
         if !probe.grounded {
@@ -733,31 +830,34 @@ impl FpParkourController {
 
         // Check for slide-under initiation.
         let cur_horiz = self.horizontal_speed();
+        let (base_run_speed, max_flow_speed, _) = self.sanitized_speed_bounds();
+        let slide_min = sanitize_f32(self.config.slide_min_speed_mps, 5.0).max(0.0);
         if input.crouch_pressed
-            && cur_horiz >= self.config.slide_min_speed_mps
+            && cur_horiz >= slide_min
             && self.hard_landing_stun_remaining_sec == 0.0
         {
             let dir = normalize_xz(self.velocity, forward);
             self.slide_dir = dir;
-            let boost_speed = cur_horiz.min(self.config.max_flow_speed_mps);
+            let boost_speed = cur_horiz.min(max_flow_speed);
             self.velocity.x = dir.x * boost_speed;
             self.velocity.z = dir.z * boost_speed;
-            self.capsule_height_m = self.config.slide_height_m;
+            self.capsule_height_m = slide_h;
             self.transition_to(ParkourState::SlideUnder);
             events.push(ParkourAudioEvent::SlideStart);
             return;
         }
 
         // Check for jump or front wall-climb initiation.
+        let detect_dist = sanitize_f32(self.config.wallrun_detect_dist_m, 0.75).max(0.0);
         if input.jump_pressed && self.hard_landing_stun_remaining_sec == 0.0 {
             if let Some(front) = probe.front_wall
-                && front.distance_m <= self.config.wallrun_detect_dist_m
+                && front.distance_m <= detect_dist
                 && moving_forward
             {
                 self.start_wallclimb(front, events, hand_plant);
                 return;
             }
-            self.velocity.y = self.config.jump_speed_mps;
+            self.velocity.y = sanitize_f32(self.config.jump_speed_mps, 7.4).max(0.0);
             self.transition_to(ParkourState::Airborne);
             events.push(ParkourAudioEvent::JumpLaunch);
             self.position += self.velocity * dt;
@@ -765,8 +865,12 @@ impl FpParkourController {
         }
 
         // Grounded acceleration / flow momentum curve.
+        let ground_decel = sanitize_f32(self.config.ground_decel_mps2, 18.0).max(0.0);
+        let flow_build_rate = sanitize_f32(self.config.flow_build_rate_mps2, 2.1).max(0.0);
+        let walk_speed = sanitize_f32(self.config.walk_speed_mps, 4.2).max(0.0);
+
         if self.hard_landing_stun_remaining_sec > 0.0 {
-            let speed = (cur_horiz - self.config.ground_decel_mps2 * dt).max(0.0);
+            let speed = (cur_horiz - ground_decel * dt).max(0.0);
             let dir = normalize_xz(self.velocity, forward);
             self.velocity.x = dir.x * speed;
             self.velocity.z = dir.z * speed;
@@ -776,35 +880,35 @@ impl FpParkourController {
                 self.state = ParkourState::SprintBuild;
                 // Smooth flow curve: snap smoothly up to base_run_speed, then build smoothly
                 // along [base_run_speed -> max_flow_speed].
-                let target_speed = if cur_horiz < self.config.base_run_speed_mps {
-                    (cur_horiz + self.config.ground_decel_mps2 * dt)
-                        .min(self.config.base_run_speed_mps)
+                let target_speed = if cur_horiz < base_run_speed {
+                    (cur_horiz + ground_decel * dt).min(base_run_speed)
                 } else {
-                    let progress = ((cur_horiz - self.config.base_run_speed_mps)
-                        / (self.config.max_flow_speed_mps - self.config.base_run_speed_mps)
-                            .max(1e-4))
-                    .clamp(0.0, 1.0);
+                    let progress = safe_clamp_f32(
+                        (cur_horiz - base_run_speed) / (max_flow_speed - base_run_speed).max(1e-4),
+                        0.0,
+                        1.0,
+                        0.0,
+                    );
                     // Smooth ease-out curve: fast initial kick, asymptotic top-out at 9.8 m/s.
                     let curve_factor = 1.0 - 0.55 * progress;
-                    (cur_horiz + self.config.flow_build_rate_mps2 * curve_factor * dt)
-                        .min(self.config.max_flow_speed_mps)
+                    (cur_horiz + flow_build_rate * curve_factor * dt).min(max_flow_speed)
                 };
                 self.velocity.x = wish_dir.x * target_speed;
                 self.velocity.z = wish_dir.z * target_speed;
             } else {
                 self.state = ParkourState::Grounded;
-                let target = self.config.walk_speed_mps;
+                let target = walk_speed;
                 let next_speed = if cur_horiz > target {
-                    (cur_horiz - self.config.ground_decel_mps2 * 0.6 * dt).max(target)
+                    (cur_horiz - ground_decel * 0.6 * dt).max(target)
                 } else {
-                    (cur_horiz + self.config.ground_decel_mps2 * dt).min(target)
+                    (cur_horiz + ground_decel * dt).min(target)
                 };
                 self.velocity.x = wish_dir.x * next_speed;
                 self.velocity.z = wish_dir.z * next_speed;
             }
         } else {
             self.state = ParkourState::Grounded;
-            let next_speed = (cur_horiz - self.config.ground_decel_mps2 * dt).max(0.0);
+            let next_speed = (cur_horiz - ground_decel * dt).max(0.0);
             if next_speed > 1e-4 {
                 let dir = normalize_xz(self.velocity, forward);
                 self.velocity.x = dir.x * next_speed;
@@ -830,7 +934,7 @@ impl FpParkourController {
         hand_plant: &mut Option<HandPlantCue>,
     ) {
         self.state_timer_sec += dt;
-        self.capsule_height_m = self.config.standing_height_m;
+        self.capsule_height_m = sanitize_f32(self.config.standing_height_m, 1.80).max(0.2);
 
         let is_left = self.state == ParkourState::WallRunLeft;
         let side = if is_left {
@@ -860,21 +964,26 @@ impl FpParkourController {
         });
 
         // Wall-kick on jump press!
+        let (base_run_speed, max_flow_speed, wallrun_min_speed) = self.sanitized_speed_bounds();
         if input.jump_pressed {
             let wall_normal = normalize_xz(wall.normal, Vec3::X);
             let tangent = wall_tangent(wall_normal, forward, self.velocity);
-            let preserved_forward = (self.horizontal_speed() + self.config.wallkick_flow_bonus_mps)
-                .clamp(
-                    self.config.base_run_speed_mps,
-                    self.config.max_flow_speed_mps,
-                );
-            let launch_horiz =
-                tangent * preserved_forward + wall_normal * self.config.wallkick_away_speed_mps;
+            let bonus = sanitize_f32(self.config.wallkick_flow_bonus_mps, 0.55);
+            let preserved_forward = safe_clamp_f32(
+                self.horizontal_speed() + bonus,
+                base_run_speed,
+                max_flow_speed,
+                base_run_speed,
+            );
+            let away_speed = sanitize_f32(self.config.wallkick_away_speed_mps, 6.5).max(0.0);
+            let up_speed = sanitize_f32(self.config.wallkick_up_speed_mps, 7.2).max(0.0);
+            let launch_horiz = tangent * preserved_forward + wall_normal * away_speed;
             self.velocity.x = launch_horiz.x;
             self.velocity.z = launch_horiz.z;
-            self.velocity.y = self.config.wallkick_up_speed_mps;
+            self.velocity.y = up_speed;
             self.last_kicked_wall_id = Some(wall.surface_id);
-            self.same_wall_cooldown_sec = self.config.wallkick_same_surface_cooldown_sec;
+            self.same_wall_cooldown_sec =
+                sanitize_f32(self.config.wallkick_same_surface_cooldown_sec, 0.35).max(0.0);
             self.active_wall = None;
             self.flow_chain_count = self.flow_chain_count.saturating_add(1);
             self.transition_to(ParkourState::Airborne);
@@ -884,7 +993,8 @@ impl FpParkourController {
         }
 
         // Detach if wallrun duration exceeded, crouch pressed, or ground reached.
-        if self.state_timer_sec >= self.config.wallrun_max_duration_sec || input.crouch_pressed {
+        let max_dur = sanitize_f32(self.config.wallrun_max_duration_sec, 1.45).max(0.05);
+        if self.state_timer_sec >= max_dur || input.crouch_pressed {
             self.active_wall = None;
             self.transition_to(ParkourState::Airborne);
             return;
@@ -893,13 +1003,17 @@ impl FpParkourController {
         // Reduced gravity arc along the wall tangent, preserving flow speed.
         let wall_normal = normalize_xz(wall.normal, Vec3::X);
         let tangent = wall_tangent(wall_normal, forward, self.velocity);
-        let speed = self.horizontal_speed().clamp(
-            self.config.wallrun_min_speed_mps,
-            self.config.max_flow_speed_mps,
+        let speed = safe_clamp_f32(
+            self.horizontal_speed(),
+            wallrun_min_speed,
+            max_flow_speed,
+            wallrun_min_speed,
         );
         self.velocity.x = tangent.x * speed;
         self.velocity.z = tangent.z * speed;
-        self.velocity.y -= self.config.gravity_mps2 * self.config.wallrun_gravity_scale * dt;
+        let grav = sanitize_f32(self.config.gravity_mps2, 20.0).max(0.0);
+        let grav_scale = sanitize_f32(self.config.wallrun_gravity_scale, 0.28).max(0.0);
+        self.velocity.y -= grav * grav_scale * dt;
 
         self.position += self.velocity * dt;
 
@@ -921,21 +1035,20 @@ impl FpParkourController {
         hand_plant: &mut Option<HandPlantCue>,
     ) {
         self.state_timer_sec += dt;
-        self.capsule_height_m = self.config.standing_height_m;
+        self.capsule_height_m = sanitize_f32(self.config.standing_height_m, 1.80).max(0.2);
 
         // If a ledge appears at the top of the climb, seamlessly vault it.
+        let vault_max_h = sanitize_f32(self.config.vault_max_height_m, 1.55).max(0.0);
         if let Some(ledge) = probe.ledge
             && ledge.has_top_clearance
-            && ledge.height_m <= self.config.vault_max_height_m
+            && ledge.height_m <= vault_max_h
         {
             self.start_ledge_vault(ledge, forward, events, hand_plant);
             return;
         }
 
-        let Some(front) = probe
-            .front_wall
-            .filter(|w| w.distance_m <= self.config.wallrun_detect_dist_m)
-        else {
+        let detect_dist = sanitize_f32(self.config.wallrun_detect_dist_m, 0.75).max(0.0);
+        let Some(front) = probe.front_wall.filter(|w| w.distance_m <= detect_dist) else {
             self.transition_to(ParkourState::Airborne);
             return;
         };
@@ -949,9 +1062,11 @@ impl FpParkourController {
         // Kick off backwards on fresh jump press after initial climb frame.
         if input.jump_pressed && self.state_timer_sec > 0.08 {
             let away = normalize_xz(front.normal, -forward);
-            self.velocity.x = away.x * self.config.wallkick_away_speed_mps;
-            self.velocity.z = away.z * self.config.wallkick_away_speed_mps;
-            self.velocity.y = self.config.wallkick_up_speed_mps * 0.85;
+            let away_speed = sanitize_f32(self.config.wallkick_away_speed_mps, 6.5).max(0.0);
+            let up_speed = sanitize_f32(self.config.wallkick_up_speed_mps, 7.2).max(0.0);
+            self.velocity.x = away.x * away_speed;
+            self.velocity.z = away.z * away_speed;
+            self.velocity.y = up_speed * 0.85;
             self.transition_to(ParkourState::Airborne);
             events.push(ParkourAudioEvent::WallKick {
                 side: ParkourSide::Both,
@@ -960,13 +1075,12 @@ impl FpParkourController {
             return;
         }
 
-        self.velocity.y -= self.config.gravity_mps2 * 0.65 * dt;
+        let gravity = sanitize_f32(self.config.gravity_mps2, 20.0).max(0.0);
+        self.velocity.y -= gravity * 0.65 * dt;
         self.position.y += self.velocity.y * dt;
 
-        if self.state_timer_sec >= self.config.wallclimb_max_duration_sec
-            || self.velocity.y <= 0.0
-            || !input.jump_held
-        {
+        let max_climb = sanitize_f32(self.config.wallclimb_max_duration_sec, 0.75).max(0.05);
+        if self.state_timer_sec >= max_climb || self.velocity.y <= 0.0 || !input.jump_held {
             self.transition_to(ParkourState::Airborne);
         }
     }
@@ -978,20 +1092,22 @@ impl FpParkourController {
         hand_plant: &mut Option<HandPlantCue>,
     ) {
         self.state_timer_sec += dt;
-        self.capsule_height_m = self.config.standing_height_m * 0.78;
+        let standing_h = sanitize_f32(self.config.standing_height_m, 1.80).max(0.2);
+        self.capsule_height_m = standing_h * 0.78;
 
         let Some(mut vault) = self.active_vault else {
             self.transition_to(ParkourState::SprintBuild);
             return;
         };
 
-        vault.elapsed_sec += dt;
-        let t = (vault.elapsed_sec / vault.duration_sec.max(1e-4)).clamp(0.0, 1.0);
+        vault.elapsed_sec = sanitize_f32(vault.elapsed_sec, 0.0).max(0.0) + dt;
+        let dur = sanitize_f32(vault.duration_sec, 0.32).max(1e-4);
+        let t = safe_clamp_f32(vault.elapsed_sec / dur, 0.0, 1.0, 1.0);
         // Smoothstep horizontal interpolation + parabolic vault clearance arc.
         let smooth_t = t * t * (3.0 - 2.0 * t);
         let mut pos = vault.start_pos.lerp(vault.end_pos, smooth_t);
         pos.y += (t * std::f32::consts::PI).sin() * 0.28;
-        self.position = pos;
+        self.position = sanitize_vec3(pos, vault.end_pos);
 
         // Maintain velocity vector reflecting preserved flow speed throughout the vault.
         self.velocity = Vec3::new(
@@ -1018,7 +1134,7 @@ impl FpParkourController {
                 vault.exit_dir.z * vault.preserved_speed_mps,
             );
             self.active_vault = None;
-            self.capsule_height_m = self.config.standing_height_m;
+            self.capsule_height_m = standing_h;
             self.transition_to(ParkourState::SprintBuild);
             events.push(ParkourAudioEvent::Footstep {
                 side: if vault.hand_side == ParkourSide::Left {
@@ -1042,7 +1158,9 @@ impl FpParkourController {
         events: &mut Vec<ParkourAudioEvent>,
     ) {
         self.state_timer_sec += dt;
-        self.capsule_height_m = self.config.slide_height_m;
+        let standing_h = sanitize_f32(self.config.standing_height_m, 1.80).max(0.2);
+        let slide_h = sanitize_f32(self.config.slide_height_m, 0.85).max(0.2);
+        self.capsule_height_m = slide_h;
 
         if !probe.grounded {
             self.transition_to(ParkourState::Airborne);
@@ -1054,31 +1172,31 @@ impl FpParkourController {
 
         // Friction decay along slide direction.
         let cur_speed = self.horizontal_speed();
-        let next_speed = (cur_speed - self.config.slide_friction_mps2 * dt).max(0.0);
+        let slide_friction = sanitize_f32(self.config.slide_friction_mps2, 5.2).max(0.0);
+        let next_speed = (cur_speed - slide_friction * dt).max(0.0);
         self.velocity.x = self.slide_dir.x * next_speed;
         self.velocity.z = self.slide_dir.z * next_speed;
         self.position.x += self.velocity.x * dt;
         self.position.z += self.velocity.z * dt;
 
         // Check overhead clearance constraint.
-        let trapped_under_low_ceiling = probe
-            .low_clearance_height_m
-            .is_some_and(|h| h < self.config.standing_height_m);
+        let trapped_under_low_ceiling =
+            probe.low_clearance_height_m.is_some_and(|h| h < standing_h);
 
         // Allow jump-cancel out of slide if overhead clearance is open.
         if input.jump_pressed && !trapped_under_low_ceiling {
-            self.capsule_height_m = self.config.standing_height_m;
-            self.velocity.y = self.config.jump_speed_mps;
+            self.capsule_height_m = standing_h;
+            self.velocity.y = sanitize_f32(self.config.jump_speed_mps, 7.4).max(0.0);
             self.transition_to(ParkourState::Airborne);
             events.push(ParkourAudioEvent::JumpLaunch);
             return;
         }
 
-        if !trapped_under_low_ceiling
-            && (!input.crouch_held || next_speed <= self.config.slide_exit_speed_mps)
-        {
-            self.capsule_height_m = self.config.standing_height_m;
-            if next_speed >= self.config.base_run_speed_mps * 0.8 && input.sprint_held {
+        let slide_exit = sanitize_f32(self.config.slide_exit_speed_mps, 2.4).max(0.0);
+        let base_run = sanitize_f32(self.config.base_run_speed_mps, 6.0).max(0.0);
+        if !trapped_under_low_ceiling && (!input.crouch_held || next_speed <= slide_exit) {
+            self.capsule_height_m = standing_h;
+            if next_speed >= base_run * 0.8 && input.sprint_held {
                 self.transition_to(ParkourState::SprintBuild);
             } else {
                 self.transition_to(ParkourState::Grounded);
@@ -1098,7 +1216,7 @@ impl FpParkourController {
         hand_plant: &mut Option<HandPlantCue>,
     ) {
         self.state_timer_sec += dt;
-        self.capsule_height_m = self.config.standing_height_m;
+        self.capsule_height_m = sanitize_f32(self.config.standing_height_m, 1.80).max(0.2);
 
         // Midair ledge vault catch if approaching a ledge.
         if let Some(ledge) = probe.ledge
@@ -1143,12 +1261,15 @@ impl FpParkourController {
 
         // Gentle air steering that preserves horizontal flow speed.
         if wish_dir.length_squared() > 1e-4 {
-            let max_air_speed = cur_horiz.max(self.config.base_run_speed_mps);
-            let next_x = self.velocity.x + wish_dir.x * self.config.air_control_accel_mps2 * dt;
-            let next_z = self.velocity.z + wish_dir.z * self.config.air_control_accel_mps2 * dt;
+            let base_run = sanitize_f32(self.config.base_run_speed_mps, 6.0).max(0.0);
+            let air_accel = sanitize_f32(self.config.air_control_accel_mps2, 10.0).max(0.0);
+            let max_air_speed = cur_horiz.max(base_run);
+            let next_x = self.velocity.x + wish_dir.x * air_accel * dt;
+            let next_z = self.velocity.z + wish_dir.z * air_accel * dt;
             let next_horiz = Vec3::new(next_x, 0.0, next_z);
-            let clamped = if next_horiz.length() > max_air_speed {
-                next_horiz.normalize() * max_air_speed
+            let next_len = sanitize_f32(next_horiz.length(), 0.0);
+            let clamped = if next_len > max_air_speed {
+                safe_normalize_vec3(next_horiz, Vec3::ZERO) * max_air_speed
             } else {
                 next_horiz
             };
@@ -1157,7 +1278,8 @@ impl FpParkourController {
         }
 
         // Ballistic gravity integration.
-        self.velocity.y -= self.config.gravity_mps2 * dt;
+        let gravity = sanitize_f32(self.config.gravity_mps2, 20.0).max(0.0);
+        self.velocity.y -= gravity * dt;
         let impact_speed = (-self.velocity.y).max(0.0);
         self.position += self.velocity * dt;
 
@@ -1176,13 +1298,16 @@ impl FpParkourController {
         hand_plant: &mut Option<HandPlantCue>,
     ) {
         self.state_timer_sec += dt;
-        self.capsule_height_m = self.config.slide_height_m;
+        let standing_h = sanitize_f32(self.config.standing_height_m, 1.80).max(0.2);
+        let slide_h = sanitize_f32(self.config.slide_height_m, 0.85).max(0.2);
+        self.capsule_height_m = slide_h;
 
         if probe.grounded {
             self.position.y = probe.ground_y;
             self.velocity.y = 0.0;
         } else {
-            self.velocity.y -= self.config.gravity_mps2 * dt;
+            let gravity = sanitize_f32(self.config.gravity_mps2, 20.0).max(0.0);
+            self.velocity.y -= gravity * dt;
             self.position.y += self.velocity.y * dt;
         }
 
@@ -1192,7 +1317,8 @@ impl FpParkourController {
         self.position.x += self.velocity.x * dt;
         self.position.z += self.velocity.z * dt;
 
-        let t = (self.state_timer_sec / self.config.roll_duration_sec.max(1e-4)).clamp(0.0, 1.0);
+        let roll_dur = sanitize_f32(self.config.roll_duration_sec, 0.48).max(1e-4);
+        let t = safe_clamp_f32(self.state_timer_sec / roll_dur, 0.0, 1.0, 1.0);
         if (0.15..=0.65).contains(&t) {
             *hand_plant = Some(HandPlantCue {
                 side: ParkourSide::Both,
@@ -1202,7 +1328,7 @@ impl FpParkourController {
         }
 
         if t >= 1.0 {
-            self.capsule_height_m = self.config.standing_height_m;
+            self.capsule_height_m = standing_h;
             self.transition_to(ParkourState::SprintBuild);
         }
     }
@@ -1216,17 +1342,17 @@ impl FpParkourController {
         hand_plant: &mut Option<HandPlantCue>,
     ) {
         let cur_horiz = self.horizontal_speed();
+        let (base_run_speed, max_flow_speed, _) = self.sanitized_speed_bounds();
+        let roll_req = sanitize_f32(self.config.roll_required_impact_speed_mps, 8.5).max(0.0);
 
-        if impact_speed >= self.config.roll_required_impact_speed_mps {
+        if impact_speed >= roll_req {
             if self.roll_buffer_remaining_sec > 0.0 {
                 // Timed roll landing: zero damage, preserve forward flow, trigger 360° roll!
                 self.roll_buffer_remaining_sec = 0.0;
                 self.last_fall_damage = 0.0;
                 self.roll_forward_dir = normalize_xz(self.velocity, forward);
-                self.roll_preserved_speed_mps = cur_horiz.clamp(
-                    self.config.base_run_speed_mps,
-                    self.config.max_flow_speed_mps,
-                );
+                self.roll_preserved_speed_mps =
+                    safe_clamp_f32(cur_horiz, base_run_speed, max_flow_speed, base_run_speed);
                 self.velocity.x = self.roll_forward_dir.x * self.roll_preserved_speed_mps;
                 self.velocity.z = self.roll_forward_dir.z * self.roll_preserved_speed_mps;
                 self.flow_chain_count = self.flow_chain_count.saturating_add(1);
@@ -1240,14 +1366,19 @@ impl FpParkourController {
                 });
             } else {
                 // Unrolled hard landing: stall momentum, apply fall damage & stun.
-                let excess = (impact_speed - self.config.roll_required_impact_speed_mps).max(0.0);
-                self.last_fall_damage = (excess + 1.0) * self.config.hard_landing_damage_per_mps;
+                let excess = (impact_speed - roll_req).max(0.0);
+                let dmg_per_mps =
+                    sanitize_f32(self.config.hard_landing_damage_per_mps, 6.0).max(0.0);
+                self.last_fall_damage = (excess + 1.0) * dmg_per_mps;
                 let dir = normalize_xz(self.velocity, forward);
-                let stall_speed = cur_horiz.min(self.config.hard_landing_stall_speed_mps);
+                let stall_cap =
+                    sanitize_f32(self.config.hard_landing_stall_speed_mps, 1.2).max(0.0);
+                let stall_speed = cur_horiz.min(stall_cap);
                 self.velocity.x = dir.x * stall_speed;
                 self.velocity.z = dir.z * stall_speed;
                 self.flow_chain_count = 0;
-                self.hard_landing_stun_remaining_sec = self.config.hard_landing_stun_sec;
+                self.hard_landing_stun_remaining_sec =
+                    sanitize_f32(self.config.hard_landing_stun_sec, 0.45).max(0.0);
                 self.landing_bob_vel_mps -= 5.8;
                 self.transition_to(ParkourState::Grounded);
                 events.push(ParkourAudioEvent::HardLanding {
@@ -1258,7 +1389,7 @@ impl FpParkourController {
             // Normal safe landing: preserve horizontal flow.
             self.last_fall_damage = 0.0;
             self.landing_bob_vel_mps -= (impact_speed * 0.25).min(2.4);
-            if sprint_held && cur_horiz >= self.config.base_run_speed_mps * 0.75 {
+            if sprint_held && cur_horiz >= base_run_speed * 0.75 {
                 self.transition_to(ParkourState::SprintBuild);
             } else {
                 self.transition_to(ParkourState::Grounded);
@@ -1273,7 +1404,8 @@ impl FpParkourController {
     }
 
     fn can_attach_wall(&self, wall: WallSurface) -> bool {
-        if wall.distance_m > self.config.wallrun_detect_dist_m {
+        let detect_dist = sanitize_f32(self.config.wallrun_detect_dist_m, 0.75).max(0.0);
+        if wall.distance_m > detect_dist {
             return false;
         }
         if self.same_wall_cooldown_sec > 0.0 && self.last_kicked_wall_id == Some(wall.surface_id) {
@@ -1292,13 +1424,17 @@ impl FpParkourController {
     ) {
         let wall_normal = normalize_xz(wall.normal, Vec3::X);
         let tangent = wall_tangent(wall_normal, forward, self.velocity);
-        let speed = self.horizontal_speed().clamp(
-            self.config.wallrun_min_speed_mps,
-            self.config.max_flow_speed_mps,
+        let (_, max_flow_speed, wallrun_min_speed) = self.sanitized_speed_bounds();
+        let speed = safe_clamp_f32(
+            self.horizontal_speed(),
+            wallrun_min_speed,
+            max_flow_speed,
+            wallrun_min_speed,
         );
         self.velocity.x = tangent.x * speed;
         self.velocity.z = tangent.z * speed;
-        self.velocity.y = self.velocity.y.max(self.config.wallrun_entry_up_vel_mps);
+        let entry_up = sanitize_f32(self.config.wallrun_entry_up_vel_mps, 2.2);
+        self.velocity.y = self.velocity.y.max(entry_up);
         self.active_wall = Some(wall);
         self.transition_to(wall_state);
 
@@ -1323,7 +1459,7 @@ impl FpParkourController {
     ) {
         self.velocity.x *= 0.2;
         self.velocity.z *= 0.2;
-        self.velocity.y = self.config.wallclimb_up_speed_mps;
+        self.velocity.y = sanitize_f32(self.config.wallclimb_up_speed_mps, 6.4).max(0.0);
         self.transition_to(ParkourState::WallClimb);
         events.push(ParkourAudioEvent::HandPlant {
             side: ParkourSide::Both,
@@ -1339,12 +1475,14 @@ impl FpParkourController {
         if !ledge.has_top_clearance {
             return false;
         }
-        let in_height = ledge.height_m >= self.config.vault_min_height_m
-            && ledge.height_m <= self.config.vault_max_height_m;
+        let min_h = sanitize_f32(self.config.vault_min_height_m, 0.55).max(0.0);
+        let max_h = sanitize_f32(self.config.vault_max_height_m, 1.55).max(min_h);
+        let in_height = ledge.height_m >= min_h && ledge.height_m <= max_h;
         if !in_height {
             return false;
         }
-        jump_pressed || self.horizontal_speed() >= self.config.base_run_speed_mps
+        let base_run = sanitize_f32(self.config.base_run_speed_mps, 6.0).max(0.0);
+        jump_pressed || self.horizontal_speed() >= base_run
     }
 
     fn start_ledge_vault(
@@ -1356,9 +1494,12 @@ impl FpParkourController {
     ) {
         let exit_dir = normalize_xz(self.velocity, forward);
         // Zero flow loss: preserve full entry horizontal speed (at least base_run_speed).
-        let preserved_speed = self.horizontal_speed().clamp(
-            self.config.base_run_speed_mps,
-            self.config.max_flow_speed_mps,
+        let (base_run_speed, max_flow_speed, _) = self.sanitized_speed_bounds();
+        let preserved_speed = safe_clamp_f32(
+            self.horizontal_speed(),
+            base_run_speed,
+            max_flow_speed,
+            base_run_speed,
         );
         let start_pos = self.position;
         let horizontal_clear = (ledge.depth_m + 0.65).max(1.0);
@@ -1379,7 +1520,7 @@ impl FpParkourController {
             exit_dir,
             preserved_speed_mps: preserved_speed,
             elapsed_sec: 0.0,
-            duration_sec: self.config.vault_duration_sec,
+            duration_sec: sanitize_f32(self.config.vault_duration_sec, 0.32).max(0.05),
             hand_side,
         });
         self.flow_speed_mps = preserved_speed;
@@ -1415,9 +1556,10 @@ impl FpParkourController {
         hand_plant: Option<HandPlantCue>,
     ) -> ParkourCameraCue {
         // Target camera roll (degrees): +14° on Left wallrun, -14° on Right wallrun.
+        let wallrun_roll = sanitize_f32(self.config.wallrun_camera_roll_deg, 14.0);
         let target_roll_deg = match self.state {
-            ParkourState::WallRunLeft => self.config.wallrun_camera_roll_deg,
-            ParkourState::WallRunRight => -self.config.wallrun_camera_roll_deg,
+            ParkourState::WallRunLeft => wallrun_roll,
+            ParkourState::WallRunRight => -wallrun_roll,
             ParkourState::SlideUnder => -6.5,
             ParkourState::LedgeVault => {
                 if let Some(v) = self.active_vault {
@@ -1432,36 +1574,38 @@ impl FpParkourController {
             }
             _ => 0.0,
         };
-        let roll_alpha = (self.config.camera_roll_smoothing * dt).clamp(0.0, 1.0);
+        let roll_smooth = sanitize_f32(self.config.camera_roll_smoothing, 14.0).max(0.0);
+        let roll_alpha = safe_clamp_f32(roll_smooth * dt, 0.0, 1.0, 0.0);
         self.camera_roll_deg += (target_roll_deg - self.camera_roll_deg) * roll_alpha;
 
         // Target eye height.
+        let standing_eye = sanitize_f32(self.config.standing_eye_height_m, 1.68).max(0.2);
+        let slide_eye = sanitize_f32(self.config.slide_eye_height_m, 0.68).max(0.2);
+        let roll_dur = sanitize_f32(self.config.roll_duration_sec, 0.48).max(1e-4);
+        let vault_dur = sanitize_f32(self.config.vault_duration_sec, 0.32).max(1e-4);
         let target_eye_h = match self.state {
-            ParkourState::SlideUnder => self.config.slide_eye_height_m,
+            ParkourState::SlideUnder => slide_eye,
             ParkourState::RollLanding => {
-                let t = (self.state_timer_sec / self.config.roll_duration_sec.max(1e-4))
-                    .clamp(0.0, 1.0);
+                let t = safe_clamp_f32(self.state_timer_sec / roll_dur, 0.0, 1.0, 0.0);
                 let dip = (t * std::f32::consts::PI).sin();
-                self.config.standing_eye_height_m - 0.95 * dip
+                standing_eye - 0.95 * dip
             }
-            ParkourState::CoilJump => self.config.standing_eye_height_m - 0.14,
-            _ => self.config.standing_eye_height_m,
+            ParkourState::CoilJump => standing_eye - 0.14,
+            _ => standing_eye,
         };
-        let eye_alpha = (16.0 * dt).clamp(0.0, 1.0);
+        let eye_alpha = safe_clamp_f32(16.0 * dt, 0.0, 1.0, 0.0);
         self.camera_eye_height_m += (target_eye_h - self.camera_eye_height_m) * eye_alpha;
 
         // Full 360° camera pitch roll curve during RollLanding.
         let pitch_offset_deg = match self.state {
             ParkourState::RollLanding => {
-                let t = (self.state_timer_sec / self.config.roll_duration_sec.max(1e-4))
-                    .clamp(0.0, 1.0);
+                let t = safe_clamp_f32(self.state_timer_sec / roll_dur, 0.0, 1.0, 0.0);
                 // Cubic smoothstep 0° -> 360° (snappy whip through 180°, clean level-out at 360°).
                 let smooth = t * t * (3.0 - 2.0 * t);
                 smooth * 360.0
             }
             ParkourState::LedgeVault => {
-                let t = (self.state_timer_sec / self.config.vault_duration_sec.max(1e-4))
-                    .clamp(0.0, 1.0);
+                let t = safe_clamp_f32(self.state_timer_sec / vault_dur, 0.0, 1.0, 0.0);
                 -8.0 * (t * std::f32::consts::PI).sin()
             }
             ParkourState::CoilJump => -5.0,
@@ -1469,7 +1613,8 @@ impl FpParkourController {
         };
 
         // Dynamic FOV speed kick.
-        let target_fov_kick = self.flow_ratio() * self.config.max_fov_kick_deg
+        let max_fov_kick = sanitize_f32(self.config.max_fov_kick_deg, 12.0).max(0.0);
+        let target_fov_kick = self.flow_ratio() * max_fov_kick
             + if matches!(
                 self.state,
                 ParkourState::WallRunLeft | ParkourState::WallRunRight | ParkourState::LedgeVault
@@ -1478,32 +1623,35 @@ impl FpParkourController {
             } else {
                 0.0
             };
-        let fov_alpha = (10.0 * dt).clamp(0.0, 1.0);
+        let fov_alpha = safe_clamp_f32(10.0 * dt, 0.0, 1.0, 0.0);
         self.camera_fov_kick_deg += (target_fov_kick - self.camera_fov_kick_deg) * fov_alpha;
 
-        // Critically-damped spring for landing bob.
-        let k = 120.0_f32;
-        let c = 18.0_f32;
-        let acc = -k * self.landing_bob_m - c * self.landing_bob_vel_mps;
-        self.landing_bob_vel_mps += acc * dt;
-        self.landing_bob_m = (self.landing_bob_m + self.landing_bob_vel_mps * dt).clamp(-0.45, 0.2);
+        // Unconditionally stable spring for landing bob.
+        step_spring_1d(
+            &mut self.landing_bob_m,
+            &mut self.landing_bob_vel_mps,
+            0.0,
+            120.0,
+            18.0,
+            dt,
+        );
+        self.landing_bob_m = safe_clamp_f32(self.landing_bob_m, -0.45, 0.2, 0.0);
 
         // Stride head-bob when running on ground or walls.
+        let max_flow = sanitize_f32(self.config.max_flow_speed_mps, 9.8).max(1e-4);
         let stride_bob_m = match self.state {
             ParkourState::Grounded
             | ParkourState::SprintBuild
             | ParkourState::WallRunLeft
             | ParkourState::WallRunRight => {
-                let amp = (self.horizontal_speed() / self.config.max_flow_speed_mps)
-                    .clamp(0.0, 1.0)
-                    * 0.055;
+                let amp = safe_clamp_f32(self.horizontal_speed() / max_flow, 0.0, 1.0, 0.0) * 0.055;
                 (self.footstep_phase * std::f32::consts::TAU).sin() * amp
             }
             _ => 0.0,
         };
 
         let foot_clearance_boost_m = if self.state == ParkourState::CoilJump {
-            self.config.coil_clearance_boost_m
+            sanitize_f32(self.config.coil_clearance_boost_m, 0.35).max(0.0)
         } else {
             0.0
         };
@@ -1526,13 +1674,15 @@ impl FpParkourController {
         mut events: Vec<ParkourAudioEvent>,
     ) -> ParkourAudioCue {
         let speed = self.horizontal_speed();
+        let max_flow = sanitize_f32(self.config.max_flow_speed_mps, 9.8).max(1e-4);
+        let base_run = sanitize_f32(self.config.base_run_speed_mps, 6.0).max(0.0);
         let on_wall = matches!(
             self.state,
             ParkourState::WallRunLeft | ParkourState::WallRunRight | ParkourState::WallClimb
         );
         let footstep_cadence_hz = match self.state {
             ParkourState::Grounded | ParkourState::SprintBuild if speed > 0.5 => {
-                1.6 + (speed / self.config.max_flow_speed_mps).clamp(0.0, 1.0) * 2.1
+                1.6 + safe_clamp_f32(speed / max_flow, 0.0, 1.0, 0.0) * 2.1
             }
             ParkourState::WallRunLeft | ParkourState::WallRunRight => 3.6,
             ParkourState::WallClimb => 4.0,
@@ -1552,13 +1702,16 @@ impl FpParkourController {
             }
         }
 
-        let total_speed = self.velocity.length();
-        let wind_rush_gain = ((total_speed - self.config.base_run_speed_mps)
-            / (self.config.max_flow_speed_mps - self.config.base_run_speed_mps + 4.0).max(1e-4))
-        .clamp(0.0, 1.0);
+        let total_speed = sanitize_f32(self.velocity.length(), 0.0).max(0.0);
+        let wind_rush_gain = safe_clamp_f32(
+            (total_speed - base_run) / (max_flow - base_run + 4.0).max(1e-4),
+            0.0,
+            1.0,
+            0.0,
+        );
 
         let slide_scrape_gain = if self.state == ParkourState::SlideUnder {
-            (speed / self.config.max_flow_speed_mps).clamp(0.0, 1.0)
+            safe_clamp_f32(speed / max_flow, 0.0, 1.0, 0.0)
         } else {
             0.0
         };
@@ -1574,98 +1727,100 @@ impl FpParkourController {
     /// Computes a canonical FNV-1a 64-bit state digest over all simulation state fields
     /// for 120 Hz bit-exact determinism and rollback verification.
     pub fn state_digest(&self) -> u64 {
-        let mut h: u64 = 0xcbf29ce484222325;
-        let mix_bytes = |h: &mut u64, bytes: &[u8]| {
-            for &b in bytes {
-                *h ^= u64::from(b);
-                *h = h.wrapping_mul(0x100000001b3);
-            }
-        };
-        let mix_u8 = |h: &mut u64, v: u8| mix_bytes(h, &[v]);
-        let mix_u32 = |h: &mut u64, v: u32| mix_bytes(h, &v.to_le_bytes());
-        let mix_u64 = |h: &mut u64, v: u64| mix_bytes(h, &v.to_le_bytes());
-        let mix_f32 = |h: &mut u64, v: f32| {
-            let bits = if v == 0.0 {
-                0.0_f32.to_bits()
-            } else {
-                v.to_bits()
-            };
-            mix_u32(h, bits);
-        };
-        let mix_vec3 = |h: &mut u64, v: Vec3| {
-            mix_f32(h, v.x);
-            mix_f32(h, v.y);
-            mix_f32(h, v.z);
-        };
-
-        mix_u8(&mut h, self.state.discriminant());
-        mix_u64(&mut h, self.tick_count);
-        mix_vec3(&mut h, self.position);
-        mix_vec3(&mut h, self.velocity);
-        mix_f32(&mut h, self.flow_speed_mps);
-        mix_u32(&mut h, self.flow_chain_count);
-        mix_f32(&mut h, self.state_timer_sec);
-        mix_f32(&mut h, self.hard_landing_stun_remaining_sec);
-        mix_f32(&mut h, self.last_fall_damage);
-        mix_f32(&mut h, self.capsule_height_m);
-        mix_f32(&mut h, self.roll_buffer_remaining_sec);
-        mix_u8(&mut h, u8::from(self.active_wall.is_some()));
+        let mut h = Fnv1a64::new();
+        h.write_u8(self.state.discriminant());
+        h.write_u64(self.tick_count);
+        h.write_vec3(self.position);
+        h.write_vec3(self.velocity);
+        h.write_f32(self.flow_speed_mps);
+        h.write_u32(self.flow_chain_count);
+        h.write_f32(self.state_timer_sec);
+        h.write_f32(self.hard_landing_stun_remaining_sec);
+        h.write_f32(self.last_fall_damage);
+        h.write_f32(self.capsule_height_m);
+        h.write_f32(self.roll_buffer_remaining_sec);
+        h.write_u8(u8::from(self.active_wall.is_some()));
         if let Some(w) = self.active_wall {
-            mix_u64(&mut h, w.surface_id);
-            mix_vec3(&mut h, w.normal);
-            mix_f32(&mut h, w.distance_m);
-            mix_vec3(&mut h, w.contact_point);
+            h.write_u64(w.surface_id);
+            h.write_vec3(w.normal);
+            h.write_f32(w.distance_m);
+            h.write_vec3(w.contact_point);
         }
-        mix_u8(&mut h, u8::from(self.last_kicked_wall_id.is_some()));
+        h.write_u8(u8::from(self.last_kicked_wall_id.is_some()));
         if let Some(id) = self.last_kicked_wall_id {
-            mix_u64(&mut h, id);
+            h.write_u64(id);
         }
-        mix_f32(&mut h, self.same_wall_cooldown_sec);
-        mix_u8(&mut h, u8::from(self.active_vault.is_some()));
+        h.write_f32(self.same_wall_cooldown_sec);
+        h.write_u8(u8::from(self.active_vault.is_some()));
         if let Some(v) = self.active_vault {
-            mix_vec3(&mut h, v.start_pos);
-            mix_vec3(&mut h, v.end_pos);
-            mix_vec3(&mut h, v.lip_point);
-            mix_vec3(&mut h, v.exit_dir);
-            mix_f32(&mut h, v.preserved_speed_mps);
-            mix_f32(&mut h, v.elapsed_sec);
-            mix_f32(&mut h, v.duration_sec);
-            mix_u8(&mut h, v.hand_side.discriminant());
+            h.write_vec3(v.start_pos);
+            h.write_vec3(v.end_pos);
+            h.write_vec3(v.lip_point);
+            h.write_vec3(v.exit_dir);
+            h.write_f32(v.preserved_speed_mps);
+            h.write_f32(v.elapsed_sec);
+            h.write_f32(v.duration_sec);
+            h.write_u8(v.hand_side.discriminant());
         }
-        mix_vec3(&mut h, self.roll_forward_dir);
-        mix_f32(&mut h, self.roll_preserved_speed_mps);
-        mix_vec3(&mut h, self.slide_dir);
-        mix_f32(&mut h, self.camera_roll_deg);
-        mix_f32(&mut h, self.camera_eye_height_m);
-        mix_f32(&mut h, self.camera_fov_kick_deg);
-        mix_f32(&mut h, self.landing_bob_m);
-        mix_f32(&mut h, self.landing_bob_vel_mps);
-        mix_f32(&mut h, self.footstep_phase);
-        mix_u8(&mut h, u8::from(self.next_foot_right));
-        h
+        h.write_vec3(self.roll_forward_dir);
+        h.write_f32(self.roll_preserved_speed_mps);
+        h.write_vec3(self.slide_dir);
+        h.write_f32(self.camera_roll_deg);
+        h.write_f32(self.camera_eye_height_m);
+        h.write_f32(self.camera_fov_kick_deg);
+        h.write_f32(self.landing_bob_m);
+        h.write_f32(self.landing_bob_vel_mps);
+        h.write_f32(self.footstep_phase);
+        h.write_u8(u8::from(self.next_foot_right));
+        h.finish()
     }
+}
+
+fn sanitize_wall(w: WallSurface) -> Option<WallSurface> {
+    if !w.distance_m.is_finite() || w.distance_m < 0.0 {
+        return None;
+    }
+    Some(WallSurface {
+        surface_id: w.surface_id,
+        normal: safe_normalize_vec3(w.normal, Vec3::X),
+        distance_m: w.distance_m,
+        contact_point: sanitize_vec3(w.contact_point, Vec3::ZERO),
+    })
+}
+
+fn sanitize_ledge(l: LedgeSurface) -> Option<LedgeSurface> {
+    if !l.height_m.is_finite() || !l.depth_m.is_finite() || l.height_m < 0.0 || l.depth_m < 0.0 {
+        return None;
+    }
+    Some(LedgeSurface {
+        height_m: l.height_m,
+        depth_m: l.depth_m,
+        lip_point: sanitize_vec3(l.lip_point, Vec3::ZERO),
+        has_top_clearance: l.has_top_clearance,
+    })
 }
 
 fn normalize_xz(v: Vec3, fallback: Vec3) -> Vec3 {
     let flat = Vec3::new(v.x, 0.0, v.z);
-    if flat.length_squared() > 1e-8 {
-        flat.normalize()
+    if flat.is_finite() && flat.length_squared() > 1e-8 {
+        safe_normalize_vec3(flat, fallback)
     } else {
         fallback
     }
 }
 
 fn wall_tangent(wall_normal: Vec3, forward: Vec3, velocity: Vec3) -> Vec3 {
+    let wall_normal = normalize_xz(wall_normal, Vec3::X);
     let ref_dir = normalize_xz(velocity, forward);
     let projected = ref_dir - wall_normal * ref_dir.dot(wall_normal);
-    if projected.length_squared() > 1e-6 {
-        projected.normalize()
+    if projected.is_finite() && projected.length_squared() > 1e-6 {
+        safe_normalize_vec3(projected, Vec3::Z)
     } else {
         let fallback = forward - wall_normal * forward.dot(wall_normal);
-        if fallback.length_squared() > 1e-6 {
-            fallback.normalize()
+        if fallback.is_finite() && fallback.length_squared() > 1e-6 {
+            safe_normalize_vec3(fallback, Vec3::Z)
         } else {
-            Vec3::Y.cross(wall_normal).normalize_or_zero()
+            safe_normalize_vec3(Vec3::Y.cross(wall_normal), Vec3::Z)
         }
     }
 }

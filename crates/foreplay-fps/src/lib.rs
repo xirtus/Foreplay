@@ -50,6 +50,8 @@ pub(crate) mod serde_vec3 {
     }
 }
 
+pub(crate) mod finite_math;
+
 pub mod arena_kinetic;
 pub mod attachments;
 pub mod ballistics;
