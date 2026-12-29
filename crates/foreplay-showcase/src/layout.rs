@@ -677,7 +677,14 @@ impl Layout {
         Self::bare_with_fields().0
     }
 
-    pub(crate) fn bare_with_fields() -> (Self, Vec<Field>) {
+    fn bare_with_fields() -> (Self, Vec<Field>) {
+        Self::with_earthworks(|lay, _| lay.cliff = crate::cliff::Cliff::build(lay))
+    }
+
+    /// The falls settle against the authored height field, before the clinic
+    /// and TerrainForge change the ground. They do not consume later dirt
+    /// roads or cliffs. Each branch builds its final escarpment exactly once.
+    pub(crate) fn with_earthworks(earthworks: impl FnOnce(&mut Self, &[Field])) -> (Self, Vec<Field>) {
         let mut lay = Self::blank();
         let fields = lay.analytic_terrain();
         lay.carve_lake_falls_river();
@@ -692,13 +699,20 @@ impl Layout {
         lay.paint_greek_village();
         lay.clear_cave_mouth(crate::cave::SITE);
         lay.paint_forest(&fields);
-        {
-            let mut cas = std::mem::take(&mut lay.cascade);
-            cas.finish(&|x, z| lay.h(x, z));
-            lay.cascade = cas;
-        }
-        lay.clinic = crate::clinic::Clinic::form(&mut lay);
-        lay.cliff = crate::cliff::Cliff::build(&lay);
+        let mut cas = std::mem::take(&mut lay.cascade);
+        // Snapshot just the scalar grid. Nothing else in the layout needs
+        // copying and the worker can free this grid as soon as it finishes.
+        let bed = lay.height.clone();
+        lay.cascade = std::thread::scope(|scope| {
+            let falls = std::thread::Builder::new().name("island-waterfall".into())
+                .stack_size(4 << 20).spawn_scoped(scope, move || {
+                    cas.finish(&|x, z| bed.sample(x, z));
+                    cas
+                }).expect("waterfall worker");
+            lay.clinic = crate::clinic::Clinic::form(&mut lay);
+            earthworks(&mut lay, &fields);
+            falls.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+        });
         (lay, fields)
     }
 

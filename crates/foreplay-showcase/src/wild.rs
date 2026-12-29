@@ -25,8 +25,9 @@ fn config(seed: u64) -> MapConfig {
 
 /// The island's layout with the grown land in it.
 pub fn layout(seed: u64) -> Layout {
-    let (mut lay, fields) = Layout::bare_with_fields();
-    grow(&mut lay, &config(seed), &fields).expect("the island's land");
+    let (mut lay, fields) = Layout::with_earthworks(|lay, fields| {
+        grow(lay, &config(seed), fields).expect("the island's land");
+    });
     lay.open_mine(&fields);
     // last, so the land and its ledges don't depend on them
     lay.build_skatepark(&fields);
@@ -282,6 +283,13 @@ mod tests {
         let old = Layout::new();
         let new = layout(1);
         assert_eq!(old.height.data.len(), new.height.data.len());
+        // The late earthworks must not affect water depth or the fitted rocks.
+        let (a, b) = (&old.cascade, &new.cascade);
+        assert!(!a.field.surf.is_empty() && !a.mesh.indices.is_empty());
+        assert_eq!(a.field.surf, b.field.surf);
+        assert_eq!(a.field.tier, b.field.tier);
+        assert_eq!(a.mesh.indices, b.mesh.indices);
+        assert!(bytemuck::cast_slice::<_, u8>(&a.mesh.vertices) == bytemuck::cast_slice::<_, u8>(&b.mesh.vertices));
         for p in [old.town.plaza, old.harbor.plaza, old.lake_center, old.lookout, old.bunker_door] {
             assert_eq!(old.h(p.x, p.z), new.h(p.x, p.z), "{p}");
         }
