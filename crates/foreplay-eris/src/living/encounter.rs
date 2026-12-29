@@ -613,6 +613,67 @@ impl World {
     /// ([`Does::Fights`], [`Does::Shoots`]) and leaves the rest to it.
     pub fn stages_player(&mut self) {
         self.encounters.staged = true;
+        // Whoever was after them has no body any more.
+        self.encounters.stopped = None;
+    }
+
+    /// An officer on patrol or on a case, or on the way there.
+    pub fn on_duty(&self, o: Id) -> bool {
+        let b = &self.beings[o as usize];
+        let act = b.trip.as_ref().map_or(b.act, |t| t.plan.act);
+        b.alive && self.is_person(o) && matches!(act, Act::Patrol | Act::Answer(_))
+    }
+
+    /// Would officer `o`, with the player in view, take them for the one they are looking for?
+    pub fn would_arrest(&self, o: Id) -> bool {
+        self.player != Some(o) && self.on_duty(o) && self.matches_description()
+    }
+
+    /// Officer `o` has the player in view and knows them: tells them to stop, the first who does.
+    /// For a game with bodies, which then says [`World::officer_catches`] or
+    /// [`World::player_got_away`]. False when they are nobody the police look for.
+    pub fn officer_sees(&mut self, o: Id) -> bool {
+        let Some(id) = self.player.filter(|_| self.would_arrest(o)) else {
+            return false;
+        };
+        let here = self.beings[o as usize].at;
+        if let Some(s) = &mut self.encounters.sought {
+            (s.place, s.seen) = (here, self.now);
+        }
+        if self.encounters.stopped.is_none() {
+            self.encounters.stopped = Some(o);
+            let e = self.beings[id as usize].threads.law;
+            self.react(o, Cue::Found, Does::Stops, e);
+        }
+        true
+    }
+
+    /// Officer `o` has the player by the arm. True when that is an arrest: nobody looks for them
+    /// any more, and it is on their record. How long they are gone is for the game to say.
+    pub fn officer_catches(&mut self, o: Id) -> bool {
+        let Some(id) = self.player.filter(|_| self.encounters.sought.is_some()) else {
+            return false;
+        };
+        self.encounters.stopped = None;
+        let here = self.beings[o as usize].at;
+        self.takes_in(id, o, here);
+        true
+    }
+
+    /// No officer sees the player any more who was after them.
+    pub fn player_got_away(&mut self) {
+        let (Some(id), Some(o)) = (self.player, self.encounters.stopped) else {
+            return;
+        };
+        self.runs_from_police(id, self.beings[o as usize].at);
+    }
+
+    /// The police have reason to look for the player, for something worth so many `days`. For a
+    /// game whose own story had them do it.
+    pub fn sought_for(&mut self, days: f32) {
+        if let Some(id) = self.player {
+            self.worked_out(self.beings[id as usize].at, days);
+        }
     }
 
     /// The gun is in the player's hand, and `o` has just seen it. For a game with bodies, which
@@ -1052,6 +1113,11 @@ impl World {
         let b = &self.beings[id as usize];
         // Where the player's body is, only the game knows: arresting it is not done here.
         let there = !self.encounters.staged && b.alive && b.trip.is_none() && b.at == here;
+        if self.encounters.staged && self.encounters.stopped == Some(officer) {
+            // Still after them. The game says how it ends.
+            self.start(officer, Act::Patrol, STOP);
+            return true;
+        }
         if self.encounters.stopped == Some(officer) {
             self.encounters.stopped = None;
             if there {
@@ -1134,8 +1200,11 @@ impl World {
         let now = self.now;
         let p = self.who_mut(id);
         p.record += 1;
-        p.jailed_until = now + (days * DAY as f32) as Time;
         p.bills += fine;
+        if self.encounters.staged {
+            return;
+        }
+        self.who_mut(id).jailed_until = now + (days * DAY as f32) as Time;
         if let Some(cell) = self.nearest(here, self.beings[id as usize].town, PlaceKind::Police) {
             self.interrupt(
                 id,

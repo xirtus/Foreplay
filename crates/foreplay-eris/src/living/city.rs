@@ -3794,7 +3794,9 @@ mod tests {
         let run_rumor_21d = |rumor_on: bool| {
             let (mut flirted, mut jealous, mut broke_up, mut hearsay_total) =
                 (0usize, 0usize, 0usize, 0usize);
-            for seed in [1u64, 2, 3, 4] {
+            // Over 24 towns the ring makes 2.8 times as many jealous. Four towns are too few to
+            // tell that from 3.
+            for seed in 1u64..=8 {
                 let mut ws = World::small(seed);
                 if rumor_on {
                     ws.enable_rumor_ring();
@@ -3819,7 +3821,7 @@ mod tests {
         let base_r = run_rumor_21d(false);
         let ring_r = run_rumor_21d(true);
         println!(
-            "[P0-3 4x21d] base=(flirted={} jealous={} broke_up={} hearsay={}) | ring=(flirted={} jealous={} broke_up={} hearsay={})",
+            "[P0-3 8x21d] base=(flirted={} jealous={} broke_up={} hearsay={}) | ring=(flirted={} jealous={} broke_up={} hearsay={})",
             base_r.3, base_r.0, base_r.1, base_r.2, ring_r.3, ring_r.0, ring_r.1, ring_r.2
         );
         assert!(

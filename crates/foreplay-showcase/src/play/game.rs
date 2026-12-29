@@ -508,6 +508,22 @@ fn park_offroader(garage: &mut Garage, world: &IslandWorld<'_>, p: Vec2, dir: Ve
     (Vec3::new(d.x, world.height(d.x, d.z), d.z), dir.x.atan2(-dir.y))
 }
 
+/// They let people out at this hour.
+const LET_OUT: f32 = 8.0;
+
+impl IslandGame {
+    /// Who has been taken in is let out in front of the police station the next morning.
+    fn is_arrested(&mut self, world: &dyn WorldQuery) {
+        let Some(c) = self.alive.crowd.as_mut() else { return };
+        let Some(by) = c.street.taken.take() else { return };
+        let Some((name, door)) = c.police(by, world) else { return };
+        self.avatar.place(door.0, door.1);
+        self.cam_yaw = door.1;
+        self.alive.weather.hour = LET_OUT;
+        self.toast(format!("{name} arrested you. They let you go the next morning."));
+    }
+}
+
 impl IslandGame {
     /// Moving obstacles near `at` as capsules `(a, b, radius)` for the camera
     /// boom: felled palms and folded lamps, loose / standing street props and
@@ -1592,8 +1608,11 @@ impl IslandGame {
             if let Some(s) = c.street.said.pop() {
                 c.street.said.clear();
                 self.toast(format!("{}: {}", s.name, s.words));
+            } else if let Some(n) = c.street.news.take() {
+                self.toast(n);
             }
         }
+        self.is_arrested(&world);
         if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy && !self.combat.holstered {
             if lock_edge {
                 self.combat.toggle_lock_on();
@@ -3027,6 +3046,23 @@ mod tests {
         assert!(g.alive.crowd.as_ref().unwrap().street.gun.is_none(), "a gun that hangs down frightens nobody");
         run(&mut g, 0.1, PlayInput { aim: true, ..Default::default() }, &mut t);
         assert!(g.alive.crowd.as_ref().unwrap().street.gun.is_some());
+    }
+
+    /// Whoever is arrested wakes up a free person, on the street, the next morning.
+    #[test]
+    fn an_arrest_ends_outside_the_police_station() {
+        let mut g = IslandGame::new(scene(), "plaza");
+        g.alive.weather.hour = 15.0;
+        let mut t = 0.0;
+        run(&mut g, 0.2, PlayInput::default(), &mut t);
+        let from = g.avatar.pos;
+        g.alive.crowd.as_mut().unwrap().street.taken = Some(0);
+        run(&mut g, 1.0, PlayInput::default(), &mut t);
+        println!("{:?}, {} m away, {:.2} h", g.toast, g.avatar.pos.distance(from), g.alive.weather.hour);
+        assert!(g.avatar.pos.distance(from) > 3.0 && (8.0..8.1).contains(&g.alive.weather.hour));
+        assert!(g.toast.as_ref().is_some_and(|t| t.0.contains("arrested you")));
+        let world = crate::play::world::IslandWorld::new(&g.scene.layout);
+        assert!(!world.blocked(g.avatar.pos, 0.2), "in a wall");
     }
 
     #[test]

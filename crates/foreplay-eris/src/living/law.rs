@@ -446,6 +446,8 @@ impl World {
             c.open
                 && c.town == town
                 && c.who != id
+                // Who sits in the cell already can wait there: nobody has to go and look for them.
+                && !(self.is_person(c.who) && self.who(c.who).jailed_until > self.now)
                 && c.officer.is_none_or(|o| {
                     o == id
                         || !matches!(self.beings[o as usize].act, Act::Answer(_))

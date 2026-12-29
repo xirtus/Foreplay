@@ -388,3 +388,74 @@ fn what_the_street_knows_is_folded_away_with_the_town() {
     assert_eq!(w.sought().copied(), sought);
     assert!(w.is_cross(o) && w.guise().clothes == 4);
 }
+
+/// In a game with bodies the officer says stop, and the game says how it ends: caught, or away.
+#[test]
+fn with_bodies_the_game_says_how_a_chase_ends() {
+    let (mut w, p) = town(2);
+    w.stages_player();
+    let officer = loop {
+        let on = (0..w.beings.len() as Id).find(|&i| i != p && w.is_person(i) && w.on_duty(i));
+        match on {
+            Some(o) => break o,
+            None => w.advance(30 * MINUTE),
+        }
+    };
+    assert!(!w.officer_sees(officer) && !w.officer_catches(officer));
+    assert!(w.take_reactions().is_empty(), "nobody is looked for");
+    let anybody = awake(&w, p).into_iter().find(|&o| !w.on_duty(o)).unwrap();
+
+    w.sought_for(1.5);
+    assert!(!w.officer_sees(anybody), "only the police");
+    assert!(w.officer_sees(officer));
+    let r = w.take_reactions();
+    assert!(r[0].who == officer && r[0].does == Does::Stops && !r[0].says.is_empty());
+    assert!(
+        w.officer_sees(officer) && w.take_reactions().is_empty(),
+        "said once"
+    );
+
+    let mut away = w.clone();
+    away.player_got_away();
+    assert!(away.told_to_stop().is_none() && away.sought().unwrap().days > 3.0);
+    let last = away.book.events[away.book.events.len() - 1];
+    assert!(last.what == What::Ran && last.who == p);
+
+    let was = w.who(p).record;
+    assert!(w.officer_catches(officer) && w.sought().is_none());
+    assert_eq!(w.who(p).record, was + 1);
+    assert!(
+        w.who(p).jailed_until <= w.now,
+        "how long is for the game to say"
+    );
+    assert!(!w.officer_sees(officer) && !w.officer_catches(officer));
+}
+
+/// A thief who already sits in the cell keeps no officer from their round.
+#[test]
+fn officers_walk_their_round() {
+    let mut most = 0.0f32;
+    for seed in 1..=4 {
+        let mut w = World::small(seed);
+        w.advance(5 * DAY);
+        let (mut on, mut at_the_station) = (0, 0);
+        for _ in 0..(8 * 24 * 4) {
+            w.advance(15 * MINUTE);
+            for o in 0..w.beings.len() as Id {
+                if w.is_person(o) && w.on_duty(o) {
+                    let b = &w.beings[o as usize];
+                    on += 1;
+                    at_the_station +=
+                        usize::from(b.trip.is_none() && w.kind(b.at) == PlaceKind::Police);
+                }
+            }
+        }
+        let share = at_the_station as f32 / on.max(1) as f32;
+        println!(
+            "town {seed}: {on} looks, {:.0} % at the station",
+            100.0 * share
+        );
+        most = most.max(share);
+    }
+    assert!(most < 0.6, "somebody sits at the station all day");
+}

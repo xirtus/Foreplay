@@ -1266,7 +1266,7 @@ impl Crowd {
                 continue;
             }
             // Who has said yes to a dance or a dyadic meeting goes nowhere else.
-            let flees = self.flees(i);
+            let flees = self.flees(i) || self.chases(i);
             let promised = self.couple.as_ref().is_some_and(|c| c.who.contains(&i)) || self.meeting_of(i).is_some();
             if !flees && (self.dances(i, dt, world) || self.meets(i, dt, world) || !promised && (self.plays(i, dt, world) || self.errand(i, dt, world))) {
                 self.walkers[i].goal = None;

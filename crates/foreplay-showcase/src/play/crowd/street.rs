@@ -35,6 +35,18 @@ const HURRY: f32 = 2.3;
 const SAFE: f32 = 38.0;
 /// The player hears what somebody says from here (m).
 const EARSHOT: f32 = 14.0;
+/// An officer after the player (m/s): slower than who sprints, faster than who jogs. GUESS.
+const CHASE: f32 = 5.3;
+/// Known for who they are after this long in an officer's view (s).
+const KNOWS: f32 = 0.5;
+/// Once after them, an officer sees the player from here (m).
+const KEEPS_SIGHT: f32 = 45.0;
+/// Out of an officer's sight for this long, the player has got away (s).
+const SHAKES_OFF: f32 = 12.0;
+/// Near enough to lay hands on somebody (m), who is slower than this (m/s), for this long (s).
+const ARM: f32 = 1.7;
+const STANDS: f32 = 1.4;
+const CUFFS: f32 = 1.1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Body {
@@ -44,6 +56,8 @@ pub(super) enum Body {
     Runs,
     /// Where they want to go, but quickly.
     Hurries,
+    /// After the player, to take them in.
+    Chases,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -71,6 +85,9 @@ pub(super) struct Senses {
     behind: (f32, f32),
     /// They want to hit the player as soon as they are on their feet, or to shoot (`true`).
     pub(super) squares: Option<bool>,
+    /// An officer has had the player in view this long (s), and has been at their arm this long.
+    spots: f32,
+    cuffs: f32,
 }
 
 /// Somebody said something to the player.
@@ -95,6 +112,13 @@ pub struct Street {
     pub said: Vec<Said>,
     /// What those who fight the player did since the game last looked.
     pub acts: Vec<EnemyAct>,
+    /// Who has just arrested the player.
+    pub taken: Option<usize>,
+    /// Something about the police that the player should know.
+    pub news: Option<&'static str>,
+    wanted: bool,
+    /// Where an officer last saw the player.
+    trace: Option<Vec3>,
     pub(super) duels: Vec<Duel>,
     out: f32,
     pub(super) senses: Vec<Senses>,
@@ -114,6 +138,7 @@ impl Street {
         match self.body(i)? {
             Body::Runs => Some(RUN),
             Body::Hurries => Some(HURRY),
+            Body::Chases => Some(CHASE),
             Body::Holds => None,
         }
     }
@@ -145,7 +170,9 @@ fn body_for(does: Does) -> Option<Busy> {
     match does {
         Does::Greets | Does::Laughs => busy(Body::Holds, 2.6, glad, false),
         Does::Settles => busy(Body::Holds, 2.0, Feels::CALM, false),
-        Does::Warns | Does::Swears | Does::Refuses | Does::Stops => busy(Body::Holds, 4.5, cross, true),
+        Does::Warns | Does::Swears | Does::Refuses => busy(Body::Holds, 4.5, cross, true),
+        // For as long as they have not lost them.
+        Does::Stops => busy(Body::Chases, SHAKES_OFF, cross, false),
         // Until they are on their feet and at it ([`super::blows`]).
         Does::Fights | Does::Shoots => busy(Body::Holds, 5.0, cross, true),
         Does::Freezes | Does::Complies | Does::Alarms => busy(Body::Holds, 5.0, scared, true),
@@ -222,6 +249,7 @@ impl Crowd {
                 continue;
             }
             let w = &self.walkers[i];
+            let speed = w.speed;
             let (chest, face) = (w.pos + Vec3::Y * 1.2, Vec3::new(w.yaw.sin(), 0.0, w.yaw.cos()));
             let to = (at - w.pos).with_y(0.0);
             let far = to.length();
@@ -234,12 +262,14 @@ impl Crowd {
                 }
                 continue;
             }
+            if self.polices(i, at, dt, world) {
+                continue;
+            }
             if far > SEES {
                 self.street.senses[i].behind = (0.0, 0.0);
                 continue;
             }
             let ahead = far < 1.0 || to.dot(face) > -0.25 * far;
-            let speed = w.speed;
             // One look serves all that follows, and most steps need none.
             let clear = || super::super::combat::raycast::line_of_sight(world, eye, chest + Vec3::Y * 0.4, now);
             let s = self.street.senses[i];
@@ -287,6 +317,100 @@ impl Crowd {
         self.acts_on_it();
         self.duels_on(dt, world);
         self.wears_off(dt);
+        let wanted = self.lives.as_ref().and_then(|l| l.world.sought()).is_some_and(|s| s.days > 0.0);
+        if wanted != std::mem::replace(&mut self.street.wanted, wanted) {
+            self.street.news = Some(if wanted { "The police are looking for you." } else { "The police aren't looking for you any more." });
+        }
+    }
+
+    /// Walker `i`, if they are an officer on duty who knows the player for the one they look for:
+    /// goes after them, takes them in, or loses them. True while they are at it.
+    fn polices(&mut self, i: usize, at: Vec3, dt: f32, world: &dyn WorldQuery) -> bool {
+        let (now, eye) = (self.stands.clock as f32, at + Vec3::Y * 1.6);
+        let Some(l) = &mut self.lives else { return false };
+        let id = l.who[i];
+        let w = &self.walkers[i];
+        let after = self.street.body(i) == Some(Body::Chases);
+        let to = (at - w.pos).with_y(0.0);
+        let far = to.length();
+        let s = &mut self.street.senses[i];
+        if !after && (far > SEES || self.street.busy[i].is_some() || !l.world.would_arrest(id)) {
+            (s.spots, s.cuffs) = (0.0, 0.0);
+            return false;
+        }
+        // Not up on a roof or down on the next terrace.
+        let level = (at.y - w.pos.y).abs() < 1.8;
+        let ahead = far < 3.0 || to.dot(Vec3::new(w.yaw.sin(), 0.0, w.yaw.cos())) > -0.25 * far;
+        let sees = far < 1.0 && level || (ahead || after) && far < KEEPS_SIGHT && super::super::combat::raycast::line_of_sight(world, eye, w.pos + Vec3::Y * 1.6, now);
+        if !after {
+            s.spots = if sees { s.spots + dt } else { 0.0 };
+            if s.spots < KNOWS {
+                return false;
+            }
+            s.spots = 0.0;
+            l.world.officer_sees(id);
+            self.drops_all(i);
+            // A second officer needs no words.
+            self.street.busy[i] = body_for(Does::Stops);
+            self.street.trace = Some(at);
+            return true;
+        }
+        if sees {
+            self.street.trace = Some(at);
+            if let Some(b) = &mut self.street.busy[i] {
+                b.left = SHAKES_OFF;
+            }
+        }
+        let holds = sees && level && far < ARM && self.street.going.length() < STANDS && self.street.gun.is_none();
+        s.cuffs = if holds { s.cuffs + dt } else { 0.0 };
+        if s.cuffs > CUFFS && l.world.officer_catches(id) {
+            self.street.taken = Some(i);
+            (self.street.wanted, self.street.news) = (false, None);
+            self.police_done();
+        }
+        true
+    }
+
+    /// The name of walker `i`, and where the door of the police station is, seen from inside.
+    pub fn police(&self, i: usize, world: &dyn WorldQuery) -> Option<(String, (Vec3, f32))> {
+        let l = self.lives.as_ref()?;
+        let k = l.world.land.places.iter().position(|p| p.kind == foreplay_eris::living::land::PlaceKind::Police)?;
+        let door = l.door(k as _);
+        Some((l.world.name(l.who[i]).to_string(), (Vec3::new(door.at.x, self.nav.stand_height(world, door.at), door.at.y), wrap_pi(door.yaw + std::f32::consts::PI))))
+    }
+
+    /// No officer is after the player any more.
+    fn police_done(&mut self) {
+        for (i, b) in self.street.busy.iter_mut().enumerate() {
+            if b.is_some_and(|b| b.body == Body::Chases) {
+                *b = None;
+                let w = &mut self.walkers[i];
+                w.goal = None;
+                w.route.clear();
+            }
+        }
+        for s in &mut self.street.senses {
+            (s.spots, s.cuffs) = (0.0, 0.0);
+        }
+    }
+
+    /// Walker `i` is after the player: straight at them, or the way to where they were last seen.
+    /// True while they are.
+    pub(super) fn chases(&mut self, i: usize) -> bool {
+        if self.street.body(i) != Some(Body::Chases) || self.walkers[i].sits() {
+            return false;
+        }
+        let (Some(to), Some(lives)) = (self.street.trace, &self.lives) else { return false };
+        let w = &mut self.walkers[i];
+        w.linger = 0.0;
+        let (here, to) = (w.pos.xz(), to.xz());
+        let there = w.route.get(w.leg..).and_then(|r| r.last()).copied();
+        if here.distance(to) < 14.0 && lives.paths.clear(here, to) {
+            (w.route, w.leg, w.goal) = (vec![here, to], 1, None);
+        } else if there.is_none_or(|p| p.distance(to) > 3.0) {
+            (w.route, w.leg, w.goal, w.tries) = (way(Some(lives), &self.nav, here, to), 1, None, 0);
+        }
+        true
     }
 
     /// They stop what they were in the middle of with somebody else.
@@ -360,6 +484,7 @@ impl Crowd {
 
     fn wears_off(&mut self, dt: f32) {
         let out = self.street.out > 0.0;
+        let mut lost = false;
         for i in 0..self.street.busy.len() {
             let Some(b) = &mut self.street.busy[i] else { continue };
             let w = &mut self.walkers[i];
@@ -375,7 +500,10 @@ impl Crowd {
                 _ => b.left > 0.0,
             };
             if !on {
-                if b.body == Body::Runs {
+                if b.body == Body::Chases {
+                    lost = true;
+                }
+                if matches!(b.body, Body::Runs | Body::Chases) {
                     // Home, or wherever they are going now, from here.
                     w.goal = None;
                     w.route.clear();
@@ -383,11 +511,18 @@ impl Crowd {
                 self.street.busy[i] = b.then.map(|body| Busy { body, left: 40.0, then: None, ..*b });
             }
         }
+        if lost && !(0..self.street.busy.len()).any(|i| self.street.body(i) == Some(Body::Chases)) {
+            if let Some(l) = &mut self.lives {
+                l.world.player_got_away();
+            }
+        }
     }
 
     /// Walker `i` faces the player and stays where they are. True when that takes care of this step.
     pub(super) fn holds(&mut self, i: usize, dt: f32) -> bool {
-        if self.street.body(i) != Some(Body::Holds) {
+        // At the player's arm there is nowhere left to go.
+        let arrests = self.street.body(i) == Some(Body::Chases) && self.player.is_some_and(|p| p.distance(self.walkers[i].pos) < 1.15);
+        if self.street.body(i) != Some(Body::Holds) && !arrests {
             return false;
         }
         let w = &mut self.walkers[i];
@@ -495,7 +630,7 @@ pub(super) mod tests {
     #[test]
     fn who_sees_the_gun_freezes_or_runs_and_the_rest_walk_on() {
         let world = IslandWorld::new(test_layout());
-        let (mut runs, mut stays, mut hurries, mut said) = (0, 0, 0, 0);
+        let (mut runs, mut stays, mut hurries, mut said, mut turned) = (0, 0, 0, 0, 0);
         for round in 0..8 {
             let mut c = town(&world, 8.0 + round as f32 * 1.3);
             let (i, at) = somebody(&mut c, &world, 7.0);
@@ -513,6 +648,12 @@ pub(super) mod tests {
                 if seen.is_none() && c.street.body(i).is_some() {
                     seen = Some(s as f32 * STEP);
                 }
+            }
+            // Whoever turned a corner in that moment has it behind them, and is right to walk on.
+            let w = &c.walkers[i];
+            if seen.is_none() && (at - w.pos).dot(Vec3::new(w.yaw.sin(), 0.0, w.yaw.cos())) < 0.0 {
+                turned += 1;
+                continue;
             }
             let took = seen.expect("sees the gun before them");
             assert!((0.2..1.2).contains(&took), "{took} s");
@@ -544,7 +685,7 @@ pub(super) mod tests {
             assert!(c.street.busy.iter().flatten().all(|b| b.body != Body::Holds), "nobody stands there for ever");
         }
         println!("{runs} ran, {stays} stood still, {hurries} went for the police, {said} said something");
-        assert!(runs > 0 && stays > 0 && said > 3);
+        assert!(runs > 0 && stays > 0 && said > 3 && turned < 3);
     }
 
     /// A shot is heard round the corner, and nobody has to see it.
@@ -664,5 +805,97 @@ pub(super) mod tests {
             }
         }
         assert!(minded.len() >= 2, "{minded:?}");
+    }
+
+    /// An officer on patrol in the open, with the player in front of them, who is looked for or not.
+    fn before_an_officer(world: &IslandWorld, far: f32, wanted: bool) -> (Crowd, usize) {
+        let mut c = town(world, 10.0);
+        for _ in 0..(1200 * 60) {
+            step(&mut c, world);
+            let l = c.lives.as_ref().unwrap();
+            let on = (0..c.walkers.len()).find(|&i| l.world.on_duty(l.who[i]) && c.is_about(i) && !c.walkers[i].sits());
+            let Some(i) = on else { continue };
+            let w = &c.walkers[i];
+            let at = w.pos + Vec3::new(w.yaw.sin(), 0.0, w.yaw.cos()) * far;
+            let at = Vec3::new(at.x, c.nav.stand_height(world, at.xz()), at.z);
+            let eyes = Vec3::Y * 1.6;
+            if world.blocked(at, 0.4) || (at.y - w.pos.y).abs() > 1.0 || !crate::play::combat::raycast::line_of_sight(world, at + eyes, w.pos + eyes, 0.0) || !l.paths.clear(w.pos.xz(), at.xz()) {
+                continue;
+            }
+            if wanted {
+                c.lives.as_mut().unwrap().world.sought_for(1.5);
+            }
+            c.player = Some(at);
+            return (c, i);
+        }
+        panic!("no officer walks about");
+    }
+
+    /// Who is looked for and stands still is taken in, and that was that.
+    #[test]
+    fn an_officer_takes_in_who_is_looked_for() {
+        let world = IslandWorld::new(test_layout());
+        let (mut c, i) = before_an_officer(&world, 9.0, false);
+        for _ in 0..(6 * 60) {
+            step(&mut c, &world);
+        }
+        assert!(c.street.body(i).is_none() && c.street.taken.is_none(), "nobody is looked for");
+        let (mut c, i) = before_an_officer(&world, 9.0, true);
+        let (mut said, mut told, mut t) = (None, None, 0.0);
+        while c.street.taken.is_none() && t < 20.0 {
+            step(&mut c, &world);
+            t += STEP;
+            said = said.or(c.street.said.pop());
+            told = told.or(c.street.news.take());
+        }
+        println!("{said:?} after {t:.1} s");
+        assert_eq!(c.street.taken, Some(i));
+        assert!(said.is_some_and(|s| s.does == Does::Stops && !s.words.is_empty()));
+        assert_eq!((told, c.street.news), (Some("The police are looking for you."), None));
+        assert!(c.lives.as_ref().unwrap().world.sought().is_none());
+        c.street.taken = None;
+        for _ in 0..(6 * 60) {
+            step(&mut c, &world);
+        }
+        assert!(c.street.taken.is_none() && c.street.body(i).is_none(), "once is enough");
+    }
+
+    /// Who runs is run after, but a sprint shakes them off, and they are looked for all the more.
+    #[test]
+    fn an_officer_runs_after_and_can_be_shaken_off() {
+        let world = IslandWorld::new(test_layout());
+        let (mut c, i) = before_an_officer(&world, 9.0, true);
+        let days = |c: &Crowd| c.lives.as_ref().unwrap().world.sought().map_or(0.0, |s| s.days);
+        let was = days(&c);
+        for _ in 0..90 {
+            step(&mut c, &world);
+        }
+        assert_eq!(c.street.body(i), Some(Body::Chases));
+        // Along the streets, away from them.
+        let (from, start) = (c.walkers[i].pos, c.player.unwrap());
+        let far = (0..24).map(|k| start.xz() + Vec2::from_angle(k as f32 * 0.262) * 60.0).map(|to| way(c.lives.as_ref(), &c.nav, start.xz(), to)).filter(|r| r.len() > 1).max_by(|a, b| {
+            let off = |r: &Vec<Vec2>| r.last().unwrap().distance(from.xz()) - 0.5 * r.windows(2).map(|p| p[0].distance(p[1])).sum::<f32>();
+            off(a).total_cmp(&off(b))
+        });
+        let (far, mut leg, mut fastest, mut t) = (far.unwrap(), 1, 0.0f32, 0.0);
+        while c.street.body(i) == Some(Body::Chases) && t < 60.0 {
+            let mut p = c.player.unwrap();
+            if let Some(&to) = far.get(leg) {
+                let d = to - p.xz();
+                let on = p.xz() + d.clamp_length_max(6.6 * STEP);
+                p = Vec3::new(on.x, c.nav.stand_height(&world, on), on.y);
+                leg += usize::from(d.length() < 0.2);
+            } else {
+                // Round the corner, and gone.
+                p = Vec3::new(far[far.len() - 1].x, p.y, far[far.len() - 1].y) + Vec3::Y * -40.0;
+            }
+            c.player = Some(p);
+            step(&mut c, &world);
+            fastest = fastest.max(c.walkers[i].speed);
+            t += STEP;
+        }
+        println!("{fastest:.1} m/s, {:.0} m run, gone after {t:.0} s, looked for {was} and then {} days", c.walkers[i].pos.distance(from), days(&c));
+        assert!(fastest > 4.0 && c.walkers[i].pos.distance(from) > 10.0 && c.street.taken.is_none());
+        assert!(t < 60.0 && days(&c) > was + 1.0);
     }
 }
