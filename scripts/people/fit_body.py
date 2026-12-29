@@ -470,8 +470,18 @@ def extract_gltf_surface_assets(path, out_dir):
                 "bytes": len(raw),
             })
 
+    mesh_path = out / "surface_mesh.fpsm"
+    write_fpsm(
+        mesh_path,
+        parsed["positions"],
+        parsed["triangles"],
+        normals=parsed["normals"] if parsed["has_normals"] else None,
+        uvs=parsed["uvs"] if parsed["has_uvs"] else None,
+    )
+
     manifest = {
         "source": str(gltf_path),
+        "surface_mesh": str(mesh_path),
         "vertices": len(parsed["positions"]),
         "triangles": len(parsed["triangles"]),
         "has_normals": parsed["has_normals"],
@@ -490,6 +500,7 @@ def extract_gltf_surface_assets(path, out_dir):
         "has_uvs": parsed["has_uvs"],
         "textures": saved_textures,
         "texture_files": texture_files,
+        "surface_mesh_path": str(mesh_path),
         "manifest_path": str(manifest_path),
     }
 
@@ -555,6 +566,57 @@ def write_fpm(path, pos, tris):
         f.write(struct.pack(f"<{3 * len(tris)}I", *[i for t in tris for i in t]))
 
 
+def write_fpsm(path, pos, tris, normals=None, uvs=None):
+    """Write a compact binary surface-asset mesh (`FPSM0001`, little-endian):
+    positions (`f32x3`), optional normals (`f32x3`), optional UVs (`f32x2`),
+    and triangle indices (`u32x3`)."""
+    nv = len(pos)
+    nt = len(tris)
+    has_n = normals is not None and len(normals) == nv
+    has_uv = uvs is not None and len(uvs) == nv
+    flags = (1 if has_n else 0) | (2 if has_uv else 0)
+    with open(path, "wb") as f:
+        f.write(b"FPSM0001" + struct.pack("<III", nv, nt, flags))
+        if nv:
+            f.write(struct.pack(f"<{3 * nv}f", *[c for p in pos for c in p]))
+            if has_n:
+                f.write(struct.pack(f"<{3 * nv}f", *[c for n in normals for c in n]))
+            if has_uv:
+                f.write(struct.pack(f"<{2 * nv}f", *[c for uv in uvs for c in uv]))
+        if nt:
+            f.write(struct.pack(f"<{3 * nt}I", *[i for t in tris for i in t]))
+
+
+def build_fit_command(mesh, out, name, a, surface_assets_dir=None):
+    cmd = ["cargo", "run", "--release", "-q", "-p", "foreplay-people", "--example", "fit_body", "--",
+           str(mesh), str(out), "--name", name, "--fat", str(a.fat)]
+    if a.sex:
+        cmd += ["--sex", a.sex]
+    if a.height:
+        cmd += ["--height", str(a.height)]
+    if a.wrap:
+        cmd += ["--wrap"]
+    if a.keep_head:
+        cmd += ["--keep-head"]
+    if a.keep_feet:
+        cmd += ["--keep-feet"]
+    if a.reach_m is not None:
+        cmd += ["--reach-m", str(a.reach_m)]
+    if a.rounds is not None:
+        cmd += ["--rounds", str(a.rounds)]
+    if a.min_cos is not None:
+        cmd += ["--min-cos", str(a.min_cos)]
+    if a.along_normal is not None:
+        cmd += ["--along-normal", str(a.along_normal)]
+    if a.face:
+        cmd += ["--face"]
+    if a.face_warp:
+        cmd += ["--face-warp"]
+    if a.bake_maps is not None and surface_assets_dir is not None:
+        cmd += ["--surface-assets", str(surface_assets_dir), "--bake-maps", str(a.bake_maps)]
+    return cmd
+
+
 # ---------------------------------------------------------------- front end
 
 
@@ -605,41 +667,21 @@ def fit_one(model, name, out, a):
         mesh = Path(tmp) / "model.fpm"
         write_fpm(mesh, pos, tris)
         del pos, tris
-        cmd = ["cargo", "run", "--release", "-q", "-p", "foreplay-people", "--example", "fit_body", "--",
-               str(mesh), str(out), "--name", name, "--fat", str(a.fat)]
-        if a.sex:
-            cmd += ["--sex", a.sex]
-        if a.height:
-            cmd += ["--height", str(a.height)]
-        if a.wrap:
-            cmd += ["--wrap"]
-        if a.keep_head:
-            cmd += ["--keep-head"]
-        if a.keep_feet:
-            cmd += ["--keep-feet"]
-        if a.reach_m is not None:
-            cmd += ["--reach-m", str(a.reach_m)]
-        if a.rounds is not None:
-            cmd += ["--rounds", str(a.rounds)]
-        if a.min_cos is not None:
-            cmd += ["--min-cos", str(a.min_cos)]
-        if a.along_normal is not None:
-            cmd += ["--along-normal", str(a.along_normal)]
-        if a.face:
-            cmd += ["--face"]
-        if a.face_warp:
-            cmd += ["--face-warp"]
-        if a.extract_textures:
+        surface_assets_dir = None
+        if a.extract_textures or a.bake_maps is not None:
             if model.suffix.lower() in (".glb", ".gltf"):
                 tex_dir = out / f"{name}-textures"
                 assets = extract_gltf_surface_assets(str(model), tex_dir)
+                surface_assets_dir = tex_dir
                 print(
                     f"  extracted surface assets -> {tex_dir} "
-                    f"(normals={assets['has_normals']}, uvs={assets['has_uvs']}, "
-                    f"textures={list(assets['textures'].keys())})"
+                    f"(mesh={Path(assets['surface_mesh_path']).name}, normals={assets['has_normals']}, "
+                    f"uvs={assets['has_uvs']}, textures={list(assets['textures'].keys())})"
                 )
             else:
-                print(f"  --extract-textures skipped for non-glTF input {model.name}")
+                flag = "--bake-maps" if a.bake_maps is not None else "--extract-textures"
+                print(f"  {flag} skipped for non-glTF input {model.name}")
+        cmd = build_fit_command(mesh, out, name, a, surface_assets_dir=surface_assets_dir)
         r = subprocess.run(cmd, cwd=REPO)
         # The temporary copy of the model is deleted here, with the folder.
     return r.returncode == 0
@@ -722,9 +764,14 @@ def main():
                     help="with --face (implied), also write bounded dense face residual offsets (NAME.fpfacewarp)")
     ap.add_argument("--extract-textures", action="store_true",
                     help="for GLB/glTF inputs, also extract embedded/linked PBR textures and surface manifest into OUT/NAME-textures")
+    ap.add_argument("--bake-maps", nargs="?", const=512, type=int, default=None, metavar="SIZE",
+                    help="for GLB/glTF inputs, extract surface assets (including binary surface_mesh.fpsm) "
+                         "and bake albedo, OpenGL normal, SRMF, 16-bit displacement, and 2x2 contact sheet at SIZE×SIZE (default: 512)")
     ap.add_argument("--yes", action="store_true", help="skip the adults-only question")
     ap.add_argument("--no-open", action="store_true", help="don't open the picture")
     a = ap.parse_args()
+    if a.bake_maps is not None and not (16 <= a.bake_maps <= 4096):
+        ap.error("--bake-maps SIZE must be in 16..=4096")
     if a.face_warp:
         a.face = True
     if a.face and a.wrap:
@@ -774,6 +821,11 @@ def main():
             print(f"Face warp: {out / (names[0] + '.fpfacewarp')}")
         if a.wrap:
             print(f"Wrap: {out / (names[0] + '.fpwrap')}")
+        if a.bake_maps is not None:
+            print(f"Bake sheet: {out / (names[0] + '-bake-sheet.png')}")
+            print(f"Bake maps: {out / (names[0] + '-albedo.png')}, {out / (names[0] + '-normal.png')}, "
+                  f"{out / (names[0] + '-srmf.png')}, {out / (names[0] + '-disp16.png')}, "
+                  f"{out / (names[0] + '-disp16.raw')}")
         if not a.no_open:
             open_file(pic)
 

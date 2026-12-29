@@ -14,7 +14,41 @@
 use crate::basis::Basis;
 use crate::body_wrap::TriGrid;
 use crate::person::Person;
+use crate::scan_face::ScanFaces;
+use bevy_math::{DMat3, DQuat, DVec3};
 use std::f32::consts::SQRT_2;
+use std::sync::OnceLock;
+
+/// Exact IEC 61966-2-1 sRGB-to-linear transfer for a normalized channel in `[0, 1]`.
+#[inline]
+#[must_use]
+pub fn srgb_to_linear(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Exact IEC 61966-2-1 linear-to-sRGB transfer for a normalized channel in `[0, 1]`.
+#[inline]
+#[must_use]
+pub fn linear_to_srgb(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+#[inline]
+fn srgb_u8_to_linear(b: u8) -> f32 {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    let lut = LUT.get_or_init(|| std::array::from_fn(|i| srgb_to_linear(i as f32 / 255.0)));
+    lut[b as usize]
+}
 
 /// An RGBA8 image buffer stored in row-major top-down order (`v = 0` at row 0).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,9 +71,22 @@ impl BakedImage {
     }
 
     /// Bilinear sample at normalized UV coordinates `(u, v)` clamped to `[0, 1]`,
-    /// returning linear-range channels in `[0.0, 1.0]`.
+    /// returning raw normalized channels in `[0.0, 1.0]` (use for linear maps such
+    /// as normals and roughness).
     #[must_use]
     pub fn sample_bilinear(&self, u: f32, v: f32) -> [f32; 4] {
+        self.sample_bilinear_inner(u, v, false)
+    }
+
+    /// Bilinear sample for sRGB-encoded color textures (albedo): converts RGB bytes
+    /// to linear `f32` before filtering, then encodes RGB back to sRGB so high-contrast
+    /// pore/freckle/lip edges never acquire dark gamma-space fringes. Alpha stays linear.
+    #[must_use]
+    pub fn sample_bilinear_srgb(&self, u: f32, v: f32) -> [f32; 4] {
+        self.sample_bilinear_inner(u, v, true)
+    }
+
+    fn sample_bilinear_inner(&self, u: f32, v: f32, srgb: bool) -> [f32; 4] {
         let expected_len = (self.width as usize)
             .checked_mul(self.height as usize)
             .and_then(|px| px.checked_mul(4));
@@ -61,12 +108,21 @@ impl BakedImage {
         let ws = self.width as usize;
         let px = |x: usize, y: usize| -> [f32; 4] {
             let o = (y * ws + x) * 4;
-            [
-                f32::from(self.rgba[o]) / 255.0,
-                f32::from(self.rgba[o + 1]) / 255.0,
-                f32::from(self.rgba[o + 2]) / 255.0,
-                f32::from(self.rgba[o + 3]) / 255.0,
-            ]
+            if srgb {
+                [
+                    srgb_u8_to_linear(self.rgba[o]),
+                    srgb_u8_to_linear(self.rgba[o + 1]),
+                    srgb_u8_to_linear(self.rgba[o + 2]),
+                    f32::from(self.rgba[o + 3]) / 255.0,
+                ]
+            } else {
+                [
+                    f32::from(self.rgba[o]) / 255.0,
+                    f32::from(self.rgba[o + 1]) / 255.0,
+                    f32::from(self.rgba[o + 2]) / 255.0,
+                    f32::from(self.rgba[o + 3]) / 255.0,
+                ]
+            }
         };
         let p00 = px(cx0, cy0);
         let p10 = px(cx1, cy0);
@@ -78,12 +134,26 @@ impl BakedImage {
             let bot = p01[c] + (p11[c] - p01[c]) * tx;
             out[c] = top + (bot - top) * ty;
         }
+        if srgb {
+            out[0] = linear_to_srgb(out[0]);
+            out[1] = linear_to_srgb(out[1]);
+            out[2] = linear_to_srgb(out[2]);
+        }
         out
     }
 
     /// Multi-ring isotropic seam dilation over uncovered pixels (`!mask[i]`)
     /// up to `radius_px` rings outward from valid UV island texels.
     pub fn dilate_padding(&mut self, mask: &[bool], radius_px: u32) {
+        self.dilate_padding_inner(mask, radius_px, false);
+    }
+
+    /// Multi-ring isotropic seam dilation averaging sRGB RGB channels in linear space.
+    pub fn dilate_padding_srgb(&mut self, mask: &[bool], radius_px: u32) {
+        self.dilate_padding_inner(mask, radius_px, true);
+    }
+
+    fn dilate_padding_inner(&mut self, mask: &[bool], radius_px: u32, srgb: bool) {
         let w = self.width as usize;
         let h = self.height as usize;
         let total = w.saturating_mul(h);
@@ -129,22 +199,36 @@ impl BakedImage {
                         continue;
                     }
                     let o = nidx * 4;
-                    for c in 0..4 {
-                        acc[c] += f32::from(self.rgba[o + c]) * wt;
+                    if srgb {
+                        acc[0] += srgb_u8_to_linear(self.rgba[o]) * wt;
+                        acc[1] += srgb_u8_to_linear(self.rgba[o + 1]) * wt;
+                        acc[2] += srgb_u8_to_linear(self.rgba[o + 2]) * wt;
+                    } else {
+                        acc[0] += f32::from(self.rgba[o]) * wt;
+                        acc[1] += f32::from(self.rgba[o + 1]) * wt;
+                        acc[2] += f32::from(self.rgba[o + 2]) * wt;
                     }
+                    acc[3] += f32::from(self.rgba[o + 3]) * wt;
                     wsum += wt;
                 }
                 if wsum > 0.0 {
                     let inv = 1.0 / wsum;
-                    updates.push((
-                        idx,
+                    let px = if srgb {
+                        [
+                            to_u8(linear_to_srgb(acc[0] * inv)),
+                            to_u8(linear_to_srgb(acc[1] * inv)),
+                            to_u8(linear_to_srgb(acc[2] * inv)),
+                            (acc[3] * inv).round().clamp(0.0, 255.0) as u8,
+                        ]
+                    } else {
                         [
                             (acc[0] * inv).round().clamp(0.0, 255.0) as u8,
                             (acc[1] * inv).round().clamp(0.0, 255.0) as u8,
                             (acc[2] * inv).round().clamp(0.0, 255.0) as u8,
                             (acc[3] * inv).round().clamp(0.0, 255.0) as u8,
-                        ],
-                    ));
+                        ]
+                    };
+                    updates.push((idx, px));
                 }
             }
             for &(idx, px) in &updates {
@@ -557,6 +641,7 @@ pub fn bake_surface_maps(
     let mut covered = vec![false; total];
     let mut disp_m = vec![0.0f32; total];
     let mut world_normals = vec![[0.0f32; 3]; total];
+    let mut texel_world_m = vec![0.0f32; total];
     let mut covered_count = 0usize;
     let mut abs_disp_sum_mm = 0.0f64;
     let mut max_abs_disp_mm = 0.0f32;
@@ -595,6 +680,12 @@ pub fn bake_surface_maps(
         if uv_area.abs() <= 1e-12 {
             continue;
         }
+        let world_area_2 = {
+            let c = cross3(sub3(p1, p0), sub3(p2, p0));
+            dot3(c, c).sqrt()
+        };
+        let uv_area_px_2 = uv_area.abs() * size_f * size_f;
+        let tri_texel_m = (world_area_2 / uv_area_px_2.max(1e-12)).sqrt().max(1e-5);
         let inv_area = uv_area.recip();
         let raw_tgt_tb = tri_tangent_frame(p0, p1, p2, uv0, uv1, uv2);
 
@@ -709,7 +800,7 @@ pub fn bake_surface_maps(
                 normal.rgba[o + 3] = 255;
 
                 let alb = if let (Some(amap), Some(suv)) = (source.albedo_rgba.as_ref(), src_uv) {
-                    let c = amap.sample_bilinear(suv[0], suv[1]);
+                    let c = amap.sample_bilinear_srgb(suv[0], suv[1]);
                     [to_u8(c[0]), to_u8(c[1]), to_u8(c[2]), 255]
                 } else {
                     [204, 158, 134, 255]
@@ -730,6 +821,7 @@ pub fn bake_surface_maps(
                 let d = dot3(sub3(hit.point, tgt_pos), tgt_n);
                 disp_m[idx] = d;
                 world_normals[idx] = src_n;
+                texel_world_m[idx] = tri_texel_m;
                 covered[idx] = true;
                 covered_count += 1;
                 let abs_mm = d.abs() * 1000.0;
@@ -741,8 +833,13 @@ pub fn bake_surface_maps(
         }
     }
 
-    // Derive micro-cavity / AO in `srmf.B` from local displacement concavity
-    // and neighbor normal divergence over directly covered texels.
+    // Derive world-space-normalized micro-cavity / AO in `srmf.B` using a fixed
+    // physical kernel radius (~3 mm) scaled by each texel's UV-to-world spacing so
+    // cavity response stays physically consistent across 256²..2048² atlases and
+    // uneven UV island densities.
+    const CAVITY_RADIUS_M: f32 = 0.003;
+    const CAVITY_DISP_SCALE_M: f32 = 0.0032;
+    const CAVITY_NORM_SCALE_M: f32 = 0.0018;
     let s = size as usize;
     for y in 0..s {
         for x in 0..s {
@@ -752,27 +849,42 @@ pub fn bake_surface_maps(
             }
             let d0 = disp_m[idx];
             let n0 = world_normals[idx];
-            let mut d_sum = 0.0f32;
-            let mut div_sum = 0.0f32;
+            let h0 = texel_world_m[idx].max(1e-5);
+            let step_px = ((CAVITY_RADIUS_M / h0).round() as isize).clamp(1, 24);
+            let mut curv_sum = 0.0f32;
+            let mut ncurv_sum = 0.0f32;
             let mut w_sum = 0.0f32;
-            for (dx, dy, wt) in NEIGHBORS_8 {
-                let nx = x as isize + dx;
-                let ny = y as isize + dy;
-                if nx < 0 || ny < 0 || nx >= s as isize || ny >= s as isize {
-                    continue;
+            let sample_ring = |step: isize, c_sum: &mut f32, nc_sum: &mut f32, ws: &mut f32| {
+                for (dx, dy, wt) in NEIGHBORS_8 {
+                    let nx = x as isize + dx * step;
+                    let ny = y as isize + dy * step;
+                    if nx < 0 || ny < 0 || nx >= s as isize || ny >= s as isize {
+                        continue;
+                    }
+                    let nidx = ny as usize * s + nx as usize;
+                    if !covered[nidx] {
+                        continue;
+                    }
+                    let dist_px = if dx != 0 && dy != 0 { SQRT_2 } else { 1.0 };
+                    let r_m = (step as f32 * dist_px * 0.5 * (h0 + texel_world_m[nidx])).max(1e-5);
+                    // Curvature proxy κ = 2 * (d_n - d_0) / r² (positive = concave crease/pit).
+                    let kappa_d = 2.0 * (disp_m[nidx] - d0) / (r_m * r_m);
+                    // Normal-divergence curvature proxy κ_n = θ / r with θ ≈ sqrt(2 * (1 - cos θ)).
+                    let cos_t = dot3(n0, world_normals[nidx]).clamp(-1.0, 1.0);
+                    let angle_rad = (2.0 * (1.0 - cos_t)).max(0.0).sqrt();
+                    let kappa_n = angle_rad / r_m;
+                    *c_sum += kappa_d * wt;
+                    *nc_sum += kappa_n * wt;
+                    *ws += wt;
                 }
-                let nidx = ny as usize * s + nx as usize;
-                if !covered[nidx] {
-                    continue;
-                }
-                d_sum += disp_m[nidx] * wt;
-                div_sum += (1.0 - dot3(n0, world_normals[nidx]).clamp(-1.0, 1.0)) * wt;
-                w_sum += wt;
+            };
+            sample_ring(step_px, &mut curv_sum, &mut ncurv_sum, &mut w_sum);
+            if w_sum == 0.0 && step_px > 1 {
+                sample_ring(1, &mut curv_sum, &mut ncurv_sum, &mut w_sum);
             }
             let ao = if w_sum > 0.0 {
-                // Positive laplacian (neighbors protrude farther than center) indicates a crease/pit.
-                let concavity = ((d_sum / w_sum - d0) * 180.0).max(0.0);
-                let normal_div = (div_sum / w_sum) * 0.45;
+                let concavity = ((curv_sum / w_sum) * CAVITY_DISP_SCALE_M).max(0.0);
+                let normal_div = (ncurv_sum / w_sum) * CAVITY_NORM_SCALE_M;
                 (1.0 - concavity - normal_div).clamp(0.25, 1.0)
             } else {
                 1.0
@@ -782,7 +894,7 @@ pub fn bake_surface_maps(
     }
 
     if opts.pad_px > 0 {
-        albedo.dilate_padding(&covered, opts.pad_px);
+        albedo.dilate_padding_srgb(&covered, opts.pad_px);
         normal.dilate_padding(&covered, opts.pad_px);
         srmf.dilate_padding(&covered, opts.pad_px);
         dilate_scalar_f32(&mut disp_m, &covered, s, opts.pad_px);
@@ -832,6 +944,788 @@ pub fn bake_person_surface_maps(
         source,
         opts,
     )
+}
+
+// ---------------------------------------------------------------- head pre-alignment
+
+/// Rigid-plus-uniform-scale transform aligning a rotated/scaled/translated head
+/// mesh onto [`Basis::builtin`]'s canonical head frame (`+Y` up, facing `+Z`).
+#[derive(Clone, Copy, Debug)]
+pub struct HeadAlignment {
+    pub scale: f32,
+    /// Unit quaternion `[x, y, z, w]` rotating source directions into basis space.
+    pub rotation: [f32; 4],
+    /// Applied after scaling and rotation: `p_basis = scale * (R * p_src) + translation`.
+    pub translation: [f32; 3],
+    /// Mean surface-to-surface residual in metres over the final ICP sample set.
+    pub residual_m: f32,
+}
+
+impl Default for HeadAlignment {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            translation: [0.0; 3],
+            residual_m: 0.0,
+        }
+    }
+}
+
+impl HeadAlignment {
+    #[inline]
+    fn quat(&self) -> DQuat {
+        DQuat::from_xyzw(
+            f64::from(self.rotation[0]),
+            f64::from(self.rotation[1]),
+            f64::from(self.rotation[2]),
+            f64::from(self.rotation[3]),
+        )
+        .normalize()
+    }
+
+    /// Transforms a source vertex position into canonical basis head space.
+    #[must_use]
+    pub fn transform_point(&self, p: [f32; 3]) -> [f32; 3] {
+        let r = self.quat() * DVec3::from(p.map(f64::from)) * f64::from(self.scale);
+        [
+            r.x as f32 + self.translation[0],
+            r.y as f32 + self.translation[1],
+            r.z as f32 + self.translation[2],
+        ]
+    }
+
+    /// Rotates a source surface normal into canonical basis head space.
+    #[must_use]
+    pub fn transform_normal(&self, n: [f32; 3]) -> [f32; 3] {
+        let r = (self.quat() * DVec3::from(n.map(f64::from))).normalize_or(DVec3::Z);
+        [r.x as f32, r.y as f32, r.z as f32]
+    }
+
+    /// Returns a cloned [`SourceSurface`] transformed into canonical basis head space.
+    #[must_use]
+    pub fn apply(&self, source: &SourceSurface) -> SourceSurface {
+        let q = self.quat();
+        let s = f64::from(self.scale);
+        let t = DVec3::from(self.translation.map(f64::from));
+        let positions = source
+            .positions
+            .iter()
+            .map(|p| {
+                let v = q * DVec3::from(p.map(f64::from)) * s + t;
+                [v.x as f32, v.y as f32, v.z as f32]
+            })
+            .collect();
+        let normals = source
+            .normals
+            .iter()
+            .map(|n| {
+                let v = (q * DVec3::from(n.map(f64::from))).normalize_or(DVec3::Z);
+                [v.x as f32, v.y as f32, v.z as f32]
+            })
+            .collect();
+        SourceSurface {
+            positions,
+            triangles: source.triangles.clone(),
+            normals,
+            uvs: source.uvs.clone(),
+            albedo_rgba: source.albedo_rgba.clone(),
+            normal_rgba: source.normal_rgba.clone(),
+            roughness_rgba: source.roughness_rgba.clone(),
+        }
+    }
+}
+
+/// Cyclic Jacobi eigensolver for a real symmetric `N × N` matrix.
+/// Returns `(eigenvalues, eigenvectors_as_columns)`.
+fn jacobi_sym<const N: usize>(mut a: [[f64; N]; N]) -> ([f64; N], [[f64; N]; N]) {
+    let mut v = [[0.0f64; N]; N];
+    for (i, row) in v.iter_mut().enumerate() {
+        row[i] = 1.0;
+    }
+    for _ in 0..64 {
+        let mut max_off = 0.0f64;
+        let (mut p, mut q) = (0usize, 1usize);
+        for (i, row) in a.iter().enumerate() {
+            for (j, &val) in row.iter().enumerate().skip(i + 1) {
+                let av = val.abs();
+                if av > max_off {
+                    max_off = av;
+                    p = i;
+                    q = j;
+                }
+            }
+        }
+        if max_off < 1e-15 {
+            break;
+        }
+        let diff = a[q][q] - a[p][p];
+        let t = if a[p][q].abs() < diff.abs() * 1e-18 {
+            a[p][q] / diff
+        } else {
+            let phi = diff / (2.0 * a[p][q]);
+            let root = (phi * phi + 1.0).sqrt();
+            if phi >= 0.0 {
+                1.0 / (phi + root)
+            } else {
+                -1.0 / (-phi + root)
+            }
+        };
+        let c = (1.0 + t * t).sqrt().recip();
+        let s = t * c;
+        let app = a[p][p];
+        let aqq = a[q][q];
+        let apq = a[p][q];
+        a[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq;
+        a[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq;
+        a[p][q] = 0.0;
+        a[q][p] = 0.0;
+        for k in 0..N {
+            if k != p && k != q {
+                let akp = a[k][p];
+                let akq = a[k][q];
+                a[k][p] = c * akp - s * akq;
+                a[p][k] = a[k][p];
+                a[k][q] = s * akp + c * akq;
+                a[q][k] = a[k][q];
+            }
+            let vkp = v[k][p];
+            let vkq = v[k][q];
+            v[k][p] = c * vkp - s * vkq;
+            v[k][q] = s * vkp + c * vkq;
+        }
+    }
+    let vals = std::array::from_fn(|i| a[i][i]);
+    (vals, v)
+}
+
+/// Computes area-weighted centroid, RMS radius, and right-handed PCA basis columns
+/// sorted by descending variance.
+fn mesh_pca(positions: &[[f32; 3]], tris: &[[u32; 3]]) -> (DVec3, f64, DMat3) {
+    let mut sum = DVec3::ZERO;
+    let mut w_total = 0.0f64;
+    for t in tris {
+        let (i0, i1, i2) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        if i0 >= positions.len() || i1 >= positions.len() || i2 >= positions.len() {
+            continue;
+        }
+        let a = DVec3::from(positions[i0].map(f64::from));
+        let b = DVec3::from(positions[i1].map(f64::from));
+        let c = DVec3::from(positions[i2].map(f64::from));
+        let w = (b - a).cross(c - a).length();
+        if w > 0.0 {
+            sum += (a + b + c) * (w / 3.0);
+            w_total += w;
+        }
+    }
+    if w_total <= 1e-18 {
+        return (DVec3::ZERO, 1.0, DMat3::IDENTITY);
+    }
+    let mean = sum / w_total;
+    let mut cov = [[0.0f64; 3]; 3];
+    let mut r2_sum = 0.0f64;
+    for t in tris {
+        let (i0, i1, i2) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        if i0 >= positions.len() || i1 >= positions.len() || i2 >= positions.len() {
+            continue;
+        }
+        let a = DVec3::from(positions[i0].map(f64::from));
+        let b = DVec3::from(positions[i1].map(f64::from));
+        let c = DVec3::from(positions[i2].map(f64::from));
+        let w = (b - a).cross(c - a).length();
+        if w <= 0.0 {
+            continue;
+        }
+        let d = (a + b + c) / 3.0 - mean;
+        r2_sum += w * d.length_squared();
+        let arr = d.to_array();
+        for r in 0..3 {
+            for col in 0..3 {
+                cov[r][col] += w * arr[r] * arr[col];
+            }
+        }
+    }
+    let rms_r = (r2_sum / w_total).sqrt().max(1e-6);
+    for row in &mut cov {
+        for val in row {
+            *val /= w_total;
+        }
+    }
+    let (vals, vecs) = jacobi_sym(cov);
+    let mut order = [0usize, 1, 2];
+    order.sort_by(|&a, &b| vals[b].total_cmp(&vals[a]));
+    let col = |idx: usize| DVec3::new(vecs[0][idx], vecs[1][idx], vecs[2][idx]).normalize_or(DVec3::X);
+    let c0 = col(order[0]);
+    let c1 = col(order[1]);
+    let mut c2 = c0.cross(c1).normalize_or(col(order[2]));
+    if c2.dot(col(order[2])) < 0.0 {
+        c2 = -c2;
+    }
+    let c1_orth = c2.cross(c0).normalize_or(c1);
+    (mean, rms_r, DMat3::from_cols(c0, c1_orth, c2))
+}
+
+/// Horn's 1987 closed-form proper rotation + uniform scale + translation minimizing
+/// `sum w_i ||q_i - (s * R * p_i + t)||^2` over `SO(3)`.
+fn horn_similarity(pairs: &[(DVec3, DVec3, f64)], s_min: f64, s_max: f64) -> Option<(f64, DQuat, DVec3)> {
+    let mut wsum = 0.0f64;
+    let (mut mp, mut mq) = (DVec3::ZERO, DVec3::ZERO);
+    for &(p, q, w) in pairs {
+        if w <= 0.0 {
+            continue;
+        }
+        mp += p * w;
+        mq += q * w;
+        wsum += w;
+    }
+    if pairs.len() < 3 || wsum <= 1e-18 {
+        return None;
+    }
+    mp /= wsum;
+    mq /= wsum;
+    let (mut sxx, mut sxy, mut sxz) = (0.0, 0.0, 0.0);
+    let (mut syx, mut syy, mut syz) = (0.0, 0.0, 0.0);
+    let (mut szx, mut szy, mut szz) = (0.0, 0.0, 0.0);
+    let mut p_var = 0.0f64;
+    for &(p, q, w) in pairs {
+        if w <= 0.0 {
+            continue;
+        }
+        let dp = p - mp;
+        let dq = q - mq;
+        p_var += w * dp.length_squared();
+        sxx += w * dp.x * dq.x;
+        sxy += w * dp.x * dq.y;
+        sxz += w * dp.x * dq.z;
+        syx += w * dp.y * dq.x;
+        syy += w * dp.y * dq.y;
+        syz += w * dp.y * dq.z;
+        szx += w * dp.z * dq.x;
+        szy += w * dp.z * dq.y;
+        szz += w * dp.z * dq.z;
+    }
+    if p_var <= 1e-18 {
+        return None;
+    }
+    let n_mat = [
+        [sxx + syy + szz, syz - szy, szx - sxz, sxy - syx],
+        [syz - szy, sxx - syy - szz, sxy + syx, szx + sxz],
+        [szx - sxz, sxy + syx, -sxx + syy - szz, syz + szy],
+        [sxy - syx, szx + sxz, syz + szy, -sxx - syy + szz],
+    ];
+    let (evals, evecs) = jacobi_sym(n_mat);
+    let best = (0..4)
+        .max_by(|&a, &b| evals[a].total_cmp(&evals[b]))
+        .unwrap_or(0);
+    let q_rot = DQuat::from_xyzw(
+        evecs[1][best],
+        evecs[2][best],
+        evecs[3][best],
+        evecs[0][best],
+    )
+    .normalize();
+    let mut cross = 0.0f64;
+    for &(p, q, w) in pairs {
+        if w > 0.0 {
+            cross += w * (q_rot * (p - mp)).dot(q - mq);
+        }
+    }
+    let scale = (cross / p_var).clamp(s_min, s_max);
+    let t = mq - q_rot * mp * scale;
+    Some((scale, q_rot, t))
+}
+
+/// Samples up to `max_samples` triangle centroids and outward normals deterministically,
+/// stratified by cumulative surface area.
+fn area_sample_surface(
+    positions: &[[f32; 3]],
+    tris: &[[u32; 3]],
+    max_samples: usize,
+) -> Vec<(DVec3, DVec3)> {
+    let mut cumulative = Vec::with_capacity(tris.len());
+    let mut total_area = 0.0f64;
+    for t in tris {
+        let (i0, i1, i2) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        if i0 >= positions.len() || i1 >= positions.len() || i2 >= positions.len() {
+            continue;
+        }
+        let a = DVec3::from(positions[i0].map(f64::from));
+        let b = DVec3::from(positions[i1].map(f64::from));
+        let c = DVec3::from(positions[i2].map(f64::from));
+        let cross = (b - a).cross(c - a);
+        let area = cross.length();
+        if area > 1e-12 {
+            total_area += area;
+            cumulative.push((total_area, (a + b + c) / 3.0, cross / area));
+        }
+    }
+    if cumulative.is_empty() || max_samples == 0 {
+        return Vec::new();
+    }
+    let count = max_samples.min(cumulative.len());
+    let mut samples = Vec::with_capacity(count);
+    let mut cursor = 0usize;
+    for i in 0..count {
+        let target = total_area * ((i as f64 + 0.5) / count as f64);
+        while cursor + 1 < cumulative.len() && cumulative[cursor].0 < target {
+            cursor += 1;
+        }
+        samples.push((cumulative[cursor].1, cumulative[cursor].2));
+    }
+    samples
+}
+
+struct CanonicalHeadData {
+    positions: Vec<[f32; 3]>,
+    triangles: Vec<[u32; 3]>,
+    center: DVec3,
+    rms_r: f64,
+    axes: DMat3,
+}
+
+fn canonical_head_data() -> &'static CanonicalHeadData {
+    static DATA: OnceLock<CanonicalHeadData> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let basis = Basis::builtin();
+        let faces = ScanFaces::builtin();
+        let mut remap = vec![u32::MAX; basis.base.len()];
+        let mut positions = Vec::with_capacity(faces.identity.index.len());
+        for (li, &vi) in faces.identity.index.iter().enumerate() {
+            remap[vi as usize] = li as u32;
+            positions.push(basis.base[vi as usize]);
+        }
+        let triangles: Vec<[u32; 3]> = basis
+            .triangles
+            .iter()
+            .filter_map(|t| {
+                let a = remap[t[0] as usize];
+                let b = remap[t[1] as usize];
+                let c = remap[t[2] as usize];
+                if a != u32::MAX && b != u32::MAX && c != u32::MAX {
+                    Some([a, b, c])
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let (center, rms_r, axes) = mesh_pca(&positions, &triangles);
+        CanonicalHeadData {
+            positions,
+            triangles,
+            center,
+            rms_r,
+            axes,
+        }
+    })
+}
+
+fn canonical_head_grid() -> &'static TriGrid<'static> {
+    static GRID: OnceLock<TriGrid<'static>> = OnceLock::new();
+    GRID.get_or_init(|| {
+        let head = canonical_head_data();
+        TriGrid::new(&head.positions, &head.triangles, 0.015)
+    })
+}
+
+/// Proper right-handed rotation matrices mapping `src_axes` onto all 24 signed
+/// permutations of `ref_axes` (plus identity for near-upright meshes).
+fn candidate_rotations(src_axes: DMat3, ref_axes: DMat3) -> Vec<DQuat> {
+    let mut out = Vec::with_capacity(25);
+    let mut push_unique = |q: DQuat| {
+        let q = q.normalize();
+        if !out.iter().any(|&prev: &DQuat| prev.dot(q).abs() > 0.996) {
+            out.push(q);
+        }
+    };
+    push_unique(DQuat::IDENTITY);
+    let perms = [
+        [0usize, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let signs = [
+        [1.0f64, 1.0, 1.0],
+        [1.0, -1.0, -1.0],
+        [-1.0, 1.0, -1.0],
+        [-1.0, -1.0, 1.0],
+        [-1.0, 1.0, 1.0],
+        [1.0, -1.0, 1.0],
+        [1.0, 1.0, -1.0],
+        [-1.0, -1.0, -1.0],
+    ];
+    let s_t = src_axes.transpose();
+    for p in perms {
+        for s in signs {
+            let r_cols = DMat3::from_cols(
+                ref_axes.col(p[0]) * s[0],
+                ref_axes.col(p[1]) * s[1],
+                ref_axes.col(p[2]) * s[2],
+            );
+            let m = r_cols * s_t;
+            if m.determinant() > 0.5 {
+                push_unique(DQuat::from_mat3(&m));
+            }
+        }
+    }
+    out
+}
+
+/// Pure-Rust PCA + anatomical orientation + multi-round Horn similarity ICP
+/// aligning a rotated/scaled/translated head mesh (e.g. Tripo or photogrammetry
+/// output with `±35°` or larger tilt) onto [`Basis::builtin`]'s canonical head frame.
+#[must_use]
+pub fn align_head_pose_for_fit(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -> HeadAlignment {
+    if positions.is_empty() || triangles.is_empty() {
+        return HeadAlignment::default();
+    }
+    let head = canonical_head_data();
+    let grid = canonical_head_grid();
+    let (src_c, src_r, src_axes) = mesh_pca(positions, triangles);
+    let s0 = head.rms_r / src_r.max(1e-6);
+    let s_min = s0 * 0.45;
+    let s_max = s0 * 2.2;
+    let coarse = area_sample_surface(positions, triangles, 128);
+    let fine = area_sample_surface(positions, triangles, 360);
+    if coarse.len() < 6 {
+        return HeadAlignment::default();
+    }
+
+    let score_pose = |scale: f64, q: DQuat, t: DVec3, samples: &[(DVec3, DVec3)], reach: f32, ndot_min: f32| -> f64 {
+        let mut cost = 0.0f64;
+        let miss = f64::from(reach) * f64::from(reach) * 1.4;
+        for &(p, n) in samples {
+            let tp = q * p * scale + t;
+            let tn = (q * n).normalize_or(DVec3::Z);
+            if let Some(hit) = grid.closest_hit_facing(
+                [tp.x as f32, tp.y as f32, tp.z as f32],
+                reach,
+                [tn.x as f32, tn.y as f32, tn.z as f32],
+                ndot_min,
+            ) {
+                let d = f64::from(hit.dist);
+                let align_bonus = 1.0 - f64::from(dot3(hit.normal, [tn.x as f32, tn.y as f32, tn.z as f32])).clamp(0.0, 1.0);
+                cost += d * d + 0.000_04 * align_bonus;
+            } else {
+                cost += miss;
+            }
+        }
+        cost / samples.len() as f64
+    };
+
+    let run_icp = |mut scale: f64, mut q: DQuat, mut t: DVec3, samples: &[(DVec3, DVec3)], rounds: usize, reach_start: f32, reach_end: f32| -> (f64, DQuat, DVec3, f64) {
+        let mut pairs = Vec::with_capacity(samples.len());
+        let mut last_mean_dist = f64::INFINITY;
+        for round in 0..rounds {
+            let frac = if rounds <= 1 {
+                1.0
+            } else {
+                round as f32 / (rounds - 1) as f32
+            };
+            let reach = reach_start + (reach_end - reach_start) * frac;
+            let ndot_min = 0.25 + 0.25 * frac;
+            pairs.clear();
+            let mut dist_sum = 0.0f64;
+            for &(p, n) in samples {
+                let tp = q * p * scale + t;
+                let tn = (q * n).normalize_or(DVec3::Z);
+                if let Some(hit) = grid.closest_hit_facing(
+                    [tp.x as f32, tp.y as f32, tp.z as f32],
+                    reach,
+                    [tn.x as f32, tn.y as f32, tn.z as f32],
+                    ndot_min,
+                ) {
+                    let hq = DVec3::from(hit.point.map(f64::from));
+                    let hn = DVec3::from(hit.normal.map(f64::from));
+                    let d = f64::from(hit.dist);
+                    let w = tn.dot(hn).max(0.0) / (1.0 + (d / 0.015).powi(2));
+                    if w > 0.01 {
+                        pairs.push((p, hq, w));
+                        dist_sum += d;
+                    }
+                }
+            }
+            if pairs.len() < 6 {
+                break;
+            }
+            last_mean_dist = dist_sum / pairs.len() as f64;
+            if let Some((ns, nq, nt)) = horn_similarity(&pairs, s_min, s_max) {
+                scale = ns;
+                q = nq;
+                t = nt;
+            }
+        }
+        let penalty = score_pose(scale, q, t, samples, reach_end.max(0.045), 0.35);
+        (scale, q, t, if last_mean_dist.is_finite() { penalty } else { f64::INFINITY })
+    };
+
+    let cands = candidate_rotations(src_axes, head.axes);
+    let mut scored: Vec<(f64, DQuat, DVec3)> = cands
+        .into_iter()
+        .map(|q| {
+            let t = head.center - q * src_c * s0;
+            let cost = score_pose(s0, q, t, &coarse, 0.075, 0.15);
+            (cost, q, t)
+        })
+        .collect();
+    scored.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut best = (f64::INFINITY, s0, DQuat::IDENTITY, head.center - src_c * s0);
+    for &(_, q0, t0) in scored.iter().take(6) {
+        let (s, q, t, cost) = run_icp(s0, q0, t0, &coarse, 8, 0.075, 0.030);
+        if cost < best.0 {
+            best = (cost, s, q, t);
+        }
+    }
+    let (scale, q, t, _) = run_icp(best.1, best.2, best.3, &fine, 22, 0.050, 0.015);
+    let mut err_sum = 0.0f64;
+    let mut err_n = 0usize;
+    for &(p, n) in &fine {
+        let tp = q * p * scale + t;
+        let tn = (q * n).normalize_or(DVec3::Z);
+        if let Some(hit) = grid.closest_hit_facing(
+            [tp.x as f32, tp.y as f32, tp.z as f32],
+            0.03,
+            [tn.x as f32, tn.y as f32, tn.z as f32],
+            0.3,
+        ) {
+            err_sum += f64::from(hit.dist);
+            err_n += 1;
+        }
+    }
+    let residual_m = if err_n > 0 {
+        (err_sum / err_n as f64) as f32
+    } else {
+        0.0
+    };
+    HeadAlignment {
+        scale: scale as f32,
+        rotation: [q.x as f32, q.y as f32, q.z as f32, q.w as f32],
+        translation: [t.x as f32, t.y as f32, t.z as f32],
+        residual_m,
+    }
+}
+
+/// Aligns a rotated/scaled/translated head [`SourceSurface`] onto
+/// [`Basis::builtin`]'s canonical head frame before face fitting or UV baking.
+#[must_use]
+pub fn align_rotated_head_to_basis(source: &SourceSurface) -> (SourceSurface, HeadAlignment) {
+    let alignment = align_head_pose_for_fit(&source.positions, &source.triangles);
+    (alignment.apply(source), alignment)
+}
+
+// ---------------------------------------------------------------- visual proof sheet
+
+/// Encodes `disp_mm_i16` (signed `0.01 mm` units) into a diverging cool-blue /
+/// neutral-slate / warm-ivory RGBA heightmap for visual inspection.
+#[must_use]
+pub fn encode_disp16_visual(disp_mm_i16: &[i16], size: u32) -> BakedImage {
+    let total = (size as usize).saturating_mul(size as usize);
+    let mut img = BakedImage::new(size, size, [128, 128, 128, 255]);
+    if total == 0 || disp_mm_i16.len() < total {
+        return img;
+    }
+    let max_abs_mm = disp_mm_i16[..total]
+        .iter()
+        .fold(0.0f32, |m, &v| m.max(f32::from(v.unsigned_abs()) * 0.01))
+        .max(1.0);
+    for (i, &raw) in disp_mm_i16[..total].iter().enumerate() {
+        let norm = (f32::from(raw) * 0.01 / max_abs_mm).clamp(-1.0, 1.0);
+        let (r, g, b) = if norm >= 0.0 {
+            let t = norm;
+            (
+                124.0 + 131.0 * t,
+                126.0 + 110.0 * t,
+                128.0 + 70.0 * t - 26.0 * t * t,
+            )
+        } else {
+            let t = -norm;
+            (124.0 - 92.0 * t, 126.0 - 46.0 * t, 128.0 + 96.0 * t)
+        };
+        let o = i * 4;
+        img.rgba[o] = r.round().clamp(0.0, 255.0) as u8;
+        img.rgba[o + 1] = g.round().clamp(0.0, 255.0) as u8;
+        img.rgba[o + 2] = b.round().clamp(0.0, 255.0) as u8;
+        img.rgba[o + 3] = 255;
+    }
+    img
+}
+
+/// Minimal uppercase 5×7 bitmap glyphs for crisp dependency-free contact-sheet labels.
+fn glyph_5x7(ch: char) -> [u8; 7] {
+    match ch.to_ascii_uppercase() {
+        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        'D' => [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+        '3' => [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x10, 0x1E, 0x01, 0x01, 0x1E],
+        '6' => [0x0E, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x0E],
+        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+        ':' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00],
+        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+        '+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+        '(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+        ')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        '%' => [0x19, 0x19, 0x02, 0x04, 0x08, 0x13, 0x13],
+        _ => [0x00; 7],
+    }
+}
+
+fn draw_label_pill(sheet: &mut BakedImage, ox: u32, oy: u32, text: &str, scale: u32) {
+    let sc = scale.max(1);
+    let pad = 4 * sc;
+    let char_w = 6 * sc;
+    let w = (text.chars().count() as u32)
+        .saturating_mul(char_w)
+        .saturating_sub(sc)
+        .saturating_add(pad * 2);
+    let h = 7 * sc + pad * 2;
+    let sw = sheet.width;
+    let sh = sheet.height;
+    for y in oy..oy.saturating_add(h).min(sh) {
+        for x in ox..ox.saturating_add(w).min(sw) {
+            let o = ((y * sw + x) * 4) as usize;
+            // Semi-opaque dark slate pill for crisp legibility over any map color.
+            sheet.rgba[o] = ((u32::from(sheet.rgba[o]) + 22 * 4) / 5) as u8;
+            sheet.rgba[o + 1] = ((u32::from(sheet.rgba[o + 1]) + 26 * 4) / 5) as u8;
+            sheet.rgba[o + 2] = ((u32::from(sheet.rgba[o + 2]) + 34 * 4) / 5) as u8;
+            sheet.rgba[o + 3] = 255;
+        }
+    }
+    for (ci, ch) in text.chars().enumerate() {
+        let rows = glyph_5x7(ch);
+        let gx = ox + pad + ci as u32 * char_w;
+        let gy = oy + pad;
+        for (ry, bits) in rows.iter().enumerate() {
+            for rx in 0..5u32 {
+                if (bits & (1 << (4 - rx))) == 0 {
+                    continue;
+                }
+                for sy in 0..sc {
+                    let py = gy + ry as u32 * sc + sy;
+                    if py >= sh {
+                        continue;
+                    }
+                    for sx in 0..sc {
+                        let px = gx + rx * sc + sx;
+                        if px >= sw {
+                            continue;
+                        }
+                        let o = ((py * sw + px) * 4) as usize;
+                        sheet.rgba[o..o + 4].copy_from_slice(&[246, 248, 252, 255]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders a crisp `2*size × 2*size` 2×2 RGBA contact sheet combining:
+/// - Top-left: `ALBEDO` (composited over a subtle dark checker where `alpha == 0`)
+/// - Top-right: `NORMAL GL`
+/// - Bottom-left: `SRMF (R:S G:R B:AO)` (opaque RGB preview)
+/// - Bottom-right: `DISP16` signed heightmap (`+/- max mm`)
+#[must_use]
+pub fn render_bake_contact_sheet(maps: &BakedSurfaceMaps) -> BakedImage {
+    let s = maps.size;
+    let sw = s.saturating_mul(2);
+    let sh = s.saturating_mul(2);
+    let mut sheet = BakedImage::new(sw, sh, [24, 28, 36, 255]);
+    if s == 0 {
+        return sheet;
+    }
+    let disp_vis = encode_disp16_visual(&maps.disp_mm_i16, s);
+    let copy_panel = |dst: &mut BakedImage, src: &BakedImage, qx: u32, qy: u32, force_opaque: bool, checker: bool| {
+        if src.width != s || src.height != s || src.rgba.len() < (s as usize * s as usize * 4) {
+            return;
+        }
+        for y in 0..s {
+            let dy = qy + y;
+            for x in 0..s {
+                let dx = qx + x;
+                let si = ((y * s + x) * 4) as usize;
+                let di = ((dy * sw + dx) * 4) as usize;
+                if checker && src.rgba[si + 3] < 255 {
+                    let bg = if ((x / 16) ^ (y / 16)) & 1 == 0 { 36.0 } else { 54.0 };
+                    let a = f32::from(src.rgba[si + 3]) / 255.0;
+                    for c in 0..3 {
+                        dst.rgba[di + c] =
+                            (f32::from(src.rgba[si + c]) * a + bg * (1.0 - a)).round() as u8;
+                    }
+                    dst.rgba[di + 3] = 255;
+                } else {
+                    dst.rgba[di] = src.rgba[si];
+                    dst.rgba[di + 1] = src.rgba[si + 1];
+                    dst.rgba[di + 2] = src.rgba[si + 2];
+                    dst.rgba[di + 3] = if force_opaque { 255 } else { src.rgba[si + 3] };
+                }
+            }
+        }
+    };
+    copy_panel(&mut sheet, &maps.albedo, 0, 0, true, true);
+    copy_panel(&mut sheet, &maps.normal, s, 0, true, false);
+    copy_panel(&mut sheet, &maps.srmf, 0, s, true, false);
+    copy_panel(&mut sheet, &disp_vis, s, s, true, false);
+
+    // Crisp 2 px divider cross between quadrants + 2 px outer frame.
+    let border = [208u8, 214, 224, 255];
+    for x in 0..sw {
+        for y in [0, 1, s - 1, s, sh - 2, sh - 1] {
+            let o = ((y * sw + x) * 4) as usize;
+            sheet.rgba[o..o + 4].copy_from_slice(&border);
+        }
+    }
+    for y in 0..sh {
+        for x in [0, 1, s - 1, s, sw - 2, sw - 1] {
+            let o = ((y * sw + x) * 4) as usize;
+            sheet.rgba[o..o + 4].copy_from_slice(&border);
+        }
+    }
+
+    let font_scale = (s / 256).clamp(1, 3);
+    let inset = 8 * font_scale.max(1);
+    let disp_range = maps.max_abs_disp_mm.max(1.0);
+    draw_label_pill(
+        &mut sheet,
+        inset,
+        inset,
+        &format!("ALBEDO {:.0}%", maps.coverage * 100.0),
+        font_scale,
+    );
+    draw_label_pill(&mut sheet, s + inset, inset, "NORMAL GL", font_scale);
+    draw_label_pill(&mut sheet, inset, s + inset, "SRMF R:S G:R B:AO", font_scale);
+    draw_label_pill(
+        &mut sheet,
+        s + inset,
+        s + inset,
+        &format!("DISP16 +-{disp_range:.1}MM"),
+        font_scale,
+    );
+    sheet
 }
 
 #[cfg(test)]
@@ -908,7 +1802,7 @@ mod tests {
                 // Map target inset UV [0.15, 0.85] back to source UV [0, 1].
                 let su = (u - 0.15) / 0.70;
                 let sv = (v - 0.15) / 0.70;
-                let expected = albedo.sample_bilinear(su, sv);
+                let expected = albedo.sample_bilinear_srgb(su, sv);
                 let o = ((py * 128 + px) * 4) as usize;
                 for c in 0..3 {
                     let got = f64::from(baked.albedo.rgba[o + c]);
@@ -1305,5 +2199,461 @@ mod tests {
             err_deg < 2.0,
             "skewed UV normal round-trip error {err_deg:.3}° >= 2° (got {reconstructed:?}, expected {expected:?})"
         );
+    }
+
+    #[test]
+    fn srgb_albedo_bilinear_avoids_dark_edge_fringes() {
+        let mut img = BakedImage::new(2, 2, [0, 0, 0, 255]);
+        // Left column pure white (255), right column pure black (0).
+        for y in 0..2u32 {
+            let o_left = ((y * 2) * 4) as usize;
+            img.rgba[o_left..o_left + 4].copy_from_slice(&[255, 255, 255, 255]);
+        }
+        let lin_sample = img.sample_bilinear_srgb(0.5, 0.5);
+        let gamma_sample = img.sample_bilinear(0.5, 0.5);
+        let expected_srgb = linear_to_srgb(0.5);
+        assert!(
+            (lin_sample[0] - expected_srgb).abs() < 0.01,
+            "expected linear-filtered midpoint {expected_srgb:.3}, got {:.3}",
+            lin_sample[0]
+        );
+        assert!(
+            lin_sample[0] > gamma_sample[0] + 0.2,
+            "linear midpoint ({:.3}) should be substantially brighter than gamma midpoint ({:.3})",
+            lin_sample[0],
+            gamma_sample[0]
+        );
+
+        // Dilating between white and black texels must also average in linear space.
+        let mut pad_img = BakedImage::new(3, 1, [0, 0, 0, 255]);
+        pad_img.rgba[0..4].copy_from_slice(&[255, 255, 255, 255]);
+        pad_img.rgba[8..12].copy_from_slice(&[0, 0, 0, 255]);
+        pad_img.dilate_padding_srgb(&[true, false, true], 1);
+        let mid_u8 = pad_img.rgba[4];
+        assert!(
+            (184..=192).contains(&mid_u8),
+            "expected sRGB-correct dilated midpoint ~188, got {mid_u8}"
+        );
+    }
+
+    #[test]
+    fn world_space_cavity_consistent_across_resolutions() {
+        // Smooth concave Gaussian pit of 4 mm depth and 16 mm sigma on a 20 cm quad.
+        let nx = 64usize;
+        let mut sp = Vec::with_capacity((nx + 1) * (nx + 1));
+        let mut suv = Vec::with_capacity((nx + 1) * (nx + 1));
+        let mut st = Vec::with_capacity(nx * nx * 2);
+        for iy in 0..=nx {
+            let v = iy as f32 / nx as f32;
+            let y = (v - 0.5) * 0.2;
+            for ix in 0..=nx {
+                let u = ix as f32 / nx as f32;
+                let x = (u - 0.5) * 0.2;
+                let r2 = x * x + y * y;
+                let z = -0.004 * (-r2 / (2.0 * 0.016 * 0.016)).exp();
+                sp.push([x, y, z]);
+                suv.push([u, v]);
+            }
+        }
+        let stride = (nx + 1) as u32;
+        for iy in 0..nx as u32 {
+            for ix in 0..nx as u32 {
+                let a = iy * stride + ix;
+                st.push([a, a + 1, a + stride + 1]);
+                st.push([a, a + stride + 1, a + stride]);
+            }
+        }
+        let (tp, tt, tuv) = make_quad(0.0, |_, _| 0.0);
+        let source = SourceSurface {
+            positions: sp,
+            triangles: st,
+            uvs: suv,
+            ..Default::default()
+        };
+        let mut aos = Vec::new();
+        for res in [256u32, 512, 1024, 2048] {
+            let t = Instant::now();
+            let baked = bake_surface_maps(
+                &tp,
+                &tt,
+                &tuv,
+                &tt,
+                &source,
+                BakeOptions {
+                    size: res,
+                    max_dist_m: 0.02,
+                    pad_px: 2,
+                    normal_dot_min: 0.25,
+                },
+            );
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            let c = (res / 2) as usize;
+            let ao = f32::from(baked.srmf.rgba[(c * res as usize + c) * 4 + 2]) / 255.0;
+            eprintln!("scan_bake cavity res={res}: center_ao={ao:.3} ({ms:.1}ms)");
+            assert!(ao < 0.92, "expected concavity darkening at center for res={res}, got {ao:.3}");
+            aos.push(ao);
+        }
+        let min_ao = aos.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_ao = aos.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (max_ao - min_ao) < 0.08,
+            "cavity AO drifted across 256..2048: {aos:?} (spread {:.3})",
+            max_ao - min_ao
+        );
+    }
+
+    #[test]
+    fn align_rotated_head_snaps_within_one_half_degrees() {
+        let head = canonical_head_data();
+        let yaw = 28.0_f64.to_radians();
+        let pitch = (-18.0_f64).to_radians();
+        let roll = 9.0_f64.to_radians();
+        let true_rot = DQuat::from_euler(bevy_math::EulerRot::YXZ, yaw, pitch, roll).normalize();
+        let true_scale = 1.38_f64;
+        let true_t = DVec3::new(0.45, -0.22, 0.87);
+
+        let mut rotated_pos = Vec::with_capacity(head.positions.len());
+        for (idx, p) in head.positions.iter().enumerate() {
+            let mut v = DVec3::from(p.map(f64::from));
+            // Add slight deterministic organic perturbation (+/- 0.8 mm) so it behaves like a real scan.
+            let h = ((idx * 2_654_435_761) & 0xFF) as f64 / 255.0 - 0.5;
+            v.z += h * 0.0016;
+            let tp = true_rot * v * true_scale + true_t;
+            rotated_pos.push([tp.x as f32, tp.y as f32, tp.z as f32]);
+        }
+        let source = SourceSurface {
+            positions: rotated_pos,
+            triangles: head.triangles.clone(),
+            ..Default::default()
+        };
+        let t = Instant::now();
+        let (aligned, xf) = align_rotated_head_to_basis(&source);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        let expected_inv = true_rot.inverse();
+        let recovered = xf.quat();
+        let dot = expected_inv.dot(recovered).abs().clamp(0.0, 1.0);
+        let err_deg = (2.0 * dot.acos()).to_degrees();
+        let scale_err = (f64::from(xf.scale) - 1.0 / true_scale).abs();
+        eprintln!(
+            "scan_bake head pre-align (+28° yaw, -18° pitch, +9° roll, 1.38x): rot_err={err_deg:.3}° scale_err={scale_err:.4} residual={:.3}mm ({ms:.1}ms)",
+            xf.residual_m * 1000.0
+        );
+        assert_eq!(aligned.positions.len(), head.positions.len());
+        assert!(err_deg < 1.5, "head alignment angular error {err_deg:.3}° >= 1.5°");
+        assert!(scale_err < 0.03, "head alignment scale error {scale_err:.4} >= 0.03");
+        assert!(xf.residual_m < 0.004, "head alignment residual {:.3}mm >= 4mm", xf.residual_m * 1000.0);
+    }
+
+    #[test]
+    fn contact_sheet_dimensions_and_opaque_labels() {
+        let person = Person::new(&PersonRecipe::default()).unwrap();
+        let basis = Basis::builtin();
+        let mut src_pos = person.body.rest_positions.clone();
+        let vn = vertex_normals(&src_pos, &basis.triangles);
+        for (p, n) in src_pos.iter_mut().zip(&vn) {
+            for k in 0..3 {
+                p[k] += n[k] * 0.0015;
+            }
+        }
+        let source = SourceSurface {
+            positions: src_pos,
+            triangles: basis.triangles.clone(),
+            ..Default::default()
+        };
+        let maps = bake_person_surface_maps(
+            &person,
+            &source,
+            BakeOptions {
+                size: 128,
+                max_dist_m: 0.02,
+                pad_px: 6,
+                normal_dot_min: 0.25,
+            },
+        );
+        let sheet = render_bake_contact_sheet(&maps);
+        assert_eq!(sheet.width, 256);
+        assert_eq!(sheet.height, 256);
+        assert_eq!(sheet.rgba.len(), 256 * 256 * 4);
+        // Every pixel of the exported contact sheet must be opaque for clean PNG viewing.
+        assert!(sheet.rgba.chunks_exact(4).all(|px| px[3] == 255));
+    }
+
+    #[test]
+    fn synthetic_human_proof_sheet_and_timings() {
+        let person = Person::new(&PersonRecipe::default()).unwrap();
+        let basis = Basis::builtin();
+        let vn = vertex_normals(&person.body.rest_positions, &basis.triangles);
+        let nasion = person.body.rest_positions[crate::face_fit::NASION];
+        let chin = person.body.rest_positions[crate::face_fit::CHIN];
+        let face_h = (nasion[1] - chin[1]).abs().max(0.08);
+        let head_cx = 0.0f32;
+        let head_z = nasion[2];
+
+        // Build UV-split source surface with organic +2.5 mm facial relief and folds.
+        let mut src_pos = Vec::with_capacity(basis.triangles.len() * 3);
+        let mut src_uv = Vec::with_capacity(basis.triangles.len() * 3);
+        let mut src_tri = Vec::with_capacity(basis.triangles.len());
+        let src_sz = 1024u32;
+        let mut src_albedo = BakedImage::new(src_sz, src_sz, [206, 158, 132, 255]);
+        let mut src_normal = BakedImage::new(src_sz, src_sz, FLAT_NORMAL_RGBA);
+        let mut src_rough = BakedImage::new(src_sz, src_sz, [0, 148, 0, 255]);
+
+        let hash2 = |x: i32, y: i32| -> f32 {
+            let mut h = (x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263)) as u32;
+            h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+            ((h ^ (h >> 16)) & 0xFFFF) as f32 / 65535.0
+        };
+
+        let eval_face_surface = |p: [f32; 3], u: f32, v: f32| -> ([u8; 4], [u8; 4], u8, f32) {
+            let px = (u * src_sz as f32) as i32;
+            let py = (v * src_sz as f32) as i32;
+            let pore = hash2(px, py) * 0.5 + hash2(px >> 1, py >> 1) * 0.5 - 0.5;
+            let dx = (p[0] - head_cx) / face_h;
+            let dy = (p[1] - chin[1]) / face_h;
+            let dz = (p[2] - head_z) / face_h;
+            let on_front_face = dz > -0.35 && dy > -0.25 && dy < 1.65 && dx.abs() < 0.85;
+
+            // Base warm skin with gentle height & pore modulation.
+            let body_grad = (p[1] / 1.75).clamp(0.0, 1.0);
+            let mut r = 205.0 + 10.0 * body_grad + 7.0 * pore;
+            let mut g = 152.0 + 8.0 * body_grad + 5.0 * pore;
+            let mut b = 126.0 + 6.0 * body_grad + 4.0 * pore;
+            let mut rough = 0.58 + 0.05 * pore;
+            let mut disp_mm = 0.18 * pore;
+            let mut nx = pore * 0.14;
+            let mut ny = (hash2(px + 17, py + 9) - 0.5) * 0.14;
+
+            if on_front_face {
+                let cheek_l = ((dx - 0.34).powi(2) / 0.045 + (dy - 0.55).powi(2) / 0.032).exp_neg_safe();
+                let cheek_r = ((dx + 0.34).powi(2) / 0.045 + (dy - 0.55).powi(2) / 0.032).exp_neg_safe();
+                let cheek = (cheek_l + cheek_r).min(1.0);
+                // Rosy cheek blush + subtle cheekbone highlight (+1.8 mm relief).
+                r += 18.0 * cheek;
+                g -= 8.0 * cheek;
+                b -= 6.0 * cheek;
+                disp_mm += 1.8 * cheek;
+                rough -= 0.08 * cheek;
+
+                // Nose bridge & tip (+2.5 mm peak relief + oilier T-zone roughness).
+                let nose_bridge = ((dx / 0.10).powi(2) + ((dy - 0.78) / 0.24).powi(2)).exp_neg_safe();
+                let nose_tip = ((dx / 0.11).powi(2) + ((dy - 0.58) / 0.10).powi(2)).exp_neg_safe();
+                let nose = (nose_bridge * 0.75 + nose_tip).clamp(0.0, 1.0);
+                r += 12.0 * nose_tip;
+                g -= 5.0 * nose_tip;
+                b -= 5.0 * nose_tip;
+                disp_mm += 2.5 * nose;
+                rough -= 0.20 * nose;
+                nx += (dx / 0.11) * nose * 0.28;
+
+                // Forehead T-zone subtle sheen + arched brows.
+                let forehead = ((dx / 0.42).powi(2) + ((dy - 1.24) / 0.20).powi(2)).exp_neg_safe();
+                rough -= 0.12 * forehead;
+                disp_mm += 0.9 * forehead;
+                let brow_arch = |cx: f32| {
+                    let bx = (dx.abs() - cx) / 0.18;
+                    let arc = 1.01 - 0.06 * bx * bx;
+                    let by = (dy - arc) / 0.038;
+                    (bx * bx + by * by).exp_neg_safe()
+                };
+                let brow = brow_arch(0.28) * (0.72 + 0.28 * (hash2(px, py * 3) - 0.5));
+                r = r * (1.0 - 0.68 * brow) + 64.0 * 0.68 * brow;
+                g = g * (1.0 - 0.68 * brow) + 46.0 * 0.68 * brow;
+                b = b * (1.0 - 0.68 * brow) + 36.0 * 0.68 * brow;
+                disp_mm += 1.2 * brow;
+                rough += 0.12 * brow;
+                ny -= 0.24 * brow;
+
+                // Eye sockets / lashline depth (-1.0 mm concavity for crisp AO).
+                let eye_l = (((dx - 0.27) / 0.12).powi(2) + ((dy - 0.88) / 0.055).powi(2)).exp_neg_safe();
+                let eye_r = (((dx + 0.27) / 0.12).powi(2) + ((dy - 0.88) / 0.055).powi(2)).exp_neg_safe();
+                let eye = (eye_l + eye_r).min(1.0);
+                r *= 1.0 - 0.22 * eye;
+                g *= 1.0 - 0.28 * eye;
+                b *= 1.0 - 0.24 * eye;
+                disp_mm -= 1.0 * eye;
+
+                // Lip vermilion tint + Cupid's bow + lip crease cavity.
+                let cupid = 0.025 * (1.0 - (dx / 0.07).abs()).max(0.0);
+                let mouth_y = 0.30 + cupid * 0.5;
+                let lip_outer = ((dx / 0.20).powi(2) + ((dy - mouth_y) / 0.068).powi(2)).exp_neg_safe();
+                let lip_line = ((dx / 0.19).powi(2) + ((dy - 0.295) / 0.011).powi(2)).exp_neg_safe();
+                let lip = lip_outer.clamp(0.0, 1.0);
+                r = r * (1.0 - 0.72 * lip) + 176.0 * 0.72 * lip;
+                g = g * (1.0 - 0.72 * lip) + 74.0 * 0.72 * lip;
+                b = b * (1.0 - 0.72 * lip) + 84.0 * 0.72 * lip;
+                disp_mm += 1.45 * lip - 1.15 * lip_line;
+                rough = rough * (1.0 - 0.55 * lip) + 0.28 * 0.55 * lip;
+                ny += ((dy - mouth_y) / 0.068) * lip * 0.30;
+
+                // Nasolabial folds (-0.85 mm concavity).
+                let fold_l = (((dx - 0.17 - (0.58 - dy) * 0.35) / 0.032).powi(2) + ((dy - 0.44) / 0.18).powi(2)).exp_neg_safe();
+                let fold_r = (((dx + 0.17 + (0.58 - dy) * 0.35) / 0.032).powi(2) + ((dy - 0.44) / 0.18).powi(2)).exp_neg_safe();
+                let fold = (fold_l + fold_r).min(1.0);
+                disp_mm -= 0.85 * fold;
+                r *= 1.0 - 0.08 * fold;
+                g *= 1.0 - 0.11 * fold;
+                b *= 1.0 - 0.10 * fold;
+
+                // Freckles across nose bridge and upper cheeks.
+                let freckle_zone = (nose_bridge * 0.9 + cheek * 0.85).clamp(0.0, 1.0);
+                let cell = hash2((dx * 55.0).floor() as i32, (dy * 55.0).floor() as i32);
+                if freckle_zone > 0.25 && cell > 0.82 {
+                    let fx = (dx * 55.0).fract().abs() - 0.5;
+                    let fy = (dy * 55.0).fract().abs() - 0.5;
+                    let f = ((fx * fx + fy * fy) / 0.07).exp_neg_safe() * freckle_zone;
+                    r = r * (1.0 - 0.55 * f) + 126.0 * 0.55 * f;
+                    g = g * (1.0 - 0.55 * f) + 74.0 * 0.55 * f;
+                    b = b * (1.0 - 0.55 * f) + 48.0 * 0.55 * f;
+                }
+            }
+
+            let nvec = normalize_or([nx, ny, 1.0], [0.0, 0.0, 1.0]);
+            let alb = [
+                r.round().clamp(0.0, 255.0) as u8,
+                g.round().clamp(0.0, 255.0) as u8,
+                b.round().clamp(0.0, 255.0) as u8,
+                255,
+            ];
+            let nrm = [
+                to_u8(nvec[0] * 0.5 + 0.5),
+                to_u8(nvec[1] * 0.5 + 0.5),
+                to_u8(nvec[2] * 0.5 + 0.5),
+                255,
+            ];
+            (alb, nrm, to_u8(rough), disp_mm)
+        };
+
+        // Helper trait inline via local closure for exp(-x).
+        trait ExpNegSafe {
+            fn exp_neg_safe(self) -> f32;
+        }
+        impl ExpNegSafe for f32 {
+            fn exp_neg_safe(self) -> f32 {
+                if self > 20.0 { 0.0 } else { (-self).exp() }
+            }
+        }
+
+        // Rasterize procedural skin features into the 1024^2 source atlas directly in UV space.
+        let size_f = src_sz as f32;
+        for (tri, uv_tri) in basis.triangles.iter().zip(&basis.uv_triangles) {
+            let p0 = person.body.rest_positions[tri[0] as usize];
+            let p1 = person.body.rest_positions[tri[1] as usize];
+            let p2 = person.body.rest_positions[tri[2] as usize];
+            let uv0 = basis.uvs[uv_tri[0] as usize];
+            let uv1 = basis.uvs[uv_tri[1] as usize];
+            let uv2 = basis.uvs[uv_tri[2] as usize];
+            let e1u = uv1[0] - uv0[0];
+            let e1v = uv1[1] - uv0[1];
+            let e2u = uv2[0] - uv0[0];
+            let e2v = uv2[1] - uv0[1];
+            let area = e1u * e2v - e2u * e1v;
+            if area.abs() > 1e-12 {
+                let inv = area.recip();
+                let x0 = (uv0[0].min(uv1[0]).min(uv2[0]) * size_f - 1.0).floor().clamp(0.0, size_f - 1.0) as i32;
+                let x1 = (uv0[0].max(uv1[0]).max(uv2[0]) * size_f + 1.0).ceil().clamp(0.0, size_f - 1.0) as i32;
+                let y0 = (uv0[1].min(uv1[1]).min(uv2[1]) * size_f - 1.0).floor().clamp(0.0, size_f - 1.0) as i32;
+                let y1 = (uv0[1].max(uv1[1]).max(uv2[1]) * size_f + 1.0).ceil().clamp(0.0, size_f - 1.0) as i32;
+                for py in y0..=y1 {
+                    let v = (py as f32 + 0.5) / size_f;
+                    for px in x0..=x1 {
+                        let u = (px as f32 + 0.5) / size_f;
+                        let du = u - uv0[0];
+                        let dv = v - uv0[1];
+                        let b1 = (du * e2v - e2u * dv) * inv;
+                        let b2 = (e1u * dv - du * e1v) * inv;
+                        let b0 = 1.0 - b1 - b2;
+                        if b0 < -0.02 || b1 < -0.02 || b2 < -0.02 {
+                            continue;
+                        }
+                        let pos = [
+                            p0[0] * b0 + p1[0] * b1 + p2[0] * b2,
+                            p0[1] * b0 + p1[1] * b1 + p2[1] * b2,
+                            p0[2] * b0 + p1[2] * b1 + p2[2] * b2,
+                        ];
+                        let (alb, nrm, rough, _) = eval_face_surface(pos, u, v);
+                        let o = ((py as u32 * src_sz + px as u32) * 4) as usize;
+                        src_albedo.rgba[o..o + 4].copy_from_slice(&alb);
+                        src_normal.rgba[o..o + 4].copy_from_slice(&nrm);
+                        src_rough.rgba[o..o + 4].copy_from_slice(&[0, rough, 0, 255]);
+                    }
+                }
+            }
+            let base_v = src_pos.len() as u32;
+            for k in 0..3 {
+                let pi = tri[k] as usize;
+                let ui = uv_tri[k] as usize;
+                let p = person.body.rest_positions[pi];
+                let n = vn[pi];
+                let uv = basis.uvs[ui];
+                let (_, _, _, disp_mm) = eval_face_surface(p, uv[0], uv[1]);
+                let d_m = disp_mm * 0.001;
+                src_pos.push([p[0] + n[0] * d_m, p[1] + n[1] * d_m, p[2] + n[2] * d_m]);
+                src_uv.push(uv);
+            }
+            src_tri.push([base_v, base_v + 1, base_v + 2]);
+        }
+
+        let source = SourceSurface {
+            positions: src_pos,
+            triangles: src_tri,
+            uvs: src_uv,
+            albedo_rgba: Some(src_albedo),
+            normal_rgba: Some(src_normal),
+            roughness_rgba: Some(src_rough),
+            ..Default::default()
+        };
+
+        let t512 = Instant::now();
+        let maps_512 = bake_person_surface_maps(
+            &person,
+            &source,
+            BakeOptions {
+                size: 512,
+                max_dist_m: 0.025,
+                pad_px: 8,
+                normal_dot_min: 0.25,
+            },
+        );
+        let ms_512 = t512.elapsed().as_secs_f64() * 1000.0;
+
+        let t1024 = Instant::now();
+        let maps_1024 = bake_person_surface_maps(
+            &person,
+            &source,
+            BakeOptions {
+                size: 1024,
+                max_dist_m: 0.025,
+                pad_px: 12,
+                normal_dot_min: 0.25,
+            },
+        );
+        let ms_1024 = t1024.elapsed().as_secs_f64() * 1000.0;
+        eprintln!(
+            "scan_bake proof bench: 512^2={ms_512:.1}ms (cov={:.3}, mean={:.3}mm, max={:.3}mm) | 1024^2={ms_1024:.1}ms (cov={:.3}, mean={:.3}mm, max={:.3}mm)",
+            maps_512.coverage,
+            maps_512.mean_abs_disp_mm,
+            maps_512.max_abs_disp_mm,
+            maps_1024.coverage,
+            maps_1024.mean_abs_disp_mm,
+            maps_1024.max_abs_disp_mm
+        );
+        assert!(maps_512.coverage > 0.35);
+        assert!(maps_512.max_abs_disp_mm >= 1.5, "expected visible relief >= 1.5 mm, got {}", maps_512.max_abs_disp_mm);
+        assert!(maps_1024.coverage > 0.35);
+
+        if std::env::var_os("AMOK_WRITE_PROOF_SHEET").is_some() {
+            let sheet = render_bake_contact_sheet(&maps_512);
+            assert_eq!(sheet.width, 1024);
+            assert_eq!(sheet.height, 1024);
+            let out_path = std::path::Path::new("/tmp/amok-photoreal-assets/scan_bake_proof_sheet.png");
+            if let Some(parent) = out_path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            image::RgbaImage::from_raw(sheet.width, sheet.height, sheet.rgba)
+                .unwrap()
+                .save(out_path)
+                .unwrap();
+            eprintln!("wrote proof sheet -> {}", out_path.display());
+        }
     }
 }
