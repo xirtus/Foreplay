@@ -1145,12 +1145,32 @@ fn settle(device: &wgpu::Device, queue: &wgpu::Queue) {
     let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
 }
 
+/// On integrated Metal, mapping the primary buffers writes directly to
+/// unified memory. Other adapters retain wgpu's normal staging path.
+fn can_share_geometry(backend: wgpu::Backend, kind: wgpu::DeviceType, features: wgpu::Features) -> bool {
+    backend == wgpu::Backend::Metal && kind == wgpu::DeviceType::IntegratedGpu &&
+        features.contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
+}
+
+pub(crate) fn static_upload_usage(device: &wgpu::Device) -> wgpu::BufferUsages {
+    let info = device.adapter_info();
+    if can_share_geometry(info.backend, info.device_type, device.features()) {
+        wgpu::BufferUsages::MAP_WRITE
+    } else {
+        wgpu::BufferUsages::empty()
+    }
+}
+
 fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
+    upload_with_usage(device, m, label, wgpu::BufferUsages::empty())
+}
+
+fn upload_with_usage(device: &wgpu::Device, m: &Mesh, label: &str, extra: wgpu::BufferUsages) -> GpuMesh {
     let verts: &[Vertex] = if m.vertices.is_empty() { &[Vertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], color: [0.0; 4], mat: 0, aux: 0.0, wind: 0.0, ao: 0.0 }] } else { &m.vertices };
     let idx: &[u32] = if m.indices.is_empty() { &[0, 0, 0] } else { &m.indices };
     GpuMesh {
-        vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(verts), usage: wgpu::BufferUsages::VERTEX }),
-        ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(idx), usage: wgpu::BufferUsages::INDEX }),
+        vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(verts), usage: wgpu::BufferUsages::VERTEX | extra }),
+        ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(idx), usage: wgpu::BufferUsages::INDEX | extra }),
         count: if m.indices.is_empty() { 0 } else { m.indices.len() as u32 },
         cutout: m.vertices.iter().any(|v| CUTOUT_MATS.contains(&v.mat)),
         leaves: m.vertices.iter().any(|v| v.mat == mat::LEAF),
@@ -1184,10 +1204,10 @@ fn shade_of(m: &Mesh) -> Option<(Vec<[f32; 4]>, Vec<u32>)> {
 }
 
 /// For a mesh that is drawn into shadow maps only.
-fn upload_shade(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
-    let Some((corners, idx)) = shade_of(m) else { return upload_mesh(device, m, label) };
+fn upload_shade(device: &wgpu::Device, m: &Mesh, label: &str, extra: wgpu::BufferUsages) -> GpuMesh {
+    let Some((corners, idx)) = shade_of(m) else { return upload_with_usage(device, m, label, extra) };
     crate::load_log::note(&format!("[render] {label}: {} vertices are {} corners for shadows", m.vertices.len(), corners.len()));
-    let buf = |contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
+    let buf = |contents: &[u8], usage: wgpu::BufferUsages| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage: usage | extra });
     GpuMesh { vb: buf(bytemuck::cast_slice(&corners), wgpu::BufferUsages::VERTEX), ib: buf(bytemuck::cast_slice(&idx), wgpu::BufferUsages::INDEX), count: idx.len() as u32, cutout: false, leaves: false, shade: true }
 }
 
@@ -1345,6 +1365,9 @@ impl Renderer {
         // the indexed visibility-buffer raster (FP_VISBUF + FP_VISBUF_INDEXED=1)
         let mut required_features = if crate::gpu_timer::GpuTimer::wanted(adapter.features()) { crate::gpu_timer::GpuTimer::FEATURES } else { wgpu::Features::empty() };
         required_features |= if visbuf::requested() && std::env::var("FP_VISBUF_INDEXED").is_ok_and(|v| v != "0") { adapter.features() & visbuf::INDEXED_FEATURES } else { wgpu::Features::empty() };
+        if can_share_geometry(info.backend, info.device_type, adapter.features()) {
+            required_features |= wgpu::Features::MAPPABLE_PRIMARY_BUFFERS;
+        }
         // Hardware ray queries (Metal, VK_KHR_ray_query, DXR 1.1) light the water's reflections.
         let ray_query = adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) && crate::water_rt::wanted();
         if ray_query {
@@ -1840,13 +1863,15 @@ impl Renderer {
         let simpler = visbuf.as_mut().map(|v| (std::mem::take(&mut v.coarse), std::mem::take(&mut v.rough)));
         let (plain, rough) = simpler.as_ref().map_or((opaque, opaque), |s| (&s.0, &s.1));
         // with the visibility buffer it only casts shadows
-        let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_mesh };
-        let statics = vec![upload_statics(&device, plain, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
-        settle(&device, &queue);
+        let upload = static_upload_usage(&device);
+        let shared_geometry = upload.contains(wgpu::BufferUsages::MAP_WRITE);
+        let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_with_usage };
+        let statics = vec![upload_statics(&device, plain, "opaque", upload), upload_with_usage(&device, &scene.roads, "roads", upload)];
+        if !shared_geometry { settle(&device, &queue); }
         let plain_key = if std::ptr::eq(plain, &scene.content.opaque) { opaque_key } else { static_clusters::mesh_key(plain) };
         let rough_key = if std::ptr::eq(rough, plain) { plain_key } else { static_clusters::mesh_key(rough) };
         let static_clusters = StaticClusters::build(plain, plain_key, visbuf.is_none(), "island-bounds-main-");
-        let wide_statics = simpler.as_ref().map(|s| (upload_statics(&device, &s.1, "opaque, wide shadows"), StaticClusters::build(&s.1, rough_key, false, "island-bounds-wide-")));
+        let wide_statics = simpler.as_ref().map(|s| (upload_statics(&device, &s.1, "opaque, wide shadows", upload), StaticClusters::build(&s.1, rough_key, false, "island-bounds-wide-")));
         // ray-traced water reflections when the GPU has ray queries (FP_RT=0 turns them off)
         // Build only the pipelines the adapter uses. On RT devices compile
         // them while the GPU builds the acceleration structures, then wait
@@ -1873,16 +1898,16 @@ impl Renderer {
         };
         drop((simpler, densified));
         let terrain = GpuMesh {
-            vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX }),
-            ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX }),
+            vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX | upload }),
+            ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX | upload }),
             count: ti.len() as u32,
             shade: false,
             cutout: false,
             leaves: false,
         };
         drop((tv, ti));
-        let glass = upload_mesh(&device, &scene.content.glass, "glass");
-        let inland_water = upload_mesh(&device, &scene.inland_water, "inland water");
+        let glass = upload_with_usage(&device, &scene.content.glass, "glass", upload);
+        let inland_water = upload_with_usage(&device, &scene.inland_water, "inland water", upload);
         let mut sets = Vec::new();
         for s in &scene.content.instanced {
             if s.instances.is_empty() || s.mesh.indices.is_empty() {
@@ -1913,7 +1938,7 @@ impl Renderer {
                 (fi, if tris < 120 { 1 } else { 2 })
             });
             let float = (s.name.starts_with("boat_") || s.name.starts_with("buoy_")).then(|| Vec2::new((hi.z - lo.z).max(0.6) * 0.4, (hi.x - lo.x).max(0.6) * 0.4));
-            if sets.len() % 32 == 31 {
+            if !shared_geometry && sets.len() % 32 == 31 {
                 settle(&device, &queue);
             }
             let end = |k: usize| s.far.get(k).map_or(f32::MAX, |f| f.0);
@@ -1922,9 +1947,9 @@ impl Renderer {
                     // from here on it is not seen any more
                     continue;
                 }
-                sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, mesh, &s.name), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None, swim: s.swim.clone() }.gather());
+                sets.push(GpuSet { name: s.name.clone(), mesh: upload_with_usage(&device, mesh, &s.name, upload), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None, swim: s.swim.clone() }.gather());
             }
-            sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float, swim: s.swim.clone() }.gather());
+            sets.push(GpuSet { name: s.name.clone(), mesh: upload_with_usage(&device, &s.mesh, &s.name, upload), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float, swim: s.swim.clone() }.gather());
         }
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("identity instance"),
@@ -2095,6 +2120,7 @@ impl Renderer {
         renderer.set_graphics(graphics);
         eprintln!("{}", serde_json::json!({
             "schema": "foreplay.island.graphics/1", "graphics": renderer.graphics(),
+            "shared_geometry": shared_geometry, "ray_traced_water": renderer.water_rt_on(),
             "tessera": renderer.tryst_floor.is_some(), "grass": renderer.grass.is_some(),
             "neptune_falls": renderer.falls_fx.is_some() && graphics.falls.neptune(),
         }));
@@ -4290,6 +4316,16 @@ mod tests {
         }
         m.indices = vec![0, 1, 2, 0, 2, 3];
         m
+    }
+
+    #[test]
+    fn shared_geometry_requires_mappable_integrated_metal() {
+        use wgpu::{Backend, DeviceType, Features};
+        let feature = Features::MAPPABLE_PRIMARY_BUFFERS;
+        assert!(can_share_geometry(Backend::Metal, DeviceType::IntegratedGpu, feature));
+        assert!(!can_share_geometry(Backend::Metal, DeviceType::IntegratedGpu, Features::empty()));
+        assert!(!can_share_geometry(Backend::Metal, DeviceType::DiscreteGpu, feature));
+        assert!(!can_share_geometry(Backend::Vulkan, DeviceType::IntegratedGpu, feature));
     }
 
     #[test]

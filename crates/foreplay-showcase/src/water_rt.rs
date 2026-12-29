@@ -331,8 +331,9 @@ impl WaterRt {
         // The three formats have strides of 12, 4 and 16 bytes respectively.
         // Map the destination once per buffer, as create_buffer_init does,
         // and feed it directly instead of creating three full CPU copies.
-        let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label), usage, size, mapped_at_creation: true,
+        let extra = crate::render::static_upload_usage(device);
+        let buffer = |label, size, usage: wgpu::BufferUsages| device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label), usage: usage | extra, size, mapped_at_creation: true,
         });
         let usage = wgpu::BufferUsages::BLAS_INPUT | wgpu::BufferUsages::STORAGE;
         let ib = buffer("water rt indices", indices as u64 * 4, usage);
