@@ -1038,6 +1038,9 @@ impl IslandGame {
         }
         if let Some(b) = self.baller_rx.as_ref().and_then(|rx| if std::env::var_os("FP_WAIT_MODELS").is_some() && self.baller.is_none() { rx.recv().ok() } else { rx.try_recv().ok() }) {
             self.baller = b;
+            if self.baller.is_some() {
+                self.baller_rx = None;
+            }
         }
         let near = feet.distance(court.ball.at) < 1.6;
         let said = std::mem::replace(&mut self.by_ball, near);
@@ -2860,8 +2863,10 @@ mod tests {
         let body = super::super::people::GamePerson::named(super::super::people::PLAYER, 300).unwrap();
         g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
         run(&mut g, 0.1, PlayInput::default(), &mut t);
-        let rx = g.baller_rx.take().expect("works out how to play");
-        g.baller = rx.recv().unwrap();
+        if g.baller.is_none() {
+            let rx = g.baller_rx.take().expect("works out how to play");
+            g.baller = rx.recv().unwrap();
+        }
         run(&mut g, 0.1, PlayInput { interact: true, ..Default::default() }, &mut t);
         assert!(!g.in_dialogue, "talks instead");
         assert!(g.playing, "at {} in {:?}", g.avatar.pos, g.avatar.mode);
