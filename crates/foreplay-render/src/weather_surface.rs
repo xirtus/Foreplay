@@ -10,6 +10,9 @@
 //!   `deformation_depth_m`, `snow_depth_m`, `puddle_depth_m`), and
 //! - acoustic/foley coupling (`acoustic_absorption`, `surface_sound_tag`).
 
+pub mod contact;
+pub mod history;
+
 use bevy_math::Vec3;
 
 use crate::neural_microframe::DynamicWearLatents;

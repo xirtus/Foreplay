@@ -29,6 +29,7 @@ pub mod masks;
 pub mod paths;
 pub mod route;
 pub mod shape;
+pub mod succession;
 pub mod tyres;
 pub mod wear;
 
@@ -112,6 +113,7 @@ pub(crate) fn apply_node(
         }
         TerrainNodeKind::PaintGround(config) => {
             let layers = GroundLayers {
+                soil_m: out.masks.get("soil_m"),
                 bed_tone: out.masks.get("bed_tone"),
                 hardness: out.masks.get("hardness"),
                 scree_m: out.masks.get("scree_m"),
@@ -133,6 +135,12 @@ pub(crate) fn apply_node(
                 paint.trees,
                 paint.snow,
                 paint.openness,
+                paint.moisture,
+                paint.sunlight,
+                paint.nutrients,
+                paint.debris,
+                paint.weathering,
+
             ] {
                 out.insert_mask(mask)?;
             }
@@ -206,6 +214,7 @@ pub fn cook_id() -> u64 {
         include_bytes!("landform/carve.rs"),
         include_bytes!("landform/jump.rs"),
         include_bytes!("landform/map.rs"),
+        include_bytes!("landform/ground.rs"),
         include_bytes!("landform/masks.rs"),
         include_bytes!("landform/paths.rs"),
         include_bytes!("landform/route.rs"),

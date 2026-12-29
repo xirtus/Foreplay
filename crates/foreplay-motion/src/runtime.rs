@@ -56,21 +56,6 @@ fn pose_vel(db: &Database, i: usize) -> PoseVel {
     out
 }
 
-fn query_with(db: &Database, sim: &Simulation, cur: usize, pos: Vec3, yaw: f32, wish: &Wish) -> [f32; DIMS] {
-    let mut raw = db.frames[cur].raw;
-    let inv = yaw_quat(yaw).inverse();
-    for (k, (p, y)) in sim.predict(wish).iter().enumerate() {
-        let lp = inv * (*p - pos);
-        let d = yaw_quat(wrap_pi(*y - yaw)) * Vec3::Z;
-        raw[15 + k * 2] = lp.x;
-        raw[16 + k * 2] = lp.z;
-        raw[21 + k * 2] = d.x;
-        raw[22 + k * 2] = d.z;
-    }
-    let _ = FUTURE_S;
-    db.norm(&raw)
-}
-
 fn place(db: &Database, pose: &PoseVel, pos: Vec3, yaw: f32, out: &mut Output) {
     let yq = yaw_quat(yaw);
     out.rot.clone_from(&pose.rot);
@@ -83,6 +68,47 @@ fn place(db: &Database, pose: &PoseVel, pos: Vec3, yaw: f32, out: &mut Output) {
 
 fn yaw_of_dir(d: Vec3) -> f32 {
     d.x.atan2(d.z)
+}
+
+/// Fit a longitudinal deceleration to three successive ground speeds.
+/// A single noisy velocity sample cannot start a braking prediction.
+#[derive(Default)]
+struct Braking {
+    previous_drop: f32,
+    decel: f32,
+}
+
+impl Braking {
+    fn observe(&mut self, before: Vec3, now: Vec3, fps: f32) {
+        let a = before.with_y(0.0);
+        let b = now.with_y(0.0);
+        let (u, v) = (a.length(), b.length());
+        // A direction change or a full stop ends this history.
+        if v < 0.05 || u <= v || a.dot(b) < 0.98 * u * v {
+            *self = Self::default();
+            return;
+        }
+        let drop = u - v;
+        // The least-squares slope on three equally spaced samples. Reject
+        // uneven declines: variable pace can look like a sustained stop.
+        self.decel = if drop.min(self.previous_drop) >= 0.75 * drop.max(self.previous_drop) {
+            (drop + self.previous_drop) * 0.5 * fps
+        } else {
+            0.0
+        };
+        self.previous_drop = drop;
+    }
+
+    /// Distance to subtract from the constant-velocity prediction. Extrapolate
+    /// only to the first trajectory key, then coast at the remaining speed.
+    fn correction(&self, velocity: Vec3, horizon: f32) -> Vec3 {
+        if self.decel <= 0.0 {
+            return Vec3::ZERO;
+        }
+        let v = velocity.with_y(0.0);
+        let t = horizon.min(FUTURE_S[0]).min(v.length() / self.decel);
+        v.normalize_or_zero() * (self.decel * t * (horizon - 0.5 * t))
+    }
 }
 
 /// Motion matching runtime.
@@ -117,6 +143,10 @@ pub struct Matcher {
     pub allowed: Vec<bool>,
     /// Frames spent moving some other way than facing.
     sideways: u32,
+    braking: Braking,
+    support_drop: f32,
+    /// Maximum pelvis yield, metres. Set to zero to disable assisted reach.
+    pub max_support_drop: f32,
     pub transitions: usize,
     pub last_search_us: f64,
 }
@@ -149,6 +179,9 @@ impl Matcher {
             stay: 0.5,
             allowed: Vec::new(),
             sideways: 0,
+            braking: Braking::default(),
+            support_drop: 0.0,
+            max_support_drop: 0.05,
             transitions: 0,
             last_search_us: 0.0,
         }
@@ -232,18 +265,41 @@ impl Matcher {
         };
         self.inert.transition(&self.shown, &to);
         self.locks = FootLocks::default();
+        self.support_drop = 0.0;
         let shown = now.pos[db.rig.legs[down].ankle];
         let print = &mut self.locks.feet[down];
         (print.weight, print.shown, print.target) = (1.0, shown, shown);
+        // Recovery can end far from the last matched step. Do not pull
+        // the landed body back toward the simulation from before the fall.
+        self.sim.pos = self.pos;
+        self.sim.yaw = self.yaw;
+        self.sim.acc = Vec3::ZERO;
+        self.sim.yaw_vel = 0.0;
         self.sim.vel = velocity;
+        self.braking = Braking::default();
         self.since_search = 0;
         self.sideways = 0;
     }
 
+    fn query(&self, wish: &Wish) -> [f32; DIMS] {
+        let mut raw = self.db.frames[self.cur].raw;
+        let inv = yaw_quat(self.yaw).inverse();
+        for (k, (p, y)) in self.sim.predict(wish).iter().enumerate() {
+            let lp = inv * (*p - self.pos - self.braking.correction(wish.velocity, FUTURE_S[k]));
+            let d = yaw_quat(wrap_pi(*y - self.yaw)) * Vec3::Z;
+            raw[15 + k * 2] = lp.x;
+            raw[16 + k * 2] = lp.z;
+            raw[21 + k * 2] = d.x;
+            raw[22 + k * 2] = d.z;
+        }
+        self.db.norm(&raw)
+    }
+
     /// One frame on from the player's or AI's wish.
     pub fn step(&mut self, wish: &Wish, out: &mut Output) {
+        self.braking = Braking::default();
         self.sim.step(wish, 1.0 / self.db.fps);
-        self.advance(wish, out);
+        self.advance(wish, out, 0.0);
     }
 
     /// One frame on when the game moves the character itself (a crowd walker
@@ -253,6 +309,16 @@ impl Matcher {
         if pos.distance(self.sim.pos) > 2.0 {
             (self.pos, self.yaw) = (pos, yaw);
             self.locks = FootLocks::default();
+            self.support_drop = 0.0;
+            self.braking = Braking::default();
+            self.sim.yaw = yaw;
+            self.sim.yaw_vel = 0.0;
+            self.sideways = 0;
+        } else {
+            self.braking.observe(self.sim.vel, velocity, self.db.fps);
+            // A partial release of the brake is common. Retain some of
+            // the coast forecast instead of assuming full deceleration.
+            self.braking.decel *= 0.8;
         }
         // Going another way than facing without turning towards it is moving
         // sideways or backing up, until it goes ahead again; else it is a turn.
@@ -278,7 +344,14 @@ impl Matcher {
             self.sim.yaw_vel = 0.0;
             Some(yaw)
         };
-        self.advance(&Wish { velocity, facing }, out);
+        // A slow pivot or sideways step can also overextend a planted leg.
+        // Keep straight, steady walking under Reflex's existing curb response.
+        let demand = if self.sideways >= 2 {
+            1.0
+        } else {
+            (rate.abs() / 1.5).min(1.0)
+        };
+        self.advance(&Wish { velocity, facing }, out, demand);
     }
 
     /// Writes the interpolated pose at `self.cur + self.part` into `self.scratch`.
@@ -302,7 +375,7 @@ impl Matcher {
         }
     }
 
-    fn advance(&mut self, wish: &Wish, out: &mut Output) {
+    fn advance(&mut self, wish: &Wish, out: &mut Output, demand: f32) {
         let dt = 1.0 / self.db.fps;
         // Play on.
         let mut forced = false;
@@ -331,7 +404,7 @@ impl Matcher {
         self.since_search += 1;
         if forced || self.since_search >= self.search_every {
             self.since_search = 0;
-            let q = query_with(&self.db, &self.sim, self.cur, self.pos, self.yaw, wish);
+            let q = self.query(wish);
             let allow_sideways = (wish.facing.is_some() && wish.velocity.length() > 0.3)
                 || self.db.is_sideways(self.db.frames[self.cur].clip);
             let t0 = std::time::Instant::now();
@@ -388,6 +461,21 @@ impl Matcher {
         place(&self.db, &self.scratch, self.pos, self.yaw, out);
         let fr = &self.db.frames[self.cur];
         out.contact = fr.contact;
+        // A straight leg cannot reach a planted ankle by rotating farther.
+        // Yield only the missing height and rise more slowly after release.
+        // The game trajectory and animated pose remain the two inputs.
+        // At walking speeds Reflex already places the body at curbs. Ramp
+        // assistance in from the walk/run boundary to the first jog speed.
+        let running = ((self.sim.vel.with_y(0.0).length() - 1.95) / (2.5 - 1.95)).clamp(0.0, 1.0);
+        let drop = self.locks.support_drop(&self.db.skeleton, self.db.rig.legs, fr.contact, &out.globals)
+            .min(self.max_support_drop.max(0.0) * running.max(demand));
+        self.support_drop += (drop - self.support_drop).clamp(-0.35 * dt, 0.9 * dt);
+        if self.support_drop > 0.0 {
+            out.root.y -= self.support_drop;
+            for p in &mut out.globals.pos {
+                p.y -= self.support_drop;
+            }
+        }
         self.locks.solve(&self.db.skeleton, self.db.rig.legs, fr.contact, &mut out.rot, out.root, &mut out.globals, dt);
         for (c, f) in out.contact.iter_mut().zip(&self.locks.feet) {
             *c &= !f.wait_lift;
@@ -506,6 +594,153 @@ impl<'a> LoopBaseline<'a> {
         let fr = &db.frames[top.0];
         out.clip.clone_from(&db.names[fr.clip]);
         out.frame = fr.index;
+    }
+}
+
+#[cfg(test)]
+mod temporal {
+    use super::*;
+    use crate::{metrics::Recorder, own};
+
+    #[test]
+    fn sustained_braking_limits_travel_without_reversing() {
+        for fps in [30.0, 60.0, 120.0] {
+            let mut brake = Braking::default();
+            let v = |k: f32| Vec3::Z * (1.0 + k * 6.0 / fps);
+            brake.observe(v(2.0), v(1.0), fps);
+            assert_eq!(brake.correction(v(1.0), 1.0), Vec3::ZERO);
+            brake.observe(v(1.0), v(0.0), fps);
+            for h in FUTURE_S {
+                let travel = v(0.0) * h - brake.correction(v(0.0), h);
+                assert!((travel.z - 1.0 / 12.0).abs() < 1e-5);
+            }
+            brake.observe(v(0.0), -v(0.0), fps);
+            assert_eq!(brake.correction(-v(0.0), 1.0), Vec3::ZERO);
+        }
+    }
+
+    #[test]
+    fn resume_keeps_the_recovered_position_after_a_fall() {
+        let style = own::Style::default();
+        let db = Arc::new(Database::build(
+            own::skeleton(),
+            &[("stand".into(), own::stand(&style))],
+            crate::database::Weights::default(),
+        ));
+        let mut m = Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0);
+        m.sim.acc = Vec3::Z * 4.0;
+        m.sim.yaw_vel = 6.0;
+        let mut out = Output::default();
+        place(&db, &m.shown, Vec3::X * 4.0, 1.0, &mut out);
+        let landed = out.root;
+        m.resume("stand", &out.globals, &out.globals, 0, Vec3::ZERO);
+        m.step(&Wish::default(), &mut out);
+        assert!(landed.distance(out.root) < 0.02);
+        assert!(wrap_pi(out.yaw - out.sim_yaw).abs() < 0.01);
+        assert_eq!(m.sim.vel, Vec3::ZERO);
+    }
+
+    #[test]
+    fn external_braking_replay() {
+        let db = Arc::new(own::database(&own::Style::default()));
+        #[derive(Debug)]
+        struct Replay {
+            stop_cm: f32,
+            report: crate::metrics::Report,
+            transitions: usize,
+            accel: f32,
+            drift: f32,
+            slips: usize,
+            peak: f32,
+        }
+        let replay = |predict: bool, support: bool, speeds: [f32; 3], frames: usize, path: &str| {
+            let mut m = Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0);
+            if !support { m.max_support_drop = 0.0; }
+            let mut o = Output::default();
+            let mut rec = Recorder::default();
+            let mut at = Vec3::ZERO;
+            let mut lag = 0.0;
+            let mut drift = 0.0;
+            let mut slips = 0;
+            let mut peak = 0.0_f32;
+            for (lap, speed) in speeds.into_iter().enumerate() {
+                for frame in 0..120 {
+                    let braking = (75.0 - frame as f32) / frames as f32;
+                    let v = speed * (frame as f32 / 15.0).min(1.0).min(braking.max(0.0));
+                    let (vel, yaw) = match path {
+                        "straight" => (Vec3::Z * v, 0.0),
+                        "arc" => {
+                            let yaw = (lap * 75 + frame.min(75)) as f32 * 1.4 / db.fps;
+                            (yaw_quat(yaw) * Vec3::Z * v, yaw)
+                        }
+                        "side" => (Vec3::X * v, 0.0),
+                        "reverse" => (Vec3::Z * v * ((37.5 - frame as f32) / 6.0).clamp(-1.0, 1.0), 0.0),
+                        "vary" => (Vec3::Z * v * (0.7 + 0.3 * (frame as f32 * 0.19).sin()), 0.0),
+                        _ => unreachable!(),
+                    };
+                    at += vel / db.fps;
+                    if !predict {
+                        m.braking = Braking::default();
+                    }
+                    let before = m.locks.feet;
+                    m.follow(at, yaw, vel, &mut o);
+                    for (a, b) in before.into_iter().zip(m.locks.feet) {
+                        if a.locked && b.locked {
+                            // A heel-to-toe roll legitimately moves the ankle over a
+                            // fixed sole. Count only movement relative to that target.
+                            let err = (b.shown - a.shown) - (b.lock_pos - a.lock_pos);
+                            let slide = err.with_y(0.0).length();
+                            drift += slide;
+                            slips += usize::from(slide > 0.01);
+                            peak = peak.max(slide);
+                        }
+                    }
+                    if frame >= 75 {
+                        lag += (o.pos - at).length();
+                    }
+                    rec.push(&o, db.rig.legs);
+                }
+            }
+            Replay {
+                stop_cm: lag * 100.0 / 135.0,
+                report: rec.report(db.fps),
+                transitions: m.transitions,
+                accel: rec.angular_acceleration_p99(db.fps),
+                drift, slips, peak,
+            }
+        };
+        for (speeds, frames) in [
+            ([1.45, 3.7, 5.2], 15),
+            ([1.1, 2.9, 4.4], 9),
+            ([1.8, 3.2, 5.8], 24),
+        ] {
+            let baseline = replay(false, false, speeds, frames, "straight");
+            let fitted = replay(true, false, speeds, frames, "straight");
+            let supported = replay(true, true, speeds, frames, "straight");
+            eprintln!("{frames} frames\nconstant {baseline:?}\nfitted {fitted:?}\nsupported {supported:?}");
+            assert!(supported.stop_cm < baseline.stop_cm);
+            assert!(supported.transitions <= baseline.transitions);
+            assert!(supported.accel < baseline.accel);
+            assert!(supported.drift < baseline.drift);
+            assert_eq!(supported.slips, 0);
+            assert!(supported.peak <= fitted.peak + 0.0001);
+            if frames == 15 {
+                assert!(supported.report.skate_cm_per_s < fitted.report.skate_cm_per_s);
+                assert!(supported.report.skate_frames_pct < baseline.report.skate_frames_pct);
+            }
+        }
+
+        for path in ["arc", "side", "reverse", "vary"] {
+            let speeds = [1.5, 3.6, 5.1];
+            let baseline = replay(false, false, speeds, 15, path);
+            let fitted = replay(true, false, speeds, 15, path);
+            let supported = replay(true, true, speeds, 15, path);
+            eprintln!("{path}:\nconstant {baseline:?}\nfitted {fitted:?}\nsupported {supported:?}");
+            assert!(supported.stop_cm < baseline.stop_cm);
+            assert!(supported.report.lag_cm < baseline.report.lag_cm);
+            assert_eq!(supported.slips, 0);
+            assert!(supported.peak < 0.01);
+        }
     }
 }
 

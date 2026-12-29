@@ -227,6 +227,24 @@ pub struct Clothed {
     outfit: Outfit,
 }
 
+/// The eyes compensate for the final head movement. Persona turns the
+/// eyeballs through 33 and 24 degrees at full activation, respectively.
+pub fn snow_face(now: &foreplay_motion::wade::Wading) -> foreplay_people::FaceMuscles {
+    let effort = now.exertion;
+    let strain = (0.5 * now.brace + 0.5 * effort).clamp(0.0, 1.0);
+    foreplay_people::FaceMuscles {
+        blink: [now.flinch; 2],
+        jaw_open: effort * (0.13 + 0.07 * now.breath),
+        nostril_flare: [effort * (0.09 + 0.06 * now.breath); 2],
+        corrugator: [0.20 * strain; 2],
+        orbicularis_oculi: [0.12 * strain; 2],
+        lip_tighten: [0.12 * now.brace; 2],
+        look_side: [now.eye_turn[0].to_degrees() / 33.0; 2],
+        look_up: [now.eye_turn[1].to_degrees() / 24.0; 2],
+        ..Default::default()
+    }
+}
+
 impl GamePerson {
     /// Someone from the cast, by name, with so many hair strands.
     pub fn named(name: &str, strands: usize) -> Option<Self> {
@@ -336,12 +354,24 @@ impl GamePerson {
         let [down, left, lean] = [0, 1, 2].map(|k| (felt.head[k] + turned[k]).to_radians());
         self.nod = Quat::from_rotation_y(left) * Quat::from_rotation_x(down) * Quat::from_rotation_z(-lean);
         let m = self.person.live_face(&instinct_to_face_muscles(&felt.face), t);
+        self.sync_expression(&m);
+    }
+
+    /// Evaluate one explicit expression for a bind-pose capture. This
+    /// keeps the lids, brows and iris colours in sync without advancing
+    /// the independent blink, breathing and emotion clocks in [`Self::live`].
+    pub fn pose_expression(&mut self, m: &FaceMuscles) {
+        self.person.set_face(m);
+        self.sync_expression(m);
+    }
+
+    fn sync_expression(&mut self, m: &FaceMuscles) {
         self.smile = (m.zygomaticus_major[0] + m.zygomaticus_major[1]) * 0.5;
         if let Some(w) = &mut self.wrinkles {
-            w.face = CreaseTable::face(&m);
+            w.face = CreaseTable::face(m);
         }
         let now = self.person.rest_skin();
-        let point = self.parts.with(&now, &m);
+        let point = self.parts.with(&now, m);
         workers::fill(&mut Arc::make_mut(&mut self.face).vertices, |i, v| {
             let (at, c) = point(i);
             (v.pos, v.color) = (at.into(), [c.x, c.y, c.z, 1.0]);

@@ -56,6 +56,7 @@ impl Default for GroundConfig {
 /// land that was never carved can be painted too.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GroundLayers<'a> {
+    pub soil_m: Option<&'a MaskField>,
     pub bed_tone: Option<&'a MaskField>,
     pub hardness: Option<&'a MaskField>,
     pub scree_m: Option<&'a MaskField>,
@@ -73,6 +74,7 @@ pub struct GroundLayers<'a> {
 impl<'a> From<&'a CarveOutput> for GroundLayers<'a> {
     fn from(carved: &'a CarveOutput) -> Self {
         Self {
+            soil_m: Some(&carved.soil_m),
             bed_tone: Some(&carved.bed_tone),
             hardness: Some(&carved.hardness),
             scree_m: Some(&carved.scree_m),
@@ -105,6 +107,11 @@ pub struct GroundOutput {
     pub trees: MaskField,
     pub snow: MaskField,
     pub openness: MaskField,
+    pub moisture: MaskField,
+    pub sunlight: MaskField,
+    pub nutrients: MaskField,
+    pub debris: MaskField,
+    pub weathering: MaskField,
 }
 
 struct Palette {
@@ -218,6 +225,7 @@ pub fn paint_ground(
 ) -> Result<GroundOutput> {
     let (w, h) = (surface.width, surface.height);
     for mask in [
+        layers.soil_m,
         layers.bed_tone,
         layers.hardness,
         layers.scree_m,
@@ -255,6 +263,11 @@ pub fn paint_ground(
         grass: f32,
         trees: f32,
         snow: f32,
+        moisture: f32,
+        sunlight: f32,
+        nutrients: f32,
+        debris: f32,
+        weathering: f32,
     }
     let mut cells = vec![Cell::default(); surface.data.len()];
     fill_rows(w as usize, &mut cells, |z, row| {
@@ -282,20 +295,40 @@ pub fn paint_ground(
             let rubble = (bed * 0.55 + colours.soil * 0.45) * (1.0 + 0.35 * fine);
             albedo = albedo.lerp(rubble, scree * 0.85);
 
-            let damp = (0.40
+            // Dimensionless site suitability, not a second hydrology solver.
+            // Fine sediments collect in hollows. Loose blocks drain quickly.
+            let light = (openness.get_f32(x, z) * (1.0 - 0.55 * shaded)).clamp(0.0, 1.0);
+            let soil_depth = read(layers.soil_m, x, z, 0.18).max(0.0);
+            let roots = soil_depth / (soil_depth + 0.24);
+            let fines = ((1.0 - hard) * 0.30 + roots * 0.52 + hollow * 0.18).clamp(0.0, 1.0);
+            let traffic = read(layers.compaction, x, z, 0.0).clamp(0.0, 1.0);
+            let wash = read(layers.washed, x, z, 0.0).clamp(0.0, 1.0);
+            let damp = (0.32 + 0.30 * fines - 0.15 * scree - 0.09 * light + 0.14 * wash
+                - 0.16 * traffic
                 + 0.35 * shaded
                 + 1.3 * (hollow - 0.5)
                 + 0.5 * smoothstep(0.02, 0.5, water)
-                + 0.55 * patch)
+                + 0.36 * patch)
                 .clamp(0.0, 1.0);
+            let nutrients = ((0.26 + 0.74 * fines)
+                * (1.0 - 0.58 * wash)
+                * (1.0 - 0.62 * traffic)
+                * (1.0 - 0.58 * scree)
+                * (0.65 + 0.35 * damp))
+                .clamp(0.0, 1.0);
+            let weathering = ((1.0 - hard) * 0.42 + damp * 0.34 + wash * 0.24).clamp(0.0, 1.0);
             let gentle = 1.0 - smoothstep(colours.steepest - 12.0, colours.steepest, slope);
             let grass = (gentle
+                * (0.52 + 0.48 * nutrients)
+                * (0.64 + 0.36 * light)
                 * colours.grass_cover
                 * plants
                 * smoothstep(0.02, 0.5, damp + 0.2)
                 * (1.0 - 0.75 * scree))
                 .clamp(0.0, 1.0);
             let trees = (gentle
+                * (0.34 + 0.66 * nutrients)
+                * (0.68 + 0.32 * light)
                 * colours.tree_cover
                 * plants
                 * smoothstep(0.36, 0.72, damp)
@@ -340,12 +373,43 @@ pub fn paint_ground(
             albedo = albedo.lerp(Vec3::new(0.80, 0.83, 0.87), snow);
             *out = Cell {
                 albedo: albedo.max(Vec3::splat(0.01)),
-                roughness: 0.92 - 0.12 * rock - 0.25 * snow - 0.10 * pressed,
+                moisture: damp,
+                sunlight: light,
+                nutrients,
+                weathering,
+                debris: (scree * (0.55 + 0.45 * hard) + bar * 0.35).clamp(0.0, 1.0)
+                    * bare
+                    * (1.0 - snow),
+                roughness: 0.92 - 0.07 * weathering - 0.12 * rock - 0.25 * snow - 0.10 * pressed,
                 rock: rock * (1.0 - snow) * (1.0 - road),
                 grass: grass * (1.0 - snow) * (1.0 - bar) * bare,
                 trees: trees * open_way * (1.0 - snow) * (1.0 - bar) * (1.0 - rock) * bare,
                 snow,
             };
+        }
+    });
+    // Resolve competition from an immutable canopy snapshot. This is
+    // independent of tile traversal and never colonises a cleared cell.
+    let canopy: Vec<_> = cells.iter().map(|c| c.trees).collect();
+    let radius = (3.0 / surface.cell_size).round().clamp(1.0, 16.0) as usize;
+    let w0 = w as usize;
+    let strength = (4.0 / surface.cell_size).min(1.0);
+    fill_rows(w0, &mut cells, |z, row| {
+        for (x, c) in row.iter_mut().enumerate() {
+            let z0 = z.saturating_sub(radius);
+            let z1 = (z + radius).min(h as usize - 1);
+            let x0 = x.saturating_sub(radius);
+            let x1 = (x + radius).min(w0 - 1);
+            let shade = (canopy[z0 * w0 + x]
+                + canopy[z1 * w0 + x]
+                + canopy[z * w0 + x0]
+                + canopy[z * w0 + x1])
+                * 0.25
+                * strength;
+            c.trees *= 1.0 - 0.28 * shade;
+            c.grass *= 1.0 - 0.55 * shade - 0.20 * c.trees;
+            c.sunlight *= 1.0 - 0.52 * shade;
+            c.albedo *= 1.0 - 0.16 * shade;
         }
     });
     let layer = |name: &str, f: fn(&Cell) -> f32| {
@@ -359,6 +423,11 @@ pub fn paint_ground(
         snow: layer("ground_snow", |c| c.snow)?,
         albedo: cells.iter().map(|c| c.albedo).collect(),
         openness,
+        moisture: layer("ground_moisture", |c| c.moisture)?,
+        sunlight: layer("ground_sunlight", |c| c.sunlight)?,
+        nutrients: layer("ground_nutrients", |c| c.nutrients)?,
+        debris: layer("ground_debris", |c| c.debris)?,
+        weathering: layer("ground_weathering", |c| c.weathering)?,
     })
 }
 
