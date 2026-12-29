@@ -7,6 +7,7 @@
 
 use crate::living::circles::{Circle, Mayor, Race};
 use crate::living::danger::Street;
+use crate::living::encounter::Encounters;
 use crate::living::estate::Estate;
 use crate::living::land::{Land, PlaceId};
 use crate::living::life::*;
@@ -393,6 +394,10 @@ struct FoldMeta {
     /// The kind of each being: 0 is a person.
     souls: Vec<u8>,
     events: u32,
+    /// What the street knows of the player. Written behind the rest, and only if there is
+    /// something, so that what was folded before still opens.
+    #[serde(skip)]
+    encounters: Encounters,
 }
 
 /// Legacy single-postcard layout for reading pre-EFD2 deflate streams.
@@ -475,6 +480,7 @@ fn split_legacy(f: LegacyFold) -> (FoldMeta, Vec<u8>, Vec<u8>) {
             alarms: f.alarms,
             souls: f.souls,
             events: f.events,
+            encounters: Encounters::default(),
         },
         f.beings,
         f.book,
@@ -500,8 +506,11 @@ fn parse_v2_ranges(
     if meta_end != plain.len() {
         return Err("EFD2 length mismatch");
     }
-    let meta: FoldMeta =
-        postcard::from_bytes(&plain[book_end..meta_end]).map_err(|_| "invalid EFD2 meta")?;
+    let (mut meta, rest): (FoldMeta, &[u8]) =
+        postcard::take_from_bytes(&plain[book_end..meta_end]).map_err(|_| "invalid EFD2 meta")?;
+    if !rest.is_empty() {
+        meta.encounters = postcard::from_bytes(rest).map_err(|_| "invalid EFD2 encounters")?;
+    }
     Ok((meta, PLAIN_HDR_LEN..beings_end, beings_end..book_end))
 }
 
@@ -789,10 +798,14 @@ impl World {
             next_hour: self.next_hour,
             player: self.player,
             along: self.along,
+            encounters: self.encounters,
         };
         let t_post = profile.then(Instant::now);
         let meta_start = plain.len();
         let mut plain = postcard::to_extend(&meta, plain).expect("plain data");
+        if meta.encounters != Encounters::default() {
+            plain = postcard::to_extend(&meta.encounters, plain).expect("plain data");
+        }
         let meta_len =
             u32::try_from(plain.len() - meta_start).expect("EFD2 meta section fits in u32");
         plain[0..4].copy_from_slice(PLAIN_MAGIC_V2);
@@ -923,6 +936,7 @@ impl World {
         w.next_hour = f.next_hour;
         w.player = f.player;
         w.along = f.along;
+        w.encounters = f.encounters;
         for (id, b) in w.beings.iter().enumerate() {
             if b.alive {
                 if matches!(b.soul, Soul::Person(_)) {

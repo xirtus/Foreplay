@@ -45,7 +45,7 @@ impl Sign {
     /// What an event leaves, and for how long.
     pub fn of(what: What) -> Option<(Self, Time)> {
         Some(match what {
-            What::Burgled => (Self::BoardedWindow, 5 * DAY),
+            What::Burgled | What::HeldUp => (Self::BoardedWindow, 5 * DAY),
             What::Smashed => (Self::BrokenGlass, 3 * DAY),
             What::Fought | What::Mugged | What::Mauled => (Self::Blood, 2 * DAY),
             What::Crashed | What::CrashedAlone => (Self::SkidMarks, 12 * DAY),

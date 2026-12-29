@@ -660,18 +660,37 @@ impl Goalie {
             let p = was + way * (i as f32 / n as f32);
             for g in &self.gear {
                 let q = g.turn.inverse() * (p - g.at);
-                let near = q.clamp(-g.half, g.half);
-                let gap = q.distance(near);
-                if gap >= r {
-                    continue;
-                }
-                // Out by the side it is nearest to, or came in by.
-                let (n, deep) = if gap > 1e-4 {
-                    ((q - near) / gap, r - gap)
+                let (n, deep) = if g.kind == Kind::Body {
+                    // Chest, belly, legs, arms and mask are rounded anatomy, so a
+                    // puck rolls off instead of sitting flat on top of a box face.
+                    let inv = Vec3::ONE / g.half;
+                    let u = q * inv;
+                    let ul = u.length();
+                    if ul > 1e-6 {
+                        let n_loc = (u * inv).normalize_or(Vec3::Z);
+                        let surf = q / ul;
+                        let signed = (q - surf).dot(n_loc);
+                        if signed >= r {
+                            continue;
+                        }
+                        (n_loc, r - signed)
+                    } else {
+                        (Vec3::Z, r + g.half.z)
+                    }
                 } else {
-                    let left = g.half - q.abs();
-                    let a = if left.z <= left.x.min(left.y) || g.kind != Kind::Body && q.z > 0.0 { Vec3::Z * q.z.signum() } else if left.x < left.y { Vec3::X * q.x.signum() } else { Vec3::Y * q.y.signum() };
-                    (a, r + (g.half - q.abs()).dot(a.abs()))
+                    let near = q.clamp(-g.half, g.half);
+                    let gap = q.distance(near);
+                    if gap >= r {
+                        continue;
+                    }
+                    // Out by the side it is nearest to, or came in by.
+                    if gap > 1e-4 {
+                        ((q - near) / gap, r - gap)
+                    } else {
+                        let left = g.half - q.abs();
+                        let a = if left.z <= left.x.min(left.y) || q.z > 0.0 { Vec3::Z * q.z.signum() } else if left.x < left.y { Vec3::X * q.x.signum() } else { Vec3::Y * q.y.signum() };
+                        (a, r + (g.half - q.abs()).dot(a.abs()))
+                    }
                 };
                 let n = g.turn * n;
                 let v = puck.velocity - self.velocity;
@@ -687,8 +706,14 @@ impl Goalie {
                 }
                 puck.at = p + n * deep;
                 puck.at.y = puck.at.y.max(self.at.y + crate::ball::Make::PUCK_HIGH);
+                let bounce = g.kind.bounce();
+                let push = -(1.0 + bounce) * into;
+                // Coulomb friction (matching ball.rs): hard shots still deaden,
+                // while a gentle resting contact slides off instead of sticking per frame.
+                let mu = if g.kind == Kind::Body { 0.30 } else { 0.20 };
                 let along = v - n * into;
-                puck.velocity = self.velocity + along * (0.35 + 0.4 * f32::from(u8::from(g.kind != Kind::Body))) - n * (into * g.kind.bounce());
+                let drop = (mu * push).min(along.length());
+                puck.velocity = self.velocity + along - along.normalize_or_zero() * drop - n * (into * bounce);
                 self.count();
                 (self.seen, self.comes) = (0.0, None);
                 return true;
@@ -852,5 +877,25 @@ mod tests {
         }
         println!("off the line {worst:.2} m, standing foot {slip:.2} m/s, pain {pain:.2}");
         assert!(worst < 0.30 && slip < 1.2 && pain < 2.5 && me.down == 0.0);
+    }
+
+    /// A puck dropped onto the goalie's mask rolls off to the ice instead of
+    /// sticking on top of a flat box collider.
+    #[test]
+    fn puck_slides_off_goalie_mask() {
+        let mut me = keeper(11);
+        let mut now = Icing::default();
+        let mut puck = Ball::of(Make::PUCK, Vec3::new(0.0, 2.0, 5.0));
+        me.step(DT, puck.at, &mut puck, Touch::default(), &mut now);
+        let head = me.gear.iter().rev().nth(2).expect("head gear");
+        assert_eq!(head.kind, Kind::Body);
+        puck.at = head.at + head.turn * Vec3::new(0.015, head.half.y + 0.025, 0.0);
+        puck.velocity = Vec3::ZERO;
+        for _ in 0..90 {
+            let was = puck.at;
+            let touch = puck.step_among(DT, 0.0, &[me.goal]);
+            me.step(DT, was, &mut puck, touch, &mut now);
+        }
+        assert!(puck.at.y < 0.1, "puck stayed up on goalie at {:?}", puck.at);
     }
 }

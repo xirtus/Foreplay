@@ -487,6 +487,8 @@ pub struct World {
     pub player: Option<Id>,
     /// What somebody wants to know of the player.
     pub asked: Option<Asked>,
+    /// What the street makes of the player, and what the police know of them.
+    pub(crate) encounters: crate::living::encounter::Encounters,
     /// For each place, the building and who owns it.
     pub estates: Vec<Option<Estate>>,
     pub(crate) seed: u64,
@@ -644,6 +646,7 @@ impl World {
             projects: Vec::new(),
             player: None,
             asked: None,
+            encounters: Default::default(),
             estates: Vec::new(),
             seed,
             carcasses: Vec::new(),
@@ -1917,6 +1920,9 @@ impl World {
         let place = trip.plan.place;
         self.beings[id as usize].at = place;
         self.land.places[place as usize].here.push(id);
+        if self.is_player(id) {
+            self.turns_up_again(id, place);
+        }
         if trip.mode == Mode::Drive && self.is_person(id) {
             let from = trip.legs.first().map(|_| ());
             let p = self.who_mut(id);

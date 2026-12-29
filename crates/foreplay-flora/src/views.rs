@@ -287,7 +287,8 @@ pub fn spot(f: &Forest, name: &str) -> Option<Spot> {
         sp => {
             let (p, h, r) = tree_of(f, sp, floor)?;
             let dist = (h * 0.9).max(r * 2.2) + 4.0;
-            let mut from = p + Vec3::new(dist * 0.8, 0.0, dist * 0.6);
+            let raw = p + Vec3::new(dist * 0.8, 0.0, dist * 0.6);
+            let mut from = clear_eye(f, raw);
             from.y = t.height(from.x, from.z) + 1.7 + h * 0.12;
             Spot::looking(from, p + Vec3::new(0.0, h * 0.45, 0.0))
         }

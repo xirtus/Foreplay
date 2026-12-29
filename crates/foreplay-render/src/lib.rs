@@ -143,7 +143,9 @@ pub use celestial::{
 };
 pub use cine_postprocess::{
     COLOR_GRADE_LUT_LEN, COLOR_GRADE_LUT_SIZE, CineCameraLens, ColorGradeLut3D, ColorGradePreset,
-    FilmPostConfig, FilmPostReceipt, UnifiedFilmPostPass,
+    FilmPostConfig, FilmPostReceipt, REAL_VIDEO_FLAG_LOCKED_TEXT_UI, RealVideoGpuTiming,
+    RealVideoGuidePixel, TemporalCinemaConfig, TemporalCinemaStabilizerGpuRunner,
+    TemporalExposureState, UnifiedFilmPostPass,
 };
 pub use clob_v2::{
     CLOB_V2_MAGIC, CLOB_V2_TOTAL_BYTES, ClobV2, ClobV2Error, PAIRED_CARTRIDGE_BYTES,

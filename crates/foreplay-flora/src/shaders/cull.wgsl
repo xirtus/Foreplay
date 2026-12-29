@@ -8,6 +8,8 @@
 @group(0) @binding(3) var<storage, read> buckets: array<vec2<u32>>;
 @group(0) @binding(4) var<storage, read_write> vis: array<vec2<u32>>;
 @group(0) @binding(5) var<storage, read_write> args: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> vis_wind: array<vec4<f32>>;
+@group(0) @binding(7) var<uniform> flora_dyn: FloraDynamicState;
 
 const NB: u32 = 5u;
 const FERN: u32 = 9u;           // species::FIRST_UNDERSTORY
@@ -18,11 +20,43 @@ const CAP1: f32 = 0.3;
 const CAP2: f32 = 0.09;
 const CAP3: f32 = 0.03;
 
-fn push(b: u32, tree: u32, fade: f32, frac: f32) {
-    let slot = atomicAdd(&args[b * 8u + 1u], 1u);
+// Compute once per visible standing tree: (horiz_x, horiz_z, droop_y, gust) at h01 = 1.0.
+fn compute_tree_wind(t: Tree, a: Arch) -> vec4<f32> {
+    if (t.state != 1u) {
+        return vec4<f32>(0.0);
+    }
+    let gust = tree_gust(vec2<f32>(t.px, t.pz));
+    let ht = a.height * t.scale;
+    let tm = frame.cam_pos.w;
+    let lean = trunk_lean(1.0, t.hue, ht, tm, gust);
+    var own = flora_dyn;
+    own.wind_speed_mps *= gust;
+    own.prev_time_sec += t.hue * 23.0;
+    own.curr_time_sec += t.hue * 23.0;
+    let lever_m = 0.35 * ht;
+    let dt = max(own.curr_time_sec - own.prev_time_sec, 1e-4);
+    let stiffness_scale = clamp(1.15 - own.lean_stiffness * 0.75, 0.20, 1.0);
+    let k_scale = 0.4 + 0.6 * stiffness_scale;
+    let prev_off = koopman_wind_offset(own.koopman, 1.0, lever_m, own.prev_time_sec, own.wind_speed_mps, own.snow_load) * k_scale;
+    let curr_off = koopman_wind_offset(own.koopman, 1.0, lever_m, own.curr_time_sec, own.wind_speed_mps, own.snow_load) * k_scale;
+    let delta = curr_off - prev_off;
+    let max_step = min(max(own.max_frame_disp_m, 1e-4), max(own.max_angular_vel_rad_s, 0.1) * max(lever_m, 0.1) * dt);
+    let d_len = length(delta);
+    var guarded = curr_off;
+    if (d_len > max_step) {
+        guarded = prev_off + delta * (max_step / d_len);
+    }
+    let leans = (flora_dyn.instance_flags & GPU_INSTANCE_LEANS) != 0u;
+    let total = lean + guarded * select(0.0, 0.85, leans);
+    return vec4<f32>(total.x, total.z, total.y, gust);
+}
+
+fn push(b: u32, tree: u32, fade: f32, frac: f32, wind: vec4<f32>) {
+    let slot = atomicAdd(&args[b * 12u + 1u], 1u);
     let bk = buckets[b];
     if (slot < bk.y) {
         vis[bk.x + slot] = vec2<u32>(tree, pack2x16unorm(vec2<f32>(fade, frac)));
+        vis_wind[bk.x + slot] = wind;
     }
 }
 
@@ -37,9 +71,15 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let a = archs[t.arch];
+    let is_shadow = frame.mode.x == 1u;
+    let is_sh1 = is_shadow && frame.mode.z == 1u;
     let base = vec3<f32>(t.px, t.py, t.pz);
-    // near the eye the ferns are Tessera's (floor.rs)
-    if (a.species == FERN && distance(base.xz, frame.lod_pos.xz) < frame.shadow_dir.w) {
+    // near the eye the ferns are Tessera's (floor.rs); shadow passes skip tiny ferns
+    if (a.species == FERN && (is_shadow || distance(base.xz, frame.lod_pos.xz) < frame.shadow_dir.w)) {
+        return;
+    }
+    // Cascade 1 (37 cm/texel) skips sub-texel shrubs and understory.
+    if (is_sh1 && (a.species == HAZEL || a.height * t.scale < 4.5)) {
         return;
     }
     var c = base + vec3<f32>(0.0, a.height * 0.5 * t.scale, 0.0);
@@ -47,6 +87,13 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (t.fall > 0.0) {
         c = base;
         r = (a.radius + a.height * 0.5) * t.scale;
+    }
+    // Cascade 1 excludes trees whose entire shadow footprint already lies inside cascade 0.
+    if (is_sh1) {
+        let p0 = frame.shadow0 * vec4<f32>(c, 1.0);
+        if (max(abs(p0.x), abs(p0.y)) + r / 45.0 < 0.94) {
+            return;
+        }
     }
     for (var k = 0u; k < 6u; k++) {
         let p = frame.planes[k];
@@ -59,6 +106,20 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (m < frame.lod.w) {
         return;
     }
+    let b0 = t.arch * NB;
+    let is_log = t.state == 2u;
+    // Cascade 1: impostor-only for standing trees, level 3 for fallen logs.
+    if (is_sh1) {
+        if (!is_log) {
+            push(b0 + 4u, i, 0.0, CAP3, vec4<f32>(0.0));
+            return;
+        }
+        if (m < frame.lod.w * 4.0) {
+            return;
+        }
+        push(b0 + 3u, i, 1.0, CAP3, vec4<f32>(0.0));
+        return;
+    }
     // leaves per square pixel of the plant's projected height, at least a handful
     let want = max(frame.lod.x * m * m, 24.0);
     var frac = clamp(want / f32(max(a.leaf_count, 1u)), 0.0005, 1.0);
@@ -66,12 +127,16 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     let small = clamp(a.height * t.scale / 18.0, 0.35, 1.0);
     let imp_lo = frame.lod.y * small;
     let imp_hi = frame.lod.z * small;
-    let b0 = t.arch * NB;
     var mesh_fade = 1.0;
-    let is_log = t.state == 2u;
-    if (!is_log && m < imp_hi) {
+    if (is_shadow) {
+        // Cascade 0: no double crossfade; switch cleanly to impostor below imp_lo * 1.15.
+        if (!is_log && m < imp_lo * 1.15) {
+            push(b0 + 4u, i, 0.0, frac, vec4<f32>(0.0));
+            return;
+        }
+    } else if (!is_log && m < imp_hi) {
         let f = clamp((m - imp_lo) / (imp_hi - imp_lo), 0.0, 1.0);
-        push(b0 + 4u, i, f, frac);
+        push(b0 + 4u, i, f, frac, vec4<f32>(0.0));
         if (f <= 0.0) {
             return;
         }
@@ -80,12 +145,17 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (is_log && m < frame.lod.w * 4.0) {
         return;
     }
-    // a shrub or young tree close by keeps its thin stems and many leaves near their own size
-    let close = smoothstep(50.0, 220.0, m);
-    if (a.species == HAZEL) {
-        frac = max(frac, 0.7 * close);
-    } else if (a.species < BROADLEAVES && a.height * t.scale < 11.0) {
-        frac = max(frac, 0.4 * close);
+    if (is_shadow) {
+        // Cascade 0 caps shadow mesh detail to level >= 1 (max 30% scaled leaves, bark_n[1]).
+        frac = min(frac, CAP1);
+    } else {
+        // a shrub or young tree close by keeps its thin stems and many leaves near their own size
+        let close = smoothstep(50.0, 220.0, m);
+        if (a.species == HAZEL) {
+            frac = max(frac, 0.7 * close);
+        } else if (a.species < BROADLEAVES && a.height * t.scale < 11.0) {
+            frac = max(frac, 0.4 * close);
+        }
     }
     var level = 3u;
     if (frac > CAP1) {
@@ -95,17 +165,22 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else if (frac > CAP3) {
         level = 2u;
     }
-    push(b0 + level, i, mesh_fade, frac);
+    // Guarantee every impostor cross-fading tree uses the dither-capable bark pipeline (level >= 2).
+    if (!is_shadow && mesh_fade < 0.999) {
+        level = max(level, 2u);
+    }
+    let wind = compute_tree_wind(t, a);
+    push(b0 + level, i, mesh_fade, frac, wind);
 }
 
-// Clamp counts to bucket capacity and copy them to the leaf draws.
+// Clamp counts to bucket capacity and copy them to the leaf / impostor draws.
 @compute @workgroup_size(64)
 fn finalize(@builtin(global_invocation_id) gid: vec3<u32>) {
     let b = gid.x;
     if (b >= arrayLength(&buckets)) {
         return;
     }
-    let n = min(atomicLoad(&args[b * 8u + 1u]), buckets[b].y);
-    atomicStore(&args[b * 8u + 1u], n);
-    atomicStore(&args[b * 8u + 5u], n);
+    let n = min(atomicLoad(&args[b * 12u + 1u]), buckets[b].y);
+    atomicStore(&args[b * 12u + 1u], n);
+    atomicStore(&args[b * 12u + 7u], n);
 }

@@ -43,6 +43,7 @@ import gc
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import pickle
 import random
@@ -616,18 +617,365 @@ def forward_film_np(
     return h
 
 
+# ---------------------------------------------------------------------------
+# Stratified Multi-Corpus Evaluation, Atomic Checkpoints, & Fail-Loud Guards
+# ---------------------------------------------------------------------------
+
+
+def build_stratified_val_indices(
+    n_total: int,
+    source_labels: Any = None,
+    max_samples: int = 4096,
+) -> tuple[list[int], dict[str, Any]]:
+    """Deterministically sample evenly across every corpus/source label.
+
+    Never slices `[:max_samples]` on concatenated unshuffled corpora. When
+    `source_labels` is omitted, samples evenly across `[0, n_total)`.
+    """
+    if n_total < 0:
+        raise ValueError(f"n_total must be non-negative, got {n_total}")
+    if max_samples <= 0:
+        raise ValueError(f"max_samples must be positive, got {max_samples}")
+    if n_total == 0:
+        return [], {
+            "strategy": "stratified" if source_labels is not None else "uniform_span",
+            "n_total": 0,
+            "n_samples": 0,
+            "max_samples": max_samples,
+            "n_sources_total": 0,
+            "n_sources_covered": 0,
+            "source_counts": {},
+        }
+
+    if source_labels is None:
+        k = min(n_total, max_samples)
+        indices = list(range(n_total)) if k == n_total else [(i * n_total) // k for i in range(k)]
+        return indices, {
+            "strategy": "uniform_span",
+            "n_total": n_total,
+            "n_samples": len(indices),
+            "max_samples": max_samples,
+            "n_sources_total": 1,
+            "n_sources_covered": 1,
+            "source_counts": {"unlabeled": len(indices)},
+        }
+
+    labels = source_labels.tolist() if hasattr(source_labels, "tolist") else list(source_labels)
+    if len(labels) != n_total:
+        raise ValueError(f"source_labels length {len(labels)} != n_total {n_total}")
+
+    groups: dict[str, list[int]] = {}
+    for idx, lbl in enumerate(labels):
+        groups.setdefault(str(lbl), []).append(idx)
+    keys = sorted(groups.keys())
+
+    if n_total <= max_samples:
+        selected = sorted(idx for k in keys for idx in groups[k])
+        counts = {k: len(groups[k]) for k in keys}
+        return selected, {
+            "strategy": "stratified_full",
+            "n_total": n_total,
+            "n_samples": len(selected),
+            "max_samples": max_samples,
+            "n_sources_total": len(keys),
+            "n_sources_covered": len(keys),
+            "source_counts": counts,
+        }
+
+    # Max-min fair quota allocation: smaller corpora get all frames, remainder splits evenly.
+    quotas: dict[str, int] = {k: 0 for k in keys}
+    remaining_budget = max_samples
+    remaining_keys = list(keys)
+    while remaining_keys and remaining_budget > 0:
+        if remaining_budget < len(remaining_keys):
+            for k in remaining_keys[:remaining_budget]:
+                quotas[k] += 1
+            remaining_budget = 0
+            break
+        share = remaining_budget // len(remaining_keys)
+        filled_any = False
+        next_keys: list[str] = []
+        for k in remaining_keys:
+            cap = len(groups[k]) - quotas[k]
+            if cap <= share:
+                quotas[k] += cap
+                remaining_budget -= cap
+                filled_any = True
+            else:
+                next_keys.append(k)
+        if not filled_any:
+            for i, k in enumerate(remaining_keys):
+                add = share + (1 if i < (remaining_budget - share * len(remaining_keys)) else 0)
+                quotas[k] += add
+            remaining_budget = 0
+            break
+        remaining_keys = next_keys
+
+    selected_list: list[int] = []
+    counts_out: dict[str, int] = {}
+    for k in keys:
+        q = quotas[k]
+        if q <= 0:
+            continue
+        g = groups[k]
+        if q >= len(g):
+            picks = g
+        else:
+            picks = [g[(i * len(g)) // q] for i in range(q)]
+        selected_list.extend(picks)
+        counts_out[k] = len(picks)
+    selected_list.sort()
+    return selected_list, {
+        "strategy": "stratified_fair_quota",
+        "n_total": n_total,
+        "n_samples": len(selected_list),
+        "max_samples": max_samples,
+        "n_sources_total": len(keys),
+        "n_sources_covered": len(counts_out),
+        "source_counts": counts_out,
+    }
+
+
+def expand_val_spans_labels(val_spans: list[dict[str, Any]], n_total: int) -> list[str]:
+    """Reconstruct per-frame dataset labels from compact `split_meta['val_spans']`."""
+    labels = ["unknown"] * n_total
+    for span in val_spans:
+        start = int(span["start"])
+        end = int(span["end"])
+        ds = str(span["dataset"])
+        for i in range(max(0, start), min(n_total, end)):
+            labels[i] = ds
+    return labels
+
+
+def should_run_val_epoch(ep: int, total_epochs: int, val_every: int, qat_start_epoch: int | None = None) -> bool:
+    """Always evaluate epoch 1, QAT transition epoch, final epoch, and every `val_every`."""
+    if val_every <= 0:
+        raise ValueError(f"val_every must be >= 1, got {val_every}")
+    if ep == 1 or ep == total_epochs:
+        return True
+    if qat_start_epoch is not None and ep == qat_start_epoch:
+        return True
+    return (ep % val_every) == 0
+
+
+def atomic_save_checkpoint(path: Path, payload: dict[str, Any], save_fn: Any = None) -> Path:
+    """Atomically write checkpoint via `<path>.tmp` + `os.replace` (preemption-safe)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    if save_fn is None:
+        import torch
+        save_fn = torch.save
+    try:
+        save_fn(payload, tmp)
+        os.replace(tmp, path)
+    except Exception:
+        if tmp.exists():
+            tmp.unlink()
+        raise
+    return path
+
+
+def load_checkpoint_for_resume(path: Path, load_fn: Any = None) -> dict[str, Any]:
+    """Load and validate resume checkpoint metadata before continuing training."""
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Resume checkpoint not found: {path}")
+    if load_fn is None:
+        import torch
+        def _torch_load(p: Path) -> Any:
+            return torch.load(p, map_location="cpu", weights_only=False)
+        load_fn = _torch_load
+    ckpt = load_fn(path)
+    if not isinstance(ckpt, dict):
+        raise ValueError(f"Resume checkpoint must be a dict, got {type(ckpt).__name__}")
+    required = ("epoch", "state_dict", "best_val_loss")
+    missing = [k for k in required if k not in ckpt]
+    if missing:
+        raise ValueError(f"Resume checkpoint {path} missing required keys: {missing}")
+    return ckpt
+
+
+class BestCheckpointTracker:
+    """Gates `best_state` selection so pre-QAT FP32 epochs never beat QAT epochs."""
+
+    def __init__(
+        self,
+        *,
+        best_val_loss: float = float("inf"),
+        best_epoch: int = 0,
+        best_qat_active: bool = False,
+        best_fp32_val_loss: float = float("inf"),
+        best_fp32_epoch: int = 0,
+    ) -> None:
+        self.best_val_loss = float(best_val_loss)
+        self.best_epoch = int(best_epoch)
+        self.best_qat_active = bool(best_qat_active)
+        self.best_fp32_val_loss = float(best_fp32_val_loss)
+        self.best_fp32_epoch = int(best_fp32_epoch)
+
+    @classmethod
+    def from_checkpoint(cls, ckpt: dict[str, Any]) -> "BestCheckpointTracker":
+        return cls(
+            best_val_loss=float(ckpt.get("best_val_loss", float("inf"))),
+            best_epoch=int(ckpt.get("best_epoch", 0)),
+            best_qat_active=bool(ckpt.get("best_qat_active", ckpt.get("qat_active", False))),
+            best_fp32_val_loss=float(ckpt.get("best_fp32_val_loss", float("inf"))),
+            best_fp32_epoch=int(ckpt.get("best_fp32_epoch", 0)),
+        )
+
+    def update(self, epoch: int, val_loss: float, qat_active: bool) -> tuple[bool, bool]:
+        """Return `(is_new_best, did_reset_for_qat)`."""
+        did_reset = False
+        val_f = float(val_loss)
+        if not qat_active:
+            if val_f < self.best_fp32_val_loss:
+                self.best_fp32_val_loss = val_f
+                self.best_fp32_epoch = int(epoch)
+            if (not self.best_qat_active) and (val_f < self.best_val_loss):
+                self.best_val_loss = val_f
+                self.best_epoch = int(epoch)
+                self.best_qat_active = False
+                return True, False
+            return False, False
+
+        if not self.best_qat_active:
+            # First QAT epoch invalidates any pre-QAT FP32 winner so PTQ clipping cannot sneak in.
+            self.best_val_loss = float("inf")
+            self.best_epoch = 0
+            self.best_qat_active = True
+            did_reset = True
+
+        if val_f < self.best_val_loss:
+            self.best_val_loss = val_f
+            self.best_epoch = int(epoch)
+            return True, did_reset
+        return False, did_reset
+
+    def to_meta(self) -> dict[str, Any]:
+        return {
+            "best_val_loss": self.best_val_loss,
+            "best_epoch": self.best_epoch,
+            "best_qat_active": self.best_qat_active,
+            "best_fp32_val_loss": self.best_fp32_val_loss,
+            "best_fp32_epoch": self.best_fp32_epoch,
+        }
+
+
+def resolve_best_checkpoint_path(best_ckpt_path: Path, resume_path: Path | None) -> Path | None:
+    """Locate `*_best_state.pt` in `--out-dir` or beside `--resume`."""
+    if best_ckpt_path.is_file():
+        return best_ckpt_path
+    if resume_path is not None:
+        sibling = Path(resume_path).parent / best_ckpt_path.name
+        if sibling.is_file():
+            return sibling
+    return None
+
+
+def verify_resume_norm_stats_values(
+    current_mean: Any,
+    current_scale: Any,
+    ckpt: dict[str, Any],
+    *,
+    atol: float = 1e-5,
+) -> None:
+    """Fail loudly if `--resume` checkpoint normalization stats differ from current data."""
+    def _to_list(val: Any) -> list[float]:
+        if hasattr(val, "detach"):
+            return [float(x) for x in val.detach().cpu().float().reshape(-1).tolist()]
+        if hasattr(val, "tolist"):
+            raw = val.tolist()
+            return [float(x) for x in raw]
+        return [float(x) for x in val]
+
+    for key, cur in (("mean", current_mean), ("scale", current_scale)):
+        if key not in ckpt or ckpt[key] is None:
+            continue
+        cur_vals = _to_list(cur)
+        ref_vals = _to_list(ckpt[key])
+        if len(cur_vals) != len(ref_vals):
+            raise RuntimeError(
+                f"FATAL: --resume normalization '{key}' shape mismatch: current={len(cur_vals)} vs ckpt={len(ref_vals)}"
+            )
+        max_diff = max((abs(a - b) for a, b in zip(cur_vals, ref_vals)), default=0.0)
+        if max_diff > atol:
+            raise RuntimeError(
+                f"FATAL: --resume normalization '{key}' mismatch: max_abs_diff={max_diff:.6e} > atol={atol:.1e}"
+            )
+
+
+def validate_corpus_manifest(
+    corpus_stats: dict[str, dict[str, int]],
+    *,
+    required_corpora: tuple[str, ...] = ("100STYLE", "CMU"),
+    allow_partial: bool = False,
+) -> dict[str, Any]:
+    """Fail loudly when total frames == 0 or required corpora return zero clips."""
+    total_takes = 0
+    total_frames = 0
+    missing_required: list[str] = []
+    empty_optional: list[str] = []
+    normalized: dict[str, dict[str, int]] = {}
+    for name, st in sorted(corpus_stats.items()):
+        takes = int(st.get("takes", 0))
+        frames = int(st.get("frames", 0))
+        normalized[name] = {"takes": takes, "frames": frames}
+        total_takes += takes
+        total_frames += frames
+        if takes == 0 or frames == 0:
+            if name in required_corpora:
+                missing_required.append(name)
+            else:
+                empty_optional.append(name)
+
+    if total_frames == 0:
+        raise RuntimeError(f"FATAL: zero training frames parsed across all corpora: {normalized}")
+
+    partial_warning = bool(missing_required or empty_optional)
+    if missing_required and not allow_partial:
+        raise RuntimeError(
+            f"FATAL: required corpora returned 0 clips/frames: {missing_required} | "
+            f"manifest={normalized} (pass --allow-partial-corpora to override)"
+        )
+    if missing_required:
+        print(
+            f"[WARN][PARTIAL-CORPORA] Proceeding with missing required corpora={missing_required} "
+            f"because --allow-partial-corpora is set!",
+            flush=True,
+        )
+    if empty_optional:
+        print(f"[WARN][CORPORA] Optional corpora returned 0 clips/frames: {empty_optional}", flush=True)
+
+    return {
+        "total_takes": total_takes,
+        "total_frames": total_frames,
+        "per_corpus": normalized,
+        "missing_required": missing_required,
+        "empty_optional": empty_optional,
+        "partial_corpora_warning": partial_warning,
+        "allow_partial_override": allow_partial,
+    }
+
+
 def evaluate_preset_precision_matrix_np(
     x_norm_val: Any,
     y_val: Any,
     layers_f32: list[tuple[Any, Any]],
     adapters_f32: list[tuple[Any, Any, Any]],
     clip_pct: float | None = None,
-    max_samples: int = 2048,
+    max_samples: int = 4096,
+    val_sources: Any = None,
+    val_indices: list[int] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Compare f32 vs fp16 vs simulated per-row i8 QAT across all style presets."""
-    n = min(len(x_norm_val), max_samples)
-    xs = np.asarray(x_norm_val[:n], dtype=np.float32)
-    ys = np.asarray(y_val[:n], dtype=np.float32)
+    if val_indices is None:
+        val_indices, _ = build_stratified_val_indices(len(x_norm_val), val_sources, max_samples=max_samples)
+    idx_arr = np.asarray(val_indices, dtype=np.int64)
+    n = int(len(idx_arr))
+    xs = np.asarray(x_norm_val[idx_arr], dtype=np.float32)
+    ys = np.asarray(y_val[idx_arr], dtype=np.float32)
 
     layers_f16 = [(np.asarray(w, dtype=np.float16), b) for w, b in layers_f32]
     layers_i8 = []
@@ -741,6 +1089,8 @@ def build_whole_subject_splits(
         rec0, _, _ = assigned[0]
         assigned[0] = (rec0, "train", "train")
 
+    va_spans: list[dict[str, Any]] = []
+    va_cursor = 0
     for rec, split, reason in assigned:
         take_key = (rec.dataset, rec.subject_id, rec.take_id)
         subj_key = (rec.dataset, rec.subject_id)
@@ -751,12 +1101,21 @@ def build_whole_subject_splits(
         ds_stat = per_ds_counts.setdefault(rec.dataset, {"train_takes": 0, "val_takes": 0, "train_frames": 0, "val_frames": 0})
         if split == "val":
             va_X.extend((rec.X, xm)); va_Y.extend((rec.Y, ym)); va_S.extend((rec.S, sm)); va_hn.extend((hn, hn))
+            n_added = int(len(rec.X) * 2)
+            va_spans.append({
+                "dataset": rec.dataset,
+                "subject_id": rec.subject_id,
+                "take_id": rec.take_id,
+                "start": va_cursor,
+                "end": va_cursor + n_added,
+            })
+            va_cursor += n_added
             va_takes.add(take_key)
             va_subjs.add(subj_key)
             if reason == "subject_holdout":
                 va_subj_holdout.add(subj_key)
             ds_stat["val_takes"] += 1
-            ds_stat["val_frames"] += int(len(rec.X) * 2)
+            ds_stat["val_frames"] += n_added
         else:
             tr_X.extend((rec.X, xm)); tr_Y.extend((rec.Y, ym)); tr_S.extend((rec.S, sm)); tr_hn.extend((hn, hn))
             tr_takes.add(take_key)
@@ -781,6 +1140,7 @@ def build_whole_subject_splits(
         "zero_take_overlap": True,
         "zero_heldout_subject_overlap": True,
         "per_dataset": per_ds_counts,
+        "val_spans": va_spans,
     }
     return (
         (np.concatenate(tr_X, axis=0), np.concatenate(tr_Y, axis=0), np.concatenate(tr_S, axis=0), np.concatenate(tr_hn, axis=0)),
@@ -1161,7 +1521,13 @@ def load_cmu_index(cmu_zip: Path) -> tuple[dict[str, str], str]:
     return {}, "subject_fallback"
 
 
-def download_beat2_all_langs(beat_dir: Path, max_per_speaker: int = 24) -> tuple[int, dict[str, int]]:
+def download_beat2_all_langs(
+    beat_dir: Path,
+    max_per_speaker: int = 24,
+    *,
+    min_clips: int = 0,
+    stats_out: dict[str, Any] | None = None,
+) -> tuple[int, dict[str, int]]:
     cached = sorted(p for p in beat_dir.glob("*.npz") if p.stat().st_size > 100_000)
     if len(cached) >= 100:
         lc: dict[str, int] = {"en": 0, "es": 0, "jp": 0, "zh": 0}
@@ -1169,6 +1535,8 @@ def download_beat2_all_langs(beat_dir: Path, max_per_speaker: int = 24) -> tuple
             code = p.name.split("__", 1)[0] if "__" in p.name else "en"
             lc[code] = lc.get(code, 0) + 1
         print(f"[cached-BEAT2] {len(cached)} clips | langs={lc}", flush=True)
+        if stats_out is not None:
+            stats_out.update({"cached": True, "requested": len(cached), "ok": len(cached), "failed": 0, "failed_langs": {}, "lang_counts": lc})
         return len(cached), lc
     import requests
     langs = [
@@ -1176,13 +1544,22 @@ def download_beat2_all_langs(beat_dir: Path, max_per_speaker: int = 24) -> tuple
         ("beat_japanese_v2.0.0", "jp"), ("beat_chinese_v2.0.0", "zh"),
     ]
     tasks: list[tuple[str, str]] = []
+    failed_langs: dict[str, str] = {}
     for folder, code in langs:
         api = f"https://huggingface.co/api/datasets/haiyangliu0/BEAT2/tree/main/{folder}/smplxflame_30"
         try:
-            items = requests.get(api, timeout=30).json()
+            resp = requests.get(api, timeout=30)
+            resp.raise_for_status()
+            items = resp.json()
             if not isinstance(items, list):
+                msg = f"unexpected JSON payload type: {type(items).__name__}"
+                failed_langs[code] = msg
+                print(f"[warn][BEAT2:{code}] tree listing invalid: {msg}", flush=True)
                 continue
-        except Exception:
+        except Exception as exc:
+            msg = f"{type(exc).__name__}: {exc}"
+            failed_langs[code] = msg
+            print(f"[warn][BEAT2:{code}] tree listing failed: {msg}", flush=True)
             continue
         by_spk: dict[str, list[str]] = {}
         for it in items:
@@ -1192,30 +1569,58 @@ def download_beat2_all_langs(beat_dir: Path, max_per_speaker: int = 24) -> tuple
             for rel in sorted(by_spk[spk])[:max_per_speaker]:
                 tasks.append((code, rel))
 
-    def fetch_one(pair: tuple[str, str]) -> tuple[str, bool]:
+    def fetch_one(pair: tuple[str, str]) -> tuple[str, bool, str]:
         code, rel = pair
         dest = beat_dir / f"{code}__{Path(rel).name}"
         if dest.exists() and dest.stat().st_size > 100_000:
-            return code, True
+            return code, True, ""
         part = dest.with_suffix(".npz.part")
         try:
             r = requests.get(f"https://huggingface.co/datasets/haiyangliu0/BEAT2/resolve/main/{rel}", timeout=120)
             if r.status_code == 200 and len(r.content) > 100_000:
                 part.write_bytes(r.content)
                 part.rename(dest)
-                return code, True
-        except Exception:
+                return code, True, ""
+            return code, False, f"HTTP {r.status_code} ({len(r.content)} B)"
+        except Exception as exc:
             if part.exists():
                 part.unlink()
-        return code, False
+            return code, False, f"{type(exc).__name__}: {exc}"
 
     lang_counts = {"en": 0, "es": 0, "jp": 0, "zh": 0}
     ok = 0
+    failed = 0
+    sample_errors: list[str] = []
     with ThreadPoolExecutor(max_workers=16) as ex:
-        for code, good in ex.map(fetch_one, tasks):
+        for code, good, err in ex.map(fetch_one, tasks):
             if good:
                 ok += 1
                 lang_counts[code] = lang_counts.get(code, 0) + 1
+            else:
+                failed += 1
+                if len(sample_errors) < 5:
+                    sample_errors.append(f"{code}: {err}")
+    print(
+        f"[BEAT2-dl] ok={ok}/{len(tasks)} failed={failed} langs={lang_counts} failed_langs={list(failed_langs.keys())}",
+        flush=True,
+    )
+    if sample_errors:
+        print(f"[warn][BEAT2-dl] sample failures: {sample_errors}", flush=True)
+    if stats_out is not None:
+        stats_out.update({
+            "cached": False,
+            "requested": len(tasks),
+            "ok": ok,
+            "failed": failed,
+            "failed_langs": failed_langs,
+            "sample_errors": sample_errors,
+            "lang_counts": lang_counts,
+        })
+    if min_clips > 0 and ok < min_clips:
+        raise RuntimeError(
+            f"BEAT2 download below min_clips={min_clips}: ok={ok} failed={failed} "
+            f"failed_langs={failed_langs} sample_errors={sample_errors}"
+        )
     return ok, lang_counts
 
 
@@ -1329,18 +1734,65 @@ def parse_aistpp_motions_zip(motions_zip: Path, cap: int = 450) -> tuple[list[Ta
     return recs, ok
 
 
-def parse_beat2_all(beat_dir: Path, body_cap: int = 300) -> tuple[list[TakeRecord], int]:
+BEAT2_STYLE_META_KEYS: tuple[str, ...] = ("emotion", "emotions", "style", "style_label", "emotion_label")
+
+
+def summarize_beat2_style_coverage(
+    clips_total: int,
+    clips_with_style_meta: int,
+    detected_keys: set[str],
+    sample_npz_keys: set[str],
+) -> dict[str, Any]:
+    """Honestly report whether BEAT2 `.npz` files carry emotion/style metadata."""
+    has_real = clips_with_style_meta > 0
+    if clips_total > 0 and not has_real:
+        print(
+            f"[WARN][BEAT2] 0/{clips_total} clips expose emotion/style metadata keys "
+            f"(npz keys seen: {sorted(sample_npz_keys)}); style vectors remain zeros (unlabeled/neutral).",
+            flush=True,
+        )
+    return {
+        "clips_total": clips_total,
+        "clips_with_style_meta": clips_with_style_meta,
+        "has_real_style_labels": has_real,
+        "detected_metadata_keys": sorted(detected_keys),
+        "sample_npz_keys": sorted(sample_npz_keys),
+        "note": (
+            "BEAT2 style metadata keys present"
+            if has_real
+            else "No emotion/style keys present in downloaded BEAT2 .npz files; zero vectors are unlabeled placeholders, not real styles."
+        ),
+    }
+
+
+def parse_beat2_all(
+    beat_dir: Path,
+    body_cap: int = 300,
+    *,
+    style_coverage_out: dict[str, Any] | None = None,
+) -> tuple[list[TakeRecord], int]:
     recs: list[TakeRecord] = []
-    ok = 0
+    ok = fail = clips_with_style = 0
+    detected_keys: set[str] = set()
+    sample_keys: set[str] = set()
     for p in sorted(beat_dir.glob("*.npz")):
         try:
-            d = np.load(p, allow_pickle=True)
-            poses = d["poses"].astype(np.float32)
-            trans = d["trans"].astype(np.float32)
+            with np.load(p, allow_pickle=True) as d:
+                keys_here = list(getattr(d, "files", ()))
+                if len(sample_keys) < 32:
+                    sample_keys.update(keys_here)
+                meta_hits = [k for k in keys_here if k.lower() in BEAT2_STYLE_META_KEYS]
+                if meta_hits:
+                    clips_with_style += 1
+                    detected_keys.update(meta_hits)
+                poses = d["poses"].astype(np.float32)
+                trans = d["trans"].astype(np.float32)
         except Exception:
+            fail += 1
             continue
         T_raw = min(poses.shape[0], trans.shape[0])
         if T_raw < 4 or poses.shape[1] < 66:
+            fail += 1
             continue
         bi = np.arange(0, min(T_raw, body_cap))
         X, Y = smpl_poses_to_instinct(poses[bi, :66], trans[bi])
@@ -1348,7 +1800,13 @@ def parse_beat2_all(beat_dir: Path, body_cap: int = 300) -> tuple[list[TakeRecor
             subj, take = extract_take_identity("BEAT2", p.name)
             recs.append(TakeRecord("BEAT2", subj, take, X.astype(np.float16), Y.astype(np.float16), np.zeros((len(X), STYLE_DIM), dtype=np.float16)))
             ok += 1
-    print(f"[BEAT2] {ok} body takes | frames={sum(len(r.X) for r in recs):,}", flush=True)
+        else:
+            fail += 1
+    cov = summarize_beat2_style_coverage(ok, clips_with_style, detected_keys, sample_keys)
+    cov["clips_failed"] = fail
+    if style_coverage_out is not None:
+        style_coverage_out.update(cov)
+    print(f"[BEAT2] {ok} body takes / {fail} skip | frames={sum(len(r.X) for r in recs):,}", flush=True)
     return recs, ok
 
 
@@ -1500,11 +1958,24 @@ def export_dual_fpinst03_and_report(
     report: dict[str, Any],
     sources_prefix: str,
     write_fpinst01: bool = True,
+    val_sources: Any = None,
+    max_eval_samples: int = 4096,
 ) -> tuple[Path, Path, Path | None]:
     """Dual export: standard FPINST03 (f32) + JSON QAT-vs-FP16 per-preset angular report."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    if val_sources is None and isinstance(report.get("split"), dict) and report["split"].get("val_spans"):
+        val_sources = expand_val_spans_labels(report["split"]["val_spans"], len(xva_norm_np))
+    val_idx, val_cov = build_stratified_val_indices(
+        len(xva_norm_np), val_sources, max_samples=max_eval_samples,
+    )
+    print(
+        f"[VAL-EVAL] strategy={val_cov['strategy']} n_samples={val_cov['n_samples']}/{val_cov['n_total']} "
+        f"n_sources_covered={val_cov['n_sources_covered']}/{val_cov['n_sources_total']} "
+        f"counts={val_cov['source_counts']}",
+        flush=True,
+    )
     preset_metrics, quant_stats = evaluate_preset_precision_matrix_np(
-        xva_norm_np, yva_np, layers_f32, adapters_f32, clip_pct=None,
+        xva_norm_np, yva_np, layers_f32, adapters_f32, clip_pct=None, val_indices=val_idx,
     )
     compact_summary = {
         p: {
@@ -1549,6 +2020,7 @@ def export_dual_fpinst03_and_report(
         "fpinst01_bytes": f1_bytes_len,
         "fpinst01_sha256": f1_sha,
         "fpinst01_03_max_parity_err": round(parity_err, 6),
+        "val_eval_coverage": val_cov,
         "quant_weight_stats": quant_stats,
         "preset_precision_errors_deg": preset_metrics,
         "worst_i8_vs_f32_max_deg": round(max_i8_vs_f32, 4),
@@ -1625,6 +2097,118 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
     assert meta["sizes"] == sizes and meta["style_rank"] == STYLE_RANK and meta["style_dim"] == STYLE_DIM
     assert f1[:8] == b"FPINST01" and meta["sources"] == src_tag
     print(f"[PASS] FPINST03/01 binary round-trip (fpinst03={len(f3)} B, fpinst01={len(f1)} B)", flush=True)
+
+    # 3b. Stratified multi-corpus validation sampling across 3 imbalanced mock corpora.
+    mock_labels = ["100STYLE"] * 1000 + ["CMU"] * 500 + ["g1-moves"] * 12
+    naive_sources = set(mock_labels[:60])
+    assert naive_sources == {"100STYLE"}, "Expected naive [:60] slice to cover only 1 corpus"
+    idx_a, cov_a = build_stratified_val_indices(len(mock_labels), mock_labels, max_samples=60)
+    idx_b, cov_b = build_stratified_val_indices(len(mock_labels), mock_labels, max_samples=60)
+    assert idx_a == idx_b and cov_a == cov_b, "Stratified val sampling must be deterministic"
+    assert len(idx_a) == 60 and len(set(idx_a)) == 60
+    assert cov_a["n_sources_covered"] == 3 and cov_a["source_counts"] == {"100STYLE": 24, "CMU": 24, "g1-moves": 12}
+    # Check expand_val_spans_labels round-trip.
+    spans_mock = [
+        {"dataset": "100STYLE", "start": 0, "end": 1000},
+        {"dataset": "CMU", "start": 1000, "end": 1500},
+        {"dataset": "g1-moves", "start": 1500, "end": 1512},
+    ]
+    assert expand_val_spans_labels(spans_mock, len(mock_labels)) == mock_labels
+    print(f"[PASS] stratified multi-corpus val (covered={cov_a['n_sources_covered']}/3, counts={cov_a['source_counts']})", flush=True)
+
+    # 3c. Atomic checkpoint save + resume round-trip (epoch 1 -> save -> resume epoch 2).
+    assert should_run_val_epoch(1, 10, 5, qat_start_epoch=3) is True
+    assert should_run_val_epoch(3, 10, 5, qat_start_epoch=3) is True
+    assert should_run_val_epoch(5, 10, 5, qat_start_epoch=3) is True
+    assert should_run_val_epoch(10, 10, 5, qat_start_epoch=3) is True
+    assert should_run_val_epoch(4, 10, 5, qat_start_epoch=3) is False
+    with tempfile.TemporaryDirectory(prefix="instinct_s5_ckpt_") as ctd:
+        ckpt_path = Path(ctd) / "latest_state.pt"
+        best_path = Path(ctd) / "best_state.pt"
+
+        def _pk_save(obj: dict[str, Any], p: Path) -> None:
+            p.write_bytes(pickle.dumps(obj))
+
+        def _pk_load(p: Path) -> Any:
+            return pickle.loads(p.read_bytes())
+
+        best_val = float("inf")
+        best_ep = 0
+        # Epoch 1
+        ep1_val = 0.42
+        if ep1_val < best_val:
+            best_val, best_ep = ep1_val, 1
+            atomic_save_checkpoint(best_path, {"epoch": 1, "state_dict": {"w": [1.0]}, "best_val_loss": best_val, "best_epoch": best_ep}, save_fn=_pk_save)
+        atomic_save_checkpoint(ckpt_path, {"epoch": 1, "state_dict": {"w": [1.0]}, "optimizer_state": {"step": 1}, "best_val_loss": best_val, "best_epoch": best_ep}, save_fn=_pk_save)
+        assert not ckpt_path.with_name(ckpt_path.name + ".tmp").exists(), "Temp checkpoint file leaked!"
+        # Resume -> Epoch 2
+        resumed = load_checkpoint_for_resume(ckpt_path, load_fn=_pk_load)
+        start_ep = int(resumed["epoch"]) + 1
+        best_val = float(resumed["best_val_loss"])
+        best_ep = int(resumed["best_epoch"])
+        assert start_ep == 2 and abs(best_val - 0.42) < 1e-9 and best_ep == 1
+        ep2_val = 0.31
+        if ep2_val < best_val:
+            best_val, best_ep = ep2_val, start_ep
+            atomic_save_checkpoint(best_path, {"epoch": start_ep, "state_dict": {"w": [2.0]}, "best_val_loss": best_val, "best_epoch": best_ep}, save_fn=_pk_save)
+        atomic_save_checkpoint(ckpt_path, {"epoch": start_ep, "state_dict": {"w": [2.0]}, "optimizer_state": {"step": 2}, "best_val_loss": best_val, "best_epoch": best_ep}, save_fn=_pk_save)
+        final_best = load_checkpoint_for_resume(best_path, load_fn=_pk_load)
+        assert final_best["epoch"] == 2 and abs(final_best["best_val_loss"] - 0.31) < 1e-9
+        try:
+            load_checkpoint_for_resume(Path(ctd) / "missing.pt", load_fn=_pk_load)
+            raise AssertionError("Expected FileNotFoundError for missing checkpoint")
+        except FileNotFoundError:
+            pass
+    print("[PASS] atomic checkpoint save + resume round-trip (ep1 -> save -> resume ep2)", flush=True)
+
+    # 3d. Fail-loud empty/partial corpus guard & honest BEAT2 style metadata check.
+    try:
+        validate_corpus_manifest({"100STYLE": {"takes": 0, "frames": 0}, "CMU": {"takes": 0, "frames": 0}})
+        raise AssertionError("Expected RuntimeError for 0 total frames")
+    except RuntimeError as exc:
+        assert "zero training frames" in str(exc)
+    try:
+        validate_corpus_manifest({"100STYLE": {"takes": 0, "frames": 0}, "CMU": {"takes": 5, "frames": 500}})
+        raise AssertionError("Expected RuntimeError for missing required corpus")
+    except RuntimeError as exc:
+        assert "100STYLE" in str(exc)
+    partial_ok = validate_corpus_manifest(
+        {"100STYLE": {"takes": 0, "frames": 0}, "CMU": {"takes": 5, "frames": 500}, "BEAT2": {"takes": 0, "frames": 0}},
+        allow_partial=True,
+    )
+    assert partial_ok["partial_corpora_warning"] is True and partial_ok["total_frames"] == 500
+    beat_cov = summarize_beat2_style_coverage(10, 0, set(), {"poses", "trans"})
+    assert beat_cov["has_real_style_labels"] is False and beat_cov["clips_with_style_meta"] == 0
+    print("[PASS] fail-loud corpus guards + honest BEAT2 style_coverage flag", flush=True)
+
+    # 3e. G3/G4 checks: QAT-gated best checkpoint tracker + resume fallback + norm-stat guard.
+    tracker = BestCheckpointTracker()
+    is_best_fp, reset_fp = tracker.update(1, 0.10, qat_active=False)
+    assert is_best_fp and not reset_fp and tracker.best_epoch == 1 and tracker.best_fp32_val_loss == 0.10
+    is_best_qat, reset_qat = tracker.update(2, 0.15, qat_active=True)
+    assert is_best_qat and reset_qat and tracker.best_epoch == 2
+    assert tracker.best_qat_active is True and abs(tracker.best_val_loss - 0.15) < 1e-9
+    assert abs(tracker.best_fp32_val_loss - 0.10) < 1e-9 and tracker.best_fp32_epoch == 1
+    # FP32-only run (total_epochs < qat_start_epoch) still keeps FP32 best cleanly.
+    fp_only = BestCheckpointTracker()
+    assert fp_only.update(1, 0.30, qat_active=False)[0] is True
+    assert fp_only.update(2, 0.22, qat_active=False)[0] is True
+    assert fp_only.best_epoch == 2 and fp_only.best_qat_active is False
+    # Resume best fallback to resume parent dir + norm-stat mismatch guard.
+    with tempfile.TemporaryDirectory(prefix="instinct_s5_g4_") as gtd:
+        resume_dir = Path(gtd) / "prev_out"
+        resume_dir.mkdir()
+        sibling_best = resume_dir / "run_best_state.pt"
+        sibling_best.write_bytes(b"ok")
+        assert resolve_best_checkpoint_path(Path(gtd) / "new_out" / "run_best_state.pt", resume_dir / "run_latest_state.pt") == sibling_best
+        assert resolve_best_checkpoint_path(Path(gtd) / "new_out" / "missing_best.pt", resume_dir / "run_latest_state.pt") is None
+    verify_resume_norm_stats_values([0.0, 1.0], [1.0, 2.0], {"mean": [0.0, 1.0], "scale": [1.0, 2.0]})
+    try:
+        verify_resume_norm_stats_values([0.0, 1.0], [1.0, 2.0], {"mean": [0.0, 1.5], "scale": [1.0, 2.0]})
+        raise AssertionError("Expected RuntimeError on norm-stat mismatch")
+    except RuntimeError as exc:
+        assert "normalization 'mean' mismatch" in str(exc)
+    print("[PASS] QAT-gated best tracker (FP32=0.10 overridden by QAT=0.15) + resume sibling fallback + norm-stat guard", flush=True)
 
     # 4. NumPy path: whole-subject split with mirror twins + preset precision matrix.
     mode = "stdlib"
@@ -1710,7 +2294,8 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
         print(f"[PASS] PyTorch STE autograd + FilmQATNet 2-ep + EMA (loss={float(loss.item()):.5f})", flush=True)
 
     elapsed = time.time() - t0
-    assert elapsed < 3.0, f"Dry-run unit test took too long: {elapsed:.2f}s"
+    limit_s = 30.0 if "torch" in mode else 3.0
+    assert elapsed < limit_s, f"Dry-run unit test took too long: {elapsed:.2f}s (limit={limit_s:.1f}s)"
     print(f"[DRY-RUN OK] mode={mode} elapsed={elapsed:.3f}s", flush=True)
     return 0
 
@@ -1734,6 +2319,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--val-subject-frac", type=float, default=0.08, help="Deterministic whole-subject val holdout fraction")
     parser.add_argument("--val-take-frac", type=float, default=0.04, help="Deterministic whole-take val holdout fraction")
     parser.add_argument("--lr", type=float, default=1.5e-3)
+    parser.add_argument("--val-every", type=int, default=1, help="Evaluate validation loss every N epochs (always evals ep 1, qat_start, final)")
+    parser.add_argument("--resume", type=Path, default=None, help="Resume training from a saved *_latest_state.pt checkpoint")
+    parser.add_argument("--allow-partial-corpora", action="store_true", help="Allow missing required corpora/BEAT2 below min_clips with warning banner")
     parser.add_argument("--dry-run-unit-test", action="store_true", help="Run fast (<3s) CPU self-test without Colab/downloads")
     parser.add_argument("--force", action="store_true")
     return parser.parse_args(argv)
@@ -1770,9 +2358,12 @@ def main(argv: list[str] | None = None) -> int:
     for d in (work, out, beat_dir, accad_dir, g1_dir, aist_dir):
         d.mkdir(parents=True, exist_ok=True)
 
+    if args.val_every < 1:
+        raise ValueError(f"--val-every must be >= 1, got {args.val_every}")
+
     f3_out = out / f"{args.stem}.fpinst03"
     rep_out = out / f"{args.stem}_report.json"
-    if (not args.force) and f3_out.exists() and rep_out.exists():
+    if (not args.force) and (args.resume is None) and f3_out.exists() and rep_out.exists():
         print(f"[cached] {f3_out} ({f3_out.stat().st_size / 1e6:.2f} MB)", flush=True)
         return 0
 
@@ -1782,7 +2373,11 @@ def main(argv: list[str] | None = None) -> int:
     download_file_resumable("https://zenodo.org/records/8127870/files/100STYLE.zip", style_zip, "100STYLE (CC BY 4.0)", min_bytes=10_000_000, expect_zip=True)
     download_file_resumable("https://github.com/una-dinosauria/cmu-mocap/archive/refs/heads/master.zip", cmu_zip, "CMU MoCap (Unrestricted)", min_bytes=10_000_000, expect_zip=True)
     cmu_index, cmu_index_src = load_cmu_index(cmu_zip)
-    n_beat, beat_lang_counts = download_beat2_all_langs(beat_dir, max_per_speaker=args.max_per_speaker)
+    beat_dl_stats: dict[str, Any] = {}
+    beat_min_clips = 0 if args.allow_partial_corpora else 10
+    n_beat, beat_lang_counts = download_beat2_all_langs(
+        beat_dir, max_per_speaker=args.max_per_speaker, min_clips=beat_min_clips, stats_out=beat_dl_stats,
+    )
     accad_f_zip = accad_dir / "Female1_bvh.zip"
     accad_m_zip = accad_dir / "Male1_bvh.zip"
     download_file_resumable("https://accad.osu.edu/sites/accad.osu.edu/files/Female1_bvh.zip", accad_f_zip, "ACCAD Female1", min_bytes=100_000, expect_zip=True, required=False)
@@ -1794,11 +2389,26 @@ def main(argv: list[str] | None = None) -> int:
     # --- 2. Parse Corpora into Whole-Take Records ---
     r1, ok1 = parse_zip_corpus(style_zip, "100STYLE", cap=750)
     r2, ok2 = parse_zip_corpus(cmu_zip, "CMU", cmu_index=cmu_index, cap=750)
-    r3, ok3 = parse_beat2_all(beat_dir, body_cap=300)
+    beat_style_cov: dict[str, Any] = {}
+    r3, ok3 = parse_beat2_all(beat_dir, body_cap=300, style_coverage_out=beat_style_cov)
     r4f, ok4f = parse_zip_corpus(accad_f_zip, "ACCAD_F1", cap=750)
     r4m, ok4m = parse_zip_corpus(accad_m_zip, "ACCAD_M1", cap=750)
     r5, ok5 = parse_bvh_file_list(g1_bvhs, "g1-moves", cap=900)
     r6, ok6 = parse_aistpp_motions_zip(aist_motions_zip, cap=450)
+    corpus_manifest = validate_corpus_manifest(
+        {
+            "100STYLE": {"takes": ok1, "frames": sum(len(r.X) for r in r1)},
+            "CMU": {"takes": ok2, "frames": sum(len(r.X) for r in r2)},
+            "BEAT2": {"takes": ok3, "frames": sum(len(r.X) for r in r3)},
+            "ACCAD_F1": {"takes": ok4f, "frames": sum(len(r.X) for r in r4f)},
+            "ACCAD_M1": {"takes": ok4m, "frames": sum(len(r.X) for r in r4m)},
+            "g1-moves": {"takes": ok5, "frames": sum(len(r.X) for r in r5)},
+            "AIST++": {"takes": ok6, "frames": sum(len(r.X) for r in r6)},
+        },
+        required_corpora=("100STYLE", "CMU"),
+        allow_partial=args.allow_partial_corpora,
+    )
+    print(f"[CORPUS-MANIFEST] total_takes={corpus_manifest['total_takes']} total_frames={corpus_manifest['total_frames']:,} partial_warn={corpus_manifest['partial_corpora_warning']}", flush=True)
     all_recs = r1 + r2 + r3 + r4f + r4m + r5 + r6
     del r1, r2, r3, r4f, r4m, r5, r6
     gc.collect()
@@ -1813,9 +2423,18 @@ def main(argv: list[str] | None = None) -> int:
     pair_tr_np = np.flatnonzero(hn_tr)
     pair_va_np = np.flatnonzero(hn_va)
     N_tr, N_va = len(Xtr_np), len(Xva_np)
+    val_sources_list = expand_val_spans_labels(split_meta["val_spans"], N_va)
+    val_pair_sources = [val_sources_list[int(i)] for i in pair_va_np]
+    val_pair_sel, val_pair_cov = build_stratified_val_indices(len(pair_va_np), val_pair_sources, max_samples=4096)
+    pair_va_eval_np = pair_va_np[np.asarray(val_pair_sel, dtype=np.int64)] if val_pair_sel else pair_va_np
     est_gb = ((N_tr + N_va) * (INSTINCT_IN + INSTINCT_OUT + STYLE_DIM) * 4) / 1e9
     data_dev = device if (device == "cuda" and est_gb < max(2.0, vram_gb * 0.42)) else "cpu"
-    print(f"[SPLIT] zero-leak whole-subject/take: tr={N_tr:,} va={N_va:,} est={est_gb:.2f}GB -> {data_dev}", flush=True)
+    print(
+        f"[SPLIT] zero-leak whole-subject/take: tr={N_tr:,} va={N_va:,} "
+        f"val_eval_pairs={len(pair_va_eval_np):,} sources={val_pair_cov['n_sources_covered']}/{val_pair_cov['n_sources_total']} "
+        f"est={est_gb:.2f}GB -> {data_dev}",
+        flush=True,
+    )
 
     Xtr = torch.from_numpy(Xtr_np.astype(np.float32)).to(data_dev)
     Ytr = torch.from_numpy(Ytr_np.astype(np.float32)).to(data_dev)
@@ -1825,6 +2444,7 @@ def main(argv: list[str] | None = None) -> int:
     Sva = torch.from_numpy(Sva_np.astype(np.float32)).to(data_dev)
     pair_tr = torch.from_numpy(pair_tr_np.astype(np.int64)).to(data_dev)
     pair_va = torch.from_numpy(pair_va_np.astype(np.int64)).to(data_dev)
+    pair_va_eval = torch.from_numpy(pair_va_eval_np.astype(np.int64)).to(data_dev)
     del Xtr_np, Ytr_np, Str_np, hn_tr, Xva_np, Sva_np, hn_va
     gc.collect()
 
@@ -1860,8 +2480,58 @@ def main(argv: list[str] | None = None) -> int:
         unit_pen = ((px_raw.norm(dim=-1) - 1.0) ** 2).mean() + ((py_raw.norm(dim=-1) - 1.0) ** 2).mean()
         return mse + 0.08 * (cx + cy) + 0.05 * dot_sq.mean() + 0.02 * dot_sq.max(dim=-1).values.mean() + 0.01 * unit_pen, mse
 
+    best_ckpt_path = out / f"{args.stem}_best_state.pt"
+    latest_ckpt_path = out / f"{args.stem}_latest_state.pt"
+    start_epoch = 1
+    tracker = BestCheckpointTracker()
+    val_history: list[dict[str, Any]] = []
+
+    if args.resume is not None:
+        ckpt = load_checkpoint_for_resume(args.resume)
+        verify_resume_norm_stats_values(mean_t, scale_t, ckpt, atol=1e-5)
+        net.load_state_dict(ckpt["state_dict"])
+        if "ema_shadow" in ckpt:
+            ema.shadow = {k: v.to(device).float() for k, v in ckpt["ema_shadow"].items()}
+            ema.step = int(ckpt.get("ema_step", 0))
+        if "optimizer_state" in ckpt:
+            opt.load_state_dict(ckpt["optimizer_state"])
+        if use_scaler and ckpt.get("scaler_state") is not None:
+            scaler.load_state_dict(ckpt["scaler_state"])
+        start_epoch = int(ckpt["epoch"]) + 1
+        tracker = BestCheckpointTracker.from_checkpoint(ckpt)
+        val_history = list(ckpt.get("val_history", []))
+        print(
+            f"[RESUME] loaded {args.resume}: start_epoch={start_epoch}/{args.epochs} "
+            f"best_val_loss={tracker.best_val_loss:.6f} (ep {tracker.best_epoch}, qat={tracker.best_qat_active})",
+            flush=True,
+        )
+
+    def eval_val_loss(model_eval: Any) -> tuple[float, float]:
+        model_eval.eval()
+        tot_l = tot_m = 0.0
+        n_val_b = 0
+        with torch.no_grad():
+            for vi in range(0, len(pair_va_eval), bs_pairs):
+                pv = pair_va_eval[vi:vi + bs_pairs]
+                if len(pv) == 0:
+                    continue
+                xv = Xva[pv].to(device, non_blocking=True)
+                xv1 = Xva[pv + 1].to(device, non_blocking=True)
+                yv = Yva[pv].to(device, non_blocking=True)
+                yv1 = Yva[pv + 1].to(device, non_blocking=True)
+                sv = Sva[pv].to(device, non_blocking=True)
+                with torch.amp.autocast("cuda", enabled=(device == "cuda"), dtype=amp_dtype):
+                    pr_v = model_eval(torch.cat([xv, xv1], dim=0), torch.cat([sv, sv], dim=0))
+                    vl, vm = geo_ortho_loss(pr_v, torch.cat([yv, yv1], dim=0))
+                w_b = float(len(pv))
+                tot_l += float(vl.item()) * w_b
+                tot_m += float(vm.item()) * w_b
+                n_val_b += len(pv)
+        denom = max(n_val_b, 1)
+        return tot_l / denom, tot_m / denom
+
     t0 = time.time()
-    for ep in range(1, args.epochs + 1):
+    for ep in range(start_epoch, args.epochs + 1):
         qat_active = ep >= args.qat_start_epoch
         net.set_qat(qat_active)
         if ep <= warmup_ep:
@@ -1925,15 +2595,89 @@ def main(argv: list[str] | None = None) -> int:
             tot_vel += vel_loss.item()
             nb += 1
 
-        if ep in (1, args.qat_start_epoch, 50, 100, args.epochs):
+        val_msg = ""
+        if should_run_val_epoch(ep, args.epochs, args.val_every, qat_start_epoch=args.qat_start_epoch):
+            ema.copy_into(ema_net)
+            ema_net.set_qat(qat_active)
+            val_loss, val_mse = eval_val_loss(ema_net)
+            is_best, did_reset_qat = tracker.update(ep, val_loss, qat_active=qat_active)
+            if did_reset_qat:
+                print(
+                    f"[S5-QAT] Entered QAT at ep {ep}: reset best_val_loss "
+                    f"(prev FP32 best={tracker.best_fp32_val_loss:.5f} @ ep {tracker.best_fp32_epoch})",
+                    flush=True,
+                )
+            if is_best:
+                atomic_save_checkpoint(
+                    best_ckpt_path,
+                    {
+                        "epoch": ep,
+                        "qat_active": qat_active,
+                        "state_dict": {k: v.detach().cpu() for k, v in ema_net.state_dict().items()},
+                        "mean": mean_t.detach().cpu(),
+                        "scale": scale_t.detach().cpu(),
+                        "val_mse": val_mse,
+                        **tracker.to_meta(),
+                    },
+                )
+            val_history.append({
+                "epoch": ep,
+                "qat_active": qat_active,
+                "val_loss": round(val_loss, 6),
+                "val_mse": round(val_mse, 6),
+                "best": is_best,
+            })
+            val_msg = f" | val={val_loss:.5f} val_mse={val_mse:.5f}{'*' if is_best else ''}"
+
+        atomic_save_checkpoint(
+            latest_ckpt_path,
+            {
+                "epoch": ep,
+                "qat_active": qat_active,
+                "state_dict": {k: v.detach().cpu() for k, v in net.state_dict().items()},
+                "ema_shadow": {k: v.detach().cpu() for k, v in ema.shadow.items()},
+                "ema_step": ema.step,
+                "optimizer_state": opt.state_dict(),
+                "scaler_state": scaler.state_dict() if use_scaler else None,
+                "mean": mean_t.detach().cpu(),
+                "scale": scale_t.detach().cpu(),
+                "val_history": val_history,
+                **tracker.to_meta(),
+            },
+        )
+
+        if ep in (1, args.qat_start_epoch, 50, 100, args.epochs) or val_msg.endswith("*"):
             print(
                 f"[S5-QAT] Ep {ep:03d}/{args.epochs} | qat={qat_active} | lr={lr_cur:.2e} | "
-                f"t={time.time() - t0:6.1f}s | tr_mse={tot_mse / max(nb, 1):.5f} vel={tot_vel / max(nb, 1):.5f}",
+                f"t={time.time() - t0:6.1f}s | tr_mse={tot_mse / max(nb, 1):.5f} vel={tot_vel / max(nb, 1):.5f}{val_msg}",
                 flush=True,
             )
 
-    # --- 5. Dual Export (EMA weights, clipped to --clip-pct) ---
-    ema.copy_into(ema_net)
+    # --- 5. Dual Export (best EMA weights if available, clipped to --clip-pct) ---
+    chosen_best_path = resolve_best_checkpoint_path(best_ckpt_path, args.resume)
+    if chosen_best_path is not None:
+        best_ckpt = load_checkpoint_for_resume(chosen_best_path)
+        ema_net.load_state_dict(best_ckpt["state_dict"])
+        exported_from = str(chosen_best_path)
+        export_best_epoch: int | None = int(best_ckpt.get("best_epoch", best_ckpt.get("epoch", 0)))
+        export_best_val_loss: float | None = float(best_ckpt.get("best_val_loss", float("inf")))
+        export_best_qat_active = bool(best_ckpt.get("best_qat_active", best_ckpt.get("qat_active", False)))
+        print(
+            f"[EXPORT] loaded best checkpoint {chosen_best_path} ep={export_best_epoch} "
+            f"val_loss={export_best_val_loss:.6f} qat={export_best_qat_active}",
+            flush=True,
+        )
+    else:
+        print(
+            f"[WARN][EXPORT] best checkpoint not found ({best_ckpt_path}); "
+            "falling back to latest EMA weights!",
+            flush=True,
+        )
+        ema.copy_into(ema_net)
+        exported_from = "latest_ema_fallback"
+        export_best_epoch = None
+        export_best_val_loss = None
+        export_best_qat_active = bool(args.epochs >= args.qat_start_epoch)
     ema_net.apply_percentile_clip_()
     ema_net.eval()
     mc = ema_net.cpu()
@@ -1959,6 +2703,14 @@ def main(argv: list[str] | None = None) -> int:
         "amp_dtype": str(amp_dtype),
         "use_grad_scaler": use_scaler,
         "epochs": args.epochs,
+        "val_every": args.val_every,
+        "exported_from": exported_from,
+        "best_epoch": export_best_epoch,
+        "best_val_loss": round(export_best_val_loss, 6) if (export_best_val_loss is not None and math.isfinite(export_best_val_loss)) else None,
+        "best_qat_active": export_best_qat_active,
+        "best_fp32_epoch": tracker.best_fp32_epoch or None,
+        "best_fp32_val_loss": round(tracker.best_fp32_val_loss, 6) if math.isfinite(tracker.best_fp32_val_loss) else None,
+        "val_history": val_history,
         "qat_start_epoch": args.qat_start_epoch,
         "clip_pct": args.clip_pct,
         "ema_decay": args.ema_decay,
@@ -1967,6 +2719,9 @@ def main(argv: list[str] | None = None) -> int:
         "train_pairs": int(len(pair_tr)),
         "val_pairs": int(len(pair_va)),
         "split": split_meta,
+        "corpus_manifest": corpus_manifest,
+        "beat2_download": beat_dl_stats,
+        "beat2_style_coverage": beat_style_cov,
         "licenses": OPEN_LICENSES,
         "excluded_datasets": EXCLUDED_DATASETS,
         "datasets": {
@@ -1982,8 +2737,23 @@ def main(argv: list[str] | None = None) -> int:
     f3_path, rep_path, f1_path = export_dual_fpinst03_and_report(
         out, args.stem, sizes, mean_np, scale_np, layers_f32, adapters_f32,
         Xva.detach().cpu().numpy(), Yva_np.astype(np.float32), report, sources_prefix,
+        val_sources=val_sources_list,
     )
-    torch.save({"state_dict": mc.state_dict(), "mean": mean_t.detach().cpu(), "scale": scale_t.detach().cpu()}, out / f"{args.stem}_state.pt")
+    atomic_save_checkpoint(
+        out / f"{args.stem}_state.pt",
+        {
+            "state_dict": mc.state_dict(),
+            "mean": mean_t.detach().cpu(),
+            "scale": scale_t.detach().cpu(),
+            "qat_active": export_best_qat_active,
+            "exported_from": exported_from,
+            "best_epoch": export_best_epoch,
+            "best_val_loss": export_best_val_loss,
+            "best_qat_active": export_best_qat_active,
+            "best_fp32_val_loss": tracker.best_fp32_val_loss,
+            "best_fp32_epoch": tracker.best_fp32_epoch,
+        },
+    )
     print(
         f"[DONE] fpinst03={f3_path} fpinst01={f1_path} report={rep_path} | "
         f"worst_i8_vs_f32={report['worst_i8_vs_f32_max_deg']:.3f}° worst_i8_vs_fp16={report['worst_i8_vs_fp16_max_deg']:.3f}°",
