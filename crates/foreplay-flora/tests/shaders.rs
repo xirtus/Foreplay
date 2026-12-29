@@ -40,17 +40,20 @@ fn shaders_validate() {
         "fs_leaf",
         "fs_leaf_shadow",
         "fs_leaf_bake",
+        "vs_leaf_opaque",
+        "fs_leaf_opaque",
+        "fs_leaf_opaque_fade",
         "vs_bark",
         "fs_bark",
         "fs_bark_opaque",
         "fs_bark_bake",
         "vs_imp",
         "fs_imp",
+        "fs_imp_far",
         "fs_imp_shadow",
         "vs_terrain",
         "vs_terrain_shadow",
         "vs_terrain_detail",
-        "vs_terrain_detail_shadow",
         "fs_terrain",
         "fs_terrain_coarse",
         "vs_sky",
@@ -60,6 +63,10 @@ fn shaders_validate() {
     ] {
         assert!(has_ep(&draw, ep), "draw missing entry point {ep}");
     }
+    assert!(
+        !has_ep(&draw, "vs_terrain_detail_shadow"),
+        "dead entry point vs_terrain_detail_shadow must stay removed"
+    );
     for ep in ["vs_post", "fs_shafts", "fs_shafts_blur_h", "fs_post"] {
         assert!(has_ep(&post, ep), "post missing entry point {ep}");
     }

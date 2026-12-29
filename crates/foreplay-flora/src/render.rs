@@ -15,7 +15,7 @@
 
 use crate::dynamics::{CausalEnvSample, FloraCausalResponse, FloraDynamicState};
 use crate::env::Light;
-use crate::grow::{BarkVertex, LEAF_CAP, LEVELS, Leaf, TreeModel};
+use crate::grow::{BarkVertex, Leaf, TreeModel};
 use crate::omm::{
     LeafCardOmmGrid, LeafQuadOmm256Gpu, LeafQuadOmmGpu, WGSL_SOFTWARE_OMM_256,
     bake_all_species_card_omm, bake_all_species_omm, bake_all_species_omm_256,
@@ -35,8 +35,21 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Sunlight caught by the haze (.r) and ray depth (.g) for bilateral blur, at quarter size.
 const SHAFTS: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 const IMP: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-/// Draw buckets per archetype: 4 mesh levels + impostor.
-const NB: usize = LEVELS + 1;
+/// Leaf detail levels per archetype (4 bark levels mapped via `BARK_FOR_LEAF`).
+const LEAF_LEVELS: usize = 6;
+/// Largest leaf fraction each leaf mesh level can show.
+const LEAF_CAP_6: [f32; LEAF_LEVELS] = [1.0, 0.50, 0.25, 0.12, 0.055, 0.025];
+/// Which bark prefix level (`0..4`) pairs with each leaf level.
+const BARK_FOR_LEAF: [usize; LEAF_LEVELS] = [0, 0, 1, 2, 3, 3];
+/// Draw buckets per archetype: 6 mesh levels + imp_near + imp_far.
+const NB: usize = LEAF_LEVELS + 2;
+
+/// Species LeafShape IDs (`(flags >> 8) & 0xFF`):
+/// `0 = Oval (Beech)`, `1 = OakLobed`, `2 = Palmate (Maple)`, `3 = Birch`, `7 = Hazel`.
+#[inline]
+fn is_broadleaf_blade(flags: u32) -> bool {
+    matches!((flags >> 8) & 0xFF, 0 | 1 | 2 | 3 | 7)
+}
 const IMP_GRID: u32 = 8;
 const IMP_CELL: u32 = 64;
 const IMP_SIZE: u32 = IMP_GRID * IMP_CELL;
@@ -44,7 +57,7 @@ const SHADOW_SIZE: u32 = 2048;
 const FRAME_STRIDE: u64 = 768;
 const DRAW_STRIDE: u64 = 256;
 /// Indirect args stride per bucket: 5-word bark DrawIndexedIndirectArgs + 1 pad
-/// + 4-word leaf/impostor DrawIndirectArgs + 2 pad = 12 u32 (48 B).
+/// + 5-word leaf/impostor DrawIndexedIndirectArgs + 1 pad = 12 u32 (48 B).
 const ARGS_STRIDE: usize = 48;
 
 /// Quads per side of the near-ground detail grid (draw.wgsl DETAIL_N).
@@ -90,7 +103,7 @@ pub struct FrameU {
     pub haze: [f32; 4],
     /// Precomputed causal response A: `[leaf_retention, chlorophyll_browning, porosity_darken, char_blackening]`.
     pub causal_a: [f32; 4],
-    /// Precomputed causal response B: `[wet_sheen, snow_bend, ember_glow, 0.0]`.
+    /// Precomputed causal response B: `[wet_sheen, snow_bend, ember_glow, evergreen_browning]`.
     pub causal_b: [f32; 4],
 }
 
@@ -274,13 +287,17 @@ impl ShadowCacheKey {
 
 struct Pipes {
     leaf: wgpu::RenderPipeline,
+    leaf_opaque: wgpu::RenderPipeline,
+    leaf_opaque_fade: wgpu::RenderPipeline,
     bark: wgpu::RenderPipeline,
     bark_opaque: wgpu::RenderPipeline,
     imp: wgpu::RenderPipeline,
+    imp_far: wgpu::RenderPipeline,
     terrain: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
     particles: wgpu::RenderPipeline,
     leaf_shadow: wgpu::RenderPipeline,
+    leaf_shadow_opaque: wgpu::RenderPipeline,
     bark_shadow: wgpu::RenderPipeline,
     imp_shadow: wgpu::RenderPipeline,
     terrain_shadow: wgpu::RenderPipeline,
@@ -491,6 +508,9 @@ pub struct FloraRenderer {
     views: Vec<ViewGpu>,
     trees: wgpu::Buffer,
     idx_buf: wgpu::Buffer,
+    leaf_quad_idx: wgpu::Buffer,
+    leaf_blade_idx: wgpu::Buffer,
+    arch_is_broadleaf: Vec<bool>,
     terrain_idx: wgpu::Buffer,
     terrain_idx_count: u32,
     terrain_sh_idx: wgpu::Buffer,
@@ -811,6 +831,72 @@ impl FloraRenderer {
             contents: bytemuck::cast_slice(&idx),
             usage: usage_s | wgpu::BufferUsages::INDEX,
         });
+        let arch_is_broadleaf: Vec<bool> = archs
+            .iter()
+            .map(|ar| is_broadleaf_blade(ar.flags))
+            .collect();
+        // Shared quad index buffer for cutout leaves, impostor strips (8 quads), and
+        // SDF impostor baking of ALL archetypes (including broadleaf).
+        let max_quads = archs
+            .iter()
+            .map(|ar| ar.leaf_count as usize)
+            .max()
+            .unwrap_or(0)
+            .max(8);
+        let mut quad_indices: Vec<u32> = Vec::with_capacity(max_quads * 6);
+        for i in 0..max_quads as u32 {
+            let base = 4 * i;
+            quad_indices.extend_from_slice(&[base, base + 1, base + 2, base + 1, base + 3, base + 2]);
+        }
+        let leaf_quad_idx = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("leaf quad idx"),
+            contents: bytemuck::cast_slice(&quad_indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        // Shared 9-vertex / 8-triangle blade index buffer for opaque broadleaf rendering.
+        let max_blades = archs
+            .iter()
+            .enumerate()
+            .filter(|(ai, _)| arch_is_broadleaf[*ai])
+            .map(|(_, ar)| ar.leaf_count as usize)
+            .max()
+            .unwrap_or(0)
+            .max(1);
+        let mut blade_indices: Vec<u32> = Vec::with_capacity(max_blades * 24);
+        for i in 0..max_blades as u32 {
+            let base = 9 * i;
+            blade_indices.extend_from_slice(&[
+                base,
+                base + 1,
+                base + 3,
+                base + 3,
+                base + 1,
+                base + 4,
+                base + 4,
+                base + 1,
+                base + 5,
+                base + 5,
+                base + 1,
+                base + 2,
+                base,
+                base + 6,
+                base + 1,
+                base + 6,
+                base + 7,
+                base + 1,
+                base + 7,
+                base + 8,
+                base + 1,
+                base + 8,
+                base + 2,
+                base + 1,
+            ]);
+        }
+        let leaf_blade_idx = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("leaf blade idx"),
+            contents: bytemuck::cast_slice(&blade_indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
         let species_card_omm = bake_all_species_card_omm();
         let omm_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("leaf omms"),
@@ -862,30 +948,39 @@ impl FloraRenderer {
         for (ai, ar) in archs.iter().enumerate() {
             let cap_all = (per_arch[ai] as f32 * 1.6) as u32 + 256;
             let caps = [
-                cap_all.min(2500),
+                cap_all.min(2000),
+                cap_all.min(5000),
                 cap_all.min(12000),
-                cap_all.min(40000),
+                cap_all.min(25000),
+                cap_all.min(50000),
                 cap_all.min(80000),
+                cap_all.min(60000),
                 cap_all,
             ];
             for (k, cap) in caps.iter().enumerate() {
                 buckets.push([base, *cap]);
                 base += cap;
-                if k < LEVELS {
+                if k < LEAF_LEVELS {
+                    let bk = BARK_FOR_LEAF[k];
                     let leaf_n =
-                        ((ar.leaf_count as f32 * LEAF_CAP[k]).ceil() as u32).min(ar.leaf_count);
+                        ((ar.leaf_count as f32 * LEAF_CAP_6[k]).ceil() as u32).min(ar.leaf_count);
+                    let leaf_idx_n = if arch_is_broadleaf[ai] {
+                        leaf_n * 24
+                    } else {
+                        leaf_n * 6
+                    };
                     // 0..5: bark DrawIndexedIndirectArgs [index_count, instance_count, first_index, base_vertex, first_instance]
                     // 5: pad
-                    // 6..10: leaf DrawIndirectArgs [vertex_count, instance_count, first_vertex, first_instance]
-                    // 10..12: pad
+                    // 6..11: leaf DrawIndexedIndirectArgs [index_count, instance_count, first_index, base_vertex, first_instance]
+                    // 11: pad
                     template.extend_from_slice(&[
-                        ar.bark_n[k],
+                        ar.bark_n[bk],
                         0,
                         ar.bark_istart,
                         ar.bark_vstart,
                         0,
                         0,
-                        leaf_n * 6,
+                        leaf_idx_n,
                         0,
                         0,
                         0,
@@ -893,7 +988,7 @@ impl FloraRenderer {
                         0,
                     ]);
                 } else {
-                    // 8 tight horizontal ImpostorSilhouetteStrip quads x 6 vertices
+                    // 8 tight horizontal ImpostorSilhouetteStrip quads x 6 indices
                     template.extend_from_slice(&[0, 0, 0, 0, 0, 0, 48, 0, 0, 0, 0, 0]);
                 }
             }
@@ -1108,7 +1203,6 @@ impl FloraRenderer {
                 storage_entry(1, vf, true),
                 storage_entry(2, wgpu::ShaderStages::VERTEX, true),
                 storage_entry(3, wgpu::ShaderStages::VERTEX, true),
-                storage_entry(4, wgpu::ShaderStages::VERTEX, true),
                 tex_entry(5, fnf, d2),
                 tex_entry(6, f, d2),
                 tex_entry(7, f, d2a),
@@ -1262,10 +1356,6 @@ impl FloraRenderer {
                     wgpu::BindGroupEntry {
                         binding: 3,
                         resource: bark_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: idx_buf.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,
@@ -1618,6 +1708,24 @@ impl FloraRenderer {
                 true,
                 false,
             ),
+            leaf_opaque: mk(
+                "leaf opaque",
+                "vs_leaf_opaque",
+                Some("fs_leaf_opaque"),
+                Kind::Main,
+                None,
+                false,
+                false,
+            ),
+            leaf_opaque_fade: mk(
+                "leaf opaque fade",
+                "vs_leaf_opaque",
+                Some("fs_leaf_opaque_fade"),
+                Kind::Main,
+                None,
+                false,
+                false,
+            ),
             bark: mk(
                 "bark",
                 "vs_bark",
@@ -1640,6 +1748,15 @@ impl FloraRenderer {
                 "impostor",
                 "vs_imp",
                 Some("fs_imp"),
+                Kind::Main,
+                None,
+                false,
+                false,
+            ),
+            imp_far: mk(
+                "impostor far",
+                "vs_imp",
+                Some("fs_imp_far"),
                 Kind::Main,
                 None,
                 false,
@@ -1720,6 +1837,15 @@ impl FloraRenderer {
                 "leaf shadow",
                 "vs_leaf",
                 Some("fs_leaf_shadow"),
+                Kind::Shadow,
+                None,
+                false,
+                false,
+            ),
+            leaf_shadow_opaque: mk(
+                "leaf shadow opaque",
+                "vs_leaf_opaque",
+                None,
                 Kind::Shadow,
                 None,
                 false,
@@ -1893,6 +2019,9 @@ impl FloraRenderer {
             views,
             trees,
             idx_buf,
+            leaf_quad_idx,
+            leaf_blade_idx,
+            arch_is_broadleaf,
             terrain_idx,
             terrain_idx_count,
             terrain_sh_idx,
@@ -2283,6 +2412,7 @@ impl FloraRenderer {
                     rp.set_index_buffer(self.idx_buf.slice(..), wgpu::IndexFormat::Uint32);
                 } else {
                     rp.set_pipeline(&self.pipes.leaf_bake);
+                    rp.set_index_buffer(self.leaf_quad_idx.slice(..), wgpu::IndexFormat::Uint32);
                 }
                 for f in 0..IMP_GRID * IMP_GRID {
                     let (gx, gy) = (f % IMP_GRID, f / IMP_GRID);
@@ -2305,7 +2435,7 @@ impl FloraRenderer {
                             );
                         }
                     } else {
-                        rp.draw(0..leaf_n * 6, 0..1);
+                        rp.draw_indexed(0..leaf_n * 6, 0, 0..1);
                     }
                 }
             }
@@ -2819,7 +2949,10 @@ impl FloraRenderer {
                     n_arch,
                     &self.pipes.bark_shadow,
                     &self.pipes.bark_shadow,
+                    &self.pipes.leaf_shadow_opaque,
+                    &self.pipes.leaf_shadow_opaque,
                     &self.pipes.leaf_shadow,
+                    &self.pipes.imp_shadow,
                     &self.pipes.imp_shadow,
                 );
             }
@@ -2898,8 +3031,11 @@ impl FloraRenderer {
                     n_arch,
                     &self.pipes.bark_opaque,
                     &self.pipes.bark,
+                    &self.pipes.leaf_opaque,
+                    &self.pipes.leaf_opaque_fade,
                     &self.pipes.leaf,
                     &self.pipes.imp,
+                    &self.pipes.imp_far,
                 );
             }
             rp.set_bind_group(3, &self.bg3, &[0]);
@@ -3011,6 +3147,7 @@ impl FloraRenderer {
         self.queue.submit([enc.finish()]);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_trees(
         &self,
         rp: &mut wgpu::RenderPass<'_>,
@@ -3018,13 +3155,16 @@ impl FloraRenderer {
         n_arch: usize,
         bark_opaque: &wgpu::RenderPipeline,
         bark_fade: &wgpu::RenderPipeline,
-        leaf: &wgpu::RenderPipeline,
-        imp: &wgpu::RenderPipeline,
+        leaf_opaque: &wgpu::RenderPipeline,
+        leaf_opaque_fade: &wgpu::RenderPipeline,
+        leaf_cutout: &wgpu::RenderPipeline,
+        imp_near: &wgpu::RenderPipeline,
+        imp_far: &wgpu::RenderPipeline,
     ) {
         rp.set_index_buffer(self.idx_buf.slice(..), wgpu::IndexFormat::Uint32);
         rp.set_pipeline(bark_opaque);
         for a in 0..n_arch {
-            for k in 0..2.min(LEVELS) {
+            for k in 0..3 {
                 let b = a * NB + k;
                 rp.set_bind_group(3, &self.bg3, &[(b as u64 * DRAW_STRIDE) as u32]);
                 rp.draw_indexed_indirect(&v.args, (b * ARGS_STRIDE) as u64);
@@ -3032,25 +3172,58 @@ impl FloraRenderer {
         }
         rp.set_pipeline(bark_fade);
         for a in 0..n_arch {
-            for k in 2.min(LEVELS)..LEVELS {
+            for k in 3..LEAF_LEVELS {
                 let b = a * NB + k;
                 rp.set_bind_group(3, &self.bg3, &[(b as u64 * DRAW_STRIDE) as u32]);
                 rp.draw_indexed_indirect(&v.args, (b * ARGS_STRIDE) as u64);
             }
         }
-        rp.set_pipeline(leaf);
+        rp.set_index_buffer(self.leaf_blade_idx.slice(..), wgpu::IndexFormat::Uint32);
+        rp.set_pipeline(leaf_opaque);
         for a in 0..n_arch {
-            for k in 0..LEVELS {
+            if !self.arch_is_broadleaf[a] {
+                continue;
+            }
+            for k in 0..3 {
                 let b = a * NB + k;
                 rp.set_bind_group(3, &self.bg3, &[(b as u64 * DRAW_STRIDE) as u32]);
-                rp.draw_indirect(&v.args, (b * ARGS_STRIDE + 24) as u64);
+                rp.draw_indexed_indirect(&v.args, (b * ARGS_STRIDE + 24) as u64);
             }
         }
-        rp.set_pipeline(imp);
+        rp.set_pipeline(leaf_opaque_fade);
         for a in 0..n_arch {
-            let b = a * NB + LEVELS;
+            if !self.arch_is_broadleaf[a] {
+                continue;
+            }
+            for k in 3..LEAF_LEVELS {
+                let b = a * NB + k;
+                rp.set_bind_group(3, &self.bg3, &[(b as u64 * DRAW_STRIDE) as u32]);
+                rp.draw_indexed_indirect(&v.args, (b * ARGS_STRIDE + 24) as u64);
+            }
+        }
+        rp.set_index_buffer(self.leaf_quad_idx.slice(..), wgpu::IndexFormat::Uint32);
+        rp.set_pipeline(leaf_cutout);
+        for a in 0..n_arch {
+            if self.arch_is_broadleaf[a] {
+                continue;
+            }
+            for k in 0..LEAF_LEVELS {
+                let b = a * NB + k;
+                rp.set_bind_group(3, &self.bg3, &[(b as u64 * DRAW_STRIDE) as u32]);
+                rp.draw_indexed_indirect(&v.args, (b * ARGS_STRIDE + 24) as u64);
+            }
+        }
+        rp.set_pipeline(imp_near);
+        for a in 0..n_arch {
+            let b = a * NB + LEAF_LEVELS;
             rp.set_bind_group(3, &self.bg3, &[(b as u64 * DRAW_STRIDE) as u32]);
-            rp.draw_indirect(&v.args, (b * ARGS_STRIDE + 24) as u64);
+            rp.draw_indexed_indirect(&v.args, (b * ARGS_STRIDE + 24) as u64);
+        }
+        rp.set_pipeline(imp_far);
+        for a in 0..n_arch {
+            let b = a * NB + LEAF_LEVELS + 1;
+            rp.set_bind_group(3, &self.bg3, &[(b as u64 * DRAW_STRIDE) as u32]);
+            rp.draw_indexed_indirect(&v.args, (b * ARGS_STRIDE + 24) as u64);
         }
     }
 

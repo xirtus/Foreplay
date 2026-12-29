@@ -158,10 +158,52 @@ pub struct Instance {
     /// Leaf fraction this plant keeps (dead / fallen trees lose theirs).
     pub leaf_mul: f32,
     pub hue: f32,
-    /// 0 none, 1 live, 2 log.
+    /// Packed life state (bits 0..2: 0 none, 1 live, 2 log), directional
+    /// crown-shyness pressures (bits 2..26), and phototropic lean (bits 26..32).
+    /// See [`pack_state_crowd`] and [`unpack_state_crowd`].
     pub state: u32,
     /// How far a log has sunk / rotted (0..1).
     pub decay: f32,
+}
+
+const _: () = assert!(std::mem::size_of::<Instance>() == 48);
+
+/// Pack life state, tree-local crown pressures (`+X`, `-X`, `+Z`, `-Z`), and
+/// phototropic clearing lean strength into [`Instance::state`] without changing
+/// the 48-byte instance stride.
+///
+/// Bit layout:
+/// - Bits `0..2` (`state & 3`): life state (`0` Gone, `1` Live/Falling, `2` Log).
+/// - Bits `2..8`: local `+X` crown pressure (`round(clamp(v, 0, 1) * 63)`).
+/// - Bits `8..14`: local `-X` crown pressure.
+/// - Bits `14..20`: local `+Z` crown pressure.
+/// - Bits `20..26`: local `-Z` crown pressure.
+/// - Bits `26..32`: phototropic clearing lean strength.
+#[inline]
+#[must_use]
+pub fn pack_state_crowd(
+    state: u32,
+    crowd_pos_x: f32,
+    crowd_neg_x: f32,
+    crowd_pos_z: f32,
+    crowd_neg_z: f32,
+    lean_strength: f32,
+) -> u32 {
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 63.0).round() as u32 & 63;
+    (state & 3)
+        | (q(crowd_pos_x) << 2)
+        | (q(crowd_neg_x) << 8)
+        | (q(crowd_pos_z) << 14)
+        | (q(crowd_neg_z) << 20)
+        | (q(lean_strength) << 26)
+}
+
+/// Unpack [`Instance::state`] into `(life_state, [pos_x, neg_x, pos_z, neg_z], lean_strength)`.
+#[inline]
+#[must_use]
+pub fn unpack_state_crowd(packed: u32) -> (u32, [f32; 4], f32) {
+    let dq = |shift: u32| ((packed >> shift) & 63) as f32 / 63.0;
+    (packed & 3, [dq(2), dq(8), dq(14), dq(20)], dq(26))
 }
 
 /// One trunk as a capsule for games: from `base` along `axis` for `height`.
@@ -586,21 +628,118 @@ impl Forest {
         }
     }
 
+    /// Compute per-plant packed life state, tree-local directional crown-shyness
+    /// pressure, and phototropic clearing lean strength using the spatial grid.
+    #[must_use]
+    pub fn compute_crown_shyness(&self) -> Vec<u32> {
+        let n = self.plants.len();
+        let mut out = Vec::with_capacity(n);
+        let mut heights = vec![0.0_f32; n];
+        let mut radii = vec![0.0_f32; n];
+        for (i, p) in self.plants.iter().enumerate() {
+            if matches!(p.life, Life::Growing) && (p.species as usize) < species::FIRST_UNDERSTORY {
+                let s = self.scale_of(p);
+                let a = &self.archs[p.arch as usize];
+                heights[i] = a.height * s;
+                radii[i] = a.crown_radius * s;
+            }
+        }
+        let half = self.cfg.size * 0.5;
+        let max_g = (self.grid_n - 1) as isize;
+        for (i, p) in self.plants.iter().enumerate() {
+            let base_state = match p.life {
+                Life::Growing | Life::Falling(_) => 1,
+                Life::Log(_) => 2,
+                Life::Gone => 0,
+            };
+            let p_h = heights[i];
+            if p_h <= 0.0 {
+                out.push(base_state);
+                continue;
+            }
+            let p_r = radii[i];
+            let gx = (((p.pos.x + half) / GRID_CELL).floor() as isize).clamp(0, max_g);
+            let gz = (((p.pos.z + half) / GRID_CELL).floor() as isize).clamp(0, max_g);
+            let reach = (((p_r * 2.2) / GRID_CELL).ceil() as isize).clamp(1, 2);
+            let x0 = (gx - reach).max(0) as usize;
+            let x1 = (gx + reach).min(max_g) as usize;
+            let z0 = (gz - reach).max(0) as usize;
+            let z1 = (gz + reach).min(max_g) as usize;
+            let min_qh = 0.55 * p_h;
+            let cy = p.yaw.cos();
+            let sy = p.yaw.sin();
+            let mut px = 0.0_f32;
+            let mut nx = 0.0_f32;
+            let mut pz = 0.0_f32;
+            let mut nz = 0.0_f32;
+            for cell_z in z0..=z1 {
+                let row = cell_z * self.grid_n;
+                for cell_x in x0..=x1 {
+                    for &ju in &self.grid[row + cell_x] {
+                        let j = ju as usize;
+                        if j == i {
+                            continue;
+                        }
+                        let q_h = heights[j];
+                        if q_h < min_qh {
+                            continue;
+                        }
+                        let q = &self.plants[j];
+                        let q_r = radii[j];
+                        let dx = q.pos.x - p.pos.x;
+                        let dz = q.pos.z - p.pos.z;
+                        let d2 = dx * dx + dz * dz;
+                        let sum_r = p_r + q_r;
+                        let thresh = sum_r * 1.18;
+                        if d2 <= 0.04 || d2 >= thresh * thresh {
+                            continue;
+                        }
+                        let d = d2.sqrt();
+                        let press = (((thresh - d) / (sum_r * 0.75).max(0.5)).clamp(0.0, 1.0))
+                            * (q_h / p_h.max(0.5)).clamp(0.4, 1.4);
+                        let inv_d = 1.0 / d;
+                        let ux = dx * inv_d;
+                        let uz = dz * inv_d;
+                        // Inverse of WGSL tree_rot(yaw, v): rotate world dir by -yaw into tree-local XZ.
+                        let lx = cy * ux + sy * uz;
+                        let lz = -sy * ux + cy * uz;
+                        px += lx.max(0.0) * press;
+                        nx += (-lx).max(0.0) * press;
+                        pz += lz.max(0.0) * press;
+                        nz += (-lz).max(0.0) * press;
+                    }
+                }
+            }
+            let lean = (px - nx).hypot(pz - nz).clamp(0.0, 1.0);
+            out.push(pack_state_crowd(
+                1,
+                px.min(1.0),
+                nx.min(1.0),
+                pz.min(1.0),
+                nz.min(1.0),
+                lean,
+            ));
+        }
+        out
+    }
+
     /// GPU instances for every plant slot (gone slots have state 0).
     #[must_use]
     pub fn instances(&self) -> Vec<Instance> {
+        let packed_states = self.compute_crown_shyness();
         self.plants
             .iter()
-            .map(|p| {
+            .enumerate()
+            .map(|(i, p)| {
                 let scale = self.scale_of(p);
-                let (fall, state, leaf_mul, decay) = match p.life {
-                    Life::Growing => (0.0, 1, 1.0, 0.0),
+                let (fall, leaf_mul, decay) = match p.life {
+                    Life::Growing => (0.0, 1.0, 0.0),
                     Life::Falling(t) => {
                         let f = (t / 2.2).clamp(0.0, 1.0);
-                        (f * f, 1, (1.0 - t / 3.0).max(0.25), 0.0)
+                        (f * f, (1.0 - t / 3.0).max(0.25), 0.0)
                     }
-                    Life::Log(y) => (1.0, 2, 0.0, (y / 22.0).clamp(0.0, 1.0)),
-                    Life::Gone => (0.0, 0, 0.0, 0.0),
+                    Life::Log(y) => (1.0, 0.0, (y / 22.0).clamp(0.0, 1.0)),
+                    Life::Gone => (0.0, 0.0, 0.0),
                 };
                 Instance {
                     pos: p.pos.to_array(),
@@ -611,7 +750,7 @@ impl Forest {
                     fall_dir: p.fall_dir,
                     leaf_mul,
                     hue: p.hue,
-                    state,
+                    state: packed_states[i],
                     decay,
                 }
             })
@@ -749,5 +888,93 @@ mod tests {
         // every broadleaf tree that lived has its grown shape, and at least one did
         let grown: Vec<_> = (0..4).filter(|&sp| alive[sp]).map(|sp| f.plants[ids[sp]]).collect();
         assert!(!grown.is_empty() && grown.iter().all(|p| p.arch == p.grown));
+    }
+
+    #[test]
+    fn crown_shyness_pack_roundtrip() {
+        for state in 0..=2 {
+            assert_eq!(pack_state_crowd(state, 0.0, 0.0, 0.0, 0.0, 0.0), state);
+            let (st, crowd, lean) = unpack_state_crowd(state);
+            assert_eq!(st, state);
+            assert_eq!(crowd, [0.0; 4]);
+            assert_eq!(lean, 0.0);
+        }
+
+        let cases = [
+            (0, [0.0, 0.25, 0.5, 0.73], 1.0),
+            (1, [1.0, 0.0, 0.37, 0.84], 0.62),
+            (2, [0.12, 0.91, 0.0, 0.44], 0.31),
+        ];
+        let eps = 1.0 / 63.0 + 1e-6;
+        for (state, crowd, lean) in cases {
+            let packed = pack_state_crowd(state, crowd[0], crowd[1], crowd[2], crowd[3], lean);
+            assert_eq!(packed & 3, state);
+            let (st, out_c, out_l) = unpack_state_crowd(packed);
+            assert_eq!(st, state);
+            for (got, want) in out_c.iter().zip(crowd.iter()) {
+                assert!((got - want).abs() <= eps, "got {got}, want {want}");
+            }
+            assert!((out_l - lean).abs() <= eps, "got {out_l}, want {lean}");
+        }
+
+        let clamped = pack_state_crowd(5, -0.5, 1.5, -2.0, 3.0, 9.0);
+        let (st, crowd, lean) = unpack_state_crowd(clamped);
+        assert_eq!(st, 1);
+        assert_eq!(crowd, [0.0, 1.0, 0.0, 1.0]);
+        assert_eq!(lean, 1.0);
+    }
+
+    #[test]
+    fn isolated_tree_zero_crowd_and_crowded_stand_directional() {
+        let mut archs = Vec::new();
+        for (si, _) in species::ALL.iter().enumerate() {
+            for _ in 0..species::VARIANTS[si] {
+                archs.push(ArchInfo {
+                    species: si as u8,
+                    height: 20.0,
+                    trunk_radius: 0.3,
+                    crown_radius: 6.0,
+                });
+            }
+        }
+        let cfg = WorldConfig {
+            seed: 7,
+            size: 128.0,
+            grid: 33,
+            trees: 0,
+            understory: 0,
+        };
+        let mut f = Forest::new(cfg.clone(), archs.clone());
+        let a = f.add_plant(0, 0.0, 0.0, 400.0, 0.3) as usize;
+        f.plants[a].yaw = 0.0;
+        assert_eq!(f.instances()[a].state, 1);
+
+        let b = f.add_plant(0, 6.0, 0.0, 400.0, 0.3) as usize;
+        assert_ne!(b, u32::MAX as usize);
+        let (st, crowd, lean) = unpack_state_crowd(f.instances()[a].state);
+        assert_eq!(st, 1);
+        assert!(crowd[0] > 0.2, "expected +X pressure, got {crowd:?}");
+        assert_eq!(crowd[1], 0.0, "expected zero -X pressure, got {crowd:?}");
+        assert_eq!(crowd[2], 0.0, "expected zero +Z pressure, got {crowd:?}");
+        assert_eq!(crowd[3], 0.0, "expected zero -Z pressure, got {crowd:?}");
+        assert!(lean > 0.2, "expected lean > 0.2, got {lean}");
+
+        // With yaw = +PI/2, tree_rot(+PI/2, local (1,0,0)) = world (0,0,+1),
+        // so a neighbor at world +Z must map to local +X.
+        let mut f_rot = Forest::new(cfg, archs);
+        let c = f_rot.add_plant(0, 0.0, 0.0, 400.0, 0.3) as usize;
+        f_rot.plants[c].yaw = std::f32::consts::FRAC_PI_2;
+        let d = f_rot.add_plant(0, 0.0, 6.0, 400.0, 0.3) as usize;
+        assert_ne!(d, u32::MAX as usize);
+        let (st_r, crowd_r, lean_r) = unpack_state_crowd(f_rot.instances()[c].state);
+        assert_eq!(st_r, 1);
+        assert!(
+            crowd_r[0] > 0.2,
+            "expected local +X pressure for yaw=PI/2 & neighbor +Z, got {crowd_r:?}"
+        );
+        assert_eq!(crowd_r[1], 0.0, "expected zero -X pressure, got {crowd_r:?}");
+        assert_eq!(crowd_r[2], 0.0, "expected zero +Z pressure, got {crowd_r:?}");
+        assert_eq!(crowd_r[3], 0.0, "expected zero -Z pressure, got {crowd_r:?}");
+        assert!(lean_r > 0.2, "expected lean > 0.2, got {lean_r}");
     }
 }
