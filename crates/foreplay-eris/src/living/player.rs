@@ -47,6 +47,19 @@ pub enum Do {
     Quit,
     /// To whoever is waiting for an answer.
     Answer(bool),
+    /// A word in passing. See [`crate::living::encounter`] for these and what comes of them.
+    Greet(Id),
+    Insult(Id),
+    Calm(Id),
+    Threaten(Id),
+    /// Takes the gun out, or puts it away.
+    Gun(bool),
+    /// Makes whoever serves here open the till.
+    HoldUp(PlaceId),
+    /// Drives off in this person's car.
+    TakeCar(Id),
+    /// Puts the hands up for the officer who said stop.
+    GiveUp,
 }
 
 /// What one of two can ask the other.
@@ -117,6 +130,8 @@ impl World {
     }
 
     pub(crate) fn player_hour(&mut self) {
+        self.police_forget();
+        self.somebody_tips_off();
         if self.asked.is_some_and(|a| a.at + WAITS < self.now) {
             self.answer(false);
         }
@@ -133,12 +148,14 @@ impl World {
         if self.beings[id as usize].trip.take().is_some() {
             self.off_the_road(id);
         }
+        self.runs_from_police(id, place);
         let old = self.beings[id as usize].at as usize;
         self.land.places[old].here.retain(|&o| o != id);
         self.beings[id as usize].at = place;
         self.land.places[place as usize].here.push(id);
         self.start(id, Act::Idle, DAY);
         self.brings_along(place);
+        self.turns_up_again(id, place);
     }
 
     /// All the player could do now, where they are.
@@ -168,7 +185,7 @@ impl World {
             .filter(|&o| o != id && self.is_person(o) && self.beings[o as usize].alive)
             .collect();
         let awake = |o: &Id| !matches!(self.beings[*o as usize].act, Act::Sleep | Act::Heal);
-        let open = self.open(at);
+        let open = self.open(at) && self.will_not_serve(id, at).is_none();
         let firm = self.firm(at);
         let job = p.job.map(|j| &self.jobs[j as usize]);
 
@@ -280,6 +297,21 @@ impl World {
         if firm.is_some_and(|f| !f.public && f.boss.is_none()) && p.money >= 320_000 {
             out.push(Do::OpenShop(at));
         }
+        let mut street = Vec::new();
+        if self.told_to_stop().is_some() {
+            street.push(Do::GiveUp);
+        }
+        for &o in others.iter().filter(|o| self.may_speak_to(**o)).take(8) {
+            street.extend([Do::Greet(o), Do::Insult(o), Do::Threaten(o)]);
+            if self.is_cross(o) {
+                street.push(Do::Calm(o));
+            }
+        }
+        street.push(Do::Gun(!self.guise().gun));
+        if self.at_the_till(id, at).is_some() {
+            street.push(Do::HoldUp(at));
+        }
+        street.extend(self.cars_here(id, at).into_iter().take(4).map(Do::TakeCar));
         for o in others.into_iter().filter(awake).take(8) {
             let met = p.tie(o).map_or(0, |t| t.met);
             if met == 0 || met + HOUR <= now {
@@ -340,6 +372,7 @@ impl World {
         if mine && !had && p.money > 10_000 && self.would_ask(id).len() > 1 {
             out.push(Do::Invite);
         }
+        out.extend(street);
         // Tired people see their bed first.
         if b.tired > 0.8
             && let Some(i) = out.iter().position(|d| *d == night)
@@ -356,6 +389,7 @@ impl World {
             let b = &self.beings[id as usize];
             let ok = b.alive && b.trip.is_none() && self.who(id).jailed_until <= self.now;
             if ok && b.at != place {
+                self.runs_from_police(id, place);
                 self.player_plan(id, Act::Idle, place, DAY);
                 self.brings_along(place);
             }
@@ -415,6 +449,14 @@ impl World {
                 self.lose_job(id, What::Quit, why, 0);
             }
             Do::Answer(yes) => self.answer(yes),
+            Do::Greet(o) => self.greets(id, o),
+            Do::Insult(o) => self.insults(id, o),
+            Do::Calm(o) => self.calms(id, o),
+            Do::Threaten(o) => self.threatens(id, o),
+            Do::Gun(out) => self.shows_gun(id, out),
+            Do::HoldUp(place) => self.holds_up(id, place),
+            Do::TakeCar(o) => self.takes_car(id, o),
+            Do::GiveUp => self.gives_up(id),
         }
         true
     }
@@ -532,6 +574,15 @@ impl World {
             Do::OpenShop(_) => "Open it again with your savings".into(),
             Do::Studio(_) => format!("Rent the studio (${rent} a week)"),
             Do::Quit => "Quit the job".into(),
+            Do::Greet(o) => format!("Greet {}", name(o)),
+            Do::Insult(o) => format!("Insult {}", name(o)),
+            Do::Calm(o) => format!("Calm {} down", name(o)),
+            Do::Threaten(o) => format!("Threaten {}", name(o)),
+            Do::Gun(true) => "Take out your gun".into(),
+            Do::Gun(false) => "Put your gun away".into(),
+            Do::HoldUp(_) => "Hold up the till".into(),
+            Do::TakeCar(o) => format!("Take {}'s car", name(o)),
+            Do::GiveUp => "Put your hands up".into(),
             Do::Answer(yes) => {
                 let Some(q) = self.asked else {
                     return String::new();
