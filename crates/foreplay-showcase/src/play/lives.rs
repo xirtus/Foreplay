@@ -76,6 +76,9 @@ pub enum Aim {
 }
 
 pub struct Lives {
+    /// Per-person local terrain experiences, saved separately from packed lives.
+    pub footing: foreplay_eris::footing::Footing,
+    pub(super) steps: Vec<super::spatial::TownStep>,
     pub world: World,
     /// Every way through the town on foot.
     pub paths: Footpaths,
@@ -250,7 +253,7 @@ impl Lives {
         // Register the player in the living town so player-attributed hits and witness reports
         // resolve to a real person instead of `None` during normal gameplay.
         town.join(0, "You", 28);
-        Some(Self { world: town, paths, kept: vec![None; who.len()], who, scenes, chats, rings, spots: Vec::new(), plaza, hour, rest: 0.0 })
+        Some(Self { world: town, footing: Default::default(), steps: vec![Default::default(); who.len()], paths, kept: vec![None; who.len()], who, scenes, chats, rings, spots: Vec::new(), plaza, hour, rest: 0.0 })
     }
 
     /// Free spots on the plaza for two.

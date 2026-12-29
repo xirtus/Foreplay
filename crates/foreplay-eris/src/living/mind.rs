@@ -1793,6 +1793,39 @@ impl World {
         if tb.like > -0.1 && self.gossip(b, a, here, ta.like, ta.trust) {
             (ta, tb) = self.pair_ties_cached(a, b, &mut idxs);
         }
+        // Keep the optional O(1) venue rumor-ring index synchronized without
+        // dropping hearsay, reputation, jealousy, danger, or ToldWrong effects.
+        if self.rumor_board.is_some() {
+            let need = (a.max(b) as usize) + 1;
+            if self.patron_rumors.len() < need {
+                self.patron_rumors
+                    .resize(need, crate::living::rumor::PatronRumorState::default());
+            }
+            let now_s = self.now as f32;
+            let venue = here as usize;
+            let mut learned = 0u64;
+            let mut buf = [crate::living::rumor::RumorSlot::EMPTY; 2];
+            if let Some(board) = self.rumor_board.as_mut() {
+                for id in [a, b] {
+                    let state = &mut self.patron_rumors[id as usize];
+                    let top = (!state.top.is_empty()).then_some(state.top);
+                    board.on_patron_enter(venue, top, state.bloom, now_s);
+                    let got = board.on_patron_exit(
+                        venue,
+                        state.bloom,
+                        now_s,
+                        crate::living::rumor::DEFAULT_HALF_LIFE_S,
+                        2,
+                        &mut buf,
+                    );
+                    for &slot in &buf[..got] {
+                        state.record_learned_courier(slot);
+                    }
+                    learned += got as u64;
+                }
+            }
+            self.rumor_learned += learned;
+        }
         if let Some(t) = t_gos {
             self.adv_prof.meet_gossip_ns += t.elapsed().as_nanos() as u64;
         }

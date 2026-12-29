@@ -166,14 +166,23 @@ fn options() -> Result<Options, Failure> {
 /// # Errors
 /// An option that is not understood, no graphics, or a picture that cannot be saved.
 pub fn run(invite: Invite) -> Result<(), Failure> {
+    run_with_wind(invite, None)
+}
+
+/// Like [run], with optional spatial wind from the host for live and offline scenes.
+///
+/// # Errors
+/// Returns the same option, graphics and file errors as [run].
+pub fn run_with_wind(invite: Invite, air: Option<crate::play::AirSampler>) -> Result<(), Failure> {
     let o = options()?;
     if o.shots.is_some() || o.bench {
-        return scene(&o, invite);
+        return scene(&o, invite, air);
     }
     let el = EventLoop::new()?;
     let mut app = App {
         o,
         invite,
+        air,
         run: None,
         input: Input::default(),
         keys: Default::default(),
@@ -344,7 +353,7 @@ const SHOTS: &[(u32, &str)] = &[
     (1760, "fight"),
 ];
 
-fn scene(o: &Options, invite: Invite) -> Result<(), Failure> {
+fn scene(o: &Options, invite: Invite, air: Option<crate::play::AirSampler>) -> Result<(), Failure> {
     let (adapter, dev, queue) = device(&wgpu::Instance::default(), None)?;
     println!(
         "{} ({:?})",
@@ -352,6 +361,7 @@ fn scene(o: &Options, invite: Invite) -> Result<(), Failure> {
         adapter.get_info().backend
     );
     let mut p = Play::new(o.detail, o.temp);
+    p.sample_air = air;
     if let Some((x, z)) = o.igloo {
         let mut g = Igloo::new(&mut p.snow, x, z, 0.0);
         (g.placed, g.changes) = (g.blocks.len(), 1);
@@ -447,6 +457,10 @@ fn scene(o: &Options, invite: Invite) -> Result<(), Failure> {
         if o.sound.is_some() {
             let e = p.eye();
             heard.temp = p.snow.f.temp;
+            if p.sample_air.is_some() {
+                let w = p.snow.d.wind;
+                heard.set_wind(w.x.hypot(w.z));
+            }
             heard.hear(&p.events, e.p, e.q);
             let at = tape.len();
             tape.resize(at + 1600, 0.0);
@@ -563,6 +577,7 @@ struct Run {
 struct App {
     o: Options,
     invite: Invite,
+    air: Option<crate::play::AirSampler>,
     run: Option<Run>,
     input: Input,
     /// forwards, back, left, right
@@ -597,6 +612,7 @@ impl App {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&dev, &config);
         let mut p = Play::new(self.o.detail, self.o.temp);
+        p.sample_air = self.air;
         for &(t, s) in &self.o.weather {
             p.weather(t, s);
         }
@@ -679,6 +695,10 @@ impl App {
             if let Ok(mut m) = mix.lock() {
                 m.give(started);
                 m.on = run.foley.on;
+                if run.p.sample_air.is_some() {
+                    let w = run.p.snow.d.wind;
+                    m.set_wind(w.x.hypot(w.z));
+                }
             }
         }
         use wgpu::CurrentSurfaceTexture as C;

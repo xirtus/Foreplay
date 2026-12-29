@@ -3417,6 +3417,7 @@ impl Renderer {
         }
 
         if let Some(gr) = &this.grass {
+            // Grass samples the field at each blade root, not at the eye.
             let wind = Vec3::new(env.wind.x, 0.0, env.wind.y);
             let key = (env.sun_color * (env.sun_intensity / 5.2)).to_array();
             gr.gpu.update_frame_uniforms(&this.queue, vp, view.eye, wind, view.time, sun, key, 0.3 * env.ambient, false);
@@ -4294,6 +4295,18 @@ fn tex_mips(img: &image::RgbaImage, srgb: bool) -> Vec<image::RgbaImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "cooks the island caves to generate the actual scene shader, takes minutes"]
+    fn spatial_wind_scene_shader_validates() {
+        let src = shader_src("scene", &crate::layout::Layout::new());
+        let module = wgpu::naga::front::wgsl::parse_str(&src)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        ).validate(&module).expect("valid wind, grass and garment shaders");
+    }
 
     fn quad(at: f32, up: Vec3, wind: f32) -> Mesh {
         let mut m = Mesh::new();

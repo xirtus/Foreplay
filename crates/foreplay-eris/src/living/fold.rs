@@ -532,6 +532,18 @@ impl World {
             })
             .map(|Reverse((at, _, id))| (at.saturating_sub(self.now), *id))
             .collect();
+        if let Some(wheel) = self.phase_wheel.as_mut() {
+            let mut due = Vec::new();
+            wheel.drain_all_live(&mut due);
+            for d in due {
+                if let Some(b) = self.beings.get(d.agent_id as usize)
+                    && b.alive
+                {
+                    let at = d.at_s.max(f64::from(self.now)) as Time;
+                    alarms.push((at.saturating_sub(self.now), d.agent_id));
+                }
+            }
+        }
         alarms.sort_unstable();
         let souls: Vec<u8> = self
             .beings

@@ -392,3 +392,124 @@ impl Support {
         left.close(w, axis, side.cross(axis), 1.);
     }
 }
+
+// Fernbank uses the same mounted sole probes as the render IK. Cache a
+// compact actor-space curve per clip, so contact detection never reads back
+// a rendered frame or re-evaluates a full skeleton per simulation tick.
+use crate::fernbank_micro_realism::footsteps::{Cycle, SAMPLES, Soles, Steps, mix};
+
+const DIRECTIONS: [&str; 6] = [
+    "walk_left",
+    "walk_right",
+    "walk_back",
+    "jog_left",
+    "jog_right",
+    "jog_back",
+];
+
+pub(super) struct FootCurves {
+    forward: [Option<Cycle>; 2],
+    directional: [Option<Cycle>; 6],
+}
+
+impl Support {
+    fn cycle(&self, clip: &mut MountedMotion, world: &mut [Mat4]) -> Option<Cycle> {
+        let mut samples = [[[0.; 3]; 2]; SAMPLES];
+        for (i, pair) in samples.iter_mut().enumerate() {
+            clip.sample_world(clip.duration * i as f64 / SAMPLES as f64, true, world)
+                .ok()?;
+            *pair = self.legs.map(|leg| {
+                let heel = world[leg.ankle].transform_point3(leg.heel_point);
+                let toe = world[leg.ball].transform_point3(leg.toe_point);
+                heel.lerp(toe, 0.5).with_y(heel.y.min(toe.y)).to_array()
+            });
+        }
+        Cycle::from_samples(samples)
+    }
+}
+
+impl HyperActor {
+    pub(crate) fn prepare_fernbank_curves(&mut self) {
+        let rig = &mut self.rig;
+        if rig.fernbank_curves.is_some() {
+            return;
+        }
+        let Some(support) = rig.performance.support.as_ref() else {
+            return;
+        };
+        let [_, walk, run] = rig.clips.as_mut_slice() else {
+            return;
+        };
+        let mut world = vec![Mat4::IDENTITY; rig.parents.len()];
+        rig.fernbank_curves = Some(Box::new(FootCurves {
+            forward: [walk, run].map(|clip| support.cycle(clip, &mut world)),
+            directional: DIRECTIONS.map(|name| support.cycle(rig.extra.get_mut(name)?, &mut world)),
+        }));
+    }
+
+    pub(crate) fn fernbank_soles(
+        &mut self,
+        steps: &mut Steps,
+        dt: f32,
+        velocity: Vec3,
+        yaw: f32,
+    ) -> Option<(usize, Soles)> {
+        let rig = &mut self.rig;
+        let [_, walk, run] = rig.clips.as_mut_slice() else {
+            return None;
+        };
+        let speed = velocity.with_y(0.).length();
+        let [slow, fast] = rig.speeds;
+        let running = ((speed - slow) / (fast - slow)).clamp(0., 1.);
+        let curves = rig.fernbank_curves.as_ref()?;
+        let [walk_curve, run_curve] = &curves.forward;
+        let period = |duration: f64, curve: &Option<Cycle>| {
+            duration / curve.as_ref().map_or(1., |c| c.strides)
+        };
+        let rate = gait_rate(
+            speed,
+            rig.speeds,
+            running,
+            period(walk.duration, walk_curve),
+            period(run.duration, run_curve),
+        );
+        let stride = steps.advance(dt, rate);
+        rig.fernbank_phase = Some(stride);
+        let (s, c) = yaw.sin_cos();
+        let ahead = velocity.x * s - velocity.z * c;
+        let side = velocity.x * c + velocity.z * s;
+        let dir = if side.abs() > ahead.abs() {
+            Some(usize::from(side > 0.))
+        } else if ahead < 0. {
+            Some(2)
+        } else {
+            None
+        };
+        if let Some(i) = dir {
+            let n = i + if speed > 3.4 { 3 } else { 0 };
+            if rig.extra.contains_key(DIRECTIONS[n]) {
+                let curve = curves.directional[n].as_ref()?;
+                return Some((n + 1, curve.sample(curve.phase(stride))));
+            }
+        }
+        let sample = |curve: &Cycle| curve.sample(curve.phase(stride));
+        let soles = match (walk_curve, run_curve) {
+            (Some(a), Some(b)) => Some(mix(sample(a), sample(b), running)),
+            (Some(a), None) if running == 0. => Some(sample(a)),
+            (None, Some(b)) if running == 1. => Some(sample(b)),
+            _ => None,
+        }?;
+        Some((0, soles))
+    }
+}
+
+impl FootCurves {
+    pub(super) fn phases(&self, stride: f64, role: &str) -> [f64; 3] {
+        let at = |c: &Option<Cycle>| c.as_ref().map_or(stride.fract(), |c| c.phase(stride));
+        let directional = DIRECTIONS
+            .iter()
+            .position(|&name| name == role)
+            .map_or(stride.fract(), |i| at(&self.directional[i]));
+        [at(&self.forward[0]), at(&self.forward[1]), directional]
+    }
+}
