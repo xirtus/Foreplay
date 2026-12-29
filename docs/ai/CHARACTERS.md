@@ -56,6 +56,15 @@ procedural mesh workers only run for launches using those models.
 `FP_WAIT_MODELS` still waits for the selected cast. Runtime wardrobe changes
 continue through [the existing clothing worker](../../crates/foreplay-showcase/src/play/wardrobe.rs).
 
+When both `persona-people` and `learned-motion` are enabled, the fitting
+worker prepares the shared confident motion library during the cook. The
+player binds it to the fitted skeleton before the first pose. There is no
+previous pose to fade from on that frame. Both hands already hold the
+weapon. Later changes still cross-fade. Check
+`startup_hero_has_both_hands_ready_before_the_first_blend` and the opening
+capture. If fitting fails, the fallback player takes over once and the NPC
+roster starts without waiting on a second player fitting.
+
 During a live cast change, [the hero](../../crates/foreplay-showcase/src/play/hero.rs)
 keeps the current animation until the requested actor arrives. Cached motion
 waits for the new skeleton. If the fitting fails, the current actor receives

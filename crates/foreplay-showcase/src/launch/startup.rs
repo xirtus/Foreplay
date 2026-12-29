@@ -32,12 +32,18 @@ pub(super) fn wants_person(o: &LaunchOptions) -> bool {
         .is_none_or(|l| l.iter().any(|p| p == "persona-people"))
 }
 
+pub(super) fn wants_motion(o: &LaunchOptions) -> bool {
+    o.plugins
+        .as_deref()
+        .is_none_or(|l| l.iter().any(|p| p == "learned-motion"))
+}
+
 impl IslandStart {
     pub(crate) fn begin(o: &LaunchOptions, graphics: GraphicsSettings) -> Self {
         let began = Instant::now();
         crate::load_log::begin();
         crate::play::wardrobe::choose(graphics.clothes);
-        let hero = wants_person(o).then(|| StartupHero::begin(graphics.clothes));
+        let hero = wants_person(o).then(|| StartupHero::begin(graphics.clothes, wants_motion(o)));
         let materials = Materials::bundled();
         let layout = Scene::level_layout(&o.level);
         Self {
@@ -183,9 +189,12 @@ mod tests {
     fn hero_job_respects_project_plugins() {
         let mut opts = LaunchOptions::default();
         assert!(wants_person(&opts));
+        assert!(wants_motion(&opts));
         opts.plugins = Some(vec!["learned-motion".into()]);
+        assert!(wants_motion(&opts));
         assert!(!wants_person(&opts));
         opts.plugins = Some(vec!["persona-people".into()]);
+        assert!(!wants_motion(&opts));
         assert!(wants_person(&opts));
     }
 }

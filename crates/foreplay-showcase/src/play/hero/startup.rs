@@ -4,11 +4,12 @@
 use super::{Character, Gait, Hero, board_mesh, fight, person::PersonBody, rig::Skeleton};
 use crate::play::{
     flesh::GameFlesh,
-    people::{Clothed, GamePerson, HAIR, PLAYER},
+    people::{Clothed, GamePerson, HAIR, PLAYER, shared_motion},
     skin::GameSkin,
     wardrobe,
 };
 use crate::settings::Clothes;
+use foreplay_motion::own::Style;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
@@ -18,6 +19,7 @@ pub(super) struct Fitted {
     pub(super) body: PersonBody,
     pub(super) sk: Skeleton,
     board_model: Option<Arc<crate::mesh::Mesh>>,
+    motion: Option<Arc<foreplay_motion::database::Database>>,
     ready_ms: f64,
     outfit_cache: &'static str,
 }
@@ -28,15 +30,15 @@ pub(crate) struct StartupHero {
 }
 
 impl StartupHero {
-    pub(crate) fn begin(set: Clothes) -> Self {
-        Self::start(PLAYER, set, true)
+    pub(crate) fn begin(set: Clothes, with_motion: bool) -> Self {
+        Self::start(PLAYER, set, true, with_motion)
     }
 
     pub(super) fn spawn(name: &'static str, set: Clothes) -> Self {
-        Self::start(name, set, false)
+        Self::start(name, set, false, false)
     }
 
-    fn start(name: &'static str, set: Clothes, initial: bool) -> Self {
+    fn start(name: &'static str, set: Clothes, initial: bool, with_motion: bool) -> Self {
         let start = Instant::now();
         // A rendezvous keeps the worker from fitting a second, default outfit
         // while the live settings are still being loaded by another thread.
@@ -89,12 +91,16 @@ impl StartupHero {
                 } else {
                     None
                 };
+                // Build the same shared, immutable library while the scene is
+                // cooking. Live cast changes keep their existing style.
+                let motion = with_motion.then(|| shared_motion(&Style::confident()).database());
                 let ready_ms = start.elapsed().as_secs_f64() * 1000.0;
                 if tx
                     .send(Fitted {
                         body,
                         sk,
                         board_model,
+                        motion,
                         ready_ms,
                         outfit_cache,
                     })
@@ -137,6 +143,7 @@ impl StartupHero {
             body,
             sk,
             board_model,
+            motion,
             ready_ms,
             outfit_cache,
         } = loop {
@@ -166,6 +173,10 @@ impl StartupHero {
         h.anim.fight = fight::Fight::new(&h.ch.sk);
         h.clothes_rx = Some(self.changes);
         h.board_model = board_model;
+        if let Some(db) = motion {
+            h.anim.learned = super::learned::Learned::new(db.clone(), &h.ch.sk);
+            h.learned_db = Some(db);
+        }
         eprintln!(
             "{}",
             serde_json::json!({
@@ -183,8 +194,7 @@ mod tests {
 
     #[test]
     fn startup_hero_binds_cached_motion_to_the_requested_rig_or_the_surviving_actor() {
-        let db = crate::play::people::shared_motion(&foreplay_motion::own::Style::confident())
-            .database();
+        let db = shared_motion(&Style::confident()).database();
         for success in [true, false] {
             let mut h = Hero::from_character(
                 Arc::new(Character {
@@ -203,7 +213,7 @@ mod tests {
             h.move_in();
             assert!(h.anim.learned.is_none() && h.learned_db.is_none());
             if success {
-                let job = StartupHero::begin(Clothes::Dark);
+                let job = StartupHero::begin(Clothes::Dark, false);
                 send_fit.send(job.body.recv().unwrap()).unwrap();
             }
             drop(send_fit);
@@ -240,12 +250,15 @@ mod tests {
 
     #[test]
     fn startup_hero_uses_the_requested_palette_and_fitted_skeleton() {
-        let player = StartupHero::begin(Clothes::Dark).finish(|| Ok(())).unwrap();
+        let player = StartupHero::begin(Clothes::Dark, false)
+            .finish(|| Ok(()))
+            .unwrap();
         let body = &player.person.as_ref().expect("fitted player").body;
         assert!(body.skin.is_some() && body.flesh.is_some());
         assert!((player.ch.sk.prop.height - body.person.height_m).abs() < 1e-3);
         assert_eq!(player.ch.triangle_count(), 0, "unused SDF mesh");
         assert!(player.person_rx.is_none());
+        assert!(player.learned_db.is_none() && player.anim.learned.is_none());
 
         // Unit tests skip the solver. The native player check covers the
         // fitted outfit. Its painted base must use the launch palette, too.

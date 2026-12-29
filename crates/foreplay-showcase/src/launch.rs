@@ -361,6 +361,7 @@ pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGam
 
 fn island_game_with_hero(scene: Arc<Scene>, o: &LaunchOptions, hero: Option<crate::play::hero::Hero>) -> PluginGate<IslandGame> {
     let trails = scene.layout.trails.len();
+    let player_prepared = hero.is_some();
     let mut g = IslandGame::with_startup_hero(scene, &o.spawn, hero);
     let gate = PluginGate::new((), o.plugins.as_deref());
     g.combat_enabled = gate.enabled("combat");
@@ -371,10 +372,16 @@ fn island_game_with_hero(scene: Arc<Scene>, o: &LaunchOptions, hero: Option<crat
     // Persona people (foreplay-people): the player and the passers-by are real
     // scan-based people on Genny's skeleton. The skater's body needs one.
     if startup::wants_person(o) {
-        g.use_persona_people();
+        if player_prepared {
+            // Startup already delivered the requested player or the fallback.
+            // A second, blocking fitting here would ignore a window close.
+            g.use_persona_npcs();
+        } else {
+            g.use_persona_people();
+        }
     }
-    // Learned walking and running for the player.
-    if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "learned-motion")) {
+    // Direct callers and the fallback actor still need the motion worker.
+    if startup::wants_motion(o) && g.hero.anim.learned.is_none() {
         g.use_learned_motion();
     }
     let person = g.hero.person.is_some();

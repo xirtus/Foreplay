@@ -571,6 +571,10 @@ impl IslandGame {
             self.hero.use_person(super::people::PLAYER);
             self.hero.finish_startup_body();
         }
+        self.use_persona_npcs();
+    }
+
+    pub(crate) fn use_persona_npcs(&mut self) {
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }
