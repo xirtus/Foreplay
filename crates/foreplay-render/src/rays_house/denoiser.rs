@@ -4773,18 +4773,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         depth_val = clamp(raw_d, -F16_MAX_FINITE, F16_MAX_FINITE);
     }
 
-    let mot_px = textureLoad(motion_tex, coord, 0);
-    let mx = clamp(sanitize_f(mot_px.x, 0.0), -F16_MAX_FINITE, F16_MAX_FINITE);
-    let my = clamp(sanitize_f(mot_px.y, 0.0), -F16_MAX_FINITE, F16_MAX_FINITE);
+    // Resident `g3_motion_uv_sss.xy` stores `current_uv - previous_uv`; match
+    // `cs_pack_rays_house_surface` (`-motion_uv * viewport_dims`) to yield signed pixel motion.
+    let mot_uv = textureLoad(motion_tex, coord, 0);
+    let mx = clamp(sanitize_f(-mot_uv.x * f32(w), 0.0), -F16_MAX_FINITE, F16_MAX_FINITE);
+    let my = clamp(sanitize_f(-mot_uv.y * f32(h), 0.0), -F16_MAX_FINITE, F16_MAX_FINITE);
 
     var n = vec3<f32>(0.0, 0.0, 1.0);
     if ((flags & 1u) != 0u) {
         let g0 = textureLoad(normal_tex, coord, 0);
         n = vec3<f32>(sanitize_f(g0.x, 0.0), sanitize_f(g0.y, 0.0), sanitize_f(g0.z, 1.0));
-        // UnifiedPipeline encodes sky/invalid pixels with g0_normal_valid.w <= 0.5.
-        if (sanitize_f(g0.w, 1.0) <= 0.5) {
-            depth_val = -1.0;
-        }
+        // Surface validity comes from depth above; `g0_normal_sss.w` packs SSS/AO/receiver
+        // metadata (0.0 for ordinary non-SSS opaque geometry).
     }
 
     var alb = vec3<f32>(0.5, 0.5, 0.5);
@@ -4839,9 +4839,9 @@ pub struct PixSomaV2ExternalInputs<'a> {
     pub hdr_view: &'a wgpu::TextureView,
     /// Scene depth `TextureView` (`R32Float` linear meters or `Depth32Float` NDC `[0, 1]`).
     pub depth_view: &'a wgpu::TextureView,
-    /// Motion-vector `Rgba16Float` view (e.g. `resident.g3_motion_uv_sss.view`, `.xy` motion).
+    /// Motion-vector `Rgba16Float` view (e.g. `resident.g3_motion_uv_sss.view`, `.xy` = `current_uv - previous_uv`).
     pub motion_view: &'a wgpu::TextureView,
-    /// Optional normal/validity `Rgba16Float` view (`resident.g0_normal_valid.view`; `.w <= 0.5` = sky).
+    /// Optional normal `Rgba16Float` view (`resident.g0_normal_valid.view`; `.w` carries SSS/AO metadata, validity comes from `depth_view`).
     pub normal_view: Option<&'a wgpu::TextureView>,
     /// Optional albedo/roughness `Rgba16Float` view (`resident.g1_albedo_roughness.view`).
     pub albedo_rough_view: Option<&'a wgpu::TextureView>,

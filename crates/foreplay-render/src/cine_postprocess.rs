@@ -5372,25 +5372,67 @@ fn clamp_coord_i(v: f32, limit: u32) -> i32 {
     return i32(clamp(round(v), 0.0, max_i));
 }
 
+fn sample_lowres_delta_bilateral(px_f: f32, py_f: f32, lam_u: f32) -> vec4<f32> {
+    if (lam_u <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let full_w = pixsoma_u.dims.x;
+    let full_h = pixsoma_u.dims.y;
+    let lw = pixsoma_u.dims.z & 0xFFFFu;
+    let lh = pixsoma_u.dims.z >> 16u;
+    let scale_u = max(pixsoma_u.dims.w, 1u);
+    let scale_f = f32(scale_u);
+    let half_s = f32(scale_u >> 1u);
+    let fx = clamp((px_f - half_s) / scale_f, 0.0, f32(lw - 1u));
+    let fy = clamp((py_f - half_s) / scale_f, 0.0, f32(lh - 1u));
+    let lx0 = i32(floor(fx));
+    let ly0 = i32(floor(fy));
+    let lx1 = min(lx0 + 1, i32(lw - 1u));
+    let ly1 = min(ly0 + 1, i32(lh - 1u));
+
+    let d00 = textureLoad(lowres_delta_tex, vec2<i32>(lx0, ly0), 0);
+    let d10 = textureLoad(lowres_delta_tex, vec2<i32>(lx1, ly0), 0);
+    let d01 = textureLoad(lowres_delta_tex, vec2<i32>(lx0, ly1), 0);
+    let d11 = textureLoad(lowres_delta_tex, vec2<i32>(lx1, ly1), 0);
+    // w lane stores feathered confidence w_conf (exact 0.0 on skipped/flat/locked cells).
+    if ((d00.w + d10.w + d01.w + d11.w) <= 1e-5) {
+        return vec4<f32>(0.0);
+    }
+    let s_coord = vec2<i32>(clamp_coord_i(px_f, full_w), clamp_coord_i(py_f, full_h));
+    let surf_c = surfaces[u32(s_coord.y) * full_w + u32(s_coord.x)];
+    let flags_c = (surf_c.depth_flags_rough >> 16u) & 0x0FFFu;
+    if ((flags_c & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let d_c = f16_to_f32(surf_c.depth_flags_rough & 0xFFFFu);
+    let n_c = unpack_oct_normal(surf_c.normal_oct);
+    let sky_c = d_c < 0.0;
+    let d_inv = 1.0 / max(0.05 * max(abs(d_c), 0.5), 0.05);
+    let tx = fx - f32(lx0);
+    let ty = fy - f32(ly0);
+
+    let r0 = u32(ly0) * lw;
+    let r1 = u32(ly1) * lw;
+    let w00 = bilateral_tap_weight(lowres_guide[r0 + u32(lx0)], d_c, n_c, sky_c, d_inv, (1.0 - tx) * (1.0 - ty));
+    let w10 = bilateral_tap_weight(lowres_guide[r0 + u32(lx1)], d_c, n_c, sky_c, d_inv, tx * (1.0 - ty));
+    let w01 = bilateral_tap_weight(lowres_guide[r1 + u32(lx0)], d_c, n_c, sky_c, d_inv, (1.0 - tx) * ty);
+    let w11 = bilateral_tap_weight(lowres_guide[r1 + u32(lx1)], d_c, n_c, sky_c, d_inv, tx * ty);
+
+    let sum_w = w00 + w10 + w01 + w11;
+    if (sum_w <= 1e-5) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let delta = (d00.xyz * w00 + d10.xyz * w10 + d01.xyz * w01 + d11.xyz * w11) / sum_w;
+    return vec4<f32>(delta, 1.0);
+}
+
 fn sample_lowres_delta_uv(uv: vec2<f32>, lam_u: f32) -> vec3<f32> {
     if (lam_u <= 0.0) {
         return vec3<f32>(0.0);
     }
-    let lw = f32(pixsoma_u.dims.z & 0xFFFFu);
-    let lh = f32(pixsoma_u.dims.z >> 16u);
-    let scale_f = f32(max(pixsoma_u.dims.w, 1u));
     let full_w = f32(pixsoma_u.dims.x);
     let full_h = f32(pixsoma_u.dims.y);
-    let low_uv = clamp(
-        vec2<f32>(
-            (uv.x * full_w) / (lw * scale_f),
-            (uv.y * full_h) / (lh * scale_f),
-        ),
-        vec2<f32>(0.5 / lw, 0.5 / lh),
-        vec2<f32>(1.0 - 0.5 / lw, 1.0 - 0.5 / lh),
-    );
-    let d = textureSampleLevel(lowres_delta_tex, linear_sampler, low_uv, 0.0);
-    return select(vec3<f32>(0.0), d.xyz, d.w > 1e-5);
+    return sample_lowres_delta_bilateral(uv.x * full_w - 0.5, uv.y * full_h - 0.5, lam_u).xyz;
 }
 
 fn sample_hdr_fused_masked(uv: vec2<f32>, lam_u: f32, fallback: vec3<f32>, use_mask: bool) -> vec3<f32> {
@@ -5442,7 +5484,6 @@ fn cs_fused_upsample_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
     let flags = params.frame_flags.z;
     let use_mask = (flags & FLAG_HAS_UI_MASK) != 0u;
     let coord = vec2<i32>(i32(gid.x), i32(gid.y));
-    let out_idx = gid.y * w + gid.x;
     let raw_loaded = sanitize_hdr3(textureLoad(hdr_tex, coord, 0).rgb);
 
     if (use_mask && textureLoad(mask_tex, coord, 0).r > 0.0) {
@@ -5453,53 +5494,10 @@ fn cs_fused_upsample_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Fuse PixSoma-Cine v2 bilateral residual upsample directly in registers
     // (eliminates 16.6 MB/frame @ 1080p intermediate Rgba16Float DRAM write + read).
-    var delta_c = vec3<f32>(0.0);
-    var has_local_delta = false;
     let lam_u = select(0.0, clamp(pixsoma_u.lam_params.x, 0.0, 1.0), is_finite_f(pixsoma_u.lam_params.x));
-    if (lam_u > 0.0) {
-        let lw = pixsoma_u.dims.z & 0xFFFFu;
-        let lh = pixsoma_u.dims.z >> 16u;
-        let scale_u = max(pixsoma_u.dims.w, 1u);
-        let scale_f = f32(scale_u);
-        let half_s = f32(scale_u >> 1u);
-        let fx = clamp((f32(gid.x) - half_s) / scale_f, 0.0, f32(lw - 1u));
-        let fy = clamp((f32(gid.y) - half_s) / scale_f, 0.0, f32(lh - 1u));
-        let lx0 = i32(floor(fx));
-        let ly0 = i32(floor(fy));
-        let lx1 = min(lx0 + 1, i32(lw - 1u));
-        let ly1 = min(ly0 + 1, i32(lh - 1u));
-
-        let d00 = textureLoad(lowres_delta_tex, vec2<i32>(lx0, ly0), 0);
-        let d10 = textureLoad(lowres_delta_tex, vec2<i32>(lx1, ly0), 0);
-        let d01 = textureLoad(lowres_delta_tex, vec2<i32>(lx0, ly1), 0);
-        let d11 = textureLoad(lowres_delta_tex, vec2<i32>(lx1, ly1), 0);
-        // w lane stores feathered confidence w_conf (exact 0.0 on skipped/flat/locked cells).
-        if ((d00.w + d10.w + d01.w + d11.w) > 1e-5) {
-            has_local_delta = true;
-            let surf_c = surfaces[out_idx];
-            let flags_c = (surf_c.depth_flags_rough >> 16u) & 0x0FFFu;
-            if ((flags_c & SURFACE_FLAG_LOCKED_TEXT_OR_UI) == 0u) {
-                let d_c = f16_to_f32(surf_c.depth_flags_rough & 0xFFFFu);
-                let n_c = unpack_oct_normal(surf_c.normal_oct);
-                let sky_c = d_c < 0.0;
-                let d_inv = 1.0 / max(0.05 * max(abs(d_c), 0.5), 0.05);
-                let tx = fx - f32(lx0);
-                let ty = fy - f32(ly0);
-
-                let r0 = u32(ly0) * lw;
-                let r1 = u32(ly1) * lw;
-                let w00 = bilateral_tap_weight(lowres_guide[r0 + u32(lx0)], d_c, n_c, sky_c, d_inv, (1.0 - tx) * (1.0 - ty));
-                let w10 = bilateral_tap_weight(lowres_guide[r0 + u32(lx1)], d_c, n_c, sky_c, d_inv, tx * (1.0 - ty));
-                let w01 = bilateral_tap_weight(lowres_guide[r1 + u32(lx0)], d_c, n_c, sky_c, d_inv, (1.0 - tx) * ty);
-                let w11 = bilateral_tap_weight(lowres_guide[r1 + u32(lx1)], d_c, n_c, sky_c, d_inv, tx * ty);
-
-                let sum_w = w00 + w10 + w01 + w11;
-                if (sum_w > 1e-5) {
-                    delta_c = (d00.xyz * w00 + d10.xyz * w10 + d01.xyz * w01 + d11.xyz * w11) / sum_w;
-                }
-            }
-        }
-    }
+    let center_sample = sample_lowres_delta_bilateral(f32(gid.x), f32(gid.y), lam_u);
+    let delta_c = center_sample.xyz;
+    let has_local_delta = center_sample.w > 0.5;
     let pixsoma_center = sanitize_hdr3(raw_loaded + delta_c);
     // Short-radius taps (<= 3 px) stay inside the 4-cell neighborhood already checked above.
     let local_lam = select(0.0, lam_u, has_local_delta);
