@@ -5,13 +5,16 @@
 //! - [`species`], [`grow`]: growth recipes and the tree grower.
 pub mod dynamics;
 pub mod env;
+pub mod far_horizon;
 pub mod floor;
+pub mod fracture;
 pub mod garden;
 pub mod flowers;
 pub mod grass;
 pub mod grow;
 pub mod hornbeam;
 pub mod omm;
+pub mod particles;
 pub mod patch;
 pub mod plant_lod;
 pub mod materials;
@@ -28,6 +31,7 @@ pub mod views;
 pub mod wave_fruit;
 pub mod wave_ground;
 pub mod wave_woody;
+pub mod wind_lbm;
 pub mod world;
 
 /// Plants under water: sea grass, sargassum, reef algae. The crate is light, games may use it alone.
