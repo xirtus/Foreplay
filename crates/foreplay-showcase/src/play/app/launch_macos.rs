@@ -2,7 +2,7 @@
 //! AppKit otherwise sees an invisible window and an idle event loop while
 //! the game is cooking. On a busy Mac it can throttle every worker after
 //! ~30 seconds. Give the user a real status window they can close. Keep
-//! startup off the game surface and stop the activity on the first present.
+//! startup off the game surface and release the activity on handoff.
 
 use super::WindowProgress;
 use objc2::{
@@ -26,7 +26,7 @@ pub(super) struct Launch {
     token: Retained<ProtocolObject<dyn NSObjectProtocol>>,
     began: Instant,
     panel: Option<Panel>,
-    last_second: Option<u64>,
+    last_update: Option<(u64, bool)>,
 }
 
 impl Launch {
@@ -39,24 +39,29 @@ impl Launch {
             token,
             began: Instant::now(),
             panel: None,
-            last_second: None,
+            last_update: None,
         }
     }
 
     pub(super) fn update(&mut self, el: &ActiveEventLoop, title: &str, work: &WindowProgress) {
         let elapsed = self.began.elapsed();
         let now = elapsed.as_secs();
+        let closing = work.cancelled();
         // Fast launches should never flash a progress window. A failed
         // auxiliary window is non-fatal and is never retried in the loop.
-        if elapsed < Duration::from_millis(600) || self.last_second == Some(now) {
+        if elapsed < Duration::from_millis(600) || self.last_update == Some((now, closing)) {
             return;
         }
-        if self.last_second.is_none() {
+        if self.last_update.is_none() && !closing {
             self.panel = Panel::open(el, title);
         }
-        self.last_second = Some(now);
+        self.last_update = Some((now, closing));
         if let Some(panel) = &self.panel {
-            let phase = *work.phase.lock().unwrap_or_else(|e| e.into_inner());
+            let phase = if closing {
+                "Cancelling launch…"
+            } else {
+                *work.phase.lock().unwrap_or_else(|e| e.into_inner())
+            };
             panel.phase.setStringValue(&NSString::from_str(phase));
             panel.elapsed.setStringValue(&NSString::from_str(&format!(
                 "Foreplay    ·    {}:{:02}",

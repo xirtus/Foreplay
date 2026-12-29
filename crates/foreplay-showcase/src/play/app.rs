@@ -303,6 +303,16 @@ pub(crate) struct WindowProgress {
 }
 
 impl WindowProgress {
+    #[cfg(not(target_os = "hermit"))]
+    fn cancel(&self) {
+        self.stopped.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    #[cfg(not(target_os = "hermit"))]
+    fn cancelled(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     pub(crate) fn stage(&self, message: &'static str) {
         *self.phase.lock().unwrap_or_else(|e| e.into_inner()) = message;
     }
@@ -345,7 +355,7 @@ impl<T> WindowCook<T> {
 impl<T> Drop for WindowCook<T> {
     fn drop(&mut self) {
         if let Some(worker) = self.worker.take() {
-            self.progress.stopped.store(true, std::sync::atomic::Ordering::Release);
+            self.progress.cancel();
             drop(self.device.take());
             let _ = worker.join();
         }
@@ -395,6 +405,16 @@ fn begin_redraw<T>(last: &mut Option<Instant>, now: Instant, acquire: impl FnOnc
     Some((dt, first))
 }
 
+/// Metal can decline the first drawable while the window is obscured.
+/// Bound retries even if a platform silently skips a redraw request.
+#[cfg(not(target_os = "hermit"))]
+fn first_request_deadline(flow: ControlFlow, now: Instant) -> Option<Instant> {
+    if matches!(flow, ControlFlow::WaitUntil(next) if next > now) {
+        return None;
+    }
+    Some(now + std::time::Duration::from_millis(50))
+}
+
 #[cfg(not(target_os = "hermit"))]
 impl<G: Game> LiveApp<G> {
     fn grab(&mut self, on: bool) {
@@ -426,6 +446,9 @@ impl<G: Game> LiveApp<G> {
             _ => None,
         };
         let Some((frame_dt, first)) = begin_redraw(&mut self.last, Instant::now(), &acquire) else { return };
+        if first.is_some() {
+            el.set_control_flow(ControlFlow::Poll);
+        }
         self.acc += frame_dt;
         let mut ticks = 0;
         while self.acc >= TICK && ticks < MAX_TICKS_PER_FRAME {
@@ -458,8 +481,6 @@ impl<G: Game> LiveApp<G> {
         g.renderer.render_play(&frame, &mut overlays, &PlayTarget { view: &view, format: g.view_format, width: g.config.width, height: g.config.height, render_scale: scale });
         g.window.pre_present_notify();
         g.renderer.queue.present(tex);
-        #[cfg(target_os = "macos")]
-        drop(self.launch.take());
         // Optional native startup benchmark. Do not capture the pointer or
         // include steady-state frames, and synchronize only for this probe.
         if self.probe {
@@ -554,11 +575,15 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
         match event {
             WindowEvent::CloseRequested => {
                 if let Some(g) = &self.opening && let Opening::Worker(job) = &g.renderer {
-                    job.progress.stopped.store(true, std::sync::atomic::Ordering::Release);
+                    // Keep processing window events until the current batch
+                    // has stopped. Joining here can stall the native UI.
+                    job.progress.cancel();
+                    return;
                 }
-                #[cfg(target_os = "macos")]
-                drop(self.launch.take());
                 el.exit();
+            }
+            WindowEvent::Occluded(false) if self.last.is_none() => {
+                el.set_control_flow(ControlFlow::Poll);
             }
             WindowEvent::Resized(s) => {
                 if let Some(g) = &mut self.gpu {
@@ -624,6 +649,13 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
             let Gpu { window, surface, mut config, view_format, renderer } = self.opening.take().expect("pending surface");
             let result = match renderer {
                 Opening::Ready(pair) => Ok(*pair),
+                Opening::Worker(job) if job.progress.cancelled() => {
+                    // The close request wins even if preparation completed
+                    // between the click and this poll. Never open the game.
+                    drop(job.join());
+                    el.exit();
+                    return;
+                }
                 Opening::Worker(job) => job.join().unwrap_or_else(|_| Err("game startup worker failed".into())),
             };
             let (mut renderer, game) = match result {
@@ -645,11 +677,19 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
             self.game = Some(game);
             window.set_visible(true);
             self.gpu = Some(Gpu { window, surface, config, view_format, renderer });
+            // A minimized game may have to wait indefinitely for a drawable.
+            // Release both the launch window and its activity on handoff.
+            #[cfg(target_os = "macos")]
+            drop(self.launch.take());
             if !self.probe { self.grab(true); }
             self.last = None;
             el.set_control_flow(ControlFlow::Poll);
         }
         if let Some(g) = &self.gpu {
+            if self.last.is_none() {
+                let Some(next) = first_request_deadline(el.control_flow(), Instant::now()) else { return };
+                el.set_control_flow(ControlFlow::WaitUntil(next));
+            }
             g.window.request_redraw();
         }
     }
@@ -1081,6 +1121,33 @@ mod tests {
         let (dt, next) = begin_redraw(&mut last, ready + Duration::from_millis(10), &mut acquire).unwrap();
         assert_eq!((dt, next), (0.01, None));
         assert_eq!(next.or_else(acquire), Some(2));
+    }
+
+    #[cfg(not(target_os = "hermit"))]
+    #[test]
+    fn first_drawable_retries_wait_until_due_but_wake_on_exposure() {
+        let now = Instant::now();
+        let next = first_request_deadline(ControlFlow::Poll, now).unwrap();
+        let waiting = ControlFlow::WaitUntil(next);
+        assert!(next > now);
+        assert!(first_request_deadline(waiting, now).is_none());
+        assert!(first_request_deadline(waiting, next).is_some());
+        // Occluded(false) resets the event loop to Poll.
+        assert!(first_request_deadline(ControlFlow::Poll, now).is_some());
+    }
+
+    #[cfg(not(target_os = "hermit"))]
+    #[test]
+    fn close_request_survives_a_late_stage_change() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let job = WindowCook::start(move |_, progress| {
+            rx.recv().unwrap();
+            progress.stage("Finishing graphics");
+            progress.cancelled()
+        }).unwrap();
+        job.progress.cancel();
+        tx.send(()).unwrap();
+        assert!(job.join().unwrap());
     }
 
     #[cfg(not(target_os = "hermit"))]
