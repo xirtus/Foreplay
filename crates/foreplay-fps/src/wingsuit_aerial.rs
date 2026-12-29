@@ -277,18 +277,25 @@ impl WindShearConfig {
             return (shear, 0.0);
         }
 
-        let k = sanitize_f32(self.spatial_frequency, 0.0);
-        let w = sanitize_f32(self.temporal_frequency, 0.0);
-        let px = wrap_angle_rad(position.x * k);
-        let py = wrap_angle_rad(position.y * k * 1.3);
-        let pz = wrap_angle_rad(position.z * k);
-        let t = wrap_angle_rad(time_s * w);
+        let wrap_phase_f64 = |v: f64| -> f32 {
+            if !v.is_finite() {
+                return 0.0;
+            }
+            ((v + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI)
+                as f32
+        };
+        let k = f64::from(sanitize_f32(self.spatial_frequency, 0.0));
+        let w = f64::from(sanitize_f32(self.temporal_frequency, 0.0));
+        let px = f64::from(position.x) * k;
+        let py = f64::from(position.y) * k * 1.3;
+        let pz = f64::from(position.z) * k;
+        let t = f64::from(time_s) * w;
 
-        let gx = wrap_angle_rad(px + t).sin() * wrap_angle_rad(pz * 0.7 - t * 0.6).cos();
+        let gx = wrap_phase_f64(px + t).sin() * wrap_phase_f64(pz * 0.7 - t * 0.6).cos();
         let gy = 0.45
-            * wrap_angle_rad(py * 1.1 + t * 1.3).sin()
-            * wrap_angle_rad(px * 0.5 + pz * 0.5).cos();
-        let gz = wrap_angle_rad(pz - t * 0.8).cos() * wrap_angle_rad(py * 0.8 + t * 0.5).sin();
+            * wrap_phase_f64(py * 1.1 + t * 1.3).sin()
+            * wrap_phase_f64(px * 0.5 + pz * 0.5).cos();
+        let gz = wrap_phase_f64(pz - t * 0.8).cos() * wrap_phase_f64(py * 0.8 + t * 0.5).sin();
 
         let gust = sanitize_vec3(Vec3::new(gx, gy, gz) * turb_amp, Vec3::ZERO);
         let intensity = safe_clamp_f32(gust.length() / turb_amp.max(1e-4), 0.0, 1.0, 0.0);

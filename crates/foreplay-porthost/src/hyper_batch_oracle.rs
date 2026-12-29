@@ -1075,26 +1075,22 @@ pub fn summarize_parity_coverage_readonly(
             matched = true;
             consumed_candidates.insert(sid.clone());
         }
-        if !matched && exact_candidates.contains(&row.name) {
+        if exact_candidates.contains(&row.name) {
             matched = true;
             consumed_candidates.insert(row.name.clone());
         }
-        if !matched {
-            let norm = normalize_sheet_key(&row.name);
-            if let Some(cands) = normalized_to_candidates.get(&norm) {
-                matched = true;
-                for c in cands {
-                    consumed_candidates.insert(c.clone());
-                }
+        let norm = normalize_sheet_key(&row.name);
+        if let Some(cands) = normalized_to_candidates.get(&norm) {
+            matched = true;
+            for c in cands {
+                consumed_candidates.insert(c.clone());
             }
         }
-        if !matched {
-            let lower_name = row.name.to_ascii_lowercase();
-            if let Some(cands) = registry_row_name_to_candidates.get(&lower_name) {
-                matched = true;
-                for c in cands {
-                    consumed_candidates.insert(c.clone());
-                }
+        let lower_name = row.name.to_ascii_lowercase();
+        if let Some(cands) = registry_row_name_to_candidates.get(&lower_name) {
+            matched = true;
+            for c in cands {
+                consumed_candidates.insert(c.clone());
             }
         }
 

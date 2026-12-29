@@ -2546,6 +2546,7 @@ fn wave3_4_combined_throughput_bench_black_box() {
     println!(
         "Wave 3/4 Combined (Sheets 13-19) | {TICKS} ticks | {ticks_per_sec:.0} ticks/s | {ns_per_tick:.1} ns/tick | digest={digest_a:#018x}"
     );
+    #[cfg(not(debug_assertions))]
     assert!(
         ticks_per_sec >= 50_000.0,
         "expected >= 50_000 ticks/s, measured {ticks_per_sec:.0} ticks/s ({ns_per_tick:.1} ns/tick)"

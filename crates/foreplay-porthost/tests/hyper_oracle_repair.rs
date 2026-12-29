@@ -26,9 +26,10 @@ use foreplay_porthost::hyper_batch_oracle::{
     BatchDiffTolerance, compare_trace_maps, summarize_parity_coverage_readonly,
 };
 use foreplay_porthost::hyper_oracle_repair::{
-    ChannelKind, DivergenceClass, ParamAutoRepairConfig, RepairOp, RepairableTraceHarness,
-    auto_repair_harness_params, compute_canonical_frame_digest, diagnose_trace_divergence,
-    extract_divergence_series, synthesize_and_verify_repair,
+    ChannelKind, DivergenceClass, HYPER_ORACLE_REPAIR_SCHEMA_VERSION, ParamAutoRepairConfig,
+    RepairOp, RepairPatch, RepairableTraceHarness, apply_trace_repair, auto_repair_harness_params,
+    compute_canonical_frame_digest, diagnose_trace_divergence, extract_divergence_series,
+    synthesize_and_verify_repair,
 };
 
 static NEXT_TMP_ID: AtomicU64 = AtomicU64::new(0);
@@ -865,7 +866,166 @@ fn bench_closed_loop_diagnose_and_repair_throughput() {
     }
     let elapsed_secs = start.elapsed().as_secs_f64().max(1e-9);
     let ops_per_sec = (ITERS as f64) / elapsed_secs;
+    let us_per_op = (elapsed_secs * 1e6) / (ITERS as f64);
+    println!(
+        "Closed-Loop Diagnose+Repair (32-frame 4-fault) | {ITERS} iters | {ops_per_sec:.0} repairs/s | {us_per_op:.1} us/repair"
+    );
     assert!(ops_per_sec.is_finite() && ops_per_sec > 0.0);
     // Prevent dead-code elimination of accumulator while verifying even-iteration XOR cancellation.
     assert_eq!(black_box(digest_acc), 0);
+}
+
+#[test]
+fn all_wave1_through_wave4_emitted_sheet_ids_resolve_in_93_registry() {
+    let emitted = [
+        // Wave 2
+        "sheet_6_hyper_fps",
+        "sheet_7_combat_system",
+        "sheet_8_defense_system",
+        "sheet_9_attachment_system",
+        "sheet_10_narrative_orchestrator",
+        // Wave 3
+        "sheet_4_hyper_abilities",
+        "sheet_w3_s2_hyper_rpg_oracle",
+        // Wave 4 S1 (foreplay-sim)
+        "sheet_13_lock_system",
+        "sheet_14_time_weather_regions",
+        "sheet_15_progression_abilities",
+        "sheet_16_world_interaction",
+        "sheet_17_npc_society",
+        "sheet_18_exploration_media",
+        "sheet_19_multiplayer_ops",
+        // Wave 4 S2 (foreplay-ai)
+        "sheet_ai_utility_blackboard",
+        "sheet_ai_perception_memory",
+        "sheet_ai_companion_system",
+        "sheet_ai_statetree_smartobjects",
+        "sheet_ai_living_routines",
+        "sheet_ai_encounter_director",
+        "sheet_ai_goap_htn",
+        // Wave 4 S3 (foreplay-fps)
+        "sheet_fps_locomotion",
+        "sheet_fps_first_person_scene",
+        "sheet_fps_parkour",
+        "sheet_fps_wingsuit_aerial",
+        "sheet_fps_weapon_rig",
+        "sheet_fps_heroic_combat",
+        "sheet_fps_attachments",
+    ];
+    for sheet in emitted {
+        let rows = resolve_sheet_to_row_ids(sheet);
+        assert!(
+            !rows.is_empty(),
+            "emitted sheet_id '{sheet}' failed to resolve in HYPER_93_PARITY_REGISTRY"
+        );
+    }
+    // Verify sheet_13_lock_system covers both Row 40 (LockSystem) and Row 41 (LockpickSystem).
+    let lock_rows = resolve_sheet_to_row_ids("sheet_13_lock_system");
+    assert!(lock_rows.contains(&40) && lock_rows.contains(&41), "got {lock_rows:?}");
+}
+
+#[test]
+fn multi_alias_same_row_candidates_are_both_consumed_in_parity_summary() {
+    let mut expected = BTreeMap::new();
+    let mut actual = BTreeMap::new();
+    let t1 = make_canonical_base_trace("sheet_9_attachment_system", 4);
+    let t2 = make_canonical_base_trace("sheet_fps_attachments", 4);
+    expected.insert("sheet_9_attachment_system".to_string(), t1.clone());
+    actual.insert("sheet_9_attachment_system".to_string(), t1);
+    expected.insert("sheet_fps_attachments".to_string(), t2.clone());
+    actual.insert("sheet_fps_attachments".to_string(), t2);
+
+    let report = foreplay_porthost::hyper_batch_oracle::compare_trace_maps(
+        &expected,
+        &actual,
+        BatchDiffTolerance::EXACT,
+    )
+    .expect("compare_trace_maps");
+    let parity_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/ports/hyper-gamedev-suite/parity.json");
+    let summary = foreplay_porthost::hyper_batch_oracle::summarize_parity_coverage_readonly(
+        &parity_path,
+        &report,
+    )
+    .expect("summarize_parity_coverage_readonly");
+    assert!(
+        summary.unmatched_passed_candidates.is_empty(),
+        "both aliases for AttachmentSystem must be consumed; unmatched={:?}",
+        summary.unmatched_passed_candidates
+    );
+}
+
+#[test]
+fn adversarial_repair_guards_frame_truncation_i64_min_and_sum_xx_inf() {
+    // AUD-2: Harness that truncates frames on perturbed params must not panic OOB or falsely converge.
+    struct TruncatingHarness;
+    impl RepairableTraceHarness for TruncatingHarness {
+        fn sheet_id(&self) -> &str {
+            "sheet_trunc_test"
+        }
+        fn run_with_params(&self, params: &BTreeMap<String, f64>) -> OracleTrace {
+            let k = params.get("k").copied().unwrap_or(1.0);
+            let n = if (k - 1.0).abs() > 0.25 { 2 } else { 6 };
+            let mut trace = OracleTrace::new("sheet_trunc_test", 120, 7);
+            for i in 0..n {
+                let mut f = OracleFrame::new(i as u64, 0).with_scalar("x", k * (i as f64 + 1.0));
+                f.state_digest = compute_canonical_frame_digest(&f);
+                trace.push_frame(f);
+            }
+            trace
+        }
+    }
+    let expected = TruncatingHarness.run_with_params(&BTreeMap::from([("k".to_string(), 1.15)]));
+    let receipt = auto_repair_harness_params(
+        &TruncatingHarness,
+        &expected,
+        &BTreeMap::from([("k".to_string(), 1.05)]),
+        &ParamAutoRepairConfig::default(),
+    );
+    assert!(receipt.verified_zero_divergence);
+
+    // AUD-5a: Tick header offset == 1<<63 (would wrap to i64::MIN in `as i64`) must not panic.
+    let mut exp = make_canonical_base_trace("sheet_i64_min", 4);
+    let mut act = exp.clone();
+    for (i, f) in exp.frames.iter_mut().enumerate() {
+        f.tick = i as u64;
+    }
+    for (i, f) in act.frames.iter_mut().enumerate() {
+        f.tick = (1_u64 << 63) + (i as u64);
+    }
+    let _ = synthesize_and_verify_repair(&exp, &act, BatchDiffTolerance::EXACT);
+
+    // AUD-5b: Extreme actual scalar (1e200 -> sum_xx = +inf) must not misclassify as scale 0.0.
+    let mut exp_big = OracleTrace::new("sheet_big_xx", 120, 1);
+    let mut act_big = OracleTrace::new("sheet_big_xx", 120, 1);
+    for (i, ev) in [1.0_f64, 5.0, 9.0].into_iter().enumerate() {
+        let mut ef = OracleFrame::new(i as u64, 0).with_scalar("v", ev);
+        ef.state_digest = compute_canonical_frame_digest(&ef);
+        exp_big.push_frame(ef);
+        let mut af = OracleFrame::new(i as u64, 0).with_scalar("v", 1e200);
+        af.state_digest = compute_canonical_frame_digest(&af);
+        act_big.push_frame(af);
+    }
+    let diag = diagnose_trace_divergence(&exp_big, &act_big, BatchDiffTolerance::EXACT);
+    for d in &diag.channel_diagnoses {
+        assert!(
+            !matches!(d.class, DivergenceClass::ScaleMismatch { .. }),
+            "sum_xx=+inf must not produce false ScaleMismatch: {:?}",
+            d.class
+        );
+    }
+
+    // AUD-5c: Manual ShiftTraceTicks with extreme i64::MIN / i64::MAX must not panic.
+    let base = make_canonical_base_trace("sheet_extreme_lag", 4);
+    for extreme_lag in [i64::MIN, i64::MAX] {
+        let patch = RepairPatch {
+            schema_version: HYPER_ORACLE_REPAIR_SCHEMA_VERSION,
+            sheet_id: "sheet_extreme_lag".to_string(),
+            ops: vec![RepairOp::ShiftTraceTicks {
+                lag_frames: extreme_lag,
+            }],
+        };
+        let repaired = apply_trace_repair(&base, &patch);
+        assert_eq!(repaired.frames.len(), base.frames.len());
+    }
 }

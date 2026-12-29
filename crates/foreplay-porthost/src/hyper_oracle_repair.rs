@@ -706,7 +706,7 @@ fn classify_scalar_channel(samples: &[ScalarSample], tol: BatchDiffTolerance) ->
             sum_xx += s.actual * s.actual;
             sum_xy += s.actual * s.expected;
         }
-        if sum_xx > 1e-24 && sum_xy.is_finite() {
+        if sum_xx.is_finite() && sum_xx > 1e-24 && sum_xy.is_finite() {
             let raw_k = sum_xy / sum_xx;
             if raw_k.is_finite() && (raw_k - 1.0).abs() > 1e-15 {
                 let raw_res = samples
@@ -804,7 +804,7 @@ fn classify_scalar_channel(samples: &[ScalarSample], tol: BatchDiffTolerance) ->
             sxx += dx * dx;
             sxy += dx * dy;
         }
-        if sxx > 1e-24 && sxy.is_finite() {
+        if sxx.is_finite() && sxx > 1e-24 && sxy.is_finite() {
             let raw_k = sxy / sxx;
             let raw_b = mean_y - raw_k * mean_x;
             if raw_k.is_finite() && raw_b.is_finite() {
@@ -1000,21 +1000,26 @@ fn detect_pure_tick_header_offset(
         || !series.event_diffs.is_empty()
         || !series.missing_keys.is_empty()
         || !series.extra_keys.is_empty()
+        || !series.non_finite_fields.is_empty()
+        || !series.metadata_mismatches.is_empty()
     {
         return None;
     }
 
-    let first_delta = (actual.frames[0].tick as i64).checked_sub(expected.frames[0].tick as i64)?;
-    if first_delta == 0 {
+    let first_delta_i128 = i128::from(actual.frames[0].tick) - i128::from(expected.frames[0].tick);
+    if first_delta_i128 == 0
+        || first_delta_i128 <= i128::from(i64::MIN)
+        || first_delta_i128 > i128::from(i64::MAX)
+    {
         return None;
     }
     for (exp, act) in expected.frames.iter().zip(actual.frames.iter()) {
-        let delta = (act.tick as i64).checked_sub(exp.tick as i64)?;
-        if delta != first_delta {
+        let delta_i128 = i128::from(act.tick) - i128::from(exp.tick);
+        if delta_i128 != first_delta_i128 {
             return None;
         }
     }
-    Some(first_delta)
+    Some(first_delta_i128 as i64)
 }
 
 /// Searches `lag ∈ -8..=8` (`lag != 0`) for exact frame-index alignment.
@@ -1585,14 +1590,15 @@ fn apply_shift_trace_ticks(trace: &mut OracleTrace, lag_frames: i64) {
     let mut shifted = Vec::with_capacity(len);
 
     for (idx, &tick) in orig_ticks.iter().enumerate() {
-        let src_i = idx as i64 + lag_frames;
-        if src_i >= 0 && (src_i as usize) < len {
+        let src_i = (idx as i128) + i128::from(lag_frames);
+        let len_i128 = len as i128;
+        if src_i >= 0 && src_i < len_i128 {
             let mut frame = orig_frames[src_i as usize].clone();
             frame.tick = tick;
             shifted.push(frame);
-        } else if src_i >= len as i64 {
+        } else if src_i >= len_i128 {
             // Extrapolate forward from the last two available frames.
-            let steps = src_i - (len as i64 - 1);
+            let steps = (src_i - (len_i128 - 1)).clamp(0, i128::from(i64::MAX)) as i64;
             let last = &orig_frames[len - 1];
             let prev = if len >= 2 {
                 &orig_frames[len - 2]
@@ -1602,7 +1608,7 @@ fn apply_shift_trace_ticks(trace: &mut OracleTrace, lag_frames: i64) {
             shifted.push(extrapolate_frame(last, prev, steps, tick));
         } else {
             // Extrapolate backward from the first two available frames.
-            let steps = -src_i;
+            let steps = (-src_i).clamp(0, i128::from(i64::MAX)) as i64;
             let first = &orig_frames[0];
             let second = if len >= 2 { &orig_frames[1] } else { first };
             shifted.push(extrapolate_frame(first, second, steps, tick));
@@ -1937,7 +1943,10 @@ fn clamp_param(name: &str, value: f64, bounds: &BTreeMap<String, (f64, f64)>) ->
 }
 
 fn extract_residuals(expected: &OracleTrace, actual: &OracleTrace) -> Option<(Vec<f64>, f64, f64)> {
-    let common_len = expected.frames.len().min(actual.frames.len());
+    if expected.frames.len() != actual.frames.len() {
+        return None;
+    }
+    let common_len = expected.frames.len();
     let mut residuals = Vec::new();
     let mut max_abs = 0.0_f64;
     let mut sum_sq = 0.0_f64;
@@ -2215,7 +2224,7 @@ pub fn auto_repair_harness_params<H: RepairableTraceHarness>(
                         {
                             let cand_loss: f64 =
                                 0.5 * cand_res.iter().map(|r| r * r).sum::<f64>();
-                            if cand_loss.is_finite() && cand_loss < current_loss {
+                            if cand_res.len() == m && cand_loss.is_finite() && cand_loss < current_loss {
                                 current_params = cand_params;
                                 current_residuals = cand_res;
                                 current_max_delta = cand_max;
@@ -2255,6 +2264,9 @@ pub fn auto_repair_harness_params<H: RepairableTraceHarness>(
                             {
                                 let cand_loss: f64 =
                                     0.5 * cand_res.iter().map(|r| r * r).sum::<f64>();
+                                if cand_res.len() != m || !cand_loss.is_finite() {
+                                    continue;
+                                }
                                 let better = match &best_local {
                                     None => cand_loss < current_loss,
                                     Some((best_loss, ..)) => cand_loss < *best_loss,
