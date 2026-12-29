@@ -52,6 +52,18 @@ impl City {
         if part == "vegetation" {
             return crate::vegetation::cached(&self.dir, self.trail, self.key, layout, make);
         }
+        self.district_checked(part, layout, &|| Ok(()), || Ok(make()))
+            .expect("unconditional district build")
+    }
+
+    pub(super) fn district_checked(
+        &self,
+        part: &str,
+        layout: &Layout,
+        active: &super::CheckActive<'_>,
+        make: impl FnOnce() -> Result<Content, String>,
+    ) -> Result<Content, String> {
+        active()?;
         let district = match (self.trail, part) {
             (true, "town") => "trail-town",
             (true, "harbour") => "trail-harbour",
@@ -77,20 +89,23 @@ impl City {
             } else {
                 None
             };
-            let found = read(&self.dir, district, recipe)?;
-            if let Some(volumes) = volumes {
-                layout.harbor_volumes.set((recipe, volumes)).ok()?;
-            }
-            Some(found)
+            Some((read(&self.dir, district, recipe)?, volumes))
         };
-        if let Some(found) = restore() {
-            crate::load_log::note(&format!(
-                "[city] {district} restored ({} opaque triangles)",
-                found.opaque.triangle_count()
-            ));
-            return found;
+        if let Some((found, volumes)) = restore() {
+            active()?;
+            if volumes.is_none_or(|v| layout.harbor_volumes.set((recipe, v)).is_ok()) {
+                crate::load_log::note(&format!(
+                    "[city] {district} restored ({} opaque triangles)",
+                    found.opaque.triangle_count()
+                ));
+                return Ok(found);
+            }
         }
-        let made = make();
+        active()?;
+        let made = make()?;
+        // Once we begin to publish, finish the complete set of buffers.
+        // A stopped builder never supplies an empty replacement district.
+        active()?;
         let keep = || {
             let mut bytes = 0;
             if part == "harbour" {
@@ -110,7 +125,7 @@ impl City {
             Ok(n) => crate::load_log::note(&format!("[city] {district} cooked ({n} bytes)")),
             Err(e) => crate::load_log::note(&format!("[city] {district} not kept: {e}")),
         }
-        made
+        Ok(made)
     }
 
     fn recipe(&self, part: &str, layout: &Layout) -> u64 {
@@ -436,6 +451,48 @@ mod tests {
                 swim: Vec::new(),
             }],
         }
+    }
+
+    #[test]
+    fn cancelled_district_keeps_the_previous_complete_cache_entry() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+        let tmp = std::env::temp_dir().join(format!(
+            "island-city-stop-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir(&tmp).unwrap();
+        let lay = Layout::with_grid(16, 8, 1.0);
+        let city = City {
+            dir: tmp.clone(),
+            key: 18,
+            trail: true,
+        };
+        write(&tmp, "trail-town", 17, &fixture()).unwrap();
+        let stopped = AtomicBool::new(false);
+        let active = || {
+            if stopped.load(Relaxed) {
+                Err("closed".to_owned())
+            } else {
+                Ok(())
+            }
+        };
+        // An unfinished batch and a finished mesh just before publication
+        // must both leave the old, still usable recipe alone.
+        for finished in [false, true] {
+            let result = city.district_checked("town", &lay, &active, || {
+                if !finished {
+                    return Err("closed".to_owned());
+                }
+                stopped.store(true, Relaxed);
+                Ok(fixture())
+            });
+            assert_eq!(result.err().as_deref(), Some("closed"));
+            assert!(read(&tmp, "trail-town", 18).is_none());
+            assert!(read(&tmp, "trail-town", 17).is_some());
+        }
+        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]

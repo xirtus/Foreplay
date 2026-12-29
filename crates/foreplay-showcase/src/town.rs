@@ -11,6 +11,7 @@
 //! lanterns are instanced.
 
 use crate::layout::Layout;
+use crate::scene::CheckActive;
 use rayon::prelude::*;
 use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Paint, Rng};
 use crate::townlife::{Anchor, Kind};
@@ -1231,7 +1232,7 @@ const GATE_CUT: f32 = 4.7;
 
 /// The wall round the town: bays of about seven metres from tower to tower, a gatehouse where a
 /// road comes in. The ground inside and outside sets the height of every part.
-fn build_wall(m: &mut Mesh, lay: &Layout, plan: &TownPlan) {
+fn build_wall(m: &mut Mesh, lay: &Layout, plan: &TownPlan, active: &CheckActive<'_>) -> Result<(), String> {
     let t = &lay.town;
     let p2 = v2(t.plaza);
     let line = Street::new(t.wall.iter().map(|p| v2(*p)).collect(), 0.0, true);
@@ -1330,12 +1331,12 @@ fn build_wall(m: &mut Mesh, lay: &Layout, plan: &TownPlan) {
         sections.push(("town.gate", own.to_vec(), Vec3::new(g.x, y, g.y), dir.x.atan2(dir.y)));
     }
     let mut water = Mesh::new();
-    for group in sections.chunks(COOK_BATCH) {
-        let ready: Vec<_> = group.par_iter().map(|(role, own, _, _)| crate::riviera::fresh(role, own)).collect();
-        for (part, (_, own, at, yaw)) in ready.into_iter().zip(group) {
+    cook_batches(&sections, active,
+        |(role, own, _, _)| crate::riviera::fresh(role, own),
+        |(_, own, at, yaw), part| {
             crate::riviera::place_prepared(m, &mut water, &part, own, *at, *yaw);
-        }
-    }
+        },
+    )
 }
 
 // ============================================================================
@@ -1386,9 +1387,28 @@ fn street_lamps(lay: &Layout, plan: &TownPlan) -> Vec<Instance> {
 // Entry point
 // ============================================================================
 
-// Bound simultaneous house models, lighting scratch and finished meshes.
+// Bound simultaneous house and wall models, lighting scratch and finished meshes.
 // Rayon shares workers with the inner bakes rather than starting a pool per lot.
 const COOK_BATCH: usize = 6;
+
+fn cook_batches<T: Sync, B: Send>(
+    items: &[T],
+    active: &CheckActive<'_>,
+    cook: impl Fn(&T) -> B + Sync,
+    mut place: impl FnMut(&T, B),
+) -> Result<(), String> {
+    for group in items.chunks(COOK_BATCH) {
+        active()?;
+        // Skip queued work on close. Collect in input order and join every
+        // in-flight bake before placing any geometry or returning an error.
+        let made: Vec<_> = group.par_iter().map(|item| active().map(|()| cook(item))).collect();
+        active()?;
+        for (item, result) in group.iter().zip(made) {
+            place(item, result?);
+        }
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 struct Houses {
@@ -1399,46 +1419,54 @@ struct Houses {
 }
 
 impl Houses {
-    fn build(lay: &Layout, plan: &TownPlan, lots: &[HLot]) -> Self {
+    fn build(lay: &Layout, plan: &TownPlan, lots: &[HLot], active: &CheckActive<'_>) -> Result<Self, String> {
         let mut out = Self::default();
-        for group in lots.chunks(COOK_BATCH) {
-            let made: Vec<_> = group.par_iter().map(|lot| {
-                let mut house = Self::default();
-                let mut sink = HouseSink { m: &mut house.mesh, lanterns: &mut house.lanterns, life: &mut house.life };
-                house.roofs = crate::rooftile::collect(|| build_house(&mut sink, lay, plan, lot)).1;
-                house
-            }).collect();
-            for h in made {
-                // Positions and normals are already in world space. Only
-                // indices change. Preserve the order for tiles and town life.
-                let base = out.mesh.vertices.len() as u32;
-                out.mesh.vertices.extend(h.mesh.vertices);
-                out.mesh.indices.extend(h.mesh.indices.into_iter().map(|i| i + base));
-                out.life.extend(h.life);
-                out.lanterns.extend(h.lanterns);
-                out.roofs.extend(h.roofs);
-            }
-        }
-        out
+        cook_batches(lots, active, |lot| {
+            let mut house = Self::default();
+            let mut sink = HouseSink { m: &mut house.mesh, lanterns: &mut house.lanterns, life: &mut house.life };
+            house.roofs = crate::rooftile::collect(|| build_house(&mut sink, lay, plan, lot)).1;
+            house
+        }, |_, h| {
+            // Positions and normals are already in world space. Only
+            // indices change. Preserve the order for tiles and town life.
+            let base = out.mesh.vertices.len() as u32;
+            out.mesh.vertices.extend(h.mesh.vertices);
+            out.mesh.indices.extend(h.mesh.indices.into_iter().map(|i| i + base));
+            out.life.extend(h.life);
+            out.lanterns.extend(h.lanterns);
+            out.roofs.extend(h.roofs);
+        })?;
+        Ok(out)
     }
 }
 
 pub fn build(lay: &Layout) -> Content {
+    build_checked(lay, &|| Ok(())).expect("unconditional town build")
+}
+
+pub(crate) fn build_checked(lay: &Layout, active: &CheckActive<'_>) -> Result<Content, String> {
+    active()?;
     let plan = plan_town(lay);
-    let Houses { mesh, lanterns, mut life, mut roofs } = Houses::build(lay, &plan, &plan.lots);
+    let Houses { mesh, lanterns, mut life, mut roofs } = Houses::build(lay, &plan, &plan.lots, active)?;
+    active()?;
     let mut c = Content { opaque: mesh, ..Default::default() };
     let ((), church) = crate::rooftile::collect(|| build_church(&mut c, lay));
     roofs.extend(church);
+    active()?;
     c.instanced.extend(crate::rooftile::tile_sets(&roofs));
+    active()?;
     build_plaza(&mut c, lay, &mut life);
-    build_wall(&mut c.opaque, lay, &plan);
+    active()?;
+    build_wall(&mut c.opaque, lay, &plan, active)?;
+    active()?;
     let lamps = street_lamps(lay, &plan);
     c.instanced.push(InstancedSet { name: "town_street_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true, ..InstancedSet::default() });
     c.instanced.push(InstancedSet { name: "town_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false, ..InstancedSet::default() });
     courtyards(lay, &plan, &mut life);
+    active()?;
     let sets = crate::townlife::populate(&life, &mut c.opaque);
     c.instanced.extend(sets);
-    c
+    Ok(c)
 }
 
 /// The chapel of a role with its door towards `fwd`, on level ground over the highest point of its
@@ -1486,6 +1514,11 @@ pub struct District {
 
 /// Build houses on given lots (lanes keep the exposure / laundry logic honest).
 pub fn build_district(lay: &Layout, lots: &[DistrictLot], lanes: &[(Vec<Vec2>, f32)]) -> District {
+    build_district_checked(lay, lots, lanes, &|| Ok(())).expect("unconditional district build")
+}
+
+pub(crate) fn build_district_checked(lay: &Layout, lots: &[DistrictLot], lanes: &[(Vec<Vec2>, f32)], active: &CheckActive<'_>) -> Result<District, String> {
+    active()?;
     let mut lo = Vec2::splat(f32::MAX);
     let mut hi = Vec2::splat(f32::MIN);
     for l in lots {
@@ -1509,9 +1542,11 @@ pub fn build_district(lay: &Layout, lots: &[DistrictLot], lanes: &[(Vec<Vec2>, f
         grid.stamp(l.c, l.fwd, l.w, l.d, l.id, true);
     }
     let plan = TownPlan { lots: hlots, grid, streets: Vec::new(), gates: Vec::new(), wall_r: Vec::new() };
-    let Houses { mesh, lanterns, life, roofs } = Houses::build(lay, &plan, &plan.lots);
+    let Houses { mesh, lanterns, life, roofs } = Houses::build(lay, &plan, &plan.lots, active)?;
+    active()?;
     let mut c = Content { opaque: mesh, ..Default::default() };
     c.instanced.extend(crate::rooftile::tile_sets(&roofs));
+    active()?;
     if !lanterns.is_empty() {
         c.instanced.push(InstancedSet { name: "district_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false, ..InstancedSet::default() });
     }
@@ -1532,7 +1567,7 @@ pub fn build_district(lay: &Layout, lots: &[DistrictLot], lanes: &[(Vec<Vec2>, f
             (pts, gmin - 0.45)
         })
         .collect();
-    District { content: c, life, foundations }
+    Ok(District { content: c, life, foundations })
 }
 
 /// Olive trees in the larger open spots between houses (courtyards, little
@@ -1644,13 +1679,26 @@ mod tests {
         C.get_or_init(|| build(lay()))
     }
 
-    /// A front door is where the house itself has it, on ground somebody can stand on.
+    #[test]
+    fn closing_after_one_house_batch_skips_all_later_lots() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        let finished = AtomicUsize::new(0);
+        let active = || {
+            if finished.load(Relaxed) >= COOK_BATCH { Err("closed".to_owned()) } else { Ok(()) }
+        };
+        let result = cook_batches(&[(); COOK_BATCH * 3], &active, |_| {
+            finished.fetch_add(1, Relaxed);
+        }, |_, _| panic!("cancelled batch was placed"));
+        assert_eq!(result.err().as_deref(), Some("closed"));
+        assert_eq!(finished.load(Relaxed), COOK_BATCH);
+    }
+
     #[test]
     fn batched_houses_match_sequential_geometry_roofs_and_dressing() {
         let lay = lay();
         let plan = plan_town(lay);
         let lots = &plan.lots[..COOK_BATCH + 1];
-        let group = Houses::build(lay, &plan, lots);
+        let group = Houses::build(lay, &plan, lots, &|| Ok(())).unwrap();
         let mut direct = Houses::default();
         let mut sink = HouseSink { m: &mut direct.mesh, lanterns: &mut direct.lanterns, life: &mut direct.life };
         direct.roofs = crate::rooftile::collect(|| {
@@ -1666,6 +1714,7 @@ mod tests {
         assert_eq!(format!("{:?}", group.roofs), format!("{:?}", direct.roofs));
     }
 
+    /// A front door is where the house itself has it, on ground somebody can stand on.
     #[test]
     fn front_doors_are_where_the_houses_have_them() {
         let lay = lay();

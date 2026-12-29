@@ -10,6 +10,9 @@ use crate::mesh::{Content, InstancedSet, Mesh, Vertex};
 use std::borrow::Cow;
 use bevy_math::{Vec2, Vec3};
 
+/// Per-launch check shared by the district workers and their queued lots.
+pub(crate) type CheckActive<'a> = dyn Fn() -> Result<(), String> + Sync + 'a;
+
 /// Water surface kinds (stored in `Vertex::mat` of the water mesh).
 pub mod water {
     pub const LAKE: u32 = 101;
@@ -113,58 +116,99 @@ impl Scene {
         Self::assets_checked(level, layout, &|| Ok(())).expect("unconditional scene build")
     }
 
-    pub(crate) fn assets_checked(level: &str, layout: &Layout, active: &dyn Fn() -> Result<(), String>) -> Result<IslandAssets, String> {
-        active()?;
-        let t = std::time::Instant::now();
-        let mut pieces = assembly::Assembly::default();
-        let city = city::City::new(level, layout);
-        crate::light_book::open();
-        // the parts know nothing of each other; plain threads, as some wait for a lock while others
-        // share their work out
-        type Part = fn(&Layout) -> Content;
-        let parts: [(&str, Part); 4] = [("town", crate::town::build), ("harbour", crate::harbor::build_for_scene), ("marine", crate::marine::build), ("vegetation", crate::vegetation::build)];
+    // Separate threads let the house batches share the bake pool while
+    // independent builders wait for their own prototypes and cache reads.
+    fn districts(layout: &Layout, city: Option<&City>, active: &CheckActive<'_>, t: std::time::Instant) -> Result<[Content; 4], String> {
+        enum Part {
+            District(fn(&Layout, &CheckActive<'_>) -> Result<Content, String>),
+            Marine,
+            Vegetation,
+        }
+        let parts = [
+            ("town", Part::District(crate::town::build_checked)),
+            ("harbour", Part::District(crate::harbor::build_for_scene)),
+            ("marine", Part::Marine),
+            ("vegetation", Part::Vegetation),
+        ];
         std::thread::scope(|s| {
             let part = |name: &str| std::thread::Builder::new().name(name.into()).stack_size(8 << 20);
-            let caves = part("caves").spawn_scoped(s, || crate::cave::IslandCave::all(layout)).expect("a thread");
-            let made = parts.map(|(name, make)| {
-                let city = city.as_ref();
+            let caves = part("caves").spawn_scoped(s, || {
+                for &which in crate::cave::Which::all(layout) {
+                    active()?;
+                    crate::cave::IslandCave::get(layout, which);
+                }
+                Ok::<_, String>(())
+            }).expect("a thread");
+            let made = parts.map(|(name, job)| {
                 let run = move || {
-                    let made = match city {
-                        Some(city) if name == "marine" => crate::marine::build_for_scene(layout, Some(city)),
-                        Some(city) => city.content(name, layout, || make(layout)),
-                        None => make(layout),
+                    active()?;
+                    let made = match job {
+                        Part::District(build) => {
+                            let make = || build(layout, active);
+                            match city {
+                                Some(city) => city.district_checked(name, layout, active, make)?,
+                                None => make()?,
+                            }
+                        }
+                        Part::Marine => crate::marine::build_for_scene(layout, city),
+                        Part::Vegetation => {
+                            let make = || crate::vegetation::build(layout);
+                            match city {
+                                Some(city) => city.content(name, layout, make),
+                                None => make(),
+                            }
+                        }
                     };
                     crate::load_log::note(&format!("[scene] {name} {:?}", t.elapsed()));
-                    made
+                    Ok::<_, String>(made)
                 };
                 part(name).spawn_scoped(s, run).expect("a thread")
             });
-            for m in made {
-                pieces.push(m.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
-            }
-            caves.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
-        });
+            // Join every job before propagating any cancellation or releasing
+            // shared lighting. Keep assembly order independent of finish order.
+            let [town, harbour, marine, vegetation] = made.map(|m| m.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+            let caves = caves.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+            caves?;
+            Ok([town?, harbour?, marine?, vegetation?])
+        })
+    }
+
+    pub(crate) fn assets_checked(level: &str, layout: &Layout, active: &CheckActive<'_>) -> Result<IslandAssets, String> {
+        active()?;
+        let t = std::time::Instant::now();
+        let city = city::City::new(level, layout);
+        active()?;
+        crate::light_book::open();
+        let districts = Self::districts(layout, city.as_ref(), active, t);
         crate::riviera::release_unused();
         crate::load_log::note(&format!("[scene] all parts {:?}", t.elapsed()));
         // All district jobs have joined. Release their lighting pages even
         // when we skip the remaining terrain, atlas and rail work.
-        active().inspect_err(|_| crate::light_book::save())?;
+        let built = districts.and_then(|parts| active().map(|()| parts)).inspect_err(|_| crate::light_book::save())?;
+        let mut pieces = assembly::Assembly::default();
+        for content in built {
+            pieces.push(content);
+        }
 
         // Once the district builders have released their prototypes, overlap the independent
         // terrain, rail and atlas passes. Keep the same mesh order whichever finishes first.
-        let ((atlas, roads, inland_water), (cliff, railway)) = crate::workers::both(
+        let (terrain, (cliff, railway)) = crate::workers::both(
             || {
+                active()?;
                 let atlas = crate::vegetation::foliage_atlas();
+                active()?;
                 let mut roads = crate::road::mesh(layout);
+                active()?;
                 roads.append(&crate::road::dirt_mesh(layout), bevy_math::Mat4::IDENTITY);
-                (atlas, roads, build_inland_water(layout))
+                active()?;
+                Ok::<_, String>((atlas, roads, build_inland_water(layout)))
             },
             || crate::workers::both(
-                || layout.cliff.mesh(layout),
+                || active().map(|()| layout.cliff.mesh(layout)),
                 || {
-                    let railway = || crate::railway::build(layout);
+                    let railway = || active().map(|()| crate::railway::build(layout));
                     match &city {
-                        Some(city) => city.content("railway", layout, railway),
+                        Some(city) => city.district_checked("railway", layout, active, railway),
                         None => railway(),
                     }
                 },
@@ -172,6 +216,8 @@ impl Scene {
         );
         crate::light_book::save();
         crate::riviera::release_unused();
+        let (atlas, roads, inland_water) = terrain?;
+        let (cliff, railway) = (cliff?, railway?);
         active()?;
         pieces.solid(cliff);
         pieces.solid(crate::ledge::mesh(&layout.shelves));
@@ -181,6 +227,7 @@ impl Scene {
         }
         pieces.cascade(&layout.cascade.mesh);
         for &which in crate::cave::Which::all(layout) {
+            active()?;
             let cave = crate::cave::IslandCave::get(layout, which);
             pieces.solid(cave.mesh(layout, which));
             pieces.solid(cave.lanterns());
@@ -190,6 +237,7 @@ impl Scene {
         active()?;
         let merging = std::time::Instant::now();
         let content = pieces.finish();
+        active()?;
         crate::load_log::note(&format!("[scene] ordered mesh merge {:?}", merging.elapsed()));
         let inst: usize = content.instanced.iter().map(|s| s.mesh.triangle_count() * s.instances.len()).sum();
         crate::load_log::note(&format!(
@@ -405,6 +453,21 @@ pub fn side_falls(lay: &Layout) -> Vec<crate::layout::Waterfall> {
 mod tests {
     use super::*;
     use crate::mesh::Vertex;
+
+    #[test]
+    fn stopped_scene_joins_every_district_and_cave_job() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        let layout = Layout::with_grid(16, 8, 1.0);
+        let stopped = AtomicUsize::new(0);
+        let active = || {
+            stopped.fetch_add(1, Relaxed);
+            Err("closed".to_owned())
+        };
+        let result = Scene::districts(&layout, None, &active, std::time::Instant::now());
+        assert_eq!(result.err().as_deref(), Some("closed"));
+        assert_eq!(stopped.load(Relaxed), 5);
+        assert!(layout.harbor_volumes.get().is_none());
+    }
 
     /// Built twice, everything is the same to the last bit; else the files that keep what took
     /// long to build are never found again.

@@ -19,6 +19,7 @@ use crate::layout::{coast_s, Layout};
 use crate::layout::{EXT_X, EXT_Z};
 use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Paint, Rng};
 use crate::noise::{lerp, smoothstep};
+use crate::scene::CheckActive;
 use bevy_math::{Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -286,14 +287,22 @@ pub(crate) type Volumes = Vec<(Vec<Vec2>, f32, f32)>;
 
 /// The play world needs the top of each building. Measure it while this exact mesh and its
 /// foundations are in hand, before the scene merges it with town, trees, boats and cave rock.
-pub(crate) fn build_for_scene(lay: &Layout) -> Content {
-    let (content, stats) = build_inner(lay);
+pub(crate) fn build_for_scene(lay: &Layout, active: &CheckActive<'_>) -> Result<Content, String> {
+    let (content, stats) = build_inner_checked(lay, active)?;
+    active()?;
     let volumes = mesh_volumes(lay, &content.opaque, stats.foundations);
-    let _ = lay.harbor_volumes.set((crate::scene::district_key(lay), volumes));
-    content
+    let key = crate::scene::district_key(lay);
+    active()?;
+    let _ = lay.harbor_volumes.set((key, volumes));
+    Ok(content)
 }
 
 fn build_inner(lay: &Layout) -> (Content, Stats) {
+    build_inner_checked(lay, &|| Ok(())).expect("unconditional harbour build")
+}
+
+fn build_inner_checked(lay: &Layout, active: &CheckActive<'_>) -> Result<(Content, Stats), String> {
+    active()?;
     let mut b = B::new();
     let mut occ: Vec<(Vec2, f32)> = Vec::new();
 
@@ -304,13 +313,17 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
         crate::riviera::place_kept(&mut b.m, &mut b.g, "harbour.hospital", c.at, c.yaw);
         occ.extend(c.lot());
     }
-    h.quay(&mut b, lay);
-    h.piers(&mut b, lay, &mut occ);
+    h.quay(&mut b, lay, active)?;
+    h.piers(&mut b, lay, &mut occ, active)?;
+    active()?;
     h.piazza(&mut b, lay, &mut occ);
-    h.village(&mut b, lay, &mut occ);
-    lighthouse(&mut b, lay, light, h.bay);
+    active()?;
+    h.village(&mut b, lay, &mut occ, active)?;
+    active()?;
+    lighthouse(&mut b, lay, light, h.bay, active)?;
     {
-        let gk = crate::greek::build(lay);
+        let gk = crate::greek::build_checked(lay, active)?;
+        active()?;
         b.st.foundations.extend(gk.foundations);
         b.life.extend(gk.life);
         b.m.append(&gk.content.opaque, bevy_math::Mat4::IDENTITY);
@@ -319,16 +332,22 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
     }
 
     for br in &lay.bridges {
+        active()?;
         bridge(&mut b, lay, br.0, br.1, br.2);
     }
+    active()?;
     blast_door(&mut b, lay);
+    active()?;
     lookout(&mut b, lay);
-    spire(&mut b, lay);
+    active()?;
+    spire(&mut b, lay, active)?;
+    active()?;
     surf_beach(&mut b, lay);
 
     let mut c = Content::default();
     let umb = std::mem::take(&mut b.umbrellas);
     for (k, inst) in umb.into_iter().enumerate() {
+        active()?;
         c.instanced.push(InstancedSet {
             name: format!("beach_umbrella_{k}"),
             mesh: umbrella_proto(k as u32),
@@ -337,13 +356,14 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
             ..InstancedSet::default()
         });
     }
+    active()?;
     let sets = crate::townlife::populate(&b.life, &mut b.m);
     c.instanced.extend(sets);
     c.instanced.extend(std::mem::take(&mut b.extra));
     let stats = std::mem::take(&mut b.st);
     c.opaque = b.m;
     c.glass = b.g;
-    (c, stats)
+    Ok((c, stats))
 }
 
 // ============================================================================
@@ -579,7 +599,7 @@ impl Harbour {
         out
     }
 
-    fn quay(&self, b: &mut B, lay: &Layout) {
+    fn quay(&self, b: &mut B, lay: &Layout, active: &CheckActive<'_>) -> Result<(), String> {
         let mut rng = Rng::new(0xB0A2D);
         let y = self.deck_y;
         let p3 = |q: Vec2, yy: f32| Vec3::new(q.x, yy, q.y);
@@ -590,6 +610,7 @@ impl Harbour {
         let (_, n0) = self.bow(0.0);
         let right = (self.bw[1] - self.bw[0]).dot(Vec2::new(n0.y, -n0.x)) > 0.0;
         for (k, (from, long, role)) in bays.iter().enumerate() {
+            active()?;
             let bed = (0..=4).map(|i| { let (c, nn) = self.bow(from + long * i as f32 / 4.0); let q = c + nn * (BW_HALF + 0.6); lay.h(q.x, q.y).min(-0.4) - 0.4 }).fold(f32::MAX, f32::min);
             let (first, last) = (k == 0, k + 1 == bays.len());
             let (start, finish) = if right { (first, last) } else { (last, first) };
@@ -600,6 +621,7 @@ impl Harbour {
             });
         }
         // cast-iron bollards with mooring ropes and coils
+        active()?;
         let mut s = 4.0;
         while s < self.len() - 2.0 {
             let (p, t, nn) = self.at(s);
@@ -619,6 +641,7 @@ impl Harbour {
             s += 9.0;
         }
         // fishermen's corner: net piles with floats, crates and barrels on the sea half
+        active()?;
         let mut s = 11.0;
         while s < self.len() - 6.0 {
             let (p, t, nn) = self.at(s);
@@ -643,6 +666,7 @@ impl Harbour {
             s += rng.range(17.0, 26.0);
         }
         // lamps and benches on the inner edge of the promenade, benches facing the sea
+        active()?;
         for (s, lamp) in self.furniture() {
             let (p, _, nn) = self.at(s);
             if lamp {
@@ -651,13 +675,15 @@ impl Harbour {
                 bench(b, p3(p - nn * (inner - 0.9), y), yaw_of(nn));
             }
         }
+        Ok(())
     }
 
     // ------------------------------------------------------------------ piers
-    fn piers(&self, b: &mut B, lay: &Layout, occ: &mut Vec<(Vec2, f32)>) {
+    fn piers(&self, b: &mut B, lay: &Layout, occ: &mut Vec<(Vec2, f32)>, active: &CheckActive<'_>) -> Result<(), String> {
         let mut rng = Rng::new(0x9123);
         let y = self.deck_y;
         for (pi, (s, dir, z0, len, head)) in self.piers.iter().enumerate() {
+            active()?;
             let f = Fr::new(Vec3::new(s.x, 0.0, s.y), yaw_of(*dir));
             let (yaw, half) = (yaw_of(*dir), if *head { HEAD_HALF } else { PIER_HALF });
             let zd1 = if *head { len - HEAD_DEEP } else { *len };
@@ -696,6 +722,7 @@ impl Harbour {
                 bench(b, f.p(1.6, y, len - 5.2), yaw);
             }
         }
+        Ok(())
     }
 
     // ------------------------------------------------------------------ piazza
@@ -785,7 +812,7 @@ impl Harbour {
     /// Harbour-front houses: an arcaded, cafe-lined row right behind the
     /// promenade, a second row behind the first lane, a third further up and
     /// a ring of houses round the square. Built by `town::build_district`.
-    fn village(&self, b: &mut B, lay: &Layout, occ: &mut Vec<(Vec2, f32)>) {
+    fn village(&self, b: &mut B, lay: &Layout, occ: &mut Vec<(Vec2, f32)>, active: &CheckActive<'_>) -> Result<(), String> {
         use crate::town::{DistrictLot, HouseVariant};
         let mut rng = Rng::new(0xF15A);
         let plaza = v2(self.plaza);
@@ -883,7 +910,8 @@ impl Harbour {
             }
         }
         lanes.push((vec![plaza, mid], 2.5));
-        let dist = crate::town::build_district(lay, &lots, &lanes);
+        let dist = crate::town::build_district_checked(lay, &lots, &lanes, active)?;
+        active()?;
         b.st.houses = lots.len();
         b.st.foundations.extend(dist.foundations);
         b.life.extend(dist.life);
@@ -893,6 +921,7 @@ impl Harbour {
         for l in &lots {
             occ.push((l.c, 0.5 * l.w.max(l.d)));
         }
+        Ok(())
     }
 }
 
@@ -934,7 +963,7 @@ pub fn lighthouse_at(lay: &Layout) -> Vec3 {
     Vec3::new(p.x, lay.h(p.x, p.y), p.y)
 }
 
-fn lighthouse(b: &mut B, lay: &Layout, p: Vec2, bay: Vec2) {
+fn lighthouse(b: &mut B, lay: &Layout, p: Vec2, bay: Vec2, active: &CheckActive<'_>) -> Result<(), String> {
     let mut lo = f32::MAX;
     let mut hi = f32::MIN;
     for k in 0..12 {
@@ -954,7 +983,7 @@ fn lighthouse(b: &mut B, lay: &Layout, p: Vec2, bay: Vec2) {
     if coast_s(cpos.x, cpos.y) > 0.005 {
         use crate::town::{DistrictLot, HouseVariant};
         let lot = DistrictLot { c: cpos, fwd: to_bay, w: 6.6, d: 6.4, floors: 1, seed: 0x1167, var: HouseVariant::Harbour };
-        let cottage = crate::town::build_district(lay, &[lot], &[]);
+        let cottage = crate::town::build_district_checked(lay, &[lot], &[], active)?;
         b.st.foundations.extend(cottage.foundations);
         b.life.extend(cottage.life);
         b.m.append(&cottage.content.opaque, bevy_math::Mat4::IDENTITY);
@@ -962,6 +991,7 @@ fn lighthouse(b: &mut B, lay: &Layout, p: Vec2, bay: Vec2) {
         b.extra.extend(cottage.content.instanced);
     }
     b.gy = f32::NEG_INFINITY;
+    Ok(())
 }
 
 // ============================================================================
@@ -1049,7 +1079,7 @@ fn lookout(b: &mut B, lay: &Layout) {
 // ============================================================================
 
 /// Its pipes stand on a plinth of 3.5 m; `play::world` holds people off it.
-fn spire(b: &mut B, lay: &Layout) {
+fn spire(b: &mut B, lay: &Layout, active: &CheckActive<'_>) -> Result<(), String> {
     let c = v2(lay.spire);
     let ring = |r: f32| (0..12).map(move |k| c + Vec2::from_angle(k as f32 * TAU / 12.0) * r);
     let (lo, hi) = ring(3.6).map(|p| lay.h(p.x, p.y)).fold((f32::MAX, f32::MIN), |a, h| (a.0.min(h), a.1.max(h)));
@@ -1060,12 +1090,13 @@ fn spire(b: &mut B, lay: &Layout) {
     use crate::town::{DistrictLot, HouseVariant};
     let fwd = Vec2::new(0.4f32.sin(), 0.4f32.cos());
     let lot = DistrictLot { c: c + fwd * 9.6, fwd, w: 5.6, d: 5.0, floors: 1, seed: 0x3E47, var: HouseVariant::Harbour };
-    let hut = crate::town::build_district(lay, &[lot], &[]);
+    let hut = crate::town::build_district_checked(lay, &[lot], &[], active)?;
     b.st.foundations.extend(hut.foundations);
     b.life.extend(hut.life);
     b.m.append(&hut.content.opaque, bevy_math::Mat4::IDENTITY);
     b.g.append(&hut.content.glass, bevy_math::Mat4::IDENTITY);
     b.extra.extend(hut.content.instanced);
+    Ok(())
 }
 
 // ============================================================================

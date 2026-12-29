@@ -330,31 +330,42 @@ fn parapet(m: &mut Mesh, lay: &Layout, plan: &Plan) {
 
 /// Build the village.
 pub fn build(lay: &Layout) -> Greek {
+    build_checked(lay, &|| Ok(())).expect("unconditional village build")
+}
+
+pub(crate) fn build_checked(lay: &Layout, active: &crate::scene::CheckActive<'_>) -> Result<Greek, String> {
+    active()?;
     let plan = plan();
     let lots = lots(lay, &plan);
-    let mut dist = crate::town::build_district(lay, &lots, &plan.lanes);
+    let mut dist = crate::town::build_district_checked(lay, &lots, &plan.lanes, active)?;
     let m = &mut dist.content.opaque;
     let mut foundations = std::mem::take(&mut dist.foundations);
     let mut life = std::mem::take(&mut dist.life);
     for (k, (pts, hw)) in plan.lanes.iter().enumerate() {
+        active()?;
         stepped_lane(m, lay, pts, *hw, 0.05 + 0.012 * k as f32, plan.square);
     }
     // the square, a little higher than the lanes
+    active()?;
     let (sq, sr) = plan.square;
     crate::riviera::bend(m, "white.square", &[("radius", sr + 0.3)], lay.h(sq.x, sq.y) - 0.2, |p| {
         let (x, z) = (sq.x + p.x, sq.y + p.z);
         let y = lay.h(x, z) + 0.14 + p.y;
         (Vec3::new(x, y, z), 0.0)
     });
+    active()?;
     let (cc, cf) = plan.church;
     foundations.push(crate::town::chapel(m, lay, cc, cf, "white.chapel"));
     for (k, (p, face)) in plan.windmills.iter().enumerate() {
+        active()?;
         foundations.push(windmill(m, lay, *p, *face, 0x3111 + k as u64));
     }
+    active()?;
     taverna(m, lay, &plan, &mut life);
+    active()?;
     parapet(m, lay, &plan);
     let _ = PI;
-    Greek { content: dist.content, life, foundations }
+    Ok(Greek { content: dist.content, life, foundations })
 }
 
 #[cfg(test)]
