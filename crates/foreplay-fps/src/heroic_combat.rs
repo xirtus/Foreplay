@@ -22,6 +22,10 @@ use serde::{Deserialize, Serialize};
 use crate::FpsError;
 use crate::ballistics::{BallisticObstacle, BallisticTarget, HitZone, SurfaceMaterial};
 use crate::feedback::{HitFeedbackEvent, HitFeedbackKind};
+use crate::finite_math::{
+    Fnv1a64, safe_clamp_f32, safe_dt, safe_normalize_vec3, sanitize_f32, sanitize_knob_f64,
+    sanitize_vec3,
+};
 use crate::weapon::HeatStatus;
 
 /// Serde adapter for `Option<Vec3>` (workspace `bevy_math` omits `serialize` feature).
@@ -161,13 +165,14 @@ impl BeamFireInput {
         interocular_separation: f32,
         firing: bool,
     ) -> Self {
-        let right = right_axis.normalize_or_zero();
-        let half_sep = interocular_separation.max(0.0) * 0.5;
+        let center = sanitize_vec3(eye_center, Vec3::ZERO);
+        let right = safe_normalize_vec3(right_axis, Vec3::X);
+        let half_sep = sanitize_f32(interocular_separation, 0.0).max(0.0) * 0.5;
         Self {
-            left_origin: eye_center - right * half_sep,
-            right_origin: eye_center + right * half_sep,
-            aim_origin: eye_center,
-            aim_dir: aim_dir.normalize_or_zero(),
+            left_origin: center - right * half_sep,
+            right_origin: center + right * half_sep,
+            aim_origin: center,
+            aim_dir: safe_normalize_vec3(aim_dir, Vec3::ZERO),
             firing,
             active_vent: false,
             locked_target_point: None,
@@ -310,23 +315,23 @@ impl ContinuousBeamWeapon {
     /// Linear range falloff multiplier in `[min_range_damage_scale, 1.0]` for `distance` in `[0, max_range)`.
     #[must_use]
     pub fn range_falloff_scale(&self, distance: f32) -> f32 {
-        let max_range = self.config.max_range.max(0.0);
-        if max_range <= 1e-6 || distance >= max_range {
+        let max_range = sanitize_f32(self.config.max_range, 0.0).max(0.0);
+        if !distance.is_finite() || distance < 0.0 || max_range <= 1e-6 || distance >= max_range {
             return 0.0;
         }
-        let start = self.config.falloff_start_range.clamp(0.0, max_range);
+        let start = safe_clamp_f32(self.config.falloff_start_range, 0.0, max_range, 0.0);
         if distance <= start || max_range - start <= 1e-6 {
             return 1.0;
         }
-        let t = ((distance - start) / (max_range - start)).clamp(0.0, 1.0);
-        let floor = self.config.min_range_damage_scale.clamp(0.0, 1.0);
+        let t = safe_clamp_f32((distance - start) / (max_range - start), 0.0, 1.0, 1.0);
+        let floor = safe_clamp_f32(self.config.min_range_damage_scale, 0.0, 1.0, 0.0);
         1.0 + (floor - 1.0) * t
     }
 
     /// Continuous damage-per-second at `distance` before bounce attenuation and hitzone multipliers.
     #[must_use]
     pub fn effective_dps_at_distance(&self, distance: f32) -> f32 {
-        self.config.base_dps.max(0.0) * self.range_falloff_scale(distance)
+        sanitize_f32(self.config.base_dps, 0.0).max(0.0) * self.range_falloff_scale(distance)
     }
 
     /// Advances thermal state, traces dual converging beams and mirror bounces, and applies continuous DPS.
@@ -338,7 +343,11 @@ impl ContinuousBeamWeapon {
         obstacles: &[BallisticObstacle],
         targets: &mut [BallisticTarget],
     ) -> BeamTickReport {
-        let dt = dt.max(0.0);
+        self.heat = safe_clamp_f32(self.heat, 0.0, 1.0, 0.0);
+        self.current_aim_dir = self.current_aim_dir.filter(|v| v.is_finite());
+        self.current_focal_point = self.current_focal_point.filter(|v| v.is_finite());
+
+        let dt = safe_dt(dt, 10.0);
         if dt <= 0.0 {
             return BeamTickReport {
                 is_firing: false,
@@ -360,14 +369,13 @@ impl ContinuousBeamWeapon {
         if self.overheat_locked || input.active_vent || !input.firing {
             let is_venting = input.active_vent && self.heat > 0.0;
             let cool_rate = if input.active_vent {
-                self.config.active_vent_cool_per_second.max(0.0)
+                sanitize_f32(self.config.active_vent_cool_per_second, 0.60).max(0.0)
             } else {
-                self.config.passive_cool_per_second.max(0.0)
+                sanitize_f32(self.config.passive_cool_per_second, 0.18).max(0.0)
             };
-            self.heat = (self.heat - cool_rate * dt).max(0.0);
-            if self.overheat_locked
-                && self.heat <= self.config.overheat_recovery_threshold.clamp(0.0, 0.95)
-            {
+            self.heat = safe_clamp_f32(self.heat - cool_rate * dt, 0.0, 1.0, 0.0);
+            let recovery = safe_clamp_f32(self.config.overheat_recovery_threshold, 0.0, 0.95, 0.25);
+            if self.overheat_locked && self.heat <= recovery {
                 self.overheat_locked = false;
             }
             self.update_heat_status();
@@ -390,12 +398,17 @@ impl ContinuousBeamWeapon {
             };
         }
 
-        let raw_dir = match input.locked_target_point {
-            Some(target_pt) => target_pt - input.aim_origin,
+        let aim_origin = sanitize_vec3(input.aim_origin, Vec3::ZERO);
+        let left_origin = sanitize_vec3(input.left_origin, aim_origin);
+        let right_origin = sanitize_vec3(input.right_origin, aim_origin);
+        let max_range = sanitize_f32(self.config.max_range, 0.0).max(0.0);
+
+        let raw_dir = match input.locked_target_point.filter(|p| p.is_finite()) {
+            Some(target_pt) => target_pt - aim_origin,
             None => input.aim_dir,
         };
-        let aim_dir = raw_dir.normalize_or_zero();
-        if aim_dir.length_squared() < 1e-6 || self.config.max_range <= 1e-4 {
+        let aim_dir = safe_normalize_vec3(raw_dir, Vec3::ZERO);
+        if aim_dir.length_squared() < 1e-6 || max_range <= 1e-4 {
             self.is_firing = false;
             self.current_aim_dir = None;
             self.current_focal_point = None;
@@ -416,17 +429,19 @@ impl ContinuousBeamWeapon {
         }
 
         // Accumulate heat; hitting 1.0 triggers overheat lockout for subsequent ticks.
-        self.heat = (self.heat + self.config.heat_per_second.max(0.0) * dt).min(1.0);
+        let heat_rate = sanitize_f32(self.config.heat_per_second, 0.35).max(0.0);
+        self.heat = safe_clamp_f32(self.heat + heat_rate * dt, 0.0, 1.0, 1.0);
         if self.heat >= 1.0 {
             self.overheat_locked = true;
         }
         self.update_heat_status();
 
         // Optional smooth aim-direction convergence (instant on rising trigger edge or speed <= 0).
+        let converge_speed = sanitize_f32(self.config.focal_converge_speed, 0.0).max(0.0);
         let effective_aim_dir = match (self.is_firing, self.current_aim_dir) {
-            (true, Some(prev_dir)) if self.config.focal_converge_speed > 0.0 => {
-                let alpha = (1.0 - (-self.config.focal_converge_speed * dt).exp()).clamp(0.0, 1.0);
-                prev_dir.lerp(aim_dir, alpha).normalize_or(aim_dir)
+            (true, Some(prev_dir)) if converge_speed > 0.0 => {
+                let alpha = safe_clamp_f32(1.0 - (-converge_speed * dt).exp(), 0.0, 1.0, 1.0);
+                safe_normalize_vec3(prev_dir.lerp(aim_dir, alpha), aim_dir)
             }
             _ => aim_dir,
         };
@@ -434,18 +449,21 @@ impl ContinuousBeamWeapon {
         self.current_aim_dir = Some(effective_aim_dir);
 
         // Trace primary + bounce chain along effective_aim_dir.
-        let mut cur_origin = input.aim_origin;
+        let mut cur_origin = aim_origin;
         let mut cur_dir = effective_aim_dir;
-        let mut remaining_range = self.config.max_range;
+        let mut remaining_range = max_range;
         let mut cumulative_dist = 0.0_f32;
         let mut bounce_damage_mult = 1.0_f32;
         let mut bounce_idx = 0_u8;
         let mut ignore_obs: Option<usize> = None;
-        let mut primary_focal_point = input.aim_origin + effective_aim_dir * self.config.max_range;
+        let mut primary_focal_point = aim_origin + effective_aim_dir * max_range;
         let mut primary_obs_hit: Option<usize> = None;
         let mut reflected_segments = Vec::new();
         let mut impacts = Vec::new();
         let mut total_damage_dealt = 0.0_f32;
+        let max_inc_deg = safe_clamp_f32(self.config.mirror_max_incidence_deg, 0.0, 89.9, 75.0);
+        let bounce_retention = safe_clamp_f32(self.config.bounce_damage_retention, 0.0, 1.0, 0.85);
+        let base_dps = sanitize_f32(self.config.base_dps, 0.0).max(0.0);
 
         loop {
             if remaining_range <= 1e-4 {
@@ -498,20 +516,22 @@ impl ContinuousBeamWeapon {
                     }
 
                     let obs = &obstacles[obs_idx];
-                    let mut normal = obs.normal.normalize_or_zero();
+                    let mut normal = safe_normalize_vec3(obs.normal, Vec3::Y);
                     if normal.dot(cur_dir) > 0.0 {
                         normal = -normal;
                     }
-                    let cos_inc = (-cur_dir.dot(normal)).clamp(0.0, 1.0);
+                    let cos_inc = safe_clamp_f32(-cur_dir.dot(normal), 0.0, 1.0, 0.0);
                     let incidence_deg = cos_inc.acos().to_degrees();
 
                     let can_reflect = obs.material == SurfaceMaterial::Metal
                         && bounce_idx < self.config.max_mirror_bounces
-                        && incidence_deg <= self.config.mirror_max_incidence_deg.clamp(0.0, 89.9);
+                        && incidence_deg <= max_inc_deg;
 
                     if can_reflect {
-                        let reflected_dir =
-                            (cur_dir - 2.0 * cur_dir.dot(normal) * normal).normalize_or_zero();
+                        let reflected_dir = safe_normalize_vec3(
+                            cur_dir - 2.0 * cur_dir.dot(normal) * normal,
+                            -cur_dir,
+                        );
                         bounce_idx = bounce_idx.saturating_add(1);
                         impacts.push(BeamImpact::MirrorBounce {
                             bounce_index: bounce_idx,
@@ -524,7 +544,7 @@ impl ContinuousBeamWeapon {
                         cur_dir = reflected_dir;
                         remaining_range = (remaining_range - dist).max(0.0);
                         cumulative_dist += dist;
-                        bounce_damage_mult *= self.config.bounce_damage_retention.clamp(0.0, 1.0);
+                        bounce_damage_mult *= bounce_retention;
                         ignore_obs = Some(obs_idx);
                     } else {
                         impacts.push(BeamImpact::SurfaceStop {
@@ -557,13 +577,13 @@ impl ContinuousBeamWeapon {
                     let total_dist = cumulative_dist + dist;
                     let tgt = &mut targets[tgt_idx];
                     let falloff = self.range_falloff_scale(total_dist);
-                    let dps = self.config.base_dps.max(0.0)
-                        * falloff
-                        * bounce_damage_mult
-                        * tgt.hit_zone.damage_multiplier();
-                    let damage = dps * dt;
-                    let was_alive = tgt.health > 0.0;
-                    tgt.health = (tgt.health - damage).max(0.0);
+                    let dps =
+                        base_dps * falloff * bounce_damage_mult * tgt.hit_zone.damage_multiplier();
+                    let damage = sanitize_f32(dps * dt, 0.0).max(0.0);
+                    let was_alive = tgt.health.is_finite() && tgt.health > 0.0;
+                    if tgt.health.is_finite() {
+                        tgt.health = (tgt.health - damage).max(0.0);
+                    }
                     let killed = was_alive && tgt.health <= 0.0;
                     total_damage_dealt += damage;
 
@@ -603,24 +623,26 @@ impl ContinuousBeamWeapon {
         self.current_focal_point = Some(primary_focal_point);
         let left_seg = trace_emitter_to_focal(
             BeamEmitter::Left,
-            input.left_origin,
+            left_origin,
             primary_focal_point,
             primary_obs_hit,
             obstacles,
         );
         let right_seg = trace_emitter_to_focal(
             BeamEmitter::Right,
-            input.right_origin,
+            right_origin,
             primary_focal_point,
             primary_obs_hit,
             obstacles,
         );
 
-        let left_dir = (primary_focal_point - input.left_origin).normalize_or_zero();
-        let right_dir = (primary_focal_point - input.right_origin).normalize_or_zero();
+        let left_dir = safe_normalize_vec3(primary_focal_point - left_origin, Vec3::ZERO);
+        let right_dir = safe_normalize_vec3(primary_focal_point - right_origin, Vec3::ZERO);
         let convergence_angle_deg =
             if left_dir.length_squared() > 0.5 && right_dir.length_squared() > 0.5 {
-                left_dir.dot(right_dir).clamp(-1.0, 1.0).acos().to_degrees()
+                safe_clamp_f32(left_dir.dot(right_dir), -1.0, 1.0, 1.0)
+                    .acos()
+                    .to_degrees()
             } else {
                 0.0
             };
@@ -639,6 +661,42 @@ impl ContinuousBeamWeapon {
             total_damage_dealt,
             impacts,
         }
+    }
+
+    /// Canonical 64-bit FNV-1a state digest for deterministic rollback & oracle tracing.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_u64(self.owner_id);
+        h.write_f32(self.heat);
+        h.write_u8(match self.heat_status {
+            HeatStatus::Cool => 0,
+            HeatStatus::Warm => 1,
+            HeatStatus::Overheated => 2,
+        });
+        h.write_bool(self.overheat_locked);
+        h.write_bool(self.is_firing);
+        match self.current_aim_dir {
+            Some(v) => {
+                h.write_u8(1);
+                h.write_vec3(v);
+            }
+            None => h.write_u8(0),
+        }
+        match self.current_focal_point {
+            Some(v) => {
+                h.write_u8(1);
+                h.write_vec3(v);
+            }
+            None => h.write_u8(0),
+        }
+        h.write_f32(self.config.base_dps);
+        h.write_f32(self.config.max_range);
+        h.write_f32(self.config.falloff_start_range);
+        h.write_f32(self.config.heat_per_second);
+        h.write_f32(self.config.active_vent_cool_per_second);
+        h.write_f32(self.config.mirror_max_incidence_deg);
+        h.finish()
     }
 
     fn update_heat_status(&mut self) {
@@ -708,19 +766,29 @@ impl ContinuousBeamWeapon {
 
     /// Applies a [`FeelSpecKnob`] override by key, clamping to valid bounds.
     pub fn apply_feel_knob(&mut self, key: &str, value: f64) -> Result<(), FpsError> {
-        let v = value as f32;
         match key {
-            "heroic.beam.base_dps" => self.config.base_dps = v.clamp(5.0, 2000.0),
-            "heroic.beam.max_range" => self.config.max_range = v.clamp(5.0, 1000.0),
-            "heroic.beam.falloff_start_range" => {
-                self.config.falloff_start_range = v.clamp(0.0, 500.0);
+            "heroic.beam.base_dps" => {
+                self.config.base_dps = sanitize_knob_f64(value, 5.0, 2000.0, self.config.base_dps);
             }
-            "heroic.beam.heat_per_second" => self.config.heat_per_second = v.clamp(0.01, 2.0),
+            "heroic.beam.max_range" => {
+                self.config.max_range =
+                    sanitize_knob_f64(value, 5.0, 1000.0, self.config.max_range);
+            }
+            "heroic.beam.falloff_start_range" => {
+                self.config.falloff_start_range =
+                    sanitize_knob_f64(value, 0.0, 500.0, self.config.falloff_start_range);
+            }
+            "heroic.beam.heat_per_second" => {
+                self.config.heat_per_second =
+                    sanitize_knob_f64(value, 0.01, 2.0, self.config.heat_per_second);
+            }
             "heroic.beam.active_vent_cool_per_second" => {
-                self.config.active_vent_cool_per_second = v.clamp(0.05, 3.0);
+                self.config.active_vent_cool_per_second =
+                    sanitize_knob_f64(value, 0.05, 3.0, self.config.active_vent_cool_per_second);
             }
             "heroic.beam.mirror_max_incidence_deg" => {
-                self.config.mirror_max_incidence_deg = v.clamp(5.0, 89.0);
+                self.config.mirror_max_incidence_deg =
+                    sanitize_knob_f64(value, 5.0, 89.0, self.config.mirror_max_incidence_deg);
             }
             other => return Err(FpsError::UnknownFeelKnob(other.to_string())),
         }
@@ -842,17 +910,29 @@ fn intersect_ray_disc(
     max_len: f32,
     obs: &BallisticObstacle,
 ) -> Option<(f32, Vec3)> {
-    let normal = obs.normal.normalize_or_zero();
+    if !origin.is_finite()
+        || !dir.is_finite()
+        || !max_len.is_finite()
+        || !obs.center.is_finite()
+        || !obs.normal.is_finite()
+        || !obs.face_radius.is_finite()
+        || obs.face_radius < 0.0
+    {
+        return None;
+    }
+    let normal = safe_normalize_vec3(obs.normal, Vec3::ZERO);
     let denom = normal.dot(dir);
-    if denom.abs() < 1e-6 {
+    if !denom.is_finite() || denom.abs() < 1e-6 {
         return None;
     }
     let t = (obs.center - origin).dot(normal) / denom;
-    if t < 0.0 || t > max_len {
+    if !t.is_finite() || t < 0.0 || t > max_len {
         return None;
     }
     let hit_pt = origin + dir * t;
-    if (hit_pt - obs.center).length_squared() <= obs.face_radius * obs.face_radius {
+    if hit_pt.is_finite()
+        && (hit_pt - obs.center).length_squared() <= obs.face_radius * obs.face_radius
+    {
         Some((t, hit_pt))
     } else {
         None
@@ -866,11 +946,20 @@ fn intersect_ray_sphere(
     center: Vec3,
     radius: f32,
 ) -> Option<(f32, Vec3)> {
+    if !origin.is_finite()
+        || !dir.is_finite()
+        || !max_len.is_finite()
+        || !center.is_finite()
+        || !radius.is_finite()
+        || radius <= 0.0
+    {
+        return None;
+    }
     let oc = origin - center;
     let b = oc.dot(dir);
     let c = oc.length_squared() - radius * radius;
     let disc = b * b - c;
-    if disc < 0.0 {
+    if !disc.is_finite() || disc < 0.0 {
         return None;
     }
     let sqrt_d = disc.sqrt();
@@ -881,8 +970,9 @@ fn intersect_ray_sphere(
     } else {
         return None;
     };
-    if t <= max_len {
-        Some((t, origin + dir * t))
+    if t.is_finite() && t <= max_len {
+        let pt = origin + dir * t;
+        if pt.is_finite() { Some((t, pt)) } else { None }
     } else {
         None
     }
@@ -971,13 +1061,15 @@ impl MeteorProjectile {
     /// Normalized warning telegraph progress in `0.0..=1.0` (`1.0` at impact).
     #[must_use]
     pub fn telegraph_progress(&self) -> f32 {
-        if self.telegraph_lead_time <= 1e-6 {
-            return if self.time_to_impact <= 0.0 { 1.0 } else { 0.0 };
+        let lead = sanitize_f32(self.telegraph_lead_time, 0.0);
+        let tti = sanitize_f32(self.time_to_impact, lead + 1.0);
+        if lead <= 1e-6 {
+            return if tti <= 0.0 { 1.0 } else { 0.0 };
         }
-        if self.time_to_impact > self.telegraph_lead_time {
+        if tti > lead {
             return 0.0;
         }
-        (1.0 - (self.time_to_impact / self.telegraph_lead_time)).clamp(0.0, 1.0)
+        safe_clamp_f32(1.0 - (tti / lead), 0.0, 1.0, 0.0)
     }
 }
 
@@ -1007,32 +1099,41 @@ pub struct MeteorImpact {
 impl MeteorImpact {
     /// Evaluates radial AoE damage and outward shockwave impulse at `world_point`.
     ///
-    /// Returns `None` if `world_point` lies outside `blast_radius`.
+    /// Returns `None` if `world_point` is non-finite or lies outside `blast_radius`.
     #[must_use]
     pub fn evaluate_aoe(&self, world_point: Vec3) -> Option<MeteorAoeSample> {
-        let radius = self.blast_radius.max(0.0);
+        if !world_point.is_finite() || !self.impact_position.is_finite() {
+            return None;
+        }
+        let radius = sanitize_f32(self.blast_radius, 0.0).max(0.0);
         if radius <= 1e-6 {
             return None;
         }
         let offset = world_point - self.impact_position;
         let distance = offset.length();
-        if distance > radius {
+        if !distance.is_finite() || distance > radius {
             return None;
         }
-        let linear = (1.0 - (distance / radius)).clamp(0.0, 1.0);
-        let falloff = linear.powf(self.falloff_exponent.max(0.01));
+        let linear = safe_clamp_f32(1.0 - (distance / radius), 0.0, 1.0, 0.0);
+        let exp = sanitize_f32(self.falloff_exponent, 1.0).max(0.01);
+        let falloff = safe_clamp_f32(linear.powf(exp), 0.0, 1.0, 0.0);
         let radial_dir = if distance > 1e-5 {
-            offset / distance
+            safe_normalize_vec3(offset, Vec3::Y)
         } else {
             Vec3::Y
         };
-        let impulse_dir =
-            (radial_dir + Vec3::Y * self.vertical_impulse_bias.max(0.0)).normalize_or(Vec3::Y);
+        let vert_bias = sanitize_f32(self.vertical_impulse_bias, 0.0).max(0.0);
+        let impulse_dir = safe_normalize_vec3(radial_dir + Vec3::Y * vert_bias, Vec3::Y);
+        let max_damage = sanitize_f32(self.max_damage, 0.0).max(0.0);
+        let max_impulse = sanitize_f32(self.max_impulse, 0.0).max(0.0);
         Some(MeteorAoeSample {
             distance,
             falloff,
-            damage: self.max_damage.max(0.0) * falloff,
-            impulse: impulse_dir * (self.max_impulse.max(0.0) * falloff),
+            damage: sanitize_f32(max_damage * falloff, 0.0).max(0.0),
+            impulse: sanitize_vec3(
+                impulse_dir * sanitize_f32(max_impulse * falloff, 0.0),
+                Vec3::ZERO,
+            ),
         })
     }
 
@@ -1044,7 +1145,7 @@ impl MeteorImpact {
     ) -> Vec<(u64, MeteorAoeSample, HitFeedbackEvent)> {
         let mut results = Vec::new();
         for tgt in targets.iter_mut() {
-            if tgt.health <= 0.0 {
+            if !tgt.health.is_finite() || tgt.health <= 0.0 || !tgt.center.is_finite() {
                 continue;
             }
             if let Some(sample) = self.evaluate_aoe(tgt.center) {
@@ -1130,32 +1231,38 @@ impl OrbitalMeteorSpawner {
         let id = self.next_meteor_id;
         self.next_meteor_id = self.next_meteor_id.wrapping_add(1);
 
+        let zone_center = sanitize_vec3(self.config.zone_center, Vec3::ZERO);
+        let zone_radius = sanitize_f32(self.config.target_zone_radius, 50.0).max(0.0);
+        let spawn_alt = sanitize_f32(self.config.spawn_altitude, 160.0).max(1.0);
+        let max_lat = sanitize_f32(self.config.max_lateral_offset, 45.0).max(0.0);
+        let meteor_speed = sanitize_f32(self.config.meteor_speed, 90.0);
+
         // Uniform area sampling over the circular target zone.
-        let r = self.config.target_zone_radius.max(0.0) * self.rng.next_f32_unit().sqrt();
+        let r = zone_radius * self.rng.next_f32_unit().sqrt();
         let theta = core::f32::consts::TAU * self.rng.next_f32_unit();
         let target_position = Vec3::new(
-            self.config.zone_center.x + r * theta.cos(),
-            self.config.zone_center.y,
-            self.config.zone_center.z + r * theta.sin(),
+            zone_center.x + r * theta.cos(),
+            zone_center.y,
+            zone_center.z + r * theta.sin(),
         );
 
-        let slant_r = self.config.max_lateral_offset.max(0.0) * self.rng.next_f32_unit().sqrt();
+        let slant_r = max_lat * self.rng.next_f32_unit().sqrt();
         let slant_theta = core::f32::consts::TAU * self.rng.next_f32_unit();
         let spawn_position = Vec3::new(
             target_position.x + slant_r * slant_theta.cos(),
-            self.config.zone_center.y + self.config.spawn_altitude.max(1.0),
+            zone_center.y + spawn_alt,
             target_position.z + slant_r * slant_theta.sin(),
         );
 
         let delta = target_position - spawn_position;
-        let dist = delta.length().max(1e-3);
-        let lead = self.config.warning_telegraph_lead_time.max(0.05);
-        let total_flight_time = if self.config.meteor_speed > 1e-3 {
-            (dist / self.config.meteor_speed).max(lead)
+        let dist = sanitize_f32(delta.length(), spawn_alt).max(1e-3);
+        let lead = sanitize_f32(self.config.warning_telegraph_lead_time, 2.0).max(0.05);
+        let total_flight_time = if meteor_speed > 1e-3 {
+            (dist / meteor_speed).max(lead)
         } else {
             lead
         };
-        let velocity = delta / total_flight_time;
+        let velocity = sanitize_vec3(delta / total_flight_time, Vec3::NEG_Y);
 
         let meteor = MeteorProjectile {
             id,
@@ -1163,15 +1270,15 @@ impl OrbitalMeteorSpawner {
             position: spawn_position,
             velocity,
             target_position,
-            blast_radius: self.config.impact_blast_radius.max(0.1),
+            blast_radius: sanitize_f32(self.config.impact_blast_radius, 15.0).max(0.1),
             total_flight_time,
             time_to_impact: total_flight_time,
             telegraph_lead_time: lead,
             telegraph_emitted: false,
-            max_damage: self.config.max_impact_damage.max(0.0),
-            max_impulse: self.config.max_radial_impulse.max(0.0),
-            vertical_impulse_bias: self.config.vertical_impulse_bias.max(0.0),
-            falloff_exponent: self.config.falloff_exponent.max(0.01),
+            max_damage: sanitize_f32(self.config.max_impact_damage, 120.0).max(0.0),
+            max_impulse: sanitize_f32(self.config.max_radial_impulse, 2400.0).max(0.0),
+            vertical_impulse_bias: sanitize_f32(self.config.vertical_impulse_bias, 0.45).max(0.0),
+            falloff_exponent: sanitize_f32(self.config.falloff_exponent, 1.5).max(0.01),
         };
         self.active_meteors.push(meteor.clone());
         Some(meteor)
@@ -1179,7 +1286,8 @@ impl OrbitalMeteorSpawner {
 
     /// Advances spawn timer and all active meteors by `dt`, returning lifecycle events.
     pub fn step(&mut self, dt: f32) -> Vec<MeteorEvent> {
-        let dt = dt.max(0.0);
+        self.spawn_cooldown_remaining = sanitize_f32(self.spawn_cooldown_remaining, 0.0).max(0.0);
+        let dt = safe_dt(dt, 10.0);
         let mut events = Vec::new();
         if dt <= 0.0 {
             return events;
@@ -1196,14 +1304,20 @@ impl OrbitalMeteorSpawner {
                         time_to_impact: meteor.time_to_impact,
                     });
                 }
-                self.spawn_cooldown_remaining = self.config.spawn_interval_sec.max(0.05);
+                self.spawn_cooldown_remaining =
+                    sanitize_f32(self.config.spawn_interval_sec, 1.5).max(0.05);
             }
         }
 
         let mut remaining = Vec::with_capacity(self.active_meteors.len());
         for mut meteor in self.active_meteors.drain(..) {
-            meteor.time_to_impact -= dt;
-            meteor.position += meteor.velocity * dt;
+            meteor.position = sanitize_vec3(meteor.position, meteor.target_position);
+            meteor.velocity = sanitize_vec3(meteor.velocity, Vec3::ZERO);
+            meteor.time_to_impact = sanitize_f32(meteor.time_to_impact, 0.0) - dt;
+            let next_pos = meteor.position + meteor.velocity * dt;
+            if next_pos.is_finite() {
+                meteor.position = next_pos;
+            }
 
             if !meteor.telegraph_emitted && meteor.time_to_impact <= meteor.telegraph_lead_time {
                 meteor.telegraph_emitted = true;
@@ -1231,6 +1345,34 @@ impl OrbitalMeteorSpawner {
         }
         self.active_meteors = remaining;
         events
+    }
+
+    /// Canonical 64-bit FNV-1a state digest for deterministic rollback & oracle tracing.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_u64(self.rng.state);
+        h.write_u64(self.next_meteor_id);
+        h.write_f32(self.spawn_cooldown_remaining);
+        h.write_bool(self.enabled);
+        h.write_u64(self.active_meteors.len() as u64);
+        for m in &self.active_meteors {
+            h.write_u64(m.id);
+            h.write_vec3(m.spawn_position);
+            h.write_vec3(m.position);
+            h.write_vec3(m.velocity);
+            h.write_vec3(m.target_position);
+            h.write_f32(m.blast_radius);
+            h.write_f32(m.total_flight_time);
+            h.write_f32(m.time_to_impact);
+            h.write_f32(m.telegraph_lead_time);
+            h.write_bool(m.telegraph_emitted);
+        }
+        h.write_f32(self.config.spawn_altitude);
+        h.write_f32(self.config.target_zone_radius);
+        h.write_f32(self.config.impact_blast_radius);
+        h.write_f32(self.config.warning_telegraph_lead_time);
+        h.finish()
     }
 
     /// Exports live-tunable [`FeelSpecKnob`] descriptors for Foreplay's editor & agent API.
@@ -1274,17 +1416,22 @@ impl OrbitalMeteorSpawner {
 
     /// Applies a [`FeelSpecKnob`] override by key, clamping to valid bounds.
     pub fn apply_feel_knob(&mut self, key: &str, value: f64) -> Result<(), FpsError> {
-        let v = value as f32;
         match key {
-            "heroic.meteor.spawn_altitude" => self.config.spawn_altitude = v.clamp(20.0, 1000.0),
+            "heroic.meteor.spawn_altitude" => {
+                self.config.spawn_altitude =
+                    sanitize_knob_f64(value, 20.0, 1000.0, self.config.spawn_altitude);
+            }
             "heroic.meteor.target_zone_radius" => {
-                self.config.target_zone_radius = v.clamp(2.0, 500.0);
+                self.config.target_zone_radius =
+                    sanitize_knob_f64(value, 2.0, 500.0, self.config.target_zone_radius);
             }
             "heroic.meteor.impact_blast_radius" => {
-                self.config.impact_blast_radius = v.clamp(1.0, 100.0);
+                self.config.impact_blast_radius =
+                    sanitize_knob_f64(value, 1.0, 100.0, self.config.impact_blast_radius);
             }
             "heroic.meteor.warning_telegraph_lead_time" => {
-                self.config.warning_telegraph_lead_time = v.clamp(0.2, 10.0);
+                self.config.warning_telegraph_lead_time =
+                    sanitize_knob_f64(value, 0.2, 10.0, self.config.warning_telegraph_lead_time);
             }
             other => return Err(FpsError::UnknownFeelKnob(other.to_string())),
         }
@@ -1409,93 +1556,155 @@ impl SupersonicScreenFx {
     /// Evaluates steady-state normalized targets directly from `input` without mutating state.
     #[must_use]
     pub fn sample_instant(&self, input: SupersonicFxInput) -> SupersonicFxOutput {
+        let mach_ratio = sanitize_f32(input.mach_ratio, 0.0).max(0.0);
         let (target_blur, target_fov, target_chroma) = self.compute_targets(input);
-        let fov_kick_norm = target_fov.clamp(0.0, 1.0);
+        let fov_kick_norm = safe_clamp_f32(target_fov, 0.0, 1.0, 0.0);
+        let max_fov = sanitize_f32(self.config.max_fov_kick_deg, 22.0).max(0.0);
         SupersonicFxOutput {
-            radial_blur_intensity: target_blur.clamp(0.0, 1.0),
+            radial_blur_intensity: safe_clamp_f32(target_blur, 0.0, 1.0, 0.0),
             fov_kick_norm,
-            fov_kick_deg: fov_kick_norm * self.config.max_fov_kick_deg.max(0.0),
-            chromatic_shockwave: target_chroma.clamp(0.0, 1.0),
-            is_supersonic: input.mach_ratio >= 1.0,
+            fov_kick_deg: fov_kick_norm * max_fov,
+            chromatic_shockwave: safe_clamp_f32(target_chroma, 0.0, 1.0, 0.0),
+            is_supersonic: mach_ratio >= 1.0,
         }
     }
 
     /// Advances smooth screen FX filters and sonic-boom shockwave decay by `dt`.
     pub fn step(&mut self, dt: f32, input: SupersonicFxInput) -> SupersonicFxOutput {
-        let dt = dt.max(0.0);
-        let crossed_mach_one = self.prev_mach_ratio < 1.0 && input.mach_ratio >= 1.0;
-        if input.sonic_boom_triggered || crossed_mach_one {
+        self.radial_blur_intensity = safe_clamp_f32(self.radial_blur_intensity, 0.0, 1.0, 0.0);
+        self.fov_kick_norm = safe_clamp_f32(self.fov_kick_norm, 0.0, 1.0, 0.0);
+        self.chromatic_shockwave = safe_clamp_f32(self.chromatic_shockwave, 0.0, 1.0, 0.0);
+        self.shockwave_pulse = safe_clamp_f32(self.shockwave_pulse, 0.0, 1.0, 0.0);
+        self.prev_mach_ratio = sanitize_f32(self.prev_mach_ratio, 0.0).max(0.0);
+
+        let mach_ratio = sanitize_f32(input.mach_ratio, 0.0).max(0.0);
+        let sanitized_input = SupersonicFxInput {
+            mach_ratio,
+            boost_acceleration: sanitize_f32(input.boost_acceleration, 0.0).max(0.0),
+            ..input
+        };
+
+        let dt = safe_dt(dt, 10.0);
+        let crossed_mach_one = self.prev_mach_ratio < 1.0 && mach_ratio >= 1.0;
+        if sanitized_input.sonic_boom_triggered || crossed_mach_one {
             self.shockwave_pulse = 1.0;
         }
-        self.prev_mach_ratio = input.mach_ratio.max(0.0);
+        self.prev_mach_ratio = mach_ratio;
 
-        let (target_blur, target_fov, target_chroma) = self.compute_targets(input);
+        let (target_blur, target_fov, target_chroma) = self.compute_targets(sanitized_input);
 
         if dt > 0.0 {
-            let alpha = if self.config.response_rate <= 0.0 {
+            let response_rate = sanitize_f32(self.config.response_rate, 14.0).max(0.0);
+            let alpha = if response_rate <= 0.0 {
                 1.0
             } else {
-                (1.0 - (-self.config.response_rate * dt).exp()).clamp(0.0, 1.0)
+                safe_clamp_f32(1.0 - (-(response_rate * dt)).exp(), 0.0, 1.0, 1.0)
             };
-            self.radial_blur_intensity = (self.radial_blur_intensity
-                + (target_blur - self.radial_blur_intensity) * alpha)
-                .clamp(0.0, 1.0);
-            self.fov_kick_norm =
-                (self.fov_kick_norm + (target_fov - self.fov_kick_norm) * alpha).clamp(0.0, 1.0);
+            self.radial_blur_intensity = safe_clamp_f32(
+                self.radial_blur_intensity + (target_blur - self.radial_blur_intensity) * alpha,
+                0.0,
+                1.0,
+                0.0,
+            );
+            self.fov_kick_norm = safe_clamp_f32(
+                self.fov_kick_norm + (target_fov - self.fov_kick_norm) * alpha,
+                0.0,
+                1.0,
+                0.0,
+            );
 
-            self.shockwave_pulse = (self.shockwave_pulse
-                * (-self.config.shockwave_decay_rate.max(0.0) * dt).exp())
-            .clamp(0.0, 1.0);
+            let decay_rate = sanitize_f32(self.config.shockwave_decay_rate, 4.5).max(0.0);
+            let decay_factor = if decay_rate > 0.0 {
+                (-(decay_rate * dt)).exp()
+            } else {
+                1.0
+            };
+            self.shockwave_pulse =
+                safe_clamp_f32(self.shockwave_pulse * decay_factor, 0.0, 1.0, 0.0);
 
-            let desired_chroma = target_chroma.max(self.shockwave_pulse).clamp(0.0, 1.0);
-            self.chromatic_shockwave = (self.chromatic_shockwave
-                + (desired_chroma - self.chromatic_shockwave) * alpha)
-                .max(self.shockwave_pulse)
-                .clamp(0.0, 1.0);
+            let desired_chroma =
+                safe_clamp_f32(target_chroma.max(self.shockwave_pulse), 0.0, 1.0, 0.0);
+            self.chromatic_shockwave = safe_clamp_f32(
+                (self.chromatic_shockwave + (desired_chroma - self.chromatic_shockwave) * alpha)
+                    .max(self.shockwave_pulse),
+                0.0,
+                1.0,
+                0.0,
+            );
         }
 
+        let max_fov = sanitize_f32(self.config.max_fov_kick_deg, 22.0).max(0.0);
         SupersonicFxOutput {
             radial_blur_intensity: self.radial_blur_intensity,
             fov_kick_norm: self.fov_kick_norm,
-            fov_kick_deg: self.fov_kick_norm * self.config.max_fov_kick_deg.max(0.0),
+            fov_kick_deg: self.fov_kick_norm * max_fov,
             chromatic_shockwave: self.chromatic_shockwave,
-            is_supersonic: input.mach_ratio >= 1.0,
+            is_supersonic: mach_ratio >= 1.0,
         }
     }
 
     /// Returns `base_fov_deg` plus the current FOV kick in degrees.
     #[must_use]
     pub fn effective_fov_deg(&self, base_fov_deg: f32) -> f32 {
-        base_fov_deg + self.fov_kick_norm * self.config.max_fov_kick_deg.max(0.0)
+        let base = sanitize_f32(base_fov_deg, 90.0);
+        let max_fov = sanitize_f32(self.config.max_fov_kick_deg, 22.0).max(0.0);
+        let norm = safe_clamp_f32(self.fov_kick_norm, 0.0, 1.0, 0.0);
+        base + norm * max_fov
+    }
+
+    /// Canonical 64-bit FNV-1a state digest for deterministic rollback & oracle tracing.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_f32(self.radial_blur_intensity);
+        h.write_f32(self.fov_kick_norm);
+        h.write_f32(self.chromatic_shockwave);
+        h.write_f32(self.shockwave_pulse);
+        h.write_f32(self.prev_mach_ratio);
+        h.write_f32(self.config.mach_fx_start);
+        h.write_f32(self.config.mach_fx_full);
+        h.write_f32(self.config.max_fov_kick_deg);
+        h.write_f32(self.config.shockwave_decay_rate);
+        h.finish()
     }
 
     fn compute_targets(&self, input: SupersonicFxInput) -> (f32, f32, f32) {
-        let mach = input.mach_ratio.max(0.0);
-        let start = self.config.mach_fx_start.max(0.0);
-        let full = self.config.mach_fx_full.max(start + 1e-3);
-        let mach_factor = ((mach - start) / (full - start)).clamp(0.0, 1.0);
+        let mach = sanitize_f32(input.mach_ratio, 0.0).max(0.0);
+        let start = sanitize_f32(self.config.mach_fx_start, 0.35).max(0.0);
+        let full = sanitize_f32(self.config.mach_fx_full, 1.35).max(start + 1e-3);
+        let mach_factor = safe_clamp_f32((mach - start) / (full - start), 0.0, 1.0, 0.0);
 
         let boost_gate = if input.is_boosting { 1.0 } else { 0.35 };
-        let accel_factor = (input.boost_acceleration.max(0.0)
-            / self.config.reference_boost_accel.max(1e-3))
-        .clamp(0.0, 1.0)
-            * boost_gate;
+        let ref_accel = sanitize_f32(self.config.reference_boost_accel, 80.0).max(1e-3);
+        let boost_accel = sanitize_f32(input.boost_acceleration, 0.0).max(0.0);
+        let accel_factor = safe_clamp_f32(boost_accel / ref_accel, 0.0, 1.0, 0.0) * boost_gate;
 
-        let target_blur = (mach_factor * self.config.blur_mach_weight
-            + accel_factor * self.config.blur_accel_weight)
-            .clamp(0.0, 1.0);
-        let target_fov = (mach_factor * self.config.fov_mach_weight
-            + accel_factor * self.config.fov_accel_weight)
-            .clamp(0.0, 1.0);
+        let blur_mw = sanitize_f32(self.config.blur_mach_weight, 0.72).max(0.0);
+        let blur_aw = sanitize_f32(self.config.blur_accel_weight, 0.38).max(0.0);
+        let fov_mw = sanitize_f32(self.config.fov_mach_weight, 0.75).max(0.0);
+        let fov_aw = sanitize_f32(self.config.fov_accel_weight, 0.35).max(0.0);
+        let chr_mw = sanitize_f32(self.config.chromatic_mach_weight, 0.55).max(0.0);
+        let chr_aw = sanitize_f32(self.config.chromatic_accel_weight, 0.30).max(0.0);
+        let transonic_peak = sanitize_f32(self.config.transonic_peak_intensity, 0.35).max(0.0);
+
+        let target_blur = safe_clamp_f32(
+            mach_factor * blur_mw + accel_factor * blur_aw,
+            0.0,
+            1.0,
+            0.0,
+        );
+        let target_fov =
+            safe_clamp_f32(mach_factor * fov_mw + accel_factor * fov_aw, 0.0, 1.0, 0.0);
 
         // Gaussian transonic wave bump peaking at Mach 1.0.
         let transonic_dist = (mach - 1.0) / 0.14;
-        let transonic_bump = (-transonic_dist * transonic_dist).exp()
-            * self.config.transonic_peak_intensity.max(0.0);
-        let target_chroma = (mach_factor * self.config.chromatic_mach_weight
-            + accel_factor * self.config.chromatic_accel_weight
-            + transonic_bump)
-            .clamp(0.0, 1.0);
+        let transonic_bump = (-transonic_dist * transonic_dist).exp() * transonic_peak;
+        let target_chroma = safe_clamp_f32(
+            mach_factor * chr_mw + accel_factor * chr_aw + transonic_bump,
+            0.0,
+            1.0,
+            0.0,
+        );
 
         (target_blur, target_fov, target_chroma)
     }
@@ -1541,13 +1750,22 @@ impl SupersonicScreenFx {
 
     /// Applies a [`FeelSpecKnob`] override by key, clamping to valid bounds.
     pub fn apply_feel_knob(&mut self, key: &str, value: f64) -> Result<(), FpsError> {
-        let v = value as f32;
         match key {
-            "heroic.fx.mach_fx_start" => self.config.mach_fx_start = v.clamp(0.0, 1.0),
-            "heroic.fx.mach_fx_full" => self.config.mach_fx_full = v.clamp(0.5, 3.0),
-            "heroic.fx.max_fov_kick_deg" => self.config.max_fov_kick_deg = v.clamp(0.0, 45.0),
+            "heroic.fx.mach_fx_start" => {
+                self.config.mach_fx_start =
+                    sanitize_knob_f64(value, 0.0, 1.0, self.config.mach_fx_start);
+            }
+            "heroic.fx.mach_fx_full" => {
+                self.config.mach_fx_full =
+                    sanitize_knob_f64(value, 0.5, 3.0, self.config.mach_fx_full);
+            }
+            "heroic.fx.max_fov_kick_deg" => {
+                self.config.max_fov_kick_deg =
+                    sanitize_knob_f64(value, 0.0, 45.0, self.config.max_fov_kick_deg);
+            }
             "heroic.fx.shockwave_decay_rate" => {
-                self.config.shockwave_decay_rate = v.clamp(0.5, 20.0);
+                self.config.shockwave_decay_rate =
+                    sanitize_knob_f64(value, 0.5, 20.0, self.config.shockwave_decay_rate);
             }
             other => return Err(FpsError::UnknownFeelKnob(other.to_string())),
         }

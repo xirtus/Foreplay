@@ -1,0 +1,11 @@
+# Ecosystem Integration Map — Hyper 93-Part Machine-Proved Port (`#1059`)
+
+| Layer | Crate / Path | License | Role in `#1059` Closed-Loop Machine |
+|---|---|---|---|
+| **Shared Trace Substrate** | `crates/foreplay-ir/src/oracle_trace.rs` | `MPL-2.0` | Canonical `OracleTrace`, `OracleFrame`, 0-ULP JSON round-trip, FNV-1a `trace_digest`, `diff_traces`, `SpecSheetHarness`, `verify_sheet_determinism_and_finiteness` |
+| **Wave 1A + 2 + 3/4 Sim** | `crates/foreplay-sim/` (+ `foreplay-core/src/minigames.rs`) | `MPL-2.0` | Deterministic 120 Hz ECS gameplay core: Sheets 1–5 (`hyper_spec_oracle`), Sheets 7–10 (`hyper_spec_wave2_oracle`), Sheets 13–19 (`hyper_spec_wave3_4_oracle`) |
+| **Wave 3 Abilities & RPG** | `crates/foreplay-abilities/`, `crates/foreplay-rpg/` | `MPL-2.0` | `sheet_4_hyper_abilities`, `sheet_w3_s2_hyper_rpg_oracle` (`AC_PS_LevelManager`, `F_Loot`, `DynamicVendorShop`, `EquipmentSlots`) |
+| **Wave 4 AI Suite** | `crates/foreplay-ai/` | `MPL-2.0` | 7 net-new `SpecSheetHarness` sheets (`wave4_ai_spec_oracle`): `UtilityBrain`, `Blackboard`, `SensoryPerception`/`MemoryBank`, `CompanionController`, `StateTree`/`SmartObject`/`ZoneGraph`, `LivingRoutines`/`GossipGraph`, `EncounterDirector`, `GOAP`/`HTN` |
+| **Wave 2 + 4 FPS Suite** | `crates/foreplay-fps/` | `MPL-2.0` | `sheet_6_hyper_fps` + 7 Wave 4 sheets (`wave4_fps_spec_oracle`): `TacticalLocomotion`, `FirstPersonSceneCollector`, `FpParkour`, `WingsuitAerial`, `ProceduralWeaponRig`, `HeroicCombat`, `WeaponBuild` |
+| **Closed-Loop Diff & Auto-Repair Machine** | `crates/foreplay-porthost/src/{hyper_batch_oracle,hyper_oracle_repair,hyper_93_registry,bin/hyper_oracle_diff}.rs` | `GPL-3.0-only` | Recursive UE 5.8 vs Rust `OracleTrace` diffing, 12-variant deterministic `DivergenceClass` diagnosis, `RepairPatch` synthesis, closed-loop 0-divergence replay verification, Levenberg-Marquardt parameter auto-tuner, and complete read-only 93-row `HYPER_93_PARITY_REGISTRY` |
+| **Source Truth Ledger** | `docs/ports/hyper-gamedev-suite/{parity.json,HYPER_SPEC.md,ORACLE_RECORDING_LIST.md}` | Track H spec | Strictly **read-only** (`parity.json` stays `93 partial / 0 equivalent` until real Windows UE 5.8 BuildId `55116800` recordings arrive; `hyper_oracle_diff` enforces symlink-safe write refusal) |
