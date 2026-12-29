@@ -95,7 +95,8 @@ pub(super) fn mesh_key(m: &Mesh) -> Option<u64> {
 }
 
 fn key(mesh: u64, cones: bool) -> u64 {
-    let h = file::hash(u64::from(cones), include_bytes!("static_clusters.rs"));
+    let builder = foreplay_render::meshlet::ordered_cook_id();
+    let h = file::hash(builder ^ u64::from(cones), include_bytes!("static_clusters.rs"));
     let limits = [
         foreplay_render::meshlet::MAX_MESHLET_VERTICES as u32,
         MAX_MESHLET_TRIANGLES as u32,

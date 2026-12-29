@@ -1165,15 +1165,29 @@ fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
     upload_with_usage(device, m, label, wgpu::BufferUsages::empty())
 }
 
+/// Decide both material flags in one pass over the interleaved vertices.
+fn material_flags(vertices: &[Vertex]) -> (bool, bool) {
+    let (mut cutout, mut leaves) = (false, false);
+    for v in vertices {
+        cutout |= CUTOUT_MATS.contains(&v.mat);
+        leaves |= v.mat == mat::LEAF;
+        if cutout && leaves {
+            break;
+        }
+    }
+    (cutout, leaves)
+}
+
 fn upload_with_usage(device: &wgpu::Device, m: &Mesh, label: &str, extra: wgpu::BufferUsages) -> GpuMesh {
+    let (cutout, leaves) = material_flags(&m.vertices);
     let verts: &[Vertex] = if m.vertices.is_empty() { &[Vertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], color: [0.0; 4], mat: 0, aux: 0.0, wind: 0.0, ao: 0.0 }] } else { &m.vertices };
     let idx: &[u32] = if m.indices.is_empty() { &[0, 0, 0] } else { &m.indices };
     GpuMesh {
         vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(verts), usage: wgpu::BufferUsages::VERTEX | extra }),
         ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(idx), usage: wgpu::BufferUsages::INDEX | extra }),
         count: if m.indices.is_empty() { 0 } else { m.indices.len() as u32 },
-        cutout: m.vertices.iter().any(|v| CUTOUT_MATS.contains(&v.mat)),
-        leaves: m.vertices.iter().any(|v| v.mat == mat::LEAF),
+        cutout,
+        leaves,
         shade: false,
     }
 }
@@ -4316,6 +4330,21 @@ mod tests {
         }
         m.indices = vec![0, 1, 2, 0, 2, 3];
         m
+    }
+
+    #[test]
+    fn material_flags_preserve_independent_cutouts_and_leaves() {
+        assert_eq!(material_flags(&[]), (false, false));
+        let mut m = quad(0., Vec3::Y, 0.);
+        for a in [mat::LEAF, mat::PLASTER, mat::FOLIAGE, mat::CLAY_TILE] {
+            for b in [mat::COAT, 24, mat::PLASTER, mat::LEAF] {
+                m.vertices[0].mat = a;
+                m.vertices[3].mat = b;
+                let cutout = m.vertices.iter().any(|v| CUTOUT_MATS.contains(&v.mat));
+                let leaves = m.vertices.iter().any(|v| v.mat == mat::LEAF);
+                assert_eq!(material_flags(&m.vertices), (cutout, leaves));
+            }
+        }
     }
 
     #[test]

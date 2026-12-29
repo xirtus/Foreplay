@@ -116,6 +116,16 @@ pub fn build_meshlets_ordered(positions: &[[f32; 3]], indices: &[u32]) -> Vec<Me
     meshlets
 }
 
+/// Fingerprint the ordered partition and bounds code for cached draw ranges.
+#[must_use]
+pub fn ordered_cook_id() -> u64 {
+    include_bytes!("meshlet.rs")
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        })
+}
+
 /// Stream the ordered meshlets of an interleaved vertex buffer using one
 /// reusable meshlet. The callback receives the same ordered geometry, sphere
 /// and cone as [`build_meshlets_ordered`] without retaining each allocation or
