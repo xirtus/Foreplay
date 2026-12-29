@@ -61,6 +61,7 @@ fn main() {
         read(path).hash(&mut base);
     }
     let mut material = base.clone();
+    read("src/material_stream.rs").hash(&mut material);
     for path in [
         "src/rocktex.rs",
         "src/groundtex.rs",

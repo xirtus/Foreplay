@@ -92,7 +92,26 @@ const NAME: &str = "trail-island-";
 /// The name changes with the code, the settings and the island below.
 fn name(lay: &Layout, config: &MapConfig) -> String {
     let mut key = file::hash(foreplay_terrain::landform::cook_id(), include_bytes!("wild.rs"));
+    key = file::hash(key, include_bytes!("layout.rs"));
+    key = file::hash(key, include_bytes!("layout/fields.rs"));
+    key = file::hash(key, include_bytes!("noise.rs"));
     key = file::hash(key, format!("{config:?}").as_bytes());
+    // A moved place changes the paths even when its elevation is unchanged.
+    let sites = [
+        lay.town.plaza, lay.harbor.plaza, lay.lake_center, lay.pool_center,
+        lay.bunker_door, lay.lookout, lay.spire,
+    ];
+    let cave = [lay.cave.at(-12.0, 0.0), lay.cave.at(24.0, 0.0)];
+    key = file::hash(key, bytemuck::cast_slice(&sites.map(|p| p.to_array())));
+    key = file::hash(key, bytemuck::cast_slice(&cave.map(|p| p.to_array())));
+    key = file::hash(key, bytemuck::cast_slice(&[lay.town.radius, lay.pool_radius]));
+    for line in [&lay.river, &lay.crawl_trail] {
+        key = file::hash(key, &(line.len() as u64).to_le_bytes());
+        for p in line {
+            key = file::hash(key, bytemuck::cast_slice(&p.to_array()));
+        }
+    }
+    key = file::hash(key, bytemuck::cast_slice(&lay.river_width));
     key = file::hash(key, bytemuck::cast_slice(&lay.height.data));
     key = file::hash(key, bytemuck::cast_slice(&lay.masks.data));
     key = file::hash(key, bytemuck::cast_slice(&lay.clear.data));
@@ -244,6 +263,19 @@ fn distances(d: &mut [f32], nx: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moved_trail_obstacles_expire_the_land_even_on_level_ground() {
+        let mut lay = Layout::with_grid(5, 7, 1.0);
+        let cfg = config(1);
+        let old = name(&lay, &cfg);
+        lay.bunker_door.x += 8.0;
+        let changed = name(&lay, &cfg);
+        assert_ne!(changed, old);
+        lay.crawl_trail.push(Vec3::new(-25.0, 0.0, 8.0));
+        assert_ne!(changed, name(&lay, &cfg));
+        assert_ne!(name(&lay, &cfg), name(&lay, &config(2)));
+    }
 
     #[test]
     fn the_land_changes_and_what_is_built_stays() {
