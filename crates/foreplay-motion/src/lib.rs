@@ -143,6 +143,7 @@ pub mod reflex;
 pub mod riding;
 pub mod rig_instinct;
 pub mod flow;
+pub mod flow_engine;
 pub mod give;
 pub mod flight;
 pub mod trick;

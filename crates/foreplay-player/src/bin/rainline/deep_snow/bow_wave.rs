@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bumper-driven material transfer from the virgin drift into a moving bank and packed shoulders.
 
-use super::{CELL, COLS, Field, Lane, OFFSET, ROWS, smooth};
+use super::{CELL, COLS, Field, Lane, OFFSET, ROWS, clamped_axis_window, smooth};
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 
@@ -61,20 +61,28 @@ impl LeadingEdge {
     }
 }
 
-fn grid_point(x: i32, z: i32) -> Vec2 {
+fn grid_point(x: usize, z: usize) -> Vec2 {
     OFFSET + Vec2::new(x as f32, z as f32) * CELL
 }
 
 fn neighborhood(lane: Lane, center: Vec2, radius: f32) -> impl Iterator<Item = (usize, Vec2)> {
-    let field_center = (lane.local(center) - OFFSET) / CELL;
-    let grid = field_center.floor().as_ivec2();
-    let span = (radius / CELL).ceil() as i32;
-    ((grid.x - span).max(0)..=(grid.x + span).min(ROWS as i32 - 1)).flat_map(move |x| {
-        ((grid.y - span).max(0)..=(grid.y + span).min(COLS as i32 - 1)).map(move |z| {
-            let q = grid_point(x, z);
-            (x as usize * COLS + z as usize, lane.point(q.x, q.y))
+    let windows = if center.is_finite() && radius.is_finite() && radius >= 0.0 {
+        let field_center = (lane.local(center) - OFFSET) / CELL;
+        let span = (f64::from(radius) / f64::from(CELL)).ceil();
+        clamped_axis_window(field_center.x, span, ROWS)
+            .zip(clamped_axis_window(field_center.y, span, COLS))
+    } else {
+        None
+    };
+    windows
+        .into_iter()
+        .flat_map(|(x_range, z_range)| {
+            x_range.flat_map(move |x| z_range.clone().map(move |z| (x, z)))
         })
-    })
+        .map(move |(x, z)| {
+            let q = grid_point(x, z);
+            (x * COLS + z, lane.point(q.x, q.y))
+        })
 }
 
 fn weighted_nodes(
@@ -84,6 +92,15 @@ fn weighted_nodes(
     along_m: f32,
     across_m: f32,
 ) -> (Vec<(usize, f32)>, f32) {
+    if !center.is_finite()
+        || !forward.is_finite()
+        || !along_m.is_finite()
+        || !across_m.is_finite()
+        || along_m <= 0.0
+        || across_m <= 0.0
+    {
+        return (Vec::new(), 0.0);
+    }
     let mut total = 0.0;
     let nodes = neighborhood(field.lane, center, along_m.max(across_m) + CELL)
         .filter_map(|(i, point)| {
@@ -115,7 +132,7 @@ impl BowWave {
     }
 
     pub(super) fn settle(&mut self, field: &mut Field, bumper: [Vec3; 2]) {
-        if field.bow_kg <= 0.0 {
+        if field.bow_kg <= 0.0 || !bumper[0].is_finite() || !bumper[1].is_finite() {
             return;
         }
         let center = (bumper[0] + bumper[1]) * 0.5;
@@ -339,4 +356,98 @@ pub(super) fn capture_truck(
     println!("Deep snow K10: {:?}", truck.receipt);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_lane() -> Lane {
+        Lane::new().unwrap()
+    }
+
+    #[test]
+    fn neighborhood_rejects_non_finite_negative_and_oob_without_overflow() {
+        let lane = test_lane();
+        let center = lane.point(4.0, 0.0);
+        let empty_cases = [
+            (Vec2::new(f32::NAN, 0.0), 0.5),
+            (Vec2::new(0.0, f32::NAN), 0.5),
+            (Vec2::new(f32::INFINITY, 0.0), 0.5),
+            (Vec2::new(f32::NEG_INFINITY, 0.0), 0.5),
+            (Vec2::new(0.0, f32::INFINITY), 0.5),
+            (Vec2::new(0.0, f32::NEG_INFINITY), 0.5),
+            (Vec2::new(1.0e20, 0.0), 0.5),
+            (Vec2::new(-1.0e20, 0.0), 0.5),
+            (Vec2::new(0.0, 1.0e20), 0.5),
+            (Vec2::new(0.0, -1.0e20), 0.5),
+            (center, f32::NAN),
+            (center, f32::INFINITY),
+            (center, f32::NEG_INFINITY),
+            (center, -0.5),
+            (center, -1.0e20),
+        ];
+        for (p, r) in empty_cases {
+            let nodes: Vec<_> = neighborhood(lane, p, r).collect();
+            assert!(
+                nodes.is_empty(),
+                "expected empty neighborhood for p={p:?} r={r}, got {} nodes",
+                nodes.len()
+            );
+        }
+        // Huge finite radius clamps to grid bounds without overflow.
+        let clamped: Vec<_> = neighborhood(lane, center, 1.0e20).collect();
+        assert_eq!(clamped.len(), ROWS * COLS);
+    }
+
+    #[test]
+    fn weighted_nodes_rejects_bad_inputs_and_matches_full_grid_parity() {
+        let lane = test_lane();
+        let field = Field::new(lane);
+        let center = lane.point(4.0, 0.0);
+        let forward = lane.forward;
+        for (p, fwd, along, across) in [
+            (Vec2::new(f32::NAN, 0.0), forward, 0.5, 0.5),
+            (Vec2::new(f32::INFINITY, 0.0), forward, 0.5, 0.5),
+            (Vec2::new(1.0e20, 0.0), forward, 0.5, 0.5),
+            (Vec2::new(-1.0e20, 0.0), forward, 0.5, 0.5),
+            (center, Vec2::new(f32::NAN, 0.0), 0.5, 0.5),
+            (center, forward, f32::NAN, 0.5),
+            (center, forward, 0.5, f32::INFINITY),
+            (center, forward, -0.5, 0.5),
+            (center, forward, 0.0, 0.5),
+            (center, forward, 0.5, 0.0),
+        ] {
+            let (nodes, total) = weighted_nodes(&field, p, fwd, along, across);
+            assert!(
+                nodes.is_empty() && total == 0.0,
+                "expected empty for p={p:?} along={along} across={across}"
+            );
+        }
+        let along = 0.48;
+        let across = 0.79;
+        let (nodes, total) = weighted_nodes(&field, center, forward, along, across);
+        let mut expected = Vec::new();
+        let mut expected_total = 0.0;
+        for x in 0..ROWS {
+            for z in 0..COLS {
+                let q = OFFSET + Vec2::new(x as f32, z as f32) * CELL;
+                let d = lane.point(q.x, q.y) - center;
+                let w = (1.0 - smooth(0.0, along, d.dot(forward).abs()))
+                    * (1.0 - smooth(0.0, across, d.dot(forward.perp()).abs()));
+                if w > 0.0 {
+                    expected.push((x * COLS + z, w));
+                    expected_total += w;
+                }
+            }
+        }
+        assert_eq!(nodes.len(), expected.len());
+        assert!((total - expected_total).abs() < 1.0e-5);
+        for ((i, w), (ei, ew)) in nodes.iter().zip(expected.iter()) {
+            assert_eq!(i, ei);
+            assert!((w - ew).abs() < 1.0e-6);
+        }
+        let (huge, huge_total) = weighted_nodes(&field, center, forward, 1.0e20, 1.0e20);
+        assert!(huge.len() <= ROWS * COLS && huge_total.is_finite() && huge_total > 0.0);
+    }
 }

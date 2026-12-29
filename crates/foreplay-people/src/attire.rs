@@ -30,7 +30,7 @@ use crate::wardrobe::Dressed;
 use crate::wash::{Wash, rubbed};
 
 /// Another number whenever clothes made by older code should be made again.
-const MADE: u32 = 16;
+const MADE: u32 = 17;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.

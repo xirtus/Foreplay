@@ -234,7 +234,11 @@ impl PackedRaysHouseSurface {
     }
 }
 
-/// WGSL twin for [`PackedRaysHouseSurface`] (drop-in for Wave 2 `pipeline.rs` migration).
+/// WGSL twin for [`PackedRaysHouseSurface`] and field pack/unpack helpers.
+///
+/// Self-contained (`struct RaysHouseSurface` not required). Append
+/// [`WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC`] after `struct RaysHouseSurface` for
+/// `rh_pack_surface` / `rh_unpack_surface`.
 pub const WGSL_PACKED_RAYS_HOUSE_SURFACE: &str = r#"
 struct PackedRaysHouseSurface {
     pos_x: f32,
@@ -247,9 +251,38 @@ struct PackedRaysHouseSurface {
     rough_metal_flags: u32,
 };
 
+fn rh_oct_sign_not_zero(v: vec2<f32>) -> vec2<f32> {
+    return select(vec2<f32>(-1.0), vec2<f32>(1.0), v >= vec2<f32>(0.0));
+}
+
+fn rh_pack_oct_snorm16x2(n_in: vec3<f32>) -> u32 {
+    let l2 = dot(n_in, n_in);
+    let n = select(vec3<f32>(0.0, 1.0, 0.0), n_in * inverseSqrt(l2), l2 > 1e-12);
+    let l1 = max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    var p = n.xy / l1;
+    if (n.z < 0.0) {
+        p = (1.0 - abs(p.yx)) * rh_oct_sign_not_zero(p);
+    }
+    return pack2x16snorm(clamp(p, vec2<f32>(-1.0), vec2<f32>(1.0)));
+}
+
+fn rh_unpack_oct_snorm16x2(packed: u32) -> vec3<f32> {
+    let p = unpack2x16snorm(packed);
+    var v = vec3<f32>(p.x, p.y, 1.0 - abs(p.x) - abs(p.y));
+    if (v.z < 0.0) {
+        let folded = (1.0 - abs(v.yx)) * rh_oct_sign_not_zero(v.xy);
+        v.x = folded.x;
+        v.y = folded.y;
+    }
+    let l2 = dot(v, v);
+    return select(vec3<f32>(0.0, 1.0, 0.0), v * inverseSqrt(l2), l2 > 1e-12);
+}
+
 fn rh_pack_rgb9e5(rgb_in: vec3<f32>) -> u32 {
-    let rgb = clamp(rgb_in, vec3<f32>(0.0), vec3<f32>(65408.0));
-    let max_c = max(rgb.r, max(rgb.g, rgb.b));
+    let r = select(0.0, clamp(rgb_in.r, 0.0, 65408.0), rgb_in.r > 0.0);
+    let g = select(0.0, clamp(rgb_in.g, 0.0, 65408.0), rgb_in.g > 0.0);
+    let b = select(0.0, clamp(rgb_in.b, 0.0, 65408.0), rgb_in.b > 0.0);
+    let max_c = max(r, max(g, b));
     if (max_c <= 0.0) {
         return 0u;
     }
@@ -259,9 +292,9 @@ fn rh_pack_rgb9e5(rgb_in: vec3<f32>) -> u32 {
         denom *= 2.0;
         exp_s += 1;
     }
-    let ri = u32(floor(rgb.r / denom + 0.5));
-    let gi = u32(floor(rgb.g / denom + 0.5));
-    let bi = u32(floor(rgb.b / denom + 0.5));
+    let ri = u32(floor(r / denom + 0.5));
+    let gi = u32(floor(g / denom + 0.5));
+    let bi = u32(floor(b / denom + 0.5));
     return ri | (gi << 9u) | (bi << 18u) | (u32(exp_s) << 27u);
 }
 
@@ -273,6 +306,72 @@ fn rh_unpack_rgb9e5(packed: u32) -> vec3<f32> {
         f32((packed >> 9u) & 0x1FFu),
         f32((packed >> 18u) & 0x1FFu),
     ) * scale;
+}
+
+fn rh_pack_depth_instance(depth: f32, instance_id_f: f32) -> u32 {
+    let d = select(-1.0, clamp(depth, -65504.0, 65504.0), depth == depth);
+    let depth_f16 = pack2x16float(vec2<f32>(d, 0.0)) & 0xFFFFu;
+    let id_clean = select(0.0, instance_id_f, (instance_id_f > -1e30) && (instance_id_f < 1e30));
+    let id_u16 = u32(clamp(round(id_clean), 0.0, 65535.0));
+    return depth_f16 | (id_u16 << 16u);
+}
+
+fn rh_unpack_depth_instance(packed: u32) -> vec2<f32> {
+    let depth = unpack2x16float(packed & 0xFFFFu).x;
+    let instance_id = f32((packed >> 16u) & 0xFFFFu);
+    return vec2<f32>(depth, instance_id);
+}
+
+fn rh_pack_rough_metal_flags(roughness: f32, metallic: f32, flags: u32) -> u32 {
+    let r_f = select(0.0, clamp(roughness, 0.0, 1.0), (roughness > -1e30) && (roughness < 1e30));
+    let m_f = select(0.0, clamp(metallic, 0.0, 1.0), (metallic > -1e30) && (metallic < 1e30));
+    let r = u32(round(r_f * 1023.0));
+    let m = u32(round(m_f * 1023.0));
+    return r | (m << 10u) | ((flags & 0x0FFFu) << 20u);
+}
+
+fn rh_unpack_rough_metal_flags(packed: u32) -> vec3<f32> {
+    let roughness = f32(packed & 0x3FFu) * (1.0 / 1023.0);
+    let metallic = f32((packed >> 10u) & 0x3FFu) * (1.0 / 1023.0);
+    let flags = bitcast<f32>((packed >> 20u) & 0x0FFFu);
+    return vec3<f32>(roughness, metallic, flags);
+}
+
+fn rh_surface_flags(p: PackedRaysHouseSurface) -> u32 {
+    return (p.rough_metal_flags >> 20u) & 0x0FFFu;
+}
+"#;
+
+/// WGSL `rh_pack_surface` / `rh_unpack_surface` bridge (requires both `struct RaysHouseSurface`
+/// and [`WGSL_PACKED_RAYS_HOUSE_SURFACE`] in scope).
+pub const WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC: &str = r#"
+fn rh_pack_surface(s: RaysHouseSurface) -> PackedRaysHouseSurface {
+    let mx = select(0.0, clamp(s.motion_flags_id.x, -65504.0, 65504.0), (s.motion_flags_id.x > -1e30) && (s.motion_flags_id.x < 1e30));
+    let my = select(0.0, clamp(s.motion_flags_id.y, -65504.0, 65504.0), (s.motion_flags_id.y > -1e30) && (s.motion_flags_id.y < 1e30));
+    return PackedRaysHouseSurface(
+        s.pos_depth.x,
+        s.pos_depth.y,
+        s.pos_depth.z,
+        rh_pack_depth_instance(s.pos_depth.w, s.motion_flags_id.w),
+        rh_pack_oct_snorm16x2(s.normal_roughness.xyz),
+        rh_pack_rgb9e5(s.albedo_metallic.rgb),
+        pack2x16float(vec2<f32>(mx, my)),
+        rh_pack_rough_metal_flags(s.normal_roughness.w, s.albedo_metallic.a, bitcast<u32>(s.motion_flags_id.z)),
+    );
+}
+
+fn rh_unpack_surface(p: PackedRaysHouseSurface) -> RaysHouseSurface {
+    let di = rh_unpack_depth_instance(p.depth_f16_instance_u16);
+    let n = rh_unpack_oct_snorm16x2(p.normal_oct);
+    let albedo = rh_unpack_rgb9e5(p.albedo_rgb9e5);
+    let motion = unpack2x16float(p.motion_f16x2);
+    let rmf = rh_unpack_rough_metal_flags(p.rough_metal_flags);
+    return RaysHouseSurface(
+        vec4<f32>(p.pos_x, p.pos_y, p.pos_z, di.x),
+        vec4<f32>(n, rmf.x),
+        vec4<f32>(albedo, rmf.y),
+        vec4<f32>(motion.x, motion.y, rmf.z, di.y),
+    );
 }
 "#;
 
@@ -423,5 +522,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn wgsl_packed_surface_codec_validates_in_naga() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let src = format!(
+            "struct RaysHouseSurface {{\n    pos_depth: vec4<f32>,\n    normal_roughness: vec4<f32>,\n    albedo_metallic: vec4<f32>,\n    motion_flags_id: vec4<f32>,\n}};\n{WGSL_PACKED_RAYS_HOUSE_SURFACE}\n{WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC}\n\
+             @group(0) @binding(0) var<storage, read> src: array<RaysHouseSurface>;\n\
+             @group(0) @binding(1) var<storage, read_write> packed: array<PackedRaysHouseSurface>;\n\
+             @group(0) @binding(2) var<storage, read_write> dst: array<RaysHouseSurface>;\n\
+             @compute @workgroup_size(64, 1, 1)\n\
+             fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{\n\
+                 let p = rh_pack_surface(src[gid.x]);\n\
+                 packed[gid.x] = p;\n\
+                 let u = rh_unpack_surface(p);\n\
+                 let f = rh_surface_flags(p);\n\
+                 dst[gid.x] = RaysHouseSurface(u.pos_depth, u.normal_roughness, u.albedo_metallic, vec4<f32>(u.motion_flags_id.xy, bitcast<f32>(f), u.motion_flags_id.w));\n\
+             }}\n"
+        );
+        let module = wgpu::naga::front::wgsl::parse_str(&src)
+            .unwrap_or_else(|err| panic!("Naga parse failed:\n{}", err.emit_to_string(&src)));
+        Validator::new(
+            ValidationFlags::all(),
+            Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+        )
+        .validate(&module)
+        .expect("WGSL packed surface codec must validate in Naga");
     }
 }

@@ -890,6 +890,30 @@ fn gc_hide(root: vec2f) -> vec3f {
     return vec3f(root.x, -500.0, root.y);
 }
 
+// World XZ m/s. Mirror play::weather::wind_at and its travelling phases.
+// Both geometry and shadow passes read the same weather and time.
+fn local_wind(xz: vec2f, shelter: f32) -> vec2f {
+    let base = g.alive3.xy;
+    let dir = base / max(length(base), 1e-6);
+    let along = dot(xz, dir);
+    let across = dot(xz, vec2f(-dir.y, dir.x));
+    let swell = sin(0.12 * along + 0.05 * across - 0.91 * g.cam_pos.w);
+    let eddy = sin(0.27 * along - 0.19 * across - 1.73 * g.cam_pos.w);
+    let air = base * (1.0 + 0.16 * swell + 0.06 * eddy) + vec2f(-base.y, base.x) * (0.09 * eddy);
+    return air * (1.0 - clamp(shelter, 0.0, 1.0));
+}
+
+// Keep the fitted silhouette. Move only fine surface folds, along the component
+// of the air tangent to the cloth. Fade subpixel wrinkles at a distance.
+fn cloth_breeze(p: vec3f, n: vec3f, uv: vec2f, px: f32) -> vec3f {
+    let air = local_wind(p.xz, 0.55 * masks_at(p.xz).a);
+    let w = vec3f(air.x, 0.0, air.y);
+    let tangent = w - n * dot(n, w);
+    let ripple = sin(dot(uv, vec2f(52.0, 21.0)) - 7.0 * g.cam_pos.w + 0.22 * length(air));
+    let strength = min(length(tangent) * 0.006, 0.06) * (1.0 - smoothstep(0.006, 0.03, px));
+    return normalize(n + tangent / max(length(tangent), 0.01) * (strength * ripple));
+}
+
 fn groundcover(i: VIn) -> VOut {
     var o: VOut;
     let P = i.color.a;
@@ -980,7 +1004,8 @@ fn groundcover(i: VIn) -> VOut {
             // wind: gusting lean, stronger at the tips (Hyper flora)
             let gust = sin(dot(root, vec2f(0.67, -0.29)) * 0.35 + t * 1.53);
             let bend = sin(dot(root, vec2f(-1.57, 0.44)) + t * 2.65 + gust * 0.8);
-            let sway = vec2f(0.18, -0.075) * (0.6 * gust + 0.4 * bend + 0.5) * i.wind * hscale * 1.6 * g.params.w;
+            let air = local_wind(root, 0.55 * m.a);
+            let sway = air * (0.034 * (0.55 + 0.24 * gust + 0.21 * bend) * i.wind * hscale * 1.6);
             wp = vec3f(root.x + oxz.x + sway.x, h - 0.04 + hh, root.y + oxz.y + sway.y);
             // dome normal: blades fan out of the clump, mostly facing up
             nrm = normalize(vec3f(oxz.x, 0.0, oxz.y) * 2.2 + tn * 1.0);
@@ -1011,8 +1036,10 @@ fn sway(wp: vec3f, wind: f32, own: f32) -> vec3f {
         // underwater current sway for kelp and sea grass
         return vec3f(sin(t * 0.8 + phase), 0.0, cos(t * 0.6 + phase * 1.3)) * wind * 0.6;
     }
-    let gust = 0.6 + 0.4 * sin(t * 0.7 + wp.x * 0.01);
-    return vec3f(sin(t * 1.9 + phase), 0.0, cos(t * 1.6 + phase)) * wind * 0.12 * gust * g.params.w;
+    let air = local_wind(wp.xz, 0.0);
+    let lean = air * (0.012 + 0.008 * sin(t * 1.9 + phase));
+    let flutter = vec2f(-air.y, air.x) * (0.004 * cos(t * 1.6 + phase));
+    return vec3f(lean.x + flutter.x, 0.0, lean.y + flutter.y) * wind;
 }
 
 fn transform(i: VIn) -> VOut {
@@ -2018,7 +2045,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             let px = max(max(length(gx), length(gy)), 1e-5);
             let k = worn_cloth(u32(i.aux + 0.5), uv, px, worn_print(i.color.a, uv, base, px));
             s.albedo = k.albedo;
-            s.n = worn_normal(n, k.slope, gx, gy, duvx, duvy);
+            s.n = cloth_breeze(p, worn_normal(n, k.slope, gx, gy, duvx, duvy), uv, px);
             s.rough = k.rough;
             s.ao *= clamp(k.open, 0.3, 1.1);
             s.spec = 0.15 + k.gloss;

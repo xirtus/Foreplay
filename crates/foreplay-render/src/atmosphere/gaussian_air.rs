@@ -10,18 +10,19 @@ use super::AtmosphereState;
 
 /// Support radius in standard deviations used for sparse ray-ellipsoid culling and exact
 /// `t_max` opaque clipping, matching [`GaussianKernel3::weight_within_three_sigma`].
-#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
 pub const GAUSSIAN_AIR_SUPPORT_SIGMA: f32 = 3.0;
 
 /// Maximum Henyey–Greenstein anisotropy magnitude `|g|` allowed to prevent the scattering
 /// singularity `(1 + g² - 2g cos θ) → 0` at `g = ±1`.
-#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
 pub const MAX_HG_ANISOTROPY: f32 = 0.99;
 
 /// Maximum number of intersecting packets sorted front-to-back per ray on the stack without
 /// heap allocation.
-#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
 pub const MAX_SORTED_HITS_PER_RAY: usize = 256;
+
+/// Fixed per-thread sorted hit window inside [`GAUSSIAN_AIR_WGSL`] (multi-round cursor folds
+/// arbitrary overlap counts front-to-back with low register pressure).
+pub const GAUSSIAN_AIR_WGSL_MAX_SORTED_HITS: usize = 32;
 
 const SUPPORT_RADIUS_SQ: f32 = GAUSSIAN_AIR_SUPPORT_SIGMA * GAUSSIAN_AIR_SUPPORT_SIGMA;
 const INV_FOUR_PI: f32 = 0.25 * std::f32::consts::FRAC_1_PI;
@@ -168,19 +169,16 @@ impl GaussianAirTransport {
     }
 
     #[must_use]
-    #[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
     pub fn orientation(&self) -> Quat {
         self.orientation
     }
 
     #[must_use]
-    #[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
     pub fn sigma_m(&self) -> Vec3 {
         DVec3::from_array(self.variance_m2.to_array().map(f64::sqrt)).as_vec3()
     }
 
     #[must_use]
-    #[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
     pub fn peak_density_kg_m3(&self) -> f64 {
         self.peak_density_kg_m3
     }
@@ -218,7 +216,6 @@ impl GaussianAirTransport {
 /// powder mist, and candlelit indoor dust beams.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
 pub struct GaussianAirPacketGpu {
     /// `xyz = world-space center (m)`, `w = peak extinction coefficient σ_t (1/m, >= 0)`.
     pub center_extinction: [f32; 4],
@@ -281,7 +278,6 @@ fn normalize_quat_checked(q: [f32; 4]) -> Option<Quat> {
 /// the sun or candle through mist/dust), `-1.0` is front-lit backward scattering. `g` is clamped
 /// to `[-MAX_HG_ANISOTROPY, MAX_HG_ANISOTROPY]` and non-finite inputs fall back cleanly.
 #[must_use]
-#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
 pub fn henyey_greenstein_phase(cos_theta: f32, anisotropy_g: f32) -> f32 {
     let g = sanitize_hg_anisotropy(anisotropy_g);
     let mu = if cos_theta.is_finite() {
@@ -319,7 +315,6 @@ fn erf_diff_f32(lo: f32, hi: f32) -> f32 {
     }
 }
 
-#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
 impl GaussianAirPacketGpu {
     /// Pack a validated [`GaussianAirTransport`] snapshot into a 64-byte GPU record.
     #[must_use]
@@ -428,7 +423,6 @@ impl GaussianAirPacketGpu {
 
 /// Ray segment specification for [`eval_gaussian_air_ray_batch`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
 pub struct GaussianAirRay {
     /// Ray origin in world meters.
     pub origin_m: [f32; 3],
@@ -438,9 +432,37 @@ pub struct GaussianAirRay {
     pub t_max_m: f32,
 }
 
+/// GPU-aligned 32-byte (`2 × vec4<f32>`) ray segment matching [`GAUSSIAN_AIR_WGSL`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GaussianAirRayGpu {
+    /// `xyz` = ray origin in world meters, `w` = first opaque hit distance `t_max_m`.
+    pub origin_t_max: [f32; 4],
+    /// `xyz` = ray direction (normalized in shader), `w` = reserved (`0.0`).
+    pub direction_pad: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GaussianAirRayGpu>() == 32);
+const _: () = assert!(std::mem::align_of::<GaussianAirRayGpu>() == 4);
+
+impl GaussianAirRayGpu {
+    /// Pack a [`GaussianAirRay`] for upload to [`GAUSSIAN_AIR_WGSL`].
+    #[must_use]
+    pub const fn from_ray(ray: GaussianAirRay) -> Self {
+        Self {
+            origin_t_max: [
+                ray.origin_m[0],
+                ray.origin_m[1],
+                ray.origin_m[2],
+                ray.t_max_m,
+            ],
+            direction_pad: [ray.direction[0], ray.direction[1], ray.direction[2], 0.0],
+        }
+    }
+}
+
 /// Directional single-scattering illumination driving [`eval_gaussian_air_ray_batch`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
 pub struct GaussianAirLight {
     /// Vector pointing toward the light source (normalized internally; zero/non-finite disables
     /// directional in-scattering while still attenuating transmittance and ambient fill).
@@ -451,9 +473,56 @@ pub struct GaussianAirLight {
     pub ambient_rgb: [f32; 3],
 }
 
+/// GPU-aligned 64-byte uniform block (`3 × vec4<f32> + vec4<u32>`) for [`GAUSSIAN_AIR_WGSL`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GaussianAirUniforms {
+    /// `xyz` = normalized direction toward light, `w` = directional enabled (`1.0` or `0.0`).
+    pub to_light_enabled: [f32; 4],
+    /// `xyz` = sanitized linear RGB directional radiance, `w` = transmittance cutoff.
+    pub light_radiance_cutoff: [f32; 4],
+    /// `xyz` = ambient fill radiance pre-divided by `4π`, `w` = max optical depth clamp.
+    pub ambient_fill_max_tau: [f32; 4],
+    /// `x` = ray count, `y` = packet count, `z`/`w` = reserved.
+    pub counts: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GaussianAirUniforms>() == 64);
+const _: () = assert!(std::mem::align_of::<GaussianAirUniforms>() == 4);
+
+impl GaussianAirUniforms {
+    /// Pack [`GaussianAirLight`] and dispatch counts for [`GAUSSIAN_AIR_WGSL`].
+    #[must_use]
+    pub fn from_light(light: GaussianAirLight, ray_count: u32, packet_count: u32) -> Self {
+        let (to_light, enabled) = match normalize_vec3_checked(light.to_light) {
+            Some(v) => ([v.x, v.y, v.z], 1.0),
+            None => ([0.0; 3], 0.0),
+        };
+        let light_rgb = light.radiance_rgb.map(sanitize_nonneg_f32);
+        let ambient_fill = light
+            .ambient_rgb
+            .map(|v| sanitize_nonneg_f32(v) * INV_FOUR_PI);
+        Self {
+            to_light_enabled: [to_light[0], to_light[1], to_light[2], enabled],
+            light_radiance_cutoff: [
+                light_rgb[0],
+                light_rgb[1],
+                light_rgb[2],
+                TRANSMITTANCE_CUTOFF,
+            ],
+            ambient_fill_max_tau: [
+                ambient_fill[0],
+                ambient_fill[1],
+                ambient_fill[2],
+                MAX_OPTICAL_DEPTH,
+            ],
+            counts: [ray_count, packet_count, 0, 0],
+        }
+    }
+}
+
 /// Telemetry counters returned by [`eval_gaussian_air_ray_batch`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
 pub struct GaussianAirBatchStats {
     pub rays_evaluated: usize,
     pub culled_pairs: usize,
@@ -819,7 +888,6 @@ fn fold_overflow_packets(
 ///
 /// Rays with zero/non-finite direction, non-finite origin, or non-positive/non-finite `t_max_m`
 /// yield exact `transmittance = [1.0; 3]` and `inscatter = [0.0; 3]`.
-#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
 pub fn eval_gaussian_air_ray_batch(
     packets: &[GaussianAirPacketGpu],
     rays: &[GaussianAirRay],
@@ -961,6 +1029,378 @@ pub fn eval_gaussian_air_ray_batch(
 
     stats
 }
+
+/// Zero-readback WGSL compute shader evaluating sparse wind-advected [`GaussianAirPacketGpu`]
+/// volumes along [`GaussianAirRayGpu`] segments with exact A&S 7.1.26 `erfc` integration,
+/// Henyey–Greenstein single scattering, and permutation-invariant front-to-back ordering.
+pub const GAUSSIAN_AIR_WGSL: &str = r#"
+// Foreplay GaussianAir — Zero-Readback Compute Shader (MPL-2.0)
+
+const SUPPORT_SIGMA: f32 = 3.0;
+const SUPPORT_RADIUS_SQ: f32 = 9.0;
+const MAX_HG_ANISOTROPY: f32 = 0.99;
+const INV_FOUR_PI: f32 = 0.0795774715;
+const SQRT_PI_OVER_2: f32 = 1.2533141;
+const FRAC_1_SQRT_2: f32 = 0.70710678;
+const MAX_SORTED_HITS: u32 = 32u;
+
+struct GaussianAirPacketGpu {
+    center_extinction: vec4<f32>,
+    inv_sigma_anisotropy: vec4<f32>,
+    orientation_xyzw: vec4<f32>,
+    scatter_albedo_mass: vec4<f32>,
+};
+
+struct GaussianAirRayGpu {
+    origin_t_max: vec4<f32>,
+    direction_pad: vec4<f32>,
+};
+
+struct GaussianAirUniforms {
+    to_light_enabled: vec4<f32>,
+    light_radiance_cutoff: vec4<f32>,
+    ambient_fill_max_tau: vec4<f32>,
+    counts: vec4<u32>,
+};
+
+struct PacketHit {
+    t_mid: f32,
+    optical_depth: f32,
+    packet_idx: u32,
+};
+
+struct ClipResult {
+    valid: u32,
+    t_mid: f32,
+    optical_depth: f32,
+    pad: f32,
+};
+
+@group(0) @binding(0) var<uniform> u: GaussianAirUniforms;
+@group(0) @binding(1) var<storage, read> packets: array<GaussianAirPacketGpu>;
+@group(0) @binding(2) var<storage, read> rays: array<GaussianAirRayGpu>;
+@group(0) @binding(3) var<storage, read_write> out_transmittance: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> out_inscatter: array<vec4<f32>>;
+
+fn is_finite_f32(x: f32) -> bool {
+    return (x == x) && (abs(x) <= 3.402823e38);
+}
+
+fn is_finite_vec3(v: vec3<f32>) -> bool {
+    return is_finite_f32(v.x) && is_finite_f32(v.y) && is_finite_f32(v.z);
+}
+
+fn sanitize_nonneg_f32(v: f32) -> f32 {
+    return select(0.0, v, is_finite_f32(v) && v > 0.0);
+}
+
+fn sanitize_hg_anisotropy(g: f32) -> f32 {
+    if (!is_finite_f32(g)) {
+        return 0.0;
+    }
+    return clamp(g, -MAX_HG_ANISOTROPY, MAX_HG_ANISOTROPY);
+}
+
+fn quat_conj_rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    let qv = -q.xyz;
+    let t = 2.0 * cross(qv, v);
+    return v + q.w * t + cross(qv, t);
+}
+
+fn henyey_greenstein_phase(cos_theta: f32, anisotropy_g: f32) -> f32 {
+    let g = sanitize_hg_anisotropy(anisotropy_g);
+    let mu = select(0.0, clamp(cos_theta, -1.0, 1.0), is_finite_f32(cos_theta));
+    let g2 = g * g;
+    let denom = max(1.0 + g2 - 2.0 * g * mu, 1e-6);
+    let phase = (1.0 - g2) * INV_FOUR_PI / (denom * sqrt(denom));
+    return sanitize_nonneg_f32(phase);
+}
+
+fn erfc_pos_f32(x_in: f32) -> f32 {
+    let x = max(x_in, 0.0);
+    let t = 1.0 / (1.0 + 0.3275911 * x);
+    let poly = t * (0.254829592
+        + t * (-0.284496736
+        + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    return clamp(poly * exp(-x * x), 0.0, 1.0);
+}
+
+fn erf_diff_f32(lo: f32, hi: f32) -> f32 {
+    if (lo >= 0.0) {
+        return max(erfc_pos_f32(lo) - erfc_pos_f32(hi), 0.0);
+    }
+    if (hi <= 0.0) {
+        return max(erfc_pos_f32(-hi) - erfc_pos_f32(-lo), 0.0);
+    }
+    return max((1.0 - erfc_pos_f32(hi)) + (1.0 - erfc_pos_f32(-lo)), 0.0);
+}
+
+fn clip_and_integrate_packet(pkt: GaussianAirPacketGpu, origin: vec3<f32>, dir: vec3<f32>, t_max: f32) -> ClipResult {
+    var miss = ClipResult(0u, 0.0, 0.0, 0.0);
+    let peak_ext = pkt.center_extinction.w;
+    if (!is_finite_f32(peak_ext) || peak_ext <= 0.0) {
+        return miss;
+    }
+    let center = pkt.center_extinction.xyz;
+    let inv_sigma = pkt.inv_sigma_anisotropy.xyz;
+    if (!is_finite_vec3(center) || !is_finite_vec3(inv_sigma) || min(inv_sigma.x, min(inv_sigma.y, inv_sigma.z)) <= 0.0) {
+        return miss;
+    }
+    let q_raw = pkt.orientation_xyzw;
+    if (!is_finite_vec3(q_raw.xyz) || !is_finite_f32(q_raw.w)) {
+        return miss;
+    }
+    let q_len_sq = dot(q_raw, q_raw);
+    if (!is_finite_f32(q_len_sq) || q_len_sq <= 1e-8) {
+        return miss;
+    }
+    let q = q_raw * inverseSqrt(q_len_sq);
+    let delta = origin - center;
+    if (!is_finite_vec3(delta)) {
+        return miss;
+    }
+    let o_s = quat_conj_rotate(q, delta) * inv_sigma;
+    let d_s = quat_conj_rotate(q, dir) * inv_sigma;
+    if (!is_finite_vec3(o_s) || !is_finite_vec3(d_s)) {
+        return miss;
+    }
+    let max_tau = u.ambient_fill_max_tau.w;
+    let a = dot(d_s, d_s);
+    if (!is_finite_f32(a)) {
+        return miss;
+    }
+    if (a <= 1e-16) {
+        let m_sq = dot(o_s, o_s);
+        if (!is_finite_f32(m_sq) || m_sq >= SUPPORT_RADIUS_SQ) {
+            return miss;
+        }
+        let atten = exp(-0.5 * m_sq);
+        if (!is_finite_f32(atten) || atten <= 0.0) {
+            return miss;
+        }
+        let tau = min(peak_ext * t_max * atten, max_tau);
+        if (tau <= 0.0) {
+            return miss;
+        }
+        return ClipResult(1u, 0.5 * t_max, tau, 0.0);
+    }
+
+    let t_closest = -dot(o_s, d_s) / a;
+    if (!is_finite_f32(t_closest)) {
+        return miss;
+    }
+    let closest = o_s + d_s * t_closest;
+    let d_perp_sq = dot(closest, closest);
+    if (!is_finite_f32(d_perp_sq) || d_perp_sq >= SUPPORT_RADIUS_SQ) {
+        return miss;
+    }
+    let half_chord = sqrt(max((SUPPORT_RADIUS_SQ - d_perp_sq) / a, 0.0));
+    let t0 = max(t_closest - half_chord, 0.0);
+    let t1 = min(t_closest + half_chord, t_max);
+    if (!(t1 > t0)) {
+        return miss;
+    }
+    let length_m = t1 - t0;
+    let d_s_len = sqrt(a);
+    let span = length_m * d_s_len;
+    var integral_m: f32 = 0.0;
+    if (span < 1e-4) {
+        let midpoint = o_s + d_s * (0.5 * (t0 + t1));
+        integral_m = length_m * exp(-0.5 * dot(midpoint, midpoint));
+    } else {
+        let inv_d_s_len = 1.0 / d_s_len;
+        let axial = (t0 - t_closest) * d_s_len;
+        let lo = axial * FRAC_1_SQRT_2;
+        let hi = (axial + span) * FRAC_1_SQRT_2;
+        integral_m = inv_d_s_len * SQRT_PI_OVER_2 * exp(-0.5 * d_perp_sq) * erf_diff_f32(lo, hi);
+    }
+    let clamped_integral = clamp(integral_m, 0.0, length_m);
+    if (!is_finite_f32(clamped_integral) || clamped_integral <= 0.0) {
+        return miss;
+    }
+    let tau = min(peak_ext * clamped_integral, max_tau);
+    if (tau <= 0.0) {
+        return miss;
+    }
+    return ClipResult(1u, t0 + 0.5 * length_m, tau, 0.0);
+}
+
+fn cmp_vec4(a: vec4<f32>, b: vec4<f32>) -> i32 {
+    if (a.x != b.x) { return select(1, -1, a.x < b.x); }
+    if (a.y != b.y) { return select(1, -1, a.y < b.y); }
+    if (a.z != b.z) { return select(1, -1, a.z < b.z); }
+    if (a.w != b.w) { return select(1, -1, a.w < b.w); }
+    return 0;
+}
+
+fn cmp_packet_hit(a: PacketHit, b: PacketHit) -> i32 {
+    if (a.t_mid != b.t_mid) {
+        return select(1, -1, a.t_mid < b.t_mid);
+    }
+    if (a.optical_depth != b.optical_depth) {
+        return select(1, -1, a.optical_depth < b.optical_depth);
+    }
+    let pa = packets[a.packet_idx];
+    let pb = packets[b.packet_idx];
+    var o = cmp_vec4(pa.center_extinction, pb.center_extinction);
+    if (o != 0) { return o; }
+    o = cmp_vec4(pa.inv_sigma_anisotropy, pb.inv_sigma_anisotropy);
+    if (o != 0) { return o; }
+    o = cmp_vec4(pa.orientation_xyzw, pb.orientation_xyzw);
+    if (o != 0) { return o; }
+    return cmp_vec4(pa.scatter_albedo_mass, pb.scatter_albedo_mass);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_gaussian_air_eval(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let ray_idx = gid.x;
+    let ray_count = u.counts.x;
+    if (ray_idx >= ray_count || ray_idx >= arrayLength(&rays)) {
+        return;
+    }
+    let packet_count = min(u.counts.y, arrayLength(&packets));
+    let ray = rays[ray_idx];
+    let origin = ray.origin_t_max.xyz;
+    let t_max = ray.origin_t_max.w;
+    let raw_dir = ray.direction_pad.xyz;
+    if (!is_finite_vec3(origin) || !is_finite_vec3(raw_dir) || !is_finite_f32(t_max) || t_max <= 0.0 || packet_count == 0u) {
+        out_transmittance[ray_idx] = vec4<f32>(1.0, 1.0, 1.0, 1.0);
+        out_inscatter[ray_idx] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+    let dir_len_sq = dot(raw_dir, raw_dir);
+    if (!is_finite_f32(dir_len_sq) || dir_len_sq <= 1e-12) {
+        out_transmittance[ray_idx] = vec4<f32>(1.0, 1.0, 1.0, 1.0);
+        out_inscatter[ray_idx] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+    let dir = raw_dir * inverseSqrt(dir_len_sq);
+    let cutoff = u.light_radiance_cutoff.w;
+    let max_tau = u.ambient_fill_max_tau.w;
+    let light_on = u.to_light_enabled.w > 0.5;
+    let to_light = u.to_light_enabled.xyz;
+    let light_rgb = u.light_radiance_cutoff.xyz;
+    let ambient_fill = u.ambient_fill_max_tau.xyz;
+
+    var trans = vec3<f32>(1.0, 1.0, 1.0);
+    var inscatter = vec3<f32>(0.0, 0.0, 0.0);
+    var hits: array<PacketHit, 32>;
+    var has_cursor: bool = false;
+    var prev_cursor = PacketHit(0.0, 0.0, 0u);
+    var prev_eq_consumed: u32 = 0u;
+    var done: bool = false;
+
+    loop {
+        if (done) {
+            break;
+        }
+        var hit_count: u32 = 0u;
+        var overflow: bool = false;
+        var skipped_eq: u32 = 0u;
+
+        for (var p: u32 = 0u; p < packet_count; p = p + 1u) {
+            let clip = clip_and_integrate_packet(packets[p], origin, dir, t_max);
+            if (clip.valid == 0u) {
+                continue;
+            }
+            let cand = PacketHit(clip.t_mid, clip.optical_depth, p);
+            if (has_cursor) {
+                let c_ord = cmp_packet_hit(cand, prev_cursor);
+                if (c_ord < 0) {
+                    continue;
+                }
+                if (c_ord == 0) {
+                    if (skipped_eq < prev_eq_consumed) {
+                        skipped_eq = skipped_eq + 1u;
+                        continue;
+                    }
+                }
+            }
+            if (hit_count < MAX_SORTED_HITS) {
+                var pos = hit_count;
+                hit_count = hit_count + 1u;
+                while (pos > 0u && cmp_packet_hit(cand, hits[pos - 1u]) < 0) {
+                    hits[pos] = hits[pos - 1u];
+                    pos = pos - 1u;
+                }
+                hits[pos] = cand;
+            } else {
+                overflow = true;
+                if (cmp_packet_hit(cand, hits[MAX_SORTED_HITS - 1u]) < 0) {
+                    var pos = MAX_SORTED_HITS - 1u;
+                    while (pos > 0u && cmp_packet_hit(cand, hits[pos - 1u]) < 0) {
+                        hits[pos] = hits[pos - 1u];
+                        pos = pos - 1u;
+                    }
+                    hits[pos] = cand;
+                }
+            }
+        }
+
+        if (hit_count == 0u) {
+            break;
+        }
+        for (var h: u32 = 0u; h < hit_count; h = h + 1u) {
+            let hit = hits[h];
+            let pkt = packets[hit.packet_idx];
+            let t_seg = select(clamp(exp(-hit.optical_depth), 0.0, 1.0), 0.0, hit.optical_depth >= max_tau);
+            let one_minus_t = clamp(1.0 - t_seg, 0.0, 1.0);
+            let phase = select(
+                0.0,
+                henyey_greenstein_phase(dot(dir, to_light), pkt.inv_sigma_anisotropy.w),
+                light_on,
+            );
+            let albedo = vec3<f32>(
+                sanitize_nonneg_f32(pkt.scatter_albedo_mass.x),
+                sanitize_nonneg_f32(pkt.scatter_albedo_mass.y),
+                sanitize_nonneg_f32(pkt.scatter_albedo_mass.z),
+            );
+            let incident = light_rgb * phase + ambient_fill;
+            let contrib = trans * one_minus_t * albedo * incident;
+            if (is_finite_vec3(contrib)) {
+                inscatter = inscatter + max(contrib, vec3<f32>(0.0));
+            }
+            trans = clamp(trans * t_seg, vec3<f32>(0.0), vec3<f32>(1.0));
+            if (trans.x <= cutoff && trans.y <= cutoff && trans.z <= cutoff) {
+                done = true;
+                break;
+            }
+        }
+        if (!overflow || done) {
+            break;
+        }
+        let new_cursor = hits[hit_count - 1u];
+        var new_eq: u32 = 0u;
+        for (var k: u32 = hit_count; k > 0u; k = k - 1u) {
+            if (cmp_packet_hit(hits[k - 1u], new_cursor) == 0) {
+                new_eq = new_eq + 1u;
+            } else {
+                break;
+            }
+        }
+        if (has_cursor && cmp_packet_hit(new_cursor, prev_cursor) == 0) {
+            prev_eq_consumed = prev_eq_consumed + new_eq;
+        } else {
+            prev_cursor = new_cursor;
+            prev_eq_consumed = new_eq;
+            has_cursor = true;
+        }
+    }
+
+    trans = vec3<f32>(
+        select(1.0, clamp(trans.x, 0.0, 1.0), is_finite_f32(trans.x)),
+        select(1.0, clamp(trans.y, 0.0, 1.0), is_finite_f32(trans.y)),
+        select(1.0, clamp(trans.z, 0.0, 1.0), is_finite_f32(trans.z)),
+    );
+    inscatter = vec3<f32>(
+        sanitize_nonneg_f32(inscatter.x),
+        sanitize_nonneg_f32(inscatter.y),
+        sanitize_nonneg_f32(inscatter.z),
+    );
+    out_transmittance[ray_idx] = vec4<f32>(trans, 1.0);
+    out_inscatter[ray_idx] = vec4<f32>(inscatter, 0.0);
+}
+"#;
 
 #[cfg(test)]
 mod tests {
@@ -1744,5 +2184,288 @@ mod tests {
         assert!(normalize_quat_checked([f32::NAN, 0.0, 0.0, 1.0]).is_none());
         assert!(normalize_quat_checked([0.0, 0.0, 0.0, f32::INFINITY]).is_none());
         assert!(normalize_quat_checked([0.0, 0.0, 0.0, 1.0]).is_some());
+    }
+
+    #[test]
+    fn gaussian_air_wgsl_passes_naga_and_matches_rust_layouts() {
+        use wgpu::naga::{
+            TypeInner,
+            front::wgsl as naga_wgsl,
+            proc::{GlobalCtx, Layouter},
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+
+        let module = naga_wgsl::parse_str(GAUSSIAN_AIR_WGSL)
+            .unwrap_or_else(|e| panic!("GAUSSIAN_AIR_WGSL parse failed: {e}"));
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("GAUSSIAN_AIR_WGSL validation failed: {e:?}"));
+
+        let mut layouter = Layouter::default();
+        layouter
+            .update(GlobalCtx {
+                types: &module.types,
+                constants: &module.constants,
+                overrides: &module.overrides,
+                global_expressions: &module.global_expressions,
+            })
+            .expect("naga layouter");
+
+        let struct_layout = |name: &str| -> (u32, Vec<(String, u32)>) {
+            for (handle, ty) in module.types.iter() {
+                if ty.name.as_deref() == Some(name) {
+                    if let TypeInner::Struct { members, .. } = &ty.inner {
+                        let offsets = members
+                            .iter()
+                            .map(|m| (m.name.clone().unwrap_or_default(), m.offset))
+                            .collect();
+                        return (layouter[handle].size, offsets);
+                    }
+                }
+            }
+            panic!("missing WGSL struct {name}");
+        };
+
+        let (pkt_sz, pkt_off) = struct_layout("GaussianAirPacketGpu");
+        assert_eq!(pkt_sz as usize, std::mem::size_of::<GaussianAirPacketGpu>());
+        assert_eq!(
+            pkt_off,
+            vec![
+                (
+                    "center_extinction".to_string(),
+                    std::mem::offset_of!(GaussianAirPacketGpu, center_extinction) as u32
+                ),
+                (
+                    "inv_sigma_anisotropy".to_string(),
+                    std::mem::offset_of!(GaussianAirPacketGpu, inv_sigma_anisotropy) as u32
+                ),
+                (
+                    "orientation_xyzw".to_string(),
+                    std::mem::offset_of!(GaussianAirPacketGpu, orientation_xyzw) as u32
+                ),
+                (
+                    "scatter_albedo_mass".to_string(),
+                    std::mem::offset_of!(GaussianAirPacketGpu, scatter_albedo_mass) as u32
+                ),
+            ]
+        );
+
+        let (ray_sz, ray_off) = struct_layout("GaussianAirRayGpu");
+        assert_eq!(ray_sz as usize, std::mem::size_of::<GaussianAirRayGpu>());
+        assert_eq!(
+            ray_off,
+            vec![
+                (
+                    "origin_t_max".to_string(),
+                    std::mem::offset_of!(GaussianAirRayGpu, origin_t_max) as u32
+                ),
+                (
+                    "direction_pad".to_string(),
+                    std::mem::offset_of!(GaussianAirRayGpu, direction_pad) as u32
+                ),
+            ]
+        );
+
+        let (u_sz, u_off) = struct_layout("GaussianAirUniforms");
+        assert_eq!(u_sz as usize, std::mem::size_of::<GaussianAirUniforms>());
+        assert_eq!(
+            u_off,
+            vec![
+                (
+                    "to_light_enabled".to_string(),
+                    std::mem::offset_of!(GaussianAirUniforms, to_light_enabled) as u32
+                ),
+                (
+                    "light_radiance_cutoff".to_string(),
+                    std::mem::offset_of!(GaussianAirUniforms, light_radiance_cutoff) as u32
+                ),
+                (
+                    "ambient_fill_max_tau".to_string(),
+                    std::mem::offset_of!(GaussianAirUniforms, ambient_fill_max_tau) as u32
+                ),
+                (
+                    "counts".to_string(),
+                    std::mem::offset_of!(GaussianAirUniforms, counts) as u32
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn gaussian_air_wgsl_dispatch_matches_cpu_reference_when_adapter_present() {
+        use wgpu::util::DeviceExt;
+
+        let packets = vec![
+            make_packet(
+                [0.0, 0.0, 4.0],
+                [1.2, 0.8, 0.9],
+                Quat::from_rotation_y(0.35),
+                0.35,
+                0.65,
+                [0.9, 0.92, 0.95],
+            ),
+            make_packet(
+                [0.4, -0.2, 6.5],
+                [0.9, 1.1, 1.4],
+                Quat::from_rotation_x(0.25) * Quat::from_rotation_z(-0.18),
+                0.25,
+                -0.35,
+                [0.85, 0.78, 0.7],
+            ),
+        ];
+        let rays = vec![
+            GaussianAirRay {
+                origin_m: [0.0, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: 12.0,
+            },
+            GaussianAirRay {
+                origin_m: [0.0, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: 5.0,
+            },
+            GaussianAirRay {
+                origin_m: [0.0, 0.0, 0.0],
+                direction: [0.0, 0.0, -1.0],
+                t_max_m: 20.0,
+            },
+        ];
+        let light = GaussianAirLight {
+            to_light: [0.2, 0.4, 0.89],
+            radiance_rgb: [4.0, 3.6, 3.1],
+            ambient_rgb: [0.3, 0.35, 0.45],
+        };
+        let mut cpu_trans = [[1.0; 3]; 3];
+        let mut cpu_inscatter = [[0.0; 3]; 3];
+        eval_gaussian_air_ray_batch(&packets, &rays, light, &mut cpu_trans, &mut cpu_inscatter);
+
+        let gpu_rays: Vec<GaussianAirRayGpu> = rays
+            .iter()
+            .copied()
+            .map(GaussianAirRayGpu::from_ray)
+            .collect();
+        let uniforms = GaussianAirUniforms::from_light(light, rays.len() as u32, packets.len() as u32);
+        assert_eq!(uniforms.counts, [3, 2, 0, 0]);
+        assert!((uniforms.to_light_enabled[3] - 1.0).abs() < 1e-6);
+
+        let rd = crate::WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (rd.device(), rd.queue()) else {
+            return;
+        };
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gaussian_air_wgsl_parity"),
+            source: wgpu::ShaderSource::Wgsl(GAUSSIAN_AIR_WGSL.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("gaussian_air_eval_parity"),
+            layout: None,
+            module: &shader,
+            entry_point: Some("cs_gaussian_air_eval"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ga_u"),
+            contents: bytemuck::bytes_of(&uniforms),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let p_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ga_packets"),
+            contents: bytemuck::cast_slice(&packets),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let r_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ga_rays"),
+            contents: bytemuck::cast_slice(&gpu_rays),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let out_bytes = (rays.len() * std::mem::size_of::<[f32; 4]>()) as u64;
+        let t_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ga_out_t"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let i_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ga_out_i"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let t_rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ga_t_rb"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let i_rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ga_i_rb"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bgl = pipeline.get_bind_group_layout(0);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ga_bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: p_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: r_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: t_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: i_buf.as_entire_binding() },
+            ],
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ga_enc"),
+        });
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("ga_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        enc.copy_buffer_to_buffer(&t_buf, 0, &t_rb, 0, out_bytes);
+        enc.copy_buffer_to_buffer(&i_buf, 0, &i_rb, 0, out_bytes);
+        queue.submit(Some(enc.finish()));
+        let err = pollster::block_on(scope.pop());
+        assert!(err.is_none(), "GAUSSIAN_AIR_WGSL validation error: {err:?}");
+
+        let read_vec4 = |rb: &wgpu::Buffer| -> Vec<[f32; 4]> {
+            let slice = rb.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |res| {
+                let _ = tx.send(res);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().unwrap().unwrap();
+            let view = slice.get_mapped_range().unwrap();
+            let out: Vec<[f32; 4]> = bytemuck::cast_slice(&view).to_vec();
+            drop(view);
+            rb.unmap();
+            out
+        };
+        let gpu_t = read_vec4(&t_rb);
+        let gpu_i = read_vec4(&i_rb);
+        for r in 0..rays.len() {
+            for c in 0..3 {
+                assert!(
+                    (gpu_t[r][c] - cpu_trans[r][c]).abs() < 2e-5,
+                    "trans mismatch ray={r} c={c}: gpu={} cpu={}",
+                    gpu_t[r][c],
+                    cpu_trans[r][c]
+                );
+                assert!(
+                    (gpu_i[r][c] - cpu_inscatter[r][c]).abs() < 2e-4,
+                    "inscatter mismatch ray={r} c={c}: gpu={} cpu={}",
+                    gpu_i[r][c],
+                    cpu_inscatter[r][c]
+                );
+            }
+        }
     }
 }

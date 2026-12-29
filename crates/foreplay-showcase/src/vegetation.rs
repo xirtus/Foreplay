@@ -1981,6 +1981,8 @@ pub fn build(lay: &Layout) -> Content {
             let k = if near_town { 5 } else { 4 };
             (k, 0.1 * smoothstep(0.45, 0.75, n), 11.0)
         };
+        // The low-density tree fallback must also respect barren sites.
+        let dens = dens * (lay.site_density(p, 0, 1.0) * 5.0).min(1.0);
         if rng.f() > dens || !trees.free(p, r) {
             continue;
         }
@@ -2154,6 +2156,7 @@ pub fn build(lay: &Layout) -> Content {
             } else {
                 meadow * (0.08 + hv * 2.0) * smoothstep(0.25, 0.55, n) + m.forest * 0.01
             };
+            let dens = dens * (lay.site_density(p, 1, 1.0) * 2.0).min(1.0);
             let key = rng.f();
             if key > dens {
                 continue;
@@ -2374,7 +2377,7 @@ pub fn build(lay: &Layout) -> Content {
                     let water = if h < 2.5 { Some(0.0) } else { None };
                     cluster(&mut sets, &mut rocks, &mut rng, p, sz, fl, water, &|q| masks_rock(q));
                 }
-            } else if s > 0.05 && h > 25.0 && rng.f() < 0.014 * smoothstep(0.6, 0.8, n) && g.ok(p, 40.0, 0.5).is_some() {
+            } else if s > 0.05 && h > 25.0 && rng.f() < 0.014 * lay.site_density(p, 2, smoothstep(0.6, 0.8, n)) && g.ok(p, 40.0, 0.5).is_some() {
                 let sz = pl(&mut rng, 0.6, 2.8);
                 cluster(&mut sets, &mut rocks, &mut rng, p, sz, 0.8, None, &|q| masks_rock(q));
             }

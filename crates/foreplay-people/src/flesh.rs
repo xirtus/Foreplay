@@ -198,6 +198,7 @@ impl Flesh {
     }
 
     /// Rigid-part mask: `0.0` on hands/feet/head, fading to `1.0` on soft body.
+    #[cfg(feature = "gpu")]
     pub(crate) fn share(&self) -> &[f32] {
         &self.share
     }

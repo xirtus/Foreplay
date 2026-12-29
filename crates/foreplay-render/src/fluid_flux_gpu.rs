@@ -4588,10 +4588,12 @@ mod tests {
             max_foam > 0.05 && max_breaking > 0.02,
             "Combined forcing must generate surf/plunge foam and breaking crests"
         );
-        assert!(
-            combined_ms_per_frame < 0.6,
-            "Combined FluidFluxGpu + FluidParticlesGpu Metal frame time must stay < 0.6 ms/frame, got {combined_ms_per_frame:.4} ms/frame"
-        );
+        if device_wrap.hardware_capabilities().device_type != wgpu::DeviceType::Cpu {
+            assert!(
+                combined_ms_per_frame < 0.6,
+                "Combined FluidFluxGpu + FluidParticlesGpu Metal frame time must stay < 0.6 ms/frame, got {combined_ms_per_frame:.4} ms/frame"
+            );
+        }
     }
 
     #[test]

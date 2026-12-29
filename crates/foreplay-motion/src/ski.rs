@@ -318,6 +318,7 @@ impl Downhill {
 
     /// Everything on the snow `dt` seconds later. `snow` is how high it lies.
     pub fn step(&mut self, dt: f32, ride: &Ride, snow: impl Fn(f32, f32) -> f32, now: &mut Skiing) {
+        let first = self.clock == 0.0;
         self.clock += dt;
         let size = self.one.build.size;
         let near = |rate: f32| 1.0 - (-rate * dt).exp();
@@ -423,7 +424,7 @@ impl Downhill {
         let lean = 0.20 + 0.28 * (bent / 0.40).min(1.0);
         let up_thigh = (high - shin * lean.cos()).clamp(-0.6 * thigh, 0.99 * thigh);
         let back = shin * lean.sin() - (thigh * thigh - up_thigh * up_thigh).sqrt() - 0.03 * size;
-        self.back += (back - self.back) * near(25.0);
+        self.back = if first { back } else { self.back + (back - self.back) * near(25.0) };
         // Trunk, head and arms are six tenths of them and lie so far above the hips; the thighs count too.
         let bow = (-0.62 * self.back / (0.6 * 0.42 * size)).clamp(0.20, 0.94).asin();
         // What they did on film at this moment of such a turn.
@@ -442,7 +443,7 @@ impl Downhill {
         // They fall onto both poles, and come up as the arms swing forward again.
         let bow = bow + 0.45 * if ride.shoves > 0.0 { ((ride.shoves / 1.1) * std::f32::consts::PI).sin().powi(2) } else { 0.0 };
         let bow = bow + self.stance.folds * idle;
-        self.bow += (bow.min(1.30) - self.bow) * near(12.0);
+        self.bow = if first { bow.min(1.30) } else { self.bow + (bow.min(1.30) - self.bow) * near(12.0) };
 
         // Legs lean, the hips stay nearly level with the snow, so both knees bend about the same.
         let turned = Quat::from_rotation_y(ride.yaw + 0.42 * counter);
@@ -516,11 +517,16 @@ impl Downhill {
         };
         self.eyes += (spot - self.eyes) * near(quick);
         self.one.look(self.stands, &Trunk { look: Vec3::ONE, ..Trunk::default() }, ride.at + self.eyes, g);
+        let mut arm_give = Quat::IDENTITY;
         if let Some(give) = &mut self.give {
             if self.does.is_some() && self.tricks >= 1.0 && self.reach >= 1.0 {
                 give.reset();
             } else {
+                let chest = self.one.joints.trunk[3];
+                let before = g.rot[chest];
                 give.rides(dt, &self.one, g);
+                // Keep free arms in the chest's given frame so torso inertia does not twist the shoulder past its limit.
+                arm_give = (g.rot[chest] * before.inverse()).normalize();
             }
         }
 
@@ -530,7 +536,7 @@ impl Downhill {
             self.plants(dt, ride, foot, (ahead, left), fast, &snow);
         }
         for k in 0..2 {
-            now.poles[k] = self.arm(dt, k, ride, fast, &snow, g);
+            now.poles[k] = self.arm(dt, k, ride, fast, arm_give, &snow, g);
             now.fingers[k] = Fingers { curl: 0.92, ..Fingers::default() };
         }
         self.trick(dt, ride, now);
@@ -750,13 +756,13 @@ impl Downhill {
         }
     }
 
-    fn arm(&mut self, dt: f32, k: usize, ride: &Ride, fast: f32, snow: &impl Fn(f32, f32) -> f32, g: &mut Globals) -> Pole {
+    fn arm(&mut self, dt: f32, k: usize, ride: &Ride, fast: f32, arm_give: Quat, snow: &impl Fn(f32, f32) -> f32, g: &mut Globals) -> Pole {
         let size = self.one.build.size;
         let long = self.pole();
         let near = |rate: f32| 1.0 - (-rate * dt).exp();
         let s = if k == 0 { 1.0 } else { -1.0 };
         let shoulder = g.pos[self.one.joints.arms[k][1]];
-        let heading = self.stands;
+        let heading = if self.plant[k].is_none() { arm_give * self.stands } else { self.stands };
         let (w, tuck, air) = (smooth(self.weight[k]), ride.tuck, self.air);
         // Before them and apart, where they can see both; wider the less there is to stand on.
         let quiet = Vec3::new(0.14 * s, -0.35, 0.33);

@@ -32,7 +32,8 @@ pub(super) fn eyeball_side(name: &str) -> Option<bool> {
 
 /// Whether imported eyeballs get the procedural maps.
 pub(super) fn procedural_eyes_enabled() -> bool {
-    std::env::var("FOREPLAY_PERSONA_EYES").as_deref() != Ok("source")
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("FOREPLAY_PERSONA_EYES").as_deref() != Ok("source"))
 }
 
 fn colour() -> IrisPreset {

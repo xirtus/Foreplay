@@ -30,6 +30,7 @@ pub mod control_points;
 pub mod controlrig_deformer;
 pub mod csg;
 pub mod destruction_support;
+pub mod det_math;
 pub mod experience;
 pub mod experience_switch;
 pub mod facade_grammar;

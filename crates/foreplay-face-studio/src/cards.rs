@@ -348,3 +348,41 @@ impl Cards {
         self.asked.values().all(|left| *left == 0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use std::io::Cursor;
+
+    #[test]
+    fn every_sheet_matches_its_grid_and_has_unique_names() {
+        for (kind, jpg, names) in SHEETS {
+            let lines: Vec<&str> = names.lines().collect();
+            let unique: HashSet<&str> = lines.iter().copied().collect();
+            assert_eq!(
+                unique.len(),
+                lines.len(),
+                "{kind}.txt has duplicate names"
+            );
+            let reader =
+                image::ImageReader::with_format(Cursor::new(jpg), image::ImageFormat::Jpeg);
+            let (w, h) = reader
+                .into_dimensions()
+                .unwrap_or_else(|e| panic!("{kind}.jpg header unreadable: {e}"));
+            let [cw, ch] = cell(kind);
+            let expected = (
+                (cw * ROW.min(lines.len())) as u32,
+                (ch * lines.len().div_ceil(ROW)) as u32,
+            );
+            assert_eq!(
+                (w, h),
+                expected,
+                "{kind}.jpg is {w}x{h}, expected {}x{} for {} entries in {kind}.txt",
+                expected.0,
+                expected.1,
+                lines.len()
+            );
+        }
+    }
+}

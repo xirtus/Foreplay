@@ -625,6 +625,7 @@ fn patterned(p: foreplay_people::closet::Print) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn every_outfit_and_piece_has_a_picture_and_a_name_of_its_own() {
@@ -633,21 +634,26 @@ mod tests {
             assert_eq!(outfits.iter().filter(|p| p.name == o.name).count(), 1);
             assert!(!o.wear.is_empty(), "{}", o.name);
         }
-        let has = |sheet: &str, n: &str| sheet.lines().any(|l| l == n);
-        for o in &outfits {
-            assert!(
-                has(include_str!("../assets/outfit.txt"), &o.name),
-                "{}",
-                o.name
-            );
+        fn missing<'a>(sheet: &str, wanted: &[&'a str]) -> Vec<&'a str> {
+            let have: HashSet<&str> = sheet.lines().collect();
+            wanted
+                .iter()
+                .copied()
+                .filter(|n| !have.contains(n))
+                .collect()
         }
-        for p in &pieces {
-            assert!(
-                has(include_str!("../assets/piece.txt"), p.name()),
-                "{}",
-                p.name()
-            );
-        }
+        let outfit_names: Vec<&str> = outfits.iter().map(|o| o.name.as_str()).collect();
+        let piece_names: Vec<&str> = pieces.iter().map(Own::name).collect();
+        let missing_outfits = missing(include_str!("../assets/outfit.txt"), &outfit_names);
+        assert!(
+            missing_outfits.is_empty(),
+            "outfit.txt is missing pictures for: {missing_outfits:?} (run cards -- DIR outfit)"
+        );
+        let missing_pieces = missing(include_str!("../assets/piece.txt"), &piece_names);
+        assert!(
+            missing_pieces.is_empty(),
+            "piece.txt is missing pictures for: {missing_pieces:?} (run cards -- DIR piece)"
+        );
         for (r, _) in Rack::ALL {
             assert!(pieces.iter().any(|p| Rack::of(p) == r), "{r:?} is empty");
         }
