@@ -1960,8 +1960,11 @@ impl Move {
                 out.rot[j] = q;
             }
             if let Some((c, share)) = left_over {
+                let bone = if k == L { Vec3::X } else { Vec3::NEG_X };
                 for (j, q) in [sh, ar, fo, ha].into_iter().zip(c.arms[k]) {
-                    out.rot[j] = out.rot[j].slerp(q, share);
+                    // Blend the elbow's hinge swing and forearm roll separately
+                    // so transitioning across opposite rolls cannot bend it sideways.
+                    out.rot[j] = if j == fo { blend_hinge(out.rot[j], q, bone, share) } else { out.rot[j].slerp(q, share) };
                 }
             }
             sk.fk(root, &out.rot, &mut g);
@@ -2107,6 +2110,19 @@ fn two_bones(to: Vec3, bend: Vec3, a: f32, b: f32, most: f32) -> (Vec3, Vec3) {
     let cos = ((a * a + len * len - b * b) / (2.0 * a * len)).clamp(-1.0, 1.0);
     let u = (dir * cos + side * (1.0 - cos * cos).sqrt()).normalize();
     (u, (dir * len - u * a).normalize_or(dir))
+}
+
+/// Interpolates two turns around a hinge-and-twist joint by blending the swing
+/// of `bone` and the axial twist around `bone` separately.
+fn blend_hinge(a: Quat, b: Quat, bone: Vec3, t: f32) -> Quat {
+    let split = |q: Quat| {
+        let q = q.normalize();
+        let swing = Quat::from_rotation_arc(bone, q * bone).normalize();
+        let twist = (swing.inverse() * q).normalize();
+        (swing, twist)
+    };
+    let ((sa, ta), (sb, tb)) = (split(a), split(b));
+    (sa.slerp(sb, t) * ta.slerp(tb, t)).normalize()
 }
 
 /// Local X along `x`, local Z towards `z` (unit, square to it).

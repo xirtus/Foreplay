@@ -237,10 +237,20 @@ pub enum What {
     RefusedCare,
     /// Something happened: a fall, a machine. `n` is [`How`](crate::living::wounds::How).
     Accident,
+    /// Said something ugly to somebody.
+    Insulted,
+    /// Stood there with a gun in the hand.
+    DrewGun,
+    /// Made somebody open the till. `n` is what was in it.
+    HeldUp,
+    /// Drove off in somebody's car. `n` is 1 when they were there.
+    TookCar,
+    /// Went after somebody (`other`), who noticed.
+    Followed,
 }
 
 impl What {
-    pub const ALL: [Self; 174] = {
+    pub const ALL: [Self; 179] = {
         use What::*;
         [
             Nothing,
@@ -417,6 +427,11 @@ impl What {
             ShotByMistake,
             RefusedCare,
             Accident,
+            Insulted,
+            DrewGun,
+            HeldUp,
+            TookCar,
+            Followed,
         ]
     };
 
@@ -435,6 +450,10 @@ impl What {
             WalkedHome => 0.3,
             Threatened | ShotByMistake => -0.6,
             LaidBait => -0.4,
+            Insulted | Followed => -0.35,
+            DrewGun => -0.6,
+            HeldUp => -0.9,
+            TookCar => -0.7,
             Betrayed => -0.4,
             Smashed => -0.8,
             BrokeWord => -0.25,
@@ -499,6 +518,8 @@ impl What {
             Scared => (-0.4, 0.0),
             WalkedHome => (0.2, 0.4),
             Threatened => (0.0, -0.6),
+            Insulted | Followed => (0.0, -0.4),
+            HeldUp | TookCar => (0.0, -0.9),
             Gathered | ShotGame => (0.3, 0.0),
             ShotByMistake => (-0.9, -0.9),
             RaiseWon => (0.6, 0.0),
@@ -630,7 +651,10 @@ impl What {
             Exposed => [NONE, LOST, SICKENED],
             Bribed | LaidBait => [NONE, NONE, SICKENED],
             // What frightens them.
-            Mugged | Threatened | Extorted => [NONE, THREAT, AFRAID],
+            Mugged | Threatened | Extorted | HeldUp | Followed => [NONE, THREAT, AFRAID],
+            DrewGun => [NONE, NONE, SHOCK],
+            Insulted => [NONE, HURT, NONE],
+            TookCar => [NONE, ROBBED, AFRAID],
             Mauled => [NONE, TORN, SHOCK],
             Scared => [SHOCK, NONE, NONE],
             Crashed | ShotByMistake => [SHOCK, SHOCK, SHOCK],
@@ -677,7 +701,9 @@ impl What {
             Confided | Alms | Runs => 1.5,
             CameForSmell | Gathered => 0.5,
             WalkedHome | ShotGame => 1.0,
-            Threatened => 3.0,
+            Threatened | DrewGun => 3.0,
+            Insulted | Followed => 1.0,
+            HeldUp | TookCar => 5.0,
             ShotByMistake => 5.0,
             Spilled | Cut => 1.0,
             Slipped | Scared | KeptFind | RefusedCare => 1.5,
