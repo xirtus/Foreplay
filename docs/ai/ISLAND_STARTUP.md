@@ -90,7 +90,10 @@ process using that same directory. OS file caches and GPU driver caches
 are left alone. The default is one cold and two warm processes. Use
 `--warm 5` for a longer series. The script records the warm median,
 individual runs, frame digests, geometry totals, enabled systems,
-milestones and macOS process memory when available.
+milestones and macOS process memory when available. On players with
+cache tracing, it also verifies that warm launches reuse the static
+products written on the cold launch and the fitted player outfit. Animals
+that have not yet streamed in can arrive after the first frame.
 
 On busy development machines, pass `--reference-player /path/to/old-player`
 instead of `--baseline`. The runner alternates reference and candidate

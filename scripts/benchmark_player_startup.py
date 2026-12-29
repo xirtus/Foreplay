@@ -67,8 +67,9 @@ def timed_run(cmd, env, log_file):
                         print(f"  {key} at {ms / 1000:.3f}s", flush=True)
                 if line.startswith("{"):
                     for schema, key in ((START, "game"), (GRAPHICS, "renderer"), (PRESENT, "present")):
-                        if schema in line:
-                            at.setdefault(key, ms)
+                        if schema in line and key not in at:
+                            at[key] = ms
+                            print(f"  {key} at {ms / 1000:.3f}s", flush=True)
             result = p.wait()
         at["exit"] = elapsed()
     check(result == 0, f"player exited {result}, see {log_file}")
@@ -122,7 +123,9 @@ def verify_run(log, dest, launch, shots, at):
                         "foreplay.island.upload/1", "foreplay.island.first-frame/1")]}
     if times := re.search(r"([\d.]+) real\s+([\d.]+) user\s+([\d.]+) sys", log):
         run["cpu_s"] = float(times[2]) + float(times[3])
-    for k, label in (("page_faults", "page faults"), ("max_rss_bytes", "maximum resident set size"),
+    for k, label in (("page_faults", "page faults"), ("page_reclaims", "page reclaims"),
+                     ("instructions", "instructions retired"), ("cycles", "cycles elapsed"),
+                     ("max_rss_bytes", "maximum resident set size"),
                      ("peak_footprint_bytes", "peak memory footprint")):
         if m := re.search(r"(\d+)\s+" + label, log):
             run[k] = int(m.group(1))
@@ -139,6 +142,29 @@ def compare(previous, current):
     if "reflection_triangles" in previous:
         check(previous["reflection_triangles"] == current["reflection_triangles"],
               "unmatched reflection geometry")
+
+
+def verify_reuse(cold, warm):
+    """Check actual reuse within a build. Older players may lack cache traces."""
+    def products(run, action):
+        return {r["part"]: r["bytes"] for r in run["startup"]
+                if r.get("schema") == "foreplay.island.cache/1" and r["action"] == action}
+
+    stored = products(cold, "stored")
+    hits = products(warm, "hit")
+    rebuilt = products(warm, "stored")
+    # A probe may exit while asynchronous animal builders are still running.
+    # If an animal was ready on the cold start and is requested again, it
+    # must also hit. Static products must always be present at this point.
+    for name, size in stored.items():
+        check(name not in rebuilt, f"warm run recooked {name}")
+        if not name.startswith("island-animal-") or name in hits:
+            check(hits.get(name) == size, f"missing or mismatched warm hit for {name}")
+    if any(r.get("outfit_cache") == "cooked" for r in cold["startup"]):
+        check(any(r.get("outfit_cache") == "hit" for r in warm["startup"]),
+              "warm run missed the player outfit")
+    return {"stored_cold": len(stored), "warm_hits": len(hits),
+            "hit_bytes": sum(hits.values()), "stored_warm": len(rebuilt)}
 
 
 def series(args, out, player, base):
@@ -198,6 +224,7 @@ def series(args, out, player, base):
         save()
         if i:
             compare(report["runs"]["cold"], run)
+            run["reuse"] = verify_reuse(report["runs"]["cold"], run)
         if base:
             compare(base["runs"]["cold"], run)
         yield report

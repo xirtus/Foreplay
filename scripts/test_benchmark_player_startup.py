@@ -7,9 +7,9 @@ from argparse import Namespace
 from unittest.mock import patch
 
 try:
-    from .benchmark_player_startup import compare, verify_run, START, GRAPHICS, PRESENT
+    from .benchmark_player_startup import compare, verify_run, verify_reuse, START, GRAPHICS, PRESENT
 except ImportError:
-    from benchmark_player_startup import compare, verify_run, START, GRAPHICS, PRESENT
+    from benchmark_player_startup import compare, verify_run, verify_reuse, START, GRAPHICS, PRESENT
 
 
 class StartupChecks(unittest.TestCase):
@@ -94,6 +94,20 @@ class StartupChecks(unittest.TestCase):
             report = json.loads((root / "pair/candidate/receipt.json").read_text())
             self.assertTrue(report["passed"])
             self.assertEqual(report["speedup"], {"cold": 2, "warm_median": 2})
+
+    def test_reuse_requires_the_same_static_products_and_fitting(self):
+        def part(name, action, size=11):
+            return dict(schema="foreplay.island.cache/1", part=name, action=action, bytes=size)
+        cold = {"startup": [part("ground", "stored"), part("island-animal-0", "stored"),
+                            {"outfit_cache": "cooked"}]}
+        warm = {"startup": [part("ground", "hit"), {"outfit_cache": "hit"}]}
+        self.assertEqual(verify_reuse(cold, warm)["hit_bytes"], 11)
+        for records in ([], [part("ground", "hit")], [part("ground", "hit", 12), {"outfit_cache": "hit"}],
+                        [*warm["startup"], part("ground", "stored")],
+                        [*warm["startup"], part("island-animal-0", "stored")]):
+            with self.assertRaises(ValueError):
+                verify_reuse(cold, {"startup": records})
+        self.assertEqual(verify_reuse({"startup": []}, {"startup": []})["stored_cold"], 0)
 
     def test_reject_repeated_frame(self):
         with tempfile.TemporaryDirectory() as tmp:
