@@ -74,6 +74,15 @@ procedural generators remain the source of truth.
 * [Relief](../../crates/foreplay-showcase/src/layout/fields.rs) caches
   analytic height, coast and grove inputs for the authored island only.
   Each map still runs its own placement and earthworks.
+* [Collision data](../../crates/foreplay-showcase/src/play/world.rs),
+  road queries and extracted interactive flora belong to the loaded map.
+  Another host session can build a different map in the same process.
+  A recent cave is shared only for the same terrain, plan and generator.
+* [Marine meshes](../../crates/foreplay-showcase/src/sea_life.rs) include
+  all reef levels of detail and the swimming films. The build fingerprints
+  their sources so a warm lookup does no sample fish construction.
+  The land animal worker publishes available bodies before cooking misses.
+  Clothing fitted before the adaptive settling change is refitted once.
 * [City geometry](../../crates/foreplay-showcase/src/scene/city.rs) also
   depends on the generated site. Keep prototype, instance, glass, detail
   and LOD data together for the same revision.
