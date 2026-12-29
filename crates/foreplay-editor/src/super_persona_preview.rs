@@ -48,7 +48,9 @@ use foreplay_persona::{
     PersonaLodTier, PersonaSkinAlbedoSwatch, PersonaSkinRegion, PersonaSkinSurfaceSpec,
     SkinComplexionParams,
 };
-use foreplay_render::{PersonaGpuFrameDispatch, PersonaMeshInput, WgpuRenderDevice};
+use foreplay_render::{
+    PersonaAuthoredSkinChannels, PersonaGpuFrameDispatch, PersonaMeshInput, WgpuRenderDevice,
+};
 
 /// The canonical MPL-2.0 body-base loader/evaluator also used by the Player
 /// (`foreplay-player/src/portable_persona/glb.rs`). The Studio preview
@@ -722,6 +724,10 @@ pub struct SkinPreviewTextures {
     pub normal_rgba: Vec<u8>,
     /// Linear RGBA8: R specular, G roughness, B microcavity, A flush.
     pub srmf_rgba: Vec<u8>,
+    /// Linear RGBA8: R vellus peach-fuzz sheen mask (`t_authored_fuzz`).
+    pub fuzz_rgba: Vec<u8>,
+    /// Linear RGBA8: RGB dermal scatter mean free path scale (`t_authored_mfp`).
+    pub mean_free_path_rgba: Vec<u8>,
     /// Digest of the underlying `PersonaSkinSurface` manifest (source of truth
     /// for the synthesized channels).
     pub surface_digest_sha256: String,
@@ -877,6 +883,8 @@ fn synthesize_skin_preview_textures(
         || surface.channels.roughness.len() != count
         || surface.channels.microcavity.len() != count
         || surface.channels.flush.len() != count
+        || surface.channels.vellus.len() != count
+        || surface.channels.microsulci.len() != count
     {
         return Err(
             "skin synthesis returned channel lengths that do not match its size".to_owned(),
@@ -916,12 +924,25 @@ fn synthesize_skin_preview_textures(
         ]);
     }
     let mut srmf_rgba = Vec::with_capacity(count * 4);
+    let mut fuzz_rgba = Vec::with_capacity(count * 4);
+    let mut mean_free_path_rgba = Vec::with_capacity(count * 4);
     for index in 0..count {
+        let cavity = surface.channels.microcavity[index].clamp(0.0, 1.0);
+        let flush = surface.channels.flush[index].clamp(0.0, 1.0);
+        let sulci = surface.channels.microsulci[index].clamp(0.0, 1.0);
         srmf_rgba.extend_from_slice(&[
             quantize_byte(surface.channels.specular[index]),
             quantize_byte(surface.channels.roughness[index]),
-            quantize_byte(surface.channels.microcavity[index]),
-            quantize_byte(surface.channels.flush[index]),
+            quantize_byte(cavity),
+            quantize_byte(flush),
+        ]);
+        fuzz_rgba.extend_from_slice(&[quantize_byte(surface.channels.vellus[index]), 0, 0, 255]);
+        let mfp_base = (0.94 - 0.16 * cavity - 0.08 * sulci + 0.06 * flush).clamp(0.55, 1.0);
+        mean_free_path_rgba.extend_from_slice(&[
+            quantize_byte((mfp_base * 1.04).clamp(0.55, 1.0)),
+            quantize_byte((mfp_base * 0.88).clamp(0.45, 1.0)),
+            quantize_byte((mfp_base * 0.72).clamp(0.35, 1.0)),
+            255,
         ]);
     }
     let manifest = surface.manifest();
@@ -930,6 +951,8 @@ fn synthesize_skin_preview_textures(
         albedo_rgba,
         normal_rgba,
         srmf_rgba,
+        fuzz_rgba,
+        mean_free_path_rgba,
         surface_digest_sha256: manifest.digest_sha256,
         pore_grid: surface.pore_grid,
         seed: spec.seed,
@@ -1301,7 +1324,17 @@ fn render_preview_vertices_look_with_pelvis(
         srmf_rgba: textures
             .as_ref()
             .map(|textures| (textures.srmf_rgba.as_slice(), textures.size, textures.size)),
-        authored_skin: None,
+        authored_skin: textures
+            .as_ref()
+            .map(|textures| PersonaAuthoredSkinChannels {
+                metallic_rgba: None,
+                fuzz_rgba: Some((textures.fuzz_rgba.as_slice(), textures.size, textures.size)),
+                mean_free_path_rgba: Some((
+                    textures.mean_free_path_rgba.as_slice(),
+                    textures.size,
+                    textures.size,
+                )),
+            }),
     };
     static GPU: OnceLock<WgpuRenderDevice> = OnceLock::new();
     let device = GPU.get_or_init(WgpuRenderDevice::new_or_fallback);
@@ -1667,6 +1700,26 @@ mod tests {
         assert_eq!(small.albedo_rgba.len(), count * 4);
         assert_eq!(small.normal_rgba.len(), count * 4);
         assert_eq!(small.srmf_rgba.len(), count * 4);
+        assert_eq!(small.fuzz_rgba.len(), count * 4);
+        assert_eq!(small.mean_free_path_rgba.len(), count * 4);
+        assert!(
+            small
+                .fuzz_rgba
+                .chunks_exact(4)
+                .any(|pixel| pixel[0] != small.fuzz_rgba[0])
+        );
+        assert!(
+            small
+                .mean_free_path_rgba
+                .chunks_exact(4)
+                .any(|pixel| pixel[0] != small.mean_free_path_rgba[0])
+        );
+        for pixel in small.fuzz_rgba.chunks_exact(4) {
+            assert_eq!(pixel[3], 255);
+        }
+        for pixel in small.mean_free_path_rgba.chunks_exact(4) {
+            assert_eq!(pixel[3], 255);
+        }
         assert!(
             small
                 .albedo_rgba
