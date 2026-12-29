@@ -49,6 +49,9 @@ pub struct Haze {
     /// Tight world-space AABB around occupied blocks (computed by [`Haze::ready`]).
     pub occ_lo: Vec3,
     pub occ_hi: Vec3,
+    /// Inclusive block coordinate bounds of occupied blocks (computed by [`Haze::ready`]).
+    pub occ_bmin: [usize; 3],
+    pub occ_bmax: [usize; 3],
     /// A smaller cloud with finer cells in this one: what is put where both are goes there.
     pub inner: Option<Box<Haze>>,
 }
@@ -158,6 +161,8 @@ impl Haze {
             blocks: vec![],
             occ_lo: Vec3::INFINITY,
             occ_hi: Vec3::NEG_INFINITY,
+            occ_bmin: [0; 3],
+            occ_bmax: [0; 3],
             inner: None,
         }
     }
@@ -231,61 +236,95 @@ impl Haze {
     }
 
     fn ready(&mut self) {
+        use rayon::prelude::*;
         if let Some(inner) = &mut self.inner {
             inner.ready();
         }
         self.most = 0.0;
         self.occ_lo = Vec3::INFINITY;
         self.occ_hi = Vec3::NEG_INFINITY;
+        self.occ_bmin = [0; 3];
+        self.occ_bmax = [0; 3];
         if self.n.contains(&0) || self.thick.is_empty() || self.cell <= 0.0 {
             self.blocks.clear();
             return;
         }
         let m = self.n.map(|n| n.div_ceil(BLOCK));
-        self.blocks = vec![0.0; m[0] * m[1] * m[2]];
+        let m_total = m[0] * m[1] * m[2];
+        self.blocks.resize(m_total, 0.0);
         let nx = self.n[0];
         let ny = self.n[1];
         let nz = self.n[2];
         let nxy = nx * ny;
         let mx = m[0];
-        let mxy = mx * m[1];
-        let mut b_min = [usize::MAX; 3];
-        let mut b_max = [0usize; 3];
-        let mut any = false;
-        for (i, &thick) in self.thick.iter().enumerate() {
-            if thick <= 0.0 {
-                continue;
-            }
-            any = true;
-            let cx = i % nx;
-            let cy = (i / nx) % ny;
-            let cz = i / nxy;
-            // A cell reaches half into its neighbours, so it may count for the block next to it too.
-            let bx0 = cx.saturating_sub(1) / BLOCK;
-            let bx1 = (cx + 1).min(nx - 1) / BLOCK;
-            let by0 = cy.saturating_sub(1) / BLOCK;
-            let by1 = (cy + 1).min(ny - 1) / BLOCK;
-            let bz0 = cz.saturating_sub(1) / BLOCK;
-            let bz1 = (cz + 1).min(nz - 1) / BLOCK;
-            b_min[0] = b_min[0].min(bx0);
-            b_min[1] = b_min[1].min(by0);
-            b_min[2] = b_min[2].min(bz0);
-            b_max[0] = b_max[0].max(bx1);
-            b_max[1] = b_max[1].max(by1);
-            b_max[2] = b_max[2].max(bz1);
-            for bz in bz0..=bz1 {
-                for by in by0..=by1 {
-                    for bx in bx0..=bx1 {
-                        let of = &mut self.blocks[bx + mx * by + mxy * bz];
-                        *of = of.max(thick);
+        let my = m[1];
+        let mxy = mx * my;
+        let thick = &self.thick;
+        // Compute each block's max over its exact ±1-cell halo in parallel across `bz` slices.
+        let (most, b_min, b_max, any) = self
+            .blocks
+            .par_chunks_mut(mxy)
+            .enumerate()
+            .map(|(bz, plane)| {
+                let cz0 = (bz * BLOCK).saturating_sub(1);
+                let cz1 = ((bz + 1) * BLOCK).min(nz - 1);
+                let mut s_most = 0.0f32;
+                let mut s_min = [usize::MAX; 3];
+                let mut s_max = [0usize; 3];
+                let mut s_any = false;
+                for by in 0..my {
+                    let cy0 = (by * BLOCK).saturating_sub(1);
+                    let cy1 = ((by + 1) * BLOCK).min(ny - 1);
+                    let row_off = by * mx;
+                    for bx in 0..mx {
+                        let cx0 = (bx * BLOCK).saturating_sub(1);
+                        let cx1 = ((bx + 1) * BLOCK).min(nx - 1);
+                        let mut bmax = 0.0f32;
+                        for cz in cz0..=cz1 {
+                            let z_off = cz * nxy;
+                            for cy in cy0..=cy1 {
+                                let y_off = z_off + cy * nx;
+                                for &v in &thick[y_off + cx0..=y_off + cx1] {
+                                    if v > bmax {
+                                        bmax = v;
+                                    }
+                                }
+                            }
+                        }
+                        plane[row_off + bx] = bmax;
+                        if bmax > 0.0 {
+                            s_any = true;
+                            if bmax > s_most {
+                                s_most = bmax;
+                            }
+                            s_min[0] = s_min[0].min(bx);
+                            s_min[1] = s_min[1].min(by);
+                            s_min[2] = s_min[2].min(bz);
+                            s_max[0] = s_max[0].max(bx);
+                            s_max[1] = s_max[1].max(by);
+                            s_max[2] = s_max[2].max(bz);
+                        }
                     }
                 }
-            }
-            self.most = self.most.max(thick);
-        }
+                (s_most, s_min, s_max, s_any)
+            })
+            .reduce(
+                || (0.0f32, [usize::MAX; 3], [0usize; 3], false),
+                |a, b| {
+                    (
+                        a.0.max(b.0),
+                        [a.1[0].min(b.1[0]), a.1[1].min(b.1[1]), a.1[2].min(b.1[2])],
+                        [a.2[0].max(b.2[0]), a.2[1].max(b.2[1]), a.2[2].max(b.2[2])],
+                        a.3 || b.3,
+                    )
+                },
+            );
+        self.most = most;
         if any {
             let wide = self.cell * BLOCK as f32;
             let full_to = self.from + Vec3::new(nx as f32, ny as f32, nz as f32) * self.cell;
+            self.occ_bmin = b_min;
+            self.occ_bmax = b_max;
             self.occ_lo = self.from + Vec3::new(b_min[0] as f32, b_min[1] as f32, b_min[2] as f32) * wide;
             self.occ_hi = (self.from + Vec3::new((b_max[0] + 1) as f32, (b_max[1] + 1) as f32, (b_max[2] + 1) as f32) * wide).min(full_to);
         }
@@ -884,6 +923,12 @@ fn frame(n: Vec3) -> (Vec3, Vec3) {
 }
 
 impl Scene {
+    /// Reserves capacity for `more` triangles to avoid intermediate reallocations.
+    #[allow(dead_code)]
+    pub fn reserve(&mut self, more: usize) {
+        self.tris.reserve(more);
+    }
+
     /// Triangles with a normal and a colour for each corner.
     pub fn add(
         &mut self,
@@ -904,6 +949,121 @@ impl Scene {
                     stuff: stuff(t[0]),
                 });
             }
+        }
+    }
+
+    /// Parallel triangle insertion from flat index buffer (`3` indices per tri), order-preserving.
+    #[allow(dead_code)]
+    pub fn add_indexed_par(
+        &mut self,
+        at: &[Vec3],
+        normals: &[Vec3],
+        colours: &[Vec3],
+        indices: &[u32],
+        stuff: impl Fn(u32) -> Stuff + Sync,
+    ) {
+        use rayon::prelude::*;
+        let n_tris = indices.len() / 3;
+        if n_tris < 4_096 {
+            self.tris.reserve(n_tris);
+            self.add(at, normals, colours, indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]), stuff);
+            return;
+        }
+        let chunks: Vec<Vec<Tri>> = indices
+            .par_chunks_exact(3 * 2048)
+            .map(|ch| {
+                let mut out = Vec::with_capacity(2048);
+                for t in ch.chunks_exact(3) {
+                    let t3 = [t[0] as usize, t[1] as usize, t[2] as usize];
+                    let p = [at[t3[0]], at[t3[1]], at[t3[2]]];
+                    if (p[1] - p[0]).cross(p[2] - p[0]).length_squared() > 1e-16 {
+                        out.push(Tri {
+                            at: p,
+                            n: [normals[t3[0]], normals[t3[1]], normals[t3[2]]],
+                            c: [colours[t3[0]], colours[t3[1]], colours[t3[2]]],
+                            stuff: stuff(t[0]),
+                        });
+                    }
+                }
+                out
+            })
+            .collect();
+        let rem_start = (n_tris / 2048) * 2048 * 3;
+        let rem = &indices[rem_start..];
+        let total: usize = chunks.iter().map(Vec::len).sum::<usize>() + rem.len() / 3;
+        self.tris.reserve(total);
+        for mut ch in chunks {
+            self.tris.append(&mut ch);
+        }
+        self.add(at, normals, colours, rem.chunks_exact(3).map(|t| [t[0], t[1], t[2]]), stuff);
+    }
+
+    /// Appends all triangles from `other` into `self` without re-indexing or allocating intermediate buffers.
+    #[allow(dead_code)]
+    pub fn append_tris_from(&mut self, other: &mut Scene) {
+        self.glass |= other.glass;
+        self.tris.append(&mut other.tris);
+    }
+
+    #[cfg(test)]
+    pub fn geometry_digest(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for t in &self.tris {
+            for p in t.at {
+                for f in p.to_array() {
+                    h ^= f.to_bits() as u64;
+                    h = h.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
+            for n in t.n {
+                for f in n.to_array() {
+                    h ^= f.to_bits() as u64;
+                    h = h.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
+        }
+        h
+    }
+
+    /// Parallel triangle insertion from `&[[u32; 3]]`, order-preserving.
+    #[allow(dead_code)]
+    pub fn add_tris_par(
+        &mut self,
+        at: &[Vec3],
+        normals: &[Vec3],
+        colours: &[Vec3],
+        tris: &[[u32; 3]],
+        stuff: impl Fn(u32) -> Stuff + Sync,
+    ) {
+        use rayon::prelude::*;
+        if tris.len() < 4_096 {
+            self.tris.reserve(tris.len());
+            self.add(at, normals, colours, tris.iter().copied(), stuff);
+            return;
+        }
+        let chunks: Vec<Vec<Tri>> = tris
+            .par_chunks(2048)
+            .map(|ch| {
+                let mut out = Vec::with_capacity(ch.len());
+                for &t in ch {
+                    let t3 = t.map(|i| i as usize);
+                    let p = t3.map(|i| at[i]);
+                    if (p[1] - p[0]).cross(p[2] - p[0]).length_squared() > 1e-16 {
+                        out.push(Tri {
+                            at: p,
+                            n: t3.map(|i| normals[i]),
+                            c: t3.map(|i| colours[i]),
+                            stuff: stuff(t[0]),
+                        });
+                    }
+                }
+                out
+            })
+            .collect();
+        let total: usize = chunks.iter().map(Vec::len).sum();
+        self.tris.reserve(total);
+        for mut ch in chunks {
+            self.tris.append(&mut ch);
         }
     }
 
@@ -1008,6 +1168,18 @@ impl Scene {
         self.stands_fast.clear();
         self.glass = self.tris.iter().any(|t| matches!(t.stuff, Stuff::Clear { .. }));
         self.stands.retain(|s| !s.of.tris.is_empty());
+    }
+
+    /// Faster variant of [`Self::ready_gpu_only`] for opaque-only layers (e.g. snow tiles).
+    #[allow(dead_code)]
+    pub fn ready_gpu_only_no_glass(&mut self) {
+        self.fast_bvh = false;
+        self.nodes.clear();
+        self.corners.clear();
+        self.fast_tris.clear();
+        self.yard.clear();
+        self.stands_fast.clear();
+        self.glass = false;
     }
 
     /// Returns true if any non-empty geometry lacks a CPU BVH (e.g. built with [`Self::ready_gpu_only`]).
@@ -3243,10 +3415,16 @@ mod gpu_trace {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-    const SHADE_FLOATS: usize = 21;
-    const SHADE_BYTES: u64 = (SHADE_FLOATS * 4) as u64;
+    const SHADE_WORDS: usize = 9;
+    const SHADE_BYTES: u64 = (SHADE_WORDS * 4) as u64;
     const POS_BYTES: u64 = (9 * 4) as u64;
     const STEP_STRIDE: u64 = 256;
+    const QUEUE_HEADER_BYTES: u64 = 48;
+
+    #[allow(dead_code)]
+    pub(super) const fn shade_bytes_per_tri() -> u64 {
+        SHADE_BYTES
+    }
 
     #[repr(C)]
     #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -3263,16 +3441,6 @@ mod gpu_trace {
         u_p: [f32; 4],
         v_p: [f32; 4],
         light_area: [f32; 4],
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-    struct GpuPixelOut {
-        r: f32,
-        g: f32,
-        b: f32,
-        guide_c: u32,
-        guide_n: u32,
     }
 
     #[repr(C)]
@@ -3295,9 +3463,10 @@ mod gpu_trace {
         sun_light_has: [f32; 4],
         sky0_air: [f32; 4],
         sky1_dot: [f32; 4],
+        exposure_out: [f32; 4], // [exposure, 0.0, 0.0, 0.0]
         dims: [u32; 4],
         counts0: [u32; 4], // [flags, lamp_count, shadow_slots, pixel_count]
-        counts1: [u32; 4], // [row_stride, groups_x, groups_y, 0]
+        counts1: [u32; 4], // [row_stride, groups_x, groups_y, max_wg]
         haze0_from_cell: [f32; 4],
         haze0_occ_lo_most: [f32; 4],
         haze0_occ_hi_inv: [f32; 4],
@@ -3314,20 +3483,47 @@ mod gpu_trace {
     }
 
     #[inline]
-    fn encode_stuff(stuff: Stuff) -> (f32, f32, f32) {
+    fn encode_stuff(stuff: Stuff) -> (u16, f32, f32) {
         match stuff {
-            Stuff::Solid { rough, coat } => (0.0, rough, coat),
-            Stuff::Skin => (1.0, 0.52, 1.0),
-            Stuff::Metal { rough } => (2.0, rough, 1.0),
-            Stuff::Clear { index } => (3.0, index, 1.0),
-            Stuff::Wood => (4.0, 0.24, 1.0),
-            Stuff::Stone => (5.0, 0.7, 1.0),
-            Stuff::Snow { groomed } => (6.0, groomed, 0.45),
+            Stuff::Solid { rough, coat } => (0, rough, coat),
+            Stuff::Skin => (1, 0.52, 1.0),
+            Stuff::Metal { rough } => (2, rough, 1.0),
+            Stuff::Clear { index } => (3, index, 1.0),
+            Stuff::Wood => (4, 0.24, 1.0),
+            Stuff::Stone => (5, 0.7, 1.0),
+            Stuff::Snow { groomed } => (6, groomed, 0.45),
         }
     }
 
     #[inline]
-    fn write_tri(t: &Tri, pos: &mut [f32], sh: &mut [f32]) {
+    fn pack_oct_snorm16(n: Vec3, fallback: Vec3) -> u32 {
+        let u = n.try_normalize().unwrap_or(fallback);
+        let l1 = (u.x.abs() + u.y.abs() + u.z.abs()).max(1e-12);
+        let (mut ox, mut oy) = (u.x / l1, u.y / l1);
+        if u.z < 0.0 {
+            let (tx, ty) = (ox, oy);
+            ox = (1.0 - ty.abs()) * if tx >= 0.0 { 1.0 } else { -1.0 };
+            oy = (1.0 - tx.abs()) * if ty >= 0.0 { 1.0 } else { -1.0 };
+        }
+        let qx = (ox.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16 as u32;
+        let qy = (oy.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16 as u32;
+        qx | (qy << 16)
+    }
+
+    #[inline]
+    fn clamp_f16_finite(v: f32) -> f32 {
+        if v.is_finite() { v.clamp(-65504.0, 65504.0) } else { 0.0 }
+    }
+
+    #[inline]
+    fn pack_f16x2(a: f32, b: f32) -> u32 {
+        let lo = half::f16::from_f32(clamp_f16_finite(a)).to_bits() as u32;
+        let hi = half::f16::from_f32(clamp_f16_finite(b)).to_bits() as u32;
+        lo | (hi << 16)
+    }
+
+    #[inline]
+    fn write_tri(t: &Tri, pos: &mut [f32], sh: &mut [u32]) {
         pos[0] = t.at[0].x;
         pos[1] = t.at[0].y;
         pos[2] = t.at[0].z;
@@ -3337,43 +3533,37 @@ mod gpu_trace {
         pos[6] = t.at[2].x;
         pos[7] = t.at[2].y;
         pos[8] = t.at[2].z;
-        sh[0] = t.n[0].x;
-        sh[1] = t.n[0].y;
-        sh[2] = t.n[0].z;
-        sh[3] = t.n[1].x;
-        sh[4] = t.n[1].y;
-        sh[5] = t.n[1].z;
-        sh[6] = t.n[2].x;
-        sh[7] = t.n[2].y;
-        sh[8] = t.n[2].z;
-        sh[9] = t.c[0].x;
-        sh[10] = t.c[0].y;
-        sh[11] = t.c[0].z;
-        sh[12] = t.c[1].x;
-        sh[13] = t.c[1].y;
-        sh[14] = t.c[1].z;
-        sh[15] = t.c[2].x;
-        sh[16] = t.c[2].y;
-        sh[17] = t.c[2].z;
+        let need_face = !(t.n[0].length_squared() > 1e-12)
+            || !(t.n[1].length_squared() > 1e-12)
+            || !(t.n[2].length_squared() > 1e-12);
+        let face = if need_face {
+            (t.at[1] - t.at[0]).cross(t.at[2] - t.at[0]).try_normalize().unwrap_or(Vec3::Y)
+        } else {
+            Vec3::Y
+        };
+        sh[0] = pack_oct_snorm16(t.n[0], face);
+        sh[1] = pack_oct_snorm16(t.n[1], face);
+        sh[2] = pack_oct_snorm16(t.n[2], face);
         let (kind, p0, p1) = encode_stuff(t.stuff);
-        sh[18] = p0;
-        sh[19] = p1;
-        sh[20] = kind;
+        sh[3] = pack_f16x2(t.c[0].x, t.c[0].y);
+        sh[4] = pack_f16x2(t.c[0].z, t.c[1].x);
+        sh[5] = pack_f16x2(t.c[1].y, t.c[1].z);
+        sh[6] = pack_f16x2(t.c[2].x, t.c[2].y);
+        sh[7] = pack_f16x2(t.c[2].z, p0);
+        sh[8] = (half::f16::from_f32(clamp_f16_finite(p1)).to_bits() as u32) | ((kind as u32) << 16);
     }
 
-    /// Packs a scene's triangles into contiguous `(pos, shade)` f32 arrays, partitioning opaque
-    /// triangles before `Stuff::Clear` triangles so hardware RT shadow rays skip glass via mask `0x01`.
-    fn pack_rt_mesh(s: &Scene) -> (Vec<f32>, Vec<f32>, u32, u32) {
+    /// Packs a scene's triangles directly into pre-sized `(pos, shade)` slices of length
+    /// `s.tris.len() * 9` and `s.tris.len() * SHADE_WORDS`, returning `(opaque_count, clear_count)`.
+    fn pack_rt_mesh_slice(s: &Scene, pos: &mut [f32], shade: &mut [u32], allow_par: bool) -> (u32, u32) {
         let n = s.tris.len();
         if n == 0 {
-            return (Vec::new(), Vec::new(), 0, 0);
+            return (0, 0);
         }
-        let mut pos = vec![0.0f32; n * 9];
-        let mut shade = vec![0.0f32; n * SHADE_FLOATS];
         if !s.glass {
-            if n > 4_000 {
+            if allow_par && n > 4_000 {
                 pos.par_chunks_mut(9)
-                    .zip(shade.par_chunks_mut(SHADE_FLOATS))
+                    .zip(shade.par_chunks_mut(SHADE_WORDS))
                     .enumerate()
                     .for_each(|(i, (p, sh))| write_tri(&s.tris[i], p, sh));
             } else {
@@ -3381,11 +3571,11 @@ mod gpu_trace {
                     write_tri(
                         &s.tris[i],
                         &mut pos[i * 9..i * 9 + 9],
-                        &mut shade[i * SHADE_FLOATS..(i + 1) * SHADE_FLOATS],
+                        &mut shade[i * SHADE_WORDS..(i + 1) * SHADE_WORDS],
                     );
                 }
             }
-            return (pos, shade, n as u32, 0);
+            return (n as u32, 0);
         }
         let mut order: Vec<usize> = Vec::with_capacity(n);
         let mut clear_idx: Vec<usize> = Vec::new();
@@ -3399,9 +3589,9 @@ mod gpu_trace {
         let op_cnt = order.len() as u32;
         let cl_cnt = clear_idx.len() as u32;
         order.extend(clear_idx);
-        if n > 4_000 {
+        if allow_par && n > 4_000 {
             pos.par_chunks_mut(9)
-                .zip(shade.par_chunks_mut(SHADE_FLOATS))
+                .zip(shade.par_chunks_mut(SHADE_WORDS))
                 .enumerate()
                 .for_each(|(dst, (p, sh))| write_tri(&s.tris[order[dst]], p, sh));
         } else {
@@ -3409,11 +3599,92 @@ mod gpu_trace {
                 write_tri(
                     &s.tris[src],
                     &mut pos[dst * 9..dst * 9 + 9],
-                    &mut shade[dst * SHADE_FLOATS..(dst + 1) * SHADE_FLOATS],
+                    &mut shade[dst * SHADE_WORDS..(dst + 1) * SHADE_WORDS],
                 );
             }
         }
-        (pos, shade, op_cnt, cl_cnt)
+        (op_cnt, cl_cnt)
+    }
+
+    /// Packs a scene's triangles into caller-owned `(pos, shade)` buffers, partitioning opaque
+    /// triangles before `Stuff::Clear` triangles so hardware RT shadow rays skip glass via mask `0x01`.
+    fn pack_rt_mesh_into(s: &Scene, pos: &mut Vec<f32>, shade: &mut Vec<u32>) -> (u32, u32) {
+        let n = s.tris.len();
+        pos.clear();
+        shade.clear();
+        if n == 0 {
+            return (0, 0);
+        }
+        pos.resize(n * 9, 0.0);
+        shade.resize(n * SHADE_WORDS, 0);
+        pack_rt_mesh_slice(s, pos, shade, true)
+    }
+
+    fn pack_rt_mesh(s: &Scene) -> (Vec<f32>, Vec<u32>, u32, u32) {
+        let mut pos = Vec::new();
+        let mut shade = Vec::new();
+        let (op, cl) = pack_rt_mesh_into(s, &mut pos, &mut shade);
+        (pos, shade, op, cl)
+    }
+
+    /// Appends only the tight occupied block sub-box `[occ_bmin..=occ_bmax]` of `hz` into `out`,
+    /// preserving bit-identical trilinear interpolation and DDA bounds with far smaller uploads.
+    fn pack_haze_cropped(hz: Option<&Haze>, out: &mut Vec<f32>) -> ([f32; 4], [f32; 4], [f32; 4], [u32; 4], [u32; 4]) {
+        let Some(hz) = hz.filter(|h| h.most > 0.0 && !h.blocks.is_empty() && !h.thick.is_empty()) else {
+            return ([0.0; 4], [0.0; 4], [0.0; 4], [0; 4], [0; 4]);
+        };
+        let full_m = hz.n.map(|v| v.div_ceil(BLOCK));
+        let bmin = hz.occ_bmin;
+        let bmax = hz.occ_bmax;
+        let sub_m = [
+            bmax[0] - bmin[0] + 1,
+            bmax[1] - bmin[1] + 1,
+            bmax[2] - bmin[2] + 1,
+        ];
+        let cmin = [bmin[0] * BLOCK, bmin[1] * BLOCK, bmin[2] * BLOCK];
+        let cmax = [
+            ((bmax[0] + 1) * BLOCK).min(hz.n[0]),
+            ((bmax[1] + 1) * BLOCK).min(hz.n[1]),
+            ((bmax[2] + 1) * BLOCK).min(hz.n[2]),
+        ];
+        let sub_n = [cmax[0] - cmin[0], cmax[1] - cmin[1], cmax[2] - cmin[2]];
+        let sub_from = hz.from + Vec3::new(cmin[0] as f32, cmin[1] as f32, cmin[2] as f32) * hz.cell;
+
+        let boff = out.len() as u32;
+        out.reserve(sub_m[0] * sub_m[1] * sub_m[2] + sub_n[0] * sub_n[1] * sub_n[2]);
+        let fmx = full_m[0];
+        let fmxy = fmx * full_m[1];
+        for bz in bmin[2]..=bmax[2] {
+            let z_off = bz * fmxy;
+            for by in bmin[1]..=bmax[1] {
+                let row_off = z_off + by * fmx;
+                out.extend_from_slice(&hz.blocks[row_off + bmin[0]..=row_off + bmax[0]]);
+            }
+        }
+        let toff = out.len() as u32;
+        let fnx = hz.n[0];
+        let fnxy = fnx * hz.n[1];
+        for cz in cmin[2]..cmax[2] {
+            let z_off = cz * fnxy;
+            for cy in cmin[1]..cmax[1] {
+                let row_off = z_off + cy * fnx;
+                out.extend_from_slice(&hz.thick[row_off + cmin[0]..row_off + cmax[0]]);
+            }
+        }
+        (
+            [sub_from.x, sub_from.y, sub_from.z, hz.cell],
+            [hz.occ_lo.x, hz.occ_lo.y, hz.occ_lo.z, hz.most],
+            [hz.occ_hi.x, hz.occ_hi.y, hz.occ_hi.z, 1.0 / hz.cell],
+            [sub_n[0] as u32, sub_n[1] as u32, sub_n[2] as u32, boff],
+            [sub_m[0] as u32, sub_m[1] as u32, sub_m[2] as u32, toff],
+        )
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn cropped_haze_len(hz: &Haze) -> usize {
+        let mut tmp = Vec::new();
+        let _ = pack_haze_cropped(Some(hz), &mut tmp);
+        tmp.len()
     }
 
     fn identity_xform() -> [f32; 12] {
@@ -3618,7 +3889,7 @@ mod gpu_trace {
                 (unique, Some((new_pos, new_shade, tri_cap)), 0u32)
             };
 
-            let packed: Vec<(Arc<Scene>, Vec<f32>, Vec<f32>, u32, u32)> = to_upload
+            let packed: Vec<(Arc<Scene>, Vec<f32>, Vec<u32>, u32, u32)> = to_upload
                 .into_par_iter()
                 .map(|s| {
                     let (p, sh, op, cl) = pack_rt_mesh(&s);
@@ -3628,7 +3899,7 @@ mod gpu_trace {
 
             // Pre-create all BLAS handles before committing any mutation to `self` or `builds`.
             let mut cursor = start_tri;
-            let mut staged_uploads: Vec<(usize, u32, Vec<f32>, Vec<f32>, RtBlasEntry)> = Vec::with_capacity(packed.len());
+            let mut staged_uploads: Vec<(usize, u32, Vec<f32>, Vec<u32>, RtBlasEntry)> = Vec::with_capacity(packed.len());
             let mut staged_builds: Vec<PendingBuild> = Vec::with_capacity(packed.len());
             for (s, pos, shade, op_cnt, cl_cnt) in packed {
                 let tri_base = cursor;
@@ -3715,6 +3986,9 @@ mod gpu_trace {
         slots: Vec<RtLayerSlot>,
         pos: GrowBuf,
         shade: GrowBuf,
+        /// Reusable flat staging buffers for dirty-layer packing (avoids per-tile allocations).
+        stage_pos: Vec<f32>,
+        stage_shade: Vec<u32>,
     }
 
     impl RtLayerPool {
@@ -3725,6 +3999,8 @@ mod gpu_trace {
                 slots: Vec::new(),
                 pos: GrowBuf::new(device, "rt_layer_pos", 64, pos_u)?,
                 shade: GrowBuf::new(device, "rt_layer_shade", 64, sh_u)?,
+                stage_pos: Vec::new(),
+                stage_shade: Vec::new(),
             })
         }
 
@@ -3815,12 +4091,12 @@ mod gpu_trace {
                 let new_pos = GrowBuf::new(device, "rt_layer_pos", total_tris.checked_mul(POS_BYTES)?, pos_u)?;
                 let new_shade = GrowBuf::new(device, "rt_layer_shade", total_tris.checked_mul(SHADE_BYTES)?, sh_u)?;
 
-                let packed: Vec<(Vec<f32>, Vec<f32>, u32, u32)> = layers
+                let packed: Vec<(Vec<f32>, Vec<u32>, u32, u32)> = layers
                     .par_iter()
                     .map(|l| pack_rt_mesh(l))
                     .collect();
                 let mut new_slots = Vec::with_capacity(layers.len());
-                let mut staged_writes: Vec<(u32, Vec<f32>, Vec<f32>)> = Vec::with_capacity(layers.len());
+                let mut staged_writes: Vec<(u32, Vec<f32>, Vec<u32>)> = Vec::with_capacity(layers.len());
                 let mut staged_builds: Vec<PendingBuild> = Vec::with_capacity(layers.len());
                 let mut map = Vec::with_capacity(layers.len());
                 for (i, (pos, shade, op_cnt, cl_cnt)) in packed.into_iter().enumerate() {
@@ -3877,18 +4153,35 @@ mod gpu_trace {
             }
 
             let dirty_cnt = assignments.len();
-            let mut staged_dirty: Vec<(usize, usize, u32, Vec<f32>, Vec<f32>, u32, u32, Option<wgpu::Blas>, Option<wgpu::Blas>)> =
+            let mut staged_dirty: Vec<(usize, usize, u32, usize, usize, u32, u32, Option<wgpu::Blas>, Option<wgpu::Blas>)> =
                 Vec::with_capacity(dirty_cnt);
             let mut staged_builds: Vec<PendingBuild> = Vec::with_capacity(dirty_cnt);
             if !assignments.is_empty() {
-                let packed: Vec<(usize, usize, Vec<f32>, Vec<f32>, u32, u32)> = assignments
+                let total_dirty_tris: usize = assignments.iter().map(|&(li, _)| layers[li].tris.len()).sum();
+                self.stage_pos.resize(total_dirty_tris * 9, 0.0);
+                self.stage_shade.resize(total_dirty_tris * SHADE_WORDS, 0);
+                let mut pos_rem = &mut self.stage_pos[..total_dirty_tris * 9];
+                let mut sh_rem = &mut self.stage_shade[..total_dirty_tris * SHADE_WORDS];
+                let mut slices: Vec<(usize, usize, usize, usize, &mut [f32], &mut [u32])> =
+                    Vec::with_capacity(dirty_cnt);
+                let mut tri_off = 0usize;
+                for &(li, si) in &assignments {
+                    let n_t = layers[li].tris.len();
+                    let (ps, pr) = pos_rem.split_at_mut(n_t * 9);
+                    let (ss, sr) = sh_rem.split_at_mut(n_t * SHADE_WORDS);
+                    pos_rem = pr;
+                    sh_rem = sr;
+                    slices.push((li, si, tri_off, n_t, ps, ss));
+                    tri_off += n_t;
+                }
+                let counts: Vec<(usize, usize, usize, usize, u32, u32)> = slices
                     .into_par_iter()
-                    .map(|(li, si)| {
-                        let (p, sh, op, cl) = pack_rt_mesh(&layers[li]);
-                        (li, si, p, sh, op, cl)
+                    .map(|(li, si, off, n_t, ps, ss)| {
+                        let (op, cl) = pack_rt_mesh_slice(&layers[li], ps, ss, false);
+                        (li, si, off, n_t, op, cl)
                     })
                     .collect();
-                for (li, si, pos, shade, op_cnt, cl_cnt) in packed {
+                for (li, si, off, n_t, op_cnt, cl_cnt) in counts {
                     let tri_base = self.slots[si].tri_base;
                     let blas_op = if op_cnt > 0 {
                         let (b, desc) = create_tri_blas(device, "rt_layer_op_dirty", op_cnt, true)?;
@@ -3914,7 +4207,7 @@ mod gpu_trace {
                     } else {
                         None
                     };
-                    staged_dirty.push((li, si, tri_base, pos, shade, op_cnt, cl_cnt, blas_op, blas_cl));
+                    staged_dirty.push((li, si, tri_base, off, n_t, op_cnt, cl_cnt, blas_op, blas_cl));
                 }
             }
 
@@ -3928,10 +4221,12 @@ mod gpu_trace {
                 sl.blas_cl = None;
                 sl.built = false;
             }
-            for (li, si, tri_base, pos, shade, op_cnt, cl_cnt, blas_op, blas_cl) in staged_dirty {
-                if !pos.is_empty() {
-                    queue.write_buffer(&self.pos.buf, tri_base as u64 * POS_BYTES, bytemuck::cast_slice(&pos));
-                    queue.write_buffer(&self.shade.buf, tri_base as u64 * SHADE_BYTES, bytemuck::cast_slice(&shade));
+            for (li, si, tri_base, off, n_t, op_cnt, cl_cnt, blas_op, blas_cl) in staged_dirty {
+                if n_t > 0 {
+                    let p_sl = &self.stage_pos[off * 9..(off + n_t) * 9];
+                    let s_sl = &self.stage_shade[off * SHADE_WORDS..(off + n_t) * SHADE_WORDS];
+                    queue.write_buffer(&self.pos.buf, tri_base as u64 * POS_BYTES, bytemuck::cast_slice(p_sl));
+                    queue.write_buffer(&self.shade.buf, tri_base as u64 * SHADE_BYTES, bytemuck::cast_slice(s_sl));
                 }
                 let sl = &mut self.slots[si];
                 sl.weak = Arc::downgrade(&layers[li]);
@@ -3973,10 +4268,11 @@ mod gpu_trace {
         // Buffers
         params_buf: wgpu::Buffer,
         rt_disp_buf: wgpu::Buffer,
-        wf_flags_buf: wgpu::Buffer,
+        wf_queue_buf: GrowBuf,
         wf_disp_buf: wgpu::Buffer,
         step_buf: GrowBuf,
         step_cap: u32,
+        last_step_max: u32,
         dyn_pos: GrowBuf,
         dyn_shade: GrowBuf,
         layers: RtLayerPool,
@@ -3992,6 +4288,15 @@ mod gpu_trace {
         wf_shadows_buf: GrowBuf,
         out_buf: GrowBuf,
         readback_buf: GrowBuf,
+        // Reusable CPU staging vectors (avoid multi-MB per-frame allocations).
+        stage_dyn_pos: Vec<f32>,
+        stage_dyn_shade: Vec<u32>,
+        stage_inst_meta: Vec<GpuInstMeta>,
+        stage_lamps: Vec<GpuLamp>,
+        stage_haze: Vec<f32>,
+        stage_tlas_entries: Vec<(wgpu::Blas, [f32; 12], u32, u8)>,
+        stage_builds: Vec<PendingBuild>,
+        stage_needed_blases: Vec<Arc<Scene>>,
         sss_rho: [[f32; 4]; 2],
         sss_depth: [[f32; 4]; 2],
         sss_lut: [[f32; 4]; 72],
@@ -4037,7 +4342,13 @@ mod gpu_trace {
                 return None;
             }
             let (device, queue) = foreplay_showcase::render::Renderer::request_device(&adapter).ok()?;
-            if !device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+            let lim = device.limits();
+            if !device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+                || lim.max_storage_buffers_per_shader_stage < 13
+                || lim.max_buffers_and_acceleration_structures_per_shader_stage < 14
+                || lim.max_acceleration_structures_per_shader_stage < 1
+                || lim.max_bind_groups < 2
+            {
                 return None;
             }
 
@@ -4069,7 +4380,7 @@ mod gpu_trace {
 
             let intersect_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("wf_intersect_bgl"),
-                entries: &[u_entry(0, false), as_entry(1), s_entry(2, true), s_entry(3, false)],
+                entries: &[u_entry(0, false), as_entry(1), s_entry(2, true), s_entry(3, false), s_entry(4, true)],
             });
             let intersect_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("wf_intersect_pl"),
@@ -4212,12 +4523,6 @@ mod gpu_trace {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            let wf_flags_buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("wf_flags"),
-                size: 16,
-                usage: wgpu::BufferUsages::STORAGE,
-                mapped_at_creation: false,
-            });
             let wf_disp_buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("wf_disp"),
                 size: 48,
@@ -4274,12 +4579,21 @@ mod gpu_trace {
                 inst_meta_buf: GrowBuf::new(&device, "wf_inst_meta", 64, s_u)?,
                 lamps_buf: GrowBuf::new(&device, "wf_lamps", 64, s_u)?,
                 haze_buf: GrowBuf::new(&device, "wf_haze", 64, s_u)?,
+                wf_queue_buf: GrowBuf::new(&device, "wf_queue", QUEUE_HEADER_BYTES + 64, rw_u)?,
                 wf_pixels_buf: GrowBuf::new(&device, "wf_pixels", 64, rw_u)?,
                 wf_paths_buf: GrowBuf::new(&device, "wf_paths", 64, rw_u)?,
                 wf_hits_buf: GrowBuf::new(&device, "wf_hits", 64, rw_u)?,
                 wf_shadows_buf: GrowBuf::new(&device, "wf_shadows", 64, rw_u)?,
                 out_buf: GrowBuf::new(&device, "wf_out", 64, out_u)?,
                 readback_buf: GrowBuf::new(&device, "wf_rb", 64, rb_u)?,
+                stage_dyn_pos: Vec::new(),
+                stage_dyn_shade: Vec::new(),
+                stage_inst_meta: Vec::new(),
+                stage_lamps: Vec::new(),
+                stage_haze: Vec::new(),
+                stage_tlas_entries: Vec::new(),
+                stage_builds: Vec::new(),
+                stage_needed_blases: Vec::new(),
                 device,
                 queue,
                 intersect_bgl,
@@ -4300,10 +4614,10 @@ mod gpu_trace {
                 shade_pipe,
                 params_buf,
                 rt_disp_buf,
-                wf_flags_buf,
                 wf_disp_buf,
                 step_buf,
                 step_cap,
+                last_step_max: 0,
                 sss_rho,
                 sss_depth,
                 sss_lut,
@@ -4314,6 +4628,9 @@ mod gpu_trace {
 
         fn write_step_table(&mut self, max_samples: u32) {
             let n = max_samples.max(1);
+            if self.last_step_max == n {
+                return;
+            }
             let mut bytes = vec![0u8; n as usize * STEP_STRIDE as usize];
             for s in 0..n {
                 let off = s as usize * STEP_STRIDE as usize;
@@ -4321,6 +4638,7 @@ mod gpu_trace {
                 bytes[off..off + 16].copy_from_slice(bytemuck::bytes_of(&rec));
             }
             self.queue.write_buffer(&self.step_buf.buf, 0, &bytes);
+            self.last_step_max = n;
         }
 
         #[allow(clippy::too_many_arguments)]
@@ -4463,39 +4781,22 @@ mod gpu_trace {
                 return None;
             }
 
-            let gpu_lamps: Vec<GpuLamp> = scene
-                .lamps
-                .iter()
-                .map(|l| GpuLamp {
-                    at_p: [l.at.x, l.at.y, l.at.z, 0.0],
-                    u_p: [l.u.x, l.u.y, l.u.z, l.u.length_squared()],
-                    v_p: [l.v.x, l.v.y, l.v.z, l.v.length_squared()],
-                    light_area: [l.light.x, l.light.y, l.light.z, l.u.cross(l.v).length()],
-                })
-                .collect();
-            let mut haze_data: Vec<f32> = Vec::new();
-            let mut pack_haze = |hz: Option<&Haze>| -> ([f32; 4], [f32; 4], [f32; 4], [u32; 4], [u32; 4]) {
-                let Some(hz) = hz.filter(|h| h.most > 0.0 && !h.blocks.is_empty() && !h.thick.is_empty()) else {
-                    return ([0.0; 4], [0.0; 4], [0.0; 4], [0; 4], [0; 4]);
-                };
-                let boff = haze_data.len() as u32;
-                haze_data.extend_from_slice(&hz.blocks);
-                let toff = haze_data.len() as u32;
-                haze_data.extend_from_slice(&hz.thick);
-                let m = hz.n.map(|v| v.div_ceil(BLOCK) as u32);
-                (
-                    [hz.from.x, hz.from.y, hz.from.z, hz.cell],
-                    [hz.occ_lo.x, hz.occ_lo.y, hz.occ_lo.z, hz.most],
-                    [hz.occ_hi.x, hz.occ_hi.y, hz.occ_hi.z, 1.0 / hz.cell],
-                    [hz.n[0] as u32, hz.n[1] as u32, hz.n[2] as u32, boff],
-                    [m[0], m[1], m[2], toff],
-                )
-            };
-            let h0 = pack_haze(scene.haze.as_ref());
-            let h1 = pack_haze(scene.haze.as_ref().and_then(|h| h.inner.as_deref()));
+            self.stage_lamps.clear();
+            self.stage_lamps.extend(scene.lamps.iter().map(|l| GpuLamp {
+                at_p: [l.at.x, l.at.y, l.at.z, 0.0],
+                u_p: [l.u.x, l.u.y, l.u.z, l.u.length_squared()],
+                v_p: [l.v.x, l.v.y, l.v.z, l.v.length_squared()],
+                light_area: [l.light.x, l.light.y, l.light.z, l.u.cross(l.v).length()],
+            }));
+            self.stage_haze.clear();
+            let h0 = pack_haze_cropped(scene.haze.as_ref(), &mut self.stage_haze);
+            let h1 = pack_haze_cropped(scene.haze.as_ref().and_then(|h| h.inner.as_deref()), &mut self.stage_haze);
             let has_haze = h0.1[3] > 0.0 || h1.1[3] > 0.0;
 
-            let shadow_slots = u32::try_from(2usize.checked_add(gpu_lamps.len())?).ok()?;
+            let need_raw = scene.raw.is_some();
+            let out_stride: u32 = if need_raw { 6 } else if want_guides { 3 } else { 1 };
+
+            let shadow_slots = u32::try_from(2usize.checked_add(self.stage_lamps.len())?).ok()?;
             let max_samples = if rays == 0 { 0 } else { rays.checked_mul(more.max(1))? };
             if max_samples > self.step_cap {
                 let nc = max_samples.checked_next_power_of_two()?;
@@ -4506,6 +4807,7 @@ mod gpu_trace {
                     wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 )?;
                 self.step_cap = nc;
+                self.last_step_max = 0;
             }
             self.inst_meta_buf.ensure(
                 &self.device,
@@ -4516,10 +4818,12 @@ mod gpu_trace {
             self.lamps_buf.ensure(
                 &self.device,
                 "wf_lamps",
-                (gpu_lamps.len() as u64).checked_mul(std::mem::size_of::<GpuLamp>() as u64)?,
+                (self.stage_lamps.len() as u64).checked_mul(std::mem::size_of::<GpuLamp>() as u64)?,
                 s_u,
             )?;
-            self.haze_buf.ensure(&self.device, "wf_haze", (haze_data.len() as u64).checked_mul(4)?, s_u)?;
+            self.haze_buf.ensure(&self.device, "wf_haze", (self.stage_haze.len() as u64).checked_mul(4)?, s_u)?;
+            let queue_bytes = QUEUE_HEADER_BYTES.checked_add((pixel_count as u64).checked_mul(16)?)?;
+            self.wf_queue_buf.ensure(&self.device, "wf_queue", queue_bytes, rw_u)?;
             self.wf_pixels_buf.ensure(&self.device, "wf_pixels", (pixel_count as u64).checked_mul(80)?, rw_u)?;
             self.wf_paths_buf.ensure(&self.device, "wf_paths", (pixel_count as u64).checked_mul(96)?, rw_u)?;
             self.wf_hits_buf.ensure(&self.device, "wf_hits", (pixel_count as u64).checked_mul(32)?, rw_u)?;
@@ -4529,84 +4833,93 @@ mod gpu_trace {
                 (pixel_count as u64).checked_mul(shadow_slots as u64)?.checked_mul(48)?,
                 rw_u,
             )?;
-            let out_bytes = (pixel_count as u64).checked_mul(std::mem::size_of::<GpuPixelOut>() as u64)?;
+            let out_bytes = (pixel_count as u64).checked_mul(out_stride as u64)?.checked_mul(4)?;
             self.out_buf.ensure(&self.device, "wf_out", out_bytes, out_u)?;
             self.readback_buf.ensure(&self.device, "wf_rb", out_bytes, rb_u)?;
 
-            let mut builds: Vec<PendingBuild> = Vec::new();
+            self.stage_builds.clear();
 
-            // 1. Pack dynamic scene own triangles only (static `scene.still` is cached in `RtBlasPool`).
-            let (dyn_p, dyn_s, dyn_op, dyn_cl) = pack_rt_mesh(scene);
-            if !dyn_p.is_empty() {
-                self.dyn_pos.ensure(&self.device, "wf_dyn_pos", (dyn_p.len() * 4) as u64, pos_u)?;
-                self.dyn_shade.ensure(&self.device, "wf_dyn_shade", (dyn_s.len() * 4) as u64, s_u)?;
-                self.queue.write_buffer(&self.dyn_pos.buf, 0, bytemuck::cast_slice(&dyn_p));
-                self.queue.write_buffer(&self.dyn_shade.buf, 0, bytemuck::cast_slice(&dyn_s));
+            let profile = std::env::var("FP_GPU_PROFILE").ok().as_deref() == Some("1");
+            // 1. Pack dynamic scene own triangles into reusable staging buffers.
+            let t_up_dyn = std::time::Instant::now();
+            let (dyn_op, dyn_cl) = pack_rt_mesh_into(scene, &mut self.stage_dyn_pos, &mut self.stage_dyn_shade);
+            let dyn_pack_ms = t_up_dyn.elapsed().as_secs_f64() * 1e3;
+            let t_up_dw = std::time::Instant::now();
+            if !self.stage_dyn_pos.is_empty() {
+                self.dyn_pos.ensure(&self.device, "wf_dyn_pos", (self.stage_dyn_pos.len() * 4) as u64, pos_u)?;
+                self.dyn_shade.ensure(&self.device, "wf_dyn_shade", (self.stage_dyn_shade.len() * 4) as u64, s_u)?;
+                self.queue.write_buffer(&self.dyn_pos.buf, 0, bytemuck::cast_slice(&self.stage_dyn_pos));
+                self.queue.write_buffer(&self.dyn_shade.buf, 0, bytemuck::cast_slice(&self.stage_dyn_shade));
             }
             let dyn_blas_op = if dyn_op > 0 {
                 let (b, desc) = create_tri_blas(&self.device, "wf_dyn_op", dyn_op, true)?;
-                builds.push(PendingBuild { blas: b.clone(), desc, pool: 0, first_vertex: 0 });
+                self.stage_builds.push(PendingBuild { blas: b.clone(), desc, pool: 0, first_vertex: 0 });
                 Some(b)
             } else {
                 None
             };
             let dyn_blas_cl = if dyn_cl > 0 {
                 let (b, desc) = create_tri_blas(&self.device, "wf_dyn_cl", dyn_cl, true)?;
-                builds.push(PendingBuild { blas: b.clone(), desc, pool: 0, first_vertex: dyn_op * 3 });
+                self.stage_builds.push(PendingBuild { blas: b.clone(), desc, pool: 0, first_vertex: dyn_op * 3 });
                 Some(b)
             } else {
                 None
             };
+            let dyn_write_ms = t_up_dw.elapsed().as_secs_f64() * 1e3;
 
             // 2. Sync dirty layers and persistent BLASes (`still` own tris + all stand meshes).
-            let (layer_map, dirty_layers) = self.layers.sync(&self.device, &self.queue, &scene.layers, &mut builds)?;
-            let mut needed_blases: Vec<Arc<Scene>> = Vec::new();
+            let t_up_lay = std::time::Instant::now();
+            let (layer_map, dirty_layers) = self.layers.sync(&self.device, &self.queue, &scene.layers, &mut self.stage_builds)?;
+            let lay_ms = t_up_lay.elapsed().as_secs_f64() * 1e3;
+            let t_up_bl = std::time::Instant::now();
+            self.stage_needed_blases.clear();
             for st in &scene.stands {
                 if !st.of.tris.is_empty() {
-                    needed_blases.push(st.of.clone());
+                    self.stage_needed_blases.push(st.of.clone());
                 }
             }
             if let Some(still) = &scene.still {
                 if !still.tris.is_empty() {
-                    needed_blases.push(still.clone());
+                    self.stage_needed_blases.push(still.clone());
                 }
                 for st in &still.stands {
                     if !st.of.tris.is_empty() {
-                        needed_blases.push(st.of.clone());
+                        self.stage_needed_blases.push(st.of.clone());
                     }
                 }
             }
-            let (_, blas_uploads) = self.blases.sync(&self.device, &self.queue, &needed_blases, &mut builds)?;
+            let (_, blas_uploads) = self.blases.sync(&self.device, &self.queue, &self.stage_needed_blases, &mut self.stage_builds)?;
+            let bl_ms = t_up_bl.elapsed().as_secs_f64() * 1e3;
 
-            // 3. Assemble TLAS instances and metadata table.
-            let mut inst_meta: Vec<GpuInstMeta> = Vec::new();
-            let mut tlas_entries: Vec<(wgpu::Blas, [f32; 12], u32, u8)> = Vec::new();
+            // 3. Assemble TLAS instances and metadata table in reusable staging vectors.
+            self.stage_inst_meta.clear();
+            self.stage_tlas_entries.clear();
             let mut any_glass = false;
             if let Some(b) = dyn_blas_op {
-                let cd = inst_meta.len() as u32;
-                inst_meta.push(GpuInstMeta { turn: [0.0, 0.0, 0.0, 1.0], info: [0, 0, 0, 0], scale_pad: [1.0, 0.0, 0.0, 0.0] });
-                tlas_entries.push((b, identity_xform(), cd, 0x01));
+                let cd = self.stage_inst_meta.len() as u32;
+                self.stage_inst_meta.push(GpuInstMeta { turn: [0.0, 0.0, 0.0, 1.0], info: [0, 0, 0, 0], scale_pad: [1.0, 0.0, 0.0, 0.0] });
+                self.stage_tlas_entries.push((b, identity_xform(), cd, 0x01));
             }
             if let Some(b) = dyn_blas_cl {
                 any_glass = true;
-                let cd = inst_meta.len() as u32;
-                inst_meta.push(GpuInstMeta { turn: [0.0, 0.0, 0.0, 1.0], info: [0, dyn_op, 0, 0], scale_pad: [1.0, 0.0, 0.0, 0.0] });
-                tlas_entries.push((b, identity_xform(), cd, 0x02));
+                let cd = self.stage_inst_meta.len() as u32;
+                self.stage_inst_meta.push(GpuInstMeta { turn: [0.0, 0.0, 0.0, 1.0], info: [0, dyn_op, 0, 0], scale_pad: [1.0, 0.0, 0.0, 0.0] });
+                self.stage_tlas_entries.push((b, identity_xform(), cd, 0x02));
             }
             if let Some(still) = &scene.still {
                 if !still.tris.is_empty() {
                     let ptr = Arc::as_ptr(still) as usize;
                     if let Some(entry) = self.blases.entries.get(&ptr) {
                         if let Some(b) = &entry.blas_op {
-                            let cd = inst_meta.len() as u32;
-                            inst_meta.push(GpuInstMeta { turn: [0.0, 0.0, 0.0, 1.0], info: [2, entry.tri_base, 0, 0], scale_pad: [1.0, 0.0, 0.0, 0.0] });
-                            tlas_entries.push((b.clone(), identity_xform(), cd, 0x01));
+                            let cd = self.stage_inst_meta.len() as u32;
+                            self.stage_inst_meta.push(GpuInstMeta { turn: [0.0, 0.0, 0.0, 1.0], info: [2, entry.tri_base, 0, 0], scale_pad: [1.0, 0.0, 0.0, 0.0] });
+                            self.stage_tlas_entries.push((b.clone(), identity_xform(), cd, 0x01));
                         }
                         if let Some(b) = &entry.blas_cl {
                             any_glass = true;
-                            let cd = inst_meta.len() as u32;
-                            inst_meta.push(GpuInstMeta { turn: [0.0, 0.0, 0.0, 1.0], info: [2, entry.tri_base + entry.op_cnt, 0, 0], scale_pad: [1.0, 0.0, 0.0, 0.0] });
-                            tlas_entries.push((b.clone(), identity_xform(), cd, 0x02));
+                            let cd = self.stage_inst_meta.len() as u32;
+                            self.stage_inst_meta.push(GpuInstMeta { turn: [0.0, 0.0, 0.0, 1.0], info: [2, entry.tri_base + entry.op_cnt, 0, 0], scale_pad: [1.0, 0.0, 0.0, 0.0] });
+                            self.stage_tlas_entries.push((b.clone(), identity_xform(), cd, 0x02));
                         }
                     }
                 }
@@ -4614,56 +4927,61 @@ mod gpu_trace {
             for &si in &layer_map {
                 let sl = &self.layers.slots[si];
                 if let Some(b) = &sl.blas_op {
-                    let cd = inst_meta.len() as u32;
-                    inst_meta.push(GpuInstMeta { turn: [0.0, 0.0, 0.0, 1.0], info: [1, sl.tri_base, 0, 0], scale_pad: [1.0, 0.0, 0.0, 0.0] });
-                    tlas_entries.push((b.clone(), identity_xform(), cd, 0x01));
+                    let cd = self.stage_inst_meta.len() as u32;
+                    self.stage_inst_meta.push(GpuInstMeta { turn: [0.0, 0.0, 0.0, 1.0], info: [1, sl.tri_base, 0, 0], scale_pad: [1.0, 0.0, 0.0, 0.0] });
+                    self.stage_tlas_entries.push((b.clone(), identity_xform(), cd, 0x01));
                 }
                 if let Some(b) = &sl.blas_cl {
                     any_glass = true;
-                    let cd = inst_meta.len() as u32;
-                    inst_meta.push(GpuInstMeta { turn: [0.0, 0.0, 0.0, 1.0], info: [1, sl.tri_base + sl.op_cnt, 0, 0], scale_pad: [1.0, 0.0, 0.0, 0.0] });
-                    tlas_entries.push((b.clone(), identity_xform(), cd, 0x02));
+                    let cd = self.stage_inst_meta.len() as u32;
+                    self.stage_inst_meta.push(GpuInstMeta { turn: [0.0, 0.0, 0.0, 1.0], info: [1, sl.tri_base + sl.op_cnt, 0, 0], scale_pad: [1.0, 0.0, 0.0, 0.0] });
+                    self.stage_tlas_entries.push((b.clone(), identity_xform(), cd, 0x02));
                 }
             }
-            let mut add_stands = |stands: &[Stand]| {
-                for st in stands {
-                    if st.of.tris.is_empty() {
-                        continue;
+            {
+                let blas_entries = &self.blases.entries;
+                let inst_meta = &mut self.stage_inst_meta;
+                let tlas_entries = &mut self.stage_tlas_entries;
+                let mut add_stands = |stands: &[Stand]| {
+                    for st in stands {
+                        if st.of.tris.is_empty() {
+                            continue;
+                        }
+                        let ptr = Arc::as_ptr(&st.of) as usize;
+                        let Some(entry) = blas_entries.get(&ptr) else {
+                            continue;
+                        };
+                        let xf = stand_xform(st);
+                        let q = [st.turn.x, st.turn.y, st.turn.z, st.turn.w];
+                        if let Some(b) = &entry.blas_op {
+                            let cd = inst_meta.len() as u32;
+                            inst_meta.push(GpuInstMeta { turn: q, info: [2, entry.tri_base, 1, 0], scale_pad: [st.size, 0.0, 0.0, 0.0] });
+                            tlas_entries.push((b.clone(), xf, cd, 0x01));
+                        }
+                        if let Some(b) = &entry.blas_cl {
+                            any_glass = true;
+                            let cd = inst_meta.len() as u32;
+                            inst_meta.push(GpuInstMeta { turn: q, info: [2, entry.tri_base + entry.op_cnt, 1, 0], scale_pad: [st.size, 0.0, 0.0, 0.0] });
+                            tlas_entries.push((b.clone(), xf, cd, 0x02));
+                        }
                     }
-                    let ptr = Arc::as_ptr(&st.of) as usize;
-                    let Some(entry) = self.blases.entries.get(&ptr) else {
-                        continue;
-                    };
-                    let xf = stand_xform(st);
-                    let q = [st.turn.x, st.turn.y, st.turn.z, st.turn.w];
-                    if let Some(b) = &entry.blas_op {
-                        let cd = inst_meta.len() as u32;
-                        inst_meta.push(GpuInstMeta { turn: q, info: [2, entry.tri_base, 1, 0], scale_pad: [st.size, 0.0, 0.0, 0.0] });
-                        tlas_entries.push((b.clone(), xf, cd, 0x01));
-                    }
-                    if let Some(b) = &entry.blas_cl {
-                        any_glass = true;
-                        let cd = inst_meta.len() as u32;
-                        inst_meta.push(GpuInstMeta { turn: q, info: [2, entry.tri_base + entry.op_cnt, 1, 0], scale_pad: [st.size, 0.0, 0.0, 0.0] });
-                        tlas_entries.push((b.clone(), xf, cd, 0x02));
-                    }
+                };
+                add_stands(&scene.stands);
+                if let Some(still) = &scene.still {
+                    add_stands(&still.stands);
                 }
-            };
-            add_stands(&scene.stands);
-            if let Some(still) = &scene.still {
-                add_stands(&still.stands);
             }
-            if tlas_entries.is_empty() {
+            if self.stage_tlas_entries.is_empty() {
                 return None;
             }
-            let need_inst = u32::try_from(tlas_entries.len()).ok()?;
+            let need_inst = u32::try_from(self.stage_tlas_entries.len()).ok()?;
             if need_inst > max_inst {
                 return None;
             }
             self.inst_meta_buf.ensure(
                 &self.device,
                 "wf_inst_meta",
-                (inst_meta.len() as u64).checked_mul(std::mem::size_of::<GpuInstMeta>() as u64)?,
+                (self.stage_inst_meta.len() as u64).checked_mul(std::mem::size_of::<GpuInstMeta>() as u64)?,
                 s_u,
             )?;
             if need_inst > self.tlas_cap {
@@ -4676,21 +4994,21 @@ mod gpu_trace {
                 });
                 self.tlas_cap = new_cap;
             }
-            for (idx, (blas, xf, cd, mask)) in tlas_entries.iter().enumerate() {
+            for (idx, (blas, xf, cd, mask)) in self.stage_tlas_entries.iter().enumerate() {
                 self.tlas[idx] = Some(wgpu::TlasInstance::new(blas, *xf, *cd, *mask));
             }
-            for idx in tlas_entries.len()..self.tlas_cap as usize {
+            for idx in self.stage_tlas_entries.len()..self.tlas_cap as usize {
                 self.tlas[idx] = None;
             }
 
-            // 4. Write per-frame tables and uniforms (all buffers already ensured above).
+            // 4. Write per-frame tables and uniforms (skip redundant `step_buf` writes when unchanged).
             self.write_step_table(max_samples.max(1));
-            self.queue.write_buffer(&self.inst_meta_buf.buf, 0, bytemuck::cast_slice(&inst_meta));
-            if !gpu_lamps.is_empty() {
-                self.queue.write_buffer(&self.lamps_buf.buf, 0, bytemuck::cast_slice(&gpu_lamps));
+            self.queue.write_buffer(&self.inst_meta_buf.buf, 0, bytemuck::cast_slice(&self.stage_inst_meta));
+            if !self.stage_lamps.is_empty() {
+                self.queue.write_buffer(&self.lamps_buf.buf, 0, bytemuck::cast_slice(&self.stage_lamps));
             }
-            if !haze_data.is_empty() {
-                self.queue.write_buffer(&self.haze_buf.buf, 0, bytemuck::cast_slice(&haze_data));
+            if !self.stage_haze.is_empty() {
+                self.queue.write_buffer(&self.haze_buf.buf, 0, bytemuck::cast_slice(&self.stage_haze));
             }
 
             let (sun_dir_wide, sun_light_has) = match scene.sun {
@@ -4701,7 +5019,8 @@ mod gpu_trace {
                 | (u32::from(fast_shade) << 1)
                 | (u32::from(scene.calm) << 2)
                 | (u32::from(any_glass) << 3)
-                | (u32::from(want_guides) << 4);
+                | (u32::from(want_guides) << 4)
+                | (u32::from(need_raw) << 5);
             let params = GpuParams {
                 cam_eye_lens: [cam.eye.x, cam.eye.y, cam.eye.z, cam.lens],
                 cam_ahead_sharp: [ahead.x, ahead.y, ahead.z, sharp_at],
@@ -4711,9 +5030,10 @@ mod gpu_trace {
                 sun_light_has,
                 sky0_air: [scene.sky[0].x, scene.sky[0].y, scene.sky[0].z, scene.air],
                 sky1_dot: [scene.sky[1].x, scene.sky[1].y, scene.sky[1].z, scene.dot],
+                exposure_out: [exposure, 0.0, 0.0, 0.0],
                 dims: [w as u32, h as u32, rays, more],
-                counts0: [flags, gpu_lamps.len() as u32, shadow_slots, pixel_count_u32],
-                counts1: [row_stride, groups_x, groups_y, 0],
+                counts0: [flags, self.stage_lamps.len() as u32, shadow_slots, pixel_count_u32],
+                counts1: [row_stride, groups_x, groups_y, max_wg],
                 haze0_from_cell: h0.0,
                 haze0_occ_lo_most: h0.1,
                 haze0_occ_hi_inv: h0.2,
@@ -4745,6 +5065,7 @@ mod gpu_trace {
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::AccelerationStructure(&self.tlas) },
                     wgpu::BindGroupEntry { binding: 2, resource: self.wf_paths_buf.buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 3, resource: self.wf_hits_buf.buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: self.wf_queue_buf.buf.as_entire_binding() },
                 ],
             });
             let shadow_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -4755,7 +5076,7 @@ mod gpu_trace {
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::AccelerationStructure(&self.tlas) },
                     wgpu::BindGroupEntry { binding: 2, resource: self.wf_paths_buf.buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 3, resource: self.wf_shadows_buf.buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 4, resource: self.wf_flags_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: self.wf_queue_buf.buf.as_entire_binding() },
                 ],
             });
             let glass_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -4785,7 +5106,7 @@ mod gpu_trace {
                     wgpu::BindGroupEntry { binding: 3, resource: self.wf_paths_buf.buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 4, resource: self.wf_shadows_buf.buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 5, resource: self.out_buf.buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 6, resource: self.wf_flags_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 6, resource: self.wf_queue_buf.buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 7, resource: self.wf_disp_buf.as_entire_binding() },
                 ],
             });
@@ -4800,7 +5121,7 @@ mod gpu_trace {
                     wgpu::BindGroupEntry { binding: 4, resource: self.wf_paths_buf.buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 5, resource: self.wf_hits_buf.buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 6, resource: self.wf_shadows_buf.buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 7, resource: self.wf_flags_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 7, resource: self.wf_queue_buf.buf.as_entire_binding() },
                 ],
             });
             let shade_bg1 = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -4816,15 +5137,21 @@ mod gpu_trace {
                 ],
             });
             let upload_ms = t_up.elapsed().as_secs_f64() * 1e3;
+            if profile {
+                eprintln!(
+                    "  [gpu_up_profile] dyn_tris={}+{} dyn_pack={dyn_pack_ms:.1}ms dyn_write={dyn_write_ms:.1}ms layers={lay_ms:.1}ms({dirty_layers}) blas={bl_ms:.1}ms({blas_uploads}) total={upload_ms:.1}ms",
+                    dyn_op, dyn_cl
+                );
+            }
 
             // 5. Single GPU submission: build BLASes/TLAS -> wavefront path trace -> readback copy.
             let t_disp = std::time::Instant::now();
-            let profile = std::env::var("FP_GPU_PROFILE").ok().as_deref() == Some("1");
             let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("wf_rt_encoder"),
             });
             {
-                let blas_entries: Vec<wgpu::BlasBuildEntry> = builds
+                let blas_entries: Vec<wgpu::BlasBuildEntry> = self
+                    .stage_builds
                     .iter()
                     .map(|pb| {
                         let vb = match pb.pool {
@@ -4868,98 +5195,51 @@ mod gpu_trace {
             let steps_per_sample = if has_haze { 36u32 } else { 9u32 };
             {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("wf_init"),
+                    label: Some("wf_trace"),
                     timestamp_writes: None,
                 });
                 pass.set_pipeline(&self.init_pipe);
                 pass.set_bind_group(0, &state_bg, &[0]);
                 pass.dispatch_workgroups(groups_x, groups_y, 1);
-            }
-            for s in 0..max_samples {
-                let dyn_off = s * STEP_STRIDE as u32;
-                {
-                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: Some("wf_gen"),
-                        timestamp_writes: None,
-                    });
+                for s in 0..max_samples {
+                    let dyn_off = s * STEP_STRIDE as u32;
                     pass.set_pipeline(&self.gen_pipe);
                     pass.set_bind_group(0, &state_bg, &[dyn_off]);
                     pass.dispatch_workgroups(groups_x, groups_y, 1);
-                }
-                {
-                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: Some("wf_prep_gen"),
-                        timestamp_writes: None,
-                    });
+
                     pass.set_pipeline(&self.prep_gen_pipe);
-                    pass.set_bind_group(0, &state_bg, &[dyn_off]);
                     pass.dispatch_workgroups(1, 1, 1);
-                }
-                for _step in 0..steps_per_sample {
-                    {
-                        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                            label: Some("wf_intersect"),
-                            timestamp_writes: None,
-                        });
+
+                    for _step in 0..steps_per_sample {
                         pass.set_pipeline(&self.intersect_pipe);
                         pass.set_bind_group(0, &intersect_bg, &[]);
                         pass.dispatch_workgroups_indirect(&self.wf_disp_buf, 0);
-                    }
-                    {
-                        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                            label: Some("wf_shade"),
-                            timestamp_writes: None,
-                        });
+
                         pass.set_pipeline(&self.shade_pipe);
                         pass.set_bind_group(0, &shade_bg0, &[]);
                         pass.set_bind_group(1, &shade_bg1, &[]);
                         pass.dispatch_workgroups_indirect(&self.wf_disp_buf, 0);
-                    }
-                    {
-                        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                            label: Some("wf_prep_shadow"),
-                            timestamp_writes: None,
-                        });
+
                         pass.set_pipeline(&self.prep_shadow_pipe);
                         pass.set_bind_group(0, &state_bg, &[dyn_off]);
                         pass.dispatch_workgroups(1, 1, 1);
-                    }
-                    {
-                        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                            label: Some("wf_shadow_op"),
-                            timestamp_writes: None,
-                        });
+
                         pass.set_pipeline(&self.shadow_op_pipe);
                         pass.set_bind_group(0, &shadow_bg, &[]);
                         pass.dispatch_workgroups_indirect(&self.wf_disp_buf, 16);
-                    }
-                    if any_glass {
-                        {
-                            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                                label: Some("wf_prep_glass"),
-                                timestamp_writes: None,
-                            });
+
+                        if any_glass {
                             pass.set_pipeline(&self.prep_glass_pipe);
                             pass.set_bind_group(0, &state_bg, &[dyn_off]);
                             pass.dispatch_workgroups(1, 1, 1);
-                        }
-                        {
-                            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                                label: Some("wf_shadow_gl"),
-                                timestamp_writes: None,
-                            });
+
                             pass.set_pipeline(&self.shadow_gl_pipe);
                             pass.set_bind_group(0, &shadow_bg, &[]);
                             pass.set_bind_group(1, &glass_bg, &[]);
                             pass.dispatch_workgroups_indirect(&self.wf_disp_buf, 32);
                         }
                     }
-                }
-                {
-                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: Some("wf_accum"),
-                        timestamp_writes: None,
-                    });
+
                     pass.set_pipeline(&self.accum_pipe);
                     pass.set_bind_group(0, &state_bg, &[dyn_off]);
                     pass.dispatch_workgroups(groups_x, groups_y, 1);
@@ -4976,14 +5256,16 @@ mod gpu_trace {
             let dispatch_ms = t_disp.elapsed().as_secs_f64() * 1e3;
             if profile {
                 eprintln!(
-                    "  [gpu_profile] as_build={as_ms:.1}ms wf_trace={:.1}ms builds={} instances={} samples={max_samples} steps={steps_per_sample}",
+                    "  [gpu_profile] as_build={as_ms:.1}ms wf_trace={:.1}ms builds={} instances={} samples={max_samples} steps={steps_per_sample} haze_f32={} out_bpp={}",
                     dispatch_ms - as_ms,
-                    builds.len(),
-                    tlas_entries.len(),
+                    self.stage_builds.len(),
+                    self.stage_tlas_entries.len(),
+                    self.stage_haze.len(),
+                    out_stride * 4,
                 );
             }
 
-            // 6. Parallel readback + ACES Filmic tonemap + guide unpack.
+            // 6. Compact readback: GPU already applied ACES Filmic tonemap + gamma + sRGB byte packing.
             let t_rb = std::time::Instant::now();
             let slice = self.readback_buf.buf.slice(0..out_bytes);
             let (tx, rx) = std::sync::mpsc::channel();
@@ -4998,11 +5280,11 @@ mod gpu_trace {
                 return None;
             }
             let mapped = slice.get_mapped_range().ok()?;
-            let pixels: &[GpuPixelOut] = bytemuck::cast_slice(&mapped);
+            let words: &[u32] = bytemuck::cast_slice(&mapped);
+            let stride = out_stride as usize;
             let mut img = vec![0u8; pixel_count * 3];
             let mut guide_c = if want_guides { vec![0u8; pixel_count * 3] } else { Vec::new() };
             let mut guide_n = if want_guides { vec![0u8; pixel_count * 3] } else { Vec::new() };
-            let need_raw = scene.raw.is_some();
             let mut raw = vec![Vec3::ZERO; if need_raw { pixel_count } else { 0 }];
             if want_guides {
                 img.par_chunks_mut(3)
@@ -5010,38 +5292,40 @@ mod gpu_trace {
                     .zip(guide_n.par_chunks_mut(3))
                     .enumerate()
                     .for_each(|(idx, ((rgb, gc), gn))| {
-                        let px = pixels[idx];
-                        let c = Vec3::new(px.r, px.g, px.b) * exposure;
-                        let c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
-                        let c = c.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 255.0 + 0.5;
-                        rgb[0] = c.x as u8;
-                        rgb[1] = c.y as u8;
-                        rgb[2] = c.z as u8;
-                        gc[0] = (px.guide_c & 0xff) as u8;
-                        gc[1] = ((px.guide_c >> 8) & 0xff) as u8;
-                        gc[2] = ((px.guide_c >> 16) & 0xff) as u8;
-                        gn[0] = (px.guide_n & 0xff) as u8;
-                        gn[1] = ((px.guide_n >> 8) & 0xff) as u8;
-                        gn[2] = ((px.guide_n >> 16) & 0xff) as u8;
+                        let base = idx * stride;
+                        let px_rgb = words[base];
+                        let px_gc = words[base + 1];
+                        let px_gn = words[base + 2];
+                        rgb[0] = (px_rgb & 0xff) as u8;
+                        rgb[1] = ((px_rgb >> 8) & 0xff) as u8;
+                        rgb[2] = ((px_rgb >> 16) & 0xff) as u8;
+                        gc[0] = (px_gc & 0xff) as u8;
+                        gc[1] = ((px_gc >> 8) & 0xff) as u8;
+                        gc[2] = ((px_gc >> 16) & 0xff) as u8;
+                        gn[0] = (px_gn & 0xff) as u8;
+                        gn[1] = ((px_gn >> 8) & 0xff) as u8;
+                        gn[2] = ((px_gn >> 16) & 0xff) as u8;
                     });
             } else {
                 img.par_chunks_mut(3).enumerate().for_each(|(idx, rgb)| {
-                    let px = pixels[idx];
-                    let c = Vec3::new(px.r, px.g, px.b) * exposure;
-                    let c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
-                    let c = c.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 255.0 + 0.5;
-                    rgb[0] = c.x as u8;
-                    rgb[1] = c.y as u8;
-                    rgb[2] = c.z as u8;
+                    let px_rgb = words[idx * stride];
+                    rgb[0] = (px_rgb & 0xff) as u8;
+                    rgb[1] = ((px_rgb >> 8) & 0xff) as u8;
+                    rgb[2] = ((px_rgb >> 16) & 0xff) as u8;
                 });
             }
             if need_raw {
-                for (idx, px) in pixels.iter().enumerate() {
-                    raw[idx] = Vec3::new(px.r, px.g, px.b) * exposure;
+                for (idx, dst) in raw.iter_mut().enumerate() {
+                    let base = idx * stride;
+                    *dst = Vec3::new(
+                        f32::from_bits(words[base + 3]),
+                        f32::from_bits(words[base + 4]),
+                        f32::from_bits(words[base + 5]),
+                    );
                 }
             }
             let total_samples: u64 = if max_samples <= 255 {
-                pixels.iter().map(|px| (px.guide_c >> 24) as u64).sum()
+                (0..pixel_count).map(|idx| (words[idx * stride] >> 24) as u64).sum()
             } else {
                 (pixel_count as u64) * (rays as u64)
             };
@@ -5146,6 +5430,22 @@ struct RtDispatch {
     row_stride: u32,
 };
 
+struct WfQueueRo {
+    next_active: u32,
+    next_shadow: u32,
+    next_glass: u32,
+    cur_active_off: u32,
+    next_active_off: u32,
+    cur_active_count: u32,
+    cur_active_stride: u32,
+    cur_shadow_count: u32,
+    cur_shadow_stride: u32,
+    cur_glass_count: u32,
+    cur_glass_stride: u32,
+    _pad: u32,
+    lists: array<u32>,
+};
+
 struct WfPath {
     o: vec3f,
     t_max: f32,
@@ -5172,32 +5472,19 @@ struct WfHit {
     _p1: u32,
 };
 
-struct WfShadow {
-    o: vec3f,
-    t_max: f32,
-    d: vec3f,
-    flags: u32,
-    contrib: vec3f,
-    cap_f: f32,
-};
-
-struct GpuInstMeta {
-    turn: vec4f,
-    info: vec4u,
-    scale_pad: vec4f,
-};
-
 @group(0) @binding(0) var<uniform> D: RtDispatch;
 @group(0) @binding(1) var tlas: acceleration_structure;
 @group(0) @binding(2) var<storage, read> paths_ro: array<WfPath>;
 @group(0) @binding(3) var<storage, read_write> hits_rw: array<WfHit>;
+@group(0) @binding(4) var<storage, read> q_ro: WfQueueRo;
 
 @compute @workgroup_size(64, 1, 1)
 fn wf_intersect(@builtin(global_invocation_id) gid: vec3u) {
-    let idx = gid.x + gid.y * D.row_stride;
-    if (idx >= D.count) {
+    let wi = gid.x + gid.y * q_ro.cur_active_stride;
+    if (wi >= q_ro.cur_active_count) {
         return;
     }
+    let idx = q_ro.lists[q_ro.cur_active_off + wi];
     let path = paths_ro[idx];
     let d2 = dot(path.d, path.d);
     let o2 = dot(path.o, path.o);
@@ -5228,11 +5515,20 @@ struct RtDispatch {
     row_stride: u32,
 };
 
-struct WfFlags {
-    active_count: atomic<u32>,
-    shadow_count: atomic<u32>,
-    glass_count: atomic<u32>,
-    _p3: u32,
+struct WfQueue {
+    next_active: atomic<u32>,
+    next_shadow: atomic<u32>,
+    next_glass: atomic<u32>,
+    cur_active_off: u32,
+    next_active_off: u32,
+    cur_active_count: u32,
+    cur_active_stride: u32,
+    cur_shadow_count: u32,
+    cur_shadow_stride: u32,
+    cur_glass_count: u32,
+    cur_glass_stride: u32,
+    _pad: u32,
+    lists: array<u32>,
 };
 
 struct WfPath {
@@ -5269,14 +5565,15 @@ struct GpuInstMeta {
 @group(0) @binding(1) var tlas: acceleration_structure;
 @group(0) @binding(2) var<storage, read_write> paths_rw: array<WfPath>;
 @group(0) @binding(3) var<storage, read_write> shadows_rw: array<WfShadow>;
-@group(0) @binding(4) var<storage, read_write> ctrl_rw: WfFlags;
+@group(0) @binding(4) var<storage, read_write> q_rw: WfQueue;
 
 @compute @workgroup_size(64, 1, 1)
 fn wf_shadow_opaque(@builtin(global_invocation_id) gid: vec3u) {
-    let idx = gid.x + gid.y * D.row_stride;
-    if (idx >= D.count) {
+    let wi = gid.x + gid.y * q_rw.cur_shadow_stride;
+    if (wi >= q_rw.cur_shadow_count) {
         return;
     }
+    let idx = q_rw.lists[2u * D.count + wi];
     let slots = D.shadow_slots;
     let base = idx * slots;
     var add_dir = vec3f(0.0);
@@ -5313,8 +5610,9 @@ fn wf_shadow_opaque(@builtin(global_invocation_id) gid: vec3u) {
             shadows_rw[si].t_max = 0.0;
         }
     }
-    if (need_glass && atomicLoad(&ctrl_rw.glass_count) == 0u) {
-        atomicStore(&ctrl_rw.glass_count, 1u);
+    if (need_glass) {
+        let gslot = atomicAdd(&q_rw.next_glass, 1u);
+        q_rw.lists[3u * D.count + gslot] = idx;
     }
     let add = min(add_dir, vec3f(dir_cap)) + add_raw;
     if (add.x != 0.0 || add.y != 0.0 || add.z != 0.0) {
@@ -5323,28 +5621,38 @@ fn wf_shadow_opaque(@builtin(global_invocation_id) gid: vec3u) {
 }
 
 @group(1) @binding(0) var<storage, read> inst_meta: array<GpuInstMeta>;
-@group(1) @binding(1) var<storage, read> dyn_shade: array<f32>;
-@group(1) @binding(2) var<storage, read> layer_shade: array<f32>;
-@group(1) @binding(3) var<storage, read> blas_shade: array<f32>;
+@group(1) @binding(1) var<storage, read> dyn_shade: array<u32>;
+@group(1) @binding(2) var<storage, read> layer_shade: array<u32>;
+@group(1) @binding(3) var<storage, read> blas_shade: array<u32>;
 
 fn fetch_c0(inst_id: u32, prim_id: u32) -> vec3f {
     let imeta = inst_meta[inst_id];
     let pool = imeta.info.x;
-    let s0i = (imeta.info.y + prim_id) * 21u + 9u;
+    let s0i = (imeta.info.y + prim_id) * 9u + 3u;
+    var w3: u32;
+    var w4: u32;
     if (pool == 0u) {
-        return vec3f(dyn_shade[s0i], dyn_shade[s0i + 1u], dyn_shade[s0i + 2u]);
+        w3 = dyn_shade[s0i];
+        w4 = dyn_shade[s0i + 1u];
     } else if (pool == 1u) {
-        return vec3f(layer_shade[s0i], layer_shade[s0i + 1u], layer_shade[s0i + 2u]);
+        w3 = layer_shade[s0i];
+        w4 = layer_shade[s0i + 1u];
+    } else {
+        w3 = blas_shade[s0i];
+        w4 = blas_shade[s0i + 1u];
     }
-    return vec3f(blas_shade[s0i], blas_shade[s0i + 1u], blas_shade[s0i + 2u]);
+    let xy = unpack2x16float(w3);
+    let zw = unpack2x16float(w4);
+    return vec3f(xy.x, xy.y, zw.x);
 }
 
 @compute @workgroup_size(64, 1, 1)
 fn wf_shadow_glass(@builtin(global_invocation_id) gid: vec3u) {
-    let idx = gid.x + gid.y * D.row_stride;
-    if (idx >= D.count) {
+    let wi = gid.x + gid.y * q_rw.cur_glass_stride;
+    if (wi >= q_rw.cur_glass_count) {
         return;
     }
+    let idx = q_rw.lists[3u * D.count + wi];
     let slots = D.shadow_slots;
     let base = idx * slots;
     var add_dir = vec3f(0.0);
@@ -5398,7 +5706,7 @@ fn wf_shadow_glass(@builtin(global_invocation_id) gid: vec3u) {
 "#;
 
     fn build_wf_shade_wgsl() -> String {
-        let mut s = String::with_capacity(32_000);
+        let mut s = String::with_capacity(34_000);
         s.push_str(matsynth::solid::TOOLS_WGSL);
         s.push('\n');
         s.push_str(matsynth::snow::SNOW_WGSL);
@@ -5410,31 +5718,6 @@ fn wf_shadow_glass(@builtin(global_invocation_id) gid: vec3u) {
     const WGSL_WF_STATE: &str = r#"
 const PI_F: f32 = 3.14159265359;
 const TAU_F: f32 = 6.28318530718;
-const DYED_F: f32 = 50.0;
-const WHITE_F: f32 = 0.995;
-const FORWARD_F: f32 = 0.55;
-const BLOCK_U: u32 = 8u;
-
-struct GpuInstMeta {
-    turn: vec4f,
-    info: vec4u,
-    scale_pad: vec4f,
-};
-
-struct GpuLamp {
-    at_p: vec4f,
-    u_p: vec4f,
-    v_p: vec4f,
-    light_area: vec4f,
-};
-
-struct GpuPixelOut {
-    r: f32,
-    g: f32,
-    b: f32,
-    guide_c: u32,
-    guide_n: u32,
-};
 
 struct StepUniform {
     sample_idx: u32,
@@ -5471,17 +5754,6 @@ struct WfPath {
     _p2: u32,
 };
 
-struct WfHit {
-    t: f32,
-    u: f32,
-    v: f32,
-    hit: u32,
-    prim: u32,
-    inst: u32,
-    _p0: u32,
-    _p1: u32,
-};
-
 struct WfShadow {
     o: vec3f,
     t_max: f32,
@@ -5491,11 +5763,20 @@ struct WfShadow {
     cap_f: f32,
 };
 
-struct WfFlags {
-    active_count: atomic<u32>,
-    shadow_count: atomic<u32>,
-    glass_count: atomic<u32>,
-    _p3: u32,
+struct WfQueue {
+    next_active: atomic<u32>,
+    next_shadow: atomic<u32>,
+    next_glass: atomic<u32>,
+    cur_active_off: u32,
+    next_active_off: u32,
+    cur_active_count: u32,
+    cur_active_stride: u32,
+    cur_shadow_count: u32,
+    cur_shadow_stride: u32,
+    cur_glass_count: u32,
+    cur_glass_stride: u32,
+    _pad: u32,
+    lists: array<u32>,
 };
 
 struct GpuParams {
@@ -5507,6 +5788,7 @@ struct GpuParams {
     sun_light_has: vec4f,
     sky0_air: vec4f,
     sky1_dot: vec4f,
+    exposure_out: vec4f,
     dims: vec4u,
     counts0: vec4u,
     counts1: vec4u,
@@ -5540,36 +5822,14 @@ struct WfDisp {
     _p2: u32,
 };
 
-// State-kernel bindings (wf_init_pixels, wf_gen_ray, wf_prep_*, wf_accum_sample)
 @group(0) @binding(0) var<uniform> P: GpuParams;
 @group(0) @binding(1) var<uniform> STEP: StepUniform;
 @group(0) @binding(2) var<storage, read_write> pixels_rw: array<WfPixel>;
 @group(0) @binding(3) var<storage, read_write> st_paths_rw: array<WfPath>;
 @group(0) @binding(4) var<storage, read_write> st_shadows_rw: array<WfShadow>;
-@group(0) @binding(5) var<storage, read_write> out_pixels: array<GpuPixelOut>;
-@group(0) @binding(6) var<storage, read_write> ctrl_rw: WfFlags;
+@group(0) @binding(5) var<storage, read_write> out_u32: array<u32>;
+@group(0) @binding(6) var<storage, read_write> q_rw: WfQueue;
 @group(0) @binding(7) var<storage, read_write> disp_rw: WfDisp;
-
-
-
-struct TriData {
-    e1: vec3f,
-    e2: vec3f,
-    n0: vec3f,
-    n1: vec3f,
-    n2: vec3f,
-    c0: vec3f,
-    c1: vec3f,
-    c2: vec3f,
-    kind: u32,
-    p0: f32,
-    p1: f32,
-};
-
-struct GuideRec {
-    dye: vec3f,
-    way: vec3f,
-};
 
 fn dice_roll(st: ptr<function, u32>) -> f32 {
     let s = (*st) * 747796405u + 2891336453u;
@@ -5577,24 +5837,6 @@ fn dice_roll(st: ptr<function, u32>) -> f32 {
     let sh = (s >> 28u) + 4u;
     let w = ((s >> sh) ^ s) * 277803737u;
     return f32((w >> 22u) ^ w) / 4294967296.0;
-}
-
-fn photo_hash(p: vec3i) -> f32 {
-    var x = (u32(p.x) * 0x9E3779B9u) ^ (u32(p.y) * 0x85EBCA6Bu) ^ (u32(p.z) * 0xC2B2AE35u);
-    x = (x ^ (x >> 15u)) * 0x2C1B3C6Du;
-    return f32((x ^ (x >> 13u)) & 0xFFFFu) / 65535.0;
-}
-
-fn photo_noise(p: vec3f) -> f32 {
-    let fl = floor(p);
-    let ip = vec3i(fl);
-    let f0 = p - fl;
-    let f = f0 * f0 * (vec3f(3.0) - 2.0 * f0);
-    let r00 = mix(photo_hash(ip + vec3i(0, 0, 0)), photo_hash(ip + vec3i(1, 0, 0)), f.x);
-    let r10 = mix(photo_hash(ip + vec3i(0, 1, 0)), photo_hash(ip + vec3i(1, 1, 0)), f.x);
-    let r01 = mix(photo_hash(ip + vec3i(0, 0, 1)), photo_hash(ip + vec3i(1, 0, 1)), f.x);
-    let r11 = mix(photo_hash(ip + vec3i(0, 1, 1)), photo_hash(ip + vec3i(1, 1, 1)), f.x);
-    return mix(mix(r00, r10, f.y), mix(r01, r11, f.y), f.z);
 }
 
 fn normalize_or(v: vec3f, fb: vec3f) -> vec3f {
@@ -5605,31 +5847,21 @@ fn normalize_or(v: vec3f, fb: vec3f) -> vec3f {
     return fb;
 }
 
-fn safe_inv(d: vec3f) -> vec3f {
-    let ix = select(select(1e30, -1e30, d.x < 0.0), 1.0 / d.x, abs(d.x) > 1e-30);
-    let iy = select(select(1e30, -1e30, d.y < 0.0), 1.0 / d.y, abs(d.y) > 1e-30);
-    let iz = select(select(1e30, -1e30, d.z < 0.0), 1.0 / d.z, abs(d.z) > 1e-30);
-    return vec3f(ix, iy, iz);
-}
-
-fn quat_mul(q: vec4f, v: vec3f) -> vec3f {
-    let u = q.xyz;
-    let t = 2.0 * cross(u, v);
-    return v + q.w * t + cross(u, t);
-}
-
-fn frame_t(n: vec3f) -> vec3f {
-    let sgn = select(1.0, -1.0, n.z < 0.0);
-    let a = -1.0 / (sgn + n.z);
-    let b = n.x * n.y * a;
-    return vec3f(b, sgn + n.y * n.y * a, -n.y);
-}
-
 fn pack_rgb8(v: vec3f) -> u32 {
     let r = u32(clamp(v.x * 255.0 + 0.5, 0.0, 255.0));
     let g = u32(clamp(v.y * 255.0 + 0.5, 0.0, 255.0));
     let b = u32(clamp(v.z * 255.0 + 0.5, 0.0, 255.0));
     return r | (g << 8u) | (b << 16u);
+}
+
+fn calc_disp_2d(count: u32, max_wg: u32) -> vec3u {
+    if (count == 0u) {
+        return vec3u(0u, 0u, 0u);
+    }
+    let groups = (count + 63u) / 64u;
+    let gx = min(groups, max(max_wg, 1u));
+    let gy = (groups + gx - 1u) / gx;
+    return vec3u(gx, gy, 1u);
 }
 
 @compute @workgroup_size(64, 1, 1)
@@ -5645,9 +5877,17 @@ fn wf_init_pixels(@builtin(global_invocation_id) gid: vec3u) {
         disp_rw.gl_x = 0u;
         disp_rw.gl_y = 0u;
         disp_rw.gl_z = 0u;
-        atomicStore(&ctrl_rw.active_count, 0u);
-        atomicStore(&ctrl_rw.shadow_count, 0u);
-        atomicStore(&ctrl_rw.glass_count, 0u);
+        atomicStore(&q_rw.next_active, 0u);
+        atomicStore(&q_rw.next_shadow, 0u);
+        atomicStore(&q_rw.next_glass, 0u);
+        q_rw.cur_active_off = 0u;
+        q_rw.next_active_off = P.counts0.w;
+        q_rw.cur_active_count = 0u;
+        q_rw.cur_active_stride = 0u;
+        q_rw.cur_shadow_count = 0u;
+        q_rw.cur_shadow_stride = 0u;
+        q_rw.cur_glass_count = 0u;
+        q_rw.cur_glass_stride = 0u;
     }
     if (idx >= P.counts0.w) {
         return;
@@ -5669,7 +5909,20 @@ fn wf_init_pixels(@builtin(global_invocation_id) gid: vec3u) {
         st_shadows_rw[base + k].t_max = 0.0;
     }
     if (P.dims.z == 0u) {
-        out_pixels[idx] = GpuPixelOut(0.0, 0.0, 0.0, 0u, pack_rgb8(vec3f(0.5)));
+        let want_guides = (P.counts0.x & 16u) != 0u;
+        let need_raw = (P.counts0.x & 32u) != 0u;
+        let stride = select(select(1u, 3u, want_guides), 6u, need_raw);
+        let ob = idx * stride;
+        out_u32[ob] = 0u;
+        if (stride >= 3u) {
+            out_u32[ob + 1u] = 0u;
+            out_u32[ob + 2u] = pack_rgb8(vec3f(0.5));
+        }
+        if (stride == 6u) {
+            out_u32[ob + 3u] = 0u;
+            out_u32[ob + 4u] = 0u;
+            out_u32[ob + 5u] = 0u;
+        }
     }
 }
 
@@ -5683,9 +5936,6 @@ fn wf_gen_ray(@builtin(global_invocation_id) gid: vec3u) {
     if ((px.flags & 2u) == 0u) {
         st_paths_rw[idx].t_max = 0.0;
         return;
-    }
-    if (atomicLoad(&ctrl_rw.active_count) == 0u) {
-        atomicStore(&ctrl_rw.active_count, 1u);
     }
     let w = P.dims.x;
     let h = P.dims.y;
@@ -5701,7 +5951,7 @@ fn wf_gen_ray(@builtin(global_invocation_id) gid: vec3u) {
     let ro = P.cam_eye_lens.xyz + off;
     let rd = normalize_or(to * P.cam_ahead_sharp.w - off, P.cam_ahead_sharp.xyz);
     let want_guides = (P.counts0.x & 16u) != 0u;
-    let state = 256u | select(0u, 1024u, want_guides); // sharp=1, round=0, guide_pending=want_guides, bits=0
+    let state = 256u | select(0u, 1024u, want_guides);
     st_paths_rw[idx] = WfPath(
         ro, 1e6,
         rd, state,
@@ -5710,65 +5960,93 @@ fn wf_gen_ray(@builtin(global_invocation_id) gid: vec3u) {
         vec3f(0.0), 0u,
         vec3f(0.0), 0u,
     );
+    let slot = atomicAdd(&q_rw.next_active, 1u);
+    q_rw.lists[slot] = idx;
 }
 
 @compute @workgroup_size(1, 1, 1)
 fn wf_prep_gen() {
-    let act = atomicLoad(&ctrl_rw.active_count) != 0u;
-    disp_rw.path_x = select(0u, P.counts1.y, act);
-    disp_rw.path_y = select(0u, P.counts1.z, act);
-    disp_rw.path_z = select(0u, 1u, act);
+    let na = atomicLoad(&q_rw.next_active);
+    let da = calc_disp_2d(na, P.counts1.w);
+    disp_rw.path_x = da.x;
+    disp_rw.path_y = da.y;
+    disp_rw.path_z = da.z;
+    q_rw.cur_active_off = 0u;
+    q_rw.next_active_off = P.counts0.w;
+    q_rw.cur_active_count = na;
+    q_rw.cur_active_stride = da.x * 64u;
     disp_rw.sh_x = 0u;
     disp_rw.sh_y = 0u;
     disp_rw.sh_z = 0u;
+    q_rw.cur_shadow_count = 0u;
+    q_rw.cur_shadow_stride = 0u;
     disp_rw.gl_x = 0u;
     disp_rw.gl_y = 0u;
     disp_rw.gl_z = 0u;
-    atomicStore(&ctrl_rw.active_count, 0u);
-    atomicStore(&ctrl_rw.shadow_count, 0u);
-    atomicStore(&ctrl_rw.glass_count, 0u);
+    q_rw.cur_glass_count = 0u;
+    q_rw.cur_glass_stride = 0u;
+    atomicStore(&q_rw.next_active, 0u);
+    atomicStore(&q_rw.next_shadow, 0u);
+    atomicStore(&q_rw.next_glass, 0u);
 }
 
 @compute @workgroup_size(1, 1, 1)
 fn wf_prep_shadow() {
-    let act = atomicLoad(&ctrl_rw.active_count) != 0u;
-    let sh = atomicLoad(&ctrl_rw.shadow_count) != 0u;
-    disp_rw.path_x = select(0u, P.counts1.y, act);
-    disp_rw.path_y = select(0u, P.counts1.z, act);
-    disp_rw.path_z = select(0u, 1u, act);
-    disp_rw.sh_x = select(0u, P.counts1.y, sh);
-    disp_rw.sh_y = select(0u, P.counts1.z, sh);
-    disp_rw.sh_z = select(0u, 1u, sh);
+    let na = atomicLoad(&q_rw.next_active);
+    let da = calc_disp_2d(na, P.counts1.w);
+    let prev_cur = q_rw.cur_active_off;
+    q_rw.cur_active_off = q_rw.next_active_off;
+    q_rw.next_active_off = prev_cur;
+    disp_rw.path_x = da.x;
+    disp_rw.path_y = da.y;
+    disp_rw.path_z = da.z;
+    q_rw.cur_active_count = na;
+    q_rw.cur_active_stride = da.x * 64u;
+
+    let ns = atomicLoad(&q_rw.next_shadow);
+    let ds = calc_disp_2d(ns, P.counts1.w);
+    disp_rw.sh_x = ds.x;
+    disp_rw.sh_y = ds.y;
+    disp_rw.sh_z = ds.z;
+    q_rw.cur_shadow_count = ns;
+    q_rw.cur_shadow_stride = ds.x * 64u;
+
     disp_rw.gl_x = 0u;
     disp_rw.gl_y = 0u;
     disp_rw.gl_z = 0u;
-    atomicStore(&ctrl_rw.active_count, 0u);
-    atomicStore(&ctrl_rw.shadow_count, 0u);
-    atomicStore(&ctrl_rw.glass_count, 0u);
+    q_rw.cur_glass_count = 0u;
+    q_rw.cur_glass_stride = 0u;
+    atomicStore(&q_rw.next_active, 0u);
+    atomicStore(&q_rw.next_shadow, 0u);
+    atomicStore(&q_rw.next_glass, 0u);
 }
 
 @compute @workgroup_size(1, 1, 1)
 fn wf_prep_glass() {
-    let gl = atomicLoad(&ctrl_rw.glass_count) != 0u;
-    disp_rw.gl_x = select(0u, P.counts1.y, gl);
-    disp_rw.gl_y = select(0u, P.counts1.z, gl);
-    disp_rw.gl_z = select(0u, 1u, gl);
-    atomicStore(&ctrl_rw.glass_count, 0u);
+    let ng = atomicLoad(&q_rw.next_glass);
+    let dg = calc_disp_2d(ng, P.counts1.w);
+    disp_rw.gl_x = dg.x;
+    disp_rw.gl_y = dg.y;
+    disp_rw.gl_z = dg.z;
+    q_rw.cur_glass_count = ng;
+    q_rw.cur_glass_stride = dg.x * 64u;
+    atomicStore(&q_rw.next_glass, 0u);
 }
 
 @compute @workgroup_size(64, 1, 1)
 fn wf_accum_sample(@builtin(global_invocation_id) gid: vec3u) {
     let idx = gid.x + gid.y * P.counts1.x;
     if (idx == 0u) {
-        atomicStore(&ctrl_rw.active_count, 0u);
-        atomicStore(&ctrl_rw.shadow_count, 0u);
-        atomicStore(&ctrl_rw.glass_count, 0u);
+        atomicStore(&q_rw.next_active, 0u);
+        atomicStore(&q_rw.next_shadow, 0u);
+        atomicStore(&q_rw.next_glass, 0u);
     }
     if (idx >= P.counts0.w) {
         return;
     }
     var px = pixels_rw[idx];
     let want_guides = (P.counts0.x & 16u) != 0u;
+    let need_raw = (P.counts0.x & 32u) != 0u;
     if ((px.flags & 2u) != 0u) {
         let path = st_paths_rw[idx];
         px.rng = path.rng;
@@ -5796,10 +6074,23 @@ fn wf_accum_sample(@builtin(global_invocation_id) gid: vec3u) {
     if (STEP.sample_idx + 1u == STEP.max_samples) {
         let div = f32(max(px.total_samples, 1u));
         let rad = px.sum / div;
+        let c_exp = rad * P.exposure_out.x;
+        let c_tm = (c_exp * (2.51 * c_exp + 0.03)) / (c_exp * (2.43 * c_exp + 0.59) + 0.14);
+        let c_srgb = pow(clamp(c_tm, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
         let samp_byte = min(px.total_samples, 255u) << 24u;
-        let gc_u = select(0u, pack_rgb8(px.g_c / div), want_guides) | samp_byte;
-        let gn_u = select(0u, pack_rgb8((px.g_n / div) * 0.5 + 0.5), want_guides);
-        out_pixels[idx] = GpuPixelOut(rad.x, rad.y, rad.z, gc_u, gn_u);
+        let rgb_u = pack_rgb8(c_srgb) | samp_byte;
+        let stride = select(select(1u, 3u, want_guides), 6u, need_raw);
+        let ob = idx * stride;
+        out_u32[ob] = rgb_u;
+        if (stride >= 3u) {
+            out_u32[ob + 1u] = select(0u, pack_rgb8(px.g_c / div), want_guides);
+            out_u32[ob + 2u] = select(0u, pack_rgb8((px.g_n / div) * 0.5 + 0.5), want_guides);
+        }
+        if (stride == 6u) {
+            out_u32[ob + 3u] = bitcast<u32>(c_exp.x);
+            out_u32[ob + 4u] = bitcast<u32>(c_exp.y);
+            out_u32[ob + 5u] = bitcast<u32>(c_exp.z);
+        }
     }
 }
 
@@ -5824,34 +6115,6 @@ struct GpuLamp {
     u_p: vec4f,
     v_p: vec4f,
     light_area: vec4f,
-};
-
-struct GpuPixelOut {
-    r: f32,
-    g: f32,
-    b: f32,
-    guide_c: u32,
-    guide_n: u32,
-};
-
-struct StepUniform {
-    sample_idx: u32,
-    max_samples: u32,
-    _p0: u32,
-    _p1: u32,
-};
-
-struct WfPixel {
-    sum: vec3f,
-    apart: f32,
-    g_c: vec3f,
-    rng: u32,
-    g_n: vec3f,
-    total_samples: u32,
-    first_c: vec3f,
-    flags: u32,
-    first_n: vec3f,
-    _pad: u32,
 };
 
 struct WfPath {
@@ -5889,11 +6152,20 @@ struct WfShadow {
     cap_f: f32,
 };
 
-struct WfFlags {
-    active_count: atomic<u32>,
-    shadow_count: atomic<u32>,
-    glass_count: atomic<u32>,
-    _p3: u32,
+struct WfQueue {
+    next_active: atomic<u32>,
+    next_shadow: atomic<u32>,
+    next_glass: atomic<u32>,
+    cur_active_off: u32,
+    next_active_off: u32,
+    cur_active_count: u32,
+    cur_active_stride: u32,
+    cur_shadow_count: u32,
+    cur_shadow_stride: u32,
+    cur_glass_count: u32,
+    cur_glass_stride: u32,
+    _pad: u32,
+    lists: array<u32>,
 };
 
 struct GpuParams {
@@ -5905,6 +6177,7 @@ struct GpuParams {
     sun_light_has: vec4f,
     sky0_air: vec4f,
     sky1_dot: vec4f,
+    exposure_out: vec4f,
     dims: vec4u,
     counts0: vec4u,
     counts1: vec4u,
@@ -5924,34 +6197,30 @@ struct GpuParams {
 };
 
 @group(0) @binding(0) var<uniform> P: GpuParams;
-
-// Shade-kernel bindings (wf_shade)
 @group(0) @binding(1) var<storage, read> inst_meta: array<GpuInstMeta>;
 @group(0) @binding(2) var<storage, read> lamps: array<GpuLamp>;
 @group(0) @binding(3) var<storage, read> haze_data: array<f32>;
 @group(0) @binding(4) var<storage, read_write> paths_rw: array<WfPath>;
 @group(0) @binding(5) var<storage, read> hits_ro: array<WfHit>;
 @group(0) @binding(6) var<storage, read_write> shadows_rw: array<WfShadow>;
-@group(0) @binding(7) var<storage, read_write> ctrl_rw: WfFlags;
+@group(0) @binding(7) var<storage, read_write> q_rw: WfQueue;
 
-fn flag_active() {
-    if (atomicLoad(&ctrl_rw.active_count) == 0u) {
-        atomicStore(&ctrl_rw.active_count, 1u);
-    }
+fn push_active(idx: u32) {
+    let slot = atomicAdd(&q_rw.next_active, 1u);
+    q_rw.lists[q_rw.next_active_off + slot] = idx;
 }
 
-fn flag_shadow() {
-    if (atomicLoad(&ctrl_rw.shadow_count) == 0u) {
-        atomicStore(&ctrl_rw.shadow_count, 1u);
-    }
+fn push_shadow(idx: u32) {
+    let slot = atomicAdd(&q_rw.next_shadow, 1u);
+    q_rw.lists[2u * P.counts0.w + slot] = idx;
 }
 
 @group(1) @binding(0) var<storage, read> dyn_pos: array<f32>;
-@group(1) @binding(1) var<storage, read> dyn_shade: array<f32>;
+@group(1) @binding(1) var<storage, read> dyn_shade: array<u32>;
 @group(1) @binding(2) var<storage, read> layer_pos: array<f32>;
-@group(1) @binding(3) var<storage, read> layer_shade: array<f32>;
+@group(1) @binding(3) var<storage, read> layer_shade: array<u32>;
 @group(1) @binding(4) var<storage, read> blas_pos: array<f32>;
-@group(1) @binding(5) var<storage, read> blas_shade: array<f32>;
+@group(1) @binding(5) var<storage, read> blas_shade: array<u32>;
 
 struct TriData {
     e1: vec3f,
@@ -6026,64 +6295,67 @@ fn frame_t(n: vec3f) -> vec3f {
     return vec3f(b, sgn + n.y * n.y * a, -n.y);
 }
 
-fn pack_rgb8(v: vec3f) -> u32 {
-    let r = u32(clamp(v.x * 255.0 + 0.5, 0.0, 255.0));
-    let g = u32(clamp(v.y * 255.0 + 0.5, 0.0, 255.0));
-    let b = u32(clamp(v.z * 255.0 + 0.5, 0.0, 255.0));
-    return r | (g << 8u) | (b << 16u);
+fn unpack_oct_snorm16(u: u32) -> vec3f {
+    let e = unpack2x16snorm(u);
+    var v = vec3f(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    if (v.z < 0.0) {
+        let sx = select(-1.0, 1.0, v.x >= 0.0);
+        let sy = select(-1.0, 1.0, v.y >= 0.0);
+        let ox = (1.0 - abs(v.y)) * sx;
+        let oy = (1.0 - abs(v.x)) * sy;
+        v.x = ox;
+        v.y = oy;
+    }
+    return normalize_or(v, vec3f(0.0, 1.0, 0.0));
 }
-
 
 fn fetch_tri(h: WfHit) -> TriData {
     let imeta = inst_meta[h.inst];
     let pool = imeta.info.x;
     let tri = imeta.info.y + h.prim;
     let p0i = tri * 9u;
-    let s0i = tri * 21u;
+    let s0i = tri * 9u;
     var v0: vec3f; var v1: vec3f; var v2: vec3f;
-    var n0: vec3f; var n1: vec3f; var n2: vec3f;
-    var c0: vec3f; var c1: vec3f; var c2: vec3f;
-    var p0: f32; var p1: f32; var kf: f32;
+    var w0: u32; var w1: u32; var w2: u32;
+    var w3: u32; var w4: u32; var w5: u32;
+    var w6: u32; var w7: u32; var w8: u32;
     if (pool == 0u) {
         v0 = vec3f(dyn_pos[p0i], dyn_pos[p0i + 1u], dyn_pos[p0i + 2u]);
         v1 = vec3f(dyn_pos[p0i + 3u], dyn_pos[p0i + 4u], dyn_pos[p0i + 5u]);
         v2 = vec3f(dyn_pos[p0i + 6u], dyn_pos[p0i + 7u], dyn_pos[p0i + 8u]);
-        n0 = vec3f(dyn_shade[s0i], dyn_shade[s0i + 1u], dyn_shade[s0i + 2u]);
-        n1 = vec3f(dyn_shade[s0i + 3u], dyn_shade[s0i + 4u], dyn_shade[s0i + 5u]);
-        n2 = vec3f(dyn_shade[s0i + 6u], dyn_shade[s0i + 7u], dyn_shade[s0i + 8u]);
-        c0 = vec3f(dyn_shade[s0i + 9u], dyn_shade[s0i + 10u], dyn_shade[s0i + 11u]);
-        c1 = vec3f(dyn_shade[s0i + 12u], dyn_shade[s0i + 13u], dyn_shade[s0i + 14u]);
-        c2 = vec3f(dyn_shade[s0i + 15u], dyn_shade[s0i + 16u], dyn_shade[s0i + 17u]);
-        p0 = dyn_shade[s0i + 18u];
-        p1 = dyn_shade[s0i + 19u];
-        kf = dyn_shade[s0i + 20u];
+        w0 = dyn_shade[s0i]; w1 = dyn_shade[s0i + 1u]; w2 = dyn_shade[s0i + 2u];
+        w3 = dyn_shade[s0i + 3u]; w4 = dyn_shade[s0i + 4u]; w5 = dyn_shade[s0i + 5u];
+        w6 = dyn_shade[s0i + 6u]; w7 = dyn_shade[s0i + 7u]; w8 = dyn_shade[s0i + 8u];
     } else if (pool == 1u) {
         v0 = vec3f(layer_pos[p0i], layer_pos[p0i + 1u], layer_pos[p0i + 2u]);
         v1 = vec3f(layer_pos[p0i + 3u], layer_pos[p0i + 4u], layer_pos[p0i + 5u]);
         v2 = vec3f(layer_pos[p0i + 6u], layer_pos[p0i + 7u], layer_pos[p0i + 8u]);
-        n0 = vec3f(layer_shade[s0i], layer_shade[s0i + 1u], layer_shade[s0i + 2u]);
-        n1 = vec3f(layer_shade[s0i + 3u], layer_shade[s0i + 4u], layer_shade[s0i + 5u]);
-        n2 = vec3f(layer_shade[s0i + 6u], layer_shade[s0i + 7u], layer_shade[s0i + 8u]);
-        c0 = vec3f(layer_shade[s0i + 9u], layer_shade[s0i + 10u], layer_shade[s0i + 11u]);
-        c1 = vec3f(layer_shade[s0i + 12u], layer_shade[s0i + 13u], layer_shade[s0i + 14u]);
-        c2 = vec3f(layer_shade[s0i + 15u], layer_shade[s0i + 16u], layer_shade[s0i + 17u]);
-        p0 = layer_shade[s0i + 18u];
-        p1 = layer_shade[s0i + 19u];
-        kf = layer_shade[s0i + 20u];
+        w0 = layer_shade[s0i]; w1 = layer_shade[s0i + 1u]; w2 = layer_shade[s0i + 2u];
+        w3 = layer_shade[s0i + 3u]; w4 = layer_shade[s0i + 4u]; w5 = layer_shade[s0i + 5u];
+        w6 = layer_shade[s0i + 6u]; w7 = layer_shade[s0i + 7u]; w8 = layer_shade[s0i + 8u];
     } else {
         v0 = vec3f(blas_pos[p0i], blas_pos[p0i + 1u], blas_pos[p0i + 2u]);
         v1 = vec3f(blas_pos[p0i + 3u], blas_pos[p0i + 4u], blas_pos[p0i + 5u]);
         v2 = vec3f(blas_pos[p0i + 6u], blas_pos[p0i + 7u], blas_pos[p0i + 8u]);
-        n0 = vec3f(blas_shade[s0i], blas_shade[s0i + 1u], blas_shade[s0i + 2u]);
-        n1 = vec3f(blas_shade[s0i + 3u], blas_shade[s0i + 4u], blas_shade[s0i + 5u]);
-        n2 = vec3f(blas_shade[s0i + 6u], blas_shade[s0i + 7u], blas_shade[s0i + 8u]);
-        c0 = vec3f(blas_shade[s0i + 9u], blas_shade[s0i + 10u], blas_shade[s0i + 11u]);
-        c1 = vec3f(blas_shade[s0i + 12u], blas_shade[s0i + 13u], blas_shade[s0i + 14u]);
-        c2 = vec3f(blas_shade[s0i + 15u], blas_shade[s0i + 16u], blas_shade[s0i + 17u]);
-        p0 = blas_shade[s0i + 18u];
-        p1 = blas_shade[s0i + 19u];
-        kf = blas_shade[s0i + 20u];
+        w0 = blas_shade[s0i]; w1 = blas_shade[s0i + 1u]; w2 = blas_shade[s0i + 2u];
+        w3 = blas_shade[s0i + 3u]; w4 = blas_shade[s0i + 4u]; w5 = blas_shade[s0i + 5u];
+        w6 = blas_shade[s0i + 6u]; w7 = blas_shade[s0i + 7u]; w8 = blas_shade[s0i + 8u];
     }
+    var n0 = unpack_oct_snorm16(w0);
+    var n1 = unpack_oct_snorm16(w1);
+    var n2 = unpack_oct_snorm16(w2);
+    let f3 = unpack2x16float(w3);
+    let f4 = unpack2x16float(w4);
+    let f5 = unpack2x16float(w5);
+    let f6 = unpack2x16float(w6);
+    let f7 = unpack2x16float(w7);
+    let f8 = unpack2x16float(w8 & 0xFFFFu);
+    let c0 = vec3f(f3.x, f3.y, f4.x);
+    let c1 = vec3f(f4.y, f5.x, f5.y);
+    let c2 = vec3f(f6.x, f6.y, f7.x);
+    let p0 = f7.y;
+    let p1 = f8.x;
+    let kind = w8 >> 16u;
     var e1 = v1 - v0;
     var e2 = v2 - v0;
     if (imeta.info.z != 0u) {
@@ -6094,7 +6366,7 @@ fn fetch_tri(h: WfHit) -> TriData {
         n1 = quat_mul(imeta.turn, n1);
         n2 = quat_mul(imeta.turn, n2);
     }
-    return TriData(e1, e2, n0, n1, n2, c0, c1, c2, u32(kf + 0.5), p0, p1);
+    return TriData(e1, e2, n0, n1, n2, c0, c1, c2, kind, p0, p1);
 }
 
 fn haze_at_one(from_p: vec3f, inv_cell: f32, n: vec3u, toff: u32, p: vec3f) -> f32 {
@@ -6540,7 +6812,7 @@ fn shade_ggx_one(n: vec3f, see: vec3f, to: vec3f, c: vec3f, a: f32, f0: vec3f, m
     return body * nl + edge * c + min(gloss, vec3f(60.0)) * nl;
 }
 
-fn emit_direct_snow_sss(idx: u32, p: vec3f, up: vec3f, weight: vec3f, cap_f: f32, rng: ptr<function, u32>) {
+fn emit_direct_snow_sss(idx: u32, p: vec3f, up: vec3f, weight: vec3f, cap_f: f32, rng: ptr<function, u32>) -> bool {
     let base = idx * P.counts0.z;
     var emitted = false;
     if (P.sun_light_has.w > 0.5) {
@@ -6589,15 +6861,13 @@ fn emit_direct_snow_sss(idx: u32, p: vec3f, up: vec3f, weight: vec3f, cap_f: f32
             }
         }
     }
-    if (emitted) {
-        flag_shadow();
-    }
+    return emitted;
 }
 
 fn emit_direct_ggx(
     idx: u32, p: vec3f, n: vec3f, see: vec3f, c: vec3f, a: f32, f0: vec3f, metal: bool, is_skin: bool,
     weight: vec3f, cap_f: f32, rng: ptr<function, u32>
-) {
+) -> bool {
     let base = idx * P.counts0.z;
     var emitted = false;
     if (P.sun_light_has.w > 0.5) {
@@ -6644,17 +6914,16 @@ fn emit_direct_ggx(
             }
         }
     }
-    if (emitted) {
-        flag_shadow();
-    }
+    return emitted;
 }
 
 @compute @workgroup_size(64, 1, 1)
 fn wf_shade(@builtin(global_invocation_id) gid: vec3u) {
-    let idx = gid.x + gid.y * P.counts1.x;
-    if (idx >= P.counts0.w) {
+    let wi = gid.x + gid.y * q_rw.cur_active_stride;
+    if (wi >= q_rw.cur_active_count) {
         return;
     }
+    let idx = q_rw.lists[q_rw.cur_active_off + wi];
     var path = paths_rw[idx];
     if (!(path.t_max > 1e-5)) {
         return;
@@ -6671,71 +6940,124 @@ fn wf_shade(@builtin(global_invocation_id) gid: vec3u) {
     var sharp = (path.state & 256u) != 0u;
     var round = (path.state & 512u) != 0u;
     var guide_pending = (path.state & 1024u) != 0u;
+    let haze_done = (path.state & 2048u) != 0u;
+    let haze_pending = (path.state & 4096u) != 0u;
     let bounce = path.bounce;
     let hit = hits_ro[idx];
+    let slots = P.counts0.z;
+    var shadow_emitted = false;
 
-    // 1. Haze scatter check (single step; if scattered, emit haze shadow and defer next intersect).
-    if (has_haze) {
-        let far_in = bits >= 5u;
-        let g_val = select(FORWARD_F, 0.001, far_in);
-        let thin = select(1.0, 1.0 - FORWARD_F, far_in);
-        let known = (bounce == 0u && bits == 0u);
-        let h_far = select(1e6, select(1e6, hit.t, hit.hit != 0u), known);
-        let tm = haze_meet(o, d, h_far, thin, &rng);
-        if (tm >= 0.0 && (known || hit.hit == 0u || tm < hit.t)) {
-            if (bounce == 0u && guide_pending) {
-                guide_pending = false;
-                if (hit.hit != 0u) {
-                    let gr = guide_of_hit(o, d, hit, fast_shade);
-                    path.guide_dye = gr.dye;
-                    path.guide_way = gr.way;
-                }
+    // 1. Haze scatter check + single-step prefetch (`HAZE_DONE` / `HAZE_PENDING`).
+    // Every scatter with `tm_next > 1e-5` tests TLAS geometry up to exact `tm_next` (zero tunneling);
+    // only distances strictly inside the `<= 1e-5` ray-query `t_min` dead zone (where neither CPU
+    // nor GPU can intersect geometry) advance in-register.
+    if (has_haze && !haze_done) {
+        var far_in = bits >= 5u;
+        var g_val = select(FORWARD_F, 0.001, far_in);
+        var thin = select(1.0, 1.0 - FORWARD_F, far_in);
+        var tm = -1.0;
+        var do_haze = false;
+        if (haze_pending) {
+            if (hit.hit == 0u) {
+                tm = path.t_max;
+                do_haze = true;
             }
-            bits += 1u;
-            if (bits > 26u) {
-                let up_y = sqrt(dice_roll(&rng));
+        } else {
+            let known = (bounce == 0u && bits == 0u);
+            let h_far = select(1e6, select(1e6, hit.t, hit.hit != 0u), known);
+            tm = haze_meet(o, d, h_far, thin, &rng);
+            if (tm >= 0.0 && (known || hit.hit == 0u || tm < hit.t)) {
+                if (bounce == 0u && guide_pending) {
+                    guide_pending = false;
+                    if (hit.hit != 0u) {
+                        let gr = guide_of_hit(o, d, hit, fast_shade);
+                        path.guide_dye = gr.dye;
+                        path.guide_way = gr.way;
+                    }
+                }
+                do_haze = true;
+            }
+        }
+        if (do_haze) {
+            var haze_sh_slot = 0u;
+            loop {
+                bits += 1u;
+                if (bits > 26u) {
+                    let up_y = sqrt(dice_roll(&rng));
+                    let turn = dice_roll(&rng) * TAU_F;
+                    let flat_r = sqrt(max(1.0 - up_y * up_y, 0.0));
+                    let out_d = vec3f(flat_r * cos(turn), up_y, flat_r * sin(turn));
+                    let met = haze_bits(o, out_d, 1e6, 1.0 - FORWARD_F, 60.0);
+                    let sun_c = select(vec3f(0.0), P.sun_light_has.xyz * (max(P.sun_dir_wide.y, 0.0) / PI_F), P.sun_light_has.w > 0.5);
+                    let contrib = left * (sky_col(out_d) + sun_c) * exp(-0.18 * met);
+                    shadows_rw[idx * slots + haze_sh_slot] = WfShadow(o, 1e6, out_d, 0u, contrib, 1e20);
+                    shadow_emitted = true;
+                    path.t_max = 0.0;
+                    path.rng = rng;
+                    path.state = (bits & 255u) | select(0u, 256u, sharp) | select(0u, 512u, round) | select(0u, 1024u, guide_pending);
+                    paths_rw[idx] = path;
+                    push_shadow(idx);
+                    return;
+                }
+                o += d * tm;
+                left *= WHITE_F;
+                if (P.sun_light_has.w > 0.5) {
+                    let to = P.sun_dir_wide.xyz;
+                    let open_v = haze_open(o, to, 1e6, thin);
+                    let looks = min(open_v * 3.0, 1.0);
+                    if (dice_roll(&rng) < looks) {
+                        let contrib = left * P.sun_light_has.xyz * onward_phase(dot(d, to), g_val) * (open_v / looks);
+                        shadows_rw[idx * slots + haze_sh_slot] = WfShadow(o, 1e6, to, 0u, contrib, 1e20);
+                        haze_sh_slot += 1u;
+                        shadow_emitted = true;
+                    }
+                }
+                let kv = (1.0 - g_val * g_val) / (1.0 - g_val + 2.0 * g_val * dice_roll(&rng));
+                let cos_a = clamp((1.0 + g_val * g_val - kv * kv) / (2.0 * g_val), -1.0, 1.0);
+                let ta = frame_t(d);
+                let tb = cross(d, ta);
+                let sin_a = sqrt(max(1.0 - cos_a * cos_a, 0.0));
                 let turn = dice_roll(&rng) * TAU_F;
-                let flat_r = sqrt(max(1.0 - up_y * up_y, 0.0));
-                let out_d = vec3f(flat_r * cos(turn), up_y, flat_r * sin(turn));
-                let met = haze_bits(o, out_d, 1e6, 1.0 - FORWARD_F, 60.0);
-                let sun_c = select(vec3f(0.0), P.sun_light_has.xyz * (max(P.sun_dir_wide.y, 0.0) / PI_F), P.sun_light_has.w > 0.5);
-                let contrib = left * (sky_col(out_d) + sun_c) * exp(-0.18 * met);
-                shadows_rw[idx * P.counts0.z] = WfShadow(o, 1e6, out_d, 0u, contrib, 1e20);
-                flag_shadow();
-                path.t_max = 0.0;
+                d = normalize_or(d * cos_a + ta * (sin_a * cos(turn)) + tb * (sin_a * sin(turn)), d);
+                sharp = false;
+                round = true;
+
+                far_in = bits >= 5u;
+                g_val = select(FORWARD_F, 0.001, far_in);
+                thin = select(1.0, 1.0 - FORWARD_F, far_in);
+                let tm_next = haze_meet(o, d, 1e6, thin, &rng);
+                if (tm_next < 0.0) {
+                    path.o = o;
+                    path.d = d;
+                    path.t_max = 1e6;
+                    path.left = left;
+                    path.rng = rng;
+                    path.state = (bits & 255u) | 512u | select(0u, 1024u, guide_pending) | 2048u;
+                    paths_rw[idx] = path;
+                    push_active(idx);
+                    if (shadow_emitted) {
+                        push_shadow(idx);
+                    }
+                    return;
+                }
+                // Only distances `<= 1e-5` (strictly inside `t_min`, zero geometry possible) continue in-register.
+                if (tm_next <= 1e-5 && haze_sh_slot < slots) {
+                    tm = tm_next;
+                    continue;
+                }
+                path.o = o;
+                path.d = d;
+                path.t_max = max(tm_next, 1.0001e-5);
+                path.left = left;
                 path.rng = rng;
-                path.state = (bits & 255u) | select(0u, 256u, sharp) | select(0u, 512u, round) | select(0u, 1024u, guide_pending);
+                path.state = (bits & 255u) | 512u | select(0u, 1024u, guide_pending) | 4096u;
                 paths_rw[idx] = path;
+                push_active(idx);
+                if (shadow_emitted) {
+                    push_shadow(idx);
+                }
                 return;
             }
-            o += d * tm;
-            left *= WHITE_F;
-            if (P.sun_light_has.w > 0.5) {
-                let to = P.sun_dir_wide.xyz;
-                let open_v = haze_open(o, to, 1e6, thin);
-                let looks = min(open_v * 3.0, 1.0);
-                if (dice_roll(&rng) < looks) {
-                    let contrib = left * P.sun_light_has.xyz * onward_phase(dot(d, to), g_val) * (open_v / looks);
-                    shadows_rw[idx * P.counts0.z] = WfShadow(o, 1e6, to, 0u, contrib, 1e20);
-                    flag_shadow();
-                }
-            }
-            let kv = (1.0 - g_val * g_val) / (1.0 - g_val + 2.0 * g_val * dice_roll(&rng));
-            let cos_a = clamp((1.0 + g_val * g_val - kv * kv) / (2.0 * g_val), -1.0, 1.0);
-            let ta = frame_t(d);
-            let tb = cross(d, ta);
-            let sin_a = sqrt(max(1.0 - cos_a * cos_a, 0.0));
-            let turn = dice_roll(&rng) * TAU_F;
-            d = normalize_or(d * cos_a + ta * (sin_a * cos(turn)) + tb * (sin_a * sin(turn)), d);
-            path.o = o;
-            path.d = d;
-            path.t_max = 1e6;
-            path.left = left;
-            path.rng = rng;
-            path.state = (bits & 255u) | 512u | select(0u, 1024u, guide_pending); // sharp=false, round=true
-            paths_rw[idx] = path;
-            flag_active();
-            return;
         }
     }
 
@@ -6849,7 +7171,7 @@ fn wf_shade(@builtin(global_invocation_id) gid: vec3u) {
         path.state = (bits & 255u) | 256u | select(0u, 512u, round) | select(0u, 1024u, guide_pending);
         paths_rw[idx] = path;
         if (nb < 9u) {
-            flag_active();
+            push_active(idx);
         }
         return;
     } else if (td.kind == 0u) {
@@ -6916,8 +7238,8 @@ fn wf_shade(@builtin(global_invocation_id) gid: vec3u) {
                     let ho = haze_open(so, to, 1e6, 1.0);
                     if (ho > 0.0) {
                         let gc = left * P.sun_light_has.xyz * (min(0.5 * spark / PI_F, 6.0) * ho);
-                        shadows_rw[idx * P.counts0.z + 1u] = WfShadow(so, 1e6, to, 1u, gc, 1e20);
-                        flag_shadow();
+                        shadows_rw[idx * slots + 1u] = WfShadow(so, 1e6, to, 1u, gc, 1e20);
+                        shadow_emitted = true;
                     }
                 }
             }
@@ -6934,7 +7256,9 @@ fn wf_shade(@builtin(global_invocation_id) gid: vec3u) {
                 let sss = eval_snow_sss_lut(sa.rho, sa.grain, sa.thick, sa.broken, ndotl, ndotv);
                 left *= paint * sss.rgb;
                 let up = select(sss_n, normalize_or(mix(sss_n, smooth_n, sss.blur), sss_n), sss.blur > 0.0);
-                emit_direct_snow_sss(idx, p, up, left, 40.0, &rng);
+                if (emit_direct_snow_sss(idx, p, up, left, 40.0, &rng)) {
+                    shadow_emitted = true;
+                }
                 let r1 = dice_roll(&rng);
                 let r2 = dice_roll(&rng) * TAU_F;
                 let tx = frame_t(up);
@@ -6950,7 +7274,10 @@ fn wf_shade(@builtin(global_invocation_id) gid: vec3u) {
                 path.rng = rng;
                 path.state = (bits & 255u) | 512u | select(0u, 1024u, guide_pending);
                 paths_rw[idx] = path;
-                flag_active();
+                push_active(idx);
+                if (shadow_emitted) {
+                    push_shadow(idx);
+                }
                 return;
             }
         }
@@ -6971,7 +7298,9 @@ fn wf_shade(@builtin(global_invocation_id) gid: vec3u) {
     let f0 = select(vec3f(0.04 * coat), c, metal);
     let dir_cap = select(select(6.0, 1.0, round && calm), 40.0, bounce == 0u);
 
-    emit_direct_ggx(idx, p, n, see, c, a, f0, metal, is_skin, left, dir_cap, &rng);
+    if (emit_direct_ggx(idx, p, n, see, c, a, f0, metal, is_skin, left, dir_cap, &rng)) {
+        shadow_emitted = true;
+    }
 
     let f = fresnel_schlick(f0, max(dot(n, see), 0.0));
     let shine = select(clamp(max(max(f.x, f.y), f.z), 0.05, 0.9), 1.0, metal);
@@ -6990,6 +7319,9 @@ fn wf_shade(@builtin(global_invocation_id) gid: vec3u) {
             path.t_max = 0.0;
             path.rng = rng;
             paths_rw[idx] = path;
+            if (shadow_emitted) {
+                push_shadow(idx);
+            }
             return;
         }
         let fh = fresnel_schlick(f0, max(dot(h_v, see), 0.0));
@@ -7022,7 +7354,10 @@ fn wf_shade(@builtin(global_invocation_id) gid: vec3u) {
     path.state = (bits & 255u) | select(0u, 256u, sharp) | select(0u, 512u, round) | select(0u, 1024u, guide_pending);
     paths_rw[idx] = path;
     if (alive) {
-        flag_active();
+        push_active(idx);
+    }
+    if (shadow_emitted) {
+        push_shadow(idx);
     }
 }
 "#;
@@ -8070,5 +8405,174 @@ mod tests {
         let timing = take_gpu_timing();
         assert_eq!(timing.dirty_layers, 0);
         assert_eq!(timing.blas_uploads, 0);
+    }
+
+    #[test]
+    fn gpu_compacted_worklists_compact_shade_and_cropped_haze_high_psnr() {
+        let _guard = lock_globals();
+        assert!(gpu_trace::shade_bytes_per_tri() <= 40, "shade stride must be <= 40 B/tri");
+
+        let mut s = Scene::default();
+        s.sky = [Vec3::new(0.62, 0.74, 0.92), Vec3::new(0.10, 0.24, 0.62)];
+        s.sun = Some((Vec3::new(0.35, 0.78, 0.52).normalize(), Vec3::new(4.6, 4.1, 3.5), 0.01));
+        s.dot = 0.008;
+        // Mix of all 7 Stuff variants: Solid, Skin, Metal, Clear, Wood, Stone, Snow (including dyed snow > 50).
+        add_quad(&mut s, [Vec3::new(-3.0, 0.0, 1.0), Vec3::new(3.0, 0.0, 1.0), Vec3::new(3.0, 0.0, 7.0), Vec3::new(-3.0, 0.0, 7.0)], Vec3::Y, Vec3::new(0.45, 0.0, 1.0), Stuff::Snow { groomed: 1.0 });
+        add_quad(&mut s, [Vec3::new(-2.4, 0.01, 2.2), Vec3::new(-1.6, 0.01, 2.2), Vec3::new(-1.6, 0.01, 3.0), Vec3::new(-2.4, 0.01, 3.0)], Vec3::Y, Vec3::new(0.45, 0.0, 500.0), Stuff::Snow { groomed: 1.0 });
+        add_quad(&mut s, [Vec3::new(-1.8, 0.2, 3.5), Vec3::new(-1.1, 0.2, 3.5), Vec3::new(-1.1, 1.1, 3.5), Vec3::new(-1.8, 1.1, 3.5)], Vec3::NEG_Z, Vec3::new(0.85, 0.15, 0.10), Stuff::Solid { rough: 0.4, coat: 0.6 });
+        add_quad(&mut s, [Vec3::new(-1.0, 0.2, 3.5), Vec3::new(-0.3, 0.2, 3.5), Vec3::new(-0.3, 1.1, 3.5), Vec3::new(-1.0, 1.1, 3.5)], Vec3::NEG_Z, Vec3::new(0.88, 0.94, 0.98), Stuff::Clear { index: 1.5 });
+        add_quad(&mut s, [Vec3::new(-0.2, 0.2, 3.5), Vec3::new(0.5, 0.2, 3.5), Vec3::new(0.5, 1.1, 3.5), Vec3::new(-0.2, 1.1, 3.5)], Vec3::NEG_Z, Vec3::new(0.75, 0.70, 0.62), Stuff::Metal { rough: 0.2 });
+        add_quad(&mut s, [Vec3::new(0.6, 0.2, 3.5), Vec3::new(1.3, 0.2, 3.5), Vec3::new(1.3, 1.1, 3.5), Vec3::new(0.6, 1.1, 3.5)], Vec3::NEG_Z, Vec3::new(0.58, 0.38, 0.26), Stuff::Skin);
+        add_quad(&mut s, [Vec3::new(1.4, 0.2, 3.5), Vec3::new(2.0, 0.2, 3.5), Vec3::new(2.0, 1.1, 3.5), Vec3::new(1.4, 1.1, 3.5)], Vec3::NEG_Z, Vec3::new(0.35, 0.22, 0.12), Stuff::Wood);
+        add_quad(&mut s, [Vec3::new(-0.6, 1.2, 4.2), Vec3::new(0.6, 1.2, 4.2), Vec3::new(0.6, 2.0, 4.2), Vec3::new(-0.6, 2.0, 4.2)], Vec3::NEG_Z, Vec3::new(0.28, 0.27, 0.26), Stuff::Stone);
+
+        // Sparse haze inside a large 64x48x64 grid so cropped sub-box upload must be much smaller than full grid.
+        let mut hz = Haze::new(Vec3::new(-3.2, -0.5, 0.0), 0.1, [64, 48, 64]);
+        for k in 0..24 {
+            hz.put(Vec3::new(-0.3 + 0.03 * k as f32, 0.65, 2.5 + 0.02 * k as f32), 0.012);
+        }
+        s.haze = Some(hz);
+        s.ready_with_fast_bvh(true);
+        let hz_ref = s.haze.as_ref().unwrap();
+        let cropped = gpu_trace::cropped_haze_len(hz_ref);
+        let full = hz_ref.thick.len() + hz_ref.blocks.len();
+        assert!(cropped * 4 < full, "expected tight haze crop: cropped={cropped} full={full}");
+
+        let cam = Camera { eye: Vec3::new(0.0, 1.4, -1.0), target: Vec3::new(0.0, 0.7, 3.8), fov: 0.8, lens: 0.0 };
+        let (w, h, rays) = (48, 32, 4);
+        if !gpu_trace::hw_rt_available() {
+            eprintln!("gpu_compacted_worklists_compact_shade_and_cropped_haze_high_psnr: no GPU adapter available, skipping");
+            return;
+        }
+        let (cpu_img, [cpu_c, cpu_n]) = s.photograph_with_guides_cpu(&cam, w, h, rays, 1, 0.55, true, true, true);
+        let (gpu_g, [gpu_c, gpu_n]) = gpu_trace::render(&s, &cam, w, h, rays, 1, 0.55, true, true, true)
+            .expect("compact shade GPU render");
+        let (gpu_nog, _) = gpu_trace::render(&s, &cam, w, h, rays, 1, 0.55, true, true, false).expect("4B/px render");
+        // 4 B/px (`want_guides=false`) and 12 B/px (`want_guides=true`) must produce identical RGB.
+        assert_eq!(gpu_g, gpu_nog, "4 B/px and 12 B/px GPU tonemap/readback paths diverged");
+
+        let mse = cpu_img.iter().zip(&gpu_g).map(|(&a, &b)| (a as f64 - b as f64).powi(2)).sum::<f64>() / cpu_img.len() as f64;
+        let psnr = if mse > 0.0 { 20.0 * (255.0 / mse.sqrt()).log10() } else { 99.0 };
+        let mean_gc = cpu_c.iter().zip(&gpu_c).map(|(&a, &b)| a.abs_diff(b) as f64).sum::<f64>() / cpu_c.len() as f64;
+        let mean_gn = cpu_n.iter().zip(&gpu_n).map(|(&a, &b)| a.abs_diff(b) as f64).sum::<f64>() / cpu_n.len() as f64;
+        eprintln!("day6_compact_parity: psnr={psnr:.2}dB shade_B={} haze={cropped}/{full} gc={mean_gc:.3} gn={mean_gn:.3}", gpu_trace::shade_bytes_per_tri());
+        assert!(psnr >= 45.0, "compact shade + compacted worklist PSNR below 45 dB: {psnr:.2} dB");
+        assert!(mean_gc < 1.0, "guide_c drift: {mean_gc:.3}");
+        assert!(mean_gn < 1.5, "guide_n drift: {mean_gn:.3}");
+
+        // Also assert dense haze >= 45 dB (in-register haze stepping + bits > 26 escape glow).
+        let mut sd = Scene::default();
+        sd.sky = [Vec3::new(0.65, 0.78, 0.95), Vec3::new(0.18, 0.34, 0.72)];
+        sd.sun = Some((Vec3::new(0.25, 0.88, -0.40).normalize(), Vec3::new(5.0, 4.5, 3.8), 0.01));
+        sd.dot = 0.01;
+        add_quad(&mut sd, [Vec3::new(-6.0, -2.0, -2.0), Vec3::new(6.0, -2.0, -2.0), Vec3::new(6.0, -2.0, 10.0), Vec3::new(-6.0, -2.0, 10.0)], Vec3::Y, Vec3::new(0.3, 0.3, 0.35), Stuff::Solid { rough: 0.8, coat: 0.1 });
+        let mut hzd = Haze::new(Vec3::new(-1.6, -1.2, 2.0), 0.1, [32, 24, 32]);
+        for z in 4..28 {
+            for y in 4..20 {
+                for x in 4..28 {
+                    let p = Vec3::new(-1.6 + (x as f32 + 0.5) * 0.1, -1.2 + (y as f32 + 0.5) * 0.1, 2.0 + (z as f32 + 0.5) * 0.1);
+                    hzd.put(p, 0.035);
+                }
+            }
+        }
+        sd.haze = Some(hzd);
+        sd.ready_with_fast_bvh(true);
+        let cam_d = Camera { eye: Vec3::ZERO, target: Vec3::new(0.0, 0.0, 3.6), fov: 0.65, lens: 0.0 };
+        let (cpu_d, _) = sd.photograph_with_guides_cpu(&cam_d, 32, 24, 4, 1, 0.5, true, true, true);
+        let (gpu_d, _) = gpu_trace::render(&sd, &cam_d, 32, 24, 4, 1, 0.5, true, true, false).expect("dense haze GPU");
+        let mse_d = cpu_d.iter().zip(&gpu_d).map(|(&a, &b)| (a as f64 - b as f64).powi(2)).sum::<f64>() / cpu_d.len() as f64;
+        let psnr_d = if mse_d > 0.0 { 20.0 * (255.0 / mse_d.sqrt()).log10() } else { 99.0 };
+        eprintln!("day6_dense_haze_parity: psnr={psnr_d:.2}dB");
+        assert!(psnr_d >= 45.0, "dense haze PSNR below 45 dB: {psnr_d:.2} dB");
+    }
+
+    #[test]
+    fn gpu_haze_embedded_opaque_box_no_tunneling_and_medium_density_parity() {
+        let _guard = lock_globals();
+        if !gpu_trace::hw_rt_available() {
+            eprintln!("gpu_haze_embedded_opaque_box_no_tunneling_and_medium_density_parity: no GPU adapter available, skipping");
+            return;
+        }
+
+        // (a) Opaque high-contrast red box embedded inside a dense sigma=20 m^-1 haze cloud.
+        let mut s = Scene::default();
+        s.sky = [Vec3::new(0.65, 0.78, 0.95), Vec3::new(0.18, 0.34, 0.72)];
+        s.sun = Some((Vec3::new(0.25, 0.88, -0.40).normalize(), Vec3::new(5.0, 4.5, 3.8), 0.01));
+        s.dot = 0.01;
+        // Ground plane + dark red opaque box completely enclosed inside the cloud [z = 2.6..3.4].
+        add_quad(
+            &mut s,
+            [Vec3::new(-5.0, -1.5, 0.0), Vec3::new(5.0, -1.5, 0.0), Vec3::new(5.0, -1.5, 10.0), Vec3::new(-5.0, -1.5, 10.0)],
+            Vec3::Y,
+            Vec3::new(0.35, 0.35, 0.40),
+            Stuff::Solid { rough: 0.8, coat: 0.1 },
+        );
+        let box_col = Vec3::new(0.65, 0.04, 0.04);
+        let box_st = Stuff::Solid { rough: 0.5, coat: 0.1 };
+        let (x0, x1, y0, y1, z0, z1) = (-0.45, 0.45, -0.45, 0.45, 2.75, 3.35);
+        add_quad(&mut s, [Vec3::new(x0, y0, z0), Vec3::new(x1, y0, z0), Vec3::new(x1, y1, z0), Vec3::new(x0, y1, z0)], Vec3::NEG_Z, box_col, box_st);
+        add_quad(&mut s, [Vec3::new(x1, y0, z1), Vec3::new(x0, y0, z1), Vec3::new(x0, y1, z1), Vec3::new(x1, y1, z1)], Vec3::Z, box_col, box_st);
+        add_quad(&mut s, [Vec3::new(x0, y1, z0), Vec3::new(x1, y1, z0), Vec3::new(x1, y1, z1), Vec3::new(x0, y1, z1)], Vec3::Y, box_col, box_st);
+        add_quad(&mut s, [Vec3::new(x0, y0, z1), Vec3::new(x1, y0, z1), Vec3::new(x1, y0, z0), Vec3::new(x0, y0, z0)], Vec3::NEG_Y, box_col, box_st);
+        add_quad(&mut s, [Vec3::new(x0, y0, z1), Vec3::new(x0, y0, z0), Vec3::new(x0, y1, z0), Vec3::new(x0, y1, z1)], Vec3::NEG_X, box_col, box_st);
+        add_quad(&mut s, [Vec3::new(x1, y0, z0), Vec3::new(x1, y0, z1), Vec3::new(x1, y1, z1), Vec3::new(x1, y1, z0)], Vec3::X, box_col, box_st);
+
+        // Haze cloud wrapping the box: cell=0.1m, cell_vol=0.001 m^3, put(..., 0.02) => sigma = 20 m^-1.
+        let mut hz = Haze::new(Vec3::new(-1.2, -1.0, 2.2), 0.1, [24, 20, 20]);
+        for z in 2..18 {
+            for y in 2..18 {
+                for x in 2..22 {
+                    let p = Vec3::new(-1.2 + (x as f32 + 0.5) * 0.1, -1.0 + (y as f32 + 0.5) * 0.1, 2.2 + (z as f32 + 0.5) * 0.1);
+                    hz.put(p, 0.020);
+                }
+            }
+        }
+        s.haze = Some(hz);
+        s.ready_with_fast_bvh(true);
+        let cam = Camera { eye: Vec3::ZERO, target: Vec3::new(0.0, 0.0, 3.0), fov: 0.75, lens: 0.0 };
+        let (cpu_emb, _) = s.photograph_with_guides_cpu(&cam, 32, 24, 4, 1, 0.5, true, true, true);
+        let (gpu_emb, _) = gpu_trace::render(&s, &cam, 32, 24, 4, 1, 0.5, true, true, false).expect("embedded box GPU");
+        let mse_emb = cpu_emb.iter().zip(&gpu_emb).map(|(&a, &b)| (a as f64 - b as f64).powi(2)).sum::<f64>() / cpu_emb.len() as f64;
+        let psnr_emb = if mse_emb > 0.0 { 20.0 * (255.0 / mse_emb.sqrt()).log10() } else { 99.0 };
+        let mean_ce = cpu_emb.iter().map(|&v| v as f64).sum::<f64>() / cpu_emb.len() as f64;
+        let mean_ge = gpu_emb.iter().map(|&v| v as f64).sum::<f64>() / gpu_emb.len() as f64;
+        eprintln!("haze_embedded_box_parity: mean_cpu={mean_ce:.2} mean_gpu={mean_ge:.2} psnr={psnr_emb:.2}dB");
+        assert!(psnr_emb >= 40.0, "embedded opaque box inside sigma=20 haze PSNR below 40 dB: {psnr_emb:.2} dB");
+
+        // (b) Thick medium-density sigma=4.5 m^-1 cloud (3 m deep, exercises bits > 26 escape glow at steps=36).
+        let mut sm = Scene::default();
+        sm.sky = [Vec3::new(0.65, 0.78, 0.95), Vec3::new(0.18, 0.34, 0.72)];
+        sm.sun = Some((Vec3::new(0.25, 0.88, -0.40).normalize(), Vec3::new(5.0, 4.5, 3.8), 0.01));
+        sm.dot = 0.01;
+        add_quad(
+            &mut sm,
+            [Vec3::new(-8.0, -3.0, -2.0), Vec3::new(8.0, -3.0, -2.0), Vec3::new(8.0, -3.0, 12.0), Vec3::new(-8.0, -3.0, 12.0)],
+            Vec3::Y,
+            Vec3::new(0.3, 0.3, 0.35),
+            Stuff::Solid { rough: 0.8, coat: 0.1 },
+        );
+        // cell=0.2m, cell_vol=0.008 m^3, put(..., 0.036) => sigma = 4.5 m^-1 across a 3.6m x 3.2m x 3.6m volume.
+        let mut hzm = Haze::new(Vec3::new(-2.0, -1.8, 1.6), 0.2, [20, 18, 20]);
+        for z in 1..19 {
+            for y in 1..17 {
+                for x in 1..19 {
+                    let p = Vec3::new(-2.0 + (x as f32 + 0.5) * 0.2, -1.8 + (y as f32 + 0.5) * 0.2, 1.6 + (z as f32 + 0.5) * 0.2);
+                    hzm.put(p, 0.036);
+                }
+            }
+        }
+        sm.haze = Some(hzm);
+        sm.ready_with_fast_bvh(true);
+        let cam_m = Camera { eye: Vec3::ZERO, target: Vec3::new(0.0, 0.0, 3.6), fov: 0.65, lens: 0.0 };
+        let (cpu_m, _) = sm.photograph_with_guides_cpu(&cam_m, 32, 24, 4, 1, 0.5, true, true, true);
+        let (gpu_m, _) = gpu_trace::render(&sm, &cam_m, 32, 24, 4, 1, 0.5, true, true, false).expect("medium haze GPU");
+        let mean_cm = cpu_m.iter().map(|&v| v as f64).sum::<f64>() / cpu_m.len() as f64;
+        let mean_gm = gpu_m.iter().map(|&v| v as f64).sum::<f64>() / gpu_m.len() as f64;
+        let bdelta_m = (mean_gm - mean_cm).abs() / mean_cm.max(1.0) * 100.0;
+        let mse_m = cpu_m.iter().zip(&gpu_m).map(|(&a, &b)| (a as f64 - b as f64).powi(2)).sum::<f64>() / cpu_m.len() as f64;
+        let psnr_m = if mse_m > 0.0 { 20.0 * (255.0 / mse_m.sqrt()).log10() } else { 99.0 };
+        eprintln!("haze_medium_sigma4_5_parity: mean_cpu={mean_cm:.2} mean_gpu={mean_gm:.2} bdelta={bdelta_m:.3}% psnr={psnr_m:.2}dB");
+        assert!(bdelta_m < 2.0, "medium-density sigma=4.5 haze brightness drift: {bdelta_m:.3}% (cpu={mean_cm:.2}, gpu={mean_gm:.2})");
+        assert!(psnr_m >= 40.0, "medium-density sigma=4.5 haze PSNR below 40 dB: {psnr_m:.2} dB");
     }
 }

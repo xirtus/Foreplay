@@ -16,6 +16,8 @@ pub struct Clothes {
     before: PoseSpec,
     /// The skin of the last step.
     last: Vec<[f32; 3]>,
+    /// Whether [`Self::finer`] has already subdivided the garments.
+    fine: bool,
 }
 
 /// Points, triangles, a colour, how rough and how glossy.
@@ -75,7 +77,7 @@ impl Clothes {
                 if set.iter().any(|g| g.name == "snow pants") { dressed.strap_cuffs(i) } else { dressed.strap(i) }
             }
         }
-        Self { dressed, set, shoes, before: Dressed::towards(first, 0.0), last: Vec::new() }
+        Self { dressed, set, shoes, before: Dressed::towards(first, 0.0), last: Vec::new(), fine: false }
     }
 
     pub fn step(&mut self, skin: &[[f32; 3]], dt: f32) {
@@ -134,8 +136,19 @@ impl Clothes {
         &self.dressed.cloth.at
     }
 
-    /// Smaller folds, once they are where they are.
+    /// Whether [`Self::finer`] has already subdivided the garments.
+    #[allow(dead_code)]
+    pub fn is_fine(&self) -> bool {
+        self.fine
+    }
+
+    /// Smaller folds, once they are where they are. Idempotent across frames.
+    #[allow(dead_code)]
     pub fn finer(&mut self, skin: &[[f32; 3]]) {
+        if self.fine {
+            return;
+        }
+        self.fine = true;
         self.dressed.finer();
         for _ in 0..12 {
             self.dressed.step(skin, 1.0 / 60.0);
@@ -143,17 +156,22 @@ impl Clothes {
     }
 
     /// Keeps where every thread is, for the next picture of the same moment.
+    #[allow(dead_code)]
     pub fn keep(&self, file: &str) {
         let raw: Vec<u8> = self.dressed.cloth.at.iter().flat_map(|p| p.to_array()).flat_map(f32::to_le_bytes).collect();
         std::fs::write(file, raw).expect("cloth");
     }
 
     /// Back to what [`Self::keep`] wrote; `false` when that is not there.
+    #[allow(dead_code)]
     pub fn again(&mut self, file: &str) -> bool {
         let Ok(raw) = std::fs::read(file) else {
             return false;
         };
-        self.dressed.finer();
+        if !self.fine {
+            self.dressed.finer();
+            self.fine = true;
+        }
         assert_eq!(raw.len(), self.dressed.cloth.at.len() * 12, "{file} is of other clothes");
         for (p, b) in self.dressed.cloth.at.iter_mut().zip(raw.chunks_exact(12)) {
             *p = Vec3::from_array([0, 4, 8].map(|k| f32::from_le_bytes(b[k..k + 4].try_into().unwrap())));
@@ -170,24 +188,31 @@ impl Clothes {
         d.cloth.tuck(&mut at, &out, 0.006);
         skin.iter_mut().zip(&at).for_each(|(s, p)| *s = p.to_array());
 
-        let mut all = vec![];
-        for (i, (w, g)) in d.worn.iter().zip(&self.set).enumerate() {
-            // Nearly all that shows of denim is its dyed warp.
-            let pale = if g.cloth.contains("denim") { 0.10 } else { 0.5 };
-            let dye = Vec3::from(g.dye[0]).lerp(Vec3::from(g.dye[1]), pale);
-            let satin = matches!(g.cloth, "silk satin" | "hide");
-            let (rough, coat) = if satin { (0.45, 1.0) } else { (0.9, 0.25) };
-            all.push(Cloth { at: d.cloth.at[w.point..w.point + w.sewn.at.len()].to_vec(), tris: w.sewn.tris.clone(), colour: dye, rough, coat });
-            all.extend(g.finish(d, i).into_iter().map(|p| {
-                let (colour, rough, coat) = match p.stuff {
-                    trim::Stuff::Metal | trim::Stuff::Zip => (Vec3::splat(0.45), 0.35, 1.5),
-                    trim::Stuff::Button => (dye * 0.5 + 0.03, 0.3, 1.2),
-                    trim::Stuff::Leather => (Vec3::new(0.05, 0.026, 0.014), 0.4, 1.0),
-                    _ => (dye, 0.9, 0.25),
-                };
-                Cloth { at: p.at, tris: p.tris, colour, rough, coat }
-            }));
-        }
+        use rayon::prelude::*;
+        let mut all: Vec<Cloth> = d
+            .worn
+            .par_iter()
+            .zip(&self.set)
+            .enumerate()
+            .flat_map_iter(|(i, (w, g))| {
+                // Nearly all that shows of denim is its dyed warp.
+                let pale = if g.cloth.contains("denim") { 0.10 } else { 0.5 };
+                let dye = Vec3::from(g.dye[0]).lerp(Vec3::from(g.dye[1]), pale);
+                let satin = matches!(g.cloth, "silk satin" | "hide");
+                let (rough, coat) = if satin { (0.45, 1.0) } else { (0.9, 0.25) };
+                let base = Cloth { at: d.cloth.at[w.point..w.point + w.sewn.at.len()].to_vec(), tris: w.sewn.tris.clone(), colour: dye, rough, coat };
+                let trims = g.finish(d, i).into_iter().map(move |p| {
+                    let (colour, rough, coat) = match p.stuff {
+                        trim::Stuff::Metal | trim::Stuff::Zip => (Vec3::splat(0.45), 0.35, 1.5),
+                        trim::Stuff::Button => (dye * 0.5 + 0.03, 0.3, 1.2),
+                        trim::Stuff::Leather => (Vec3::new(0.05, 0.026, 0.014), 0.4, 1.0),
+                        _ => (dye, 0.9, 0.25),
+                    };
+                    Cloth { at: p.at, tris: p.tris, colour, rough, coat }
+                });
+                std::iter::once(base).chain(trims)
+            })
+            .collect();
         let Some(f) = self.shoes else {
             return all;
         };
