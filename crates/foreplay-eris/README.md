@@ -173,7 +173,7 @@ world.player_greets(who);
 world.player_strikes(who, blow);                        // hit or shot by the player; what it did, for who saw it
 ```
 
-Not there yet: the shares are guesses about people and not measured, what the police know is lost when a quarter is folded away, and an officer never shoots.
+Not there yet: the shares are guesses about people and not measured, and an officer never shoots.
 
 ## In a game
 

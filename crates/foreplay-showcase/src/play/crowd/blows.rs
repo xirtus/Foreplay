@@ -118,10 +118,18 @@ impl Crowd {
             (true, HitZone::Head) => (Site::Head, 1.0),
             (true, HitZone::Limb) => (Site::Thigh, (0.2 + h.damage / 160.0).min(0.6)),
             (true, _) => (if luck < 0.6 { Site::Belly } else { Site::Shoulder }, (0.3 + h.damage / 110.0).min(0.95)),
+            // Hands go up against a blade, and are what it cuts; how deep follows its damage.
+            (false, _) if h.cut => (Site::Hand, (0.1 + h.damage / 180.0).min(0.5) * if h.heavy { 1.4 } else { 1.0 }),
             // GUESS: bare hands take ten good blows and more to do lasting harm.
             (false, _) => (How::Fist.lands_at(luck), if h.heavy { 0.09 } else { 0.05 } * (0.7 + 0.6 * luck)),
         };
-        let how = if h.shot { How::Shot } else { How::Fist };
+        let how = if h.shot {
+            How::Shot
+        } else if h.cut {
+            How::Sharp
+        } else {
+            How::Fist
+        };
         let at = self.walkers[i].pos;
         let Some(l) = &mut self.lives else { return };
         let id = l.who[i];
@@ -132,16 +140,21 @@ impl Crowd {
         let mut falls = h.shot || !stands || !alive;
         if let Some(d) = self.street.duels.iter_mut().find(|d| d.who == i) {
             let e = &mut d.enemy;
-            let damage = if h.shot { 60.0 } else if h.heavy { 26.0 } else { 15.0 } * (0.8 + 0.4 * luck);
+            let damage = match (h.shot, h.cut, h.heavy) {
+                (true, ..) => 60.0,
+                (_, true, heavy) => h.damage.max(26.0) * if heavy { 1.6 } else { 1.0 },
+                (_, _, true) => 26.0,
+                _ => 15.0,
+            } * (0.8 + 0.4 * luck);
             falls |= e.duel.hp - f64::from(damage) <= e.duel.max_hp * f64::from(DOWN);
             if !falls {
                 e.take_hit(damage, 30.0, h.dir);
                 e.reel(h.dir, 1.45, if h.heavy { 0.9 } else { 0.6 });
             }
         }
-        self.cry_pain(i, h.shot || falls);
+        self.cry_pain(i, h.shot || h.cut || falls);
         let clock = self.stands.clock as f32;
-        self.react_witnesses_for(at, i, true, h.shot || falls, clock, event);
+        self.react_witnesses_for(at, i, true, h.shot || h.cut || falls, clock, event);
         self.acts_on_it();
         if falls || !self.street.duels.iter().any(|d| d.who == i) {
             let hit = if h.shot {
@@ -259,7 +272,7 @@ mod tests {
 
     fn blow(c: &Crowd, i: usize, shot: bool, zone: HitZone) -> TownHit {
         let (w, p) = (&c.walkers[i], c.player.unwrap());
-        TownHit { who: i, point: w.pos + Vec3::Y * 1.4, dir: (w.pos - p).with_y(0.0).normalize_or(Vec3::Z), damage: if shot { 34.0 } else { 15.0 }, zone, shot, heavy: false }
+        TownHit { who: i, point: w.pos + Vec3::Y * 1.4, dir: (w.pos - p).with_y(0.0).normalize_or(Vec3::Z), damage: if shot { 34.0 } else { 15.0 }, zone, shot, cut: false, heavy: false }
     }
 
     /// The player hits people with bare hands, again and again: some hit back and mean it, some
@@ -309,6 +322,26 @@ mod tests {
         }
         println!("{back} hit back with {blows} blows, {fell} went down, {ran} ran");
         assert!(back >= 1 && ran >= 1 && blows >= 2 && fell >= 1);
+    }
+
+    /// A blade does more than a fist, and what they are told of it is a cut.
+    #[test]
+    fn a_blade_is_not_a_fist() {
+        let world = IslandWorld::new(test_layout());
+        let hurt = |cut: bool| {
+            let mut c = town(&world, 11.0);
+            let (i, at) = somebody(&mut c, &world, 1.5);
+            c.player = Some(at);
+            step(&mut c, &world);
+            let id = c.lives.as_ref().unwrap().who[i] as usize;
+            let was = c.lives.as_ref().unwrap().world.beings[id].health;
+            c.is_struck(&TownHit { cut, damage: 30.0, ..blow(&c, i, false, HitZone::Torso) });
+            let town = &c.lives.as_ref().unwrap().world;
+            (was - town.beings[id].health, town.ails(id as u32))
+        };
+        let (fist, blade) = (hurt(false), hurt(true));
+        println!("{fist:?} {blade:?}");
+        assert!(blade.0 > 2.0 * fist.0 && blade.1.iter().any(|a| a.contains("cut")));
     }
 
     #[test]

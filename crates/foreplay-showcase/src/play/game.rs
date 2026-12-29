@@ -1587,6 +1587,8 @@ impl IslandGame {
         self.combat.holstered = self.playing || self.alive.games.among(self.avatar.pos) || self.at_thing.is_some() || self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
         if let Some(c) = self.alive.crowd.as_mut() {
             c.street.gun = None;
+            // What they did in this step reaches the player now or never.
+            self.combat.town_acts = std::mem::take(&mut c.street.acts);
             if let Some(s) = c.street.said.pop() {
                 c.street.said.clear();
                 self.toast(format!("{}: {}", s.name, s.words));
@@ -1610,7 +1612,6 @@ impl IslandGame {
             }
             if let Some(c) = self.alive.crowd.as_mut() {
                 self.combat.townsfolk = c.targets(anim.pos);
-                self.combat.town_acts.append(&mut c.street.acts);
             }
             let ce = self.combat.step_120hz(&inp, &anim, eye, dir, first, &world, t);
             if let Some(c) = self.alive.crowd.as_mut() {

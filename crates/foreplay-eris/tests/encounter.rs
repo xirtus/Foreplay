@@ -367,3 +367,24 @@ fn whoever_the_player_hits_knows_it_and_does_what_they_are_like() {
         "fists against a gun"
     );
 }
+
+/// The police still look for the player after the town was put away and opened again.
+#[test]
+fn what_the_street_knows_is_folded_away_with_the_town() {
+    let (mut w, p) = town(2);
+    let o = awake(&w, p)[0];
+    let (plain, land) = (w.clone().fold(), w.land.clone());
+    w.stages_player();
+    w.player_strikes(o, Blow::new(How::Shot, 0.3));
+    w.wears(Guise {
+        clothes: 4,
+        ..w.guise()
+    });
+    let (sought, cross) = (w.sought().copied(), w.is_cross(o));
+    assert!(sought.is_some_and(|s| s.days > 0.0) && cross);
+    let folded = w.fold();
+    assert!(folded.len() < plain.len() + 600);
+    let w = World::unfold(land, &folded);
+    assert_eq!(w.sought().copied(), sought);
+    assert!(w.is_cross(o) && w.guise().clothes == 4);
+}

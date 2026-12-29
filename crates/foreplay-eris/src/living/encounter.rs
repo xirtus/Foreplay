@@ -22,10 +22,11 @@ use crate::living::rng::Rng;
 use crate::living::story::{EventId, What};
 use crate::living::world::{Purse, World};
 use crate::living::wounds::{Blow, How};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// How the player looks to somebody who does not know them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Guise {
     /// The face is covered.
     pub mask: bool,
@@ -38,7 +39,7 @@ pub struct Guise {
 }
 
 /// What the police have been told about the player.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Sought {
     pub face: bool,
     pub clothes: Option<u16>,
@@ -128,8 +129,9 @@ pub struct Reaction {
     pub because: EventId,
 }
 
-/// The street's side of the player. It lives as long as the world does, and is not folded away.
-#[derive(Clone, Debug, Default)]
+/// The street's side of the player. It is folded away with the world, but for what nobody has
+/// fetched yet.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Encounters {
     pub guise: Guise,
     pub sought: Option<Sought>,
@@ -148,6 +150,7 @@ pub struct Encounters {
     company: Vec<Id>,
     /// How often somebody has already done something about being followed, and when last.
     minded: BTreeMap<Id, (u8, Time)>,
+    #[serde(skip)]
     out: Vec<Reaction>,
 }
 
@@ -356,10 +359,16 @@ impl World {
         let t = self.who_mut(o).tie_mut(id);
         (t.foes, t.fought, t.sore) = (true, now, e);
         let shot = blow.how == How::Shot;
-        let nerve = self.nerve(o) - if shot { 0.35 } else { 0.0 };
+        let bare = blow.how == How::Fist;
+        let fear = match blow.how {
+            How::Shot => 0.35,
+            How::Fist => 0.0,
+            _ => 0.2,
+        };
+        let nerve = self.nerve(o) - fear;
         let does = if !self.can_stand(o) {
             Does::Freezes
-        } else if self.armed(o) && nerve > if shot { 0.35 } else { 0.85 } {
+        } else if self.armed(o) && nerve > if bare { 0.85 } else { 0.35 } {
             Does::Shoots
         } else if !shot && nerve > 0.5 {
             Does::Fights
@@ -367,7 +376,11 @@ impl World {
             Does::Flees
         };
         self.react(o, Cue::Struck, does, e);
-        let (days, fine) = if shot { (30.0, 80_000) } else { (3.0, 20_000) };
+        let (days, fine) = match blow.how {
+            How::Shot => (30.0, 80_000),
+            How::Fist => (3.0, 20_000),
+            _ => (15.0, 50_000),
+        };
         match does {
             // They tell it wherever they are taken.
             Does::Freezes => self.report(o, e, here, id, true, days, fine),

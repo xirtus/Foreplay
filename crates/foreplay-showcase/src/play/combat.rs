@@ -119,6 +119,8 @@ pub struct TownHit {
     pub zone: HitZone,
     /// By a bullet, and not by hand.
     pub shot: bool,
+    /// With a blade.
+    pub cut: bool,
     pub heavy: bool,
 }
 
@@ -825,7 +827,7 @@ impl Combat {
     fn shot_event(&mut self, se: ShotEvent, ev: &mut CombatEvents) {
         match se {
             ShotEvent::Hit { shooter: Shooter::Player, target, point, dir, damage, zone, .. } if target >= TOWN_ID_BASE => {
-                ev.town_hits.push(TownHit { who: ((target - TOWN_ID_BASE) / 8) as usize, point, dir, damage, zone, shot: true, heavy: true });
+                ev.town_hits.push(TownHit { who: ((target - TOWN_ID_BASE) / 8) as usize, point, dir, damage, zone, shot: true, cut: false, heavy: true });
                 self.fx.body_hit(point, dir, false);
                 self.mark(if zone == HitZone::Head { Marker::Crit } else { Marker::Hit });
             }
@@ -1016,7 +1018,7 @@ impl Combat {
             self.swing_hits.push((sw.serial, 40_000 + who));
             let heavy = sw.id.is_heavy() || sw.id == MoveId::Riposte;
             let point = t.center - facing * 0.3 + Vec3::Y * 0.15;
-            ev.town_hits.push(TownHit { who, point, dir: facing, damage: data.spec.damage as f32, zone: HitZone::Torso, shot: false, heavy });
+            ev.town_hits.push(TownHit { who, point, dir: facing, damage: data.spec.damage as f32, zone: HitZone::Torso, shot: false, cut: self.melee.arms != Arms::Fists, heavy });
             self.melee.apply_hit_stop(data.spec.hitstop_frames as u32);
             ev.hit_stop_s = ev.hit_stop_s.max(data.spec.hitstop_frames as f32 * DT);
             ev.camera_shake = ev.camera_shake.max(if heavy { 0.35 } else { 0.15 });
