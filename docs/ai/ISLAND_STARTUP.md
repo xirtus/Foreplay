@@ -27,6 +27,12 @@ before publication. Direct callers of `MapConfig::grow_on_while` supply
 a thread-safe predicate and receive `Ok(None)` when it returns false.
 The existing `grow_on` entry point still builds the complete map.
 
+During district generation, queued houses and wall sections check the
+same request before they start. Finished uploads, individual bakes and
+marine or vegetation workers can take time to finish. The event loop
+keeps responding while those workers join. Cancellation never writes an
+empty substitute for an unfinished district.
+
 1. Resolve the graphics and plugin choices. Start the selected player's
    full Genny fitting and the original material arrays while building land.
    An explicit project without `persona-people` skips the fitting.
@@ -35,7 +41,10 @@ The existing `grow_on` entry point still builds the complete map.
    Let the waterfall settle against a snapshot of the authored ground
    while TerrainForge grows roads and trails. Bake houses in small batches
    and assemble them in lot order, including roof faces, lanterns and plants.
-   Build the moving actors’ sky samples from the full cave lighting field.
+   Trace the same diffuse visibility rays four boxes or triangles at a
+   time. Reduce the nearest distance once per leaf. The scalar path
+   handles rays parallel to a bounding plane. Build the moving actors’
+   sky samples from the full cave lighting field.
    Compile the pipelines and HUD for the real window view or offscreen
    target while assembling the scene. Submit the six material arrays on
    that queue as soon as the pipelines are ready. Their CPU staging
