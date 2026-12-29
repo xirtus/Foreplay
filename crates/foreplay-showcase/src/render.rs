@@ -1193,6 +1193,54 @@ fn upload_with_usage(device: &wgpu::Device, m: &Mesh, label: &str, extra: wgpu::
     }
 }
 
+/// A large, one-shot forward mesh on unified Metal shares its CPU read
+/// with the reflections. Save the original indices before RT remaps them.
+fn reserve_forward(device: &wgpu::Device, m: &Mesh, usage: wgpu::BufferUsages) -> GpuMesh {
+    debug_assert!(usage.contains(wgpu::BufferUsages::MAP_WRITE));
+    let vb = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("opaque"),
+        usage: wgpu::BufferUsages::VERTEX | usage,
+        size: std::mem::size_of_val(m.vertices.as_slice()) as u64,
+        mapped_at_creation: true,
+    });
+    let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("opaque"),
+        contents: bytemuck::cast_slice(&m.indices),
+        usage: wgpu::BufferUsages::INDEX | usage,
+    });
+    GpuMesh { vb, ib, count: m.indices.len() as u32, cutout: false, leaves: false, shade: false }
+}
+
+/// Only stores original, contiguous vertex bytes. The mapped GPU buffer
+/// is write-only, so all material tests use the same CPU source pages.
+pub(crate) struct ForwardUpload<'a> {
+    gpu: &'a mut GpuMesh,
+    dst: wgpu::BufferViewMut,
+}
+
+impl<'a> ForwardUpload<'a> {
+    fn new(gpu: &'a mut GpuMesh) -> Self {
+        let dst = gpu.vb.get_mapped_range_mut(..).expect("mapped forward vertices");
+        Self { gpu, dst }
+    }
+
+    pub(crate) fn write(&mut self, first: usize, vertices: &[Vertex]) {
+        if !self.gpu.cutout || !self.gpu.leaves {
+            let (cutout, leaves) = material_flags(vertices);
+            self.gpu.cutout |= cutout;
+            self.gpu.leaves |= leaves;
+        }
+        let start = first * size_of::<Vertex>();
+        let bytes = bytemuck::cast_slice(vertices);
+        self.dst.slice(start..start + bytes.len()).copy_from_slice(bytes);
+    }
+
+    pub(crate) fn finish(self) {
+        drop(self.dst);
+        self.gpu.vb.unmap();
+    }
+}
+
 /// What a mesh that stands still needs to cast a shadow: where its corners are and how far the
 /// wind moves them, each once however many surfaces meet there. A quarter of the bytes of a
 /// [`Vertex`]. None for shapes whose shadow needs more (holes in leaves, swimmers).
@@ -1667,7 +1715,13 @@ impl Renderer {
         let upload = static_upload_usage(&device);
         let shared_geometry = upload.contains(wgpu::BufferUsages::MAP_WRITE);
         let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_with_usage };
-        let statics = vec![upload_statics(&device, &plain, "opaque", upload), upload_with_usage(&device, &scene.roads, "roads", upload)];
+        // Only the full forward route uses exactly the same CPU mesh for
+        // both consumers. Small scenes stay on the single-copy upload path.
+        let fuse = shared_geometry && rt_layout.is_some() && visbuf.is_none()
+            && matches!(plain, Cow::Owned(_)) && !plain.indices.is_empty()
+            && std::mem::size_of_val(plain.vertices.as_slice()) >= 64 << 20;
+        let opaque = if fuse { reserve_forward(&device, &plain, upload) } else { upload_statics(&device, &plain, "opaque", upload) };
+        let mut statics = vec![opaque, upload_with_usage(&device, &scene.roads, "roads", upload)];
         // No ray queries means no further consumer of the original road data.
         let reflection = rt_layout.map(|layout| (layout, scene.roads));
         if !shared_geometry { settle(&device, &queue); }
@@ -1684,7 +1738,8 @@ impl Renderer {
         let water_rt = reflection.map(|(rt_layout, roads)| {
             let t0 = std::time::Instant::now();
             let visibility_key = rough_key.map(|k| ground.visibility_key(k));
-            let rt = crate::water_rt::WaterRt::build_island(&device, &queue, rt_layout, &tv, &ti, (rough, visibility_key), roads, |x, z| ground.low(x, z));
+            let forward = fuse.then(|| ForwardUpload::new(&mut statics[0]));
+            let rt = crate::water_rt::WaterRt::build_island(&device, &queue, rt_layout, &tv, &ti, (rough, visibility_key, forward), roads, |x, z| ground.low(x, z));
             settle(&device, &queue);
             crate::load_log::note(&format!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed()));
             rt

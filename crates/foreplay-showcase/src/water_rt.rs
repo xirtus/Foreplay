@@ -170,6 +170,7 @@ fn terrain_albedo(y: f32, ny: f32) -> [f32; 3] {
 /// shader, which resolves a ray hit by geometry and primitive index.
 struct ReflectedMesh<'a> {
     vertices: Cow<'a, [Vertex]>,
+    forward: Option<crate::render::ForwardUpload<'a>>,
     order: Vec<u32>,
     indices: Vec<u32>,
 }
@@ -251,7 +252,41 @@ impl<'a> ReflectedMesh<'a> {
                 indices
             }
         };
-        Self { vertices, order, indices }
+        Self { vertices, forward: None, order, indices }
+    }
+}
+
+const CHUNK: usize = 4096;
+
+/// Advance the full mesh copy just far enough for the current reflection
+/// batch. First-use IDs are usually local, but may skip, reverse or omit
+/// arbitrary vertices. Always copy the full mesh exactly once, in order.
+fn interleave(
+    vertices: &[Vertex],
+    order: &[u32],
+    mut copy: impl FnMut(usize, &[Vertex]),
+    mut reflect: impl FnMut(&[u32]),
+) {
+    let mut copied = 0;
+    for part in order.chunks(CHUNK) {
+        let end = *part.iter().max().unwrap() as usize + 1;
+        if end > copied {
+            copy(copied, &vertices[copied..end]);
+            copied = end;
+        }
+        reflect(part);
+    }
+    if copied < vertices.len() {
+        copy(copied, &vertices[copied..]);
+    }
+}
+
+fn gather(vertices: &[Vertex], part: &[u32], positions: &mut [[f32; 3]], colors: &mut [[f32; 4]]) {
+    for ((p, a), &i) in positions.iter_mut().zip(colors).zip(part) {
+        let v = &vertices[i as usize];
+        *p = v.pos;
+        let [r, g, b] = vertex_albedo(v.mat, v.color);
+        *a = [r, g, b, 1.0];
     }
 }
 
@@ -264,7 +299,6 @@ fn stream_vertices<'a>(
     mut send: impl FnMut(&[[f32; 3]], &[[f32; 4]]),
 ) {
     use bevy_math::Vec3;
-    const CHUNK: usize = 4096;
     let mut colors = Vec::with_capacity(CHUNK);
     {
         let mut normals = vec![Vec3::ZERO; terrain.len()];
@@ -284,20 +318,22 @@ fn stream_vertices<'a>(
             send(p, &colors);
         }
     }
-    let mut positions = Vec::with_capacity(CHUNK);
+    let mut positions = vec![[0.0; 3]; CHUNK];
+    colors.resize(CHUNK, [0.0; 4]);
     // Consume each source as it streams so the BLAS scratch allocation
     // never overlaps the one-shot vertex arrays.
     for section in sections {
-        for part in section.order.chunks(CHUNK) {
-            positions.clear();
-            colors.clear();
-            for &i in part {
-                let v = &section.vertices[i as usize];
-                positions.push(v.pos);
-                let [r, g, b] = vertex_albedo(v.mat, v.color);
-                colors.push([r, g, b, 1.0]);
+        let mut reflect = |part: &[u32]| {
+            gather(&section.vertices, part, &mut positions, &mut colors);
+            send(&positions[..part.len()], &colors[..part.len()]);
+        };
+        if let Some(mut upload) = section.forward {
+            interleave(&section.vertices, &section.order, |first, v| upload.write(first, v), reflect);
+            upload.finish();
+        } else {
+            for part in section.order.chunks(CHUNK) {
+                reflect(part);
             }
-            send(&positions, &colors);
         }
     }
 }
@@ -328,18 +364,19 @@ impl WaterRt {
     /// Keep every triangle formerly selected by the above-ground filter.
     /// Compact in the same pass instead of retaining a second island-sized
     /// list of original corner IDs until after the BLAS build.
-    pub(crate) fn build_island(
+    pub(crate) fn build_island<'a>(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         bgl: wgpu::BindGroupLayout,
         terrain_pos: &[[f32; 3]],
         terrain_idx: &[u32],
-        (opaque, key): (Cow<'_, Mesh>, Option<u64>),
+        (opaque, key, forward): (Cow<'a, Mesh>, Option<u64>, Option<crate::render::ForwardUpload<'a>>),
         roads: Cow<'_, Mesh>,
         low: impl Fn(f32, f32) -> f32 + Sync,
     ) -> Self {
         let triangles = opaque.triangle_count();
-        let visible = ReflectedMesh::above_ground(opaque, key, low);
+        let mut visible = ReflectedMesh::above_ground(opaque, key, low);
+        visible.forward = forward;
         eprintln!("[render] {} of {} reflected triangles lie in the ground", triangles - visible.indices.len() / 3, triangles);
         let roads = ReflectedMesh::whole(roads, |_| true);
         Self::from_sections(device, queue, terrain_pos, terrain_idx, vec![visible, roads], bgl)
@@ -379,7 +416,18 @@ impl WaterRt {
         bgl: wgpu::BindGroupLayout,
     ) -> Self {
         use wgpu::util::DeviceExt;
-        sections.retain(|s| !s.indices.is_empty());
+        // A fully buried mesh contributes no BLAS geometry, but is still
+        // drawn by the forward pass. Finish its upload before dropping it.
+        sections.retain_mut(|s| {
+            if !s.indices.is_empty() {
+                return true;
+            }
+            if let Some(mut upload) = s.forward.take() {
+                upload.write(0, &s.vertices);
+                upload.finish();
+            }
+            false
+        });
         let (mut vertices, mut indices) = (terrain_pos.len() as u32, terrain_idx.len() as u32);
         let mut parts = vec![(0u32, vertices, 0u32, indices)];
         for s in &sections {
@@ -538,6 +586,49 @@ mod tests {
             let [r, g, b] = vertex_albedo(v.mat, v.color);
             assert_eq!(positions[3 + k], v.pos);
             assert_eq!(colors[3 + k], [r, g, b, 1.0]);
+        }
+    }
+
+    #[test]
+    fn interleaved_upload_keeps_every_static_vertex_and_the_exact_reflection_sequence() {
+        use super::*;
+        let n = CHUNK as u32;
+        let source: Vec<_> = (0..3 * n + 21).map(|i| Vertex {
+            pos: [i as f32, -0.0, 1.0],
+            color: [1.0, 0.7, 0.2, 1.0],
+            mat: if i % 2 == 0 { mat::ROOF_TILE } else { mat::PLASTER },
+            aux: f32::from_bits(i),
+            ..Vertex::default()
+        }).collect();
+        // A hole at the start, decreasing IDs, a batch entirely inside an
+        // already copied region, a partial end, and a fully buried mesh.
+        let scrambled: Vec<_> = (n..2 * n).rev().chain(1..=n).chain([3 * n + 1, 3 * n]).collect();
+        for order in [scrambled, vec![], (0..3 * n + 21).collect()] {
+            let mut full = Vec::new();
+            let mut positions = vec![[0.; 3]; CHUNK];
+            let mut colors = vec![[0.; 4]; CHUNK];
+            let mut emitted = 0;
+            interleave(
+                &source,
+                &order,
+                |first, v| {
+                    assert_eq!(first, full.len());
+                    full.extend_from_slice(v);
+                },
+                |part| {
+                    gather(&source, part, &mut positions, &mut colors);
+                    for (k, &id) in part.iter().enumerate() {
+                        assert_eq!(id, order[emitted]);
+                        let v = source[id as usize];
+                        let [r, g, b] = vertex_albedo(v.mat, v.color);
+                        assert_eq!(positions[k].map(f32::to_bits), v.pos.map(f32::to_bits));
+                        assert_eq!(colors[k].map(f32::to_bits), [r, g, b, 1.0].map(f32::to_bits));
+                        emitted += 1;
+                    }
+                },
+            );
+            assert_eq!(emitted, order.len());
+            assert_eq!(bytemuck::cast_slice::<_, u8>(&full), bytemuck::cast_slice::<_, u8>(&source));
         }
     }
 
