@@ -1849,6 +1849,7 @@ struct ClusteredDecalSurface {
 @group(0) @binding(3) var t_g2: texture_2d<f32>;
 @group(0) @binding(4) var t_g3: texture_2d<f32>;
 @group(0) @binding(5) var t_depth: texture_depth_2d;
+@group(0) @binding(6) var s_depth: sampler;
 @group(1) @binding(0) var<storage, read_write> s_depth_ndc: array<f32>;
 @group(1) @binding(1) var<storage, read_write> s_surfaces: array<ClusteredDecalSurface>;
 @group(1) @binding(2) var<storage, read_write> s_motion_uv: array<vec2<f32>>;
@@ -1863,8 +1864,11 @@ fn cs_unpack_gbuffer(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let idx = gid.y * w + gid.x;
     let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let depth_uv = (vec2<f32>(coord) + vec2<f32>(0.5)) / vec2<f32>(f32(w), f32(h));
 
-    let depth = textureLoad(t_depth, coord, 0);
+    // Use textureSampleLevel with a nearest non-filtering sampler instead of textureLoad:
+    // Naga's GLSL backend rejects textureLoad on texture_depth_2d.
+    let depth = textureSampleLevel(t_depth, s_depth, depth_uv, 0);
     s_depth_ndc[idx] = depth;
 
     if (depth >= 0.99999) {
@@ -3130,6 +3134,7 @@ struct UnifiedGpuLayouts {
     hdr_combine_bgl: wgpu::BindGroupLayout,
     tonemap_bgl: wgpu::BindGroupLayout,
     shadow_sampler: wgpu::Sampler,
+    depth_sampler: wgpu::Sampler,
     pmrem_sampler: wgpu::Sampler,
     default_sampler: wgpu::Sampler,
     _def_tex_2d: wgpu::Texture,
@@ -4804,6 +4809,10 @@ impl UnifiedSceneRenderer {
                         wgpu::BindGroupEntry {
                             binding: 5,
                             resource: wgpu::BindingResource::TextureView(v.tex_view("u_depth")),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: wgpu::BindingResource::Sampler(&layouts.depth_sampler),
                         },
                     ],
                 })
@@ -7538,6 +7547,7 @@ fn create_unified_layouts(device: &wgpu::Device, queue: &wgpu::Queue) -> Unified
                 wgpu::TextureSampleType::Depth,
                 wgpu::TextureViewDimension::D2,
             ),
+            bgl_sampler(6, cs, wgpu::SamplerBindingType::NonFiltering),
         ],
     );
     let unpack_buf_bgl = create_compute_bgl(device, "unified_unpack_buf_bgl", &[CB::StorageRw; 4]);
@@ -7679,6 +7689,17 @@ fn create_unified_layouts(device: &wgpu::Device, queue: &wgpu::Queue) -> Unified
         wgpu::MipmapFilterMode::Nearest,
         Some(wgpu::CompareFunction::LessEqual),
     );
+    let depth_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("unified_depth_nearest_sampler"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Nearest,
+        mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+        compare: None,
+        ..Default::default()
+    });
     let pmrem_sampler = make_sampler(
         "unified_pmrem_sampler",
         wgpu::AddressMode::ClampToEdge,
@@ -7762,6 +7783,7 @@ fn create_unified_layouts(device: &wgpu::Device, queue: &wgpu::Queue) -> Unified
         hdr_combine_bgl,
         tonemap_bgl,
         shadow_sampler,
+        depth_sampler,
         pmrem_sampler,
         default_sampler,
         _def_tex_2d,

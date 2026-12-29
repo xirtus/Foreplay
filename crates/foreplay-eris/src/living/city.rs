@@ -14,6 +14,7 @@
 //! everything that happened in between, for nothing is made up afterwards.
 
 use crate::inner::Feels;
+use crate::living::fold::FoldScratch;
 use crate::living::land::{Land, quarter_name};
 use crate::living::life::*;
 use crate::living::love::Kid;
@@ -22,10 +23,20 @@ use crate::living::moving::Push;
 use crate::living::plan::Cut;
 use crate::living::rng::Rng;
 use crate::living::story::What;
-use crate::living::world::{AdvProfile, Purse, World};
+use crate::living::world::{AdvProfile, Purse, RouteTable, World};
 use bevy_math::Vec2;
-use std::sync::{Arc, OnceLock};
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Instant;
+
+thread_local! {
+    static FOLD_SCRATCH: RefCell<FoldScratch> = RefCell::new(FoldScratch::default());
+}
+
+fn with_fold_scratch<R>(f: impl FnOnce(&mut FoldScratch) -> R) -> R {
+    FOLD_SCRATCH.with(|cell| f(&mut cell.borrow_mut()))
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct CityProfile {
@@ -230,7 +241,9 @@ impl World {
         self.pass_on_pets(id, None);
         self.pass_on(id, None, self.beings[id as usize].town);
         let at = self.beings[id as usize].at;
-        if self.beings[id as usize].trip.take().is_some() {
+        if let Some(trip) = self.beings[id as usize].trip.take() {
+            self.recycle_leg_buf(trip.legs);
+            self.recycle_why_buf(trip.plan.why);
             self.travelling.retain(|&o| o != id);
             self.off_the_road(id);
         } else {
@@ -388,6 +401,8 @@ impl World {
 #[derive(Debug)]
 enum State {
     Open(Box<World>),
+    /// Lossless resident cache in RAM when `City.resident` / `FP_ERIS_RESIDENT=1` is active.
+    Resident(Box<World>),
     Folded(Box<[u8]>),
 }
 
@@ -403,6 +418,9 @@ pub struct Quarter {
     pub now: Time,
     state: State,
     arrives: Vec<Household>,
+    /// True after `City::open` exposed `&mut World` (and its `pub land`), so
+    /// folding must not return a potentially user-mutated `Land` into `inner_pool`.
+    dirty_land: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -446,13 +464,48 @@ enum Ground {
         of: usize,
         homes: usize,
         inner: Arc<Vec<Land>>,
+        inner_pool: Arc<Vec<Mutex<Vec<Land>>>>,
+        inner_routes: Arc<Vec<Option<Arc<RouteTable>>>>,
         outer: Option<Arc<Land>>,
+        outer_route: Option<Arc<RouteTable>>,
     },
     /// Cut from a game's own map.
     Given(Arc<Vec<Land>>),
 }
 
 impl Ground {
+    fn is_outer_quarter(&self, i: usize) -> bool {
+        match self {
+            Self::Grown { of, .. } => is_outer(i, *of),
+            Self::Given(_) => false,
+        }
+    }
+
+    fn route_table(&self, i: usize, land: &Land) -> Option<Arc<RouteTable>> {
+        match self {
+            Self::Grown {
+                of,
+                inner_routes,
+                outer_route,
+                ..
+            } => {
+                if is_outer(i, *of) {
+                    outer_route
+                        .as_ref()
+                        .filter(|rt| rt.matches_exact(land))
+                        .map(Arc::clone)
+                } else {
+                    inner_routes
+                        .get(i % 24)
+                        .and_then(|r| r.as_ref())
+                        .filter(|rt| rt.matches_exact(land))
+                        .map(Arc::clone)
+                }
+            }
+            Self::Given(_) => None,
+        }
+    }
+
     fn land(&self, i: usize) -> Land {
         match self {
             Self::Grown {
@@ -460,9 +513,270 @@ impl Ground {
                 of,
                 homes,
                 inner,
+                inner_pool,
                 outer,
-            } => land_cached(*seed, i, *of, *homes, inner, outer.as_deref()),
+                ..
+            } => land_cached(
+                *seed,
+                i,
+                *of,
+                *homes,
+                inner,
+                Some(inner_pool),
+                outer.as_deref(),
+            ),
             Self::Given(all) => all[i].clone(),
+        }
+    }
+
+    fn recycle(&self, i: usize, land: Land) {
+        if let Self::Grown {
+            of,
+            inner,
+            inner_pool,
+            ..
+        } = self
+            && !is_outer(i, *of)
+        {
+            let k = i % 24;
+            if k < inner.len() && k < inner_pool.len() {
+                let tpl = &inner[k];
+                if land.nodes.len() == tpl.nodes.len()
+                    && land.places.len() == tpl.places.len()
+                    && land.roads.len() == tpl.roads.len()
+                {
+                    let mut bucket = inner_pool[k].lock().unwrap_or_else(|e| e.into_inner());
+                    if bucket.len() < 32 {
+                        bucket.push(land);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn resolve_cores(cores: usize) -> usize {
+    match cores {
+        _ if cfg!(target_arch = "wasm32") => 1,
+        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        n => n,
+    }
+}
+
+fn env_resident() -> bool {
+    if cfg!(target_arch = "wasm32") {
+        return false;
+    }
+    std::env::var_os("FP_ERIS_RESIDENT").is_some_and(|v| v == "1")
+}
+
+struct PoolState {
+    generation: u64,
+    shutdown: bool,
+    task: Option<Arc<dyn Fn() + Send + Sync>>,
+    active_bg: usize,
+    done_bg: usize,
+    panicked: bool,
+}
+
+struct PoolShared {
+    state: Mutex<PoolState>,
+    work_cv: Condvar,
+    done_cv: Condvar,
+}
+
+/// Persistent pure-`std` worker pool using `AtomicUsize` work-stealing across
+/// quarters. The calling thread participates as worker 0, so a pool of width
+/// `max_workers` spawns `max_workers - 1` background threads and joins all of
+/// them cleanly on `Drop`.
+struct WorkerPool {
+    max_workers: usize,
+    shared: Arc<PoolShared>,
+    handles: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for WorkerPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkerPool")
+            .field("max_workers", &self.max_workers)
+            .field("bg_threads", &self.handles.len())
+            .finish()
+    }
+}
+
+impl WorkerPool {
+    fn new(max_workers: usize) -> Self {
+        let max_workers = max_workers.max(1);
+        let n_bg = if cfg!(target_arch = "wasm32") {
+            0
+        } else {
+            max_workers.saturating_sub(1)
+        };
+        let shared = Arc::new(PoolShared {
+            state: Mutex::new(PoolState {
+                generation: 0,
+                shutdown: false,
+                task: None,
+                active_bg: 0,
+                done_bg: 0,
+                panicked: false,
+            }),
+            work_cv: Condvar::new(),
+            done_cv: Condvar::new(),
+        });
+        // Construct `Self` before spawning so `Drop` cleanly shuts down any
+        // already-spawned threads if a later spawn fails or unwinds.
+        let mut pool = Self {
+            max_workers: 1,
+            shared,
+            handles: Vec::with_capacity(n_bg),
+        };
+        for tid in 0..n_bg {
+            let shared = Arc::clone(&pool.shared);
+            let spawned = std::thread::Builder::new()
+                .name(format!("eris-city-{tid}"))
+                .spawn(move || {
+                    let mut my_gen = 0u64;
+                    loop {
+                        let task = {
+                            let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                            while !st.shutdown && (st.generation == my_gen || tid >= st.active_bg) {
+                                st = shared.work_cv.wait(st).unwrap_or_else(|e| e.into_inner());
+                            }
+                            if st.shutdown {
+                                break;
+                            }
+                            my_gen = st.generation;
+                            st.task.clone()
+                        };
+                        if let Some(f) = task {
+                            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                                move || {
+                                    f();
+                                },
+                            ));
+                            let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                            if res.is_err() {
+                                st.panicked = true;
+                            }
+                            st.done_bg += 1;
+                            if st.done_bg == st.active_bg {
+                                shared.done_cv.notify_one();
+                            }
+                        }
+                    }
+                });
+            match spawned {
+                Ok(h) => pool.handles.push(h),
+                Err(_) => break,
+            }
+        }
+        pool.max_workers = pool.handles.len() + 1;
+        pool
+    }
+
+    fn map<In, Out, F>(&mut self, items: Vec<In>, workers: usize, f: F) -> Vec<Out>
+    where
+        In: Send + 'static,
+        Out: Send + 'static,
+        F: Fn(In) -> Out + Send + Sync + 'static,
+    {
+        let len = items.len();
+        if len == 0 {
+            return Vec::new();
+        }
+        let effective = workers.min(len).min(self.max_workers);
+        if effective < 2 || self.handles.is_empty() {
+            return items.into_iter().map(f).collect();
+        }
+        let active_bg = (effective - 1).min(self.handles.len());
+        let slots: Arc<Vec<Mutex<Option<In>>>> = Arc::new(
+            items
+                .into_iter()
+                .map(|item| Mutex::new(Some(item)))
+                .collect(),
+        );
+        let next_idx = Arc::new(AtomicUsize::new(0));
+        let outputs: Arc<Mutex<Vec<Vec<(usize, Out)>>>> =
+            Arc::new(Mutex::new(Vec::with_capacity(active_bg + 1)));
+        let f = Arc::new(f);
+
+        let slots_w = Arc::clone(&slots);
+        let next_w = Arc::clone(&next_idx);
+        let outputs_w = Arc::clone(&outputs);
+        let f_w = Arc::clone(&f);
+        let job: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let mut local = Vec::new();
+            loop {
+                let idx = next_w.fetch_add(1, Ordering::Relaxed);
+                if idx >= len {
+                    break;
+                }
+                let item = slots_w[idx].lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some(item) = item {
+                    local.push((idx, f_w(item)));
+                }
+            }
+            if !local.is_empty() {
+                outputs_w
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(local);
+            }
+        });
+
+        {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.generation = st.generation.wrapping_add(1);
+            st.task = Some(Arc::clone(&job));
+            st.active_bg = active_bg;
+            st.done_bg = 0;
+            st.panicked = false;
+            self.shared.work_cv.notify_all();
+        }
+
+        let caller_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job()));
+        let worker_panicked = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            while st.done_bg < active_bg {
+                st = self.shared.done_cv.wait(st).unwrap_or_else(|e| e.into_inner());
+            }
+            st.task = None;
+            st.active_bg = 0;
+            st.panicked
+        };
+        if let Err(payload) = caller_res {
+            std::panic::resume_unwind(payload);
+        }
+        if worker_panicked {
+            panic!("city worker pool panicked while executing batch");
+        }
+
+        let mut ordered: Vec<Option<Out>> = (0..len).map(|_| None).collect();
+        let chunks = std::mem::take(&mut *outputs.lock().unwrap_or_else(|e| e.into_inner()));
+        for chunk in chunks {
+            for (idx, out) in chunk {
+                ordered[idx] = Some(out);
+            }
+        }
+        ordered
+            .into_iter()
+            .map(|out| out.expect("worker produced output for every item"))
+            .collect()
+    }
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.shutdown = true;
+            st.task = None;
+            st.active_bg = 0;
+            self.shared.work_cv.notify_all();
+        }
+        for h in self.handles.drain(..) {
+            let _ = h.join();
         }
     }
 }
@@ -487,6 +801,13 @@ pub struct City {
     pub moves: u64,
     /// Cores to use. 0 is as many as there are.
     pub cores: usize,
+    /// Opt-in flag enabling turbo/batched stepping on unfolded quarters.
+    pub turbo: bool,
+    /// Opt-in flag keeping quarters resident as lossless `Box<World>` in RAM
+    /// instead of folding/unfolding via `ELZ1` daily (`FP_ERIS_RESIDENT=1`).
+    /// Off by default so stock `City` output stays bit-exact with folded runs.
+    resident: bool,
+    pool: Option<WorkerPool>,
 }
 
 /// Quarter `i` of a city lies on a spiral round the middle, so that any number of
@@ -533,16 +854,17 @@ fn land(seed: u64, i: usize, of: usize, homes: usize) -> Land {
     land
 }
 
-/// Clones a pre-built inner template when available (`!outer`), avoiding
-/// re-generating, sorting, and re-running Dijkstra every day. Outer quarters
-/// keep their own jittered wild positions while reusing the shared `outer`
-/// Dijkstra tables and warming `near_tbl` / `kind_ranges`.
+/// Clones or recycles a pre-built inner template when available (`!outer`),
+/// avoiding re-generating, sorting, and re-running Dijkstra every day. Outer
+/// quarters keep their own jittered wild positions while reusing the shared
+/// `outer` Dijkstra tables and warming `near_tbl` / `kind_ranges`.
 fn land_cached(
     seed: u64,
     i: usize,
     of: usize,
     homes: usize,
     inner: &[Land],
+    inner_pool: Option<&[Mutex<Vec<Land>>]>,
     outer: Option<&Land>,
 ) -> Land {
     if is_outer(i, of) {
@@ -553,7 +875,8 @@ fn land_cached(
         }
         return l;
     }
-    if inner.len() <= i % 24 {
+    let k = i % 24;
+    if inner.len() <= k {
         let mut l = land(seed, i, of, homes);
         l.warm_ways();
         return l;
@@ -561,7 +884,25 @@ fn land_cached(
     let (x, y) = spiral(i);
     let span = Land::span(homes);
     let at = Vec2::new(x as f32, y as f32) * span - span * 0.5;
-    let mut l = inner[i % 24].clone();
+    let tpl = &inner[k];
+    if let Some(pool) = inner_pool.and_then(|p| p.get(k))
+        && let Some(mut l) = pool.lock().unwrap_or_else(|e| e.into_inner()).pop()
+    {
+        for (dst, &src) in l.nodes.iter_mut().zip(&tpl.nodes) {
+            *dst = src + at;
+        }
+        for (dst, src) in l.places.iter_mut().zip(&tpl.places) {
+            dst.pos = src.pos + at;
+            dst.grass = src.grass;
+            dst.scraps = src.scraps;
+            dst.small.clone_from(&src.small);
+            dst.here.clear();
+        }
+        l.towns[0].name = quarter_name(i);
+        l.towns[0].worth = quarter_worth(seed, i, of, x, y);
+        return l;
+    }
+    let mut l = tpl.clone();
     for n in &mut l.nodes {
         *n += at;
     }
@@ -573,28 +914,27 @@ fn land_cached(
     l
 }
 
-/// Runs `work` over all of them, on several cores where there are any.
-fn side_by_side<T: Send>(all: &mut [T], cores: usize, work: impl Fn(&mut T) + Sync) {
-    let cores = match cores {
-        _ if cfg!(target_arch = "wasm32") => 1,
-        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
-        n => n,
-    };
-    if cores < 2 || all.len() < 2 {
-        all.iter_mut().for_each(work);
-        return;
+/// Runs `work` over all of them, reusing a persistent pool when provided.
+fn run_parallel<In, Out, F>(
+    pool: Option<&mut WorkerPool>,
+    items: Vec<In>,
+    cores: usize,
+    work: F,
+) -> Vec<Out>
+where
+    In: Send + 'static,
+    Out: Send + 'static,
+    F: Fn(In) -> Out + Send + Sync + 'static,
+{
+    let workers = resolve_cores(cores);
+    if workers < 2 || items.len() < 2 {
+        return items.into_iter().map(work).collect();
     }
-    let workers = cores.min(all.len());
-    let queue = std::sync::Mutex::new(all.iter_mut());
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(|| loop {
-                let next = queue.lock().ok().and_then(|mut it| it.next());
-                let Some(item) = next else { break };
-                work(item);
-            });
-        }
-    });
+    if let Some(pool) = pool {
+        return pool.map(items, workers, work);
+    }
+    let mut tmp = WorkerPool::new(workers.min(items.len()));
+    tmp.map(items, workers, work)
 }
 
 impl City {
@@ -614,17 +954,29 @@ impl City {
                 l
             })
             .collect();
+        let inner_routes: Vec<Option<Arc<RouteTable>>> = inner
+            .iter()
+            .map(|l| RouteTable::from_land(l).map(Arc::new))
+            .collect();
+        let inner_pool: Vec<Mutex<Vec<Land>>> = (0..needed).map(|_| Mutex::new(Vec::new())).collect();
         let outer = (quarters > 0).then(|| {
             let mut l = Land::quarter(seed, 0, homes, Vec2::ZERO, true);
             l.warm_ways();
             Arc::new(l)
         });
+        let outer_route = outer
+            .as_deref()
+            .and_then(RouteTable::from_land)
+            .map(Arc::new);
         let ground = Ground::Grown {
             seed,
             of: quarters,
             homes,
             inner: Arc::new(inner),
+            inner_pool: Arc::new(inner_pool),
+            inner_routes: Arc::new(inner_routes),
             outer,
+            outer_route,
         };
         Self::found(seed, quarters, ground, |i| {
             let (x, y) = spiral(i);
@@ -642,6 +994,118 @@ impl City {
         })
     }
 
+    /// Creates a two-tier city backed by [`crate::living::lod::TwoTierCity`].
+    pub fn new_two_tier(
+        seed: u64,
+        target_people: u64,
+        people_per_quarter: usize,
+        live_quarters: usize,
+    ) -> crate::living::lod::TwoTierCity {
+        crate::living::lod::TwoTierCity::with_population(
+            seed,
+            target_people,
+            people_per_quarter,
+            live_quarters,
+        )
+    }
+
+    /// Creates and advances a stock [`crate::living::lod::TwoTierCity`] for `days`
+    /// full days across both tiers, returning `(city, ms_per_day)`.
+    pub fn run_two_tier_days(
+        seed: u64,
+        target_people: u64,
+        people_per_quarter: usize,
+        live_quarters: usize,
+        days: u32,
+        threads: usize,
+    ) -> (crate::living::lod::TwoTierCity, f64) {
+        let mut city = Self::new_two_tier(seed, target_people, people_per_quarter, live_quarters);
+        let t0 = Instant::now();
+        for _ in 0..days {
+            city.step_day_background(threads);
+            city.step_day_foreground(threads);
+        }
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let ms_per_day = if days > 0 {
+            elapsed_ms / f64::from(days)
+        } else {
+            0.0
+        };
+        (city, ms_per_day)
+    }
+
+    /// Enables turbo stepping on open quarters and every quarter unfolded
+    /// during [`City::advance`] or [`City::watch`].
+    pub fn enable_turbo(&mut self) {
+        self.turbo = true;
+        for q in &mut self.quarters {
+            if let State::Open(w) | State::Resident(w) = &mut q.state {
+                w.enable_turbo();
+            }
+        }
+    }
+
+    /// Returns whether lossless resident `Box<World>` caching is enabled.
+    pub fn is_resident(&self) -> bool {
+        self.resident
+    }
+
+    /// Toggles lossless resident `Box<World>` caching for inactive quarters.
+    /// Turning this off folds any currently resident inactive quarters back to `ELZ1`.
+    pub fn set_resident(&mut self, on: bool) {
+        self.resident = on;
+        if !on {
+            let _ = self.evict_resident();
+        }
+    }
+
+    /// Folds all `State::Resident` quarters into compressed `State::Folded` frames
+    /// in parallel, returning total folded bytes across the city.
+    pub fn evict_resident(&mut self) -> usize {
+        let mut to_fold: Vec<(usize, bool, Box<World>)> = Vec::new();
+        for (i, q) in self.quarters.iter_mut().enumerate() {
+            if matches!(q.state, State::Resident(_)) {
+                let State::Resident(w) =
+                    std::mem::replace(&mut q.state, State::Folded(Box::default()))
+                else {
+                    unreachable!("checked Resident above");
+                };
+                let dirty_land = q.dirty_land;
+                q.dirty_land = false;
+                to_fold.push((i, dirty_land, w));
+            }
+        }
+        if !to_fold.is_empty() {
+            let ground = self.ground.clone();
+            let wanted = resolve_cores(self.cores).min(to_fold.len());
+            if wanted >= 2
+                && self
+                    .pool
+                    .as_ref()
+                    .is_none_or(|p| p.max_workers < wanted)
+            {
+                self.pool = Some(WorkerPool::new(wanted));
+            }
+            let folded: Vec<(usize, Box<[u8]>)> = run_parallel(
+                self.pool.as_mut(),
+                to_fold,
+                self.cores,
+                move |(i, dirty_land, w)| {
+                    let (bytes, land, _) =
+                        with_fold_scratch(|sc| w.fold_profiled_with(false, sc));
+                    if !dirty_land {
+                        ground.recycle(i, land);
+                    }
+                    (i, bytes)
+                },
+            );
+            for (i, bytes) in folded {
+                self.quarters[i].state = State::Folded(bytes);
+            }
+        }
+        self.bytes()
+    }
+
     fn found(
         seed: u64,
         quarters: usize,
@@ -652,23 +1116,46 @@ impl City {
             keeps: Some(5),
             ..Default::default()
         };
-        let mut all: Vec<(usize, Option<Quarter>)> = (0..quarters).map(|i| (i, None)).collect();
-        side_by_side(&mut all, 0, |(i, q)| {
-            let mut w = World::empty(ground.land(*i), seed ^ (*i as u64) << 32);
-            w.rules = rules;
-            w.found(0);
-            let (name, centre, size) = about(*i);
-            *q = Some(Quarter {
-                name,
-                centre,
-                size,
-                report: w.quarter_report(),
-                now: 0,
-                state: State::Folded(w.fold().into()),
-                arrives: Vec::new(),
+        let resident = env_resident();
+        let workers = resolve_cores(0).min(quarters.max(1));
+        let meta: Vec<(usize, String, Vec2, f32)> = (0..quarters)
+            .map(|i| {
+                let (name, centre, size) = about(i);
+                (i, name, centre, size)
+            })
+            .collect();
+        let g_work = ground.clone();
+        // Use a one-shot parallel batch for founding and initialize `self.pool`
+        // lazily on the first parallel `live`/`evict_resident` call so `cores == 1`
+        // or idle `City` instances hold zero persistent background threads.
+        let quarters: Vec<Quarter> =
+            run_parallel(None, meta, workers, move |(i, name, centre, size)| {
+                let land = g_work.land(i);
+                let rt = g_work.route_table(i, &land);
+                let mut w = World::empty(land, seed ^ (i as u64) << 32);
+                w.route_table = rt;
+                w.rules = rules;
+                w.found(0);
+                let report = w.quarter_report();
+                let state = if resident {
+                    State::Resident(Box::new(w))
+                } else {
+                    let (folded, land, _) =
+                        with_fold_scratch(|sc| w.fold_profiled_with(false, sc));
+                    g_work.recycle(i, land);
+                    State::Folded(folded)
+                };
+                Quarter {
+                    name,
+                    centre,
+                    size,
+                    report,
+                    now: 0,
+                    state,
+                    arrives: Vec::new(),
+                    dirty_land: false,
+                }
             });
-        });
-        let quarters: Vec<Quarter> = all.into_iter().filter_map(|q| q.1).collect();
         let view = Arc::new(quarters.iter().map(|q| q.report).collect());
         Self {
             seed,
@@ -681,6 +1168,9 @@ impl City {
             view,
             moves: 0,
             cores: 0,
+            turbo: false,
+            resident,
+            pool: None,
         }
     }
 
@@ -694,7 +1184,7 @@ impl City {
             .iter()
             .map(|q| match &q.state {
                 State::Folded(b) => b.len(),
-                State::Open(_) => 0,
+                State::Open(_) | State::Resident(_) => 0,
             })
             .sum()
     }
@@ -785,16 +1275,20 @@ impl City {
     /// The quarter at work, while the player is near. Positions in it are places in
     /// the city.
     pub fn open(&mut self, quarter: usize) -> Option<&mut World> {
-        match &mut self.quarters[quarter].state {
-            State::Open(w) => Some(w),
-            State::Folded(_) => None,
+        let q = &mut self.quarters[quarter];
+        match &mut q.state {
+            State::Open(w) => {
+                q.dirty_land = true;
+                Some(w)
+            }
+            State::Resident(_) | State::Folded(_) => None,
         }
     }
 
     /// A copy of any quarter as it was when it last lived, to read in.
     pub fn read(&self, quarter: usize) -> World {
         match &self.quarters[quarter].state {
-            State::Open(w) => World::clone(w),
+            State::Open(w) | State::Resident(w) => World::clone(w),
             State::Folded(b) => World::unfold(self.ground.land(quarter), b),
         }
     }
@@ -902,76 +1396,201 @@ impl City {
         let view = Arc::clone(&self.view);
         let (of, ground) = (self.quarters.len(), self.ground.clone());
         let rules = self.rules;
+        static ENV_TURBO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        static ENV_RUMOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let self_turbo = self.turbo;
+        let resident = self.resident;
+        let env_turbo = !cfg!(target_arch = "wasm32")
+            && *ENV_TURBO.get_or_init(|| {
+                std::env::var_os("FP_ERIS_TURBO").is_some_and(|v| v == "1")
+            });
+        let env_rumor = !cfg!(target_arch = "wasm32")
+            && *ENV_RUMOR.get_or_init(|| {
+                std::env::var_os("FP_ERIS_RUMOR").is_some_and(|v| v == "1")
+            });
         let near: Vec<bool> = self.quarters.iter().map(|q| self.is_near(q)).collect();
         let mut wanted = vec![None; of];
         for &i in batch {
             wanted[i] = Some(until(i));
         }
-        let mut work: Vec<(usize, Time, &mut Quarter, Vec<Household>, CityProfile)> = self
-            .quarters
-            .iter_mut()
-            .enumerate()
-            .filter_map(|(i, q)| Some((i, wanted[i]?, q, Vec::new(), CityProfile::default())))
-            .collect();
-        side_by_side(&mut work, self.cores, |(i, until, q, leaving, prof)| {
-            let blank = State::Folded(Box::default());
-            let mut w = match std::mem::replace(&mut q.state, blank) {
-                State::Open(w) => w,
-                State::Folded(b) => {
-                    let t_land = profile.then(Instant::now);
-                    let l = ground.land(*i);
-                    if let Some(t) = t_land {
-                        prof.land_ns += t.elapsed().as_nanos() as u64;
-                    }
-                    let (w, ut) = World::unfold_profiled(l, &b, profile);
-                    prof.inflate_ns += ut.inflate_ns;
-                    prof.unfold_post_ns += ut.postcard_ns;
-                    prof.unpack_ns += ut.unpack_ns;
-                    Box::new(w)
-                }
+
+        struct LiveJob {
+            q_idx: usize,
+            orig_pos: usize,
+            until: Time,
+            is_near: bool,
+            dirty_land: bool,
+            state: State,
+            arrives: Vec<Household>,
+            report: Report,
+            outer: bool,
+            weight: usize,
+        }
+
+        struct LiveOut {
+            q_idx: usize,
+            orig_pos: usize,
+            now: Time,
+            report: Report,
+            state: State,
+            dirty_land: bool,
+            leaving: Vec<Household>,
+            prof: CityProfile,
+        }
+
+        let mut jobs: Vec<LiveJob> = Vec::with_capacity(batch.len());
+        for (i, q) in self.quarters.iter_mut().enumerate() {
+            let Some(u) = wanted[i] else { continue };
+            let weight = match &q.state {
+                State::Folded(b) => b.len(),
+                State::Resident(w) => w.beings.len().saturating_mul(512),
+                State::Open(_) => usize::MAX,
             };
-            w.rules = rules;
-            w.city = Some(View {
-                here: *i as u32,
-                all: Arc::clone(&view),
+            let was_open = matches!(q.state, State::Open(_));
+            let state = std::mem::replace(&mut q.state, State::Folded(Box::default()));
+            let arrives = std::mem::take(&mut q.arrives);
+            let orig_pos = jobs.len();
+            jobs.push(LiveJob {
+                q_idx: i,
+                orig_pos,
+                until: u,
+                is_near: near[i],
+                dirty_land: q.dirty_land || was_open,
+                state,
+                arrives,
+                report: q.report,
+                outer: ground.is_outer_quarter(i),
+                weight,
             });
-            for h in q.arrives.drain(..) {
-                w.comes_in(h);
-            }
-            w.prof_on = profile;
-            w.adv_prof = AdvProfile::default();
-            let t_adv = profile.then(Instant::now);
-            w.advance(until.saturating_sub(w.now));
-            if let Some(t) = t_adv {
-                prof.advance_ns += t.elapsed().as_nanos() as u64;
-                prof.adv.add(w.adv_prof);
-            }
-            leaving.append(&mut w.leaving);
-            q.now = w.now;
-            q.state = if near[*i] {
-                State::Open(w)
-            } else {
-                let t_rep = profile.then(Instant::now);
-                q.report = w.quarter_report();
-                if let Some(t) = t_rep {
-                    prof.report_ns += t.elapsed().as_nanos() as u64;
+        }
+
+        // LPT dispatch: schedule outer (wildlife) and largest quarters first so
+        // late waves never stall on stragglers; results are merged in `orig_pos` order.
+        if jobs.len() > 2 {
+            jobs.sort_unstable_by(|a, b| {
+                b.outer
+                    .cmp(&a.outer)
+                    .then_with(|| b.weight.cmp(&a.weight))
+                    .then_with(|| a.orig_pos.cmp(&b.orig_pos))
+            });
+        }
+
+        let wanted_workers = resolve_cores(self.cores).min(jobs.len().max(1));
+        if wanted_workers >= 2
+            && self
+                .pool
+                .as_ref()
+                .is_none_or(|p| p.max_workers < wanted_workers)
+        {
+            self.pool = Some(WorkerPool::new(wanted_workers));
+        }
+
+        let done: Vec<LiveOut> =
+            run_parallel(self.pool.as_mut(), jobs, self.cores, move |mut job| {
+                let mut prof = CityProfile::default();
+                let mut w = match job.state {
+                    State::Open(w) | State::Resident(w) => w,
+                    State::Folded(b) => {
+                        let t_land = profile.then(Instant::now);
+                        let l = ground.land(job.q_idx);
+                        if let Some(t) = t_land {
+                            prof.land_ns += t.elapsed().as_nanos() as u64;
+                        }
+                        let (mut w, ut) = with_fold_scratch(|sc| {
+                            World::unfold_profiled_with(l, &b, profile, sc)
+                        });
+                        w.route_table = ground.route_table(job.q_idx, &w.land);
+                        prof.inflate_ns += ut.inflate_ns;
+                        prof.unfold_post_ns += ut.postcard_ns;
+                        prof.unpack_ns += ut.unpack_ns;
+                        Box::new(w)
+                    }
+                };
+                if self_turbo {
+                    w.enable_turbo();
+                } else if env_turbo {
+                    w.enable_phase_wheel();
                 }
-                let (folded, ft) = w.fold_profiled(profile);
-                prof.pack_ns += ft.pack_ns;
-                prof.fold_post_ns += ft.postcard_ns;
-                prof.deflate_ns += ft.deflate_ns;
-                prof.plain_bytes += ft.plain_bytes;
-                prof.folded_bytes += ft.folded_bytes;
-                State::Folded(folded.into())
-            };
-            prof.quarters += 1;
-        });
+                if env_rumor {
+                    w.enable_rumor_ring();
+                }
+                w.rules = rules;
+                w.city = Some(View {
+                    here: job.q_idx as u32,
+                    all: Arc::clone(&view),
+                });
+                for h in job.arrives.drain(..) {
+                    w.comes_in(h);
+                }
+                w.prof_on = profile;
+                w.adv_prof = AdvProfile::default();
+                let t_adv = profile.then(Instant::now);
+                w.advance(job.until.saturating_sub(w.now));
+                if let Some(t) = t_adv {
+                    prof.advance_ns += t.elapsed().as_nanos() as u64;
+                    prof.adv.add(w.adv_prof);
+                }
+                let leaving = std::mem::take(&mut w.leaving);
+                let q_now = w.now;
+                let (report, state, dirty_land) = if job.is_near {
+                    (job.report, State::Open(w), job.dirty_land)
+                } else if resident {
+                    w.watch(None);
+                    let t_rep = profile.then(Instant::now);
+                    let rep = w.quarter_report();
+                    if let Some(t) = t_rep {
+                        prof.report_ns += t.elapsed().as_nanos() as u64;
+                    }
+                    (rep, State::Resident(w), job.dirty_land)
+                } else {
+                    let t_rep = profile.then(Instant::now);
+                    let rep = w.quarter_report();
+                    if let Some(t) = t_rep {
+                        prof.report_ns += t.elapsed().as_nanos() as u64;
+                    }
+                    let (folded, land, ft) =
+                        with_fold_scratch(|sc| w.fold_profiled_with(profile, sc));
+                    if !job.dirty_land {
+                        ground.recycle(job.q_idx, land);
+                    }
+                    prof.pack_ns += ft.pack_ns;
+                    prof.fold_post_ns += ft.postcard_ns;
+                    prof.deflate_ns += ft.deflate_ns;
+                    prof.plain_bytes += ft.plain_bytes;
+                    prof.folded_bytes += ft.folded_bytes;
+                    (rep, State::Folded(folded), false)
+                };
+                prof.quarters += 1;
+                LiveOut {
+                    q_idx: job.q_idx,
+                    orig_pos: job.orig_pos,
+                    now: q_now,
+                    report,
+                    state,
+                    dirty_land,
+                    leaving,
+                    prof,
+                }
+            });
+
+        let mut ordered: Vec<Option<LiveOut>> = (0..done.len()).map(|_| None).collect();
+        for out in done {
+            let pos = out.orig_pos;
+            ordered[pos] = Some(out);
+        }
+
         let mut total = CityProfile::default();
         let mut gone: Vec<Household> = Vec::new();
-        for (_, _, _, mut l, prof) in work {
+        for out in ordered.into_iter().flatten() {
+            let q = &mut self.quarters[out.q_idx];
+            q.now = out.now;
+            q.report = out.report;
+            q.state = out.state;
+            q.dirty_land = out.dirty_land;
             if profile {
-                total.add(prof);
+                total.add(out.prof);
             }
+            let mut l = out.leaving;
             gone.append(&mut l);
         }
         self.moves += gone.len() as u64;
@@ -1144,5 +1763,169 @@ mod tests {
             .expect("kept");
         assert!(mem.when > 0.0);
         assert_eq!(w0.all_money() + w1.all_money(), money_before);
+    }
+
+    #[test]
+    fn worker_pool_clean_shutdown_deterministic_order_and_panic_safety() {
+        let mut pool = WorkerPool::new(4);
+        for len in [0usize, 1, 2, 7, 64] {
+            for workers in [1usize, 2, 4] {
+                let input: Vec<usize> = (0..len).collect();
+                let out = pool.map(input, workers, |x| x.wrapping_mul(37).wrapping_add(11));
+                let expected: Vec<usize> = (0..len)
+                    .map(|x| x.wrapping_mul(37).wrapping_add(11))
+                    .collect();
+                assert_eq!(out, expected, "order mismatch for len={len} workers={workers}");
+            }
+        }
+        // Panic inside a worker must neither deadlock nor poison subsequent batches.
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pool.map((0..16usize).collect(), 4, |x| {
+                if x == 9 {
+                    panic!("deliberate worker fault");
+                }
+                x * 2
+            })
+        }));
+        assert!(panicked.is_err(), "panic must propagate to caller");
+
+        // Pool remains healthy after caught panic and shuts down cleanly on Drop.
+        let after = pool.map((0..12usize).collect(), 4, |x| x + 100);
+        let expected_after: Vec<usize> = (100..112usize).collect();
+        assert_eq!(after, expected_after);
+        drop(pool);
+    }
+
+    #[test]
+    fn resident_watch_none_releases_street_watch_and_cars() {
+        let mut c = City::new(2, 9, 42);
+        assert!(c.pool.is_none(), "City::found must not retain idle pool threads");
+        c.set_resident(true);
+        c.cores = 1;
+        c.rules.pace = 24.0;
+        c.advance(2 * DAY + 7 * HOUR + 30 * MINUTE);
+        assert!(c.pool.is_none(), "cores=1 must keep pool uninitialized");
+
+        let at = c.quarters[4].centre;
+        c.watch(Some((at, 300.0)));
+        assert!(c.open(4).is_some());
+        let mut saw_car = false;
+        for _ in 0..1800 {
+            c.advance(1);
+            if let Some(w) = c.open(4)
+                && !w.street.cars.is_empty()
+            {
+                saw_car = true;
+                break;
+            }
+        }
+        assert!(saw_car, "expected watched quarter to acquire at least one street car");
+
+        c.watch(None);
+        assert!(c.open(4).is_none());
+        let w = c.read(4);
+        assert!(
+            w.street.watch.is_none(),
+            "resident quarter must clear street.watch after City::watch(None)"
+        );
+        assert!(
+            w.street.cars.is_empty(),
+            "resident quarter must release street.cars after City::watch(None), got {}",
+            w.street.cars.len()
+        );
+    }
+
+    #[test]
+    fn mutating_open_quarter_land_does_not_poison_sibling_quarter() {
+        let mut c = City::new(5, 64, 42);
+        c.set_resident(false);
+        c.cores = 1;
+        let expected_name = c.read(24).land.places[0].name.clone();
+        let expected_limit = c.read(24).land.roads[0].limit;
+
+        let at = c.quarters[0].centre;
+        c.watch(Some((at, 0.0)));
+        {
+            let w0 = c.open(0).expect("quarter 0 open");
+            w0.land.places[0].name = "POISONED_BY_QUARTER_0".into();
+            w0.land.roads[0].limit = 0.5;
+        }
+        c.watch(None);
+
+        let q24 = c.read(24);
+        assert_eq!(
+            q24.land.places[0].name, expected_name,
+            "mutating open quarter 0 must never poison sibling quarter 24"
+        );
+        assert_eq!(
+            q24.land.roads[0].limit.to_bits(),
+            expected_limit.to_bits(),
+            "mutating open quarter 0 roads must never poison sibling quarter 24"
+        );
+
+        // Also verify resident -> evict_resident respects dirty_land.
+        c.set_resident(true);
+        c.watch(Some((at, 0.0)));
+        {
+            let w0 = c.open(0).expect("quarter 0 open");
+            w0.land.places[0].name = "POISONED_RESIDENT_0".into();
+        }
+        c.watch(None);
+        let _ = c.evict_resident();
+        assert_eq!(
+            c.read(24).land.places[0].name,
+            expected_name,
+            "evicting mutated resident quarter 0 must not poison sibling quarter 24"
+        );
+    }
+
+    #[test]
+    fn land_recycle_and_resident_cache_preserve_determinism_and_conservation() {
+        // Recycled Land + persistent pool matches single-core folded City bit-for-bit.
+        let run_folded = |cores: usize| {
+            let mut c = City::new(11, 16, 48);
+            c.set_resident(false);
+            c.cores = cores;
+            c.advance(3 * DAY);
+            let decs: Vec<u64> = (0..16).map(|i| c.read(i).tally.decisions).collect();
+            (c.people(), c.moves, c.all_money(), c.bytes(), decs)
+        };
+        let f1 = run_folded(1);
+        let f4 = run_folded(4);
+        assert_eq!(f1, f4, "recycled Land + persistent pool must be bit-exact across cores");
+
+        // Lossless resident cache conserves exact money, matches across 1 vs 4 cores,
+        // supports open/watch/read transitions, and evicts cleanly to cold ELZ1.
+        let run_resident = |cores: usize| {
+            let mut c = City::new(11, 16, 48);
+            let m0 = c.all_money();
+            c.set_resident(true);
+            c.cores = cores;
+            c.advance(2 * DAY);
+            let at = c.quarters[3].centre;
+            c.watch(Some((at, 0.0)));
+            assert!(c.open(3).is_some());
+            assert!(c.open(7).is_none());
+            c.advance(2 * HOUR);
+            c.watch(None);
+            assert!(c.open(3).is_none());
+            c.advance(DAY);
+            assert_eq!(c.all_money(), m0, "resident mode must conserve exact money");
+            let decs: Vec<u64> = (0..16).map(|i| c.read(i).tally.decisions).collect();
+            let cold = c.evict_resident();
+            assert!(cold > 0 && cold < 1000 * c.people(), "cold bytes={cold}");
+            assert_eq!(c.all_money(), m0, "evict_resident must conserve exact money");
+            (c.people(), c.moves, c.all_money(), decs)
+        };
+        let r1 = run_resident(1);
+        let r4 = run_resident(4);
+        assert_eq!(r1, r4, "resident mode must be deterministic across cores");
+        // Population sanity vs folded mode (same seed, zero lost households).
+        assert!(
+            r1.0.abs_diff(f1.0) * 100 <= f1.0.max(1) * 5,
+            "resident pop {} diverged unexpectedly from folded pop {}",
+            r1.0,
+            f1.0
+        );
     }
 }

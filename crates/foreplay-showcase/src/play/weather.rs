@@ -19,6 +19,33 @@ use crate::render::Env;
 use bevy_math::{Vec2, Vec3};
 use foreplay_core::world_groundwork::{solar_angles, SharedWorldWeather, WeatherPreset};
 
+/// Local horizontal air velocity in m/s (world X and Z). The input is the
+/// current shared weather vector, including its slow gust. Two travelling
+/// waves add local variation without a second weather clock or field.
+/// Shelter is the fraction blocked, from open air (0) to fully enclosed (1).
+/// Keep these phases in sync with local_wind in shaders/scene.wgsl.
+#[must_use]
+pub fn wind_at(base: Vec2, position: Vec3, t: f32, shelter: f32) -> Vec2 {
+    if !base.is_finite() || !position.is_finite() || !t.is_finite() || !shelter.is_finite() {
+        return Vec2::ZERO;
+    }
+    let direction = base.normalize_or_zero();
+    let p = Vec2::new(position.x, position.z);
+    let along = p.dot(direction);
+    let across = p.dot(direction.perp());
+    let swell = (0.12 * along + 0.05 * across - 0.91 * t).sin();
+    let eddy = (0.27 * along - 0.19 * across - 1.73 * t).sin();
+    let air = base * (1.0 + 0.16 * swell + 0.06 * eddy) + base.perp() * (0.09 * eddy);
+    air * (1.0 - shelter.clamp(0.0, 1.0))
+}
+
+/// Use the existing forest mask near the ground, tapering shelter above
+/// the canopy. Height and attenuation are visual tuning parameters.
+pub(super) fn canopy(lay: &crate::layout::Layout, at: Vec3) -> f32 {
+    let height = at.y - lay.h(at.x, at.z);
+    0.55 * lay.masks(at.x, at.z).forest * ((12.0 - height) / 10.0).clamp(0.0, 1.0)
+}
+
 /// Site latitude and solar declination of the island's sky (a late-spring
 /// Aegean island). With [`AZIMUTH_OFFSET`] the 09:00 sun lands where the
 /// fixed morning sun of the static views is (azimuth 48 deg, 38 deg up).
@@ -318,6 +345,24 @@ fn compass(el_deg: f32, az_deg: f32) -> Vec3 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spatial_wind_tracks_weather_and_shelter() {
+        let base = Vec2::new(-4.0, 3.0);
+        let p = Vec3::new(7.0, 2.0, -13.0);
+        let w = wind_at(base, p, 1.0, 0.0);
+        assert_eq!(wind_at(base, p, 1.0, 0.5), w * 0.5);
+        assert_eq!(wind_at(base, p, 1.0, 1.0), Vec2::ZERO);
+        assert_eq!(wind_at(Vec2::ZERO, p, 1.0, 0.0), Vec2::ZERO);
+        assert_eq!(wind_at(base, p, f32::NAN, 0.0), Vec2::ZERO);
+        assert_ne!(w, wind_at(base, p + Vec3::X * 12.0, 1.0, 0.0));
+        for i in 0..240 {
+            let a = wind_at(base, p, i as f32 / 120.0, 0.0);
+            let b = wind_at(base, p, (i + 1) as f32 / 120.0, 0.0);
+            assert!(a.dot(base) > 0.0 && a.length() < 1.25 * base.length());
+            assert!(a.distance(b) < 0.02);
+        }
+    }
+
     use super::*;
 
     #[test]

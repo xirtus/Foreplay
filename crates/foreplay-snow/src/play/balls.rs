@@ -229,7 +229,15 @@ impl Balls {
                 let r = b.r * (1.3 + sp * 0.05);
                 let kg =
                     s.f.carve(p.x, p.y + b.r * 0.3, p.z, r, r * 0.9, r, 0.0, 0.8);
-                s.f.press(p.x, p.z, r * 1.1, 30.0 + energy * 2.0, 0.6);
+                s.f.apply_contact(&foreplay_ground::GroundContact {
+                    flat: 0.6,
+                    ..foreplay_ground::GroundContact::paw(
+                        [p.x, p.z],
+                        0.0,
+                        r * 1.1,
+                        30.0 + energy * 2.0,
+                    )
+                });
                 s.burst(
                     v3(p.x, p.y + 0.03, p.z),
                     v3(v.x * 0.15, 1.1 + sp * 0.05, v.z * 0.15),

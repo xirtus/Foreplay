@@ -76,11 +76,13 @@ pub struct Tuning {
     pub left: f32,
     pub right: f32,
 }
+pub fn load_input_map(dir: &Path) -> Result<InputMap, String> {
+    let bytes = super::bounded(&dir.join("gameplay/input.json"), 8 << 20)?;
+    super::decode_gameplay_enums(&bytes).map_err(|e| format!("gameplay/input.json: {e}"))
+}
 impl Tuning {
     fn load(dir: &Path) -> Result<Self, String> {
-        let m: InputMap =
-            serde_json::from_slice(&super::bounded(&dir.join("gameplay/input.json"), 8 << 20)?)
-                .map_err(|e| e.to_string())?;
+        let m = load_input_map(dir)?;
         let get = |k: &str| -> Result<f32, String> {
             m.default_value("AC_CH_Extended_Movement", k)
                 .and_then(|x| x.number())
@@ -1330,6 +1332,37 @@ impl Campaign {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mounted_decimal_input() {
+        let input: InputMap = crate::hyper::decode_gameplay_enums(
+            br#"{
+          "contexts":[],"bindings":[],
+          "actions":[{"file_id":4294967295,"name":"Move","dimensions":1,"consume":true,
+            "modifiers":[{"kind":"Negate","vector":[-1.00,0.0,0.0]}],"triggers":[]}],
+          "defaults":[{"owner_id":1,"owner":"Player","class_name":"Character","components":{},
+            "values":{"Speed":1.50,"Code":"01","Enabled":true}}]
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(input.actions[0].file_id, u32::MAX);
+        assert_eq!(
+            input.default_value("Player", "Speed").unwrap().number(),
+            Some(1.5)
+        );
+        assert_eq!(
+            input.default_value("Player", "Enabled").unwrap().boolean(),
+            Some(true)
+        );
+        assert!(
+            input
+                .default_value("Player", "Code")
+                .unwrap()
+                .number()
+                .is_none()
+        );
+    }
+
     #[test]
     #[ignore = "needs the mounted project"]
     fn mounted_yard_ledge_and_stance() -> Result<(), String> {

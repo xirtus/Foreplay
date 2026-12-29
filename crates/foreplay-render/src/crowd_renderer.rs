@@ -53,6 +53,12 @@ use crate::crowd_impostor::{
 /// Compute workgroup size for [`CROWD_CULL_COMPACT_WGSL`].
 pub const CROWD_CULL_WORKGROUP_SIZE: u32 = 64;
 
+/// Maximum archetype count supported by 8-bit `bucket_and_slot` packing (`85 * 3 = 255 <= 255`).
+pub const MAX_CROWD_ARCHETYPES: usize = 85;
+
+/// Maximum person capacity supported by `slot << 10u` (`2^22`) and `dispatch_workgroups` (`65535 * 64`).
+pub const MAX_CROWD_PEOPLE_CAPACITY: usize = 2_000_000;
+
 /// Number of 3D skinned LOD tiers per archetype (`HeroLod0`, `NearLod1`, `CrowdLod2`).
 pub const CROWD_3D_TIERS: usize = 3;
 
@@ -113,30 +119,89 @@ impl Default for CrowdRendererConfig {
     }
 }
 
-/// Packed `64`-byte GPU skinned vertex matching [`CrowdSkinnedVertex`] byte-for-byte.
+/// Silicon-native `32`-byte (`-50%` vs `64 B`) GPU skinned vertex — 2 vertices per 64 B
+/// cache line with hardware-decoded `Float16x4` normal, sRGB-encoded `Unorm8x4` albedo+mat,
+/// `Uint8x4` bone indices (`bone_count <= 255`), and `Unorm8x4` normalized skin weights.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct CrowdSkinnedVertexGpu {
     pub position: [f32; 3],
-    pub normal: [f32; 3],
-    pub color: [f32; 3],
-    pub material_kind: u32,
-    pub joints: [u16; 4],
-    pub weights: [f32; 4],
+    pub normal_f16: [u16; 4],
+    pub color_mat: [u8; 4],
+    pub joints: [u8; 4],
+    pub weights: [u8; 4],
 }
 
-const _: () = assert!(size_of::<CrowdSkinnedVertexGpu>() == 64);
+const _: () = assert!(size_of::<CrowdSkinnedVertexGpu>() == 32);
+
+#[inline]
+fn linear_to_srgb_u8(c: f32) -> u8 {
+    let x = c.clamp(0.0, 1.0);
+    let s = if x <= 0.003_130_8 {
+        x * 12.92
+    } else {
+        1.055 * x.powf(1.0 / 2.4) - 0.055
+    };
+    (s.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+#[inline]
+fn quantize_weights_unorm8(w: [f32; 4]) -> [u8; 4] {
+    let mut sum_f = 0.0_f32;
+    let mut clean = [0.0_f32; 4];
+    for k in 0..4 {
+        if w[k].is_finite() && w[k] > 0.0 {
+            clean[k] = w[k];
+            sum_f += w[k];
+        }
+    }
+    if sum_f <= 1e-8 {
+        return [255, 0, 0, 0];
+    }
+    let inv = 255.0 / sum_f;
+    let mut out = [0u8; 4];
+    let mut total = 0i32;
+    let mut max_k = 0usize;
+    let mut max_w = -1.0_f32;
+    for k in 0..4 {
+        if clean[k] > max_w {
+            max_w = clean[k];
+            max_k = k;
+        }
+        let q = (clean[k] * inv).round().clamp(0.0, 255.0) as u8;
+        out[k] = q;
+        total += i32::from(q);
+    }
+    let adjusted = (i32::from(out[max_k]) + (255 - total)).clamp(0, 255) as u8;
+    out[max_k] = adjusted;
+    out
+}
 
 impl From<&CrowdSkinnedVertex> for CrowdSkinnedVertexGpu {
     #[inline]
     fn from(v: &CrowdSkinnedVertex) -> Self {
+        let mat_bits = v.material_kind.min(3) as u8;
         Self {
             position: v.position,
-            normal: v.normal,
-            color: v.color,
-            material_kind: v.material_kind.min(3),
-            joints: v.joints,
-            weights: v.weights,
+            normal_f16: [
+                crate::crowd_impostor::f32_to_f16_bits(v.normal[0]),
+                crate::crowd_impostor::f32_to_f16_bits(v.normal[1]),
+                crate::crowd_impostor::f32_to_f16_bits(v.normal[2]),
+                0,
+            ],
+            color_mat: [
+                linear_to_srgb_u8(v.color[0]),
+                linear_to_srgb_u8(v.color[1]),
+                linear_to_srgb_u8(v.color[2]),
+                mat_bits,
+            ],
+            joints: [
+                v.joints[0].min(255) as u8,
+                v.joints[1].min(255) as u8,
+                v.joints[2].min(255) as u8,
+                v.joints[3].min(255) as u8,
+            ],
+            weights: quantize_weights_unorm8(v.weights),
         }
     }
 }
@@ -332,7 +397,7 @@ struct CrowdFrameUniformsGpu {
 
 const _: () = assert!(size_of::<CrowdFrameUniformsGpu>() == 320);
 
-/// `32`-byte raw GPU atomic telemetry block read back only on explicit [`CrowdRenderer::readback_stats`].
+/// `48`-byte raw GPU atomic telemetry block read back only on explicit [`CrowdRenderer::readback_stats`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 struct CrowdCullStatsRawGpu {
@@ -344,9 +409,25 @@ struct CrowdCullStatsRawGpu {
     impostor_instances: u32,
     crossfade_dual_people: u32,
     swap_deferred_people: u32,
+    pending_3d_count: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 }
 
-const _: () = assert!(size_of::<CrowdCullStatsRawGpu>() == 32);
+const _: () = assert!(size_of::<CrowdCullStatsRawGpu>() == 48);
+
+/// `16`-byte pending 3D instance reference emitted by `cs_cull_and_count` for `M8` prefix compaction.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+struct Pending3dRefGpu {
+    person_idx: u32,
+    bucket_and_slot: u32,
+    phase_bits: u32,
+    fade_fold_packed: u32,
+}
+
+const _: () = assert!(size_of::<Pending3dRefGpu>() == 16);
 
 /// Per-frame GPU-computed crowd culling & LOD tier statistics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -360,7 +441,7 @@ pub struct CrowdFrameStats {
     pub impostor_instances: u32,
     pub crossfade_dual_people: u32,
     pub swap_deferred_people: u32,
-    /// Indirect 3D skinned draw calls (`K * 3`).
+    /// Indirect 3D skinned draw calls (`K * 3` logical buckets; split `[Skin | Ribbon]` inside).
     pub draw_calls_3d: u32,
     /// Indirect impostor draw calls (`1`).
     pub draw_calls_impostor: u32,
@@ -379,7 +460,8 @@ pub struct CrowdFrameTiming {
     pub encode_submit_ms: f64,
 }
 
-/// Descriptor for one `(archetype, 3D tier)` slice inside the unified skinned VBO/IBO.
+/// Descriptor for one `(archetype, 3D tier)` slice inside the unified skinned VBO/IBO,
+/// partitioned cleanly as `[solid (all-Skin, cull_mode: Back) | ribbon (Cloth+Eye+Hair, cull_mode: None)]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ArchetypeTierMeshDesc {
     pub archetype_index: u32,
@@ -387,6 +469,10 @@ pub struct ArchetypeTierMeshDesc {
     pub base_vertex: i32,
     pub first_index: u32,
     pub index_count: u32,
+    pub solid_first_index: u32,
+    pub solid_index_count: u32,
+    pub ribbon_first_index: u32,
+    pub ribbon_index_count: u32,
 }
 
 /// Extracts 6 normalized inward-facing frustum planes from a right-handed Vulkan/wgpu
@@ -449,12 +535,20 @@ pub struct CrowdRenderer {
     impostor_cam_buf: wgpu::Buffer,
     people_buf: wgpu::Buffer,
     cloth_fold_buf: wgpu::Buffer,
+    /// Packed `2 * bucket_count` `DrawIndexedIndirectArgsGpu`:
+    /// `[0..B]` solid (closed all-Skin, `cull_mode: Back`) | `[B..2B]` ribbon (Cloth+Eye+Hair+mixed, `cull_mode: None`).
     indirect_3d_buf: wgpu::Buffer,
     indirect_3d_reset_buf: wgpu::Buffer,
     /// Holds 2 packed `DrawIndirectArgsGpu` (`[0]` = impostor @ 0 B, `[1]` = ground shadows @ 16 B).
     indirect_quad_buf: wgpu::Buffer,
     indirect_quad_reset_buf: wgpu::Buffer,
+    /// `M8`: O(N) prefix-compacted 3D instances (`2 * cap * 48 B`, independent of `K` for `K <= 85`).
     instances_3d_buf: wgpu::Buffer,
+    pending_3d_buf: wgpu::Buffer,
+    bucket_counts_buf: wgpu::Buffer,
+    bucket_offsets_buf: wgpu::Buffer,
+    /// Indirect compute dispatch args for `cs_scatter_3d` (`16 B`).
+    dispatch_args_buf: wgpu::Buffer,
     instances_impostor_buf: wgpu::Buffer,
     instances_shadow_buf: wgpu::Buffer,
     stats_buf: wgpu::Buffer,
@@ -469,6 +563,11 @@ pub struct CrowdRenderer {
     cull_bgl: wgpu::BindGroupLayout,
     cull_bg: wgpu::BindGroup,
     cull_pipeline: wgpu::ComputePipeline,
+    prefix_sum_bg: wgpu::BindGroup,
+    prefix_sum_pipeline: wgpu::ComputePipeline,
+    scatter_bgl: wgpu::BindGroupLayout,
+    scatter_bg: wgpu::BindGroup,
+    scatter_pipeline: wgpu::ComputePipeline,
 
     sky_ground_bg: wgpu::BindGroup,
     sky_pipeline: wgpu::RenderPipeline,
@@ -481,9 +580,9 @@ pub struct CrowdRenderer {
     skinned_pose_bg: wgpu::BindGroup,
     skinned_frame_bgl: wgpu::BindGroupLayout,
     skinned_frame_bg: wgpu::BindGroup,
-    bucket_uniform_bufs: Vec<wgpu::Buffer>,
     bucket_bind_groups: Vec<wgpu::BindGroup>,
     skinned_pipeline: wgpu::RenderPipeline,
+    skinned_pipeline_cull_back: wgpu::RenderPipeline,
 
     impostor_frame_bg: wgpu::BindGroup,
 
@@ -532,8 +631,26 @@ impl CrowdRenderer {
         if bank.archetypes.is_empty() {
             return Err("CrowdRenderer::new requires at least one finished archetype".to_string());
         }
+        if bank.archetypes.len() > MAX_CROWD_ARCHETYPES {
+            return Err(format!(
+                "CrowdRenderer::new supports at most {MAX_CROWD_ARCHETYPES} archetypes (255 buckets in 8-bit packing, got {})",
+                bank.archetypes.len()
+            ));
+        }
+        if config.max_people > MAX_CROWD_PEOPLE_CAPACITY {
+            return Err(format!(
+                "CrowdRenderer::new supports max_people <= {MAX_CROWD_PEOPLE_CAPACITY} (got {})",
+                config.max_people
+            ));
+        }
         if pose_atlas.bone_count == 0 || pose_atlas.matrices.is_empty() {
             return Err("CrowdRenderer::new requires a non-empty CrowdPoseAtlas".to_string());
+        }
+        if pose_atlas.bone_count > 255 {
+            return Err(format!(
+                "CrowdRenderer::new supports bone_count <= 255 for 32B Uint8x4 vertices (got {})",
+                pose_atlas.bone_count
+            ));
         }
 
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -558,25 +675,68 @@ impl CrowdRenderer {
             Some(wgpu::TextureFormat::Depth32Float),
         );
 
-        // 2. Pack all K archetypes × 3 3D LOD tiers into one unified VBO + one unified IBO.
+        // 2. Pack all K archetypes × 3 3D LOD tiers into one unified 32B VBO + partitioned IBO:
+        //    [solid (all-Skin, cull_mode: Back) | ribbon (Cloth+Eye+Hair+mixed, cull_mode: None)].
         let archetype_count = bank.archetypes.len() as u32;
         let bucket_count = bank.archetypes.len() * CROWD_3D_TIERS;
         let mut unified_verts: Vec<CrowdSkinnedVertexGpu> = Vec::new();
         let mut unified_indices: Vec<u32> = Vec::new();
         let mut mesh_descs: Vec<ArchetypeTierMeshDesc> = Vec::with_capacity(bucket_count);
         let mut indirect_3d_reset_template: Vec<DrawIndexedIndirectArgsGpu> =
-            Vec::with_capacity(bucket_count);
+            vec![DrawIndexedIndirectArgsGpu::default(); bucket_count * 2];
 
         for (arch_idx, arch) in bank.archetypes.iter().enumerate() {
             let tier_meshes: [&CrowdLodMesh; 3] =
                 [&arch.hero_lod0, &arch.near_lod1, &arch.crowd_lod2];
+
             for (tier_idx, mesh) in tier_meshes.iter().enumerate() {
                 let base_vertex = unified_verts.len() as i32;
                 let first_index = unified_indices.len() as u32;
-                let index_count = mesh.indices.len() as u32;
 
                 unified_verts.extend(mesh.vertices.iter().map(CrowdSkinnedVertexGpu::from));
-                unified_indices.extend_from_slice(&mesh.indices);
+
+                let mut solid_tris: Vec<[u32; 3]> = Vec::new();
+                let mut ribbon_tris: Vec<[u32; 3]> = Vec::new();
+                for tri in mesh.indices.chunks_exact(3) {
+                    let m0 = mesh.vertices[tri[0] as usize].material_kind.min(3);
+                    let m1 = mesh.vertices[tri[1] as usize].material_kind.min(3);
+                    let m2 = mesh.vertices[tri[2] as usize].material_kind.min(3);
+                    let t = [tri[0], tri[1], tri[2]];
+                    if m0 == 0 && m1 == 0 && m2 == 0 {
+                        solid_tris.push(t);
+                    } else {
+                        ribbon_tris.push(t);
+                    }
+                }
+
+                let solid_first_index = unified_indices.len() as u32;
+                for t in &solid_tris {
+                    unified_indices.extend_from_slice(t);
+                }
+                let solid_index_count = (solid_tris.len() * 3) as u32;
+
+                let ribbon_first_index = unified_indices.len() as u32;
+                for t in &ribbon_tris {
+                    unified_indices.extend_from_slice(t);
+                }
+                let ribbon_index_count = (ribbon_tris.len() * 3) as u32;
+                let index_count = solid_index_count + ribbon_index_count;
+
+                let b = arch_idx * CROWD_3D_TIERS + tier_idx;
+                indirect_3d_reset_template[b] = DrawIndexedIndirectArgsGpu {
+                    index_count: solid_index_count,
+                    instance_count: 0,
+                    first_index: solid_first_index,
+                    base_vertex,
+                    first_instance: 0,
+                };
+                indirect_3d_reset_template[bucket_count + b] = DrawIndexedIndirectArgsGpu {
+                    index_count: ribbon_index_count,
+                    instance_count: 0,
+                    first_index: ribbon_first_index,
+                    base_vertex,
+                    first_instance: 0,
+                };
 
                 mesh_descs.push(ArchetypeTierMeshDesc {
                     archetype_index: arch_idx as u32,
@@ -584,13 +744,10 @@ impl CrowdRenderer {
                     base_vertex,
                     first_index,
                     index_count,
-                });
-                indirect_3d_reset_template.push(DrawIndexedIndirectArgsGpu {
-                    index_count,
-                    instance_count: 0,
-                    first_index,
-                    base_vertex,
-                    first_instance: 0,
+                    solid_first_index,
+                    solid_index_count,
+                    ribbon_first_index,
+                    ribbon_index_count,
                 });
             }
         }
@@ -617,7 +774,7 @@ impl CrowdRenderer {
         }
         let mesh_bytes = vbo_bytes + ibo_bytes;
 
-        // 3. Upload shared CrowdPoseAtlas (`222 × 4 × 16 × 48 B` + cloth_fold_params `~667 KiB`).
+        // 3. Upload shared 16-frame CrowdPoseAtlas (~667 KiB cache-friendly L1/L2 footprint).
         let pose_bones_bytes = (pose_atlas.matrices.len() * size_of::<[f32; 12]>()) as u64;
         let pose_bones_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("crowd_renderer_pose_bones"),
@@ -625,7 +782,11 @@ impl CrowdRenderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        queue.write_buffer(&pose_bones_buf, 0, bytemuck::cast_slice(&pose_atlas.matrices));
+        queue.write_buffer(
+            &pose_bones_buf,
+            0,
+            bytemuck::cast_slice(&pose_atlas.matrices),
+        );
 
         let cloth_fold_bytes = (pose_atlas.cloth_fold_params.len() * size_of::<[f32; 4]>()) as u64;
         let cloth_fold_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -641,7 +802,7 @@ impl CrowdRenderer {
         );
         let pose_atlas_bytes = pose_bones_bytes + cloth_fold_bytes;
 
-        // 4. Create persistent uniform, instance, indirect, and stats buffers.
+        // 4. Create persistent uniform, O(N) instance, indirect, hair-cluster, and stats buffers.
         let frame_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("crowd_renderer_frame_uniforms"),
             size: size_of::<CrowdFrameUniformsGpu>() as u64,
@@ -666,12 +827,38 @@ impl CrowdRenderer {
             mapped_at_creation: false,
         });
 
-        let (people_buf, instances_3d_buf, instances_impostor_buf, instances_shadow_buf) =
-            create_population_buffers(device, max_people, bucket_count);
+        let (
+            people_buf,
+            instances_3d_buf,
+            pending_3d_buf,
+            instances_impostor_buf,
+            instances_shadow_buf,
+        ) = create_population_buffers(device, max_people);
+
+        let bucket_counts_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("crowd_renderer_bucket_counts"),
+            size: ((bucket_count.max(1)) * size_of::<u32>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bucket_offsets_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("crowd_renderer_bucket_offsets"),
+            size: (bucket_count.max(1) * size_of::<u32>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let dispatch_args_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("crowd_renderer_dispatch_args"),
+            size: 16,
+            usage: wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         let indirect_3d_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("crowd_renderer_indirect_3d"),
-            size: (bucket_count * size_of::<DrawIndexedIndirectArgsGpu>()) as u64,
+            size: (bucket_count * 2 * size_of::<DrawIndexedIndirectArgsGpu>()) as u64,
             usage: wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_DST,
@@ -679,7 +866,7 @@ impl CrowdRenderer {
         });
         let indirect_3d_reset_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("crowd_renderer_indirect_3d_reset"),
-            size: (bucket_count * size_of::<DrawIndexedIndirectArgsGpu>()) as u64,
+            size: (bucket_count * 2 * size_of::<DrawIndexedIndirectArgsGpu>()) as u64,
             usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -768,7 +955,7 @@ impl CrowdRenderer {
             mapped_at_creation: false,
         });
 
-        // 5. Build GPU Compute Cull + Hysteresis LOD + Dual-Emission Compaction Pipeline.
+        // 5. Build M8 3-stage compute compaction + M-OUT-2 HeroLod0 hair cluster culling pipelines.
         let cull_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("crowd_cull_compact_wgsl"),
             source: wgpu::ShaderSource::Wgsl(CROWD_CULL_COMPACT_WGSL.into()),
@@ -777,46 +964,14 @@ impl CrowdRenderer {
             label: Some("crowd_cull_compact_bgl"),
             entries: &[
                 bgl_buf(0, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Uniform),
-                bgl_buf(
-                    1,
-                    wgpu::ShaderStages::COMPUTE,
-                    wgpu::BufferBindingType::Storage { read_only: false },
-                ),
-                bgl_buf(
-                    2,
-                    wgpu::ShaderStages::COMPUTE,
-                    wgpu::BufferBindingType::Storage { read_only: true },
-                ),
-                bgl_buf(
-                    3,
-                    wgpu::ShaderStages::COMPUTE,
-                    wgpu::BufferBindingType::Storage { read_only: false },
-                ),
-                bgl_buf(
-                    4,
-                    wgpu::ShaderStages::COMPUTE,
-                    wgpu::BufferBindingType::Storage { read_only: false },
-                ),
-                bgl_buf(
-                    5,
-                    wgpu::ShaderStages::COMPUTE,
-                    wgpu::BufferBindingType::Storage { read_only: false },
-                ),
-                bgl_buf(
-                    6,
-                    wgpu::ShaderStages::COMPUTE,
-                    wgpu::BufferBindingType::Storage { read_only: false },
-                ),
-                bgl_buf(
-                    7,
-                    wgpu::ShaderStages::COMPUTE,
-                    wgpu::BufferBindingType::Storage { read_only: false },
-                ),
-                bgl_buf(
-                    8,
-                    wgpu::ShaderStages::COMPUTE,
-                    wgpu::BufferBindingType::Storage { read_only: false },
-                ),
+                bgl_buf(1, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buf(2, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_buf(3, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buf(4, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buf(5, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buf(6, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buf(7, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buf(8, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false }),
             ],
         });
         let cull_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -828,7 +983,7 @@ impl CrowdRenderer {
             label: Some("crowd_cull_compact_pipeline"),
             layout: Some(&cull_pl),
             module: &cull_sm,
-            entry_point: Some("cs_cull_and_compact"),
+            entry_point: Some("cs_cull_and_count"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
@@ -838,12 +993,92 @@ impl CrowdRenderer {
             &frame_uniform_buf,
             &people_buf,
             &cloth_fold_buf,
-            &indirect_3d_buf,
             &indirect_quad_buf,
-            &instances_3d_buf,
             &instances_impostor_buf,
-            &stats_buf,
             &instances_shadow_buf,
+            &stats_buf,
+            &pending_3d_buf,
+            &bucket_counts_buf,
+        );
+
+        let prefix_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("crowd_prefix_sum_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(CROWD_PREFIX_SUM_WGSL.into()),
+        });
+        let prefix_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("crowd_prefix_sum_bgl"),
+            entries: &[
+                bgl_buf(0, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Uniform),
+                bgl_buf(1, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buf(2, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buf(3, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buf(4, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buf(5, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: true }),
+            ],
+        });
+        let prefix_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("crowd_prefix_sum_pl"),
+            bind_group_layouts: &[Some(&prefix_bgl)],
+            immediate_size: 0,
+        });
+        let prefix_sum_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("crowd_prefix_sum_pipeline"),
+            layout: Some(&prefix_pl),
+            module: &prefix_sm,
+            entry_point: Some("cs_prefix_sum_buckets"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let prefix_sum_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("crowd_prefix_sum_bg"),
+            layout: &prefix_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: frame_uniform_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: bucket_counts_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: bucket_offsets_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: indirect_3d_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: dispatch_args_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: stats_buf.as_entire_binding() },
+            ],
+        });
+
+        let scatter_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("crowd_scatter_3d_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(CROWD_SCATTER_3D_WGSL.into()),
+        });
+        let scatter_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("crowd_scatter_3d_bgl"),
+            entries: &[
+                bgl_buf(0, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Uniform),
+                bgl_buf(1, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_buf(2, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_buf(3, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_buf(4, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buf(5, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: true }),
+            ],
+        });
+        let scatter_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("crowd_scatter_3d_pl"),
+            bind_group_layouts: &[Some(&scatter_bgl)],
+            immediate_size: 0,
+        });
+        let scatter_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("crowd_scatter_3d_pipeline"),
+            layout: Some(&scatter_pl),
+            module: &scatter_sm,
+            entry_point: Some("cs_scatter_3d"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let scatter_bg = create_scatter_bind_group(
+            device,
+            &scatter_bgl,
+            &frame_uniform_buf,
+            &people_buf,
+            &pending_3d_buf,
+            &bucket_offsets_buf,
+            &instances_3d_buf,
+            &stats_buf,
         );
 
         // 6. Build Sunlit Sky & Travertine Town Square Ground Pipelines.
@@ -1071,6 +1306,11 @@ impl CrowdRenderer {
                     wgpu::ShaderStages::VERTEX,
                     wgpu::BufferBindingType::Storage { read_only: true },
                 ),
+                bgl_buf(
+                    3,
+                    wgpu::ShaderStages::VERTEX,
+                    wgpu::BufferBindingType::Storage { read_only: true },
+                ),
             ],
         });
         let skinned_frame_bg = create_skinned_frame_bg(
@@ -1079,6 +1319,7 @@ impl CrowdRenderer {
             &frame_uniform_buf,
             &lighting_uniform_buf,
             &instances_3d_buf,
+            &bucket_offsets_buf,
         );
         let bucket_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("crowd_skinned_bucket_bgl"),
@@ -1088,7 +1329,6 @@ impl CrowdRenderer {
                 wgpu::BufferBindingType::Uniform,
             )],
         });
-        let mut bucket_uniform_bufs = Vec::with_capacity(bucket_count);
         let mut bucket_bind_groups = Vec::with_capacity(bucket_count);
         for b in 0..bucket_count {
             let ub = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1098,9 +1338,9 @@ impl CrowdRenderer {
                 mapped_at_creation: false,
             });
             let data = CrowdBucketUniformGpu {
-                base_offset: (b * max_people) as u32,
+                base_offset: 0,
                 bucket_id: b as u32,
-                pad0: 0,
+                pad0: (b % CROWD_3D_TIERS) as u32,
                 pad1: 0,
             };
             queue.write_buffer(&ub, 0, bytemuck::bytes_of(&data));
@@ -1112,7 +1352,6 @@ impl CrowdRenderer {
                     resource: ub.as_entire_binding(),
                 }],
             });
-            bucket_uniform_bufs.push(ub);
             bucket_bind_groups.push(bg);
         }
 
@@ -1137,27 +1376,22 @@ impl CrowdRenderer {
                 wgpu::VertexAttribute {
                     offset: 12,
                     shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x3,
+                    format: wgpu::VertexFormat::Float16x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 20,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Unorm8x4,
                 },
                 wgpu::VertexAttribute {
                     offset: 24,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x3,
-                },
-                wgpu::VertexAttribute {
-                    offset: 36,
                     shader_location: 3,
-                    format: wgpu::VertexFormat::Uint32,
+                    format: wgpu::VertexFormat::Uint8x4,
                 },
                 wgpu::VertexAttribute {
-                    offset: 40,
+                    offset: 28,
                     shader_location: 4,
-                    format: wgpu::VertexFormat::Uint16x4,
-                },
-                wgpu::VertexAttribute {
-                    offset: 48,
-                    shader_location: 5,
-                    format: wgpu::VertexFormat::Float32x4,
+                    format: wgpu::VertexFormat::Unorm8x4,
                 },
             ],
         };
@@ -1168,7 +1402,7 @@ impl CrowdRenderer {
                 module: &skinned_sm,
                 entry_point: Some("vs_skinned_3d"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(skinned_vbo_layout)],
+                buffers: &[Some(skinned_vbo_layout.clone())],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &skinned_sm,
@@ -1200,6 +1434,47 @@ impl CrowdRenderer {
             multiview_mask: None,
             cache: None,
         });
+
+        let skinned_pipeline_cull_back =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("crowd_skinned_3d_cull_back_pipeline"),
+                layout: Some(&skinned_pl),
+                vertex: wgpu::VertexState {
+                    module: &skinned_sm,
+                    entry_point: Some("vs_skinned_3d"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[Some(skinned_vbo_layout)],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &skinned_sm,
+                    entry_point: Some("fs_skinned_3d"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: config.color_format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Back),
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
 
         let impostor_frame_bg = impostor_pipeline.create_frame_bind_group(
             device,
@@ -1242,6 +1517,10 @@ impl CrowdRenderer {
             indirect_quad_buf,
             indirect_quad_reset_buf,
             instances_3d_buf,
+            pending_3d_buf,
+            bucket_counts_buf,
+            bucket_offsets_buf,
+            dispatch_args_buf,
             instances_impostor_buf,
             instances_shadow_buf,
             stats_buf,
@@ -1253,6 +1532,11 @@ impl CrowdRenderer {
             cull_bgl,
             cull_bg,
             cull_pipeline,
+            prefix_sum_bg,
+            prefix_sum_pipeline,
+            scatter_bgl,
+            scatter_bg,
+            scatter_pipeline,
             sky_ground_bg,
             sky_pipeline,
             ground_pipeline,
@@ -1262,9 +1546,9 @@ impl CrowdRenderer {
             skinned_pose_bg,
             skinned_frame_bgl,
             skinned_frame_bg,
-            bucket_uniform_bufs,
             bucket_bind_groups,
             skinned_pipeline,
+            skinned_pipeline_cull_back,
             impostor_frame_bg,
             color_tex,
             color_view,
@@ -1302,39 +1586,45 @@ impl CrowdRenderer {
         queue: &wgpu::Queue,
         people: &[CrowdPersonGpu],
     ) {
+        assert!(
+            people.len() <= MAX_CROWD_PEOPLE_CAPACITY,
+            "CrowdRenderer::set_population supports <= {MAX_CROWD_PEOPLE_CAPACITY} people (got {})",
+            people.len()
+        );
         let needed = people.len();
         if needed > self.person_capacity {
             let next_cap = needed.max(self.person_capacity.saturating_mul(2));
-            let bucket_count = (self.archetype_count as usize) * CROWD_3D_TIERS;
-            let (pb, i3d, iimp, ishd) = create_population_buffers(device, next_cap, bucket_count);
+            let (pb, i3d, p3d, iimp, ishd) = create_population_buffers(device, next_cap);
             self.people_buf = pb;
             self.instances_3d_buf = i3d;
+            self.pending_3d_buf = p3d;
             self.instances_impostor_buf = iimp;
             self.instances_shadow_buf = ishd;
             self.person_capacity = next_cap;
             self.realloc_count += 1;
 
-            for (b, ub) in self.bucket_uniform_bufs.iter().enumerate() {
-                let data = CrowdBucketUniformGpu {
-                    base_offset: (b * next_cap) as u32,
-                    bucket_id: b as u32,
-                    pad0: 0,
-                    pad1: 0,
-                };
-                queue.write_buffer(ub, 0, bytemuck::bytes_of(&data));
-            }
             self.cull_bg = create_cull_bind_group(
                 device,
                 &self.cull_bgl,
                 &self.frame_uniform_buf,
                 &self.people_buf,
                 &self.cloth_fold_buf,
-                &self.indirect_3d_buf,
                 &self.indirect_quad_buf,
-                &self.instances_3d_buf,
                 &self.instances_impostor_buf,
-                &self.stats_buf,
                 &self.instances_shadow_buf,
+                &self.stats_buf,
+                &self.pending_3d_buf,
+                &self.bucket_counts_buf,
+            );
+            self.scatter_bg = create_scatter_bind_group(
+                device,
+                &self.scatter_bgl,
+                &self.frame_uniform_buf,
+                &self.people_buf,
+                &self.pending_3d_buf,
+                &self.bucket_offsets_buf,
+                &self.instances_3d_buf,
+                &self.stats_buf,
             );
             self.shadow_bg = create_shadow_bg(
                 device,
@@ -1349,6 +1639,7 @@ impl CrowdRenderer {
                 &self.frame_uniform_buf,
                 &self.lighting_uniform_buf,
                 &self.instances_3d_buf,
+                &self.bucket_offsets_buf,
             );
             self.impostor_frame_bg = self.impostor_pipeline.create_frame_bind_group(
                 device,
@@ -1430,6 +1721,8 @@ impl CrowdRenderer {
 
     /// Variant of [`Self::encode_frame`] accepting a [`CrowdPassMask`] so benchmarks can
     /// isolate individual render pass timings on hardware with zero shader recompiles.
+    /// Ships with `M8` (`O(N)` prefix-sum `instances_3d_buf`) and `M-OUT-1` (hardware
+    /// backface culling on closed `Skin` indices, double-sided `Cloth+Eye+Hair`) ON by default.
     #[allow(clippy::too_many_arguments)]
     pub fn encode_frame_masked(
         &self,
@@ -1486,7 +1779,12 @@ impl CrowdRenderer {
                 self.person_capacity as u32,
                 render_mode as u32,
             ],
-            pose_params: [self.bone_count, self.gait_cycles, self.frames_per_cycle, 0],
+            pose_params: [
+                self.bone_count,
+                self.gait_cycles,
+                self.frames_per_cycle,
+                0,
+            ],
         };
         queue.write_buffer(&self.frame_uniform_buf, 0, bytemuck::bytes_of(&frame_u));
 
@@ -1512,7 +1810,9 @@ impl CrowdRenderer {
             0,
             self.indirect_quad_reset_buf.size(),
         );
+        encoder.clear_buffer(&self.bucket_counts_buf, 0, None);
         encoder.clear_buffer(&self.stats_buf, 0, None);
+        encoder.clear_buffer(&self.dispatch_args_buf, 0, None);
 
         let cpass_ts = self.ts_query_set.as_ref().map(|qs| wgpu::ComputePassTimestampWrites {
             query_set: qs,
@@ -1525,7 +1825,7 @@ impl CrowdRenderer {
             end_of_pass_write_index: Some(3),
         });
 
-        // Pass 1: GPU Compute Frustum Cull + Hysteresis LOD + Dual-Emission Cross-Fade + Compaction.
+        // Pass 1 (`M8` O(N) prefix-sum compaction: cull_count -> prefix_sum -> scatter).
         if self.person_count > 0 {
             let workgroups = self.person_count.div_ceil(CROWD_CULL_WORKGROUP_SIZE);
             let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -1535,9 +1835,17 @@ impl CrowdRenderer {
             cpass.set_pipeline(&self.cull_pipeline);
             cpass.set_bind_group(0, &self.cull_bg, &[]);
             cpass.dispatch_workgroups(workgroups, 1, 1);
+
+            cpass.set_pipeline(&self.prefix_sum_pipeline);
+            cpass.set_bind_group(0, &self.prefix_sum_bg, &[]);
+            cpass.dispatch_workgroups(1, 1, 1);
+
+            cpass.set_pipeline(&self.scatter_pipeline);
+            cpass.set_bind_group(0, &self.scatter_bg, &[]);
+            cpass.dispatch_workgroups_indirect(&self.dispatch_args_buf, 0);
         }
 
-        // Pass 2: Unified Depth-Tested Render Pass (Sky -> Plaza Ground -> K*3 Indirect 3D -> 1 Indirect Impostor).
+        // Pass 2: Unified Depth-Tested Render Pass (Sky -> Plaza Ground -> Shadows -> 3D -> Impostors).
         let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("crowd_unified_render_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1568,19 +1876,15 @@ impl CrowdRenderer {
         });
 
         if pass_mask.sky_ground {
-            // 2a. Sunlit Mediterranean Sky Dome.
             rpass.set_pipeline(&self.sky_pipeline);
             rpass.set_bind_group(0, &self.sky_ground_bg, &[]);
             rpass.draw(0..3, 0..1);
 
-            // 2b. Sunlit Travertine Town Square Ground Plaza.
             rpass.set_pipeline(&self.ground_pipeline);
             rpass.set_bind_group(0, &self.sky_ground_bg, &[]);
             rpass.draw(0..6, 0..1);
         }
 
-        // 2c. 1-Draw-Call Instanced Soft Elliptical Sun/Contact Ground Shadows +
-        // 2d. K*3 Indirect 3D Skinned People + 2e. 1 Indirect Impostor Draw Call.
         if self.person_count > 0 {
             if pass_mask.shadows {
                 rpass.set_pipeline(&self.shadow_pipeline);
@@ -1592,13 +1896,16 @@ impl CrowdRenderer {
             }
 
             if pass_mask.skinned_3d {
-                rpass.set_pipeline(&self.skinned_pipeline);
                 rpass.set_bind_group(0, &self.skinned_pose_bg, &[]);
                 rpass.set_bind_group(1, &self.skinned_frame_bg, &[]);
                 rpass.set_vertex_buffer(0, self.vertex_buf.slice(..));
                 rpass.set_index_buffer(self.index_buf.slice(..), wgpu::IndexFormat::Uint32);
 
                 let stride_bytes = size_of::<DrawIndexedIndirectArgsGpu>() as u64;
+                let b_count = self.bucket_bind_groups.len() as u64;
+
+                // `M-OUT-1`: solid closed all-Skin indices (`[0..B]`) with hardware backface culling.
+                rpass.set_pipeline(&self.skinned_pipeline_cull_back);
                 for (bucket_idx, bucket_bg) in self.bucket_bind_groups.iter().enumerate() {
                     rpass.set_bind_group(2, bucket_bg, &[]);
                     rpass.draw_indexed_indirect(
@@ -1606,10 +1913,19 @@ impl CrowdRenderer {
                         (bucket_idx as u64) * stride_bytes,
                     );
                 }
+
+                // Double-sided ribbons (`[B..2B]`: Cloth + Eye + Hair + mixed) with `cull_mode: None`.
+                rpass.set_pipeline(&self.skinned_pipeline);
+                for (bucket_idx, bucket_bg) in self.bucket_bind_groups.iter().enumerate() {
+                    rpass.set_bind_group(2, bucket_bg, &[]);
+                    rpass.draw_indexed_indirect(
+                        &self.indirect_3d_buf,
+                        (b_count + bucket_idx as u64) * stride_bytes,
+                    );
+                }
             }
 
             if pass_mask.impostors {
-                // 2e. ALL ImpostorLod3 people in ONE single indirect GPU draw call in the same pass!
                 self.impostor_pipeline.encode_draw_indirect(
                     &mut rpass,
                     &self.impostor_frame_bg,
@@ -1824,7 +2140,8 @@ impl CrowdRenderer {
         drop(mapped);
         self.stats_readback_buf.unmap();
 
-        let draw_calls_3d = self.archetype_count * (CROWD_3D_TIERS as u32);
+        // Each (arch, tier) bucket submits 2 indirect draws (`M-OUT-1`: solid all-Skin + double-sided Ribbon).
+        let draw_calls_3d = self.archetype_count * (CROWD_3D_TIERS as u32) * 2;
         CrowdFrameStats {
             total_people: self.person_count,
             visible_people: raw.visible_people,
@@ -1890,11 +2207,23 @@ impl CrowdRenderer {
         self.mesh_bytes
     }
 
-    /// Total GPU bytes allocated for compacted 3D & impostor instance buffers.
+    /// Total GPU bytes allocated for compacted 3D, pending 3D, & impostor instance buffers.
     #[inline]
     #[must_use]
     pub fn instance_buffers_bytes(&self) -> u64 {
-        self.instances_3d_buf.size() + self.instances_impostor_buf.size()
+        self.instances_3d_buf.size() + self.pending_3d_buf.size() + self.instances_impostor_buf.size()
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn instances_3d_bytes(&self) -> u64 {
+        self.instances_3d_buf.size()
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn pending_3d_bytes(&self) -> u64 {
+        self.pending_3d_buf.size()
     }
 
     #[inline]
@@ -1929,8 +2258,7 @@ fn bgl_buf(
 fn create_population_buffers(
     device: &wgpu::Device,
     capacity: usize,
-    bucket_count: usize,
-) -> (wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, wgpu::Buffer) {
+) -> (wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, wgpu::Buffer) {
     let cap = capacity.max(1);
     let people_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("crowd_renderer_people_buf"),
@@ -1938,9 +2266,16 @@ fn create_population_buffers(
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    // `M8`: O(N) prefix-sum compacted 3D buffer — strictly 2 * cap regardless of archetype count K!
     let instances_3d_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("crowd_renderer_instances_3d_buf"),
-        size: (cap * bucket_count * size_of::<CrowdSkinnedInstanceGpu>()) as u64,
+        size: (cap * 2 * size_of::<CrowdSkinnedInstanceGpu>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
+    let pending_3d_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("crowd_renderer_pending_3d_buf"),
+        size: (cap * 2 * size_of::<Pending3dRefGpu>()) as u64,
         usage: wgpu::BufferUsages::STORAGE,
         mapped_at_creation: false,
     });
@@ -1959,6 +2294,7 @@ fn create_population_buffers(
     (
         people_buf,
         instances_3d_buf,
+        pending_3d_buf,
         instances_impostor_buf,
         instances_shadow_buf,
     )
@@ -1971,12 +2307,12 @@ fn create_cull_bind_group(
     frame_uniform_buf: &wgpu::Buffer,
     people_buf: &wgpu::Buffer,
     cloth_fold_buf: &wgpu::Buffer,
-    indirect_3d_buf: &wgpu::Buffer,
     indirect_quad_buf: &wgpu::Buffer,
-    instances_3d_buf: &wgpu::Buffer,
     instances_impostor_buf: &wgpu::Buffer,
-    stats_buf: &wgpu::Buffer,
     instances_shadow_buf: &wgpu::Buffer,
+    stats_buf: &wgpu::Buffer,
+    pending_3d_buf: &wgpu::Buffer,
+    bucket_counts_buf: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("crowd_cull_compact_bg"),
@@ -1996,27 +2332,70 @@ fn create_cull_bind_group(
             },
             wgpu::BindGroupEntry {
                 binding: 3,
-                resource: indirect_3d_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
                 resource: indirect_quad_buf.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
-                binding: 5,
-                resource: instances_3d_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 6,
+                binding: 4,
                 resource: instances_impostor_buf.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
-                binding: 7,
+                binding: 5,
+                resource: instances_shadow_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
                 resource: stats_buf.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
+                binding: 7,
+                resource: pending_3d_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
                 binding: 8,
-                resource: instances_shadow_buf.as_entire_binding(),
+                resource: bucket_counts_buf.as_entire_binding(),
+            },
+        ],
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_scatter_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    frame_uniform_buf: &wgpu::Buffer,
+    people_buf: &wgpu::Buffer,
+    pending_3d_buf: &wgpu::Buffer,
+    bucket_offsets_buf: &wgpu::Buffer,
+    instances_3d_buf: &wgpu::Buffer,
+    stats_buf: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("crowd_scatter_3d_bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame_uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: people_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: pending_3d_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: bucket_offsets_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: instances_3d_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: stats_buf.as_entire_binding(),
             },
         ],
     })
@@ -2055,6 +2434,7 @@ fn create_skinned_frame_bg(
     frame_uniform_buf: &wgpu::Buffer,
     lighting_uniform_buf: &wgpu::Buffer,
     instances_3d_buf: &wgpu::Buffer,
+    bucket_offsets_buf: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("crowd_skinned_frame_bg"),
@@ -2071,6 +2451,10 @@ fn create_skinned_frame_bg(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: instances_3d_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: bucket_offsets_buf.as_entire_binding(),
             },
         ],
     })
@@ -2208,17 +2592,28 @@ struct CrowdCullStatsAtomic {
     impostor_instances: atomic<u32>,
     crossfade_dual_people: atomic<u32>,
     swap_deferred_people: atomic<u32>,
+    pending_3d_count: atomic<u32>,
+    _pad0: atomic<u32>,
+    _pad1: atomic<u32>,
+    _pad2: atomic<u32>,
+};
+
+struct Pending3dRefGpu {
+    person_idx: u32,
+    bucket_and_slot: u32,
+    phase_bits: u32,
+    fade_fold_packed: u32,
 };
 
 @group(0) @binding(0) var<uniform> u_frame: CrowdFrameUniforms;
 @group(0) @binding(1) var<storage, read_write> b_people: array<CrowdPersonGpu>;
 @group(0) @binding(2) var<storage, read> b_cloth_folds: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read_write> b_indirect_3d: array<DrawIndexedIndirectArgsAtomic>;
-@group(0) @binding(4) var<storage, read_write> b_indirect_quads: array<DrawIndirectArgsAtomic>;
-@group(0) @binding(5) var<storage, read_write> b_instances_3d: array<CrowdSkinnedInstanceGpu>;
-@group(0) @binding(6) var<storage, read_write> b_instances_impostor: array<CrowdImpostorInstanceGpu>;
-@group(0) @binding(7) var<storage, read_write> b_stats: CrowdCullStatsAtomic;
-@group(0) @binding(8) var<storage, read_write> b_instances_shadow: array<CrowdShadowInstanceGpu>;
+@group(0) @binding(3) var<storage, read_write> b_indirect_quads: array<DrawIndirectArgsAtomic>;
+@group(0) @binding(4) var<storage, read_write> b_instances_impostor: array<CrowdImpostorInstanceGpu>;
+@group(0) @binding(5) var<storage, read_write> b_instances_shadow: array<CrowdShadowInstanceGpu>;
+@group(0) @binding(6) var<storage, read_write> b_stats: CrowdCullStatsAtomic;
+@group(0) @binding(7) var<storage, read_write> b_pending_3d: array<Pending3dRefGpu>;
+@group(0) @binding(8) var<storage, read_write> b_bucket_counts: array<atomic<u32>>;
 
 fn boundary_dist(rank: u32) -> f32 {
     if (rank == 0u) {
@@ -2332,7 +2727,7 @@ fn sample_cloth_fold(cycle: u32, phase: f32, fold_scale: f32) -> f32 {
 }
 
 fn emit_3d_instance(
-    person: CrowdPersonGpu,
+    person_idx: u32,
     arch_id: u32,
     tier: u32,
     phase: f32,
@@ -2341,27 +2736,18 @@ fn emit_3d_instance(
     cloth_fold_amp: f32,
 ) {
     let bucket = arch_id * 3u + tier;
-    let stride = u_frame.counts_mode.z;
-    let slot = atomicAdd(&b_indirect_3d[bucket].instance_count, 1u);
-    if (slot < stride) {
-        let dst = bucket * stride + slot;
-        let cycle_u = person.arch_cycle_tier_flags.y & 0x3FFFu;
-        let fade_mode_u = (u32(fade_mode + 0.5) & 0x3u) << 14u;
-        let fade_t_bits = (pack2x16float(vec2<f32>(0.0, fade_t)) >> 16u) & 0xFFFFu;
-        b_instances_3d[dst] = CrowdSkinnedInstanceGpu(
-            person.world_pos_yaw,
-            vec4<u32>(
-                pack2x16float(vec2<f32>(person.scale_phase_seed.x, person.scale_phase_seed.y)),
-                bitcast<u32>(phase),
-                cycle_u | fade_mode_u | (fade_t_bits << 16u),
-                pack2x16float(vec2<f32>(cloth_fold_amp, person.cloth_tint_pad.z)),
-            ),
-            vec4<u32>(
-                pack2x16float(vec2<f32>(person.skin_tint_fold.x, person.skin_tint_fold.y)),
-                pack2x16float(vec2<f32>(person.skin_tint_fold.z, person.hair_tint_speed.x)),
-                pack2x16float(vec2<f32>(person.hair_tint_speed.y, person.hair_tint_speed.z)),
-                pack2x16float(vec2<f32>(person.cloth_tint_pad.x, person.cloth_tint_pad.y)),
-            ),
+    if (bucket >= arrayLength(&b_bucket_counts)) {
+        return;
+    }
+    let pslot = atomicAdd(&b_stats.pending_3d_count, 1u);
+    if (pslot < arrayLength(&b_pending_3d)) {
+        let slot = atomicAdd(&b_bucket_counts[bucket], 1u);
+        let fade_mode_u = u32(fade_mode + 0.5) & 0x3u;
+        b_pending_3d[pslot] = Pending3dRefGpu(
+            person_idx,
+            (bucket & 0xFFu) | (fade_mode_u << 8u) | (slot << 10u),
+            bitcast<u32>(phase),
+            pack2x16float(vec2<f32>(fade_t, cloth_fold_amp)),
         );
         if (tier == 0u) {
             atomicAdd(&b_stats.hero_instances, 1u);
@@ -2427,6 +2813,7 @@ fn emit_shadow_instance(person: CrowdPersonGpu, raw_dist: f32) {
 }
 
 fn emit_solid_tier(
+    person_idx: u32,
     person: CrowdPersonGpu,
     arch_id: u32,
     tier: u32,
@@ -2434,14 +2821,14 @@ fn emit_solid_tier(
     cloth_fold_amp: f32,
 ) {
     if (tier < 3u) {
-        emit_3d_instance(person, arch_id, tier, phase, 0.0, 0.0, cloth_fold_amp);
+        emit_3d_instance(person_idx, arch_id, tier, phase, 0.0, 0.0, cloth_fold_amp);
     } else {
         emit_impostor_instance(person, arch_id, phase, 1.0, cloth_fold_amp);
     }
 }
 
 @compute @workgroup_size(64)
-fn cs_cull_and_compact(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn cs_cull_and_count(@builtin(global_invocation_id) gid: vec3<u32>) {
     let idx = gid.x;
     if (idx >= u_frame.counts_mode.x || idx >= arrayLength(&b_people)) {
         return;
@@ -2486,7 +2873,7 @@ fn cs_cull_and_compact(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // RenderMode::ReferenceFullHero (1u): emit every visible person at full HeroLod0.
     if (u_frame.counts_mode.w == 1u) {
-        emit_3d_instance(person, arch_id, 0u, phase, 0.0, 0.0, cloth_fold_amp);
+        emit_3d_instance(idx, arch_id, 0u, phase, 0.0, 0.0, cloth_fold_amp);
         return;
     }
 
@@ -2516,7 +2903,7 @@ fn cs_cull_and_compact(@builtin(global_invocation_id) gid: vec3<u32>) {
     // When a swap is deferred by SwapMaskContext, strictly hold ONLY `active_tier` at full opacity.
     let half_cf = max(u_frame.lod_thresholds.w * 0.5, 0.0);
     if (deferred || half_cf <= 1e-4) {
-        emit_solid_tier(person, arch_id, active_tier, phase, cloth_fold_amp);
+        emit_solid_tier(idx, person, arch_id, active_tier, phase, cloth_fold_amp);
         return;
     }
 
@@ -2534,50 +2921,228 @@ fn cs_cull_and_compact(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (active_tier == 0u) {
         if (in_b0) {
             let t = clamp((eff_dist - (b0 - h0)) / (2.0 * h0), 0.0, 1.0);
-            emit_3d_instance(person, arch_id, 0u, phase, t, 1.0, cloth_fold_amp);
-            emit_3d_instance(person, arch_id, 1u, phase, t, 2.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 0u, phase, t, 1.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 1u, phase, t, 2.0, cloth_fold_amp);
             atomicAdd(&b_stats.crossfade_dual_people, 1u);
         } else {
-            emit_3d_instance(person, arch_id, 0u, phase, 0.0, 0.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 0u, phase, 0.0, 0.0, cloth_fold_amp);
         }
     } else if (active_tier == 1u) {
         if (in_b0) {
             let t = clamp((eff_dist - (b0 - h0)) / (2.0 * h0), 0.0, 1.0);
-            emit_3d_instance(person, arch_id, 0u, phase, t, 1.0, cloth_fold_amp);
-            emit_3d_instance(person, arch_id, 1u, phase, t, 2.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 0u, phase, t, 1.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 1u, phase, t, 2.0, cloth_fold_amp);
             atomicAdd(&b_stats.crossfade_dual_people, 1u);
         } else if (in_b1) {
             let t = clamp((eff_dist - (b1 - h1)) / (2.0 * h1), 0.0, 1.0);
-            emit_3d_instance(person, arch_id, 1u, phase, t, 1.0, cloth_fold_amp);
-            emit_3d_instance(person, arch_id, 2u, phase, t, 2.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 1u, phase, t, 1.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 2u, phase, t, 2.0, cloth_fold_amp);
             atomicAdd(&b_stats.crossfade_dual_people, 1u);
         } else {
-            emit_3d_instance(person, arch_id, 1u, phase, 0.0, 0.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 1u, phase, 0.0, 0.0, cloth_fold_amp);
         }
     } else if (active_tier == 2u) {
         if (in_b1) {
             let t = clamp((eff_dist - (b1 - h1)) / (2.0 * h1), 0.0, 1.0);
-            emit_3d_instance(person, arch_id, 1u, phase, t, 1.0, cloth_fold_amp);
-            emit_3d_instance(person, arch_id, 2u, phase, t, 2.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 1u, phase, t, 1.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 2u, phase, t, 2.0, cloth_fold_amp);
             atomicAdd(&b_stats.crossfade_dual_people, 1u);
         } else if (in_b2) {
             let t = clamp((eff_dist - (b2 - h2)) / (2.0 * h2), 0.0, 1.0);
-            emit_3d_instance(person, arch_id, 2u, phase, t, 1.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 2u, phase, t, 1.0, cloth_fold_amp);
             emit_impostor_instance(person, arch_id, phase, t, cloth_fold_amp);
             atomicAdd(&b_stats.crossfade_dual_people, 1u);
         } else {
-            emit_3d_instance(person, arch_id, 2u, phase, 0.0, 0.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 2u, phase, 0.0, 0.0, cloth_fold_amp);
         }
     } else {
         if (in_b2) {
             let t = clamp((eff_dist - (b2 - h2)) / (2.0 * h2), 0.0, 1.0);
-            emit_3d_instance(person, arch_id, 2u, phase, t, 1.0, cloth_fold_amp);
+            emit_3d_instance(idx, arch_id, 2u, phase, t, 1.0, cloth_fold_amp);
             emit_impostor_instance(person, arch_id, phase, t, cloth_fold_amp);
             atomicAdd(&b_stats.crossfade_dual_people, 1u);
         } else {
             emit_impostor_instance(person, arch_id, phase, 1.0, cloth_fold_amp);
         }
     }
+}
+"#;
+
+/// `M8` single-workgroup exclusive prefix-sum shader: turns `K*3` atomic bucket counts into
+/// packed `bucket_offsets[0..B]`, populates both `DrawIndexedIndirectArgs` slices
+/// (`[0..B]` solid all-Skin | `[B..2B]` double-sided Cloth+Eye+Hair+mixed), and writes
+/// the indirect compute dispatch count for `cs_scatter_3d`.
+pub const CROWD_PREFIX_SUM_WGSL: &str = r#"
+struct CrowdFrameUniforms {
+    view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
+    frustum_planes: array<vec4<f32>, 6>,
+    cam_pos_fov_ratio: vec4<f32>,
+    lod_thresholds: vec4<f32>,
+    lod_hysteresis: vec4<f32>,
+    time_swap: vec4<f32>,
+    counts_mode: vec4<u32>,
+    pose_params: vec4<u32>,
+};
+
+struct DrawIndexedIndirectArgs {
+    index_count: u32,
+    instance_count: u32,
+    first_index: u32,
+    base_vertex: i32,
+    first_instance: u32,
+};
+
+struct CrowdCullStatsRead {
+    visible_people: u32,
+    culled_people: u32,
+    hero_instances: u32,
+    near_instances: u32,
+    crowd_instances: u32,
+    impostor_instances: u32,
+    crossfade_dual_people: u32,
+    swap_deferred_people: u32,
+    pending_3d_count: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+};
+
+@group(0) @binding(0) var<uniform> u_frame: CrowdFrameUniforms;
+@group(0) @binding(1) var<storage, read_write> b_bucket_counts: array<u32>;
+@group(0) @binding(2) var<storage, read_write> b_bucket_offsets: array<u32>;
+@group(0) @binding(3) var<storage, read_write> b_indirect_3d: array<DrawIndexedIndirectArgs>;
+@group(0) @binding(4) var<storage, read_write> b_dispatch_args: array<vec4<u32>>;
+@group(0) @binding(5) var<storage, read> b_stats: CrowdCullStatsRead;
+
+@compute @workgroup_size(1)
+fn cs_prefix_sum_buckets() {
+    let arch_count = max(u_frame.counts_mode.y, 1u);
+    let bucket_count = min(
+        arch_count * 3u,
+        min(arrayLength(&b_bucket_counts), arrayLength(&b_bucket_offsets)),
+    );
+    var running = 0u;
+    for (var b = 0u; b < bucket_count; b = b + 1u) {
+        let c = b_bucket_counts[b];
+        b_bucket_offsets[b] = running;
+        running = running + c;
+        b_indirect_3d[b].instance_count = c;
+        b_indirect_3d[bucket_count + b].instance_count = c;
+    }
+
+    let max_pending = u_frame.counts_mode.z * 2u;
+    let pending_clamped = min(b_stats.pending_3d_count, max_pending);
+    let scatter_wg = (pending_clamped + 63u) / 64u;
+    b_dispatch_args[0] = vec4<u32>(scatter_wg, 1u, 1u, 0u);
+}
+"#;
+
+/// `M8` indirect scatter shader: packs every visible/cross-fading 3D instance into `2 * N`
+/// tightly contiguous `48 B` slots (`O(N)` VRAM for any `K`).
+pub const CROWD_SCATTER_3D_WGSL: &str = r#"
+struct CrowdFrameUniforms {
+    view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
+    frustum_planes: array<vec4<f32>, 6>,
+    cam_pos_fov_ratio: vec4<f32>,
+    lod_thresholds: vec4<f32>,
+    lod_hysteresis: vec4<f32>,
+    time_swap: vec4<f32>,
+    counts_mode: vec4<u32>,
+    pose_params: vec4<u32>,
+};
+
+struct CrowdPersonGpu {
+    world_pos_yaw: vec4<f32>,
+    scale_phase_seed: vec4<f32>,
+    arch_cycle_tier_flags: vec4<u32>,
+    skin_tint_fold: vec4<f32>,
+    hair_tint_speed: vec4<f32>,
+    cloth_tint_pad: vec4<f32>,
+};
+
+struct Pending3dRefGpu {
+    person_idx: u32,
+    bucket_and_slot: u32,
+    phase_bits: u32,
+    fade_fold_packed: u32,
+};
+
+struct CrowdSkinnedInstanceGpu {
+    world_pos_yaw: vec4<f32>,
+    scale_phase_cycle_fade: vec4<u32>,
+    tints_packed: vec4<u32>,
+};
+
+struct CrowdCullStatsRead {
+    visible_people: u32,
+    culled_people: u32,
+    hero_instances: u32,
+    near_instances: u32,
+    crowd_instances: u32,
+    impostor_instances: u32,
+    crossfade_dual_people: u32,
+    swap_deferred_people: u32,
+    pending_3d_count: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+};
+
+@group(0) @binding(0) var<uniform> u_frame: CrowdFrameUniforms;
+@group(0) @binding(1) var<storage, read> b_people: array<CrowdPersonGpu>;
+@group(0) @binding(2) var<storage, read> b_pending_3d: array<Pending3dRefGpu>;
+@group(0) @binding(3) var<storage, read> b_bucket_offsets: array<u32>;
+@group(0) @binding(4) var<storage, read_write> b_instances_3d: array<CrowdSkinnedInstanceGpu>;
+@group(0) @binding(5) var<storage, read> b_stats: CrowdCullStatsRead;
+
+@compute @workgroup_size(64)
+fn cs_scatter_3d(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    let total_pending = min(b_stats.pending_3d_count, arrayLength(&b_pending_3d));
+    if (i >= total_pending) {
+        return;
+    }
+
+    let pref = b_pending_3d[i];
+    let bucket = pref.bucket_and_slot & 0xFFu;
+    let fade_mode_u = (pref.bucket_and_slot >> 8u) & 0x3u;
+    let slot = pref.bucket_and_slot >> 10u;
+
+    let arch_count = max(u_frame.counts_mode.y, 1u);
+    let bucket_count = arch_count * 3u;
+    if (bucket >= bucket_count) {
+        return;
+    }
+
+    let dst = b_bucket_offsets[bucket] + slot;
+    if (dst >= arrayLength(&b_instances_3d) || pref.person_idx >= arrayLength(&b_people)) {
+        return;
+    }
+
+    let person = b_people[pref.person_idx];
+    let ff = unpack2x16float(pref.fade_fold_packed);
+    let fade_t = ff.x;
+    let cloth_fold_amp = ff.y;
+    let cycle_u = person.arch_cycle_tier_flags.y & 0x3FFFu;
+    let fade_t_bits = (pack2x16float(vec2<f32>(0.0, fade_t)) >> 16u) & 0xFFFFu;
+
+    b_instances_3d[dst] = CrowdSkinnedInstanceGpu(
+        person.world_pos_yaw,
+        vec4<u32>(
+            pack2x16float(vec2<f32>(person.scale_phase_seed.x, person.scale_phase_seed.y)),
+            pref.phase_bits,
+            cycle_u | (fade_mode_u << 14u) | (fade_t_bits << 16u),
+            pack2x16float(vec2<f32>(cloth_fold_amp, person.cloth_tint_pad.z)),
+        ),
+        vec4<u32>(
+            pack2x16float(vec2<f32>(person.skin_tint_fold.x, person.skin_tint_fold.y)),
+            pack2x16float(vec2<f32>(person.skin_tint_fold.z, person.hair_tint_speed.x)),
+            pack2x16float(vec2<f32>(person.hair_tint_speed.y, person.hair_tint_speed.z)),
+            pack2x16float(vec2<f32>(person.cloth_tint_pad.x, person.cloth_tint_pad.y)),
+        ),
+    );
 }
 "#;
 
@@ -2620,17 +3185,65 @@ struct CrowdBucketUniform {
 @group(1) @binding(0) var<uniform> u_frame: CrowdFrameUniforms;
 @group(1) @binding(1) var<uniform> u_light: CrowdLightingUniforms;
 @group(1) @binding(2) var<storage, read> b_instances_3d: array<CrowdSkinnedInstanceGpu>;
+@group(1) @binding(3) var<storage, read> b_bucket_offsets: array<u32>;
 
 @group(2) @binding(0) var<uniform> u_bucket: CrowdBucketUniform;
 
 struct SkinnedVertexIn {
     @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) color: vec3<f32>,
-    @location(3) mat_kind: u32,
-    @location(4) joints: vec4<u32>,
-    @location(5) weights: vec4<f32>,
+    @location(1) normal_f16: vec4<f32>,
+    @location(2) color_mat: vec4<f32>,
+    @location(3) joints: vec4<u32>,
+    @location(4) weights: vec4<f32>,
 };
+
+fn srgb_to_linear_channel(c: f32) -> f32 {
+    if (c <= 0.04045) {
+        return c * (1.0 / 12.92);
+    }
+    return pow((c + 0.055) * (1.0 / 1.055), 2.4);
+}
+
+fn srgb_to_linear_rgb(srgb: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        srgb_to_linear_channel(srgb.x),
+        srgb_to_linear_channel(srgb.y),
+        srgb_to_linear_channel(srgb.z),
+    );
+}
+
+fn skin_bone_single(
+    pos: vec3<f32>,
+    nrm: vec3<f32>,
+    b_idx: u32,
+    base0: u32,
+    base1: u32,
+    ft: f32,
+    single_tap: bool,
+) -> mat2x3<f32> {
+    let m0 = b_pose_bones[base0 + b_idx];
+    var r0 = m0.row0;
+    var r1 = m0.row1;
+    var r2 = m0.row2;
+    if (!single_tap) {
+        let m1 = b_pose_bones[base1 + b_idx];
+        r0 = mix(r0, m1.row0, ft);
+        r1 = mix(r1, m1.row1, ft);
+        r2 = mix(r2, m1.row2, ft);
+    }
+    return mat2x3<f32>(
+        vec3<f32>(
+            dot(r0.xyz, pos) + r0.w,
+            dot(r1.xyz, pos) + r1.w,
+            dot(r2.xyz, pos) + r2.w,
+        ),
+        vec3<f32>(
+            dot(r0.xyz, nrm),
+            dot(r1.xyz, nrm),
+            dot(r2.xyz, nrm),
+        ),
+    );
+}
 
 struct SkinnedVertexOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -2669,7 +3282,7 @@ fn vs_skinned_3d(
     in: SkinnedVertexIn,
     @builtin(instance_index) iid: u32,
 ) -> SkinnedVertexOut {
-    let inst = b_instances_3d[u_bucket.base_offset + iid];
+    let inst = b_instances_3d[b_bucket_offsets[u_bucket.bucket_id] + iid];
 
     let hw = unpack2x16float(inst.scale_phase_cycle_fade.x);
     let gait_phase = bitcast<f32>(inst.scale_phase_cycle_fade.y);
@@ -2682,48 +3295,56 @@ fn vs_skinned_3d(
     let hair_gb = unpack2x16float(inst.tints_packed.z);
     let cloth_rg = unpack2x16float(inst.tints_packed.w);
 
+    let in_normal = in.normal_f16.xyz;
+    let in_mat_kind = min(u32(round(in.color_mat.a * 255.0)), 3u);
+    let in_color = srgb_to_linear_rgb(in.color_mat.rgb);
+
     let bone_count = max(u_frame.pose_params.x, 1u);
     let cycles = max(u_frame.pose_params.y, 1u);
     let fpc = max(u_frame.pose_params.z, 1u);
     let cycle = cycle_raw % cycles;
     let phase_scaled = fract(gait_phase) * f32(fpc);
-    let f0 = u32(floor(phase_scaled)) % fpc;
+    // M5: CrowdLod2 (26..52 m, tier pad0 == 2) snaps to nearest atlas frame, halving bone reads.
+    let is_coarse_tier = u_bucket.pad0 >= 2u;
+    let ft_raw = fract(phase_scaled);
+    let single_tap = is_coarse_tier || (ft_raw < 0.004) || (ft_raw > 0.996);
+    let f0 = select(
+        u32(floor(phase_scaled)) % fpc,
+        u32(floor(phase_scaled + 0.5)) % fpc,
+        single_tap,
+    );
     let f1 = (f0 + 1u) % fpc;
-    let ft = fract(phase_scaled);
     let base0 = (cycle * fpc + f0) * bone_count;
     let base1 = (cycle * fpc + f1) * bone_count;
     let max_bone = bone_count - 1u;
 
-    var pos_acc = vec3<f32>(0.0);
-    var nrm_acc = vec3<f32>(0.0);
+    var pos_acc: vec3<f32>;
+    var nrm_acc: vec3<f32>;
 
-    let j_arr = array<u32, 4>(in.joints.x, in.joints.y, in.joints.z, in.joints.w);
-    let w_arr = array<f32, 4>(in.weights.x, in.weights.y, in.weights.z, in.weights.w);
-
-    for (var k = 0u; k < 4u; k = k + 1u) {
-        let w = w_arr[k];
-        if (w <= 0.0) {
-            continue;
+    // M5: Unrolled rigid 1-bone fast path (covers ~70-80% of HeroLod0 tris: skull hair + eyes).
+    if (in.weights.x >= 0.996) {
+        let res = skin_bone_single(in.position, in_normal, min(in.joints.x, max_bone), base0, base1, ft_raw, single_tap);
+        pos_acc = res[0];
+        nrm_acc = res[1];
+    } else {
+        let r0 = skin_bone_single(in.position, in_normal, min(in.joints.x, max_bone), base0, base1, ft_raw, single_tap);
+        pos_acc = r0[0] * in.weights.x;
+        nrm_acc = r0[1] * in.weights.x;
+        if (in.weights.y > 0.0) {
+            let r1 = skin_bone_single(in.position, in_normal, min(in.joints.y, max_bone), base0, base1, ft_raw, single_tap);
+            pos_acc += r1[0] * in.weights.y;
+            nrm_acc += r1[1] * in.weights.y;
         }
-        let b_idx = min(j_arr[k], max_bone);
-        let m0 = b_pose_bones[base0 + b_idx];
-        let m1 = b_pose_bones[base1 + b_idx];
-        let r0 = mix(m0.row0, m1.row0, ft);
-        let r1 = mix(m0.row1, m1.row1, ft);
-        let r2 = mix(m0.row2, m1.row2, ft);
-
-        let p = vec3<f32>(
-            dot(r0.xyz, in.position) + r0.w,
-            dot(r1.xyz, in.position) + r1.w,
-            dot(r2.xyz, in.position) + r2.w,
-        );
-        let n = vec3<f32>(
-            dot(r0.xyz, in.normal),
-            dot(r1.xyz, in.normal),
-            dot(r2.xyz, in.normal),
-        );
-        pos_acc += p * w;
-        nrm_acc += n * w;
+        if (in.weights.z > 0.0) {
+            let r2 = skin_bone_single(in.position, in_normal, min(in.joints.z, max_bone), base0, base1, ft_raw, single_tap);
+            pos_acc += r2[0] * in.weights.z;
+            nrm_acc += r2[1] * in.weights.z;
+        }
+        if (in.weights.w > 0.0) {
+            let r3 = skin_bone_single(in.position, in_normal, min(in.joints.w, max_bone), base0, base1, ft_raw, single_tap);
+            pos_acc += r3[0] * in.weights.w;
+            nrm_acc += r3[1] * in.weights.w;
+        }
     }
 
     let height_scale = max(hw.x, 0.25);
@@ -2739,15 +3360,15 @@ fn vs_skinned_3d(
         nrm_acc.z / width_scale,
     );
     let n_len = length(scaled_nrm_raw);
-    let local_n = select(in.normal, scaled_nrm_raw / n_len, n_len > 1e-5);
+    let local_n = select(in_normal, scaled_nrm_raw / n_len, n_len > 1e-5);
 
     let yaw = inst.world_pos_yaw.w;
     let world_pos = rotate_y_3d(scaled_pos, yaw) + inst.world_pos_yaw.xyz;
     let world_n = rotate_y_3d(local_n, yaw);
 
     let tinted = tint_crowd_albedo_3d(
-        in.color,
-        in.mat_kind,
+        in_color,
+        in_mat_kind,
         vec3<f32>(skin_rg.x, skin_rg.y, skin_b_hair_r.x),
         vec3<f32>(skin_b_hair_r.y, hair_gb.x, hair_gb.y),
         vec3<f32>(cloth_rg.x, cloth_rg.y, fold_cloth_b.y),
@@ -2758,7 +3379,7 @@ fn vs_skinned_3d(
     out.world_pos = world_pos;
     out.world_n = world_n;
     out.albedo = tinted;
-    out.mat_kind = in.mat_kind;
+    out.mat_kind = in_mat_kind;
     out.fade_params = vec4<f32>(fade_t, fade_mode, fold_cloth_b.x, 0.0);
     return out;
 }
@@ -3080,6 +3701,13 @@ mod tests {
         renderer.set_layout(device, queue, &layout, &bank);
         assert_eq!(renderer.person_count(), 64);
         assert_eq!(renderer.gpu_buffer_realloc_count(), 0);
+        // G10: verify M-OUT-1 partition invariants and honest draw_calls_3d = 2*K*3.
+        for d in renderer.mesh_descs() {
+            assert_eq!(d.solid_index_count + d.ribbon_index_count, d.index_count);
+            assert_eq!(d.solid_index_count % 3, 0);
+            assert_eq!(d.ribbon_index_count % 3, 0);
+        }
+        assert_eq!(MAX_CROWD_ARCHETYPES * CROWD_3D_TIERS, 255);
 
         // Camera positioned so N=64 spans HeroLod0 + NearLod1 + CrowdLod2.
         let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 3.8, 22.0), 48.0, 640.0 / 360.0);
@@ -3149,6 +3777,8 @@ mod tests {
             ssim,
         );
 
+        assert_eq!(fast_stats.draw_calls_3d, 2 * (CROWD_3D_TIERS as u32) * 2);
+        assert_eq!(fast_stats.draw_calls_crowd_total, fast_stats.draw_calls_3d + 2);
         assert!(
             lum_delta_pct < 1.0,
             "N=64 brightness delta must be < 1.0%, got {lum_delta_pct:.3}%"

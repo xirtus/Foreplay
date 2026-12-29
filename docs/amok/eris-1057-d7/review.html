@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Eris #1057 Day-7 — Five Moonshot Prototypes Review</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; font:14px/1.5 system-ui,-apple-system,sans-serif; background:#020617; color:#e2e8f0; }
+  .wrap { max-width:1040px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { margin:0 0 6px; font-size:26px; letter-spacing:-.02em; }
+  .sub { color:#94a3b8; margin-bottom:22px; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin:20px 0; }
+  .card { background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:14px 16px; }
+  .k { color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:.08em; }
+  .v { font-size:22px; font-weight:700; margin-top:4px; }
+  .ok { color:#22c55e; } .kill { color:#ef4444; } .sky { color:#38bdf8; }
+  h2 { margin:28px 0 10px; font-size:18px; border-bottom:1px solid #1e293b; padding-bottom:6px; }
+  table { width:100%; border-collapse:collapse; background:#0f172a; border:1px solid #1e293b; border-radius:10px; overflow:hidden; }
+  th, td { text-align:left; padding:9px 11px; border-bottom:1px solid #1e293b; font-size:13px; }
+  th { color:#94a3b8; font-weight:600; background:#0b1220; }
+  tr:last-child td { border-bottom:none; }
+  code { background:#1e293b; padding:1px 5px; border-radius:4px; font-family:ui-monospace,monospace; font-size:12px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; }
+  .p-pass { background:#052e16; color:#4ade80; border:1px solid #166534; }
+  .p-kill { background:#450a0a; color:#fca5a5; border:1px solid #991b1b; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Eris #1057 Day-7 — Five Structural Moonshots</h1>
+  <div class="sub">Offline standalone review · <code>cargo run --release -p foreplay-eris --example city_moonshots</code> · Apple Silicon macOS (10 cores; Linux x86_64 4-core server gates final shipping) · 66/66 unit tests PASS · 0 unsafe · 0 new deps</div>
+
+  <div class="kpis">
+    <div class="card"><div class="k">Falsification Checks</div><div class="v ok">5 / 6 PASS</div></div>
+    <div class="card"><div class="k">10M People / Day (M4)</div><div class="v sky">21.79 ms</div></div>
+    <div class="card"><div class="k">Wake Reduction (M2)</div><div class="v ok">12.00×</div></div>
+    <div class="card"><div class="k">RumorRing Speedup (M3)</div><div class="v ok">12.46×</div></div>
+    <div class="card"><div class="k">SoA Feel 1.2M (M5)</div><div class="v ok">7.39×</div></div>
+  </div>
+
+  <h2>Speedup vs Kill Gates</h2>
+  <svg viewBox="0 0 820 356" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;background:#0f172a;border-radius:10px;border:1px solid #334155"><text x="16" y="20" fill="#94a3b8" font-size="12" font-family="ui-monospace,monospace">Measured Speedup vs Baseline (dashed amber = kill criterion gate)</text><text x="16" y="50" fill="#e2e8f0" font-size="13" font-family="ui-monospace,monospace">M1 Resident RAM</text><rect x="190" y="36" width="520" height="22" rx="4" fill="#1e293b"/><rect x="190" y="36" width="44" height="22" rx="4" fill="#ef4444"/><line x1="231" y1="32" x2="231" y2="62" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4,2"/><text x="242" y="51" fill="#ef4444" font-size="12" font-weight="700" font-family="ui-monospace,monospace">1.22x (KILL)</text><text x="16" y="94" fill="#e2e8f0" font-size="13" font-family="ui-monospace,monospace">M2 PhaseWheel</text><rect x="190" y="80" width="520" height="22" rx="4" fill="#1e293b"/><rect x="190" y="80" width="435" height="22" rx="4" fill="#22c55e"/><line x1="335" y1="76" x2="335" y2="106" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4,2"/><text x="633" y="95" fill="#22c55e" font-size="12" font-weight="700" font-family="ui-monospace,monospace">12.00x (PASS)</text><text x="16" y="138" fill="#e2e8f0" font-size="13" font-family="ui-monospace,monospace">M3 RumorRing</text><rect x="190" y="124" width="520" height="22" rx="4" fill="#1e293b"/><rect x="190" y="124" width="452" height="22" rx="4" fill="#22c55e"/><line x1="552" y1="120" x2="552" y2="150" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4,2"/><text x="650" y="139" fill="#22c55e" font-size="12" font-weight="700" font-family="ui-monospace,monospace">12.46x (PASS)</text><text x="16" y="182" fill="#e2e8f0" font-size="13" font-family="ui-monospace,monospace">M5 Feel SoA 120K</text><rect x="190" y="168" width="520" height="22" rx="4" fill="#1e293b"/><rect x="190" y="168" width="237" height="22" rx="4" fill="#22c55e"/><line x1="371" y1="164" x2="371" y2="194" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4,2"/><text x="435" y="183" fill="#22c55e" font-size="12" font-weight="700" font-family="ui-monospace,monospace">6.54x (PASS)</text><text x="16" y="226" fill="#e2e8f0" font-size="13" font-family="ui-monospace,monospace">M5 Feel SoA 1.2M</text><rect x="190" y="212" width="520" height="22" rx="4" fill="#1e293b"/><rect x="190" y="212" width="268" height="22" rx="4" fill="#22c55e"/><line x1="371" y1="208" x2="371" y2="238" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4,2"/><text x="466" y="227" fill="#22c55e" font-size="12" font-weight="700" font-family="ui-monospace,monospace">7.39x (PASS)</text><text x="16" y="270" fill="#e2e8f0" font-size="13" font-family="ui-monospace,monospace">M5 Meet CSR 120K</text><rect x="190" y="256" width="520" height="22" rx="4" fill="#1e293b"/><rect x="190" y="256" width="321" height="22" rx="4" fill="#22c55e"/><line x1="298" y1="252" x2="298" y2="282" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4,2"/><text x="519" y="271" fill="#22c55e" font-size="12" font-weight="700" font-family="ui-monospace,monospace">8.85x (PASS)</text><text x="16" y="314" fill="#e2e8f0" font-size="13" font-family="ui-monospace,monospace">M5 Meet CSR 1.2M</text><rect x="190" y="300" width="520" height="22" rx="4" fill="#1e293b"/><rect x="190" y="300" width="251" height="22" rx="4" fill="#22c55e"/><line x1="298" y1="296" x2="298" y2="326" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4,2"/><text x="449" y="315" fill="#22c55e" font-size="12" font-weight="700" font-family="ui-monospace,monospace">6.93x (PASS)</text></svg>
+
+  <h2>Two-Tier Causal LOD Scale Proof (1.2M &amp; 10M People)</h2>
+  <svg viewBox="0 0 820 170" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;background:#0f172a;border-radius:10px;border:1px solid #334155">
+  <text x="16" y="22" fill="#94a3b8" font-size="12" font-family="ui-monospace,monospace">M4 Two-Tier Causal LOD: ms/day vs Goal Budget (lower is better)</text>
+  <text x="16" y="64" fill="#e2e8f0" font-size="13" font-family="ui-monospace,monospace">1.2M Target (750ms)</text>
+  <rect x="210" y="48" width="540" height="20" rx="4" fill="#334155"/>
+  <rect x="210" y="48" width="8" height="20" rx="4" fill="#22c55e"/>
+  <line x1="480" y1="42" x2="480" y2="74" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4,2"/>
+  <text x="230" y="63" fill="#22c55e" font-size="12" font-weight="700" font-family="ui-monospace,monospace">23.22 ms/d (0.47 B/p) — PASS</text>
+  <text x="16" y="122" fill="#e2e8f0" font-size="13" font-family="ui-monospace,monospace">10M Target (1500ms)</text>
+  <rect x="210" y="106" width="540" height="20" rx="4" fill="#334155"/>
+  <rect x="210" y="106" width="7" height="20" rx="4" fill="#38bdf8"/>
+  <line x1="750" y1="100" x2="750" y2="132" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4,2"/>
+  <text x="229" y="121" fill="#38bdf8" font-size="12" font-weight="700" font-family="ui-monospace,monospace">21.79 ms/d (0.47 B/p) — PASS</text>
+  <text x="16" y="156" fill="#94a3b8" font-size="11" font-family="ui-monospace,monospace">hydrate_visit=11.57 ms · unvisit=0.14 ms · pop_err=0 · money_err=0 · deterministic=true</text>
+</svg>
+
+  <h2>Moonshot Ledger (Honest PASS / KILL)</h2>
+  <table>
+    <thead><tr><th>Slice</th><th>Module</th><th>Verdict</th><th>Measured Result (--release)</th><th>Gate &amp; Key Finding</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>M1</b></td><td><code>living/resident.rs</code></td>
+        <td><span class="pill p-kill">KILL</span></td>
+        <td>941.0 → 774.1 ms (<b>1.22×</b>), cold 446.7 B/p</td>
+        <td>Gate ≥1.15× + living/money match. Day-6 <code>ELZ1</code> already cut fold cost to ~12%; <code>pack.rs</code> float quantization + RNG reset caused <code>living_ok=false</code> (<code>money_ok=true</code>). Use as RAM substrate for M2/M3/M5, not drop-in fold swap.</td>
+      </tr>
+      <tr>
+        <td><b>M2</b></td><td><code>living/wheel.rs</code></td>
+        <td><span class="pill p-pass">PASS</span></td>
+        <td>1730.47 ms (31.41 w/p/d) → 144.17 ms (5.65 w/p/d), <b>12.00×</b></td>
+        <td>Gate ≤8 w/p/d, ≥4×, 0 missed. Exact 8-byte <code>RoutineTemplate8</code> + analytic need skipper + O(1) <code>PhaseWheel</code>: <b>0</b> missed crit, <b>0</b> missed disrupt.</td>
+      </tr>
+      <tr>
+        <td><b>M3</b></td><td><code>living/rumor.rs</code></td>
+        <td><span class="pill p-pass">PASS</span></td>
+        <td>2321.18 → 186.28 ms (<b>12.46×</b>), 2,104,531 → <b>0</b> event lookups</td>
+        <td>Gate ≥10× &amp; reach ≥0.85×. Reach <b>0.93×</b> (19.4% → 18.0%), Bloom skips 2,933,193. Kintsugi Q16 decay + strict salience lane lifted speedup 8.32× → 12.46× and top-K salience 0.125 → 0.188.</td>
+      </tr>
+      <tr>
+        <td><b>M4</b></td><td><code>living/lod.rs</code></td>
+        <td><span class="pill p-pass">PASS</span></td>
+        <td>1.2M: <b>23.22 ms/d</b> · 10M: <b>21.79 ms/d</b> (0.47 B/p)</td>
+        <td>Gate 1.2M ≤750 ms, 10M ≤1500 ms, exact i64 conservation. <b>pop_err=0</b>, <b>money_err=0</b>, det=true, hydrate=11.57 ms, unvisit=0.14 ms.</td>
+      </tr>
+      <tr>
+        <td><b>M5</b></td><td><code>living/batch.rs</code></td>
+        <td><span class="pill p-pass">PASS / PASS</span></td>
+        <td>120K: feel 0.263 ms (<b>6.54×</b>), meet 0.026 ms (<b>8.85×</b>)<br>1.2M: feel 2.539 ms (<b>7.39×</b>), meet 0.984 ms (<b>6.93×</b>)</td>
+        <td>Gate feel ≤5 ms, ≥5×, meet ≥3×, diff ≤1e-6. Kintsugi single-pass 64-citizen tile + SWAR wake pack + 8-wide MLP cooldown batching hit <b>mood_diff=0.00e+00</b> (bit-exact).</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Honest Deferred / Next Integration Wave</h2>
+  <ul>
+    <li>Wire winning primitives (<b>M2 <code>PhaseWheel</code></b>, <b>M3 <code>CityRumorBoard</code></b>, <b>M4 <code>TwoTierCity</code></b>, <b>M5 <code>CitizenFeelSoa</code> + <code>DirtyVenueCsr</code></b>) directly into live <code>World</code>/<code>City</code> behind deterministic 10-seed <code>&lt;= 2%</code> demographic parity tests.</li>
+    <li>Preserve <code>M1</code>'s lesson: add deterministic <code>rng</code> + unquantized hot state for live RAM quarters so <code>living_ok</code> stays exact before replacing daily <code>fold()</code>.</li>
+    <li>Verify final 4-core Linux <code>x86_64</code> throughput (host measurements above are 10-core Apple Silicon).</li>
+  </ul>
+</div>
+</body>
+</html>

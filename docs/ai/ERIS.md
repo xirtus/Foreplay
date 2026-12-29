@@ -72,3 +72,9 @@ what is wrong with them in words, and `World::embody` hands a person to a body.
 6. Orcas take a few too many whale calves and elephant seals. White sharks take no sea lions,
    because those feed over deep water only.
 7. More people in the hospital and in town: a nurse, visitors, friends. Then the showcase.
+
+## Footing and route memory
+
+[Spatial Instinct](SPATIAL_INSTINCT.md) connects local perception, slip
+history and track following to embodied walkers. The sparse memory lives
+outside packed Person records and does not consume the town's random stream.

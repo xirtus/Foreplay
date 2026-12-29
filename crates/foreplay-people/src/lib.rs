@@ -72,8 +72,10 @@ pub mod inner_body;
 pub mod inner_rig;
 pub mod cheeks;
 pub mod jiggle;
+pub mod dual_pack;
 #[cfg(feature = "gpu")]
 pub mod flesh_gpu;
+pub mod flesh_lod;
 #[cfg(feature = "gpu")]
 pub mod jiggle_gpu;
 pub mod jiggle_modal;
@@ -106,6 +108,7 @@ pub mod together;
 pub mod musician;
 pub mod playing;
 pub mod using;
+pub mod scan_bake;
 pub mod scan_cast;
 pub mod scan_face;
 pub mod scan_feature;

@@ -1,0 +1,28 @@
+{
+  "id": "frame-upload-arena",
+  "name": "Frame upload staging arena",
+  "category": "core",
+  "summary": "Zero-allocation multi-buffered linear staging arena that coalesces per-frame buffer and 256-byte-aligned texture row uploads into one contiguous COPY_BUFFER_ALIGNMENT-padded GPU copy.",
+  "status": "shipping",
+  "crate": "foreplay-core",
+  "paths": [
+    "crates/foreplay-core/src/frame_upload_arena.rs"
+  ],
+  "entry": [
+    "FrameUploadArena",
+    "ArenaAlloc",
+    "PaddedTextureAlloc"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "core",
+    "gpu",
+    "upload"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "Triple-buffered staging slice allocator inside foreplay-core with zero unsafe code."
+}

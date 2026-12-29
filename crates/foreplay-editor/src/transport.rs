@@ -44,7 +44,9 @@ pub fn render_top_bar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 app.open_or_switch_scene("NewScene", None);
                 ui.close();
             }
-            if ui.button("📁 Open Project / Scene...").clicked() {
+            if ui.button("📁 Open Game...").clicked() {
+                app.project_manager_state.active_tab =
+                    crate::modals::project_manager::ProjectManagerTab::Projects;
                 app.active_modal = Some(ActiveModal::ProjectManager);
                 ui.close();
             }

@@ -140,7 +140,7 @@ impl Circuit {
         let mut table: Table =
             serde_json::from_str(&read(root, "fixtures.json")?).map_err(|e| e.to_string())?;
         let relay: Relays =
-            serde_json::from_str(&read(root, "event-relays.json")?).map_err(|e| e.to_string())?;
+            crate::hyper::decode_gameplay_enums(read(root, "event-relays.json")?.as_bytes())?;
         if relay.schema != "foreplay.hyper_relays/1" {
             return Err("relay schema".into());
         }
@@ -562,6 +562,13 @@ impl PlayState {
 mod tests {
     use super::*;
     use crate::hyper::Project;
+
+    #[test]
+    fn mounted_decimal_relay() {
+        let op: Op = crate::hyper::decode_gameplay_enums(b"[0.50,1.0,1e-1]").unwrap();
+        assert!(matches!(op, Op::Color([0.5, 1.0, 0.1])));
+    }
+
     fn scene(name: &str) -> PlayState {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../port_mounts/port-archives/hyper-gamedev-suite");

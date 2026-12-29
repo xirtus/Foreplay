@@ -437,6 +437,7 @@ pub(crate) fn verify(directory: Option<&Path>) -> Result<(), String> {
         }
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+        crate::showcase_draw::report_adapter(&gpu);
         let device = gpu.device().ok_or("no GPU available for trial gallery")?;
         let queue = gpu.queue().ok_or("no GPU queue")?;
         let format = wgpu::TextureFormat::Rgba8Unorm;

@@ -41,7 +41,26 @@ fn lamps(p: vec3f, n: vec3f, wrap: f32) -> vec3f {
 }
 fn fogged(c: vec3f, p: vec3f) -> vec3f {
     let d = p - g.cam.xyz; let l = length(d); let f = 1. - exp(-l * g.sun_c.w * (1. + .6 * exp(-max(p.y, 0.) * .3)));
-    return mix(c, mix(g.fog_c.rgb, sky_color(d / l), .55), clamp(f, 0., 1.));
+    var lit = c;
+    // Attenuate only the submerged segment of the ray. Surface normals use
+    // world-space flow so the crests agree on terrain, clothes and skin.
+    if (g.tex.y > .5 && p.y < g.tex.x && g.cam.y > g.tex.x) {
+        let eye = -d / l;
+        let depth = (g.tex.x - p.y) / max(.001, eye.y);
+        let xz = p.xz + eye.xz * depth;
+        let t = g.cam.w;
+        let flow = vnd(vec3f(xz * vec2f(2.1, 4.6), t * .42));
+        let fine = vnd(vec3f(xz * vec2f(7.1, 12.8) + flow.yz * .3, t));
+        let slope = flow.yz * .052 + fine.yz * .028;
+        let n = normalize(vec3f(slope.x, 1., slope.y));
+        let reflected = reflect(-eye,n);
+        let fresnel = .02 + .98 * pow(1. - clamp(dot(n,eye),0.,1.),5.);
+        let scatter = g.sky_c.rgb * vec3f(.13,.47,.43) + g.sun_c.rgb * .009;
+        let through = mix(scatter, c, exp(-depth * vec3f(2.3,1.17,.84)));
+        let glint = pow(max(dot(reflected,g.sun.xyz),0.),240.);
+        lit = mix(through, sky_color(reflected), fresnel) + g.sun_c.rgb * glint * .26;
+    }
+    return mix(lit, mix(g.fog_c.rgb, sky_color(d / l), .55), clamp(f, 0., 1.));
 }
 // dens: 0 fresh powder .. 1 ice. thin: 0 solid .. 1 translucent crumb. ao: how much sky it sees.
 var<private> soak: f32 = 0.; // water in the snow being shaded, 0..1; set before shade_snow

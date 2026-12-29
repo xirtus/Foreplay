@@ -566,6 +566,8 @@ impl IslandGame {
 
     pub fn use_persona_people(&mut self) {
         self.hero.use_person(super::people::PLAYER);
+        // Give the player the first fitting slot before the crowd queues.
+        self.hero.finish_startup_body();
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }
@@ -2116,7 +2118,8 @@ impl Game for IslandGame {
             let e = self.alive.weather.env();
             let a = &self.avatar;
             let depth = world.water_at(a.pos + Vec3::Y * 0.3, t).map_or(0.0, |w| w.height - a.pos.y);
-            self.hero.around = super::skin::outdoors(e.rain, e.night, e.wind.length(), (depth / 1.6).clamp(0.0, 1.0));
+            let air = super::weather::wind_at(e.wind, a.pos, t, super::weather::canopy(lay, a.pos));
+            self.hero.around = super::skin::outdoors(e.rain, e.night, air.length(), (depth / 1.6).clamp(0.0, 1.0));
         }
         self.hero.rider = self.skate.as_ref().filter(|_| self.driving.is_none()).and_then(|s| s.rider(a));
         self.hero.bike = self.driving.and_then(|i| {
@@ -2372,7 +2375,7 @@ impl Game for IslandGame {
         draws.extend(car_draws);
         textured.extend(car_tex);
         if let Some(tr) = &self.train {
-            let w = self.alive.weather.env().wind;
+            let w = super::weather::wind_at(self.alive.weather.wind(), eye, t, super::weather::canopy(lay, eye));
             tr.draws(eye, a, Vec3::new(w.x, 0.0, w.y) * 0.5, self.stats.is_none(), &mut textured);
         }
         self.rpg.set_camera(eye);
@@ -2388,7 +2391,8 @@ impl Game for IslandGame {
             d.wet = d.wet.max(rain_wet);
         }
         self.causal.set_camera(eye);
-        self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
+        let base = self.alive.weather.wind();
+        self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(base.x, 0.0, base.y));
         let (mut screen, hud, numbers) = self.hud(t);
         if !self.in_dialogue && self.driving.is_none() && let Some(them) = self.alive.crowd.as_ref().and_then(|c| c.read(eye, target - eye)) {
             screen.somebody(&them.0, &them.1, &them.2);
@@ -2492,7 +2496,9 @@ mod tests {
 
     fn scene() -> Arc<Scene> {
         static S: OnceLock<Arc<Scene>> = OnceLock::new();
-        S.get_or_init(|| Arc::new(Scene::build())).clone()
+        // These tests walk the authored plaza kerbs and join the sports
+        // pitches of Fernbank. The TerrainForge trail map has different sites.
+        S.get_or_init(|| Arc::new(Scene::build_level("fernbank-island"))).clone()
     }
 
     fn run(g: &mut IslandGame, secs: f32, input: PlayInput, t: &mut f32) {

@@ -1142,10 +1142,10 @@ fn above_ground(m: &Mesh, low: impl Fn(f32, f32) -> f32) -> Vec<u32> {
 
 fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
     let verts: &[Vertex] = if m.vertices.is_empty() { &[Vertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], color: [0.0; 4], mat: 0, aux: 0.0, wind: 0.0, ao: 0.0 }] } else { &m.vertices };
-    let idx: Vec<u32> = if m.indices.is_empty() { vec![0, 0, 0] } else { m.indices.clone() };
+    let idx: &[u32] = if m.indices.is_empty() { &[0, 0, 0] } else { &m.indices };
     GpuMesh {
         vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(verts), usage: wgpu::BufferUsages::VERTEX }),
-        ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX }),
+        ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(idx), usage: wgpu::BufferUsages::INDEX }),
         count: if m.indices.is_empty() { 0 } else { m.indices.len() as u32 },
         cutout: m.vertices.iter().any(|v| CUTOUT_MATS.contains(&v.mat)),
         leaves: m.vertices.iter().any(|v| v.mat == mat::LEAF),
@@ -1291,6 +1291,10 @@ fn atlas_mips(img: &image::RgbaImage) -> Vec<image::RgbaImage> {
 
 impl Renderer {
     pub fn new(scene: &Scene) -> Result<Self, String> {
+        Self::new_with_graphics(scene, Default::default())
+    }
+
+    pub(crate) fn new_with_graphics(scene: &Scene, graphics: crate::settings::GraphicsSettings) -> Result<Self, String> {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -1301,13 +1305,18 @@ impl Renderer {
         .map_err(|e| format!("adapter: {e:?}"))?;
         eprintln!("[render] adapter: {:?}", adapter.get_info().name);
         let (device, queue) = Self::request_device(&adapter)?;
-        Self::try_with_device(device, queue, scene)
+        Self::try_with_device(device, queue, scene, graphics)
     }
 
     /// Open a device on `adapter` with the limits the island needs (large
     /// buffers for the vegetation sets, big texture arrays). The window app
     /// uses this with a surface-compatible adapter.
     pub fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String> {
+        let info = adapter.get_info();
+        eprintln!("{}", serde_json::json!({
+            "schema": "foreplay.player.adapter/1", "adapter": info.name,
+            "backend": format!("{:?}", info.backend), "deviceType": format!("{:?}", info.device_type),
+        }));
         let mut limits = wgpu::Limits::default();
         // the sea reads the scene, the ocean and the curl's table, light and foam
         limits.max_sampled_textures_per_shader_stage = 20;
@@ -1353,10 +1362,10 @@ impl Renderer {
     }
 
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue, scene: &Scene) -> Self {
-        Self::try_with_device(device, queue, scene).expect("showcase renderer material resources")
+        Self::try_with_device(device, queue, scene, Default::default()).expect("showcase renderer material resources")
     }
 
-    pub(crate) fn try_with_device(device: wgpu::Device, queue: wgpu::Queue, scene: &Scene) -> Result<Self, String> {
+    pub(crate) fn try_with_device(device: wgpu::Device, queue: wgpu::Queue, scene: &Scene, graphics: crate::settings::GraphicsSettings) -> Result<Self, String> {
         let lay = &scene.layout;
         crate::load_log::note("[render] device open");
         // ---- textures
@@ -1931,13 +1940,15 @@ impl Renderer {
         let deform = foreplay_render::mst_ground_system::GroundDeformField::new(&device, &queue, [-DEFORM_SIZE * 0.5, -DEFORM_SIZE * 0.5], [DEFORM_SIZE, DEFORM_SIZE]);
         let mut final_pipes = HashMap::new();
         final_pipes.insert(OUT, p_final);
-        Ok(Self {
+        let mut renderer = Self {
             falls_fx,
             clear_drops: None,
             thread_falls: None,
             tryst_spray: None,
             tryst_floor: None,
-            graphics: crate::settings::GraphicsSettings::default(),
+            // GPU resources start with the grass field's own ferns. The
+            // requested floor still has to be built, even for default settings.
+            graphics: crate::settings::GraphicsSettings { floor: crate::settings::Floor::Simple, ..Default::default() },
             tryst_ground,
             tryst_common: shader_src("common", lay),
             falls_live: None,
@@ -2067,7 +2078,14 @@ impl Renderer {
             domes: [d0.extend(0.0).to_array(), d1.extend(0.0).to_array()],
             device,
             queue,
-        })
+        };
+        renderer.set_graphics(graphics);
+        eprintln!("{}", serde_json::json!({
+            "schema": "foreplay.island.graphics/1", "graphics": renderer.graphics(),
+            "tessera": renderer.tryst_floor.is_some(), "grass": renderer.grass.is_some(),
+            "neptune_falls": renderer.falls_fx.is_some() && graphics.falls.neptune(),
+        }));
+        Ok(renderer)
     }
 
     fn tex2d(&self, label: &str, w: u32, h: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture {
@@ -2126,7 +2144,7 @@ impl Renderer {
                 drops.get_mut().look.drops = crate::tryst::clear_drop_count(want.spray);
             }
         }
-        if want.floor == Floor::Full && self.tryst_floor.is_none() {
+        if want.floor == Floor::Full && self.grass.is_some() && self.tryst_floor.is_none() {
             match crate::tryst_floor::TrystFloor::new(&self.device, &self.queue, &self.bgl, &self.tryst_common) {
                 Ok(f) => self.tryst_floor = Some(std::cell::RefCell::new(f)),
                 Err(e) => eprintln!("[render] Tryst forest floor unavailable ({e})"),
@@ -3417,6 +3435,7 @@ impl Renderer {
         }
 
         if let Some(gr) = &this.grass {
+            // Grass samples the field at each blade root, not at the eye.
             let wind = Vec3::new(env.wind.x, 0.0, env.wind.y);
             let key = (env.sun_color * (env.sun_intensity / 5.2)).to_array();
             gr.gpu.update_frame_uniforms(&this.queue, vp, view.eye, wind, view.time, sun, key, 0.3 * env.ambient, false);
@@ -3841,10 +3860,10 @@ impl Renderer {
         if prof {
             eprintln!("[play] encode: ocean+sea {:?}, culling {:?}, falls {}, total {:?}", t_ocean, t_cull - t_ocean, falls_near, tp.elapsed());
         }
+        self.last_tris = tris;
         if live {
             self.falls_live = falls_keep;
             self.inst_buf = Some(inst_buf);
-            self.last_tris = tris;
             self.last_instances = drawn;
             let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
             let total = tp.elapsed();
@@ -4294,6 +4313,18 @@ fn tex_mips(img: &image::RgbaImage, srgb: bool) -> Vec<image::RgbaImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "cooks the island caves to generate the actual scene shader, takes minutes"]
+    fn spatial_wind_scene_shader_validates() {
+        let src = shader_src("scene", &crate::layout::Layout::new());
+        let module = wgpu::naga::front::wgsl::parse_str(&src)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        ).validate(&module).expect("valid wind, grass and garment shaders");
+    }
 
     fn quad(at: f32, up: Vec3, wind: f32) -> Mesh {
         let mut m = Mesh::new();
