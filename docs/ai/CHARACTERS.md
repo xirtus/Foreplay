@@ -56,6 +56,12 @@ procedural mesh workers only run for launches using those models.
 `FP_WAIT_MODELS` still waits for the selected cast. Runtime wardrobe changes
 continue through [the existing clothing worker](../../crates/foreplay-showcase/src/play/wardrobe.rs).
 
+During a live cast change, [the hero](../../crates/foreplay-showcase/src/play/hero.rs)
+keeps the current animation until the requested actor arrives. Cached motion
+waits for the new skeleton. If the fitting fails, the current actor receives
+the queued motion. Run `startup_hero_binds_cached_motion` and
+`the_player_posed_aside_is_one_picture_late` when changing this handoff.
+
 The native `foreplay.island.hero/1` record distinguishes elapsed worker time
 (`ready_ms`) from the time the game actually waited (`wait_ms`). These times
 can overlap. On a fresh cache expect `outfit_cache` to be `cooked`, then
