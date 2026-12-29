@@ -38,6 +38,12 @@ const ELZ1_TAIL: usize = 8;
 /// >450× a normal quarter) to block expansion bombs.
 const MAX_ELZ1_DECODED_BYTES: usize = 64 * 1024 * 1024;
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FoldScratch {
+    plain: Vec<u8>,
+    enc: Vec<u8>,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FoldTimes {
     pub pack_ns: u64,
@@ -150,16 +156,22 @@ fn elz1_read_len(
     }
 }
 
-/// Fast pure-Rust LZ match/literal block encoder. Returns `None` if input exceeds
-/// [`MAX_ELZ1_DECODED_BYTES`], does not fit in a 32-bit length header, or does
-/// not shrink vs raw framing.
-fn elz1_encode(src: &[u8]) -> Option<Vec<u8>> {
+/// Fast pure-Rust LZ match/literal block encoder writing into reusable `out`.
+/// Returns `false` if input exceeds [`MAX_ELZ1_DECODED_BYTES`], does not fit in
+/// a 32-bit length header, or does not shrink vs raw framing.
+fn elz1_encode_into(src: &[u8], out: &mut Vec<u8>) -> bool {
+    out.clear();
     if src.len() > MAX_ELZ1_DECODED_BYTES {
-        return None;
+        return false;
     }
-    let raw_len = u32::try_from(src.len()).ok()?;
-    let max_out = src.len().checked_add(MAGIC_RAW.len())?;
-    let mut out = Vec::with_capacity(src.len().saturating_add(8));
+    let Ok(raw_len) = u32::try_from(src.len()) else {
+        return false;
+    };
+    let Some(max_out) = src.len().checked_add(MAGIC_RAW.len()) else {
+        return false;
+    };
+    let need = src.len().saturating_add(8);
+    out.reserve(need);
     out.extend_from_slice(MAGIC_ELZ1);
     out.extend_from_slice(&raw_len.to_le_bytes());
 
@@ -185,16 +197,16 @@ fn elz1_encode(src: &[u8]) -> Option<Vec<u8>> {
                 let mat_code = (mlen - ELZ1_MIN_MATCH).min(15) as u8;
                 out.push((lit_code << 4) | mat_code);
                 if lit_code == 15 {
-                    elz1_write_len(&mut out, lit_len - 15);
+                    elz1_write_len(out, lit_len - 15);
                 }
                 out.extend_from_slice(&src[anchor..ip]);
                 out.extend_from_slice(&(offset as u16).to_le_bytes());
                 if mat_code == 15 {
-                    elz1_write_len(&mut out, mlen - ELZ1_MIN_MATCH - 15);
+                    elz1_write_len(out, mlen - ELZ1_MIN_MATCH - 15);
                 }
 
                 if out.len() >= max_out {
-                    return None;
+                    return false;
                 }
 
                 ip += mlen;
@@ -215,16 +227,24 @@ fn elz1_encode(src: &[u8]) -> Option<Vec<u8>> {
         let lit_code = lit_len.min(15) as u8;
         out.push(lit_code << 4);
         if lit_code == 15 {
-            elz1_write_len(&mut out, lit_len - 15);
+            elz1_write_len(out, lit_len - 15);
         }
         out.extend_from_slice(&src[anchor..]);
     }
 
-    (out.len() < max_out).then_some(out)
+    out.len() < max_out
 }
 
-/// Bounds-checked pure-Rust decoder for `ELZ1` blocks. Never panics on corrupt input.
-fn elz1_decode(src: &[u8]) -> Result<Vec<u8>, &'static str> {
+#[cfg(test)]
+fn elz1_encode(src: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    elz1_encode_into(src, &mut out).then_some(out)
+}
+
+/// Bounds-checked pure-Rust decoder for `ELZ1` blocks writing into reusable `out`.
+/// Never panics on corrupt input.
+fn elz1_decode_into(src: &[u8], out: &mut Vec<u8>) -> Result<(), &'static str> {
+    out.clear();
     if src.len() < 8 || &src[..4] != MAGIC_ELZ1 {
         return Err("invalid ELZ1 header");
     }
@@ -233,7 +253,7 @@ fn elz1_decode(src: &[u8]) -> Result<Vec<u8>, &'static str> {
         return Err("ELZ1 output exceeds safety cap");
     }
     let cap = expected.min(src.len().saturating_mul(16).max(64));
-    let mut out = Vec::with_capacity(cap);
+    out.reserve(cap);
     let mut at = 8usize;
 
     while at < src.len() {
@@ -277,10 +297,17 @@ fn elz1_decode(src: &[u8]) -> Result<Vec<u8>, &'static str> {
         let start = out.len() - offset;
         if offset >= match_len {
             out.extend_from_within(start..start + match_len);
+        } else if offset == 1 {
+            let b = out[start];
+            out.resize(out.len() + match_len, b);
         } else {
-            for i in 0..match_len {
-                let b = out[start + i];
-                out.push(b);
+            let mut rem = match_len;
+            let mut cur = offset;
+            while rem > 0 {
+                let take = rem.min(cur);
+                out.extend_from_within(start..start + take);
+                rem -= take;
+                cur += take;
             }
         }
     }
@@ -288,13 +315,28 @@ fn elz1_decode(src: &[u8]) -> Result<Vec<u8>, &'static str> {
     if out.len() != expected {
         return Err("ELZ1 output length mismatch");
     }
+    Ok(())
+}
+
+#[cfg(test)]
+fn elz1_decode(src: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let mut out = Vec::new();
+    elz1_decode_into(src, &mut out)?;
     Ok(out)
 }
 
-fn wrap_raw(plain: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(MAGIC_RAW.len() + plain.len());
+fn wrap_raw_into(plain: &[u8], out: &mut Vec<u8>) {
+    out.clear();
+    let need = MAGIC_RAW.len() + plain.len();
+    out.reserve(need);
     out.extend_from_slice(MAGIC_RAW);
     out.extend_from_slice(plain);
+}
+
+#[cfg(test)]
+fn wrap_raw(plain: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    wrap_raw_into(plain, &mut out);
     out
 }
 
@@ -503,6 +545,50 @@ fn parse_plain_bytes<'a>(plain: Cow<'a, [u8]>) -> Result<ParsedPlain<'a>, &'stat
 /// the happy path. If a frame prefixed with `ERW1` or `ELZ1` fails validation,
 /// it falls through cleanly to legacy raw-deflate inflation so magic collisions
 /// cannot break old streams.
+fn decode_folded_with<'a>(
+    folded: &'a [u8],
+    profile: bool,
+    plain_buf: &'a mut Vec<u8>,
+) -> Result<(ParsedPlain<'a>, u64, u64), &'static str> {
+    if let Some(raw) = folded.strip_prefix(MAGIC_RAW) {
+        let t_post = profile.then(Instant::now);
+        if raw.starts_with(PLAIN_MAGIC_V2)
+            && let Ok((meta, beings, book)) = parse_v2_ranges(raw)
+        {
+            let post_ns = t_post.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            return Ok((
+                ParsedPlain::V2 {
+                    plain: Cow::Borrowed(raw),
+                    meta,
+                    beings,
+                    book,
+                },
+                0,
+                post_ns,
+            ));
+        }
+    } else if folded.starts_with(MAGIC_ELZ1) {
+        let t_inf = profile.then(Instant::now);
+        if elz1_decode_into(folded, plain_buf).is_ok() {
+            let inf_ns = t_inf.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let t_post = profile.then(Instant::now);
+            if let Ok(parsed) = parse_plain_bytes(Cow::Borrowed(plain_buf.as_slice())) {
+                let post_ns = t_post.map_or(0, |t| t.elapsed().as_nanos() as u64);
+                return Ok((parsed, inf_ns, post_ns));
+            }
+        }
+    }
+
+    let t_inf = profile.then(Instant::now);
+    let plain = inflate_legacy(folded)?;
+    let inf_ns = t_inf.map_or(0, |t| t.elapsed().as_nanos() as u64);
+    let t_post = profile.then(Instant::now);
+    let parsed = parse_plain_bytes(Cow::Owned(plain))?;
+    let post_ns = t_post.map_or(0, |t| t.elapsed().as_nanos() as u64);
+    Ok((parsed, inf_ns, post_ns))
+}
+
+#[cfg(test)]
 fn decode_folded<'a>(
     folded: &'a [u8],
     profile: bool,
@@ -551,7 +637,17 @@ impl World {
         self.fold_profiled(false).0
     }
 
-    pub(crate) fn fold_profiled(mut self, profile: bool) -> (Vec<u8>, FoldTimes) {
+    pub(crate) fn fold_profiled(self, profile: bool) -> (Vec<u8>, FoldTimes) {
+        let mut scratch = FoldScratch::default();
+        let (folded, _land, times) = self.fold_profiled_with(profile, &mut scratch);
+        (folded.into_vec(), times)
+    }
+
+    pub(crate) fn fold_profiled_with(
+        mut self,
+        profile: bool,
+        scratch: &mut FoldScratch,
+    ) -> (Box<[u8]>, Land, FoldTimes) {
         let mut times = FoldTimes::default();
         self.watch(None);
         let mut alarms: Vec<(Time, Id)> = self
@@ -629,7 +725,7 @@ impl World {
         }
         let events = u32::try_from(self.book.events.len()).expect("event count fits in u32");
 
-        // Pack beings and chronicle directly into one contiguous buffer (zero double copy).
+        // Pack beings and chronicle directly into reusable contiguous buffer.
         let est = PLAIN_HDR_LEN
             + 4096
             + self.people.len().saturating_mul(500)
@@ -639,7 +735,9 @@ impl World {
                 .saturating_sub(self.people.len())
                 .saturating_mul(32)
             + self.book.events.known().saturating_mul(12);
-        let mut plain = Vec::with_capacity(est);
+        let mut plain = std::mem::take(&mut scratch.plain);
+        plain.clear();
+        plain.reserve(est);
         plain.extend_from_slice(&[0u8; PLAIN_HDR_LEN]);
 
         let t_pack = profile.then(Instant::now);
@@ -706,17 +804,26 @@ impl World {
         }
 
         let t_def = profile.then(Instant::now);
-        let folded = match fold_mode() {
-            FoldMode::Raw => wrap_raw(&plain),
-            FoldMode::Lz => elz1_encode(&plain).unwrap_or_else(|| wrap_raw(&plain)),
-            FoldMode::Deflate(level) => miniz_oxide::deflate::compress_to_vec(&plain, level),
+        let folded: Box<[u8]> = match fold_mode() {
+            FoldMode::Raw => {
+                wrap_raw_into(&plain, &mut scratch.enc);
+                Box::from(scratch.enc.as_slice())
+            }
+            FoldMode::Lz => {
+                if !elz1_encode_into(&plain, &mut scratch.enc) {
+                    wrap_raw_into(&plain, &mut scratch.enc);
+                }
+                Box::from(scratch.enc.as_slice())
+            }
+            FoldMode::Deflate(level) => miniz_oxide::deflate::compress_to_vec(&plain, level).into(),
         };
         if let Some(t) = t_def {
             times.deflate_ns = t.elapsed().as_nanos() as u64;
             times.plain_bytes = plain.len() as u64;
             times.folded_bytes = folded.len() as u64;
         }
-        (folded, times)
+        scratch.plain = plain;
+        (folded, self.land, times)
     }
 
     /// Opens what [`World::fold`] wrote, on the same land.
@@ -725,8 +832,19 @@ impl World {
     }
 
     pub(crate) fn unfold_profiled(land: Land, folded: &[u8], profile: bool) -> (Self, UnfoldTimes) {
+        let mut scratch = FoldScratch::default();
+        Self::unfold_profiled_with(land, folded, profile, &mut scratch)
+    }
+
+    pub(crate) fn unfold_profiled_with(
+        land: Land,
+        folded: &[u8],
+        profile: bool,
+        scratch: &mut FoldScratch,
+    ) -> (Self, UnfoldTimes) {
         let mut times = UnfoldTimes::default();
-        let (parsed, inflate_ns, postcard_ns) = decode_folded(folded, profile).expect("a folded world");
+        let (parsed, inflate_ns, postcard_ns) =
+            decode_folded_with(folded, profile, &mut scratch.plain).expect("a folded world");
         times.inflate_ns = inflate_ns;
         times.postcard_ns = postcard_ns;
         let plain_hold;
