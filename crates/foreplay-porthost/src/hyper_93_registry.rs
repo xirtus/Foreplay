@@ -2066,15 +2066,14 @@ mod tests {
             t.push_frame(f);
             t
         };
-        let mut expected = BTreeMap::new();
-        let mut actual = BTreeMap::new();
+        let mut expected: BTreeMap<String, Result<OracleTrace, String>> = BTreeMap::new();
+        let mut actual: BTreeMap<String, Result<OracleTrace, String>> = BTreeMap::new();
         for sid in ["sheet_9_attachment_system", "sheet_fps_attachments"] {
             let t = make_trace(sid);
-            expected.insert(sid.to_string(), t.clone());
-            actual.insert(sid.to_string(), t);
+            expected.insert(sid.to_string(), Ok(t.clone()));
+            actual.insert(sid.to_string(), Ok(t));
         }
-        let report =
-            compare_trace_maps(&expected, &actual, BatchDiffTolerance::EXACT).expect("compare");
+        let report = compare_trace_maps(&expected, &actual, BatchDiffTolerance::EXACT);
         let parity_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../docs/ports/hyper-gamedev-suite/parity.json");
         let summary = summarize_parity_coverage_readonly(&parity_path, &report).expect("summary");

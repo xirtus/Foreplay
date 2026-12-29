@@ -102,7 +102,9 @@ fn write_trace(root: &Path, rel: &str, trace: &OracleTrace) {
     if let Some(parent) = full.parent() {
         fs::create_dir_all(parent).expect("create parent dirs");
     }
-    let json = trace.to_json_canonical().expect("serialize canonical trace");
+    let json = trace
+        .to_json_canonical()
+        .expect("serialize canonical trace");
     fs::write(&full, json).expect("write trace file");
 }
 
@@ -296,11 +298,13 @@ fn closed_loop_tick_shift_frame_lag_and_tick_header_offset() {
         lag_receipt.diagnosis.primary_class,
         Some(DivergenceClass::TickShift { lag_frames: 2, .. })
     ));
-    assert!(lag_receipt
-        .patch
-        .ops
-        .iter()
-        .any(|op| matches!(op, RepairOp::ShiftTraceTicks { lag_frames: 2 })));
+    assert!(
+        lag_receipt
+            .patch
+            .ops
+            .iter()
+            .any(|op| matches!(op, RepairOp::ShiftTraceTicks { lag_frames: 2 }))
+    );
 
     // Case B: Pure tick-header offset (actual[i].tick = expected[i].tick + 3, identical payloads).
     let mut actual_tick_off = expected.clone();
@@ -330,8 +334,7 @@ fn closed_loop_event_reorder_missing_extra_counter_tag_and_digest_only() {
         "damage_applied".to_string(),
     ];
     canonicalize_digests(&mut ev_actual);
-    let ev_receipt =
-        synthesize_and_verify_repair(&expected, &ev_actual, BatchDiffTolerance::EXACT);
+    let ev_receipt = synthesize_and_verify_repair(&expected, &ev_actual, BatchDiffTolerance::EXACT);
     assert!(ev_receipt.verified_zero_divergence);
     assert!(matches!(
         ev_receipt.diagnosis.primary_class,
@@ -392,8 +395,7 @@ fn closed_loop_event_reorder_missing_extra_counter_tag_and_digest_only() {
         f.tags.insert("debug_overlay".to_string());
     }
     canonicalize_digests(&mut act_tags);
-    let tag_receipt =
-        synthesize_and_verify_repair(&expected, &act_tags, BatchDiffTolerance::EXACT);
+    let tag_receipt = synthesize_and_verify_repair(&expected, &act_tags, BatchDiffTolerance::EXACT);
     assert!(tag_receipt.verified_zero_divergence);
     assert!(matches!(
         tag_receipt.diagnosis.primary_class,
@@ -410,7 +412,9 @@ fn closed_loop_event_reorder_missing_extra_counter_tag_and_digest_only() {
     assert!(dig_receipt.verified_zero_divergence);
     assert!(matches!(
         dig_receipt.diagnosis.primary_class,
-        Some(DivergenceClass::DigestOnly { divergent_frames: 2 })
+        Some(DivergenceClass::DigestOnly {
+            divergent_frames: 2
+        })
     ));
 }
 
@@ -543,7 +547,10 @@ fn parameter_space_auto_tuner_recovers_perturbed_physics_combat_params() {
     let receipt_a = auto_repair_harness_params(&harness, &expected, &wrong_params, &config);
     let receipt_b = auto_repair_harness_params(&harness, &expected, &wrong_params, &config);
 
-    assert_eq!(receipt_a, receipt_b, "auto-tuner must be 100% deterministic");
+    assert_eq!(
+        receipt_a, receipt_b,
+        "auto-tuner must be 100% deterministic"
+    );
     assert_eq!(receipt_a.receipt_digest, receipt_a.compute_receipt_digest());
     assert!(receipt_a.converged);
     assert!(receipt_a.verified_zero_divergence);
@@ -585,11 +592,17 @@ fn hyper_93_registry_matches_live_parity_json_exact_93_of_93_and_readonly() {
         );
     }
     assert_eq!(lookup_row_spec(54).unwrap().name, "PowerManagment");
-    assert_eq!(resolve_sheet_to_row_ids("sheet_54_power_management"), vec![54]);
+    assert_eq!(
+        resolve_sheet_to_row_ids("sheet_54_power_management"),
+        vec![54]
+    );
     assert_eq!(resolve_sheet_to_row_ids("sheet_6_hyper_fps"), vec![3]);
     assert_eq!(resolve_sheet_to_row_ids("sheet_7_combat_system"), vec![13]);
     assert_eq!(resolve_sheet_to_row_ids("sheet_8_defense_system"), vec![14]);
-    assert_eq!(resolve_sheet_to_row_ids("sheet_9_attachment_system"), vec![16]);
+    assert_eq!(
+        resolve_sheet_to_row_ids("sheet_9_attachment_system"),
+        vec![16]
+    );
     assert_eq!(
         resolve_sheet_to_row_ids("sheet_10_narrative_orchestrator"),
         vec![30]
@@ -626,7 +639,9 @@ fn hyper_93_registry_matches_live_parity_json_exact_93_of_93_and_readonly() {
     assert_eq!(standalone.schema_only, 13);
     assert_eq!(standalone.pending, 80);
     assert_eq!(standalone.matrix_digest, standalone.compute_matrix_digest());
-    let standalone_json = standalone.to_canonical_json().expect("canonical matrix json");
+    let standalone_json = standalone
+        .to_canonical_json()
+        .expect("canonical matrix json");
     let decoded: Hyper93AuditMatrix =
         serde_json::from_str(&standalone_json).expect("roundtrip matrix json");
     assert_eq!(standalone, decoded);
@@ -647,7 +662,9 @@ fn hyper_93_registry_matches_live_parity_json_exact_93_of_93_and_readonly() {
     // One diverged sheet (CombatSystem) and one missing actual (DefenseSystem).
     let combat_exp = make_canonical_base_trace("sheet_7_combat_system", 4);
     let mut combat_act = combat_exp.clone();
-    combat_act.frames[0].scalars.insert("pos_x".to_string(), 999.0);
+    combat_act.frames[0]
+        .scalars
+        .insert("pos_x".to_string(), 999.0);
     expected.insert("sheet_7_combat_system.json".to_string(), Ok(combat_exp));
     actual.insert("sheet_7_combat_system.json".to_string(), Ok(combat_act));
 
@@ -921,26 +938,24 @@ fn all_wave1_through_wave4_emitted_sheet_ids_resolve_in_93_registry() {
     }
     // Verify sheet_13_lock_system covers both Row 40 (LockSystem) and Row 41 (LockpickSystem).
     let lock_rows = resolve_sheet_to_row_ids("sheet_13_lock_system");
-    assert!(lock_rows.contains(&40) && lock_rows.contains(&41), "got {lock_rows:?}");
+    assert!(
+        lock_rows.contains(&40) && lock_rows.contains(&41),
+        "got {lock_rows:?}"
+    );
 }
 
 #[test]
 fn multi_alias_same_row_candidates_are_both_consumed_in_parity_summary() {
-    let mut expected = BTreeMap::new();
-    let mut actual = BTreeMap::new();
+    let mut expected: BTreeMap<String, Result<OracleTrace, String>> = BTreeMap::new();
+    let mut actual: BTreeMap<String, Result<OracleTrace, String>> = BTreeMap::new();
     let t1 = make_canonical_base_trace("sheet_9_attachment_system", 4);
     let t2 = make_canonical_base_trace("sheet_fps_attachments", 4);
-    expected.insert("sheet_9_attachment_system".to_string(), t1.clone());
-    actual.insert("sheet_9_attachment_system".to_string(), t1);
-    expected.insert("sheet_fps_attachments".to_string(), t2.clone());
-    actual.insert("sheet_fps_attachments".to_string(), t2);
+    expected.insert("sheet_9_attachment_system".to_string(), Ok(t1.clone()));
+    actual.insert("sheet_9_attachment_system".to_string(), Ok(t1));
+    expected.insert("sheet_fps_attachments".to_string(), Ok(t2.clone()));
+    actual.insert("sheet_fps_attachments".to_string(), Ok(t2));
 
-    let report = foreplay_porthost::hyper_batch_oracle::compare_trace_maps(
-        &expected,
-        &actual,
-        BatchDiffTolerance::EXACT,
-    )
-    .expect("compare_trace_maps");
+    let report = compare_trace_maps(&expected, &actual, BatchDiffTolerance::EXACT);
     let parity_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../docs/ports/hyper-gamedev-suite/parity.json");
     let summary = foreplay_porthost::hyper_batch_oracle::summarize_parity_coverage_readonly(
@@ -1009,9 +1024,9 @@ fn adversarial_repair_guards_frame_truncation_i64_min_and_sum_xx_inf() {
     let diag = diagnose_trace_divergence(&exp_big, &act_big, BatchDiffTolerance::EXACT);
     for d in &diag.channel_diagnoses {
         assert!(
-            !matches!(d.class, DivergenceClass::ScaleMismatch { .. }),
+            !matches!(d.classification, DivergenceClass::ScaleMismatch { .. }),
             "sum_xx=+inf must not produce false ScaleMismatch: {:?}",
-            d.class
+            d.classification
         );
     }
 

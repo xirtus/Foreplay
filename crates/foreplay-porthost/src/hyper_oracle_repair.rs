@@ -2440,7 +2440,7 @@ mod tests {
         assert!(
             diag.channel_diagnoses
                 .iter()
-                .all(|d| !matches!(d.class, DivergenceClass::ScaleMismatch { .. }))
+                .all(|d| !matches!(d.classification, DivergenceClass::ScaleMismatch { .. }))
         );
 
         let extreme = apply_trace_repair(
