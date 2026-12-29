@@ -375,6 +375,36 @@ impl FaceMuscleState {
         self
     }
 
+    /// Zero-allocation linear blend of `target` onto `self`.
+    ///
+    /// `weight` is clamped to `[0.0, 1.0]` with non-finite values mapped to `0.0`.
+    /// `weight == 0.0` leaves `self` untouched bit-for-bit; `weight == 1.0` writes
+    /// `target.clamped()` verbatim without floating-point rounding drift.
+    #[inline]
+    pub fn blend_with(&mut self, target: &Self, weight: f32) {
+        let w = clean_unit(weight);
+        if w == 0.0 {
+            return;
+        }
+        if w == 1.0 {
+            *self = target.clamped();
+            return;
+        }
+        for (i, dst) in self.values.iter_mut().enumerate() {
+            let (a, b) = if is_bipolar_channel(i) {
+                (clean_bipolar(*dst), clean_bipolar(target.values[i]))
+            } else {
+                (clean_unit(*dst), clean_unit(target.values[i]))
+            };
+            let blended = a + (b - a) * w;
+            *dst = if is_bipolar_channel(i) {
+                clean_bipolar(blended)
+            } else {
+                clean_unit(blended)
+            };
+        }
+    }
+
     #[inline]
     fn set_pair(&mut self, l: usize, r: usize, v: f32) {
         self.values[l] = v;
@@ -1410,6 +1440,49 @@ impl FaceInstinct {
             return Ok(());
         }
         let target = self.predict(ctx);
+        self.apply_step(&target, state, dt);
+        Ok(())
+    }
+
+    /// Opt-in, zero-allocation class-checked step blending an external target
+    /// muscle pose (e.g., `OpenXr68::to_face_muscle_state()`) onto the neural
+    /// prediction before applying physiological temporal inertia on `/rig/biped/face`.
+    ///
+    /// `override_weight` is clamped to `[0.0, 1.0]` with non-finite values treated
+    /// as `0.0` (identical to [`Self::step_checked`]). At `1.0`, the neural MLP pass
+    /// is skipped and `override_target.clamped()` drives the inertia filter directly.
+    /// Rejects non-[`RigClass::BipedFace`] rigs with **zero mutation** to `state`.
+    pub fn step_checked_with_override(
+        &self,
+        target_class: &RigClass,
+        ctx: &FaceContext,
+        override_target: &FaceMuscleState,
+        override_weight: f32,
+        state: &mut FaceMuscleState,
+        dt: f32,
+    ) -> Result<(), RigError> {
+        if target_class != &RigClass::BipedFace {
+            return Err(RigError::ClassMismatch {
+                expected: RigClass::BipedFace,
+                got: target_class.clone(),
+            });
+        }
+        if !dt.is_finite() || dt <= 0.0 {
+            return Ok(());
+        }
+        let w = clean_unit(override_weight);
+        let target = if w == 1.0 {
+            override_target.clamped()
+        } else {
+            let mut pred = self.predict(ctx);
+            pred.blend_with(override_target, w);
+            pred
+        };
+        self.apply_step(&target, state, dt);
+        Ok(())
+    }
+
+    fn apply_step(&self, target: &FaceMuscleState, state: &mut FaceMuscleState, dt: f32) {
         let base_tau = if self.tau_s.is_finite() && self.tau_s > 1e-4 {
             self.tau_s
         } else {
@@ -1440,7 +1513,6 @@ impl FaceInstinct {
             state.values[i] = cur + (target_v - cur) * alpha;
         }
         state.sanitized();
-        Ok(())
     }
 
     /// Root-mean-square error across all 65 channels on `samples`.
@@ -2707,5 +2779,85 @@ mod tests {
         };
         let safe = model.predict(&bad_ctx);
         assert!(safe.values.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn blend_with_and_override_step_are_bounded_and_isolated() {
+        let base = FaceMuscleState::smile();
+        let mut target = FaceMuscleState::surprised();
+        target.values[52] = -0.6; // bipolar gaze left/right
+        target.values[62] = 0.8; // tongue_out
+
+        // weight 0.0 / negative / non-finite preserve baseline bit-for-bit.
+        for w in [0.0, -0.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut st = base;
+            st.blend_with(&target, w);
+            assert_eq!(st, base, "weight {w} should leave baseline unchanged");
+        }
+
+        // weight 1.0 / >1.0 match target.clamped() bit-for-bit.
+        let mut dirty_target = target;
+        dirty_target.values[0] = f32::NAN;
+        dirty_target.values[57] = 1.8;
+        dirty_target.values[53] = -2.4;
+        for w in [1.0, 2.5] {
+            let mut st = base;
+            st.blend_with(&dirty_target, w);
+            assert_eq!(st, dirty_target.clamped(), "weight {w} should match clamped target");
+            assert!(st.values.iter().all(|v| v.is_finite()));
+        }
+
+        // weight 0.5 interpolates unipolar and bipolar channels smoothly.
+        let mut mid = base;
+        mid.blend_with(&target, 0.5);
+        assert!(mid.values.iter().all(|v| v.is_finite()));
+        for i in 0..FACE_MUSCLE_CHANNELS {
+            let expected = 0.5 * (base.values[i] + target.values[i]);
+            assert!((mid.values[i] - expected).abs() < 1e-6, "ch={i}");
+        }
+
+        // Class-checked override rejects non-BipedFace rigs with zero mutation.
+        let model = FaceInstinct::train_default_starter();
+        let ctx = FaceContext {
+            valence: 0.7,
+            arousal: 0.5,
+            social_smile: 0.8,
+            ..Default::default()
+        };
+        let mut guard_st = base;
+        let err = model
+            .step_checked_with_override(&RigClass::Quadruped, &ctx, &target, 1.0, &mut guard_st, 1.0 / 60.0)
+            .unwrap_err();
+        assert_eq!(
+            err,
+            RigError::ClassMismatch {
+                expected: RigClass::BipedFace,
+                got: RigClass::Quadruped,
+            }
+        );
+        assert_eq!(guard_st, base);
+
+        // override_weight 0.0 matches step_checked bit-for-bit.
+        let mut st_base = FaceMuscleState::neutral();
+        let mut st_zero = FaceMuscleState::neutral();
+        model
+            .step_checked(&RigClass::BipedFace, &ctx, &mut st_base, 1.0 / 60.0)
+            .expect("baseline step");
+        model
+            .step_checked_with_override(&RigClass::BipedFace, &ctx, &target, 0.0, &mut st_zero, 1.0 / 60.0)
+            .expect("zero override step");
+        assert_eq!(st_zero, st_base);
+
+        // Large dt with override_weight 1.0 converges directly onto target.clamped().
+        let mut st_full = FaceMuscleState::neutral();
+        for _ in 0..60 {
+            model
+                .step_checked_with_override(&RigClass::BipedFace, &ctx, &dirty_target, 1.0, &mut st_full, 1.0 / 60.0)
+                .expect("full override step");
+        }
+        assert!(st_full.values.iter().all(|v| v.is_finite()));
+        assert!((st_full.values[57] - 1.0).abs() < 1e-3);
+        assert!((st_full.values[53] - (-1.0)).abs() < 1e-3);
+        assert_eq!(st_full.values[0], 0.0);
     }
 }
