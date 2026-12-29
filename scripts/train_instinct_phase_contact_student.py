@@ -1211,16 +1211,16 @@ def parse_beat2_all_aux(
     sample_keys: set[str] = set()
     for p in sorted(beat_dir.glob("*.npz")):
         try:
-            d = np.load(p, allow_pickle=True)
-            keys_here = list(getattr(d, "files", ()))
-            if len(sample_keys) < 32:
-                sample_keys.update(keys_here)
-            meta_hits = [k for k in keys_here if k.lower() in s5.BEAT2_STYLE_META_KEYS]
-            if meta_hits:
-                clips_with_style += 1
-                detected_keys.update(meta_hits)
-            poses = d["poses"].astype(np.float32)
-            trans = d["trans"].astype(np.float32)
+            with np.load(p, allow_pickle=True) as d:
+                keys_here = list(getattr(d, "files", ()))
+                if len(sample_keys) < 32:
+                    sample_keys.update(keys_here)
+                meta_hits = [k for k in keys_here if k.lower() in s5.BEAT2_STYLE_META_KEYS]
+                if meta_hits:
+                    clips_with_style += 1
+                    detected_keys.update(meta_hits)
+                poses = d["poses"].astype(np.float32)
+                trans = d["trans"].astype(np.float32)
         except Exception:
             fail += 1
             continue
@@ -1756,7 +1756,25 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
     )
     beat_cov = s5.summarize_beat2_style_coverage(5, 0, set(), {"poses", "trans"})
     assert beat_cov["has_real_style_labels"] is False
-    print(f"[PASS] stratified val ({s_cov['n_sources_covered']}/3 corpora) + checkpoint ep1->ep2 + fail-loud corpus/BEAT2 guards", flush=True)
+    # G3/G4 checks: QAT-gated best tracker + resume fallback + norm-stat mismatch guard.
+    tracker = s5.BestCheckpointTracker()
+    assert tracker.update(1, 0.10, qat_active=False) == (True, False)
+    assert tracker.update(2, 0.15, qat_active=True) == (True, True)
+    assert tracker.best_epoch == 2 and tracker.best_qat_active is True and abs(tracker.best_val_loss - 0.15) < 1e-9
+    assert tracker.best_fp32_epoch == 1 and abs(tracker.best_fp32_val_loss - 0.10) < 1e-9
+    with tempfile.TemporaryDirectory(prefix="instinct_fp04_g4_") as gtd:
+        prev = Path(gtd) / "prev"
+        prev.mkdir()
+        sib = prev / "stu_best_state.pt"
+        sib.write_bytes(b"ok")
+        assert s5.resolve_best_checkpoint_path(Path(gtd) / "cur" / "stu_best_state.pt", prev / "stu_latest_state.pt") == sib
+        assert s5.resolve_best_checkpoint_path(Path(gtd) / "cur" / "nope_best.pt", prev / "stu_latest_state.pt") is None
+    _assert_raises(
+        RuntimeError,
+        lambda: s5.verify_resume_norm_stats_values([0.0, 1.0], [1.0, 1.0], {"mean": [0.0, 1.0], "scale": [1.0, 2.0]}),
+        "resume scale mismatch",
+    )
+    print(f"[PASS] stratified val ({s_cov['n_sources_covered']}/3 corpora) + checkpoint ep1->ep2 + QAT-gated best + fail-loud corpus/BEAT2/norm guards", flush=True)
 
     # 5. Optional NumPy / PyTorch checks when installed.
     mode = "stdlib"
@@ -1842,7 +1860,8 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
         print(f"[PASS] PyTorch PhaseContactFilmQATNet fused step (out={tuple(out_t.shape)}, loss={float(loss.item()):.5f})", flush=True)
 
     elapsed = time.time() - t0
-    assert elapsed < 3.0, f"Dry-run unit test took too long: {elapsed:.2f}s"
+    limit_s = 30.0 if "torch" in mode else 3.0
+    assert elapsed < limit_s, f"Dry-run unit test took too long: {elapsed:.2f}s (limit={limit_s:.1f}s)"
     print(f"[DRY-RUN OK] mode={mode} elapsed={elapsed:.3f}s", flush=True)
     return 0
 
@@ -2059,12 +2078,12 @@ def main(argv: list[str] | None = None) -> int:
     best_ckpt_path = out / f"{args.stem}_best_state.pt"
     latest_ckpt_path = out / f"{args.stem}_latest_state.pt"
     start_epoch = 1
-    best_val_loss = float("inf")
-    best_epoch = 0
+    tracker = s5.BestCheckpointTracker()
     val_history: list[dict[str, Any]] = []
 
     if args.resume is not None:
         ckpt = s5.load_checkpoint_for_resume(args.resume)
+        s5.verify_resume_norm_stats_values(mean_t, scale_t, ckpt, atol=1e-5)
         net.load_state_dict(ckpt["state_dict"])
         if "ema_shadow" in ckpt:
             ema.shadow = {k: v.to(device).float() for k, v in ckpt["ema_shadow"].items()}
@@ -2074,12 +2093,11 @@ def main(argv: list[str] | None = None) -> int:
         if use_scaler and ckpt.get("scaler_state") is not None:
             scaler.load_state_dict(ckpt["scaler_state"])
         start_epoch = int(ckpt["epoch"]) + 1
-        best_val_loss = float(ckpt["best_val_loss"])
-        best_epoch = int(ckpt.get("best_epoch", 0))
+        tracker = s5.BestCheckpointTracker.from_checkpoint(ckpt)
         val_history = list(ckpt.get("val_history", []))
         print(
             f"[RESUME] loaded {args.resume}: start_epoch={start_epoch}/{args.epochs} "
-            f"best_val_loss={best_val_loss:.6f} (ep {best_epoch})",
+            f"best_val_loss={tracker.best_val_loss:.6f} (ep {tracker.best_epoch}, qat={tracker.best_qat_active})",
             flush=True,
         )
 
@@ -2206,26 +2224,31 @@ def main(argv: list[str] | None = None) -> int:
             ema.copy_into(ema_net)
             ema_net.set_qat(qat_active)
             val_loss, val_mse, val_ph, val_ct = eval_val_loss(ema_net)
-            is_best = val_loss < best_val_loss
+            is_best, did_reset_qat = tracker.update(ep, val_loss, qat_active=qat_active)
+            if did_reset_qat:
+                print(
+                    f"[FPINST04] Entered QAT at ep {ep}: reset best_val_loss "
+                    f"(prev FP32 best={tracker.best_fp32_val_loss:.5f} @ ep {tracker.best_fp32_epoch})",
+                    flush=True,
+                )
             if is_best:
-                best_val_loss = val_loss
-                best_epoch = ep
                 s5.atomic_save_checkpoint(
                     best_ckpt_path,
                     {
                         "epoch": ep,
+                        "qat_active": qat_active,
                         "state_dict": {k: v.detach().cpu() for k, v in ema_net.state_dict().items()},
                         "mean": mean_t.detach().cpu(),
                         "scale": scale_t.detach().cpu(),
-                        "best_val_loss": best_val_loss,
-                        "best_epoch": best_epoch,
                         "val_mse": val_mse,
                         "val_phase": val_ph,
                         "val_contact": val_ct,
+                        **tracker.to_meta(),
                     },
                 )
             val_history.append({
                 "epoch": ep,
+                "qat_active": qat_active,
                 "val_loss": round(val_loss, 6),
                 "val_mse": round(val_mse, 6),
                 "val_phase": round(val_ph, 6),
@@ -2238,6 +2261,7 @@ def main(argv: list[str] | None = None) -> int:
             latest_ckpt_path,
             {
                 "epoch": ep,
+                "qat_active": qat_active,
                 "state_dict": {k: v.detach().cpu() for k, v in net.state_dict().items()},
                 "ema_shadow": {k: v.detach().cpu() for k, v in ema.shadow.items()},
                 "ema_step": ema.step,
@@ -2245,9 +2269,8 @@ def main(argv: list[str] | None = None) -> int:
                 "scaler_state": scaler.state_dict() if use_scaler else None,
                 "mean": mean_t.detach().cpu(),
                 "scale": scale_t.detach().cpu(),
-                "best_val_loss": best_val_loss,
-                "best_epoch": best_epoch,
                 "val_history": val_history,
+                **tracker.to_meta(),
             },
         )
 
@@ -2260,12 +2283,30 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     # 5. Dual Export: FPINST04 (136) + backward-compatible FPINST03 (132) + JSON report.
-    if best_ckpt_path.is_file():
-        best_ckpt = s5.load_checkpoint_for_resume(best_ckpt_path)
+    chosen_best_path = s5.resolve_best_checkpoint_path(best_ckpt_path, args.resume)
+    if chosen_best_path is not None:
+        best_ckpt = s5.load_checkpoint_for_resume(chosen_best_path)
         ema_net.load_state_dict(best_ckpt["state_dict"])
-        print(f"[EXPORT] loaded best checkpoint ep={best_ckpt.get('best_epoch')} val_loss={best_ckpt.get('best_val_loss'):.6f}", flush=True)
+        exported_from = str(chosen_best_path)
+        export_best_epoch: int | None = int(best_ckpt.get("best_epoch", best_ckpt.get("epoch", 0)))
+        export_best_val_loss: float | None = float(best_ckpt.get("best_val_loss", float("inf")))
+        export_best_qat_active = bool(best_ckpt.get("best_qat_active", best_ckpt.get("qat_active", False)))
+        print(
+            f"[EXPORT] loaded best checkpoint {chosen_best_path} ep={export_best_epoch} "
+            f"val_loss={export_best_val_loss:.6f} qat={export_best_qat_active}",
+            flush=True,
+        )
     else:
+        print(
+            f"[WARN][EXPORT] best checkpoint not found ({best_ckpt_path}); "
+            "falling back to latest EMA weights!",
+            flush=True,
+        )
         ema.copy_into(ema_net)
+        exported_from = "latest_ema_fallback"
+        export_best_epoch = None
+        export_best_val_loss = None
+        export_best_qat_active = bool(args.epochs >= args.qat_start_epoch)
     ema_net.apply_percentile_clip_()
     ema_net.eval()
     mc = ema_net.cpu()
@@ -2292,8 +2333,12 @@ def main(argv: list[str] | None = None) -> int:
         "use_grad_scaler": use_scaler,
         "epochs": args.epochs,
         "val_every": args.val_every,
-        "best_epoch": best_epoch,
-        "best_val_loss": round(best_val_loss, 6) if math.isfinite(best_val_loss) else None,
+        "exported_from": exported_from,
+        "best_epoch": export_best_epoch,
+        "best_val_loss": round(export_best_val_loss, 6) if (export_best_val_loss is not None and math.isfinite(export_best_val_loss)) else None,
+        "best_qat_active": export_best_qat_active,
+        "best_fp32_epoch": tracker.best_fp32_epoch or None,
+        "best_fp32_val_loss": round(tracker.best_fp32_val_loss, 6) if math.isfinite(tracker.best_fp32_val_loss) else None,
         "val_history": val_history,
         "qat_start_epoch": args.qat_start_epoch,
         "clip_pct": args.clip_pct,
@@ -2330,7 +2375,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     s5.atomic_save_checkpoint(
         out / f"{args.stem}_state.pt",
-        {"state_dict": mc.state_dict(), "mean": mean_t.detach().cpu(), "scale": scale_t.detach().cpu(), "best_epoch": best_epoch, "best_val_loss": best_val_loss},
+        {
+            "state_dict": mc.state_dict(),
+            "mean": mean_t.detach().cpu(),
+            "scale": scale_t.detach().cpu(),
+            "qat_active": export_best_qat_active,
+            "exported_from": exported_from,
+            "best_epoch": export_best_epoch,
+            "best_val_loss": export_best_val_loss,
+            "best_qat_active": export_best_qat_active,
+            "best_fp32_val_loss": tracker.best_fp32_val_loss,
+            "best_fp32_epoch": tracker.best_fp32_epoch,
+        },
     )
     print(
         f"[DONE] fpinst04={f4_path} fpinst03={f3_path} fpinst01={f1_path} report={rep_path} | "

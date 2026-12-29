@@ -41,6 +41,7 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import shutil
@@ -60,7 +61,7 @@ FPXR6801_MAGIC: bytes = b"FPXR6801"
 FPXR6801_HEADER_STRUCT = struct.Struct("<8sIIfI")
 FPXR6801_FLAG_EYE_GAZE_POPULATED: int = 1
 SHA256_CHUNK_BYTES: int = 4 * 1024 * 1024  # 4 MiB streaming read bound
-_PRESET_NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
+VALID_LANDMARK_PRESETS: frozenset[str] = frozenset({"vit_large", "edge_xxs"})
 
 VIDEO_EXTENSIONS: frozenset[str] = frozenset({
     ".mp4",
@@ -624,12 +625,12 @@ def _probe_video_fps(clip_path: Path, default_fps: float = 25.0) -> float:
     return default_fps
 
 
-def sha256_file_streaming(path: Path, chunk_bytes: int = SHA256_CHUNK_BYTES) -> str:
+def sha256_file_streaming(path: str | Path, chunk_bytes: int = SHA256_CHUNK_BYTES) -> str:
     """Compute SHA-256 hex digest using bounded streaming reads (default 4 MiB chunks)."""
     if chunk_bytes <= 0:
         raise ValueError(f"chunk_bytes must be positive, got {chunk_bytes!r}")
     digest = hashlib.sha256()
-    with path.open("rb") as fh:
+    with Path(path).open("rb") as fh:
         while True:
             chunk = fh.read(chunk_bytes)
             if not chunk:
@@ -638,21 +639,60 @@ def sha256_file_streaming(path: Path, chunk_bytes: int = SHA256_CHUNK_BYTES) -> 
     return digest.hexdigest()
 
 
-def _validate_landmark_preset(landmark_preset: str) -> str:
+def atomic_write_bytes(path: Path, data: bytes) -> Path:
+    """Atomically write binary file via `<path>.tmp` + `os.replace`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with tmp.open("wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        if tmp.exists():
+            tmp.unlink()
+        raise
+    return path
+
+
+def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> Path:
+    """Atomically write UTF-8 text file via `<path>.tmp` + `os.replace`."""
+    return atomic_write_bytes(path, text.encode(encoding))
+
+
+def _validate_landmark_preset(landmark_preset: str, *, gnm_root: Path | None = None) -> str:
     preset = landmark_preset.strip()
-    if not preset or not _PRESET_NAME_RE.match(preset):
-        raise ValueError(f"invalid --landmark-preset value: {landmark_preset!r}")
+    if preset not in VALID_LANDMARK_PRESETS:
+        raise ValueError(
+            f"invalid --landmark-preset {landmark_preset!r}; expected one of {sorted(VALID_LANDMARK_PRESETS)}"
+        )
+    if gnm_root is not None:
+        _ensure_gnm_import_path(gnm_root)
+    try:
+        from gnm.prediction.models import catalog
+    except ModuleNotFoundError:
+        return preset
+    catalog.LandmarkModelPreset(preset)
     return preset
 
 
-def check_existing_export(clip_out: Path, expected_sha256_16: str) -> dict[str, Any] | None:
-    """Return existing `meta.json` if valid `.fpxr` + `frames.jsonl` match `expected_sha256_16`."""
+def check_existing_export(
+    clip_out: Path,
+    expected_sha256_16: str,
+    *,
+    require_training_eligible: bool = True,
+) -> dict[str, Any] | None:
+    """Return existing `meta.json` iff `.fpxr` header/size, `frames.jsonl`, SHA, and eligibility verify."""
     meta_path = clip_out / "meta.json"
     bin_path = clip_out / "openxr_68.fpxr"
     frames_path = clip_out / "frames.jsonl"
     if not (meta_path.is_file() and bin_path.is_file() and frames_path.is_file()):
         return None
-    if frames_path.stat().st_size == 0 or bin_path.stat().st_size < FPXR6801_HEADER_STRUCT.size:
+    if frames_path.stat().st_size == 0:
+        return None
+    bin_size = bin_path.stat().st_size
+    if bin_size < FPXR6801_HEADER_STRUCT.size:
         return None
     try:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -660,10 +700,23 @@ def check_existing_export(clip_out: Path, expected_sha256_16: str) -> dict[str, 
             return None
         if meta.get("sha256_input") != expected_sha256_16:
             return None
+        if require_training_eligible and meta.get("training_eligible") is not True:
+            return None
         with bin_path.open("rb") as fh:
-            if fh.read(len(FPXR6801_MAGIC)) != FPXR6801_MAGIC:
-                return None
-    except (OSError, ValueError):
+            hdr = fh.read(FPXR6801_HEADER_STRUCT.size)
+        if len(hdr) != FPXR6801_HEADER_STRUCT.size:
+            return None
+        magic, frame_count, channel_count, fps, _flags = FPXR6801_HEADER_STRUCT.unpack(hdr)
+        if magic != FPXR6801_MAGIC or channel_count != OPENXR_FACE_BLENDSHAPES:
+            return None
+        if frame_count <= 0 or not math.isfinite(fps) or fps <= 0.0:
+            return None
+        expected_bytes = FPXR6801_HEADER_STRUCT.size + frame_count * OPENXR_FACE_BLENDSHAPES * 4
+        if bin_size != expected_bytes:
+            return None
+        if meta.get("frame_count") != frame_count or meta.get("openxr_bin_bytes") != expected_bytes:
+            return None
+    except (OSError, ValueError, struct.error):
         return None
     return meta
 
@@ -1021,22 +1074,14 @@ def map_expressions_with_npz_fixture(
     return mapped.tolist(), names
 
 
-def fit_clip_expressions_with_gnm(
-    clip_path: Path,
+def load_gnm_fitter_session(
     *,
     gnm_root: Path = Path("/content/GNM"),
-    max_frames: int | None = None,
     landmark_preset: str = "vit_large",
     gmr_preset: str = "vit_large",
-) -> tuple[Any, list[list[float]], Any | None, Any | None]:
-    """Run the real `google/GNM` video fitter and return `(expr_383, head_pose_6d, left_eye_rot, right_eye_rot)`.
-
-    The 253-D GNM identity vector is dropped immediately and never returned.
-    """
-    if not clip_path.is_file():
-        raise FileNotFoundError(f"missing clip: {clip_path}")
-    if max_frames is not None and max_frames <= 0:
-        raise ValueError(f"max_frames must be positive, got {max_frames!r}")
+) -> dict[str, Any]:
+    """Load `google/GNM` models and JIT-compiled fitter once for reuse across windows/clips."""
+    preset = _validate_landmark_preset(landmark_preset, gnm_root=gnm_root)
     _ensure_gnm_import_path(gnm_root)
     try:
         import numpy as np
@@ -1069,15 +1114,10 @@ def fit_clip_expressions_with_gnm(
             f"{_gnm_install_hint(gnm_root)} (missing module: {exc.name})"
         ) from exc
 
-    sample = sample_data_loader.load_sample(str(clip_path), max_frames=max_frames)
-    if sample.scenario != scenario.Scenario.SINGLE_PERSON_VIDEO:
-        raise ValueError(f"expected SINGLE_PERSON_VIDEO input, got {sample.scenario.value!r}")
-    num_frames = int(sample.images.shape[0])
-
     landmark_model = landmarks.LandmarkModel.from_remote(
         version=gnm_numpy.GNMMajorVersion.V4,
         variant=gnm_numpy.GNMVariant.HEAD,
-        preset=catalog.LandmarkModelPreset(landmark_preset),
+        preset=catalog.LandmarkModelPreset(preset),
     )
     gmr_model = gmr.GMRModel.from_remote(
         version=gnm_numpy.GNMMajorVersion.V4,
@@ -1091,14 +1131,6 @@ def fit_clip_expressions_with_gnm(
         variant=gnm_numpy.GNMVariant.HEAD,
     )
     gnm_jnp = gnm_jax.GNM.from_gnm(gnm_np)
-
-    detector = sliding_window_detector.SlidingWindowDetector(model=landmark_model)
-    tracker = landmark_tracker.LandmarkTracker(model=landmark_model, detector=detector, verbose=False)
-    builder = collection_builder.CollectionBuilder.from_scenario(
-        scenario.Scenario.SINGLE_PERSON_VIDEO,
-        gnm_np=gnm_np,
-        image_processor=sample.image_processor,
-    )
     fitter = first_order_fitter.FirstOrderFitter(
         stages=presets.video_preset(),
         forward_fn=lambda parameters, collection: forward.landmark_fitting_forward(
@@ -1109,22 +1141,106 @@ def fit_clip_expressions_with_gnm(
         losses=face_losses.build_face_loss(gnm_np=gnm_np),
         verbose=False,
     )
-    pipeline = pipeline_module.ProcessorPipeline(
+    return {
+        "np": np,
+        "landmark_preset": preset,
+        "gmr_preset": gmr_preset,
+        "landmark_model": landmark_model,
+        "gmr_model": gmr_model,
+        "gnm_np": gnm_np,
+        "fitter": fitter,
+        "sample_data_loader": sample_data_loader,
+        "collection_module": collection_module,
+        "parameters_module": parameters_module,
+        "collection_builder": collection_builder,
+        "box_processor": box_processor,
+        "landmarks_processor": landmarks_processor,
+        "landmark_weights": landmark_weights,
+        "intrinsics": intrinsics,
+        "gmr_processor": gmr_processor,
+        "pnp_initializer": pnp_initializer,
+        "pipeline_module": pipeline_module,
+        "scenario": scenario,
+        "sliding_window_detector": sliding_window_detector,
+        "landmark_tracker": landmark_tracker,
+    }
+
+
+class _GNMSessionCache:
+    """Lazy single-load holder reusing GNM models/JIT fitter across clips and windows."""
+
+    def __init__(self, gnm_root: Path, landmark_preset: str) -> None:
+        self.gnm_root = gnm_root
+        self.landmark_preset = landmark_preset
+        self.session: dict[str, Any] | None = None
+
+    def get(self) -> dict[str, Any]:
+        if self.session is None:
+            self.session = load_gnm_fitter_session(
+                gnm_root=self.gnm_root,
+                landmark_preset=self.landmark_preset,
+            )
+        return self.session
+
+
+def fit_clip_expressions_with_gnm(
+    clip_path: Path,
+    *,
+    gnm_root: Path = Path("/content/GNM"),
+    max_frames: int | None = None,
+    landmark_preset: str = "vit_large",
+    gmr_preset: str = "vit_large",
+    session: dict[str, Any] | None = None,
+) -> tuple[Any, list[list[float]], Any | None, Any | None]:
+    """Run the real `google/GNM` video fitter and return `(expr_383, head_pose_6d, left_eye_rot, right_eye_rot)`.
+
+    Reuses loaded models and JAX `FirstOrderFitter` when `session` is provided
+    (fresh per-clip/window tracker prevents state bleed across disjoint cuts).
+    The 253-D GNM identity vector is dropped immediately and never returned.
+    """
+    if not clip_path.is_file():
+        raise FileNotFoundError(f"missing clip: {clip_path}")
+    if max_frames is not None and max_frames <= 0:
+        raise ValueError(f"max_frames must be positive, got {max_frames!r}")
+    if session is None:
+        session = load_gnm_fitter_session(
+            gnm_root=gnm_root,
+            landmark_preset=landmark_preset,
+            gmr_preset=gmr_preset,
+        )
+
+    np = session["np"]
+    scenario = session["scenario"]
+    sample = session["sample_data_loader"].load_sample(str(clip_path), max_frames=max_frames)
+    if sample.scenario != scenario.Scenario.SINGLE_PERSON_VIDEO:
+        raise ValueError(f"expected SINGLE_PERSON_VIDEO input, got {sample.scenario.value!r}")
+    num_frames = int(sample.images.shape[0])
+
+    landmark_model = session["landmark_model"]
+    gnm_np = session["gnm_np"]
+    detector = session["sliding_window_detector"].SlidingWindowDetector(model=landmark_model)
+    tracker = session["landmark_tracker"].LandmarkTracker(model=landmark_model, detector=detector, verbose=False)
+    builder = session["collection_builder"].CollectionBuilder.from_scenario(
+        scenario.Scenario.SINGLE_PERSON_VIDEO,
+        gnm_np=gnm_np,
+        image_processor=sample.image_processor,
+    )
+    pipeline = session["pipeline_module"].ProcessorPipeline(
         processors=(
             builder.processors[0],
-            box_processor.DetectorTrackerBoxProcessor(tracker=tracker),
-            landmarks_processor.DenseLandmarksProcessor(model=landmark_model, refinement_steps=1),
+            session["box_processor"].DetectorTrackerBoxProcessor(tracker=tracker),
+            session["landmarks_processor"].DenseLandmarksProcessor(model=landmark_model, refinement_steps=1),
             *builder.processors[1:],
-            landmark_weights.OutOfFrameWeightsProcessor(),
-            intrinsics.IntrinsicsFromImageSizeProcessor(),
-            gmr_processor.GMRProcessor(model=gmr_model, gnm_np=gnm_np),
-            pnp_initializer.GNMPnPInitializer(gnm_np=gnm_np),
-            fitter,
+            session["landmark_weights"].OutOfFrameWeightsProcessor(),
+            session["intrinsics"].IntrinsicsFromImageSizeProcessor(),
+            session["gmr_processor"].GMRProcessor(model=session["gmr_model"], gnm_np=gnm_np),
+            session["pnp_initializer"].GNMPnPInitializer(gnm_np=gnm_np),
+            session["fitter"],
         )
     )
     _, fitted_parameters = pipeline.process(
-        collection_module.Collection(),
-        parameters_module.FittingParameters(),
+        session["collection_module"].Collection(),
+        session["parameters_module"].FittingParameters(),
     )
 
     gnm_params = fitted_parameters.gnm
@@ -1157,6 +1273,9 @@ def fit_clip_expressions_with_gnm(
     return expr_383, head_pose_6d, left_eye_rot, right_eye_rot
 
 
+_ORIGINAL_FIT_CLIP_FN = fit_clip_expressions_with_gnm
+
+
 def export_fitted_sequence(
     entry: ClipEntry,
     out_dir: Path,
@@ -1172,9 +1291,13 @@ def export_fitted_sequence(
     eye_gaze_populated: bool = False,
     beat_windows_used: bool = False,
     beat_windows: list[tuple[int, int, float]] | None = None,
+    window_boundaries: list[dict[str, Any]] | None = None,
+    source_frame_indices: list[int] | None = None,
+    window_ids: list[int] | None = None,
+    discontinuities: list[bool] | None = None,
     landmark_preset: str = "vit_large",
 ) -> dict[str, Any]:
-    """Validate and write `frames.jsonl`, `openxr_68.fpxr`, and `meta.json` for one clip."""
+    """Validate and atomically write `frames.jsonl`, `openxr_68.fpxr`, and `meta.json`."""
     ok_lic, lic_reason = validate_clip_license(entry)
     if not ok_lic:
         raise ValueError(f"clip rejected (fail-closed): {lic_reason}")
@@ -1194,19 +1317,32 @@ def export_fitted_sequence(
         raise ValueError(
             f"frame count mismatch: expr={n_frames}, openxr={len(openxr_list)}, pose={len(head_pose_6d_rows)}"
         )
+    if source_frame_indices is not None and len(source_frame_indices) != n_frames:
+        raise ValueError("source_frame_indices length mismatch")
+    if window_ids is not None and len(window_ids) != n_frames:
+        raise ValueError("window_ids length mismatch")
+    if discontinuities is not None and len(discontinuities) != n_frames:
+        raise ValueError("discontinuities length mismatch")
 
     sanitized_frames: list[dict[str, Any]] = []
     sanitized_openxr: list[list[float]] = []
     for idx in range(n_frames):
+        src_idx = int(source_frame_indices[idx]) if source_frame_indices is not None else idx
         clean = anonymize_gnm_frame(
             {
-                "t_sec": idx / clean_fps,
+                "t_sec": src_idx / clean_fps,
                 "head_pose_6d": head_pose_6d_rows[idx],
                 "expression_383": expr_list[idx],
                 "openxr_68": openxr_list[idx],
             },
             strict=True,
         )
+        if source_frame_indices is not None:
+            clean["source_frame_idx"] = src_idx
+        if window_ids is not None:
+            clean["window_id"] = int(window_ids[idx])
+        if discontinuities is not None and discontinuities[idx]:
+            clean["discontinuity"] = True
         sanitized_frames.append(clean)
         sanitized_openxr.append(clean["openxr_68"])
 
@@ -1222,8 +1358,8 @@ def export_fitted_sequence(
     frames_path = clip_out / "frames.jsonl"
     bin_path = clip_out / "openxr_68.fpxr"
     meta_path = clip_out / "meta.json"
-    frames_path.write_text(frames_jsonl, encoding="utf-8")
-    bin_path.write_bytes(fpxr_blob)
+    atomic_write_text(frames_path, frames_jsonl, encoding="utf-8")
+    atomic_write_bytes(bin_path, fpxr_blob)
 
     meta: dict[str, Any] = {
         "clip_id": entry.clip_id,
@@ -1242,6 +1378,7 @@ def export_fitted_sequence(
         "landmark_preset": landmark_preset,
         "beat_windows_used": bool(beat_windows_used),
         "beat_windows": [[int(s), int(e), float(sc)] for s, e, sc in (beat_windows or [])],
+        "window_boundaries": list(window_boundaries or []),
         "eye_gaze_populated": bool(eye_gaze_populated),
         "identity_stripped": True,
         "training_eligible": bool(training_eligible),
@@ -1251,7 +1388,7 @@ def export_fitted_sequence(
         "openxr_bin_magic": FPXR6801_MAGIC.decode("ascii"),
         "openxr_bin_bytes": len(fpxr_blob),
     }
-    meta_path.write_text(json.dumps(meta, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    atomic_write_text(meta_path, json.dumps(meta, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     return meta
 
 
@@ -1263,6 +1400,7 @@ def export_clip_frames(
     mapper_path: Path | None = None,
     mapper_npz: Path | None = None,
     max_frames: int | None = None,
+    pass1_max_frames: int | None = None,
     fps_override: float | None = None,
     landmark_preset: str = "vit_large",
     skip_existing: bool = False,
@@ -1272,12 +1410,15 @@ def export_clip_frames(
     beat_min_energy: float = 0.015,
     arkit_extractor: Any = None,
     window_slicer: Any = None,
+    preflight: dict[str, Any] | None = None,
+    fitter_session: dict[str, Any] | None = None,
+    session_cache: _GNMSessionCache | None = None,
 ) -> dict[str, Any]:
     """Fit one Heap-1 approved clip with `google/GNM` and export numeric 383->68 frames."""
     ok_lic, lic_reason = validate_clip_license(entry)
     if not ok_lic:
         raise ValueError(f"clip rejected (fail-closed): {lic_reason}")
-    preset = _validate_landmark_preset(landmark_preset)
+    preset = _validate_landmark_preset(landmark_preset, gnm_root=gnm_root)
     clip_path = Path(entry.path)
     if not clip_path.is_file():
         raise FileNotFoundError(f"missing clip: {clip_path}")
@@ -1285,32 +1426,40 @@ def export_clip_frames(
         raise RuntimeError("ffmpeg is required on PATH for video decoding")
     if mapper_path is not None and mapper_npz is not None:
         raise ValueError("pass at most one of --mapper-path or --mapper-npz")
+    if pass1_max_frames is not None and pass1_max_frames <= 0:
+        raise ValueError(f"pass1_max_frames must be positive, got {pass1_max_frames!r}")
 
     sha256_input = sha256_file_streaming(clip_path)[:16]
     if skip_existing:
-        existing_meta = check_existing_export(_clip_output_dir(out_dir, entry.clip_id), sha256_input)
+        existing_meta = check_existing_export(
+            _clip_output_dir(out_dir, entry.clip_id),
+            sha256_input,
+            require_training_eligible=(mapper_npz is None),
+        )
         if existing_meta is not None:
             print(f"[skip-existing] {entry.clip_id} (sha256={sha256_input})", flush=True)
             return {**existing_meta, "skipped_existing": True}
 
     # P0: Validate and load mapper BEFORE expensive vit_large fitting.
-    preflight = preflight_validate_mapper(
-        gnm_root=gnm_root,
-        mapper_path=mapper_path,
-        mapper_npz=mapper_npz,
-    )
+    if preflight is None:
+        preflight = preflight_validate_mapper(
+            gnm_root=gnm_root,
+            mapper_path=mapper_path,
+            mapper_npz=mapper_npz,
+        )
 
     fps = fps_override if fps_override is not None else _probe_video_fps(clip_path)
     selected_windows: list[tuple[int, int, float]] | None = None
     beat_windows_used = False
     if use_beat_windows:
+        # G2: Never pass Pass-2 output cap `max_frames` into Pass-1 beat-spotting scan.
         selected_windows = compute_beat_windows_for_clip(
             clip_path,
             fps,
             window_sec=beat_window_sec,
             top_k=beat_top_k,
             min_energy=beat_min_energy,
-            max_frames=max_frames,
+            max_frames=pass1_max_frames,
             arkit_extractor=arkit_extractor,
         )
         if selected_windows is not None:
@@ -1326,18 +1475,35 @@ def export_clip_frames(
                     "frame_count": 0,
                     "beat_windows_used": True,
                     "beat_windows": [],
+                    "window_boundaries": [],
                     "skipped_low_energy": True,
                     "training_eligible": False,
                     "training_ready": False,
                 }
 
+    source_frame_indices: list[int] | None = None
+    window_ids: list[int] | None = None
+    discontinuities: list[bool] | None = None
+    window_boundaries: list[dict[str, Any]] = []
+
     if beat_windows_used and selected_windows:
+        # G1: Hoist loaded GNM models/JAX fitter across disjoint beat windows and batch clips.
+        if fitter_session is None and fit_clip_expressions_with_gnm is _ORIGINAL_FIT_CLIP_FN:
+            if session_cache is not None:
+                fitter_session = session_cache.get()
+            elif len(selected_windows) > 1:
+                fitter_session = load_gnm_fitter_session(gnm_root=gnm_root, landmark_preset=preset)
         slicer = _slice_clip_window_ffmpeg if window_slicer is None else window_slicer
         fit_chunks = []
         remaining = max_frames
+        source_frame_indices = []
+        window_ids = []
+        discontinuities = []
+        out_cursor = 0
+        prev_src_end: int | None = None
         with tempfile.TemporaryDirectory(prefix="gnm_win_") as wtd:
             wdir = Path(wtd)
-            for w_idx, (s_f, e_f, _) in enumerate(selected_windows):
+            for w_idx, (s_f, e_f, w_score) in enumerate(selected_windows):
                 if remaining is not None and remaining <= 0:
                     break
                 sub_clip = wdir / f"win_{w_idx:03d}.mp4"
@@ -1345,23 +1511,44 @@ def export_clip_frames(
                 win_cap = max(1, e_f - s_f)
                 if remaining is not None:
                     win_cap = min(win_cap, remaining)
-                chunk = fit_clip_expressions_with_gnm(
-                    sub_clip,
-                    gnm_root=gnm_root,
-                    max_frames=win_cap,
-                    landmark_preset=preset,
-                )
+                fit_kwargs: dict[str, Any] = {
+                    "gnm_root": gnm_root,
+                    "max_frames": win_cap,
+                    "landmark_preset": preset,
+                }
+                if fitter_session is not None:
+                    fit_kwargs["session"] = fitter_session
+                chunk = fit_clip_expressions_with_gnm(sub_clip, **fit_kwargs)
                 fit_chunks.append(chunk)
+                chunk_n = len(chunk[1])
+                for j in range(chunk_n):
+                    source_frame_indices.append(int(s_f) + j)
+                    window_ids.append(w_idx)
+                    discontinuities.append(j == 0 and prev_src_end is not None and int(s_f) != prev_src_end)
+                window_boundaries.append({
+                    "window_id": w_idx,
+                    "out_start": out_cursor,
+                    "out_end": out_cursor + chunk_n,
+                    "source_start_frame": int(s_f),
+                    "source_end_frame": int(s_f) + chunk_n,
+                    "score": float(w_score),
+                })
+                out_cursor += chunk_n
+                prev_src_end = int(s_f) + chunk_n
                 if remaining is not None:
-                    remaining -= len(chunk[1])
+                    remaining -= chunk_n
         expr_383, head_pose_6d, left_eye_rot, right_eye_rot = _concat_fitted_chunks(fit_chunks)
     else:
-        expr_383, head_pose_6d, left_eye_rot, right_eye_rot = fit_clip_expressions_with_gnm(
-            clip_path,
-            gnm_root=gnm_root,
-            max_frames=max_frames,
-            landmark_preset=preset,
-        )
+        if fitter_session is None and session_cache is not None and fit_clip_expressions_with_gnm is _ORIGINAL_FIT_CLIP_FN:
+            fitter_session = session_cache.get()
+        fit_kwargs = {
+            "gnm_root": gnm_root,
+            "max_frames": max_frames,
+            "landmark_preset": preset,
+        }
+        if fitter_session is not None:
+            fit_kwargs["session"] = fitter_session
+        expr_383, head_pose_6d, left_eye_rot, right_eye_rot = fit_clip_expressions_with_gnm(clip_path, **fit_kwargs)
 
     if mapper_npz is not None:
         openxr_68, names = map_expressions_with_npz_fixture(expr_383, mapper_npz)
@@ -1393,6 +1580,10 @@ def export_clip_frames(
         eye_gaze_populated=eye_gaze_populated,
         beat_windows_used=beat_windows_used,
         beat_windows=selected_windows,
+        window_boundaries=window_boundaries,
+        source_frame_indices=source_frame_indices,
+        window_ids=window_ids,
+        discontinuities=discontinuities,
         landmark_preset=preset,
     )
 
@@ -1868,9 +2059,9 @@ def run_dry_run_unit_test() -> int:
         payload_bytes = bytes((i * 73 + 19) & 0xFF for i in range(150_000))
         blob_path.write_bytes(payload_bytes)
         expected_sha = hashlib.sha256(payload_bytes).hexdigest()
-        got_sha = sha256_file_streaming(blob_path, chunk_bytes=16384)
+        got_sha = sha256_file_streaming(str(blob_path), chunk_bytes=16384)
         assert got_sha == expected_sha, f"streaming SHA-256 mismatch: {got_sha} != {expected_sha}"
-        print("[PASS] streaming SHA-256 parity across 16 KiB chunks")
+        print("[PASS] streaming SHA-256 parity (str & Path) across 16 KiB chunks")
 
         # Pre-flight mapper validation BEFORE fitter invocation + --skip-existing + beat-window wiring
         from unittest import mock
@@ -1906,12 +2097,13 @@ def run_dry_run_unit_test() -> int:
                 raise AssertionError("expected FileNotFoundError for missing --mapper-npz")
             except FileNotFoundError:
                 pass
-            # 3) Invalid --landmark-preset fails BEFORE fitter
-            try:
-                export_clip_frames(test_entry, out_pf, landmark_preset="bad preset;rm")
-                raise AssertionError("expected ValueError for invalid --landmark-preset")
-            except ValueError:
-                pass
+            # 3) Invalid/unsupported --landmark-preset (incl. non-existent 'vit_base') fails BEFORE fitter
+            for bad_preset in ("bad preset;rm", "vit_base"):
+                try:
+                    export_clip_frames(test_entry, out_pf, landmark_preset=bad_preset)
+                    raise AssertionError(f"expected ValueError for invalid --landmark-preset={bad_preset!r}")
+                except ValueError:
+                    pass
             # 4) Pre-flight official mapper exception fails BEFORE fitter
             with mock.patch.object(
                 sys.modules[__name__], "preflight_validate_mapper", side_effect=ValueError("bad mapper metadata")
@@ -1922,11 +2114,25 @@ def run_dry_run_unit_test() -> int:
                 except ValueError as exc:
                     assert "bad mapper metadata" in str(exc)
 
-        print("[PASS] pre-flight mapper & preset validation fail BEFORE fitter invocation")
+        print("[PASS] pre-flight mapper & preset allowlist (rejects 'vit_base') fail BEFORE fitter invocation")
 
-        # Beat-window wiring + --landmark-preset forwarding + --skip-existing
-        def _fake_fitter(clip_p: Path, *, gnm_root: Path, max_frames: int | None = None, landmark_preset: str = "vit_large"):
-            fitter_calls.append({"path": str(clip_p), "max_frames": max_frames, "landmark_preset": landmark_preset})
+        # Beat-window wiring (quiet intro >= max_frames + late burst) + discontinuity markers + edge_xxs + --skip-existing
+        pass1_calls: list[int | None] = []
+
+        def _fake_fitter(
+            clip_p: Path,
+            *,
+            gnm_root: Path,
+            max_frames: int | None = None,
+            landmark_preset: str = "vit_large",
+            session: dict[str, Any] | None = None,
+        ):
+            fitter_calls.append({
+                "path": str(clip_p),
+                "max_frames": max_frames,
+                "landmark_preset": landmark_preset,
+                "session_reused": session is not None,
+            })
             n = max_frames or 2
             return (
                 [[0.0] * GNM_EXPRESSION_DIM for _ in range(n)],
@@ -1935,10 +2141,15 @@ def run_dry_run_unit_test() -> int:
                 None,
             )
 
-        def _fake_arkit(_p: Path, _fps: float, max_frames: int | None = None) -> list[list[float]]:
-            seq = [[0.0] * MEDIAPIPE_ARKIT_DIM for _ in range(120)]
-            for i in range(40, 75):
-                seq[i][0] = math.sin((i - 40) * 0.45) * 0.8
+        def _fake_arkit_two_bursts(_p: Path, _fps: float, max_frames: int | None = None) -> list[list[float]]:
+            pass1_calls.append(max_frames)
+            # 160-frame clip: quiet intro [0..99] >= max_frames, two disjoint bursts [40..60]? No: [100..120] & [135..155]
+            # Wait: test quiet intro [0..99] + late burst [105..135] so max_frames=20 would have missed it if passed to Pass 1!
+            seq = [[0.0] * MEDIAPIPE_ARKIT_DIM for _ in range(180)]
+            for i in range(105, 135):
+                seq[i][0] = math.sin((i - 105) * 0.45) * 0.8
+            for i in range(150, 178):
+                seq[i][1] = math.cos((i - 150) * 0.45) * 0.9
             return seq
 
         def _fake_slicer(_src: Path, dst: Path, _s: int, _e: int, _fps: float) -> None:
@@ -1947,6 +2158,7 @@ def run_dry_run_unit_test() -> int:
         def _fake_map(expr_rows: Any, **_kwargs: Any):
             return ([[0.0] * OPENXR_FACE_BLENDSHAPES for _ in range(len(expr_rows))], list(OPENXR_68_NAMES), "fake_official", False)
 
+        fake_session = {"id": "hoisted"}
         with mock.patch.object(sys.modules[__name__], "shutil") as mock_shutil, mock.patch.object(
             sys.modules[__name__], "preflight_validate_mapper", return_value={"mode": "official", "converter": object()}
         ), mock.patch.object(
@@ -1955,32 +2167,59 @@ def run_dry_run_unit_test() -> int:
             sys.modules[__name__], "map_expressions_with_gnm_official", side_effect=_fake_map
         ):
             mock_shutil.which.return_value = "/usr/bin/ffmpeg"
+            # Pass-2 cap=40 (> one 30-frame window) forces 2 disjoint windows & verifies quiet intro [0..104] wasn't truncated in Pass 1
             meta_bw = export_clip_frames(
                 test_entry,
                 out_pf,
                 fps_override=30.0,
-                landmark_preset="vit_base",
+                max_frames=40,
+                pass1_max_frames=None,
+                landmark_preset="edge_xxs",
                 use_beat_windows=True,
                 beat_window_sec=1.0,
                 beat_top_k=2,
-                arkit_extractor=_fake_arkit,
+                arkit_extractor=_fake_arkit_two_bursts,
                 window_slicer=_fake_slicer,
+                fitter_session=fake_session,
             )
-            assert meta_bw["beat_windows_used"] is True and len(meta_bw["beat_windows"]) >= 1
-            assert meta_bw["landmark_preset"] == "vit_base"
-            assert fitter_calls and all(c["landmark_preset"] == "vit_base" for c in fitter_calls)
+            assert pass1_calls == [None], f"Pass-1 must not receive Pass-2 max_frames: {pass1_calls}"
+            assert meta_bw["beat_windows_used"] is True and len(meta_bw["window_boundaries"]) == 2
+            assert meta_bw["window_boundaries"][0]["source_start_frame"] >= 90, f"missed late burst: {meta_bw['window_boundaries']}"
+            assert meta_bw["frame_count"] == 40
+            assert meta_bw["landmark_preset"] == "edge_xxs"
+            assert fitter_calls and all(c["landmark_preset"] == "edge_xxs" and c["session_reused"] for c in fitter_calls)
+            clip_dir = out_pf / test_entry.clip_id
+            assert not list(clip_dir.glob("*.tmp")), "leftover .tmp file after atomic export!"
+            jsonl_rows = [json.loads(line) for line in (clip_dir / "frames.jsonl").read_text(encoding="utf-8").splitlines()]
+            assert len(jsonl_rows) == 40
+            assert jsonl_rows[0]["source_frame_idx"] == meta_bw["window_boundaries"][0]["source_start_frame"]
+            assert any(r.get("discontinuity") is True for r in jsonl_rows), "expected discontinuity marker across disjoint windows"
+            assert abs(jsonl_rows[0]["t_sec"] - (jsonl_rows[0]["source_frame_idx"] / 30.0)) < 1e-4
 
-            # --skip-existing must bypass fitter when SHA-256 matches
+            # --skip-existing must bypass fitter when SHA-256 + header/size + training_eligible match
             fitter_calls.clear()
-            meta_skip = export_clip_frames(
-                test_entry,
-                out_pf,
-                fps_override=30.0,
-                skip_existing=True,
-            )
+            meta_skip = export_clip_frames(test_entry, out_pf, fps_override=30.0, skip_existing=True)
             assert meta_skip["skipped_existing"] is True and not fitter_calls
 
-            # --full-clip bypasses beat-windowing when SHA changes (or skip_existing=False)
+            # Strict check_existing_export negative checks (truncated fpxr, frame_count mismatch, non-training meta)
+            orig_sha = meta_bw["sha256_input"]
+            orig_meta_text = (clip_dir / "meta.json").read_text(encoding="utf-8")
+            orig_bin = (clip_dir / "openxr_68.fpxr").read_bytes()
+            # a) non-eligible rejected in training mode, allowed when require_training_eligible=False
+            bad_meta = {**meta_bw, "training_eligible": False}
+            (clip_dir / "meta.json").write_text(json.dumps(bad_meta), encoding="utf-8")
+            assert check_existing_export(clip_dir, orig_sha, require_training_eligible=True) is None
+            assert check_existing_export(clip_dir, orig_sha, require_training_eligible=False) is not None
+            # b) frame_count mismatch rejected
+            (clip_dir / "meta.json").write_text(json.dumps({**meta_bw, "frame_count": 39}), encoding="utf-8")
+            assert check_existing_export(clip_dir, orig_sha) is None
+            # c) openxr_bin_bytes mismatch / truncated binary rejected
+            (clip_dir / "meta.json").write_text(orig_meta_text, encoding="utf-8")
+            (clip_dir / "openxr_68.fpxr").write_bytes(orig_bin[:-4])
+            assert check_existing_export(clip_dir, orig_sha) is None
+            (clip_dir / "openxr_68.fpxr").write_bytes(orig_bin)
+
+            # --full-clip bypasses beat-windowing when SHA changes
             blob_path.write_bytes(payload_bytes + b"!")
             meta_full = export_clip_frames(
                 test_entry,
@@ -1992,7 +2231,7 @@ def run_dry_run_unit_test() -> int:
                 arkit_extractor=lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("beat spotter called with --full-clip!")),
             )
             assert meta_full["beat_windows_used"] is False and len(fitter_calls) == 1 and fitter_calls[0]["max_frames"] == 3
-        print("[PASS] --use-beat-windows, --full-clip, --landmark-preset forwarding & --skip-existing SHA check")
+        print("[PASS] G1/G2/G5/G6: disjoint window markers, model reuse, Pass-1 un-truncated late burst, edge_xxs, atomic + strict skip-existing")
 
     # Cross-check OPENXR_68_NAMES directly against Rust openxr_face.rs if present in repo
     rust_path = Path(__file__).resolve().parent.parent / "crates" / "foreplay-motion" / "src" / "openxr_face.rs"
@@ -2017,9 +2256,10 @@ def main() -> int:
     ap.add_argument("--export-frames", action="store_true", help="Run real GNM 383->68 fitting and export frames.jsonl + openxr_68.fpxr + meta.json")
     ap.add_argument("--mapper-path", type=Path, help="Optional local official GNM OpenXR LiteRT model.tflite or directory with metadata.json")
     ap.add_argument("--mapper-npz", type=Path, help="Optional linear-mapper test fixture .npz (forces training_eligible=false)")
-    ap.add_argument("--max-frames", type=int, help="Optional positive frame cap for --export-frames")
+    ap.add_argument("--max-frames", type=int, help="Optional positive Pass-2 output frame cap for --export-frames")
+    ap.add_argument("--pass1-max-frames", type=int, default=None, help="Optional positive frame cap for Pass-1 MediaPipe scan (default: full clip)")
     ap.add_argument("--fps", type=float, help="Optional positive FPS override for --export-frames")
-    ap.add_argument("--landmark-preset", type=str, default="vit_large", help="Landmark model preset forwarded to fit_clip_expressions_with_gnm (default: vit_large)")
+    ap.add_argument("--landmark-preset", type=str, default="vit_large", help="Landmark model preset: vit_large or edge_xxs (default: vit_large)")
     ap.add_argument("--skip-existing", action="store_true", help="Skip clips with valid existing openxr_68.fpxr + frames.jsonl matching input SHA-256")
     win_group = ap.add_mutually_exclusive_group()
     win_group.add_argument(
@@ -2111,6 +2351,8 @@ def main() -> int:
         ap.error("choose --export-frames (numeric 383->68 training export) or --preview-only (review overlay videos only)")
     if args.max_frames is not None and args.max_frames <= 0:
         ap.error("--max-frames must be positive")
+    if args.pass1_max_frames is not None and args.pass1_max_frames <= 0:
+        ap.error("--pass1-max-frames must be positive")
     if args.fps is not None and (not math.isfinite(args.fps) or args.fps <= 0.0):
         ap.error("--fps must be finite and positive")
     if not math.isfinite(args.beat_window_sec) or args.beat_window_sec <= 0.0:
@@ -2137,6 +2379,14 @@ def main() -> int:
         print("[WARN] --mapper-npz test fixture enabled; exported meta.json will mark training_eligible=false", file=sys.stderr)
     summaries: list[dict[str, Any]] = []
     try:
+        preset = _validate_landmark_preset(args.landmark_preset, gnm_root=args.gnm_root)
+        # Hoist mapper pre-flight once per batch (outside per-clip loop).
+        batch_preflight = preflight_validate_mapper(
+            gnm_root=args.gnm_root,
+            mapper_path=args.mapper_path,
+            mapper_npz=args.mapper_npz,
+        )
+        batch_session_cache = _GNMSessionCache(gnm_root=args.gnm_root, landmark_preset=preset)
         for entry in approved:
             summaries.append(
                 export_clip_frames(
@@ -2146,13 +2396,16 @@ def main() -> int:
                     mapper_path=args.mapper_path,
                     mapper_npz=args.mapper_npz,
                     max_frames=args.max_frames,
+                    pass1_max_frames=args.pass1_max_frames,
                     fps_override=args.fps,
-                    landmark_preset=args.landmark_preset,
+                    landmark_preset=preset,
                     skip_existing=args.skip_existing,
                     use_beat_windows=args.use_beat_windows,
                     beat_window_sec=args.beat_window_sec,
                     beat_top_k=args.beat_top_k,
                     beat_min_energy=args.beat_min_energy,
+                    preflight=batch_preflight,
+                    session_cache=batch_session_cache,
                 )
             )
     except (FileNotFoundError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
