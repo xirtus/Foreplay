@@ -1,5 +1,7 @@
 pub mod anatomy;
 pub mod arbor_nanite_gpu;
+pub mod arbor_workgraph_pass;
+pub mod flora_cwbvh_bridge;
 pub mod atmosphere;
 pub mod benchmark;
 pub mod det_math;
