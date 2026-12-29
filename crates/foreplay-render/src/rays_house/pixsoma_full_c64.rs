@@ -429,13 +429,13 @@ impl PixSomaFullC64Weights {
             let bits = f32_to_f16(next_signed(scale));
             params.push(f16_to_f32(bits));
         }
-        // Small non-zero head bias so parity catches head/ratio/mask bugs immediately.
-        params[OFF_HEAD_BIAS] = 0.025;
-        params[OFF_HEAD_BIAS + 1] = -0.015;
-        params[OFF_HEAD_BIAS + 2] = 0.010;
-        params[OFF_HEAD_BIAS + 3] = 0.04;
-        params[OFF_HEAD_BIAS + 4] = -0.03;
-        params[OFF_HEAD_BIAS + 5] = 0.02;
+        // Small non-zero head bias quantized to exact f16 values so roundtrip is bit-exact.
+        params[OFF_HEAD_BIAS] = f16_to_f32(f32_to_f16(0.025));
+        params[OFF_HEAD_BIAS + 1] = f16_to_f32(f32_to_f16(-0.015));
+        params[OFF_HEAD_BIAS + 2] = f16_to_f32(f32_to_f16(0.010));
+        params[OFF_HEAD_BIAS + 3] = f16_to_f32(f32_to_f16(0.04));
+        params[OFF_HEAD_BIAS + 4] = f16_to_f32(f32_to_f16(-0.03));
+        params[OFF_HEAD_BIAS + 5] = f16_to_f32(f32_to_f16(0.02));
         Self { params }
     }
 
