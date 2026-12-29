@@ -97,12 +97,11 @@ impl IslandStart {
                     let renderer = Renderer::try_with_stream(
                         device,
                         queue,
-                        upload.draw_inputs(ground),
+                        upload.into_draw_inputs(ground),
                         graphics,
                         materials,
                         prepared,
                     )?;
-                    drop(upload);
                     Ok::<_, String>((renderer, began.elapsed().as_secs_f64() * 1000.))
                 })
                 .map_err(|e| format!("upload worker: {e}"))?;

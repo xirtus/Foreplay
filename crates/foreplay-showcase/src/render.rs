@@ -15,6 +15,7 @@ use crate::mesh::{mat, Instance, Mesh, Vertex};
 use crate::play::{DynDraw, OverlayPass, PlayFrame, TexturedDraw};
 use crate::scene::Scene;
 use crate::steps::{self, Step};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use bevy_math::{Mat3, Mat4, Vec2, Vec3};
@@ -178,7 +179,7 @@ pub const WRINKLED: usize = 4;
 /// Light points from every emissive (`mat::EMISSIVE`) vertex cluster of the
 /// static scene and the instanced props (street lamps, wall lanterns, the
 /// harbour lamp posts, the lighthouse): `[x, y, z, strength]`.
-fn alive_lamp_lights(scene: &crate::scene::DrawInputs<'_>) -> Vec<[f32; 4]> {
+fn alive_lamp_lights(opaque: &Mesh, instanced: &[crate::mesh::InstancedSet]) -> Vec<[f32; 4]> {
     use std::collections::BTreeMap;
     let mut cells: BTreeMap<(i32, i32, i32), (Vec3, f32, f32)> = BTreeMap::new();
     let mut add = |p: Vec3, c: [f32; 4]| {
@@ -188,10 +189,10 @@ fn alive_lamp_lights(scene: &crate::scene::DrawInputs<'_>) -> Vec<[f32; 4]> {
         e.1 += 1.0;
         e.2 += (c[0] + c[1] + c[2]) / 3.0;
     };
-    for v in scene.content.opaque.vertices.iter().filter(|v| v.mat == mat::EMISSIVE) {
+    for v in opaque.vertices.iter().filter(|v| v.mat == mat::EMISSIVE) {
         add(Vec3::from(v.pos), v.color);
     }
-    for set in &scene.content.instanced {
+    for set in instanced {
         let em: Vec<&Vertex> = set.mesh.vertices.iter().filter(|v| v.mat == mat::EMISSIVE).collect();
         if em.is_empty() {
             continue;
@@ -1434,8 +1435,8 @@ impl Renderer {
         let over_water = lay.over_water();
         // ground cover for the per-blade grass (and the terrain / far cards that blend with it)
         let terrain_geometry = lay.height.geometry();
-        let opaque_key = static_clusters::mesh_key(&scene.content.opaque);
-        let grass_field = prepared.blades.as_ref().map(|_| crate::grassfield::GrassField::cached(lay, &scene.content.opaque, &over_water, opaque_key));
+        let opaque_key = static_clusters::mesh_key(&scene.opaque);
+        let grass_field = prepared.blades.as_ref().map(|_| crate::grassfield::GrassField::cached(lay, &scene.opaque, &over_water, opaque_key));
         let height_cover: Vec<[u32; 4]> = lay.height.data.iter().enumerate().map(|(k, h)| [h.to_bits(), grass_field.as_ref().map_or(0, |f| f.cover[k]), over_water[k].to_bits(), 0]).collect();
         let height_tex = device.create_texture_with_data(
             &queue,
@@ -1470,7 +1471,9 @@ impl Renderer {
             &mask_bytes,
         );
         drop(mask_bytes);
-        let mips = atlas_mips(scene.atlas);
+        // Light clusters depend on the original, full-detail mesh and every instance.
+        let alive_lamps = alive_lamp_lights(&scene.opaque, &scene.instanced);
+        let mips = atlas_mips(&scene.atlas);
         let mut atlas_bytes = Vec::new();
         for m in &mips {
             atlas_bytes.extend_from_slice(m.as_raw());
@@ -1490,7 +1493,7 @@ impl Renderer {
             wgpu::util::TextureDataOrder::MipMajor,
             &atlas_bytes,
         );
-        drop((atlas_bytes, mips));
+        drop((atlas_bytes, mips, scene.atlas));
         let [[rock_alb_tex, rock_dat_tex], [ground_alb_tex, ground_dat_tex], [wall_alb_tex, wall_dat_tex]]
             = materials.upload(&device, &queue)?;
         let array_view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
@@ -1632,44 +1635,57 @@ impl Renderer {
         }
         settle(&device, &queue);
         // FP_DENSIFY=<levels>: stress geometry (rock / wall triangles split 4x per level)
-        let densified = std::env::var("FP_DENSIFY").ok().and_then(|s| s.parse::<u32>().ok()).filter(|&n| n > 0).map(|n| {
+        let mut plain = scene.opaque;
+        let mut plain_key = opaque_key;
+        if let Some(n) = std::env::var("FP_DENSIFY").ok().and_then(|s| s.parse::<u32>().ok()).filter(|&n| n > 0) {
             let t0 = std::time::Instant::now();
-            let d = visbuf::densify(&scene.content.opaque, n);
-            eprintln!("[render] FP_DENSIFY={n}: static opaque {} -> {} tris ({:?})", scene.content.opaque.triangle_count(), d.triangle_count(), t0.elapsed());
-            d
-        });
-        let opaque = densified.as_ref().unwrap_or(&scene.content.opaque);
+            let d = visbuf::densify(&plain, n);
+            eprintln!("[render] FP_DENSIFY={n}: static opaque {} -> {} tris ({:?})", plain.triangle_count(), d.triangle_count(), t0.elapsed());
+            plain = Cow::Owned(d);
+            // A successful visibility pass replaces this mesh again before clustering.
+            plain_key = None;
+        }
         let geographic_roads = (terrain_geometry[2] > crate::layout::CELL && scene.roads.triangle_count() > 0)
-            .then(|| StaticClusters::build(scene.roads, static_clusters::mesh_key(scene.roads), true, "island-bounds-roads-"));
+            .then(|| StaticClusters::build(&scene.roads, static_clusters::mesh_key(&scene.roads), true, "island-bounds-roads-"));
         let mut visbuf = if visbuf::requested() {
             let indexed = device.features().contains(visbuf::INDEXED_FEATURES).then(|| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("visbuf indexed"), source: wgpu::ShaderSource::Wgsl(shader_src("visbuf_indexed", lay).into()) }));
-            visbuf::VisbufStatic::new(&device, opaque, &bgl, &scene_mod, indexed.as_ref(), HDR, DEPTH)
+            visbuf::VisbufStatic::new(&device, &plain, &bgl, &scene_mod, indexed.as_ref(), HDR, DEPTH)
         } else {
             None
         };
+        // The main view now has its own data. Release the full source before
+        // the shadow uploads. On a visibility fallback keep the exact source.
+        if let Some(v) = &mut visbuf {
+            plain = Cow::Owned(std::mem::take(&mut v.coarse));
+            plain_key = None;
+        }
         settle(&device, &queue);
-        // the main view draws clusters; shadow maps and reflections take simpler shapes
-        let simpler = visbuf.as_mut().map(|v| (std::mem::take(&mut v.coarse), std::mem::take(&mut v.rough)));
-        let (plain, rough) = simpler.as_ref().map_or((opaque, opaque), |s| (&s.0, &s.1));
-        // with the visibility buffer it only casts shadows
         let upload = static_upload_usage(&device);
         let shared_geometry = upload.contains(wgpu::BufferUsages::MAP_WRITE);
         let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_with_usage };
-        let statics = vec![upload_statics(&device, plain, "opaque", upload), upload_with_usage(&device, scene.roads, "roads", upload)];
+        let statics = vec![upload_statics(&device, &plain, "opaque", upload), upload_with_usage(&device, &scene.roads, "roads", upload)];
+        // No ray queries means no further consumer of the original road data.
+        let reflection = rt_layout.map(|layout| (layout, scene.roads));
         if !shared_geometry { settle(&device, &queue); }
-        let plain_key = if std::ptr::eq(plain, &scene.content.opaque) { opaque_key } else { static_clusters::mesh_key(plain) };
-        let rough_key = if std::ptr::eq(rough, plain) { plain_key } else { static_clusters::mesh_key(rough) };
-        let static_clusters = StaticClusters::build(plain, plain_key, visbuf.is_none(), "island-bounds-main-");
-        let wide_statics = simpler.as_ref().map(|s| (upload_statics(&device, &s.1, "opaque, wide shadows", upload), StaticClusters::build(&s.1, rough_key, false, "island-bounds-wide-")));
-        let water_rt = rt_layout.map(|rt_layout| {
+        let plain_key = plain_key.or_else(|| static_clusters::mesh_key(&plain));
+        let static_clusters = StaticClusters::build(&plain, plain_key, visbuf.is_none(), "island-bounds-main-");
+        let (rough, rough_key, wide_statics) = if let Some(v) = &mut visbuf {
+            drop(plain);
+            let rough = std::mem::take(&mut v.rough);
+            let key = static_clusters::mesh_key(&rough);
+            let wide = (upload_statics(&device, &rough, "opaque, wide shadows", upload), StaticClusters::build(&rough, key, false, "island-bounds-wide-"));
+            (Cow::Owned(rough), key, Some(wide))
+        } else {
+            (plain, plain_key, None)
+        };
+        let water_rt = reflection.map(|(rt_layout, roads)| {
             let t0 = std::time::Instant::now();
             let visibility_key = rough_key.map(|k| ground.visibility_key(k));
-            let rt = crate::water_rt::WaterRt::build_island(&device, &queue, rt_layout, &tv, &ti, (rough, visibility_key), scene.roads, |x, z| ground.low(x, z));
+            let rt = crate::water_rt::WaterRt::build_island(&device, &queue, rt_layout, &tv, &ti, (rough, visibility_key), roads, |x, z| ground.low(x, z));
             settle(&device, &queue);
             crate::load_log::note(&format!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed()));
             rt
         });
-        drop((simpler, densified));
         let terrain = GpuMesh {
             vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX | upload }),
             ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX | upload }),
@@ -1679,12 +1695,14 @@ impl Renderer {
             leaves: false,
         };
         drop((tv, ti));
-        let glass = upload_with_usage(&device, &scene.content.glass, "glass", upload);
-        let inland_water = upload_with_usage(&device, scene.inland_water, "inland water", upload);
+        let glass = upload_with_usage(&device, &scene.glass, "glass", upload);
+        drop(scene.glass);
+        let inland_water = upload_with_usage(&device, &scene.inland_water, "inland water", upload);
+        drop(scene.inland_water);
         let mut sets = Vec::new();
-        for s in &scene.content.instanced {
+        let mut upload_set = |s: &crate::mesh::InstancedSet| {
             if s.instances.is_empty() || s.mesh.indices.is_empty() {
-                continue;
+                return;
             }
             let (lo, hi) = s.mesh.bounds();
             let radius = lo.abs().max(hi.abs()).length();
@@ -1723,6 +1741,11 @@ impl Renderer {
                 sets.push(GpuSet { name: s.name.clone(), mesh: upload_with_usage(&device, mesh, &s.name, upload), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None, swim: s.swim.clone() }.gather());
             }
             sets.push(GpuSet { name: s.name.clone(), mesh: upload_with_usage(&device, &s.mesh, &s.name, upload), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float, swim: s.swim.clone() }.gather());
+        };
+        // Finish all LODs in scene order, then free each one-shot prototype.
+        match scene.instanced {
+            Cow::Borrowed(sets) => sets.iter().for_each(upload_set),
+            Cow::Owned(sets) => sets.into_iter().for_each(|s| upload_set(&s)),
         }
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("identity instance"),
@@ -1810,7 +1833,7 @@ impl Renderer {
             trample: Vec::new(),
             env: Env::default(),
             ground_stamps: Vec::new(),
-            alive_lamps: alive_lamp_lights(&scene),
+            alive_lamps,
             caves,
             veins: None,
             creases: Default::default(),
@@ -4089,6 +4112,23 @@ mod tests {
         }
         m.indices = vec![0, 1, 2, 0, 2, 3];
         m
+    }
+
+    #[test]
+    fn lamp_scan_includes_original_geometry_and_instanced_emissives() {
+        let mut mesh = quad(0., Vec3::Y, 0.);
+        for v in &mut mesh.vertices {
+            v.mat = mat::EMISSIVE;
+            v.color = [2.0; 4];
+        }
+        let set = crate::mesh::InstancedSet {
+            mesh: mesh.clone(),
+            instances: vec![Instance::new(Vec3::new(8., 1., 0.), 0., 2.)],
+            far: vec![(5., Mesh::new())],
+            ..Default::default()
+        };
+        let lamps = alive_lamp_lights(&mesh, &[set]);
+        assert_eq!(lamps, [[0.5, 0., 0.5, 0.5], [9., 1., 1., 0.5]]);
     }
 
     #[test]

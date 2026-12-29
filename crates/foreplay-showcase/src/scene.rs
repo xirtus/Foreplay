@@ -6,7 +6,8 @@ mod city;
 pub(crate) use city::{City, read as read_district, site_key as district_key, write as write_district};
 
 use crate::layout::{Layout, LAKE_LEVEL, POOL_LEVEL};
-use crate::mesh::{Content, Mesh, Vertex};
+use crate::mesh::{Content, InstancedSet, Mesh, Vertex};
+use std::borrow::Cow;
 use bevy_math::{Vec2, Vec3};
 
 /// Water surface kinds (stored in `Vertex::mat` of the water mesh).
@@ -33,20 +34,30 @@ pub(crate) struct IslandAssets {
     atlas: image::RgbaImage,
 }
 
-/// Static draw inputs, valid until the renderer takes ownership of GPU
-/// resources. A borrowed scene and a one-shot upload share this interface.
+/// Each draw source can be released after its own final upload. Callers
+/// rendering another view borrow their scene, island startup moves it in.
+/// Neither route needs to clone a mesh.
 pub(crate) struct DrawInputs<'a> {
     pub layout: &'a Layout,
-    pub content: &'a Content,
-    pub roads: &'a Mesh,
-    pub inland_water: &'a Mesh,
-    pub atlas: &'a image::RgbaImage,
+    pub opaque: Cow<'a, Mesh>,
+    pub glass: Cow<'a, Mesh>,
+    pub instanced: Cow<'a, [InstancedSet]>,
+    pub roads: Cow<'a, Mesh>,
+    pub inland_water: Cow<'a, Mesh>,
+    pub atlas: Cow<'a, image::RgbaImage>,
 }
 
 impl Scene {
     pub(crate) fn draw_inputs(&self) -> DrawInputs<'_> {
-        let Self { layout, content, roads, inland_water, atlas } = self;
-        DrawInputs { layout, content, roads, inland_water, atlas }
+        DrawInputs {
+            layout: &self.layout,
+            opaque: Cow::Borrowed(&self.content.opaque),
+            glass: Cow::Borrowed(&self.content.glass),
+            instanced: Cow::Borrowed(&self.content.instanced),
+            roads: Cow::Borrowed(&self.roads),
+            inland_water: Cow::Borrowed(&self.inland_water),
+            atlas: Cow::Borrowed(&self.atlas),
+        }
     }
 
     pub(crate) fn take_upload(&mut self) -> IslandAssets {
@@ -61,9 +72,16 @@ impl Scene {
 }
 
 impl IslandAssets {
-    pub(crate) fn draw_inputs<'a>(&'a self, layout: &'a Layout) -> DrawInputs<'a> {
-        let Self { content, roads, inland_water, atlas } = self;
-        DrawInputs { layout, content, roads, inland_water, atlas }
+    pub(crate) fn into_draw_inputs(self, layout: &Layout) -> DrawInputs<'_> {
+        DrawInputs {
+            layout,
+            opaque: Cow::Owned(self.content.opaque),
+            glass: Cow::Owned(self.content.glass),
+            instanced: Cow::Owned(self.content.instanced),
+            roads: Cow::Owned(self.roads),
+            inland_water: Cow::Owned(self.inland_water),
+            atlas: Cow::Owned(self.atlas),
+        }
     }
 
     pub(crate) fn with_layout(self, layout: Layout) -> Scene {
