@@ -362,7 +362,7 @@ impl Soft {
         let before: Vec<Vec3> = all[..skin].iter().map(|v| v.0).collect();
         let normals: Vec<Vec3> = all.iter().map(|v| v.1).collect();
         for s in &self.swings {
-            let off = (s.off + s.vel * self.left) * self.amount;
+            let off = (s.off + s.vel * self.left).clamp_length_max(REACH * s.pad.deep) * self.amount;
             for &(i, rides, swells) in &s.skin {
                 let i = i as usize;
                 all[i].0 += off * rides + normals[i] * (s.swells * swells * self.amount);
