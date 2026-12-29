@@ -39,6 +39,9 @@
 //! | 22 | tropical broadleaf B: larger, darker glossy leaves |
 //! | 23 | climbing ivy / creeper mat: small lobed leaves over the whole cell |
 
+mod cache;
+pub(crate) use cache::cached;
+
 use crate::layout::{Layout, EXT_X, EXT_Z, LAKE_LEVEL};
 use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Rng, Vertex};
 use crate::noise::{fbm, smoothstep};
@@ -1095,6 +1098,10 @@ fn paint_ivy_leaf(cv: &mut Canvas) {
 /// Foliage atlas: 2048x3072 RGBA (sRGB colour, alpha = coverage), 4x6 cells of 512 px.
 /// See the module docs for the cell table.
 pub fn foliage_atlas() -> image::RgbaImage {
+    cache::atlas(paint_atlas)
+}
+
+fn paint_atlas() -> image::RgbaImage {
     let mut img = image::RgbaImage::new(4 * CPX as u32, ATLAS_ROWS * CPX as u32);
     let cells: Vec<(u32, Canvas)> = std::thread::scope(|s| {
         let hs: Vec<_> = (0..ATLAS_CELLS).map(|i| s.spawn(move || (i, paint_cell(i)))).collect();
@@ -1756,6 +1763,10 @@ fn gc_patch(seed: u64, radius: f32, step: f32, mut emit: impl FnMut(&mut Mesh, &
 /// `GRASS_OFF=1` restores the card groundcover for A/B comparisons.
 pub fn blades_on() -> bool {
     std::env::var("GRASS_OFF").is_err()
+}
+
+fn groundcover_on() -> bool {
+    std::env::var("GC_OFF").is_err()
 }
 
 /// Near (dense), mid and far lawn rings (ring 0, 1, 3) plus the flora /
@@ -2438,9 +2449,11 @@ pub fn build(lay: &Layout) -> Content {
 
     // camera-local groundcover: one identity instance each, placed on the GPU
     // (GC_OFF=1 drops it, for A/B timing)
-    for (name, mesh) in groundcover_patches(blades_on()).into_iter().filter(|_| std::env::var("GC_OFF").is_err()) {
-        sets.proto(name, mesh, false);
-        sets.push(name, inst(Vec3::ZERO, 0.0, Vec3::ONE, Vec2::ZERO, [1.0; 3], 0.0));
+    if groundcover_on() {
+        for (name, mesh) in groundcover_patches(blades_on()) {
+            sets.proto(name, mesh, false);
+            sets.push(name, inst(Vec3::ZERO, 0.0, Vec3::ONE, Vec2::ZERO, [1.0; 3], 0.0));
+        }
     }
     let mut content = Content::default();
     // The sun shines on those who play: tall trees keep off the pitch and leave light on the ice.
