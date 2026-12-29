@@ -47,36 +47,51 @@ const GIVE: f32 = 0.03;
 /// Folds of crumpled sheet are about this long.
 const FOLD: f32 = 0.16;
 
+/// Builds a bounded dedicated Rayon thread pool (clamped to `1..=8`, including
+/// a dedicated 1-thread pool so `par_iter()` never leaks onto Rayon's global pool).
+/// Returns `None` only if OS thread creation fails.
+fn build_dedicated_pool(threads: usize, prefix: &'static str) -> Option<rayon::ThreadPool> {
+    let n = threads.clamp(1, 8);
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(n)
+        .thread_name(move |idx| format!("{prefix}-{idx}"))
+        .build()
+        .ok()
+}
+
+fn parse_pool_threads(var_name: &str, default_threads: usize) -> usize {
+    std::env::var(var_name)
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(default_threads)
+        .clamp(1, 8)
+}
+
 /// Bounded Rayon pool dedicated to live crash stepping, skinning, and settling.
-/// Returns `None` when configured or constrained to fewer than 2 threads.
+/// Returns `None` only if constructing the dedicated pool fails.
 fn live_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| {
-        let threads = std::env::var("FP_CRUMPLE_LIVE_THREADS")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(4)))
-            .clamp(1, 8);
-        if threads < 2 {
-            return None;
-        }
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .thread_name(|idx| format!("crumple-live-{idx}"))
-            .build()
-            .ok()
+        let default_threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        let threads = parse_pool_threads("FP_CRUMPLE_LIVE_THREADS", default_threads);
+        build_dedicated_pool(threads, "crumple-live")
     })
     .as_ref()
 }
 
-/// Run `f` inside the dedicated live crumple pool, executing inline when already on it
-/// (zero re-install overhead for nested `skin`/`settle` -> `field`) or when sequential.
-fn in_live_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
-    match live_pool() {
+fn run_in_live<R: Send>(pool: Option<&rayon::ThreadPool>, f: impl FnOnce() -> R + Send) -> R {
+    match pool {
         Some(pool) if pool.current_thread_index().is_some() => f(),
         Some(pool) => pool.install(f),
         None => f(),
     }
+}
+
+/// Run `f` inside the dedicated live crumple pool, executing inline when already on it
+/// (zero re-install overhead for nested `skin`/`settle` -> `field`). Falls back inline
+/// only if pool creation failed.
+fn in_live_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    run_in_live(live_pool(), f)
 }
 
 /// Test-only hook for isolated integration verification of [`live_pool`] saturation behavior.
@@ -92,37 +107,32 @@ pub fn run_in_live_pool_for_test<R: Send>(f: impl FnOnce() -> R + Send) -> R {
 }
 
 /// Bounded Rayon pool for background `Pattern::new` cooking when the caller has not
-/// already installed its own Rayon thread pool.
+/// already installed its own Rayon thread pool. Returns `None` only if pool creation fails.
 fn cook_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| {
-        let threads = std::env::var("FP_CRUMPLE_COOK_THREADS")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).clamp(1, 2)))
-            .clamp(1, 8);
-        if threads < 2 {
-            return None;
-        }
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .thread_name(|idx| format!("crumple-cook-{idx}"))
-            .build()
-            .ok()
+        let default_threads =
+            std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).clamp(1, 2));
+        let threads = parse_pool_threads("FP_CRUMPLE_COOK_THREADS", default_threads);
+        build_dedicated_pool(threads, "crumple-cook")
     })
     .as_ref()
 }
 
-/// Run `f` on the caller's already-installed Rayon pool if any; otherwise install into
-/// the dedicated bounded cook pool (or run inline when sequential).
-fn in_cook_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+fn run_in_cook<R: Send>(pool: Option<&rayon::ThreadPool>, f: impl FnOnce() -> R + Send) -> R {
     if rayon::current_thread_index().is_some() {
         return f();
     }
-    match cook_pool() {
+    match pool {
         Some(pool) => pool.install(f),
         None => f(),
     }
+}
+
+/// Run `f` on the caller's already-installed Rayon pool if any; otherwise install into
+/// the dedicated bounded cook pool. Falls back inline only if pool creation failed.
+fn in_cook_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    run_in_cook(cook_pool(), f)
 }
 
 /// How a body holds its shape.
@@ -1786,5 +1796,73 @@ mod tests {
             assert!(pat.nodes() > 0);
             assert_eq!(std::thread::current().id(), outer_id);
         });
+    }
+
+    #[test]
+    fn dedicated_single_thread_pools_isolate_from_global_rayon_pool() {
+        let caller_id = std::thread::current().id();
+        let global_ids: Vec<std::thread::ThreadId> =
+            rayon::broadcast(|_| std::thread::current().id());
+        assert!(
+            !global_ids.is_empty(),
+            "global Rayon pool should report at least one worker thread"
+        );
+
+        let live_one = build_dedicated_pool(1, "crumple-live")
+            .expect("build dedicated 1-thread live pool");
+        let cook_one = build_dedicated_pool(1, "crumple-cook")
+            .expect("build dedicated 1-thread cook pool");
+
+        let (live_num_threads, live_id, live_nested_id, live_name, live_par_ids) =
+            run_in_live(Some(&live_one), || {
+                let n = rayon::current_num_threads();
+                let id = std::thread::current().id();
+                let nested_id = run_in_live(Some(&live_one), || std::thread::current().id());
+                let name = std::thread::current().name().unwrap_or("").to_owned();
+                let par: Vec<std::thread::ThreadId> = (0..16)
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|_| std::thread::current().id())
+                    .collect();
+                (n, id, nested_id, name, par)
+            });
+        assert_eq!(live_num_threads, 1);
+        assert_eq!(live_name, "crumple-live-0");
+        assert_eq!(live_nested_id, live_id);
+        assert_ne!(live_id, caller_id);
+        assert!(
+            !global_ids.contains(&live_id),
+            "1-thread live pool must not run on a global Rayon worker"
+        );
+        assert!(
+            live_par_ids.iter().all(|&id| id == live_id),
+            "par_iter inside 1-thread live pool escaped dedicated worker"
+        );
+
+        let (cook_num_threads, cook_id, cook_nested_id, cook_name, cook_par_ids) =
+            run_in_cook(Some(&cook_one), || {
+                let n = rayon::current_num_threads();
+                let id = std::thread::current().id();
+                let nested_id = run_in_cook(Some(&cook_one), || std::thread::current().id());
+                let name = std::thread::current().name().unwrap_or("").to_owned();
+                let par: Vec<std::thread::ThreadId> = (0..16)
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|_| std::thread::current().id())
+                    .collect();
+                (n, id, nested_id, name, par)
+            });
+        assert_eq!(cook_num_threads, 1);
+        assert_eq!(cook_name, "crumple-cook-0");
+        assert_eq!(cook_nested_id, cook_id);
+        assert_ne!(cook_id, caller_id);
+        assert!(
+            !global_ids.contains(&cook_id),
+            "1-thread cook pool must not run on a global Rayon worker"
+        );
+        assert!(
+            cook_par_ids.iter().all(|&id| id == cook_id),
+            "par_iter inside 1-thread cook pool escaped dedicated worker"
+        );
     }
 }
