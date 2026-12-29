@@ -242,10 +242,14 @@ fn pcg_hash2_vec2(p: vec2<i32>) -> vec2<f32> {
 }
 
 // M4: Pure-FMA C2 compact-support 2x2 jittered Worley/Voronoi snow-clump height + exact analytical
-// gradient (zero exp(); 4 nearest cells instead of 9 cuts fragment ALU >2x while preserving crisp clumps).
+// gradient. Restricting jitter to j=0.22 (centers in [0.28, 0.72]) guarantees every excluded cell
+// outside the 2x2 window lies at r >= 1.0 - 0.22 = 0.78 (r^2 >= 0.6084), strictly outside the
+// r_support = 0.74 (r_sq_max = 0.5476) C2 cubic kernel so value & gradient vanish cleanly to 0.0
+// with zero cell-switch discontinuity across integer and half-integer boundaries.
 fn voronoi_clump_grad(uv: vec2<f32>) -> vec3<f32> {
     let base = vec2<i32>(floor(uv - vec2<f32>(0.5, 0.5)));
     let f = uv - vec2<f32>(base);
+    let inv_r_sq_max = 1.0 / 0.5476; // r_support = 0.74 < 0.78 min excluded-cell distance
     var h = 0.0;
     var dh_du = 0.0;
     var dh_dv = 0.0;
@@ -253,21 +257,21 @@ fn voronoi_clump_grad(uv: vec2<f32>) -> vec3<f32> {
         for (var dx = 0; dx <= 1; dx = dx + 1) {
             let nb = base + vec2<i32>(dx, dz);
             let rnd = pcg_hash2_vec2(nb);
-            let ctr = vec2<f32>(f32(dx), f32(dz)) + vec2<f32>(0.18, 0.18) + rnd * 0.64;
+            let ctr = vec2<f32>(f32(dx), f32(dz)) + vec2<f32>(0.28, 0.28) + rnd * 0.44;
             let d = f - ctr;
             let r2 = dot(d, d);
-            let u_r = max(1.0 - r2 * 1.22, 0.0);
+            let u_r = max(1.0 - r2 * inv_r_sq_max, 0.0);
             if u_r > 0.0 {
                 let w = 0.48 + 0.52 * pcg_hash2(nb + vec2<i32>(37, 91));
                 let u2 = u_r * u_r;
                 h += w * u2 * u_r;
-                let dg = -7.32 * w * u2;
+                let dg = -6.0 * inv_r_sq_max * w * u2;
                 dh_du += dg * d.x;
                 dh_dv += dg * d.y;
             }
         }
     }
-    return vec3<f32>(h - 0.44, dh_du, dh_dv);
+    return vec3<f32>(h - 0.24, dh_du, dh_dv);
 }
 
 // M4: View-angle discrete micro-facet ice-crystal glints (true HDR > 4.2 diamond pinpoints
@@ -3587,6 +3591,126 @@ mod tests {
         assert!(hg_ratio > 10.0, "expected strong g=0.82 forward Mie peak, got {hg_ratio:.2}x");
         assert!(POWDER_PLUME_WGSL.contains("henyey_greenstein_phase"));
         assert!(POWDER_PLUME_WGSL.contains("0.82"));
+    }
+
+    #[test]
+    fn voronoi_clump_2x2_support_is_c1_continuous_across_boundaries() {
+        let wgsl = build_snow_wgsl();
+        assert!(wgsl.contains("0.5476"));
+        assert!(wgsl.contains("vec2<f32>(0.28, 0.28) + rnd * 0.44"));
+
+        // Exact Rust mirror of WGSL `pcg_hash2`, `pcg_hash2_vec2`, and `voronoi_clump_grad`.
+        let pcg_hash2_cpu = |px: i32, py: i32| -> f32 {
+            let mut v = (px as u32).wrapping_mul(0x27d4_eb2d)
+                ^ (py as u32).wrapping_mul(0x1656_67b1);
+            v = (v ^ (v >> 15)).wrapping_mul(0x85eb_ca6b);
+            v = (v ^ (v >> 13)).wrapping_mul(0xc2b2_ae35);
+            ((v ^ (v >> 16)) & 0x00ff_ffff) as f32 / 16_777_216.0
+        };
+        let pcg_hash2_vec2_cpu = |px: i32, py: i32| -> [f32; 2] {
+            let mut v1 = (px as u32).wrapping_mul(0x27d4_eb2d)
+                ^ (py as u32).wrapping_mul(0x1656_67b1);
+            v1 = (v1 ^ (v1 >> 15)).wrapping_mul(0x85eb_ca6b);
+            v1 = (v1 ^ (v1 >> 13)).wrapping_mul(0xc2b2_ae35);
+            let mut v2 = (px as u32).wrapping_mul(0x9e37_79b9)
+                ^ (py as u32).wrapping_mul(0x85eb_ca6b)
+                ^ 0x51a7_3c2b;
+            v2 = (v2 ^ (v2 >> 15)).wrapping_mul(0xc2b2_ae35);
+            v2 = (v2 ^ (v2 >> 13)).wrapping_mul(0x27d4_eb2d);
+            [
+                ((v1 ^ (v1 >> 16)) & 0x00ff_ffff) as f32 * (1.0 / 16_777_216.0),
+                ((v2 ^ (v2 >> 16)) & 0x00ff_ffff) as f32 * (1.0 / 16_777_216.0),
+            ]
+        };
+        let eval_clump = |u: f32, v: f32, lo: i32, hi: i32| -> [f32; 3] {
+            let bx = (u - 0.5).floor() as i32;
+            let bz = (v - 0.5).floor() as i32;
+            let fx = u - bx as f32;
+            let fz = v - bz as f32;
+            let inv_r_sq_max = 1.0_f32 / 0.5476;
+            let mut h = 0.0_f32;
+            let mut dh_du = 0.0_f32;
+            let mut dh_dv = 0.0_f32;
+            for dz in lo..=hi {
+                for dx in lo..=hi {
+                    let nx = bx + dx;
+                    let nz = bz + dz;
+                    let rnd = pcg_hash2_vec2_cpu(nx, nz);
+                    let cx = dx as f32 + 0.28 + rnd[0] * 0.44;
+                    let cz = dz as f32 + 0.28 + rnd[1] * 0.44;
+                    let d_x = fx - cx;
+                    let d_z = fz - cz;
+                    let r2 = d_x * d_x + d_z * d_z;
+                    let u_r = (1.0 - r2 * inv_r_sq_max).max(0.0);
+                    if u_r > 0.0 {
+                        let w = 0.48 + 0.52 * pcg_hash2_cpu(nx + 37, nz + 91);
+                        let u2 = u_r * u_r;
+                        h += w * u2 * u_r;
+                        let dg = -6.0 * inv_r_sq_max * w * u2;
+                        dh_du += dg * d_x;
+                        dh_dv += dg * d_z;
+                    }
+                }
+            }
+            [h - 0.24, dh_du, dh_dv]
+        };
+
+        let eps = 1e-5_f32;
+        // Direct regression probe at (0.5 ± 1e-5, 1.1) where the 2x2 window switches cells.
+        let a = eval_clump(0.5 - eps, 1.1, 0, 1);
+        let b = eval_clump(0.5 + eps, 1.1, 0, 1);
+        assert!(
+            (a[0] - b[0]).abs() < 1e-4,
+            "height discontinuity at x=0.5: a={a:?}, b={b:?}"
+        );
+        assert!(
+            (a[1] - b[1]).abs() < 1e-3 && (a[2] - b[2]).abs() < 1e-3,
+            "gradient discontinuity at x=0.5: a={a:?}, b={b:?}"
+        );
+
+        // Sweep 20 seeds across both half-integer (k + 0.5) and integer (k) X & Y boundaries,
+        // and verify bit-exact equivalence between the 2x2 window and a full 5x5 lattice sum.
+        for seed in -10_i32..10 {
+            let ortho = seed as f32 * 0.73 + 0.19;
+            for &b_coord in &[seed as f32 + 0.5, seed as f32] {
+                let x_lo = eval_clump(b_coord - eps, ortho, 0, 1);
+                let x_hi = eval_clump(b_coord + eps, ortho, 0, 1);
+                assert!(
+                    (x_lo[0] - x_hi[0]).abs() < 1e-4
+                        && (x_lo[1] - x_hi[1]).abs() < 1e-3
+                        && (x_lo[2] - x_hi[2]).abs() < 1e-3,
+                    "X seam jump at ({b_coord}, {ortho}): lo={x_lo:?}, hi={x_hi:?}"
+                );
+                let x_ref = eval_clump(b_coord - eps, ortho, -2, 3);
+                assert_eq!(x_lo, x_ref, "2x2 window must exactly match 5x5 lattice at ({b_coord}, {ortho})");
+
+                let y_lo = eval_clump(ortho, b_coord - eps, 0, 1);
+                let y_hi = eval_clump(ortho, b_coord + eps, 0, 1);
+                assert!(
+                    (y_lo[0] - y_hi[0]).abs() < 1e-4
+                        && (y_lo[1] - y_hi[1]).abs() < 1e-3
+                        && (y_lo[2] - y_hi[2]).abs() < 1e-3,
+                    "Y seam jump at ({ortho}, {b_coord}): lo={y_lo:?}, hi={y_hi:?}"
+                );
+                let y_ref = eval_clump(ortho, b_coord + eps, -2, 3);
+                assert_eq!(y_hi, y_ref, "2x2 window must exactly match 5x5 lattice at ({ortho}, {b_coord})");
+            }
+        }
+
+        // Verify analytical gradient matches central finite differences cleanly.
+        let fd_eps = 1e-4_f32;
+        let center = eval_clump(0.5003, 1.17, 0, 1);
+        let fd_u = (eval_clump(0.5003 + fd_eps, 1.17, 0, 1)[0]
+            - eval_clump(0.5003 - fd_eps, 1.17, 0, 1)[0])
+            / (2.0 * fd_eps);
+        let fd_v = (eval_clump(0.5003, 1.17 + fd_eps, 0, 1)[0]
+            - eval_clump(0.5003, 1.17 - fd_eps, 0, 1)[0])
+            / (2.0 * fd_eps);
+        assert!(
+            (center[1] - fd_u).abs() < 5e-3 && (center[2] - fd_v).abs() < 5e-3,
+            "analytical grad {:?} disagrees with FD ({fd_u}, {fd_v})",
+            &center[1..]
+        );
     }
 
     #[test]
