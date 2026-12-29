@@ -14,7 +14,7 @@ fn lanes(v: [Vec3; 4]) -> Wide {
 }
 
 fn splat(v: Vec3) -> Wide {
-    v.to_array().map(Vec4::splat)
+    [Vec4::splat(v.x), Vec4::splat(v.y), Vec4::splat(v.z)]
 }
 
 fn cross(a: Wide, b: Wide) -> Wide {
@@ -46,24 +46,28 @@ impl Packet {
         }
     }
 
-    #[inline(always)]
-    fn nearest(&self, from: Wide, dir: Wide, far: f32) -> f32 {
-        let h = cross(dir, self.f);
+    fn nearest(&self, from: &Wide, dir: &Wide, far: Vec4) -> Vec4 {
+        let h = cross(*dir, self.f);
         let det = dot(self.e, h);
         let lit = det.abs().cmpge(Vec4::splat(1e-12));
         let divisor = Vec4::select(lit, det, Vec4::ONE);
-        let s = [0, 1, 2].map(|k| (from[k] - self.p[k]) / divisor);
+        // Keep the three divisions explicit. Array maps in the ray loop
+        // otherwise compile to out-of-line try_map calls on Apple silicon.
+        let s = [
+            (from[0] - self.p[0]) / divisor,
+            (from[1] - self.p[1]) / divisor,
+            (from[2] - self.p[2]) / divisor,
+        ];
         let u = dot(s, h);
         let c = cross(s, self.e);
-        let v = dot(dir, c);
+        let v = dot(*dir, c);
         let t = dot(self.f, c);
         let good = lit
             & u.cmpge(Vec4::ZERO)
             & v.cmpge(Vec4::ZERO)
             & (u + v).cmple(Vec4::ONE)
             & t.cmpgt(Vec4::ZERO);
-        let far = Vec4::splat(far);
-        Vec4::select(good & t.cmplt(far), t, far).min_element()
+        Vec4::select(good & t.cmplt(far), t, far)
     }
 }
 
@@ -77,19 +81,26 @@ struct Link {
 
 #[derive(Default)]
 struct Block {
-    lo: Wide,
-    hi: Wide,
+    // Low and high planes for each axis across the four siblings.
+    bounds: [[Vec4; 2]; 3],
     links: [Link; 4],
     active: u32,
 }
 
 impl Block {
     #[inline(always)]
-    fn intersect(&self, from: Wide, inv: Wide, far: f32) -> (u32, [f32; 4]) {
-        let low = [0, 1, 2].map(|k| (self.lo[k] - from[k]) * inv[k]);
-        let high = [0, 1, 2].map(|k| (self.hi[k] - from[k]) * inv[k]);
-        let [u, v, w] = [0, 1, 2].map(|k| low[k].min(high[k]));
-        let [x, y, z] = [0, 1, 2].map(|k| low[k].max(high[k]));
+    fn intersect(&self, from: Wide, inv: Wide, flip: [bool; 3], far: f32) -> (u32, [f32; 4]) {
+        // The sign of the reciprocal orders both planes for every box on
+        // this ray. Subtract then multiply as in the scalar slab test.
+        let slab = |k: usize| {
+            let first = usize::from(flip[k]);
+            let enter = (self.bounds[k][first] - from[k]) * inv[k];
+            let exit = (self.bounds[k][1 - first] - from[k]) * inv[k];
+            (enter, exit)
+        };
+        let (u, x) = slab(0);
+        let (v, y) = slab(1);
+        let (w, z) = slab(2);
         let a = u.max(v).max(w).max(Vec4::ZERO);
         let b = x.min(y).min(z).min(Vec4::splat(far));
         (a.cmple(b).bitmask() & self.active, a.to_array())
@@ -145,8 +156,8 @@ impl<'a> Sky<'a> {
             for k in start..=end {
                 let (lo, hi, _, _) = self.tree.nodes[k as usize];
                 for axis in 0..3 {
-                    block.lo[axis][lane] = lo[axis];
-                    block.hi[axis][lane] = hi[axis];
+                    block.bounds[axis][0][lane] = lo[axis];
+                    block.bounds[axis][1][lane] = hi[axis];
                 }
                 block.links[lane] = self.collect(k as usize);
                 block.active |= 1 << lane;
@@ -167,6 +178,7 @@ impl<'a> Sky<'a> {
             return self.tree.hit(origin, direction, limit, false).map(|r| r.0);
         }
         let (from, dir, inv) = (splat(origin), splat(direction), splat(reciprocal));
+        let flip = [reciprocal.x < 0.0, reciprocal.y < 0.0, reciprocal.z < 0.0];
         let mut far = limit;
         // Median splits down to <= 6 of at most u32::MAX triangles give
         // <= 15 four-way splits. Each leaves up to 3 links on the stack.
@@ -182,12 +194,16 @@ impl<'a> Sky<'a> {
             }
             let Link { first, packets } = stack[top];
             if packets > 0 {
-                for i in first..first + packets {
-                    far = self.packets[i as usize].nearest(from, dir, far);
-                }
+                // Only the minimum distance leaves this leaf. Keep a minimum
+                // per lane and reduce once, even for two-packet leaves.
+                let leaf = &self.packets[first as usize..(first + packets) as usize];
+                far = leaf
+                    .iter()
+                    .fold(Vec4::splat(far), |best, p| p.nearest(&from, &dir, best))
+                    .min_element();
             } else {
                 let b = &self.blocks[first as usize];
-                let (mut active, entry) = b.intersect(from, inv, far);
+                let (mut active, entry) = b.intersect(from, inv, flip, far);
                 while active != 0 {
                     let lane = active.trailing_zeros();
                     near[top] = entry[lane as usize];
@@ -204,6 +220,39 @@ impl<'a> Sky<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flat_panels_keep_distance_limits_in_all_octants() {
+        // 160 triangles give five per leaf, so the closest hit may belong
+        // to either packet. The panels share edges and have zero thickness.
+        let mut triangles = Vec::new();
+        for i in 0..40 {
+            for side in [-1.0, 1.0] {
+                let z = side * (1.0 + i as f32 * 0.25);
+                let a = Vec3::new(-2.0, -2.0, z);
+                let b = Vec3::new(2.0, 2.0, z);
+                triangles.push([a, Vec3::new(2.0, -2.0, z), b]);
+                triangles.push([a, b, Vec3::new(-2.0, 2.0, z)]);
+            }
+        }
+        let tree = Tree::new(triangles);
+        let sky = Sky::new(&tree);
+        for x in [-0.5, 0.5] {
+            for y in [-0.5, 0.5] {
+                for z in [-1.0, 1.0] {
+                    let d = Vec3::new(x, y, z);
+                    // Through the centre seam, across the panel, and at a corner.
+                    let offset = Vec3::new(x, y, 0.0);
+                    for p in [-offset, Vec3::ZERO, offset * 3.0] {
+                        for limit in [1.0, 1.0 + f32::EPSILON, 20.0] {
+                            let hit = sky.nearest(p, d, limit).map(f32::to_bits);
+                            assert_eq!(hit, (limit > 1.0).then_some(1.0f32.to_bits()));
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     /// Compare full precision including hits at shared edges, tangents,
     /// degenerate faces, axis-parallel rays and partially filled packets.
