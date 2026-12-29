@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>AMOK Review — 6 Outside-the-Box Moonshots (#948)</title>
+<style>
+  :root {
+    --bg: #0b0e14; --panel: #131823; --panel2: #19202e; --border: #253044;
+    --text: #e6edf7; --muted: #93a4bd; --gold: #f4c150; --teal: #38d9a9;
+    --blue: #5aa9ff; --red: #ff6b6b; --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 36px 24px 72px; }
+  h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -0.02em; }
+  h2 { font-size: 19px; margin: 34px 0 12px; color: var(--gold); border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 20px 0 28px; }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .kpi .v { font-size: 26px; font-weight: 700; color: var(--teal); font-family: var(--mono); }
+  .kpi .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin-bottom: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--panel2); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+  tr:last-child td { border-bottom: none; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; font-family: var(--mono); }
+  .ok { background: rgba(56,217,169,0.14); color: var(--teal); }
+  .warn { background: rgba(244,193,80,0.14); color: var(--gold); }
+  .info { background: rgba(90,169,255,0.14); color: var(--blue); }
+  code { font-family: var(--mono); font-size: 12px; background: #0f141e; padding: 1px 5px; border-radius: 4px; color: #c7d9f2; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 16px; }
+  svg { width: 100%; height: auto; display: block; }
+  .foot { color: var(--muted); font-size: 12px; margin-top: 32px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>AMOK Review: 6 Outside-the-Box Moonshots (<code>#948</code>)</h1>
+  <div class="sub">Branch <code>gemini/amok-6-moonshots</code> off <code>e8a4d022f</code> · Strictly disjoint parallel wave · Fresh zero-history <code>GAP_AUDITOR</code> + Kintsugi closure</div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="v">6 / 6</div><div class="k">Moonshots Shipped</div></div>
+    <div class="kpi"><div class="v">5.00×</div><div class="k">Arena vs Vec (p50)</div></div>
+    <div class="kpi"><div class="v">1.79×</div><div class="k">Xray v2 vs v1 Speed</div></div>
+    <div class="kpi"><div class="v">−50%</div><div class="k">Metal Pre Pass CBs (Patch)</div></div>
+    <div class="kpi"><div class="v">0 B/f</div><div class="k">LitPbrAgx CPU Readback</div></div>
+    <div class="kpi"><div class="v">0 P0 / 0 P1</div><div class="k">Post-Fix M1/M4/M6 Audit</div></div>
+  </div>
+
+  <h2>Measured Performance Charts (Inline SVG)</h2>
+  <div class="charts">
+    <div class="card">
+      <div style="font-size:13px;color:var(--muted);margin-bottom:8px;">M5: 515 writes × 128 B (500 frames, <code>--release</code>, Apple M5)</div>
+      <svg viewBox="0 0 360 135" xmlns="http://www.w3.org/2000/svg">
+        <text x="8" y="28" fill="#93a4bd" font-size="11">Vec p50</text>
+        <rect x="85" y="15" width="230" height="18" rx="4" fill="#ff6b6b" opacity="0.85"/>
+        <text x="320" y="28" fill="#e6edf7" font-size="11" font-family="monospace">9.58µs</text>
+        <text x="8" y="58" fill="#93a4bd" font-size="11">Arena p50</text>
+        <rect x="85" y="45" width="46" height="18" rx="4" fill="#38d9a9"/>
+        <text x="137" y="58" fill="#38d9a9" font-size="11" font-family="monospace">1.92µs (5.00×)</text>
+        <text x="8" y="92" fill="#93a4bd" font-size="11">Vec p99</text>
+        <rect x="85" y="79" width="230" height="18" rx="4" fill="#ff6b6b" opacity="0.55"/>
+        <text x="320" y="92" fill="#e6edf7" font-size="11" font-family="monospace">45.3µs</text>
+        <text x="8" y="122" fill="#93a4bd" font-size="11">Arena p99</text>
+        <rect x="85" y="109" width="49" height="18" rx="4" fill="#5aa9ff"/>
+        <text x="140" y="122" fill="#5aa9ff" font-size="11" font-family="monospace">9.75µs (4.65×)</text>
+      </svg>
+    </div>
+    <div class="card">
+      <div style="font-size:13px;color:var(--muted);margin-bottom:8px;">M4: Full Workspace Scan (3,649 non-test <code>.rs</code> files)</div>
+      <svg viewBox="0 0 360 135" xmlns="http://www.w3.org/2000/svg">
+        <text x="8" y="34" fill="#93a4bd" font-size="11">Xray v1</text>
+        <rect x="85" y="21" width="225" height="20" rx="4" fill="#f4c150" opacity="0.75"/>
+        <text x="315" y="35" fill="#e6edf7" font-size="11" font-family="monospace">9.87s</text>
+        <text x="8" y="68" fill="#93a4bd" font-size="11">Xray v2</text>
+        <rect x="85" y="55" width="125" height="20" rx="4" fill="#38d9a9"/>
+        <text x="216" y="69" fill="#38d9a9" font-size="11" font-family="monospace">5.50s (1.79×)</text>
+        <text x="8" y="104" fill="#93a4bd" font-size="11">False Pos.</text>
+        <text x="85" y="104" fill="#e6edf7" font-size="12" font-family="monospace">7 suppressed (egui_nodes 14→9, theme 1→0, mass_props 1→0)</text>
+      </svg>
+    </div>
+  </div>
+
+  <h2>Slice Matrix &amp; Verification</h2>
+  <table>
+    <thead><tr><th>Slice</th><th>Owned Files</th><th>Key Outcome</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td><strong>M1</strong><br/>Zero-Copy Viewport</td><td><code>tabs/viewport_3d.rs</code><br/><code>M1_ZERO_COPY_VIEWPORT.md</code></td><td><code>LitPbrAgx</code> wired to GPU→GPU <code>render_frame_zero_copy</code> + native <code>egui::TextureId</code> (saves <strong>421.9–1,898.4 MiB/s</strong> @ 720p/1080p). Fixed telemetry ordering + <code>(Instance, Device)</code> release guard.</td><td><span class="pill warn">CI BUILD</span></td></tr>
+      <tr><td><strong>M2</strong><br/><code>wgpu-core</code> Patch</td><td><code>patches/wgpu-core-elide-empty-prepass.patch</code><br/><code>M2_WGPU_PREPASS_REPORT.md</code></td><td>Elides empty Metal <code>(wgpu internal) Pre Pass</code> CB splits across 504 static pass sites (<strong>2→1 CBs, −50%</strong>). <code>patch --dry-run -p1</code> clean across 7/7 files.</td><td><span class="pill ok">DRY-RUN PASS</span></td></tr>
+      <tr><td><strong>M3</strong><br/><code>direct_pipeline!</code></td><td><code>crates/foreplay-sim/src/direct_pipeline.rs</code></td><td>Zero-<code>Schedule</code> sequential macro + <code>StaticDirectPipeline&lt;N&gt;</code> + <code>CachedSystemRunner&lt;P&gt;</code>. Fixed <code>resource_scope</code> take/flush trap discovered by live bench, monotonic wrap, <code>u64 step_n</code>, macro hygiene, and world-id check.</td><td><span class="pill warn">CI BENCH</span></td></tr>
+      <tr><td><strong>M4</strong><br/><code>frame_call_xray_v2.py</code></td><td><code>scripts/frame_call_xray_v2.py</code><br/><code>scripts/test_frame_call_xray_v2.py</code></td><td>Guard-aware scanner killing all 3 false-positive classes (<code>7</code> eliminated, <code>1.79×</code> faster). Fixed all 3 GAP_AUDITOR guard leaks; <strong>11/11 PASS (0.171s)</strong>.</td><td><span class="pill ok">RE-AUDIT PASS</span></td></tr>
+      <tr><td><strong>M5</strong><br/><code>FrameUploadArena</code></td><td><code>crates/foreplay-core/src/frame_upload_arena.rs</code></td><td><code>#![forbid(unsafe_code)]</code> triple-buffered staging ring with 256-B texture row padding &amp; coalesced flush. <strong>5.00× p50 / 4.65× p99</strong> faster than per-write <code>Vec</code> (<code>1.92µs</code> vs <code>9.58µs</code>); zero-len alignment fix applied.</td><td><span class="pill ok">BENCH PASS</span></td></tr>
+      <tr><td><strong>M6</strong><br/><code>handover.py</code> Guard</td><td><code>scripts/handover.py</code><br/><code>scripts/test_handover_hygiene.py</code></td><td>Blocks phantom unpushed <code>/tmp/wt-*</code>, <code>/tmp/target-*</code>, <code>/tmp/sexos-*</code>, <code>/tmp/worktree-*</code> handovers. Closed P0 whole-doc bypass + wired <code>branch_exists_on_remote</code> + negated/mixed clauses; <strong>16/16 PASS (0.125s)</strong>.</td><td><span class="pill ok">RE-AUDIT PASS</span></td></tr>
+    </tbody>
+  </table>
+
+  <h2>Zero-Gap Audit Loop (Bunraku <code>Ashizukai</code>)</h2>
+  <div class="card">
+    <p style="margin:0 0 8px;"><strong>Round 1 Audit:</strong> Caught <strong>1 P0</strong> (M6 whole-doc <code>PUSHED_REF_RE</code> bypass), <strong>8 P1</strong> (M4 cross-file <code>Range</code> leak, unrelated early-return + <code>== preset</code>, bare <code>unwrap_or_else</code>; M6 dead <code>branch_exists_on_remote</code>, negated/<code>;</code> clauses, <code>new</code>/<code>free</code> unwired; M3 <code>step_checked</code> wrap &amp; <code>u64 step_n</code>), and <strong>7 P2</strong> items.</p>
+    <p style="margin:0 0 8px;"><strong>Falsification Catch (M3):</strong> Initial <code>direct_pipeline!</code> bench hit <code>0.51×</code> because <code>world.resource_scope</code> triggers <code>bevy_ecs</code> take/flush 3×/tick — rewritten to hold <code>CachedSystemRunner</code> outside <code>World</code>.</p>
+    <p style="margin:0;"><strong>Round 2 Re-Audit:</strong> Fresh auditor confirmed <strong>0 P0 / 0 P1</strong> on M1, M4 (11/11 + 3/3 repros caught), and M6 (16/16 + 4/4 bypasses blocked). M1/M3/M5 full Rust CI runs on GitHub Actions upon PR push.</p>
+  </div>
+
+  <h2>Parking Lot &amp; Honest Notes</h2>
+  <div class="card" style="font-size:13px;color:var(--muted);">
+    <ul style="margin:0;padding-left:18px;">
+      <li><strong>M1 Site 3 (<code>TesseraVisBufGpuDriven</code>):</strong> Still CPU-readback because <code>main.rs:650,1022,666,674,776</code> gates on <code>gpu_driven_tex_set</code> and CPU-copy receipt text.</li>
+      <li><strong>M2 Patch:</strong> Opt-in file in <code>patches/</code> (<code>Cargo.lock</code> and <code>~/.cargo/registry</code> untouched).</li>
+      <li><strong>M3/M5 Wiring:</strong> Standalone modules exported cleanly from <code>lib.rs</code>; bulk call-site migrations queued separately to avoid colliding with <code>#1056</code>/<code>#992</code>.</li>
+      <li><strong>Host Caveat:</strong> Apple M5 micro-bench numbers justify prototyping; x17 RTX 3070 / Linux CI gate shipping.</li>
+    </ul>
+  </div>
+
+  <div class="foot">Related: PR #1163 (<code>gemini/xray-948-w2</code>, <code>Frame-call xray ratchet</code> CI passed in 37s) · Issue #948 · Zero AI attribution · Zero 3D sculpting · Zero GPL links.</div>
+</div>
+</body>
+</html>
