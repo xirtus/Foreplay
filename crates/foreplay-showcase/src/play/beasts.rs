@@ -8,6 +8,7 @@ use super::DynDraw;
 use super::birds::{Fright, Held, bent};
 use super::world::IslandWorld;
 use crate::cave::file;
+use crate::cooked;
 use crate::layout::{CELL as CELL_OF_LAND, EXT_X, EXT_Z, Layout};
 use crate::mesh::{Mesh, Vertex, mat};
 use bevy_math::{Quat, Vec2, Vec3};
@@ -90,7 +91,7 @@ struct Dress {
 }
 
 /// In fur, in its skin, and from afar.
-type Wardrobe = [Dress; 3];
+type Wardrobe = [Arc<Dress>; 3];
 
 /// Grown once in the background: the first cat walks a few seconds into the game.
 static BODIES: [OnceLock<Wardrobe>; KINDS.len()] = [const { OnceLock::new() }; KINDS.len()];
@@ -117,38 +118,57 @@ fn grow_all() {
     });
 }
 
-/// To be raised when [`grown`] makes something else of the same animal.
-const MADE: u64 = 1;
+/// A change to the mesh generator, eyes, hair, shader inputs, plan (including
+/// coat and seed), or requested detail must invalidate the entire wardrobe.
+/// Reading the plan avoids growing a separate animal just to probe the cache.
+fn body_key(plan: &Plan, fine: f32, locks: usize) -> u64 {
+    let key = file::hash(0, env!("FP_ANIMAL_COOK_ID").as_bytes());
+    let key = file::hash(key, &fine.to_le_bytes());
+    let key = file::hash(key, &(locks as u64).to_le_bytes());
+    file::hash(key, format!("{plan:?}").as_bytes())
+}
 
-/// One kind's bodies: from their file, or grown and kept there. The file's name holds a key made
-/// of the same animal in coarse lumps, so that any change to its shape or coat grows it anew.
 fn grown(k: usize, plan: &Plan) -> Wardrobe {
+    const MAX_BYTES: usize = 256 << 20;
     let (kind, t) = (&KINDS[k], std::time::Instant::now());
     let named = !cfg!(test) || std::env::var_os("FP_CACHE_DIR").is_some();
     let name = format!("island-animal-{k}-");
-    let path = file::folder().filter(|_| named).map(|d| {
-        let lumps = Dress::new(&plan.grow(kind.fine * 6.0));
-        let mut key = file::hash(MADE, &(kind.locks as u64).to_le_bytes());
-        key = file::hash(key, bytemuck::cast_slice(&lumps.held.mesh.vertices));
-        d.join(format!("{name}{key:016x}.bin"))
-    });
-    if let Some(kept) = path.as_deref().and_then(file::read).and_then(|b| unpack(&b)) {
+    let entry = file::folder().filter(|_| named).map(|dir| (dir, body_key(plan, kind.fine, kind.locks)));
+    if let Some((dir, key)) = &entry
+        && let Some(bytes) = cooked::load(dir, &name, *key, MAX_BYTES)
+        && let Some(kept) = unpack(&bytes)
+    {
         return kept;
     }
-    let skin = plan.grow(kind.fine);
-    let furry = if kind.locks > 0 { skin.furred(kind.locks) } else { skin.clone() };
-    let all = [furry, skin, plan.grow(kind.fine * 2.6)].map(|b| Dress::new(&b));
+    let all = grow_dresses(plan, kind.fine, kind.locks);
     crate::load_log::note(&format!("[animals] {} grown in {:.1} s", kind.called, t.elapsed().as_secs_f32()));
-    if let Some(Err(e)) = path.map(|p| file::write(&p, &name, &pack(&all))) {
-        crate::load_log::note(&format!("[animals] not kept: {e}"));
+    if let Some((dir, key)) = entry {
+        let bytes = pack(&all);
+        if bytes.len() <= MAX_BYTES
+            && let Err(e) = cooked::store(&dir, &name, key, &bytes)
+        {
+            crate::load_log::note(&format!("[animals] not kept: {e}"));
+        }
     }
     all
 }
 
-/// Lengths of the lists, then the lists.
+fn grow_dresses(plan: &Plan, fine: f32, locks: usize) -> Wardrobe {
+    let body = plan.grow(fine);
+    let skin = Arc::new(Dress::new(&body));
+    // A deer has no separate fur locks. Its two identical draws can keep
+    // the same rest joints, vertex buffer and GPU skin source.
+    let furry = if locks == 0 { skin.clone() } else { Arc::new(Dress::new(&body.furred(locks))) };
+    drop(body);
+    [furry, skin, Arc::new(Dress::new(&plan.grow(fine * 2.6)))]
+}
+
+/// One byte records whether fur and skin share a draw. Then the lengths
+/// of the lists and the lists themselves at full precision.
 fn pack(all: &Wardrobe) -> Vec<u8> {
-    let mut out = Vec::new();
-    for d in all {
+    let shared = Arc::ptr_eq(&all[0], &all[1]);
+    let mut out = vec![u8::from(shared)];
+    for d in &all[usize::from(shared)..] {
         let m = &d.held.mesh;
         let rest: Vec<[f32; 3]> = d.rest.iter().map(|p| p.to_array()).collect();
         let (bones, weights): (Vec<[u32; 4]>, Vec<[f32; 4]>) = d.held.bones.iter().copied().unzip();
@@ -160,19 +180,33 @@ fn pack(all: &Wardrobe) -> Vec<u8> {
     out
 }
 
-fn unpack(mut b: &[u8]) -> Option<Wardrobe> {
+fn unpack(bytes: &[u8]) -> Option<Wardrobe> {
     fn list<T: bytemuck::Pod>(b: &mut &[u8]) -> Option<Vec<T>> {
         let (n, rest) = b.split_at_checked(8)?;
-        let (part, rest) = rest.split_at_checked(u64::from_le_bytes(n.try_into().ok()?) as usize)?;
+        let (part, rest) = rest.split_at_checked(u64::from_le_bytes(n.try_into().ok()?).try_into().ok()?)?;
         *b = rest;
         (part.len() % size_of::<T>() == 0).then(|| bytemuck::pod_collect_to_vec(part))
     }
+    let (&shared, mut b) = bytes.split_first()?;
+    if shared > 1 { return None; }
     let mut one = || {
         let mesh = Arc::new(Mesh { vertices: list(&mut b)?, indices: list(&mut b)? });
-        let bones = list::<[u32; 4]>(&mut b)?.into_iter().zip(list::<[f32; 4]>(&mut b)?).collect();
-        Some(Dress { held: Arc::new(Held { mesh, bones }), rest: list::<[f32; 3]>(&mut b)?.into_iter().map(Vec3::from).collect() })
+        let joints = list::<[u32; 4]>(&mut b)?;
+        let weights = list::<[f32; 4]>(&mut b)?;
+        let rest: Vec<_> = list::<[f32; 3]>(&mut b)?.into_iter().map(Vec3::from).collect();
+        if mesh.indices.len() % 3 != 0 || mesh.indices.iter().any(|&i| i as usize >= mesh.vertices.len())
+            || joints.len() != mesh.vertices.len() || weights.len() != joints.len()
+            || joints.iter().flatten().any(|&i| i as usize >= rest.len())
+        {
+            return None;
+        }
+        let bones = joints.into_iter().zip(weights).collect();
+        Some(Arc::new(Dress { held: Arc::new(Held { mesh, bones }), rest }))
     };
-    Some([one()?, one()?, one()?])
+    let furry = one()?;
+    let skin = if shared == 1 { furry.clone() } else { one()? };
+    let far = one()?;
+    b.is_empty().then_some([furry, skin, far])
 }
 
 impl Dress {
@@ -201,8 +235,9 @@ impl Dress {
             }
         }
         for eye in &body.eyes {
+            let paint = iris(eye);
             for &i in &body.indices[eye.indices.clone()] {
-                iris(eye, &mut vertices[i as usize]);
+                paint(&mut vertices[i as usize]);
             }
         }
         let mesh = Arc::new(Mesh { vertices, indices: body.indices.clone() });
@@ -212,23 +247,29 @@ impl Dress {
 }
 
 /// The ball of an eye: where on the iris a corner lies, its colours, and the pupil's shape.
-fn iris(eye: &Eyeball, v: &mut Vertex) {
+fn iris(eye: &Eyeball) -> impl Fn(&mut Vertex) + '_ {
     let a = foreplay_eyes::EyeRecipe::animal(eye.who, 0).anatomy;
     let [x, y] = a.pupil_shape.map(|k| (k * a.pupil_radius / a.limbus_radius).clamp(0.02, 0.99));
-    let d = Vec3::from(v.pos) - eye.at;
     let across = eye.up.cross(eye.gaze).normalize();
-    let [px, py, out] = [across, eye.gaze.cross(across), eye.gaze].map(|k| d.dot(k));
-    let off = px.hypot(py).max(1e-9);
-    // round the back of the ball it goes on growing
-    let far = if out < 0.0 { 2.0 * d.length() - off } else { off };
-    let k = far / off / (eye.radius * a.limbus_radius / a.globe_radius);
+    let axes = [across, eye.gaze.cross(across), eye.gaze];
+    let radius = eye.radius * a.limbus_radius / a.globe_radius;
     let inner = eye.who.glance(x.max(y).min(0.88) + 0.01, 0.0);
     // the outer colour as three times five bits, and the pupil as two times six
     let five = |c: f32| (c.clamp(0.0, 1.0).sqrt() * 31.0).round();
     let outer = eye.who.glance(0.9, 0.0);
-    v.uv = [px * k, py * k];
-    v.color = [inner.x, inner.y, inner.z, (x * 63.0).round() * 64.0 + (y * 63.0).round()];
-    v.aux = 10.0 + five(outer.x) * 1024.0 + five(outer.y) * 32.0 + five(outer.z);
+    let color = [inner.x, inner.y, inner.z, (x * 63.0).round() * 64.0 + (y * 63.0).round()];
+    let aux = 10.0 + five(outer.x) * 1024.0 + five(outer.y) * 32.0 + five(outer.z);
+    move |v: &mut Vertex| {
+        let d = Vec3::from(v.pos) - eye.at;
+        let [px, py, out] = axes.map(|k| d.dot(k));
+        let off = px.hypot(py).max(1e-9);
+        // round the back of the ball it goes on growing
+        let far = if out < 0.0 { 2.0 * d.length() - off } else { off };
+        let k = far / off / radius;
+        v.uv = [px * k, py * k];
+        v.color = color;
+        v.aux = aux;
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -777,13 +818,38 @@ mod tests {
 
     #[test]
     fn a_body_comes_back_from_its_file() {
-        let body = Dress::new(&plan(HARE).grow(0.03));
-        let again = |d: &Dress| Dress { held: d.held.clone(), rest: d.rest.clone() };
-        let all = [again(&body), again(&body), body];
-        let bytes = pack(&all);
-        let back = unpack(&bytes).expect("whole");
-        assert_eq!(bytes, pack(&back));
-        assert!(unpack(&bytes[..bytes.len() - 5]).is_none());
+        for locks in [0, 80] {
+            let all = grow_dresses(plan(HARE), 0.03, locks);
+            let bytes = pack(&all);
+            let back = unpack(&bytes).expect("whole");
+            assert_eq!(Arc::ptr_eq(&all[0], &all[1]), locks == 0);
+            assert_eq!(Arc::ptr_eq(&back[0], &back[1]), locks == 0);
+            assert_eq!(bytes, pack(&back));
+            for (fresh, restored) in all.iter().zip(&back) {
+                assert_eq!(fresh.held.bones, restored.held.bones);
+                assert_eq!(fresh.rest, restored.rest);
+                assert_eq!(fresh.held.mesh.indices, restored.held.mesh.indices);
+                assert_eq!(bytemuck::cast_slice::<_, u8>(&fresh.held.mesh.vertices), bytemuck::cast_slice::<_, u8>(&restored.held.mesh.vertices));
+            }
+            assert!(unpack(&bytes[..bytes.len() - 5]).is_none());
+            let mut trailing = bytes;
+            trailing.push(0);
+            assert!(unpack(&trailing).is_none());
+        }
+    }
+
+    #[test]
+    fn animal_cook_key_tracks_the_exact_plan_and_requested_detail() {
+        let mut p = plan(HARE).clone();
+        let base = body_key(&p, 0.03, 0);
+        assert_eq!(base, body_key(plan(HARE), 0.03, 0));
+        assert_ne!(base, body_key(&p, 0.03, 1));
+        assert_ne!(base, body_key(&p, 0.02, 0));
+        p.skin.seed ^= 1;
+        assert_ne!(base, body_key(&p, 0.03, 0));
+        p.skin.seed ^= 1;
+        p.bones[0].head.x += 0.01;
+        assert_ne!(base, body_key(&p, 0.03, 0));
     }
 
     #[test]
