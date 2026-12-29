@@ -10549,9 +10549,22 @@ impl TemporalCinemaStabilizerGpuRunner {
             let _ = tx.send(res);
         });
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().expect("w2c exposure readback channel")?;
-        let data = slice.get_mapped_range().expect("w2c exposure mapped");
-        let state: TemporalExposureState = *bytemuck::from_bytes(&data);
+        rx.recv().map_err(|_| wgpu::BufferAsyncError)??;
+        let data = match slice.get_mapped_range() {
+            Ok(data) => data,
+            Err(_) => {
+                self.exposure_readback_buf.unmap();
+                return Err(wgpu::BufferAsyncError);
+            }
+        };
+        let state = match bytemuck::try_from_bytes::<TemporalExposureState>(&data) {
+            Ok(state) => *state,
+            Err(_) => {
+                drop(data);
+                self.exposure_readback_buf.unmap();
+                return Err(wgpu::BufferAsyncError);
+            }
+        };
         drop(data);
         self.exposure_readback_buf.unmap();
         Ok(state)
@@ -10600,8 +10613,14 @@ impl TemporalCinemaStabilizerGpuRunner {
             let _ = tx.send(res);
         });
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().expect("w2c readback channel")?;
-        let data = slice.get_mapped_range().expect("w2c mapped readback");
+        rx.recv().map_err(|_| wgpu::BufferAsyncError)??;
+        let data = match slice.get_mapped_range() {
+            Ok(data) => data,
+            Err(_) => {
+                self.readback_buf.unmap();
+                return Err(wgpu::BufferAsyncError);
+            }
+        };
         let bpr = self.readback_bytes_per_row as usize;
         for y in 0..h {
             let row_bytes = &data[y * bpr..y * bpr + w * 8];
