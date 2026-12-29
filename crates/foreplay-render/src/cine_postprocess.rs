@@ -4356,7 +4356,7 @@ impl CinemaCartridgeGpuRunner {
             } else {
                 self.params.frame_flags[2] &= !CINEMA_GPU_FLAG_HAS_UI_MASK;
             }
-            queue.write_buffer(
+                queue.write_buffer(
                 &self.params_buf,
                 24,
                 bytemuck::bytes_of(&self.params.frame_flags[2]),
@@ -5850,6 +5850,12 @@ pub struct FusedPixSomaCineGpuRunner {
     fused_bgl: wgpu::BindGroupLayout,
     fused_pipeline: wgpu::ComputePipeline,
     fused_bind_group: Option<wgpu::BindGroup>,
+    /// True when `CINEMA_GPU_FLAG_HAS_UI_MASK` came from `bind_pixsoma_inputs_with_mask(..., Some(_))`
+    /// rather than a CPU mask uploaded via `upload_depth_and_mask`.
+    has_external_ui_mask: bool,
+    /// True when `bind_pixsoma_inputs` cleared `has_external_ui_mask` without a `&wgpu::Queue`,
+    /// so the next queue-bearing uniform write must flush `params_buf`.
+    ui_mask_flag_dirty: bool,
     timing_queries: Option<wgpu::QuerySet>,
     timing_resolve: Option<wgpu::Buffer>,
     timing_staging: Option<wgpu::Buffer>,
@@ -6316,6 +6322,8 @@ impl FusedPixSomaCineGpuRunner {
             fused_bgl,
             fused_pipeline,
             fused_bind_group: None,
+            has_external_ui_mask: false,
+            ui_mask_flag_dirty: false,
             timing_queries,
             timing_resolve,
             timing_staging,
@@ -6389,6 +6397,12 @@ impl FusedPixSomaCineGpuRunner {
     /// Bind raw full-res `Rgba16Float` HDR view + `PixSomaV2GpuRunner::quarter_aux_views()`
     /// once for zero-allocation steady-state fused execution.
     ///
+    /// Preserves any CPU locked-UI mask previously uploaded via [`Self::upload_depth_and_mask`].
+    /// If switching away from an external GPU mask previously bound via
+    /// [`Self::bind_pixsoma_inputs_with_mask`], clears [`Self::has_ui_mask`] on the CPU and marks
+    /// the GPU uniform dirty for the next queue-bearing update; prefer calling
+    /// `bind_pixsoma_inputs_with_mask(..., None)` to flush `params_buf` immediately.
+    ///
     /// # Panics
     /// Panics if `aux` dimensions do not match `(self.width, self.height)` or if `aux.scale` is
     /// [`crate::rays_house::denoiser::PixSomaV2Scale::Full`].
@@ -6400,6 +6414,13 @@ impl FusedPixSomaCineGpuRunner {
         external_depth_view: Option<&wgpu::TextureView>,
     ) {
         self.bind_pixsoma_inputs_inner(device, raw_hdr_view, aux, external_depth_view, None);
+        if self.has_external_ui_mask {
+            self.has_external_ui_mask = false;
+            if (self.params.frame_flags[2] & CINEMA_GPU_FLAG_HAS_UI_MASK) != 0 {
+                self.params.frame_flags[2] &= !CINEMA_GPU_FLAG_HAS_UI_MASK;
+                self.ui_mask_flag_dirty = true;
+            }
+        }
     }
 
     /// Bind raw full-res `Rgba16Float` HDR view, `PixSomaV2GpuRunner::quarter_aux_views()`,
@@ -6428,12 +6449,14 @@ impl FusedPixSomaCineGpuRunner {
         );
         let had_mask = (self.params.frame_flags[2] & CINEMA_GPU_FLAG_HAS_UI_MASK) != 0;
         let has_mask = external_ui_mask_view.is_some();
-        if has_mask != had_mask {
+        self.has_external_ui_mask = has_mask;
+        if has_mask != had_mask || self.ui_mask_flag_dirty {
             if has_mask {
                 self.params.frame_flags[2] |= CINEMA_GPU_FLAG_HAS_UI_MASK;
             } else {
                 self.params.frame_flags[2] &= !CINEMA_GPU_FLAG_HAS_UI_MASK;
             }
+            self.ui_mask_flag_dirty = false;
             queue.write_buffer(
                 &self.params_buf,
                 24,
@@ -6624,6 +6647,7 @@ impl FusedPixSomaCineGpuRunner {
             &self.lut_tex,
             queue,
         );
+        self.ui_mask_flag_dirty = false;
         queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
     }
 
@@ -6657,6 +6681,7 @@ impl FusedPixSomaCineGpuRunner {
                 self.params.glare_params[3] = 0.0;
             }
         }
+        self.ui_mask_flag_dirty = false;
         queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
     }
 
@@ -6673,6 +6698,7 @@ impl FusedPixSomaCineGpuRunner {
                 self.params.frame_flags[2] &= !CINEMA_GPU_FLAG_CLOB_V2;
             }
         }
+        self.ui_mask_flag_dirty = false;
         queue.write_buffer(&self.clob_v2_buf, 0, bytemuck::bytes_of(&self.clob_v2));
         queue.write_buffer(
             &self.params_buf,
@@ -6748,12 +6774,14 @@ impl FusedPixSomaCineGpuRunner {
                 },
             );
         }
-        if has_mask != had_mask {
+        self.has_external_ui_mask = false;
+        if has_mask != had_mask || self.ui_mask_flag_dirty {
             if has_mask {
                 self.params.frame_flags[2] |= CINEMA_GPU_FLAG_HAS_UI_MASK;
             } else {
                 self.params.frame_flags[2] &= !CINEMA_GPU_FLAG_HAS_UI_MASK;
             }
+            self.ui_mask_flag_dirty = false;
             queue.write_buffer(
                 &self.params_buf,
                 24,
@@ -13086,5 +13114,82 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {{
                 .save(dir.join("rv1_after_camera.png"))
                 .expect("save rv1_after_camera.png");
         }
+    }
+
+    #[test]
+    fn fused_bind_pixsoma_inputs_clears_stale_external_mask_flag() {
+        use crate::rays_house::denoiser::{
+            PixSomaV2GpuRunner, PixSomaV2Scale, PixSomaV2Weights,
+        };
+
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP fused_bind_pixsoma_inputs_clears_stale_external_mask_flag: no GPU adapter");
+            return;
+        };
+        let (w, h) = (32_u32, 32_u32);
+        let weights = PixSomaV2Weights::open_hdr_t4_trained();
+        let pixsoma =
+            PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, PixSomaV2Scale::Quarter);
+        let mask_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test_ext_ui_mask"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mask_view = mask_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut fused = FusedPixSomaCineGpuRunner::new(&device, &queue, w, h);
+        assert!(!fused.has_ui_mask());
+
+        // 1. External mask enables FLAG_HAS_UI_MASK.
+        fused.bind_pixsoma_inputs_with_mask(
+            &device,
+            &queue,
+            pixsoma.input_hdr_view(),
+            pixsoma.quarter_aux_views().expect("quarter aux views"),
+            None,
+            Some(&mask_view),
+        );
+        assert!(fused.has_ui_mask() && fused.has_external_ui_mask && !fused.ui_mask_flag_dirty);
+
+        // 2. Switching back via bind_pixsoma_inputs clears CPU flag and marks GPU uniform dirty.
+        fused.bind_pixsoma_inputs(
+            &device,
+            pixsoma.input_hdr_view(),
+            pixsoma.quarter_aux_views().expect("quarter aux views"),
+            None,
+        );
+        assert!(!fused.has_ui_mask() && !fused.has_external_ui_mask && fused.ui_mask_flag_dirty);
+
+        // 3. Queue-bearing rebind with None flushes the dirty flag cleanly.
+        fused.bind_pixsoma_inputs_with_mask(
+            &device,
+            &queue,
+            pixsoma.input_hdr_view(),
+            pixsoma.quarter_aux_views().expect("quarter aux views"),
+            None,
+            None,
+        );
+        assert!(!fused.has_ui_mask() && !fused.has_external_ui_mask && !fused.ui_mask_flag_dirty);
+
+        // 4. CPU mask uploaded via upload_depth_and_mask is preserved across bind_pixsoma_inputs.
+        let pixels = (w * h) as usize;
+        fused.upload_depth_and_mask(&queue, &vec![5.0_f32; pixels], Some(&vec![255_u8; pixels]));
+        assert!(fused.has_ui_mask() && !fused.has_external_ui_mask);
+        fused.bind_pixsoma_inputs(
+            &device,
+            pixsoma.input_hdr_view(),
+            pixsoma.quarter_aux_views().expect("quarter aux views"),
+            None,
+        );
+        assert!(fused.has_ui_mask() && !fused.has_external_ui_mask && !fused.ui_mask_flag_dirty);
     }
 }
