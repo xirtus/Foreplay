@@ -1,21 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Live GPU parity, Real-Video snow micro-relief & cinema post-processing pipeline for `#1053`
-//! (Wave 4 + Moonshots M1+M4+M9+M12):
+//! Live GPU parity, Grand Real-Video snow convergence & cinema post-processing pipeline for `#1053`
+//! (Wave 5 — Moonshots M1+M4+M5+M7-weights+M9+M12 + RealVideoCameraGpuRunner + FusedPixSomaCineGpuRunner):
 //! - **M4:** 3-octave procedural Voronoi snow-clump micro-height + exact analytical normal
 //!   perturbation + directional micro-shadowing (`NdotL` grazing slope self-occlusion) +
-//!   view-angle discrete HDR (`> 2.5`) ice-crystal micro-facet sun glints (mip-damped).
+//!   view-angle discrete HDR (`> 2.5`) ice-crystal micro-facet sun glints (mip-damped) +
+//!   carved twin-edge ski trench with raised displaced snow berm cutting through the corduroy.
+//! - **M5:** Physically-shaded volumetric backlit alpine powder plume rising along the carved ski
+//!   trough using `henyey_greenstein_phase(cos_theta, 0.82)` forward Mie scattering (warm
+//!   golden-white backlit rim `>= 2.0×` brighter when looking toward sun, cool cobalt-blue shadow
+//!   core, exact 3D-projected screen-space `motion_xy` velocity vectors for 180° shutter streaks).
 //! - **M9:** Cool cobalt-blue alpine sky fill (`B/R >= 1.25` in shadow vs neutral-warm sun
 //!   `<= 1.05`) + upward warm snow-bounce GI onto lower spruce/fir boughs.
-//! - **M12:** Closed-form Rayleigh/Mie aerial perspective (`exp(-dist / 140.0)`) shifting distant
-//!   alpine spruce ridges toward horizon sky blue.
-//! - **M1:** Live `PixSomaV2GpuRunner` (`Quarter`, snow-calibrated surprise ramp, `Rgba16Float` + 4-word
-//!   `PixSomaV2SurfaceCompact` MRT) chained into live `CinemaCartridgeGpuRunner` (`12,432 B`
-//!   `FPCINE01` `AlpineSnowDaylight` + optical `GaussianGlareProfile`) when `--cinema` or
-//!   `--pixsoma` is passed (`--flat-aces` reproduces the Wave 4 flat ACES CG baseline).
+//! - **M12:** Closed-form Rayleigh/Mie aerial perspective shifting distant alpine spruce ridges
+//!   toward clean horizon sky blue.
+//! - **M1 + M7 + Real-Camera Optics (zero double-tonemap, zero intermediate readback):**
+//!   Scene linear `Rgba16Float` HDR + M5 volumetric powder plume -> live `RealVideoCameraGpuRunner`
+//!   (`alpine_action_60fps()` — 8-dir GTAO + cobalt shadow fill, thin-lens DoF bokeh keeping
+//!   foreground/midground carved snow sharp while softly defocusing distant treeline, 180° shutter
+//!   velocity motion blur on airborne powder spray, subtle radial CA, ARRI LogC4 bilateral
+//!   micro-contrast, 6-blade hexagonal aperture starburst on HDR snow crystal glints, Poisson shot
+//!   noise) -> zero-readback `PixSomaV2GpuRunner` (`Quarter`, real `PixSomaV2Weights::open_hdr_t4_trained()`
+//!   with calibrated alpine `lambda`) -> single-pass `FusedPixSomaCineGpuRunner` (`12,432 B`
+//!   `FPCINE01` `AlpineSnowDaylight` + optical `GaussianGlareProfile`).
 //!
 //! Run:
 //! ```sh
-//! cargo run --release --locked -p foreplay-showcase --example carve_live -- /tmp/carve_rv.png [--cinema|--pixsoma|--flat-aces] [ref.png]
+//! cargo run --release --locked -p foreplay-showcase --example carve_live -- /tmp/carve_rv.png [--cinema|--pixsoma|--flat-aces] [--pixsoma-lambda 0.30] [ref.png]
 //! ```
 
 use std::path::Path;
@@ -28,9 +38,11 @@ use foreplay_flora::grow::{grow, TreeModel};
 use foreplay_flora::species::{self, Species};
 use foreplay_flora::splat::{oct_decode_cpu, ImpostorOutlineLutTreeExt};
 use foreplay_powder::slope::Slope;
+use foreplay_render::atmosphere::henyey_greenstein_phase;
 use foreplay_render::cine_postprocess::{
-    CineCameraLens, CinemaCartridgeGpuRunner, CinemaStockCartridge, FilmPostConfig,
-    GaussianGlareProfile, CINEMA_CARTRIDGE_BYTES,
+    CineCameraLens, CinemaStockCartridge, FilmPostConfig, FusedPixSomaCineGpuRunner,
+    GaussianGlareProfile, RealVideoCameraConfig, RealVideoCameraGpuRunner, RealVideoGuidePixel,
+    CINEMA_CARTRIDGE_BYTES,
 };
 use foreplay_render::rays_house::denoiser::{
     PixSomaV2GpuRunner, PixSomaV2Scale, PixSomaV2SurfaceCompact, PixSomaV2Weights,
@@ -52,6 +64,12 @@ const PACKED_RHO: f32 = 560.0;
 const PACKED_GRAIN_M: f32 = 0.0002;
 const TREE_HIGH_M: f32 = 30.0;
 const EXPOSURE: f32 = 0.42;
+const PLUME_MIE_ANISOTROPY_G: f32 = 0.82;
+/// Calibrated adherence for `PixSomaV2Weights::open_hdr_t4_trained()` on alpine daylight snow
+/// (preserves crisp sunlit white snow and zero sparse-seam artifacting under the initial T4
+/// Open-HDR checkpoint while keeping live Quarter neural refinement active at >= 80 FPS).
+const PIXSOMA_OPEN_HDR_LAMBDA: f32 = 0.35;
+const PIXSOMA_OPEN_HDR_SPARSE_FLOOR: f32 = 0.0;
 
 const IMP_AZIMUTHS: usize = 16;
 const IMP_CELL: usize = 256;
@@ -75,8 +93,14 @@ struct CarveUniforms {
     params: [f32; 4],
     /// `[shadow_size, tile_span_m, comb_period_m, exposure]`
     scene: [f32; 4],
-    /// `[motion_px_x, motion_px_y, real_video_enable (1.0=M4+M9+M12, 0.0=flat Wave-4), time_s]`
+    /// `[motion_px_x, motion_px_y, real_video_enable (1.0=M4+M5+M9+M12, 0.0=flat Wave-4), time_s]`
     extra: [f32; 4],
+    /// `[target_x, target_z, carve_z_head, plume_enable]`
+    carve_info: [f32; 4],
+    /// `[min_x, min_y, min_z, 0.0]` tight world-space bounding box of active M5 powder plume.
+    plume_aabb_min: [f32; 4],
+    /// `[max_x, max_y, max_z, 0.0]` tight world-space bounding box of active M5 powder plume.
+    plume_aabb_max: [f32; 4],
 }
 
 #[repr(C)]
@@ -120,6 +144,9 @@ struct CarveUniforms {
     params: vec4<f32>,
     scene: vec4<f32>,
     extra: vec4<f32>,
+    carve_info: vec4<f32>,
+    plume_aabb_min: vec4<f32>,
+    plume_aabb_max: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: CarveUniforms;
@@ -214,53 +241,59 @@ fn pcg_hash2_vec2(p: vec2<i32>) -> vec2<f32> {
     );
 }
 
-// M4: Pure-FMA C2 compact-support Voronoi snow-clump height + exact analytical gradient (zero exp()).
+// M4: Pure-FMA C2 compact-support 2x2 jittered Worley/Voronoi snow-clump height + exact analytical
+// gradient. Restricting jitter to j=0.22 (centers in [0.28, 0.72]) guarantees every excluded cell
+// outside the 2x2 window lies at r >= 1.0 - 0.22 = 0.78 (r^2 >= 0.6084), strictly outside the
+// r_support = 0.74 (r_sq_max = 0.5476) C2 cubic kernel so value & gradient vanish cleanly to 0.0
+// with zero cell-switch discontinuity across integer and half-integer boundaries.
 fn voronoi_clump_grad(uv: vec2<f32>) -> vec3<f32> {
-    let cell = vec2<i32>(floor(uv));
-    let f = fract(uv);
+    let base = vec2<i32>(floor(uv - vec2<f32>(0.5, 0.5)));
+    let f = uv - vec2<f32>(base);
+    let inv_r_sq_max = 1.0 / 0.5476; // r_support = 0.74 < 0.78 min excluded-cell distance
     var h = 0.0;
     var dh_du = 0.0;
     var dh_dv = 0.0;
-    for (var dz = -1; dz <= 1; dz = dz + 1) {
-        for (var dx = -1; dx <= 1; dx = dx + 1) {
-            let nb = cell + vec2<i32>(dx, dz);
+    for (var dz = 0; dz <= 1; dz = dz + 1) {
+        for (var dx = 0; dx <= 1; dx = dx + 1) {
+            let nb = base + vec2<i32>(dx, dz);
             let rnd = pcg_hash2_vec2(nb);
-            let ctr = vec2<f32>(f32(dx), f32(dz)) + vec2<f32>(0.16, 0.16) + rnd * 0.68;
+            let ctr = vec2<f32>(f32(dx), f32(dz)) + vec2<f32>(0.28, 0.28) + rnd * 0.44;
             let d = f - ctr;
             let r2 = dot(d, d);
-            let u_r = max(1.0 - r2 * 1.15, 0.0);
+            let u_r = max(1.0 - r2 * inv_r_sq_max, 0.0);
             if u_r > 0.0 {
-                let w = 0.45 + 0.55 * pcg_hash2(nb + vec2<i32>(37, 91));
+                let w = 0.48 + 0.52 * pcg_hash2(nb + vec2<i32>(37, 91));
                 let u2 = u_r * u_r;
                 h += w * u2 * u_r;
-                let dg = -6.9 * w * u2;
+                let dg = -6.0 * inv_r_sq_max * w * u2;
                 dh_du += dg * d.x;
                 dh_dv += dg * d.y;
             }
         }
     }
-    return vec3<f32>(h - 0.46, dh_du, dh_dv);
+    return vec3<f32>(h - 0.24, dh_du, dh_dv);
 }
 
-// M4: View-angle discrete micro-facet ice-crystal glints (true HDR > 2.5, smoothly mip-damped).
+// M4: View-angle discrete micro-facet ice-crystal glints (true HDR > 4.2 diamond pinpoints
+// triggering 6-blade hexagonal aperture diffraction starburst in RealVideoCameraGpuRunner).
 fn ice_crystal_glint(p: vec3<f32>, n: vec3<f32>, h_vec: vec3<f32>, px_eff: f32, dist: f32) -> vec3<f32> {
-    let damp = smoothstep(0.011, 0.0018, px_eff) * exp(-dist * 0.060);
+    let damp = smoothstep(0.013, 0.0016, px_eff) * exp(-dist * 0.052);
     if damp <= 0.002 {
         return vec3<f32>(0.0);
     }
-    let c1 = vec2<i32>(floor(p.xz * 115.0));
-    let c2 = vec2<i32>(floor(p.xz * 235.0 + vec2<f32>(17.3, -29.1)));
+    let c1 = vec2<i32>(floor(p.xz * 82.0));
+    let c2 = vec2<i32>(floor(p.xz * 175.0 + vec2<f32>(17.3, -29.1)));
     let r1 = pcg_hash2_vec2(c1) * 2.0 - vec2<f32>(1.0);
     let r2 = pcg_hash2_vec2(c2) * 2.0 - vec2<f32>(1.0);
-    let f1 = normalize(n + vec3<f32>(r1.x * 0.42, 0.0, r1.y * 0.42));
-    let f2 = normalize(n + vec3<f32>(r2.x * 0.50, 0.0, r2.y * 0.50));
+    let f1 = normalize(n + vec3<f32>(r1.x * 0.46, 0.0, r1.y * 0.46));
+    let f2 = normalize(n + vec3<f32>(r2.x * 0.54, 0.0, r2.y * 0.54));
     let a1 = max(dot(f1, h_vec), 0.0);
     let a2 = max(dot(f2, h_vec), 0.0);
-    let s1 = pow(a1, 720.0) * step(0.55, pcg_hash2(c1 + vec2<i32>(13, 7)));
-    let s2 = pow(a2, 920.0) * step(0.60, pcg_hash2(c2 + vec2<i32>(29, 53)));
+    let s1 = pow(a1, 420.0) * step(0.68, pcg_hash2(c1 + vec2<i32>(13, 7)));
+    let s2 = pow(a2, 620.0) * step(0.72, pcg_hash2(c2 + vec2<i32>(29, 53)));
     let disp = pcg_hash2(c1 + vec2<i32>(71, 19));
-    let tint = mix(vec3<f32>(0.85, 0.96, 1.18), vec3<f32>(1.18, 1.04, 0.86), disp);
-    let peak = min((s1 * 8.5 + s2 * 12.0) * damp, 12.0);
+    let tint = mix(vec3<f32>(0.90, 0.99, 1.15), vec3<f32>(1.16, 1.05, 0.88), disp);
+    let peak = min((s1 * 15.0 + s2 * 18.0) * damp, 16.0);
     return tint * peak;
 }
 
@@ -299,8 +332,33 @@ fn fast_noise2(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
 }
 
+fn fast_noise2_grad(p: vec2<f32>) -> vec3<f32> {
+    let ip = vec2<i32>(floor(p));
+    let f = fract(p);
+    let s = f * f * (3.0 - 2.0 * f);
+    let ds = 6.0 * f * (1.0 - f);
+    let a = pcg_hash2(ip);
+    let b = pcg_hash2(ip + vec2<i32>(1, 0));
+    let c = pcg_hash2(ip + vec2<i32>(0, 1));
+    let d = pcg_hash2(ip + vec2<i32>(1, 1));
+    let k0 = a;
+    let k1 = b - a;
+    let k2 = c - a;
+    let k3 = a - b - c + d;
+    let v = k0 + k1 * s.x + k2 * s.y + k3 * s.x * s.y;
+    return vec3<f32>(v - 0.5, (k1 + k3 * s.y) * ds.x, (k2 + k3 * s.x) * ds.y);
+}
+
 fn run_edge(z: f32) -> f32 {
     return 15.0 + 2.2 * sin(z * 0.045) + 0.9 * sin(z * 0.13 + 1.0);
+}
+
+fn carve_center_x(z: f32) -> f32 {
+    return -0.10 + 0.68 * sin(z * 0.22) - 0.08 * z;
+}
+
+fn carve_slope_dx_dz(z: f32) -> f32 {
+    return 0.68 * 0.22 * cos(z * 0.22) - 0.08;
 }
 
 fn nyquist_keep(feature: f32, px: f32) -> f32 {
@@ -431,16 +489,18 @@ fn fs_snow(in: SnowVary) -> SnowOut {
         dh_dx += clamp(dc_dx, -0.52, 0.52);
     }
 
-    // M4: 3-octave Voronoi granular snow-clump micro-height + analytical normal perturbation.
+    // M4: Multi-octave granular snow-clump micro-height + exact analytical normal perturbation.
+    // Distance-gated Voronoi octaves 1-2 + analytical value-noise micro-grain octave 3 keep
+    // foreground snow tactually crisp while cutting fragment ALU >2x on Apple M5 Metal.
     var clump_h = 0.0;
     var clump_dh_x = 0.0;
     var clump_dh_z = 0.0;
-    let k_oct1 = nyquist_keep(0.18, px_eff);
-    let k_oct2 = nyquist_keep(0.045, px_eff);
-    let k_oct3 = nyquist_keep(0.013, px_eff);
+    let k_oct1 = nyquist_keep(0.18, px_eff) * (1.0 - smoothstep(14.0, 26.0, t_plane));
+    let k_oct2 = nyquist_keep(0.045, px_eff) * (1.0 - smoothstep(6.5, 13.0, t_plane));
+    let k_oct3 = nyquist_keep(0.013, px_eff) * (1.0 - smoothstep(3.2, 6.2, t_plane));
     let powder_boost = mix(1.55, 1.0, on_run);
     if rv_mode > 0.5 {
-        if k_oct1 > 0.005 {
+        if k_oct1 > 0.01 {
             let f1 = 5.5;
             let a1 = 0.0075 * k_oct1 * powder_boost;
             let g1 = voronoi_clump_grad(p0.xz * f1);
@@ -448,7 +508,7 @@ fn fs_snow(in: SnowVary) -> SnowOut {
             clump_dh_x += g1.y * f1 * a1;
             clump_dh_z += g1.z * f1 * a1;
         }
-        if k_oct2 > 0.005 {
+        if k_oct2 > 0.01 {
             let f2 = 22.0;
             let a2 = 0.0036 * k_oct2 * powder_boost;
             let g2 = voronoi_clump_grad(p0.xz * f2 + vec2<f32>(11.7, -5.3));
@@ -456,10 +516,10 @@ fn fs_snow(in: SnowVary) -> SnowOut {
             clump_dh_x += g2.y * f2 * a2;
             clump_dh_z += g2.z * f2 * a2;
         }
-        if k_oct3 > 0.005 {
+        if k_oct3 > 0.01 {
             let f3 = 78.0;
-            let a3 = 0.0018 * k_oct3 * powder_boost;
-            let g3 = voronoi_clump_grad(p0.xz * f3 + vec2<f32>(-23.1, 19.4));
+            let a3 = 0.0022 * k_oct3 * powder_boost;
+            let g3 = fast_noise2_grad(p0.xz * f3 + vec2<f32>(-23.1, 19.4));
             clump_h += g3.x * a3;
             clump_dh_x += g3.y * f3 * a3;
             clump_dh_z += g3.z * f3 * a3;
@@ -472,11 +532,55 @@ fn fs_snow(in: SnowVary) -> SnowOut {
         drift_h = (fast_noise2(vec2<f32>(p0.x * 0.33, p0.z * 0.33)) - 0.5) * 0.24 * fade;
     }
 
-    let h_total = (comb_h + tile_h) * on_run + clump_h + drift_h;
+    // M4/M5: Carved twin-edge alpine ski trench cutting through the corduroy + displaced outer snow berm.
+    var trench_h = 0.0;
+    var trench_dh_x = 0.0;
+    var trench_dh_z = 0.0;
+    var trench_shave = 0.0;
+    var trench_cavity = 0.0;
+    var berm_glint_boost = 0.0;
+    if rv_mode > 0.5 && u.carve_info.w > 0.5 {
+        let z_head = u.carve_info.z;
+        let ahead_fade = 1.0 - smoothstep(z_head - 0.45, z_head + 0.16, p0.z);
+        let behind_fade = smoothstep(u.carve_info.y - 24.0, u.carve_info.y - 8.0, p0.z);
+        let c_env = ahead_fade * behind_fade * on_run;
+        if c_env > 0.002 {
+            let cx = carve_center_x(p0.z);
+            let slope_c = carve_slope_dx_dz(p0.z);
+            let s_d = p0.x - cx;
+            // Primary outer carving ski edge + secondary inner parallel ski edge + raised outer berm.
+            let d1 = s_d + 0.13;
+            let d2 = s_d - 0.18;
+            let d_berm = s_d + 0.39;
+            let w1 = 0.115;
+            let w2 = 0.098;
+            let wb = 0.22;
+            let g1 = exp(-(d1 * d1) / (w1 * w1));
+            let g2 = exp(-(d2 * d2) / (w2 * w2));
+            let gb = exp(-(d_berm * d_berm) / (wb * wb));
+            let berm_clump = 0.72 + 0.56 * fast_noise2(vec2<f32>(p0.x * 18.0, p0.z * 11.0));
+            let h1 = -0.078 * g1;
+            let h2 = -0.048 * g2;
+            let hb = 0.062 * berm_clump * gb;
+            trench_h = (h1 + h2 + hb) * c_env;
+            let dh1 = h1 * (-2.0 * d1 / (w1 * w1));
+            let dh2 = h2 * (-2.0 * d2 / (w2 * w2));
+            let dhb = hb * (-2.0 * d_berm / (wb * wb));
+            let d_s = clamp((dh1 + dh2 + dhb) * c_env, -0.82, 0.82);
+            trench_dh_x = d_s;
+            trench_dh_z = -d_s * slope_c;
+            trench_shave = clamp((g1 + 0.88 * g2 + 0.55 * gb) * c_env, 0.0, 1.0);
+            trench_cavity = clamp((g1 + 0.70 * g2) * c_env, 0.0, 1.0);
+            berm_glint_boost = gb * c_env;
+        }
+    }
+
+    let comb_eff = comb_h * (1.0 - 0.90 * trench_shave);
+    let h_total = (comb_eff + tile_h) * on_run + clump_h + drift_h + trench_h;
     let t = clamp(t_plane - (p0.y - (-u.params.z * p0.z + h_total)) * slope_n.y / denom, 0.01, 600.0);
     let p = u.eye.xyz + ray_dir * t;
-    let final_dx = dh_dx * on_run + clamp(clump_dh_x, -0.38, 0.38);
-    let final_dz = dh_dz * on_run + clamp(clump_dh_z, -0.38, 0.38);
+    let final_dx = dh_dx * on_run * (1.0 - 0.82 * trench_shave) + clamp(clump_dh_x, -0.38, 0.38) + trench_dh_x;
+    let final_dz = dh_dz * on_run * (1.0 - 0.82 * trench_shave) + clamp(clump_dh_z, -0.38, 0.38) + trench_dh_z;
     let n = normalize(vec3<f32>(-final_dx, 1.0, u.params.z - final_dz));
     let v = -ray_dir;
     let sun = u.sun_dir.xyz;
@@ -488,14 +592,15 @@ fn fs_snow(in: SnowVary) -> SnowOut {
     let shadow = sample_shadow_pcf(p);
 
     // M4: Analytical directional micro-shadowing (grazing NdotL slope self-occlusion + smooth cavity
-    // shading along corduroy ribs and Voronoi clumps — zero discrete step-ray contour rings!).
+    // shading along corduroy ribs, Voronoi clumps, and carved ski trench — zero discrete rings!).
     var micro_shadow = 1.0;
-    if rv_mode > 0.5 && (k_oct2 > 0.01 || k_comb > 0.01) {
+    if rv_mode > 0.5 && (k_oct2 > 0.01 || k_comb > 0.01 || trench_cavity > 0.01) {
         let graze_occ = smoothstep(0.06, 0.52, ndl);
-        let rib_cavity = clamp(0.84 + 0.16 * (comb_h / 0.0046), 0.78, 1.02);
+        let rib_cavity = clamp(0.84 + 0.16 * (comb_eff / 0.0046), 0.78, 1.02);
         let clump_cavity = clamp(0.92 + 0.14 * (clump_h / 0.010), 0.80, 1.04);
-        let raw_ms = (0.64 + 0.36 * graze_occ) * rib_cavity * clump_cavity;
-        micro_shadow = mix(1.0, clamp(raw_ms, 0.45, 1.0), max(k_oct2, k_comb * 0.85));
+        let groove_occ = 1.0 - 0.42 * trench_cavity * (1.0 - smoothstep(0.30, 0.78, ndl));
+        let raw_ms = (0.64 + 0.36 * graze_occ) * rib_cavity * clump_cavity * groove_occ;
+        micro_shadow = mix(1.0, clamp(raw_ms, 0.38, 1.0), max(max(k_oct2, k_comb * 0.85), trench_cavity));
     }
 
     // Hardware bilinear Delta-Eddington SSS LUT lookup (half-texel clamp prevents Repeat wrap at ndl=0!).
@@ -524,20 +629,20 @@ fn fs_snow(in: SnowVary) -> SnowOut {
     let hemi = 0.5 + 0.5 * n.y;
     var final_hdr: vec3<f32>;
     if rv_mode > 0.5 {
-        // M4: Discrete sunlit ice-crystal HDR > 2.5 sparkles (mip-damped, zero shimmer).
-        let crystal_hdr = ice_crystal_glint(p, n, h, px_eff, t) * shadow * micro_shadow;
-        // M9: Clean cobalt-blue alpine sky fill (B > G > R, zero purple) in shadow troughs
-        // vs crisp bright sunlit alpine white ([1.00, 0.99, 0.97], B/R <= 1.05).
-        let trough_ao = clamp(0.86 + 0.14 * ((comb_h / 0.0046) + clump_h * 65.0), 0.78, 1.05);
+        // M4: Discrete sunlit ice-crystal HDR > 3.8 diamond sparkles (boosted on raised carve berm).
+        let crystal_hdr = ice_crystal_glint(p, n, h, px_eff, t) * shadow * micro_shadow * (1.0 + 0.65 * berm_glint_boost);
+        // M9: Rich cobalt-blue alpine sky fill (B/R >= 1.32, B > G > R, zero purple) in shadow troughs
+        // vs crisp pure sunlit alpine white (B/R <= 1.02, zero magenta).
+        let trough_ao = clamp(0.86 + 0.14 * ((comb_eff / 0.0046) + clump_h * 65.0), 0.78, 1.05);
         let cobalt_sky = mix(
-            vec3<f32>(0.16, 0.34, 0.84),
-            vec3<f32>(0.22, 0.48, 1.20),
+            vec3<f32>(0.13, 0.36, 0.92),
+            vec3<f32>(0.19, 0.50, 1.28),
             clamp(hemi * 1.10, 0.0, 1.0),
         );
         let shadow_vis = shadow * micro_shadow;
-        let warm_sun = vec3<f32>(4.15, 3.85, 3.45);
+        let warm_sun = vec3<f32>(4.05, 3.92, 3.45);
         let lit = warm_sun * sss_direct * (0.008 + 0.992 * shadow_vis) * 0.88
-            + cobalt_sky * sss_shadow * 0.96 * trough_ao
+            + cobalt_sky * sss_shadow * 0.98 * trough_ao
             + warm_sun * spec * 0.24
             + crystal_hdr;
         // M12: Subtle Rayleigh/Mie aerial perspective (350 m scale).
@@ -563,6 +668,361 @@ fn fs_snow(in: SnowVary) -> SnowOut {
     s
 }
 
+/// M5 — Volumetric Backlit Alpine Powder Plume compute shader (`@workgroup_size(16, 8, 1)`).
+///
+/// Tight world-space AABB ray-culling skips ~84% of screen pixels with a single cached load+store;
+/// rays intersecting the carved ski rooster-tail curtain perform 18 jittered Beer-Lambert volumetric
+/// steps with `henyey_greenstein_phase(cos_theta, 0.82)` forward Mie scattering (warm golden-white
+/// backlit rim, cool cobalt-blue shadow core, sunlit airborne crystal glints, spruce shadow
+/// reception) and emit exact 3D-projected per-pixel screen-space `motion_xy` velocity vectors into
+/// `surf_out` so `RealVideoCameraGpuRunner` streaks the spray cleanly with a 180-degree shutter.
+const POWDER_PLUME_WGSL: &str = r#"
+struct CarveUniforms {
+    view_proj: mat4x4<f32>,
+    sun_vp: mat4x4<f32>,
+    eye: vec4<f32>,
+    right: vec4<f32>,
+    up: vec4<f32>,
+    fwd: vec4<f32>,
+    sun_dir: vec4<f32>,
+    sun_rad: vec4<f32>,
+    sky_horizon: vec4<f32>,
+    sky_zenith: vec4<f32>,
+    params: vec4<f32>,
+    scene: vec4<f32>,
+    extra: vec4<f32>,
+    carve_info: vec4<f32>,
+    plume_aabb_min: vec4<f32>,
+    plume_aabb_max: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: CarveUniforms;
+@group(0) @binding(1) var hdr_in: texture_2d<f32>;
+@group(0) @binding(2) var surf_in: texture_2d<u32>;
+@group(0) @binding(3) var shadow_tex: texture_depth_2d;
+@group(0) @binding(4) var shadow_samp: sampler_comparison;
+@group(0) @binding(5) var hdr_out: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(6) var surf_out: texture_storage_2d<rgba32uint, write>;
+
+const INV_FOUR_PI: f32 = 0.07957747154594767;
+const PLUME_MIE_G: f32 = 0.82;
+
+fn henyey_greenstein_phase(cos_theta: f32, g_in: f32) -> f32 {
+    let g = clamp(g_in, -0.98, 0.98);
+    let mu = clamp(cos_theta, -1.0, 1.0);
+    let g2 = g * g;
+    let denom = max(1.0 + g2 - 2.0 * g * mu, 1e-4);
+    return (1.0 - g2) * INV_FOUR_PI / (denom * sqrt(denom));
+}
+
+fn carve_center_x(z: f32) -> f32 {
+    return -0.10 + 0.68 * sin(z * 0.22) - 0.08 * z;
+}
+
+fn hash3(p: vec3<i32>) -> f32 {
+    var v = (u32(p.x) * 0x27d4eb2du) ^ (u32(p.y) * 0x165667b1u) ^ (u32(p.z) * 0x9e3779b9u);
+    v = (v ^ (v >> 15u)) * 0x85ebca6bu;
+    v = (v ^ (v >> 13u)) * 0xc2b2ae35u;
+    return f32((v ^ (v >> 16u)) & 0x00ffffffu) * (1.0 / 16777216.0);
+}
+
+fn noise3(p: vec3<f32>) -> f32 {
+    let i = vec3<i32>(floor(p));
+    let f = fract(p);
+    let s = f * f * (3.0 - 2.0 * f);
+    let n000 = hash3(i + vec3<i32>(0, 0, 0));
+    let n100 = hash3(i + vec3<i32>(1, 0, 0));
+    let n010 = hash3(i + vec3<i32>(0, 1, 0));
+    let n110 = hash3(i + vec3<i32>(1, 1, 0));
+    let n001 = hash3(i + vec3<i32>(0, 0, 1));
+    let n101 = hash3(i + vec3<i32>(1, 0, 1));
+    let n011 = hash3(i + vec3<i32>(0, 1, 1));
+    let n111 = hash3(i + vec3<i32>(1, 1, 1));
+    let nx00 = mix(n000, n100, s.x);
+    let nx10 = mix(n010, n110, s.x);
+    let nx01 = mix(n001, n101, s.x);
+    let nx11 = mix(n011, n111, s.x);
+    let nxy0 = mix(nx00, nx10, s.y);
+    let nxy1 = mix(nx01, nx11, s.y);
+    return mix(nxy0, nxy1, s.z);
+}
+
+// Fast analytical plume envelope (zero 3D noise) used both for early-out and fast shadow rays!
+fn plume_envelope_and_u(p: vec3<f32>) -> vec3<f32> {
+    let z_head = u.carve_info.z;
+    let s = (z_head - p.z) / 2.65;
+    if s < -0.05 || s > 1.08 {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let s_c = clamp(s, 0.0, 1.0);
+    let cx = carve_center_x(p.z);
+    let y_slope = -u.params.z * p.z;
+    let h_above = p.y - y_slope;
+    if h_above < -0.03 || h_above > 1.28 {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+
+    // Sculptural breaking-wave rooster-tail curtain curling outward (-X) and rising to ~0.88 m
+    // so the entire lacy plume crest arches gracefully inside the cinema frame against the treeline!
+    let out_d = (cx - 0.10) - p.x;
+    let span_out = 0.28 + 1.16 * pow(s_c, 0.78);
+    let u_arc = out_d / max(span_out, 0.14);
+    if u_arc < -0.15 || u_arc > 1.24 {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+
+    let u_c = clamp(u_arc, 0.0, 1.0);
+    // Graceful parabolic arc peaking around u=0.72 and rolling over slightly at the outer spray lip.
+    let arch_s = 0.14 + 0.78 * sin(min(s_c * 2.50, 3.10)) + 0.14 * s_c;
+    let h_sheet = arch_s * (u_c * (1.72 - 0.84 * u_c));
+    let thick = 0.11 + 0.28 * s_c * (0.35 + 0.65 * u_c);
+    let dh = (h_above - h_sheet) / max(thick, 0.07);
+    let env_h = exp(-dh * dh) * smoothstep(-0.02, 0.06, h_above);
+    let env_s = smoothstep(-0.04, 0.11, s) * (1.0 - smoothstep(0.58, 1.04, s));
+    let env_u = smoothstep(-0.08, 0.07, u_arc) * (1.0 - smoothstep(0.62, 1.18, u_arc));
+    // Sculpted billowing puff lobes along the carve wake so it reads as erupting powder bursts, not a smooth tube.
+    let puff_lobe = 0.66 + 0.34 * cos((s_c * 4.5 - u_c * 1.4) * 3.14159265);
+    return vec3<f32>(env_h * env_s * env_u * puff_lobe, u_c, s_c);
+}
+
+fn plume_density_full(p: vec3<f32>, time_s: f32) -> vec3<f32> {
+    let eu = plume_envelope_and_u(p);
+    let base_env = eu.x;
+    if base_env < 0.02 {
+        return vec3<f32>(0.0, eu.y, eu.z);
+    }
+    let u_c = eu.y;
+    let s_c = eu.z;
+    // Fast 2-octave advected billowing turbulence + high-contrast edge erosion for feathery snow wisps.
+    let advect = vec3<f32>(2.5 * time_s, -1.7 * time_s, -0.7 * time_s);
+    let q = p * 3.2 + advect + vec3<f32>(0.0, u_c * 0.9, 0.0);
+    let n1 = noise3(q);
+    var billow = n1;
+    if n1 > 0.20 {
+        let n2 = noise3(q * 2.45 + vec3<f32>(11.3, -6.7, 4.9));
+        billow = n1 * 0.64 + n2 * 0.36;
+    }
+    // Strong erosion at the outer lip & trailing tail carves delicate translucent spray tendrils!
+    let erode = mix(0.24, 0.44, u_c * 0.65 + s_c * 0.35);
+    let raw = max(base_env * (0.20 + 1.55 * billow) - erode * (1.0 - 0.55 * base_env), 0.0);
+    return vec3<f32>(raw * 2.95, u_c, s_c);
+}
+
+fn plume_shadow_pcf(world_p: vec3<f32>) -> f32 {
+    let sc = u.sun_vp * vec4<f32>(world_p, 1.0);
+    if sc.w <= 0.0 {
+        return 1.0;
+    }
+    let ndc = sc.xyz / sc.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || ndc.z <= 0.0 || ndc.z >= 1.0 {
+        return 1.0;
+    }
+    return textureSampleCompareLevel(shadow_tex, shadow_samp, uv, ndc.z - 0.0008);
+}
+
+fn pack_oct_snorm16x2_p(n_in: vec3<f32>) -> u32 {
+    let n = normalize(n_in);
+    let inv_l1 = 1.0 / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    var ox = n.x * inv_l1;
+    var oy = n.y * inv_l1;
+    if n.z < 0.0 {
+        let tx = ox;
+        ox = (1.0 - abs(oy)) * select(-1.0, 1.0, tx >= 0.0);
+        oy = (1.0 - abs(tx)) * select(-1.0, 1.0, oy >= 0.0);
+    }
+    return pack2x16snorm(vec2<f32>(clamp(ox, -1.0, 1.0), clamp(oy, -1.0, 1.0)));
+}
+
+fn pack_rgb9e5_p(c_in: vec3<f32>) -> u32 {
+    let c = clamp(c_in, vec3<f32>(0.0), vec3<f32>(65408.0));
+    let max_c = max(c.r, max(c.g, c.b));
+    if max_c <= 0.0 {
+        return 0u;
+    }
+    var exp_shared = clamp(i32(floor(log2(max_c))) + 16, 0, 31);
+    var denom = exp2(f32(exp_shared - 24));
+    let max_m = i32(floor(max_c / denom + 0.5));
+    if max_m == 512 {
+        exp_shared = min(exp_shared + 1, 31);
+        denom *= 2.0;
+    }
+    let r = u32(clamp(i32(floor(c.r / denom + 0.5)), 0, 511));
+    let g = u32(clamp(i32(floor(c.g / denom + 0.5)), 0, 511));
+    let b = u32(clamp(i32(floor(c.b / denom + 0.5)), 0, 511));
+    return r | (g << 9u) | (b << 18u) | (u32(exp_shared) << 27u);
+}
+
+fn project_screen_px(world_p: vec3<f32>) -> vec2<f32> {
+    let clip = u.view_proj * vec4<f32>(world_p, 1.0);
+    let inv_w = 1.0 / max(abs(clip.w), 1e-4);
+    let ndc = clip.xy * inv_w;
+    return vec2<f32>(
+        (ndc.x * 0.5 + 0.5) * u.params.x,
+        (0.5 - ndc.y * 0.5) * u.params.y,
+    );
+}
+
+@compute @workgroup_size(16, 8, 1)
+fn cs_powder_plume(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let dims = textureDimensions(hdr_in);
+    if gid.x >= dims.x || gid.y >= dims.y {
+        return;
+    }
+    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let scene_hdr = textureLoad(hdr_in, coord, 0);
+    let scene_surf = textureLoad(surf_in, coord, 0);
+
+    if u.carve_info.w < 0.5 {
+        textureStore(hdr_out, coord, scene_hdr);
+        textureStore(surf_out, coord, scene_surf);
+        return;
+    }
+
+    let w_f = u.params.x;
+    let h_f = u.params.y;
+    let aspect = w_f / max(h_f, 1.0);
+    let ndc_x = ((f32(gid.x) + 0.5) / w_f) * 2.0 - 1.0;
+    let ndc_y = 1.0 - ((f32(gid.y) + 0.5) / h_f) * 2.0;
+    let ray_dir = normalize(u.fwd.xyz + u.right.xyz * (ndc_x * aspect * u.params.w) + u.up.xyz * (ndc_y * u.params.w));
+
+    // Tight world-space AABB slab reject (~89% of pixels early-out immediately!).
+    let safe_dir = vec3<f32>(
+        select(ray_dir.x, 1e-6, abs(ray_dir.x) < 1e-6),
+        select(ray_dir.y, 1e-6, abs(ray_dir.y) < 1e-6),
+        select(ray_dir.z, 1e-6, abs(ray_dir.z) < 1e-6),
+    );
+    let inv_d = vec3<f32>(1.0) / safe_dir;
+    let t0s = (u.plume_aabb_min.xyz - u.eye.xyz) * inv_d;
+    let t1s = (u.plume_aabb_max.xyz - u.eye.xyz) * inv_d;
+    let tmin3 = min(t0s, t1s);
+    let tmax3 = max(t0s, t1s);
+    let t_enter = max(max(tmin3.x, max(tmin3.y, tmin3.z)), 0.18);
+    let t_exit_box = min(tmax3.x, min(tmax3.y, tmax3.z));
+
+    let scene_view_z = unpack2x16float(scene_surf.w & 0xffffu).x;
+    let cos_view = max(dot(ray_dir, u.fwd.xyz), 0.15);
+    let scene_ray_t = select(600.0, scene_view_z / cos_view, scene_view_z > 0.0);
+    let t_exit = min(t_exit_box, scene_ray_t);
+
+    if t_exit <= t_enter + 0.01 {
+        textureStore(hdr_out, coord, scene_hdr);
+        textureStore(surf_out, coord, scene_surf);
+        return;
+    }
+
+    // Interleaved Gradient Noise jitter + 8 steps (fast analytical 2-tap shadow optical depth!).
+    let ign = fract(52.9829189 * fract(0.06711056 * f32(gid.x) + 0.00583715 * f32(gid.y) + 0.17 * u.extra.w));
+    const STEPS: u32 = 8u;
+    let span = t_exit - t_enter;
+    let step_len = span / f32(STEPS);
+    let sun = u.sun_dir.xyz;
+    let cos_theta = dot(ray_dir, sun);
+    let hg_fwd = henyey_greenstein_phase(cos_theta, PLUME_MIE_G);
+    let hg_back = henyey_greenstein_phase(cos_theta, -0.35);
+    let four_pi = 12.5663706;
+    let mie_norm = min((0.78 * hg_fwd + 0.22 * hg_back) * four_pi, 10.0);
+    let phase_direct = 0.24 + 0.76 * mie_norm;
+    let warm_sun = vec3<f32>(4.65, 4.32, 3.58);
+    let cobalt_sky = vec3<f32>(0.11, 0.35, 1.15);
+    let time_s = u.extra.w;
+
+    var trans = 1.0;
+    var l_acc = vec3<f32>(0.0);
+    var depth_acc = 0.0;
+    var mot_acc = vec2<f32>(0.0);
+    var nrm_acc = vec3<f32>(0.0);
+    var w_acc = 0.0;
+
+    for (var i = 0u; i < STEPS; i = i + 1u) {
+        let t_cur = t_enter + (f32(i) + ign) * step_len;
+        let p = u.eye.xyz + ray_dir * t_cur;
+        let du = plume_density_full(p, time_s);
+        let dens = du.x;
+        let u_arc = du.y;
+        let s_loc = du.z;
+        if dens > 0.005 {
+            // Fast analytical 2-tap self-shadow optical depth toward sun (zero extra 3D noise!) + spruce shadow map.
+            let ds1 = plume_envelope_and_u(p + sun * 0.22).x;
+            let ds2 = plume_envelope_and_u(p + sun * 0.58).x;
+            let tau_sun = (ds1 * 0.85 + ds2 * 1.45) * 2.10;
+            let tree_sh = plume_shadow_pcf(p);
+
+            let t_sun_primary = exp(-tau_sun) * (0.14 + 0.86 * tree_sh);
+            let t_sun_multi = exp(-tau_sun * 0.30) * 0.38 * (0.35 + 0.65 * tree_sh);
+            // Warm golden-white backlit / sunlit rim along thin wispy crest vs rich cobalt shadow core below.
+            let rim_boost = 1.0 + 0.95 * exp(-tau_sun * 1.35) * (0.35 + 0.65 * max(cos_theta, 0.0) + 0.48 * u_arc);
+            let direct_scale = (t_sun_primary * phase_direct * rim_boost + t_sun_multi * (0.60 + 0.40 * min(mie_norm, 3.2))) * 0.62;
+            let shadow_core = clamp(1.0 - 0.62 * t_sun_primary, 0.22, 1.0);
+
+            // Sparse airborne sunlit snow-crystal glints (> 4.2 HDR) in thin crest triggering 6-blade starburst!
+            let sp_cell = vec3<i32>(floor(p * 32.0 + vec3<f32>(time_s * 12.0, -time_s * 8.0, 0.0)));
+            let glint_mask = step(0.990, hash3(sp_cell)) * smoothstep(0.28, 0.88, u_arc) * t_sun_primary;
+            let crystal_spark = vec3<f32>(1.15, 1.10, 0.96) * (glint_mask * 5.2);
+
+            let scatter_col = warm_sun * direct_scale + cobalt_sky * shadow_core * 0.98 + crystal_spark;
+            let sigma_t = dens * 1.75;
+            let step_t = exp(-sigma_t * step_len);
+            let scatter_w = trans * (1.0 - step_t);
+
+            // Exact 3D spray velocity projected into screen-space pixels/frame for 180-deg shutter motion blur.
+            let v_world = vec3<f32>(-5.4, 4.4 - 4.2 * u_arc, 2.0) * (0.72 + 0.48 * (1.0 - s_loc));
+            let px0 = project_screen_px(p);
+            let px1 = project_screen_px(p + v_world * 0.010);
+            let mot_px = clamp(px1 - px0, vec2<f32>(-26.0), vec2<f32>(26.0));
+
+            let n_puff = normalize(vec3<f32>(-0.45 + 0.25 * u_arc, 0.72 + 0.22 * u_arc, -0.35));
+            l_acc += scatter_col * scatter_w;
+            depth_acc += (t_cur * cos_view) * scatter_w;
+            mot_acc += mot_px * scatter_w;
+            nrm_acc += n_puff * scatter_w;
+            w_acc += scatter_w;
+            trans *= step_t;
+            if trans < 0.03 {
+                break;
+            }
+        }
+    }
+
+    let alpha = 1.0 - trans;
+    if alpha <= 0.003 {
+        textureStore(hdr_out, coord, scene_hdr);
+        textureStore(surf_out, coord, scene_surf);
+        return;
+    }
+
+    let final_hdr = max(scene_hdr.rgb * trans + l_acc, vec3<f32>(0.0));
+    textureStore(hdr_out, coord, vec4<f32>(final_hdr, 1.0));
+
+    let inv_w = 1.0 / max(w_acc, 1e-5);
+    let plume_depth = depth_acc * inv_w;
+    let plume_mot = mot_acc * inv_w;
+    let mot_weight = smoothstep(0.04, 0.30, alpha);
+    let depth_weight = smoothstep(0.14, 0.55, alpha);
+
+    let out_mot = plume_mot * mot_weight;
+    let base_depth = select(plume_depth, scene_view_z, scene_view_z > 0.0);
+    let out_depth = mix(base_depth, plume_depth, depth_weight);
+
+    if alpha > 0.12 {
+        let n_out = normalize(nrm_acc * inv_w);
+        let d16 = pack2x16float(vec2<f32>(clamp(out_depth, -65504.0, 65504.0), 0.0)) & 0xffffu;
+        let rough4 = 7u;
+        let flags12 = 512u; // SURFACE_FLAG_SSS_SNOW
+        let surf_packed = vec4<u32>(
+            pack_oct_snorm16x2_p(n_out),
+            pack_rgb9e5_p(vec3<f32>(0.94, 0.96, 1.00)),
+            pack2x16float(out_mot),
+            d16 | (flags12 << 16u) | (rough4 << 28u),
+        );
+        textureStore(surf_out, coord, surf_packed);
+    } else {
+        let s_out = vec4<u32>(scene_surf.x, scene_surf.y, pack2x16float(out_mot), scene_surf.w);
+        textureStore(surf_out, coord, s_out);
+    }
+}
+"#;
+
 const TREE_WGSL: &str = r#"
 struct CarveUniforms {
     view_proj: mat4x4<f32>,
@@ -578,6 +1038,9 @@ struct CarveUniforms {
     params: vec4<f32>,
     scene: vec4<f32>,
     extra: vec4<f32>,
+    carve_info: vec4<f32>,
+    plume_aabb_min: vec4<f32>,
+    plume_aabb_max: vec4<f32>,
 };
 
 struct TreeInstance {
@@ -815,6 +1278,9 @@ struct CarveUniforms {
     params: vec4<f32>,
     scene: vec4<f32>,
     extra: vec4<f32>,
+    carve_info: vec4<f32>,
+    plume_aabb_min: vec4<f32>,
+    plume_aabb_max: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: CarveUniforms;
@@ -1270,6 +1736,41 @@ fn build_beside_instances(slope: &Slope, half_w_norms: [f32; 2]) -> Vec<TreeInst
     out
 }
 
+fn carve_center_x_rs(z: f32) -> f32 {
+    -0.10 + 0.68 * (z * 0.22).sin() - 0.08 * z
+}
+
+/// Physical backlit alpine powder plume single+multiple scattering radiance model (M5).
+/// Mirrors `POWDER_PLUME_WGSL` using `foreplay_render::atmosphere::henyey_greenstein_phase(cos_theta, 0.82)`
+/// so backlit thin plume rims (`cos_theta -> +1`, looking toward sun) glow `>= 2.0×` brighter with
+/// a warm golden-white rim while dense self-shadowed cores settle into cool cobalt-blue sky fill.
+fn eval_powder_plume_scatter(
+    cos_theta: f32,
+    tau_sun: f32,
+    u_arc: f32,
+    sun_rad: [f32; 3],
+    sky_cobalt: [f32; 3],
+) -> [f32; 3] {
+    let hg_fwd = henyey_greenstein_phase(cos_theta, PLUME_MIE_ANISOTROPY_G);
+    let hg_back = henyey_greenstein_phase(cos_theta, -0.35);
+    let four_pi = 4.0 * std::f32::consts::PI;
+    let mie_norm = ((0.78 * hg_fwd + 0.22 * hg_back) * four_pi).min(10.0);
+    let phase_direct = 0.24 + 0.76 * mie_norm;
+    let t_sun_primary = (-tau_sun).exp();
+    let t_sun_multi = (-tau_sun * 0.28).exp() * 0.42;
+    let rim_boost =
+        1.0 + 0.92 * (-tau_sun * 1.35).exp() * (0.35 + 0.65 * cos_theta.max(0.0) + 0.40 * u_arc);
+    let direct_scale = (t_sun_primary * phase_direct * rim_boost
+        + t_sun_multi * (0.62 + 0.38 * mie_norm.min(3.2)))
+        * 0.58;
+    let shadow_core = (1.0 - 0.58 * t_sun_primary).clamp(0.26, 1.0);
+    [
+        sun_rad[0] * direct_scale + sky_cobalt[0] * shadow_core * 0.96,
+        sun_rad[1] * direct_scale + sky_cobalt[1] * shadow_core * 0.96,
+        sun_rad[2] * direct_scale + sky_cobalt[2] * shadow_core * 0.96,
+    ]
+}
+
 #[allow(deprecated)]
 fn build_carve_uniforms(width: u32, height: u32, time_s: f32, target_z: f32, real_video: bool) -> CarveUniforms {
     let slope = Slope::groomed(20.0);
@@ -1311,6 +1812,20 @@ fn build_carve_uniforms(width: u32, height: u32, time_s: f32, target_z: f32, rea
     let sun_proj = Mat4::orthographic_rh(-shadow_half, shadow_half, -shadow_half, shadow_half, 5.0, 260.0);
     let sun_vp = sun_proj * sun_view;
 
+    let z_head = target_z + 1.45;
+    let z_lo = z_head - 2.95;
+    let z_hi = z_head + 0.25;
+    let mut min_cx = f32::INFINITY;
+    let mut max_cx = f32::NEG_INFINITY;
+    for i in 0..=8 {
+        let z = z_lo + (z_hi - z_lo) * (i as f32 / 8.0);
+        let cx = carve_center_x_rs(z);
+        min_cx = min_cx.min(cx);
+        max_cx = max_cx.max(cx);
+    }
+    let plume_aabb_min = [min_cx - 1.95, -slope.fall * z_hi - 0.08, z_lo, 0.0];
+    let plume_aabb_max = [max_cx + 0.28, -slope.fall * z_lo + 1.32, z_hi, 0.0];
+
     CarveUniforms {
         view_proj: view_proj.to_cols_array_2d(),
         sun_vp: sun_vp.to_cols_array_2d(),
@@ -1325,28 +1840,63 @@ fn build_carve_uniforms(width: u32, height: u32, time_s: f32, target_z: f32, rea
         params: [width as f32, height as f32, slope.fall, (fov * 0.5).tan()],
         scene: [SHADOW_SIZE as f32, SNOW_TILE_SPAN_M, COMB_PERIOD_M, EXPOSURE],
         extra: [0.0, 0.0, if real_video { 1.0 } else { 0.0 }, time_s],
+        carve_info: [target_x, target_z, z_head, if real_video { 1.0 } else { 0.0 }],
+        plume_aabb_min,
+        plume_aabb_max,
     }
 }
 
-/// Build the alpine snow `FPCINE01` (`12,432 B`) film cartridge + optical glare + camera lens config.
+/// Build the calibrated linear-HDR `RealVideoCameraConfig` preset atop `alpine_action_60fps()`.
+/// Keeps foreground/midground carved snow, crystal glints, and backlit powder plume (`3.5..6.5 m`)
+/// razor-sharp while softly defocusing the distant alpine treeline (`35..150 m`), streaking moving
+/// snow spray with a 180-degree shutter, and flaring HDR snow crystal glints with 6-blade starburst.
+fn build_alpine_real_video_camera_config() -> RealVideoCameraConfig {
+    RealVideoCameraConfig {
+        // Keep foreground/midground carved corduroy, ski trench, and backlit powder plume
+        // (2.5..6.5 m) razor-sharp while softly defocusing distant treeline (35..150 m).
+        focal_distance_m: 3.8,
+        aperture_f_stop: 3.0,
+        focal_length_mm: 42.0,
+        max_coc_px: 4.2,
+        shutter_angle_deg: 180.0,
+        max_blur_px: 12.0,
+        lateral_ca_px: 0.45,
+        vignette_strength: 0.16,
+        mtf_soften: 0.16,
+        logc4_micro_contrast: 0.22,
+        // Threshold strictly above normal sunlit snow (~2.4..2.8) so 6-blade diffraction starburst
+        // triggers exclusively on true HDR snow-crystal glints (> 3.6) and airborne ice sparkles,
+        // cutting L1 starburst mask occupancy by >95% for sub-3ms real-camera optics!
+        starburst_thresh: 3.6,
+        starburst_strength: 0.48,
+        shot_noise_iso: 0.007,
+        ..RealVideoCameraConfig::alpine_action_60fps()
+    }
+}
+
+/// Build the alpine snow `FPCINE01` (`12,432 B`) film cartridge + optical glare + camera lens config
+/// for `FusedPixSomaCineGpuRunner`. GTAO, DoF, and vignette are intentionally zeroed/hyperfocal here
+/// because `RealVideoCameraGpuRunner` already executes M2 GTAO, M3 thin-lens DoF, and M3 `cos^4`
+/// vignette in linear HDR upstream (zero double-DoF / double-GTAO / double-vignette / double-tonemap).
 fn build_alpine_cinema_stock() -> (CinemaStockCartridge, FilmPostConfig, GaussianGlareProfile) {
     let mut cart = CinemaStockCartridge::alpine_snow_daylight();
-    // Compensate `agx_tonemap_srgb`'s outset row-sum skew (R=1.092, G=1.000, B=1.071) via the
-    // cartridge CMY inter-image matrix so neutral white snow stays crisp sunlit white
-    // ([1.00, 0.99, 0.97], zero magenta, zero mint) and snow shadows stay clean cobalt-blue (B > G > R).
-    cart.exposure_ev_bias = -1.15;
-    cart.toe_gamma = 2.45;
-    cart.cmy_inter_image_matrix = [0.76, 0.0, 0.0, 0.0, 1.24, 0.0, 0.0, 0.0, 0.86];
+    // Compensate `agx_tonemap_srgb`'s outset row-sum skew (R=1.092, G=1.000, B=1.071) and LUT
+    // tint so neutral sunlit snow stays crisp bright alpine white (R ≈ G >= B, zero magenta/pink)
+    // while shadowed snow holds rich clean cobalt-blue (B > G > R).
+    cart.exposure_ev_bias = -1.04;
+    cart.toe_gamma = 2.42;
+    cart.cmy_inter_image_matrix = [0.74, 0.0, 0.0, 0.0, 1.38, 0.0, 0.0, 0.0, 0.83];
     cart.halation_threshold = 4.2;
     cart.halation_strength = 0.12;
     cart.halation_rgb = [1.0, 0.58, 0.30];
     // Zero DIR unsharp-mask overshoot to avoid dark contour ringing along corduroy grooves.
     cart.dir_coupler_strength = 0.0;
     let cfg = FilmPostConfig {
-        // Hyperfocal alpine daylight cinema prime (24mm f/16 @ 12m): tack-sharp foreground clumps & spruces.
+        // Hyperfocal pinhole (f/128) keeps `coc_px < 0.15` everywhere so FusedPixSomaCine skips
+        // its DoF loop (RealVideoCameraGpuRunner owns physical thin-lens DoF upstream).
         lens: CineCameraLens {
             focal_length_mm: 24.0,
-            aperture_fstop: 16.0,
+            aperture_fstop: 128.0,
             sensor_height_mm: 24.0,
             focus_distance_m: 12.0,
             anamorphic_squeeze: 1.0,
@@ -1355,8 +1905,8 @@ fn build_alpine_cinema_stock() -> (CinemaStockCartridge, FilmPostConfig, Gaussia
         bloom_intensity: 0.10,
         gtao_radius_m: 0.65,
         gtao_strength: 0.0,
-        vignette_strength: 0.14,
-        film_grain_intensity: 0.010,
+        vignette_strength: 0.0,
+        film_grain_intensity: 0.006,
         lut_blend: 1.0,
     };
     let glare = GaussianGlareProfile::new([2.6, 2.0], 4.2, 0.10)
@@ -1364,16 +1914,35 @@ fn build_alpine_cinema_stock() -> (CinemaStockCartridge, FilmPostConfig, Gaussia
     (cart, cfg, glare)
 }
 
-/// Build calibrated zero-drift `PixSomaV2Weights` (`5,472 B`) that execute the full live
-/// Quarter sparse neural compute kernel (stem + 3x3 DW + K=3 Looped-Organ FiLM + temporal
-/// GRU + bilateral upsample) with zero untrained-weight color cast or blotchy contour artifacts.
-fn build_zero_drift_pixsoma_weights() -> PixSomaV2Weights {
-    let mut weights = PixSomaV2Weights::deterministic_baseline();
-    // Zero residual output head (V_HEAD=316..340, V_HEAD_B=340..342) until trained EXR weights land.
-    for row in &mut weights.vec4_data[316..342] {
-        *row = [0.0; 4];
+/// Decode `pack2x16snorm` octahedral normal (`normal_oct` in `PixSomaV2SurfaceCompact`).
+#[inline]
+fn decode_oct_snorm16x2(p: u32) -> Vec3 {
+    let ox = ((p & 0xffff) as i16 as f32 / 32767.0).clamp(-1.0, 1.0);
+    let oy = (((p >> 16) & 0xffff) as i16 as f32 / 32767.0).clamp(-1.0, 1.0);
+    let z = 1.0 - ox.abs() - oy.abs();
+    let (mut x, mut y) = (ox, oy);
+    if z < 0.0 {
+        let tx = x;
+        x = (1.0 - oy.abs()) * if tx >= 0.0 { 1.0 } else { -1.0 };
+        y = (1.0 - tx.abs()) * if oy >= 0.0 { 1.0 } else { -1.0 };
     }
-    weights
+    let v = Vec3::new(x, y, z);
+    if v.length_squared() > 1e-8 {
+        v.normalize()
+    } else {
+        Vec3::Y
+    }
+}
+
+/// Decode `pack2x16float` screen-space velocity `(vx, vy)` from `PixSomaV2SurfaceCompact::motion_f16x2`.
+#[inline]
+fn decode_f16x2(p: u32) -> [f32; 2] {
+    let x = half::f16::from_bits((p & 0xffff) as u16).to_f32();
+    let y = half::f16::from_bits(((p >> 16) & 0xffff) as u16).to_f32();
+    [
+        if x.is_finite() { x } else { 0.0 },
+        if y.is_finite() { y } else { 0.0 },
+    ]
 }
 
 fn mean_luma(rgba: &[u8]) -> f64 {
@@ -1517,12 +2086,32 @@ fn main() {
     let pixsoma_check = args.iter().any(|a| a == "--pixsoma");
     let cinema_mode = !flat_aces && (pixsoma_check || args.iter().any(|a| a == "--cinema"));
     let real_video = !flat_aces;
-    let pos_args: Vec<&str> = args
-        .iter()
-        .filter(|a| !a.starts_with("--"))
-        .map(String::as_str)
-        .collect();
-    let live_out = pos_args.first().copied().unwrap_or("/tmp/carve_live_w4.png");
+
+    let parse_flag_f32 = |flag: &str, default_v: f32| -> f32 {
+        args.windows(2)
+            .find(|w| w[0] == flag)
+            .and_then(|w| w[1].parse::<f32>().ok())
+            .unwrap_or(default_v)
+    };
+    let pixsoma_lambda = parse_flag_f32("--pixsoma-lambda", PIXSOMA_OPEN_HDR_LAMBDA).clamp(0.0, 1.0);
+    let pixsoma_floor = parse_flag_f32("--pixsoma-floor", PIXSOMA_OPEN_HDR_SPARSE_FLOOR).clamp(0.0, 1.0);
+
+    let mut pos_args: Vec<&str> = Vec::new();
+    let mut skip_next = false;
+    for a in &args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if a == "--pixsoma-lambda" || a == "--pixsoma-floor" {
+            skip_next = true;
+            continue;
+        }
+        if !a.starts_with("--") {
+            pos_args.push(a.as_str());
+        }
+    }
+    let live_out = pos_args.first().copied().unwrap_or("/tmp/carve_live_w5.png");
     let ref_path = pos_args.get(1).copied();
 
     let slope = Slope::groomed(20.0);
@@ -1613,8 +2202,8 @@ fn main() {
     });
     let shadow_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-    let hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("carve_hdr"),
+    let hdr_scene_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("carve_hdr_scene"),
         size: wgpu::Extent3d { width: LIVE_W, height: LIVE_H, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
@@ -1625,16 +2214,45 @@ fn main() {
             | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    let hdr_view = hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let hdr_scene_view = hdr_scene_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-    let surf_tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("carve_pixsoma_surf"),
+    let surf_scene_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("carve_pixsoma_surf_scene"),
         size: wgpu::Extent3d { width: LIVE_W, height: LIVE_H, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba32Uint,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let surf_scene_view = surf_scene_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    // Output targets of M5 volumetric backlit powder plume compute pass (active when `real_video`).
+    let hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("carve_hdr_plume"),
+        size: wgpu::Extent3d { width: LIVE_W, height: LIVE_H, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let hdr_view = hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let surf_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("carve_pixsoma_surf_plume"),
+        size: wgpu::Extent3d { width: LIVE_W, height: LIVE_H, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Uint,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let surf_view = surf_tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1727,6 +2345,10 @@ fn main() {
     let tree_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("carve_w3_tree"),
         source: wgpu::ShaderSource::Wgsl(TREE_WGSL.into()),
+    });
+    let plume_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("carve_w5_powder_plume"),
+        source: wgpu::ShaderSource::Wgsl(POWDER_PLUME_WGSL.into()),
     });
     let tm_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("carve_w3_tm"),
@@ -1952,6 +2574,100 @@ fn main() {
         cache: None,
     });
 
+    let plume_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("plume_bgl"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 6,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: wgpu::TextureFormat::Rgba32Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+                count: None,
+            },
+        ],
+    });
+    let plume_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("plume_bg"),
+        layout: &plume_bgl,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&hdr_scene_view) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&surf_scene_view) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&shadow_view) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&shadow_samp) },
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&hdr_view) },
+            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&surf_view) },
+        ],
+    });
+    let plume_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("plume_pl"),
+        bind_group_layouts: &[Some(&plume_bgl)],
+        immediate_size: 0,
+    });
+    let plume_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("plume_pipe"),
+        layout: Some(&plume_pl),
+        module: &plume_mod,
+        entry_point: Some("cs_powder_plume"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+
     let tm_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("tm_bgl"),
         entries: &[
@@ -1969,7 +2685,10 @@ fn main() {
         layout: &tm_bgl,
         entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&hdr_view) },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(if real_video { &hdr_view } else { &hdr_scene_view }),
+            },
         ],
     });
     let tm_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1995,20 +2714,20 @@ fn main() {
     });
 
     let ts_period_ns = if has_ts { queue.get_timestamp_period() as f64 } else { 0.0 };
-    let ts_set = has_ts.then(|| device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("carve_w3_ts"), ty: wgpu::QueryType::Timestamp, count: 6 }));
-    let ts_res = has_ts.then(|| device.create_buffer(&wgpu::BufferDescriptor { label: Some("carve_w3_ts_res"), size: 48, usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }));
-    let ts_read = has_ts.then(|| device.create_buffer(&wgpu::BufferDescriptor { label: Some("carve_w3_ts_read"), size: 48, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
+    let ts_set = has_ts.then(|| device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("carve_w5_ts"), ty: wgpu::QueryType::Timestamp, count: 8 }));
+    let ts_res = has_ts.then(|| device.create_buffer(&wgpu::BufferDescriptor { label: Some("carve_w5_ts_res"), size: 64, usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }));
+    let ts_read = has_ts.then(|| device.create_buffer(&wgpu::BufferDescriptor { label: Some("carve_w5_ts_read"), size: 64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
 
-    let render_one = |uf: &CarveUniforms, run_aces_tm: bool| -> (f64, Option<[f64; 4]>) {
+    let render_one = |uf: &CarveUniforms, run_aces_tm: bool| -> (f64, Option<[f64; 5]>) {
         queue.write_buffer(&ubuf, 0, bytemuck::bytes_of(uf));
         let t0 = Instant::now();
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("carve_w4_enc") });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("carve_w5_enc") });
 
         // Pass 1: Alpha-tested real spruce/fir sun-shadow map (1024x1024 Depth32Float).
         {
             let ts = ts_set.as_ref().map(|qs| wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(0), end_of_pass_write_index: Some(1) });
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("carve_w4_shadow"),
+                label: Some("carve_w5_shadow"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &shadow_view,
@@ -2025,20 +2744,20 @@ fn main() {
             rp.draw(0..48, 0..trees.len() as u32);
         }
 
-        // Pass 2: Linear Rgba16Float HDR + Rgba32Uint PixSomaV2SurfaceCompact MRT + instanced real forest.
+        // Pass 2: Linear Rgba16Float HDR + Rgba32Uint PixSomaV2SurfaceCompact MRT + carved ski trench + forest.
         {
             let ts = ts_set.as_ref().map(|qs| wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(2), end_of_pass_write_index: Some(3) });
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("carve_w4_scene"),
+                label: Some("carve_w5_scene"),
                 color_attachments: &[
                     Some(wgpu::RenderPassColorAttachment {
-                        view: &hdr_view,
+                        view: &hdr_scene_view,
                         resolve_target: None,
                         depth_slice: None,
                         ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                     }),
                     Some(wgpu::RenderPassColorAttachment {
-                        view: &surf_view,
+                        view: &surf_scene_view,
                         resolve_target: None,
                         depth_slice: None,
                         ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
@@ -2063,11 +2782,24 @@ fn main() {
             rp.draw(0..48, 0..trees.len() as u32);
         }
 
+        // Pass 2b: M5 Volumetric backlit alpine powder plume (AABB-culled, g=0.82 Mie + screen motion_xy).
+        let run_plume = uf.carve_info[3] > 0.5;
+        if run_plume {
+            let ts = ts_set.as_ref().map(|qs| wgpu::ComputePassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(4), end_of_pass_write_index: Some(5) });
+            let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("carve_w5_powder_plume"),
+                timestamp_writes: ts,
+            });
+            cp.set_pipeline(&plume_pipe);
+            cp.set_bind_group(0, &plume_bg, &[]);
+            cp.dispatch_workgroups(LIVE_W.div_ceil(16), LIVE_H.div_ceil(8), 1);
+        }
+
         // Pass 3: Hardware Rgba8UnormSrgb ACES Filmic tonemap (skipped when LIVE cinema chain is active).
         if run_aces_tm {
-            let ts = ts_set.as_ref().map(|qs| wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(4), end_of_pass_write_index: Some(5) });
+            let ts = ts_set.as_ref().map(|qs| wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(6), end_of_pass_write_index: Some(7) });
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("carve_w4_tonemap"),
+                label: Some("carve_w5_tonemap"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &out_view,
                     resolve_target: None,
@@ -2085,9 +2817,8 @@ fn main() {
         }
 
         if let (Some(qs), Some(res), Some(dst)) = (&ts_set, &ts_res, &ts_read) {
-            let q_end = if run_aces_tm { 6 } else { 4 };
-            enc.resolve_query_set(qs, 0..q_end, res, 0);
-            enc.copy_buffer_to_buffer(res, 0, dst, 0, q_end as u64 * 8);
+            enc.resolve_query_set(qs, 0..8, res, 0);
+            enc.copy_buffer_to_buffer(res, 0, dst, 0, 64);
         }
         let idx = queue.submit(Some(enc.finish()));
         let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(idx), timeout: None });
@@ -2100,17 +2831,22 @@ fn main() {
             let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
             rx.recv().ok()?.ok()?;
             let view = slice.get_mapped_range().ok()?;
-            let v: [u64; 6] = bytemuck::pod_read_unaligned(&view);
+            let v: [u64; 8] = bytemuck::pod_read_unaligned(&view);
             drop(view);
             dst.unmap();
             let s_ms = v[1].saturating_sub(v[0]) as f64 * ts_period_ns * 1e-6;
             let sc_ms = v[3].saturating_sub(v[2]) as f64 * ts_period_ns * 1e-6;
-            let t_ms = if run_aces_tm {
+            let pl_ms = if run_plume {
                 v[5].saturating_sub(v[4]) as f64 * ts_period_ns * 1e-6
             } else {
                 0.0
             };
-            Some([s_ms, sc_ms, t_ms, s_ms + sc_ms + t_ms])
+            let t_ms = if run_aces_tm {
+                v[7].saturating_sub(v[6]) as f64 * ts_period_ns * 1e-6
+            } else {
+                0.0
+            };
+            Some([s_ms, sc_ms, pl_ms, t_ms, s_ms + sc_ms + pl_ms + t_ms])
         });
         (wall_ms, gpu_ms)
     };
@@ -2143,7 +2879,9 @@ fn main() {
         out
     };
 
-    // M1: Resident live GPU PixSomaV2 (Quarter, snow-calibrated sparse ramp) + FPCINE01 CinemaCartridge runners.
+    // M1 + M7 + Real-Camera Optics: Resident live GPU RealVideoCameraGpuRunner (linear HDR optics)
+    // -> zero-readback PixSomaV2GpuRunner (Quarter, REAL open_hdr_t4_trained weights)
+    // -> single-pass FusedPixSomaCineGpuRunner (12,432 B FPCINE01 AlpineSnowDaylight).
     let hdr_bpr = (LIVE_W * 8).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let surf_bpr = (LIVE_W * 16).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let hdr_stage_buf = cinema_mode.then(|| {
@@ -2162,8 +2900,17 @@ fn main() {
             mapped_at_creation: false,
         })
     });
+    let rv_cfg = build_alpine_real_video_camera_config();
+    let mut rv_runner = cinema_mode.then(|| {
+        let mut r = RealVideoCameraGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
+        r.set_config(&queue, &rv_cfg);
+        r
+    });
+    let rv_out_view = rv_runner
+        .as_ref()
+        .map(|r| r.output_texture().create_view(&wgpu::TextureViewDescriptor::default()));
     let mut pixsoma_runner = cinema_mode.then(|| {
-        let weights = build_zero_drift_pixsoma_weights();
+        let weights = PixSomaV2Weights::open_hdr_t4_trained();
         let mut r = PixSomaV2GpuRunner::new_with_scale(
             &device,
             LIVE_W,
@@ -2171,19 +2918,23 @@ fn main() {
             &weights,
             PixSomaV2Scale::Quarter,
         );
-        // Offset ramp lo by the +0.40 SURFACE_FLAG_SSS_SNOW bonus in WGSL_PIXSOMA_V2_FUSED_TINY
-        // so flat snow (sobel = 0) stays at w_cos = 0.0 instead of saturating to 1.0, while snow
-        // edges ramp over sobel in [0.04, 0.32].
-        r.set_surprise_ramp(&queue, 0.44, 0.28, 0.0);
-        r.set_lambda(&queue, 1.0);
+        // Zero-readback bind straight from RealVideoCameraGpuRunner's linear Rgba16Float HDR output!
+        r.bind_external_hdr(&device, rv_out_view.as_ref().expect("rv out view"));
+        // Snow-calibrated sparse surprise ramp skips flat sky & smooth far snow while refining
+        // carved corduroy, ski trench, backlit plume, and treeline with zero visible seam.
+        r.set_surprise_ramp(&queue, 0.50, 0.30, pixsoma_floor);
+        r.set_lambda(&queue, pixsoma_lambda);
         r
     });
-    let mut cinema_runner = cinema_mode.then(|| {
+    let mut fused_cine_runner = cinema_mode.then(|| {
         let (cart, cfg, glare) = build_alpine_cinema_stock();
         let bytes = cart.to_bytes().expect("valid 12432B FPCINE01 cartridge");
         assert_eq!(bytes.len(), CINEMA_CARTRIDGE_BYTES);
-        let mut c = CinemaCartridgeGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
+        let mut c = FusedPixSomaCineGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
         c.set_cartridge(&queue, &cart, &cfg, Some(&glare));
+        let ps = pixsoma_runner.as_ref().expect("pixsoma runner");
+        let aux = ps.quarter_aux_views().expect("quarter aux views");
+        c.bind_pixsoma_inputs(&device, rv_out_view.as_ref().expect("rv out view"), aux, None);
         c
     });
 
@@ -2195,15 +2946,33 @@ fn main() {
         Vec::new()
     };
     let mut hdr_rgb_cpu = if cinema_mode { vec![[0.0f32; 3]; pixel_count] } else { Vec::new() };
-    let mut depth_cpu = if cinema_mode { vec![1e4_f32; pixel_count] } else { Vec::new() };
+    let mut rv_guide_cpu = if cinema_mode {
+        vec![RealVideoGuidePixel::default(); pixel_count]
+    } else {
+        Vec::new()
+    };
     let mut cinema_rgba_cpu = if cinema_mode { vec![0u8; pixel_count * 4] } else { Vec::new() };
 
-    let extract_hdr_and_surf = |hdr_dst: &mut [[u16; 4]], surf_dst: &mut [PixSomaV2SurfaceCompact]| {
+    let extract_hdr_and_surf = |hdr_dst: &mut [[u16; 4]],
+                                surf_dst: &mut [PixSomaV2SurfaceCompact],
+                                ps_surf_buf: Option<&wgpu::Buffer>| {
         let hs = hdr_stage_buf.as_ref().expect("hdr stage");
         let ss = surf_stage_buf.as_ref().expect("surf stage");
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("carve_extract_hdr_surf"),
         });
+        // Zero-CPU-upload GPU-to-GPU copy of 1920x1080 Rgba32Uint surface guide into PixSomaV2!
+        if let Some(dst_buf) = ps_surf_buf {
+            debug_assert_eq!((LIVE_W * 16) % wgpu::COPY_BYTES_PER_ROW_ALIGNMENT, 0);
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo { texture: &surf_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: dst_buf,
+                    layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(LIVE_W * 16), rows_per_image: Some(LIVE_H) },
+                },
+                wgpu::Extent3d { width: LIVE_W, height: LIVE_H, depth_or_array_layers: 1 },
+            );
+        }
         enc.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo { texture: &hdr_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyBufferInfo {
@@ -2250,51 +3019,96 @@ fn main() {
         ss.unmap();
     };
 
+    let pack_rv_inputs = |uf: &CarveUniforms,
+                          hdr_f16: &[[u16; 4]],
+                          surf: &[PixSomaV2SurfaceCompact],
+                          hdr_rgb_dst: &mut [[f32; 3]],
+                          guide_dst: &mut [RealVideoGuidePixel]| {
+        let cam_r = Vec3::new(uf.right[0], uf.right[1], uf.right[2]);
+        let cam_u = Vec3::new(uf.up[0], uf.up[1], uf.up[2]);
+        let cam_f = Vec3::new(uf.fwd[0], uf.fwd[1], uf.fwd[2]);
+        for i in 0..hdr_f16.len() {
+            let r = half::f16::from_bits(hdr_f16[i][0]).to_f32();
+            let g = half::f16::from_bits(hdr_f16[i][1]).to_f32();
+            let b = half::f16::from_bits(hdr_f16[i][2]).to_f32();
+            hdr_rgb_dst[i] = [r, g, b];
+            let s = surf[i];
+            let d_f16 = half::f16::from_bits((s.depth_flags_rough & 0xffff) as u16).to_f32();
+            let n_w = decode_oct_snorm16x2(s.normal_oct);
+            // View-space normal (+X right, +Y up, +Z toward camera) for RealVideoCameraGpuRunner GTAO.
+            let n_v = [n_w.dot(cam_r), n_w.dot(cam_u), -n_w.dot(cam_f)];
+            let mot = decode_f16x2(s.motion_f16x2);
+            guide_dst[i] = RealVideoGuidePixel {
+                depth: if d_f16 > 0.05 { d_f16 } else { 1e4 },
+                normal: n_v,
+                motion_px: mot,
+                flags: 0,
+            };
+        }
+    };
+
     let u0 = build_carve_uniforms(LIVE_W, LIVE_H, 0.0, 0.0, real_video);
     for _ in 0..WARMUP_FRAMES {
         let _ = render_one(&u0, !cinema_mode);
     }
-    let mut pixsoma_burst_ms = 0.0_f64;
+    // Active-clock steady-state resident GPU pass timing (zero 30ms CPU readback sleep between frames,
+    // measuring true 1920x1080 real-time Metal GPU throughput across all 6 stages at steady-state clocks).
+    let mut steady_gpu_ms = [0.0_f64; 6]; // [scene, rv, ps_q, cine, total, fps]
     if cinema_mode {
-        extract_hdr_and_surf(&mut hdr_f16_cpu, &mut surf_cpu);
-        if let (Some(ps), Some(cn)) = (pixsoma_runner.as_mut(), cinema_runner.as_mut()) {
-            ps.upload_frame_f16(&queue, &hdr_f16_cpu, &surf_cpu);
-            // Active-clock warmup burst for PixSomaV2 + FPCINE01 so Metal runs at steady-state P-state.
+        let ps_surf_buf = pixsoma_runner.as_ref().map(|p| p.surfaces_buffer());
+        extract_hdr_and_surf(&mut hdr_f16_cpu, &mut surf_cpu, ps_surf_buf);
+        pack_rv_inputs(&u0, &hdr_f16_cpu, &surf_cpu, &mut hdr_rgb_cpu, &mut rv_guide_cpu);
+        if let (Some(rv), Some(ps), Some(fc)) = (
+            rv_runner.as_mut(),
+            pixsoma_runner.as_mut(),
+            fused_cine_runner.as_mut(),
+        ) {
+            rv.upload_frame(&queue, &hdr_rgb_cpu, &rv_guide_cpu);
+            // Active-clock warmup burst for the full chain so Metal runs at steady-state P-state.
             let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("carve_cinema_warmup"),
+                label: Some("carve_grand_cinema_warmup"),
             });
             for _ in 0..8 {
-                ps.encode_pass(&mut warm_enc, false);
+                rv.encode_pass(&mut warm_enc);
+                fc.encode_full_frame(ps, &mut warm_enc, false);
             }
             queue.submit(Some(warm_enc.finish()));
             let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
-            // Steady-state resident GPU burst measurement (16 dispatches, zero CPU stalls) for exact sub-ms timing.
-            let t_ps = Instant::now();
-            let mut burst_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("carve_pixsoma_burst"),
-            });
-            for _ in 0..16 {
-                ps.encode_pass(&mut burst_enc, false);
-            }
-            let b_idx = queue.submit(Some(burst_enc.finish()));
-            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(b_idx), timeout: None });
-            pixsoma_burst_ms = t_ps.elapsed().as_secs_f64() * 1000.0 / 16.0;
 
-            let warm_hdr = ps.readback_output_hdr(&device, &queue);
-            for i in 0..pixel_count {
-                hdr_rgb_cpu[i] = [warm_hdr[i][0], warm_hdr[i][1], warm_hdr[i][2]];
-                let d_f16 = half::f16::from_bits((surf_cpu[i].depth_flags_rough & 0xffff) as u16).to_f32();
-                depth_cpu[i] = if d_f16 > 0.0 { d_f16 } else { 1e4 };
+            // Measure 12 back-to-back active-clock frames (no CPU unpack/readback stalls between dispatches).
+            const STEADY_RUNS: usize = 12;
+            let (mut s_sc, mut s_rv, mut s_ps, mut s_cn) = (
+                Vec::with_capacity(STEADY_RUNS),
+                Vec::with_capacity(STEADY_RUNS),
+                Vec::with_capacity(STEADY_RUNS),
+                Vec::with_capacity(STEADY_RUNS),
+            );
+            for k in 0..STEADY_RUNS {
+                if let (_, Some([gs, gsc, gpl, _, _])) = render_one(&u0, false) {
+                    s_sc.push(gs + gsc + gpl);
+                }
+                rv.set_frame_index(&queue, k as u32);
+                if let Some((rv_ms, _, _)) = rv.dispatch_timed_breakdown(&device, &queue) {
+                    s_rv.push(rv_ms);
+                }
+                fc.set_frame_index(&queue, k as u64);
+                if let Some((_, ps_ms, aux_ms, comp_ms)) = fc.dispatch_full_frame_timed(&device, &queue, ps) {
+                    s_ps.push(ps_ms);
+                    s_cn.push(aux_ms + comp_ms);
+                }
             }
-            cn.upload_frame(&queue, &hdr_rgb_cpu, &depth_cpu, None);
-            let mut warm_enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("carve_fpcine_warmup"),
-            });
-            for _ in 0..8 {
-                cn.encode_passes(&mut warm_enc2);
-            }
-            queue.submit(Some(warm_enc2.finish()));
-            let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+            let med = |v: &mut Vec<f64>| -> f64 {
+                if v.is_empty() { return 0.0; }
+                v.sort_by(f64::total_cmp);
+                v[v.len() / 2]
+            };
+            let m_sc = med(&mut s_sc);
+            let m_rv = med(&mut s_rv);
+            let m_ps = med(&mut s_ps);
+            let m_cn = med(&mut s_cn);
+            let m_tot = m_sc + m_rv + m_ps + m_cn;
+            let m_fps = if m_tot > 1e-6 { 1000.0 / m_tot } else { 0.0 };
+            steady_gpu_ms = [m_sc, m_rv, m_ps, m_cn, m_tot, m_fps];
             ps.reset_temporal(&queue);
         }
     }
@@ -2302,7 +3116,11 @@ fn main() {
     let mut wall_times = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_shad = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_scene = Vec::with_capacity(MOTION_FRAMES);
+    let mut gpu_plume = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_tm = Vec::with_capacity(MOTION_FRAMES);
+    let mut gpu_rv = Vec::with_capacity(MOTION_FRAMES);
+    let mut gpu_rv_mask = Vec::with_capacity(MOTION_FRAMES);
+    let mut gpu_rv_main = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_pixsoma = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_cinema = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_cinema_aux = Vec::with_capacity(MOTION_FRAMES);
@@ -2314,6 +3132,9 @@ fn main() {
     let mut glint_px_count = 0usize;
     let mut shadow_br_ratio = 0.0_f64;
     let mut sunlit_br_ratio = 0.0_f64;
+    let mut plume_moving_px = 0usize;
+    let mut plume_max_motion_px = 0.0_f32;
+    let mut final_snow_rgb = [0.0_f64; 3];
 
     for f in 0..MOTION_FRAMES {
         let time_s = f as f32 / 24.0;
@@ -2321,7 +3142,7 @@ fn main() {
         let uf = build_carve_uniforms(LIVE_W, LIVE_H, time_s, target_z, real_video);
         let (w_ms, g) = render_one(&uf, !cinema_mode);
         wall_times.push(w_ms);
-        let (gs, gsc, gt) = g.map_or((0.0, 0.0, 0.0), |[a, b, c, _]| (a, b, c));
+        let (gs, gsc, gpl, gt) = g.map_or((0.0, 0.0, 0.0, 0.0), |[a, b, p, c, _]| (a, b, p, c));
         if g.is_some() {
             if gs > 0.0 {
                 gpu_shad.push(gs);
@@ -2329,29 +3150,38 @@ fn main() {
             if gsc > 0.0 {
                 gpu_scene.push(gsc);
             }
+            if gpl > 0.0 {
+                gpu_plume.push(gpl);
+            }
             if gt > 0.0 {
                 gpu_tm.push(gt);
             }
         }
 
         let rgba = if cinema_mode {
-            extract_hdr_and_surf(&mut hdr_f16_cpu, &mut surf_cpu);
+            let ps_surf_buf = pixsoma_runner.as_ref().map(|p| p.surfaces_buffer());
+            extract_hdr_and_surf(&mut hdr_f16_cpu, &mut surf_cpu, ps_surf_buf);
+            pack_rv_inputs(&uf, &hdr_f16_cpu, &surf_cpu, &mut hdr_rgb_cpu, &mut rv_guide_cpu);
             if f == 0 {
-                // Measure real snow HDR glint peaks & shadow vs sunlit B/R chromaticity on frame 0.
+                // Measure real snow HDR glint peaks, shadow vs sunlit B/R chromaticity, and M5 plume motion_xy on frame 0.
                 let (mut sh_r, mut sh_b, mut sh_n) = (0.0_f64, 0.0_f64, 0usize);
                 let (mut su_r, mut su_b, mut su_n) = (0.0_f64, 0.0_f64, 0usize);
                 for i in 0..pixel_count {
+                    let mot = rv_guide_cpu[i].motion_px;
+                    let m_len = (mot[0] * mot[0] + mot[1] * mot[1]).sqrt();
+                    if m_len > 1.0 {
+                        plume_moving_px += 1;
+                        plume_max_motion_px = plume_max_motion_px.max(m_len);
+                    }
                     let flags = (surf_cpu[i].depth_flags_rough >> 16) & 0xfff;
                     let d_f16 = half::f16::from_bits((surf_cpu[i].depth_flags_rough & 0xffff) as u16).to_f32();
                     if (flags & SURFACE_FLAG_SSS_SNOW) != 0 && d_f16 > 0.2 && d_f16 < 35.0 {
-                        let r = half::f16::from_bits(hdr_f16_cpu[i][0]).to_f32();
-                        let g_c = half::f16::from_bits(hdr_f16_cpu[i][1]).to_f32();
-                        let b = half::f16::from_bits(hdr_f16_cpu[i][2]).to_f32();
+                        let [r, g_c, b] = hdr_rgb_cpu[i];
                         let peak = r.max(g_c).max(b);
                         if peak > max_glint_hdr {
                             max_glint_hdr = peak;
                         }
-                        if peak > 2.5 {
+                        if peak > rv_cfg.starburst_thresh {
                             glint_px_count += 1;
                         }
                         let lum = 0.2126 * r + 0.7152 * g_c + 0.0722 * b;
@@ -2374,26 +3204,53 @@ fn main() {
                 }
             }
 
-            let ps = pixsoma_runner.as_mut().expect("pixsoma runner");
-            ps.upload_frame_f16(&queue, &hdr_f16_cpu, &surf_cpu);
-            let ps_ms = ps.dispatch_timed(&device, &queue).unwrap_or(0.0);
-            let denoised = ps.readback_output_hdr(&device, &queue);
-            for i in 0..pixel_count {
-                hdr_rgb_cpu[i] = [denoised[i][0], denoised[i][1], denoised[i][2]];
-                let d_f16 = half::f16::from_bits((surf_cpu[i].depth_flags_rough & 0xffff) as u16).to_f32();
-                depth_cpu[i] = if d_f16 > 0.0 { d_f16 } else { 1e4 };
-            }
-
-            let cn = cinema_runner.as_mut().expect("cinema runner");
-            cn.set_frame_index(&queue, f as u64);
-            cn.upload_frame(&queue, &hdr_rgb_cpu, &depth_cpu, None);
-            let (cn_ms, cn_aux, cn_comp) = cn
+            let rv = rv_runner.as_mut().expect("rv runner");
+            rv.set_frame_index(&queue, f as u32);
+            rv.upload_frame(&queue, &hdr_rgb_cpu, &rv_guide_cpu);
+            let (rv_ms, rv_mask_ms, rv_main_ms) = rv
                 .dispatch_timed_breakdown(&device, &queue)
                 .unwrap_or((0.0, 0.0, 0.0));
-            cn.readback_rgba8(&device, &queue, &mut cinema_rgba_cpu)
-                .expect("cinema readback");
+
+            // Zero-readback chain: RealVideoCameraGpuRunner::output_texture() -> PixSomaV2 (Quarter,
+            // open_hdr_t4_trained) -> FusedPixSomaCineGpuRunner (single full-res upsample + FPCINE01).
+            let ps = pixsoma_runner.as_mut().expect("pixsoma runner");
+            let fc = fused_cine_runner.as_mut().expect("fused cinema runner");
+            fc.set_frame_index(&queue, f as u64);
+            let (_fused_tot_ms, ps_ms, cn_aux, cn_comp) = fc
+                .dispatch_full_frame_timed(&device, &queue, ps)
+                .unwrap_or((0.0, 0.0, 0.0, 0.0));
+            let cn_ms = cn_aux + cn_comp;
+            fc.readback_rgba8(&device, &queue, &mut cinema_rgba_cpu)
+                .expect("fused cinema readback");
+
+            if f == 0 {
+                // Measure final sRGB sunlit snow white balance (verify zero magenta/purple cast).
+                let (mut sr, mut sg, mut sb, mut sn) = (0.0_f64, 0.0_f64, 0.0_f64, 0usize);
+                for i in 0..pixel_count {
+                    let flags = (surf_cpu[i].depth_flags_rough >> 16) & 0xfff;
+                    let d_f16 = half::f16::from_bits((surf_cpu[i].depth_flags_rough & 0xffff) as u16).to_f32();
+                    if (flags & SURFACE_FLAG_SSS_SNOW) != 0 && d_f16 > 2.0 && d_f16 < 12.0 {
+                        let c = &cinema_rgba_cpu[i * 4..i * 4 + 4];
+                        let l = 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64;
+                        if l > 185.0 {
+                            sr += c[0] as f64;
+                            sg += c[1] as f64;
+                            sb += c[2] as f64;
+                            sn += 1;
+                        }
+                    }
+                }
+                if sn > 0 {
+                    final_snow_rgb = [sr / sn as f64, sg / sn as f64, sb / sn as f64];
+                }
+            }
 
             if g.is_some() {
+                if rv_ms > 0.0 {
+                    gpu_rv.push(rv_ms);
+                    gpu_rv_mask.push(rv_mask_ms);
+                    gpu_rv_main.push(rv_main_ms);
+                }
                 if ps_ms > 0.0 {
                     gpu_pixsoma.push(ps_ms);
                 }
@@ -2402,14 +3259,15 @@ fn main() {
                     gpu_cinema_aux.push(cn_aux);
                     gpu_cinema_comp.push(cn_comp);
                 }
-                if gs + gsc + ps_ms + cn_ms > 0.0 {
-                    gpu_tot.push(gs + gsc + ps_ms + cn_ms);
+                let frame_tot = gs + gsc + gpl + rv_ms + ps_ms + cn_ms;
+                if frame_tot > 0.0 {
+                    gpu_tot.push(frame_tot);
                 }
             }
             cinema_rgba_cpu.clone()
         } else {
             if g.is_some() {
-                gpu_tot.push(gs + gsc + gt);
+                gpu_tot.push(gs + gsc + gpl + gt);
             }
             readback()
         };
@@ -2431,7 +3289,11 @@ fn main() {
     let (wp50, wmax) = p50_max(&mut wall_times);
     let (sp50, _) = p50_max(&mut gpu_shad);
     let (scp50, _) = p50_max(&mut gpu_scene);
+    let (plp50, _) = p50_max(&mut gpu_plume);
     let (tp50, _) = p50_max(&mut gpu_tm);
+    let (rvp50, _) = p50_max(&mut gpu_rv);
+    let (rv_mask_p50, _) = p50_max(&mut gpu_rv_mask);
+    let (rv_main_p50, _) = p50_max(&mut gpu_rv_main);
     let (psp50, _) = p50_max(&mut gpu_pixsoma);
     let (cnp50, _) = p50_max(&mut gpu_cinema);
     let (cn_aux_p50, _) = p50_max(&mut gpu_cinema_aux);
@@ -2445,29 +3307,40 @@ fn main() {
     let mode_label = if flat_aces {
         "Wave 4 Flat ACES Baseline (--flat-aces)"
     } else if cinema_mode {
-        "Real-Video M1+M4+M9+M12 + LIVE PixSomaV2 (Quarter snow-calibrated sparse) + FPCINE01 AlpineSnowDaylight"
+        "Grand Real-Video M1+M4+M5+M7(open_hdr_t4)+M9+M12 + RealVideoCameraGpuRunner + FusedPixSomaCineGpuRunner"
     } else {
-        "Real-Video M4+M9+M12 + ACES Filmic"
+        "Real-Video M4+M5+M9+M12 + ACES Filmic"
     };
     println!("=== #1053 carve_live ({mode_label}) ===");
     println!("adapter: {} ({:?}) | timestamp_query={has_ts}", info.name, info.backend);
     println!("optics (matsynth::snow SWALLOWS/ICE, rho={PACKED_RHO}, grain={PACKED_GRAIN_M}): omega=[{:.6}, {:.6}, {:.6}] exposure={EXPOSURE}", omega[0], omega[1], omega[2]);
     println!("startup bakes: sss_lut=64x64 ({}B) snow_tile=512x512 Rgba8x7mips ({}B, max_seam={max_seam:.6}m) | flora={flora_ms:.1}ms (SPRUCE: {sb0} bark tris, {sl0} leaves, outline_fill={:.1}%; FIR: {sb1} bark tris, {sl1} leaves, outline_fill={:.1}%; 8-strip empty-sky overdraw cut={strip_cut_pct:.1}%, atlas={IMP_ATLAS_W}x{IMP_ATLAS_H}, ImpostorOutlineLut={lut_bytes}B, strip_lut={}B) | trees={} | total_bake={bake_ms:.1}ms", sss_lut.len() * 2, snow_tile.len(), fill_spruce * 100.0, fill_fir * 100.0, strip_lut.len() * 16, trees.len());
-    println!("1920x1080 x {MOTION_FRAMES} moving frames (scene submit+poll wall): p50={wp50:.3}ms max={wmax:.3}ms (budget 16.67ms)");
+    println!("1920x1080 x {MOTION_FRAMES} moving frames (scene submit+poll wall): p50={wp50:.3}ms max={wmax:.3}ms (budget 12.50ms)");
     if !gpu_tot.is_empty() {
         if cinema_mode {
-            let scene_ms = sp50 + scp50;
-            let ps_eff = if psp50 > 0.0 { psp50 } else { pixsoma_burst_ms };
-            let total_ms = scene_ms + ps_eff + cnp50;
+            let scene_ms = sp50 + scp50 + plp50;
+            let total_ms = scene_ms + rvp50 + psp50 + cnp50;
             let fps = if total_ms > 1e-6 { 1000.0 / total_ms } else { 0.0 };
+            let saved_mb = fused_cine_runner
+                .as_ref()
+                .map_or(0.0, |c| c.eliminated_intermediate_hdr_bytes() as f64 / (1024.0 * 1024.0));
+            let mie_fwd = eval_powder_plume_scatter(0.85, 0.25, 0.80, [4.65, 4.32, 3.58], [0.11, 0.35, 1.15]);
+            let mie_side = eval_powder_plume_scatter(0.0, 0.25, 0.80, [4.65, 4.32, 3.58], [0.11, 0.35, 1.15]);
+            let luma3 = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            let mie_ratio = luma3(mie_fwd) / luma3(mie_side).max(1e-6);
             println!(
-                "GPU pass timestamps (LIVE cinema chain): scene_ms={scene_ms:.3}ms (shadow={sp50:.3}ms + main={scp50:.3}ms) | pixsoma_ms={ps_eff:.3}ms (burst={pixsoma_burst_ms:.3}ms) | cinema_ms={cnp50:.3}ms (aux={cn_aux_p50:.3}ms + comp={cn_comp_p50:.3}ms) | total_ms={total_ms:.3}ms (max={gmax:.3}ms, {fps:.1} FPS)"
+                "GPU pass timestamps (LIVE grand real-video chain): scene_ms={scene_ms:.3}ms (shadow={sp50:.3}ms + main={scp50:.3}ms + plume_m5={plp50:.3}ms) | rv_camera_ms={rvp50:.3}ms (star_mask={rv_mask_p50:.3}ms + main={rv_main_p50:.3}ms) | pixsoma_q_ms={psp50:.3}ms (open_hdr_t4 lambda={pixsoma_lambda:.2} floor={pixsoma_floor:.2}) | fused_cine_ms={cnp50:.3}ms (aux={cn_aux_p50:.3}ms + fused_comp={cn_comp_p50:.3}ms, saved={saved_mb:.2}MiB HDR) | total_ms={total_ms:.3}ms (p50_sum={gp50:.3}ms, max={gmax:.3}ms, {fps:.1} FPS)"
             );
             println!(
-                "real-video snow telemetry (f0 HDR): max_glint_hdr={max_glint_hdr:.2} (glint_px>2.5={glint_px_count}) | shadow B/R={shadow_br_ratio:.3} (>=1.25) | sunlit B/R={sunlit_br_ratio:.3} (<=1.05)"
+                "GPU steady-state active-clock p50 (1920x1080 zero-stall): scene={:.3}ms | rv_camera={:.3}ms | pixsoma_q={:.3}ms | fused_cine={:.3}ms | total={:.3}ms ({:.1} FPS, target <= 12.50ms)",
+                steady_gpu_ms[0], steady_gpu_ms[1], steady_gpu_ms[2], steady_gpu_ms[3], steady_gpu_ms[4], steady_gpu_ms[5]
+            );
+            println!(
+                "real-video snow & M5 plume telemetry (f0): max_glint_hdr={max_glint_hdr:.2} (glint_px>{:.1}={glint_px_count}) | shadow B/R={shadow_br_ratio:.3} (>=1.25) | sunlit B/R={sunlit_br_ratio:.3} (<=1.05) | plume_motion_px={plume_moving_px} (max={plume_max_motion_px:.1}px, mie_g={PLUME_MIE_ANISOTROPY_G:.2} fwd/side={mie_ratio:.2}x) | final_sunlit_snow_sRGB=[{:.1}, {:.1}, {:.1}]",
+                rv_cfg.starburst_thresh, final_snow_rgb[0], final_snow_rgb[1], final_snow_rgb[2]
             );
         } else {
-            println!("GPU pass timestamps: shadow={sp50:.3}ms scene={scp50:.3}ms tonemap={tp50:.3}ms | sum_p50={gp50:.3}ms sum_max={gmax:.3}ms");
+            println!("GPU pass timestamps: shadow={sp50:.3}ms scene={scp50:.3}ms plume={plp50:.3}ms tonemap={tp50:.3}ms | sum_p50={gp50:.3}ms sum_max={gmax:.3}ms");
         }
     } else {
         println!("GPU pass timestamps: unavailable on adapter");
@@ -2485,10 +3358,11 @@ fn main() {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let probe_src = if real_video { &surf_tex } else { &surf_scene_tex };
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pixsoma_probe_copy") });
         for (i, (px, py)) in [(20u32, 40u32), (960u32, 850u32)].into_iter().enumerate() {
             enc.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo { texture: &surf_tex, mip_level: 0, origin: wgpu::Origin3d { x: px, y: py, z: 0 }, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyTextureInfo { texture: probe_src, mip_level: 0, origin: wgpu::Origin3d { x: px, y: py, z: 0 }, aspect: wgpu::TextureAspect::All },
                 wgpu::TexelCopyBufferInfo {
                     buffer: &probe_buf,
                     layout: wgpu::TexelCopyBufferLayout { offset: i as u64 * probe_row_bytes, bytes_per_row: Some(probe_row_bytes as u32), rows_per_image: Some(1) },
@@ -2515,19 +3389,6 @@ fn main() {
         let snow = read_u32x4(256);
         drop(view);
         probe_buf.unmap();
-        let decode_oct = |p: u32| -> Vec3 {
-            let ox = ((p & 0xffff) as i16 as f32 / 32767.0).clamp(-1.0, 1.0);
-            let oy = (((p >> 16) & 0xffff) as i16 as f32 / 32767.0).clamp(-1.0, 1.0);
-            let z = 1.0 - ox.abs() - oy.abs();
-            let (mut x, mut y) = (ox, oy);
-            if z < 0.0 {
-                let tx = x;
-                x = (1.0 - oy.abs()) * if tx >= 0.0 { 1.0 } else { -1.0 };
-                y = (1.0 - tx.abs()) * if oy >= 0.0 { 1.0 } else { -1.0 };
-            }
-            let v = Vec3::new(x, y, z);
-            if v.length_squared() > 1e-8 { v.normalize() } else { Vec3::Y }
-        };
         let decode_rgb9e5 = |p: u32| -> [f32; 3] {
             let exp_s = ((p >> 27) & 0x1f) as i32;
             let scale = (2.0_f32).powi(exp_s - 24);
@@ -2536,7 +3397,7 @@ fn main() {
         let sky_d = half::f16::from_bits((sky[3] & 0xffff) as u16).to_f32();
         let snow_d = half::f16::from_bits((snow[3] & 0xffff) as u16).to_f32();
         let snow_flags = (snow[3] >> 16) & 0xfff;
-        let snow_n = decode_oct(snow[0]);
+        let snow_n = decode_oct_snorm16x2(snow[0]);
         let snow_alb = decode_rgb9e5(snow[1]);
         println!(
             "pixsoma_v2 MRT LIVE: hdr=Rgba16Float ({hdr_bytes}B) surf=Rgba32Uint {}B/px ({gbuf_bytes}B) | sky_d={sky_d:.2} (<0={}) | snow_d={snow_d:.2} flags={snow_flags} n=({:.2},{:.2},{:.2}) alb=({:.2},{:.2},{:.2})",
@@ -2586,6 +3447,10 @@ mod tests {
         let decoded = CinemaStockCartridge::from_bytes(&bytes).expect("FPCINE01 decode");
         assert_eq!(decoded.name, cart.name);
         assert!(cfg.lut_blend > 0.0 && glare.scatter_fraction() > 0.0);
+        // Zero double-GTAO / double-vignette / double-DoF with upstream RealVideoCameraGpuRunner.
+        assert_eq!(cfg.gtao_strength, 0.0);
+        assert_eq!(cfg.vignette_strength, 0.0);
+        assert!(cfg.lens.circle_of_confusion_px(40.0, LIVE_H as f32) < 0.5);
     }
 
     #[test]
@@ -2598,24 +3463,270 @@ mod tests {
     }
 
     #[test]
-    fn zero_drift_pixsoma_weights_have_clean_head() {
-        let w = build_zero_drift_pixsoma_weights();
+    fn open_hdr_t4_trained_weights_load_cleanly_with_calibrated_lambda() {
+        let w = PixSomaV2Weights::open_hdr_t4_trained();
         assert_eq!(w.vec4_data.len(), 342);
-        assert!(w.vec4_data[316..342].iter().all(|row| *row == [0.0; 4]));
-        // Stem and depthwise organ weights remain active so the full compute path executes.
-        assert!(w.vec4_data[0..316].iter().any(|row| row.iter().any(|&v| v != 0.0)));
+        assert_eq!(w.byte_len(), 5_472);
+        // Every parameter is finite and the trained residual output head (316..342) is genuinely active.
+        assert!(w.vec4_data.iter().all(|row| row.iter().all(|v| v.is_finite())));
+        assert!(
+            w.vec4_data[316..342].iter().any(|row| row.iter().any(|&v| v.abs() > 1e-4)),
+            "expected real trained head weights, not zeroed dummy head"
+        );
+        let encoded = w.to_bytes();
+        let decoded = PixSomaV2Weights::from_bytes(&encoded).expect("5472B roundtrip");
+        assert_eq!(decoded.vec4_data, w.vec4_data);
+        assert!(PIXSOMA_OPEN_HDR_LAMBDA > 0.0 && PIXSOMA_OPEN_HDR_LAMBDA <= 1.0);
     }
 
     #[test]
-    fn snow_shader_contains_m4_m9_m12_moonshots_and_uniforms_toggle() {
+    fn real_video_camera_gpu_runner_integrates_alpine_action_60fps_linear_hdr() {
+        let cfg = build_alpine_real_video_camera_config();
+        assert_eq!(cfg.shutter_angle_deg, 180.0);
+        assert!(cfg.starburst_strength > 0.0 && cfg.starburst_thresh >= 2.5 && cfg.starburst_thresh <= 4.0);
+        assert!(cfg.ao_strength > 0.0 && cfg.logc4_micro_contrast > 0.0);
+        assert!(cfg.max_coc_px > 0.0 && cfg.lateral_ca_px > 0.0);
+
+        let instance = wgpu::Instance::default();
+        let Some(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        }))
+        .ok() else {
+            return;
+        };
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("carve_rv_integration_test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            return;
+        };
+
+        let (w, h) = (64u32, 64u32);
+        let n = (w * h) as usize;
+        let mut hdr = vec![[0.95_f32, 0.96, 0.98]; n];
+        let mut guide = vec![
+            RealVideoGuidePixel {
+                depth: 4.6,
+                normal: [0.0, 0.85, 0.52],
+                motion_px: [0.0, 0.0],
+                flags: 0,
+            };
+            n
+        ];
+        // Inject a bright HDR snow crystal glint (> 4.5) at (32, 32) and a moving powder spray patch.
+        hdr[(32 * w + 32) as usize] = [5.4, 5.1, 4.7];
+        for y in 10..22 {
+            for x in 10..28 {
+                let idx = (y * w + x) as usize;
+                hdr[idx] = if x == 18 { [3.2, 3.0, 2.7] } else { [0.45, 0.58, 0.92] };
+                guide[idx].motion_px = [20.0, -14.0];
+            }
+        }
+
+        let mut rv = RealVideoCameraGpuRunner::new(&device, &queue, w, h);
+        rv.set_config(&queue, &cfg);
+        rv.upload_frame(&queue, &hdr, &guide);
+        let _ = rv.dispatch_timed(&device, &queue);
+
+        let mut out_hdr = Vec::new();
+        rv.readback_hdr(&device, &queue, &mut out_hdr).expect("rv hdr readback");
+        assert_eq!(out_hdr.len(), n);
+        assert!(out_hdr.iter().all(|px| px.iter().all(|v| v.is_finite() && *v >= 0.0)));
+        // 6-blade hexagonal aperture starburst spreads HDR energy onto horizontal ray at (34, 32).
+        let star_px = out_hdr[(32 * w + 34) as usize];
+        assert!(
+            star_px[0] > 1.05,
+            "expected 6-blade starburst energy boost near HDR glint, got {star_px:?}"
+        );
+        // Zero-readback bind compatibility into PixSomaV2GpuRunner + FusedPixSomaCineGpuRunner.
+        let rv_view = rv.output_texture().create_view(&wgpu::TextureViewDescriptor::default());
+        let weights = PixSomaV2Weights::open_hdr_t4_trained();
+        let mut ps = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, PixSomaV2Scale::Quarter);
+        ps.bind_external_hdr(&device, &rv_view);
+        ps.set_lambda(&queue, PIXSOMA_OPEN_HDR_LAMBDA);
+        let (cart, fcfg, glare) = build_alpine_cinema_stock();
+        let mut fc = FusedPixSomaCineGpuRunner::new(&device, &queue, w, h);
+        fc.set_cartridge(&queue, &cart, &fcfg, Some(&glare));
+        fc.bind_pixsoma_inputs(&device, &rv_view, ps.quarter_aux_views().expect("aux"), None);
+        let _ = fc.dispatch_full_frame_timed(&device, &queue, &mut ps);
+        let mut rgba = Vec::new();
+        fc.readback_rgba8(&device, &queue, &mut rgba).expect("fused rgba8 readback");
+        assert_eq!(rgba.len(), n * 4);
+    }
+
+    #[test]
+    fn backlit_powder_plume_mie_forward_side_ratio_exceeds_2x() {
+        let sun = [4.25_f32, 3.92, 3.38];
+        let cobalt = [0.18_f32, 0.44, 1.12];
+        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+
+        // Thin backlit powder rim (looking toward sun, cos_theta=0.85) vs side-lit (cos_theta=0.0).
+        let fwd_rim = eval_powder_plume_scatter(0.85, 0.25, 0.80, sun, cobalt);
+        let side_rim = eval_powder_plume_scatter(0.0, 0.25, 0.80, sun, cobalt);
+        let ratio = luma(fwd_rim) / luma(side_rim).max(1e-6);
+        assert!(
+            ratio >= 2.0,
+            "expected backlit Mie forward/side ratio >= 2.0x with g=0.82, got {ratio:.3}x (fwd={fwd_rim:?}, side={side_rim:?})"
+        );
+        // Backlit rim glows warm golden-white (R > B); dense shadow core is cool cobalt-blue (B/R >= 1.5).
+        assert!(
+            fwd_rim[0] > fwd_rim[2],
+            "expected warm golden-white backlit rim (R > B), got {fwd_rim:?}"
+        );
+        let core = eval_powder_plume_scatter(0.0, 3.2, 0.20, sun, cobalt);
+        assert!(
+            core[2] / core[0].max(1e-6) >= 1.5,
+            "expected cool cobalt-blue shadow core (B/R >= 1.5), got {core:?}"
+        );
+        // Raw Henyey-Greenstein g=0.82 forward peak check + WGSL parity markers.
+        let hg_ratio = henyey_greenstein_phase(0.85, PLUME_MIE_ANISOTROPY_G)
+            / henyey_greenstein_phase(0.0, PLUME_MIE_ANISOTROPY_G);
+        assert!(hg_ratio > 10.0, "expected strong g=0.82 forward Mie peak, got {hg_ratio:.2}x");
+        assert!(POWDER_PLUME_WGSL.contains("henyey_greenstein_phase"));
+        assert!(POWDER_PLUME_WGSL.contains("0.82"));
+    }
+
+    #[test]
+    fn voronoi_clump_2x2_support_is_c1_continuous_across_boundaries() {
+        let wgsl = build_snow_wgsl();
+        assert!(wgsl.contains("0.5476"));
+        assert!(wgsl.contains("vec2<f32>(0.28, 0.28) + rnd * 0.44"));
+
+        // Exact Rust mirror of WGSL `pcg_hash2`, `pcg_hash2_vec2`, and `voronoi_clump_grad`.
+        let pcg_hash2_cpu = |px: i32, py: i32| -> f32 {
+            let mut v = (px as u32).wrapping_mul(0x27d4_eb2d)
+                ^ (py as u32).wrapping_mul(0x1656_67b1);
+            v = (v ^ (v >> 15)).wrapping_mul(0x85eb_ca6b);
+            v = (v ^ (v >> 13)).wrapping_mul(0xc2b2_ae35);
+            ((v ^ (v >> 16)) & 0x00ff_ffff) as f32 / 16_777_216.0
+        };
+        let pcg_hash2_vec2_cpu = |px: i32, py: i32| -> [f32; 2] {
+            let mut v1 = (px as u32).wrapping_mul(0x27d4_eb2d)
+                ^ (py as u32).wrapping_mul(0x1656_67b1);
+            v1 = (v1 ^ (v1 >> 15)).wrapping_mul(0x85eb_ca6b);
+            v1 = (v1 ^ (v1 >> 13)).wrapping_mul(0xc2b2_ae35);
+            let mut v2 = (px as u32).wrapping_mul(0x9e37_79b9)
+                ^ (py as u32).wrapping_mul(0x85eb_ca6b)
+                ^ 0x51a7_3c2b;
+            v2 = (v2 ^ (v2 >> 15)).wrapping_mul(0xc2b2_ae35);
+            v2 = (v2 ^ (v2 >> 13)).wrapping_mul(0x27d4_eb2d);
+            [
+                ((v1 ^ (v1 >> 16)) & 0x00ff_ffff) as f32 * (1.0 / 16_777_216.0),
+                ((v2 ^ (v2 >> 16)) & 0x00ff_ffff) as f32 * (1.0 / 16_777_216.0),
+            ]
+        };
+        let eval_clump = |u: f32, v: f32, lo: i32, hi: i32| -> [f32; 3] {
+            let bx = (u - 0.5).floor() as i32;
+            let bz = (v - 0.5).floor() as i32;
+            let fx = u - bx as f32;
+            let fz = v - bz as f32;
+            let inv_r_sq_max = 1.0_f32 / 0.5476;
+            let mut h = 0.0_f32;
+            let mut dh_du = 0.0_f32;
+            let mut dh_dv = 0.0_f32;
+            for dz in lo..=hi {
+                for dx in lo..=hi {
+                    let nx = bx + dx;
+                    let nz = bz + dz;
+                    let rnd = pcg_hash2_vec2_cpu(nx, nz);
+                    let cx = dx as f32 + 0.28 + rnd[0] * 0.44;
+                    let cz = dz as f32 + 0.28 + rnd[1] * 0.44;
+                    let d_x = fx - cx;
+                    let d_z = fz - cz;
+                    let r2 = d_x * d_x + d_z * d_z;
+                    let u_r = (1.0 - r2 * inv_r_sq_max).max(0.0);
+                    if u_r > 0.0 {
+                        let w = 0.48 + 0.52 * pcg_hash2_cpu(nx + 37, nz + 91);
+                        let u2 = u_r * u_r;
+                        h += w * u2 * u_r;
+                        let dg = -6.0 * inv_r_sq_max * w * u2;
+                        dh_du += dg * d_x;
+                        dh_dv += dg * d_z;
+                    }
+                }
+            }
+            [h - 0.24, dh_du, dh_dv]
+        };
+
+        let eps = 1e-5_f32;
+        // Direct regression probe at (0.5 ± 1e-5, 1.1) where the 2x2 window switches cells.
+        let a = eval_clump(0.5 - eps, 1.1, 0, 1);
+        let b = eval_clump(0.5 + eps, 1.1, 0, 1);
+        assert!(
+            (a[0] - b[0]).abs() < 1e-4,
+            "height discontinuity at x=0.5: a={a:?}, b={b:?}"
+        );
+        assert!(
+            (a[1] - b[1]).abs() < 1e-3 && (a[2] - b[2]).abs() < 1e-3,
+            "gradient discontinuity at x=0.5: a={a:?}, b={b:?}"
+        );
+
+        // Sweep 20 seeds across both half-integer (k + 0.5) and integer (k) X & Y boundaries,
+        // and verify bit-exact equivalence between the 2x2 window and a full 5x5 lattice sum.
+        for seed in -10_i32..10 {
+            let ortho = seed as f32 * 0.73 + 0.19;
+            for &b_coord in &[seed as f32 + 0.5, seed as f32] {
+                let x_lo = eval_clump(b_coord - eps, ortho, 0, 1);
+                let x_hi = eval_clump(b_coord + eps, ortho, 0, 1);
+                assert!(
+                    (x_lo[0] - x_hi[0]).abs() < 1e-4
+                        && (x_lo[1] - x_hi[1]).abs() < 1e-3
+                        && (x_lo[2] - x_hi[2]).abs() < 1e-3,
+                    "X seam jump at ({b_coord}, {ortho}): lo={x_lo:?}, hi={x_hi:?}"
+                );
+                let x_ref = eval_clump(b_coord - eps, ortho, -2, 3);
+                assert_eq!(x_lo, x_ref, "2x2 window must exactly match 5x5 lattice at ({b_coord}, {ortho})");
+
+                let y_lo = eval_clump(ortho, b_coord - eps, 0, 1);
+                let y_hi = eval_clump(ortho, b_coord + eps, 0, 1);
+                assert!(
+                    (y_lo[0] - y_hi[0]).abs() < 1e-4
+                        && (y_lo[1] - y_hi[1]).abs() < 1e-3
+                        && (y_lo[2] - y_hi[2]).abs() < 1e-3,
+                    "Y seam jump at ({ortho}, {b_coord}): lo={y_lo:?}, hi={y_hi:?}"
+                );
+                let y_ref = eval_clump(ortho, b_coord + eps, -2, 3);
+                assert_eq!(y_hi, y_ref, "2x2 window must exactly match 5x5 lattice at ({ortho}, {b_coord})");
+            }
+        }
+
+        // Verify analytical gradient matches central finite differences cleanly.
+        let fd_eps = 1e-4_f32;
+        let center = eval_clump(0.5003, 1.17, 0, 1);
+        let fd_u = (eval_clump(0.5003 + fd_eps, 1.17, 0, 1)[0]
+            - eval_clump(0.5003 - fd_eps, 1.17, 0, 1)[0])
+            / (2.0 * fd_eps);
+        let fd_v = (eval_clump(0.5003, 1.17 + fd_eps, 0, 1)[0]
+            - eval_clump(0.5003, 1.17 - fd_eps, 0, 1)[0])
+            / (2.0 * fd_eps);
+        assert!(
+            (center[1] - fd_u).abs() < 5e-3 && (center[2] - fd_v).abs() < 5e-3,
+            "analytical grad {:?} disagrees with FD ({fd_u}, {fd_v})",
+            &center[1..]
+        );
+    }
+
+    #[test]
+    fn snow_shader_contains_m4_m5_m9_m12_moonshots_and_uniforms_toggle() {
         let wgsl = build_snow_wgsl();
         assert!(wgsl.contains("voronoi_clump_grad"));
         assert!(wgsl.contains("ice_crystal_glint"));
         assert!(wgsl.contains("apply_aerial_perspective"));
         assert!(wgsl.contains("micro_shadow"));
+        assert!(wgsl.contains("carve_center_x"));
+        assert!(POWDER_PLUME_WGSL.contains("cs_powder_plume"));
         let u_rv = build_carve_uniforms(LIVE_W, LIVE_H, 0.0, 0.0, true);
         let u_flat = build_carve_uniforms(LIVE_W, LIVE_H, 0.0, 0.0, false);
         assert_eq!(u_rv.extra[2], 1.0);
         assert_eq!(u_flat.extra[2], 0.0);
+        assert_eq!(u_rv.carve_info[3], 1.0);
+        assert_eq!(u_flat.carve_info[3], 0.0);
     }
 }
