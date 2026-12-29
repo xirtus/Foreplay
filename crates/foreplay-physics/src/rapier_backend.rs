@@ -4435,6 +4435,33 @@ impl HotswapPhysicsBridge3D {
         }
     }
 
+    #[inline]
+    fn update_rapier_body(
+        rb: &mut r3d::RigidBody,
+        position: Vec3,
+        rotation: Quat,
+        linear_velocity: Vec3,
+        angular_velocity: Vec3,
+        active: bool,
+    ) {
+        let trans = r3d::Vector::new(position.x, position.y, position.z);
+        let rot = r3d::Rot3::from_xyzw(rotation.x, rotation.y, rotation.z, rotation.w);
+        rb.set_position(r3d::Pose::from_parts(trans, rot), true);
+        rb.set_linvel(
+            r3d::Vector::new(linear_velocity.x, linear_velocity.y, linear_velocity.z),
+            true,
+        );
+        rb.set_angvel(
+            r3d::Vector::new(angular_velocity.x, angular_velocity.y, angular_velocity.z),
+            true,
+        );
+        if active {
+            rb.wake_up(true);
+        } else {
+            rb.sleep();
+        }
+    }
+
     /// Restore or update `RapierSpace3D` from a state snapshot.
     pub fn restore_rapier(snapshot: &PhysicsStateSnapshot3D, space: &mut RapierSpace3D) {
         space.gravity = snapshot.gravity;
@@ -4446,35 +4473,14 @@ impl HotswapPhysicsBridge3D {
                 .get(&body.id)
                 .and_then(|&h| space.bodies.get_mut(h))
             {
-                let trans = r3d::Vector::new(body.position.x, body.position.y, body.position.z);
-                let rot = r3d::Rot3::from_xyzw(
-                    body.rotation.x,
-                    body.rotation.y,
-                    body.rotation.z,
-                    body.rotation.w,
+                Self::update_rapier_body(
+                    rb,
+                    body.position,
+                    body.rotation,
+                    body.linear_velocity,
+                    body.angular_velocity,
+                    body.active,
                 );
-                rb.set_position(r3d::Pose::from_parts(trans, rot), true);
-                rb.set_linvel(
-                    r3d::Vector::new(
-                        body.linear_velocity.x,
-                        body.linear_velocity.y,
-                        body.linear_velocity.z,
-                    ),
-                    true,
-                );
-                rb.set_angvel(
-                    r3d::Vector::new(
-                        body.angular_velocity.x,
-                        body.angular_velocity.y,
-                        body.angular_velocity.z,
-                    ),
-                    true,
-                );
-                if body.active {
-                    rb.wake_up(true);
-                } else {
-                    rb.sleep();
-                }
             } else {
                 let config = RigidBodyConfig3D {
                     body_type: body.body_type,
@@ -4494,6 +4500,55 @@ impl HotswapPhysicsBridge3D {
                 };
                 space.add_rigid_body(body.id, &config);
             }
+        }
+    }
+
+    /// Synchronize a single [`PhysicsBody3D`] into `RapierSpace3D` without allocating a snapshot.
+    ///
+    /// Existing Rapier bodies are updated in place (preserving any attached colliders); missing
+    /// bodies are registered immediately so subsequent `step()` sync passes distinguish newly added
+    /// bodies from bodies removed through [`RapierSpace3D::remove_rigid_body`].
+    pub fn sync_body_to_rapier(body: &PhysicsBody3D, space: &mut RapierSpace3D) {
+        if let Some(rb) = space
+            .node_to_body
+            .get(&body.id)
+            .and_then(|&h| space.bodies.get_mut(h))
+        {
+            Self::update_rapier_body(
+                rb,
+                body.position,
+                Quat::IDENTITY,
+                body.velocity,
+                body.angular_velocity,
+                true,
+            );
+        } else {
+            let config = RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: body.position,
+                rotation: Quat::IDENTITY,
+                linear_velocity: body.velocity,
+                angular_velocity: body.angular_velocity,
+                gravity_scale: 1.0,
+                linear_damping: 0.0,
+                angular_damping: 0.0,
+                ccd_enabled: false,
+                can_sleep: true,
+                sleeping: false,
+                collision_layer: body.collision_layer,
+                collision_mask: body.collision_mask,
+                mass: body.mass,
+            };
+            space.add_rigid_body(body.id, &config);
+        }
+    }
+
+    /// Synchronize every body in `world` into `RapierSpace3D` without allocating a snapshot.
+    pub fn sync_world_to_rapier(world: &PhysicsWorldState, space: &mut RapierSpace3D) {
+        space.gravity = world.gravity;
+        space.time_elapsed = world.time_elapsed;
+        for body in &world.bodies {
+            Self::sync_body_to_rapier(body, space);
         }
     }
 
@@ -4706,7 +4761,7 @@ impl StatefulPhysicsBackend for RapierBackend3D {
             .space
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        HotswapPhysicsBridge3D::swap_to_rapier(&new_state, &mut space);
+        HotswapPhysicsBridge3D::sync_world_to_rapier(&new_state, &mut space);
         *self
             .world_state
             .write()
@@ -6629,5 +6684,80 @@ mod tests {
         let extracted = backend.extract_state();
         assert!(extracted.get_body(air_sleeper_id).is_none());
         assert!(extracted.get_body(box_id).unwrap().grounded);
+    }
+
+    #[test]
+    fn rapier_server_add_inject_and_remove_lifecycle() {
+        // (a) new_rapier() + add_body() + step() must preserve and simulate the body.
+        let mut server = PhysicsServer3D::new_rapier();
+        let added_id = NodeId::new(9810, 1).unwrap();
+        let mut added = PhysicsBody3D::new(
+            added_id,
+            Vec3::new(1.0, 8.0, 2.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
+        added.velocity = Vec3::new(3.0, 0.0, 0.0);
+        server.add_body(added);
+        server.step(1.0 / 60.0);
+        let after_add = server
+            .get_body(added_id)
+            .expect("add_body() body must survive step() on new_rapier()");
+        assert!(after_add.position.x > 1.0);
+        assert!(after_add.position.y < 8.0);
+        assert_eq!(after_add.collider, Collider3D::Sphere { radius: 0.5 });
+
+        // (b) inject_state() + step() must preserve newly injected bodies across snapshots and swaps.
+        let injected_id = NodeId::new(9811, 1).unwrap();
+        let mut injected_state = PhysicsWorldState::new();
+        let mut injected = PhysicsBody3D::new(
+            injected_id,
+            Vec3::new(-2.0, 6.0, 0.0),
+            Collider3D::Aabb {
+                half_extents: Vec3::splat(0.4),
+            },
+        );
+        injected.velocity = Vec3::new(0.0, 0.0, 4.0);
+        injected_state.add_body(injected);
+        server.inject_state(injected_state);
+        server.step(1.0 / 60.0);
+        let after_inject = server
+            .get_body(injected_id)
+            .expect("inject_state() body must survive step() on new_rapier()");
+        assert!(after_inject.position.z > 0.0);
+        assert!(server.extract_state().get_body(injected_id).is_some());
+        let _ = server.hotswap_preserving_bodies(PhysicsBackendKind::StandardRigid);
+        assert!(server.get_body(injected_id).is_some());
+
+        // (c) Actual Rapier removal on a shared space must still prune stale world_state entries,
+        // and re-injecting the same NodeId afterwards must restore it.
+        let space = Arc::new(RwLock::new(RapierSpace3D::new()));
+        let mut shared_server = PhysicsServer3D::new_rapier_with_space(space.clone());
+        let removed_id = NodeId::new(9812, 1).unwrap();
+        shared_server.add_body(PhysicsBody3D::new(
+            removed_id,
+            Vec3::new(0.0, 5.0, 0.0),
+            Collider3D::Sphere { radius: 0.5 },
+        ));
+        shared_server.step(1.0 / 60.0);
+        assert!(shared_server.get_body(removed_id).is_some());
+        space.write().unwrap().remove_rigid_body(removed_id);
+        shared_server.step(1.0 / 60.0);
+        assert!(
+            shared_server.get_body(removed_id).is_none(),
+            "removed Rapier body must be pruned on step()"
+        );
+
+        let mut reinjected = PhysicsWorldState::new();
+        reinjected.add_body(PhysicsBody3D::new(
+            removed_id,
+            Vec3::new(4.0, 7.0, 0.0),
+            Collider3D::Sphere { radius: 0.5 },
+        ));
+        shared_server.inject_state(reinjected);
+        shared_server.step(1.0 / 60.0);
+        assert!(
+            shared_server.get_body(removed_id).is_some(),
+            "re-injected body reusing a previously removed NodeId must survive step()"
+        );
     }
 }
