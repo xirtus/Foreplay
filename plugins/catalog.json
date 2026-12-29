@@ -1095,6 +1095,7 @@
       "crates/foreplay-showcase/src/groundtex.rs",
       "crates/foreplay-showcase/src/walltex.rs",
       "crates/foreplay-showcase/src/rocktex.rs",
+      "crates/foreplay-showcase/src/rocktex/mipmaps.rs",
       "crates/foreplay-showcase/src/views.rs",
       "crates/foreplay-showcase/src/wild.rs",
       "crates/foreplay-showcase/src/ledge.rs",
