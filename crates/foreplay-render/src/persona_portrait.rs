@@ -2,6 +2,7 @@
 
 use bevy_math::{Vec2, Vec3};
 use foreplay_core::metahuman_contextual::FacsControl;
+use foreplay_eyes::{Eye, EyeAnatomy, EyeSurface, IrisRecipe, Pigment, ScleraRecipe, UvLayout};
 use foreplay_persona::{
     HairStrand, HairVolumeVoxelGrid, PersonaLodTier, RAW_EXPRESSION_COUNT, SkinComplexionParams,
     SkinOpticsVertex,
@@ -11,30 +12,133 @@ use foreplay_persona::{
 
 use crate::{
     WgpuRenderDevice,
-    persona_gpu::{PersonaCharacterSubmesh, PersonaGpuFrameDispatch, PersonaMeshInput},
+    persona_gpu::{
+        PersonaAuthoredSkinChannels, PersonaCharacterSubmesh, PersonaGpuFrameDispatch,
+        PersonaMeshInput, PersonaStudioLightingOverride,
+    },
 };
 
-const MAP_SIZE: u32 = 512;
+const MAP_SIZE: u32 = 1024;
+const EYE_SIZE: u32 = 512;
+const TEETH_WIDTH: u32 = 256;
+const TEETH_HEIGHT: u32 = 64;
+/// Matches `EYE_LIMBUS_R = 0.49` in `persona_skin_eye_gpu.rs` mapped through `u = 0.5 + 0.5 * n.x`.
+const EYE_LIMBUS_UV: f32 = 0.245;
+/// Matches `pupil_r = mix(0.08, 0.32, 0.22) = 0.1328` scaled to the 12 mm schematic globe.
+const EYE_PUPIL_RADIUS_MM: f32 = 1.59;
+
+/// Curated lighting presets for portrait look-development captures and Studio previews.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PortraitLookdevPreset {
+    /// Default camera-anchored studio three-point rig (identical to `render_library_face`).
+    #[default]
+    StudioNeutral,
+    /// Warm 45° key light with cool fill and gentle rim separation.
+    RembrandtWarm,
+    /// High-contrast side-back rim drama over an obsidian studio backdrop.
+    RimDrama,
+    /// Soft high-key daylight balance with lifted cool fill.
+    DaylightSoft,
+}
+
+impl PortraitLookdevPreset {
+    pub const ALL: [Self; 4] = [
+        Self::StudioNeutral,
+        Self::RembrandtWarm,
+        Self::RimDrama,
+        Self::DaylightSoft,
+    ];
+
+    pub const fn lighting_override(self) -> Option<PersonaStudioLightingOverride> {
+        match self {
+            Self::StudioNeutral => None,
+            Self::RembrandtWarm => Some(PersonaStudioLightingOverride {
+                key_direction: [0.62, 0.56, 0.55],
+                key_intensity: 3.35,
+                key_color: [1.0, 0.87, 0.72],
+                fill_direction: [-0.68, 0.12, 0.72],
+                fill_intensity: 0.52,
+                fill_color: [0.62, 0.74, 0.96],
+                rim_direction: [-0.45, 0.50, -0.74],
+                rim_intensity: 1.75,
+                rim_color: [1.0, 0.91, 0.80],
+                ambient_scale: 0.72,
+                exposure: 1.12,
+                black_background: false,
+            }),
+            Self::RimDrama => Some(PersonaStudioLightingOverride {
+                key_direction: [0.78, 0.34, 0.52],
+                key_intensity: 2.15,
+                key_color: [0.95, 0.92, 0.90],
+                fill_direction: [-0.82, 0.08, 0.56],
+                fill_intensity: 0.34,
+                fill_color: [0.42, 0.58, 0.92],
+                rim_direction: [-0.52, 0.44, -0.73],
+                rim_intensity: 3.60,
+                rim_color: [0.78, 0.88, 1.0],
+                ambient_scale: 0.45,
+                exposure: 1.18,
+                black_background: true,
+            }),
+            Self::DaylightSoft => Some(PersonaStudioLightingOverride {
+                key_direction: [0.28, 0.72, 0.64],
+                key_intensity: 2.60,
+                key_color: [1.0, 0.99, 0.96],
+                fill_direction: [-0.42, 0.40, 0.81],
+                fill_intensity: 1.45,
+                fill_color: [0.84, 0.91, 1.0],
+                rim_direction: [0.0, 0.55, -0.84],
+                rim_intensity: 1.20,
+                rim_color: [0.90, 0.95, 1.0],
+                ambient_scale: 1.25,
+                exposure: 1.05,
+                black_background: false,
+            }),
+        }
+    }
+}
 
 struct SkinMaterial {
     albedo: Vec<u8>,
     pores: SkinPoreMaps,
+    fuzz: Vec<u8>,
+    mean_free_path: Vec<u8>,
+    eye_albedo: Vec<u8>,
+}
+
+struct TeethMaterial {
+    albedo: Vec<u8>,
+    srmf: Vec<u8>,
+}
+
+fn teeth_material() -> &'static TeethMaterial {
+    static TEETH: std::sync::OnceLock<TeethMaterial> = std::sync::OnceLock::new();
+    TEETH.get_or_init(teeth_texture)
 }
 
 fn library_material(identity: PersonaFaceId, look: &PortraitLook) -> &'static SkinMaterial {
     static MATERIALS: [std::sync::OnceLock<SkinMaterial>; 3] =
         [const { std::sync::OnceLock::new() }; 3];
     MATERIALS[identity as usize].get_or_init(|| {
-        let (albedo, mask, base_srmf) = skin_layers(identity, look);
+        let (albedo, mask, base_srmf, fuzz, mean_free_path) = skin_layers(identity, look);
+        // Scale pore cell grid proportionally with MAP_SIZE (512 -> 1024, 75 -> 150)
+        // so physical texel pitch stays ~6.8 px and pore relief remains anatomically fine.
         let pores = SkinPoreProfile {
             seed: look.seed,
-            cells: [75, 75],
+            cells: [150, 150],
             depth: 0.033,
             ..Default::default()
         }
         .bake(MAP_SIZE, MAP_SIZE, Some(&mask), Some(&base_srmf))
         .expect("valid library pore recipe and texture sizes");
-        SkinMaterial { albedo, pores }
+        let eye_albedo = eye_texture(identity, look.seed);
+        SkinMaterial {
+            albedo,
+            pores,
+            fuzz,
+            mean_free_path,
+            eye_albedo,
+        }
     })
 }
 
@@ -46,6 +150,27 @@ pub fn render_library_face(
     complexion: &SkinComplexionParams,
     width: u32,
     height: u32,
+) -> Result<Vec<u8>, String> {
+    render_library_face_with_lookdev(
+        gpu,
+        identity,
+        weights,
+        complexion,
+        width,
+        height,
+        PortraitLookdevPreset::StudioNeutral,
+    )
+}
+
+/// Renders a live library identity with an explicit [`PortraitLookdevPreset`].
+pub fn render_library_face_with_lookdev(
+    gpu: &WgpuRenderDevice,
+    identity: PersonaFaceId,
+    weights: &[f32; RAW_EXPRESSION_COUNT],
+    complexion: &SkinComplexionParams,
+    width: u32,
+    height: u32,
+    preset: PortraitLookdevPreset,
 ) -> Result<Vec<u8>, String> {
     let face = PersonaFaceMesh::evaluate(identity, weights);
     let look = PortraitLook::new(identity);
@@ -59,7 +184,11 @@ pub fn render_library_face(
             albedo_rgba: Some((&material.albedo, MAP_SIZE, MAP_SIZE)),
             normal_rgba: Some((&material.pores.normal_rgba, MAP_SIZE, MAP_SIZE)),
             srmf_rgba: Some((&material.pores.srmf_rgba, MAP_SIZE, MAP_SIZE)),
-            authored_skin: None,
+            authored_skin: Some(PersonaAuthoredSkinChannels {
+                metallic_rgba: None,
+                fuzz_rgba: Some((&material.fuzz, MAP_SIZE, MAP_SIZE)),
+                mean_free_path_rgba: Some((&material.mean_free_path, MAP_SIZE, MAP_SIZE)),
+            }),
         },
         base_color_tint: [1.0; 4],
         alpha_cutoff: 0.0,
@@ -68,11 +197,13 @@ pub fn render_library_face(
     };
 
     let eyes = eyes();
-    let eye_texture = eye_texture(look.iris);
     let eye_surface = [76, 113, 255, 104];
     let mut submeshes = vec![face_submesh];
     for globe in &eyes {
-        let mut eye = globe.submesh(Some((&eye_texture, 128, 128)), Some((&eye_surface, 1, 1)));
+        let mut eye = globe.submesh(
+            Some((&material.eye_albedo, EYE_SIZE, EYE_SIZE)),
+            Some((&eye_surface, 1, 1)),
+        );
         eye.is_eye = true;
         submeshes.push(eye);
     }
@@ -80,9 +211,11 @@ pub fn render_library_face(
         &face.positions,
         weights[FacsControl::JawOpen.index()].clamp(0.0, 1.0),
     );
-    let enamel = [191, 180, 158, 255];
-    let enamel_surface = [121, 128, 247, 87];
-    submeshes.push(teeth.submesh(Some((&enamel, 1, 1)), Some((&enamel_surface, 1, 1))));
+    let teeth_tex = teeth_material();
+    submeshes.push(teeth.submesh(
+        Some((&teeth_tex.albedo, TEETH_WIDTH, TEETH_HEIGHT)),
+        Some((&teeth_tex.srmf, TEETH_WIDTH, TEETH_HEIGHT)),
+    ));
     // The portrait texture already carries each identity's baseline pigment.
     // Preserve the Studio slider's offset from that baseline.
     let mut textured_skin = *complexion;
@@ -103,7 +236,12 @@ pub fn render_library_face(
     dispatch.hair_sheen.dual_lobe_gain = 0.26;
     dispatch.hair_sheen.roughness_longitudinal = 0.40;
     dispatch.hair_sheen.roughness_azimuthal = 0.49;
-    gpu.render_persona_comparison_rgba(&dispatch, &submeshes, width, height)
+    match preset.lighting_override() {
+        Some(lighting) => {
+            gpu.render_persona_comparison_with_lighting_rgba(&dispatch, &submeshes, width, height, &lighting)
+        }
+        None => gpu.render_persona_comparison_rgba(&dispatch, &submeshes, width, height),
+    }
 }
 
 /// Draws clay geometry with the same portrait camera and lights as Studio.
@@ -242,11 +380,16 @@ impl PortraitLook {
     }
 }
 
-fn skin_layers(identity: PersonaFaceId, look: &PortraitLook) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+fn skin_layers(
+    identity: PersonaFaceId,
+    look: &PortraitLook,
+) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
     let texels = (MAP_SIZE * MAP_SIZE) as usize;
     let mut color = Vec::with_capacity(texels * 4);
     let mut mask = Vec::with_capacity(texels);
     let mut srmf = Vec::with_capacity(texels * 4);
+    let mut fuzz = Vec::with_capacity(texels * 4);
+    let mut mfp = Vec::with_capacity(texels * 4);
     for j in 0..MAP_SIZE {
         let y = 1.75 - (j as f32 + 0.5) / MAP_SIZE as f32 * 0.405;
         for i in 0..MAP_SIZE {
@@ -260,6 +403,11 @@ fn skin_layers(identity: PersonaFaceId, look: &PortraitLook) -> (Vec<u8>, Vec<u8
             let under_eye = falloff(ax - 0.033, y - 1.602, 0.023, 0.012);
             let ear = falloff(ax - 0.082, y - 1.595, 0.012, 0.043);
             let nose = falloff(x, y - 1.585, 0.018, 0.023);
+            let nose_wings = falloff(ax - 0.015, y - 1.576, 0.0085, 0.0095);
+            let nose_tip = falloff(x, y - 1.579, 0.0095, 0.0095);
+            let jaw = falloff(ax - 0.048, y - 1.530, 0.028, 0.026);
+            let brow_bone = falloff(ax - 0.032, y - 1.640, 0.034, 0.011);
+            let chin = falloff(x, y - 1.522, 0.020, 0.014);
             let lip =
                 falloff(x, y - (1.555 - 0.004 * (ax / 0.034).min(1.0)), 0.027, 0.008).powf(1.45);
             let beard = (falloff(x, y - 1.528, 0.065, 0.025) * 0.67
@@ -297,6 +445,7 @@ fn skin_layers(identity: PersonaFaceId, look: &PortraitLook) -> (Vec<u8>, Vec<u8
                 color.push(c.clamp(0.0, 255.0).round() as u8);
             }
             color.push(255);
+            let skin_live = (1.0 - fabric) * (1.0 - scalp);
             mask.push((255.0 * (1.0 - fabric) * (1.0 - 0.65 * lip)).round() as u8);
             srmf.extend([
                 (104.0 + 25.0 * nose - 54.0 * fabric) as u8,
@@ -304,9 +453,29 @@ fn skin_layers(identity: PersonaFaceId, look: &PortraitLook) -> (Vec<u8>, Vec<u8
                 251 - (10.0 * under_eye) as u8,
                 (128.0 + 46.0 * cheek + 42.0 * ear - 124.0 * fabric) as u8,
             ]);
+            // Vellus peach-fuzz (linear R): higher on cheeks, jaw, and ear rims; low on nose tip and lips.
+            let peach = (0.30 + 0.42 * cheek + 0.34 * jaw + 0.38 * ear)
+                * (1.0 - 0.88 * nose_tip)
+                * (1.0 - 0.94 * lip)
+                * (1.0 - 0.60 * brow)
+                * skin_live;
+            let fuzz_u8 = (peach.clamp(0.0, 0.92) * 255.0).round() as u8;
+            fuzz.extend([fuzz_u8, fuzz_u8, fuzz_u8, 255]);
+            // Subsurface mean free path (linear RGB): deeper warm scatter on ears/cheeks/nose-wings,
+            // shallower on brow bone and chin, zero on clothing/scalp.
+            let scatter_boost = 0.62 + 0.30 * ear + 0.22 * cheek + 0.26 * nose_wings + 0.14 * lip
+                - 0.20 * brow_bone
+                - 0.16 * chin;
+            let mfp_scale = scatter_boost.clamp(0.32, 1.0) * skin_live;
+            mfp.extend([
+                (mfp_scale * 255.0).round() as u8,
+                (mfp_scale * 0.78 * 255.0).round() as u8,
+                (mfp_scale * 0.68 * 255.0).round() as u8,
+                255,
+            ]);
         }
     }
-    (color, mask, srmf)
+    (color, mask, srmf, fuzz, mfp)
 }
 
 // Project the original concept sheet into the bust's frontal UV chart.
@@ -424,12 +593,24 @@ fn dental_arch(positions: &[Vec3], open: f32) -> Surface {
         } else {
             0.011 - opening * 0.006
         };
-        let part = ellipsoid(
+        let mut part = ellipsoid(
             anchor + Vec3::new(0.0, y, -depth),
             Vec3::new(0.0030, if upper { 0.0043 } else { 0.0030 }, 0.0024),
             12,
             0.57,
         );
+        // Map each tooth across one column of the 256×64 arch atlas with v=0 at the gumline
+        // and v=1 at the incisal cutting edge so crevice AO and gingiva align per tooth.
+        let col = (i % 8) as f32;
+        for uv in &mut part.uv {
+            let local_u = uv.x.clamp(0.0, 1.0);
+            let local_v = if upper {
+                uv.y.clamp(0.0, 1.0)
+            } else {
+                (1.0 - uv.y).clamp(0.0, 1.0)
+            };
+            *uv = Vec2::new((col + local_u) / 8.0, local_v);
+        }
         let offset = teeth.vertices.len() as u32;
         teeth.vertices.extend(part.vertices);
         teeth.normals.extend(part.normals);
@@ -473,26 +654,112 @@ fn ellipsoid(center: Vec3, radii: Vec3, steps: u32, power: f32) -> Surface {
     mesh
 }
 
-fn eye_texture(iris: [f32; 3]) -> Vec<u8> {
-    let mut data = Vec::with_capacity(128 * 128 * 4);
-    for j in 0..128 {
-        for i in 0..128 {
-            let x = (i as f32 + 0.5) / 64.0 - 1.0;
-            let y = (j as f32 + 0.5) / 64.0 - 1.0;
-            let r = x.hypot(y);
-            let iris_weight = 1.0 - smoothstep(0.495, 0.539, r);
-            let fiber = 0.6 + 0.4 * noise(y.atan2(x) * 40.0, r * 8.0, 487);
-            let pupil = smoothstep(0.180, 0.208, r);
-            let limbal = 1.0 - 0.50 * smoothstep(0.36, 0.48, r);
-            for k in 0..3 {
-                let sclera = [174.0, 170.0, 162.0][k] - r * [15.0, 17.0, 20.0][k];
-                let colored = 13.0 + (iris[k] * fiber * limbal - 13.0) * pupil;
-                data.push((sclera + (colored - sclera) * iris_weight) as u8);
-            }
-            data.push(96);
+fn eye_texture(identity: PersonaFaceId, seed: u32) -> Vec<u8> {
+    // Tune melanin/lipochrome per library identity: Dario warm brown, Ellis hazel-green,
+    // Malik deep brown with legible stromal depth under the corneal catchlight.
+    let (inner, outer, light) = match identity {
+        PersonaFaceId::Dario => (Pigment::new(2.7, 1.6), Pigment::new(2.2, 1.2), false),
+        PersonaFaceId::Ellis => (Pigment::new(1.15, 2.0), Pigment::new(0.68, 0.85), true),
+        PersonaFaceId::Malik => (Pigment::new(4.1, 0.7), Pigment::new(3.5, 0.45), false),
+    };
+    let anatomy = EyeAnatomy {
+        pupil_radius: EYE_PUPIL_RADIUS_MM,
+        ..EyeAnatomy::default()
+    };
+    let iris = IrisRecipe {
+        inner,
+        outer,
+        cells: None,
+        collarette: 0.32,
+        fibres: 3400,
+        crypts: if light { 20 } else { 14 },
+        furrows: if light { 4 } else { 6 },
+        freckles: if light { 2 } else { 1 },
+        root_ring: if light { 0.90 } else { 0.72 },
+        arcus: 0.0,
+        relief: 1.0,
+        seed: seed ^ 0x1e5e,
+    };
+    let sclera = ScleraRecipe {
+        age: 30.0,
+        redness: 0.38,
+        vessels: 140,
+        tint: Vec3::ONE,
+        seed: seed ^ 0xa11,
+    };
+    let mut eye = Eye::new(anatomy, &iris, &sclera);
+    // Avoid baking duplicate upper-lid shadow or painted catchlight; `fs_persona_eye`
+    // renders dynamic lid cast shadows, orbital AO, and a studio softbox catchlight.
+    eye.surface = EyeSurface {
+        lid_shadow_top: 1.1,
+        catchlight: None,
+        ..EyeSurface::default()
+    };
+    let layout = UvLayout {
+        centre: [0.5, 0.5],
+        limbus_uv: EYE_LIMBUS_UV,
+        flip_u: false,
+        v_down: true,
+    };
+    eye.bake(&layout, EYE_SIZE, 1.0).albedo
+}
+
+fn teeth_texture() -> TeethMaterial {
+    let mut albedo = Vec::with_capacity((TEETH_WIDTH * TEETH_HEIGHT * 4) as usize);
+    let mut srmf = Vec::with_capacity((TEETH_WIDTH * TEETH_HEIGHT * 4) as usize);
+    for j in 0..TEETH_HEIGHT {
+        let v = (j as f32 + 0.5) / TEETH_HEIGHT as f32;
+        for i in 0..TEETH_WIDTH {
+            let u = (i as f32 + 0.5) / TEETH_WIDTH as f32;
+            let arch_u = u * 8.0;
+            let tooth_idx = arch_u.floor().clamp(0.0, 7.0);
+            let tooth_u = arch_u.fract();
+            // Lateral arch darkening (central incisors brighter, premolars recessed).
+            let arch_shade = 1.0 - 0.14 * ((tooth_idx - 3.5).abs() / 3.5).powf(1.6);
+            // Inter-tooth embrasure crevice AO at the mesial/distal borders.
+            let edge_dist = tooth_u.min(1.0 - tooth_u);
+            let crevice_ao = smoothstep(0.0, 0.18, edge_dist);
+            let gum_scallop = 0.16 + 0.07 * (1.0 - (2.0 * tooth_u - 1.0).powi(2));
+            let is_gum = 1.0 - smoothstep(gum_scallop - 0.035, gum_scallop + 0.04, v);
+            let cervical = 1.0 - smoothstep(gum_scallop, gum_scallop + 0.24, v);
+            let incisal = smoothstep(0.76, 1.0, v);
+            let perikymata = (noise(tooth_u * 14.0 + tooth_idx * 5.0, v * 28.0, 913) - 0.5) * 6.0;
+            let gum_capillary = noise(u * 42.0, v * 16.0, 977);
+            // Base enamel ivory warming at the cervix and subtly cooling/translucent at the edge.
+            let mut r = 216.0 - 10.0 * cervical - 16.0 * incisal + perikymata;
+            let mut g = 205.0 - 20.0 * cervical - 12.0 * incisal + perikymata * 0.9;
+            let mut b = 183.0 - 30.0 * cervical - 2.0 * incisal + perikymata * 0.8;
+            let enamel_ao = (0.48 + 0.52 * crevice_ao) * arch_shade;
+            r *= enamel_ao;
+            g *= enamel_ao;
+            b *= enamel_ao;
+            // Wet pink gingival gumline blend.
+            let gum_r = (168.0 + 20.0 * gum_capillary) * (0.72 + 0.28 * crevice_ao) * arch_shade;
+            let gum_g = (90.0 + 10.0 * gum_capillary) * (0.68 + 0.32 * crevice_ao) * arch_shade;
+            let gum_b = (92.0 + 8.0 * gum_capillary) * (0.68 + 0.32 * crevice_ao) * arch_shade;
+            r = r + (gum_r - r) * is_gum;
+            g = g + (gum_g - g) * is_gum;
+            b = b + (gum_b - b) * is_gum;
+            albedo.extend([
+                r.clamp(0.0, 255.0).round() as u8,
+                g.clamp(0.0, 255.0).round() as u8,
+                b.clamp(0.0, 255.0).round() as u8,
+                255,
+            ]);
+            // Glossy wet saliva film over enamel and slightly softer wet gingiva with crevice AO.
+            let spec = (176.0 - 22.0 * is_gum) * (0.65 + 0.35 * crevice_ao);
+            let rough = 42.0 + 36.0 * is_gum + 28.0 * (1.0 - crevice_ao);
+            let ao = (0.42 + 0.58 * crevice_ao) * (1.0 - 0.14 * is_gum) * 255.0;
+            let flush = 28.0 + 160.0 * is_gum;
+            srmf.extend([
+                spec.clamp(0.0, 255.0).round() as u8,
+                rough.clamp(0.0, 255.0).round() as u8,
+                ao.clamp(0.0, 255.0).round() as u8,
+                flush.clamp(0.0, 255.0).round() as u8,
+            ]);
         }
     }
-    data
+    TeethMaterial { albedo, srmf }
 }
 
 fn optics(face: &PersonaFaceMesh) -> Vec<SkinOpticsVertex> {
@@ -524,19 +791,33 @@ fn groom(face: &PersonaFaceMesh, look: &PortraitLook) -> Vec<HairStrand> {
         let is_brow =
             p.z > 0.104 && (0.016..0.057).contains(&p.x.abs()) && (p.y - brow_y).abs() < 0.0024;
         let lid_y = 1.626 + 0.0038 * (1.0 - ((p.x.abs() - 0.032) / 0.014).powi(2));
+        let lower_lid_y = 1.6172 - 0.0020 * (1.0 - ((p.x.abs() - 0.032) / 0.014).powi(2));
         let is_lash =
-            p.z > 0.117 && (0.018..0.046).contains(&p.x.abs()) && (p.y - lid_y).abs() < 0.00085;
+            p.z > 0.117 && (0.018..0.046).contains(&p.x.abs()) && (p.y - lid_y).abs() < 0.0009;
+        let is_lower_lash = !is_lash
+            && p.z > 0.116
+            && (0.020..0.044).contains(&p.x.abs())
+            && (p.y - lower_lid_y).abs() < 0.00075;
+        let is_baby_hair = !is_scalp
+            && p.z > 0.035
+            && (0.044..0.078).contains(&p.x.abs())
+            && p.y > line - 0.014
+            && p.y <= line;
         let beard_mask = falloff(p.x, p.y - 1.533, 0.064, 0.018)
             * (1.0 - falloff(p.x, p.y - 1.555, 0.030, 0.014));
         let is_stubble = look.seed == 748 && p.z > 0.103 && p.y < 1.557 && beard_mask > 0.19;
-        if !is_scalp && !is_brow && !is_lash && !is_stubble {
+        if !is_scalp && !is_brow && !is_lash && !is_lower_lash && !is_baby_hair && !is_stubble {
             continue;
         }
         let area = ((base[b] - base[a]).cross(base[c] - base[a])).length() * 0.5;
         let density = if is_lash {
-            910_000.0
+            1_050_000.0
+        } else if is_lower_lash {
+            420_000.0
         } else if is_brow {
-            780_000.0
+            840_000.0
+        } else if is_baby_hair {
+            165_000.0
         } else if is_stubble {
             115_000.0 * beard_mask * look.beard
         } else {
@@ -553,10 +834,14 @@ fn groom(face: &PersonaFaceMesh, look: &PortraitLook) -> Vec<HairStrand> {
             let lock = noise(p.x * 95.0, p.z * 112.0, look.seed);
             let flow = if is_lash {
                 Vec3::new(p.x.signum() * 0.25, -0.35, 0.85)
+            } else if is_lower_lash {
+                Vec3::new(p.x.signum() * 0.22, -0.62, 0.76)
             } else if is_stubble {
                 Vec3::NEG_Y
             } else if is_brow {
                 Vec3::new(p.x.signum(), 0.36 - p.x.abs() * 7.0, 0.04)
+            } else if is_baby_hair {
+                Vec3::new(p.x.signum() * 0.45, -0.45, -0.77)
             } else {
                 match look.seed {
                     748 => Vec3::new(0.28 + random * 0.55, 0.15, -0.70),
@@ -569,15 +854,21 @@ fn groom(face: &PersonaFaceMesh, look: &PortraitLook) -> Vec<HairStrand> {
             let bitangent = normal.cross(tangent);
             let cut = smoothstep(line, line + 0.05, p.y);
             let length = if is_lash {
-                0.0018 + 0.00065 * random
+                0.0020 + 0.00075 * random
+            } else if is_lower_lash {
+                0.0012 + 0.00045 * random
+            } else if is_baby_hair {
+                0.0028 + 0.0022 * random
             } else if is_stubble {
                 (0.00075 + 0.0013 * random) * look.beard
             } else if is_brow {
-                0.0038 + 0.0017 * random
+                0.0040 + 0.0018 * random
             } else {
                 look.hair_length * (0.17 + 0.83 * cut) * (0.70 + 0.30 * random + 0.27 * lock)
             };
-            let width = if is_lash || is_stubble {
+            let width = if is_lower_lash || is_baby_hair {
+                0.000018
+            } else if is_lash || is_stubble {
                 0.000025
             } else if is_brow {
                 0.000032
@@ -608,6 +899,13 @@ fn groom(face: &PersonaFaceMesh, look: &PortraitLook) -> Vec<HairStrand> {
                         + bitangent * (length * (curl * (t * 4.9).sin() + wave))
                 })
                 .collect();
+            let tint = if is_baby_hair {
+                look.hair * (0.95 + 0.45 * random)
+            } else if is_lash || is_lower_lash {
+                look.hair * (0.52 + 0.28 * random)
+            } else {
+                look.hair * (0.75 + 0.55 * random)
+            };
             strands.push(HairStrand {
                 root_pos: root,
                 root_normal: normal,
@@ -621,7 +919,7 @@ fn groom(face: &PersonaFaceMesh, look: &PortraitLook) -> Vec<HairStrand> {
                     width * 0.41,
                     width * 0.20,
                 ],
-                tint: look.hair * (0.75 + 0.55 * random),
+                tint,
             });
         }
     }
@@ -659,4 +957,119 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 
 fn falloff(x: f32, y: f32, sx: f32, sy: f32) -> f32 {
     (-(x / sx).powi(2) - (y / sy).powi(2)).exp()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_persona::face_library::PersonaFacePose;
+
+    #[test]
+    fn portrait_textures_and_teeth_have_expected_resolutions_and_ranges() {
+        let teeth = teeth_material();
+        assert_eq!(teeth.albedo.len(), (TEETH_WIDTH * TEETH_HEIGHT * 4) as usize);
+        assert_eq!(teeth.srmf.len(), (TEETH_WIDTH * TEETH_HEIGHT * 4) as usize);
+        // Top row (gumline) must be noticeably redder than mid-tooth enamel.
+        let px = |row: u32, col: u32| -> &[u8] {
+            let i = ((row * TEETH_WIDTH + col) * 4) as usize;
+            &teeth.albedo[i..i + 4]
+        };
+        let gum = px(2, 16);
+        let enamel = px(32, 16);
+        assert!(
+            i32::from(gum[0]) - i32::from(gum[1]) > i32::from(enamel[0]) - i32::from(enamel[1]) + 25,
+            "gumline {gum:?} must be pinker than enamel {enamel:?}"
+        );
+        // Inter-tooth border must carry darker crevice AO than tooth center.
+        let border_ao = teeth.srmf[((32 * TEETH_WIDTH) * 4 + 2) as usize];
+        let center_ao = teeth.srmf[((32 * TEETH_WIDTH + 16) * 4 + 2) as usize];
+        assert!(border_ao < center_ao, "border AO {border_ao} < center AO {center_ao}");
+
+        let look = PortraitLook::new(PersonaFaceId::Ellis);
+        let mat = library_material(PersonaFaceId::Ellis, &look);
+        assert_eq!(mat.albedo.len(), (MAP_SIZE * MAP_SIZE * 4) as usize);
+        assert_eq!(mat.fuzz.len(), (MAP_SIZE * MAP_SIZE * 4) as usize);
+        assert_eq!(mat.mean_free_path.len(), (MAP_SIZE * MAP_SIZE * 4) as usize);
+        assert_eq!(mat.eye_albedo.len(), (EYE_SIZE * EYE_SIZE * 4) as usize);
+        // Center of eye texture must be dark pupil aperture; iris ring must vary across stroma fibres.
+        let eye_px = |x: u32, y: u32| -> &[u8] {
+            let i = ((y * EYE_SIZE + x) * 4) as usize;
+            &mat.eye_albedo[i..i + 4]
+        };
+        let pupil = eye_px(EYE_SIZE / 2, EYE_SIZE / 2);
+        assert!(pupil[0] < 30 && pupil[1] < 30 && pupil[2] < 30, "pupil {pupil:?}");
+        let mut iris_min = 255u8;
+        let mut iris_max = 0u8;
+        for deg in 0..36 {
+            let a = (deg as f32) * std::f32::consts::TAU / 36.0;
+            let x = (EYE_SIZE as f32 * (0.5 + 0.14 * a.cos())) as u32;
+            let y = (EYE_SIZE as f32 * (0.5 + 0.14 * a.sin())) as u32;
+            let g = eye_px(x, y)[1];
+            iris_min = iris_min.min(g);
+            iris_max = iris_max.max(g);
+        }
+        assert!(
+            iris_max.saturating_sub(iris_min) >= 8,
+            "grown iris stroma must show angular fibre variation ({iris_min}..{iris_max})"
+        );
+
+        let face = PersonaFaceMesh::evaluate(PersonaFaceId::Ellis, &PersonaFacePose::Neutral.weights());
+        let strands = groom(&face, &look);
+        assert!(!strands.is_empty());
+        assert_eq!(PortraitLookdevPreset::StudioNeutral.lighting_override(), None);
+        for preset in [
+            PortraitLookdevPreset::RembrandtWarm,
+            PortraitLookdevPreset::RimDrama,
+            PortraitLookdevPreset::DaylightSoft,
+        ] {
+            assert!(preset.lighting_override().is_some());
+        }
+    }
+
+    #[test]
+    fn capture_portraits_when_env_set() {
+        let Some(out_dir) = std::env::var_os("FP_AMOK_PORTRAIT_OUT") else {
+            return;
+        };
+        let out_dir = std::path::PathBuf::from(out_dir);
+        std::fs::create_dir_all(&out_dir).expect("create portrait output directory");
+        let prefix =
+            std::env::var("FP_AMOK_PORTRAIT_PREFIX").unwrap_or_else(|_| "before".to_string());
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        assert!(
+            gpu.device().is_some() || !cfg!(target_os = "macos"),
+            "macOS Metal device must be available for portrait capture"
+        );
+        if gpu.device().is_none() {
+            return;
+        }
+        let pose = PersonaFacePose::Neutral;
+        let weights = pose.weights();
+        for id in PersonaFaceId::ALL {
+            let rgba = render_library_face(&gpu, id, &weights, &id.complexion(), 512, 512)
+                .expect("render_library_face succeeds");
+            let img = image::RgbaImage::from_raw(512, 512, rgba)
+                .expect("valid 512x512 RGBA portrait buffer");
+            let path = out_dir.join(format!("{prefix}_{}.png", id.name().to_lowercase()));
+            img.save(&path).expect("save portrait PNG");
+            println!("Saved {}", path.display());
+        }
+        if prefix == "after" {
+            let rgba = render_library_face_with_lookdev(
+                &gpu,
+                PersonaFaceId::Ellis,
+                &weights,
+                &PersonaFaceId::Ellis.complexion(),
+                512,
+                512,
+                PortraitLookdevPreset::RembrandtWarm,
+            )
+            .expect("render_library_face_with_lookdev succeeds");
+            let img = image::RgbaImage::from_raw(512, 512, rgba)
+                .expect("valid 512x512 RGBA portrait buffer");
+            let path = out_dir.join("after_ellis_rembrandt.png");
+            img.save(&path).expect("save rembrandt portrait PNG");
+            println!("Saved {}", path.display());
+        }
+    }
 }

@@ -1785,6 +1785,7 @@ struct PersonaSkinMicroUniforms {
 @group(1) @binding(0) var t_skin_irradiance: texture_2d<f32>;
 @group(1) @binding(1) var t_skin_depth_optics: texture_2d<f32>;
 @group(1) @binding(2) var s_skin_linear: sampler;
+@group(1) @binding(3) var t_skin_specular: texture_2d<f32>;
 
 struct SkinMicroVertexIn {
     @builtin(vertex_index) vid: u32,
@@ -2130,29 +2131,103 @@ fn vs_persona_sss_quad(@builtin(vertex_index) vid: u32) -> SssQuadOut {
     return out;
 }
 
+fn pack_oct_normal(n: vec3<f32>) -> vec2<f32> {
+    let denom = max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    var p = n.xy / denom;
+    if (n.z < 0.0) {
+        p = (vec2<f32>(1.0) - abs(p.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0));
+    }
+    return p;
+}
+
+fn unpack_oct_normal(e: vec2<f32>) -> vec3<f32> {
+    var v = vec3<f32>(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    if (v.z < 0.0) {
+        let t = max(-v.z, 0.0);
+        v.x = v.x + select(t, -t, v.x >= 0.0);
+        v.y = v.y + select(t, -t, v.y >= 0.0);
+    }
+    let l2 = dot(v, v);
+    if (l2 > 1e-8) {
+        return v * inverseSqrt(l2);
+    }
+    return vec3<f32>(0.0, 0.0, 1.0);
+}
+
+fn unpack_depth_optics_normal(optics: vec4<f32>) -> vec3<f32> {
+    return unpack_oct_normal(optics.zw);
+}
+
 @fragment
 fn fs_persona_sss_separable(in: SssQuadOut) -> @location(0) vec4<f32> {
-    let center = textureSampleLevel(t_skin_irradiance, s_skin_linear, in.uv, 0.0);
-    let depth_optics = textureSampleLevel(t_skin_depth_optics, s_skin_linear, in.uv, 0.0);
-    let scatter_scale = clamp(u_skin.pigment_scatter.z * 0.5, 0.0, 4.0) * depth_optics.g;
-    let step_uv = u_frame.inv_viewport_blur_dir.xy * u_frame.inv_viewport_blur_dir.zw * scatter_scale;
+    let dims = textureDimensions(t_skin_irradiance);
+    let max_coord = vec2<i32>(i32(dims.x) - 1, i32(dims.y) - 1);
+    let center_px = clamp(vec2<i32>(in.clip_pos.xy), vec2<i32>(0, 0), max_coord);
+
+    let center = textureLoad(t_skin_irradiance, center_px, 0);
+    let is_vert_pass = u_frame.inv_viewport_blur_dir.w > 0.5;
+    let spec = select(
+        vec3<f32>(0.0),
+        textureLoad(t_skin_specular, center_px, 0).rgb,
+        is_vert_pass,
+    );
+    let center_optics = textureLoad(t_skin_depth_optics, center_px, 0);
+    if (center_optics.g <= 0.001 || center_optics.r <= 0.0001) {
+        return vec4<f32>(center.rgb + spec, center.a);
+    }
+
+    let center_z = center_optics.r;
+    let center_n = unpack_depth_optics_normal(center_optics);
+    let dist_scale = clamp(0.65 / max(center_z, 0.12), 0.25, 2.5);
+    let scatter_scale = clamp(u_skin.pigment_scatter.z * 0.5, 0.0, 4.0)
+        * center_optics.g
+        * dist_scale;
+    let blur_dir = u_frame.inv_viewport_blur_dir.zw;
+    // Reject cross-edge bleeding across >= 8-12 mm geometric discontinuities (5 cm -> ~1.2e-4).
+    let depth_sharpness = 180.0;
 
     var accum = center.rgb * u_skin.separable_sss_weights[0].rgb;
     var weight_sum = u_skin.separable_sss_weights[0].rgb;
 
-    var offsets = array<f32, 5>(0.45, 1.15, 2.0, 3.1, 4.5);
+    var offsets = array<f32, 5>(0.75, 1.5, 2.5, 3.75, 5.25);
     for (var k: u32 = 1u; k < 6u; k = k + 1u) {
         let w = u_skin.separable_sss_weights[k].rgb;
-        let off = step_uv * offsets[k - 1u];
-        let s_pos = textureSampleLevel(t_skin_irradiance, s_skin_linear, clamp(in.uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
-        let s_neg = textureSampleLevel(t_skin_irradiance, s_skin_linear, clamp(in.uv - off, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
-        accum = accum + (s_pos + s_neg) * 0.5 * w;
-        weight_sum = weight_sum + w;
+        let off_f = blur_dir * (offsets[k - 1u] * scatter_scale);
+        let step_px = vec2<i32>(round(off_f));
+        if (step_px.x == 0 && step_px.y == 0) {
+            continue;
+        }
+
+        let pos_px = center_px + step_px;
+        if (pos_px.x >= 0 && pos_px.y >= 0 && pos_px.x <= max_coord.x && pos_px.y <= max_coord.y) {
+            let pos_optics = textureLoad(t_skin_depth_optics, pos_px, 0);
+            let pos_mask = step(0.001, pos_optics.g) * step(0.0001, pos_optics.r);
+            let pos_dz = exp(-abs(pos_optics.r - center_z) * depth_sharpness);
+            let pos_n = unpack_depth_optics_normal(pos_optics);
+            let pos_ndot = max(dot(pos_n, center_n), 0.0);
+            let w_pos = w * (0.5 * pos_mask * pos_dz * pos_ndot * pos_ndot);
+            let s_pos = textureLoad(t_skin_irradiance, pos_px, 0).rgb;
+            accum = accum + s_pos * w_pos;
+            weight_sum = weight_sum + w_pos;
+        }
+
+        let neg_px = center_px - step_px;
+        if (neg_px.x >= 0 && neg_px.y >= 0 && neg_px.x <= max_coord.x && neg_px.y <= max_coord.y) {
+            let neg_optics = textureLoad(t_skin_depth_optics, neg_px, 0);
+            let neg_mask = step(0.001, neg_optics.g) * step(0.0001, neg_optics.r);
+            let neg_dz = exp(-abs(neg_optics.r - center_z) * depth_sharpness);
+            let neg_n = unpack_depth_optics_normal(neg_optics);
+            let neg_ndot = max(dot(neg_n, center_n), 0.0);
+            let w_neg = w * (0.5 * neg_mask * neg_dz * neg_ndot * neg_ndot);
+            let s_neg = textureLoad(t_skin_irradiance, neg_px, 0).rgb;
+            accum = accum + s_neg * w_neg;
+            weight_sum = weight_sum + w_neg;
+        }
     }
 
     let diffused = accum / max(weight_sum, vec3<f32>(1e-4));
     let blended = mix(center.rgb, diffused, clamp(u_frame.light_color_sss_scale.w, 0.0, 1.0));
-    return vec4<f32>(blended, center.a);
+    return vec4<f32>(blended + spec, center.a);
 }
 "#;
 
@@ -2476,6 +2551,12 @@ mod tests {
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("u_skin.separable_sss_weights[3].w"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("u_skin.separable_sss_weights[4].w"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("u_skin.separable_sss_weights[5].w"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn pack_oct_normal"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn unpack_oct_normal"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("var t_skin_specular: texture_2d<f32>"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("textureLoad(t_skin_depth_optics"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("let depth_sharpness = 180.0;"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("let is_vert_pass = u_frame.inv_viewport_blur_dir.w > 0.5;"));
         assert!(PERSONA_KAN_FASCIA_WGSL.contains("@compute @workgroup_size(64)"));
         assert!(PERSONA_KAN_FASCIA_WGSL.contains("fn eval_chebyshev_deg4_clenshaw"));
         assert!(PERSONA_KAN_FASCIA_WGSL.contains("fn cs_kan_fascia_eval"));

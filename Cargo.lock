@@ -2743,6 +2743,7 @@ dependencies = [
  "egui-wgpu",
  "foreplay-anatomy",
  "foreplay-core",
+ "foreplay-eyes",
  "foreplay-ir",
  "foreplay-persona",
  "foreplay-platform",
