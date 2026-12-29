@@ -366,17 +366,33 @@ impl Hero {
         self.person.as_ref()?.wrinkles()
     }
 
+    /// Only wait for the fitted body at launch. Wardrobe streaming continues
+    /// independently and later character switches remain asynchronous.
+    pub(crate) fn finish_startup_body(&mut self) -> bool {
+        if let Some(rx) = self.person_rx.take() {
+            match rx.recv() {
+                Ok((body, sk)) => self.install_person(body, sk),
+                Err(_) => eprintln!("[launch] Genny body unavailable, keeping the original hero"),
+            }
+        }
+        self.person.is_some()
+    }
+
+    fn install_person(&mut self, body: person::PersonBody, sk: rig::Skeleton) {
+        self.ch = Arc::new(Character { sk, mesh: Default::default() });
+        self.person = Some(body);
+        self.body_model = None;
+        self.person_rx = None;
+        // The motion has to be fitted to the new legs.
+        self.anim.swimming = None;
+        self.anim.fight = fight::Fight::new(&self.ch.sk);
+        self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
+    }
+
     /// Bodies and motions that finished building move in.
     fn move_in(&mut self) {
         if let Some((body, sk)) = self.person_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.ch = Arc::new(Character { sk, mesh: Default::default() });
-            self.person = Some(body);
-            self.body_model = None;
-            self.person_rx = None;
-            // The motion has to be fitted to the new legs.
-            self.anim.swimming = None;
-            self.anim.fight = fight::Fight::new(&self.ch.sk);
-            self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
+            self.install_person(body, sk);
         }
         if let Some(p) = &mut self.person
             && !p.body.keeps_on
