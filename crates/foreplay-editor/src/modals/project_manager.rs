@@ -244,3 +244,29 @@ fn show_import_tscn(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         app.active_modal = None;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_scene_templates_open_separate_tabs_without_creating_games() {
+        let mut app = ForeplayEditorApp::new("ProjectManager");
+        assert_eq!(
+            app.project_manager_state.selected_template,
+            ProjectTemplate::Sandbox
+        );
+        for (template, nodes) in [
+            (ProjectTemplate::Platformer2D, 2),
+            (ProjectTemplate::UiMenu, 2),
+            (ProjectTemplate::SkatePark3D, 9),
+            (ProjectTemplate::Empty, 0),
+        ] {
+            let count = app.open_scenes.len();
+            app.create_new_project_scene("Scene", template);
+            assert_eq!(app.open_scenes.len(), count + 1);
+            assert_eq!(app.session.tree.active_scene.nodes.len(), nodes);
+            assert!(app.project_manager_state.game_path().is_none());
+        }
+    }
+}
