@@ -11,6 +11,13 @@ scene is ready. The timing probe includes this hidden interval. If the first
 drawable needs a retry, the simulation clock, input and pose stay untouched
 until the window can present.
 
+On macOS a long cook with only a hidden window can put every worker
+in App Nap. After 600 ms a separate native progress window shows the
+current preparation stage and elapsed time. Its close button cancels
+startup. The game keeps its own surface and input. A user-initiated
+activity allows normal system sleep and ends on the first game present
+or when the launch exits. The progress window never counts as a frame.
+
 1. Resolve the graphics and plugin choices. Start the selected player's
    full Genny fitting and the original material arrays while building land.
    An explicit project without `persona-people` skips the fitting.

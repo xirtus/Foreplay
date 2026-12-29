@@ -294,28 +294,42 @@ struct Gpu<R = Renderer> {
 #[cfg(not(target_os = "hermit"))]
 type WindowDevice = (wgpu::Device, wgpu::Queue, wgpu::TextureFormat);
 
+/// Per-launch state shared between the event loop and the cook.
+/// Jobs in other windows and offscreen sessions never share this status.
+#[derive(Default)]
+pub(crate) struct WindowProgress {
+    pub(crate) stopped: std::sync::atomic::AtomicBool,
+    phase: std::sync::Mutex<&'static str>,
+}
+
+impl WindowProgress {
+    pub(crate) fn stage(&self, message: &'static str) {
+        *self.phase.lock().unwrap_or_else(|e| e.into_inner()) = message;
+    }
+}
+
 /// Own both sides of the startup lifetime. On a failed adapter request or
 /// early quit, release the waiting cook and join it before returning to the
 /// host. Leaving it detached can keep an entire island and device resident.
 #[cfg(not(target_os = "hermit"))]
 struct WindowCook<T> {
     device: Option<std::sync::mpsc::SyncSender<WindowDevice>>,
-    stopped: Arc<std::sync::atomic::AtomicBool>,
+    progress: Arc<WindowProgress>,
     worker: Option<std::thread::JoinHandle<T>>,
 }
 
 #[cfg(not(target_os = "hermit"))]
 impl<T> WindowCook<T> {
     fn start(
-        open: impl FnOnce(std::sync::mpsc::Receiver<WindowDevice>, &std::sync::atomic::AtomicBool) -> T + Send + 'static,
+        open: impl FnOnce(std::sync::mpsc::Receiver<WindowDevice>, &WindowProgress) -> T + Send + 'static,
     ) -> Result<Self, String>
     where T: Send + 'static {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flag = stopped.clone();
+        let progress = Arc::new(WindowProgress::default());
+        let flag = progress.clone();
         let worker = std::thread::Builder::new().name("island-start".into()).stack_size(16 << 20)
             .spawn(move || open(rx, &flag)).map_err(|e| format!("game startup: {e}"))?;
-        Ok(Self { device: Some(tx), stopped, worker: Some(worker) })
+        Ok(Self { device: Some(tx), progress, worker: Some(worker) })
     }
 
     fn is_finished(&self) -> bool {
@@ -331,7 +345,7 @@ impl<T> WindowCook<T> {
 impl<T> Drop for WindowCook<T> {
     fn drop(&mut self) {
         if let Some(worker) = self.worker.take() {
-            self.stopped.store(true, std::sync::atomic::Ordering::Release);
+            self.progress.stopped.store(true, std::sync::atomic::Ordering::Release);
             drop(self.device.take());
             let _ = worker.join();
         }
@@ -347,10 +361,15 @@ enum Opening<G> {
 #[cfg(not(target_os = "hermit"))]
 type OpenGame<G> = Box<dyn FnOnce(wgpu::Device, wgpu::Queue, wgpu::TextureFormat) -> Result<Opening<G>, String>>;
 
+#[cfg(target_os = "macos")]
+mod launch_macos;
+
 #[cfg(not(target_os = "hermit"))]
 struct LiveApp<G: Game> {
     open: Option<OpenGame<G>>,
     opening: Option<Gpu<Opening<G>>>,
+    #[cfg(target_os = "macos")]
+    launch: Option<launch_macos::Launch>,
     game: Option<G>,
     probe: bool,
     cfg: WindowConfig,
@@ -439,6 +458,8 @@ impl<G: Game> LiveApp<G> {
         g.renderer.render_play(&frame, &mut overlays, &PlayTarget { view: &view, format: g.view_format, width: g.config.width, height: g.config.height, render_scale: scale });
         g.window.pre_present_notify();
         g.renderer.queue.present(tex);
+        #[cfg(target_os = "macos")]
+        drop(self.launch.take());
         // Optional native startup benchmark. Do not capture the pointer or
         // include steady-state frames, and synchronize only for this probe.
         if self.probe {
@@ -521,12 +542,24 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
         }
     }
 
-    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // The auxiliary launch window can send resize/focus/close events
+        // after the game window has taken over. Never route them to play.
+        if self.gpu.as_ref().is_some_and(|g| g.window.id() != id) {
+            return;
+        }
         if self.gpu.is_none() && !matches!(event, WindowEvent::CloseRequested) {
             return;
         }
         match event {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => {
+                if let Some(g) = &self.opening && let Opening::Worker(job) = &g.renderer {
+                    job.progress.stopped.store(true, std::sync::atomic::Ordering::Release);
+                }
+                #[cfg(target_os = "macos")]
+                drop(self.launch.take());
+                el.exit();
+            }
             WindowEvent::Resized(s) => {
                 if let Some(g) = &mut self.gpu {
                     g.config.width = s.width.max(1);
@@ -576,8 +609,13 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if el.exiting() { return; }
         if let Some(g) = &self.opening {
             if let Opening::Worker(job) = &g.renderer && !job.is_finished() {
+                #[cfg(target_os = "macos")]
+                if let Some(launch) = &mut self.launch {
+                    launch.update(el, &self.cfg.title, &job.progress);
+                }
                 // Keep the native event loop responsive. No frame ticks or
                 // busy polling while the worker is cooking the full scene.
                 el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + std::time::Duration::from_millis(20)));
@@ -663,7 +701,7 @@ pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConf
 #[cfg(not(target_os = "hermit"))]
 pub(crate) fn run_window_with<G: Game + Send + 'static>(
     cfg: WindowConfig,
-    open: impl FnOnce(std::sync::mpsc::Receiver<WindowDevice>, &std::sync::atomic::AtomicBool) -> Result<(Renderer, G), String> + Send + 'static,
+    open: impl FnOnce(std::sync::mpsc::Receiver<WindowDevice>, &WindowProgress) -> Result<(Renderer, G), String> + Send + 'static,
 ) -> Result<(), String> {
     crate::gpu_skin::enable_from_env();
     let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
@@ -686,7 +724,13 @@ fn open_window<G: Game + 'static>(
     let mut input = InputState::new();
     input.panel = SettingsPanel::new(cfg.graphics, cfg.graphics_file.clone());
     let probe = std::env::var("FP_STARTUP_PROBE").is_ok_and(|s| s == "1");
-    let mut app = LiveApp { open: Some(Box::new(open)), opening: None, game: None, probe, cfg, gpu: None, input, grabbed: false, acc: 0.0, t: 0.0, last: None, dynres, fps_ema: 60.0, title_timer: 0.0, error: None };
+    let mut app = LiveApp {
+        open: Some(Box::new(open)), opening: None, game: None,
+        #[cfg(target_os = "macos")]
+        launch: Some(launch_macos::Launch::begin()),
+        probe, cfg, gpu: None, input, grabbed: false, acc: 0.0, t: 0.0,
+        last: None, dynres, fps_ema: 60.0, title_timer: 0.0, error: None,
+    };
     el.run_app(&mut app).map_err(|e| format!("event loop: {e}"))?;
     match app.error {
         Some(e) => Err(e),
@@ -1041,11 +1085,28 @@ mod tests {
 
     #[cfg(not(target_os = "hermit"))]
     #[test]
+    fn launch_progress_is_local_and_finishing_does_not_cancel() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let job = WindowCook::start(move |_, progress| {
+            progress.stage("Building the island");
+            tx.send(()).unwrap();
+        }).unwrap();
+        let state = job.progress.clone();
+        rx.recv().unwrap();
+        let other = WindowProgress::default();
+        other.stage("Finishing graphics");
+        assert_eq!(*state.phase.lock().unwrap(), "Building the island");
+        job.join().unwrap();
+        assert!(!state.stopped.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    #[cfg(not(target_os = "hermit"))]
+    #[test]
     fn closing_during_adapter_selection_stops_and_joins_the_cook() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let job = WindowCook::start(move |device, stopped| {
+        let job = WindowCook::start(move |device, progress| {
             assert!(device.recv().is_err());
-            tx.send(stopped.load(std::sync::atomic::Ordering::Acquire)).unwrap();
+            tx.send(progress.stopped.load(std::sync::atomic::Ordering::Acquire)).unwrap();
         }).unwrap();
         drop(job);
         // try_recv also verifies that returning to the host waits for cleanup.

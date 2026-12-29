@@ -14,7 +14,7 @@ pub(crate) struct SurfaceStart<'a> {
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
     pub(super) view: wgpu::TextureFormat,
-    pub(super) stopped: &'a std::sync::atomic::AtomicBool,
+    pub(super) progress: &'a crate::play::app::WindowProgress,
 }
 
 pub(crate) struct IslandStart {
@@ -73,18 +73,24 @@ impl IslandStart {
         } = self;
         // Both scripted and embedded sessions draw the HUD into OUT.
         // Offscreen scene-only renderers can still omit a target entirely.
-        let (view, stopped) = surface
+        let (view, progress) = surface
             .as_ref()
-            .map(|s| (s.view, Some(s.stopped)))
+            .map(|s| (s.view, Some(s.progress)))
             .unwrap_or((crate::render::OUT, None));
         let active = || {
-            if stopped.is_some_and(|s| s.load(std::sync::atomic::Ordering::Acquire)) {
+            if progress.is_some_and(|s| s.stopped.load(std::sync::atomic::Ordering::Acquire)) {
                 Err(String::from("window closed during startup"))
             } else {
                 Ok(())
             }
         };
+        let stage = |message| {
+            if let Some(p) = progress {
+                p.stage(message);
+            }
+        };
         active()?;
+        stage("Building the island");
         let (device, queue) = match surface {
             Some(s) => (s.device, s.queue),
             None => Renderer::offscreen_device()?,
@@ -119,6 +125,7 @@ impl IslandStart {
         let scene = Arc::new(scene);
         let scene_ms = began.elapsed().as_secs_f64() * 1000.;
         active()?;
+        stage("Preparing the scene");
         let (game, (renderer, renderer_ms)) = std::thread::scope(|s| {
             let ground = &scene.layout;
             let (overlay_device, overlay_queue) = (device.clone(), queue.clone());
@@ -142,8 +149,10 @@ impl IslandStart {
             let hero = hero.map(|job| job.finish(active)).transpose()?;
             active()?;
             // Build gameplay and its colliders alongside the upload.
+            stage("Setting up gameplay");
             let mut game = island_game_with_hero(scene.clone(), o, hero);
             active()?;
+            stage("Finishing graphics");
             Renderer::prepare_overlays_on(&overlay_device, &overlay_queue, &mut game.overlays());
             Ok::<_, String>((game, gpu.join().map_err(|_| "island GPU upload failed")??))
         })?;

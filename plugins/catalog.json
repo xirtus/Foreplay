@@ -3140,6 +3140,7 @@
     "crate": "foreplay-showcase",
     "paths": [
       "crates/foreplay-showcase/src/play/app.rs",
+      "crates/foreplay-showcase/src/play/app/launch_macos.rs",
       "crates/foreplay-showcase/src/play/game.rs",
       "crates/foreplay-showcase/src/play/hud.rs",
       "crates/foreplay-showcase/src/play/mod.rs",
