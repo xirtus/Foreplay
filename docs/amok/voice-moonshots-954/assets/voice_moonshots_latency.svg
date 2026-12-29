@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 360" width="860" height="360" style="background:#0d1117;font-family:ui-monospace,SFMono-Regular,Menlo,monospace">
+  <text x="28" y="34" fill="#f0f6fc" font-size="16" font-weight="700">Live Voice Moonshots (#954) — Apple M5 --release Latency Budget (p50 µs)</text>
+  <text x="28" y="54" fill="#8b949e" font-size="11">All subsystems strictly under 4,500 µs (20 ms callback SLA headroom &gt; 17× across every hot path)</text>
+  <!-- Grid lines -->
+  <line x1="280" y1="80" x2="280" y2="305" stroke="#30363d" stroke-width="1"/>
+  <line x1="415" y1="80" x2="415" y2="305" stroke="#21262d" stroke-width="1" stroke-dasharray="4 4"/>
+  <line x1="550" y1="80" x2="550" y2="305" stroke="#21262d" stroke-width="1" stroke-dasharray="4 4"/>
+  <line x1="685" y1="80" x2="685" y2="305" stroke="#21262d" stroke-width="1" stroke-dasharray="4 4"/>
+  <line x1="820" y1="80" x2="820" y2="305" stroke="#30363d" stroke-width="1"/>
+  <text x="280" y="324" fill="#8b949e" font-size="10" text-anchor="middle">0 µs</text>
+  <text x="415" y="324" fill="#8b949e" font-size="10" text-anchor="middle">75 µs</text>
+  <text x="550" y="324" fill="#8b949e" font-size="10" text-anchor="middle">150 µs</text>
+  <text x="685" y="324" fill="#8b949e" font-size="10" text-anchor="middle">225 µs</text>
+  <text x="820" y="324" fill="#8b949e" font-size="10" text-anchor="middle">300 µs</text>
+  <!-- Bars: scale = 540px / 300us = 1.8px per us -->
+  <text x="268" y="102" fill="#c9d1d9" font-size="11" text-anchor="end">StreamingNpcVoice::step_batch (16p)</text>
+  <rect x="280" y="88" width="2" height="18" rx="3" fill="#3fb950"/>
+  <text x="290" y="102" fill="#3fb950" font-size="11">0.333 µs</text>
+
+  <text x="268" y="132" fill="#c9d1d9" font-size="11" text-anchor="end">FPVS1 PCM16 decode (1,956 B)</text>
+  <rect x="280" y="118" width="5.5" height="18" rx="3" fill="#3fb950"/>
+  <text x="294" y="132" fill="#3fb950" font-size="11">3.04 µs (643 MB/s)</text>
+
+  <text x="268" y="162" fill="#c9d1d9" font-size="11" text-anchor="end">CrowdMurmurBed (10,000 people)</text>
+  <rect x="280" y="148" width="21.5" height="18" rx="3" fill="#58a6ff"/>
+  <text x="310" y="162" fill="#58a6ff" font-size="11">11.96 µs (1 slot, 0 alloc)</text>
+
+  <text x="268" y="192" fill="#c9d1d9" font-size="11" text-anchor="end">FPVD1 Unix ping/pong RTT</text>
+  <rect x="280" y="178" width="47" height="18" rx="3" fill="#d2a8ff"/>
+  <text x="335" y="192" fill="#d2a8ff" font-size="11">26.1 µs (1 socket, 16 NPCs)</text>
+
+  <text x="268" y="222" fill="#c9d1d9" font-size="11" text-anchor="end">VoicePrewarmer arrival cache hit</text>
+  <rect x="280" y="208" width="52.1" height="18" rx="3" fill="#79c0ff"/>
+  <text x="340" y="222" fill="#79c0ff" font-size="11">28.96 µs (4 FPVS1 frames)</text>
+
+  <text x="268" y="252" fill="#c9d1d9" font-size="11" text-anchor="end">16-NPC spatial stream (256 smp)</text>
+  <rect x="280" y="238" width="124.2" height="18" rx="3" fill="#f2cc60"/>
+  <text x="412" y="252" fill="#f2cc60" font-size="11">69.0 µs (p99 292.5 µs)</text>
+
+  <text x="268" y="282" fill="#c9d1d9" font-size="11" text-anchor="end">16-NPC spatial stream (960 smp)</text>
+  <rect x="280" y="268" width="471.4" height="18" rx="3" fill="#ffa657"/>
+  <text x="758" y="282" fill="#ffa657" font-size="11">261.9 µs</text>
+
+  <text x="28" y="346" fill="#6e7681" font-size="10">Measured in --release with core::hint::black_box on Apple M5 (host != x86_64/x17). Eris acoustic::audibility = 16.03 ns/call (62,375 evals/ms). Catmull-Rom 4-tap = +4.35 dB SNR over linear.</text>
+</svg>

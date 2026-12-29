@@ -1436,6 +1436,7 @@ impl World {
                 continue;
             }
             let sc = base - pl.pos.distance(at) / 1500.0;
+            debug_assert!(pl.pos.is_finite() && at.is_finite());
             let take = match best {
                 None => true,
                 Some((bs, bp)) => !matches!(

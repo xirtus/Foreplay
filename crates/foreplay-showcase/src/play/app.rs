@@ -414,7 +414,7 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
             };
             surface.configure(&device, &config);
             let t = Instant::now();
-            let renderer = Renderer::try_with_device(device, queue, &self.scene)?;
+            let renderer = Renderer::try_with_device(device, queue, &self.scene, self.input.panel.settings)?;
             eprintln!("[play] renderer ready {:?}", t.elapsed());
             Ok(Gpu { window, surface, config, view_format, renderer })
         })();
@@ -782,6 +782,10 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
             let [m, sh, ne] = renderer.last_tris;
             eprintln!("[play] gpu {g} tris main={m} shadow={sh} near={ne}");
         }
+        eprintln!("{}", serde_json::json!({
+            "schema": "foreplay.player.shot/1", "name": name, "t": t,
+            "graphics": renderer.graphics(), "frame_ms": ms, "triangles": renderer.last_tris,
+        }));
         out.push(ShotReport { name: name.to_string(), path, t, frame_ms: ms });
         Ok(())
     };

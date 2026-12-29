@@ -813,45 +813,110 @@ impl StreamingNpcVoice {
     /// Zero heap allocations.
     #[must_use]
     pub fn step(&mut self, dt_s: f32) -> FaceMuscleState {
+        let mut face = FaceMuscleState::neutral();
         if dt_s.is_finite() && dt_s > 0.0 {
             let dt = dt_s.min(1.0);
-            self.since_last_viseme_s = (self.since_last_viseme_s + dt).min(10.0);
-            if self.since_last_viseme_s >= self.idle_timeout_s {
-                self.target_viseme = 0;
-                self.target_amp = 0.0;
-                self.target_weights = VisemeWeights::default();
-                self.target_prosody = 0.0;
-            }
             let alpha_atk = 1.0 - (-dt / self.attack_tau_s).exp();
             let alpha_rel = 1.0 - (-dt / self.release_tau_s).exp();
-            self.current_weights = VisemeWeights {
-                jaw: asym_step(self.current_weights.jaw, self.target_weights.jaw, alpha_atk, alpha_rel),
-                funnel: asym_step(self.current_weights.funnel, self.target_weights.funnel, alpha_atk, alpha_rel),
-                pucker: asym_step(self.current_weights.pucker, self.target_weights.pucker, alpha_atk, alpha_rel),
-                smile: asym_step(self.current_weights.smile, self.target_weights.smile, alpha_atk, alpha_rel),
-                press: asym_step(self.current_weights.press, self.target_weights.press, alpha_atk, alpha_rel),
-            };
-            self.current_amp = asym_step(self.current_amp, self.target_amp, alpha_atk, alpha_rel);
-            self.current_prosody = asym_step(
-                self.current_prosody,
-                self.target_prosody,
-                (alpha_atk * 0.7).clamp(0.0, 1.0),
-                (alpha_rel * 0.7).clamp(0.0, 1.0),
-            );
-            if self.target_viseme != 0 && self.target_amp > STREAM_SILENCE_EPS {
-                self.active_viseme = self.target_viseme;
-            } else if !self.is_talking() {
-                self.active_viseme = 0;
+            self.step_precomputed(dt, alpha_atk, alpha_rel);
+        }
+        self.write_face_muscle_state(&mut face);
+        face
+    }
+
+    /// Advances up to `voices.len().min(out.len())` streaming lip-sync voices in
+    /// one cache-friendly zero-allocation pass, writing each resulting
+    /// [`FaceMuscleState`] into `out` and returning the active talking count.
+    pub fn step_batch(
+        voices: &mut [StreamingNpcVoice],
+        dt_s: f32,
+        out: &mut [FaceMuscleState],
+    ) -> usize {
+        let n = voices.len().min(out.len());
+        if n == 0 {
+            return 0;
+        }
+        let valid_dt = dt_s.is_finite() && dt_s > 0.0;
+        let dt = if valid_dt { dt_s.min(1.0) } else { 0.0 };
+        let (def_atk, def_rel) = if valid_dt {
+            (
+                1.0 - (-dt / STREAM_ATTACK_TAU_S).exp(),
+                1.0 - (-dt / STREAM_RELEASE_TAU_S).exp(),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+        let mut active = 0usize;
+        for (voice, dst) in voices[..n].iter_mut().zip(out[..n].iter_mut()) {
+            if valid_dt {
+                let (alpha_atk, alpha_rel) = if voice.attack_tau_s == STREAM_ATTACK_TAU_S
+                    && voice.release_tau_s == STREAM_RELEASE_TAU_S
+                {
+                    (def_atk, def_rel)
+                } else {
+                    (
+                        1.0 - (-dt / voice.attack_tau_s).exp(),
+                        1.0 - (-dt / voice.release_tau_s).exp(),
+                    )
+                };
+                voice.step_precomputed(dt, alpha_atk, alpha_rel);
+            }
+            *dst = FaceMuscleState::neutral();
+            voice.write_face_muscle_state(dst);
+            if voice.is_talking() {
+                active += 1;
             }
         }
-        self.to_face_muscle_state()
+        active
     }
 
     #[inline]
-    fn to_face_muscle_state(&self) -> FaceMuscleState {
-        let mut face = FaceMuscleState::neutral();
+    fn step_precomputed(&mut self, dt: f32, alpha_atk: f32, alpha_rel: f32) {
+        self.since_last_viseme_s = (self.since_last_viseme_s + dt).min(10.0);
+        if self.since_last_viseme_s >= self.idle_timeout_s {
+            self.target_viseme = 0;
+            self.target_amp = 0.0;
+            self.target_weights = VisemeWeights::default();
+            self.target_prosody = 0.0;
+        }
+        if self.target_amp == 0.0
+            && self.current_amp == 0.0
+            && self.target_prosody == 0.0
+            && self.current_prosody == 0.0
+            && self.target_weights == VisemeWeights::default()
+            && self.current_weights == VisemeWeights::default()
+        {
+            self.active_viseme = 0;
+            return;
+        }
+        self.current_weights = VisemeWeights {
+            jaw: asym_step(self.current_weights.jaw, self.target_weights.jaw, alpha_atk, alpha_rel),
+            funnel: asym_step(self.current_weights.funnel, self.target_weights.funnel, alpha_atk, alpha_rel),
+            pucker: asym_step(self.current_weights.pucker, self.target_weights.pucker, alpha_atk, alpha_rel),
+            smile: asym_step(self.current_weights.smile, self.target_weights.smile, alpha_atk, alpha_rel),
+            press: asym_step(self.current_weights.press, self.target_weights.press, alpha_atk, alpha_rel),
+        };
+        self.current_amp = asym_step(self.current_amp, self.target_amp, alpha_atk, alpha_rel);
+        self.current_prosody = asym_step(
+            self.current_prosody,
+            self.target_prosody,
+            (alpha_atk * 0.7).clamp(0.0, 1.0),
+            (alpha_rel * 0.7).clamp(0.0, 1.0),
+        );
+        if self.target_viseme != 0 && self.target_amp > STREAM_SILENCE_EPS {
+            self.active_viseme = self.target_viseme;
+        } else if !self.is_talking() {
+            self.active_viseme = 0;
+        }
+    }
+
+    #[inline]
+    fn write_face_muscle_state(&self, face: &mut FaceMuscleState) {
         let w = self.current_weights;
         let p = self.current_prosody;
+        if p == 0.0 && w.jaw == 0.0 && w.funnel == 0.0 && w.pucker == 0.0 && w.smile == 0.0 && w.press == 0.0 {
+            return;
+        }
         let v = &mut face.values;
         let inner_brow = (p * 0.22).clamp(0.0, 1.0);
         let outer_brow = (p * 0.14).clamp(0.0, 1.0);
@@ -877,7 +942,6 @@ impl StreamingNpcVoice {
         v[44] = seal; // lips_together_l
         v[45] = seal; // lips_together_r
         v[57] = w.jaw; // jaw_open
-        face
     }
 
     /// `true` while an active viseme or audible release tail is driving the face.
@@ -917,6 +981,67 @@ impl StreamingNpcVoice {
     }
 }
 
+#[inline]
+fn sanitize_unit(v: f32) -> f32 {
+    if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+/// Decoupled crowd mood accumulator whose finalized shares feed directly into
+/// `foreplay_audio::CrowdMoodHistogram` without coupling `foreplay-persona` to
+/// `foreplay-audio`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CrowdMoodSample {
+    pub total_people: u32,
+    pub happy: f32,
+    pub angry: f32,
+    pub panic: f32,
+    pub mourn: f32,
+}
+
+impl CrowdMoodSample {
+    /// Accumulates one person's emotion channels into this sample.
+    ///
+    /// Non-finite inputs are treated as `0.0` and finite inputs are clamped to
+    /// `[0.0, 1.0]`. `panic` records the peak of `afraid`, acute `pain`, and
+    /// `surprised * 0.5` so each person contributes at most `1.0` per channel.
+    pub fn accumulate(
+        &mut self,
+        happy: f32,
+        sad: f32,
+        angry: f32,
+        afraid: f32,
+        surprised: f32,
+        pain: f32,
+    ) {
+        self.total_people = self.total_people.saturating_add(1);
+        self.happy += sanitize_unit(happy);
+        self.angry += sanitize_unit(angry);
+        let p = sanitize_unit(afraid)
+            .max(sanitize_unit(pain))
+            .max(sanitize_unit(surprised) * 0.5);
+        self.panic += p;
+        self.mourn += sanitize_unit(sad);
+    }
+
+    /// Normalizes accumulated mood totals into `[0.0, 1.0]` crowd shares.
+    ///
+    /// Returns [`Self::default`] when `total_people == 0`.
+    #[must_use]
+    pub fn finalize(self) -> Self {
+        if self.total_people == 0 {
+            return Self::default();
+        }
+        let inv = 1.0 / self.total_people as f32;
+        Self {
+            total_people: self.total_people,
+            happy: sanitize_unit(self.happy * inv),
+            angry: sanitize_unit(self.angry * inv),
+            panic: sanitize_unit(self.panic * inv),
+            mourn: sanitize_unit(self.mourn * inv),
+        }
+    }
+}
+
 /// Grounded living-town speech cue categories for zero-LLM real-time dialogue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VoiceCue {
@@ -927,6 +1052,58 @@ pub enum VoiceCue {
     Gossip,
     Mourn,
     Sing,
+}
+
+impl VoiceCue {
+    /// Maps finite-sanitized emotion channels in `[0.0, 1.0]` to the
+    /// highest-priority living-town [`VoiceCue`].
+    ///
+    /// Precedence: `pain > 0.45 -> Hurt`, `afraid > 0.55 -> Help`,
+    /// `angry > 0.5 -> Warn`, `sad > 0.5 -> Mourn`, `surprised > 0.5 -> Warn`,
+    /// `happy > 0.6 -> Greet`, default `Gossip`.
+    #[must_use]
+    pub fn from_mood(
+        happy: f32,
+        sad: f32,
+        angry: f32,
+        afraid: f32,
+        surprised: f32,
+        pain: f32,
+    ) -> Self {
+        if sanitize_unit(pain) > 0.45 {
+            Self::Hurt
+        } else if sanitize_unit(afraid) > 0.55 {
+            Self::Help
+        } else if sanitize_unit(angry) > 0.5 {
+            Self::Warn
+        } else if sanitize_unit(sad) > 0.5 {
+            Self::Mourn
+        } else if sanitize_unit(surprised) > 0.5 {
+            Self::Warn
+        } else if sanitize_unit(happy) > 0.6 {
+            Self::Greet
+        } else {
+            Self::Gossip
+        }
+    }
+
+    /// Vocal effort tier matching `foreplay_audio::VoiceEffort` without
+    /// coupling crates (`0=Whisper, 1=Conversational, 2=Shouting, 3=Sung`).
+    #[must_use]
+    pub const fn effort_hint(self) -> u8 {
+        match self {
+            Self::Mourn => 0,
+            Self::Greet | Self::Gossip => 1,
+            Self::Hurt | Self::Help | Self::Warn => 2,
+            Self::Sing => 3,
+        }
+    }
+
+    /// Returns `true` when this cue denotes sung delivery ([`Self::Sing`]).
+    #[must_use]
+    pub const fn is_sung(self) -> bool {
+        matches!(self, Self::Sing)
+    }
 }
 
 #[inline]
@@ -1705,6 +1882,191 @@ mod tests {
         );
         if cfg!(not(debug_assertions)) {
             assert!(p50 < 2.0, "16-NPC StreamingNpcVoice p50={p50:.3}us exceeded 2.0us");
+        }
+    }
+
+    #[test]
+    fn crowd_mood_sample_accumulates_finalizes_and_sanitizes() {
+        // Zero-people sample finalizes cleanly to all zeros.
+        let empty = CrowdMoodSample::default().finalize();
+        assert_eq!(empty, CrowdMoodSample::default());
+
+        // Normal multi-person accumulation normalizes cleanly to [0.0, 1.0].
+        let mut s = CrowdMoodSample::default();
+        s.accumulate(0.8, 0.0, 0.0, 0.0, 0.0, 0.0);
+        s.accumulate(0.4, 0.6, 0.2, 0.9, 0.4, 0.3);
+        let fin = s.finalize();
+        assert_eq!(fin.total_people, 2);
+        assert!((fin.happy - 0.6).abs() < 1e-6);
+        assert!((fin.angry - 0.1).abs() < 1e-6);
+        assert!((fin.panic - 0.45).abs() < 1e-6);
+        assert!((fin.mourn - 0.3).abs() < 1e-6);
+
+        // Non-finite and out-of-range inputs are sanitized without polluting state.
+        let mut dirty = CrowdMoodSample::default();
+        dirty.accumulate(f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -2.0, 1.5, 5.0);
+        let dirty_fin = dirty.finalize();
+        assert_eq!(dirty_fin.total_people, 1);
+        assert_eq!(dirty_fin.happy, 0.0);
+        assert_eq!(dirty_fin.mourn, 0.0);
+        assert_eq!(dirty_fin.angry, 0.0);
+        assert_eq!(dirty_fin.panic, 1.0);
+
+        // Manual non-finite field corruption still finalizes to finite [0.0, 1.0].
+        let corrupted = CrowdMoodSample {
+            total_people: 3,
+            happy: f32::NAN,
+            angry: 99.0,
+            panic: -5.0,
+            mourn: f32::INFINITY,
+        }
+        .finalize();
+        assert_eq!(corrupted.happy, 0.0);
+        assert_eq!(corrupted.angry, 1.0);
+        assert_eq!(corrupted.panic, 0.0);
+        assert_eq!(corrupted.mourn, 0.0);
+    }
+
+    #[test]
+    fn voice_cue_from_mood_effort_hint_and_is_sung() {
+        // Default neutral and non-finite inputs fall back to Gossip.
+        assert_eq!(VoiceCue::from_mood(0.0, 0.0, 0.0, 0.0, 0.0, 0.0), VoiceCue::Gossip);
+        assert_eq!(
+            VoiceCue::from_mood(f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, f32::NAN, f32::NAN),
+            VoiceCue::Gossip
+        );
+
+        // Individual threshold triggers.
+        assert_eq!(VoiceCue::from_mood(0.0, 0.0, 0.0, 0.0, 0.0, 0.46), VoiceCue::Hurt);
+        assert_eq!(VoiceCue::from_mood(0.0, 0.0, 0.0, 0.0, 0.0, 0.45), VoiceCue::Gossip);
+        assert_eq!(VoiceCue::from_mood(0.0, 0.0, 0.0, 0.56, 0.0, 0.0), VoiceCue::Help);
+        assert_eq!(VoiceCue::from_mood(0.0, 0.0, 0.0, 0.55, 0.0, 0.0), VoiceCue::Gossip);
+        assert_eq!(VoiceCue::from_mood(0.0, 0.0, 0.51, 0.0, 0.0, 0.0), VoiceCue::Warn);
+        assert_eq!(VoiceCue::from_mood(0.0, 0.0, 0.50, 0.0, 0.0, 0.0), VoiceCue::Gossip);
+        assert_eq!(VoiceCue::from_mood(0.0, 0.51, 0.0, 0.0, 0.0, 0.0), VoiceCue::Mourn);
+        assert_eq!(VoiceCue::from_mood(0.0, 0.50, 0.0, 0.0, 0.0, 0.0), VoiceCue::Gossip);
+        assert_eq!(VoiceCue::from_mood(0.0, 0.0, 0.0, 0.0, 0.51, 0.0), VoiceCue::Warn);
+        assert_eq!(VoiceCue::from_mood(0.0, 0.0, 0.0, 0.0, 0.50, 0.0), VoiceCue::Gossip);
+        assert_eq!(VoiceCue::from_mood(0.61, 0.0, 0.0, 0.0, 0.0, 0.0), VoiceCue::Greet);
+        assert_eq!(VoiceCue::from_mood(0.60, 0.0, 0.0, 0.0, 0.0, 0.0), VoiceCue::Gossip);
+
+        // Precedence: pain > afraid > angry > sad > surprised > happy > Gossip.
+        assert_eq!(VoiceCue::from_mood(1.0, 1.0, 1.0, 1.0, 1.0, 0.9), VoiceCue::Hurt);
+        assert_eq!(VoiceCue::from_mood(1.0, 1.0, 1.0, 0.9, 1.0, 0.0), VoiceCue::Help);
+        assert_eq!(VoiceCue::from_mood(1.0, 1.0, 0.9, 0.0, 1.0, 0.0), VoiceCue::Warn);
+        assert_eq!(VoiceCue::from_mood(1.0, 0.9, 0.0, 0.0, 1.0, 0.0), VoiceCue::Mourn);
+        assert_eq!(VoiceCue::from_mood(1.0, 0.0, 0.0, 0.0, 0.9, 0.0), VoiceCue::Warn);
+        assert_eq!(VoiceCue::from_mood(0.9, 0.0, 0.0, 0.0, 0.0, 0.0), VoiceCue::Greet);
+
+        // Effort hints match foreplay_audio::VoiceEffort (0=Whisper, 1=Conv, 2=Shout, 3=Sung).
+        assert_eq!(VoiceCue::Mourn.effort_hint(), 0);
+        assert_eq!(VoiceCue::Greet.effort_hint(), 1);
+        assert_eq!(VoiceCue::Gossip.effort_hint(), 1);
+        assert_eq!(VoiceCue::Hurt.effort_hint(), 2);
+        assert_eq!(VoiceCue::Help.effort_hint(), 2);
+        assert_eq!(VoiceCue::Warn.effort_hint(), 2);
+        assert_eq!(VoiceCue::Sing.effort_hint(), 3);
+
+        // is_sung true only for VoiceCue::Sing.
+        for cue in [
+            VoiceCue::Greet,
+            VoiceCue::Hurt,
+            VoiceCue::Help,
+            VoiceCue::Warn,
+            VoiceCue::Gossip,
+            VoiceCue::Mourn,
+        ] {
+            assert!(!cue.is_sung(), "{cue:?} should not be sung");
+        }
+        assert!(VoiceCue::Sing.is_sung());
+    }
+
+    #[test]
+    fn streaming_npc_voice_step_batch_matches_scalar_and_handles_mismatched_lens() {
+        let mut batch_voices: Vec<StreamingNpcVoice> =
+            (0..6).map(|_| StreamingNpcVoice::new()).collect();
+        let mut scalar_voices = batch_voices.clone();
+        for (i, (bv, sv)) in batch_voices.iter_mut().zip(scalar_voices.iter_mut()).enumerate() {
+            if i % 2 == 0 {
+                bv.push_viseme(1, (10 + i / 2) as u8, 0.75, 0.0);
+                sv.push_viseme(1, (10 + i / 2) as u8, 0.75, 0.0);
+            }
+        }
+        let mut batch_out = vec![FaceMuscleState::neutral(); 4];
+        let active = StreamingNpcVoice::step_batch(&mut batch_voices, 1.0 / 60.0, &mut batch_out);
+        assert_eq!(active, 2, "only indices 0 and 2 of first 4 are talking");
+        for i in 0..4 {
+            let expected = scalar_voices[i].step(1.0 / 60.0);
+            for ch in 0..FACE_MUSCLE_CHANNELS {
+                assert!(
+                    (batch_out[i].values[ch] - expected.values[ch]).abs() < 1e-6,
+                    "voice {i} ch {ch}: batch={} scalar={}",
+                    batch_out[i].values[ch],
+                    expected.values[ch]
+                );
+            }
+        }
+        // Voices beyond min(len) remain untouched.
+        assert_eq!(batch_voices[4].current_weights(), VisemeWeights::default());
+        assert_eq!(StreamingNpcVoice::step_batch(&mut [], 0.016, &mut batch_out), 0);
+        assert_eq!(StreamingNpcVoice::step_batch(&mut batch_voices, 0.016, &mut []), 0);
+        // Non-finite dt leaves state valid without NaN.
+        let active_nan = StreamingNpcVoice::step_batch(&mut batch_voices, f32::NAN, &mut batch_out);
+        assert_eq!(active_nan, 2);
+        assert!(batch_out.iter().all(|f| f.values.iter().all(|v| v.is_finite())));
+    }
+
+    #[test]
+    fn bench_16_streaming_npc_step_batch_under_half_us_p50() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let mut voices: Vec<StreamingNpcVoice> =
+            (0..16).map(|_| StreamingNpcVoice::new()).collect();
+        let mut out = vec![FaceMuscleState::neutral(); 16];
+        let dt = 1.0_f32 / 120.0;
+        for (idx, v) in voices.iter_mut().enumerate() {
+            v.push_viseme(1, ((idx % 14) + 1) as u8, 0.75, 0.0);
+        }
+        // Warmup.
+        for frame in 0..500usize {
+            let now_s = frame as f64 * f64::from(dt);
+            if frame % 3 == 0 {
+                for (idx, v) in voices.iter_mut().enumerate() {
+                    let id = (((frame + idx) % 14) + 1) as u8;
+                    v.push_viseme(1, id, 0.65, now_s);
+                }
+            }
+            black_box(StreamingNpcVoice::step_batch(&mut voices, dt, &mut out));
+            black_box(&out);
+        }
+        let mut times_us = Vec::with_capacity(4000);
+        for frame in 0..4000usize {
+            let now_s = (frame + 500) as f64 * f64::from(dt);
+            if frame % 3 == 0 {
+                for (idx, v) in voices.iter_mut().enumerate() {
+                    let id = (((frame + idx) % 14) + 1) as u8;
+                    let amp = 0.25 + 0.70 * (((frame + idx) % 7) as f32 / 6.0);
+                    v.push_viseme(1, id, amp, now_s);
+                }
+            }
+            let t0 = Instant::now();
+            black_box(StreamingNpcVoice::step_batch(&mut voices, dt, &mut out));
+            black_box(&out);
+            times_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        times_us.sort_by(f64::total_cmp);
+        let min = times_us[0];
+        let p50 = times_us[times_us.len() / 2];
+        let p99 = times_us[(times_us.len() * 99) / 100];
+        println!(
+            "16-NPC StreamingNpcVoice::step_batch: min={min:.3}us p50={p50:.3}us p99={p99:.3}us"
+        );
+        if cfg!(not(debug_assertions)) {
+            assert!(
+                p50 < 0.5,
+                "16-NPC StreamingNpcVoice::step_batch p50={p50:.3}us exceeded 0.5us"
+            );
         }
     }
 }
