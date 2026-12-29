@@ -115,4 +115,20 @@ fn main() {
         sources(&mut city, Path::new(path));
     }
     println!("cargo:rustc-env=FP_CITY_COOK_ID={:016x}", city.finish());
+    let mut vegetation = city;
+    for path in [
+        "src/sea_plants.rs",
+        "src/sea_door.rs",
+        "src/rocks.rs",
+        "src/cliff.rs",
+        "data/rocks.json",
+        "data/sea_plants.json",
+    ] {
+        read(path).hash(&mut vegetation);
+    }
+    sources(&mut vegetation, Path::new("../foreplay-seaflora/src"));
+    println!(
+        "cargo:rustc-env=FP_VEGETATION_COOK_ID={:016x}",
+        vegetation.finish()
+    );
 }

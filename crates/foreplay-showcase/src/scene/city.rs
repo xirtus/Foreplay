@@ -49,6 +49,9 @@ impl City {
         layout: &Layout,
         make: impl FnOnce() -> Content,
     ) -> Content {
+        if part == "vegetation" {
+            return crate::vegetation::cached(&self.dir, self.trail, self.key, layout, make);
+        }
         let district = match (self.trail, part) {
             (true, "town") => "trail-town",
             (true, "harbour") => "trail-harbour",
