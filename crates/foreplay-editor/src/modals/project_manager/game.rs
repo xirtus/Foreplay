@@ -111,6 +111,7 @@ impl Game {
             .args([
                 "run",
                 "--locked",
+                "--release",
                 "-p",
                 "foreplay-player",
                 "--features",
