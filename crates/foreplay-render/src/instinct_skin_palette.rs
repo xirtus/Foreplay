@@ -319,7 +319,7 @@ impl PaletteBoneMap {
                     ja: if is_left { jl } else { jr },
                     jb: if is_left { jl } else { jr },
                     t: 0.0,
-                    conj: rotation_arc_mat3(dir, canonical),
+                    conj: rotation_arc_mat3(canonical, dir),
                 });
             }
         }
@@ -1689,5 +1689,25 @@ mod tests {
         assert!(max_err2 <= 1e-3, "frame 2 max_abs_err={max_err2} exceeded 1e-3");
         // Verify buffer matches exact 1.57 MB (1024 x 32 x 48 B) budget formula.
         assert_eq!(pass.palette_buffer_bytes(), (agent_count * GENNY_UNIQUE_SLOTS * 48) as u64);
+    }
+
+    #[test]
+    fn non_canonical_limb_conjugator_twists_around_target_bone_dir() {
+        // Canonical axis +Y, target limb direction tilted ~60 deg toward +X.
+        let canonical = [0.0_f32, 1.0, 0.0];
+        let dir = norm3_or([0.866, 0.5, 0.0], canonical);
+        let c = rotation_arc_mat3(canonical, dir);
+        let q_c = mat3_to_quat(&c);
+        let q_c_inv = [-q_c[0], -q_c[1], -q_c[2], q_c[3]];
+        // Pure 90-degree twist around canonical +Y axis.
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let q_src = [0.0_f32, s, 0.0, s];
+        let q_r = quat_norm(quat_mul(quat_mul(q_c, q_src), q_c_inv));
+        let moved = quat_rotate(q_r, dir);
+        let err = dot3(moved, dir).clamp(-1.0, 1.0).acos().to_degrees();
+        assert!(
+            err < 1e-2,
+            "conjugator must map canonical twist onto target bone dir (err={err:.4}°)"
+        );
     }
 }
