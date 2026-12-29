@@ -2,7 +2,13 @@
 //! somebody told them.
 
 use foreplay_eris::living::{
-    World, encounter::*, land::PlaceKind, life::*, player::*, story::What,
+    World,
+    encounter::*,
+    land::PlaceKind,
+    life::*,
+    player::*,
+    story::What,
+    wounds::{Blow, How},
 };
 use std::collections::BTreeMap;
 
@@ -328,4 +334,36 @@ fn with_bodies_only_who_sees_the_gun_knows_and_the_game_does_the_rest() {
         }
     }
     assert!(shot > 0, "{shot} wanted to shoot, {hit} to hit");
+}
+
+/// Hit in a game with bodies: people are hurt, know who it was, and each decides for themselves.
+#[test]
+fn whoever_the_player_hits_knows_it_and_does_what_they_are_like() {
+    let mut n: BTreeMap<(bool, Does), usize> = BTreeMap::new();
+    for seed in 1..=4 {
+        let (w0, p) = town(seed);
+        for o in awake(&w0, p) {
+            for how in [How::Fist, How::Shot] {
+                let mut w = w0.clone();
+                w.stages_player();
+                let hard = if how == How::Shot { 0.4 } else { 0.06 };
+                let e = w.player_strikes(o, Blow::new(how, hard)).unwrap();
+                assert!(w.beings[o as usize].health < w0.beings[o as usize].health);
+                assert!(w.who(o).tie(p).is_some_and(|t| t.foes && t.sore == e));
+                let r = w.take_reactions();
+                assert!(
+                    r.iter()
+                        .any(|r| r.who == o && r.cue == Cue::Struck && !r.says.is_empty())
+                );
+                *n.entry((how == How::Shot, r[0].does)).or_default() += 1;
+            }
+        }
+    }
+    println!("{n:?}");
+    assert!(n.get(&(false, Does::Fights)).is_some_and(|&k| k > 5));
+    assert!(n.get(&(false, Does::Flees)).is_some_and(|&k| k > 5));
+    assert!(
+        !n.contains_key(&(true, Does::Fights)),
+        "fists against a gun"
+    );
 }

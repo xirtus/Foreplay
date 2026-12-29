@@ -18,6 +18,7 @@
 //! something to do as above. What they do about the player is in `crowd/street.rs`: raise a gun,
 //! point it at somebody, walk behind them, or press E beside them to say hello.
 
+mod blows;
 mod street;
 
 use self::street::Street;
@@ -998,6 +999,12 @@ impl Crowd {
                 }
             }
         }
+        for d in std::mem::take(&mut self.street.duels) {
+            let i = d.who;
+            if let Some(slot) = self.people.get_mut(i) {
+                *slot = d.gives_back();
+            }
+        }
         for d in std::mem::take(&mut self.downs) {
             let i = d.who;
             if let Some(slot) = self.people.get_mut(i) {
@@ -1138,7 +1145,7 @@ impl Crowd {
             let w = &self.walkers[i];
             // (not whose clothes still hang on the worker: there is nobody to see yet)
             w.inside.is_none()
-                && (number.is_some() || self.people.get(i).is_none_or(Option::is_some) || self.downs.iter().any(|d| d.who == i) || self.fights.iter().any(|f| f.who.contains(&i)))
+                && (number.is_some() || self.people.get(i).is_none_or(Option::is_some) || self.downs.iter().any(|d| d.who == i) || self.fighting(i))
                 && match who {
                     _ if number.is_some() => number == Some(i),
                     "talking" => self.voices[i].talks(),
@@ -1540,7 +1547,7 @@ impl Crowd {
             w.pale = lives.pale(i);
             w.marks = lives.marks(i);
             w.sling = lives.sling(i);
-            if self.fights.iter().any(|f| f.of(i).is_some()) {
+            if self.fights.iter().any(|f| f.of(i).is_some()) || self.street.duels.iter().any(|d| d.who == i) {
                 continue;
             }
             let eye = self.eye;
@@ -1622,16 +1629,8 @@ impl Crowd {
     /// the player in Eris when they drove the vehicle.
     pub fn run_over_by(&mut self, i: usize, hit: Hit, speed: f32, by_player: bool) {
         let incident_pos = self.walkers[i].pos;
-        let mut down = Down { who: i, hero: None, rests: None, phys: Physique::default(), vel: self.walkers[i].anim().velocity, time: 0.0, rest: 0.0, stays: false };
-        if !self.people.is_empty() {
-            // Nobody has seen those who are still being built.
-            let Some(moves) = &self.moves else { return };
-            let Some(PersonBody { body, mover, hands, ball, partner, .. }) = self.people[i].take() else { return };
-            let mut body = *body.into_inner();
-            body.remembers = true;
-            body.changes_hands();
-            down.hero = Hero::of_person(body, moves.clone()).map(Box::new);
-            down.rests = Some(Rests { mover, hands, ball, partner });
+        if !self.goes_down(i, hit) {
+            return;
         }
         let incident = self.lives.as_mut().and_then(|l| {
             let ev = l.run_over_by(i, speed, by_player);
@@ -1642,16 +1641,48 @@ impl Crowd {
             w.sling = l.sling(i);
             ev
         });
-        self.cancel_meeting(i);
-        let w = &mut self.walkers[i];
-        (w.errand, w.game, w.goal, w.body, w.lies, w.was_lying, w.shock) = (None, None, None, Chooser::default(), None, false, None);
-        w.route.clear();
-        down.phys.hit(hit);
-        self.downs.push(down);
         let severe = speed >= 8.0;
         self.cry_pain(i, severe);
         let clock = self.stands.clock as f32;
         self.react_witnesses_for(incident_pos, i, by_player, severe, clock, incident);
+    }
+
+    /// Something has hit walker `i`, whose body gives way to it: they stagger, or fall and lie
+    /// there. False when there is no body for it yet.
+    fn goes_down(&mut self, i: usize, hit: Hit) -> bool {
+        let mut down = Down { who: i, hero: None, rests: None, phys: Physique::default(), vel: self.walkers[i].anim().velocity, time: 0.0, rest: 0.0, stays: false };
+        if let Some(k) = self.street.duels.iter().position(|d| d.who == i) {
+            let body = self.street.duels.swap_remove(k).gives_back();
+            if let Some(slot) = self.people.get_mut(i) {
+                *slot = body;
+            }
+        }
+        if !self.people.is_empty() {
+            // Nobody has seen those who are still being built.
+            let Some(moves) = self.moves.clone() else { return false };
+            let Some(p) = self.people[i].take() else { return false };
+            (down.hero, down.rests) = lent_out(p, moves);
+        }
+        self.clears(i);
+        down.phys.hit(hit);
+        self.downs.push(down);
+        true
+    }
+
+    /// Walker `i` is not at anything any more.
+    fn clears(&mut self, i: usize) {
+        self.cancel_meeting(i);
+        let w = &mut self.walkers[i];
+        (w.errand, w.game, w.goal, w.body, w.lies, w.was_lying, w.shock) = (None, None, None, Chooser::default(), None, false, None);
+        w.route.clear();
+    }
+
+    /// What the living town knows of the wounds of walker `i` shows on them.
+    fn shows_harm(&mut self, i: usize) {
+        if let Some(l) = &self.lives {
+            let w = &mut self.walkers[i];
+            (w.aches, w.pale, w.marks, w.sling) = (l.aches(i), l.pale(i), l.marks(i), l.sling(i));
+        }
     }
 
     /// Reports a normal-walking 3D fall (`mover.lies()` transitioning `false -> true`) into Eris
@@ -1802,7 +1833,7 @@ impl Crowd {
     }
 
     fn fighting(&self, i: usize) -> bool {
-        self.fights.iter().any(|f| f.of(i).is_some())
+        self.fights.iter().any(|f| f.of(i).is_some()) || self.street.duels.iter().any(|d| d.who == i)
     }
 
     /// Who has come to blows goes to an open spot and fights it out there; then the living town
@@ -2294,7 +2325,7 @@ impl Crowd {
                     Comes::Clothes(c) => {
                         if let Some(Some(p)) = self.people.get_mut(i) {
                             p.body.change_into(*c);
-                        } else if let Some(b) = lent(&mut self.fights, &mut self.downs, i) {
+                        } else if let Some(b) = lent(&mut self.fights, &mut self.downs, &mut self.street.duels, i) {
                             b.change_into(*c);
                         }
                         continue;
@@ -2302,7 +2333,7 @@ impl Crowd {
                     Comes::Hair(h) => {
                         if let Some(Some(p)) = self.people.get_mut(i) {
                             p.body.grows(*h);
-                        } else if let Some(b) = lent(&mut self.fights, &mut self.downs, i) {
+                        } else if let Some(b) = lent(&mut self.fights, &mut self.downs, &mut self.street.duels, i) {
                             b.grows(*h);
                         }
                         continue;
@@ -2391,6 +2422,12 @@ impl Crowd {
             let a = w.anim();
             if let Some(r) = &mut d.rests {
                 r.mover.follow(a.pos.to_array(), a.yaw, [0.0; 3], 1.0 / 60.0);
+            }
+        }
+        for d in &mut self.street.duels {
+            let w = &self.walkers[d.who];
+            if w.pos.distance(eye) <= SEEN {
+                out.extend(d.draws(w, eye, world, t));
             }
         }
         for f in &mut self.fights {
@@ -2513,10 +2550,29 @@ impl Fight {
     }
 }
 
+/// The body of somebody whom something else than the crowd moves now, and what it leaves behind.
+fn lent_out(p: PersonBody, moves: Arc<Database>) -> (Option<Box<Hero>>, Option<Rests>) {
+    let PersonBody { body, mover, hands, ball, partner, .. } = p;
+    let mut body = *body.into_inner();
+    body.remembers = true;
+    body.changes_hands();
+    (Hero::of_person(body, moves).map(Box::new), Some(Rests { mover, hands, ball, partner }))
+}
+
+/// The same body for the crowd to move again.
+fn given_back(hero: Box<Hero>, rests: Rests) -> Option<PersonBody> {
+    let mut body = *hero.person?.body.into_inner();
+    let Rests { mover, hands, ball, partner } = rests;
+    body.changes_hands();
+    body.remembers = false;
+    Some(PersonBody::new(body, mover, hands, ball, partner))
+}
+
 /// The body of walker `i` while a fight or a fall moves it.
-fn lent<'a>(fights: &'a mut [Fight], downs: &'a mut [Down], i: usize) -> Option<&'a mut GamePerson> {
+fn lent<'a>(fights: &'a mut [Fight], downs: &'a mut [Down], duels: &'a mut [blows::Duel], i: usize) -> Option<&'a mut GamePerson> {
     let fights = fights.iter_mut().find_map(|f| f.of(i).and_then(|k| f.brawl.body(k)));
-    fights.or_else(|| Some(&mut downs.iter_mut().find(|d| d.who == i)?.hero.as_mut()?.person.as_mut()?.body))
+    let duels = duels.iter_mut().find(|d| d.who == i);
+    fights.or_else(|| duels?.body()).or_else(|| Some(&mut downs.iter_mut().find(|d| d.who == i)?.hero.as_mut()?.person.as_mut()?.body))
 }
 
 /// Unconditionally refreshes skin pallor, injury marks, and arm sling on `body` from `w`.
@@ -2529,11 +2585,7 @@ fn apply_harm_visuals(body: &mut GamePerson, w: &Walker) {
 impl Down {
     /// The body for the crowd to move again.
     fn gives_back(self) -> Option<PersonBody> {
-        let mut body = *self.hero?.person?.body.into_inner();
-        let Rests { mover, hands, ball, partner } = self.rests?;
-        body.changes_hands();
-        body.remembers = false;
-        Some(PersonBody::new(body, mover, hands, ball, partner))
+        given_back(self.hero?, self.rests?)
     }
 
     /// The body as it falls, lies and gets up, at game time `t`.

@@ -170,6 +170,7 @@ world.stages_player();                                  // blows, shots and arre
 world.sees_gun(who);                                    // they have it in view; puts_gun_away() when it is gone
 world.player_threatens(who);                            // it points at them
 world.player_greets(who);
+world.player_strikes(who, blow);                        // hit or shot by the player; what it did, for who saw it
 ```
 
 Not there yet: the shares are guesses about people and not measured, what the police know is lost when a quarter is folded away, and an officer never shoots.

@@ -90,6 +90,12 @@ impl World {
             ]),
             (Cue::Calmed, Does::Swears) => one_of(&["Don't tell me to calm down!", "Too late!"]),
             (Cue::Calmed, _) => one_of(&["Then back off.", "Say sorry and mean it."]),
+            (Cue::Struck, Does::Fights) => {
+                one_of(&["You'll be sorry for that!", "Big mistake!", "Come here!"])
+            }
+            (Cue::Struck, Does::Shoots) => one_of(&["Your last mistake!", "Get back!"]),
+            (Cue::Struck, Does::Freezes) => one_of(&["Help me...", "Please, no more."]),
+            (Cue::Struck, _) => one_of(&["Stop! Please!", "Somebody help me!", "Get off me!"]),
             (Cue::Threatened, Does::Fights) => one_of(&["Try it!", "Wrong person, friend."]),
             (Cue::Threatened, Does::Warns) => {
                 one_of(&["You don't scare me.", "Think about what you do next."])

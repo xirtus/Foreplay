@@ -7,14 +7,18 @@
 //! off to the police, or stop and say what they think.
 //!
 //! A gun is out while it is raised, and a moment after: how the player carries it otherwise
-//! frightens nobody in this town.
+//! frightens nobody in this town. A shot is heard all over the square.
 
 use super::*;
 use bevy_math::Vec3Swizzles;
+use super::blows::Duel;
+use crate::play::combat::enemies::EnemyAct;
 use foreplay_eris::living::encounter::Does;
 
 /// How far off somebody makes out a gun (m).
 const SEES: f32 = 22.0;
+/// A shot is heard, and known for what it is, from here (m).
+const HEARS: f32 = 60.0;
 /// They have it in view this long before they know what it is, and a little longer from afar (s).
 const TAKES_IN: f32 = 0.25;
 /// After the gun was lowered, nobody thinks it gone at once (s).
@@ -55,7 +59,7 @@ struct Busy {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-struct Senses {
+pub(super) struct Senses {
     /// How long they have had the gun in view (s).
     sight: f32,
     /// They know of the gun that is out.
@@ -65,6 +69,8 @@ struct Senses {
     threatened: bool,
     /// The player has been behind them this long since Eris was last told (s), and how far (m).
     behind: (f32, f32),
+    /// They want to hit the player as soon as they are on their feet, or to shoot (`true`).
+    pub(super) squares: Option<bool>,
 }
 
 /// Somebody said something to the player.
@@ -77,16 +83,23 @@ pub struct Said {
 }
 
 /// The player among the passers-by.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Street {
     /// Which way the gun in the player's hand points while it is raised.
     pub gun: Option<Vec3>,
+    /// The player has just fired it.
+    pub bang: bool,
     /// What was said since the game last looked, the newest last.
     pub said: Vec<Said>,
+    /// What those who fight the player did since the game last looked.
+    pub acts: Vec<EnemyAct>,
+    pub(super) duels: Vec<Duel>,
     out: f32,
-    senses: Vec<Senses>,
+    pub(super) senses: Vec<Senses>,
     busy: Vec<Option<Busy>>,
-    was: Option<Vec3>,
+    pub(super) was: Option<Vec3>,
+    /// How the player moves (m/s).
+    pub(super) going: Vec3,
 }
 
 impl Street {
@@ -100,6 +113,19 @@ impl Street {
             Body::Runs => Some(RUN),
             Body::Hurries => Some(HURRY),
             Body::Holds => None,
+        }
+    }
+
+    pub(super) fn busy_off(&mut self, i: usize) {
+        if let Some(b) = self.busy.get_mut(i) {
+            *b = None;
+        }
+    }
+
+    /// What walker `i` does once a fight with the player is over.
+    pub(super) fn after(&mut self, i: usize, body: Body) {
+        if let Some(b) = self.busy.get_mut(i) {
+            *b = body_for(if body == Body::Runs { Does::Flees } else { Does::Warns });
         }
     }
 
@@ -118,7 +144,7 @@ fn body_for(does: Does) -> Option<Busy> {
         Does::Greets | Does::Laughs => busy(Body::Holds, 2.6, glad, false),
         Does::Settles => busy(Body::Holds, 2.0, Feels::CALM, false),
         Does::Warns | Does::Swears | Does::Refuses | Does::Stops => busy(Body::Holds, 4.5, cross, true),
-        // Their fists and guns are not wired to this yet; they stand their ground.
+        // Until they are on their feet and at it ([`super::blows`]).
         Does::Fights | Does::Shoots => busy(Body::Holds, 5.0, cross, true),
         Does::Freezes | Does::Complies | Does::Alarms => busy(Body::Holds, 5.0, scared, true),
         Does::Flees => busy(Body::Runs, 9.0, scared, false),
@@ -149,7 +175,7 @@ impl Crowd {
     }
 
     /// Out in the street on their own feet.
-    fn is_about(&self, i: usize) -> bool {
+    pub(super) fn is_about(&self, i: usize) -> bool {
         let w = &self.walkers[i];
         w.inside.is_none() && w.bed.is_none() && w.lies.is_none() && w.aim != Some(Aim::Taken) && !self.fighting(i) && !self.is_down(i)
     }
@@ -173,23 +199,39 @@ impl Crowd {
                 l.world.puts_gun_away();
             }
         }
+        let bang = std::mem::take(&mut self.street.bang);
         let was = std::mem::replace(&mut self.street.was, player);
         let Some(at) = player else {
+            self.duels_on(dt, world);
             self.wears_off(dt);
             return;
         };
         let eye = at + Vec3::Y * 1.6;
         let going = was.map_or(Vec3::ZERO, |w| (at - w).with_y(0.0) / dt.max(1e-4));
+        self.street.going = self.street.going.lerp(going.clamp_length_max(9.0), 0.2);
         for i in 0..n {
             if !self.is_about(i) {
-                self.street.senses[i] = Senses::default();
-                self.street.busy[i] = None;
+                // Knocked off their feet they still mean what they were about to do.
+                let staggers = self.is_down(i);
+                self.street.senses[i] = Senses { squares: self.street.senses[i].squares.filter(|_| staggers), ..Senses::default() };
+                if !staggers {
+                    self.street.busy[i] = None;
+                }
                 continue;
             }
             let w = &self.walkers[i];
             let (chest, face) = (w.pos + Vec3::Y * 1.2, Vec3::new(w.yaw.sin(), 0.0, w.yaw.cos()));
             let to = (at - w.pos).with_y(0.0);
             let far = to.length();
+            let id = self.lives.as_ref().map_or(0, |l| l.who[i]);
+            if bang && far < HEARS && !self.street.senses[i].knows {
+                self.street.senses[i].knows = true;
+                self.drops_all(i);
+                if let Some(l) = &mut self.lives {
+                    l.world.sees_gun(id);
+                }
+                continue;
+            }
             if far > SEES {
                 self.street.senses[i].behind = (0.0, 0.0);
                 continue;
@@ -211,7 +253,6 @@ impl Crowd {
                     }
                 }
                 let s = &mut self.street.senses[i];
-                let id = self.lives.as_ref().map_or(0, |l| l.who[i]);
                 if !s.knows && s.sight > TAKES_IN + 0.02 * far {
                     s.knows = true;
                     self.drops_all(i);
@@ -242,6 +283,7 @@ impl Crowd {
             }
         }
         self.acts_on_it();
+        self.duels_on(dt, world);
         self.wears_off(dt);
     }
 
@@ -254,14 +296,18 @@ impl Crowd {
     }
 
     /// What Eris had them do goes into their bodies, and to the player's ear.
-    fn acts_on_it(&mut self) {
+    pub(super) fn acts_on_it(&mut self) {
         let Some(l) = &mut self.lives else { return };
         let n = self.walkers.len();
         self.street.busy.resize(n, None);
+        let mut again = Vec::new();
         for r in l.world.take_reactions() {
             let Some(i) = l.who.iter().position(|w| *w == r.who) else { continue };
             if self.walkers[i].inside.is_some() {
                 continue;
+            }
+            if matches!(r.does, Does::Fights | Does::Shoots) {
+                again.push((i, r.does == Does::Shoots));
             }
             if let Some(mut b) = body_for(r.does) {
                 // The way to the police may lead past the gun: not before they are clear of it.
@@ -282,6 +328,9 @@ impl Crowd {
                 self.street.said.push(Said { who: i, name: l.world.name(r.who).to_string(), words: r.says, does: r.does });
             }
         }
+        for (i, gun) in again {
+            self.squares_up(i, gun);
+        }
         let k = self.street.said.len().saturating_sub(8);
         self.street.said.drain(..k);
     }
@@ -293,7 +342,7 @@ impl Crowd {
             let w = &mut self.walkers[i];
             let far = self.player.map_or(f32::INFINITY, |p| p.distance(w.pos));
             // They have to get up first.
-            if b.body == Body::Runs && w.sits() || b.held && out && far < SEES {
+            if self.downs.iter().any(|d| d.who == i) || b.body == Body::Runs && w.sits() || b.held && out && far < SEES {
                 continue;
             }
             b.left -= dt;
@@ -378,27 +427,27 @@ impl Crowd {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::play::world::{test_layout, IslandWorld};
 
     const STEP: f32 = 1.0 / 60.0;
 
-    fn town(world: &dyn WorldQuery, hour: f32) -> Crowd {
+    pub(in crate::play::crowd) fn town(world: &dyn WorldQuery, hour: f32) -> Crowd {
         let mut c = Crowd::new(test_layout(), world, false);
         c.hour = hour;
         c.live_here(test_layout(), world);
         c
     }
 
-    fn step(c: &mut Crowd, world: &dyn WorldQuery) {
+    pub(in crate::play::crowd) fn step(c: &mut Crowd, world: &dyn WorldQuery) {
         c.hour = (c.hour + STEP / 150.0) % 24.0;
         let avoid: Vec<(Vec3, f32)> = c.player.map(|p| (p, 0.5)).into_iter().collect();
         c.step(STEP, world, &avoid);
     }
 
     /// Lives on until somebody walks in the open with room before them; where the player stands then.
-    fn somebody(c: &mut Crowd, world: &dyn WorldQuery, far: f32) -> (usize, Vec3) {
+    pub(in crate::play::crowd) fn somebody(c: &mut Crowd, world: &dyn WorldQuery, far: f32) -> (usize, Vec3) {
         for _ in 0..(900 * 60) {
             step(c, world);
             let found = (0..c.walkers.len()).find_map(|i| {
@@ -473,6 +522,20 @@ mod tests {
         }
         println!("{runs} ran, {stays} stood still, {hurries} went for the police, {said} said something");
         assert!(runs > 0 && stays > 0 && said > 3);
+    }
+
+    /// A shot is heard round the corner, and nobody has to see it.
+    #[test]
+    fn a_shot_is_heard_all_over_the_square() {
+        let world = IslandWorld::new(test_layout());
+        let mut c = town(&world, 11.0);
+        let (i, _) = somebody(&mut c, &world, 6.0);
+        let w = &c.walkers[i];
+        c.player = Some(w.pos - Vec3::new(w.yaw.sin(), 0.0, w.yaw.cos()) * 30.0);
+        (c.street.gun, c.street.bang) = (Some(Vec3::Y), true);
+        step(&mut c, &world);
+        assert!(c.street.senses[i].knows && c.street.body(i).is_some());
+        println!("{:?}", c.street.body(i));
     }
 
     #[test]

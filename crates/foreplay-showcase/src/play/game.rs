@@ -1608,7 +1608,17 @@ impl IslandGame {
             if let Some(c) = self.alive.crowd.as_mut().filter(|_| (inp.aim || inp.fire) && self.combat.current_gun().is_some()) {
                 c.street.gun = Some(dir);
             }
+            if let Some(c) = self.alive.crowd.as_mut() {
+                self.combat.townsfolk = c.targets(anim.pos);
+                self.combat.town_acts.append(&mut c.street.acts);
+            }
             let ce = self.combat.step_120hz(&inp, &anim, eye, dir, first, &world, t);
+            if let Some(c) = self.alive.crowd.as_mut() {
+                c.street.bang |= self.combat.has_just_fired();
+                for h in &ce.town_hits {
+                    c.is_struck(h);
+                }
+            }
             self.alive.on_combat(&ce, self.combat.weapon, anim.pos);
             let dead_now = ce.player_dead && !self.phys.is_down();
             for &(p, d, dmg) in &ce.player_hits {

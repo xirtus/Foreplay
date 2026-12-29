@@ -79,6 +79,8 @@ pub enum Cue {
     Followed,
     /// The police have found them.
     Found,
+    /// Hit or shot by the player.
+    Struck,
 }
 
 /// What somebody does about it.
@@ -326,6 +328,54 @@ impl World {
     pub(crate) fn may_speak_to(&self, o: Id) -> bool {
         let b = &self.beings[o as usize];
         b.alive && b.trip.is_none() && !matches!(b.act, Act::Sleep | Act::Heal | Act::Jail)
+    }
+
+    /// A game with bodies: the player has hit `o`. They are hurt by it, know who it was, and
+    /// decide what now. That event, for whoever saw it ([`World::witness_harm`]).
+    pub fn player_strikes(&mut self, o: Id, blow: Blow) -> Option<EventId> {
+        let id = self.player.filter(|&id| id != o && self.is_person(o))?;
+        if !self.beings[o as usize].alive {
+            return None;
+        }
+        self.own_dice(u64::from(o) ^ 0x57);
+        self.feel(o);
+        let here = self.beings[o as usize].at;
+        // One fight is one event, however many blows it takes.
+        let again = self.riled(o) > 0.9;
+        let e = match self.beings[o as usize].threads.body {
+            last if again && last != 0 => last,
+            _ => self.note(What::Fought, id, Some(o), Some(here), 0, 0),
+        };
+        self.struck(o, blow, Some(id), e);
+        if !self.beings[o as usize].alive {
+            return Some(e);
+        }
+        self.rile(o, 1.0);
+        let now = self.now;
+        self.warm(o, id, -0.4, e);
+        let t = self.who_mut(o).tie_mut(id);
+        (t.foes, t.fought, t.sore) = (true, now, e);
+        let shot = blow.how == How::Shot;
+        let nerve = self.nerve(o) - if shot { 0.35 } else { 0.0 };
+        let does = if !self.can_stand(o) {
+            Does::Freezes
+        } else if self.armed(o) && nerve > if shot { 0.35 } else { 0.85 } {
+            Does::Shoots
+        } else if !shot && nerve > 0.5 {
+            Does::Fights
+        } else {
+            Does::Flees
+        };
+        self.react(o, Cue::Struck, does, e);
+        let (days, fine) = if shot { (30.0, 80_000) } else { (3.0, 20_000) };
+        match does {
+            // They tell it wherever they are taken.
+            Does::Freezes => self.report(o, e, here, id, true, days, fine),
+            Does::Fights => {}
+            _ if again => {}
+            _ => self.does_it(id, o, does, e, days, fine),
+        }
+        Some(e)
     }
 
     /// The player says hello to `o`, face to face in the game.
