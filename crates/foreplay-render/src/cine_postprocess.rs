@@ -6399,6 +6399,63 @@ impl FusedPixSomaCineGpuRunner {
         aux: crate::rays_house::denoiser::PixSomaV2QuarterAuxViews<'_>,
         external_depth_view: Option<&wgpu::TextureView>,
     ) {
+        self.bind_pixsoma_inputs_inner(device, raw_hdr_view, aux, external_depth_view, None);
+    }
+
+    /// Bind raw full-res `Rgba16Float` HDR view, `PixSomaV2GpuRunner::quarter_aux_views()`,
+    /// optional depth view, and optional GPU-resident locked-UI mask view (`r > 0.0` bypasses
+    /// grading, grain, glare, halation, and spatial bleed in both `cs_downsample_aux` and
+    /// `cs_fused_upsample_composite`), syncing `CINEMA_GPU_FLAG_HAS_UI_MASK` in `params_buf`.
+    ///
+    /// # Panics
+    /// Panics if `aux` dimensions do not match `(self.width, self.height)` or if `aux.scale` is
+    /// [`crate::rays_house::denoiser::PixSomaV2Scale::Full`].
+    pub fn bind_pixsoma_inputs_with_mask(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        raw_hdr_view: &wgpu::TextureView,
+        aux: crate::rays_house::denoiser::PixSomaV2QuarterAuxViews<'_>,
+        external_depth_view: Option<&wgpu::TextureView>,
+        external_ui_mask_view: Option<&wgpu::TextureView>,
+    ) {
+        self.bind_pixsoma_inputs_inner(
+            device,
+            raw_hdr_view,
+            aux,
+            external_depth_view,
+            external_ui_mask_view,
+        );
+        let had_mask = (self.params.frame_flags[2] & CINEMA_GPU_FLAG_HAS_UI_MASK) != 0;
+        let has_mask = external_ui_mask_view.is_some();
+        if has_mask != had_mask {
+            if has_mask {
+                self.params.frame_flags[2] |= CINEMA_GPU_FLAG_HAS_UI_MASK;
+            } else {
+                self.params.frame_flags[2] &= !CINEMA_GPU_FLAG_HAS_UI_MASK;
+            }
+            queue.write_buffer(
+                &self.params_buf,
+                24,
+                bytemuck::bytes_of(&self.params.frame_flags[2]),
+            );
+        }
+    }
+
+    /// Whether `CINEMA_GPU_FLAG_HAS_UI_MASK` is currently enabled in the fused runner uniform.
+    #[must_use]
+    pub fn has_ui_mask(&self) -> bool {
+        (self.params.frame_flags[2] & CINEMA_GPU_FLAG_HAS_UI_MASK) != 0
+    }
+
+    fn bind_pixsoma_inputs_inner(
+        &mut self,
+        device: &wgpu::Device,
+        raw_hdr_view: &wgpu::TextureView,
+        aux: crate::rays_house::denoiser::PixSomaV2QuarterAuxViews<'_>,
+        external_depth_view: Option<&wgpu::TextureView>,
+        external_ui_mask_view: Option<&wgpu::TextureView>,
+    ) {
         assert_eq!(
             (aux.full_width, aux.full_height),
             (self.width, self.height),
@@ -6426,6 +6483,7 @@ impl FusedPixSomaCineGpuRunner {
         );
 
         let depth_v = external_depth_view.unwrap_or(&self.depth_view);
+        let mask_v = external_ui_mask_view.unwrap_or(&self.mask_view);
         self.ds_bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("fused_cine_ds_bg"),
             layout: &self.ds_bgl,
@@ -6440,7 +6498,7 @@ impl FusedPixSomaCineGpuRunner {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&self.mask_view),
+                    resource: wgpu::BindingResource::TextureView(mask_v),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -6490,7 +6548,7 @@ impl FusedPixSomaCineGpuRunner {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&self.mask_view),
+                    resource: wgpu::BindingResource::TextureView(mask_v),
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
