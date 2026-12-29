@@ -8,7 +8,7 @@ All GPU stages stay in `MTLResourceStorageModePrivate` with zero CPU readback in
 
 1. **SIMD-Shuffle `O(log D)` Pointer-Jumping FK (`fk22_simd`, `expand_genny32_simd`):**
    - 1 SIMDgroup (`32` lanes) per agent; `lanes 0..21` compute `ortho6d_to_mat3` in parallel and propagate the 22-joint Instinct hierarchy in **`3` rigid-monoid pointer-jumping hops** (`2^3 = 8 > depth22 = 6`).
-   - All `32` lanes (`0..31`) simultaneously expand the **exact 32 unique linked `GENNY` slots** (`foreplay-motion/src/body.rs::GENNY`), apply exact shortest-arc quaternion `slerp` + orthonormal rest-frame conjugators `C_s * W_src * C_s^T`, and propagate rest-head positions in **`4` affine pointer-jumping hops** (`2^4 = 16 > depth32 = 13`).
+   - All `32` lanes (`0..31`) simultaneously expand the **exact 32 unique linked `GENNY` slots** (`foreplay-motion/src/body.rs::GENNY`), apply exact shortest-arc quaternion `slerp` + `BodyDriver::copy_turns` rest alignment `W_src * align_s` (including forearm elbow-to-wrist, palm wrist-to-knuckle, and shin knee-to-ankle adjustments; unconstrained pre-comfort/pre-IK stage), and propagate rest-head positions in **`4` affine pointer-jumping hops** (`2^4 = 16 > depth32 = 13`).
    - Coalesced `float4` bursts stage through per-SIMDgroup `sg_buf[4][96]` (`6.0 KiB`) with explicit `simdgroup_barrier` guards on both sides of each loop iteration.
    - Dense `222` scatter maps `float4` index `w in [0, 666)` via exact unsigned division magic `(w * 43691u) >> 17 == w / 3` + `uchar bone_to_slot[224]`.
 

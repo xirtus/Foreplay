@@ -5,6 +5,10 @@
 //! Wave 15 Moonshot: Headless Apple M5 Metal 4 benchmark & CPU-parity verifier
 //! for fused `MLP -> Ortho6D -> 22-bone FK -> 222-bone GENNY 3x4 affine skin palette`.
 //!
+//! Matches `foreplay-motion/src/body.rs::BodyDriver::copy_turns` (`slerp(a, b, t) * align`,
+//! including forearm, palm, and shin rest alignments) for the unconstrained per-bone FK
+//! stage prior to comfort easing, joint limits, and leg/arm IK.
+//!
 //! Keeps `src/instinct_crowd_gpu.rs`, `src/lib.rs`, and `Cargo.toml` 100% untouched.
 //! Talks directly to `Metal.framework` and `libobjc` on `aarch64-apple-darwin`,
 //! and builds the real 222-bone GENNY skeleton from `foreplay_anatomy`.
@@ -34,6 +38,7 @@ mod mac {
     use std::mem::{size_of, transmute};
     use std::path::Path;
 
+    use bevy_math::{Quat, Vec3};
     use foreplay_anatomy::soa::{NO_PARENT, fixed_name_str};
     use foreplay_anatomy::{AnatomyDna, generate_anatomy};
 
@@ -135,18 +140,21 @@ mod mac {
         ("skull", 5, 5, 0.0),
     ];
 
-    // Exact limb link table from `foreplay-motion/src/body.rs::GENNY` (left base index = 6..17, right = +4 or +4).
-    // `(stem, left_joint, right_joint, canonical_src_axis_L)`
-    const GENNY_LIMB_LINKS: [(&str, i32, i32, [f32; 3]); 9] = [
-        ("clavicle", 6, 10, [1.0, 0.0, 0.0]),
-        ("humerus", 7, 11, [1.0, 0.0, 0.0]),
-        ("ulna", 8, 12, [1.0, 0.0, 0.0]),
-        ("radius", 8, 12, [1.0, 0.0, 0.0]),
-        ("carpal_proximal", 9, 13, [1.0, 0.0, 0.0]),
-        ("femur", 14, 18, [0.0, -1.0, 0.0]),
-        ("tibia", 15, 19, [0.0, -1.0, 0.0]),
-        ("talus", 16, 20, [0.0, 0.0, 1.0]),
-        ("toe_phalanx_proximal_3", 17, 21, [0.0, 0.0, 1.0]),
+    // Exact limb link table from `foreplay-motion/src/body.rs::GENNY`.
+    // `(stem, left_joint, right_joint, has_child_offset)` where `align` follows
+    // `BodyDriver::new` (`body.rs:259-295`): tail-head for upper limbs, elbow-to-wrist
+    // line for forearms (`ulna`/`radius`), wrist-to-knuckle palm for `carpal_proximal`,
+    // knee-to-ankle line for `tibia`, and identity for `clavicle`/`talus`/toes.
+    const GENNY_LIMB_LINKS: [(&str, i32, i32, bool); 9] = [
+        ("clavicle", 6, 10, false),
+        ("humerus", 7, 11, true),
+        ("ulna", 8, 12, true),
+        ("radius", 8, 12, true),
+        ("carpal_proximal", 9, 13, false),
+        ("femur", 14, 18, true),
+        ("tibia", 15, 19, true),
+        ("talus", 16, 20, false),
+        ("toe_phalanx_proximal_3", 17, 21, false),
     ];
 
     type Id = *mut c_void;
@@ -184,9 +192,9 @@ mod mac {
         slot_blend_t: [f32; GENNY_UNIQUE_SLOTS],
         slot_rest_head: [[f32; 4]; GENNY_UNIQUE_SLOTS],
         slot_off: [[f32; 4]; GENNY_UNIQUE_SLOTS],
-        slot_conj_c0: [[f32; 4]; GENNY_UNIQUE_SLOTS],
-        slot_conj_c1: [[f32; 4]; GENNY_UNIQUE_SLOTS],
-        slot_conj_c2: [[f32; 4]; GENNY_UNIQUE_SLOTS],
+        slot_align_c0: [[f32; 4]; GENNY_UNIQUE_SLOTS],
+        slot_align_c1: [[f32; 4]; GENNY_UNIQUE_SLOTS],
+        slot_align_c2: [[f32; 4]; GENNY_UNIQUE_SLOTS],
         bone_to_slot: [u8; 224],
         depth22: u32,
         depth32: u32,
@@ -621,15 +629,6 @@ mod mac {
         ]
     }
 
-    #[inline]
-    fn mat3_transpose(m: &Mat3) -> Mat3 {
-        [
-            [m[0][0], m[1][0], m[2][0]],
-            [m[0][1], m[1][1], m[2][1]],
-            [m[0][2], m[1][2], m[2][2]],
-        ]
-    }
-
     fn ortho6d_to_mat3(v: &[f32]) -> Mat3 {
         let a = norm3_or([v[0], v[1], v[2]], [1.0, 0.0, 0.0]);
         let b = [v[3], v[4], v[5]];
@@ -843,7 +842,8 @@ mod mac {
             ja: i32,
             jb: i32,
             t: f32,
-            conj: Mat3,
+            align: Mat3,
+            name: String,
         }
         let mut raw_slots: Vec<RawSlot> = Vec::with_capacity(GENNY_UNIQUE_SLOTS);
         for &(bname, ja, jb, t) in &GENNY_SPINE_LINKS {
@@ -855,30 +855,60 @@ mod mac {
                 ja,
                 jb,
                 t,
-                conj: mat3_id(),
+                align: mat3_id(),
+                name: bname.to_string(),
             });
         }
+        let src_off = |j: usize| -> [f32; 3] {
+            [rest_off22[j][0], rest_off22[j][1], rest_off22[j][2]]
+        };
         for &(suffix, is_left) in &[("L", true), ("R", false)] {
-            for &(stem, jl, jr, axis_l) in &GENNY_LIMB_LINKS {
+            let get_bi = |stem: &str| -> Result<usize, String> {
+                let bname = format!("{stem}.{suffix}");
+                name_to_idx
+                    .get(&bname)
+                    .copied()
+                    .ok_or_else(|| format!("missing GENNY limb bone {bname}"))
+            };
+            let upper_bi = get_bi("humerus")?;
+            let hand_bi = get_bi("carpal_proximal")?;
+            let knuckle_bi = get_bi("finger_proximal_3")?;
+            let shin_bi = get_bi("tibia")?;
+            let foot_bi = get_bi("talus")?;
+            let src_fore = if is_left { 8 } else { 12 };
+            let src_hand = if is_left { 9 } else { 13 };
+            let src_shin = if is_left { 15 } else { 19 };
+            let src_foot = if is_left { 16 } else { 20 };
+
+            // Exact forearm, palm, and shin rest alignments from `BodyDriver::new` (`body.rs:272-295`).
+            let forearm_line = norm3_or(sub3(heads[hand_bi], tails[upper_bi]), [1.0, 0.0, 0.0]);
+            let palm_dir = norm3_or(sub3(heads[knuckle_bi], heads[hand_bi]), forearm_line);
+            let shin_dir = sub3(heads[foot_bi], heads[shin_bi]);
+
+            for &(stem, jl, jr, has_child) in &GENNY_LIMB_LINKS {
                 let bname = format!("{stem}.{suffix}");
                 let bi = *name_to_idx
                     .get(&bname)
                     .ok_or_else(|| format!("missing GENNY limb bone {bname}"))?;
-                let dir = sub3(tails[bi], heads[bi]);
-                let canonical = if is_left {
-                    axis_l
-                } else {
-                    [-axis_l[0], axis_l[1], axis_l[2]]
+                let align = match stem {
+                    "humerus" => rotation_arc_mat3(sub3(tails[bi], heads[bi]), src_off(src_fore)),
+                    "ulna" | "radius" => rotation_arc_mat3(forearm_line, src_off(src_hand)),
+                    "carpal_proximal" => rotation_arc_mat3(palm_dir, src_off(src_hand)),
+                    "femur" => rotation_arc_mat3(sub3(tails[bi], heads[bi]), src_off(src_shin)),
+                    "tibia" => rotation_arc_mat3(shin_dir, src_off(src_foot)),
+                    _ => {
+                        debug_assert!(!has_child);
+                        mat3_id()
+                    }
                 };
-                // Real non-identity orthonormal rest-frame conjugator C_s (`C_s * I * C_s^T == I`).
-                let conj = rotation_arc_mat3(dir, canonical);
                 let j = if is_left { jl } else { jr };
                 raw_slots.push(RawSlot {
                     bone_idx: bi,
                     ja: j,
                     jb: j,
                     t: 0.0,
-                    conj,
+                    align,
+                    name: bname,
                 });
             }
         }
@@ -918,9 +948,9 @@ mod mac {
         let mut slot_blend_t = [0.0f32; GENNY_UNIQUE_SLOTS];
         let mut slot_rest_head = [[0.0f32; 4]; GENNY_UNIQUE_SLOTS];
         let mut slot_off = [[0.0f32; 4]; GENNY_UNIQUE_SLOTS];
-        let mut slot_conj_c0 = [[0.0f32; 4]; GENNY_UNIQUE_SLOTS];
-        let mut slot_conj_c1 = [[0.0f32; 4]; GENNY_UNIQUE_SLOTS];
-        let mut slot_conj_c2 = [[0.0f32; 4]; GENNY_UNIQUE_SLOTS];
+        let mut slot_align_c0 = [[0.0f32; 4]; GENNY_UNIQUE_SLOTS];
+        let mut slot_align_c1 = [[0.0f32; 4]; GENNY_UNIQUE_SLOTS];
+        let mut slot_align_c2 = [[0.0f32; 4]; GENNY_UNIQUE_SLOTS];
 
         for (s, rs) in raw_slots.iter().enumerate() {
             let h = heads[rs.bone_idx];
@@ -928,9 +958,9 @@ mod mac {
             slot_joint_b[s] = rs.jb;
             slot_blend_t[s] = rs.t;
             slot_rest_head[s] = [h[0], h[1], h[2], 0.0];
-            slot_conj_c0[s] = [rs.conj[0][0], rs.conj[0][1], rs.conj[0][2], 0.0];
-            slot_conj_c1[s] = [rs.conj[1][0], rs.conj[1][1], rs.conj[1][2], 0.0];
-            slot_conj_c2[s] = [rs.conj[2][0], rs.conj[2][1], rs.conj[2][2], 0.0];
+            slot_align_c0[s] = [rs.align[0][0], rs.align[0][1], rs.align[0][2], 0.0];
+            slot_align_c1[s] = [rs.align[1][0], rs.align[1][1], rs.align[1][2], 0.0];
+            slot_align_c2[s] = [rs.align[2][0], rs.align[2][1], rs.align[2][2], 0.0];
 
             let sp = if s == 0 {
                 -1
@@ -975,9 +1005,9 @@ mod mac {
             slot_blend_t,
             slot_rest_head,
             slot_off,
-            slot_conj_c0,
-            slot_conj_c1,
-            slot_conj_c2,
+            slot_align_c0,
+            slot_align_c1,
+            slot_align_c2,
             bone_to_slot,
             depth22: calc_depth(&INSTINCT_PARENT),
             depth32: calc_depth(&slot_parent),
@@ -985,7 +1015,54 @@ mod mac {
             pad1: 0,
         };
 
-        // Self-check T-pose identity and exact 32u -> 222 equivalence on CPU.
+        // Cross-check against an independent bevy_math::Quat mirror of
+        // `BodyDriver::copy_turns` (`body.rs:544`: `rot[a].slerp(rot[b], t) * align`)
+        // and `BodyDriver::fk` (`body.rs:371-378`) on both identity and articulated poses.
+        let check_copy_turns_parity = |label: &str, pose: &[f32; INSTINCT_OUT_DIM]| -> Result<f32, String> {
+            let (_, aff32, aff222) = eval_fk_cpu(pose, &meta);
+            let mut w22_q = [Quat::IDENTITY; INSTINCT_JOINTS];
+            for j in 0..INSTINCT_JOINTS {
+                let l = ortho6d_to_mat3(&pose[j * 6..j * 6 + 6]);
+                let lq = Quat::from_mat3(&bevy_math::Mat3::from_cols_array_2d(&l)).normalize();
+                let p = meta.parent22[j];
+                w22_q[j] = if p < 0 { lq } else { (w22_q[p as usize] * lq).normalize() };
+            }
+            let mut world32 = [Quat::IDENTITY; GENNY_UNIQUE_SLOTS];
+            let mut pos32 = [Vec3::ZERO; GENNY_UNIQUE_SLOTS];
+            let mut max_err = 0.0f32;
+            for (s, rs) in raw_slots.iter().enumerate() {
+                let qa = if rs.ja < 0 { Quat::IDENTITY } else { w22_q[rs.ja as usize] };
+                let qb = if rs.jb < 0 { Quat::IDENTITY } else { w22_q[rs.jb as usize] };
+                let align_q = Quat::from_mat3(&bevy_math::Mat3::from_cols_array_2d(&rs.align)).normalize();
+                world32[s] = (qa.slerp(qb, rs.t) * align_q).normalize();
+                let h = Vec3::from_array(heads[rs.bone_idx]);
+                let sp = meta.slot_parent[s];
+                pos32[s] = if sp < 0 {
+                    h
+                } else {
+                    let hp = Vec3::from_array(heads[raw_slots[sp as usize].bone_idx]);
+                    pos32[sp as usize] + world32[sp as usize] * (h - hp)
+                };
+                let rm = bevy_math::Mat3::from_quat(world32[s]);
+                let trans = (pos32[s] - rm * h).to_array();
+                let cols = rm.to_cols_array_2d();
+                let exp = pack_affine(&cols, trans);
+                for k in 0..12 {
+                    max_err = max_err.max((aff32[s][k] - exp[k]).abs());
+                }
+            }
+            for b in 0..GENNY_BONES {
+                let s = meta.bone_to_slot[b] as usize;
+                if aff222[b] != aff32[s] {
+                    return Err(format!("{label}: 32u LUT mismatch at bone {b} -> slot {s}"));
+                }
+            }
+            if max_err > 1e-5 {
+                return Err(format!("{label}: BodyDriver::copy_turns parity failed: max_err={max_err}"));
+            }
+            Ok(max_err)
+        };
+
         let id_pose = {
             let mut v = [0.0f32; INSTINCT_OUT_DIM];
             for j in 0..INSTINCT_JOINTS {
@@ -994,26 +1071,44 @@ mod mac {
             }
             v
         };
-        let (aff22_id, aff32_id, aff222_id) = eval_fk_cpu(&id_pose, &meta);
+        let art_pose = {
+            let mut v = [0.0f32; INSTINCT_OUT_DIM];
+            for j in 0..INSTINCT_JOINTS {
+                let ax = Vec3::new(((j * 3 + 1) as f32).sin(), ((j * 5 + 2) as f32).cos(), ((j * 7) as f32).sin()).normalize();
+                let ang = 0.25 + 0.03 * (j as f32);
+                let cols = bevy_math::Mat3::from_quat(Quat::from_axis_angle(ax, ang)).to_cols_array_2d();
+                v[j * 6..j * 6 + 3].copy_from_slice(&cols[0]);
+                v[j * 6 + 3..j * 6 + 6].copy_from_slice(&cols[1]);
+            }
+            v
+        };
+
+        let non_id_align = raw_slots.iter().filter(|rs| {
+            let id = mat3_id();
+            (0..3).any(|c| (0..3).any(|r| (rs.align[c][r] - id[c][r]).abs() > 1e-3))
+        }).count();
+        if non_id_align == 0 {
+            return Err("expected at least one GENNY limb slot with non-identity rest alignment".to_string());
+        }
         let id_aff = pack_affine(&mat3_id(), [0.0, 0.0, 0.0]);
-        let mut tpose_err = 0.0f32;
-        for m in aff22_id.iter().chain(aff32_id.iter()).chain(aff222_id.iter()) {
-            for k in 0..12 {
-                tpose_err = tpose_err.max((m[k] - id_aff[k]).abs());
+        let (_, aff32_id, _) = eval_fk_cpu(&id_pose, &meta);
+        for (s, rs) in raw_slots.iter().enumerate() {
+            let is_id_slot = !rs.name.contains('.')
+                || rs.name.starts_with("clavicle.")
+                || rs.name.starts_with("talus.")
+                || rs.name.starts_with("toe_phalanx_proximal_3.");
+            if is_id_slot {
+                let e = (0..12).map(|k| (aff32_id[s][k] - id_aff[k]).abs()).fold(0.0f32, f32::max);
+                if e > 1e-5 {
+                    return Err(format!("identity-aligned slot {} deviated from rest: {e}", rs.name));
+                }
             }
         }
-        if tpose_err > 1e-5 {
-            return Err(format!("T-pose rest check failed: max_err={tpose_err}"));
-        }
-        for b in 0..GENNY_BONES {
-            let s = meta.bone_to_slot[b] as usize;
-            if aff222_id[b] != aff32_id[s] {
-                return Err(format!("32u LUT mismatch at bone {b} -> slot {s}"));
-            }
-        }
+        let id_err = check_copy_turns_parity("T-pose", &id_pose)?;
+        let art_err = check_copy_turns_parity("articulated", &art_pose)?;
 
         println!(
-            "Loaded real GENNY skeleton: bones={GENNY_BONES}, unique_slots={GENNY_UNIQUE_SLOTS}, depth22={}, depth32={}, T-pose err={tpose_err:.2e}",
+            "Loaded real GENNY skeleton: bones={GENNY_BONES}, unique_slots={GENNY_UNIQUE_SLOTS}, non_id_align={non_id_align}, depth22={}, depth32={}, copy_turns err id={id_err:.2e} art={art_err:.2e}",
             meta.depth22, meta.depth32
         );
         Ok(meta)
@@ -1064,13 +1159,12 @@ mod mac {
             } else {
                 mat3_slerp(&wa, &wb, t)
             };
-            let c: Mat3 = [
-                [meta.slot_conj_c0[s][0], meta.slot_conj_c0[s][1], meta.slot_conj_c0[s][2]],
-                [meta.slot_conj_c1[s][0], meta.slot_conj_c1[s][1], meta.slot_conj_c1[s][2]],
-                [meta.slot_conj_c2[s][0], meta.slot_conj_c2[s][1], meta.slot_conj_c2[s][2]],
+            let align: Mat3 = [
+                [meta.slot_align_c0[s][0], meta.slot_align_c0[s][1], meta.slot_align_c0[s][2]],
+                [meta.slot_align_c1[s][0], meta.slot_align_c1[s][1], meta.slot_align_c1[s][2]],
+                [meta.slot_align_c2[s][0], meta.slot_align_c2[s][1], meta.slot_align_c2[s][2]],
             ];
-            let ct = mat3_transpose(&c);
-            let r = mat3_mul(&mat3_mul(&c, &wsrc), &ct);
+            let r = mat3_mul(&wsrc, &align);
             r32[s] = r;
 
             let h = [meta.slot_rest_head[s][0], meta.slot_rest_head[s][1], meta.slot_rest_head[s][2]];

@@ -9,10 +9,10 @@
 
 ## Real GENNY Skeleton (`foreplay_anatomy::generate_anatomy`)
 - Exact bone count: **`222`** bones (verified `parent < i` topological order).
-- Exact linked bone count matching `foreplay-motion/src/body.rs::GENNY`: **`32` unique slots** (`14` spine links incl. `sacrum`/`root` slot 0 + `2 × 9 = 18` limb links with non-identity orthonormal rest-frame conjugators `C_s`).
+- Exact linked bone count matching `foreplay-motion/src/body.rs::GENNY`: **`32` unique slots** (`14` spine links incl. `sacrum`/`root` slot 0 + `2 × 9 = 18` limb links with `BodyDriver::copy_turns` rest alignment `R_s = W_src * align_s`, including forearm elbow-to-wrist, palm wrist-to-knuckle, and shin knee-to-ankle adjustments). This covers the unconstrained per-bone `copy_turns` + FK stage prior to comfort easing, joint limits, and IK.
 - The remaining **`190` bones** (ribs, sternum, hands/fingers, tarsals, metatarsals, toes, skull/mandible/pelvis/scapula/patella/fibula) inherit their nearest linked ancestor's world-from-bind `3×4` affine **bit-identically** (`M_b == M_slot[b]`).
 - Topological depths: `depth22 = 6` (`Spine1..Hand`), `depth32 = 13` (`sacrum..skull` / `carpal_proximal`).
-- T-pose self-check: `max_err = 1.19e-7`; isolated FK GPU-vs-CPU parity (`fk_sep_f32_222`, exact CPU `f32` poses, 64 agents): **`max_abs_err = 8.345e-7`, `mean_deg = 0.00898°`, `max_deg = 0.06853°`**.
+- Prior baseline measurements below used `C_s * W_src * C_s^T` before aligning to `BodyDriver::copy_turns` (`W_src * align_s`); re-run `bench_instinct_metal4_fk_mega` on an idle M5 to refresh timings under the corrected retargeting formula.
 
 ## Memory & Physics Speed-of-Light Floor
 

@@ -24,5 +24,5 @@ CARGO_TARGET_DIR=/tmp/amok-w15-s3 CARGO_BUILD_JOBS=2 cargo build -p foreplay-ren
 ```
 
 ## Notes for Next Wave
-- Re-run `bench_instinct_metal4_fk_mega` on an idle M5 to confirm `epif_m32_32u` / `sep_facc_32u` `N = 10,000` drops cleanly below `0.40 ms` (estimated `~0.33–0.38 ms` with `15.36 MB` write floor = `0.100 ms` + idle MLP `0.25 ms`).
+- Re-run `bench_instinct_metal4_fk_mega` on an idle M5 after the `BodyDriver::copy_turns` (`W_src * align_s`) alignment fix (prior timings above used `C_s * W_src * C_s^T`) to confirm `epif_m32_32u` / `sep_facc_32u` `N = 10,000` drops cleanly below `0.40 ms` (estimated `~0.33–0.38 ms` with `15.36 MB` write floor = `0.100 ms` + idle MLP `0.25 ms`).
 - Do NOT wire dense `222 × 48 B` writes for `10,000` agents; wire `32`-unique + `222 B` constant `bone_to_slot[222]` LUT into the skinned vertex shader.

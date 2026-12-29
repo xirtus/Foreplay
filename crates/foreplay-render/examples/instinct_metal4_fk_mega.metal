@@ -40,11 +40,11 @@ struct GennyFkMeta {
     float4 slot_rest_head[32];
     // Rest-head offset relative to slot_parent (xyz).
     float4 slot_off[32];
-    // Orthonormal rest-frame conjugator C_s (columns 0, 1, 2 packed as float4).
-    // R_s = C_s * W_src * transpose(C_s). Identity leaves pose in rest-world axes.
-    float4 slot_conj_c0[32];
-    float4 slot_conj_c1[32];
-    float4 slot_conj_c2[32];
+    // Orthonormal BodyDriver::copy_turns rest alignment A_s (columns 0, 1, 2 packed as float4).
+    // R_s = W_src * A_s, matching crates/foreplay-motion/src/body.rs::BodyDriver::copy_turns.
+    float4 slot_align_c0[32];
+    float4 slot_align_c1[32];
+    float4 slot_align_c2[32];
     // Exact 222 -> 32 ancestor-slot LUT (padded to 224 bytes for 16-byte alignment).
     uchar bone_to_slot[224];
     // Exact topological max depths (computed on CPU from skeleton hierarchy).
@@ -374,7 +374,8 @@ static inline void fk22_simd(
 }
 
 // Expand 22-bone FK (lanes 0..21) into 32 unique GENNY slots (lanes 0..31) via
-// branchless nlerp, rest-rot conjugator C*W*C^T, and O(log D) pointer jumping
+// shortest-arc quaternion slerp, BodyDriver::copy_turns rest alignment
+// (`R = Wsrc * align`), and O(log D) pointer jumping
 // (4 shuffle doublings cover depth 16 > depth32=13).
 static inline void expand_genny32_simd(
     float3x3 W22,
@@ -394,12 +395,12 @@ static inline void expand_genny32_simd(
     float3x3 Wb = simd_bcast_m3(W22, lb);
     float3x3 Wsrc = (ja == jb || t <= 0.0f) ? Wa : ((t >= 1.0f) ? Wb : mat3_slerp(Wa, Wb, t));
 
-    float3x3 C = float3x3(
-        meta.slot_conj_c0[lane].xyz,
-        meta.slot_conj_c1[lane].xyz,
-        meta.slot_conj_c2[lane].xyz
+    float3x3 A = float3x3(
+        meta.slot_align_c0[lane].xyz,
+        meta.slot_align_c1[lane].xyz,
+        meta.slot_align_c2[lane].xyz
     );
-    float3x3 R = C * Wsrc * transpose(C);
+    float3x3 R = Wsrc * A;
 
     int par = meta.slot_parent[lane];
     ushort sp_lane = (par >= 0) ? (ushort)par : (ushort)0;
