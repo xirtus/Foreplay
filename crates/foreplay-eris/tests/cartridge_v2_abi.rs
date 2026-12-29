@@ -9,7 +9,8 @@ use foreplay_eris::society::cartridge::{
     ERIS_ERR_BUFFER_TOO_SMALL, ERIS_ERR_INVALID_EDGES, ERIS_ERR_INVALID_TOWN,
     ERIS_ERR_INVALID_VALUE, ERIS_ERR_NOT_FOUND, ERIS_ERR_NULL, ERIS_ERR_OOB_EDGE, ERIS_ERR_PANIC,
     ERIS_OK, ErisCityCartridge, MAX_CARTRIDGE_EDGES, eris_cartridge_active_meme_count,
-    eris_cartridge_active_meme_headline, eris_cartridge_apply_reality_check,
+    eris_cartridge_active_meme_headline, eris_cartridge_active_meme_id,
+    eris_cartridge_apply_reality_check,
     eris_cartridge_checksum, eris_cartridge_checksum_v2, eris_cartridge_create_v2,
     eris_cartridge_culture_field_for_town, eris_cartridge_delayed_units,
     eris_cartridge_edge_congestion, eris_cartridge_edge_count, eris_cartridge_free,
@@ -535,8 +536,28 @@ fn headline_sizing_probe_utf8_copy_and_reality_check_flips_culture() {
         );
         assert_eq!(empty_len, 0);
 
-        // Reality check validation & culture field sign flip.
-        let meme_id = (*ptr).state.media.active_in(1)[0].id;
+        // Reality check validation & culture field sign flip using the public C-ABI meme ID getter.
+        let mut meme_id = 0_u32;
+        assert_eq!(
+            eris_cartridge_active_meme_id(std::ptr::null(), 1, 0, &mut meme_id),
+            ERIS_ERR_NULL
+        );
+        assert_eq!(
+            eris_cartridge_active_meme_id(ptr, 1, 0, std::ptr::null_mut()),
+            ERIS_ERR_NULL
+        );
+        assert_eq!(
+            eris_cartridge_active_meme_id(ptr, 99, 0, &mut meme_id),
+            ERIS_ERR_INVALID_TOWN
+        );
+        assert_eq!(
+            eris_cartridge_active_meme_id(ptr, 1, 99, &mut meme_id),
+            ERIS_ERR_NOT_FOUND
+        );
+        assert_eq!(
+            eris_cartridge_active_meme_id(ptr, 1, 0, &mut meme_id),
+            ERIS_OK
+        );
         assert_eq!(
             eris_cartridge_culture_field_for_town(ptr, 1, before_axes.as_mut_ptr()),
             ERIS_OK

@@ -604,6 +604,40 @@ pub unsafe extern "C" fn eris_cartridge_active_meme_count(
     })
 }
 
+/// Writes the stable meme ID of active meme `index` in `town` to `out_meme_id`.
+///
+/// Use this ID with [`eris_cartridge_apply_reality_check`]; incident IDs can diverge
+/// when repeated reports coalesce into an existing meme.
+///
+/// # Safety
+/// - `ptr` must be null or a valid, externally synchronized shared pointer returned by
+///   [`eris_cartridge_new`] or [`eris_cartridge_create_v2`].
+/// - `out_meme_id` must be null or writable for one `u32` and must not overlap `ptr`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eris_cartridge_active_meme_id(
+    ptr: *const ErisCityCartridge,
+    town: u16,
+    index: u32,
+    out_meme_id: *mut u32,
+) -> i32 {
+    if ptr.is_null() || out_meme_id.is_null() {
+        return ERIS_ERR_NULL;
+    }
+    guard_ffi_i32(|| {
+        // SAFETY: Caller guarantees `ptr` is valid for shared read during this call.
+        let c = unsafe { &*ptr };
+        if town >= c.towns {
+            return ERIS_ERR_INVALID_TOWN;
+        }
+        let Some(meme) = c.state.media.active_in(town).get(index as usize) else {
+            return ERIS_ERR_NOT_FOUND;
+        };
+        // SAFETY: Caller guarantees `out_meme_id` is writable for `u32` and non-overlapping.
+        unsafe { std::ptr::write_unaligned(out_meme_id, meme.id) };
+        ERIS_OK
+    })
+}
+
 /// Copies the UTF-8 headline bytes (without null terminator) of active meme `index` in `town`
 /// into `out_buf`.
 ///

@@ -241,6 +241,19 @@ int32_t eris_cartridge_active_meme_count(
     uint32_t *out_count);
 
 /**
+ * Writes the stable meme ID of active meme `index` in `town` to `*out_meme_id`.
+ * Use this ID with `eris_cartridge_apply_reality_check()` (incident IDs may
+ * diverge when repeated reports coalesce into an existing meme).
+ * Returns `ERIS_OK`, `ERIS_ERR_NULL`, `ERIS_ERR_INVALID_TOWN`,
+ * `ERIS_ERR_NOT_FOUND`, or `ERIS_ERR_PANIC`.
+ */
+int32_t eris_cartridge_active_meme_id(
+    const ErisCityCartridge *ptr,
+    uint16_t town,
+    uint32_t index,
+    uint32_t *out_meme_id);
+
+/**
  * Copies the UTF-8 headline bytes of active meme `index` in `town` into
  * `out_buf` (capacity `buf_cap` bytes) and writes the headline byte length to
  * `*out_len`.

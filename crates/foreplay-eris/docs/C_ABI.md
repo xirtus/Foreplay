@@ -5,7 +5,7 @@
 ## API Surface
 
 - **v1 (6 symbols, preserved unchanged):** `eris_cartridge_new`, `eris_cartridge_free`, `eris_cartridge_step_hour`, `eris_cartridge_report_crash`, `eris_cartridge_checksum`, `eris_culture_eval_8`.
-- **v2 (14 symbols, explicit `int32_t` status codes):** `eris_cartridge_create_v2`, `eris_cartridge_step_hour_v2`, `eris_cartridge_report_crash_v2`, `eris_cartridge_report_road_block`, `eris_cartridge_report_supply_shortage`, `eris_cartridge_apply_reality_check`, `eris_cartridge_checksum_v2`, `eris_cartridge_edge_count`, `eris_cartridge_edge_congestion`, `eris_cartridge_delayed_units`, `eris_cartridge_ledger_delta_cents`, `eris_cartridge_active_meme_count`, `eris_cartridge_active_meme_headline`, `eris_cartridge_culture_field_for_town`.
+- **v2 (15 symbols, explicit `int32_t` status codes):** `eris_cartridge_create_v2`, `eris_cartridge_step_hour_v2`, `eris_cartridge_report_crash_v2`, `eris_cartridge_report_road_block`, `eris_cartridge_report_supply_shortage`, `eris_cartridge_apply_reality_check`, `eris_cartridge_checksum_v2`, `eris_cartridge_edge_count`, `eris_cartridge_edge_congestion`, `eris_cartridge_delayed_units`, `eris_cartridge_ledger_delta_cents`, `eris_cartridge_active_meme_count`, `eris_cartridge_active_meme_id`, `eris_cartridge_active_meme_headline`, `eris_cartridge_culture_field_for_town`.
 
 ### Constants & Status Codes
 

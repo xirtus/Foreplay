@@ -51,6 +51,7 @@ const EXPECTED_SYMBOLS: &[&str] = &[
     "eris_cartridge_delayed_units",
     "eris_cartridge_ledger_delta_cents",
     "eris_cartridge_active_meme_count",
+    "eris_cartridge_active_meme_id",
     "eris_cartridge_active_meme_headline",
     "eris_cartridge_culture_field_for_town",
 ];
@@ -219,11 +220,11 @@ fn header_constants_and_symbols_match_rust_exports() {
 
     assert_eq!(
         header_declared, expected_set,
-        "header declarations drifted from frozen 20-symbol C-ABI contract"
+        "header declarations drifted from frozen 21-symbol C-ABI contract"
     );
     assert_eq!(
         rust_exports, expected_set,
-        "cartridge.rs #[unsafe(no_mangle)] exports drifted from frozen 20-symbol C-ABI contract"
+        "cartridge.rs #[unsafe(no_mangle)] exports drifted from frozen 21-symbol C-ABI contract"
     );
 }
 
@@ -286,7 +287,7 @@ ERIS_STATIC_ASSERT(ERIS_ERR_INVALID_VALUE == -7, "ERIS_ERR_INVALID_VALUE");
 ERIS_STATIC_ASSERT(ERIS_ERR_PANIC == -8, "ERIS_ERR_PANIC");
 
 void eris_c_abi_smoke_all_20_symbols(void) {
-    /* Verify exact function-pointer signatures for all 6 v1 + 14 v2 exports. */
+    /* Verify exact function-pointer signatures for all 6 v1 + 15 v2 exports. */
     ErisCityCartridge *(*p_new)(uint32_t, uint16_t, int64_t, int64_t, int64_t, uint32_t) =
         eris_cartridge_new;
     void (*p_free)(ErisCityCartridge *) = eris_cartridge_free;
@@ -316,6 +317,8 @@ void eris_c_abi_smoke_all_20_symbols(void) {
     int32_t (*p_delta)(const ErisCityCartridge *, int64_t *) = eris_cartridge_ledger_delta_cents;
     int32_t (*p_mcount)(const ErisCityCartridge *, uint16_t, uint32_t *) =
         eris_cartridge_active_meme_count;
+    int32_t (*p_mid)(const ErisCityCartridge *, uint16_t, uint32_t, uint32_t *) =
+        eris_cartridge_active_meme_id;
     int32_t (*p_mhead)(const ErisCityCartridge *, uint16_t, uint32_t, uint8_t *, size_t, size_t *) =
         eris_cartridge_active_meme_headline;
     int32_t (*p_cfield)(const ErisCityCartridge *, uint16_t, float *) =
@@ -344,7 +347,9 @@ void eris_c_abi_smoke_all_20_symbols(void) {
     rc |= p_cong(c, 0u, &cong);
     rc |= p_delayed(c, &delayed);
     rc |= p_delta(c, &delta);
+    uint32_t meme_id = 0u;
     rc |= p_mcount(c, 0u, &count);
+    rc |= p_mid(c, 0u, 0u, &meme_id);
     rc |= p_mhead(c, 0u, 0u, buf, sizeof(buf), &len);
     rc |= p_cfield(c, 0u, axes);
 
