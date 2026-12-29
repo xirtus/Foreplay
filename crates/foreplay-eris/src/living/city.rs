@@ -19,7 +19,7 @@ use crate::living::land::{Land, quarter_name};
 use crate::living::life::*;
 use crate::living::lod::{
     CausalDelta, CohortQuarterSummary, ConservationCheck, DeltaKind, MigrationRecord, NO_DELTA,
-    PendingDelta, QuarterSnapshot, age_buckets_add, hydrate_cohort_world, make_bg_summary, mix64,
+    PendingDelta, QuarterSnapshot, hydrate_cohort_world, make_bg_summary, mix64,
     set_world_total_money, step_bg_quarter, summarize_world, working_age,
 };
 use crate::living::love::Kid;
@@ -499,8 +499,12 @@ fn count_newcomers_since(w: &World, prev_cursor: EventId) -> u64 {
         .count() as u64
 }
 
-fn cohort_report(s: &CohortQuarterSummary, worth: f32, homes: usize) -> Report {
-    let people = s.living.min(u64::from(u32::MAX)) as u32;
+fn queued_arrives_pop(arrives: &[Household]) -> u64 {
+    arrives.iter().map(|h| h.movers.len() as u64).sum()
+}
+
+fn cohort_report(s: &CohortQuarterSummary, worth: f32, homes: usize, queued_pop: u64) -> Report {
+    let people = s.living.saturating_add(queued_pop).min(u64::from(u32::MAX)) as u32;
     let work_cap = working_age(&s.age_buckets);
     let idle = work_cap.saturating_sub(s.employed).min(u64::from(u32::MAX)) as u32;
     let posts = (s.living / 12).min(u64::from(u32::MAX)) as u32;
@@ -1248,7 +1252,7 @@ impl City {
             let centre = Vec2::new(x as f32 * span.x, y as f32 * span.y);
             let worth = quarter_worth(seed, i, total_quarters, x, y);
             let summary = make_bg_summary(seed, i, pop);
-            let report = cohort_report(&summary, worth, homes);
+            let report = cohort_report(&summary, worth, homes, 0);
             initial_pop = initial_pop.saturating_add(summary.living);
             expected_money_cents = expected_money_cents.saturating_add(summary.total_money_cents);
             quarters.push(Quarter {
@@ -1766,6 +1770,10 @@ impl City {
                     for &b in &s.age_buckets {
                         h = mix64(h ^ u64::from(b));
                     }
+                    h = mix64(
+                        h ^ (q.arrives.len() as u64)
+                            ^ (queued_arrives_pop(&q.arrives) << 32),
+                    );
                 }
                 State::Open(w) | State::Resident(w) => {
                     h = mix64(h ^ 0x09E4 ^ world_living(w));
@@ -2118,7 +2126,11 @@ impl City {
                     None => (None, Vec::new()),
                 };
                 let target_now = self.now.max(self.quarters[quarter].now);
-                hydrate_cohort_world(land, self.rules, s, snap, &deltas, target_now)
+                let mut w = hydrate_cohort_world(land, self.rules, s, snap, &deltas, target_now);
+                for h in self.quarters[quarter].arrives.iter().cloned() {
+                    w.comes_in(h);
+                }
+                w
             }
         }
     }
@@ -2396,12 +2408,17 @@ impl City {
                         meta.delta_log_head = head;
                     }
                 }
+                let h_from = h.from;
+                let h_to = h.to;
                 let dest_worth = self.quarters[to].report.worth;
                 let State::Cohort(dest_s) = &mut self.quarters[to].state else {
                     unreachable!("checked Cohort above");
                 };
-                dest_s.living = dest_s.living.saturating_add(moved_pop);
-                age_buckets_add(&mut dest_s.age_buckets, 2, moved_pop);
+                // Retain the full household in `quarters[to].arrives` so identity,
+                // relationships, personal state, and children survive hydration.
+                // `dest_s.living` and `dest_s.age_buckets` exclude queued arrivals
+                // so `people()`, `conservation_invariants()`, and `watch_two_tier()`
+                // account for them exactly once while funds move immediately.
                 dest_s.total_money_cents = dest_s.total_money_cents.saturating_add(moved_money);
                 let prev_head = dest_s.delta_log_head;
                 let head = tt.push_delta(
@@ -2414,11 +2431,14 @@ impl City {
                     Ground::Grown { homes, .. } => *homes,
                     Ground::Given(_) => 150,
                 };
-                self.quarters[to].report = cohort_report(&dest_summary, dest_worth, homes);
+                self.quarters[to].arrives.push(h);
+                let queued_pop = queued_arrives_pop(&self.quarters[to].arrives);
+                self.quarters[to].report =
+                    cohort_report(&dest_summary, dest_worth, homes, queued_pop);
                 tt.migrations.push(MigrationRecord {
                     day: cur_day,
-                    from: h.from,
-                    to: h.to,
+                    from: h_from,
+                    to: h_to,
                     count: moved_pop,
                     money_cents: moved_money,
                 });
@@ -2449,7 +2469,7 @@ impl City {
                 {
                     s.day_stamp = target_day;
                     q.now = q.now.max(target_time);
-                    q.report = cohort_report(s, q.report.worth, homes);
+                    q.report = cohort_report(s, q.report.worth, homes, queued_arrives_pop(&q.arrives));
                 }
             }
         }
@@ -2485,7 +2505,7 @@ impl City {
                 total_births = total_births.saturating_add(s.births_total - b0);
                 total_deaths = total_deaths.saturating_add(s.deaths_total - d0);
                 q.now = q.now.max(target_time);
-                q.report = cohort_report(s, q.report.worth, homes);
+                q.report = cohort_report(s, q.report.worth, homes, queued_arrives_pop(&q.arrives));
             }
             let tt = self.two_tier.as_mut().expect("checked two_tier");
             tt.delta_log.reserve(pending.len());
@@ -2564,7 +2584,7 @@ impl City {
             for (q_idx, s) in chunk {
                 let q = &mut self.quarters[q_idx];
                 q.now = q.now.max(target_time);
-                q.report = cohort_report(&s, q.report.worth, homes);
+                q.report = cohort_report(&s, q.report.worth, homes, queued_arrives_pop(&q.arrives));
                 q.state = State::Cohort(s);
             }
             for p in deltas {
@@ -4055,5 +4075,242 @@ mod tests {
             chk0.total_living, chk0.total_newcomers,
             "P2-1: living in 0-pop quarter must match newcomers: {chk0:?}"
         );
+    }
+
+    #[test]
+    fn p2_open_to_cohort_migration_preserves_household_and_counts_once() {
+        let mut city = City::two_tier(42, 4_000, 150);
+        city.cores = 1;
+        let q0_centre = city.quarters[0].centre;
+        let q1_centre = city.quarters[1].centre;
+        city.watch(Some((q0_centre, 0.0)));
+        assert!(matches!(city.quarters[0].state, State::Open(_)));
+        assert!(matches!(city.quarters[1].state, State::Cohort(_)));
+
+        let total_pop_before = city.people();
+        let total_money_before = city.all_money();
+        let q1_pop_before = city.quarters[1].report.people as u64;
+        let q1_money_before = match city.quarters[1].state {
+            State::Cohort(s) => s.total_money_cents,
+            _ => unreachable!(),
+        };
+
+        let (name_a, name_b, age_a, age_b, money_a, money_b, kid_name) = {
+            let w0 = city.open(0).unwrap();
+            let (a, b) = w0.couples()[0];
+            let home = w0.who(a).home;
+            w0.who_mut(b).home = home;
+            // Ensure both movers carry positive distinct balances while keeping total conserved.
+            let donor = w0
+                .people
+                .iter()
+                .copied()
+                .find(|&id| id != a && id != b && w0.who(id).money >= 20_000)
+                .unwrap_or(a);
+            if donor != a && w0.who(a).money < 1_000 {
+                w0.pay(Purse::Person(donor), Purse::Person(a), 10_000);
+            }
+            if donor != b && w0.who(b).money < 1_000 {
+                w0.pay(Purse::Person(donor), Purse::Person(b), 7_500);
+            }
+            let p_a = w0.who_mut(a);
+            p_a.ties.retain(|t| t.who != b);
+            p_a.ties.push(Tie {
+                who: b,
+                like: 0.88,
+                known: 0.94,
+                trust: 0.91,
+                friends: true,
+                ..Tie::default()
+            });
+            p_a.sync_tie_cache();
+            let now = w0.now;
+            let k_idx = w0.child([a, b], now + 10 * crate::living::nature::YEAR * DAY);
+            let kid_name = w0.kids[k_idx].name.clone();
+            let info = (
+                w0.beings[a as usize].name.clone(),
+                w0.beings[b as usize].name.clone(),
+                w0.who(a).age,
+                w0.who(b).age,
+                w0.who(a).money,
+                w0.who(b).money,
+                kid_name,
+            );
+            w0.move_out(a, 1, Push::Up, 0);
+            info
+        };
+        let moved_money = money_a + money_b;
+
+        city.advance(HOUR);
+        assert_eq!(city.quarters[1].arrives.len(), 1, "household must stay queued");
+        assert_eq!(
+            city.people(),
+            total_pop_before,
+            "population must be counted once before hydration"
+        );
+        assert_eq!(
+            city.all_money(),
+            total_money_before,
+            "money must be conserved before hydration"
+        );
+        assert_eq!(
+            city.quarters[1].report.people as u64,
+            q1_pop_before + 2,
+            "destination report must include queued movers once"
+        );
+        let q1_money_mid = match city.quarters[1].state {
+            State::Cohort(s) => s.total_money_cents,
+            _ => unreachable!(),
+        };
+        assert_eq!(q1_money_mid, q1_money_before + moved_money);
+        assert!(city.conservation_invariants().is_exact());
+
+        // Read-only inspection while still Cohort must already expose the migrating household.
+        {
+            let r1 = city.read(1);
+            assert!(r1.beings.iter().any(|b| b.alive && b.name == name_a));
+            assert!(r1.beings.iter().any(|b| b.alive && b.name == name_b));
+            assert!(r1.kids.iter().any(|k| !k.gone && k.name == kid_name));
+            assert_eq!(r1.all_money(), q1_money_mid);
+        }
+
+        // Step Cohort to day 1 (exact midnight so hydration does not advance an extra hour).
+        city.advance(DAY - HOUR);
+        assert_eq!(city.quarters[1].arrives.len(), 1);
+        assert!(city.conservation_invariants().is_exact());
+
+        // Hydrate destination and verify exact identity, ties, child, money, and single counting.
+        city.watch(Some((q1_centre, 0.0)));
+        assert!(city.quarters[1].arrives.is_empty());
+        assert!(city.conservation_invariants().is_exact());
+        assert_eq!(city.all_money(), total_money_before);
+        {
+            let w1 = city.open(1).unwrap();
+            let id_a = w1
+                .people
+                .iter()
+                .copied()
+                .find(|&id| w1.beings[id as usize].alive && w1.beings[id as usize].name == name_a)
+                .expect("mover A missing after hydration");
+            let id_b = w1
+                .people
+                .iter()
+                .copied()
+                .find(|&id| w1.beings[id as usize].alive && w1.beings[id as usize].name == name_b)
+                .expect("mover B missing after hydration");
+            assert_eq!(w1.partner(id_a), Some(id_b), "couple link lost");
+            assert_eq!(w1.partner(id_b), Some(id_a), "reciprocal couple link lost");
+            assert_eq!(w1.who(id_a).age, age_a);
+            assert_eq!(w1.who(id_b).age, age_b);
+            assert_eq!(w1.who(id_a).money, money_a);
+            assert_eq!(w1.who(id_b).money, money_b);
+            let tie = w1
+                .who(id_a)
+                .ties
+                .iter()
+                .find(|t| t.who == id_b)
+                .expect("co-mover tie lost");
+            assert!(tie.friends && (tie.like - 0.88).abs() < 1e-4 && (tie.trust - 0.91).abs() < 1e-4);
+            assert!(
+                w1.kids.iter().any(|k| !k.gone && k.name == kid_name && k.with == Some(id_a)),
+                "migrating child lost on hydration"
+            );
+            assert_eq!(w1.all_money(), q1_money_mid);
+        }
+    }
+
+    #[test]
+    fn p2_revisit_after_tier1_year_advances_ages_and_retires_before_summarize() {
+        let mut city = City::two_tier(42, 3_000, 150);
+        city.cores = 1;
+        let q0_centre = city.quarters[0].centre;
+        city.watch(Some((q0_centre, 0.0)));
+
+        let mut expected_ages: BTreeMap<Id, u32> = BTreeMap::new();
+        let mut tracked_retirees: Vec<(Id, usize)> = Vec::new();
+        {
+            let w0 = city.open(0).unwrap();
+            let alive: Vec<Id> = w0
+                .people
+                .iter()
+                .copied()
+                .filter(|&id| w0.beings[id as usize].alive && w0.is_person(id))
+                .collect();
+            for &id in &alive {
+                if let Some(j) = w0.who(id).job {
+                    let p = w0.who_mut(id);
+                    p.age = 64;
+                    p.pension = false;
+                    tracked_retirees.push((id, j as usize));
+                } else {
+                    w0.who_mut(id).age = 59;
+                }
+                expected_ages.insert(id, w0.who(id).age);
+            }
+            assert!(
+                !tracked_retirees.is_empty(),
+                "expected employed citizens to verify retirement transition"
+            );
+        }
+        city.reconcile_open();
+        city.watch(None);
+
+        // Step one full Tier-1 cohort year (365 days).
+        city.advance(365 * DAY);
+        city.watch(Some((q0_centre, 0.0)));
+
+        let mut retired_survivors = 0usize;
+        let mut aged_59_survivors = 0usize;
+        {
+            let w0 = city.open(0).unwrap();
+            assert_eq!(w0.now, 365 * DAY);
+            for (&id, &age0) in &expected_ages {
+                if (id as usize) < w0.beings.len()
+                    && w0.beings[id as usize].alive
+                    && w0.is_person(id)
+                {
+                    assert_eq!(
+                        w0.who(id).age,
+                        age0 + 1,
+                        "surviving citizen {id} failed to age across Tier-1 year"
+                    );
+                    if age0 == 59 {
+                        aged_59_survivors += 1;
+                    }
+                }
+            }
+            for &(id, job_idx) in &tracked_retirees {
+                if (id as usize) < w0.beings.len()
+                    && w0.beings[id as usize].alive
+                    && w0.is_person(id)
+                {
+                    assert!(
+                        w0.who(id).pension,
+                        "retiring citizen {id} missing pension after Tier-1 year"
+                    );
+                    assert_eq!(
+                        w0.who(id).job,
+                        None,
+                        "retiring citizen {id} kept job after Tier-1 year"
+                    );
+                    assert_eq!(
+                        w0.jobs[job_idx].holder, None,
+                        "vacated job {job_idx} still held by {id}"
+                    );
+                    retired_survivors += 1;
+                }
+            }
+        }
+        assert!(aged_59_survivors > 0, "expected surviving age 59->60 citizens");
+        assert!(retired_survivors > 0, "expected surviving retired citizens");
+
+        // `summarize_world` must reflect aged citizens in bucket 4 (60..=74), not stale bucket 3.
+        let meta = city.two_tier.as_ref().unwrap().live_meta[&0];
+        assert!(
+            meta.age_buckets[4] >= (aged_59_survivors + retired_survivors) as u32,
+            "summary buckets reverted to stale ages: {:?}",
+            meta.age_buckets
+        );
+        assert!(city.conservation_invariants().is_exact());
     }
 }

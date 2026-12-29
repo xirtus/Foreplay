@@ -656,6 +656,39 @@ pub(crate) fn replay_causal_delta(
     w.note(what, anchor, None, None, 0, n);
 }
 
+/// Days per Tier-1 cohort year (shared by `step_bg_quarter` and snapshot aging).
+const COHORT_YEAR_DAYS: u32 = 365;
+
+/// Advances surviving citizens' ages and retirement transitions for every
+/// Tier-1 year boundary crossed between `old_day` (exclusive) and `new_day`
+/// (inclusive). Old-age mortality is intentionally omitted because Tier-1
+/// background deaths are reconciled separately via `set_world_living`.
+fn reconcile_elapsed_aging(w: &mut World, old_day: u32, new_day: u32) {
+    let elapsed_years = (new_day / COHORT_YEAR_DAYS).saturating_sub(old_day / COHORT_YEAR_DAYS);
+    if elapsed_years == 0 {
+        return;
+    }
+    let people = w.people.clone();
+    for id in people {
+        if !w.beings[id as usize].alive || !w.is_person(id) {
+            continue;
+        }
+        let retired_job = {
+            let p = w.who_mut(id);
+            p.age = p.age.saturating_add(elapsed_years);
+            if p.age > 64 && !p.pension {
+                p.pension = true;
+                p.job.take()
+            } else {
+                None
+            }
+        };
+        if let Some(j) = retired_job {
+            w.jobs[j as usize].holder = None;
+        }
+    }
+}
+
 /// Rebases an unfolded [`World`] forward monotonically by whole multiples of `DAY`
 /// so time-of-day routine phase (`w.now % DAY`) is preserved across multi-day
 /// background jumps. Any remaining sub-day gap (`target_now - w.now < DAY`) is left
@@ -723,6 +756,8 @@ pub(crate) fn hydrate_cohort_world(
         let mut w = World::unfold(land, &snap.bytes);
         w.rules = rules;
         let old_now = w.now;
+        let old_day = old_now / DAY;
+        let effective_day = (goal_now / DAY).max(s.day_stamp);
         let snap_money = w.all_money();
         let snap_food = w.markets.first().map_or(0, |m| m.food.max(0.0) as i64);
         let snap_living = w
@@ -731,6 +766,7 @@ pub(crate) fn hydrate_cohort_world(
             .filter(|&&id| w.beings[id as usize].alive && w.is_person(id))
             .count() as u64;
 
+        reconcile_elapsed_aging(&mut w, old_day, effective_day);
         if snap_living != s.living {
             set_world_living(&mut w, s.living as usize);
         }
@@ -851,7 +887,7 @@ pub(crate) fn step_bg_quarter(
             ),
         });
     }
-    if target_day > 0 && target_day.is_multiple_of(365) && end_living > 0 {
+    if target_day > 0 && target_day.is_multiple_of(COHORT_YEAR_DAYS) && end_living > 0 {
         age_buckets_step_year(&mut s.age_buckets);
     }
 
@@ -1523,6 +1559,7 @@ impl TwoTierCity {
                     .filter(|&&id| w.beings[id as usize].alive && w.is_person(id))
                     .count() as u64;
 
+                reconcile_elapsed_aging(&mut w, snap_day, s.day_stamp);
                 if snap_living != s.living {
                     set_world_living(&mut w, s.living as usize);
                 }
@@ -2210,5 +2247,74 @@ mod tests {
         let w = city.visit_quarter(q);
         let food = w.markets.first().map(|m| m.food);
         assert_eq!(food, Some(123.0), "snapshot revisit must restore updated s.food_units");
+    }
+
+    #[test]
+    fn snapshot_revisit_after_tier1_year_advances_ages_and_retires_citizens() {
+        let mut city = TwoTierCity::with_population(42, 6_000, 300, 2);
+        let q = 7usize;
+        let mut expected_ages = Vec::new();
+        let mut tracked_retirees = Vec::new();
+        {
+            let w = city.visit_quarter(q);
+            let alive: Vec<_> = w
+                .people
+                .iter()
+                .copied()
+                .filter(|&id| w.beings[id as usize].alive && w.is_person(id))
+                .collect();
+            for &id in &alive {
+                if let Some(j) = w.who(id).job {
+                    let p = w.who_mut(id);
+                    p.age = 64;
+                    p.pension = false;
+                    tracked_retirees.push((id, j as usize));
+                } else {
+                    w.who_mut(id).age = 59;
+                }
+                expected_ages.push((id, w.who(id).age));
+            }
+            assert!(!tracked_retirees.is_empty());
+        }
+        city.unvisit_quarter(q);
+        for _ in 0..COHORT_YEAR_DAYS {
+            city.step_day_background(2);
+        }
+        let mut aged_59_survivors = 0usize;
+        let mut retired_survivors = 0usize;
+        {
+            let w = city.visit_quarter(q);
+            for &(id, age0) in &expected_ages {
+                if (id as usize) < w.beings.len()
+                    && w.beings[id as usize].alive
+                    && w.is_person(id)
+                {
+                    assert_eq!(w.who(id).age, age0 + 1);
+                    if age0 == 59 {
+                        aged_59_survivors += 1;
+                    }
+                }
+            }
+            for &(id, job_idx) in &tracked_retirees {
+                if (id as usize) < w.beings.len()
+                    && w.beings[id as usize].alive
+                    && w.is_person(id)
+                {
+                    assert!(w.who(id).pension);
+                    assert_eq!(w.who(id).job, None);
+                    assert_eq!(w.jobs[job_idx].holder, None);
+                    retired_survivors += 1;
+                }
+            }
+        }
+        assert!(aged_59_survivors > 0);
+        assert!(retired_survivors > 0);
+        city.unvisit_quarter(q);
+        let summary = city.summary(q);
+        assert!(
+            summary.age_buckets[4] >= (aged_59_survivors + retired_survivors) as u32,
+            "summary buckets reverted to stale ages: {:?}",
+            summary.age_buckets
+        );
     }
 }
