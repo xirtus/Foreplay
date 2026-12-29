@@ -8,6 +8,8 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+mod wide;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
     pub pos: Vec3,
@@ -186,7 +188,7 @@ pub fn set_book(book: Box<dyn LightBook>) {
 #[must_use]
 pub fn code_id() -> u64 {
     let mut h = Name::new();
-    h.0 = include_bytes!("bake.rs").iter().fold(h.0, |a, b| (a ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+    h.0 = include_bytes!("bake.rs").iter().chain(include_bytes!("bake/wide.rs")).fold(h.0, |a, b| (a ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
     h.0
 }
 
@@ -277,6 +279,7 @@ pub fn bake_with(model: &BuildingModel, care: Care) -> Baked {
         return out;
     }
     let tree = Tree::new(out.triangles());
+    let sky = wide::Sky::new(&tree);
     let all = rays(care.rays);
     let open_at = |p: &Point| {
         let from = p.pos + p.normal * if p.stuff == Stuff::Stucco { WALL_LIFT } else { 0.004 };
@@ -288,7 +291,7 @@ pub fn bake_with(model: &BuildingModel, care: Care) -> Baked {
             }
             sum += w;
             let ground = if d.y < 0.0 { from.y.max(0.0) / -d.y } else { f32::MAX };
-            let near = tree.hit(from, *d, reach.min(ground), false).map_or(ground, |h| h.0);
+            let near = sky.nearest(from, *d, reach.min(ground)).unwrap_or(ground);
             if near < reach {
                 lost += w * (1.0 - (near / reach) * (near / reach));
             }
