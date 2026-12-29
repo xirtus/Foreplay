@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Fingerprint only inputs of derived caches. Hashes are local to this
+//! toolchain, so a change of compiler is free to invalidate old entries.
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::Path;
+use std::{env, fs};
+
+fn read(path: &str) -> Vec<u8> {
+    println!("cargo:rerun-if-changed={path}");
+    fs::read(path).unwrap_or_else(|e| panic!("cook input {path}: {e}"))
+}
+
+fn sources(id: &mut DefaultHasher, dir: &Path) {
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            sources(id, &path);
+        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+            path.hash(id);
+            fs::read(&path).unwrap().hash(id);
+        }
+    }
+}
+
+fn main() {
+    let mut base = DefaultHasher::new();
+    for key in [
+        "TARGET",
+        "CARGO_CFG_TARGET_FEATURE",
+        "PROFILE",
+        "DEBUG",
+        "OPT_LEVEL",
+    ] {
+        env::var_os(key).hash(&mut base);
+    }
+    // Use the engine's lock even when Cargo was invoked in a generated game.
+    // Watch individual package stanzas rather than expiring an island for
+    // an unrelated editor, networking or audio upgrade.
+    let lock = String::from_utf8(read("../../Cargo.lock")).unwrap();
+    for pkg in lock.split("[[package]]") {
+        let Some(name) = pkg
+            .trim_start()
+            .strip_prefix("name = \"")
+            .and_then(|rest| rest.split('"').next())
+        else {
+            continue;
+        };
+        if matches!(
+            name,
+            "image" | "mapsynth" | "glam" | "bevy_math" | "bytemuck" | "serde_json"
+        ) {
+            pkg.hash(&mut base);
+        }
+    }
+    for path in ["src/mesh.rs", "src/noise.rs"] {
+        read(path).hash(&mut base);
+    }
+    let mut material = base.clone();
+    for path in [
+        "src/rocktex.rs",
+        "src/groundtex.rs",
+        "src/walltex.rs",
+        "../foreplay-render/src/pbr_material_atlas.rs",
+    ] {
+        let source = String::from_utf8(read(path)).unwrap();
+        source.hash(&mut material);
+        // As in the texture builders, only use bundled coastal assets.
+        for literal in source.split("tex!(\"").skip(1) {
+            let file = literal.split('"').next().unwrap();
+            assert!(!file.contains(['/', '\\']) && file.ends_with(".jpg"));
+            read(&format!("../../templates/coastal-materials/{file}")).hash(&mut material);
+        }
+    }
+    println!(
+        "cargo:rustc-env=FP_MATERIAL_COOK_ID={:016x}",
+        material.finish()
+    );
+
+    let mut city = base;
+    for path in [
+        "data/riviera.json",
+        "data/trees.json",
+        "src/town.rs",
+        "src/townlife.rs",
+        "src/town_plants.rs",
+        "src/harbor.rs",
+        "src/greek.rs",
+        "src/rooftile.rs",
+        "src/riviera.rs",
+        "src/layout.rs",
+        "src/clinic.rs",
+        "src/vegetation.rs",
+        "src/trees.rs",
+        "src/railway.rs",
+        "src/play/combat/guns.rs",
+        "../foreplay-core/src/pcg_graph.rs",
+        "../foreplay-core/src/pcg_biome_assemblies.rs",
+    ] {
+        read(path).hash(&mut city);
+    }
+    for path in [
+        "../foreplay-riviera/src",
+        "../foreplay-bouquet/src",
+        "../foreplay-polyamour/src",
+        "../foreplay-flora/src/garden",
+        "../foreplay-armory/src",
+        "../foreplay-quarry/src",
+        "../foreplay-rail/src",
+    ] {
+        sources(&mut city, Path::new(path));
+    }
+    println!("cargo:rustc-env=FP_CITY_COOK_ID={:016x}", city.finish());
+}
