@@ -334,3 +334,29 @@ pub(crate) fn mix_quat(hash: u64, q: Quat) -> u64 {
     let h = mix_f32(h, q.z);
     mix_f32(h, q.w)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finite_math_and_fnv1a_invariants_hold() {
+        assert_eq!(sanitize_f32(f32::NAN, 1.5), 1.5);
+        assert_eq!(sanitize_f32(f32::INFINITY, f32::NAN), 0.0);
+        assert_eq!(sanitize_f32(-0.0, 1.0).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(safe_clamp_f32(f32::NAN, 10.0, 2.0), 2.0);
+        assert_eq!(safe_clamp_f64(f64::INFINITY, 10.0, 2.0), 10.0);
+        assert_eq!(
+            sanitize_quat(Quat::from_xyzw(0.0, 0.0, 0.0, 0.0)),
+            Quat::IDENTITY
+        );
+        assert_eq!(
+            sanitize_quat(Quat::from_xyzw(f32::NAN, 0.0, 0.0, 1.0)),
+            Quat::IDENTITY
+        );
+        assert_eq!(safe_dt(f32::INFINITY), 0.0);
+        assert_eq!(safe_dt(f32::NAN), 0.0);
+        assert_eq!(canonical_f32_bits(-0.0), canonical_f32_bits(0.0));
+        assert_eq!(canonical_f32_bits(f32::NAN), canonical_f32_bits(-f32::NAN));
+    }
+}

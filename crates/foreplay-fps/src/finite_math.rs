@@ -315,3 +315,40 @@ impl Fnv1a64 {
         self.0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wingsuit_aerial::WindShearConfig;
+
+    #[test]
+    fn o1_wrap_implicit_spring_and_aud3_wind_continuity_hold() {
+        assert_eq!(wrap_angle_rad(f32::NAN), 0.0);
+        assert_eq!(wrap_angle_rad(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle_rad(f32::NEG_INFINITY), 0.0);
+        assert!(wrap_angle_rad(1.5e9_f32).is_finite());
+
+        // W4-FPS-G3: implicit-Euler spring must stay finite and converge at dt=0.1, k=400, c=2.
+        let mut x = 1.0_f32;
+        let mut v = 0.0_f32;
+        for _ in 0..200 {
+            step_spring_1d(&mut x, &mut v, 0.0, 400.0, 2.0, 0.1);
+            assert!(x.is_finite() && v.is_finite());
+        }
+        assert!(x.abs() < 1e-2, "spring did not converge: x={x}");
+
+        // AUD-3: WindShearConfig::sample must be smooth across position.z * k == PI (no gust jump).
+        let wind = WindShearConfig::default();
+        let k = wind.spatial_frequency.max(1e-4);
+        let z_seam = PI / k;
+        let (w_lo, _) = wind.sample(Vec3::new(0.0, 100.0, z_seam - 1e-3), 1.0);
+        let (w_hi, _) = wind.sample(Vec3::new(0.0, 100.0, z_seam + 1e-3), 1.0);
+        let jump = (w_hi - w_lo).length();
+        assert!(
+            w_lo.is_finite() && w_hi.is_finite() && jump < 0.05,
+            "wind discontinuity across +/-PI seam: jump={jump}"
+        );
+        let (w_huge, i_huge) = wind.sample(Vec3::new(1e9, 100.0, -1e9), 1e9);
+        assert!(w_huge.is_finite() && i_huge.is_finite());
+    }
+}

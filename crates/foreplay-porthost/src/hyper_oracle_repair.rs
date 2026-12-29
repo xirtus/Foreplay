@@ -885,11 +885,7 @@ fn classify_scalar_channel(samples: &[ScalarSample], tol: BatchDiffTolerance) ->
             }
         };
 
-        if valid
-            && min_bound
-                .zip(max_bound)
-                .is_none_or(|(lo, hi)| lo <= hi)
-        {
+        if valid && min_bound.zip(max_bound).is_none_or(|(lo, hi)| lo <= hi) {
             let max_residual = samples
                 .iter()
                 .map(|s| (s.expected - apply_clamp(s.actual, min_bound, max_bound)).abs())
@@ -1458,8 +1454,7 @@ pub fn synthesize_repair_plan(
                     if let Some(vals) = series.missing_scalar_expected.get(key)
                         && !vals.is_empty()
                     {
-                        let mean =
-                            vals.iter().map(|&(_, v)| v).sum::<f64>() / (vals.len() as f64);
+                        let mean = vals.iter().map(|&(_, v)| v).sum::<f64>() / (vals.len() as f64);
                         ops.push(RepairOp::InsertDefaultScalar {
                             key: key.clone(),
                             value: snap_clean_value(mean),
@@ -2104,13 +2099,12 @@ pub fn auto_repair_harness_params<H: RepairableTraceHarness>(
     } else {
         1e-6
     };
-    let target_delta = if config.target_max_scalar_delta.is_finite()
-        && config.target_max_scalar_delta >= 0.0
-    {
-        config.target_max_scalar_delta
-    } else {
-        1e-9
-    };
+    let target_delta =
+        if config.target_max_scalar_delta.is_finite() && config.target_max_scalar_delta >= 0.0 {
+            config.target_max_scalar_delta
+        } else {
+            1e-9
+        };
 
     if all_initial_finite && p > 0 && !current_residuals.is_empty() {
         let mut lambda = 1e-6_f64;
@@ -2145,7 +2139,9 @@ pub fn auto_repair_harness_params<H: RepairableTraceHarness>(
                 let mut col = vec![0.0_f64; m];
                 match (res_plus, res_minus) {
                     (Some((rp, _, _)), Some((rm, _, _)))
-                        if rp.len() == m && rm.len() == m && (val_plus - val_minus).abs() > 1e-18 =>
+                        if rp.len() == m
+                            && rm.len() == m
+                            && (val_plus - val_minus).abs() > 1e-18 =>
                     {
                         let span = val_plus - val_minus;
                         for i in 0..m {
@@ -2222,9 +2218,11 @@ pub fn auto_repair_harness_params<H: RepairableTraceHarness>(
                         if let Some((cand_res, cand_max, cand_rmse)) =
                             extract_residuals(expected, &cand_trace)
                         {
-                            let cand_loss: f64 =
-                                0.5 * cand_res.iter().map(|r| r * r).sum::<f64>();
-                            if cand_res.len() == m && cand_loss.is_finite() && cand_loss < current_loss {
+                            let cand_loss: f64 = 0.5 * cand_res.iter().map(|r| r * r).sum::<f64>();
+                            if cand_res.len() == m
+                                && cand_loss.is_finite()
+                                && cand_loss < current_loss
+                            {
                                 current_params = cand_params;
                                 current_residuals = cand_res;
                                 current_max_delta = cand_max;
@@ -2248,7 +2246,14 @@ pub fn auto_repair_harness_params<H: RepairableTraceHarness>(
                     let base_val = current_params[name];
                     let mut step_mag = base_val.abs().max(1.0) * 0.05;
                     for _ in 0..8 {
-                        let mut best_local: Option<(f64, BTreeMap<String, f64>, Vec<f64>, f64, f64, OracleTrace)> = None;
+                        let mut best_local: Option<(
+                            f64,
+                            BTreeMap<String, f64>,
+                            Vec<f64>,
+                            f64,
+                            f64,
+                            OracleTrace,
+                        )> = None;
                         for dir in [-1.0_f64, 1.0_f64] {
                             let cand_val =
                                 clamp_param(name, base_val + dir * step_mag, &config.param_bounds);
@@ -2336,4 +2341,169 @@ pub fn auto_repair_harness_params<H: RepairableTraceHarness>(
     };
     receipt.receipt_digest = receipt.compute_receipt_digest();
     receipt
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_trace(sheet_id: &str, frames: usize) -> OracleTrace {
+        let mut t = OracleTrace::new(sheet_id, 120, 42);
+        for i in 0..frames {
+            let x = (i as f64 + 1.0) * 1.25;
+            let mut f = OracleFrame::new(i as u64, 0)
+                .with_scalar("pos_x", x)
+                .with_scalar("vel_z", 10.0 - 0.5 * (i as f64))
+                .with_counter("ammo", 30 - i as i64)
+                .with_tag("grounded")
+                .with_event("attack_hit")
+                .with_event("damage_applied");
+            f.state_digest = compute_canonical_frame_digest(&f);
+            t.push_frame(f);
+        }
+        t
+    }
+
+    fn recanon(t: &mut OracleTrace) {
+        for f in &mut t.frames {
+            f.state_digest = compute_canonical_frame_digest(f);
+        }
+    }
+
+    #[test]
+    fn closed_loop_diagnose_and_repair_covers_core_classes_and_aud_guards() {
+        // Compound multi-fault: ScaleMismatch (100x cm->m) + OffsetBias + CounterDelta + EventReorder
+        let mut actual = base_trace("sheet_6_hyper_fps", 16);
+        let mut expected = actual.clone();
+        for f in &mut expected.frames {
+            let px = f.scalars["pos_x"];
+            let vz = f.scalars["vel_z"];
+            let ammo = f.counters["ammo"];
+            f.scalars.insert("pos_x".to_string(), px * 100.0);
+            f.scalars.insert("vel_z".to_string(), vz + 2.5);
+            f.counters.insert("ammo".to_string(), ammo - 3);
+        }
+        actual.frames[1].events = vec!["damage_applied".to_string(), "attack_hit".to_string()];
+        recanon(&mut expected);
+        recanon(&mut actual);
+
+        let receipt = synthesize_and_verify_repair(&expected, &actual, BatchDiffTolerance::EXACT);
+        assert!(receipt.verified_zero_divergence);
+        assert_eq!(receipt.after_divergences, 0);
+        assert_eq!(receipt.after_trace_digest, expected.trace_digest());
+
+        // ClampSaturation
+        let mut exp_clamp = base_trace("sheet_clamp", 12);
+        let mut act_clamp = exp_clamp.clone();
+        for f in &mut exp_clamp.frames {
+            let v = f.scalars["pos_x"].clamp(4.0, 10.0);
+            f.scalars.insert("pos_x".to_string(), v);
+        }
+        recanon(&mut exp_clamp);
+        recanon(&mut act_clamp);
+        let clamp_rcpt =
+            synthesize_and_verify_repair(&exp_clamp, &act_clamp, BatchDiffTolerance::EXACT);
+        assert!(clamp_rcpt.verified_zero_divergence);
+
+        // TickShift (pure header offset + frame lag)
+        let mut act_tick = base_trace("sheet_tick", 8);
+        let exp_tick = act_tick.clone();
+        for f in &mut act_tick.frames {
+            f.tick += 5;
+        }
+        let tick_rcpt =
+            synthesize_and_verify_repair(&exp_tick, &act_tick, BatchDiffTolerance::EXACT);
+        assert!(tick_rcpt.verified_zero_divergence);
+
+        // AUD-5a/b/c: i64::MIN wrap, sum_xx=+inf, extreme manual ShiftTraceTicks
+        let mut exp_i64 = base_trace("sheet_i64", 4);
+        let mut act_i64 = exp_i64.clone();
+        for (i, f) in exp_i64.frames.iter_mut().enumerate() {
+            f.tick = i as u64;
+        }
+        for (i, f) in act_i64.frames.iter_mut().enumerate() {
+            f.tick = (1_u64 << 63) + (i as u64);
+        }
+        let _ = synthesize_and_verify_repair(&exp_i64, &act_i64, BatchDiffTolerance::EXACT);
+
+        let mut exp_big = OracleTrace::new("sheet_big", 120, 1);
+        let mut act_big = OracleTrace::new("sheet_big", 120, 1);
+        for (i, ev) in [1.0_f64, 5.0, 9.0].into_iter().enumerate() {
+            let mut ef = OracleFrame::new(i as u64, 0).with_scalar("v", ev);
+            ef.state_digest = compute_canonical_frame_digest(&ef);
+            exp_big.push_frame(ef);
+            let mut af = OracleFrame::new(i as u64, 0).with_scalar("v", 1e200);
+            af.state_digest = compute_canonical_frame_digest(&af);
+            act_big.push_frame(af);
+        }
+        let diag = diagnose_trace_divergence(&exp_big, &act_big, BatchDiffTolerance::EXACT);
+        assert!(
+            diag.channel_diagnoses
+                .iter()
+                .all(|d| !matches!(d.class, DivergenceClass::ScaleMismatch { .. }))
+        );
+
+        let extreme = apply_trace_repair(
+            &exp_tick,
+            &RepairPatch {
+                schema_version: HYPER_ORACLE_REPAIR_SCHEMA_VERSION,
+                sheet_id: "sheet_tick".to_string(),
+                ops: vec![RepairOp::ShiftTraceTicks {
+                    lag_frames: i64::MIN,
+                }],
+            },
+        );
+        assert_eq!(extreme.frames.len(), exp_tick.frames.len());
+    }
+
+    #[test]
+    fn lm_param_auto_tuner_recovers_coupled_nonlinear_params_and_guards_truncation() {
+        struct BallisticHarness;
+        impl RepairableTraceHarness for BallisticHarness {
+            fn sheet_id(&self) -> &str {
+                "sheet_lm_ballistic"
+            }
+            fn run_with_params(&self, params: &BTreeMap<String, f64>) -> OracleTrace {
+                let g = params["gravity"];
+                let drag = params["drag"];
+                let scale = params["scale"];
+                let n = if g < 1.0 || g > 30.0 { 2 } else { 12 };
+                let mut trace = OracleTrace::new(self.sheet_id(), 120, 9);
+                let mut y = 0.0_f64;
+                let mut vy = 20.0_f64;
+                let dt = 1.0 / 60.0;
+                for i in 0..n {
+                    vy = (vy - g * dt) * (1.0 - drag * dt);
+                    y += vy * dt;
+                    let mut f = OracleFrame::new(i as u64, 0)
+                        .with_scalar("y", y * scale)
+                        .with_scalar("vy", vy * scale);
+                    f.state_digest = compute_canonical_frame_digest(&f);
+                    trace.push_frame(f);
+                }
+                trace
+            }
+        }
+        let target = BTreeMap::from([
+            ("gravity".to_string(), 9.81_f64),
+            ("drag".to_string(), 0.12_f64),
+            ("scale".to_string(), 1.50_f64),
+        ]);
+        let initial = BTreeMap::from([
+            ("gravity".to_string(), 12.0_f64),
+            ("drag".to_string(), 0.25_f64),
+            ("scale".to_string(), 1.10_f64),
+        ]);
+        let expected = BallisticHarness.run_with_params(&target);
+        let cfg = ParamAutoRepairConfig {
+            verify_tolerance: BatchDiffTolerance::new(1e-6, 0.0),
+            ..ParamAutoRepairConfig::default()
+        };
+        let receipt = auto_repair_harness_params(&BallisticHarness, &expected, &initial, &cfg);
+        assert!(receipt.verified_zero_divergence);
+        assert!(receipt.after_max_scalar_delta < 1e-6);
+        assert!((receipt.repaired_params["gravity"] - 9.81).abs() < 1e-5);
+        assert!((receipt.repaired_params["drag"] - 0.12).abs() < 1e-5);
+        assert!((receipt.repaired_params["scale"] - 1.50).abs() < 1e-5);
+    }
 }

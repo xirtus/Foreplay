@@ -20,9 +20,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::hyper_batch_oracle::{
-    BatchOracleError, HyperBatchOracleReport, TraceComparisonStatus,
-};
+use crate::hyper_batch_oracle::{BatchOracleError, HyperBatchOracleReport, TraceComparisonStatus};
 
 /// Exact number of audited rows in `docs/ports/hyper-gamedev-suite/parity.json`.
 pub const HYPER_93_ROW_COUNT: usize = 93;
@@ -1378,11 +1376,7 @@ pub const HYPER_93_PARITY_REGISTRY: &[HyperParityRowSpec] = &[
         name: "Generic",
         domain: 12,
         canonical_sheet_id: "sheet_core_generic",
-        aliases: &[
-            "sheet_83_generic",
-            "sheet_generic",
-            "sheet_w4_s1_generic",
-        ],
+        aliases: &["sheet_83_generic", "sheet_generic", "sheet_w4_s1_generic"],
         schema_only_track_h: false,
         owning_crate: "foreplay-core",
         owning_module: "classdb",
@@ -1597,15 +1591,7 @@ fn alnum_lower(s: &str) -> String {
 }
 
 const DOMAIN_SHEET_PREFIXES: &[&str] = &[
-    "sim_",
-    "ai_",
-    "fps_",
-    "core_",
-    "rpg_",
-    "net_",
-    "audio_",
-    "render_",
-    "harness_",
+    "sim_", "ai_", "fps_", "core_", "rpg_", "net_", "audio_", "render_", "harness_",
 ];
 
 /// Resolves a canonical sheet ID, legacy alias, Wave 4 slice sheet ID, or row name
@@ -1643,9 +1629,7 @@ pub fn resolve_sheet_to_row_ids(sheet_id: &str) -> Vec<u32> {
     if !norm_a.is_empty() {
         for spec in HYPER_93_PARITY_REGISTRY {
             let spec_norm = alnum_lower(spec.name);
-            if norm_a == spec_norm
-                || (spec.id == 54 && norm_a == "powermanagement")
-            {
+            if norm_a == spec_norm || (spec.id == 54 && norm_a == "powermanagement") {
                 matched.insert(spec.id);
             }
         }
@@ -1663,9 +1647,7 @@ pub fn resolve_sheet_to_row_ids(sheet_id: &str) -> Vec<u32> {
             }
             for spec in HYPER_93_PARITY_REGISTRY {
                 let spec_norm = alnum_lower(spec.name);
-                if norm_b == spec_norm
-                    || (spec.id == 54 && norm_b == "powermanagement")
-                {
+                if norm_b == spec_norm || (spec.id == 54 && norm_b == "powermanagement") {
                     matched.insert(spec.id);
                 }
             }
@@ -2006,4 +1988,96 @@ pub fn build_parity_93_audit_matrix(
     };
     matrix.matrix_digest = matrix.compute_matrix_digest();
     Ok(matrix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hyper_batch_oracle::{
+        BatchDiffTolerance, compare_trace_maps, summarize_parity_coverage_readonly,
+    };
+    use crate::hyper_oracle_repair::compute_canonical_frame_digest;
+    use foreplay_ir::oracle_trace::{OracleFrame, OracleTrace};
+
+    #[test]
+    fn registry_93_matches_live_parity_json_strictly_readonly() {
+        assert_eq!(HYPER_93_PARITY_REGISTRY.len(), HYPER_93_ROW_COUNT);
+        let parity_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/ports/hyper-gamedev-suite/parity.json");
+        let bytes_before = fs::read(&parity_path).expect("read parity.json before");
+        let matrix =
+            build_parity_93_audit_matrix(&parity_path, None).expect("build_parity_93_audit_matrix");
+        let bytes_after = fs::read(&parity_path).expect("read parity.json after");
+        assert_eq!(
+            bytes_before, bytes_after,
+            "parity.json must stay byte-identical"
+        );
+        assert_eq!(matrix.total, 93);
+        assert_eq!(matrix.rows.len(), 93);
+        assert_eq!(matrix.rows[53].id, 54);
+        assert_eq!(matrix.rows[53].name, "PowerManagment");
+        assert_ne!(matrix.matrix_digest, 0);
+    }
+
+    #[test]
+    fn all_wave1_to_wave4_sheets_resolve_and_multi_alias_consumed() {
+        let emitted = [
+            "sheet_6_hyper_fps",
+            "sheet_7_combat_system",
+            "sheet_8_defense_system",
+            "sheet_9_attachment_system",
+            "sheet_10_narrative_orchestrator",
+            "sheet_4_hyper_abilities",
+            "sheet_w3_s2_hyper_rpg_oracle",
+            "sheet_13_lock_system",
+            "sheet_14_time_weather_regions",
+            "sheet_15_progression_abilities",
+            "sheet_16_world_interaction",
+            "sheet_17_npc_society",
+            "sheet_18_exploration_media",
+            "sheet_19_multiplayer_ops",
+            "sheet_ai_utility_blackboard",
+            "sheet_ai_perception_memory",
+            "sheet_ai_companion_system",
+            "sheet_ai_statetree_smartobjects",
+            "sheet_ai_living_routines",
+            "sheet_ai_encounter_director",
+            "sheet_ai_goap_htn",
+            "sheet_fps_locomotion",
+            "sheet_fps_first_person_scene",
+            "sheet_fps_parkour",
+            "sheet_fps_wingsuit_aerial",
+            "sheet_fps_weapon_rig",
+            "sheet_fps_heroic_combat",
+            "sheet_fps_attachments",
+        ];
+        for sheet in emitted {
+            let ids = resolve_sheet_to_row_ids(sheet);
+            assert!(!ids.is_empty(), "emitted sheet '{sheet}' must resolve");
+        }
+        let lock_rows = resolve_sheet_to_row_ids("sheet_13_lock_system");
+        assert!(lock_rows.contains(&40) && lock_rows.contains(&41));
+
+        // AUD-4: co-passing aliases for AttachmentSystem must both be consumed.
+        let make_trace = |sid: &str| {
+            let mut t = OracleTrace::new(sid, 120, 1);
+            let mut f = OracleFrame::new(0, 0).with_scalar("mass", 3.5);
+            f.state_digest = compute_canonical_frame_digest(&f);
+            t.push_frame(f);
+            t
+        };
+        let mut expected = BTreeMap::new();
+        let mut actual = BTreeMap::new();
+        for sid in ["sheet_9_attachment_system", "sheet_fps_attachments"] {
+            let t = make_trace(sid);
+            expected.insert(sid.to_string(), t.clone());
+            actual.insert(sid.to_string(), t);
+        }
+        let report =
+            compare_trace_maps(&expected, &actual, BatchDiffTolerance::EXACT).expect("compare");
+        let parity_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/ports/hyper-gamedev-suite/parity.json");
+        let summary = summarize_parity_coverage_readonly(&parity_path, &report).expect("summary");
+        assert!(summary.unmatched_passed_candidates.is_empty());
+    }
 }
