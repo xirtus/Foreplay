@@ -194,8 +194,18 @@ impl std::fmt::Debug for PlayerRuntime {
 }
 
 impl PlayerRuntime {
-    /// Creates a new `PlayerRuntime` booting from an `IrScene`.
-    pub fn new(mut scene: IrScene) -> Self {
+    /// Creates a new `PlayerRuntime` booting from an `IrScene`, attempting OS default audio output.
+    pub fn new(scene: IrScene) -> Self {
+        Self::new_with_audio_driver(scene, CpalAudioDriver::try_start_default_output(48000))
+    }
+
+    /// Creates a new headless `PlayerRuntime` using a virtual audio driver (never opens OS audio).
+    #[must_use]
+    pub fn new_headless(scene: IrScene) -> Self {
+        Self::new_with_audio_driver(scene, CpalAudioDriver::new_virtual(48000))
+    }
+
+    fn new_with_audio_driver(mut scene: IrScene, audio_driver: CpalAudioDriver) -> Self {
         // Ensure root node exists if scene empty
         if scene.nodes.is_empty() {
             let root_id = NodeId {
@@ -233,7 +243,6 @@ impl PlayerRuntime {
             });
         let character_controller = CharacterBody3DController::new(default_char_id, Vec3::ZERO);
 
-        let audio_driver = CpalAudioDriver::try_start_default_output(48000);
         let audio_buffer = AudioRingBuffer::new(48000);
         let input_server = InputServer::new(foreplay_platform::InputMap::with_godot_defaults());
         let gamepad_bridge = GilrsGamepadBridge::try_new_or_virtual();
