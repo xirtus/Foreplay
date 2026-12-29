@@ -36,8 +36,13 @@ fn scoop(q: Vec3, bowl: f32, tilt: f32, salt: u32) -> f32 {
                 let c = [i[0] + x, i[1] + y, i[2] + z];
                 let seat = Vec3::splat(0.12) + 0.76 * three(c, salt);
                 let d = f - Vec3::new(x as f32, y as f32, z as f32) - seat;
+                let base_d = bowl * d.length_squared();
+                // Exact lower bound: each component of `g` lies in `[-tilt, +tilt]`.
+                if base_d - tilt * (d.x.abs() + d.y.abs() + d.z.abs()) >= a {
+                    continue;
+                }
                 let g = (three(c, salt ^ 0x5bd1) - Vec3::splat(0.5)) * 2.0 * tilt;
-                a = a.min(bowl * d.length_squared() + g.dot(d));
+                a = a.min(base_d + g.dot(d));
             }
         }
     }

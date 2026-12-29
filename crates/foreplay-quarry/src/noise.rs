@@ -66,24 +66,55 @@ pub fn noise(p: Vec3) -> f32 {
     let (x, y, z) = (f.x as i32, f.y as i32, f.z as i32);
     let r = p - f;
     let u = r * r * r * (r * (r * 6.0 - Vec3::splat(15.0)) + Vec3::splat(10.0));
-    let g = |i: i32, j: i32, k: i32| {
-        let d = r - Vec3::new(i as f32, j as f32, k as f32);
-        let h = hash(x + i, y + j, z + k);
-        // the twelve edge directions of a cube
+    let x0 = (x as u32).wrapping_mul(0x8DA6_B343);
+    let x1 = (x.wrapping_add(1) as u32).wrapping_mul(0x8DA6_B343);
+    let y0 = (y as u32).wrapping_mul(0xD816_3841);
+    let y1 = (y.wrapping_add(1) as u32).wrapping_mul(0xD816_3841);
+    let z0 = (z as u32).wrapping_mul(0xCB1A_B31F);
+    let z1 = (z.wrapping_add(1) as u32).wrapping_mul(0xCB1A_B31F);
+    let (rx, ry, rz) = (r.x, r.y, r.z);
+    let (rx1, ry1, rz1) = (rx - 1.0, ry - 1.0, rz - 1.0);
+    #[inline(always)]
+    fn grad(hx: u32, hy: u32, hz: u32, dx: f32, dy: f32, dz: f32) -> f32 {
+        let mut h = hx.wrapping_add(hy).wrapping_add(hz);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2C1B_3C6D);
+        h ^= h >> 12;
+        h = h.wrapping_mul(0x297A_2D39);
+        h ^= h >> 15;
         let (a, b) = match h % 3 {
-            0 => (d.x, d.y),
-            1 => (d.y, d.z),
-            _ => (d.z, d.x),
+            0 => (dx, dy),
+            1 => (dy, dz),
+            _ => (dz, dx),
         };
         let a = if h & 0x100 == 0 { a } else { -a };
         a + if h & 0x200 == 0 { b } else { -b }
-    };
-    let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let x00 = l(g(0, 0, 0), g(1, 0, 0), u.x);
-    let x10 = l(g(0, 1, 0), g(1, 1, 0), u.x);
-    let x01 = l(g(0, 0, 1), g(1, 0, 1), u.x);
-    let x11 = l(g(0, 1, 1), g(1, 1, 1), u.x);
-    l(l(x00, x10, u.y), l(x01, x11, u.y), u.z)
+    }
+    #[inline(always)]
+    fn lerp(a: f32, b: f32, t: f32) -> f32 {
+        a + (b - a) * t
+    }
+    let x00 = lerp(
+        grad(x0, y0, z0, rx, ry, rz),
+        grad(x1, y0, z0, rx1, ry, rz),
+        u.x,
+    );
+    let x10 = lerp(
+        grad(x0, y1, z0, rx, ry1, rz),
+        grad(x1, y1, z0, rx1, ry1, rz),
+        u.x,
+    );
+    let x01 = lerp(
+        grad(x0, y0, z1, rx, ry, rz1),
+        grad(x1, y0, z1, rx1, ry, rz1),
+        u.x,
+    );
+    let x11 = lerp(
+        grad(x0, y1, z1, rx, ry1, rz1),
+        grad(x1, y1, z1, rx1, ry1, rz1),
+        u.x,
+    );
+    lerp(lerp(x00, x10, u.y), lerp(x01, x11, u.y), u.z)
 }
 
 /// Octaves of [`noise`], each half as long and `gain` as strong.
