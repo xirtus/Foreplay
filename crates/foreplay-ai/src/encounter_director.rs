@@ -22,36 +22,16 @@ use std::collections::BTreeMap;
 use bevy_ecs::prelude::{Component, Resource};
 use serde::{Deserialize, Serialize};
 
+use crate::finite_math::{
+    fnv1a_init, mix_bool, mix_f32, mix_u8, mix_u32, mix_u64, mix_usize, safe_clamp_f32, safe_dt,
+    sanitize_f32,
+};
+
 mod challenge;
 pub use challenge::{
     AuthoredChallenge, ChallengeChoice, ChallengeChoiceReason, ChallengeDirector,
     ChallengeDirectorConfig, ChallengeObservation, ChallengeObservationResult, ComfortEstimate,
 };
-
-const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
-
-#[inline]
-fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(FNV1A_PRIME);
-    }
-    hash
-}
-
-#[inline]
-fn fnv1a_f32(hash: u64, value: f32) -> u64 {
-    // Canonicalize -0.0 and NaN so state hashes stay bit-exact across rollbacks.
-    let bits = if value.is_nan() {
-        0x7fc0_0000u32
-    } else if value == 0.0 {
-        0u32
-    } else {
-        value.to_bits()
-    };
-    fnv1a_update(hash, &bits.to_le_bytes())
-}
 
 #[inline]
 fn sanitize_unit(value: f32) -> f32 {
@@ -232,11 +212,12 @@ impl CombatAttackTokenPool {
 
     /// Returns the current effective `(melee, flank, suppress)` caps after applying `aggression_scale`.
     pub fn effective_caps(&self) -> (usize, usize, usize) {
+        let scale = sanitize_unit(self.aggression_scale);
         let scale_cap = |cap: usize| -> usize {
             if cap == 0 {
                 return 0;
             }
-            let scaled = (cap as f32 * self.aggression_scale).floor() as usize;
+            let scaled = (cap as f32 * scale).floor() as usize;
             scaled.min(cap)
         };
         (
@@ -277,7 +258,7 @@ impl CombatAttackTokenPool {
         let now = sanitize_non_negative(now_secs);
         self.cooldown_until
             .get(&agent_id)
-            .is_some_and(|&until| until > now)
+            .is_some_and(|&until| until.is_finite() && until > now)
     }
 
     /// Requests a combat role token for `agent_id`.
@@ -295,13 +276,34 @@ impl CombatAttackTokenPool {
     ) -> CombatRoleToken {
         let now = sanitize_non_negative(now_secs);
         let dist = sanitize_non_negative(dist_to_player);
+        let (melee_cap, flank_cap, suppress_cap) = self.effective_caps();
+        let on_cooldown = self.is_on_cooldown(agent_id, now);
 
-        // If the agent already holds the exact preferred role, refresh its distance metadata.
-        if let Some(existing) = self.active_roles.get_mut(&agent_id)
-            && existing.role == preferred
+        // If the agent already holds the exact preferred role, refresh its distance metadata
+        // only when it is off cooldown (for offensive roles) and current occupancy still fits
+        // within effective_caps() (e.g. Relax-phase throttling).
+        if let Some(existing_role) = self.active_roles.get(&agent_id).map(|e| e.role)
+            && existing_role == preferred
         {
-            existing.dist_to_player = dist;
-            return preferred;
+            let cap_allows = match preferred {
+                CombatRoleToken::HoldCover => true,
+                CombatRoleToken::MeleeEngage => {
+                    !on_cooldown && self.active_count(CombatRoleToken::MeleeEngage) <= melee_cap
+                }
+                CombatRoleToken::FlankLeft | CombatRoleToken::FlankRight => {
+                    !on_cooldown && self.active_flank_count() <= flank_cap
+                }
+                CombatRoleToken::SuppressRanged => {
+                    !on_cooldown
+                        && self.active_count(CombatRoleToken::SuppressRanged) <= suppress_cap
+                }
+            };
+            if cap_allows {
+                if let Some(existing) = self.active_roles.get_mut(&agent_id) {
+                    existing.dist_to_player = dist;
+                }
+                return preferred;
+            }
         }
 
         // Remove any previous assignment before re-evaluating capacity so the agent does not
@@ -309,7 +311,7 @@ impl CombatAttackTokenPool {
         self.active_roles.remove(&agent_id);
 
         // Agents on post-attack cooldown must hold cover until their turn recovers.
-        if self.is_on_cooldown(agent_id, now) {
+        if on_cooldown {
             self.active_roles.insert(
                 agent_id,
                 ActiveTokenAssignment {
@@ -321,7 +323,6 @@ impl CombatAttackTokenPool {
             return CombatRoleToken::HoldCover;
         }
 
-        let (melee_cap, flank_cap, suppress_cap) = self.effective_caps();
         let melee_used = self.active_count(CombatRoleToken::MeleeEngage);
         let left_used = self.active_count(CombatRoleToken::FlankLeft);
         let right_used = self.active_count(CombatRoleToken::FlankRight);
@@ -386,37 +387,47 @@ impl CombatAttackTokenPool {
     /// held an offensive role.
     pub fn release_token(&mut self, agent_id: u32, now_secs: f32) {
         let now = sanitize_non_negative(now_secs);
+        let cooldown = sanitize_non_negative(self.token_cooldown_secs);
         if let Some(prev) = self.active_roles.remove(&agent_id)
             && prev.role.is_offensive()
-            && self.token_cooldown_secs > 0.0
+            && cooldown > 0.0
         {
-            self.cooldown_until
-                .insert(agent_id, now + self.token_cooldown_secs);
+            let until = now + cooldown;
+            if until.is_finite() {
+                self.cooldown_until.insert(agent_id, until);
+            }
         }
-        self.cooldown_until.retain(|_, &mut until| until > now);
+        self.cooldown_until
+            .retain(|_, &mut until| until.is_finite() && until > now);
     }
 
     /// Computes a deterministic FNV-1a state hash of the pool for rollback verification.
     pub fn state_hash(&self) -> u64 {
-        let mut h = FNV1A_OFFSET_BASIS;
-        h = fnv1a_update(h, &(self.max_melee as u64).to_le_bytes());
-        h = fnv1a_update(h, &(self.max_flank as u64).to_le_bytes());
-        h = fnv1a_update(h, &(self.max_suppress as u64).to_le_bytes());
-        h = fnv1a_f32(h, self.token_cooldown_secs);
-        h = fnv1a_f32(h, self.aggression_scale);
-        h = fnv1a_update(h, &(self.active_roles.len() as u64).to_le_bytes());
+        let mut h = fnv1a_init();
+        h = mix_usize(h, self.max_melee);
+        h = mix_usize(h, self.max_flank);
+        h = mix_usize(h, self.max_suppress);
+        h = mix_f32(h, sanitize_non_negative(self.token_cooldown_secs));
+        h = mix_f32(h, sanitize_unit(self.aggression_scale));
+        h = mix_usize(h, self.active_roles.len());
         for (&agent_id, assignment) in &self.active_roles {
-            h = fnv1a_update(h, &agent_id.to_le_bytes());
-            h = fnv1a_update(h, &[assignment.role.discriminant_u8()]);
-            h = fnv1a_f32(h, assignment.dist_to_player);
-            h = fnv1a_f32(h, assignment.assigned_at_secs);
+            h = mix_u32(h, agent_id);
+            h = mix_u8(h, assignment.role.discriminant_u8());
+            h = mix_f32(h, assignment.dist_to_player);
+            h = mix_f32(h, assignment.assigned_at_secs);
         }
-        h = fnv1a_update(h, &(self.cooldown_until.len() as u64).to_le_bytes());
+        h = mix_usize(h, self.cooldown_until.len());
         for (&agent_id, &until) in &self.cooldown_until {
-            h = fnv1a_update(h, &agent_id.to_le_bytes());
-            h = fnv1a_f32(h, until);
+            h = mix_u32(h, agent_id);
+            h = mix_f32(h, until);
         }
         h
+    }
+
+    /// Canonical FNV-1a state digest for oracle trace and rollback verification.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        self.state_hash()
     }
 }
 
@@ -474,6 +485,60 @@ impl Default for EncounterDirectorConfig {
     }
 }
 
+impl EncounterDirectorConfig {
+    fn sanitized(self) -> Self {
+        let defaults = Self::default();
+        let buildup_stress_threshold = sanitize_f32(
+            self.buildup_stress_threshold,
+            defaults.buildup_stress_threshold,
+        )
+        .clamp(0.0, 1.0);
+        let min_buildup_secs =
+            sanitize_f32(self.min_buildup_secs, defaults.min_buildup_secs).max(0.0);
+        let peak_duration_secs =
+            sanitize_f32(self.peak_duration_secs, defaults.peak_duration_secs).max(0.0);
+        let sustain_peak_duration_secs = sanitize_f32(
+            self.sustain_peak_duration_secs,
+            defaults.sustain_peak_duration_secs,
+        )
+        .max(0.0);
+        let relax_duration_secs =
+            sanitize_f32(self.relax_duration_secs, defaults.relax_duration_secs).max(0.0);
+        let max_relax_secs =
+            sanitize_f32(self.max_relax_secs, defaults.max_relax_secs).max(relax_duration_secs);
+        let relax_stress_threshold =
+            sanitize_f32(self.relax_stress_threshold, defaults.relax_stress_threshold)
+                .clamp(0.0, 1.0);
+        let emergency_breather_stress = sanitize_f32(
+            self.emergency_breather_stress,
+            defaults.emergency_breather_stress,
+        )
+        .clamp(0.0, 1.0);
+        let stress_rise_rate =
+            sanitize_f32(self.stress_rise_rate, defaults.stress_rise_rate).max(0.0);
+        let stress_decay_rate =
+            sanitize_f32(self.stress_decay_rate, defaults.stress_decay_rate).max(0.0);
+        let global_bark_cooldown_secs = sanitize_f32(
+            self.global_bark_cooldown_secs,
+            defaults.global_bark_cooldown_secs,
+        )
+        .max(0.0);
+        Self {
+            buildup_stress_threshold,
+            min_buildup_secs,
+            peak_duration_secs,
+            sustain_peak_duration_secs,
+            relax_duration_secs,
+            max_relax_secs,
+            relax_stress_threshold,
+            emergency_breather_stress,
+            stress_rise_rate,
+            stress_decay_rate,
+            global_bark_cooldown_secs,
+        }
+    }
+}
+
 /// Output produced by [`EncounterPacingDirector::tick`] for spawners, music, and combat AI.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EncounterDirectorDecision {
@@ -500,7 +565,7 @@ pub struct EncounterPacingDirector {
     elapsed_secs: f32,
     tick_count: u64,
     breather_active: bool,
-    last_callout_secs: f32,
+    last_callout_secs: Option<f32>,
     last_callout_speaker: Option<u32>,
     last_callout_role: Option<CombatRoleToken>,
 }
@@ -516,9 +581,11 @@ impl Default for EncounterPacingDirector {
 
 impl EncounterPacingDirector {
     /// Creates a new [`EncounterPacingDirector`] with explicit config and attack token pool.
-    pub fn new(config: EncounterDirectorConfig, token_pool: CombatAttackTokenPool) -> Self {
+    pub fn new(config: EncounterDirectorConfig, mut token_pool: CombatAttackTokenPool) -> Self {
+        token_pool.token_cooldown_secs = sanitize_non_negative(token_pool.token_cooldown_secs);
+        token_pool.aggression_scale = sanitize_unit(token_pool.aggression_scale);
         Self {
-            config,
+            config: config.sanitized(),
             token_pool,
             phase: PacingPhase::BuildUp,
             player_stress: 0.0,
@@ -526,7 +593,7 @@ impl EncounterPacingDirector {
             elapsed_secs: 0.0,
             tick_count: 0,
             breather_active: false,
-            last_callout_secs: -1.0e6,
+            last_callout_secs: None,
             last_callout_speaker: None,
             last_callout_role: None,
         }
@@ -574,52 +641,66 @@ impl EncounterPacingDirector {
     /// [`CombatAttackTokenPool`] aggression, and enforces breather windows when player
     /// stress spikes.
     pub fn tick(&mut self, dt_secs: f32, telemetry: &PlayerTelemetry) -> EncounterDirectorDecision {
-        let dt = sanitize_non_negative(dt_secs);
+        let dt = safe_dt(dt_secs);
+        let cfg = self.config.sanitized();
         self.tick_count = self.tick_count.saturating_add(1);
-        self.elapsed_secs += dt;
-        self.phase_elapsed_secs += dt;
+        self.elapsed_secs = sanitize_non_negative(self.elapsed_secs);
+        self.phase_elapsed_secs = sanitize_non_negative(self.phase_elapsed_secs);
+        self.player_stress = sanitize_unit(self.player_stress);
+
+        let next_elapsed = self.elapsed_secs + dt;
+        if next_elapsed.is_finite() {
+            self.elapsed_secs = next_elapsed;
+        }
+        let next_phase_elapsed = self.phase_elapsed_secs + dt;
+        if next_phase_elapsed.is_finite() {
+            self.phase_elapsed_secs = next_phase_elapsed;
+        }
 
         // Update rolling player stress with deterministic, transcendental-free smoothing.
         let target_stress = Self::compute_instant_stress(telemetry);
         let rate = if target_stress >= self.player_stress {
-            sanitize_non_negative(self.config.stress_rise_rate)
+            cfg.stress_rise_rate
         } else {
-            sanitize_non_negative(self.config.stress_decay_rate)
+            cfg.stress_decay_rate
         };
-        let alpha = (rate * dt).clamp(0.0, 1.0);
-        self.player_stress =
-            (self.player_stress + (target_stress - self.player_stress) * alpha).clamp(0.0, 1.0);
+        let alpha = safe_clamp_f32(rate * dt, 0.0, 1.0);
+        self.player_stress = safe_clamp_f32(
+            self.player_stress + (target_stress - self.player_stress) * alpha,
+            0.0,
+            1.0,
+        );
 
         // Evaluate phase transitions & emergency breather gate.
         match self.phase {
             PacingPhase::BuildUp => {
-                if self.player_stress >= self.config.emergency_breather_stress {
+                if self.player_stress >= cfg.emergency_breather_stress {
                     self.transition_to(PacingPhase::Relax, true);
-                } else if self.player_stress >= self.config.buildup_stress_threshold
-                    && self.phase_elapsed_secs >= self.config.min_buildup_secs
+                } else if self.player_stress >= cfg.buildup_stress_threshold
+                    && self.phase_elapsed_secs >= cfg.min_buildup_secs
                 {
                     self.transition_to(PacingPhase::Peak, false);
                 }
             }
             PacingPhase::Peak => {
-                if self.player_stress >= self.config.emergency_breather_stress {
+                if self.player_stress >= cfg.emergency_breather_stress {
                     self.transition_to(PacingPhase::Relax, true);
-                } else if self.phase_elapsed_secs >= self.config.peak_duration_secs {
+                } else if self.phase_elapsed_secs >= cfg.peak_duration_secs {
                     self.transition_to(PacingPhase::SustainPeak, false);
                 }
             }
             PacingPhase::SustainPeak => {
-                if self.player_stress >= self.config.emergency_breather_stress
-                    || self.phase_elapsed_secs >= self.config.sustain_peak_duration_secs
+                if self.player_stress >= cfg.emergency_breather_stress
+                    || self.phase_elapsed_secs >= cfg.sustain_peak_duration_secs
                 {
                     self.transition_to(PacingPhase::Relax, true);
                 }
             }
             PacingPhase::Relax => {
                 self.breather_active = true;
-                let min_met = self.phase_elapsed_secs >= self.config.relax_duration_secs;
-                let cooled = self.player_stress <= self.config.relax_stress_threshold;
-                let max_met = self.phase_elapsed_secs >= self.config.max_relax_secs;
+                let min_met = self.phase_elapsed_secs >= cfg.relax_duration_secs;
+                let cooled = self.player_stress <= cfg.relax_stress_threshold;
+                let max_met = self.phase_elapsed_secs >= cfg.max_relax_secs;
                 if min_met && (cooled || max_met) {
                     self.transition_to(PacingPhase::BuildUp, false);
                 }
@@ -629,8 +710,8 @@ impl EncounterPacingDirector {
         // Compute phase-appropriate spawn pressure and attack token aggression.
         let (spawn_pressure_multiplier, token_aggression_scale) = match self.phase {
             PacingPhase::BuildUp => {
-                let ramp = if self.config.min_buildup_secs > 0.0 {
-                    (self.phase_elapsed_secs / self.config.min_buildup_secs).clamp(0.0, 1.0)
+                let ramp = if cfg.min_buildup_secs > 0.0 {
+                    safe_clamp_f32(self.phase_elapsed_secs / cfg.min_buildup_secs, 0.0, 1.0)
                 } else {
                     1.0
                 };
@@ -640,7 +721,7 @@ impl EncounterPacingDirector {
             PacingPhase::SustainPeak => (1.15, 0.90),
             PacingPhase::Relax => {
                 // During emergency high-stress breathers, drop spawn pressure to zero.
-                let spawn = if self.player_stress >= self.config.emergency_breather_stress * 0.85 {
+                let spawn = if self.player_stress >= cfg.emergency_breather_stress * 0.85 {
                     0.0
                 } else {
                     0.20
@@ -678,11 +759,14 @@ impl EncounterPacingDirector {
         now_secs: f32,
     ) -> Option<SquadCallout> {
         let now = sanitize_non_negative(now_secs);
-        let cooldown = sanitize_non_negative(self.config.global_bark_cooldown_secs);
-        if now - self.last_callout_secs < cooldown {
-            return None;
+        let cooldown = self.config.sanitized().global_bark_cooldown_secs;
+        if let Some(last) = self.last_callout_secs {
+            let elapsed = now - last;
+            if !elapsed.is_finite() || elapsed < cooldown {
+                return None;
+            }
         }
-        self.last_callout_secs = now;
+        self.last_callout_secs = Some(now);
         self.last_callout_speaker = Some(speaker_id);
         self.last_callout_role = Some(role);
         Some(SquadCallout {
@@ -711,28 +795,59 @@ impl EncounterPacingDirector {
 
     /// Computes a deterministic 64-bit FNV-1a state hash for rollback/lockstep verification.
     pub fn state_hash(&self) -> u64 {
-        let mut h = FNV1A_OFFSET_BASIS;
-        h = fnv1a_update(h, &[self.phase.discriminant_u8()]);
-        h = fnv1a_f32(h, self.player_stress);
-        h = fnv1a_f32(h, self.phase_elapsed_secs);
-        h = fnv1a_f32(h, self.elapsed_secs);
-        h = fnv1a_update(h, &self.tick_count.to_le_bytes());
-        h = fnv1a_update(h, &[u8::from(self.breather_active)]);
-        h = fnv1a_f32(h, self.last_callout_secs);
-        if let Some(speaker) = self.last_callout_speaker {
-            h = fnv1a_update(h, &[1]);
-            h = fnv1a_update(h, &speaker.to_le_bytes());
-        } else {
-            h = fnv1a_update(h, &[0]);
+        let mut h = fnv1a_init();
+        h = mix_u8(h, self.phase.discriminant_u8());
+        h = mix_f32(h, self.player_stress);
+        h = mix_f32(h, self.phase_elapsed_secs);
+        h = mix_f32(h, self.elapsed_secs);
+        h = mix_u64(h, self.tick_count);
+        h = mix_bool(h, self.breather_active);
+        match self.last_callout_secs {
+            Some(secs) => {
+                h = mix_u8(h, 1);
+                h = mix_f32(h, secs);
+            }
+            None => {
+                h = mix_u8(h, 0);
+            }
         }
-        if let Some(role) = self.last_callout_role {
-            h = fnv1a_update(h, &[1, role.discriminant_u8()]);
-        } else {
-            h = fnv1a_update(h, &[0]);
+        match self.last_callout_speaker {
+            Some(speaker) => {
+                h = mix_u8(h, 1);
+                h = mix_u32(h, speaker);
+            }
+            None => {
+                h = mix_u8(h, 0);
+            }
         }
-        let pool_hash = self.token_pool.state_hash();
-        h = fnv1a_update(h, &pool_hash.to_le_bytes());
-        h
+        match self.last_callout_role {
+            Some(role) => {
+                h = mix_u8(h, 1);
+                h = mix_u8(h, role.discriminant_u8());
+            }
+            None => {
+                h = mix_u8(h, 0);
+            }
+        }
+        let cfg = self.config.sanitized();
+        h = mix_f32(h, cfg.buildup_stress_threshold);
+        h = mix_f32(h, cfg.min_buildup_secs);
+        h = mix_f32(h, cfg.peak_duration_secs);
+        h = mix_f32(h, cfg.sustain_peak_duration_secs);
+        h = mix_f32(h, cfg.relax_duration_secs);
+        h = mix_f32(h, cfg.max_relax_secs);
+        h = mix_f32(h, cfg.relax_stress_threshold);
+        h = mix_f32(h, cfg.emergency_breather_stress);
+        h = mix_f32(h, cfg.stress_rise_rate);
+        h = mix_f32(h, cfg.stress_decay_rate);
+        h = mix_f32(h, cfg.global_bark_cooldown_secs);
+        mix_u64(h, self.token_pool.state_hash())
+    }
+
+    /// Canonical FNV-1a state digest for oracle trace and rollback verification.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        self.state_hash()
     }
 }
 

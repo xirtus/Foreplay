@@ -27,12 +27,11 @@ use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
 
 use crate::blackboard::EntityId;
+use crate::finite_math::{
+    fnv1a_init, mix_bool, mix_f32, mix_str, mix_u8, mix_u16, mix_u64, mix_usize, mix_vec3,
+    sanitize_f32, sanitize_vec3,
+};
 use crate::serde_math;
-
-/// FNV-1a 64-bit offset basis.
-const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-/// FNV-1a 64-bit prime.
-const FNV1A_PRIME: u64 = 0x0100_0000_01b3;
 
 /// Default hard cap on memes held simultaneously by a single agent.
 pub const DEFAULT_MAX_MEMES_PER_AGENT: usize = 8;
@@ -41,31 +40,16 @@ pub const DEFAULT_MAX_LIFE_EVENTS: usize = 32;
 /// Default hard cap on physical clues tracked in an [`EvidenceLedger`].
 pub const DEFAULT_MAX_EVIDENCE_CLUES: usize = 256;
 
-#[inline]
-fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(FNV1A_PRIME);
-    }
-    hash
-}
-
-#[inline]
-fn canonical_f32_bits(v: f32) -> u32 {
-    if v == 0.0 {
-        0.0_f32.to_bits()
-    } else if v.is_nan() {
-        f32::NAN.to_bits()
-    } else {
-        v.to_bits()
-    }
-}
-
 /// Normalizes an hour-of-day into `[0.0, 24.0)`.
 #[inline]
 pub fn normalize_hour(hour: f32) -> f32 {
+    if !hour.is_finite() {
+        return 0.0;
+    }
     let wrapped = hour.rem_euclid(24.0);
     if wrapped >= 24.0 || !wrapped.is_finite() {
+        0.0
+    } else if wrapped == 0.0 {
         0.0
     } else {
         wrapped
@@ -75,11 +59,11 @@ pub fn normalize_hour(hour: f32) -> f32 {
 /// Deterministic pseudo-random unit float in `[0.0, 1.0)` derived from FNV-1a.
 #[inline]
 fn deterministic_unit_f32(seed: u64, salt_a: u64, salt_b: u64, salt_c: u64) -> f32 {
-    let mut h = FNV1A_OFFSET_BASIS;
-    h = fnv1a_update(h, &seed.to_le_bytes());
-    h = fnv1a_update(h, &salt_a.to_le_bytes());
-    h = fnv1a_update(h, &salt_b.to_le_bytes());
-    h = fnv1a_update(h, &salt_c.to_le_bytes());
+    let mut h = fnv1a_init();
+    h = mix_u64(h, seed);
+    h = mix_u64(h, salt_a);
+    h = mix_u64(h, salt_b);
+    h = mix_u64(h, salt_c);
     // Mix high bits into 24-bit mantissa precision.
     let mantissa = (h >> 40) as u32;
     (mantissa as f32) / ((1u32 << 24) as f32)
@@ -184,10 +168,25 @@ impl WorldClock {
     /// Advances the clock by `delta_ticks` and `delta_hours` deterministically.
     pub fn advance(&mut self, delta_ticks: u64, delta_hours: f32) {
         self.tick = self.tick.saturating_add(delta_ticks);
-        let total_hours = self.hour_of_day + delta_hours.max(0.0);
-        let extra_days = (total_hours / 24.0).floor() as u32;
+        let base_hour = normalize_hour(self.hour_of_day);
+        if !delta_hours.is_finite() || delta_hours <= 0.0 {
+            self.hour_of_day = base_hour;
+            return;
+        }
+        let total_hours = f64::from(base_hour) + f64::from(delta_hours);
+        let days_f64 = (total_hours / 24.0).floor();
+        let extra_days = if days_f64.is_finite() && days_f64 >= 0.0 {
+            if days_f64 >= f64::from(u32::MAX) {
+                u32::MAX
+            } else {
+                days_f64 as u32
+            }
+        } else {
+            0
+        };
         self.day = self.day.saturating_add(extra_days);
-        self.hour_of_day = normalize_hour(total_hours);
+        let rem_hours = (total_hours - days_f64 * 24.0) as f32;
+        self.hour_of_day = normalize_hour(rem_hours);
     }
 }
 
@@ -295,7 +294,8 @@ impl RoutineSchedule {
                 continue;
             }
             let season_mult = block.season_multiplier(clock.season);
-            let score = (block.base_utility * circadian * season_mult).max(0.0);
+            let base = sanitize_f32(block.base_utility, 0.0).max(0.0);
+            let score = sanitize_f32(base * circadian * season_mult, 0.0).max(0.0);
             out.push(ChannelCandidate {
                 channel: block.channel,
                 action_id: block.id.clone(),
@@ -310,6 +310,35 @@ impl RoutineSchedule {
             });
         }
         out
+    }
+
+    /// Computes a canonical FNV-1a state digest over chronotype, timing, and routine blocks.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = fnv1a_init();
+        h = mix_u8(h, self.chronotype as u8);
+        h = mix_u64(h, self.reconsider_interval_ticks);
+        h = mix_u64(h, self.last_reconsider_tick);
+        h = mix_usize(h, self.blocks.len());
+        for block in &self.blocks {
+            h = mix_str(h, &block.id);
+            h = mix_f32(h, block.start_hour);
+            h = mix_f32(h, block.end_hour);
+            h = mix_u8(h, block.channel as u8);
+            match &block.desired_affordance {
+                Some(aff) => {
+                    h = mix_u8(h, 1);
+                    h = mix_str(h, aff);
+                }
+                None => h = mix_u8(h, 0),
+            }
+            h = mix_f32(h, block.base_utility);
+            h = mix_usize(h, block.preferred_seasons.len());
+            for &season in &block.preferred_seasons {
+                h = mix_u8(h, season as u8);
+            }
+        }
+        h
     }
 }
 
@@ -345,11 +374,11 @@ impl SmartObjectAffordance {
         Self {
             id,
             tag: tag.into(),
-            position,
+            position: sanitize_vec3(position, Vec3::ZERO),
             capacity: capacity.max(1),
             allowed_chronotypes: Vec::new(),
             seasonal_multipliers: [1.0; 4],
-            base_utility: base_utility.max(0.0),
+            base_utility: sanitize_f32(base_utility, 0.0).max(0.0),
             lease_duration_ticks: lease_duration_ticks.max(1),
             reservations: BTreeMap::new(),
         }
@@ -390,14 +419,30 @@ impl SmartObjectAffordance {
         clock: WorldClock,
         agent_pos: Vec3,
     ) -> f32 {
-        if !self.allows_chronotype(chronotype) {
+        if !self.allows_chronotype(chronotype)
+            || !agent_pos.is_finite()
+            || !self.position.is_finite()
+            || !self.base_utility.is_finite()
+            || self.base_utility <= 0.0
+        {
             return 0.0;
         }
         let circadian = chronotype.activity_weight(clock.hour_of_day);
-        let seasonal = self.seasonal_multipliers[clock.season.index()].max(0.0);
+        let seasonal_raw = self.seasonal_multipliers[clock.season.index()];
+        if !seasonal_raw.is_finite() || seasonal_raw <= 0.0 {
+            return 0.0;
+        }
         let dist = agent_pos.distance(self.position);
+        if !dist.is_finite() {
+            return 0.0;
+        }
         let dist_factor = 1.0 / (1.0 + dist * 0.05);
-        self.base_utility * circadian * seasonal * dist_factor
+        let util = self.base_utility * circadian * seasonal_raw * dist_factor;
+        if util.is_finite() && util > 0.0 {
+            util
+        } else {
+            0.0
+        }
     }
 }
 
@@ -480,7 +525,7 @@ impl SmartObjectAffordanceRegistry {
                 continue;
             }
             let util = obj.evaluate_utility(chronotype, clock, agent_pos);
-            if util <= 0.0 {
+            if !util.is_finite() || util <= 0.0 {
                 continue;
             }
             let better = match best {
@@ -515,15 +560,15 @@ impl SmartObjectAffordanceRegistry {
 
     /// Canonical FNV-1a digest of all smart-object reservations and configurations.
     pub fn state_digest(&self) -> u64 {
-        let mut h = FNV1A_OFFSET_BASIS;
+        let mut h = fnv1a_init();
         for (&id, obj) in &self.objects {
-            h = fnv1a_update(h, &id.to_le_bytes());
-            h = fnv1a_update(h, obj.tag.as_bytes());
-            h = fnv1a_update(h, &(obj.capacity as u64).to_le_bytes());
-            h = fnv1a_update(h, &canonical_f32_bits(obj.base_utility).to_le_bytes());
+            h = mix_u64(h, id);
+            h = mix_str(h, &obj.tag);
+            h = mix_usize(h, obj.capacity);
+            h = mix_f32(h, obj.base_utility);
             for (&holder, &expiry) in &obj.reservations {
-                h = fnv1a_update(h, &holder.0.to_le_bytes());
-                h = fnv1a_update(h, &expiry.to_le_bytes());
+                h = mix_u64(h, holder.0);
+                h = mix_u64(h, expiry);
             }
         }
         h
@@ -634,7 +679,7 @@ impl OrthogonalChannelArbiter {
     pub fn new(agent: EntityId, switch_hysteresis: f32) -> Self {
         Self {
             agent,
-            switch_hysteresis: switch_hysteresis.max(0.0),
+            switch_hysteresis: sanitize_f32(switch_hysteresis, 0.0).max(0.0),
             active: [None, None, None],
             pending: [None, None, None],
         }
@@ -660,13 +705,14 @@ impl OrthogonalChannelArbiter {
         clock: WorldClock,
         candidates: &[ChannelCandidate],
     ) -> DecisionTrace {
+        let hysteresis = sanitize_f32(self.switch_hysteresis, 0.0).max(0.0);
         let mut records = Vec::with_capacity(3);
 
         for channel in ActionChannel::ALL {
             let idx = channel.index();
             let mut ch_candidates: Vec<&ChannelCandidate> = candidates
                 .iter()
-                .filter(|c| c.channel == channel && c.score > 0.0)
+                .filter(|c| c.channel == channel && c.score.is_finite() && c.score > 0.0)
                 .collect();
 
             // Deterministic sort: highest score, then highest priority, then lexicographical action_id.
@@ -713,8 +759,10 @@ impl OrthogonalChannelArbiter {
                     continue;
                 }
 
+                let cur_score = sanitize_f32(current.score, 0.0).max(0.0);
                 let override_by_priority = best.priority > current.priority;
-                let beats_hysteresis = best.score >= current.score + self.switch_hysteresis;
+                let margin = best.score - cur_score;
+                let beats_hysteresis = margin.is_finite() && margin >= hysteresis;
                 if !override_by_priority && !beats_hysteresis {
                     self.pending[idx] = None;
                     records.push(ChannelDecisionRecord {
@@ -724,7 +772,7 @@ impl OrthogonalChannelArbiter {
                         active_action: Some(current.action_id.clone()),
                         reason: format!(
                             "hysteresis kept '{}' ({:.2}) over '{}' ({:.2})",
-                            current.action_id, current.score, best.action_id, best.score
+                            current.action_id, cur_score, best.action_id, best.score
                         ),
                     });
                     continue;
@@ -812,26 +860,26 @@ impl OrthogonalChannelArbiter {
 
     /// Canonical FNV-1a digest of current active and pending channel states.
     pub fn state_digest(&self) -> u64 {
-        let mut h = FNV1A_OFFSET_BASIS;
-        h = fnv1a_update(h, &self.agent.0.to_le_bytes());
-        h = fnv1a_update(h, &canonical_f32_bits(self.switch_hysteresis).to_le_bytes());
+        let mut h = fnv1a_init();
+        h = mix_u64(h, self.agent.0);
+        h = mix_f32(h, self.switch_hysteresis);
         for ch in ActionChannel::ALL {
             let idx = ch.index();
-            h = fnv1a_update(h, &[ch as u8]);
+            h = mix_u8(h, ch as u8);
             if let Some(act) = &self.active[idx] {
-                h = fnv1a_update(h, &[1]);
-                h = fnv1a_update(h, act.action_id.as_bytes());
-                h = fnv1a_update(h, &canonical_f32_bits(act.score).to_le_bytes());
-                h = fnv1a_update(h, &act.started_tick.to_le_bytes());
+                h = mix_u8(h, 1);
+                h = mix_str(h, &act.action_id);
+                h = mix_f32(h, act.score);
+                h = mix_u64(h, act.started_tick);
             } else {
-                h = fnv1a_update(h, &[0]);
+                h = mix_u8(h, 0);
             }
             if let Some(pend) = &self.pending[idx] {
-                h = fnv1a_update(h, &[1]);
-                h = fnv1a_update(h, pend.candidate.action_id.as_bytes());
-                h = fnv1a_update(h, &pend.ready_at_tick.to_le_bytes());
+                h = mix_u8(h, 1);
+                h = mix_str(h, &pend.candidate.action_id);
+                h = mix_u64(h, pend.ready_at_tick);
             } else {
-                h = fnv1a_update(h, &[0]);
+                h = mix_u8(h, 0);
             }
         }
         h
@@ -984,6 +1032,28 @@ impl AgentLifespan {
         }
         emitted
     }
+
+    /// Computes a canonical FNV-1a state digest over lifespan counters, status, and events.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = fnv1a_init();
+        h = mix_u64(h, self.agent.0);
+        h = mix_u64(h, self.dynasty_id);
+        h = mix_u64(h, self.birth_tick);
+        h = mix_u64(h, self.age_ticks);
+        h = mix_u64(h, self.adult_age_ticks);
+        h = mix_u64(h, self.elder_age_ticks);
+        h = mix_u64(h, self.max_age_ticks);
+        h = mix_bool(h, self.alive);
+        h = mix_usize(h, self.max_events);
+        h = mix_usize(h, self.events.len());
+        for ev in &self.events {
+            h = mix_u64(h, ev.tick);
+            h = mix_u8(h, ev.kind as u8);
+            h = mix_str(h, &ev.description);
+        }
+        h
+    }
 }
 
 /// A compact cultural/rumor unit carried by agents and diffused across [`GossipGraph`].
@@ -1008,8 +1078,8 @@ impl MemeToken {
             origin_id: id,
             generation: 0,
             topic: topic.into(),
-            valence: valence.clamp(-1.0, 1.0),
-            salience: salience.clamp(0.0, 1.0),
+            valence: sanitize_f32(valence, 0.0).clamp(-1.0, 1.0),
+            salience: sanitize_f32(salience, 0.0).clamp(0.0, 1.0),
             last_reinforced_tick: tick,
             mutations: 0,
         }
@@ -1018,21 +1088,24 @@ impl MemeToken {
     /// Deterministically derives a mutated variant of this meme.
     pub fn mutate(&self, carrier: EntityId, current_tick: u64, valence_delta: f32) -> Self {
         let next_gen = self.generation.saturating_add(1);
-        let mut h = FNV1A_OFFSET_BASIS;
-        h = fnv1a_update(h, &self.id.to_le_bytes());
-        h = fnv1a_update(h, &next_gen.to_le_bytes());
-        h = fnv1a_update(h, &carrier.0.to_le_bytes());
-        h = fnv1a_update(h, &current_tick.to_le_bytes());
+        let mut h = fnv1a_init();
+        h = mix_u64(h, self.id);
+        h = mix_u16(h, next_gen);
+        h = mix_u64(h, carrier.0);
+        h = mix_u64(h, current_tick);
 
         // Keep topic bounded in length (strip prior `#gN` suffix if present).
         let base_topic = self.topic.split("#g").next().unwrap_or(&self.topic);
+        let cur_valence = sanitize_f32(self.valence, 0.0).clamp(-1.0, 1.0);
+        let delta = sanitize_f32(valence_delta, 0.0);
+        let cur_salience = sanitize_f32(self.salience, 0.0).clamp(0.0, 1.0);
         Self {
             id: h,
             origin_id: self.origin_id,
             generation: next_gen,
             topic: format!("{base_topic}#g{next_gen}"),
-            valence: (self.valence + valence_delta).clamp(-1.0, 1.0),
-            salience: (self.salience * 0.92).clamp(0.05, 1.0),
+            valence: sanitize_f32(cur_valence + delta, cur_valence).clamp(-1.0, 1.0),
+            salience: (cur_salience * 0.92).clamp(0.05, 1.0),
             last_reinforced_tick: current_tick,
             mutations: self.mutations.saturating_add(1),
         }
@@ -1080,26 +1153,33 @@ impl AgentMemeBank {
     /// Returns the highest-salience meme currently held (deterministic tie-break by `id`).
     pub fn dominant_meme(&self) -> Option<&MemeToken> {
         self.memes.iter().max_by(|a, b| {
-            a.salience
-                .total_cmp(&b.salience)
+            sanitize_f32(a.salience, 0.0)
+                .total_cmp(&sanitize_f32(b.salience, 0.0))
                 .then_with(|| b.id.cmp(&a.id))
         })
     }
 
     /// Adopts or reinforces `incoming`. If full, evicts the weakest meme only when
     /// `incoming.salience` exceeds the weakest meme's salience. Returns `true` if retained.
-    pub fn adopt(&mut self, incoming: MemeToken, current_tick: u64) -> bool {
+    pub fn adopt(&mut self, mut incoming: MemeToken, current_tick: u64) -> bool {
+        if !incoming.salience.is_finite() {
+            return false;
+        }
+        incoming.salience = incoming.salience.clamp(0.0, 1.0);
+        incoming.valence = sanitize_f32(incoming.valence, 0.0).clamp(-1.0, 1.0);
+
         if let Some(existing) = self.memes.iter_mut().find(|m| m.id == incoming.id) {
-            existing.salience = (existing.salience + incoming.salience * 0.35).clamp(0.0, 1.0);
-            existing.valence = (existing.valence * 0.7 + incoming.valence * 0.3).clamp(-1.0, 1.0);
+            let prev_sal = sanitize_f32(existing.salience, 0.0).clamp(0.0, 1.0);
+            let prev_val = sanitize_f32(existing.valence, 0.0).clamp(-1.0, 1.0);
+            existing.salience = (prev_sal + incoming.salience * 0.35).clamp(0.0, 1.0);
+            existing.valence = (prev_val * 0.7 + incoming.valence * 0.3).clamp(-1.0, 1.0);
             existing.last_reinforced_tick = current_tick;
             return true;
         }
 
         if self.memes.len() < self.capacity {
-            let mut token = incoming;
-            token.last_reinforced_tick = current_tick;
-            self.memes.push(token);
+            incoming.last_reinforced_tick = current_tick;
+            self.memes.push(incoming);
             return true;
         }
 
@@ -1109,19 +1189,18 @@ impl AgentMemeBank {
             .iter()
             .enumerate()
             .min_by(|(_, a), (_, b)| {
-                a.salience
-                    .total_cmp(&b.salience)
+                sanitize_f32(a.salience, 0.0)
+                    .total_cmp(&sanitize_f32(b.salience, 0.0))
                     .then_with(|| a.last_reinforced_tick.cmp(&b.last_reinforced_tick))
                     .then_with(|| a.id.cmp(&b.id))
             })
             .map(|(i, _)| i);
 
         if let Some(idx) = weakest_idx
-            && incoming.salience > self.memes[idx].salience
+            && incoming.salience > sanitize_f32(self.memes[idx].salience, 0.0)
         {
-            let mut token = incoming;
-            token.last_reinforced_tick = current_tick;
-            self.memes[idx] = token;
+            incoming.last_reinforced_tick = current_tick;
+            self.memes[idx] = incoming;
             return true;
         }
 
@@ -1130,12 +1209,15 @@ impl AgentMemeBank {
 
     /// Decays all held memes and prunes those below `prune_threshold`.
     pub fn decay(&mut self, decay_amount: f32, prune_threshold: f32) -> usize {
-        let step = decay_amount.max(0.0);
+        let step = sanitize_f32(decay_amount, 0.0).max(0.0);
+        let threshold = sanitize_f32(prune_threshold, 0.0).max(0.0);
         for m in &mut self.memes {
-            m.salience = (m.salience - step).max(0.0);
+            let prev = sanitize_f32(m.salience, 0.0).clamp(0.0, 1.0);
+            m.salience = (prev - step).max(0.0);
         }
         let before = self.memes.len();
-        self.memes.retain(|m| m.salience >= prune_threshold);
+        self.memes
+            .retain(|m| m.salience.is_finite() && m.salience >= threshold);
         before.saturating_sub(self.memes.len())
     }
 }
@@ -1164,16 +1246,19 @@ impl SocialEdge {
         Self {
             from,
             to,
-            trust: trust.clamp(0.0, 1.0),
-            faction_affinity: faction_affinity.clamp(0.0, 1.0),
-            reputation: reputation.clamp(-1.0, 1.0),
+            trust: sanitize_f32(trust, 0.0).clamp(0.0, 1.0),
+            faction_affinity: sanitize_f32(faction_affinity, 0.0).clamp(0.0, 1.0),
+            reputation: sanitize_f32(reputation, 0.0).clamp(-1.0, 1.0),
         }
     }
 
     /// Effective transmission probability weight in `[0.0, 1.0]`.
     pub fn transmission_weight(&self) -> f32 {
-        let rep_norm = (self.reputation + 1.0) * 0.5;
-        (0.45 * self.trust + 0.35 * self.faction_affinity + 0.20 * rep_norm).clamp(0.0, 1.0)
+        let trust = sanitize_f32(self.trust, 0.0).clamp(0.0, 1.0);
+        let affinity = sanitize_f32(self.faction_affinity, 0.0).clamp(0.0, 1.0);
+        let rep = sanitize_f32(self.reputation, 0.0).clamp(-1.0, 1.0);
+        let rep_norm = (rep + 1.0) * 0.5;
+        (0.45 * trust + 0.35 * affinity + 0.20 * rep_norm).clamp(0.0, 1.0)
     }
 }
 
@@ -1240,6 +1325,7 @@ impl GossipGraph {
     pub fn step_diffusion(&mut self, current_tick: u64) -> GossipStepReport {
         let mut report = GossipStepReport::default();
         let mut deliveries: Vec<(EntityId, MemeToken)> = Vec::new();
+        let mutation_chance = sanitize_f32(self.mutation_chance, 0.0).clamp(0.0, 1.0);
 
         for (edge_idx, edge) in self.edges.iter().enumerate() {
             let Some(sender_bank) = self.banks.get(&edge.from) else {
@@ -1248,15 +1334,21 @@ impl GossipGraph {
             let Some(meme) = sender_bank.dominant_meme() else {
                 continue;
             };
+            if !meme.salience.is_finite() {
+                continue;
+            }
 
-            let weight = edge.transmission_weight() * meme.salience;
+            let weight = edge.transmission_weight() * meme.salience.clamp(0.0, 1.0);
+            if !weight.is_finite() || weight <= 0.0 {
+                continue;
+            }
             let roll = deterministic_unit_f32(
                 self.rng_seed,
                 current_tick,
                 edge.from.0 ^ ((edge_idx as u64) << 16),
                 edge.to.0,
             );
-            if roll >= weight {
+            if !roll.is_finite() || roll >= weight {
                 continue;
             }
 
@@ -1266,7 +1358,7 @@ impl GossipGraph {
                 meme.id,
                 edge.to.0,
             );
-            let transmitted = if mut_roll < self.mutation_chance {
+            let transmitted = if mut_roll < mutation_chance {
                 report.mutations = report.mutations.saturating_add(1);
                 let drift = (deterministic_unit_f32(
                     self.rng_seed ^ 0x1234_5678_u64,
@@ -1278,7 +1370,10 @@ impl GossipGraph {
                 meme.mutate(edge.to, current_tick, drift)
             } else {
                 let mut copy = meme.clone();
-                copy.salience = (copy.salience * (0.75 + 0.25 * edge.trust)).clamp(0.05, 1.0);
+                let trust = sanitize_f32(edge.trust, 0.0).clamp(0.0, 1.0);
+                copy.salience =
+                    (copy.salience.clamp(0.0, 1.0) * (0.75 + 0.25 * trust)).clamp(0.05, 1.0);
+                copy.valence = sanitize_f32(copy.valence, 0.0).clamp(-1.0, 1.0);
                 copy
             };
 
@@ -1313,17 +1408,31 @@ impl GossipGraph {
         counts
     }
 
-    /// Canonical FNV-1a digest of all agent meme banks.
+    /// Canonical FNV-1a digest of all agent meme banks, edges, and diffusion settings.
+    #[must_use]
     pub fn state_digest(&self) -> u64 {
-        let mut h = FNV1A_OFFSET_BASIS;
+        let mut h = fnv1a_init();
+        h = mix_u64(h, self.rng_seed);
+        h = mix_f32(h, self.mutation_chance);
+        h = mix_f32(h, self.decay_per_step);
+        h = mix_f32(h, self.prune_threshold);
+        h = mix_usize(h, self.edges.len());
+        for edge in &self.edges {
+            h = mix_u64(h, edge.from.0);
+            h = mix_u64(h, edge.to.0);
+            h = mix_f32(h, edge.trust);
+            h = mix_f32(h, edge.faction_affinity);
+            h = mix_f32(h, edge.reputation);
+        }
+        h = mix_usize(h, self.banks.len());
         for (&agent, bank) in &self.banks {
-            h = fnv1a_update(h, &agent.0.to_le_bytes());
-            h = fnv1a_update(h, &(bank.len() as u64).to_le_bytes());
+            h = mix_u64(h, agent.0);
+            h = mix_usize(h, bank.len());
             for m in bank.memes() {
-                h = fnv1a_update(h, &m.id.to_le_bytes());
-                h = fnv1a_update(h, &m.generation.to_le_bytes());
-                h = fnv1a_update(h, &canonical_f32_bits(m.salience).to_le_bytes());
-                h = fnv1a_update(h, &canonical_f32_bits(m.valence).to_le_bytes());
+                h = mix_u64(h, m.id);
+                h = mix_u16(h, m.generation);
+                h = mix_f32(h, m.salience);
+                h = mix_f32(h, m.valence);
             }
         }
         h
@@ -1430,7 +1539,7 @@ impl EvidenceLedger {
         self.clues.push(PhysicalClue {
             id,
             kind,
-            position,
+            position: sanitize_vec3(position, Vec3::ZERO),
             created_tick,
             ttl_ticks: ttl,
             remaining_ticks: ttl,
@@ -1454,11 +1563,14 @@ impl EvidenceLedger {
     /// Queries all active clues within `radius` of `origin`, sorted chronologically
     /// (`created_tick` ascending, then `id` ascending) to reconstruct past events.
     pub fn investigate_radius(&self, origin: Vec3, radius: f32) -> Vec<&PhysicalClue> {
-        let radius_sq = radius.max(0.0).powi(2);
+        if !origin.is_finite() || !radius.is_finite() || radius < 0.0 {
+            return Vec::new();
+        }
+        let radius_sq = radius.powi(2);
         let mut found: Vec<&PhysicalClue> = self
             .clues
             .iter()
-            .filter(|c| c.position.distance_squared(origin) <= radius_sq)
+            .filter(|c| c.position.is_finite() && c.position.distance_squared(origin) <= radius_sq)
             .collect();
         found.sort_by_key(|c| (c.created_tick, c.id));
         found
@@ -1489,16 +1601,14 @@ impl EvidenceLedger {
 
     /// Canonical FNV-1a digest of all active physical clues.
     pub fn state_digest(&self) -> u64 {
-        let mut h = FNV1A_OFFSET_BASIS;
+        let mut h = fnv1a_init();
         for c in &self.clues {
-            h = fnv1a_update(h, &c.id.to_le_bytes());
-            h = fnv1a_update(h, &[c.kind as u8]);
-            h = fnv1a_update(h, &c.created_tick.to_le_bytes());
-            h = fnv1a_update(h, &c.remaining_ticks.to_le_bytes());
-            h = fnv1a_update(h, &canonical_f32_bits(c.position.x).to_le_bytes());
-            h = fnv1a_update(h, &canonical_f32_bits(c.position.y).to_le_bytes());
-            h = fnv1a_update(h, &canonical_f32_bits(c.position.z).to_le_bytes());
-            h = fnv1a_update(h, c.event_tag.as_bytes());
+            h = mix_u64(h, c.id);
+            h = mix_u8(h, c.kind as u8);
+            h = mix_u64(h, c.created_tick);
+            h = mix_u64(h, c.remaining_ticks);
+            h = mix_vec3(h, c.position);
+            h = mix_str(h, &c.event_tag);
         }
         h
     }

@@ -25,6 +25,10 @@ use foreplay_ir::FeelSpecKnob;
 use serde::{Deserialize, Serialize};
 
 use crate::blackboard::EntityId;
+use crate::finite_math::{
+    fnv1a_init, mix_bool, mix_f32, mix_u8, mix_u64, mix_usize, mix_vec3, safe_clamp_f32, safe_dt,
+    sanitize_f32, sanitize_vec3,
+};
 use crate::serde_math;
 
 /// Computes a horizontal unit forward vector on the XZ plane from a Y-up yaw angle (radians).
@@ -55,11 +59,14 @@ pub fn yaw_from_forward(forward: Vec3) -> f32 {
 
 #[inline]
 fn move_toward(current: f32, target: f32, max_delta: f32) -> f32 {
-    let diff = target - current;
-    if diff.abs() <= max_delta {
-        target
+    let cur = sanitize_f32(current, 0.0);
+    let tgt = sanitize_f32(target, 0.0);
+    let delta = sanitize_f32(max_delta, 0.0).max(0.0);
+    let diff = tgt - cur;
+    if !diff.is_finite() || diff.abs() <= delta {
+        tgt
     } else {
-        current + diff.signum() * max_delta
+        cur + diff.signum() * delta
     }
 }
 
@@ -133,11 +140,11 @@ impl SquadFormation {
         follow_distance: f32,
         spacing: f32,
     ) -> (f32, f32) {
-        let follow = follow_distance.max(0.25);
-        let space = spacing.max(0.25);
+        let follow = sanitize_f32(follow_distance, 0.25).max(0.25);
+        let space = sanitize_f32(spacing, 0.25).max(0.25);
         let count = squad_size.max(1);
 
-        match self {
+        let (right, forward) = match self {
             Self::Wedge => {
                 let rank = (slot_index / 2) + 1;
                 let side = if slot_index.is_multiple_of(2) {
@@ -171,7 +178,8 @@ impl SquadFormation {
                 let forward = angle.cos() * radius;
                 (right, forward)
             }
-        }
+        };
+        (sanitize_f32(right, 0.0), sanitize_f32(forward, -follow))
     }
 
     /// Computes the world-space formation slot position relative to `leader_position` and
@@ -185,11 +193,15 @@ impl SquadFormation {
         follow_distance: f32,
         spacing: f32,
     ) -> Vec3 {
+        let leader_pos = sanitize_vec3(leader_position, Vec3::ZERO);
         let forward = forward_from_yaw(leader_yaw_radians);
         let right = forward.cross(Vec3::Y).normalize_or_zero();
         let (right_offset, forward_offset) =
             self.local_offset(slot_index, squad_size, follow_distance, spacing);
-        leader_position + right * right_offset + forward * forward_offset
+        sanitize_vec3(
+            leader_pos + right * right_offset + forward * forward_offset,
+            leader_pos,
+        )
     }
 
     /// Computes world-space slot positions for every companion `0..squad_size`.
@@ -285,9 +297,9 @@ impl LeaderState {
     ) -> Self {
         Self {
             entity_id,
-            position,
-            yaw_radians,
-            speed_mps: speed_mps.max(0.0),
+            position: sanitize_vec3(position, Vec3::ZERO),
+            yaw_radians: sanitize_f32(yaw_radians, 0.0),
+            speed_mps: sanitize_f32(speed_mps, 0.0).max(0.0),
             downed,
         }
     }
@@ -302,9 +314,9 @@ impl LeaderState {
     ) -> Self {
         Self {
             entity_id,
-            position,
+            position: sanitize_vec3(position, Vec3::ZERO),
             yaw_radians: yaw_from_forward(forward),
-            speed_mps: speed_mps.max(0.0),
+            speed_mps: sanitize_f32(speed_mps, 0.0).max(0.0),
             downed,
         }
     }
@@ -385,6 +397,7 @@ impl Default for CompanionConfig {
 impl CompanionConfig {
     /// Exports companion tuning parameters as `foreplay-ir` [`FeelSpecKnob`]s.
     pub fn to_feel_spec_knobs(&self, prefix: &str) -> Vec<FeelSpecKnob> {
+        let d = Self::default();
         vec![
             FeelSpecKnob {
                 key: format!("{prefix}.companion.follow_distance"),
@@ -392,7 +405,7 @@ impl CompanionConfig {
                 unit: "meters".to_string(),
                 min: 0.5,
                 max: 20.0,
-                default_value: f64::from(self.follow_distance),
+                default_value: f64::from(sanitize_f32(self.follow_distance, d.follow_distance)),
             },
             FeelSpecKnob {
                 key: format!("{prefix}.companion.formation_spacing"),
@@ -400,7 +413,7 @@ impl CompanionConfig {
                 unit: "meters".to_string(),
                 min: 0.5,
                 max: 15.0,
-                default_value: f64::from(self.formation_spacing),
+                default_value: f64::from(sanitize_f32(self.formation_spacing, d.formation_spacing)),
             },
             FeelSpecKnob {
                 key: format!("{prefix}.companion.walk_speed_mps"),
@@ -408,7 +421,7 @@ impl CompanionConfig {
                 unit: "m/s".to_string(),
                 min: 0.5,
                 max: 10.0,
-                default_value: f64::from(self.walk_speed_mps),
+                default_value: f64::from(sanitize_f32(self.walk_speed_mps, d.walk_speed_mps)),
             },
             FeelSpecKnob {
                 key: format!("{prefix}.companion.sprint_speed_mps"),
@@ -416,7 +429,7 @@ impl CompanionConfig {
                 unit: "m/s".to_string(),
                 min: 2.0,
                 max: 25.0,
-                default_value: f64::from(self.sprint_speed_mps),
+                default_value: f64::from(sanitize_f32(self.sprint_speed_mps, d.sprint_speed_mps)),
             },
             FeelSpecKnob {
                 key: format!("{prefix}.companion.catchup_speed_mps"),
@@ -424,7 +437,7 @@ impl CompanionConfig {
                 unit: "m/s".to_string(),
                 min: 2.0,
                 max: 30.0,
-                default_value: f64::from(self.catchup_speed_mps),
+                default_value: f64::from(sanitize_f32(self.catchup_speed_mps, d.catchup_speed_mps)),
             },
             FeelSpecKnob {
                 key: format!("{prefix}.companion.catchup_enter_distance"),
@@ -432,7 +445,10 @@ impl CompanionConfig {
                 unit: "meters".to_string(),
                 min: 1.5,
                 max: 50.0,
-                default_value: f64::from(self.catchup_enter_distance),
+                default_value: f64::from(sanitize_f32(
+                    self.catchup_enter_distance,
+                    d.catchup_enter_distance,
+                )),
             },
             FeelSpecKnob {
                 key: format!("{prefix}.companion.catchup_exit_distance"),
@@ -441,7 +457,10 @@ impl CompanionConfig {
                 unit: "meters".to_string(),
                 min: 0.5,
                 max: 30.0,
-                default_value: f64::from(self.catchup_exit_distance),
+                default_value: f64::from(sanitize_f32(
+                    self.catchup_exit_distance,
+                    d.catchup_exit_distance,
+                )),
             },
             FeelSpecKnob {
                 key: format!("{prefix}.companion.extreme_leash_teleport_distance"),
@@ -450,7 +469,10 @@ impl CompanionConfig {
                 unit: "meters".to_string(),
                 min: 5.0,
                 max: 200.0,
-                default_value: f64::from(self.extreme_leash_teleport_distance),
+                default_value: f64::from(sanitize_f32(
+                    self.extreme_leash_teleport_distance,
+                    d.extreme_leash_teleport_distance,
+                )),
             },
             FeelSpecKnob {
                 key: format!("{prefix}.companion.stuck_teleport_delay_secs"),
@@ -459,7 +481,10 @@ impl CompanionConfig {
                 unit: "seconds".to_string(),
                 min: 0.25,
                 max: 30.0,
-                default_value: f64::from(self.stuck_teleport_delay_secs),
+                default_value: f64::from(sanitize_f32(
+                    self.stuck_teleport_delay_secs,
+                    d.stuck_teleport_delay_secs,
+                )),
             },
             FeelSpecKnob {
                 key: format!("{prefix}.companion.revive_duration_secs"),
@@ -467,7 +492,10 @@ impl CompanionConfig {
                 unit: "seconds".to_string(),
                 min: 0.25,
                 max: 30.0,
-                default_value: f64::from(self.revive_duration_secs),
+                default_value: f64::from(sanitize_f32(
+                    self.revive_duration_secs,
+                    d.revive_duration_secs,
+                )),
             },
         ]
     }
@@ -552,6 +580,7 @@ impl CompanionController {
         slot_index: usize,
         squad_size: usize,
     ) -> Self {
+        let clean_pos = sanitize_vec3(position, Vec3::ZERO);
         Self {
             archetype: CompanionArchetype::Humanoid,
             stance: CompanionStance::Neutral,
@@ -561,7 +590,7 @@ impl CompanionController {
             command: CompanionCommand::FollowLeader,
             previous_command: None,
             critical_order_lock: false,
-            position,
+            position: clean_pos,
             velocity: Vec3::ZERO,
             yaw_radians: 0.0,
             current_speed_mps: 0.0,
@@ -570,7 +599,7 @@ impl CompanionController {
             at_slot_hysteresis: false,
             stuck_timer_secs: 0.0,
             teleport_cooldown_remaining: 0.0,
-            last_observed_position: position,
+            last_observed_position: clean_pos,
             has_observed_position: false,
             config: CompanionConfig::default(),
         }
@@ -624,13 +653,17 @@ impl CompanionController {
     }
 
     fn classify_gait(&self, speed_mps: f32) -> CompanionGait {
-        if speed_mps < 0.1 {
+        let speed = sanitize_f32(speed_mps, 0.0).max(0.0);
+        let walk = sanitize_f32(self.config.walk_speed_mps, 2.2).max(0.0);
+        let jog = sanitize_f32(self.config.jog_speed_mps, 4.5).max(0.0);
+        let sprint = sanitize_f32(self.config.sprint_speed_mps, 7.2).max(0.0);
+        if speed < 0.1 {
             CompanionGait::Idle
-        } else if speed_mps <= self.config.walk_speed_mps + 0.35 {
+        } else if speed <= walk + 0.35 {
             CompanionGait::Walk
-        } else if speed_mps <= self.config.jog_speed_mps + 0.5 {
+        } else if speed <= jog + 0.5 {
             CompanionGait::Jog
-        } else if speed_mps <= self.config.sprint_speed_mps + 0.5 && !self.catchup_active {
+        } else if speed <= sprint + 0.5 && !self.catchup_active {
             CompanionGait::Sprint
         } else {
             CompanionGait::CatchUpSprint
@@ -650,11 +683,52 @@ impl CompanionController {
         env: &CompanionEnvironmentSample,
         observed_position: Vec3,
     ) -> CompanionTickOutput {
-        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
-        self.teleport_cooldown_remaining = (self.teleport_cooldown_remaining - dt).max(0.0);
+        let dt = safe_dt(dt);
+        self.position = sanitize_vec3(self.position, Vec3::ZERO);
+        self.last_observed_position = sanitize_vec3(self.last_observed_position, self.position);
+        self.velocity = sanitize_vec3(self.velocity, Vec3::ZERO);
+        self.yaw_radians = sanitize_f32(self.yaw_radians, 0.0);
+        self.current_speed_mps = sanitize_f32(self.current_speed_mps, 0.0).max(0.0);
+        self.revive_progress = safe_clamp_f32(self.revive_progress, 0.0, 1.0);
+        self.stuck_timer_secs = sanitize_f32(self.stuck_timer_secs, 0.0).max(0.0);
+        self.teleport_cooldown_remaining =
+            (sanitize_f32(self.teleport_cooldown_remaining, 0.0).max(0.0) - dt).max(0.0);
+
+        let observed_position = sanitize_vec3(observed_position, self.position);
+        let clean_leader = LeaderState {
+            entity_id: leader.entity_id,
+            position: sanitize_vec3(leader.position, self.position),
+            yaw_radians: sanitize_f32(leader.yaw_radians, 0.0),
+            speed_mps: sanitize_f32(leader.speed_mps, 0.0).max(0.0),
+            downed: leader.downed,
+        };
+
+        let arrival_stop = sanitize_f32(self.config.arrival_stop_radius, 0.35).max(0.05);
+        let resume_move =
+            sanitize_f32(self.config.resume_move_radius, 0.75).max(arrival_stop + 0.05);
+        let walk_speed = sanitize_f32(self.config.walk_speed_mps, 2.2).max(0.0);
+        let jog_speed = sanitize_f32(self.config.jog_speed_mps, 4.5).max(0.0);
+        let sprint_speed = sanitize_f32(self.config.sprint_speed_mps, 7.2).max(0.0);
+        let catchup_speed = sanitize_f32(self.config.catchup_speed_mps, 9.5).max(0.0);
+        let acceleration = sanitize_f32(self.config.acceleration_mps2, 18.0).max(0.1);
+        let closure_gain = sanitize_f32(self.config.closure_gain, 1.2).max(0.0);
+        let extreme_leash =
+            sanitize_f32(self.config.extreme_leash_teleport_distance, 35.0).max(1.0);
+        let stuck_progress_threshold =
+            sanitize_f32(self.config.stuck_progress_threshold_mps, 0.15).max(0.0);
+        let stuck_teleport_delay =
+            sanitize_f32(self.config.stuck_teleport_delay_secs, 3.0).max(0.0);
+        let teleport_cooldown = sanitize_f32(self.config.teleport_cooldown_secs, 2.0).max(0.0);
+        let revive_range = sanitize_f32(self.config.revive_range, 1.8).max(0.25);
+        let revive_duration = sanitize_f32(self.config.revive_duration_secs, 3.0).max(0.05);
+        let focus_engage_range = sanitize_f32(self.config.focus_engage_range, 2.0).max(0.25);
+        let interact_range = sanitize_f32(self.config.interact_range, 1.6).max(0.25);
 
         let displacement = if self.has_observed_position {
-            (observed_position - self.last_observed_position).length()
+            sanitize_f32(
+                (observed_position - self.last_observed_position).length(),
+                0.0,
+            )
         } else {
             0.0
         };
@@ -665,7 +739,7 @@ impl CompanionController {
 
         // 1. Downed-leader emergency override.
         let mut preempted_for_revive = false;
-        if leader.downed {
+        if clean_leader.downed {
             if !self.command.is_critical() && !self.critical_order_lock {
                 self.previous_command = Some(self.command);
                 self.command = CompanionCommand::ReviveLeader;
@@ -685,51 +759,44 @@ impl CompanionController {
         }
 
         // 2. Resolve target position & arrival thresholds for the active command.
-        let slot_pos = self.formation_slot_world_position(leader);
+        let slot_pos = self.formation_slot_world_position(&clean_leader);
         let (desired_target_position, stop_radius, resume_radius, leash_eligible) =
             match self.command {
-                CompanionCommand::FollowLeader => (
-                    slot_pos,
-                    self.config.arrival_stop_radius.max(0.05),
-                    self.config
-                        .resume_move_radius
-                        .max(self.config.arrival_stop_radius + 0.05),
-                    true,
-                ),
+                CompanionCommand::FollowLeader => (slot_pos, arrival_stop, resume_move, true),
                 CompanionCommand::HoldPosition(anchor) => (
-                    anchor,
-                    self.config.arrival_stop_radius.max(0.05),
-                    self.config
-                        .resume_move_radius
-                        .max(self.config.arrival_stop_radius + 0.05),
+                    sanitize_vec3(anchor, self.position),
+                    arrival_stop,
+                    resume_move,
                     false,
                 ),
                 CompanionCommand::MoveToLocation(dest) => (
-                    dest,
-                    self.config.arrival_stop_radius.max(0.05),
-                    self.config
-                        .resume_move_radius
-                        .max(self.config.arrival_stop_radius + 0.05),
+                    sanitize_vec3(dest, self.position),
+                    arrival_stop,
+                    resume_move,
                     false,
                 ),
                 CompanionCommand::FocusTarget(_) => {
-                    let target = env.focus_target_position.unwrap_or(slot_pos);
-                    let engage = self.config.focus_engage_range.max(0.25);
-                    (target, engage, engage + 0.5, false)
+                    let target = env
+                        .focus_target_position
+                        .map_or(slot_pos, |p| sanitize_vec3(p, slot_pos));
+                    (target, focus_engage_range, focus_engage_range + 0.5, false)
                 }
                 CompanionCommand::InteractObject(_) => {
-                    let target = env.interact_object_position.unwrap_or(self.position);
-                    let range = self.config.interact_range.max(0.25);
-                    (target, range, range + 0.35, false)
+                    let target = env
+                        .interact_object_position
+                        .map_or(self.position, |p| sanitize_vec3(p, self.position));
+                    (target, interact_range, interact_range + 0.35, false)
                 }
-                CompanionCommand::ReviveLeader => {
-                    let range = self.config.revive_range.max(0.25);
-                    (leader.position, range, range + 0.35, true)
-                }
+                CompanionCommand::ReviveLeader => (
+                    clean_leader.position,
+                    revive_range,
+                    revive_range + 0.35,
+                    true,
+                ),
             };
 
         let to_target = desired_target_position - self.position;
-        let dist = to_target.length();
+        let dist = sanitize_f32(to_target.length(), 0.0);
 
         // 3. Arrival hysteresis.
         if self.at_slot_hysteresis {
@@ -741,17 +808,19 @@ impl CompanionController {
         }
 
         // 4. Leash catch-up hysteresis (Schmitt trigger).
+        let catchup_enter =
+            sanitize_f32(self.config.catchup_enter_distance, 8.0).max(stop_radius + 0.5);
         if leash_eligible {
-            let enter_dist = self.config.catchup_enter_distance.max(stop_radius + 0.5);
-            let exit_dist = self
-                .config
-                .catchup_exit_distance
-                .clamp(stop_radius, enter_dist);
+            let exit_dist = safe_clamp_f32(
+                self.config.catchup_exit_distance,
+                stop_radius,
+                catchup_enter,
+            );
             if self.catchup_active {
                 if dist <= exit_dist {
                     self.catchup_active = false;
                 }
-            } else if dist >= enter_dist {
+            } else if dist >= catchup_enter {
                 self.catchup_active = true;
             }
         } else {
@@ -761,13 +830,18 @@ impl CompanionController {
         // 5. Obstructed / extreme-distance unstuck catch-up teleport gate.
         let wants_to_move = !self.at_slot_hysteresis && dist > resume_radius;
         if leash_eligible && wants_to_move && dt > 0.0 {
-            let actual_speed = displacement / dt;
+            let actual_speed = sanitize_f32(displacement / dt, 0.0);
             let stalled = env.path_obstructed
                 || (prev_has_obs
-                    && self.current_speed_mps > self.config.stuck_progress_threshold_mps
-                    && actual_speed < self.config.stuck_progress_threshold_mps);
+                    && self.current_speed_mps > stuck_progress_threshold
+                    && actual_speed < stuck_progress_threshold);
             if stalled {
-                self.stuck_timer_secs += dt;
+                let next_stuck = self.stuck_timer_secs + dt;
+                self.stuck_timer_secs = if next_stuck.is_finite() {
+                    next_stuck
+                } else {
+                    stuck_teleport_delay
+                };
             } else {
                 self.stuck_timer_secs = 0.0;
             }
@@ -778,13 +852,16 @@ impl CompanionController {
         let mut teleported = false;
         if leash_eligible
             && self.teleport_cooldown_remaining <= 0.0
-            && (dist >= self.config.extreme_leash_teleport_distance
-                || self.stuck_timer_secs >= self.config.stuck_teleport_delay_secs)
+            && (dist >= extreme_leash || self.stuck_timer_secs >= stuck_teleport_delay)
         {
             let teleport_pos = match self.command {
                 CompanionCommand::ReviveLeader => {
-                    let standoff = (self.config.revive_range * 0.5).clamp(0.25, 1.0);
-                    leader.position - forward_from_yaw(leader.yaw_radians) * standoff
+                    let standoff = safe_clamp_f32(revive_range * 0.5, 0.25, 1.0);
+                    sanitize_vec3(
+                        clean_leader.position
+                            - forward_from_yaw(clean_leader.yaw_radians) * standoff,
+                        clean_leader.position,
+                    )
                 }
                 _ => slot_pos,
             };
@@ -795,7 +872,7 @@ impl CompanionController {
             self.stuck_timer_secs = 0.0;
             self.catchup_active = false;
             self.at_slot_hysteresis = true;
-            self.teleport_cooldown_remaining = self.config.teleport_cooldown_secs.max(0.0);
+            self.teleport_cooldown_remaining = teleport_cooldown;
             teleported = true;
         }
 
@@ -809,30 +886,29 @@ impl CompanionController {
                     if self.at_slot_hysteresis {
                         0.0
                     } else if self.catchup_active {
-                        self.config
-                            .catchup_speed_mps
-                            .max(self.config.sprint_speed_mps)
+                        catchup_speed.max(sprint_speed)
                     } else {
-                        self.config.sprint_speed_mps
+                        sprint_speed
                     }
                 }
                 CompanionCommand::FollowLeader => {
                     if self.at_slot_hysteresis {
-                        if leader.speed_mps > 0.1 {
-                            leader.speed_mps.min(self.config.catchup_speed_mps)
+                        if clean_leader.speed_mps > 0.1 {
+                            clean_leader.speed_mps.min(catchup_speed)
                         } else {
                             0.0
                         }
                     } else if self.catchup_active {
-                        self.config.catchup_speed_mps.max(leader.speed_mps * 1.25)
+                        catchup_speed
+                            .max(sanitize_f32(clean_leader.speed_mps * 1.25, catchup_speed))
                     } else {
-                        let base = leader.speed_mps.max(0.0);
+                        let base = clean_leader.speed_mps;
                         let excess = (dist - stop_radius).max(0.0);
-                        let closure = excess * self.config.closure_gain.max(0.0);
-                        let min_close = (excess * 2.0).min(self.config.walk_speed_mps);
-                        (base + closure)
+                        let closure = sanitize_f32(excess * closure_gain, sprint_speed);
+                        let min_close = sanitize_f32(excess * 2.0, walk_speed).min(walk_speed);
+                        sanitize_f32(base + closure, sprint_speed)
                             .max(min_close)
-                            .min(self.config.sprint_speed_mps)
+                            .min(sprint_speed)
                     }
                 }
                 CompanionCommand::HoldPosition(_)
@@ -841,33 +917,40 @@ impl CompanionController {
                 | CompanionCommand::InteractObject(_) => {
                     if self.at_slot_hysteresis {
                         0.0
-                    } else if dist >= self.config.catchup_enter_distance {
-                        self.config.sprint_speed_mps
+                    } else if dist >= catchup_enter {
+                        sprint_speed
                     } else {
-                        let min_close = (dist * 2.0).min(self.config.walk_speed_mps);
-                        (dist * self.config.closure_gain.max(1.5))
+                        let min_close = sanitize_f32(dist * 2.0, walk_speed).min(walk_speed);
+                        sanitize_f32(dist * closure_gain.max(1.5), jog_speed)
                             .max(min_close)
-                            .min(self.config.jog_speed_mps)
+                            .min(jog_speed)
                     }
                 }
             };
+            target_speed_mps = sanitize_f32(target_speed_mps, 0.0).max(0.0);
 
-            let max_delta = self.config.acceleration_mps2.max(0.1) * dt;
-            self.current_speed_mps =
-                move_toward(self.current_speed_mps, target_speed_mps, max_delta);
+            let max_delta = acceleration * dt;
+            self.current_speed_mps = if max_delta.is_finite() {
+                move_toward(self.current_speed_mps, target_speed_mps, max_delta)
+            } else {
+                target_speed_mps
+            };
 
             let dir = if !self.at_slot_hysteresis && dist > 1e-4 {
-                to_target / dist
+                sanitize_vec3(to_target / dist, Vec3::ZERO)
             } else if self.command == CompanionCommand::FollowLeader
                 && self.at_slot_hysteresis
-                && leader.speed_mps > 0.1
+                && clean_leader.speed_mps > 0.1
             {
-                let leader_fwd = forward_from_yaw(leader.yaw_radians);
-                (leader_fwd + to_target * 0.5).normalize_or_zero()
+                let leader_fwd = forward_from_yaw(clean_leader.yaw_radians);
+                sanitize_vec3(
+                    (leader_fwd + to_target * 0.5).normalize_or_zero(),
+                    Vec3::ZERO,
+                )
             } else {
                 Vec3::ZERO
             };
-            desired_velocity = dir * self.current_speed_mps;
+            desired_velocity = sanitize_vec3(dir * self.current_speed_mps, Vec3::ZERO);
             self.velocity = desired_velocity;
 
             if desired_velocity.length_squared() > 1e-4 {
@@ -884,12 +967,15 @@ impl CompanionController {
 
         // 7. Downed-leader revive progression.
         let mut revive_completed = false;
-        let revive_active = leader.downed && self.command == CompanionCommand::ReviveLeader;
+        let revive_active = clean_leader.downed && self.command == CompanionCommand::ReviveLeader;
         if revive_active {
-            let dist_to_leader = (leader.position - self.position).length();
-            if dist_to_leader <= self.config.revive_range + 1e-3 {
-                let rate = 1.0 / self.config.revive_duration_secs.max(0.05);
-                self.revive_progress = (self.revive_progress + rate * dt).clamp(0.0, 1.0);
+            let dist_to_leader =
+                sanitize_f32((clean_leader.position - self.position).length(), 0.0);
+            if dist_to_leader <= revive_range + 1e-3 {
+                let rate = 1.0 / revive_duration;
+                let progress_delta = sanitize_f32(rate * dt, 1.0).max(0.0);
+                self.revive_progress =
+                    safe_clamp_f32(self.revive_progress + progress_delta, 0.0, 1.0);
                 if self.revive_progress >= 1.0 - 1e-6 {
                     self.revive_progress = 1.0;
                     revive_completed = true;
@@ -897,11 +983,11 @@ impl CompanionController {
             }
         }
 
+        let post_dist = sanitize_f32((desired_target_position - self.position).length(), 0.0);
         let interact_reached = matches!(self.command, CompanionCommand::InteractObject(_))
             && env.interact_object_position.is_some()
-            && (desired_target_position - self.position).length() <= stop_radius + 1e-3;
+            && post_dist <= stop_radius + 1e-3;
 
-        let post_dist = (desired_target_position - self.position).length();
         CompanionTickOutput {
             active_command: self.command,
             desired_target_position,
@@ -930,20 +1016,102 @@ impl CompanionController {
         leader: &LeaderState,
         env: &CompanionEnvironmentSample,
     ) -> CompanionTickOutput {
+        let dt = safe_dt(dt);
         let out = self.evaluate_tick(dt, leader, env, self.position);
         if !out.teleported && !env.path_obstructed && dt > 0.0 {
             let step = out.desired_velocity * dt;
             let to_target = out.desired_target_position - self.position;
             let step_len = step.length();
             let dist = to_target.length();
-            // Clamp overshoot when approaching a stationary target.
-            if !self.at_slot_hysteresis && step_len > dist && dist > 1e-5 {
-                self.position = out.desired_target_position;
-            } else {
-                self.position += step;
+            if step.is_finite() && step_len.is_finite() && dist.is_finite() {
+                // Clamp overshoot when approaching a stationary target.
+                if !self.at_slot_hysteresis && step_len > dist && dist > 1e-5 {
+                    self.position = out.desired_target_position;
+                } else {
+                    let next_pos = self.position + step;
+                    if next_pos.is_finite() {
+                        self.position = next_pos;
+                    }
+                }
             }
         }
         out
+    }
+
+    /// Computes a canonical FNV-1a state digest over all controller fields and config.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        fn mix_command(mut h: u64, cmd: CompanionCommand) -> u64 {
+            match cmd {
+                CompanionCommand::FollowLeader => mix_u8(h, 0),
+                CompanionCommand::HoldPosition(v) => {
+                    h = mix_u8(h, 1);
+                    mix_vec3(h, v)
+                }
+                CompanionCommand::MoveToLocation(v) => {
+                    h = mix_u8(h, 2);
+                    mix_vec3(h, v)
+                }
+                CompanionCommand::FocusTarget(id) => {
+                    h = mix_u8(h, 3);
+                    mix_u64(h, id.0)
+                }
+                CompanionCommand::InteractObject(id) => {
+                    h = mix_u8(h, 4);
+                    mix_u64(h, id.0)
+                }
+                CompanionCommand::ReviveLeader => mix_u8(h, 5),
+            }
+        }
+
+        let mut h = fnv1a_init();
+        h = mix_u8(h, self.archetype as u8);
+        h = mix_u8(h, self.stance as u8);
+        h = mix_u8(h, self.formation as u8);
+        h = mix_usize(h, self.slot_index);
+        h = mix_usize(h, self.squad_size);
+        h = mix_command(h, self.command);
+        match self.previous_command {
+            Some(prev) => {
+                h = mix_u8(h, 1);
+                h = mix_command(h, prev);
+            }
+            None => {
+                h = mix_u8(h, 0);
+            }
+        }
+        h = mix_bool(h, self.critical_order_lock);
+        h = mix_vec3(h, self.position);
+        h = mix_vec3(h, self.velocity);
+        h = mix_f32(h, self.yaw_radians);
+        h = mix_f32(h, self.current_speed_mps);
+        h = mix_f32(h, self.revive_progress);
+        h = mix_bool(h, self.catchup_active);
+        h = mix_bool(h, self.at_slot_hysteresis);
+        h = mix_f32(h, self.stuck_timer_secs);
+        h = mix_f32(h, self.teleport_cooldown_remaining);
+        h = mix_vec3(h, self.last_observed_position);
+        h = mix_bool(h, self.has_observed_position);
+        h = mix_f32(h, self.config.follow_distance);
+        h = mix_f32(h, self.config.formation_spacing);
+        h = mix_f32(h, self.config.arrival_stop_radius);
+        h = mix_f32(h, self.config.resume_move_radius);
+        h = mix_f32(h, self.config.walk_speed_mps);
+        h = mix_f32(h, self.config.jog_speed_mps);
+        h = mix_f32(h, self.config.sprint_speed_mps);
+        h = mix_f32(h, self.config.catchup_speed_mps);
+        h = mix_f32(h, self.config.acceleration_mps2);
+        h = mix_f32(h, self.config.closure_gain);
+        h = mix_f32(h, self.config.catchup_enter_distance);
+        h = mix_f32(h, self.config.catchup_exit_distance);
+        h = mix_f32(h, self.config.extreme_leash_teleport_distance);
+        h = mix_f32(h, self.config.stuck_progress_threshold_mps);
+        h = mix_f32(h, self.config.stuck_teleport_delay_secs);
+        h = mix_f32(h, self.config.teleport_cooldown_secs);
+        h = mix_f32(h, self.config.revive_range);
+        h = mix_f32(h, self.config.revive_duration_secs);
+        h = mix_f32(h, self.config.focus_engage_range);
+        mix_f32(h, self.config.interact_range)
     }
 }
 

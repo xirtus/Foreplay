@@ -16,6 +16,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::blackboard::{Blackboard, BlackboardValue, EntityId};
+use crate::finite_math::{
+    canonical_f32_bits, canonical_f64_bits, fnv1a_init, mix_f32, mix_str, mix_u8, mix_usize,
+    mix_vec3,
+};
 use crate::serde_math;
 
 /// Errors returned by the regressive A* GOAP planner.
@@ -38,24 +42,6 @@ enum CanonicalValue {
     Vec3([u32; 3]),
     String(String),
     EntityId(EntityId),
-}
-
-#[inline]
-fn canonical_f64_bits(v: f64) -> u64 {
-    if v == 0.0 {
-        0.0f64.to_bits()
-    } else {
-        v.to_bits()
-    }
-}
-
-#[inline]
-fn canonical_f32_bits(v: f32) -> u32 {
-    if v == 0.0 {
-        0.0f32.to_bits()
-    } else {
-        v.to_bits()
-    }
 }
 
 impl From<&BlackboardValue> for CanonicalValue {
@@ -323,10 +309,29 @@ impl GoapProceduralEvaluator for DefaultGoapEvaluator {
         context: &GoapContext,
         current: &GoapWorldState,
     ) -> GoapActionEval {
+        if !action.cost_per_meter.is_finite() || action.cost_per_meter < 0.0 {
+            return GoapActionEval {
+                allowed: false,
+                cost: action.cost_per_meter,
+            };
+        }
+
         let mut dist = 0.0f32;
         let has_positions = match (context.agent_position, action.target_position) {
             (Some(a), Some(t)) => {
+                if !a.is_finite() || !t.is_finite() {
+                    return GoapActionEval {
+                        allowed: false,
+                        cost: action.cost,
+                    };
+                }
                 dist = a.distance(t);
+                if !dist.is_finite() {
+                    return GoapActionEval {
+                        allowed: false,
+                        cost: action.cost,
+                    };
+                }
                 true
             }
             _ => false,
@@ -346,7 +351,7 @@ impl GoapProceduralEvaluator for DefaultGoapEvaluator {
                         .is_some_and(|req| current.get(key) == Some(req))
                 }
             };
-            if check_range_now && dist > max_range.max(0.0) {
+            if check_range_now && (!max_range.is_finite() || max_range < 0.0 || dist > max_range) {
                 return GoapActionEval {
                     allowed: false,
                     cost: action.cost,
@@ -355,14 +360,21 @@ impl GoapProceduralEvaluator for DefaultGoapEvaluator {
         }
 
         let travel_cost = if has_positions {
-            dist * action.cost_per_meter.max(0.0)
+            dist * action.cost_per_meter
         } else {
             0.0
         };
+        let total_cost = action.cost + travel_cost;
+        if !travel_cost.is_finite() || !total_cost.is_finite() {
+            return GoapActionEval {
+                allowed: false,
+                cost: total_cost,
+            };
+        }
 
         GoapActionEval {
             allowed: true,
-            cost: action.cost + travel_cost,
+            cost: total_cost,
         }
     }
 }
@@ -391,6 +403,26 @@ impl GoapPlan {
 
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty()
+    }
+
+    /// Computes a canonical FNV-1a state digest over all plan steps, costs, and search stats.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = fnv1a_init();
+        h = mix_usize(h, self.steps.len());
+        for step in &self.steps {
+            h = mix_str(h, &step.action_id);
+            h = mix_f32(h, step.cost);
+            match step.target_position {
+                Some(pos) => {
+                    h = mix_u8(h, 1);
+                    h = mix_vec3(h, pos);
+                }
+                None => h = mix_u8(h, 0),
+            }
+        }
+        h = mix_f32(h, self.total_cost);
+        mix_usize(h, self.expanded_nodes)
     }
 }
 
@@ -648,6 +680,9 @@ pub fn plan_goap_astar_with_context(
                 continue;
             };
             let next_g = parent_g + eval.cost;
+            if !next_g.is_finite() {
+                continue;
+            }
             let next_key = next_need.canonical_key();
 
             if best_g
@@ -660,6 +695,10 @@ pub fn plan_goap_astar_with_context(
             let Some(next_h) = compute_h_max(&next_need, current, &min_atom_cost) else {
                 continue;
             };
+            let next_f = next_g + next_h;
+            if !next_h.is_finite() || !next_f.is_finite() {
+                continue;
+            }
 
             best_g.insert(next_key, next_g);
             let child_idx = nodes.len();
@@ -672,7 +711,7 @@ pub fn plan_goap_astar_with_context(
             });
 
             open.push(HeapEntry {
-                f: next_g + next_h,
+                f: next_f,
                 g: next_g,
                 depth: parent_depth + 1,
                 push_seq,

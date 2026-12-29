@@ -15,6 +15,10 @@ mod gaussian_search;
 use crate::eyes::{
     EyeDetectionResult, EyeTargetObservation, EyesAcuityConfig, evaluate_target_visibility,
 };
+use crate::finite_math::{
+    fnv1a_init, mix_f32, mix_u8, mix_u64, mix_usize, mix_vec3, safe_clamp_f32, sanitize_f32,
+    sanitize_unit_vec3, sanitize_vec3,
+};
 use crate::serde_math;
 pub use gaussian_search::{GaussianSearchConfig, SearchHypothesis, SearchWaypoint};
 
@@ -112,7 +116,7 @@ impl SensoryConfig {
                 unit: "meters".to_string(),
                 min: 1.0,
                 max: 200.0,
-                default_value: f64::from(self.sight.range),
+                default_value: f64::from(sanitize_f32(self.sight.range, 20.0)),
             },
             FeelSpecKnob {
                 key: format!("{prefix}.sight.half_fov_radians"),
@@ -120,7 +124,10 @@ impl SensoryConfig {
                 unit: "radians".to_string(),
                 min: 0.05,
                 max: std::f64::consts::PI,
-                default_value: f64::from(self.sight.half_fov_radians),
+                default_value: f64::from(sanitize_f32(
+                    self.sight.half_fov_radians,
+                    std::f32::consts::FRAC_PI_3,
+                )),
             },
             FeelSpecKnob {
                 key: format!("{prefix}.hearing.max_range"),
@@ -128,7 +135,7 @@ impl SensoryConfig {
                 unit: "meters".to_string(),
                 min: 1.0,
                 max: 200.0,
-                default_value: f64::from(self.hearing.max_range),
+                default_value: f64::from(sanitize_f32(self.hearing.max_range, 18.0)),
             },
             FeelSpecKnob {
                 key: format!("{prefix}.memory.decay_per_tick"),
@@ -136,7 +143,7 @@ impl SensoryConfig {
                 unit: "confidence/tick".to_string(),
                 min: 0.0,
                 max: 1.0,
-                default_value: f64::from(self.decay_per_tick),
+                default_value: f64::from(sanitize_f32(self.decay_per_tick, 0.02)),
             },
         ]
     }
@@ -161,6 +168,8 @@ pub struct MemoryRecord {
 pub struct MemoryBank {
     pub records: BTreeMap<EntityId, MemoryRecord>,
 }
+
+const MAX_THREAT_LEVEL: f32 = 1.0e15;
 
 impl MemoryBank {
     pub fn new() -> Self {
@@ -190,15 +199,29 @@ impl MemoryBank {
         accumulate_threat: bool,
         max_memories: usize,
     ) {
-        let clamped_conf = record.confidence.clamp(0.0, 1.0);
+        let clamped_conf = sanitize_f32(record.confidence, 0.0).clamp(0.0, 1.0);
+        let clean_threat = sanitize_f32(record.threat_level, 0.0).clamp(0.0, MAX_THREAT_LEVEL);
+        let clean_pos = sanitize_vec3(record.last_known_position, Vec3::ZERO);
+
         if let Some(existing) = self.records.get_mut(&record.source) {
             existing.last_sense = record.last_sense;
-            existing.last_known_position = record.last_known_position;
-            existing.confidence = existing.confidence.max(clamped_conf);
+            if record.last_known_position.is_finite() {
+                existing.last_known_position = clean_pos;
+            } else if !existing.last_known_position.is_finite() {
+                existing.last_known_position = Vec3::ZERO;
+            }
+            let prev_conf = sanitize_f32(existing.confidence, 0.0).clamp(0.0, 1.0);
+            existing.confidence = prev_conf.max(clamped_conf);
+            let prev_threat = sanitize_f32(existing.threat_level, 0.0).clamp(0.0, MAX_THREAT_LEVEL);
             existing.threat_level = if accumulate_threat {
-                existing.threat_level + record.threat_level
+                let sum = prev_threat + clean_threat;
+                if sum.is_finite() {
+                    sum.clamp(0.0, MAX_THREAT_LEVEL)
+                } else {
+                    MAX_THREAT_LEVEL
+                }
             } else {
-                existing.threat_level.max(record.threat_level)
+                prev_threat.max(clean_threat)
             };
             existing.last_perceived_tick = record.last_perceived_tick;
         } else {
@@ -206,6 +229,8 @@ impl MemoryBank {
                 record.source,
                 MemoryRecord {
                     confidence: clamped_conf,
+                    threat_level: clean_threat,
+                    last_known_position: clean_pos,
                     ..record
                 },
             );
@@ -233,10 +258,11 @@ impl MemoryBank {
 
     /// Decays all memory confidence values and forgets entries below `forget_threshold`.
     pub fn decay_tick(&mut self, decay_per_tick: f32, forget_threshold: f32) {
-        let decay = decay_per_tick.max(0.0);
-        let threshold = forget_threshold.max(0.0);
+        let decay = sanitize_f32(decay_per_tick, 0.0).max(0.0);
+        let threshold = sanitize_f32(forget_threshold, 0.0).max(0.0);
         self.records.retain(|_, rec| {
-            rec.confidence = (rec.confidence - decay).max(0.0);
+            let prev = sanitize_f32(rec.confidence, 0.0).clamp(0.0, 1.0);
+            rec.confidence = (prev - decay).max(0.0);
             rec.confidence >= threshold
         });
     }
@@ -244,9 +270,11 @@ impl MemoryBank {
     /// Returns the highest-threat memory record using deterministic tie-breaking.
     pub fn highest_threat(&self) -> Option<&MemoryRecord> {
         self.records.values().max_by(|a, b| {
-            a.threat_level
-                .total_cmp(&b.threat_level)
-                .then_with(|| a.confidence.total_cmp(&b.confidence))
+            sanitize_f32(a.threat_level, 0.0)
+                .total_cmp(&sanitize_f32(b.threat_level, 0.0))
+                .then_with(|| {
+                    sanitize_f32(a.confidence, 0.0).total_cmp(&sanitize_f32(b.confidence, 0.0))
+                })
                 .then_with(|| b.source.cmp(&a.source))
         })
     }
@@ -254,11 +282,27 @@ impl MemoryBank {
     /// Returns the most confident memory record using deterministic tie-breaking.
     pub fn most_confident(&self) -> Option<&MemoryRecord> {
         self.records.values().max_by(|a, b| {
-            a.confidence
-                .total_cmp(&b.confidence)
+            sanitize_f32(a.confidence, 0.0)
+                .total_cmp(&sanitize_f32(b.confidence, 0.0))
                 .then_with(|| a.last_perceived_tick.cmp(&b.last_perceived_tick))
                 .then_with(|| b.source.cmp(&a.source))
         })
+    }
+
+    /// Computes a canonical FNV-1a state digest over all stored memory records.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = fnv1a_init();
+        h = mix_usize(h, self.records.len());
+        for (&source, rec) in &self.records {
+            h = mix_u64(h, source.0);
+            h = mix_u8(h, rec.last_sense as u8);
+            h = mix_vec3(h, rec.last_known_position);
+            h = mix_f32(h, rec.confidence);
+            h = mix_f32(h, rec.threat_level);
+            h = mix_u64(h, rec.last_perceived_tick);
+        }
+        h
     }
 }
 
@@ -287,26 +331,44 @@ impl SensoryPerception {
     ) -> bool {
         match event.sense {
             SenseKind::Sight => {
-                if event.occluded {
+                if event.occluded
+                    || !observer_pos.is_finite()
+                    || !observer_forward.is_finite()
+                    || !event.position.is_finite()
+                    || !self.config.sight.range.is_finite()
+                    || self.config.sight.range <= 0.0
+                    || !self.config.sight.half_fov_radians.is_finite()
+                    || self.config.sight.half_fov_radians < 0.0
+                {
                     return false;
                 }
+                let range = self.config.sight.range;
                 let to_target = event.position - observer_pos;
                 let dist = to_target.length();
-                if dist > self.config.sight.range {
+                if !dist.is_finite() || dist > range {
                     return false;
                 }
-                if dist > self.config.sight.peripheral_range && dist > 1e-5 {
+                let peripheral = if self.config.sight.peripheral_range.is_finite() {
+                    self.config.sight.peripheral_range.max(0.0)
+                } else {
+                    0.0
+                };
+                if dist > peripheral && dist > 1e-5 {
                     let dir = to_target / dist;
-                    let fwd = observer_forward.normalize_or_zero();
-                    if fwd.length_squared() > 0.0
-                        && fwd.dot(dir) < self.config.sight.half_fov_radians.cos()
-                    {
+                    let fwd = sanitize_unit_vec3(observer_forward, Vec3::ZERO);
+                    let cos_half_fov = self
+                        .config
+                        .sight
+                        .half_fov_radians
+                        .clamp(0.0, std::f32::consts::PI)
+                        .cos();
+                    if fwd.length_squared() > 0.0 && fwd.dot(dir) < cos_half_fov {
                         return false;
                     }
                 }
-                let range = self.config.sight.range.max(1e-5);
-                let dist_factor = (1.0 - dist / range).clamp(0.15, 1.0);
-                let confidence = (dist_factor * event.strength.max(0.1)).clamp(0.0, 1.0);
+                let strength = sanitize_f32(event.strength, 0.0);
+                let dist_factor = safe_clamp_f32(1.0 - dist / range, 0.15, 1.0);
+                let confidence = safe_clamp_f32(dist_factor * strength.max(0.1), 0.0, 1.0);
                 let threat = f32::from(event.priority) + confidence;
                 self.memory.record_stimulus(
                     MemoryRecord {
@@ -323,21 +385,28 @@ impl SensoryPerception {
                 true
             }
             SenseKind::Hearing => {
-                if event.priority < self.config.hearing.min_priority {
+                if event.priority < self.config.hearing.min_priority
+                    || !observer_pos.is_finite()
+                    || !event.position.is_finite()
+                    || !self.config.hearing.max_range.is_finite()
+                    || self.config.hearing.max_range <= 0.0
+                    || !event.strength.is_finite()
+                    || event.strength <= 0.0
+                {
                     return false;
                 }
-                let effective_range = (self.config.hearing.max_range
-                    * event.strength.clamp(0.0, 2.0))
-                .min(self.config.hearing.max_range);
-                if effective_range <= 0.0 {
+                let max_range = self.config.hearing.max_range;
+                let strength = event.strength.clamp(0.0, 2.0);
+                let effective_range = (max_range * strength).min(max_range);
+                if !effective_range.is_finite() || effective_range <= 0.0 {
                     return false;
                 }
                 let dist = (event.position - observer_pos).length();
-                if dist > effective_range {
+                if !dist.is_finite() || dist > effective_range {
                     return false;
                 }
-                let dist_factor = (1.0 - dist / effective_range).clamp(0.1, 1.0);
-                let confidence = (dist_factor * 0.85).clamp(0.0, 1.0);
+                let dist_factor = safe_clamp_f32(1.0 - dist / effective_range, 0.1, 1.0);
+                let confidence = safe_clamp_f32(dist_factor * 0.85, 0.0, 1.0);
                 let threat = f32::from(event.priority) * 1.5 + confidence;
                 self.memory.record_stimulus(
                     MemoryRecord {
@@ -354,12 +423,14 @@ impl SensoryPerception {
                 true
             }
             SenseKind::Damage => {
-                let threat = event.strength.max(1.0) + f32::from(event.priority) * 2.0;
+                let pos = sanitize_vec3(event.position, sanitize_vec3(observer_pos, Vec3::ZERO));
+                let dmg_strength = sanitize_f32(event.strength, 1.0).clamp(1.0, 1.0e12);
+                let threat = dmg_strength + f32::from(event.priority) * 2.0;
                 self.memory.record_stimulus(
                     MemoryRecord {
                         source: event.source,
                         last_sense: SenseKind::Damage,
-                        last_known_position: event.position,
+                        last_known_position: pos,
                         confidence: 1.0,
                         threat_level: threat,
                         last_perceived_tick: current_tick,
@@ -391,13 +462,13 @@ impl SensoryPerception {
     ) -> EyeDetectionResult {
         let result = evaluate_target_visibility(eyes_config, observer_pos, gaze_forward, target);
         if result.detected {
-            let confidence = result.visibility_score.clamp(0.0, 1.0);
+            let confidence = safe_clamp_f32(result.visibility_score, 0.0, 1.0);
             let threat = f32::from(priority) + confidence;
             self.memory.record_stimulus(
                 MemoryRecord {
                     source: result.entity,
                     last_sense: SenseKind::Sight,
-                    last_known_position: result.perceived_position,
+                    last_known_position: sanitize_vec3(result.perceived_position, Vec3::ZERO),
                     confidence,
                     threat_level: threat,
                     last_perceived_tick: current_tick,
@@ -407,5 +478,20 @@ impl SensoryPerception {
             );
         }
         result
+    }
+
+    /// Computes a canonical FNV-1a state digest over sensory configuration and memory bank.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = fnv1a_init();
+        h = mix_f32(h, self.config.sight.range);
+        h = mix_f32(h, self.config.sight.half_fov_radians);
+        h = mix_f32(h, self.config.sight.peripheral_range);
+        h = mix_f32(h, self.config.hearing.max_range);
+        h = mix_u8(h, self.config.hearing.min_priority);
+        h = mix_f32(h, self.config.decay_per_tick);
+        h = mix_f32(h, self.config.forget_threshold);
+        h = mix_usize(h, self.config.max_memories);
+        mix_u64(h, self.memory.state_digest())
     }
 }
