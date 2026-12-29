@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMOK Project Review — #948 Wave 3: Make Frames Cheaper</title>
+  <style>
+    :root {
+      --bg: #0a0b0f;
+      --surface: #12141c;
+      --surface-2: #181b26;
+      --border: #262a3a;
+      --text: #eef0f6;
+      --muted: #98a0b8;
+      --gold: #e5b85b;
+      --gold-dim: rgba(229, 184, 91, 0.14);
+      --cyan: #5ce1e6;
+      --cyan-dim: rgba(92, 225, 230, 0.12);
+      --green: #4ade80;
+      --amber: #f59e0b;
+      --red: #f87171;
+      --radius: 14px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background:
+        radial-gradient(900px 420px at 12% -5%, rgba(229,184,91,0.12), transparent 60%),
+        radial-gradient(760px 400px at 90% 0%, rgba(92,225,230,0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1220px; margin: 0 auto; padding: 36px 24px 80px; }
+
+    .hero {
+      padding: 40px 36px;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      background: linear-gradient(145deg, rgba(24,27,38,0.94), rgba(14,16,23,0.98));
+      box-shadow: 0 24px 70px rgba(0,0,0,0.45);
+      margin-bottom: 28px;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font: 600 12px/1.4 var(--mono);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--gold);
+      background: var(--gold-dim);
+      border: 1px solid rgba(229,184,91,0.35);
+      margin-bottom: 16px;
+    }
+    h1 { margin: 0 0 10px; font-size: clamp(28px, 4.2vw, 44px); letter-spacing: -0.025em; line-height: 1.1; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 16.5px; max-width: 78ch; }
+    .nav {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px;
+      padding-top: 20px; border-top: 1px solid var(--border);
+    }
+    .nav a {
+      padding: 6px 12px; border-radius: 8px; font-size: 13px; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .nav a:hover { border-color: var(--gold); color: var(--gold); text-decoration: none; }
+
+    .kpis {
+      display: grid; gap: 14px;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      margin-bottom: 32px;
+    }
+    .kpi {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 20px;
+    }
+    .kpi .label { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .kpi .val { font-size: 28px; font-weight: 700; margin: 10px 0 4px; letter-spacing: -0.02em; }
+    .kpi .val.gold { color: var(--gold); }
+    .kpi .val.cyan { color: var(--cyan); }
+    .kpi .val.green { color: var(--green); }
+    .kpi .note { font-size: 12.5px; color: var(--muted); }
+
+    section { margin-bottom: 40px; }
+    h2 {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 22px; margin: 0 0 14px; letter-spacing: -0.015em;
+    }
+    h2 .tag {
+      font: 600 11px/1 var(--mono); padding: 4px 8px; border-radius: 6px;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--gold);
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 22px;
+    }
+
+    .wave {
+      display: grid; grid-template-columns: 165px 1fr 95px; gap: 14px; align-items: center;
+      padding: 12px 0; border-bottom: 1px solid rgba(38,42,58,0.65);
+    }
+    .wave:last-child { border-bottom: none; }
+    .wave-name { font: 600 13px/1.3 var(--mono); color: var(--text); }
+    .wave-track {
+      display: flex; gap: 6px; background: var(--surface-2); border-radius: 8px;
+      padding: 6px; min-height: 36px; align-items: center; flex-wrap: wrap;
+    }
+    .lane {
+      flex: 1; min-width: 140px; padding: 6px 10px; border-radius: 6px; font: 600 12px/1.2 var(--mono);
+      background: rgba(92,225,230,0.16); color: var(--cyan);
+      border: 1px solid rgba(92,225,230,0.35); text-align: center;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .lane.spine { background: var(--gold-dim); color: var(--gold); border-color: rgba(229,184,91,0.4); }
+    .wave-meta { font: 500 12px/1 var(--mono); color: var(--muted); text-align: right; }
+
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .btn {
+      cursor: pointer; font: 600 12px/1 var(--mono); padding: 8px 12px;
+      border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--muted);
+    }
+    .btn.active, .btn:hover { color: var(--gold); border-color: var(--gold); background: var(--gold-dim); }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 2px 6px; border-radius: 5px; }
+    .badge {
+      display: inline-block; padding: 3px 8px; border-radius: 999px;
+      font: 700 11px/1 var(--mono); text-transform: uppercase;
+    }
+    .badge.pass { background: rgba(74,222,128,0.14); color: var(--green); border: 1px solid rgba(74,222,128,0.35); }
+    .badge.gold { background: var(--gold-dim); color: var(--gold); border: 1px solid rgba(229,184,91,0.4); }
+    .badge.cyan { background: var(--cyan-dim); color: var(--cyan); border: 1px solid rgba(92,225,230,0.35); }
+
+    .grid-2 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+    .grid-3 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    .highlight { border-left: 3px solid var(--gold); }
+    .highlight.cyan { border-left-color: var(--cyan); }
+    .highlight h3 { margin: 0 0 6px; font-size: 16px; }
+    .highlight p { margin: 0; color: var(--muted); font-size: 13.5px; }
+
+    .gallery { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+    figure {
+      margin: 0; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden; cursor: zoom-in;
+      transition: transform 140ms ease, border-color 140ms ease;
+    }
+    figure:hover { transform: translateY(-2px); border-color: var(--gold); }
+    figure img { width: 100%; height: auto; display: block; background: #07080b; }
+    figcaption { padding: 14px 16px; font-size: 13px; color: var(--muted); }
+    figcaption strong { color: var(--text); display: block; margin-bottom: 3px; }
+
+    .lightbox {
+      position: fixed; inset: 0; background: rgba(5,6,10,0.92);
+      display: none; align-items: center; justify-content: center; flex-direction: column;
+      padding: 24px; z-index: 999; cursor: zoom-out;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 94vw; max-height: 82vh; border-radius: 12px; border: 1px solid var(--border); background: #0b0d14; }
+    .lightbox p { color: var(--muted); margin-top: 12px; font-size: 14px; max-width: 72ch; text-align: center; }
+
+    footer {
+      border-top: 1px solid var(--border); padding-top: 22px; margin-top: 40px;
+      color: var(--muted); font: 500 12.5px/1.5 var(--mono);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+    }
+    @media (max-width: 680px) {
+      .hero { padding: 28px 20px; }
+      .wave { grid-template-columns: 1fr; }
+      .wave-meta { text-align: left; }
+      .gallery { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="eyebrow">AMOK Orchestrator &bull; #948 Wave 3 &bull; 2026-12-29</div>
+      <h1>Make Frames Cheaper: Single-Pass RaysHouse, Coalesced Staging Ring, Direct ECS &amp; Zero-Readback Editor</h1>
+      <p class="subtitle">Five strictly disjoint green-lane slices across <code>foreplay-render</code>, <code>foreplay-sim</code>, <code>foreplay-editor</code>, <code>foreplay-crumple</code>, and <code>foreplay-showcase</code> with <strong>0 PR collisions</strong> and <strong>0 Cargo.toml/Cargo.lock edits</strong>: collapsed RaysHouse from <strong>15&ndash;31</strong> compute passes &amp; <strong>4&ndash;6</strong> submits to <strong>1 pass / 1 submit</strong>, eliminated all workspace <code>1x1x1</code> dispatches (<code>2 &rarr; 0</code>), wired dead <code>FrameUploadArena</code> into a triple-buffered <code>GpuStagingRing</code>, fixed <code>GroundDeformField</code> to O(1) steady-state &amp; <code>16&times;</code> smaller footprint uploads, moved all 4 production <code>foreplay-sim</code> worlds off <code>Schedule::run</code> (up to <strong>1.83&times;</strong>), and eliminated every blocking CPU readback from <code>TesseraVisBufGpuDriven</code> &amp; <code>TesseraVisBuf</code>.</p>
+      <nav class="nav">
+        <a href="#waves">Amdahl Waves</a>
+        <a href="#slices">Slice Matrix</a>
+        <a href="#gaps">Zero-Gap Audit</a>
+        <a href="#beyond">150% Beyond Gaps</a>
+        <a href="#ecosystem">Ecosystem</a>
+        <a href="#gallery">Visual Proof</a>
+        <a href="#parking">Parking Lot</a>
+      </nav>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi"><div class="label">Tests Verified</div><div class="val green">215 / 215</div><div class="note">5 crates, --release --locked, 0 failures</div></div>
+      <div class="kpi"><div class="label">Open P0 / P1 Gaps</div><div class="val green">0 / 0</div><div class="note">7 cracks closed by fresh GAP_AUDITORs</div></div>
+      <div class="kpi"><div class="label">Compute Passes Cut</div><div class="val cyan">31 &rarr; 1</div><div class="note">RaysHouse 1 pass/1 submit (-24 xray sites)</div></div>
+      <div class="kpi"><div class="label">1x1x1 &amp; Readbacks</div><div class="val gold">0 / 0</div><div class="note">Workspace 1x1x1 = 0 &bull; Editor GPU-Driven = 0</div></div>
+      <div class="kpi"><div class="label">Sim TPS Speedup</div><div class="val cyan">1.83&times;</div><div class="note">HyperDemo 1.13M tps &bull; Engine 1.56&times; &bull; Fluid 1.29&times;</div></div>
+    </section>
+
+    <section id="waves">
+      <h2><span class="tag">AMDAHL</span> Execution Waves &amp; Critical Path</h2>
+      <div class="card">
+        <div class="wave">
+          <div class="wave-name">Wave 0 &bull; Scouts</div>
+          <div class="wave-track"><div class="lane spine">Phase 0 EV Portfolio + Collision Radar + 2 Deep Blueprint Scouts + X-Ray Baseline</div></div>
+          <div class="wave-meta">N = 2</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 1 &bull; Blitz</div>
+          <div class="wave-track">
+            <div class="lane">W1: RaysHouse 1-Pass + NRC</div>
+            <div class="lane">W2: StagingRing + Ground + Hair</div>
+            <div class="lane">W3: Sim CachedSystemRunner</div>
+            <div class="lane">W4: Editor Zero-Copy View</div>
+            <div class="lane">W5: Crumple Pools + Show Pool</div>
+          </div>
+          <div class="wave-meta">N = 5 (0 Cargo)</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Gate 1 &bull; Audit</div>
+          <div class="wave-track"><div class="lane spine">Static Zero-History GAP_AUDITOR (1 P0 + 3 P1 + 2 P2) &rarr; All 6 Closed Before Full Build</div></div>
+          <div class="wave-meta">0 waste</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 2 &bull; 150%</div>
+          <div class="wave-track">
+            <div class="lane spine">5-Crate --release Suite (215/215 PASS)</div>
+            <div class="lane">Kintsugi check_change_ticks() Cadence (0.91&times; &rarr; 1.83&times;)</div>
+          </div>
+          <div class="wave-meta">final</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Gate 2 &bull; Final</div>
+          <div class="wave-track"><div class="lane spine">Final Fresh GAP_AUDITOR: SHIP (0 P0 / 0 P1) + SVG Proof + Review</div></div>
+          <div class="wave-meta">SHIP</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="slices">
+      <h2><span class="tag">MATRIX</span> Slices &amp; Verifiers</h2>
+      <div class="filters">
+        <button class="btn active" data-filter="all">All</button>
+        <button class="btn" data-filter="pass">Verified</button>
+        <button class="btn" data-filter="gold">150% Upgrade</button>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <table id="slice-table">
+          <thead>
+            <tr><th>ID</th><th>Slice</th><th>Owned Paths</th><th>Verifier</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            <tr data-status="gold">
+              <td><code>W1</code></td>
+              <td><strong>RaysHouse 1-Pass / 1-Submit Fusion + Race-Free Multi-WG NRC + O(N) <code>sync_scene</code></strong><br /><span style="color:var(--muted)">Collapsed 15&ndash;31 passes &amp; 4&ndash;6 submits to <strong>1 pass / 1 submit</strong> (<code>FusedPassHost</code> preserves <code>RayGpuMarks</code>), gated 3 release error scopes to 1 debug scope, eliminated both workspace <code>1x1x1</code> dispatches with race-free 4&times;16 sharding, and removed <code>sync_scene</code> $O(N^2)$ &amp; per-frame allocs.</span></td>
+              <td><code>rays_house/{pipeline,haar_nrc,sun_nrc,sun_time_bake,causal_matsynth}.rs</code>, <code>{lumen_zero,hybrid_rt_gi,gpu_visbuf_3dgs_sr}.rs</code></td>
+              <td><code>rays_house_pass_fusion</code> (4/4) + <code>haar_nrc</code> (2/2)</td>
+              <td><span class="badge gold">150% PASS</span></td>
+            </tr>
+            <tr data-status="gold">
+              <td><code>W2</code></td>
+              <td><strong><code>GpuStagingRing</code> (<code>FrameUploadArena</code>) + O(1) <code>GroundDeformField</code> + Hair Clone Kill</strong><br /><span style="color:var(--muted)">Coalesced 23 steady-state <code>UnifiedSceneRenderer</code> uploads into 1 triple-buffered flush with same-key eviction; fixed <code>GroundDeformField</code> to O(1) converged recovery (<code>0</code> uploads), <code>&lt;= 32 KiB</code> partial-row footprints (<code>16&times;</code> cut), in-place recenter, and <code>cells()</code>; killed 3 hot <code>persona_hair_gpu</code> Vec clones.</span></td>
+              <td><code>gpu_scratch.rs</code>, <code>unified_pipeline.rs</code>, <code>mst_ground_system.rs</code>, <code>persona_hair_gpu.rs</code></td>
+              <td><code>staging_ring_and_ground</code> (3/3) + <code>mst_ground_system</code> (5/5)</td>
+              <td><span class="badge gold">150% PASS</span></td>
+            </tr>
+            <tr data-status="gold">
+              <td><code>W3+150%</code></td>
+              <td><strong><code>foreplay-sim</code> Production <code>Schedule::run</code> &rarr; <code>CachedSystemRunner</code></strong><br /><span style="color:var(--muted)">Migrated all 4 production worlds (45 runners) with bit-exact 64-bit digests + hoisted <code>check_change_ticks()</code> to 65,536-tick cadence: <strong>HyperDemo 1.83&times;</strong> (1.13M tps), <strong>EngineEcs 1.56&times;</strong> (733k tps), <strong>FluidEcs 1.29&times;</strong> (752k tps), <strong>SimWorld Core 1.23&times;</strong>.</span></td>
+              <td><code>foreplay-sim/src/{fluid_ecs,engine_ecs,lib,hyper_demo}.rs</code>, <code>tests/direct_schedule_parity.rs</code></td>
+              <td><code>cargo test --release -p foreplay-sim</code> (170/170)</td>
+              <td><span class="badge gold">150% PASS</span></td>
+            </tr>
+            <tr data-status="pass">
+              <td><code>W4</code></td>
+              <td><strong>Editor Zero-Copy <code>TesseraVisBufGpuDriven</code> + Frame-0 Zero-Copy + <code>source_intake</code></strong><br /><span style="color:var(--muted)">Eliminated per-frame blocking GPU readbacks on <code>TesseraVisBufGpuDriven</code> &amp; frame-0/resize readbacks on <code>TesseraVisBuf</code> via native <code>egui::TextureId</code> + <code>(Instance, Device)</code> owner guards + <code>main.rs</code> readiness gate + persistent fallback staging + POD TRS <code>sample_glb_clip_world</code>.</span></td>
+              <td><code>foreplay-editor/src/{main,tessera_eframe_host,tessera_gpu_driven_view,tessera_view,tabs/viewport_3d,persona_studio/source_intake}.rs</code></td>
+              <td><code>tessera_eframe_host</code> (2/2) + <code>viewport_3d</code> (5/5) + <code>source_intake</code> (1/1) + <code>--bin</code> check</td>
+              <td><span class="badge pass">PASS</span></td>
+            </tr>
+            <tr data-status="pass">
+              <td><code>W5</code></td>
+              <td><strong><code>foreplay-crumple</code> Dedicated Rayon Pools + <code>show.rs</code> Resize Race Fix</strong><br /><span style="color:var(--muted)">Isolated live crash physics onto bounded <code>live_pool</code> and cooking onto caller-respecting <code>cook_pool</code> with bit-exact <code>to_bits()</code> parity; extracted generic <code>PoolCore&lt;T&gt;</code> in <code>show.rs</code> dropping stale in-flight resize releases.</span></td>
+              <td><code>foreplay-crumple/src/live.rs</code>, <code>tests/live_pool_isolation.rs</code>, <code>foreplay-showcase/src/show.rs</code></td>
+              <td><code>foreplay-crumple</code> (19/19) + <code>foreplay-showcase show::tests</code> (4/4)</td>
+              <td><span class="badge pass">PASS</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="gaps">
+      <h2><span class="tag">AUDIT</span> Zero-Gap Ledger (7 / 7 Closed)</h2>
+      <div class="card" style="overflow-x:auto">
+        <table>
+          <thead><tr><th>ID</th><th>Severity</th><th>Gap Found</th><th>Fix Applied</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr><td><code>G1</code></td><td><span class="badge gold">P0</span></td><td><code>foreplay-editor/src/main.rs</code> capture gate waited on <code>tessera_gpu_driven_view_tex</code> (always <code>None</code> under zero-copy)</td><td>Added <code>gpu_driven_native_present_tex_set</code> + same-device readiness branch + updated <code>zero_copy_verified</code></td><td><span class="badge pass">CLOSED</span></td></tr>
+            <tr><td><code>G2</code></td><td><span class="badge gold">P1</span></td><td>Multi-WG <code>haar_nrc::cs_hash_update</code> had unsynchronized RMW race on coarse cascade hash cells</td><td>Replaced with strictly race-free 4&times;16 cascade/bucket-sharded update matching <code>sun_nrc.rs</code></td><td><span class="badge pass">CLOSED</span></td></tr>
+            <tr><td><code>G3</code></td><td><span class="badge gold">P1</span></td><td><code>GpuStagingRing</code> overflow fallback could be overwritten by an earlier pending staged copy for the same key</td><td>Evicted matching <code>dst_key</code> in <code>pending_copies.retain</code> + added GPU readback regression test</td><td><span class="badge pass">CLOSED</span></td></tr>
+            <tr><td><code>G4</code></td><td><span class="badge gold">P1</span></td><td><code>live_pool_isolates_from_saturated_global_rayon_pool</code> blocked global Rayon inside <code>--lib</code> alongside 19 tests</td><td>Moved to isolated integration binary <code>crates/foreplay-crumple/tests/live_pool_isolation.rs</code></td><td><span class="badge pass">CLOSED</span></td></tr>
+            <tr><td><code>G5</code></td><td><span class="badge cyan">P2</span></td><td>Duplicate <code>stable_instance_id</code> could leak an <code>InstanceId</code> in <code>sync_scene_from_unified</code></td><td>Removed overwritten <code>prev_id != inst_id</code> on <code>scratch_desired_instances.insert</code></td><td><span class="badge pass">CLOSED</span></td></tr>
+            <tr><td><code>G6</code></td><td><span class="badge cyan">P2</span></td><td><code>GroundDeformField::stamp_footprint</code> skipped dirty flag on cells already clamped at <code>-0.35 m</code></td><td>Added <code>touched = true</code> inside <code>r &lt; radius</code> guarding dirty/active/row-band mark</td><td><span class="badge pass">CLOSED</span></td></tr>
+            <tr><td><code>G7</code></td><td><span class="badge gold">P1</span></td><td>Per-tick <code>World::check_change_ticks()</code> kept <code>FluidEcsWorld</code> (<code>0.94&times;</code>) &amp; <code>HyperDemoWorld</code> (<code>0.91&times;</code>) behind <code>Schedule</code></td><td>Hoisted to 65,536-tick cadence (<code>&lt; 0.4%</code> of Bevy threshold) &rarr; <strong>1.29&times; / 1.56&times; / 1.83&times;</strong></td><td><span class="badge pass">CLOSED</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="beyond">
+      <h2><span class="tag">150%</span> Beyond Gaps &mdash; Compounding Engine Multipliers</h2>
+      <div class="grid-2">
+        <div class="card highlight">
+          <h3>Zero-Patch Metal CommandBuffer Collapse</h3>
+          <p>Even without modifying <code>wgpu-core</code>, fusing RaysHouse into a single <code>wgpu::ComputePass</code> + <code>CommandEncoder</code> eliminates up to 60 Metal internal pre-pass &amp; transit command buffers every frame while preserving exact per-stage <code>RayGpuMarks</code> timestamps when enabled.</p>
+        </div>
+        <div class="card highlight cyan">
+          <h3>Dead Fast Paths Unleashed Across 5 Crates</h3>
+          <p><code>FrameUploadArena</code>, <code>CachedSystemRunner</code>, and <code>TesseraGpuDrivenViewState::render_frame_gpu_only</code> were all previously built with 0 production callers. Wave 3 wires every single one into live production loops with bit-exact parity &amp; GPU readback tests.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="ecosystem">
+      <h2><span class="tag">ECOSYSTEM</span> Tool &amp; Crate Integrations</h2>
+      <div class="grid-3">
+        <div class="card">
+          <span class="badge cyan">WIRED</span>
+          <h3 style="margin:10px 0 6px"><code>FrameUploadArena</code></h3>
+          <p style="margin:0;color:var(--muted);font-size:13.5px">Now powers triple-buffered <code>GpuStagingRing</code> inside <code>foreplay-render</code>, coalescing 23 per-frame uploads in <code>UnifiedSceneRenderer</code> into 1 blit.</p>
+        </div>
+        <div class="card">
+          <span class="badge cyan">WIRED</span>
+          <h3 style="margin:10px 0 6px"><code>CachedSystemRunner</code></h3>
+          <p style="margin:0;color:var(--muted);font-size:13.5px">Now drives all 4 production <code>foreplay-sim</code> worlds with bit-exact 64-bit digest parity and <code>1.29&times;&ndash;1.83&times;</code> speedups.</p>
+        </div>
+        <div class="card">
+          <span class="badge cyan">WIRED</span>
+          <h3 style="margin:10px 0 6px"><code>frame_call_xray_v2.py</code></h3>
+          <p style="margin:0;color:var(--muted);font-size:13.5px">Confirms workspace-wide drops: <code>begin_compute_pass -24</code>, <code>queue_submit -4</code>, <code>rayshouse_dispatch_1x1x1 2 &rarr; 0</code>, <code>egui_nodes_clone -2</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="gallery">
+      <h2><span class="tag">PROOF</span> Verified Telemetry &amp; Reduction Charts</h2>
+      <div class="gallery">
+        <figure data-caption="Normalized per-frame GPU overhead reductions verified live via frame_call_xray_v2.py and --release GPU tests on Apple M5 Metal UMA.">
+          <img src="./assets/xray_and_gpu_collapse.svg" alt="Wave 3 Per-Frame GPU Overhead Collapse" />
+          <figcaption><strong>Per-Frame GPU Overhead Collapse</strong>RaysHouse 15&ndash;31 &rarr; 1 pass &amp; 4&ndash;6 &rarr; 1 submit, 23 &rarr; 1 staging flush, GroundDeformField 512 &rarr; &le;32 KiB (0 steady), Editor readbacks &rarr; 0, 1x1x1 &rarr; 0.</figcaption>
+        </figure>
+        <figure data-caption="10,000-tick --release throughput comparison of Direct CachedSystemRunner vs bevy_ecs::Schedule across all 4 production foreplay-sim worlds + 215/215 5-crate test scorecard.">
+          <img src="./assets/sim_tps_and_verification.svg" alt="foreplay-sim Throughput and 215/215 Verification Scorecard" />
+          <figcaption><strong>Direct ECS Throughput &amp; 215/215 Scorecard</strong>HyperDemo 1.83&times; (1.13M tps), EngineEcs 1.56&times;, FluidEcs 1.29&times;, SimWorld Core 1.23&times;, bit-exact digests, and SHIP (0 P0 / 0 P1).</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="parking">
+      <h2><span class="tag">HONEST</span> Parking Lot &amp; Residual Risks</h2>
+      <div class="card">
+        <ul style="margin:0;padding-left:18px;color:var(--muted)">
+          <li><strong>Two stale prose strings (P2):</strong> <code>haar_nrc.rs:521-522</code> doc comment &amp; <code>main.rs:773</code> <code>zero_copy.basis</code> string still describe pre-Wave-3 behavior (live code &amp; tests verified accurate).</li>
+          <li><strong>Targeted edge unit tests (P2):</strong> Dedicated assertions for duplicate <code>stable_instance_id</code> eviction and clamped <code>-0.35 m</code> footprint stamping queued for next touch.</li>
+          <li><strong>Wave 4 follow-up:</strong> Thread <code>UnifiedSceneRenderer</code>&rsquo;s <code>FrameEncoder</code> + <code>GpuStagingRing</code> into <code>RayPipeline</code> and wire <code>foreplay-showcase/src/render.rs</code> to <code>GroundDeformField::cells()</code> once <code>PR #1215</code> merges.</li>
+          <li><strong>Hardware caveat:</strong> GPU tests ran on Apple M5 Metal UMA; x17 RTX 3070 / Vulkan timing baselines wait on <code>#958</code>.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer>
+      <span>Generated by <strong>AMOK Orchestrator</strong> &bull; Offline self-contained HTML</span>
+      <span>Run: <code>docs/amok/xray-948-wave3/review.html</code></span>
+    </footer>
+  </div>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true">
+    <img id="lb-img" alt="" />
+    <p id="lb-cap"></p>
+  </div>
+
+  <script>
+    const buttons = document.querySelectorAll('.btn[data-filter]');
+    const rows = document.querySelectorAll('#slice-table tbody tr');
+    buttons.forEach(btn => btn.addEventListener('click', () => {
+      buttons.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const f = btn.dataset.filter;
+      rows.forEach(r => { r.style.display = (f === 'all' || r.dataset.status === f) ? '' : 'none'; });
+    }));
+
+    const lb = document.getElementById('lightbox');
+    const lbImg = document.getElementById('lb-img');
+    const lbCap = document.getElementById('lb-cap');
+    document.querySelectorAll('.gallery figure').forEach(fig => {
+      fig.addEventListener('click', () => {
+        const img = fig.querySelector('img');
+        lbImg.src = img.src;
+        lbImg.alt = img.alt;
+        lbCap.textContent = fig.dataset.caption || img.alt;
+        lb.classList.add('open');
+      });
+    });
+    lb.addEventListener('click', () => lb.classList.remove('open'));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('open'); });
+  </script>
+</body>
+</html>

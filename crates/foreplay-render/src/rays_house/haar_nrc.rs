@@ -27,6 +27,7 @@ use crate::arbor_nanite_gpu::{
 use crate::gen2_moonshots::{
     HolographicCascadeConfig, PenumbraHologramResult, PenumbraHologramSolver, SdfOccluderEmitter,
 };
+use crate::gpu_scratch::{ComputeBinding, create_compute_bgl};
 use crate::neural_wavelet_gi::{ShL1Probe, SparseWaveletGiVolume, WaveletShCoeff16, eval_haar_1d};
 
 /// MLP layer dimensions (`16 -> 32 -> 32 -> 3`).
@@ -507,6 +508,445 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
         let ema1 = mix(old_ema.y, s1, ema_a);
         weights_ema_fp16[widx] = pack2x16float(vec2<f32>(ema0, ema1));
     }
+}
+"#;
+
+/// Multi-workgroup, register-resident `Haar-NRC` `16 -> 32 -> 32 -> 3` FP16 Micro-MLP WGSL
+/// online training compute module (3 entry points sharing 1 bind group layout, `5` storage buffers
+/// `<= 8`, `13,596 B <= 16,384 B` SRAM, **zero** dynamic local arrays):
+/// 1. `cs_grad_accum`: dispatched across `sample_count.div_ceil(64)` workgroups; reads frozen
+///    pre-frame `hash_cells` (zero target leak), runs vec4-unrolled forward + backprop in
+///    registers (`Vec16` / `Vec32` structs + 2 `u32` LeakyReLU masks), reduces inside
+///    `wg_grad_q16`, and flushes once per parameter per workgroup to `global_grad_q16`.
+/// 2. `cs_hash_update`: dispatched across `sample_count.div_ceil(64)` workgroups after
+///    `cs_grad_accum`; deposits targets into 4-level spatial `hash_cells`.
+/// 3. `cs_sgd_pack`: dispatched across `NRC_PACKED_FP16_WORDS.div_ceil(64)` workgroups (`14` WGs);
+///    consumes & atomically resets `global_grad_q16` via `atomicExchange(..., 0)`, updates
+///    `weights_sgd_fp16` and `weights_ema_fp16` in parallel.
+pub const WGSL_HAAR_NRC_TRAIN_PARALLEL_COMPUTE: &str = r#"
+struct HaarNrcUniforms {
+    counts: vec4<u32>,
+    train_params: vec4<f32>,
+    wavelet_min_nx: vec4<f32>,
+    wavelet_inv_ext: vec4<f32>,
+};
+
+struct NrcTrainingSample {
+    pos_weight: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    target_radiance: vec4<f32>,
+};
+
+struct ShRadianceCellGpu {
+    sh_dc_rgb_age: vec4<f32>,
+    sh_l1_x_y_z_lum: vec4<f32>,
+};
+
+struct Vec16 {
+    v0: vec4<f32>,
+    v1: vec4<f32>,
+    v2: vec4<f32>,
+    v3: vec4<f32>,
+};
+
+struct Vec32 {
+    v0: vec4<f32>,
+    v1: vec4<f32>,
+    v2: vec4<f32>,
+    v3: vec4<f32>,
+    v4: vec4<f32>,
+    v5: vec4<f32>,
+    v6: vec4<f32>,
+    v7: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: HaarNrcUniforms;
+@group(0) @binding(1) var<storage, read> samples: array<NrcTrainingSample>;
+@group(0) @binding(2) var<storage, read_write> hash_cells: array<ShRadianceCellGpu>;
+@group(0) @binding(3) var<storage, read_write> weights_sgd_fp16: array<u32>;
+@group(0) @binding(4) var<storage, read_write> weights_ema_fp16: array<u32>;
+@group(0) @binding(5) var<storage, read_write> global_grad_q16: array<atomic<i32>>;
+
+// 425 * 16 B (6,800 B) + 1699 * 4 B (6,796 B) = 13,596 B <= 16,384 B workgroup SRAM limit
+var<workgroup> wg_w4: array<vec4<f32>, 425>;
+var<workgroup> wg_grad_q16: array<atomic<i32>, 1699>;
+
+const W1_OFF: u32 = 0u;
+const B1_OFF: u32 = 512u;
+const W2_OFF: u32 = 544u;
+const B2_OFF: u32 = 1568u;
+const W3_OFF: u32 = 1600u;
+const B3_OFF: u32 = 1696u;
+const W1_V4: u32 = 0u;
+const B1_V4: u32 = 128u;
+const W2_V4: u32 = 136u;
+const B2_V4: u32 = 392u;
+const W3_V4: u32 = 400u;
+const B3_V4: u32 = 424u;
+const TOTAL_PARAMS: u32 = 1699u;
+const TOTAL_WORDS: u32 = 850u;
+const LEAKY: f32 = 0.05;
+
+fn hash_cell_idx(pos: vec3<f32>, cell_size: f32, lvl: u32, cap: u32) -> u32 {
+    let ix = bitcast<u32>(i32(floor(pos.x / cell_size)));
+    let iy = bitcast<u32>(i32(floor(pos.y / cell_size)));
+    let iz = bitcast<u32>(i32(floor(pos.z / cell_size)));
+    var h = ix * 73856093u ^ iy * 19349663u ^ iz * 83492791u;
+    h = h ^ (h >> 16u);
+    h = h * 0x7feb352du;
+    h = h ^ (h >> 15u);
+    return lvl * cap + (h & (cap - 1u));
+}
+
+fn grad_to_q16(val: f32) -> i32 {
+    return i32(clamp(val * 4096.0, -65536.0, 65536.0));
+}
+
+fn add_grad1(idx: u32, g: f32) {
+    let q = grad_to_q16(g);
+    if (q != 0) {
+        atomicAdd(&wg_grad_q16[idx], q);
+    }
+}
+
+fn add_grad4(base: u32, g: vec4<f32>) {
+    add_grad1(base, g.x);
+    add_grad1(base + 1u, g.y);
+    add_grad1(base + 2u, g.z);
+    add_grad1(base + 3u, g.w);
+}
+
+fn add_grad16(base: u32, scale: f32, a: Vec16) {
+    add_grad4(base, a.v0 * scale);
+    add_grad4(base + 4u, a.v1 * scale);
+    add_grad4(base + 8u, a.v2 * scale);
+    add_grad4(base + 12u, a.v3 * scale);
+}
+
+fn add_grad32(base: u32, scale: f32, a: Vec32) {
+    add_grad4(base, a.v0 * scale);
+    add_grad4(base + 4u, a.v1 * scale);
+    add_grad4(base + 8u, a.v2 * scale);
+    add_grad4(base + 12u, a.v3 * scale);
+    add_grad4(base + 16u, a.v4 * scale);
+    add_grad4(base + 20u, a.v5 * scale);
+    add_grad4(base + 24u, a.v6 * scale);
+    add_grad4(base + 28u, a.v7 * scale);
+}
+
+fn zero32() -> Vec32 {
+    let z = vec4<f32>(0.0);
+    return Vec32(z, z, z, z, z, z, z, z);
+}
+
+fn dot16(a: Vec16, w4_base: u32) -> f32 {
+    return dot(a.v0, wg_w4[w4_base])
+        + dot(a.v1, wg_w4[w4_base + 1u])
+        + dot(a.v2, wg_w4[w4_base + 2u])
+        + dot(a.v3, wg_w4[w4_base + 3u]);
+}
+
+fn dot32(a: Vec32, w4_base: u32) -> f32 {
+    return dot(a.v0, wg_w4[w4_base])
+        + dot(a.v1, wg_w4[w4_base + 1u])
+        + dot(a.v2, wg_w4[w4_base + 2u])
+        + dot(a.v3, wg_w4[w4_base + 3u])
+        + dot(a.v4, wg_w4[w4_base + 4u])
+        + dot(a.v5, wg_w4[w4_base + 5u])
+        + dot(a.v6, wg_w4[w4_base + 6u])
+        + dot(a.v7, wg_w4[w4_base + 7u]);
+}
+
+fn fma32_w(acc: Vec32, scale: f32, w4_base: u32) -> Vec32 {
+    return Vec32(
+        acc.v0 + scale * wg_w4[w4_base],
+        acc.v1 + scale * wg_w4[w4_base + 1u],
+        acc.v2 + scale * wg_w4[w4_base + 2u],
+        acc.v3 + scale * wg_w4[w4_base + 3u],
+        acc.v4 + scale * wg_w4[w4_base + 4u],
+        acc.v5 + scale * wg_w4[w4_base + 5u],
+        acc.v6 + scale * wg_w4[w4_base + 6u],
+        acc.v7 + scale * wg_w4[w4_base + 7u],
+    );
+}
+
+fn eval_l1_group4(x: Vec16, g: u32, mask_bits: ptr<function, u32>) -> vec4<f32> {
+    let b = wg_w4[B1_V4 + g];
+    let j0 = g * 4u;
+    let r0 = W1_V4 + j0 * 4u;
+    let z0 = b.x + dot16(x, r0);
+    let z1 = b.y + dot16(x, r0 + 4u);
+    let z2 = b.z + dot16(x, r0 + 8u);
+    let z3 = b.w + dot16(x, r0 + 12u);
+    var bits = *mask_bits;
+    bits = bits | select(0u, 1u << j0, z0 >= 0.0);
+    bits = bits | select(0u, 1u << (j0 + 1u), z1 >= 0.0);
+    bits = bits | select(0u, 1u << (j0 + 2u), z2 >= 0.0);
+    bits = bits | select(0u, 1u << (j0 + 3u), z3 >= 0.0);
+    *mask_bits = bits;
+    return vec4<f32>(
+        select(z0 * LEAKY, z0, z0 >= 0.0),
+        select(z1 * LEAKY, z1, z1 >= 0.0),
+        select(z2 * LEAKY, z2, z2 >= 0.0),
+        select(z3 * LEAKY, z3, z3 >= 0.0),
+    );
+}
+
+fn eval_l2_group4(h1: Vec32, g: u32, mask_bits: ptr<function, u32>) -> vec4<f32> {
+    let b = wg_w4[B2_V4 + g];
+    let j0 = g * 4u;
+    let r0 = W2_V4 + j0 * 8u;
+    let z0 = b.x + dot32(h1, r0);
+    let z1 = b.y + dot32(h1, r0 + 8u);
+    let z2 = b.z + dot32(h1, r0 + 16u);
+    let z3 = b.w + dot32(h1, r0 + 24u);
+    var bits = *mask_bits;
+    bits = bits | select(0u, 1u << j0, z0 >= 0.0);
+    bits = bits | select(0u, 1u << (j0 + 1u), z1 >= 0.0);
+    bits = bits | select(0u, 1u << (j0 + 2u), z2 >= 0.0);
+    bits = bits | select(0u, 1u << (j0 + 3u), z3 >= 0.0);
+    *mask_bits = bits;
+    return vec4<f32>(
+        select(z0 * LEAKY, z0, z0 >= 0.0),
+        select(z1 * LEAKY, z1, z1 >= 0.0),
+        select(z2 * LEAKY, z2, z2 >= 0.0),
+        select(z3 * LEAKY, z3, z3 >= 0.0),
+    );
+}
+
+fn backprop_l2_group4(g: u32, dh2_v: vec4<f32>, m2_bits: u32, h1: Vec32, dh1_in: Vec32) -> Vec32 {
+    let j0 = g * 4u;
+    let dz0 = dh2_v.x * select(LEAKY, 1.0, (m2_bits & (1u << j0)) != 0u);
+    let dz1 = dh2_v.y * select(LEAKY, 1.0, (m2_bits & (1u << (j0 + 1u))) != 0u);
+    let dz2 = dh2_v.z * select(LEAKY, 1.0, (m2_bits & (1u << (j0 + 2u))) != 0u);
+    let dz3 = dh2_v.w * select(LEAKY, 1.0, (m2_bits & (1u << (j0 + 3u))) != 0u);
+    add_grad4(B2_OFF + j0, vec4<f32>(dz0, dz1, dz2, dz3));
+    let w_base = W2_OFF + j0 * 32u;
+    add_grad32(w_base, dz0, h1);
+    add_grad32(w_base + 32u, dz1, h1);
+    add_grad32(w_base + 64u, dz2, h1);
+    add_grad32(w_base + 96u, dz3, h1);
+    let v_base = W2_V4 + j0 * 8u;
+    var dh1 = fma32_w(dh1_in, dz0, v_base);
+    dh1 = fma32_w(dh1, dz1, v_base + 8u);
+    dh1 = fma32_w(dh1, dz2, v_base + 16u);
+    dh1 = fma32_w(dh1, dz3, v_base + 24u);
+    return dh1;
+}
+
+fn backprop_l1_group4(g: u32, dh1_v: vec4<f32>, m1_bits: u32, x: Vec16) {
+    let j0 = g * 4u;
+    let dz0 = dh1_v.x * select(LEAKY, 1.0, (m1_bits & (1u << j0)) != 0u);
+    let dz1 = dh1_v.y * select(LEAKY, 1.0, (m1_bits & (1u << (j0 + 1u))) != 0u);
+    let dz2 = dh1_v.z * select(LEAKY, 1.0, (m1_bits & (1u << (j0 + 2u))) != 0u);
+    let dz3 = dh1_v.w * select(LEAKY, 1.0, (m1_bits & (1u << (j0 + 3u))) != 0u);
+    add_grad4(B1_OFF + j0, vec4<f32>(dz0, dz1, dz2, dz3));
+    let w_base = W1_OFF + j0 * 16u;
+    add_grad16(w_base, dz0, x);
+    add_grad16(w_base + 16u, dz1, x);
+    add_grad16(w_base + 32u, dz2, x);
+    add_grad16(w_base + 48u, dz3, x);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_grad_accum(
+    @builtin(workgroup_id) wg_id: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    let tid = lid.x;
+    let last_word = arrayLength(&weights_sgd_fp16) - 1u;
+    for (var v: u32 = tid; v < 425u; v = v + 64u) {
+        let lo = unpack2x16float(weights_sgd_fp16[min(v * 2u, last_word)]);
+        let hi = unpack2x16float(weights_sgd_fp16[min(v * 2u + 1u, last_word)]);
+        wg_w4[v] = vec4<f32>(lo, hi);
+    }
+    for (var i: u32 = tid; i < TOTAL_PARAMS; i = i + 64u) {
+        atomicStore(&wg_grad_q16[i], 0);
+    }
+    workgroupBarrier();
+
+    let s = wg_id.x * 64u + tid;
+    if (s < u.counts.x) {
+        let samp = samples[s];
+        if (samp.pos_weight.w > 0.0) {
+            let cap = max(u.counts.y, 64u);
+            let p = samp.pos_weight.xyz;
+            let c0 = hash_cells[hash_cell_idx(p, 0.25, 0u, cap)].sh_dc_rgb_age.xyz;
+            let c1 = hash_cells[hash_cell_idx(p, 0.75, 1u, cap)].sh_dc_rgb_age.xyz;
+            let c2 = hash_cells[hash_cell_idx(p, 2.25, 2u, cap)].sh_dc_rgb_age.xyz;
+            let c3 = hash_cells[hash_cell_idx(p, 6.75, 3u, cap)].sh_dc_rgb_age.xyz;
+            let n_raw = samp.normal_roughness.xyz;
+            let n_l2 = dot(n_raw, n_raw);
+            let nn = select(vec3<f32>(0.0, 1.0, 0.0), n_raw * inverseSqrt(n_l2), n_l2 > 1e-12);
+            let rough = clamp(samp.normal_roughness.w, 0.02, 1.0);
+            let x = Vec16(
+                vec4<f32>(c0.x, c0.y, c0.z, c1.x),
+                vec4<f32>(c1.y, c1.z, c2.x, c2.y),
+                vec4<f32>(c2.z, c3.x, c3.y, c3.z),
+                vec4<f32>(nn.x, nn.y, nn.z, rough),
+            );
+
+            // Forward Layer 1 (16 -> 32)
+            var m1_bits: u32 = 0u;
+            let h1 = Vec32(
+                eval_l1_group4(x, 0u, &m1_bits),
+                eval_l1_group4(x, 1u, &m1_bits),
+                eval_l1_group4(x, 2u, &m1_bits),
+                eval_l1_group4(x, 3u, &m1_bits),
+                eval_l1_group4(x, 4u, &m1_bits),
+                eval_l1_group4(x, 5u, &m1_bits),
+                eval_l1_group4(x, 6u, &m1_bits),
+                eval_l1_group4(x, 7u, &m1_bits),
+            );
+
+            // Forward Layer 2 (32 -> 32)
+            var m2_bits: u32 = 0u;
+            let h2 = Vec32(
+                eval_l2_group4(h1, 0u, &m2_bits),
+                eval_l2_group4(h1, 1u, &m2_bits),
+                eval_l2_group4(h1, 2u, &m2_bits),
+                eval_l2_group4(h1, 3u, &m2_bits),
+                eval_l2_group4(h1, 4u, &m2_bits),
+                eval_l2_group4(h1, 5u, &m2_bits),
+                eval_l2_group4(h1, 6u, &m2_bits),
+                eval_l2_group4(h1, 7u, &m2_bits),
+            );
+
+            // Forward Layer 3 (32 -> 3)
+            let b3 = wg_w4[B3_V4];
+            let z3 = vec3<f32>(
+                b3.x + dot32(h2, W3_V4),
+                b3.y + dot32(h2, W3_V4 + 8u),
+                b3.z + dot32(h2, W3_V4 + 16u),
+            );
+            let out_y = max(z3, vec3<f32>(0.0));
+
+            let tgt = clamp(samp.target_radiance.xyz, vec3<f32>(0.0), vec3<f32>(32.0));
+            let denom = max(dot(out_y, out_y), 0.0) + 0.05;
+            let d_out = clamp((out_y - tgt) * (2.0 / denom), vec3<f32>(-2.5), vec3<f32>(2.5));
+
+            // Backprop Layer 3
+            let dk0 = d_out.x * select(LEAKY, 1.0, z3.x >= 0.0);
+            let dk1 = d_out.y * select(LEAKY, 1.0, z3.y >= 0.0);
+            let dk2 = d_out.z * select(LEAKY, 1.0, z3.z >= 0.0);
+            add_grad1(B3_OFF, dk0);
+            add_grad1(B3_OFF + 1u, dk1);
+            add_grad1(B3_OFF + 2u, dk2);
+            add_grad32(W3_OFF, dk0, h2);
+            add_grad32(W3_OFF + 32u, dk1, h2);
+            add_grad32(W3_OFF + 64u, dk2, h2);
+
+            var dh2 = zero32();
+            dh2 = fma32_w(dh2, dk0, W3_V4);
+            dh2 = fma32_w(dh2, dk1, W3_V4 + 8u);
+            dh2 = fma32_w(dh2, dk2, W3_V4 + 16u);
+
+            // Backprop Layer 2
+            var dh1 = zero32();
+            dh1 = backprop_l2_group4(0u, dh2.v0, m2_bits, h1, dh1);
+            dh1 = backprop_l2_group4(1u, dh2.v1, m2_bits, h1, dh1);
+            dh1 = backprop_l2_group4(2u, dh2.v2, m2_bits, h1, dh1);
+            dh1 = backprop_l2_group4(3u, dh2.v3, m2_bits, h1, dh1);
+            dh1 = backprop_l2_group4(4u, dh2.v4, m2_bits, h1, dh1);
+            dh1 = backprop_l2_group4(5u, dh2.v5, m2_bits, h1, dh1);
+            dh1 = backprop_l2_group4(6u, dh2.v6, m2_bits, h1, dh1);
+            dh1 = backprop_l2_group4(7u, dh2.v7, m2_bits, h1, dh1);
+
+            // Backprop Layer 1
+            backprop_l1_group4(0u, dh1.v0, m1_bits, x);
+            backprop_l1_group4(1u, dh1.v1, m1_bits, x);
+            backprop_l1_group4(2u, dh1.v2, m1_bits, x);
+            backprop_l1_group4(3u, dh1.v3, m1_bits, x);
+            backprop_l1_group4(4u, dh1.v4, m1_bits, x);
+            backprop_l1_group4(5u, dh1.v5, m1_bits, x);
+            backprop_l1_group4(6u, dh1.v6, m1_bits, x);
+            backprop_l1_group4(7u, dh1.v7, m1_bits, x);
+        }
+    }
+    workgroupBarrier();
+
+    // Flush workgroup-reduced fixed-point gradients once per parameter into global storage.
+    for (var i: u32 = tid; i < TOTAL_PARAMS; i = i + 64u) {
+        let q = atomicLoad(&wg_grad_q16[i]);
+        if (q != 0) {
+            atomicAdd(&global_grad_q16[i], q);
+        }
+    }
+}
+
+@compute @workgroup_size(16, 1, 1)
+fn cs_hash_update(
+    @builtin(workgroup_id) wg_id: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    // Race-free 4x16 cascade/bucket-sharded hash EMA update:
+    // each workgroup owns one cascade level (0..4) and each lane owns buckets where (c & 15u) == shard,
+    // iterating samples in ascending order for deterministic, zero-race EMA updates.
+    let lvl = wg_id.x;
+    if (lvl >= 4u) {
+        return;
+    }
+    let shard = lid.x;
+    let sample_count = u.counts.x;
+    let cap = max(u.counts.y, 64u);
+    let ema_a = clamp(u.train_params.y, 0.01, 0.5);
+    var res = 0.25;
+    if (lvl == 1u) {
+        res = 0.75;
+    } else if (lvl == 2u) {
+        res = 2.25;
+    } else if (lvl == 3u) {
+        res = 6.75;
+    }
+    for (var s: u32 = 0u; s < sample_count; s = s + 1u) {
+        let samp = samples[s];
+        if (samp.pos_weight.w <= 0.0) {
+            continue;
+        }
+        let p = samp.pos_weight.xyz;
+        let c = hash_cell_idx(p, res, lvl, cap);
+        if ((c & 15u) != shard) {
+            continue;
+        }
+        let tgt = clamp(samp.target_radiance.xyz, vec3<f32>(0.0), vec3<f32>(32.0));
+        let prev = hash_cells[c].sh_dc_rgb_age;
+        hash_cells[c].sh_dc_rgb_age = vec4<f32>(mix(prev.xyz, tgt, ema_a), min(prev.w + 1.0, 64.0));
+    }
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_sgd_pack(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let widx = gid.x;
+    if (widx >= TOTAL_WORDS) {
+        return;
+    }
+    let sample_count = u.counts.x;
+    if (sample_count == 0u) {
+        return;
+    }
+    let lr = u.train_params.x / max(f32(sample_count), 1.0);
+    let ema_a = clamp(u.train_params.y, 0.01, 0.5);
+    let reg = u.train_params.w;
+
+    let i0 = widx * 2u;
+    let i1 = i0 + 1u;
+    let old_sgd = unpack2x16float(weights_sgd_fp16[widx]);
+
+    let g0 = f32(atomicExchange(&global_grad_q16[i0], 0)) / 4096.0;
+    let s0 = clamp(old_sgd.x - lr * (g0 + reg * old_sgd.x), -6.0, 6.0);
+
+    var s1 = 0.0;
+    if (i1 < TOTAL_PARAMS) {
+        let g1 = f32(atomicExchange(&global_grad_q16[i1], 0)) / 4096.0;
+        s1 = clamp(old_sgd.y - lr * (g1 + reg * old_sgd.y), -6.0, 6.0);
+    }
+
+    weights_sgd_fp16[widx] = pack2x16float(vec2<f32>(s0, s1));
+
+    let old_ema = unpack2x16float(weights_ema_fp16[widx]);
+    let ema0 = mix(old_ema.x, s0, ema_a);
+    let ema1 = mix(old_ema.y, s1, ema_a);
+    weights_ema_fp16[widx] = pack2x16float(vec2<f32>(ema0, ema1));
 }
 "#;
 
@@ -1139,21 +1579,50 @@ impl HaarNrcEngine {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         });
 
+        let grad_init = vec![0_i32; NRC_TOTAL_PARAMS];
+        let grad_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nrc_global_grad_q16"),
+            contents: bytemuck::cast_slice(&grad_init),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+
+        let bgl = create_compute_bgl(
+            device,
+            "nrc_train_parallel_bgl",
+            &[
+                ComputeBinding::Uniform,
+                ComputeBinding::StorageRo,
+                ComputeBinding::StorageRw,
+                ComputeBinding::StorageRw,
+                ComputeBinding::StorageRw,
+                ComputeBinding::StorageRw,
+            ],
+        );
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nrc_train_parallel_pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("nrc_train_mod"),
-            source: wgpu::ShaderSource::Wgsl(WGSL_HAAR_NRC_TRAIN_COMPUTE.into()),
+            label: Some("nrc_train_parallel_mod"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_HAAR_NRC_TRAIN_PARALLEL_COMPUTE.into()),
         });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("nrc_train_pipe"),
-            layout: None,
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let make_p = |label: &str, entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pl),
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let grad_pipe = make_p("nrc_train_grad_pipe", "cs_grad_accum");
+        let hash_pipe = make_p("nrc_train_hash_pipe", "cs_hash_update");
+        let sgd_pipe = make_p("nrc_train_sgd_pipe", "cs_sgd_pack");
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("bg_nrc_train"),
-            layout: &pipeline.get_bind_group_layout(0),
+            label: Some("bg_nrc_train_parallel"),
+            layout: &bgl,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -1174,6 +1643,10 @@ impl HaarNrcEngine {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: ema_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: grad_buf.as_entire_binding(),
                 },
             ],
         });
@@ -1199,6 +1672,8 @@ impl HaarNrcEngine {
             mapped_at_creation: false,
         });
 
+        let samp_wg = (samples.len() as u32).div_ceil(64).max(1);
+        let pack_wg = (NRC_PACKED_FP16_WORDS as u32).div_ceil(64);
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("nrc_train_enc"),
         });
@@ -1207,9 +1682,17 @@ impl HaarNrcEngine {
                 label: Some("nrc_train_pass"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&pipeline);
+            pass.set_pipeline(&grad_pipe);
             pass.set_bind_group(0, &bg, &[]);
-            pass.dispatch_workgroups(1, 1, 1);
+            pass.dispatch_workgroups(samp_wg, 1, 1);
+
+            pass.set_pipeline(&hash_pipe);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(4, 1, 1);
+
+            pass.set_pipeline(&sgd_pipe);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(pack_wg, 1, 1);
         }
         enc.copy_buffer_to_buffer(&cell_buf, 0, &stg_cell, 0, cell_bytes);
         enc.copy_buffer_to_buffer(&sgd_buf, 0, &stg_sgd, 0, w_bytes);
@@ -1596,6 +2079,12 @@ mod tests {
         Validator::new(ValidationFlags::all(), Capabilities::all())
             .validate(&module)
             .expect("WGSL_HAAR_NRC_TRAIN_COMPUTE must pass strict naga validation");
+
+        let par_module = wgpu::naga::front::wgsl::parse_str(WGSL_HAAR_NRC_TRAIN_PARALLEL_COMPUTE)
+            .expect("WGSL_HAAR_NRC_TRAIN_PARALLEL_COMPUTE must parse");
+        Validator::new(ValidationFlags::all(), Capabilities::all())
+            .validate(&par_module)
+            .expect("WGSL_HAAR_NRC_TRAIN_PARALLEL_COMPUTE must pass strict naga validation");
 
         let backprop_pos = WGSL_HAAR_NRC_TRAIN_COMPUTE
             .find("// Backprop Layer 1")

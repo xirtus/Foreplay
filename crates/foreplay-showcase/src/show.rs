@@ -15,18 +15,54 @@ use std::time::{Duration, Instant};
 /// Maximum number of `MAP_READ` readback buffers kept in [`ReadbackPool`].
 const READBACK_POOL_MAX: usize = 4;
 
-struct PooledReadback {
+struct PooledEntry<T> {
     w: u32,
     h: u32,
     bpr: u32,
-    buf: wgpu::Buffer,
+    item: T,
+}
+
+struct PoolCore<T> {
+    active: Option<(u32, u32, u32)>,
+    bufs: Vec<PooledEntry<T>>,
+}
+
+impl<T> Default for PoolCore<T> {
+    fn default() -> Self {
+        Self { active: None, bufs: Vec::new() }
+    }
+}
+
+impl<T> PoolCore<T> {
+    fn acquire(&mut self, w: u32, h: u32, bpr: u32) -> Option<T> {
+        let spec = (w, h, bpr);
+        self.active = Some(spec);
+        self.bufs.retain(|e| (e.w, e.h, e.bpr) == spec);
+        self.bufs.pop().map(|e| e.item)
+    }
+
+    fn release(&mut self, w: u32, h: u32, bpr: u32, item: T) {
+        let spec = (w, h, bpr);
+        if self.active.is_some_and(|cur| cur != spec) {
+            return;
+        }
+        self.bufs.retain(|e| (e.w, e.h, e.bpr) == spec);
+        if self.bufs.len() < READBACK_POOL_MAX {
+            self.bufs.push(PooledEntry { w, h, bpr, item });
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.bufs.len()
+    }
 }
 
 /// Reusable pool of `MAP_READ | COPY_DST` readback buffers keyed by `(w, h, bpr)`.
 /// Stale-sized entries are dropped on resize so old multi-MB buffers do not linger.
 #[derive(Clone, Default)]
 pub(crate) struct ReadbackPool {
-    inner: Arc<Mutex<Vec<PooledReadback>>>,
+    inner: Arc<Mutex<PoolCore<wgpu::Buffer>>>,
 }
 
 impl ReadbackPool {
@@ -37,19 +73,13 @@ impl ReadbackPool {
     /// Pop a matching `(w, h, bpr)` buffer if available, dropping stale-sized entries.
     pub(crate) fn acquire(&self, w: u32, h: u32, bpr: u32) -> Option<wgpu::Buffer> {
         let mut pool = self.inner.lock().ok()?;
-        pool.retain(|e| (e.w, e.h, e.bpr) == (w, h, bpr));
-        pool.pop().map(|e| e.buf)
+        pool.acquire(w, h, bpr)
     }
 
     /// Return an unmapped readback buffer to the pool (capped at [`READBACK_POOL_MAX`]).
     pub(crate) fn release(&self, w: u32, h: u32, bpr: u32, buf: wgpu::Buffer) {
         if let Ok(mut pool) = self.inner.lock() {
-            if pool.first().is_some_and(|e| (e.w, e.h, e.bpr) != (w, h, bpr)) {
-                return;
-            }
-            if pool.len() < READBACK_POOL_MAX {
-                pool.push(PooledReadback { w, h, bpr, buf });
-            }
+            pool.release(w, h, bpr, buf);
         }
     }
 
@@ -186,5 +216,97 @@ mod tests {
         assert_eq!(busy(true, at(30), None, at(46)), Duration::from_millis(16));
         // done during 30 ms in which the host showed the one before
         assert_eq!(busy(false, at(21), Some(at(20)), at(50)), Duration::ZERO);
+    }
+
+    struct DropToken {
+        id: u32,
+        dropped: Arc<AtomicU32>,
+    }
+
+    impl Drop for DropToken {
+        fn drop(&mut self) {
+            self.dropped.fetch_add(1, Relaxed);
+        }
+    }
+
+    #[test]
+    fn readback_pool_drops_late_stale_release_after_resize() {
+        let dropped = Arc::new(AtomicU32::new(0));
+        let token = |id: u32| DropToken { id, dropped: Arc::clone(&dropped) };
+        let mut pool: PoolCore<DropToken> = PoolCore::default();
+
+        // Frame 1 at S1 misses and allocates buffer 1 (in flight on Shower).
+        assert!(pool.acquire(64, 64, 256).is_none());
+        // Window resizes to S2 before frame 1 returns; frame 2 misses and allocates buffer 2.
+        assert!(pool.acquire(128, 64, 512).is_none());
+        // Frame 1's stale S1 buffer returns late: must be dropped immediately, never poisoning the pool.
+        pool.release(64, 64, 256, token(1));
+        assert_eq!(pool.len(), 0);
+        assert_eq!(dropped.load(Relaxed), 1, "stale S1 buffer must be dropped immediately");
+        // Frame 2's active S2 buffer returns and is retained for reuse.
+        pool.release(128, 64, 512, token(2));
+        assert_eq!(pool.len(), 1);
+        assert_eq!(dropped.load(Relaxed), 1);
+        // Frame 3 at S2 hits and reuses buffer 2.
+        let reused = pool.acquire(128, 64, 512).expect("S2 buffer must be reused");
+        assert_eq!(reused.id, 2);
+        assert_eq!(pool.len(), 0);
+    }
+
+    #[test]
+    fn readback_pool_double_resize_drops_both_stale_buffers() {
+        let dropped = Arc::new(AtomicU32::new(0));
+        let token = |id: u32| DropToken { id, dropped: Arc::clone(&dropped) };
+        let mut pool: PoolCore<DropToken> = PoolCore::default();
+
+        assert!(pool.acquire(64, 64, 256).is_none());
+        assert!(pool.acquire(128, 64, 512).is_none());
+        assert!(pool.acquire(192, 128, 768).is_none());
+
+        // Late releases from both S1 and S2 must be dropped immediately.
+        pool.release(64, 64, 256, token(1));
+        pool.release(128, 64, 512, token(2));
+        assert_eq!(pool.len(), 0);
+        assert_eq!(dropped.load(Relaxed), 2);
+
+        // Active S3 buffer is retained and reused.
+        pool.release(192, 128, 768, token(3));
+        assert_eq!(pool.len(), 1);
+        assert_eq!(dropped.load(Relaxed), 2);
+        let reused = pool.acquire(192, 128, 768).expect("S3 buffer must be reused");
+        assert_eq!(reused.id, 3);
+        assert_eq!(pool.len(), 0);
+    }
+
+    #[test]
+    fn readback_pool_standalone_release_evicts_older_size_and_respects_cap() {
+        let dropped = Arc::new(AtomicU32::new(0));
+        let token = |id: u32| DropToken { id, dropped: Arc::clone(&dropped) };
+        let mut pool: PoolCore<DropToken> = PoolCore::default();
+
+        // Standalone releases with no prior acquire.
+        pool.release(64, 64, 256, token(1));
+        pool.release(64, 64, 256, token(2));
+        assert_eq!(pool.len(), 2);
+        assert_eq!(dropped.load(Relaxed), 0);
+
+        // Standalone release of a newer size evicts older mismatched entries.
+        pool.release(128, 64, 512, token(10));
+        assert_eq!(pool.len(), 1);
+        assert_eq!(dropped.load(Relaxed), 2, "older mismatched entries must be evicted");
+
+        // Cap at READBACK_POOL_MAX; excess releases drop immediately.
+        for id in 11..=(10 + READBACK_POOL_MAX as u32 + 2) {
+            pool.release(128, 64, 512, token(id));
+        }
+        assert_eq!(pool.len(), READBACK_POOL_MAX);
+        assert_eq!(dropped.load(Relaxed), 2 + 3);
+
+        let mut popped = Vec::new();
+        while let Some(tok) = pool.acquire(128, 64, 512) {
+            popped.push(tok.id);
+        }
+        assert_eq!(popped.len(), READBACK_POOL_MAX);
+        assert!(popped.iter().all(|&id| id >= 10), "no stale S1 entry may survive: {popped:?}");
     }
 }

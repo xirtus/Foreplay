@@ -1054,13 +1054,10 @@ impl RadianceCascadeTier {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn encode_bound_with_pipeline(
+    /// Upload Radiance Cascade Tier uniforms before opening a shared compute pass.
+    pub fn write_bound_uniforms(
         &self,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        pipeline: &wgpu::ComputePipeline,
-        bind_group: &wgpu::BindGroup,
         config: &LumenZeroConfig,
         frame_index: u64,
         probe_count: u32,
@@ -1089,6 +1086,48 @@ impl RadianceCascadeTier {
             dims_and_counts: [config.width.max(1), config.height.max(1), probe_count, 0],
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+    }
+
+    /// Encode the Radiance Cascade Tier dispatch into an already-open `ComputePass` using
+    /// uniforms written via [`Self::write_bound_uniforms`].
+    pub fn encode_bound_into_pass(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        bind_group: &wgpu::BindGroup,
+        width: u32,
+        height: u32,
+    ) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.dispatch_workgroups(width.max(1).div_ceil(8), height.max(1).div_ceil(8), 1);
+    }
+
+    /// Encode the packed 32 B/px Radiance Cascade Tier dispatch into an already-open `ComputePass`
+    /// using uniforms written via [`Self::write_bound_uniforms`].
+    pub fn encode_bound_packed_into_pass(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        bind_group: &wgpu::BindGroup,
+        width: u32,
+        height: u32,
+    ) {
+        pass.set_pipeline(&self.packed_pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.dispatch_workgroups(width.max(1).div_ceil(8), height.max(1).div_ceil(8), 1);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_bound_with_pipeline(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: &wgpu::ComputePipeline,
+        bind_group: &wgpu::BindGroup,
+        config: &LumenZeroConfig,
+        frame_index: u64,
+        probe_count: u32,
+    ) {
+        self.write_bound_uniforms(queue, config, frame_index, probe_count);
 
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("cs_radiance_cascade_tier_pass"),

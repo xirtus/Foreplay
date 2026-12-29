@@ -47,11 +47,18 @@ pub use oxide_mst::{
 use std::fmt;
 
 use bevy_ecs::bundle::Bundle;
-use bevy_ecs::prelude::{Entity, IntoScheduleConfigs, Schedule, SystemSet, World};
+use bevy_ecs::prelude::{
+    Changed, Commands, Entity, Has, IntoScheduleConfigs, Local, Query, Res, ResMut, Schedule,
+    SystemSet, World,
+};
+use foreplay_abilities::AbilitySystemComponent;
+use foreplay_core::ForeplayTransform3D;
 use foreplay_rpg::building_survival::BuildGridGraph;
 use foreplay_rpg::inventory::EquipSlot;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::direct_pipeline::CachedSystemRunner;
 
 pub use building::{
     BoxObstacleSnapSurface, BuildMaterial, BuildPieceKind, BuildPiecePlacement, BuildingSnapConfig,
@@ -251,10 +258,906 @@ pub enum SimError {
     Serialization(String),
 }
 
-/// Self-contained headless ECS simulation world owning `bevy_ecs::World` and a deterministic single-threaded `Schedule`.
+#[allow(clippy::type_complexity)]
+type SimInventoryCmdParams = (
+    Commands<'static, 'static>,
+    ResMut<'static, SimEventQueue<InventoryCmd>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Res<'static, SimItemCatalog>,
+    Res<'static, StableEntityIndex>,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            &'static mut SimInventory,
+            Has<DirtyInventory>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type SimPerishablesParams = (
+    Commands<'static, 'static>,
+    Res<'static, SimItemCatalog>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            &'static mut SimInventory,
+            Has<DirtyInventory>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type SimCraftingParams = (
+    Commands<'static, 'static>,
+    ResMut<'static, SimEventQueue<CraftCmd>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Res<'static, RecipeCatalog>,
+    Res<'static, SimItemCatalog>,
+    Res<'static, StableEntityIndex>,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            &'static mut CraftingQueue,
+            Option<&'static mut FuelBurner>,
+            Option<&'static mut StationStorage>,
+        ),
+    >,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            &'static mut SimInventory,
+            Has<DirtyInventory>,
+            Option<&'static mut RecipeKnowledge>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type SimModifierCmdParams = (
+    ResMut<'static, SimEventQueue<ModifierCmd>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Res<'static, StableEntityIndex>,
+    Query<'static, 'static, (Entity, &'static StableSimId, &'static mut StatModifierStack)>,
+);
+
+#[allow(clippy::type_complexity)]
+type SimRecalcStatsParams = Query<
+    'static,
+    'static,
+    (&'static StatModifierStack, &'static mut EffectiveStats),
+    Changed<StatModifierStack>,
+>;
+
+#[allow(clippy::type_complexity)]
+type SimCausalVitalsParams = (
+    Res<'static, SimClock>,
+    Res<'static, SurvivalSchema>,
+    Option<Res<'static, CausalVitalsConfig>>,
+    Option<Res<'static, CausalWorldFieldResource>>,
+    Option<Res<'static, ResponsePaletteResource>>,
+    Option<Res<'static, CausalEnvResource>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static StableSimId,
+            &'static mut SurvivalMeters,
+            Option<&'static mut ActiveStateEffects>,
+            Option<&'static ForeplayTransform3D>,
+            Option<&'static world_env::RegionMembership>,
+            Option<&'static mut CausalVitalsExposure>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type SimSurvivalVitalsParams = (
+    Res<'static, SimClock>,
+    Res<'static, SurvivalSchema>,
+    Res<'static, StableEntityIndex>,
+    ResMut<'static, SimRng>,
+    ResMut<'static, SimEventQueue<VitalsCmd>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Local<'static, ()>,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            &'static mut SurvivalMeters,
+            Option<&'static mut ActiveStateEffects>,
+            Option<&'static mut EffectTickAges>,
+            Option<&'static mut RecoveryRngState>,
+        ),
+    >,
+    Query<'static, 'static, (Entity, &'static StableSimId, &'static mut ActorHealth)>,
+);
+
+#[allow(clippy::type_complexity)]
+type SimBuildingCmdParams = (
+    Commands<'static, 'static>,
+    ResMut<'static, SimEventQueue<BuildCmd>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    ResMut<'static, BuildGridGraph>,
+    ResMut<'static, StableIdAllocator>,
+    ResMut<'static, StableEntityIndex>,
+    Res<'static, BuildingSnapConfig>,
+    Res<'static, StringInterner>,
+    Res<'static, SimItemCatalog>,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            &'static mut PlacedStructure,
+            Option<&'static CraftingQueue>,
+        ),
+    >,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            &'static mut SimInventory,
+            Has<DirtyInventory>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type SimTweenParams = (
+    Option<Res<'static, EngineEcsClock>>,
+    Option<Res<'static, SimClock>>,
+    Query<'static, 'static, (&'static mut SimTween, Option<&'static mut ForeplayTransform3D>)>,
+);
+
+#[allow(clippy::type_complexity)]
+type SimCurveParams = (
+    Option<Res<'static, EngineEcsClock>>,
+    Option<Res<'static, SimClock>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static mut SimCurveFollower,
+            Option<&'static mut ForeplayTransform3D>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type SimCrowdParams = (
+    Option<Res<'static, EngineEcsClock>>,
+    Option<Res<'static, SimClock>>,
+    ResMut<'static, SimCrowdResource>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static mut SimNavCrowdAgent,
+            Option<&'static mut ForeplayTransform3D>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type SimSkeletonParams = (
+    Option<Res<'static, EngineEcsClock>>,
+    Option<Res<'static, SimClock>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static mut SimSkeletonModifiers,
+            Option<&'static mut ForeplayTransform3D>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type SimFluidCoupledParams = (
+    Option<Res<'static, FluidEcsClock>>,
+    Option<Res<'static, SimClock>>,
+    Option<Res<'static, FluidSurfaceResource>>,
+    Option<Res<'static, CausalFluidCouplingMode>>,
+    Option<ResMut<'static, CausalWorldFieldResource>>,
+    Option<Res<'static, ResponsePaletteResource>>,
+    Option<Res<'static, CausalEnvResource>>,
+    Query<'static, 'static, &'static mut BuoyancyBodyComponent>,
+    Query<'static, 'static, &'static mut SwimmingActorComponent>,
+);
+
+struct SimCoreRunners {
+    inventory_cmds: CachedSystemRunner<SimInventoryCmdParams>,
+    perishables: CachedSystemRunner<SimPerishablesParams>,
+    crafting: CachedSystemRunner<SimCraftingParams>,
+    modifier_cmds: CachedSystemRunner<SimModifierCmdParams>,
+    recalc_stats: CachedSystemRunner<SimRecalcStatsParams>,
+    causal_vitals: CachedSystemRunner<SimCausalVitalsParams>,
+    survival_vitals: CachedSystemRunner<SimSurvivalVitalsParams>,
+    building_cmds: CachedSystemRunner<SimBuildingCmdParams>,
+    tweens: CachedSystemRunner<SimTweenParams>,
+    curves: CachedSystemRunner<SimCurveParams>,
+    crowd: CachedSystemRunner<SimCrowdParams>,
+    skeleton: CachedSystemRunner<SimSkeletonParams>,
+    fluid_coupled: CachedSystemRunner<SimFluidCoupledParams>,
+}
+
+impl SimCoreRunners {
+    fn new(world: &mut World) -> Self {
+        Self {
+            inventory_cmds: CachedSystemRunner::new(world),
+            perishables: CachedSystemRunner::new(world),
+            crafting: CachedSystemRunner::new(world),
+            modifier_cmds: CachedSystemRunner::new(world),
+            recalc_stats: CachedSystemRunner::new(world),
+            causal_vitals: CachedSystemRunner::new(world),
+            survival_vitals: CachedSystemRunner::new(world),
+            building_cmds: CachedSystemRunner::new(world),
+            tweens: CachedSystemRunner::new(world),
+            curves: CachedSystemRunner::new(world),
+            crowd: CachedSystemRunner::new(world),
+            skeleton: CachedSystemRunner::new(world),
+            fluid_coupled: CachedSystemRunner::new(world),
+        }
+    }
+
+    #[inline]
+    fn step(&mut self, world: &mut World) {
+        self.inventory_cmds
+            .run(
+                world,
+                |(commands, queue, outcomes, catalog, index, inventories)| {
+                    process_inventory_commands(commands, queue, outcomes, catalog, index, inventories);
+                },
+            )
+            .expect("process_inventory_commands params valid");
+        self.perishables
+            .run(world, |(commands, catalog, outcomes, inventories)| {
+                step_perishables(commands, catalog, outcomes, inventories);
+            })
+            .expect("step_perishables params valid");
+        self.crafting
+            .run(
+                world,
+                |(commands, cmd_queue, outcomes, recipes, items, index, queues, inventories)| {
+                    step_crafting(
+                        commands,
+                        cmd_queue,
+                        outcomes,
+                        recipes,
+                        items,
+                        index,
+                        queues,
+                        inventories,
+                    );
+                },
+            )
+            .expect("step_crafting params valid");
+        self.modifier_cmds
+            .run_deferred_manual(world, |(queue, outcomes, index, stacks)| {
+                process_modifier_commands(queue, outcomes, index, stacks);
+            })
+            .expect("process_modifier_commands params valid");
+        self.recalc_stats
+            .run_deferred_manual(world, |query| {
+                recalculate_dirty_stats(query);
+            })
+            .expect("recalculate_dirty_stats params valid");
+        self.causal_vitals
+            .run_deferred_manual(
+                world,
+                |(clock, schema, config, world_field, palette, causal_env, outcomes, query)| {
+                    step_causal_vitals_exposure_system(
+                        clock,
+                        schema,
+                        config,
+                        world_field,
+                        palette,
+                        causal_env,
+                        outcomes,
+                        query,
+                    );
+                },
+            )
+            .expect("step_causal_vitals_exposure_system params valid");
+        self.survival_vitals
+            .run_deferred_manual(
+                world,
+                |(clock, schema, index, rng, cmd_queue, outcomes, local, query, actor_healths)| {
+                    step_survival_vitals(
+                        clock,
+                        schema,
+                        index,
+                        rng,
+                        cmd_queue,
+                        outcomes,
+                        local,
+                        query,
+                        actor_healths,
+                    );
+                },
+            )
+            .expect("step_survival_vitals params valid");
+        self.building_cmds
+            .run(
+                world,
+                |(
+                    commands,
+                    cmd_queue,
+                    outcomes,
+                    graph,
+                    allocator,
+                    index,
+                    snap_config,
+                    interner,
+                    item_catalog,
+                    structures,
+                    inventories,
+                )| {
+                    building::process_building_commands(
+                        commands,
+                        cmd_queue,
+                        outcomes,
+                        graph,
+                        allocator,
+                        index,
+                        snap_config,
+                        interner,
+                        item_catalog,
+                        structures,
+                        inventories,
+                    );
+                },
+            )
+            .expect("process_building_commands params valid");
+        self.tweens
+            .run_deferred_manual(world, |(engine_clock, sim_clock, query)| {
+                step_sim_tweens_system(engine_clock, sim_clock, query);
+            })
+            .expect("step_sim_tweens_system params valid");
+        self.curves
+            .run_deferred_manual(world, |(engine_clock, sim_clock, query)| {
+                step_curve_followers_system(engine_clock, sim_clock, query);
+            })
+            .expect("step_curve_followers_system params valid");
+        self.crowd
+            .run_deferred_manual(world, |(engine_clock, sim_clock, crowd, query)| {
+                step_nav_crowd_system(engine_clock, sim_clock, crowd, query);
+            })
+            .expect("step_nav_crowd_system params valid");
+        self.skeleton
+            .run_deferred_manual(world, |(engine_clock, sim_clock, query)| {
+                step_skeleton_modifiers_system(engine_clock, sim_clock, query);
+            })
+            .expect("step_skeleton_modifiers_system params valid");
+        step_causal_physics_world_system(world);
+        self.fluid_coupled
+            .run_deferred_manual(
+                world,
+                |(
+                    clock,
+                    sim_clock,
+                    fluid,
+                    coupling,
+                    world_field,
+                    palette,
+                    causal_env,
+                    body_q,
+                    swim_q,
+                )| {
+                    step_fluid_coupled_system(
+                        clock,
+                        sim_clock,
+                        fluid,
+                        coupling,
+                        world_field,
+                        palette,
+                        causal_env,
+                        body_q,
+                        swim_q,
+                    );
+                },
+            )
+            .expect("step_fluid_coupled_system params valid");
+    }
+}
+
+#[allow(clippy::type_complexity)]
+type AdvWorldEnvParams = (
+    Res<'static, SimClock>,
+    ResMut<'static, SimRng>,
+    Res<'static, StableEntityIndex>,
+    ResMut<'static, world_env::WorldCalendar>,
+    Res<'static, world_env::BiomeWeatherCatalog>,
+    ResMut<'static, world_env::WeatherState>,
+    ResMut<'static, world_env::RegionRegistry>,
+    ResMut<'static, SimEventQueue<world_env::WorldEnvCmd>>,
+    ResMut<'static, SimEventQueue<world_env::WorldEnvEvent>>,
+    Query<'static, 'static, (&'static StableSimId, &'static mut world_env::RegionMembership)>,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvSyncCausalEnvParams = (
+    Option<Res<'static, world_env::WeatherState>>,
+    Option<ResMut<'static, CausalEnvResource>>,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvSecurityParams = (
+    Res<'static, SimClock>,
+    ResMut<'static, SimRng>,
+    Res<'static, StableEntityIndex>,
+    ResMut<'static, SimEventQueue<security::SecurityCmd>>,
+    ResMut<'static, SimEventQueue<security::SecurityEvent>>,
+    Query<'static, 'static, &'static security::ActorCredentials>,
+    Query<'static, 'static, &'static mut security::PermissionSet>,
+    Query<'static, 'static, (&'static StableSimId, &'static mut security::LockState)>,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvProgressionCmdParams = (
+    ResMut<'static, SimEventQueue<progression::ProgressionCmd>>,
+    Res<'static, progression::AbilityCatalog>,
+    Res<'static, progression::SkillTreeCatalog>,
+    Res<'static, progression::ClassCatalog>,
+    Option<Res<'static, SimItemCatalog>>,
+    Option<Res<'static, SurvivalSchema>>,
+    Res<'static, StableEntityIndex>,
+    ResMut<'static, SimEventQueue<progression::AbilityCueEvent>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            Option<&'static mut progression::AbilityCasterState>,
+            Option<&'static mut SurvivalMeters>,
+            Option<&'static mut progression::AbilityResourcePool>,
+            Option<&'static mut StatModifierStack>,
+            Option<&'static mut AbilitySystemComponent>,
+            Option<&'static mut progression::SkillTreeProgress>,
+            Option<&'static mut progression::UnlockState>,
+            Option<&'static mut progression::SelectedClass>,
+            Option<&'static mut SimInventory>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvAbilitiesParams = (
+    Res<'static, progression::AbilityCatalog>,
+    Res<'static, SimClock>,
+    Option<Res<'static, SurvivalSchema>>,
+    ResMut<'static, SimEventQueue<progression::AbilityCueEvent>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static StableSimId,
+            &'static mut progression::AbilityCasterState,
+            Option<&'static mut SurvivalMeters>,
+            Option<&'static mut progression::AbilityResourcePool>,
+            Option<&'static mut StatModifierStack>,
+            Option<&'static mut AbilitySystemComponent>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvUnlocksParams = (
+    Res<'static, progression::UnlockCatalog>,
+    ResMut<'static, SimEventQueue<progression::UnlockGrantedEvent>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static StableSimId,
+            &'static mut progression::UnlockState,
+            Option<&'static progression::UnlockEvalContext>,
+            Option<&'static progression::SkillTreeProgress>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvCorpsesParams = (
+    Commands<'static, 'static>,
+    Option<Res<'static, SimClock>>,
+    Option<ResMut<'static, StableEntityIndex>>,
+    Option<ResMut<'static, SimEventQueue<world_interaction::CorpseEvent>>>,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            &'static world_interaction::CorpseState,
+        ),
+    >,
+    Local<'static, u64>,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvTreesParams = (
+    Option<Res<'static, SimClock>>,
+    Option<ResMut<'static, SimEventQueue<world_interaction::ChopAttempt>>>,
+    Option<ResMut<'static, SimEventQueue<world_interaction::TreeEvent>>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static StableSimId,
+            &'static mut world_interaction::HarvestableTree,
+        ),
+    >,
+    Local<'static, u64>,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvSurfaceMoversParams = (
+    Option<Res<'static, SimClock>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static StableSimId,
+            &'static mut world_interaction::KinematicSurfaceMover,
+        ),
+    >,
+    Query<'static, 'static, &'static mut world_interaction::SurfaceRider>,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvWaypointRoutesParams = (
+    Option<Res<'static, SimClock>>,
+    Option<Res<'static, world_interaction::WaypointRouteCatalog>>,
+    Option<ResMut<'static, SimEventQueue<world_interaction::RouteEvent>>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static StableSimId,
+            &'static mut world_interaction::RouteFollower,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvReputationParams = (
+    Res<'static, SimClock>,
+    ResMut<'static, npc_society::ReputationLedger>,
+    ResMut<'static, SimEventQueue<npc_society::ReputationTierChanged>>,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvPerceptionParams = (
+    Res<'static, SimClock>,
+    Res<'static, social_economy::FactionMatrix>,
+    ResMut<'static, SimEventQueue<social_economy::PerceptionEvent>>,
+    ResMut<'static, SimEventQueue<npc_society::SquadAlertShared>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static StableSimId,
+            &'static mut npc_society::EnhancedPerceptionAgent,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvNpcRoutinesParams = (
+    Res<'static, SimClock>,
+    ResMut<'static, npc_society::SocietyWorldEnv>,
+    ResMut<'static, npc_society::SocietySmartObjectRegistry>,
+    ResMut<'static, SimEventQueue<npc_society::RoutineEvent>>,
+    Query<'static, 'static, (&'static StableSimId, &'static mut npc_society::NpcRoutineAgent)>,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvCompanionsParams = (
+    Res<'static, SimClock>,
+    Res<'static, npc_society::LeaderActorState>,
+    Res<'static, npc_society::CompanionRoster>,
+    ResMut<'static, SimEventQueue<npc_society::CompanionEvent>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static StableSimId,
+            &'static mut npc_society::CompanionController,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvExplorationMediaParams = (
+    Res<'static, exploration_media::MusicDirectorInputResource>,
+    ResMut<'static, exploration_media::MusicDirectorState>,
+    ResMut<'static, exploration_media::VnSceneState>,
+    ResMut<'static, SimEventQueue<exploration_media::MusicCueChanged>>,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvChatRouterParams = (
+    Query<'static, 'static, &'static multiplayer_ops::ChatParticipantState>,
+    Res<'static, SimClock>,
+    ResMut<'static, multiplayer_ops::ChatRouter>,
+    ResMut<'static, multiplayer_ops::ChatEventQueue>,
+);
+
+#[allow(clippy::type_complexity)]
+type AdvEmotesParams = (
+    Query<
+        'static,
+        'static,
+        (
+            &'static StableSimId,
+            &'static mut multiplayer_ops::EmoteState,
+            Option<&'static multiplayer_ops::EmoteMotionState>,
+        ),
+    >,
+    Query<'static, 'static, &'static mut multiplayer_ops::EmoteNpcListener>,
+    Res<'static, multiplayer_ops::EmoteCatalog>,
+    Res<'static, SimClock>,
+    ResMut<'static, multiplayer_ops::EmoteEventQueue>,
+);
+
+struct SimAdvancedRunners {
+    world_env: CachedSystemRunner<AdvWorldEnvParams>,
+    sync_causal_env: CachedSystemRunner<AdvSyncCausalEnvParams>,
+    security: CachedSystemRunner<AdvSecurityParams>,
+    progression_cmds: CachedSystemRunner<AdvProgressionCmdParams>,
+    abilities: CachedSystemRunner<AdvAbilitiesParams>,
+    unlocks: CachedSystemRunner<AdvUnlocksParams>,
+    corpses: CachedSystemRunner<AdvCorpsesParams>,
+    trees: CachedSystemRunner<AdvTreesParams>,
+    surface_movers: CachedSystemRunner<AdvSurfaceMoversParams>,
+    waypoint_routes: CachedSystemRunner<AdvWaypointRoutesParams>,
+    reputation: CachedSystemRunner<AdvReputationParams>,
+    perception: CachedSystemRunner<AdvPerceptionParams>,
+    npc_routines: CachedSystemRunner<AdvNpcRoutinesParams>,
+    companions: CachedSystemRunner<AdvCompanionsParams>,
+    exploration_media: CachedSystemRunner<AdvExplorationMediaParams>,
+    chat_router: CachedSystemRunner<AdvChatRouterParams>,
+    emotes: CachedSystemRunner<AdvEmotesParams>,
+}
+
+impl SimAdvancedRunners {
+    fn new(world: &mut World) -> Self {
+        Self {
+            world_env: CachedSystemRunner::new(world),
+            sync_causal_env: CachedSystemRunner::new(world),
+            security: CachedSystemRunner::new(world),
+            progression_cmds: CachedSystemRunner::new(world),
+            abilities: CachedSystemRunner::new(world),
+            unlocks: CachedSystemRunner::new(world),
+            corpses: CachedSystemRunner::new(world),
+            trees: CachedSystemRunner::new(world),
+            surface_movers: CachedSystemRunner::new(world),
+            waypoint_routes: CachedSystemRunner::new(world),
+            reputation: CachedSystemRunner::new(world),
+            perception: CachedSystemRunner::new(world),
+            npc_routines: CachedSystemRunner::new(world),
+            companions: CachedSystemRunner::new(world),
+            exploration_media: CachedSystemRunner::new(world),
+            chat_router: CachedSystemRunner::new(world),
+            emotes: CachedSystemRunner::new(world),
+        }
+    }
+
+    #[inline]
+    fn step(&mut self, world: &mut World) {
+        self.world_env
+            .run_deferred_manual(
+                world,
+                |(
+                    clock,
+                    rng,
+                    entity_index,
+                    calendar,
+                    biomes,
+                    weather,
+                    regions,
+                    cmds,
+                    events,
+                    membership_query,
+                )| {
+                    world_env::step_world_env_system(
+                        clock,
+                        rng,
+                        entity_index,
+                        calendar,
+                        biomes,
+                        weather,
+                        regions,
+                        cmds,
+                        events,
+                        membership_query,
+                    );
+                },
+            )
+            .expect("step_world_env_system params valid");
+        self.sync_causal_env
+            .run_deferred_manual(world, |(weather, causal_env)| {
+                world_env::sync_world_env_to_causal_env_system(weather, causal_env);
+            })
+            .expect("sync_world_env_to_causal_env_system params valid");
+        self.security
+            .run_deferred_manual(
+                world,
+                |(clock, rng, entity_index, cmds, events, creds_query, perm_query, lock_query)| {
+                    security::step_security_system(
+                        clock,
+                        rng,
+                        entity_index,
+                        cmds,
+                        events,
+                        creds_query,
+                        perm_query,
+                        lock_query,
+                    );
+                },
+            )
+            .expect("step_security_system params valid");
+        self.progression_cmds
+            .run_deferred_manual(
+                world,
+                |(
+                    queue,
+                    ability_catalog,
+                    skill_catalog,
+                    class_catalog,
+                    item_catalog,
+                    survival_schema,
+                    index,
+                    cue_queue,
+                    outcomes,
+                    query,
+                )| {
+                    progression::process_progression_commands_system(
+                        queue,
+                        ability_catalog,
+                        skill_catalog,
+                        class_catalog,
+                        item_catalog,
+                        survival_schema,
+                        index,
+                        cue_queue,
+                        outcomes,
+                        query,
+                    );
+                },
+            )
+            .expect("process_progression_commands_system params valid");
+        self.abilities
+            .run_deferred_manual(
+                world,
+                |(catalog, clock, schema, cue_queue, outcomes, query)| {
+                    progression::step_abilities_system(
+                        catalog, clock, schema, cue_queue, outcomes, query,
+                    );
+                },
+            )
+            .expect("step_abilities_system params valid");
+        self.unlocks
+            .run_deferred_manual(world, |(catalog, granted_events, query)| {
+                progression::evaluate_unlocks_system(catalog, granted_events, query);
+            })
+            .expect("evaluate_unlocks_system params valid");
+        self.corpses
+            .run(
+                world,
+                |(commands, clock, index, events, query, fallback_tick)| {
+                    world_interaction::step_corpses_system(
+                        commands,
+                        clock,
+                        index,
+                        events,
+                        query,
+                        fallback_tick,
+                    );
+                },
+            )
+            .expect("step_corpses_system params valid");
+        self.trees
+            .run_deferred_manual(
+                world,
+                |(clock, chop_queue, events, trees, fallback_tick)| {
+                    world_interaction::step_choppable_trees_system(
+                        clock,
+                        chop_queue,
+                        events,
+                        trees,
+                        fallback_tick,
+                    );
+                },
+            )
+            .expect("step_choppable_trees_system params valid");
+        self.surface_movers
+            .run_deferred_manual(world, |(clock, movers, riders)| {
+                world_interaction::step_surface_movers_system(clock, movers, riders);
+            })
+            .expect("step_surface_movers_system params valid");
+        self.waypoint_routes
+            .run_deferred_manual(world, |(clock, catalog, events, followers)| {
+                world_interaction::step_waypoint_routes_system(clock, catalog, events, followers);
+            })
+            .expect("step_waypoint_routes_system params valid");
+        self.reputation
+            .run_deferred_manual(world, |(clock, ledger, events)| {
+                npc_society::step_reputation_decay_system(clock, ledger, events);
+            })
+            .expect("step_reputation_decay_system params valid");
+        self.perception
+            .run_deferred_manual(
+                world,
+                |(clock, factions, perception_events, squad_events, observers)| {
+                    npc_society::step_enhanced_perception_8hz_system(
+                        clock,
+                        factions,
+                        perception_events,
+                        squad_events,
+                        observers,
+                    );
+                },
+            )
+            .expect("step_enhanced_perception_8hz_system params valid");
+        self.npc_routines
+            .run_deferred_manual(world, |(clock, env, registry, events, agents)| {
+                npc_society::step_npc_routines_system(clock, env, registry, events, agents);
+            })
+            .expect("step_npc_routines_system params valid");
+        self.companions
+            .run_deferred_manual(world, |(clock, leader, roster, events, companions)| {
+                npc_society::step_companions_120hz_system(clock, leader, roster, events, companions);
+            })
+            .expect("step_companions_120hz_system params valid");
+        self.exploration_media
+            .run_deferred_manual(world, |(input, music, vn, cues)| {
+                exploration_media::step_exploration_media_system(input, music, vn, cues);
+            })
+            .expect("step_exploration_media_system params valid");
+        self.chat_router
+            .run_deferred_manual(world, |(participants, clock, router, queue)| {
+                multiplayer_ops::step_chat_router_system(participants, clock, router, queue);
+            })
+            .expect("step_chat_router_system params valid");
+        self.emotes
+            .run_deferred_manual(world, |(actors, npcs, catalog, clock, events)| {
+                multiplayer_ops::step_emotes_system(actors, npcs, catalog, clock, events);
+            })
+            .expect("step_emotes_system params valid");
+        let _ = world.resource_mut::<multiplayer_ops::WaveDirector>().tick();
+    }
+}
+
+/// Self-contained headless ECS simulation world owning `bevy_ecs::World` and zero-overhead cached direct runners.
 pub struct SimWorld {
     world: World,
-    schedule: Schedule,
+    core_runners: Box<SimCoreRunners>,
+    advanced_runners: Option<Box<SimAdvancedRunners>>,
 }
 
 impl fmt::Debug for SimWorld {
@@ -307,7 +1210,18 @@ impl SimWorld {
         world.insert_resource(SimEventQueue::<BuildCmd>::new());
         world.insert_resource(SimEventQueue::<SimOutcome>::new());
 
-        let mut schedule = Schedule::default();
+        let core_runners = Box::new(SimCoreRunners::new(&mut world));
+
+        Self {
+            world,
+            core_runners,
+            advanced_runners: None,
+        }
+    }
+
+    /// Registers the core [`SimWorld`] systems on a reference `bevy_ecs::Schedule` for parity tests.
+    #[doc(hidden)]
+    pub fn register_core_schedule(schedule: &mut Schedule) {
         schedule.configure_sets(
             (
                 SimPhase::Clock,
@@ -351,8 +1265,42 @@ impl SimWorld {
                 .chain()
                 .in_set(SimPhase::Bookkeeping),
         );
+    }
 
-        Self { world, schedule }
+    /// Registers the 18 Hyper-Advanced systems on a reference `bevy_ecs::Schedule` after core bookkeeping.
+    #[doc(hidden)]
+    pub fn register_advanced_schedule(schedule: &mut Schedule) {
+        schedule.add_systems(
+            (
+                (
+                    world_env::step_world_env_system,
+                    world_env::sync_world_env_to_causal_env_system,
+                    security::step_security_system,
+                    progression::process_progression_commands_system,
+                    progression::step_abilities_system,
+                    progression::evaluate_unlocks_system,
+                    world_interaction::step_corpses_system,
+                    world_interaction::step_choppable_trees_system,
+                    world_interaction::step_surface_movers_system,
+                    world_interaction::step_waypoint_routes_system,
+                )
+                    .chain(),
+                (
+                    npc_society::step_reputation_decay_system,
+                    npc_society::step_enhanced_perception_8hz_system,
+                    npc_society::step_npc_routines_system,
+                    npc_society::step_companions_120hz_system,
+                    exploration_media::step_exploration_media_system,
+                    multiplayer_ops::step_chat_router_system,
+                    multiplayer_ops::step_emotes_system,
+                    multiplayer_ops::step_wave_director_system,
+                )
+                    .chain(),
+            )
+                .chain()
+                .after(step_fluid_coupled_system)
+                .in_set(SimPhase::Bookkeeping),
+        );
     }
 
     /// Creates a new headless [`SimWorld`] with all core and Hyper-Advanced systems registered.
@@ -365,7 +1313,12 @@ impl SimWorld {
 
     /// Registers all 7 Hyper-Advanced ECS modules (`security`, `world_env`, `progression`,
     /// `world_interaction`, `npc_society`, `exploration_media`, `multiplayer_ops`) on this world.
+    ///
+    /// Safe and idempotent to call multiple times.
     pub fn enable_advanced_systems(&mut self) {
+        if self.advanced_runners.is_some() {
+            return;
+        }
         let world = &mut self.world;
         let seed = world.resource::<SimClock>().tick ^ 0x4144_565F_5349_4D21;
 
@@ -484,36 +1437,7 @@ impl SimWorld {
             ));
         }
 
-        self.schedule.add_systems(
-            (
-                (
-                    world_env::step_world_env_system,
-                    world_env::sync_world_env_to_causal_env_system,
-                    security::step_security_system,
-                    progression::process_progression_commands_system,
-                    progression::step_abilities_system,
-                    progression::evaluate_unlocks_system,
-                    world_interaction::step_corpses_system,
-                    world_interaction::step_choppable_trees_system,
-                    world_interaction::step_surface_movers_system,
-                    world_interaction::step_waypoint_routes_system,
-                )
-                    .chain(),
-                (
-                    npc_society::step_reputation_decay_system,
-                    npc_society::step_enhanced_perception_8hz_system,
-                    npc_society::step_npc_routines_system,
-                    npc_society::step_companions_120hz_system,
-                    exploration_media::step_exploration_media_system,
-                    multiplayer_ops::step_chat_router_system,
-                    multiplayer_ops::step_emotes_system,
-                    multiplayer_ops::step_wave_director_system,
-                )
-                    .chain(),
-            )
-                .chain()
-                .in_set(SimPhase::Bookkeeping),
-        );
+        self.advanced_runners = Some(Box::new(SimAdvancedRunners::new(&mut self.world)));
     }
 
     /// Computes a deterministic 64-bit FNV-1a digest combining core [`SimWorld`] state with
@@ -669,13 +1593,28 @@ impl SimWorld {
 
     /// Advances the simulation by exactly one fixed tick.
     pub fn step_tick(&mut self) {
-        self.schedule.run(&mut self.world);
+        self.world.increment_change_tick();
+        self.world
+            .resource_mut::<SimEventQueue<SimOutcome>>()
+            .clear();
+        let next_tick = {
+            let mut clock = self.world.resource_mut::<SimClock>();
+            clock.advance();
+            clock.tick
+        };
+        if (next_tick & 0xFFFF) == 0 {
+            self.world.check_change_ticks();
+        }
+        self.core_runners.step(&mut self.world);
+        if let Some(ref mut advanced) = self.advanced_runners {
+            advanced.step(&mut self.world);
+        }
     }
 
     /// Advances the simulation by `ticks` fixed ticks.
     pub fn step_n(&mut self, ticks: u64) {
         for _ in 0..ticks {
-            self.schedule.run(&mut self.world);
+            self.step_tick();
         }
     }
 

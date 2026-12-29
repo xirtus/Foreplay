@@ -13,8 +13,7 @@ use std::f32::consts::PI;
 use std::fmt;
 
 use bevy_ecs::prelude::{
-    Component, Entity, IntoScheduleConfigs, Mut, Query, Res, ResMut, Resource, Schedule, SystemSet,
-    World,
+    Component, Entity, Mut, Query, Res, ResMut, Resource, SystemSet, World,
 };
 use bevy_math::Vec3;
 use foreplay_core::causal_field::{DIRTY_HYDRO, ResponseEnv, WorldField};
@@ -27,6 +26,7 @@ use foreplay_physics::fluid_buoyancy::{
 };
 
 use crate::causal_ecs::{CausalEnvResource, CausalWorldFieldResource, ResponsePaletteResource};
+use crate::direct_pipeline::CachedSystemRunner;
 
 /// Fixed ECS schedule stages for [`FluidEcsWorld`].
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -920,10 +920,86 @@ pub fn step_fluid_coupled_system(
     }
 }
 
+#[allow(clippy::type_complexity)]
+type FluidBuoyancyParams = (
+    Option<Res<'static, FluidEcsClock>>,
+    Option<Res<'static, crate::clock::SimClock>>,
+    Option<Res<'static, FluidSurfaceResource>>,
+    Option<Res<'static, CausalFluidCouplingMode>>,
+    Option<Res<'static, CausalWorldFieldResource>>,
+    Option<Res<'static, ResponsePaletteResource>>,
+    Option<Res<'static, CausalEnvResource>>,
+    Query<'static, 'static, &'static mut BuoyancyBodyComponent>,
+);
+
+#[allow(clippy::type_complexity)]
+type FluidSwimmingParams = (
+    Option<Res<'static, FluidEcsClock>>,
+    Option<Res<'static, crate::clock::SimClock>>,
+    Option<Res<'static, FluidSurfaceResource>>,
+    Option<Res<'static, CausalFluidCouplingMode>>,
+    Option<Res<'static, CausalWorldFieldResource>>,
+    Option<Res<'static, ResponsePaletteResource>>,
+    Option<Res<'static, CausalEnvResource>>,
+    Query<'static, 'static, &'static mut SwimmingActorComponent>,
+);
+
+struct FluidEcsRunners {
+    buoyancy: CachedSystemRunner<FluidBuoyancyParams>,
+    swimming: CachedSystemRunner<FluidSwimmingParams>,
+}
+
+impl FluidEcsRunners {
+    fn new(world: &mut World) -> Self {
+        Self {
+            buoyancy: CachedSystemRunner::new(world),
+            swimming: CachedSystemRunner::new(world),
+        }
+    }
+
+    #[inline]
+    fn step(&mut self, world: &mut World) {
+        self.buoyancy
+            .run_deferred_manual(
+                world,
+                |(clock, sim_clock, fluid, coupling, world_field, palette, causal_env, query)| {
+                    step_fluid_buoyancy_system(
+                        clock,
+                        sim_clock,
+                        fluid,
+                        coupling,
+                        world_field,
+                        palette,
+                        causal_env,
+                        query,
+                    );
+                },
+            )
+            .expect("step_fluid_buoyancy_system params valid");
+        self.swimming
+            .run_deferred_manual(
+                world,
+                |(clock, sim_clock, fluid, coupling, world_field, palette, causal_env, query)| {
+                    step_fluid_swimming_system(
+                        clock,
+                        sim_clock,
+                        fluid,
+                        coupling,
+                        world_field,
+                        palette,
+                        causal_env,
+                        query,
+                    );
+                },
+            )
+            .expect("step_fluid_swimming_system params valid");
+    }
+}
+
 /// Standalone headless Bevy `0.20.1` ECS world for multi-pontoon buoyancy and swimming.
 pub struct FluidEcsWorld {
     world: World,
-    schedule: Schedule,
+    runners: FluidEcsRunners,
 }
 
 impl fmt::Debug for FluidEcsWorld {
@@ -950,20 +1026,9 @@ impl FluidEcsWorld {
         world.insert_resource(FluidSurfaceResource { sampler });
         world.insert_resource(CausalFluidCouplingMode::SurfaceSamplerOnly);
 
-        let mut schedule = Schedule::default();
-        schedule.configure_sets(
-            (
-                FluidEcsPhase::Clock,
-                FluidEcsPhase::Buoyancy,
-                FluidEcsPhase::Swimming,
-            )
-                .chain(),
-        );
-        schedule.add_systems(advance_fluid_ecs_clock.in_set(FluidEcsPhase::Clock));
-        schedule.add_systems(step_fluid_buoyancy_system.in_set(FluidEcsPhase::Buoyancy));
-        schedule.add_systems(step_fluid_swimming_system.in_set(FluidEcsPhase::Swimming));
+        let runners = FluidEcsRunners::new(&mut world);
 
-        Self { world, schedule }
+        Self { world, runners }
     }
 
     /// Replace the active [`FluidSurfaceSampler`] backend.
@@ -988,7 +1053,17 @@ impl FluidEcsWorld {
 
     /// Advance the headless ECS world by one fixed tick.
     pub fn tick(&mut self) {
-        self.schedule.run(&mut self.world);
+        self.world.increment_change_tick();
+        let next_tick = {
+            let mut clock = self.world.resource_mut::<FluidEcsClock>();
+            clock.tick = clock.tick.saturating_add(1);
+            clock.elapsed_secs = (clock.tick as f32) * clock.dt;
+            clock.tick
+        };
+        if (next_tick & 0xFFFF) == 0 {
+            self.world.check_change_ticks();
+        }
+        self.runners.step(&mut self.world);
     }
 
     /// Advance `count` fixed ticks.

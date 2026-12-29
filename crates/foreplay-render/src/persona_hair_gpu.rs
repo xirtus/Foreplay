@@ -1784,20 +1784,23 @@ impl PersonaHairGpuPipeline {
         ];
         trace_uniforms.screen_dims_node_count = [w, h, curves.nodes.len() as u32, 0];
 
-        let seg_slice = if curves.segments.is_empty() {
-            vec![HairCurveSegGpu::default()]
+        let fallback_seg = [HairCurveSegGpu::default()];
+        let seg_slice: &[HairCurveSegGpu] = if curves.segments.is_empty() {
+            &fallback_seg
         } else {
-            curves.segments.clone()
+            &curves.segments
         };
-        let node_slice = if curves.nodes.is_empty() {
-            vec![Cwbvh8Node::default()]
+        let fallback_node = [Cwbvh8Node::default()];
+        let node_slice: &[Cwbvh8Node] = if curves.nodes.is_empty() {
+            &fallback_node
         } else {
-            curves.nodes.clone()
+            &curves.nodes
         };
-        let vkhr_slice = if voxel_grid.vkhr_quantized.is_empty() {
-            vec![0u32]
+        let fallback_vkhr = [0u32];
+        let vkhr_slice: &[u32] = if voxel_grid.vkhr_quantized.is_empty() {
+            &fallback_vkhr
         } else {
-            voxel_grid.vkhr_quantized.clone()
+            &voxel_grid.vkhr_quantized
         };
 
         let pixel_count = (w as usize) * (h as usize);
@@ -1810,17 +1813,17 @@ impl PersonaHairGpuPipeline {
         });
         let seg_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("persona_hair_marschner_segments"),
-            contents: bytemuck::cast_slice(&seg_slice),
+            contents: bytemuck::cast_slice(seg_slice),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let bvh_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("persona_hair_marschner_cwbvh8"),
-            contents: bytemuck::cast_slice(&node_slice),
+            contents: bytemuck::cast_slice(node_slice),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let vkhr_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("persona_hair_marschner_vkhr"),
-            contents: bytemuck::cast_slice(&vkhr_slice),
+            contents: bytemuck::cast_slice(vkhr_slice),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let out_buf = device.create_buffer(&wgpu::BufferDescriptor {

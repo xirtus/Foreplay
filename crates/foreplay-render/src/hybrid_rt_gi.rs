@@ -1826,13 +1826,11 @@ impl ContactShadowSdfPass {
         );
     }
 
+    /// Upload Contact Shadow SDF uniforms before opening a shared compute pass.
     #[allow(clippy::too_many_arguments)]
-    fn encode_bound_with_pipeline(
+    pub fn write_bound_uniforms(
         &self,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        pipeline: &wgpu::ComputePipeline,
-        bind_group: &wgpu::BindGroup,
         width: u32,
         height: u32,
         sun_dir: Vec3,
@@ -1856,6 +1854,51 @@ impl ContactShadowSdfPass {
             ],
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+    }
+
+    /// Encode the Contact Shadow SDF dispatch into an already-open `ComputePass` using
+    /// uniforms written via [`Self::write_bound_uniforms`].
+    pub fn encode_bound_into_pass(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        bind_group: &wgpu::BindGroup,
+        width: u32,
+        height: u32,
+    ) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.dispatch_workgroups(width.max(1).div_ceil(8), height.max(1).div_ceil(8), 1);
+    }
+
+    /// Encode the packed 32 B/px Contact Shadow SDF dispatch into an already-open `ComputePass`
+    /// using uniforms written via [`Self::write_bound_uniforms`].
+    pub fn encode_bound_packed_into_pass(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        bind_group: &wgpu::BindGroup,
+        width: u32,
+        height: u32,
+    ) {
+        pass.set_pipeline(&self.packed_pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.dispatch_workgroups(width.max(1).div_ceil(8), height.max(1).div_ceil(8), 1);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_bound_with_pipeline(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: &wgpu::ComputePipeline,
+        bind_group: &wgpu::BindGroup,
+        width: u32,
+        height: u32,
+        sun_dir: Vec3,
+        max_dist: f32,
+        occluder_count: u32,
+        steps: u32,
+    ) {
+        self.write_bound_uniforms(queue, width, height, sun_dir, max_dist, occluder_count, steps);
 
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("cs_contact_shadow_sdf_pass"),
