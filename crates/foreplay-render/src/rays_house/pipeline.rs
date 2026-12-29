@@ -65,8 +65,9 @@ use super::causal_matsynth::{
 use super::denoiser::{
     C_FACTOR_FLOOR, DEFAULT_FAST_FRAMES_COUNT, DEFAULT_JITTER_STILLNESS_PX,
     DEFAULT_MAX_HISTORY_LENGTH, DenoiserPixelInput, ForeplayDenoiserUniforms,
-    ForeplayDenoiserWeights, MicroSssParams, PixSomaV2ExternalInputs, PixSomaV2GpuRunner,
-    PixSomaV2Scale, PixSomaV2Weights, PortraitRealismConfig, PortraitSurfaceGuide,
+    ForeplayDenoiserWeights, MicroSssParams, PIXSOMA_V2_WEIGHT_BYTES, PixSomaV2ExternalInputs,
+    PixSomaV2GpuRunner, PixSomaV2Scale, PixSomaV2Weights, PixSomaV2WeightsError,
+    PortraitRealismConfig, PortraitSurfaceGuide,
     QuantizedConv3x3UniformWeights, ReflectanceTable16x16, ShortLongLayerState, TemporalMemory8Ch,
     WGSL_PORTRAIT_REALISM_PASS, foreplay_denoiser_temporal_packed_wgsl,
     foreplay_denoiser_unet_packed_wgsl, foreplay_denoiser_unet_packed_wgsl_unrolled,
@@ -196,6 +197,10 @@ pub struct RealVideoPostConfig {
     pub pixsoma_weights: Option<PixSomaV2Weights>,
 }
 
+/// Environment variable read by [`RealVideoPostConfig::with_pixsoma_weights_from_env`]
+/// to load an external verified `5,472 B` `PixSoma-Cine v2` weight binary at runtime.
+pub const PIXSOMA_V2_WEIGHTS_ENV: &str = "FP_PIXSOMA_V2_WEIGHTS_PATH";
+
 impl RealVideoPostConfig {
     /// Ready-to-use alpine daylight cinema preset combining `RealVideoCameraConfig::alpine_action_60fps()`,
     /// `CinemaStockCartridge::alpine_snow_daylight()`, and `PixSomaV2Weights::open_hdr_t4_trained()`.
@@ -209,6 +214,76 @@ impl RealVideoPostConfig {
             clob_v2: None,
             pixsoma_weights: Some(PixSomaV2Weights::open_hdr_t4_trained()),
         }
+    }
+
+    /// Decode and validate a `5,472 B` little-endian `PixSoma-Cine v2` weight payload via
+    /// [`PixSomaV2Weights::from_bytes`] and install it on `self.pixsoma_weights`.
+    /// Leaves `self.enabled` unchanged so callers opt in explicitly.
+    pub fn with_pixsoma_weights_bytes(
+        mut self,
+        bytes: &[u8],
+    ) -> Result<Self, PixSomaV2WeightsError> {
+        let weights = PixSomaV2Weights::from_bytes(bytes)?;
+        self.pixsoma_weights = Some(weights);
+        Ok(self)
+    }
+
+    /// Bounded read (`<= 5,473 B`) and strict [`PixSomaV2Weights::from_bytes`] validation
+    /// of a `PixSoma-Cine v2` weight file from disk. Leaves `self.enabled` unchanged.
+    pub fn load_pixsoma_weights_file(
+        self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<Self, RenderHardwareError> {
+        use std::io::Read;
+
+        let path = path.as_ref();
+        let file = std::fs::File::open(path).map_err(|err| {
+            RenderHardwareError::Execution(format!(
+                "failed to open PixSoma v2 weights '{}': {err}",
+                path.display()
+            ))
+        })?;
+        let max_read = (PIXSOMA_V2_WEIGHT_BYTES as u64).saturating_add(1);
+        let mut bytes = Vec::with_capacity(PIXSOMA_V2_WEIGHT_BYTES);
+        file.take(max_read).read_to_end(&mut bytes).map_err(|err| {
+            RenderHardwareError::Execution(format!(
+                "failed to read PixSoma v2 weights '{}': {err}",
+                path.display()
+            ))
+        })?;
+        self.with_pixsoma_weights_bytes(&bytes).map_err(|err| {
+            RenderHardwareError::Execution(format!(
+                "invalid PixSoma v2 weights '{}': {err}",
+                path.display()
+            ))
+        })
+    }
+
+    /// If [`PIXSOMA_V2_WEIGHTS_ENV`] is set and non-empty, load and validate that weight file
+    /// via [`Self::load_pixsoma_weights_file`]. Returns `Ok(self)` unchanged when unset or blank.
+    pub fn with_pixsoma_weights_from_env(self) -> Result<Self, RenderHardwareError> {
+        let raw = std::env::var_os(PIXSOMA_V2_WEIGHTS_ENV);
+        self.load_pixsoma_weights_env_value(raw.as_deref())
+    }
+
+    fn load_pixsoma_weights_env_value(
+        self,
+        raw: Option<&std::ffi::OsStr>,
+    ) -> Result<Self, RenderHardwareError> {
+        let Some(os_path) = raw else {
+            return Ok(self);
+        };
+        if os_path.is_empty() {
+            return Ok(self);
+        }
+        if let Some(s) = os_path.to_str() {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Ok(self);
+            }
+            return self.load_pixsoma_weights_file(trimmed);
+        }
+        self.load_pixsoma_weights_file(std::path::Path::new(os_path))
     }
 
     /// Returns `true` when `enabled` is set and at least one post-lighting stage is configured.
@@ -5385,11 +5460,13 @@ impl RealVideoPostPipeState {
                 let aux = pixsoma
                     .quarter_aux_views()
                     .expect("quarter-scale PixSomaV2GpuRunner exposes quarter_aux_views");
-                fused.bind_pixsoma_inputs(
+                fused.bind_pixsoma_inputs_with_mask(
                     device,
+                    queue,
                     &targets.cinema_masked_hdr_view,
                     aux,
                     Some(&targets.bridge_depth_view),
+                    Some(&ps_tex.ui_mask_view),
                 );
                 self.pixsoma_bound = true;
             }
@@ -6602,6 +6679,33 @@ impl RayPipeline {
     #[must_use]
     pub fn real_video_post_config(&self) -> &RealVideoPostConfig {
         &self.real_video_post_config
+    }
+
+    /// Validate and install a `5,472 B` `PixSoma-Cine v2` weight payload onto
+    /// `self.real_video_post_config.pixsoma_weights` atomically via
+    /// [`PixSomaV2Weights::from_bytes`]. On error, leaves existing config unchanged.
+    pub fn set_pixsoma_weights_bytes(&mut self, bytes: &[u8]) -> Result<(), PixSomaV2WeightsError> {
+        let next = self
+            .real_video_post_config
+            .clone()
+            .with_pixsoma_weights_bytes(bytes)?;
+        self.real_video_post_config = next;
+        Ok(())
+    }
+
+    /// Read, validate (`5,472 B` via [`PixSomaV2Weights::from_bytes`]), and install a
+    /// `PixSoma-Cine v2` weight file onto `self.real_video_post_config.pixsoma_weights`
+    /// atomically. On error, leaves existing config unchanged.
+    pub fn load_pixsoma_weights_file(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<(), RenderHardwareError> {
+        let next = self
+            .real_video_post_config
+            .clone()
+            .load_pixsoma_weights_file(path)?;
+        self.real_video_post_config = next;
+        Ok(())
     }
 
     /// Borrow the resident GPU output texture (`TEXTURE_BINDING | STORAGE_BINDING | COPY_SRC`)
@@ -14481,6 +14585,13 @@ mod tests {
             )
             .expect("fused alpine_cinema locked-UI step");
         assert!(out_fused.real_video_post_dispatched);
+        assert!(
+            pipe.real_video_post_state
+                .as_ref()
+                .and_then(|st| st.fused_cine_runner.as_ref())
+                .is_some_and(FusedPixSomaCineGpuRunner::has_ui_mask),
+            "fused cinema stage must enable CINEMA_GPU_FLAG_HAS_UI_MASK with forwarded GPU lock mask"
+        );
         assert_eq!(pipe.last_frame_fusion_stats().command_encoders, 1);
         assert_eq!(pipe.last_frame_fusion_stats().queue_submits, 1);
         let fused_rgba = read_rgba8(pipe.real_video_output_texture().expect("fused output tex"));
@@ -14502,6 +14613,140 @@ mod tests {
         println!(
             "[REAL-VIDEO LOCKED-UI GPU] standalone_locked_drift={max_locked_drift_u8} LSB | fused_locked_drift={max_fused_locked_drift_u8} LSB | scene_grade_diff={max_unlocked_diff_u8} LSB | cmd_enc=1 submits=1"
         );
+    }
+
+    #[test]
+    fn real_video_pixsoma_weights_runtime_loader_and_validation() {
+        struct TempFileGuard(std::path::PathBuf);
+        impl Drop for TempFileGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+
+        let trained = PixSomaV2Weights::open_hdr_t4_trained();
+        let valid_bytes = trained.to_bytes();
+        assert_eq!(valid_bytes.len(), PIXSOMA_V2_WEIGHT_BYTES);
+
+        // 1. Valid in-memory load preserves enabled=false until caller opts in.
+        let cfg_disabled = RealVideoPostConfig::default()
+            .with_pixsoma_weights_bytes(&valid_bytes)
+            .expect("valid 5472 B payload must load");
+        assert!(!cfg_disabled.enabled);
+        assert!(!cfg_disabled.has_active_stage());
+        assert_eq!(cfg_disabled.pixsoma_weights.as_ref(), Some(&trained));
+
+        let mut pipe = RayPipeline::new();
+        pipe.set_pixsoma_weights_bytes(&valid_bytes)
+            .expect("RayPipeline::set_pixsoma_weights_bytes succeeds");
+        assert!(!pipe.needs_full_rays_surface());
+        pipe.real_video_post_config.enabled = true;
+        assert!(pipe.needs_full_rays_surface());
+
+        // 2. Invalid payloads fail loudly and leave prior weights untouched (atomicity).
+        let short = vec![0x3Fu8; 12];
+        assert!(matches!(
+            pipe.set_pixsoma_weights_bytes(&short),
+            Err(PixSomaV2WeightsError::ByteLengthMismatch {
+                expected: PIXSOMA_V2_WEIGHT_BYTES,
+                actual: 12
+            })
+        ));
+        let zeros = vec![0u8; PIXSOMA_V2_WEIGHT_BYTES];
+        assert_eq!(
+            pipe.set_pixsoma_weights_bytes(&zeros),
+            Err(PixSomaV2WeightsError::AllZeroPayload)
+        );
+        let mut with_nan = valid_bytes.clone();
+        with_nan[0..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(
+            pipe.set_pixsoma_weights_bytes(&with_nan),
+            Err(PixSomaV2WeightsError::NonFiniteScalar { index: 0 })
+        );
+        let mut with_subnormal = valid_bytes.clone();
+        with_subnormal[8..12].copy_from_slice(&1.0e-40_f32.to_le_bytes());
+        assert_eq!(
+            pipe.set_pixsoma_weights_bytes(&with_subnormal),
+            Err(PixSomaV2WeightsError::SubnormalScalar { index: 2 })
+        );
+        assert_eq!(
+            pipe.real_video_post_config().pixsoma_weights.as_ref(),
+            Some(&trained),
+            "rejected payloads must not clobber installed weights"
+        );
+
+        // 3. Disk file loader & env-value path (bounded read, zero unsafe env mutation).
+        let pid = std::process::id();
+        let valid_path = std::env::temp_dir().join(format!("fp_pixsoma_valid_{pid}.bin"));
+        let oversize_path = std::env::temp_dir().join(format!("fp_pixsoma_oversize_{pid}.bin"));
+        let missing_path = std::env::temp_dir().join(format!("fp_pixsoma_missing_{pid}.bin"));
+        let _g1 = TempFileGuard(valid_path.clone());
+        let _g2 = TempFileGuard(oversize_path.clone());
+        let _ = std::fs::remove_file(&missing_path);
+
+        std::fs::write(&valid_path, &valid_bytes).expect("write temp valid weights");
+        let mut oversize = valid_bytes.clone();
+        oversize.push(0);
+        std::fs::write(&oversize_path, &oversize).expect("write temp oversize weights");
+
+        let from_file = RealVideoPostConfig::default()
+            .load_pixsoma_weights_file(&valid_path)
+            .expect("load valid temp file");
+        assert_eq!(from_file.pixsoma_weights.as_ref(), Some(&trained));
+
+        let mut pipe2 = RayPipeline::new();
+        pipe2
+            .load_pixsoma_weights_file(&valid_path)
+            .expect("RayPipeline::load_pixsoma_weights_file succeeds");
+        assert_eq!(
+            pipe2.real_video_post_config().pixsoma_weights.as_ref(),
+            Some(&trained)
+        );
+        assert!(pipe2.load_pixsoma_weights_file(&oversize_path).is_err());
+        assert!(pipe2.load_pixsoma_weights_file(&missing_path).is_err());
+        assert_eq!(
+            pipe2.real_video_post_config().pixsoma_weights.as_ref(),
+            Some(&trained)
+        );
+
+        assert_eq!(
+            RealVideoPostConfig::default()
+                .load_pixsoma_weights_env_value(None)
+                .expect("None env is no-op")
+                .pixsoma_weights,
+            None
+        );
+        assert_eq!(
+            RealVideoPostConfig::default()
+                .load_pixsoma_weights_env_value(Some(std::ffi::OsStr::new("   ")))
+                .expect("blank env is no-op")
+                .pixsoma_weights,
+            None
+        );
+        assert_eq!(
+            RealVideoPostConfig::default()
+                .load_pixsoma_weights_env_value(Some(valid_path.as_os_str()))
+                .expect("valid env path loads weights")
+                .pixsoma_weights
+                .as_ref(),
+            Some(&trained)
+        );
+        assert!(
+            RealVideoPostConfig::default()
+                .load_pixsoma_weights_env_value(Some(missing_path.as_os_str()))
+                .is_err()
+        );
+
+        // 4. Optional local CT12-A / Open-HDR verified binary check (never committed to git).
+        let local_bin = std::path::Path::new(
+            "/tmp/rayshouse-open-hdr-verified/pixsoma_v2_fused_weights.bin",
+        );
+        if local_bin.exists() {
+            let loaded = RealVideoPostConfig::default()
+                .load_pixsoma_weights_file(local_bin)
+                .expect("load verified local pixsoma_v2_fused_weights.bin");
+            assert_eq!(loaded.pixsoma_weights.as_ref(), Some(&trained));
+        }
     }
 
     #[test]
