@@ -21,6 +21,7 @@ pub mod engine_ecs;
 pub mod events;
 pub mod exploration_media;
 pub mod fernbank_encounter;
+pub(crate) mod finite_math;
 pub mod fluid_ecs;
 pub mod hyper_demo;
 pub mod ids;
@@ -483,6 +484,9 @@ impl SimWorld {
                 seed,
             ));
         }
+        if !world.contains_resource::<multiplayer_ops::ScoreTracker>() {
+            world.insert_resource(multiplayer_ops::ScoreTracker::default());
+        }
 
         self.schedule.add_systems(
             (
@@ -533,13 +537,44 @@ impl SimWorld {
             &self.world,
         ));
         if let Some(router) = self.world.get_resource::<multiplayer_ops::ChatRouter>() {
+            h.write_u8(0xB0);
             h.write_u64(router.digest());
         }
+        if let Some(console) = self
+            .world
+            .get_resource::<multiplayer_ops::ConsoleCommandRegistry>()
+        {
+            h.write_u8(0xB1);
+            h.write_u64(console.digest());
+        }
+        if let Some(emotes) = self.world.get_resource::<multiplayer_ops::EmoteCatalog>() {
+            h.write_u8(0xB2);
+            h.write_u64(emotes.digest());
+        }
         if let Some(guilds) = self.world.get_resource::<multiplayer_ops::GuildRegistry>() {
+            h.write_u8(0xB3);
             h.write_u64(guilds.digest());
         }
         if let Some(waves) = self.world.get_resource::<multiplayer_ops::WaveDirector>() {
+            h.write_u8(0xB4);
             h.write_u64(waves.digest());
+        }
+        if let Some(scores) = self.world.get_resource::<multiplayer_ops::ScoreTracker>() {
+            h.write_u8(0xB5);
+            h.write_u64(scores.digest());
+        }
+        let mut emote_states: Vec<(StableSimId, multiplayer_ops::EmoteState)> = {
+            let mut q = self
+                .world
+                .query::<(&StableSimId, &multiplayer_ops::EmoteState)>();
+            q.iter(&self.world).map(|(&id, &st)| (id, st)).collect()
+        };
+        emote_states.sort_by_key(|(id, _)| *id);
+        h.write_u8(0xB6);
+        h.write_u32(emote_states.len() as u32);
+        for (id, st) in emote_states {
+            h.write_u64(id.0);
+            st.hash_into(&mut h);
         }
         h.finish()
     }

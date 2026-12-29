@@ -8,7 +8,7 @@
 //! 4. **Surface Mover** (`SurfaceMoverMode`, `KinematicSurfaceMover`, `SurfaceRider`, `step_surface_movers_system`)
 //! 5. **Waypoint Routes** (`RouteLoopMode`, `WaypointNode`, `RouteId`, `WaypointRoute`, `WaypointRouteCatalog`, `RouteFollower`, `step_waypoint_routes_system`)
 
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::FRAC_PI_2;
 
 use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, Res, ResMut, Resource, World};
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,10 @@ use crate::SimError;
 use crate::clock::SimClock;
 use crate::digest::SimHasher;
 use crate::events::SimEventQueue;
+use crate::finite_math::{
+    clamp_finite_f64, finite_nonneg_f32, is_finite_vec3_f32, normalize3_safe, sanitize_vec3_f32,
+    wrap_angle_rad_o1,
+};
 use crate::ids::{ItemId, StableEntityIndex, StableIdAllocator, StableSimId, TagId};
 use crate::inventory::{DirtyInventory, SimInventory, SimItemCatalog};
 
@@ -107,11 +111,6 @@ fn vec3_scale(v: [f32; 3], s: f32) -> [f32; 3] {
 }
 
 #[inline]
-fn vec3_len(v: [f32; 3]) -> f32 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
-}
-
-#[inline]
 fn vec3_dist_f64(a: [f32; 3], b: [f32; 3]) -> f64 {
     let dx = f64::from(b[0]) - f64::from(a[0]);
     let dy = f64::from(b[1]) - f64::from(a[1]);
@@ -130,36 +129,22 @@ fn vec3_lerp_f64(a: [f32; 3], b: [f32; 3], t: f64) -> [f32; 3] {
 
 #[inline]
 fn normalize_dir_or_default(v: [f32; 3], fallback: [f32; 3]) -> [f32; 3] {
-    let len = vec3_len(v);
-    if len.is_finite() && len > 1e-6 {
-        let inv = 1.0 / len;
-        [v[0] * inv, v[1] * inv, v[2] * inv]
-    } else {
-        fallback
-    }
+    normalize3_safe(v, fallback)
 }
 
 #[inline]
 fn rotate_y(v: [f32; 3], yaw_rad: f32) -> [f32; 3] {
-    if yaw_rad == 0.0 {
+    let yaw = wrap_angle_rad(yaw_rad);
+    if yaw == 0.0 {
         return v;
     }
-    let (s, c) = yaw_rad.sin_cos();
+    let (s, c) = yaw.sin_cos();
     [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c]
 }
 
 #[inline]
-fn wrap_angle_rad(mut angle: f32) -> f32 {
-    if !angle.is_finite() {
-        return 0.0;
-    }
-    while angle > PI {
-        angle -= TAU;
-    }
-    while angle <= -PI {
-        angle += TAU;
-    }
-    if angle == -0.0 { 0.0 } else { angle }
+fn wrap_angle_rad(angle: f32) -> f32 {
+    wrap_angle_rad_o1(angle)
 }
 
 #[inline]
@@ -675,12 +660,9 @@ pub fn chop_tree(
         });
     }
 
-    let applied = if damage.is_finite() && damage > 0.0 {
-        damage
-    } else {
-        0.0
-    };
-    tree.hp = (tree.hp - applied).max(0.0);
+    let applied = finite_nonneg_f32(damage);
+    let base_hp = finite_nonneg_f32(tree.hp);
+    tree.hp = finite_nonneg_f32(base_hp - applied);
 
     let mut events = vec![TreeEvent::TreeDamaged {
         tree_id: tree.tree_id,
@@ -1021,7 +1003,12 @@ where
         });
     }
 
-    let exit_local = mount_seats.seats[state.seat_index].exit_offset;
+    let mount_pos = sanitize_vec3_f32(mount_pos, [0.0, 0.0, 0.0]);
+    let mount_yaw = wrap_angle_rad(mount_yaw);
+    let exit_local = sanitize_vec3_f32(
+        mount_seats.seats[state.seat_index].exit_offset,
+        [2.0, 0.0, 0.0],
+    );
     let lateral = exit_local[0].abs().max(2.0);
     let candidates = [
         exit_local,
@@ -1034,6 +1021,7 @@ where
     let chosen = candidates
         .into_iter()
         .map(|local| vec3_add(mount_pos, rotate_y(local, mount_yaw)))
+        .filter(|&world_pos| is_finite_vec3_f32(world_pos))
         .find(|&world_pos| !is_blocked(world_pos))
         .ok_or(WorldInteractionError::NoSafeDismountPoint(state.mount))?;
 
@@ -1250,7 +1238,14 @@ impl KinematicSurfaceMover {
         self.prev_pos = self.current_pos;
         self.prev_yaw = self.current_yaw;
 
-        if !self.active || self.completed || self.waypoints.len() < 2 || self.speed_mps <= 0.0 {
+        if !self.active
+            || self.completed
+            || self.waypoints.len() < 2
+            || !self.speed_mps.is_finite()
+            || self.speed_mps <= 0.0
+            || !dt.is_finite()
+            || dt <= 0.0
+        {
             self.delta_pos = [0.0, 0.0, 0.0];
             self.delta_yaw = 0.0;
             return;
@@ -1268,9 +1263,25 @@ impl KinematicSurfaceMover {
             self.target_index = n - 1;
         }
         let target = self.waypoints[self.target_index];
+        if !is_finite_vec3_f32(target) || !is_finite_vec3_f32(self.segment_start_pos) {
+            self.delta_pos = [0.0, 0.0, 0.0];
+            self.delta_yaw = 0.0;
+            return;
+        }
         let seg_len = vec3_dist_f64(self.segment_start_pos, target);
-        let step_m = f64::from(self.speed_mps) * dt.max(0.0);
+        let step_m = f64::from(self.speed_mps) * dt;
+        if !seg_len.is_finite() || !step_m.is_finite() {
+            self.delta_pos = [0.0, 0.0, 0.0];
+            self.delta_yaw = 0.0;
+            return;
+        }
+        if !self.segment_traveled_m.is_finite() || self.segment_traveled_m < 0.0 {
+            self.segment_traveled_m = 0.0;
+        }
         self.segment_traveled_m += step_m;
+        if !self.segment_traveled_m.is_finite() {
+            self.segment_traveled_m = seg_len;
+        }
 
         if seg_len <= 1e-9 || self.segment_traveled_m + 1e-9 >= seg_len {
             // Snap cleanly onto waypoint to eliminate drift and overshoot.
@@ -1284,12 +1295,12 @@ impl KinematicSurfaceMover {
             self.advance_target_index();
             self.pause_remaining = self.pause_ticks;
         } else {
-            let t = (self.segment_traveled_m / seg_len).clamp(0.0, 1.0);
+            let t = clamp_finite_f64(self.segment_traveled_m / seg_len, 0.0, 1.0, 0.0);
             self.current_pos = vec3_lerp_f64(self.segment_start_pos, target, t);
             if let Some(&target_yaw) = self.waypoint_yaws.get(self.target_index) {
-                let yaw_diff = wrap_angle_rad(target_yaw - self.segment_start_yaw);
-                self.current_yaw =
-                    wrap_angle_rad(self.segment_start_yaw + (f64::from(yaw_diff) * t) as f32);
+                let start_yaw = wrap_angle_rad(self.segment_start_yaw);
+                let yaw_diff = wrap_angle_rad(wrap_angle_rad(target_yaw) - start_yaw);
+                self.current_yaw = wrap_angle_rad(start_yaw + (f64::from(yaw_diff) * t) as f32);
             }
         }
 
@@ -1553,7 +1564,12 @@ pub fn step_route_follower(
     dt: f64,
 ) -> Vec<RouteEvent> {
     let mut events = Vec::new();
-    if follower.paused || follower.completed || route.nodes.is_empty() {
+    if follower.paused
+        || follower.completed
+        || route.nodes.is_empty()
+        || !dt.is_finite()
+        || dt <= 0.0
+    {
         return events;
     }
     if follower.current_node >= route.nodes.len() {
@@ -1570,12 +1586,18 @@ pub fn step_route_follower(
 
     let node = route.nodes[follower.current_node];
     let speed = node.speed_override.unwrap_or(route.default_speed_mps);
-    if speed <= 0.0 {
+    if !speed.is_finite() || speed <= 0.0 {
+        return events;
+    }
+    if !is_finite_vec3_f32(follower.pos) || !is_finite_vec3_f32(node.pos) {
         return events;
     }
 
     let dist = vec3_dist_f64(follower.pos, node.pos);
-    let max_step = f64::from(speed) * dt.max(0.0);
+    let max_step = f64::from(speed) * dt;
+    if !dist.is_finite() || !max_step.is_finite() {
+        return events;
+    }
 
     if dist <= max_step + 1e-6 {
         follower.pos = node.pos;
@@ -1592,7 +1614,7 @@ pub fn step_route_follower(
         }
     } else if dist > 0.0 {
         let to_node = vec3_sub(node.pos, follower.pos);
-        let ratio = (max_step / dist) as f32;
+        let ratio = clamp_finite_f64(max_step / dist, 0.0, 1.0, 0.0) as f32;
         follower.pos = vec3_add(follower.pos, vec3_scale(to_node, ratio));
     }
 
