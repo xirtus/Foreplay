@@ -5,6 +5,7 @@
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> vis: array<vec2<u32>>;
+@group(0) @binding(2) var<storage, read> vis_wind: array<vec4<f32>>;
 
 @group(1) @binding(0) var<storage, read> archs: array<Arch>;
 @group(1) @binding(1) var<storage, read> trees: array<Tree>;
@@ -22,6 +23,7 @@
 @group(1) @binding(13) var<uniform> flora_dyn: FloraDynamicState;
 @group(1) @binding(14) var scans: texture_2d_array<f32>;
 @group(1) @binding(15) var tile: sampler;
+@group(1) @binding(16) var<storage, read> imp_cell_strips: array<vec4<f32>>;
 
 // ---------------------------------------------------------------------
 // Measured surfaces (CC0 photo scans, materials.rs). Layer pairs:
@@ -362,6 +364,9 @@ fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     var keep = t.leaf_mul;
     if (frame.mode.x != 2u) {
         keep *= season_leaf(a, t);
+        if (rank > frame.causal_a.x) {
+            return o;
+        }
     }
     if (rank > frac * keep) {
         return o;
@@ -378,19 +383,30 @@ fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let phase = f32((l.wind >> 8u) & 0xFFu) / 255.0;
     let curl = f32((l.wind >> 24u) & 0xFFu) / 255.0;
     let tm = frame.cam_pos.w;
-    // flutter: damped by lean stiffness so TAA/ForeplaySR never smears wind-blown needles
-    let stiff_damp = clamp(1.15 - flora_dyn.lean_stiffness * 0.75, 0.20, 1.0);
-    let flut = sin(tm * (7.0 + phase * 6.0) + phase * 40.0) * frame.wind.z * tree_gust(vec2<f32>(t.px + l.px, t.pz + l.pz)) * 0.035 * flex * stiff_damp;
+    var vw = vec4<f32>(0.0);
+    if (frame.mode.x != 2u) {
+        vw = vis_wind[draw.base + ii];
+    }
+    // blade flutter reuses compute-hoisted per-tree gust (skipped in shadow & bake passes)
+    var flut = 0.0;
+    if (frame.mode.x == 0u && t.state == 1u) {
+        let stiff_damp = clamp(1.15 - flora_dyn.lean_stiffness * 0.75, 0.20, 1.0);
+        flut = sin(tm * (7.0 + phase * 6.0) + phase * 40.0) * frame.wind.z * vw.w * 0.035 * flex * stiff_damp;
+    }
     let s2 = normalize(side + n0 * flut);
     var local = vec3<f32>(l.px, l.py, l.pz) + ax * (c.y * size) + s2 * (c.x * size * aspect * 0.5);
     // the tip droops a little (curved blade): the quad's far edge bends down
     local -= n0 * (c.y * c.y * curl * size * 0.18);
     let h01 = l.py / max(a.height, 0.1);
     var wp = tree_world(t, a, local);
-    if (frame.mode.x != 2u) {
-        let dist_cam = max(distance(wp, frame.cam_pos.xyz), 0.5);
-        let proj_px = (size * t.scale / dist_cam) * frame.lod_pos.w;
-        wp += tree_wind(flora_dyn, wp, h01, a.height * t.scale, flex, phase, t.hue, proj_px) * select(1.0, 0.0, t.state == 2u);
+    if (frame.mode.x != 2u && t.state != 2u) {
+        let bend = h01 * h01;
+        var wind_off = vec3<f32>(vw.x, vw.z, vw.y) * bend;
+        if (frame.mode.x == 0u) {
+            let twig = sin(tm * 2.1 + phase * 6.283 + t.hue) * frame.wind.z * vw.w * 0.015 * flex * h01;
+            wind_off += vec3<f32>(frame.wind.x, 0.35, frame.wind.y) * twig;
+        }
+        wp += wind_off;
     }
     o.clip = frame.view_proj * vec4<f32>(wp, 1.0);
     o.uv = c;
@@ -407,13 +423,14 @@ fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     }
     // raw rank, also for impostor bakes: a baked texel keeps only its front
     // leaf, and on the real mesh leaves behind it fill in when it drops, so
-    // the bake subset's low ranks stand in for the lowest rank along the ray
-    o.info = vec4<f32>(f32((a.flags >> 8u) & 0xFFu), ff.x, aspect, rank);
+    // the bake subset's low ranks stand in for the lowest rank along the ray.
+    // Pack evergreen bit into bit 8 of info.x alongside shape (bits 0..7).
+    o.info = vec4<f32>(f32(((a.flags >> 8u) & 0xFFu) | ((a.flags & 1u) << 8u)), ff.x, aspect, rank);
     return o;
 }
 
 fn leaf_alpha(in: LeafVary, uv_fw: f32) -> f32 {
-    let d = leaf_sdf(u32(in.info.x), vec2<f32>(in.uv.x, in.uv.y), in.info.z);
+    let d = leaf_sdf(u32(in.info.x) & 0xFFu, vec2<f32>(in.uv.x, in.uv.y), in.info.z);
     let w = max(uv_fw, 1e-4);
     return clamp(0.5 - d / w, 0.0, 1.0);
 }
@@ -430,8 +447,8 @@ fn fs_leaf(in: LeafVary, @builtin(front_facing) ff: bool) -> MainOut {
     var o: MainOut;
     // Keep derivatives in uniform control flow before OMM early-reject branches.
     let uv_fw = max(length(fwidth(in.uv)), 1e-4);
-    let omm = leaf_omms[in.species];
-    let omm_state = omm4_card_grid_decision(omm, in.uv);
+    let omm_lu = card_grid_lookup(in.uv);
+    let omm_state = omm4_quad_decision(leaf_omms[in.species].cells[omm_lu.cell_idx], omm_lu.local_uv);
     if (omm_state == 0u) {
         discard;
     }
@@ -450,42 +467,86 @@ fn fs_leaf(in: LeafVary, @builtin(front_facing) ff: bool) -> MainOut {
     if (dither_out(in.clip, in.info.y)) {
         discard;
     }
-    let cr = eval_causal_flora_response(
-        frame.causal.x,
-        frame.causal.y,
-        frame.causal.z,
-        frame.causal.w,
-        wetness(),
-        frame.season.w,
-        false,
-    );
-    if (in.info.w > cr.leaf_retention) {
-        discard;
-    }
+    let raw_shape = u32(in.info.x);
+    let shape = raw_shape & 0xFFu;
+    let is_evergreen = (raw_shape & 0x100u) != 0u;
+    let chlorophyll_browning = select(frame.causal_a.y, frame.causal_b.w, is_evergreen);
+    let porosity_darken = frame.causal_a.z;
+    let char_blackening = frame.causal_a.w;
+    let wet_sheen = frame.causal_b.x;
+    let snow_bend = frame.causal_b.y;
+    let ember_glow = frame.causal_b.z;
+    let emissive_rgb = vec3<f32>(ember_glow, ember_glow * 0.28, ember_glow * 0.03);
     var n = normalize(in.normal);
     if (!ff) {
         n = -n;
     }
-    var alb = mix(in.col_ao.rgb, vec3<f32>(0.24, 0.14, 0.04), cr.chlorophyll_browning * 0.85);
-    alb = mix(alb * cr.porosity_darken, vec3<f32>(0.02), cr.char_blackening);
-    let wet = max(wetness(), cr.wet_sheen);
-    let snow = max(frame.season.w, cr.snow_bend) * smoothstep(0.2, 0.7, n.y) * 0.85;
-    var c = shade_foliage(alb, n, in.wp, in.col_ao.w, wet, snow) + cr.emissive_rgb;
+    let detail_fade = 1.0 - smoothstep(0.02, 0.18, uv_fw);
+    let is_top = select(0.0, 1.0, ff);
+    var vein_thick = 1.0;
+    var alb = in.col_ao.rgb;
+    if (detail_fade > 0.01) {
+        if (shape != 4u && shape != 5u && shape != 8u) {
+            let u_abs = abs(in.uv.x);
+            let v_uv = clamp(in.uv.y, 0.0, 1.0);
+            let midrib = 1.0 - smoothstep(0.012, 0.055 * (1.0 - 0.55 * v_uv) + 0.015, u_abs);
+            var lat = 0.0;
+            if (shape == 2u) {
+                let pc = vec2<f32>(in.uv.x * 0.55, v_uv - 0.22);
+                let pa = atan2(pc.x, pc.y);
+                let p_rib = (1.0 - smoothstep(0.0, 0.14, abs(sin(pa * 2.5)))) * smoothstep(0.02, 0.14, length(pc));
+                lat = max(p_rib * 0.85, (1.0 - smoothstep(0.0, 0.18, abs(fract(v_uv * 9.0 - u_abs * 1.9) - 0.5))) * 0.55);
+            } else {
+                lat = (1.0 - smoothstep(0.0, 0.16, abs(fract(v_uv * 10.0 - u_abs * 2.1) - 0.5))) * smoothstep(0.04, 0.14, u_abs) * (1.0 - smoothstep(0.82, 0.98, v_uv));
+            }
+            let vein = clamp(max(midrib, lat * 0.72), 0.0, 1.0) * detail_fade;
+            vein_thick = 1.0 - vein * 0.52;
+            let side_len = length(in.side);
+            let side_n = select(vec3<f32>(1.0, 0.0, 0.0), in.side / side_len, side_len > 1e-4);
+            let fold_sign = select(-1.0, 1.0, in.uv.x >= 0.0) * select(-1.0, 1.0, ff);
+            n = normalize(n + side_n * (fold_sign * (0.14 * (1.0 - midrib) + 0.05 * lat) * detail_fade));
+            let vein_col = alb * vec3<f32>(1.28, 1.34, 0.78) + vec3<f32>(0.012, 0.016, 0.004);
+            alb = mix(alb, vein_col, vein * 0.42);
+            alb *= mix(vec3<f32>(1.0), vec3<f32>(1.08, 1.04, 0.92), smoothstep(0.55, 1.0, v_uv) * 0.35 * detail_fade);
+            if (!ff) {
+                alb = mix(alb, alb * vec3<f32>(1.12, 1.18, 1.06) + vec3<f32>(0.012, 0.015, 0.010), 0.32 * detail_fade);
+            }
+        } else if (shape == 4u || shape == 5u) {
+            var stem = 0.0;
+            var tip = 0.0;
+            if (shape == 4u) {
+                stem = (1.0 - smoothstep(0.06, 0.18, abs(in.uv.x))) * (1.0 - smoothstep(0.75, 0.96, in.uv.y)) * detail_fade;
+                tip = smoothstep(0.52, 0.95, max(abs(in.uv.x) * 1.15, in.uv.y)) * detail_fade;
+            } else {
+                let r_pine = length(vec2<f32>(in.uv.x * 0.75, in.uv.y));
+                stem = (1.0 - smoothstep(0.14, 0.30, r_pine)) * detail_fade;
+                tip = smoothstep(0.58, 0.92, r_pine) * detail_fade;
+            }
+            alb = mix(alb, vec3<f32>(0.11, 0.068, 0.032), stem * 0.72);
+            alb = mix(alb, alb * vec3<f32>(1.18, 1.24, 0.94), tip * 0.40);
+            vein_thick = 1.0 - stem * 0.75;
+        }
+    }
+    alb = mix(alb, vec3<f32>(0.24, 0.14, 0.04), chlorophyll_browning * 0.85);
+    alb = mix(alb * porosity_darken, vec3<f32>(0.02), char_blackening);
+    let wet = max(wetness(), wet_sheen);
+    let snow = max(frame.season.w, snow_bend) * smoothstep(0.2, 0.7, n.y) * 0.85;
+    var c = shade_foliage_micro(alb, n, in.wp, in.col_ao.w, wet, snow, vein_thick, is_top) + emissive_rgb;
     c = apply_fog(c, in.wp);
     o.hdr = vec4<f32>(c, alpha);
-    o.aux = vec4<f32>(distance(in.wp, frame.cam_pos.xyz), 0.0, 0.0, alpha);
+    o.aux = vec4<f32>(min(distance(in.wp, frame.cam_pos.xyz), 200.0), 0.0, 0.0, alpha);
     return o;
 }
 
 @fragment
 fn fs_leaf_shadow(in: LeafVary) {
-    let omm = leaf_omms[in.species];
-    if (omm64_card_grid_skip(omm, in.uv)) {
+    let omm_lu = card_grid_lookup(in.uv);
+    let omm_state = omm4_quad_decision(leaf_omms[in.species].cells[omm_lu.cell_idx], omm_lu.local_uv);
+    if (omm_state == 0u) {
         discard;
     }
-    let omm_state = omm4_card_grid_decision(omm, in.uv);
     if (omm_state == 2u) {
-        let d = leaf_sdf(u32(in.info.x), in.uv, in.info.z);
+        let d = leaf_sdf(u32(in.info.x) & 0xFFu, in.uv, in.info.z);
         if (d > 0.0) {
             discard;
         }
@@ -498,13 +559,13 @@ fn fs_leaf_shadow(in: LeafVary) {
 @fragment
 fn fs_leaf_bake(in: LeafVary, @builtin(front_facing) ff: bool) -> BakeOut {
     var o: BakeOut;
-    let omm = leaf_omms[in.species];
-    if (omm64_card_grid_skip(omm, in.uv)) {
+    let omm_lu = card_grid_lookup(in.uv);
+    let omm_state = omm4_quad_decision(leaf_omms[in.species].cells[omm_lu.cell_idx], omm_lu.local_uv);
+    if (omm_state == 0u) {
         discard;
     }
-    let omm_state = omm4_card_grid_decision(omm, in.uv);
     if (omm_state == 2u) {
-        let d = leaf_sdf(u32(in.info.x), in.uv, in.info.z);
+        let d = leaf_sdf(u32(in.info.x) & 0xFFu, in.uv, in.info.z);
         if (d > 0.0) {
             discard;
         }
@@ -538,18 +599,23 @@ fn vs_bark(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let t = trees[v.x];
     let a = archs[t.arch];
     let ff = unpack2x16unorm(v.y);
-    let idx = bark_idx[a.bark_istart + vi];
-    let b = bark[a.bark_vstart + idx];
+    let b = bark[vi];
     let local = vec3<f32>(b.px, b.py, b.pz);
     let n0 = oct_decode(b.normal);
     let flex = f32((b.wind >> 8u) & 0xFFu) / 255.0;
     let phase = f32((b.wind >> 16u) & 0xFFu) / 255.0;
     var wp = tree_world(t, a, local);
     if (frame.mode.x != 2u && t.state == 1u) {
+        let vw = vis_wind[draw.base + ii];
         let h01 = b.py / max(a.height, 0.1);
-        let dist_cam = max(distance(wp, frame.cam_pos.xyz), 0.5);
-        let proj_px = (a.height * t.scale / dist_cam) * frame.lod_pos.w;
-        wp += tree_wind(flora_dyn, wp, h01, a.height * t.scale, flex, phase, t.hue, proj_px);
+        let bend = h01 * h01;
+        var wind_off = vec3<f32>(vw.x, vw.z, vw.y) * bend;
+        if (frame.mode.x == 0u) {
+            let tm = frame.cam_pos.w;
+            let twig = sin(tm * 2.1 + phase * 6.283 + t.hue) * frame.wind.z * vw.w * 0.015 * flex * h01;
+            wind_off += vec3<f32>(frame.wind.x, 0.35, frame.wind.y) * twig;
+        }
+        wp += wind_off;
     }
     o.clip = frame.view_proj * vec4<f32>(wp, 1.0);
     o.uv = unpack2x16float(b.uv);
@@ -609,47 +675,62 @@ fn bark_marks(uv: vec2<f32>, around: f32, along: f32, share: f32, thick: f32, sa
 }
 
 fn bark_pattern(p: u32, uv: vec2<f32>, h: f32) -> Bark {
-    let wander = vec2<f32>(vnoise(uv * vec2<f32>(5.0, 2.0)), vnoise(uv * vec2<f32>(9.0, 5.0) + 7.0)) - 0.5;
+    let w_f = vec2<f32>(fbm2(uv * vec2<f32>(7.0, 3.0), 2), fbm2(uv * vec2<f32>(11.0, 6.0) + 7.3, 2)) - 0.5;
     switch p {
-        case 1u: { // smooth (beech): grey, faintly banded, with pale lichen
-            let band = vnoise(vec2<f32>(uv.x * 3.0, uv.y * 14.0));
-            let lichen = smoothstep(0.58, 0.70, fbm2(uv * vec2<f32>(9.0, 7.0), 4) * 1.75);
-            return Bark(0.74 + 0.26 * band + 0.42 * lichen, -0.0012 * band);
+        case 1u: { // smooth (beech): grey, subtle banding, fine horizontal creases, pale lichen
+            let band = vnoise(vec2<f32>(uv.x * 4.0, uv.y * 18.0));
+            let crease = bark_marks(uv + w_f * vec2<f32>(0.02, 0.01), 6.0, 24.0, 0.28, 0.08, 11u);
+            let lichen = smoothstep(0.56, 0.70, fbm2(uv * vec2<f32>(11.0, 9.0), 3) * 1.75);
+            let tone = (0.76 + 0.24 * band + 0.38 * lichen) * (1.0 - 0.24 * crease);
+            return Bark(tone, -0.0014 * band - 0.0035 * crease);
         }
-        case 2u: { // birch: white paper, thin dashes, a few eye-shaped scars, black cracks at the foot
-            let dash = max(bark_marks(uv, 7.0, 46.0, 0.42, 0.16, 5u), bark_marks(uv + vec2<f32>(0.37, 0.11), 13.0, 74.0, 0.34, 0.20, 15u) * 0.8);
-            let rough = uv + (wander + 0.4 * (vnoise(uv * 60.0) - 0.5)) * vec2<f32>(0.05, 0.05);
-            let scar = bark_marks(rough, 3.0, 3.4, 0.30, 0.20, 25u);
+        case 2u: { // birch: crisp smaller lenticels (thick=0.09), eye scars, dark fissured foot
+            let dash = max(
+                bark_marks(uv, 10.0, 56.0, 0.40, 0.09, 5u),
+                bark_marks(uv + vec2<f32>(0.37, 0.11), 16.0, 88.0, 0.34, 0.09, 15u) * 0.75,
+            );
+            let rough = uv + (w_f + 0.35 * (vnoise(uv * 64.0) - 0.5)) * vec2<f32>(0.04, 0.04);
+            let scar = bark_marks(rough, 4.0, 4.5, 0.26, 0.16, 25u);
             let foot = smoothstep(1.3, 0.1, h + (vnoise(uv * vec2<f32>(8.0, 3.0)) - 0.5) * 1.3);
-            let crack = foot * (1.0 - 0.6 * smoothstep(0.05, 0.30, bark_cells(uv + wander * 0.05, 9.0, 4.0, 3u).x));
-            let paper = 0.86 + 0.20 * vnoise(vec2<f32>(uv.x * 4.0, uv.y * 30.0));
-            return Bark(paper * (1.0 - 0.72 * dash) * (1.0 - 0.86 * scar) * (1.0 - 0.80 * crack), -0.002 * dash - 0.006 * scar - 0.012 * crack);
+            let crack = foot * (1.0 - 0.65 * smoothstep(0.04, 0.28, bark_cells(uv + w_f * 0.05, 16.0, 6.0, 3u).x));
+            let paper = 0.88 + 0.18 * vnoise(vec2<f32>(uv.x * 6.0, uv.y * 34.0));
+            return Bark(
+                paper * (1.0 - 0.70 * dash) * (1.0 - 0.82 * scar) * (1.0 - 0.82 * crack),
+                -0.002 * dash - 0.006 * scar - 0.014 * crack,
+            );
         }
-        case 3u: { // plates (pine, spruce)
-            let c = bark_cells(uv + wander * 0.07, 9.0, 6.0, 41u);
-            let plate = smoothstep(0.02, 0.26, c.x);
-            return Bark((0.34 + 0.70 * plate) * (0.80 + 0.40 * c.y), 0.012 * (plate - 1.0));
+        case 3u: { // plates (pine, spruce): 2-octave fbm2-warped scaly plates
+            let c1 = bark_cells(uv + w_f * vec2<f32>(0.045, 0.055), 22.0, 11.0, 41u);
+            let c2 = bark_cells(uv + w_f * vec2<f32>(0.06, 0.04) + vec2<f32>(0.29, 0.41), 20.0, 14.0, 53u);
+            let p1 = smoothstep(0.03, 0.28, c1.x);
+            let p2 = smoothstep(0.04, 0.32, c2.x);
+            let plate = min(p1, 0.25 + 0.75 * p2);
+            let scale_var = 0.80 + 0.24 * c1.y + 0.16 * c2.y;
+            return Bark((0.40 + 0.64 * plate) * scale_var, 0.011 * (plate - 1.0));
         }
-        case 4u: { // fibrous (redwood): long soft ridges that split and join
-            let c = bark_cells(uv + wander * vec2<f32>(0.05, 0.2), 17.0, 1.5, 61u);
-            let ridge = smoothstep(0.0, 0.55, c.x);
-            let fibre = vnoise(vec2<f32>(uv.x * 160.0, uv.y * 5.0));
-            return Bark((0.36 + 0.72 * ridge) * (0.80 + 0.35 * fibre), 0.030 * (ridge - 1.0));
+        case 4u: { // fibrous (redwood): braided vertical ridges with fine fibrous strands
+            let c1 = bark_cells(uv + w_f * vec2<f32>(0.04, 0.16), 26.0, 2.2, 61u);
+            let c2 = bark_cells(uv + w_f * vec2<f32>(0.055, 0.12) + vec2<f32>(0.19, 0.33), 26.0, 4.4, 71u);
+            let r1 = smoothstep(0.02, 0.50, c1.x);
+            let r2 = smoothstep(0.04, 0.55, c2.x);
+            let ridge = r1 * 0.68 + r2 * 0.32;
+            let fibre = fbm2(vec2<f32>(uv.x * 180.0, uv.y * 7.0), 2);
+            return Bark((0.40 + 0.66 * ridge) * (0.82 + 0.32 * fibre), 0.026 * (ridge - 1.0));
         }
-        default: { // furrowed (oak, maple): ridges that wander, split and join
-            let c = bark_cells(uv + wander * vec2<f32>(0.05, 0.12), 15.0, 4.2, 81u);
-            let ridge = smoothstep(0.02, 0.42, c.x);
-            return Bark((0.36 + 0.74 * ridge) * (0.82 + 0.30 * c.y), 0.020 * (ridge - 1.0));
+        default: { // furrowed (oak, maple): 2-octave fbm2-warped braided bark fissures
+            let c1 = bark_cells(uv + w_f * vec2<f32>(0.045, 0.11), 28.0, 2.8, 81u);
+            let c2 = bark_cells(uv + w_f * vec2<f32>(0.055, 0.08) + vec2<f32>(0.31, 0.17), 26.0, 5.2, 97u);
+            let r1 = smoothstep(0.02, 0.38, c1.x);
+            let r2 = smoothstep(0.03, 0.44, c2.x);
+            let ridge = min(r1, 0.30 + 0.70 * r2);
+            let grain = 0.84 + 0.18 * c1.y + 0.14 * c2.y;
+            return Bark((0.40 + 0.66 * ridge) * grain, 0.018 * (ridge - 1.0));
         }
     }
 }
 
-@fragment
-fn fs_bark(in: BarkVary) -> MainOut {
+fn bark_shade(in: BarkVary) -> MainOut {
     var o: MainOut;
-    if (dither_out(in.clip, in.info.y)) {
-        discard;
-    }
     let kind = u32(in.info.x);
     let pat = bark_pattern(kind, in.uv, in.h_local);
     // the pattern is a height: tilt the normal by how that height changes over the surface
@@ -669,11 +750,16 @@ fn fs_bark(in: BarkVary) -> MainOut {
     let seen = smoothstep(0.012, 0.003, length(dx) + length(dy));
     // measured bark: the scan carries the fine relief and colour noise,
     // the species pattern the large-scale character (ridges, plates, birch)
-    let bk = scan_uv_relief(2, vec2<f32>(in.uv.x * 2.0, in.uv.y * 0.8), in.wp, n, tang, along, frame.relief.y);
-    let scan_w = select(0.75, 0.22, kind == 2u || kind == 1u);
-    n = normalize(n - slope * (seen / max(1.0, length(slope) * 0.7)) + bk.bump * 1.2 * scan_w);
+    let bk = scan_uv_relief(2, vec2<f32>(in.uv.x * 4.0, in.uv.y * 2.8), in.wp, n, tang, along, frame.relief.y);
+    var scan_w = 0.75;
+    if (kind == 2u) {
+        scan_w = 0.30;
+    } else if (kind == 1u) {
+        scan_w = 0.42;
+    }
+    n = normalize(n - slope * (seen / max(1.0, length(slope) * 0.7)) + bk.bump * 1.45 * scan_w);
     let detail = mix(vec3<f32>(1.0), bk.albedo / vec3<f32>(0.053, 0.034, 0.021), scan_w * 0.75);
-    var albedo = in.col_ao.rgb * pat.tone * clamp(detail, vec3<f32>(0.25), vec3<f32>(2.2));
+    var albedo = in.col_ao.rgb * pat.tone * clamp(detail, vec3<f32>(0.40), vec3<f32>(2.2));
     if (kind == 2u) {
         // where the paper has peeled the younger bark is warm
         albedo *= mix(vec3<f32>(1.0), vec3<f32>(1.02, 0.80, 0.62), 0.7 * smoothstep(0.50, 0.85, vnoise(vec2<f32>(in.uv.x * 5.0, in.uv.y * 9.0) + 31.0)));
@@ -685,18 +771,15 @@ fn fs_bark(in: BarkVary) -> MainOut {
     let moss_amt = clamp(climb, 0.0, 1.0) * smoothstep(0.25, 0.6, vnoise(in.wp.xz * 9.0 + in.wp.y * 7.0));
     albedo = mix(albedo, mix(vec3<f32>(0.022, 0.040, 0.008), vec3<f32>(0.11, 0.16, 0.022), vnoise(in.wp.xz * 60.0 + in.wp.y * 43.0)), moss_amt * select(0.85, 1.0, in.info.w > 1.5));
     let wet = wetness();
-    let cr = eval_causal_flora_response(
-        frame.causal.x,
-        frame.causal.y,
-        frame.causal.z,
-        frame.causal.w,
-        wet,
-        frame.season.w,
-        false,
-    );
-    albedo *= cr.porosity_darken;
-    albedo = mix(albedo, vec3<f32>(0.02), cr.char_blackening);
-    let snow = max(frame.season.w, cr.snow_bend) * smoothstep(0.35, 0.75, n.y);
+    let porosity_darken = frame.causal_a.z;
+    let char_blackening = frame.causal_a.w;
+    let wet_sheen = frame.causal_b.x;
+    let snow_bend = frame.causal_b.y;
+    let ember_glow = frame.causal_b.z;
+    let emissive_rgb = vec3<f32>(ember_glow, ember_glow * 0.28, ember_glow * 0.03);
+    albedo *= porosity_darken;
+    albedo = mix(albedo, vec3<f32>(0.02), char_blackening);
+    let snow = max(frame.season.w, snow_bend) * smoothstep(0.35, 0.75, n.y);
     albedo = mix(albedo, vec3<f32>(0.85, 0.88, 0.92), snow);
     let v = normalize(frame.cam_pos.xyz - in.wp);
     let l = frame.sun_dir.xyz;
@@ -704,17 +787,30 @@ fn fs_bark(in: BarkVary) -> MainOut {
     let sh = shadow_at(in.wp, n) * mix(1.0, bk.shadow, scan_w * (1.0 - snow) * (1.0 - moss_amt));
     let diff = max(dot(n, l), 0.0);
     let hv = normalize(v + l);
-    let wet_eff = max(wet, cr.wet_sheen);
+    let wet_eff = max(wet, wet_sheen);
     let spec = pow(max(dot(n, hv), 0.0), mix(8.0, 60.0, wet_eff)) * mix(0.02, 0.3, wet_eff);
     let sun = frame.sun_col.rgb * frame.sun_dir.w;
     let ao = max(in.col_ao.w, 0.28);
     // bark sits in the shade of its own crown: less open sky than a leaf
     let amb = forest_ambient(n, canopy_at(in.wp)) * ao * mix(0.75, 0.9, clamp(n.y, 0.0, 1.0));
-    var c = albedo * (sun * diff * sh + amb) + sun * spec * sh * diff + cr.emissive_rgb * 0.45;
+    var c = albedo * (sun * diff * sh + amb) + sun * spec * sh * diff + emissive_rgb * 0.45;
     c = apply_fog(c, in.wp);
     o.hdr = vec4<f32>(c, 1.0);
-    o.aux = vec4<f32>(distance(in.wp, frame.cam_pos.xyz), 0.0, 0.0, 1.0);
+    o.aux = vec4<f32>(min(distance(in.wp, frame.cam_pos.xyz), 200.0), 0.0, 0.0, 1.0);
     return o;
+}
+
+@fragment
+fn fs_bark_opaque(in: BarkVary) -> MainOut {
+    return bark_shade(in);
+}
+
+@fragment
+fn fs_bark(in: BarkVary) -> MainOut {
+    if (dither_out(in.clip, in.info.y)) {
+        discard;
+    }
+    return bark_shade(in);
 }
 
 @fragment
@@ -781,10 +877,26 @@ fn vs_imp(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> I
     ld = normalize(ld);
     let e = hemi_oct_encode(ld);
     let g = clamp(round((e * 0.5 + 0.5) * (IMP_GRID - 1.0)), vec2<f32>(0.0), vec2<f32>(IMP_GRID - 1.0));
+    let strip_idx = vi / 6u;
+    let corner = vi % 6u;
+    let cell_idx = (a.layer * 64u + u32(g.y) * 8u + u32(g.x)) * 8u + strip_idx;
+    let strip_count = arrayLength(&imp_cell_strips);
+    var sb = vec4<f32>(-1.0, 1.0, -1.0, 1.0);
+    if (cell_idx < strip_count) {
+        sb = imp_cell_strips[cell_idx];
+    } else if (strip_idx > 0u) {
+        o.clip = degenerate();
+        return o;
+    }
+    if (sb.y <= sb.x || sb.w <= sb.z) {
+        o.clip = degenerate();
+        return o;
+    }
     let fd = hemi_oct_decode(g / (IMP_GRID - 1.0) * 2.0 - 1.0);
     let bas = frame_basis(fd);
-    var cu = array<vec2<f32>, 6>(vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
-    let c = cu[vi % 6u];
+    let lx = select(sb.x, sb.y, corner == 1u || corner == 3u || corner == 4u);
+    let ly = select(sb.z, sb.w, corner == 2u || corner == 4u || corner == 5u);
+    let c = vec2<f32>(lx, ly);
     let rad = a.radius * t.scale;
     let r_w = tree_rot(t.yaw, bas[0]);
     let u_w = tree_rot(t.yaw, bas[1]);
@@ -875,7 +987,7 @@ fn fs_imp(in: ImpVary) -> ImpOut {
     }
     c = apply_fog(c, wp);
     o.hdr = vec4<f32>(c, 1.0);
-    o.aux = vec4<f32>(distance(wp, frame.cam_pos.xyz), 0.0, 0.0, 1.0);
+    o.aux = vec4<f32>(min(distance(wp, frame.cam_pos.xyz), 200.0), 0.0, 0.0, 1.0);
     // depth of the reconstructed surface, not the flat card
     let pc = frame.view_proj * vec4<f32>(wp, 1.0);
     o.depth = clamp(pc.z / pc.w, 0.0, 1.0);
@@ -916,14 +1028,11 @@ fn vs_terrain(@builtin(vertex_index) vi: u32) -> TerrVary {
 fn terrain_vertex(vi: u32) -> TerrVary {
     var o: TerrVary;
     let n = u32(frame.terrain.y);
-    let quad = vi / 6u;
-    let k = vi % 6u;
-    var cu = array<vec2<u32>, 6>(vec2<u32>(0u, 0u), vec2<u32>(0u, 1u), vec2<u32>(1u, 0u), vec2<u32>(1u, 0u), vec2<u32>(0u, 1u), vec2<u32>(1u, 1u));
-    let g = vec2<u32>(quad % (n - 1u), quad / (n - 1u)) + cu[k];
+    let g = vec2<u32>(vi % n, vi / n);
     let gi = vec2<i32>(g);
     let cell = frame.terrain.z;
     let h = terr_h(gi);
-    let wp = vec3<f32>(f32(g.x) * cell - frame.terrain.x * 0.5, h, f32(g.y) * cell - frame.terrain.x * 0.5);
+    var wp = vec3<f32>(f32(g.x) * cell - frame.terrain.x * 0.5, h, f32(g.y) * cell - frame.terrain.x * 0.5);
     let hx = terr_h(gi + vec2<i32>(1, 0)) - terr_h(gi - vec2<i32>(1, 0));
     let hz = terr_h(gi + vec2<i32>(0, 1)) - terr_h(gi - vec2<i32>(0, 1));
     o.normal = normalize(vec3<f32>(-hx, 2.0 * cell, -hz));
@@ -934,6 +1043,14 @@ fn terrain_vertex(vi: u32) -> TerrVary {
         ring += terr_h(gi + vec2<i32>(i32(round(cos(ang) * 3.0)), i32(round(sin(ang) * 3.0))));
     }
     o.hollow = ring / 8.0 - h;
+    // Keep interior coarse vertices strictly underneath the detail mesh drawn first so
+    // hardware Early-Z / TBDR HSR rejects them cleanly with zero fragment discard.
+    if (frame.mode.x == 0u) {
+        let d = abs(wp.xz - detail_center());
+        if (max(d.x, d.y) < DETAIL_HALF - 0.5) {
+            wp.y -= 0.15;
+        }
+    }
     o.wp = wp;
     o.clip = frame.view_proj * vec4<f32>(wp, 1.0);
     return o;
@@ -992,10 +1109,8 @@ fn floor_moss(p: vec2<f32>, canopy: f32) -> f32 {
 
 fn detail_vertex(vi: u32) -> TerrVary {
     var o: TerrVary;
-    let quad = vi / 6u;
-    let k = vi % 6u;
-    var cu = array<vec2<u32>, 6>(vec2<u32>(0u, 0u), vec2<u32>(0u, 1u), vec2<u32>(1u, 0u), vec2<u32>(1u, 0u), vec2<u32>(0u, 1u), vec2<u32>(1u, 1u));
-    let g = vec2<u32>(quad % DETAIL_N, quad / DETAIL_N) + cu[k];
+    let stride = DETAIL_N + 1u;
+    let g = vec2<u32>(vi % stride, vi / stride);
     let step = DETAIL_HALF * 2.0 / f32(DETAIL_N);
     let p = detail_center() - DETAIL_HALF + vec2<f32>(g) * step;
     let h = base_height(p.x, p.y) + relief(p);
@@ -1022,7 +1137,12 @@ fn vs_terrain_detail(@builtin(vertex_index) vi: u32) -> TerrVary {
 
 @vertex
 fn vs_terrain_detail_shadow(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
-    return detail_vertex(vi).clip;
+    let stride = DETAIL_N + 1u;
+    let g = vec2<u32>(vi % stride, vi / stride);
+    let step = DETAIL_HALF * 2.0 / f32(DETAIL_N);
+    let p = detail_center() - DETAIL_HALF + vec2<f32>(g) * step;
+    let h = base_height(p.x, p.y) + relief(p);
+    return frame.view_proj * vec4<f32>(p.x, h, p.y, 1.0);
 }
 
 fn ripples(p: vec2<f32>, t: f32) -> vec2<f32> {
@@ -1051,11 +1171,8 @@ fn fs_terrain(in: TerrVary) -> MainOut {
 
 @fragment
 fn fs_terrain_coarse(in: TerrVary) -> MainOut {
-    // the detail grid owns the ground near the camera
-    let d = abs(in.wp.xz - detail_center());
-    if (max(d.x, d.y) < DETAIL_HALF * 0.7) {
-        discard;
-    }
+    // No discard: terrain_detail is drawn first so hardware Early-Z / TBDR HSR rejects
+    // covered coarse fragments cleanly.
     return terrain_shade(in);
 }
 
@@ -1145,13 +1262,18 @@ fn terrain_shade(in: TerrVary) -> MainOut {
     c = apply_fog(c, wp);
     o.hdr = vec4<f32>(c, 1.0);
     let mask = select(0.0, 1.0, pud > 0.5) * (1.0 - snow);
-    o.aux = vec4<f32>(distance(wp, frame.cam_pos.xyz), mask, n.x, n.z);
+    o.aux = vec4<f32>(min(distance(wp, frame.cam_pos.xyz), 200.0), mask, n.x, n.z);
     return o;
 }
 
 @vertex
 fn vs_terrain_shadow(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
-    return terrain_vertex(vi).clip;
+    let n = u32(frame.terrain.y);
+    let g = vec2<u32>(vi % n, vi / n);
+    let cell = frame.terrain.z;
+    let h = terr_h(vec2<i32>(g));
+    let wp = vec3<f32>(f32(g.x) * cell - frame.terrain.x * 0.5, h, f32(g.y) * cell - frame.terrain.x * 0.5);
+    return frame.view_proj * vec4<f32>(wp, 1.0);
 }
 
 // =====================================================================
@@ -1199,7 +1321,7 @@ fn fs_sky(in: SkyVary) -> MainOut {
     let w = frame.inv_view_proj * vec4<f32>(in.ndc, 0.5, 1.0);
     let d = normalize(w.xyz / w.w - frame.cam_pos.xyz);
     o.hdr = vec4<f32>(mix(sky_colour(d), haze_colour(d), haze_share(d, 1e5)), 1.0);
-    o.aux = vec4<f32>(1e5, 0.0, 0.0, 1.0);
+    o.aux = vec4<f32>(200.0, 0.0, 0.0, 1.0);
     return o;
 }
 
@@ -1290,6 +1412,6 @@ fn fs_particle(in: PartVary) -> MainOut {
     }
     let c = apply_fog(in.col.rgb, in.wp);
     o.hdr = vec4<f32>(c * select(a, 1.0, in.kind == 2u), a);
-    o.aux = vec4<f32>(distance(in.wp, frame.cam_pos.xyz), 0.0, 0.0, 1.0);
+    o.aux = vec4<f32>(min(distance(in.wp, frame.cam_pos.xyz), 200.0), 0.0, 0.0, 1.0);
     return o;
 }

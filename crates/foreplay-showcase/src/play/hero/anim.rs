@@ -1235,7 +1235,6 @@ impl Animator {
             }
             self.mode = a.mode;
         }
-        self.started = true;
         let model = self.model_for(&a2, world, t);
         let c = Ctx {
             sk,
@@ -1277,7 +1276,9 @@ impl Animator {
         });
         if learned.is_some() != self.learned_on {
             self.learned_on = learned.is_some();
-            if self.blend_t >= 1.0 {
+            // A preloaded gait has no prior pose to blend from. Cross-fading
+            // from the bind pose would also undo the first frame's hand IK.
+            if self.started && self.blend_t >= 1.0 {
                 (self.from, self.blend_dur, self.blend_t) = (self.last, 0.25, 0.0);
             }
         }
@@ -1332,6 +1333,7 @@ impl Animator {
                 super::fight::replant(sk, &mut pose, feet, smooth(self.blend_t * 2.5));
             }
         }
+        self.started = true;
         self.last = pose;
         (pose, model)
     }
@@ -1361,4 +1363,35 @@ pub fn joint_world(sk: &Skeleton, pose: &Pose, model: Mat4, j: usize) -> (Vec3, 
 #[allow(dead_code)]
 fn unused() -> usize {
     rig::NJ
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use crate::play::hero::StartupHero;
+    use crate::settings::Clothes;
+    use foreplay_gameplay::testworld::TestWorld;
+
+    #[test]
+    fn startup_hero_has_both_hands_ready_before_the_first_blend() {
+        let mut player = StartupHero::begin(Clothes::Dark, true).finish(|| Ok(())).unwrap();
+        let world = TestWorld::flat();
+        let a = AnimState { mode: AvatarMode::Walk, grounded: true, action: -1.0, ..Default::default() };
+        let sk = &player.ch.sk;
+        let anim = &mut player.anim;
+        anim.held = Held::Rifle;
+        let (pose, _) = anim.evaluate(sk, &a, &world, 0.0);
+        assert!(anim.learned_on);
+        assert_eq!(anim.blend_t, 1.0);
+        // Both hands must already be ahead of the chest on the weapon.
+        let body = Globals::solve(sk, &pose);
+        for hand in [L_HAND, R_HAND] {
+            assert!(body.pos[hand].z > body.pos[CHEST].z + 0.1 * sk.scale());
+        }
+
+        // A later switch really does have a previous pose to blend from.
+        anim.learned = None;
+        anim.evaluate(sk, &a, &world, 1.0 / 60.0);
+        assert!(!anim.learned_on && anim.blend_t > 0.0 && anim.blend_t < 1.0);
+    }
 }

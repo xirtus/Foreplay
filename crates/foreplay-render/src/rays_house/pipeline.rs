@@ -29,6 +29,11 @@ use foreplay_core::causal_field::{ClusterProjectionDelta, WorldFieldCell32};
 
 use crate::PerspectiveCamera3D;
 use crate::arbor_nanite_gpu::SoftwareOmm64;
+use crate::cine_postprocess::{
+    CinemaCartridgeGpuRunner, CinemaStockCartridge, FilmPostConfig, FusedPixSomaCineGpuRunner,
+    RealVideoCameraConfig, WGSL_REAL_VIDEO_CAMERA_PASS,
+};
+use crate::clob_v2::ClobV2;
 use crate::clustered_lighting::ClusteredLight3D;
 use crate::gaussian_causal_splats::RelightableCausalSplat48;
 use crate::gpu_pathtracer::GpuPathTriangle;
@@ -60,10 +65,13 @@ use super::causal_matsynth::{
 use super::denoiser::{
     C_FACTOR_FLOOR, DEFAULT_FAST_FRAMES_COUNT, DEFAULT_JITTER_STILLNESS_PX,
     DEFAULT_MAX_HISTORY_LENGTH, DenoiserPixelInput, ForeplayDenoiserUniforms,
-    ForeplayDenoiserWeights, MicroSssParams, QuantizedConv3x3UniformWeights,
-    ReflectanceTable16x16, ShortLongLayerState, TemporalMemory8Ch,
-    foreplay_denoiser_temporal_packed_wgsl, foreplay_denoiser_unet_packed_wgsl,
-    foreplay_denoiser_unet_packed_wgsl_unrolled, micro_sss_pass_packed_wgsl,
+    ForeplayDenoiserWeights, MicroSssParams, PIXSOMA_V2_WEIGHT_BYTES, PixSomaV2ExternalInputs,
+    PixSomaV2GpuRunner, PixSomaV2Scale, PixSomaV2Weights, PixSomaV2WeightsError,
+    PortraitRealismConfig, PortraitSurfaceGuide,
+    QuantizedConv3x3UniformWeights, ReflectanceTable16x16, ShortLongLayerState, TemporalMemory8Ch,
+    WGSL_PORTRAIT_REALISM_PASS, foreplay_denoiser_temporal_packed_wgsl,
+    foreplay_denoiser_unet_packed_wgsl, foreplay_denoiser_unet_packed_wgsl_unrolled,
+    micro_sss_pass_packed_wgsl,
 };
 use super::handle_table::{BindingResourceKey, FixedBindingTable, PersistentBindingStats};
 use super::haar_nrc::{
@@ -156,6 +164,139 @@ pub struct RayPipelineStepOutput {
     pub micro_sss_active: bool,
     /// CPU encode time for the opt-in `WGSL_MICRO_SSS_PASS` in milliseconds (`0.0` when disabled).
     pub micro_sss_ms: f64,
+    /// Whether the opt-in zero-readback real-video post-lighting chain dispatched this frame
+    /// (`false` when disabled or when no post stage is configured).
+    pub real_video_post_dispatched: bool,
+    /// CPU encode time for the opt-in real-video post-lighting chain in milliseconds (`0.0` when disabled).
+    pub real_video_post_encode_ms: f32,
+    /// Number of compute passes encoded by the opt-in real-video post-lighting chain (`0` when disabled).
+    pub real_video_post_passes_active: u32,
+}
+
+/// Opt-in, zero-readback real-video post-lighting chain configuration for [`RayPipeline`].
+///
+/// Default state is disabled (`enabled == false`), preserving 100% bit-identical baseline outputs
+/// with zero GPU allocations and zero extra compute passes. When enabled, any combination of
+/// [`PortraitRealismConfig`], [`RealVideoCameraConfig`], [`PixSomaV2Weights`] +
+/// [`CinemaStockCartridge`] + [`ClobV2`] executes inside the same post-lighting command buffer as
+/// `rh_blit_final_pass`, producing a resident `TEXTURE_BINDING` output accessible via
+/// [`RayPipeline::real_video_output_texture`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RealVideoPostConfig {
+    /// Master enable switch (default `false`: zero overhead and bit-exact disabled invariance).
+    pub enabled: bool,
+    /// Optional fused real-camera optics pass (`WGSL_REAL_VIDEO_CAMERA_PASS` / `RealVideoCameraGpuRunner`).
+    pub camera: Option<RealVideoCameraConfig>,
+    /// Optional photometric portrait realism pass (`WGSL_PORTRAIT_REALISM_PASS` / `PortraitRealismGpuRunner`).
+    pub portrait: Option<PortraitRealismConfig>,
+    /// Optional `FPCINE01` photochemical cinema stock cartridge (`FusedPixSomaCineGpuRunner` / `CinemaCartridgeGpuRunner`).
+    pub cinema_cartridge: Option<CinemaStockCartridge>,
+    /// Optional `CLOB` v2 zero-pixel optical statistics companion payload.
+    pub clob_v2: Option<ClobV2>,
+    /// Optional `PixSoma-Cine v2` quarter-res neural post-lighting weights (enables fused `FusedPixSomaCineGpuRunner` path).
+    pub pixsoma_weights: Option<PixSomaV2Weights>,
+}
+
+/// Environment variable read by [`RealVideoPostConfig::with_pixsoma_weights_from_env`]
+/// to load an external verified `5,472 B` `PixSoma-Cine v2` weight binary at runtime.
+pub const PIXSOMA_V2_WEIGHTS_ENV: &str = "FP_PIXSOMA_V2_WEIGHTS_PATH";
+
+impl RealVideoPostConfig {
+    /// Ready-to-use alpine daylight cinema preset combining `RealVideoCameraConfig::alpine_action_60fps()`,
+    /// `CinemaStockCartridge::alpine_snow_daylight()`, and `PixSomaV2Weights::open_hdr_t4_trained()`.
+    #[must_use]
+    pub fn alpine_cinema() -> Self {
+        Self {
+            enabled: true,
+            camera: Some(RealVideoCameraConfig::alpine_action_60fps()),
+            portrait: None,
+            cinema_cartridge: Some(CinemaStockCartridge::alpine_snow_daylight()),
+            clob_v2: None,
+            pixsoma_weights: Some(PixSomaV2Weights::open_hdr_t4_trained()),
+        }
+    }
+
+    /// Decode and validate a `5,472 B` little-endian `PixSoma-Cine v2` weight payload via
+    /// [`PixSomaV2Weights::from_bytes`] and install it on `self.pixsoma_weights`.
+    /// Leaves `self.enabled` unchanged so callers opt in explicitly.
+    pub fn with_pixsoma_weights_bytes(
+        mut self,
+        bytes: &[u8],
+    ) -> Result<Self, PixSomaV2WeightsError> {
+        let weights = PixSomaV2Weights::from_bytes(bytes)?;
+        self.pixsoma_weights = Some(weights);
+        Ok(self)
+    }
+
+    /// Bounded read (`<= 5,473 B`) and strict [`PixSomaV2Weights::from_bytes`] validation
+    /// of a `PixSoma-Cine v2` weight file from disk. Leaves `self.enabled` unchanged.
+    pub fn load_pixsoma_weights_file(
+        self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<Self, RenderHardwareError> {
+        use std::io::Read;
+
+        let path = path.as_ref();
+        let file = std::fs::File::open(path).map_err(|err| {
+            RenderHardwareError::Execution(format!(
+                "failed to open PixSoma v2 weights '{}': {err}",
+                path.display()
+            ))
+        })?;
+        let max_read = (PIXSOMA_V2_WEIGHT_BYTES as u64).saturating_add(1);
+        let mut bytes = Vec::with_capacity(PIXSOMA_V2_WEIGHT_BYTES);
+        file.take(max_read).read_to_end(&mut bytes).map_err(|err| {
+            RenderHardwareError::Execution(format!(
+                "failed to read PixSoma v2 weights '{}': {err}",
+                path.display()
+            ))
+        })?;
+        self.with_pixsoma_weights_bytes(&bytes).map_err(|err| {
+            RenderHardwareError::Execution(format!(
+                "invalid PixSoma v2 weights '{}': {err}",
+                path.display()
+            ))
+        })
+    }
+
+    /// If [`PIXSOMA_V2_WEIGHTS_ENV`] is set and non-empty, load and validate that weight file
+    /// via [`Self::load_pixsoma_weights_file`]. Returns `Ok(self)` unchanged when unset or blank.
+    pub fn with_pixsoma_weights_from_env(self) -> Result<Self, RenderHardwareError> {
+        let raw = std::env::var_os(PIXSOMA_V2_WEIGHTS_ENV);
+        self.load_pixsoma_weights_env_value(raw.as_deref())
+    }
+
+    fn load_pixsoma_weights_env_value(
+        self,
+        raw: Option<&std::ffi::OsStr>,
+    ) -> Result<Self, RenderHardwareError> {
+        let Some(os_path) = raw else {
+            return Ok(self);
+        };
+        if os_path.is_empty() {
+            return Ok(self);
+        }
+        if let Some(s) = os_path.to_str() {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Ok(self);
+            }
+            return self.load_pixsoma_weights_file(trimmed);
+        }
+        self.load_pixsoma_weights_file(std::path::Path::new(os_path))
+    }
+
+    /// Returns `true` when `enabled` is set and at least one post-lighting stage is configured.
+    #[inline]
+    #[must_use]
+    pub fn has_active_stage(&self) -> bool {
+        self.enabled
+            && (self.camera.is_some()
+                || self.portrait.is_some()
+                || self.cinema_cartridge.is_some()
+                || self.clob_v2.is_some()
+                || self.pixsoma_weights.is_some())
+    }
 }
 
 // ============================================================================
@@ -3746,6 +3887,1832 @@ impl MicroSssPipeState {
     }
 }
 
+/// Exact 80-byte camera-basis & viewport uniform shared by the zero-readback real-video GPU bridge.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct RealVideoBridgeUniforms {
+    dims: [u32; 4],
+    cam_origin: [f32; 4],
+    cam_right: [f32; 4],
+    cam_up: [f32; 4],
+    cam_fwd: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<RealVideoBridgeUniforms>() == 80);
+
+/// Zero-readback GPU bridge shader packing `RayPipeline`'s resident `full_hdr_stor_buf` +
+/// `full_surface_buf` into camera-space linear HDR (`Rgba16Float` with planar `view_z` / locked-UI
+/// sentinel in `.a`), linear planar depth (`R32Float`), octahedral camera-space normal + motion
+/// guide (`Rgba8Snorm`), and 16 B/px `PortraitSurfaceGuide` storage records in one pass
+/// (`<= 3` storage textures, `<= 3` storage buffers, strictly `Capabilities::empty()` valid).
+const WGSL_RV_BRIDGE_PACK_A: &str = r#"
+struct RealVideoBridgeUniforms {
+    dims: vec4<u32>,
+    cam_origin: vec4<f32>,
+    cam_right: vec4<f32>,
+    cam_up: vec4<f32>,
+    cam_fwd: vec4<f32>,
+};
+
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+struct PortraitSurfaceGuide {
+    normal_oct: u32,
+    depth: f32,
+    albedo_rgb9e5: u32,
+    flags_rough_ao: u32,
+};
+
+@group(0) @binding(0) var<uniform> u: RealVideoBridgeUniforms;
+@group(0) @binding(1) var<storage, read> full_hdr: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> full_surf: array<RaysHouseSurface>;
+@group(0) @binding(3) var bridge_hdr_tex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(4) var bridge_depth_tex: texture_storage_2d<r32float, write>;
+@group(0) @binding(5) var bridge_guide_tex: texture_storage_2d<rgba8snorm, write>;
+@group(0) @binding(6) var<storage, read_write> portrait_surfaces: array<PortraitSurfaceGuide>;
+
+const SURFACE_FLAG_SSS_SKIN: u32 = 256u;
+const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
+const PORTRAIT_FLAG_SKIN: u32 = 1u;
+const PORTRAIT_FLAG_LOCKED_TEXT: u32 = 2u;
+const LOCKED_UI_ALPHA_SENTINEL: f32 = -65000.0;
+
+fn rvb_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn rvb_sanitize_hdr(v: f32) -> f32 {
+    return select(0.0, clamp(v, 0.0, 65000.0), rvb_is_finite(v));
+}
+
+fn rvb_sanitize_finite(v: f32, fallback: f32) -> f32 {
+    return select(fallback, clamp(v, -65000.0, 65000.0), rvb_is_finite(v));
+}
+
+fn rvb_oct_encode(n_in: vec3<f32>) -> vec2<f32> {
+    let len = length(n_in);
+    let n = select(vec3<f32>(0.0, 0.0, 1.0), n_in / len, rvb_is_finite(len) && len > 1e-6);
+    let inv_l1 = 1.0 / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    var p = n.xy * inv_l1;
+    if (n.z < 0.0) {
+        let sx = select(-1.0, 1.0, p.x >= 0.0);
+        let sy = select(-1.0, 1.0, p.y >= 0.0);
+        p = vec2<f32>((1.0 - abs(p.y)) * sx, (1.0 - abs(p.x)) * sy);
+    }
+    return clamp(p, vec2<f32>(-1.0), vec2<f32>(1.0));
+}
+
+fn rvb_pack_rgb9e5(rgb_in: vec3<f32>) -> u32 {
+    let r0 = clamp(rvb_sanitize_finite(rgb_in.x, 0.0), 0.0, 65408.0);
+    let g0 = clamp(rvb_sanitize_finite(rgb_in.y, 0.0), 0.0, 65408.0);
+    let b0 = clamp(rvb_sanitize_finite(rgb_in.z, 0.0), 0.0, 65408.0);
+    let max_c = max(r0, max(g0, b0));
+    if (max_c <= 1e-7) {
+        return 0u;
+    }
+    let exp_shared = clamp(i32(floor(log2(max_c))) + 16, 0, 31);
+    let scale = exp2(f32(24 - exp_shared));
+    let r = min(u32(round(r0 * scale)), 511u);
+    let g = min(u32(round(g0 * scale)), 511u);
+    let b = min(u32(round(b0 * scale)), 511u);
+    return r | (g << 9u) | (b << 18u) | (u32(exp_shared) << 27u);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let h = u.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let idx = gid.y * w + gid.x;
+    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let hdr_raw = full_hdr[idx];
+    let surf = full_surf[idx];
+
+    let hdr_rgb = vec3<f32>(
+        rvb_sanitize_hdr(hdr_raw.x),
+        rvb_sanitize_hdr(hdr_raw.y),
+        rvb_sanitize_hdr(hdr_raw.z),
+    );
+    let raw_flags = bitcast<u32>(surf.motion_flags_id.z);
+    let is_locked_ui = (raw_flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u;
+    let is_skin = (raw_flags & SURFACE_FLAG_SSS_SKIN) != 0u;
+
+    // Exact planar camera-space linear view depth (matches PortraitSurfaceGuide::from_surface).
+    var view_z = -1.0;
+    if (rvb_is_finite(surf.pos_depth.w)
+        && surf.pos_depth.w >= 0.0
+        && rvb_is_finite(surf.pos_depth.x)
+        && rvb_is_finite(surf.pos_depth.y)
+        && rvb_is_finite(surf.pos_depth.z))
+    {
+        let z = dot(surf.pos_depth.xyz - u.cam_origin.xyz, u.cam_fwd.xyz);
+        if (rvb_is_finite(z) && z > 0.0) {
+            view_z = clamp(z, 1e-4, 65000.0);
+        }
+    }
+
+    // Right-handed camera-space normal (+X right, +Y up, +Z toward viewer = -cam_fwd).
+    var n_cam = vec3<f32>(0.0, 0.0, 1.0);
+    if (rvb_is_finite(surf.normal_roughness.x)
+        && rvb_is_finite(surf.normal_roughness.y)
+        && rvb_is_finite(surf.normal_roughness.z))
+    {
+        let wn_len = length(surf.normal_roughness.xyz);
+        if (rvb_is_finite(wn_len) && wn_len > 1e-6) {
+            let wn = surf.normal_roughness.xyz / wn_len;
+            let nc = vec3<f32>(
+                dot(wn, u.cam_right.xyz),
+                dot(wn, u.cam_up.xyz),
+                dot(wn, -u.cam_fwd.xyz),
+            );
+            let nc_len = length(nc);
+            if (rvb_is_finite(nc_len) && nc_len > 1e-6) {
+                n_cam = nc / nc_len;
+            }
+        }
+    }
+
+    let oct = rvb_oct_encode(n_cam);
+    let mot_x = rvb_sanitize_finite(surf.motion_flags_id.x, 0.0);
+    let mot_y = rvb_sanitize_finite(surf.motion_flags_id.y, 0.0);
+    let hdr_alpha = select(select(10000.0, view_z, view_z > 0.0), LOCKED_UI_ALPHA_SENTINEL, is_locked_ui);
+
+    textureStore(bridge_hdr_tex, coord, vec4<f32>(hdr_rgb, hdr_alpha));
+    textureStore(bridge_depth_tex, coord, vec4<f32>(view_z, 0.0, 0.0, 1.0));
+    textureStore(
+        bridge_guide_tex,
+        coord,
+        vec4<f32>(
+            oct.x,
+            oct.y,
+            clamp(mot_x * (1.0 / 32.0), -1.0, 1.0),
+            clamp(mot_y * (1.0 / 32.0), -1.0, 1.0),
+        ),
+    );
+
+    let p_flags = select(0u, PORTRAIT_FLAG_SKIN, is_skin)
+        | select(0u, PORTRAIT_FLAG_LOCKED_TEXT, is_locked_ui);
+    let rough = clamp(rvb_sanitize_finite(surf.normal_roughness.w, 0.5), 0.0, 1.0);
+    let rough_u8 = min(u32(round(rough * 255.0)), 255u);
+    let sss_u8 = select(0u, 255u, is_skin);
+    let flags_rough_ao = p_flags | (rough_u8 << 8u) | (128u << 16u) | (sss_u8 << 24u);
+    portrait_surfaces[idx] = PortraitSurfaceGuide(
+        pack2x16snorm(oct),
+        view_z,
+        rvb_pack_rgb9e5(surf.albedo_metallic.rgb),
+        flags_rough_ao,
+    );
+}
+"#;
+
+/// Zero-readback GPU bridge shader packing `RaysHouseSurface` attributes into the 4 auxiliary
+/// textures consumed by [`PixSomaV2GpuRunner::bind_external_inputs`] (`<= 4` storage textures).
+const WGSL_RV_BRIDGE_PACK_PIXSOMA: &str = r#"
+struct RealVideoBridgeUniforms {
+    dims: vec4<u32>,
+    cam_origin: vec4<f32>,
+    cam_right: vec4<f32>,
+    cam_up: vec4<f32>,
+    cam_fwd: vec4<f32>,
+};
+
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: RealVideoBridgeUniforms;
+@group(0) @binding(1) var<storage, read> full_surf: array<RaysHouseSurface>;
+@group(0) @binding(2) var pixsoma_motion_tex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(3) var pixsoma_normal_tex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(4) var pixsoma_albedo_rough_tex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(5) var pixsoma_ui_mask_tex: texture_storage_2d<rgba8unorm, write>;
+
+const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
+
+fn rvbp_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn rvbp_sanitize_finite(v: f32, fallback: f32) -> f32 {
+    return select(fallback, clamp(v, -65000.0, 65000.0), rvbp_is_finite(v));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let h = u.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let idx = gid.y * w + gid.x;
+    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let surf = full_surf[idx];
+    let raw_flags = bitcast<u32>(surf.motion_flags_id.z);
+    let is_locked_ui = (raw_flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u;
+
+    let mot_x = rvbp_sanitize_finite(surf.motion_flags_id.x, 0.0);
+    let mot_y = rvbp_sanitize_finite(surf.motion_flags_id.y, 0.0);
+    let inv_w = 1.0 / f32(max(w, 1u));
+    let inv_h = 1.0 / f32(max(h, 1u));
+    // WGSL_PIXSOMA_V2_PACK_EXTERNAL multiplies by -dims to recover signed pixel motion.
+    textureStore(
+        pixsoma_motion_tex,
+        coord,
+        vec4<f32>(-mot_x * inv_w, -mot_y * inv_h, 0.0, 0.0),
+    );
+
+    var n_cam = vec3<f32>(0.0, 0.0, 1.0);
+    if (rvbp_is_finite(surf.normal_roughness.x)
+        && rvbp_is_finite(surf.normal_roughness.y)
+        && rvbp_is_finite(surf.normal_roughness.z))
+    {
+        let wn_len = length(surf.normal_roughness.xyz);
+        if (rvbp_is_finite(wn_len) && wn_len > 1e-6) {
+            let wn = surf.normal_roughness.xyz / wn_len;
+            let nc = vec3<f32>(
+                dot(wn, u.cam_right.xyz),
+                dot(wn, u.cam_up.xyz),
+                dot(wn, -u.cam_fwd.xyz),
+            );
+            let nc_len = length(nc);
+            if (rvbp_is_finite(nc_len) && nc_len > 1e-6) {
+                n_cam = nc / nc_len;
+            }
+        }
+    }
+    textureStore(pixsoma_normal_tex, coord, vec4<f32>(n_cam, 0.0));
+
+    let alb = vec3<f32>(
+        clamp(rvbp_sanitize_finite(surf.albedo_metallic.x, 0.0), 0.0, 65000.0),
+        clamp(rvbp_sanitize_finite(surf.albedo_metallic.y, 0.0), 0.0, 65000.0),
+        clamp(rvbp_sanitize_finite(surf.albedo_metallic.z, 0.0), 0.0, 65000.0),
+    );
+    let rough = clamp(rvbp_sanitize_finite(surf.normal_roughness.w, 0.5), 0.0, 1.0);
+    textureStore(pixsoma_albedo_rough_tex, coord, vec4<f32>(alb, rough));
+    textureStore(
+        pixsoma_ui_mask_tex,
+        coord,
+        vec4<f32>(select(0.0, 1.0, is_locked_ui), 0.0, 0.0, 1.0),
+    );
+}
+"#;
+
+/// Zero-readback GPU pre-cinema HDR masker replacing `SURFACE_FLAG_LOCKED_TEXT_OR_UI` pixels
+/// with the mean of adjacent non-locked scene neighbors (or `0.0`) before cinema downsample/blur
+/// so bright HUD/text never leaks glare, halation, DIR, Moffat halo, or CA bleed onto adjacent
+/// scene pixels. Non-locked pixels pass through verbatim.
+const WGSL_RV_MASK_CINEMA_HDR: &str = r#"
+struct RealVideoBridgeUniforms {
+    dims: vec4<u32>,
+    cam_origin: vec4<f32>,
+    cam_right: vec4<f32>,
+    cam_up: vec4<f32>,
+    cam_fwd: vec4<f32>,
+};
+
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: RealVideoBridgeUniforms;
+@group(0) @binding(1) var hdr_in: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read> full_surf: array<RaysHouseSurface>;
+@group(0) @binding(3) var masked_hdr_out: texture_storage_2d<rgba16float, write>;
+
+const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
+
+fn rvm_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn rvm_sanitize_hdr(v: f32) -> f32 {
+    return select(0.0, clamp(v, 0.0, 65000.0), rvm_is_finite(v));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let h = u.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let idx = gid.y * w + gid.x;
+    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let raw_flags = bitcast<u32>(full_surf[idx].motion_flags_id.z);
+    if ((raw_flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) == 0u) {
+        textureStore(masked_hdr_out, coord, textureLoad(hdr_in, coord, 0));
+        return;
+    }
+
+    let wi = i32(w);
+    let hi = i32(h);
+    var acc = vec3<f32>(0.0);
+    var count = 0.0;
+    let offs = array<vec2<i32>, 4>(
+        vec2<i32>(1, 0),
+        vec2<i32>(-1, 0),
+        vec2<i32>(0, 1),
+        vec2<i32>(0, -1),
+    );
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        let nc = coord + offs[k];
+        if (nc.x < 0 || nc.x >= wi || nc.y < 0 || nc.y >= hi) {
+            continue;
+        }
+        let nidx = u32(nc.y) * w + u32(nc.x);
+        let nflags = bitcast<u32>(full_surf[nidx].motion_flags_id.z);
+        if ((nflags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u) {
+            continue;
+        }
+        let nval = textureLoad(hdr_in, nc, 0);
+        acc = acc + vec3<f32>(
+            rvm_sanitize_hdr(nval.x),
+            rvm_sanitize_hdr(nval.y),
+            rvm_sanitize_hdr(nval.z),
+        );
+        count = count + 1.0;
+    }
+    let fill = select(vec3<f32>(0.0), acc / count, count > 0.0);
+    textureStore(masked_hdr_out, coord, vec4<f32>(fill, 1.0));
+}
+"#;
+
+/// Zero-readback GPU unpack pass converting [`CinemaCartridgeGpuRunner::output_buffer`]
+/// (`array<u32>` packed via `pack4x8unorm`) into a resident `Rgba8Unorm` `TEXTURE_BINDING` texture
+/// while bypassing cinema grading on `SURFACE_FLAG_LOCKED_TEXT_OR_UI` pixels using full-precision
+/// `f32` `full_hdr` clamped to `[0, 1]`.
+const WGSL_RV_UNPACK_RGBA8: &str = r#"
+struct RealVideoBridgeUniforms {
+    dims: vec4<u32>,
+    cam_origin: vec4<f32>,
+    cam_right: vec4<f32>,
+    cam_up: vec4<f32>,
+    cam_fwd: vec4<f32>,
+};
+
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: RealVideoBridgeUniforms;
+@group(0) @binding(1) var<storage, read> packed_rgba8: array<u32>;
+@group(0) @binding(2) var<storage, read> full_hdr: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> full_surf: array<RaysHouseSurface>;
+@group(0) @binding(4) var out_rgba8_tex: texture_storage_2d<rgba8unorm, write>;
+
+const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
+
+fn rvu_sanitize_unit(v: f32) -> f32 {
+    let fin = (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+    return select(0.0, clamp(v, 0.0, 1.0), fin);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let h = u.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let idx = gid.y * w + gid.x;
+    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let raw_flags = bitcast<u32>(full_surf[idx].motion_flags_id.z);
+    if ((raw_flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u) {
+        let hdr_raw = full_hdr[idx];
+        let ui_rgb = vec3<f32>(
+            rvu_sanitize_unit(hdr_raw.x),
+            rvu_sanitize_unit(hdr_raw.y),
+            rvu_sanitize_unit(hdr_raw.z),
+        );
+        textureStore(out_rgba8_tex, coord, vec4<f32>(ui_rgb, 1.0));
+        return;
+    }
+    let rgba = unpack4x8unorm(packed_rgba8[idx]);
+    textureStore(out_rgba8_tex, coord, rgba);
+}
+"#;
+
+/// Zero-readback GPU pass restoring `SURFACE_FLAG_LOCKED_TEXT_OR_UI` pixels directly from
+/// full-precision `f32` `full_hdr` clamped to `[0, 1]` on top of [`FusedPixSomaCineGpuRunner`]'s
+/// `Rgba8Unorm` output texture so locked HUD/text remains 100% untouched through cinema grading.
+const WGSL_RV_RESTORE_LOCKED_UI_RGBA8: &str = r#"
+struct RealVideoBridgeUniforms {
+    dims: vec4<u32>,
+    cam_origin: vec4<f32>,
+    cam_right: vec4<f32>,
+    cam_up: vec4<f32>,
+    cam_fwd: vec4<f32>,
+};
+
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: RealVideoBridgeUniforms;
+@group(0) @binding(1) var src_rgba8_tex: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read> full_hdr: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> full_surf: array<RaysHouseSurface>;
+@group(0) @binding(4) var out_rgba8_tex: texture_storage_2d<rgba8unorm, write>;
+
+const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
+
+fn rvr_sanitize_unit(v: f32) -> f32 {
+    let fin = (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+    return select(0.0, clamp(v, 0.0, 1.0), fin);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let h = u.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let idx = gid.y * w + gid.x;
+    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let raw_flags = bitcast<u32>(full_surf[idx].motion_flags_id.z);
+    if ((raw_flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u) {
+        let hdr_raw = full_hdr[idx];
+        let ui_rgb = vec3<f32>(
+            rvr_sanitize_unit(hdr_raw.x),
+            rvr_sanitize_unit(hdr_raw.y),
+            rvr_sanitize_unit(hdr_raw.z),
+        );
+        textureStore(out_rgba8_tex, coord, vec4<f32>(ui_rgb, 1.0));
+        return;
+    }
+    textureStore(out_rgba8_tex, coord, textureLoad(src_rgba8_tex, coord, 0));
+}
+"#;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RealVideoOutputKind {
+    #[default]
+    None,
+    PortraitHdr,
+    CameraHdr,
+    FusedCineRgba8,
+    CinemaRgba8,
+}
+
+#[derive(Debug)]
+struct RealVideoPostTargets {
+    width: u32,
+    height: u32,
+    q_w: u32,
+    q_h: u32,
+    mask_w: u32,
+    mask_h: u32,
+    bridge_hdr_view: wgpu::TextureView,
+    bridge_depth_view: wgpu::TextureView,
+    bridge_guide_view: wgpu::TextureView,
+    cinema_masked_hdr_view: wgpu::TextureView,
+    portrait_surfaces_buf: wgpu::Buffer,
+    portrait_out_tex: wgpu::Texture,
+    portrait_out_view: wgpu::TextureView,
+    portrait_bg: wgpu::BindGroup,
+    camera_out_tex: wgpu::Texture,
+    camera_out_view: wgpu::TextureView,
+    camera_mask_bg_from_bridge: wgpu::BindGroup,
+    camera_mask_bg_from_portrait: wgpu::BindGroup,
+    camera_dilate_bg: wgpu::BindGroup,
+    camera_main_bg_from_bridge: wgpu::BindGroup,
+    camera_main_bg_from_portrait: wgpu::BindGroup,
+}
+
+#[derive(Debug)]
+struct RealVideoPixSomaBridgeTextures {
+    motion_view: wgpu::TextureView,
+    normal_view: wgpu::TextureView,
+    albedo_rough_view: wgpu::TextureView,
+    ui_mask_view: wgpu::TextureView,
+    vram_bytes: u64,
+}
+
+/// Lazily initialized GPU state for the opt-in zero-readback real-video post-lighting chain.
+///
+/// Reuses the canonical upstream shaders [`WGSL_PORTRAIT_REALISM_PASS`] and
+/// [`WGSL_REAL_VIDEO_CAMERA_PASS`] directly on GPU-resident bridge resources (avoiding CPU
+/// readbacks) while directly driving [`PixSomaV2GpuRunner`], [`FusedPixSomaCineGpuRunner`],
+/// and [`CinemaCartridgeGpuRunner`] via their zero-readback external-view binding APIs.
+#[derive(Debug)]
+struct RealVideoPostPipeState {
+    bridge_u_buf: wgpu::Buffer,
+    portrait_u_buf: wgpu::Buffer,
+    camera_u_buf: wgpu::Buffer,
+    linear_sampler: wgpu::Sampler,
+    bridge_a_bgl: wgpu::BindGroupLayout,
+    bridge_a_pipe: wgpu::ComputePipeline,
+    bridge_pixsoma_bgl: wgpu::BindGroupLayout,
+    bridge_pixsoma_pipe: wgpu::ComputePipeline,
+    portrait_bgl: wgpu::BindGroupLayout,
+    portrait_pipe: wgpu::ComputePipeline,
+    camera_mask_bgl: wgpu::BindGroupLayout,
+    camera_mask_pipe: wgpu::ComputePipeline,
+    camera_dilate_bgl: wgpu::BindGroupLayout,
+    camera_dilate_pipe: wgpu::ComputePipeline,
+    camera_main_bgl: wgpu::BindGroupLayout,
+    camera_main_pipe: wgpu::ComputePipeline,
+    cinema_mask_hdr_bgl: wgpu::BindGroupLayout,
+    cinema_mask_hdr_pipe: wgpu::ComputePipeline,
+    unpack_rgba8_bgl: wgpu::BindGroupLayout,
+    unpack_rgba8_pipe: wgpu::ComputePipeline,
+    restore_ui_rgba8_bgl: wgpu::BindGroupLayout,
+    restore_ui_rgba8_pipe: wgpu::ComputePipeline,
+    targets: Option<RealVideoPostTargets>,
+    pixsoma_bridge_tex: Option<RealVideoPixSomaBridgeTextures>,
+    pixsoma_runner: Option<PixSomaV2GpuRunner>,
+    fused_cine_runner: Option<FusedPixSomaCineGpuRunner>,
+    fused_out_tex: Option<wgpu::Texture>,
+    fused_out_view: Option<wgpu::TextureView>,
+    pixsoma_bound: bool,
+    last_pixsoma_weights: Option<PixSomaV2Weights>,
+    last_fused_cartridge: Option<CinemaStockCartridge>,
+    last_fused_clob: Option<Option<ClobV2>>,
+    cinema_runner: Option<CinemaCartridgeGpuRunner>,
+    cinema_out_tex: Option<wgpu::Texture>,
+    cinema_out_view: Option<wgpu::TextureView>,
+    cinema_bound: bool,
+    last_cinema_cartridge: Option<CinemaStockCartridge>,
+    last_cinema_clob: Option<Option<ClobV2>>,
+    alloc_gen: u64,
+    bridge_a_bg_table: FixedBindingTable<3>,
+    bridge_a_bg: Option<wgpu::BindGroup>,
+    bridge_pixsoma_bg_table: FixedBindingTable<2>,
+    bridge_pixsoma_bg: Option<wgpu::BindGroup>,
+    cinema_mask_hdr_bg_table: FixedBindingTable<3>,
+    cinema_mask_hdr_bg: Option<wgpu::BindGroup>,
+    cinema_unpack_bg_table: FixedBindingTable<3>,
+    cinema_unpack_bg: Option<wgpu::BindGroup>,
+    fused_restore_bg_table: FixedBindingTable<3>,
+    fused_restore_bg: Option<wgpu::BindGroup>,
+    last_output: RealVideoOutputKind,
+}
+
+impl RealVideoPostPipeState {
+    fn new(device: &wgpu::Device) -> Self {
+        let uniform_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let storage_entry = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let tex_entry = |binding: u32, filterable: bool| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let stex_entry = |binding: u32, format: wgpu::TextureFormat| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+            count: None,
+        };
+
+        let bridge_u_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rh_rv_bridge_u"),
+            size: std::mem::size_of::<RealVideoBridgeUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let portrait_u_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rh_rv_portrait_u"),
+            size: std::mem::size_of::<PortraitRealismConfig>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let camera_u_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rh_rv_camera_u"),
+            size: std::mem::size_of::<RealVideoCameraConfig>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("rh_rv_linear_clamp"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let mk_pipe = |label: &str,
+                       module: &wgpu::ShaderModule,
+                       entry: &str,
+                       bgl: &wgpu::BindGroupLayout| {
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(bgl)],
+                immediate_size: 0,
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pl),
+                module,
+                entry_point: Some(entry),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            })
+        };
+
+        let bridge_a_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rh_rv_bridge_pack_a_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_RV_BRIDGE_PACK_A.into()),
+        });
+        let bridge_a_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("rh_rv_bridge_pack_a_bgl"),
+            entries: &[
+                uniform_entry(0),
+                storage_entry(1, true),
+                storage_entry(2, true),
+                stex_entry(3, wgpu::TextureFormat::Rgba16Float),
+                stex_entry(4, wgpu::TextureFormat::R32Float),
+                stex_entry(5, wgpu::TextureFormat::Rgba8Snorm),
+                storage_entry(6, false),
+            ],
+        });
+        let bridge_a_pipe = mk_pipe("rh_rv_bridge_pack_a", &bridge_a_mod, "main", &bridge_a_bgl);
+
+        let bridge_ps_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rh_rv_bridge_pack_pixsoma_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_RV_BRIDGE_PACK_PIXSOMA.into()),
+        });
+        let bridge_pixsoma_bgl =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("rh_rv_bridge_pack_pixsoma_bgl"),
+                entries: &[
+                    uniform_entry(0),
+                    storage_entry(1, true),
+                    stex_entry(2, wgpu::TextureFormat::Rgba16Float),
+                    stex_entry(3, wgpu::TextureFormat::Rgba16Float),
+                    stex_entry(4, wgpu::TextureFormat::Rgba16Float),
+                    stex_entry(5, wgpu::TextureFormat::Rgba8Unorm),
+                ],
+            });
+        let bridge_pixsoma_pipe = mk_pipe(
+            "rh_rv_bridge_pack_pixsoma",
+            &bridge_ps_mod,
+            "main",
+            &bridge_pixsoma_bgl,
+        );
+
+        let portrait_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rh_rv_portrait_realism_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_PORTRAIT_REALISM_PASS.into()),
+        });
+        let portrait_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("rh_rv_portrait_realism_bgl"),
+            entries: &[
+                uniform_entry(0),
+                tex_entry(1, false),
+                storage_entry(2, true),
+                stex_entry(3, wgpu::TextureFormat::Rgba16Float),
+            ],
+        });
+        let portrait_pipe = mk_pipe("rh_rv_portrait_realism", &portrait_mod, "main", &portrait_bgl);
+
+        let camera_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rh_rv_camera_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_REAL_VIDEO_CAMERA_PASS.into()),
+        });
+        let camera_mask_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("rh_rv_camera_mask_bgl"),
+            entries: &[
+                uniform_entry(0),
+                tex_entry(1, false),
+                stex_entry(8, wgpu::TextureFormat::Rgba8Unorm),
+            ],
+        });
+        let camera_dilate_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("rh_rv_camera_dilate_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                tex_entry(7, true),
+                stex_entry(8, wgpu::TextureFormat::Rgba8Unorm),
+            ],
+        });
+        let camera_main_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("rh_rv_camera_main_bgl"),
+            entries: &[
+                uniform_entry(0),
+                tex_entry(1, false),
+                tex_entry(2, false),
+                tex_entry(3, false),
+                stex_entry(6, wgpu::TextureFormat::Rgba16Float),
+                tex_entry(7, true),
+            ],
+        });
+        let camera_mask_pipe = mk_pipe(
+            "rh_rv_camera_starburst_mask",
+            &camera_mod,
+            "cs_starburst_mask",
+            &camera_mask_bgl,
+        );
+        let camera_dilate_pipe = mk_pipe(
+            "rh_rv_camera_starburst_dilate",
+            &camera_mod,
+            "cs_starburst_dilate",
+            &camera_dilate_bgl,
+        );
+        let camera_main_pipe = mk_pipe(
+            "rh_rv_camera_main",
+            &camera_mod,
+            "cs_real_video_camera",
+            &camera_main_bgl,
+        );
+
+        let mask_hdr_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rh_rv_mask_cinema_hdr_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_RV_MASK_CINEMA_HDR.into()),
+        });
+        let cinema_mask_hdr_bgl =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("rh_rv_mask_cinema_hdr_bgl"),
+                entries: &[
+                    uniform_entry(0),
+                    tex_entry(1, false),
+                    storage_entry(2, true),
+                    stex_entry(3, wgpu::TextureFormat::Rgba16Float),
+                ],
+            });
+        let cinema_mask_hdr_pipe = mk_pipe(
+            "rh_rv_mask_cinema_hdr",
+            &mask_hdr_mod,
+            "main",
+            &cinema_mask_hdr_bgl,
+        );
+
+        let unpack_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rh_rv_unpack_rgba8_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_RV_UNPACK_RGBA8.into()),
+        });
+        let unpack_rgba8_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("rh_rv_unpack_rgba8_bgl"),
+            entries: &[
+                uniform_entry(0),
+                storage_entry(1, true),
+                storage_entry(2, true),
+                storage_entry(3, true),
+                stex_entry(4, wgpu::TextureFormat::Rgba8Unorm),
+            ],
+        });
+        let unpack_rgba8_pipe = mk_pipe(
+            "rh_rv_unpack_rgba8",
+            &unpack_mod,
+            "main",
+            &unpack_rgba8_bgl,
+        );
+
+        let restore_ui_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rh_rv_restore_ui_rgba8_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_RV_RESTORE_LOCKED_UI_RGBA8.into()),
+        });
+        let restore_ui_rgba8_bgl =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("rh_rv_restore_ui_rgba8_bgl"),
+                entries: &[
+                    uniform_entry(0),
+                    tex_entry(1, false),
+                    storage_entry(2, true),
+                    storage_entry(3, true),
+                    stex_entry(4, wgpu::TextureFormat::Rgba8Unorm),
+                ],
+            });
+        let restore_ui_rgba8_pipe = mk_pipe(
+            "rh_rv_restore_ui_rgba8",
+            &restore_ui_mod,
+            "main",
+            &restore_ui_rgba8_bgl,
+        );
+
+        Self {
+            bridge_u_buf,
+            portrait_u_buf,
+            camera_u_buf,
+            linear_sampler,
+            bridge_a_bgl,
+            bridge_a_pipe,
+            bridge_pixsoma_bgl,
+            bridge_pixsoma_pipe,
+            portrait_bgl,
+            portrait_pipe,
+            camera_mask_bgl,
+            camera_mask_pipe,
+            camera_dilate_bgl,
+            camera_dilate_pipe,
+            camera_main_bgl,
+            camera_main_pipe,
+            cinema_mask_hdr_bgl,
+            cinema_mask_hdr_pipe,
+            unpack_rgba8_bgl,
+            unpack_rgba8_pipe,
+            restore_ui_rgba8_bgl,
+            restore_ui_rgba8_pipe,
+            targets: None,
+            pixsoma_bridge_tex: None,
+            pixsoma_runner: None,
+            fused_cine_runner: None,
+            fused_out_tex: None,
+            fused_out_view: None,
+            pixsoma_bound: false,
+            last_pixsoma_weights: None,
+            last_fused_cartridge: None,
+            last_fused_clob: None,
+            cinema_runner: None,
+            cinema_out_tex: None,
+            cinema_out_view: None,
+            cinema_bound: false,
+            last_cinema_cartridge: None,
+            last_cinema_clob: None,
+            alloc_gen: 0,
+            bridge_a_bg_table: FixedBindingTable::new(),
+            bridge_a_bg: None,
+            bridge_pixsoma_bg_table: FixedBindingTable::new(),
+            bridge_pixsoma_bg: None,
+            cinema_mask_hdr_bg_table: FixedBindingTable::new(),
+            cinema_mask_hdr_bg: None,
+            cinema_unpack_bg_table: FixedBindingTable::new(),
+            cinema_unpack_bg: None,
+            fused_restore_bg_table: FixedBindingTable::new(),
+            fused_restore_bg: None,
+            last_output: RealVideoOutputKind::None,
+        }
+    }
+
+    fn ensure_size(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        let w = width.max(1);
+        let h = height.max(1);
+        if self
+            .targets
+            .as_ref()
+            .is_some_and(|t| t.width == w && t.height == h)
+        {
+            return;
+        }
+        let q_w = w.div_ceil(4);
+        let q_h = h.div_ceil(4);
+        let mask_w = w.div_ceil(8);
+        let mask_h = h.div_ceil(8);
+        let extent = wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        };
+        let mk_tex = |label: &str, size: wgpu::Extent3d, format: wgpu::TextureFormat, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let rw_tex_usage = wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC;
+        let bridge_hdr_tex =
+            mk_tex("rh_rv_bridge_hdr", extent, wgpu::TextureFormat::Rgba16Float, rw_tex_usage);
+        let bridge_hdr_view = bridge_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bridge_depth_tex = mk_tex(
+            "rh_rv_bridge_depth",
+            extent,
+            wgpu::TextureFormat::R32Float,
+            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let bridge_depth_view =
+            bridge_depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bridge_guide_tex = mk_tex(
+            "rh_rv_bridge_guide",
+            extent,
+            wgpu::TextureFormat::Rgba8Snorm,
+            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let bridge_guide_view =
+            bridge_guide_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let cinema_masked_hdr_tex = mk_tex(
+            "rh_rv_cinema_masked_hdr",
+            extent,
+            wgpu::TextureFormat::Rgba16Float,
+            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let cinema_masked_hdr_view =
+            cinema_masked_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let portrait_surfaces_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rh_rv_portrait_surfaces"),
+            size: u64::from(w)
+                .saturating_mul(u64::from(h))
+                .saturating_mul(std::mem::size_of::<PortraitSurfaceGuide>() as u64)
+                .max(16),
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let portrait_out_tex = mk_tex(
+            "rh_rv_portrait_out",
+            extent,
+            wgpu::TextureFormat::Rgba16Float,
+            rw_tex_usage,
+        );
+        let portrait_out_view =
+            portrait_out_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let portrait_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("rh_rv_portrait_bg"),
+            layout: &self.portrait_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.portrait_u_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&bridge_hdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: portrait_surfaces_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&portrait_out_view),
+                },
+            ],
+        });
+
+        let mask_a_tex = mk_tex(
+            "rh_rv_camera_mask_a",
+            wgpu::Extent3d {
+                width: q_w,
+                height: q_h,
+                depth_or_array_layers: 1,
+            },
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let mask_b_tex = mk_tex(
+            "rh_rv_camera_mask_b",
+            wgpu::Extent3d {
+                width: mask_w,
+                height: mask_h,
+                depth_or_array_layers: 1,
+            },
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let mask_a_view = mask_a_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let mask_b_view = mask_b_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let camera_out_tex = mk_tex(
+            "rh_rv_camera_out",
+            extent,
+            wgpu::TextureFormat::Rgba16Float,
+            rw_tex_usage,
+        );
+        let camera_out_view = camera_out_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mk_cam_mask_bg = |label: &str, hdr_v: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &self.camera_mask_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.camera_u_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(hdr_v),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(&mask_a_view),
+                    },
+                ],
+            })
+        };
+        let camera_mask_bg_from_bridge =
+            mk_cam_mask_bg("rh_rv_cam_mask_bg_bridge", &bridge_hdr_view);
+        let camera_mask_bg_from_portrait =
+            mk_cam_mask_bg("rh_rv_cam_mask_bg_portrait", &portrait_out_view);
+        let camera_dilate_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("rh_rv_cam_dilate_bg"),
+            layout: &self.camera_dilate_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&mask_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&mask_b_view),
+                },
+            ],
+        });
+        let mk_cam_main_bg = |label: &str, hdr_v: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &self.camera_main_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.camera_u_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(hdr_v),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&bridge_depth_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&bridge_guide_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(&camera_out_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(&mask_b_view),
+                    },
+                ],
+            })
+        };
+        let camera_main_bg_from_bridge =
+            mk_cam_main_bg("rh_rv_cam_main_bg_bridge", &bridge_hdr_view);
+        let camera_main_bg_from_portrait =
+            mk_cam_main_bg("rh_rv_cam_main_bg_portrait", &portrait_out_view);
+
+        self.targets = Some(RealVideoPostTargets {
+            width: w,
+            height: h,
+            q_w,
+            q_h,
+            mask_w,
+            mask_h,
+            bridge_hdr_view,
+            bridge_depth_view,
+            bridge_guide_view,
+            cinema_masked_hdr_view,
+            portrait_surfaces_buf,
+            portrait_out_tex,
+            portrait_out_view,
+            portrait_bg,
+            camera_out_tex,
+            camera_out_view,
+            camera_mask_bg_from_bridge,
+            camera_mask_bg_from_portrait,
+            camera_dilate_bg,
+            camera_main_bg_from_bridge,
+            camera_main_bg_from_portrait,
+        });
+
+        // Clear resolution-dependent lazy sub-runners so they re-allocate cleanly at (w, h).
+        self.pixsoma_bridge_tex = None;
+        self.pixsoma_runner = None;
+        self.fused_cine_runner = None;
+        self.fused_out_tex = None;
+        self.fused_out_view = None;
+        self.pixsoma_bound = false;
+        self.last_pixsoma_weights = None;
+        self.last_fused_cartridge = None;
+        self.last_fused_clob = None;
+        self.cinema_runner = None;
+        self.cinema_out_tex = None;
+        self.cinema_out_view = None;
+        self.cinema_bound = false;
+        self.last_cinema_cartridge = None;
+        self.last_cinema_clob = None;
+        self.bridge_a_bg = None;
+        self.bridge_pixsoma_bg = None;
+        self.cinema_mask_hdr_bg = None;
+        self.cinema_unpack_bg = None;
+        self.fused_restore_bg = None;
+        self.alloc_gen = self.alloc_gen.wrapping_add(1);
+    }
+
+    fn ensure_pixsoma_bridge_textures(&mut self, device: &wgpu::Device, w: u32, h: u32) {
+        if self.pixsoma_bridge_tex.is_some() {
+            return;
+        }
+        let extent = wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        };
+        let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING;
+        let mk_view = |label: &str, format: wgpu::TextureFormat| {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            });
+            tex.create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let px = u64::from(w) * u64::from(h);
+        self.pixsoma_bridge_tex = Some(RealVideoPixSomaBridgeTextures {
+            motion_view: mk_view("rh_rv_ps_motion", wgpu::TextureFormat::Rgba16Float),
+            normal_view: mk_view("rh_rv_ps_normal", wgpu::TextureFormat::Rgba16Float),
+            albedo_rough_view: mk_view("rh_rv_ps_albedo_rough", wgpu::TextureFormat::Rgba16Float),
+            ui_mask_view: mk_view("rh_rv_ps_ui_mask", wgpu::TextureFormat::Rgba8Unorm),
+            vram_bytes: px * (8 * 3 + 4),
+        });
+        self.bridge_pixsoma_bg = None;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_post_chain(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder,
+        config: &RealVideoPostConfig,
+        active_cam: &PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+        frame_index: u32,
+        pixsoma_temporal_reset_pending: &mut bool,
+        full_surface_buf: &wgpu::Buffer,
+        full_hdr_stor_buf: &wgpu::Buffer,
+        surface_key_tag: u64,
+        hdr_key_tag: u64,
+    ) -> u32 {
+        let w = width.max(1);
+        let h = height.max(1);
+        self.ensure_size(device, w, h);
+
+        let norm_or = |v: Vec3, fallback: Vec3| -> Vec3 {
+            if v.is_finite() && v.length_squared() > 1e-8 {
+                v.normalize()
+            } else {
+                fallback
+            }
+        };
+        let cam_right = norm_or(active_cam.rotation * Vec3::X, Vec3::X);
+        let cam_up = norm_or(active_cam.rotation * Vec3::Y, Vec3::Y);
+        let cam_fwd = norm_or(active_cam.rotation * Vec3::NEG_Z, Vec3::NEG_Z);
+        let bridge_u = RealVideoBridgeUniforms {
+            dims: [w, h, 0, 0],
+            cam_origin: [active_cam.position.x, active_cam.position.y, active_cam.position.z, 0.0],
+            cam_right: [cam_right.x, cam_right.y, cam_right.z, 0.0],
+            cam_up: [cam_up.x, cam_up.y, cam_up.z, 0.0],
+            cam_fwd: [cam_fwd.x, cam_fwd.y, cam_fwd.z, 0.0],
+        };
+        queue.write_buffer(&self.bridge_u_buf, 0, bytemuck::bytes_of(&bridge_u));
+
+        let wg8_x = w.div_ceil(8);
+        let wg8_y = h.div_ceil(8);
+        let wg16_x = w.div_ceil(16);
+        let wg8h_y = h.div_ceil(8);
+        let mut passes_active = 0u32;
+
+        // 1. Zero-readback GPU bridge pass A: pack linear HDR + planar depth + oct normal/motion + portrait guide.
+        let bridge_a_keys = [
+            BindingResourceKey::new(1, hdr_key_tag, full_hdr_stor_buf.size()),
+            BindingResourceKey::new(2, surface_key_tag, full_surface_buf.size()),
+            BindingResourceKey::new(3, self.alloc_gen, (u64::from(w) << 32) | u64::from(h)),
+        ];
+        if self.bridge_a_bg_table.sync_if_dirty(&bridge_a_keys) || self.bridge_a_bg.is_none() {
+            let targets = self.targets.as_ref().expect("rv_targets");
+            self.bridge_a_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("rh_rv_bridge_pack_a_bg"),
+                layout: &self.bridge_a_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.bridge_u_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: full_hdr_stor_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: full_surface_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&targets.bridge_hdr_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(&targets.bridge_depth_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&targets.bridge_guide_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: targets.portrait_surfaces_buf.as_entire_binding(),
+                    },
+                ],
+            }));
+        }
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_rv_bridge_pack_a"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.bridge_a_pipe);
+            pass.set_bind_group(0, self.bridge_a_bg.as_ref().expect("rv_bridge_a_bg"), &[]);
+            pass.dispatch_workgroups(wg8_x, wg8_y, 1);
+        }
+        passes_active += 1;
+
+        // Track which resident Rgba16Float HDR texture feeds the next stage:
+        // 0 = bridge_hdr_view, 1 = portrait_out_view, 2 = camera_out_view.
+        let mut hdr_tag: u8 = 0;
+
+        // 2. Optional Stage 1: Photometric Portrait Realism (preserves .a depth / locked-UI sentinel).
+        if let Some(portrait_cfg) = config.portrait {
+            let sanitized = portrait_cfg.sanitized(w, h, frame_index);
+            queue.write_buffer(&self.portrait_u_buf, 0, bytemuck::bytes_of(&sanitized));
+            let targets = self.targets.as_ref().expect("rv_targets");
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_rv_portrait_realism"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.portrait_pipe);
+            pass.set_bind_group(0, &targets.portrait_bg, &[]);
+            pass.dispatch_workgroups(wg16_x, wg8h_y, 1);
+            hdr_tag = 1;
+            passes_active += 1;
+        }
+
+        // 3. Optional Stage 2: Fused Real-Video Camera Optics (M2/M3/M8/M10/M14).
+        if let Some(mut cam_cfg) = config.camera {
+            cam_cfg.frame_index = cam_cfg.frame_index.wrapping_add(frame_index);
+            queue.write_buffer(&self.camera_u_buf, 0, bytemuck::bytes_of(&cam_cfg));
+            let targets = self.targets.as_ref().expect("rv_targets");
+            let use_mask =
+                cam_cfg.starburst_strength.is_finite() && cam_cfg.starburst_strength > 1e-5;
+            if use_mask {
+                let mask_bg = if hdr_tag == 1 {
+                    &targets.camera_mask_bg_from_portrait
+                } else {
+                    &targets.camera_mask_bg_from_bridge
+                };
+                {
+                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("rh_rv_camera_starburst_mask"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&self.camera_mask_pipe);
+                    pass.set_bind_group(0, mask_bg, &[]);
+                    pass.dispatch_workgroups(targets.q_w.div_ceil(16), targets.q_h.div_ceil(8), 1);
+                }
+                {
+                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("rh_rv_camera_starburst_dilate"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&self.camera_dilate_pipe);
+                    pass.set_bind_group(0, &targets.camera_dilate_bg, &[]);
+                    pass.dispatch_workgroups(
+                        targets.mask_w.div_ceil(16),
+                        targets.mask_h.div_ceil(8),
+                        1,
+                    );
+                }
+                passes_active += 2;
+            }
+            let main_bg = if hdr_tag == 1 {
+                &targets.camera_main_bg_from_portrait
+            } else {
+                &targets.camera_main_bg_from_bridge
+            };
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_rv_camera_main"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.camera_main_pipe);
+                pass.set_bind_group(0, main_bg, &[]);
+                pass.dispatch_workgroups(wg16_x, wg8h_y, 1);
+            }
+            hdr_tag = 2;
+            passes_active += 1;
+        }
+
+        // 4. Optional Stage 3: Fused PixSoma-Cine v2 + FPCINE01 + CLOB v2, or standalone FPCINE01 + CLOB v2.
+        let need_cinema_stage = config.pixsoma_weights.is_some()
+            || config.cinema_cartridge.is_some()
+            || config.clob_v2.is_some();
+        if need_cinema_stage {
+            // Suppress bright locked-UI pixels before cinema downsample/blur so HUD/text never bleeds
+            // glare, halation, or CA halos onto adjacent scene pixels; locked pixels are restored
+            // verbatim from full-precision full_hdr in the final RGBA8 pass.
+            let mask_hdr_keys = [
+                BindingResourceKey::new(1, u64::from(hdr_tag), self.alloc_gen),
+                BindingResourceKey::new(2, surface_key_tag, full_surface_buf.size()),
+                BindingResourceKey::new(3, self.alloc_gen, (u64::from(w) << 32) | u64::from(h)),
+            ];
+            if self.cinema_mask_hdr_bg_table.sync_if_dirty(&mask_hdr_keys)
+                || self.cinema_mask_hdr_bg.is_none()
+            {
+                let targets = self.targets.as_ref().expect("rv_targets");
+                let src_hdr_view = match hdr_tag {
+                    1 => &targets.portrait_out_view,
+                    2 => &targets.camera_out_view,
+                    _ => &targets.bridge_hdr_view,
+                };
+                self.cinema_mask_hdr_bg =
+                    Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("rh_rv_mask_cinema_hdr_bg"),
+                        layout: &self.cinema_mask_hdr_bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: self.bridge_u_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(src_hdr_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: full_surface_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: wgpu::BindingResource::TextureView(
+                                    &targets.cinema_masked_hdr_view,
+                                ),
+                            },
+                        ],
+                    }));
+            }
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_rv_mask_cinema_hdr"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.cinema_mask_hdr_pipe);
+                pass.set_bind_group(
+                    0,
+                    self.cinema_mask_hdr_bg
+                        .as_ref()
+                        .expect("rv_cinema_mask_hdr_bg"),
+                    &[],
+                );
+                pass.dispatch_workgroups(wg8_x, wg8_y, 1);
+            }
+            passes_active += 1;
+        }
+
+        if let Some(weights) = config.pixsoma_weights.as_ref() {
+            self.ensure_pixsoma_bridge_textures(device, w, h);
+
+            let ps_keys = [
+                BindingResourceKey::new(1, surface_key_tag, full_surface_buf.size()),
+                BindingResourceKey::new(2, self.alloc_gen, (u64::from(w) << 32) | u64::from(h)),
+            ];
+            if self.bridge_pixsoma_bg_table.sync_if_dirty(&ps_keys)
+                || self.bridge_pixsoma_bg.is_none()
+            {
+                let ps_tex = self.pixsoma_bridge_tex.as_ref().expect("rv_ps_bridge_tex");
+                self.bridge_pixsoma_bg =
+                    Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("rh_rv_bridge_pack_pixsoma_bg"),
+                        layout: &self.bridge_pixsoma_bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: self.bridge_u_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: full_surface_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::TextureView(&ps_tex.motion_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: wgpu::BindingResource::TextureView(&ps_tex.normal_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 4,
+                                resource: wgpu::BindingResource::TextureView(
+                                    &ps_tex.albedo_rough_view,
+                                ),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 5,
+                                resource: wgpu::BindingResource::TextureView(&ps_tex.ui_mask_view),
+                            },
+                        ],
+                    }));
+            }
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_rv_bridge_pack_pixsoma"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.bridge_pixsoma_pipe);
+                pass.set_bind_group(
+                    0,
+                    self.bridge_pixsoma_bg.as_ref().expect("rv_bridge_ps_bg"),
+                    &[],
+                );
+                pass.dispatch_workgroups(wg8_x, wg8_y, 1);
+            }
+            passes_active += 1;
+
+            if self.pixsoma_runner.is_none() {
+                self.pixsoma_runner = Some(PixSomaV2GpuRunner::new_with_scale(
+                    device,
+                    w,
+                    h,
+                    weights,
+                    PixSomaV2Scale::Quarter,
+                ));
+                self.last_pixsoma_weights = Some(weights.clone());
+                self.pixsoma_bound = false;
+                *pixsoma_temporal_reset_pending = false;
+            } else {
+                if self.last_pixsoma_weights.as_ref() != Some(weights) {
+                    self.pixsoma_runner
+                        .as_ref()
+                        .expect("rv_pixsoma")
+                        .set_weights(queue, weights);
+                    self.last_pixsoma_weights = Some(weights.clone());
+                }
+                if *pixsoma_temporal_reset_pending {
+                    self.pixsoma_runner
+                        .as_mut()
+                        .expect("rv_pixsoma")
+                        .reset_temporal(queue);
+                    *pixsoma_temporal_reset_pending = false;
+                }
+            }
+
+            if self.fused_cine_runner.is_none() {
+                self.fused_cine_runner = Some(FusedPixSomaCineGpuRunner::new(device, queue, w, h));
+                let out_tex = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("rh_rv_fused_final_rgba8"),
+                    size: wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
+                let out_view = out_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                self.fused_out_tex = Some(out_tex);
+                self.fused_out_view = Some(out_view);
+                self.fused_restore_bg = None;
+                self.last_fused_cartridge = None;
+                self.last_fused_clob = None;
+                self.pixsoma_bound = false;
+            }
+
+            let targets = self.targets.as_ref().expect("rv_targets");
+            let ps_tex = self.pixsoma_bridge_tex.as_ref().expect("rv_ps_bridge_tex");
+            let pixsoma = self.pixsoma_runner.as_mut().expect("rv_pixsoma");
+            let fused = self.fused_cine_runner.as_mut().expect("rv_fused");
+
+            if !self.pixsoma_bound {
+                pixsoma.bind_external_inputs(
+                    device,
+                    queue,
+                    PixSomaV2ExternalInputs {
+                        hdr_view: &targets.cinema_masked_hdr_view,
+                        depth_view: &targets.bridge_depth_view,
+                        motion_view: &ps_tex.motion_view,
+                        normal_view: Some(&ps_tex.normal_view),
+                        albedo_rough_view: Some(&ps_tex.albedo_rough_view),
+                        locked_ui_mask_view: Some(&ps_tex.ui_mask_view),
+                        depth_is_ndc_01: false,
+                        depth_near_far: [active_cam.near, active_cam.far],
+                    },
+                );
+                let aux = pixsoma
+                    .quarter_aux_views()
+                    .expect("quarter-scale PixSomaV2GpuRunner exposes quarter_aux_views");
+                fused.bind_pixsoma_inputs_with_mask(
+                    device,
+                    queue,
+                    &targets.cinema_masked_hdr_view,
+                    aux,
+                    Some(&targets.bridge_depth_view),
+                    Some(&ps_tex.ui_mask_view),
+                );
+                self.pixsoma_bound = true;
+            }
+
+            let desired_cartridge = config
+                .cinema_cartridge
+                .clone()
+                .unwrap_or_else(CinemaStockCartridge::neutral);
+            if self.last_fused_cartridge.as_ref() != Some(&desired_cartridge) {
+                fused.set_cartridge(queue, &desired_cartridge, &FilmPostConfig::default(), None);
+                self.last_fused_cartridge = Some(desired_cartridge);
+            }
+            if self.last_fused_clob != Some(config.clob_v2) {
+                fused.set_clob_v2(queue, config.clob_v2.as_ref());
+                self.last_fused_clob = Some(config.clob_v2);
+            }
+            fused.set_frame_index(queue, u64::from(frame_index));
+
+            pixsoma.encode_pack_external_surfaces(enc);
+            fused.encode_full_frame(pixsoma, enc, false);
+            let fused_passes = fused.passes_active();
+
+            let restore_keys = [
+                BindingResourceKey::new(2, hdr_key_tag, full_hdr_stor_buf.size()),
+                BindingResourceKey::new(3, surface_key_tag, full_surface_buf.size()),
+                BindingResourceKey::new(4, self.alloc_gen, (u64::from(w) << 32) | u64::from(h)),
+            ];
+            if self.fused_restore_bg_table.sync_if_dirty(&restore_keys)
+                || self.fused_restore_bg.is_none()
+            {
+                let src_view = self
+                    .fused_cine_runner
+                    .as_ref()
+                    .expect("rv_fused")
+                    .output_view();
+                let dst_view = self.fused_out_view.as_ref().expect("rv_fused_out_view");
+                self.fused_restore_bg =
+                    Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("rh_rv_fused_restore_ui_bg"),
+                        layout: &self.restore_ui_rgba8_bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: self.bridge_u_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(src_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: full_hdr_stor_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: full_surface_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 4,
+                                resource: wgpu::BindingResource::TextureView(dst_view),
+                            },
+                        ],
+                    }));
+            }
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_rv_fused_restore_ui_rgba8"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.restore_ui_rgba8_pipe);
+                pass.set_bind_group(
+                    0,
+                    self.fused_restore_bg
+                        .as_ref()
+                        .expect("rv_fused_restore_ui_bg"),
+                    &[],
+                );
+                pass.dispatch_workgroups(wg8_x, wg8_y, 1);
+            }
+            passes_active += 3 + fused_passes;
+            self.last_output = RealVideoOutputKind::FusedCineRgba8;
+        } else if config.cinema_cartridge.is_some() || config.clob_v2.is_some() {
+            if self.cinema_runner.is_none() {
+                let runner = CinemaCartridgeGpuRunner::new(device, queue, w, h);
+                let out_tex = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("rh_rv_cinema_out_rgba8"),
+                    size: wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
+                let out_view = out_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                self.cinema_runner = Some(runner);
+                self.cinema_out_tex = Some(out_tex);
+                self.cinema_out_view = Some(out_view);
+                self.cinema_unpack_bg = None;
+                self.cinema_bound = false;
+                self.last_cinema_cartridge = None;
+                self.last_cinema_clob = None;
+            }
+
+            let targets = self.targets.as_ref().expect("rv_targets");
+            let cine = self.cinema_runner.as_mut().expect("rv_cinema");
+            if !self.cinema_bound {
+                cine.bind_external_hdr(
+                    device,
+                    &targets.cinema_masked_hdr_view,
+                    Some(&targets.bridge_depth_view),
+                );
+                self.cinema_bound = true;
+            }
+            let desired_cartridge = config
+                .cinema_cartridge
+                .clone()
+                .unwrap_or_else(CinemaStockCartridge::neutral);
+            if self.last_cinema_cartridge.as_ref() != Some(&desired_cartridge) {
+                cine.set_cartridge(queue, &desired_cartridge, &FilmPostConfig::default(), None);
+                self.last_cinema_cartridge = Some(desired_cartridge);
+            }
+            if self.last_cinema_clob != Some(config.clob_v2) {
+                cine.set_clob_v2(queue, config.clob_v2.as_ref());
+                self.last_cinema_clob = Some(config.clob_v2);
+            }
+            cine.set_frame_index(queue, u64::from(frame_index));
+
+            cine.encode_passes(enc);
+            let cine_passes = cine.passes_active();
+
+            let unpack_keys = [
+                BindingResourceKey::new(2, hdr_key_tag, full_hdr_stor_buf.size()),
+                BindingResourceKey::new(3, surface_key_tag, full_surface_buf.size()),
+                BindingResourceKey::new(4, self.alloc_gen, (u64::from(w) << 32) | u64::from(h)),
+            ];
+            if self.cinema_unpack_bg_table.sync_if_dirty(&unpack_keys)
+                || self.cinema_unpack_bg.is_none()
+            {
+                let out_buf = self
+                    .cinema_runner
+                    .as_ref()
+                    .expect("rv_cinema")
+                    .output_buffer();
+                let out_view = self.cinema_out_view.as_ref().expect("rv_cinema_out_view");
+                self.cinema_unpack_bg =
+                    Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("rh_rv_cinema_unpack_bg"),
+                        layout: &self.unpack_rgba8_bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: self.bridge_u_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: out_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: full_hdr_stor_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: full_surface_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 4,
+                                resource: wgpu::BindingResource::TextureView(out_view),
+                            },
+                        ],
+                    }));
+            }
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_rv_cinema_unpack_rgba8"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.unpack_rgba8_pipe);
+                pass.set_bind_group(
+                    0,
+                    self.cinema_unpack_bg.as_ref().expect("rv_cinema_unpack_bg"),
+                    &[],
+                );
+                pass.dispatch_workgroups(wg8_x, wg8_y, 1);
+            }
+            passes_active += cine_passes + 1;
+            self.last_output = RealVideoOutputKind::CinemaRgba8;
+        } else {
+            self.last_output = match hdr_tag {
+                2 => RealVideoOutputKind::CameraHdr,
+                1 => RealVideoOutputKind::PortraitHdr,
+                _ => RealVideoOutputKind::None,
+            };
+        }
+
+        passes_active
+    }
+
+    fn output_texture(&self) -> Option<&wgpu::Texture> {
+        match self.last_output {
+            RealVideoOutputKind::None => None,
+            RealVideoOutputKind::PortraitHdr => self.targets.as_ref().map(|t| &t.portrait_out_tex),
+            RealVideoOutputKind::CameraHdr => self.targets.as_ref().map(|t| &t.camera_out_tex),
+            RealVideoOutputKind::FusedCineRgba8 => self.fused_out_tex.as_ref(),
+            RealVideoOutputKind::CinemaRgba8 => self.cinema_out_tex.as_ref(),
+        }
+    }
+
+    fn vram_bytes(&self) -> u64 {
+        let mut bytes =
+            self.bridge_u_buf.size() + self.portrait_u_buf.size() + self.camera_u_buf.size();
+        if let Some(t) = self.targets.as_ref() {
+            let px = u64::from(t.width) * u64::from(t.height);
+            let q_px = u64::from(t.q_w) * u64::from(t.q_h);
+            let m_px = u64::from(t.mask_w) * u64::from(t.mask_h);
+            // bridge_hdr(8) + bridge_depth(4) + bridge_guide(4) + cinema_masked_hdr(8) + portrait_out(8) + camera_out(8) = 40 B/px
+            bytes += px * 40 + t.portrait_surfaces_buf.size() + (q_px + m_px) * 4;
+        }
+        if let Some(ps_tex) = self.pixsoma_bridge_tex.as_ref() {
+            bytes += ps_tex.vram_bytes;
+        }
+        if let Some(ps) = self.pixsoma_runner.as_ref() {
+            bytes += ps.resident_vram_bytes();
+        }
+        if let Some(fused) = self.fused_cine_runner.as_ref() {
+            let px = u64::from(fused.width()) * u64::from(fused.height());
+            let q_px = u64::from(fused.width().div_ceil(4)) * u64::from(fused.height().div_ceil(4));
+            // fused runner output_tex(4) + fused_out_tex(4) + 6 quarter-res Rgba16F aux textures
+            bytes += px * 8 + q_px * 6 * 8;
+        }
+        if let Some(cine) = self.cinema_runner.as_ref() {
+            let px = u64::from(cine.width()) * u64::from(cine.height());
+            let q_px = u64::from(cine.width().div_ceil(4)) * u64::from(cine.height().div_ceil(4));
+            bytes += cine.output_buffer().size() + px * 4 + q_px * 6 * 8;
+        }
+        bytes
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct LightTreePreparedBuild {
     leaf_cap: usize,
@@ -4389,6 +6356,13 @@ pub struct RayPipeline {
     /// (default `strength == 0.0`: zero GPU cost and bit-exact disabled parity).
     micro_sss_params: MicroSssParams,
     micro_sss_state: Option<Box<MicroSssPipeState>>,
+    /// Opt-in zero-readback real-video post-lighting chain configuration (default disabled:
+    /// zero GPU allocations and 100% bit-exact baseline parity).
+    real_video_post_config: RealVideoPostConfig,
+    real_video_post_state: Option<Box<RealVideoPostPipeState>>,
+    /// Deferred flag set by [`Self::reset_temporal_history`] so retained `PixSomaV2GpuRunner`
+    /// streaming temporal buffers are cleared via `reset_temporal(queue)` before next inference.
+    pixsoma_temporal_reset_pending: bool,
     /// Share of the pixels that trace rays each frame (`None` = all).
     sample_window: Option<super::future_light::SampleWindow>,
     /// Reject history that belonged to another surface.
@@ -4477,6 +6451,9 @@ impl RayPipeline {
             sun_nrc_state: None,
             micro_sss_params: MicroSssParams::default(),
             micro_sss_state: None,
+            real_video_post_config: RealVideoPostConfig::default(),
+            real_video_post_state: None,
+            pixsoma_temporal_reset_pending: false,
             sample_window: None,
             per_pixel_history: true,
             external_epoch: 0,
@@ -4683,6 +6660,67 @@ impl RayPipeline {
         self.micro_sss_params
     }
 
+    /// Configure the opt-in zero-readback real-video post-lighting chain (`PortraitRealism`,
+    /// `RealVideoCamera`, `PixSoma-Cine v2`, `FPCINE01`, `CLOB` v2).
+    ///
+    /// Default is disabled (`enabled == false`), preserving bit-exact baseline lighting outputs
+    /// with zero GPU allocations.
+    pub fn set_real_video_post_config(&mut self, config: RealVideoPostConfig) {
+        self.real_video_post_config = config;
+        if !self.real_video_post_config.has_active_stage() {
+            if let Some(st) = self.real_video_post_state.as_mut() {
+                st.last_output = RealVideoOutputKind::None;
+            }
+        }
+    }
+
+    /// Inspect the currently configured [`RealVideoPostConfig`].
+    #[inline]
+    #[must_use]
+    pub fn real_video_post_config(&self) -> &RealVideoPostConfig {
+        &self.real_video_post_config
+    }
+
+    /// Validate and install a `5,472 B` `PixSoma-Cine v2` weight payload onto
+    /// `self.real_video_post_config.pixsoma_weights` atomically via
+    /// [`PixSomaV2Weights::from_bytes`]. On error, leaves existing config unchanged.
+    pub fn set_pixsoma_weights_bytes(&mut self, bytes: &[u8]) -> Result<(), PixSomaV2WeightsError> {
+        let next = self
+            .real_video_post_config
+            .clone()
+            .with_pixsoma_weights_bytes(bytes)?;
+        self.real_video_post_config = next;
+        Ok(())
+    }
+
+    /// Read, validate (`5,472 B` via [`PixSomaV2Weights::from_bytes`]), and install a
+    /// `PixSoma-Cine v2` weight file onto `self.real_video_post_config.pixsoma_weights`
+    /// atomically. On error, leaves existing config unchanged.
+    pub fn load_pixsoma_weights_file(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<(), RenderHardwareError> {
+        let next = self
+            .real_video_post_config
+            .clone()
+            .load_pixsoma_weights_file(path)?;
+        self.real_video_post_config = next;
+        Ok(())
+    }
+
+    /// Borrow the resident GPU output texture (`TEXTURE_BINDING | STORAGE_BINDING | COPY_SRC`)
+    /// produced by the opt-in real-video post-lighting chain on the last frame for zero-readback
+    /// presentation (`None` when disabled or not yet dispatched).
+    #[must_use]
+    pub fn real_video_output_texture(&self) -> Option<&wgpu::Texture> {
+        if !self.real_video_post_config.has_active_stage() {
+            return None;
+        }
+        self.real_video_post_state
+            .as_ref()
+            .and_then(|st| st.output_texture())
+    }
+
     /// Upload an explicit per-pixel lock mask (`mask[i] != 0` locks pixel `i`) into the live
     /// micro-SSS `@binding(3)` buffer so HUD, logo, and signage callers can lock pixels without
     /// setting per-mesh `SURFACE_FLAG_LOCKED_TEXT_OR_UI` flags.
@@ -4747,10 +6785,13 @@ impl RayPipeline {
     }
 
     /// Whether the unified renderer must pack every full-resolution pixel: the full-pack switch
-    /// is on, or Causal Matsynth's Gaussian depth resolve reads the whole surface buffer.
+    /// is on, Causal Matsynth's Gaussian depth resolve reads the whole surface buffer, or the
+    /// opt-in real-video post-lighting chain reads full-resolution surfaces.
     #[must_use]
     pub fn needs_full_rays_surface(&self) -> bool {
-        self.shader_choice.full_surface_pack || self.causal_matsynth.is_active()
+        self.shader_choice.full_surface_pack
+            || self.causal_matsynth.is_active()
+            || self.real_video_post_config.has_active_stage()
     }
 
     /// Read the last frame's per-stage GPU times. Waits for the GPU.
@@ -4933,16 +6974,40 @@ impl RayPipeline {
                     p.built_epoch.saturating_add(b.built_epoch),
                 )
             });
+        let (rv_hits, rv_rebuilds, rv_live, rv_dirty, rv_epoch, rv_built) = self
+            .real_video_post_state
+            .as_ref()
+            .map_or((0, 0, 0, 0, 0, 0), |s| {
+                let tables = [
+                    s.bridge_a_bg_table.stats(),
+                    s.bridge_pixsoma_bg_table.stats(),
+                    s.cinema_mask_hdr_bg_table.stats(),
+                    s.cinema_unpack_bg_table.stats(),
+                    s.fused_restore_bg_table.stats(),
+                ];
+                tables.into_iter().fold((0u64, 0u64, 0u32, 0u32, 0u64, 0u64), |acc, t| {
+                    (
+                        acc.0.saturating_add(t.hits),
+                        acc.1.saturating_add(t.rebuilds),
+                        acc.2.saturating_add(t.live_entries),
+                        acc.3.saturating_add(t.dirty_entries),
+                        acc.4.saturating_add(t.epoch),
+                        acc.5.saturating_add(t.built_epoch),
+                    )
+                })
+            });
         let ext_hits = rc
             .hits
             .saturating_add(cs.hits)
             .saturating_add(sn_hits)
-            .saturating_add(sss_hits);
+            .saturating_add(sss_hits)
+            .saturating_add(rv_hits);
         let ext_rebuilds = rc
             .rebuilds
             .saturating_add(cs.rebuilds)
             .saturating_add(sn_rebuilds)
-            .saturating_add(sss_rebuilds);
+            .saturating_add(sss_rebuilds)
+            .saturating_add(rv_rebuilds);
         PersistentBindingStats {
             hits: m.bind_group_reuses.saturating_add(ext_hits),
             rebuilds: m.bind_groups_created.saturating_add(ext_rebuilds),
@@ -4954,22 +7019,26 @@ impl RayPipeline {
                 .live_entries
                 .saturating_add(cs.live_entries)
                 .saturating_add(sn_live)
-                .saturating_add(sss_live),
+                .saturating_add(sss_live)
+                .saturating_add(rv_live),
             dirty_entries: rc
                 .dirty_entries
                 .saturating_add(cs.dirty_entries)
                 .saturating_add(sn_dirty)
-                .saturating_add(sss_dirty),
+                .saturating_add(sss_dirty)
+                .saturating_add(rv_dirty),
             epoch: rc
                 .epoch
                 .saturating_add(cs.epoch)
                 .saturating_add(sn_epoch)
-                .saturating_add(sss_epoch),
+                .saturating_add(sss_epoch)
+                .saturating_add(rv_epoch),
             built_epoch: rc
                 .built_epoch
                 .saturating_add(cs.built_epoch)
                 .saturating_add(sn_built)
-                .saturating_add(sss_built),
+                .saturating_add(sss_built)
+                .saturating_add(rv_built),
         }
     }
 
@@ -5029,6 +7098,7 @@ impl RayPipeline {
             || !self.relight_splats.is_empty()
             || self.custom_denoiser_qw.is_some()
             || self.sun_nrc_enabled
+            || self.real_video_post_config.enabled
     }
 
     /// Per-pixel surface records of the last frame, trace resolution, row by row (tools and
@@ -5100,6 +7170,7 @@ impl RayPipeline {
         if let Some(sr) = &mut self.sr_upscaler {
             sr.reset_history();
         }
+        self.pixsoma_temporal_reset_pending = true;
     }
 
     /// Incrementally synchronize `input.draw_items`, `input.draw_item_extras`,
@@ -6662,6 +8733,10 @@ impl RayPipeline {
 
         let mut compute_passes = 0u32;
         let mut dispatches = 0u32;
+        let mut real_video_post_dispatched = false;
+        let mut real_video_post_encode_ms = 0.0_f32;
+        let mut real_video_post_passes_active = 0_u32;
+        let real_video_post_active = self.real_video_post_config.has_active_stage();
         let submit_ms = {
             #[cfg(debug_assertions)]
             let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -6716,6 +8791,39 @@ impl RayPipeline {
                     };
                     encode_rays_house_frame_stages(&mut host, &refs, &plan, &mut timings);
                 }
+            }
+
+            if real_video_post_active {
+                let t_rv = Instant::now();
+                let rv_state = self
+                    .real_video_post_state
+                    .get_or_insert_with(|| Box::new(RealVideoPostPipeState::new(device)));
+                let surf_key = surface_buf_tag.wrapping_add(self.external_epoch);
+                let hdr_key = final_hdr_tex_tag.wrapping_add(self.external_epoch);
+                real_video_post_passes_active = rv_state.encode_post_chain(
+                    device,
+                    queue,
+                    &mut enc,
+                    &self.real_video_post_config,
+                    active_cam,
+                    w,
+                    h,
+                    self.ray_frame_index,
+                    &mut self.pixsoma_temporal_reset_pending,
+                    full_surface_buf,
+                    full_hdr_stor_buf,
+                    surf_key,
+                    hdr_key,
+                );
+                real_video_post_dispatched = real_video_post_passes_active > 0;
+                real_video_post_encode_ms = (t_rv.elapsed().as_secs_f64() * 1000.0) as f32;
+                compute_passes += real_video_post_passes_active;
+                dispatches += real_video_post_passes_active;
+                if let Some(marks) = self.gpu_marks.as_mut() {
+                    marks.mark(&mut enc, "real_video_post");
+                }
+            } else if let Some(rv_state) = self.real_video_post_state.as_mut() {
+                rv_state.last_output = RealVideoOutputKind::None;
             }
 
             let t_sub = Instant::now();
@@ -6829,6 +8937,10 @@ impl RayPipeline {
             + self
                 .micro_sss_state
                 .as_ref()
+                .map_or(0, |s| s.vram_bytes())
+            + self
+                .real_video_post_state
+                .as_ref()
                 .map_or(0, |s| s.vram_bytes());
 
         let binding_stats_after = self.binding_stats();
@@ -6861,6 +8973,9 @@ impl RayPipeline {
             },
             micro_sss_active,
             micro_sss_ms,
+            real_video_post_dispatched,
+            real_video_post_encode_ms,
+            real_video_post_passes_active,
         })
     }
 
@@ -11435,6 +13550,1441 @@ mod tests {
         assert!(
             PackedRaysHouseSurface::byte_size_for_pixels(2560 * 1440)
                 < MAX_SAFE_STORAGE_BINDING_BYTES
+        );
+    }
+
+    #[test]
+    fn real_video_bridge_shaders_validate_in_naga() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let shaders = [
+            ("rh_rv_bridge_pack_a", WGSL_RV_BRIDGE_PACK_A),
+            ("rh_rv_bridge_pack_pixsoma", WGSL_RV_BRIDGE_PACK_PIXSOMA),
+            ("rh_rv_mask_cinema_hdr", WGSL_RV_MASK_CINEMA_HDR),
+            ("rh_rv_unpack_rgba8", WGSL_RV_UNPACK_RGBA8),
+            ("rh_rv_restore_ui_rgba8", WGSL_RV_RESTORE_LOCKED_UI_RGBA8),
+        ];
+        for (label, src) in shaders {
+            let module = wgpu::naga::front::wgsl::parse_str(src).unwrap_or_else(|err| {
+                panic!("[{label}] Naga parse failed:\n{}", err.emit_to_string(src))
+            });
+            Validator::new(ValidationFlags::all(), Capabilities::empty())
+                .validate(&module)
+                .unwrap_or_else(|err| panic!("[{label}] Naga validation failed: {err:?}"));
+        }
+
+        let def = RealVideoPostConfig::default();
+        assert!(!def.enabled);
+        assert!(!def.has_active_stage());
+        assert!(def.camera.is_none());
+        assert!(def.portrait.is_none());
+        assert!(def.cinema_cartridge.is_none());
+        assert!(def.clob_v2.is_none());
+        assert!(def.pixsoma_weights.is_none());
+
+        let alpine = RealVideoPostConfig::alpine_cinema();
+        assert!(alpine.enabled);
+        assert!(alpine.has_active_stage());
+        assert_eq!(
+            alpine.camera,
+            Some(RealVideoCameraConfig::alpine_action_60fps())
+        );
+        assert_eq!(
+            alpine.cinema_cartridge,
+            Some(CinemaStockCartridge::alpine_snow_daylight())
+        );
+        assert_eq!(
+            alpine.pixsoma_weights,
+            Some(PixSomaV2Weights::open_hdr_t4_trained())
+        );
+
+        // Full-surface invariant: needs_full_rays_surface() must stay false when default OFF or
+        // enabled with zero active stages, and turn true whenever any real-video stage is active.
+        let mut pipe = RayPipeline::new();
+        assert!(!pipe.needs_full_rays_surface());
+        pipe.set_real_video_post_config(RealVideoPostConfig {
+            enabled: true,
+            ..RealVideoPostConfig::default()
+        });
+        assert!(!pipe.needs_full_rays_surface());
+        pipe.set_real_video_post_config(RealVideoPostConfig::alpine_cinema());
+        assert!(pipe.needs_full_rays_surface());
+        pipe.set_real_video_post_config(RealVideoPostConfig {
+            enabled: true,
+            cinema_cartridge: Some(CinemaStockCartridge::alpine_snow_daylight()),
+            ..RealVideoPostConfig::default()
+        });
+        assert!(pipe.needs_full_rays_surface());
+        pipe.set_real_video_post_config(RealVideoPostConfig::default());
+        assert!(!pipe.needs_full_rays_surface());
+    }
+
+    #[test]
+    fn real_video_default_off_bit_exact_invariance() {
+        use super::super::denoiser::{SURFACE_FLAG_LOCKED_TEXT_OR_UI, SURFACE_FLAG_SSS_SKIN};
+        use crate::unified_pipeline::{UnifiedPipelineConfig, UnifiedRayConfig};
+        use wgpu::util::DeviceExt;
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (dev.device(), dev.queue()) else {
+            eprintln!("real_video_default_off test skipped: {}", dev.adapter_summary());
+            return;
+        };
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+
+        let w = 64u32;
+        let h = 48u32;
+        let n_px = (w * h) as usize;
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 1.2, 4.2), 55.0, w as f32 / h as f32);
+        cam.look_at(Vec3::new(0.0, 0.3, -0.5), Vec3::Y);
+        let floor = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, -0.5, 0.0))
+                * Mat4::from_scale(Vec3::new(6.0, 0.2, 6.0)),
+            [0.82, 0.62, 0.50, 1.0],
+            0.65,
+            0.0,
+        );
+        let wall = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, 0.8, -1.6))
+                * Mat4::from_scale(Vec3::new(4.0, 2.6, 0.25)),
+            [0.88, 0.52, 0.40, 1.0],
+            0.50,
+            0.0,
+        );
+        let items = vec![floor, wall];
+        let mut surfaces = build_raycast_surfaces_for_items(&cam, w, h, &items);
+        for (idx, s) in surfaces.iter_mut().enumerate() {
+            if idx < 16 {
+                let flags = s.motion_flags_id[2].to_bits() | SURFACE_FLAG_LOCKED_TEXT_OR_UI;
+                s.motion_flags_id[2] = f32::from_bits(flags);
+            } else if s.pos_depth[3] >= 0.0 {
+                let flags = s.motion_flags_id[2].to_bits() | SURFACE_FLAG_SSS_SKIN;
+                s.motion_flags_id[2] = f32::from_bits(flags);
+            }
+        }
+
+        let full_surface_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("rv_off_surf"),
+            contents: bytemuck::cast_slice(&surfaces),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let full_decal_surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("rv_off_decal"),
+            contents: &vec![0u8; n_px * 64],
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let hdr_bytes = (n_px * 16) as u64;
+        let full_hdr_stor_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rv_off_hdr"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let final_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rv_off_final_tex"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let final_view = final_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rv_off_rb"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+        input.draw_items = items;
+        input.lights = vec![ClusteredLight3D::directional(
+            Vec3::new(-0.5, -0.8, -0.3).normalize().to_array(),
+            [1.0, 0.96, 0.90],
+            6.0,
+            false,
+        )];
+        let mut cfg = UnifiedPipelineConfig::default();
+        cfg.enable_occlusion_culling = false;
+        cfg.enable_decals = false;
+        cfg.enable_ssgi = false;
+        cfg.enable_ssr = false;
+        cfg.enable_sss = false;
+        cfg.enable_volumetric_fog = false;
+        cfg.enable_taa = false;
+        cfg.scene.gi.ambient_energy = 0.08;
+        cfg.rays = UnifiedRayConfig {
+            enable_rt_shadows: true,
+            enable_restir_di: true,
+            enable_rt_gi_bounce: false,
+            enable_foreplay_denoiser: false,
+            enable_foreplay_sr: false,
+            trace_resolution_scale: 1.0,
+            backend: RayBackendKind::ComputeCwbvh8,
+            ..Default::default()
+        };
+        input.config = cfg;
+
+        let read_hdr = || -> Vec<u32> {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rv_off_rb_enc"),
+            });
+            enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
+            queue.submit(Some(enc.finish()));
+            let slice = rb.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().expect("map recv").expect("map ok");
+            let data = slice.get_mapped_range().expect("mapped range");
+            let out: Vec<u32> = bytemuck::cast_slice(&data).to_vec();
+            drop(data);
+            rb.unmap();
+            out
+        };
+
+        let mut pipe_a = RayPipeline::new();
+        let mut pipe_b = RayPipeline::new();
+        let mut pipe_empty = RayPipeline::new();
+        pipe_empty.set_real_video_post_config(RealVideoPostConfig {
+            enabled: true,
+            ..RealVideoPostConfig::default()
+        });
+
+        assert_eq!(pipe_a.real_video_post_config(), &RealVideoPostConfig::default());
+        assert!(pipe_a.real_video_output_texture().is_none());
+
+        let out_a = pipe_a
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &cam,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0x1111_2222,
+                0x3333_4444,
+            )
+            .expect("pipe_a step");
+        let bits_a = read_hdr();
+
+        let out_b = pipe_b
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &cam,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0x1111_2222,
+                0x3333_4444,
+            )
+            .expect("pipe_b step");
+        let bits_b = read_hdr();
+
+        let out_empty = pipe_empty
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &cam,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0x1111_2222,
+                0x3333_4444,
+            )
+            .expect("pipe_empty step");
+        let bits_empty = read_hdr();
+
+        assert!(!out_a.real_video_post_dispatched);
+        assert_eq!(out_a.real_video_post_passes_active, 0);
+        assert_eq!(out_a.real_video_post_encode_ms, 0.0);
+        assert!(pipe_a.real_video_output_texture().is_none());
+        assert!(pipe_a.real_video_post_state.is_none());
+        assert!(!pipe_a.needs_full_rays_surface());
+        assert_eq!(pipe_a.last_frame_fusion_stats().command_encoders, 1);
+        assert_eq!(pipe_a.last_frame_fusion_stats().compute_passes, 1);
+        assert_eq!(pipe_a.last_frame_fusion_stats().queue_submits, 1);
+
+        assert!(!out_b.real_video_post_dispatched);
+        assert!(!out_empty.real_video_post_dispatched);
+        assert_eq!(out_empty.real_video_post_passes_active, 0);
+        assert!(pipe_empty.real_video_output_texture().is_none());
+        assert!(pipe_empty.real_video_post_state.is_none());
+
+        assert_eq!(bits_a, bits_b, "default OFF must be bit-for-bit identical");
+        assert_eq!(
+            bits_a, bits_empty,
+            "enabled with zero stages must be bit-for-bit identical to OFF"
+        );
+    }
+
+    #[test]
+    fn real_video_opt_in_alpine_cinema_and_full_chain_gpu() {
+        use super::super::denoiser::{SURFACE_FLAG_LOCKED_TEXT_OR_UI, SURFACE_FLAG_SSS_SKIN};
+        use crate::unified_pipeline::{UnifiedPipelineConfig, UnifiedRayConfig};
+        use wgpu::util::DeviceExt;
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (dev.device(), dev.queue()) else {
+            eprintln!("real_video_opt_in GPU test skipped: {}", dev.adapter_summary());
+            return;
+        };
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+
+        let make_scene_targets = |w: u32, h: u32| {
+            let n_px = (w * h) as usize;
+            let mut cam =
+                PerspectiveCamera3D::new(Vec3::new(0.0, 1.3, 4.4), 52.0, w as f32 / h as f32);
+            cam.look_at(Vec3::new(0.0, 0.4, -0.5), Vec3::Y);
+            let floor = HardwareDrawItem3D::new_cube(
+                1.0,
+                Mat4::from_translation(Vec3::new(0.0, -0.5, 0.0))
+                    * Mat4::from_scale(Vec3::new(7.0, 0.2, 7.0)),
+                [0.92, 0.94, 0.98, 1.0],
+                0.35,
+                0.0,
+            );
+            let figure = HardwareDrawItem3D::new_cube(
+                1.0,
+                Mat4::from_translation(Vec3::new(0.0, 0.7, -1.4))
+                    * Mat4::from_scale(Vec3::new(2.2, 2.2, 0.35)),
+                [0.86, 0.56, 0.44, 1.0],
+                0.45,
+                0.0,
+            );
+            let items = vec![floor, figure];
+            let mut surfaces = build_raycast_surfaces_for_items(&cam, w, h, &items);
+            for (idx, s) in surfaces.iter_mut().enumerate() {
+                if idx < 8 {
+                    let flags = s.motion_flags_id[2].to_bits() | SURFACE_FLAG_LOCKED_TEXT_OR_UI;
+                    s.motion_flags_id[2] = f32::from_bits(flags);
+                } else if s.pos_depth[3] >= 0.0 {
+                    let flags = s.motion_flags_id[2].to_bits() | SURFACE_FLAG_SSS_SKIN;
+                    s.motion_flags_id[2] = f32::from_bits(flags);
+                }
+            }
+            let full_surface_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("rv_gpu_surf"),
+                contents: bytemuck::cast_slice(&surfaces),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let full_decal_surf_buf =
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("rv_gpu_decal"),
+                    contents: &vec![0u8; n_px * 64],
+                    usage: wgpu::BufferUsages::STORAGE,
+                });
+            let hdr_bytes = (n_px * 16) as u64;
+            let full_hdr_stor_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("rv_gpu_hdr"),
+                size: hdr_bytes,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let final_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("rv_gpu_final_tex"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let final_view = final_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            (
+                cam,
+                items,
+                full_surface_buf,
+                full_decal_surf_buf,
+                full_hdr_stor_buf,
+                final_hdr_tex,
+                final_view,
+            )
+        };
+
+        let make_input = |w: u32, h: u32, cam: PerspectiveCamera3D, items: &[HardwareDrawItem3D], frame_index: u32| {
+            let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+            input.draw_items = items.to_vec();
+            input.lights = vec![ClusteredLight3D::directional(
+                Vec3::new(-0.45, -0.82, -0.35).normalize().to_array(),
+                [1.0, 0.97, 0.92],
+                8.5,
+                false,
+            )];
+            let mut cfg = UnifiedPipelineConfig::default();
+            cfg.frame_index = frame_index;
+            cfg.enable_occlusion_culling = false;
+            cfg.enable_decals = false;
+            cfg.enable_ssgi = false;
+            cfg.enable_ssr = false;
+            cfg.enable_sss = false;
+            cfg.enable_volumetric_fog = false;
+            cfg.enable_taa = false;
+            cfg.scene.gi.ambient_energy = 0.12;
+            cfg.rays = UnifiedRayConfig {
+                enable_rt_shadows: true,
+                enable_restir_di: true,
+                enable_rt_gi_bounce: false,
+                enable_foreplay_denoiser: false,
+                enable_foreplay_sr: false,
+                trace_resolution_scale: 1.0,
+                backend: RayBackendKind::ComputeCwbvh8,
+                ..Default::default()
+            };
+            input.config = cfg;
+            input
+        };
+
+        let readback_tex_bytes = |tex: &wgpu::Texture, bytes_per_pixel: u32| -> Vec<u8> {
+            let tw = tex.width();
+            let th = tex.height();
+            let unpadded_bpr = tw * bytes_per_pixel;
+            let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+            let size = u64::from(padded_bpr) * u64::from(th);
+            let rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("rv_tex_rb"),
+                size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rv_tex_rb_enc"),
+            });
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &rb,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded_bpr),
+                        rows_per_image: Some(th),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: tw,
+                    height: th,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+            let slice = rb.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().expect("tex map recv").expect("tex map ok");
+            let data = slice.get_mapped_range().expect("tex mapped range");
+            let mut tight = Vec::with_capacity((unpadded_bpr * th) as usize);
+            for y in 0..th as usize {
+                let row_start = y * (padded_bpr as usize);
+                tight.extend_from_slice(&data[row_start..row_start + unpadded_bpr as usize]);
+            }
+            drop(data);
+            rb.unmap();
+            tight
+        };
+
+        let readback_hdr_non_finite = |buf: &wgpu::Buffer| -> usize {
+            let rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("rv_hdr_nf_rb"),
+                size: buf.size(),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rv_hdr_nf_enc"),
+            });
+            enc.copy_buffer_to_buffer(buf, 0, &rb, 0, buf.size());
+            queue.submit(Some(enc.finish()));
+            let slice = rb.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().expect("hdr map recv").expect("hdr map ok");
+            let data = slice.get_mapped_range().expect("hdr mapped range");
+            let floats: &[f32] = bytemuck::cast_slice(&data);
+            let nf = floats.iter().filter(|v| !v.is_finite()).count();
+            drop(data);
+            rb.unmap();
+            nf
+        };
+
+        let (w1, h1) = (64u32, 48u32);
+        let (cam1, items1, surf1, decal1, hdr1, _ftex1, fview1) = make_scene_targets(w1, h1);
+
+        // 1. 1-line opt-in: alpine_cinema() + steady-state zero-alloc / zero-bg-rebuild check.
+        let mut pipe = RayPipeline::new();
+        pipe.set_real_video_post_config(RealVideoPostConfig::alpine_cinema());
+        assert!(pipe.real_video_post_config().enabled);
+
+        let mut steady_rebuilds = 0u64;
+        let mut metrics_before = None;
+        let mut last_out = RayPipelineStepOutput::default();
+        for frame in 0..4u32 {
+            if frame == 2 {
+                metrics_before = Some(pipe.metrics());
+            }
+            let input = make_input(w1, h1, cam1, &items1, frame);
+            last_out = pipe
+                .execute_pre_tonemap(
+                    &dev,
+                    device,
+                    queue,
+                    &input,
+                    &cam1,
+                    [0.0, 0.0],
+                    &surf1,
+                    &decal1,
+                    &hdr1,
+                    &fview1,
+                    0xAAAA_0001,
+                    0xBBBB_0001,
+                )
+                .expect("alpine_cinema step");
+            assert!(last_out.real_video_post_dispatched);
+            assert!(last_out.real_video_post_passes_active >= 1);
+            assert!(
+                last_out.real_video_post_encode_ms >= 0.0
+                    && last_out.real_video_post_encode_ms.is_finite()
+            );
+            let out_tex = pipe
+                .real_video_output_texture()
+                .expect("real_video_output_texture present");
+            assert!(out_tex.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING));
+            assert_eq!((out_tex.width(), out_tex.height()), (w1, h1));
+            assert_eq!(out_tex.format(), wgpu::TextureFormat::Rgba8Unorm);
+            if frame >= 2 {
+                steady_rebuilds += last_out.bind_group_rebuilds;
+            }
+        }
+        let alloc_delta = pipe.metrics().delta_since(metrics_before.unwrap());
+        assert_eq!(
+            (
+                alloc_delta.textures_created,
+                alloc_delta.buffers_created,
+                alloc_delta.bind_groups_created,
+                alloc_delta.buffer_bytes_allocated,
+            ),
+            (0, 0, 0, 0),
+            "steady-state alpine_cinema must allocate 0 pool resources"
+        );
+        assert_eq!(
+            steady_rebuilds, 0,
+            "steady-state alpine_cinema must perform 0 bind-group rebuilds"
+        );
+        assert_eq!(readback_hdr_non_finite(&hdr1), 0);
+        let alpine_rgba = readback_tex_bytes(pipe.real_video_output_texture().unwrap(), 4);
+        let alpine_non_zero = alpine_rgba
+            .chunks_exact(4)
+            .filter(|px| px[0] > 0 || px[1] > 0 || px[2] > 0)
+            .count();
+        assert!(
+            alpine_non_zero > 0,
+            "alpine_cinema output texture must contain lit non-zero pixels"
+        );
+
+        // 2. Resize (64x48 -> 96x64) + frame_index increment with zero panics and clean steady state.
+        let (w2, h2) = (96u32, 64u32);
+        let (cam2, items2, surf2, decal2, hdr2, _ftex2, fview2) = make_scene_targets(w2, h2);
+        let mut out_resize = RayPipelineStepOutput::default();
+        for frame in 4..6u32 {
+            let input = make_input(w2, h2, cam2, &items2, frame);
+            out_resize = pipe
+                .execute_pre_tonemap(
+                    &dev,
+                    device,
+                    queue,
+                    &input,
+                    &cam2,
+                    [0.0, 0.0],
+                    &surf2,
+                    &decal2,
+                    &hdr2,
+                    &fview2,
+                    0xAAAA_0002,
+                    0xBBBB_0002,
+                )
+                .expect("resize step");
+            assert!(out_resize.real_video_post_dispatched);
+            assert!(out_resize.real_video_post_passes_active >= 1);
+            let tex = pipe.real_video_output_texture().expect("resized output tex");
+            assert_eq!((tex.width(), tex.height()), (w2, h2));
+            assert!(tex.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING));
+        }
+        assert_eq!(
+            out_resize.bind_group_rebuilds, 0,
+            "second frame after resize must stabilize with 0 bind-group rebuilds"
+        );
+        assert_eq!(readback_hdr_non_finite(&hdr2), 0);
+
+        // 3. Full 3-stage chain: PortraitRealism + RealVideoCamera + PixSoma + FPCINE01 + CLOB v2.
+        pipe.set_real_video_post_config(RealVideoPostConfig {
+            enabled: true,
+            camera: Some(RealVideoCameraConfig::alpine_action_60fps()),
+            portrait: Some(PortraitRealismConfig::cinema_portrait()),
+            cinema_cartridge: Some(CinemaStockCartridge::alpine_snow_daylight()),
+            clob_v2: Some(ClobV2::neutral_identity()),
+            pixsoma_weights: Some(PixSomaV2Weights::open_hdr_t4_trained()),
+        });
+        let input_full = make_input(w2, h2, cam2, &items2, 6);
+        let out_full = pipe
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input_full,
+                &cam2,
+                [0.0, 0.0],
+                &surf2,
+                &decal2,
+                &hdr2,
+                &fview2,
+                0xAAAA_0002,
+                0xBBBB_0002,
+            )
+            .expect("full chain step");
+        assert!(out_full.real_video_post_dispatched);
+        assert!(out_full.real_video_post_passes_active >= 6);
+        let full_tex = pipe.real_video_output_texture().expect("full chain tex");
+        assert_eq!(full_tex.format(), wgpu::TextureFormat::Rgba8Unorm);
+        assert!(full_tex.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING));
+
+        // 4. HDR-only chain (Portrait + Camera -> Rgba16Float): verify exact f16 non_finite == 0.
+        pipe.set_real_video_post_config(RealVideoPostConfig {
+            enabled: true,
+            camera: Some(RealVideoCameraConfig::alpine_action_60fps()),
+            portrait: Some(PortraitRealismConfig::cinema_portrait()),
+            cinema_cartridge: None,
+            clob_v2: None,
+            pixsoma_weights: None,
+        });
+        let input_hdr = make_input(w2, h2, cam2, &items2, 7);
+        let out_hdr = pipe
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input_hdr,
+                &cam2,
+                [0.0, 0.0],
+                &surf2,
+                &decal2,
+                &hdr2,
+                &fview2,
+                0xAAAA_0002,
+                0xBBBB_0002,
+            )
+            .expect("hdr-only chain step");
+        assert!(out_hdr.real_video_post_dispatched);
+        assert!(out_hdr.real_video_post_passes_active >= 3);
+        let hdr_tex = pipe.real_video_output_texture().expect("hdr output tex");
+        assert_eq!(hdr_tex.format(), wgpu::TextureFormat::Rgba16Float);
+        assert!(hdr_tex.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING));
+        let f16_bytes = readback_tex_bytes(hdr_tex, 8);
+        let f16_lanes: &[u16] = bytemuck::cast_slice(&f16_bytes);
+        let non_finite_f16 = f16_lanes
+            .iter()
+            .filter(|&&bits| (bits & 0x7C00) == 0x7C00)
+            .count();
+        assert_eq!(
+            non_finite_f16, 0,
+            "Rgba16Float real-video output must contain 0 non-finite lanes"
+        );
+
+        // 5. Cinema-only (without PixSoma weights) -> CinemaCartridgeGpuRunner + unpack to Rgba8Unorm.
+        pipe.set_real_video_post_config(RealVideoPostConfig {
+            enabled: true,
+            camera: Some(RealVideoCameraConfig::alpine_action_60fps()),
+            portrait: None,
+            cinema_cartridge: Some(CinemaStockCartridge::alpine_snow_daylight()),
+            clob_v2: None,
+            pixsoma_weights: None,
+        });
+        let input_cine = make_input(w2, h2, cam2, &items2, 8);
+        let out_cine = pipe
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input_cine,
+                &cam2,
+                [0.0, 0.0],
+                &surf2,
+                &decal2,
+                &hdr2,
+                &fview2,
+                0xAAAA_0002,
+                0xBBBB_0002,
+            )
+            .expect("cinema-only chain step");
+        assert!(out_cine.real_video_post_dispatched);
+        let cine_tex = pipe.real_video_output_texture().expect("cinema-only tex");
+        assert_eq!(cine_tex.format(), wgpu::TextureFormat::Rgba8Unorm);
+        assert!(cine_tex.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING));
+
+        // 6. Toggle OFF cleans output accessor and telemetry immediately.
+        pipe.set_real_video_post_config(RealVideoPostConfig::default());
+        assert!(pipe.real_video_output_texture().is_none());
+        let input_off = make_input(w2, h2, cam2, &items2, 9);
+        let out_off = pipe
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input_off,
+                &cam2,
+                [0.0, 0.0],
+                &surf2,
+                &decal2,
+                &hdr2,
+                &fview2,
+                0xAAAA_0002,
+                0xBBBB_0002,
+            )
+            .expect("toggle-off step");
+        assert!(!out_off.real_video_post_dispatched);
+        assert_eq!(out_off.real_video_post_passes_active, 0);
+        assert_eq!(out_off.real_video_post_encode_ms, 0.0);
+        assert!(pipe.real_video_output_texture().is_none());
+
+        println!(
+            "[REAL-VIDEO RAYPIPELINE GPU] adapter={} | alpine_passes={} encode_ms={:.3} | full_passes={} | non_finite_f16={} | resize=64x48->96x64 ok | steady_rebuilds=0",
+            dev.adapter_summary(),
+            last_out.real_video_post_passes_active,
+            last_out.real_video_post_encode_ms,
+            out_full.real_video_post_passes_active,
+            non_finite_f16
+        );
+    }
+
+    #[test]
+    fn real_video_opt_in_standalone_cinema_locked_ui_gpu() {
+        use super::super::denoiser::SURFACE_FLAG_LOCKED_TEXT_OR_UI;
+        use crate::unified_pipeline::{UnifiedPipelineConfig, UnifiedRayConfig};
+        use wgpu::util::DeviceExt;
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (dev.device(), dev.queue()) else {
+            eprintln!("real_video_standalone_cinema_locked_ui test skipped: {}", dev.adapter_summary());
+            return;
+        };
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+
+        let w = 64u32;
+        let h = 48u32;
+        let n_px = (w * h) as usize;
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 0.8, 3.6), 50.0, w as f32 / h as f32);
+        cam.look_at(Vec3::new(0.0, 0.5, -1.0), Vec3::Y);
+        let wall = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, 0.5, -1.2))
+                * Mat4::from_scale(Vec3::new(5.0, 4.0, 0.3)),
+            [0.42, 0.28, 0.16, 1.0],
+            0.65,
+            0.0,
+        );
+        let items = vec![wall];
+        let mut surfaces = build_raycast_surfaces_for_items(&cam, w, h, &items);
+
+        // Lock a central 12x8 HUD/text patch directly on lit geometry so we verify both:
+        // (1) locked-UI pixels preserve raw clamped linear HDR (0 cinema/LUT/grain drift), and
+        // (2) adjacent non-locked lit pixels receive genuine cinema stock grading.
+        let mut locked_indices = Vec::new();
+        let mut unlocked_lit_indices = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let idx = (y * w + x) as usize;
+                let in_hud = (26..38).contains(&x) && (20..28).contains(&y);
+                if in_hud && surfaces[idx].pos_depth[3] >= 0.0 {
+                    let flags = surfaces[idx].motion_flags_id[2].to_bits()
+                        | SURFACE_FLAG_LOCKED_TEXT_OR_UI;
+                    surfaces[idx].motion_flags_id[2] = f32::from_bits(flags);
+                    locked_indices.push(idx);
+                } else if surfaces[idx].pos_depth[3] >= 0.0 {
+                    unlocked_lit_indices.push(idx);
+                }
+            }
+        }
+        assert!(
+            locked_indices.len() >= 32 && unlocked_lit_indices.len() >= 64,
+            "scene must cover both locked HUD pixels and unlocked lit geometry"
+        );
+
+        let full_surface_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("rv_lock_surf"),
+            contents: bytemuck::cast_slice(&surfaces),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let full_decal_surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("rv_lock_decal"),
+            contents: &vec![0u8; n_px * 64],
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let hdr_bytes = (n_px * 16) as u64;
+        let full_hdr_stor_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rv_lock_hdr"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let final_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rv_lock_final_tex"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let final_view = final_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+        input.draw_items = items;
+        input.lights = vec![ClusteredLight3D::directional(
+            Vec3::new(-0.2, -0.3, -0.9).normalize().to_array(),
+            [1.0, 0.94, 0.86],
+            4.5,
+            false,
+        )];
+        let mut cfg = UnifiedPipelineConfig::default();
+        cfg.enable_occlusion_culling = false;
+        cfg.enable_decals = false;
+        cfg.enable_ssgi = false;
+        cfg.enable_ssr = false;
+        cfg.enable_sss = false;
+        cfg.enable_volumetric_fog = false;
+        cfg.enable_taa = false;
+        cfg.scene.gi.ambient_energy = 0.06;
+        cfg.rays = UnifiedRayConfig {
+            enable_rt_shadows: true,
+            enable_restir_di: true,
+            enable_rt_gi_bounce: false,
+            enable_foreplay_denoiser: false,
+            enable_foreplay_sr: false,
+            trace_resolution_scale: 1.0,
+            backend: RayBackendKind::ComputeCwbvh8,
+            ..Default::default()
+        };
+        input.config = cfg;
+
+        let read_hdr_vec4 = || -> Vec<[f32; 4]> {
+            let rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("rv_lock_hdr_rb"),
+                size: hdr_bytes,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rv_lock_hdr_rb_enc"),
+            });
+            enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
+            queue.submit(Some(enc.finish()));
+            let slice = rb.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().expect("hdr map recv").expect("hdr map ok");
+            let data = slice.get_mapped_range().expect("hdr mapped range");
+            let out: Vec<[f32; 4]> = bytemuck::cast_slice(&data).to_vec();
+            drop(data);
+            rb.unmap();
+            out
+        };
+
+        let read_rgba8 = |tex: &wgpu::Texture| -> Vec<[u8; 4]> {
+            let unpadded_bpr = w * 4;
+            let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+            let rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("rv_lock_rgba8_rb"),
+                size: u64::from(padded_bpr) * u64::from(h),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rv_lock_rgba8_rb_enc"),
+            });
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &rb,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded_bpr),
+                        rows_per_image: Some(h),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+            let slice = rb.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().expect("rgba8 map recv").expect("rgba8 map ok");
+            let data = slice.get_mapped_range().expect("rgba8 mapped range");
+            let mut out = Vec::with_capacity(n_px);
+            for y in 0..h as usize {
+                let row = &data[y * (padded_bpr as usize)..y * (padded_bpr as usize) + (unpadded_bpr as usize)];
+                for px in row.chunks_exact(4) {
+                    out.push([px[0], px[1], px[2], px[3]]);
+                }
+            }
+            drop(data);
+            rb.unmap();
+            out
+        };
+
+        // 1. Standalone cinema-only mode (camera: None, portrait: None, pixsoma_weights: None).
+        let mut pipe = RayPipeline::new();
+        pipe.set_real_video_post_config(RealVideoPostConfig {
+            enabled: true,
+            camera: None,
+            portrait: None,
+            cinema_cartridge: Some(CinemaStockCartridge::alpine_snow_daylight()),
+            clob_v2: None,
+            pixsoma_weights: None,
+        });
+        assert!(pipe.needs_full_rays_surface());
+
+        let out_cine = pipe
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &cam,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0xCAFE_0001,
+                0xBEEF_0001,
+            )
+            .expect("standalone cinema step");
+        assert!(out_cine.real_video_post_dispatched);
+        assert!(out_cine.real_video_post_passes_active >= 2);
+        assert_eq!(pipe.last_frame_fusion_stats().command_encoders, 1);
+        assert_eq!(pipe.last_frame_fusion_stats().queue_submits, 1);
+
+        let raw_hdr = read_hdr_vec4();
+        let cine_rgba = read_rgba8(pipe.real_video_output_texture().expect("cinema output tex"));
+
+        let mut max_locked_drift_u8 = 0u8;
+        let mut max_unlocked_diff_u8 = 0u8;
+        for &idx in &locked_indices {
+            let hpx = raw_hdr[idx];
+            let got = cine_rgba[idx];
+            for c in 0..3 {
+                let expected = (hpx[c].clamp(0.0, 1.0) * 255.0).round() as u8;
+                max_locked_drift_u8 = max_locked_drift_u8.max(got[c].abs_diff(expected));
+            }
+            assert_eq!(got[3], 255);
+        }
+        for &idx in &unlocked_lit_indices {
+            let hpx = raw_hdr[idx];
+            let got = cine_rgba[idx];
+            for c in 0..3 {
+                let raw_u8 = (hpx[c].clamp(0.0, 1.0) * 255.0).round() as u8;
+                max_unlocked_diff_u8 = max_unlocked_diff_u8.max(got[c].abs_diff(raw_u8));
+            }
+        }
+        assert!(
+            max_locked_drift_u8 <= 1,
+            "standalone cinema must preserve SURFACE_FLAG_LOCKED_TEXT_OR_UI pixels (max_drift={max_locked_drift_u8} LSB)"
+        );
+        assert!(
+            max_unlocked_diff_u8 >= 10,
+            "standalone cinema must visibly grade non-locked lit pixels (max_unlocked_diff={max_unlocked_diff_u8} LSB)"
+        );
+
+        // 2. Fused alpine_cinema() mode must also preserve locked-UI pixels cleanly.
+        pipe.set_real_video_post_config(RealVideoPostConfig::alpine_cinema());
+        let out_fused = pipe
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &cam,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0xCAFE_0001,
+                0xBEEF_0001,
+            )
+            .expect("fused alpine_cinema locked-UI step");
+        assert!(out_fused.real_video_post_dispatched);
+        assert!(
+            pipe.real_video_post_state
+                .as_ref()
+                .and_then(|st| st.fused_cine_runner.as_ref())
+                .is_some_and(FusedPixSomaCineGpuRunner::has_ui_mask),
+            "fused cinema stage must enable CINEMA_GPU_FLAG_HAS_UI_MASK with forwarded GPU lock mask"
+        );
+        assert_eq!(pipe.last_frame_fusion_stats().command_encoders, 1);
+        assert_eq!(pipe.last_frame_fusion_stats().queue_submits, 1);
+        let fused_rgba = read_rgba8(pipe.real_video_output_texture().expect("fused output tex"));
+        let mut max_fused_locked_drift_u8 = 0u8;
+        for &idx in &locked_indices {
+            let hpx = raw_hdr[idx];
+            let got = fused_rgba[idx];
+            for c in 0..3 {
+                let expected = (hpx[c].clamp(0.0, 1.0) * 255.0).round() as u8;
+                max_fused_locked_drift_u8 = max_fused_locked_drift_u8.max(got[c].abs_diff(expected));
+            }
+            assert_eq!(got[3], 255);
+        }
+        assert!(
+            max_fused_locked_drift_u8 <= 1,
+            "fused alpine_cinema must preserve SURFACE_FLAG_LOCKED_TEXT_OR_UI pixels (max_drift={max_fused_locked_drift_u8} LSB)"
+        );
+
+        println!(
+            "[REAL-VIDEO LOCKED-UI GPU] standalone_locked_drift={max_locked_drift_u8} LSB | fused_locked_drift={max_fused_locked_drift_u8} LSB | scene_grade_diff={max_unlocked_diff_u8} LSB | cmd_enc=1 submits=1"
+        );
+    }
+
+    #[test]
+    fn real_video_pixsoma_weights_runtime_loader_and_validation() {
+        struct TempFileGuard(std::path::PathBuf);
+        impl Drop for TempFileGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+
+        let trained = PixSomaV2Weights::open_hdr_t4_trained();
+        let valid_bytes = trained.to_bytes();
+        assert_eq!(valid_bytes.len(), PIXSOMA_V2_WEIGHT_BYTES);
+
+        // 1. Valid in-memory load preserves enabled=false until caller opts in.
+        let cfg_disabled = RealVideoPostConfig::default()
+            .with_pixsoma_weights_bytes(&valid_bytes)
+            .expect("valid 5472 B payload must load");
+        assert!(!cfg_disabled.enabled);
+        assert!(!cfg_disabled.has_active_stage());
+        assert_eq!(cfg_disabled.pixsoma_weights.as_ref(), Some(&trained));
+
+        let mut pipe = RayPipeline::new();
+        pipe.set_pixsoma_weights_bytes(&valid_bytes)
+            .expect("RayPipeline::set_pixsoma_weights_bytes succeeds");
+        assert!(!pipe.needs_full_rays_surface());
+        pipe.real_video_post_config.enabled = true;
+        assert!(pipe.needs_full_rays_surface());
+
+        // 2. Invalid payloads fail loudly and leave prior weights untouched (atomicity).
+        let short = vec![0x3Fu8; 12];
+        assert!(matches!(
+            pipe.set_pixsoma_weights_bytes(&short),
+            Err(PixSomaV2WeightsError::ByteLengthMismatch {
+                expected: PIXSOMA_V2_WEIGHT_BYTES,
+                actual: 12
+            })
+        ));
+        let zeros = vec![0u8; PIXSOMA_V2_WEIGHT_BYTES];
+        assert_eq!(
+            pipe.set_pixsoma_weights_bytes(&zeros),
+            Err(PixSomaV2WeightsError::AllZeroPayload)
+        );
+        let mut with_nan = valid_bytes.clone();
+        with_nan[0..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(
+            pipe.set_pixsoma_weights_bytes(&with_nan),
+            Err(PixSomaV2WeightsError::NonFiniteScalar { index: 0 })
+        );
+        let mut with_subnormal = valid_bytes.clone();
+        with_subnormal[8..12].copy_from_slice(&1.0e-40_f32.to_le_bytes());
+        assert_eq!(
+            pipe.set_pixsoma_weights_bytes(&with_subnormal),
+            Err(PixSomaV2WeightsError::SubnormalScalar { index: 2 })
+        );
+        assert_eq!(
+            pipe.real_video_post_config().pixsoma_weights.as_ref(),
+            Some(&trained),
+            "rejected payloads must not clobber installed weights"
+        );
+
+        // 3. Disk file loader & env-value path (bounded read, zero unsafe env mutation).
+        let pid = std::process::id();
+        let valid_path = std::env::temp_dir().join(format!("fp_pixsoma_valid_{pid}.bin"));
+        let oversize_path = std::env::temp_dir().join(format!("fp_pixsoma_oversize_{pid}.bin"));
+        let missing_path = std::env::temp_dir().join(format!("fp_pixsoma_missing_{pid}.bin"));
+        let _g1 = TempFileGuard(valid_path.clone());
+        let _g2 = TempFileGuard(oversize_path.clone());
+        let _ = std::fs::remove_file(&missing_path);
+
+        std::fs::write(&valid_path, &valid_bytes).expect("write temp valid weights");
+        let mut oversize = valid_bytes.clone();
+        oversize.push(0);
+        std::fs::write(&oversize_path, &oversize).expect("write temp oversize weights");
+
+        let from_file = RealVideoPostConfig::default()
+            .load_pixsoma_weights_file(&valid_path)
+            .expect("load valid temp file");
+        assert_eq!(from_file.pixsoma_weights.as_ref(), Some(&trained));
+
+        let mut pipe2 = RayPipeline::new();
+        pipe2
+            .load_pixsoma_weights_file(&valid_path)
+            .expect("RayPipeline::load_pixsoma_weights_file succeeds");
+        assert_eq!(
+            pipe2.real_video_post_config().pixsoma_weights.as_ref(),
+            Some(&trained)
+        );
+        assert!(pipe2.load_pixsoma_weights_file(&oversize_path).is_err());
+        assert!(pipe2.load_pixsoma_weights_file(&missing_path).is_err());
+        assert_eq!(
+            pipe2.real_video_post_config().pixsoma_weights.as_ref(),
+            Some(&trained)
+        );
+
+        assert_eq!(
+            RealVideoPostConfig::default()
+                .load_pixsoma_weights_env_value(None)
+                .expect("None env is no-op")
+                .pixsoma_weights,
+            None
+        );
+        assert_eq!(
+            RealVideoPostConfig::default()
+                .load_pixsoma_weights_env_value(Some(std::ffi::OsStr::new("   ")))
+                .expect("blank env is no-op")
+                .pixsoma_weights,
+            None
+        );
+        assert_eq!(
+            RealVideoPostConfig::default()
+                .load_pixsoma_weights_env_value(Some(valid_path.as_os_str()))
+                .expect("valid env path loads weights")
+                .pixsoma_weights
+                .as_ref(),
+            Some(&trained)
+        );
+        assert!(
+            RealVideoPostConfig::default()
+                .load_pixsoma_weights_env_value(Some(missing_path.as_os_str()))
+                .is_err()
+        );
+
+        // 4. Optional local CT12-A / Open-HDR verified binary check (never committed to git).
+        let local_bin = std::path::Path::new(
+            "/tmp/rayshouse-open-hdr-verified/pixsoma_v2_fused_weights.bin",
+        );
+        if local_bin.exists() {
+            let loaded = RealVideoPostConfig::default()
+                .load_pixsoma_weights_file(local_bin)
+                .expect("load verified local pixsoma_v2_fused_weights.bin");
+            assert_eq!(loaded.pixsoma_weights.as_ref(), Some(&trained));
+        }
+    }
+
+    #[test]
+    fn real_video_reset_temporal_history_clears_pixsoma_state_gpu() {
+        use crate::unified_pipeline::{UnifiedPipelineConfig, UnifiedRayConfig};
+        use wgpu::util::DeviceExt;
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (dev.device(), dev.queue()) else {
+            eprintln!("real_video_reset_temporal test skipped: {}", dev.adapter_summary());
+            return;
+        };
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+
+        let w = 64u32;
+        let h = 48u32;
+        let n_px = (w * h) as usize;
+        let hdr_bytes = (n_px * 16) as u64;
+
+        let build_scene = |albedo: [f32; 4], light_energy: f32, tag_label: &str| {
+            let mut cam =
+                PerspectiveCamera3D::new(Vec3::new(0.0, 0.9, 3.8), 52.0, w as f32 / h as f32);
+            cam.look_at(Vec3::new(0.0, 0.4, -1.0), Vec3::Y);
+            let wall = HardwareDrawItem3D::new_cube(
+                1.0,
+                Mat4::from_translation(Vec3::new(0.0, 0.5, -1.3))
+                    * Mat4::from_scale(Vec3::new(5.0, 4.0, 0.3)),
+                albedo,
+                0.55,
+                0.0,
+            );
+            let items = vec![wall];
+            let surfaces = build_raycast_surfaces_for_items(&cam, w, h, &items);
+            let surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(tag_label),
+                contents: bytemuck::cast_slice(&surfaces),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let decal_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("rv_rst_decal"),
+                contents: &vec![0u8; n_px * 64],
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let hdr_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("rv_rst_hdr"),
+                size: hdr_bytes,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let final_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("rv_rst_final_tex"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let final_view = final_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+            let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+            input.draw_items = items;
+            input.lights = vec![ClusteredLight3D::directional(
+                Vec3::new(-0.3, -0.5, -0.8).normalize().to_array(),
+                [1.0, 0.96, 0.90],
+                light_energy,
+                false,
+            )];
+            let mut cfg = UnifiedPipelineConfig::default();
+            cfg.enable_occlusion_culling = false;
+            cfg.enable_decals = false;
+            cfg.enable_ssgi = false;
+            cfg.enable_ssr = false;
+            cfg.enable_sss = false;
+            cfg.enable_volumetric_fog = false;
+            cfg.enable_taa = false;
+            cfg.scene.gi.ambient_energy = 0.08;
+            cfg.rays = UnifiedRayConfig {
+                enable_rt_shadows: true,
+                enable_restir_di: true,
+                enable_rt_gi_bounce: false,
+                enable_foreplay_denoiser: false,
+                enable_foreplay_sr: false,
+                trace_resolution_scale: 1.0,
+                backend: RayBackendKind::ComputeCwbvh8,
+                ..Default::default()
+            };
+            input.config = cfg;
+            (cam, input, surf_buf, decal_buf, hdr_buf, final_tex, final_view)
+        };
+
+        let read_rgba8 = |tex: &wgpu::Texture| -> Vec<u8> {
+            let unpadded_bpr = w * 4;
+            let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+            let rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("rv_rst_rb"),
+                size: u64::from(padded_bpr) * u64::from(h),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rv_rst_rb_enc"),
+            });
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &rb,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded_bpr),
+                        rows_per_image: Some(h),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+            let slice = rb.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().expect("rst map recv").expect("rst map ok");
+            let data = slice.get_mapped_range().expect("rst mapped range");
+            let mut out = Vec::with_capacity((unpadded_bpr * h) as usize);
+            for y in 0..h as usize {
+                let s = y * (padded_bpr as usize);
+                out.extend_from_slice(&data[s..s + (unpadded_bpr as usize)]);
+            }
+            drop(data);
+            rb.unmap();
+            out
+        };
+
+        let (cam_a, input_a, surf_a, decal_a, hdr_a, _ft_a, fv_a) =
+            build_scene([0.25, 0.85, 0.95, 1.0], 20.0, "rv_rst_surf_a");
+        let (cam_b, input_b, surf_b, decal_b, hdr_b, _ft_b, fv_b) =
+            build_scene([0.75, 0.40, 0.25, 1.0], 3.0, "rv_rst_surf_b");
+
+        // 1. Dirty pipe_cut with 3 frames of bright Scene A, then trigger a camera cut.
+        let mut pipe_cut = RayPipeline::new();
+        pipe_cut.set_real_video_post_config(RealVideoPostConfig::alpine_cinema());
+        for _ in 0..3 {
+            pipe_cut
+                .execute_pre_tonemap(
+                    &dev,
+                    device,
+                    queue,
+                    &input_a,
+                    &cam_a,
+                    [0.0, 0.0],
+                    &surf_a,
+                    &decal_a,
+                    &hdr_a,
+                    &fv_a,
+                    0xD100_0001,
+                    0xD200_0001,
+                )
+                .expect("scene A warmup");
+        }
+        assert!(!pipe_cut.pixsoma_temporal_reset_pending);
+
+        pipe_cut.reset_temporal_history();
+        assert!(
+            pipe_cut.pixsoma_temporal_reset_pending,
+            "reset_temporal_history must arm deferred PixSoma temporal reset"
+        );
+
+        pipe_cut
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input_b,
+                &cam_b,
+                [0.0, 0.0],
+                &surf_b,
+                &decal_b,
+                &hdr_b,
+                &fv_b,
+                0xD100_0002,
+                0xD200_0002,
+            )
+            .expect("scene B after camera cut");
+        assert!(
+            !pipe_cut.pixsoma_temporal_reset_pending,
+            "deferred PixSoma temporal reset must clear once executed"
+        );
+        let cut_rgba = read_rgba8(pipe_cut.real_video_output_texture().expect("cut output tex"));
+
+        // 2. Compare bit-for-bit against a brand-new RayPipeline running Scene B frame 0.
+        let mut pipe_fresh = RayPipeline::new();
+        pipe_fresh.set_real_video_post_config(RealVideoPostConfig::alpine_cinema());
+        pipe_fresh
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input_b,
+                &cam_b,
+                [0.0, 0.0],
+                &surf_b,
+                &decal_b,
+                &hdr_b,
+                &fv_b,
+                0xD100_0002,
+                0xD200_0002,
+            )
+            .expect("scene B fresh");
+        let fresh_rgba =
+            read_rgba8(pipe_fresh.real_video_output_texture().expect("fresh output tex"));
+
+        assert_eq!(
+            cut_rgba, fresh_rgba,
+            "camera-cut reset_temporal_history must match a fresh RayPipeline bit-for-bit"
+        );
+        println!(
+            "[REAL-VIDEO TEMPORAL RESET GPU] camera_cut_vs_fresh_diff=0 bytes ({} bytes checked)",
+            cut_rgba.len()
         );
     }
 }

@@ -253,6 +253,7 @@ impl Lives {
         // Register the player in the living town so player-attributed hits and witness reports
         // resolve to a real person instead of `None` during normal gameplay.
         town.join(0, "You", 28);
+        town.stages_player();
         Some(Self { world: town, footing: Default::default(), steps: vec![Default::default(); who.len()], paths, kept: vec![None; who.len()], who, scenes, chats, rings, spots: Vec::new(), plaza, hour, rest: 0.0 })
     }
 
@@ -691,7 +692,7 @@ mod tests {
         // With the pots, lamps and trees of the real game in the way (Fernbank, matching test_layout).
         let scene = crate::scene::Scene::build_level("fernbank-island");
         let lay = &scene.layout;
-        IslandWorld::register_props(&scene.content.instanced);
+        IslandWorld::register_props(lay, &scene.content.instanced);
         let world = IslandWorld::new(lay);
         let mut c = Crowd::new(lay, &world, false);
         c.hour = 6.0;

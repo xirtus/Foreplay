@@ -233,6 +233,75 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// Keep the original cell mask and door frames. Neither can be recovered
+    /// exactly from a simplified model.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(33 + 48 * self.doors.len() + self.solid.len());
+        for f in [self.lo.x, self.lo.y, self.hi.x, self.hi.y, self.floor] {
+            out.extend(f.to_le_bytes());
+        }
+        out.push(u8::from(self.roof.is_some()));
+        if let Some(roof) = self.roof {
+            out.extend(roof.into_iter().flat_map(f32::to_le_bytes));
+        }
+        out.extend((self.doors.len() as u32).to_le_bytes());
+        for d in &self.doors {
+            out.extend(d.bone.to_le_bytes());
+            out.push(match d.way {
+                Way::Side(left) => u8::from(left),
+                Way::End(front) => 2 + u8::from(front),
+                Way::Room => 4,
+            });
+            out.push(u8::from(d.both_ways));
+            for f in [d.lo.x, d.lo.y, d.hi.x, d.hi.y, d.hinge.x, d.hinge.y, d.hinge.z, d.turn, d.slide.x, d.slide.y, d.slide.z] {
+                out.extend(f.to_le_bytes());
+            }
+        }
+        out.extend(self.solid.iter().copied().map(u8::from));
+        out
+    }
+
+    /// Restores a complete plan, with the cell count checked before allocation.
+    #[must_use]
+    pub fn from_bytes(mut bytes: &[u8]) -> Option<Self> {
+        fn take<const N: usize>(b: &mut &[u8]) -> Option<[u8; N]> {
+            let (a, rest) = b.split_first_chunk()?;
+            *b = rest;
+            Some(*a)
+        }
+        let bit = |b: &mut &[u8]| match take::<1>(b)?[0] { 0 => Some(false), 1 => Some(true), _ => None };
+        let number = |b: &mut &[u8]| {
+            let f = f32::from_le_bytes(take(b)?);
+            f.is_finite().then_some(f)
+        };
+        let pair = |b: &mut &[u8]| Some(Vec2::new(number(b)?, number(b)?));
+        let triple = |b: &mut &[u8]| Some(Vec3::new(number(b)?, number(b)?, number(b)?));
+        let (lo, hi, floor) = (pair(&mut bytes)?, pair(&mut bytes)?, number(&mut bytes)?);
+        let roof = if bit(&mut bytes)? { Some(pair(&mut bytes)?.to_array()) } else { None };
+        let mut doors = vec![];
+        for _ in 0..u32::from_le_bytes(take(&mut bytes)?) {
+            let bone = u16::from_le_bytes(take(&mut bytes)?);
+            let way = match take::<1>(&mut bytes)?[0] {
+                k @ 0..=1 => Way::Side(k == 1),
+                k @ 2..=3 => Way::End(k == 3),
+                4 => Way::Room,
+                _ => return None,
+            };
+            doors.push(Door {
+                bone, way, both_ways: bit(&mut bytes)?,
+                lo: pair(&mut bytes)?, hi: pair(&mut bytes)?,
+                hinge: triple(&mut bytes)?, turn: number(&mut bytes)?, slide: triple(&mut bytes)?,
+            });
+        }
+        let n = ((hi - lo) / CELL).ceil();
+        let across = n.x as usize;
+        if bytes.is_empty() || across.checked_mul(n.y as usize)? != bytes.len() || bytes.iter().any(|v| *v > 1) {
+            return None;
+        }
+        Some(Self { lo, hi, floor, roof, doors, across, solid: bytes.iter().map(|v| *v != 0).collect() })
+    }
+
     /// An empty floor.
     #[must_use]
     pub fn new(lo: Vec2, hi: Vec2, floor: f32) -> Self {
@@ -551,6 +620,16 @@ mod tests {
 
     fn plan(s: Stock) -> &'static Plan {
         &CARS.iter().find(|c| c.0 == s).expect("in the list").1
+    }
+
+    #[test]
+    fn finished_plans_restore_every_cell_and_door() {
+        for (stock, plan) in CARS.iter() {
+            let bytes = plan.to_bytes();
+            let restored = Plan::from_bytes(&bytes).expect("a complete carriage");
+            assert_eq!(&restored, plan, "{stock:?}");
+            assert_eq!(restored.to_bytes(), bytes);
+        }
     }
 
     #[test]

@@ -710,7 +710,7 @@ pub(crate) mod tests {
         use crate::rider::Rider;
         use crate::ski::{Skis, Wish};
         use foreplay_snow::cover::Cover;
-        let m = hill();
+        let mut m = hill();
         let deep = m.gaps.iter().map(|g| g.deep).fold(0.0, f32::max);
         println!("{} gaps on {} hectares, down to {deep:.1} m", m.gaps.len(), 4);
         assert!((2..12).contains(&m.gaps.len()));
@@ -718,12 +718,17 @@ pub(crate) mod tests {
             let c = m.column(g.at.x, g.at.y);
             assert!(c.depth > HEAVY && m.hollow(g.at.x, g.at.y).is_some() && m.hollow(g.at.x + g.half.x + 1.0, g.at.y + g.half.x).is_none());
         }
-        // One of 12 m, 40 feet.
-        let mut m = hill();
+        // Replace the generated cracks with one 12 m test gap. Appending
+        // over the first crack takes the union of two differently oriented
+        // cavities in gap_at, changing the roof collapse and the fall.
         let at = m.gaps[0].at;
+        m.gaps.clear();
+        m.tiles.clear();
         let away = at + Vec2::new(9.0, 0.0);
         let down = m.down(at.x, at.y).normalize();
         m.gap(Gap { at, way: down, half: Vec2::new(3.0, 0.55), deep: 12.0 });
+        assert_eq!(m.gaps.len(), 1);
+        assert!(m.hollow(at.x, at.y).is_some() && m.hollow(away.x, away.y).is_none());
         for (p, sinks) in [(at, true), (away, false)] {
             let mut cover = Cover::new(0.05);
             cover.pours = true;
@@ -739,8 +744,11 @@ pub(crate) mod tests {
                 if i % 12 == 0 && sinks {
                     println!("{:.1} s {:.1} m down at {:.1} m/s, {kg:.0} kg after them", i as f32 / 60.0, top - s.at.y, s.speed());
                 }
-                low = low.max(cover.top(&m, p.x, p.y).max(m.column(s.at.x, s.at.z).top()) - s.at.y);
-                if s.at.y < top - 3.0 {
+                // Measure burial where the skier is. Downhill travel from
+                // the drop point cannot count as sinking through the roof.
+                let depth = cover.top(&m, s.at.x, s.at.z).max(m.column(s.at.x, s.at.z).top()) - s.at.y;
+                low = low.max(depth);
+                if depth > 3.0 {
                     fast = fast.max(s.speed());
                 }
             }

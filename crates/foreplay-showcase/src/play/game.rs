@@ -565,9 +565,16 @@ impl IslandGame {
     }
 
     pub fn use_persona_people(&mut self) {
-        self.hero.use_person(super::people::PLAYER);
-        // Give the player the first fitting slot before the crowd queues.
-        self.hero.finish_startup_body();
+        // Callers constructing a game directly may not have had a chance to
+        // start the player alongside scene generation.
+        if self.hero.person.is_none() {
+            self.hero.use_person(super::people::PLAYER);
+            self.hero.finish_startup_body();
+        }
+        self.use_persona_npcs();
+    }
+
+    pub(crate) fn use_persona_npcs(&mut self) {
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }
@@ -577,7 +584,11 @@ impl IslandGame {
     }
 
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
-        IslandWorld::register_props(&scene.content.instanced);
+        Self::with_startup_hero(scene, spawn, None)
+    }
+
+    pub(crate) fn with_startup_hero(scene: Arc<Scene>, spawn: &str, startup: Option<Hero>) -> Self {
+        IslandWorld::register_props(&scene.layout, &scene.content.instanced);
         // `parts:denim,tweed` and `parts_crash:..` name the cars
         let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
@@ -595,7 +606,11 @@ impl IslandGame {
         if garage.cars.iter().all(|c| c.shell().is_none()) && !cfg!(test) {
             garage.order_parts_cars(lay, &world);
         }
-        let rpg = Rpg::new(lay);
+        // The launch installs the Persona cast before simulation starts.
+        // Don't queue a second roster of GLB/SDF figures that it would discard.
+        let persona_follows = startup.is_some();
+        let rpg = Rpg::for_start(lay, Default::default(), persona_follows);
+        let routes = rpg.town_routes();
         let combat = Combat::new(lay);
         let causal = CausalFields::new(lay);
         let mut avatar = avatar;
@@ -796,7 +811,7 @@ impl IslandGame {
             }
         }
         let mut react = DriveReact::new(smash);
-        react.flora = super::flora::take();
+        react.flora = super::flora::take(lay);
         // a car lined up on a roadside palm / street lamp, 20 m back
         if spawn == "palms" || spawn == "lamps" {
             let kind = if spawn == "palms" { super::flora::FloraKind::Palm } else { super::flora::FloraKind::Lamp };
@@ -846,7 +861,7 @@ impl IslandGame {
         }
         let mut me = Self {
             avatar,
-            hero: Hero::andreas(),
+            hero: startup.unwrap_or_else(Hero::andreas),
             garage,
             driving,
             skate,
@@ -895,7 +910,7 @@ impl IslandGame {
             outlines: Default::default(),
             sim_t: 0.0,
             react,
-            alive: super::weather_fx::Alive::new(scene.clone()),
+            alive: super::weather_fx::Alive::for_start(scene.clone(), persona_follows, Some(routes)),
             phys: Physique::new(1.82),
             strike_cool: Vec::new(),
             traverse: super::traverse::Traverse::default(),
@@ -1015,7 +1030,7 @@ impl IslandGame {
             let (tx, rx) = std::sync::mpsc::channel();
             let person = p.body.person.clone();
             let work = move || {
-                let own = foreplay_people::MotionLibrary::own(&foreplay_people::Style::default());
+                let own = super::people::shared_motion(&foreplay_people::Style::default());
                 tx.send(super::court::Baller::new(&person, &own, 2)).ok();
             };
             std::thread::Builder::new().name("player-ball".into()).spawn(work).ok();
@@ -1023,6 +1038,9 @@ impl IslandGame {
         }
         if let Some(b) = self.baller_rx.as_ref().and_then(|rx| if std::env::var_os("FP_WAIT_MODELS").is_some() && self.baller.is_none() { rx.recv().ok() } else { rx.try_recv().ok() }) {
             self.baller = b;
+            if self.baller.is_some() {
+                self.baller_rx = None;
+            }
         }
         let near = feet.distance(court.ball.at) < 1.6;
         let said = std::mem::replace(&mut self.by_ball, near);
@@ -1105,6 +1123,8 @@ impl IslandGame {
                 self.at_thing = Some(AtThing { spot, since: 0.0, at_it: None, going: false });
             } else if key && hint.is_some() {
                 say = Some("Somebody is there, wait a moment");
+            } else if key && let Some(i) = crowd.passer_by(feet) {
+                crowd.hello(i);
             } else if key && let Some(i) = crowd.talker(feet) {
                 crowd.greets(i);
             } else if hint != self.hinted && let Some(i) = hint {
@@ -1583,6 +1603,15 @@ impl IslandGame {
         // ---- combat (on foot only)
         // (nor does anyone who stands and watches the traffic)
         self.combat.holstered = self.playing || self.alive.games.among(self.avatar.pos) || self.at_thing.is_some() || self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
+        if let Some(c) = self.alive.crowd.as_mut() {
+            c.street.gun = None;
+            // What they did in this step reaches the player now or never.
+            self.combat.town_acts = std::mem::take(&mut c.street.acts);
+            if let Some(s) = c.street.said.pop() {
+                c.street.said.clear();
+                self.toast(format!("{}: {}", s.name, s.words));
+            }
+        }
         if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy && !self.combat.holstered {
             if lock_edge {
                 self.combat.toggle_lock_on();
@@ -1596,7 +1625,19 @@ impl IslandGame {
             if let Some((feet, size)) = self.hero.fight_feet() {
                 (self.combat.fight.feet, self.combat.fight.scale) = (Some(feet), size);
             }
+            if let Some(c) = self.alive.crowd.as_mut().filter(|_| (inp.aim || inp.fire) && self.combat.current_gun().is_some()) {
+                c.street.gun = Some(dir);
+            }
+            if let Some(c) = self.alive.crowd.as_mut() {
+                self.combat.townsfolk = c.targets(anim.pos);
+            }
             let ce = self.combat.step_120hz(&inp, &anim, eye, dir, first, &world, t);
+            if let Some(c) = self.alive.crowd.as_mut() {
+                c.street.bang |= self.combat.has_just_fired();
+                for h in &ce.town_hits {
+                    c.is_struck(h);
+                }
+            }
             self.alive.on_combat(&ce, self.combat.weapon, anim.pos);
             let dead_now = ce.player_dead && !self.phys.is_down();
             for &(p, d, dmg) in &ce.player_hits {
@@ -2822,8 +2863,10 @@ mod tests {
         let body = super::super::people::GamePerson::named(super::super::people::PLAYER, 300).unwrap();
         g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
         run(&mut g, 0.1, PlayInput::default(), &mut t);
-        let rx = g.baller_rx.take().expect("works out how to play");
-        g.baller = rx.recv().unwrap();
+        if g.baller.is_none() {
+            let rx = g.baller_rx.take().expect("works out how to play");
+            g.baller = rx.recv().unwrap();
+        }
         run(&mut g, 0.1, PlayInput { interact: true, ..Default::default() }, &mut t);
         assert!(!g.in_dialogue, "talks instead");
         assert!(g.playing, "at {} in {:?}", g.avatar.pos, g.avatar.mode);
@@ -2973,6 +3016,37 @@ mod tests {
         assert!((g.free_pos - p0).length() > 10.0);
         let f = g.frame(0.5, t);
         assert!(!f.draws.is_empty() && f.view.eye.is_finite());
+    }
+
+    /// The keys reach the people of the town: E beside one says hello, and a raised gun is a raised gun.
+    #[test]
+    fn hello_and_a_raised_gun_reach_the_passers_by() {
+        let mut g = IslandGame::new(scene(), "plaza");
+        g.alive.weather.hour = 11.0;
+        let mut t = 0.0;
+        let beside = |g: &IslandGame| {
+            let c = g.alive.crowd.as_ref()?;
+            c.on_foot().filter(|w| w.2.length() > 0.8).map(|w| w.1 + Vec3::new(1.0, 0.0, 0.4)).find(|p| c.passer_by(*p).is_some())
+        };
+        let mut words = None;
+        for _ in 0..3_000 {
+            run(&mut g, 0.1, PlayInput::default(), &mut t);
+            if let Some(at) = beside(&g) {
+                let yaw = g.avatar.yaw;
+                g.avatar.place(at, yaw);
+                run(&mut g, 0.05, PlayInput { interact: true, ..Default::default() }, &mut t);
+                run(&mut g, 0.05, PlayInput::default(), &mut t);
+                words = g.toast.as_ref().map(|t| t.0.clone()).filter(|t| t.contains(": ") && !t.starts_with("E:"));
+                if words.is_some() {
+                    break;
+                }
+            }
+        }
+        println!("{words:?}");
+        assert!(words.is_some(), "nobody answers");
+        assert!(g.alive.crowd.as_ref().unwrap().street.gun.is_none(), "a gun that hangs down frightens nobody");
+        run(&mut g, 0.1, PlayInput { aim: true, ..Default::default() }, &mut t);
+        assert!(g.alive.crowd.as_ref().unwrap().street.gun.is_some());
     }
 
     #[test]

@@ -40,6 +40,16 @@ pub struct Shape {
     pub along: Vec<Vec3>,
 }
 
+/// Skin for a change of clothes, without rebuilding the head, hair or wrinkles.
+#[derive(Clone, Debug)]
+pub struct FinishedSkin {
+    /// Colours and triangles as in [`Finished`].
+    pub colours: Vec<[f32; 3]>,
+    pub triangles: Vec<u32>,
+    /// For each drawn vertex, its skin vertex in [`Person::mesh`].
+    pub source: Vec<u32>,
+}
+
 /// What a [`Person`] needs beside their mesh to be looked at up close. All of
 /// it is at rest; face and hair ride on the skull.
 #[derive(Clone, Debug)]
@@ -274,21 +284,29 @@ impl Finished {
         LiveFace { still: self.face.clone(), eye_points: self.eye_points, roots: self.roots.clone(), skin: person.rest_skin(), globes: self.globes.clone(), looks: looks.clone() }
     }
 
-    /// Tens of milliseconds: use a worker thread.
-    #[must_use]
-    pub fn new(person: &Person, looks: &FaceParams, strands: usize) -> Option<Self> {
+    fn appearance(looks: &FaceParams) -> FaceParams {
         // A strip of a few hairs that is nearly black at its root looks like a gap.
-        let looks = &FaceParams { dark_roots: 0.35 * looks.dark_roots, ..looks.clone() };
-        let skin = person.pose(&PoseSpec::rest()).ok()?;
-        let face = people_face(person, &skin, [0.0, person.height_m * 0.93, 6.0]).ok()?;
-        let rest = person.mesh(&skin);
+        FaceParams { dark_roots: 0.35 * looks.dark_roots, ..looks.clone() }
+    }
 
+    /// Repaint and cut the skin under clothes on an already finished person.
+    #[must_use]
+    pub fn skin_only(person: &Person, looks: &FaceParams) -> Option<FinishedSkin> {
+        let skin = person.pose(&PoseSpec::rest()).ok()?;
+        // The exact same openings as people_face, without modelling eyes, brows or lashes.
+        let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
+        let shown = face_rig().ok()?.visible_faces(&pos);
+        Self::finish_skin(person, &Self::appearance(looks), &skin, &shown)
+    }
+
+    fn finish_skin(person: &Person, looks: &FaceParams, skin: &[[f32; 3]], shown: &[[u32; 3]]) -> Option<FinishedSkin> {
+        let rest = person.mesh(skin);
         let (colours, _) = skin_near(person, looks, &rest)?;
 
         let bits = |p: &[f32; 3]| p.map(f32::to_bits);
         // The scan's flat triangles across the eye openings go.
         let place = |t: [usize; 3]| t.map(|i| bits(&skin[i]));
-        let shown: HashSet<_> = face.skin_triangles.iter().map(|t| place(t.map(|i| i as usize))).collect();
+        let shown: HashSet<_> = shown.iter().map(|t| place(t.map(|i| i as usize))).collect();
         let closed: HashSet<_> = person.triangles().iter().map(|t| place(t.map(|i| i as usize))).filter(|t| !shown.contains(t)).collect();
         let indices = rest
             .indices
@@ -297,6 +315,16 @@ impl Finished {
             .flatten()
             .copied()
             .collect();
+        Some(FinishedSkin { colours, triangles: indices, source: rest.source })
+    }
+
+    /// Tens of milliseconds: use a worker thread.
+    #[must_use]
+    pub fn new(person: &Person, looks: &FaceParams, strands: usize) -> Option<Self> {
+        let looks = &Self::appearance(looks);
+        let skin = person.pose(&PoseSpec::rest()).ok()?;
+        let face = people_face(person, &skin, [0.0, person.height_m * 0.93, 6.0]).ok()?;
+        let FinishedSkin { colours, triangles: indices, .. } = Self::finish_skin(person, looks, &skin, &face.skin_triangles)?;
 
         let mut front = Shape::default();
         for g in &face.eyes {
@@ -314,7 +342,8 @@ impl Finished {
         let mut follow = |m: &Shape, at: Vec3| roots.resize(m.positions.len(), root(at));
         let eye_points = front.positions.len();
         follow(&front, Vec3::ZERO);
-        let centre = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::Z * 0.06;
+        let eyes = (face.eyes[0].centre + face.eyes[1].centre) * 0.5;
+        let centre = eyes - Vec3::Z * 0.06;
         let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
         let normals = vertex_normals(&pos, person.triangles());
         let paint = looks.makeup.for_face(looks);
@@ -328,14 +357,28 @@ impl Finished {
             follow(&front, l.points[0]);
         }
         roots.drain(..eye_points);
+        let (hair, fall) = Self::grow_hair(person, looks, strands, &skin, &pos, eyes);
+        Some(Self { colours, triangles: indices, face: front, eye_points, roots, globes: face.eyes, hair, fall, creases: CreaseTable::new(person, looks) })
+    }
+
+    /// Regrow only the hair for a different viewing distance. Use the same
+    /// unmodified `looks` as [`Self::new`] and the midpoint of its resting [`Self::globes`].
+    #[must_use]
+    pub fn hair_only(person: &Person, looks: &FaceParams, strands: usize, eyes: Vec3) -> Option<(Shape, HairFall)> {
+        let skin = person.pose(&PoseSpec::rest()).ok()?;
+        let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
+        Some(Self::grow_hair(person, &Self::appearance(looks), strands, &skin, &pos, eyes))
+    }
+
+    fn grow_hair(person: &Person, looks: &FaceParams, strands: usize, skin: &[[f32; 3]], pos: &[Vec3], eyes: Vec3) -> (Shape, HairFall) {
+        let centre = eyes - Vec3::Z * 0.06;
         let mut hair = Shape::default();
         let wide = (6_000.0 / strands.max(1) as f32).sqrt();
         // Their own cut, in the colour they wear now.
         let cut = FaceParams { hair_colour: person.outfit.hair_color.into(), ..looks.clone() };
-        let mut fall = HairFall::new(centre, &pos);
+        let mut fall = HairFall::new(centre, pos);
         // A few long hairs of the temples may be combed right across the face.
-        let eyes = (face.eyes[0].centre + face.eyes[1].centre) * 0.5;
-        let grown = people_hair_styled(person, &skin, strands, &cut);
+        let grown = people_hair_styled(person, skin, strands, &cut);
         let off = roughly(&grown, 0.0008 * wide);
         // Every second hair of a head of tight curls, and wider: they cover each other.
         let every = 1 + usize::from(grown.iter().step_by(61).map(|s| fewer(&s.strand.points, off).len()).sum::<usize>() > 2 * POINTS * grown.len().div_ceil(61));
@@ -345,7 +388,7 @@ impl Finished {
             lock(&mut hair, s, wide, off, centre);
         }
         fall.starts.push(hair.positions.len() as u32);
-        Some(Self { colours, triangles: indices, face: front, eye_points, roots, globes: face.eyes, hair, fall, creases: CreaseTable::new(person, looks) })
+        (hair, fall)
     }
 
     /// `makeup` as a layer of its own, to lay over a bare face that many share:

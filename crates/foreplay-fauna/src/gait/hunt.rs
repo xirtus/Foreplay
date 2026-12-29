@@ -362,7 +362,7 @@ pub(super) fn lifted(turn: Quat, bone: Vec3, high: f32, yaw: f32, trails: f32) -
 impl Walker {
     /// Where the skin is at `part`, on its left with `side` above 0, else on its right.
     pub fn on(&self, part: Part, side: f32) -> Vec3 {
-        let (k, p) = self.spots[part as usize][usize::from(side < 0.0)];
+        let (k, p) = self.contacts.get().spots[part as usize][usize::from(side < 0.0)];
         let (turn, at) = self.pose().joints[k];
         at + turn * p
     }
@@ -737,7 +737,7 @@ impl Walker {
         let pose = self.pose();
         let ends = [bone::PELVIS, bone::NECK].map(|k| pose.joints[k].1);
         let back = (pose.joints[bone::LOIN].0 * Vec3::Y).with_y(0.0);
-        let [side, top] = [Part::Flank, Part::Withers].map(|p| self.spots[p as usize][0].1);
+        let [side, top] = [Part::Flank, Part::Withers].map(|p| self.contacts.get().spots[p as usize][0].1);
         let down = back.length().min(1.0);
         Trunk { ends, thick: side.x.abs() + (top.y.abs().max(side.x.abs()) - side.x.abs()) * down, back, mass: self.plan.mass, bulk: self.bulk_in(&pose.joints) }
     }
@@ -1050,7 +1050,7 @@ impl Walker {
         }
         fall.tow += (tow - fall.tow) * (6.0 * dt).min(1.0);
         // Half its width, where it lies on its ribs.
-        let wide = [Part::Flank, Part::Shoulder, Part::Rump].iter().map(|&p| self.spots[p as usize][0].1.x).fold(0.10 * h, f32::max);
+        let wide = [Part::Flank, Part::Shoulder, Part::Rump].iter().map(|&p| self.contacts.get().spots[p as usize][0].1.x).fold(0.10 * h, f32::max);
         let wide = self.plan.legs.iter().map(|l| self.plan.bones[l.upper].head.x.abs() + 0.04 * h).fold(wide, f32::max);
         // It lies on its fur.
         let wide = wide + self.plan.skin.deep;
@@ -1333,7 +1333,7 @@ impl Walker {
             let part = (hips - a).dot(along);
             let away = Vec3::Y.cross(along);
             let out = (hips - a).dot(away);
-            let own = self.spots[Part::Rump as usize][0].1.x.abs() + 0.10 * h;
+            let own = self.contacts.get().spots[Part::Rump as usize][0].1.x.abs() + 0.10 * h;
             // Past its ends there is room.
             let past = (part - line.length()).max(-part).max(0.0) / (0.4 * h);
             let least = (thick + own) * (1.0 - past).max(0.0);
@@ -1367,7 +1367,7 @@ impl Walker {
             let away = Vec3::Y.cross((b - a).with_y(0.0).normalize_or(Vec3::Z));
             let out = (shoulder - a).dot(away);
             let side = (hips - a).dot(away).signum();
-            let own = self.spots[Part::Shoulder as usize][0].1.x.abs();
+            let own = self.contacts.get().spots[Part::Shoulder as usize][0].1.x.abs();
             let below = ((a.y.min(b.y) + 1.2 * thick - shoulder.y) / (0.3 * h)).clamp(0.0, 1.0);
             shoulder += away * side * (thick + own - out * side).max(0.0) * below;
         }
@@ -1397,12 +1397,12 @@ impl Walker {
         let goal = vec3(at.x, place.y - mid.y, at.z);
         let spot = self.at + Vec3::Y * self.dip.0;
         // One body is not in the other.
-        let own = 1.15 * self.spots[Part::Flank as usize][0].1.x.abs();
+        let own = 1.15 * self.contacts.get().spots[Part::Flank as usize][0].1.x.abs();
         let own = |at: Vec3| [0.0, 0.25, 0.5, 0.75, 1.0].map(|k| (at + face * mid + turned * (hip.lerp(sh, k) - mid), own));
         let clear = |at: Vec3| grip.trunk.map_or(at, |t| {
             let at = t.clears(at, spot + face * mid.with_y(0.0) + turned * (0.5 * (hip + sh) - mid), own);
             // And as it really is, thighs and all.
-            let own = self.bulk.iter().filter(|(k, ball)| ball.of == Of::Trunk || ball.of == Of::Limb && *k != self.plan.legs[0].upper && *k != self.plan.legs[1].upper);
+            let own = self.contacts.get().bulk.iter().filter(|(k, ball)| ball.of == Of::Trunk || ball.of == Of::Limb && *k != self.plan.legs[0].upper && *k != self.plan.legs[1].upper);
             let own = own.map(|(k, ball)| Ball { at: at + face * mid + turned * (b[*k].head + ball.at - mid), ..*ball });
             at + solid::clears(own, &t.bulk, t.ends[1] - t.ends[0])
         });

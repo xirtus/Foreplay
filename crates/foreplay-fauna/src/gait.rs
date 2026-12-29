@@ -15,6 +15,7 @@ use foreplay_motion::animal::pounce;
 use foreplay_motion::animal::rest::{Lies, Rest};
 use foreplay_motion::animal::sit::{Sit, Wash};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::{Arc, OnceLock};
 
 mod curls;
 mod eyes;
@@ -159,6 +160,66 @@ impl Foot {
     }
 }
 
+/// Where the animal can be held, and the solid parts other animals avoid.
+/// These are in bone space. Their world positions still follow each pose.
+#[derive(Debug)]
+struct Contacts {
+    spots: hunt::Spots,
+    bulk: Vec<(usize, solid::Ball)>,
+}
+
+impl Contacts {
+    fn measure(plan: &Plan) -> Self {
+        Self { spots: hunt::spots(plan), bulk: solid::bulk(plan) }
+    }
+}
+
+#[derive(Debug)]
+struct SharedPlan {
+    plan: Plan,
+    contacts: OnceLock<Contacts>,
+}
+
+/// An immutable body plan for a herd. Walkers share the measurements of its
+/// flesh, never the motion of their feet, expression, rest or stride. The
+/// first close contact measures the body. Walking alone needs no such scan.
+#[derive(Clone, Debug)]
+pub struct WalkerTemplate(Arc<SharedPlan>);
+
+impl WalkerTemplate {
+    #[must_use]
+    pub fn new(plan: Plan) -> Self {
+        Self(Arc::new(SharedPlan { plan, contacts: OnceLock::new() }))
+    }
+
+    /// The same plan can grow the animal's visible body and coat.
+    #[must_use]
+    pub fn plan(&self) -> &Plan {
+        &self.0.plan
+    }
+
+    /// An independent walker at this position and heading.
+    #[must_use]
+    pub fn spawn(&self, at: Vec3, yaw: f32) -> Walker {
+        Walker::start(self.plan(), at, yaw, ContactSource::Shared(self.clone()))
+    }
+}
+
+#[derive(Clone, Debug)]
+enum ContactSource {
+    Ready(Arc<Contacts>),
+    Shared(WalkerTemplate),
+}
+
+impl ContactSource {
+    fn get(&self) -> &Contacts {
+        match self {
+            Self::Ready(contacts) => contacts,
+            Self::Shared(template) => template.0.contacts.get_or_init(|| Contacts::measure(template.plan())),
+        }
+    }
+}
+
 /// One moving animal.
 #[derive(Clone, Debug)]
 pub struct Walker {
@@ -247,10 +308,8 @@ pub struct Walker {
     /// What it holds, how it was hit, and where others can hold it.
     grip: Option<hunt::Grip>,
     fall: Option<hunt::Fall>,
-    spots: hunt::Spots,
-    /// Its body in balls, and another one's that it keeps out of, with the time since it
-    /// was told so.
-    bulk: Vec<(usize, solid::Ball)>,
+    contacts: ContactSource,
+    /// Another animal's body to keep out of, with the time since it was told so.
     near: Option<(hunt::Trunk, f32)>,
     /// How far its head is tipped to one side, to cut with the teeth of a cheek.
     cocked: f32,
@@ -374,7 +433,13 @@ fn hip_high(plan: &Plan, i: usize) -> f32 {
 }
 
 impl Walker {
+    /// Measure all close-contact geometry now. For several copies of a plan,
+    /// use [`WalkerTemplate`] to share those measurements on demand.
     pub fn new(plan: &Plan, at: Vec3, yaw: f32) -> Self {
+        Self::start(plan, at, yaw, ContactSource::Ready(Arc::new(Contacts::measure(plan))))
+    }
+
+    fn start(plan: &Plan, at: Vec3, yaw: f32, contacts: ContactSource) -> Self {
         let feet = [0, 1, 2, 3].map(|i| {
             let toe = plan.bones[plan.legs[i].foot].tail;
             let p = flat(yaw, toe.x, toe.z);
@@ -407,8 +472,6 @@ impl Walker {
         tail.extend(crate::herp::drags(plan));
         let lies = crate::ways::lies(plan.name);
         let grazes = crate::ways::grazes(plan.name);
-        let spots = hunt::spots(plan);
-        let bulk = solid::bulk(plan);
         let seat = sits::seat(plan);
         let whole = plan;
         let mut plan = plan.clone();
@@ -463,8 +526,7 @@ impl Walker {
             tail,
             grip: None,
             fall: None,
-            spots,
-            bulk,
+            contacts,
             near: None,
             behind: [0.0; 5],
             round: None,
@@ -2230,6 +2292,31 @@ impl Walker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn herd_walkers_share_contact_geometry_and_keep_independent_gaits() {
+        let template = WalkerTemplate::new(Plan::deer(3));
+        let at = Vec3::new(1.0, 0.25, 0.0);
+        let mut a = template.spawn(at, 0.7);
+        let b = template.spawn(-at, -1.3);
+        let initial = b.pose().joints;
+        let mut reference = Walker::new(template.plan(), at, 0.7);
+        let ground = |p: Vec2| 0.25 * p.x + 0.1 * p.y;
+        for frame in 0..96 {
+            let want = if frame < 30 { Intent::STAND } else { Intent::go(1.3) };
+            a.step(1.0 / 60.0, &want, ground);
+            reference.step(1.0 / 60.0, &want, ground);
+            assert_eq!(a.pose().joints, reference.pose().joints);
+            assert_eq!(a.hooves(), reference.hooves());
+        }
+        assert_eq!(b.pose().joints, initial);
+        assert!(template.0.contacts.get().is_none());
+        assert_eq!(a.on(Part::Flank, -1.0), reference.on(Part::Flank, -1.0));
+        let balls = |w: &Walker| w.trunk_of().bulk.map(|b| (b.at, b.wide, b.of));
+        assert_eq!(balls(&a), balls(&reference));
+        assert!(std::ptr::eq(a.contacts.get(), b.contacts.get()));
+        assert_ne!(balls(&a), balls(&b));
+    }
 
     /// Nobody we know of has measured the trunk of a big cat; that of a walking
     /// horse moves by some 3 % of its height.

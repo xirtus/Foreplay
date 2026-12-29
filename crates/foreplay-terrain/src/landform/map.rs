@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     BedrockConfig, CarveConfig, GroundConfig, GroundLook, GroundOutput, LandRoute, PathNetwork,
-    RouteCarveConfig, RouteCarveOutput, carve_with_routes, paint_ground,
+    RouteCarveConfig, RouteCarveOutput, paint_ground, route::carve_with_routes_while,
 };
 use crate::{
     HeightField, MountainConfig, MountainMode, NoiseBasis, NoiseConfig, NoiseFbmConfig, NoiseMode,
@@ -289,10 +289,40 @@ impl MapConfig {
 
     /// Grow the map on ground of your own. Its grid is used as it is.
     pub fn grow_on(&self, ground: &HeightField) -> Result<GameMap> {
+        Ok(self
+            .grow_on_checked(ground, &|| true)?
+            .expect("unconditional map growth"))
+    }
+
+    /// Grow on the supplied grid while the caller still wants the map.
+    /// The callback runs between stages of the cook. Returning false drops
+    /// all work in progress and returns `Ok(None)`, leaving `ground` intact.
+    pub fn grow_on_while(
+        &self,
+        ground: &HeightField,
+        wanted: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<GameMap>> {
+        self.grow_on_checked(ground, wanted)
+    }
+
+    // Keep the unconditional path statically dispatched all the way down.
+    fn grow_on_checked<F: Fn() -> bool + Sync + ?Sized>(
+        &self,
+        ground: &HeightField,
+        wanted: &F,
+    ) -> Result<Option<GameMap>> {
         self.check()?;
-        let land = carve_with_routes(ground, &self.routes_on(ground))?;
+        if !wanted() {
+            return Ok(None);
+        }
+        let Some(land) = carve_with_routes_while(ground, &self.routes_on(ground), wanted)? else {
+            return Ok(None);
+        };
+        if !wanted() {
+            return Ok(None);
+        }
         let ground = paint_ground(&land.land.height, (&land).into(), &self.look())?;
-        Ok(GameMap { land, ground })
+        Ok(wanted().then_some(GameMap { land, ground }))
     }
 
     fn check(&self) -> Result<()> {
@@ -424,6 +454,34 @@ mod tests {
             cells: 301,
             ..MapConfig::new(place)
         }
+    }
+
+    #[test]
+    fn guarded_map_growth_discards_cancelled_work_and_preserves_complete_maps() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+        let config = MapConfig {
+            cells: 97,
+            ..small(MapPlace::Highland)
+        };
+        let ground = config.start().unwrap();
+        let original = ground.clone();
+        let grow = |wanted: &(dyn Fn() -> bool + Sync)| config.grow_on_while(&ground, wanted);
+        assert!(grow(&|| false).unwrap().is_none());
+        let polls = AtomicUsize::new(0);
+        let interrupted = grow(&|| polls.fetch_add(1, Relaxed) < 4).unwrap();
+        assert!(interrupted.is_none());
+        assert!(polls.load(Relaxed) >= 5);
+        assert_eq!(ground, original);
+
+        let complete = grow(&|| true).unwrap().unwrap();
+        assert!(!complete.land.routes.is_empty());
+        assert_eq!(complete, config.grow_on(&ground).unwrap());
+        let invalid = MapConfig { cells: 1, ..config };
+        assert!(matches!(
+            invalid.grow_on_while(&ground, &|| true),
+            Err(TerrainError::InvalidParameter(_))
+        ));
     }
 
     #[test]

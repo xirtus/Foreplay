@@ -53,6 +53,29 @@ pub struct Ready {
     pub raised: bool,
 }
 
+static KEPT: LazyLock<Mutex<HashMap<String, Arc<Ready>>>> = LazyLock::new(Mutex::default);
+
+/// Placement copies each role into the destination mesh. Drop prototypes used only by the
+/// finished batch before assembling the island. Retain anything still held by another caller.
+pub(crate) fn release_unused() {
+    let Ok(mut kept) = KEPT.lock() else { return };
+    let (mut count, mut bytes) = (0, 0);
+    kept.retain(|_, ready| {
+        if Arc::strong_count(ready) > 1 {
+            return true;
+        }
+        count += 1;
+        for mesh in [&ready.solid, &ready.water] {
+            bytes += std::mem::size_of_val(mesh.vertices.as_slice()) + std::mem::size_of_val(mesh.indices.as_slice());
+        }
+        false
+    });
+    drop(kept);
+    if count > 0 {
+        crate::load_log::note(&format!("[riviera] released {count} prototypes ({bytes} mesh bytes)"));
+    }
+}
+
 /// Grows a role; the second time it is only looked up.
 #[must_use]
 pub fn ready(role: &str) -> Arc<Ready> {
@@ -66,7 +89,6 @@ pub fn ready(role: &str) -> Arc<Ready> {
 /// When the data file names a role, kind or setting that does not exist: the tests grow them all.
 #[must_use]
 pub fn ready_with(role: &str, own: &[(&str, f32)]) -> Arc<Ready> {
-    static KEPT: LazyLock<Mutex<HashMap<String, Arc<Ready>>>> = LazyLock::new(Mutex::default);
     let key = format!("{role} {own:?}");
     if let Some(r) = KEPT.lock().unwrap().get(&key) {
         return r.clone();
@@ -89,7 +111,7 @@ pub(crate) fn fresh(role: &str, own: &[(&str, f32)]) -> Ready {
         ((*k).into(), if switch { Value::Switch(*v > 0.5) } else { Value::Number(*v) })
     }));
     let grown = kind.grow(&Ask::new(&settings, r.seed + more)).unwrap_or_else(|e| panic!("{role}: {e}"));
-    let out = dress(&grown);
+    let out = dress(grown);
     crate::load_log::note(&format!("[riviera] {role}: {} triangles in {:?}", out.solid.triangle_count(), t.elapsed()));
     out
 }
@@ -189,6 +211,12 @@ pub fn place(solid: &mut Mesh, water: &mut Mesh, role: &str, at: Vec3, yaw: f32)
 /// [`place`] with settings that only the level knows.
 pub fn place_with(solid: &mut Mesh, water: &mut Mesh, role: &str, own: &[(&str, f32)], at: Vec3, yaw: f32) -> f32 {
     let r = ready_with(role, own);
+    place_prepared(solid, water, &r, own, at, yaw)
+}
+
+/// Place an already baked role using the original wear and roof-face rules.
+/// Unique procedural lots can drop their prototype as soon as it is placed.
+pub(crate) fn place_prepared(solid: &mut Mesh, water: &mut Mesh, r: &Ready, own: &[(&str, f32)], at: Vec3, yaw: f32) -> f32 {
     let xf = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
     let first = solid.vertices.len();
     solid.append(&r.solid, xf);
@@ -213,17 +241,20 @@ pub fn place_with(solid: &mut Mesh, water: &mut Mesh, role: &str, own: &[(&str, 
     r.foot
 }
 
-fn dress(g: &Grown) -> Ready {
+fn dress(mut g: Grown) -> Ready {
     let mut out = Ready { foot: g.foot, ..Ready::default() };
-    let Some(native) = &g.native else { return out };
+    let Some(native) = g.native.take() else { return out };
+    // The level uses the native builder result. Release Bouquet's preview meshes before
+    // allocating the full-resolution light bake and take ownership of unshared models.
+    drop(g);
     if let Some(f) = native.downcast_ref::<Fountain>() {
         out.solid = solid(bake(&f.model, SHADE_REACH));
         pour(&mut out.water, f);
-    } else if let Some(m) = native.downcast_ref::<BuildingModel>() {
+    } else if native.is::<BuildingModel>() {
+        let mut up = Arc::unwrap_or_clone(native.downcast::<BuildingModel>().expect("building model"));
         // what hangs from its height 0 has no ground there to shade it
-        let hangs = m.bounds().is_some_and(|(lo, hi)| lo.y < -0.3 && hi.y < 0.5);
+        let hangs = up.bounds().is_some_and(|(lo, hi)| lo.y < -0.3 && hi.y < 0.5);
         let lift = if hangs { 8.0 } else { 0.0 };
-        let mut up = m.clone();
         up.pieces.iter_mut().for_each(|p| p.m[1][3] += lift);
         let mut b = bake_with(&up, Care { reach: 0.6, rays: 40, alike: false });
         b.points.iter_mut().for_each(|p| p.pos.y -= lift);

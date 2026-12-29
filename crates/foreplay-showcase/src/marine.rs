@@ -1225,7 +1225,7 @@ pub(crate) fn bay_boat_prototypes() -> Vec<InstancedSet> {
         .collect()
 }
 
-fn build_boats(c: &mut Content, lay: &Layout, site: &Site) {
+fn build_boats(sets: &mut Vec<InstancedSet>, lay: &Layout, site: &Site) {
     let mut rng = Rng::new(9090);
     let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, ..InstancedSet::default() };
     // (prototype index, length, half beam, draft)
@@ -1317,7 +1317,7 @@ fn build_boats(c: &mut Content, lay: &Layout, site: &Site) {
     ];
     for ((name, role, paint), inst) in fleet.into_iter().zip(inst) {
         let ready = crate::riviera::ready_with(role, &[("paint", paint as f32), ("seed", paint as f32)]);
-        c.instanced.push(mk(name, ready.solid.clone(), inst));
+        sets.push(mk(name, ready.solid.clone(), inst));
     }
 }
 
@@ -1325,7 +1325,7 @@ fn build_boats(c: &mut Content, lay: &Layout, site: &Site) {
 // Buoys
 // ----------------------------------------------------------------------------
 
-fn build_buoys(c: &mut Content, lay: &Layout, site: &Site) {
+fn build_buoys(sets: &mut Vec<InstancedSet>, lay: &Layout, site: &Site) {
     let mut rng = Rng::new(31337);
     let bay = Vec2::new(lay.harbor.bay_center.x, lay.harbor.bay_center.z);
     let out = bay.normalize();
@@ -1362,7 +1362,7 @@ fn build_buoys(c: &mut Content, lay: &Layout, site: &Site) {
     for (name, role, instances) in [("buoy_red", "buoy.port", red), ("buoy_green", "buoy.starboard", green), ("buoy_tunnel_marker", "buoy.special", marks)] {
         let mesh = crate::riviera::ready(role).solid.clone();
         let far = [(25.0, 0.05), (70.0, 0.14), (200.0, 0.4)].map(|(from, cell)| (from, crate::sea_life::thinned(&mesh, cell, 0))).into();
-        c.instanced.push(InstancedSet { name: name.into(), mesh, far, instances, casts_shadow: true, ..InstancedSet::default() });
+        sets.push(InstancedSet { name: name.into(), mesh, far, instances, casts_shadow: true, ..InstancedSet::default() });
     }
 }
 
@@ -1371,14 +1371,37 @@ fn build_buoys(c: &mut Content, lay: &Layout, site: &Site) {
 // ----------------------------------------------------------------------------
 
 pub fn build(lay: &Layout) -> Content {
+    build_for_scene(lay, None)
+}
+
+pub(crate) fn build_for_scene(lay: &Layout, city: Option<&crate::scene::City>) -> Content {
     let site = Site::new(lay);
-    let mut c = Content::default();
-    build_tunnel(&mut c, lay, &site);
+    let tunnel = || {
+        let mut c = Content::default();
+        build_tunnel(&mut c, lay, &site);
+        c
+    };
+    let mut c = match city {
+        Some(city) => city.content("tunnel", lay, tunnel),
+        None => tunnel(),
+    };
+    // Sea already keeps the full reef and animated prototypes across both islands. Keep one
+    // copy on disk and preserve the original order of tunnel, reef, swimmers, boats and buoys.
     let life = crate::sea_life::all();
     let patches = build_reef(&mut c, lay, &site, &life);
     build_life(&mut c, lay, &site, &patches, &life);
-    build_boats(&mut c, lay, &site);
-    build_buoys(&mut c, lay, &site);
+    drop(life);
+    let boats = || {
+        let mut vessels = Content::default();
+        build_boats(&mut vessels.instanced, lay, &site);
+        build_buoys(&mut vessels.instanced, lay, &site);
+        vessels
+    };
+    let vessels = match city {
+        Some(city) => city.content("boats", lay, boats),
+        None => boats(),
+    };
+    c.instanced.extend(vessels.instanced);
     c
 }
 

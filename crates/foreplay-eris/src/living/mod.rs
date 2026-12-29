@@ -40,6 +40,7 @@ pub mod circles;
 pub mod city;
 pub mod danger;
 pub mod driving;
+pub mod encounter;
 pub mod estate;
 pub mod fold;
 #[cfg(feature = "isla")]
@@ -47,6 +48,7 @@ pub mod isla;
 pub mod land;
 pub mod law;
 pub mod life;
+pub mod lines;
 pub mod love;
 pub mod makeup;
 pub mod market;

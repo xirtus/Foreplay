@@ -83,6 +83,15 @@ workspace = true
 [target.'cfg(not(target_os = "hermit"))'.dependencies]
 winit = { workspace = true }
 
+# Native progress for long launches while the Metal surface is hidden.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSGeometry", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "NSColor", "NSControl", "NSFont", "NSFontDescriptor", "NSProgressIndicator",
+    "NSResponder", "NSTextField", "NSView", "NSWindow", "objc2-core-foundation",
+] }
+
 # late_look: Vulkan types for the one buffer the CPU writes while the GPU reads it
 # (the version wgpu-hal uses; no loader of its own).
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "hermit"))'.dependencies]

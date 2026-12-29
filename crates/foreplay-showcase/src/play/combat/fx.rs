@@ -94,12 +94,16 @@ pub enum ImpactStyle {
     Metal,
 }
 
-/// What a world hit looks like: terrain by its surface, solids by what the
-/// building, rock, trunk or pole they belong to is made of.
+/// Impact in a standalone world without island material data.
 pub fn impact_style(hit: &WorldHit) -> ImpactStyle {
+    impact_on(hit, None)
+}
+
+/// Island solids use the material of the building, rock, trunk or pole.
+pub(super) fn impact_on(hit: &WorldHit, cache: Option<&crate::play::world::Collision>) -> ImpactStyle {
     match hit.kind {
         WorldHitKind::Water => ImpactStyle::Splash,
-        WorldHitKind::Solid => match crate::play::world::solid_material_at(hit.point - hit.normal * 0.05, 0.2) {
+        WorldHitKind::Solid => match cache.and_then(|c| crate::play::world::solid_material(c, hit.point - hit.normal * 0.05, 0.2)) {
             Some(SolidMat::Metal) => ImpactStyle::Sparks,
             Some(SolidMat::Wood) => ImpactStyle::Splinters,
             Some(SolidMat::Plaster) => ImpactStyle::Plaster,
@@ -219,7 +223,7 @@ impl Fx {
         self.chips.push(c);
     }
 
-    fn impact_styled(&mut self, hit: &WorldHit, dir: Vec3, strength: f32, style: ImpactStyle) {
+    pub(super) fn impact_styled(&mut self, hit: &WorldHit, dir: Vec3, strength: f32, style: ImpactStyle) {
         let n = hit.normal;
         let refl = (dir - 2.0 * dir.dot(n) * n).normalize_or(n);
         // (chunks, speed, hot, rgb, size, life, slivers)
