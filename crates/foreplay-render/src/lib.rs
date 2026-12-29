@@ -8,6 +8,7 @@ pub mod canvas2d;
 pub mod canvas2d_gpu;
 pub mod celestial;
 pub mod cine_postprocess;
+pub mod clob_v2;
 pub mod clustered_decals;
 pub mod clustered_lighting;
 pub mod console_magic;
@@ -140,6 +141,10 @@ pub use celestial::{
 pub use cine_postprocess::{
     COLOR_GRADE_LUT_LEN, COLOR_GRADE_LUT_SIZE, CineCameraLens, ColorGradeLut3D, ColorGradePreset,
     FilmPostConfig, FilmPostReceipt, UnifiedFilmPostPass,
+};
+pub use clob_v2::{
+    CLOB_V2_MAGIC, CLOB_V2_TOTAL_BYTES, ClobV2, ClobV2Error, PAIRED_CARTRIDGE_BYTES,
+    ShadowFloor32,
 };
 pub use clustered_lighting::{
     CLUSTER_BINNING_COMPUTE_WGSL, CSM_CASCADE_COUNT, ClusterAabb, ClusterGridConfig,
