@@ -742,10 +742,198 @@ pub struct RelightableCausalSplat48 {
     pub flags_lod: u32,
 }
 
+/// 8-byte magic header for optional framed [`RelightableCausalSplat48`] binary streams.
+pub const CAUSAL_SPLAT48_BIN_MAGIC: &[u8; 8] = b"FPCSPL48";
+
+/// Current wire version for framed `FPCSPL48` binary streams.
+pub const CAUSAL_SPLAT48_BIN_VERSION: u32 = 1;
+
+/// Byte length of the framed `FPCSPL48` header (`magic: 8 B` + `version: u32 LE` + `count: u32 LE`).
+pub const CAUSAL_SPLAT48_BIN_HEADER_LEN: usize = 16;
+
+/// Errors returned when validating or decoding raw/framed [`RelightableCausalSplat48`] streams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CausalSplatBinError {
+    /// Input buffer or framed payload contains zero splat records.
+    Empty,
+    /// Raw payload length is not an exact multiple of 48 bytes.
+    MisalignedLength(usize),
+    /// Input slice address is not 4-byte aligned for zero-copy borrowing.
+    UnalignedPointer,
+    /// Framed header is truncated, malformed, or uses an unsupported version.
+    BadHeader,
+    /// Framed header record count disagrees with the payload byte length.
+    CountMismatch { expected: usize, actual: usize },
+    /// Splat at `index` contains a non-finite position, `f16` scale/opacity, or `RG11B10F` color value.
+    NonFiniteSplat { index: usize },
+}
+
+impl std::fmt::Display for CausalSplatBinError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => f.write_str("causal splat binary stream is empty"),
+            Self::MisalignedLength(len) => {
+                write!(f, "causal splat payload length {len} is not a multiple of 48 bytes")
+            }
+            Self::UnalignedPointer => {
+                f.write_str("causal splat byte slice pointer is not 4-byte aligned")
+            }
+            Self::BadHeader => f.write_str("invalid or truncated FPCSPL48 header"),
+            Self::CountMismatch { expected, actual } => {
+                write!(f, "FPCSPL48 count mismatch: header={expected}, payload={actual}")
+            }
+            Self::NonFiniteSplat { index } => {
+                write!(f, "non-finite position, scale, opacity, albedo, or emissive in causal splat {index}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CausalSplatBinError {}
+
+#[inline]
+const fn f16_bits_are_finite(bits: u16) -> bool {
+    (bits & 0x7C00) != 0x7C00
+}
+
+#[inline]
+const fn rg11b10_is_finite(w: u32) -> bool {
+    (w & 0x7C0) != 0x7C0 && ((w >> 11) & 0x7C0) != 0x7C0 && ((w >> 22) & 0x3E0) != 0x3E0
+}
+
+#[inline]
+fn validate_causal_splat_finite(
+    splat: &RelightableCausalSplat48,
+    index: usize,
+) -> Result<(), CausalSplatBinError> {
+    if !splat.pos_xyz[0].is_finite()
+        || !splat.pos_xyz[1].is_finite()
+        || !splat.pos_xyz[2].is_finite()
+    {
+        return Err(CausalSplatBinError::NonFiniteSplat { index });
+    }
+    for word in splat.scale_opacity_fp16 {
+        let lo = (word & 0xFFFF) as u16;
+        let hi = ((word >> 16) & 0xFFFF) as u16;
+        if !f16_bits_are_finite(lo) || !f16_bits_are_finite(hi) {
+            return Err(CausalSplatBinError::NonFiniteSplat { index });
+        }
+    }
+    if !rg11b10_is_finite(splat.albedo_rg11b10_wet) || !rg11b10_is_finite(splat.emissive_rg11b10) {
+        return Err(CausalSplatBinError::NonFiniteSplat { index });
+    }
+    Ok(())
+}
+
 const _: () = assert!(std::mem::size_of::<RelightableCausalSplat48>() == 48);
 const _: () = assert!(std::mem::align_of::<RelightableCausalSplat48>() == 4);
+const _: () = assert!(std::mem::offset_of!(RelightableCausalSplat48, pos_xyz) == 0);
+const _: () = assert!(std::mem::offset_of!(RelightableCausalSplat48, rot_spz_u32) == 12);
+const _: () = assert!(std::mem::offset_of!(RelightableCausalSplat48, scale_opacity_fp16) == 16);
+const _: () = assert!(std::mem::offset_of!(RelightableCausalSplat48, albedo_rg11b10_wet) == 24);
+const _: () = assert!(std::mem::offset_of!(RelightableCausalSplat48, normal_oct_snorm16x2) == 28);
+const _: () = assert!(std::mem::offset_of!(RelightableCausalSplat48, pbr_u8x4) == 32);
+const _: () = assert!(std::mem::offset_of!(RelightableCausalSplat48, cluster_binding_idx) == 36);
+const _: () = assert!(std::mem::offset_of!(RelightableCausalSplat48, emissive_rg11b10) == 40);
+const _: () = assert!(std::mem::offset_of!(RelightableCausalSplat48, flags_lod) == 44);
 
 impl RelightableCausalSplat48 {
+    /// Zero-copy borrow of a raw `N * 48 B` little-endian slice as `&[RelightableCausalSplat48]`.
+    ///
+    /// Returns [`CausalSplatBinError::UnalignedPointer`] if `bytes` is not 4-byte aligned, and
+    /// rejects empty, misaligned-length, or non-finite (`pos_xyz`, `scale_opacity_fp16`,
+    /// `albedo_rg11b10_wet`, `emissive_rg11b10`) streams.
+    #[must_use = "handle potential alignment or non-finite validation errors"]
+    pub fn slice_from_raw_bytes(bytes: &[u8]) -> Result<&[Self], CausalSplatBinError> {
+        if bytes.is_empty() {
+            return Err(CausalSplatBinError::Empty);
+        }
+        if !bytes.len().is_multiple_of(std::mem::size_of::<Self>()) {
+            return Err(CausalSplatBinError::MisalignedLength(bytes.len()));
+        }
+        let splats = bytemuck::try_cast_slice::<u8, Self>(bytes)
+            .map_err(|_| CausalSplatBinError::UnalignedPointer)?;
+        for (index, splat) in splats.iter().enumerate() {
+            validate_causal_splat_finite(splat, index)?;
+        }
+        Ok(splats)
+    }
+
+    fn decode_raw_payload(payload: &[u8]) -> Result<Vec<Self>, CausalSplatBinError> {
+        match Self::slice_from_raw_bytes(payload) {
+            Ok(slice) => Ok(slice.to_vec()),
+            Err(CausalSplatBinError::UnalignedPointer) => {
+                let stride = std::mem::size_of::<Self>();
+                let mut out = Vec::with_capacity(payload.len() / stride);
+                for (index, chunk) in payload.chunks_exact(stride).enumerate() {
+                    let splat: Self = bytemuck::pod_read_unaligned(chunk);
+                    validate_causal_splat_finite(&splat, index)?;
+                    out.push(splat);
+                }
+                Ok(out)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Decode either a raw `N * 48 B` LE stream (matching `causal_splats48.bin` from
+    /// `raysgauss export-fp`) or a framed `FPCSPL48` stream (`magic + version=1 + count + payload`).
+    ///
+    /// Unaligned input slices are copied safely into an aligned `Vec` using `pod_read_unaligned`.
+    #[must_use = "handle potential header, alignment, or non-finite validation errors"]
+    pub fn from_bin_bytes(bytes: &[u8]) -> Result<Vec<Self>, CausalSplatBinError> {
+        if bytes.is_empty() {
+            return Err(CausalSplatBinError::Empty);
+        }
+        if bytes.len() >= CAUSAL_SPLAT48_BIN_MAGIC.len()
+            && &bytes[..CAUSAL_SPLAT48_BIN_MAGIC.len()] == CAUSAL_SPLAT48_BIN_MAGIC.as_slice()
+        {
+            if bytes.len() < CAUSAL_SPLAT48_BIN_HEADER_LEN {
+                return Err(CausalSplatBinError::BadHeader);
+            }
+            let version = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+            if version != CAUSAL_SPLAT48_BIN_VERSION {
+                return Err(CausalSplatBinError::BadHeader);
+            }
+            let expected =
+                u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+            let payload = &bytes[CAUSAL_SPLAT48_BIN_HEADER_LEN..];
+            let stride = std::mem::size_of::<Self>();
+            if !payload.len().is_multiple_of(stride) {
+                return Err(CausalSplatBinError::MisalignedLength(payload.len()));
+            }
+            let actual = payload.len() / stride;
+            if actual != expected {
+                return Err(CausalSplatBinError::CountMismatch { expected, actual });
+            }
+            return Self::decode_raw_payload(payload);
+        }
+        Self::decode_raw_payload(bytes)
+    }
+
+    /// Zero-copy view of `splats` as raw little-endian bytes (`N * 48 B`).
+    #[must_use]
+    pub fn to_raw_bytes(splats: &[Self]) -> &[u8] {
+        bytemuck::cast_slice(splats)
+    }
+
+    /// Encode `splats` with the 16-byte `FPCSPL48` framed header (`magic + version=1 + count`).
+    ///
+    /// # Panics
+    /// Panics if `splats.len() > u32::MAX as usize`.
+    #[must_use]
+    pub fn to_framed_bin_bytes(splats: &[Self]) -> Vec<u8> {
+        let raw = Self::to_raw_bytes(splats);
+        let count = u32::try_from(splats.len())
+            .expect("RelightableCausalSplat48 count exceeds u32 header capacity");
+        let mut out = Vec::with_capacity(CAUSAL_SPLAT48_BIN_HEADER_LEN + raw.len());
+        out.extend_from_slice(CAUSAL_SPLAT48_BIN_MAGIC);
+        out.extend_from_slice(&CAUSAL_SPLAT48_BIN_VERSION.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(raw);
+        out
+    }
+
     /// Construct a `48 B` [`RelightableCausalSplat48`].
     #[must_use]
     #[allow(clippy::too_many_arguments)]
