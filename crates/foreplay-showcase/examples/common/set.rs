@@ -5,6 +5,7 @@ use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_showcase::mesh::{Vertex, mat};
 use foreplay_showcase::play::DynDraw;
 pub use foreplay_showcase::play::things::Build;
+use rayon::prelude::*;
 
 pub const fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
@@ -56,22 +57,68 @@ pub fn colour(v: &Vertex) -> (Vec3, Stuff) {
 /// Flat strips of hair catch the light as round strands do, each a little
 /// darker or lighter and turned its own way: without that, a head of black hair
 /// under a lamp is one smooth patch that looks bare.
-fn strands(at: &[Vec3], n: &mut [Vec3], c: &mut [Vec3], tris: &[u32]) {
-    let mut goes_on = vec![false; at.len() / 2 + 1];
+pub(crate) fn strands(at: &[Vec3], n: &mut [Vec3], c: &mut [Vec3], tris: &[u32]) {
+    let pairs = at.len() / 2;
+    if pairs == 0 {
+        return;
+    }
+    let mut goes_on = vec![false; pairs + 1];
     tris.chunks_exact(6).for_each(|t| goes_on[t[0] as usize / 2 + 1] = true);
-    let (mut lean, mut tone) = (0.0, 1.0);
-    for i in 0..at.len() / 2 {
-        if !goes_on[i] {
-            let root = at[2 * i] * 9000.0;
-            lean = 1.1 * (noise(root) - 0.5);
-            tone = 0.45 + 1.0 * noise(root + Vec3::splat(31.0));
+    if pairs < 4096 {
+        let (mut lean, mut tone) = (0.0, 1.0);
+        for i in 0..pairs {
+            if !goes_on[i] {
+                let root = at[2 * i] * 9000.0;
+                lean = 1.1 * (noise(root) - 0.5);
+                tone = 0.45 + 1.0 * noise(root + Vec3::splat(31.0));
+            }
+            let side = (at[2 * i + 1] - at[2 * i]).normalize_or(Vec3::X);
+            for (k, s) in [(2 * i, -0.8), (2 * i + 1, 0.8)] {
+                n[k] = (n[k] + side * (s + lean)).normalize_or(n[k]);
+                c[k] *= tone;
+            }
         }
-        let side = (at[2 * i + 1] - at[2 * i]).normalize_or(Vec3::X);
-        for (k, s) in [(2 * i, -0.8), (2 * i + 1, 0.8)] {
-            n[k] = (n[k] + side * (s + lean)).normalize_or(n[k]);
-            c[k] *= tone;
+        return;
+    }
+    // Partition into contiguous strand-aligned chunks so parallel execution is bit-identical.
+    let target = (pairs / 32).max(512);
+    let mut cuts = vec![0usize];
+    let mut next_cut = target;
+    for i in 1..pairs {
+        if i >= next_cut && !goes_on[i] {
+            cuts.push(i);
+            next_cut = i + target;
         }
     }
+    cuts.push(pairs);
+
+    let mut n_rem = &mut n[..pairs * 2];
+    let mut c_rem = &mut c[..pairs * 2];
+    let mut slices: Vec<(usize, usize, &mut [Vec3], &mut [Vec3])> = Vec::with_capacity(cuts.len() - 1);
+    for w in cuts.windows(2) {
+        let len = (w[1] - w[0]) * 2;
+        let (ns, n_rest) = n_rem.split_at_mut(len);
+        let (cs, c_rest) = c_rem.split_at_mut(len);
+        n_rem = n_rest;
+        c_rem = c_rest;
+        slices.push((w[0], w[1], ns, cs));
+    }
+    slices.into_par_iter().for_each(|(p0, p1, n_sl, c_sl)| {
+        let (mut lean, mut tone) = (0.0, 1.0);
+        for i in p0..p1 {
+            if !goes_on[i] {
+                let root = at[2 * i] * 9000.0;
+                lean = 1.1 * (noise(root) - 0.5);
+                tone = 0.45 + 1.0 * noise(root + Vec3::splat(31.0));
+            }
+            let side = (at[2 * i + 1] - at[2 * i]).normalize_or(Vec3::X);
+            let local = (i - p0) * 2;
+            for (k, s) in [(local, -0.8), (local + 1, 0.8)] {
+                n_sl[k] = (n_sl[k] + side * (s + lean)).normalize_or(n_sl[k]);
+                c_sl[k] *= tone;
+            }
+        }
+    });
 }
 
 pub struct Set {
@@ -88,34 +135,95 @@ impl Set {
     pub fn person(&mut self, draws: &[DynDraw]) {
         for d in draws {
             let vs = &d.mesh.vertices;
-            let looks: Vec<(Vec3, Stuff)> = vs.iter().map(colour).collect();
-            let at: Vec<Vec3> = vs
-                .iter()
-                .map(|v| d.model.transform_point3(v.pos.into()))
-                .collect();
-            let mut n: Vec<Vec3> = vs
-                .iter()
-                .map(|v| {
-                    d.model
-                        .transform_vector3(v.normal.into())
-                        .normalize_or(Vec3::Y)
-                })
-                .collect();
-            let mut c: Vec<Vec3> = looks.iter().map(|l| l.0).collect();
-            if vs.first().is_some_and(|v| v.mat != mat::PERSON_SKIN && v.mat != mat::GLOSS_PAINT) {
-                strands(&at, &mut n, &mut c, &d.mesh.indices);
+            let indices = &d.mesh.indices;
+            if vs.is_empty() || indices.len() < 3 {
+                continue;
             }
-            self.scene.add(
-                &at,
-                &n,
-                &c,
-                d.mesh.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]),
-                |i| looks[i as usize].1,
-            );
+            let is_hair = vs.first().is_some_and(|v| v.mat != mat::PERSON_SKIN && v.mat != mat::GLOSS_PAINT);
+            let model = d.model;
+            if !is_hair && indices.len() < vs.len() {
+                // Skip transforming unused vertices (e.g. body skin hidden under clothes).
+                let mut used = vec![false; vs.len()];
+                for &idx in indices {
+                    used[idx as usize] = true;
+                }
+                let mut at = vec![Vec3::ZERO; vs.len()];
+                let mut n = vec![Vec3::Y; vs.len()];
+                let mut c = vec![Vec3::ZERO; vs.len()];
+                let mut stuffs = vec![Stuff::Skin; vs.len()];
+                if vs.len() > 2048 {
+                    at.par_iter_mut()
+                        .zip(n.par_iter_mut())
+                        .zip(c.par_iter_mut())
+                        .zip(stuffs.par_iter_mut())
+                        .enumerate()
+                        .for_each(|(i, (((a, no), co), st))| {
+                            if used[i] {
+                                let vtx = &vs[i];
+                                let (col, stuff) = colour(vtx);
+                                *a = model.transform_point3(vtx.pos.into());
+                                *no = model.transform_vector3(vtx.normal.into()).normalize_or(Vec3::Y);
+                                *co = col;
+                                *st = stuff;
+                            }
+                        });
+                } else {
+                    for i in 0..vs.len() {
+                        if used[i] {
+                            let vtx = &vs[i];
+                            let (col, stuff) = colour(vtx);
+                            at[i] = model.transform_point3(vtx.pos.into());
+                            n[i] = model.transform_vector3(vtx.normal.into()).normalize_or(Vec3::Y);
+                            c[i] = col;
+                            stuffs[i] = stuff;
+                        }
+                    }
+                }
+                self.scene.add_indexed_par(&at, &n, &c, indices, |i| stuffs[i as usize]);
+                continue;
+            }
+            let (at, mut n, mut c, stuffs): (Vec<Vec3>, Vec<Vec3>, Vec<Vec3>, Vec<Stuff>) = if vs.len() > 2048 {
+                let mut at = vec![Vec3::ZERO; vs.len()];
+                let mut n = vec![Vec3::Y; vs.len()];
+                let mut c = vec![Vec3::ZERO; vs.len()];
+                let mut stuffs = vec![Stuff::Skin; vs.len()];
+                at.par_iter_mut()
+                    .zip(n.par_iter_mut())
+                    .zip(c.par_iter_mut())
+                    .zip(stuffs.par_iter_mut())
+                    .enumerate()
+                    .for_each(|(i, (((a, no), co), st))| {
+                        let vtx = &vs[i];
+                        let (col, stuff) = colour(vtx);
+                        *a = model.transform_point3(vtx.pos.into());
+                        *no = model.transform_vector3(vtx.normal.into()).normalize_or(Vec3::Y);
+                        *co = col;
+                        *st = stuff;
+                    });
+                (at, n, c, stuffs)
+            } else {
+                let mut at = Vec::with_capacity(vs.len());
+                let mut n = Vec::with_capacity(vs.len());
+                let mut c = Vec::with_capacity(vs.len());
+                let mut stuffs = Vec::with_capacity(vs.len());
+                for vtx in vs {
+                    let (col, stuff) = colour(vtx);
+                    at.push(model.transform_point3(vtx.pos.into()));
+                    n.push(model.transform_vector3(vtx.normal.into()).normalize_or(Vec3::Y));
+                    c.push(col);
+                    stuffs.push(stuff);
+                }
+                (at, n, c, stuffs)
+            };
+            if is_hair {
+                strands(&at, &mut n, &mut c, indices);
+            }
+            self.scene.add_indexed_par(&at, &n, &c, indices, |i| stuffs[i as usize]);
         }
     }
 
     /// Slabs with open joints, each lying a little its own way.
+    #[allow(dead_code)]
     pub fn paving(&mut self, size: Vec3, c: Vec3, stuff: Stuff, [x, z]: [i32; 2]) {
         for i in -x..=x {
             for k in -z..=z {
@@ -145,6 +253,7 @@ impl Set {
     }
 
     /// Courses of stone across the view, facing back along `out`.
+    #[allow(dead_code)]
     pub fn wall(&mut self, at: Vec3, along: Vec3, long: f32, high: f32, c: Vec3) {
         let (dy, dx) = (0.26, 0.58);
         let out = along.cross(Vec3::Y);
