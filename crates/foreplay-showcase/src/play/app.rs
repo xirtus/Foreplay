@@ -292,13 +292,60 @@ struct Gpu<R = Renderer> {
 }
 
 #[cfg(not(target_os = "hermit"))]
-enum Opening<G> {
-    Ready(Box<(Renderer, G)>),
-    Worker(std::thread::JoinHandle<Result<(Renderer, G), String>>),
+type WindowDevice = (wgpu::Device, wgpu::Queue, wgpu::TextureFormat);
+
+/// Own both sides of the startup lifetime. On a failed adapter request or
+/// early quit, release the waiting cook and join it before returning to the
+/// host. Leaving it detached can keep an entire island and device resident.
+#[cfg(not(target_os = "hermit"))]
+struct WindowCook<T> {
+    device: Option<std::sync::mpsc::SyncSender<WindowDevice>>,
+    stopped: Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<T>>,
 }
 
 #[cfg(not(target_os = "hermit"))]
-type OpenGame<G> = Box<dyn FnOnce(wgpu::Device, wgpu::Queue) -> Result<Opening<G>, String>>;
+impl<T> WindowCook<T> {
+    fn start(
+        open: impl FnOnce(std::sync::mpsc::Receiver<WindowDevice>, &std::sync::atomic::AtomicBool) -> T + Send + 'static,
+    ) -> Result<Self, String>
+    where T: Send + 'static {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stopped.clone();
+        let worker = std::thread::Builder::new().name("island-start".into()).stack_size(16 << 20)
+            .spawn(move || open(rx, &flag)).map_err(|e| format!("game startup: {e}"))?;
+        Ok(Self { device: Some(tx), stopped, worker: Some(worker) })
+    }
+
+    fn is_finished(&self) -> bool {
+        self.worker.as_ref().is_none_or(|w| w.is_finished())
+    }
+
+    fn join(mut self) -> std::thread::Result<T> {
+        self.worker.take().expect("pending startup").join()
+    }
+}
+
+#[cfg(not(target_os = "hermit"))]
+impl<T> Drop for WindowCook<T> {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            self.stopped.store(true, std::sync::atomic::Ordering::Release);
+            drop(self.device.take());
+            let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(not(target_os = "hermit"))]
+enum Opening<G> {
+    Ready(Box<(Renderer, G)>),
+    Worker(WindowCook<Result<(Renderer, G), String>>),
+}
+
+#[cfg(not(target_os = "hermit"))]
+type OpenGame<G> = Box<dyn FnOnce(wgpu::Device, wgpu::Queue, wgpu::TextureFormat) -> Result<Opening<G>, String>>;
 
 #[cfg(not(target_os = "hermit"))]
 struct LiveApp<G: Game> {
@@ -324,6 +371,9 @@ impl<G: Game> LiveApp<G> {
     fn grab(&mut self, on: bool) {
         let Some(g) = &self.gpu else { return };
         if on {
+            // A background launch may finish after the user changed apps.
+            // Never lock a cursor outside the focused game or during a probe.
+            if self.probe || !g.window.has_focus() { return; }
             let ok = g.window.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| g.window.set_cursor_grab(CursorGrabMode::Confined)).is_ok();
             g.window.set_cursor_visible(!ok);
             self.grabbed = ok;
@@ -442,7 +492,7 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
             };
             surface.configure(&device, &config);
             let open = self.open.take().ok_or("the game was already opened")?;
-            let renderer = open(device, queue)?;
+            let renderer = open(device, queue, view_format)?;
             Ok(Gpu { window, surface, config, view_format, renderer })
         })();
         match built {
@@ -529,7 +579,7 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
                 Opening::Ready(pair) => Ok(*pair),
                 Opening::Worker(job) => job.join().unwrap_or_else(|_| Err("game startup worker failed".into())),
             };
-            let (mut renderer, mut game) = match result {
+            let (mut renderer, game) = match result {
                 Ok(pair) => pair,
                 Err(e) => {
                     self.error = Some(e);
@@ -545,7 +595,6 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
                 surface.configure(&renderer.device, &config);
             }
             renderer.live_ocean = true;
-            renderer.prepare_overlays(&mut game.overlays());
             self.game = Some(game);
             window.set_visible(true);
             self.gpu = Some(Gpu { window, surface, config, view_format, renderer });
@@ -591,8 +640,11 @@ pub fn run_window<G: Game + 'static>(_scene: Arc<Scene>, _game: G, _cfg: WindowC
 pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConfig) -> Result<(), String> {
     crate::gpu_skin::enable_from_env();
     let settings = cfg.graphics;
-    open_window(cfg, move |device, queue| {
+    let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
+    open_window(el, cfg, move |device, queue, _| {
         let renderer = Renderer::try_with_device(device, queue, &scene, settings)?;
+        let mut game = game;
+        renderer.prepare_overlays(&mut game.overlays());
         Ok(Opening::Ready(Box::new((renderer, game))))
     })
 }
@@ -602,25 +654,24 @@ pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConf
 #[cfg(not(target_os = "hermit"))]
 pub(crate) fn run_window_with<G: Game + Send + 'static>(
     cfg: WindowConfig,
-    open: impl FnOnce(std::sync::mpsc::Receiver<(wgpu::Device, wgpu::Queue)>) -> Result<(Renderer, G), String> + Send + 'static,
+    open: impl FnOnce(std::sync::mpsc::Receiver<WindowDevice>, &std::sync::atomic::AtomicBool) -> Result<(Renderer, G), String> + Send + 'static,
 ) -> Result<(), String> {
-    // Choose the same skinning mode before either startup path can run.
     crate::gpu_skin::enable_from_env();
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let worker = std::thread::Builder::new().name("island-start".into()).stack_size(16 << 20)
-        .spawn(move || open(rx)).map_err(|e| format!("game startup: {e}"))?;
-    open_window(cfg, move |device, queue| {
-        tx.send((device, queue)).map_err(|_| "game stopped during adapter selection")?;
-        Ok(Opening::Worker(worker))
+    let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
+    let mut job = WindowCook::start(open)?;
+    open_window(el, cfg, move |device, queue, view| {
+        job.device.take().expect("first surface").send((device, queue, view))
+            .map_err(|_| "game stopped during adapter selection")?;
+        Ok(Opening::Worker(job))
     })
 }
 
 #[cfg(not(target_os = "hermit"))]
 fn open_window<G: Game + 'static>(
+    el: EventLoop<()>,
     cfg: WindowConfig,
-    open: impl FnOnce(wgpu::Device, wgpu::Queue) -> Result<Opening<G>, String> + 'static,
+    open: impl FnOnce(wgpu::Device, wgpu::Queue, wgpu::TextureFormat) -> Result<Opening<G>, String> + 'static,
 ) -> Result<(), String> {
-    let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
     el.set_control_flow(ControlFlow::Poll);
     let dynres = DynRes::new(cfg.budget_ms.unwrap_or(16.7), cfg.min_scale, cfg.render_scale);
     let mut input = InputState::new();
@@ -951,6 +1002,19 @@ pub fn bench(renderer: &mut Renderer, game: &mut dyn Game, t0: f32, frames: u32,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "hermit"))]
+    #[test]
+    fn closing_during_adapter_selection_stops_and_joins_the_cook() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let job = WindowCook::start(move |device, stopped| {
+            assert!(device.recv().is_err());
+            tx.send(stopped.load(std::sync::atomic::Ordering::Acquire)).unwrap();
+        }).unwrap();
+        drop(job);
+        // try_recv also verifies that returning to the host waits for cleanup.
+        assert_eq!(rx.try_recv(), Ok(true));
+    }
 
     #[test]
     fn script_parses_and_sorts() {

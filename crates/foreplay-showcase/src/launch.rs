@@ -302,10 +302,10 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         let settings = panel.settings;
         let cfg = WindowConfig { graphics: panel.settings, graphics_file: crate::settings::settings_file(), width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
         let options = o.clone();
-        return run_window_with(cfg, move |device| {
+        return run_window_with(cfg, move |device, stopped| {
             let start = IslandStart::begin(&options, settings);
-            let pair = device.recv().map_err(|_| "window closed during setup")?;
-            start.finish(&options, Some(pair))
+            let (device, queue, view) = device.recv().map_err(|_| "window closed during setup")?;
+            start.finish(&options, Some(startup::SurfaceStart { device, queue, view, stopped }))
         });
     }
 

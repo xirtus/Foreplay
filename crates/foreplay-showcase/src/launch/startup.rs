@@ -2,13 +2,20 @@
 //! One startup schedule for windowed, embedded, and scripted island games.
 //! Overlap independent work. Do not present until all visible inputs are ready.
 
-use super::{IslandGame, LaunchOptions, PluginGate, Scene, island_game_with_hero};
+use super::{Game, IslandGame, LaunchOptions, PluginGate, Scene, island_game_with_hero};
 use crate::material_stream::Materials;
 use crate::play::{hero::StartupHero, world::IslandWorld};
 use crate::render::{IslandPipelines, Renderer};
 use crate::settings::GraphicsSettings;
 use std::sync::Arc;
 use std::time::Instant;
+
+pub(crate) struct SurfaceStart<'a> {
+    pub(super) device: wgpu::Device,
+    pub(super) queue: wgpu::Queue,
+    pub(super) view: wgpu::TextureFormat,
+    pub(super) stopped: &'a std::sync::atomic::AtomicBool,
+}
 
 pub(crate) struct IslandStart {
     pub(super) layout: crate::layout::Layout,
@@ -48,7 +55,7 @@ impl IslandStart {
     pub(crate) fn finish(
         self,
         o: &LaunchOptions,
-        surface_device: Option<(wgpu::Device, wgpu::Queue)>,
+        surface: Option<SurfaceStart<'_>>,
     ) -> Result<(Renderer, PluginGate<IslandGame>), String> {
         let Self {
             layout,
@@ -58,8 +65,20 @@ impl IslandStart {
             graphics,
             began,
         } = self;
-        let (device, queue) = match surface_device {
-            Some(pair) => pair,
+        let (view, stopped) = surface
+            .as_ref()
+            .map(|s| (Some(s.view), Some(s.stopped)))
+            .unwrap_or_default();
+        let active = || {
+            if stopped.is_some_and(|s| s.load(std::sync::atomic::Ordering::Acquire)) {
+                Err(String::from("window closed during startup"))
+            } else {
+                Ok(())
+            }
+        };
+        active()?;
+        let (device, queue) = match surface {
+            Some(s) => (s.device, s.queue),
             None => Renderer::offscreen_device()?,
         };
         let materials = Materials::for_layout(&layout, Some(materials));
@@ -67,7 +86,9 @@ impl IslandStart {
             let shaders = std::thread::Builder::new()
                 .name("island-pipelines".into())
                 .stack_size(8 << 20)
-                .spawn_scoped(s, || IslandPipelines::compile(&device, &queue, &layout))
+                .spawn_scoped(s, || {
+                    IslandPipelines::compile_for_view(&device, &queue, &layout, view)
+                })
                 .map_err(|e| format!("pipeline worker: {e}"))?;
             let assets = Scene::assets(&o.level, &layout);
             Ok::<_, String>((
@@ -75,6 +96,7 @@ impl IslandStart {
                 shaders.join().map_err(|_| "pipeline preparation failed")?,
             ))
         })?;
+        active()?;
         let mut scene = assets.with_layout(layout);
         crate::play::flora::extract(&mut scene);
         if let Some((at, radius)) = near {
@@ -90,6 +112,7 @@ impl IslandStart {
         let scene_ms = began.elapsed().as_secs_f64() * 1000.;
         let (game, (renderer, renderer_ms)) = std::thread::scope(|s| {
             let ground = &scene.layout;
+            let overlays = view.map(|_| (device.clone(), queue.clone()));
             let gpu = std::thread::Builder::new()
                 .name("island-upload".into())
                 .stack_size(8 << 20)
@@ -106,7 +129,11 @@ impl IslandStart {
                 })
                 .map_err(|e| format!("upload worker: {e}"))?;
             // Build gameplay and its colliders alongside the upload.
-            let game = island_game_with_hero(scene.clone(), o, hero);
+            let mut game = island_game_with_hero(scene.clone(), o, hero);
+            active()?;
+            if let Some((d, q)) = overlays {
+                Renderer::prepare_overlays_on(&d, &q, &mut game.overlays());
+            }
             Ok::<_, String>((game, gpu.join().map_err(|_| "island GPU upload failed")??))
         })?;
         let colliders = IslandWorld::new(&scene.layout).collider_counts();
