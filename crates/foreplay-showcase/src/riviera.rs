@@ -111,7 +111,7 @@ pub(crate) fn fresh(role: &str, own: &[(&str, f32)]) -> Ready {
         ((*k).into(), if switch { Value::Switch(*v > 0.5) } else { Value::Number(*v) })
     }));
     let grown = kind.grow(&Ask::new(&settings, r.seed + more)).unwrap_or_else(|e| panic!("{role}: {e}"));
-    let out = dress(&grown);
+    let out = dress(grown);
     crate::load_log::note(&format!("[riviera] {role}: {} triangles in {:?}", out.solid.triangle_count(), t.elapsed()));
     out
 }
@@ -235,17 +235,20 @@ pub fn place_with(solid: &mut Mesh, water: &mut Mesh, role: &str, own: &[(&str, 
     r.foot
 }
 
-fn dress(g: &Grown) -> Ready {
+fn dress(mut g: Grown) -> Ready {
     let mut out = Ready { foot: g.foot, ..Ready::default() };
-    let Some(native) = &g.native else { return out };
+    let Some(native) = g.native.take() else { return out };
+    // The level uses the native builder result. Release Bouquet's preview meshes before
+    // allocating the full-resolution light bake and take ownership of unshared models.
+    drop(g);
     if let Some(f) = native.downcast_ref::<Fountain>() {
         out.solid = solid(bake(&f.model, SHADE_REACH));
         pour(&mut out.water, f);
-    } else if let Some(m) = native.downcast_ref::<BuildingModel>() {
+    } else if native.is::<BuildingModel>() {
+        let mut up = Arc::unwrap_or_clone(native.downcast::<BuildingModel>().expect("building model"));
         // what hangs from its height 0 has no ground there to shade it
-        let hangs = m.bounds().is_some_and(|(lo, hi)| lo.y < -0.3 && hi.y < 0.5);
+        let hangs = up.bounds().is_some_and(|(lo, hi)| lo.y < -0.3 && hi.y < 0.5);
         let lift = if hangs { 8.0 } else { 0.0 };
-        let mut up = m.clone();
         up.pieces.iter_mut().for_each(|p| p.m[1][3] += lift);
         let mut b = bake_with(&up, Care { reach: 0.6, rays: 40, alike: false });
         b.points.iter_mut().for_each(|p| p.pos.y -= lift);
