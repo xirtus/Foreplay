@@ -40,11 +40,16 @@ def build(folder):
         f'<li>{escape(name.title())} <span>{"Passed" if name in data else "Unchecked or failed"}</span></li>'
         for name in report["requested"]
     )
+    write_gallery(folder, groups, checks, settings, rows=rows, frames=bench.get("frames", 0))
+
+
+def write_gallery(folder, groups, checks, settings, *, rows="", frames=0, receipt="native.json"):
     template = Path(__file__).with_name("realism_gallery.html").read_text()
     page = (template.replace("/*GLASS*/", Path(__file__).with_name("sexos-glass.css").read_text())
+            .replace('href="native.json"', f'href="{quote(receipt)}"')
             .replace("/*GROUPS*/", json.dumps(groups).replace("<", "\\u003c"))
             .replace("<!--ROWS-->", rows).replace("<!--CHECKS-->", checks)
-            .replace("<!--COUNT-->", str(int(bench.get("frames", 0))))
+            .replace("<!--COUNT-->", str(int(frames)))
             .replace("<!--SETTINGS-->", escape(settings)))
     (folder / "review.html").write_text(page)
 

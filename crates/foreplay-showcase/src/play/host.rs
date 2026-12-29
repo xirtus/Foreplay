@@ -105,23 +105,25 @@ impl HostSession {
         }
         let opts = match project {
             Some(p) => project_options(Path::new(&p), &rest)?.2,
-            None => LaunchOptions { play: true, ..Default::default() }.with_args(&rest),
+            None => LaunchOptions::default().with_args(&rest),
         };
         Self::with_options(opts)
     }
 
     /// Build from explicit options.
     pub fn with_options(opts: LaunchOptions) -> Result<Self, String> {
+        if !crate::launch::LEVELS.contains(&opts.level.as_str()) {
+            return Err(format!("unknown level {}", opts.level));
+        }
         if opts.level.starts_with("kotor-") {
             return Err(format!("{} runs in its own window, not inside another program", opts.level));
         }
         crate::load_log::begin();
         let scene = Arc::new(play_scene(&opts.level));
         crate::load_log::note("[start] level built");
-        let renderer = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
-        crate::load_log::note("[start] renderer ready");
         let panel = opts.live_panel()?;
-        super::wardrobe::choose(panel.settings.clothes);
+        let renderer = Renderer::new_with_graphics(&scene, panel.settings).map_err(|e| format!("renderer: {e:?}"))?;
+        crate::load_log::note("[start] renderer ready");
         let mut game = island_game(scene.clone(), &opts);
         crate::load_log::note("[start] game ready");
         // the host plays the sound: never open the machine's output device

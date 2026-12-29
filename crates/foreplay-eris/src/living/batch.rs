@@ -113,8 +113,8 @@ impl PersonFeelAos {
         last_t: f32,
         asleep: bool,
     ) -> Self {
-        let hunger = hunger.max(0.0).min(1.0);
-        let tired = tired.max(0.0).min(1.0);
+        let hunger = hunger.max(0.0).min(1.5);
+        let tired = tired.max(0.0).min(1.3);
         let lonely = lonely.max(0.0).min(1.0);
         let bored = bored.max(0.0).min(1.0);
         let fear = fear.max(0.0).min(1.0);
@@ -161,8 +161,8 @@ impl PersonFeelAos {
         } else {
             rates.tired_per_s
         };
-        self.hunger = (self.hunger + dt * h_rate).max(0.0).min(1.0);
-        self.tired = (self.tired + dt * t_rate).max(0.0).min(1.0);
+        self.hunger = (self.hunger + dt * h_rate).max(0.0).min(1.5);
+        self.tired = (self.tired + dt * t_rate).max(0.0).min(1.3);
         self.lonely = (self.lonely + dt * rates.lonely_per_s).max(0.0).min(1.0);
         self.bored = (self.bored + dt * rates.bored_per_s).max(0.0).min(1.0);
         if self.fear > 0.0 {
@@ -284,8 +284,8 @@ impl CitizenFeelSoa {
         last_t: f32,
         asleep: bool,
     ) {
-        let hu = hunger.max(0.0).min(1.0);
-        let ti = tired.max(0.0).min(1.0);
+        let hu = hunger.max(0.0).min(1.5);
+        let ti = tired.max(0.0).min(1.3);
         let lo = lonely.max(0.0).min(1.0);
         let bo = bored.max(0.0).min(1.0);
         let fe = fear.max(0.0).min(1.0);
@@ -439,8 +439,8 @@ impl CitizenFeelSoa {
                 let dt = (now_s - lt0).max(0.0);
                 let hr = if is_asleep { hu_sleep_rate } else { hu_rate };
                 let tr = if is_asleep { ti_sleep_rate } else { ti_rate };
-                let nh = (hu0 + dt * hr).max(0.0).min(1.0);
-                let nt = (ti0 + dt * tr).max(0.0).min(1.0);
+                let nh = (hu0 + dt * hr).max(0.0).min(1.5);
+                let nt = (ti0 + dt * tr).max(0.0).min(1.3);
                 let nl = (lo0 + dt * lo_rate).max(0.0).min(1.0);
                 let nb = (bo0 + dt * bo_rate).max(0.0).min(1.0);
                 let nf = (fe0 - dt * fe_rate).max(0.0).min(1.0);
@@ -523,8 +523,8 @@ fn step_tile64(
         let dt = (now_s - lt0).max(0.0);
         let hr = if is_asleep { hu_sleep_rate } else { hu_rate };
         let tr = if is_asleep { ti_sleep_rate } else { ti_rate };
-        let nh = (hu0 + dt * hr).max(0.0).min(1.0);
-        let nt = (ti0 + dt * tr).max(0.0).min(1.0);
+        let nh = (hu0 + dt * hr).max(0.0).min(1.5);
+        let nt = (ti0 + dt * tr).max(0.0).min(1.3);
         let nl = (lo0 + dt * lo_rate).max(0.0).min(1.0);
         let nb = (bo0 + dt * bo_rate).max(0.0).min(1.0);
         let nf = (fe0 - dt * fe_rate).max(0.0).min(1.0);
@@ -1329,6 +1329,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn hunger_and_tired_preserve_starvation_headroom_matching_world_feel() {
+        let rates = NeedRates::default();
+        let mut aos = vec![PersonFeelAos::new(1.25, 1.15, 0.2, 0.2, 0.0, 0.5, 0.0, false)];
+        let mut soa = CitizenFeelSoa::from_aos(&aos, rates);
+        assert!((aos[0].hunger - 1.25).abs() <= 1e-6);
+        assert!((aos[0].tired - 1.15).abs() <= 1e-6);
+        assert!((soa.hunger[0] - 1.25).abs() <= 1e-6);
+        assert!((soa.tired[0] - 1.15).abs() <= 1e-6);
+
+        let _ = sweep_feel_aos(&mut aos, 10.0 * HOUR as f32, &rates);
+        let _ = soa.sweep_feel_branchless(10.0 * HOUR as f32);
+        assert!((aos[0].hunger - 1.5).abs() <= 1e-6);
+        assert!((aos[0].tired - 1.3).abs() <= 1e-6);
+        assert!((soa.hunger[0] - 1.5).abs() <= 1e-6);
+        assert!((soa.tired[0] - 1.3).abs() <= 1e-6);
     }
 
     #[test]

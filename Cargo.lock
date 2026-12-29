@@ -2303,6 +2303,7 @@ dependencies = [
  "foreplay-gdext",
  "foreplay-gdscript",
  "foreplay-ir",
+ "foreplay-kit",
  "foreplay-net",
  "foreplay-persona",
  "foreplay-physics",

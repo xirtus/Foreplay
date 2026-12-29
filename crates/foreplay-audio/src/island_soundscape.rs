@@ -19,15 +19,20 @@
 //!   skateboard pop / land; the skateboard roll and grind is
 //!   [`SkateFoleySynth`].
 //! - Every world sound is placed relative to the listener with
-//!   [`AudioStreamPlayer3D`] attenuation, equal-power panning and air
+//!   inverse-distance attenuation, equal-power panning and air
 //!   absorption; the master bus is NaN-safe and soft-limited below 0 dBFS.
 
 use crate::band_voice::{BandStem, BandVoice, VOICE};
+use crate::crowd_murmur::{CrowdMoodHistogram, CrowdMurmurBed};
 use crate::fernbank_soundscape::{FernbankSoundscapeEngine, SoundscapeEnvState, SoundscapeEvent};
 use crate::physical_metasound::{ModalResonatorBank, SurfaceMaterialModalPreset};
 use crate::procedural_synth::SkateFoleySynth;
+use crate::spatial3d::AudioListener3D;
 use crate::train_voice::{TrainTelemetry, TrainVoice};
-use crate::spatial3d::{AttenuationModel, AudioListener3D, AudioStreamPlayer3D};
+use crate::voice_stream::{
+    DEFAULT_RING_FRAMES, PoppedVoiceFrame, StreamViseme, VoiceStreamConsumer, VoiceStreamProducer,
+    voice_stream_channel,
+};
 use bevy_math::Vec3;
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -200,14 +205,41 @@ pub(crate) struct Place {
 }
 
 pub(crate) fn place(listener: &AudioListener3D, pos: Vec3, unit: f32, max_d: f32) -> Place {
-    let mut e = AudioStreamPlayer3D::new();
-    e.position = pos;
-    e.unit_size = unit;
-    e.max_distance = max_d;
-    e.attenuation_model = AttenuationModel::InverseDistance;
-    let d = (pos - listener.position).length();
-    let g = if d > max_d { 0.0 } else { e.compute_distance_attenuation(d) * (1.0 - (d / max_d).powi(4)).max(0.0) };
-    let [l, r] = e.compute_equal_power_panning(listener);
+    if !pos.is_finite()
+        || !listener.position.is_finite()
+        || !unit.is_finite()
+        || !max_d.is_finite()
+        || max_d <= 0.0
+    {
+        return Place { l: 0.0, r: 0.0, air_hz: 18_000.0 };
+    }
+    let diff = pos - listener.position;
+    let d = diff.length();
+    if !d.is_finite() {
+        return Place { l: 0.0, r: 0.0, air_hz: 18_000.0 };
+    }
+    let g = if d > max_d {
+        0.0
+    } else {
+        let ref_dist = unit.max(0.001);
+        let max_dist = max_d.max(ref_dist + 0.001);
+        let atten = if d <= ref_dist {
+            1.0
+        } else if d >= max_dist {
+            0.0
+        } else {
+            let denom = ref_dist + (d - ref_dist);
+            if denom > 1e-6 { (ref_dist / denom).clamp(0.0, 1.0) } else { 1.0 }
+        };
+        atten * (1.0 - (d / max_d).powi(4)).max(0.0)
+    };
+    let [l, r] = if d <= 1e-6 {
+        [std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2]
+    } else {
+        let pan = (diff / d).dot(listener.right()).clamp(-1.0, 1.0);
+        let angle = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
+        [angle.cos(), angle.sin()]
+    };
     // equal power at centre is -3 dB: normalise so a centred sound keeps unit gain
     let k = std::f32::consts::SQRT_2 * g;
     Place { l: l * k, r: r * k, air_hz: (18_000.0 / (1.0 + d * 0.012)).max(900.0) }
@@ -273,6 +305,409 @@ struct Critter {
     bp: Svf,
 }
 
+/// [`AcousticPulse::source_kind`] tag for a recorded [`BandVoice`] emission.
+pub const PULSE_SOURCE_RECORDED: u8 = 0;
+/// [`AcousticPulse::source_kind`] tag for a streaming [`StreamVoiceSlot`] emission.
+pub const PULSE_SOURCE_STREAMING: u8 = 1;
+
+/// Acoustic emission pulse recorded during [`IslandSoundscape::render`] for each
+/// active voice (`28 B` exact POD, zero heap allocations).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AcousticPulse {
+    pub slot: u32,
+    pub pos: [f32; 3],
+    pub db_spl: f32,
+    pub effort_kind: u8,
+    pub source_kind: u8,
+    pub rms: f32,
+}
+
+const _: () = assert!(std::mem::size_of::<AcousticPulse>() == 28);
+
+#[inline]
+fn make_acoustic_pulse(
+    slot: u32,
+    pos: Vec3,
+    effort: VoiceEffort,
+    source_kind: u8,
+    rms: f32,
+) -> AcousticPulse {
+    let clean_rms = if rms.is_finite() { rms.max(0.0) } else { 0.0 };
+    let db_raw = effort.db_spl_1m() + 20.0 * (clean_rms / 0.15).max(1e-3).log10();
+    let db_spl = if db_raw.is_finite() {
+        db_raw.clamp(0.0, 110.0)
+    } else {
+        0.0
+    };
+    AcousticPulse {
+        slot,
+        pos: [pos.x, pos.y, pos.z],
+        db_spl,
+        effort_kind: effort.effort_kind(),
+        source_kind,
+        rms: clean_rms,
+    }
+}
+
+/// Computes pre-attenuation source RMS across `[start_s, start_s + n/sr)` from raw stems.
+fn stem_slice_rms(stems: &[BandStem], start_s: f64, n: usize, sr: f32) -> f32 {
+    if stems.is_empty() || n == 0 {
+        return 0.0;
+    }
+    let step = 1.0 / f64::from(sr);
+    let mut sum_sq = 0.0_f64;
+    for i in 0..n {
+        let t = start_s + (i as f64) * step;
+        if !(t >= 0.0) {
+            continue;
+        }
+        let mut s = 0.0_f32;
+        for stem in stems {
+            let x = t * f64::from(stem.rate);
+            if x >= 0.0 {
+                if let Some(&v) = stem.samples.get(x as usize) {
+                    s += v;
+                }
+            }
+        }
+        sum_sq += f64::from(s) * f64::from(s);
+    }
+    (sum_sq / (n as f64)).sqrt() as f32
+}
+
+struct RecordedVoice {
+    who: u32,
+    voice: BandVoice,
+    effort: VoiceEffort,
+    source: Arc<[BandStem]>,
+    source_told: f64,
+    source_played: f64,
+}
+
+/// Causal 4-tap Catmull-Rom cubic Hermite interpolation over `[p0, p1, p2, p3]`
+/// at fractional offset `t` in `[0.0, 1.0)` on interval `[p1, p2]`.
+#[inline]
+fn catmull_rom(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
+    let raw = p1
+        + 0.5
+            * t
+            * (p2 - p0
+                + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3
+                    + t * (3.0 * (p1 - p2) + p3 - p0)));
+    if raw.is_finite() {
+        raw.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// One pre-allocated 3D spatial streaming voice slot inside [`IslandSoundscape`].
+///
+/// Consumes `20 ms` SPSC frames across arbitrary host render block sizes with
+/// zero dropped samples, zero heap allocations, 4-tap Catmull-Rom resampling,
+/// and sample-locked viseme tracking.
+#[derive(Debug)]
+struct StreamVoiceSlot {
+    producer: Option<VoiceStreamProducer>,
+    consumer: VoiceStreamConsumer,
+    active: bool,
+    pos: Vec3,
+    effort: VoiceEffort,
+    gains: [f32; 2],
+    gains_initialized: bool,
+    air: Svf,
+    cur_frame: PoppedVoiceFrame,
+    cursor: usize,
+    phase: f64,
+    /// Last 3 source samples carried seamlessly across `20 ms` frame boundaries
+    /// for causal 4-tap Catmull-Rom interpolation.
+    hist: [f32; 3],
+    viseme_cursor: usize,
+    latest_viseme: Option<(u64, StreamViseme)>,
+}
+
+impl StreamVoiceSlot {
+    fn new(ring_frames: usize) -> Self {
+        let (producer, consumer) = voice_stream_channel(ring_frames);
+        Self {
+            producer: Some(producer),
+            consumer,
+            active: false,
+            pos: Vec3::ZERO,
+            effort: VoiceEffort::Conversational,
+            gains: [0.0; 2],
+            gains_initialized: false,
+            air: Svf::default(),
+            cur_frame: PoppedVoiceFrame::default(),
+            cursor: 0,
+            phase: 0.0,
+            hist: [0.0; 3],
+            viseme_cursor: 0,
+            latest_viseme: None,
+        }
+    }
+
+    fn reset_playback(&mut self) {
+        self.cur_frame.len = 0;
+        self.cur_frame.viseme_len = 0;
+        self.cursor = 0;
+        self.phase = 0.0;
+        self.hist = [0.0; 3];
+        self.viseme_cursor = 0;
+        self.latest_viseme = None;
+        self.air = Svf::default();
+    }
+
+    #[inline]
+    fn push_hist(hist: &mut [f32; 3], samples: &[f32]) {
+        let n = samples.len();
+        if n >= 3 {
+            *hist = [samples[n - 3], samples[n - 2], samples[n - 1]];
+        } else if n == 2 {
+            *hist = [hist[2], samples[0], samples[1]];
+        } else if n == 1 {
+            *hist = [hist[1], hist[2], samples[0]];
+        }
+    }
+
+    fn load_next_frame(&mut self) -> bool {
+        while self.consumer.pop_live_frame(&mut self.cur_frame) {
+            self.cursor = 0;
+            self.viseme_cursor = 0;
+            if self.cur_frame.len > 0 {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn render(&mut self, listener: &AudioListener3D, sr: f32, out: &mut [[f32; 2]]) -> f32 {
+        if !self.active || out.is_empty() {
+            return 0.0;
+        }
+        let cur_epoch = self.consumer.epoch();
+        if self.cur_frame.len > 0 && self.cur_frame.epoch != cur_epoch {
+            self.reset_playback();
+        }
+
+        let pl = place(
+            listener,
+            self.pos,
+            self.effort.ref_distance_m(),
+            self.effort.max_distance_m(),
+        );
+        let now = [pl.l, pl.r];
+        let was = if self.gains_initialized {
+            self.gains
+        } else {
+            self.gains_initialized = true;
+            now
+        };
+        let culled = was == [0.0, 0.0] && now == [0.0, 0.0];
+        let stationary = was == now;
+        let (g, svf_k, a1) = if culled {
+            self.air = Svf::default();
+            (0.0, 0.0, 0.0)
+        } else {
+            Svf::coeffs(pl.air_hz, 0.7, sr)
+        };
+
+        let n_len = out.len();
+        let inv_n = 1.0 / (n_len as f32);
+        let mut idx = 0usize;
+        let mut sum_sq = 0.0_f32;
+        let mut rendered_samples = 0usize;
+
+        while idx < n_len {
+            // Ensure we have an active frame with remaining samples.
+            if self.cur_frame.len == 0
+                || self.cursor >= self.cur_frame.len
+                || self.phase >= self.cur_frame.len as f64
+            {
+                if self.cur_frame.len > 0 {
+                    let old_len = self.cur_frame.len;
+                    Self::push_hist(&mut self.hist, &self.cur_frame.samples[..old_len]);
+                    if self.phase >= old_len as f64 {
+                        self.phase -= old_len as f64;
+                    } else {
+                        self.phase = 0.0;
+                    }
+                }
+                if !self.load_next_frame() {
+                    self.cur_frame.len = 0;
+                    self.cur_frame.viseme_len = 0;
+                    self.cursor = 0;
+                    self.phase = 0.0;
+                    self.hist = [0.0; 3];
+                    self.viseme_cursor = 0;
+                    self.latest_viseme = None;
+                    if !culled {
+                        // Drain remaining air filter state smoothly with silence.
+                        if stationary {
+                            let gl = now[0];
+                            let gr = now[1];
+                            for o in &mut out[idx..] {
+                                let (s, _, _) = self.air.run_coeffs(0.0, g, svf_k, a1);
+                                o[0] += s * gl;
+                                o[1] += s * gr;
+                            }
+                        } else {
+                            for (off, o) in out[idx..].iter_mut().enumerate() {
+                                let u = ((idx + off + 1) as f32) * inv_n;
+                                let (s, _, _) = self.air.run_coeffs(0.0, g, svf_k, a1);
+                                o[0] += s * (was[0] + (now[0] - was[0]) * u);
+                                o[1] += s * (was[1] + (now[1] - was[1]) * u);
+                            }
+                        }
+                    }
+                    break;
+                }
+                // Advance past short frames if fractional phase carried past frame length.
+                while self.phase >= self.cur_frame.len as f64 {
+                    while self.viseme_cursor < self.cur_frame.viseme_len {
+                        self.latest_viseme = Some((
+                            self.cur_frame.epoch,
+                            self.cur_frame.visemes[self.viseme_cursor],
+                        ));
+                        self.viseme_cursor += 1;
+                    }
+                    let old_len = self.cur_frame.len;
+                    Self::push_hist(&mut self.hist, &self.cur_frame.samples[..old_len]);
+                    self.phase -= old_len as f64;
+                    if !self.load_next_frame() {
+                        self.cur_frame.len = 0;
+                        self.cur_frame.viseme_len = 0;
+                        self.cursor = 0;
+                        self.phase = 0.0;
+                        self.hist = [0.0; 3];
+                        self.viseme_cursor = 0;
+                        self.latest_viseme = None;
+                        break;
+                    }
+                }
+                if self.cur_frame.len == 0 {
+                    continue;
+                }
+            }
+
+            let frame_sr = if self.cur_frame.sample_rate > 0 {
+                f64::from(self.cur_frame.sample_rate)
+            } else {
+                f64::from(sr)
+            };
+            let is_unity_rate =
+                (frame_sr - f64::from(sr)).abs() < 0.5 && self.phase.fract() == 0.0;
+
+            if is_unity_rate {
+                let start = self.phase as usize;
+                self.cursor = start;
+                let avail = self.cur_frame.len - start;
+                let chunk = (n_len - idx).min(avail);
+                let end_cursor = start + chunk;
+
+                while self.viseme_cursor < self.cur_frame.viseme_len
+                    && usize::from(self.cur_frame.visemes[self.viseme_cursor].offset_samples)
+                        < end_cursor
+                {
+                    self.latest_viseme = Some((
+                        self.cur_frame.epoch,
+                        self.cur_frame.visemes[self.viseme_cursor],
+                    ));
+                    self.viseme_cursor += 1;
+                }
+
+                if !culled {
+                    let src = &self.cur_frame.samples[start..end_cursor];
+                    let dst = &mut out[idx..idx + chunk];
+                    if stationary {
+                        let gl = now[0];
+                        let gr = now[1];
+                        for (o, &raw) in dst.iter_mut().zip(src) {
+                            sum_sq += raw * raw;
+                            let (s, _, _) = self.air.run_coeffs(raw, g, svf_k, a1);
+                            o[0] += s * gl;
+                            o[1] += s * gr;
+                        }
+                    } else {
+                        for (off, (o, &raw)) in dst.iter_mut().zip(src).enumerate() {
+                            sum_sq += raw * raw;
+                            let u = ((idx + off + 1) as f32) * inv_n;
+                            let (s, _, _) = self.air.run_coeffs(raw, g, svf_k, a1);
+                            o[0] += s * (was[0] + (now[0] - was[0]) * u);
+                            o[1] += s * (was[1] + (now[1] - was[1]) * u);
+                        }
+                    }
+                    rendered_samples += chunk;
+                } else {
+                    for &raw in &self.cur_frame.samples[start..end_cursor] {
+                        sum_sq += raw * raw;
+                    }
+                    rendered_samples += chunk;
+                }
+
+                self.cursor = end_cursor;
+                self.phase = end_cursor as f64;
+                idx += chunk;
+            } else {
+                let step = frame_sr / f64::from(sr);
+                let frame_len = self.cur_frame.len;
+                let frame_len_f = frame_len as f64;
+                let h0 = self.hist[0];
+                let h1 = self.hist[1];
+                let h2 = self.hist[2];
+                let samples = &self.cur_frame.samples[..frame_len];
+                while idx < n_len && self.phase < frame_len_f {
+                    let i = self.phase as usize;
+                    let frac = (self.phase - i as f64) as f32;
+                    let (p0, p1, p2) = match i {
+                        0 => (h0, h1, h2),
+                        1 => (h1, h2, samples[0]),
+                        2 => (h2, samples[0], samples[1]),
+                        _ => (samples[i - 3], samples[i - 2], samples[i - 1]),
+                    };
+                    let p3 = samples[i];
+                    let raw = catmull_rom(p0, p1, p2, p3, frac);
+
+                    self.phase += step;
+                    while self.viseme_cursor < self.cur_frame.viseme_len
+                        && f64::from(self.cur_frame.visemes[self.viseme_cursor].offset_samples)
+                            < self.phase
+                    {
+                        self.latest_viseme = Some((
+                            self.cur_frame.epoch,
+                            self.cur_frame.visemes[self.viseme_cursor],
+                        ));
+                        self.viseme_cursor += 1;
+                    }
+
+                    sum_sq += raw * raw;
+                    rendered_samples += 1;
+                    if !culled {
+                        let (s, _, _) = self.air.run_coeffs(raw, g, svf_k, a1);
+                        if stationary {
+                            out[idx][0] += s * now[0];
+                            out[idx][1] += s * now[1];
+                        } else {
+                            let u = ((idx + 1) as f32) * inv_n;
+                            out[idx][0] += s * (was[0] + (now[0] - was[0]) * u);
+                            out[idx][1] += s * (was[1] + (now[1] - was[1]) * u);
+                        }
+                    }
+                    idx += 1;
+                }
+                self.cursor = (self.phase as usize).min(frame_len);
+            }
+        }
+
+        self.gains = now;
+        if rendered_samples > 0 {
+            (sum_sq / rendered_samples as f32).sqrt()
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Procedural island audio mixer (stereo, any sample rate).
 pub struct IslandSoundscape {
     sr: f32,
@@ -289,7 +724,15 @@ pub struct IslandSoundscape {
     train: Option<TrainVoice>,
     band: Option<BandVoice>,
     /// People who talk or sing, by the number the game gave them.
-    voices: Vec<(u32, BandVoice)>,
+    voices: Vec<RecordedVoice>,
+    /// Pre-allocated SPSC spatial streaming voice slots (`MAX_ACTIVE_VOICES`).
+    stream_voices: Box<[StreamVoiceSlot]>,
+    /// Unified 10,000-person acoustic crowd murmur bed (1 single DSP slot).
+    murmur: CrowdMurmurBed,
+    /// Zero-alloc fixed pool of per-block voice [`AcousticPulse`] emissions.
+    pulses: [AcousticPulse; MAX_ACTIVE_VOICES],
+    pulse_len: usize,
+    voice_scratch: Vec<[f32; 2]>,
     rng: Rng,
     bed_l: Vec<f32>,
     bed_r: Vec<f32>,
@@ -337,6 +780,40 @@ impl VoiceEffort {
             Self::Sung => [2.5, 80.0],
         }
     }
+
+    /// Near reference distance (m) inside which the voice keeps full gain.
+    #[must_use]
+    pub const fn ref_distance_m(self) -> f32 {
+        self.range_m()[0]
+    }
+
+    /// Maximum audible reach (m) beyond which the voice is culled.
+    #[must_use]
+    pub const fn max_distance_m(self) -> f32 {
+        self.range_m()[1]
+    }
+
+    /// Reference sound-pressure level (dB SPL) at 1 meter from the mouth.
+    #[must_use]
+    pub const fn db_spl_1m(self) -> f32 {
+        match self {
+            Self::Whisper => 40.0,
+            Self::Conversational => 62.0,
+            Self::Sung => 78.0,
+            Self::Shouting => 88.0,
+        }
+    }
+
+    /// Compact numeric tag for [`AcousticPulse::effort_kind`].
+    #[must_use]
+    pub const fn effort_kind(self) -> u8 {
+        match self {
+            Self::Whisper => 0,
+            Self::Conversational => 1,
+            Self::Shouting => 2,
+            Self::Sung => 3,
+        }
+    }
 }
 
 impl IslandSoundscape {
@@ -361,6 +838,14 @@ impl IslandSoundscape {
             train: None,
             band: None,
             voices: Vec::new(),
+            stream_voices: (0..MAX_ACTIVE_VOICES)
+                .map(|_| StreamVoiceSlot::new(DEFAULT_RING_FRAMES))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+            murmur: CrowdMurmurBed::new(sr),
+            pulses: [AcousticPulse::default(); MAX_ACTIVE_VOICES],
+            pulse_len: 0,
+            voice_scratch: Vec::with_capacity(1024),
             rng: Rng(0x9e37_79b9_7f4a_7c15),
             bed_l: Vec::new(),
             bed_r: Vec::new(),
@@ -472,74 +957,213 @@ impl IslandSoundscape {
         t: f32,
         effort: VoiceEffort,
     ) {
+        if !mouth.is_finite() {
+            self.hush(who);
+            return;
+        }
         let range = effort.range_m();
         let dist = mouth.distance(self.listener.position);
-        if let Some((_, v)) = self
+        if let Some(rv) = self
             .voices
             .iter_mut()
-            .find(|(w, v)| *w == who && v.plays(line) && !v.is_leaving())
+            .find(|rv| rv.who == who && rv.voice.plays(line) && !rv.voice.is_leaving())
         {
             if dist >= range[1] {
-                v.leave();
+                rv.voice.leave();
                 return;
             }
-            v.set_range(range);
-            v.tell(line, &[mouth], t);
+            rv.effort = effort;
+            rv.voice.set_range(range);
+            rv.voice.tell(line, &[mouth], t);
+            rv.source_told = f64::from(t);
             return;
         }
         if dist >= range[1] {
             self.hush(who);
             return;
         }
+        let recorded_budget = MAX_ACTIVE_VOICES.saturating_sub(self.active_stream_voices());
+        if recorded_budget == 0 {
+            return;
+        }
         let mut active = 0usize;
         let mut farthest: Option<(usize, f32)> = None;
         let mut reuse_leaving: Option<usize> = None;
-        for (idx, (w, v)) in self.voices.iter().enumerate() {
-            if v.is_leaving() {
-                if *w == who && v.plays(line) && reuse_leaving.is_none() {
+        for (idx, rv) in self.voices.iter().enumerate() {
+            if rv.voice.is_leaving() {
+                if rv.who == who && rv.voice.plays(line) && reuse_leaving.is_none() {
                     reuse_leaving = Some(idx);
                 }
                 continue;
             }
             active += 1;
-            let d = v.pos().distance(self.listener.position);
+            let d = rv.voice.pos().distance(self.listener.position);
             if farthest.is_none_or(|(_, fd)| d > fd) {
                 farthest = Some((idx, d));
             }
         }
-        if active >= MAX_ACTIVE_VOICES {
+        if active >= recorded_budget {
             match farthest {
-                Some((idx, fd)) if dist < fd => self.voices[idx].1.leave(),
+                Some((idx, fd)) if dist < fd => self.voices[idx].voice.leave(),
                 _ => return,
             }
         }
         self.hush(who);
         if let Some(idx) = reuse_leaving {
-            let v = &mut self.voices[idx].1;
-            v.set_range(range);
-            v.tell(line, &[mouth], t);
+            let rv = &mut self.voices[idx];
+            rv.effort = effort;
+            rv.voice.set_range(range);
+            rv.voice.tell(line, &[mouth], t);
+            rv.source_told = f64::from(t);
             return;
         }
         let mut v = BandVoice::alone(line, t).with_range(range);
         v.tell(line, &[mouth], t);
-        self.voices.push((who, v));
+        self.voices.push(RecordedVoice {
+            who,
+            voice: v,
+            effort,
+            source: Arc::clone(line),
+            source_told: f64::from(t),
+            source_played: f64::from(t),
+        });
     }
 
     /// `who` stops in the middle of what they say.
     pub fn hush(&mut self, who: u32) {
-        self.voices.iter_mut().filter(|(w, _)| *w == who).for_each(|(_, v)| v.leave());
+        self.voices
+            .iter_mut()
+            .filter(|rv| rv.who == who)
+            .for_each(|rv| rv.voice.leave());
     }
 
-    /// How many people are heard talking now (including voices fading out).
+    /// Takes exclusive ownership of the SPSC [`VoiceStreamProducer`] for `slot`
+    /// (`0..MAX_ACTIVE_VOICES`). Subsequent calls for the same slot return `None`.
+    pub fn take_stream_producer(&mut self, slot: usize) -> Option<VoiceStreamProducer> {
+        self.stream_voices
+            .get_mut(slot)
+            .and_then(|s| s.producer.take())
+    }
+
+    /// Number of currently active 3D spatial streaming voice slots.
+    #[must_use]
+    pub fn active_stream_voices(&self) -> usize {
+        self.stream_voices.iter().filter(|s| s.active).count()
+    }
+
+    /// Number of currently active recorded voices (excluding ones fading out).
+    #[must_use]
+    pub fn active_recorded_voices(&self) -> usize {
+        self.voices.iter().filter(|rv| !rv.voice.is_leaving()).count()
+    }
+
+    /// Activates or updates a 3D spatial streaming voice on `slot` at `pos` with `effort`.
+    ///
+    /// Ignores non-finite positions and enforces the combined [`MAX_ACTIVE_VOICES`]
+    /// cap across recorded and streaming voices by fading out the farthest active
+    /// recorded voice(s) when necessary.
+    pub fn set_stream_voice(&mut self, slot: usize, pos: Vec3, effort: VoiceEffort) {
+        if !pos.is_finite() || slot >= self.stream_voices.len() {
+            return;
+        }
+        let was_active = self.stream_voices[slot].active;
+        if !was_active {
+            let active_stream = self.active_stream_voices();
+            let active_recorded = self.active_recorded_voices();
+            let excess = (active_stream + active_recorded + 1).saturating_sub(MAX_ACTIVE_VOICES);
+            let lp = self.listener.position;
+            for _ in 0..excess {
+                if let Some((idx, _)) = self
+                    .voices
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, rv)| !rv.voice.is_leaving())
+                    .map(|(i, rv)| (i, rv.voice.pos().distance(lp)))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                {
+                    self.voices[idx].voice.leave();
+                } else {
+                    break;
+                }
+            }
+        }
+        let s = &mut self.stream_voices[slot];
+        if !was_active {
+            s.gains_initialized = false;
+        }
+        s.active = true;
+        s.pos = pos;
+        s.effort = effort;
+    }
+
+    /// Deactivates a 3D spatial streaming voice slot, barges in to stop any active
+    /// producer immediately, and clears all residual playback/filter state.
+    pub fn clear_stream_voice(&mut self, slot: usize) {
+        if let Some(s) = self.stream_voices.get_mut(slot) {
+            s.consumer.barge_in();
+            s.active = false;
+            s.gains = [0.0; 2];
+            s.gains_initialized = false;
+            s.reset_playback();
+        }
+    }
+
+    /// Wait-free atomic barge-in for streaming voice `slot`: immediately drops
+    /// any buffered residual samples, clears `latest_viseme`, and increments the
+    /// channel epoch so stale in-flight frames are discarded.
+    pub fn barge_in_stream(&mut self, slot: usize) -> Option<u64> {
+        let s = self.stream_voices.get_mut(slot)?;
+        let new_epoch = s.consumer.barge_in();
+        s.reset_playback();
+        Some(new_epoch)
+    }
+
+    /// Returns the most recent sample-locked `(epoch, StreamViseme)` leaving
+    /// streaming voice `slot` (`None` once the utterance finishes draining).
+    #[must_use]
+    pub fn latest_stream_viseme(&self, slot: usize) -> Option<(u64, StreamViseme)> {
+        self.stream_voices.get(slot).and_then(|s| s.latest_viseme)
+    }
+
+    /// Consumes and returns the most recent sample-locked `(epoch, StreamViseme)`
+    /// leaving streaming voice `slot`, preventing polling loops from re-feeding
+    /// stale visemes across ticks.
+    pub fn take_stream_viseme(&mut self, slot: usize) -> Option<(u64, StreamViseme)> {
+        self.stream_voices
+            .get_mut(slot)
+            .and_then(|s| s.latest_viseme.take())
+    }
+
+    /// Zero-allocation slice of [`AcousticPulse`] events emitted by audible
+    /// recorded and streaming voices during the most recent [`Self::render`] call.
+    #[must_use]
+    pub fn acoustic_pulses(&self) -> &[AcousticPulse] {
+        &self.pulses[..self.pulse_len]
+    }
+
+    /// Updates the unified 10,000-person [`CrowdMurmurBed`] histogram mixed into
+    /// [`Self::render`] as a single stereo bed slot.
+    pub fn set_crowd_murmur(&mut self, hist: CrowdMoodHistogram) {
+        self.murmur.set_histogram(hist);
+    }
+
+    /// Alias for [`Self::render`], matching block-oriented audio mixer APIs.
+    #[inline]
+    pub fn render_block(&mut self, out: &mut [[f32; 2]]) {
+        self.render(out);
+    }
+
+    /// How many people are heard talking now (recorded voices including ones
+    /// fading out, plus active streaming voices).
     #[must_use]
     pub fn voices(&self) -> usize {
-        self.voices.len()
+        self.voices.len() + self.active_stream_voices()
     }
 
-    /// How many voices are actively speaking (excluding ones fading out).
+    /// How many voices are actively speaking (recorded non-leaving + active streaming).
     #[cfg(test)]
     pub(crate) fn active_voices(&self) -> usize {
-        self.voices.iter().filter(|(_, v)| !v.is_leaving()).count()
+        self.active_recorded_voices() + self.active_stream_voices()
     }
 
     /// Start a one-shot.
@@ -657,11 +1281,53 @@ impl IslandSoundscape {
             v.stale += 1;
         }
         self.band = self.band.take().filter(|v| v.stale < blocks_quarter_s || !v.silent());
-        for (_, v) in &mut self.voices {
-            v.render(&listener, sr, out);
-            v.stale += 1;
+        self.pulse_len = 0;
+        self.murmur.render_stereo(out);
+        if !self.voices.is_empty() {
+            self.voice_scratch.resize(n, [0.0; 2]);
+            let block_dt = (n as f64) / f64::from(sr);
+            for rv in &mut self.voices {
+                self.voice_scratch.fill([0.0; 2]);
+                rv.voice.render(&listener, sr, &mut self.voice_scratch);
+                rv.voice.stale += 1;
+                for (o, &s) in out.iter_mut().zip(&self.voice_scratch) {
+                    o[0] += s[0];
+                    o[1] += s[1];
+                }
+                if (rv.source_told - rv.source_played).abs() > 0.15 {
+                    rv.source_played = rv.source_told;
+                }
+                if !rv.voice.is_leaving() {
+                    let src_rms = stem_slice_rms(&rv.source, rv.source_played, n, sr);
+                    if src_rms > 1e-4 && self.pulse_len < MAX_ACTIVE_VOICES {
+                        self.pulses[self.pulse_len] = make_acoustic_pulse(
+                            rv.who,
+                            rv.voice.pos(),
+                            rv.effort,
+                            PULSE_SOURCE_RECORDED,
+                            src_rms,
+                        );
+                        self.pulse_len += 1;
+                    }
+                }
+                rv.source_played += block_dt;
+                rv.source_told += block_dt;
+            }
+            self.voices.retain(|rv| !rv.voice.gone());
         }
-        self.voices.retain(|(_, v)| !v.gone());
+        for (slot_idx, s) in self.stream_voices.iter_mut().enumerate() {
+            let rms = s.render(&listener, sr, out);
+            if rms > 1e-4 && self.pulse_len < MAX_ACTIVE_VOICES {
+                self.pulses[self.pulse_len] = make_acoustic_pulse(
+                    slot_idx as u32,
+                    s.pos,
+                    s.effort,
+                    PULSE_SOURCE_STREAMING,
+                    rms,
+                );
+                self.pulse_len += 1;
+            }
+        }
         // skateboard
         if let Some(p) = self.skate_pos {
             self.skate_buf.resize(n, [0.0; 2]);
@@ -1162,5 +1828,62 @@ mod tests {
         let day = energy(IslandAmbience { daylight: 1.0, ..quiet });
         let night = energy(IslandAmbience { daylight: 0.0, ..quiet });
         assert!(day > 1e-3 && night > 1e-3, "wildlife audible: day {day} night {night}");
+    }
+
+    #[test]
+    fn place_matches_audio_stream_player_3d_and_guards_non_finite() {
+        use crate::spatial3d::{AttenuationModel, AudioStreamPlayer3D};
+
+        let listener = AudioListener3D {
+            position: Vec3::new(2.0, 1.5, -3.0),
+            forward: Vec3::new(0.6, 0.0, -0.8).normalize(),
+            up: Vec3::Y,
+            velocity: Vec3::ZERO,
+        };
+        let test_points = [
+            listener.position,
+            listener.position + Vec3::new(0.5, 0.0, 0.0),
+            listener.position + Vec3::new(-4.0, 1.0, -6.0),
+            listener.position + Vec3::new(15.0, -2.0, 10.0),
+            listener.position + Vec3::new(0.0, 0.0, -44.9),
+            listener.position + Vec3::new(0.0, 0.0, -46.0),
+        ];
+
+        for pos in test_points {
+            let unit = 1.5;
+            let max_d = 45.0;
+            let got = place(&listener, pos, unit, max_d);
+
+            let mut e = AudioStreamPlayer3D::new();
+            e.position = pos;
+            e.unit_size = unit;
+            e.max_distance = max_d;
+            e.attenuation_model = AttenuationModel::InverseDistance;
+            let d = (pos - listener.position).length();
+            let g = if d > max_d {
+                0.0
+            } else {
+                e.compute_distance_attenuation(d) * (1.0 - (d / max_d).powi(4)).max(0.0)
+            };
+            let [l, r] = e.compute_equal_power_panning(&listener);
+            let k = std::f32::consts::SQRT_2 * g;
+            let exp_air = (18_000.0 / (1.0 + d * 0.012)).max(900.0);
+
+            assert!((got.l - l * k).abs() < 1e-6, "pos={pos:?} l mismatch");
+            assert!((got.r - r * k).abs() < 1e-6, "pos={pos:?} r mismatch");
+            assert!((got.air_hz - exp_air).abs() < 1e-4, "pos={pos:?} air mismatch");
+        }
+
+        // Non-finite positions and overflow distances must return finite silence.
+        for bad in [
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(0.0, f32::INFINITY, 0.0),
+            Vec3::new(f32::MAX, f32::MAX, f32::MAX),
+        ] {
+            let p = place(&listener, bad, 1.5, 45.0);
+            assert_eq!(p.l, 0.0);
+            assert_eq!(p.r, 0.0);
+            assert!(p.air_hz.is_finite());
+        }
     }
 }

@@ -18,6 +18,7 @@ mod rockforge_tools;
 pub mod rpc;
 pub mod super_persona_mcp;
 pub mod super_persona_osc;
+pub mod template;
 pub mod terrain_cave_authoring;
 mod terrain_recipe_tools;
 

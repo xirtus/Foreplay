@@ -40,6 +40,21 @@ pub(super) fn errors(c: &nc::GpuClusterBounds) -> [f32; 2] {
     [f32::from_bits(c.errors_and_draw[0]), f32::from_bits(c.errors_and_draw[1])]
 }
 
+#[cfg(any(target_os = "macos", test))]
+const LARGE_SCENE: usize = 10_000_000;
+
+#[cfg(any(target_os = "macos", test))]
+fn prefer_forward(triangles: usize, bytes: u64) -> bool {
+    triangles >= LARGE_SCENE && bytes <= (16_u64 << 30)
+}
+
+#[cfg(target_os = "macos")]
+fn physical_memory() -> Option<u64> {
+    let out = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "hw.memsize"]).output().ok()?;
+    std::str::from_utf8(&out.stdout).ok()?.trim().parse().ok()
+}
+
 impl Cooked {
     /// From the file if there is one for this mesh, else made now and kept.
     pub fn of(m: &Mesh) -> Option<Self> {
@@ -60,6 +75,18 @@ impl Cooked {
         }
         if path.as_deref().is_some_and(Path::exists) {
             crate::load_log::note("[visbuf] the kept clusters could not be read");
+        }
+        // A full island's weld table alone can exceed a gigabyte. On
+        // smaller unified-memory Macs draw the original mesh directly when
+        // there is no cached DAG. Never override an explicit renderer choice.
+        #[cfg(target_os = "macos")]
+        if m.triangle_count() >= LARGE_SCENE && std::env::var_os("FP_VISBUF").is_none()
+            && !std::env::args().any(|a| a == "--visbuf")
+            && let Some(bytes) = physical_memory()
+            && prefer_forward(m.triangle_count(), bytes)
+        {
+            crate::load_log::note("[visbuf] large uncached scene on limited unified memory, using full-resolution forward geometry");
+            return None;
         }
         let c = Self::fresh(m, &cfg)?;
         if let Some(Err(e)) = path.map(|p| file::write(&p, NAME, &c.to_bytes())) {
@@ -232,6 +259,13 @@ pub(super) fn weld(m: &Mesh) -> (Vec<u64>, Vec<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_cold_scene_memory_budget() {
+        assert!(prefer_forward(17_139_813, 16 << 30));
+        assert!(!prefer_forward(17_139_813, 24 << 30));
+        assert!(!prefer_forward(100_000, 16 << 30));
+    }
 
     /// A hilly sheet of split quads.
     fn sheet() -> Mesh {

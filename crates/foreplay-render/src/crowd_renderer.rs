@@ -113,30 +113,88 @@ impl Default for CrowdRendererConfig {
     }
 }
 
-/// Packed `64`-byte GPU skinned vertex matching [`CrowdSkinnedVertex`] byte-for-byte.
+/// Silicon-native `32`-byte (`-50%` vs `64 B`) GPU skinned vertex — 2 vertices per 64 B
+/// cache line with hardware-decoded `Float16x4` normal, sRGB-encoded `Unorm8x4` albedo+mat,
+/// `Uint8x4` bone indices (`bone_count <= 255`), and `Unorm8x4` normalized skin weights.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct CrowdSkinnedVertexGpu {
     pub position: [f32; 3],
-    pub normal: [f32; 3],
-    pub color: [f32; 3],
-    pub material_kind: u32,
-    pub joints: [u16; 4],
-    pub weights: [f32; 4],
+    pub normal_f16: [u16; 4],
+    pub color_mat: [u8; 4],
+    pub joints: [u8; 4],
+    pub weights: [u8; 4],
 }
 
-const _: () = assert!(size_of::<CrowdSkinnedVertexGpu>() == 64);
+const _: () = assert!(size_of::<CrowdSkinnedVertexGpu>() == 32);
+
+#[inline]
+fn linear_to_srgb_u8(c: f32) -> u8 {
+    let x = c.clamp(0.0, 1.0);
+    let s = if x <= 0.003_130_8 {
+        x * 12.92
+    } else {
+        1.055 * x.powf(1.0 / 2.4) - 0.055
+    };
+    (s.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+#[inline]
+fn quantize_weights_unorm8(w: [f32; 4]) -> [u8; 4] {
+    let mut sum_f = 0.0_f32;
+    let mut clean = [0.0_f32; 4];
+    for k in 0..4 {
+        if w[k].is_finite() && w[k] > 0.0 {
+            clean[k] = w[k];
+            sum_f += w[k];
+        }
+    }
+    if sum_f <= 1e-8 {
+        return [255, 0, 0, 0];
+    }
+    let inv = 255.0 / sum_f;
+    let mut out = [0u8; 4];
+    let mut total = 0i32;
+    let mut max_k = 0usize;
+    let mut max_w = -1.0_f32;
+    for k in 0..4 {
+        if clean[k] > max_w {
+            max_w = clean[k];
+            max_k = k;
+        }
+        let q = (clean[k] * inv).round().clamp(0.0, 255.0) as u8;
+        out[k] = q;
+        total += i32::from(q);
+    }
+    let adjusted = (i32::from(out[max_k]) + (255 - total)).clamp(0, 255) as u8;
+    out[max_k] = adjusted;
+    out
+}
 
 impl From<&CrowdSkinnedVertex> for CrowdSkinnedVertexGpu {
     #[inline]
     fn from(v: &CrowdSkinnedVertex) -> Self {
         Self {
             position: v.position,
-            normal: v.normal,
-            color: v.color,
-            material_kind: v.material_kind.min(3),
-            joints: v.joints,
-            weights: v.weights,
+            normal_f16: [
+                crate::crowd_impostor::f32_to_f16_bits(v.normal[0]),
+                crate::crowd_impostor::f32_to_f16_bits(v.normal[1]),
+                crate::crowd_impostor::f32_to_f16_bits(v.normal[2]),
+                0,
+            ],
+            color_mat: [
+                linear_to_srgb_u8(v.color[0]),
+                linear_to_srgb_u8(v.color[1]),
+                linear_to_srgb_u8(v.color[2]),
+                v.material_kind.min(3) as u8,
+            ],
+            joints: [
+                v.joints[0].min(255) as u8,
+                v.joints[1].min(255) as u8,
+                v.joints[2].min(255) as u8,
+                v.joints[3].min(255) as u8,
+            ],
+            weights: quantize_weights_unorm8(v.weights),
         }
     }
 }
@@ -534,6 +592,12 @@ impl CrowdRenderer {
         }
         if pose_atlas.bone_count == 0 || pose_atlas.matrices.is_empty() {
             return Err("CrowdRenderer::new requires a non-empty CrowdPoseAtlas".to_string());
+        }
+        if pose_atlas.bone_count > 255 {
+            return Err(format!(
+                "CrowdRenderer::new supports bone_count <= 255 for 32B Uint8x4 vertices (got {})",
+                pose_atlas.bone_count
+            ));
         }
 
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -1100,7 +1164,7 @@ impl CrowdRenderer {
             let data = CrowdBucketUniformGpu {
                 base_offset: (b * max_people) as u32,
                 bucket_id: b as u32,
-                pad0: 0,
+                pad0: (b % CROWD_3D_TIERS) as u32,
                 pad1: 0,
             };
             queue.write_buffer(&ub, 0, bytemuck::bytes_of(&data));
@@ -1137,27 +1201,22 @@ impl CrowdRenderer {
                 wgpu::VertexAttribute {
                     offset: 12,
                     shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x3,
+                    format: wgpu::VertexFormat::Float16x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 20,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Unorm8x4,
                 },
                 wgpu::VertexAttribute {
                     offset: 24,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x3,
-                },
-                wgpu::VertexAttribute {
-                    offset: 36,
                     shader_location: 3,
-                    format: wgpu::VertexFormat::Uint32,
+                    format: wgpu::VertexFormat::Uint8x4,
                 },
                 wgpu::VertexAttribute {
-                    offset: 40,
+                    offset: 28,
                     shader_location: 4,
-                    format: wgpu::VertexFormat::Uint16x4,
-                },
-                wgpu::VertexAttribute {
-                    offset: 48,
-                    shader_location: 5,
-                    format: wgpu::VertexFormat::Float32x4,
+                    format: wgpu::VertexFormat::Unorm8x4,
                 },
             ],
         };
@@ -1318,7 +1377,7 @@ impl CrowdRenderer {
                 let data = CrowdBucketUniformGpu {
                     base_offset: (b * next_cap) as u32,
                     bucket_id: b as u32,
-                    pad0: 0,
+                    pad0: (b % CROWD_3D_TIERS) as u32,
                     pad1: 0,
                 };
                 queue.write_buffer(ub, 0, bytemuck::bytes_of(&data));
@@ -2625,12 +2684,59 @@ struct CrowdBucketUniform {
 
 struct SkinnedVertexIn {
     @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) color: vec3<f32>,
-    @location(3) mat_kind: u32,
-    @location(4) joints: vec4<u32>,
-    @location(5) weights: vec4<f32>,
+    @location(1) normal_f16: vec4<f32>,
+    @location(2) color_mat: vec4<f32>,
+    @location(3) joints: vec4<u32>,
+    @location(4) weights: vec4<f32>,
 };
+
+fn srgb_to_linear_channel(c: f32) -> f32 {
+    if (c <= 0.04045) {
+        return c * (1.0 / 12.92);
+    }
+    return pow((c + 0.055) * (1.0 / 1.055), 2.4);
+}
+
+fn srgb_to_linear_rgb(srgb: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        srgb_to_linear_channel(srgb.x),
+        srgb_to_linear_channel(srgb.y),
+        srgb_to_linear_channel(srgb.z),
+    );
+}
+
+fn skin_bone_single(
+    pos: vec3<f32>,
+    nrm: vec3<f32>,
+    b_idx: u32,
+    base0: u32,
+    base1: u32,
+    ft: f32,
+    single_tap: bool,
+) -> mat2x3<f32> {
+    let m0 = b_pose_bones[base0 + b_idx];
+    var r0 = m0.row0;
+    var r1 = m0.row1;
+    var r2 = m0.row2;
+    if (!single_tap) {
+        let m1 = b_pose_bones[base1 + b_idx];
+        r0 = mix(r0, m1.row0, ft);
+        r1 = mix(r1, m1.row1, ft);
+        r2 = mix(r2, m1.row2, ft);
+    }
+    return mat2x3<f32>(
+        vec3<f32>(
+            dot(r0.xyz, pos) + r0.w,
+            dot(r1.xyz, pos) + r1.w,
+            dot(r2.xyz, pos) + r2.w,
+        ),
+        vec3<f32>(
+            dot(r0.xyz, nrm),
+            dot(r1.xyz, nrm),
+            dot(r2.xyz, nrm),
+        ),
+    );
+}
 
 struct SkinnedVertexOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -2682,48 +2788,56 @@ fn vs_skinned_3d(
     let hair_gb = unpack2x16float(inst.tints_packed.z);
     let cloth_rg = unpack2x16float(inst.tints_packed.w);
 
+    let in_normal = in.normal_f16.xyz;
+    let in_mat_kind = min(u32(round(in.color_mat.a * 255.0)), 3u);
+    let in_color = srgb_to_linear_rgb(in.color_mat.rgb);
+
     let bone_count = max(u_frame.pose_params.x, 1u);
     let cycles = max(u_frame.pose_params.y, 1u);
     let fpc = max(u_frame.pose_params.z, 1u);
     let cycle = cycle_raw % cycles;
     let phase_scaled = fract(gait_phase) * f32(fpc);
-    let f0 = u32(floor(phase_scaled)) % fpc;
+    // M5: CrowdLod2 (26..52 m, tier pad0 == 2) snaps to nearest atlas frame, halving bone reads.
+    let is_coarse_tier = u_bucket.pad0 >= 2u;
+    let ft_raw = fract(phase_scaled);
+    let single_tap = is_coarse_tier || (ft_raw < 0.004) || (ft_raw > 0.996);
+    let f0 = select(
+        u32(floor(phase_scaled)) % fpc,
+        u32(floor(phase_scaled + 0.5)) % fpc,
+        single_tap,
+    );
     let f1 = (f0 + 1u) % fpc;
-    let ft = fract(phase_scaled);
     let base0 = (cycle * fpc + f0) * bone_count;
     let base1 = (cycle * fpc + f1) * bone_count;
     let max_bone = bone_count - 1u;
 
-    var pos_acc = vec3<f32>(0.0);
-    var nrm_acc = vec3<f32>(0.0);
+    var pos_acc: vec3<f32>;
+    var nrm_acc: vec3<f32>;
 
-    let j_arr = array<u32, 4>(in.joints.x, in.joints.y, in.joints.z, in.joints.w);
-    let w_arr = array<f32, 4>(in.weights.x, in.weights.y, in.weights.z, in.weights.w);
-
-    for (var k = 0u; k < 4u; k = k + 1u) {
-        let w = w_arr[k];
-        if (w <= 0.0) {
-            continue;
+    // M5: Unrolled rigid 1-bone fast path (covers ~70-80% of HeroLod0 tris: skull hair + eyes).
+    if (in.weights.x >= 0.996) {
+        let res = skin_bone_single(in.position, in_normal, min(in.joints.x, max_bone), base0, base1, ft_raw, single_tap);
+        pos_acc = res[0];
+        nrm_acc = res[1];
+    } else {
+        let r0 = skin_bone_single(in.position, in_normal, min(in.joints.x, max_bone), base0, base1, ft_raw, single_tap);
+        pos_acc = r0[0] * in.weights.x;
+        nrm_acc = r0[1] * in.weights.x;
+        if (in.weights.y > 0.0) {
+            let r1 = skin_bone_single(in.position, in_normal, min(in.joints.y, max_bone), base0, base1, ft_raw, single_tap);
+            pos_acc += r1[0] * in.weights.y;
+            nrm_acc += r1[1] * in.weights.y;
         }
-        let b_idx = min(j_arr[k], max_bone);
-        let m0 = b_pose_bones[base0 + b_idx];
-        let m1 = b_pose_bones[base1 + b_idx];
-        let r0 = mix(m0.row0, m1.row0, ft);
-        let r1 = mix(m0.row1, m1.row1, ft);
-        let r2 = mix(m0.row2, m1.row2, ft);
-
-        let p = vec3<f32>(
-            dot(r0.xyz, in.position) + r0.w,
-            dot(r1.xyz, in.position) + r1.w,
-            dot(r2.xyz, in.position) + r2.w,
-        );
-        let n = vec3<f32>(
-            dot(r0.xyz, in.normal),
-            dot(r1.xyz, in.normal),
-            dot(r2.xyz, in.normal),
-        );
-        pos_acc += p * w;
-        nrm_acc += n * w;
+        if (in.weights.z > 0.0) {
+            let r2 = skin_bone_single(in.position, in_normal, min(in.joints.z, max_bone), base0, base1, ft_raw, single_tap);
+            pos_acc += r2[0] * in.weights.z;
+            nrm_acc += r2[1] * in.weights.z;
+        }
+        if (in.weights.w > 0.0) {
+            let r3 = skin_bone_single(in.position, in_normal, min(in.joints.w, max_bone), base0, base1, ft_raw, single_tap);
+            pos_acc += r3[0] * in.weights.w;
+            nrm_acc += r3[1] * in.weights.w;
+        }
     }
 
     let height_scale = max(hw.x, 0.25);
@@ -2739,15 +2853,15 @@ fn vs_skinned_3d(
         nrm_acc.z / width_scale,
     );
     let n_len = length(scaled_nrm_raw);
-    let local_n = select(in.normal, scaled_nrm_raw / n_len, n_len > 1e-5);
+    let local_n = select(in_normal, scaled_nrm_raw / n_len, n_len > 1e-5);
 
     let yaw = inst.world_pos_yaw.w;
     let world_pos = rotate_y_3d(scaled_pos, yaw) + inst.world_pos_yaw.xyz;
     let world_n = rotate_y_3d(local_n, yaw);
 
     let tinted = tint_crowd_albedo_3d(
-        in.color,
-        in.mat_kind,
+        in_color,
+        in_mat_kind,
         vec3<f32>(skin_rg.x, skin_rg.y, skin_b_hair_r.x),
         vec3<f32>(skin_b_hair_r.y, hair_gb.x, hair_gb.y),
         vec3<f32>(cloth_rg.x, cloth_rg.y, fold_cloth_b.y),
@@ -2758,7 +2872,7 @@ fn vs_skinned_3d(
     out.world_pos = world_pos;
     out.world_n = world_n;
     out.albedo = tinted;
-    out.mat_kind = in.mat_kind;
+    out.mat_kind = in_mat_kind;
     out.fade_params = vec4<f32>(fade_t, fade_mode, fold_cloth_b.x, 0.0);
     return out;
 }
