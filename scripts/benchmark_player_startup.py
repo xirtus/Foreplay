@@ -27,6 +27,8 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 # Clear developer switches which change scene density, settings, cache paths
 # and renderer selection. The manifest is the only source of game settings.
+OVERRIDES = {"GRASS_OFF", "GC_OFF", "GRASS_STATS", "FALLS_DRY", "FALLS_NO_SPRAY",
+             "FALLS_DROPLETS", "POST_NO_NEAR", "POST_NO_AO", "PLAY_PROFILE", "FOREPLAY_INSTINCT"}
 SCENE = re.compile(r"^\[scene\] opaque (\d+) tris, glass (\d+) tris, roads (\d+) tris, (\d+) instanced sets \((\d+) tris\)")
 MILESTONES = {
     "[scene] layout ": "layout", "[scene] all parts ": "parts",
@@ -189,11 +191,11 @@ def series(args, out, player, base):
     playback = out / "play.json"
     playback.write_text(json.dumps(script))
     env = {key: value for key, value in os.environ.items()
-           if not key.startswith("FP_") and key != "GRASS_OFF"}
-    env["FP_CACHE_DIR"] = str(cache)
+           if not key.startswith("FP_") and key not in OVERRIDES}
+    env.update(FP_CACHE_DIR=str(cache), FP_SETTINGS=str(out / "settings.json"))
     endpoint = "present" if args.window else "first_capture"
     if args.window:
-        env.update(FP_STARTUP_PROBE="1", FP_SETTINGS=str(out / "settings.json"))
+        env["FP_STARTUP_PROBE"] = "1"
     report = {"schema": "foreplay.startup/1", "endpoint": endpoint, "passed": False, "runs": {},
               "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
               "script_sha256": hashlib.sha256(playback.read_bytes()).hexdigest(),

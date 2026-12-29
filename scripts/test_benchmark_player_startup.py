@@ -78,6 +78,9 @@ class StartupChecks(unittest.TestCase):
 
             def fake_launch(cmd, env, log):
                 build, cache = cmd[0].name, Path(env["FP_CACHE_DIR"])
+                self.assertFalse(set(env) & bench.OVERRIDES)
+                self.assertNotIn("FP_NEAR", env)
+                self.assertEqual(Path(env["FP_SETTINGS"]).parent, cache.parent)
                 calls.append((build, cache))
                 (cache / "derived").write_bytes(b"cooked")
                 text = "[scene] opaque 123 tris, glass 4 tris, roads 5 tris, 12 instanced sets (10000 tris)\n"
@@ -86,7 +89,8 @@ class StartupChecks(unittest.TestCase):
 
             args = Namespace(output=root / "pair", reference_player=root / "a", player=root / "b",
                              project=root, warm=2, window=True, baseline=None)
-            with patch.object(bench, "timed_run", fake_launch):
+            overrides = {key: "1" for key in (*bench.OVERRIDES, "FP_NEAR", "FP_SETTINGS")}
+            with patch.dict(bench.os.environ, overrides), patch.object(bench, "timed_run", fake_launch):
                 bench.benchmark(args)
             self.assertEqual("".join(k for k, _ in calls), "abbaab")
             self.assertEqual(len(set(calls)), 2)
