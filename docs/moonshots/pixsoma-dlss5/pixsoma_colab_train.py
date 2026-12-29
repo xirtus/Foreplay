@@ -1490,22 +1490,60 @@ def _eval_b8_teacher_hook_py(sample_frame: Dict[str, Any]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Pure-Python Reference PixSoma-Tiny (zero-dep smoke & mathematical verifier)
 # ---------------------------------------------------------------------------
-def _extract_features_py(frame: Dict[str, Any], prev_feat: Optional[List[List[List[float]]]]) -> List[List[List[float]]]:
-    """Build 24ch streaming feature map: 16ch G-buffer (log1p HDR) + 8ch prev_feat."""
+def _extract_features_py(
+    frame: Dict[str, Any],
+    prev_feat: Optional[List[List[List[float]]]],
+    wgsl_v2: bool = False,
+) -> List[List[List[float]]]:
+    """Build 24ch streaming feature map: 16ch G-buffer + 8ch prev_feat.
+
+    When `frame["gbuf_layout"] == "wgsl_fused_v2"`, channels are already pre-encoded
+    in exact `WGSL_PIXSOMA_V2_FUSED_TINY::stem_eval_pixel` order:
+      [0..3]=log1p(raw_rgb), [3..6]=normal.xyz, [6]=clamp(depth*0.01,0,1), [7]=rough,
+      [8..11]=albedo.xyz, [11..13]=clamp(mot_xy*0.0625,-1,1), [13]=log1p(luma),
+      [14]=is_sky, [15]=mat_flag.
+    Never apply `log1p(clamp(min=0))` onto `normal.xyz` in channels 3..6 or double-log1p 0..3.
+    """
     gbuf = frame["gbuf"]
+    raw_hdr = frame.get("raw_hdr")
+    pre_encoded_wgsl = frame.get("gbuf_layout") == "wgsl_fused_v2"
     h, w = len(gbuf), len(gbuf[0])
     feats = [[[0.0] * INPUT_CHANNELS for _ in range(w)] for _ in range(h)]
     for y in range(h):
         gr = gbuf[y]
+        rr = raw_hdr[y] if raw_hdr is not None else None
         fr = feats[y]
         pr = prev_feat[y] if prev_feat is not None else None
         for x in range(w):
             src = gr[x]
             dst = fr[x]
-            for c in range(6):
-                dst[c] = math.log1p(src[c]) if src[c] > 0.0 else 0.0
-            for c in range(6, 16):
-                dst[c] = src[c]
+            if pre_encoded_wgsl:
+                for c in range(16):
+                    dst[c] = src[c]
+            elif wgsl_v2 and rr is not None:
+                rx, ry, rz = max(0.0, rr[x][0]), max(0.0, rr[x][1]), max(0.0, rr[x][2])
+                luma = max(0.0, 0.2126 * rx + 0.7152 * ry + 0.0722 * rz)
+                dst[0] = math.log1p(rx)
+                dst[1] = math.log1p(ry)
+                dst[2] = math.log1p(rz)
+                dst[3] = src[9]
+                dst[4] = src[10]
+                dst[5] = src[11]
+                dst[6] = max(0.0, min(1.0, src[12]))
+                dst[7] = max(0.0, min(1.0, src[13]))
+                dst[8] = src[6]
+                dst[9] = src[7]
+                dst[10] = src[8]
+                dst[11] = 0.0
+                dst[12] = 0.0
+                dst[13] = math.log1p(luma)
+                dst[14] = 0.0
+                dst[15] = src[15]
+            else:
+                for c in range(6):
+                    dst[c] = math.log1p(src[c]) if src[c] > 0.0 else 0.0
+                for c in range(6, 16):
+                    dst[c] = src[c]
             if pr is not None:
                 dst[16:24] = pr[x]
     return feats
@@ -1704,7 +1742,7 @@ class PyPixSomaV2FusedTiny:
     def _encode_hidden(
         self, frame: Dict[str, Any], prev_feat: Optional[List[List[List[float]]]], lam: float = 1.0
     ) -> Tuple[List[List[List[float]]], List[List[List[float]]]]:
-        feats = _extract_features_py(frame, prev_feat)
+        feats = _extract_features_py(frame, prev_feat, wgsl_v2=True)
         h, w = len(feats), len(feats[0])
         ch = self.c_hid
         lam_u = max(0.0, min(1.0, float(lam)))
@@ -1944,7 +1982,7 @@ class PyPixSomaTiny:
     def _encode_hidden(
         self, frame: Dict[str, Any], prev_feat: Optional[List[List[List[float]]]], lam: float = 1.0
     ) -> Tuple[List[List[List[float]]], List[List[List[float]]]]:
-        feats = _extract_features_py(frame, prev_feat)
+        feats = _extract_features_py(frame, prev_feat, wgsl_v2=False)
         h, w = len(feats), len(feats[0])
         ch = self.c_hid
         tanh = math.tanh
@@ -2607,12 +2645,33 @@ if HAS_TORCH:
         return low.clamp(-clamp_delta, clamp_delta) * lock_w
 
     def _frame_to_tensors(
-        frame: Dict[str, Any], device: Any
+        frame: Dict[str, Any], device: Any, arch: str = "full"
     ) -> Tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", Optional["torch.Tensor"], Optional["torch.Tensor"]]:
         g_t = torch.tensor(frame["gbuf"], dtype=torch.float32, device=device).permute(2, 0, 1).unsqueeze(0)
-        g_t[:, 0:6] = torch.log1p(g_t[:, 0:6].clamp(min=0.0))
         r_t = torch.tensor(frame["raw_hdr"], dtype=torch.float32, device=device).permute(2, 0, 1).unsqueeze(0)
         t_t = torch.tensor(frame["target_hdr"], dtype=torch.float32, device=device).permute(2, 0, 1).unsqueeze(0)
+        pre_encoded_wgsl = frame.get("gbuf_layout") == "wgsl_fused_v2"
+        if pre_encoded_wgsl:
+            # Already in exact WGSL_PIXSOMA_V2_FUSED_TINY::stem_eval_pixel 16-ch layout:
+            # [0..3]=log1p(raw_rgb), [3..6]=normal.xyz, [6]=depth*0.01, [7]=rough,
+            # [8..11]=albedo.xyz, [11..13]=mot*0.0625, [13]=log1p(luma), [14]=is_sky, [15]=mat_flag.
+            pass
+        elif arch == "fused-tiny":
+            # Remap legacy synthetic G-buffer into exact 16-ch WGSL_PIXSOMA_V2_FUSED_TINY layout
+            # without clobbering signed normal.xyz in channels 3..6.
+            raw_c = r_t.clamp(min=0.0, max=F16_MAX_FINITE)
+            luma = (0.2126 * raw_c[:, 0:1] + 0.7152 * raw_c[:, 1:2] + 0.0722 * raw_c[:, 2:3]).clamp(min=0.0)
+            wgsl_g = torch.zeros_like(g_t)
+            wgsl_g[:, 0:3] = torch.log1p(raw_c)
+            wgsl_g[:, 3:6] = g_t[:, 9:12]
+            wgsl_g[:, 6:7] = g_t[:, 12:13].clamp(0.0, 1.0)
+            wgsl_g[:, 7:8] = g_t[:, 13:14].clamp(0.0, 1.0)
+            wgsl_g[:, 8:11] = g_t[:, 6:9]
+            wgsl_g[:, 13:14] = torch.log1p(luma)
+            wgsl_g[:, 15:16] = g_t[:, 15:16]
+            g_t = wgsl_g
+        else:
+            g_t[:, 0:6] = torch.log1p(g_t[:, 0:6].clamp(min=0.0))
         tm = None
         if frame.get("text_mask") is not None:
             tm = torch.tensor(frame["text_mask"], dtype=torch.float32, device=device).unsqueeze(0).unsqueeze(0)
@@ -2680,11 +2739,16 @@ if HAS_TORCH:
         batch_size: int = 1,
         teacher_frames: Optional[List["torch.Tensor"]] = None,
         teacher_weight: float = 0.25,
+        arch: str = "full",
     ) -> float:
         model.to(device)
         model.train()
         opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
         sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, epochs))
+        # Never run FP16 AMP on tiny 1,368-param fused-tiny (prevents gradient underflow on T4);
+        # protect full C_hid=128 AMP with GradScaler("cuda").
+        amp_enabled = bool(use_amp and device.type == "cuda" and arch != "fused-tiny")
+        scaler = torch.amp.GradScaler("cuda", enabled=amp_enabled)
         last_loss = 0.0
         eff_bs = max(1, int(batch_size))
         t_cursor = 0
@@ -2694,13 +2758,13 @@ if HAS_TORCH:
             opt.zero_grad(set_to_none=True)
             accum = 0
             for idx, seq in enumerate(train_seqs):
-                g0, _, _, _, _ = _frame_to_tensors(seq[0], device)
+                g0, _, _, _, _ = _frame_to_tensors(seq[0], device, arch=arch)
                 prev_feat = torch.zeros(1, TEMPORAL_CHANNELS, g0.shape[2], g0.shape[3], device=device)
                 prev_pred_log: Optional[torch.Tensor] = None
                 seq_loss = torch.tensor(0.0, device=device)
-                with torch.amp.autocast("cuda", enabled=(use_amp and device.type == "cuda")):
+                with torch.amp.autocast("cuda", enabled=amp_enabled):
                     for frame in seq:
-                        g_t, r_t, t_t, tm, lm = _frame_to_tensors(frame, device)
+                        g_t, r_t, t_t, tm, lm = _frame_to_tensors(frame, device, arch=arch)
                         pred_hdr, next_feat, _ = model(
                             g_t,
                             r_t,
@@ -2748,11 +2812,20 @@ if HAS_TORCH:
                         prev_feat = next_feat.detach()
                         prev_pred_log = pred_log
                     seq_loss = seq_loss / max(1, len(seq))
-                (seq_loss / eff_bs).backward()
+                if amp_enabled:
+                    scaler.scale(seq_loss / eff_bs).backward()
+                else:
+                    (seq_loss / eff_bs).backward()
                 accum += 1
                 if accum >= eff_bs or idx == len(train_seqs) - 1:
-                    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                    opt.step()
+                    if amp_enabled:
+                        scaler.unscale_(opt)
+                        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                        scaler.step(opt)
+                        scaler.update()
+                    else:
+                        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                        opt.step()
                     opt.zero_grad(set_to_none=True)
                     accum = 0
                 ep_loss += float(seq_loss.detach().cpu())
@@ -3211,6 +3284,9 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
     teacher_frames = None
     if args.data_dir and HAS_TORCH:
         ext_seqs = _load_external_data_dir(Path(args.data_dir), dataset_key=args.dataset)
+        if ext_seqs and ext_seqs[0] and ext_seqs[0][0].get("raw_hdr"):
+            h = len(ext_seqs[0][0]["raw_hdr"])
+            w = len(ext_seqs[0][0]["raw_hdr"][0]) if h > 0 else w
         if len(ext_seqs) >= 2:
             n_eval = max(1, len(ext_seqs) // 4)
             n_eval = min(n_eval, len(ext_seqs) - 1)
@@ -3302,14 +3378,17 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         train_torch_model(
             m_b1, train_seqs_std, epochs=epochs, lr=args.lr, device=device, use_amp=args.amp,
             batch_size=args.batch_size, teacher_frames=teacher_frames, teacher_weight=args.teacher_weight,
+            arch=args.arch,
         )
         train_torch_model(
             m_b2, train_seqs_rand, epochs=epochs, lr=args.lr, device=device, use_amp=args.amp,
             batch_size=args.batch_size, teacher_frames=teacher_frames, teacher_weight=args.teacher_weight,
+            arch=args.arch,
         )
         train_torch_model(
             m_unshared, train_seqs_std, epochs=epochs, lr=args.lr, device=device, use_amp=args.amp,
             batch_size=args.batch_size, teacher_frames=teacher_frames, teacher_weight=args.teacher_weight,
+            arch=args.arch,
         )
 
         def eval_torch(model: PixSomaTinyTorch, seqs: List[List[Dict[str, Any]]], eval_lam: float = 1.0) -> Dict[str, Any]:
@@ -3318,13 +3397,13 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
             last_feats: List[List[List[List[float]]]] = []
             with torch.no_grad():
                 for seq in seqs:
-                    g0, _, _, _, _ = _frame_to_tensors(seq[0], device)
+                    g0, _, _, _, _ = _frame_to_tensors(seq[0], device, arch=args.arch)
                     prev_feat = torch.zeros(1, TEMPORAL_CHANNELS, g0.shape[2], g0.shape[3], device=device)
                     prev_raw = None
                     preds, raws, tgts, sparses, seams, seams_bin, seams_raw, text_psnrs, lm_drifts = [], [], [], [], [], [], [], [], []
                     feats_seq = []
                     for frame in seq:
-                        g_t, r_t, _, tm, lm = _frame_to_tensors(frame, device)
+                        g_t, r_t, _, tm, lm = _frame_to_tensors(frame, device, arch=args.arch)
                         p_t, nf, _ = model(
                             g_t,
                             r_t,
