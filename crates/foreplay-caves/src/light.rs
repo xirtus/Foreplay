@@ -44,10 +44,11 @@ enum Path {
     Wall { at: Vec3, direct: f32 },
 }
 
-struct AirProbe {
-    index: usize,
-    at: Vec3,
-    paths: Option<Box<[Path; RAYS]>>,
+#[derive(Default)]
+struct TracedLayer {
+    /// The remaining cells use the original per-round traversal.
+    through: usize,
+    paths: Vec<(usize, Box<[Path; RAYS]>)>,
 }
 
 /// Where a ray meets rock: distance, or none when it leaves the cave.
@@ -82,7 +83,13 @@ impl<'c> Light<'c> {
         // Very large, open caves may exceed this temporary budget. Trace excess probes on
         // demand so peak scratch space stays bounded and all probes keep all rays.
         const PATH_BUDGET: usize = 64 * 1024 * 1024;
-        Self::bake_bounded(grid, lamps, albedo, PATH_BUDGET / size_of::<[Path; RAYS]>())
+        // Allow for layer headers, indices and spare pointer capacity.
+        Self::bake_bounded(
+            grid,
+            lamps,
+            albedo,
+            PATH_BUDGET / (size_of::<[Path; RAYS]>() + 192),
+        )
     }
 
     fn bake_bounded(grid: &'c Grid, lamps: &[Lamp], albedo: f32, max_cached: usize) -> Self {
@@ -99,47 +106,70 @@ impl<'c> Light<'c> {
         let top = grid.origin.y + size.y;
         let rays: [Vec3; RAYS] = std::array::from_fn(ray);
         let plane = n[0] * n[1];
-        let mut air: Vec<Vec<AirProbe>> = (0..n[2]).map(|_| Vec::new()).collect();
+        let mut air: Vec<_> = (0..n[2].min(max_cached))
+            .map(|_| TracedLayer::default())
+            .collect();
         let used = AtomicUsize::new(0);
+        let point = |index: usize, z: usize| {
+            grid.origin + Vec3::new((index % n[0]) as f32, (index / n[0]) as f32, z as f32) * STEP
+        };
         layers(&mut air, 1, |z, slice| {
+            let layer = &mut slice[0];
             for index in 0..plane {
-                let at = l.origin
-                    + Vec3::new((index % n[0]) as f32, (index / n[0]) as f32, z as f32) * STEP;
-                if at.y > top || grid.sample(at) <= 0.05 {
-                    continue;
+                if used.load(Ordering::Relaxed) >= max_cached {
+                    break;
                 }
-                let paths = (used.fetch_add(1, Ordering::Relaxed) < max_cached)
-                    .then(|| Box::new(rays.map(|d| l.trace(at, d, true))));
-                slice[0].push(AirProbe { index, at, paths });
+                let at = point(index, z);
+                if !(at.y > top || grid.sample(at) <= 0.05) {
+                    if used.fetch_add(1, Ordering::Relaxed) >= max_cached {
+                        break;
+                    }
+                    layer
+                        .paths
+                        .push((index, Box::new(rays.map(|d| l.trace(at, d, true)))));
+                }
+                layer.through = index + 1;
             }
         });
 
         let mut next = l.probe.clone();
         for round in 0..3 {
             layers(&mut next, plane, |z, row| {
-                for probe in &air[z] {
-                    let mut sum = [0.0f32; 2];
-                    for (r, &d) in rays.iter().enumerate() {
-                        let path = match &probe.paths {
-                            Some(paths) => paths[r],
-                            None => l.trace(probe.at, d, round > 0),
-                        };
-                        match path {
-                            Path::Sky => sum[0] += 1.0,
-                            Path::Wall { at, direct } if round > 0 => {
-                                let [s, w] = l.near(at);
-                                sum[0] += albedo * s;
-                                sum[1] += albedo * (w + direct);
-                            }
-                            _ => {}
-                        }
+                let mut through = 0;
+                if let Some(layer) = air.get(z) {
+                    for (index, paths) in &layer.paths {
+                        row[*index] = l.gather(paths, round, albedo);
                     }
-                    row[probe.index] = sum.map(|s| s / RAYS as f32);
+                    through = layer.through;
+                }
+                for (index, value) in row.iter_mut().enumerate().skip(through) {
+                    let at = point(index, z);
+                    if at.y > top || grid.sample(at) <= 0.05 {
+                        continue;
+                    }
+                    let paths = rays.map(|d| l.trace(at, d, round > 0));
+                    *value = l.gather(&paths, round, albedo);
                 }
             });
             std::mem::swap(&mut next, &mut l.probe);
         }
         l
+    }
+
+    fn gather(&self, paths: &[Path; RAYS], round: usize, albedo: f32) -> [f32; 2] {
+        let mut sum = [0.0f32; 2];
+        for &path in paths {
+            match path {
+                Path::Sky => sum[0] += 1.0,
+                Path::Wall { at, direct } if round > 0 => {
+                    let [s, w] = self.near(at);
+                    sum[0] += albedo * s;
+                    sum[1] += albedo * (w + direct);
+                }
+                _ => {}
+            }
+        }
+        sum.map(|s| s / RAYS as f32)
     }
 
     fn trace(&self, p: Vec3, d: Vec3, walls: bool) -> Path {

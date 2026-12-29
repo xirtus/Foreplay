@@ -196,6 +196,7 @@ pub struct Cave {
 }
 
 /// Height of the ground above a place, for a cave that opens to the surface.
+/// The same coordinates must give the same height throughout a cook. Columns share samples.
 pub type Ground<'a> = &'a (dyn Fn(f32, f32) -> f32 + Sync);
 
 /// Most grid cells a cook will take on.
@@ -250,7 +251,7 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
         let c = ((p - plain.origin) / wide).round();
         let far = plain.at(c.x as usize, c.y as usize, c.z as usize);
         if !far.is_nan() {
-            return columns.as_ref().map_or(far, |c| far.max(c.over(k, p.y)));
+            return columns.as_ref().map_or(far, |c| far.max(c.over(k, p)));
         }
         let s = space.at(p);
         let mut d = s.vault;
@@ -266,7 +267,7 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
                 d = join(d, s.clear, 0.10);
             }
         }
-        columns.as_ref().map_or(d, |c| d.max(c.over(k, p.y)))
+        columns.as_ref().map_or(d, |c| d.max(c.over(k, p)))
     });
     tidy(&mut g, spec);
     // proud corners wear back a little
@@ -297,7 +298,7 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
     });
 
     if let Some(c) = &columns {
-        g.update(|p, k, d| if d < 0.0 { d.max(c.over(k, p.y)) } else { d });
+        g.update(|p, k, d| if d < 0.0 { d.max(c.over(k, p)) } else { d });
     }
 
     let hole = hole(&g, columns.as_ref());
@@ -351,36 +352,61 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
 
 /// The two grid passes and the mouth cut share x/z coordinates. Sample the ground and its
 /// finite differences just once per column. Keep the divisor to preserve the original rounding.
-struct GroundColumns {
+struct GroundColumns<'a> {
+    height: Ground<'a>,
     nx: usize,
     layer: usize,
     surface: Vec<[f32; 2]>,
 }
 
-impl GroundColumns {
-    fn new(g: &Grid, f: Ground) -> Self {
+impl<'a> GroundColumns<'a> {
+    fn new(g: &Grid, f: Ground<'a>) -> Self {
+        Self::bounded(g, f, (32 << 20) / size_of::<[f32; 2]>())
+    }
+
+    fn bounded(g: &Grid, f: Ground<'a>, max_columns: usize) -> Self {
         let [nx, ny, nz] = g.n;
-        let mut surface = vec![[0.0; 2]; nx * nz];
+        let mut surface = vec![[0.0; 2]; nx * nz.min(max_columns / nx)];
+        let top = g.point(0, ny - 1, 0).y;
         layers(&mut surface, nx, |z, row| {
             for (x, column) in row.iter_mut().enumerate() {
                 let p = g.point(x, 0, z);
-                let e = 0.1;
-                let dx = (f(p.x + e, p.z) - f(p.x - e, p.z)) / (2.0 * e);
-                let dz = (f(p.x, p.z + e) - f(p.x, p.z - e)) / (2.0 * e);
-                *column = [f(p.x, p.z), (1.0 + dx * dx + dz * dz).sqrt()];
+                let height = f(p.x, p.z);
+                // Outside the cutoff even at the nearest end of the column, the old pass
+                // never queried neighbours. Keep its sampling domain, including at edges.
+                let slope = if p.y - height > 12.0 || top - height < -12.0 {
+                    1.0
+                } else {
+                    Self::slope(f, p)
+                };
+                *column = [height, slope];
             }
         });
         Self {
+            height: f,
             nx,
             layer: nx * ny,
             surface,
         }
     }
 
-    fn over(&self, index: usize, y: f32) -> f32 {
-        let [height, slope] = self.surface[index % self.nx + self.nx * (index / self.layer)];
-        let dy = y - height;
-        if dy.abs() > 12.0 { dy } else { dy / slope }
+    fn slope(f: Ground, p: Vec3) -> f32 {
+        let e = 0.1;
+        let dx = (f(p.x + e, p.z) - f(p.x - e, p.z)) / (2.0 * e);
+        let dz = (f(p.x, p.z + e) - f(p.x, p.z - e)) / (2.0 * e);
+        (1.0 + dx * dx + dz * dz).sqrt()
+    }
+
+    fn over(&self, index: usize, p: Vec3) -> f32 {
+        let column = self
+            .surface
+            .get(index % self.nx + self.nx * (index / self.layer));
+        let dy = p.y - column.map_or_else(|| (self.height)(p.x, p.z), |c| c[0]);
+        if dy.abs() > 12.0 {
+            dy
+        } else {
+            dy / column.map_or_else(|| Self::slope(self.height, p), |c| c[1])
+        }
     }
 }
 
@@ -395,10 +421,12 @@ fn ground_columns_match_per_cell_sampling_across_the_slope_cutoff() {
     );
     let calls = AtomicUsize::new(0);
     let height = |x: f32, z: f32| 0.7 * x + z * x * 0.3 + z.abs() * 0.2;
-    let columns = GroundColumns::new(&g, &|x, z| {
+    let counted = |x, z| {
         calls.fetch_add(1, Ordering::Relaxed);
         height(x, z)
-    });
+    };
+    let columns = GroundColumns::new(&g, &counted);
+    let limited = GroundColumns::bounded(&g, &height, g.n[0]);
     for k in 0..g.v.len() {
         let p = g.place(k);
         let dy = p.y - height(p.x, p.z);
@@ -410,9 +438,16 @@ fn ground_columns_match_per_cell_sampling_across_the_slope_cutoff() {
             let dz = (height(p.x, p.z + e) - height(p.x, p.z - e)) / (2.0 * e);
             dy / (1.0 + dx * dx + dz * dz).sqrt()
         };
-        assert_eq!(columns.over(k, p.y).to_bits(), old.to_bits());
+        assert_eq!(columns.over(k, p).to_bits(), old.to_bits());
+        assert_eq!(limited.over(k, p).to_bits(), old.to_bits());
     }
     assert_eq!(calls.load(Ordering::Relaxed), g.n[0] * g.n[2] * 5);
+    let far = GroundColumns::new(&g, &|x, z| {
+        assert_eq!((x * 4.0).fract(), 0.0);
+        assert_eq!((z * 4.0).fract(), 0.0);
+        100.0
+    });
+    assert_eq!(far.over(0, g.origin), g.origin.y - 100.0);
 }
 
 fn bounds(spec: &CaveSpec, ground: Option<Ground>) -> (Vec3, Vec3) {
@@ -509,7 +544,11 @@ fn hole(g: &Grid, columns: Option<&GroundColumns>) -> Hole {
     for z in 0..nz {
         for x in 0..nx {
             let p = g.point(x, 0, z);
-            let y = c.surface[x + nx * z][0] - 1.5 * g.h - 0.05;
+            let height = c
+                .surface
+                .get(x + nx * z)
+                .map_or_else(|| (c.height)(p.x, p.z), |v| v[0]);
+            let y = height - 1.5 * g.h - 0.05;
             if y > g.origin.y && y < top && g.sample(Vec3::new(p.x, y, p.z)) > 0.0 {
                 cut.push((x as isize, z as isize));
             }
