@@ -130,27 +130,52 @@ pub(crate) fn store(dir: &Path, prefix: &str, key: u64, data: &[u8]) -> std::io:
         return Err(e);
     }
     trace(prefix, "stored", data.len(), began);
-    // Only prune siblings belonging to this exact recipe family. In
-    // particular, never remove another prefix, user files or partial writes.
-    if let Ok(entries) = fs::read_dir(dir) {
-        for old in entries.flatten() {
-            let name = old.file_name();
-            let Some(key_part) = name
-                .to_str()
-                .and_then(|s| s.strip_prefix(prefix))
-                .and_then(|s| s.strip_suffix(".bin"))
-            else {
-                continue;
-            };
-            if key_part.len() == 16
-                && key_part.bytes().all(|b| b.is_ascii_hexdigit())
-                && old.path() != path
-            {
-                let _ = fs::remove_file(old.path());
-            }
+    prune(dir, prefix, &path);
+    Ok(())
+}
+
+/// Two game projects with different maps can alternate in the same platform
+/// cache. Keep one previous revision per product alongside the current one.
+/// Check ownership before deleting, even if a file matches the naming rule.
+fn prune(dir: &Path, prefix: &str, current: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut others = Vec::new();
+    for old in entries.flatten() {
+        let name = old.file_name();
+        let Some(key) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix(prefix))
+            .and_then(|s| s.strip_suffix(".bin"))
+            .filter(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|s| u64::from_str_radix(s, 16).ok())
+        else {
+            continue;
+        };
+        let path = old.path();
+        if path == current || !old.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let Ok(mut file) = File::open(&path) else {
+            continue;
+        };
+        let mut header = [0; HEADER_LEN];
+        if file.read_exact(&mut header).is_err()
+            || header[..8] != MAGIC
+            || header[8..16] != key.to_le_bytes()
+        {
+            continue;
+        }
+        if let Ok(when) = file.metadata().and_then(|m| m.modified()) {
+            others.push((when, path));
         }
     }
-    Ok(())
+    others.sort_unstable();
+    others.pop();
+    for (_, path) in others {
+        let _ = fs::remove_file(path);
+    }
 }
 
 #[cfg(test)]
@@ -216,12 +241,37 @@ mod tests {
     }
 
     #[test]
+    fn distinct_projects_can_share_the_cache_without_evicting_each_other() {
+        let dir = sandbox("projects");
+        std::thread::scope(|scope| {
+            let dir = &dir;
+            for key in [3u64, 6] {
+                scope.spawn(move || store(dir, "map-", key, &key.to_le_bytes()).unwrap());
+            }
+        });
+        for key in [3u64, 6] {
+            assert_eq!(load(&dir, "map-", key, 8).unwrap(), key.to_le_bytes());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn simultaneous_writers_publish_whole_entries_and_prune_narrowly() {
         let d = sandbox("publish");
         let prefix = "island-test-";
         let keep = d.join("island-test-not-a-key.bin");
         fs::write(&keep, "keep me").unwrap();
+        let foreign = path(&d, prefix, 101);
+        fs::write(&foreign, [0u8; HEADER_LEN]).unwrap();
         store(&d, prefix, 1, b"old").unwrap();
+        File::options()
+            .write(true)
+            .open(path(&d, prefix, 1))
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(86400))
+            .unwrap();
+        store(&d, prefix, 7, b"second map").unwrap();
+        assert!(load(&d, prefix, 1, 3).is_some());
         store(&d, "island-test-b-", 1, b"other").unwrap();
         std::thread::scope(|s| {
             for i in 0..4 {
@@ -234,7 +284,9 @@ mod tests {
         assert_eq!(fs::read(keep).unwrap(), b"keep me");
         assert_eq!(load(&d, "island-test-b-", 1, 100).unwrap(), b"other");
         assert!(!path(&d, prefix, 1).exists());
-        assert_eq!(fs::read_dir(&d).unwrap().count(), 3);
+        assert_eq!(load(&d, prefix, 7, 100).unwrap(), b"second map");
+        assert_eq!(fs::read(&foreign).unwrap(), [0u8; HEADER_LEN]);
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 5);
         fs::remove_dir_all(d).unwrap();
     }
 }

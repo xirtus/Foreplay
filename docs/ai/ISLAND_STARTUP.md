@@ -40,8 +40,9 @@ procedural generators remain the source of truth.
 * [Cooked data](../../crates/foreplay-showcase/src/cooked.rs) reads into the
   final typed allocation. It checks the recipe, element size, caller's byte
   budget and checksum. A missing or damaged entry triggers a rebuild.
-  Writers publish complete files by rename. A write failure must leave
-  the generated data usable in memory.
+  Writers publish complete files by rename. Keep the current and previous
+  variant of each product so two different maps can share the cache.
+  A write failure must leave the generated data usable in memory.
 * [Build inputs](../../crates/foreplay-showcase/build.rs) cover the bundled
   materials and the district generators. Track new source and data inputs
   there as the recipes evolve. Unrelated game edits should preserve hits.
