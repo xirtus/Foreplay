@@ -366,6 +366,16 @@ struct LiveApp<G: Game> {
     error: Option<String>,
 }
 
+/// An unhidden surface can need a retry. Keep the clock, input and poses
+/// untouched until there is a drawable for time zero. Subsequent frames
+/// still acquire after CPU preparation to keep that work off the GPU wait.
+#[cfg(not(target_os = "hermit"))]
+fn begin_redraw<T>(last: &mut Option<Instant>, now: Instant, acquire: impl FnOnce() -> Option<T>) -> Option<(f64, Option<T>)> {
+    let first = if last.is_none() { Some(acquire()?) } else { None };
+    let dt = last.replace(now).map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(0.0).min(0.25);
+    Some((dt, first))
+}
+
 #[cfg(not(target_os = "hermit"))]
 impl<G: Game> LiveApp<G> {
     fn grab(&mut self, on: bool) {
@@ -387,9 +397,16 @@ impl<G: Game> LiveApp<G> {
 
     fn redraw(&mut self, el: &ActiveEventLoop) {
         let Some(game) = &mut self.game else { return };
-        let now = Instant::now();
-        let frame_dt = self.last.map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(0.0).min(0.25);
-        self.last = Some(now);
+        let Some(g) = &mut self.gpu else { return };
+        let acquire = || match g.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
+            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                g.surface.configure(&g.renderer.device, &g.config);
+                None
+            }
+            _ => None,
+        };
+        let Some((frame_dt, first)) = begin_redraw(&mut self.last, Instant::now(), &acquire) else { return };
         self.acc += frame_dt;
         let mut ticks = 0;
         while self.acc >= TICK && ticks < MAX_TICKS_PER_FRAME {
@@ -415,15 +432,7 @@ impl<G: Game> LiveApp<G> {
         game.frame_stats(self.fps_ema, ms, scale);
         let mut frame = game.frame(alpha, self.t as f32);
         self.input.panel.draw(&mut frame);
-        let Some(g) = &mut self.gpu else { return };
-        let tex = match g.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-                g.surface.configure(&g.renderer.device, &g.config);
-                return;
-            }
-            _ => return,
-        };
+        let Some(tex) = first.or_else(acquire) else { return };
         let view = tex.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(g.view_format), ..Default::default() });
         g.renderer.set_graphics(self.input.panel.settings);
         let mut overlays = game.overlays();
@@ -1002,6 +1011,27 @@ pub fn bench(renderer: &mut Renderer, game: &mut dyn Game, t0: f32, frames: u32,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "hermit"))]
+    #[test]
+    fn first_drawable_retries_at_time_zero_then_acquires_late() {
+        use std::time::Duration;
+        let mut last = None;
+        let start = Instant::now();
+        let ready = start + Duration::from_secs(1);
+        let mut surfaces = [None, None, Some(1), Some(2)].into_iter();
+        let mut acquire = || surfaces.next().expect("one drawable per redraw");
+        for now in [start, start + Duration::from_millis(500)] {
+            assert!(begin_redraw(&mut last, now, &mut acquire).is_none());
+            assert_eq!(last, None);
+        }
+        let (dt, first) = begin_redraw(&mut last, ready, &mut acquire).unwrap();
+        assert_eq!((dt, first.or_else(&mut acquire)), (0.0, Some(1)));
+        assert_eq!(last, Some(ready));
+        let (dt, next) = begin_redraw(&mut last, ready + Duration::from_millis(10), &mut acquire).unwrap();
+        assert_eq!((dt, next), (0.01, None));
+        assert_eq!(next.or_else(acquire), Some(2));
+    }
 
     #[cfg(not(target_os = "hermit"))]
     #[test]
