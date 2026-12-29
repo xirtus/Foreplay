@@ -858,3 +858,101 @@ fn resident_daemon_rejects_bad_magic_and_ignores_stale_epoch_rollback() {
     client.shutdown().expect("shutdown");
     daemon.stop();
 }
+
+#[test]
+fn fpvd1_client_preserves_frames_beyond_ring_capacity_in_order() {
+    let (prod, mut cons) = voice_stream_channel(4);
+    let ep = prod.epoch();
+    let mut wire = Vec::new();
+    for k in 0..16usize {
+        let val = (k + 1) as f32 * 0.02;
+        let pcm = [val; 64];
+        let mut frame = Vec::new();
+        encode_frame(&mut frame, VoiceWireCodec::Pcm16, 48_000, ep, &pcm, &[])
+            .expect("encode frame");
+        write_daemon_msg(
+            &mut wire,
+            &DaemonMessage::Audio {
+                slot: 0,
+                epoch: ep,
+                frame,
+            },
+        )
+        .expect("write audio msg");
+    }
+
+    let mut client = VoiceDaemonClient::new(Cursor::new(wire), Vec::<u8>::new());
+    let mut producers = vec![Some(prod)];
+    let read = client
+        .poll_or_run_reader(&mut producers, |_| false)
+        .expect("pump all frames");
+    assert_eq!(read, 16);
+    assert_eq!(
+        client.pending_audio_len(),
+        12,
+        "frames beyond 4-frame ring must stay buffered instead of being dropped"
+    );
+
+    let mut out = foreplay_audio::PoppedVoiceFrame::default();
+    let mut received = Vec::new();
+    loop {
+        while cons.pop_live_frame(&mut out) {
+            received.push(out.samples[0]);
+        }
+        if client.pending_audio_len() == 0 {
+            break;
+        }
+        let flushed = client.flush_pending(&mut producers).expect("flush pending");
+        assert!(flushed > 0, "consumer drained ring so pending frames must flush");
+    }
+    assert_eq!(received.len(), 16);
+    for (k, &sample) in received.iter().enumerate() {
+        let expected = (k + 1) as f32 * 0.02;
+        assert!(
+            (sample - expected).abs() < 1e-3,
+            "frame {k} out of order or corrupted: got {sample}, expected {expected}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn fpvd1_unix_daemon_stops_promptly_when_client_fills_socket_and_stops_reading() {
+    let sock_path = std::env::temp_dir().join(format!(
+        "fpvd1-blocked-write-{}-{}.sock",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    let cache = Arc::new(Mutex::new(VoiceStreamCache::new(64)));
+    let mut daemon = ResidentVoiceDaemon::spawn_unix(&sock_path, cache)
+        .expect("spawn unix resident daemon");
+    let mut client = VoiceDaemonClient::connect_unix(&sock_path).expect("connect client");
+
+    let long_text = "Hello resident voice daemon buffer stress line! ".repeat(20);
+    for slot in 0..MAX_ACTIVE_VOICES {
+        let _ = client.submit_synth(
+            slot as u8,
+            1,
+            2_000 + slot as u64,
+            48_000,
+            VoiceEffort::Conversational,
+            false,
+            &long_text,
+        );
+    }
+    // Let the synthesis worker fill the Unix socket send buffer while client never reads.
+    std::thread::sleep(std::time::Duration::from_millis(80));
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stop_thread = std::thread::spawn(move || {
+        daemon.stop();
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(3))
+        .expect("daemon.stop() must interrupt worker blocked on full client socket");
+    stop_thread.join().expect("stop thread");
+    drop(client);
+    assert!(!sock_path.exists(), "unix socket must be removed on stop");
+}

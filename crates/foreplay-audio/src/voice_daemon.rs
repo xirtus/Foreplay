@@ -37,8 +37,12 @@ pub const DAEMON_PROTO_MAGIC: &[u8; 5] = b"FPVD1";
 pub const MAX_DAEMON_PAYLOAD_BYTES: usize = 65_536;
 /// Fixed header size on the wire: `1-byte tag + 4-byte LE payload length`.
 pub const DAEMON_FRAME_HEADER_BYTES: usize = 5;
-/// Read timeout used by resident Unix socket threads to poll shutdown promptly.
+/// Read/write timeout used by resident Unix socket threads to poll shutdown promptly.
 const DAEMON_POLL_TIMEOUT: Duration = Duration::from_millis(50);
+/// Bounded client-side pending `MSG_AUDIO` frame cap when a playback ring is full.
+pub const MAX_PENDING_AUDIO_FRAMES: usize = 2048;
+/// Maximum time client backpressure waits for a live consumer to drain ring space.
+const DAEMON_BACKPRESSURE_WAIT: Duration = Duration::from_secs(2);
 
 /// Client -> daemon: synthesize an utterance into `(slot, epoch)`.
 pub const MSG_SYNTH: u8 = 1;
@@ -381,23 +385,7 @@ fn check_slot(slot: u8) -> Result<(), DaemonError> {
     Ok(())
 }
 
-fn write_framed<W: Write>(w: &mut W, tag: u8, payload: &[u8]) -> Result<(), DaemonError> {
-    if payload.len() > MAX_DAEMON_PAYLOAD_BYTES {
-        return Err(DaemonError::PayloadTooLarge(payload.len() as u32));
-    }
-    let mut hdr = [0u8; DAEMON_FRAME_HEADER_BYTES];
-    hdr[0] = tag;
-    hdr[1..5].copy_from_slice(&(payload.len() as u32).to_le_bytes());
-    w.write_all(&hdr).map_err(|e| DaemonError::Io(e.to_string()))?;
-    if !payload.is_empty() {
-        w.write_all(payload).map_err(|e| DaemonError::Io(e.to_string()))?;
-    }
-    w.flush().map_err(|e| DaemonError::Io(e.to_string()))?;
-    Ok(())
-}
-
-/// Encodes and writes one [`DaemonMessage`] with a strict `<= 64 KiB` payload cap.
-pub fn write_daemon_msg<W: Write>(w: &mut W, msg: &DaemonMessage) -> Result<(), DaemonError> {
+fn encode_daemon_msg(msg: &DaemonMessage) -> Result<(u8, Vec<u8>), DaemonError> {
     match msg {
         DaemonMessage::Synth {
             slot,
@@ -424,14 +412,14 @@ pub fn write_daemon_msg<W: Write>(w: &mut W, msg: &DaemonMessage) -> Result<(), 
             payload.push(effort_to_byte(*effort));
             payload.push(u8::from(*sung));
             payload.extend_from_slice(text.as_bytes());
-            write_framed(w, MSG_SYNTH, &payload)
+            Ok((MSG_SYNTH, payload))
         }
         DaemonMessage::Cancel { slot, new_epoch } => {
             check_slot(*slot)?;
-            let mut payload = [0u8; 9];
-            payload[0] = *slot;
-            payload[1..9].copy_from_slice(&new_epoch.to_le_bytes());
-            write_framed(w, MSG_CANCEL, &payload)
+            let mut payload = Vec::with_capacity(9);
+            payload.push(*slot);
+            payload.extend_from_slice(&new_epoch.to_le_bytes());
+            Ok((MSG_CANCEL, payload))
         }
         DaemonMessage::Audio { slot, epoch, frame } => {
             check_slot(*slot)?;
@@ -443,7 +431,7 @@ pub fn write_daemon_msg<W: Write>(w: &mut W, msg: &DaemonMessage) -> Result<(), 
             payload.push(*slot);
             payload.extend_from_slice(&epoch.to_le_bytes());
             payload.extend_from_slice(frame);
-            write_framed(w, MSG_AUDIO, &payload)
+            Ok((MSG_AUDIO, payload))
         }
         DaemonMessage::Done {
             slot,
@@ -451,16 +439,83 @@ pub fn write_daemon_msg<W: Write>(w: &mut W, msg: &DaemonMessage) -> Result<(), 
             frame_count,
         } => {
             check_slot(*slot)?;
-            let mut payload = [0u8; 13];
-            payload[0] = *slot;
-            payload[1..9].copy_from_slice(&epoch.to_le_bytes());
-            payload[9..13].copy_from_slice(&frame_count.to_le_bytes());
-            write_framed(w, MSG_DONE, &payload)
+            let mut payload = Vec::with_capacity(13);
+            payload.push(*slot);
+            payload.extend_from_slice(&epoch.to_le_bytes());
+            payload.extend_from_slice(&frame_count.to_le_bytes());
+            Ok((MSG_DONE, payload))
         }
-        DaemonMessage::Shutdown => write_framed(w, MSG_SHUTDOWN, &[]),
-        DaemonMessage::Ping { nonce } => write_framed(w, MSG_PING, &nonce.to_le_bytes()),
-        DaemonMessage::Pong { nonce } => write_framed(w, MSG_PONG, &nonce.to_le_bytes()),
+        DaemonMessage::Shutdown => Ok((MSG_SHUTDOWN, Vec::new())),
+        DaemonMessage::Ping { nonce } => Ok((MSG_PING, nonce.to_le_bytes().to_vec())),
+        DaemonMessage::Pong { nonce } => Ok((MSG_PONG, nonce.to_le_bytes().to_vec())),
     }
+}
+
+fn frame_daemon_msg(msg: &DaemonMessage) -> Result<Vec<u8>, DaemonError> {
+    let (tag, payload) = encode_daemon_msg(msg)?;
+    if payload.len() > MAX_DAEMON_PAYLOAD_BYTES {
+        return Err(DaemonError::PayloadTooLarge(payload.len() as u32));
+    }
+    let mut out = Vec::with_capacity(DAEMON_FRAME_HEADER_BYTES + payload.len());
+    out.push(tag);
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(&payload);
+    Ok(out)
+}
+
+#[inline]
+fn should_stop(global_shutdown: Option<&AtomicBool>, conn_stop: Option<&AtomicBool>) -> bool {
+    global_shutdown.is_some_and(|s| s.load(Ordering::Acquire))
+        || conn_stop.is_some_and(|s| s.load(Ordering::Acquire))
+}
+
+fn write_daemon_msg_pollable<W: Write>(
+    w: &mut W,
+    msg: &DaemonMessage,
+    global_shutdown: Option<&AtomicBool>,
+    conn_stop: Option<&AtomicBool>,
+) -> Result<(), DaemonError> {
+    let bytes = frame_daemon_msg(msg)?;
+    let cancellable = global_shutdown.is_some() || conn_stop.is_some();
+    let mut off = 0usize;
+    while off < bytes.len() {
+        if should_stop(global_shutdown, conn_stop) {
+            return Err(DaemonError::Io("daemon shutting down".into()));
+        }
+        match w.write(&bytes[off..]) {
+            Ok(0) => return Err(DaemonError::UnexpectedEof),
+            Ok(n) => off += n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+                    && cancellable =>
+            {
+                continue;
+            }
+            Err(e) => return Err(DaemonError::Io(e.to_string())),
+        }
+    }
+    loop {
+        if should_stop(global_shutdown, conn_stop) {
+            return Err(DaemonError::Io("daemon shutting down".into()));
+        }
+        match w.flush() {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+                    && cancellable =>
+            {
+                continue;
+            }
+            Err(e) => return Err(DaemonError::Io(e.to_string())),
+        }
+    }
+}
+
+/// Encodes and writes one [`DaemonMessage`] with a strict `<= 64 KiB` payload cap.
+pub fn write_daemon_msg<W: Write>(w: &mut W, msg: &DaemonMessage) -> Result<(), DaemonError> {
+    write_daemon_msg_pollable(w, msg, None, None)
 }
 
 /// Returns `true` if `candidate` is strictly newer than `current` in wrapping
@@ -735,10 +790,15 @@ fn run_synth_multiplexer<W: Write + Send + 'static>(
     writer: Arc<Mutex<W>>,
     slot_epochs: Arc<[AtomicU64; MAX_ACTIVE_VOICES]>,
     cache: Arc<Mutex<VoiceStreamCache>>,
+    global_shutdown: Option<Arc<AtomicBool>>,
+    conn_stop: Arc<AtomicBool>,
 ) {
     let mut active: Vec<ActiveSynthJob> = Vec::with_capacity(MAX_ACTIVE_VOICES);
 
     loop {
+        if should_stop(global_shutdown.as_deref(), Some(&conn_stop)) {
+            return;
+        }
         // Drain any newly queued synth jobs without blocking when active jobs exist.
         if active.is_empty() {
             match rx.recv() {
@@ -766,6 +826,9 @@ fn run_synth_multiplexer<W: Write + Send + 'static>(
         // Round-robin: emit exactly one frame per active slot per pass (zero head-of-line blocking).
         let mut i = 0usize;
         while i < active.len() {
+            if should_stop(global_shutdown.as_deref(), Some(&conn_stop)) {
+                return;
+            }
             let job = &mut active[i];
             let cur_epoch = slot_epochs[usize::from(job.slot)].load(Ordering::Acquire);
             if cur_epoch != job.epoch {
@@ -781,7 +844,14 @@ fn run_synth_multiplexer<W: Write + Send + 'static>(
                     frame: frame_bytes,
                 };
                 if let Ok(mut w) = writer.lock() {
-                    if write_daemon_msg(&mut *w, &msg).is_err() {
+                    if write_daemon_msg_pollable(
+                        &mut *w,
+                        &msg,
+                        global_shutdown.as_deref(),
+                        Some(&conn_stop),
+                    )
+                    .is_err()
+                    {
                         return;
                     }
                 } else {
@@ -806,7 +876,14 @@ fn run_synth_multiplexer<W: Write + Send + 'static>(
                     frame_count,
                 };
                 if let Ok(mut w) = writer.lock() {
-                    if write_daemon_msg(&mut *w, &done).is_err() {
+                    if write_daemon_msg_pollable(
+                        &mut *w,
+                        &done,
+                        global_shutdown.as_deref(),
+                        Some(&conn_stop),
+                    )
+                    .is_err()
+                    {
                         return;
                     }
                 } else {
@@ -919,11 +996,21 @@ impl ResidentVoiceDaemon {
             Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
         let (tx, rx) = mpsc::channel::<SynthWorkerCmd>();
 
+        let conn_stop = Arc::new(AtomicBool::new(false));
         let worker_writer = Arc::clone(&writer);
         let worker_epochs = Arc::clone(&slot_epochs);
         let worker_cache = Arc::clone(&cache);
+        let worker_shutdown = global_shutdown.clone();
+        let worker_conn_stop = Arc::clone(&conn_stop);
         let worker = std::thread::spawn(move || {
-            run_synth_multiplexer(rx, worker_writer, worker_epochs, worker_cache);
+            run_synth_multiplexer(
+                rx,
+                worker_writer,
+                worker_epochs,
+                worker_cache,
+                worker_shutdown,
+                worker_conn_stop,
+            );
         });
 
         let mut res = Ok(());
@@ -973,7 +1060,12 @@ impl ResidentVoiceDaemon {
                 }
                 DaemonMessage::Ping { nonce } => {
                     if let Ok(mut w) = writer.lock() {
-                        if let Err(e) = write_daemon_msg(&mut *w, &DaemonMessage::Pong { nonce }) {
+                        if let Err(e) = write_daemon_msg_pollable(
+                            &mut *w,
+                            &DaemonMessage::Pong { nonce },
+                            global_shutdown.as_deref(),
+                            Some(&conn_stop),
+                        ) {
                             res = Err(e);
                             break;
                         }
@@ -984,6 +1076,7 @@ impl ResidentVoiceDaemon {
             }
         }
 
+        conn_stop.store(true, Ordering::Release);
         let _ = tx.send(SynthWorkerCmd::Stop);
         let _ = worker.join();
         res
@@ -1038,7 +1131,9 @@ impl ResidentVoiceDaemon {
                 }
                 // A client that disconnects before accept() can fail setsockopt/try_clone on BSD/macOS;
                 // drop that single client cleanly instead of tearing down the daemon accept loop.
-                if stream.set_read_timeout(Some(DAEMON_POLL_TIMEOUT)).is_err() {
+                if stream.set_read_timeout(Some(DAEMON_POLL_TIMEOUT)).is_err()
+                    || stream.set_write_timeout(Some(DAEMON_POLL_TIMEOUT)).is_err()
+                {
                     continue;
                 }
                 let Ok(mut reader) = stream.try_clone() else {
@@ -1101,11 +1196,18 @@ impl Drop for ResidentVoiceDaemon {
     }
 }
 
+struct PendingAudioFrame {
+    slot: u8,
+    epoch: u64,
+    frame: Vec<u8>,
+}
+
 /// Client handle for a persistent multiplexed `FPVD1` resident voice daemon.
 pub struct VoiceDaemonClient<R, W> {
     reader: R,
     writer: W,
     scratch: PoppedVoiceFrame,
+    pending_audio: VecDeque<PendingAudioFrame>,
 }
 
 impl<R, W> std::fmt::Debug for VoiceDaemonClient<R, W> {
@@ -1136,7 +1238,97 @@ impl<R: Read, W: Write> VoiceDaemonClient<R, W> {
             reader,
             writer,
             scratch: PoppedVoiceFrame::default(),
+            pending_audio: VecDeque::new(),
         }
+    }
+
+    /// Number of decoded-pending `MSG_AUDIO` frames retained waiting for ring space.
+    #[must_use]
+    pub fn pending_audio_len(&self) -> usize {
+        self.pending_audio.len()
+    }
+
+    /// Flushes retained `MSG_AUDIO` frames into `producers` while preserving per-slot
+    /// FIFO order and dropping stale epochs or disconnected slots.
+    pub fn flush_pending(
+        &mut self,
+        producers: &mut [Option<VoiceStreamProducer>],
+    ) -> Result<usize, DaemonError> {
+        let n = self.pending_audio.len();
+        if n == 0 {
+            return Ok(0);
+        }
+        let mut blocked = [false; MAX_ACTIVE_VOICES];
+        let mut flushed = 0usize;
+        for _ in 0..n {
+            let Some(item) = self.pending_audio.pop_front() else {
+                break;
+            };
+            let slot_idx = usize::from(item.slot);
+            let Some(Some(prod)) = producers.get_mut(slot_idx) else {
+                continue;
+            };
+            if prod.epoch() != item.epoch || prod.is_disconnected() {
+                continue;
+            }
+            if slot_idx < blocked.len() && blocked[slot_idx] {
+                self.pending_audio.push_back(item);
+                continue;
+            }
+            let mut cur = Cursor::new(&item.frame);
+            let Some(sr) = decode_frame_from_reader(&mut cur, &mut self.scratch)? else {
+                continue;
+            };
+            if prod.push_frame_with_rate(
+                item.epoch,
+                sr,
+                &self.scratch.samples[..self.scratch.len],
+                &self.scratch.visemes[..self.scratch.viseme_len],
+            ) {
+                flushed += 1;
+            } else if prod.epoch() == item.epoch && !prod.is_disconnected() && sr != 0 {
+                if slot_idx < blocked.len() {
+                    blocked[slot_idx] = true;
+                }
+                self.pending_audio.push_back(item);
+            }
+        }
+        Ok(flushed)
+    }
+
+    fn enqueue_pending(
+        &mut self,
+        producers: &mut [Option<VoiceStreamProducer>],
+        slot: u8,
+        epoch: u64,
+        frame: &[u8],
+    ) -> Result<(), DaemonError> {
+        let deadline = Instant::now() + DAEMON_BACKPRESSURE_WAIT;
+        while self.pending_audio.len() >= MAX_PENDING_AUDIO_FRAMES {
+            let slot_cancelled = match producers.get(usize::from(slot)) {
+                Some(Some(prod)) => prod.epoch() != epoch || prod.is_disconnected(),
+                _ => true,
+            };
+            if slot_cancelled {
+                return Ok(());
+            }
+            let _ = self.flush_pending(producers)?;
+            if self.pending_audio.len() < MAX_PENDING_AUDIO_FRAMES {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(DaemonError::Io(
+                    "daemon client pending audio buffer full".into(),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.pending_audio.push_back(PendingAudioFrame {
+            slot,
+            epoch,
+            frame: frame.to_vec(),
+        });
+        Ok(())
     }
 
     /// Submits a synthesis job onto `(slot, epoch)` over the persistent connection.
@@ -1181,11 +1373,13 @@ impl<R: Read, W: Write> VoiceDaemonClient<R, W> {
     }
 
     /// Reads one message from the daemon, routing decoded `MSG_AUDIO` frames directly
-    /// into `producers[slot]` and dropping stale epochs automatically.
+    /// into `producers[slot]`, retaining frames in strict per-slot FIFO order when a
+    /// ring is full, and dropping stale epochs automatically.
     pub fn poll_one(
         &mut self,
         producers: &mut [Option<VoiceStreamProducer>],
     ) -> Result<Option<DaemonMessage>, DaemonError> {
+        let _ = self.flush_pending(producers)?;
         let Some(msg) = read_daemon_msg(&mut self.reader)? else {
             return Ok(None);
         };
@@ -1195,16 +1389,38 @@ impl<R: Read, W: Write> VoiceDaemonClient<R, W> {
             ref frame,
         } = msg
         {
-            if let Some(Some(prod)) = producers.get_mut(usize::from(slot)) {
-                if prod.epoch() == epoch {
+            let active = matches!(
+                producers.get(usize::from(slot)),
+                Some(Some(prod)) if prod.epoch() == epoch && !prod.is_disconnected()
+            );
+            if active {
+                let has_pending = self
+                    .pending_audio
+                    .iter()
+                    .any(|p| p.slot == slot && p.epoch == epoch);
+                if has_pending {
+                    self.enqueue_pending(producers, slot, epoch, frame)?;
+                } else {
                     let mut cur = Cursor::new(frame);
                     if let Some(sr) = decode_frame_from_reader(&mut cur, &mut self.scratch)? {
-                        let _ = prod.push_frame_with_rate(
-                            epoch,
-                            sr,
-                            &self.scratch.samples[..self.scratch.len],
-                            &self.scratch.visemes[..self.scratch.viseme_len],
-                        );
+                        let pushed = match producers.get_mut(usize::from(slot)) {
+                            Some(Some(prod)) => prod.push_frame_with_rate(
+                                epoch,
+                                sr,
+                                &self.scratch.samples[..self.scratch.len],
+                                &self.scratch.visemes[..self.scratch.viseme_len],
+                            ),
+                            _ => false,
+                        };
+                        if !pushed {
+                            let still_active = matches!(
+                                producers.get(usize::from(slot)),
+                                Some(Some(prod)) if prod.epoch() == epoch && !prod.is_disconnected()
+                            );
+                            if still_active && sr != 0 {
+                                self.enqueue_pending(producers, slot, epoch, frame)?;
+                            }
+                        }
                     }
                 }
             }
