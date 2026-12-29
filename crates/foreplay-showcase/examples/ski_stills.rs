@@ -1251,6 +1251,7 @@ const SNOW_TILE: usize = 128;
 #[derive(Default)]
 struct SnowBvhCache {
     sig: Option<SnowGridSig>,
+    gpu_rt_only: bool,
     tiles_x: usize,
     tiles_z: usize,
     tiles: Vec<Arc<Scene>>,
@@ -1500,6 +1501,7 @@ fn add_snow_sheet(s: &mut Set, n: usize, grid: &[(Vec3, Vec3)], stuff: Stuff) {
 
 /// Builds one `(r0..r1, c0..c1)` snow quad tile with exact bit-identical vertex normals matching
 /// [`add_snow_sheet`], returning `(ready_scene, mesh_ns, bvh_ns)`.
+#[allow(clippy::too_many_arguments)]
 fn build_snow_tile(
     n: usize,
     grid: &[(Vec3, Vec3)],
@@ -1508,6 +1510,7 @@ fn build_snow_tile(
     r1: usize,
     c0: usize,
     c1: usize,
+    gpu_rt_only: bool,
 ) -> (Arc<Scene>, u64, u64) {
     let t_mesh = std::time::Instant::now();
     let rows_v = r1 - r0 + 1;
@@ -1569,7 +1572,11 @@ fn build_snow_tile(
     tile.add(&at, &normals, &colours, tris, |_| stuff);
     let mesh_ns = t_mesh.elapsed().as_nanos() as u64;
     let t_bvh = std::time::Instant::now();
-    tile.ready();
+    if gpu_rt_only {
+        tile.ready_gpu_only();
+    } else {
+        tile.ready();
+    }
     let bvh_ns = t_bvh.elapsed().as_nanos() as u64;
     (Arc::new(tile), mesh_ns, bvh_ns)
 }
@@ -1609,9 +1616,10 @@ impl SnowHeight {
 #[allow(dead_code)]
 fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool, look_cache: Option<&mut SnowLookCache>) -> Option<photo::Height> {
     let use_snow_par = std::env::var("FP_SNOW_PAR").map_or(true, |v| v != "0");
-    snow_with_mode(s, run, near, want_height, look_cache, None, use_snow_par)
+    snow_with_mode(s, run, near, want_height, look_cache, None, use_snow_par, false)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn snow_with_mode(
     s: &mut Set,
     run: &Run,
@@ -1620,6 +1628,7 @@ fn snow_with_mode(
     mut look_cache: Option<&mut SnowLookCache>,
     mut bvh_cache: Option<&mut SnowBvhCache>,
     use_snow_par: bool,
+    gpu_rt_only: bool,
 ) -> Option<photo::Height> {
     use rayon::prelude::*;
     let t_snow = std::time::Instant::now();
@@ -2223,6 +2232,7 @@ fn snow_with_mode(
     if let Some(cache) = bvh_cache.as_deref_mut() {
         let total_tiles = tiles_x * tiles_z;
         let can_reuse = tile_dirty_valid
+            && cache.gpu_rt_only == gpu_rt_only
             && cache.tiles_x == tiles_x
             && cache.tiles_z == tiles_z
             && cache.tiles.len() == total_tiles
@@ -2231,6 +2241,7 @@ fn snow_with_mode(
         let t_tiles = std::time::Instant::now();
         if !can_reuse {
             cache.sig = current_sig;
+            cache.gpu_rt_only = gpu_rt_only;
             cache.tiles_x = tiles_x;
             cache.tiles_z = tiles_z;
             cache.tiles.clear();
@@ -2243,7 +2254,7 @@ fn snow_with_mode(
                     let r1 = (r0 + SNOW_TILE).min(n - 1);
                     let c0 = tx * SNOW_TILE;
                     let c1 = (c0 + SNOW_TILE).min(n - 1);
-                    build_snow_tile(n, grid, Stuff::Snow { groomed }, r0, r1, c0, c1)
+                    build_snow_tile(n, grid, Stuff::Snow { groomed }, r0, r1, c0, c1, gpu_rt_only)
                 })
                 .collect();
             let sum_mesh: u64 = built.iter().map(|b| b.1).sum();
@@ -2269,7 +2280,7 @@ fn snow_with_mode(
                         let r1 = (r0 + SNOW_TILE).min(n - 1);
                         let c0 = tx * SNOW_TILE;
                         let c1 = (c0 + SNOW_TILE).min(n - 1);
-                        let (tile, m_ns, b_ns) = build_snow_tile(n, grid, Stuff::Snow { groomed }, r0, r1, c0, c1);
+                        let (tile, m_ns, b_ns) = build_snow_tile(n, grid, Stuff::Snow { groomed }, r0, r1, c0, c1, gpu_rt_only);
                         (idx, tile, m_ns, b_ns)
                     })
                     .collect();
@@ -2291,7 +2302,11 @@ fn snow_with_mode(
             cache.last_total = total_tiles;
         }
         let t_set = std::time::Instant::now();
-        s.scene.set_layers(cache.tiles.clone());
+        if gpu_rt_only {
+            s.scene.set_layers_gpu_only(cache.tiles.clone());
+        } else {
+            s.scene.set_layers(cache.tiles.clone());
+        }
         cache.last_bvh_ms += t_set.elapsed().as_secs_f64() * 1e3;
         add_ms = cache.last_mesh_ms;
     } else if use_snow_par {
@@ -2980,7 +2995,8 @@ fn ball(steps: usize) -> (Vec<Vec3>, Vec<[u32; 3]>) {
 
 /// Every crumb and lump has a shape of its own, as fine as `eye` can see it; what is finer is a cloud.
 fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3) {
-    let balls: Vec<_> = (0..5).map(ball).collect();
+    static BALLS: std::sync::OnceLock<Vec<(Vec<Vec3>, Vec<[u32; 3]>)>> = std::sync::OnceLock::new();
+    let balls = BALLS.get_or_init(|| (0..5).map(ball).collect());
     const CELL: f32 = 0.055;
     let n = [130, 90, 170];
     // Over the snow, also when they are deep in it.
@@ -3257,6 +3273,15 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     let use_snow_par = std::env::var("FP_SNOW_PAR").map_or(true, |v| v != "0");
     let use_snow_sss_lut = std::env::var("FP_SNOW_SSS_LUT").map_or(true, |v| v != "0");
     let use_bvh_cache = std::env::var("FP_BVH_CACHE").map_or(true, |v| v != "0");
+    let use_fast_bvh = std::env::var("FP_FAST_BVH").map_or(true, |v| v != "0");
+    let use_fast_shade = std::env::var("FP_FAST_SHADE").map_or(true, |v| v != "0");
+    let use_gpu_trace = std::env::var("FP_GPU_TRACE").map_or(false, |v| v != "0");
+    let gpu_rt_only = use_gpu_trace
+        && use_merge_guides
+        && use_snow_sss_lut
+        && std::env::var("SKY").is_err()
+        && photo::gpu_rt_available();
+    let t_picture = std::time::Instant::now();
     let mut s = Set { scene: Scene::default() };
     s.scene.up = Some(up);
     let t_actors = std::time::Instant::now();
@@ -3279,10 +3304,11 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
         &mut s,
         run,
         if std::env::var("AT_HERD").is_ok() || std::env::var("OVER").is_ok() { camera.target } else { run.rider.skier.at },
-        use_snow_height,
+        use_snow_height && !gpu_rt_only,
         use_snow_look_cache.then_some(snow_look_cache),
         (use_bvh_cache && !matches!(run.slope, Place::Towers(_))).then_some(snow_bvh_cache),
         use_snow_par,
+        gpu_rt_only,
     );
     let (look_hits, look_total) = if use_snow_look_cache { (snow_look_cache.last_hits, snow_look_cache.last_total) } else { (0, 0) };
     let (tile_rebuilt, tile_total, tile_bvh_ms) = if use_bvh_cache && !matches!(run.slope, Place::Towers(_)) {
@@ -3361,7 +3387,11 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     }
     let clock = std::time::Instant::now();
     s.scene.dot = 2.0 * (camera.fov * 0.5).tan() / h as f32;
-    s.scene.ready();
+    if gpu_rt_only {
+        s.scene.ready_gpu_only();
+    } else {
+        s.scene.ready();
+    }
     let bvh_ms = clock.elapsed().as_secs_f64() * 1e3 + tile_bvh_ms;
     eprintln!("{} triangles sorted {:.1?} (+{} layers)", s.scene.total_len(), clock.elapsed(), s.scene.layer_count());
     if std::env::var("SKY").is_ok() {
@@ -3404,8 +3434,18 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
             (out, guides_ms, trace_ms)
         };
         let st = photo::take_stats();
+        let gt = photo::take_gpu_timing();
+        let total_ms = t_picture.elapsed().as_secs_f64() * 1e3;
+        let gpu_tag = if gt.used {
+            format!(
+                " gpu_up={:.1}ms gpu_run={:.1}ms gpu_rb={:.1}ms gpu_dirty={}/{} gpu_blas={}",
+                gt.upload_ms, gt.dispatch_ms, gt.readback_ms, gt.dirty_layers, gt.total_layers, gt.blas_uploads
+            )
+        } else {
+            String::new()
+        };
         eprintln!(
-            "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} snow_par={} sss_lut={} bvh_cache={} bvh_tiles={tile_rebuilt}/{tile_total} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides={guides_ms:.1}ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} sss_hits={} skip_h={} bvh_hits={} shadow={}",
+            "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} snow_par={} sss_lut={} bvh_cache={} fast_bvh={} fast_shade={} gpu_trace={} bvh_tiles={tile_rebuilt}/{tile_total} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides={guides_ms:.1}ms trace={trace_ms:.1}ms{gpu_tag} total={total_ms:.1}ms | rays primary={} guides={} snow_walk={} sss_hits={} skip_h={} bvh_hits={} shadow={}",
             u8::from(use_snow_height),
             u8::from(use_still_bvh),
             u8::from(use_merge_guides),
@@ -3413,6 +3453,9 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
             u8::from(use_snow_par),
             u8::from(use_snow_sss_lut),
             u8::from(use_bvh_cache),
+            u8::from(use_fast_bvh),
+            u8::from(use_fast_shade),
+            u8::from(use_gpu_trace),
             st.primary,
             st.guides,
             st.snow_walk,
@@ -3427,8 +3470,18 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     let out = s.scene.photograph(camera, w, h, rays, light);
     let trace_ms = t_tr.elapsed().as_secs_f64() * 1e3;
     let st = photo::take_stats();
+    let gt = photo::take_gpu_timing();
+    let total_ms = t_picture.elapsed().as_secs_f64() * 1e3;
+    let gpu_tag = if gt.used {
+        format!(
+            " gpu_up={:.1}ms gpu_run={:.1}ms gpu_rb={:.1}ms gpu_dirty={}/{} gpu_blas={}",
+            gt.upload_ms, gt.dispatch_ms, gt.readback_ms, gt.dirty_layers, gt.total_layers, gt.blas_uploads
+        )
+    } else {
+        String::new()
+    };
     eprintln!(
-        "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} snow_par={} sss_lut={} bvh_cache={} bvh_tiles={tile_rebuilt}/{tile_total} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides=0.0ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} sss_hits={} skip_h={} bvh_hits={} shadow={}",
+        "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} snow_par={} sss_lut={} bvh_cache={} fast_bvh={} fast_shade={} gpu_trace={} bvh_tiles={tile_rebuilt}/{tile_total} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides=0.0ms trace={trace_ms:.1}ms{gpu_tag} total={total_ms:.1}ms | rays primary={} guides={} snow_walk={} sss_hits={} skip_h={} bvh_hits={} shadow={}",
         u8::from(use_snow_height),
         u8::from(use_still_bvh),
         u8::from(use_merge_guides),
@@ -3436,6 +3489,9 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
         u8::from(use_snow_par),
         u8::from(use_snow_sss_lut),
         u8::from(use_bvh_cache),
+        u8::from(use_fast_bvh),
+        u8::from(use_fast_shade),
+        u8::from(use_gpu_trace),
         st.primary,
         st.guides,
         st.snow_walk,
@@ -3535,8 +3591,8 @@ mod tests {
             }
             let mut s_seq = Set { scene: Scene::default() };
             let mut s_par = Set { scene: Scene::default() };
-            let h_seq = snow_with_mode(&mut s_seq, &run, near, true, Some(&mut cache_seq), None, false).expect("seq height");
-            let h_par = snow_with_mode(&mut s_par, &run, near, true, Some(&mut cache_par), None, true).expect("par height");
+            let h_seq = snow_with_mode(&mut s_seq, &run, near, true, Some(&mut cache_seq), None, false, false).expect("seq height");
+            let h_par = snow_with_mode(&mut s_par, &run, near, true, Some(&mut cache_par), None, true, false).expect("par height");
 
             assert_eq!(cache_seq.last_hits, cache_par.last_hits, "frame {frame}: hit count mismatch");
             assert_eq!(cache_seq.last_total, cache_par.last_total, "frame {frame}: total mismatch");
@@ -3603,8 +3659,8 @@ mod tests {
             }
             let mut s_mono = Set { scene: Scene::default() };
             let mut s_tile = Set { scene: Scene::default() };
-            let h_mono = snow_with_mode(&mut s_mono, &run, near, true, Some(&mut look_mono), None, true).expect("mono height");
-            let h_tile = snow_with_mode(&mut s_tile, &run, near, true, Some(&mut look_tile), Some(&mut bvh_cache), true).expect("tile height");
+            let h_mono = snow_with_mode(&mut s_mono, &run, near, true, Some(&mut look_mono), None, true, false).expect("mono height");
+            let h_tile = snow_with_mode(&mut s_tile, &run, near, true, Some(&mut look_tile), Some(&mut bvh_cache), true, false).expect("tile height");
 
             if frame == 0 {
                 assert_eq!(bvh_cache.last_rebuilt, bvh_cache.last_total);
