@@ -414,3 +414,95 @@ fn shadow_casters_opaque_and_cutout_validate_with_identical_depth() {
     assert_ne!(mixed_depth, opaque_depth);
     assert_eq!(opaque_depth, cutout_depth);
 }
+
+#[test]
+fn downsample_matches_image_thumbnail_across_edge_dimensions() {
+    for (w, h) in [
+        (512u32, 512u32),
+        (512, 256),
+        (128, 16),
+        (4, 4),
+        (16, 1),
+        (1, 16),
+        (13, 7),
+        (2, 2),
+        (1, 1),
+    ] {
+        let raw: Vec<u8> = (0..(w * h * 4) as usize)
+            .map(|i| (i.wrapping_mul(131) ^ (i >> 3)) as u8)
+            .collect();
+        let mut ref_img = image::RgbaImage::from_raw(w, h, raw.clone()).unwrap();
+        let levels = w.max(h).ilog2() + 1;
+        let mut scratch = Vec::new();
+        let mut cw = w;
+        let mut ch = h;
+        for level in 0..levels {
+            let cur_bytes: &[u8] = if level == 0 {
+                &raw
+            } else {
+                &scratch[..(cw * ch * 4) as usize]
+            };
+            assert_eq!(cur_bytes, ref_img.as_raw(), "mismatch ({w}x{h}) level={level}");
+            if level + 1 < levels {
+                let nw = (cw / 2).max(1);
+                let nh = (ch / 2).max(1);
+                let needed = (nw * nh * 4) as usize;
+                let ok = if level == 0 {
+                    scratch.resize(needed, 0);
+                    downsample_thumbnail_exact(&raw, cw, ch, &mut scratch[..needed])
+                } else {
+                    downsample_thumbnail_in_place(&mut scratch, cw, ch)
+                };
+                if ok {
+                    ref_img = image::imageops::thumbnail(&ref_img, nw, nh);
+                } else {
+                    // Odd dimensions intentionally fall back to image::imageops::thumbnail.
+                    assert!(cw & 1 == 1 || ch & 1 == 1);
+                    break;
+                }
+                cw = nw;
+                ch = nh;
+            }
+        }
+    }
+}
+
+#[test]
+fn streaming_bounded_handles_missing_and_oversized_and_errors() {
+    // 1. Oversized item (> budget) must stream solo without deadlocking.
+    let sizes = [10usize, 100, 10, 50, 10];
+    let mut out = Vec::new();
+    stream_bounded(
+        sizes.len(),
+        32,
+        |idx, win| {
+            let Some(res) = win.reserve(idx, sizes[idx]) else {
+                return Ok(None);
+            };
+            Ok(Some((res.defuse(), (idx, sizes[idx]))))
+        },
+        |_idx, item| {
+            out.push(item);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(out, vec![(0, 10), (1, 100), (2, 10), (3, 50), (4, 10)]);
+
+    // 2. Worker error must abort cleanly without deadlocking main thread.
+    let err = stream_bounded(
+        8,
+        64,
+        |idx, win| {
+            if idx == 2 {
+                return Err("boom".into());
+            }
+            let Some(res) = win.reserve(idx, 8) else {
+                return Ok(None);
+            };
+            Ok(Some((res.defuse(), idx)))
+        },
+        |_idx, _item| Ok(()),
+    );
+    assert_eq!(err.unwrap_err(), "boom");
+}
