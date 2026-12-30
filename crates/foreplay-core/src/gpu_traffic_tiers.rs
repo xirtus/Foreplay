@@ -1237,14 +1237,11 @@ fn integrate_micro_vehicle(
 }
 
 #[inline]
-fn wrap_angle(mut a: f32) -> f32 {
-    while a > core::f32::consts::PI {
-        a -= TAU;
+fn wrap_angle(a: f32) -> f32 {
+    if !a.is_finite() {
+        return 0.0;
     }
-    while a < -core::f32::consts::PI {
-        a += TAU;
-    }
-    a
+    (a + core::f32::consts::PI).rem_euclid(TAU) - core::f32::consts::PI
 }
 
 #[inline]
@@ -1658,5 +1655,18 @@ mod tests {
         let gpu_b = world_b.export_gpu_instance_transforms();
         assert_eq!(gpu_a.len(), 512);
         assert_eq!(gpu_a, gpu_b);
+    }
+
+    #[test]
+    fn wrap_angle_is_o1_and_finite_guarded() {
+        let pi = core::f32::consts::PI;
+        assert_eq!(wrap_angle(0.0), 0.0);
+        for x in [pi, -pi, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle(x);
+            assert!(w.is_finite() && (-pi..=pi).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle(f32::NAN), 0.0);
     }
 }

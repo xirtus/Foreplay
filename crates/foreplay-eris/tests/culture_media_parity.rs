@@ -7,7 +7,8 @@
 //! [`OutletKind`]s, fatigue/backlash sweeps, hourly decay, and trait corners.
 
 use foreplay_eris::society::{
-    CultureField, MemeKind, OutletKind, PersonaTraits, TownMedia,
+    ActiveMeme, CULTURE_AXES, CultureField, DUAL_CULTURE_LANES, DualCultureField, MemeKind,
+    OutletKind, PersonaTraits, SPLIT_KIND_LANES, SplitCultureField, TownMedia,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -546,4 +547,307 @@ fn culture_field_vs_town_media_react_corner_matrix() {
          fatigued_ad=16/16<=0 debunked_ad=16/16<=0"
     );
     assert_eq!(fresh_pos_corners, 16);
+}
+
+fn evaluate_split_population(
+    media: &TownMedia,
+    residents: &[PersonaTraits],
+) -> (ParityStats, f64) {
+    let field = SplitCultureField::from_town(media, 0);
+    assert_eq!(field, SplitCultureField::from_memes(media.active_in(0)));
+    let dual_proj = field.to_dual();
+    let dual_ref = DualCultureField::from_town(media, 0);
+    for lane in 0..DUAL_CULTURE_LANES {
+        let diff = (f64::from(dual_proj.channels[lane]) - f64::from(dual_ref.channels[lane])).abs();
+        assert!(
+            diff < 1e-6,
+            "to_dual channel[{lane}] drift: proj={} ref={} diff={diff:.3e}",
+            dual_proj.channels[lane],
+            dual_ref.channels[lane],
+        );
+    }
+
+    let mut eval_scores = Vec::with_capacity(residents.len());
+    let mut react_scores = Vec::with_capacity(residents.len());
+    let mut max_abs_err = 0.0_f64;
+    let mut agree = 0usize;
+    let mut eval_min = f64::INFINITY;
+    let mut eval_max = f64::NEG_INFINITY;
+    let mut react_min = f64::INFINITY;
+    let mut react_max = f64::NEG_INFINITY;
+
+    for &traits in residents {
+        let pos_w = SplitCultureField::npc_pos_weights(traits);
+        let neg_w = SplitCultureField::npc_neg_weights(traits);
+        let ev = field.eval(&pos_w, &neg_w);
+        assert_eq!(ev, field.eval_traits(traits));
+        assert!(
+            ev.is_finite() && (-1.0..=1.0).contains(&ev),
+            "SplitCultureField::eval out of finite [-1, 1]: {ev}"
+        );
+        let mr = mean_react_affinity(media, traits);
+        assert!(
+            mr.is_finite() && (-1.0..=1.0).contains(&mr),
+            "mean TownMedia::react out of finite [-1, 1]: {mr}"
+        );
+        let ev64 = f64::from(ev);
+        let mr64 = f64::from(mr);
+        max_abs_err = max_abs_err.max((ev64 - mr64).abs());
+        eval_min = eval_min.min(ev64);
+        eval_max = eval_max.max(ev64);
+        react_min = react_min.min(mr64);
+        react_max = react_max.max(mr64);
+        if sign_bucket(ev64) == sign_bucket(mr64) {
+            agree += 1;
+        }
+        eval_scores.push(ev64);
+        react_scores.push(mr64);
+    }
+
+    (
+        ParityStats {
+            pearson_r: pearson_r(&eval_scores, &react_scores),
+            spearman_rho: spearman_rho(&eval_scores, &react_scores),
+            sign_agree_pct: 100.0 * agree as f64 / residents.len() as f64,
+            eval_min,
+            eval_max,
+            react_min,
+            react_max,
+        },
+        max_abs_err,
+    )
+}
+
+#[test]
+fn split_culture_field_vs_town_media_react_parity() {
+    assert_eq!(SPLIT_KIND_LANES, 6);
+    assert_eq!(std::mem::size_of::<SplitCultureField>(), 64);
+    assert_eq!(std::mem::align_of::<SplitCultureField>(), 64);
+    assert_eq!(std::mem::size_of::<DualCultureField>(), 32);
+
+    let mut population: Vec<PersonaTraits> = (0..RESIDENT_COUNT)
+        .map(|id| PersonaTraits::from_resident(id, 0))
+        .collect();
+    population.extend_from_slice(&all_trait_corners());
+
+    // 1. Pure-positive climate (all 6 MemeKinds, 5 OutletKinds).
+    let pos_media = build_positive_town_media();
+    // 2. Mixed positive + negative climate (fatigued ProductAd + debunked Rumor).
+    let mixed_media = build_mixed_town_media();
+    let mixed_split = SplitCultureField::from_town(&mixed_media, 0);
+    assert!(mixed_split.backlash_for(MemeKind::ProductAd) < 0.0);
+    assert!(mixed_split.backlash_for(MemeKind::Rumor) < 0.0);
+    assert_eq!(mixed_split.backlash_for(MemeKind::News), 0.0);
+    assert_eq!(mixed_split.backlash_for(MemeKind::TrafficAlert), 0.0);
+    assert_eq!(mixed_split.backlash_for(MemeKind::SupplyAlert), 0.0);
+    assert_eq!(mixed_split.backlash_for(MemeKind::Cultural), 0.0);
+    assert!(mixed_split.positive_for(MemeKind::ProductAd) > 0.0);
+    assert!(mixed_split.positive_for(MemeKind::Cultural) > 0.0);
+
+    // 3. NEG_6 (pure negative across all 6 kinds; CultureField previously collapsed to r=0.3368).
+    let (neg_6, _) = build_negative_town_media();
+    let neg_6_split = SplitCultureField::from_town(&neg_6, 0);
+    for kind in [
+        MemeKind::News,
+        MemeKind::TrafficAlert,
+        MemeKind::SupplyAlert,
+        MemeKind::ProductAd,
+        MemeKind::Rumor,
+        MemeKind::Cultural,
+    ] {
+        assert_eq!(neg_6_split.positive_for(kind), 0.0);
+        assert!(
+            neg_6_split.backlash_for(kind) < 0.0,
+            "NEG_6 must preserve per-kind backlash lane for {kind:?}"
+        );
+    }
+
+    // 4. NEG_3_INTR@18h (decayed 18h interrupts; CultureField previously collapsed to r=0.0809).
+    let mut neg_3_18h = neg_6.clone();
+    for _ in 0..18 {
+        neg_3_18h.decay_hour();
+    }
+    assert_eq!(neg_3_18h.active_in(0).len(), 3);
+    let neg_3_split = SplitCultureField::from_town(&neg_3_18h, 0);
+    for kind in [MemeKind::News, MemeKind::TrafficAlert, MemeKind::SupplyAlert] {
+        assert!(neg_3_split.backlash_for(kind) < 0.0);
+    }
+    for kind in [MemeKind::ProductAd, MemeKind::Rumor, MemeKind::Cultural] {
+        assert_eq!(neg_3_split.backlash_for(kind), 0.0);
+    }
+
+    for (name, media) in [
+        ("POS_12", &pos_media),
+        ("MIX_7", &mixed_media),
+        ("NEG_6", &neg_6),
+        ("NEG_3_INTR@18h", &neg_3_18h),
+    ] {
+        let (stats, max_abs_err) = evaluate_split_population(media, &population);
+        println!(
+            "SPLIT_PARITY {name:14} (active={:2}, n={}): max_abs_err={max_abs_err:.3e} \
+             pearson_r={:.6} spearman_rho={:.6} sign_agree={:.2}% \
+             eval=[{:.4}, {:.4}] react=[{:.4}, {:.4}]",
+            media.active_in(0).len(),
+            population.len(),
+            stats.pearson_r,
+            stats.spearman_rho,
+            stats.sign_agree_pct,
+            stats.eval_min,
+            stats.eval_max,
+            stats.react_min,
+            stats.react_max,
+        );
+        assert!(
+            max_abs_err < 1e-5,
+            "SPLIT_PARITY {name}: max_abs_err {max_abs_err:.3e} >= 1e-5"
+        );
+        assert!(
+            stats.pearson_r >= 0.9999,
+            "SPLIT_PARITY {name}: pearson_r {:.6} < 0.9999",
+            stats.pearson_r
+        );
+        assert!(
+            stats.spearman_rho >= 0.9999,
+            "SPLIT_PARITY {name}: spearman_rho {:.6} < 0.9999",
+            stats.spearman_rho
+        );
+        assert_eq!(
+            stats.sign_agree_pct, 100.0,
+            "SPLIT_PARITY {name}: sign_agree {:.2}% != 100.0%",
+            stats.sign_agree_pct
+        );
+    }
+
+    // 5. Empty town -> exact 0.0 across all 16 corners.
+    let empty = TownMedia::new();
+    let empty_split = SplitCultureField::from_town(&empty, 0);
+    assert_eq!(empty_split.to_dual(), DualCultureField::default());
+    for &traits in &all_trait_corners() {
+        assert_eq!(empty_split.eval_traits(traits), 0.0);
+    }
+}
+
+#[test]
+fn split_culture_field_deposit_decay_step_and_safety() {
+    // 1. Per-kind deposit keeps positive and negative lanes separate and bounded.
+    let mut field = SplitCultureField::default();
+    field.deposit(MemeKind::TrafficAlert, 0.4);
+    field.deposit(MemeKind::TrafficAlert, -0.3);
+    field.deposit(MemeKind::ProductAd, -0.6);
+    field.deposit(MemeKind::ProductAd, -0.8); // saturates at -1.0
+    field.deposit(MemeKind::News, 0.7);
+    field.deposit(MemeKind::News, 0.6); // saturates at 1.0
+    field.deposit(MemeKind::Rumor, f32::NAN);
+    field.deposit(MemeKind::Cultural, f32::INFINITY);
+
+    assert!((field.positive_for(MemeKind::TrafficAlert) - 0.4).abs() < 1e-6);
+    assert!((field.backlash_for(MemeKind::TrafficAlert) + 0.3).abs() < 1e-6);
+    assert_eq!(field.backlash_for(MemeKind::ProductAd), -1.0);
+    assert_eq!(field.positive_for(MemeKind::News), 1.0);
+    assert_eq!(field.positive_for(MemeKind::Rumor), 0.0);
+    assert_eq!(field.backlash_for(MemeKind::Rumor), 0.0);
+    assert_eq!(field.positive_for(MemeKind::Cultural), 0.0);
+
+    // Custom per-kind backlash weights distinguish ProductAd spam from TrafficAlert backlash.
+    let mut ad_only_neg = [0.0_f32; CULTURE_AXES];
+    ad_only_neg[SplitCultureField::kind_lane(MemeKind::ProductAd)] = 1.0;
+    let mut alert_only_neg = [0.0_f32; CULTURE_AXES];
+    alert_only_neg[SplitCultureField::kind_lane(MemeKind::TrafficAlert)] = 1.0;
+    let zero_pos = [0.0_f32; CULTURE_AXES];
+    assert_eq!(field.eval(&zero_pos, &ad_only_neg), -1.0);
+    assert!((field.eval(&zero_pos, &alert_only_neg) + 0.3).abs() < 1e-6);
+
+    // 2. Projection to DualCultureField stays strictly within valid bounds.
+    let projected = field.to_dual();
+    assert_eq!(projected.channels[0], 1.0); // clamped pos_interrupt
+    assert_eq!(projected.channels[4], -1.0); // clamped neg_backlash
+
+    // 3. Independent positive/negative decay preserves metadata lanes.
+    let mut dfield = SplitCultureField {
+        pos_axes: [0.5, 0.0, 0.0, 0.8, 0.0, 0.0, 0.25, 0.9],
+        neg_axes: [-0.4, 0.0, 0.0, -0.6, 0.0, 0.0, 0.5, 0.0],
+    };
+    dfield.decay(0.5, 0.25);
+    assert!((dfield.positive_for(MemeKind::News) - 0.25).abs() < 1e-6);
+    assert!((dfield.positive_for(MemeKind::ProductAd) - 0.4).abs() < 1e-6);
+    assert!((dfield.backlash_for(MemeKind::News) + 0.1).abs() < 1e-6);
+    assert!((dfield.backlash_for(MemeKind::ProductAd) + 0.15).abs() < 1e-6);
+    assert_eq!(dfield.active_load(), 0.25);
+    assert!((dfield.mean_freshness() - 0.45).abs() < 1e-6);
+    assert_eq!(dfield.interrupt_ratio(), 0.5);
+
+    // 4. step_hour decays interrupts slower (0.96) than non-interrupts (0.94).
+    let mut sfield = SplitCultureField {
+        pos_axes: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.5],
+        neg_axes: [-1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.5, 0.0],
+    };
+    sfield.step_hour();
+    assert!((sfield.positive_for(MemeKind::News) - 0.96).abs() < 1e-6);
+    assert!((sfield.positive_for(MemeKind::ProductAd) - 0.94).abs() < 1e-6);
+    assert!((sfield.backlash_for(MemeKind::News) + 0.96).abs() < 1e-6);
+    assert!((sfield.backlash_for(MemeKind::ProductAd) + 0.94).abs() < 1e-6);
+    assert!((sfield.mean_freshness() - 0.45).abs() < 1e-6);
+
+    // 5. NaN / ±inf / f32::MAX / negative-weight / metadata-lane immunity.
+    let toxic_memes = [
+        ActiveMeme {
+            id: 1,
+            town: 0,
+            kind: MemeKind::News,
+            outlet: OutletKind::Tv,
+            edge: 1,
+            freshness: f32::NAN,
+            exposures: 1,
+            fatigue: 0.0,
+            backlash: 0.0,
+            sentiment: f32::NAN,
+            contradiction: 0.0,
+            headline: "nan".into(),
+            mutated_from: None,
+        },
+        ActiveMeme {
+            id: 2,
+            town: 0,
+            kind: MemeKind::ProductAd,
+            outlet: OutletKind::Ad,
+            edge: u32::MAX,
+            freshness: f32::INFINITY,
+            exposures: 1,
+            fatigue: 0.0,
+            backlash: 0.0,
+            sentiment: -1e38,
+            contradiction: 0.0,
+            headline: "neg_huge".into(),
+            mutated_from: None,
+        },
+    ];
+    let toxic_split = SplitCultureField::from_memes(&toxic_memes);
+    for lane in 0..CULTURE_AXES {
+        assert!(toxic_split.pos_axes[lane].is_finite());
+        assert!(toxic_split.neg_axes[lane].is_finite());
+    }
+    let poisoned = SplitCultureField {
+        pos_axes: [f32::NAN, f32::INFINITY, f32::MAX, 0.5, 0.0, 0.0, f32::NAN, -2.0],
+        neg_axes: [f32::NEG_INFINITY, -1e38, -f32::MAX, -0.5, 0.0, 0.0, 2.0, f32::NAN],
+    };
+    let bad_w = [f32::NAN, f32::INFINITY, f32::MAX, -5.0, -1.0, 0.0, f32::NAN, f32::INFINITY];
+    let v = poisoned.eval(&bad_w, &bad_w);
+    assert!(v.is_finite() && (-1.0..=1.0).contains(&v));
+    assert_eq!(poisoned.active_load(), 0.0);
+    assert_eq!(poisoned.mean_freshness(), 0.0);
+    assert_eq!(poisoned.interrupt_ratio(), 1.0);
+
+    // Negative untrusted weights never flip backlash positive; metadata lanes are ignored.
+    let clean = SplitCultureField {
+        pos_axes: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0],
+        neg_axes: [0.0, 0.0, 0.0, -0.8, 0.0, 0.0, 1.0, 1.0],
+    };
+    assert_eq!(clean.eval(&[0.0; CULTURE_AXES], &[-1.0; CULTURE_AXES]), 0.0);
+    assert_eq!(
+        clean.eval(
+            &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0, 100.0],
+            &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0, 100.0],
+        ),
+        0.0
+    );
 }

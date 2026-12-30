@@ -749,6 +749,11 @@ impl std::fmt::Debug for IslandSoundscape {
 const MAX_SHOTS: usize = 48;
 const MAX_ENGINES: usize = 10;
 
+/// Fixed scratch-buffer chunk capacity for [`IslandSoundscape::render`] so
+/// blocks of any length render with zero heap allocations and zero buffer growth.
+/// Multiple of `fernbank_soundscape::MODAL_CHUNK_SIZE` (512) for exact bed parity.
+const RENDER_CHUNK_FRAMES: usize = 1024;
+
 /// Maximum simultaneous active NPC voices rendered by [`IslandSoundscape`].
 ///
 /// Bounding active voices guarantees deterministic audio-thread CPU in crowded
@@ -845,11 +850,11 @@ impl IslandSoundscape {
             murmur: CrowdMurmurBed::new(sr),
             pulses: [AcousticPulse::default(); MAX_ACTIVE_VOICES],
             pulse_len: 0,
-            voice_scratch: Vec::with_capacity(1024),
+            voice_scratch: vec![[0.0; 2]; RENDER_CHUNK_FRAMES],
             rng: Rng(0x9e37_79b9_7f4a_7c15),
-            bed_l: Vec::new(),
-            bed_r: Vec::new(),
-            skate_buf: Vec::new(),
+            bed_l: vec![0.0; RENDER_CHUNK_FRAMES],
+            bed_r: vec![0.0; RENDER_CHUNK_FRAMES],
+            skate_buf: vec![[0.0; 2]; RENDER_CHUNK_FRAMES],
             lim: 1.0,
         }
     }
@@ -1253,12 +1258,22 @@ impl IslandSoundscape {
             return;
         }
         let sr = self.sr;
-        // beds
-        self.bed_l.resize(n, 0.0);
-        self.bed_r.resize(n, 0.0);
-        self.bed.render_stereo(&mut self.bed_l, &mut self.bed_r);
-        for (o, (l, r)) in out.iter_mut().zip(self.bed_l.iter().zip(&self.bed_r)) {
-            *o = [*l * 0.8, *r * 0.8];
+        // beds (chunked into pre-allocated scratch buffers; zero heap alloc)
+        let bed_cap = self.bed_l.len().min(self.bed_r.len());
+        debug_assert!(bed_cap > 0);
+        let mut offset = 0usize;
+        while offset < n {
+            let chunk = (n - offset).min(bed_cap);
+            let bl = &mut self.bed_l[..chunk];
+            let br = &mut self.bed_r[..chunk];
+            self.bed.render_stereo(bl, br);
+            for (o, (&l, &r)) in out[offset..offset + chunk]
+                .iter_mut()
+                .zip(bl.iter().zip(br.iter()))
+            {
+                *o = [l * 0.8, r * 0.8];
+            }
+            offset += chunk;
         }
         self.render_critters(out);
         // cars
@@ -1284,16 +1299,23 @@ impl IslandSoundscape {
         self.pulse_len = 0;
         self.murmur.render_stereo(out);
         if !self.voices.is_empty() {
-            self.voice_scratch.resize(n, [0.0; 2]);
+            let voice_cap = self.voice_scratch.len();
+            debug_assert!(voice_cap > 0);
             let block_dt = (n as f64) / f64::from(sr);
             for rv in &mut self.voices {
-                self.voice_scratch.fill([0.0; 2]);
-                rv.voice.render(&listener, sr, &mut self.voice_scratch);
-                rv.voice.stale += 1;
-                for (o, &s) in out.iter_mut().zip(&self.voice_scratch) {
-                    o[0] += s[0];
-                    o[1] += s[1];
+                let mut offset = 0usize;
+                while offset < n {
+                    let chunk = (n - offset).min(voice_cap);
+                    let scratch = &mut self.voice_scratch[..chunk];
+                    scratch.fill([0.0; 2]);
+                    rv.voice.render(&listener, sr, scratch);
+                    for (o, &s) in out[offset..offset + chunk].iter_mut().zip(scratch.iter()) {
+                        o[0] += s[0];
+                        o[1] += s[1];
+                    }
+                    offset += chunk;
                 }
+                rv.voice.stale += 1;
                 if (rv.source_told - rv.source_played).abs() > 0.15 {
                     rv.source_played = rv.source_told;
                 }
@@ -1328,17 +1350,24 @@ impl IslandSoundscape {
                 self.pulse_len += 1;
             }
         }
-        // skateboard
+        // skateboard (chunked into pre-allocated scratch buffer; zero heap alloc)
         if let Some(p) = self.skate_pos {
-            self.skate_buf.resize(n, [0.0; 2]);
-            self.skate.generate_block(&mut self.skate_buf);
             let pl = place(&listener, p, 2.0, 120.0);
             let target = if self.skate.board_speed > 0.05 || self.skate.is_grinding { 1.0 } else { 0.0 };
-            for (o, s) in out.iter_mut().zip(&self.skate_buf) {
-                self.skate_gain += (target - self.skate_gain) * 0.0005;
-                let m = (s[0] + s[1]) * 0.5 * self.skate_gain * 0.9;
-                o[0] += m * pl.l;
-                o[1] += m * pl.r;
+            let skate_cap = self.skate_buf.len();
+            debug_assert!(skate_cap > 0);
+            let mut offset = 0usize;
+            while offset < n {
+                let chunk = (n - offset).min(skate_cap);
+                let buf = &mut self.skate_buf[..chunk];
+                self.skate.generate_block(buf);
+                for (o, s) in out[offset..offset + chunk].iter_mut().zip(buf.iter()) {
+                    self.skate_gain += (target - self.skate_gain) * 0.0005;
+                    let m = (s[0] + s[1]) * 0.5 * self.skate_gain * 0.9;
+                    o[0] += m * pl.l;
+                    o[1] += m * pl.r;
+                }
+                offset += chunk;
             }
         }
         // one-shots
@@ -1884,6 +1913,126 @@ mod tests {
             assert_eq!(p.l, 0.0);
             assert_eq!(p.r, 0.0);
             assert!(p.air_hz.is_finite());
+        }
+    }
+
+    #[test]
+    fn render_never_reallocates_scratch_buffers_even_when_oversized() {
+        let sr = 48_000.0;
+        let mut m = IslandSoundscape::new(sr);
+        m.set_listener(Vec3::ZERO, Vec3::NEG_Z, Vec3::ZERO);
+        m.set_ambience(IslandAmbience {
+            distance_to_shore_m: 15.0,
+            wave_energy: 0.7,
+            rain: 0.3,
+            wind_mps: 6.0,
+            daylight: 1.0,
+            vegetation: 0.4,
+            ..IslandAmbience::default()
+        });
+        m.snap_ambience();
+        m.set_skate(Some((Vec3::new(1.0, -1.0, -2.0), 7.0, 0.5, true, 7.0)));
+        let samples: Vec<f32> = (0..24_000)
+            .map(|i| 0.3 * (TAU * 330.0 * i as f32 / sr).sin())
+            .collect();
+        let line: Arc<[BandStem]> = vec![BandStem { rate: sr, samples }].into();
+        m.set_voice(1, &line, Vec3::new(2.0, 0.0, -3.0), 0.0);
+
+        let bed_l_ptr = m.bed_l.as_ptr();
+        let bed_l_cap = m.bed_l.capacity();
+        let bed_r_ptr = m.bed_r.as_ptr();
+        let bed_r_cap = m.bed_r.capacity();
+        let voice_ptr = m.voice_scratch.as_ptr();
+        let voice_cap = m.voice_scratch.capacity();
+        let skate_ptr = m.skate_buf.as_ptr();
+        let skate_cap = m.skate_buf.capacity();
+        assert_eq!(m.bed_l.len(), RENDER_CHUNK_FRAMES);
+        assert_eq!(m.bed_r.len(), RENDER_CHUNK_FRAMES);
+        assert_eq!(m.voice_scratch.len(), RENDER_CHUNK_FRAMES);
+        assert_eq!(m.skate_buf.len(), RENDER_CHUNK_FRAMES);
+
+        for block_len in [256usize, 512, 1024, 3000, 4096] {
+            let mut buf = vec![[0.0f32; 2]; block_len];
+            m.render(&mut buf);
+            let (peak, _rms, finite) = stats(&buf);
+            assert!(finite, "block {block_len}: non-finite sample");
+            assert!(peak > 0.001, "block {block_len}: expected audible output");
+            assert_eq!(m.bed_l.as_ptr(), bed_l_ptr);
+            assert_eq!(m.bed_l.capacity(), bed_l_cap);
+            assert_eq!(m.bed_r.as_ptr(), bed_r_ptr);
+            assert_eq!(m.bed_r.capacity(), bed_r_cap);
+            assert_eq!(m.voice_scratch.as_ptr(), voice_ptr);
+            assert_eq!(m.voice_scratch.capacity(), voice_cap);
+            assert_eq!(m.skate_buf.as_ptr(), skate_ptr);
+            assert_eq!(m.skate_buf.capacity(), skate_cap);
+        }
+    }
+
+    #[test]
+    fn render_preserves_sample_parity_across_chunk_boundaries() {
+        let sr = 48_000.0;
+        let samples: Vec<f32> = (0..16_000)
+            .map(|i| 0.35 * (TAU * 440.0 * i as f32 / sr).sin())
+            .collect();
+        let line: Arc<[BandStem]> = vec![BandStem { rate: sr, samples }].into();
+
+        let make = |line: &Arc<[BandStem]>| {
+            let mut m = IslandSoundscape::new(sr);
+            m.set_listener(Vec3::ZERO, Vec3::NEG_Z, Vec3::ZERO);
+            m.set_ambience(IslandAmbience {
+                distance_to_shore_m: 18.0,
+                wave_energy: 0.6,
+                rain: 0.25,
+                wind_mps: 5.0,
+                daylight: 1.0,
+                vegetation: 0.0,
+                ..IslandAmbience::default()
+            });
+            m.snap_ambience();
+            m.set_skate(Some((Vec3::new(1.5, -1.0, -2.0), 6.0, 0.4, false, 5.0)));
+            m.set_voice(42, line, Vec3::new(2.0, 0.0, -4.0), 0.0);
+            m
+        };
+
+        let mut single = make(&line);
+        let mut chunked_1024 = make(&line);
+        let mut chunked_512 = make(&line);
+
+        // Warm up one chunk so initial voice gain ramp has settled for 512 vs 3000 comparison.
+        let mut warm = [[0.0f32; 2]; RENDER_CHUNK_FRAMES];
+        single.render(&mut warm);
+        chunked_1024.render(&mut warm);
+        chunked_512.render(&mut warm);
+
+        let mut out_single = vec![[0.0f32; 2]; 3000];
+        single.render(&mut out_single);
+
+        let mut out_1024 = vec![[0.0f32; 2]; 3000];
+        for c in out_1024.chunks_mut(RENDER_CHUNK_FRAMES) {
+            chunked_1024.render(c);
+        }
+
+        let mut out_512 = vec![[0.0f32; 2]; 3000];
+        for c in out_512.chunks_mut(512) {
+            chunked_512.render(c);
+        }
+
+        for i in 0..3000 {
+            assert!(out_single[i][0].is_finite() && out_single[i][1].is_finite());
+            assert!(
+                (out_single[i][0] - out_1024[i][0]).abs() < 1e-6
+                    && (out_single[i][1] - out_1024[i][1]).abs() < 1e-6,
+                "1024-chunk mismatch at frame {i}: single={:?} chunked={:?}",
+                out_single[i],
+                out_1024[i]
+            );
+            assert!(
+                (out_single[i][0] - out_512[i][0]).abs() < 1e-5
+                    && (out_single[i][1] - out_512[i][1]).abs() < 1e-5,
+                "512-chunk mismatch at frame {i}: single={:?} chunked={:?}",
+                out_single[i],
+                out_512[i]
+            );
         }
     }
 }

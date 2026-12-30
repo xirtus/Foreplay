@@ -777,7 +777,7 @@ fn bark_shade(in: BarkVary) -> MainOut {
     let snow_bend = frame.causal_b.y;
     let ember_glow = frame.causal_b.z;
     let emissive_rgb = vec3<f32>(ember_glow, ember_glow * 0.28, ember_glow * 0.03);
-    albedo *= mix(1.0, 0.55, wet) * porosity_darken;
+    albedo *= porosity_darken;
     albedo = mix(albedo, vec3<f32>(0.02), char_blackening);
     let snow = max(frame.season.w, snow_bend) * smoothstep(0.35, 0.75, n.y);
     albedo = mix(albedo, vec3<f32>(0.85, 0.88, 0.92), snow);

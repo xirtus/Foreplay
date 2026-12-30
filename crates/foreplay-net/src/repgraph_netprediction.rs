@@ -11,7 +11,7 @@
 //!   reconciliation, deterministic replay of `(server_tick + 1)..=latest_predicted_tick` only on
 //!   misprediction, and exponential decay of `visual_smoothing_offset: [f32; 3]`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_math::{Quat, Vec3};
 use foreplay_core::causal_field::FieldChunkCoord;
@@ -103,17 +103,19 @@ struct ActorRecord {
 pub struct ReplicationGraphGrid2D {
     cell_size_m: f32,
     plane: RepGridPlane2D,
-    actors: HashMap<u64, ActorRecord>,
+    actors: BTreeMap<u64, ActorRecord>,
     always_relevant: Vec<u64>,
-    dynamic_cells: HashMap<(i32, i32), Vec<u64>>,
-    dirty_dormant_cells: HashMap<(i32, i32), Vec<u64>>,
-    tear_off_cells: HashMap<(i32, i32), Vec<u64>>,
+    dynamic_cells: BTreeMap<(i32, i32), Vec<u64>>,
+    dirty_dormant_cells: BTreeMap<(i32, i32), Vec<u64>>,
+    tear_off_cells: BTreeMap<(i32, i32), Vec<u64>>,
     global_tear_off: Vec<u64>,
     dormant_total_count: usize,
     /// Tracks last replicated `dormancy_epoch` for `(client_id, actor_id)` so each flush delivers once per client.
-    client_dormancy_epochs: HashMap<(u64, u64), u64>,
+    client_dormancy_epochs: BTreeMap<(u64, u64), u64>,
     /// Tracks `(client_id, actor_id)` pairs that have already received their single `TearOff` packet.
-    tear_off_delivered: HashSet<(u64, u64)>,
+    tear_off_delivered: BTreeSet<(u64, u64)>,
+    /// Reusable sorted scratch buffer for cell gather queries (zero-alloc in steady state).
+    scratch_cells_to_visit: Vec<(i32, i32)>,
     last_gather_stats: RepGraphGatherStats,
 }
 
@@ -131,15 +133,16 @@ impl ReplicationGraphGrid2D {
         Self {
             cell_size_m: size,
             plane,
-            actors: HashMap::new(),
+            actors: BTreeMap::new(),
             always_relevant: Vec::new(),
-            dynamic_cells: HashMap::new(),
-            dirty_dormant_cells: HashMap::new(),
-            tear_off_cells: HashMap::new(),
+            dynamic_cells: BTreeMap::new(),
+            dirty_dormant_cells: BTreeMap::new(),
+            tear_off_cells: BTreeMap::new(),
             global_tear_off: Vec::new(),
             dormant_total_count: 0,
-            client_dormancy_epochs: HashMap::new(),
-            tear_off_delivered: HashSet::new(),
+            client_dormancy_epochs: BTreeMap::new(),
+            tear_off_delivered: BTreeSet::new(),
+            scratch_cells_to_visit: Vec::new(),
             last_gather_stats: RepGraphGatherStats::default(),
         }
     }
@@ -187,7 +190,12 @@ impl ReplicationGraphGrid2D {
     fn detach_from_current_bucket(&mut self, actor_id: u64, rec: ActorRecord) {
         match rec.routing {
             RepActorRoutingClass::AlwaysRelevant => {
-                self.swap_remove_from_vec_always(rec.bucket_idx);
+                Self::swap_remove_from_vec(
+                    &mut self.always_relevant,
+                    &mut self.actors,
+                    rec.bucket_idx,
+                    actor_id,
+                );
             }
             RepActorRoutingClass::SpatialDynamic => {
                 Self::swap_remove_from_cell_map(
@@ -195,41 +203,53 @@ impl ReplicationGraphGrid2D {
                     &mut self.actors,
                     rec.cell,
                     rec.bucket_idx,
+                    actor_id,
                 );
             }
             RepActorRoutingClass::SpatialDormant => {
                 self.dormant_total_count = self.dormant_total_count.saturating_sub(1);
-                if rec.in_dirty_dormant_queue
-                    && let Some(list) = self.dirty_dormant_cells.get_mut(&rec.cell)
-                {
-                    list.retain(|&id| id != actor_id);
-                    if list.is_empty() {
-                        self.dirty_dormant_cells.remove(&rec.cell);
-                    }
+                if rec.in_dirty_dormant_queue {
+                    Self::swap_remove_from_cell_map(
+                        &mut self.dirty_dormant_cells,
+                        &mut self.actors,
+                        rec.cell,
+                        rec.bucket_idx,
+                        actor_id,
+                    );
                 }
             }
             RepActorRoutingClass::TearOff => {
                 if rec.tear_off_global {
-                    if let Some(pos) = self.global_tear_off.iter().position(|&id| id == actor_id) {
-                        self.global_tear_off.swap_remove(pos);
-                    }
-                } else if let Some(list) = self.tear_off_cells.get_mut(&rec.cell) {
-                    if let Some(pos) = list.iter().position(|&id| id == actor_id) {
-                        list.swap_remove(pos);
-                    }
-                    if list.is_empty() {
-                        self.tear_off_cells.remove(&rec.cell);
-                    }
+                    Self::swap_remove_from_vec(
+                        &mut self.global_tear_off,
+                        &mut self.actors,
+                        rec.bucket_idx,
+                        actor_id,
+                    );
+                } else {
+                    Self::swap_remove_from_cell_map(
+                        &mut self.tear_off_cells,
+                        &mut self.actors,
+                        rec.cell,
+                        rec.bucket_idx,
+                        actor_id,
+                    );
                 }
             }
         }
     }
 
-    fn swap_remove_from_vec_always(&mut self, idx: usize) {
-        if idx < self.always_relevant.len() {
-            self.always_relevant.swap_remove(idx);
-            if let Some(&moved_id) = self.always_relevant.get(idx)
-                && let Some(moved) = self.actors.get_mut(&moved_id)
+    fn swap_remove_from_vec(
+        vec: &mut Vec<u64>,
+        actors: &mut BTreeMap<u64, ActorRecord>,
+        idx: usize,
+        expected_id: u64,
+    ) {
+        if idx < vec.len() {
+            debug_assert_eq!(vec[idx], expected_id);
+            vec.swap_remove(idx);
+            if let Some(&moved_id) = vec.get(idx)
+                && let Some(moved) = actors.get_mut(&moved_id)
             {
                 moved.bucket_idx = idx;
             }
@@ -237,20 +257,14 @@ impl ReplicationGraphGrid2D {
     }
 
     fn swap_remove_from_cell_map(
-        map: &mut HashMap<(i32, i32), Vec<u64>>,
-        actors: &mut HashMap<u64, ActorRecord>,
+        map: &mut BTreeMap<(i32, i32), Vec<u64>>,
+        actors: &mut BTreeMap<u64, ActorRecord>,
         cell: (i32, i32),
         idx: usize,
+        expected_id: u64,
     ) {
         if let Some(vec) = map.get_mut(&cell) {
-            if idx < vec.len() {
-                vec.swap_remove(idx);
-                if let Some(&moved_id) = vec.get(idx)
-                    && let Some(moved) = actors.get_mut(&moved_id)
-                {
-                    moved.bucket_idx = idx;
-                }
-            }
+            Self::swap_remove_from_vec(vec, actors, idx, expected_id);
             if vec.is_empty() {
                 map.remove(&cell);
             }
@@ -334,6 +348,7 @@ impl ReplicationGraphGrid2D {
                         &mut self.actors,
                         rec.cell,
                         rec.bucket_idx,
+                        actor_id,
                     );
                     let dst = self.dynamic_cells.entry(new_cell).or_default();
                     rec.bucket_idx = dst.len();
@@ -341,29 +356,29 @@ impl ReplicationGraphGrid2D {
                 }
                 RepActorRoutingClass::SpatialDormant => {
                     if rec.in_dirty_dormant_queue {
-                        if let Some(src) = self.dirty_dormant_cells.get_mut(&rec.cell) {
-                            src.retain(|&id| id != actor_id);
-                            if src.is_empty() {
-                                self.dirty_dormant_cells.remove(&rec.cell);
-                            }
-                        }
-                        self.dirty_dormant_cells
-                            .entry(new_cell)
-                            .or_default()
-                            .push(actor_id);
+                        Self::swap_remove_from_cell_map(
+                            &mut self.dirty_dormant_cells,
+                            &mut self.actors,
+                            rec.cell,
+                            rec.bucket_idx,
+                            actor_id,
+                        );
+                        let dst = self.dirty_dormant_cells.entry(new_cell).or_default();
+                        rec.bucket_idx = dst.len();
+                        dst.push(actor_id);
                     }
                 }
                 RepActorRoutingClass::TearOff if !rec.tear_off_global => {
-                    if let Some(src) = self.tear_off_cells.get_mut(&rec.cell) {
-                        src.retain(|&id| id != actor_id);
-                        if src.is_empty() {
-                            self.tear_off_cells.remove(&rec.cell);
-                        }
-                    }
-                    self.tear_off_cells
-                        .entry(new_cell)
-                        .or_default()
-                        .push(actor_id);
+                    Self::swap_remove_from_cell_map(
+                        &mut self.tear_off_cells,
+                        &mut self.actors,
+                        rec.cell,
+                        rec.bucket_idx,
+                        actor_id,
+                    );
+                    let dst = self.tear_off_cells.entry(new_cell).or_default();
+                    rec.bucket_idx = dst.len();
+                    dst.push(actor_id);
                 }
                 RepActorRoutingClass::AlwaysRelevant | RepActorRoutingClass::TearOff => {}
             }
@@ -390,52 +405,57 @@ impl ReplicationGraphGrid2D {
         rec.dormancy_epoch = rec.dormancy_epoch.saturating_add(1);
         rec.dormancy = RepDormancyState::FlushedPending;
         if !rec.in_dirty_dormant_queue {
+            let vec = self.dirty_dormant_cells.entry(rec.cell).or_default();
+            rec.bucket_idx = vec.len();
+            vec.push(actor_id);
             rec.in_dirty_dormant_queue = true;
-            self.dirty_dormant_cells
-                .entry(rec.cell)
-                .or_default()
-                .push(actor_id);
         }
         true
     }
 
     /// Return a flushed dormant actor back to sleeping `DormantAll`, removing it from the dirty queue.
     pub fn reset_dormancy_to_sleep(&mut self, actor_id: u64) -> bool {
-        let Some(rec) = self.actors.get_mut(&actor_id) else {
+        let Some((routing, cell, bucket_idx, in_dirty)) = self
+            .actors
+            .get(&actor_id)
+            .map(|r| (r.routing, r.cell, r.bucket_idx, r.in_dirty_dormant_queue))
+        else {
             return false;
         };
-        if rec.routing != RepActorRoutingClass::SpatialDormant {
+        if routing != RepActorRoutingClass::SpatialDormant {
             return false;
         }
-        rec.dormancy = RepDormancyState::DormantAll;
-        if rec.in_dirty_dormant_queue {
+        if in_dirty {
+            Self::swap_remove_from_cell_map(
+                &mut self.dirty_dormant_cells,
+                &mut self.actors,
+                cell,
+                bucket_idx,
+                actor_id,
+            );
+        }
+        if let Some(rec) = self.actors.get_mut(&actor_id) {
+            rec.dormancy = RepDormancyState::DormantAll;
             rec.in_dirty_dormant_queue = false;
-            if let Some(list) = self.dirty_dormant_cells.get_mut(&rec.cell) {
-                list.retain(|&id| id != actor_id);
-                if list.is_empty() {
-                    self.dirty_dormant_cells.remove(&rec.cell);
-                }
-            }
+            rec.bucket_idx = 0;
         }
         true
     }
 
     /// Clear the per-frame flushed dormant queue after all clients have gathered this server frame.
     pub fn end_replication_frame(&mut self) {
-        let dirty_ids: Vec<u64> = self
-            .dirty_dormant_cells
-            .values()
-            .flat_map(|v| v.iter().copied())
-            .collect();
-        self.dirty_dormant_cells.clear();
-        for id in dirty_ids {
-            if let Some(rec) = self.actors.get_mut(&id) {
-                rec.in_dirty_dormant_queue = false;
-                if rec.routing == RepActorRoutingClass::SpatialDormant {
-                    rec.dormancy = RepDormancyState::DormantAll;
+        for list in self.dirty_dormant_cells.values() {
+            for &id in list {
+                if let Some(rec) = self.actors.get_mut(&id) {
+                    rec.in_dirty_dormant_queue = false;
+                    rec.bucket_idx = 0;
+                    if rec.routing == RepActorRoutingClass::SpatialDormant {
+                        rec.dormancy = RepDormancyState::DormantAll;
+                    }
                 }
             }
         }
+        self.dirty_dormant_cells.clear();
     }
 
     /// Transition an existing actor into `TearOff` mode (delivered one final time per client).
@@ -449,17 +469,20 @@ impl ReplicationGraphGrid2D {
         self.detach_from_current_bucket(actor_id, rec);
 
         let tear_off_global = rec.routing == RepActorRoutingClass::AlwaysRelevant;
-        if tear_off_global {
+        let new_bucket_idx = if tear_off_global {
+            let idx = self.global_tear_off.len();
             self.global_tear_off.push(actor_id);
+            idx
         } else {
-            self.tear_off_cells
-                .entry(rec.cell)
-                .or_default()
-                .push(actor_id);
-        }
+            let vec = self.tear_off_cells.entry(rec.cell).or_default();
+            let idx = vec.len();
+            vec.push(actor_id);
+            idx
+        };
 
         if let Some(slot) = self.actors.get_mut(&actor_id) {
             slot.routing = RepActorRoutingClass::TearOff;
+            slot.bucket_idx = new_bucket_idx;
             slot.dormancy = RepDormancyState::Awake;
             slot.in_dirty_dormant_queue = false;
             slot.tear_off_global = tear_off_global;
@@ -528,8 +551,10 @@ impl ReplicationGraphGrid2D {
             .floor()
             .clamp(-1_000_000.0, 1_000_000.0) as i32;
 
-        let span_cells = i64::from(max_cx - min_cx + 1) * i64::from(max_cy - min_cy + 1);
-        let mut cells_to_visit: Vec<(i32, i32)> = Vec::new();
+        let span_cells = (i64::from(max_cx) - i64::from(min_cx) + 1)
+            * (i64::from(max_cy) - i64::from(min_cy) + 1);
+        let mut cells_to_visit = std::mem::take(&mut self.scratch_cells_to_visit);
+        cells_to_visit.clear();
         if span_cells <= 4096 {
             cells_to_visit.reserve(span_cells as usize);
             for cx in min_cx..=max_cx {
@@ -538,28 +563,30 @@ impl ReplicationGraphGrid2D {
                 }
             }
         } else {
-            let mut set: HashSet<(i32, i32)> = HashSet::new();
-            for &cell in self.dynamic_cells.keys() {
-                if cell.0 >= min_cx && cell.0 <= max_cx && cell.1 >= min_cy && cell.1 <= max_cy {
-                    set.insert(cell);
+            let range_start = (min_cx, min_cy);
+            let range_end = (max_cx, max_cy);
+            for (&cell, _) in self.dynamic_cells.range(range_start..=range_end) {
+                if cell.1 >= min_cy && cell.1 <= max_cy {
+                    cells_to_visit.push(cell);
                 }
             }
-            for &cell in self.dirty_dormant_cells.keys() {
-                if cell.0 >= min_cx && cell.0 <= max_cx && cell.1 >= min_cy && cell.1 <= max_cy {
-                    set.insert(cell);
+            for (&cell, _) in self.dirty_dormant_cells.range(range_start..=range_end) {
+                if cell.1 >= min_cy && cell.1 <= max_cy {
+                    cells_to_visit.push(cell);
                 }
             }
-            for &cell in self.tear_off_cells.keys() {
-                if cell.0 >= min_cx && cell.0 <= max_cx && cell.1 >= min_cy && cell.1 <= max_cy {
-                    set.insert(cell);
+            for (&cell, _) in self.tear_off_cells.range(range_start..=range_end) {
+                if cell.1 >= min_cy && cell.1 <= max_cy {
+                    cells_to_visit.push(cell);
                 }
             }
-            cells_to_visit.extend(set);
+            cells_to_visit.sort_unstable();
+            cells_to_visit.dedup();
         }
 
         stats.cells_visited = cells_to_visit.len();
 
-        for cell in cells_to_visit {
+        for &cell in &cells_to_visit {
             if let Some(dyn_list) = self.dynamic_cells.get(&cell) {
                 stats.dynamic_actors_scanned += dyn_list.len();
                 for &aid in dyn_list {
@@ -604,6 +631,7 @@ impl ReplicationGraphGrid2D {
             }
         }
 
+        self.scratch_cells_to_visit = cells_to_visit;
         stats.actors_returned = result.len();
         self.last_gather_stats = stats;
         result
@@ -1500,5 +1528,102 @@ mod tests {
         assert!(graph.flush_causal_chunk(far));
         let gathered = graph.gather_relevant_causal_chunks_for_client(1, [0.0, 0.0, 0.0], 40.0);
         assert_eq!(gathered, vec![near]);
+    }
+
+    #[test]
+    fn repgraph_wide_radius_gather_is_deterministic_and_reuses_scratch() {
+        let build_graph = || {
+            let mut graph = ReplicationGraphGrid2D::new(10.0);
+            for i in 0..48_u64 {
+                let cx = ((i % 8) as f32) * 120.0 - 400.0;
+                let cz = ((i / 8) as f32) * 140.0 - 300.0;
+                let routing = match i % 3 {
+                    0 => RepActorRoutingClass::SpatialDynamic,
+                    1 => RepActorRoutingClass::SpatialDormant,
+                    _ => RepActorRoutingClass::TearOff,
+                };
+                graph.add_actor(100 + i, [cx, 0.0, cz], routing);
+                if routing == RepActorRoutingClass::SpatialDormant {
+                    assert!(graph.flush_dormancy(100 + i));
+                }
+            }
+            graph
+        };
+
+        let mut g1 = build_graph();
+        let mut g2 = build_graph();
+
+        // 1000 m radius with 10 m cells spans ~40,000 cells (> 4096 wide-radius branch).
+        let first = g1.gather_relevant_actors_for_client(1, [0.0, 0.0, 0.0], 1000.0);
+        assert!(!first.is_empty());
+        let cap_after_first = g1.scratch_cells_to_visit.capacity();
+        let ptr_after_first = g1.scratch_cells_to_visit.as_ptr();
+
+        let second = g1.gather_relevant_actors_for_client(2, [0.0, 0.0, 0.0], 1000.0);
+        assert_eq!(first, second);
+        assert_eq!(g1.scratch_cells_to_visit.capacity(), cap_after_first);
+        assert_eq!(g1.scratch_cells_to_visit.as_ptr(), ptr_after_first);
+
+        let cross_instance = g2.gather_relevant_actors_for_client(1, [0.0, 0.0, 0.0], 1000.0);
+        assert_eq!(first, cross_instance);
+    }
+
+    #[test]
+    fn repgraph_removal_and_migration_clean_dormant_and_tear_off_buckets() {
+        let mut graph = ReplicationGraphGrid2D::new(20.0);
+
+        // 3 flushed dormant actors sharing cell (0, 0) to exercise swap-remove index updates.
+        for id in [10_u64, 11, 12] {
+            graph.add_actor(id, [1.0, 0.0, 1.0], RepActorRoutingClass::SpatialDormant);
+            assert!(graph.flush_dormancy(id));
+        }
+        // 3 global tear-off actors (promoted from AlwaysRelevant).
+        for id in [20_u64, 21, 22] {
+            graph.add_actor(id, [0.0, 0.0, 0.0], RepActorRoutingClass::AlwaysRelevant);
+            assert!(graph.tear_off_actor(id));
+        }
+        // 3 spatial tear-off actors sharing cell (0, 0).
+        for id in [30_u64, 31, 32] {
+            graph.add_actor(id, [2.0, 0.0, 2.0], RepActorRoutingClass::TearOff);
+        }
+
+        // Remove middle elements first so swap-remove moves tail elements into their slots.
+        assert!(graph.remove_actor(10));
+        assert!(graph.update_actor_position(11, [100.0, 0.0, 100.0]));
+        assert!(graph.reset_dormancy_to_sleep(12));
+        assert_eq!(graph.dirty_dormant_cells.len(), 1);
+        assert!(!graph.dirty_dormant_cells.contains_key(&(0, 0)));
+        assert_eq!(graph.dirty_dormant_cells.get(&(5, 5)), Some(&vec![11]));
+        assert!(graph.remove_actor(11));
+        assert!(graph.dirty_dormant_cells.is_empty());
+        assert!(graph.remove_actor(12));
+        assert_eq!(graph.dormant_actor_count(), 0);
+
+        // Remove global tear-off actors in swap-remove order.
+        assert!(graph.remove_actor(20));
+        assert_eq!(graph.global_tear_off, vec![22, 21]);
+        assert!(graph.remove_actor(22));
+        assert_eq!(graph.global_tear_off, vec![21]);
+        assert!(graph.remove_actor(21));
+        assert!(graph.global_tear_off.is_empty());
+
+        // Migrate and remove spatial tear-off actors, leaving zero stale cell entries.
+        assert!(graph.remove_actor(30));
+        assert!(graph.update_actor_position(31, [60.0, 0.0, 60.0]));
+        assert_eq!(graph.tear_off_cells.get(&(0, 0)), Some(&vec![32]));
+        assert_eq!(graph.tear_off_cells.get(&(3, 3)), Some(&vec![31]));
+        assert!(graph.remove_actor(31));
+        assert!(graph.remove_actor(32));
+        assert!(graph.tear_off_cells.is_empty());
+
+        // Verify gather returns nothing and client tracking maps contain no stale IDs.
+        assert!(
+            graph
+                .gather_relevant_actors_for_client(1, [0.0, 0.0, 0.0], 200.0)
+                .is_empty()
+        );
+        assert!(graph.client_dormancy_epochs.is_empty());
+        assert!(graph.tear_off_delivered.is_empty());
+        assert_eq!(graph.actor_count(), 0);
     }
 }

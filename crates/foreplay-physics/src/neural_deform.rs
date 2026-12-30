@@ -3287,14 +3287,11 @@ fn compute_dihedral_angle(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3) -> f32 {
 }
 
 #[inline]
-fn wrap_angle_pi_local(mut angle: f32) -> f32 {
-    while angle > std::f32::consts::PI {
-        angle -= std::f32::consts::TAU;
+fn wrap_angle_pi_local(angle: f32) -> f32 {
+    if !angle.is_finite() {
+        return 0.0;
     }
-    while angle < -std::f32::consts::PI {
-        angle += std::f32::consts::TAU;
-    }
-    angle
+    (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
 // ============================================================================
@@ -4558,5 +4555,18 @@ mod tests {
         assert!(cube.min_det_f() > 0.65);
         assert!((cube.total_current_volume() - 1.0).abs() < 0.15);
         assert!(cube.particles.iter().all(|p| p.position.y >= -1e-4));
+    }
+
+    #[test]
+    fn wrap_angle_pi_local_is_o1_and_finite_guarded() {
+        let pi = std::f32::consts::PI;
+        assert_eq!(wrap_angle_pi_local(0.0), 0.0);
+        for x in [pi, -pi, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle_pi_local(x);
+            assert!(w.is_finite() && (-pi..=pi).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle_pi_local(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi_local(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi_local(f32::NAN), 0.0);
     }
 }

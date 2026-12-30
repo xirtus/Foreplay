@@ -273,7 +273,7 @@ impl PoseSearchDatabase {
             .map(|s| (s, Self::compute_cost(s, query, weights)))
             .collect();
 
-        matches.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        matches.sort_by(|a, b| a.1.total_cmp(&b.1));
         matches.truncate(k);
         matches
     }
@@ -335,5 +335,43 @@ impl InertialBlendState {
             );
         inert.joints[0].elapsed = self.elapsed;
         inert
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pose_search_k_nearest_handles_nan_cost_with_total_cmp() {
+        let mut db = PoseSearchDatabase::new();
+        db.add_sample(MotionSample {
+            sample_id: 1,
+            anim_id: "valid".into(),
+            time: 0.0,
+            velocity: Vec3::new(1.0, 0.0, 0.0),
+            future_trajectory_200ms: Vec3::ZERO,
+            left_foot_offset: Vec3::ZERO,
+            right_foot_offset: Vec3::ZERO,
+        });
+        db.add_sample(MotionSample {
+            sample_id: 2,
+            anim_id: "nan".into(),
+            time: 0.0,
+            velocity: Vec3::new(f32::NAN, 0.0, 0.0),
+            future_trajectory_200ms: Vec3::ZERO,
+            left_foot_offset: Vec3::ZERO,
+            right_foot_offset: Vec3::ZERO,
+        });
+        let query = MotionQuery {
+            target_velocity: Vec3::new(1.0, 0.0, 0.0),
+            target_trajectory_200ms: Vec3::ZERO,
+            current_left_foot: Vec3::ZERO,
+            current_right_foot: Vec3::ZERO,
+        };
+        let results = db.search_k_nearest(&query, &MotionCostWeights::default(), 2);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].0.sample_id, 1);
+        assert!(results[1].1.is_nan());
     }
 }

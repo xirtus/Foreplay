@@ -1769,9 +1769,11 @@ impl PhaseSyncedBlendSpace {
 
     /// Adds a clip keyed by `speed_mps` and registers it in the internal sync group.
     pub fn add_clip(&mut self, speed_mps: f32, clip: AuthoredTrsClip) {
+        if !speed_mps.is_finite() {
+            return;
+        }
         self.clips.push((speed_mps, clip));
-        self.clips
-            .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        self.clips.sort_by(|a, b| a.0.total_cmp(&b.0));
         self.rebuild_sync_entries();
     }
 
@@ -3890,5 +3892,36 @@ mod tests {
             left_swing_angle > right_swing_angle + 0.10,
             "limp_asymmetry=1.0 must noticeably attenuate right-leg swing ({left_swing_angle} vs {right_swing_angle})"
         );
+    }
+
+    #[test]
+    fn test_phase_synced_blend_space_ignores_nan_and_sorts_with_total_cmp() {
+        let rig = HumanoidRigMap::standard_humanoid();
+        let walk = LocomotionClipCrafter::synthesize_clip(
+            "Walk",
+            GaitArchetype::NeutralWalk,
+            &rig,
+            60.0,
+            1,
+        );
+        let sprint = LocomotionClipCrafter::synthesize_clip(
+            "Sprint",
+            GaitArchetype::HeroicSprint,
+            &rig,
+            60.0,
+            1,
+        );
+        let mut bs = PhaseSyncedBlendSpace::new("NanGuard");
+        bs.add_clip(sprint.authored_speed_mps, sprint.clone());
+        bs.add_clip(f32::NAN, walk.clone());
+        bs.add_clip(f32::INFINITY, walk.clone());
+        bs.add_clip(walk.authored_speed_mps, walk.clone());
+        assert_eq!(bs.clips.len(), 2);
+        assert!(bs.clips[0].0 <= bs.clips[1].0);
+
+        // Even if a NaN key is pushed directly into the public Vec, sorting stays panic-free.
+        bs.clips.push((f32::NAN, walk.clone()));
+        bs.add_clip(2.0, walk);
+        assert_eq!(bs.clips.len(), 4);
     }
 }

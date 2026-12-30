@@ -33,6 +33,8 @@ const MAX_UNRELIABLE_REORDER_LAG: u32 = 16;
 const MAX_REASSEMBLY_PENDING_MESSAGES: usize = 32;
 const HANDSHAKE_RETRY_INTERVAL: Duration = Duration::from_millis(40);
 const HANDSHAKE_MAX_RETRIES: u32 = 25;
+const MAX_PENDING_CHALLENGES: usize = 4096;
+const PENDING_CHALLENGE_TTL: Duration = Duration::from_secs(10);
 
 /// Wire packet opcodes for [`UdpMultiplayerPeer`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1017,9 +1019,7 @@ impl UdpMultiplayerPeer {
 
         // 2. Clean stale pending handshake challenges on server
         if self.role == UdpPeerRole::Server {
-            self.pending_challenges.retain(|_, ch| {
-                now.saturating_duration_since(ch.created_at) < Duration::from_secs(10)
-            });
+            self.prune_expired_challenges(now);
         }
 
         // 3. Process per-peer RTO retransmissions, send window promotion, dirty ACKs, keepalives & timeouts
@@ -1248,6 +1248,11 @@ impl UdpMultiplayerPeer {
     // Internal Protocol Mechanics
     // ---------------------------------------------------------------------
 
+    fn prune_expired_challenges(&mut self, now: Instant) {
+        self.pending_challenges
+            .retain(|_, ch| now.saturating_duration_since(ch.created_at) < PENDING_CHALLENGE_TTL);
+    }
+
     fn drive_client_handshake(&mut self, now: Instant) -> Result<usize, UdpTransportError> {
         let Some(hs) = self.client_handshake.as_mut() else {
             return Ok(0);
@@ -1443,21 +1448,33 @@ impl UdpMultiplayerPeer {
                     if self.peers.len() >= self.config.max_clients {
                         return Ok(());
                     }
-                    let cookie = self.challenge_cookie(src_addr, client_nonce);
-                    let secret_id = self.next_client_peer_id;
-                    let entry = self
-                        .pending_challenges
-                        .entry((src_addr, client_nonce))
-                        .or_insert_with(|| PendingChallenge {
-                            client_nonce,
-                            cookie,
-                            assigned_peer_id: secret_id,
-                            created_at: now,
-                        });
-                    if entry.assigned_peer_id == self.next_client_peer_id {
+                    let (n, c, pid) = if let Some(entry) =
+                        self.pending_challenges.get(&(src_addr, client_nonce))
+                    {
+                        (entry.client_nonce, entry.cookie, entry.assigned_peer_id)
+                    } else {
+                        if self.pending_challenges.len() >= MAX_PENDING_CHALLENGES {
+                            self.prune_expired_challenges(now);
+                            if self.pending_challenges.len() >= MAX_PENDING_CHALLENGES {
+                                // Drop new unauthenticated challenge cleanly to bound memory
+                                // without evicting existing pending or established sessions.
+                                return Ok(());
+                            }
+                        }
+                        let cookie = self.challenge_cookie(src_addr, client_nonce);
+                        let pid = self.next_client_peer_id;
                         self.next_client_peer_id = self.next_client_peer_id.saturating_add(1);
-                    }
-                    let (n, c, pid) = (entry.client_nonce, entry.cookie, entry.assigned_peer_id);
+                        self.pending_challenges.insert(
+                            (src_addr, client_nonce),
+                            PendingChallenge {
+                                client_nonce,
+                                cookie,
+                                assigned_peer_id: pid,
+                                created_at: now,
+                            },
+                        );
+                        (client_nonce, cookie, pid)
+                    };
                     if send_scratch_datagram(&self.socket, &mut self.tx_scratch, src_addr, |buf| {
                         write_challenge(buf, n, c, pid);
                     })? {
@@ -2898,5 +2915,76 @@ mod tests {
                 .get_property("pos")
                 .is_some()
         );
+    }
+
+    #[test]
+    fn pending_challenges_are_capped_and_valid_handshakes_still_succeed() {
+        let cfg = UdpTransportConfig::default();
+        let mut server = UdpMultiplayerPeer::create_server(loopback_ephemeral(), cfg).unwrap();
+        let sink = UdpSocket::bind(loopback_ephemeral()).unwrap();
+        sink.set_nonblocking(true).unwrap();
+        let src_addr = sink.local_addr().unwrap();
+        let t0 = Instant::now();
+        let mut summary = UdpPollSummary::default();
+        let mut pkt = Vec::with_capacity(32);
+        let mut drain_buf = [0u8; MAX_DATAGRAM_BYTES];
+
+        // Flood more unauthenticated ConnectSyn challenges than the cap.
+        for nonce in 1..=(MAX_PENDING_CHALLENGES as u64 + 64) {
+            pkt.clear();
+            write_connect_syn(&mut pkt, nonce);
+            server
+                .handle_datagram(&pkt, src_addr, t0, &mut summary)
+                .unwrap();
+            if nonce % 64 == 0 {
+                while sink.recv(&mut drain_buf).is_ok() {}
+            }
+        }
+        while sink.recv(&mut drain_buf).is_ok() {}
+        assert_eq!(server.pending_challenges.len(), MAX_PENDING_CHALLENGES);
+
+        // A valid retry for an existing pending challenge still completes handshake.
+        let valid_nonce = 1_u64;
+        let valid_cookie = server.challenge_cookie(src_addr, valid_nonce);
+        pkt.clear();
+        write_connect_ack(&mut pkt, valid_nonce, valid_cookie);
+        server
+            .handle_datagram(&pkt, src_addr, t0, &mut summary)
+            .unwrap();
+        assert_eq!(server.connected_peers().len(), 1);
+        let established_pid = server.connected_peers()[0];
+        assert_eq!(server.pending_challenges.len(), MAX_PENDING_CHALLENGES - 1);
+
+        // Filling the freed slot hits the cap again; an extra flood does not evict established peer.
+        let sink2 = UdpSocket::bind(loopback_ephemeral()).unwrap();
+        sink2.set_nonblocking(true).unwrap();
+        let src2 = sink2.local_addr().unwrap();
+        for nonce in 1..=8_u64 {
+            pkt.clear();
+            write_connect_syn(&mut pkt, nonce);
+            server.handle_datagram(&pkt, src2, t0, &mut summary).unwrap();
+        }
+        while sink2.recv(&mut drain_buf).is_ok() {}
+        assert!(server.pending_challenges.len() <= MAX_PENDING_CHALLENGES);
+        assert!(server.peers.contains_key(&established_pid));
+
+        // After TTL expiry, inserting a new challenge prunes stale entries and succeeds.
+        let t1 = t0 + PENDING_CHALLENGE_TTL + Duration::from_millis(1);
+        let fresh_nonce = 99_999_u64;
+        pkt.clear();
+        write_connect_syn(&mut pkt, fresh_nonce);
+        server
+            .handle_datagram(&pkt, src2, t1, &mut summary)
+            .unwrap();
+        assert_eq!(server.pending_challenges.len(), 1);
+        let fresh_cookie = server.challenge_cookie(src2, fresh_nonce);
+        pkt.clear();
+        write_connect_ack(&mut pkt, fresh_nonce, fresh_cookie);
+        server
+            .handle_datagram(&pkt, src2, t1, &mut summary)
+            .unwrap();
+        assert_eq!(server.connected_peers().len(), 2);
+        assert!(server.pending_challenges.is_empty());
+        assert!(server.peers.contains_key(&established_pid));
     }
 }
