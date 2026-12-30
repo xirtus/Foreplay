@@ -299,6 +299,27 @@ impl RealVideoPostConfig {
     }
 }
 
+fn finalize_env_real_video_post_config(
+    res: Result<RealVideoPostConfig, RenderHardwareError>,
+) -> RealVideoPostConfig {
+    match res {
+        Ok(mut cfg) => {
+            if cfg.pixsoma_weights.is_some() {
+                cfg.enabled = true;
+            }
+            cfg
+        }
+        Err(err) => {
+            eprintln!("[foreplay-render] ignoring invalid {PIXSOMA_V2_WEIGHTS_ENV}: {err}");
+            RealVideoPostConfig::default()
+        }
+    }
+}
+
+fn real_video_post_config_from_env() -> RealVideoPostConfig {
+    finalize_env_real_video_post_config(RealVideoPostConfig::default().with_pixsoma_weights_from_env())
+}
+
 // ============================================================================
 // Uniform Structs
 // ============================================================================
@@ -6451,7 +6472,7 @@ impl RayPipeline {
             sun_nrc_state: None,
             micro_sss_params: MicroSssParams::default(),
             micro_sss_state: None,
-            real_video_post_config: RealVideoPostConfig::default(),
+            real_video_post_config: real_video_post_config_from_env(),
             real_video_post_state: None,
             pixsoma_temporal_reset_pending: false,
             sample_window: None,
@@ -14986,5 +15007,54 @@ mod tests {
             "[REAL-VIDEO TEMPORAL RESET GPU] camera_cut_vs_fresh_diff=0 bytes ({} bytes checked)",
             cut_rgba.len()
         );
+    }
+
+    #[test]
+    fn real_video_post_config_from_env_wiring() {
+        let dir = std::env::temp_dir().join(format!(
+            "fp_g3_pixsoma_env_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let valid_path = dir.join("pixsoma_v2.bin");
+        let bad_path = dir.join("bad_pixsoma_v2.bin");
+        let bytes = PixSomaV2Weights::open_hdr_t4_trained().to_bytes();
+        std::fs::write(&valid_path, &bytes).expect("write valid weights");
+        std::fs::write(&bad_path, b"corrupt").expect("write invalid weights");
+
+        // Unset and blank leave real-video post disabled with zero allocations.
+        let unset = finalize_env_real_video_post_config(
+            RealVideoPostConfig::default().load_pixsoma_weights_env_value(None),
+        );
+        assert!(!unset.enabled && !unset.has_active_stage() && unset.pixsoma_weights.is_none());
+
+        let blank = finalize_env_real_video_post_config(
+            RealVideoPostConfig::default()
+                .load_pixsoma_weights_env_value(Some(std::ffi::OsStr::new("   "))),
+        );
+        assert!(!blank.enabled && !blank.has_active_stage() && blank.pixsoma_weights.is_none());
+
+        // Invalid path/payload falls back cleanly to disabled default without panicking.
+        let bad = finalize_env_real_video_post_config(
+            RealVideoPostConfig::default()
+                .load_pixsoma_weights_env_value(Some(bad_path.as_os_str())),
+        );
+        assert!(!bad.enabled && !bad.has_active_stage() && bad.pixsoma_weights.is_none());
+
+        // Valid 5,472 B weights activate the opt-in post-lighting path.
+        let loaded = finalize_env_real_video_post_config(
+            RealVideoPostConfig::default()
+                .load_pixsoma_weights_env_value(Some(valid_path.as_os_str())),
+        );
+        assert!(loaded.enabled && loaded.has_active_stage());
+        assert_eq!(
+            loaded.pixsoma_weights.as_ref().map(PixSomaV2Weights::to_bytes),
+            Some(bytes)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

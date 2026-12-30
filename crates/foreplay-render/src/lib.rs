@@ -97,6 +97,7 @@ pub mod pipeline_cache;
 pub mod precipitation;
 pub mod presentation;
 pub mod rays_house;
+pub use rays_house::pipeline::{PIXSOMA_V2_WEIGHTS_ENV, RealVideoPostConfig};
 pub mod screen_space_gi;
 pub mod sexos_gpu;
 pub mod shader;
