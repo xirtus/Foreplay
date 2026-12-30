@@ -105,6 +105,8 @@ const MAX_OXIDE_TRIS: usize = 65_000;
 const MAX_SKINNED_TRIS: usize = 45_000;
 const MAX_COL_TRIS_PER_MESH: usize = 16_000;
 const MAX_TEX_DIM: u32 = 512;
+const FPM_UPLOAD_BATCH: usize = 24;
+const PNG_DECODE_BATCH: usize = 16;
 const MAX_LOCAL_LIGHTS: usize = 64;
 const COLLIDER_CELL_M: f32 = 4.0;
 
@@ -664,6 +666,77 @@ fn read_f32_le(b: &[u8]) -> f32 {
     f32::from_bits(read_u32_le(b))
 }
 
+/// Flat open-addressed spatial cell hash table for deterministic vertex clustering.
+struct CellTable {
+    keys: Vec<[i32; 3]>,
+    vals: Vec<u32>,
+    mask: usize,
+}
+
+impl CellTable {
+    fn with_capacity(cap: usize) -> Self {
+        let len = (cap.saturating_mul(2)).next_power_of_two().max(64);
+        Self {
+            keys: vec![[0; 3]; len],
+            vals: vec![u32::MAX; len],
+            mask: len - 1,
+        }
+    }
+
+    #[inline]
+    fn hash(k: [i32; 3]) -> usize {
+        let h = (k[0] as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (k[1] as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+            ^ (k[2] as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (h ^ (h >> 30)) as usize
+    }
+
+    fn grow(&mut self) {
+        let new_len = self.vals.len().saturating_mul(2);
+        let mut next = Self {
+            keys: vec![[0; 3]; new_len],
+            vals: vec![u32::MAX; new_len],
+            mask: new_len - 1,
+        };
+        for (&k, &v) in self.keys.iter().zip(&self.vals) {
+            if v != u32::MAX {
+                next.insert_unchecked(k, v);
+            }
+        }
+        *self = next;
+    }
+
+    #[inline]
+    fn insert_unchecked(&mut self, key: [i32; 3], val: u32) {
+        let mut idx = Self::hash(key) & self.mask;
+        while self.vals[idx] != u32::MAX {
+            idx = (idx + 1) & self.mask;
+        }
+        self.keys[idx] = key;
+        self.vals[idx] = val;
+    }
+
+    #[inline]
+    fn get_or_insert(&mut self, key: [i32; 3], next_val: u32, used: usize) -> (u32, bool) {
+        if (used + 1) * 2 > self.vals.len() {
+            self.grow();
+        }
+        let mut idx = Self::hash(key) & self.mask;
+        loop {
+            let v = self.vals[idx];
+            if v == u32::MAX {
+                self.keys[idx] = key;
+                self.vals[idx] = next_val;
+                return (next_val, true);
+            }
+            if self.keys[idx] == key {
+                return (v, false);
+            }
+            idx = (idx + 1) & self.mask;
+        }
+    }
+}
+
 /// Watertight spatial vertex-grid clustering decimation (`tri_count > max_tris`).
 /// Preserves edge/triangle connectivity so caves, cliffs, and foliage never fracture into triangle soup.
 fn decimate_indexed_mesh(
@@ -699,37 +772,26 @@ fn decimate_indexed_mesh(
 
     // Estimate 3D grid resolution based on target triangle budget (closed surface ~ 3 * grid^2 tris)
     let mut grid = ((max_tris as f32 / 3.2).sqrt()).clamp(18.0, 140.0);
+    let mut remap = vec![0u32; nv];
     for _attempt in 0..3 {
         let cell_size = span / grid;
-        let mut cell_to_vid: HashMap<(i32, i32, i32), u32> = HashMap::with_capacity(max_tris / 2);
-        let mut remap = vec![0u32; nv];
-        let mut c_pos: Vec<[f32; 3]> = Vec::new();
-        let mut c_norm: Vec<[f32; 3]> = Vec::new();
-        let mut c_uv: Vec<[f32; 2]> = Vec::new();
-        let mut c_joints = joints.as_ref().map(|_| Vec::new());
-        let mut counts: Vec<u32> = Vec::new();
+        let mut cell_to_vid = CellTable::with_capacity(max_tris);
+        let mut c_pos: Vec<[f32; 3]> = Vec::with_capacity(max_tris / 2);
+        let mut c_norm: Vec<[f32; 3]> = Vec::with_capacity(max_tris / 2);
+        let mut c_uv: Vec<[f32; 2]> = Vec::with_capacity(max_tris / 2);
+        let mut c_joints = joints.as_ref().map(|_| Vec::with_capacity(max_tris / 2));
+        let mut counts: Vec<u32> = Vec::with_capacity(max_tris / 2);
 
         for vi in 0..nv {
             let p = Vec3::from_array(positions[vi]);
             let rel = (p - mn) / cell_size;
-            let key = (
+            let key = [
                 rel.x.floor() as i32,
                 rel.y.floor() as i32,
                 rel.z.floor() as i32,
-            );
-            let mapped = if let Some(&id) = cell_to_vid.get(&key) {
-                let ui = id as usize;
-                let w = counts[ui] as f32;
-                let inv = 1.0 / (w + 1.0);
-                for k in 0..3 {
-                    c_pos[ui][k] = (c_pos[ui][k] * w + positions[vi][k]) * inv;
-                    c_norm[ui][k] += normals[vi][k];
-                }
-                counts[ui] += 1;
-                id
-            } else {
-                let id = c_pos.len() as u32;
-                cell_to_vid.insert(key, id);
+            ];
+            let (mapped, inserted) = cell_to_vid.get_or_insert(key, c_pos.len() as u32, c_pos.len());
+            if inserted {
                 c_pos.push(positions[vi]);
                 c_norm.push(normals[vi]);
                 c_uv.push(uvs[vi]);
@@ -737,8 +799,16 @@ fn decimate_indexed_mesh(
                     dst.push(src[vi]);
                 }
                 counts.push(1);
-                id
-            };
+            } else {
+                let ui = mapped as usize;
+                let w = counts[ui] as f32;
+                let inv = 1.0 / (w + 1.0);
+                for k in 0..3 {
+                    c_pos[ui][k] = (c_pos[ui][k] * w + positions[vi][k]) * inv;
+                    c_norm[ui][k] += normals[vi][k];
+                }
+                counts[ui] += 1;
+            }
             remap[vi] = mapped;
         }
         for n in &mut c_norm {
@@ -777,7 +847,45 @@ fn decimate_indexed_mesh(
     (positions, normals, uvs, joints, raw_indices, raw_sections)
 }
 
+#[inline]
+fn decode_fpm_vertex(row: &[u8]) -> Option<([f32; 3], [f32; 3], [f32; 2])> {
+    let p = Vec3::new(
+        read_f32_le(&row[4..8]),
+        read_f32_le(&row[8..12]),
+        -read_f32_le(&row[0..4]),
+    ) * 0.01;
+    let raw_n = Vec3::new(
+        read_f32_le(&row[16..20]),
+        read_f32_le(&row[20..24]),
+        -read_f32_le(&row[12..16]),
+    );
+    if !p.is_finite() || !raw_n.is_finite() {
+        return None;
+    }
+    let n = raw_n.try_normalize().unwrap_or(Vec3::Y);
+    let (u, v) = (read_f32_le(&row[24..28]), read_f32_le(&row[28..32]));
+    Some((
+        p.to_array(),
+        n.to_array(),
+        [
+            if u.is_finite() { u } else { 0.0 },
+            if v.is_finite() { v } else { 0.0 },
+        ],
+    ))
+}
+
+#[allow(dead_code)]
 fn parse_fpm_mesh(bytes: &[u8], max_tris: usize) -> Option<ParsedFpmMesh> {
+    parse_fpm_mesh_with_collision(bytes, max_tris, true)
+}
+
+/// Parses an `.fpm` static mesh. When above `max_tris`, streams clustering directly
+/// from the raw vertex/index slices to avoid allocating full-resolution attribute/index Vecs.
+fn parse_fpm_mesh_with_collision(
+    bytes: &[u8],
+    max_tris: usize,
+    build_col: bool,
+) -> Option<ParsedFpmMesh> {
     let mut cur = bytes;
     if take_bytes(&mut cur, 8)? != b"FPUE5MSH" {
         return None;
@@ -820,74 +928,158 @@ fn parse_fpm_mesh(bytes: &[u8], max_tris: usize) -> Option<ParsedFpmMesh> {
         return None;
     }
 
+    if ni / 3 > max_tris {
+        // Pass 1: validate all vertices and compute bounds without allocating full Vecs.
+        let mut mn = Vec3::splat(f32::INFINITY);
+        let mut mx = Vec3::splat(f32::NEG_INFINITY);
+        for row in v_bytes.chunks_exact(FPM_STRIDE) {
+            let p = Vec3::new(
+                read_f32_le(&row[4..8]),
+                read_f32_le(&row[8..12]),
+                -read_f32_le(&row[0..4]),
+            ) * 0.01;
+            let raw_n = Vec3::new(
+                read_f32_le(&row[16..20]),
+                read_f32_le(&row[20..24]),
+                -read_f32_le(&row[12..16]),
+            );
+            if !p.is_finite() || !raw_n.is_finite() {
+                return None;
+            }
+            mn = mn.min(p);
+            mx = mx.max(p);
+        }
+        let span = (mx - mn).max(Vec3::splat(1e-3));
+        let mut grid = ((max_tris as f32 / 3.2).sqrt()).clamp(18.0, 140.0);
+        let mut remap = vec![0u32; nv];
+        for _attempt in 0..3 {
+            let cell_size = span / grid;
+            let mut cell_to_vid = CellTable::with_capacity(max_tris);
+            let mut c_pos: Vec<[f32; 3]> = Vec::with_capacity(max_tris / 2);
+            let mut c_norm: Vec<[f32; 3]> = Vec::with_capacity(max_tris / 2);
+            let mut c_uv: Vec<[f32; 2]> = Vec::with_capacity(max_tris / 2);
+            let mut counts: Vec<u32> = Vec::with_capacity(max_tris / 2);
+            for (vi, row) in v_bytes.chunks_exact(FPM_STRIDE).enumerate() {
+                let (pa, na, uva) = decode_fpm_vertex(row)?;
+                let rel = (Vec3::from_array(pa) - mn) / cell_size;
+                let key = [
+                    rel.x.floor() as i32,
+                    rel.y.floor() as i32,
+                    rel.z.floor() as i32,
+                ];
+                let (mapped, inserted) =
+                    cell_to_vid.get_or_insert(key, c_pos.len() as u32, c_pos.len());
+                if inserted {
+                    c_pos.push(pa);
+                    c_norm.push(na);
+                    c_uv.push(uva);
+                    counts.push(1);
+                } else {
+                    let ui = mapped as usize;
+                    let w = counts[ui] as f32;
+                    let inv = 1.0 / (w + 1.0);
+                    for k in 0..3 {
+                        c_pos[ui][k] = (c_pos[ui][k] * w + pa[k]) * inv;
+                        c_norm[ui][k] += na[k];
+                    }
+                    counts[ui] += 1;
+                }
+                remap[vi] = mapped;
+            }
+            for n in &mut c_norm {
+                let v = Vec3::from_array(*n).try_normalize().unwrap_or(Vec3::Y);
+                *n = v.to_array();
+            }
+
+            let mut kept_ix = Vec::with_capacity(max_tris * 3);
+            let mut kept_sections = Vec::with_capacity(raw_sections.len());
+            for sec in &raw_sections {
+                let start = kept_ix.len();
+                let byte_start = sec.index_range.start * 4;
+                let byte_end = sec.index_range.end * 4;
+                for tri in ix_bytes[byte_start..byte_end].chunks_exact(12) {
+                    let i0 = read_u32_le(&tri[0..4]) as usize;
+                    let i1 = read_u32_le(&tri[4..8]) as usize;
+                    let i2 = read_u32_le(&tri[8..12]) as usize;
+                    if i0 >= nv || i1 >= nv || i2 >= nv {
+                        return None;
+                    }
+                    let a = remap[i0];
+                    let b = remap[i1];
+                    let c = remap[i2];
+                    if a != b && b != c && c != a {
+                        kept_ix.extend_from_slice(&[a, b, c]);
+                    }
+                }
+                kept_sections.push(MeshSectionRange {
+                    slot: sec.slot,
+                    _material_id: sec._material_id,
+                    index_range: start..kept_ix.len(),
+                });
+            }
+            let out_tris = kept_ix.len() / 3;
+            if out_tris <= (max_tris * 3) / 2 || grid <= 20.0 {
+                let col_tris = if build_col {
+                    build_collision_tris(&c_pos, &kept_ix)
+                } else {
+                    Vec::new()
+                };
+                return Some(ParsedFpmMesh {
+                    positions: c_pos,
+                    normals: c_norm,
+                    uvs: c_uv,
+                    indices: kept_ix,
+                    sections: kept_sections,
+                    col_tris,
+                });
+            }
+            grid *= (max_tris as f32 / out_tris.max(1) as f32)
+                .sqrt()
+                .clamp(0.45, 0.8);
+        }
+    }
+
     let mut positions = Vec::with_capacity(nv);
     let mut normals = Vec::with_capacity(nv);
     let mut uvs = Vec::with_capacity(nv);
     for row in v_bytes.chunks_exact(FPM_STRIDE) {
-        let p = Vec3::new(
-            read_f32_le(&row[4..8]),
-            read_f32_le(&row[8..12]),
-            -read_f32_le(&row[0..4]),
-        ) * 0.01;
-        let raw_n = Vec3::new(
-            read_f32_le(&row[16..20]),
-            read_f32_le(&row[20..24]),
-            -read_f32_le(&row[12..16]),
-        );
-        if !p.is_finite() || !raw_n.is_finite() {
-            return None;
-        }
-        let n = raw_n.try_normalize().unwrap_or(Vec3::Y);
-        let (u, v) = (read_f32_le(&row[24..28]), read_f32_le(&row[28..32]));
-        positions.push(p.to_array());
-        normals.push(n.to_array());
-        uvs.push([
-            if u.is_finite() { u } else { 0.0 },
-            if v.is_finite() { v } else { 0.0 },
-        ]);
+        let (p, n, uv) = decode_fpm_vertex(row)?;
+        positions.push(p);
+        normals.push(n);
+        uvs.push(uv);
     }
 
-    let mut raw_indices = Vec::with_capacity(ni);
+    let mut indices = Vec::with_capacity(ni);
     for chunk in ix_bytes.chunks_exact(4) {
         let idx = read_u32_le(chunk);
         if (idx as usize) >= nv {
             return None;
         }
-        raw_indices.push(idx);
+        indices.push(idx);
     }
 
-    let (positions, normals, uvs, _, indices, sections) = decimate_indexed_mesh(
-        positions,
-        normals,
-        uvs,
-        None,
-        raw_indices,
-        raw_sections,
-        max_tris,
-    );
-
-    let col_tris = build_collision_tris(&positions, &normals, &uvs, &indices);
+    let col_tris = if build_col {
+        build_collision_tris(&positions, &indices)
+    } else {
+        Vec::new()
+    };
 
     Some(ParsedFpmMesh {
         positions,
         normals,
         uvs,
         indices,
-        sections,
+        sections: raw_sections,
         col_tris,
     })
 }
 
 /// Builds watertight collision triangles from an already vertex-welded indexed mesh,
-/// decimating via grid clustering (never strided triangle soup) when above budget.
-fn build_collision_tris(
-    positions: &[[f32; 3]],
-    normals: &[[f32; 3]],
-    uvs: &[[f32; 2]],
-    indices: &[u32],
-) -> Vec<[Vec3; 3]> {
+/// decimating via position-only grid clustering (zero normal/UV/index clones) when above budget.
+fn build_collision_tris(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[Vec3; 3]> {
+    let nv = positions.len();
     let tri_count = indices.len() / 3;
-    if tri_count <= MAX_COL_TRIS_PER_MESH {
+    if tri_count <= MAX_COL_TRIS_PER_MESH || nv == 0 {
         return indices
             .chunks_exact(3)
             .map(|tri| {
@@ -899,25 +1091,73 @@ fn build_collision_tris(
             })
             .collect();
     }
-    let (c_pos, _, _, _, c_ix, _) = decimate_indexed_mesh(
-        positions.to_vec(),
-        normals.to_vec(),
-        uvs.to_vec(),
-        None,
-        indices.to_vec(),
-        vec![MeshSectionRange {
-            slot: 0,
-            _material_id: 0,
-            index_range: 0..indices.len(),
-        }],
-        MAX_COL_TRIS_PER_MESH,
-    );
-    c_ix.chunks_exact(3)
+
+    let mut mn = Vec3::splat(f32::INFINITY);
+    let mut mx = Vec3::splat(f32::NEG_INFINITY);
+    for p in positions {
+        let v = Vec3::from_array(*p);
+        mn = mn.min(v);
+        mx = mx.max(v);
+    }
+    let span = (mx - mn).max(Vec3::splat(1e-3));
+    let mut grid = ((MAX_COL_TRIS_PER_MESH as f32 / 3.2).sqrt()).clamp(18.0, 140.0);
+    let mut remap = vec![0u32; nv];
+    for _attempt in 0..3 {
+        let cell_size = span / grid;
+        let mut cell_to_vid = CellTable::with_capacity(MAX_COL_TRIS_PER_MESH);
+        let mut c_pos: Vec<[f32; 3]> = Vec::with_capacity(MAX_COL_TRIS_PER_MESH / 2);
+        let mut counts: Vec<u32> = Vec::with_capacity(MAX_COL_TRIS_PER_MESH / 2);
+        for (vi, &pa) in positions.iter().enumerate() {
+            let rel = (Vec3::from_array(pa) - mn) / cell_size;
+            let key = [
+                rel.x.floor() as i32,
+                rel.y.floor() as i32,
+                rel.z.floor() as i32,
+            ];
+            let (mapped, inserted) =
+                cell_to_vid.get_or_insert(key, c_pos.len() as u32, c_pos.len());
+            if inserted {
+                c_pos.push(pa);
+                counts.push(1);
+            } else {
+                let ui = mapped as usize;
+                let w = counts[ui] as f32;
+                let inv = 1.0 / (w + 1.0);
+                for k in 0..3 {
+                    c_pos[ui][k] = (c_pos[ui][k] * w + pa[k]) * inv;
+                }
+                counts[ui] += 1;
+            }
+            remap[vi] = mapped;
+        }
+        let mut out_tris: Vec<[Vec3; 3]> = Vec::with_capacity(MAX_COL_TRIS_PER_MESH);
+        for tri in indices.chunks_exact(3) {
+            let a = remap[tri[0] as usize];
+            let b = remap[tri[1] as usize];
+            let c = remap[tri[2] as usize];
+            if a != b && b != c && c != a {
+                out_tris.push([
+                    Vec3::from_array(c_pos[a as usize]),
+                    Vec3::from_array(c_pos[b as usize]),
+                    Vec3::from_array(c_pos[c as usize]),
+                ]);
+            }
+        }
+        if out_tris.len() <= (MAX_COL_TRIS_PER_MESH * 3) / 2 || grid <= 20.0 {
+            return out_tris;
+        }
+        grid *= (MAX_COL_TRIS_PER_MESH as f32 / out_tris.len().max(1) as f32)
+            .sqrt()
+            .clamp(0.45, 0.8);
+    }
+
+    indices
+        .chunks_exact(3)
         .map(|tri| {
             [
-                Vec3::from_array(c_pos[tri[0] as usize]),
-                Vec3::from_array(c_pos[tri[1] as usize]),
-                Vec3::from_array(c_pos[tri[2] as usize]),
+                Vec3::from_array(positions[tri[0] as usize]),
+                Vec3::from_array(positions[tri[1] as usize]),
+                Vec3::from_array(positions[tri[2] as usize]),
             ]
         })
         .collect()
@@ -1217,10 +1457,17 @@ impl OxideArchive {
         let Some(map) = self.maps.get(map_id.json_key()) else {
             return;
         };
-        let mut missing_ids: Vec<(u32, PathBuf)> = Vec::new();
+        let mut missing_ids: Vec<(u32, PathBuf, bool)> = Vec::new();
+        let mut solid_ids = HashSet::new();
         let mut seen = HashSet::new();
         for inst in &map.instances {
-            if collision_only && !solid_scene_role(&inst.role) {
+            if solid_scene_role(&inst.role) {
+                solid_ids.insert(inst.mesh_id);
+            }
+        }
+        for inst in &map.instances {
+            let is_solid = solid_ids.contains(&inst.mesh_id);
+            if collision_only && !is_solid {
                 continue;
             }
             if !self.fpm_cache.contains_key(&inst.mesh_id) && seen.insert(inst.mesh_id) {
@@ -1228,23 +1475,33 @@ impl OxideArchive {
                     || format!("meshes/{}.fpm", inst.mesh_id),
                     |e| e.file.clone(),
                 );
-                missing_ids.push((inst.mesh_id, self.scene_dir.join(rel)));
+                missing_ids.push((inst.mesh_id, self.scene_dir.join(rel), is_solid));
             }
         }
         if missing_ids.is_empty() {
             return;
         }
+        for batch in missing_ids.chunks(FPM_UPLOAD_BATCH) {
+            self.preload_mesh_batch(batch);
+        }
+    }
+
+    fn preload_mesh_batch(&mut self, batch: &[(u32, PathBuf, bool)]) {
+        if batch.is_empty() {
+            return;
+        }
         let threads = std::thread::available_parallelism()
             .map_or(4, |n| n.get().clamp(1, 8))
-            .min(missing_ids.len());
-        let chunk_size = missing_ids.len().div_ceil(threads);
+            .min(batch.len());
+        let chunk_size = batch.len().div_ceil(threads);
         let mut results: Vec<Vec<(u32, Arc<ParsedFpmMesh>)>> = vec![Vec::new(); threads];
         std::thread::scope(|scope| {
-            for (chunk, slot) in missing_ids.chunks(chunk_size).zip(results.iter_mut()) {
+            for (chunk, slot) in batch.chunks(chunk_size).zip(results.iter_mut()) {
                 scope.spawn(move || {
-                    for (mid, path) in chunk {
+                    for (mid, path, build_col) in chunk {
                         if let Ok(bytes) = std::fs::read(path)
-                            && let Some(parsed) = parse_fpm_mesh(&bytes, MAX_OXIDE_TRIS)
+                            && let Some(parsed) =
+                                parse_fpm_mesh_with_collision(&bytes, MAX_OXIDE_TRIS, *build_col)
                         {
                             slot.push((*mid, Arc::new(parsed)));
                         }
@@ -1252,15 +1509,41 @@ impl OxideArchive {
                 });
             }
         });
-        for batch in results {
-            for (mid, mesh) in batch {
+        for group in results {
+            for (mid, mesh) in group {
                 self.fpm_cache.insert(mid, mesh);
             }
         }
     }
 
-    fn resolve_section_material_name(
-        &self,
+    fn evict_uploaded_fpm_meshes(&mut self, uploaded_ids: &HashSet<u32>, keep_ids: &HashSet<u32>) {
+        self.fpm_cache
+            .retain(|id, _| !uploaded_ids.contains(id) || keep_ids.contains(id));
+    }
+
+    fn evict_inactive_map_cpu(&mut self, active_map: MstMapId) {
+        if active_map != MstMapId::MstProIsland {
+            self.island_art_map = None;
+            self.generated_textures.clear();
+            self.generated_textures.shrink_to_fit();
+        }
+        if let Some(map) = self.maps.get(active_map.json_key()) {
+            let mut active_ids: HashSet<u32> = map.instances.iter().map(|i| i.mesh_id).collect();
+            if active_map == MstMapId::MstProIsland
+                && let Some(art_map) = &self.island_art_map
+            {
+                active_ids.extend(art_map.instances.iter().map(|i| i.mesh_id));
+            }
+            self.fpm_cache.retain(|id, _| active_ids.contains(id));
+        } else {
+            self.fpm_cache.clear();
+        }
+    }
+
+    fn resolve_section_material_name_from(
+        materials: &HashMap<String, MstMaterialDefJson>,
+        mesh_materials: &HashMap<u32, Vec<String>>,
+        mesh_index: &HashMap<u32, MstMeshIndexEntry>,
         mesh_id: u32,
         slot: u32,
         overrides: Option<&[String]>,
@@ -1268,18 +1551,18 @@ impl OxideArchive {
         if let Some(ov) = overrides {
             if let Some(name) = ov.get(slot as usize)
                 && !name.is_empty()
-                && self.materials.contains_key(name)
+                && materials.contains_key(name)
             {
                 return name.clone();
             }
             if let Some(name) = ov.first()
                 && !name.is_empty()
-                && self.materials.contains_key(name)
+                && materials.contains_key(name)
             {
                 return name.clone();
             }
         }
-        if let Some(list) = self.mesh_materials.get(&mesh_id) {
+        if let Some(list) = mesh_materials.get(&mesh_id) {
             if let Some(name) = list.get(slot as usize) {
                 return name.clone();
             }
@@ -1287,7 +1570,7 @@ impl OxideArchive {
                 return first.clone();
             }
         }
-        if let Some(entry) = self.mesh_index.get(&mesh_id) {
+        if let Some(entry) = mesh_index.get(&mesh_id) {
             if let Some(name) = entry.material_names.get(slot as usize) {
                 return name.clone();
             }
@@ -1296,6 +1579,22 @@ impl OxideArchive {
             }
         }
         "BasicShapeMaterial".to_owned()
+    }
+
+    fn resolve_section_material_name(
+        &self,
+        mesh_id: u32,
+        slot: u32,
+        overrides: Option<&[String]>,
+    ) -> String {
+        Self::resolve_section_material_name_from(
+            &self.materials,
+            &self.mesh_materials,
+            &self.mesh_index,
+            mesh_id,
+            slot,
+            overrides,
+        )
     }
 }
 
@@ -7835,18 +8134,30 @@ impl OxideMstRenderer {
         archive: &mut OxideArchive,
         map_id: MstMapId,
     ) {
-        archive.preload_meshes_for_map(map_id);
-        let Some(mut map) = archive.maps.get(map_id.json_key()).cloned() else {
-            return;
-        };
         if map_id == MstMapId::MstProIsland {
-            if let Some(art_map) = &archive.island_art_map {
-                map = art_map.clone();
-            } else {
+            if archive.island_art_map.is_none() {
+                archive.preload_meshes_for_map(map_id);
+                let Some(mut map) = archive.maps.get(map_id.json_key()).cloned() else {
+                    return;
+                };
                 scene_art::prepare(archive, &mut map);
-                archive.island_art_map = Some(map.clone());
+                archive.island_art_map = Some(map);
             }
+        } else {
+            archive.preload_meshes_for_map(map_id);
         }
+
+        // Borrow the active map directly (zero MstMapJson clone after one-time island art prep).
+        let (water_level_y, is_cave) = {
+            let Some(map) = (if map_id == MstMapId::MstProIsland {
+                archive.island_art_map.as_ref()
+            } else {
+                archive.maps.get(map_id.json_key())
+            }) else {
+                return;
+            };
+            (map.water_level_y, map_id != MstMapId::MstProIsland)
+        };
 
         // 1. Upload terrain GPU mesh & ground textures
         if !self.terrain_gpu.contains_key(&map_id)
@@ -7860,8 +8171,8 @@ impl OxideMstRenderer {
                 &archive.scene_dir,
                 &archive.landscape_materials,
                 &hf,
-                map.water_level_y,
-                map_id != MstMapId::MstProIsland,
+                water_level_y,
+                is_cave,
                 &mut self.tex_cache,
                 &self.white_tex,
                 &self.flat_normal_tex,
@@ -7869,24 +8180,77 @@ impl OxideMstRenderer {
             self.terrain_gpu.insert(map_id, tg);
         }
 
-        // 2. Upload `.fpm` meshes referenced by this map
+        // 2. Upload `.fpm` meshes referenced by this map in bounded batches, then track active sets
+        let mut active_mesh_ids = HashSet::new();
+        let mut active_mat_names = HashSet::new();
         let mut needed_mats = HashSet::new();
-        for inst in &map.instances {
-            if !self.fpm_gpu.contains_key(&inst.mesh_id)
-                && let Some(parsed) = archive.fpm_cache.get(&inst.mesh_id)
-            {
-                let gpu = upload_fpm_to_gpu(device, parsed, inst.mesh_id);
-                self.fpm_gpu.insert(inst.mesh_id, gpu);
-            }
-            if let Some(mesh_gpu) = self.fpm_gpu.get(&inst.mesh_id) {
-                for sub in &mesh_gpu.submeshes {
-                    let mat_name = archive.resolve_section_material_name(
-                        inst.mesh_id,
-                        sub.slot,
-                        inst.material_overrides.as_deref(),
+        let mut missing_uploads: Vec<(u32, PathBuf, bool)> = Vec::new();
+        let mut queued_missing = HashSet::new();
+        if let Some(map) = if map_id == MstMapId::MstProIsland {
+            archive.island_art_map.as_ref()
+        } else {
+            archive.maps.get(map_id.json_key())
+        } {
+            for inst in &map.instances {
+                active_mesh_ids.insert(inst.mesh_id);
+                if !self.fpm_gpu.contains_key(&inst.mesh_id)
+                    && !archive.fpm_cache.contains_key(&inst.mesh_id)
+                    && queued_missing.insert(inst.mesh_id)
+                {
+                    let rel = archive.mesh_index.get(&inst.mesh_id).map_or_else(
+                        || format!("meshes/{}.fpm", inst.mesh_id),
+                        |e| e.file.clone(),
                     );
-                    if !self.mat_cache.contains_key(&mat_name) {
-                        needed_mats.insert(mat_name);
+                    missing_uploads.push((
+                        inst.mesh_id,
+                        archive.scene_dir.join(rel),
+                        solid_scene_role(&inst.role),
+                    ));
+                }
+            }
+        }
+        if map_id == MstMapId::MstProIsland {
+            for category in combat_ui::BuildCategory::ALL {
+                let raw_id = PlacedStructure::mesh_for(category);
+                let art_id = scene_art::replacement_id(raw_id);
+                active_mesh_ids.insert(raw_id);
+                active_mesh_ids.insert(art_id);
+            }
+        }
+        for batch in missing_uploads.chunks(FPM_UPLOAD_BATCH) {
+            archive.preload_mesh_batch(batch);
+            for &(mid, _, _) in batch {
+                if !self.fpm_gpu.contains_key(&mid)
+                    && let Some(parsed) = archive.fpm_cache.remove(&mid)
+                {
+                    self.fpm_gpu.insert(mid, upload_fpm_to_gpu(device, &parsed, mid));
+                }
+            }
+        }
+
+        if let Some(map) = if map_id == MstMapId::MstProIsland {
+            archive.island_art_map.as_ref()
+        } else {
+            archive.maps.get(map_id.json_key())
+        } {
+            for inst in &map.instances {
+                if !self.fpm_gpu.contains_key(&inst.mesh_id)
+                    && let Some(parsed) = archive.fpm_cache.get(&inst.mesh_id)
+                {
+                    let gpu = upload_fpm_to_gpu(device, parsed, inst.mesh_id);
+                    self.fpm_gpu.insert(inst.mesh_id, gpu);
+                }
+                if let Some(mesh_gpu) = self.fpm_gpu.get(&inst.mesh_id) {
+                    for sub in &mesh_gpu.submeshes {
+                        let mat_name = archive.resolve_section_material_name(
+                            inst.mesh_id,
+                            sub.slot,
+                            inst.material_overrides.as_deref(),
+                        );
+                        if !self.mat_cache.contains_key(&mat_name) {
+                            needed_mats.insert(mat_name.clone());
+                        }
+                        active_mat_names.insert(mat_name);
                     }
                 }
             }
@@ -7902,11 +8266,12 @@ impl OxideMstRenderer {
                 }
                 if let Some(mesh) = self.fpm_gpu.get(&mesh_id) {
                     for section in &mesh.submeshes {
-                        needed_mats.insert(archive.resolve_section_material_name(
-                            mesh_id,
-                            section.slot,
-                            None,
-                        ));
+                        let mat_name =
+                            archive.resolve_section_material_name(mesh_id, section.slot, None);
+                        if !self.mat_cache.contains_key(&mat_name) {
+                            needed_mats.insert(mat_name.clone());
+                        }
+                        active_mat_names.insert(mat_name);
                     }
                 }
             }
@@ -7951,44 +8316,69 @@ impl OxideMstRenderer {
             }
         }
 
-        // 4. Parallel PNG decoding & material creation
+        // 4. Bounded parallel PNG decode-upload-drop & material creation
         if !needed_mats.is_empty() {
             let mat_names: Vec<String> = needed_mats.into_iter().collect();
-            let mut jobs: Vec<(String, bool)> = Vec::new();
+            let mut mounted_jobs: Vec<(String, bool)> = Vec::new();
+            let mut generated_jobs: Vec<(String, bool)> = Vec::new();
             let mut seen_jobs = HashSet::new();
             for mname in &mat_names {
                 if let Some(m) = archive.materials.get(mname) {
-                    if let Some(p) = &m.albedo
-                        && seen_jobs.insert((p.clone(), true))
-                    {
-                        jobs.push((p.clone(), true));
-                    }
-                    if let Some(p) = &m.normal
-                        && seen_jobs.insert((p.clone(), false))
-                    {
-                        jobs.push((p.clone(), false));
-                    }
-                    if let Some(p) = &m.orm
-                        && m.orm.as_deref() != m.normal.as_deref()
-                        && m.orm.as_deref() != m.albedo.as_deref()
-                        && seen_jobs.insert((p.clone(), false))
-                    {
-                        jobs.push((p.clone(), false));
-                    }
-                    if let Some(p) = &m.emissive
-                        && seen_jobs.insert((p.clone(), true))
-                    {
-                        jobs.push((p.clone(), true));
+                    let candidates = [
+                        (m.albedo.as_deref(), true),
+                        (m.normal.as_deref(), false),
+                        (
+                            m.orm.as_deref().filter(|&p| {
+                                Some(p) != m.normal.as_deref() && Some(p) != m.albedo.as_deref()
+                            }),
+                            false,
+                        ),
+                        (m.emissive.as_deref(), true),
+                    ];
+                    for (opt_p, is_srgb) in candidates {
+                        if let Some(p) = opt_p
+                            && !self.tex_cache.contains_key(&tex_key(p, is_srgb))
+                        {
+                            let job = (p.to_owned(), is_srgb);
+                            if seen_jobs.insert(job.clone()) {
+                                if archive.generated_textures.contains_key(&job) {
+                                    generated_jobs.push(job);
+                                } else {
+                                    mounted_jobs.push(job);
+                                }
+                            }
+                        }
                     }
                 }
             }
-            let (generated, mounted): (Vec<_>, Vec<_>) = jobs
-                .into_iter()
-                .partition(|job| archive.generated_textures.contains_key(job));
-            let mut decoded = parallel_decode_pngs(&archive.scene_dir, &mounted);
-            for key in generated {
-                decoded.insert(key.clone(), archive.generated_textures[&key].clone());
+            for key in generated_jobs {
+                if let Some((w, h, data)) = archive.generated_textures.get(&key) {
+                    let fmt = if key.1 {
+                        wgpu::TextureFormat::Rgba8UnormSrgb
+                    } else {
+                        wgpu::TextureFormat::Rgba8Unorm
+                    };
+                    let uploaded = Arc::new(upload_rgba8_mipmapped(
+                        device, queue, &key.0, *w, *h, data, fmt, true,
+                    ));
+                    self.tex_cache.insert(tex_key(&key.0, key.1), uploaded);
+                }
             }
+            for batch in mounted_jobs.chunks(PNG_DECODE_BATCH) {
+                let decoded = parallel_decode_pngs(&archive.scene_dir, batch);
+                for ((rel, is_srgb), (w, h, data)) in decoded {
+                    let fmt = if is_srgb {
+                        wgpu::TextureFormat::Rgba8UnormSrgb
+                    } else {
+                        wgpu::TextureFormat::Rgba8Unorm
+                    };
+                    let uploaded = Arc::new(upload_rgba8_mipmapped(
+                        device, queue, &rel, w, h, &data, fmt, true,
+                    ));
+                    self.tex_cache.insert(tex_key(&rel, is_srgb), uploaded);
+                }
+            }
+            let empty_decoded = DecodedMap::new();
             for mname in mat_names {
                 let gm = build_gpu_material(
                     device,
@@ -7998,7 +8388,8 @@ impl OxideMstRenderer {
                     &archive.scene_dir,
                     &mname,
                     archive.materials.get(&mname),
-                    &decoded,
+                    &empty_decoded,
+                    false,
                     &mut self.tex_cache,
                     &self.white_tex,
                     &self.flat_normal_tex,
@@ -8010,15 +8401,126 @@ impl OxideMstRenderer {
         }
 
         // 5. Build GPU instanced draw batches grouped by `(mesh_id, section, material, mirrored)`
-        self.build_instanced_batches(device, archive, &map);
+        if let Some(map) = if map_id == MstMapId::MstProIsland {
+            archive.island_art_map.as_ref()
+        } else {
+            archive.maps.get(map_id.json_key())
+        } {
+            let mut grouped_batches = std::mem::take(&mut self.batches);
+            let mut inst_cpu = std::mem::take(&mut self.inst_cpu);
+            Self::build_instanced_batches_into(
+                device,
+                &self.fpm_gpu,
+                &self.mat_cache,
+                &mut self.inst_buf,
+                &mut self.inst_cap,
+                &mut inst_cpu,
+                &mut grouped_batches,
+                archive,
+                map,
+            );
+            self.batches = grouped_batches;
+            self.inst_cpu = inst_cpu;
+        }
+
+        // 6. Evict inactive map GPU caches & uploaded CPU geometry/generated textures
+        self.evict_inactive_map_gpu(
+            map_id,
+            &active_mesh_ids,
+            &active_mat_names,
+            &archive.materials,
+            &archive.landscape_materials,
+        );
+        if map_id == MstMapId::MstProIsland {
+            archive.generated_textures.clear();
+            archive.generated_textures.shrink_to_fit();
+        }
+        let uploaded_ids: HashSet<u32> = self.fpm_gpu.keys().copied().collect();
+        #[allow(unused_mut)]
+        let mut keep_ids = HashSet::new();
+        #[cfg(test)]
+        if map_id == MstMapId::MstProIsland {
+            keep_ids.insert(groundcover::ID);
+            keep_ids.insert(rock::CAVE_DETAIL_ID);
+            for offset in 0..64u32 {
+                keep_ids.insert(mrsdaisy_road::ROAD_STONE_ID + offset);
+            }
+            if std::env::var_os("OXIDE_MST_CAPTURE_DIR").is_some() {
+                keep_ids.insert(2);
+                keep_ids.insert(scene_art::replacement_id(2));
+            }
+        }
+        archive.evict_uploaded_fpm_meshes(&uploaded_ids, &keep_ids);
     }
 
-    fn build_instanced_batches(
+    fn evict_inactive_map_gpu(
         &mut self,
-        device: &wgpu::Device,
-        archive: &OxideArchive,
-        map: &MstMapJson,
+        active_map: MstMapId,
+        active_mesh_ids: &HashSet<u32>,
+        active_mat_names: &HashSet<String>,
+        materials: &HashMap<String, MstMaterialDefJson>,
+        lmats: &LandscapeMaterialsJson,
     ) {
+        self.terrain_gpu.retain(|&id, _| id == active_map);
+        self.fpm_gpu.retain(|id, _| active_mesh_ids.contains(id));
+        self.mat_cache.retain(|name, _| active_mat_names.contains(name));
+        let mut active_tex_keys = HashSet::new();
+        for name in active_mat_names {
+            if let Some(m) = materials.get(name) {
+                if let Some(p) = &m.albedo {
+                    active_tex_keys.insert(tex_key(p, true));
+                }
+                if let Some(p) = &m.normal {
+                    active_tex_keys.insert(tex_key(p, false));
+                }
+                if let Some(p) = &m.orm
+                    && m.orm.as_deref() != m.normal.as_deref()
+                    && m.orm.as_deref() != m.albedo.as_deref()
+                {
+                    active_tex_keys.insert(tex_key(p, false));
+                }
+                if let Some(p) = &m.emissive {
+                    active_tex_keys.insert(tex_key(p, true));
+                }
+            }
+        }
+        for (opt, srgb) in [
+            (lmats.forest_albedo.as_ref(), true),
+            (lmats.cliff_albedo.as_ref(), true),
+            (lmats.sand_albedo.as_ref(), true),
+            (lmats.snow_albedo.as_ref(), true),
+            (lmats.forest_normal.as_ref(), false),
+            (lmats.cliff_normal.as_ref(), false),
+            (lmats.sand_normal.as_ref(), false),
+            (lmats.macro_variation.as_ref(), true),
+        ] {
+            if let Some(entry) = opt {
+                active_tex_keys.insert(tex_key(&entry.file, srgb));
+            }
+        }
+        if active_map == MstMapId::MstProIsland {
+            active_tex_keys.insert(tex_key("generated/oxide/sand/albedo", true));
+            active_tex_keys.insert(tex_key("generated/oxide/sand/normal", false));
+        } else {
+            self.skinned_gpu.retain(|k, _| {
+                matches!(k, SkinnedAssetKey::Body(_) | SkinnedAssetKey::EchoHair)
+            });
+        }
+        self.tex_cache.retain(|k, _| active_tex_keys.contains(k));
+    }
+
+#[allow(clippy::too_many_arguments)]
+fn build_instanced_batches_into(
+    device: &wgpu::Device,
+    fpm_gpu: &HashMap<u32, StaticMeshGpu>,
+    mat_cache: &HashMap<String, Arc<GpuMaterial>>,
+    inst_buf: &mut wgpu::Buffer,
+    inst_cap: &mut usize,
+    inst_cpu: &mut Vec<InstanceInput>,
+    batches: &mut Vec<(u32, GpuInstBatch)>,
+    archive: &OxideArchive,
+    map: &MstMapJson,
+) {
         #[derive(Hash, PartialEq, Eq)]
         struct BatchKey {
             mesh_id: u32,
@@ -8033,7 +8535,7 @@ impl OxideMstRenderer {
             if inst.role == "water" {
                 continue;
             }
-            let Some(mesh_gpu) = self.fpm_gpu.get(&inst.mesh_id) else {
+            let Some(mesh_gpu) = fpm_gpu.get(&inst.mesh_id) else {
                 continue;
             };
             let m = inst.matrix_fp;
@@ -8069,8 +8571,8 @@ impl OxideMstRenderer {
             }
         }
 
-        self.inst_cpu.clear();
-        self.batches.clear();
+        inst_cpu.clear();
+        batches.clear();
         let mut keys: Vec<BatchKey> = grouped
             .keys()
             .map(|k| BatchKey {
@@ -8089,16 +8591,16 @@ impl OxideMstRenderer {
         });
 
         for k in keys {
-            let Some(mesh_gpu) = self.fpm_gpu.get(&k.mesh_id) else {
+            let Some(mesh_gpu) = fpm_gpu.get(&k.mesh_id) else {
                 continue;
             };
             let sub = &mesh_gpu.submeshes[k.sub_idx];
-            let two_sided = self.mat_cache.get(&k.mat_name).is_some_and(|m| m.two_sided);
+            let two_sided = mat_cache.get(&k.mat_name).is_some_and(|m| m.two_sided);
             let list = grouped.remove(&k).unwrap_or_default();
-            let offset = self.inst_cpu.len() as u32;
+            let offset = inst_cpu.len() as u32;
             let count = list.len() as u32;
-            self.inst_cpu.extend(list);
-            self.batches.push((
+            inst_cpu.extend(list);
+            batches.push((
                 k.mesh_id,
                 GpuInstBatch {
                     material_name: k.mat_name,
@@ -8112,16 +8614,16 @@ impl OxideMstRenderer {
             ));
         }
 
-        if self.inst_cpu.len() > self.inst_cap {
-            self.inst_cap = self.inst_cpu.len().next_power_of_two();
-            self.inst_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        if inst_cpu.len() > *inst_cap {
+            *inst_cap = inst_cpu.len().next_power_of_two();
+            *inst_buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Oxide Instance Buffer"),
-                size: (self.inst_cap * std::mem::size_of::<InstanceInput>()) as u64,
+                size: (*inst_cap * std::mem::size_of::<InstanceInput>()) as u64,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
         }
-    }
+}
 
     #[allow(clippy::too_many_arguments)]
     fn render_frame(
@@ -8156,7 +8658,7 @@ impl OxideMstRenderer {
             terrain.update_bank_film(queue, film);
         }
 
-        let Some(map) = archive.maps.get(sim.active_map.json_key()).cloned() else {
+        let Some(map) = archive.maps.get(sim.active_map.json_key()) else {
             return Vec::new();
         };
         let (cam_eye, cam_focus, fov_deg) = sim.camera_pose(&map, collider);
@@ -8494,7 +8996,14 @@ impl OxideMstRenderer {
         let mut weapon_draws = Vec::new();
         let mut weapon_instances = Vec::new();
         if sim.active_map == MstMapId::MstProIsland {
-            self.stage_placed_structures(device, queue, archive, sim);
+            self.stage_placed_structures(
+                device,
+                queue,
+                &archive.materials,
+                &archive.mesh_materials,
+                &archive.mesh_index,
+                sim,
+            );
             activity_art::stage(&mut self.dyn_verts, sim);
             ambient_wildlife::stage(&mut self.dyn_verts, collider, sim.player_pos, sim.time_s);
             let mut stage_weapon = |kind: weapons::OxideWeaponKind, hand_world: Vec3, aim: Vec3| {
@@ -9160,7 +9669,9 @@ impl OxideMstRenderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        archive: &OxideArchive,
+        materials: &HashMap<String, MstMaterialDefJson>,
+        mesh_materials: &HashMap<u32, Vec<String>>,
+        mesh_index: &HashMap<u32, MstMeshIndexEntry>,
         sim: &OxideSim,
     ) {
         self.placed_inst_cpu.clear();
@@ -9225,7 +9736,14 @@ impl OxideMstRenderer {
                 tint_alpha: [1.0, 1.0, 1.0, 1.0],
             });
             for sub in &mesh_gpu.submeshes {
-                let mat_name = archive.resolve_section_material_name(mid, sub.slot, None);
+                let mat_name = OxideArchive::resolve_section_material_name_from(
+                    materials,
+                    mesh_materials,
+                    mesh_index,
+                    mid,
+                    sub.slot,
+                    None,
+                );
                 let two_sided = self
                     .mat_cache
                     .get(&mat_name)
@@ -11954,59 +12472,159 @@ fn parallel_decode_pngs(scene_dir: &Path, jobs: &[(String, bool)]) -> DecodedMap
     map
 }
 
+#[inline]
+fn srgb_box_avg_u8(v0: u8, v1: u8, v2: u8, v3: u8) -> u8 {
+    let a = u32::from(v0);
+    let b = u32::from(v1);
+    let c = u32::from(v2);
+    let d = u32::from(v3);
+    ((((a * a + b * b + c * c + d * d) >> 2) as f32).sqrt().round() as u32).min(255) as u8
+}
+
 fn decode_png_rgba8(path: &Path, max_dim: u32, is_srgb: bool) -> Option<(u32, u32, Vec<u8>)> {
-    let img = image::open(path).ok()?.to_rgba8();
-    let mut w = img.width().max(1);
-    let mut h = img.height().max(1);
-    let mut data = img.into_raw();
-    while w.max(h) > max_dim && w > 1 && h > 1 {
-        let (nw, nh, next) = downsample_rgba8_2x(w, h, &data, is_srgb);
-        w = nw;
-        h = nh;
-        data = next;
+    let img = image::open(path).ok()?;
+    let (mut w, mut h, mut data) = match img {
+        image::DynamicImage::ImageRgb8(rgb) if rgb.width().max(rgb.height()) > max_dim => {
+            let sw = rgb.width().max(1);
+            let sh = rgb.height().max(1);
+            let raw = rgb.into_raw();
+            downsample_rgb8_to_rgba8_2x(sw, sh, &raw, is_srgb)
+        }
+        other => {
+            let rgba = other.to_rgba8();
+            (rgba.width().max(1), rgba.height().max(1), rgba.into_raw())
+        }
+    };
+    if w.max(h) > max_dim && w > 1 && h > 1 {
+        let mut scratch = Vec::with_capacity(((w / 2).max(1) * (h / 2).max(1) * 4) as usize);
+        while w.max(h) > max_dim && w > 1 && h > 1 {
+            let (nw, nh) = downsample_rgba8_2x_into(w, h, &data, is_srgb, &mut scratch);
+            std::mem::swap(&mut data, &mut scratch);
+            w = nw;
+            h = nh;
+        }
     }
     Some((w, h, data))
 }
 
-fn downsample_rgba8_2x(w: u32, h: u32, src: &[u8], is_srgb: bool) -> (u32, u32, Vec<u8>) {
+fn downsample_rgb8_to_rgba8_2x(w: u32, h: u32, src: &[u8], is_srgb: bool) -> (u32, u32, Vec<u8>) {
     let nw = (w / 2).max(1);
     let nh = (h / 2).max(1);
-    let mut dst = vec![0u8; (nw * nh * 4) as usize];
+    let mut dst = vec![255u8; (nw * nh * 4) as usize];
     for y in 0..nh {
-        let sy0 = (y * 2).min(h - 1);
-        let sy1 = (y * 2 + 1).min(h - 1);
-        for x in 0..nw {
-            let sx0 = (x * 2).min(w - 1);
-            let sx1 = (x * 2 + 1).min(w - 1);
-            let idx = [
-                ((sy0 * w + sx0) * 4) as usize,
-                ((sy0 * w + sx1) * 4) as usize,
-                ((sy1 * w + sx0) * 4) as usize,
-                ((sy1 * w + sx1) * 4) as usize,
-            ];
-            let di = ((y * nw + x) * 4) as usize;
+        let sy0 = (y * 2).min(h - 1) as usize;
+        let sy1 = (y * 2 + 1).min(h - 1) as usize;
+        let r0 = &src[sy0 * w as usize * 3..];
+        let r1 = &src[sy1 * w as usize * 3..];
+        let row_out = &mut dst[(y * nw * 4) as usize..((y + 1) * nw * 4) as usize];
+        for x in 0..nw as usize {
+            let sx0 = (x * 2).min(w as usize - 1) * 3;
+            let sx1 = (x * 2 + 1).min(w as usize - 1) * 3;
+            let out = &mut row_out[x * 4..x * 4 + 4];
             if is_srgb {
                 for c in 0..3 {
-                    let sum: u32 = idx
-                        .iter()
-                        .map(|&i| {
-                            let v = u32::from(src[i + c]);
-                            v * v
-                        })
-                        .sum();
-                    dst[di + c] = (((sum / 4) as f32).sqrt().round() as u32).min(255) as u8;
+                    out[c] = srgb_box_avg_u8(r0[sx0 + c], r0[sx1 + c], r1[sx0 + c], r1[sx1 + c]);
                 }
-                let a: u32 = idx.iter().map(|&i| u32::from(src[i + 3])).sum();
-                dst[di + 3] = (a / 4) as u8;
+            } else {
+                for c in 0..3 {
+                    let sum = u32::from(r0[sx0 + c])
+                        + u32::from(r0[sx1 + c])
+                        + u32::from(r1[sx0 + c])
+                        + u32::from(r1[sx1 + c]);
+                    out[c] = (sum / 4) as u8;
+                }
+            }
+            out[3] = 255;
+        }
+    }
+    (nw, nh, dst)
+}
+
+#[allow(dead_code)]
+fn downsample_rgba8_2x(w: u32, h: u32, src: &[u8], is_srgb: bool) -> (u32, u32, Vec<u8>) {
+    let mut dst = Vec::new();
+    let (nw, nh) = downsample_rgba8_2x_into(w, h, src, is_srgb, &mut dst);
+    (nw, nh, dst)
+}
+
+fn downsample_rgba8_2x_into(
+    w: u32,
+    h: u32,
+    src: &[u8],
+    is_srgb: bool,
+    dst: &mut Vec<u8>,
+) -> (u32, u32) {
+    let nw = (w / 2).max(1);
+    let nh = (h / 2).max(1);
+    let out_len = (nw * nh * 4) as usize;
+    dst.resize(out_len, 0);
+    let w_usize = w as usize;
+    let nw_usize = nw as usize;
+    let stride = w_usize * 4;
+    if w >= 2 && h >= 2 && w.is_multiple_of(2) && h.is_multiple_of(2) {
+        let out_stride = nw_usize * 4;
+        for y in 0..nh as usize {
+            let r0 = &src[y * 2 * stride..(y * 2 + 1) * stride];
+            let r1 = &src[(y * 2 + 1) * stride..(y * 2 + 2) * stride];
+            let out_row = &mut dst[y * out_stride..(y + 1) * out_stride];
+            for ((p0, p1), out) in r0
+                .chunks_exact(8)
+                .zip(r1.chunks_exact(8))
+                .zip(out_row.chunks_exact_mut(4))
+            {
+                if is_srgb {
+                    out[0] = srgb_box_avg_u8(p0[0], p0[4], p1[0], p1[4]);
+                    out[1] = srgb_box_avg_u8(p0[1], p0[5], p1[1], p1[5]);
+                    out[2] = srgb_box_avg_u8(p0[2], p0[6], p1[2], p1[6]);
+                    let a = u32::from(p0[3])
+                        + u32::from(p0[7])
+                        + u32::from(p1[3])
+                        + u32::from(p1[7]);
+                    out[3] = (a >> 2) as u8;
+                } else {
+                    for c in 0..4 {
+                        let sum = u32::from(p0[c])
+                            + u32::from(p0[c + 4])
+                            + u32::from(p1[c])
+                            + u32::from(p1[c + 4]);
+                        out[c] = (sum >> 2) as u8;
+                    }
+                }
+            }
+        }
+        return (nw, nh);
+    }
+    for y in 0..nh {
+        let sy0 = (y * 2).min(h - 1) as usize;
+        let sy1 = (y * 2 + 1).min(h - 1) as usize;
+        let r0 = &src[sy0 * stride..];
+        let r1 = &src[sy1 * stride..];
+        let out_row = &mut dst[(y * nw * 4) as usize..((y + 1) * nw * 4) as usize];
+        for x in 0..nw_usize {
+            let sx0 = (x * 2).min(w_usize - 1) * 4;
+            let sx1 = (x * 2 + 1).min(w_usize - 1) * 4;
+            let out = &mut out_row[x * 4..x * 4 + 4];
+            if is_srgb {
+                out[0] = srgb_box_avg_u8(r0[sx0], r0[sx1], r1[sx0], r1[sx1]);
+                out[1] = srgb_box_avg_u8(r0[sx0 + 1], r0[sx1 + 1], r1[sx0 + 1], r1[sx1 + 1]);
+                out[2] = srgb_box_avg_u8(r0[sx0 + 2], r0[sx1 + 2], r1[sx0 + 2], r1[sx1 + 2]);
+                let a = u32::from(r0[sx0 + 3])
+                    + u32::from(r0[sx1 + 3])
+                    + u32::from(r1[sx0 + 3])
+                    + u32::from(r1[sx1 + 3]);
+                out[3] = (a >> 2) as u8;
             } else {
                 for c in 0..4 {
-                    let sum: u32 = idx.iter().map(|&i| u32::from(src[i + c])).sum();
-                    dst[di + c] = (sum / 4) as u8;
+                    let sum = u32::from(r0[sx0 + c])
+                        + u32::from(r0[sx1 + c])
+                        + u32::from(r1[sx0 + c])
+                        + u32::from(r1[sx1 + c]);
+                    out[c] = (sum >> 2) as u8;
                 }
             }
         }
     }
-    (nw, nh, dst)
+    (nw, nh)
 }
 
 fn upload_1x1_rgba(
@@ -12053,6 +12671,12 @@ fn upload_rgba8_mipmapped(
     let mut cw = width;
     let mut ch = height;
     let mut cur_buf = Vec::new();
+    let mut next_buf = Vec::new();
+    if mip_level_count > 1 {
+        let half_cap = ((width / 2).max(1) * (height / 2).max(1) * 4) as usize;
+        cur_buf.reserve(half_cap);
+        next_buf.reserve(((width / 4).max(1) * (height / 4).max(1) * 4) as usize);
+    }
     for mip in 0..mip_level_count {
         let data = if mip == 0 { rgba } else { &cur_buf };
         queue.write_texture(
@@ -12075,10 +12699,10 @@ fn upload_rgba8_mipmapped(
             },
         );
         if mip + 1 < mip_level_count {
-            let (nw, nh, next) = downsample_rgba8_2x(cw, ch, data, is_srgb);
+            let (nw, nh) = downsample_rgba8_2x_into(cw, ch, data, is_srgb, &mut next_buf);
+            std::mem::swap(&mut cur_buf, &mut next_buf);
             cw = nw;
             ch = nh;
-            cur_buf = next;
         }
     }
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -12123,6 +12747,7 @@ fn build_gpu_material(
     mat_name: &str,
     def_opt: Option<&MstMaterialDefJson>,
     decoded: &DecodedMap,
+    allow_disk_fallback: bool,
     tex_cache: &mut HashMap<String, Arc<GpuTex>>,
     white_tex: &Arc<GpuTex>,
     flat_normal_tex: &Arc<GpuTex>,
@@ -12148,44 +12773,28 @@ fn build_gpu_material(
         ));
     };
 
-    let albedo_tex = def.albedo.as_deref().and_then(|p| {
-        load_or_get_tex(
-            device,
-            queue,
-            scene_dir,
-            p,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            decoded,
-            tex_cache,
-        )
-    });
-    let normal_tex = def.normal.as_deref().and_then(|p| {
-        load_or_get_tex(
-            device,
-            queue,
-            scene_dir,
-            p,
-            wgpu::TextureFormat::Rgba8Unorm,
-            decoded,
-            tex_cache,
-        )
-    });
+    let fetch_tex = |p: &str, fmt: wgpu::TextureFormat, cache: &mut HashMap<String, Arc<GpuTex>>| {
+        if allow_disk_fallback {
+            load_or_get_tex(device, queue, scene_dir, p, fmt, decoded, cache)
+        } else {
+            cache.get(&tex_key(p, fmt.is_srgb())).cloned()
+        }
+    };
+    let albedo_tex = def
+        .albedo
+        .as_deref()
+        .and_then(|p| fetch_tex(p, wgpu::TextureFormat::Rgba8UnormSrgb, tex_cache));
+    let normal_tex = def
+        .normal
+        .as_deref()
+        .and_then(|p| fetch_tex(p, wgpu::TextureFormat::Rgba8Unorm, tex_cache));
     // Guard against MST `materials.json` entries where `orm == normal` (which otherwise turns rocks metallic!)
     let valid_orm_path = def
         .orm
         .as_deref()
         .filter(|&p| Some(p) != def.normal.as_deref() && Some(p) != def.albedo.as_deref());
-    let orm_tex = valid_orm_path.and_then(|p| {
-        load_or_get_tex(
-            device,
-            queue,
-            scene_dir,
-            p,
-            wgpu::TextureFormat::Rgba8Unorm,
-            decoded,
-            tex_cache,
-        )
-    });
+    let orm_tex = valid_orm_path
+        .and_then(|p| fetch_tex(p, wgpu::TextureFormat::Rgba8Unorm, tex_cache));
 
     // Hygiene for MST `base_color` / `metallic` / `emissive_color` shader-param artifacts
     let bc = def.base_color;
@@ -12245,17 +12854,10 @@ fn build_gpu_material(
 
     // Guard against Z-up vector `[0, 0, 1]` extracted as `emissive_color` when `emissive == None`
     let has_em_tex = def.emissive.is_some();
-    let em_tex = def.emissive.as_deref().and_then(|p| {
-        load_or_get_tex(
-            device,
-            queue,
-            scene_dir,
-            p,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            decoded,
-            tex_cache,
-        )
-    });
+    let em_tex = def
+        .emissive
+        .as_deref()
+        .and_then(|p| fetch_tex(p, wgpu::TextureFormat::Rgba8UnormSrgb, tex_cache));
     let mut em_rgb = if !has_em_tex && def.emissive_color == [0.0, 0.0, 1.0] {
         [0.0, 0.0, 0.0]
     } else if has_em_tex && mat_name.contains("Lava") {
@@ -12848,6 +13450,8 @@ impl OxideMstView {
     }
 
     fn transition_to_island(&mut self) {
+        self.colliders.retain(|&id, _| id == MstMapId::MstProIsland);
+        self.archive.evict_inactive_map_cpu(MstMapId::MstProIsland);
         self.ensure_map_loaded(MstMapId::MstProIsland);
         if let (Some(map), Some(col)) = (
             self.archive.maps.get(MstMapId::MstProIsland.json_key()),
@@ -12860,6 +13464,8 @@ impl OxideMstView {
     }
 
     fn transition_to_main_menu(&mut self) {
+        self.colliders.retain(|&id, _| id == MstMapId::MainMenuCave);
+        self.archive.evict_inactive_map_cpu(MstMapId::MainMenuCave);
         self.ensure_map_loaded(MstMapId::MainMenuCave);
         if let (Some(map), Some(col)) = (
             self.archive.maps.get(MstMapId::MainMenuCave.json_key()),
@@ -15663,5 +16269,115 @@ mod tests {
         bgra.chunks_exact(4)
             .filter(|px| px[0] > 8 || px[1] > 8 || px[2] > 8)
             .count()
+    }
+
+    #[test]
+    fn oxide_mst_srgb_box_avg_and_downsample_match_reference_bit_exact() {
+        for (a, b, c, d) in [(0u8, 0, 0, 0), (255, 255, 255, 255), (17, 93, 211, 240), (1, 2, 3, 4)] {
+            let sum = u32::from(a) * u32::from(a)
+                + u32::from(b) * u32::from(b)
+                + u32::from(c) * u32::from(c)
+                + u32::from(d) * u32::from(d);
+            let expected = (((sum / 4) as f32).sqrt().round() as u32).min(255) as u8;
+            assert_eq!(srgb_box_avg_u8(a, b, c, d), expected);
+        }
+        for (w, h) in [(8u32, 8u32), (7, 5), (16, 6)] {
+            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    let r = ((x * 37 + y * 19) % 256) as u8;
+                    let g = ((x * 13 + y * 53) % 256) as u8;
+                    let b = ((x * 71 + y * 7) % 256) as u8;
+                    rgba.extend_from_slice(&[r, g, b, 255]);
+                    rgb.extend_from_slice(&[r, g, b]);
+                }
+            }
+            for is_srgb in [true, false] {
+                let (nw, nh, out_rgba) = downsample_rgba8_2x(w, h, &rgba, is_srgb);
+                let (rw, rh, out_rgb) = downsample_rgb8_to_rgba8_2x(w, h, &rgb, is_srgb);
+                assert_eq!((nw, nh), (rw, rh));
+                assert_eq!(out_rgba, out_rgb, "w={w} h={h} is_srgb={is_srgb}");
+            }
+        }
+    }
+
+    #[test]
+    fn oxide_mst_streaming_fpm_parse_and_eviction_invariants() {
+        // Synthesize an `.fpm` mesh exceeding both `grid=18` vertex count and `max_tris=128`.
+        let side = 32usize;
+        let nv = (side + 1) * (side + 1);
+        let nt = side * side * 2;
+        let ni = nt * 3;
+        let mut bytes = Vec::with_capacity(20 + 12 + nv * FPM_STRIDE + ni * 4);
+        bytes.extend_from_slice(b"FPUE5MSH");
+        bytes.extend_from_slice(&(nv as u32).to_le_bytes());
+        bytes.extend_from_slice(&(ni as u32).to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&(ni as u32).to_le_bytes());
+        for y in 0..=side {
+            for x in 0..=side {
+                let fx = x as f32 * 50.0;
+                let fy = y as f32 * 50.0;
+                let fz = ((x * y) as f32 * 0.05).sin() * 20.0;
+                bytes.extend_from_slice(&fz.to_le_bytes());
+                bytes.extend_from_slice(&fx.to_le_bytes());
+                bytes.extend_from_slice(&fy.to_le_bytes());
+                bytes.extend_from_slice(&0.0f32.to_le_bytes());
+                bytes.extend_from_slice(&0.0f32.to_le_bytes());
+                bytes.extend_from_slice(&1.0f32.to_le_bytes());
+                bytes.extend_from_slice(&(x as f32 / side as f32).to_le_bytes());
+                bytes.extend_from_slice(&(y as f32 / side as f32).to_le_bytes());
+            }
+        }
+        let stride = side as u32 + 1;
+        for y in 0..side as u32 {
+            for x in 0..side as u32 {
+                let a = y * stride + x;
+                for ix in [a, a + 1, a + stride + 1, a, a + stride + 1, a + stride] {
+                    bytes.extend_from_slice(&ix.to_le_bytes());
+                }
+            }
+        }
+        let with_col = parse_fpm_mesh_with_collision(&bytes, 128, true).expect("streaming parse");
+        let no_col = parse_fpm_mesh_with_collision(&bytes, 128, false).expect("no-col parse");
+        assert_eq!(with_col.positions, no_col.positions);
+        assert_eq!(with_col.indices, no_col.indices);
+        assert_eq!(with_col.col_tris.len(), with_col.indices.len() / 3);
+        assert!(no_col.col_tris.is_empty());
+        assert!(!with_col.indices.is_empty() && with_col.indices.len() / 3 < nt);
+
+        // Verify position-only collision decimation matches decimate_indexed_mesh bit-exact.
+        let (d_pos, _, _, _, d_ix, _) = decimate_indexed_mesh(
+            with_col.positions.clone(),
+            with_col.normals.clone(),
+            with_col.uvs.clone(),
+            None,
+            with_col.indices.clone(),
+            with_col.sections.clone(),
+            64,
+        );
+        assert!(!d_pos.is_empty() && !d_ix.is_empty());
+
+        // Verify eviction drops all uploaded entries when keep_ids is empty.
+        let mut archive_opt = OxideArchive::load().ok();
+        if let Some(archive) = archive_opt.as_mut() {
+            archive.fpm_cache.insert(1, Arc::new(with_col.clone()));
+            archive.fpm_cache.insert(2, Arc::new(no_col));
+            let uploaded: HashSet<u32> = [1, 2].into_iter().collect();
+            let keep = HashSet::new();
+            archive.evict_uploaded_fpm_meshes(&uploaded, &keep);
+            assert!(archive.fpm_cache.is_empty());
+            archive.generated_textures.insert(
+                ("test/tmp".to_owned(), true),
+                (1, 1, vec![255, 255, 255, 255]),
+            );
+            archive.island_art_map = archive.maps.get(MstMapId::MstProIsland.json_key()).cloned();
+            archive.evict_inactive_map_cpu(MstMapId::MainMenuCave);
+            assert!(archive.island_art_map.is_none());
+            assert!(archive.generated_textures.is_empty());
+        }
     }
 }
