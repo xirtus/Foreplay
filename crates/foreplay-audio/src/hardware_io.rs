@@ -17,7 +17,13 @@ type OutputStream = cpal::Stream;
 #[derive(Debug)]
 enum OutputStream {}
 use std::fmt;
+#[cfg(any(not(target_os = "hermit"), test))]
+use std::ffi::OsStr;
+#[cfg(any(target_os = "linux", test))]
+use std::path::Path;
 use std::sync::Arc;
+#[cfg(not(target_os = "hermit"))]
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Pack an interleaved stereo sample `[f32; 2]` into an atomic 64-bit integer.
@@ -201,6 +207,93 @@ impl fmt::Debug for CpalAudioDriver {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
+static CPAL_INIT_MUTEX: Mutex<()> = Mutex::new(());
+
+#[cfg(any(not(target_os = "hermit"), test))]
+fn headless_audio_env_disabled(val: Option<&OsStr>) -> bool {
+    let Some(s) = val.and_then(OsStr::to_str) else {
+        return false;
+    };
+    matches!(
+        s.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn dir_has_alsa_playback_pcm(snd_dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(snd_dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            return false;
+        };
+        name_str.starts_with("pcmC") && name_str.ends_with('p')
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn non_empty_env_set(val: Option<&OsStr>) -> bool {
+    val.and_then(OsStr::to_str)
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_has_playback_endpoint_with(
+    snd_dir: &Path,
+    etc_asound_conf: &Path,
+    home_dir: Option<&Path>,
+    alsa_config_path: Option<&OsStr>,
+    pulse_server: Option<&OsStr>,
+    pipewire_remote: Option<&OsStr>,
+    xdg_runtime_dir: Option<&Path>,
+) -> bool {
+    if non_empty_env_set(pulse_server) || non_empty_env_set(pipewire_remote) {
+        return true;
+    }
+    if let Some(cfg) = alsa_config_path.filter(|v| !v.is_empty())
+        && Path::new(cfg).is_file()
+    {
+        return true;
+    }
+    if etc_asound_conf.is_file() {
+        return true;
+    }
+    if let Some(home) = home_dir
+        && home.join(".asoundrc").is_file()
+    {
+        return true;
+    }
+    if let Some(runtime_dir) = xdg_runtime_dir
+        && (runtime_dir.join("pulse").join("native").exists()
+            || runtime_dir.join("pipewire-0").exists())
+    {
+        return true;
+    }
+    dir_has_alsa_playback_pcm(snd_dir)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_has_playback_endpoint() -> bool {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let xdg = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
+    let alsa_cfg = std::env::var_os("ALSA_CONFIG_PATH");
+    let pulse = std::env::var_os("PULSE_SERVER");
+    let pipewire = std::env::var_os("PIPEWIRE_REMOTE");
+    linux_has_playback_endpoint_with(
+        Path::new("/dev/snd"),
+        Path::new("/etc/asound.conf"),
+        home.as_deref(),
+        alsa_cfg.as_deref(),
+        pulse.as_deref(),
+        pipewire.as_deref(),
+        xdg.as_deref(),
+    )
+}
+
 impl CpalAudioDriver {
     /// Buffer frame capacity (approx 100ms at 48kHz).
     pub const DEFAULT_BUFFER_FRAMES: usize = 4800;
@@ -255,6 +348,20 @@ impl CpalAudioDriver {
         target_sample_rate: u32,
         ring_buffer: Arc<AudioRingBuffer>,
     ) -> Option<Self> {
+        // Explicit opt-out for headless runs on any OS (`FOREPLAY_HEADLESS_AUDIO=1|true|yes|on`).
+        if headless_audio_env_disabled(std::env::var_os("FOREPLAY_HEADLESS_AUDIO").as_deref()) {
+            return None;
+        }
+        // On headless Linux (e.g. CI runners without /dev/snd/pcmC*p, PipeWire, PulseAudio, or
+        // ALSA config), skip libasound completely so cpal 0.18.2 never cycles AlsaContext 0->1->0
+        // and calls non-thread-safe snd_config_update_free_global() (SIGSEGV).
+        #[cfg(target_os = "linux")]
+        if !linux_has_playback_endpoint() {
+            return None;
+        }
+        // Serialize CPAL/ALSA context creation + teardown across threads so concurrent callers
+        // cannot race AlsaContext::new()/drop() (`snd_config_update_free_global()`).
+        let _guard = CPAL_INIT_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let host = cpal::default_host();
         let device = host.default_output_device()?;
         let default_config = device.default_output_config().ok()?;
@@ -496,5 +603,76 @@ mod tests {
         let driver = CpalAudioDriver::try_start_default_output(48000);
         assert!(driver.sample_rate() > 0);
         assert_eq!(driver.channels(), 2);
+    }
+
+    #[test]
+    fn test_headless_audio_probe_skips_cpal_without_linux_endpoints() {
+        assert!(headless_audio_env_disabled(Some(OsStr::new("1"))));
+        assert!(headless_audio_env_disabled(Some(OsStr::new("TRUE"))));
+        assert!(!headless_audio_env_disabled(Some(OsStr::new("0"))));
+        assert!(!headless_audio_env_disabled(None));
+
+        let dir = std::env::temp_dir().join(format!(
+            "fp_audio_probe_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let snd_dir = dir.join("snd");
+        let missing_asound = dir.join("missing_asound.conf");
+        std::fs::create_dir_all(&snd_dir).expect("create temp snd dir");
+
+        // Headless container: only seq/timer, no pcmC*p, no Pulse/PipeWire/asound config.
+        std::fs::write(snd_dir.join("seq"), b"").expect("write seq");
+        std::fs::write(snd_dir.join("timer"), b"").expect("write timer");
+        assert!(!linux_has_playback_endpoint_with(
+            &snd_dir,
+            &missing_asound,
+            Some(&dir),
+            None,
+            None,
+            None,
+            Some(&dir),
+        ));
+
+        // Capture-only PCM does not advertise playback.
+        std::fs::write(snd_dir.join("pcmC0D0c"), b"").expect("write capture pcm");
+        assert!(!dir_has_alsa_playback_pcm(&snd_dir));
+
+        // Playback PCM or Pulse/PipeWire daemon enables hardware probing.
+        std::fs::write(snd_dir.join("pcmC0D0p"), b"").expect("write playback pcm");
+        assert!(linux_has_playback_endpoint_with(
+            &snd_dir,
+            &missing_asound,
+            Some(&dir),
+            None,
+            None,
+            None,
+            Some(&dir),
+        ));
+        std::fs::remove_file(snd_dir.join("pcmC0D0p")).expect("remove playback pcm");
+        assert!(linux_has_playback_endpoint_with(
+            &snd_dir,
+            &missing_asound,
+            Some(&dir),
+            None,
+            Some(OsStr::new("unix:/run/pulse")),
+            None,
+            None,
+        ));
+        let pipewire_sock = dir.join("pipewire-0");
+        std::fs::write(&pipewire_sock, b"").expect("write pipewire-0");
+        assert!(linux_has_playback_endpoint_with(
+            &snd_dir,
+            &missing_asound,
+            Some(&dir),
+            None,
+            None,
+            None,
+            Some(&dir),
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
