@@ -21,7 +21,7 @@ mod model;
 mod npz;
 mod sampler;
 
-pub use model::{GnmModel, Pose, SparseShape};
+pub use model::{BakedIdentity, GnmModel, GnmScratch, Pose, SparseShape};
 pub use npz::{Array, Npz};
 pub use sampler::{Decoder, FaceExpression};
 
