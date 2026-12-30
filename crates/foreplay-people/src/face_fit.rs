@@ -16,6 +16,7 @@ use crate::basis::{Basis, head_size_offset};
 use crate::body_fit::{BodyFit, BodyPreset, FitError, FitMesh};
 use crate::body_wrap::TriGrid;
 use crate::person::{Person, PersonError, PersonRecipe};
+use crate::scan_bake::{HeadAlignment, align_head_pose_for_fit};
 use crate::scan_face::{IDENTITY, ScanFaces};
 use bevy_math::{DMat3, DQuat, DVec3};
 
@@ -169,7 +170,183 @@ pub(crate) const NASION: usize = 2781;
 pub(crate) const CHIN: usize = 2834;
 pub(crate) const CHEEK: usize = 1037;
 
+/// Mean weighted head correspondence residual above which [`fit_face`] runs
+/// automatic pose pre-alignment via [`align_head_pose_for_fit`].
+const HEAD_PREALIGN_RESIDUAL_M: f64 = 0.008;
+/// Minimum weighted face coverage below which [`fit_face`] runs automatic pose
+/// pre-alignment via [`align_head_pose_for_fit`].
+const HEAD_PREALIGN_MIN_COVERAGE: f64 = 0.55;
+
+/// Converts a canonicalizing [`HeadAlignment`] (`source -> basis`) into the
+/// inverse [`Place`] (`basis -> source`), returning `None` if degenerate.
+fn place_from_head_alignment(xf: &HeadAlignment) -> Option<Place> {
+    if !xf.residual_m.is_finite() || !xf.scale.is_finite() || xf.scale <= 1e-6 {
+        return None;
+    }
+    let q = DQuat::from_xyzw(
+        f64::from(xf.rotation[0]),
+        f64::from(xf.rotation[1]),
+        f64::from(xf.rotation[2]),
+        f64::from(xf.rotation[3]),
+    );
+    if !q.is_finite() || q.length_squared() <= 1e-12 {
+        return None;
+    }
+    let t = d(xf.translation);
+    if !t.is_finite() {
+        return None;
+    }
+    let size = 1.0 / f64::from(xf.scale);
+    let turn = q.normalize().inverse().normalize();
+    let at = -(turn * t) * size;
+    if !size.is_finite() || !turn.is_finite() || !at.is_finite() {
+        return None;
+    }
+    Some(Place { size, turn, at })
+}
+
+/// Evaluates `(mean_residual_m, coverage_fraction)` of `head.mean` placed at
+/// `start` against `model`.
+fn initial_head_residual(model: &FitMesh, head: &Head, start: Place) -> (f64, f64) {
+    let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);
+    for p in &head.mean {
+        let q = start.of(*p);
+        (lo, hi) = (lo.min(q), hi.max(q));
+    }
+    let (lo, hi) = (lo - 0.05, hi + 0.05);
+    let near: Vec<[u32; 3]> = model
+        .triangles
+        .iter()
+        .copied()
+        .filter(|t| {
+            t.iter().all(|&i| (i as usize) < model.positions.len())
+                && t.iter().any(|&i| {
+                    let q = d(model.positions[i as usize]);
+                    q.is_finite() && q.cmpge(lo).all() && q.cmple(hi).all()
+                })
+        })
+        .collect();
+    if near.is_empty() {
+        return (f64::INFINITY, 0.0);
+    }
+    let grid = TriGrid::new(&model.positions, &near, 0.006);
+    let normals = head.normals(&head.mean);
+    let total: f64 = head.weight.iter().sum();
+    if total <= 0.0 {
+        return (f64::INFINITY, 0.0);
+    }
+    let (mut found, mut gap) = (0.0f64, 0.0f64);
+    for i in 0..head.mean.len() {
+        let w = head.weight[i];
+        if w <= 0.0 {
+            continue;
+        }
+        let q = start.of(head.mean[i]);
+        let n = start.turn * normals[i];
+        if let Some((_, m, far)) = grid.closest(q.as_vec3().to_array(), 0.030)
+            && n.dot(d(m)) >= 0.55
+        {
+            found += w;
+            gap += w * f64::from(far);
+        }
+    }
+    if found <= 0.0 {
+        (f64::INFINITY, 0.0)
+    } else {
+        (gap / found, found / total)
+    }
+}
+
+/// Returns a compact head mesh for [`align_head_pose_for_fit`]. Standalone head
+/// scans (`max_extent <= 0.55 m`) are returned verbatim; full-body scans are
+/// cropped to a generous box around the fitted head above the shoulders.
+fn crop_head_mesh(model: &FitMesh, start: Place, head: &Head) -> FitMesh {
+    let (mut mlo, mut mhi) = (DVec3::MAX, DVec3::MIN);
+    for p in &model.positions {
+        let v = d(*p);
+        if v.is_finite() {
+            mlo = mlo.min(v);
+            mhi = mhi.max(v);
+        }
+    }
+    let extent = (mhi - mlo).max_element();
+    if extent.is_finite() && extent <= 0.55 {
+        return model.clone();
+    }
+    let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);
+    for p in &head.mean {
+        let q = start.of(*p);
+        lo = lo.min(q);
+        hi = hi.max(q);
+    }
+    let crop_lo = DVec3::new(lo.x - 0.10, lo.y - 0.02, lo.z - 0.10);
+    let crop_hi = DVec3::new(hi.x + 0.10, hi.y + 0.10, hi.z + 0.10);
+    let in_box = |idx: u32| {
+        model.positions.get(idx as usize).is_some_and(|p| {
+            let q = d(*p);
+            q.is_finite() && q.cmpge(crop_lo).all() && q.cmple(crop_hi).all()
+        })
+    };
+    let mut tris: Vec<[u32; 3]> = model
+        .triangles
+        .iter()
+        .copied()
+        .filter(|t| t.iter().all(|&i| in_box(i)))
+        .collect();
+    if tris.len() < 12 {
+        tris = model
+            .triangles
+            .iter()
+            .copied()
+            .filter(|t| {
+                t.iter().all(|&i| (i as usize) < model.positions.len())
+                    && t.iter().any(|&i| in_box(i))
+            })
+            .collect();
+    }
+    let mut remap = vec![u32::MAX; model.positions.len()];
+    let mut positions = Vec::new();
+    let mut compact_tris = Vec::with_capacity(tris.len());
+    for t in tris {
+        if !t.iter().all(|&i| (i as usize) < model.positions.len()) {
+            continue;
+        }
+        let mut out = [0u32; 3];
+        for (slot, &vi) in out.iter_mut().zip(&t) {
+            let idx = vi as usize;
+            if remap[idx] == u32::MAX {
+                remap[idx] = positions.len() as u32;
+                positions.push(model.positions[idx]);
+            }
+            *slot = remap[idx];
+        }
+        compact_tris.push(out);
+    }
+    FitMesh {
+        positions,
+        triangles: compact_tris,
+    }
+}
+
+/// Accepts a pre-aligned head pose only when it maintains viable coverage
+/// without allowing a coverage collapse relative to the initial start.
+fn should_adopt_head_alignment(
+    init_res_m: f64,
+    init_cov: f64,
+    aligned_res_m: f64,
+    aligned_cov: f64,
+) -> bool {
+    aligned_cov >= 0.30
+        && aligned_res_m.is_finite()
+        && (aligned_cov > init_cov + 0.10
+            || (aligned_res_m < init_res_m && aligned_cov + 0.10 >= init_cov))
+}
+
 /// Reads the face of the body that [`crate::body_fit::fit`] was made for.
+///
+/// When the initial head correspondence residual is high or coverage is low
+/// (for example on a tilted Tripo or photogrammetry head), automatically runs
+/// [`align_head_pose_for_fit`] on the head region before solving.
 ///
 /// # Errors
 /// When no head of the model is where ours is.
@@ -177,7 +354,39 @@ pub fn fit_face(body: &BodyFit, opt: &FaceOptions) -> Result<FaceFit, FitError> 
     let index = &ScanFaces::builtin().identity.index;
     let ours: Vec<DVec3> = index.iter().map(|&i| d(body.fitted.positions[i as usize])).collect();
     let mean: Vec<DVec3> = index.iter().map(|&i| d(Basis::builtin().base[i as usize])).collect();
-    fit_at(&body.source, Place::between(&mean, &ours), body.preset.sex, opt)
+    let start = Place::between(&mean, &ours);
+    let head = Head::new();
+    let (init_res_m, init_cov) = initial_head_residual(&body.source, &head, start);
+    let mut chosen = start;
+    if init_cov < HEAD_PREALIGN_MIN_COVERAGE || init_res_m > HEAD_PREALIGN_RESIDUAL_M {
+        let head_mesh = crop_head_mesh(&body.source, start, &head);
+        let xf = align_head_pose_for_fit(&head_mesh.positions, &head_mesh.triangles);
+        if let Some(aligned) = place_from_head_alignment(&xf) {
+            let (aligned_res_m, aligned_cov) = initial_head_residual(&body.source, &head, aligned);
+            if should_adopt_head_alignment(init_res_m, init_cov, aligned_res_m, aligned_cov) {
+                chosen = aligned;
+            }
+        }
+    }
+    fit_at_with_ref(&body.source, chosen, start.size, body.preset.sex, opt)
+}
+
+/// Pre-aligns an arbitrarily rotated, scaled, or translated head mesh (such as
+/// a Tripo or photogrammetry output) onto [`Basis::builtin`]'s canonical head
+/// frame with [`align_head_pose_for_fit`] and fits the face with no marks.
+///
+/// # Errors
+/// When alignment fails to converge or no face skin is found.
+pub fn fit_face_aligned(
+    model: &FitMesh,
+    sex: f32,
+    opt: &FaceOptions,
+) -> Result<(FaceFit, HeadAlignment), FitError> {
+    let xf = align_head_pose_for_fit(&model.positions, &model.triangles);
+    let start = place_from_head_alignment(&xf)
+        .ok_or_else(|| FitError::BadMesh("could not align rotated head mesh".into()))?;
+    let fit = fit_at_with_ref(model, start, 1.0, sex, opt)?;
+    Ok((fit, xf))
 }
 
 /// Reads the face of a head that stands anywhere: `marks` are our vertices and
@@ -196,6 +405,10 @@ pub fn fit_marked_face(model: &FitMesh, marks: &[(usize, [f32; 3])], sex: f32, o
 }
 
 fn fit_at(model: &FitMesh, start: Place, sex: f32, opt: &FaceOptions) -> Result<FaceFit, FitError> {
+    fit_at_with_ref(model, start, start.size, sex, opt)
+}
+
+fn fit_at_with_ref(model: &FitMesh, start: Place, ref_size: f64, sex: f32, opt: &FaceOptions) -> Result<FaceFit, FitError> {
     let faces = ScanFaces::builtin();
     let head = Head::new();
     // only the skin near the head matters
@@ -336,7 +549,7 @@ fn fit_at(model: &FitMesh, start: Place, sex: f32, opt: &FaceOptions) -> Result<
         face: (0..IDENTITY).map(|k| faces.origin[k] + (z[k] as f32) * faces.spread[k]).collect(),
         before_mm: before.unwrap_or(0.0) as f32 * 1000.0,
         after_mm: (1000.0 * sum / all.max(1e-9)) as f32,
-        size: (place.size / start.size) as f32,
+        size: (place.size / ref_size.max(1e-9)) as f32,
         unusual: far.sqrt() as f32,
     })
 }
@@ -1183,5 +1396,172 @@ mod tests {
             brow_err_new < brow_err_old && brow_err_new < 2.0,
             "brow peak error did not improve: {brow_err_old:.3} -> {brow_err_new:.3} mm"
         );
+    }
+
+    #[test]
+    fn fit_face_auto_aligns_rotated_head_yaw_25_pitch_neg15() {
+        use crate::body_fit::{Alignment, Profile};
+
+        let r = PersonRecipe::woman(11, 1.68, 60.0);
+        let person = Person::new(&r).unwrap();
+        let pose = foreplay_anatomy::pose::PoseSpec::default();
+        let mats = person.bone_matrices(&pose).unwrap();
+        let base_posed = person.skin(&mats);
+        let tris = person.triangles().to_vec();
+        let index = &ScanFaces::builtin().identity.index;
+
+        // Build a standalone head mesh matching canonical Basis frame plus a
+        // rotated Tripo/photogrammetry-style copy (+25° yaw, -15° pitch).
+        let mut remap = vec![u32::MAX; base_posed.len()];
+        let mut upright_pos = Vec::with_capacity(index.len());
+        for (li, &vi) in index.iter().enumerate() {
+            remap[vi as usize] = li as u32;
+            upright_pos.push(base_posed[vi as usize]);
+        }
+        let head_tris: Vec<[u32; 3]> = tris
+            .iter()
+            .filter_map(|t| {
+                let a = remap[t[0] as usize];
+                let b = remap[t[1] as usize];
+                let c = remap[t[2] as usize];
+                if a != u32::MAX && b != u32::MAX && c != u32::MAX {
+                    Some([a, b, c])
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let center = upright_pos
+            .iter()
+            .fold(DVec3::ZERO, |acc, &p| acc + d(p))
+            / upright_pos.len().max(1) as f64;
+        let rot = DQuat::from_rotation_y(25.0f64.to_radians())
+            * DQuat::from_rotation_x((-15.0f64).to_radians());
+        let scale = 1.12f64;
+        let shift = DVec3::new(0.18, -0.14, 0.23);
+        let rotated_pos: Vec<[f32; 3]> = upright_pos
+            .iter()
+            .map(|&p| ((rot * (d(p) - center) * scale) + center + shift).as_vec3().to_array())
+            .collect();
+        let rotated_mesh = FitMesh {
+            positions: rotated_pos.clone(),
+            triangles: head_tris.clone(),
+        };
+
+        // Fail-before check: naive fit_at with the upright BodyFit start fails
+        // or produces a badly misaligned face.
+        let mean: Vec<DVec3> = index
+            .iter()
+            .map(|&i| d(Basis::builtin().base[i as usize]))
+            .collect();
+        let ours: Vec<DVec3> = index.iter().map(|&i| d(base_posed[i as usize])).collect();
+        let upright_start = Place::between(&mean, &ours);
+        let head = Head::new();
+        let (naive_res_m, naive_cov) = initial_head_residual(&rotated_mesh, &head, upright_start);
+        let naive_fit = fit_at(&rotated_mesh, upright_start, r.sex, &FaceOptions::default());
+        assert!(
+            naive_fit.is_err() || naive_fit.as_ref().is_ok_and(|f| f.after_mm > 5.0),
+            "expected naive upright start to fail on +25/-15 deg rotated head: res={naive_res_m:.4}m cov={naive_cov:.3} fit={naive_fit:?}"
+        );
+
+        // Pass-after 1: automatic pre-alignment inside fit_face.
+        let mut full_rotated_pos = base_posed.clone();
+        let full_center = ours.iter().copied().sum::<DVec3>() / ours.len().max(1) as f64;
+        for (i, p) in full_rotated_pos.iter_mut().enumerate() {
+            if remap[i] != u32::MAX {
+                *p = ((rot * (d(*p) - full_center)) + full_center)
+                    .as_vec3()
+                    .to_array();
+            }
+        }
+        let body_rotated = BodyFit {
+            source: FitMesh {
+                positions: full_rotated_pos,
+                triangles: tris.clone(),
+            },
+            fitted: FitMesh {
+                positions: base_posed.clone(),
+                triangles: tris.clone(),
+            },
+            preset: BodyPreset::from_text("name = synth\nsex = 0\nheight_m = 1.68\nmass_kg = 60\n"),
+            pose: pose.clone(),
+            shift: [0.0; 3],
+            alignment: Alignment {
+                up: "+Y".into(),
+                facing: "+Z".into(),
+                units_per_metre: 1.0,
+                facing_from_feet: true,
+            },
+            source_profile: Profile::measure(&base_posed, &tris),
+            fitted_profile: Profile::measure(&base_posed, &tris),
+            rms_cm: 0.0,
+            start_rms_cm: 0.0,
+            gaps: Vec::new(),
+            at_limit: Vec::new(),
+            builds: 0,
+        };
+        let aligned_body_fit = fit_face(&body_rotated, &FaceOptions::default()).unwrap();
+
+        // Pass-after 2: standalone fit_face_aligned on rotated + scaled + shifted head.
+        let (standalone_fit, xf) =
+            fit_face_aligned(&rotated_mesh, r.sex, &FaceOptions::default()).unwrap();
+        eprintln!(
+            "face_fit prealign (+25y/-15p): naive_res={:.2}mm naive_cov={naive_cov:.3} naive_ok={} body_auto_after={:.3}mm standalone_after={:.3}mm xf_res={:.2}mm size={:.3}",
+            naive_res_m * 1000.0,
+            naive_fit.is_ok(),
+            aligned_body_fit.after_mm,
+            standalone_fit.after_mm,
+            xf.residual_m * 1000.0,
+            standalone_fit.size,
+        );
+        assert!(
+            xf.residual_m < 0.015,
+            "head alignment residual too high: {:.4} m",
+            xf.residual_m
+        );
+        assert!(
+            aligned_body_fit.after_mm < 2.5,
+            "fit_face auto-alignment residual too high: {:.3} mm",
+            aligned_body_fit.after_mm
+        );
+        assert!(
+            standalone_fit.after_mm < 2.5,
+            "fit_face_aligned residual too high: {:.3} mm",
+            standalone_fit.after_mm
+        );
+        assert!(
+            (standalone_fit.size - scale as f32).abs() < 0.12,
+            "expected recovered scale near {scale:.3}, got {:.3}",
+            standalone_fit.size
+        );
+    }
+
+    #[test]
+    fn head_prealign_guards_coverage_collapse_and_oob_indices() {
+        // Coverage collapse guard: high initial coverage must not be replaced
+        // by a slightly lower residual pose with drastically collapsed coverage.
+        assert!(!should_adopt_head_alignment(0.009, 0.85, 0.0085, 0.31));
+        assert!(!should_adopt_head_alignment(0.009, 0.85, f64::INFINITY, 0.90));
+        assert!(!should_adopt_head_alignment(f64::INFINITY, 0.0, 0.005, 0.29));
+        // Valid recoveries are accepted.
+        assert!(should_adopt_head_alignment(f64::INFINITY, 0.0, 0.006, 0.80));
+        assert!(should_adopt_head_alignment(0.015, 0.70, 0.003, 0.65));
+
+        // Malformed out-of-bounds triangle indices must not panic.
+        let head = Head::new();
+        let start = Place {
+            size: 1.0,
+            turn: DQuat::IDENTITY,
+            at: DVec3::ZERO,
+        };
+        let p0 = head.mean[0].as_vec3().to_array();
+        let bad_full = FitMesh {
+            positions: vec![p0, [p0[0], p0[1] - 1.0, p0[2]], [p0[0] + 0.01, p0[1], p0[2]]],
+            triangles: vec![[0, 2, 999], [1, 998, 2]],
+        };
+        let (res, cov) = initial_head_residual(&bad_full, &head, start);
+        assert!(!res.is_finite() && cov == 0.0);
+        let cropped = crop_head_mesh(&bad_full, start, &head);
+        assert!(cropped.triangles.is_empty());
     }
 }

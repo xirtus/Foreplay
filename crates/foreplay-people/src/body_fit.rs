@@ -25,6 +25,7 @@
 //! Adults only: the answer is always inside our adult range (sliders held to
 //! +-3 standard deviations, adult mass per height).
 
+use crate::body_layers::{BodyLayers, Bone, FatPad, Muscle};
 use crate::body_shape::{AREAS, BodyArea, BodyDetail, BodyShape, DETAILS};
 use crate::person::{BODY_COMPONENTS, Person, PersonError, PersonRecipe};
 use foreplay_anatomy::pose::PoseSpec;
@@ -97,6 +98,11 @@ pub struct FitOptions {
     /// Body fat fraction for the preset (sets density, so it changes the
     /// mass that comes out, not the shape).
     pub body_fat: f32,
+    /// When `true`, [`fit`] estimates `body_fat` from the measured source
+    /// [`Profile`] via [`estimate_body_layers_from_profile`] instead of using
+    /// `body_fat` directly. Defaults to `false` so existing deterministic
+    /// baselines are preserved.
+    pub auto_estimate_fat_and_layers: bool,
     /// Gauss-Newton rounds.
     pub rounds: usize,
     /// Threads for building bodies (0 = all cores).
@@ -109,6 +115,7 @@ impl Default for FitOptions {
             height_m: None,
             sex: None,
             body_fat: 0.25,
+            auto_estimate_fat_and_layers: false,
             rounds: 5,
             threads: 0,
         }
@@ -923,6 +930,169 @@ impl Profile {
     }
 }
 
+/// Infers realistic `(body_fat, BodyLayers)` from a measured body [`Profile`]
+/// and `sex` (`0.0` woman .. `1.0` man).
+///
+/// Replaces hardcoded `0.25` body fat and neutral [`BodyLayers::NONE`] with
+/// height-normalized anthropometric estimates across waist, hip/buttocks,
+/// chest/bust, and shoulder proportions.
+#[must_use]
+pub fn estimate_body_layers_from_profile(profile: &Profile, sex: f32) -> (f32, BodyLayers) {
+    let sex = if sex.is_finite() {
+        sex.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let h_m = if profile.height_m.is_finite() && profile.height_m > 0.5 {
+        profile.height_m.clamp(1.2, 2.4)
+    } else {
+        1.70
+    };
+    let h_cm = h_m * 100.0;
+    let tape_cm = |name: &str, fallback_ratio: f32| -> f32 {
+        profile
+            .tape
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| *v)
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(fallback_ratio * h_cm)
+    };
+
+    let waist_cm = tape_cm("waist girth", 0.45);
+    let hip_cm = tape_cm("hip girth", 0.57);
+    let bust_cm = tape_cm("bust girth", 0.54);
+    let underbust_cm = tape_cm("underbust girth", 0.49);
+    let shoulder_cm = tape_cm("shoulder slice width", 0.25);
+    let thigh_cm = tape_cm("thigh girth (two-leg average)", 0.32);
+    let calf_cm = tape_cm("calf girth", 0.21);
+    let belly_cm = tape_cm("belly depth", 0.13);
+    let buttock_proj_cm = tape_cm("buttock projection", 0.05);
+
+    let waist_r = waist_cm / h_cm;
+    let hip_r = hip_cm / h_cm;
+    let bust_r = bust_cm / h_cm;
+    let under_r = underbust_cm / h_cm;
+    let shoulder_r = shoulder_cm / h_cm;
+    let thigh_r = thigh_cm / h_cm;
+    let calf_r = calf_cm / h_cm;
+    let belly_r = belly_cm / h_cm;
+    let butt_r = buttock_proj_cm / h_cm;
+    let bust_excess_r = (bust_r - under_r).max(0.0);
+
+    // Height-normalized reference ratios calibrated to `Profile::measure`
+    // (note: `shoulder slice width` at 78-82% height includes upper arms/delts
+    // in typical A/T-pose scans, and `underbust girth` tracks ribcage/waist).
+    let ref_waist = 0.420 - 0.015 * sex;
+    let ref_hip = 0.585 - 0.050 * sex;
+    let ref_bust = 0.585 + 0.010 * sex;
+    let ref_shoulder = 0.292 + 0.030 * sex;
+    let ref_thigh = 0.340 - 0.025 * sex;
+    let ref_calf = 0.212 - 0.004 * sex;
+    let ref_belly = 0.130 - 0.008 * sex;
+
+    let waist_d = waist_r - ref_waist;
+    let hip_d = hip_r - ref_hip;
+    let bust_d = bust_r - ref_bust;
+    let shoulder_d = shoulder_r - ref_shoulder;
+    let thigh_d = thigh_r - ref_thigh;
+    let calf_d = calf_r - ref_calf;
+    let belly_d = belly_r - ref_belly;
+
+    // V-taper / frame-vs-waist signal separates muscular builds (wide shoulders
+    // relative to waist) from softer higher-fat builds.
+    let waist_diam_r = waist_r / std::f32::consts::PI;
+    let sw_ratio = shoulder_r / waist_diam_r.max(0.08);
+    let ref_sw = 2.25 + 0.28 * sex;
+    let taper_z = ((sw_ratio - ref_sw) / 0.35).clamp(-2.0, 2.0);
+    let adiposity_z = (waist_d / 0.100) * 0.45
+        + (belly_d / 0.028) * 0.30
+        + (hip_d / 0.095) * 0.25
+        - (1.0 - sex) * (bust_excess_r * 0.25).min(0.06);
+
+    // Body fat fraction: driven primarily by waist-to-height, belly depth, and
+    // hip girth, softened slightly downward when strong V-taper indicates lean
+    // muscular mass rather than visceral adiposity.
+    let base_fat = 0.20;
+    let raw_fat = base_fat + 0.105 * adiposity_z - 0.022 * taper_z.clamp(-0.5, 1.5);
+    let body_fat = if raw_fat.is_finite() {
+        raw_fat.clamp(0.06, 0.46)
+    } else {
+        base_fat
+    };
+
+    let mut layers = BodyLayers::NONE;
+    let fat_z = (body_fat - base_fat) / 0.10;
+    let lean_gate = (1.0 - fat_z.max(0.0) / 1.2).clamp(0.0, 1.0);
+    let lean_thigh_d = thigh_d - 0.085 * fat_z.max(0.0);
+    let lean_calf_d = calf_d - 0.020 * fat_z.max(0.0);
+    let lean_shoulder_d = shoulder_d - 0.015 * fat_z.max(0.0);
+    let leg_mass_z = ((lean_thigh_d / 0.045) + (lean_calf_d / 0.022)) * 0.5;
+    let lean_muscle_z = (0.45 * taper_z + 0.55 * leg_mass_z - 0.65 * fat_z.max(0.0)).clamp(-1.5, 2.0);
+
+    layers.tone = (1.08 - 0.38 * fat_z + 0.32 * lean_muscle_z).clamp(0.25, 2.2);
+    layers.brawn = (0.38 * lean_muscle_z + 0.25 * (lean_shoulder_d / 0.025) - 0.15 * fat_z.max(0.0))
+        .clamp(-0.9, 1.2);
+    layers.flesh = (0.28 * fat_z - 0.06 * taper_z.max(0.0)).clamp(-0.6, 1.0);
+
+    // Regional fat pads (centimetres).
+    let waist_pad_cm = ((waist_d / 0.085) * 0.55 + (belly_d / 0.032) * 0.45).clamp(-1.0, 4.5);
+    layers.set_fat(FatPad::Flanks, waist_pad_cm * 0.90);
+    layers.set_fat(FatPad::UpperBelly, waist_pad_cm * 0.75);
+    layers.set_fat(FatPad::LowerBelly, waist_pad_cm * 1.05);
+
+    let hip_pad_cm = ((hip_d / 0.095) * 0.75 + 0.30 * fat_z).clamp(-0.8, 5.0);
+    let butt_pad_cm = (hip_pad_cm * 0.85 + ((butt_r - 0.048) / 0.020) * 0.25).clamp(-0.8, 5.0);
+    layers.set_fat(FatPad::Hips, hip_pad_cm);
+    layers.set_fat(FatPad::Buttocks, butt_pad_cm);
+    layers.set_fat(FatPad::OuterThigh, (hip_pad_cm * 0.75 + (thigh_d / 0.080) * 0.25).clamp(-0.8, 4.5));
+    layers.set_fat(FatPad::InnerThigh, (hip_pad_cm * 0.60 + 0.25 * fat_z).clamp(-0.8, 4.0));
+
+    let chest_fat_cm = ((bust_d / 0.110) * 0.75 + 0.28 * fat_z).clamp(-0.8, 4.0);
+    layers.set_fat(FatPad::Chest, chest_fat_cm);
+    layers.set_fat(FatPad::Back, (0.45 * fat_z + (bust_d / 0.120) * 0.25).clamp(-0.8, 3.5));
+
+    // Regional muscle hypertrophy estimates (gated down by adiposity so high-fat
+    // limbs are attributed to subcutaneous fat pads rather than muscle).
+    let musc_scale = (lean_muscle_z.max(0.0) * lean_gate).clamp(0.0, 2.0);
+    let leg_musc = ((lean_thigh_d / 0.040).max(0.0) * 0.65 + (lean_calf_d / 0.020).max(0.0) * 0.35)
+        * lean_gate;
+    layers.set_muscle(Muscle::Quads, (leg_musc * 1.15 + musc_scale * 0.45).clamp(-0.5, 2.5));
+    layers.set_muscle(Muscle::Hamstrings, (leg_musc * 1.05 + musc_scale * 0.40).clamp(-0.5, 2.5));
+    layers.set_muscle(
+        Muscle::Glutes,
+        (leg_musc * 0.90 + ((butt_r - 0.048) / 0.020).max(0.0) * 0.50 * lean_gate).clamp(-0.5, 2.5),
+    );
+    layers.set_muscle(
+        Muscle::Calves,
+        ((lean_calf_d / 0.020).max(0.0) * 0.85 * lean_gate + musc_scale * 0.25).clamp(-0.5, 2.2),
+    );
+    layers.set_muscle(
+        Muscle::Delts,
+        (musc_scale * 0.65 + (lean_shoulder_d / 0.025).max(0.0) * 0.45 * lean_gate).clamp(-0.5, 2.2),
+    );
+    layers.set_muscle(
+        Muscle::Lats,
+        (musc_scale * 0.60 + taper_z.max(0.0) * 0.30 * lean_gate).clamp(-0.5, 2.2),
+    );
+    layers.set_muscle(
+        Muscle::Pecs,
+        (musc_scale * 0.55 + (bust_d / 0.120).max(0.0) * 0.30 * lean_gate).clamp(-0.5, 2.0),
+    );
+    layers.set_muscle(
+        Muscle::Abs,
+        ((0.85 * lean_gate - 0.35 * fat_z.max(0.0)) * musc_scale.max(0.55)).clamp(-0.5, 1.8),
+    );
+
+    // Skeletal frame estimates (standard deviations).
+    layers.set_bone(Bone::Collarbones, (lean_shoulder_d / 0.020).clamp(-2.0, 2.5));
+    layers.set_bone(Bone::RibcageWidth, ((bust_d / 0.140) * 0.5 + (waist_d / 0.140) * 0.25).clamp(-1.8, 2.2));
+    layers.set_bone(Bone::RibcageDepth, ((belly_d / 0.060) * 0.45 + (bust_d / 0.150) * 0.35).clamp(-1.5, 2.0));
+    layers.set_bone(Bone::Pelvis, (hip_d / 0.140).clamp(-1.8, 2.2));
+
+    (body_fat, layers)
+}
+
 // ---------------------------------------------------------------- preset
 
 /// A body that came out of [`fit`]: only numbers, nothing of the source.
@@ -1344,11 +1514,16 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
         Some(s) => vec![s.clamp(0.0, 1.0)],
         None => vec![0.0, 0.5, 1.0],
     };
+    let body_fat = if opt.auto_estimate_fat_and_layers {
+        estimate_body_layers_from_profile(&target, sexes[sexes.len() / 2]).0
+    } else {
+        opt.body_fat
+    };
     let mut builds = 0usize;
     let base = |sex: f32| PersonRecipe {
         sex,
         height_m: height,
-        body_fat: opt.body_fat,
+        body_fat,
         variety: 0.0,
         ..PersonRecipe::default()
     };
@@ -1366,8 +1541,8 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
         arm = (arm + target.arm_drop_deg - prof.arm_drop_deg).clamp(-30.0, 88.0);
         legs = (legs + target.leg_spread_deg - prof.leg_spread_deg).clamp(-5.0, 30.0);
     }
-    let eval = |x: &[f32; P]| -> Result<(Vec<f32>, Profile, Person), PersonError> {
-        let preset = preset_of(x, height, opt.body_fat);
+    let eval_with_fat = |x: &[f32; P], fat: f32| -> Result<(Vec<f32>, Profile, Person), PersonError> {
+        let preset = preset_of(x, height, fat);
         let person = preset.person(1)?;
         let m = posed(&person, arm, legs, Stance::of(x))?;
         let prof = Profile::measure(&m.positions, &m.triangles);
@@ -1399,7 +1574,7 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
             for k in C0..S0 {
                 x[k] = x[k].clamp(-SCAN_LIMIT, SCAN_LIMIT);
             }
-            let (r, _, _) = eval(&x)?;
+            let (r, _, _) = eval_with_fat(&x, body_fat)?;
             Ok((x, cost(&r)))
         },
     );
@@ -1412,6 +1587,12 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
         }
     }
     let mut x = best.expect("at least one start").0;
+    let body_fat = if opt.auto_estimate_fat_and_layers {
+        estimate_body_layers_from_profile(&target, x[0]).0
+    } else {
+        body_fat
+    };
+    let eval = |x: &[f32; P]| eval_with_fat(x, body_fat);
     let (mut r, _, _) = eval(&x)?;
     builds += 1;
     let start_rms = rms(&r[..r.len() - (P - C0)]);
@@ -1484,7 +1665,7 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
             break;
         }
     }
-    let mut preset = preset_of(&x, height, opt.body_fat);
+    let mut preset = preset_of(&x, height, body_fat);
     let (_, fitted_profile, person) = eval(&x)?;
     builds += 1;
     preset.mass_kg = (person.mass_kg * 10.0).round() / 10.0;
@@ -1530,6 +1711,25 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
         pose: pose_of(arm, legs, Stance::of(&x)),
         shift: [0.0, -floor, -mid_z],
     })
+}
+
+/// Runs [`fit`] with [`FitOptions::auto_estimate_fat_and_layers`] enabled and
+/// returns both the fitted body and the inferred [`BodyLayers`].
+///
+/// # Errors
+/// If the model can't be read or our body can't be built.
+pub fn fit_with_body_layers(
+    mesh: &FitMesh,
+    opt: &FitOptions,
+) -> Result<(BodyFit, BodyLayers), FitError> {
+    let mut effective = opt.clone();
+    effective.auto_estimate_fat_and_layers = true;
+    let body_fit = fit(mesh, &effective)?;
+    let (est_fat, layers) =
+        estimate_body_layers_from_profile(&body_fit.source_profile, body_fit.preset.sex);
+    let mut body_fit = body_fit;
+    body_fit.preset.body_fat = est_fat;
+    Ok((body_fit, layers))
 }
 
 fn rms(r: &[f32]) -> f32 {
@@ -1783,5 +1983,157 @@ mod tests {
             .person(1)
             .unwrap();
         assert!((again.mass_kg - f.preset.mass_kg).abs() < 0.5);
+    }
+
+    #[test]
+    fn estimate_body_layers_distinguishes_archetypes() {
+        use crate::body_layers::BodyArchetype;
+
+        let default_opt = FitOptions::default();
+        assert!(!default_opt.auto_estimate_fat_and_layers);
+        assert!((default_opt.body_fat - 0.25).abs() < 1e-6);
+
+        let measure = |arch: BodyArchetype, sex: f32| {
+            let base = if sex < 0.5 {
+                PersonRecipe::woman(3, 1.68, 60.0)
+            } else {
+                PersonRecipe::man(3, 1.78, 76.0)
+            };
+            let recipe = arch.apply_to_recipe(base);
+            let mesh = our(&recipe, 40.0);
+            let prof = Profile::measure(&mesh.positions, &mesh.triangles);
+            let (est_fat, layers) = estimate_body_layers_from_profile(&prof, sex);
+            let tape = |name: &str| {
+                prof.tape
+                    .iter()
+                    .find(|(k, _)| *k == name)
+                    .map_or(0.0, |(_, v)| *v)
+            };
+            eprintln!(
+                "archetype={} sex={sex:.0} true_bf={:.3} est_bf={est_fat:.3} h={:.1} waist={:.1} hip={:.1} bust={:.1} under={:.1} sh={:.1} thigh={:.1} calf={:.1} belly={:.1} butt={:.1} tone={:.2} brawn={:.2} flesh={:.2} flank={:.2} hip_fat={:.2} chest_fat={:.2} collar={:.2} quads={:.2}",
+                arch.name(),
+                recipe.body_fat,
+                tape("height"),
+                tape("waist girth"),
+                tape("hip girth"),
+                tape("bust girth"),
+                tape("underbust girth"),
+                tape("shoulder slice width"),
+                tape("thigh girth (two-leg average)"),
+                tape("calf girth"),
+                tape("belly depth"),
+                tape("buttock projection"),
+                layers.tone,
+                layers.brawn,
+                layers.flesh,
+                layers.fat(FatPad::Flanks),
+                layers.fat(FatPad::Hips),
+                layers.fat(FatPad::Chest),
+                layers.bone(Bone::Collarbones),
+                layers.muscle(Muscle::Quads)[0],
+            );
+            (recipe.body_fat, est_fat, layers)
+        };
+
+        for sex in [0.0f32, 1.0] {
+            let (lean_true, lean_fat, lean_l) = measure(BodyArchetype::LeanEndurance, sex);
+            let (ath_true, ath_fat, ath_l) = measure(BodyArchetype::AthleticSprinter, sex);
+            let (plus_true, plus_fat, plus_l) = measure(BodyArchetype::PlusCurvy, sex);
+
+            // Fail-before check: hardcoded 0.25 body_fat misprices lean/athletic
+            // and plus-curvy scans by >10 percentage points.
+            assert!((0.25 - lean_true).abs() > 0.10);
+            assert!((0.25 - ath_true).abs() > 0.10);
+            assert!((0.25 - plus_true).abs() > 0.10);
+
+            // Pass-after: inferred body fat strictly orders lean/athletic below
+            // plus-curvy and cuts error vs hardcoded 0.25.
+            assert!(
+                lean_fat < 0.22 && ath_fat < 0.24 && plus_fat > 0.29,
+                "sex={sex}: expected lean<0.22 ath<0.24 plus>0.29, got lean={lean_fat:.3} ath={ath_fat:.3} plus={plus_fat:.3}"
+            );
+            assert!(
+                (lean_fat - lean_true).abs() < (0.25 - lean_true).abs(),
+                "sex={sex}: lean_fat {lean_fat:.3} not closer to {lean_true:.3} than 0.25"
+            );
+            assert!(
+                (ath_fat - ath_true).abs() < (0.25 - ath_true).abs(),
+                "sex={sex}: ath_fat {ath_fat:.3} not closer to {ath_true:.3} than 0.25"
+            );
+            assert!(
+                (plus_fat - plus_true).abs() < (0.25 - plus_true).abs(),
+                "sex={sex}: plus_fat {plus_fat:.3} not closer to {plus_true:.3} than 0.25"
+            );
+
+            // Layer ordering checks.
+            assert!(
+                plus_l.fat(FatPad::Flanks) > lean_l.fat(FatPad::Flanks) + 1.0,
+                "sex={sex}: expected plus flank fat >> lean flank fat"
+            );
+            assert!(
+                plus_l.fat(FatPad::Hips) > lean_l.fat(FatPad::Hips) + 1.0,
+                "sex={sex}: expected plus hip fat >> lean hip fat"
+            );
+            assert!(
+                plus_l.fat(FatPad::UpperBelly) > ath_l.fat(FatPad::UpperBelly) + 1.0,
+                "sex={sex}: expected plus belly fat >> athletic belly fat"
+            );
+            assert!(
+                ath_l.tone > plus_l.tone && lean_l.tone > plus_l.tone,
+                "sex={sex}: expected lean/athletic tone > plus tone"
+            );
+            assert!(
+                ath_l.bone(Bone::Collarbones) > lean_l.bone(Bone::Collarbones),
+                "sex={sex}: expected athletic collarbones > lean collarbones"
+            );
+            assert!(
+                ath_l.muscle(Muscle::Quads)[0] > plus_l.muscle(Muscle::Quads)[0],
+                "sex={sex}: expected athletic quads ({:.2}) > plus quads ({:.2})",
+                ath_l.muscle(Muscle::Quads)[0],
+                plus_l.muscle(Muscle::Quads)[0]
+            );
+            assert!(
+                (lean_fat - lean_true).abs() < 0.06
+                    && (ath_fat - ath_true).abs() < 0.06
+                    && (plus_fat - plus_true).abs() < 0.06,
+                "sex={sex}: body fat error exceeded 0.06: lean={lean_fat:.3}/{lean_true:.3} ath={ath_fat:.3}/{ath_true:.3} plus={plus_fat:.3}/{plus_true:.3}"
+            );
+            assert!(
+                plus_l.fat(FatPad::Hips) < 4.5 && plus_l.fat(FatPad::Chest) < 3.5,
+                "sex={sex}: expected unsaturated plus fat pads, got hip={:.2} chest={:.2}",
+                plus_l.fat(FatPad::Hips),
+                plus_l.fat(FatPad::Chest)
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "runs full body fit; run in release"]
+    fn fit_with_body_layers_infers_non_default_fat_and_layers() {
+        use crate::body_layers::BodyArchetype;
+
+        let lean_m = our(
+            &BodyArchetype::LeanEndurance.apply_to_recipe(PersonRecipe::woman(9, 1.66, 56.0)),
+            40.0,
+        );
+        let opt = FitOptions {
+            sex: Some(0.0),
+            rounds: 2,
+            ..FitOptions::default()
+        };
+        let baseline = fit(&lean_m, &opt).unwrap();
+        let (auto_fit, layers) = fit_with_body_layers(&lean_m, &opt).unwrap();
+        eprintln!(
+            "fit_with_body_layers lean: baseline_bf={:.3} auto_bf={:.3} baseline_mass={:.1} auto_mass={:.1} tone={:.2} flank={:.2}",
+            baseline.preset.body_fat,
+            auto_fit.preset.body_fat,
+            baseline.preset.mass_kg,
+            auto_fit.preset.mass_kg,
+            layers.tone,
+            layers.fat(FatPad::Flanks),
+        );
+        assert!((baseline.preset.body_fat - 0.25).abs() < 1e-6);
+        assert!(auto_fit.preset.body_fat < 0.20);
+        assert!(layers.tone > 1.0);
     }
 }
