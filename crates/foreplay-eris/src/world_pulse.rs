@@ -1955,7 +1955,8 @@ impl WorldPulse {
         }
 
         // Emit traffic blockade alerts on heavily congested corridors.
-        for (ci, c) in self.corridors.iter().enumerate() {
+        for ci in 0..self.corridors.len() {
+            let c = self.corridors[ci];
             let cong = corridor_cong[ci];
             if cong < BLOCKADE_CONGESTION_THRESHOLD {
                 continue;
@@ -2009,7 +2010,8 @@ impl WorldPulse {
         let mut openness_sum = 0.0_f64;
         let mut valid_corridors = 0usize;
 
-        for (ci, c) in self.corridors.iter().enumerate() {
+        for ci in 0..self.corridors.len() {
+            let c = self.corridors[ci];
             let a = usize::from(c.from_quarter);
             let b = usize::from(c.to_quarter);
             if a >= q_count || b >= q_count || a == b {
