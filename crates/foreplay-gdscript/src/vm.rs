@@ -95,9 +95,15 @@ impl InlineArgs {
     }
 }
 
-/// Transparent `Arc<FunctionAst>` cache eliminating full AST clones during VM calls.
+/// Transparent `Arc<FunctionAst>` + compiled slot-bytecode cache eliminating AST clones
+/// and per-call `BTreeMap` / `IrNode` overhead on pure numeric/vector hot paths.
 #[derive(Clone, Default, Debug)]
-struct CompiledFuncCache(BTreeMap<String, Arc<FunctionAst>>);
+struct CompiledFuncCache {
+    asts: BTreeMap<String, Arc<FunctionAst>>,
+    slots: BTreeMap<String, Option<Arc<CompiledSlotFunc>>>,
+    slot_scratch: Vec<SlotVal>,
+    inferred_scratch: Vec<SlotType>,
+}
 
 impl PartialEq for CompiledFuncCache {
     fn eq(&self, _other: &Self) -> bool {
@@ -463,12 +469,15 @@ impl GdVm {
         })?;
 
         let functions = parse_source_functions(source)?;
-        let compiled_funcs = CompiledFuncCache(
-            functions
+        let compiled_funcs = CompiledFuncCache {
+            asts: functions
                 .iter()
                 .map(|(k, v)| (k.clone(), Arc::new(v.clone())))
                 .collect(),
-        );
+            slots: BTreeMap::new(),
+            slot_scratch: Vec::new(),
+            inferred_scratch: Vec::new(),
+        };
 
         let mut vm = Self {
             module: module.clone(),
@@ -708,15 +717,237 @@ impl GdVm {
     /// Resolves a function AST via the O(1) `Arc` cache (zero AST cloning on calls).
     #[inline]
     fn resolve_function(&mut self, name: &str) -> Option<Arc<FunctionAst>> {
-        if let Some(cached) = self.compiled_funcs.0.get(name) {
+        if let Some(cached) = self.compiled_funcs.asts.get(name) {
             return Some(Arc::clone(cached));
         }
         let ast = self.functions.get(name)?;
         let arc = Arc::new(ast.clone());
         self.compiled_funcs
-            .0
+            .asts
             .insert(name.to_owned(), Arc::clone(&arc));
         Some(arc)
+    }
+
+    #[inline]
+    fn resolve_slot_function(&mut self, name: &str, func: &FunctionAst) -> Option<Arc<CompiledSlotFunc>> {
+        if let Some(entry) = self.compiled_funcs.slots.get(name) {
+            let valid = match entry {
+                Some(compiled) => {
+                    compiled.const_count == self.constants.len()
+                        && compiled.func_is_static == func.is_static
+                        && compiled
+                            .members
+                            .iter()
+                            .all(|m| self.var_types.get(&m.name) == m.expected_type.as_ref())
+                        && compiled
+                            .consts
+                            .iter()
+                            .all(|c| {
+                                self.constants
+                                    .get(&c.name)
+                                    .is_some_and(|v| std::mem::discriminant(v) == c.expected_disc)
+                            })
+                }
+                None => true,
+            };
+            if valid {
+                return entry.clone();
+            }
+        }
+        let compiled = compile_slot_func(
+            func,
+            &self.constants,
+            &self.var_types,
+            &self.member_vars,
+            self.module.class_name.as_deref(),
+            &self.base_classes,
+            &self.module.signals,
+        )
+        .map(Arc::new);
+        self.compiled_funcs
+            .slots
+            .insert(name.to_owned(), compiled.clone());
+        compiled
+    }
+
+    fn try_call_slot_method(
+        &mut self,
+        method_name: &str,
+        func: &FunctionAst,
+        args: &[IrValue],
+        node: Option<&mut IrNode>,
+    ) -> Option<Result<VmExecutionResult, VmError>> {
+        let compiled = self.resolve_slot_function(method_name, func)?;
+        let is_static = func.is_static;
+
+        // First-time sync for a new node preserves full `node.properties <-> member_vars`
+        // and `bound_node` parity; steady-state ticks on the same `node.id` skip cloning
+        // the `IrNode` and touch only the member slots referenced by the function.
+        let mut did_initial_sync = false;
+        let node_ref = match node {
+            Some(n) => {
+                if !n.properties.contains_key("position") {
+                    n.properties
+                        .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+                }
+                let same_bound = self.bound_node.as_ref().is_some_and(|b| b.id == n.id);
+                if !same_bound {
+                    for (k, v) in &n.properties {
+                        set_map_value(&mut self.member_vars, k, v.clone());
+                    }
+                    self.bound_node = Some(n.clone());
+                    did_initial_sync = true;
+                }
+                Some(n)
+            }
+            None => None,
+        };
+
+        let scratch_len = compiled.total_slots;
+        if self.compiled_funcs.slot_scratch.len() < scratch_len {
+            self.compiled_funcs
+                .slot_scratch
+                .resize(scratch_len, SlotVal::Nil);
+        }
+        let inf_len = compiled.inferred_count;
+        if self.compiled_funcs.inferred_scratch.len() < inf_len {
+            self.compiled_funcs
+                .inferred_scratch
+                .resize(inf_len, SlotType::Any);
+        }
+
+        let regs = &mut self.compiled_funcs.slot_scratch[..scratch_len];
+        let inferred = &mut self.compiled_funcs.inferred_scratch[..inf_len];
+        inferred.fill(SlotType::Any);
+
+        // Pre-populate immutable literal pool registers.
+        let const_base = compiled.literal_base;
+        for (i, &lit) in compiled.literals.iter().enumerate() {
+            regs[const_base + i] = lit;
+        }
+
+        // Load parameters (with defaults).
+        for (idx, param_slot) in compiled.param_slots.iter().enumerate() {
+            let val = if let Some(a) = args.get(idx) {
+                SlotVal::from_ir(a)
+            } else if let Some(d) = func.default_args.get(&func.parameters[idx]) {
+                SlotVal::from_ir(d)
+            } else {
+                Some(SlotVal::Nil)
+            };
+            let sv = val?;
+            regs[*param_slot as usize] = sv;
+        }
+
+        // Load referenced script constants (checked live against `self.constants`).
+        for c in &compiled.consts {
+            let val = self.constants.get(&c.name)?;
+            let sv = SlotVal::from_ir(val)?;
+            regs[c.slot as usize] = sv;
+        }
+
+        // Load referenced member slots (node properties take precedence over `member_vars`).
+        let mut node_overrides: InlineNodeFlags = InlineNodeFlags::new(compiled.members.len());
+        let mut loaded_inline = [SlotVal::Nil; 16];
+        let mut loaded_heap: Vec<SlotVal> = if compiled.members.len() > 16 {
+            vec![SlotVal::Nil; compiled.members.len()]
+        } else {
+            Vec::new()
+        };
+        if !is_static {
+            for (mi, m) in compiled.members.iter().enumerate() {
+                let (val_opt, from_node) = if let Some(n) = node_ref.as_deref() {
+                    if let Some(nv) = n.properties.get(&m.name) {
+                        (Some(nv), true)
+                    } else {
+                        (self.member_vars.get(&m.name), false)
+                    }
+                } else {
+                    (self.member_vars.get(&m.name), false)
+                };
+                let sv = match val_opt {
+                    Some(v) => SlotVal::from_ir(v)?,
+                    None => SlotVal::Nil,
+                };
+                regs[m.slot as usize] = sv;
+                if compiled.members.len() <= 16 {
+                    loaded_inline[mi] = sv;
+                } else {
+                    loaded_heap[mi] = sv;
+                }
+                if from_node {
+                    node_overrides.set(mi);
+                }
+            }
+        }
+
+        // Execute flat slot-indexed bytecode with exact step-budget accounting.
+        let mut steps = 0usize;
+        let max_budget = self.max_step_budget;
+        let exec_res = exec_slot_ops(&compiled.ops, regs, inferred, &mut steps, max_budget);
+
+        // Sync modified/overridden members back to `member_vars`, `node.properties`, and `bound_node`
+        // on both success and error paths so completed writes match the AST interpreter.
+        if !is_static {
+            if did_initial_sync {
+                for m in &compiled.members {
+                    if m.written {
+                        set_map_value(
+                            &mut self.member_vars,
+                            &m.name,
+                            regs[m.slot as usize].into_ir(),
+                        );
+                    }
+                }
+                if let Some(n) = node_ref {
+                    sync_map_into(&self.member_vars, &mut n.properties);
+                    if let Some(bound) = &mut self.bound_node {
+                        sync_map_into(&self.member_vars, &mut bound.properties);
+                    }
+                }
+            } else if let Some(n) = node_ref {
+                for (mi, m) in compiled.members.iter().enumerate() {
+                    let cur_sv = regs[m.slot as usize];
+                    let orig_sv = if compiled.members.len() <= 16 {
+                        loaded_inline[mi]
+                    } else {
+                        loaded_heap[mi]
+                    };
+                    if m.written && cur_sv != orig_sv {
+                        let ir = cur_sv.into_ir();
+                        set_map_value(&mut n.properties, &m.name, ir.clone());
+                        if let Some(bound) = &mut self.bound_node {
+                            set_map_value(&mut bound.properties, &m.name, ir.clone());
+                        }
+                        set_map_value(&mut self.member_vars, &m.name, ir);
+                    } else if node_overrides.get(mi) {
+                        let needs_sync = self
+                            .member_vars
+                            .get(&m.name)
+                            .is_none_or(|old| SlotVal::from_ir(old) != Some(cur_sv));
+                        if needs_sync {
+                            let ir = cur_sv.into_ir();
+                            if let Some(bound) = &mut self.bound_node {
+                                set_map_value(&mut bound.properties, &m.name, ir.clone());
+                            }
+                            set_map_value(&mut self.member_vars, &m.name, ir);
+                        }
+                    }
+                }
+            }
+        }
+
+        let ret_val = match exec_res {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+
+        Some(Ok(VmExecutionResult {
+            return_value: ret_val.map(SlotVal::into_ir),
+            emitted_signals: Vec::new(),
+            logs: Vec::new(),
+            steps_executed: steps,
+        }))
     }
 
     /// Evaluates deferred `@onready var` declarations against the bound `IrNode` (idempotent).
@@ -759,6 +990,9 @@ impl GdVm {
             return Err(VmError::TypeError {
                 message: format!("function '{method_name}' is not declared 'static'"),
             });
+        }
+        if let Some(fast_res) = self.try_call_slot_method(method_name, &func, args, None) {
+            return fast_res;
         }
         let mut local_vars = bind_function_args(&func, args);
         let mut local_types = BTreeMap::new();
@@ -849,19 +1083,20 @@ impl GdVm {
                 .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
         }
 
-        for (k, v) in &node.properties {
-            set_map_value(&mut self.member_vars, k, v.clone());
-        }
-
-        self.bound_node = Some(node.clone());
-
         if method_name == "_ready" && !self.onready_initialized {
+            for (k, v) in &node.properties {
+                set_map_value(&mut self.member_vars, k, v.clone());
+            }
             self.evaluate_onready_vars(node)?;
         }
 
         let func = match self.resolve_function(method_name) {
             Some(f) => f,
             None => {
+                for (k, v) in &node.properties {
+                    set_map_value(&mut self.member_vars, k, v.clone());
+                }
+                self.bound_node = Some(node.clone());
                 if method_name.starts_with('_') {
                     return Ok(GdCoroutineOutcome::Completed(VmExecutionResult::default()));
                 }
@@ -870,6 +1105,16 @@ impl GdVm {
                 });
             }
         };
+
+        if let Some(fast_res) = self.try_call_slot_method(method_name, &func, args, Some(node)) {
+            return fast_res.map(GdCoroutineOutcome::Completed);
+        }
+
+        for (k, v) in &node.properties {
+            set_map_value(&mut self.member_vars, k, v.clone());
+        }
+
+        self.bound_node = Some(node.clone());
 
         let mut local_vars = bind_function_args(&func, args);
         let mut local_types = BTreeMap::new();
@@ -1741,7 +1986,7 @@ impl GdVm {
                     is_static: false,
                 };
                 self.compiled_funcs
-                    .0
+                    .asts
                     .insert(func_name.clone(), Arc::new(ast.clone()));
                 self.functions.insert(func_name.clone(), ast);
                 let callable = GdCallable::new(Some("self".into()), func_name);
@@ -3726,6 +3971,2323 @@ fn split_comma_args(s: &str) -> Vec<&str> {
     out
 }
 
+// =========================================================================
+// Slot-indexed register bytecode compiler & executor (zero-alloc hot path)
+// =========================================================================
+
+const NO_SLOT: u16 = u16::MAX;
+
+/// Inline bitset tracking which referenced member slots came from `node.properties`.
+enum InlineNodeFlags {
+    Inline(u64),
+    Heap(Vec<bool>),
+}
+
+impl InlineNodeFlags {
+    #[inline]
+    fn new(len: usize) -> Self {
+        if len <= 64 {
+            Self::Inline(0)
+        } else {
+            Self::Heap(vec![false; len])
+        }
+    }
+
+    #[inline]
+    fn set(&mut self, idx: usize) {
+        match self {
+            Self::Inline(bits) => *bits |= 1u64 << idx,
+            Self::Heap(v) => v[idx] = true,
+        }
+    }
+
+    #[inline]
+    fn get(&self, idx: usize) -> bool {
+        match self {
+            Self::Inline(bits) => (*bits & (1u64 << idx)) != 0,
+            Self::Heap(v) => v[idx],
+        }
+    }
+}
+
+/// Compact `Copy` runtime value covering scalars and fixed-size vectors with zero `Drop`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SlotVal {
+    Nil,
+    Bool(bool),
+    I64(i64),
+    F64(f64),
+    Vec2([f32; 2]),
+    Vec3([f32; 3]),
+    Color([f32; 4]),
+}
+
+impl SlotVal {
+    #[inline]
+    fn from_ir(val: &IrValue) -> Option<Self> {
+        match val {
+            IrValue::Nil => Some(Self::Nil),
+            IrValue::Bool(b) => Some(Self::Bool(*b)),
+            IrValue::I64(i) => Some(Self::I64(*i)),
+            IrValue::F64(f) => Some(Self::F64(*f)),
+            IrValue::Vec2(v) => Some(Self::Vec2(*v)),
+            IrValue::Vec3(v) => Some(Self::Vec3(*v)),
+            IrValue::Color(c) => Some(Self::Color(*c)),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn into_ir(self) -> IrValue {
+        match self {
+            Self::Nil => IrValue::Nil,
+            Self::Bool(b) => IrValue::Bool(b),
+            Self::I64(i) => IrValue::I64(i),
+            Self::F64(f) => IrValue::F64(f),
+            Self::Vec2(v) => IrValue::Vec2(v),
+            Self::Vec3(v) => IrValue::Vec3(v),
+            Self::Color(c) => IrValue::Color(c),
+        }
+    }
+
+    #[inline]
+    fn is_truthy(self) -> bool {
+        match self {
+            Self::Nil => false,
+            Self::Bool(b) => b,
+            Self::I64(i) => i != 0,
+            Self::F64(f) => f != 0.0,
+            Self::Vec2(_) | Self::Vec3(_) | Self::Color(_) => true,
+        }
+    }
+
+    #[inline]
+    fn to_f64(self) -> Result<f64, VmError> {
+        match self {
+            Self::F64(f) => Ok(f),
+            Self::I64(i) => Ok(i as f64),
+            other => Err(VmError::TypeError {
+                message: format!("expected number, got {:?}", other.into_ir()),
+            }),
+        }
+    }
+
+    #[inline]
+    fn to_i64(self) -> Result<i64, VmError> {
+        match self {
+            Self::I64(i) => Ok(i),
+            Self::F64(f) => Ok(f as i64),
+            other => Err(VmError::TypeError {
+                message: format!("expected integer, got {:?}", other.into_ir()),
+            }),
+        }
+    }
+
+    #[inline]
+    fn to_f32_lossy(self) -> f32 {
+        match self {
+            Self::F64(f) => f as f32,
+            Self::I64(i) => i as f32,
+            _ => 0.0,
+        }
+    }
+
+    #[inline]
+    fn to_f64_arg(self) -> f64 {
+        match self {
+            Self::F64(f) => f,
+            Self::I64(i) => i as f64,
+            _ => 0.0,
+        }
+    }
+
+    #[inline]
+    fn to_i64_arg(self) -> i64 {
+        match self {
+            Self::I64(i) => i,
+            Self::F64(f) => f as i64,
+            _ => 0,
+        }
+    }
+
+    #[inline]
+    fn infer_type(self) -> SlotType {
+        match self {
+            Self::Nil => SlotType::Any,
+            Self::Bool(_) => SlotType::Bool,
+            Self::I64(_) => SlotType::Int,
+            Self::F64(_) => SlotType::Float,
+            Self::Vec2(_) => SlotType::Vec2,
+            Self::Vec3(_) => SlotType::Vec3,
+            Self::Color(_) => SlotType::Color,
+        }
+    }
+
+    #[inline]
+    fn coerce(self, ty: SlotType) -> Result<Self, VmError> {
+        match ty {
+            SlotType::Any => Ok(self),
+            SlotType::Void => Ok(Self::Nil),
+            SlotType::Int => match self {
+                Self::I64(i) => Ok(Self::I64(i)),
+                Self::F64(f) => Ok(Self::I64(f as i64)),
+                Self::Bool(b) => Ok(Self::I64(i64::from(b))),
+                other => Err(VmError::TypeError {
+                    message: format!("expected int, got {:?}", other.into_ir()),
+                }),
+            },
+            SlotType::Float => match self {
+                Self::F64(f) => Ok(Self::F64(f)),
+                Self::I64(i) => Ok(Self::F64(i as f64)),
+                Self::Bool(b) => Ok(Self::F64(if b { 1.0 } else { 0.0 })),
+                other => Err(VmError::TypeError {
+                    message: format!("expected float, got {:?}", other.into_ir()),
+                }),
+            },
+            SlotType::Bool => Ok(Self::Bool(self.is_truthy())),
+            SlotType::Vec2 => match self {
+                Self::Vec2(v) => Ok(Self::Vec2(v)),
+                other => Err(VmError::TypeError {
+                    message: format!("expected Vector2, got {:?}", other.into_ir()),
+                }),
+            },
+            SlotType::Vec3 => match self {
+                Self::Vec3(v) => Ok(Self::Vec3(v)),
+                other => Err(VmError::TypeError {
+                    message: format!("expected Vector3, got {:?}", other.into_ir()),
+                }),
+            },
+            SlotType::Color => match self {
+                Self::Color(c) => Ok(Self::Color(c)),
+                other => Err(VmError::TypeError {
+                    message: format!("expected Color, got {:?}", other.into_ir()),
+                }),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SlotType {
+    Any,
+    Void,
+    Int,
+    Float,
+    Bool,
+    Vec2,
+    Vec3,
+    Color,
+}
+
+impl SlotType {
+    fn from_gd(ty: &GdType) -> Option<Self> {
+        match ty {
+            GdType::Any => Some(Self::Any),
+            GdType::Void => Some(Self::Void),
+            GdType::Int => Some(Self::Int),
+            GdType::Float => Some(Self::Float),
+            GdType::Bool => Some(Self::Bool),
+            GdType::Vector2 => Some(Self::Vec2),
+            GdType::Vector3 => Some(Self::Vec3),
+            GdType::Color => Some(Self::Color),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CompProp {
+    X,
+    Y,
+    Z,
+    R,
+    G,
+    B,
+    A,
+}
+
+impl CompProp {
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "x" => Some(Self::X),
+            "y" => Some(Self::Y),
+            "z" => Some(Self::Z),
+            "r" => Some(Self::R),
+            "g" => Some(Self::G),
+            "b" => Some(Self::B),
+            "a" => Some(Self::A),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::X => "x",
+            Self::Y => "y",
+            Self::Z => "z",
+            Self::R => "r",
+            Self::G => "g",
+            Self::B => "b",
+            Self::A => "a",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum FastBinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
+impl FastBinOp {
+    fn from_bin(op: &BinOp) -> Self {
+        match op {
+            BinOp::Add => Self::Add,
+            BinOp::Sub => Self::Sub,
+            BinOp::Mul => Self::Mul,
+            BinOp::Div => Self::Div,
+            BinOp::Mod => Self::Mod,
+            BinOp::Eq => Self::Eq,
+            BinOp::Ne => Self::Ne,
+            BinOp::Lt => Self::Lt,
+            BinOp::Le => Self::Le,
+            BinOp::Gt => Self::Gt,
+            BinOp::Ge => Self::Ge,
+            BinOp::And => Self::And,
+            BinOp::Or => Self::Or,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum FastAssignOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+impl FastAssignOp {
+    fn from_assign(op: &AssignOp) -> Option<Self> {
+        match op {
+            AssignOp::Assign => None,
+            AssignOp::AddAssign => Some(Self::Add),
+            AssignOp::SubAssign => Some(Self::Sub),
+            AssignOp::MulAssign => Some(Self::Mul),
+            AssignOp::DivAssign => Some(Self::Div),
+        }
+    }
+
+    #[inline]
+    fn to_bin(self) -> FastBinOp {
+        match self {
+            Self::Add => FastBinOp::Add,
+            Self::Sub => FastBinOp::Sub,
+            Self::Mul => FastBinOp::Mul,
+            Self::Div => FastBinOp::Div,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Math1Op {
+    Sin,
+    Cos,
+    Tan,
+    Asin,
+    Acos,
+    Atan,
+    Sinh,
+    Cosh,
+    Tanh,
+    Sqrt,
+    Exp,
+    Log,
+    Abs,
+    Sign,
+    Floor,
+    Ceil,
+    Round,
+    AbsI,
+    SignI,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Math2Op {
+    Atan2,
+    Pow,
+    Min,
+    Max,
+    MinI,
+    MaxI,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Math3Op {
+    Clamp,
+    Lerp,
+    ClampI,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum SlotOp {
+    Tick,
+    Move {
+        dst: u16,
+        src: u16,
+    },
+    StoreTyped {
+        dst: u16,
+        src: u16,
+        ty: SlotType,
+    },
+    StoreInfer {
+        dst: u16,
+        src: u16,
+        ty_idx: u16,
+    },
+    StoreInferred {
+        dst: u16,
+        src: u16,
+        ty_idx: u16,
+    },
+    Add {
+        dst: u16,
+        a: u16,
+        b: u16,
+    },
+    Sub {
+        dst: u16,
+        a: u16,
+        b: u16,
+    },
+    Mul {
+        dst: u16,
+        a: u16,
+        b: u16,
+    },
+    Lt {
+        dst: u16,
+        a: u16,
+        b: u16,
+    },
+    Le {
+        dst: u16,
+        a: u16,
+        b: u16,
+    },
+    Gt {
+        dst: u16,
+        a: u16,
+        b: u16,
+    },
+    Ge {
+        dst: u16,
+        a: u16,
+        b: u16,
+    },
+    Bin {
+        op: FastBinOp,
+        dst: u16,
+        a: u16,
+        b: u16,
+    },
+    Neg {
+        dst: u16,
+        src: u16,
+    },
+    Not {
+        dst: u16,
+        src: u16,
+    },
+    GetProp {
+        dst: u16,
+        base: u16,
+        prop: CompProp,
+    },
+    SetProp {
+        base: u16,
+        src: u16,
+        prop: CompProp,
+    },
+    SetPropOp {
+        base: u16,
+        rhs: u16,
+        prop: CompProp,
+        op: FastAssignOp,
+    },
+    Math1 {
+        func: Math1Op,
+        dst: u16,
+        a: u16,
+    },
+    Math2 {
+        func: Math2Op,
+        dst: u16,
+        a: u16,
+        b: u16,
+    },
+    Math3 {
+        func: Math3Op,
+        dst: u16,
+        a: u16,
+        b: u16,
+        c: u16,
+    },
+    MakeVec2 {
+        dst: u16,
+        x: u16,
+        y: u16,
+    },
+    MakeVec3 {
+        dst: u16,
+        x: u16,
+        y: u16,
+        z: u16,
+    },
+    MakeColor {
+        dst: u16,
+        r: u16,
+        g: u16,
+        b: u16,
+        a: u16,
+    },
+    Jump {
+        target: u32,
+    },
+    JumpIfFalse {
+        cond: u16,
+        target: u32,
+    },
+    ForInit {
+        var_slot: u16,
+        cur_slot: u16,
+        end_slot: u16,
+        start_reg: u16,
+        end_reg: u16,
+        exit_target: u32,
+    },
+    ForStep {
+        var_slot: u16,
+        cur_slot: u16,
+        end_slot: u16,
+        loop_target: u32,
+    },
+    Return {
+        src: u16,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct MemberBinding {
+    name: String,
+    slot: u16,
+    written: bool,
+    expected_type: Option<GdType>,
+}
+
+#[derive(Clone, Debug)]
+struct ConstBinding {
+    name: String,
+    slot: u16,
+    expected_disc: std::mem::Discriminant<IrValue>,
+}
+
+#[derive(Clone, Debug)]
+struct CompiledSlotFunc {
+    ops: Vec<SlotOp>,
+    literals: Vec<SlotVal>,
+    literal_base: usize,
+    total_slots: usize,
+    inferred_count: usize,
+    param_slots: Vec<u16>,
+    members: Vec<MemberBinding>,
+    consts: Vec<ConstBinding>,
+    const_count: usize,
+    func_is_static: bool,
+}
+
+struct LocalBinding {
+    slot: u16,
+    /// Enforced type annotation from `var x: T` (`None` for untyped and `for` loop vars).
+    ty: Option<SlotType>,
+    /// Provably guaranteed runtime value type (includes un-reassigned `for` loop vars).
+    known_ty: Option<SlotType>,
+    inferred_idx: Option<u16>,
+}
+
+struct SlotCompiler<'a> {
+    constants: &'a BTreeMap<String, IrValue>,
+    var_types: &'a BTreeMap<String, GdType>,
+    member_vars: &'a BTreeMap<String, IrValue>,
+    class_name: Option<&'a str>,
+    base_classes: &'a BTreeMap<String, Box<GdVm>>,
+    signals: &'a [crate::GdSignalDef],
+    is_static: bool,
+    next_slot: u16,
+    inferred_count: u16,
+    locals: BTreeMap<String, LocalBinding>,
+    prescanned_locals: BTreeMap<String, u16>,
+    assigned_vars: std::collections::BTreeSet<String>,
+    member_map: BTreeMap<String, usize>,
+    members: Vec<MemberBinding>,
+    const_map: BTreeMap<String, u16>,
+    consts: Vec<ConstBinding>,
+    literals: Vec<SlotVal>,
+    literal_slots: Vec<u16>,
+    for_iter_slots: Vec<(u16, u16)>,
+    for_iter_cursor: usize,
+    prescan_done: bool,
+    ops: Vec<SlotOp>,
+    branch_depth: usize,
+}
+
+impl<'a> SlotCompiler<'a> {
+    fn alloc_slot(&mut self) -> Option<u16> {
+        debug_assert!(
+            !self.prescan_done,
+            "permanent slot allocated after prescan; would overlap temp registers"
+        );
+        let s = self.next_slot;
+        if s >= NO_SLOT - 1 {
+            return None;
+        }
+        self.next_slot += 1;
+        Some(s)
+    }
+
+    fn alloc_inferred(&mut self) -> Option<u16> {
+        let idx = self.inferred_count;
+        if idx >= NO_SLOT - 1 {
+            return None;
+        }
+        self.inferred_count += 1;
+        Some(idx)
+    }
+
+    fn intern_literal(&mut self, val: SlotVal) -> Option<u16> {
+        if let Some((pos, _)) = self.literals.iter().enumerate().find(|(_, v)| {
+            std::mem::discriminant(*v) == std::mem::discriminant(&val)
+                && match (**v, val) {
+                    (SlotVal::Nil, SlotVal::Nil) => true,
+                    (SlotVal::Bool(a), SlotVal::Bool(b)) => a == b,
+                    (SlotVal::I64(a), SlotVal::I64(b)) => a == b,
+                    (SlotVal::F64(a), SlotVal::F64(b)) => a.to_bits() == b.to_bits(),
+                    (SlotVal::Vec2(a), SlotVal::Vec2(b)) => {
+                        a[0].to_bits() == b[0].to_bits() && a[1].to_bits() == b[1].to_bits()
+                    }
+                    (SlotVal::Vec3(a), SlotVal::Vec3(b)) => {
+                        a[0].to_bits() == b[0].to_bits()
+                            && a[1].to_bits() == b[1].to_bits()
+                            && a[2].to_bits() == b[2].to_bits()
+                    }
+                    (SlotVal::Color(a), SlotVal::Color(b)) => {
+                        a[0].to_bits() == b[0].to_bits()
+                            && a[1].to_bits() == b[1].to_bits()
+                            && a[2].to_bits() == b[2].to_bits()
+                            && a[3].to_bits() == b[3].to_bits()
+                    }
+                    _ => false,
+                }
+        }) {
+            return Some(self.literal_slots[pos]);
+        }
+        let slot = self.alloc_slot()?;
+        self.literals.push(val);
+        self.literal_slots.push(slot);
+        Some(slot)
+    }
+
+    fn intern_member(&mut self, name: &str, written: bool) -> Option<(u16, Option<SlotType>)> {
+        let expected_gd = self.var_types.get(name);
+        let expected_slot = match expected_gd {
+            Some(t) => Some(SlotType::from_gd(t)?),
+            None => None,
+        };
+        if let Some(&idx) = self.member_map.get(name) {
+            if written {
+                self.members[idx].written = true;
+            }
+            return Some((self.members[idx].slot, expected_slot));
+        }
+        let slot = self.alloc_slot()?;
+        let idx = self.members.len();
+        self.member_map.insert(name.to_owned(), idx);
+        self.members.push(MemberBinding {
+            name: name.to_owned(),
+            slot,
+            written,
+            expected_type: expected_gd.cloned(),
+        });
+        Some((slot, expected_slot))
+    }
+
+    fn intern_const(&mut self, name: &str) -> Option<u16> {
+        if let Some(&slot) = self.const_map.get(name) {
+            return Some(slot);
+        }
+        let val = self.constants.get(name)?;
+        SlotVal::from_ir(val)?;
+        let slot = self.alloc_slot()?;
+        self.const_map.insert(name.to_owned(), slot);
+        self.consts.push(ConstBinding {
+            name: name.to_owned(),
+            slot,
+            expected_disc: std::mem::discriminant(val),
+        });
+        Some(slot)
+    }
+
+    fn emit_bin(&mut self, op: FastBinOp, dst: u16, a: u16, b: u16) {
+        let inst = match op {
+            FastBinOp::Add => SlotOp::Add { dst, a, b },
+            FastBinOp::Sub => SlotOp::Sub { dst, a, b },
+            FastBinOp::Mul => SlotOp::Mul { dst, a, b },
+            FastBinOp::Lt => SlotOp::Lt { dst, a, b },
+            FastBinOp::Le => SlotOp::Le { dst, a, b },
+            FastBinOp::Gt => SlotOp::Gt { dst, a, b },
+            FastBinOp::Ge => SlotOp::Ge { dst, a, b },
+            other => SlotOp::Bin {
+                op: other,
+                dst,
+                a,
+                b,
+            },
+        };
+        self.emit(inst);
+    }
+
+    fn known_expr_type(&self, expr: &Expr) -> Option<SlotType> {
+        match expr {
+            Expr::Literal(val) => match val {
+                IrValue::I64(_) => Some(SlotType::Int),
+                IrValue::F64(_) => Some(SlotType::Float),
+                IrValue::Bool(_) => Some(SlotType::Bool),
+                IrValue::Vec2(_) => Some(SlotType::Vec2),
+                IrValue::Vec3(_) => Some(SlotType::Vec3),
+                IrValue::Color(_) => Some(SlotType::Color),
+                _ => None,
+            },
+            Expr::Var(name) => {
+                if let Some(local) = self.locals.get(name) {
+                    return local.known_ty.or(local.ty);
+                }
+                if let Some(val) = self.constants.get(name) {
+                    return match val {
+                        IrValue::I64(_) => Some(SlotType::Int),
+                        IrValue::F64(_) => Some(SlotType::Float),
+                        IrValue::Bool(_) => Some(SlotType::Bool),
+                        _ => None,
+                    };
+                }
+                None
+            }
+            Expr::PropAccess { .. } => Some(SlotType::Float),
+            Expr::Unary { op, expr } => match op {
+                UnaryOp::Not => Some(SlotType::Bool),
+                UnaryOp::Neg => match self.known_expr_type(expr) {
+                    Some(SlotType::Int) => Some(SlotType::Int),
+                    Some(SlotType::Float) => Some(SlotType::Float),
+                    _ => None,
+                },
+            },
+            Expr::Binary { op, left, right } => match op {
+                BinOp::Eq
+                | BinOp::Ne
+                | BinOp::Lt
+                | BinOp::Le
+                | BinOp::Gt
+                | BinOp::Ge
+                | BinOp::And
+                | BinOp::Or => Some(SlotType::Bool),
+                BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                    match (self.known_expr_type(left), self.known_expr_type(right)) {
+                        (Some(SlotType::Int), Some(SlotType::Int)) => Some(SlotType::Int),
+                        (Some(SlotType::Float), Some(SlotType::Float))
+                        | (Some(SlotType::Int), Some(SlotType::Float))
+                        | (Some(SlotType::Float), Some(SlotType::Int)) => Some(SlotType::Float),
+                        _ => None,
+                    }
+                }
+                BinOp::Div | BinOp::Mod => None,
+            },
+            Expr::Call { func_name, .. } => match func_name.as_str() {
+                "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh"
+                | "sqrt" | "exp" | "log" | "abs" | "absf" | "sign" | "signf" | "floor"
+                | "floorf" | "ceil" | "ceilf" | "round" | "roundf" | "atan2" | "pow" | "min"
+                | "minf" | "max" | "maxf" | "clamp" | "clampf" | "lerp" | "lerpf" => {
+                    Some(SlotType::Float)
+                }
+                "absi" | "signi" | "mini" | "maxi" | "clampi" => Some(SlotType::Int),
+                "Vector2" => Some(SlotType::Vec2),
+                "Vector3" => Some(SlotType::Vec3),
+                "Color" => Some(SlotType::Color),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn emit(&mut self, op: SlotOp) -> u32 {
+        let idx = self.ops.len() as u32;
+        self.ops.push(op);
+        idx
+    }
+
+    fn patch_jump(&mut self, op_idx: u32, target: u32) {
+        match &mut self.ops[op_idx as usize] {
+            SlotOp::Jump { target: t }
+            | SlotOp::JumpIfFalse { target: t, .. }
+            | SlotOp::ForInit {
+                exit_target: t, ..
+            } => *t = target,
+            _ => unreachable!("attempted to patch non-jump op"),
+        }
+    }
+
+    fn compile_block(&mut self, block: &[Stmt], temp_base: u16) -> Option<()> {
+        for stmt in block {
+            self.emit(SlotOp::Tick);
+            match stmt {
+                Stmt::Pass => {}
+                Stmt::VarDecl {
+                    name,
+                    type_hint,
+                    inferred,
+                    init,
+                } => {
+                    if let Some(Expr::Await(_)) = init {
+                        return None;
+                    }
+                    // Avoid branch-conditional shadowing ambiguity with outer members/constants.
+                    if self.branch_depth > 0
+                        && !self.locals.contains_key(name)
+                        && (self.constants.contains_key(name)
+                            || self.var_types.contains_key(name)
+                            || self.member_vars.contains_key(name)
+                            || self.member_map.contains_key(name))
+                    {
+                        return None;
+                    }
+                    let mut next_temp = temp_base;
+                    let (slot, prev_ty, prev_inf) = if let Some(existing) = self.locals.get(name) {
+                        (existing.slot, existing.ty, existing.inferred_idx)
+                    } else {
+                        (*self.prescanned_locals.get(name)?, None, None)
+                    };
+                    let mut new_ty = prev_ty;
+                    let mut new_inf = prev_inf;
+                    if let Some(t) = type_hint {
+                        let st = SlotType::from_gd(t)?;
+                        new_ty = Some(st);
+                        let known = init.as_ref().and_then(|e| self.known_expr_type(e));
+                        if known == Some(st)
+                            && let Some(expr) = init
+                        {
+                            let src = self.compile_expr_into(expr, Some(slot), &mut next_temp)?;
+                            if src != slot {
+                                self.emit(SlotOp::Move { dst: slot, src });
+                            }
+                        } else {
+                            let src = match init {
+                                Some(expr) => self.compile_expr(expr, &mut next_temp)?,
+                                None => self.intern_literal(SlotVal::Nil)?,
+                            };
+                            self.emit(SlotOp::StoreTyped {
+                                dst: slot,
+                                src,
+                                ty: st,
+                            });
+                        }
+                    } else if *inferred {
+                        let src = match init {
+                            Some(expr) => self.compile_expr(expr, &mut next_temp)?,
+                            None => self.intern_literal(SlotVal::Nil)?,
+                        };
+                        let ty_idx = match prev_inf {
+                            Some(i) => i,
+                            None => self.alloc_inferred()?,
+                        };
+                        new_inf = Some(ty_idx);
+                        self.emit(SlotOp::StoreInfer {
+                            dst: slot,
+                            src,
+                            ty_idx,
+                        });
+                    } else if let Some(ty) = prev_ty {
+                        let known = init.as_ref().and_then(|e| self.known_expr_type(e));
+                        if known == Some(ty)
+                            && let Some(expr) = init
+                        {
+                            let src = self.compile_expr_into(expr, Some(slot), &mut next_temp)?;
+                            if src != slot {
+                                self.emit(SlotOp::Move { dst: slot, src });
+                            }
+                        } else {
+                            let src = match init {
+                                Some(expr) => self.compile_expr(expr, &mut next_temp)?,
+                                None => self.intern_literal(SlotVal::Nil)?,
+                            };
+                            self.emit(SlotOp::StoreTyped { dst: slot, src, ty });
+                        }
+                    } else if let Some(ty_idx) = prev_inf {
+                        let src = match init {
+                            Some(expr) => self.compile_expr(expr, &mut next_temp)?,
+                            None => self.intern_literal(SlotVal::Nil)?,
+                        };
+                        self.emit(SlotOp::StoreInferred {
+                            dst: slot,
+                            src,
+                            ty_idx,
+                        });
+                    } else if let Some(mem_ty) = self.var_types.get(name) {
+                        let st = SlotType::from_gd(mem_ty)?;
+                        let src = match init {
+                            Some(expr) => self.compile_expr(expr, &mut next_temp)?,
+                            None => self.intern_literal(SlotVal::Nil)?,
+                        };
+                        self.emit(SlotOp::StoreTyped {
+                            dst: slot,
+                            src,
+                            ty: st,
+                        });
+                    } else {
+                        let src = match init {
+                            Some(expr) => self.compile_expr_into(expr, Some(slot), &mut next_temp)?,
+                            None => self.intern_literal(SlotVal::Nil)?,
+                        };
+                        if slot != src {
+                            self.emit(SlotOp::Move { dst: slot, src });
+                        }
+                    }
+                    self.locals.insert(
+                        name.clone(),
+                        LocalBinding {
+                            slot,
+                            ty: new_ty,
+                            known_ty: new_ty,
+                            inferred_idx: new_inf,
+                        },
+                    );
+                }
+                Stmt::Assign { target, op, expr } => {
+                    if let Expr::Await(_) = expr {
+                        return None;
+                    }
+                    let mut next_temp = temp_base;
+                    match target {
+                        AssignTarget::Variable(var_name) => {
+                            let assign_op = FastAssignOp::from_assign(op);
+                            if let Some(local) = self.locals.get(var_name) {
+                                let dst = local.slot;
+                                let ty = local.ty;
+                                let inf_idx = local.inferred_idx;
+                                match assign_op {
+                                    None => {
+                                        let known = self.known_expr_type(expr);
+                                        if let Some(t) = ty {
+                                            if known == Some(t) {
+                                                let r = self.compile_expr_into(
+                                                    expr,
+                                                    Some(dst),
+                                                    &mut next_temp,
+                                                )?;
+                                                if r != dst {
+                                                    self.emit(SlotOp::Move { dst, src: r });
+                                                }
+                                            } else {
+                                                let rhs = self.compile_expr(expr, &mut next_temp)?;
+                                                self.emit(SlotOp::StoreTyped {
+                                                    dst,
+                                                    src: rhs,
+                                                    ty: t,
+                                                });
+                                            }
+                                        } else if let Some(idx) = inf_idx {
+                                            let rhs = self.compile_expr(expr, &mut next_temp)?;
+                                            self.emit(SlotOp::StoreInferred {
+                                                dst,
+                                                src: rhs,
+                                                ty_idx: idx,
+                                            });
+                                        } else {
+                                            let r = self.compile_expr_into(
+                                                expr,
+                                                Some(dst),
+                                                &mut next_temp,
+                                            )?;
+                                            if r != dst {
+                                                self.emit(SlotOp::Move { dst, src: r });
+                                            }
+                                        }
+                                    }
+                                    Some(aop) => {
+                                        let rhs_known = self.known_expr_type(expr);
+                                        let rhs = self.compile_expr(expr, &mut next_temp)?;
+                                        let proven_match = match (ty, rhs_known) {
+                                            (Some(SlotType::Int), Some(SlotType::Int)) => {
+                                                !matches!(aop, FastAssignOp::Div)
+                                            }
+                                            (
+                                                Some(SlotType::Float),
+                                                Some(SlotType::Float | SlotType::Int),
+                                            ) => !matches!(aop, FastAssignOp::Div),
+                                            _ => false,
+                                        };
+                                        if proven_match || (ty.is_none() && inf_idx.is_none()) {
+                                            self.emit_bin(aop.to_bin(), dst, dst, rhs);
+                                        } else {
+                                            let tmp = self.alloc_temp(&mut next_temp)?;
+                                            self.emit_bin(aop.to_bin(), tmp, dst, rhs);
+                                            if let Some(t) = ty {
+                                                self.emit(SlotOp::StoreTyped {
+                                                    dst,
+                                                    src: tmp,
+                                                    ty: t,
+                                                });
+                                            } else if let Some(idx) = inf_idx {
+                                                self.emit(SlotOp::StoreInferred {
+                                                    dst,
+                                                    src: tmp,
+                                                    ty_idx: idx,
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                if self.constants.contains_key(var_name) || self.is_static {
+                                    return None;
+                                }
+                                let (dst, mem_ty) = self.intern_member(var_name, true)?;
+                                let rhs = self.compile_expr(expr, &mut next_temp)?;
+                                let val_reg = match assign_op {
+                                    None => rhs,
+                                    Some(aop) => {
+                                        let tmp = self.alloc_temp(&mut next_temp)?;
+                                        self.emit_bin(aop.to_bin(), tmp, dst, rhs);
+                                        tmp
+                                    }
+                                };
+                                if let Some(t) = mem_ty {
+                                    self.emit(SlotOp::StoreTyped {
+                                        dst,
+                                        src: val_reg,
+                                        ty: t,
+                                    });
+                                } else if dst != val_reg {
+                                    self.emit(SlotOp::Move { dst, src: val_reg });
+                                }
+                            }
+                        }
+                        AssignTarget::Property { base, prop } => {
+                            let comp = CompProp::parse(prop)?;
+                            let rhs = self.compile_expr(expr, &mut next_temp)?;
+                            let base_slot = if let Some(local) = self.locals.get(base) {
+                                local.slot
+                            } else {
+                                if self.constants.contains_key(base) || self.is_static {
+                                    return None;
+                                }
+                                self.intern_member(base, true)?.0
+                            };
+                            match FastAssignOp::from_assign(op) {
+                                None => {
+                                    self.emit(SlotOp::SetProp {
+                                        base: base_slot,
+                                        src: rhs,
+                                        prop: comp,
+                                    });
+                                }
+                                Some(aop) => {
+                                    self.emit(SlotOp::SetPropOp {
+                                        base: base_slot,
+                                        rhs,
+                                        prop: comp,
+                                        op: aop,
+                                    });
+                                }
+                            }
+                        }
+                        AssignTarget::Subscript { .. } => return None,
+                    }
+                }
+                Stmt::If {
+                    condition,
+                    body,
+                    elifs,
+                    else_body,
+                } => {
+                    let mut next_temp = temp_base;
+                    let cond = self.compile_expr(condition, &mut next_temp)?;
+                    let jf = self.emit(SlotOp::JumpIfFalse { cond, target: 0 });
+                    self.branch_depth += 1;
+                    self.compile_block(body, temp_base)?;
+                    self.branch_depth -= 1;
+                    let mut end_jumps = Vec::new();
+                    if !elifs.is_empty() || else_body.is_some() {
+                        end_jumps.push(self.emit(SlotOp::Jump { target: 0 }));
+                    }
+                    let mut next_target = self.ops.len() as u32;
+                    self.patch_jump(jf, next_target);
+
+                    for (elif_cond, elif_body) in elifs {
+                        let mut nt = temp_base;
+                        let ec = self.compile_expr(elif_cond, &mut nt)?;
+                        let ejf = self.emit(SlotOp::JumpIfFalse {
+                            cond: ec,
+                            target: 0,
+                        });
+                        self.branch_depth += 1;
+                        self.compile_block(elif_body, temp_base)?;
+                        self.branch_depth -= 1;
+                        end_jumps.push(self.emit(SlotOp::Jump { target: 0 }));
+                        next_target = self.ops.len() as u32;
+                        self.patch_jump(ejf, next_target);
+                    }
+                    if let Some(eb) = else_body {
+                        self.branch_depth += 1;
+                        self.compile_block(eb, temp_base)?;
+                        self.branch_depth -= 1;
+                    }
+                    let end_pc = self.ops.len() as u32;
+                    for j in end_jumps {
+                        self.patch_jump(j, end_pc);
+                    }
+                }
+                Stmt::While { condition, body } => {
+                    let cond_pc = self.ops.len() as u32;
+                    let mut next_temp = temp_base;
+                    let cond = self.compile_expr(condition, &mut next_temp)?;
+                    let jf = self.emit(SlotOp::JumpIfFalse { cond, target: 0 });
+                    self.emit(SlotOp::Tick);
+                    self.branch_depth += 1;
+                    self.compile_block(body, temp_base)?;
+                    self.branch_depth -= 1;
+                    self.emit(SlotOp::Jump { target: cond_pc });
+                    let exit_pc = self.ops.len() as u32;
+                    self.patch_jump(jf, exit_pc);
+                }
+                Stmt::For {
+                    var_name,
+                    range_start,
+                    range_end,
+                    body,
+                } => {
+                    if self.branch_depth > 0
+                        && !self.locals.contains_key(var_name)
+                        && (self.constants.contains_key(var_name)
+                            || self.var_types.contains_key(var_name)
+                            || self.member_map.contains_key(var_name))
+                    {
+                        return None;
+                    }
+                    let mut next_temp = temp_base;
+                    let start_reg = self.compile_expr(range_start, &mut next_temp)?;
+                    let end_reg = self.compile_expr(range_end, &mut next_temp)?;
+                    let var_slot = if let Some(existing) = self.locals.get(var_name) {
+                        if existing
+                            .ty
+                            .is_some_and(|t| t != SlotType::Int && t != SlotType::Any)
+                            || existing.inferred_idx.is_some()
+                        {
+                            return None;
+                        }
+                        existing.slot
+                    } else {
+                        let s = *self.prescanned_locals.get(var_name)?;
+                        let loop_known = if !self.assigned_vars.contains(var_name) {
+                            Some(SlotType::Int)
+                        } else {
+                            None
+                        };
+                        self.locals.insert(
+                            var_name.clone(),
+                            LocalBinding {
+                                slot: s,
+                                ty: None,
+                                known_ty: loop_known,
+                                inferred_idx: None,
+                            },
+                        );
+                        s
+                    };
+                    let (cur_slot, end_slot) = *self.for_iter_slots.get(self.for_iter_cursor)?;
+                    self.for_iter_cursor += 1;
+                    let init_pc = self.emit(SlotOp::ForInit {
+                        var_slot,
+                        cur_slot,
+                        end_slot,
+                        start_reg,
+                        end_reg,
+                        exit_target: 0,
+                    });
+                    let loop_pc = self.ops.len() as u32;
+                    self.branch_depth += 1;
+                    self.compile_block(body, temp_base)?;
+                    self.branch_depth -= 1;
+                    self.emit(SlotOp::ForStep {
+                        var_slot,
+                        cur_slot,
+                        end_slot,
+                        loop_target: loop_pc,
+                    });
+                    let exit_pc = self.ops.len() as u32;
+                    self.patch_jump(init_pc, exit_pc);
+                }
+                Stmt::Return(maybe_expr) => {
+                    let mut next_temp = temp_base;
+                    let src = match maybe_expr {
+                        Some(expr) => self.compile_expr(expr, &mut next_temp)?,
+                        None => NO_SLOT,
+                    };
+                    self.emit(SlotOp::Return { src });
+                }
+                Stmt::ForIn { .. } | Stmt::Match { .. } | Stmt::Call(_) | Stmt::Await(_) => {
+                    return None;
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn alloc_temp(&mut self, next_temp: &mut u16) -> Option<u16> {
+        let s = *next_temp;
+        if s >= NO_SLOT - 1 {
+            return None;
+        }
+        *next_temp = s + 1;
+        if *next_temp > self.next_slot {
+            self.next_slot = *next_temp;
+        }
+        Some(s)
+    }
+
+    fn compile_expr(&mut self, expr: &Expr, next_temp: &mut u16) -> Option<u16> {
+        self.compile_expr_into(expr, None, next_temp)
+    }
+
+    fn compile_expr_into(
+        &mut self,
+        expr: &Expr,
+        dst_hint: Option<u16>,
+        next_temp: &mut u16,
+    ) -> Option<u16> {
+        match expr {
+            Expr::Literal(val) => {
+                let sv = SlotVal::from_ir(val)?;
+                self.intern_literal(sv)
+            }
+            Expr::Var(name) => {
+                if name == "self"
+                    || self.class_name == Some(name.as_str())
+                    || self.base_classes.contains_key(name)
+                    || self.signals.iter().any(|s| &s.name == name)
+                {
+                    return None;
+                }
+                if let Some(local) = self.locals.get(name) {
+                    return Some(local.slot);
+                }
+                if self.constants.contains_key(name) {
+                    return self.intern_const(name);
+                }
+                if self.is_static {
+                    return self.intern_literal(SlotVal::Nil);
+                }
+                Some(self.intern_member(name, false)?.0)
+            }
+            Expr::PropAccess { base, prop } => {
+                let comp = CompProp::parse(prop)?;
+                let base_reg = self.compile_expr(base, next_temp)?;
+                let dst = match dst_hint {
+                    Some(d) => d,
+                    None => self.alloc_temp(next_temp)?,
+                };
+                self.emit(SlotOp::GetProp {
+                    dst,
+                    base: base_reg,
+                    prop: comp,
+                });
+                Some(dst)
+            }
+            Expr::Unary { op, expr } => {
+                let src = self.compile_expr(expr, next_temp)?;
+                let dst = match dst_hint {
+                    Some(d) => d,
+                    None => self.alloc_temp(next_temp)?,
+                };
+                match op {
+                    UnaryOp::Neg => self.emit(SlotOp::Neg { dst, src }),
+                    UnaryOp::Not => self.emit(SlotOp::Not { dst, src }),
+                };
+                Some(dst)
+            }
+            Expr::Binary { op, left, right } => {
+                let a = self.compile_expr(left, next_temp)?;
+                let b = self.compile_expr(right, next_temp)?;
+                let dst = match dst_hint {
+                    Some(d) => d,
+                    None => self.alloc_temp(next_temp)?,
+                };
+                self.emit_bin(FastBinOp::from_bin(op), dst, a, b);
+                Some(dst)
+            }
+            Expr::Call { func_name, args } => {
+                let m1 = match func_name.as_str() {
+                    "sin" => Some(Math1Op::Sin),
+                    "cos" => Some(Math1Op::Cos),
+                    "tan" => Some(Math1Op::Tan),
+                    "asin" => Some(Math1Op::Asin),
+                    "acos" => Some(Math1Op::Acos),
+                    "atan" => Some(Math1Op::Atan),
+                    "sinh" => Some(Math1Op::Sinh),
+                    "cosh" => Some(Math1Op::Cosh),
+                    "tanh" => Some(Math1Op::Tanh),
+                    "sqrt" => Some(Math1Op::Sqrt),
+                    "exp" => Some(Math1Op::Exp),
+                    "log" => Some(Math1Op::Log),
+                    "abs" | "absf" => Some(Math1Op::Abs),
+                    "sign" | "signf" => Some(Math1Op::Sign),
+                    "floor" | "floorf" => Some(Math1Op::Floor),
+                    "ceil" | "ceilf" => Some(Math1Op::Ceil),
+                    "round" | "roundf" => Some(Math1Op::Round),
+                    "absi" => Some(Math1Op::AbsI),
+                    "signi" => Some(Math1Op::SignI),
+                    _ => None,
+                };
+                if let Some(func) = m1 {
+                    let a = if let Some(arg0) = args.first() {
+                        self.compile_expr(arg0, next_temp)?
+                    } else {
+                        self.intern_literal(SlotVal::F64(0.0))?
+                    };
+                    for extra in args.iter().skip(1) {
+                        self.compile_expr(extra, next_temp)?;
+                    }
+                    let dst = self.alloc_temp(next_temp)?;
+                    self.emit(SlotOp::Math1 { func, dst, a });
+                    return Some(dst);
+                }
+                let m2 = match func_name.as_str() {
+                    "atan2" => Some(Math2Op::Atan2),
+                    "pow" => Some(Math2Op::Pow),
+                    "min" | "minf" => Some(Math2Op::Min),
+                    "max" | "maxf" => Some(Math2Op::Max),
+                    "mini" => Some(Math2Op::MinI),
+                    "maxi" => Some(Math2Op::MaxI),
+                    _ => None,
+                };
+                if let Some(func) = m2 {
+                    let a = if let Some(e) = args.first() {
+                        self.compile_expr(e, next_temp)?
+                    } else {
+                        self.intern_literal(SlotVal::F64(0.0))?
+                    };
+                    let b = if let Some(e) = args.get(1) {
+                        self.compile_expr(e, next_temp)?
+                    } else {
+                        self.intern_literal(SlotVal::F64(0.0))?
+                    };
+                    for extra in args.iter().skip(2) {
+                        self.compile_expr(extra, next_temp)?;
+                    }
+                    let dst = self.alloc_temp(next_temp)?;
+                    self.emit(SlotOp::Math2 { func, dst, a, b });
+                    return Some(dst);
+                }
+                let m3 = match func_name.as_str() {
+                    "clamp" | "clampf" => Some(Math3Op::Clamp),
+                    "lerp" | "lerpf" => Some(Math3Op::Lerp),
+                    "clampi" => Some(Math3Op::ClampI),
+                    _ => None,
+                };
+                if let Some(func) = m3 {
+                    let a = if let Some(e) = args.first() {
+                        self.compile_expr(e, next_temp)?
+                    } else {
+                        self.intern_literal(SlotVal::F64(0.0))?
+                    };
+                    let b = if let Some(e) = args.get(1) {
+                        self.compile_expr(e, next_temp)?
+                    } else {
+                        self.intern_literal(SlotVal::F64(0.0))?
+                    };
+                    let c = if let Some(e) = args.get(2) {
+                        self.compile_expr(e, next_temp)?
+                    } else {
+                        self.intern_literal(SlotVal::F64(0.0))?
+                    };
+                    for extra in args.iter().skip(3) {
+                        self.compile_expr(extra, next_temp)?;
+                    }
+                    let dst = self.alloc_temp(next_temp)?;
+                    self.emit(SlotOp::Math3 { func, dst, a, b, c });
+                    return Some(dst);
+                }
+                match func_name.as_str() {
+                    "Vector2" => {
+                        let x = match args.first() {
+                            Some(e) => self.compile_expr(e, next_temp)?,
+                            None => NO_SLOT,
+                        };
+                        let y = match args.get(1) {
+                            Some(e) => self.compile_expr(e, next_temp)?,
+                            None => NO_SLOT,
+                        };
+                        for extra in args.iter().skip(2) {
+                            self.compile_expr(extra, next_temp)?;
+                        }
+                        let dst = self.alloc_temp(next_temp)?;
+                        self.emit(SlotOp::MakeVec2 { dst, x, y });
+                        Some(dst)
+                    }
+                    "Vector3" => {
+                        let x = match args.first() {
+                            Some(e) => self.compile_expr(e, next_temp)?,
+                            None => NO_SLOT,
+                        };
+                        let y = match args.get(1) {
+                            Some(e) => self.compile_expr(e, next_temp)?,
+                            None => NO_SLOT,
+                        };
+                        let z = match args.get(2) {
+                            Some(e) => self.compile_expr(e, next_temp)?,
+                            None => NO_SLOT,
+                        };
+                        for extra in args.iter().skip(3) {
+                            self.compile_expr(extra, next_temp)?;
+                        }
+                        let dst = self.alloc_temp(next_temp)?;
+                        self.emit(SlotOp::MakeVec3 { dst, x, y, z });
+                        Some(dst)
+                    }
+                    "Color" => {
+                        let r = match args.first() {
+                            Some(e) => self.compile_expr(e, next_temp)?,
+                            None => NO_SLOT,
+                        };
+                        let g = match args.get(1) {
+                            Some(e) => self.compile_expr(e, next_temp)?,
+                            None => NO_SLOT,
+                        };
+                        let b = match args.get(2) {
+                            Some(e) => self.compile_expr(e, next_temp)?,
+                            None => NO_SLOT,
+                        };
+                        let a = match args.get(3) {
+                            Some(e) => self.compile_expr(e, next_temp)?,
+                            None => NO_SLOT,
+                        };
+                        for extra in args.iter().skip(4) {
+                            self.compile_expr(extra, next_temp)?;
+                        }
+                        let dst = self.alloc_temp(next_temp)?;
+                        self.emit(SlotOp::MakeColor { dst, r, g, b, a });
+                        Some(dst)
+                    }
+                    _ => None,
+                }
+            }
+            Expr::MethodCall { .. }
+            | Expr::Lambda { .. }
+            | Expr::SuperCall { .. }
+            | Expr::Await(_)
+            | Expr::ArrayLit(_)
+            | Expr::DictLit(_)
+            | Expr::Subscript { .. } => None,
+        }
+    }
+}
+
+fn compile_slot_func(
+    func: &FunctionAst,
+    constants: &BTreeMap<String, IrValue>,
+    var_types: &BTreeMap<String, GdType>,
+    member_vars: &BTreeMap<String, IrValue>,
+    class_name: Option<&str>,
+    base_classes: &BTreeMap<String, Box<GdVm>>,
+    signals: &[crate::GdSignalDef],
+) -> Option<CompiledSlotFunc> {
+    let mut c = SlotCompiler {
+        constants,
+        var_types,
+        member_vars,
+        class_name,
+        base_classes,
+        signals,
+        is_static: func.is_static,
+        next_slot: 0,
+        inferred_count: 0,
+        locals: BTreeMap::new(),
+        prescanned_locals: BTreeMap::new(),
+        assigned_vars: std::collections::BTreeSet::new(),
+        member_map: BTreeMap::new(),
+        members: Vec::new(),
+        const_map: BTreeMap::new(),
+        consts: Vec::new(),
+        literals: Vec::new(),
+        literal_slots: Vec::new(),
+        for_iter_slots: Vec::new(),
+        for_iter_cursor: 0,
+        prescan_done: false,
+        ops: Vec::new(),
+        branch_depth: 0,
+    };
+
+    // Pre-allocate parameter slots first so they stay contiguous at the front of the frame.
+    let mut param_slots = Vec::with_capacity(func.parameters.len());
+    for param in &func.parameters {
+        if let Some(def) = func.default_args.get(param) {
+            SlotVal::from_ir(def)?;
+        }
+        let s = c.alloc_slot()?;
+        param_slots.push(s);
+        c.locals.insert(
+            param.clone(),
+            LocalBinding {
+                slot: s,
+                ty: None,
+                known_ty: None,
+                inferred_idx: None,
+            },
+        );
+    }
+
+    // Reserve a generous temp region? Better: compile body using a separate high temp space
+    // computed cleanly in two steps — or allocate permanent slots monotonically as we encounter
+    // locals/literals and assign temp registers starting after a safe offset!
+    // Simple exact fix: compile once to discover all permanent slots, wait — permanent slots
+    // and temp slots can share `c.next_slot` simply by passing `temp_base = c.next_slot` after
+    // pre-scanning all `VarDecl`/`For`/`Member`/`Const`/`Literal` slots up front!
+    let mut seen_member_refs = std::collections::BTreeSet::new();
+    prescan_perm_slots(&func.body, &mut c, &mut seen_member_refs)?;
+    let temp_base = c.next_slot;
+    c.prescan_done = true;
+    c.compile_block(&func.body, temp_base)?;
+
+    // Pack literal values into a contiguous tail slice at `literal_base`.
+    let literal_base = c.next_slot as usize;
+    let total_slots = literal_base + c.literals.len();
+    if total_slots >= NO_SLOT as usize {
+        return None;
+    }
+    let mut remap: Vec<u16> = (0..literal_base as u16).collect();
+    for (idx, &old_slot) in c.literal_slots.iter().enumerate() {
+        remap[old_slot as usize] = (literal_base + idx) as u16;
+    }
+    for op in &mut c.ops {
+        remap_slot_op(op, &remap);
+    }
+
+    Some(CompiledSlotFunc {
+        ops: c.ops,
+        literals: c.literals,
+        literal_base,
+        total_slots,
+        inferred_count: c.inferred_count as usize,
+        param_slots,
+        members: c.members,
+        consts: c.consts,
+        const_count: constants.len(),
+        func_is_static: func.is_static,
+    })
+}
+
+fn prescan_perm_slots(
+    block: &[Stmt],
+    c: &mut SlotCompiler<'_>,
+    seen_member_refs: &mut std::collections::BTreeSet<String>,
+) -> Option<()> {
+    for stmt in block {
+        match stmt {
+            Stmt::Pass => {}
+            Stmt::VarDecl { name, init, .. } => {
+                match init {
+                    Some(e) => prescan_expr_slots(e, c, seen_member_refs)?,
+                    None => {
+                        c.intern_literal(SlotVal::Nil)?;
+                    }
+                }
+                if seen_member_refs.contains(name) {
+                    return None;
+                }
+                if !c.locals.contains_key(name) && !c.prescanned_locals.contains_key(name) {
+                    let s = c.alloc_slot()?;
+                    c.prescanned_locals.insert(name.clone(), s);
+                }
+            }
+            Stmt::Assign { target, expr, .. } => {
+                prescan_expr_slots(expr, c, seen_member_refs)?;
+                match target {
+                    AssignTarget::Variable(v) => {
+                        c.assigned_vars.insert(v.clone());
+                        if !c.locals.contains_key(v)
+                            && !c.prescanned_locals.contains_key(v)
+                            && !c.constants.contains_key(v)
+                            && !c.is_static
+                        {
+                            seen_member_refs.insert(v.clone());
+                            c.intern_member(v, true)?;
+                        }
+                    }
+                    AssignTarget::Property { base, .. } => {
+                        c.assigned_vars.insert(base.clone());
+                        if !c.locals.contains_key(base)
+                            && !c.prescanned_locals.contains_key(base)
+                            && !c.constants.contains_key(base)
+                            && !c.is_static
+                        {
+                            seen_member_refs.insert(base.clone());
+                            c.intern_member(base, true)?;
+                        }
+                    }
+                    AssignTarget::Subscript { .. } => return None,
+                }
+            }
+            Stmt::If {
+                condition,
+                body,
+                elifs,
+                else_body,
+            } => {
+                prescan_expr_slots(condition, c, seen_member_refs)?;
+                prescan_perm_slots(body, c, seen_member_refs)?;
+                for (ec, eb) in elifs {
+                    prescan_expr_slots(ec, c, seen_member_refs)?;
+                    prescan_perm_slots(eb, c, seen_member_refs)?;
+                }
+                if let Some(eb) = else_body {
+                    prescan_perm_slots(eb, c, seen_member_refs)?;
+                }
+            }
+            Stmt::While { condition, body } => {
+                prescan_expr_slots(condition, c, seen_member_refs)?;
+                prescan_perm_slots(body, c, seen_member_refs)?;
+            }
+            Stmt::For {
+                var_name,
+                range_start,
+                range_end,
+                body,
+            } => {
+                prescan_expr_slots(range_start, c, seen_member_refs)?;
+                prescan_expr_slots(range_end, c, seen_member_refs)?;
+                if seen_member_refs.contains(var_name) {
+                    return None;
+                }
+                if !c.locals.contains_key(var_name) && !c.prescanned_locals.contains_key(var_name)
+                {
+                    let s = c.alloc_slot()?;
+                    c.prescanned_locals.insert(var_name.clone(), s);
+                }
+                // Reserve iterator `cur` + `end` slots up front so temp registers never overlap.
+                let cur_slot = c.alloc_slot()?;
+                let end_slot = c.alloc_slot()?;
+                c.for_iter_slots.push((cur_slot, end_slot));
+                prescan_perm_slots(body, c, seen_member_refs)?;
+            }
+            Stmt::Return(Some(e)) => prescan_expr_slots(e, c, seen_member_refs)?,
+            Stmt::Return(None) => {}
+            Stmt::ForIn { .. } | Stmt::Match { .. } | Stmt::Call(_) | Stmt::Await(_) => {
+                return None;
+            }
+        }
+    }
+    Some(())
+}
+
+fn prescan_expr_slots(
+    expr: &Expr,
+    c: &mut SlotCompiler<'_>,
+    seen_member_refs: &mut std::collections::BTreeSet<String>,
+) -> Option<()> {
+    match expr {
+        Expr::Literal(val) => {
+            c.intern_literal(SlotVal::from_ir(val)?)?;
+            Some(())
+        }
+        Expr::Var(name) => {
+            if name == "self"
+                || c.class_name == Some(name.as_str())
+                || c.base_classes.contains_key(name)
+                || c.signals.iter().any(|s| &s.name == name)
+            {
+                return None;
+            }
+            if c.locals.contains_key(name) || c.prescanned_locals.contains_key(name) {
+                return Some(());
+            }
+            if c.constants.contains_key(name) {
+                c.intern_const(name)?;
+                return Some(());
+            }
+            if c.is_static {
+                c.intern_literal(SlotVal::Nil)?;
+                return Some(());
+            }
+            seen_member_refs.insert(name.clone());
+            c.intern_member(name, false)?;
+            Some(())
+        }
+        Expr::PropAccess { base, prop } => {
+            CompProp::parse(prop)?;
+            prescan_expr_slots(base, c, seen_member_refs)
+        }
+        Expr::Unary { expr, .. } => prescan_expr_slots(expr, c, seen_member_refs),
+        Expr::Binary { left, right, .. } => {
+            prescan_expr_slots(left, c, seen_member_refs)?;
+            prescan_expr_slots(right, c, seen_member_refs)
+        }
+        Expr::Call { func_name, args } => {
+            if matches!(
+                func_name.as_str(),
+                "sin"
+                    | "cos"
+                    | "tan"
+                    | "asin"
+                    | "acos"
+                    | "atan"
+                    | "sinh"
+                    | "cosh"
+                    | "tanh"
+                    | "sqrt"
+                    | "exp"
+                    | "log"
+                    | "abs"
+                    | "absf"
+                    | "sign"
+                    | "signf"
+                    | "floor"
+                    | "floorf"
+                    | "ceil"
+                    | "ceilf"
+                    | "round"
+                    | "roundf"
+                    | "absi"
+                    | "signi"
+                    | "atan2"
+                    | "pow"
+                    | "min"
+                    | "minf"
+                    | "max"
+                    | "maxf"
+                    | "mini"
+                    | "maxi"
+                    | "clamp"
+                    | "clampf"
+                    | "lerp"
+                    | "lerpf"
+                    | "clampi"
+            ) && args.len() < 3
+            {
+                c.intern_literal(SlotVal::F64(0.0))?;
+            }
+            for a in args {
+                prescan_expr_slots(a, c, seen_member_refs)?;
+            }
+            Some(())
+        }
+        _ => None,
+    }
+}
+
+#[inline]
+fn remap_slot(slot: &mut u16, remap: &[u16]) {
+    if *slot != NO_SLOT {
+        *slot = remap[*slot as usize];
+    }
+}
+
+fn remap_slot_op(op: &mut SlotOp, remap: &[u16]) {
+    match op {
+        SlotOp::Tick | SlotOp::Jump { .. } => {}
+        SlotOp::Move { dst, src }
+        | SlotOp::StoreTyped { dst, src, .. }
+        | SlotOp::StoreInfer { dst, src, .. }
+        | SlotOp::StoreInferred { dst, src, .. }
+        | SlotOp::Neg { dst, src }
+        | SlotOp::Not { dst, src }
+        | SlotOp::GetProp { dst, base: src, .. }
+        | SlotOp::SetProp { base: dst, src, .. }
+        | SlotOp::SetPropOp {
+            base: dst,
+            rhs: src,
+            ..
+        }
+        | SlotOp::Math1 { dst, a: src, .. } => {
+            remap_slot(dst, remap);
+            remap_slot(src, remap);
+        }
+        SlotOp::Add { dst, a, b }
+        | SlotOp::Sub { dst, a, b }
+        | SlotOp::Mul { dst, a, b }
+        | SlotOp::Lt { dst, a, b }
+        | SlotOp::Le { dst, a, b }
+        | SlotOp::Gt { dst, a, b }
+        | SlotOp::Ge { dst, a, b }
+        | SlotOp::Bin { dst, a, b, .. }
+        | SlotOp::Math2 { dst, a, b, .. }
+        | SlotOp::MakeVec2 { dst, x: a, y: b } => {
+            remap_slot(dst, remap);
+            remap_slot(a, remap);
+            remap_slot(b, remap);
+        }
+        SlotOp::Math3 { dst, a, b, c, .. }
+        | SlotOp::MakeVec3 {
+            dst,
+            x: a,
+            y: b,
+            z: c,
+        } => {
+            remap_slot(dst, remap);
+            remap_slot(a, remap);
+            remap_slot(b, remap);
+            remap_slot(c, remap);
+        }
+        SlotOp::MakeColor { dst, r, g, b, a } => {
+            remap_slot(dst, remap);
+            remap_slot(r, remap);
+            remap_slot(g, remap);
+            remap_slot(b, remap);
+            remap_slot(a, remap);
+        }
+        SlotOp::JumpIfFalse { cond, .. } | SlotOp::Return { src: cond } => {
+            remap_slot(cond, remap);
+        }
+        SlotOp::ForInit {
+            var_slot,
+            cur_slot,
+            end_slot,
+            start_reg,
+            end_reg,
+            ..
+        } => {
+            remap_slot(var_slot, remap);
+            remap_slot(cur_slot, remap);
+            remap_slot(end_slot, remap);
+            remap_slot(start_reg, remap);
+            remap_slot(end_reg, remap);
+        }
+        SlotOp::ForStep {
+            var_slot,
+            cur_slot,
+            end_slot,
+            ..
+        } => {
+            remap_slot(var_slot, remap);
+            remap_slot(cur_slot, remap);
+            remap_slot(end_slot, remap);
+        }
+    }
+}
+
+#[inline]
+fn slot_values_equal(a: SlotVal, b: SlotVal) -> bool {
+    match (a, b) {
+        (SlotVal::I64(x), SlotVal::F64(y)) => (x as f64) == y,
+        (SlotVal::F64(x), SlotVal::I64(y)) => x == (y as f64),
+        (SlotVal::Nil, SlotVal::Nil) => true,
+        (SlotVal::Bool(x), SlotVal::Bool(y)) => x == y,
+        (SlotVal::I64(x), SlotVal::I64(y)) => x == y,
+        (SlotVal::F64(x), SlotVal::F64(y)) => x == y,
+        (SlotVal::Vec2(x), SlotVal::Vec2(y)) => x == y,
+        (SlotVal::Vec3(x), SlotVal::Vec3(y)) => x == y,
+        (SlotVal::Color(x), SlotVal::Color(y)) => x == y,
+        _ => false,
+    }
+}
+
+#[inline]
+fn eval_slot_bin(lhs: SlotVal, rhs: SlotVal, op: FastBinOp) -> Result<SlotVal, VmError> {
+    match op {
+        FastBinOp::Add => match (lhs, rhs) {
+            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a + b)),
+            (SlotVal::F64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a + b)),
+            (SlotVal::I64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a as f64 + b)),
+            (SlotVal::F64(a), SlotVal::I64(b)) => Ok(SlotVal::F64(a + b as f64)),
+            (SlotVal::Vec3([x1, y1, z1]), SlotVal::Vec3([x2, y2, z2])) => {
+                Ok(SlotVal::Vec3([x1 + x2, y1 + y2, z1 + z2]))
+            }
+            (SlotVal::Vec2([x1, y1]), SlotVal::Vec2([x2, y2])) => {
+                Ok(SlotVal::Vec2([x1 + x2, y1 + y2]))
+            }
+            _ => Err(VmError::TypeError {
+                message: format!("cannot add {:?} and {:?}", lhs.into_ir(), rhs.into_ir()),
+            }),
+        },
+        FastBinOp::Sub => match (lhs, rhs) {
+            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a - b)),
+            (SlotVal::F64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a - b)),
+            (SlotVal::I64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a as f64 - b)),
+            (SlotVal::F64(a), SlotVal::I64(b)) => Ok(SlotVal::F64(a - b as f64)),
+            (SlotVal::Vec3([x1, y1, z1]), SlotVal::Vec3([x2, y2, z2])) => {
+                Ok(SlotVal::Vec3([x1 - x2, y1 - y2, z1 - z2]))
+            }
+            (SlotVal::Vec2([x1, y1]), SlotVal::Vec2([x2, y2])) => {
+                Ok(SlotVal::Vec2([x1 - x2, y1 - y2]))
+            }
+            _ => Err(VmError::TypeError {
+                message: format!(
+                    "cannot subtract {:?} from {:?}",
+                    rhs.into_ir(),
+                    lhs.into_ir()
+                ),
+            }),
+        },
+        FastBinOp::Mul => match (lhs, rhs) {
+            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a * b)),
+            (SlotVal::F64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a * b)),
+            (SlotVal::I64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a as f64 * b)),
+            (SlotVal::F64(a), SlotVal::I64(b)) => Ok(SlotVal::F64(a * b as f64)),
+            (SlotVal::Vec3([x, y, z]), SlotVal::F64(s)) => {
+                let sf = s as f32;
+                Ok(SlotVal::Vec3([x * sf, y * sf, z * sf]))
+            }
+            (SlotVal::Vec3([x, y, z]), SlotVal::I64(s)) => {
+                let sf = s as f32;
+                Ok(SlotVal::Vec3([x * sf, y * sf, z * sf]))
+            }
+            (SlotVal::Vec2([x, y]), SlotVal::F64(s)) => {
+                let sf = s as f32;
+                Ok(SlotVal::Vec2([x * sf, y * sf]))
+            }
+            (SlotVal::Vec2([x, y]), SlotVal::I64(s)) => {
+                let sf = s as f32;
+                Ok(SlotVal::Vec2([x * sf, y * sf]))
+            }
+            _ => Err(VmError::TypeError {
+                message: format!(
+                    "cannot multiply {:?} and {:?}",
+                    lhs.into_ir(),
+                    rhs.into_ir()
+                ),
+            }),
+        },
+        FastBinOp::Div => match (lhs, rhs) {
+            (SlotVal::I64(a), SlotVal::I64(b)) => {
+                if b == 0 {
+                    return Err(VmError::DivisionByZero);
+                }
+                Ok(SlotVal::I64(a / b))
+            }
+            (SlotVal::F64(a), SlotVal::F64(b)) => {
+                if b == 0.0 {
+                    return Err(VmError::DivisionByZero);
+                }
+                Ok(SlotVal::F64(a / b))
+            }
+            (SlotVal::F64(a), SlotVal::I64(b)) => {
+                if b == 0 {
+                    return Err(VmError::DivisionByZero);
+                }
+                Ok(SlotVal::F64(a / b as f64))
+            }
+            (SlotVal::I64(a), SlotVal::F64(b)) => {
+                if b == 0.0 {
+                    return Err(VmError::DivisionByZero);
+                }
+                Ok(SlotVal::F64(a as f64 / b))
+            }
+            _ => Err(VmError::TypeError {
+                message: format!("cannot divide {:?} by {:?}", lhs.into_ir(), rhs.into_ir()),
+            }),
+        },
+        FastBinOp::Mod => match (lhs, rhs) {
+            (SlotVal::I64(a), SlotVal::I64(b)) => {
+                if b == 0 {
+                    return Err(VmError::DivisionByZero);
+                }
+                Ok(SlotVal::I64(a % b))
+            }
+            _ => Err(VmError::TypeError {
+                message: format!("cannot modulo {:?} by {:?}", lhs.into_ir(), rhs.into_ir()),
+            }),
+        },
+        FastBinOp::Eq => Ok(SlotVal::Bool(slot_values_equal(lhs, rhs))),
+        FastBinOp::Ne => Ok(SlotVal::Bool(!slot_values_equal(lhs, rhs))),
+        FastBinOp::Lt => Ok(SlotVal::Bool(lhs.to_f64()? < rhs.to_f64()?)),
+        FastBinOp::Le => Ok(SlotVal::Bool(lhs.to_f64()? <= rhs.to_f64()?)),
+        FastBinOp::Gt => Ok(SlotVal::Bool(lhs.to_f64()? > rhs.to_f64()?)),
+        FastBinOp::Ge => Ok(SlotVal::Bool(lhs.to_f64()? >= rhs.to_f64()?)),
+        FastBinOp::And => Ok(SlotVal::Bool(lhs.is_truthy() && rhs.is_truthy())),
+        FastBinOp::Or => Ok(SlotVal::Bool(lhs.is_truthy() || rhs.is_truthy())),
+    }
+}
+
+#[inline]
+fn get_slot_prop(val: SlotVal, prop: CompProp) -> Result<SlotVal, VmError> {
+    match (val, prop) {
+        (SlotVal::Vec3([x, _, _]), CompProp::X) | (SlotVal::Vec2([x, _]), CompProp::X) => {
+            Ok(SlotVal::F64(x as f64))
+        }
+        (SlotVal::Vec3([_, y, _]), CompProp::Y) | (SlotVal::Vec2([_, y]), CompProp::Y) => {
+            Ok(SlotVal::F64(y as f64))
+        }
+        (SlotVal::Vec3([_, _, z]), CompProp::Z) => Ok(SlotVal::F64(z as f64)),
+        (SlotVal::Color([r, _, _, _]), CompProp::R) => Ok(SlotVal::F64(r as f64)),
+        (SlotVal::Color([_, g, _, _]), CompProp::G) => Ok(SlotVal::F64(g as f64)),
+        (SlotVal::Color([_, _, b, _]), CompProp::B) => Ok(SlotVal::F64(b as f64)),
+        (SlotVal::Color([_, _, _, a]), CompProp::A) => Ok(SlotVal::F64(a as f64)),
+        (other, p) => Err(VmError::TypeError {
+            message: format!(
+                "cannot access property '{}' on {:?}",
+                p.as_str(),
+                other.into_ir()
+            ),
+        }),
+    }
+}
+
+#[inline]
+fn set_slot_prop(val: &mut SlotVal, prop: CompProp, new_val: SlotVal) -> Result<(), VmError> {
+    let f = new_val.to_f32_lossy();
+    let slot = match (val, prop) {
+        (SlotVal::Vec3([x, _, _]), CompProp::X) | (SlotVal::Vec2([x, _]), CompProp::X) => x,
+        (SlotVal::Vec3([_, y, _]), CompProp::Y) | (SlotVal::Vec2([_, y]), CompProp::Y) => y,
+        (SlotVal::Vec3([_, _, z]), CompProp::Z) => z,
+        (SlotVal::Color([r, _, _, _]), CompProp::R) => r,
+        (SlotVal::Color([_, g, _, _]), CompProp::G) => g,
+        (SlotVal::Color([_, _, b, _]), CompProp::B) => b,
+        (SlotVal::Color([_, _, _, a]), CompProp::A) => a,
+        (other, p) => {
+            return Err(VmError::TypeError {
+                message: format!(
+                    "cannot set property '{}' on {:?}",
+                    p.as_str(),
+                    other.into_ir()
+                ),
+            });
+        }
+    };
+    *slot = f;
+    Ok(())
+}
+
+#[inline]
+fn exec_slot_ops(
+    ops: &[SlotOp],
+    regs: &mut [SlotVal],
+    inferred: &mut [SlotType],
+    steps: &mut usize,
+    max_budget: usize,
+) -> Result<Option<SlotVal>, VmError> {
+    let mut pc = 0usize;
+    while pc < ops.len() {
+        let op = ops[pc];
+        pc += 1;
+        match op {
+            SlotOp::Tick => {
+                *steps += 1;
+                if *steps > max_budget {
+                    return Err(VmError::BudgetExceeded { budget: max_budget });
+                }
+            }
+            SlotOp::Move { dst, src } => {
+                regs[dst as usize] = regs[src as usize];
+            }
+            SlotOp::StoreTyped { dst, src, ty } => {
+                regs[dst as usize] = regs[src as usize].coerce(ty)?;
+            }
+            SlotOp::StoreInfer { dst, src, ty_idx } => {
+                let v = regs[src as usize];
+                let inf = v.infer_type();
+                if inf != SlotType::Any {
+                    inferred[ty_idx as usize] = inf;
+                }
+                regs[dst as usize] = v.coerce(inferred[ty_idx as usize])?;
+            }
+            SlotOp::StoreInferred { dst, src, ty_idx } => {
+                let ty = inferred[ty_idx as usize];
+                regs[dst as usize] = regs[src as usize].coerce(ty)?;
+            }
+            SlotOp::Add { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x + y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::F64(x + y),
+                    (SlotVal::I64(x), SlotVal::F64(y)) => SlotVal::F64(x as f64 + y),
+                    (SlotVal::F64(x), SlotVal::I64(y)) => SlotVal::F64(x + y as f64),
+                    (lhs, rhs) => eval_slot_bin(lhs, rhs, FastBinOp::Add)?,
+                };
+            }
+            SlotOp::Sub { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x - y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::F64(x - y),
+                    (SlotVal::I64(x), SlotVal::F64(y)) => SlotVal::F64(x as f64 - y),
+                    (SlotVal::F64(x), SlotVal::I64(y)) => SlotVal::F64(x - y as f64),
+                    (lhs, rhs) => eval_slot_bin(lhs, rhs, FastBinOp::Sub)?,
+                };
+            }
+            SlotOp::Mul { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x * y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::F64(x * y),
+                    (SlotVal::I64(x), SlotVal::F64(y)) => SlotVal::F64(x as f64 * y),
+                    (SlotVal::F64(x), SlotVal::I64(y)) => SlotVal::F64(x * y as f64),
+                    (lhs, rhs) => eval_slot_bin(lhs, rhs, FastBinOp::Mul)?,
+                };
+            }
+            SlotOp::Lt { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::Bool(x < y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::Bool(x < y),
+                    (lhs, rhs) => SlotVal::Bool(lhs.to_f64()? < rhs.to_f64()?),
+                };
+            }
+            SlotOp::Le { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::Bool(x <= y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::Bool(x <= y),
+                    (lhs, rhs) => SlotVal::Bool(lhs.to_f64()? <= rhs.to_f64()?),
+                };
+            }
+            SlotOp::Gt { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::Bool(x > y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::Bool(x > y),
+                    (lhs, rhs) => SlotVal::Bool(lhs.to_f64()? > rhs.to_f64()?),
+                };
+            }
+            SlotOp::Ge { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::Bool(x >= y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::Bool(x >= y),
+                    (lhs, rhs) => SlotVal::Bool(lhs.to_f64()? >= rhs.to_f64()?),
+                };
+            }
+            SlotOp::Bin { op, dst, a, b } => {
+                regs[dst as usize] = eval_slot_bin(regs[a as usize], regs[b as usize], op)?;
+            }
+            SlotOp::Neg { dst, src } => {
+                regs[dst as usize] = match regs[src as usize] {
+                    SlotVal::I64(i) => SlotVal::I64(-i),
+                    SlotVal::F64(f) => SlotVal::F64(-f),
+                    SlotVal::Vec2([x, y]) => SlotVal::Vec2([-x, -y]),
+                    SlotVal::Vec3([x, y, z]) => SlotVal::Vec3([-x, -y, -z]),
+                    other => {
+                        return Err(VmError::TypeError {
+                            message: format!("cannot negate {:?}", other.into_ir()),
+                        });
+                    }
+                };
+            }
+            SlotOp::Not { dst, src } => {
+                regs[dst as usize] = SlotVal::Bool(!regs[src as usize].is_truthy());
+            }
+            SlotOp::GetProp { dst, base, prop } => {
+                regs[dst as usize] = get_slot_prop(regs[base as usize], prop)?;
+            }
+            SlotOp::SetProp { base, src, prop } => {
+                let v = regs[src as usize];
+                set_slot_prop(&mut regs[base as usize], prop, v)?;
+            }
+            SlotOp::SetPropOp {
+                base,
+                rhs,
+                prop,
+                op,
+            } => {
+                let old = get_slot_prop(regs[base as usize], prop)?;
+                let next = eval_slot_bin(old, regs[rhs as usize], op.to_bin())?;
+                set_slot_prop(&mut regs[base as usize], prop, next)?;
+            }
+            SlotOp::Math1 { func, dst, a } => {
+                let va = regs[a as usize];
+                regs[dst as usize] = match func {
+                    Math1Op::Sin => SlotVal::F64(va.to_f64_arg().sin()),
+                    Math1Op::Cos => SlotVal::F64(va.to_f64_arg().cos()),
+                    Math1Op::Tan => SlotVal::F64(va.to_f64_arg().tan()),
+                    Math1Op::Asin => SlotVal::F64(va.to_f64_arg().asin()),
+                    Math1Op::Acos => SlotVal::F64(va.to_f64_arg().acos()),
+                    Math1Op::Atan => SlotVal::F64(va.to_f64_arg().atan()),
+                    Math1Op::Sinh => SlotVal::F64(va.to_f64_arg().sinh()),
+                    Math1Op::Cosh => SlotVal::F64(va.to_f64_arg().cosh()),
+                    Math1Op::Tanh => SlotVal::F64(va.to_f64_arg().tanh()),
+                    Math1Op::Sqrt => SlotVal::F64(va.to_f64_arg().sqrt()),
+                    Math1Op::Exp => SlotVal::F64(va.to_f64_arg().exp()),
+                    Math1Op::Log => SlotVal::F64(va.to_f64_arg().ln()),
+                    Math1Op::Abs => SlotVal::F64(va.to_f64_arg().abs()),
+                    Math1Op::Sign => {
+                        let v = va.to_f64_arg();
+                        SlotVal::F64(if v > 0.0 {
+                            1.0
+                        } else if v < 0.0 {
+                            -1.0
+                        } else {
+                            0.0
+                        })
+                    }
+                    Math1Op::Floor => SlotVal::F64(va.to_f64_arg().floor()),
+                    Math1Op::Ceil => SlotVal::F64(va.to_f64_arg().ceil()),
+                    Math1Op::Round => SlotVal::F64(va.to_f64_arg().round()),
+                    Math1Op::AbsI => SlotVal::I64(va.to_i64_arg().abs()),
+                    Math1Op::SignI => SlotVal::I64(va.to_i64_arg().signum()),
+                };
+            }
+            SlotOp::Math2 { func, dst, a, b } => {
+                let va = regs[a as usize];
+                let vb = regs[b as usize];
+                regs[dst as usize] = match func {
+                    Math2Op::Atan2 => SlotVal::F64(va.to_f64_arg().atan2(vb.to_f64_arg())),
+                    Math2Op::Pow => SlotVal::F64(va.to_f64_arg().powf(vb.to_f64_arg())),
+                    Math2Op::Min => SlotVal::F64(va.to_f64_arg().min(vb.to_f64_arg())),
+                    Math2Op::Max => SlotVal::F64(va.to_f64_arg().max(vb.to_f64_arg())),
+                    Math2Op::MinI => SlotVal::I64(va.to_i64_arg().min(vb.to_i64_arg())),
+                    Math2Op::MaxI => SlotVal::I64(va.to_i64_arg().max(vb.to_i64_arg())),
+                };
+            }
+            SlotOp::Math3 { func, dst, a, b, c } => {
+                let va = regs[a as usize];
+                let vb = regs[b as usize];
+                let vc = regs[c as usize];
+                regs[dst as usize] = match func {
+                    Math3Op::Clamp => {
+                        SlotVal::F64(va.to_f64_arg().clamp(vb.to_f64_arg(), vc.to_f64_arg()))
+                    }
+                    Math3Op::Lerp => {
+                        let (fa, fb, ft) = (va.to_f64_arg(), vb.to_f64_arg(), vc.to_f64_arg());
+                        SlotVal::F64(fa + (fb - fa) * ft)
+                    }
+                    Math3Op::ClampI => {
+                        SlotVal::I64(va.to_i64_arg().clamp(vb.to_i64_arg(), vc.to_i64_arg()))
+                    }
+                };
+            }
+            SlotOp::MakeVec2 { dst, x, y } => {
+                let fx = if x == NO_SLOT {
+                    0.0
+                } else {
+                    regs[x as usize].to_f32_lossy()
+                };
+                let fy = if y == NO_SLOT {
+                    0.0
+                } else {
+                    regs[y as usize].to_f32_lossy()
+                };
+                regs[dst as usize] = SlotVal::Vec2([fx, fy]);
+            }
+            SlotOp::MakeVec3 { dst, x, y, z } => {
+                let fx = if x == NO_SLOT {
+                    0.0
+                } else {
+                    regs[x as usize].to_f32_lossy()
+                };
+                let fy = if y == NO_SLOT {
+                    0.0
+                } else {
+                    regs[y as usize].to_f32_lossy()
+                };
+                let fz = if z == NO_SLOT {
+                    0.0
+                } else {
+                    regs[z as usize].to_f32_lossy()
+                };
+                regs[dst as usize] = SlotVal::Vec3([fx, fy, fz]);
+            }
+            SlotOp::MakeColor { dst, r, g, b, a } => {
+                let fr = if r == NO_SLOT {
+                    0.0
+                } else {
+                    regs[r as usize].to_f32_lossy()
+                };
+                let fg = if g == NO_SLOT {
+                    0.0
+                } else {
+                    regs[g as usize].to_f32_lossy()
+                };
+                let fb = if b == NO_SLOT {
+                    0.0
+                } else {
+                    regs[b as usize].to_f32_lossy()
+                };
+                let fa = if a == NO_SLOT {
+                    1.0
+                } else {
+                    regs[a as usize].to_f32_lossy()
+                };
+                regs[dst as usize] = SlotVal::Color([fr, fg, fb, fa]);
+            }
+            SlotOp::Jump { target } => {
+                pc = target as usize;
+            }
+            SlotOp::JumpIfFalse { cond, target } => {
+                if !regs[cond as usize].is_truthy() {
+                    pc = target as usize;
+                }
+            }
+            SlotOp::ForInit {
+                var_slot,
+                cur_slot,
+                end_slot,
+                start_reg,
+                end_reg,
+                exit_target,
+            } => {
+                let start = regs[start_reg as usize].to_i64()?;
+                let end = regs[end_reg as usize].to_i64()?;
+                if start >= end {
+                    pc = exit_target as usize;
+                } else {
+                    *steps += 1;
+                    if *steps > max_budget {
+                        return Err(VmError::BudgetExceeded { budget: max_budget });
+                    }
+                    regs[cur_slot as usize] = SlotVal::I64(start);
+                    regs[end_slot as usize] = SlotVal::I64(end);
+                    regs[var_slot as usize] = SlotVal::I64(start);
+                }
+            }
+            SlotOp::ForStep {
+                var_slot,
+                cur_slot,
+                end_slot,
+                loop_target,
+            } => {
+                let cur = match regs[cur_slot as usize] {
+                    SlotVal::I64(i) => i,
+                    _ => unreachable!("ForStep cur_slot must hold I64"),
+                };
+                let end = match regs[end_slot as usize] {
+                    SlotVal::I64(i) => i,
+                    _ => unreachable!("ForStep end_slot must hold I64"),
+                };
+                if let Some(next) = cur.checked_add(1)
+                    && next < end
+                {
+                    *steps += 1;
+                    if *steps > max_budget {
+                        return Err(VmError::BudgetExceeded { budget: max_budget });
+                    }
+                    regs[cur_slot as usize] = SlotVal::I64(next);
+                    regs[var_slot as usize] = SlotVal::I64(next);
+                    pc = loop_target as usize;
+                }
+            }
+            SlotOp::Return { src } => {
+                let v = if src == NO_SLOT {
+                    SlotVal::Nil
+                } else {
+                    regs[src as usize]
+                };
+                return Ok(Some(v));
+            }
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3780,5 +6342,316 @@ func _physics_process(delta: float) -> void:
         );
         assert_eq!(phys_res.emitted_signals.len(), 1);
         assert_eq!(phys_res.emitted_signals[0].0, "trick_landed");
+    }
+
+    fn make_node(id: u32, name: &str) -> IrNode {
+        let mut properties = BTreeMap::new();
+        properties.insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+        IrNode {
+            id: NodeId::new(id, 1).unwrap(),
+            name: name.into(),
+            class_name: "Node3D".into(),
+            parent: None,
+            instance_scene: None,
+            properties,
+            groups: Vec::new(),
+        }
+    }
+
+    fn call_ast_reference(
+        vm: &mut GdVm,
+        method: &str,
+        args: &[IrValue],
+        node: &mut IrNode,
+    ) -> Result<VmExecutionResult, VmError> {
+        if !node.properties.contains_key("position") {
+            node.properties
+                .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+        }
+        for (k, v) in &node.properties {
+            set_map_value(&mut vm.member_vars, k, v.clone());
+        }
+        vm.bound_node = Some(node.clone());
+        let func = vm.resolve_function(method).expect("func exists");
+        let mut locals = bind_function_args(&func, args);
+        let mut local_types = BTreeMap::new();
+        let mut ctx = ExecutionContext::new(vm.max_step_budget, method, func.is_static);
+        let out = vm.execute_block_suspendable(&func.body, 0, &mut locals, &mut local_types, &mut ctx)?;
+        sync_map_into(&vm.member_vars, &mut node.properties);
+        if let Some(bound) = &mut vm.bound_node {
+            sync_map_into(&vm.member_vars, &mut bound.properties);
+        }
+        match out {
+            BlockOutcome::Completed(ret_val) => Ok(VmExecutionResult {
+                return_value: ret_val,
+                emitted_signals: ctx.emitted_signals,
+                logs: ctx.logs,
+                steps_executed: ctx.steps,
+            }),
+            BlockOutcome::Suspended { .. } => Ok(VmExecutionResult::default()),
+        }
+    }
+
+    #[test]
+    fn slot_vm_matches_ast_semantics_and_steps_exactly() {
+        let src = r#"
+extends Node
+const SCALE: float = 2.5
+var acc: float = 0.0
+var count: int = 0
+var pos: Vector3 = Vector3(1.0, 2.0, 3.0)
+
+func compute(n: int, dt: float) -> float:
+    var total: float = 0.0
+    for i in range(0, n):
+        var s := sin(i * dt) * SCALE
+        total += clamp(s, -1.5, 1.5)
+    var k: int = 0
+    while k < 4:
+        if k == 1:
+            total += 0.25
+        elif k == 2:
+            total -= 0.1
+        else:
+            total += 0.05
+        k += 1
+    pos.x += dt * 10.0
+    acc = total
+    count += 1
+    var i = 3.5
+    return total + pos.x + i
+"#;
+        let mut fast_vm = GdVm::from_source(src).unwrap();
+        let mut ast_vm = GdVm::from_source(src).unwrap();
+        let mut fast_node = make_node(10, "Fast");
+        let mut ast_node = make_node(10, "Fast");
+        let args = [IrValue::I64(12), IrValue::F64(0.1)];
+
+        for _ in 0..3 {
+            let fr = fast_vm.call_method("compute", &args, &mut fast_node).unwrap();
+            let ar = call_ast_reference(&mut ast_vm, "compute", &args, &mut ast_node).unwrap();
+            assert_eq!(fr.return_value, ar.return_value);
+            assert_eq!(fr.steps_executed, ar.steps_executed);
+            assert_eq!(fast_node.properties, ast_node.properties);
+            assert_eq!(fast_vm.member_vars, ast_vm.member_vars);
+            assert_eq!(fast_vm.bound_node, ast_vm.bound_node);
+        }
+
+        // Confirm node.properties override wins on steady-state ticks without full clone.
+        fast_node.properties.insert("count".into(), IrValue::I64(41));
+        ast_node.properties.insert("count".into(), IrValue::I64(41));
+        let fr = fast_vm.call_method("compute", &args, &mut fast_node).unwrap();
+        let ar = call_ast_reference(&mut ast_vm, "compute", &args, &mut ast_node).unwrap();
+        assert_eq!(fr, ar);
+        assert_eq!(fast_node.properties.get("count"), Some(&IrValue::I64(42)));
+        assert_eq!(fast_vm.member_vars.get("count"), Some(&IrValue::I64(42)));
+        assert_eq!(
+            fast_vm
+                .bound_node
+                .as_ref()
+                .and_then(|b| b.properties.get("count")),
+            Some(&IrValue::I64(42))
+        );
+    }
+
+    #[test]
+    fn slot_vm_errors_and_fallbacks_match_ast() {
+        let src = r#"
+extends Node
+const LIMIT: int = 10
+var value: int = 5
+
+func div_by_zero(x: int) -> int:
+    return 100 / x
+
+func mutate_const() -> void:
+    LIMIT = 20
+
+func spin(n: int) -> int:
+    var s: int = 0
+    for i in range(0, n):
+        s += i
+    return s
+
+func return_empty() -> void:
+    var x: int = 1
+    return
+
+static func add_static(a: int, b: int) -> int:
+    return a + b
+
+func shadow_after_member() -> int:
+    value = 9
+    var value: int = 4
+    return value
+"#;
+        let mut fast_vm = GdVm::from_source(src).unwrap();
+        let mut ast_vm = GdVm::from_source(src).unwrap();
+        let mut n_fast = make_node(1, "A");
+        let mut n_ast = make_node(1, "A");
+
+        assert_eq!(
+            fast_vm.call_method("div_by_zero", &[IrValue::I64(0)], &mut n_fast),
+            Err(VmError::DivisionByZero)
+        );
+        assert!(matches!(
+            fast_vm.call_method("mutate_const", &[], &mut n_fast),
+            Err(VmError::TypeError { .. })
+        ));
+        fast_vm.max_step_budget = 5;
+        ast_vm.max_step_budget = 5;
+        assert_eq!(
+            fast_vm.call_method("spin", &[IrValue::I64(10)], &mut n_fast),
+            call_ast_reference(&mut ast_vm, "spin", &[IrValue::I64(10)], &mut n_ast)
+        );
+        fast_vm.max_step_budget = 100;
+        ast_vm.max_step_budget = 100;
+        assert_eq!(
+            fast_vm.call_method("return_empty", &[], &mut n_fast).unwrap().return_value,
+            call_ast_reference(&mut ast_vm, "return_empty", &[], &mut n_ast)
+                .unwrap()
+                .return_value
+        );
+        assert_eq!(
+            fast_vm
+                .call_static_method("add_static", &[IrValue::I64(7), IrValue::I64(35)])
+                .unwrap()
+                .return_value,
+            Some(IrValue::I64(42))
+        );
+        let sh_fast = fast_vm
+            .call_method("shadow_after_member", &[], &mut n_fast)
+            .unwrap();
+        let sh_ast =
+            call_ast_reference(&mut ast_vm, "shadow_after_member", &[], &mut n_ast).unwrap();
+        assert_eq!(sh_fast.return_value, sh_ast.return_value);
+        assert_eq!(n_fast.properties.get("value"), n_ast.properties.get("value"));
+    }
+
+    #[test]
+    fn slot_vm_respects_live_var_types_and_constants_mutation() {
+        let src = r#"
+extends Node
+const BONUS: int = 3
+var score: int = 1
+
+func bump(x: int) -> int:
+    score = x + BONUS
+    return score
+"#;
+        let mut vm = GdVm::from_source(src).unwrap();
+        let mut node = make_node(2, "Live");
+        assert_eq!(
+            vm.call_method("bump", &[IrValue::I64(4)], &mut node)
+                .unwrap()
+                .return_value,
+            Some(IrValue::I64(7))
+        );
+        // Mutating a public constant or var_types entry invalidates cleanly.
+        vm.constants.insert("BONUS".into(), IrValue::I64(10));
+        assert_eq!(
+            vm.call_method("bump", &[IrValue::I64(4)], &mut node)
+                .unwrap()
+                .return_value,
+            Some(IrValue::I64(14))
+        );
+        vm.var_types.insert("score".into(), GdType::Float);
+        assert_eq!(
+            vm.call_method("bump", &[IrValue::I64(4)], &mut node)
+                .unwrap()
+                .return_value,
+            Some(IrValue::F64(14.0))
+        );
+    }
+
+    #[test]
+    fn slot_vm_for_mutation_of_loop_var_does_not_corrupt_iteration() {
+        let src = r#"
+extends Node
+func loop_mut(n: int) -> int:
+    var sum: int = 0
+    for i in range(0, n):
+        sum += i
+        i = 999
+    return sum
+"#;
+        let mut fast_vm = GdVm::from_source(src).unwrap();
+        let mut ast_vm = GdVm::from_source(src).unwrap();
+        let mut nf = make_node(3, "F");
+        let mut na = make_node(3, "F");
+        assert_eq!(
+            fast_vm
+                .call_method("loop_mut", &[IrValue::I64(5)], &mut nf)
+                .unwrap(),
+            call_ast_reference(&mut ast_vm, "loop_mut", &[IrValue::I64(5)], &mut na).unwrap()
+        );
+    }
+
+    #[test]
+    fn slot_vm_codex_review_regressions() {
+        // 1. Node override synced to member_vars even when written slot equals loaded override.
+        let src_ov = r#"
+extends Node
+var value = 1
+func assign_ten() -> void:
+    value = 10
+"#;
+        let mut vm = GdVm::from_source(src_ov).unwrap();
+        let mut node = make_node(1, "N");
+        vm.call_method("assign_ten", &[], &mut node).unwrap();
+        node.properties.insert("value".into(), IrValue::I64(10));
+        vm.member_vars.insert("value".into(), IrValue::I64(1));
+        vm.call_method("assign_ten", &[], &mut node).unwrap();
+        assert_eq!(vm.member_vars.get("value"), Some(&IrValue::I64(10)));
+
+        // 2. Conditional shadow of untyped member matches AST interpreter when branch is false.
+        let src_sh = r#"
+extends Node
+var value = 7
+func test_shadow(flag: bool):
+    if flag:
+        var value = 3
+    return value
+"#;
+        let mut vm_fast = GdVm::from_source(src_sh).unwrap();
+        let mut vm_ast = GdVm::from_source(src_sh).unwrap();
+        let mut nf = make_node(2, "S");
+        let mut na = make_node(2, "S");
+        assert_eq!(
+            vm_fast.call_method("test_shadow", &[IrValue::Bool(false)], &mut nf).unwrap().return_value,
+            Some(IrValue::I64(7))
+        );
+        assert_eq!(
+            vm_fast.call_method("test_shadow", &[IrValue::Bool(false)], &mut nf).unwrap(),
+            call_ast_reference(&mut vm_ast, "test_shadow", &[IrValue::Bool(false)], &mut na).unwrap()
+        );
+
+        // 3. Replacing a constant with a different type invalidates bytecode coercion omission.
+        let src_c = r#"
+extends Node
+const BONUS = 2
+func get_bonus() -> int:
+    var x: int = BONUS
+    return x
+"#;
+        let mut vmc = GdVm::from_source(src_c).unwrap();
+        let mut nc = make_node(3, "C");
+        assert_eq!(vmc.call_method("get_bonus", &[], &mut nc).unwrap().return_value, Some(IrValue::I64(2)));
+        vmc.constants.insert("BONUS".into(), IrValue::F64(1.5));
+        assert_eq!(vmc.call_method("get_bonus", &[], &mut nc).unwrap().return_value, Some(IrValue::I64(1)));
+
+        // 4. Completed member write preserved when execution subsequently errors (div by zero).
+        let src_err = r#"
+extends Node
+var value = 0
+func write_then_fail() -> int:
+    value = 9
+    return 1 / 0
+"#;
+        let mut vme = GdVm::from_source(src_err).unwrap();
+        let mut ne = make_node(4, "E");
+        assert!(vme.call_method("write_then_fail", &[], &mut ne).is_err());
+        assert_eq!(vme.member_vars.get("value"), Some(&IrValue::I64(9)));
+        assert_eq!(ne.properties.get("value"), Some(&IrValue::I64(9)));
     }
 }
