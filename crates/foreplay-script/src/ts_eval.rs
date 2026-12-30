@@ -462,14 +462,16 @@ impl QuickJsComponentRunner {
             self.slot_cache.compiled.clear();
             self.slot_cache.fn_count = fn_count;
         }
-        if let Some(entry) = self.slot_cache.compiled.get(method) {
+        let func = self.functions.get(method)?;
+        if let Some((cached_func, entry)) = self.slot_cache.compiled.get(method)
+            && cached_func == func
+        {
             return entry.clone();
         }
-        let func = self.functions.get(method)?;
         let compiled = compile_slot_func(func).map(std::sync::Arc::new);
         self.slot_cache
             .compiled
-            .insert(method.to_owned(), compiled.clone());
+            .insert(method.to_owned(), (func.clone(), compiled.clone()));
         compiled
     }
 
@@ -527,6 +529,19 @@ impl QuickJsComponentRunner {
             &mut orig_heap[..total_props]
         };
 
+        let mut this_dirty_inline = [false; 16];
+        let mut node_dirty_inline = [false; 16];
+        let mut this_dirty_heap: Vec<bool> = if this_len > 16 {
+            vec![false; this_len]
+        } else {
+            Vec::new()
+        };
+        let mut node_dirty_heap: Vec<bool> = if node_len > 16 {
+            vec![false; node_len]
+        } else {
+            Vec::new()
+        };
+
         for (i, b) in compiled.this_props.iter().enumerate() {
             let sv = match self.instance_state.get(&b.name) {
                 Some(v) => SlotVal::from_ir(v)?,
@@ -535,25 +550,44 @@ impl QuickJsComponentRunner {
             regs[b.slot as usize] = sv;
             orig_slice[i] = sv;
         }
+        // Preserve `Nil` for absent `node.<prop>` reads; missing-vector defaults apply only
+        // inside `SlotOp::SetProp` / `SlotOp::SetPropOp` when a nested write actually executes.
         for (i, b) in compiled.node_props.iter().enumerate() {
             let sv = match node.properties.get(&b.name) {
                 Some(v) => SlotVal::from_ir(v)?,
-                None if b.default_vec3 => SlotVal::Vec3([0.0, 0.0, 0.0]),
                 None => SlotVal::Nil,
             };
             regs[b.slot as usize] = sv;
             orig_slice[this_len + i] = sv;
         }
 
+        let this_dirty = if this_len <= 16 {
+            &mut this_dirty_inline[..this_len]
+        } else {
+            &mut this_dirty_heap[..this_len]
+        };
+        let node_dirty = if node_len <= 16 {
+            &mut node_dirty_inline[..node_len]
+        } else {
+            &mut node_dirty_heap[..node_len]
+        };
+
         let mut steps = 0usize;
-        let ret = match exec_slot_ops(&compiled.ops, regs, &mut steps, self.step_budget) {
+        let ret = match exec_slot_ops(
+            &compiled.ops,
+            regs,
+            this_dirty,
+            node_dirty,
+            &mut steps,
+            self.step_budget,
+        ) {
             Ok(v) => v,
             Err(e) => return Some(Err(e)),
         };
 
-        // Write back only modified `this.*` and `node.*` properties in place.
+        // Write back only `this.*` and `node.*` properties actually assigned at runtime.
         for (i, b) in compiled.this_props.iter().enumerate() {
-            if b.written {
+            if this_dirty[i] {
                 let cur = regs[b.slot as usize];
                 if cur != orig_slice[i] || !self.instance_state.contains_key(&b.name) {
                     set_map_value(&mut self.instance_state, &b.name, cur.into_ir());
@@ -561,7 +595,7 @@ impl QuickJsComponentRunner {
             }
         }
         for (i, b) in compiled.node_props.iter().enumerate() {
-            if b.written {
+            if node_dirty[i] {
                 let cur = regs[b.slot as usize];
                 if cur != orig_slice[this_len + i] || !node.properties.contains_key(&b.name) {
                     set_map_value(&mut node.properties, &b.name, cur.into_ir());
@@ -2942,7 +2976,7 @@ const NO_SLOT: u16 = u16::MAX;
 
 #[derive(Clone, Default, Debug)]
 struct SlotBytecodeCache {
-    compiled: BTreeMap<String, Option<std::sync::Arc<CompiledSlotFunc>>>,
+    compiled: BTreeMap<String, (JsFunction, Option<std::sync::Arc<CompiledSlotFunc>>)>,
     regs: Vec<SlotVal>,
     rpc_funcs: Vec<(String, TsRpcConfig)>,
     rpc_fn_count: usize,
@@ -3136,6 +3170,7 @@ enum SlotOp {
     GetProp { dst: u16, base: u16, prop: VecProp },
     SetProp { base: u16, src: u16, prop: VecProp },
     SetPropOp { base: u16, rhs: u16, prop: VecProp, op: FastAssignOp },
+    MarkDirty { is_node: bool, idx: u16 },
     Math1 { func: Math1Op, dst: u16, a: u16 },
     Math2 { func: Math2Op, dst: u16, a: u16, b: u16 },
     Math3 { func: Math3Op, dst: u16, a: u16, b: u16, c: u16 },
@@ -3154,8 +3189,6 @@ enum SlotOp {
 struct PropBinding {
     name: String,
     slot: u16,
-    written: bool,
-    default_vec3: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -3240,16 +3273,8 @@ impl SlotCompiler {
         next_slot: &mut u16,
         prescan_done: bool,
         name: &str,
-        written: bool,
-        default_vec3: bool,
     ) -> Option<u16> {
         if let Some(&idx) = map.get(name) {
-            if written {
-                props[idx].written = true;
-            }
-            if default_vec3 {
-                props[idx].default_vec3 = true;
-            }
             return Some(props[idx].slot);
         }
         debug_assert!(!prescan_done, "property slot allocated after prescan");
@@ -3263,8 +3288,6 @@ impl SlotCompiler {
         props.push(PropBinding {
             name: name.to_owned(),
             slot,
-            written,
-            default_vec3,
         });
         Some(slot)
     }
@@ -3355,10 +3378,13 @@ impl SlotCompiler {
                     }
                     AssignTarget::Property { base, prop } => match base.as_ref() {
                         Expr::Identifier(id) if id == "this" || id == "node" => {
-                            let slot = if id == "this" {
-                                self.this_props[*self.this_map.get(prop)?].slot
+                            let is_node = id == "node";
+                            let (prop_idx, slot) = if !is_node {
+                                let idx = *self.this_map.get(prop)?;
+                                (idx, self.this_props[idx].slot)
                             } else {
-                                self.node_props[*self.node_map.get(prop)?].slot
+                                let idx = *self.node_map.get(prop)?;
+                                (idx, self.node_props[idx].slot)
                             };
                             match assign_op {
                                 None => {
@@ -3372,6 +3398,10 @@ impl SlotCompiler {
                                     self.emit_assign_bin(aop, slot, rhs);
                                 }
                             }
+                            self.emit(SlotOp::MarkDirty {
+                                is_node,
+                                idx: u16::try_from(prop_idx).ok()?,
+                            });
                             Some(())
                         }
                         Expr::PropertyAccess { base: inner, prop: inner_prop } => {
@@ -3382,12 +3412,17 @@ impl SlotCompiler {
                                 return None;
                             }
                             let comp = VecProp::parse(prop)?;
-                            let base_slot = self.node_props[*self.node_map.get(inner_prop)?].slot;
+                            let prop_idx = *self.node_map.get(inner_prop)?;
+                            let base_slot = self.node_props[prop_idx].slot;
                             let rhs = self.compile_expr(value, &mut nt)?;
                             match assign_op {
                                 None => self.emit(SlotOp::SetProp { base: base_slot, src: rhs, prop: comp }),
                                 Some(aop) => self.emit(SlotOp::SetPropOp { base: base_slot, rhs, prop: comp, op: aop }),
                             };
+                            self.emit(SlotOp::MarkDirty {
+                                is_node: true,
+                                idx: u16::try_from(prop_idx).ok()?,
+                            });
                             Some(())
                         }
                         _ => None,
@@ -3804,8 +3839,6 @@ fn prescan_stmt(stmt: &Stmt, c: &mut SlotCompiler) -> Option<()> {
                             &mut c.next_slot,
                             c.prescan_done,
                             prop,
-                            true,
-                            false,
                         )?;
                         Some(())
                     }
@@ -3816,8 +3849,6 @@ fn prescan_stmt(stmt: &Stmt, c: &mut SlotCompiler) -> Option<()> {
                             &mut c.next_slot,
                             c.prescan_done,
                             prop,
-                            true,
-                            false,
                         )?;
                         Some(())
                     }
@@ -3835,8 +3866,6 @@ fn prescan_stmt(stmt: &Stmt, c: &mut SlotCompiler) -> Option<()> {
                             &mut c.next_slot,
                             c.prescan_done,
                             inner_prop,
-                            true,
-                            true,
                         )?;
                         Some(())
                     }
@@ -3911,8 +3940,6 @@ fn prescan_expr(expr: &Expr, c: &mut SlotCompiler) -> Option<()> {
                         &mut c.next_slot,
                         c.prescan_done,
                         prop,
-                        false,
-                        false,
                     )?;
                     return Some(());
                 }
@@ -3923,8 +3950,6 @@ fn prescan_expr(expr: &Expr, c: &mut SlotCompiler) -> Option<()> {
                         &mut c.next_slot,
                         c.prescan_done,
                         prop,
-                        false,
-                        false,
                     )?;
                     return Some(());
                 }
@@ -3989,7 +4014,7 @@ fn remap_slot(slot: &mut u16, remap: &[u16]) {
 
 fn remap_slot_op(op: &mut SlotOp, remap: &[u16]) {
     match op {
-        SlotOp::Tick | SlotOp::Jump { .. } => {}
+        SlotOp::Tick | SlotOp::Jump { .. } | SlotOp::MarkDirty { .. } => {}
         SlotOp::Move { dst, src }
         | SlotOp::Neg { dst, src }
         | SlotOp::Not { dst, src }
@@ -4157,6 +4182,8 @@ fn set_slot_prop(target: &mut SlotVal, prop: VecProp, new_val: SlotVal) -> Resul
 fn exec_slot_ops(
     ops: &[SlotOp],
     regs: &mut [SlotVal],
+    this_dirty: &mut [bool],
+    node_dirty: &mut [bool],
     steps: &mut usize,
     max_budget: usize,
 ) -> Result<Option<SlotVal>, JsEvalError> {
@@ -4248,13 +4275,26 @@ fn exec_slot_ops(
                 regs[dst as usize] = get_slot_prop(regs[base as usize], prop)?;
             }
             SlotOp::SetProp { base, src, prop } => {
+                if matches!(regs[base as usize], SlotVal::Nil) {
+                    regs[base as usize] = SlotVal::Vec3([0.0, 0.0, 0.0]);
+                }
                 let v = regs[src as usize];
                 set_slot_prop(&mut regs[base as usize], prop, v)?;
             }
             SlotOp::SetPropOp { base, rhs, prop, op } => {
+                if matches!(regs[base as usize], SlotVal::Nil) {
+                    regs[base as usize] = SlotVal::Vec3([0.0, 0.0, 0.0]);
+                }
                 let old = get_slot_prop(regs[base as usize], prop)?;
                 let next = eval_slot_arith(old, regs[rhs as usize], op)?;
                 set_slot_prop(&mut regs[base as usize], prop, next)?;
+            }
+            SlotOp::MarkDirty { is_node, idx } => {
+                if is_node {
+                    node_dirty[idx as usize] = true;
+                } else {
+                    this_dirty[idx as usize] = true;
+                }
             }
             SlotOp::Math1 { func, dst, a } => {
                 let v = regs[a as usize].to_f64()?;
@@ -4714,5 +4754,67 @@ export class Dyn {
             Some(IrValue::I64(13))
         );
         assert_eq!(runner.instance_state.get("score"), Some(&IrValue::I64(13)));
+    }
+
+    #[test]
+    fn slot_vm_codex_review_regressions() {
+        // 1. Defer missing-vector defaults until nested assignment executes.
+        let ts_vec = r#"
+export class VecDefault {
+    run(node: any): number {
+        if (node.offset == null) {
+            node.offset.x = 1;
+        }
+        return node.offset.x;
+    }
+}
+"#;
+        let mut r_vec = QuickJsComponentRunner::from_source("vec", ts_vec).unwrap();
+        let mut n_vec = make_test_node();
+        assert_eq!(
+            r_vec.call_method("run", &mut n_vec, &[]).unwrap().return_value,
+            Some(IrValue::F64(1.0))
+        );
+
+        // 2. Track executed property writes rather than statically possible writes.
+        let ts_dirty = r#"
+export class DirtyCheck {
+    run(node: any): number {
+        if (false) {
+            node.enabled = true;
+            this.ghost = 9;
+        }
+        return 42;
+    }
+}
+"#;
+        let mut r_dirty = QuickJsComponentRunner::from_source("dirty", ts_dirty).unwrap();
+        let mut n_dirty = make_test_node();
+        assert_eq!(
+            r_dirty.call_method("run", &mut n_dirty, &[]).unwrap().return_value,
+            Some(IrValue::I64(42))
+        );
+        assert!(!n_dirty.properties.contains_key("enabled"));
+        assert!(!r_dirty.instance_state.contains_key("ghost"));
+
+        // 3. Replacing an existing function entry invalidates cached bytecode.
+        let ts_fn = r#"
+export class MutFn {
+    val(): number {
+        return 1;
+    }
+}
+"#;
+        let mut r_fn = QuickJsComponentRunner::from_source("mutfn", ts_fn).unwrap();
+        let mut n_fn = make_test_node();
+        assert_eq!(
+            r_fn.call_method("val", &mut n_fn, &[]).unwrap().return_value,
+            Some(IrValue::I64(1))
+        );
+        r_fn.functions.get_mut("val").unwrap().body = vec![Stmt::Return(Some(Expr::Literal(IrValue::I64(2))))];
+        assert_eq!(
+            r_fn.call_method("val", &mut n_fn, &[]).unwrap().return_value,
+            Some(IrValue::I64(2))
+        );
     }
 }
