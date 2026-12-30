@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Shared Persona library portrait pipeline for Studio and offline captures.
 
 use bevy_math::{Vec2, Vec3};
@@ -6,7 +10,9 @@ use foreplay_eyes::{Eye, EyeAnatomy, EyeSurface, IrisRecipe, Pigment, ScleraReci
 use foreplay_persona::{
     HairStrand, HairVolumeVoxelGrid, PersonaLodTier, RAW_EXPRESSION_COUNT, SkinComplexionParams,
     SkinOpticsVertex,
+    face_curves,
     face_library::{PersonaFaceId, PersonaFaceMesh, mesh_normals},
+    mouth::{MouthMaterial, MouthMesh, MouthRig, mouth_depth},
     skin_microdetail::{SkinPoreMaps, SkinPoreProfile},
 };
 
@@ -20,8 +26,12 @@ use crate::{
 
 const MAP_SIZE: u32 = 1024;
 const EYE_SIZE: u32 = 512;
-const TEETH_WIDTH: u32 = 256;
-const TEETH_HEIGHT: u32 = 64;
+const MOUTH_ENAMEL_W: u32 = 256;
+const MOUTH_ENAMEL_H: u32 = 64;
+const MOUTH_GUM_W: u32 = 128;
+const MOUTH_GUM_H: u32 = 64;
+const MOUTH_TONGUE_SIZE: u32 = 128;
+const MOUTH_CAVITY_SIZE: u32 = 64;
 /// Matches `EYE_LIMBUS_R = 0.49` in `persona_skin_eye_gpu.rs` mapped through `u = 0.5 + 0.5 * n.x`.
 const EYE_LIMBUS_UV: f32 = 0.245;
 /// Matches `pupil_r = mix(0.08, 0.32, 0.22) = 0.1328` scaled to the 12 mm schematic globe.
@@ -106,14 +116,133 @@ struct SkinMaterial {
     eye_albedo: Vec<u8>,
 }
 
-struct TeethMaterial {
+struct MouthMaterialTex {
     albedo: Vec<u8>,
     srmf: Vec<u8>,
+    width: u32,
+    height: u32,
 }
 
-fn teeth_material() -> &'static TeethMaterial {
-    static TEETH: std::sync::OnceLock<TeethMaterial> = std::sync::OnceLock::new();
-    TEETH.get_or_init(teeth_texture)
+struct MouthMaterialSet {
+    enamel: MouthMaterialTex,
+    gum: MouthMaterialTex,
+    tongue: MouthMaterialTex,
+    cavity: MouthMaterialTex,
+}
+
+impl MouthMaterialSet {
+    fn for_material(&self, mat: MouthMaterial) -> &MouthMaterialTex {
+        match mat {
+            MouthMaterial::Enamel => &self.enamel,
+            MouthMaterial::Gum => &self.gum,
+            MouthMaterial::Tongue => &self.tongue,
+            MouthMaterial::Cavity => &self.cavity,
+        }
+    }
+}
+
+fn mouth_materials() -> &'static MouthMaterialSet {
+    static MOUTH_MATS: std::sync::OnceLock<MouthMaterialSet> = std::sync::OnceLock::new();
+    MOUTH_MATS.get_or_init(build_mouth_materials)
+}
+
+struct AnatomicalMouthCache {
+    mean_cm: Vec<Vec3>,
+    rigs: [std::sync::OnceLock<MouthRig>; 3],
+}
+
+fn anatomical_mouth_cache() -> &'static AnatomicalMouthCache {
+    static CACHE: std::sync::OnceLock<AnatomicalMouthCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let mean_cm = PersonaFaceMesh::rest_positions()
+            .iter()
+            .map(|p| *p * 100.0)
+            .collect();
+        AnatomicalMouthCache {
+            mean_cm,
+            rigs: [const { std::sync::OnceLock::new() }; 3],
+        }
+    })
+}
+
+fn pose_anatomical_mouth(
+    identity: PersonaFaceId,
+    face: &PersonaFaceMesh,
+    weights: &[f32; RAW_EXPRESSION_COUNT],
+) -> MouthMesh {
+    let cache = anatomical_mouth_cache();
+    let rig = cache.rigs[identity as usize].get_or_init(|| {
+        let neutral = [0.0; RAW_EXPRESSION_COUNT];
+        let calm = PersonaFaceMesh::evaluate(identity, &neutral);
+        MouthRig::new(&cache.mean_cm).seated(&cache.mean_cm, &calm.positions)
+    });
+    let muscles = face_curves::muscles(|name| {
+        FacsControl::from_name(name)
+            .and_then(|c| weights.get(c.index()).copied())
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0)
+    });
+    rig.pose_tongue(&cache.mean_cm, &face.positions, &muscles)
+}
+
+/// Expression-driven dynamic micro-wrinkle strain channels derived from FACS weights.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ExpressionStrain {
+    /// Horizontal forehead furrows driven by brow elevation and wide eyes.
+    brow_up: f32,
+    /// Vertical glabellar "11" creases driven by brow depression / corrugator.
+    frown: f32,
+    /// Lateral canthal crow's-feet driven by eye/cheek squint and smiling.
+    crows_feet: f32,
+    /// Nasolabial fold deepening driven by smile, cheek raise, sneer, and lip lift.
+    nasolabial: f32,
+}
+
+impl ExpressionStrain {
+    fn from_weights(weights: &[f32; RAW_EXPRESSION_COUNT]) -> Self {
+        let w = |control: FacsControl| -> f32 {
+            let v = weights[control.index()];
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        let brow_outer = 0.5 * (w(FacsControl::BrowOuterUpLeft) + w(FacsControl::BrowOuterUpRight));
+        let eye_wide = 0.5 * (w(FacsControl::EyeWideLeft) + w(FacsControl::EyeWideRight));
+        let brow_down = 0.5 * (w(FacsControl::BrowDownLeft) + w(FacsControl::BrowDownRight));
+        let sneer = 0.5 * (w(FacsControl::NoseSneerLeft) + w(FacsControl::NoseSneerRight));
+        let eye_squint = 0.5 * (w(FacsControl::EyeSquintLeft) + w(FacsControl::EyeSquintRight));
+        let cheek_squint =
+            0.5 * (w(FacsControl::CheekSquintLeft) + w(FacsControl::CheekSquintRight));
+        let smile = 0.5 * (w(FacsControl::MouthSmileLeft) + w(FacsControl::MouthSmileRight));
+        let upper_up =
+            0.5 * (w(FacsControl::MouthUpperUpLeft) + w(FacsControl::MouthUpperUpRight));
+        Self {
+            brow_up: w(FacsControl::BrowInnerUp)
+                .max(brow_outer)
+                .max(0.35 * eye_wide)
+                .clamp(0.0, 1.0),
+            frown: brow_down.max(0.45 * sneer).clamp(0.0, 1.0),
+            crows_feet: eye_squint
+                .max(0.80 * cheek_squint)
+                .max(0.60 * smile)
+                .clamp(0.0, 1.0),
+            nasolabial: smile
+                .max(0.85 * cheek_squint)
+                .max(0.75 * sneer)
+                .max(0.55 * upper_up)
+                .clamp(0.0, 1.0),
+        }
+    }
+
+    fn is_neutral(self) -> bool {
+        self.brow_up < 0.005
+            && self.frown < 0.005
+            && self.crows_feet < 0.005
+            && self.nasolabial < 0.005
+    }
 }
 
 fn library_material(identity: PersonaFaceId, look: &PortraitLook) -> &'static SkinMaterial {
@@ -175,15 +304,43 @@ pub fn render_library_face_with_lookdev(
     let face = PersonaFaceMesh::evaluate(identity, weights);
     let look = PortraitLook::new(identity);
     let material = library_material(identity, &look);
+    let strain = ExpressionStrain::from_weights(weights);
+    let dynamic_skin = if strain.is_neutral() {
+        None
+    } else {
+        Some(apply_expression_wrinkles(
+            &material.albedo,
+            &material.pores.normal_rgba,
+            &material.pores.srmf_rgba,
+            strain,
+            look.seed,
+        ))
+    };
+    let (face_albedo, face_normal, face_srmf) = match &dynamic_skin {
+        Some((albedo, normal, srmf)) => (albedo.as_slice(), normal.as_slice(), srmf.as_slice()),
+        None => (
+            material.albedo.as_slice(),
+            material.pores.normal_rgba.as_slice(),
+            material.pores.srmf_rgba.as_slice(),
+        ),
+    };
+    let face_indices = if weights[FacsControl::JawOpen.index()].max(0.0) > 0.01
+        || weights[FacsControl::MouthSmileLeft.index()].max(0.0) > 0.05
+        || weights[FacsControl::MouthSmileRight.index()].max(0.0) > 0.05
+    {
+        face_indices_open_mouth(face.indices)
+    } else {
+        face.indices
+    };
     let face_submesh = PersonaCharacterSubmesh {
         mesh: PersonaMeshInput {
             positions: &face.positions,
             normals: &face.normals,
             uvs: face.uvs,
-            indices: face.indices,
-            albedo_rgba: Some((&material.albedo, MAP_SIZE, MAP_SIZE)),
-            normal_rgba: Some((&material.pores.normal_rgba, MAP_SIZE, MAP_SIZE)),
-            srmf_rgba: Some((&material.pores.srmf_rgba, MAP_SIZE, MAP_SIZE)),
+            indices: face_indices,
+            albedo_rgba: Some((face_albedo, MAP_SIZE, MAP_SIZE)),
+            normal_rgba: Some((face_normal, MAP_SIZE, MAP_SIZE)),
+            srmf_rgba: Some((face_srmf, MAP_SIZE, MAP_SIZE)),
             authored_skin: Some(PersonaAuthoredSkinChannels {
                 metallic_rgba: None,
                 fuzz_rgba: Some((&material.fuzz, MAP_SIZE, MAP_SIZE)),
@@ -207,15 +364,19 @@ pub fn render_library_face_with_lookdev(
         eye.is_eye = true;
         submeshes.push(eye);
     }
-    let teeth = dental_arch(
-        &face.positions,
-        weights[FacsControl::JawOpen.index()].clamp(0.0, 1.0),
-    );
-    let teeth_tex = teeth_material();
-    submeshes.push(teeth.submesh(
-        Some((&teeth_tex.albedo, TEETH_WIDTH, TEETH_HEIGHT)),
-        Some((&teeth_tex.srmf, TEETH_WIDTH, TEETH_HEIGHT)),
-    ));
+    let mouth_mesh = pose_anatomical_mouth(identity, &face, weights);
+    let mouth_parts = split_mouth_surfaces(&mouth_mesh);
+    let mouth_mats = mouth_materials();
+    for (mat, surface) in &mouth_parts {
+        if surface.indices.is_empty() {
+            continue;
+        }
+        let tex = mouth_mats.for_material(*mat);
+        submeshes.push(surface.submesh(
+            Some((&tex.albedo, tex.width, tex.height)),
+            Some((&tex.srmf, tex.width, tex.height)),
+        ));
+    }
     // The portrait texture already carries each identity's baseline pigment.
     // Preserve the Studio slider's offset from that baseline.
     let mut textured_skin = *complexion;
@@ -305,11 +466,22 @@ pub fn render_library_clay(
     size: u32,
 ) -> Result<Vec<u8>, String> {
     let face = PersonaFaceMesh::evaluate(identity, weights);
-    let jaw = weights[FacsControl::JawOpen.index()].clamp(0.0, 1.0);
-    let teeth = dental_arch(&face.positions, jaw);
+    let mouth_mesh = pose_anatomical_mouth(identity, &face, weights);
+    let mouth_parts = split_mouth_surfaces(&mouth_mesh);
+    let base_indices = if weights[FacsControl::JawOpen.index()].max(0.0) > 0.01
+        || weights[FacsControl::MouthSmileLeft.index()].max(0.0) > 0.05
+        || weights[FacsControl::MouthSmileRight.index()].max(0.0) > 0.05
+    {
+        face_indices_open_mouth(face.indices)
+    } else {
+        face.indices
+    };
     let mut positions = face.positions;
-    let mut indices = face.indices.to_vec();
-    for part in eyes().into_iter().chain(std::iter::once(teeth)) {
+    let mut indices = base_indices.to_vec();
+    for part in eyes()
+        .into_iter()
+        .chain(mouth_parts.into_iter().map(|(_, s)| s))
+    {
         let offset = positions.len() as u32;
         positions.extend(part.vertices);
         indices.extend(part.indices.into_iter().map(|i| i + offset));
@@ -577,64 +749,94 @@ fn eyes() -> [Surface; 2] {
     })
 }
 
-fn dental_arch(positions: &[Vec3], open: f32) -> Surface {
-    static ANCHORS: std::sync::OnceLock<[usize; 16]> = std::sync::OnceLock::new();
-    let anchors = ANCHORS.get_or_init(|| {
+/// Strips the stitched inner-lip seam triangles from `bust.pfb` when the mouth parts.
+///
+/// The closed MHR bust seals the lip seam with ~88 sub-2 mm triangles (`z < 13.65 cm`)
+/// that stretch >1.5x to ~3 cm when `JawOpen` fires, occluding `MouthRig` behind a
+/// vertical curtain of skin. Zero outer-lip triangles are removed.
+fn face_indices_open_mouth(indices: &[u32]) -> &'static [u32] {
+    static OPEN_INDICES: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    OPEN_INDICES.get_or_init(|| {
         let rest = PersonaFaceMesh::rest_positions();
-        std::array::from_fn(|i| {
-            let x = (i as f32 % 8.0 - 3.5) * 0.0051;
-            let y = if i < 8 { 1.5593 } else { 1.5532 };
-            let cost =
-                |p: &Vec3| (p.x - x).powi(2) + (p.y - y).powi(2) + 0.17 * (p.z - 0.144).powi(2);
-            rest.iter()
-                .enumerate()
-                .min_by(|(_, a), (_, b)| cost(a).total_cmp(&cost(b)))
-                .expect("cooked face vertices")
-                .0
-        })
-    });
-    let mut teeth = Surface::default();
-    let opening = smoothstep(0.12, 0.65, open);
-    for (i, &index) in anchors.iter().enumerate() {
-        let anchor = positions[index];
-        let upper = i < 8;
-        let y = if upper {
-            -0.0032
-        } else {
-            0.001 + opening * 0.0047
+        let neutral = [0.0; RAW_EXPRESSION_COUNT];
+        let mut jaw_w = neutral;
+        jaw_w[FacsControl::JawOpen.index()] = 1.0;
+        let base = PersonaFaceMesh::evaluate(PersonaFaceId::Dario, &neutral);
+        let open = PersonaFaceMesh::evaluate(PersonaFaceId::Dario, &jaw_w);
+        let max_edge = |pts: &[Vec3], a: usize, b: usize, c: usize| {
+            pts[a]
+                .distance(pts[b])
+                .max(pts[b].distance(pts[c]))
+                .max(pts[c].distance(pts[a]))
         };
-        let depth = if upper {
-            0.0065 + (1.0 - smoothstep(0.0, 0.15, open)) * 0.004
-        } else {
-            0.011 - opening * 0.006
-        };
-        let mut part = ellipsoid(
-            anchor + Vec3::new(0.0, y, -depth),
-            Vec3::new(0.0030, if upper { 0.0043 } else { 0.0030 }, 0.0024),
-            12,
-            0.57,
-        );
-        // Map each tooth across one column of the 256×64 arch atlas with v=0 at the gumline
-        // and v=1 at the incisal cutting edge so crevice AO and gingiva align per tooth.
-        let col = (i % 8) as f32;
-        for uv in &mut part.uv {
-            let local_u = uv.x.clamp(0.0, 1.0);
-            let local_v = if upper {
-                uv.y.clamp(0.0, 1.0)
-            } else {
-                (1.0 - uv.y).clamp(0.0, 1.0)
-            };
-            *uv = Vec2::new((col + local_u) / 8.0, local_v);
+        let mut out = Vec::with_capacity(indices.len());
+        for tri in indices.chunks_exact(3) {
+            let [a, b, c] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+            let center = (rest[a] + rest[b] + rest[c]) / 3.0;
+            let in_seam =
+                center.x.abs() < 0.036 && (1.540..1.568).contains(&center.y) && center.z < 0.138;
+            let lr = max_edge(&base.positions, a, b, c);
+            let lo = max_edge(&open.positions, a, b, c);
+            if !(in_seam && lo > lr * 1.5 && (lo - lr) > 0.002) {
+                out.extend_from_slice(tri);
+            }
         }
-        let offset = teeth.vertices.len() as u32;
-        teeth.vertices.extend(part.vertices);
-        teeth.normals.extend(part.normals);
-        teeth.uv.extend(part.uv);
-        teeth
-            .indices
-            .extend(part.indices.into_iter().map(|index| index + offset));
+        out
+    })
+}
+
+fn split_mouth_surfaces(mouth: &MouthMesh) -> Vec<(MouthMaterial, Surface)> {
+    const ORDER: [MouthMaterial; 4] = [
+        MouthMaterial::Cavity,
+        MouthMaterial::Gum,
+        MouthMaterial::Tongue,
+        MouthMaterial::Enamel,
+    ];
+    let mut buckets: [Surface; 4] = Default::default();
+    let mut remap: [Vec<u32>; 4] = std::array::from_fn(|_| vec![u32::MAX; mouth.positions.len()]);
+    for (tri, &mat) in mouth.indices.iter().zip(&mouth.material) {
+        let slot = match mat {
+            MouthMaterial::Cavity => 0,
+            MouthMaterial::Gum => 1,
+            MouthMaterial::Tongue => 2,
+            MouthMaterial::Enamel => 3,
+        };
+        let surface = &mut buckets[slot];
+        let map = &mut remap[slot];
+        for &src_idx in tri {
+            let src = src_idx as usize;
+            let dst = if map[src] == u32::MAX {
+                let id = surface.vertices.len() as u32;
+                let rest = mouth.rest_cm[src];
+                let depth = mouth_depth(rest);
+                let uv = match mat {
+                    MouthMaterial::Enamel => Vec2::new(depth, mouth.edge[src].clamp(0.0, 1.0)),
+                    MouthMaterial::Gum => {
+                        Vec2::new(depth, ((rest.y - 154.6) / 2.2).clamp(0.0, 1.0))
+                    }
+                    MouthMaterial::Tongue => {
+                        Vec2::new(((rest.x / 2.1) * 0.5 + 0.5).clamp(0.0, 1.0), depth)
+                    }
+                    MouthMaterial::Cavity => {
+                        Vec2::new(depth, ((rest.y - 153.7) / 3.8).clamp(0.0, 1.0))
+                    }
+                };
+                surface.vertices.push(mouth.positions[src]);
+                surface.normals.push(mouth.normals[src]);
+                surface.uv.push(uv);
+                map[src] = id;
+                id
+            } else {
+                map[src]
+            };
+            surface.indices.push(dst);
+        }
     }
-    teeth
+    ORDER
+        .into_iter()
+        .zip(buckets)
+        .filter(|(_, surface)| !surface.indices.is_empty())
+        .collect()
 }
 
 fn ellipsoid(center: Vec3, radii: Vec3, steps: u32, power: f32) -> Surface {
@@ -719,62 +921,330 @@ fn eye_texture(identity: PersonaFaceId, seed: u32) -> Vec<u8> {
     eye.bake(&layout, EYE_SIZE, 1.0).albedo
 }
 
-fn teeth_texture() -> TeethMaterial {
-    let mut albedo = Vec::with_capacity((TEETH_WIDTH * TEETH_HEIGHT * 4) as usize);
-    let mut srmf = Vec::with_capacity((TEETH_WIDTH * TEETH_HEIGHT * 4) as usize);
-    for j in 0..TEETH_HEIGHT {
-        let v = (j as f32 + 0.5) / TEETH_HEIGHT as f32;
-        for i in 0..TEETH_WIDTH {
-            let u = (i as f32 + 0.5) / TEETH_WIDTH as f32;
-            let arch_u = u * 8.0;
-            let tooth_idx = arch_u.floor().clamp(0.0, 7.0);
-            let tooth_u = arch_u.fract();
-            // Lateral arch darkening (central incisors brighter, premolars recessed).
-            let arch_shade = 1.0 - 0.14 * ((tooth_idx - 3.5).abs() / 3.5).powf(1.6);
-            // Inter-tooth embrasure crevice AO at the mesial/distal borders.
-            let edge_dist = tooth_u.min(1.0 - tooth_u);
-            let crevice_ao = smoothstep(0.0, 0.18, edge_dist);
-            let gum_scallop = 0.16 + 0.07 * (1.0 - (2.0 * tooth_u - 1.0).powi(2));
-            let is_gum = 1.0 - smoothstep(gum_scallop - 0.035, gum_scallop + 0.04, v);
-            let cervical = 1.0 - smoothstep(gum_scallop, gum_scallop + 0.24, v);
-            let incisal = smoothstep(0.76, 1.0, v);
-            let perikymata = (noise(tooth_u * 14.0 + tooth_idx * 5.0, v * 28.0, 913) - 0.5) * 6.0;
-            let gum_capillary = noise(u * 42.0, v * 16.0, 977);
-            // Base enamel ivory warming at the cervix and subtly cooling/translucent at the edge.
-            let mut r = 216.0 - 10.0 * cervical - 16.0 * incisal + perikymata;
-            let mut g = 205.0 - 20.0 * cervical - 12.0 * incisal + perikymata * 0.9;
-            let mut b = 183.0 - 30.0 * cervical - 2.0 * incisal + perikymata * 0.8;
-            let enamel_ao = (0.48 + 0.52 * crevice_ao) * arch_shade;
-            r *= enamel_ao;
-            g *= enamel_ao;
-            b *= enamel_ao;
-            // Wet pink gingival gumline blend.
-            let gum_r = (168.0 + 20.0 * gum_capillary) * (0.72 + 0.28 * crevice_ao) * arch_shade;
-            let gum_g = (90.0 + 10.0 * gum_capillary) * (0.68 + 0.32 * crevice_ao) * arch_shade;
-            let gum_b = (92.0 + 8.0 * gum_capillary) * (0.68 + 0.32 * crevice_ao) * arch_shade;
-            r = r + (gum_r - r) * is_gum;
-            g = g + (gum_g - g) * is_gum;
-            b = b + (gum_b - b) * is_gum;
-            albedo.extend([
+fn build_mouth_materials() -> MouthMaterialSet {
+    // Enamel: u = mouth_depth (0 front incisors -> 1 back molars), v = edge (0 incisal -> 1 gumline).
+    let mut enamel_albedo = Vec::with_capacity((MOUTH_ENAMEL_W * MOUTH_ENAMEL_H * 4) as usize);
+    let mut enamel_srmf = Vec::with_capacity((MOUTH_ENAMEL_W * MOUTH_ENAMEL_H * 4) as usize);
+    for j in 0..MOUTH_ENAMEL_H {
+        let edge = (j as f32 + 0.5) / MOUTH_ENAMEL_H as f32;
+        let incisal = 1.0 - smoothstep(0.02, 0.14, edge);
+        let cervical = smoothstep(0.70, 1.0, edge);
+        let gum_ao = 1.0 - 0.16 * smoothstep(0.84, 1.0, edge);
+        for i in 0..MOUTH_ENAMEL_W {
+            let depth = (i as f32 + 0.5) / MOUTH_ENAMEL_W as f32;
+            let reach = 1.0 - 0.86 * depth;
+            let perikymata = (noise(depth * 26.0, edge * 36.0, 913) - 0.5) * 7.0;
+            // Warm ivory body, cooler translucent incisal edge, yellower dentine cervix.
+            let mut r = 218.0 + (200.0 - 218.0) * cervical + (154.0 - 218.0) * incisal + perikymata;
+            let mut g =
+                207.0 + (179.0 - 207.0) * cervical + (160.0 - 207.0) * incisal + perikymata * 0.9;
+            let mut b =
+                184.0 + (142.0 - 184.0) * cervical + (170.0 - 184.0) * incisal + perikymata * 0.8;
+            let shade = reach * gum_ao;
+            r *= shade;
+            g *= shade;
+            b *= shade;
+            enamel_albedo.extend([
                 r.clamp(0.0, 255.0).round() as u8,
                 g.clamp(0.0, 255.0).round() as u8,
                 b.clamp(0.0, 255.0).round() as u8,
                 255,
             ]);
-            // Glossy wet saliva film over enamel and slightly softer wet gingiva with crevice AO.
-            let spec = (176.0 - 22.0 * is_gum) * (0.65 + 0.35 * crevice_ao);
-            let rough = 42.0 + 36.0 * is_gum + 28.0 * (1.0 - crevice_ao);
-            let ao = (0.42 + 0.58 * crevice_ao) * (1.0 - 0.14 * is_gum) * 255.0;
-            let flush = 28.0 + 160.0 * is_gum;
-            srmf.extend([
+            let spec = (206.0 - 28.0 * cervical) * (1.0 - 0.72 * depth);
+            let rough = 36.0 + 18.0 * cervical + 24.0 * depth;
+            let ao = (0.98 * gum_ao * (1.0 - 0.55 * depth)) * 255.0;
+            enamel_srmf.extend([
                 spec.clamp(0.0, 255.0).round() as u8,
                 rough.clamp(0.0, 255.0).round() as u8,
                 ao.clamp(0.0, 255.0).round() as u8,
-                flush.clamp(0.0, 255.0).round() as u8,
+                22,
             ]);
         }
     }
-    TeethMaterial { albedo, srmf }
+
+    // Wet pink gingiva: u = mouth_depth, v = vertical gum-band variation.
+    let mut gum_albedo = Vec::with_capacity((MOUTH_GUM_W * MOUTH_GUM_H * 4) as usize);
+    let mut gum_srmf = Vec::with_capacity((MOUTH_GUM_W * MOUTH_GUM_H * 4) as usize);
+    for j in 0..MOUTH_GUM_H {
+        let v = (j as f32 + 0.5) / MOUTH_GUM_H as f32;
+        for i in 0..MOUTH_GUM_W {
+            let depth = (i as f32 + 0.5) / MOUTH_GUM_W as f32;
+            let capillary = noise(depth * 24.0, v * 18.0, 977);
+            let reach = 1.0 - 0.82 * depth;
+            let r = (174.0 + 20.0 * capillary) * reach;
+            let g = (84.0 + 10.0 * capillary) * reach * (1.0 - 0.20 * depth);
+            let b = (86.0 + 8.0 * capillary) * reach * (1.0 - 0.16 * depth);
+            gum_albedo.extend([
+                r.clamp(0.0, 255.0).round() as u8,
+                g.clamp(0.0, 255.0).round() as u8,
+                b.clamp(0.0, 255.0).round() as u8,
+                255,
+            ]);
+            let spec = 178.0 * (1.0 - 0.72 * depth);
+            let rough = 68.0 + 28.0 * depth;
+            let ao = (0.90 * (1.0 - 0.58 * depth)) * 255.0;
+            gum_srmf.extend([
+                spec.clamp(0.0, 255.0).round() as u8,
+                rough.clamp(0.0, 255.0).round() as u8,
+                ao.clamp(0.0, 255.0).round() as u8,
+                195,
+            ]);
+        }
+    }
+
+    // Tongue: u = lateral (0.5 midline sulcus), v = mouth_depth (0 tip -> 1 root).
+    let mut tongue_albedo = Vec::with_capacity((MOUTH_TONGUE_SIZE * MOUTH_TONGUE_SIZE * 4) as usize);
+    let mut tongue_srmf = Vec::with_capacity((MOUTH_TONGUE_SIZE * MOUTH_TONGUE_SIZE * 4) as usize);
+    for j in 0..MOUTH_TONGUE_SIZE {
+        let depth = (j as f32 + 0.5) / MOUTH_TONGUE_SIZE as f32;
+        let reach = 1.0 - 0.74 * depth;
+        let tip_glow = 1.0 - smoothstep(0.0, 0.35, depth);
+        for i in 0..MOUTH_TONGUE_SIZE {
+            let u = (i as f32 + 0.5) / MOUTH_TONGUE_SIZE as f32;
+            let sulcus = (-(u - 0.5).powi(2) / 0.0065).exp() * (1.0 - 0.5 * tip_glow);
+            let papillae = noise(u * 48.0, depth * 56.0, 0x70e9) * 0.65
+                + noise(u * 96.0, depth * 112.0, 0x70ea) * 0.35;
+            let shade = reach * (1.0 - 0.24 * sulcus);
+            let r = (168.0 + 18.0 * tip_glow + 22.0 * (papillae - 0.5)) * shade;
+            let g = (82.0 + 12.0 * tip_glow + 12.0 * (papillae - 0.5)) * shade;
+            let b = (84.0 + 10.0 * tip_glow + 12.0 * (papillae - 0.5)) * shade;
+            tongue_albedo.extend([
+                r.clamp(0.0, 255.0).round() as u8,
+                g.clamp(0.0, 255.0).round() as u8,
+                b.clamp(0.0, 255.0).round() as u8,
+                255,
+            ]);
+            let spec = (122.0 - 30.0 * sulcus) * (1.0 - 0.65 * depth);
+            let rough = 104.0 + 26.0 * (1.0 - papillae) + 28.0 * sulcus;
+            let ao = ((0.92 - 0.26 * sulcus) * (1.0 - 0.45 * depth)) * 255.0;
+            tongue_srmf.extend([
+                spec.clamp(0.0, 255.0).round() as u8,
+                rough.clamp(0.0, 255.0).round() as u8,
+                ao.clamp(0.0, 255.0).round() as u8,
+                210,
+            ]);
+        }
+    }
+
+    // Oral cavity: deep dark warm crimson walls receding near-black into the throat.
+    let mut cavity_albedo = Vec::with_capacity((MOUTH_CAVITY_SIZE * MOUTH_CAVITY_SIZE * 4) as usize);
+    let mut cavity_srmf = Vec::with_capacity((MOUTH_CAVITY_SIZE * MOUTH_CAVITY_SIZE * 4) as usize);
+    for j in 0..MOUTH_CAVITY_SIZE {
+        let v = (j as f32 + 0.5) / MOUTH_CAVITY_SIZE as f32;
+        let palate_lift = 0.80 + 0.28 * v;
+        for i in 0..MOUTH_CAVITY_SIZE {
+            let depth = (i as f32 + 0.5) / MOUTH_CAVITY_SIZE as f32;
+            let reach = 1.0 - 0.88 * depth;
+            let r = 64.0 * reach * palate_lift;
+            let g = 14.0 * reach * palate_lift;
+            let b = 15.0 * reach * palate_lift;
+            cavity_albedo.extend([
+                r.clamp(0.0, 255.0).round() as u8,
+                g.clamp(0.0, 255.0).round() as u8,
+                b.clamp(0.0, 255.0).round() as u8,
+                255,
+            ]);
+            let spec = 62.0 * (1.0 - 0.78 * depth);
+            let rough = 128.0 + 40.0 * depth;
+            let ao = (0.62 * (1.0 - 0.72 * depth)) * 255.0;
+            cavity_srmf.extend([
+                spec.clamp(0.0, 255.0).round() as u8,
+                rough.clamp(0.0, 255.0).round() as u8,
+                ao.clamp(0.0, 255.0).round() as u8,
+                180,
+            ]);
+        }
+    }
+
+    MouthMaterialSet {
+        enamel: MouthMaterialTex {
+            albedo: enamel_albedo,
+            srmf: enamel_srmf,
+            width: MOUTH_ENAMEL_W,
+            height: MOUTH_ENAMEL_H,
+        },
+        gum: MouthMaterialTex {
+            albedo: gum_albedo,
+            srmf: gum_srmf,
+            width: MOUTH_GUM_W,
+            height: MOUTH_GUM_H,
+        },
+        tongue: MouthMaterialTex {
+            albedo: tongue_albedo,
+            srmf: tongue_srmf,
+            width: MOUTH_TONGUE_SIZE,
+            height: MOUTH_TONGUE_SIZE,
+        },
+        cavity: MouthMaterialTex {
+            albedo: cavity_albedo,
+            srmf: cavity_srmf,
+            width: MOUTH_CAVITY_SIZE,
+            height: MOUTH_CAVITY_SIZE,
+        },
+    }
+}
+
+/// Evaluates dynamic expression wrinkle relief height (mm, negative in furrows)
+/// and furrow darkening mask (`0..1`) at frontal face coordinate `(x, y)` in metres.
+fn expression_wrinkle_sample(x: f32, y: f32, strain: ExpressionStrain, seed: u32) -> (f32, f32) {
+    let ax = x.abs();
+    let mut h = 0.0_f32;
+    let mut groove_mask = 0.0_f32;
+
+    // 1. Horizontal forehead furrows driven by brow raise.
+    if strain.brow_up > 0.005 && (1.642..=1.682).contains(&y) && ax < 0.056 {
+        let env_y = smoothstep(1.642, 1.650, y) * (1.0 - smoothstep(1.673, 1.682, y));
+        let env_x = 1.0 - smoothstep(0.036, 0.056, ax);
+        let warp = (noise(x * 42.0, y * 18.0, seed ^ 0x31) - 0.5) * 0.0028;
+        let arch = 0.0026 * (ax / 0.045).powi(2);
+        let phase = (y + arch + warp - 1.650) / 0.0085;
+        let crest = 1.0 - (2.0 * (phase - phase.round())).abs();
+        let line = smoothstep(0.70 - 0.14 * strain.brow_up, 1.0, crest);
+        let broken = 0.55 + 0.45 * smoothstep(0.25, 0.72, noise(x * 85.0, phase.round() * 3.1, seed ^ 0x32));
+        let g = line * broken * env_y * env_x * strain.brow_up;
+        h -= 0.42 * g;
+        groove_mask = groove_mask.max(g);
+    }
+
+    // 2. Vertical glabellar "11" frown lines between the brows.
+    if strain.frown > 0.005 && (1.630..=1.657).contains(&y) && ax < 0.018 {
+        let env_y = smoothstep(1.630, 1.638, y) * (1.0 - smoothstep(1.649, 1.657, y));
+        let warp = (noise(x * 20.0, y * 85.0, seed ^ 0x35) - 0.5) * 0.0009;
+        let lx = ax + warp;
+        let inner = (-(lx - 0.0048).powi(2) / 0.0017_f32.powi(2)).exp();
+        let outer = 0.65 * (-(lx - 0.0096).powi(2) / 0.0015_f32.powi(2)).exp();
+        let g = (inner + outer).min(1.0) * env_y * strain.frown;
+        let mound = (-(lx - 0.0072).powi(2) / 0.0018_f32.powi(2)).exp() * env_y * strain.frown;
+        h += 0.14 * mound - 0.48 * g;
+        groove_mask = groove_mask.max(g);
+    }
+
+    // 3. Crow's-feet radiating from the outer eye corners (±0.045, 1.621).
+    if strain.crows_feet > 0.005 && (1.602..=1.640).contains(&y) && (0.041..=0.072).contains(&ax) {
+        let dx = ax - 0.0455;
+        let dy = y - 1.6210;
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dx > -0.002 && (0.002..=0.025).contains(&dist) {
+            let ang = dy.atan2(dx.max(0.0005));
+            let fan_env = 1.0 - smoothstep(0.55, 0.92, ang.abs());
+            let rad_env = smoothstep(0.002, 0.006, dist) * (1.0 - smoothstep(0.015, 0.025, dist));
+            let warp = (noise(ax * 140.0, y * 140.0, seed ^ 0x41) - 0.5) * 0.25;
+            let phase = (ang + warp) / 0.22;
+            let line = smoothstep(0.68 - 0.12 * strain.crows_feet, 1.0, 1.0 - (2.0 * (phase - phase.round())).abs());
+            let g = line * fan_env * rad_env * strain.crows_feet;
+            h -= 0.36 * g;
+            groove_mask = groove_mask.max(g);
+        }
+    }
+
+    // 4. Nasolabial crease deepening from nose wings to mouth corners with raised cheek mound.
+    if strain.nasolabial > 0.005 && (1.538..=1.596).contains(&y) && (0.014..=0.042).contains(&ax) {
+        let u = ((1.592 - y) / 0.046).clamp(0.0, 1.0);
+        let fold_x = 0.0195 + 0.0095 * u + 0.0032 * u * u;
+        let d = ax - fold_x;
+        let span = smoothstep(1.596, 1.588, y) * smoothstep(1.538, 1.552, y);
+        let groove = (-(d / 0.0017).powi(2)).exp();
+        let mound = (-((d - 0.0038) / 0.0036).powi(2)).exp();
+        let g = groove * span * strain.nasolabial;
+        h += 0.18 * mound * span * strain.nasolabial - 0.50 * g;
+        groove_mask = groove_mask.max(g);
+    }
+
+    (h, groove_mask.clamp(0.0, 1.0))
+}
+
+/// Modulates cloned skin albedo, tangent-space normal, and SRMF maps inside facial
+/// expression ROIs only, leaving neutral portraits untouched and bit-identical.
+fn apply_expression_wrinkles(
+    base_albedo: &[u8],
+    base_normal: &[u8],
+    base_srmf: &[u8],
+    strain: ExpressionStrain,
+    seed: u32,
+) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let mut albedo = base_albedo.to_vec();
+    let mut normal = base_normal.to_vec();
+    let mut srmf = base_srmf.to_vec();
+    let px_x = (1.0 / (MAP_SIZE as f32 * 3.55)).max(1e-6);
+    let px_y = (0.405 / MAP_SIZE as f32).max(1e-6);
+    // Heights are in mm and pixel steps `px_x * 1000.0` are in mm; central difference spans 2 px.
+    let slope_scale = 0.55;
+
+    let roi_for_y = [
+        (1.642_f32, 1.682_f32, 0.056_f32, strain.brow_up > 0.005),
+        (1.630_f32, 1.657_f32, 0.018_f32, strain.frown > 0.005),
+        (1.602_f32, 1.640_f32, 0.072_f32, strain.crows_feet > 0.005),
+        (1.538_f32, 1.596_f32, 0.042_f32, strain.nasolabial > 0.005),
+    ];
+    let y_to_row = |y: f32| -> u32 {
+        (((1.75 - y) / 0.405) * MAP_SIZE as f32)
+            .round()
+            .clamp(1.0, (MAP_SIZE - 2) as f32) as u32
+    };
+    let x_to_col = |x: f32| -> u32 {
+        ((x * 3.55 + 0.5) * MAP_SIZE as f32)
+            .round()
+            .clamp(1.0, (MAP_SIZE - 2) as f32) as u32
+    };
+
+    for (y_min, y_max, x_abs_max, active) in roi_for_y {
+        if !active {
+            continue;
+        }
+        let j0 = y_to_row(y_max);
+        let j1 = y_to_row(y_min);
+        let i0 = x_to_col(-x_abs_max);
+        let i1 = x_to_col(x_abs_max);
+        for j in j0..=j1 {
+            let y = 1.75 - (j as f32 + 0.5) / MAP_SIZE as f32 * 0.405;
+            for i in i0..=i1 {
+                let x = ((i as f32 + 0.5) / MAP_SIZE as f32 - 0.5) / 3.55;
+                let (h0, groove) = expression_wrinkle_sample(x, y, strain, seed);
+                if h0.abs() < 1e-4 && groove < 1e-3 {
+                    continue;
+                }
+                let hx_m = expression_wrinkle_sample(x - px_x, y, strain, seed).0;
+                let hx_p = expression_wrinkle_sample(x + px_x, y, strain, seed).0;
+                let hy_m = expression_wrinkle_sample(x, y - px_y, strain, seed).0;
+                let hy_p = expression_wrinkle_sample(x, y + px_y, strain, seed).0;
+                // Height is negative in furrows; match glTF tangent normal sign of SkinPoreProfile::bake.
+                let gx = (hx_m - hx_p) * slope_scale / (px_x * 1000.0);
+                let gy = (hy_m - hy_p) * slope_scale / (px_y * 1000.0);
+
+                let idx = ((j * MAP_SIZE + i) * 4) as usize;
+                let nx = (f32::from(normal[idx]) / 127.5 - 1.0) + gx;
+                let ny = (f32::from(normal[idx + 1]) / 127.5 - 1.0) + gy;
+                let nz = (f32::from(normal[idx + 2]) / 127.5 - 1.0).max(0.05);
+                let inv_len = (nx * nx + ny * ny + nz * nz).sqrt().recip();
+                normal[idx] = ((nx * inv_len * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+                normal[idx + 1] = ((ny * inv_len * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+                normal[idx + 2] = ((nz * inv_len * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+
+                let ao_mul = 1.0 - 0.30 * groove;
+                srmf[idx] = (f32::from(srmf[idx]) * (1.0 - 0.14 * groove))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                srmf[idx + 1] = (f32::from(srmf[idx + 1]) + 18.0 * groove)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                srmf[idx + 2] = (f32::from(srmf[idx + 2]) * ao_mul)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+
+                // Subtle crevice shading + faint haemoglobin warmth in stressed folds.
+                albedo[idx] = (f32::from(albedo[idx]) * (1.0 - 0.06 * groove))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                albedo[idx + 1] = (f32::from(albedo[idx + 1]) * (1.0 - 0.10 * groove))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                albedo[idx + 2] = (f32::from(albedo[idx + 2]) * (1.0 - 0.11 * groove))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    (albedo, normal, srmf)
 }
 
 fn optics(face: &PersonaFaceMesh) -> Vec<SkinOpticsVertex> {
@@ -980,25 +1450,78 @@ mod tests {
     use foreplay_persona::face_library::PersonaFacePose;
 
     #[test]
-    fn portrait_textures_and_teeth_have_expected_resolutions_and_ranges() {
-        let teeth = teeth_material();
-        assert_eq!(teeth.albedo.len(), (TEETH_WIDTH * TEETH_HEIGHT * 4) as usize);
-        assert_eq!(teeth.srmf.len(), (TEETH_WIDTH * TEETH_HEIGHT * 4) as usize);
-        // Top row (gumline) must be noticeably redder than mid-tooth enamel.
-        let px = |row: u32, col: u32| -> &[u8] {
-            let i = ((row * TEETH_WIDTH + col) * 4) as usize;
-            &teeth.albedo[i..i + 4]
-        };
-        let gum = px(2, 16);
-        let enamel = px(32, 16);
-        assert!(
-            i32::from(gum[0]) - i32::from(gum[1]) > i32::from(enamel[0]) - i32::from(enamel[1]) + 25,
-            "gumline {gum:?} must be pinker than enamel {enamel:?}"
+    fn portrait_textures_and_mouth_materials_have_expected_resolutions_and_ranges() {
+        let mats = mouth_materials();
+        assert_eq!(
+            mats.enamel.albedo.len(),
+            (MOUTH_ENAMEL_W * MOUTH_ENAMEL_H * 4) as usize
         );
-        // Inter-tooth border must carry darker crevice AO than tooth center.
-        let border_ao = teeth.srmf[((32 * TEETH_WIDTH) * 4 + 2) as usize];
-        let center_ao = teeth.srmf[((32 * TEETH_WIDTH + 16) * 4 + 2) as usize];
-        assert!(border_ao < center_ao, "border AO {border_ao} < center AO {center_ao}");
+        assert_eq!(
+            mats.gum.albedo.len(),
+            (MOUTH_GUM_W * MOUTH_GUM_H * 4) as usize
+        );
+        assert_eq!(
+            mats.tongue.albedo.len(),
+            (MOUTH_TONGUE_SIZE * MOUTH_TONGUE_SIZE * 4) as usize
+        );
+        assert_eq!(
+            mats.cavity.albedo.len(),
+            (MOUTH_CAVITY_SIZE * MOUTH_CAVITY_SIZE * 4) as usize
+        );
+        let px = |t: &MouthMaterialTex, x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * t.width + x) * 4) as usize;
+            [
+                t.albedo[i],
+                t.albedo[i + 1],
+                t.albedo[i + 2],
+                t.albedo[i + 3],
+            ]
+        };
+        let front_enamel = px(&mats.enamel, 8, MOUTH_ENAMEL_H / 2);
+        let deep_enamel = px(&mats.enamel, MOUTH_ENAMEL_W - 8, MOUTH_ENAMEL_H / 2);
+        assert!(front_enamel[0] > deep_enamel[0] + 100, "enamel recedes with depth");
+        let gum_front = px(&mats.gum, 8, MOUTH_GUM_H / 2);
+        assert!(
+            i32::from(gum_front[0]) - i32::from(gum_front[1]) > 50,
+            "front gingiva must be wet pink: {gum_front:?}"
+        );
+        let tongue_tip = px(&mats.tongue, 24, 8);
+        assert!(
+            i32::from(tongue_tip[0]) - i32::from(tongue_tip[1]) > 45,
+            "tongue tip must be warm rose-pink: {tongue_tip:?}"
+        );
+        let deep_cavity = px(&mats.cavity, MOUTH_CAVITY_SIZE - 4, MOUTH_CAVITY_SIZE / 2);
+        assert!(deep_cavity[0] < 20 && deep_cavity[1] < 10, "deep cavity must stay dark: {deep_cavity:?}");
+
+        let neutral = PersonaFacePose::Neutral.weights();
+        let jaw_open = PersonaFacePose::JawOpen.weights();
+        let face_neutral = PersonaFaceMesh::evaluate(PersonaFaceId::Ellis, &neutral);
+        let face_open = PersonaFaceMesh::evaluate(PersonaFaceId::Ellis, &jaw_open);
+        let mouth_neutral = pose_anatomical_mouth(PersonaFaceId::Ellis, &face_neutral, &neutral);
+        let mouth_open = pose_anatomical_mouth(PersonaFaceId::Ellis, &face_open, &jaw_open);
+        let parts_open = split_mouth_surfaces(&mouth_open);
+        assert_eq!(parts_open.len(), 4, "must emit Cavity, Gum, Tongue, Enamel");
+        let mean_y = |m: &MouthMesh, target: MouthMaterial| -> f32 {
+            let mut sum = 0.0;
+            let mut count = 0usize;
+            for (tri, &mat) in m.indices.iter().zip(&m.material) {
+                if mat != target {
+                    continue;
+                }
+                for &idx in tri {
+                    let i = idx as usize;
+                    if m.rest_cm[i].y < 155.8 && m.rest_cm[i].z > 11.5 {
+                        sum += m.positions[i].y;
+                        count += 1;
+                    }
+                }
+            }
+            sum / count.max(1) as f32
+        };
+        assert!(
+            mean_y(&mouth_open, MouthMaterial::Enamel) + 0.002 < mean_y(&mouth_neutral, MouthMaterial::Enamel),
+            "lower dental arch must drop when jaw opens"
+        );
 
         let look = PortraitLook::new(PersonaFaceId::Ellis);
         let mat = library_material(PersonaFaceId::Ellis, &look);
@@ -1028,8 +1551,7 @@ mod tests {
             "grown iris stroma must show angular fibre variation ({iris_min}..{iris_max})"
         );
 
-        let face = PersonaFaceMesh::evaluate(PersonaFaceId::Ellis, &PersonaFacePose::Neutral.weights());
-        let strands = groom(&face, &look);
+        let strands = groom(&face_neutral, &look);
         assert!(!strands.is_empty());
         assert_eq!(PortraitLookdevPreset::StudioNeutral.lighting_override(), None);
         for preset in [
@@ -1038,6 +1560,191 @@ mod tests {
             PortraitLookdevPreset::DaylightSoft,
         ] {
             assert!(preset.lighting_override().is_some());
+        }
+    }
+
+    #[test]
+    fn dynamic_expression_wrinkles_stay_neutral_at_rest_and_modulate_under_facs() {
+        let neutral = PersonaFacePose::Neutral.weights();
+        assert!(ExpressionStrain::from_weights(&neutral).is_neutral());
+        let look = PortraitLook::new(PersonaFaceId::Ellis);
+        let mat = library_material(PersonaFaceId::Ellis, &look);
+
+        let mut brow_up = neutral;
+        brow_up[FacsControl::BrowInnerUp.index()] = 0.9;
+        brow_up[FacsControl::BrowOuterUpLeft.index()] = 0.85;
+        brow_up[FacsControl::BrowOuterUpRight.index()] = 0.85;
+        let mut frown = neutral;
+        frown[FacsControl::BrowDownLeft.index()] = 0.95;
+        frown[FacsControl::BrowDownRight.index()] = 0.95;
+        let mut smile = PersonaFacePose::Smile.weights();
+        smile[FacsControl::EyeSquintLeft.index()] = 0.55;
+        smile[FacsControl::EyeSquintRight.index()] = 0.55;
+
+        let roi_contrast = |weights: &[f32; RAW_EXPRESSION_COUNT],
+                            y_min: f32,
+                            y_max: f32,
+                            x_max: f32|
+         -> (usize, i32) {
+            let strain = ExpressionStrain::from_weights(weights);
+            assert!(!strain.is_neutral());
+            let (albedo, normal, srmf) = apply_expression_wrinkles(
+                &mat.albedo,
+                &mat.pores.normal_rgba,
+                &mat.pores.srmf_rgba,
+                strain,
+                look.seed,
+            );
+            let mut changed_norm = 0usize;
+            let mut ao_drop = 0i32;
+            let j0 = (((1.75 - y_max) / 0.405) * MAP_SIZE as f32).floor() as u32;
+            let j1 = (((1.75 - y_min) / 0.405) * MAP_SIZE as f32).ceil() as u32;
+            let i0 = ((-x_max * 3.55 + 0.5) * MAP_SIZE as f32).floor() as u32;
+            let i1 = ((x_max * 3.55 + 0.5) * MAP_SIZE as f32).ceil() as u32;
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let idx = ((j * MAP_SIZE + i) * 4) as usize;
+                    let dn = (i32::from(normal[idx]) - i32::from(mat.pores.normal_rgba[idx])).abs()
+                        + (i32::from(normal[idx + 1]) - i32::from(mat.pores.normal_rgba[idx + 1]))
+                            .abs();
+                    if dn >= 4 {
+                        changed_norm += 1;
+                    }
+                    ao_drop +=
+                        i32::from(mat.pores.srmf_rgba[idx + 2]) - i32::from(srmf[idx + 2]);
+                    assert!(albedo[idx] <= mat.albedo[idx] + 1);
+                }
+            }
+            (changed_norm, ao_drop)
+        };
+
+        let (fh_n, fh_ao) = roi_contrast(&brow_up, 1.645, 1.678, 0.052);
+        let (gl_n, gl_ao) = roi_contrast(&frown, 1.632, 1.655, 0.016);
+        let (cf_n, cf_ao) = roi_contrast(&smile, 1.605, 1.638, 0.070);
+        let (nl_n, nl_ao) = roi_contrast(&smile, 1.542, 1.594, 0.040);
+        assert!(fh_n > 200 && fh_ao > 2000, "forehead furrow contrast {fh_n} / AO {fh_ao}");
+        assert!(gl_n > 100 && gl_ao > 1000, "glabellar frown contrast {gl_n} / AO {gl_ao}");
+        assert!(cf_n > 100 && cf_ao > 1000, "crow's-feet contrast {cf_n} / AO {cf_ao}");
+        assert!(nl_n > 200 && nl_ao > 2000, "nasolabial crease contrast {nl_n} / AO {nl_ao}");
+    }
+
+    #[test]
+    fn open_mouth_renders_distinct_oral_cavity_teeth_and_tongue_pixels() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        if gpu.device().is_none() {
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal device must be available");
+            }
+            return;
+        }
+        let neutral = PersonaFacePose::Neutral.weights();
+        let mut speech_ah = neutral;
+        speech_ah[FacsControl::JawOpen.index()] = 0.85;
+        speech_ah[FacsControl::TongueOut.index()] = 0.25;
+        let id = PersonaFaceId::Ellis;
+        let size = 512u32;
+        let a = render_library_face(&gpu, id, &neutral, &id.complexion(), size, size)
+            .expect("neutral render succeeds");
+        let b = render_library_face(&gpu, id, &speech_ah, &id.complexion(), size, size)
+            .expect("speech ah render succeeds");
+
+        // Compare mouth ROI pixels (centre of bust around stomion).
+        let mut mouth_delta_px = 0usize;
+        let mut bright_enamel_px = 0usize;
+        let mut dark_cavity_px = 0usize;
+        let mut rose_tongue_px = 0usize;
+        for y in (size * 52 / 100)..(size * 68 / 100) {
+            for x in (size * 38 / 100)..(size * 62 / 100) {
+                let i = ((y * size + x) * 4) as usize;
+                let dr = (i32::from(a[i]) - i32::from(b[i])).abs();
+                let dg = (i32::from(a[i + 1]) - i32::from(b[i + 1])).abs();
+                let db = (i32::from(a[i + 2]) - i32::from(b[i + 2])).abs();
+                if dr + dg + db > 30 {
+                    mouth_delta_px += 1;
+                }
+                let (r, g, bl) = (b[i], b[i + 1], b[i + 2]);
+                if r > 150 && g > 140 && bl > 120 && r.abs_diff(g) < 30 {
+                    bright_enamel_px += 1;
+                }
+                if r < 65 && g < 35 && bl < 35 {
+                    dark_cavity_px += 1;
+                }
+                if r > 85 && i32::from(r) - i32::from(g) > 30 && g < 120 {
+                    rose_tongue_px += 1;
+                }
+            }
+        }
+        println!(
+            "mouth ROI open delta={mouth_delta_px} enamel={bright_enamel_px} cavity={dark_cavity_px} tongue={rose_tongue_px}"
+        );
+        assert!(mouth_delta_px > 200, "open mouth must change ROI pixels ({mouth_delta_px})");
+        assert!(
+            bright_enamel_px > 20 || dark_cavity_px > 40,
+            "open mouth must show enamel ({bright_enamel_px}) or dark oral cavity ({dark_cavity_px})"
+        );
+        assert!(rose_tongue_px > 20, "open mouth must show rose tongue/mucosa ({rose_tongue_px})");
+    }
+
+    #[test]
+    fn capture_expression_proofs_when_env_set() {
+        let Some(out_dir) = std::env::var_os("FP_EXPRESSION_PROOF_OUT") else {
+            return;
+        };
+        let out_dir = std::path::PathBuf::from(out_dir);
+        std::fs::create_dir_all(&out_dir).expect("create expression proof dir");
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        assert!(
+            gpu.device().is_some() || !cfg!(target_os = "macos"),
+            "macOS Metal device must be available for expression proofs"
+        );
+        if gpu.device().is_none() {
+            return;
+        }
+        let id = PersonaFaceId::Ellis;
+        let neutral = PersonaFacePose::Neutral.weights();
+
+        let mut big_smile = neutral;
+        big_smile[FacsControl::MouthSmileLeft.index()] = 0.95;
+        big_smile[FacsControl::MouthSmileRight.index()] = 0.92;
+        big_smile[FacsControl::CheekSquintLeft.index()] = 0.65;
+        big_smile[FacsControl::CheekSquintRight.index()] = 0.62;
+        big_smile[FacsControl::EyeSquintLeft.index()] = 0.45;
+        big_smile[FacsControl::EyeSquintRight.index()] = 0.45;
+        big_smile[FacsControl::JawOpen.index()] = 0.35;
+        big_smile[FacsControl::MouthUpperUpLeft.index()] = 0.35;
+        big_smile[FacsControl::MouthUpperUpRight.index()] = 0.35;
+
+        let mut surprise = neutral;
+        surprise[FacsControl::BrowInnerUp.index()] = 0.90;
+        surprise[FacsControl::BrowOuterUpLeft.index()] = 0.85;
+        surprise[FacsControl::BrowOuterUpRight.index()] = 0.85;
+        surprise[FacsControl::EyeWideLeft.index()] = 0.70;
+        surprise[FacsControl::EyeWideRight.index()] = 0.70;
+        surprise[FacsControl::JawOpen.index()] = 0.72;
+
+        let mut speech_ah = neutral;
+        speech_ah[FacsControl::JawOpen.index()] = 0.85;
+        speech_ah[FacsControl::TongueOut.index()] = 0.25;
+        speech_ah[FacsControl::MouthLowerDownLeft.index()] = 0.45;
+        speech_ah[FacsControl::MouthLowerDownRight.index()] = 0.45;
+        speech_ah[FacsControl::BrowDownLeft.index()] = 0.35;
+        speech_ah[FacsControl::BrowDownRight.index()] = 0.35;
+        speech_ah[FacsControl::MouthSmileLeft.index()] = 0.20;
+        speech_ah[FacsControl::MouthSmileRight.index()] = 0.20;
+
+        for (label, weights) in [
+            ("neutral", neutral),
+            ("big_smile", big_smile),
+            ("surprise", surprise),
+            ("speech_ah", speech_ah),
+        ] {
+            let rgba = render_library_face(&gpu, id, &weights, &id.complexion(), 512, 512)
+                .expect("render expression proof succeeds");
+            let img = image::RgbaImage::from_raw(512, 512, rgba)
+                .expect("valid 512x512 RGBA expression proof buffer");
+            let path = out_dir.join(format!("ellis_{label}.png"));
+            img.save(&path).expect("save expression proof PNG");
+            println!("Saved {}", path.display());
         }
     }
 
