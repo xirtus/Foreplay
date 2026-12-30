@@ -835,18 +835,20 @@ pub fn eval_pixsoma_full_c64_cpu(
 pub struct PixSomaFullC64ExternalInputs<'a> {
     /// Pre-tonemap linear HDR `Rgba16Float` view (e.g. `resident.final_hdr_tex.view`).
     pub hdr_view: &'a wgpu::TextureView,
-    /// Scene depth `TextureView` (`R32Float` linear meters or `Depth32Float` NDC `[0, 1]`).
+    /// Scene depth `TextureView` (`R32Float` only — linear view depth in meters or NDC `[0, 1]`
+    /// stored in a float color texture; **not** `Depth32Float`, because `cs_pack_external` binds
+    /// `TextureSampleType::Float { filterable: false }` / `texture_2d<f32>`).
     pub depth_view: &'a wgpu::TextureView,
-    /// Motion-vector `Rgba16Float` view (`.xy` = `current_uv - previous_uv`).
+    /// Motion-vector `Rgba16Float` view (`.xy` = pixel motion, scaled by `0.0625` clamped `[-1, 1]`).
     pub motion_view: &'a wgpu::TextureView,
-    /// Optional normal `Rgba16Float` view (`.xyz` shading normal, `.w` metadata).
+    /// Optional normal `Rgba16Float` view (`.xyz` shading normal, `.w` material flag `[0, 1]`).
     pub normal_view: Option<&'a wgpu::TextureView>,
-    /// Optional albedo/roughness `Rgba16Float` view.
+    /// Optional albedo/roughness `Rgba16Float` view (`.rgb` linear albedo, `.a` roughness `[0, 1]`).
     pub albedo_rough_view: Option<&'a wgpu::TextureView>,
     /// Optional locked UI/text mask view (`R8Unorm` or `Rg8Unorm`: `.r` = text, `.g` = landmark).
     pub locked_ui_mask_view: Option<&'a wgpu::TextureView>,
-    /// `true` when `depth_view` stores standard-Z NDC `[0, 1]` (`Depth32Float`);
-    /// `false` when `depth_view` already stores linear view depth in meters (`R32Float`).
+    /// `true` when the `R32Float` `depth_view` stores standard-Z NDC `[0, 1]`;
+    /// `false` when it stores linear view depth in meters (`<= 0.0` marks sky/miss).
     pub depth_is_ndc_01: bool,
     /// Perspective `(near_m, far_m)` planes for standard-Z NDC `[0, 1]` linearization.
     pub depth_near_far: [f32; 2],
@@ -900,8 +902,13 @@ const _: () = assert!(std::mem::size_of::<PixSomaC64BlockUniforms>() == 48);
 const _: () = assert!(std::mem::size_of::<PixSomaC64StripUniforms>() == 32);
 const _: () = assert!(std::mem::size_of::<PixSomaC64PackExtUniforms>() == 32);
 
-/// Zero-readback GPU surface packer converting external `Rgba16Float` / `R32Float` / `Depth32Float`
-/// / `R8Unorm` views directly into packed `f16` `gbuf`, `raw_hdr`, and `masks` buffers.
+/// Zero-readback GPU surface packer converting external `Rgba16Float` / `R32Float` (float color
+/// only; **not** `Depth32Float`) / `R8Unorm` views directly into packed `f16` `gbuf`, `raw_hdr`,
+/// and `masks` buffers in the exact `wgsl_fused_v2` 16-channel layout matching
+/// `docs/moonshots/pixsoma-dlss5/pixsoma_colab_train.py` (`stem_eval_pixel`):
+/// `[0..3]=log1p(raw_rgb), [3..6]=normal.xyz, [6]=clamp(depth_m*0.01,0,1), [7]=rough,`
+/// `[8..11]=albedo.xyz, [11..13]=clamp(mot_xy*0.0625,-1,1), [13]=log1p(luma),`
+/// `[14]=is_sky, [15]=mat_flag`.
 ///
 /// Cross-platform safety: every `textureLoad` is clamped against `textureDimensions(tex, 0)` and
 /// optional views are gated behind `flags` bits, preventing out-of-bounds reads even if a `1×1`
@@ -1009,29 +1016,31 @@ fn cs_pack_external(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let mot_s = safe_load_2d(motion_tex, gid.x, gid.y);
-    let mx = clamp(c64_clean(mot_s.x, 0.0), -4.0, 4.0);
-    let my = clamp(c64_clean(mot_s.y, 0.0), -4.0, 4.0);
+    let mot_sx = clamp(c64_clean(mot_s.x, 0.0) * 0.0625, -1.0, 1.0);
+    let mot_sy = clamp(c64_clean(mot_s.y, 0.0) * 0.0625, -1.0, 1.0);
 
-    var nrm = vec4<f32>(0.0, 0.0, 1.0, 0.0);
+    var nrm = vec3<f32>(0.0, 0.0, 1.0);
+    var mat_flag = 0.0;
     if ((flags & FLAG_HAS_NORMAL) != 0u) {
         let ns = safe_load_2d(normal_tex, gid.x, gid.y);
-        nrm = vec4<f32>(
+        nrm = vec3<f32>(
             clamp(c64_clean(ns.x, 0.0), -1.0, 1.0),
             clamp(c64_clean(ns.y, 0.0), -1.0, 1.0),
             clamp(c64_clean(ns.z, 1.0), -1.0, 1.0),
-            clamp(c64_clean(ns.w, 0.0), -4.0, 4.0),
         );
+        mat_flag = clamp(c64_clean(ns.w, 0.0), 0.0, 1.0);
     }
 
-    var alb = vec4<f32>(0.0, 0.0, 0.0, 0.5);
+    var alb = vec3<f32>(0.0, 0.0, 0.0);
+    var rough = 0.5;
     if ((flags & FLAG_HAS_ALBEDO) != 0u) {
         let a_s = safe_load_2d(albedo_tex, gid.x, gid.y);
-        alb = vec4<f32>(
+        alb = vec3<f32>(
             clamp(c64_clean(a_s.x, 0.0), 0.0, 4.0),
             clamp(c64_clean(a_s.y, 0.0), 0.0, 4.0),
             clamp(c64_clean(a_s.z, 0.0), 0.0, 4.0),
-            clamp(c64_clean(a_s.w, 0.5), 0.0, 1.0),
         );
+        rough = clamp(c64_clean(a_s.w, 0.5), 0.0, 1.0);
     }
 
     var tm = 0.0;
@@ -1047,21 +1056,25 @@ fn cs_pack_external(@builtin(global_invocation_id) gid: vec3<u32>) {
     let log_r = clamp(log(1.0 + hr), 0.0, 11.0);
     let log_g = clamp(log(1.0 + hg), 0.0, 11.0);
     let log_b = clamp(log(1.0 + hb), 0.0, 11.0);
-    let log_d = clamp(log(1.0 + depth_m), 0.0, 11.0);
+    let depth_scaled = select(0.0, clamp(depth_m * 0.01, 0.0, 1.0), depth_valid > 0.5);
     let log_l = clamp(log(1.0 + max(luma, 0.0)), 0.0, 11.0);
+    let is_sky = select(1.0, 0.0, depth_valid > 0.5);
 
+    // Exact wgsl_fused_v2 16-channel layout matching pixsoma_colab_train.py & stem_eval_pixel:
+    // [0..3]=log1p(rgb), [3..6]=normal.xyz, [6]=depth*0.01, [7]=rough,
+    // [8..11]=albedo.xyz, [11..13]=mot*0.0625, [13]=log1p(luma), [14]=is_sky, [15]=mat_flag.
     let gbase = idx * 2u;
     gbuf_out[gbase] = vec4<u32>(
         c64_pack2(log_r, log_g),
-        c64_pack2(log_b, log_d),
-        c64_pack2(nrm.x, nrm.y),
-        c64_pack2(nrm.z, depth_valid),
+        c64_pack2(log_b, nrm.x),
+        c64_pack2(nrm.y, nrm.z),
+        c64_pack2(depth_scaled, rough),
     );
     gbuf_out[gbase + 1u] = vec4<u32>(
         c64_pack2(alb.x, alb.y),
-        c64_pack2(alb.z, alb.w),
-        c64_pack2(mx, my),
-        c64_pack2(nrm.w, log_l),
+        c64_pack2(alb.z, mot_sx),
+        c64_pack2(mot_sy, log_l),
+        c64_pack2(is_sky, mat_flag),
     );
 }
 "#;
@@ -1506,7 +1519,8 @@ fn cs_dw_pw2_film(@builtin(global_invocation_id) gid: vec3<u32>) {
 ///
 /// Uses exactly `8/8` storage buffers per shader stage (WebGPU baseline cap: `weights`, `feat_a`,
 /// `prev_feat`, `raw_hdr`, `masks`, `next_feat`, `out_hdr`, `out_delta`). `feat_a`, `prev_feat`,
-/// `next_feat`, `raw_hdr`, and `masks` are packed `f16` (`pack2x16float` / `unpack2x16float`).
+/// `next_feat`, `raw_hdr`, and `masks` are packed `f16` via pure-`u32` IEEE-754 binary16 helpers
+/// (strict `Capabilities::empty()`, zero `shader-f16` / `SHADER_FLOAT16_IN_FLOAT32` required).
 /// `out_hdr` and `out_delta` remain full `vec4<f32>` to preserve the public buffer contract.
 pub const WGSL_PIXSOMA_FULL_C64_TEMPORAL_HEAD: &str = r#"
 struct FrameUniforms {
@@ -2009,6 +2023,7 @@ impl PixSomaFullC64GpuRunner {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Texture {
+                // Float color textures only (depth_view must be R32Float, not Depth32Float).
                 sample_type: wgpu::TextureSampleType::Float { filterable: false },
                 view_dimension: wgpu::TextureViewDimension::D2,
                 multisampled: false,
@@ -3056,7 +3071,27 @@ mod tests {
             assert!((gpu_hdr[lp * 4 + ch] - hdr[lp][ch]).abs() < 1e-3);
         }
 
-        // Exercise zero-readback external texture seam with None optional views (verifies no 1x1 dummy OOB).
+        // Exercise zero-readback external texture seam:
+        // (a) Full wgsl_fused_v2 CPU-vs-resident parity using real CT12-B weights if available.
+        let local_artifact = std::env::var_os("FP_PIXSOMA_C64_ARTIFACT")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| {
+                    std::path::PathBuf::from(home).join(
+                        "Projects/_artifacts/foreplay/pixsoma-ct12/full_c64/pixsoma_weights_fp16.bin",
+                    )
+                })
+            });
+        let res_weights = if let Some(ref artifact_path) = local_artifact
+            && artifact_path.exists()
+        {
+            PixSomaFullC64Weights::load_file(artifact_path)
+                .expect("decode CT12-B pixsoma_weights_fp16.bin")
+        } else {
+            weights.clone()
+        };
+        runner.set_weights(queue, &res_weights);
+
         let mk_tex = |label: &str, fmt: wgpu::TextureFormat, bpp: u32, data: &[u8]| {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -3087,25 +3122,149 @@ mod tests {
         };
         let mut hdr_f16 = Vec::with_capacity(pixels * 4);
         let mut mot_f16 = Vec::with_capacity(pixels * 4);
+        let mut nrm_f16 = Vec::with_capacity(pixels * 4);
+        let mut alb_f16 = Vec::with_capacity(pixels * 4);
         let mut depth_f32 = Vec::with_capacity(pixels);
         let mut mask_u8 = vec![0_u8; pixels];
+        let mut gbuf_fused = vec![0.0_f32; pixels * PIXSOMA_C64_GBUFFER_CH];
+        let mut res_hdr_cpu_in = vec![[0.0_f32; 3]; pixels];
+        let mut res_tm = vec![0.0_f32; pixels];
         for p in 0..pixels {
-            hdr_f16.extend_from_slice(&[
-                f32_to_f16(hdr[p][0]),
-                f32_to_f16(hdr[p][1]),
-                f32_to_f16(hdr[p][2]),
-                f32_to_f16(0.75),
-            ]);
-            mot_f16.extend_from_slice(&[f32_to_f16(0.01), f32_to_f16(-0.02), 0, 0]);
-            depth_f32.push(2.5 + (p % 13) as f32 * 0.2);
+            let x = p % w;
+            let y = p / w;
+            // Exact f16-quantized inputs so CPU and GPU see identical texel values.
+            let hr = f16_to_f32(f32_to_f16(hdr[p][0]));
+            let hg = f16_to_f32(f32_to_f16(hdr[p][1]));
+            let hb = f16_to_f32(f32_to_f16(hdr[p][2]));
+            let mx = f16_to_f32(f32_to_f16(((x as f32) - 8.0) * 0.4));
+            let my = f16_to_f32(f32_to_f16(((y % 9) as f32 - 4.0) * 0.5));
+            let nx = f16_to_f32(f32_to_f16(((x * 3) as f32 * 0.1).sin() * 0.6));
+            let ny = f16_to_f32(f32_to_f16(((y * 2) as f32 * 0.08).cos() * 0.5));
+            let nz = f16_to_f32(f32_to_f16((1.0 - nx * nx - ny * ny).max(0.0).sqrt()));
+            let mat_flag = f16_to_f32(f32_to_f16(if (x + y) % 5 == 0 { 1.0 } else { 0.0 }));
+            let ar = f16_to_f32(f32_to_f16(0.2 + (x as f32) * 0.04));
+            let ag = f16_to_f32(f32_to_f16(0.3 + ((y % 11) as f32) * 0.05));
+            let ab = f16_to_f32(f32_to_f16(0.4 + ((p % 7) as f32) * 0.04));
+            let rough = f16_to_f32(f32_to_f16(0.15 + ((x + y) % 10) as f32 * 0.08));
+            // Mix sky pixels (depth <= 0.0) and geometry pixels (depth > 0.0).
+            let d = if y < 3 { -1.0 } else { 2.5 + (p % 13) as f32 * 3.2 };
+            let depth_valid = d > 0.0 && d < PIXSOMA_C64_F16_MAX_FINITE;
+            let depth_scaled = if depth_valid { (d * 0.01).clamp(0.0, 1.0) } else { 0.0 };
+            let is_sky = if depth_valid { 0.0 } else { 1.0 };
+            let luma = (0.2126 * hr + 0.7152 * hg + 0.0722 * hb).max(0.0);
+
+            hdr_f16.extend_from_slice(&[f32_to_f16(hr), f32_to_f16(hg), f32_to_f16(hb), f32_to_f16(0.75)]);
+            mot_f16.extend_from_slice(&[f32_to_f16(mx), f32_to_f16(my), 0, 0]);
+            nrm_f16.extend_from_slice(&[f32_to_f16(nx), f32_to_f16(ny), f32_to_f16(nz), f32_to_f16(mat_flag)]);
+            alb_f16.extend_from_slice(&[f32_to_f16(ar), f32_to_f16(ag), f32_to_f16(ab), f32_to_f16(rough)]);
+            depth_f32.push(d);
+            res_hdr_cpu_in[p] = [hr, hg, hb];
+
+            let gb = p * PIXSOMA_C64_GBUFFER_CH;
+            gbuf_fused[gb] = (1.0 + hr).ln().clamp(0.0, 11.0);
+            gbuf_fused[gb + 1] = (1.0 + hg).ln().clamp(0.0, 11.0);
+            gbuf_fused[gb + 2] = (1.0 + hb).ln().clamp(0.0, 11.0);
+            gbuf_fused[gb + 3] = nx;
+            gbuf_fused[gb + 4] = ny;
+            gbuf_fused[gb + 5] = nz;
+            gbuf_fused[gb + 6] = depth_scaled;
+            gbuf_fused[gb + 7] = rough;
+            gbuf_fused[gb + 8] = ar;
+            gbuf_fused[gb + 9] = ag;
+            gbuf_fused[gb + 10] = ab;
+            gbuf_fused[gb + 11] = (mx * 0.0625).clamp(-1.0, 1.0);
+            gbuf_fused[gb + 12] = (my * 0.0625).clamp(-1.0, 1.0);
+            gbuf_fused[gb + 13] = (1.0 + luma).ln().clamp(0.0, 11.0);
+            gbuf_fused[gb + 14] = is_sky;
+            gbuf_fused[gb + 15] = mat_flag;
         }
-        mask_u8[128 * w + 4] = 255;
+        mask_u8[lp] = 255;
+        res_tm[lp] = 1.0;
 
         let hdr_view = mk_tex("ext_hdr", wgpu::TextureFormat::Rgba16Float, 8, bytemuck::cast_slice(&hdr_f16));
         let depth_view = mk_tex("ext_depth", wgpu::TextureFormat::R32Float, 4, bytemuck::cast_slice(&depth_f32));
         let motion_view = mk_tex("ext_motion", wgpu::TextureFormat::Rgba16Float, 8, bytemuck::cast_slice(&mot_f16));
+        let normal_view = mk_tex("ext_normal", wgpu::TextureFormat::Rgba16Float, 8, bytemuck::cast_slice(&nrm_f16));
+        let albedo_view = mk_tex("ext_albedo", wgpu::TextureFormat::Rgba16Float, 8, bytemuck::cast_slice(&alb_f16));
         let mask_view = mk_tex("ext_mask", wgpu::TextureFormat::R8Unorm, 1, &mask_u8);
 
+        let zero_prev = vec![0.0_f32; pixels * PIXSOMA_C64_TEMPORAL_CH];
+        let res_cpu = eval_pixsoma_full_c64_cpu(
+            &res_weights,
+            w,
+            h,
+            &gbuf_fused,
+            &res_hdr_cpu_in,
+            &zero_prev,
+            Some(&res_tm),
+            None,
+            1.0,
+        );
+
+        let rb_delta = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pixsoma_c64_res_delta_rb"),
+            size: runner.output_delta_buffer().size(),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        runner.reset_temporal(queue);
+        runner.bind_external_inputs(
+            device,
+            queue,
+            PixSomaFullC64ExternalInputs {
+                hdr_view: &hdr_view,
+                depth_view: &depth_view,
+                motion_view: &motion_view,
+                normal_view: Some(&normal_view),
+                albedo_rough_view: Some(&albedo_view),
+                locked_ui_mask_view: Some(&mask_view),
+                depth_is_ndc_01: false,
+                depth_near_far: [0.1, 1000.0],
+            },
+        );
+        assert!(runner.has_external_inputs());
+        let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        runner.encode_resident(&mut enc2);
+        enc2.copy_buffer_to_buffer(runner.output_hdr_buffer(), 0, &rb_hdr, 0, rb_hdr.size());
+        enc2.copy_buffer_to_buffer(runner.output_delta_buffer(), 0, &rb_delta, 0, rb_delta.size());
+        queue.submit(Some(enc2.finish()));
+        let res_hdr = read_f32(&rb_hdr);
+        let res_delta = read_f32(&rb_delta);
+        let mut non_finite = 0usize;
+        let mut max_cpu_res_hdr_err = 0.0_f32;
+        let mut max_cpu_res_delta_err = 0.0_f32;
+        for p in 0..pixels {
+            for ch in 0..3 {
+                let vh = res_hdr[p * 4 + ch];
+                let vd = res_delta[p * 4 + ch];
+                if !vh.is_finite() || !vd.is_finite() {
+                    non_finite += 1;
+                    continue;
+                }
+                max_cpu_res_hdr_err = max_cpu_res_hdr_err.max((vh - res_cpu.pred_hdr[p][ch]).abs());
+                max_cpu_res_delta_err =
+                    max_cpu_res_delta_err.max((vd - res_cpu.delta_log[p][ch]).abs());
+            }
+        }
+        eprintln!(
+            "CPU vs resident wgsl_fused_v2 parity: max_hdr_err={max_cpu_res_hdr_err:.6}, max_delta_err={max_cpu_res_delta_err:.6}"
+        );
+        assert_eq!(non_finite, 0, "encode_resident produced non-finite values");
+        assert!(
+            max_cpu_res_hdr_err < 5e-3,
+            "CPU vs resident HDR mismatch: max_cpu_res_hdr_err={max_cpu_res_hdr_err}"
+        );
+        assert!(
+            max_cpu_res_delta_err < 5e-3,
+            "CPU vs resident delta mismatch: max_cpu_res_delta_err={max_cpu_res_delta_err}"
+        );
+        // Alpha preserved from hdr_view (.w = 0.75) and text-locked pixel preserved.
+        assert!((res_hdr[lp * 4 + 3] - 0.75).abs() < 1e-3);
+        for ch in 0..3 {
+            assert!((res_hdr[lp * 4 + ch] - res_hdr_cpu_in[lp][ch]).abs() < 1e-3);
+        }
+
+        // (b) Optional views None (verifies no 1x1 dummy OOB hazard).
         runner.reset_temporal(queue);
         runner.bind_external_inputs(
             device,
@@ -3116,32 +3275,17 @@ mod tests {
                 motion_view: &motion_view,
                 normal_view: None,
                 albedo_rough_view: None,
-                locked_ui_mask_view: Some(&mask_view),
+                locked_ui_mask_view: None,
                 depth_is_ndc_01: false,
                 depth_near_far: [0.1, 1000.0],
             },
         );
-        assert!(runner.has_external_inputs());
-        let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        runner.encode_resident(&mut enc2);
-        enc2.copy_buffer_to_buffer(runner.output_hdr_buffer(), 0, &rb_hdr, 0, rb_hdr.size());
-        queue.submit(Some(enc2.finish()));
-        let res_hdr = read_f32(&rb_hdr);
-        let mut non_finite = 0usize;
-        for (i, &v) in res_hdr.iter().enumerate() {
-            if !v.is_finite() {
-                non_finite += 1;
-                if non_finite <= 4 {
-                    eprintln!("non-finite resident output at idx={i}: {v}");
-                }
-            }
-        }
-        assert_eq!(non_finite, 0, "encode_resident produced non-finite values");
-        // Alpha preserved from hdr_view (.w = 0.75) and text-locked pixel preserved.
-        assert!((res_hdr[lp * 4 + 3] - 0.75).abs() < 1e-3);
-        for ch in 0..3 {
-            assert!((res_hdr[lp * 4 + ch] - hdr[lp][ch]).abs() < 1e-3);
-        }
+        let mut enc3 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        runner.encode_resident(&mut enc3);
+        enc3.copy_buffer_to_buffer(runner.output_hdr_buffer(), 0, &rb_hdr, 0, rb_hdr.size());
+        queue.submit(Some(enc3.finish()));
+        let res_none = read_f32(&rb_hdr);
+        assert!(res_none.iter().all(|v| v.is_finite()), "None-fallback resident produced non-finite");
         // Detach check.
         runner.clear_external_inputs();
         assert!(!runner.has_external_inputs());
