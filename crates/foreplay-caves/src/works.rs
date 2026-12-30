@@ -121,30 +121,98 @@ pub fn build(
     }
     let mut out: Vec<Vec<Piece>> = vec![Vec::new(); beams.len() + rails.len()];
     let split = beams.len();
-    layers(&mut out, 1, |i, l| {
-        l[0] = SPARE
-            .iter()
-            .map(|k| {
-                let mut p = if i < split {
-                    let mut p = Piece {
-                        part: Part::Timber,
-                        ..Piece::default()
-                    };
-                    for b in &beams[i] {
+    // Flatten `(beam_set, beam, lod)` jobs so all cores share the heaviest timber beams evenly.
+    let mut beam_jobs: Vec<(usize, usize, usize)> = Vec::new();
+    for (set_idx, set) in beams.iter().enumerate() {
+        for beam_idx in 0..set.len() {
+            for lod_idx in 0..SPARE.len() {
+                beam_jobs.push((set_idx, beam_idx, lod_idx));
+            }
+        }
+    }
+    // Schedule finest LODs first (LPT) so tail workers never wait on a single `detail=1.0` beam.
+    beam_jobs.sort_unstable_by_key(|&(si, bi, li)| {
+        let len_bits = beams[si][bi].a.distance_squared(beams[si][bi].b).to_bits();
+        (li, std::cmp::Reverse(len_bits))
+    });
+    let mut built_beams: Vec<Piece> = vec![Piece::default(); beam_jobs.len()];
+    let job_order: Vec<(usize, usize, usize, usize)> = beam_jobs
+        .iter()
+        .enumerate()
+        .map(|(job_idx, &(si, bi, li))| (job_idx, si, bi, li))
+        .collect();
+    let next_job = std::sync::atomic::AtomicUsize::new(0);
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get().min(16));
+    let beam_results: Vec<Vec<(usize, Piece)>> = std::thread::scope(|sc| {
+        let workers: Vec<_> = (0..cores)
+            .map(|_| {
+                let next_job = &next_job;
+                let beams = &beams;
+                let beam_jobs = &beam_jobs;
+                let open = &open;
+                sc.spawn(move || {
+                    let mut mine = Vec::new();
+                    loop {
+                        let idx = next_job.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&(si, bi, li)) = beam_jobs.get(idx) else {
+                            break;
+                        };
+                        let k = SPARE[li];
                         let mut one = Piece::default();
-                        wood(&mut one, b, *k);
-                        if *k < 1.0 {
+                        wood(&mut one, &beams[si][bi], k);
+                        if k < 1.0 {
                             one = thin(&one, &THIN);
                             bury(&mut one, g);
                         }
-                        let base = p.vertices.len() as u32;
-                        p.vertices.append(&mut one.vertices);
-                        p.indices.extend(one.indices.iter().map(|i| i + base));
+                        for v in &mut one.vertices {
+                            let at = Vec3::from(v.pos);
+                            v.open = open(at + Vec3::from(v.normal) * (0.03 + g.h));
+                            v.wet = smooth(0.35, 0.02, g.sample(at + Vec3::Y * 0.02)) * 0.7;
+                        }
+                        mine.push((idx, one));
                     }
-                    p
-                } else {
-                    rail(&rails[i - split], *k)
-                };
+                    mine
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| w.join().expect("beam worker"))
+            .collect()
+    });
+    for (idx, p) in beam_results.into_iter().flatten() {
+        built_beams[idx] = p;
+    }
+    // Reassemble in exact original `(set_idx, beam_idx, lod_idx)` order for bit-exact parity.
+    let mut job_lookup = vec![vec![[0usize; SPARE.len()]; 0]; split];
+    for (si, set) in beams.iter().enumerate() {
+        job_lookup[si].resize(set.len(), [0usize; SPARE.len()]);
+    }
+    for (job_idx, si, bi, li) in job_order {
+        job_lookup[si][bi][li] = job_idx;
+    }
+    for si in 0..split {
+        let mut lods: Vec<Piece> = (0..SPARE.len())
+            .map(|_| Piece {
+                part: Part::Timber,
+                ..Piece::default()
+            })
+            .collect();
+        for slots in &job_lookup[si] {
+            for (li, &job_idx) in slots.iter().enumerate() {
+                let one = &mut built_beams[job_idx];
+                let base = lods[li].vertices.len() as u32;
+                lods[li].vertices.append(&mut one.vertices);
+                lods[li].indices.extend(one.indices.iter().map(|i| i + base));
+            }
+        }
+        out[si] = lods;
+    }
+    layers(&mut out[split..], 1, |i, l| {
+        l[0] = SPARE
+            .iter()
+            .map(|k| {
+                let mut p = rail(&rails[i], *k);
                 for v in &mut p.vertices {
                     let at = Vec3::from(v.pos);
                     v.open = open(at + Vec3::from(v.normal) * (0.03 + g.h));
@@ -458,20 +526,24 @@ fn wood(m: &mut Piece, b: &Beam, detail: f32) {
     let size = b.half.max_element();
     let around = ((if b.log { 72.0 } else { 56.0 } * detail) as usize).max(8);
     let rings = ((long / 0.022 * detail) as usize).clamp(2, 220);
-    // splits: where they start around the log, how wide, how deep
-    let splits: Vec<(f32, f32, f32, f32)> = (0..if b.log { 5 } else { 2 })
-        .map(|_| {
-            (
-                r.range(0.0, std::f32::consts::TAU),
-                r.range(0.03, 0.07),
-                r.range(0.05, 0.16),
-                r.range(0.0, 1.0),
-            )
-        })
-        .collect();
-    let knots: Vec<(f32, f32)> = (0..if b.log { 5 } else { 1 })
-        .map(|_| (r.range(0.0, std::f32::consts::TAU), r.range(0.1, 0.9)))
-        .collect();
+    // splits: where they start around the log, how wide, how deep (stack-allocated)
+    let split_count = if b.log { 5 } else { 2 };
+    let mut splits_buf = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 5];
+    for slot in &mut splits_buf[..split_count] {
+        *slot = (
+            r.range(0.0, std::f32::consts::TAU),
+            r.range(0.03, 0.07),
+            r.range(0.05, 0.16),
+            r.range(0.0, 1.0),
+        );
+    }
+    let splits = &splits_buf[..split_count];
+    let knot_count = if b.log { 5 } else { 1 };
+    let mut knots_buf = [(0.0f32, 0.0f32); 5];
+    for slot in &mut knots_buf[..knot_count] {
+        *slot = (r.range(0.0, std::f32::consts::TAU), r.range(0.1, 0.9));
+    }
+    let knots = &knots_buf[..knot_count];
     let taper = r.range(0.0, 0.12);
     let trig: Vec<(f32, f32, f32, f32)> = (0..around)
         .map(|i| {
@@ -512,14 +584,14 @@ fn wood(m: &mut Piece, b: &Beam, detail: f32) {
         let knock = noise(o + Vec3::new(x * 9.0, y * 9.0, z * 4.5));
         d -= size * 0.10 * smooth(0.10, 0.55, knock);
         d -= size * 0.035 * noise(o + Vec3::new(x * 22.0, y * 22.0, z * 9.0)).abs();
-        for (at, wide, deep, seat) in &splits {
+        for (at, wide, deep, seat) in splits {
             let bend = 0.10 * noise(Vec3::new(z * 1.7, *at, 3.0)) + 0.18 * (k - 0.5) * (seat - 0.5);
             let gap = (t - at - bend + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
                 - std::f32::consts::PI;
             let ends = smooth(0.42, 0.05, (k - seat * 0.6 - 0.2).abs());
             d -= size * deep * ends * smooth(*wide, 0.0, gap.abs());
         }
-        for (at, seat) in &knots {
+        for (at, seat) in knots {
             let gap = (t - at + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
                 - std::f32::consts::PI;
             let far = Vec2::new(gap * size, (k - seat) * long * 0.6).length();
