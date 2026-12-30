@@ -523,7 +523,7 @@ fn stout_fast(solids: &[FastLump], p: Vec3, base_d: f32) -> f32 {
 fn bubble_up(top: &mut [Option<(u16, f32)>; 4], mut k: usize, w: f32) {
     while k > 0 {
         if let Some(prev) = top[k - 1]
-            && w > prev.1
+            && w.total_cmp(&prev.1).is_gt()
         {
             top.swap(k, k - 1);
             k -= 1;
@@ -533,38 +533,54 @@ fn bubble_up(top: &mut [Option<(u16, f32)>; 4], mut k: usize, w: f32) {
     }
 }
 
-#[inline]
-fn insert_top4(top: &mut [Option<(u16, f32)>; 4], joint: u16, w: f32) {
-    for i in 0..4 {
-        if let Some((j, cur)) = &mut top[i] {
-            if *j == joint {
-                if w > *cur {
-                    *cur = w;
-                    bubble_up(top, i, w);
-                }
-                return;
-            }
+/// Aggregates each joint's max weight in first-appearance order (inline up to 16 distinct joints,
+/// spilling only on >16) and selects the top 4 matching `sort_by(|a, b| b.1.total_cmp(&a.1))`.
+fn select_top4_joints(entries: impl IntoIterator<Item = (u16, f32)>) -> [Option<(u16, f32)>; 4] {
+    let mut inline = [(0u16, 0.0f32); 16];
+    let mut inline_len = 0usize;
+    let mut overflow: Vec<(u16, f32)> = Vec::new();
+
+    for (joint, w) in entries {
+        if let Some(slot) = inline[..inline_len].iter_mut().find(|s| s.0 == joint) {
+            slot.1 = slot.1.max(w);
+        } else if let Some(slot) = overflow.iter_mut().find(|s| s.0 == joint) {
+            slot.1 = slot.1.max(w);
+        } else if inline_len < inline.len() {
+            inline[inline_len] = (joint, w);
+            inline_len += 1;
         } else {
-            top[i] = Some((joint, w));
-            bubble_up(top, i, w);
-            return;
+            overflow.push((joint, w));
         }
     }
-    if let Some((_, min_w)) = top[3]
-        && w > min_w
-    {
-        top[3] = Some((joint, w));
-        bubble_up(top, 3, w);
+
+    let mut top: [Option<(u16, f32)>; 4] = [None; 4];
+    for &(joint, w) in inline[..inline_len].iter().chain(overflow.iter()) {
+        let mut inserted = false;
+        for i in 0..4 {
+            if top[i].is_none() {
+                top[i] = Some((joint, w));
+                bubble_up(&mut top, i, w);
+                inserted = true;
+                break;
+            }
+        }
+        if !inserted
+            && let Some((_, min_w)) = top[3]
+            && w.total_cmp(&min_w).is_gt()
+        {
+            top[3] = Some((joint, w));
+            bubble_up(&mut top, 3, w);
+        }
     }
+    top
 }
 
 /// The joints that hold a point of the surface, nearest flesh strongest, and optional stoutness.
 #[inline]
 fn hold_and_stout(solids: &[FastLump], p: Vec3, need_stout: bool) -> ([u16; 4], [f32; 4], f32) {
-    let mut top: [Option<(u16, f32)>; 4] = [None; 4];
     let mut stout_sum = 0.0f32;
     let mut stout_all = 1e-6f32;
-    for l in solids {
+    let top = select_top4_joints(solids.iter().map(|l| {
         let dist = l.distance(p);
         if need_stout {
             let sw = (-(dist.max(-1.0)) * 2.0).exp();
@@ -573,8 +589,8 @@ fn hold_and_stout(solids: &[FastLump], p: Vec3, need_stout: bool) -> ([u16; 4], 
         }
         // how deep the point is in this lump, in parts of the lump's own thickness
         let w = (-(dist.max(-l.hold_size) / l.hold_denom)).exp();
-        insert_top4(&mut top, l.joint, w);
-    }
+        (l.joint, w)
+    }));
     let mut sum = 0.0f32;
     let mut count = 0usize;
     for slot in top.iter().flatten() {
@@ -838,6 +854,36 @@ mod tests {
         for k in 0..4 {
             assert!((w[k] - ref_w[k]).abs() < 1e-6, "weight {k}: {} vs {}", w[k], ref_w[k]);
         }
+    }
+
+    #[test]
+    fn hold_top4_preserves_first_appearance_tie_break_after_eviction_and_overflow() {
+        let tied = [(0, 0.1), (1, 1.0), (2, 1.0), (3, 1.0), (4, 1.0), (0, 1.0)];
+        let got = select_top4_joints(tied);
+        assert_eq!(
+            got,
+            [Some((0, 1.0)), Some((1, 1.0)), Some((2, 1.0)), Some((3, 1.0))]
+        );
+
+        // Overflow (>16 distinct joints) with eviction and tied reinsertion of joint 0.
+        let mut many: Vec<(u16, f32)> = vec![(0, 0.1), (1, 1.0), (2, 1.0), (3, 1.0)];
+        for j in 4..20u16 {
+            many.push((j, if j == 4 { 1.0 } else { 0.5 }));
+        }
+        many.push((0, 1.0));
+        let mut ref_by: Vec<(u16, f32)> = Vec::new();
+        for &(j, w) in &many {
+            match ref_by.iter_mut().find(|b| b.0 == j) {
+                Some(b) => b.1 = b.1.max(w),
+                None => ref_by.push((j, w)),
+            }
+        }
+        ref_by.sort_by(|a, b| b.1.total_cmp(&a.1));
+        ref_by.truncate(4);
+        assert_eq!(
+            select_top4_joints(many),
+            [Some(ref_by[0]), Some(ref_by[1]), Some(ref_by[2]), Some(ref_by[3])]
+        );
     }
 
     #[test]
