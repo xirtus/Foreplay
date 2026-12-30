@@ -1070,3 +1070,124 @@ fn light_glow_dirty_rect_matches_full_recompute_and_glows_rims() {
     assert!(expand_light_rects(&[], gn, cell, sun, reach).is_empty());
     assert!(expand_light_rects(&far_runs, 0, cell, sun, reach).is_empty());
 }
+
+#[test]
+fn snow_pack_and_cover_and_wind_parity() {
+    use crate::cover::{Cover, Column, Plank};
+    use foreplay_lattice::mat3::{I3, mm, mt, polar};
+
+    // 1. SnowPack::stress + plastic vs foreplay_lattice reference polar/svd.
+    let sp = mpm::SnowPack::default();
+    let mut rng = Rng(0x5a5a_1234);
+    for case in 0..64 {
+        let f = if case == 0 {
+            I3
+        } else {
+            [
+                1.0 + rng.s() * 0.08, rng.s() * 0.06, rng.s() * 0.06,
+                rng.s() * 0.06, 1.0 + rng.s() * 0.08, rng.s() * 0.06,
+                rng.s() * 0.06, rng.s() * 0.06, 1.0 + rng.s() * 0.08,
+            ]
+        };
+        let tmat = [
+            1.0 + rng.s() * 0.02, rng.s() * 0.01, rng.s() * 0.01,
+            rng.s() * 0.01, 1.0 + rng.s() * 0.02, rng.s() * 0.01,
+            rng.s() * 0.01, rng.s() * 0.01, 1.0 + rng.s() * 0.02,
+        ];
+        let p0 = mpm::Particle {
+            x: v3(0.0, 0.0, 0.0), v: v3(0.0, 0.0, 0.0), c: [0.0; 9],
+            f, kg: 0.0012, vol: 3.5e-6, m: 0.9 + (case % 12) as f32 * 0.025,
+            weak: 0.8, still: 0.0, dens: 300.0,
+        };
+        let (_, st_fast) = mpm::Material::stress(&sp, &p0, 30.0);
+        let rho = p0.kg / p0.vol;
+        let hard = (sp.xi * (1.0 - p0.m)).min(1.0).dexp() * (0.55 + 0.45 * p0.weak);
+        let e = rho * 30.0 * 30.0 * hard;
+        let (mu, la) = (e / (2.0 * 1.2), e * 0.2 / (1.2 * 0.6));
+        let r = polar(&p0.f);
+        let mut df = [0.0f32; 9];
+        for i in 0..9 { df[i] = p0.f[i] - r[i]; }
+        let pf = mm(&df, &mt(&p0.f));
+        let mut st_ref = [0.0f32; 9];
+        for i in 0..9 { st_ref[i] = 2.0 * mu * pf[i]; }
+        let j = mpm::det(&p0.f);
+        let pj = la * (j - 1.0) * j;
+        st_ref[0] += pj; st_ref[4] += pj; st_ref[8] += pj;
+        for i in 0..9 {
+            let tol = 1e-3 * st_ref[i].abs().max(1.0);
+            assert!((st_fast[i] - st_ref[i]).abs() <= tol, "case {case} st[{i}]: {} vs {}", st_fast[i], st_ref[i]);
+        }
+
+        let mut p_fast = p0;
+        let mut p_ref = p0;
+        mpm::Material::plastic(&sp, &mut p_fast, &tmat, 0.003);
+        let f_new = mm(&tmat, &p_ref.f);
+        let (u, s, vv) = mpm::svd(&f_new);
+        let (lo, hi) = (1.0 - sp.theta_c * (0.6 + 0.4 * p_ref.weak), 1.0 + sp.theta_s * p_ref.weak);
+        let n = [clamp(s[0], lo, hi), clamp(s[1], lo, hi), clamp(s[2], lo, hi)];
+        p_ref.m = clamp(p_ref.m * (s[0] * s[1] * s[2]) / (n[0] * n[1] * n[2]), 0.6, 1.6);
+        if p_ref.m > 1.12 {
+            p_ref.f = I3;
+        } else {
+            let us = [
+                u[0] * n[0], u[1] * n[1], u[2] * n[2],
+                u[3] * n[0], u[4] * n[1], u[5] * n[2],
+                u[6] * n[0], u[7] * n[1], u[8] * n[2],
+            ];
+            p_ref.f = mm(&us, &mt(&vv));
+        }
+        assert!((p_fast.m - p_ref.m).abs() < 1e-5, "case {case} m: {} vs {}", p_fast.m, p_ref.m);
+        for i in 0..9 {
+            assert!((p_fast.f[i] - p_ref.f[i]).abs() < 1e-5, "case {case} f[{i}]: {} vs {}", p_fast.f[i], p_ref.f[i]);
+        }
+    }
+
+    // 2. Cover::settle() preserves mass and handles tile seams + pouring.
+    for pours in [false, true] {
+        let land = |x: f32, z: f32| Column {
+            bed: if x > 3.15 { -1.2 } else { 0.0 } - 0.1 * z,
+            depth: 1.0,
+            rho: 120.0,
+            loose: 0.0,
+        };
+        let mut cov = Cover::new(0.05);
+        cov.pours = pours;
+        // Straddle the x = 3.2 m (64 * 0.05) tile seam!
+        let p = Plank { x: 3.18, z: 3.18, along: (0.0, 1.0), half: 0.4, wide: 0.25 };
+        cov.lay(&land, &p, 180.0, 200.0);
+        let before = cov.mass(&land);
+        let laid = before.0 - before.1;
+        for _ in 0..10 {
+            cov.settle(&land);
+        }
+        let after = cov.mass(&land);
+        // `before.1` is untouched ground under the created tiles; compare total mass including `laid`.
+        assert!((((after.0 - after.1) / laid) - 1.0).abs() < 2e-3, "pours={pours}: {before:?} -> {after:?} (laid={laid})");
+        if pours {
+            assert!(!cov.falls.is_empty(), "expected loose snow to pour across drop seam");
+        }
+    }
+
+    // 3. Full-field parallel snowfall_wind matches serial bit-for-bit.
+    let seed = |parallel: bool| {
+        let mut f = Field::new(Grid::new(128, 0.02));
+        f.temp = -6.0;
+        f.parallel = parallel;
+        for j in 0..f.g.gn {
+            for i in 0..f.g.gn {
+                let k = j * f.g.gn + i;
+                f.ground[k] = 0.2 * (i as f32 * 0.05).sin();
+                f.h[k] = 0.35 + 0.15 * (j as f32 * 0.07).cos();
+                f.rho[k] = 180.0;
+            }
+        }
+        f
+    };
+    let (mut fa, mut fb) = (seed(false), seed(true));
+    let aa = fa.snowfall_wind(1.5, &mut Rng(99), 64, [5.0, -2.0]);
+    let ab = fb.snowfall_wind(1.5, &mut Rng(99), 64, [5.0, -2.0]);
+    assert_eq!(aa.to_bits(), ab.to_bits());
+    assert_eq!(fa.h, fb.h);
+    assert_eq!(fa.rho, fb.rho);
+    assert_eq!(fa.dirty, fb.dirty);
+}

@@ -249,17 +249,9 @@ impl Cover {
         }
         let (gx, gz) = (x / self.cell, z / self.cell);
         let (i, j) = (gx.floor(), gz.floor());
-        let ((a, _), (b, _)) = (Self::split(i as i32), Self::split(j as i32));
-        let (c, _) = Self::split(i as i32 + 1);
-        let (d, _) = Self::split(j as i32 + 1);
-        if ![(a, b), (c, b), (a, d), (c, d)]
-            .iter()
-            .any(|k| self.tiles.contains_key(k))
-        {
-            return land.column(x, z);
-        }
+        let (ii, jj) = (i as i32, j as i32);
+        let ((a, u0), (b, v0)) = (Self::split(ii), Self::split(jj));
         let (u, v) = (gx - i, gz - j);
-        let at = |p: i32, q: i32| self.cell_at(land, i as i32 + p, j as i32 + q);
         let mix = |a: Column, b: Column, t: f32| {
             // Weigh the density with the depth, so that a thin hard cell does not count as a deep one.
             let mass = lerp(a.depth * a.rho, b.depth * b.rho, t);
@@ -275,6 +267,28 @@ impl Cover {
                 loose: lerp(a.loose, b.loose, t),
             }
         };
+        if u0 + 1 < SIDE && v0 + 1 < SIDE {
+            let Some(t) = self.tiles.get(&(a, b)) else {
+                return land.column(x, z);
+            };
+            let col = |k: usize| Column {
+                bed: t.bed[k],
+                depth: t.depth[k],
+                rho: t.rho[k],
+                loose: t.loose[k],
+            };
+            let k = v0 * SIDE + u0;
+            return mix(mix(col(k), col(k + 1), u), mix(col(k + SIDE), col(k + SIDE + 1), u), v);
+        }
+        let (c, _) = Self::split(ii + 1);
+        let (d, _) = Self::split(jj + 1);
+        if ![(a, b), (c, b), (a, d), (c, d)]
+            .iter()
+            .any(|k| self.tiles.contains_key(k))
+        {
+            return land.column(x, z);
+        }
+        let at = |p: i32, q: i32| self.cell_at(land, ii + p, jj + q);
         mix(mix(at(0, 0), at(1, 0), u), mix(at(0, 1), at(1, 1), u), v)
     }
     pub fn top(&self, land: &impl Land, x: f32, z: f32) -> f32 {
@@ -866,49 +880,58 @@ impl Cover {
                 continue;
             }
             moving += 1;
-            for &(i, j, a, b, go, rho) in &moves {
-                let (su, sv) = ((i - base_i) as usize, (j - base_j) as usize);
-                let sk = sv * SIDE + su;
-                let du = a - base_i;
-                let dv = b - base_j;
-                if du >= 0 && du < side_i && dv >= 0 && dv < side_i {
-                    let dk = dv as usize * SIDE + du as usize;
-                    let t = self.tiles.get_mut(&key).expect("active tile exists");
-                    let old_d = t.depth[sk];
-                    let new_d = old_d - go;
-                    if new_d != old_d {
-                        t.depth[sk] = new_d;
-                        t.version = t.version.wrapping_add(1);
-                    }
-                    let from = t.bed[sk] + t.depth[sk];
-                    let to = t.bed[dk] + t.depth[dk];
-                    if pours && from - to > DROPS {
-                        self.falls.push(Fall {
-                            x: 0.3 * i as f32 * cell + 0.7 * a as f32 * cell,
-                            z: 0.3 * j as f32 * cell + 0.7 * b as f32 * cell,
-                            from,
-                            to: from + go,
-                            kg: go * rho * cell * cell,
-                            rho,
-                        });
-                        continue;
-                    }
-                    let d0 = t.depth[dk];
-                    let r0 = t.rho[dk];
-                    let l0 = t.loose[dk];
-                    let d1 = d0 + go;
-                    if d1 > 0.0 && d1.is_finite() {
-                        let all = d0 * r0 + go * rho;
-                        let r1 = all / d1;
-                        let l1 = l0.max(0.5);
-                        if d1 != d0 || r1 != r0 || l1 != l0 {
-                            t.depth[dk] = d1;
-                            t.rho[dk] = r1;
-                            t.loose[dk] = l1;
+            // Apply moves in exact recorded order; consecutive interior moves reuse one BTreeMap lookup.
+            let mut idx = 0;
+            while idx < moves.len() {
+                if let Some(t) = self.tiles.get_mut(&key) {
+                    while idx < moves.len() {
+                        let (i, j, a, b, go, rho) = moves[idx];
+                        let du = a - base_i;
+                        let dv = b - base_j;
+                        if du < 0 || du >= side_i || dv < 0 || dv >= side_i {
+                            break;
+                        }
+                        let sk = (j - base_j) as usize * SIDE + (i - base_i) as usize;
+                        let dk = dv as usize * SIDE + du as usize;
+                        let old_d = t.depth[sk];
+                        let new_d = old_d - go;
+                        if new_d != old_d {
+                            t.depth[sk] = new_d;
                             t.version = t.version.wrapping_add(1);
                         }
+                        let from = t.bed[sk] + t.depth[sk];
+                        let to = t.bed[dk] + t.depth[dk];
+                        if pours && from - to > DROPS {
+                            self.falls.push(Fall {
+                                x: 0.3 * i as f32 * cell + 0.7 * a as f32 * cell,
+                                z: 0.3 * j as f32 * cell + 0.7 * b as f32 * cell,
+                                from,
+                                to: from + go,
+                                kg: go * rho * cell * cell,
+                                rho,
+                            });
+                        } else {
+                            let d0 = t.depth[dk];
+                            let r0 = t.rho[dk];
+                            let l0 = t.loose[dk];
+                            let d1 = d0 + go;
+                            if d1 > 0.0 && d1.is_finite() {
+                                let all = d0 * r0 + go * rho;
+                                let r1 = all / d1;
+                                let l1 = l0.max(0.5);
+                                if d1 != d0 || r1 != r0 || l1 != l0 {
+                                    t.depth[dk] = d1;
+                                    t.rho[dk] = r1;
+                                    t.loose[dk] = l1;
+                                    t.version = t.version.wrapping_add(1);
+                                }
+                            }
+                        }
+                        idx += 1;
                     }
-                } else {
+                }
+                if idx < moves.len() {
+                    let (i, j, a, b, go, rho) = moves[idx];
                     self.edit(land, i, j, |c| c.depth -= go);
                     let (from, to) = (
                         self.cell_at(land, i, j).top(),
@@ -923,17 +946,18 @@ impl Cover {
                             kg: go * rho * cell * cell,
                             rho,
                         });
-                        continue;
+                    } else {
+                        self.edit(land, a, b, |c| {
+                            let all = c.depth * c.rho + go * rho;
+                            let d1 = c.depth + go;
+                            if d1 > 0.0 && d1.is_finite() {
+                                c.depth = d1;
+                                c.rho = all / d1;
+                                c.loose = c.loose.max(0.5);
+                            }
+                        });
                     }
-                    self.edit(land, a, b, |c| {
-                        let all = c.depth * c.rho + go * rho;
-                        let d1 = c.depth + go;
-                        if d1 > 0.0 && d1.is_finite() {
-                            c.depth = d1;
-                            c.rho = all / d1;
-                            c.loose = c.loose.max(0.5);
-                        }
-                    });
+                    idx += 1;
                 }
             }
         }
