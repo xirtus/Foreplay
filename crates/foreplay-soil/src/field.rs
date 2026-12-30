@@ -841,107 +841,115 @@ impl Soil {
         let [ax, az] = contact.half;
         let reach = contact.reach();
         if !(reach > 0.0
-            && reach.is_finite()
-            && x.is_finite()
-            && z.is_finite()
-            && ax.is_finite()
-            && az.is_finite()
-            && contact.heading.is_finite()
-            && contact.kpa.is_finite()
-            && contact.kpa > 0.0
-            && ax > 0.0
-            && az > 0.0)
+            && self.n > 0
+            && self.cell.is_finite()
+            && self.cell > 0.0
+            && self.origin.0.is_finite()
+            && self.origin.1.is_finite())
         {
+            return 0.0;
+        }
+        let n_i64 = self.n as i64;
+        let lo_i = (((x - reach - self.origin.0) / self.cell).floor().max(0.0) as i64)
+            .saturating_sub(1)
+            .max(0);
+        let hi_i = (((x + reach - self.origin.0) / self.cell).ceil() as i64)
+            .saturating_add(1)
+            .min(n_i64 - 1);
+        let lo_j = (((z - reach - self.origin.1) / self.cell).floor().max(0.0) as i64)
+            .saturating_sub(1)
+            .max(0);
+        let hi_j = (((z + reach - self.origin.1) / self.cell).ceil() as i64)
+            .saturating_add(1)
+            .min(n_i64 - 1);
+        if lo_i > hi_i || lo_j > hi_j {
             return 0.0;
         }
         let (s, c) = contact.heading.sin_cos();
         let load = (contact.kpa / 80.0).max(0.0);
+        let speed = if contact.slip[0].is_finite() && contact.slip[1].is_finite() {
+            let v = contact.slip[0].hypot(contact.slip[1]);
+            if v.is_finite() { v } else { 0.0 }
+        } else {
+            0.0
+        };
+        let skid = speed / (speed + 2.0);
+        let slip_compaction = 1.0 + 0.5 * skid;
+        let has_lug = matches!(
+            contact.kind,
+            foreplay_ground::ContactKind::Foot | foreplay_ground::ContactKind::Tyre
+        );
+        let r2 = reach * reach;
         let mut deepest: f32 = 0.0;
-        for (k, _) in self.disc(x, z, reach) {
-            let (cx, cz) = self.centre(k % self.n, k / self.n);
-            let (dx, dz) = (cx - x, cz - z);
-            let (u, v) = ((dx * c + dz * s) / ax, (-dx * s + dz * c) / az);
-            let shape = match contact.kind {
-                foreplay_ground::ContactKind::Foot => {
-                    // a sole: narrow heel, narrower arch, broad ball, rounded toe
-                    let width = 0.70 + 0.30 * smooth(-0.35, 0.30, u)
-                        - 0.12 * libm::expf(-((u + 0.05) / 0.22).powi(2));
-                    let e = u * u + (v / width).powi(2);
-                    if !(e < 1.0) {
-                        continue;
-                    }
-                    // soft rim; the heel and the ball press harder than the arch; lugs in the tread
-                    let bear = 0.78
-                        + 0.22
-                            * (libm::expf(-((u + 0.62) / 0.25).powi(2))
-                                + libm::expf(-((u - 0.42) / 0.28).powi(2)));
+        for j in lo_j..=hi_j {
+            for i in lo_i..=hi_i {
+                let (i_u, j_u) = (i as usize, j as usize);
+                let (cx, cz) = self.centre(i_u, j_u);
+                let (dx, dz) = (cx - x, cz - z);
+                if r2.is_finite() && dx * dx + dz * dz > r2 {
+                    continue;
+                }
+                let base = contact.weight_at(cx, cz);
+                if !(base > 0.0) {
+                    continue;
+                }
+                let shape = if has_lug {
+                    let (u, v) = ((dx * c + dz * s) / ax, (-dx * s + dz * c) / az);
                     let lug = if (u * 7.0 + 0.5 * v).rem_euclid(1.0) < 0.45 {
                         1.0
                     } else {
                         0.9
                     };
-                    smooth(1.0, 0.05, e) * bear * lug
-                }
-                foreplay_ground::ContactKind::Paw => {
-                    let e = u * u + v * v;
-                    if !(e < 1.0) {
-                        continue;
+                    base * lug
+                } else {
+                    base
+                };
+                let k = self.idx(i_u, j_u);
+                let before = self.in_place_top(k) + self.turned_depth(k);
+                let mut squeeze = 0.0;
+                for h in ALL {
+                    let q = h.index();
+                    let st = h.stuff();
+                    let nat = natural(h, self.kg[k][q]);
+                    let floor = nat * (1.0 - st.crush);
+                    let target = lerp(
+                        nat,
+                        floor,
+                        clamp(
+                            0.8 * libm::powf(load, 0.6) * shape * slip_compaction,
+                            0.0,
+                            1.0,
+                        ),
+                    );
+                    if self.t[k][q] > target {
+                        // crushed moss gives up the water it held
+                        if h == Horizon::Moss {
+                            let m = crate::horizon::wetness(h);
+                            squeeze +=
+                                (self.t[k][q] - target) / nat.max(1e-6) * self.wet[k].sat * m.pore_m;
+                        }
+                        self.t[k][q] = target;
                     }
-                    smooth(1.0, 0.15, e)
                 }
-                foreplay_ground::ContactKind::Tyre => {
-                    let m = u.abs().max(v.abs());
-                    if !(m < 1.0) {
-                        continue;
-                    }
-                    let lug = if (u * 7.0 + 0.5 * v).rem_euclid(1.0) < 0.45 {
-                        1.0
-                    } else {
-                        0.9
-                    };
-                    smooth(1.0, 0.85, m) * lug
+                // turned soil packs down by up to a fifth
+                if self.turned[k].total() > 0.0 {
+                    let f = 0.2 * shape * clamp(load * slip_compaction, 0.0, 1.0);
+                    self.packed[k] = self.packed[k].max(f);
                 }
-            };
-            let before = self.in_place_top(k) + self.turned_depth(k);
-            let mut squeeze = 0.0;
-            for h in ALL {
-                let q = h.index();
-                let st = h.stuff();
-                let nat = natural(h, self.kg[k][q]);
-                let floor = nat * (1.0 - st.crush);
-                let target = lerp(
-                    nat,
-                    floor,
-                    clamp(0.8 * libm::powf(load, 0.6) * shape, 0.0, 1.0),
-                );
-                if self.t[k][q] > target {
-                    // crushed moss gives up the water it held
-                    if h == Horizon::Moss {
-                        let m = crate::horizon::wetness(h);
-                        squeeze +=
-                            (self.t[k][q] - target) / nat.max(1e-6) * self.wet[k].sat * m.pore_m;
-                    }
-                    self.t[k][q] = target;
+                if squeeze > 0.0 {
+                    let m = crate::horizon::wetness(Horizon::Moss);
+                    let ds = squeeze / m.pore_m;
+                    self.wet[k].sat = (self.wet[k].sat - ds).max(0.0);
+                    self.wet[k].film += squeeze;
+                    self.wet[k].local -= (0.15 + 0.1 * skid) * shape;
                 }
+                if !self.dug[k] {
+                    self.set_bands(k);
+                }
+                self.refresh(k);
+                let after = self.in_place_top(k) + self.turned_depth(k);
+                deepest = deepest.max(before - after);
             }
-            // turned soil packs down by up to a fifth
-            if self.turned[k].total() > 0.0 {
-                let f = 0.2 * shape * clamp(load, 0.0, 1.0);
-                self.packed[k] = self.packed[k].max(f);
-            }
-            if squeeze > 0.0 {
-                let m = crate::horizon::wetness(Horizon::Moss);
-                let ds = squeeze / m.pore_m;
-                self.wet[k].sat = (self.wet[k].sat - ds).max(0.0);
-                self.wet[k].film += squeeze;
-                self.wet[k].local -= 0.15 * shape;
-            }
-            if !self.dug[k] {
-                self.set_bands(k);
-            }
-            self.refresh(k);
-            let after = self.in_place_top(k) + self.turned_depth(k);
-            deepest = deepest.max(before - after);
         }
         deepest
     }

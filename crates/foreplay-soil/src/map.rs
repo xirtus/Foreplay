@@ -36,14 +36,7 @@ impl SoilMap {
     /// [`GroundMap`] tiles (reusing [`Soil::apply_contact`]). Returns the deepest sink (m).
     pub fn apply_contact(&mut self, soil: &mut Soil, contact: &GroundContact) -> f32 {
         let reach = contact.reach();
-        if !(reach > 0.0
-            && reach.is_finite()
-            && contact.at[0].is_finite()
-            && contact.at[1].is_finite()
-            && contact.heading.is_finite()
-            && contact.kpa.is_finite()
-            && contact.kpa > 0.0)
-        {
+        if !(reach > 0.0) {
             return 0.0;
         }
         let area = self.map.around(contact.at[0], contact.at[1], reach);
@@ -165,9 +158,92 @@ mod tests {
 
         // Outside and non-finite contacts are no-ops.
         let far = GroundContact::paw([10.0, 10.0], 0.0, 0.1, 40.0);
-        let bad = GroundContact::paw([0.0, 0.01], 0.0, 0.1, f32::NAN);
-        assert_eq!(left_map.apply_contact(&mut left, &far), 0.0);
-        assert_eq!(left_map.apply_contact(&mut left, &bad), 0.0);
+        let bad_cases = [
+            far,
+            GroundContact::paw([0.0, 0.01], 0.0, 0.1, f32::NAN),
+            GroundContact::paw([0.0, 0.01], 0.0, 0.1, f32::INFINITY),
+            GroundContact::paw([0.0, 0.01], 0.0, 0.1, -40.0),
+            GroundContact::foot([0.0, 0.01], f32::NAN, [0.14, 0.055], 85.0),
+            GroundContact::foot([0.0, 0.01], 0.0, [-0.14, 0.055], 85.0),
+            GroundContact::tyre([f32::INFINITY, 0.01], 0.0, [0.14, 0.08], 220.0),
+            GroundContact::tyre([0.0, 0.01], 0.0, [f32::MAX, f32::MAX], 220.0),
+        ];
+        for bad in &bad_cases {
+            assert_eq!(left_map.apply_contact(&mut left, bad), 0.0, "{bad:?}");
+        }
         assert!(left_map.map.changed_since(&mut seen_left).is_empty());
+    }
+
+    fn uniform_moss_soil(n: usize, cell: f32, origin: (f32, f32)) -> Soil {
+        let mut soil = Soil::forest(n, cell, 5, false);
+        soil.origin = origin;
+        let moss = Horizon::Moss.index();
+        let rho = Horizon::Moss.stuff().rho;
+        for k in 0..n * n {
+            soil.kg[k][moss] = 0.03 * rho;
+            soil.t[k][moss] = 0.03;
+            soil.wet[k].sat = 0.7;
+            soil.wet[k].film = 0.0;
+            soil.stone[k] = f32::MIN;
+            soil.top[k] = soil.in_place_top(k) + soil.turned_depth(k);
+        }
+        soil
+    }
+
+    #[test]
+    fn apply_contact_supports_paw_tyre_corners_flat_and_slip() {
+        let mut s_paw = uniform_moss_soil(64, 0.02, (-0.64, -0.64));
+        let mut m_paw = SoilMap::new(&s_paw);
+        let paw = GroundContact::paw([0.0, 0.0], 0.25, 0.08, 45.0);
+        assert!(m_paw.apply_contact(&mut s_paw, &paw) > 0.004);
+        assert!(m_paw.map.at(0.0, 0.0).wear > 0.2);
+        assert_eq!(m_paw.map.at(0.25, 0.0).wear, 0.0);
+
+        // Rotated tyre crossing horizontal tile seam (z = 0) and vertical patch seam (x = 0).
+        let mut left = uniform_moss_soil(64, 0.02, (-1.28, -0.64));
+        let mut right = uniform_moss_soil(64, 0.02, (0.0, -0.64));
+        let mut left_map = SoilMap::new(&left);
+        let mut right_map = SoilMap::new(&right);
+        let mut seen_l = left_map.map.version();
+        let mut seen_r = right_map.map.version();
+        let tyre = GroundContact::tyre([0.0, 0.0], std::f32::consts::FRAC_PI_2, [0.20, 0.08], 180.0);
+        assert!(left_map.apply_contact(&mut left, &tyre) > 0.005);
+        assert!(right_map.apply_contact(&mut right, &tyre) > 0.005);
+        // Long axis rotated to +z reaches corners at (+/-0.06, +/-0.16), clear along +x at 0.14.
+        assert!(left_map.map.at(-0.06, 0.16).height < -0.002, "rotated corner pressed");
+        assert!(right_map.map.at(0.06, -0.16).height < -0.002, "opposite rotated corner pressed");
+        assert_eq!(right_map.map.at(0.14, 0.0).height, 0.0, "narrow axis stays untouched");
+        assert_eq!(left_map.map.changed_since(&mut seen_l).len(), 2, "crosses horizontal tile seam");
+        assert_eq!(right_map.map.changed_since(&mut seen_r).len(), 2, "crosses horizontal tile seam");
+
+        // Custom flat produces a firmer rim than a soft print.
+        let mut s_soft = uniform_moss_soil(64, 0.02, (-0.64, -0.64));
+        let mut s_flat = s_soft.clone();
+        let mut m_soft = SoilMap::new(&s_soft);
+        let mut m_flat = SoilMap::new(&s_flat);
+        let soft = GroundContact { flat: 0.0, ..GroundContact::foot([0.0, 0.0], 0.0, [0.20, 0.10], 80.0) };
+        let flat = GroundContact { flat: 0.9, ..soft };
+        m_soft.apply_contact(&mut s_soft, &soft);
+        m_flat.apply_contact(&mut s_flat, &flat);
+        assert!(
+            m_flat.map.at(0.14, 0.0).height < m_soft.map.at(0.14, 0.0).height,
+            "higher flat digs deeper near the rim"
+        );
+
+        // Slip increases sink and wear; non-finite slip matches zero slip.
+        let mut s_dry = uniform_moss_soil(64, 0.02, (-0.64, -0.64));
+        let mut s_slip = s_dry.clone();
+        let mut s_nan = s_dry.clone();
+        let mut m_dry = SoilMap::new(&s_dry);
+        let mut m_slip = SoilMap::new(&s_slip);
+        let mut m_nan = SoilMap::new(&s_nan);
+        let base = GroundContact::foot([0.0, 0.0], 0.0, [0.16, 0.08], 70.0);
+        let sink_dry = m_dry.apply_contact(&mut s_dry, &base);
+        let sink_slip = m_slip.apply_contact(&mut s_slip, &base.with_slip([1.5, 0.0]));
+        let sink_nan = m_nan.apply_contact(&mut s_nan, &base.with_slip([f32::NAN, f32::INFINITY]));
+        assert!(sink_slip > sink_dry, "slip {sink_slip} > dry {sink_dry}");
+        assert!(m_slip.map.at(0.0, 0.0).wear > m_dry.map.at(0.0, 0.0).wear);
+        assert_eq!(sink_nan, sink_dry, "non-finite slip acts as zero slip");
+        assert_eq!(m_nan.map.cells(), m_dry.map.cells());
     }
 }

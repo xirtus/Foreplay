@@ -94,11 +94,15 @@ impl GroundContact {
         if !(self.reach() > 0.0 && x.is_finite() && z.is_finite()) {
             return 0.0;
         }
-        let [ax, az] = self.half;
         let (s, c) = self.heading.sin_cos();
+        let inner = if self.flat.is_finite() { self.flat.clamp(0.0, 0.95) } else { 0.0 };
+        self.weight_at_unit(x, z, s, c, inner)
+    }
+
+    fn weight_at_unit(&self, x: f32, z: f32, s: f32, c: f32, inner: f32) -> f32 {
+        let [ax, az] = self.half;
         let (dx, dz) = (x - self.at[0], z - self.at[1]);
         let (u, v) = ((dx * c + dz * s) / ax, (-dx * s + dz * c) / az);
-        let inner = if self.flat.is_finite() { self.flat.clamp(0.0, 0.95) } else { 0.0 };
         match self.kind {
             ContactKind::Foot => {
                 // Sole outline: narrower heel, pinched arch, broader ball, rounded toe.
@@ -128,21 +132,24 @@ fn smooth(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+fn slip_speed(slip: [f32; 2]) -> f32 {
+    if slip[0].is_finite() && slip[1].is_finite() {
+        let v = slip[0].hypot(slip[1]);
+        if v.is_finite() { v } else { 0.0 }
+    } else {
+        0.0
+    }
+}
+
 impl GroundMap {
     /// Stamps a [`GroundContact`] into the cells it covers using [`GroundMap::update_in`].
     ///
     /// `depth` is the deepest depression in metres at full weight (`<= 0` leaves height unchanged)
-    /// and `wear` is the wear amount in `0..=1`. Returns the touched cell block.
+    /// and `wear` is the wear amount in `0..=1`. Horizontal slip increases depression and wear.
+    /// Returns the touched cell block.
     pub fn press(&mut self, contact: &GroundContact, depth: f32, wear: f32) -> Tile {
         let reach = contact.reach();
-        if !(reach > 0.0
-            && reach.is_finite()
-            && contact.kpa.is_finite()
-            && contact.kpa > 0.0
-            && contact.at[0].is_finite()
-            && contact.at[1].is_finite()
-            && contact.heading.is_finite())
-        {
+        if !(reach > 0.0) {
             return Tile { at: [0, 0], size: [0, 0] };
         }
         let depth = if depth.is_finite() { depth.max(0.0) } else { 0.0 };
@@ -150,20 +157,29 @@ impl GroundMap {
         if depth == 0.0 && wear == 0.0 {
             return Tile { at: [0, 0], size: [0, 0] };
         }
+        let speed = slip_speed(contact.slip);
+        let skid = speed / (speed + 2.0);
+        let depth_eff = depth * (1.0 + 0.5 * skid);
+        let wear_eff = (wear * (1.0 + 0.75 * skid)).clamp(0.0, 1.0);
+        let (s, c) = contact.heading.sin_cos();
+        let inner = if contact.flat.is_finite() { contact.flat.clamp(0.0, 0.95) } else { 0.0 };
         let area = self.around(contact.at[0], contact.at[1], reach);
         let (n0, [ox, oz], cell) = (self.n[0], self.corner, self.cell);
-        self.update_in(area, |k, c| {
+        self.update_in(area, |k, c_state| {
             let cx = ox + ((k % n0) as f32 + 0.5) * cell;
             let cz = oz + ((k / n0) as f32 + 0.5) * cell;
-            let w = contact.weight_at(cx, cz);
+            if !(cx.is_finite() && cz.is_finite()) {
+                return;
+            }
+            let w = contact.weight_at_unit(cx, cz, s, c, inner);
             if w > 0.0 {
-                if depth > 0.0 {
-                    c.height = c.height.min(-depth * w);
+                if depth_eff > 0.0 {
+                    c_state.height = c_state.height.min(-depth_eff * w);
                 }
-                if wear > 0.0 {
-                    let mark = wear * w;
-                    c.wear = c.wear.max(mark);
-                    c.growth = c.growth.min(-mark);
+                if wear_eff > 0.0 {
+                    let mark = wear_eff * w;
+                    c_state.wear = c_state.wear.max(mark);
+                    c_state.growth = c_state.growth.min(-mark);
                 }
             }
         });
@@ -252,5 +268,33 @@ mod tests {
         let nan_flat = GroundContact { flat: f32::NAN, ..ok };
         let w = nan_flat.weight_at(0.5, 0.5);
         assert!(w.is_finite() && w > 0.0, "NaN flat falls back cleanly: {w}");
+    }
+
+    #[test]
+    fn slip_increases_depth_and_wear_and_ignores_non_finite_slip() {
+        let new = || GroundMap::new([100, 100], 0.02, [-1.0, -1.0]);
+        let base_contact = GroundContact::tyre([0.0, 0.0], 0.0, [0.16, 0.09], 220.0);
+        let slip_contact = base_contact.with_slip([1.5, 0.0]);
+
+        let (mut m_base, mut m_slip) = (new(), new());
+        m_base.press(&base_contact, 0.02, 0.5);
+        m_slip.press(&slip_contact, 0.02, 0.5);
+
+        let c_base = m_base.at(0.0, 0.0);
+        let c_slip = m_slip.at(0.0, 0.0);
+        assert!(c_slip.height < c_base.height, "slip should dig deeper: {c_slip:?} vs {c_base:?}");
+        assert!(c_slip.wear > c_base.wear, "slip should increase wear: {c_slip:?} vs {c_base:?}");
+        assert!(c_slip.growth < c_base.growth, "slip should flatten cover more: {c_slip:?} vs {c_base:?}");
+
+        for bad_slip in [
+            [f32::NAN, 0.0],
+            [0.0, f32::INFINITY],
+            [f32::NEG_INFINITY, 1.0],
+            [f32::MAX, f32::MAX],
+        ] {
+            let mut m_bad = new();
+            m_bad.press(&base_contact.with_slip(bad_slip), 0.02, 0.5);
+            assert_eq!(m_bad.cells(), m_base.cells(), "non-finite slip {bad_slip:?} acts as zero slip");
+        }
     }
 }

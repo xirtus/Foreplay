@@ -352,6 +352,107 @@ fn spill_at_grid_corner_respects_sentinel_padding_and_conserves_mass() {
 }
 
 #[test]
+fn apply_contact_handles_kinds_flat_slip_and_bad_inputs_directly() {
+    use foreplay_ground::GroundContact;
+    use std::f32::consts::FRAC_PI_2;
+
+    let make = || {
+        let mut s = Soil::forest(80, 0.02, 5, false);
+        s.origin = (-0.8, -0.8);
+        let moss = Horizon::Moss.index();
+        let rho = Horizon::Moss.stuff().rho;
+        for k in 0..s.n * s.n {
+            s.kg[k][moss] = 0.03 * rho;
+            s.t[k][moss] = 0.03;
+            s.wet[k].sat = 0.8;
+            s.wet[k].film = 0.0;
+            s.stone[k] = f32::MIN;
+            s.top[k] = s.in_place_top(k) + s.turned_depth(k);
+        }
+        s
+    };
+
+    // Paw print presses a rounded patch at the centre only.
+    let mut s_paw = make();
+    let mass_before = s_paw.mass();
+    let paw = GroundContact::paw([0.0, 0.0], 0.4, 0.07, 45.0);
+    let sink_paw = s_paw.apply_contact(&paw);
+    assert!(sink_paw > 0.004, "paw sink {sink_paw}");
+    let (pi, pj) = s_paw.at(0.0, 0.0).unwrap();
+    let pk = s_paw.idx(pi, pj);
+    assert!(s_paw.wet[pk].film > 0.0, "paw squeezes moss water");
+    close(mass_before, s_paw.mass(), 1e-6);
+
+    // Rotated tyre hits its rectangular corners and leaves the narrow side untouched.
+    let mut s_tyre = make();
+    let tyre = GroundContact::tyre([0.0, 0.0], FRAC_PI_2, [0.22, 0.08], 180.0);
+    assert!(s_tyre.apply_contact(&tyre) > 0.005);
+    let top0 = make();
+    let corner = s_tyre.at(0.06, 0.18).map(|(i, j)| s_tyre.idx(i, j)).unwrap();
+    let side = s_tyre.at(0.15, 0.0).map(|(i, j)| s_tyre.idx(i, j)).unwrap();
+    assert!(s_tyre.top[corner] < top0.top[corner] - 0.002, "rotated rectangular corner pressed");
+    assert_eq!(s_tyre.top[side], top0.top[side], "outside narrow axis untouched");
+
+    // Custom flat controls rim stiffness on Foot prints while preserving tread lug detail.
+    let mut s_soft = make();
+    let mut s_flat = make();
+    let soft = GroundContact { flat: 0.0, ..GroundContact::foot([0.0, 0.0], 0.0, [0.22, 0.10], 70.0) };
+    let flat = GroundContact { flat: 0.9, ..soft };
+    s_soft.apply_contact(&soft);
+    s_flat.apply_contact(&flat);
+    let rim = s_soft.at(0.15, 0.0).map(|(i, j)| s_soft.idx(i, j)).unwrap();
+    assert!(s_flat.top[rim] < s_soft.top[rim], "higher flat digs deeper at rim");
+
+    // Finite slip boosts compaction, water squeeze, local displacement, and packed turned soil.
+    let mut s_zero = make();
+    let spoil = s_zero.dig(0.3, 0.3, 0.08, 0.1);
+    s_zero.spill(0.0, 0.0, 0.12, &spoil);
+    let mut s_slip = s_zero.clone();
+    let mut s_bad_slip = s_zero.clone();
+    let before_zero = s_zero.mass();
+    let c_zero = GroundContact::foot([0.0, 0.0], 0.0, [0.16, 0.08], 60.0);
+    let sink_zero = s_zero.apply_contact(&c_zero);
+    let sink_slip = s_slip.apply_contact(&c_zero.with_slip([1.5, 0.0]));
+    let sink_bad = s_bad_slip.apply_contact(&c_zero.with_slip([f32::NAN, f32::NEG_INFINITY]));
+    let sink_max = {
+        let mut s_max = make();
+        s_max.spill(0.0, 0.0, 0.12, &spoil);
+        let mut s_ref = make();
+        s_ref.spill(0.0, 0.0, 0.12, &spoil);
+        let a = s_max.apply_contact(&c_zero.with_slip([f32::MAX, f32::MAX]));
+        let b = s_ref.apply_contact(&c_zero);
+        assert_eq!(a, b, "overflowing hypot slip acts as zero slip");
+        a
+    };
+    let ck = s_zero.at(0.0, 0.0).map(|(i, j)| s_zero.idx(i, j)).unwrap();
+    assert!(sink_slip > sink_zero, "slip {sink_slip} > zero {sink_zero}");
+    assert!(s_slip.packed[ck] > s_zero.packed[ck], "slip packs turned soil more");
+    assert_eq!(sink_bad, sink_zero, "NaN/-Inf slip matches zero slip");
+    assert_eq!(s_bad_slip.top, s_zero.top);
+    assert_eq!(s_bad_slip.packed, s_zero.packed);
+    assert!(sink_max >= 0.0);
+    close(before_zero, s_slip.mass(), 1e-5);
+
+    // Non-finite and negative contact fields are safe no-ops.
+    let mut s_noop = make();
+    let snap = s_noop.top.clone();
+    let bad = [
+        GroundContact::paw([0.0, 0.0], 0.0, 0.0, 40.0),
+        GroundContact::paw([0.0, 0.0], 0.0, -0.05, 40.0),
+        GroundContact::paw([0.0, 0.0], 0.0, 0.05, 0.0),
+        GroundContact::paw([0.0, 0.0], 0.0, 0.05, -20.0),
+        GroundContact::paw([0.0, 0.0], 0.0, 0.05, f32::NAN),
+        GroundContact::foot([0.0, 0.0], f32::INFINITY, [0.1, 0.05], 80.0),
+        GroundContact::tyre([f32::NAN, 0.0], 0.0, [0.1, 0.05], 220.0),
+        GroundContact::tyre([0.0, 0.0], 0.0, [f32::MAX, f32::MAX], 220.0),
+    ];
+    for c in &bad {
+        assert_eq!(s_noop.apply_contact(c), 0.0, "{c:?}");
+    }
+    assert_eq!(s_noop.top, snap);
+}
+
+#[test]
 #[ignore]
 fn bench_soil_hot_paths() {
     use std::hint::black_box;
