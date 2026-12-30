@@ -9,7 +9,7 @@
 
 use crate::glb::{
     GlbAnimationClip, GlbAnimationProperty, GlbInterpolation, GlbLoadError, GlbPrimitiveMode,
-    GlbTrackValues, LoadedGlbAsset, load_glb_or_gltf_bytes,
+    GlbTrackValues, LoadedGlbAsset, load_glb_or_gltf_bytes, parse_gltf_from_slice_checked,
 };
 use bevy_math::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -844,7 +844,7 @@ fn build_ordered_joints(
 pub fn extract_embedded_png_from_glb(
     glb_bytes: &[u8],
 ) -> Result<Option<Vec<u8>>, FernbankCookError> {
-    let gltf = gltf::Gltf::from_slice(glb_bytes)?;
+    let gltf = parse_gltf_from_slice_checked(glb_bytes)?;
     let Some(blob) = gltf.blob.as_deref() else {
         return Ok(None);
     };
