@@ -29,7 +29,7 @@ use crate::scene::Scene;
 use bevy_math::{Mat4, Vec2, Vec3};
 use foreplay_audio::{CrowdMoodHistogram, EngineTelemetry, IslandAmbience, IslandSound, StepSurface};
 use foreplay_core::world_groundwork::{ColliderSurfaceType, GameplayEvent, GameplayEventBus, GameplayEventCursor};
-use foreplay_eris::society::HostIncident;
+use foreplay_eris::society::{HostIncident, RoadGraph};
 use foreplay_gameplay::{AvatarEvent, AvatarMode, Surface, VehicleEvent, WorldQuery};
 use std::sync::Arc;
 

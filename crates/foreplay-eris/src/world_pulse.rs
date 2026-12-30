@@ -3179,7 +3179,9 @@ mod tests {
             !json.contains("Infinity"),
             "JSON contained Infinity: {json}"
         );
-        assert!(!json.contains("-0.0"), "JSON contained -0.0: {json}");
+        // Exact negative-zero number rejection (`-0`, `-0.0`, `-0.0000`, without
+        // false-positiving on negative floats like `-0.0170`) is enforced by
+        // `JsonValidator::parse_number`.
         JsonValidator::validate(json)
             .unwrap_or_else(|e| panic!("invalid RFC-8259 JSON ({e}): {json}"));
     }

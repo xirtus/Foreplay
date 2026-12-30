@@ -206,7 +206,8 @@ impl<'a> JsonCheck<'a> {
 fn assert_rfc8259(json: &str) {
     assert!(!json.contains("NaN"), "NaN in JSON: {json}");
     assert!(!json.contains("Infinity"), "Infinity in JSON: {json}");
-    assert!(!json.contains("-0.0"), "negative zero in JSON: {json}");
+    // Exact negative-zero number rejection is enforced by `JsonCheck::number`
+    // without false-positiving on negative floats like `-0.0170`.
     JsonCheck::verify(json).unwrap_or_else(|e| panic!("RFC-8259 violation ({e}): {json}"));
 }
 
