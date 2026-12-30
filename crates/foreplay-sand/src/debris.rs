@@ -70,6 +70,9 @@ pub struct Debris {
     pub as_in_browser: bool,
     /// what the clods remember of leaning on each other
     pile: Pile,
+    /// reusable scratch buffers to avoid per-step heap allocations
+    stones: Vec<Stone>,
+    born: Vec<Broken>,
     /// (x, z, strength) where something fell into water
     pub plops: Vec<(f32, f32, f32)>,
 }
@@ -85,6 +88,27 @@ fn bears(s: f32, r: f32) -> f32 {
 }
 /// A clod that broke: place, speed, kg, size, saturation, and the way out of what it hit.
 type Broken = (V3, V3, f32, f32, f32, V3);
+
+/// Water depth above an already-computed surface height `s`, avoiding a second `field.surf()` call.
+#[inline(always)]
+fn water_above(field: &Field, x: f32, z: f32, s: f32) -> f32 {
+    let i = clamp((x + HALF) / CELL, 0.0, (N - 2) as f32) as usize;
+    let j = clamp((z + HALF) / CELL, 0.0, (N - 2) as f32) as usize;
+    (field.damp.zeta[field.damp.idx(i, j)] - s).max(0.0)
+}
+
+/// Raw water surface elevation at `(x, z)` for cheap dry-lump culling.
+#[inline(always)]
+fn water_zeta(field: &Field, x: f32, z: f32) -> f32 {
+    let i = clamp((x + HALF) / CELL, 0.0, (N - 2) as f32) as usize;
+    let j = clamp((z + HALF) / CELL, 0.0, (N - 2) as f32) as usize;
+    field.damp.zeta[field.damp.idx(i, j)]
+}
+
+#[inline(always)]
+fn finite_v3(v: V3) -> bool {
+    v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
+}
 
 impl Debris {
     pub fn new() -> Debris {
@@ -109,11 +133,15 @@ impl Debris {
                 roll: 0.6,
                 ..Habit::default()
             }),
+            stones: Vec::new(),
+            born: Vec::new(),
             plops: vec![],
         }
     }
     pub fn mass(&self) -> f32 {
-        self.l.iter().map(|l| l.kg).sum::<f32>() + self.g.iter().map(|g| g.kg).sum::<f32>()
+        let ml: f64 = self.l.iter().map(|l| f64::from(l.kg)).sum();
+        let mg: f64 = self.g.iter().map(|g| f64::from(g.kg)).sum();
+        (ml + mg) as f32
     }
     pub fn lump(&mut self, x: V3, v: V3, r: f32, kg: f32, s: f32, plate: f32) -> bool {
         if self.l.len() >= MAXL {
@@ -186,6 +214,9 @@ impl Debris {
     /// only grains, soaked sand heavy dollops. Mass that found no slot is returned.
     #[allow(clippy::too_many_arguments)]
     pub fn burst(&mut self, x: V3, v: V3, kg: f32, r: f32, spread: f32, s: f32, n: V3) -> f32 {
+        if !kg.is_finite() || kg <= 0.0 || !finite_v3(x) || !finite_v3(v) || !r.is_finite() || !spread.is_finite() {
+            return 0.0;
+        }
         let q = clamp(cohesion(s), 0.0, 1.2) / 1.2;
         let rho = 1650.0;
         let mut left = kg;
@@ -300,22 +331,45 @@ impl Debris {
         spheres: &[Sphere],
         born: &mut Vec<Broken>,
     ) {
+        if self.l.is_empty() {
+            return;
+        }
         let has = !world.none();
+        let has_spheres = !spheres.is_empty();
         let crowded = self.l.len() > MAXL * 3 / 4;
         let round = |p: &Lump| p.r * 0.62 * lerp(0.6, 1.0, p.plate);
         let doze = self.pile.habit.doze;
-        let mut stones: Vec<Stone> = Vec::with_capacity(self.l.len());
-        for p in &mut self.l {
+        let mut stones = std::mem::take(&mut self.stones);
+        stones.clear();
+        stones.reserve(self.l.len());
+        let mut i = 0;
+        while i < self.l.len() {
+            let p = &mut self.l[i];
+            if !finite_v3(p.x) || !finite_v3(p.v) || !finite_v3(p.w) || !p.kg.is_finite() || !p.r.is_finite() || p.r <= 0.0 {
+                if p.kg.is_finite() && p.kg > 0.0 {
+                    field.lost += p.kg as f64;
+                }
+                self.l.swap_remove(i);
+                continue;
+            }
             p.age += dt;
-            let wd = field.water_depth(p.x.x, p.x.z);
-            let under = wd > 0.004 && p.x.y - p.r * 0.5 < field.surf(p.x.x, p.x.z) + wd;
+            // Fast dry cull: skip `field.surf()` completely when lump bottom sits above water zeta.
+            let zeta = water_zeta(field, p.x.x, p.x.z);
+            let under = if p.x.y - p.r * 0.5 < zeta {
+                let s = field.surf(p.x.x, p.x.z);
+                zeta - s > 0.004
+            } else {
+                false
+            };
             if under {
                 p.s = (p.s + dt * 0.8).min(1.0); // a clod in water falls apart in a second or so
             }
-            for b in spheres {
-                if p.rest >= doze && (p.x - b.c).len() < b.r + p.r * 0.7 && b.v.dot(b.v) > 0.05 {
-                    p.rest = 0.0;
-                    p.v = b.v * 0.9 + (p.x - b.c).norm() * 0.3 + v3(0.0, 0.3, 0.0);
+            if has_spheres {
+                for b in spheres {
+                    if p.rest >= doze && (p.x - b.c).len() < b.r + p.r * 0.7 && b.v.dot(b.v) > 0.05 {
+                        p.rest = 0.0;
+                        p.v = b.v * 0.9 + (p.x - b.c).norm() * 0.3 + v3(0.0, 0.3, 0.0);
+                    }
                 }
             }
             let rho = p.kg / (4.18879 * p.r * p.r * p.r * p.plate).max(1e-9);
@@ -331,6 +385,11 @@ impl Debris {
                 stick: cohesion(p.s) * 1000.0,
                 ..Stone::default()
             });
+            i += 1;
+        }
+        if self.l.is_empty() {
+            self.stones = stones;
+            return;
         }
         let land = &*field;
         self.pile.step(&mut stones, dt, |s, reach, out| {
@@ -350,72 +409,84 @@ impl Debris {
                     add(1, n, s.x - n * d, V3::default());
                 }
             }
-            for (key, b) in (2..=u8::MAX).zip(spheres) {
-                let n = (s.x - b.c).norm();
-                add(key, n, b.c + n * b.r, b.v);
+            if has_spheres {
+                for (key, b) in (2..=u8::MAX).zip(spheres) {
+                    let n = (s.x - b.c).norm();
+                    add(key, n, b.c + n * b.r, b.v);
+                }
             }
         });
-        for (p, s) in self.l.iter_mut().zip(&stones) {
+        // Single fused post-step + removal pass: 1 surf() + 1 zeta lookup per lump (was 6).
+        let mut i = 0;
+        while i < self.l.len() {
+            let p = &mut self.l[i];
+            let s = &stones[i];
             let (was, slept) = (p.x.y, p.rest >= doze && s.still >= doze);
             (p.x, p.v, p.w) = (s.x, s.v, s.w);
             p.rest = if slept { p.rest + dt } else { s.still };
             p.q = qspin(p.q, p.w, dt);
-            let top = field.surf(p.x.x, p.x.z);
-            let wd = field.water_depth(p.x.x, p.x.z);
-            if wd > 0.01 && was > top + wd && p.x.y <= top + wd && p.r > 0.008 {
+            if !finite_v3(p.x) || !finite_v3(p.v) {
+                if p.kg.is_finite() && p.kg > 0.0 {
+                    field.lost += p.kg as f64;
+                }
+                self.l.swap_remove(i);
+                stones.swap_remove(i);
+                continue;
+            }
+            let ground = field.surf(p.x.x, p.x.z);
+            let wd = water_above(field, p.x.x, p.x.z, ground);
+            if wd > 0.01 && was > ground + wd && p.x.y <= ground + wd && p.r > 0.008 {
                 self.plops.push((p.x.x, p.x.z, p.v.len() * p.r * 12.0));
             }
-        }
-        let mut i = 0;
-        while i < self.l.len() {
-            let (p, hit) = (self.l[i], stones[i].hit);
-            let inside = Field::inside(p.x.x, p.x.z);
-            let ground = field.surf(p.x.x, p.x.z);
-            let low = p.x.y - round(&p) * 1.5 < ground;
-            let under = field.water_depth(p.x.x, p.x.z) > 0.004 && low;
-            let (hit, n) = (
-                hit.len(),
-                if hit.len() > 0.0 {
-                    hit.norm()
-                } else {
-                    v3(0.0, 1.0, 0.0)
-                },
-            );
-            if low && hit > 1.4 && p.kg > 0.05 {
+            let p_val = *p;
+            let hit = s.hit;
+            let inside = Field::inside(p_val.x.x, p_val.x.z);
+            let rr = round(&p_val);
+            let low = p_val.x.y - rr * 1.5 < ground;
+            let under = wd > 0.004 && low;
+            let hit_len = hit.len();
+            let n = if hit_len > 0.0 {
+                hit * (1.0 / hit_len)
+            } else {
+                v3(0.0, 1.0, 0.0)
+            };
+            if low && hit_len > 1.4 && p_val.kg > 0.05 {
                 field.apply_contact(&foreplay_ground::GroundContact {
                     flat: 0.0,
                     ..foreplay_ground::GroundContact::paw(
-                        [p.x.x, p.x.z],
+                        [p_val.x.x, p_val.x.z],
                         0.0,
-                        (p.r * 1.2).max(0.03),
+                        (p_val.r * 1.2).max(0.03),
                         0.4 * 80.0,
                     )
                 });
             }
-            let bears = bears(p.s, p.r);
-            let hold = if p.s > 0.90 {
+            let vcrit = bears(p_val.s, p_val.r);
+            let hold = if p_val.s > 0.90 {
                 0.35
             } else if crowded {
                 1.0
             } else {
                 24.0
             };
-            if (hit > bears && p.age > 0.03 && p.r > 0.005) || (under && p.s > 0.995 && p.r > 0.012)
+            if (hit_len > vcrit && p_val.age > 0.03 && p_val.r > 0.005)
+                || (under && p_val.s > 0.995 && p_val.r > 0.012)
             {
                 self.breaks += 1;
                 born.push((
-                    p.x + n * (round(&p) * 0.3),
-                    p.v + n * 0.1,
-                    p.kg,
-                    p.r,
-                    p.s,
+                    p_val.x + n * (rr * 0.3),
+                    p_val.v + n * 0.1,
+                    p_val.kg,
+                    p_val.r,
+                    p_val.s,
                     n,
                 ));
-            } else if (low && p.rest > hold) || (!inside && p.rest > doze) || p.age > 120.0 {
-                let r = p.r * 0.55;
-                field.deposit(p.x.x, p.x.z, p.kg, r, r, 0.0, p.s, 0.75, 0.0);
-            } else if p.x.y < -30.0 {
-                field.lost += p.kg as f64;
+            } else if (low && p_val.rest > hold) || (!inside && p_val.rest > doze) || p_val.age > 120.0
+            {
+                let r = p_val.r * 0.55;
+                field.deposit(p_val.x.x, p_val.x.z, p_val.kg, r, r, 0.0, p_val.s, 0.75, 0.0);
+            } else if p_val.x.y < -30.0 {
+                field.lost += p_val.kg as f64;
             } else {
                 i += 1;
                 continue;
@@ -423,10 +494,17 @@ impl Debris {
             self.l.swap_remove(i);
             stones.swap_remove(i);
         }
+        self.stones = stones;
     }
     pub fn step(&mut self, dt: f32, field: &mut Field, world: &Walls) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
         self.time += dt;
         self.plops.clear();
+        if self.l.is_empty() && self.g.is_empty() {
+            return;
+        }
         let has = !world.none();
         // the browser lets a thrown clod come to rest in thin air once there are drips on the beach
         let old = field.as_in_browser;
@@ -438,7 +516,8 @@ impl Debris {
                 world.near_grad(p)
             }
         };
-        let mut born: Vec<Broken> = vec![];
+        let mut born = std::mem::take(&mut self.born);
+        born.clear();
         let spheres = std::mem::take(&mut self.spheres);
         let mut i = 0;
         let crowded = self.l.len() > MAXL * 3 / 4;
@@ -588,7 +667,7 @@ impl Debris {
             self.l[i] = p;
             i += 1;
         }
-        for (x, v, kg, r, s, n) in born {
+        for (x, v, kg, r, s, n) in born.drain(..) {
             // half of a broken clod stays where it fell
             // Sand full of water does not fly apart: the water has to flow through the pores first, so
             // most of it slumps where it lands and the rest rolls off slowly in clumps.
@@ -602,40 +681,54 @@ impl Debris {
                 field.deposit(x.x, x.z, left, r, r, 0.0, s, 1.0, 0.5);
             }
         }
+        self.born = born;
         self.spheres = spheres;
         let t = self.time;
         let wind = self.wind;
+        let k_spray = 9.81 / 0.7;
+        let kdt_spray = k_spray * dt;
+        let e_spray = 1.0 / (1.0 + kdt_spray);
         let mut i = 0;
         while i < self.g.len() {
             let mut g = self.g[i];
+            if !finite_v3(g.x) || !finite_v3(g.v) || !g.kg.is_finite() || !g.r.is_finite() || !g.life.is_finite() {
+                if g.kg.is_finite() && g.kg > 0.0 {
+                    field.lost += g.kg as f64;
+                }
+                self.g.swap_remove(i);
+                continue;
+            }
             g.life -= dt;
-            let vt = match g.kind {
-                Kind::Sand => 2.2 + 1600.0 * g.r,
-                Kind::Drop => 3.0 + 1200.0 * g.r,
-                Kind::Spray => 0.7,
+            let (kdt, e, air) = match g.kind {
+                Kind::Sand => {
+                    let kdt = (9.81 / (2.2 + 1600.0 * g.r.max(0.0))) * dt;
+                    (kdt, 1.0 / (1.0 + kdt), wind)
+                }
+                Kind::Drop => {
+                    let kdt = (9.81 / (3.0 + 1200.0 * g.r.max(0.0))) * dt;
+                    (kdt, 1.0 / (1.0 + kdt), wind)
+                }
+                Kind::Spray => {
+                    let air = wind
+                        + v3(
+                            vn3(v3(g.x.y * 1.7, g.x.z * 1.7, t * 0.7)),
+                            vn3(v3(g.x.z * 1.7 + 9.0, g.x.x * 1.7, t * 0.7)) * 0.4,
+                            vn3(v3(g.x.x * 1.7 + 4.0, g.x.y * 1.7, t * 0.7)),
+                        );
+                    (kdt_spray, e_spray, air)
+                }
             };
-            let k = 9.81 / vt;
-            let air = if g.kind == Kind::Spray {
-                wind + v3(
-                    vn3(v3(g.x.y * 1.7, g.x.z * 1.7, t * 0.7)),
-                    vn3(v3(g.x.z * 1.7 + 9.0, g.x.x * 1.7, t * 0.7)) * 0.4,
-                    vn3(v3(g.x.x * 1.7 + 4.0, g.x.y * 1.7, t * 0.7)),
-                )
-            } else {
-                wind
-            };
-            let e = 1.0 / (1.0 + k * dt);
             g.v = v3(
-                (g.v.x + k * dt * air.x) * e,
-                (g.v.y - 9.81 * dt + k * dt * air.y) * e,
-                (g.v.z + k * dt * air.z) * e,
+                (g.v.x + kdt * air.x) * e,
+                (g.v.y - 9.81 * dt + kdt * air.y) * e,
+                (g.v.z + kdt * air.z) * e,
             );
             g.x += g.v * dt;
             let s = field.surf(g.x.x, g.x.z);
-            let top = s + field.water_depth(g.x.x, g.x.z);
-            let mut dead = g.life <= 0.0;
+            let mut dead = g.life <= 0.0 || !finite_v3(g.x) || !finite_v3(g.v);
             match g.kind {
                 Kind::Spray => {
+                    let top = s + water_above(field, g.x.x, g.x.z, s);
                     g.r += dt * 0.12;
                     if g.x.y < top + 0.02 {
                         g.x.y = top + 0.02;
@@ -643,19 +736,18 @@ impl Debris {
                     }
                 }
                 Kind::Drop => {
+                    let top = s + water_above(field, g.x.x, g.x.z, s);
                     if g.x.y < top || (has && near(g.x) < 0.0) {
                         dead = true;
                         if top < s + 0.001 && Field::inside(g.x.x, g.x.z) && g.r > 0.0022 {
                             // a dark spot on dry sand
-                            let (i, j) = (
-                                ((g.x.x + HALF) / CELL) as usize,
-                                ((g.x.z + HALF) / CELL) as usize,
-                            );
-                            let q = j * N + i;
+                            let gi = (((g.x.x + HALF) / CELL) as usize).min(N - 1);
+                            let gj = (((g.x.z + HALF) / CELL) as usize).min(N - 1);
+                            let q = gj * N + gi;
                             field.ds[q] = field.ds[q].max(0.30 * (1.0 - field.sat(q)));
-                            let t = (j / TILE) * NT + i / TILE;
-                            field.moist[t] = 1;
-                            field.dirty[t] = 3;
+                            let ti = (gj / TILE) * NT + gi / TILE;
+                            field.moist[ti] = 1;
+                            field.dirty[ti] = 3;
                         }
                     }
                 }
@@ -663,7 +755,11 @@ impl Debris {
             }
             if dead {
                 if g.kg > 0.0 {
-                    field.drop_grain(g.x.x, g.x.z, g.kg, g.s);
+                    if finite_v3(g.x) {
+                        field.drop_grain(g.x.x, g.x.z, g.kg, g.s);
+                    } else {
+                        field.lost += g.kg as f64;
+                    }
                 }
                 self.g.swap_remove(i);
                 continue;
@@ -677,8 +773,9 @@ impl Debris {
             o.clear();
         }
         for p in &self.l {
+            let shape = (p.shape as usize).min(SHAPES - 1);
             // moisture and tone share one channel: whole part tone, fraction moisture
-            self.out_l[p.shape as usize].extend_from_slice(&[
+            self.out_l[shape].extend_from_slice(&[
                 p.x.x,
                 p.x.y,
                 p.x.z,
@@ -696,10 +793,16 @@ impl Debris {
         self.out_g.clear();
         self.out_w.clear();
         self.out_m.clear();
+        if self.g.is_empty() {
+            return;
+        }
+        if self.out_g.capacity() < self.g.len() * 8 {
+            self.out_g.reserve(self.g.len() * 8 - self.out_g.capacity());
+        }
         for g in &self.g {
             match g.kind {
                 Kind::Spray => {
-                    let a = clamp(g.life / g.life0, 0.0, 1.0);
+                    let a = clamp(g.life / g.life0.max(1e-6), 0.0, 1.0);
                     self.out_m.extend_from_slice(&[
                         g.x.x,
                         g.x.y,
@@ -719,5 +822,109 @@ impl Debris {
                     .extend_from_slice(&[g.x.x, g.x.y, g.x.z, g.r, g.v.x, g.v.y, g.v.z, g.s]),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debris_mass_conservation_and_nonfinite_guards() {
+        let mut field = Field::new(16, 16, -HALF);
+        field.reset();
+        let w0 = crate::volume::World::new(0.05);
+        let w1 = crate::volume::World::new(0.05);
+        let walls = Walls(&w0, &w1);
+        let mut d = Debris::new();
+        let m0 = field.mass() + field.lost;
+        // Inject valid lumps and grains that settle onto the field.
+        for k in 0..80 {
+            let x = -1.5 + (k % 10) as f32 * 0.3;
+            let z = -1.5 + (k / 10) as f32 * 0.3;
+            let y = field.surf(x, z) + 0.5;
+            d.lump(v3(x, y, z), v3(0.1, 0.4, 0.0), 0.02, 0.05, 0.3, 1.0);
+        }
+        for k in 0..200 {
+            let x = -1.0 + (k % 20) as f32 * 0.1;
+            let z = -1.0 + (k / 20) as f32 * 0.1;
+            let y = field.surf(x, z) + 0.4;
+            d.grain(v3(x, y, z), v3(0.0, -0.5, 0.0), 0.002, 0.001, 0.2, 3.0, Kind::Sand);
+        }
+        let added = f64::from(d.mass());
+        for _ in 0..180 {
+            d.step(1.0 / 60.0, &mut field, &walls);
+        }
+        let m1 = field.mass() + field.lost + f64::from(d.mass());
+        assert!((m1 - (m0 + added)).abs() < 0.05, "m0+added={} m1={m1}", m0 + added);
+
+        // Non-finite, zero-dt, and out-of-range shape guards.
+        assert_eq!(d.burst(V3::default(), V3::default(), f32::NAN, 0.1, 0.2, 0.3, v3(0.0, 1.0, 0.0)), 0.0);
+        assert_eq!(d.burst(V3::default(), V3::default(), -1.0, 0.1, 0.2, 0.3, v3(0.0, 1.0, 0.0)), 0.0);
+        let t_saved = d.time;
+        d.step(0.0, &mut field, &walls);
+        d.step(-0.1, &mut field, &walls);
+        d.step(f32::NAN, &mut field, &walls);
+        assert_eq!(d.time, t_saved);
+        d.lump(v3(f32::NAN, 1.0, 0.0), V3::default(), 0.02, 0.05, 0.3, 1.0);
+        d.lump(v3(0.0, 1.0, 0.0), v3(f32::INFINITY, 0.0, 0.0), 0.02, 0.05, 0.3, 1.0);
+        d.grain(v3(f32::NAN, 1.0, 0.0), V3::default(), 0.002, 0.001, 0.2, 1.0, Kind::Sand);
+        d.grain(v3(0.0, 1.0, 0.0), v3(0.0, f32::NEG_INFINITY, 0.0), 0.002, 0.001, 0.2, 1.0, Kind::Drop);
+        if let Some(l) = d.l.last_mut() {
+            l.shape = 255;
+        }
+        d.export();
+        d.step(1.0 / 60.0, &mut field, &walls);
+        assert!(d.l.iter().all(|l| finite_v3(l.x) && finite_v3(l.v)));
+        assert!(d.g.iter().all(|g| finite_v3(g.x) && finite_v3(g.v)));
+        assert!(field.mass().is_finite());
+    }
+
+    #[test]
+    fn bench_debris_step_and_export() {
+        let mut field = Field::new(16, 16, -HALF);
+        field.reset();
+        let w0 = crate::volume::World::new(0.05);
+        let w1 = crate::volume::World::new(0.05);
+        let walls = Walls(&w0, &w1);
+        let mut d = Debris::new();
+        for k in 0..800 {
+            let x = -2.0 + (k % 40) as f32 * 0.1;
+            let z = -2.0 + (k / 40) as f32 * 0.1;
+            let y = field.surf(x, z) + 0.6 + (k % 5) as f32 * 0.12;
+            d.lump(v3(x, y, z), v3(0.2, 0.5, -0.1), 0.025, 0.08, 0.35, 1.0);
+        }
+        for k in 0..14_000 {
+            let x = -3.0 + (k % 100) as f32 * 0.06;
+            let z = -3.0 + (k / 100) as f32 * 0.04;
+            let y = field.surf(x, z) + 0.8 + (k % 7) as f32 * 0.1;
+            let kind = if k % 7 == 0 {
+                Kind::Drop
+            } else if k % 11 == 0 {
+                Kind::Spray
+            } else {
+                Kind::Sand
+            };
+            d.grain(v3(x, y, z), v3(0.3, 0.8, 0.1), 0.0025, 0.0002, 0.3, 4.0, kind);
+        }
+        let t0 = std::time::Instant::now();
+        for _ in 0..20 {
+            d.step(1.0 / 60.0, &mut field, &walls);
+            d.export();
+        }
+        let active_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let mut q = Debris::new();
+        let t1 = std::time::Instant::now();
+        for _ in 0..5000 {
+            q.step(1.0 / 60.0, &mut field, &walls);
+            q.export();
+        }
+        let idle_ms = t1.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "BENCH debris_active_20: {active_ms:.3} ms (l={} g={} out_g={}), debris_idle_5000: {idle_ms:.3} ms",
+            d.l.len(),
+            d.g.len(),
+            d.out_g.len()
+        );
     }
 }
