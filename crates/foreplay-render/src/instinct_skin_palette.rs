@@ -17,16 +17,19 @@
 //! - `10,000` agents × `32` slots × `48 B` = **`15,360,000 B` (`15.36 MB` / `14.65 MiB`)**
 //!
 //! ## PR B Seam (`crowd_renderer.rs` `@group(0)` — keeps `CrowdSkinnedInstanceGpu` at `48 B`)
-//! `crowd_renderer.rs` is left untouched here to avoid merge conflicts with `#1056`.
-//! PR B wires [`InstinctSkinPalettePass::palette_buffer`] with ~10 lines:
+//! `crowd_renderer.rs` wires [`InstinctSkinPalettePass::palette_buffer`] directly (PR `#1244`):
 //! 1. `@group(0) @binding(1) var<storage, read> b_live_palette: array<GpuBoneAffine3x4>;`
 //!    bound directly to `palette_pass.palette_buffer()` (zero readback, zero copies).
 //! 2. `@group(0) @binding(2) var<storage, read> b_bone_to_slot: array<u32>;`
-//!    bound to the `224 B` packed LUT from [`PaletteBoneMap::pack_bone_to_slot_u32`].
-//! 3. `@group(1) @binding(3) var<storage, read> b_inst_pose_slot: array<u32>;`
+//!    bound to the packed LUT from [`InstinctSkinPalettePass::bone_to_slot_u32`] (computed once at
+//!    construction; `224 B` for `GENNY`, zero `generate_anatomy()` rebuilds per bind).
+//! 3. `@group(0) @binding(3) var<uniform> u_live_pose: vec4<u32>;`
+//!    (`x = slot_stride`, `y = max_live_agents`, `z = lut_bones`, `w = enabled`).
+//! 4. `@group(1) @binding(4) var<storage, read> b_inst_pose_slot: array<u32>;`
 //!    (`4 B`/instance side buffer copied in `cs_scatter_3d` from the free
-//!    `CrowdPersonGpu.arch_cycle_tier_flags.w`, keeping `CrowdSkinnedInstanceGpu` at `48 B`).
-//! 4. In `vs_skinned_3d::skin_bone_single`, when `live_tag != 0u`, resolve
+//!    `CrowdPersonGpu.arch_cycle_tier_flags.w`, keeping `CrowdSkinnedInstanceGpu` at `48 B`;
+//!    `@group(1) @binding(3)` is occupied by `b_bucket_offsets`).
+//! 5. In `vs_skinned_3d::skin_bone_single`, when `live_tag != 0u`, resolve
 //!    `slot = (b_bone_to_slot[b_idx >> 2u] >> ((b_idx & 3u) * 8u)) & 0xFFu` and read
 //!    `b_live_palette[(live_tag - 1u) * slot_stride + slot]`; when `live_tag == 0u`,
 //!    fall through to the existing baked `b_pose_bones` atlas unchanged.
@@ -54,6 +57,10 @@ pub const MAX_PALETTE_BONES: usize = 255;
 pub const GENNY_UNIQUE_SLOTS: usize = 32;
 /// Total bones in the `foreplay_anatomy` `GENNY` skeleton.
 pub const GENNY_BONE_COUNT: usize = 222;
+/// Expected SoA output channel count for `FPINST03` pose buffers (`22 * 6`).
+pub const INSTINCT_POSE_DIM_FPINST03: usize = INSTINCT_OUT_DIM;
+/// Expected SoA output channel count for `FPINST04` pose+aux buffers (`132` pose + `4` aux).
+pub const INSTINCT_POSE_DIM_FPINST04: usize = INSTINCT_OUT_DIM + 4;
 
 /// Exact `48 B` row-major `3×4` affine bone matrix matching `CROWD_SKINNED_3D_WGSL::GpuBoneAffine3x4`.
 #[repr(C)]
@@ -443,6 +450,16 @@ impl PaletteBoneMap {
             validate_so3(&slot.conj_col_major, s)?;
         }
 
+        // Enforce unique slot definitions so no redundant duplicate slots occupy the compact palette.
+        for i in 0..slot_count {
+            let si = slot_key(&self.slots[i]);
+            for j in (i + 1)..slot_count {
+                if si == slot_key(&self.slots[j]) {
+                    return Err(format!("duplicate PaletteBoneSlot definition at indices {i} and {j}"));
+                }
+            }
+        }
+
         for (b, &slot_idx) in self.bone_to_slot.iter().enumerate() {
             if (slot_idx as usize) >= slot_count {
                 return Err(format!(
@@ -552,14 +569,20 @@ impl PaletteBoneMap {
     }
 }
 
-/// GPU compute pass converting SoA `[132][agent_stride]` `ortho6d` poses into a
+/// GPU compute pass converting SoA `[132|136][agent_stride]` `ortho6d` poses into a
 /// contiguous GPU-resident [`GpuBoneAffine3x4`] unique-slot palette buffer.
+///
+/// Supports both `FPINST03` (`132`-dim) and `FPINST04` (`136`-dim) SoA buffers, reading
+/// pose channels `[0..132]` and ignoring `FPINST04` aux channels `[132..136]` with zero copies.
 #[derive(Debug)]
 pub struct InstinctSkinPalettePass {
     max_agents: usize,
     agent_stride: usize,
+    input_out_dim: usize,
     slot_stride: usize,
     archetype_count: usize,
+    bone_map: PaletteBoneMap,
+    bone_to_slot_u32: Vec<u32>,
     pipeline: wgpu::ComputePipeline,
     bind_group: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
@@ -588,8 +611,9 @@ impl InstinctSkinPalettePass {
         )
     }
 
-    /// Allocate persistent GPU descriptor and palette buffers and bind `ortho6d_soa_buffer`
-    /// (`[132][agent_stride]` `f32`, `STORAGE` usage) directly for zero-readback dispatch.
+    /// Allocate persistent GPU descriptor and palette buffers and bind a `132`-dim (`FPINST03`)
+    /// `ortho6d_soa_buffer` (`[132][agent_stride]` `f32`, `STORAGE` usage) directly for
+    /// zero-readback dispatch.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -598,6 +622,55 @@ impl InstinctSkinPalettePass {
         max_agents: usize,
         maps: &[PaletteBoneMap],
     ) -> Result<Self, String> {
+        Self::new_with_pose_dim(
+            device,
+            queue,
+            ortho6d_soa_buffer,
+            agent_stride,
+            max_agents,
+            INSTINCT_POSE_DIM_FPINST03,
+            maps,
+        )
+    }
+
+    /// Construct a palette pass for a single custom [`PaletteBoneMap`] (for example a
+    /// non-`GENNY` compact rig) and an explicit SoA `pose_out_dim` (`132` or `136`).
+    pub fn new_with_bone_map(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ortho6d_soa_buffer: &wgpu::Buffer,
+        agent_stride: usize,
+        max_agents: usize,
+        pose_out_dim: usize,
+        bone_map: &PaletteBoneMap,
+    ) -> Result<Self, String> {
+        Self::new_with_pose_dim(
+            device,
+            queue,
+            ortho6d_soa_buffer,
+            agent_stride,
+            max_agents,
+            pose_out_dim,
+            std::slice::from_ref(bone_map),
+        )
+    }
+
+    /// Allocate persistent GPU descriptor and palette buffers and bind a `132`-dim (`FPINST03`)
+    /// or `136`-dim (`FPINST04`) `ortho6d_soa_buffer` (`[pose_out_dim][agent_stride]` `f32`,
+    /// `STORAGE` usage) directly for zero-readback dispatch.
+    ///
+    /// Reads only pose channels `[0..132]` and ignores `FPINST04` aux channels `[132..136]`
+    /// with zero extra copies.
+    pub fn new_with_pose_dim(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ortho6d_soa_buffer: &wgpu::Buffer,
+        agent_stride: usize,
+        max_agents: usize,
+        pose_out_dim: usize,
+        maps: &[PaletteBoneMap],
+    ) -> Result<Self, String> {
+        let input_out_dim = validate_pose_out_dim(pose_out_dim)?;
         if max_agents == 0 {
             return Err("max_agents must be >= 1".to_string());
         }
@@ -609,14 +682,23 @@ impl InstinctSkinPalettePass {
         if maps.is_empty() {
             return Err("at least one PaletteBoneMap is required".to_string());
         }
+        let max_agents_u32 = u32::try_from(max_agents)
+            .map_err(|_| format!("max_agents ({max_agents}) exceeds u32::MAX"))?;
+        let agent_stride_u32 = u32::try_from(agent_stride)
+            .map_err(|_| format!("agent_stride ({agent_stride}) exceeds u32::MAX"))?;
+        let archetype_count_u32 = u32::try_from(maps.len())
+            .map_err(|_| format!("archetype count ({}) exceeds u32::MAX", maps.len()))?;
+        if !ortho6d_soa_buffer.usage().contains(wgpu::BufferUsages::STORAGE) {
+            return Err("ortho6d_soa_buffer must include wgpu::BufferUsages::STORAGE".to_string());
+        }
 
-        let min_input_bytes = (INSTINCT_OUT_DIM as u64)
+        let min_input_bytes = (input_out_dim as u64)
             .checked_mul(agent_stride as u64)
             .and_then(|n| n.checked_mul(4))
             .ok_or_else(|| "ortho6d input size overflow".to_string())?;
         if ortho6d_soa_buffer.size() < min_input_bytes {
             return Err(format!(
-                "ortho6d_soa_buffer too small: got {} B, expected >= {min_input_bytes} B",
+                "ortho6d_soa_buffer too small for pose_out_dim={input_out_dim}: got {} B, expected >= {min_input_bytes} B",
                 ortho6d_soa_buffer.size()
             ));
         }
@@ -628,7 +710,8 @@ impl InstinctSkinPalettePass {
         for (arch_idx, map) in maps.iter().enumerate() {
             map.validate()
                 .map_err(|e| format!("invalid PaletteBoneMap[{arch_idx}]: {e}"))?;
-            let slot_offset = gpu_slots.len() as u32;
+            let slot_offset = u32::try_from(gpu_slots.len())
+                .map_err(|_| format!("total palette slots ({}) exceeds u32::MAX", gpu_slots.len()))?;
             slot_stride = slot_stride.max(map.slots.len());
 
             let mut parent22 = [-1i32; 24];
@@ -711,11 +794,16 @@ impl InstinctSkinPalettePass {
             cache: None,
         });
 
+        let slot_stride_u32 = u32::try_from(slot_stride)
+            .map_err(|_| format!("slot_stride ({slot_stride}) exceeds u32::MAX"))?;
+        let bone_map = maps[0].clone();
+        let bone_to_slot_u32 = bone_map.pack_bone_to_slot_u32();
+
         let uniforms = PaletteUniforms {
-            agent_count: max_agents as u32,
-            agent_stride: agent_stride as u32,
-            slot_stride: slot_stride as u32,
-            archetype_count: maps.len() as u32,
+            agent_count: max_agents_u32,
+            agent_stride: agent_stride_u32,
+            slot_stride: slot_stride_u32,
+            archetype_count: archetype_count_u32,
         };
         let uniform_buffer = create_buf_init(
             device,
@@ -787,8 +875,11 @@ impl InstinctSkinPalettePass {
         Ok(Self {
             max_agents,
             agent_stride,
+            input_out_dim,
             slot_stride,
             archetype_count: maps.len(),
+            bone_map,
+            bone_to_slot_u32,
             pipeline,
             bind_group,
             uniform_buffer,
@@ -826,6 +917,28 @@ impl InstinctSkinPalettePass {
     #[must_use]
     pub const fn slot_stride(&self) -> usize {
         self.slot_stride
+    }
+
+    /// Validated SoA output channel count of the bound pose buffer (`132` or `136`).
+    #[inline]
+    #[must_use]
+    pub const fn input_out_dim(&self) -> usize {
+        self.input_out_dim
+    }
+
+    /// Primary (`archetype 0`) validated [`PaletteBoneMap`] bound by this pass.
+    #[inline]
+    #[must_use]
+    pub fn bone_map(&self) -> &PaletteBoneMap {
+        &self.bone_map
+    }
+
+    /// Pre-packed little-endian `u32` `bone_to_slot` LUT (`4 × u8` per word) computed once
+    /// at construction for direct upload to `vs_skinned_3d` (`b_bone_to_slot`).
+    #[inline]
+    #[must_use]
+    pub fn bone_to_slot_u32(&self) -> &[u32] {
+        &self.bone_to_slot_u32
     }
 
     /// Number of archetype maps uploaded.
@@ -1250,6 +1363,45 @@ fn create_buf_init(
     buf
 }
 
+fn validate_pose_out_dim(pose_out_dim: usize) -> Result<usize, String> {
+    match pose_out_dim {
+        INSTINCT_POSE_DIM_FPINST03 | INSTINCT_POSE_DIM_FPINST04 => Ok(pose_out_dim),
+        other => Err(format!(
+            "unsupported pose_out_dim {other} (expected {INSTINCT_POSE_DIM_FPINST03} for FPINST03 or {INSTINCT_POSE_DIM_FPINST04} for FPINST04)"
+        )),
+    }
+}
+
+#[inline]
+fn f32_canon_bits(v: f32) -> u32 {
+    if v == 0.0 {
+        0.0_f32.to_bits()
+    } else {
+        v.to_bits()
+    }
+}
+
+#[inline]
+fn vec3_canon_bits(v: [f32; 3]) -> [u32; 3] {
+    [f32_canon_bits(v[0]), f32_canon_bits(v[1]), f32_canon_bits(v[2])]
+}
+
+fn slot_key(slot: &PaletteBoneSlot) -> (i32, i32, i32, u32, [u32; 3], [u32; 3], [[u32; 3]; 3]) {
+    (
+        slot.parent_slot,
+        slot.joint_a,
+        slot.joint_b,
+        f32_canon_bits(slot.blend_t),
+        vec3_canon_bits(slot.rest_head),
+        vec3_canon_bits(slot.rest_offset),
+        [
+            vec3_canon_bits(slot.conj_col_major[0]),
+            vec3_canon_bits(slot.conj_col_major[1]),
+            vec3_canon_bits(slot.conj_col_major[2]),
+        ],
+    )
+}
+
 #[inline]
 fn all_finite3(v: [f32; 3]) -> bool {
     v[0].is_finite() && v[1].is_finite() && v[2].is_finite()
@@ -1578,9 +1730,47 @@ mod tests {
         assert!(too_many.validate().is_err());
 
         // bone_to_slot out of range.
-        let mut bad_lut = base;
+        let mut bad_lut = base.clone();
         bad_lut.bone_to_slot[5] = GENNY_UNIQUE_SLOTS as u8;
         assert!(bad_lut.validate().is_err());
+
+        // Empty slots and empty bone_to_slot.
+        let mut empty_slots = base.clone();
+        empty_slots.slots.clear();
+        assert!(empty_slots.validate().is_err());
+
+        let mut empty_lut = base.clone();
+        empty_lut.bone_to_slot.clear();
+        assert!(empty_lut.validate().is_err());
+
+        // bone_to_slot longer than MAX_PALETTE_BONES (255).
+        let mut long_lut = base.clone();
+        long_lut.bone_to_slot = vec![0u8; MAX_PALETTE_BONES + 1];
+        assert!(long_lut.validate().is_err());
+
+        // Out-of-range joint index.
+        let mut bad_ja = base.clone();
+        bad_ja.slots[0].joint_a = -2;
+        assert!(bad_ja.validate().is_err());
+
+        let mut bad_jb = base.clone();
+        bad_jb.slots[0].joint_b = INSTINCT_BODY_JOINTS as i32;
+        assert!(bad_jb.validate().is_err());
+
+        // Out-of-range / NaN blend_t.
+        for bad_t in [-0.01_f32, 1.01_f32, f32::NAN] {
+            let mut m = base.clone();
+            m.slots[1].blend_t = bad_t;
+            assert!(m.validate().is_err(), "blend_t={bad_t} must fail validation");
+        }
+
+        // Exact duplicate slot (including -0.0 vs +0.0 normalization).
+        let mut dup_slot = base.clone();
+        let mut cloned = dup_slot.slots[0];
+        cloned.blend_t = -0.0;
+        cloned.rest_offset = [-0.0, 0.0, -0.0];
+        dup_slot.slots.push(cloned);
+        assert!(dup_slot.validate().is_err());
     }
 
     #[test]
@@ -1708,6 +1898,471 @@ mod tests {
         assert!(
             err < 1e-2,
             "conjugator must map canonical twist onto target bone dir (err={err:.4}°)"
+        );
+    }
+
+    fn build_custom_compact_map() -> PaletteBoneMap {
+        let mut instinct_rest_heads = [[0.0_f32; 3]; INSTINCT_BODY_JOINTS];
+        for j in 0..INSTINCT_BODY_JOINTS {
+            instinct_rest_heads[j] = [
+                (j as f32) * 0.05,
+                0.8 + (j as f32) * 0.07,
+                ((j % 3) as f32) * 0.03,
+            ];
+        }
+        let mut instinct_rest_offsets = [[0.0_f32; 3]; INSTINCT_BODY_JOINTS];
+        for j in 0..INSTINCT_BODY_JOINTS {
+            let p = INSTINCT_PARENT[j];
+            let hp = if p < 0 {
+                [0.0, 0.85, 0.0]
+            } else {
+                instinct_rest_heads[p as usize]
+            };
+            instinct_rest_offsets[j] = sub3(instinct_rest_heads[j], hp);
+        }
+
+        let conj_limb = rotation_arc_mat3([0.0, 1.0, 0.0], [0.7, 0.5, -0.5]);
+        let conj_arm = rotation_arc_mat3([1.0, 0.0, 0.0], [0.3, -0.8, 0.5]);
+
+        let h0 = [0.0, 0.85, 0.0];
+        let h1 = [0.0, 1.10, 0.02];
+        let h2 = [0.0, 1.45, 0.0];
+        let h3 = [0.22, 1.38, -0.04];
+        let h4 = [-0.14, 0.42, 0.05];
+
+        let slots = vec![
+            PaletteBoneSlot {
+                parent_slot: -1,
+                joint_a: -1,
+                joint_b: -1,
+                blend_t: 0.0,
+                rest_head: h0,
+                rest_offset: [0.0, 0.0, 0.0],
+                conj_col_major: mat3_id(),
+            },
+            PaletteBoneSlot {
+                parent_slot: 0,
+                joint_a: 0,
+                joint_b: 2,
+                blend_t: 0.5,
+                rest_head: h1,
+                rest_offset: sub3(h1, h0),
+                conj_col_major: mat3_id(),
+            },
+            PaletteBoneSlot {
+                parent_slot: 1,
+                joint_a: 4,
+                joint_b: 5,
+                blend_t: 0.35,
+                rest_head: h2,
+                rest_offset: sub3(h2, h1),
+                conj_col_major: mat3_id(),
+            },
+            PaletteBoneSlot {
+                parent_slot: 1,
+                joint_a: 7,
+                joint_b: 8,
+                blend_t: 0.5,
+                rest_head: h3,
+                rest_offset: sub3(h3, h1),
+                conj_col_major: conj_arm,
+            },
+            PaletteBoneSlot {
+                parent_slot: 0,
+                joint_a: 14,
+                joint_b: 15,
+                blend_t: 0.6,
+                rest_head: h4,
+                rest_offset: sub3(h4, h0),
+                conj_col_major: conj_limb,
+            },
+        ];
+
+        // 9 bones referencing the 5 unique slots with repeated ancestor followers.
+        let bone_to_slot = vec![0, 0, 1, 2, 2, 3, 3, 4, 4];
+        let map = PaletteBoneMap {
+            instinct_parents: INSTINCT_PARENT,
+            instinct_rest_heads,
+            instinct_rest_offsets,
+            slots,
+            bone_to_slot,
+        };
+        map.validate().expect("custom compact map must validate");
+        map
+    }
+
+    fn upload_soa_poses(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        poses: &[[f32; INSTINCT_OUT_DIM]],
+        agent_stride: usize,
+        pose_out_dim: usize,
+        aux_fill: [f32; 4],
+    ) -> wgpu::Buffer {
+        let mut soa = vec![0.0_f32; pose_out_dim * agent_stride];
+        for (a, pose) in poses.iter().enumerate() {
+            for (feat, &val) in pose.iter().enumerate() {
+                soa[feat * agent_stride + a] = val;
+            }
+        }
+        if pose_out_dim == INSTINCT_POSE_DIM_FPINST04 {
+            for aux in 0..4 {
+                let ch = INSTINCT_OUT_DIM + aux;
+                for a in 0..agent_stride {
+                    soa[ch * agent_stride + a] = aux_fill[aux];
+                }
+            }
+        }
+        create_buf_init(
+            device,
+            queue,
+            "test_ortho6d_soa_pose_buf",
+            bytemuck::cast_slice(&soa),
+            wgpu::BufferUsages::STORAGE,
+        )
+    }
+
+    #[test]
+    fn instinct_skin_palette_validates_pose_dim_buffer_and_bounds_on_metal() {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            eprintln!("No GPU adapter available for skin palette validation test");
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
+            .expect("skin palette validation device");
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+
+        let genny = PaletteBoneMap::genny_default().expect("GENNY map");
+        let agent_stride = 16usize;
+        let max_agents = 12usize;
+        let bytes_132 = (INSTINCT_POSE_DIM_FPINST03 * agent_stride * 4) as u64;
+        let bytes_136 = (INSTINCT_POSE_DIM_FPINST04 * agent_stride * 4) as u64;
+
+        let buf_132 = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("val_buf_132"),
+            size: bytes_132,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let buf_132_short = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("val_buf_132_short"),
+            size: bytes_132 - 4,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let buf_136_short = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("val_buf_136_short"),
+            size: bytes_136 - 4,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let buf_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("val_buf_uniform"),
+            size: bytes_136,
+            usage: wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: false,
+        });
+
+        // Wrong pose_out_dim values rejected without panicking.
+        for bad_dim in [0usize, 128, 131, 133, 135, 137, 144, 256] {
+            let err = InstinctSkinPalettePass::new_with_pose_dim(
+                &device,
+                &queue,
+                &buf_uniform,
+                agent_stride,
+                max_agents,
+                bad_dim,
+                std::slice::from_ref(&genny),
+            )
+            .expect_err("bad pose_out_dim must error");
+            assert!(err.contains("unsupported pose_out_dim"), "unexpected err: {err}");
+        }
+
+        // max_agents == 0, agent_stride < max_agents, empty maps slice.
+        assert!(InstinctSkinPalettePass::new(&device, &queue, &buf_132, agent_stride, 0, &[genny.clone()]).is_err());
+        assert!(InstinctSkinPalettePass::new(&device, &queue, &buf_132, 8, 12, &[genny.clone()]).is_err());
+        assert!(InstinctSkinPalettePass::new(&device, &queue, &buf_132, agent_stride, max_agents, &[]).is_err());
+
+        // Short buffers for 132 and 136 rejected without panicking.
+        assert!(
+            InstinctSkinPalettePass::new(
+                &device,
+                &queue,
+                &buf_132_short,
+                agent_stride,
+                max_agents,
+                std::slice::from_ref(&genny),
+            )
+            .is_err()
+        );
+        assert!(
+            InstinctSkinPalettePass::new_with_pose_dim(
+                &device,
+                &queue,
+                &buf_132,
+                agent_stride,
+                max_agents,
+                INSTINCT_POSE_DIM_FPINST04,
+                std::slice::from_ref(&genny),
+            )
+            .is_err()
+        );
+        assert!(
+            InstinctSkinPalettePass::new_with_pose_dim(
+                &device,
+                &queue,
+                &buf_136_short,
+                agent_stride,
+                max_agents,
+                INSTINCT_POSE_DIM_FPINST04,
+                std::slice::from_ref(&genny),
+            )
+            .is_err()
+        );
+
+        // Non-STORAGE buffer rejected cleanly before bind group creation.
+        assert!(
+            InstinctSkinPalettePass::new_with_bone_map(
+                &device,
+                &queue,
+                &buf_uniform,
+                agent_stride,
+                max_agents,
+                INSTINCT_POSE_DIM_FPINST04,
+                &genny,
+            )
+            .is_err()
+        );
+
+        // Invalid bone maps rejected via new_with_bone_map.
+        let mut empty_map = genny.clone();
+        empty_map.slots.clear();
+        assert!(
+            InstinctSkinPalettePass::new_with_bone_map(
+                &device,
+                &queue,
+                &buf_132,
+                agent_stride,
+                max_agents,
+                INSTINCT_POSE_DIM_FPINST03,
+                &empty_map,
+            )
+            .is_err()
+        );
+        let mut dup_map = genny.clone();
+        let dup = dup_map.slots[0];
+        dup_map.slots.push(dup);
+        assert!(
+            InstinctSkinPalettePass::new_with_bone_map(
+                &device,
+                &queue,
+                &buf_132,
+                agent_stride,
+                max_agents,
+                INSTINCT_POSE_DIM_FPINST03,
+                &dup_map,
+            )
+            .is_err()
+        );
+        let mut oob_map = genny;
+        oob_map.bone_to_slot[0] = GENNY_UNIQUE_SLOTS as u8;
+        assert!(
+            InstinctSkinPalettePass::new_with_bone_map(
+                &device,
+                &queue,
+                &buf_132,
+                agent_stride,
+                max_agents,
+                INSTINCT_POSE_DIM_FPINST03,
+                &oob_map,
+            )
+            .is_err()
+        );
+
+        assert!(
+            pollster::block_on(error_scope.pop()).is_none(),
+            "expected zero wgpu validation errors"
+        );
+    }
+
+    #[test]
+    fn instinct_skin_palette_fp04_136_parity_and_custom_bone_map_on_metal() {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            eprintln!("No GPU adapter available for FPINST04 / custom bone map parity");
+            return;
+        };
+        let backend = adapter.get_info().backend;
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
+            .expect("FPINST04 parity device");
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+
+        let net =
+            InstinctGpuNetwork::from_fpinst03_bytes(&build_test_fpinst03(), WeightFormat::Fp16Packed)
+                .expect("test FPINST03");
+        let agent_count = 65usize; // partial second workgroup (64 + 1)
+        let agent_stride = 80usize; // non-trivial stride padding > agent_count
+        let poses: Vec<[f32; INSTINCT_OUT_DIM]> = (0..agent_count)
+            .map(|a| {
+                let inp: [f32; INSTINCT_IN_DIM] =
+                    std::array::from_fn(|i| ((a * 17 + i * 29) % 97) as f32 / 48.0 - 1.0);
+                net.eval_cpu_reference_f32(&inp)
+            })
+            .collect();
+
+        let buf_132 = upload_soa_poses(
+            &device,
+            &queue,
+            &poses,
+            agent_stride,
+            INSTINCT_POSE_DIM_FPINST03,
+            [0.0; 4],
+        );
+        // Fill FPINST04 aux channels [132..136] with poison non-finite/extreme values to prove
+        // the shader strictly ignores them with zero extra copies.
+        let buf_136 = upload_soa_poses(
+            &device,
+            &queue,
+            &poses,
+            agent_stride,
+            INSTINCT_POSE_DIM_FPINST04,
+            [f32::NAN, f32::INFINITY, -1.0e9, 1.0e9],
+        );
+
+        let genny = PaletteBoneMap::genny_default().expect("GENNY map");
+        let pass_132 = InstinctSkinPalettePass::new(
+            &device,
+            &queue,
+            &buf_132,
+            agent_stride,
+            agent_count,
+            std::slice::from_ref(&genny),
+        )
+        .expect("132-dim pass");
+        let pass_136 = InstinctSkinPalettePass::new_with_pose_dim(
+            &device,
+            &queue,
+            &buf_136,
+            agent_stride,
+            agent_count,
+            INSTINCT_POSE_DIM_FPINST04,
+            std::slice::from_ref(&genny),
+        )
+        .expect("136-dim pass");
+
+        assert_eq!(pass_132.input_out_dim(), INSTINCT_POSE_DIM_FPINST03);
+        assert_eq!(pass_136.input_out_dim(), INSTINCT_POSE_DIM_FPINST04);
+        assert_eq!(pass_136.bone_map().slots.len(), GENNY_UNIQUE_SLOTS);
+        assert_eq!(pass_136.bone_map().bone_to_slot, genny.bone_to_slot);
+        assert_eq!(pass_136.bone_to_slot_u32(), genny.pack_bone_to_slot_u32().as_slice());
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("fp03_vs_fp04_skin_palette"),
+        });
+        pass_132.encode(&queue, &mut enc, agent_count);
+        pass_136.encode(&queue, &mut enc, agent_count);
+        queue.submit(Some(enc.finish()));
+
+        let out_132 = pass_132
+            .read_palette(&device, &queue, agent_count)
+            .expect("read 132 palette");
+        let out_136 = pass_136
+            .read_palette(&device, &queue, agent_count)
+            .expect("read 136 palette");
+        assert_eq!(out_132.len(), out_136.len());
+
+        let mut max_132_136_diff = 0.0_f32;
+        let mut bit_mismatches = 0usize;
+        for (a, b) in out_132.iter().zip(out_136.iter()) {
+            assert!(a.is_finite() && b.is_finite());
+            max_132_136_diff = max_132_136_diff.max(a.max_abs_diff(*b));
+            for (ra, rb) in [a.row0, a.row1, a.row2].into_iter().zip([b.row0, b.row1, b.row2]) {
+                for k in 0..4 {
+                    if ra[k].to_bits() != rb[k].to_bits() {
+                        bit_mismatches += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(bit_mismatches, 0, "132 vs 136 must be bit-exact (max_diff={max_132_136_diff})");
+        assert!(max_132_136_diff < 1e-4);
+
+        let mut max_genny_cpu_err = 0.0_f32;
+        for (a, pose) in poses.iter().enumerate() {
+            let cpu = genny.eval_slot_palette_cpu(pose);
+            let gpu = &out_136[a * GENNY_UNIQUE_SLOTS..(a + 1) * GENNY_UNIQUE_SLOTS];
+            for (c, g) in cpu.iter().zip(gpu.iter()) {
+                max_genny_cpu_err = max_genny_cpu_err.max(c.max_abs_diff(*g));
+            }
+        }
+        assert!(max_genny_cpu_err <= 1e-3, "GENNY 136 cpu err {max_genny_cpu_err}");
+
+        // Non-GENNY compact custom bone map (5 unique slots, 9 bones) on 136-dim FPINST04 buffer.
+        let custom = build_custom_compact_map();
+        let custom_pass = InstinctSkinPalettePass::new_with_bone_map(
+            &device,
+            &queue,
+            &buf_136,
+            agent_stride,
+            agent_count,
+            INSTINCT_POSE_DIM_FPINST04,
+            &custom,
+        )
+        .expect("custom compact bone map pass");
+
+        assert_eq!(custom_pass.input_out_dim(), INSTINCT_POSE_DIM_FPINST04);
+        assert_eq!(custom_pass.slot_stride(), 5);
+        assert_eq!(custom_pass.palette_buffer_bytes(), (agent_count * 5 * 48) as u64);
+        assert_eq!(custom_pass.bone_map().slots.len(), 5);
+        assert_eq!(custom_pass.bone_map().bone_to_slot, custom.bone_to_slot);
+        let packed = custom_pass.bone_to_slot_u32();
+        assert_eq!(packed, custom.pack_bone_to_slot_u32().as_slice());
+        assert_eq!(packed.len(), 3); // 9 bones packed 4 per u32
+        for (b, &expected_slot) in custom.bone_to_slot.iter().enumerate() {
+            let unpacked = ((packed[b >> 2] >> ((b & 3) * 8)) & 0xFF) as u8;
+            assert_eq!(unpacked, expected_slot);
+        }
+
+        let mut enc_custom = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("custom_compact_bone_map_fp04"),
+        });
+        custom_pass.encode(&queue, &mut enc_custom, agent_count);
+        queue.submit(Some(enc_custom.finish()));
+
+        let custom_out = custom_pass
+            .read_palette(&device, &queue, agent_count)
+            .expect("read custom palette");
+        assert_eq!(custom_out.len(), agent_count * 5);
+
+        let mut max_custom_err = 0.0_f32;
+        let mut max_custom_from_id = 0.0_f32;
+        for (a, pose) in poses.iter().enumerate() {
+            let cpu = custom.eval_slot_palette_cpu(pose);
+            let gpu = &custom_out[a * 5..(a + 1) * 5];
+            for (c, g) in cpu.iter().zip(gpu.iter()) {
+                assert!(g.is_finite());
+                max_custom_err = max_custom_err.max(c.max_abs_diff(*g));
+                max_custom_from_id = max_custom_from_id.max(g.max_abs_diff(GpuBoneAffine3x4::IDENTITY));
+            }
+            let expanded = custom_pass
+                .bone_map()
+                .expand_to_bones(gpu)
+                .expect("expand 5 -> 9 custom bones");
+            assert_eq!(expanded.len(), 9);
+            for (b, aff) in expanded.iter().enumerate() {
+                assert_eq!(*aff, gpu[custom.bone_to_slot[b] as usize]);
+            }
+        }
+        assert!(max_custom_from_id > 0.05, "custom map did not articulate");
+        assert!(max_custom_err <= 1e-3, "custom map cpu err {max_custom_err}");
+
+        assert!(
+            pollster::block_on(error_scope.pop()).is_none(),
+            "expected zero wgpu validation errors"
+        );
+        eprintln!(
+            "instinct_skin_palette fp04+custom backend={backend:?} agents={agent_count} stride={agent_stride} bit_mismatches={bit_mismatches} max_132_136_diff={max_132_136_diff:.3e} genny_cpu_err={max_genny_cpu_err:.3e} custom_cpu_err={max_custom_err:.3e} custom_max_from_id={max_custom_from_id:.3} validation_errors=0"
         );
     }
 }
