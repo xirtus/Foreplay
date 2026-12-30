@@ -491,7 +491,7 @@ pub fn decompress_causal_frame_with_baseline(
                 "command count exceeds limit",
             ));
         }
-        commands.reserve(cmd_count);
+        commands.reserve(cmd_count.min(reader.bits_remaining() / 8));
         for _ in 0..cmd_count {
             commands.push(read_phystalk_command(&mut reader)?);
         }
@@ -505,7 +505,7 @@ pub fn decompress_causal_frame_with_baseline(
                 "shockwave count exceeds limit",
             ));
         }
-        shockwaves.reserve(sw_count);
+        shockwaves.reserve(sw_count.min(reader.bits_remaining() / 8));
         for _ in 0..sw_count {
             shockwaves.push(read_shockwave_event(&mut reader)?);
         }
@@ -1376,7 +1376,8 @@ fn encode_packbits_rle(input: &[u8]) -> Vec<u8> {
 
 /// Zero-panic PackBits byte-RLE decoder bounded by `expected_len`.
 fn decode_packbits_rle(src: &[u8], expected_len: usize) -> Result<Vec<u8>, CausalSyncError> {
-    let mut out = Vec::with_capacity(expected_len.min(65_536));
+    let cap = expected_len.min(src.len().saturating_mul(65)).min(65_536);
+    let mut out = Vec::with_capacity(cap);
     let mut pos = 0usize;
     while pos < src.len() {
         let ctrl = src[pos];

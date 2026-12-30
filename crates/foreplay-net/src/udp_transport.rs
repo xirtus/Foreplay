@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::io::ErrorKind;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, SocketAddrV4, SocketAddrV6, UdpSocket};
 use std::time::{Duration, Instant};
 
 use crate::godot_multiplayer::{
@@ -34,7 +34,9 @@ const MAX_REASSEMBLY_PENDING_MESSAGES: usize = 32;
 const HANDSHAKE_RETRY_INTERVAL: Duration = Duration::from_millis(40);
 const HANDSHAKE_MAX_RETRIES: u32 = 25;
 const MAX_PENDING_CHALLENGES: usize = 4096;
+const MAX_PENDING_CHALLENGES_PER_IP: usize = 32;
 const PENDING_CHALLENGE_TTL: Duration = Duration::from_secs(10);
+const MAX_PENDING_PINGS_PER_PEER: usize = 16;
 
 /// Wire packet opcodes for [`UdpMultiplayerPeer`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -345,41 +347,45 @@ struct InFlightFrame {
 #[derive(Clone, Debug)]
 struct PartialFragmentBuffer {
     frag_count: u16,
-    chunks: Vec<Option<Vec<u8>>>,
-    received_count: u16,
+    chunks: BTreeMap<u16, Vec<u8>>,
+    received_bytes: usize,
 }
 
 impl PartialFragmentBuffer {
     fn new(frag_count: u16) -> Self {
         Self {
             frag_count,
-            chunks: vec![None; usize::from(frag_count)],
-            received_count: 0,
+            chunks: BTreeMap::new(),
+            received_bytes: 0,
         }
     }
 
-    fn insert(&mut self, idx: u16, bytes: Vec<u8>) -> Option<Vec<u8>> {
-        let pos = usize::from(idx);
-        if pos >= self.chunks.len() {
-            return None;
+    fn insert(
+        &mut self,
+        idx: u16,
+        bytes: Vec<u8>,
+        max_msg_bytes: usize,
+    ) -> Result<Option<Vec<u8>>, ()> {
+        if idx >= self.frag_count {
+            return Ok(None);
         }
-        if self.chunks[pos].is_none() {
-            self.chunks[pos] = Some(bytes);
-            self.received_count = self.received_count.saturating_add(1);
-        }
-        if self.received_count == self.frag_count {
-            let total_len: usize = self
-                .chunks
-                .iter()
-                .map(|c| c.as_ref().map_or(0, Vec::len))
-                .sum();
-            let mut joined = Vec::with_capacity(total_len);
-            for c in self.chunks.drain(..).flatten() {
-                joined.extend_from_slice(&c);
+        if !self.chunks.contains_key(&idx) {
+            let new_total = self.received_bytes.saturating_add(bytes.len());
+            if new_total > max_msg_bytes {
+                return Err(());
             }
-            Some(joined)
+            self.received_bytes = new_total;
+            self.chunks.insert(idx, bytes);
+        }
+        if self.chunks.len() == usize::from(self.frag_count) {
+            let mut joined = Vec::with_capacity(self.received_bytes);
+            for (_, chunk) in std::mem::take(&mut self.chunks) {
+                joined.extend_from_slice(&chunk);
+            }
+            self.received_bytes = 0;
+            Ok(Some(joined))
         } else {
-            None
+            Ok(None)
         }
     }
 }
@@ -497,6 +503,7 @@ struct RemotePeerState {
     last_recv_at: Instant,
     last_ping_sent_at: Instant,
     next_ping_seq: u32,
+    pending_pings: VecDeque<(u32, Instant)>,
     packets_sent: u64,
     packets_received: u64,
     packets_retransmitted: u64,
@@ -517,6 +524,7 @@ impl RemotePeerState {
             last_recv_at: now,
             last_ping_sent_at: now,
             next_ping_seq: 1,
+            pending_pings: VecDeque::with_capacity(MAX_PENDING_PINGS_PER_PEER),
             packets_sent: 0,
             packets_received: 0,
             packets_retransmitted: 0,
@@ -524,6 +532,21 @@ impl RemotePeerState {
             fragments_reassembled: 0,
             stale_dropped: 0,
         }
+    }
+
+    fn record_ping(&mut self, ping_seq: u32, now: Instant) {
+        if self.pending_pings.len() >= MAX_PENDING_PINGS_PER_PEER {
+            self.pending_pings.pop_front();
+        }
+        self.pending_pings.push_back((ping_seq, now));
+    }
+
+    fn take_ping(&mut self, ping_seq: u32) -> Option<Instant> {
+        let pos = self
+            .pending_pings
+            .iter()
+            .position(|&(seq, _)| seq == ping_seq)?;
+        self.pending_pings.remove(pos).map(|(_, sent_at)| sent_at)
     }
 
     fn record_rtt_sample(&mut self, sample: Duration, min_rto: Duration, max_rto: Duration) {
@@ -576,6 +599,177 @@ struct PendingChallenge {
     created_at: Instant,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct IpChallengeQuota {
+    count: usize,
+    min_created_at: Instant,
+}
+
+/// Single-owner pending handshake challenge table enforcing both global
+/// (`MAX_PENDING_CHALLENGES`) and per-`IpAddr` (`MAX_PENDING_CHALLENGES_PER_IP`)
+/// quotas so a single spoofed IP can never starve legitimate handshakes.
+#[derive(Clone, Debug, Default)]
+struct PendingChallengeTable {
+    entries: BTreeMap<(SocketAddr, u64), PendingChallenge>,
+    per_ip: BTreeMap<IpAddr, IpChallengeQuota>,
+    global_min_created_at: Option<Instant>,
+}
+
+impl PendingChallengeTable {
+    #[inline]
+    fn ip_key_bounds(ip: IpAddr) -> ((SocketAddr, u64), (SocketAddr, u64)) {
+        match ip {
+            IpAddr::V4(v4) => (
+                (SocketAddr::V4(SocketAddrV4::new(v4, 0)), 0),
+                (SocketAddr::V4(SocketAddrV4::new(v4, u16::MAX)), u64::MAX),
+            ),
+            IpAddr::V6(v6) => (
+                (SocketAddr::V6(SocketAddrV6::new(v6, 0, 0, 0)), 0),
+                (
+                    SocketAddr::V6(SocketAddrV6::new(v6, u16::MAX, u32::MAX, u32::MAX)),
+                    u64::MAX,
+                ),
+            ),
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[inline]
+    fn ip_count(&self, ip: IpAddr) -> usize {
+        self.per_ip.get(&ip).map_or(0, |q| q.count)
+    }
+
+    #[inline]
+    fn get(&self, key: &(SocketAddr, u64)) -> Option<&PendingChallenge> {
+        self.entries.get(key)
+    }
+
+    fn insert(&mut self, key: (SocketAddr, u64), value: PendingChallenge) {
+        let created_at = value.created_at;
+        let ip = key.0.ip();
+        if self.entries.insert(key, value).is_none() {
+            self.per_ip
+                .entry(ip)
+                .and_modify(|q| {
+                    q.count += 1;
+                    if created_at < q.min_created_at {
+                        q.min_created_at = created_at;
+                    }
+                })
+                .or_insert(IpChallengeQuota {
+                    count: 1,
+                    min_created_at: created_at,
+                });
+        }
+        self.global_min_created_at = Some(match self.global_min_created_at {
+            Some(prev) => prev.min(created_at),
+            None => created_at,
+        });
+    }
+
+    fn remove(&mut self, key: &(SocketAddr, u64)) -> Option<PendingChallenge> {
+        let removed = self.entries.remove(key)?;
+        let ip = key.0.ip();
+        if let Some(q) = self.per_ip.get_mut(&ip) {
+            q.count = q.count.saturating_sub(1);
+            if q.count == 0 {
+                self.per_ip.remove(&ip);
+            }
+        }
+        if self.entries.is_empty() {
+            self.global_min_created_at = None;
+        }
+        Some(removed)
+    }
+
+    /// Prunes expired challenges for a single IP in O(log N + MAX_PENDING_CHALLENGES_PER_IP),
+    /// skipping the scan completely if the IP's oldest entry has not yet reached TTL.
+    fn prune_expired_for_ip(&mut self, ip: IpAddr, now: Instant) {
+        let Some(quota) = self.per_ip.get(&ip).copied() else {
+            return;
+        };
+        if now.saturating_duration_since(quota.min_created_at) < PENDING_CHALLENGE_TTL {
+            return;
+        }
+        let (lo, hi) = Self::ip_key_bounds(ip);
+        let mut expired = Vec::new();
+        let mut new_min: Option<Instant> = None;
+        for (&key, ch) in self.entries.range(lo..=hi) {
+            if now.saturating_duration_since(ch.created_at) >= PENDING_CHALLENGE_TTL {
+                expired.push(key);
+            } else {
+                new_min = Some(match new_min {
+                    Some(prev) => prev.min(ch.created_at),
+                    None => ch.created_at,
+                });
+            }
+        }
+        for key in expired {
+            self.entries.remove(&key);
+        }
+        if let Some(min_ts) = new_min {
+            let remaining = self.entries.range(lo..=hi).count();
+            self.per_ip.insert(
+                ip,
+                IpChallengeQuota {
+                    count: remaining,
+                    min_created_at: min_ts,
+                },
+            );
+        } else {
+            self.per_ip.remove(&ip);
+        }
+        if self.entries.is_empty() {
+            self.global_min_created_at = None;
+        }
+    }
+
+    /// Prunes all expired challenges across the table, skipping the scan if the
+    /// oldest tracked entry has not yet reached `PENDING_CHALLENGE_TTL`.
+    fn prune_expired(&mut self, now: Instant) {
+        let Some(oldest) = self.global_min_created_at else {
+            return;
+        };
+        if now.saturating_duration_since(oldest) < PENDING_CHALLENGE_TTL {
+            return;
+        }
+        self.entries
+            .retain(|_, ch| now.saturating_duration_since(ch.created_at) < PENDING_CHALLENGE_TTL);
+        self.per_ip.clear();
+        let mut new_global_min: Option<Instant> = None;
+        for (&(addr, _), ch) in &self.entries {
+            let created_at = ch.created_at;
+            self.per_ip
+                .entry(addr.ip())
+                .and_modify(|q| {
+                    q.count += 1;
+                    if created_at < q.min_created_at {
+                        q.min_created_at = created_at;
+                    }
+                })
+                .or_insert(IpChallengeQuota {
+                    count: 1,
+                    min_created_at: created_at,
+                });
+            new_global_min = Some(match new_global_min {
+                Some(prev) => prev.min(created_at),
+                None => created_at,
+            });
+        }
+        self.global_min_created_at = new_global_min;
+    }
+}
+
 #[derive(Clone, Debug)]
 struct ClientHandshake {
     server_addr: SocketAddr,
@@ -600,9 +794,8 @@ pub struct UdpMultiplayerPeer {
     start_instant: Instant,
     peers: BTreeMap<i32, RemotePeerState>,
     addr_to_peer: BTreeMap<SocketAddr, i32>,
-    pending_challenges: BTreeMap<(SocketAddr, u64), PendingChallenge>,
+    pending_challenges: PendingChallengeTable,
     client_handshake: Option<ClientHandshake>,
-    pending_pings: BTreeMap<(i32, u32), Instant>,
     inbound_messages: VecDeque<UdpReceivedPacket>,
     events: VecDeque<UdpPeerEvent>,
     disconnected: bool,
@@ -640,9 +833,8 @@ impl UdpMultiplayerPeer {
             start_instant: now,
             peers: BTreeMap::new(),
             addr_to_peer: BTreeMap::new(),
-            pending_challenges: BTreeMap::new(),
+            pending_challenges: PendingChallengeTable::default(),
             client_handshake: None,
-            pending_pings: BTreeMap::new(),
             inbound_messages: VecDeque::new(),
             events: VecDeque::new(),
             disconnected: false,
@@ -682,7 +874,7 @@ impl UdpMultiplayerPeer {
             start_instant: now,
             peers: BTreeMap::new(),
             addr_to_peer: BTreeMap::new(),
-            pending_challenges: BTreeMap::new(),
+            pending_challenges: PendingChallengeTable::default(),
             client_handshake: Some(ClientHandshake {
                 server_addr,
                 client_nonce,
@@ -691,7 +883,6 @@ impl UdpMultiplayerPeer {
                 retries: 0,
                 confirmed: false,
             }),
-            pending_pings: BTreeMap::new(),
             inbound_messages: VecDeque::new(),
             events: VecDeque::new(),
             disconnected: false,
@@ -1037,7 +1228,6 @@ impl UdpMultiplayerPeer {
             let scratch_peer_ids = &self.scratch_peer_ids;
             let scratch_timed_out = &mut self.scratch_timed_out;
             let scratch_channel_ids = &mut self.scratch_channel_ids;
-            let pending_pings = &mut self.pending_pings;
             let tx_scratch = &mut self.tx_scratch;
             let tx_spans = &mut self.tx_spans;
 
@@ -1150,7 +1340,7 @@ impl UdpMultiplayerPeer {
                     peer.last_ping_sent_at = now;
                     let elapsed_us =
                         now.saturating_duration_since(start_instant).as_micros() as u64;
-                    pending_pings.insert((pid, ping_seq), now);
+                    peer.record_ping(ping_seq, now);
                     push_tx_span(tx_scratch, tx_spans, addr, |buf| {
                         write_ping(buf, local_id, ping_seq, elapsed_us);
                     });
@@ -1249,8 +1439,7 @@ impl UdpMultiplayerPeer {
     // ---------------------------------------------------------------------
 
     fn prune_expired_challenges(&mut self, now: Instant) {
-        self.pending_challenges
-            .retain(|_, ch| now.saturating_duration_since(ch.created_at) < PENDING_CHALLENGE_TTL);
+        self.pending_challenges.prune_expired(now);
     }
 
     fn drive_client_handshake(&mut self, now: Instant) -> Result<usize, UdpTransportError> {
@@ -1453,6 +1642,18 @@ impl UdpMultiplayerPeer {
                     {
                         (entry.client_nonce, entry.cookie, entry.assigned_peer_id)
                     } else {
+                        let src_ip = src_addr.ip();
+                        if self.pending_challenges.ip_count(src_ip) >= MAX_PENDING_CHALLENGES_PER_IP
+                        {
+                            self.pending_challenges.prune_expired_for_ip(src_ip, now);
+                            if self.pending_challenges.ip_count(src_ip)
+                                >= MAX_PENDING_CHALLENGES_PER_IP
+                            {
+                                // Enforce per-IP pending challenge quota so a single spoofed IP
+                                // can never fill the global table or trigger reflection packets.
+                                return Ok(());
+                            }
+                        }
                         if self.pending_challenges.len() >= MAX_PENDING_CHALLENGES {
                             self.prune_expired_challenges(now);
                             if self.pending_challenges.len() >= MAX_PENDING_CHALLENGES {
@@ -1523,6 +1724,9 @@ impl UdpMultiplayerPeer {
                         .map(|c| c.assigned_peer_id);
                     if let Some(pid) = valid_pid {
                         self.pending_challenges.remove(&(src_addr, nonce));
+                        if self.peers.len() >= self.config.max_clients {
+                            return Ok(());
+                        }
                         self.addr_to_peer.insert(src_addr, pid);
                         self.peers.insert(
                             pid,
@@ -1606,8 +1810,8 @@ impl UdpMultiplayerPeer {
                 {
                     let min_rto = self.config.min_rto;
                     let max_rto = self.config.max_rto;
-                    if let Some(sent_at) = self.pending_pings.remove(&(sender_pid, ping_seq))
-                        && let Some(peer) = self.peers.get_mut(&sender_pid)
+                    if let Some(peer) = self.peers.get_mut(&sender_pid)
+                        && let Some(sent_at) = peer.take_ping(ping_seq)
                     {
                         peer.last_recv_at = now;
                         peer.packets_received += 1;
@@ -1625,20 +1829,23 @@ impl UdpMultiplayerPeer {
                 {
                     let min_rto = self.config.min_rto;
                     let max_rto = self.config.max_rto;
+                    let ch_id = channel % self.config.channel_count;
                     let scratch_remove = &mut self.scratch_ack_remove;
                     let scratch_rtt = &mut self.scratch_rtt_samples;
                     if let Some(peer) = self.peers.get_mut(&sender_pid) {
                         peer.last_recv_at = now;
                         peer.packets_received += 1;
-                        peer.channels.entry(channel).or_default().process_ack_pair(
-                            ack_seq,
-                            ack_bitfield,
-                            now,
-                            scratch_remove,
-                            scratch_rtt,
-                        );
-                        for &sample in scratch_rtt.iter() {
-                            peer.record_rtt_sample(sample, min_rto, max_rto);
+                        if let Some(ch) = peer.channels.get_mut(&ch_id) {
+                            ch.process_ack_pair(
+                                ack_seq,
+                                ack_bitfield,
+                                now,
+                                scratch_remove,
+                                scratch_rtt,
+                            );
+                            for &sample in scratch_rtt.iter() {
+                                peer.record_rtt_sample(sample, min_rto, max_rto);
+                            }
                         }
                     }
                 }
@@ -1670,6 +1877,11 @@ impl UdpMultiplayerPeer {
         let min_rto = self.config.min_rto;
         let max_rto = self.config.max_rto;
         let max_msg_bytes = self.config.max_message_bytes;
+        let max_frags = max_msg_bytes.div_ceil(64).clamp(1, usize::from(u16::MAX));
+        if usize::from(frame.frag_count) > max_frags {
+            return Ok(());
+        }
+        let max_reorder_window = self.config.max_send_window.clamp(128, 4096) as u32;
         let ch_id = frame.channel % self.config.channel_count;
         self.scratch_delivered.clear();
         let mut immediate_ack: Option<(u32, u32)> = None;
@@ -1701,55 +1913,66 @@ impl UdpMultiplayerPeer {
             match frame.transfer_mode {
                 RpcTransferMode::Reliable => {
                     let seq = frame.seq;
-                    ch.record_reliable_seq_seen(seq);
-                    if seq == ch.next_deliver_reliable_seq {
-                        ch.next_deliver_reliable_seq =
-                            ch.next_deliver_reliable_seq.wrapping_add(1).max(1);
-                        deliver_reliable_payload(
-                            ch,
-                            &mut peer.fragments_reassembled,
-                            max_msg_bytes,
-                            delivered,
-                            frame.msg_id,
-                            frame.frag_index,
-                            frame.frag_count,
-                            frame.payload.to_vec(),
-                        );
+                    if seq == 0 {
+                        peer.stale_dropped += 1;
                     } else if seq > ch.next_deliver_reliable_seq
-                        && !ch.reliable_reorder.contains_key(&seq)
+                        && (seq - ch.next_deliver_reliable_seq >= max_reorder_window
+                            || ch.reliable_reorder.len() >= max_reorder_window as usize)
                     {
-                        ch.reliable_reorder.insert(
-                            seq,
-                            QueuedReliableFrame {
+                        // Drop far-future reliable frames before recording in the SACK window
+                        // so a peer cannot wipe ACK tracking or OOM `reliable_reorder`.
+                        peer.stale_dropped += 1;
+                    } else {
+                        ch.record_reliable_seq_seen(seq);
+                        if seq == ch.next_deliver_reliable_seq {
+                            ch.next_deliver_reliable_seq =
+                                ch.next_deliver_reliable_seq.wrapping_add(1).max(1);
+                            deliver_reliable_payload(
+                                ch,
+                                &mut peer.fragments_reassembled,
+                                max_msg_bytes,
+                                delivered,
+                                frame.msg_id,
+                                frame.frag_index,
+                                frame.frag_count,
+                                frame.payload.to_vec(),
+                            );
+                        } else if seq > ch.next_deliver_reliable_seq
+                            && !ch.reliable_reorder.contains_key(&seq)
+                        {
+                            ch.reliable_reorder.insert(
                                 seq,
-                                msg_id: frame.msg_id,
-                                frag_index: frame.frag_index,
-                                frag_count: frame.frag_count,
-                                payload: frame.payload.to_vec(),
-                            },
-                        );
-                    } else if seq < ch.next_deliver_reliable_seq {
-                        // Duplicate/already-delivered retransmits immediately ACK so sender clears in_flight
-                        immediate_ack = Some(ch.ack_pair());
-                        ch.ack_dirty = false;
-                    }
+                                QueuedReliableFrame {
+                                    seq,
+                                    msg_id: frame.msg_id,
+                                    frag_index: frame.frag_index,
+                                    frag_count: frame.frag_count,
+                                    payload: frame.payload.to_vec(),
+                                },
+                            );
+                        } else if seq < ch.next_deliver_reliable_seq {
+                            // Duplicate/already-delivered retransmits immediately ACK so sender clears in_flight
+                            immediate_ack = Some(ch.ack_pair());
+                            ch.ack_dirty = false;
+                        }
 
-                    // Drain contiguous in-order frames and feed fragment assembler
-                    while let Some(next_frame) =
-                        ch.reliable_reorder.remove(&ch.next_deliver_reliable_seq)
-                    {
-                        ch.next_deliver_reliable_seq =
-                            ch.next_deliver_reliable_seq.wrapping_add(1).max(1);
-                        deliver_reliable_payload(
-                            ch,
-                            &mut peer.fragments_reassembled,
-                            max_msg_bytes,
-                            delivered,
-                            next_frame.msg_id,
-                            next_frame.frag_index,
-                            next_frame.frag_count,
-                            next_frame.payload,
-                        );
+                        // Drain contiguous in-order frames and feed fragment assembler
+                        while let Some(next_frame) =
+                            ch.reliable_reorder.remove(&ch.next_deliver_reliable_seq)
+                        {
+                            ch.next_deliver_reliable_seq =
+                                ch.next_deliver_reliable_seq.wrapping_add(1).max(1);
+                            deliver_reliable_payload(
+                                ch,
+                                &mut peer.fragments_reassembled,
+                                max_msg_bytes,
+                                delivered,
+                                next_frame.msg_id,
+                                next_frame.frag_index,
+                                next_frame.frag_count,
+                                next_frame.payload,
+                            );
+                        }
                     }
                 }
                 RpcTransferMode::Unreliable => {
@@ -1856,19 +2079,25 @@ fn deliver_reliable_payload(
 ) {
     if frag_count == 1 {
         ch.reliable_fragments = None;
-        delivered.push((RpcTransferMode::Reliable, payload));
+        if payload.len() <= max_msg_bytes {
+            delivered.push((RpcTransferMode::Reliable, payload));
+        }
     } else {
         let mut active = match ch.reliable_fragments.take() {
             Some((existing_msg, buf)) if existing_msg == msg_id => buf,
             _ => PartialFragmentBuffer::new(frag_count),
         };
-        if let Some(full) = active.insert(frag_index, payload) {
-            if full.len() <= max_msg_bytes {
+        match active.insert(frag_index, payload, max_msg_bytes) {
+            Ok(Some(full)) => {
                 *fragments_reassembled += 1;
                 delivered.push((RpcTransferMode::Reliable, full));
             }
-        } else {
-            ch.reliable_fragments = Some((msg_id, active));
+            Ok(None) => {
+                ch.reliable_fragments = Some((msg_id, active));
+            }
+            Err(()) => {
+                ch.reliable_fragments = None;
+            }
         }
     }
 }
@@ -1881,7 +2110,18 @@ fn send_socket_datagram(
 ) -> Result<bool, UdpTransportError> {
     match socket.send_to(bytes, addr) {
         Ok(_) => Ok(true),
-        Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::Interrupted => {
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::WouldBlock
+                    | ErrorKind::Interrupted
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionRefused
+                    | ErrorKind::AddrNotAvailable
+                    | ErrorKind::NetworkUnreachable
+                    | ErrorKind::HostUnreachable
+            ) =>
+        {
             Ok(false)
         }
         Err(e) => Err(UdpTransportError::Io(e)),
@@ -1934,10 +2174,14 @@ fn reassemble_unreliable(
     if buf.frag_count != frag_count {
         return None;
     }
-    if let Some(full) = buf.insert(frag_index, payload) {
-        ch.unreliable_reassembly.remove(&(mode_tag, msg_id));
-        if full.len() <= max_msg_bytes {
+    match buf.insert(frag_index, payload, max_msg_bytes) {
+        Ok(Some(full)) => {
+            ch.unreliable_reassembly.remove(&(mode_tag, msg_id));
             return Some(full);
+        }
+        Ok(None) => {}
+        Err(()) => {
+            ch.unreliable_reassembly.remove(&(mode_tag, msg_id));
         }
     }
     None
@@ -2918,73 +3162,304 @@ mod tests {
     }
 
     #[test]
-    fn pending_challenges_are_capped_and_valid_handshakes_still_succeed() {
+    fn pending_challenges_are_capped_per_ip_and_globally_and_valid_handshakes_succeed() {
         let cfg = UdpTransportConfig::default();
         let mut server = UdpMultiplayerPeer::create_server(loopback_ephemeral(), cfg).unwrap();
-        let sink = UdpSocket::bind(loopback_ephemeral()).unwrap();
-        sink.set_nonblocking(true).unwrap();
-        let src_addr = sink.local_addr().unwrap();
         let t0 = Instant::now();
         let mut summary = UdpPollSummary::default();
         let mut pkt = Vec::with_capacity(32);
-        let mut drain_buf = [0u8; MAX_DATAGRAM_BYTES];
 
-        // Flood more unauthenticated ConnectSyn challenges than the cap.
-        for nonce in 1..=(MAX_PENDING_CHALLENGES as u64 + 64) {
-            pkt.clear();
-            write_connect_syn(&mut pkt, nonce);
-            server
-                .handle_datagram(&pkt, src_addr, t0, &mut summary)
-                .unwrap();
-            if nonce % 64 == 0 {
-                while sink.recv(&mut drain_buf).is_ok() {}
+        // 1. Single-IP flood across many nonces AND ephemeral ports must cap at MAX_PENDING_CHALLENGES_PER_IP
+        //    and NEVER starve the global 4096-slot table.
+        let attacker_ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 10));
+        let mut first_attacker_addr = SocketAddr::new(attacker_ip, 40_000);
+        for i in 0..(MAX_PENDING_CHALLENGES as u64 + 128) {
+            let port = 40_000u16.wrapping_add((i % 512) as u16);
+            let addr = SocketAddr::new(attacker_ip, port);
+            if i == 0 {
+                first_attacker_addr = addr;
             }
+            pkt.clear();
+            write_connect_syn(&mut pkt, i + 1);
+            server
+                .handle_datagram(&pkt, addr, t0, &mut summary)
+                .unwrap();
         }
-        while sink.recv(&mut drain_buf).is_ok() {}
-        assert_eq!(server.pending_challenges.len(), MAX_PENDING_CHALLENGES);
+        assert_eq!(
+            server.pending_challenges.ip_count(attacker_ip),
+            MAX_PENDING_CHALLENGES_PER_IP
+        );
+        assert_eq!(
+            server.pending_challenges.len(),
+            MAX_PENDING_CHALLENGES_PER_IP
+        );
 
-        // A valid retry for an existing pending challenge still completes handshake.
-        let valid_nonce = 1_u64;
-        let valid_cookie = server.challenge_cookie(src_addr, valid_nonce);
-        pkt.clear();
-        write_connect_ack(&mut pkt, valid_nonce, valid_cookie);
-        server
-            .handle_datagram(&pkt, src_addr, t0, &mut summary)
-            .unwrap();
+        // 2. A second legitimate IP (real loopback client over OS UDP sockets) completes its
+        //    full 4-way handshake IMMEDIATELY despite the ongoing single-IP flood!
+        let srv_addr = server.local_addr().unwrap();
+        let mut legit_client =
+            UdpMultiplayerPeer::create_client(loopback_ephemeral(), srv_addr, cfg).unwrap();
+        connect_pair(&mut server, &mut [&mut legit_client], None, None);
         assert_eq!(server.connected_peers().len(), 1);
         let established_pid = server.connected_peers()[0];
-        assert_eq!(server.pending_challenges.len(), MAX_PENDING_CHALLENGES - 1);
+        assert_eq!(
+            server
+                .pending_challenges
+                .ip_count(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            0
+        );
 
-        // Filling the freed slot hits the cap again; an extra flood does not evict established peer.
-        let sink2 = UdpSocket::bind(loopback_ephemeral()).unwrap();
-        sink2.set_nonblocking(true).unwrap();
-        let src2 = sink2.local_addr().unwrap();
-        for nonce in 1..=8_u64 {
-            pkt.clear();
-            write_connect_syn(&mut pkt, nonce);
-            server.handle_datagram(&pkt, src2, t0, &mut summary).unwrap();
+        // Also verify a synthetic second external IP completes immediately while attacker_ip is saturated.
+        let legit_ip = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 42));
+        let legit_addr = SocketAddr::new(legit_ip, 51_234);
+        let legit_nonce = 777_u64;
+        pkt.clear();
+        write_connect_syn(&mut pkt, legit_nonce);
+        server
+            .handle_datagram(&pkt, legit_addr, t0, &mut summary)
+            .unwrap();
+        assert_eq!(server.pending_challenges.ip_count(legit_ip), 1);
+        let legit_cookie = server.challenge_cookie(legit_addr, legit_nonce);
+        pkt.clear();
+        write_connect_ack(&mut pkt, legit_nonce, legit_cookie);
+        server
+            .handle_datagram(&pkt, legit_addr, t0, &mut summary)
+            .unwrap();
+        assert_eq!(server.connected_peers().len(), 2);
+        assert_eq!(server.pending_challenges.ip_count(legit_ip), 0);
+
+        // 3. Existing pending challenge from the flooded IP (nonce 1) was NOT evicted and still completes.
+        let valid_cookie = server.challenge_cookie(first_attacker_addr, 1);
+        pkt.clear();
+        write_connect_ack(&mut pkt, 1, valid_cookie);
+        server
+            .handle_datagram(&pkt, first_attacker_addr, t0, &mut summary)
+            .unwrap();
+        assert_eq!(server.connected_peers().len(), 3);
+        assert_eq!(
+            server.pending_challenges.ip_count(attacker_ip),
+            MAX_PENDING_CHALLENGES_PER_IP - 1
+        );
+
+        // 4. Multi-IP distributed flood fills up to global MAX_PENDING_CHALLENGES and caps cleanly
+        //    without evicting established peers.
+        for ip_idx in 0..((MAX_PENDING_CHALLENGES / MAX_PENDING_CHALLENGES_PER_IP) + 8) {
+            let ip = IpAddr::V4(Ipv4Addr::new(
+                10,
+                ((ip_idx >> 8) & 0xFF) as u8,
+                (ip_idx & 0xFF) as u8,
+                1,
+            ));
+            let addr = SocketAddr::new(ip, 50_000);
+            for nonce in 1..=(MAX_PENDING_CHALLENGES_PER_IP as u64 + 4) {
+                pkt.clear();
+                write_connect_syn(&mut pkt, nonce);
+                server
+                    .handle_datagram(&pkt, addr, t0, &mut summary)
+                    .unwrap();
+            }
         }
-        while sink2.recv(&mut drain_buf).is_ok() {}
-        assert!(server.pending_challenges.len() <= MAX_PENDING_CHALLENGES);
+        assert_eq!(server.pending_challenges.len(), MAX_PENDING_CHALLENGES);
         assert!(server.peers.contains_key(&established_pid));
 
-        // After TTL expiry, inserting a new challenge prunes stale entries and succeeds.
+        // 5. After TTL expiry, inserting a new challenge prunes stale entries (both per-IP and globally)
+        //    and succeeds cleanly.
         let t1 = t0 + PENDING_CHALLENGE_TTL + Duration::from_millis(1);
+        let fresh_addr = SocketAddr::new(attacker_ip, 49_999);
         let fresh_nonce = 99_999_u64;
         pkt.clear();
         write_connect_syn(&mut pkt, fresh_nonce);
         server
-            .handle_datagram(&pkt, src2, t1, &mut summary)
+            .handle_datagram(&pkt, fresh_addr, t1, &mut summary)
             .unwrap();
         assert_eq!(server.pending_challenges.len(), 1);
-        let fresh_cookie = server.challenge_cookie(src2, fresh_nonce);
+        assert_eq!(server.pending_challenges.ip_count(attacker_ip), 1);
+        let fresh_cookie = server.challenge_cookie(fresh_addr, fresh_nonce);
         pkt.clear();
         write_connect_ack(&mut pkt, fresh_nonce, fresh_cookie);
         server
-            .handle_datagram(&pkt, src2, t1, &mut summary)
+            .handle_datagram(&pkt, fresh_addr, t1, &mut summary)
             .unwrap();
-        assert_eq!(server.connected_peers().len(), 2);
+        assert_eq!(server.connected_peers().len(), 4);
         assert!(server.pending_challenges.is_empty());
         assert!(server.peers.contains_key(&established_pid));
+    }
+
+    #[test]
+    fn transport_bounds_reorder_window_fragments_pings_ack_channels_and_max_clients() {
+        let cfg = UdpTransportConfig {
+            max_clients: 1,
+            max_send_window: 8,
+            max_message_bytes: 256,
+            channel_count: 2,
+            keepalive_interval: Duration::from_millis(10),
+            peer_timeout: Duration::from_secs(60),
+            ..UdpTransportConfig::default()
+        };
+        let mut server = UdpMultiplayerPeer::create_server(loopback_ephemeral(), cfg).unwrap();
+        let t0 = Instant::now();
+        let mut summary = UdpPollSummary::default();
+        let mut pkt = Vec::with_capacity(64);
+
+        // Concurrent ConnectSyn race against max_clients == 1: both get challenges, only first ConnectAck connects.
+        let addr_a = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1)), 41_000);
+        let addr_b = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 2)), 41_001);
+        for (addr, nonce) in [(addr_a, 11u64), (addr_b, 22u64)] {
+            pkt.clear();
+            write_connect_syn(&mut pkt, nonce);
+            server
+                .handle_datagram(&pkt, addr, t0, &mut summary)
+                .unwrap();
+        }
+        let cookie_a = server.challenge_cookie(addr_a, 11);
+        let cookie_b = server.challenge_cookie(addr_b, 22);
+        pkt.clear();
+        write_connect_ack(&mut pkt, 11, cookie_a);
+        server
+            .handle_datagram(&pkt, addr_a, t0, &mut summary)
+            .unwrap();
+        pkt.clear();
+        write_connect_ack(&mut pkt, 22, cookie_b);
+        server
+            .handle_datagram(&pkt, addr_b, t0, &mut summary)
+            .unwrap();
+        assert_eq!(server.connected_peers().len(), 1);
+        let pid_a = server.connected_peers()[0];
+
+        // Far-future reliable seq (1_000_000) is dropped without polluting reliable_reorder or SACK window.
+        pkt.clear();
+        write_data_frame(
+            &mut pkt,
+            pid_a,
+            0,
+            RpcTransferMode::Reliable,
+            0,
+            0,
+            1_000_000,
+            1,
+            0,
+            1,
+            b"dos-future",
+        );
+        server
+            .handle_datagram(&pkt, addr_a, t0, &mut summary)
+            .unwrap();
+        assert!(
+            server.peers[&pid_a].channels[&0]
+                .reliable_reorder
+                .is_empty()
+        );
+        assert_eq!(server.peers[&pid_a].channels[&0].reliable_rx.highest, 0);
+        assert!(server.peers[&pid_a].stale_dropped >= 1);
+
+        // Normal seq == 1 still delivers cleanly immediately afterward.
+        pkt.clear();
+        write_data_frame(
+            &mut pkt,
+            pid_a,
+            0,
+            RpcTransferMode::Reliable,
+            0,
+            0,
+            1,
+            2,
+            0,
+            1,
+            b"ok-1",
+        );
+        server
+            .handle_datagram(&pkt, addr_a, t0, &mut summary)
+            .unwrap();
+        let delivered = server.drain_inbound_packets();
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].payload, b"ok-1");
+
+        // Spoofed frag_count == u16::MAX (exceeds max_message_bytes / 64) is rejected with zero reassembly state.
+        pkt.clear();
+        write_data_frame(
+            &mut pkt,
+            pid_a,
+            0,
+            RpcTransferMode::Unreliable,
+            0,
+            0,
+            1,
+            99,
+            0,
+            u16::MAX,
+            b"x",
+        );
+        server
+            .handle_datagram(&pkt, addr_a, t0, &mut summary)
+            .unwrap();
+        assert!(
+            server.peers[&pid_a].channels[&0]
+                .unreliable_reassembly
+                .is_empty()
+        );
+
+        // Multi-fragment payload exceeding max_message_bytes (256B) is rejected incrementally before completion.
+        let big_chunk = [0xABu8; 200];
+        pkt.clear();
+        write_data_frame(
+            &mut pkt,
+            pid_a,
+            0,
+            RpcTransferMode::Unreliable,
+            0,
+            0,
+            2,
+            100,
+            0,
+            3,
+            &big_chunk,
+        );
+        server
+            .handle_datagram(&pkt, addr_a, t0, &mut summary)
+            .unwrap();
+        assert_eq!(
+            server.peers[&pid_a].channels[&0]
+                .unreliable_reassembly
+                .len(),
+            1
+        );
+        pkt.clear();
+        write_data_frame(
+            &mut pkt,
+            pid_a,
+            0,
+            RpcTransferMode::Unreliable,
+            0,
+            0,
+            3,
+            100,
+            1,
+            3,
+            &big_chunk,
+        );
+        server
+            .handle_datagram(&pkt, addr_a, t0, &mut summary)
+            .unwrap();
+        assert!(
+            server.peers[&pid_a].channels[&0]
+                .unreliable_reassembly
+                .is_empty()
+        );
+
+        // AckOnly for out-of-range channel 200 does not allocate channel 200.
+        pkt.clear();
+        write_ack_only(&mut pkt, pid_a, 200, 1, 0);
+        server
+            .handle_datagram(&pkt, addr_a, t0, &mut summary)
+            .unwrap();
+        assert!(!server.peers[&pid_a].channels.contains_key(&200));
+
+        // Lost keepalive pings stay bounded to MAX_PENDING_PINGS_PER_PEER.
+        let mut t = t0;
+        for _ in 0..40 {
+            t += Duration::from_millis(15);
+            server.poll_at(t).unwrap();
+        }
+        assert!(server.peers[&pid_a].pending_pings.len() <= MAX_PENDING_PINGS_PER_PEER);
     }
 }
