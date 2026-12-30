@@ -9071,8 +9071,10 @@ fn cs_auto_exposure_solve() {
         total_u = total_u + c;
     }
 
-    let lo_ev = min(cfg.min_ev, cfg.max_ev);
-    let hi_ev = max(cfg.min_ev, cfg.max_ev);
+    let min_ev_s = clamp(select(-4.0, cfg.min_ev, tc_is_finite_f32(cfg.min_ev)), -16.0, 16.0);
+    let max_ev_s = clamp(select(6.0, cfg.max_ev, tc_is_finite_f32(cfg.max_ev)), -16.0, 16.0);
+    let lo_ev = min(min_ev_s, max_ev_s);
+    let hi_ev = max(min_ev_s, max_ev_s);
     let key_luma = clamp(select(0.18, cfg.target_key_ev, tc_is_finite_f32(cfg.target_key_ev)), 0.001, 4.0);
 
     if (total_u == 0u) {
@@ -9145,21 +9147,20 @@ fn cs_auto_exposure_solve() {
 }
 "#;
 
-/// Pass 2 (`M11`) — Zero-threadgroup, low-register L1-cache-optimal LogC4 / YCoCg variance-clipped
-/// 5-tap Catmull-Rom TAA-Lite compute shader (`@compute @workgroup_size(8, 16, 1)`, `2×1` row-streaming
-/// over native `16×16` Apple Silicon tiles).
+/// Pass 2 (`M11`) — Zero-threadgroup, `2×1` row-streamed L1-cache-optimal LogC4 / YCoCg
+/// variance-clipped 5-tap Catmull-Rom TAA-Lite compute shader (`@compute @workgroup_size(8, 16, 1)`).
 ///
 /// Features:
-/// - **Zero `var<workgroup>` / zero `workgroupBarrier()`** and low live-register footprint (`<= 32`
-///   floats across the `3×3` sweep and sequential `L` -> `R` Catmull-Rom resolves) for peak Apple
-///   Silicon SIMDgroup occupancy.
-/// - `2×1` horizontal row-streaming cuts `3×3` neighborhood `hdr_in` loads from 9 to 6 per pixel
-///   while reusing center pixels directly from registers.
+/// - **Zero `var<workgroup>` / zero `workgroupBarrier()`** — each thread processes a horizontal
+///   `2×1` pixel pair, sharing the middle 2 columns of the `3×3` neighborhood directly in L1/registers
+///   (cutting neighborhood fetches from 9/px to 5/px with minimal live register footprint).
 /// - **Zero-anchored Luminance-LogC4 + YCoCg** exact reversible transform (3× fewer `log2`/`exp2`
 ///   SFU instructions with exact hue preservation from `0.0` to `65,000.0`).
+/// - Cross-platform cold-history short-circuit (`h_dims != dims`) preventing OOB `textureLoad` on
+///   `1×1` dummy cold history textures across Metal, Vulkan, DX12, and WebGPU.
 /// - Reprojects `prev_uv = (px + 0.5 + motion_px) / dims` via a crisp **5-tap Catmull-Rom cubic
-///   filter**, reusing the center Catmull-Rom tap's `.a` channel for early disocclusion detection
-///   (zero redundant `textureLoad(history_in)`, and zero extra taps on integer-aligned pixels).
+///   filter**, gated by a `4 KiB` ping-pong `8×8`-tile locked-UI bitset that runs discrete
+///   `textureLoad` `4×4` alpha validation before any RGB filtering within `±8 px` of former UI.
 /// - Re-exposes ping-pong history by `exp_ratio = G_t / G_{t-1}` before YCoCg-LogC4 ray-to-AABB
 ///   variance clipping (`[min(mu - gamma*sigma, curr), max(mu + gamma*sigma, curr)]`), preserving
 ///   static sub-pixel highlights (`90_000.0 -> 65_000.0`) while eliminating disocclusion ghosting.
@@ -9244,7 +9245,7 @@ fn tc_linear_to_ycg_logc4(rgb: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(
         ly,
         0.5 * (rgb.r - rgb.b) * s,
-        (0.5 * rgb.g - 0.25 * (rgb.r + rgb.b)) * s,
+        (rgb.g - y) * s,
     );
 }
 
@@ -9283,9 +9284,10 @@ fn tc_valid_hist_alpha(a: f32) -> bool {
     return tc_is_finite_f32(a) && a > 1e-4;
 }
 
-fn tc_tile_near_prev_ui(prev_px: vec2<f32>, tiles_x: u32, tiles_y: u32) -> bool {
-    let tx = u32(clamp(i32(floor(prev_px.x)) >> 3, 0, i32(tiles_x) - 1));
-    let ty = u32(clamp(i32(floor(prev_px.y)) >> 3, 0, i32(tiles_y) - 1));
+// Caller guarantees 0.0 <= prev_px < tex_size (so u32(prev_px) >> 3u is strictly in bounds).
+fn tc_tile_near_prev_ui(prev_px: vec2<f32>, tiles_x: u32) -> bool {
+    let tx = u32(prev_px.x) >> 3u;
+    let ty = u32(prev_px.y) >> 3u;
     let bi = ty * tiles_x + tx;
     return (prev_ui_tiles[bi >> 5u] & (1u << (bi & 31u))) != 0u;
 }
@@ -9300,8 +9302,8 @@ fn tc_check_ui_4x4(
     d_curr: f32,
     disc_rel: f32,
 ) -> u32 {
-    let x_hi = select(0, 1, f.x > 1e-4);
-    let y_hi = select(0, 1, f.y > 1e-4);
+    let x_hi = select(0, 1, f.x > 0.0);
+    let y_hi = select(0, 1, f.y > 0.0);
     var d_min = 65000.0;
     var d_max = 0.0;
     var outer_ok = true;
@@ -9342,7 +9344,6 @@ fn tc_resolve_pixel(
     coord: vec2<i32>,
     max_c: vec2<i32>,
     tiles_x: u32,
-    tiles_y: u32,
     curr_exposed: vec3<f32>,
     curr_ycg: vec3<f32>,
     d_curr: f32,
@@ -9372,7 +9373,7 @@ fn tc_resolve_pixel(
     var hist_raw = vec3<f32>(0.0);
 
     if (dot(f, f) < 1e-5) {
-        // Exact integer texel alignment: inspect the single discrete texel directly (zero filter).
+        // Exact integer texel alignment (max_c == vec2<i32>(h_dims) - 1 after cold_history guard).
         let p_coord = clamp(vec2<i32>(floor(prev_px)), vec2<i32>(0, 0), max_c);
         let h_tap = textureLoad(history_in, p_coord, 0);
         if (!tc_valid_hist_alpha(h_tap.a)) {
@@ -9382,10 +9383,10 @@ fn tc_resolve_pixel(
         if (rel_d > disc_rel) {
             return curr_exposed;
         }
-        hist_raw = tc_sanitize_hdr3(h_tap.rgb);
+        hist_raw = h_tap.rgb;
     } else {
         var mode = 2u;
-        if (tc_tile_near_prev_ui(prev_px, tiles_x, tiles_y)) {
+        if (tc_tile_near_prev_ui(prev_px, tiles_x)) {
             mode = tc_check_ui_4x4(vec2<i32>(i1_f), max_c, f, d_curr, disc_rel);
             if (mode == 0u) {
                 return curr_exposed;
@@ -9394,15 +9395,14 @@ fn tc_resolve_pixel(
 
         if (mode == 1u) {
             // Center 2x2 is UI-free while an outer Catmull-Rom lobe touches locked UI -> bilinear.
-            hist_raw = tc_sanitize_hdr3(textureSampleLevel(history_in, linear_sampler, prev_px * inv_tex_size, 0.0).rgb);
+            hist_raw = textureSampleLevel(history_in, linear_sampler, prev_px * inv_tex_size, 0.0).rgb;
         } else {
-            // Single unified 5-tap Catmull-Rom path (low register footprint for peak occupancy).
+            // Single unified 5-tap Catmull-Rom path (w12 = w1 + w2 = 1 + 0.5*f - 0.5*f^2).
             let f2 = f * f;
             let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
-            let w1 = vec2<f32>(1.0) + f2 * (-2.5 + 1.5 * f);
+            let w12 = vec2<f32>(1.0) + (f - f2) * 0.5;
             let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
             let w3 = f2 * (-0.5 + 0.5 * f);
-            let w12 = w1 + w2;
             let tp12 = (tp1 + w2 / max(w12, vec2<f32>(1e-5))) * inv_tex_size;
 
             let sc = textureSampleLevel(history_in, linear_sampler, tp12, 0.0);
@@ -9422,14 +9422,14 @@ fn tc_resolve_pixel(
             let wt_center = w12.x * w12.y;
             let wt_right = w3.x * w12.y;
             let wt_bottom = w12.x * w3.y;
-            let inv_wt = 1.0 / max(wt_top + wt_left + wt_center + wt_right + wt_bottom, 1e-5);
+            let inv_wt = 1.0 / max(w12.x + w12.y - wt_center, 1e-5);
 
             var acc = sc.rgb * wt_center;
             acc = acc + textureSampleLevel(history_in, linear_sampler, vec2<f32>(tp12.x, tp0.y), 0.0).rgb * wt_top;
             acc = acc + textureSampleLevel(history_in, linear_sampler, vec2<f32>(tp0.x, tp12.y), 0.0).rgb * wt_left;
             acc = acc + textureSampleLevel(history_in, linear_sampler, vec2<f32>(tp3.x, tp12.y), 0.0).rgb * wt_right;
             acc = acc + textureSampleLevel(history_in, linear_sampler, vec2<f32>(tp12.x, tp3.y), 0.0).rgb * wt_bottom;
-            hist_raw = tc_sanitize_hdr3(max(acc * inv_wt, vec3<f32>(0.0)));
+            hist_raw = acc * inv_wt;
         }
     }
 
@@ -9459,8 +9459,6 @@ fn cs_temporal_cinema_taa(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let ui_l = tc_is_locked_ui_alpha(raw_l.a);
     let ui_r = !has_r || tc_is_locked_ui_alpha(raw_r.a);
-    let tiles_x = (dims.x + 7u) >> 3u;
-    let tiles_y = (dims.y + 7u) >> 3u;
 
     // Hard safety invariant #1: exact bypass on LOCKED_TEXT_UI pixels (store alpha=0.0).
     if (ui_l) {
@@ -9485,7 +9483,11 @@ fn cs_temporal_cinema_taa(@builtin(global_invocation_id) gid: vec3<u32>) {
     let curr_l = tc_sanitize_hdr3(raw_l.rgb * exp_gain);
     let curr_r = tc_sanitize_hdr3(raw_r.rgb * exp_gain);
 
-    if (blend_max <= 1e-5) {
+    // Cross-platform cold-history / bypass short-circuit (avoids OOB textureLoad on 1x1 dummy_cold_tex,
+    // which returns alpha=1.0 on Vulkan/DX12/WebGPU rgba16float; after this guard h_dims == dims).
+    let h_dims = textureDimensions(history_in);
+    let cold_history = h_dims.x != dims.x || h_dims.y != dims.y;
+    if (blend_max <= 1e-5 || cold_history) {
         if (!ui_l) {
             textureStore(hdr_out, c_l, vec4<f32>(curr_l, d_l));
         }
@@ -9495,6 +9497,7 @@ fn cs_temporal_cinema_taa(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
+    let tiles_x = (dims.x + 7u) >> 3u;
     let tex_size = vec2<f32>(f32(dims.x), f32(dims.y));
     let inv_tex_size = vec2<f32>(1.0 / tex_size.x, 1.0 / tex_size.y);
     let disc_rel = max(select(0.12, cfg.disocclusion_depth_rel, tc_is_finite_f32(cfg.disocclusion_depth_rel)), 1e-4);
@@ -9557,10 +9560,10 @@ fn cs_temporal_cinema_taa(@builtin(global_invocation_id) gid: vec3<u32>) {
         let clip_min = min(mu - sigma * gamma, cycg_l.xyz);
         let clip_max = max(mu + sigma * gamma, cycg_l.xyz);
         let out_l = tc_resolve_pixel(
-            c_l, max_c, tiles_x, tiles_y, curr_l, cycg_l.xyz, d_l, clip_min, clip_max,
+            c_l, max_c, tiles_x, curr_l, cycg_l.xyz, d_l, clip_min, clip_max,
             tex_size, inv_tex_size, exp_ratio, blend_max, disc_rel, mot_scale,
         );
-        textureStore(hdr_out, c_l, vec4<f32>(tc_sanitize_hdr3(out_l), d_l));
+        textureStore(hdr_out, c_l, vec4<f32>(out_l, d_l));
     }
     if (!ui_r) {
         let inv_c = 1.0 / max(cnt_r, 1.0);
@@ -9569,10 +9572,10 @@ fn cs_temporal_cinema_taa(@builtin(global_invocation_id) gid: vec3<u32>) {
         let clip_min = min(mu - sigma * gamma, cycg_r.xyz);
         let clip_max = max(mu + sigma * gamma, cycg_r.xyz);
         let out_r = tc_resolve_pixel(
-            c_r, max_c, tiles_x, tiles_y, curr_r, cycg_r.xyz, d_r, clip_min, clip_max,
+            c_r, max_c, tiles_x, curr_r, cycg_r.xyz, d_r, clip_min, clip_max,
             tex_size, inv_tex_size, exp_ratio, blend_max, disc_rel, mot_scale,
         );
-        textureStore(hdr_out, c_r, vec4<f32>(tc_sanitize_hdr3(out_r), d_r));
+        textureStore(hdr_out, c_r, vec4<f32>(out_r, d_r));
     }
 }
 "#;
@@ -10205,7 +10208,7 @@ impl TemporalCinemaStabilizerGpuRunner {
         let px = u64::from(self.width) * u64::from(self.height);
         // hdr_in (8B) + motion Rg16F (4B) + history[2] (16B) = 28 B/px + buffers (144 B)
         px * 28
-            + self.ui_tiles_bytes * 3
+            + self.ui_tiles_bytes * 4
             + std::mem::size_of::<TemporalCinemaConfig>() as u64
             + std::mem::size_of::<TemporalExposureState>() as u64
             + 64
@@ -10255,7 +10258,13 @@ impl TemporalCinemaStabilizerGpuRunner {
     }
 
     /// Reset auto-exposure iris adaptation state back to cold start (`initialized = 0`, `exp_gain = 1.0`).
+    ///
+    /// Also invalidates warm auto-exposed ping-pong history so the next frame cannot blend
+    /// stale exposure-scaled history with `exp_ratio = 1.0`.
     pub fn reset_exposure(&mut self, queue: &wgpu::Queue) {
+        if self.last_auto_exposure_enabled == Some(true) {
+            self.history_valid = false;
+        }
         let init = TemporalExposureState::default();
         queue.write_buffer(&self.exposure_state_buf, 0, bytemuck::bytes_of(&init));
     }
@@ -10326,7 +10335,11 @@ impl TemporalCinemaStabilizerGpuRunner {
                 }
                 ui_sentinel_f16
             } else {
-                rv_f32_to_f16_ieee(g.depth)
+                rv_f32_to_f16_ieee(if g.depth.is_finite() {
+                    g.depth.max(-32_000.0)
+                } else {
+                    g.depth
+                })
             };
             dst_mot[0] = rv_f32_to_f16_ieee(clamp_finite_motion(g.motion_px[0]));
             dst_mot[1] = rv_f32_to_f16_ieee(clamp_finite_motion(g.motion_px[1]));
@@ -16291,6 +16304,206 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {{
                         got[c]
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn temporal_cinema_audit_invariants_proof() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP temporal_cinema_audit_invariants_proof: no GPU adapter");
+            return;
+        };
+
+        let w = 64_u32;
+        let h = 48_u32;
+        let pixels = (w * h) as usize;
+        let cx = 32_usize;
+        let cy = 24_usize;
+        let cidx = cy * w as usize + cx;
+        let mut out = Vec::new();
+
+        // 1. Cold start (frame 0) and reset_history() at depth = 1.0 m with zero motion (0.0, 0.0):
+        //    must short-circuit cold history and never sample OOB 1x1 dummy_cold_tex (which returns
+        //    alpha = 1.0 on Vulkan/DX12/WebGPU and would otherwise darken by 88%!).
+        {
+            let mut runner = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+            let cfg = TemporalCinemaConfig {
+                auto_exposure_enabled: 0,
+                ..TemporalCinemaConfig::real_video_60fps()
+            };
+            runner.set_config(&queue, &cfg);
+            let mut hdr = vec![[0.8_f32, 0.6, 0.4]; pixels];
+            // Place wide 0.01/10.0 neighbors around (cx, cy) so 0.0 black history wouldn't be clipped.
+            for dy in -1_isize..=1 {
+                for dx in -1_isize..=1 {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let idx = (cy as isize + dy) as usize * w as usize + (cx as isize + dx) as usize;
+                    let v = if (dx + dy).rem_euclid(2) == 0 { 10.0_f32 } else { 0.01_f32 };
+                    hdr[idx] = [v, v, v];
+                }
+            }
+            let guide = vec![
+                RealVideoGuidePixel {
+                    depth: 1.0,
+                    normal: [0.0, 0.0, 1.0],
+                    motion_px: [0.0, 0.0],
+                    flags: 0,
+                };
+                pixels
+            ];
+            runner.upload_frame(&queue, &hdr, &guide);
+            let _ = runner.dispatch_timed(&device, &queue);
+            runner.readback_hdr(&device, &queue, &mut out).unwrap();
+            for c in 0..3 {
+                assert!(
+                    (out[cidx][c] - hdr[cidx][c]).abs() < 1e-2,
+                    "cold start depth=1.0 zero-motion ch={c} got {}, expected {}",
+                    out[cidx][c],
+                    hdr[cidx][c]
+                );
+            }
+
+            // Warm up with black frame, then reset_history() and verify bright depth=1.0 frame is un-blackened!
+            let black = vec![[0.0_f32, 0.0, 0.0]; pixels];
+            runner.upload_frame(&queue, &black, &guide);
+            let _ = runner.dispatch_timed(&device, &queue);
+            runner.reset_history();
+            runner.upload_frame(&queue, &hdr, &guide);
+            let _ = runner.dispatch_timed(&device, &queue);
+            runner.readback_hdr(&device, &queue, &mut out).unwrap();
+            for c in 0..3 {
+                assert!(
+                    (out[cidx][c] - hdr[cidx][c]).abs() < 1e-2,
+                    "post-reset_history depth=1.0 zero-motion ch={c} got {}, expected {}",
+                    out[cidx][c],
+                    hdr[cidx][c]
+                );
+            }
+        }
+
+        // 2. Standalone reset_exposure() under active AE must invalidate warm auto-exposed history.
+        {
+            let mut runner = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+            runner.set_config(&queue, &TemporalCinemaConfig::real_video_60fps());
+            let guide = vec![RealVideoGuidePixel::default(); pixels];
+
+            // Frame 0: bright snow (L = 4.0) -> adapted_ev = -4.0 (exp_gain = 0.0625, stored ~0.25).
+            let bright = vec![[4.0_f32, 4.0, 4.0]; pixels];
+            runner.upload_frame(&queue, &bright, &guide);
+            let _ = runner.dispatch_timed(&device, &queue);
+
+            // Standalone reset_exposure() + switch to dark interior (L = 0.05) with wide neighbors around center.
+            runner.reset_exposure(&queue);
+            let mut dark = vec![[0.05_f32, 0.05, 0.05]; pixels];
+            for dy in -1_isize..=1 {
+                for dx in -1_isize..=1 {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let idx = (cy as isize + dy) as usize * w as usize + (cx as isize + dx) as usize;
+                    let v = if (dx + dy).rem_euclid(2) == 0 { 10.0_f32 } else { 0.001_f32 };
+                    dark[idx] = [v, v, v];
+                }
+            }
+            runner.upload_frame(&queue, &dark, &guide);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let exp_st = runner.readback_exposure_state(&device, &queue).unwrap();
+            runner.readback_hdr(&device, &queue, &mut out).unwrap();
+            let expected = 0.05 * exp_st.exp_gain;
+            assert!(exp_st.adapted_ev > 1.0 && expected > 0.10, "expected snapped dark AE, got {exp_st:?}");
+            for c in 0..3 {
+                assert!(
+                    (out[cidx][c] - expected).abs() < 1e-2,
+                    "standalone reset_exposure must invalidate stale history: ch={c} got {}, expected {expected}",
+                    out[cidx][c]
+                );
+            }
+        }
+
+        // 3. Asymmetric tiny motion (8e-5, 0.5) adjacent to [65_000, 0, 65_000] locked UI -> 0.000000 bleed.
+        {
+            let mut runner = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+            let cfg = TemporalCinemaConfig {
+                auto_exposure_enabled: 0,
+                ..TemporalCinemaConfig::real_video_60fps()
+            };
+            runner.set_config(&queue, &cfg);
+            let make_bg = || {
+                let mut hdr = vec![[0.4_f32, 0.4, 0.4]; pixels];
+                for y in 0..h as usize {
+                    for x in 0..w as usize {
+                        let v = if (x + y) % 2 == 0 { 0.01_f32 } else { 10.0_f32 };
+                        hdr[y * w as usize + x] = [v, v, v];
+                    }
+                }
+                hdr[20 * w as usize + 19] = [0.4, 0.4, 0.4];
+                hdr
+            };
+            let mut hdr0 = make_bg();
+            let mut guide0 = vec![RealVideoGuidePixel::default(); pixels];
+            for y in 18..24_usize {
+                for x in 20..28_usize {
+                    let idx = y * w as usize + x;
+                    hdr0[idx] = [65_000.0, 0.0, 65_000.0];
+                    guide0[idx].flags = REAL_VIDEO_FLAG_LOCKED_TEXT_UI;
+                }
+            }
+            runner.upload_frame(&queue, &hdr0, &guide0);
+            let _ = runner.dispatch_timed(&device, &queue);
+
+            let hdr1 = make_bg();
+            let guide1 = vec![
+                RealVideoGuidePixel {
+                    depth: 6.0,
+                    normal: [0.0, 0.0, 1.0],
+                    motion_px: [8e-5, 0.5],
+                    flags: 0,
+                };
+                pixels
+            ];
+            runner.upload_frame(&queue, &hdr1, &guide1);
+            let _ = runner.dispatch_timed(&device, &queue);
+            runner.readback_hdr(&device, &queue, &mut out).unwrap();
+            let probe = out[20 * w as usize + 19];
+            let chroma = (probe[0] - probe[1]).abs().max((probe[2] - probe[1]).abs());
+            assert!(
+                chroma < 1e-4,
+                "asymmetric tiny motion (8e-5, 0.5) next to 65000 magenta UI leaked chroma={chroma:.6} ({probe:?})"
+            );
+        }
+
+        // 4. Non-UI pixel with corrupted depth = -64_000.0 must NOT spoof LOCKED_UI_ALPHA_SENTINEL.
+        {
+            let mut runner = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+            runner.set_config(&queue, &TemporalCinemaConfig::real_video_60fps());
+            let hdr = vec![[2.0_f32, 2.0, 2.0]; pixels];
+            let mut guide = vec![RealVideoGuidePixel::default(); pixels];
+            guide[cidx].depth = -64_000.0;
+            guide[cidx].flags = 0; // explicitly NOT locked UI!
+
+            runner.upload_frame(&queue, &hdr, &guide);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let exp_st = runner.readback_exposure_state(&device, &queue).unwrap();
+            runner.readback_hdr(&device, &queue, &mut out).unwrap();
+            let expected = 2.0 * exp_st.exp_gain;
+            assert!(
+                expected < 0.5,
+                "expected auto-exposure gain < 0.25 on L=2.0 scene, got {exp_st:?}"
+            );
+            assert!(
+                out[cidx][3] > 1.0,
+                "non-UI depth=-64000 must sanitize to valid scene depth (not locked-UI alpha 0.0), got {:?}",
+                out[cidx]
+            );
+            for c in 0..3 {
+                assert!(
+                    (out[cidx][c] - expected).abs() < 1e-2,
+                    "non-UI depth=-64000 must NOT bypass auto-exposure as locked UI: ch={c} got {}, expected {expected}",
+                    out[cidx][c]
+                );
             }
         }
     }
