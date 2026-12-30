@@ -20,6 +20,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 /// Binary magic header for `FPINST03` models.
@@ -416,7 +417,7 @@ impl InstinctGpuNetwork {
                         "FPINST04 row_i8_stats out_dim mismatch: {stat_out} != {lo}"
                     ));
                 }
-                let scales = cur.take_positive_f32_vec(lo)?;
+                let scales = cur.take_positive_reciprocal_f32_vec(lo)?;
                 let clips = cur.take_positive_f32_vec(lo)?;
                 stats.push(LayerRowI8Stats { scales, clips });
             }
@@ -841,7 +842,7 @@ pub struct InstinctCrowdGpuRunner {
     supports_gpu_film: bool,
     max_agents: usize,
     agent_stride: usize,
-    last_agent_count: usize,
+    last_agent_count: AtomicUsize,
     style_mode: u32,
     film_descs: [FilmLayerDesc; 3],
     in_dim: usize,
@@ -1170,7 +1171,7 @@ impl InstinctCrowdGpuRunner {
             supports_gpu_film,
             max_agents,
             agent_stride,
-            last_agent_count: max_agents,
+            last_agent_count: AtomicUsize::new(max_agents),
             style_mode: STYLE_MODE_DISABLED,
             film_descs,
             in_dim,
@@ -1237,7 +1238,7 @@ impl InstinctCrowdGpuRunner {
     /// Disable FiLM conditioning (restores bit-identical unconditioned baseline).
     pub fn clear_style(&mut self, queue: &wgpu::Queue) {
         self.style_mode = STYLE_MODE_DISABLED;
-        self.write_layer_uniforms(queue, self.last_agent_count);
+        self.write_layer_uniforms(queue, self.last_agent_count.load(Ordering::Relaxed));
     }
 
     /// Upload a broadcast `12`-D [`StyleVector`] applied to every dispatched agent inside
@@ -1263,7 +1264,7 @@ impl InstinctCrowdGpuRunner {
         }
         queue.write_buffer(&self.style_buffer, 0, &f32_slice_to_le_bytes(style));
         self.style_mode = STYLE_MODE_BROADCAST;
-        self.write_layer_uniforms(queue, self.last_agent_count);
+        self.write_layer_uniforms(queue, self.last_agent_count.load(Ordering::Relaxed));
         Ok(())
     }
 
@@ -1313,7 +1314,7 @@ impl InstinctCrowdGpuRunner {
         );
 
         self.style_mode = STYLE_MODE_PER_AGENT;
-        self.write_layer_uniforms(queue, self.last_agent_count);
+        self.write_layer_uniforms(queue, self.last_agent_count.load(Ordering::Relaxed));
         Ok(())
     }
 
@@ -1417,6 +1418,7 @@ impl InstinctCrowdGpuRunner {
             }
         }
         queue.write_buffer(&self.input_buffer, 0, &f32_slice_to_le_bytes(&soa));
+        self.last_agent_count.store(count, Ordering::Relaxed);
         self.write_layer_uniforms(queue, count);
     }
 
@@ -1440,7 +1442,7 @@ impl InstinctCrowdGpuRunner {
             0,
             &f32_slice_to_le_bytes(&self.soa_scratch),
         );
-        self.last_agent_count = count;
+        self.last_agent_count.store(count, Ordering::Relaxed);
         self.write_layer_uniforms(queue, count);
     }
 
@@ -2382,6 +2384,17 @@ impl<'a> ByteCursor<'a> {
         Ok(v)
     }
 
+    fn take_positive_reciprocal_f32_vec(&mut self, count: usize) -> Result<Vec<f32>, String> {
+        let v = self.take_positive_f32_vec(count)?;
+        if v.iter().any(|&x| !(1.0_f32 / x).is_finite()) {
+            return Err(format!(
+                "subnormal f32 scale overflows reciprocal in {} row_i8_stats",
+                self.label
+            ));
+        }
+        Ok(v)
+    }
+
     fn remaining(&self) -> usize {
         self.data.len()
     }
@@ -2872,6 +2885,19 @@ mod tests {
         );
         assert!(InstinctGpuNetwork::from_fpinst04_bytes(&b, WeightFormat::Int8RowScaled).is_err());
 
+        // Subnormal row_i8_stats scale whose reciprocal overflows f32::INFINITY
+        let mut subnormal = build_synthetic_fpinst04_bytes(
+            dims, all_flags, 144, good_meta, true, true, false, false, &[],
+        );
+        let tail_layer0_header = subnormal.len()
+            - (4 + (4 + 2 * 65 * 4) + (4 + 2 * 37 * 4) + (4 + 2 * 136 * 4));
+        let scale0_off = tail_layer0_header + 4 + 4;
+        subnormal[scale0_off..scale0_off + 4].copy_from_slice(&1e-40_f32.to_le_bytes());
+        assert!(
+            InstinctGpuNetwork::from_fpinst04_bytes(&subnormal, WeightFormat::Int8RowScaled)
+                .is_err()
+        );
+
         // Trailing bytes
         let b = build_synthetic_fpinst04_bytes(
             dims, all_flags, 144, good_meta, true, true, false, false, &[0xAA],
@@ -3136,6 +3162,45 @@ mod tests {
             for (a, b) in base_fused.iter().zip(cleared.iter()) {
                 for (&x, &y) in a.iter().zip(b.iter()) {
                     assert_eq!(x.to_bits(), y.to_bits());
+                }
+            }
+            // 7. Regression: upload_inputs(n < max_agents) followed by set_style_broadcast
+            //    must NOT clobber u_layer.agent_count back to max_agents.
+            let max_cap = 100usize;
+            let partial = 65usize;
+            let mut cap_runner =
+                InstinctCrowdGpuRunner::new(&device, &queue, &net, max_cap).unwrap();
+            let full_inputs: Vec<[f32; INSTINCT_IN_DIM]> = (0..max_cap)
+                .map(|a| std::array::from_fn(|i| ((a * 11 + i * 5) % 97) as f32 / 31.0))
+                .collect();
+            cap_runner.upload_inputs(&queue, &full_inputs);
+            let mut enc = device.create_command_encoder(&Default::default());
+            cap_runner.dispatch(&mut enc, max_cap);
+            queue.submit([encoder_finish(enc)]);
+            let full_baseline = cap_runner.read_outputs_fused(&device, &queue, max_cap).unwrap();
+
+            cap_runner.upload_inputs(&queue, &inputs[..partial]);
+            cap_runner.set_style_broadcast(&queue, &active_style).unwrap();
+            let mut enc = device.create_command_encoder(&Default::default());
+            cap_runner.dispatch(&mut enc, partial);
+            queue.submit([encoder_finish(enc)]);
+            let after_partial = cap_runner.read_outputs_fused(&device, &queue, max_cap).unwrap();
+            for agent in 0..partial {
+                let exp = net.eval_cpu_reference_styled_f32(&inputs[agent], &active_style);
+                let err = after_partial[agent]
+                    .iter()
+                    .zip(exp.iter())
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0_f32, f32::max);
+                assert!(err < max_tol, "{format:?} partial agent {agent} err={err}");
+            }
+            for agent in partial..max_cap {
+                for (&x, &y) in after_partial[agent].iter().zip(full_baseline[agent].iter()) {
+                    assert_eq!(
+                        x.to_bits(),
+                        y.to_bits(),
+                        "{format:?} tail agent {agent} was clobbered after upload_inputs+set_style_broadcast"
+                    );
                 }
             }
         }
