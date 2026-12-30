@@ -377,14 +377,12 @@ impl Hooper {
                 // From the floor nobody takes it that rushes past.
                 let slow = p.y > 0.6 * size || (m.velocity - ball.velocity).with_y(0.0).length() < 1.3;
                 let near = slow && p.with_y(0.0).length() < 0.70 * size && p.z > if p.y < 0.5 * size { 0.38 } else { 0.25 } * size && p.y < 2.1 * size;
-                if ours && want == Want::Get && matches!(self.phase, Phase::Free) {
-                    if near && self.with.iter().all(|w| *w > 0.97) && self.gap.iter().all(|g| *g < 0.07) {
-                        self.phase = Phase::Hold;
-                        // The hands give with it, but not into the chest.
-                        let mut give = yaw.inverse() * (ball.velocity - m.velocity) * 0.4;
-                        give.z = give.z.max(-0.3);
-                        self.pull = m.velocity + yaw * give;
-                    }
+                if ours && want == Want::Get && matches!(self.phase, Phase::Free) && near && self.with.iter().all(|w| *w > 0.97) && self.gap.iter().all(|g| *g < 0.07) {
+                    self.phase = Phase::Hold;
+                    // The hands give with it, but not into the chest.
+                    let mut give = yaw.inverse() * (ball.velocity - m.velocity) * 0.4;
+                    give.z = give.z.max(-0.3);
+                    self.pull = m.velocity + yaw * give;
                 }
                 free = true;
             }
@@ -427,11 +425,9 @@ impl Hooper {
                         // Off it goes, to where the hand will be: the other
                         // one, if it is to change.
                         let mut spot = spot;
-                        if let Want::Dribble(h) = want {
-                            if h != hand {
-                                self.hand = h.min(1);
-                                spot.x = -spot.x;
-                            }
+                        if let Want::Dribble(h) = want && h != hand {
+                            self.hand = h.min(1);
+                            spot.x = -spot.x;
                         }
                         let y = over(ball).max(0.02);
                         let down = -ball.velocity.y;
@@ -805,22 +801,20 @@ impl Hooper {
             self.sink(yaw, yaw * aside, 1.0 - ease(self.own), g);
         }
         self.one.look(yaw, &trunk, watch, g);
-        if let Some(give) = &mut self.give {
-            if dt.is_finite() && dt > 0.0 {
-                let root = g.pos[0];
-                if !root.is_finite() {
+        if let Some(give) = &mut self.give && dt.is_finite() && dt > 0.0 {
+            let root = g.pos[0];
+            if !root.is_finite() {
+                give.reset();
+                self.give_root = None;
+            } else if dt > 0.25 {
+                give.reset();
+                self.give_root = Some(root);
+            } else {
+                if self.give_root.is_some_and(|prev| prev.distance_squared(root) > (12.0 * dt).max(1.0).powi(2)) {
                     give.reset();
-                    self.give_root = None;
-                } else if dt > 0.25 {
-                    give.reset();
-                    self.give_root = Some(root);
-                } else {
-                    if self.give_root.is_some_and(|prev| prev.distance_squared(root) > (12.0 * dt).max(1.0).powi(2)) {
-                        give.reset();
-                    }
-                    self.give_root = Some(root);
-                    give.rides(dt, &self.one, g);
                 }
+                self.give_root = Some(root);
+                give.rides(dt, &self.one, g);
             }
         }
         let pre_arms = g.clone();
