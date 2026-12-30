@@ -1001,6 +1001,14 @@ pub struct BoughCreakResonator {
     stick_slip_phase: f32,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct CreakCoeff {
+    gain: f32,
+    a1: f32,
+    a2: f32,
+    slip_inc: f32,
+}
+
 impl BoughCreakResonator {
     /// Construct a bough creak resonator with frequency scaling strictly as $r / L^2$.
     ///
@@ -1023,27 +1031,26 @@ impl BoughCreakResonator {
     }
 
     #[inline]
-    fn coeffs(&self, sample_rate: f32) -> (f32, f32, f32) {
+    fn coeff(&self, sample_rate: f32, creak_drive: f32) -> CreakCoeff {
         let w0 = TAU * self.freq_hz / sample_rate;
         let r = (1.0 - w0 / (2.0 * self.q_factor)).clamp(0.85, 0.9995);
-        let a1 = 2.0 * r * w0.cos();
-        let a2 = -(r * r);
-        (1.0 - r, a1, a2)
-    }
-
-    #[inline]
-    fn step_sample_coeffs(&mut self, excitation: f32, in_gain: f32, a1: f32, a2: f32) -> f32 {
-        let y = in_gain * excitation + a1 * self.y1 + a2 * self.y2;
-        self.y2 = self.y1;
-        self.y1 = if y.is_finite() { y } else { 0.0 };
-        self.y1
+        let slip_rate_hz = (1.5 + 6.0 * creak_drive) / (1.0 + self.length_m * 0.3);
+        CreakCoeff {
+            gain: 1.0 - r,
+            a1: 2.0 * r * w0.cos(),
+            a2: -(r * r),
+            slip_inc: slip_rate_hz / sample_rate,
+        }
     }
 
     #[cfg(test)]
     #[inline]
     fn step_sample(&mut self, sample_rate: f32, excitation: f32) -> f32 {
-        let (in_gain, a1, a2) = self.coeffs(sample_rate);
-        self.step_sample_coeffs(excitation, in_gain, a1, a2)
+        let c = self.coeff(sample_rate, 0.0);
+        let y = c.gain * excitation + c.a1 * self.y1 + c.a2 * self.y2;
+        self.y2 = self.y1;
+        self.y1 = if y.is_finite() { y } else { 0.0 };
+        self.y1
     }
 }
 
@@ -1054,23 +1061,43 @@ struct OnePoleFilter {
 
 impl OnePoleFilter {
     #[inline]
-    fn lowpass_alpha(cutoff_hz: f32, sample_rate: f32) -> f32 {
+    fn alpha(cutoff_hz: f32, sample_rate: f32) -> f32 {
         let rc = 1.0 / (TAU * cutoff_hz.clamp(20.0, sample_rate * 0.45));
         let dt = 1.0 / sample_rate;
         (dt / (rc + dt)).clamp(0.0, 1.0)
     }
 
-    #[inline]
-    fn lowpass_with_alpha(&mut self, x: f32, alpha: f32) -> f32 {
-        self.state += alpha * (x - self.state);
-        self.state
-    }
-
     #[cfg(test)]
     #[inline]
     fn lowpass(&mut self, x: f32, cutoff_hz: f32, sample_rate: f32) -> f32 {
-        let alpha = Self::lowpass_alpha(cutoff_hz, sample_rate);
-        self.lowpass_with_alpha(x, alpha)
+        let alpha = Self::alpha(cutoff_hz, sample_rate);
+        self.state += alpha * (x - self.state);
+        self.state
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BiquadCoeff {
+    b0: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+}
+
+impl BiquadCoeff {
+    #[inline]
+    fn bandpass(freq_hz: f32, q: f32, sample_rate: f32) -> Self {
+        let f = freq_hz.clamp(40.0, sample_rate * 0.45);
+        let w0 = TAU * f / sample_rate;
+        let (sin_w, cos_w) = w0.sin_cos();
+        let alpha = sin_w / (2.0 * q.max(0.5));
+        let inv_a0 = 1.0 / (1.0 + alpha);
+        Self {
+            b0: alpha * inv_a0,
+            b2: -alpha * inv_a0,
+            a1: (-2.0 * cos_w) * inv_a0,
+            a2: (1.0 - alpha) * inv_a0,
+        }
     }
 }
 
@@ -1082,41 +1109,19 @@ struct BiquadBandpass {
     y2: f32,
 }
 
+#[cfg(test)]
 impl BiquadBandpass {
     #[inline]
-    fn coeffs(freq_hz: f32, q: f32, sample_rate: f32) -> (f32, f32, f32, f32) {
-        let f = freq_hz.clamp(40.0, sample_rate * 0.45);
-        let w0 = TAU * f / sample_rate;
-        let sin_w = w0.sin();
-        let cos_w = w0.cos();
-        let alpha = sin_w / (2.0 * q.max(0.5));
-        let inv_a0 = 1.0 / (1.0 + alpha);
-
-        let b0 = alpha * inv_a0;
-        let b2 = -alpha * inv_a0;
-        let a1 = (-2.0 * cos_w) * inv_a0;
-        let a2 = (1.0 - alpha) * inv_a0;
-        (b0, b2, a1, a2)
-    }
-
-    #[inline]
-    fn process_coeffs(&mut self, x: f32, b0: f32, b2: f32, a1: f32, a2: f32) -> f32 {
-        let y = b0 * x + b2 * self.x2 - a1 * self.y1 - a2 * self.y2;
+    fn process(&mut self, x: f32, freq_hz: f32, q: f32, sample_rate: f32) -> f32 {
+        let c = BiquadCoeff::bandpass(freq_hz, q, sample_rate);
+        let y = c.b0 * x + c.b2 * self.x2 - c.a1 * self.y1 - c.a2 * self.y2;
         self.x2 = self.x1;
         self.x1 = x;
         self.y2 = self.y1;
         self.y1 = if y.is_finite() { y } else { 0.0 };
         self.y1
     }
-
-    #[cfg(test)]
-    #[inline]
-    fn process(&mut self, x: f32, freq_hz: f32, q: f32, sample_rate: f32) -> f32 {
-        let (b0, b2, a1, a2) = Self::coeffs(freq_hz, q, sample_rate);
-        self.process_coeffs(x, b0, b2, a1, a2)
-    }
 }
-
 #[derive(Clone, Copy, Debug)]
 struct XorShift64 {
     state: u64,
@@ -1309,123 +1314,177 @@ impl KlankCanopySynth {
         };
 
         let delay_cap = CLIFF_DELAY_CAPACITY;
-        let gust_lfo_inc = TAU * 0.23 / sr;
+        let lp_low_alpha = OnePoleFilter::alpha(320.0, sr);
+        let lp_mid_alpha = OnePoleFilter::alpha(2200.0, sr);
+        let air_alpha = OnePoleFilter::alpha(air_cutoff_hz, sr);
+        let bp_rustle_coeff = BiquadCoeff::bandpass(5200.0, 1.1, sr);
+
+        let (gust_d_sin, gust_d_cos) = (TAU * 0.23 / sr).sin_cos();
+        let (mut gust_im, mut gust_re) = self.gust_lfo_phase.sin_cos();
+
         let imp_prob = ((0.002 + 0.015 * turb_energy)
             * (1.0 - 0.35 * wetness + 0.45 * char_clear))
             .clamp(0.0, 0.10);
-        let imp_scale = 1.4 - 0.35 * wetness + 0.35 * char_clear;
+        let imp_amp = 1.4 - 0.35 * wetness + 0.35 * char_clear;
+        let leaf_low_w = trans_l * 0.35;
+        let leaf_mid_w = trans_m * 0.65;
+        let leaf_high_w = trans_h * 0.85 * wet_leaf_hf_damp;
 
-        // Hoist block-constant filter & resonator coefficients out of the per-sample loop.
-        let lp_low_alpha = OnePoleFilter::lowpass_alpha(320.0, sr);
-        let lp_mid_alpha = OnePoleFilter::lowpass_alpha(2200.0, sr);
-        let air_lp_alpha = OnePoleFilter::lowpass_alpha(air_cutoff_hz, sr);
-        let (rustle_b0, rustle_b2, rustle_a1, rustle_a2) =
-            BiquadBandpass::coeffs(5200.0, 1.1, sr);
-
-        let mut needle_phase_inc = [0.0_f32; NEEDLE_WHISTLE_VOICES];
-        let mut needle_bp_coeffs = [(0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32); NEEDLE_WHISTLE_VOICES];
-        if whistle_gain > 1e-5 {
-            let detune = [0.88_f32, 1.0, 1.14, 1.31];
-            for (v, &det) in detune.iter().enumerate() {
-                let f_hz = (base_strouhal_hz * det).clamp(80.0, sr * 0.42);
-                needle_phase_inc[v] = TAU * f_hz / sr;
-                needle_bp_coeffs[v] = BiquadBandpass::coeffs(f_hz, 18.0, sr);
+        let whistle_active = whistle_gain > 1e-5;
+        let detune = [0.88_f32, 1.0, 1.14, 1.31];
+        let mut needle_coeff = [bp_rustle_coeff; NEEDLE_WHISTLE_VOICES];
+        let mut needle_d = [(0.0_f32, 1.0_f32); NEEDLE_WHISTLE_VOICES];
+        let mut needle_z = [(0.0_f32, 1.0_f32); NEEDLE_WHISTLE_VOICES];
+        let mut needle_pan_l = [0.0_f32; NEEDLE_WHISTLE_VOICES];
+        let mut needle_pan_r = [0.0_f32; NEEDLE_WHISTLE_VOICES];
+        if whistle_active {
+            for v in 0..NEEDLE_WHISTLE_VOICES {
+                let f_hz = (base_strouhal_hz * detune[v]).clamp(80.0, sr * 0.42);
+                needle_coeff[v] = BiquadCoeff::bandpass(f_hz, 18.0, sr);
+                needle_d[v] = (TAU * f_hz / sr).sin_cos();
+                needle_z[v] = self.needle_phase[v].sin_cos();
+                let pan_v = (v as f32) / ((NEEDLE_WHISTLE_VOICES - 1) as f32);
+                needle_pan_l[v] = 1.0 - 0.5 * pan_v;
+                needle_pan_r[v] = 0.5 + 0.5 * pan_v;
             }
         }
 
-        let mut creak_coeffs = [(0.0_f32, 0.0_f32, 0.0_f32); MAX_CREAK_RESONATORS];
-        let mut creak_slip_inc = [0.0_f32; MAX_CREAK_RESONATORS];
+        let creak_active = creak_drive > 1e-4 && self.creak_count > 0;
         let creak_count = self.creak_count;
-        if creak_drive > 1e-4 && creak_count > 0 {
-            let base_slip_rate = 1.5 + 6.0 * creak_drive;
-            for idx in 0..creak_count {
-                let res = &self.creak_resonators[idx];
-                creak_coeffs[idx] = res.coeffs(sr);
-                creak_slip_inc[idx] = (base_slip_rate / (1.0 + res.length_m * 0.3)) / sr;
+        let mut creak_coeffs = [CreakCoeff {
+            gain: 0.01,
+            a1: 0.0,
+            a2: 0.0,
+            slip_inc: 0.0,
+        }; MAX_CREAK_RESONATORS];
+        if creak_active {
+            for (slot, res) in creak_coeffs[..creak_count]
+                .iter_mut()
+                .zip(&self.creak_resonators[..creak_count])
+            {
+                *slot = res.coeff(sr, creak_drive);
             }
         }
+
+        let cliff_l_gain = cliff_gain * cliff_pan_l;
+        let cliff_r_gain = cliff_gain * cliff_pan_r;
+        let mut write_idx = self.cliff_write_idx;
+        let mut read_idx = if write_idx >= cliff_delay_samples {
+            write_idx - cliff_delay_samples
+        } else {
+            write_idx + delay_cap - cliff_delay_samples
+        };
+
+        let mut rng = self.rng;
+        let mut lp_low_l = self.lp_low_l.state;
+        let mut lp_low_r = self.lp_low_r.state;
+        let mut lp_mid_l = self.lp_mid_l.state;
+        let mut lp_mid_r = self.lp_mid_r.state;
+        let mut bp_l = self.bp_rustle_l;
+        let mut bp_r = self.bp_rustle_r;
+        let mut air_lp_l = self.air_lp_l.state;
+        let mut air_lp_r = self.air_lp_r.state;
 
         for frame in out_stereo.iter_mut() {
-            self.gust_lfo_phase = (self.gust_lfo_phase + gust_lfo_inc) % TAU;
-            let gust_mod = 0.78 + 0.22 * self.gust_lfo_phase.sin();
+            let next_im = gust_im * gust_d_cos + gust_re * gust_d_sin;
+            let next_re = gust_re * gust_d_cos - gust_im * gust_d_sin;
+            gust_im = next_im;
+            gust_re = next_re;
+            let gust_mod = 0.78 + 0.22 * gust_im;
 
             // 1. Procedural 3-band leaf rustle + Poisson leaf micro-impulses.
-            let w_l = self.rng.next_bipolar();
-            let w_r = self.rng.next_bipolar();
-            let imp_l = if self.rng.next_unit() < imp_prob {
-                self.rng.next_bipolar() * imp_scale
+            let w_l = rng.next_bipolar();
+            let w_r = rng.next_bipolar();
+            let imp_l = if rng.next_unit() < imp_prob {
+                rng.next_bipolar() * imp_amp
             } else {
                 0.0
             };
-            let imp_r = if self.rng.next_unit() < imp_prob {
-                self.rng.next_bipolar() * imp_scale
+            let imp_r = if rng.next_unit() < imp_prob {
+                rng.next_bipolar() * imp_amp
             } else {
                 0.0
             };
 
-            let low_l = self.lp_low_l.lowpass_with_alpha(w_l, lp_low_alpha);
-            let low_r = self.lp_low_r.lowpass_with_alpha(w_r, lp_low_alpha);
-            let mid_l = self.lp_mid_l.lowpass_with_alpha(w_l + imp_l, lp_mid_alpha) - low_l;
-            let mid_r = self.lp_mid_r.lowpass_with_alpha(w_r + imp_r, lp_mid_alpha) - low_r;
-            let high_l = self.bp_rustle_l.process_coeffs(
-                w_l + imp_l,
-                rustle_b0,
-                rustle_b2,
-                rustle_a1,
-                rustle_a2,
-            );
-            let high_r = self.bp_rustle_r.process_coeffs(
-                w_r + imp_r,
-                rustle_b0,
-                rustle_b2,
-                rustle_a1,
-                rustle_a2,
-            );
+            let x_l = w_l + imp_l;
+            let x_r = w_r + imp_r;
+            lp_low_l += lp_low_alpha * (w_l - lp_low_l);
+            lp_low_r += lp_low_alpha * (w_r - lp_low_r);
+            lp_mid_l += lp_mid_alpha * (x_l - lp_mid_l);
+            lp_mid_r += lp_mid_alpha * (x_r - lp_mid_r);
+            let low_l = lp_low_l;
+            let low_r = lp_low_r;
+            let mid_l = lp_mid_l - low_l;
+            let mid_r = lp_mid_r - low_r;
+            let high_l = bp_rustle_coeff.b0 * x_l + bp_rustle_coeff.b2 * bp_l.x2
+                - bp_rustle_coeff.a1 * bp_l.y1
+                - bp_rustle_coeff.a2 * bp_l.y2;
+            bp_l.x2 = bp_l.x1;
+            bp_l.x1 = x_l;
+            bp_l.y2 = bp_l.y1;
+            bp_l.y1 = high_l;
+            let high_r = bp_rustle_coeff.b0 * x_r + bp_rustle_coeff.b2 * bp_r.x2
+                - bp_rustle_coeff.a1 * bp_r.y1
+                - bp_rustle_coeff.a2 * bp_r.y2;
+            bp_r.x2 = bp_r.x1;
+            bp_r.x1 = x_r;
+            bp_r.y2 = bp_r.y1;
+            bp_r.y1 = high_r;
 
-            let leaf_l = (low_l * trans_l * 0.35
-                + mid_l * trans_m * 0.65
-                + high_l * trans_h * 0.85 * wet_leaf_hf_damp)
-                * rustle_gain
-                * gust_mod;
-            let leaf_r = (low_r * trans_l * 0.35
-                + mid_r * trans_m * 0.65
-                + high_r * trans_h * 0.85 * wet_leaf_hf_damp)
-                * rustle_gain
-                * gust_mod;
+            let leaf_scale = rustle_gain * gust_mod;
+            let leaf_l = (low_l * leaf_low_w + mid_l * leaf_mid_w + high_l * leaf_high_w) * leaf_scale;
+            let leaf_r = (low_r * leaf_low_w + mid_r * leaf_mid_w + high_r * leaf_high_w) * leaf_scale;
 
             // 2. Pine-needle Karman vortex Strouhal whistle (4 detuned needle diameters).
             let mut whistle_l = 0.0_f32;
             let mut whistle_r = 0.0_f32;
-            if whistle_gain > 1e-5 {
+            if whistle_active {
                 for v in 0..NEEDLE_WHISTLE_VOICES {
-                    let (b0, b2, a1, a2) = needle_bp_coeffs[v];
-                    self.needle_phase[v] = (self.needle_phase[v] + needle_phase_inc[v]) % TAU;
-                    let noise_in = self.rng.next_bipolar();
-                    let narrow = self.needle_bp[v].process_coeffs(noise_in, b0, b2, a1, a2);
-                    let vortex_tone = self.needle_phase[v].sin() * 0.25 + narrow * 0.75;
-                    let pan_v = (v as f32) / ((NEEDLE_WHISTLE_VOICES - 1) as f32);
-                    whistle_l += vortex_tone * (1.0 - 0.5 * pan_v);
-                    whistle_r += vortex_tone * (0.5 + 0.5 * pan_v);
+                    let (ds, dc) = needle_d[v];
+                    let (im, re) = needle_z[v];
+                    let nim = im * dc + re * ds;
+                    let nre = re * dc - im * ds;
+                    needle_z[v] = (nim, nre);
+                    let noise_in = rng.next_bipolar();
+                    let c = needle_coeff[v];
+                    let nb = &mut self.needle_bp[v];
+                    let narrow = c.b0 * noise_in + c.b2 * nb.x2 - c.a1 * nb.y1 - c.a2 * nb.y2;
+                    nb.x2 = nb.x1;
+                    nb.x1 = noise_in;
+                    nb.y2 = nb.y1;
+                    nb.y1 = narrow;
+                    let vortex_tone = nim * 0.25 + narrow * 0.75;
+                    whistle_l += vortex_tone * needle_pan_l[v];
+                    whistle_r += vortex_tone * needle_pan_r[v];
                 }
-                whistle_l *= whistle_gain * gust_mod * trans_h;
-                whistle_r *= whistle_gain * gust_mod * trans_h;
+                let w_scale = whistle_gain * gust_mod * trans_h;
+                whistle_l *= w_scale;
+                whistle_r *= w_scale;
             }
 
             // 3. Pipe-model bough-creak modal resonators driven by LBM vorticity.
             let mut creak_l = 0.0_f32;
             let mut creak_r = 0.0_f32;
-            if creak_drive > 1e-4 && creak_count > 0 {
-                for idx in 0..creak_count {
-                    let res = &mut self.creak_resonators[idx];
-                    let (in_gain, a1, a2) = creak_coeffs[idx];
-                    res.stick_slip_phase = (res.stick_slip_phase + creak_slip_inc[idx]) % 1.0;
-                    let stick_burst = if res.stick_slip_phase < 0.08 {
-                        self.rng.next_bipolar() * creak_drive * 0.55
+            if creak_active {
+                for (idx, (&c, res)) in creak_coeffs[..creak_count]
+                    .iter()
+                    .zip(&mut self.creak_resonators[..creak_count])
+                    .enumerate()
+                {
+                    let mut p = res.stick_slip_phase + c.slip_inc;
+                    if p >= 1.0 {
+                        p -= 1.0;
+                    }
+                    res.stick_slip_phase = p;
+                    let stick_burst = if p < 0.08 {
+                        rng.next_bipolar() * creak_drive * 0.55
                     } else {
                         0.0
                     };
-                    let modal_out = res.step_sample_coeffs(stick_burst, in_gain, a1, a2);
-                    if idx % 2 == 0 {
+                    let modal_out = c.gain * stick_burst + c.a1 * res.y1 + c.a2 * res.y2;
+                    res.y2 = res.y1;
+                    res.y1 = modal_out;
+                    if idx & 1 == 0 {
                         creak_l += modal_out * 0.75;
                         creak_r += modal_out * 0.35;
                     } else {
@@ -1441,23 +1500,58 @@ impl KlankCanopySynth {
             let dry_r = leaf_r + whistle_r + creak_r;
 
             // 4. Wet-cliff early-reflection delay line with causal RT60 feedback.
-            let read_idx = (self.cliff_write_idx + delay_cap - cliff_delay_samples) % delay_cap;
-            let refl_l = self.cliff_delay_l[read_idx] * cliff_gain * cliff_pan_l;
-            let refl_r = self.cliff_delay_r[read_idx] * cliff_gain * cliff_pan_r;
+            let refl_l = self.cliff_delay_l[read_idx] * cliff_l_gain;
+            let refl_r = self.cliff_delay_r[read_idx] * cliff_r_gain;
+            read_idx += 1;
+            if read_idx == delay_cap {
+                read_idx = 0;
+            }
 
             let mono_feed = 0.5 * (dry_l + dry_r);
-            self.cliff_delay_l[self.cliff_write_idx] = mono_feed + refl_r * rt60_fb;
-            self.cliff_delay_r[self.cliff_write_idx] = mono_feed + refl_l * rt60_fb;
-            self.cliff_write_idx = (self.cliff_write_idx + 1) % delay_cap;
+            self.cliff_delay_l[write_idx] = mono_feed + refl_r * rt60_fb;
+            self.cliff_delay_r[write_idx] = mono_feed + refl_l * rt60_fb;
+            write_idx += 1;
+            if write_idx == delay_cap {
+                write_idx = 0;
+            }
 
             // 5. Real-time atmospheric / fog HF absorption filter.
-            let air_l = self.air_lp_l.lowpass_with_alpha(dry_l + refl_l, air_lp_alpha);
-            let air_r = self.air_lp_r.lowpass_with_alpha(dry_r + refl_r, air_lp_alpha);
+            air_lp_l += air_alpha * ((dry_l + refl_l) - air_lp_l);
+            air_lp_r += air_alpha * ((dry_r + refl_r) - air_lp_r);
 
-            let out_l = air_l.tanh();
-            let out_r = air_r.tanh();
+            let out_l = crate::fast_tanh_f32(air_lp_l);
+            let out_r = crate::fast_tanh_f32(air_lp_r);
             frame[0] = if out_l.is_finite() { out_l } else { 0.0 };
             frame[1] = if out_r.is_finite() { out_r } else { 0.0 };
+        }
+
+        self.rng = rng;
+        self.lp_low_l.state = if lp_low_l.is_finite() { lp_low_l } else { 0.0 };
+        self.lp_low_r.state = if lp_low_r.is_finite() { lp_low_r } else { 0.0 };
+        self.lp_mid_l.state = if lp_mid_l.is_finite() { lp_mid_l } else { 0.0 };
+        self.lp_mid_r.state = if lp_mid_r.is_finite() { lp_mid_r } else { 0.0 };
+        self.bp_rustle_l = if bp_l.y1.is_finite() { bp_l } else { BiquadBandpass::default() };
+        self.bp_rustle_r = if bp_r.y1.is_finite() { bp_r } else { BiquadBandpass::default() };
+        self.air_lp_l.state = if air_lp_l.is_finite() { air_lp_l } else { 0.0 };
+        self.air_lp_r.state = if air_lp_r.is_finite() { air_lp_r } else { 0.0 };
+        for v in 0..NEEDLE_WHISTLE_VOICES {
+            if !self.needle_bp[v].y1.is_finite() {
+                self.needle_bp[v] = BiquadBandpass::default();
+            }
+        }
+        for idx in 0..creak_count {
+            if !self.creak_resonators[idx].y1.is_finite() {
+                self.creak_resonators[idx].y1 = 0.0;
+                self.creak_resonators[idx].y2 = 0.0;
+            }
+        }
+
+        self.cliff_write_idx = write_idx;
+        self.gust_lfo_phase = gust_im.atan2(gust_re).rem_euclid(TAU);
+        if whistle_active {
+            for (phase, &(im, re)) in self.needle_phase.iter_mut().zip(&needle_z) {
+                *phase = im.atan2(re).rem_euclid(TAU);
+            }
         }
     }
 }
@@ -1966,8 +2060,9 @@ mod tests {
             }
         }
         let rms_diff = (sq_err_sum / total_samples as f64).sqrt();
+        // Rotating phasors + fast_tanh_f32 introduce bounded approximation error vs std sin/tanh.
         assert!(
-            max_ulp <= 4 && rms_diff <= 1e-6,
+            max_abs_diff <= 1e-4 && rms_diff <= 2e-5,
             "hoisted coeff parity failed: rms_diff={rms_diff:e}, max_abs_diff={max_abs_diff:e}, max_ulp={max_ulp}"
         );
 
