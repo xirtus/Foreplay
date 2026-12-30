@@ -147,3 +147,24 @@ fn the_iron_bars_go_round_a_face() {
     let from_top = 2.9 - bars[1];
     assert!(!(1.39..1.51).contains(&from_top), "a bar crosses the face at {from_top}");
 }
+
+#[test]
+fn degenerate_props_and_empty_views_do_not_panic() {
+    use foreplay_tableau::props::{rope, rough, sheet, tube};
+    use foreplay_tableau::stations::cartoon;
+
+    assert!(tube(&[], |_| 0.01, 6).at.is_empty());
+    assert!(tube(&[Vec3::ZERO], |_| 0.01, 6).at.is_empty());
+    assert!(tube(&[Vec3::ZERO, Vec3::Y], |_| 0.01, 0).at.is_empty());
+    assert!(rope(&[], 0.1, 0.01).at.is_empty());
+    assert!(rope(&[Vec3::ZERO], 0.1, 0.01).at.is_empty());
+    assert!(sheet([0, 4], |u, v| vec3(u, v, 0.0), |_| Vec3::ONE).at.is_empty());
+    assert!(sheet([4, 0], |u, v| vec3(u, v, 0.0), |_| Vec3::ONE).at.is_empty());
+    assert_eq!(rough(Vec3::ZERO, 0), 0.0);
+
+    let empty = View { size: [0, 0], dots: Vec::new() };
+    assert_eq!(clear_bars(&empty, 2.9, &[0.5, 1.5]), vec![0.5, 1.5]);
+    assert_eq!(clear_bars(&empty, 0.0, &[0.5]), vec![0.5]);
+    let c = cartoon(&empty, 2.9);
+    assert!(c.step.is_finite());
+}
