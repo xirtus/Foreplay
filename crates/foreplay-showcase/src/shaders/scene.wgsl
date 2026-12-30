@@ -2108,36 +2108,47 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
                 s.albedo = e;
                 s.rough = 0.06;
                 s.spec = 1.0;
-            } else if (i.aux > 0.5) {
-                let wide = abs(duvx.y) + abs(duvy.y);
-                let k = floor(uv.x * 0.5 + 0.001);
-                let lock = fur_lock(uv.y, clamp(uv.x - 2.0 * k, 0.0, 1.0), fract(k * 0.618 + 0.05), 0.0, wide);
-                if (CUTOUT && lock.open < 0.0) { discard; }
-                let mid = 1.0 - smoothstep(0.30, 0.75, wide);
-                let strand = vnoise(vec2f(uv.y * 2.6 + k * 7.3, (uv.x - 2.0 * k) * 1.3 + k * 3.1));
-                if (dot(n, v) < 0.0) { n = normalize(n - 1.2 * v * dot(n, v)); }
-                // the lock's own side, along which its hairs lie side by side
-                let side = normalize(gx * duvx.y + gy * duvy.y + vec3f(1e-6));
-                s.albedo = base * lock.shade * (1.0 + (strand - 0.5) * 0.62 * mid) * 1.04;
-                s.n = normalize(n + side * (lock.side * 0.5 + (strand - 0.5) * 0.4 * mid));
-                s.rough = 0.62;
-                s.transl = 0.25;
             } else {
-                let hair = smoothstep(0.0, 0.006, uv.y);
-                let px = max(length(gx), length(gy));
-                let q = i.local;
-                let near = (1.0 - smoothstep(0.0008, 0.0035, px)) * hair;
-                let fine = vnoise(q.xy * 900.0 + q.z * 260.0) - 0.5;
-                let tuft = vnoise(q.zy * 170.0 + q.x * 90.0) - 0.5;
-                s.albedo = base * (1.0 + fine * 0.40 * near + tuft * 0.22 * hair * (1.0 - smoothstep(0.004, 0.015, px)));
-                s.n = normalize(n + vec3f(tuft, fine, -tuft) * 0.22 * near);
-                s.rough = clamp(mix(i.color.a, max(i.color.a, 0.62), hair), 0.08, 0.95);
-                s.spec = mix(0.9, 0.35, hair);
-            }
-            if (i.aux < 9.0) {
+                let ow = over_water(p.xz);
+                let inland_h = p.y - (terrain_h(p.xz) - ow);
+                let river_wet = select(0.0, 1.0 - smoothstep(0.04, 0.55, inland_h), ow < 20.0);
+                let sea_wet = 1.0 - smoothstep(0.04, 0.55, p.y);
+                let water_wet = max(river_wet, sea_wet);
+                let rain_wet = g.alive1.w * smoothstep(-0.25, 0.55, n.y) * step(0.0, p.y + 0.2);
+                let fur_wet = clamp(max(water_wet, rain_wet), 0.0, 1.0);
+                let soak_opt = clamp(water_wet * (1.0 - g.alive1.w * 0.65), 0.0, 1.0);
+                if (i.aux > 0.5) {
+                    let wide = abs(duvx.y) + abs(duvy.y);
+                    let k = floor(uv.x * 0.5 + 0.001);
+                    let lock = fur_lock(uv.y, clamp(uv.x - 2.0 * k, 0.0, 1.0), fract(k * 0.618 + 0.05), fur_wet, wide);
+                    if (CUTOUT && lock.open < 0.0) { discard; }
+                    let mid = 1.0 - smoothstep(0.30, 0.75, wide);
+                    let strand = vnoise(vec2f(uv.y * 2.6 + k * 7.3, (uv.x - 2.0 * k) * 1.3 + k * 3.1));
+                    if (dot(n, v) < 0.0) { n = normalize(n - 1.2 * v * dot(n, v)); }
+                    // the lock's own side, along which its hairs lie side by side
+                    let side = normalize(gx * duvx.y + gy * duvy.y + vec3f(1e-6));
+                    s.albedo = base * lock.shade * (1.0 + (strand - 0.5) * 0.62 * mid) * 1.04 * mix(1.0, 0.58, soak_opt);
+                    s.n = normalize(n + side * (lock.side * 0.5 + (strand - 0.5) * 0.4 * mid));
+                    s.rough = mix(0.62, 0.24, water_wet);
+                    s.spec = mix(0.35, 0.85, water_wet);
+                    s.transl = mix(0.25, 0.08, fur_wet);
+                } else {
+                    let hair = smoothstep(0.0, 0.006, uv.y);
+                    let px = max(length(gx), length(gy));
+                    let q = i.local;
+                    let near = (1.0 - smoothstep(0.0008, 0.0035, px)) * hair;
+                    let fine = vnoise(q.xy * 900.0 + q.z * 260.0) - 0.5;
+                    let tuft = vnoise(q.zy * 170.0 + q.x * 90.0) - 0.5;
+                    s.albedo = base * (1.0 + fine * 0.40 * near + tuft * 0.22 * hair * (1.0 - smoothstep(0.004, 0.015, px)));
+                    s.albedo *= mix(1.0, 0.58, soak_opt * hair);
+                    s.n = normalize(n + vec3f(tuft, fine, -tuft) * 0.22 * near);
+                    let dry_rough = clamp(mix(i.color.a, max(i.color.a, 0.62), hair), 0.08, 0.95);
+                    s.rough = mix(dry_rough, min(dry_rough, 0.24), water_wet * hair);
+                    s.spec = mix(mix(0.9, 0.35, hair), 0.85, water_wet * hair);
+                }
                 // light catches in the tips along the outline
                 let rim = pow(1.0 - clamp(dot(s.n, v), 0.0, 1.0), 3.0);
-                s.albedo *= 1.0 + 0.5 * rim;
+                s.albedo *= 1.0 + mix(0.5, 0.15, fur_wet) * rim;
             }
         }
         case 18u: { // coral

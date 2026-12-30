@@ -1963,7 +1963,9 @@ void fragment() {
 
     #[test]
     fn wave2b_release_bundler_fpck_archive_and_multiplatform() {
-        use foreplay_export::{ExportConfig, ExportTarget, FpckArchive, ProjectExporter};
+        use foreplay_export::{
+            ExportConfig, ExportTarget, FpckArchive, ProjectExporter, RunnerSource,
+        };
         use std::collections::BTreeMap;
 
         let mut files = BTreeMap::new();
@@ -1986,7 +1988,8 @@ void fragment() {
 
         // 2. Multiplatform bundle generation
         let config = ExportConfig::new("ForeplayPark", "1.0.0", "org.foreplay.skate")
-            .with_file("scenes/main.fscn", b"[scene]".to_vec());
+            .with_file("scenes/main.fscn", b"[scene]".to_vec())
+            .with_runner_source(RunnerSource::AllowTestStub);
 
         let mac_output = ProjectExporter::export_project(&config, ExportTarget::MacOsAppBundle)
             .expect("macOS bundle export");

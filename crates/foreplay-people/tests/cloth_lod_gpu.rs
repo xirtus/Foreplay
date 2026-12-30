@@ -542,3 +542,219 @@ fn crowd_cloth_lod_handles_wrap_only_hero_only_and_validation() {
         .is_err()
     );
 }
+
+#[test]
+fn crowd_cloth_lod_gpu_capsule_poser_matches_cpu_capsules_in_single_encoder() {
+    let (person, dressed, fabric) = make_tshirt_dressed();
+    let net = load_or_fallback_net();
+    let dress_pose = dressing_pose();
+    let garments = [(&dressed.worn[0].sewn, &fabric)];
+    let n_verts = dressed.cloth.at.len();
+    let pinned: Vec<bool> = dressed.cloth.light.iter().map(|&l| l <= 0.0).collect();
+
+    let n_total = 6u32;
+    let n_hero = 2u32;
+    let n_wrap = n_total - n_hero;
+    let n_bones = u32::try_from(person.anatomy.bones().len()).expect("n_bones u32");
+
+    let flesh = Flesh::new(&person).expect("flesh");
+    let tpl_refs = [&person];
+    let tpl_ids = [0u32; 6];
+    let flesh_refs = [&flesh; 6];
+    let (device, queue, mut muscles_gpu) =
+        MovingMusclesBatchGpu::new_headless(&tpl_refs, &tpl_ids, &flesh_refs, None)
+            .expect("MovingMusclesBatchGpu::new_headless");
+
+    let mut crowd_gpu = CrowdClothLodBatchGpu::new(
+        &device,
+        &queue,
+        &net,
+        &person,
+        &dress_pose,
+        &dressed.cloth,
+        &garments,
+        n_total,
+        n_hero,
+        NedoGemmPrecision::F16,
+    )
+    .expect("crowd_gpu CrowdClothLodBatchGpu::new");
+    assert!(!crowd_gpu.gpu_capsules_attached());
+    crowd_gpu.attach_gpu_affine_buffers(
+        &device,
+        muscles_gpu.bone_affines_buffer(),
+        muscles_gpu.pctrl_buffer(),
+    );
+    let rest_caps_per_person = vec![person.anatomy.capsules(); n_total as usize];
+    assert_eq!(rest_caps_per_person[0].len(), 17);
+    crowd_gpu.attach_gpu_capsule_poser(
+        &device,
+        &rest_caps_per_person,
+        n_bones,
+        muscles_gpu.bone_affines_buffer(),
+        muscles_gpu.pctrl_buffer(),
+    );
+    assert!(crowd_gpu.gpu_capsules_attached());
+
+    let mut crowd_cpu = CrowdClothLodBatchGpu::new(
+        &device,
+        &queue,
+        &net,
+        &person,
+        &dress_pose,
+        &dressed.cloth,
+        &garments,
+        n_total,
+        n_hero,
+        NedoGemmPrecision::F16,
+    )
+    .expect("crowd_cpu CrowdClothLodBatchGpu::new");
+    crowd_cpu.attach_gpu_affine_buffers(
+        &device,
+        muscles_gpu.bone_affines_buffer(),
+        muscles_gpu.pctrl_buffer(),
+    );
+
+    let places: Vec<Affine3A> = (0..n_total as usize)
+        .map(|p| {
+            let yaw = 0.55 + 0.42 * p as f32;
+            let pos = Vec3::new(3.5 * p as f32 - 5.0, 0.25, -2.0 * p as f32 + 1.5);
+            Affine3A::from_rotation_translation(Quat::from_rotation_y(yaw), pos)
+        })
+        .collect();
+    let drive = FleshDrive::default();
+    let clearance = fabric.thick + crowd_gpu.body_margin();
+
+    let mut last_hero_caps = Vec::new();
+    let mut last_world_caps = Vec::new();
+
+    for step_idx in 0..3usize {
+        let anim_mats: Vec<Vec<Affine>> = (0..n_total as usize)
+            .map(|p| {
+                let t = 0.15 + p as f32 * 0.22 + step_idx as f32 * 0.08;
+                let mut pose = Motion::Walk.pose(&person.anatomy, t);
+                pose.rotate_sym("humerus", [0.0, 0.0, 1.0], 20.0 + 4.0 * p as f32);
+                person.bone_matrices(&pose).expect("anim bone_matrices")
+            })
+            .collect();
+        let pose_caps: Vec<Vec<Capsule>> = anim_mats
+            .iter()
+            .map(|m| posed_anatomy_capsules(&person.anatomy, m))
+            .collect();
+        let cpu_caps: Vec<Vec<Capsule>> = (0..n_total as usize)
+            .map(|p| {
+                if p < n_hero as usize {
+                    pose_caps[p].clone()
+                } else {
+                    transform_capsules(&pose_caps[p], places[p])
+                }
+            })
+            .collect();
+        let cpu_cap_refs: Vec<&[Capsule]> = cpu_caps.iter().map(Vec::as_slice).collect();
+
+        let muscle_frames: Vec<MuscleGpuFrame<'_>> = (0..n_total as usize)
+            .map(|p| MuscleGpuFrame {
+                mats: &anim_mats[p],
+                place: places[p],
+                drive: &drive,
+                reset: step_idx == 0,
+            })
+            .collect();
+
+        // GPU-posed capsules chained in ONE CommandEncoder (muscles -> crowd cloth).
+        muscles_gpu.prepare_frame(&queue, &muscle_frames, DT);
+        crowd_gpu.prepare_step_gpu_capsules(&queue, DT, step_idx == 0);
+        assert_eq!(
+            crowd_gpu.wrap_upload_bytes_per_frame(),
+            48,
+            "wrap tier must upload only 48 B WrapUniforms under GPU capsule posing"
+        );
+        assert_eq!(
+            crowd_gpu.cloth_upload_bytes_per_frame(),
+            128,
+            "hybrid cloth must upload only 80 + 48 = 128 B/frame under GPU capsule posing"
+        );
+
+        let mut enc_gpu = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("chained_muscles_and_cloth_gpu_capsules"),
+        });
+        muscles_gpu.encode_step(&mut enc_gpu);
+        crowd_gpu.encode_step(&mut enc_gpu, 2);
+        queue.submit([enc_gpu.finish()]);
+
+        // CPU-posed capsule reference run reading the exact same GPU bone/pctrl buffers.
+        crowd_cpu.prepare_step(&device, &queue, &cpu_cap_refs, DT, step_idx == 0);
+        assert_eq!(
+            crowd_cpu.cloth_upload_bytes_per_frame(),
+            u64::from(n_total) * 17 * 32 + 80 + 48,
+            "CPU capsule reference path must account for full per-person capsule upload"
+        );
+        let mut enc_cpu = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("crowd_cloth_cpu_capsule_ref"),
+        });
+        crowd_cpu.encode_step(&mut enc_cpu, 2);
+        queue.submit([enc_cpu.finish()]);
+
+        last_hero_caps = pose_caps[..n_hero as usize].to_vec();
+        last_world_caps = cpu_caps[n_hero as usize..].to_vec();
+    }
+
+    let mut hero_gpu = vec![Vec3::ZERO; n_hero as usize * n_verts];
+    let mut hero_cpu = vec![Vec3::ZERO; n_hero as usize * n_verts];
+    crowd_gpu
+        .read_hero_positions(&device, &queue, &mut hero_gpu)
+        .expect("read hero_gpu positions");
+    crowd_cpu
+        .read_hero_positions(&device, &queue, &mut hero_cpu)
+        .expect("read hero_cpu positions");
+
+    let mut wrap_gpu = vec![Vec3::ZERO; n_wrap as usize * n_verts];
+    let mut wrap_cpu = vec![Vec3::ZERO; n_wrap as usize * n_verts];
+    crowd_gpu
+        .read_wrap_positions(&device, &queue, &mut wrap_gpu)
+        .expect("read wrap_gpu positions");
+    crowd_cpu
+        .read_wrap_positions(&device, &queue, &mut wrap_cpu)
+        .expect("read wrap_cpu positions");
+
+    let mut max_hero_diff = 0.0f32;
+    for hi in 0..n_hero as usize {
+        let base = hi * n_verts;
+        let g_slice = &hero_gpu[base..base + n_verts];
+        let c_slice = &hero_cpu[base..base + n_verts];
+        assert!(g_slice.iter().all(|p| p.is_finite()), "non-finite hero_gpu");
+        for v in 0..n_verts {
+            max_hero_diff = max_hero_diff.max(g_slice[v].distance(c_slice[v]));
+        }
+        let pen_mm =
+            max_capsule_penetration_m(g_slice, &pinned, &last_hero_caps[hi], clearance) * 1000.0;
+        assert!(
+            pen_mm < 0.05,
+            "GPU-posed hero person {hi} capsule pen {pen_mm:.5} mm >= 0.05 mm"
+        );
+    }
+    assert!(
+        max_hero_diff < 1.0e-4,
+        "GPU vs CPU capsule poser hero mismatch {max_hero_diff:.6} m >= 1e-4 m"
+    );
+
+    let mut max_wrap_diff = 0.0f32;
+    for wi in 0..n_wrap as usize {
+        let base = wi * n_verts;
+        let g_slice = &wrap_gpu[base..base + n_verts];
+        let c_slice = &wrap_cpu[base..base + n_verts];
+        assert!(g_slice.iter().all(|p| p.is_finite()), "non-finite wrap_gpu");
+        for v in 0..n_verts {
+            max_wrap_diff = max_wrap_diff.max(g_slice[v].distance(c_slice[v]));
+        }
+        let pen_mm =
+            max_capsule_penetration_m(g_slice, &pinned, &last_world_caps[wi], clearance) * 1000.0;
+        assert!(
+            pen_mm < 0.05,
+            "GPU-posed wrap person {wi} capsule pen {pen_mm:.5} mm >= 0.05 mm"
+        );
+    }
+    assert!(
+        max_wrap_diff < 1.0e-4,
+        "GPU vs CPU capsule poser wrap mismatch {max_wrap_diff:.6} m >= 1e-4 m"
+    );
+}

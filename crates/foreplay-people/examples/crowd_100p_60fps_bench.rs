@@ -71,9 +71,6 @@ mod gpu_bench {
     const DT: f32 = 1.0 / 60.0;
     const TARGET_60FPS_MS: f64 = 16.67;
     const WAVE5_FP32_100P_CLOTH_MS: f64 = 81.975;
-    /// Matches `nedo_gpu::GpuCapsule` (`32 B`) and `ClothSimUniforms` (`80 B`).
-    const GPU_CAPSULE_BYTES: u64 = 32;
-    const CLOTH_SIM_UNIFORM_BYTES: u64 = 80;
 
     /// Resolves `(disk_path, display_path)` for `NEDO0001` weights when available.
     ///
@@ -263,6 +260,8 @@ mod gpu_bench {
         muscles_upload_bytes: u64,
         flesh_chained_upload_bytes: u64,
         cloth_upload_bytes: u64,
+        nedo_chunk_people: u32,
+        nedo_scratch_bytes: u64,
         hero_capsule_max_pen_mm: f32,
         wrap_capsule_max_pen_mm: f32,
         all_finite: bool,
@@ -307,6 +306,8 @@ mod gpu_bench {
     \"muscles_upload_bytes\": {},\n\
     \"flesh_chained_upload_bytes\": {},\n\
     \"cloth_upload_bytes\": {},\n\
+    \"nedo_chunk_people\": {},\n\
+    \"nedo_scratch_bytes\": {},\n\
     \"hero_capsule_max_pen_mm\": {},\n\
     \"wrap_capsule_max_pen_mm\": {},\n\
     \"all_finite\": {},\n\
@@ -328,6 +329,8 @@ mod gpu_bench {
                 self.muscles_upload_bytes,
                 self.flesh_chained_upload_bytes,
                 self.cloth_upload_bytes,
+                self.nedo_chunk_people,
+                self.nedo_scratch_bytes,
                 fmt_f32(self.hero_capsule_max_pen_mm, 4),
                 fmt_f32(self.wrap_capsule_max_pen_mm, 4),
                 self.all_finite,
@@ -592,7 +595,8 @@ mod gpu_bench {
         let n_cloth_verts = dressed.cloth.at.len();
         let cloth_pinned: Vec<bool> = dressed.cloth.light.iter().map(|&l| l <= 0.0).collect();
 
-        // 3. Precompute a seamless looping 40-frame running pose + 17-capsule bank for all 10 templates.
+        // 3. Precompute a seamless looping 40-frame running pose bank (plus CPU posed
+        //    capsules ONLY for frame-0 seating & post-loop penetration verification).
         let run_period = Motion::Run.period();
         let mut seq_mats: Vec<Vec<Vec<Affine>>> = Vec::with_capacity(N_TEMPLATES);
         let mut seq_caps: Vec<Vec<Vec<Capsule>>> = Vec::with_capacity(N_TEMPLATES);
@@ -610,7 +614,10 @@ mod gpu_bench {
             seq_mats.push(m_seq);
             seq_caps.push(c_seq);
         }
-        let n_caps = seq_caps[0][0].len() as u64;
+        let rest_caps_per_person: Vec<&[Capsule]> = (0..n_people)
+            .map(|k| templates[k % N_TEMPLATES].anatomy.capsules())
+            .collect();
+        let n_bones_u32 = u32::try_from(n_bones).expect("n_bones u32");
 
         let muscle_drive = FleshDrive {
             load: Some(Load::default()),
@@ -707,6 +714,14 @@ mod gpu_bench {
                 hero.project_capsules(&device, &queue, &frame0_hero_caps);
                 hero.reset_net_history(&queue);
             }
+            cloth_lod.attach_gpu_capsule_poser(
+                &device,
+                &rest_caps_per_person,
+                n_bones_u32,
+                muscles.bone_affines_buffer(),
+                muscles.pctrl_buffer(),
+            );
+            assert!(cloth_lod.gpu_capsules_attached());
 
             let total_steps = warmup + iters;
             let mut ts_samples = Vec::with_capacity(iters);
@@ -745,19 +760,12 @@ mod gpu_bench {
                         }
                     })
                     .collect();
-                let caps_refs: Vec<&[Capsule]> = (0..n_people)
-                    .map(|k| {
-                        let ti = k % N_TEMPLATES;
-                        let fi = (step + k * 3) % SEQ_LEN;
-                        seq_caps[ti][fi].as_slice()
-                    })
-                    .collect();
                 let lod_plans = plan_crowd(step as u64, &lod_inputs, &mut lod_states, &lod_cfg);
 
                 let t0 = Instant::now();
                 muscles.prepare_frame(&queue, &muscle_frames, DT);
                 flesh.prepare_frame_from_gpu_affines(&queue, &resident_frames, &lod_plans, DT);
-                cloth_lod.prepare_step(&device, &queue, &caps_refs, DT, true);
+                cloth_lod.prepare_step_gpu_capsules(&queue, DT, true);
 
                 let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("crowd_100p_60fps_single_enc"),
@@ -889,12 +897,13 @@ mod gpu_bench {
                 all_finite = false;
             }
 
-            let hero_cloth_upload = if hero_u > 0 {
-                u64::from(hero_u) * n_caps * GPU_CAPSULE_BYTES + CLOTH_SIM_UNIFORM_BYTES
-            } else {
-                0
-            };
-            let cloth_upload_bytes = hero_cloth_upload + cloth_lod.wrap_upload_bytes_per_frame();
+            let nedo_chunk_people = cloth_lod
+                .hero_batch()
+                .map_or(0, NedoClothBatchGpu::net_chunk_people);
+            let nedo_scratch_bytes = cloth_lod
+                .hero_batch()
+                .map_or(0, NedoClothBatchGpu::net_scratch_bytes);
+            let cloth_upload_bytes = cloth_lod.cloth_upload_bytes_per_frame();
             let upload_bytes_per_frame =
                 muscles_upload_bytes + flesh_chained_upload_bytes + cloth_upload_bytes;
 
@@ -929,6 +938,8 @@ mod gpu_bench {
                 muscles_upload_bytes,
                 flesh_chained_upload_bytes,
                 cloth_upload_bytes,
+                nedo_chunk_people,
+                nedo_scratch_bytes,
                 hero_capsule_max_pen_mm: hero_max_pen_m * 1000.0,
                 wrap_capsule_max_pen_mm: wrap_max_pen_m * 1000.0,
                 all_finite,
@@ -976,16 +987,28 @@ mod gpu_bench {
             .expect("NedoClothBatchGpu::from_cloth_with_precision");
             let f16_active = cloth_100p.is_f16_active();
             let cloth_clearance = item.fabric.thick + cloth_100p.body_margin();
-            let cloth_upload_bytes =
-                u64::from(n_people_u32) * n_caps * GPU_CAPSULE_BYTES + CLOTH_SIM_UNIFORM_BYTES;
-            let upload_bytes_per_frame =
-                muscles_upload_bytes + flesh_chained_upload_bytes + cloth_upload_bytes;
 
             let frame0_caps: Vec<&[Capsule]> = (0..n_people)
                 .map(|k| seq_caps[k % N_TEMPLATES][(k * 3) % SEQ_LEN].as_slice())
                 .collect();
             cloth_100p.project_capsules(&device, &queue, &frame0_caps);
             cloth_100p.reset_net_history(&queue);
+            cloth_100p.attach_gpu_capsule_poser(
+                &device,
+                &rest_caps_per_person,
+                n_bones_u32,
+                0,
+                false,
+                muscles.bone_affines_buffer(),
+                muscles.pctrl_buffer(),
+            );
+            assert!(cloth_100p.gpu_capsules_attached());
+
+            let nedo_chunk_people = cloth_100p.net_chunk_people();
+            let nedo_scratch_bytes = cloth_100p.net_scratch_bytes();
+            let cloth_upload_bytes = cloth_100p.upload_bytes_per_frame_gpu_capsules();
+            let upload_bytes_per_frame =
+                muscles_upload_bytes + flesh_chained_upload_bytes + cloth_upload_bytes;
 
             let total_steps = warmup + iters;
             let mut ts_samples = Vec::with_capacity(iters);
@@ -1024,19 +1047,12 @@ mod gpu_bench {
                         }
                     })
                     .collect();
-                let caps_refs: Vec<&[Capsule]> = (0..n_people)
-                    .map(|k| {
-                        let ti = k % N_TEMPLATES;
-                        let fi = (step + k * 3) % SEQ_LEN;
-                        seq_caps[ti][fi].as_slice()
-                    })
-                    .collect();
                 let lod_plans = plan_crowd(step as u64, &lod_inputs, &mut lod_states, &lod_cfg);
 
                 let t0 = Instant::now();
                 muscles.prepare_frame(&queue, &muscle_frames, DT);
                 flesh.prepare_frame_from_gpu_affines(&queue, &resident_frames, &lod_plans, DT);
-                cloth_100p.prepare_step(&device, &queue, &caps_refs, DT, true);
+                cloth_100p.prepare_step_gpu_capsules(&queue, DT, true);
 
                 let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("crowd_100p_hero_single_enc"),
@@ -1152,6 +1168,8 @@ mod gpu_bench {
                 muscles_upload_bytes,
                 flesh_chained_upload_bytes,
                 cloth_upload_bytes,
+                nedo_chunk_people,
+                nedo_scratch_bytes,
                 hero_capsule_max_pen_mm: hero_max_pen_m * 1000.0,
                 wrap_capsule_max_pen_mm: 0.0,
                 all_finite,
@@ -1181,6 +1199,7 @@ mod gpu_bench {
   \"single_queue_submit\": true,\n\
   \"zero_cpu_muscle_upload\": true,\n\
   \"zero_duplicate_bone_upload\": true,\n\
+  \"zero_cpu_capsule_upload\": true,\n\
   \"zero_frame_readback\": true,\n\
   \"using_real_weights\": {using_real_weights},\n\
   \"weights_path\": {weights_path_json},\n\
