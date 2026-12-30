@@ -11,7 +11,7 @@ use crate::tres::{TresFile, parse_tres};
 use crate::tscn::parse_tscn_to_ir;
 use foreplay_ir::IrScene;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
@@ -221,13 +221,22 @@ pub enum ResourceLoaderError {
     Timeout(String),
 }
 
+#[derive(Debug, Default)]
+struct LoaderState {
+    cache: BTreeMap<String, Arc<LoadedResource>>,
+    status: BTreeMap<String, ThreadLoadStatus>,
+    errors: BTreeMap<String, String>,
+}
+
 #[derive(Debug)]
 struct LoaderInner {
     uid_registry: Mutex<UidRegistry>,
     virtual_files: Mutex<BTreeMap<String, Vec<u8>>>,
-    cache: Mutex<BTreeMap<String, Arc<LoadedResource>>>,
-    status: Mutex<BTreeMap<String, ThreadLoadStatus>>,
-    errors: Mutex<BTreeMap<String, String>>,
+    state: Mutex<LoaderState>,
+}
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Multi-threaded, deduplicating resource loader mirroring Godot 4's `ResourceLoader`.
@@ -245,43 +254,35 @@ impl Default for ThreadedResourceLoader {
 impl ThreadedResourceLoader {
     /// Creates a new `ThreadedResourceLoader` with an empty cache and UID registry.
     pub fn new() -> Self {
-        Self {
-            inner: Arc::new(LoaderInner {
-                uid_registry: Mutex::new(UidRegistry::new()),
-                virtual_files: Mutex::new(BTreeMap::new()),
-                cache: Mutex::new(BTreeMap::new()),
-                status: Mutex::new(BTreeMap::new()),
-                errors: Mutex::new(BTreeMap::new()),
-            }),
-        }
+        Self::with_uid_registry(UidRegistry::new())
     }
 
     /// Creates a loader with an initialized `UidRegistry`.
     pub fn with_uid_registry(registry: UidRegistry) -> Self {
-        let loader = Self::new();
-        *loader.inner.uid_registry.lock().unwrap() = registry;
-        loader
+        Self {
+            inner: Arc::new(LoaderInner {
+                uid_registry: Mutex::new(registry),
+                virtual_files: Mutex::new(BTreeMap::new()),
+                state: Mutex::new(LoaderState::default()),
+            }),
+        }
     }
 
     /// Registers an in-memory virtual file (e.g. for testing, embedded templates, or `port://` ROM streams).
     pub fn register_virtual(&self, path: impl Into<String>, bytes: Vec<u8>) {
         let p = path.into();
-        self.inner.virtual_files.lock().unwrap().insert(p, bytes);
+        lock_unpoisoned(&self.inner.virtual_files).insert(p, bytes);
     }
 
     /// Registers a UID mapping in the loader's registry.
     pub fn register_uid(&self, uid: impl Into<String>, res_path: impl Into<String>) {
-        self.inner
-            .uid_registry
-            .lock()
-            .unwrap()
-            .register(uid, res_path);
+        lock_unpoisoned(&self.inner.uid_registry).register(uid, res_path);
     }
 
     /// Resolves a path, translating `uid://...` to `res://...` if necessary.
     pub fn resolve_path(&self, path: &str) -> Result<String, ResourceLoaderError> {
         if path.starts_with("uid://") {
-            let reg = self.inner.uid_registry.lock().unwrap();
+            let reg = lock_unpoisoned(&self.inner.uid_registry);
             let target = reg
                 .get_path(path)
                 .ok_or_else(|| ResourceLoaderError::UnresolvedUid(path.to_string()))?;
@@ -297,34 +298,40 @@ impl ThreadedResourceLoader {
     pub fn load_threaded_request(&self, path: &str) -> Result<(), ResourceLoaderError> {
         let resolved_path = self.resolve_path(path)?;
 
-        let mut status_map = self.inner.status.lock().unwrap();
-        if let Some(&current_status) = status_map.get(path)
+        let mut state = lock_unpoisoned(&self.inner.state);
+        if let Some(&current_status) = state.status.get(path)
             && (current_status == ThreadLoadStatus::ThreadLoadLoaded
                 || current_status == ThreadLoadStatus::ThreadLoadInProgress)
         {
             return Ok(());
         }
 
-        // Check if already in cache under resolved path
-        {
-            let cache = self.inner.cache.lock().unwrap();
-            if let Some(loaded) = cache.get(&resolved_path) {
-                status_map.insert(path.to_string(), ThreadLoadStatus::ThreadLoadLoaded);
-                status_map.insert(resolved_path.clone(), ThreadLoadStatus::ThreadLoadLoaded);
-                if path != resolved_path {
-                    let mut cache_mut = self.inner.cache.lock().unwrap();
-                    cache_mut.insert(path.to_string(), loaded.clone());
-                }
-                return Ok(());
+        // Check if already in cache under resolved path using the single state lock.
+        if let Some(loaded) = state.cache.get(&resolved_path).cloned() {
+            state
+                .status
+                .insert(path.to_string(), ThreadLoadStatus::ThreadLoadLoaded);
+            state
+                .status
+                .insert(resolved_path.clone(), ThreadLoadStatus::ThreadLoadLoaded);
+            state.errors.remove(path);
+            state.errors.remove(&resolved_path);
+            if path != resolved_path {
+                state.cache.insert(path.to_string(), loaded);
             }
+            return Ok(());
         }
 
-        status_map.insert(path.to_string(), ThreadLoadStatus::ThreadLoadInProgress);
-        status_map.insert(
+        state
+            .status
+            .insert(path.to_string(), ThreadLoadStatus::ThreadLoadInProgress);
+        state.status.insert(
             resolved_path.clone(),
             ThreadLoadStatus::ThreadLoadInProgress,
         );
-        drop(status_map);
+        state.errors.remove(path);
+        state.errors.remove(&resolved_path);
+        drop(state);
 
         let inner = self.inner.clone();
         let req_path = path.to_string();
@@ -332,28 +339,31 @@ impl ThreadedResourceLoader {
 
         std::thread::spawn(move || {
             let result = load_resource_bytes(&inner, &target_path);
+            let mut state = lock_unpoisoned(&inner.state);
             match result {
                 Ok(loaded) => {
                     let arc = Arc::new(loaded);
-                    let mut cache = inner.cache.lock().unwrap();
-                    cache.insert(req_path.clone(), arc.clone());
-                    cache.insert(target_path.clone(), arc);
-                    drop(cache);
-
-                    let mut status = inner.status.lock().unwrap();
-                    status.insert(req_path, ThreadLoadStatus::ThreadLoadLoaded);
-                    status.insert(target_path, ThreadLoadStatus::ThreadLoadLoaded);
+                    state.cache.insert(req_path.clone(), arc.clone());
+                    state.cache.insert(target_path.clone(), arc);
+                    state.errors.remove(&req_path);
+                    state.errors.remove(&target_path);
+                    state
+                        .status
+                        .insert(req_path, ThreadLoadStatus::ThreadLoadLoaded);
+                    state
+                        .status
+                        .insert(target_path, ThreadLoadStatus::ThreadLoadLoaded);
                 }
                 Err(err) => {
                     let err_str = err.to_string();
-                    let mut errors = inner.errors.lock().unwrap();
-                    errors.insert(req_path.clone(), err_str.clone());
-                    errors.insert(target_path.clone(), err_str);
-                    drop(errors);
-
-                    let mut status = inner.status.lock().unwrap();
-                    status.insert(req_path, ThreadLoadStatus::ThreadLoadFailed);
-                    status.insert(target_path, ThreadLoadStatus::ThreadLoadFailed);
+                    state.errors.insert(req_path.clone(), err_str.clone());
+                    state.errors.insert(target_path.clone(), err_str);
+                    state
+                        .status
+                        .insert(req_path, ThreadLoadStatus::ThreadLoadFailed);
+                    state
+                        .status
+                        .insert(target_path, ThreadLoadStatus::ThreadLoadFailed);
                 }
             }
         });
@@ -369,8 +379,9 @@ impl ThreadedResourceLoader {
         path: &str,
         progress: Option<&mut f32>,
     ) -> ThreadLoadStatus {
-        let status_map = self.inner.status.lock().unwrap();
-        let s = status_map
+        let state = lock_unpoisoned(&self.inner.state);
+        let s = state
+            .status
             .get(path)
             .copied()
             .unwrap_or(ThreadLoadStatus::InvalidResource);
@@ -394,27 +405,32 @@ impl ThreadedResourceLoader {
         &self,
         path: &str,
     ) -> Result<Arc<LoadedResource>, ResourceLoaderError> {
-        let status = self.load_threaded_get_status(path, None);
+        let resolved = if path.starts_with("uid://") {
+            self.resolve_path(path).ok()
+        } else {
+            None
+        };
+
+        let state = lock_unpoisoned(&self.inner.state);
+        let status = state
+            .status
+            .get(path)
+            .copied()
+            .unwrap_or(ThreadLoadStatus::InvalidResource);
+
         match status {
-            ThreadLoadStatus::ThreadLoadLoaded => {
-                let cache = self.inner.cache.lock().unwrap();
-                if let Some(res) = cache.get(path) {
-                    Ok(res.clone())
-                } else if let Ok(resolved) = self.resolve_path(path) {
-                    cache
-                        .get(&resolved)
-                        .cloned()
-                        .ok_or_else(|| ResourceLoaderError::NotFound(path.to_string()))
-                } else {
-                    Err(ResourceLoaderError::NotFound(path.to_string()))
-                }
-            }
+            ThreadLoadStatus::ThreadLoadLoaded => state
+                .cache
+                .get(path)
+                .or_else(|| resolved.as_deref().and_then(|r| state.cache.get(r)))
+                .cloned()
+                .ok_or_else(|| ResourceLoaderError::NotFound(path.to_string())),
             ThreadLoadStatus::ThreadLoadInProgress => {
                 Err(ResourceLoaderError::StillInProgress(path.to_string()))
             }
             ThreadLoadStatus::ThreadLoadFailed => {
-                let errs = self.inner.errors.lock().unwrap();
-                let msg = errs
+                let msg = state
+                    .errors
                     .get(path)
                     .cloned()
                     .unwrap_or_else(|| "unknown load error".to_string());
@@ -464,21 +480,24 @@ impl ThreadedResourceLoader {
 
     /// Checks if a resource is already loaded in the cache.
     pub fn has_cached(&self, path: &str) -> bool {
-        let cache = self.inner.cache.lock().unwrap();
-        if cache.contains_key(path) {
-            return true;
-        }
-        if let Ok(resolved) = self.resolve_path(path) {
-            return cache.contains_key(&resolved);
-        }
-        false
+        let resolved = if path.starts_with("uid://") {
+            self.resolve_path(path).ok()
+        } else {
+            None
+        };
+        let state = lock_unpoisoned(&self.inner.state);
+        state.cache.contains_key(path)
+            || resolved
+                .as_deref()
+                .is_some_and(|r| state.cache.contains_key(r))
     }
 
     /// Clears the in-memory cache and status table.
     pub fn clear_cache(&self) {
-        self.inner.cache.lock().unwrap().clear();
-        self.inner.status.lock().unwrap().clear();
-        self.inner.errors.lock().unwrap().clear();
+        let mut state = lock_unpoisoned(&self.inner.state);
+        state.cache.clear();
+        state.status.clear();
+        state.errors.clear();
     }
 }
 
@@ -488,7 +507,7 @@ fn load_resource_bytes(
 ) -> Result<LoadedResource, ResourceLoaderError> {
     // 1. Fetch raw bytes from virtual memory store or local disk
     let bytes = {
-        let virt = inner.virtual_files.lock().unwrap();
+        let virt = lock_unpoisoned(&inner.virtual_files);
         virt.get(resolved_path).cloned()
     };
 
@@ -656,5 +675,111 @@ mod tests {
 
         let status = loader.load_threaded_get_status(missing, None);
         assert_eq!(status, ThreadLoadStatus::ThreadLoadFailed);
+    }
+
+    #[test]
+    fn threaded_loader_request_uid_alias_for_cached_res_does_not_deadlock() {
+        let loader = ThreadedResourceLoader::new();
+        let res_path = "res://scenes/cached_first.tscn";
+        let uid = "uid://cached_first_alias";
+        let tscn =
+            "[gd_scene format=3 uid=\"uid://cached_first_alias\"]\n[node name=\"Root\" type=\"Node3D\"]\n";
+        loader.register_virtual(res_path, tscn.as_bytes().to_vec());
+        loader.register_uid(uid, res_path);
+
+        // 1. Load via res:// first so the cache holds `res_path` but not `uid`.
+        let loaded_by_path = loader
+            .load_threaded_wait(res_path, Some(Duration::from_secs(2)))
+            .expect("load via res:// path");
+        assert!(loader.has_cached(res_path));
+
+        // 2. Request via uid:// alias with a hard 2s timeout guard so a re-entrant
+        //    cache lock self-deadlock fails fast instead of hanging CI.
+        let loader_clone = loader.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let res = loader_clone.load_threaded_request(uid);
+            let _ = tx.send(res);
+        });
+
+        let req_result = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("load_threaded_request deadlocked when requesting uid:// alias of cached res:// resource");
+        req_result.expect("uid:// alias request should succeed");
+        handle.join().expect("worker thread should exit cleanly");
+
+        assert_eq!(
+            loader.load_threaded_get_status(uid, None),
+            ThreadLoadStatus::ThreadLoadLoaded
+        );
+        let loaded_by_uid = loader
+            .load_threaded_get(uid)
+            .expect("uid:// alias should resolve from cache");
+        assert!(Arc::ptr_eq(&loaded_by_path, &loaded_by_uid));
+        assert!(loader.has_cached(uid));
+    }
+
+    #[test]
+    fn threaded_loader_wait_uid_alias_for_cached_res_does_not_deadlock() {
+        let loader = ThreadedResourceLoader::new();
+        let res_path = "res://scenes/wait_alias.tscn";
+        let uid = "uid://wait_alias_01";
+        let tscn =
+            "[gd_scene format=3 uid=\"uid://wait_alias_01\"]\n[node name=\"Root\" type=\"Node3D\"]\n";
+        loader.register_virtual(res_path, tscn.as_bytes().to_vec());
+        loader.register_uid(uid, res_path);
+
+        let loaded_by_path = loader
+            .load_threaded_wait(res_path, Some(Duration::from_secs(2)))
+            .expect("load via res:// path");
+
+        let loader_clone = loader.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let res = loader_clone.load_threaded_wait(uid, Some(Duration::from_secs(2)));
+            let _ = tx.send(res);
+        });
+
+        let loaded_by_uid = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("load_threaded_wait deadlocked on uid:// alias of cached res:// resource")
+            .expect("load_threaded_wait should return cached resource");
+        handle.join().expect("worker thread should exit cleanly");
+
+        assert!(Arc::ptr_eq(&loaded_by_path, &loaded_by_uid));
+    }
+
+    #[test]
+    fn threaded_loader_concurrent_alias_queries_and_clear_cache_never_deadlock_or_tear() {
+        let loader = ThreadedResourceLoader::new();
+        let res_path = "res://scenes/concurrent.tscn";
+        let uid = "uid://concurrent_01";
+        let tscn =
+            "[gd_scene format=3 uid=\"uid://concurrent_01\"]\n[node name=\"Root\" type=\"Node3D\"]\n";
+        loader.register_virtual(res_path, tscn.as_bytes().to_vec());
+        loader.register_uid(uid, res_path);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loader_bg = loader.clone();
+        let handle = std::thread::spawn(move || {
+            for i in 0..32 {
+                let alias = format!("uid://concurrent_dyn_{i}");
+                loader_bg.register_uid(alias.clone(), res_path);
+                let _ = loader_bg.load_threaded_wait(res_path, Some(Duration::from_secs(2)));
+                loader_bg
+                    .load_threaded_request(&alias)
+                    .expect("dynamic alias request must not deadlock");
+                assert!(loader_bg.has_cached(&alias));
+                let _ = loader_bg.load_threaded_get(&alias);
+                if i % 4 == 0 {
+                    loader_bg.clear_cache();
+                }
+            }
+            let _ = tx.send(());
+        });
+
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("concurrent UID registration, lookup, and cache clear deadlocked");
+        handle.join().expect("worker thread should exit cleanly");
     }
 }
