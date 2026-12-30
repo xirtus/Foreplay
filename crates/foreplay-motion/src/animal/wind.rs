@@ -65,14 +65,31 @@ impl Wind {
     /// The wind without its gusts at this height.
     #[must_use]
     pub fn mean(&self, y: f32) -> Vec3 {
+        if !y.is_finite() || !self.ground.is_finite() || !self.blows.is_finite() {
+            return Vec3::ZERO;
+        }
+        let rough = if self.rough.is_finite() && self.rough > 1e-6 {
+            self.rough
+        } else {
+            SEA
+        };
+        let denom = (20.0 * FOOT / rough).ln();
+        if !denom.is_finite() || denom.abs() < 1e-6 {
+            return Vec3::ZERO;
+        }
         let up = (y - self.ground).max(0.3);
-        self.blows * ((up / self.rough).ln() / (20.0 * FOOT / self.rough).ln())
+        self.blows * ((up / rough).ln() / denom)
     }
 
     /// The gusts alone.
     #[must_use]
     pub fn gust(&self, at: Vec3) -> Vec3 {
-        if self.calm() {
+        if self.calm()
+            || !at.is_finite()
+            || !self.blows.is_finite()
+            || !self.ground.is_finite()
+            || !self.time.is_finite()
+        {
             return Vec3::ZERO;
         }
         let ahead = self.blows.with_y(0.0).normalize_or(Vec3::Z);
@@ -97,9 +114,9 @@ impl Wind {
                 long / PI * (1.0 + 3.0 * q) / (1.0 + q).powi(2)
             };
             let sizes = [
-                wide * (2.0 * band * along(flat)).sqrt(),
-                hard * (2.0 * band * across(up)).sqrt(),
-                wide * (2.0 * band * across(flat)).sqrt(),
+                wide * (2.0 * band * along(flat)).max(0.0).sqrt(),
+                hard * (2.0 * band * across(up)).max(0.0).sqrt(),
+                wide * (2.0 * band * across(flat)).max(0.0).sqrt(),
             ];
             let mut one = Vec3::ZERO;
             for (c, size) in sizes.into_iter().enumerate() {
@@ -125,12 +142,18 @@ impl Wind {
     /// harder where it would not get on at all.
     #[must_use]
     pub fn makes(&self, way: Vec3, y: f32, speed: f32) -> f32 {
+        if !speed.is_finite() {
+            return 0.0;
+        }
+        let speed = speed.max(0.0);
         let way = way.with_y(0.0).normalize_or(Vec3::Z);
         let wind = self.mean(y).with_y(0.0);
+        let wind = if wind.is_finite() { wind } else { Vec3::ZERO };
         let with = wind.dot(way);
         let aside = (wind - way * with).length();
         let own = speed.max(1.15 * aside);
-        (with + (own * own - aside * aside).sqrt()).max(0.3 * speed)
+        let across = (own * own - aside * aside).max(0.0).sqrt();
+        (with + across).max(0.3 * speed)
     }
 }
 
@@ -189,10 +212,16 @@ impl Buffet {
     /// through the air so fast. `air` is the gust at its left and its right
     /// wing: from ahead, and from below.
     pub fn step(&mut self, dt: f32, span: f32, speed: f32, air: [[f32; 2]; 2]) {
-        let speed = speed.max(3.0);
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let span = if span.is_finite() { span.max(1e-4) } else { OWL };
+        let speed = if speed.is_finite() { speed.max(3.0) } else { 3.0 };
         let size = (OWL / span).sqrt();
         let mut fast = [0.0; 2];
         for (k, [ahead, below]) in air.into_iter().enumerate() {
+            let ahead = if ahead.is_finite() { ahead } else { 0.0 };
+            let below = if below.is_finite() { below } else { 0.0 };
             // More speed carries like more angle.
             let angle = below.atan2(speed) + 2.0 * CARRIES * ahead / speed;
             self.slow[k] += (angle - self.slow[k]) * (1.0 - (-dt / 1.5).exp());
@@ -251,6 +280,7 @@ impl Buffet {
 /// about 1 off nothing either way.
 #[must_use]
 pub fn draw(beat: u32, own: f32) -> f32 {
+    let own = if own.is_finite() { own } else { 0.0 };
     (0..3)
         .map(|k| {
             let n = (beat % 4096) as f32 * 0.754_877 + own + k as f32 * 0.569_84;
@@ -363,5 +393,33 @@ mod tests {
             mean.abs() < 0.08 && (wide - 1.0).abs() < 0.1,
             "{mean} {wide}"
         );
+    }
+
+    #[test]
+    fn guards_degenerate_wind_and_buffet_inputs() {
+        for rough in [0.0, -1.0, f32::NAN, 20.0 * FOOT, SEA] {
+            let w = Wind {
+                blows: Vec3::new(3.0, 0.0, 8.0),
+                rough,
+                ground: 0.0,
+                time: 1.0,
+            };
+            assert!(w.mean(10.0).is_finite());
+            assert!(w.gust(Vec3::new(1.0, 10.0, 2.0)).is_finite());
+            assert!(w.makes(Vec3::X, 10.0, 10.0).is_finite());
+        }
+        assert_eq!(BREEZE.makes(Vec3::X, 10.0, f32::NAN), 0.0);
+        assert!(BREEZE.makes(Vec3::X, f32::NAN, 10.0).is_finite());
+        assert_eq!(BREEZE.gust(Vec3::splat(f32::NAN)), Vec3::ZERO);
+
+        let mut b = Buffet::default();
+        for span in [0.0, -1.0, f32::NAN, f32::INFINITY, 1e-8, 1.0] {
+            for dt in [0.0, -1.0, f32::NAN, 1.0 / 120.0, 0.25] {
+                b.step(dt, span, f32::NAN, [[f32::NAN, f32::INFINITY], [0.0, 2.0]]);
+                assert!(b.lifts().iter().all(|v| v.is_finite()));
+                assert!(b.nose().is_finite() && b.heave().is_finite() && b.roll().is_finite() && b.load().is_finite());
+            }
+        }
+        assert!(draw(7, f32::NAN).is_finite());
     }
 }
