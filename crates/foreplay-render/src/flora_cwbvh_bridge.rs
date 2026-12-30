@@ -845,7 +845,9 @@ mod tests {
     fn wgsl_bridge_parses_with_naga_or_wgpu() {
         let module = naga_wgsl::parse_str(WGSL_FLORA_CWBVH_BRIDGE)
             .unwrap_or_else(|e| panic!("WGSL_FLORA_CWBVH_BRIDGE parse failed: {e}"));
-        Validator::new(ValidationFlags::all(), Capabilities::empty())
+        // `flora_cwbvh_intersect_splat48` calls core WGSL `unpack2x16float`; wgpu enables
+        // `SHADER_FLOAT16_IN_FLOAT32` for pipelines, matching `causal_matsynth` / `gpu_visbuf_3dgs_sr`.
+        Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16_IN_FLOAT32)
             .validate(&module)
             .unwrap_or_else(|e| panic!("WGSL_FLORA_CWBVH_BRIDGE validation failed: {e:?}"));
 
