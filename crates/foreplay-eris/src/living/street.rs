@@ -19,6 +19,7 @@ use crate::living::life::*;
 use crate::living::story::{EventId, What};
 use crate::living::world::World;
 use bevy_math::Vec2;
+use std::collections::HashMap;
 
 const CAR_LENGTH: f32 = 4.5;
 const LANE: f32 = 2.0;
@@ -246,6 +247,7 @@ struct Block {
 struct LaneEntry {
     lane: Lane,
     along: f32,
+    speed: f32,
     car_idx: usize,
 }
 
@@ -266,6 +268,9 @@ struct StreetScratch {
     lanes: Vec<(Option<Lane>, f32, f32)>,
     ways: Vec<Option<Crossing>>,
     animals: Vec<(Id, Vec2)>,
+    animal_order: Vec<(f32, usize)>,
+    block_order: Vec<(f32, usize)>,
+    bump_hits: Vec<usize>,
     elsewhere: Vec<bool>,
     done: Vec<Id>,
     went_round: Vec<Id>,
@@ -282,6 +287,9 @@ impl StreetScratch {
         self.lanes.clear();
         self.ways.clear();
         self.animals.clear();
+        self.animal_order.clear();
+        self.block_order.clear();
+        self.bump_hits.clear();
         self.elsewhere.clear();
         self.done.clear();
         self.went_round.clear();
@@ -291,6 +299,19 @@ impl StreetScratch {
         self.bump_cells.clear();
         self.bump_pairs.clear();
     }
+}
+
+#[inline]
+fn x_range_slice(order: &[(f32, usize)], x: f32, r: f32) -> &[(f32, usize)] {
+    if !x.is_finite() || order.is_empty() {
+        return &[];
+    }
+    let lo = x - r;
+    let hi = x + r;
+    let start = order.partition_point(|&(qx, _)| qx < lo);
+    let tail = &order[start..];
+    let len = tail.partition_point(|&(qx, _)| qx <= hi);
+    &tail[..len]
 }
 
 #[inline]
@@ -330,14 +351,45 @@ fn bump_cell(pos: Vec2) -> Option<(i32, i32)> {
 }
 
 #[inline]
-fn cell_slice(cells: &[(i32, i32, usize)], cx: i32, cy: i32) -> &[(i32, i32, usize)] {
-    let start = cells.partition_point(|&(x, y, _)| (x, y) < (cx, cy));
-    if start == cells.len() || (cells[start].0, cells[start].1) != (cx, cy) {
+fn advance_cell<'a>(
+    cells: &'a [(i32, i32, usize)],
+    cursor: &mut usize,
+    tx: i32,
+    ty: i32,
+) -> &'a [(i32, i32, usize)] {
+    let len = cells.len();
+    let mut s = *cursor;
+    while s < len && (cells[s].0, cells[s].1) < (tx, ty) {
+        s += 1;
+    }
+    *cursor = s;
+    if s == len || (cells[s].0, cells[s].1) != (tx, ty) {
         return &[];
     }
-    let tail = &cells[start..];
-    let len = tail.partition_point(|&(x, y, _)| (x, y) == (cx, cy));
-    &tail[..len]
+    let mut e = s + 1;
+    while e < len && cells[e].0 == tx && cells[e].1 == ty {
+        e += 1;
+    }
+    &cells[s..e]
+}
+
+#[inline]
+fn emit_cross_pairs(
+    now: &[BumpCar],
+    cell_cars: &[(i32, i32, usize)],
+    neighbor: &[(i32, i32, usize)],
+    bump_pairs: &mut Vec<(usize, usize)>,
+) {
+    for a_cell in cell_cars {
+        let i = a_cell.2;
+        for b_cell in neighbor {
+            let j = b_cell.2;
+            let (lo, hi) = if i < j { (i, j) } else { (j, i) };
+            if now[lo].pos.distance_squared(now[hi].pos) <= BUMP_MAX_DIST_SQ {
+                bump_pairs.push((lo, hi));
+            }
+        }
+    }
 }
 
 fn collect_bump_pairs(
@@ -356,6 +408,9 @@ fn collect_bump_pairs(
     bump_pairs.clear();
     let cells = bump_cells.as_slice();
     let mut cell_start = 0usize;
+    let mut p_1m1 = 0usize;
+    let mut p_10 = 0usize;
+    let mut p_11 = 0usize;
     while cell_start < cells.len() {
         let (cx, cy, _) = cells[cell_start];
         let mut cell_end = cell_start + 1;
@@ -374,36 +429,42 @@ fn collect_bump_pairs(
                 }
             }
         }
-        // Four forward neighbor cells visit every unordered adjacent cell pair once.
-        let tail = &cells[cell_end..];
-        if !tail.is_empty() {
-            for (dx, dy) in [(0, 1), (1, -1), (1, 0), (1, 1)] {
-                let neighbor = cell_slice(tail, cx + dx, cy + dy);
-                if neighbor.is_empty() {
-                    continue;
+        // Four forward neighbor cells visit every unordered adjacent cell pair once,
+        // so emitted pairs are strictly disjoint and need no deduplication.
+        if cell_end < cells.len() {
+            if cells[cell_end].0 == cx && cells[cell_end].1 == cy + 1 {
+                let mut e = cell_end + 1;
+                while e < cells.len() && cells[e].0 == cx && cells[e].1 == cy + 1 {
+                    e += 1;
                 }
-                for a_cell in cell_cars {
-                    let i = a_cell.2;
-                    for b_cell in neighbor {
-                        let j = b_cell.2;
-                        let (lo, hi) = if i < j { (i, j) } else { (j, i) };
-                        if now[lo].pos.distance_squared(now[hi].pos) <= BUMP_MAX_DIST_SQ {
-                            bump_pairs.push((lo, hi));
-                        }
-                    }
-                }
+                emit_cross_pairs(now, cell_cars, &cells[cell_end..e], bump_pairs);
+            }
+            p_1m1 = p_1m1.max(cell_end);
+            let n_1m1 = advance_cell(cells, &mut p_1m1, cx + 1, cy - 1);
+            if !n_1m1.is_empty() {
+                emit_cross_pairs(now, cell_cars, n_1m1, bump_pairs);
+            }
+            p_10 = p_10.max(p_1m1);
+            let n_10 = advance_cell(cells, &mut p_10, cx + 1, cy);
+            if !n_10.is_empty() {
+                emit_cross_pairs(now, cell_cars, n_10, bump_pairs);
+            }
+            p_11 = p_11.max(p_10);
+            let n_11 = advance_cell(cells, &mut p_11, cx + 1, cy + 1);
+            if !n_11.is_empty() {
+                emit_cross_pairs(now, cell_cars, n_11, bump_pairs);
             }
         }
         cell_start = cell_end;
     }
     bump_pairs.sort_unstable();
-    bump_pairs.dedup();
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Street {
     pub(crate) watch: Option<(Vec2, f32)>,
     pub cars: Vec<Car>,
+    car_index: HashMap<Id, usize>,
     blocks: Vec<Block>,
     /// Where the player is, when they stand or drive in the street.
     pub player: Option<Vec2>,
@@ -416,12 +477,51 @@ pub struct Street {
 }
 
 impl Street {
+    fn push_car(&mut self, car: Car) {
+        let idx = self.cars.len();
+        let id = car.id;
+        self.cars.push(car);
+        self.car_index.insert(id, idx);
+    }
+
+    fn swap_remove_car(&mut self, idx: usize) -> Car {
+        let car = self.cars.swap_remove(idx);
+        self.car_index.remove(&car.id);
+        if let Some(moved) = self.cars.get(idx) {
+            self.car_index.insert(moved.id, idx);
+        }
+        car
+    }
+
+    fn clear_cars(&mut self) -> Vec<Car> {
+        self.car_index.clear();
+        std::mem::take(&mut self.cars)
+    }
+
+    fn rebuild_car_index(&mut self) {
+        self.car_index.clear();
+        self.car_index.reserve(self.cars.len());
+        for (idx, c) in self.cars.iter().enumerate() {
+            self.car_index.insert(c.id, idx);
+        }
+    }
+
     pub(crate) fn drop(&mut self, id: Id) {
+        let before = self.cars.len();
         self.cars.retain(|c| c.id != id);
+        if self.cars.len() != before {
+            self.rebuild_car_index();
+        }
     }
 
     /// Where a car is and which way it points.
     pub fn place_of(&self, id: Id, land: &Land) -> Option<(Vec2, Vec2)> {
+        if let Some(&idx) = self.car_index.get(&id)
+            && let Some(c) = self.cars.get(idx)
+            && c.id == id
+        {
+            return Some(place(land, c));
+        }
         self.cars
             .iter()
             .find(|c| c.id == id)
@@ -438,6 +538,14 @@ impl Street {
 
     /// Takes the place of a car from a real car model: metres moved on along its way and its speed.
     pub fn put(&mut self, id: Id, moved: f32, speed: f32) {
+        if let Some(&idx) = self.car_index.get(&id)
+            && let Some(c) = self.cars.get_mut(idx)
+            && c.id == id
+        {
+            c.s += moved;
+            c.speed = speed;
+            return;
+        }
         if let Some(c) = self.cars.iter_mut().find(|c| c.id == id) {
             c.s += moved;
             c.speed = speed;
@@ -537,7 +645,7 @@ pub(crate) fn on_foot(land: &Land, legs: &[Leg], leg: usize, s: f32, id: u32) ->
 
 impl World {
     pub(crate) fn release_street(&mut self) {
-        for c in std::mem::take(&mut self.street.cars) {
+        for c in self.street.clear_cars() {
             self.give_back(&c);
         }
         self.street.blocks.clear();
@@ -569,6 +677,8 @@ impl World {
     }
 
     fn take_over(&mut self, centre: Vec2, radius: f32) {
+        let mut lane_index_ready = false;
+        let mut max_car_speed = 0.0_f32;
         for town in 0..self.driving.len() {
             for i in 0..self.driving[town].len() {
                 let id = self.driving[town][i];
@@ -579,6 +689,34 @@ impl World {
                     || self.position(id).distance_squared(centre) > radius * radius
                 {
                     continue;
+                }
+                if !lane_index_ready {
+                    lane_index_ready = true;
+                    let lane_order = &mut self.street.scratch.lane_order;
+                    lane_order.clear();
+                    lane_order.reserve(self.street.cars.len());
+                    for (ci, o) in self.street.cars.iter().enumerate() {
+                        if o.speed > max_car_speed {
+                            max_car_speed = o.speed;
+                        }
+                        if let Some(lane_key) = o.lane(o.leg) {
+                            let o_along = o.along(&self.land);
+                            if !o_along.is_nan() {
+                                lane_order.push(LaneEntry {
+                                    lane: lane_key,
+                                    along: o_along,
+                                    speed: o.speed,
+                                    car_idx: ci,
+                                });
+                            }
+                        }
+                    }
+                    lane_order.sort_unstable_by(|a, b| {
+                        a.lane
+                            .cmp(&b.lane)
+                            .then_with(|| a.along.total_cmp(&b.along))
+                            .then_with(|| a.car_idx.cmp(&b.car_idx))
+                    });
                 }
                 let driver = self.driver(id);
                 let Some(t) = self.beings[id as usize].trip.as_mut() else {
@@ -619,9 +757,22 @@ impl World {
                 // Waits at the kerb for a gap.
                 let along = car.along(&self.land);
                 let lane = car.lane(leg);
-                let clash = self.street.cars.iter().any(|o| {
-                    o.lane(o.leg) == lane
-                        && (o.along(&self.land) - along).abs() < CAR_LENGTH + 5.0 + o.speed
+                let clash = lane.is_some_and(|lane_key| {
+                    if along.is_nan() {
+                        return false;
+                    }
+                    let max_reach = CAR_LENGTH + 5.0 + max_car_speed;
+                    let on_lane = lane_slice(&self.street.scratch.lane_order, lane_key);
+                    let start = on_lane.partition_point(|e| e.along < along - max_reach);
+                    for e in &on_lane[start..] {
+                        if e.along >= along + max_reach {
+                            break;
+                        }
+                        if (e.along - along).abs() < CAR_LENGTH + 5.0 + e.speed {
+                            return true;
+                        }
+                    }
+                    false
                 });
                 if clash {
                     t.held = false;
@@ -630,7 +781,33 @@ impl World {
                     t.arrive = arrive;
                     self.alarm(id, arrive);
                 } else {
-                    self.street.cars.push(car);
+                    let car_idx = self.street.cars.len();
+                    let speed = car.speed;
+                    self.street.push_car(car);
+                    if speed > max_car_speed {
+                        max_car_speed = speed;
+                    }
+                    if let Some(lane_key) = lane
+                        && !along.is_nan()
+                    {
+                        let lane_order = &mut self.street.scratch.lane_order;
+                        let pos = lane_order.partition_point(|e| {
+                            e.lane
+                                .cmp(&lane_key)
+                                .then_with(|| e.along.total_cmp(&along))
+                                .then_with(|| e.car_idx.cmp(&car_idx))
+                                .is_lt()
+                        });
+                        lane_order.insert(
+                            pos,
+                            LaneEntry {
+                                lane: lane_key,
+                                along,
+                                speed,
+                                car_idx,
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -665,7 +842,7 @@ impl World {
         for i in (0..self.street.cars.len()).rev() {
             let (p, _) = place(&self.land, &self.street.cars[i]);
             if p.distance(centre) > radius * 1.2 {
-                let c = self.street.cars.swap_remove(i);
+                let c = self.street.swap_remove_car(i);
                 self.give_back(&c);
             }
         }
@@ -679,6 +856,9 @@ impl World {
         let n = self.street.cars.len();
         if n == 0 {
             return;
+        }
+        if self.street.car_index.len() != n {
+            self.street.rebuild_car_index();
         }
         let mut rng = crate::living::rng::Rng::new(
             self.seed ^ 0x57ae_e700 ^ self.street.tick.wrapping_mul(0xa24b_aed4_963e_e407),
@@ -711,6 +891,7 @@ impl World {
                 scratch.lane_order.push(LaneEntry {
                     lane: lane_key,
                     along,
+                    speed: c.speed,
                     car_idx: i,
                 });
             }
@@ -748,12 +929,32 @@ impl World {
         }
         scratch.animals.clear();
         scratch.animals.reserve(self.street.walkers.len());
+        scratch.animal_order.clear();
+        scratch.animal_order.reserve(self.street.walkers.len());
         for &id in &self.street.walkers {
             let b = &self.beings[id as usize];
             if b.alive && b.trip.is_some() {
-                scratch.animals.push((id, self.position(id)));
+                let pos = self.position(id);
+                let idx = scratch.animals.len();
+                scratch.animals.push((id, pos));
+                if pos.x.is_finite() {
+                    scratch.animal_order.push((pos.x, idx));
+                }
             }
         }
+        scratch
+            .animal_order
+            .sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        scratch.block_order.clear();
+        scratch.block_order.reserve(self.street.blocks.len());
+        for (idx, b) in self.street.blocks.iter().enumerate() {
+            if b.pos.x.is_finite() {
+                scratch.block_order.push((b.pos.x, idx));
+            }
+        }
+        scratch
+            .block_order
+            .sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         scratch.done.clear();
         scratch.went_round.clear();
         let max_follow_gap = (max_speed * 0.8).max(16.0);
@@ -766,11 +967,10 @@ impl World {
             let c = &mut self.street.cars[i];
             let road = land.roads[c.legs[c.leg].road as usize];
             // Everybody stares at a wreck.
-            let stare = self
-                .street
-                .blocks
+            let pos_i = scratch.places[i].0;
+            let stare = x_range_slice(&scratch.block_order, pos_i.x, 30.001)
                 .iter()
-                .any(|b| b.pos.distance_squared(scratch.places[i].0) < 900.0);
+                .any(|&(_, bi)| self.street.blocks[bi].pos.distance_squared(pos_i) < 900.0);
             let away = c.driver.drift_off * if stare { 6.0 } else { 1.0 };
             if time >= c.away_until && roll[0] < away * dt {
                 c.away_until = time + 0.8 + 2.4 * roll[1];
@@ -858,17 +1058,27 @@ impl World {
                 // Anything standing or walking in the road, wrecks and the player.
                 let (p, h) = scratch.places[i];
                 let passing = time < c.round_until;
-                let things = scratch
-                    .animals
-                    .iter()
-                    .map(|a| (a.1, false))
-                    .chain(self.street.blocks.iter().map(|b| (b.pos, true)))
-                    .chain(self.street.player.iter().map(|p| (*p, true)));
-                for (q, block) in things {
-                    let d = q - p;
+                for &(_, ai) in x_range_slice(&scratch.animal_order, p.x, 60.2) {
+                    let d = scratch.animals[ai].1 - p;
                     let (f, s) = (d.dot(h), d.perp_dot(h).abs());
-                    if f > 0.0 && f < 60.0 && s < 2.3 && !(block && passing) {
-                        see(f - 3.0, 0.0, block);
+                    if f > 0.0 && f < 60.0 && s < 2.3 {
+                        see(f - 3.0, 0.0, false);
+                    }
+                }
+                if !passing {
+                    for &(_, bi) in x_range_slice(&scratch.block_order, p.x, 60.2) {
+                        let d = self.street.blocks[bi].pos - p;
+                        let (f, s) = (d.dot(h), d.perp_dot(h).abs());
+                        if f > 0.0 && f < 60.0 && s < 2.3 {
+                            see(f - 3.0, 0.0, true);
+                        }
+                    }
+                    if let Some(q) = self.street.player {
+                        let d = q - p;
+                        let (f, s) = (d.dot(h), d.perp_dot(h).abs());
+                        if f > 0.0 && f < 60.0 && s < 2.3 {
+                            see(f - 3.0, 0.0, true);
+                        }
                     }
                 }
                 let turning = if to_end < 14.0 && scratch.ways[i].is_some_and(|w| w.turning) {
@@ -1017,22 +1227,41 @@ impl World {
             {
                 pair_cursor += 1;
             }
-            for &(animal, q) in &scratch.animals {
-                if a.speed > 3.0
-                    && a.pos.distance(q) < 1.7
-                    && self.beings[animal as usize].alive
-                {
-                    self.hit_animal(a.id, animal);
+            if a.speed > 3.0 {
+                scratch.bump_hits.clear();
+                for &(_, ai) in x_range_slice(&scratch.animal_order, a.pos.x, 1.701) {
+                    let (animal, q) = scratch.animals[ai];
+                    if a.pos.distance(q) < 1.7 && self.beings[animal as usize].alive {
+                        scratch.bump_hits.push(ai);
+                    }
+                }
+                if scratch.bump_hits.len() > 1 {
+                    scratch.bump_hits.sort_unstable();
+                }
+                for k in 0..scratch.bump_hits.len() {
+                    let animal = scratch.animals[scratch.bump_hits[k]].0;
+                    if self.beings[animal as usize].alive {
+                        self.hit_animal(a.id, animal);
+                    }
                 }
             }
             // Into a wreck, because of looking away or coming too fast.
-            let wreck = self.street.blocks.iter().find(|b| {
-                a.speed > 3.0
-                    && b.until - time < 88.0
-                    && (b.pos - a.pos).dot(a.heading) > 0.0
-                    && b.pos.distance(a.pos) < 2.6
-            });
-            if let Some(event) = wreck.map(|w| w.event)
+            let wreck = if a.speed > 3.0 {
+                x_range_slice(&scratch.block_order, a.pos.x, 2.601)
+                    .iter()
+                    .filter_map(|&(_, bi)| {
+                        let b = self.street.blocks[bi];
+                        (b.until - time < 88.0
+                            && (b.pos - a.pos).dot(a.heading) > 0.0
+                            && b.pos.distance(a.pos) < 2.6)
+                            .then_some((bi, b.event))
+                    })
+                    .min_by_key(|&(bi, _)| bi)
+                    .map(|(_, event)| event)
+            } else {
+                None
+            };
+            if let Some(event) = wreck
                 && self.beings[a.id as usize].trip.is_some()
             {
                 let event = self.crash(a.id, None, a.speed * 0.7, false, Some(event));
@@ -1218,5 +1447,152 @@ mod tests {
             (s.bump_cells.as_ptr(), s.bump_cells.capacity()),
         );
         assert_eq!(after, before, "steady-state drive_step reallocated scratch");
+    }
+
+    fn make_test_car(id: Id, road: u32, s: f32) -> Car {
+        Car {
+            id,
+            driver: Driver::of(0.5, 0.5, 0.5, 0.5, 0.0, 0.0),
+            legs: vec![Leg {
+                road,
+                s0: 0.0,
+                s1: 100.0,
+            }],
+            leg: 0,
+            s,
+            speed: 5.0,
+            accel: 0.0,
+            next_look: 0.0,
+            away_until: 0.0,
+            slams_until: 0.0,
+            stood: 0.0,
+            round_until: 0.0,
+            side: 0.0,
+            horn: false,
+            heading: Vec2::X,
+            turn: 0.0,
+        }
+    }
+
+    #[test]
+    fn bump_pairs_two_pointer_sweep_matches_quadratic_with_no_duplicates() {
+        let mut rng = crate::living::rng::Rng::new(0x5eed_cafe);
+        let mut now = Vec::with_capacity(320);
+        for i in 0..320 {
+            let x = rng.range(-48.0, 48.0);
+            let y = rng.range(-48.0, 48.0);
+            now.push(BumpCar {
+                id: i as Id,
+                pos: Vec2::new(x, y),
+                heading: Vec2::X,
+                speed: 8.0,
+                lane: Some((0, true)),
+                along: i as f32,
+                slams_ready: false,
+            });
+        }
+        // Dense cluster straddling cell boundaries (0, 16, 32) and negative axis.
+        for k in 0..16 {
+            let off = (k as f32 - 7.5) * 0.8;
+            now.push(BumpCar {
+                id: 1000 + k as Id,
+                pos: Vec2::new(16.0 + off, off * 0.5),
+                heading: Vec2::Y,
+                speed: 6.0,
+                lane: Some((1, false)),
+                along: k as f32,
+                slams_ready: false,
+            });
+        }
+        let mut expected = Vec::new();
+        for i in 0..now.len() {
+            for j in (i + 1)..now.len() {
+                if now[i].pos.distance_squared(now[j].pos) <= BUMP_MAX_DIST_SQ {
+                    expected.push((i, j));
+                }
+            }
+        }
+        let mut cells = Vec::new();
+        let mut pairs = Vec::new();
+        collect_bump_pairs(&now, &mut cells, &mut pairs);
+        assert_eq!(pairs, expected);
+        assert!(pairs.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn place_of_index_stays_exact_across_push_swap_remove_drop_clear_and_external_retain() {
+        let w = World::small(7);
+        let road = 0;
+        let mut s = Street::default();
+        for i in 0..5_u32 {
+            s.push_car(make_test_car(100 + i, road, 5.0 + i as f32 * 4.0));
+        }
+        let check = |st: &Street| {
+            for c in &st.cars {
+                assert_eq!(st.place_of(c.id, &w.land), Some(place(&w.land, c)));
+            }
+            assert_eq!(st.place_of(999, &w.land), None);
+        };
+        check(&s);
+
+        let removed = s.swap_remove_car(1);
+        assert_eq!(removed.id, 101);
+        assert_eq!(s.place_of(101, &w.land), None);
+        check(&s);
+
+        s.drop(103);
+        assert_eq!(s.place_of(103, &w.land), None);
+        check(&s);
+
+        // External direct mutation of `pub cars` must stay exact via fallback.
+        s.cars.retain(|c| c.id != 100);
+        assert_eq!(s.place_of(100, &w.land), None);
+        check(&s);
+
+        s.put(102, 7.5, 11.0);
+        assert_eq!(s.cars.iter().find(|c| c.id == 102).unwrap().speed, 11.0);
+        check(&s);
+
+        let drained = s.clear_cars();
+        assert_eq!(drained.len(), 2);
+        assert!(s.cars.is_empty());
+        assert!(s.car_index.is_empty());
+        assert_eq!(s.place_of(102, &w.land), None);
+    }
+
+    #[test]
+    fn x_range_slice_and_drive_step_are_deterministic() {
+        let mut order = vec![(-12.0, 2), (-1.5, 0), (0.0, 4), (4.5, 1), (10.0, 3)];
+        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(
+            x_range_slice(&order, 0.0, 4.5),
+            &[(-1.5, 0), (0.0, 4), (4.5, 1)]
+        );
+        assert!(x_range_slice(&order, f32::NAN, 10.0).is_empty());
+        assert!(x_range_slice(&order, f32::INFINITY, 10.0).is_empty());
+
+        let run = || {
+            let mut w = World::small(7);
+            w.rules.mishaps = 0.0;
+            let bar = w.land.in_town(0, PlaceKind::Bar).next().unwrap();
+            let spot = w.land.places[bar as usize].pos;
+            w.watch(Some((spot, 700.0)));
+            w.advance(7 * HOUR);
+            for _ in 0..1800 {
+                w.advance(1);
+                if !w.street.cars.is_empty() {
+                    break;
+                }
+            }
+            for _ in 0..12 {
+                w.drive_step(STEP);
+            }
+            w.street
+                .cars
+                .iter()
+                .map(|c| (c.id, c.leg, c.s.to_bits(), c.speed.to_bits(), c.side.to_bits()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(run(), run());
     }
 }

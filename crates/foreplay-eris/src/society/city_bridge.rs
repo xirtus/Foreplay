@@ -16,6 +16,71 @@ use super::culture_field::{DUAL_CULTURE_LANES, DualCultureField};
 use super::time_crystal::{EventSchedule, TimeCrystalCity, TimeCrystalQuarter};
 use super::timeline::{CounterfactualDiff, CounterfactualShock, TimeCrystalTimeline};
 
+const DAYS_PER_WEEK: i64 = 7;
+/// Reference occupancy used to aggregate per-room daily rent across a quarter.
+const RESIDENTS_PER_ROOM: i64 = 4;
+/// Target wage-to-rent ratio at full employment (120%, matching
+/// `TimeCrystalCity::metropolis`'s 120:95 ~= 1.26 scale on the same cents/day
+/// basis as `living::city`'s `14_000` cents/week rent norm instead of mixing
+/// weekly rent with hardcoded `$1.40/day` wages).
+const WAGE_TO_RENT_PCT_FULL_EMP: i128 = 120;
+const BASE_HOUSEHOLDS_CENTS_PER_CAPITA: i64 = 5_000;
+const BASE_MERCHANTS_CENTS_PER_CAPITA: i64 = 25_000;
+/// Minimum reserve coverage so baseline flows and 365-day policy shocks do not
+/// prematurely clamp household or merchant balances to zero.
+const HOUSEHOLD_RENT_RESERVE_DAYS: i64 = 60;
+const MERCHANT_PAYROLL_RESERVE_DAYS: i64 = 180;
+
+#[inline]
+const fn quarter_town_id(index: usize) -> u16 {
+    (index % (usize::from(u16::MAX) + 1)) as u16
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct QuarterEconomics {
+    daily_rent_cents: i64,
+    daily_wages_cents: i64,
+    households_cents: i64,
+    merchants_cents: i64,
+}
+
+fn quarter_economics(report: &Report) -> QuarterEconomics {
+    let pop = report.people;
+    if pop == 0 {
+        return QuarterEconomics {
+            daily_rent_cents: 0,
+            daily_wages_cents: 0,
+            households_cents: 0,
+            merchants_cents: 0,
+        };
+    }
+    let daily_rent_per_room = report.rent.max(0) / DAYS_PER_WEEK;
+    let occupied_rooms = i64::from(pop) / RESIDENTS_PER_ROOM + 1;
+    let daily_rent_cents = daily_rent_per_room.saturating_mul(occupied_rooms);
+    let employed = pop.saturating_sub(report.idle);
+    let daily_wages_cents = if employed == 0 || daily_rent_cents == 0 {
+        0
+    } else {
+        (i128::from(daily_rent_cents)
+            .saturating_mul(i128::from(employed))
+            .saturating_mul(WAGE_TO_RENT_PCT_FULL_EMP)
+            / (i128::from(pop) * 100))
+            .clamp(0, i128::from(i64::MAX)) as i64
+    };
+    let households_cents = i64::from(pop)
+        .saturating_mul(BASE_HOUSEHOLDS_CENTS_PER_CAPITA)
+        .max(daily_rent_cents.saturating_mul(HOUSEHOLD_RENT_RESERVE_DAYS));
+    let merchants_cents = i64::from(pop)
+        .saturating_mul(BASE_MERCHANTS_CENTS_PER_CAPITA)
+        .max(daily_wages_cents.saturating_mul(MERCHANT_PAYROLL_RESERVE_DAYS));
+    QuarterEconomics {
+        daily_rent_cents,
+        daily_wages_cents,
+        households_cents,
+        merchants_cents,
+    }
+}
+
 #[inline]
 fn norm_zero_f32(v: f32) -> f32 {
     if v == 0.0 { 0.0 } else { v }
@@ -114,33 +179,23 @@ impl CitySocietyBridge {
         for (i, q) in city.quarters.iter().enumerate() {
             let day = q.now / DAY;
             let pop = q.report.people;
-            let daily_rent = if pop == 0 {
-                0
-            } else {
-                (q.report.rent.max(0) / 7).saturating_mul(i64::from(pop) / 4 + 1)
-            };
-            let employed = pop.saturating_sub(q.report.idle);
-            let daily_wages = i64::from(employed)
-                .saturating_mul(140)
-                .saturating_add(daily_rent / 4);
+            let econ = quarter_economics(&q.report);
             let daily_food_produced = if pop == 0 {
                 0
             } else {
                 (pop / 5).saturating_add(16)
             };
             let food_stock = pop.saturating_mul(2);
-            let households_cents = i64::from(pop).saturating_mul(5_000);
-            let merchants_cents = i64::from(pop).saturating_mul(25_000);
 
             let mut q_tc = TimeCrystalQuarter::new(
-                (i % usize::from(u16::MAX)) as u16,
+                quarter_town_id(i),
                 pop,
                 food_stock,
                 daily_food_produced,
-                daily_wages,
-                daily_rent,
-                households_cents,
-                merchants_cents,
+                econ.daily_wages_cents,
+                econ.daily_rent_cents,
+                econ.households_cents,
+                econ.merchants_cents,
             );
             q_tc.day = day;
             tc_quarters.push(q_tc);
@@ -155,7 +210,7 @@ impl CitySocietyBridge {
                 open_posts: q.report.posts,
                 rough,
                 worth,
-                daily_rent_cents: daily_rent,
+                daily_rent_cents: econ.daily_rent_cents,
                 dual_culture,
             });
         }
@@ -253,5 +308,123 @@ impl CitySocietyBridge {
         }
         channels[4] = normalize_non_positive(channels[4]);
         DualCultureField { channels }
+    }
+}
+
+#[cfg(test)]
+mod wave6_tests {
+    use super::*;
+
+    #[test]
+    fn quarter_town_id_preserves_full_u16_range() {
+        assert_eq!(quarter_town_id(0), 0);
+        assert_eq!(quarter_town_id(usize::from(u16::MAX) - 1), u16::MAX - 1);
+        assert_eq!(quarter_town_id(usize::from(u16::MAX)), u16::MAX);
+        assert_eq!(quarter_town_id(usize::from(u16::MAX) + 1), 0);
+        assert_eq!(quarter_town_id(usize::from(u16::MAX) * 2 + 1), u16::MAX);
+    }
+
+    #[test]
+    fn wage_and_rent_share_unit_scale_and_stay_bounded() {
+        let low_unemp = quarter_economics(&Report {
+            worth: 1.0,
+            rough: 0.1,
+            rent: 14_000,
+            rooms: 4,
+            posts: 4,
+            idle: 2,
+            people: 20,
+        });
+        assert_eq!(low_unemp.daily_rent_cents, 12_000);
+        assert_eq!(low_unemp.daily_wages_cents, 12_960);
+        assert!(low_unemp.daily_wages_cents >= low_unemp.daily_rent_cents);
+        assert!(low_unemp.daily_wages_cents <= low_unemp.daily_rent_cents * 2);
+
+        let all_idle = quarter_economics(&Report {
+            worth: 1.0,
+            rough: 0.5,
+            rent: 14_000,
+            rooms: 4,
+            posts: 0,
+            idle: 20,
+            people: 20,
+        });
+        assert_eq!(all_idle.daily_wages_cents, 0);
+
+        let max_rent = quarter_economics(&Report {
+            worth: 1.0,
+            rough: 0.0,
+            rent: i64::MAX,
+            rooms: 4,
+            posts: 4,
+            idle: 0,
+            people: 20,
+        });
+        assert!(max_rent.daily_rent_cents >= 0);
+        assert!(max_rent.daily_wages_cents >= 0);
+        assert!(max_rent.households_cents >= 0);
+        assert!(max_rent.merchants_cents >= 0);
+
+        let empty = quarter_economics(&Report {
+            worth: 1.0,
+            rough: 0.0,
+            rent: 14_000,
+            rooms: 4,
+            posts: 0,
+            idle: 0,
+            people: 0,
+        });
+        assert_eq!(empty.daily_rent_cents, 0);
+        assert_eq!(empty.daily_wages_cents, 0);
+        assert_eq!(empty.households_cents, 0);
+        assert_eq!(empty.merchants_cents, 0);
+    }
+
+    #[test]
+    fn real_city_bridge_keeps_wage_rent_sanity_and_zero_unfold_conservation() {
+        let city = City::new(42, 4, 8);
+        let bytes_before = city.bytes();
+        let people_before = city.people();
+        let now_before = city.now;
+
+        let bridge = CitySocietyBridge::from_city(&city);
+        assert_eq!(city.bytes(), bytes_before);
+        assert_eq!(city.people(), people_before);
+        assert_eq!(city.now, now_before);
+        assert_eq!(bridge.timeline().city().total_delta_cents(), 0);
+
+        for (i, q_tc) in bridge.timeline().city().quarters.iter().enumerate() {
+            let report = &city.quarters[i].report;
+            let snap = bridge.snapshot(i).expect("snapshot exists");
+            assert_eq!(q_tc.town, quarter_town_id(i));
+            assert_eq!(q_tc.daily_rent_cents, snap.daily_rent_cents);
+            assert_eq!(q_tc.delta_cents(), 0);
+            if report.people > 0 && report.rent > 0 {
+                assert!(q_tc.daily_rent_cents > 0);
+                assert!(
+                    i128::from(q_tc.daily_wages_cents) * 100
+                        <= i128::from(q_tc.daily_rent_cents) * WAGE_TO_RENT_PCT_FULL_EMP
+                );
+                let employed = report.people.saturating_sub(report.idle);
+                if employed > 0 {
+                    assert!(q_tc.daily_wages_cents > 0);
+                }
+                if u64::from(report.idle) * 10 <= u64::from(report.people) {
+                    assert!(q_tc.daily_wages_cents >= q_tc.daily_rent_cents);
+                }
+            }
+        }
+
+        let diff = bridge.forecast_policy(
+            365,
+            &EventSchedule::default(),
+            &[CounterfactualShock::WageDelta {
+                quarter_mod: 0,
+                delta_cents: 5_000,
+            }],
+        );
+        assert!(diff.is_cash_conserved());
+        assert!(diff.delta_households_cents > 0);
+        assert_eq!(diff.delta_merchants_cents, -diff.delta_households_cents);
     }
 }
