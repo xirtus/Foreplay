@@ -13,7 +13,7 @@ use crate::rights::{Right, Rights};
 use crate::{fit, learn, measure, read, report};
 use foreplay_motion::comfort::Body;
 use foreplay_motion::face_instinct::FaceInstinct;
-use foreplay_motion::instinct::{IN, Instinct, OUT, TIPS, axes, bend};
+use foreplay_motion::instinct::{IN, Instinct, OUT, TIPS, axes};
 use foreplay_motion::own;
 use foreplay_motion::pack::{InstinctPack, PackBusInfo, PackLicense, PackMetadata};
 use foreplay_motion::rig_instinct::{
@@ -1331,7 +1331,7 @@ fn build_aux_pairs(
                     present.push((ci, tr));
                 }
             }
-            if present.is_empty() {
+            if present.is_empty() || frame_count == 0 || most_per_clip == 0 {
                 return Vec::new();
             }
             let step = frame_count.div_ceil(most_per_clip).max(1);
@@ -1373,7 +1373,7 @@ fn build_universal_pairs(
         .par_iter()
         .flat_map_iter(|t| {
             let frame_count = t.frames.len();
-            if frame_count == 0 {
+            if frame_count == 0 || most_per_clip == 0 {
                 return Vec::new();
             }
             let step = frame_count.div_ceil(most_per_clip).max(1);
@@ -1501,7 +1501,7 @@ fn det_learn_core(
         layers,
         sources,
     };
-    if data.is_empty() {
+    if data.is_empty() || net.sizes.contains(&0) {
         return net;
     }
     let zero = |net: &Instinct| {
@@ -1512,17 +1512,36 @@ fn det_learn_core(
     };
     let (mut m1, mut m2) = (zero(&net), zero(&net));
     let batch_size = data.len().min(64).max(1);
+    let chunk_cap = batch_size.min(32);
+    let mut packed = learn::PackedWeights::new(&net.sizes);
+    let mut grad = learn::FlatGrads::new(&net.layers);
+    let mut scratch = learn::BatchScratch::new(&net.sizes, chunk_cap + chunk_cap.div_ceil(4));
+    let mut pick = vec![0usize; batch_size];
     let steps = det_steps(seconds);
     let mut last_loss = 0.0f32;
     for step in 1..=steps {
         if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
             break;
         }
-        let mut g = zero(&net);
+        for slot in &mut pick {
+            *slot = (d.next() * n) as usize % data.len();
+        }
+        packed.pack(&net.sizes, &net.layers);
+        grad.zero();
         let mut loss = 0.0f32;
-        for slot in 0..batch_size {
-            let idx = (d.next() * n) as usize % data.len();
-            loss += learn::sample(&net, data, linked, idx, slot, &mut g);
+        for (ci, chunk) in pick.chunks(chunk_cap).enumerate() {
+            loss += learn::process_core_chunk(
+                &net,
+                &packed,
+                learn::CoreChunk {
+                    data,
+                    linked,
+                    indices: chunk,
+                    slot_base: ci * chunk_cap,
+                },
+                &mut scratch,
+                &mut grad,
+            );
         }
         let part = (step - 1) as f32 / steps as f32;
         let rate = 2e-3 * (0.5 + 0.5 * (part * std::f32::consts::PI).cos()) + 1e-5;
@@ -1532,8 +1551,9 @@ fn det_learn_core(
         );
         let denom = batch_size as f32;
         for l in 0..net.layers.len() {
-            det_adam_update(&mut net.layers[l].0, &g[l].0, &mut m1[l].0, &mut m2[l].0, denom, rate, c1, c2, 1e-3);
-            det_adam_update(&mut net.layers[l].1, &g[l].1, &mut m1[l].1, &mut m2[l].1, denom, rate, c1, c2, 0.0);
+            let (gw, gb) = grad.layer_slices(l, net.layers[l].0.len(), net.layers[l].1.len());
+            det_adam_update(&mut net.layers[l].0, gw, &mut m1[l].0, &mut m2[l].0, denom, rate, c1, c2, 1e-3);
+            det_adam_update(&mut net.layers[l].1, gb, &mut m1[l].1, &mut m2[l].1, denom, rate, c1, c2, 0.0);
         }
         last_loss = loss / denom;
         if step == steps || step % 10 == 0 {
@@ -1623,7 +1643,7 @@ fn det_learn_rig(
         layers,
         sources,
     };
-    if data.is_empty() {
+    if data.is_empty() || net.sizes.contains(&0) {
         return net;
     }
     let zero = |net: &RigInstinct| {
@@ -1633,80 +1653,41 @@ fn det_learn_rig(
             .collect::<Vec<_>>()
     };
     let (mut m1, mut m2) = (zero(&net), zero(&net));
+    let channel_spans: Vec<(usize, usize)> = net
+        .schema
+        .channels
+        .iter()
+        .zip(&offsets)
+        .map(|(ch, &off)| (off, ch.output_width()))
+        .collect();
     let batch_size = data.len().min(64).max(1);
+    let chunk_cap = batch_size.min(32);
+    let mut packed = learn::PackedWeights::new(&net.sizes);
+    let mut grad = learn::FlatGrads::new(&net.layers);
+    let mut scratch = learn::BatchScratch::new(&net.sizes, chunk_cap);
+    let mut pick = vec![0usize; batch_size];
     let steps = det_steps(seconds);
     let mut last_loss = 0.0f32;
     for step in 1..=steps {
         if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
             break;
         }
-        let mut g = zero(&net);
+        for slot in &mut pick {
+            *slot = (d.next() * n) as usize % data.len();
+        }
+        packed.pack(&net.sizes, &net.layers);
+        grad.zero();
         let mut loss = 0.0f32;
-        for _ in 0..batch_size {
-            let idx = (d.next() * n) as usize % data.len();
-            let p = &data[idx];
-            let mut v: Vec<Vec<f32>> = vec![
-                (0..in_dim)
-                    .map(|i| (p.x[i] - net.mean[i]) * net.scale[i])
-                    .collect(),
-            ];
-            let mut slope: Vec<Vec<f32>> = Vec::with_capacity(net.layers.len());
-            let last = net.layers.len() - 1;
-            for (l, (w, b)) in net.layers.iter().enumerate() {
-                let x = &v[l];
-                let (mut o, mut s) = (Vec::with_capacity(b.len()), Vec::with_capacity(b.len()));
-                for (row, bias) in w.chunks_exact(x.len()).zip(b) {
-                    let z = row.iter().zip(x).map(|(a, b)| a * b).sum::<f32>() + bias;
-                    let (y, dy) = if l == last { (z, 1.0) } else { bend(z) };
-                    o.push(y);
-                    s.push(dy);
-                }
-                v.push(o);
-                slope.push(s);
-            }
-            let mut active_dims = 0usize;
-            for (ci, ch) in net.schema.channels.iter().enumerate() {
-                if p.mask.get(ci).copied().unwrap_or(false) {
-                    active_dims += ch.output_width();
-                }
-            }
-            if active_dims == 0 {
-                continue;
-            }
-            let inv_n = 1.0 / active_dims as f32;
-            let mut e = vec![0.0f32; out_dim];
-            for (ci, ch) in net.schema.channels.iter().enumerate() {
-                if !p.mask.get(ci).copied().unwrap_or(false) {
-                    continue;
-                }
-                let off = offsets[ci];
-                for k in 0..ch.output_width() {
-                    let i = off + k;
-                    let diff = v[last + 1][i] - p.y[i];
-                    let w = if k < 6 { 1.0 } else { 1.5 };
-                    loss += w * diff * diff * inv_n;
-                    e[i] = 2.0 * w * diff * inv_n;
-                }
-            }
-            for l in (0..=last).rev() {
-                let x = &v[l];
-                let (w, _) = &net.layers[l];
-                let mut next = vec![0.0; x.len()];
-                for (r, s) in slope[l].iter().enumerate() {
-                    let dy = e[r] * s;
-                    if dy == 0.0 {
-                        continue;
-                    }
-                    g[l].1[r] += dy;
-                    let row = &w[r * x.len()..(r + 1) * x.len()];
-                    let grow = &mut g[l].0[r * x.len()..(r + 1) * x.len()];
-                    for i in 0..x.len() {
-                        grow[i] += dy * x[i];
-                        next[i] += dy * row[i];
-                    }
-                }
-                e = next;
-            }
+        for chunk in pick.chunks(chunk_cap) {
+            loss += learn::process_rig_chunk(
+                &net,
+                &packed,
+                &channel_spans,
+                data,
+                chunk,
+                &mut scratch,
+                &mut grad,
+            );
         }
         let part = (step - 1) as f32 / steps as f32;
         let rate = 2e-3 * (0.5 + 0.5 * (part * std::f32::consts::PI).cos()) + 1e-5;
@@ -1716,8 +1697,9 @@ fn det_learn_rig(
         );
         let denom = batch_size as f32;
         for l in 0..net.layers.len() {
-            det_adam_update(&mut net.layers[l].0, &g[l].0, &mut m1[l].0, &mut m2[l].0, denom, rate, c1, c2, 1e-3);
-            det_adam_update(&mut net.layers[l].1, &g[l].1, &mut m1[l].1, &mut m2[l].1, denom, rate, c1, c2, 0.0);
+            let (gw, gb) = grad.layer_slices(l, net.layers[l].0.len(), net.layers[l].1.len());
+            det_adam_update(&mut net.layers[l].0, gw, &mut m1[l].0, &mut m2[l].0, denom, rate, c1, c2, 1e-3);
+            det_adam_update(&mut net.layers[l].1, gb, &mut m1[l].1, &mut m2[l].1, denom, rate, c1, c2, 0.0);
         }
         last_loss = loss / denom;
         if step == steps || step % 10 == 0 {

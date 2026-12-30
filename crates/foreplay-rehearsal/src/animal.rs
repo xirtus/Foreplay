@@ -62,7 +62,8 @@ impl Beast {
         let hind = |s| leg(s, [&["thigh"], &["calf"], &["horselink", "foot"], &["foot"], &["toe0", "foot"]]);
         let legs = [front("l")?, front("r")?, hind("l")?, hind("r")?];
         // On two feet it is a person.
-        let low = |j: usize| t.frames[0].pos[j].y;
+        let first = t.frames.first()?;
+        let low = |j: usize| first.pos[j].y;
         let (hand, foot, hip) = (low(legs[0][3]), low(legs[2][3]), low(legs[2][0]));
         if (hand - foot).abs() > 0.3 * (hip - foot).abs() {
             return None;
@@ -82,6 +83,9 @@ pub struct Wave {
 
 /// What a loop is made of, up to three beats a stride.
 fn waves(v: &[f32]) -> [Wave; 3] {
+    if v.is_empty() {
+        return [Wave::default(); 3];
+    }
     std::array::from_fn(|k| {
         let (mut a, mut b) = (0.0, 0.0);
         for (i, x) in v.iter().enumerate() {
@@ -118,7 +122,7 @@ pub struct Way {
 
 /// Measures one stride that loops. `None` if a foot never leaves the ground.
 pub fn way(t: &Take, b: &Beast) -> Option<Way> {
-    let n = t.frames.len() - 1;
+    let n = t.frames.len().checked_sub(1).filter(|&n| n >= 1)?;
     let g = &t.frames;
     let mean = |f: &dyn Fn(usize) -> Vec3| (0..n).map(f).sum::<Vec3>() / n as f32;
     let ahead = mean(&|i| g[i].pos[b.chest] - g[i].pos[b.pelvis]);
@@ -126,6 +130,9 @@ pub fn way(t: &Take, b: &Beast) -> Option<Way> {
     let up = Vec3::Y;
     let floor = b.legs.iter().map(|l| (0..n).map(|i| g[i].pos[l[4]].y).fold(f32::MAX, f32::min)).sum::<f32>() / 4.0;
     let hip = mean(&|i| (g[i].pos[b.hips[0]] + g[i].pos[b.hips[1]]) * 0.5).y - floor;
+    if !hip.is_finite() || hip <= 1e-6 {
+        return None;
+    }
     let body = |i: usize| (g[i].pos[b.pelvis] + g[i].pos[b.chest]) * 0.5;
     // Where the feet go, seen from a body that keeps its pace.
     let home = mean(&body);
@@ -900,6 +907,31 @@ mod tests {
         let v: Vec<f32> = (0..30).map(|i| 0.3 * (TAU * 2.0 * (i as f32 / 30.0 - 0.1)).cos() + 1.0).collect();
         let w = waves(&v);
         assert!((w[1].size - 0.3).abs() < 1e-4 && (w[1].when - 0.1).abs() < 1e-4 && w[0].size < 1e-4);
+    }
+
+    #[test]
+    fn empty_waves_and_empty_take_never_panic_or_nan() {
+        let w = waves(&[]);
+        assert!(w.iter().all(|x| x.size == 0.0 && x.when == 0.0));
+        let empty = Take {
+            file: "empty".into(),
+            name: "empty".into(),
+            joints: vec!["pelvis".into(), "spine".into(), "head".into()],
+            parents: vec![None, Some(0), Some(1)],
+            frames: vec![],
+            rest: None,
+            skin_joints: None,
+        };
+        assert!(Beast::of(&empty).is_none());
+        let dummy = Beast {
+            pelvis: 0,
+            chest: 1,
+            neck: vec![],
+            head: 2,
+            legs: [[0; 5]; 4],
+            hips: [0, 0],
+        };
+        assert!(way(&empty, &dummy).is_none());
     }
 
     #[test]
