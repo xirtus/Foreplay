@@ -58,7 +58,7 @@ fn weigh(@builtin(global_invocation_id) id: vec3u) {
         let b = mat3x3f(vec3f(dot(t[0], t[0]), dot(t[0], t[1]), dot(t[0], t[2])), vec3f(0.0, dot(t[1], t[1]), dot(t[1], t[2])), vec3f(0.0, 0.0, dot(t[2], t[2])));
         let bb = b[0].x * b[1].y - b[0].y * b[0].y + b[0].x * b[2].z - b[0].z * b[0].z + b[1].y * b[2].z - b[1].z * b[1].z;
         let small = select(0.0, 0.07 * h2 * sqrt(max(bb, 0.0) / max(aa, 1e-20)), aa > 1e-12);
-        let re = sqrt(aa) * h2 / nu;
+        let re = sqrt(aa) * h2 / max(nu, 1e-12);
         nu += g.nature.y * small * smoothstep(1.0, 8.0, re);
     }
     // thicker than this and a push this long would swing back too far; a smaller step allows more

@@ -396,3 +396,77 @@ fn beads_bucket_overflow_preserves_all_touching_pairs() {
         "volume not conserved across overflow coalescence: initial={initial_vol}, final={final_vol}"
     );
 }
+
+#[test]
+fn cloud_step_and_beads_ring_upload_handle_degenerate_and_wrap() {
+    use crate::beads::Beads;
+    use crate::cloud::Mover;
+    use crate::fat::Oil;
+    use crate::picture::{Care, Picture, Shot};
+    use bevy_math::Mat4;
+    let Some((dev, queue)) = card() else { return };
+
+    // Degenerate Tank::around inputs never produce NaN/zero cell.
+    let bad_tank = Tank::around(Vec3::NAN, Vec3::ZERO, 0, true);
+    assert!(bad_tank.origin.is_finite() && bad_tank.cell.is_finite() && bad_tank.cell > 0.0);
+
+    let tank = Tank::around(Vec3::ZERO, Vec3::splat(0.1), 16, true);
+    let mut c = Cloud::new(&dev, &queue, tank, Water::FRESH, &[dyed()], 1024);
+    let t_before = c.time();
+    let origin_before = c.tank().origin;
+
+    // Non-finite or non-positive dt and NaN follow/put/spring/mover inputs must not poison state.
+    c.put(&[
+        Parcel { at: [f32::NAN, 0.0, 0.0], amount: 1e-6, wide: [1e-6; 3], ..Parcel::default() },
+        Parcel { at: [0.0; 3], amount: -1.0, wide: [1e-6; 3], ..Parcel::default() },
+    ]);
+    let bad_spring = Spring { at: Vec3::NAN, velocity: Vec3::X, radius: -1.0, flow: f32::NAN, stuff: 99, going: Vec3::ZERO };
+    let bad_mover = Mover { from: Vec3::NAN, to: Vec3::ZERO, radius: [0.01, 0.01], velocity: Vec3::X, grip: 10.0 };
+    c.step(&dev, &queue, f32::NAN, &[bad_spring], &[bad_mover]);
+    c.step(&dev, &queue, 0.0, &[bad_spring], &[bad_mover]);
+    c.step(&dev, &queue, -0.01, &[bad_spring], &[bad_mover]);
+    c.follow(&dev, &queue, Vec3::NAN);
+    assert_eq!(c.time(), t_before);
+    assert_eq!(c.tank().origin, origin_before);
+    c.step(&dev, &queue, 0.01, &[bad_spring], &[bad_mover]);
+    assert!(c.read_parcels(&dev, &queue).is_empty());
+
+    // Beads batched ring-buffer upload across wrap-around (> most) preserves latest `most` beads.
+    let neutral = Oil { density: Water::FRESH.density, ..Oil::LIVER };
+    let mut b = Beads::new(&dev, &c, neutral, 4);
+    for i in 0..6 {
+        b.add(Vec3::new((i as f32 - 2.5) * 0.015, 0.0, 0.0), 0.001 + i as f32 * 1e-4, Vec3::ZERO);
+    }
+    b.step(&dev, &queue, &c, 0.0, 1.0);
+    let got = b.read(&dev, &queue);
+    assert_eq!(got.len(), 4);
+    let mut radii: Vec<f32> = got.iter().map(|d| d.radius).collect();
+    radii.sort_by(f32::total_cmp);
+    // Oldest 2 (0.0010, 0.0011) were overwritten by the wrap-around; newest 4 (0.0012..0.0015) remain.
+    for (g, want) in radii.iter().zip([0.0012f32, 0.0013, 0.0014, 0.0015]) {
+        assert!((g - want).abs() < 1e-6, "got={radii:?}");
+    }
+
+    // Picture::prepare + draw with cached bead bind groups and degenerate camera/size never panics.
+    let pic = Picture::new(&dev, &queue, wgpu::TextureFormat::Rgba16Float);
+    let mut drawn = pic.drawn(&dev, &queue, &c, Care { slabs: 4, shrink: 1, light: (0, 2) });
+    let shot = Shot { view_proj: Mat4::ZERO, eye: Vec3::Z, reversed_depth: true, sun: Vec3::ZERO, sun_colour: Vec3::ONE, sky: Vec3::ONE };
+    let hdr = dev.create_texture(&wgpu::TextureDescriptor {
+        label: Some("test hdr"),
+        size: wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let hdr_view = hdr.create_view(&Default::default());
+    let mut enc = dev.create_command_encoder(&Default::default());
+    pic.prepare(&dev, &queue, &mut enc, &c, &mut drawn, &shot, (0, 0), false);
+    pic.prepare(&dev, &queue, &mut enc, &c, &mut drawn, &shot, (16, 16), false);
+    pic.draw(&dev, &queue, &mut enc, &c, &mut drawn, Some(&b), None, &hdr_view);
+    pic.draw(&dev, &queue, &mut enc, &c, &mut drawn, Some(&b), None, &hdr_view);
+    queue.submit([enc.finish()]);
+    let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+}

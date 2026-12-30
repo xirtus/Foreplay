@@ -60,18 +60,21 @@ fn light(nm: f32) -> [f32; 3] {
 /// Share of each band in red, green and blue; each colour adds up to 1.
 #[must_use]
 pub fn to_rgb() -> [[f32; 3]; BANDS] {
-    let mut all = [[0.0f32; 3]; BANDS];
-    let mut sum = [0.0f32; 3];
-    for nm in 400..700 {
-        let nm = nm as f32 + 0.5;
-        let b = band(nm);
-        let l = light(nm);
-        for i in 0..3 {
-            all[b][i] += l[i];
-            sum[i] += l[i];
+    static TABLE: std::sync::OnceLock<[[f32; 3]; BANDS]> = std::sync::OnceLock::new();
+    *TABLE.get_or_init(|| {
+        let mut all = [[0.0f32; 3]; BANDS];
+        let mut sum = [0.0f32; 3];
+        for nm in 400..700 {
+            let nm = nm as f32 + 0.5;
+            let b = band(nm);
+            let l = light(nm);
+            for i in 0..3 {
+                all[b][i] += l[i];
+                sum[i] += l[i];
+            }
         }
-    }
-    all.map(|b| std::array::from_fn(|i| b[i] / sum[i]))
+        all.map(|b| std::array::from_fn(|i| b[i] / sum[i]))
+    })
 }
 
 fn band(nm: f32) -> usize {
@@ -98,6 +101,7 @@ impl Stuff {
     /// Blood with `grams` of haemoglobin a litre: a person has 150.
     #[must_use]
     pub fn blood(grams: f32) -> Self {
+        let grams = if grams.is_finite() { grams.max(0.0) } else { 0.0 };
         let cells = grams / 150.0;
         Self {
             density: 1025.0 + 33.0 * cells,
@@ -115,6 +119,9 @@ impl Stuff {
     /// The curves of the ready-made ones are drawn by eye after common pigments, not measured.
     #[must_use]
     pub fn paint(body: f32, strength: f32, eats: [f32; BANDS]) -> Self {
+        let body = if body.is_finite() { body.max(0.0) } else { 0.0 };
+        let strength = if strength.is_finite() { strength.max(0.0) } else { 0.0 };
+        let eats = eats.map(|e| if e.is_finite() { e.max(0.0) } else { 0.0 });
         Self { density: 1060.0, thickness: 30.0, diffusion: 4.0e-12, rises: 0.0, swallow: eats.map(|e| (e + 0.002) * strength * 6.0e4), scatter: [body * 6.0e4; BANDS] }
     }
     #[must_use]
@@ -136,29 +143,44 @@ impl Stuff {
     /// Milky fat: droplets of a few hundredths of a millimetre, too small to see one by one.
     #[must_use]
     pub fn milk_of_fat(drop: f32) -> Self {
+        let drop = if drop.is_finite() { drop.max(1e-6) } else { 1e-6 };
         Self {
             density: 1024.8, // its lift is already in `rises`
             thickness: 1.5,
             diffusion: 1.0e-12,
             rises: crate::fat::rise(drop, &Water::SEA, &crate::fat::Oil::LIVER),
             swallow: [90.0, 60.0, 25.0, 8.0, 4.0, 3.0, 3.0, 3.0],
-            scatter: [0.3 / drop.max(1e-6); BANDS],
+            scatter: [0.3 / drop; BANDS],
         }
     }
 
     /// How strongly it colours the water, 1/m.
     #[must_use]
     pub fn shows(&self) -> f32 {
-        self.swallow.iter().zip(&self.scatter).map(|(a, b)| a + b).sum::<f32>() / BANDS as f32
+        self.swallow
+            .iter()
+            .zip(&self.scatter)
+            .map(|(a, b)| {
+                let s = a + b;
+                if s.is_finite() { s.max(0.0) } else { 0.0 }
+            })
+            .sum::<f32>()
+            / BANDS as f32
     }
 
     /// Red, green and blue of white light after `metres` of the undiluted stuff.
     #[must_use]
     pub fn through(&self, metres: f32) -> Vec3 {
+        if !metres.is_finite() {
+            return Vec3::ZERO;
+        }
+        let metres = metres.max(0.0);
         let w = to_rgb();
         let mut c = Vec3::ZERO;
         for b in 0..BANDS {
-            c += Vec3::from(w[b]) * (-(self.swallow[b] + self.scatter[b]) * metres).exp();
+            let ext = self.swallow[b] + self.scatter[b];
+            let k = if ext.is_finite() { ext.max(0.0) } else { 0.0 };
+            c += Vec3::from(w[b]) * (-k * metres).exp();
         }
         c.max(Vec3::ZERO)
     }
@@ -193,5 +215,25 @@ mod tests {
         for i in 0..3 {
             assert!((w.iter().map(|b| b[i]).sum::<f32>() - 1.0).abs() < 1e-4);
         }
+    }
+
+    #[test]
+    fn degenerate_stuff_and_cached_to_rgb_stay_finite() {
+        assert_eq!(to_rgb(), to_rgb());
+        for g in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -50.0, 0.0] {
+            let s = Stuff::blood(g);
+            assert!(s.density.is_finite() && s.thickness.is_finite() && s.shows().is_finite());
+            assert!(s.swallow.iter().all(|x| x.is_finite() && *x >= 0.0));
+            assert!(s.scatter.iter().all(|x| x.is_finite() && *x >= 0.0));
+            assert!(s.through(1e-4).is_finite());
+            assert!(s.through(f32::NAN).is_finite());
+            assert!(s.through(-1.0).is_finite());
+        }
+        let p = Stuff::paint(f32::NAN, -3.0, [f32::NAN; BANDS]);
+        assert!(p.shows().is_finite() && p.through(0.01).is_finite());
+        let m = Stuff::milk_of_fat(f32::NAN);
+        assert!(m.rises.is_finite() && m.shows().is_finite());
+        let m0 = Stuff::milk_of_fat(-1.0);
+        assert!(m0.rises.is_finite() && m0.shows().is_finite());
     }
 }

@@ -86,7 +86,7 @@ fn jets(x: vec3f) -> Flow {
     for (var i = 0u; i < g.births.z; i++) {
         let v = squirt(x, i);
         if (dot(v, v) < 1e-8) { continue; }
-        let e = 0.5 * length(g.jets[2u * i + 1u].xyz) + 0.03 * distance(x, g.jets[2u * i].xyz);
+        let e = max(0.5 * length(g.jets[2u * i + 1u].xyz) + 0.03 * distance(x, g.jets[2u * i].xyz), 1e-6);
         f.v += v;
         for (var a = 0u; a < 3u; a++) { var s = vec3f(0.0); s[a] = e; f.m[a] += (squirt(x + s, i) - squirt(x - s, i)) / (2.0 * e); }
     }
