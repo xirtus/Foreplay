@@ -11,6 +11,31 @@ use crate::living::rng::Rng;
 use crate::living::story::{EventId, What};
 use crate::living::world::World;
 
+/// Every sentence people can say to the player that names nobody: what a voice has to have ready.
+/// What they say is put together from these, one after the other.
+pub fn sentences() -> Vec<String> {
+    let mut all = std::collections::BTreeSet::new();
+    // They are read off this file, up to its tests, so that no line can be forgotten.
+    let here = include_str!("lines.rs");
+    let here = here.rsplit_once("\n#[cfg(test)]\n").map_or(here, |h| h.0);
+    let from = here.find("\n    pub(crate) fn words(").unwrap_or(0);
+    for line in here[from..].lines().filter(|l| !l.trim_start().starts_with("//")) {
+        // Between the quotation marks.
+        for said in line.split('"').skip(1).step_by(2) {
+            let said = said.replace("{whom}'s", "my").replace("{whom}", "me");
+            all.extend(in_sentences(&said).filter(|s| !s.contains('{')).map(String::from));
+        }
+    }
+    all.into_iter().collect()
+}
+
+/// The sentences of what somebody says.
+pub fn in_sentences(said: &str) -> impl Iterator<Item = &str> {
+    said.split_inclusive(['.', '!', '?'])
+        .map(str::trim)
+        .filter(|s| s.len() > 1 && s.ends_with(['.', '!', '?']))
+}
+
 impl World {
     /// What `who` says to the player as they do this. Empty when nothing.
     pub(crate) fn words(&self, who: Id, cue: Cue, does: Does, because: EventId) -> String {
@@ -284,5 +309,20 @@ impl World {
             }
             _ => did,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_line_is_there_and_is_one_sentence() {
+        let all = sentences();
+        for s in ["Good morning.", "Get out!", "You held me up.", "You robbed me.", "You took my car.", "Help me."] {
+            assert!(all.iter().any(|a| a == s), "{s}");
+        }
+        assert!(all.len() > 100 && all.iter().all(|s| in_sentences(s).count() == 1), "{all:?}");
+        assert!(all.iter().all(|s| s.starts_with(|c: char| c.is_uppercase())), "{all:?}");
     }
 }

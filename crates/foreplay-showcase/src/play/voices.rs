@@ -5,12 +5,18 @@
 //! writes both (`ursula sing ... hello.wav --sounds hello.csv`); any other voice
 //! will do. A line that is sung has `hello.sung.csv` instead. The folder is
 //! named by `FP_VOICES`; without it nobody has anything to say.
+//!
+//! The folder can also hold a voice for each of many people ([`VoiceCast`]), as Ursula's
+//! `npc_voices.py say` writes it: `voices.json` with their pitch, `lines.json` with what is said,
+//! and a folder for each voice with line `n` as `n.wav` and `n.csv`.
 
 use foreplay_audio::BandStem;
 use foreplay_motion::speech::timed;
 use foreplay_persona::{Delivery, NpcVoice, SpokenLine, Utterance, compute_rms_envelope, parse_sound_csv_visemes};
 use std::f32::consts::TAU;
-use std::path::Path;
+use foreplay_eris::living::lines::in_sentences;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Communicative intent for selecting recorded lines or synthesized fallback cries.
@@ -104,6 +110,65 @@ impl Lines {
         }
         None
     }
+}
+
+/// Breath between two sentences, seconds.
+const BREATH: f32 = 0.14;
+
+/// Voices of many people, who all can say the same sentences.
+#[derive(Debug)]
+pub struct VoiceCast {
+    folder: PathBuf,
+    /// The folder of each, and how high it speaks (Hz).
+    voices: Vec<(String, f32)>,
+    sentences: HashMap<String, usize>,
+    /// What has been read so far, and what could not be.
+    ready: HashMap<(usize, usize), Option<Line>>,
+}
+
+impl VoiceCast {
+    pub fn from_env() -> Option<Self> {
+        Self::read(Path::new(&std::env::var_os("FP_VOICES")?))
+    }
+
+    /// The voices in `folder`; none when it is a plain folder of lines.
+    pub fn read(folder: &Path) -> Option<Self> {
+        let json = |name: &str| -> Option<serde_json::Value> { serde_json::from_slice(&std::fs::read(folder.join(name)).ok()?).inspect_err(|e| eprintln!("[voices] {name}: {e}")).ok() };
+        let voices = json("voices.json")?;
+        let voices: Vec<_> = voices.as_array()?.iter().filter_map(|v| Some((v["slug"].as_str().filter(|s| is_plain(s))?.to_string(), v["f0_hz"].as_f64()? as f32))).collect();
+        let lines = json("lines.json")?;
+        let sentences = lines.as_array()?.iter().enumerate().filter_map(|(n, l)| Some((l.as_str()?.trim().to_string(), n))).collect();
+        (!voices.is_empty()).then(|| Self { folder: folder.into(), voices, sentences, ready: HashMap::new() })
+    }
+
+    /// The voice nearest to `hz` that is not `taken` yet, if there is one left.
+    pub fn suits(&self, hz: f32, taken: &[usize]) -> usize {
+        let off = |v: usize| (self.voices[v].1.max(1.0) / hz).log2().abs();
+        let all = 0..self.voices.len();
+        let free = all.clone().filter(|v| !taken.contains(v)).min_by(|a, b| off(*a).total_cmp(&off(*b)));
+        free.or_else(|| all.min_by(|a, b| off(*a).total_cmp(&off(*b)))).unwrap_or(0)
+    }
+
+    /// `words` in that voice, for `person`: its sentences one after the other. `None` when one of
+    /// them was never recorded, because somebody's name is in it, say.
+    pub fn speaks(&mut self, voice: usize, words: &str, person: u64) -> Option<Utterance<Heard>> {
+        let all: Vec<usize> = in_sentences(words).map(|s| self.sentences.get(s).copied()).collect::<Option<_>>()?;
+        for &n in &all {
+            let file = self.folder.join(&self.voices.get(voice)?.0).join(format!("{n:02}.csv"));
+            self.ready.entry((voice, n)).or_insert_with(|| one(&file).inspect_err(|e| eprintln!("[voices] {}: {e}", file.display())).ok());
+        }
+        let lines: Vec<&Line> = all.iter().map(|n| self.ready.get(&(voice, *n))?.as_ref()).collect::<Option<_>>()?;
+        match lines[..] {
+            [] => None,
+            [one] => Some(one.by(person)),
+            _ => Some(Line::in_a_row(&lines).by(person)),
+        }
+    }
+}
+
+/// The name of a folder in here, and not of one somewhere else.
+fn is_plain(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn hash_u64(mut x: u64) -> u64 {
@@ -233,6 +298,26 @@ pub fn help_cry(person: u64) -> Utterance<Heard> {
 }
 
 impl Line {
+    /// One after the other, with a breath in between.
+    fn in_a_row(lines: &[&Self]) -> Self {
+        let rate = lines[0].heard[0].rate;
+        let (mut samples, mut csv) = (Vec::new(), String::from("sound,start_s,end_s\n"));
+        for (k, l) in lines.iter().enumerate() {
+            if k > 0 {
+                samples.resize(samples.len() + (BREATH * rate) as usize, 0.0);
+            }
+            let from = samples.len() as f32 / rate;
+            for row in l.raw_csv.lines().filter(|r| !r.trim().is_empty() && !r.starts_with("sound,")) {
+                let mut cells = row.split(',').map(str::trim);
+                let (Some(name), Some(a), Some(b)) = (cells.next(), cells.next().and_then(|x| x.parse::<f32>().ok()), cells.next().and_then(|x| x.parse::<f32>().ok())) else { continue };
+                csv.push_str(&format!("{name},{:.3},{:.3}\n", from + a, from + b));
+            }
+            samples.extend_from_slice(&l.heard[0].samples);
+        }
+        let rms = compute_rms_envelope(&samples, rate, 0.01);
+        Self { name: String::new(), how: Delivery::Said, raw_csv: csv, rms, heard: vec![BandStem { rate, samples }].into() }
+    }
+
     fn by(&self, person: u64) -> Utterance<Heard> {
         let line = SpokenLine::read(&self.raw_csv, self.how, person)
             .expect("validated CSV sidecar")
@@ -285,6 +370,41 @@ pub(super) mod tests {
         assert!(u.line.amplitude_at(0.5) > 0.5, "RMS envelope must be populated from decoded audio");
         assert!(l.named("mute", 1).is_none());
         assert!(Lines::read(&dir.join("nowhere")).is_empty() && Lines::default().nth(0, 1).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Two voices with three sentences, a deep one and a high one.
+    pub fn cast_folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("fp-cast-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("voices.json"), r#"[{"slug":"npc-01","f0_hz":101.0},{"slug":"npc-02","f0_hz":214.5},{"slug":"../else","f0_hz":90}]"#).unwrap();
+        std::fs::write(dir.join("lines.json"), r#"["Good morning.","Get out!","I need my bed."]"#).unwrap();
+        for (v, hz) in [("npc-01", 0.013), ("npc-02", 0.028)] {
+            std::fs::create_dir_all(dir.join(v)).unwrap();
+            for n in 0..3 {
+                let tone: Vec<[f32; 2]> = (0..24_000 + 4_800 * n).map(|i| [0.3 * (i as f32 * hz).sin(); 2]).collect();
+                std::fs::write(dir.join(v).join(format!("{n:02}.wav")), foreplay_audio::encode_pcm_wav_i16(&tone, 48_000)).unwrap();
+                std::fs::write(dir.join(v).join(format!("{n:02}.csv")), "sound,start_s,end_s\nsil,0,0.05\ng,0.05,0.1\naa,0.1,0.4\nsil,0.4,0.5\n").unwrap();
+            }
+        }
+        dir
+    }
+
+    #[test]
+    fn everybody_has_a_voice_of_their_own_and_says_sentences_in_a_row() {
+        let dir = cast_folder("own");
+        let mut c = VoiceCast::read(&dir).unwrap();
+        assert_eq!(c.voices.len(), 2, "no folder outside of this one");
+        assert_eq!((c.suits(110.0, &[]), c.suits(200.0, &[]), c.suits(200.0, &[1]), c.suits(200.0, &[0, 1])), (0, 1, 0, 1));
+        let secs = |u: &Utterance<Heard>| u.sound[0].samples.len() as f32 / u.sound[0].rate;
+        let one = c.speaks(0, "Get out!", 1).unwrap();
+        let two = c.speaks(0, "Good morning. I need my bed.", 1).unwrap();
+        assert!((secs(&one) - 0.6).abs() < 0.01 && (secs(&two) - (0.5 + BREATH + 0.7)).abs() < 0.01, "{} {}", secs(&one), secs(&two));
+        // The mouth opens in both sentences, and shuts in between.
+        assert!(two.line.amplitude_at(0.25) > 0.5 && two.line.amplitude_at(0.9) > 0.5 && two.line.amplitude_at(0.57) < 0.1);
+        assert_ne!(c.speaks(1, "Get out!", 1).unwrap().sound[0].samples, one.sound[0].samples);
+        assert!(c.speaks(0, "You held up Dot's Diner. Get out!", 1).is_none(), "a name nobody has recorded");
+        assert!(VoiceCast::read(&folder("own")).is_none() && Lines::read(&dir).is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
