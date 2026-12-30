@@ -266,7 +266,6 @@ fn render_leaf_bake_coverage(
             stor_e(1, vf),
             stor_e(2, v),
             stor_e(3, v),
-            stor_e(4, v),
             tex_e(5, vf, f_flt, wgpu::TextureViewDimension::D2),
             tex_e(6, vf, f_flt, wgpu::TextureViewDimension::D2),
             tex_e(7, f, f_flt, wgpu::TextureViewDimension::D2Array),
@@ -324,7 +323,6 @@ fn render_leaf_bake_coverage(
             wgpu::BindGroupEntry { binding: 1, resource: tree_buf.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 2, resource: leaf_buf.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 3, resource: dummy_s.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: dummy_s.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&v2) },
             wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&v2) },
             wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&v2a) },
@@ -435,7 +433,16 @@ fn render_leaf_bake_coverage(
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let leaf_n = (m.leaves.len() as f32 * 0.3).ceil() as u32;
+    let mut leaf_quad_idx: Vec<u32> = Vec::with_capacity(m.leaves.len() * 6);
+    for i in 0..m.leaves.len() as u32 {
+        let base = 4 * i;
+        leaf_quad_idx.extend_from_slice(&[base, base + 1, base + 2, base + 1, base + 3, base + 2]);
+    }
+    let leaf_quad_idx_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("leaf quad idx"),
+        contents: bytemuck::cast_slice(&leaf_quad_idx),
+        usage: wgpu::BufferUsages::INDEX,
+    });
     let mut enc = device.create_command_encoder(&Default::default());
     {
         let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -475,7 +482,8 @@ fn render_leaf_bake_coverage(
         rp.set_bind_group(1, &bg1, &[]);
         rp.set_bind_group(2, &bg2, &[]);
         rp.set_bind_group(3, &bg3, &[]);
-        rp.draw(0..leaf_n * 6, 0..1);
+        rp.set_index_buffer(leaf_quad_idx_buf.slice(..), wgpu::IndexFormat::Uint32);
+        rp.draw_indexed(0..(m.leaves.len() as u32 * 6), 0, 0..1);
     }
     enc.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {

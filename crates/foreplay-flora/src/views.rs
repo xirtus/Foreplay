@@ -42,13 +42,14 @@ impl Spot {
     }
 }
 
-pub const NAMES: [&str; 14] = [
+pub const NAMES: [&str; 15] = [
     "floor",
     "undergrowth",
     "rocks",
     "glade",
     "canopy",
     "vista",
+    "zenith",
     "oak",
     "birch",
     "maple",
@@ -250,6 +251,14 @@ pub fn spot(f: &Forest, name: &str) -> Option<Spot> {
                 pos: p,
                 yaw: 0.7,
                 pitch: -0.25,
+            }
+        }
+        "zenith" => {
+            let p = clear_eye(f, dense_spot(f, 0.95)) + Vec3::new(0.0, 1.6, 0.0);
+            Spot {
+                pos: p,
+                yaw: 0.4,
+                pitch: 1.28,
             }
         }
         "vista" => {

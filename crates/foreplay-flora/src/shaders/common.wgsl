@@ -27,7 +27,7 @@ struct Frame {
     gusts: vec4<f32>,        // xy = how far the air has moved (m), z = gustiness 0..1
     haze: vec4<f32>,         // under the trees: per metre at the ground, that height, 1/m thinning, reach (m)
     causal_a: vec4<f32>,     // precomputed: leaf_retention, chlorophyll_browning, porosity_darken, char_blackening
-    causal_b: vec4<f32>,     // precomputed: wet_sheen, snow_bend, ember_glow, 0.0
+    causal_b: vec4<f32>,     // precomputed: wet_sheen, snow_bend, ember_glow, evergreen_browning
 };
 
 struct Arch {
@@ -169,6 +169,50 @@ fn tree_rot(yaw: f32, p: vec3<f32>) -> vec3<f32> {
     let c = cos(yaw);
     let s = sin(yaw);
     return vec3<f32>(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+}
+
+fn tree_state(t: Tree) -> u32 {
+    return t.state & 3u;
+}
+
+fn tree_crowd(t: Tree) -> vec4<f32> {
+    return vec4<f32>(
+        f32((t.state >> 2u) & 63u),
+        f32((t.state >> 8u) & 63u),
+        f32((t.state >> 14u) & 63u),
+        f32((t.state >> 20u) & 63u),
+    ) * (1.0 / 63.0);
+}
+
+fn tree_shy_lean(t: Tree) -> f32 {
+    return f32((t.state >> 26u) & 63u) * (1.0 / 63.0);
+}
+
+// Apply stand-level crown shyness radial pull-back and phototropic clearing lean in tree-local space.
+fn apply_crown_shyness(t: Tree, a: Arch, local: vec3<f32>) -> vec3<f32> {
+    if (tree_state(t) != 1u || frame.mode.x == 2u) {
+        return local;
+    }
+    let cr = tree_crowd(t);
+    if (cr.x + cr.y + cr.z + cr.w <= 0.001) {
+        return local;
+    }
+    let h01 = clamp(local.y / max(a.height, 0.1), 0.0, 1.0);
+    let open_xz = vec2<f32>(cr.y - cr.x, cr.w - cr.z);
+    var p = local;
+    // Gentle phototropic lean toward open sky / clearing.
+    p.x += open_xz.x * (0.055 * a.height * h01 * h01);
+    p.z += open_xz.y * (0.055 * a.height * h01 * h01);
+    // Radial crown-shyness compression on upper outer canopy facing crowded neighbors.
+    let qx = select(cr.y, cr.x, local.x >= 0.0);
+    let qz = select(cr.w, cr.z, local.z >= 0.0);
+    let ax = abs(local.x) / (abs(local.x) + abs(local.z) + 1e-4);
+    let q_press = mix(qz, qx, ax);
+    let r_frac = length(local.xz) / max(a.radius * 0.6, 0.5);
+    let shrink = 1.0 - 0.26 * q_press * smoothstep(0.32, 0.78, h01) * smoothstep(0.35, 0.95, r_frac);
+    p.x *= shrink;
+    p.z *= shrink;
+    return p;
 }
 
 // Rotate a point (relative to the base) as the tree topples.

@@ -11,18 +11,20 @@
 @group(0) @binding(6) var<storage, read_write> vis_wind: array<vec4<f32>>;
 @group(0) @binding(7) var<uniform> flora_dyn: FloraDynamicState;
 
-const NB: u32 = 5u;
+const NB: u32 = 8u;
 const FERN: u32 = 9u;           // species::FIRST_UNDERSTORY
 const HAZEL: u32 = 10u;
 // species below this are broadleaf trees
 const BROADLEAVES: u32 = 4u;
-const CAP1: f32 = 0.3;
-const CAP2: f32 = 0.09;
-const CAP3: f32 = 0.03;
+const CAP1: f32 = 0.50;
+const CAP2: f32 = 0.25;
+const CAP3: f32 = 0.12;
+const CAP4: f32 = 0.055;
+const CAP5: f32 = 0.025;
 
 // Compute once per visible standing tree: (horiz_x, horiz_z, droop_y, gust) at h01 = 1.0.
 fn compute_tree_wind(t: Tree, a: Arch) -> vec4<f32> {
-    if (t.state != 1u) {
+    if (tree_state(t) != 1u) {
         return vec4<f32>(0.0);
     }
     let gust = tree_gust(vec2<f32>(t.px, t.pz));
@@ -67,7 +69,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let t = trees[i];
-    if (t.state == 0u) {
+    if (tree_state(t) == 0u) {
         return;
     }
     let a = archs[t.arch];
@@ -107,17 +109,17 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let b0 = t.arch * NB;
-    let is_log = t.state == 2u;
-    // Cascade 1: impostor-only for standing trees, level 3 for fallen logs.
+    let is_log = tree_state(t) == 2u;
+    // Cascade 1: impostor-only for standing trees, level 5 for fallen logs.
     if (is_sh1) {
         if (!is_log) {
-            push(b0 + 4u, i, 0.0, CAP3, vec4<f32>(0.0));
+            push(b0 + 7u, i, 0.0, CAP5, vec4<f32>(0.0));
             return;
         }
         if (m < frame.lod.w * 4.0) {
             return;
         }
-        push(b0 + 3u, i, 1.0, CAP3, vec4<f32>(0.0));
+        push(b0 + 5u, i, 1.0, CAP5, vec4<f32>(0.0));
         return;
     }
     // leaves per square pixel of the plant's projected height, at least a handful
@@ -129,25 +131,25 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     let imp_hi = frame.lod.z * small;
     var mesh_fade = 1.0;
     if (is_shadow) {
-        // Cascade 0: no double crossfade; switch cleanly to impostor below imp_lo * 1.15.
+        // Cascade 0: no double crossfade; switch cleanly to imp_far below imp_lo * 1.15.
         if (!is_log && m < imp_lo * 1.15) {
-            push(b0 + 4u, i, 0.0, frac, vec4<f32>(0.0));
+            push(b0 + 7u, i, 0.0, frac, vec4<f32>(0.0));
             return;
         }
+    } else if (!is_log && m <= imp_lo) {
+        push(b0 + 7u, i, 0.0, frac, vec4<f32>(0.0));
+        return;
     } else if (!is_log && m < imp_hi) {
         let f = clamp((m - imp_lo) / (imp_hi - imp_lo), 0.0, 1.0);
-        push(b0 + 4u, i, f, frac, vec4<f32>(0.0));
-        if (f <= 0.0) {
-            return;
-        }
+        push(b0 + 6u, i, f, frac, vec4<f32>(0.0));
         mesh_fade = f;
     }
     if (is_log && m < frame.lod.w * 4.0) {
         return;
     }
     if (is_shadow) {
-        // Cascade 0 caps shadow mesh detail to level >= 1 (max 30% scaled leaves, bark_n[1]).
-        frac = min(frac, CAP1);
+        // Cascade 0 caps shadow mesh detail to level >= 2 (max CAP2 scaled leaves, bark_n[2]).
+        frac = min(frac, CAP2);
     } else {
         // a shrub or young tree close by keeps its thin stems and many leaves near their own size
         let close = smoothstep(50.0, 220.0, m);
@@ -157,17 +159,21 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
             frac = max(frac, 0.4 * close);
         }
     }
-    var level = 3u;
+    var level = 5u;
     if (frac > CAP1) {
         level = 0u;
     } else if (frac > CAP2) {
         level = 1u;
     } else if (frac > CAP3) {
         level = 2u;
+    } else if (frac > CAP4) {
+        level = 3u;
+    } else if (frac > CAP5) {
+        level = 4u;
     }
-    // Guarantee every impostor cross-fading tree uses the dither-capable bark pipeline (level >= 2).
+    // Guarantee every impostor cross-fading tree uses the dither-capable pipeline (level >= 3).
     if (!is_shadow && mesh_fade < 0.999) {
-        level = max(level, 2u);
+        level = max(level, 3u);
     }
     let wind = compute_tree_wind(t, a);
     push(b0 + level, i, mesh_fade, frac, wind);

@@ -11,7 +11,6 @@
 @group(1) @binding(1) var<storage, read> trees: array<Tree>;
 @group(1) @binding(2) var<storage, read> leaves: array<Leaf>;
 @group(1) @binding(3) var<storage, read> bark: array<BarkV>;
-@group(1) @binding(4) var<storage, read> bark_idx: array<u32>;
 @group(1) @binding(5) var height_tex: texture_2d<f32>;
 @group(1) @binding(6) var canopy_tex: texture_2d<f32>;
 @group(1) @binding(7) var imp_leaf_a: texture_2d_array<f32>;
@@ -319,7 +318,7 @@ fn tree_world(t: Tree, a: Arch, local: vec3<f32>) -> vec3<f32> {
     if (t.fall > 0.0) {
         p = fall_rot(t.fall, t.fall_dir, p);
         // a log lies on the ground, then sinks as it rots
-        if (t.state == 2u) {
+        if (tree_state(t) == 2u) {
             p.y += a.trunk_r * t.scale * (0.9 - t.decay * 1.4) - 0.3 * t.scale;
         }
     }
@@ -352,8 +351,8 @@ fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let a = archs[t.arch];
     let ff = unpack2x16unorm(v.y);
     let frac = max(ff.y, 0.0005);
-    let li = vi / 6u;
-    let corner = vi % 6u;
+    let li = vi / 4u;
+    let corner = vi % 4u;
     o.clip = degenerate();
     o.species = a.species;
     if (li >= a.leaf_count) {
@@ -376,7 +375,7 @@ fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let ax = oct_decode(l.axis);
     let side = normalize(cross(n0, ax));
     let aspect = f32((l.wind >> 16u) & 0xFFu) / 127.0;
-    var cu = array<vec2<f32>, 6>(vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
+    var cu = array<vec2<f32>, 4>(vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, 1.0));
     let c = cu[corner];
     let size = l.size * comp;
     let flex = f32(l.wind & 0xFFu) / 255.0;
@@ -389,7 +388,7 @@ fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     }
     // blade flutter reuses compute-hoisted per-tree gust (skipped in shadow & bake passes)
     var flut = 0.0;
-    if (frame.mode.x == 0u && t.state == 1u) {
+    if (frame.mode.x == 0u && tree_state(t) == 1u) {
         let stiff_damp = clamp(1.15 - flora_dyn.lean_stiffness * 0.75, 0.20, 1.0);
         flut = sin(tm * (7.0 + phase * 6.0) + phase * 40.0) * frame.wind.z * vw.w * 0.035 * flex * stiff_damp;
     }
@@ -398,8 +397,9 @@ fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     // the tip droops a little (curved blade): the quad's far edge bends down
     local -= n0 * (c.y * c.y * curl * size * 0.18);
     let h01 = l.py / max(a.height, 0.1);
+    local = apply_crown_shyness(t, a, local);
     var wp = tree_world(t, a, local);
-    if (frame.mode.x != 2u && t.state != 2u) {
+    if (frame.mode.x != 2u && tree_state(t) != 2u) {
         let bend = h01 * h01;
         var wind_off = vec3<f32>(vw.x, vw.z, vw.y) * bend;
         if (frame.mode.x == 0u) {
@@ -429,6 +429,120 @@ fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     return o;
 }
 
+fn leaf_blade_uv(shape: u32, corner: u32) -> vec2<f32> {
+    var w0 = 0.96; var v0 = 0.26;
+    var w1 = 0.98; var v1 = 0.55;
+    var w2 = 0.70; var v2 = 0.82;
+    switch shape {
+        case 0u: { // Oval (Beech)
+            w0 = 0.72; v0 = 0.26; w1 = 0.95; v1 = 0.52; w2 = 0.66; v2 = 0.78;
+        }
+        case 1u: { // OakLobed
+            w0 = 0.76; v0 = 0.28; w1 = 0.48; v1 = 0.50; w2 = 0.86; v2 = 0.74;
+        }
+        case 2u: { // Palmate (Maple)
+            w0 = 0.92; v0 = 0.34; w1 = 0.40; v1 = 0.52; w2 = 0.88; v2 = 0.78;
+        }
+        case 3u: { // Birch
+            w0 = 0.88; v0 = 0.22; w1 = 0.78; v1 = 0.48; w2 = 0.44; v2 = 0.76;
+        }
+        default: {} // Hazel (7u)
+    }
+    var pts = array<vec2<f32>, 9>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(0.0, 0.48),
+        vec2<f32>(0.0, 1.0),
+        vec2<f32>(-w0, v0),
+        vec2<f32>(-w1, v1),
+        vec2<f32>(-w2, v2),
+        vec2<f32>(w0, v0),
+        vec2<f32>(w1, v1),
+        vec2<f32>(w2, v2),
+    );
+    return pts[corner];
+}
+
+@vertex
+fn vs_leaf_opaque(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> LeafVary {
+    var o: LeafVary;
+    let v = vis[draw.base + ii];
+    let t = trees[v.x];
+    let a = archs[t.arch];
+    let ff = unpack2x16unorm(v.y);
+    let frac = max(ff.y, 0.0005);
+    let li = vi / 9u;
+    let corner = vi % 9u;
+    o.clip = degenerate();
+    o.species = a.species;
+    if (li >= a.leaf_count) {
+        return o;
+    }
+    let l = leaves[a.leaf_start + li];
+    let rank = f32(l.rank_ao & 0xFFFFu) / 65535.0;
+    var keep = t.leaf_mul;
+    if (frame.mode.x != 2u) {
+        keep *= season_leaf(a, t);
+        if (rank > frame.causal_a.x) {
+            return o;
+        }
+    }
+    if (rank > frac * keep) {
+        return o;
+    }
+    let comp = min(inverseSqrt(frac), 9.0);
+    let n0 = oct_decode(l.normal);
+    let ax = oct_decode(l.axis);
+    let side = normalize(cross(n0, ax));
+    let aspect = f32((l.wind >> 16u) & 0xFFu) / 127.0;
+    let shape = (a.flags >> 8u) & 0xFFu;
+    let c = leaf_blade_uv(shape, corner);
+    let size = l.size * comp;
+    let flex = f32(l.wind & 0xFFu) / 255.0;
+    let phase = f32((l.wind >> 8u) & 0xFFu) / 255.0;
+    let curl = f32((l.wind >> 24u) & 0xFFu) / 255.0;
+    let tm = frame.cam_pos.w;
+    var vw = vec4<f32>(0.0);
+    if (frame.mode.x != 2u) {
+        vw = vis_wind[draw.base + ii];
+    }
+    var flut = 0.0;
+    if (frame.mode.x == 0u && tree_state(t) == 1u) {
+        let stiff_damp = clamp(1.15 - flora_dyn.lean_stiffness * 0.75, 0.20, 1.0);
+        flut = sin(tm * (7.0 + phase * 6.0) + phase * 40.0) * frame.wind.z * vw.w * 0.035 * flex * stiff_damp;
+    }
+    let s2 = normalize(side + n0 * flut);
+    var local = vec3<f32>(l.px, l.py, l.pz) + ax * (c.y * size) + s2 * (c.x * size * aspect * 0.5);
+    // true 3D geometric V-fold + droop
+    local += n0 * (abs(c.x) * 0.12 * size - c.y * c.y * curl * size * 0.18);
+    let h01 = l.py / max(a.height, 0.1);
+    local = apply_crown_shyness(t, a, local);
+    var wp = tree_world(t, a, local);
+    if (frame.mode.x != 2u && tree_state(t) != 2u) {
+        let bend = h01 * h01;
+        var wind_off = vec3<f32>(vw.x, vw.z, vw.y) * bend;
+        if (frame.mode.x == 0u) {
+            let twig = sin(tm * 2.1 + phase * 6.283 + t.hue) * frame.wind.z * vw.w * 0.015 * flex * h01;
+            wind_off += vec3<f32>(frame.wind.x, 0.35, frame.wind.y) * twig;
+        }
+        wp += wind_off;
+    }
+    o.clip = frame.view_proj * vec4<f32>(wp, 1.0);
+    o.uv = c;
+    let nw = tree_normal(t, normalize(n0 + s2 * c.x * 0.30));
+    o.normal = nw;
+    o.side = tree_normal(t, s2);
+    o.wp = wp;
+    let ao = f32((l.rank_ao >> 16u) & 0xFFu) / 255.0;
+    let tint = f32((l.rank_ao >> 24u) & 0xFFu) / 255.0;
+    if (frame.mode.x == 2u) {
+        o.col_ao = vec4<f32>(tint, 0.0, f32(a.flags & 1u), ao);
+    } else {
+        o.col_ao = vec4<f32>(leaf_colour(a, t, tint), ao);
+    }
+    o.info = vec4<f32>(f32(shape | ((a.flags & 1u) << 8u)), ff.x, aspect, rank);
+    return o;
+}
+
 fn leaf_alpha(in: LeafVary, uv_fw: f32) -> f32 {
     let d = leaf_sdf(u32(in.info.x) & 0xFFu, vec2<f32>(in.uv.x, in.uv.y), in.info.z);
     let w = max(uv_fw, 1e-4);
@@ -442,31 +556,8 @@ fn dither_out(pos: vec4<f32>, fade: f32) -> bool {
     return hash21(floor(pos.xy)) > fade;
 }
 
-@fragment
-fn fs_leaf(in: LeafVary, @builtin(front_facing) ff: bool) -> MainOut {
+fn shade_leaf_surface(in: LeafVary, ff: bool, uv_fw: f32, alpha: f32) -> MainOut {
     var o: MainOut;
-    // Keep derivatives in uniform control flow before OMM early-reject branches.
-    let uv_fw = max(length(fwidth(in.uv)), 1e-4);
-    let omm_lu = card_grid_lookup(in.uv);
-    let omm_state = omm4_quad_decision(leaf_omms[in.species].cells[omm_lu.cell_idx], omm_lu.local_uv);
-    if (omm_state == 0u) {
-        discard;
-    }
-    var alpha = 1.0;
-    if (omm_state == 2u) {
-        alpha = leaf_alpha(in, uv_fw);
-    }
-    if (frame.mode.y == 0u) {
-        if (alpha < 0.5) {
-            discard;
-        }
-        alpha = 1.0;
-    } else if (alpha < 0.01) {
-        discard;
-    }
-    if (dither_out(in.clip, in.info.y)) {
-        discard;
-    }
     let raw_shape = u32(in.info.x);
     let shape = raw_shape & 0xFFu;
     let is_evergreen = (raw_shape & 0x100u) != 0u;
@@ -539,6 +630,48 @@ fn fs_leaf(in: LeafVary, @builtin(front_facing) ff: bool) -> MainOut {
 }
 
 @fragment
+fn fs_leaf(in: LeafVary, @builtin(front_facing) ff: bool) -> MainOut {
+    // Keep derivatives in uniform control flow before OMM early-reject branches.
+    let uv_fw = max(length(fwidth(in.uv)), 1e-4);
+    let omm_lu = card_grid_lookup(in.uv);
+    let omm_state = omm4_quad_decision(leaf_omms[in.species].cells[omm_lu.cell_idx], omm_lu.local_uv);
+    if (omm_state == 0u) {
+        discard;
+    }
+    var alpha = 1.0;
+    if (omm_state == 2u) {
+        alpha = leaf_alpha(in, uv_fw);
+    }
+    if (frame.mode.y == 0u) {
+        if (alpha < 0.5) {
+            discard;
+        }
+        alpha = 1.0;
+    } else if (alpha < 0.01) {
+        discard;
+    }
+    if (dither_out(in.clip, in.info.y)) {
+        discard;
+    }
+    return shade_leaf_surface(in, ff, uv_fw, alpha);
+}
+
+@fragment
+fn fs_leaf_opaque(in: LeafVary, @builtin(front_facing) ff: bool) -> MainOut {
+    let uv_fw = max(length(fwidth(in.uv)), 1e-4);
+    return shade_leaf_surface(in, ff, uv_fw, 1.0);
+}
+
+@fragment
+fn fs_leaf_opaque_fade(in: LeafVary, @builtin(front_facing) ff: bool) -> MainOut {
+    let uv_fw = max(length(fwidth(in.uv)), 1e-4);
+    if (dither_out(in.clip, in.info.y)) {
+        discard;
+    }
+    return shade_leaf_surface(in, ff, uv_fw, 1.0);
+}
+
+@fragment
 fn fs_leaf_shadow(in: LeafVary) {
     let omm_lu = card_grid_lookup(in.uv);
     let omm_state = omm4_quad_decision(leaf_omms[in.species].cells[omm_lu.cell_idx], omm_lu.local_uv);
@@ -600,12 +733,12 @@ fn vs_bark(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let a = archs[t.arch];
     let ff = unpack2x16unorm(v.y);
     let b = bark[vi];
-    let local = vec3<f32>(b.px, b.py, b.pz);
+    let local = apply_crown_shyness(t, a, vec3<f32>(b.px, b.py, b.pz));
     let n0 = oct_decode(b.normal);
     let flex = f32((b.wind >> 8u) & 0xFFu) / 255.0;
     let phase = f32((b.wind >> 16u) & 0xFFu) / 255.0;
     var wp = tree_world(t, a, local);
-    if (frame.mode.x != 2u && t.state == 1u) {
+    if (frame.mode.x != 2u && tree_state(t) == 1u) {
         let vw = vis_wind[draw.base + ii];
         let h01 = b.py / max(a.height, 0.1);
         let bend = h01 * h01;
@@ -623,7 +756,7 @@ fn vs_bark(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     o.wp = wp;
     let ao = f32(b.wind & 0xFFu) / 255.0;
     o.col_ao = vec4<f32>(a.col_bark.rgb * (0.85 + 0.3 * t.hue), ao);
-    o.info = vec4<f32>(f32((a.flags >> 16u) & 0xFFu), ff.x, t.decay, f32(t.state));
+    o.info = vec4<f32>(f32((a.flags >> 16u) & 0xFFu), ff.x, t.decay, f32(tree_state(t)));
     o.h_local = b.py;
     return o;
 }
@@ -856,6 +989,8 @@ struct ImpVary {
     @location(5) @interpolate(flat) basis_u: vec3<f32>,
     @location(6) @interpolate(flat) basis_d: vec3<f32>,
     @location(7) @interpolate(flat) rad: f32,
+    @location(8) @interpolate(flat) cell2: vec2<f32>,
+    @location(9) @interpolate(flat) blend_w: f32,
 };
 
 @vertex
@@ -876,9 +1011,21 @@ fn vs_imp(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> I
     ld.y = max(ld.y, 0.0);
     ld = normalize(ld);
     let e = hemi_oct_encode(ld);
-    let g = clamp(round((e * 0.5 + 0.5) * (IMP_GRID - 1.0)), vec2<f32>(0.0), vec2<f32>(IMP_GRID - 1.0));
-    let strip_idx = vi / 6u;
-    let corner = vi % 6u;
+    let gf = clamp((e * 0.5 + 0.5) * (IMP_GRID - 1.0), vec2<f32>(0.0), vec2<f32>(IMP_GRID - 1.0));
+    let g = round(gf);
+    let df = gf - g;
+    var g1 = g;
+    if (abs(df.x) >= abs(df.y)) {
+        g1.x = clamp(g.x + select(-1.0, 1.0, df.x >= 0.0), 0.0, IMP_GRID - 1.0);
+    } else {
+        g1.y = clamp(g.y + select(-1.0, 1.0, df.y >= 0.0), 0.0, IMP_GRID - 1.0);
+    }
+    var blend_w = clamp(max(abs(df.x), abs(df.y)) * 0.85, 0.0, 0.45);
+    if (all(g1 == g)) {
+        blend_w = 0.0;
+    }
+    let strip_idx = vi / 4u;
+    let corner = vi % 4u;
     let cell_idx = (a.layer * 64u + u32(g.y) * 8u + u32(g.x)) * 8u + strip_idx;
     let strip_count = arrayLength(&imp_cell_strips);
     var sb = vec4<f32>(-1.0, 1.0, -1.0, 1.0);
@@ -894,8 +1041,8 @@ fn vs_imp(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> I
     }
     let fd = hemi_oct_decode(g / (IMP_GRID - 1.0) * 2.0 - 1.0);
     let bas = frame_basis(fd);
-    let lx = select(sb.x, sb.y, corner == 1u || corner == 3u || corner == 4u);
-    let ly = select(sb.z, sb.w, corner == 2u || corner == 4u || corner == 5u);
+    let lx = select(sb.x, sb.y, corner == 1u || corner == 3u);
+    let ly = select(sb.z, sb.w, corner >= 2u);
     let c = vec2<f32>(lx, ly);
     let rad = a.radius * t.scale;
     let r_w = tree_rot(t.yaw, bas[0]);
@@ -911,6 +1058,8 @@ fn vs_imp(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> I
     o.basis_u = u_w;
     o.basis_d = d_w;
     o.rad = rad;
+    o.cell2 = g1;
+    o.blend_w = blend_w;
     return o;
 }
 
@@ -922,14 +1071,13 @@ struct ImpSample {
     depth: f32,
 };
 
-fn imp_sample(in: ImpVary) -> ImpSample {
+fn imp_sample_cell(uv_in: vec2<f32>, cell: vec2<f32>, layer: i32, keep: f32) -> ImpSample {
     var s: ImpSample;
-    let uv = (in.cell + clamp(in.uv, vec2<f32>(0.01), vec2<f32>(0.99))) / IMP_GRID;
-    let layer = i32(in.info.x);
+    let uv = (cell + clamp(uv_in, vec2<f32>(0.01), vec2<f32>(0.99))) / IMP_GRID;
     let la = textureSampleLevel(imp_leaf_a, lin, uv, layer, 0.0);
     if (la.a > 0.5) {
         let a = la / la.a;
-        if (a.y <= in.info.z) {
+        if (a.y <= keep) {
             let lb = textureSampleLevel(imp_leaf_b, lin, uv, layer, 0.0);
             s.ok = true;
             s.leaf = true;
@@ -951,26 +1099,53 @@ fn imp_sample(in: ImpVary) -> ImpSample {
     return s;
 }
 
+fn imp_sample(in: ImpVary) -> ImpSample {
+    let layer = i32(in.info.x);
+    let keep = in.info.z;
+    let s0 = imp_sample_cell(in.uv, in.cell, layer, keep);
+    if (in.blend_w <= 0.08 || !s0.ok) {
+        return s0;
+    }
+    let fd0 = hemi_oct_decode(in.cell / (IMP_GRID - 1.0) * 2.0 - 1.0);
+    let b0 = frame_basis(fd0);
+    let fd1 = hemi_oct_decode(in.cell2 / (IMP_GRID - 1.0) * 2.0 - 1.0);
+    let b1 = frame_basis(fd1);
+    let c0 = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
+    let p_loc = b0[0] * c0.x + b0[1] * c0.y + b0[2] * ((0.5 - s0.depth) * 2.0);
+    let c1 = vec2<f32>(dot(p_loc, b1[0]), dot(p_loc, b1[1]));
+    if (any(abs(c1) > vec2<f32>(1.0))) {
+        return s0;
+    }
+    let uv1 = vec2<f32>(c1.x * 0.5 + 0.5, 0.5 - c1.y * 0.5);
+    let s1 = imp_sample_cell(uv1, in.cell2, layer, keep);
+    if (!s1.ok || s1.leaf != s0.leaf) {
+        return s0;
+    }
+    var out = s0;
+    out.a = mix(s0.a, s1.a, in.blend_w);
+    out.n = mix(s0.n, s1.n, in.blend_w);
+    out.depth = mix(s0.depth, s1.depth, in.blend_w);
+    return out;
+}
+
 struct ImpOut {
     @location(0) hdr: vec4<f32>,
     @location(1) aux: vec4<f32>,
     @builtin(frag_depth) depth: f32,
 };
 
-@fragment
-fn fs_imp(in: ImpVary) -> ImpOut {
-    var o: ImpOut;
-    // complement of the mesh's dither: drawn exactly where the mesh is not
-    if (hash21(floor(in.clip.xy)) < 1.0 - in.info.y) {
-        discard;
-    }
-    let s = imp_sample(in);
-    if (!s.ok) {
-        discard;
-    }
+struct ImpShaded {
+    hdr: vec4<f32>,
+    aux: vec4<f32>,
+    wp: vec3<f32>,
+};
+
+fn imp_shade(in: ImpVary, s: ImpSample) -> ImpShaded {
     let t = trees[u32(in.info.w)];
     let a = archs[t.arch];
-    let n = normalize(tree_rot(t.yaw, s.n));
+    let n_len = length(s.n);
+    let n_loc = select(vec3<f32>(0.0, 1.0, 0.0), s.n / n_len, n_len > 1e-4);
+    let n = normalize(tree_rot(t.yaw, n_loc));
     // the pixel's true position, from the baked depth
     let wp = in.wp + in.basis_d * ((0.5 - s.depth) * 2.0 * in.rad);
     var c: vec3<f32>;
@@ -986,11 +1161,43 @@ fn fs_imp(in: ImpVary) -> ImpOut {
         c = albedo * (frame.sun_col.rgb * frame.sun_dir.w * max(dot(n, frame.sun_dir.xyz), 0.0) * sh + forest_ambient(n, canopy_at(wp) * 0.6) * s.a.x);
     }
     c = apply_fog(c, wp);
-    o.hdr = vec4<f32>(c, 1.0);
-    o.aux = vec4<f32>(min(distance(wp, frame.cam_pos.xyz), 200.0), 0.0, 0.0, 1.0);
+    var out: ImpShaded;
+    out.hdr = vec4<f32>(c, 1.0);
+    out.aux = vec4<f32>(min(distance(wp, frame.cam_pos.xyz), 200.0), 0.0, 0.0, 1.0);
+    out.wp = wp;
+    return out;
+}
+
+@fragment
+fn fs_imp(in: ImpVary) -> ImpOut {
+    var o: ImpOut;
+    // complement of the mesh's dither: drawn exactly where the mesh is not
+    if (hash21(floor(in.clip.xy)) < 1.0 - in.info.y) {
+        discard;
+    }
+    let s = imp_sample(in);
+    if (!s.ok) {
+        discard;
+    }
+    let sh = imp_shade(in, s);
+    o.hdr = sh.hdr;
+    o.aux = sh.aux;
     // depth of the reconstructed surface, not the flat card
-    let pc = frame.view_proj * vec4<f32>(wp, 1.0);
+    let pc = frame.view_proj * vec4<f32>(sh.wp, 1.0);
     o.depth = clamp(pc.z / pc.w, 0.0, 1.0);
+    return o;
+}
+
+@fragment
+fn fs_imp_far(in: ImpVary) -> MainOut {
+    var o: MainOut;
+    let s = imp_sample(in);
+    if (!s.ok) {
+        discard;
+    }
+    let sh = imp_shade(in, s);
+    o.hdr = sh.hdr;
+    o.aux = sh.aux;
     return o;
 }
 
@@ -1133,16 +1340,6 @@ fn detail_vertex(vi: u32) -> TerrVary {
 @vertex
 fn vs_terrain_detail(@builtin(vertex_index) vi: u32) -> TerrVary {
     return detail_vertex(vi);
-}
-
-@vertex
-fn vs_terrain_detail_shadow(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
-    let stride = DETAIL_N + 1u;
-    let g = vec2<u32>(vi % stride, vi / stride);
-    let step = DETAIL_HALF * 2.0 / f32(DETAIL_N);
-    let p = detail_center() - DETAIL_HALF + vec2<f32>(g) * step;
-    let h = base_height(p.x, p.y) + relief(p);
-    return frame.view_proj * vec4<f32>(p.x, h, p.y, 1.0);
 }
 
 fn ripples(p: vec2<f32>, t: f32) -> vec2<f32> {
