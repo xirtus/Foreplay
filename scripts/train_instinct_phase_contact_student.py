@@ -957,6 +957,7 @@ def bvh_item_to_xy_aux(text: str, tag: str, cap: int = 900, skip_frame0: bool = 
 
     hi = jmap["Hips"]
     r_fix, hips_fx = canonicalize_hips_rest_frame(parents, offsets, jmap)
+    r_fix_t = r_fix.T if hips_fx else None
     hr_c = (world_r[:, hi] @ r_fix) if hips_fx else world_r[:, hi]
     hr_inv = np.transpose(hr_c, (0, 2, 1))
     hp = world_p[:, hi]
@@ -971,7 +972,9 @@ def bvh_item_to_xy_aux(text: str, tag: str, cap: int = 900, skip_frame0: bool = 
         if idx is None:
             Y[:, jk * 6:jk * 6 + 6] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
         else:
-            mat = (local_r[:, idx] @ r_fix) if (hips_fx and idx == hi) else local_r[:, idx]
+            # Similarity-transform local joint rotations into the canonical rest basis so
+            # mapped non-Hips joints (s5.INSTINCT_JOINTS excludes Hips) match canonical X.
+            mat = (r_fix_t @ local_r[:, idx] @ r_fix) if hips_fx else local_r[:, idx]
             Y[:, jk * 6:jk * 6 + 3] = mat[:, :, 0]
             Y[:, jk * 6 + 3:jk * 6 + 6] = mat[:, :, 1]
 
@@ -1880,6 +1883,80 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
         )
         assert fx_rot and np.allclose(np.linalg.det(r_rot), 1.0, atol=1e-5)
         assert np.allclose(r_rot[:, 1], np.array([1.0, 0.0, 0.0], dtype=np.float32), atol=1e-5)
+        # Equivalent upright vs rotated-rest (+X up) rigs must produce identical canonical X and Y
+        # (including 90-degree X-axis bend on a mapped non-Hips joint like Spine1).
+        bvh_upright = (
+            "HIERARCHY\n"
+            "ROOT Hips\n{\n  OFFSET 0 0 0\n  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation\n"
+            "  JOINT Spine1\n  {\n    OFFSET 0 0.2 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "    JOINT Head\n    {\n      OFFSET 0 0.4 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      End Site\n      {\n        OFFSET 0 0.1 0\n      }\n    }\n"
+            "    JOINT LeftArm\n    {\n      OFFSET 0.2 0.3 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT LeftHand\n      {\n        OFFSET 0.3 0 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0.05 0 0\n        }\n      }\n    }\n"
+            "    JOINT RightArm\n    {\n      OFFSET -0.2 0.3 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT RightHand\n      {\n        OFFSET -0.3 0 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET -0.05 0 0\n        }\n      }\n    }\n"
+            "  }\n"
+            "  JOINT LeftLeg\n  {\n    OFFSET 0.1 0 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "    JOINT LeftShin\n    {\n      OFFSET 0 -0.45 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT LeftFoot\n      {\n        OFFSET 0 -0.45 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0 0 0.1\n        }\n"
+            "      }\n"
+            "    }\n"
+            "  }\n"
+            "  JOINT RightLeg\n  {\n    OFFSET -0.1 0 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "    JOINT RightShin\n    {\n      OFFSET 0 -0.45 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT RightFoot\n      {\n        OFFSET 0 -0.45 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0 0 0.1\n        }\n"
+            "      }\n"
+            "    }\n"
+            "  }\n}\n"
+            "MOTION\nFrames: 2\nFrame Time: 0.033333\n"
+            "0 1 0 0 0 0  0 90 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0\n"
+            "0 1 0 0 0 0  0 90 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0\n"
+        )
+        # Same physical skeleton with rest basis rotated by r_rot (columns: x=[0,1,0], y=[1,0,0], z=[0,0,-1]):
+        # Hips Euler (Z=-90, X=0, Y=180) equals r_rot.T (= r_rot), putting Head at world +Y and
+        # making Spine1 raw Y-rotation (0, 0, 90) identical to canonical X-rotation (0, 90, 0).
+        bvh_rot = (
+            "HIERARCHY\n"
+            "ROOT Hips\n{\n  OFFSET 0 0 0\n  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation\n"
+            "  JOINT Spine1\n  {\n    OFFSET 0.2 0 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "    JOINT Head\n    {\n      OFFSET 0.4 0 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      End Site\n      {\n        OFFSET 0.1 0 0\n      }\n    }\n"
+            "    JOINT LeftArm\n    {\n      OFFSET 0.3 0.2 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT LeftHand\n      {\n        OFFSET 0 0.3 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0 0.05 0\n        }\n      }\n    }\n"
+            "    JOINT RightArm\n    {\n      OFFSET 0.3 -0.2 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT RightHand\n      {\n        OFFSET 0 -0.3 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0 -0.05 0\n        }\n      }\n    }\n"
+            "  }\n"
+            "  JOINT LeftLeg\n  {\n    OFFSET 0 0.1 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "    JOINT LeftShin\n    {\n      OFFSET -0.45 0 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT LeftFoot\n      {\n        OFFSET -0.45 0 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0 0 -0.1\n        }\n"
+            "      }\n"
+            "    }\n"
+            "  }\n"
+            "  JOINT RightLeg\n  {\n    OFFSET 0 -0.1 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "    JOINT RightShin\n    {\n      OFFSET -0.45 0 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT RightFoot\n      {\n        OFFSET -0.45 0 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0 0 -0.1\n        }\n"
+            "      }\n"
+            "    }\n"
+            "  }\n}\n"
+            "MOTION\nFrames: 2\nFrame Time: 0.033333\n"
+            "0 1 0 -90 0 180  0 0 90  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0\n"
+            "0 1 0 -90 0 180  0 0 90  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0\n"
+        )
+        res_up = bvh_item_to_xy_aux(bvh_upright, "CMU", cap=10)
+        res_rt = bvh_item_to_xy_aux(bvh_rot, "ACCAD_M1", cap=10)
+        assert res_up is not None and res_rt is not None
+        x_up, y_up, _, _ = res_up
+        x_rt, y_rt, _, _ = res_rt
+        assert np.allclose(x_up, x_rt, atol=1e-4), f"canonical X mismatch: {np.max(np.abs(x_up - x_rt))}"
+        assert np.allclose(y_up, y_rt, atol=1e-4), f"canonical Y mismatch: {np.max(np.abs(y_up - y_rt))}"
 
         nrng = np.random.default_rng(SEED)
         recs = []
