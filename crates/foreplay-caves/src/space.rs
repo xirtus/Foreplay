@@ -126,29 +126,47 @@ impl<'s> Space<'s> {
         let s = ((hi - lo) / BRICK).ceil();
         let n = [s.x, s.y, s.z].map(|v| v as usize + 1);
         let half = BRICK * 0.5;
-        let near = (0..n[0] * n[1] * n[2])
-            .map(|i| {
-                let c = [i % n[0], i / n[0] % n[1], i / (n[0] * n[1])].map(|c| c as f32);
-                let c = lo + Vec3::from(c) * BRICK + Vec3::splat(half);
-                let d: Vec<f32> = legs
-                    .iter()
-                    .map(|l| {
-                        let ab = l.b.at - l.a.at;
-                        let t = ((c - l.a.at).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
-                        let size = l.a.half_width.max(l.b.half_width) * 1.5;
-                        c.distance(l.a.at + ab * t) - size
-                    })
-                    .collect();
-                let best = d.iter().copied().fold(f32::INFINITY, f32::min);
-                let reach = legs
-                    .iter()
-                    .map(|l| l.a.height.max(l.b.height))
-                    .fold(0.0, f32::max);
-                (0..legs.len() as u16)
-                    .filter(|k| d[*k as usize] < best.max(0.0) + reach + BRICK * 2.0)
-                    .collect()
+        let reach = legs
+            .iter()
+            .map(|l| l.a.height.max(l.b.height))
+            .fold(0.0f32, f32::max);
+        let leg_info: Vec<(Vec3, Vec3, f32, f32)> = legs
+            .iter()
+            .map(|l| {
+                let ab = l.b.at - l.a.at;
+                let inv_len2 = 1.0 / ab.length_squared();
+                let size = l.a.half_width.max(l.b.half_width) * 1.5;
+                (l.a.at, ab, inv_len2, size)
             })
             .collect();
+        let mut near: Vec<Vec<u16>> = vec![Vec::new(); n[0] * n[1] * n[2]];
+        let nx = n[0];
+        let ny = n[1];
+        layers(&mut near, nx * ny, |iz, slice| {
+            let mut dists = vec![0.0f32; leg_info.len()];
+            let cz = lo.z + iz as f32 * BRICK + half;
+            for iy in 0..ny {
+                let cy = lo.y + iy as f32 * BRICK + half;
+                let row = iy * nx;
+                for ix in 0..nx {
+                    let c = Vec3::new(lo.x + ix as f32 * BRICK + half, cy, cz);
+                    let mut best = f32::INFINITY;
+                    for (k, &(a, ab, inv_len2, size)) in leg_info.iter().enumerate() {
+                        let t = ((c - a).dot(ab) * inv_len2).clamp(0.0, 1.0);
+                        let d = c.distance(a + ab * t) - size;
+                        dists[k] = d;
+                        best = best.min(d);
+                    }
+                    let limit = best.max(0.0) + reach + BRICK * 2.0;
+                    let bucket = &mut slice[row + ix];
+                    for (k, &d) in dists.iter().enumerate() {
+                        if d < limit {
+                            bucket.push(k as u16);
+                        }
+                    }
+                }
+            }
+        });
         let wide = ((hi.x - lo.x) / SPAN) as usize + 3;
         let deep = ((hi.z - lo.z) / SPAN) as usize + 3;
         let mut s = Self {
