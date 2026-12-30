@@ -585,8 +585,10 @@ impl CrowdPortraitCameraUniformsGpu {
     }
 }
 
-/// Optional resident resources for the opt-in 2-target `Rgba16Float` HDR + Portrait Guide MRT pass.
+/// Optional resident resources for the opt-in 3-target HDR (`Rgba16Float`), Portrait Guide
+/// (`Rgba16Float`), and unlit base albedo (`Rgba8Unorm`) MRT pass.
 /// Allocated ONLY when [`CrowdRendererConfig::enable_hdr_portrait_mrt`] is `true`.
+/// Total attachment footprint: `8 + 8 + 4 = 20 <= 32` B/sample (WebGPU baseline limit).
 #[derive(Debug)]
 struct CrowdHdrPortraitMrt {
     portrait_cam_buf: wgpu::Buffer,
@@ -600,9 +602,27 @@ struct CrowdHdrPortraitMrt {
     hdr_color_view: wgpu::TextureView,
     portrait_guide_tex: wgpu::Texture,
     portrait_guide_view: wgpu::TextureView,
+    portrait_albedo_tex: wgpu::Texture,
+    portrait_albedo_view: wgpu::TextureView,
     hdr_readback_staging_buf: wgpu::Buffer,
     guide_readback_staging_buf: wgpu::Buffer,
+    albedo_readback_staging_buf: wgpu::Buffer,
     readback_padded_bpr_f16: u32,
+    readback_padded_bpr_rgba8: u32,
+}
+
+struct HdrMrtTargets {
+    hdr_color_tex: wgpu::Texture,
+    hdr_color_view: wgpu::TextureView,
+    portrait_guide_tex: wgpu::Texture,
+    portrait_guide_view: wgpu::TextureView,
+    portrait_albedo_tex: wgpu::Texture,
+    portrait_albedo_view: wgpu::TextureView,
+    hdr_readback_staging_buf: wgpu::Buffer,
+    guide_readback_staging_buf: wgpu::Buffer,
+    albedo_readback_staging_buf: wgpu::Buffer,
+    readback_padded_bpr_f16: u32,
+    readback_padded_bpr_rgba8: u32,
 }
 
 /// Decodes a `portrait_guide` `Rgba16Float` texel written by [`CrowdRenderer::encode_hdr_portrait_mrt_frame`]
@@ -652,38 +672,26 @@ pub fn decode_crowd_portrait_guide_f16(guide_rgba: [f32; 4]) -> ([f32; 3], f32, 
     (normal_cam, depth, flags, roughness)
 }
 
-/// Converts paired `Rgba16Float` HDR color and portrait-guide MRT texels read from
-/// [`CrowdRenderer::readback_hdr_portrait_mrt_f32`] into compact 16-byte
-/// [`PortraitSurfaceGuide`](crate::rays_house::denoiser::PortraitSurfaceGuide) records
+/// Converts paired unlit base-albedo (`Rgba8Unorm`) and portrait-guide (`Rgba16Float`) MRT
+/// texels read from [`CrowdRenderer::readback_hdr_portrait_mrt_with_albedo_f32`] into compact
+/// 16-byte [`PortraitSurfaceGuide`](crate::rays_house::denoiser::PortraitSurfaceGuide) records
 /// ready for [`PortraitRealismGpuRunner::upload_frame`](crate::rays_house::denoiser::PortraitRealismGpuRunner::upload_frame).
+///
+/// Always pass target 2 (`portrait_albedo`) — never target 0 shaded HDR radiance — so skin SSS
+/// irradiance division (`tap_rgb / albedo`) remains lighting-independent.
 #[must_use]
 pub fn crowd_hdr_mrt_to_portrait_surface_guides(
-    hdr_rgba: &[[f32; 4]],
+    albedo_rgba: &[[f32; 4]],
     guide_rgba: &[[f32; 4]],
 ) -> Vec<crate::rays_house::denoiser::PortraitSurfaceGuide> {
     use crate::rays_house::denoiser::PortraitSurfaceGuide;
-    hdr_rgba
+    albedo_rgba
         .iter()
         .zip(guide_rgba.iter())
-        .map(|(hdr, guide)| {
+        .map(|(alb, guide)| {
             let (n_cam, depth, flags, roughness) = decode_crowd_portrait_guide_f16(*guide);
-            let albedo = [
-                if hdr[0].is_finite() {
-                    hdr[0].clamp(0.0, CROWD_HDR_F16_MAX_FINITE)
-                } else {
-                    0.0
-                },
-                if hdr[1].is_finite() {
-                    hdr[1].clamp(0.0, CROWD_HDR_F16_MAX_FINITE)
-                } else {
-                    0.0
-                },
-                if hdr[2].is_finite() {
-                    hdr[2].clamp(0.0, CROWD_HDR_F16_MAX_FINITE)
-                } else {
-                    0.0
-                },
-            ];
+            let clamp_unit = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+            let albedo = [clamp_unit(alb[0]), clamp_unit(alb[1]), clamp_unit(alb[2])];
             PortraitSurfaceGuide::new(
                 bevy_math::Vec3::from_array(n_cam),
                 depth,
@@ -1881,14 +1889,18 @@ impl CrowdRenderer {
         self.readback_staging_buf = rb;
         self.readback_padded_bpr = bpr;
         if let Some(mrt) = self.hdr_portrait_mrt.as_mut() {
-            let (hct, hcv, pgt, pgv, hrb, grb, bpr_f16) = create_hdr_mrt_targets(device, w, h);
-            mrt.hdr_color_tex = hct;
-            mrt.hdr_color_view = hcv;
-            mrt.portrait_guide_tex = pgt;
-            mrt.portrait_guide_view = pgv;
-            mrt.hdr_readback_staging_buf = hrb;
-            mrt.guide_readback_staging_buf = grb;
-            mrt.readback_padded_bpr_f16 = bpr_f16;
+            let t = create_hdr_mrt_targets(device, w, h);
+            mrt.hdr_color_tex = t.hdr_color_tex;
+            mrt.hdr_color_view = t.hdr_color_view;
+            mrt.portrait_guide_tex = t.portrait_guide_tex;
+            mrt.portrait_guide_view = t.portrait_guide_view;
+            mrt.portrait_albedo_tex = t.portrait_albedo_tex;
+            mrt.portrait_albedo_view = t.portrait_albedo_view;
+            mrt.hdr_readback_staging_buf = t.hdr_readback_staging_buf;
+            mrt.guide_readback_staging_buf = t.guide_readback_staging_buf;
+            mrt.albedo_readback_staging_buf = t.albedo_readback_staging_buf;
+            mrt.readback_padded_bpr_f16 = t.readback_padded_bpr_f16;
+            mrt.readback_padded_bpr_rgba8 = t.readback_padded_bpr_rgba8;
         }
     }
 
@@ -2434,6 +2446,15 @@ impl CrowdRenderer {
                         store: wgpu::StoreOp::Store,
                     },
                 }),
+                Some(wgpu::RenderPassColorAttachment {
+                    view: &mrt.portrait_albedo_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
             ],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.depth_view,
@@ -2497,11 +2518,7 @@ impl CrowdRenderer {
         Ok(())
     }
 
-    /// Renders one opt-in HDR + Portrait Guide MRT frame and reads back both `Rgba16Float`
-    /// targets unpacked to tightly packed `width × height` `[f32; 4]` arrays.
-    /// Returns `None` when [`CrowdRendererConfig::enable_hdr_portrait_mrt`] is `false`.
-    #[must_use]
-    pub fn readback_hdr_portrait_mrt_f32(
+    fn readback_hdr_portrait_mrt_inner(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -2509,11 +2526,13 @@ impl CrowdRenderer {
         time_s: f32,
         render_mode: RenderMode,
         swap_ctx: SwapMaskContext,
-    ) -> Option<(Vec<[f32; 4]>, Vec<[f32; 4]>)> {
+        read_albedo: bool,
+    ) -> Option<(Vec<[f32; 4]>, Vec<[f32; 4]>, Option<Vec<[f32; 4]>>)> {
         let mrt = self.hdr_portrait_mrt.as_ref()?;
         let width = self.config.width;
         let height = self.config.height;
-        let unpadded = width * 8;
+        let unpadded_f16 = width * 8;
+        let unpadded_rgba8 = width * 4;
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("crowd_renderer_hdr_mrt_readback_encoder"),
@@ -2532,7 +2551,7 @@ impl CrowdRenderer {
             height,
             depth_or_array_layers: 1,
         };
-        let layout = wgpu::TexelCopyBufferLayout {
+        let layout_f16 = wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(mrt.readback_padded_bpr_f16),
             rows_per_image: Some(height),
@@ -2546,7 +2565,7 @@ impl CrowdRenderer {
             },
             wgpu::TexelCopyBufferInfo {
                 buffer: &mrt.hdr_readback_staging_buf,
-                layout,
+                layout: layout_f16,
             },
             extent,
         );
@@ -2559,13 +2578,32 @@ impl CrowdRenderer {
             },
             wgpu::TexelCopyBufferInfo {
                 buffer: &mrt.guide_readback_staging_buf,
-                layout,
+                layout: layout_f16,
             },
             extent,
         );
+        if read_albedo {
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &mrt.portrait_albedo_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &mrt.albedo_readback_staging_buf,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(mrt.readback_padded_bpr_rgba8),
+                        rows_per_image: Some(height),
+                    },
+                },
+                extent,
+            );
+        }
         queue.submit(Some(encoder.finish()));
 
-        let read_buf = |buf: &wgpu::Buffer| -> Vec<[f32; 4]> {
+        let read_buf = |buf: &wgpu::Buffer, padded_bpr: u32, unpadded: u32, is_f16: bool| -> Vec<[f32; 4]> {
             let slice = buf.slice(..);
             let (tx, rx) = std::sync::mpsc::channel();
             slice.map_async(wgpu::MapMode::Read, move |res| {
@@ -2580,15 +2618,26 @@ impl CrowdRenderer {
                 .expect("crowd_renderer hdr mrt mapped slice");
             let mut out = Vec::with_capacity((width * height) as usize);
             for row in 0..height as usize {
-                let row_start = row * (mrt.readback_padded_bpr_f16 as usize);
+                let row_start = row * (padded_bpr as usize);
                 let row_bytes = &mapped[row_start..row_start + unpadded as usize];
-                for px in row_bytes.chunks_exact(8) {
-                    out.push([
-                        crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[0], px[1]])),
-                        crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[2], px[3]])),
-                        crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[4], px[5]])),
-                        crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[6], px[7]])),
-                    ]);
+                if is_f16 {
+                    for px in row_bytes.chunks_exact(8) {
+                        out.push([
+                            crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[0], px[1]])),
+                            crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[2], px[3]])),
+                            crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[4], px[5]])),
+                            crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[6], px[7]])),
+                        ]);
+                    }
+                } else {
+                    for px in row_bytes.chunks_exact(4) {
+                        out.push([
+                            f32::from(px[0]) / 255.0,
+                            f32::from(px[1]) / 255.0,
+                            f32::from(px[2]) / 255.0,
+                            f32::from(px[3]) / 255.0,
+                        ]);
+                    }
                 }
             }
             drop(mapped);
@@ -2596,9 +2645,80 @@ impl CrowdRenderer {
             out
         };
 
-        let hdr = read_buf(&mrt.hdr_readback_staging_buf);
-        let guide = read_buf(&mrt.guide_readback_staging_buf);
+        let hdr = read_buf(
+            &mrt.hdr_readback_staging_buf,
+            mrt.readback_padded_bpr_f16,
+            unpadded_f16,
+            true,
+        );
+        let guide = read_buf(
+            &mrt.guide_readback_staging_buf,
+            mrt.readback_padded_bpr_f16,
+            unpadded_f16,
+            true,
+        );
+        let albedo = if read_albedo {
+            Some(read_buf(
+                &mrt.albedo_readback_staging_buf,
+                mrt.readback_padded_bpr_rgba8,
+                unpadded_rgba8,
+                false,
+            ))
+        } else {
+            None
+        };
+        Some((hdr, guide, albedo))
+    }
+
+    /// Renders one opt-in HDR + Portrait Guide MRT frame and reads back both `Rgba16Float`
+    /// targets unpacked to tightly packed `width × height` `[f32; 4]` arrays.
+    /// Returns `None` when [`CrowdRendererConfig::enable_hdr_portrait_mrt`] is `false`.
+    #[must_use]
+    pub fn readback_hdr_portrait_mrt_f32(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        camera: &PerspectiveCamera3D,
+        time_s: f32,
+        render_mode: RenderMode,
+        swap_ctx: SwapMaskContext,
+    ) -> Option<(Vec<[f32; 4]>, Vec<[f32; 4]>)> {
+        let (hdr, guide, _) = self.readback_hdr_portrait_mrt_inner(
+            device,
+            queue,
+            camera,
+            time_s,
+            render_mode,
+            swap_ctx,
+            false,
+        )?;
         Some((hdr, guide))
+    }
+
+    /// Renders one opt-in HDR + Portrait Guide + Base Albedo MRT frame and reads back all three
+    /// targets (`hdr_rgba16f`, `guide_rgba16f`, `albedo_rgba8unorm`) unpacked to tightly packed
+    /// `width × height` `[f32; 4]` arrays.
+    /// Returns `None` when [`CrowdRendererConfig::enable_hdr_portrait_mrt`] is `false`.
+    #[must_use]
+    pub fn readback_hdr_portrait_mrt_with_albedo_f32(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        camera: &PerspectiveCamera3D,
+        time_s: f32,
+        render_mode: RenderMode,
+        swap_ctx: SwapMaskContext,
+    ) -> Option<(Vec<[f32; 4]>, Vec<[f32; 4]>, Vec<[f32; 4]>)> {
+        let (hdr, guide, albedo) = self.readback_hdr_portrait_mrt_inner(
+            device,
+            queue,
+            camera,
+            time_s,
+            render_mode,
+            swap_ctx,
+            true,
+        )?;
+        Some((hdr, guide, albedo?))
     }
 
     /// Variant of [`Self::render_frame_timed`] returning both end-to-end GPU-synced wall ms
@@ -2932,6 +3052,22 @@ impl CrowdRenderer {
         self.hdr_portrait_mrt
             .as_ref()
             .map(|m| &m.portrait_guide_view)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn portrait_albedo_texture(&self) -> Option<&wgpu::Texture> {
+        self.hdr_portrait_mrt
+            .as_ref()
+            .map(|m| &m.portrait_albedo_tex)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn portrait_albedo_view(&self) -> Option<&wgpu::TextureView> {
+        self.hdr_portrait_mrt
+            .as_ref()
+            .map(|m| &m.portrait_albedo_view)
     }
 }
 
@@ -3282,19 +3418,7 @@ fn create_render_targets(
     )
 }
 
-fn create_hdr_mrt_targets(
-    device: &wgpu::Device,
-    width: u32,
-    height: u32,
-) -> (
-    wgpu::Texture,
-    wgpu::TextureView,
-    wgpu::Texture,
-    wgpu::TextureView,
-    wgpu::Buffer,
-    wgpu::Buffer,
-    u32,
-) {
+fn create_hdr_mrt_targets(device: &wgpu::Device, width: u32, height: u32) -> HdrMrtTargets {
     let extent = wgpu::Extent3d {
         width,
         height,
@@ -3329,32 +3453,60 @@ fn create_hdr_mrt_targets(
     let portrait_guide_view =
         portrait_guide_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
+    let portrait_albedo_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("crowd_renderer_portrait_albedo_rgba8unorm"),
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let portrait_albedo_view =
+        portrait_albedo_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let unpadded = width * 8;
-    let padded_bpr_f16 = (unpadded + align - 1) & !(align - 1);
-    let buf_size = u64::from(padded_bpr_f16) * u64::from(height);
+    let unpadded_f16 = width * 8;
+    let readback_padded_bpr_f16 = (unpadded_f16 + align - 1) & !(align - 1);
+    let buf_size_f16 = u64::from(readback_padded_bpr_f16) * u64::from(height);
     let hdr_readback_staging_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("crowd_renderer_hdr_f16_readback_staging"),
-        size: buf_size,
+        size: buf_size_f16,
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
     let guide_readback_staging_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("crowd_renderer_portrait_guide_f16_readback_staging"),
-        size: buf_size,
+        size: buf_size_f16,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let unpadded_rgba8 = width * 4;
+    let readback_padded_bpr_rgba8 = (unpadded_rgba8 + align - 1) & !(align - 1);
+    let buf_size_rgba8 = u64::from(readback_padded_bpr_rgba8) * u64::from(height);
+    let albedo_readback_staging_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("crowd_renderer_portrait_albedo_rgba8_readback_staging"),
+        size: buf_size_rgba8,
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
 
-    (
+    HdrMrtTargets {
         hdr_color_tex,
         hdr_color_view,
         portrait_guide_tex,
         portrait_guide_view,
+        portrait_albedo_tex,
+        portrait_albedo_view,
         hdr_readback_staging_buf,
         guide_readback_staging_buf,
-        padded_bpr_f16,
-    )
+        albedo_readback_staging_buf,
+        readback_padded_bpr_f16,
+        readback_padded_bpr_rgba8,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3392,7 +3544,7 @@ fn create_hdr_portrait_mrt(
         }],
     });
 
-    let mrt_targets_opaque: [Option<wgpu::ColorTargetState>; 2] = [
+    let mrt_targets_opaque: [Option<wgpu::ColorTargetState>; 3] = [
         Some(wgpu::ColorTargetState {
             format: wgpu::TextureFormat::Rgba16Float,
             blend: None,
@@ -3400,11 +3552,16 @@ fn create_hdr_portrait_mrt(
         }),
         Some(wgpu::ColorTargetState {
             format: wgpu::TextureFormat::Rgba16Float,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        }),
+        Some(wgpu::ColorTargetState {
+            format: wgpu::TextureFormat::Rgba8Unorm,
             blend: None,
             write_mask: wgpu::ColorWrites::ALL,
         }),
     ];
-    let mrt_targets_shadow: [Option<wgpu::ColorTargetState>; 2] = [
+    let mrt_targets_shadow: [Option<wgpu::ColorTargetState>; 3] = [
         Some(wgpu::ColorTargetState {
             format: wgpu::TextureFormat::Rgba16Float,
             blend: Some(wgpu::BlendState::ALPHA_BLENDING),
@@ -3412,6 +3569,11 @@ fn create_hdr_portrait_mrt(
         }),
         Some(wgpu::ColorTargetState {
             format: wgpu::TextureFormat::Rgba16Float,
+            blend: None,
+            write_mask: wgpu::ColorWrites::empty(),
+        }),
+        Some(wgpu::ColorTargetState {
+            format: wgpu::TextureFormat::Rgba8Unorm,
             blend: None,
             write_mask: wgpu::ColorWrites::empty(),
         }),
@@ -3616,15 +3778,7 @@ fn create_hdr_portrait_mrt(
             cache: None,
         });
 
-    let (
-        hdr_color_tex,
-        hdr_color_view,
-        portrait_guide_tex,
-        portrait_guide_view,
-        hdr_readback_staging_buf,
-        guide_readback_staging_buf,
-        readback_padded_bpr_f16,
-    ) = create_hdr_mrt_targets(device, width, height);
+    let targets = create_hdr_mrt_targets(device, width, height);
 
     CrowdHdrPortraitMrt {
         portrait_cam_buf,
@@ -3634,13 +3788,17 @@ fn create_hdr_portrait_mrt(
         shadow_mrt_pipeline,
         skinned_mrt_pipeline,
         skinned_mrt_pipeline_cull_back,
-        hdr_color_tex,
-        hdr_color_view,
-        portrait_guide_tex,
-        portrait_guide_view,
-        hdr_readback_staging_buf,
-        guide_readback_staging_buf,
-        readback_padded_bpr_f16,
+        hdr_color_tex: targets.hdr_color_tex,
+        hdr_color_view: targets.hdr_color_view,
+        portrait_guide_tex: targets.portrait_guide_tex,
+        portrait_guide_view: targets.portrait_guide_view,
+        portrait_albedo_tex: targets.portrait_albedo_tex,
+        portrait_albedo_view: targets.portrait_albedo_view,
+        hdr_readback_staging_buf: targets.hdr_readback_staging_buf,
+        guide_readback_staging_buf: targets.guide_readback_staging_buf,
+        albedo_readback_staging_buf: targets.albedo_readback_staging_buf,
+        readback_padded_bpr_f16: targets.readback_padded_bpr_f16,
+        readback_padded_bpr_rgba8: targets.readback_padded_bpr_rgba8,
     }
 }
 
@@ -4655,7 +4813,12 @@ fn tile_hash(p: vec2<f32>) -> f32 {
     return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
 }
 
-fn eval_ground_rgba(world_pos: vec3<f32>) -> vec4<f32> {
+struct GroundSample {
+    lit: vec3<f32>,
+    albedo: vec3<f32>,
+};
+
+fn eval_ground_lit_and_albedo(world_pos: vec3<f32>) -> GroundSample {
     let xz = world_pos.xz;
     let dist = length(world_pos - u_frame.cam_pos_fov_ratio.xyz);
 
@@ -4695,7 +4858,14 @@ fn eval_ground_rgba(world_pos: vec3<f32>) -> vec4<f32> {
     let view_ray = normalize(world_pos - u_frame.cam_pos_fov_ratio.xyz);
     let horizon_col = eval_sky_radiance(vec3<f32>(view_ray.x, max(view_ray.y, 0.015), view_ray.z));
     let final_col = mix(lit, horizon_col, fog_t);
-    return vec4<f32>(max(final_col, vec3<f32>(0.0)), 1.0);
+    var out: GroundSample;
+    out.lit = max(final_col, vec3<f32>(0.0));
+    out.albedo = clamp(albedo, vec3<f32>(0.0), vec3<f32>(1.0));
+    return out;
+}
+
+fn eval_ground_rgba(world_pos: vec3<f32>) -> vec4<f32> {
+    return vec4<f32>(eval_ground_lit_and_albedo(world_pos).lit, 1.0);
 }
 
 @fragment
@@ -4853,6 +5023,14 @@ fn crowd_sanitize_hdr_rgb(rgb: vec3<f32>) -> vec3<f32> {
     );
 }
 
+fn crowd_sanitize_albedo_rgb(rgb: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        select(0.0, clamp(rgb.x, 0.0, 1.0), crowd_is_finite(rgb.x)),
+        select(0.0, clamp(rgb.y, 0.0, 1.0), crowd_is_finite(rgb.y)),
+        select(0.0, clamp(rgb.z, 0.0, 1.0), crowd_is_finite(rgb.z)),
+    );
+}
+
 fn crowd_oct_encode(n_in: vec3<f32>) -> vec2<f32> {
     let len = length(n_in);
     let n = select(vec3<f32>(0.0, 0.0, 1.0), n_in / len, crowd_is_finite(len) && len > 1e-6);
@@ -4913,6 +5091,7 @@ fn crowd_portrait_guide_for_surface(
 struct CrowdHdrMrtOut {
     @location(0) hdr_color: vec4<f32>,
     @location(1) portrait_guide: vec4<f32>,
+    @location(2) portrait_albedo: vec4<f32>,
 };
 "#;
 
@@ -4969,12 +5148,13 @@ fn fs_skinned_3d_hdr_mrt(in: SkinnedVertexOut) -> CrowdHdrMrtOut {
         rough,
         u_portrait_cam,
     );
+    out.portrait_albedo = vec4<f32>(crowd_sanitize_albedo_rgb(in.albedo), 1.0);
     return out;
 }
 "#;
 
-/// Opt-in sky & travertine ground fragment entry points emitting linear `Rgba16Float` HDR color +
-/// `Rgba16Float` Portrait Guide MRT outputs.
+/// Opt-in sky & travertine ground fragment entry points emitting linear `Rgba16Float` HDR color,
+/// `Rgba16Float` Portrait Guide, and `Rgba8Unorm` unlit base albedo MRT outputs.
 pub const CROWD_GROUND_SKY_HDR_MRT_WGSL: &str = r#"
 @group(1) @binding(0) var<uniform> u_portrait_cam: CrowdPortraitCameraUniforms;
 
@@ -4987,14 +5167,15 @@ fn fs_sky_hdr_mrt(in: SkyOut) -> CrowdHdrMrtOut {
     var out: CrowdHdrMrtOut;
     out.hdr_color = vec4<f32>(crowd_sanitize_hdr_rgb(sky_rgb), 1.0);
     out.portrait_guide = vec4<f32>(0.0, 0.0, -1.0, CROWD_GUIDE_ROUGH_MAX);
+    out.portrait_albedo = vec4<f32>(0.0);
     return out;
 }
 
 @fragment
 fn fs_ground_hdr_mrt(in: GroundOut) -> CrowdHdrMrtOut {
-    let ground_rgba = eval_ground_rgba(in.world_pos);
+    let ground = eval_ground_lit_and_albedo(in.world_pos);
     var out: CrowdHdrMrtOut;
-    out.hdr_color = vec4<f32>(crowd_sanitize_hdr_rgb(ground_rgba.xyz), 1.0);
+    out.hdr_color = vec4<f32>(crowd_sanitize_hdr_rgb(ground.lit), 1.0);
     out.portrait_guide = crowd_portrait_guide_for_surface(
         in.world_pos,
         vec3<f32>(0.0, 1.0, 0.0),
@@ -5002,12 +5183,13 @@ fn fs_ground_hdr_mrt(in: GroundOut) -> CrowdHdrMrtOut {
         0.85,
         u_portrait_cam,
     );
+    out.portrait_albedo = vec4<f32>(crowd_sanitize_albedo_rgb(ground.albedo), 1.0);
     return out;
 }
 "#;
 
 /// Opt-in shadow fragment entry point writing sanitized alpha-blended shadow into target 0 only
-/// (target 1 has `ColorWrites::empty()` so ground portrait guides remain untouched).
+/// (targets 1 and 2 have `ColorWrites::empty()` so ground guides and base albedo remain untouched).
 pub const CROWD_SHADOW_HDR_MRT_WGSL: &str = r#"
 @fragment
 fn fs_shadow_hdr_mrt(in: ShadowOut) -> CrowdHdrMrtOut {
@@ -5018,6 +5200,7 @@ fn fs_shadow_hdr_mrt(in: ShadowOut) -> CrowdHdrMrtOut {
     var out: CrowdHdrMrtOut;
     out.hdr_color = vec4<f32>(crowd_sanitize_hdr_rgb(sh.xyz), crowd_sanitize_f16_pos(sh.w));
     out.portrait_guide = vec4<f32>(0.0);
+    out.portrait_albedo = vec4<f32>(0.0);
     return out;
 }
 "#;
@@ -5807,9 +5990,10 @@ mod tests {
             assert_eq!(f_dec, flags_in, "flags must recover bit-exact from f16");
             assert!((r_dec - rough_in).abs() < 0.016, "rough drift: {rough_in} -> {r_dec}");
 
-            let guides = crowd_hdr_mrt_to_portrait_surface_guides(&[[1.5, 0.9, 0.7, 1.0]], &[texel]);
+            let guides = crowd_hdr_mrt_to_portrait_surface_guides(&[[0.62, 0.44, 0.34, 1.0]], &[texel]);
             let g = guides[0];
-            let ref_g = PortraitSurfaceGuide::new(n_in, depth_in, [1.5, 0.9, 0.7], r_dec, flags_in);
+            let ref_g = PortraitSurfaceGuide::new(n_in, depth_in, [0.62, 0.44, 0.34], r_dec, flags_in);
+            assert_eq!(g.albedo_rgb9e5, ref_g.albedo_rgb9e5);
             assert_eq!(g.flags_rough_ao & 0xFF, ref_g.flags_rough_ao & 0xFF);
             let expected_sss = if (flags_in & PORTRAIT_FLAG_SKIN) != 0 {
                 255
@@ -5818,6 +6002,16 @@ mod tests {
             };
             assert_eq!((g.flags_rough_ao >> 24) & 0xFF, expected_sss);
         }
+
+        // Non-finite and out-of-range albedo sanitization clamp to [0, 1].
+        let bad_guide = crowd_hdr_mrt_to_portrait_surface_guides(
+            &[[f32::NAN, 1.8, -0.4, 1.0]],
+            &[[0.0, 0.0, 1.0, 1.45]],
+        )[0];
+        let bad_alb = crate::rays_house::packed_surface::unpack_rgb9e5(bad_guide.albedo_rgb9e5);
+        assert_eq!(bad_alb[0], 0.0);
+        assert!((bad_alb[1] - 1.0).abs() < 0.01);
+        assert_eq!(bad_alb[2], 0.0);
 
         // Non-finite sanitization fallback check.
         let (n_bad, d_bad, f_bad, r_bad) =
@@ -5858,6 +6052,7 @@ mod tests {
         assert!(!default_renderer.has_hdr_portrait_mrt());
         assert!(default_renderer.hdr_color_texture().is_none());
         assert!(default_renderer.portrait_guide_texture().is_none());
+        assert!(default_renderer.portrait_albedo_texture().is_none());
 
         let mut enc_disabled = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("w3d_disabled_mrt_check"),
@@ -5900,6 +6095,10 @@ mod tests {
         assert_eq!(
             mrt_renderer.portrait_guide_texture().unwrap().format(),
             wgpu::TextureFormat::Rgba16Float
+        );
+        assert_eq!(
+            mrt_renderer.portrait_albedo_texture().unwrap().format(),
+            wgpu::TextureFormat::Rgba8Unorm
         );
 
         // Close-up hero facing the camera so skin, hair, and eye/iris flags are all visible.
@@ -6010,10 +6209,10 @@ mod tests {
         assert!(skin_px > 500, "expected skin-flagged pixels (got {skin_px})");
         assert!(hair_px > 100, "expected hair-flagged pixels (got {hair_px})");
 
-        // 3. Resize preserves HDR+MRT target allocation cleanly.
+        // 3. Resize preserves HDR+MRT target allocation cleanly (incl. base albedo target 2).
         mrt_renderer.resize(device, 192, 108);
-        let (hdr_r, guide_r) = mrt_renderer
-            .readback_hdr_portrait_mrt_f32(
+        let (hdr_r, guide_r, albedo_r) = mrt_renderer
+            .readback_hdr_portrait_mrt_with_albedo_f32(
                 device,
                 queue,
                 &cam,
@@ -6021,12 +6220,50 @@ mod tests {
                 RenderMode::ReferenceFullHero,
                 swap_ctx,
             )
-            .expect("resized HDR+MRT readback");
+            .expect("resized HDR+MRT+albedo readback");
         assert_eq!(hdr_r.len(), 192 * 108);
         assert_eq!(guide_r.len(), 192 * 108);
+        assert_eq!(albedo_r.len(), 192 * 108);
 
-        // 4. End-to-end feed into PortraitRealismGpuRunner (Burley SSS + crevice AO + dual-lobe GGX).
-        let ps_guides = crowd_hdr_mrt_to_portrait_surface_guides(&hdr_r, &guide_r);
+        // Verify target 2 holds unlit base albedo in [0, 1], distinct from lit HDR radiance
+        // on skin pixels under boosted sun exposure (preventing SSS irradiance cancellation).
+        assert!(albedo_r.iter().all(|px| px.iter().all(|&v| v.is_finite() && (0.0..=1.0).contains(&v))));
+        let mut skin_lit_diff_px = 0usize;
+        let mut max_skin_hdr_minus_alb = 0.0_f32;
+        for ((h_px, g_px), a_px) in hdr_r.iter().zip(guide_r.iter()).zip(albedo_r.iter()) {
+            let (_, _, flags, _) = decode_crowd_portrait_guide_f16(*g_px);
+            if (flags & PORTRAIT_FLAG_SKIN) != 0 {
+                let diff = (h_px[0] - a_px[0])
+                    .abs()
+                    .max((h_px[1] - a_px[1]).abs())
+                    .max((h_px[2] - a_px[2]).abs());
+                if diff > 0.15 {
+                    skin_lit_diff_px += 1;
+                }
+                let signed = (h_px[0] - a_px[0])
+                    .max(h_px[1] - a_px[1])
+                    .max(h_px[2] - a_px[2]);
+                if signed > max_skin_hdr_minus_alb {
+                    max_skin_hdr_minus_alb = signed;
+                }
+            }
+        }
+        assert!(
+            skin_lit_diff_px > 100 && max_skin_hdr_minus_alb > 0.25,
+            "base albedo must stay unlit and distinct from lit HDR on skin (diff_px={skin_lit_diff_px}, max_delta={max_skin_hdr_minus_alb})"
+        );
+
+        // 4. End-to-end feed into PortraitRealismGpuRunner using base albedo (not HDR target 0).
+        let ps_guides = crowd_hdr_mrt_to_portrait_surface_guides(&albedo_r, &guide_r);
+        for (psg, a_px) in ps_guides.iter().zip(albedo_r.iter()) {
+            let unpacked = crate::rays_house::packed_surface::unpack_rgb9e5(psg.albedo_rgb9e5);
+            assert!(
+                (unpacked[0] - a_px[0]).abs() < 0.02
+                    && (unpacked[1] - a_px[1]).abs() < 0.02
+                    && (unpacked[2] - a_px[2]).abs() < 0.02,
+                "PortraitSurfaceGuide albedo mismatch: unpacked={unpacked:?} vs base={a_px:?}"
+            );
+        }
         let mut runner = PortraitRealismGpuRunner::new(
             device,
             192,
