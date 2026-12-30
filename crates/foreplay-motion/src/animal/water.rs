@@ -975,13 +975,40 @@ pub const SUNFISH: Way = Way {
     ..TROUT
 };
 
+const MIN_LONG: f32 = 1e-4;
+const DEFAULT_LONG: f32 = 1.0;
+
+#[inline]
+fn safe_long(long: f32) -> f32 {
+    if long.is_finite() {
+        long.max(MIN_LONG)
+    } else {
+        DEFAULT_LONG
+    }
+}
+
+#[inline]
+fn safe_dt(dt: f32) -> f32 {
+    if dt.is_finite() && dt > 0.0 { dt } else { 0.0 }
+}
+
+#[inline]
+fn safe_finite(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    let span = b - a;
+    if !span.is_finite() || span.abs() < 1e-6 || !x.is_finite() {
+        return 0.0;
+    }
+    let t = ((x - a) / span).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 impl Way {
     fn extra(&self, long: f32) -> f32 {
+        let long = safe_long(long);
         self.small[0] * long.powf(self.small[1])
     }
 
@@ -989,19 +1016,24 @@ impl Way {
     /// is `long` metres.
     #[must_use]
     pub fn rate(&self, u: f32, long: f32) -> f32 {
+        let u = safe_finite(u);
+        let long = safe_long(long);
         let b = self.beats;
         let k = b
             .iter()
             .skip(1)
             .position(|p| u < p.x)
             .unwrap_or(b.len() - 2);
-        let t = (u - b[k].x) / (b[k + 1].x - b[k].x);
+        let span = (b[k + 1].x - b[k].x).max(1e-6);
+        let t = (u - b[k].x) / span;
         // No muscle beats much faster than it was ever seen to.
         (b[k].y + (b[k + 1].y - b[k].y) * t.max(0.0)).min(b[b.len() - 1].y) + self.extra(long)
     }
 
     /// The speed, in lengths a second, that this many beats a second hold.
     fn speed(&self, rate: f32, long: f32) -> f32 {
+        let rate = safe_finite(rate);
+        let long = safe_long(long);
         let b = self.beats;
         let rate = rate - self.extra(long);
         if rate <= b[0].y {
@@ -1013,7 +1045,8 @@ impl Way {
             .skip(1)
             .position(|p| rate < p.y)
             .unwrap_or(b.len() - 2);
-        b[k].x + (b[k + 1].x - b[k].x) * (rate - b[k].y) / (b[k + 1].y - b[k].y)
+        let span = (b[k + 1].y - b[k].y).max(1e-6);
+        b[k].x + (b[k + 1].x - b[k].x) * (rate - b[k].y) / span
     }
 
     /// How hard it brakes when it is so much `over` the speed it wants. One
@@ -1125,9 +1158,14 @@ impl Beat {
     /// At rest, at some place of its beat, so that no two of a kind do the same.
     #[must_use]
     pub fn new(phase: f32) -> Self {
+        let phase = if phase.is_finite() {
+            phase.rem_euclid(1.0)
+        } else {
+            0.0
+        };
         Self {
             phase,
-            stroke: (phase * 3.7).fract(),
+            stroke: (phase * 3.7).rem_euclid(1.0),
             ..Self::default()
         }
     }
@@ -1143,6 +1181,13 @@ impl Beat {
         want: f32,
         hurry: bool,
     ) -> f32 {
+        let speed = safe_finite(speed).max(0.0);
+        let dt = safe_dt(dt);
+        if dt == 0.0 {
+            return speed;
+        }
+        let long = safe_long(long);
+        let want = safe_finite(want).max(0.0);
         self.fades(dt);
         if let Some(soft) = &way.soft {
             self.lives(way, soft, dt, hurry);
@@ -1223,7 +1268,8 @@ impl Beat {
             self.rows += (far - self.rows) * soft(if hurry { 14.0 } else { 3.0 });
             self.stroke = (self.stroke + self.strokes * dt).fract();
             if !tail && far == 1.0 {
-                let u = (self.strokes - oars.beats[0] * long.powf(oars.beats[1])) / oars.beats[2];
+                let u = (self.strokes - oars.beats[0] * long.powf(oars.beats[1]))
+                    / oars.beats[2].max(1e-6);
                 // Wings push both ways, oars only on their way back.
                 let beat = 1.0 + (0.9 - 0.5 * oars.wings) * (self.stroke * TAU).cos();
                 rowed = (u.max(0.0) * long).powi(2) * self.rows * beat;
@@ -1480,6 +1526,14 @@ impl Beat {
 
     /// Bends with a turn of `yaw` and a climb of `tilt` radians a second.
     pub fn bend(&mut self, way: &Way, long: f32, dt: f32, speed: f32, yaw: f32, tilt: f32) {
+        let dt = safe_dt(dt);
+        if dt == 0.0 {
+            return;
+        }
+        let long = safe_long(long);
+        let speed = safe_finite(speed).max(0.0);
+        let yaw = safe_finite(yaw);
+        let tilt = safe_finite(tilt);
         let soft = |rate: f32| 1.0 - (-rate * dt).exp();
         // A body follows itself round the bend.
         let round = 0.65 * long / speed.max(0.35 * long);
@@ -1513,6 +1567,13 @@ impl Beat {
     /// the top, and goes in snout first with the flukes following through one
     /// hole. `tilt` is how far its way points up, in radians.
     pub fn flies(&mut self, long: f32, dt: f32, speed: f32, tilt: f32) {
+        let dt = safe_dt(dt);
+        if dt == 0.0 {
+            return;
+        }
+        let long = safe_long(long);
+        let speed = safe_finite(speed).max(0.0);
+        let tilt = safe_finite(tilt);
         let fast = speed.max(1.5);
         let round = (9.81 * long * tilt.cos() / (fast * fast)).min(0.95);
         // the tail follows; it is not thrown
@@ -1768,5 +1829,37 @@ mod kintsugi_tests {
         let j_asym = b_down.spine(&BOTTLENOSE, long, 3.0, &spine, &rest, Quat::IDENTITY, Vec3::ZERO);
         let j_sym = b_sym.spine(&sym_way, long, 3.0, &spine, &rest, Quat::IDENTITY, Vec3::ZERO);
         assert!(j_asym[0].1.y > j_sym[0].1.y, "asym={} sym={}", j_asym[0].1.y, j_sym[0].1.y);
+    }
+
+    #[test]
+    fn guards_degenerate_dt_and_scale_across_all_water_ways() {
+        let all = [
+            ("BOTTLENOSE", &BOTTLENOSE), ("ORCA", &ORCA), ("BELUGA", &BELUGA),
+            ("MANATEE", &MANATEE), ("SPERM_WHALE", &SPERM_WHALE), ("BLUE_WHALE", &BLUE_WHALE),
+            ("HUMPBACK", &HUMPBACK), ("BLUE_WHALE_CALF", &BLUE_WHALE_CALF), ("WHITE_SHARK", &WHITE_SHARK),
+            ("REEF_SHARK", &REEF_SHARK), ("WHALE_SHARK", &WHALE_SHARK), ("LEOPARD_SHARK", &LEOPARD_SHARK),
+            ("TROUT", &TROUT), ("SALMON", &SALMON), ("SARDINE", &SARDINE),
+            ("JACK", &JACK), ("TUNA", &TUNA), ("MARLIN", &MARLIN),
+            ("EEL", &EEL), ("ROWER", &ROWER), ("WRASSE", &WRASSE),
+            ("BASS", &BASS), ("PUFFER", &PUFFER), ("ANGLERFISH", &ANGLERFISH),
+            ("HALIBUT", &HALIBUT), ("SUNFISH", &SUNFISH),
+        ];
+        for (name, way) in all {
+            for scale in [0.0, -1.0, f32::NAN, 1e-8, 1.0] {
+                for dt in [0.0, -1.0, f32::NAN, f32::INFINITY, 0.25] {
+                    let mut beat = Beat::new(f32::NAN);
+                    let mut speed = 0.4 * scale;
+                    for _ in 0..3 {
+                        let next = beat.step(way, scale, dt, speed, 0.8 * scale, false);
+                        assert!(next.is_finite() && next >= 0.0, "way={name} scale={scale} dt={dt} next={next}");
+                        assert!(beat.phase.is_finite() && beat.rate.is_finite() && beat.swing.is_finite());
+                        speed = next;
+                    }
+                    beat.bend(way, scale, dt, speed, f32::NAN, f32::INFINITY);
+                    beat.flies(scale, dt, speed, f32::NAN);
+                    assert!(beat.roll.is_finite() && beat.turn.is_finite() && beat.dive.is_finite());
+                }
+            }
+        }
     }
 }
