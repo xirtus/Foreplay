@@ -506,3 +506,42 @@ fn streaming_bounded_handles_missing_and_oversized_and_errors() {
     );
     assert_eq!(err.unwrap_err(), "boom");
 }
+
+#[test]
+fn streaming_bounded_aborts_workers_on_consumer_panic() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let entered = AtomicUsize::new(0);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            stream_bounded(
+                32,
+                1,
+                |idx, win| {
+                    entered.fetch_add(1, Ordering::Relaxed);
+                    // Exhaust the 1-byte budget so sibling workers block inside reserve().
+                    let Some(res) = win.reserve(idx, 10) else {
+                        return Ok(None);
+                    };
+                    Ok(Some((res.defuse(), idx)))
+                },
+                |_idx, _item| {
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+                    while entered.load(Ordering::Relaxed) < 2
+                        && std::time::Instant::now() < deadline
+                    {
+                        std::thread::yield_now();
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    panic!("consumer boom");
+                },
+            )
+        }));
+        let _ = tx.send(outcome.is_err());
+    });
+    assert_eq!(
+        rx.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("stream_bounded deadlocked after consumer panic"),
+        true
+    );
+}

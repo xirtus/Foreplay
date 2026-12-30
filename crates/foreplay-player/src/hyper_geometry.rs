@@ -90,7 +90,7 @@ impl<T> Reservation<'_, T> {
 impl<T> Drop for Reservation<'_, T> {
     fn drop(&mut self) {
         if self.bytes > 0 {
-            let mut s = self.window.state.lock().unwrap();
+            let mut s = self.window.state.lock().unwrap_or_else(|e| e.into_inner());
             s.in_flight = s.in_flight.saturating_sub(self.bytes);
             self.window.cv.notify_all();
         }
@@ -100,8 +100,19 @@ impl<T> Drop for Reservation<'_, T> {
 struct WorkerGuard<'a, T>(&'a BudgetWindow<T>);
 impl<T> Drop for WorkerGuard<'_, T> {
     fn drop(&mut self) {
-        let mut s = self.0.state.lock().unwrap();
+        let mut s = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
         s.active_workers = s.active_workers.saturating_sub(1);
+        self.0.cv.notify_all();
+    }
+}
+
+/// Ensures blocked workers wake and exit before `std::thread::scope` joins on
+/// early return or consumer panic.
+struct ScopeAbort<'a, T>(&'a BudgetWindow<T>);
+impl<T> Drop for ScopeAbort<'_, T> {
+    fn drop(&mut self) {
+        let mut s = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.aborted = true;
         self.0.cv.notify_all();
     }
 }
@@ -169,15 +180,18 @@ where
     if workers == 1 {
         for idx in 0..count {
             if let Some((reserved, item)) = produce(idx, &win)? {
-                let r = consume_item(idx, item);
-                win.release(reserved);
-                r?;
+                let _res = Reservation {
+                    window: &win,
+                    bytes: reserved,
+                };
+                consume_item(idx, item)?;
             }
             win.state.lock().unwrap().consume = idx + 1;
         }
         return Ok(());
     }
     std::thread::scope(|scope| {
+        let _abort = ScopeAbort(&win);
         for _ in 0..workers {
             let win = &win;
             let produce = &produce;
@@ -227,13 +241,18 @@ where
             };
             match entry {
                 Some(Ok((reserved, item))) => {
+                    let _res = Reservation {
+                        window: &win,
+                        bytes: reserved,
+                    };
                     if first_err.is_none() {
                         if let Err(e) = consume_item(idx, item) {
                             first_err = Some(e);
-                            win.state.lock().unwrap().aborted = true;
+                            let mut s = win.state.lock().unwrap();
+                            s.aborted = true;
+                            win.cv.notify_all();
                         }
                     }
-                    win.release(reserved);
                 }
                 Some(Err(e)) => {
                     if first_err.is_none() {
