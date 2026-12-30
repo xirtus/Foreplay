@@ -17,11 +17,12 @@ const MOST_LAMPS = 256u;
 /// as far as the added detail reaches. Every look takes the average of 2 x 2 x 2 cells.
 @compute @workgroup_size(4, 4, 4)
 fn fullness(@builtin(global_invocation_id) id: vec3u) {
-    if (any(id >= s.n.xyz / 8u)) { return; }
+    if (any(id >= textureDimensions(full_out))) { return; }
+    let n_cells = max(vec3f(s.n.xyz), vec3f(1.0));
     var m = vec2f(0.0);
     for (var k = 0u; k < 216u; k++) {
         let o = vec3f(vec3u(k % 6u, (k / 6u) % 6u, k / 36u)) * 2.0 - 1.0;
-        let q = textureSampleLevel(gas, lin, (vec3f(id * 8u) + o) / vec3f(s.n.xyz), 0.0);
+        let q = textureSampleLevel(gas, lin, (vec3f(id * 8u) + o) / n_cells, 0.0);
         let t = thick(q, s.soot.w, s.dust.w);
         m = max(m, vec2f(t.x + t.y + young(q), q.x));
     }
@@ -31,40 +32,44 @@ fn fullness(@builtin(global_invocation_id) id: vec3u) {
 /// One lamp for every burning block.
 @compute @workgroup_size(4, 4, 4)
 fn gather(@builtin(global_invocation_id) id: vec3u) {
-    if (any(id >= s.n.xyz / 8u)) { return; }
+    if (any(id >= textureDimensions(full))) { return; }
     let m = textureLoad(full, vec3i(id), 0).xy;
     if (m.y < 0.5 || m.x < 1e-3) { return; }
+    let n_cells = max(vec3f(s.n.xyz), vec3f(1.0));
     var mid = vec3f(0.0); var sum = vec3f(0.0); var weight = 0.0; var stop = 0.0;
     for (var k = 0u; k < 64u; k++) {
         let o = vec3u(k & 3u, (k >> 2u) & 3u, k >> 4u) * 2u;
-        let q = textureSampleLevel(gas, lin, (vec3f(id * 8u + o) + 1.0) / vec3f(s.n.xyz), 0.0);
+        let q = textureSampleLevel(gas, lin, (vec3f(id * 8u + o) + 1.0) / n_cells, 0.0);
         let t = thick(q, s.soot.w, s.dust.w);
         let a = t.x * (1.0 - s.soot.x) + young(q);
         let e = glowing(q.x + T0, s.fire.y) * a;
         sum += e; mid += (vec3f(id * 8u + o) + 1.0) * e.x; weight += e.x;
         stop += t.x + t.y;
     }
-    let h = s.origin.w;
+    let h = max(s.origin.w, 1e-4);
     // a thick block only shines from its skin
     let through = stop / 64.0 * 8.0 * h;
     let out = (1.0 - exp(-through)) / max(through, 1e-3);
     let power = sum * s.fire.x * out * 8.0 * h * h * h;
     if (power.x < 1e-3) { return; }
     let i = atomicAdd(&lamp_count, 1u);
-    if (i < MOST_LAMPS) { lamps[i] = Lamp(vec4f(s.origin.xyz + mid / weight * h, 4.0 * h), vec4f(power, 0.0)); }
+    if (i < MOST_LAMPS) { lamps[i] = Lamp(vec4f(s.origin.xyz + mid / max(weight, 1e-6) * h, 4.0 * h), vec4f(power, 0.0)); }
 }
 
 fn tau(q: vec4f) -> f32 { let t = thick(q, s.soot.w, s.dust.w); return t.x + t.y; }
 /// Smoke between `at_` (0..1 in the box) and the edge of the box.
 fn way_out(at_: vec3f, dir: vec3f, first: f32) -> f32 {
-    let size = vec3f(s.n.xyz) * s.origin.w;
+    let n_cells = max(vec3f(s.n.xyz), vec3f(1.0));
+    let size = n_cells * max(s.origin.w, 1e-4);
+    let full_dim = vec3f(textureDimensions(full));
     var sum = 0.0;
     var step = first;
     var t = step * 0.5;
     for (var i = 0; i < 40; i++) {
         let u = at_ + dir * t / size;
         if (any(u < vec3f(0.0)) || any(u > vec3f(1.0))) { break; }
-        if (textureLoad(full, vec3i(u * vec3f(s.n.xyz) / 8.0), 0).x > 0.0) { sum += tau(textureSampleLevel(gas, lin, u, 0.0)) * step; }
+        let block = clamp(floor(u * n_cells / 8.0), vec3f(0.0), full_dim - 1.0);
+        if (textureLoad(full, vec3i(block), 0).x > 0.0) { sum += tau(textureSampleLevel(gas, lin, u, 0.0)) * step; }
         t += step * 0.5;
         step *= 1.09;
         t += step * 0.5;

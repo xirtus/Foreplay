@@ -300,15 +300,25 @@ fn pick(protos: &[ScatterPrototype], instances: &[ScatterInstance], camera: &Sca
         .iter()
         .map(|inst| {
             let p = protos.get(inst.proto as usize)?;
-            let (c0, r0) = bounds[inst.proto as usize];
             let m = &inst.m;
+            if !m.iter().flatten().all(|x| x.is_finite()) {
+                return None;
+            }
+            let (c0, r0) = bounds[inst.proto as usize];
             let c = [
                 m[0][0] * c0[0] + m[0][1] * c0[1] + m[0][2] * c0[2] + m[0][3],
                 m[1][0] * c0[0] + m[1][1] * c0[1] + m[1][2] * c0[2] + m[1][3],
                 m[2][0] * c0[0] + m[2][1] * c0[1] + m[2][2] * c0[2] + m[2][3],
             ];
             let col = |j: usize| m[0][j] * m[0][j] + m[1][j] * m[1][j] + m[2][j] * m[2][j];
-            let r = r0 * col(0).max(col(1)).max(col(2)).sqrt();
+            let scale = col(0).max(col(1)).max(col(2)).sqrt();
+            if !(scale > 0.0 && scale.is_finite()) {
+                return None;
+            }
+            let r = r0 * scale;
+            if !c.iter().all(|x| x.is_finite()) || !r.is_finite() {
+                return None;
+            }
             let reach = r + slack(inst.proto as usize, r);
             for pl in &planes {
                 if pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] + pl[3] < -reach {
@@ -318,6 +328,9 @@ fn pick(protos: &[ScatterPrototype], instances: &[ScatterInstance], camera: &Sca
             let d = [c[0] - camera.position[0], c[1] - camera.position[1], c[2] - camera.position[2]];
             let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-4);
             let px = 2.0 * r * camera.proj_scale / dist;
+            if !px.is_finite() {
+                return None;
+            }
             p.lods.iter().position(|l| px >= l.min_px).map(|l| l as u8)
         })
         .collect()
