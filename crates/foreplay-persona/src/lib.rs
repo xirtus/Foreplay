@@ -174,12 +174,16 @@ pub use dna_v28::{
 };
 pub use dna_v28_ecs::{DnaV28Rig, evaluate_dirty_dna_v28_personas_system};
 pub use dna_v28_eval::{
-    DnaV28Capabilities, DnaV28ControlLayout, DnaV28EvalError, DnaV28Evaluation, DnaV28Evaluator,
+    DnaV28Capabilities, DnaV28ControlLayout, DnaV28EvalError, DnaV28EvalPlan, DnaV28EvalScratch,
+    DnaV28Evaluation, DnaV28Evaluator,
 };
-pub use dna_v28_runtime::{DnaV28Character, DnaV28CharacterError, evaluation_to_persona_output};
+pub use dna_v28_runtime::{
+    DnaV28Character, DnaV28CharacterError, evaluation_scratch_to_persona_output_into,
+    evaluation_to_persona_output,
+};
 pub use dna_v28_skin::{
-    DnaV28SkinError, DnaV28SkinnedGeometry, DnaV28SkinnedMesh, neutral_world_matrices,
-    skin_dna_v28, to_preview_meters,
+    DnaV28SkinCache, DnaV28SkinError, DnaV28SkinnedGeometry, DnaV28SkinnedMesh,
+    neutral_world_matrices, skin_dna_v28, skin_dna_v28_with_cache, to_preview_meters,
 };
 pub use ecs_components::{
     PersonaArchetype, PersonaDirtyFlags, PersonaExpressionState, PersonaLodTier,

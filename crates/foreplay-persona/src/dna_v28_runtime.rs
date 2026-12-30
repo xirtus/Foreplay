@@ -35,23 +35,48 @@
 //! v2.8 deformation, and treat `PersonaRigOutput` as a field/unit-compatible
 //! interchange type rather than a remapping to the legacy Euler convention.
 
+use std::sync::{Arc, OnceLock};
+
 use thiserror::Error;
 
 use crate::dna_v28::{DnaV28Document, DnaV28Error};
-use crate::dna_v28_eval::{DnaV28EvalError, DnaV28Evaluation, DnaV28Evaluator};
-use crate::dna_v28_skin::{DnaV28SkinError, DnaV28SkinnedGeometry, skin_dna_v28};
+use crate::dna_v28_eval::{DnaV28EvalError, DnaV28EvalPlan, DnaV28EvalScratch, DnaV28Evaluation};
+use crate::dna_v28_skin::{
+    DnaV28SkinCache, DnaV28SkinError, DnaV28SkinnedGeometry, skin_dna_v28_deltas,
+};
 use crate::rig_eval::{PersonaJointDelta9, PersonaRigOutput, TOTAL_PSD_CHANNELS};
 
-/// An owned decoded DNA 2.8 character with evaluator and skinning entry
-/// points.
-///
-/// The evaluator's compiled plans borrow the document internally and are
-/// rebuilt for each call; this keeps the type fully owned (no self-referential
-/// unsafe state) while giving callers a single value to move through runtime
-/// systems.
-#[derive(Clone, Debug, PartialEq)]
+/// An owned decoded DNA 2.8 character with cached evaluation plan, cached
+/// bind-pose skinning matrices, and zero-allocation scratch entry points.
+#[derive(Debug)]
 pub struct DnaV28Character {
     pub document: DnaV28Document,
+    eval_plan: OnceLock<Result<Arc<DnaV28EvalPlan>, DnaV28EvalError>>,
+    skin_cache: OnceLock<Result<Arc<DnaV28SkinCache>, DnaV28SkinError>>,
+}
+
+impl Clone for DnaV28Character {
+    fn clone(&self) -> Self {
+        let eval_plan = OnceLock::new();
+        if let Some(cached) = self.eval_plan.get() {
+            let _ = eval_plan.set(cached.clone());
+        }
+        let skin_cache = OnceLock::new();
+        if let Some(cached) = self.skin_cache.get() {
+            let _ = skin_cache.set(cached.clone());
+        }
+        Self {
+            document: self.document.clone(),
+            eval_plan,
+            skin_cache,
+        }
+    }
+}
+
+impl PartialEq for DnaV28Character {
+    fn eq(&self, other: &Self) -> bool {
+        self.document == other.document
+    }
 }
 
 /// Errors from adapter operations that combine evaluation and skinning.
@@ -68,15 +93,55 @@ pub enum DnaV28CharacterError {
 impl DnaV28Character {
     /// Decodes an indexed DNA 2.8 byte stream into an owned runtime character.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, DnaV28Error> {
-        Ok(Self {
-            document: DnaV28Document::parse(bytes)?,
-        })
+        Ok(Self::from_document(DnaV28Document::parse(bytes)?))
     }
 
     /// Wraps an already decoded document.
     #[must_use]
     pub fn from_document(document: DnaV28Document) -> Self {
-        Self { document }
+        Self {
+            document,
+            eval_plan: OnceLock::new(),
+            skin_cache: OnceLock::new(),
+        }
+    }
+
+    /// Returns the cached owned [`DnaV28EvalPlan`], compiling it once on first use.
+    pub fn eval_plan(&self) -> Result<&DnaV28EvalPlan, DnaV28EvalError> {
+        let entry = self
+            .eval_plan
+            .get_or_init(|| DnaV28EvalPlan::new(&self.document).map(Arc::new));
+        match entry {
+            Ok(plan) => Ok(plan.as_ref()),
+            Err(err) => Err(err.clone()),
+        }
+    }
+
+    /// Returns the cached [`DnaV28SkinCache`], computing neutral world inverses
+    /// once on first use.
+    pub fn skin_cache(&self) -> Result<&DnaV28SkinCache, DnaV28SkinError> {
+        let entry = self
+            .skin_cache
+            .get_or_init(|| DnaV28SkinCache::new(&self.document).map(Arc::new));
+        match entry {
+            Ok(cache) => Ok(cache.as_ref()),
+            Err(err) => Err(err.clone()),
+        }
+    }
+
+    /// Evaluates all implemented stages for `lod` into a reusable
+    /// [`DnaV28EvalScratch`] using the cached [`DnaV28EvalPlan`].
+    pub fn evaluate_lod_into(
+        &self,
+        raw_controls: &[f32],
+        lod: u16,
+        scratch: &mut DnaV28EvalScratch,
+    ) -> Result<(), DnaV28EvalError> {
+        let lod_count = self.document.descriptor.lod_count;
+        if lod >= lod_count {
+            return Err(DnaV28EvalError::LodOutOfRange { lod, lod_count });
+        }
+        self.eval_plan()?.evaluate_lod_into(raw_controls, lod, scratch)
     }
 
     /// Evaluates all implemented stages for `lod`, returning an owned
@@ -86,23 +151,48 @@ impl DnaV28Character {
         raw_controls: &[f32],
         lod: u16,
     ) -> Result<DnaV28Evaluation, DnaV28EvalError> {
-        DnaV28Evaluator::new(&self.document)?.evaluate_lod(raw_controls, lod)
+        let mut scratch = DnaV28EvalScratch::new();
+        self.evaluate_lod_into(raw_controls, lod, &mut scratch)?;
+        Ok(scratch.into_evaluation())
     }
 
-    /// Evaluates and skins the character in one call.
+    /// Evaluates and skins the character in one call using the cached plan and
+    /// cached neutral-world inverses.
     pub fn skin(
         &self,
         raw_controls: &[f32],
         lod: u16,
     ) -> Result<DnaV28SkinnedGeometry, DnaV28CharacterError> {
-        let evaluation = self.evaluate(raw_controls, lod)?;
-        Ok(skin_dna_v28(&self.document, Some(&evaluation), lod)?)
+        let mut scratch = DnaV28EvalScratch::new();
+        self.skin_with_scratch(raw_controls, lod, &mut scratch)
+    }
+
+    /// Evaluates into `scratch` and skins `lod` using the cached plan and
+    /// cached bind-pose inverses.
+    pub fn skin_with_scratch(
+        &self,
+        raw_controls: &[f32],
+        lod: u16,
+        scratch: &mut DnaV28EvalScratch,
+    ) -> Result<DnaV28SkinnedGeometry, DnaV28CharacterError> {
+        self.evaluate_lod_into(raw_controls, lod, scratch)?;
+        let joint_outputs = scratch
+            .joint_outputs()
+            .ok_or(DnaV28SkinError::MissingJointOutputs)?;
+        let cache = self.skin_cache()?;
+        Ok(skin_dna_v28_deltas(
+            &self.document,
+            Some(cache),
+            Some(joint_outputs),
+            lod,
+        )?)
     }
 
     /// Returns the neutral/bind skin for `lod` without constructing an
     /// evaluation.
     pub fn skin_neutral(&self, lod: u16) -> Result<DnaV28SkinnedGeometry, DnaV28CharacterError> {
-        Ok(skin_dna_v28(&self.document, None, lod)?)
+        let cache = self.skin_cache()?;
+        Ok(skin_dna_v28_deltas(&self.document, Some(cache), None, lod)?)
     }
 
     /// Optional-raw convenience: `None` selects the neutral/bind pose.
@@ -115,6 +205,19 @@ impl DnaV28Character {
             Some(raw_controls) => self.skin(raw_controls, lod),
             None => self.skin_neutral(lod),
         }
+    }
+
+    /// Evaluates using `scratch` and writes directly into `output` with zero
+    /// steady-state heap allocations. On error `output` is left untouched.
+    pub fn evaluate_persona_output_into(
+        &self,
+        raw_controls: &[f32],
+        lod: u16,
+        scratch: &mut DnaV28EvalScratch,
+        output: &mut PersonaRigOutput,
+    ) -> Result<(), DnaV28EvalError> {
+        self.evaluate_lod_into(raw_controls, lod, scratch)?;
+        evaluation_scratch_to_persona_output_into(&self.document, scratch, output)
     }
 
     /// Evaluates and maps the result into the legacy [`PersonaRigOutput`]
@@ -130,8 +233,10 @@ impl DnaV28Character {
         raw_controls: &[f32],
         lod: u16,
     ) -> Result<PersonaRigOutput, DnaV28EvalError> {
-        let evaluation = self.evaluate(raw_controls, lod)?;
-        evaluation_to_persona_output(&self.document, &evaluation)
+        let mut scratch = DnaV28EvalScratch::new();
+        let mut output = PersonaRigOutput::default();
+        self.evaluate_persona_output_into(raw_controls, lod, &mut scratch, &mut output)?;
+        Ok(output)
     }
 }
 
@@ -141,6 +246,61 @@ fn translation_unit_to_metres(document: &DnaV28Document) -> f32 {
     } else {
         1.0
     }
+}
+
+/// Maps a populated [`DnaV28EvalScratch`] directly into an existing
+/// [`PersonaRigOutput`] without reallocating its buffers once sized.
+///
+/// Validation runs before mutating `output`, so an error leaves `output` intact.
+pub fn evaluation_scratch_to_persona_output_into(
+    document: &DnaV28Document,
+    scratch: &DnaV28EvalScratch,
+    output: &mut PersonaRigOutput,
+) -> Result<(), DnaV28EvalError> {
+    let joint_outputs = scratch
+        .joint_outputs()
+        .ok_or(DnaV28EvalError::UnsupportedStage("joint outputs"))?;
+    let joint_count = document.definition.joint_names.len();
+    let expected_joint_values = joint_count.checked_mul(9).ok_or(
+        DnaV28EvalError::InvalidBehavior("joint count overflows the 9-float joint output layout"),
+    )?;
+    if joint_outputs.len() != expected_joint_values {
+        return Err(DnaV28EvalError::InvalidBehavior(
+            "joint_outputs length does not match nine floats per joint",
+        ));
+    }
+
+    let translation_scale = translation_unit_to_metres(document);
+    output.joint_deltas.clear();
+    output.joint_deltas.reserve(joint_count);
+    for values in joint_outputs.chunks_exact(9) {
+        output.joint_deltas.push(PersonaJointDelta9 {
+            tx: values[0] * translation_scale,
+            ty: values[1] * translation_scale,
+            tz: values[2] * translation_scale,
+            rx: values[3],
+            ry: values[4],
+            rz: values[5],
+            sx: values[6],
+            sy: values[7],
+            sz: values[8],
+        });
+    }
+
+    if output.psd_values.len() != TOTAL_PSD_CHANNELS {
+        output.psd_values.clear();
+        output.psd_values.resize(TOTAL_PSD_CHANNELS, 0.0);
+    } else {
+        output.psd_values.fill(0.0);
+    }
+    let copied = scratch.psd_values.len().min(TOTAL_PSD_CHANNELS);
+    output.psd_values[..copied].copy_from_slice(&scratch.psd_values[..copied]);
+
+    output.blendshape_weights.clear();
+    if let Some(bs) = scratch.blend_shape_outputs() {
+        output.blendshape_weights.extend_from_slice(bs);
+    }
+    Ok(())
 }
 
 /// Maps an owned [`DnaV28Evaluation`] to the legacy [`PersonaRigOutput`]
@@ -336,5 +496,224 @@ mod tests {
         let skinned = character.skin(&raw, 0).unwrap();
         assert_eq!(skinned.meshes.len(), 1);
         assert_eq!(skinned.meshes[0].positions.len(), 30_455);
+    }
+
+    #[test]
+    fn cached_eval_plan_and_scratch_match_direct_evaluator_and_accelerate_repeated_eval() {
+        use crate::dna_v28::{
+            DnaV28AnimatedMaps, DnaV28Behavior, DnaV28BlendShapeChannels, DnaV28ConditionalTable,
+            DnaV28Controls, DnaV28CoordinateSystem, DnaV28Definition, DnaV28Descriptor,
+            DnaV28JointBehaviorMetadata, DnaV28JointGroup, DnaV28JointRepresentation, DnaV28Joints,
+            DnaV28LodMapping, DnaV28PsdMatrix, DnaV28SurjectiveMapping,
+        };
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        // Synthetic 160-raw, 128-PSD, 200-joint (100 Euler + 100 Quaternion) document
+        // so parity and speedup are always measured without external fixtures.
+        let raw_count = 160_usize;
+        let psd_count = 128_usize;
+        let joint_count = 200_usize;
+        let mut psd_rows = Vec::with_capacity(psd_count * 2);
+        let mut psd_cols = Vec::with_capacity(psd_count * 2);
+        let mut psd_vals = Vec::with_capacity(psd_count * 2);
+        for p in 0..psd_count {
+            let row = (raw_count + p) as u16;
+            psd_rows.push(row);
+            psd_cols.push((p % raw_count) as u16);
+            psd_vals.push(0.9);
+            psd_rows.push(row);
+            psd_cols.push(((p * 7 + 5) % raw_count) as u16);
+            psd_vals.push(0.8);
+        }
+        let col_count = 64_usize;
+        let input_indices: Vec<u16> = (0..col_count).map(|c| (c * 2) as u16).collect();
+        let output_indices: Vec<u16> = (0..joint_count)
+            .flat_map(|j| {
+                let b = (j * 9) as u16;
+                [b, b + 1, b + 2, b + 3, b + 4, b + 5]
+            })
+            .collect();
+        let row_count = output_indices.len();
+        let mut values = vec![0.0_f32; row_count * col_count];
+        for r in 0..row_count {
+            for c in 0..col_count {
+                if (r + c) % 5 == 0 {
+                    values[r * col_count + c] = 0.05 * (((r * 13 + c * 7) % 11) as f32 - 5.0);
+                }
+            }
+        }
+        let joint_representations: Vec<DnaV28JointRepresentation> = (0..joint_count)
+            .map(|j| DnaV28JointRepresentation {
+                translation: 0,
+                rotation: if j < 100 { 0 } else { 1 },
+                scale: 0,
+            })
+            .collect();
+        let document = DnaV28Document {
+            version: [2, 8],
+            descriptor: DnaV28Descriptor {
+                name: "synth_eval".to_owned(),
+                archetype: 0,
+                gender: 0,
+                age: 30,
+                metadata: Vec::new(),
+                translation_unit: 0,
+                rotation_unit: 0,
+                coordinate_system: DnaV28CoordinateSystem { x: 0, y: 1, z: 2 },
+                lod_count: 2,
+                max_lod: 1,
+                db_complexity: String::new(),
+                db_name: String::new(),
+            },
+            definition: DnaV28Definition {
+                lod_joint_mapping: DnaV28LodMapping {
+                    lods: vec![0, 0],
+                    indices: vec![(0..joint_count as u16).collect()],
+                },
+                lod_blend_shape_mapping: DnaV28LodMapping {
+                    lods: vec![0, 0],
+                    indices: vec![Vec::new()],
+                },
+                lod_animated_map_mapping: DnaV28LodMapping {
+                    lods: vec![0, 0],
+                    indices: vec![Vec::new()],
+                },
+                lod_mesh_mapping: DnaV28LodMapping {
+                    lods: vec![0, 0],
+                    indices: vec![Vec::new()],
+                },
+                gui_control_names: Vec::new(),
+                raw_control_names: (0..raw_count).map(|i| format!("ctrl_{i}")).collect(),
+                joint_names: (0..joint_count).map(|j| format!("joint_{j}")).collect(),
+                blend_shape_channel_names: Vec::new(),
+                animated_map_names: Vec::new(),
+                mesh_names: Vec::new(),
+                mesh_blend_shape_channel_mapping: DnaV28SurjectiveMapping {
+                    from: Vec::new(),
+                    to: Vec::new(),
+                },
+                joint_hierarchy: vec![0; joint_count],
+                neutral_joint_translations: vec![[0.0; 3]; joint_count],
+                neutral_joint_rotations: vec![[0.0; 3]; joint_count],
+            },
+            behavior: Some(DnaV28Behavior {
+                controls: DnaV28Controls {
+                    psd_count: psd_count as u16,
+                    conditionals: DnaV28ConditionalTable {
+                        input_indices: Vec::new(),
+                        output_indices: Vec::new(),
+                        from_values: Vec::new(),
+                        to_values: Vec::new(),
+                        slope_values: Vec::new(),
+                        cut_values: Vec::new(),
+                    },
+                    psds: DnaV28PsdMatrix {
+                        rows: psd_rows,
+                        columns: psd_cols,
+                        values: psd_vals,
+                    },
+                },
+                joints: DnaV28Joints {
+                    row_count: (joint_count * 9) as u16,
+                    col_count: (raw_count + psd_count) as u16,
+                    joint_groups: vec![DnaV28JointGroup {
+                        lods: vec![row_count as u16, (row_count / 2) as u16],
+                        input_indices,
+                        output_indices,
+                        values,
+                        joint_indices: (0..joint_count as u16).collect(),
+                    }],
+                },
+                blend_shape_channels: DnaV28BlendShapeChannels {
+                    lods: vec![0, 0],
+                    input_indices: Vec::new(),
+                    output_indices: Vec::new(),
+                },
+                animated_maps: DnaV28AnimatedMaps {
+                    lods: vec![0, 0],
+                    conditionals: DnaV28ConditionalTable {
+                        input_indices: Vec::new(),
+                        output_indices: Vec::new(),
+                        from_values: Vec::new(),
+                        to_values: Vec::new(),
+                        slope_values: Vec::new(),
+                        cut_values: Vec::new(),
+                    },
+                },
+            }),
+            geometry: None,
+            descriptor_ext: None,
+            joint_behavior_metadata: Some(DnaV28JointBehaviorMetadata {
+                joint_representations,
+            }),
+            twist_swing: None,
+            rbf: None,
+        };
+
+        let character = DnaV28Character::from_document(document);
+        // Sparse active raw controls (realistic facial/body expression frame).
+        let mut raw = vec![0.0_f32; raw_count];
+        for v in raw.iter_mut().step_by(17) {
+            *v = 0.65;
+        }
+        let baseline = DnaV28Evaluator::new(&character.document)
+            .unwrap()
+            .evaluate_lod(&raw, 0)
+            .unwrap();
+        let expected_output = evaluation_to_persona_output(&character.document, &baseline).unwrap();
+
+        let mut scratch = DnaV28EvalScratch::new();
+        let mut output = PersonaRigOutput::default();
+        character
+            .evaluate_persona_output_into(&raw, 0, &mut scratch, &mut output)
+            .unwrap();
+        assert_eq!(output.psd_values.len(), expected_output.psd_values.len());
+        let mut max_diff = 0.0_f32;
+        for (a, b) in output.psd_values.iter().zip(&expected_output.psd_values) {
+            max_diff = max_diff.max((a - b).abs());
+        }
+        for (a, b) in output.joint_deltas.iter().zip(&expected_output.joint_deltas) {
+            max_diff = max_diff
+                .max((a.tx - b.tx).abs())
+                .max((a.ty - b.ty).abs())
+                .max((a.tz - b.tz).abs())
+                .max((a.rx - b.rx).abs())
+                .max((a.ry - b.ry).abs())
+                .max((a.rz - b.rz).abs())
+                .max((a.sx - b.sx).abs())
+                .max((a.sy - b.sy).abs())
+                .max((a.sz - b.sz).abs());
+        }
+        assert!(max_diff < 1e-6, "cached eval max diff {max_diff}");
+
+        let iters = 100;
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            let eval = DnaV28Evaluator::new(black_box(&character.document))
+                .unwrap()
+                .evaluate_lod(black_box(&raw), 0)
+                .unwrap();
+            black_box(evaluation_to_persona_output(&character.document, &eval).unwrap());
+        }
+        let before_us = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+
+        let t1 = Instant::now();
+        for _ in 0..iters {
+            character
+                .evaluate_persona_output_into(
+                    black_box(&raw),
+                    0,
+                    black_box(&mut scratch),
+                    black_box(&mut output),
+                )
+                .unwrap();
+            black_box(&output);
+        }
+        let after_us = t1.elapsed().as_secs_f64() * 1e6 / iters as f64;
+        eprintln!(
+            "DNA28_RUNTIME_BENCH (160r/128p/200j): before={before_us:.1}us -> after={after_us:.1}us ({:.1}x) max_diff={max_diff:.2e}",
+            before_us / after_us.max(1e-9)
+        );
     }
 }

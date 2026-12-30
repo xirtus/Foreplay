@@ -46,7 +46,7 @@ use crate::dna_v28::{DnaV28Document, DnaV28MeshGeometry, DnaV28RotationSequence}
 use crate::dna_v28_eval::DnaV28Evaluation;
 
 /// Errors raised while building or applying a DNA 2.8 skin pose.
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum DnaV28SkinError {
     /// The document has no `geom` layer.
     #[error("DNA document has no decoded geometry layer")]
@@ -256,12 +256,11 @@ fn matrix_multiply(lhs: &Mat4, rhs: &Mat4) -> Mat4 {
     result
 }
 
-fn transform_point(matrix: &Mat4, point: [f32; 3]) -> Vec4 {
+fn transform_point3(matrix: &Mat4, point: [f32; 3]) -> [f32; 3] {
     [
         matrix[0][0] * point[0] + matrix[0][1] * point[1] + matrix[0][2] * point[2] + matrix[0][3],
         matrix[1][0] * point[0] + matrix[1][1] * point[1] + matrix[1][2] * point[2] + matrix[1][3],
         matrix[2][0] * point[0] + matrix[2][1] * point[1] + matrix[2][2] * point[2] + matrix[2][3],
-        matrix[3][0] * point[0] + matrix[3][1] * point[1] + matrix[3][2] * point[2] + matrix[3][3],
     ]
 }
 
@@ -337,8 +336,126 @@ fn invert_matrix(matrix: &Mat4) -> Mat4 {
     inverse
 }
 
-fn build_joint_worlds(
+/// Precomputed bind-pose skeleton data for repeated [`skin_dna_v28_with_cache`] calls.
+///
+/// Caches each joint's neutral quaternion, neutral world matrix, and inverted
+/// neutral world matrix (`inverse(bind_world[j])`) so per-frame skinning avoids
+/// recomputing neutral Euler->quaternion trigonometry and 4x4 cofactor inversions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DnaV28SkinCache {
+    joint_count: usize,
+    rotation_unit: u16,
+    sequence: DnaV28RotationSequence,
+    signs: [i32; 3],
+    neutral_quaternions: Vec<Vec4>,
+    neutral_world: Vec<Mat4>,
+    neutral_world_inv: Vec<Mat4>,
+}
+
+impl DnaV28SkinCache {
+    /// Precomputes neutral quaternions, neutral world matrices, and their
+    /// inverses for `document`.
+    pub fn new(document: &DnaV28Document) -> Result<Self, DnaV28SkinError> {
+        let definition = &document.definition;
+        let joint_count = definition.joint_names.len();
+        let translations = &definition.neutral_joint_translations;
+        let rotations = &definition.neutral_joint_rotations;
+        let hierarchy = &definition.joint_hierarchy;
+        if translations.len() != joint_count
+            || rotations.len() != joint_count
+            || hierarchy.len() != joint_count
+        {
+            return Err(DnaV28SkinError::JointDataCount {
+                joints: joint_count,
+                translations: translations.len(),
+                rotations: rotations.len(),
+                hierarchy: hierarchy.len(),
+            });
+        }
+        let (sequence, signs) = document_rotation_config(document)?;
+        let rotation_unit = document.descriptor.rotation_unit;
+        let conversion = |value: f32| {
+            if rotation_unit == 0 {
+                degrees_to_radians(value)
+            } else {
+                value
+            }
+        };
+
+        let mut neutral_quaternions = Vec::with_capacity(joint_count);
+        let mut neutral_world = vec![IDENTITY; joint_count];
+        for joint in 0..joint_count {
+            let neutral_rotation = rotations[joint];
+            let neutral_quaternion = quaternion_from_euler(
+                [
+                    conversion(neutral_rotation[0]),
+                    conversion(neutral_rotation[1]),
+                    conversion(neutral_rotation[2]),
+                ],
+                sequence,
+                signs,
+            );
+            neutral_quaternions.push(neutral_quaternion);
+            let local = local_matrix(translations[joint], neutral_quaternion, [1.0, 1.0, 1.0]);
+            let parent = usize::from(hierarchy[joint]);
+            if parent == joint || parent >= joint_count {
+                neutral_world[joint] = local;
+            } else if parent < joint {
+                neutral_world[joint] = matrix_multiply(&neutral_world[parent], &local);
+            } else {
+                return Err(DnaV28SkinError::JointParentOrder { joint, parent });
+            }
+        }
+        let neutral_world_inv = neutral_world.iter().map(invert_matrix).collect();
+        Ok(Self {
+            joint_count,
+            rotation_unit,
+            sequence,
+            signs,
+            neutral_quaternions,
+            neutral_world,
+            neutral_world_inv,
+        })
+    }
+
+    /// Number of joints stored in this cache.
+    #[must_use]
+    pub fn joint_count(&self) -> usize {
+        self.joint_count
+    }
+
+    /// Checks whether this cache's joint count and rotation metadata still match `document`.
+    #[must_use]
+    pub(crate) fn matches_document(&self, document: &DnaV28Document) -> bool {
+        if self.joint_count != document.definition.joint_names.len()
+            || self.rotation_unit != document.descriptor.rotation_unit
+        {
+            return false;
+        }
+        match document_rotation_config(document) {
+            Ok((sequence, signs)) => self.sequence == sequence && self.signs == signs,
+            Err(_) => false,
+        }
+    }
+}
+
+fn document_rotation_config(
     document: &DnaV28Document,
+) -> Result<(DnaV28RotationSequence, [i32; 3]), DnaV28SkinError> {
+    match document.descriptor_ext.as_ref() {
+        None => Ok((DnaV28RotationSequence::Xyz, [1_i32, 1, 1])),
+        Some(ext) => Ok((
+            DnaV28RotationSequence::from_raw(ext.rotation_sequence).ok_or(
+                DnaV28SkinError::UnsupportedRotationSequence(ext.rotation_sequence),
+            )?,
+            ext.rotation_sign,
+        )),
+    }
+}
+
+fn build_joint_worlds_with_neutral_quats(
+    document: &DnaV28Document,
+    neutral_quaternions: Option<&[Vec4]>,
     deltas: Option<&[f32]>,
 ) -> Result<Vec<Mat4>, DnaV28SkinError> {
     let definition = &document.definition;
@@ -357,15 +474,7 @@ fn build_joint_worlds(
             hierarchy: hierarchy.len(),
         });
     }
-    let (sequence, signs) = match document.descriptor_ext.as_ref() {
-        None => (DnaV28RotationSequence::Xyz, [1_i32, 1, 1]),
-        Some(ext) => (
-            DnaV28RotationSequence::from_raw(ext.rotation_sequence).ok_or(
-                DnaV28SkinError::UnsupportedRotationSequence(ext.rotation_sequence),
-            )?,
-            ext.rotation_sign,
-        ),
-    };
+    let (sequence, signs) = document_rotation_config(document)?;
     let rotation_unit = document.descriptor.rotation_unit;
     let conversion = |value: f32| {
         if rotation_unit == 0 {
@@ -378,7 +487,6 @@ fn build_joint_worlds(
     let mut world = vec![IDENTITY; joint_count];
     for joint in 0..joint_count {
         let neutral_translation = translations[joint];
-        let neutral_rotation = rotations[joint];
         let delta = deltas.map(|values| &values[joint * 9..joint * 9 + 9]);
         let delta_translation = delta.map_or([0.0_f32; 3], |value| [value[0], value[1], value[2]]);
         let delta_rotation = delta.map_or([0.0_f32; 3], |value| [value[3], value[4], value[5]]);
@@ -389,25 +497,35 @@ fn build_joint_worlds(
             neutral_translation[1] + delta_translation[1],
             neutral_translation[2] + delta_translation[2],
         ];
-        let neutral_quaternion = quaternion_from_euler(
-            [
-                conversion(neutral_rotation[0]),
-                conversion(neutral_rotation[1]),
-                conversion(neutral_rotation[2]),
-            ],
-            sequence,
-            signs,
-        );
-        let delta_quaternion = quaternion_from_euler(
-            [
-                conversion(delta_rotation[0]),
-                conversion(delta_rotation[1]),
-                conversion(delta_rotation[2]),
-            ],
-            sequence,
-            signs,
-        );
-        let rotation = quaternion_multiply(neutral_quaternion, delta_quaternion);
+        let neutral_quaternion = match neutral_quaternions.and_then(|q| q.get(joint).copied()) {
+            Some(cached) => cached,
+            None => {
+                let neutral_rotation = rotations[joint];
+                quaternion_from_euler(
+                    [
+                        conversion(neutral_rotation[0]),
+                        conversion(neutral_rotation[1]),
+                        conversion(neutral_rotation[2]),
+                    ],
+                    sequence,
+                    signs,
+                )
+            }
+        };
+        let rotation = if delta_rotation == [0.0, 0.0, 0.0] {
+            quaternion_multiply(neutral_quaternion, [0.0, 0.0, 0.0, 1.0])
+        } else {
+            let delta_quaternion = quaternion_from_euler(
+                [
+                    conversion(delta_rotation[0]),
+                    conversion(delta_rotation[1]),
+                    conversion(delta_rotation[2]),
+                ],
+                sequence,
+                signs,
+            );
+            quaternion_multiply(neutral_quaternion, delta_quaternion)
+        };
         let scale = [
             1.0 + delta_scale[0],
             1.0 + delta_scale[1],
@@ -424,6 +542,13 @@ fn build_joint_worlds(
         }
     }
     Ok(world)
+}
+
+fn build_joint_worlds(
+    document: &DnaV28Document,
+    deltas: Option<&[f32]>,
+) -> Result<Vec<Mat4>, DnaV28SkinError> {
+    build_joint_worlds_with_neutral_quats(document, None, deltas)
 }
 
 /// Computes the neutral world matrices from a document's neutral transforms.
@@ -448,25 +573,14 @@ fn flatten_matrix(matrix: Mat4) -> [f32; 16] {
     result
 }
 
-/// Skins the LOD meshes with the default evaluator's 9-float-per-joint output.
-///
-/// `evaluation` may be `None` for the neutral pose (all deltas zero). When it
-/// is present its `lod` must equal `lod`, and its `joint_outputs` must be
-/// `9 * joint_count` floats in the default Euler-angle attribute layout
-/// `[tx, ty, tz, rx, ry, rz, sx, sy, sz]` per joint.
-///
-/// The returned positions stay in the decoded DNA's native coordinate system
-/// and translation unit. For the repo exporter's preview basis use
-/// [`to_preview_meters`].
-pub fn skin_dna_v28(
+/// Skins the LOD meshes using a precomputed [`DnaV28SkinCache`] to avoid
+/// recomputing neutral world matrices and their 4x4 inverses on every pose.
+pub fn skin_dna_v28_with_cache(
     document: &DnaV28Document,
+    cache: &DnaV28SkinCache,
     evaluation: Option<&DnaV28Evaluation>,
     lod: u16,
 ) -> Result<DnaV28SkinnedGeometry, DnaV28SkinError> {
-    let lod_count = document.descriptor.lod_count;
-    if lod >= lod_count {
-        return Err(DnaV28SkinError::LodOutOfRange { lod, lod_count });
-    }
     if let Some(evaluation) = evaluation
         && evaluation.lod != lod
     {
@@ -474,6 +588,30 @@ pub fn skin_dna_v28(
             lod,
             evaluation_lod: evaluation.lod,
         });
+    }
+    let delta_values = match evaluation {
+        Some(evaluation) => Some(
+            evaluation
+                .joint_outputs
+                .as_deref()
+                .ok_or(DnaV28SkinError::MissingJointOutputs)?,
+        ),
+        None => None,
+    };
+    skin_dna_v28_deltas(document, Some(cache), delta_values, lod)
+}
+
+/// Skins the LOD meshes directly from raw 9-float-per-joint `joint_outputs`
+/// using an optional precomputed [`DnaV28SkinCache`].
+pub(crate) fn skin_dna_v28_deltas(
+    document: &DnaV28Document,
+    cache: Option<&DnaV28SkinCache>,
+    delta_values: Option<&[f32]>,
+    lod: u16,
+) -> Result<DnaV28SkinnedGeometry, DnaV28SkinError> {
+    let lod_count = document.descriptor.lod_count;
+    if lod >= lod_count {
+        return Err(DnaV28SkinError::LodOutOfRange { lod, lod_count });
     }
     let geometry = document
         .geometry
@@ -486,32 +624,44 @@ pub fn skin_dna_v28(
             expected: usize::MAX,
             got: 0,
         })?;
-    let delta_values = match evaluation {
-        Some(evaluation) => {
-            let outputs = evaluation
-                .joint_outputs
-                .as_ref()
-                .ok_or(DnaV28SkinError::MissingJointOutputs)?;
-            if outputs.len() != expected_outputs {
-                return Err(DnaV28SkinError::JointOutputCount {
-                    expected: expected_outputs,
-                    got: outputs.len(),
-                });
-            }
-            Some(outputs.as_slice())
-        }
-        None => None,
-    };
+    if let Some(outputs) = delta_values
+        && outputs.len() != expected_outputs
+    {
+        return Err(DnaV28SkinError::JointOutputCount {
+            expected: expected_outputs,
+            got: outputs.len(),
+        });
+    }
 
-    let neutral_world = build_joint_worlds(document, None)?;
-    let posed_world = if delta_values.is_some() {
-        build_joint_worlds(document, delta_values)?
+    let usable_cache = cache.filter(|c| c.matches_document(document));
+    let skin_matrices: Vec<Mat4> = if let Some(cached) = usable_cache {
+        if let Some(deltas) = delta_values {
+            let posed_world = build_joint_worlds_with_neutral_quats(
+                document,
+                Some(&cached.neutral_quaternions),
+                Some(deltas),
+            )?;
+            (0..joint_count)
+                .map(|joint| matrix_multiply(&posed_world[joint], &cached.neutral_world_inv[joint]))
+                .collect()
+        } else {
+            (0..joint_count)
+                .map(|joint| {
+                    matrix_multiply(&cached.neutral_world[joint], &cached.neutral_world_inv[joint])
+                })
+                .collect()
+        }
     } else {
-        neutral_world.clone()
+        let neutral_world = build_joint_worlds(document, None)?;
+        let posed_world = if delta_values.is_some() {
+            build_joint_worlds(document, delta_values)?
+        } else {
+            neutral_world.clone()
+        };
+        (0..joint_count)
+            .map(|joint| matrix_multiply(&posed_world[joint], &invert_matrix(&neutral_world[joint])))
+            .collect()
     };
-    let skin_matrices: Vec<Mat4> = (0..joint_count)
-        .map(|joint| matrix_multiply(&posed_world[joint], &invert_matrix(&neutral_world[joint])))
-        .collect();
 
     let mesh_indices = document
         .definition
@@ -532,6 +682,41 @@ pub fn skin_dna_v28(
     Ok(DnaV28SkinnedGeometry { lod, meshes })
 }
 
+/// Skins the LOD meshes with the default evaluator's 9-float-per-joint output.
+///
+/// `evaluation` may be `None` for the neutral pose (all deltas zero). When it
+/// is present its `lod` must equal `lod`, and its `joint_outputs` must be
+/// `9 * joint_count` floats in the default Euler-angle attribute layout
+/// `[tx, ty, tz, rx, ry, rz, sx, sy, sz]` per joint.
+///
+/// The returned positions stay in the decoded DNA's native coordinate system
+/// and translation unit. For the repo exporter's preview basis use
+/// [`to_preview_meters`].
+pub fn skin_dna_v28(
+    document: &DnaV28Document,
+    evaluation: Option<&DnaV28Evaluation>,
+    lod: u16,
+) -> Result<DnaV28SkinnedGeometry, DnaV28SkinError> {
+    if let Some(evaluation) = evaluation
+        && evaluation.lod != lod
+    {
+        return Err(DnaV28SkinError::LodMismatch {
+            lod,
+            evaluation_lod: evaluation.lod,
+        });
+    }
+    let delta_values = match evaluation {
+        Some(evaluation) => Some(
+            evaluation
+                .joint_outputs
+                .as_deref()
+                .ok_or(DnaV28SkinError::MissingJointOutputs)?,
+        ),
+        None => None,
+    };
+    skin_dna_v28_deltas(document, None, delta_values, lod)
+}
+
 fn skin_mesh(
     mesh: &DnaV28MeshGeometry,
     mesh_index: u16,
@@ -539,14 +724,15 @@ fn skin_mesh(
 ) -> Result<DnaV28SkinnedMesh, DnaV28SkinError> {
     let joint_count = skin_matrices.len();
     let mut positions = Vec::with_capacity(mesh.positions.len());
-    // One 3x3 blended skin matrix per position vertex, for normal transform.
-    let mut vertex_matrices: Vec<[[f32; 3]; 3]> = Vec::with_capacity(mesh.positions.len());
+    // Precomputed 3x3 normal matrix (inverse transpose of blended linear skin
+    // matrix) once per position vertex so split vertex-layout seams reuse it.
+    let mut normal_matrices: Vec<[[f32; 3]; 3]> = Vec::with_capacity(mesh.positions.len());
 
     for (vertex_index, &rest) in mesh.positions.iter().enumerate() {
         let vertex_index_u32 = vertex_index as u32;
         let Some(weights_set) = mesh.skin_weights.get(vertex_index) else {
             positions.push(rest);
-            vertex_matrices.push([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+            normal_matrices.push([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
             continue;
         };
         if weights_set.weights.len() != weights_set.joint_indices.len() {
@@ -557,7 +743,7 @@ fn skin_mesh(
                 joints: weights_set.joint_indices.len(),
             });
         }
-        let mut accumulated = [0.0_f32; 4];
+        let mut accumulated = [0.0_f32; 3];
         let mut total = 0.0_f32;
         let mut blended_linear = [[0.0_f32; 3]; 3];
         for (weight, &joint) in weights_set
@@ -574,10 +760,10 @@ fn skin_mesh(
                 });
             }
             let matrix = &skin_matrices[joint_index];
-            let transformed = transform_point(matrix, rest);
-            for component in 0..4 {
-                accumulated[component] += transformed[component] * *weight;
-            }
+            let transformed = transform_point3(matrix, rest);
+            accumulated[0] += transformed[0] * *weight;
+            accumulated[1] += transformed[1] * *weight;
+            accumulated[2] += transformed[2] * *weight;
             total += *weight;
             for row in 0..3 {
                 for column in 0..3 {
@@ -601,9 +787,9 @@ fn skin_mesh(
                     *value /= total;
                 }
             }
-            vertex_matrices.push(blended_linear);
+            normal_matrices.push(compute_normal_matrix(&blended_linear));
         } else {
-            vertex_matrices.push([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+            normal_matrices.push([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
         }
     }
 
@@ -615,12 +801,12 @@ fn skin_mesh(
             .copied()
             .unwrap_or([0.0, 0.0, 1.0]);
         let position_index = layout.position_index as usize;
-        let matrix = vertex_matrices.get(position_index).copied().unwrap_or([
+        let matrix = normal_matrices.get(position_index).copied().unwrap_or([
             [1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
             [0.0, 0.0, 1.0],
         ]);
-        normals.push(transform_normal(&matrix, layout_normal));
+        normals.push(apply_normal_matrix(&matrix, layout_normal));
     }
 
     Ok(DnaV28SkinnedMesh {
@@ -630,8 +816,7 @@ fn skin_mesh(
     })
 }
 
-fn transform_normal(matrix: &[[f32; 3]; 3], normal: [f32; 3]) -> [f32; 3] {
-    // Inverse transpose of the blended 3x3 matrix (cofactor / determinant).
+fn compute_normal_matrix(matrix: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
     let mut cofactor = [[0.0_f32; 3]; 3];
     for row in 0..3 {
         for column in 0..3 {
@@ -646,23 +831,26 @@ fn transform_normal(matrix: &[[f32; 3]; 3], normal: [f32; 3]) -> [f32; 3] {
     let determinant = matrix[0][0] * cofactor[0][0]
         + matrix[0][1] * cofactor[0][1]
         + matrix[0][2] * cofactor[0][2];
-    let transformed = if determinant.abs() > 1.0e-12 {
+    if determinant.abs() > 1.0e-12 {
         let scale = 1.0 / determinant;
-        [
-            (cofactor[0][0] * normal[0] + cofactor[0][1] * normal[1] + cofactor[0][2] * normal[2])
-                * scale,
-            (cofactor[1][0] * normal[0] + cofactor[1][1] * normal[1] + cofactor[1][2] * normal[2])
-                * scale,
-            (cofactor[2][0] * normal[0] + cofactor[2][1] * normal[1] + cofactor[2][2] * normal[2])
-                * scale,
-        ]
+        for row in &mut cofactor {
+            for value in row.iter_mut() {
+                *value *= scale;
+            }
+        }
+        cofactor
     } else {
-        [
-            matrix[0][0] * normal[0] + matrix[0][1] * normal[1] + matrix[0][2] * normal[2],
-            matrix[1][0] * normal[0] + matrix[1][1] * normal[1] + matrix[1][2] * normal[2],
-            matrix[2][0] * normal[0] + matrix[2][1] * normal[1] + matrix[2][2] * normal[2],
-        ]
-    };
+        *matrix
+    }
+}
+
+#[inline]
+fn apply_normal_matrix(matrix: &[[f32; 3]; 3], normal: [f32; 3]) -> [f32; 3] {
+    let transformed = [
+        matrix[0][0] * normal[0] + matrix[0][1] * normal[1] + matrix[0][2] * normal[2],
+        matrix[1][0] * normal[0] + matrix[1][1] * normal[1] + matrix[1][2] * normal[2],
+        matrix[2][0] * normal[0] + matrix[2][1] * normal[1] + matrix[2][2] * normal[2],
+    ];
     let length = (transformed[0] * transformed[0]
         + transformed[1] * transformed[1]
         + transformed[2] * transformed[2])
@@ -1122,6 +1310,200 @@ mod tests {
                 .flat_map(|mesh| mesh.positions.iter())
                 .flatten()
                 .all(|value| value.is_finite())
+        );
+    }
+
+    #[test]
+    fn skin_cache_matches_uncached_within_1e_6_and_reports_perf() {
+        use crate::dna_v28::{
+            DnaV28CoordinateSystem, DnaV28Definition, DnaV28Descriptor, DnaV28Geometry,
+            DnaV28LodMapping, DnaV28SurjectiveMapping, DnaV28VertexLayout,
+            DnaV28VertexSkinWeights,
+        };
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        // Build a synthetic 256-joint, 2,000-vertex, 8,000-layout-corner mesh so
+        // parity and speedup are always verified without external fixtures.
+        let joint_count = 256_usize;
+        let vert_count = 2_000_usize;
+        let joint_names: Vec<String> = (0..joint_count).map(|j| format!("j_{j}")).collect();
+        let joint_hierarchy: Vec<u16> = (0..joint_count)
+            .map(|j| if j == 0 { 0 } else { (j / 2) as u16 })
+            .collect();
+        let neutral_joint_translations: Vec<[f32; 3]> = (0..joint_count)
+            .map(|j| [0.5 * (j % 7) as f32, 0.25 * (j % 5) as f32, 0.1 * (j % 3) as f32])
+            .collect();
+        let neutral_joint_rotations: Vec<[f32; 3]> = (0..joint_count)
+            .map(|j| [(j % 11) as f32 * 2.0, -((j % 7) as f32), (j % 5) as f32])
+            .collect();
+        let positions: Vec<[f32; 3]> = (0..vert_count)
+            .map(|v| [v as f32 * 0.01, (v % 31) as f32 * 0.02, (v % 17) as f32 * 0.03])
+            .collect();
+        let normals: Vec<[f32; 3]> = (0..vert_count)
+            .map(|v| {
+                let x = ((v % 13) as f32 + 1.0) * 0.1;
+                let y = ((v % 19) as f32 + 1.0) * 0.1;
+                let z = 1.0_f32;
+                let l = (x * x + y * y + z * z).sqrt();
+                [x / l, y / l, z / l]
+            })
+            .collect();
+        let skin_weights: Vec<DnaV28VertexSkinWeights> = (0..vert_count)
+            .map(|v| DnaV28VertexSkinWeights {
+                weights: vec![0.6, 0.3, 0.1],
+                joint_indices: vec![
+                    (v % joint_count) as u16,
+                    ((v * 7 + 3) % joint_count) as u16,
+                    ((v * 13 + 11) % joint_count) as u16,
+                ],
+            })
+            .collect();
+        let mut vertex_layouts = Vec::with_capacity(vert_count * 4);
+        for v in 0..vert_count as u32 {
+            for _ in 0..4 {
+                vertex_layouts.push(DnaV28VertexLayout {
+                    position_index: v,
+                    texture_coordinate_index: 0,
+                    normal_index: v,
+                });
+            }
+        }
+        let document = DnaV28Document {
+            version: [2, 8],
+            descriptor: DnaV28Descriptor {
+                name: "synth_skin".to_owned(),
+                archetype: 0,
+                gender: 0,
+                age: 25,
+                metadata: Vec::new(),
+                translation_unit: 0,
+                rotation_unit: 0,
+                coordinate_system: DnaV28CoordinateSystem { x: 0, y: 1, z: 2 },
+                lod_count: 1,
+                max_lod: 0,
+                db_complexity: String::new(),
+                db_name: String::new(),
+            },
+            definition: DnaV28Definition {
+                lod_joint_mapping: DnaV28LodMapping {
+                    lods: vec![0],
+                    indices: vec![(0..joint_count as u16).collect()],
+                },
+                lod_blend_shape_mapping: DnaV28LodMapping {
+                    lods: vec![0],
+                    indices: vec![Vec::new()],
+                },
+                lod_animated_map_mapping: DnaV28LodMapping {
+                    lods: vec![0],
+                    indices: vec![Vec::new()],
+                },
+                lod_mesh_mapping: DnaV28LodMapping {
+                    lods: vec![0],
+                    indices: vec![vec![0]],
+                },
+                gui_control_names: Vec::new(),
+                raw_control_names: Vec::new(),
+                joint_names,
+                blend_shape_channel_names: Vec::new(),
+                animated_map_names: Vec::new(),
+                mesh_names: vec!["mesh0".to_owned()],
+                mesh_blend_shape_channel_mapping: DnaV28SurjectiveMapping {
+                    from: Vec::new(),
+                    to: Vec::new(),
+                },
+                joint_hierarchy,
+                neutral_joint_translations,
+                neutral_joint_rotations,
+            },
+            behavior: None,
+            geometry: Some(DnaV28Geometry {
+                meshes: vec![DnaV28MeshGeometry {
+                    byte_size: 0,
+                    vertex_position_count: positions.len() as u32,
+                    vertex_texture_coordinate_count: 1,
+                    vertex_normal_count: normals.len() as u32,
+                    vertex_layout_count: vertex_layouts.len() as u32,
+                    face_count: 0,
+                    maximum_influence_per_vertex: 3,
+                    skin_weight_count: skin_weights.len() as u32,
+                    blend_shape_target_count: 0,
+                    positions,
+                    texture_coordinates: vec![[0.0, 0.0]],
+                    normals,
+                    vertex_layouts,
+                    faces: Vec::new(),
+                    skin_weights,
+                    blend_shape_targets: Vec::new(),
+                }],
+            }),
+            descriptor_ext: None,
+            joint_behavior_metadata: None,
+            twist_swing: None,
+            rbf: None,
+        };
+
+        let mut joint_outputs = vec![0.0_f32; joint_count * 9];
+        for j in 0..joint_count {
+            if j % 8 == 0 {
+                joint_outputs[j * 9] = 0.2;
+                joint_outputs[j * 9 + 3] = 5.0;
+                joint_outputs[j * 9 + 6] = 0.05;
+            }
+        }
+        let evaluation = DnaV28Evaluation {
+            lod: 0,
+            rbf_values: Vec::new(),
+            psd_values: Vec::new(),
+            joint_outputs: Some(joint_outputs),
+            blend_shape_outputs: None,
+            animated_map_outputs: None,
+            limitations: Vec::new(),
+        };
+
+        let cache = DnaV28SkinCache::new(&document).unwrap();
+        let uncached = skin_dna_v28(&document, Some(&evaluation), 0).unwrap();
+        let cached = skin_dna_v28_with_cache(&document, &cache, Some(&evaluation), 0).unwrap();
+        assert_eq!(uncached.meshes.len(), cached.meshes.len());
+        let mut max_pos_diff = 0.0_f32;
+        let mut max_nrm_diff = 0.0_f32;
+        for (a, b) in uncached.meshes.iter().zip(&cached.meshes) {
+            for (pa, pb) in a.positions.iter().zip(&b.positions) {
+                for k in 0..3 {
+                    max_pos_diff = max_pos_diff.max((pa[k] - pb[k]).abs());
+                }
+            }
+            for (na, nb) in a.normals.iter().zip(&b.normals) {
+                for k in 0..3 {
+                    max_nrm_diff = max_nrm_diff.max((na[k] - nb[k]).abs());
+                }
+            }
+        }
+        assert!(max_pos_diff < 1e-6, "pos diff {max_pos_diff}");
+        assert!(max_nrm_diff < 1e-6, "nrm diff {max_nrm_diff}");
+
+        let iters = 40;
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            black_box(skin_dna_v28(black_box(&document), Some(black_box(&evaluation)), 0).unwrap());
+        }
+        let uncached_us = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+        let t1 = Instant::now();
+        for _ in 0..iters {
+            black_box(
+                skin_dna_v28_with_cache(
+                    black_box(&document),
+                    black_box(&cache),
+                    Some(black_box(&evaluation)),
+                    0,
+                )
+                .unwrap(),
+            );
+        }
+        let cached_us = t1.elapsed().as_secs_f64() * 1e6 / iters as f64;
+        eprintln!(
+            "DNA28_SKIN_BENCH (256j/2kv/8kl): uncached={uncached_us:.1}us -> cached={cached_us:.1}us ({:.2}x) max_pos_diff={max_pos_diff:.2e} max_nrm_diff={max_nrm_diff:.2e}",
+            uncached_us / cached_us.max(1e-9)
         );
     }
 }
