@@ -1538,71 +1538,60 @@ fn strip_ts_types(line: &str) -> String {
     // e.g. "speed: number = 10;" -> "speed = 10;"
     // e.g. "onUpdate(node: IrNode, dt: number)" -> "onUpdate(node, dt)"
     let mut out = String::with_capacity(line.len());
-    let chars: Vec<char> = line.chars().collect();
-    let mut i = 0;
-    let mut in_str = None;
+    let mut in_str: Option<char> = None;
+    let mut prev_bs = false;
     let mut brace_depth = 0i32;
+    let mut skip_until = 0usize;
 
-    while i < chars.len() {
-        let c = chars[i];
-        if in_str.is_some() {
-            if Some(c) == in_str && (i == 0 || chars[i - 1] != '\\') {
+    for (byte_idx, c) in line.char_indices() {
+        if byte_idx < skip_until {
+            continue;
+        }
+        if let Some(q) = in_str {
+            if c == q && !prev_bs {
                 in_str = None;
             }
+            prev_bs = c == '\\' && !prev_bs;
             out.push(c);
-            i += 1;
             continue;
         }
 
         if c == '\'' || c == '"' || c == '`' {
             in_str = Some(c);
+            prev_bs = false;
             out.push(c);
-            i += 1;
             continue;
         }
 
         if c == '{' {
             brace_depth += 1;
             out.push(c);
-            i += 1;
             continue;
         }
         if c == '}' {
             brace_depth = (brace_depth - 1).max(0);
             out.push(c);
-            i += 1;
             continue;
         }
 
         // Check for `: type` (never strip inside object literals `{ k: val }` or before function calls `Type(...)`)
         if c == ':' && brace_depth == 0 {
-            // Peek forward to see if this is a type annotation (e.g. `: number`, `: string`, `: any`, `: IrNode`)
-            let mut j = i + 1;
-            while j < chars.len() && chars[j].is_whitespace() {
-                j += 1;
-            }
-            let type_start = j;
-            while j < chars.len()
-                && (chars[j].is_alphanumeric()
-                    || chars[j] == '_'
-                    || chars[j] == '['
-                    || chars[j] == ']'
-                    || chars[j] == '<'
-                    || chars[j] == '>')
-            {
-                j += 1;
-            }
-            let type_token: String = chars[type_start..j].iter().collect();
-            let mut after_j = j;
-            while after_j < chars.len() && chars[after_j].is_whitespace() {
-                after_j += 1;
-            }
-            let next_char = chars.get(after_j).copied();
-            let followed_by_call_or_member = matches!(next_char, Some('(' | '.'));
+            let after_colon = &line[byte_idx + 1..];
+            let ws_len = after_colon.len() - after_colon.trim_start().len();
+            let rest = &after_colon[ws_len..];
+            let type_len = rest
+                .find(|ch: char| {
+                    !(ch.is_alphanumeric() || matches!(ch, '_' | '[' | ']' | '<' | '>'))
+                })
+                .unwrap_or(rest.len());
+            let type_token = &rest[..type_len];
+            let after_type = rest[type_len..].trim_start();
+            let followed_by_call_or_member =
+                after_type.starts_with('(') || after_type.starts_with('.');
             // If recognized TS primitive or common type followed by '=', ',', ')', ';', '{', or EOF
             let is_type = !followed_by_call_or_member
                 && (matches!(
-                    type_token.as_str(),
+                    type_token,
                     "number"
                         | "string"
                         | "boolean"
@@ -1625,18 +1614,57 @@ fn strip_ts_types(line: &str) -> String {
                 ) || type_token.ends_with("[]"));
 
             if is_type {
-                i = j;
+                skip_until = byte_idx + 1 + ws_len + type_len;
                 continue;
             }
         }
 
         out.push(c);
-        i += 1;
     }
     out
 }
 
 type ParsedModule = (BTreeMap<String, JsFunction>, BTreeMap<String, IrValue>);
+
+/// Splits an expression/block starting immediately after an opening `{` at its matching `}`,
+/// ignoring braces inside string literals. Returns `(body_slice, bytes_consumed_including_close)`.
+fn split_matching_brace_body(after_open: &str) -> (&str, usize) {
+    let mut depth = 1i32;
+    let found = scan_expr_chars(after_open, |byte_idx, c, _, _| {
+        if c == '{' {
+            depth += 1;
+        } else if c == '}' {
+            depth -= 1;
+            if depth == 0 {
+                return std::ops::ControlFlow::Break(byte_idx);
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    });
+    match found {
+        Some(close_idx) => (&after_open[..close_idx], close_idx + 1),
+        None => (after_open, after_open.len()),
+    }
+}
+
+/// Finds the first `(` and its matching `)` in `s`, respecting strings and nested parens.
+fn find_paren_span(s: &str) -> Option<(usize, usize)> {
+    let open = s.find('(')?;
+    let after_open = &s[open + 1..];
+    let mut depth = 1i32;
+    let rel_close = scan_expr_chars(after_open, |byte_idx, c, _, _| {
+        if c == '(' {
+            depth += 1;
+        } else if c == ')' {
+            depth -= 1;
+            if depth == 0 {
+                return std::ops::ControlFlow::Break(byte_idx);
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    })?;
+    Some((open, open + 1 + rel_close))
+}
 
 fn parse_ts_source(source: &str) -> Result<ParsedModule, JsEvalError> {
     let mut functions = BTreeMap::new();
@@ -1674,25 +1702,24 @@ fn parse_ts_source(source: &str) -> Result<ParsedModule, JsEvalError> {
 
     let code = clean_lines.join("\n");
 
-    // Scan for class body or top-level functions and variables
-    let mut cursor = 0;
-    let chars: Vec<char> = code.chars().collect();
+    // Scan for class body or top-level functions and variables using UTF-8 byte offsets.
+    let mut cursor = 0usize;
     let mut pending_rpc: Option<TsRpcConfig> = None;
 
-    while cursor < chars.len() {
-        while cursor < chars.len() && chars[cursor].is_whitespace() {
-            cursor += 1;
-        }
-        if cursor >= chars.len() {
+    while cursor < code.len() {
+        let ws = code[cursor..].len() - code[cursor..].trim_start().len();
+        cursor += ws;
+        if cursor >= code.len() {
             break;
         }
 
+        let remaining = &code[cursor..];
+
         // Check for `@rpc` or `@rpc(...)` decorator
-        let remaining: String = chars[cursor..].iter().collect();
         if remaining.starts_with("@rpc") {
-            let (cfg, next_cursor) = parse_rpc_decorator_at(&chars, cursor);
+            let (cfg, consumed) = parse_rpc_decorator_at(remaining);
             pending_rpc = Some(cfg);
-            cursor = next_cursor;
+            cursor += consumed;
             continue;
         }
 
@@ -1702,25 +1729,11 @@ fn parse_ts_source(source: &str) -> Result<ParsedModule, JsEvalError> {
             || remaining.starts_with("class")
         {
             pending_rpc = None;
-            // Find opening '{'
             if let Some(brace_pos) = remaining.find('{') {
-                let class_body_start = cursor + brace_pos + 1;
-                // Find matching closing '}'
-                let mut depth = 1;
-                let mut body_end = class_body_start;
-                while body_end < chars.len() && depth > 0 {
-                    if chars[body_end] == '{' {
-                        depth += 1;
-                    } else if chars[body_end] == '}' {
-                        depth -= 1;
-                    }
-                    body_end += 1;
-                }
-                let class_body: String = chars[class_body_start..body_end.saturating_sub(1)]
-                    .iter()
-                    .collect();
-                parse_class_body(&class_body, &mut functions, &mut initial_state)?;
-                cursor = body_end;
+                let (class_body, consumed) =
+                    split_matching_brace_body(&remaining[brace_pos + 1..]);
+                parse_class_body(class_body, &mut functions, &mut initial_state)?;
+                cursor += brace_pos + 1 + consumed;
                 continue;
             }
         }
@@ -1730,12 +1743,11 @@ fn parse_ts_source(source: &str) -> Result<ParsedModule, JsEvalError> {
             || remaining.starts_with("export function ")
             || remaining.starts_with("export const ")
         {
-            // parse function
-            let (func, next_cursor) = parse_single_function(&chars, cursor, pending_rpc.take())?;
+            let (func, consumed) = parse_single_function(remaining, pending_rpc.take())?;
             if let Some(f) = func {
                 functions.insert(f.name.clone(), f);
             }
-            cursor = next_cursor;
+            cursor += consumed;
             continue;
         }
 
@@ -1743,7 +1755,7 @@ fn parse_ts_source(source: &str) -> Result<ParsedModule, JsEvalError> {
         if (remaining.starts_with("let ")
             || remaining.starts_with("const ")
             || remaining.starts_with("var "))
-            && let Some(semi) = remaining.find(';')
+            && let Some(semi) = find_top_level_char(remaining, ';')
         {
             let decl_str = &remaining[..semi];
             let cleaned = strip_ts_types(decl_str);
@@ -1754,7 +1766,7 @@ fn parse_ts_source(source: &str) -> Result<ParsedModule, JsEvalError> {
             continue;
         }
 
-        cursor += 1;
+        cursor += remaining.chars().next().map_or(1, char::len_utf8);
     }
 
     Ok((functions, initial_state))
@@ -1765,31 +1777,29 @@ fn parse_class_body(
     functions: &mut BTreeMap<String, JsFunction>,
     initial_state: &mut BTreeMap<String, IrValue>,
 ) -> Result<(), JsEvalError> {
-    let chars: Vec<char> = body.chars().collect();
-    let mut cursor = 0;
+    let mut cursor = 0usize;
     let mut pending_rpc: Option<TsRpcConfig> = None;
 
-    while cursor < chars.len() {
-        while cursor < chars.len() && chars[cursor].is_whitespace() {
-            cursor += 1;
-        }
-        if cursor >= chars.len() {
+    while cursor < body.len() {
+        let ws = body[cursor..].len() - body[cursor..].trim_start().len();
+        cursor += ws;
+        if cursor >= body.len() {
             break;
         }
 
-        let remaining: String = chars[cursor..].iter().collect();
+        let remaining = &body[cursor..];
 
         // Parse `@rpc` or `@rpc(...)` method decorator
         if remaining.starts_with("@rpc") {
-            let (cfg, next_cursor) = parse_rpc_decorator_at(&chars, cursor);
+            let (cfg, consumed) = parse_rpc_decorator_at(remaining);
             pending_rpc = Some(cfg);
-            cursor = next_cursor;
+            cursor += consumed;
             continue;
         }
 
         // Check for class property declaration first if semicolon precedes opening parenthesis
-        let semi_pos = remaining.find(';');
-        let paren_pos = remaining.find('(');
+        let semi_pos = find_top_level_char(remaining, ';');
+        let paren_pos = find_top_level_char(remaining, '(');
 
         if let Some(semi) = semi_pos
             && paren_pos.is_none_or(|p| semi < p)
@@ -1805,111 +1815,76 @@ fn parse_class_body(
         }
 
         // Check for class method e.g. "onReady(node) {" or "public onUpdate(node, dt) {"
-        if let Some(paren_pos) = paren_pos {
-            let prefix = remaining[..paren_pos].trim();
+        if let Some((open_paren, close_paren)) = find_paren_span(remaining) {
+            let prefix = remaining[..open_paren].trim();
             // Prefix should be method name or optional keyword + method name
             let tokens: Vec<&str> = prefix.split_whitespace().collect();
             let method_name = tokens.last().copied().unwrap_or("");
             if is_valid_ident(method_name) && !tokens.contains(&"if") && !tokens.contains(&"while")
             {
-                // Find closing ')'
-                if let Some(close_paren) = remaining[paren_pos..].find(')') {
-                    let actual_close = paren_pos + close_paren;
-                    let params_str = &remaining[paren_pos + 1..actual_close];
-                    let params = parse_param_list(params_str);
+                let params_str = &remaining[open_paren + 1..close_paren];
+                let params = parse_param_list(params_str);
 
-                    // Find opening '{' of method
-                    if let Some(open_brace) = remaining[actual_close..].find('{') {
-                        let method_body_start = cursor + actual_close + open_brace + 1;
-                        let mut depth = 1;
-                        let mut body_end = method_body_start;
-                        while body_end < chars.len() && depth > 0 {
-                            if chars[body_end] == '{' {
-                                depth += 1;
-                            } else if chars[body_end] == '}' {
-                                depth -= 1;
-                            }
-                            body_end += 1;
-                        }
-                        let method_body_str: String = chars
-                            [method_body_start..body_end.saturating_sub(1)]
-                            .iter()
-                            .collect();
-                        let body_stmts = parse_statements(&method_body_str)?;
-                        functions.insert(
-                            method_name.to_string(),
-                            JsFunction {
-                                name: method_name.to_string(),
-                                params,
-                                body: body_stmts,
-                                rpc_config: pending_rpc.take(),
-                            },
-                        );
-                        cursor = body_end;
-                        continue;
-                    }
+                // Find opening '{' of method
+                if let Some(open_brace) = remaining[close_paren + 1..].find('{') {
+                    let body_start = close_paren + 1 + open_brace + 1;
+                    let (method_body_str, consumed) =
+                        split_matching_brace_body(&remaining[body_start..]);
+                    let body_stmts = parse_statements(method_body_str)?;
+                    functions.insert(
+                        method_name.to_string(),
+                        JsFunction {
+                            name: method_name.to_string(),
+                            params,
+                            body: body_stmts,
+                            rpc_config: pending_rpc.take(),
+                        },
+                    );
+                    cursor += body_start + consumed;
+                    continue;
                 }
             }
         }
 
-        cursor += 1;
+        cursor += remaining.chars().next().map_or(1, char::len_utf8);
     }
 
     Ok(())
 }
 
 fn parse_single_function(
-    chars: &[char],
-    start: usize,
+    remaining: &str,
     rpc_config: Option<TsRpcConfig>,
 ) -> Result<(Option<JsFunction>, usize), JsEvalError> {
-    let remaining: String = chars[start..].iter().collect();
     let fn_keyword = if remaining.starts_with("export function ") {
         "export function "
     } else if remaining.starts_with("function ") {
         "function "
     } else {
-        return Ok((None, start + 1));
+        let step = remaining.chars().next().map_or(1, char::len_utf8);
+        return Ok((None, step));
     };
 
-    let after_kw = &remaining[fn_keyword.len()..];
-    let paren_pos = after_kw.find('(').ok_or_else(|| JsEvalError::ParseError {
-        message: "expected '(' in function declaration".into(),
-    })?;
-    let name = after_kw[..paren_pos].trim().to_string();
-
-    let close_paren = after_kw[paren_pos..]
-        .find(')')
-        .ok_or_else(|| JsEvalError::ParseError {
-            message: "expected ')' in function declaration".into(),
+    let after_kw_offset = fn_keyword.len();
+    let after_kw = &remaining[after_kw_offset..];
+    let (paren_pos, close_paren) =
+        find_paren_span(after_kw).ok_or_else(|| JsEvalError::ParseError {
+            message: "expected '(' and ')' in function declaration".into(),
         })?;
-    let params_str = &after_kw[paren_pos + 1..paren_pos + close_paren];
+    let name = after_kw[..paren_pos].trim().to_string();
+    let params_str = &after_kw[paren_pos + 1..close_paren];
     let params = parse_param_list(params_str);
 
-    let actual_close = start + fn_keyword.len() + paren_pos + close_paren;
-    let after_paren: String = chars[actual_close..].iter().collect();
-    let open_brace = after_paren
+    let after_paren_offset = after_kw_offset + close_paren + 1;
+    let open_brace = remaining[after_paren_offset..]
         .find('{')
         .ok_or_else(|| JsEvalError::ParseError {
             message: "expected '{' starting function body".into(),
         })?;
 
-    let body_start = actual_close + open_brace + 1;
-    let mut depth = 1;
-    let mut body_end = body_start;
-    while body_end < chars.len() && depth > 0 {
-        if chars[body_end] == '{' {
-            depth += 1;
-        } else if chars[body_end] == '}' {
-            depth -= 1;
-        }
-        body_end += 1;
-    }
-
-    let body_str: String = chars[body_start..body_end.saturating_sub(1)]
-        .iter()
-        .collect();
-    let body = parse_statements(&body_str)?;
+    let body_start = after_paren_offset + open_brace + 1;
+    let (body_str, consumed) = split_matching_brace_body(&remaining[body_start..]);
+    let body = parse_statements(body_str)?;
 
     Ok((
         Some(JsFunction {
@@ -1918,7 +1893,7 @@ fn parse_single_function(
             body,
             rpc_config,
         }),
-        body_end,
+        body_start + consumed,
     ))
 }
 
@@ -1946,36 +1921,17 @@ fn strip_line_comment(line: &str) -> &str {
     line
 }
 
-fn parse_rpc_decorator_at(chars: &[char], start: usize) -> (TsRpcConfig, usize) {
-    let mut idx = start + 4; // skip "@rpc"
-    while idx < chars.len() && chars[idx].is_whitespace() {
-        idx += 1;
+fn parse_rpc_decorator_at(remaining: &str) -> (TsRpcConfig, usize) {
+    let after_tag = &remaining[4..]; // skip "@rpc"
+    let ws = after_tag.len() - after_tag.trim_start().len();
+    let rest = &after_tag[ws..];
+    if rest.starts_with('(')
+        && let Some((open, close)) = find_paren_span(rest)
+    {
+        let inner = &rest[open + 1..close];
+        return (parse_rpc_decorator_args(inner), 4 + ws + close + 1);
     }
-    if idx < chars.len() && chars[idx] == '(' {
-        let open = idx + 1;
-        let mut depth = 1usize;
-        let mut pos = open;
-        let mut in_str: Option<char> = None;
-        while pos < chars.len() && depth > 0 {
-            let c = chars[pos];
-            if let Some(q) = in_str {
-                if c == q && (pos == 0 || chars[pos - 1] != '\\') {
-                    in_str = None;
-                }
-            } else if c == '\'' || c == '"' || c == '`' {
-                in_str = Some(c);
-            } else if c == '(' {
-                depth += 1;
-            } else if c == ')' {
-                depth -= 1;
-            }
-            pos += 1;
-        }
-        let inner: String = chars[open..pos.saturating_sub(1)].iter().collect();
-        (parse_rpc_decorator_args(&inner), pos)
-    } else {
-        (TsRpcConfig::default(), idx)
-    }
+    (TsRpcConfig::default(), 4 + ws)
 }
 
 fn parse_param_list(params_str: &str) -> Vec<String> {
@@ -2023,26 +1979,24 @@ fn parse_var_declaration(decl: &str) -> Result<Option<(String, IrValue)>, JsEval
 
 fn parse_statements(body: &str) -> Result<Vec<Stmt>, JsEvalError> {
     let mut stmts = Vec::new();
-    let chars: Vec<char> = body.chars().collect();
-    let mut cursor = 0;
+    let mut cursor = 0usize;
 
-    while cursor < chars.len() {
-        while cursor < chars.len() && (chars[cursor].is_whitespace() || chars[cursor] == ';') {
-            cursor += 1;
-        }
-        if cursor >= chars.len() {
+    while cursor < body.len() {
+        let rest = body[cursor..].trim_start_matches(|c: char| c.is_whitespace() || c == ';');
+        cursor = body.len() - rest.len();
+        if cursor >= body.len() {
             break;
         }
 
-        let remaining: String = chars[cursor..].iter().collect();
+        let remaining = &body[cursor..];
 
         // If statement: if (...) { ... } else { ... }
         if remaining.starts_with("if")
             && remaining[2..].starts_with(|c: char| c.is_whitespace() || c == '(')
         {
-            let (if_stmt, next) = parse_if_stmt(&chars, cursor)?;
+            let (if_stmt, consumed) = parse_if_stmt(remaining)?;
             stmts.push(if_stmt);
-            cursor = next;
+            cursor += consumed;
             continue;
         }
 
@@ -2050,9 +2004,9 @@ fn parse_statements(body: &str) -> Result<Vec<Stmt>, JsEvalError> {
         if remaining.starts_with("while")
             && remaining[5..].starts_with(|c: char| c.is_whitespace() || c == '(')
         {
-            let (while_stmt, next) = parse_while_stmt(&chars, cursor)?;
+            let (while_stmt, consumed) = parse_while_stmt(remaining)?;
             stmts.push(while_stmt);
-            cursor = next;
+            cursor += consumed;
             continue;
         }
 
@@ -2060,58 +2014,30 @@ fn parse_statements(body: &str) -> Result<Vec<Stmt>, JsEvalError> {
         if remaining.starts_with("for")
             && remaining[3..].starts_with(|c: char| c.is_whitespace() || c == '(')
         {
-            let (for_stmt, next) = parse_for_stmt(&chars, cursor)?;
+            let (for_stmt, consumed) = parse_for_stmt(remaining)?;
             stmts.push(for_stmt);
-            cursor = next;
+            cursor += consumed;
             continue;
         }
 
-        // Single statement ending with ';' or '}'
-        let mut end = cursor;
-        let mut in_str = None;
-        let mut paren_depth = 0;
-        let mut brace_depth = 0;
+        // Single statement ending with ';' or unmatched '}'
+        let end = scan_expr_chars(remaining, |byte_idx, c, depth, _| {
+            if depth == 0 && (c == ';' || c == '}') {
+                std::ops::ControlFlow::Break(byte_idx)
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
+        })
+        .unwrap_or(remaining.len());
 
-        while end < chars.len() {
-            let c = chars[end];
-            if in_str.is_some() {
-                if Some(c) == in_str && (end == 0 || chars[end - 1] != '\\') {
-                    in_str = None;
-                }
-                end += 1;
-                continue;
-            }
-            if c == '\'' || c == '"' || c == '`' {
-                in_str = Some(c);
-                end += 1;
-                continue;
-            }
-            if c == '(' {
-                paren_depth += 1;
-            } else if c == ')' {
-                paren_depth -= 1;
-            } else if c == '{' {
-                brace_depth += 1;
-            } else if c == '}' {
-                if brace_depth == 0 {
-                    break;
-                }
-                brace_depth -= 1;
-            } else if c == ';' && paren_depth == 0 && brace_depth == 0 {
-                break;
-            }
-            end += 1;
-        }
-
-        let stmt_str: String = chars[cursor..end].iter().collect();
-        let trimmed = stmt_str.trim();
+        let trimmed = remaining[..end].trim();
         if !trimmed.is_empty() {
             let stmt = parse_single_stmt(trimmed)?;
             stmts.push(stmt);
         }
 
-        cursor = end;
-        if cursor < chars.len() && chars[cursor] == ';' {
+        cursor += end;
+        if body.as_bytes().get(cursor) == Some(&b';') {
             cursor += 1;
         }
     }
@@ -2119,36 +2045,30 @@ fn parse_statements(body: &str) -> Result<Vec<Stmt>, JsEvalError> {
     Ok(stmts)
 }
 
-fn parse_if_stmt(chars: &[char], start: usize) -> Result<(Stmt, usize), JsEvalError> {
-    let remaining: String = chars[start..].iter().collect();
-    let paren_open = remaining.find('(').ok_or_else(|| JsEvalError::ParseError {
-        message: "expected '(' in if condition".into(),
-    })?;
-    let paren_close = remaining[paren_open..]
-        .find(')')
-        .ok_or_else(|| JsEvalError::ParseError {
-            message: "expected ')' in if condition".into(),
+fn parse_if_stmt(remaining: &str) -> Result<(Stmt, usize), JsEvalError> {
+    let (paren_open, paren_close) =
+        find_paren_span(remaining).ok_or_else(|| JsEvalError::ParseError {
+            message: "expected '(' and ')' in if condition".into(),
         })?;
-    let cond_str = &remaining[paren_open + 1..paren_open + paren_close];
+    let cond_str = &remaining[paren_open + 1..paren_close];
     let condition = parse_expression(cond_str.trim())?;
 
-    let after_paren = start + paren_open + paren_close + 1;
-    let (then_branch, after_then) = parse_block_or_stmt(chars, after_paren)?;
+    let after_paren = paren_close + 1;
+    let (then_branch, then_consumed) = parse_block_or_stmt(&remaining[after_paren..])?;
+    let after_then = after_paren + then_consumed;
 
     // Check for 'else'
-    let mut check_else = after_then;
-    while check_else < chars.len() && chars[check_else].is_whitespace() {
-        check_else += 1;
-    }
-
+    let tail = &remaining[after_then..];
+    let ws = tail.len() - tail.trim_start().len();
     let mut else_branch = None;
-    let mut final_cursor = after_then;
-    let rem_else: String = chars[check_else..].iter().collect();
-    if rem_else.starts_with("else") {
-        let after_else_kw = check_else + 4;
-        let (else_b, after_else) = parse_block_or_stmt(chars, after_else_kw)?;
+    let mut total_consumed = after_then;
+    if tail[ws..].starts_with("else")
+        && tail[ws + 4..].starts_with(|c: char| c.is_whitespace() || c == '{')
+    {
+        let after_else_kw = after_then + ws + 4;
+        let (else_b, else_consumed) = parse_block_or_stmt(&remaining[after_else_kw..])?;
         else_branch = Some(else_b);
-        final_cursor = after_else;
+        total_consumed = after_else_kw + else_consumed;
     }
 
     Ok((
@@ -2157,40 +2077,30 @@ fn parse_if_stmt(chars: &[char], start: usize) -> Result<(Stmt, usize), JsEvalEr
             then_branch,
             else_branch,
         },
-        final_cursor,
+        total_consumed,
     ))
 }
 
-fn parse_while_stmt(chars: &[char], start: usize) -> Result<(Stmt, usize), JsEvalError> {
-    let remaining: String = chars[start..].iter().collect();
-    let paren_open = remaining.find('(').ok_or_else(|| JsEvalError::ParseError {
-        message: "expected '(' in while condition".into(),
-    })?;
-    let paren_close = remaining[paren_open..]
-        .find(')')
-        .ok_or_else(|| JsEvalError::ParseError {
-            message: "expected ')' in while condition".into(),
+fn parse_while_stmt(remaining: &str) -> Result<(Stmt, usize), JsEvalError> {
+    let (paren_open, paren_close) =
+        find_paren_span(remaining).ok_or_else(|| JsEvalError::ParseError {
+            message: "expected '(' and ')' in while condition".into(),
         })?;
-    let cond_str = &remaining[paren_open + 1..paren_open + paren_close];
+    let cond_str = &remaining[paren_open + 1..paren_close];
     let condition = parse_expression(cond_str.trim())?;
 
-    let after_paren = start + paren_open + paren_close + 1;
-    let (body, after_body) = parse_block_or_stmt(chars, after_paren)?;
+    let after_paren = paren_close + 1;
+    let (body, body_consumed) = parse_block_or_stmt(&remaining[after_paren..])?;
 
-    Ok((Stmt::While { condition, body }, after_body))
+    Ok((Stmt::While { condition, body }, after_paren + body_consumed))
 }
 
-fn parse_for_stmt(chars: &[char], start: usize) -> Result<(Stmt, usize), JsEvalError> {
-    let remaining: String = chars[start..].iter().collect();
-    let paren_open = remaining.find('(').ok_or_else(|| JsEvalError::ParseError {
-        message: "expected '(' in for loop".into(),
-    })?;
-    let paren_close = remaining[paren_open..]
-        .find(')')
-        .ok_or_else(|| JsEvalError::ParseError {
-            message: "expected ')' in for loop".into(),
+fn parse_for_stmt(remaining: &str) -> Result<(Stmt, usize), JsEvalError> {
+    let (paren_open, paren_close) =
+        find_paren_span(remaining).ok_or_else(|| JsEvalError::ParseError {
+            message: "expected '(' and ')' in for loop".into(),
         })?;
-    let header_str = &remaining[paren_open + 1..paren_open + paren_close];
+    let header_str = &remaining[paren_open + 1..paren_close];
     let parts: Vec<&str> = header_str.split(';').collect();
 
     let init = if !parts.is_empty() && !parts[0].trim().is_empty() {
@@ -2211,8 +2121,8 @@ fn parse_for_stmt(chars: &[char], start: usize) -> Result<(Stmt, usize), JsEvalE
         None
     };
 
-    let after_paren = start + paren_open + paren_close + 1;
-    let (body, after_body) = parse_block_or_stmt(chars, after_paren)?;
+    let after_paren = paren_close + 1;
+    let (body, body_consumed) = parse_block_or_stmt(&remaining[after_paren..])?;
 
     Ok((
         Stmt::For {
@@ -2221,46 +2131,33 @@ fn parse_for_stmt(chars: &[char], start: usize) -> Result<(Stmt, usize), JsEvalE
             step,
             body,
         },
-        after_body,
+        after_paren + body_consumed,
     ))
 }
 
-fn parse_block_or_stmt(chars: &[char], start: usize) -> Result<(Vec<Stmt>, usize), JsEvalError> {
-    let mut cursor = start;
-    while cursor < chars.len() && chars[cursor].is_whitespace() {
-        cursor += 1;
-    }
-    if cursor >= chars.len() {
-        return Ok((Vec::new(), cursor));
+fn parse_block_or_stmt(s: &str) -> Result<(Vec<Stmt>, usize), JsEvalError> {
+    let ws = s.len() - s.trim_start().len();
+    let rest = &s[ws..];
+    if rest.is_empty() {
+        return Ok((Vec::new(), ws));
     }
 
-    if chars[cursor] == '{' {
-        let block_start = cursor + 1;
-        let mut depth = 1;
-        let mut end = block_start;
-        while end < chars.len() && depth > 0 {
-            if chars[end] == '{' {
-                depth += 1;
-            } else if chars[end] == '}' {
-                depth -= 1;
-            }
-            end += 1;
-        }
-        let block_str: String = chars[block_start..end.saturating_sub(1)].iter().collect();
-        let stmts = parse_statements(&block_str)?;
-        Ok((stmts, end))
+    if let Some(after_brace) = rest.strip_prefix('{') {
+        let (block_str, consumed) = split_matching_brace_body(after_brace);
+        let stmts = parse_statements(block_str)?;
+        Ok((stmts, ws + 1 + consumed))
     } else {
-        // Single statement without braces
-        let mut end = cursor;
-        while end < chars.len() && chars[end] != ';' && chars[end] != '}' {
-            end += 1;
-        }
-        let stmt_str: String = chars[cursor..end].iter().collect();
-        let stmt = parse_single_stmt(stmt_str.trim())?;
-        if end < chars.len() && chars[end] == ';' {
-            end += 1;
-        }
-        Ok((vec![stmt], end))
+        let end = scan_expr_chars(rest, |byte_idx, c, depth, _| {
+            if depth == 0 && (c == ';' || c == '}') {
+                std::ops::ControlFlow::Break(byte_idx)
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
+        })
+        .unwrap_or(rest.len());
+        let stmt = parse_single_stmt(rest[..end].trim())?;
+        let semi = usize::from(rest.as_bytes().get(end) == Some(&b';'));
+        Ok((vec![stmt], ws + end + semi))
     }
 }
 
@@ -2325,47 +2222,22 @@ fn parse_single_stmt(s: &str) -> Result<Stmt, JsEvalError> {
 }
 
 fn find_assign_op(s: &str, op: &str) -> Option<usize> {
-    let mut in_str: Option<char> = None;
-    let mut prev_backslash = false;
-    let mut level = 0i32;
     let bytes = s.as_bytes();
-
-    for (byte_idx, c) in s.char_indices() {
-        if let Some(q) = in_str {
-            if c == q && !prev_backslash {
-                in_str = None;
-            }
-            prev_backslash = c == '\\' && !prev_backslash;
-            continue;
-        }
-        if c == '\'' || c == '"' || c == '`' {
-            in_str = Some(c);
-            prev_backslash = false;
-            continue;
-        }
-        if c == '(' || c == '[' || c == '{' {
-            level += 1;
-            continue;
-        }
-        if c == ')' || c == ']' || c == '}' {
-            level -= 1;
-            continue;
-        }
-        if level == 0 && s[byte_idx..].starts_with(op) {
+    scan_expr_chars(s, |byte_idx, _, depth, _| {
+        if depth == 0 && s[byte_idx..].starts_with(op) {
             if op == "=" {
                 let prev_b = byte_idx.checked_sub(1).map(|i| bytes[i]);
                 let next_b = bytes.get(byte_idx + 1).copied();
-                if matches!(prev_b, Some(b'=' | b'!' | b'<' | b'>')) {
-                    continue;
-                }
-                if matches!(next_b, Some(b'=' | b'>')) {
-                    continue;
+                if matches!(prev_b, Some(b'=' | b'!' | b'<' | b'>'))
+                    || matches!(next_b, Some(b'=' | b'>'))
+                {
+                    return std::ops::ControlFlow::Continue(());
                 }
             }
-            return Some(byte_idx);
+            return std::ops::ControlFlow::Break(byte_idx);
         }
-    }
-    None
+        std::ops::ControlFlow::Continue(())
+    })
 }
 
 fn parse_assign_target(s: &str) -> Result<AssignTarget, JsEvalError> {
@@ -2430,51 +2302,8 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
         }
     }
 
-    // Binary Add / Sub
-    let chars: Vec<char> = trimmed.chars().collect();
-    let mut level = 0;
-    let mut in_str = None;
-    let mut split_pos = None;
-    let mut split_op = BinOp::Add;
-
-    // Scan backwards for lowest precedence
-    let mut idx = chars.len();
-    while idx > 0 {
-        idx -= 1;
-        let c = chars[idx];
-        if in_str.is_some() {
-            if Some(c) == in_str && (idx == 0 || chars[idx - 1] != '\\') {
-                in_str = None;
-            }
-            continue;
-        }
-        if c == '\'' || c == '"' || c == '`' {
-            in_str = Some(c);
-            continue;
-        }
-        if c == ')' || c == ']' || c == '}' {
-            level += 1;
-        } else if c == '(' || c == '[' || c == '{' {
-            level -= 1;
-        } else if level == 0 {
-            if c == '+' {
-                split_pos = Some(idx);
-                split_op = BinOp::Add;
-                break;
-            }
-            if c == '-' && idx > 0 {
-                // Check if binary minus (not unary)
-                let prev = chars[idx - 1];
-                if prev.is_alphanumeric() || prev == ')' || prev == ']' || prev == '_' {
-                    split_pos = Some(idx);
-                    split_op = BinOp::Sub;
-                    break;
-                }
-            }
-        }
-    }
-
-    if let Some(pos) = split_pos {
+    // Binary Add / Sub (UTF-8 byte-safe forward scan, rightmost top-level split for left-associativity)
+    if let Some((pos, split_op)) = find_add_sub_split(trimmed) {
         return Ok(Expr::Binary {
             left: Box::new(parse_expression(&trimmed[..pos])?),
             op: split_op,
@@ -2483,40 +2312,7 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
     }
 
     // Binary Mul / Div / Mod
-    idx = chars.len();
-    level = 0;
-    in_str = None;
-    split_pos = None;
-
-    while idx > 0 {
-        idx -= 1;
-        let c = chars[idx];
-        if in_str.is_some() {
-            if Some(c) == in_str && (idx == 0 || chars[idx - 1] != '\\') {
-                in_str = None;
-            }
-            continue;
-        }
-        if c == '\'' || c == '"' || c == '`' {
-            in_str = Some(c);
-            continue;
-        }
-        if c == ')' || c == ']' || c == '}' {
-            level += 1;
-        } else if c == '(' || c == '[' || c == '{' {
-            level -= 1;
-        } else if level == 0 && (c == '*' || c == '/' || c == '%') {
-            split_pos = Some(idx);
-            split_op = match c {
-                '*' => BinOp::Mul,
-                '/' => BinOp::Div,
-                _ => BinOp::Mod,
-            };
-            break;
-        }
-    }
-
-    if let Some(pos) = split_pos {
+    if let Some((pos, split_op)) = find_mul_div_mod_split(trimmed) {
         return Ok(Expr::Binary {
             left: Box::new(parse_expression(&trimmed[..pos])?),
             op: split_op,
@@ -2564,7 +2360,7 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
             if trimmed_item.is_empty() {
                 continue;
             }
-            if let Some(colon) = find_top_level_colon(trimmed_item) {
+            if let Some(colon) = find_top_level_char(trimmed_item, ':') {
                 let raw_key = trimmed_item[..colon].trim();
                 let key = raw_key
                     .trim_matches(|c| c == '"' || c == '\'' || c == '`')
@@ -2595,7 +2391,10 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
     }
 
     // Array literal: [ ... ]
-    if trimmed.starts_with('[') && trimmed.ends_with(']') {
+    if trimmed.starts_with('[')
+        && trimmed.ends_with(']')
+        && has_balanced_delims(&trimmed[1..trimmed.len() - 1], '[', ']')
+    {
         let inner = &trimmed[1..trimmed.len() - 1];
         if inner.trim().is_empty() {
             return Ok(Expr::Array(Vec::new()));
@@ -2610,19 +2409,22 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
 
     // Parse numeric literal before dot / property check
     if is_numeric_literal(trimmed) {
-        if trimmed.contains('.') {
+        if trimmed.contains(['.', 'e', 'E']) {
             if let Ok(f) = trimmed.parse::<f64>() {
                 return Ok(Expr::Literal(IrValue::F64(f)));
             }
         } else if let Ok(i) = trimmed.parse::<i64>() {
             return Ok(Expr::Literal(IrValue::I64(i)));
+        } else if let Ok(f) = trimmed.parse::<f64>() {
+            return Ok(Expr::Literal(IrValue::F64(f)));
         }
     }
 
     // String literal: '...' or "..." or `...`
-    if (trimmed.starts_with('"') && trimmed.ends_with('"'))
-        || (trimmed.starts_with('\'') && trimmed.ends_with('\''))
-        || (trimmed.starts_with('`') && trimmed.ends_with('`'))
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\''))
+            || (trimmed.starts_with('`') && trimmed.ends_with('`')))
     {
         let content = &trimmed[1..trimmed.len() - 1];
         return Ok(Expr::Literal(IrValue::String(content.to_string())));
@@ -2640,99 +2442,48 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
     }
 
     // Postfix operations: index access a[b] or method call a.foo(b) or prop access a.b
-    if trimmed.ends_with(']') {
-        // Find matching opening bracket using UTF-8-safe byte indices
-        let mut depth = 0i32;
-        let mut bracket_pos = None;
-        let mut in_str: Option<char> = None;
-        for (byte_idx, c) in trimmed.char_indices().rev() {
-            if let Some(q) = in_str {
-                if c == q {
-                    in_str = None;
-                }
-                continue;
-            }
-            if c == '\'' || c == '"' || c == '`' {
-                in_str = Some(c);
-                continue;
-            }
-            if c == ']' {
-                depth += 1;
-            } else if c == '[' {
-                depth -= 1;
-                if depth == 0 {
-                    bracket_pos = Some(byte_idx);
-                    break;
-                }
-            }
-        }
-        if let Some(pos) = bracket_pos
-            && pos > 0
-        {
-            let base = &trimmed[..pos];
-            let idx = &trimmed[pos + 1..trimmed.len() - 1];
-            return Ok(Expr::IndexAccess {
-                base: Box::new(parse_expression(base)?),
-                index: Box::new(parse_expression(idx)?),
-            });
-        }
+    if trimmed.ends_with(']')
+        && let Some(pos) = find_matching_open_delim(trimmed, '[', ']')
+        && pos > 0
+    {
+        let base = &trimmed[..pos];
+        let idx = &trimmed[pos + 1..trimmed.len() - 1];
+        return Ok(Expr::IndexAccess {
+            base: Box::new(parse_expression(base)?),
+            index: Box::new(parse_expression(idx)?),
+        });
     }
 
-    if trimmed.ends_with(')') {
-        // Find matching opening paren for function/method call using UTF-8-safe byte indices
-        let mut depth = 0i32;
-        let mut paren_pos = None;
-        let mut in_str: Option<char> = None;
-        for (byte_idx, c) in trimmed.char_indices().rev() {
-            if let Some(q) = in_str {
-                if c == q {
-                    in_str = None;
-                }
-                continue;
-            }
-            if c == '\'' || c == '"' || c == '`' {
-                in_str = Some(c);
-                continue;
-            }
-            if c == ')' {
-                depth += 1;
-            } else if c == '(' {
-                depth -= 1;
-                if depth == 0 {
-                    paren_pos = Some(byte_idx);
-                    break;
-                }
-            }
-        }
-        if let Some(pos) = paren_pos {
-            let callee_part = trimmed[..pos].trim();
-            let args_part = &trimmed[pos + 1..trimmed.len() - 1];
-            let raw_args = if args_part.trim().is_empty() {
-                Vec::new()
-            } else {
-                split_by_comma(args_part)?
-            };
-            let args = raw_args
-                .iter()
-                .map(|s| parse_expression(s))
-                .collect::<Result<Vec<_>, _>>()?;
+    if trimmed.ends_with(')')
+        && let Some(pos) = find_matching_open_delim(trimmed, '(', ')')
+    {
+        let callee_part = trimmed[..pos].trim();
+        let args_part = &trimmed[pos + 1..trimmed.len() - 1];
+        let raw_args = if args_part.trim().is_empty() {
+            Vec::new()
+        } else {
+            split_by_comma(args_part)?
+        };
+        let args = raw_args
+            .iter()
+            .map(|s| parse_expression(s))
+            .collect::<Result<Vec<_>, _>>()?;
 
-            if let Some(dot_idx) = rfind_top_level_dot(callee_part) {
-                let base_str = &callee_part[..dot_idx];
-                let method = &callee_part[dot_idx + 1..];
-                if is_valid_ident(method) {
-                    return Ok(Expr::MethodCall {
-                        base: Box::new(parse_expression(base_str)?),
-                        method: method.to_string(),
-                        args,
-                    });
-                }
-            } else if is_valid_ident(callee_part) {
-                return Ok(Expr::Call {
-                    callee: callee_part.to_string(),
+        if let Some(dot_idx) = rfind_top_level_dot(callee_part) {
+            let base_str = &callee_part[..dot_idx];
+            let method = &callee_part[dot_idx + 1..];
+            if is_valid_ident(method) {
+                return Ok(Expr::MethodCall {
+                    base: Box::new(parse_expression(base_str)?),
+                    method: method.to_string(),
                     args,
                 });
             }
+        } else if is_valid_ident(callee_part) {
+            return Ok(Expr::Call {
+                callee: callee_part.to_string(),
+                args,
+            });
         }
     }
 
@@ -2758,15 +2509,22 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
     })
 }
 
-fn find_binary_split(s: &str, op: &str) -> Option<usize> {
-    let mut level = 0i32;
+/// Scans `s` forward by UTF-8 `char_indices()`, skipping quoted string contents with
+/// accurate backslash-escape tracking and reporting `(byte_idx, char, depth_before, prev_non_ws)`.
+fn scan_expr_chars<T>(
+    s: &str,
+    mut on_char: impl FnMut(usize, char, i32, Option<(usize, char)>) -> std::ops::ControlFlow<T>,
+) -> Option<T> {
+    let mut depth = 0i32;
     let mut in_str: Option<char> = None;
     let mut prev_bs = false;
+    let mut prev_non_ws: Option<(usize, char)> = None;
 
     for (byte_idx, c) in s.char_indices() {
         if let Some(q) = in_str {
             if c == q && !prev_bs {
                 in_str = None;
+                prev_non_ws = Some((byte_idx, q));
             }
             prev_bs = c == '\\' && !prev_bs;
             continue;
@@ -2776,164 +2534,207 @@ fn find_binary_split(s: &str, op: &str) -> Option<usize> {
             prev_bs = false;
             continue;
         }
+        if let std::ops::ControlFlow::Break(val) = on_char(byte_idx, c, depth, prev_non_ws) {
+            return Some(val);
+        }
         if c == '(' || c == '[' || c == '{' {
-            level += 1;
+            depth += 1;
         } else if c == ')' || c == ']' || c == '}' {
-            level -= 1;
-        } else if level == 0 && s[byte_idx..].starts_with(op) {
-            return Some(byte_idx);
+            depth -= 1;
+        }
+        if !c.is_whitespace() {
+            prev_non_ws = Some((byte_idx, c));
         }
     }
     None
 }
 
+fn is_trailing_dot_number_at(s: &str, dot_idx: usize) -> bool {
+    let bytes = s.as_bytes();
+    if dot_idx == 0 || bytes[dot_idx] != b'.' {
+        return false;
+    }
+    let mut i = dot_idx;
+    while i > 0 && bytes[i - 1].is_ascii_digit() {
+        i -= 1;
+    }
+    if i == dot_idx {
+        return false;
+    }
+    if i > 0
+        && let Some(before) = s[..i].chars().next_back()
+        && (before.is_alphanumeric() || matches!(before, '_' | '$' | '.'))
+    {
+        return false;
+    }
+    true
+}
+
+#[inline]
+fn is_operand_end(s: &str, prev: Option<(usize, char)>) -> bool {
+    let Some((prev_idx, c)) = prev else {
+        return false;
+    };
+    if c.is_alphanumeric() || matches!(c, '_' | '$' | ')' | ']' | '}' | '"' | '\'' | '`') {
+        return true;
+    }
+    c == '.' && is_trailing_dot_number_at(s, prev_idx)
+}
+
+/// Returns true when `+`/`-` at `byte_idx` is the exponent sign of a numeric literal
+/// such as `1e-5`, `2.5E-3`, or `1e+5` (and false for identifiers like `angle-1` or `v1e-1`).
+fn is_scientific_exponent_sign(s: &str, byte_idx: usize) -> bool {
+    let bytes = s.as_bytes();
+    if byte_idx == 0 || !matches!(bytes[byte_idx - 1], b'e' | b'E') {
+        return false;
+    }
+    if !bytes.get(byte_idx + 1).is_some_and(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let mut i = byte_idx - 1;
+    let mut has_digit = false;
+    let mut dot_seen = false;
+    while i > 0 {
+        let b = bytes[i - 1];
+        if b.is_ascii_digit() {
+            has_digit = true;
+            i -= 1;
+        } else if b == b'.' && !dot_seen {
+            dot_seen = true;
+            i -= 1;
+        } else {
+            break;
+        }
+    }
+    if !has_digit {
+        return false;
+    }
+    if i > 0
+        && let Some(before) = s[..i].chars().next_back()
+        && (before.is_alphanumeric() || before == '_' || before == '$')
+    {
+        return false;
+    }
+    true
+}
+
+fn find_add_sub_split(s: &str) -> Option<(usize, BinOp)> {
+    let mut split = None;
+    scan_expr_chars(s, |byte_idx, c, depth, prev_non_ws| {
+        if depth == 0
+            && (c == '+' || c == '-')
+            && is_operand_end(s, prev_non_ws)
+            && !is_scientific_exponent_sign(s, byte_idx)
+        {
+            let op = if c == '+' { BinOp::Add } else { BinOp::Sub };
+            split = Some((byte_idx, op));
+        }
+        std::ops::ControlFlow::<()>::Continue(())
+    });
+    split
+}
+
+fn find_mul_div_mod_split(s: &str) -> Option<(usize, BinOp)> {
+    let mut split = None;
+    scan_expr_chars(s, |byte_idx, c, depth, _| {
+        if depth == 0 && matches!(c, '*' | '/' | '%') {
+            let op = match c {
+                '*' => BinOp::Mul,
+                '/' => BinOp::Div,
+                _ => BinOp::Mod,
+            };
+            split = Some((byte_idx, op));
+        }
+        std::ops::ControlFlow::<()>::Continue(())
+    });
+    split
+}
+
+fn find_matching_open_delim(s: &str, open: char, close: char) -> Option<usize> {
+    let last_byte = s.len().checked_sub(close.len_utf8())?;
+    let mut candidate = None;
+    scan_expr_chars(s, |byte_idx, c, depth, _| {
+        if depth == 0 && c == open {
+            candidate = Some(byte_idx);
+        } else if depth == 1 && c == close {
+            if byte_idx == last_byte {
+                return std::ops::ControlFlow::Break(candidate);
+            }
+            candidate = None;
+        }
+        std::ops::ControlFlow::Continue(())
+    })
+    .flatten()
+}
+
+fn find_binary_split(s: &str, op: &str) -> Option<usize> {
+    scan_expr_chars(s, |byte_idx, _, depth, _| {
+        if depth == 0 && s[byte_idx..].starts_with(op) {
+            std::ops::ControlFlow::Break(byte_idx)
+        } else {
+            std::ops::ControlFlow::Continue(())
+        }
+    })
+}
+
 fn split_by_comma(s: &str) -> Result<Vec<&str>, JsEvalError> {
     let mut result = Vec::new();
-    let mut level = 0i32;
-    let mut in_str: Option<char> = None;
-    let mut prev_bs = false;
     let mut start = 0usize;
-
-    for (byte_idx, c) in s.char_indices() {
-        if let Some(q) = in_str {
-            if c == q && !prev_bs {
-                in_str = None;
-            }
-            prev_bs = c == '\\' && !prev_bs;
-            continue;
-        }
-        if c == '\'' || c == '"' || c == '`' {
-            in_str = Some(c);
-            prev_bs = false;
-            continue;
-        }
-        if c == '(' || c == '[' || c == '{' {
-            level += 1;
-        } else if c == ')' || c == ']' || c == '}' {
-            level -= 1;
-        } else if level == 0 && c == ',' {
+    scan_expr_chars(s, |byte_idx, c, depth, _| {
+        if depth == 0 && c == ',' {
             result.push(s[start..byte_idx].trim());
             start = byte_idx + 1;
         }
-    }
+        std::ops::ControlFlow::<()>::Continue(())
+    });
     if start < s.len() {
         result.push(s[start..].trim());
     }
     Ok(result)
 }
 
-fn has_balanced_parens(s: &str) -> bool {
+fn has_balanced_delims(s: &str, open: char, close: char) -> bool {
     let mut depth = 0i32;
-    let mut in_str: Option<char> = None;
-    let mut prev_bs = false;
-    for c in s.chars() {
-        if let Some(q) = in_str {
-            if c == q && !prev_bs {
-                in_str = None;
-            }
-            prev_bs = c == '\\' && !prev_bs;
-            continue;
-        }
-        if c == '\'' || c == '"' || c == '`' {
-            in_str = Some(c);
-            prev_bs = false;
-            continue;
-        }
-        if c == '(' {
+    let underflow = scan_expr_chars(s, |_, c, _, _| {
+        if c == open {
             depth += 1;
-        } else if c == ')' {
+        } else if c == close {
             depth -= 1;
             if depth < 0 {
-                return false;
+                return std::ops::ControlFlow::Break(());
             }
         }
-    }
-    depth == 0
+        std::ops::ControlFlow::Continue(())
+    });
+    underflow.is_none() && depth == 0
+}
+
+fn has_balanced_parens(s: &str) -> bool {
+    has_balanced_delims(s, '(', ')')
 }
 
 fn has_balanced_braces(s: &str) -> bool {
-    let mut depth = 0i32;
-    let mut in_str: Option<char> = None;
-    let mut prev_bs = false;
-    for c in s.chars() {
-        if let Some(q) = in_str {
-            if c == q && !prev_bs {
-                in_str = None;
-            }
-            prev_bs = c == '\\' && !prev_bs;
-            continue;
-        }
-        if c == '\'' || c == '"' || c == '`' {
-            in_str = Some(c);
-            prev_bs = false;
-            continue;
-        }
-        if c == '{' {
-            depth += 1;
-        } else if c == '}' {
-            depth -= 1;
-            if depth < 0 {
-                return false;
-            }
-        }
-    }
-    depth == 0
+    has_balanced_delims(s, '{', '}')
 }
 
-fn find_top_level_colon(s: &str) -> Option<usize> {
-    let mut level = 0i32;
-    let mut in_str: Option<char> = None;
-    let mut prev_bs = false;
-    for (idx, c) in s.char_indices() {
-        if let Some(q) = in_str {
-            if c == q && !prev_bs {
-                in_str = None;
-            }
-            prev_bs = c == '\\' && !prev_bs;
-            continue;
+fn find_top_level_char(s: &str, target: char) -> Option<usize> {
+    scan_expr_chars(s, |idx, c, depth, _| {
+        if depth == 0 && c == target {
+            std::ops::ControlFlow::Break(idx)
+        } else {
+            std::ops::ControlFlow::Continue(())
         }
-        if c == '\'' || c == '"' || c == '`' {
-            in_str = Some(c);
-            prev_bs = false;
-            continue;
-        }
-        if c == '(' || c == '[' || c == '{' {
-            level += 1;
-        } else if c == ')' || c == ']' || c == '}' {
-            level -= 1;
-        } else if level == 0 && c == ':' {
-            return Some(idx);
-        }
-    }
-    None
+    })
 }
 
 fn rfind_top_level_dot(s: &str) -> Option<usize> {
-    let mut level = 0i32;
-    let mut in_str: Option<char> = None;
-    let mut prev_bs = false;
     let mut last_dot = None;
-    for (idx, c) in s.char_indices() {
-        if let Some(q) = in_str {
-            if c == q && !prev_bs {
-                in_str = None;
-            }
-            prev_bs = c == '\\' && !prev_bs;
-            continue;
-        }
-        if c == '\'' || c == '"' || c == '`' {
-            in_str = Some(c);
-            prev_bs = false;
-            continue;
-        }
-        if c == '(' || c == '[' || c == '{' {
-            level += 1;
-        } else if c == ')' || c == ']' || c == '}' {
-            level -= 1;
-        } else if level == 0 && c == '.' {
+    scan_expr_chars(s, |idx, c, depth, _| {
+        if depth == 0 && c == '.' {
             last_dot = Some(idx);
         }
-    }
+        std::ops::ControlFlow::<()>::Continue(())
+    });
     last_dot
 }
 
@@ -2950,20 +2751,41 @@ fn is_valid_ident(s: &str) -> bool {
 }
 
 fn is_numeric_literal(s: &str) -> bool {
-    let trimmed = s.trim().trim_start_matches('-').trim_start_matches('+');
-    if trimmed.is_empty() {
+    let trimmed = s.trim();
+    let body = trimmed
+        .strip_prefix('-')
+        .or_else(|| trimmed.strip_prefix('+'))
+        .unwrap_or(trimmed);
+    if body.is_empty() {
         return false;
     }
+    let (mantissa, exp_opt) = match body.find(['e', 'E']) {
+        Some(idx) => (&body[..idx], Some(&body[idx + 1..])),
+        None => (body, None),
+    };
     let mut dot_seen = false;
-    for c in trimmed.chars() {
+    let mut has_digit = false;
+    for c in mantissa.chars() {
         if c == '.' {
             if dot_seen {
                 return false;
             }
             dot_seen = true;
-        } else if !c.is_ascii_digit() {
+        } else if c.is_ascii_digit() {
+            has_digit = true;
+        } else {
             return false;
         }
+    }
+    if !has_digit {
+        return false;
+    }
+    if let Some(exp) = exp_opt {
+        let exp_digits = exp
+            .strip_prefix('+')
+            .or_else(|| exp.strip_prefix('-'))
+            .unwrap_or(exp);
+        return !exp_digits.is_empty() && exp_digits.chars().all(|c| c.is_ascii_digit());
     }
     true
 }
@@ -4815,6 +4637,169 @@ export class MutFn {
         assert_eq!(
             r_fn.call_method("val", &mut n_fn, &[]).unwrap().return_value,
             Some(IrValue::I64(2))
+        );
+    }
+
+    #[test]
+    fn ts_eval_binary_subtraction_unary_minus_and_scientific_notation() {
+        let ts_code = r#"
+export class MathExpr {
+    subVars(node: any, x: number, y: number): number {
+        return x - y;
+    }
+
+    subChain(node: any, a: number, b: number, c: number): number {
+        return a - b - c;
+    }
+
+    subNeg(node: any, x: number, y: number): number {
+        return x - -y;
+    }
+
+    subGroups(node: any, a: number, b: number, c: number, d: number): number {
+        return (a + b) - (c + d);
+    }
+
+    negReturn(node: any, x: number): number {
+        return -x;
+    }
+
+    sciMix(node: any): number {
+        return 2.5E-3 - 1e-5;
+    }
+}
+"#;
+        let mut runner = QuickJsComponentRunner::from_source("math_expr", ts_code).unwrap();
+        let mut node = make_test_node();
+        node.properties.insert("$foo".into(), IrValue::I64(9));
+        node.properties.insert("angle".into(), IrValue::I64(10));
+        node.properties.insert("v1e".into(), IrValue::I64(12));
+
+        assert_eq!(runner.eval_expression("10 - 3", &node).unwrap(), IrValue::I64(7));
+        assert_eq!(runner.eval_expression("(10) - 1", &node).unwrap(), IrValue::I64(9));
+        assert_eq!(runner.eval_expression("$foo - 1", &node).unwrap(), IrValue::I64(8));
+        assert_eq!(runner.eval_expression("10 - 3 - 2", &node).unwrap(), IrValue::I64(5));
+        assert_eq!(runner.eval_expression("10 + -3", &node).unwrap(), IrValue::I64(7));
+        assert_eq!(runner.eval_expression("(-7)", &node).unwrap(), IrValue::I64(-7));
+        assert_eq!(runner.eval_expression("10 * -2", &node).unwrap(), IrValue::I64(-20));
+        assert_eq!(runner.eval_expression("1e-5", &node).unwrap(), IrValue::F64(1e-5));
+        assert_eq!(runner.eval_expression("2.5E-3", &node).unwrap(), IrValue::F64(2.5e-3));
+        assert_eq!(runner.eval_expression("-1e-5", &node).unwrap(), IrValue::F64(-1e-5));
+        assert_eq!(runner.eval_expression("1e+5", &node).unwrap(), IrValue::F64(1e5));
+        assert_eq!(runner.eval_expression("1.e-5", &node).unwrap(), IrValue::F64(1e-5));
+        assert_eq!(runner.eval_expression("1. + 2", &node).unwrap(), IrValue::F64(3.0));
+        assert_eq!(runner.eval_expression("1. - 2", &node).unwrap(), IrValue::F64(-1.0));
+        assert_eq!(runner.eval_expression("10. - 3.", &node).unwrap(), IrValue::F64(7.0));
+        assert_eq!(runner.eval_expression("(1.) - 2", &node).unwrap(), IrValue::F64(-1.0));
+        assert_eq!(runner.eval_expression("1. * 3", &node).unwrap(), IrValue::F64(3.0));
+        assert_eq!(runner.eval_expression("-.5", &node).unwrap(), IrValue::F64(-0.5));
+        assert_eq!(runner.eval_expression("1. - -.5", &node).unwrap(), IrValue::F64(1.5));
+        assert!(matches!(
+            runner.eval_expression("foo. + 2", &node),
+            Err(JsEvalError::ParseError { .. })
+        ));
+        assert!(matches!(
+            runner.eval_expression("v1. + 2", &node),
+            Err(JsEvalError::ParseError { .. })
+        ));
+        assert_eq!(runner.eval_expression("angle-1", &node).unwrap(), IrValue::I64(9));
+        assert_eq!(runner.eval_expression("v1e-1", &node).unwrap(), IrValue::I64(11));
+
+        // `"a" - 1` must parse as BinOp::Sub (yielding TypeError at eval, not ParseError).
+        assert!(matches!(
+            runner.eval_expression("\"a\" - 1", &node),
+            Err(JsEvalError::TypeError { .. })
+        ));
+
+        let mut ast = QuickJsComponentRunner::from_source("math_expr_ast", ts_code).unwrap();
+        let mut na = make_test_node();
+
+        let cases: &[(&str, &[IrValue], IrValue)] = &[
+            ("subVars", &[IrValue::I64(10), IrValue::I64(3)], IrValue::I64(7)),
+            (
+                "subChain",
+                &[IrValue::I64(10), IrValue::I64(3), IrValue::I64(2)],
+                IrValue::I64(5),
+            ),
+            ("subNeg", &[IrValue::I64(5), IrValue::I64(3)], IrValue::I64(8)),
+            (
+                "subGroups",
+                &[IrValue::I64(10), IrValue::I64(5), IrValue::I64(3), IrValue::I64(4)],
+                IrValue::I64(8),
+            ),
+            ("negReturn", &[IrValue::I64(42)], IrValue::I64(-42)),
+        ];
+        for (method, args, expected) in cases {
+            let fr = runner.call_method(method, &mut node, args).unwrap();
+            let ar = call_ast_reference(&mut ast, method, &mut na, args).unwrap();
+            assert_eq!(fr, ar, "slot VM vs AST mismatch for {method}");
+            assert_eq!(fr.return_value.as_ref(), Some(expected), "wrong value for {method}");
+        }
+
+        let sci_res = runner.call_method("sciMix", &mut node, &[]).unwrap();
+        let sci_ast = call_ast_reference(&mut ast, "sciMix", &mut na, &[]).unwrap();
+        assert_eq!(sci_res, sci_ast);
+        let Some(IrValue::F64(v)) = sci_res.return_value else {
+            panic!("expected F64 from sciMix, got {:?}", sci_res.return_value);
+        };
+        assert!((v - (2.5e-3 - 1e-5)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn ts_eval_utf8_strings_and_escaped_quotes_around_operators() {
+        let ts_code = r#"
+export class Utf8Comp {
+    msg: string = "café";
+    check(node: any): string {
+        if ("α" === "α") {
+            return "café" + "!";
+        }
+        return "fail";
+    }
+
+    nested(node: any): string {
+        if (("α" === "α") && ((10 - 3) === 7)) {
+            return "é" + (10 - 3);
+        }
+        return "fail";
+    }
+}
+"#;
+        let mut runner = QuickJsComponentRunner::from_source("utf8", ts_code).unwrap();
+        let mut node = make_test_node();
+
+        assert_eq!(runner.instance_state.get("msg"), Some(&IrValue::String("café".into())));
+        assert_eq!(
+            runner.eval_expression("\"café\" + \"!\"", &node).unwrap(),
+            IrValue::String("café!".into())
+        );
+        assert_eq!(
+            runner.eval_expression("\"α\" === \"α\"", &node).unwrap(),
+            IrValue::Bool(true)
+        );
+        assert_eq!(
+            runner.eval_expression("\"é\" + (10 - 3)", &node).unwrap(),
+            IrValue::String("é7".into())
+        );
+        assert_eq!(
+            runner.eval_expression("\"αβγ\" + \"δ\"", &node).unwrap(),
+            IrValue::String("αβγδ".into())
+        );
+        assert_eq!(
+            runner.eval_expression("\"café\\\\\" + \"!\"", &node).unwrap(),
+            IrValue::String("café\\\\!".into())
+        );
+        assert_eq!(
+            runner.eval_expression("(\"café\" == \"café\")", &node).unwrap(),
+            IrValue::Bool(true)
+        );
+        assert_eq!(
+            runner.call_method("check", &mut node, &[]).unwrap().return_value,
+            Some(IrValue::String("café!".into()))
+        );
+        assert_eq!(
+            runner.call_method("nested", &mut node, &[]).unwrap().return_value,
+            Some(IrValue::String("é7".into()))
         );
     }
 }
