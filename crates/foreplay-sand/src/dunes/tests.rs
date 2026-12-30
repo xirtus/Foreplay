@@ -138,6 +138,89 @@ fn speed() {
 }
 
 #[test]
+fn transposed_push_matches_row_major() {
+    let n = 64;
+    for toward in [0.0f32, 0.5, -0.5, 2.7, -2.7] {
+        let mut a = heap(n, 1.5, 7.0, 18.0);
+        let w = Blow { toward, speed: 0.45 };
+        a.find_pockets(w);
+        a.find_push_from(w, false);
+
+        let mut b = a.clone();
+        transpose_f32(n, &b.pocket, &mut b.scratch.t_pocket);
+        b.find_push_from(w, true);
+        transpose_c64(n, &b.scratch.t_push, &mut b.push);
+
+        let mut max_diff = 0.0f32;
+        for (pa, pb) in a.push.iter().zip(&b.push) {
+            max_diff = max_diff.max((pa[0] - pb[0]).abs()).max((pa[1] - pb[1]).abs());
+        }
+        assert!(max_diff < 1e-5, "toward={toward}: max push diff {max_diff}");
+    }
+}
+
+#[test]
+fn slide_team_matches_serial_and_handles_pace() {
+    for with_pace in [false, true] {
+        let mut parallel = heap(64, 1.0, 20.0, 9.0);
+        parallel.slid[100] = -0.5;
+        parallel.slid[200] = 0.8;
+        if with_pace {
+            parallel.steady_round(20.0, 32.0, 10.0, 24.0, 0.1);
+        }
+        let mut serial = parallel.clone();
+        fill_ground(&mut parallel.scratch.ground, &parallel.rock, &parallel.sand);
+        fill_ground(&mut serial.scratch.ground, &serial.rock, &serial.sand);
+
+        slide_team(
+            parallel.n, parallel.cell, &parallel.rock, &mut parallel.sand,
+            &mut parallel.scratch.ground, &mut parallel.slid, &parallel.pace,
+            &mut parallel.scratch.change, 2, 6, Some(REPOSE * 1.12),
+        );
+        // Single-band reference matching the same iteration count via serial loop.
+        let (near, far) = (REPOSE * serial.cell, REPOSE * serial.cell * std::f32::consts::SQRT_2);
+        let n = serial.n;
+        let has_pace = !serial.pace.is_empty();
+        let mut ch = vec![0.0f32; n * n];
+        for iter in 0..12 {
+            if iter % 6 == 0 {
+                serial.slid.iter_mut().filter(|s| **s > 0.0).for_each(|s| *s *= 0.97);
+            }
+            for z in 0..n {
+                let (up, here, dn) = (if z == 0 { n - 1 } else { z - 1 } * n, z * n, if z + 1 == n { 0 } else { z + 1 } * n);
+                if has_pace {
+                    slide_row_with_pace(
+                        n, near, far,
+                        &serial.scratch.ground[up..up + n], &serial.scratch.ground[here..here + n], &serial.scratch.ground[dn..dn + n],
+                        &serial.sand[up..up + n], &serial.sand[here..here + n], &serial.sand[dn..dn + n],
+                        &serial.pace[up..up + n], &serial.pace[here..here + n], &serial.pace[dn..dn + n],
+                        &mut ch[here..here + n],
+                    );
+                } else {
+                    slide_row_no_pace(
+                        n, near, far,
+                        &serial.scratch.ground[up..up + n], &serial.scratch.ground[here..here + n], &serial.scratch.ground[dn..dn + n],
+                        &serial.sand[up..up + n], &serial.sand[here..here + n], &serial.sand[dn..dn + n],
+                        &mut ch[here..here + n],
+                    );
+                }
+            }
+            for (((s, g), r), (c, sl)) in serial.sand.iter_mut().zip(serial.scratch.ground.iter_mut()).zip(&serial.rock).zip(ch.iter().zip(&mut serial.slid)) {
+                let ns = (*s + c).max(0.0);
+                *s = ns;
+                *g = r + ns;
+                *sl = if *sl < 0.0 { (*sl + 4.0 * c.abs()).min(0.0) } else { *sl + c.abs() };
+            }
+            if iter % 6 == 5 && serial.steepest() < REPOSE * 1.12 {
+                break;
+            }
+        }
+        assert_eq!(parallel.sand, serial.sand, "with_pace={with_pace} sand mismatch");
+        assert_eq!(parallel.slid, serial.slid, "with_pace={with_pace} slid mismatch");
+    }
+}
+
+#[test]
 fn a_sand_sea_has_no_flat_floor() {
     let sea = Sea { size: 1024.0, ..Default::default() };
     let d = sea.grow(0);
