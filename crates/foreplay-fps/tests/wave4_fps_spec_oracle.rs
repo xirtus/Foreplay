@@ -550,7 +550,13 @@ impl SpecSheetHarness for FpsHeroicCombatHarness {
             let active_vent = tick >= 75;
             let beam_in = BeamFireInput::from_eye_rig(Vec3::ZERO, Vec3::X, Vec3::Z, 0.08, firing)
                 .with_active_vent(active_vent);
-            let beam_rep = beam.step(tick, dt, beam_in, &[mirror.clone()], &mut targets);
+            let beam_rep = beam.step(
+                tick,
+                dt,
+                beam_in,
+                std::slice::from_ref(&mirror),
+                &mut targets,
+            );
 
             let meteor_events = spawner.step(dt);
 
