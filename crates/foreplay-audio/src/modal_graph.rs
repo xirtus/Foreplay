@@ -816,6 +816,10 @@ impl ModalImpactVoiceState {
         }
     }
 
+    fn is_silent(&self) -> bool {
+        self.bank_a.is_silent(1e-7) && self.bank_b.is_silent(1e-7)
+    }
+
     fn reset(&mut self) {
         self.bank_a.reset();
         self.bank_b.reset();
@@ -1046,8 +1050,7 @@ impl ContinuousScrapeState {
                     let formant_hi = self.mode_hi.process(exc);
                     let slush_sheen = (0.55 * formant_lo + 0.45 * formant_hi)
                         * (0.15 + 0.35 * params.liquid_fraction);
-                    (0.82 * modal_8 + 0.30 * slush_sheen)
-                        .tanh()
+                    crate::fast_tanh_f32(0.82 * modal_8 + 0.30 * slush_sheen)
                         .clamp(-1.0, 1.0)
                 } else {
                     // Monotonic saturating velocity drive in (0.0, 1.0)
@@ -1065,7 +1068,7 @@ impl ContinuousScrapeState {
                     let r_lo = self.mode_lo.process(exc);
                     let r_hi = self.mode_hi.process(exc);
                     let raw = (0.58 * r_lo + 0.42 * r_hi) * (0.28 + 0.72 * roughness) * vel_norm;
-                    raw.tanh().clamp(-1.0, 1.0)
+                    crate::fast_tanh_f32(raw).clamp(-1.0, 1.0)
                 }
             } else if self.causal_mode {
                 let tail = self.causal_bank.process_sample_with_excitation(0.0);
@@ -1077,6 +1080,12 @@ impl ContinuousScrapeState {
             out_l[i] = sanitize_f32(in_l[i], 0.0) + sample;
             out_r[i] = sanitize_f32(in_r[i], 0.0) + sample;
         }
+    }
+
+    fn is_silent(&self) -> bool {
+        self.target_speed_mps <= 0.0
+            && self.smoothed_speed <= 0.005
+            && (!self.causal_mode || self.causal_bank.is_silent(1e-7))
     }
 
     fn reset(&mut self) {
@@ -1159,6 +1168,7 @@ struct LowPassOcclusionState {
     stage2_l: AcousticOcclusionFilter,
     stage2_r: AcousticOcclusionFilter,
     occlusion_factor: f32,
+    quiet: bool,
 }
 
 impl LowPassOcclusionState {
@@ -1169,6 +1179,7 @@ impl LowPassOcclusionState {
             stage2_l: AcousticOcclusionFilter::new(sample_rate),
             stage2_r: AcousticOcclusionFilter::new(sample_rate),
             occlusion_factor: 0.0,
+            quiet: true,
         }
     }
 
@@ -1205,10 +1216,29 @@ impl LowPassOcclusionState {
             self.stage2_l.process_block(&state, out_l);
             self.stage2_r.process_block(&state, out_r);
         }
+        self.quiet = false;
+    }
+
+    fn mark_silent_if_drained(&mut self, out_l: &[f32], out_r: &[f32]) -> bool {
+        let peak = out_l
+            .iter()
+            .chain(out_r.iter())
+            .fold(0.0_f32, |m, &s| m.max(s.abs()));
+        if peak <= 1e-8 {
+            self.stage1_l.reset();
+            self.stage1_r.reset();
+            self.stage2_l.reset();
+            self.stage2_r.reset();
+            self.quiet = true;
+            true
+        } else {
+            false
+        }
     }
 
     fn reset(&mut self) {
         self.occlusion_factor = 0.0;
+        self.quiet = true;
         self.stage1_l.reset();
         self.stage1_r.reset();
         self.stage2_l.reset();
@@ -1230,6 +1260,7 @@ struct StereoPannerDopplerState {
     smoothed_gain_l: f32,
     smoothed_gain_r: f32,
     initialized: bool,
+    silent_frames: usize,
 }
 
 impl StereoPannerDopplerState {
@@ -1246,6 +1277,7 @@ impl StereoPannerDopplerState {
             smoothed_gain_l: FRAC_PI_4.cos(),
             smoothed_gain_r: FRAC_PI_4.sin(),
             initialized: false,
+            silent_frames: DOPPLER_DELAY_CAPACITY,
         }
     }
 
@@ -1336,6 +1368,7 @@ impl StereoPannerDopplerState {
             out_l[i] = mono * self.smoothed_gain_l;
             out_r[i] = mono * self.smoothed_gain_r;
         }
+        self.silent_frames = 0;
     }
 
     fn reset(&mut self) {
@@ -1346,6 +1379,7 @@ impl StereoPannerDopplerState {
         self.smoothed_gain_l = FRAC_PI_4.cos();
         self.smoothed_gain_r = FRAC_PI_4.sin();
         self.initialized = false;
+        self.silent_frames = DOPPLER_DELAY_CAPACITY;
     }
 }
 
@@ -1397,8 +1431,8 @@ impl MasterLimiterState {
             };
 
             // Soft saturation + hard brickwall clamp guarantee finite output in [-ceil, ceil].
-            let lim_l = (l * gain / ceil).tanh() * ceil;
-            let lim_r = (r * gain / ceil).tanh() * ceil;
+            let lim_l = crate::fast_tanh_f32(l * gain / ceil) * ceil;
+            let lim_r = crate::fast_tanh_f32(r * gain / ceil) * ceil;
             out_l[i] = sanitize_f32(lim_l, 0.0).clamp(-ceil, ceil);
             out_r[i] = sanitize_f32(lim_r, 0.0).clamp(-ceil, ceil);
         }
@@ -1419,6 +1453,16 @@ enum NodeRuntime {
 }
 
 impl NodeRuntime {
+    fn can_skip_silent(&self) -> bool {
+        match self {
+            Self::ModalImpactVoice(s) => s.is_silent(),
+            Self::ContinuousScrapeNode(s) => s.is_silent(),
+            Self::LowPassOcclusionFilter(s) => s.quiet,
+            Self::StereoPannerDoppler(s) => s.silent_frames >= DOPPLER_DELAY_CAPACITY,
+            Self::MasterLimiter(s) => s.envelope <= 1e-7,
+        }
+    }
+
     fn kind(&self) -> AudioNodeKind {
         match self {
             Self::ModalImpactVoice(_) => AudioNodeKind::ModalImpactVoice,
@@ -1464,6 +1508,7 @@ struct GraphNode {
     input_indices: Vec<usize>,
     out_l: Vec<f32>,
     out_r: Vec<f32>,
+    out_silent: bool,
 }
 
 /// Composable physical-modal audio DAG with topological compilation and zero-allocation
@@ -1587,6 +1632,7 @@ impl ModalAudioGraph {
             input_indices: Vec::new(),
             out_l: vec![0.0; self.max_block_size],
             out_r: vec![0.0; self.max_block_size],
+            out_silent: true,
         });
         if kind == AudioNodeKind::MasterLimiter || self.output_node.is_none() {
             self.output_node = Some(id);
@@ -1985,21 +2031,71 @@ impl ModalAudioGraph {
         // Flat linear execution along topological order — zero heap allocations.
         for plan_idx in 0..self.compiled_order.len() {
             let node_idx = self.compiled_order[plan_idx].0;
-            self.scratch_l[..n].fill(0.0);
-            self.scratch_r[..n].fill(0.0);
-
             let input_count = self.nodes[node_idx].input_indices.len();
+            let mut all_inputs_silent = true;
             for k in 0..input_count {
                 let src_idx = self.nodes[node_idx].input_indices[k];
-                let src_l = &self.nodes[src_idx].out_l[..n];
-                let src_r = &self.nodes[src_idx].out_r[..n];
-                for i in 0..n {
-                    self.scratch_l[i] += src_l[i];
-                    self.scratch_r[i] += src_r[i];
+                if !self.nodes[src_idx].out_silent {
+                    all_inputs_silent = false;
+                    break;
+                }
+            }
+
+            if all_inputs_silent && self.nodes[node_idx].runtime.can_skip_silent() {
+                let node = &mut self.nodes[node_idx];
+                if !node.out_silent {
+                    node.out_l.fill(0.0);
+                    node.out_r.fill(0.0);
+                    node.out_silent = true;
+                }
+                continue;
+            }
+
+            if all_inputs_silent {
+                self.scratch_l[..n].fill(0.0);
+                self.scratch_r[..n].fill(0.0);
+            } else {
+                let mut copied = false;
+                for k in 0..input_count {
+                    let src_idx = self.nodes[node_idx].input_indices[k];
+                    if self.nodes[src_idx].out_silent {
+                        continue;
+                    }
+                    let src_l = &self.nodes[src_idx].out_l[..n];
+                    let src_r = &self.nodes[src_idx].out_r[..n];
+                    if !copied {
+                        self.scratch_l[..n].copy_from_slice(src_l);
+                        self.scratch_r[..n].copy_from_slice(src_r);
+                        copied = true;
+                    } else {
+                        for i in 0..n {
+                            self.scratch_l[i] += src_l[i];
+                            self.scratch_r[i] += src_r[i];
+                        }
+                    }
+                }
+                if !copied {
+                    self.scratch_l[..n].fill(0.0);
+                    self.scratch_r[..n].fill(0.0);
                 }
             }
 
             let node = &mut self.nodes[node_idx];
+            if all_inputs_silent
+                && let NodeRuntime::StereoPannerDoppler(p) = &mut node.runtime
+            {
+                let prev_silent = p.silent_frames;
+                p.process(
+                    &self.scratch_l[..n],
+                    &self.scratch_r[..n],
+                    &mut node.out_l[..n],
+                    &mut node.out_r[..n],
+                    &self.listener,
+                );
+                p.silent_frames = prev_silent.saturating_add(n);
+                node.out_silent = false;
+                continue;
+            }
             node.runtime.process(
                 &self.scratch_l[..n],
                 &self.scratch_r[..n],
@@ -2007,12 +2103,45 @@ impl ModalAudioGraph {
                 &mut node.out_r[..n],
                 &self.listener,
             );
+            node.out_silent = false;
+            if all_inputs_silent {
+                match &mut node.runtime {
+                    NodeRuntime::LowPassOcclusionFilter(occ) => {
+                        if occ.mark_silent_if_drained(&node.out_l[..n], &node.out_r[..n]) {
+                            node.out_l.fill(0.0);
+                            node.out_r.fill(0.0);
+                            node.out_silent = true;
+                        }
+                    }
+                    NodeRuntime::ModalImpactVoice(v) if v.is_silent() => {
+                        if node.out_l[..n].iter().all(|&s| s == 0.0)
+                            && node.out_r[..n].iter().all(|&s| s == 0.0)
+                        {
+                            node.out_l.fill(0.0);
+                            node.out_r.fill(0.0);
+                            node.out_silent = true;
+                        }
+                    }
+                    NodeRuntime::MasterLimiter(lim) if lim.envelope <= 1e-7 => {
+                        lim.envelope = 0.0;
+                        node.out_l.fill(0.0);
+                        node.out_r.fill(0.0);
+                        node.out_silent = true;
+                    }
+                    _ => {}
+                }
+            }
         }
 
         if let Some(out_id) = self.output_node {
             let out_node = &self.nodes[out_id.0];
-            out_left.copy_from_slice(&out_node.out_l[..n]);
-            out_right.copy_from_slice(&out_node.out_r[..n]);
+            if out_node.out_silent {
+                out_left.fill(0.0);
+                out_right.fill(0.0);
+            } else {
+                out_left.copy_from_slice(&out_node.out_l[..n]);
+                out_right.copy_from_slice(&out_node.out_r[..n]);
+            }
         } else {
             out_left.fill(0.0);
             out_right.fill(0.0);
@@ -2064,6 +2193,7 @@ impl ModalAudioGraph {
             node.runtime.reset();
             node.out_l.fill(0.0);
             node.out_r.fill(0.0);
+            node.out_silent = true;
         }
         self.scratch_l.fill(0.0);
         self.scratch_r.fill(0.0);
