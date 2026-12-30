@@ -1156,6 +1156,237 @@ pub struct TileMapLayerCollider2D {
     pub stats: GreedyMeshStats,
 }
 
+const DENSE_MAX_BITS: usize = 16_777_216;
+const DENSE_SPARSITY_FACTOR: usize = 32;
+
+#[inline]
+fn span_mask_in_word(lo: usize, hi: usize) -> u64 {
+    let width = hi - lo;
+    let ones = if width == 64 {
+        u64::MAX
+    } else {
+        (1_u64 << width) - 1
+    };
+    ones << lo
+}
+
+#[inline]
+fn row_run_len(row: &[u64], x0: usize, width: usize) -> usize {
+    let mut w_idx = x0 >> 6;
+    let bit = x0 & 63;
+    let first_run = (!(row[w_idx] >> bit)).trailing_zeros() as usize;
+    if first_run < 64 - bit {
+        return (x0 + first_run).min(width) - x0;
+    }
+    let mut x = x0 + (64 - bit);
+    w_idx += 1;
+    while x < width && w_idx < row.len() {
+        let word = row[w_idx];
+        if word == u64::MAX {
+            x += 64;
+            w_idx += 1;
+        } else {
+            x += (!word).trailing_zeros() as usize;
+            break;
+        }
+    }
+    x.min(width) - x0
+}
+
+#[inline]
+fn row_span_is_full(row: &[u64], x0: usize, x1: usize) -> bool {
+    let first_w = x0 >> 6;
+    let last_w = (x1 - 1) >> 6;
+    let first_b = x0 & 63;
+    let last_b_excl = ((x1 - 1) & 63) + 1;
+    if first_w == last_w {
+        let mask = span_mask_in_word(first_b, last_b_excl);
+        return (row[first_w] & mask) == mask;
+    }
+    let head_mask = span_mask_in_word(first_b, 64);
+    if (row[first_w] & head_mask) != head_mask {
+        return false;
+    }
+    for &word in &row[first_w + 1..last_w] {
+        if word != u64::MAX {
+            return false;
+        }
+    }
+    let tail_mask = span_mask_in_word(0, last_b_excl);
+    (row[last_w] & tail_mask) == tail_mask
+}
+
+#[inline]
+fn row_span_clear(row: &mut [u64], x0: usize, x1: usize) {
+    let first_w = x0 >> 6;
+    let last_w = (x1 - 1) >> 6;
+    let first_b = x0 & 63;
+    let last_b_excl = ((x1 - 1) & 63) + 1;
+    if first_w == last_w {
+        row[first_w] &= !span_mask_in_word(first_b, last_b_excl);
+        return;
+    }
+    row[first_w] &= !span_mask_in_word(first_b, 64);
+    for word in &mut row[first_w + 1..last_w] {
+        *word = 0;
+    }
+    row[last_w] &= !span_mask_in_word(0, last_b_excl);
+}
+
+#[inline]
+fn dense_bitset_fits(volume: Option<i64>, count: usize) -> bool {
+    let Some(v) = volume else {
+        return false;
+    };
+    if v <= 0 || (v as u64) > DENSE_MAX_BITS as u64 {
+        return false;
+    }
+    let cap = count.saturating_mul(DENSE_SPARSITY_FACTOR).max(65_536);
+    (v as usize) <= cap
+}
+
+fn greedy_mesh_2d_bitset(
+    min_xy: [i32; 2],
+    dims: [usize; 2],
+    words_per_row: usize,
+    bits: &mut [u64],
+    input_cells: usize,
+    cell_size: [f32; 2],
+    origin: [f32; 2],
+) -> TileMapLayerCollider2D {
+    let [cw, ch] = cell_size;
+    let [w, h] = dims;
+    let mut boxes = Vec::new();
+    for ly in 0..h {
+        let row_off = ly * words_per_row;
+        for w_idx in 0..words_per_row {
+            while bits[row_off + w_idx] != 0 {
+                let bit = bits[row_off + w_idx].trailing_zeros() as usize;
+                let x0 = w_idx * 64 + bit;
+                if x0 >= w {
+                    break;
+                }
+                let wx = row_run_len(&bits[row_off..row_off + words_per_row], x0, w);
+                let x1 = x0 + wx;
+                let mut hy = 1_usize;
+                while ly + hy < h {
+                    let next_off = (ly + hy) * words_per_row;
+                    if !row_span_is_full(&bits[next_off..next_off + words_per_row], x0, x1) {
+                        break;
+                    }
+                    hy += 1;
+                }
+                for dy in 0..hy {
+                    let clr_off = (ly + dy) * words_per_row;
+                    row_span_clear(&mut bits[clr_off..clr_off + words_per_row], x0, x1);
+                }
+
+                let x = (i64::from(min_xy[0]) + x0 as i64) as i32;
+                let y = (i64::from(min_xy[1]) + ly as i64) as i32;
+                let half_extents = [(wx as f32 * cw) * 0.5, (hy as f32 * ch) * 0.5];
+                let center = [
+                    origin[0] + x as f32 * cw + half_extents[0],
+                    origin[1] + y as f32 * ch + half_extents[1],
+                ];
+                boxes.push(MergedAabb2D {
+                    min_cell: [x, y],
+                    size_cells: [wx as i32, hy as i32],
+                    center,
+                    half_extents,
+                });
+            }
+        }
+    }
+    let stats = GreedyMeshStats::from_counts(input_cells, boxes.len());
+    TileMapLayerCollider2D {
+        cell_size: [cw, ch],
+        origin,
+        boxes,
+        stats,
+    }
+}
+
+fn greedy_mesh_3d_bitset(
+    min_xyz: [i32; 3],
+    dims: [usize; 3],
+    words_per_row: usize,
+    bits: &mut [u64],
+    input_cells: usize,
+    cs: Vec3,
+    origin: Vec3,
+) -> GridMapCollider3D {
+    let [sx, sy, sz] = dims;
+    let layer_words = sz * words_per_row;
+    let mut boxes = Vec::new();
+    for ly in 0..sy {
+        let layer_off = ly * layer_words;
+        for lz in 0..sz {
+            let row_off = layer_off + lz * words_per_row;
+            for w_idx in 0..words_per_row {
+                while bits[row_off + w_idx] != 0 {
+                    let bit = bits[row_off + w_idx].trailing_zeros() as usize;
+                    let x0 = w_idx * 64 + bit;
+                    if x0 >= sx {
+                        break;
+                    }
+                    let wx = row_run_len(&bits[row_off..row_off + words_per_row], x0, sx);
+                    let x1 = x0 + wx;
+
+                    let mut wz = 1_usize;
+                    while lz + wz < sz {
+                        let next_row = layer_off + (lz + wz) * words_per_row;
+                        if !row_span_is_full(&bits[next_row..next_row + words_per_row], x0, x1) {
+                            break;
+                        }
+                        wz += 1;
+                    }
+
+                    let mut wy = 1_usize;
+                    'y_grow: while ly + wy < sy {
+                        let next_layer = (ly + wy) * layer_words;
+                        for dz in 0..wz {
+                            let next_row = next_layer + (lz + dz) * words_per_row;
+                            if !row_span_is_full(&bits[next_row..next_row + words_per_row], x0, x1)
+                            {
+                                break 'y_grow;
+                            }
+                        }
+                        wy += 1;
+                    }
+
+                    for dy in 0..wy {
+                        let clr_layer = (ly + dy) * layer_words;
+                        for dz in 0..wz {
+                            let clr_row = clr_layer + (lz + dz) * words_per_row;
+                            row_span_clear(&mut bits[clr_row..clr_row + words_per_row], x0, x1);
+                        }
+                    }
+
+                    let x = (i64::from(min_xyz[0]) + x0 as i64) as i32;
+                    let y = (i64::from(min_xyz[1]) + ly as i64) as i32;
+                    let z = (i64::from(min_xyz[2]) + lz as i64) as i32;
+                    let half_extents = Vec3::new(wx as f32, wy as f32, wz as f32) * cs * 0.5;
+                    let center =
+                        origin + Vec3::new(x as f32, y as f32, z as f32) * cs + half_extents;
+                    boxes.push(MergedAabb3D {
+                        min_cell: [x, y, z],
+                        size_cells: [wx as i32, wy as i32, wz as i32],
+                        center,
+                        half_extents,
+                    });
+                }
+            }
+        }
+    }
+    let stats = GreedyMeshStats::from_counts(input_cells, boxes.len());
+    GridMapCollider3D {
+        cell_size: cs,
+        origin,
+        boxes,
+        stats,
+    }
+}
+
 impl TileMapLayerCollider2D {
     /// Build a greedy-meshed 2D tilemap collider from an arbitrary iterator of solid cell coordinates.
     #[must_use]
@@ -1166,8 +1397,62 @@ impl TileMapLayerCollider2D {
     ) -> Self {
         let cw = cell_size[0].abs().max(1e-4);
         let ch = cell_size[1].abs().max(1e-4);
-        // Sort by (y, x) via BTreeSet for 100% deterministic row-first greedy merging.
-        let mut remaining: BTreeSet<(i32, i32)> = cells.into_iter().map(|[x, y]| (y, x)).collect();
+        let raw: Vec<[i32; 2]> = cells.into_iter().collect();
+        if raw.is_empty() {
+            return Self {
+                cell_size: [cw, ch],
+                origin,
+                boxes: Vec::new(),
+                stats: GreedyMeshStats::from_counts(0, 0),
+            };
+        }
+
+        let mut min_x = raw[0][0];
+        let mut max_x = raw[0][0];
+        let mut min_y = raw[0][1];
+        let mut max_y = raw[0][1];
+        for &[x, y] in &raw[1..] {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        let w_i64 = i64::from(max_x) - i64::from(min_x) + 1;
+        let h_i64 = i64::from(max_y) - i64::from(min_y) + 1;
+        if dense_bitset_fits(w_i64.checked_mul(h_i64), raw.len()) {
+            let w = w_i64 as usize;
+            let h = h_i64 as usize;
+            let words_per_row = w.div_ceil(64);
+            let total_words = h.checked_mul(words_per_row);
+            if let Some(tw) = total_words
+                && tw <= DENSE_MAX_BITS / 64 + 1
+            {
+                let mut bits = vec![0_u64; tw];
+                let mut unique = 0_usize;
+                for [x, y] in raw {
+                    let lx = (i64::from(x) - i64::from(min_x)) as usize;
+                    let ly = (i64::from(y) - i64::from(min_y)) as usize;
+                    let word = &mut bits[ly * words_per_row + (lx >> 6)];
+                    let mask = 1_u64 << (lx & 63);
+                    if (*word & mask) == 0 {
+                        *word |= mask;
+                        unique += 1;
+                    }
+                }
+                return greedy_mesh_2d_bitset(
+                    [min_x, min_y],
+                    [w, h],
+                    words_per_row,
+                    &mut bits,
+                    unique,
+                    [cw, ch],
+                    origin,
+                );
+            }
+        }
+
+        // Sparse fallback: sort by (y, x) via BTreeSet for exact deterministic merging.
+        let mut remaining: BTreeSet<(i32, i32)> = raw.into_iter().map(|[x, y]| (y, x)).collect();
         let input_cells = remaining.len();
         let mut boxes = Vec::new();
 
@@ -1217,6 +1502,49 @@ impl TileMapLayerCollider2D {
         origin: [f32; 2],
         solid: &[bool],
     ) -> Self {
+        let cw = cell_size[0].abs().max(1e-4);
+        let ch = cell_size[1].abs().max(1e-4);
+        if width == 0 || height == 0 || solid.is_empty() {
+            return Self {
+                cell_size: [cw, ch],
+                origin,
+                boxes: Vec::new(),
+                stats: GreedyMeshStats::from_counts(0, 0),
+            };
+        }
+        let words_per_row = width.div_ceil(64);
+        if let Some(total_words) = height.checked_mul(words_per_row)
+            && total_words <= DENSE_MAX_BITS / 64 + 1
+        {
+            let mut bits = vec![0_u64; total_words];
+            let mut count = 0_usize;
+            for y in 0..height {
+                let Some(src_start) = y.checked_mul(width) else {
+                    break;
+                };
+                if src_start >= solid.len() {
+                    break;
+                }
+                let row_len = (solid.len() - src_start).min(width);
+                let row_off = y * words_per_row;
+                for (x, &occ) in solid[src_start..src_start + row_len].iter().enumerate() {
+                    if occ {
+                        bits[row_off + (x >> 6)] |= 1_u64 << (x & 63);
+                        count += 1;
+                    }
+                }
+            }
+            return greedy_mesh_2d_bitset(
+                [0, 0],
+                [width, height],
+                words_per_row,
+                &mut bits,
+                count,
+                [cw, ch],
+                origin,
+            );
+        }
+
         let iter = (0..height).flat_map(|y| {
             (0..width).filter_map(move |x| {
                 solid
@@ -1360,9 +1688,76 @@ impl GridMapCollider3D {
         cells: impl IntoIterator<Item = [i32; 3]>,
     ) -> Self {
         let cs = cell_size.abs().max(Vec3::splat(1e-4));
-        // Sort by (y, z, x) via BTreeSet so horizontal floor/ceiling slabs merge first deterministically.
+        let raw: Vec<[i32; 3]> = cells.into_iter().collect();
+        if raw.is_empty() {
+            return Self {
+                cell_size: cs,
+                origin,
+                boxes: Vec::new(),
+                stats: GreedyMeshStats::from_counts(0, 0),
+            };
+        }
+
+        let mut min_x = raw[0][0];
+        let mut max_x = raw[0][0];
+        let mut min_y = raw[0][1];
+        let mut max_y = raw[0][1];
+        let mut min_z = raw[0][2];
+        let mut max_z = raw[0][2];
+        for &[x, y, z] in &raw[1..] {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+            min_z = min_z.min(z);
+            max_z = max_z.max(z);
+        }
+        let sx_i64 = i64::from(max_x) - i64::from(min_x) + 1;
+        let sy_i64 = i64::from(max_y) - i64::from(min_y) + 1;
+        let sz_i64 = i64::from(max_z) - i64::from(min_z) + 1;
+        let vol = sx_i64
+            .checked_mul(sy_i64)
+            .and_then(|xy| xy.checked_mul(sz_i64));
+        if dense_bitset_fits(vol, raw.len()) {
+            let sx = sx_i64 as usize;
+            let sy = sy_i64 as usize;
+            let sz = sz_i64 as usize;
+            let words_per_row = sx.div_ceil(64);
+            let total_words = sy
+                .checked_mul(sz)
+                .and_then(|yz| yz.checked_mul(words_per_row));
+            if let Some(tw) = total_words
+                && tw <= DENSE_MAX_BITS / 64 + 1
+            {
+                let layer_words = sz * words_per_row;
+                let mut bits = vec![0_u64; tw];
+                let mut unique = 0_usize;
+                for [x, y, z] in raw {
+                    let lx = (i64::from(x) - i64::from(min_x)) as usize;
+                    let ly = (i64::from(y) - i64::from(min_y)) as usize;
+                    let lz = (i64::from(z) - i64::from(min_z)) as usize;
+                    let word = &mut bits[ly * layer_words + lz * words_per_row + (lx >> 6)];
+                    let mask = 1_u64 << (lx & 63);
+                    if (*word & mask) == 0 {
+                        *word |= mask;
+                        unique += 1;
+                    }
+                }
+                return greedy_mesh_3d_bitset(
+                    [min_x, min_y, min_z],
+                    [sx, sy, sz],
+                    words_per_row,
+                    &mut bits,
+                    unique,
+                    cs,
+                    origin,
+                );
+            }
+        }
+
+        // Sparse fallback: sort by (y, z, x) via BTreeSet for exact deterministic merging.
         let mut remaining: BTreeSet<(i32, i32, i32)> =
-            cells.into_iter().map(|[x, y, z]| (y, z, x)).collect();
+            raw.into_iter().map(|[x, y, z]| (y, z, x)).collect();
         let input_cells = remaining.len();
         let mut boxes = Vec::new();
 
@@ -1417,6 +1812,59 @@ impl GridMapCollider3D {
         origin: Vec3,
         solid: &[bool],
     ) -> Self {
+        let cs = cell_size.abs().max(Vec3::splat(1e-4));
+        if size_x == 0 || size_y == 0 || size_z == 0 || solid.is_empty() {
+            return Self {
+                cell_size: cs,
+                origin,
+                boxes: Vec::new(),
+                stats: GreedyMeshStats::from_counts(0, 0),
+            };
+        }
+        let words_per_row = size_x.div_ceil(64);
+        if let Some(total_words) = size_y
+            .checked_mul(size_z)
+            .and_then(|yz| yz.checked_mul(words_per_row))
+            && total_words <= DENSE_MAX_BITS / 64 + 1
+        {
+            let layer_words = size_z * words_per_row;
+            let mut bits = vec![0_u64; total_words];
+            let mut count = 0_usize;
+            for y in 0..size_y {
+                let Some(layer_src) = y.checked_mul(size_z).and_then(|yz| yz.checked_mul(size_x))
+                else {
+                    break;
+                };
+                if layer_src >= solid.len() {
+                    break;
+                }
+                let layer_off = y * layer_words;
+                for z in 0..size_z {
+                    let src_start = layer_src + z * size_x;
+                    if src_start >= solid.len() {
+                        break;
+                    }
+                    let row_len = (solid.len() - src_start).min(size_x);
+                    let row_off = layer_off + z * words_per_row;
+                    for (x, &occ) in solid[src_start..src_start + row_len].iter().enumerate() {
+                        if occ {
+                            bits[row_off + (x >> 6)] |= 1_u64 << (x & 63);
+                            count += 1;
+                        }
+                    }
+                }
+            }
+            return greedy_mesh_3d_bitset(
+                [0, 0, 0],
+                [size_x, size_y, size_z],
+                words_per_row,
+                &mut bits,
+                count,
+                cs,
+                origin,
+            );
+        }
+
         let iter = (0..size_y).flat_map(|y| {
             (0..size_z).flat_map(move |z| {
                 (0..size_x).filter_map(move |x| {
@@ -2989,5 +3437,196 @@ mod tests {
                 "Vehicle3D({label}) throughput must exceed 10,000 ticks/s in release, got {tps:.0}"
             );
         }
+    }
+
+    fn ref_greedy_2d(
+        cell_size: [f32; 2],
+        origin: [f32; 2],
+        cells: impl IntoIterator<Item = [i32; 2]>,
+    ) -> TileMapLayerCollider2D {
+        let cw = cell_size[0].abs().max(1e-4);
+        let ch = cell_size[1].abs().max(1e-4);
+        let mut remaining: BTreeSet<(i32, i32)> = cells.into_iter().map(|[x, y]| (y, x)).collect();
+        let input_cells = remaining.len();
+        let mut boxes = Vec::new();
+        while let Some(&(y, x)) = remaining.first() {
+            let mut w = 1_i32;
+            while remaining.contains(&(y, x + w)) {
+                w += 1;
+            }
+            let mut h = 1_i32;
+            while (0..w).all(|dx| remaining.contains(&(y + h, x + dx))) {
+                h += 1;
+            }
+            for dy in 0..h {
+                for dx in 0..w {
+                    remaining.remove(&(y + dy, x + dx));
+                }
+            }
+            let half_extents = [(w as f32 * cw) * 0.5, (h as f32 * ch) * 0.5];
+            let center = [
+                origin[0] + x as f32 * cw + half_extents[0],
+                origin[1] + y as f32 * ch + half_extents[1],
+            ];
+            boxes.push(MergedAabb2D {
+                min_cell: [x, y],
+                size_cells: [w, h],
+                center,
+                half_extents,
+            });
+        }
+        TileMapLayerCollider2D {
+            cell_size: [cw, ch],
+            origin,
+            stats: GreedyMeshStats::from_counts(input_cells, boxes.len()),
+            boxes,
+        }
+    }
+
+    fn ref_greedy_3d(
+        cell_size: Vec3,
+        origin: Vec3,
+        cells: impl IntoIterator<Item = [i32; 3]>,
+    ) -> GridMapCollider3D {
+        let cs = cell_size.abs().max(Vec3::splat(1e-4));
+        let mut remaining: BTreeSet<(i32, i32, i32)> =
+            cells.into_iter().map(|[x, y, z]| (y, z, x)).collect();
+        let input_cells = remaining.len();
+        let mut boxes = Vec::new();
+        while let Some(&(y, z, x)) = remaining.first() {
+            let mut wx = 1_i32;
+            while remaining.contains(&(y, z, x + wx)) {
+                wx += 1;
+            }
+            let mut wz = 1_i32;
+            while (0..wx).all(|dx| remaining.contains(&(y, z + wz, x + dx))) {
+                wz += 1;
+            }
+            let mut wy = 1_i32;
+            while (0..wz).all(|dz| (0..wx).all(|dx| remaining.contains(&(y + wy, z + dz, x + dx))))
+            {
+                wy += 1;
+            }
+            for dy in 0..wy {
+                for dz in 0..wz {
+                    for dx in 0..wx {
+                        remaining.remove(&(y + dy, z + dz, x + dx));
+                    }
+                }
+            }
+            let half_extents = Vec3::new(wx as f32, wy as f32, wz as f32) * cs * 0.5;
+            let center = origin + Vec3::new(x as f32, y as f32, z as f32) * cs + half_extents;
+            boxes.push(MergedAabb3D {
+                min_cell: [x, y, z],
+                size_cells: [wx, wy, wz],
+                center,
+                half_extents,
+            });
+        }
+        GridMapCollider3D {
+            cell_size: cs,
+            origin,
+            stats: GreedyMeshStats::from_counts(input_cells, boxes.len()),
+            boxes,
+        }
+    }
+
+    #[test]
+    fn bitset_greedy_mesh_matches_reference_btreeset_across_word_boundaries_and_sparse_fallback() {
+        // 2D across multiple 64-bit words, negative coordinates, and duplicates.
+        let mut cells_2d = Vec::new();
+        for y in -3..12_i32 {
+            for x in -5..135_i32 {
+                let full_bar = (y == -3 || y == 0 || y == 1) && (0..128).contains(&x);
+                let cross_word = (58..70).contains(&x) && (2..8).contains(&y);
+                let hole = (x == 63 || x == 64) && y == 5;
+                let scattered = ((x * 31 + y * 17) & 7) == 0;
+                if (full_bar || cross_word || scattered) && !hole {
+                    cells_2d.push([x, y]);
+                    if (x + y) % 5 == 0 {
+                        cells_2d.push([x, y]); // duplicate
+                    }
+                }
+            }
+        }
+        let got_2d = TileMapLayerCollider2D::from_cells([0.5, 1.25], [-2.0, 3.0], cells_2d.clone());
+        let exp_2d = ref_greedy_2d([0.5, 1.25], [-2.0, 3.0], cells_2d);
+        assert_eq!(got_2d, exp_2d);
+
+        // 2D empty + sparse fallback + truncated dense slice.
+        assert_eq!(
+            TileMapLayerCollider2D::from_cells([1.0, 1.0], [0.0, 0.0], std::iter::empty()),
+            ref_greedy_2d([1.0, 1.0], [0.0, 0.0], std::iter::empty())
+        );
+        let sparse_2d = vec![[-100_000, 0], [-99_999, 0], [100_000, 50_000]];
+        assert_eq!(
+            TileMapLayerCollider2D::from_cells([1.0, 1.0], [0.0, 0.0], sparse_2d.clone()),
+            ref_greedy_2d([1.0, 1.0], [0.0, 0.0], sparse_2d)
+        );
+        let short_solid_2d: Vec<bool> = (0..200).map(|i| i % 3 != 1).collect();
+        let dense_2d =
+            TileMapLayerCollider2D::from_dense_grid(130, 3, [1.0, 1.0], [0.0, 0.0], &short_solid_2d);
+        let expected_dense_2d = ref_greedy_2d(
+            [1.0, 1.0],
+            [0.0, 0.0],
+            (0..3_usize).flat_map(|y| {
+                let s = short_solid_2d.clone();
+                (0..130_usize).filter_map(move |x| s.get(y * 130 + x).copied().unwrap_or(false).then_some([x as i32, y as i32]))
+            }),
+        );
+        assert_eq!(dense_2d, expected_dense_2d);
+
+        // 3D across multiple 64-bit words, negative coordinates, and duplicates.
+        let mut cells_3d = Vec::new();
+        for y in -1..5_i32 {
+            for z in -2..7_i32 {
+                for x in -4..133_i32 {
+                    let slab = y == -1 && (0..128).contains(&x) && (0..5).contains(&z);
+                    let pillar = (61..68).contains(&x) && (1..4).contains(&z) && y < 4;
+                    let speckle = ((x * 13 + y * 29 + z * 7) & 15) == 0;
+                    if slab || pillar || speckle {
+                        cells_3d.push([x, y, z]);
+                        if (x + z) % 7 == 0 {
+                            cells_3d.push([x, y, z]); // duplicate
+                        }
+                    }
+                }
+            }
+        }
+        let cs = Vec3::new(1.0, 0.5, 2.0);
+        let org = Vec3::new(-1.0, 2.0, -3.0);
+        let got_3d = GridMapCollider3D::from_cells(cs, org, cells_3d.clone());
+        let exp_3d = ref_greedy_3d(cs, org, cells_3d);
+        assert_eq!(got_3d, exp_3d);
+
+        // 3D empty + sparse fallback + truncated dense slice.
+        assert_eq!(
+            GridMapCollider3D::from_cells(cs, org, std::iter::empty()),
+            ref_greedy_3d(cs, org, std::iter::empty())
+        );
+        let sparse_3d = vec![[-100_000, 0, 0], [-99_999, 0, 0], [100_000, 10_000, -50_000]];
+        assert_eq!(
+            GridMapCollider3D::from_cells(cs, org, sparse_3d.clone()),
+            ref_greedy_3d(cs, org, sparse_3d)
+        );
+        let short_solid_3d: Vec<bool> = (0..500).map(|i| i % 5 != 0).collect();
+        let dense_3d = GridMapCollider3D::from_dense_grid(131, 3, 4, cs, org, &short_solid_3d);
+        let expected_dense_3d = ref_greedy_3d(
+            cs,
+            org,
+            (0..3_usize).flat_map(|y| {
+                let s = short_solid_3d.clone();
+                (0..4_usize).flat_map(move |z| {
+                    let s2 = s.clone();
+                    (0..131_usize).filter_map(move |x| {
+                        s2.get(x + z * 131 + y * 131 * 4)
+                            .copied()
+                            .unwrap_or(false)
+                            .then_some([x as i32, y as i32, z as i32])
+                    })
+                })
+            }),
+        );
+        assert_eq!(dense_3d, expected_dense_3d);
     }
 }
