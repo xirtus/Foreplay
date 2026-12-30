@@ -42,21 +42,126 @@ fn area(p: &[DVec2]) -> f64 {
 
 /// Cuts a simple outline that runs against the clock into triangles.
 fn ears(p: &[DVec2]) -> Vec<[usize; 3]> {
-    let mut left: Vec<usize> = (0..p.len()).collect();
-    let mut out = Vec::new();
-    while left.len() > 3 {
-        let n = left.len();
-        let ear = (0..n).filter(|&i| {
-            let (a, b, c) = (left[(i + n - 1) % n], left[i], left[(i + 1) % n]);
-            cross(p[a], p[b], p[c]) > 1e-14
-                && !left.iter().any(|&q| q != a && q != b && q != c && cross(p[a], p[b], p[q]) >= 0.0 && cross(p[b], p[c], p[q]) >= 0.0 && cross(p[c], p[a], p[q]) >= 0.0)
-        });
-        // the ear with the shortest cut keeps triangles stout
-        let best = ear.min_by(|&i, &j| { let d = |i: usize| p[left[(i + n - 1) % n]].distance(p[left[(i + 1) % n]]); d(i).total_cmp(&d(j)) }).unwrap_or(0);
-        out.push([left[(best + n - 1) % n], left[best], left[(best + 1) % n]]);
-        left.remove(best);
+    let n = p.len();
+    if n < 3 {
+        return Vec::new();
     }
-    out.push([left[0], left[1], left[2]]);
+    if n == 3 {
+        return vec![[0, 1, 2]];
+    }
+    let mut prev: Vec<usize> = (0..n).map(|i| (i + n - 1) % n).collect();
+    let mut next: Vec<usize> = (0..n).map(|i| (i + 1) % n).collect();
+    let mut alive = vec![true; n];
+    let mut is_reflex = vec![false; n];
+    let mut reflex = Vec::new();
+    for i in 0..n {
+        if cross(p[prev[i]], p[i], p[next[i]]) <= 1e-14 {
+            is_reflex[i] = true;
+            reflex.push(i);
+        }
+    }
+    let check_ear = |i: usize, prev: &[usize], next: &[usize], alive: &[bool], is_reflex: &[bool], reflex: &[usize]| -> bool {
+        let (a, c) = (prev[i], next[i]);
+        let (pa, pb, pc) = (p[a], p[i], p[c]);
+        if cross(pa, pb, pc) <= 1e-14 {
+            return false;
+        }
+        !reflex.iter().any(|&q| {
+            alive[q]
+                && is_reflex[q]
+                && q != a
+                && q != i
+                && q != c
+                && cross(pa, pb, p[q]) >= 0.0
+                && cross(pb, pc, p[q]) >= 0.0
+                && cross(pc, pa, p[q]) >= 0.0
+        })
+    };
+    let mut is_ear = vec![false; n];
+    let mut cut_sq = vec![0.0f64; n];
+    for i in 0..n {
+        is_ear[i] = check_ear(i, &prev, &next, &alive, &is_reflex, &reflex);
+        if is_ear[i] {
+            cut_sq[i] = p[prev[i]].distance_squared(p[next[i]]);
+        }
+    }
+    let mut out = Vec::with_capacity(n - 2);
+    let mut head = 0usize;
+    let mut rem = n;
+    while rem > 3 {
+        let mut best: Option<usize> = None;
+        let mut best_d = f64::INFINITY;
+        let mut cur = head;
+        for _ in 0..rem {
+            if is_ear[cur] && cut_sq[cur] < best_d {
+                best_d = cut_sq[cur];
+                best = Some(cur);
+            }
+            cur = next[cur];
+        }
+        let (chosen, fell_back) = match best {
+            Some(i) => (i, false),
+            None => {
+                reflex.retain(|&q| alive[q] && is_reflex[q]);
+                let mut cur = head;
+                for _ in 0..rem {
+                    is_ear[cur] = check_ear(cur, &prev, &next, &alive, &is_reflex, &reflex);
+                    if is_ear[cur] {
+                        cut_sq[cur] = p[prev[cur]].distance_squared(p[next[cur]]);
+                        if cut_sq[cur] < best_d {
+                            best_d = cut_sq[cur];
+                            best = Some(cur);
+                        }
+                    }
+                    cur = next[cur];
+                }
+                match best {
+                    Some(i) => (i, false),
+                    None => (head, true),
+                }
+            }
+        };
+        let (a, c) = (prev[chosen], next[chosen]);
+        out.push([a, chosen, c]);
+        alive[chosen] = false;
+        is_ear[chosen] = false;
+        next[a] = c;
+        prev[c] = a;
+        if head == chosen {
+            head = c;
+        }
+        rem -= 1;
+        if rem <= 3 {
+            break;
+        }
+        for nb in [a, c] {
+            let was_reflex = is_reflex[nb];
+            let now_reflex = cross(p[prev[nb]], p[nb], p[next[nb]]) <= 1e-14;
+            is_reflex[nb] = now_reflex;
+            if !was_reflex && now_reflex {
+                reflex.push(nb);
+            }
+        }
+        if fell_back {
+            reflex.retain(|&q| alive[q] && is_reflex[q]);
+            let mut cur = head;
+            for _ in 0..rem {
+                is_ear[cur] = check_ear(cur, &prev, &next, &alive, &is_reflex, &reflex);
+                if is_ear[cur] {
+                    cut_sq[cur] = p[prev[cur]].distance_squared(p[next[cur]]);
+                }
+                cur = next[cur];
+            }
+        } else {
+            for nb in [a, c] {
+                is_ear[nb] = check_ear(nb, &prev, &next, &alive, &is_reflex, &reflex);
+                if is_ear[nb] {
+                    cut_sq[nb] = p[prev[nb]].distance_squared(p[next[nb]]);
+                }
+            }
+        }
+    }
+    out.push([prev[head], head, next[head]]);
     out
 }
 
@@ -65,16 +170,28 @@ fn ears(p: &[DVec2]) -> Vec<[usize; 3]> {
 pub fn soft(p: &[[f64; 2]], r: f64) -> Vec<DVec2> {
     let q: Vec<DVec2> = p.iter().map(|a| v2(a[0], a[1])).collect();
     let n = q.len();
-    let mut out = Vec::new();
+    if n < 3 {
+        return q;
+    }
+    let mut out = Vec::with_capacity(n * 5);
     for i in 0..n {
         let (a, b, c) = (q[(i + n - 1) % n], q[i], q[(i + 1) % n]);
-        let (u, w) = ((a - b).normalize(), (c - b).normalize());
-        let turn = u.dot(w).clamp(-1.0, 1.0).acos();
-        if turn > PI - 0.15 {
+        let (da, dc) = (a.distance(b), c.distance(b));
+        if da < 1e-12 || dc < 1e-12 {
             out.push(b);
             continue;
         }
-        let back = (r / (turn * 0.5).tan()).min(a.distance(b) * 0.45).min(c.distance(b) * 0.45);
+        let (u, w) = ((a - b).normalize_or(DVec2::X), (c - b).normalize_or(DVec2::X));
+        let turn = u.dot(w).clamp(-1.0, 1.0).acos();
+        if !(1e-9..=PI - 0.15).contains(&turn) {
+            out.push(b);
+            continue;
+        }
+        let back = (r / (turn * 0.5).tan()).min(da * 0.45).min(dc * 0.45);
+        if !back.is_finite() || back <= 0.0 {
+            out.push(b);
+            continue;
+        }
         for k in 0..=4 {
             let t = f64::from(k) / 4.0;
             // a curve that leaves both sides evenly
@@ -87,13 +204,16 @@ pub fn soft(p: &[[f64; 2]], r: f64) -> Vec<DVec2> {
 /// An outline drawn out from `lo` to `hi` with its edges broken by `cut`.
 #[must_use]
 pub fn milled(outline: &[DVec2], way: Way, lo: f64, hi: f64, cut: f64) -> PieceMesh {
+    if outline.len() < 3 {
+        return PieceMesh::default();
+    }
     let mut p = outline.to_vec();
     if area(&p) < 0.0 {
         p.reverse();
     }
     let n = p.len();
     // outward at every side and, mitred, at every corner
-    let side: Vec<DVec2> = (0..n).map(|i| { let d = (p[(i + 1) % n] - p[i]).normalize(); v2(d.y, -d.x) }).collect();
+    let side: Vec<DVec2> = (0..n).map(|i| { let d = (p[(i + 1) % n] - p[i]).normalize_or(DVec2::X); v2(d.y, -d.x) }).collect();
     let inner: Vec<DVec2> = (0..n).map(|i| { let (a, b) = (side[(i + n - 1) % n], side[i]); let m = (a + b).normalize_or(b); p[i] - m * (cut / m.dot(b).max(0.4)) }).collect();
     let at = |q: DVec2, h: f64| match way { Way::Across => v3(h, q.y, q.x), Way::Along => v3(q.x, q.y, h), Way::Up => v3(q.x, h, q.y) };
     let to = |q: DVec2, h: f64| at(q, h);
@@ -187,6 +307,9 @@ pub fn sleeve(rings: &[Vec<DVec3>]) -> PieceMesh {
 }
 
 fn skinned(rings: &[Vec<DVec3>], ends: bool) -> PieceMesh {
+    if rings.len() < 2 || rings[0].len() < 3 || rings.iter().any(|r| r.len() != rings[0].len()) {
+        return PieceMesh::default();
+    }
     let (nr, nc) = (rings.len(), rings[0].len());
     let mut m = PieceMesh::default();
     let mid = |r: &[DVec3]| r.iter().sum::<DVec3>() / r.len() as f64;
@@ -230,7 +353,7 @@ fn skinned(rings: &[Vec<DVec3>], ends: bool) -> PieceMesh {
     for (r, next) in [(0, 1), (nr - 1, nr - 2)].into_iter().filter(|_| ends) {
         let c = mid(&rings[r]);
         let face: DVec3 = (0..nc).map(|k| (rings[r][k] - c).cross(rings[r][(k + 1) % nc] - c)).sum();
-        let n = (face * out.signum() * if r == 0 { -1.0 } else { 1.0 }).try_normalize().unwrap_or_else(|| (c - mid(&rings[next])).normalize());
+        let n = (face * out.signum() * if r == 0 { -1.0 } else { 1.0 }).try_normalize().unwrap_or_else(|| (c - mid(&rings[next])).normalize_or(DVec3::Y));
         let c = put(&mut m, mid(&rings[r]), n, DVec2::ZERO, 0.0);
         for q in &rings[r] {
             put(&mut m, *q, n, v2(q.x, q.z), 0.0);
@@ -261,9 +384,12 @@ pub fn ring(at: DVec3, x: DVec3, y: DVec3, w: f64, h: f64, e: f64, n: usize) -> 
 #[must_use]
 pub fn bent(line: &[DVec2], x: [f64; 2], t: f64) -> PieceMesh {
     let n = line.len();
+    if n < 2 {
+        return PieceMesh::default();
+    }
     let rings: Vec<Vec<DVec3>> = (0..n)
         .map(|i| {
-            let d = (line[(i + 1).min(n - 1)] - line[i.saturating_sub(1)]).normalize();
+            let d = (line[(i + 1).min(n - 1)] - line[i.saturating_sub(1)]).normalize_or(DVec2::X);
             ring(v3((x[0] + x[1]) * 0.5, line[i].y, line[i].x), DVec3::X, v3(0.0, d.x, -d.y), (x[1] - x[0]) * 0.5, t * 0.5, 4.0, 16)
         })
         .collect();
@@ -273,9 +399,15 @@ pub fn bent(line: &[DVec2], x: [f64; 2], t: f64) -> PieceMesh {
 /// The outline of an arc or a line through a few points, eased.
 #[must_use]
 pub fn eased(p: &[[f64; 2]], each: usize) -> Vec<DVec2> {
+    if p.is_empty() {
+        return Vec::new();
+    }
     let q: Vec<DVec2> = p.iter().map(|a| v2(a[0], a[1])).collect();
+    if q.len() == 1 || each == 0 {
+        return q;
+    }
     let g = |i: isize| q[i.clamp(0, q.len() as isize - 1) as usize];
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity((q.len() - 1) * each + 1);
     for i in 0..q.len() as isize - 1 {
         let (a, b, c, d) = (g(i - 1), g(i), g(i + 1), g(i + 2));
         for k in 0..each {
@@ -292,6 +424,9 @@ pub fn eased(p: &[[f64; 2]], each: usize) -> Vec<DVec2> {
 /// whether it lies on a ground edge.
 #[must_use]
 pub fn ridged(rings: &[(f64, Vec<DVec2>)], edge: &[f64]) -> PieceMesh {
+    if rings.len() < 2 || rings[0].1.len() < 3 {
+        return PieceMesh::default();
+    }
     let nc = rings[0].1.len();
     let mut m = PieceMesh::default();
     for k in 0..nc {
@@ -371,5 +506,36 @@ mod tests {
                 assert!(n.length() < 1e-9 || n.normalize().dot(DVec3::from(m.vertices[t[0] as usize].normal.map(f64::from))) > 0.2);
             }
         }
+    }
+
+    #[test]
+    fn guards_handle_degenerate_and_large_nonconvex_inputs() {
+        assert!(ears(&[]).is_empty());
+        assert!(ears(&[v2(0.0, 0.0), v2(1.0, 0.0)]).is_empty());
+        assert_eq!(ears(&[v2(0.0, 0.0), v2(1.0, 0.0), v2(0.0, 1.0)]).len(), 1);
+        assert!(lofted(&[]).indices.is_empty());
+        assert!(sleeve(&[vec![DVec3::ZERO; 4]]).indices.is_empty());
+        assert!(eased(&[], 5).is_empty());
+        assert_eq!(eased(&[[1.0, 2.0]], 5), vec![v2(1.0, 2.0)]);
+        assert_eq!(eased(&[[0.0, 0.0], [1.0, 1.0]], 0).len(), 2);
+        // Duplicate vertices in soft() must never produce NaNs.
+        let s = soft(&[[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], 0.1);
+        assert!(!s.is_empty() && s.iter().all(|p| p.is_finite()));
+        // 400-vertex concave star polygon triangulates with exact area parity.
+        let n = 400usize;
+        let star: Vec<DVec2> = (0..n)
+            .map(|i| {
+                let a = TAU * i as f64 / n as f64;
+                let r = if i % 2 == 0 { 2.0 } else { 1.1 };
+                v2(r * a.cos(), r * a.sin())
+            })
+            .collect();
+        let t0 = std::time::Instant::now();
+        let tris = ears(&star);
+        let dt = t0.elapsed();
+        println!("ears({n}): {:.3} ms ({} tris)", dt.as_secs_f64() * 1e3, tris.len());
+        assert_eq!(tris.len(), n - 2);
+        let tri_area: f64 = tris.iter().map(|&[a, b, c]| cross(star[a], star[b], star[c]) * 0.5).sum();
+        assert!((tri_area - area(&star)).abs() < 1e-9, "{tri_area} vs {}", area(&star));
     }
 }

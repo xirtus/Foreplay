@@ -42,8 +42,15 @@ pub struct Stone {
 
 fn half(v: f32) -> u16 {
     let b = v.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
     let (e, m) = (((b >> 23) & 0xff) as i32 - 112, (b >> 13) & 0x3ff);
-    if e <= 0 { 0 } else { ((b >> 16) & 0x8000) as u16 | ((e as u32) << 10 | m) as u16 }
+    if e <= 0 {
+        0
+    } else if e > 30 {
+        sign | 0x7bff
+    } else {
+        sign | (((e as u32) << 10) | m) as u16
+    }
 }
 
 fn whole(h: u16) -> f32 {
@@ -170,7 +177,7 @@ impl Quarry {
             let seen = planes.iter().all(|p| at.dot(Vec3::new(p[0], p[1], p[2])) + p[3] > -c.radius);
             let front = c.faces == [0.0; 3] || to.normalize_or_zero().dot(Vec3::from(c.faces)) > -0.75 - c.radius / far;
             let shades = (at - middle).length() < c.radius + reach;
-            if !shades && !(seen && front) {
+            if !(shades || seen && front) {
                 continue;
             }
             // one stone is about 1.2 m
@@ -222,5 +229,17 @@ mod tests {
         assert_eq!(size_of::<Stone>(), 32);
         assert!((s.size() - Vec3::new(0.6, 0.35, 1.2)).length() < 2e-3 && s.years() == [-2571.5, 1340.25]);
         assert!((s.top() - 2.35).abs() < 1e-3);
+    }
+
+    #[test]
+    fn half_clamps_overflow_without_sign_corruption() {
+        assert_eq!(half(1e5), 0x7bff);
+        assert_eq!(half(-1e5), 0xfbff);
+        assert_eq!(half(2e5), 0x7bff);
+        assert_eq!(half(-2e5), 0xfbff);
+        assert_eq!(half(f32::INFINITY), 0x7bff);
+        assert_eq!(half(65504.0), 0x7bff);
+        assert_eq!(whole(half(1e5)), 65504.0);
+        assert_eq!(half(0.0), 0);
     }
 }
