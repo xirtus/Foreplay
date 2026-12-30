@@ -178,6 +178,35 @@ fn bin(@builtin(global_invocation_id) id: vec3u) {
     links[id.x] = atomicExchange(&atomics[2u + bucket], id.x);
 }
 
+struct MeetAcc {
+    push: vec3f,
+    close: u32,
+    best: f32,
+    goal: u32,
+}
+
+fn consider_neighbor(id_x: u32, b: Bead, j: u32, q: Bead, acc: MeetAcc) -> MeetAcc {
+    var out = acc;
+    if (!is_finite_f32(q.size) || q.size <= 0.0 || !is_finite_vec3(q.at)) {
+        return out;
+    }
+    let d = b.at - q.at;
+    let l = length(d);
+    let gap = l - b.size - q.size;
+    if (gap <= 0.04 * min(b.size, q.size)) {
+        out.close = 1u;
+        out.push += d / max(l, 1e-7) * max(-gap, 0.0) * 0.5 * q.size / (b.size + q.size);
+        let bigger = q.size > b.size || (q.size == b.size && j < id_x);
+        // small ones wait shorter: the film between them is smaller
+        let wait = 0.06 + 40.0 * min(b.size, q.size) * (0.4 + 1.2 * b.luck);
+        if (bigger && b.rest > wait && (q.size > out.best || (q.size == out.best && j < out.goal))) {
+            out.best = q.size;
+            out.goal = j;
+        }
+    }
+    return out;
+}
+
 // Who lies against whom, and whether the water between them has had time to run out.
 // Reads strictly from beads_in and writes strictly to beads_out (zero data race).
 @compute @workgroup_size(64)
@@ -193,44 +222,47 @@ fn meet(@builtin(global_invocation_id) id: vec3u) {
     let h = cell_size();
     let c0 = cell_of(b.at, h);
     let mask = oil.n.y - 1u;
-    var push = vec3f(0.0);
-    var close = false;
-    var best = 0.0;
-    for (var dz = -1; dz <= 1; dz++) {
-        for (var dy = -1; dy <= 1; dy++) {
+    var acc = MeetAcc(vec3f(0.0), 0u, 0.0, NONE);
+    var overflow = false;
+    for (var dz = -1; dz <= 1 && !overflow; dz++) {
+        for (var dy = -1; dy <= 1 && !overflow; dy++) {
             for (var dx = -1; dx <= 1; dx++) {
                 let nc = c0 + vec3i(dx, dy, dz);
                 var j = atomicLoad(&atomics[2u + cell_hash(nc, mask)]);
                 var steps = 0u;
                 while (j != NONE && steps < MAX_CHAIN) {
+                    if (j >= oil.n.x) {
+                        overflow = true;
+                        break;
+                    }
                     steps += 1u;
                     if (j != id.x) {
                         let q = beads_in[j];
                         if (is_finite_f32(q.size) && q.size > 0.0 && is_finite_vec3(q.at) && all(cell_of(q.at, h) == nc)) {
-                            let d = b.at - q.at;
-                            let l = length(d);
-                            let gap = l - b.size - q.size;
-                            if (gap <= 0.04 * min(b.size, q.size)) {
-                                close = true;
-                                push += d / max(l, 1e-7) * max(-gap, 0.0) * 0.5 * q.size / (b.size + q.size);
-                                let bigger = q.size > b.size || (q.size == b.size && j < id.x);
-                                // small ones wait shorter: the film between them is smaller
-                                let wait = 0.06 + 40.0 * min(b.size, q.size) * (0.4 + 1.2 * b.luck);
-                                if (bigger && b.rest > wait && (q.size > best || (q.size == best && j < b.goal))) {
-                                    best = q.size;
-                                    b.goal = j;
-                                }
-                            }
+                            acc = consider_neighbor(id.x, b, j, q, acc);
                         }
                     }
                     j = links[j];
                 }
+                if (j != NONE) {
+                    overflow = true;
+                    break;
+                }
             }
         }
     }
-    b.rest = select(0.0, b.rest + max(oil.more.z, 0.0), close);
-    if (is_finite_vec3(push)) {
-        b.at = b.at + push * 0.5;
+    if (overflow) {
+        // Fallback to exact exhaustive scan so distant hash collisions never drop contacts.
+        acc = MeetAcc(vec3f(0.0), 0u, 0.0, NONE);
+        for (var j = 0u; j < oil.n.x; j++) {
+            if (j == id.x) { continue; }
+            acc = consider_neighbor(id.x, b, j, beads_in[j], acc);
+        }
+    }
+    b.goal = acc.goal;
+    b.rest = select(0.0, b.rest + max(oil.more.z, 0.0), acc.close != 0u);
+    if (is_finite_vec3(acc.push)) {
+        b.at = b.at + acc.push * 0.5;
     }
     beads_out[id.x] = b;
     if (b.goal != NONE) {
