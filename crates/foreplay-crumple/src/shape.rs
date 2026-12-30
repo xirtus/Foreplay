@@ -174,13 +174,11 @@ pub fn polygon(p: Vec2, v: &[Vec2], r: f32) -> f32 {
 
 impl Mesh {
     fn raw_grid(nu: usize, nv: usize, f: impl Fn(f32, f32) -> Vec3) -> Self {
-        let inv_u = 1.0 / nu as f32;
-        let inv_v = 1.0 / nv as f32;
         let mut points = Vec::with_capacity((nu + 1) * (nv + 1));
         for i in 0..=nu {
-            let u = i as f32 * inv_u;
+            let u = i as f32 / nu as f32;
             for j in 0..=nv {
-                points.push(f(u, j as f32 * inv_v));
+                points.push(f(u, j as f32 / nv as f32));
             }
         }
         let mut tris = Vec::with_capacity(nu * nv * 2);
@@ -217,17 +215,19 @@ impl Mesh {
         if n == 0 || !(tol > 0.0 && tol.is_finite()) {
             return self;
         }
-        // Flat power-of-2 intrusive spatial hash: 3 contiguous allocations, zero per-cell Vecs.
-        let inv_cell = 1.0 / (tol * 4.0);
+        // Flat power-of-2 intrusive spatial hash: 4 contiguous allocations, zero per-cell Vecs.
+        let cell = tol * 4.0;
         let tol_sq = tol * tol;
         let bucket_count = (n.saturating_mul(2)).next_power_of_two().max(16);
         let mask = bucket_count - 1;
         let mut buckets = vec![u32::MAX; bucket_count];
+        let mut tails = vec![u32::MAX; bucket_count];
         let mut next = Vec::with_capacity(n);
+        let mut cells: Vec<[i32; 3]> = Vec::with_capacity(n);
         let mut out_points: Vec<Vec3> = Vec::with_capacity(n);
         let mut to = Vec::with_capacity(n);
         for &p in &self.points {
-            let c = (p * inv_cell).floor().as_ivec3();
+            let c = (p / cell).floor().as_ivec3();
             let mut hit = u32::MAX;
             'find: for dx in -1..=1 {
                 let cx = c.x.wrapping_add(dx);
@@ -237,7 +237,7 @@ impl Mesh {
                         let cz = c.z.wrapping_add(dz);
                         let mut i = buckets[cell_hash(cx, cy, cz) & mask];
                         while i != u32::MAX {
-                            if out_points[i as usize].distance_squared(p) <= tol_sq {
+                            if cells[i as usize] == [cx, cy, cz] && out_points[i as usize].distance_squared(p) <= tol_sq {
                                 hit = i;
                                 break 'find;
                             }
@@ -251,9 +251,15 @@ impl Mesh {
             } else {
                 let i = out_points.len() as u32;
                 out_points.push(p);
+                cells.push(c.to_array());
                 let b = cell_hash(c.x, c.y, c.z) & mask;
-                next.push(buckets[b]);
-                buckets[b] = i;
+                next.push(u32::MAX);
+                if tails[b] == u32::MAX {
+                    buckets[b] = i;
+                } else {
+                    next[tails[b] as usize] = i;
+                }
+                tails[b] = i;
                 to.push(i);
             }
         }
@@ -645,14 +651,20 @@ impl Mesh {
         };
         let face_pts = (side + 1) * (side + 1);
         let face_tris = side * side * 2;
+        let per_face_weld = r < 1e-4 || core.min_element() < 1e-4;
         let mut m = Self { points: Vec::with_capacity(6 * face_pts), tris: Vec::with_capacity(6 * face_tris) };
         for (a, u, v) in [(Vec3::X, Vec3::Y, Vec3::Z), (Vec3::Y, Vec3::Z, Vec3::X), (Vec3::Z, Vec3::X, Vec3::Y)] {
             for s in [1.0, -1.0] {
-                let g = Self::raw_grid(side, side, |p, q| {
+                let face = |p, q| {
                     let p = u * at(p, half.dot(u)) + v * at(q, half.dot(v)) + a * (half.dot(a) * s);
                     let c = p.clamp(-core, core);
                     c + (p - c).normalize_or_zero() * r
-                });
+                };
+                let g = if per_face_weld {
+                    Self::grid(side, side, face)
+                } else {
+                    Self::raw_grid(side, side, face)
+                };
                 m.add(&if s > 0.0 { g } else { g.flipped() });
             }
         }
@@ -710,6 +722,11 @@ mod tests {
         assert!(b.edges().is_empty(), "block open edges: {}", b.edges().len());
         let expected_box_area = 2.0 * (0.5 * 0.3 + 0.5 * 0.2 + 0.3 * 0.2) * 4.0;
         assert!(b.area() < expected_box_area && b.area() > expected_box_area * 0.9);
+
+        // Thin rounded block (core < 1e-4) matches per-face weld topology (e.g. number plate).
+        let thin = Mesh::block(Vec3::new(0.165, 0.046, 0.003), 0.003);
+        assert_eq!((thin.points.len(), thin.tris.len()), (684, 1364));
+        assert!(thin.edges().is_empty(), "thin block open edges: {}", thin.edges().len());
 
         // Closed lathe sphere-like profile with poles has zero open edges.
         let prof: Vec<Vec2> = (0..=12)

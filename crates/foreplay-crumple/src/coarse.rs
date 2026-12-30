@@ -108,6 +108,7 @@ impl Patch {
         let n = p.len();
         let nt = tris.len();
         let mut head = vec![u32::MAX; n];
+        let mut tail = vec![u32::MAX; n];
         let mut link_tri = Vec::with_capacity(nt * 3);
         let mut link_next = Vec::with_capacity(nt * 3);
         let mut tri_n = Vec::with_capacity(nt);
@@ -124,13 +125,18 @@ impl Patch {
                 let vi = t[j] as usize;
                 let node = link_tri.len() as u32;
                 link_tri.push(ku);
-                link_next.push(head[vi]);
-                head[vi] = node;
+                link_next.push(u32::MAX);
+                if tail[vi] == u32::MAX {
+                    head[vi] = node;
+                } else {
+                    link_next[tail[vi] as usize] = node;
+                }
+                tail[vi] = node;
                 q[vi].add(&qp);
                 edges.push((pack_edge(t[j], t[(j + 1) % 3]), ku));
             }
         }
-        edges.sort_unstable_by_key(|e| e.0);
+        edges.sort_unstable();
         let mut init_edges = Vec::with_capacity(edges.len() / 2 + 1);
         let mut i = 0;
         while i < edges.len() {
@@ -172,10 +178,10 @@ impl Patch {
         }
     }
 
-    fn offer(&self, a: u32, b: u32, size_sq: f32, most: f64) -> Option<(f64, Vec3)> {
+    fn offer(&self, a: u32, b: u32, size: f32, most: f64) -> Option<(f64, Vec3)> {
         let (pa, pb) = (self.p[a as usize], self.p[b as usize]);
-        let l_sq = pa.distance_squared(pb);
-        if l_sq > size_sq {
+        let l = pa.distance(pb);
+        if l > size {
             return None;
         }
         let mut q = self.q[a as usize];
@@ -192,17 +198,15 @@ impl Patch {
             return None;
         }
         // shape first, but always favour the shortest edges a little
-        let l4 = f64::from(l_sq) * f64::from(l_sq);
-        Some((best.0 + l4 * 0.02, best.1))
+        Some((best.0 + f64::from(l * l * l * l) * 0.02, best.1))
     }
 
     fn thin(&mut self, size: f32, most: f64) {
-        let size_sq = size * size;
-        let max_edge_sq = (2.0 * size) * (2.0 * size);
+        let max_edge_sq = (2.0 * size).powi(2);
         let init_edges = std::mem::take(&mut self.init_edges);
         let mut heap: BinaryHeap<Collapse> = BinaryHeap::with_capacity(init_edges.len());
         for (a, b) in init_edges {
-            if let Some((c, at)) = self.offer(a, b, size_sq, most) {
+            if let Some((c, at)) = self.offer(a, b, size, most) {
                 heap.push(Reverse((Cost(c), a, b, self.stamp[a as usize], self.stamp[b as usize], at.to_array().map(f32::to_bits))));
             }
         }
@@ -210,7 +214,7 @@ impl Patch {
         let mut mark = 0u32;
         let mut ring_buf = Vec::with_capacity(32);
         while let Some(Reverse((_, a, b, sa, sb, at_bits))) = heap.pop() {
-            if self.stamp[a as usize] != sa || self.stamp[b as usize] != sb {
+            if sa == u32::MAX || sb == u32::MAX || self.stamp[a as usize] != sa || self.stamp[b as usize] != sb {
                 continue;
             }
             let at = Vec3::from_array(at_bits.map(f32::from_bits));
@@ -272,14 +276,12 @@ impl Patch {
                     let p2 = if c[2] == v { at } else { self.p[c[2] as usize] };
                     let n = (p1 - p0).cross(p2 - p0);
                     let long = p0.distance_squared(p1).max(p1.distance_squared(p2)).max(p2.distance_squared(p0));
-                    let m_len_sq = m.length_squared();
-                    let n_len_sq = n.length_squared();
+                    let m_len = m.length();
+                    let n_len = n.length();
                     let dot = m.dot(n);
-                    let sliver_thresh = 0.12 * long;
-                    let sliver_sq = sliver_thresh * sliver_thresh;
-                    if dot < 0.0 || dot * dot < 0.09 * m_len_sq * n_len_sq || n_len_sq < sliver_sq || long > max_edge_sq {
+                    if dot < 0.3 * m_len * n_len || n_len < 0.12 * long || long > max_edge_sq {
                         // a sliver that was there before may stay one
-                        if !(m_len_sq < sliver_sq && dot >= 0.0 && n_len_sq >= m_len_sq) {
+                        if !(m_len < 0.12 * long && dot >= 0.0 && n_len >= m_len) {
                             ok = false;
                             break;
                         }
@@ -297,20 +299,33 @@ impl Patch {
             self.q[a as usize].add(&qb);
             self.edge[a as usize] |= self.edge[b as usize];
             self.into[b as usize] = a;
-            // Prune dead triangles from `a` and refresh normals of survivors.
+            // Pass 1: prune `a` (killing shared [a, b, c] triangles immediately) and refresh survivors
+            // in original FIFO order; Pass 2: append `b`'s remaining live triangles (rewritten b -> a)
+            // in original FIFO order so `new_head` holds only live triangles and dead vertex `b` can
+            // never re-enter `ring_buf` / `heap`.
             let mut new_head = u32::MAX;
+            let mut new_tail = u32::MAX;
             let mut node = self.head[a as usize];
             while node != u32::MAX {
                 let nxt = self.link_next[node as usize];
                 let t = self.link_tri[node as usize] as usize;
                 if self.alive[t] {
-                    self.tri_n[t] = tri_normal(&self.p, self.tris[t]);
-                    self.link_next[node as usize] = new_head;
-                    new_head = node;
+                    let c = self.tris[t];
+                    if c[0] == b || c[1] == b || c[2] == b {
+                        self.alive[t] = false;
+                    } else {
+                        self.tri_n[t] = tri_normal(&self.p, c);
+                        self.link_next[node as usize] = u32::MAX;
+                        if new_tail == u32::MAX {
+                            new_head = node;
+                        } else {
+                            self.link_next[new_tail as usize] = node;
+                        }
+                        new_tail = node;
+                    }
                 }
                 node = nxt;
             }
-            // Splice live non-degenerate triangles from `b` into `a`, reusing link nodes.
             let mut node = self.head[b as usize];
             self.head[b as usize] = u32::MAX;
             while node != u32::MAX {
@@ -327,8 +342,13 @@ impl Patch {
                             }
                         }
                         self.tri_n[t] = tri_normal(&self.p, *c);
-                        self.link_next[node as usize] = new_head;
-                        new_head = node;
+                        self.link_next[node as usize] = u32::MAX;
+                        if new_tail == u32::MAX {
+                            new_head = node;
+                        } else {
+                            self.link_next[new_tail as usize] = node;
+                        }
+                        new_tail = node;
                     }
                 }
                 node = nxt;
@@ -347,15 +367,19 @@ impl Patch {
             while node != u32::MAX {
                 let t = self.link_tri[node as usize] as usize;
                 node = self.link_next[node as usize];
+                if !self.alive[t] {
+                    continue;
+                }
                 for &vi in &self.tris[t] {
-                    if seen[vi as usize] != mark {
+                    if self.stamp[vi as usize] != u32::MAX && seen[vi as usize] != mark {
                         seen[vi as usize] = mark;
                         ring_buf.push(vi);
                     }
                 }
             }
+            ring_buf.sort_unstable();
             for &u in &ring_buf {
-                if let Some((c, at_new)) = self.offer(a, u, size_sq, most) {
+                if let Some((c, at_new)) = self.offer(a, u, size, most) {
                     heap.push(Reverse((Cost(c), a, u, self.stamp[a as usize], self.stamp[u as usize], at_new.to_array().map(f32::to_bits))));
                 }
             }
@@ -436,20 +460,21 @@ fn thinned(fine: &Sheets, size: impl Fn(u32) -> f32 + Sync, most: f64) -> Coarse
         .with_max_len(1)
         .filter(|(_, l)| !l.is_empty())
         .map(|(part, l)| {
-            let mut local_map: Quick<u32, u32> = Quick::with_capacity_and_hasher(l.len(), Default::default());
-            let mut ids: Vec<u32> = Vec::with_capacity(l.len());
-            let mut local_pts: Vec<Vec3> = Vec::with_capacity(l.len());
+            let mut ids: Vec<u32> = Vec::with_capacity(l.len() * 3);
+            for &t in l {
+                ids.extend(fine.tris[t as usize]);
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            let mut local_map: Quick<u32, u32> = Quick::with_capacity_and_hasher(ids.len(), Default::default());
+            let mut local_pts: Vec<Vec3> = Vec::with_capacity(ids.len());
+            for (idx, &gid) in ids.iter().enumerate() {
+                local_map.insert(gid, idx as u32);
+                local_pts.push(fine.points[gid as usize]);
+            }
             let mut tris: Vec<[u32; 3]> = Vec::with_capacity(l.len());
             for &t in l {
-                let ft = fine.tris[t as usize];
-                let mapped = ft.map(|gid| {
-                    *local_map.entry(gid).or_insert_with(|| {
-                        let idx = ids.len() as u32;
-                        ids.push(gid);
-                        local_pts.push(fine.points[gid as usize]);
-                        idx
-                    })
-                });
+                let mapped = fine.tris[t as usize].map(|gid| local_map[&gid]);
                 if mapped[0] != mapped[1] && mapped[1] != mapped[2] && mapped[2] != mapped[0] {
                     tris.push(mapped);
                 }
@@ -496,6 +521,7 @@ fn thinned(fine: &Sheets, size: impl Fn(u32) -> f32 + Sync, most: f64) -> Coarse
                 ring_v.clear();
                 seen_v[r as usize] = stamp_v;
                 let mut best = (f32::INFINITY, Seat { tri: u32::MAX, ..Seat::default() });
+                let mut best_t = usize::MAX;
                 let mut eval_tri = |t: usize| {
                     if !s.alive[t] || seen_tri[t] == stamp_t {
                         return;
@@ -505,9 +531,10 @@ fn thinned(fine: &Sheets, size: impl Fn(u32) -> f32 + Sync, most: f64) -> Coarse
                     let b = nearest(p, c);
                     let q = c[0] * b.x + c[1] * b.y + c[2] * b.z;
                     let d = p.distance_squared(q);
-                    if d < best.0 {
+                    if d < best.0 || (d == best.0 && t < best_t) {
                         let n = s.tri_n[t].normalize_or_zero();
                         best = (d, Seat { tri: slot[t], bary: b, lift: (p - q).dot(n) });
+                        best_t = t;
                     }
                 };
                 let mut node = s.head[r as usize];
@@ -639,6 +666,22 @@ mod tests {
         let now: Vec<Vec3> = c.sheets.points.iter().map(|p| q * *p + Vec3::X).collect();
         for (p, r) in c.carry(&fine.points, &now).iter().zip(&fine.points) {
             assert!(p.distance(q * *r + Vec3::X) < 1e-3, "{p} {r}");
+        }
+    }
+
+    #[test]
+    fn dead_vertex_cannot_resurrect_during_tube_coarsen() {
+        let line: Vec<Vec3> = (0..12)
+            .map(|i| Vec3::new(i as f32 * 0.04, (i as f32 * 0.25).sin() * 0.02, 0.0))
+            .collect();
+        let tube = Mesh::tube(&line, 0.0055, 8);
+        let fine = Sheets { part: vec![0; tube.tris.len()], points: tube.points.clone(), tris: tube.tris.clone() };
+        let c = coarsen(&fine, |_| 0.08);
+        assert!(c.sheets.tris.len() >= 4);
+        assert!(c.sheets.points.iter().all(|p| p.is_finite()));
+        for &end in &[line[0], *line.last().unwrap()] {
+            let best = c.sheets.points.iter().map(|p| p.distance(end)).fold(f32::MAX, f32::min);
+            assert!(best < 0.025, "tube endpoint shifted {best} m from {end}");
         }
     }
 }
