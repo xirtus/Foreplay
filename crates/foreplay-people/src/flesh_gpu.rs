@@ -26,7 +26,8 @@ use crate::jiggle_modal::{MODAL_COUNT, ModalJiggle};
 use crate::jiggle_modal_gpu::{
     HangState, HangStatic, ModeState, ModeStatic, PersonTensionMap, ShareEntry, VertBulge,
     VertModal, create_headless_device, make_buf, make_buf_init, make_pipe, pack_bones, pack_f16x2,
-    pack_mode_share_w0, pack_unorm16x2, pack_vert_bulge, sbe, ube,
+    pack_hang_len_scales, pack_mode_damp_hang, pack_mode_share_w0, pack_unorm16x2, pack_vert_bulge,
+    sbe, ube,
 };
 use crate::muscles::{MuscleState, VoluntaryFlex};
 use crate::muscles_gpu::{PERSON_READ_CTRL_BYTES, PERSON_READ_CTRL_VEC4S};
@@ -494,7 +495,7 @@ impl ResidentFleshBatchGpu {
                     w23: pack_unorm16x2(ws[2], ws[3]),
                     params_p: [pack_f16x2(md.fat, md.muscle), pack_f16x2(md.loose, eff_support)],
                     norm_tense_p: [pack_f16x2(n.x, n.y), pack_f16x2(n.z, 0.0)],
-                    _pad1: [0; 2],
+                    damp_hang: pack_mode_damp_hang(md.damp_scale, md.hang_scale),
                 });
                 mstate.push(ModeState {
                     off: [md.off.x, md.off.y, md.off.z, 0.0],
@@ -557,6 +558,13 @@ impl ResidentFleshBatchGpu {
                         norm_breath_p: [pack_f16x2(n.x, n.y), pack_f16x2(n.z, mj.breath[vi])],
                     });
                 }
+                let share_len = u16::try_from(h.share.len()).map_err(|_| {
+                    format!(
+                        "person {pi} hang {hi} share_len {} exceeds packed u16 limit {}",
+                        h.share.len(),
+                        u16::MAX
+                    )
+                })?;
                 let h_fs = if mj.hang_freq_scale[hi].is_finite() {
                     mj.hang_freq_scale[hi].clamp(0.45, 2.2)
                 } else {
@@ -564,7 +572,11 @@ impl ResidentFleshBatchGpu {
                 };
                 hstatic.push(HangStatic {
                     share_start,
-                    share_len: h.share.len() as u32,
+                    share_len: pack_hang_len_scales(
+                        share_len,
+                        mj.hang_damp_scale[hi],
+                        mj.hang_sag_scale[hi],
+                    ),
                     depth: h.depth,
                     stiffness: h.stiffness() * h_fs * h_fs,
                 });
@@ -1308,6 +1320,154 @@ mod tests {
         let f_rel = m_rel.modal_frequencies_hz();
         let f_db = m_db.modal_frequencies_hz();
         assert!(f_db[14] > f_rel[14], "expected flexed upper-arm mode freq > relaxed");
+    }
+
+    #[test]
+    fn gpu_soft_tissue_packing_preserves_zero_vram_growth_and_matches_cpu() {
+        use crate::body_layers::BodyArchetype;
+        use crate::jiggle::JiggleDrive;
+        use crate::motion::Motion;
+        use crate::person::PersonRecipe;
+
+        // Zero VRAM growth invariants.
+        assert_eq!(size_of::<ModeStatic>(), 48);
+        assert_eq!(size_of::<HangStatic>(), 16);
+        let neutral_hs = pack_hang_len_scales(312, 1.0, 1.0);
+        assert_eq!(neutral_hs & 0xffff, 312);
+        assert_eq!((neutral_hs >> 16) & 0xff, 100);
+        assert_eq!((neutral_hs >> 24) & 0xff, 100);
+        let nan_hs = pack_hang_len_scales(42, f32::NAN, f32::INFINITY);
+        assert_eq!((nan_hs >> 16) & 0xff, 100);
+        assert_eq!((nan_hs >> 24) & 0xff, 100);
+        assert_eq!(pack_mode_damp_hang(f32::NAN, -1.0), [1.0, 0.25]);
+
+        let woman = Person::new(&PersonRecipe::woman(7, 1.66, 68.0)).expect("woman");
+        let jiggle = Jiggle::new(&woman).expect("jiggle");
+
+        let unprofiled_ref = ModalJiggle::from_jiggle(&woman, &jiggle);
+        let mut profiled_ref = ModalJiggle::from_jiggle(&woman, &jiggle);
+        let curvy = SoftTissueProfile::compute(
+            &BodyArchetype::PlusCurvy.layers(),
+            &VoluntaryFlex::RELAXED,
+            0.36,
+        );
+        profiled_ref.apply_soft_tissue_profile(&curvy);
+
+        // Confirm WGSL compiles cleanly and execute GPU vs CPU parity with a tilted gravity vector.
+        let (device, queue, mut batch) = match ResidentFleshBatchGpu::new_headless(
+            &[&woman, &woman],
+            &[0, 0],
+            &[&unprofiled_ref, &profiled_ref],
+            None,
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("skipping headless GPU test: {e}");
+                return;
+            }
+        };
+
+        let mut cpu_unprofiled = unprofiled_ref.clone();
+        let mut cpu_profiled = profiled_ref.clone();
+        let pose = Motion::Idle.pose(&woman.anatomy, 0.0);
+        let mats_upright = woman.bone_matrices(&pose).expect("mats_upright");
+        let skin_upright = woman.skin(&mats_upright);
+        let mut mats_tilted = mats_upright.clone();
+        // Pitch body forward after initial settle so modes and hangs oscillate dynamically.
+        let tilt_rot = bevy_math::Mat3A::from_rotation_x(0.65);
+        for m in &mut mats_tilted {
+            for k in 0..4 {
+                let col = tilt_rot * bevy_math::Vec3A::new(m[0][k], m[1][k], m[2][k]);
+                (m[0][k], m[1][k], m[2][k]) = (col.x, col.y, col.z);
+            }
+        }
+        let skin_tilted = woman.skin(&mats_tilted);
+        let drive = JiggleDrive { tension: None, motion: BodyMotion::default() };
+        let frames_upright = [
+            ResidentFrame {
+                mats: &mats_upright,
+                states: None,
+                motion: BodyMotion::default(),
+                controls: JiggleControls::default(),
+            },
+            ResidentFrame {
+                mats: &mats_upright,
+                states: None,
+                motion: BodyMotion::default(),
+                controls: JiggleControls::default(),
+            },
+        ];
+        let frames_tilted = [
+            ResidentFrame {
+                mats: &mats_tilted,
+                states: None,
+                motion: BodyMotion::default(),
+                controls: JiggleControls::default(),
+            },
+            ResidentFrame {
+                mats: &mats_tilted,
+                states: None,
+                motion: BodyMotion::default(),
+                controls: JiggleControls::default(),
+            },
+        ];
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let dt = 1.0 / 60.0;
+        let n_verts = skin_tilted.len();
+        let mut gpu_pos = vec![[0.0f32; 3]; n_verts * 2];
+
+        // Frame 0: upright settle/cut; frames 1..=12: tilted dynamic oscillation exercising freq/damp/hang scales.
+        cpu_unprofiled.step(&mats_upright, &skin_upright, &drive, dt);
+        cpu_profiled.step(&mats_upright, &skin_upright, &drive, dt);
+        batch.step_mats(&device, &queue, &frames_upright, dt);
+        for _ in 0..12 {
+            cpu_unprofiled.step(&mats_tilted, &skin_tilted, &drive, dt);
+            cpu_profiled.step(&mats_tilted, &skin_tilted, &drive, dt);
+            batch.step_mats(&device, &queue, &frames_tilted, dt);
+        }
+        batch.read_positions(&device, &queue, &mut gpu_pos).expect("read_positions");
+        let err = pollster::block_on(scope.pop());
+        assert!(err.is_none(), "flesh_resident.wgsl validation error: {err:?}");
+
+        let cpu_u_out = cpu_unprofiled.step(&mats_tilted, &skin_tilted, &drive, 0.0);
+        let cpu_p_out = cpu_profiled.step(&mats_tilted, &skin_tilted, &drive, 0.0);
+        let gpu_u = &gpu_pos[..n_verts];
+        let gpu_p = &gpu_pos[n_verts..];
+
+        let mut max_profile_delta_gpu = 0.0f32;
+        let mut max_profile_delta_cpu = 0.0f32;
+        let mut max_cpu_gpu_err_p = 0.0f32;
+        let mut sag_dot_num = 0.0f32;
+        let mut sag_gpu_sq = 0.0f32;
+        let mut sag_cpu_sq = 0.0f32;
+        for i in 0..n_verts {
+            for k in 0..3 {
+                assert!(gpu_u[i][k].is_finite(), "non-finite gpu unprofiled");
+                assert!(gpu_p[i][k].is_finite(), "non-finite gpu profiled");
+                let dg = gpu_p[i][k] - gpu_u[i][k];
+                let dc = cpu_p_out[i][k] - cpu_u_out[i][k];
+                max_profile_delta_gpu = max_profile_delta_gpu.max(dg.abs());
+                max_profile_delta_cpu = max_profile_delta_cpu.max(dc.abs());
+                max_cpu_gpu_err_p = max_cpu_gpu_err_p.max((gpu_p[i][k] - cpu_p_out[i][k]).abs());
+                sag_dot_num += dg * dc;
+                sag_gpu_sq += dg * dg;
+                sag_cpu_sq += dc * dc;
+            }
+        }
+        let cos_sim = sag_dot_num / (sag_gpu_sq.sqrt() * sag_cpu_sq.sqrt()).max(1e-12);
+        assert!(
+            max_profile_delta_gpu > 1e-4 && max_profile_delta_cpu > 1e-4,
+            "profiled GPU/CPU must differ from unprofiled baseline (gpu={max_profile_delta_gpu}, cpu={max_profile_delta_cpu})"
+        );
+        assert!(
+            cos_sim > 0.99,
+            "profiled GPU delta direction must match CPU ModalJiggle (cos_sim={cos_sim})"
+        );
+        assert!(
+            max_cpu_gpu_err_p < 2.5e-3,
+            "profiled GPU vs CPU max position error too high: {max_cpu_gpu_err_p} m"
+        );
     }
 
     #[test]

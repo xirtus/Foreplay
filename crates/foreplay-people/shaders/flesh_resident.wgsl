@@ -112,7 +112,8 @@ struct ModeStatic {
     w23: u32,
     params_p: vec2<u32>,
     norm_tense_p: vec2<u32>,
-    _pad1: vec2<u32>,
+    // Packed into former padding for zero VRAM growth: x = damp_scale, y = hang_scale (0 => 1.0).
+    damp_hang: vec2<f32>,
 }; // 48 bytes
 
 struct ModeState {
@@ -128,6 +129,7 @@ struct ModeState {
 
 struct HangStatic {
     share_start: u32,
+    // bits 0..16: share_len, bits 16..24: damp_scale * 100 (0 => 1.0), bits 24..32: sag_scale * 100 (0 => 1.0)
     share_len: u32,
     depth: f32,
     stiffness: f32,
@@ -241,6 +243,17 @@ fn held(v: vec3<f32>, most: f32) -> vec3<f32> {
 
 fn unpack_bone(packed: u32, k: u32) -> u32 {
     return (packed >> (k * 8u)) & 0xffu;
+}
+
+fn safe_mode_scale(v: f32, lo: f32, hi: f32) -> f32 {
+    if (v > 0.0 && v < 1e6) {
+        return clamp(v, lo, hi);
+    }
+    return 1.0;
+}
+
+fn unpack_hang_scale_u8(q: u32, lo: f32, hi: f32) -> f32 {
+    return select(clamp(f32(q) * 0.01, lo, hi), 1.0, q == 0u);
 }
 
 fn unpack_w4(w01: u32, w23: u32) -> vec4<f32> {
@@ -579,6 +592,8 @@ fn res_solve(
     var loose = 0.0;
     var support = 0.0;
     var tense = 0.0;
+    var damp_scale = 1.0;
+    var hang_scale = 1.0;
     var mode_on = false;
 
     if (mi < MODAL_COUNT) {
@@ -586,6 +601,8 @@ fn res_solve(
         st = rs_mstate[m_base + mi];
         mode_on = mst.is_active != 0u;
         if (mode_on) {
+            damp_scale = safe_mode_scale(mst.damp_hang.x, 0.35, 2.5);
+            hang_scale = safe_mode_scale(mst.damp_hang.y, 0.25, 2.5);
             let ws = unpack_w4(mst.w01, mst.w23);
             let nb_xy = unpack2x16float(mst.norm_tense_p.x);
             let nb_zt = unpack2x16float(mst.norm_tense_p.y);
@@ -616,7 +633,7 @@ fn res_solve(
                 }
             }
             out_n = normalize_or(out_sum, vec3<f32>(0.0, 1.0, 0.0));
-            pull = pull_sum;
+            pull = pull_sum * hang_scale;
             let vr_a = rs_vrest[vr_base + mst.anchor];
             goal = skin_vert(
                 vr_a,
@@ -667,8 +684,10 @@ fn res_solve(
         let k0 = own * (1.0 + support) / (1.0 + SLACK_SOFT * slack) * (firm * firm);
         let fm_d = f * f / FAT;
         let mm_d = m * m / MUSCLE;
-        let damp = DAMPING + (TENSED_DAMPING - DAMPING) * clamp(tense / TENSED_AT, 0.0, 1.0) * mm_d / max(fm_d + mm_d, 1e-9);
-        let reach = (FAT_REACH * f + MUSCLE_REACH * m * (1.0 - 0.8 * tc)) * (1.0 + SLACK_REACH * slack) + 1e-4;
+        let base_damp = DAMPING + (TENSED_DAMPING - DAMPING) * clamp(tense / TENSED_AT, 0.0, 1.0) * mm_d / max(fm_d + mm_d, 1e-9);
+        let damp = clamp(base_damp * damp_scale, 0.05, 2.5);
+        let hang_reach_scale = clamp(hang_scale, 0.35, 2.5);
+        let reach = ((FAT_REACH * f + MUSCLE_REACH * m * (1.0 - 0.8 * tc)) * (1.0 + SLACK_REACH * slack) + 1e-4) * hang_reach_scale;
 
         if (cut) {
             if (update_cut) {
@@ -940,6 +959,9 @@ fn res_hang(
     let valid = hid < u_rh.n_people * 2u;
     var hs: HangStatic;
     var share_len = 0u;
+    var h_ds = 1.0;
+    var h_hs = 1.0;
+    var h_hs_reach = 1.0;
     var v_base = 0u;
     var vr_base = 0u;
     var b_base = 0u;
@@ -953,7 +975,11 @@ fn res_hang(
         p = hid / 2u;
         let ctrl_p = rh_ctrl[p];
         hs = rh_hstatic[hid];
-        share_len = hs.share_len;
+        let share_len_raw = hs.share_len;
+        share_len = share_len_raw & 0xffffu;
+        h_ds = unpack_hang_scale_u8((share_len_raw >> 16u) & 0xffu, 0.35, 2.5);
+        h_hs = unpack_hang_scale_u8((share_len_raw >> 24u) & 0xffu, 0.25, 2.5);
+        h_hs_reach = clamp(h_hs, 0.35, 2.5);
         v_base = p * u_rh.n_verts;
         vr_base = (ctrl_p.flags_tpl >> 8u) * u_rh.n_verts;
         b_base = p * u_rh.n_bones;
@@ -1050,9 +1076,10 @@ fn res_hang(
         let mean_sup = sh_ws[0].y / denom;
         let cut = (ctrl.flags_tpl & 1u) != 0u;
         let update_cut = (ctrl.flags_tpl & 2u) != 0u;
+        let scaled_pl = mean_pl * h_hs;
         if (cut) {
             if (update_cut) {
-                st.off = vec4<f32>(held(mean_pl / hs.stiffness, hs.depth), 0.0);
+                st.off = vec4<f32>(held(scaled_pl / hs.stiffness, hs.depth * h_hs_reach), 0.0);
                 st.vel = vec4<f32>(0.0);
                 st.trail = vec4<f32>(0.0);
                 st.trail_vel = vec4<f32>(0.0);
@@ -1065,7 +1092,8 @@ fn res_hang(
             let s1 = (mean_at - st.last.xyz) * u_rh.inv_dt;
             let firm = ctrl.hang_firm * (1.0 + mean_sup);
             let k = hs.stiffness * firm;
-            let reach = 1.4 * hs.depth;
+            let reach = 1.4 * hs.depth * h_hs_reach;
+            let hd = clamp(HANG_DAMPING * h_ds, 0.05, 2.5);
             var pace = st.pace.xyz;
             var hoff = st.off.xyz;
             var hvel = st.vel.xyz;
@@ -1084,15 +1112,15 @@ fn res_hang(
                 let tight = k * (0.8 + 2.0 * ul * ul);
                 let low = min(dot(u, mean_up), 0.0) * (SKIN_STOP - 1.0) * tight;
                 let inward = min(dot(u, mean_out), 0.0) * (PRESS - 1.0) * tight;
-                let c = 2.0 * HANG_DAMPING * sqrt(k);
-                let force = mean_pl - u * tight - mean_up * low - mean_out * inward;
+                let c = 2.0 * hd * sqrt(k);
+                let force = scaled_pl - u * tight - mean_up * low - mean_out * inward;
                 let was = hvel;
                 hvel = (hvel + kick + force * TICK) / (1.0 + c * TICK);
                 hoff = held(u + hvel * TICK, reach);
 
                 let kt = k * TRAIL_STIFF;
-                let ct = 2.0 * HANG_DAMPING * sqrt(kt);
-                let ftr = mean_pl - htr * kt;
+                let ct = 2.0 * hd * sqrt(kt);
+                let ftr = scaled_pl - htr * kt;
                 htv = (htv + kick - (hvel - was) + ftr * TICK) / (1.0 + ct * TICK);
                 htr = held(htr + htv * TICK, 0.4 * reach);
                 at = at + TICK;
