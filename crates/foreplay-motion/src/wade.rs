@@ -26,6 +26,7 @@ pub use workload::{Approach, FLEX_GROUPS};
 
 use crate::body::{heel_turn, heel_up};
 use crate::duo::{Build, Fingers};
+use crate::give::Give;
 use crate::limbs::One;
 use crate::own::{Style, Upper, smooth};
 use crate::skeleton::{Globals, wrap_pi};
@@ -182,6 +183,9 @@ pub struct Wader {
     catch: f32,
     focus: Option<Vec3>,
     exertion: f32,
+    /// Waist, back and neck give a little to steps, surges and stops.
+    give: Option<Give>,
+    give_root: Option<Vec3>,
 }
 
 fn mix(a: f32, b: f32, x: f32) -> f32 {
@@ -210,6 +214,7 @@ impl Wader {
         let ground = 0.5 * (feet[0].at.y + feet[1].at.y);
         let mut one = One::new(build);
         one.calm = true;
+        let give = Give::new(&one.build.sk);
         Self {
             one,
             style: Style::relaxed(),
@@ -247,6 +252,8 @@ impl Wader {
             catch: 0.0,
             focus: None,
             exertion: 0.0,
+            give,
+            give_root: None,
         }
     }
 
@@ -308,7 +315,33 @@ impl Wader {
 
     /// Everything `dt` seconds later.
     pub fn step(&mut self, dt: f32, wish: &Wish, snow: Snow, now: &mut Wading) {
+        if !dt.is_finite() {
+            if let Some(give) = &mut self.give {
+                give.reset();
+            }
+            self.give_root = None;
+            return;
+        }
         self.step_working(dt, wish, snow, now, 0.0);
+        if let Some(give) = &mut self.give {
+            let root = now.body.pos[self.one.joints.trunk[0]];
+            if !root.is_finite() {
+                give.reset();
+                self.give_root = None;
+            } else if dt > 0.0 {
+                let max_step = (12.0 * dt).max(1.0);
+                let jumped = self
+                    .give_root
+                    .is_some_and(|was| was.distance_squared(root) > max_step * max_step);
+                if dt > 0.25 || jumped {
+                    give.reset();
+                    self.give_root = Some(root);
+                } else {
+                    self.give_root = Some(root);
+                    give.rides(dt, &self.one, &mut now.body);
+                }
+            }
+        }
         self.follow_focus(now);
     }
 
@@ -1035,5 +1068,110 @@ mod tests {
             assert!(slide < 0.02 && pain < 1.0 && jerk < 90.0 && off < 0.045 && room > 0.11, "{i}: {slide} {pain} {jerk} {off} {room}");
             assert!(i > 4 || over > 0.01, "{i}: {over}");
         }
+    }
+
+    fn angle_deg(a: Quat, b: Quat) -> f32 {
+        let q = (a.conjugate() * b).normalize();
+        (2.0 * Vec3::new(q.x, q.y, q.z).length().atan2(q.w.abs())).to_degrees()
+    }
+
+    fn run_wader_pair(
+        rate: f32,
+        seconds: f32,
+        wish_at: impl Fn(f32) -> Wish,
+    ) -> ([f32; 2], [f32; 2]) {
+        let snow = |_: f32, _: f32, _: f32| 0.0;
+        let dt = 1.0 / rate;
+        let mut live = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 19);
+        let mut stiff = live.clone();
+        assert!(live.give.is_some());
+        stiff.give.as_mut().unwrap().much = 0.0;
+        let chest = live.one.joints.trunk[3];
+        let head = live.one.joints.neck[2];
+        let mut out_l = Wading::default();
+        let mut out_s = Wading::default();
+        let mut peak = [0.0f32; 2];
+        let mut end = [0.0f32; 2];
+        let steps = (seconds * rate) as usize;
+        for i in 0..steps {
+            let wish = wish_at(i as f32 * dt);
+            live.step(dt, &wish, &snow, &mut out_l);
+            stiff.step(dt, &wish, &snow, &mut out_s);
+            let d_chest = angle_deg(out_l.body.rot[chest], out_s.body.rot[chest]);
+            let d_head = angle_deg(out_l.body.rot[head], out_s.body.rot[head]);
+            peak = [peak[0].max(d_chest), peak[1].max(d_head)];
+            end = [d_chest, d_head];
+        }
+        (peak, end)
+    }
+
+    #[test]
+    fn standing_still() {
+        // Initial hip-height settle (0.93 -> 0.945) produces a tiny sub-0.1 deg twitch.
+        let (peak, end) = run_wader_pair(60.0, 2.0, |_| Wish::default());
+        assert!(peak[0] < 0.10 && peak[1] < 0.10, "peak {peak:?}");
+        assert!(end[0] < 0.05 && end[1] < 0.05, "end {end:?}");
+    }
+
+    #[test]
+    fn surge_stop_gives_and_settles() {
+        let (peak, end) = run_wader_pair(60.0, 4.0, |t| {
+            let v = if t < 0.5 || t >= 1.5 { Vec3::ZERO } else { Vec3::Z * 1.6 };
+            Wish { velocity: v, effort: 5.0, ..Wish::default() }
+        });
+        assert!(peak[0] > 0.25 && peak[1] > 0.25, "peak {peak:?}");
+        assert!(end[0] < peak[0] * 0.25 && end[1] < peak[1] * 0.25, "peak {peak:?} end {end:?}");
+    }
+
+    #[test]
+    fn rate_consistent_and_teleport_safe() {
+        let wish_at = |t: f32| {
+            let v = if t < 0.4 || t >= 1.4 { Vec3::ZERO } else { Vec3::Z * 1.5 };
+            Wish { velocity: v, effort: 5.0, ..Wish::default() }
+        };
+        let (p60, _) = run_wader_pair(60.0, 2.5, wish_at);
+        let (p120, _) = run_wader_pair(120.0, 2.5, wish_at);
+        for k in 0..2 {
+            let ratio = p120[k] / p60[k].max(1e-4);
+            assert!((0.65..1.55).contains(&ratio), "p60 {p60:?} p120 {p120:?}");
+        }
+
+        // Teleport resets Give cleanly without a spike.
+        let snow = |_: f32, _: f32, _: f32| 0.0;
+        let mut live = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 29);
+        let mut stiff = live.clone();
+        stiff.give.as_mut().unwrap().much = 0.0;
+        let chest = live.one.joints.trunk[3];
+        let head = live.one.joints.neck[2];
+        let mut out_l = Wading::default();
+        let mut out_s = Wading::default();
+        let go = Wish { velocity: Vec3::Z * 1.5, effort: 5.0, ..Wish::default() };
+        for _ in 0..30 {
+            live.step(DT, &go, &snow, &mut out_l);
+            stiff.step(DT, &go, &snow, &mut out_s);
+        }
+        let jump = Vec3::new(10.0, 0.0, 0.0);
+        live.at += jump;
+        stiff.at += jump;
+        for f in &mut live.feet { f.at += jump; }
+        for f in &mut stiff.feet { f.at += jump; }
+        live.step(DT, &Wish::default(), &snow, &mut out_l);
+        stiff.step(DT, &Wish::default(), &snow, &mut out_s);
+        let d_chest = angle_deg(out_l.body.rot[chest], out_s.body.rot[chest]);
+        let d_head = angle_deg(out_l.body.rot[head], out_s.body.rot[head]);
+        assert!(d_chest < 1e-3 && d_head < 1e-3, "teleport spike {d_chest} {d_head}");
+
+        // dt > 0.25 resets cleanly without NaN or hang.
+        live.step(0.5, &Wish::default(), &snow, &mut out_l);
+        assert!(out_l.body.pos.iter().all(|v| v.is_finite()));
+        assert!(out_l.body.rot.iter().all(|q| q.is_finite()));
+
+        // NaN dt resets Give and clears give_root safely.
+        let mut nan_case = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 31);
+        let mut out_n = Wading::default();
+        nan_case.step(DT, &Wish::default(), &snow, &mut out_n);
+        assert!(nan_case.give_root.is_some());
+        nan_case.step(f32::NAN, &Wish::default(), &snow, &mut out_n);
+        assert!(nan_case.give_root.is_none());
     }
 }
