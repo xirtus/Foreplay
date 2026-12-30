@@ -164,11 +164,11 @@ fn hands() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-const SUBPIX_SHIFT: u32 = 8;
+const SUBPIX_SHIFT: u32 = 14;
 const SUBPIX_F: f32 = (1u32 << SUBPIX_SHIFT) as f32;
 const HALF_SUBPIX: i64 = 1i64 << (SUBPIX_SHIFT - 1);
-const FP_COORD_LIMIT: f32 = 1.0e6;
-const FP_DIM_LIMIT: usize = 1_000_000;
+const FP_COORD_LIMIT: f32 = 16_384.0;
+const FP_DIM_LIMIT: usize = 16_384;
 
 /// Top-left fill-rule bias for a directed edge `a -> b` in CW (`area > 0`, Y-down) screen space.
 /// Returns `0` for top/left edges (inclusive on `e == 0`) and `-1` otherwise (exclusive on `e == 0`).
@@ -214,7 +214,7 @@ fn tighten_span_i64(span: usize, e: [i64; 3], de: [i64; 3]) -> (usize, usize) {
     (k_lo as usize, (k_hi + 1) as usize)
 }
 
-/// Precomputed fixed-point (`1/256` px) CW-normalized triangle for watertight top-left
+/// Precomputed fixed-point (`1/16384` px) CW-normalized triangle for watertight top-left
 /// rasterization across shared edges.
 struct FixedTri {
     x0: usize,
@@ -302,7 +302,7 @@ impl FixedTri {
 }
 
 /// Overflow-free `f64` fallback rasterizer for triangles whose screen coordinates or target
-/// dimensions exceed the `i64` fixed-point range (`|coord| > 1e6`).
+/// dimensions exceed the `i64` fixed-point range (`|coord| > 16384`).
 fn draw_wide_f64(p: [Vec3; 3], both: bool, wide: usize, rows: std::ops::Range<usize>, mut put: impl FnMut(usize, f32, [f32; 3])) {
     let x0f = f64::from(p[0].x);
     let y0f = f64::from(p[0].y);
@@ -365,7 +365,7 @@ fn draw_wide_f64(p: [Vec3; 3], both: bool, wide: usize, rows: std::ops::Range<us
     }
 }
 
-/// Draws a triangle into rows `rows` using fixed-point (`1/256` px) edge equations with the
+/// Draws a triangle into rows `rows` using fixed-point (`1/16384` px) edge equations with the
 /// top-left fill rule so shared edges never crack or double-draw, backface-culling when `!both`,
 /// calling `put(dot, distance, corner weights)` for each covered pixel.
 fn draw(p: [Vec3; 3], both: bool, wide: usize, rows: std::ops::Range<usize>, mut put: impl FnMut(usize, f32, [f32; 3])) {
@@ -471,7 +471,7 @@ fn draw(p: [Vec3; 3], both: bool, wide: usize, rows: std::ops::Range<usize>, mut
     }
 }
 
-/// Depth-only fixed-point (`1/256` px) rasterizer with the top-left fill rule into quantized
+/// Depth-only fixed-point (`1/16384` px) rasterizer with the top-left fill rule into quantized
 /// `u16` shadow rows. `p[i].z` is already in relative quantized depth units
 /// `(half_span - (pos - mid).dot(z)) * inv_span + 0.5`.
 #[inline]
