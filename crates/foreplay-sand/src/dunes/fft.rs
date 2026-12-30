@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A small two-dimensional Fourier transform on square power-of-two grids, spread over threads.
 
+/// Cache-line friendly tile side for `[f32; 2]` (16 * 8 B = 128 B).
+const TILE_C64: usize = 16;
+
 /// Twiddles and bit order for one side length.
 #[derive(Clone, Debug)]
 pub struct Fft {
     n: usize,
     turn: Vec<[f32; 2]>,
-    order: Vec<u32>,
+    swaps: Vec<(u32, u32)>,
 }
 
 impl Fft {
@@ -24,25 +27,48 @@ impl Fft {
             }
             half *= 2;
         }
-        let order = (0..n as u32).map(|i| i.reverse_bits() >> (32 - bits)).collect();
-        Self { n, turn, order }
+        let mut swaps = Vec::new();
+        for i in 0..n as u32 {
+            let j = i.reverse_bits() >> (32 - bits);
+            if i < j {
+                swaps.push((i, j));
+            }
+        }
+        Self { n, turn, swaps }
     }
 
     fn line(&self, a: &mut [[f32; 2]]) {
-        for (i, &j) in self.order.iter().enumerate() {
-            if i < j as usize {
-                a.swap(i, j as usize);
-            }
+        for &(i, j) in &self.swaps {
+            a.swap(i as usize, j as usize);
         }
-        let mut half = 1;
+        // Stage 1 (half = 1): w = (1, 0), pure add/sub.
+        for pair in a.chunks_exact_mut(2) {
+            let [xr, xi] = pair[0];
+            let [yr, yi] = pair[1];
+            pair[0] = [xr + yr, xi + yi];
+            pair[1] = [xr - yr, xi - yi];
+        }
+        // Stage 2 (half = 2): w = (1, 0), (0, -1), pure add/sub/swap.
+        for quad in a.chunks_exact_mut(4) {
+            let [x0r, x0i] = quad[0];
+            let [x1r, x1i] = quad[1];
+            let [y0r, y0i] = quad[2];
+            let [y1r, y1i] = quad[3];
+            quad[0] = [x0r + y0r, x0i + y0i];
+            quad[2] = [x0r - y0r, x0i - y0i];
+            quad[1] = [x1r + y1i, x1i - y1r];
+            quad[3] = [x1r - y1i, x1i + y1r];
+        }
+        let mut half = 4;
         while half < self.n {
             let w = &self.turn[half - 1..2 * half - 1];
             for block in a.chunks_exact_mut(2 * half) {
                 let (lo, hi) = block.split_at_mut(half);
                 for ((x, y), w) in lo.iter_mut().zip(hi).zip(w) {
-                    let t = [y[0] * w[0] - y[1] * w[1], y[0] * w[1] + y[1] * w[0]];
-                    *y = [x[0] - t[0], x[1] - t[1]];
-                    *x = [x[0] + t[0], x[1] + t[1]];
+                    let tr = y[0] * w[0] - y[1] * w[1];
+                    let ti = y[0] * w[1] + y[1] * w[0];
+                    *y = [x[0] - tr, x[1] - ti];
+                    *x = [x[0] + tr, x[1] + ti];
                 }
             }
             half *= 2;
@@ -52,21 +78,40 @@ impl Fft {
     /// Transforms rows, then columns, and leaves the result transposed: element `[x][y]` of the
     /// spectrum stands at `[y][x]`. Two calls in a row give the first order back.
     pub fn plane(&self, a: &mut Vec<[f32; 2]>, spare: &mut Vec<[f32; 2]>) {
-        spare.resize(a.len(), [0.0; 2]);
+        let n = self.n;
+        assert_eq!(a.len(), n * n);
+        spare.resize(n * n, [0.0; 2]);
         for _ in 0..2 {
-            super::rows(a, self.n, |_, row| self.line(row));
-            let (n, src) = (self.n, &*a);
-            // in blocks, so that neither side runs through the whole memory for each element
-            super::bands(spare, n, 16, |first, band| {
-                let rows = band.len() / n;
-                for x0 in (0..n).step_by(16) {
-                    for r in 0..rows {
-                        for x in x0..(x0 + 16).min(n) {
-                            band[r * n + x] = src[x * n + first + r];
+            super::rows(a, n, |_, row| self.line(row));
+            let src = &*a;
+            if n >= TILE_C64 {
+                // Stage each 16x16 tile in L1 so both reads and writes stay sequential.
+                super::bands(spare, n, TILE_C64, |first, band| {
+                    let rows = band.len() / n;
+                    let mut tile = [[[0.0f32; 2]; TILE_C64]; TILE_C64];
+                    for r0 in (0..rows).step_by(TILE_C64) {
+                        let z0 = first + r0;
+                        for x0 in (0..n).step_by(TILE_C64) {
+                            for (dx, trow) in tile.iter_mut().enumerate() {
+                                let src_row = &src[(x0 + dx) * n + z0..(x0 + dx) * n + z0 + TILE_C64];
+                                trow.copy_from_slice(src_row);
+                            }
+                            for dr in 0..TILE_C64 {
+                                let dst_row = &mut band[(r0 + dr) * n + x0..(r0 + dr) * n + x0 + TILE_C64];
+                                for (dx, d) in dst_row.iter_mut().enumerate() {
+                                    *d = tile[dx][dr];
+                                }
+                            }
                         }
                     }
+                });
+            } else {
+                for r in 0..n {
+                    for x in 0..n {
+                        spare[r * n + x] = src[x * n + r];
+                    }
                 }
-            });
+            }
             std::mem::swap(a, spare);
         }
     }
