@@ -2,6 +2,8 @@
 //! The Clothes pages: whole outfits, single pieces, and the colour, cloth,
 //! print and cut of each.
 
+use std::sync::OnceLock;
+
 use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
 use foreplay_people::choices::{Choices, Occasion, Slot};
 use foreplay_people::closet::{CLOSE, CLOSET, DYES, NEON, OUTFITS, SHOES};
@@ -115,40 +117,43 @@ impl Ensemble {
 
 /// Every outfit: the sewn ones, then those for sport and the beach.
 #[must_use]
-pub fn every_outfit() -> Vec<Ensemble> {
-    let mut all: Vec<Ensemble> = OUTFITS
-        .iter()
-        .filter_map(|o| {
-            let suits = Occasion::ALL
-                .iter()
-                .flat_map(|(at, _)| [false, true].map(|man| (*at, man)))
-                .filter(|(at, man)| at.outfits()[usize::from(*man)].contains(&o.0))
-                .collect();
-            Some(Ensemble {
-                name: o.0.to_owned(),
-                wear: Outfit::named(o.0)?,
-                suits,
-            })
-        })
-        .collect();
-    for (at, _) in Occasion::ALL {
-        for man in [false, true] {
-            for names in at.close()[usize::from(man)] {
-                let name = names
+pub fn every_outfit() -> &'static [Ensemble] {
+    static ALL_OUTFITS: OnceLock<Vec<Ensemble>> = OnceLock::new();
+    ALL_OUTFITS.get_or_init(|| {
+        let mut all: Vec<Ensemble> = OUTFITS
+            .iter()
+            .filter_map(|o| {
+                let suits = Occasion::ALL
                     .iter()
-                    .take(2)
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join(" and ");
-                all.push(Ensemble {
-                    name,
-                    wear: Outfit::of(names),
-                    suits: vec![(at, man)],
-                });
+                    .flat_map(|(at, _)| [false, true].map(|man| (*at, man)))
+                    .filter(|(at, man)| at.outfits()[usize::from(*man)].contains(&o.0))
+                    .collect();
+                Some(Ensemble {
+                    name: o.0.to_owned(),
+                    wear: Outfit::named(o.0)?,
+                    suits,
+                })
+            })
+            .collect();
+        for (at, _) in Occasion::ALL {
+            for man in [false, true] {
+                for names in at.close()[usize::from(man)] {
+                    let name = names
+                        .iter()
+                        .take(2)
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(" and ");
+                    all.push(Ensemble {
+                        name,
+                        wear: Outfit::of(names),
+                        suits: vec![(at, man)],
+                    });
+                }
             }
         }
-    }
-    all
+        all
+    })
 }
 
 /// Someone on whom a single piece is shown: a man if only men's outfits have it.
@@ -213,8 +218,10 @@ impl FaceStudioPanel {
         });
         let man = self.draft.face.member().man;
         let at = self.dressing.occasion;
-        let mut all = every_outfit();
-        all.retain(|o| at.is_none_or(|at| o.suits.iter().any(|s| s.0 == at)));
+        let mut all: Vec<&Ensemble> = every_outfit()
+            .iter()
+            .filter(|o| at.is_none_or(|at| o.suits.iter().any(|s| s.0 == at)))
+            .collect();
         // Theirs first.
         all.sort_by_key(|o| !o.suits.is_empty() && o.suits.iter().all(|s| s.1 != man));
         ui.horizontal_wrapped(|ui| {
@@ -227,6 +234,7 @@ impl FaceStudioPanel {
                 self.dressing.seed += 1;
                 let from: Vec<&Ensemble> = all
                     .iter()
+                    .copied()
                     .filter(|o| o.suits.is_empty() || o.suits.iter().any(|s| s.1 == man))
                     .collect();
                 let wear = crate::chance::clothes(&from, self.dressing.seed);
@@ -628,9 +636,18 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn every_outfit_is_cached_in_once_lock() {
+        let a = every_outfit();
+        let b = every_outfit();
+        assert!(!a.is_empty());
+        assert!(std::ptr::eq(a.as_ptr(), b.as_ptr()));
+        assert_eq!(a.len(), b.len());
+    }
+
+    #[test]
     fn every_outfit_and_piece_has_a_picture_and_a_name_of_its_own() {
         let (outfits, pieces) = (every_outfit(), every_piece().collect::<Vec<_>>());
-        for o in &outfits {
+        for o in outfits {
             assert_eq!(outfits.iter().filter(|p| p.name == o.name).count(), 1);
             assert!(!o.wear.is_empty(), "{}", o.name);
         }

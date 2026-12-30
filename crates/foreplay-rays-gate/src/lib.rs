@@ -140,6 +140,7 @@ pub fn is_software_adapter(adapter_name: &str) -> bool {
         "softpipe",
         "microsoft basic render",
         "warp",
+        "softwarefallback",
     ]
     .iter()
     .any(|k| n.contains(k))
@@ -251,8 +252,10 @@ pub struct RaysHouseCompetitiveGateReport {
     pub m3_triangle_baseline_p95_ms: f64,
     pub pinned_ue5_lumen_hwrt_megalights_p95_ms: f64,
     pub p95_speedup_vs_ue5_pct: f64,
-    /// False on a software adapter: frame times were recorded but not judged.
+    /// False on a software adapter or when no GPU device is available: frame times were not judged on real GPU hardware.
     pub timing_measured_on_real_gpu: bool,
+    /// `Some(reason)` when the 1080p ReSTIR + ForeplaySR GPU benchmark could not execute (never fabricated).
+    pub gpu_bench_error: Option<String>,
     pub peak_resident_vram_mib: f64,
     pub p99_streaming_ms: f64,
     pub linear_hdr_rmse: f64,
@@ -1855,6 +1858,179 @@ fn benchmark_light_sampling_ab() -> LightSamplingVarianceAbReceipt {
     }
 }
 
+const WGSL_UNPACK_RGBA8_TO_LINEAR_HDR: &str = r#"
+@group(0) @binding(0) var<storage, read> src_rgba: array<u32>;
+@group(0) @binding(1) var<storage, read_write> dst_hdr: array<vec4<f32>>;
+
+@compute @workgroup_size(256, 1, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if (idx >= arrayLength(&src_rgba) || idx >= arrayLength(&dst_hdr)) {
+        return;
+    }
+    let p = src_rgba[idx];
+    let srgb = vec3<f32>(
+        f32(p & 0xFFu),
+        f32((p >> 8u) & 0xFFu),
+        f32((p >> 16u) & 0xFFu),
+    ) / 255.0;
+    let safe = max(srgb, vec3<f32>(1e-7));
+    let linear = select(vec3<f32>(0.0), pow(safe, vec3<f32>(2.2)), srgb > vec3<f32>(0.0));
+    let a = f32((p >> 24u) & 0xFFu) / 255.0;
+    dst_hdr[idx] = vec4<f32>(linear, a);
+}
+"#;
+
+/// Zero-readback GPU compute bridge that unpacks `ResidentWavefrontState::out_rgba_buffer()`
+/// (packed RGBA8 `array<u32>`) into linear `array<vec4<f32>>` HDR for `ForeplaySrUpscaler`.
+pub(crate) struct RestirRgbaToHdrBridge {
+    pipeline: wgpu::ComputePipeline,
+    bind_group: wgpu::BindGroup,
+    hdr_buf: wgpu::Buffer,
+    workgroups_x: u32,
+}
+
+impl RestirRgbaToHdrBridge {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        src_rgba_buf: &wgpu::Buffer,
+        pixel_count: u32,
+    ) -> Self {
+        let hdr_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rays_house_restir_to_sr_linear_hdr"),
+            size: u64::from(pixel_count.max(1)) * 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rays_house_unpack_rgba8_to_linear_hdr"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_UNPACK_RGBA8_TO_LINEAR_HDR.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("rays_house_unpack_rgba8_to_linear_hdr_pipe"),
+            layout: None,
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("rays_house_unpack_rgba8_to_linear_hdr_bg"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: src_rgba_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: hdr_buf.as_entire_binding(),
+                },
+            ],
+        });
+        Self {
+            pipeline,
+            bind_group,
+            hdr_buf,
+            workgroups_x: pixel_count.div_ceil(256).max(1),
+        }
+    }
+
+    pub(crate) fn hdr_buffer(&self) -> &wgpu::Buffer {
+        &self.hdr_buf
+    }
+
+    pub(crate) fn dispatch(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("rays_house_unpack_rgba8_to_linear_hdr_enc"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rays_house_unpack_rgba8_to_linear_hdr_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.dispatch_workgroups(self.workgroups_x, 1, 1);
+        }
+        queue.submit(Some(encoder.finish()));
+    }
+}
+
+struct CompetitiveGpuBenchResult {
+    p50_ms: f64,
+    p95_ms: f64,
+    vram_bytes: u64,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_1080p_competitive_gpu_bench(
+    device: Option<&wgpu::Device>,
+    queue: Option<&wgpu::Queue>,
+    tris: &[GpuPathTriangle],
+    lights: &[RestirLight],
+    cam: &GpuPathCamera,
+    comp_w: u32,
+    comp_h: u32,
+    comp_tw: u32,
+    comp_th: u32,
+) -> Result<CompetitiveGpuBenchResult, String> {
+    let (Some(device), Some(queue)) = (device, queue) else {
+        return Err(
+            "1080p ReSTIR + ForeplaySR GPU benchmark unavailable: no wgpu device/queue".to_string(),
+        );
+    };
+    let comp_cfg = RestirConfig::default();
+    let comp_engine = WavefrontRestirEngine::new(comp_cfg);
+    let mut comp_adv = comp_engine.advanced;
+    comp_adv.enable_restir_pt = true;
+    comp_adv.enable_restir_pg = true;
+    let mut comp_res =
+        comp_engine.prepare_resident(device, tris, &[], &[], lights, comp_tw, comp_th);
+    let mut comp_sr = ForeplaySrUpscaler::new(ForeplaySrConfig::new(comp_w, comp_h, 0.5));
+    let hdr_bridge =
+        RestirRgbaToHdrBridge::new(device, comp_res.out_rgba_buffer(), comp_tw * comp_th);
+    let trace_mv_init = vec![[0.0_f32, 0.0]; (comp_tw * comp_th) as usize];
+    let lowres_mv_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("rays_house_1080p_lowres_mv"),
+        contents: bytemuck::cast_slice(&trace_mv_init),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+
+    // Warmup 2 frames + sync
+    for _ in 0..2 {
+        let _ = comp_res
+            .render_frame_resident(device, queue, &comp_cfg, &comp_adv, cam, None, false);
+        hdr_bridge.dispatch(device, queue);
+        comp_sr
+            .upscale_resident_buffers(device, queue, hdr_bridge.hdr_buffer(), &lowres_mv_buf, 1)
+            .map_err(|e| format!("1080p ForeplaySR resident warmup failed: {e}"))?;
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    }
+
+    let mut comp_frame_ms_samples = Vec::with_capacity(12);
+    let mut comp_vram_bytes = 0u64;
+    for _ in 0..12 {
+        let t0 = Instant::now();
+        let r = comp_res
+            .render_frame_resident(device, queue, &comp_cfg, &comp_adv, cam, None, false);
+        assert!(!r.bvh_rebuilt);
+        hdr_bridge.dispatch(device, queue);
+        comp_sr
+            .upscale_resident_buffers(device, queue, hdr_bridge.hdr_buffer(), &lowres_mv_buf, 1)
+            .map_err(|e| format!("1080p ForeplaySR resident upscale failed: {e}"))?;
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        comp_frame_ms_samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+        comp_vram_bytes = comp_vram_bytes.max(r.max_storage_binding_bytes);
+    }
+    comp_frame_ms_samples.sort_by(f64::total_cmp);
+    Ok(CompetitiveGpuBenchResult {
+        p50_ms: percentile_sorted(&comp_frame_ms_samples, 0.50),
+        p95_ms: percentile_sorted(&comp_frame_ms_samples, 0.95),
+        vram_bytes: comp_vram_bytes,
+    })
+}
+
 fn percentile_sorted(sorted: &[f64], q: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
@@ -2004,18 +2180,28 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
                 ratio,
             )
         } else {
-            (4.0, 1.5, 4.0)
+            (f64::NAN, f64::NAN, f32::NAN)
         };
 
     ab_rows.push(EarnYourKeepAbRow {
         feature_name: "ReSTIR PT + PG (Resident)".to_string(),
         baseline_name: "M3 Triangle Baseline".to_string(),
-        baseline_metric: format!("p95={m3_baseline_p95_ms:.3} ms (uniform guiding)"),
-        candidate_metric: format!("p95={restir_pt_pg_p95_ms:.3} ms (PG gain={pg_pdf_ratio:.1}x)"),
-        improvement_summary: format!(
-            "0 BVH rebuilds, {pg_pdf_ratio:.1}x directional guiding concentration"
-        ),
-        passed: pg_pdf_ratio > 2.0 && restir_pt_pg_p95_ms.is_finite(),
+        baseline_metric: if m3_baseline_p95_ms.is_finite() {
+            format!("p95={m3_baseline_p95_ms:.3} ms (uniform guiding)")
+        } else {
+            "unavailable (no GPU device)".to_string()
+        },
+        candidate_metric: if restir_pt_pg_p95_ms.is_finite() && pg_pdf_ratio.is_finite() {
+            format!("p95={restir_pt_pg_p95_ms:.3} ms (PG gain={pg_pdf_ratio:.1}x)")
+        } else {
+            "unavailable (no GPU device)".to_string()
+        },
+        improvement_summary: if restir_pt_pg_p95_ms.is_finite() && pg_pdf_ratio.is_finite() {
+            format!("0 BVH rebuilds, {pg_pdf_ratio:.1}x directional guiding concentration")
+        } else {
+            "GPU unavailable".to_string()
+        },
+        passed: pg_pdf_ratio.is_finite() && pg_pdf_ratio > 2.0 && restir_pt_pg_p95_ms.is_finite(),
     });
 
     // ------------------------------------------------------------------------
@@ -2291,57 +2477,21 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
     let comp_tw = 960u32;
     let comp_th = 540u32;
 
-    let mut comp_frame_ms_samples = Vec::with_capacity(12);
-    let mut comp_vram_bytes = 0u64;
-    if let (Some(device), Some(queue)) = (rd.device(), rd.queue()) {
-        let comp_cfg = RestirConfig::default();
-        let comp_engine = WavefrontRestirEngine::new(comp_cfg);
-        let mut comp_adv = comp_engine.advanced.clone();
-        comp_adv.enable_restir_pt = true;
-        comp_adv.enable_restir_pg = true;
-        let mut comp_res =
-            comp_engine.prepare_resident(device, &m3_tris, &[], &[], &m3_lights, comp_tw, comp_th);
-        let mut comp_sr = ForeplaySrUpscaler::new(ForeplaySrConfig::new(comp_w, comp_h, 0.5));
-        let trace_hdr_init = vec![[0.5_f32, 0.45, 0.4, 1.0]; (comp_tw * comp_th) as usize];
-        let trace_mv_init = vec![[0.0_f32, 0.0]; (comp_tw * comp_th) as usize];
-        let lowres_hdr_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("rays_house_1080p_lowres_hdr"),
-            contents: bytemuck::cast_slice(&trace_hdr_init),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let lowres_mv_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("rays_house_1080p_lowres_mv"),
-            contents: bytemuck::cast_slice(&trace_mv_init),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-
-        // Warmup 2 frames + sync
-        for _ in 0..2 {
-            let _ = comp_res
-                .render_frame_resident(device, queue, &comp_cfg, &comp_adv, &m3_cam, None, false);
-            let _ =
-                comp_sr.upscale_resident_buffers(device, queue, &lowres_hdr_buf, &lowres_mv_buf, 1);
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        }
-
-        for _ in 0..12 {
-            let t0 = Instant::now();
-            let r = comp_res
-                .render_frame_resident(device, queue, &comp_cfg, &comp_adv, &m3_cam, None, false);
-            assert!(!r.bvh_rebuilt);
-            let _ = comp_sr
-                .upscale_resident_buffers(device, queue, &lowres_hdr_buf, &lowres_mv_buf, 1)
-                .expect("1080p ForeplaySR resident");
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            comp_frame_ms_samples.push(t0.elapsed().as_secs_f64() * 1000.0);
-            comp_vram_bytes = comp_vram_bytes.max(r.max_storage_binding_bytes);
-        }
-    } else {
-        comp_frame_ms_samples.push(2.0);
-    }
-    comp_frame_ms_samples.sort_by(f64::total_cmp);
-    let p50_gpu_frame_ms = percentile_sorted(&comp_frame_ms_samples, 0.50);
-    let p95_gpu_frame_ms = percentile_sorted(&comp_frame_ms_samples, 0.95);
+    let (p50_gpu_frame_ms, p95_gpu_frame_ms, comp_vram_bytes, gpu_bench_error) =
+        match run_1080p_competitive_gpu_bench(
+            rd.device(),
+            rd.queue(),
+            &m3_tris,
+            &m3_lights,
+            &m3_cam,
+            comp_w,
+            comp_h,
+            comp_tw,
+            comp_th,
+        ) {
+            Ok(bench) => (bench.p50_ms, bench.p95_ms, bench.vram_bytes, None),
+            Err(err) => (f64::NAN, f64::NAN, 0, Some(err)),
+        };
 
     let mut unified = UnifiedSceneRenderer::new(Some(rd));
     let mut u_cam = PerspectiveCamera3D::new(
@@ -2486,10 +2636,16 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         all_passed: scorecard_all_passed,
     };
 
-    let timing_measured_on_real_gpu = !is_software_adapter(&hardware_adapter_name);
+    let timing_measured_on_real_gpu = rd.device().is_some()
+        && rd.queue().is_some()
+        && gpu_bench_error.is_none()
+        && !is_software_adapter(&hardware_adapter_name);
     let passes_competitive_gate = proptest_receipt.invariants_held
         && parity_report.all_passed
         && scorecard.all_passed
+        && gpu_bench_error.is_none()
+        && p50_gpu_frame_ms.is_finite()
+        && p95_gpu_frame_ms.is_finite()
         && (!timing_measured_on_real_gpu || p95_speedup_vs_ue5_pct >= REQUIRED_UE5_P95_SPEEDUP_PCT)
         && peak_resident_vram_mib < 512.0
         && settle_frames <= 6;
@@ -2508,6 +2664,7 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         pinned_ue5_lumen_hwrt_megalights_p95_ms: pinned_ue5_p95_ms,
         p95_speedup_vs_ue5_pct,
         timing_measured_on_real_gpu,
+        gpu_bench_error,
         peak_resident_vram_mib,
         p99_streaming_ms,
         linear_hdr_rmse,
@@ -3565,11 +3722,13 @@ mod tests {
         let r = frame_breakdown::nrc_infer_ab(&rd, 128, 128, 6, S::Arrayed, S::Unrolled)
             .expect("ab ran");
         println!("[rayshouse.breakdown] {}", r.line());
+        assert_eq!(r.non_finite_count, 0, "{}", r.line());
         assert!(r.mean > 0.0);
         assert!(r.rmse <= 5e-3 * r.mean.max(1e-3), "{}", r.line());
         let r = frame_breakdown::nrc_infer_ab(&rd, 128, 128, 6, S::Arrayed, S::UnrolledVec4)
             .expect("ab ran");
         println!("[rayshouse.breakdown] {}", r.line());
+        assert_eq!(r.non_finite_count, 0, "{}", r.line());
         assert!(r.rmse <= 5e-3 * r.mean.max(1e-3), "{}", r.line());
     }
 
@@ -3587,6 +3746,7 @@ mod tests {
         };
         let r = frame_breakdown::shader_ab(&rd, 128, 128, 6, a, b, "denoiser_unet").expect("ab ran");
         println!("[rayshouse.breakdown] unet {}", r.line());
+        assert_eq!(r.non_finite_count, 0, "{}", r.line());
         assert!(r.rmse <= 5e-3 * r.mean.max(1e-3), "{}", r.line());
     }
 
@@ -3605,6 +3765,7 @@ mod tests {
         let r = frame_breakdown::shader_ab(&rd, 128, 128, 8, full, packed, "copy_prev_surface")
             .expect("ab ran");
         println!("[rayshouse.breakdown] prev_surface {}", r.line());
+        assert_eq!(r.non_finite_count, 0, "{}", r.line());
         assert!(r.rmse <= 5e-3 * r.mean.max(1e-3), "{}", r.line());
     }
 
@@ -3629,12 +3790,98 @@ mod tests {
             "[rayshouse.breakdown] surface_pack full/sparse {}",
             ab.line()
         );
+        assert_eq!(aa.non_finite_count, 0, "{}", aa.line());
+        assert_eq!(ab.non_finite_count, 0, "{}", ab.line());
         assert!(
             ab.rmse <= (2.0 * aa.rmse).max(5e-3 * ab.mean.max(1e-3)),
             "sparse pack differs more than run-to-run noise: {} vs {}",
             ab.line(),
             aa.line()
         );
+    }
+
+    #[test]
+    fn competitive_1080p_gpu_bench_reports_unavailable_without_gpu() {
+        let cam = GpuPathCamera {
+            origin: Vec3::new(0.0, 2.0, 4.0),
+            target: Vec3::ZERO,
+            up: Vec3::Y,
+            fov_y_radians: 50.0_f32.to_radians(),
+            aspect_ratio: 1.0,
+            aperture: 0.0,
+            focus_dist: 4.0,
+        };
+        let err = run_1080p_competitive_gpu_bench(None, None, &[], &[], &cam, 1920, 1080, 960, 540)
+            .err()
+            .expect("must not fabricate timing without a GPU");
+        assert!(err.contains("no wgpu device/queue"), "unexpected err: {err}");
+    }
+
+    #[test]
+    fn restir_rgba_to_hdr_bridge_unpacks_real_restir_output() {
+        let rd = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (rd.device(), rd.queue()) else {
+            return;
+        };
+        let tris = [
+            make_quad_tris(4.0, 0.0, [0.0, 1.0, 0.0]),
+            make_vertical_wall_tris(4.0, 4.0, -2.5, [0.0, 0.0, 1.0]),
+        ]
+        .concat();
+        let lights = vec![RestirLight::point(
+            Vec3::new(0.0, 2.2, -0.5),
+            [1.0, 0.93, 0.86],
+            28.0,
+        )];
+        let cam = GpuPathCamera {
+            origin: Vec3::new(0.0, 2.2, 4.2),
+            target: Vec3::ZERO,
+            up: Vec3::Y,
+            fov_y_radians: 50.0_f32.to_radians(),
+            aspect_ratio: 1.0,
+            aperture: 0.0,
+            focus_dist: 4.5,
+        };
+        let cfg = RestirConfig::default();
+        let engine = WavefrontRestirEngine::new(cfg);
+        let mut adv = engine.advanced;
+        adv.enable_restir_pt = true;
+        adv.enable_restir_pg = true;
+        let (w, h) = (32u32, 32u32);
+        let mut res = engine.prepare_resident(device, &tris, &[], &[], &lights, w, h);
+        let bridge = RestirRgbaToHdrBridge::new(device, res.out_rgba_buffer(), w * h);
+        let _ = res.render_frame_resident(device, queue, &cfg, &adv, &cam, None, false);
+        bridge.dispatch(device, queue);
+
+        let bytes = u64::from(w * h) * 16;
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("test_restir_hdr_bridge_readback"),
+            size: bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("test_restir_hdr_bridge_copy"),
+        });
+        enc.copy_buffer_to_buffer(bridge.hdr_buffer(), 0, &readback, 0, bytes);
+        queue.submit(Some(enc.finish()));
+        let slice = readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().unwrap().unwrap();
+        let mapped = slice.get_mapped_range().unwrap();
+        let pixels: &[[f32; 4]] = bytemuck::cast_slice(&mapped);
+        assert_eq!(pixels.len(), (w * h) as usize);
+        assert!(pixels.iter().all(|p| p.iter().all(|c| c.is_finite())));
+        assert!(pixels.iter().any(|p| p[0] > 0.0 || p[1] > 0.0 || p[2] > 0.0));
+        // Must reflect real spatially-varying ReSTIR output, not a static constant buffer.
+        let first = pixels[0];
+        assert!(pixels.iter().any(|&p| p != first));
+        drop(mapped);
+        readback.unmap();
     }
 
     #[test]

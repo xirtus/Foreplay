@@ -346,7 +346,7 @@ impl BodyStudio {
             let hair = m.hair[usize::from(look.fine)].clone();
             let up =
                 |g: &[studio::Garb]| studio::Set::up(&subject, &shot, g, hair.clone(), look.fine);
-            let set = shown.map_or_else(|| up(&[]), |s| s.clothed.garb(&up));
+            let set = shown.map_or_else(|| up(&[]), |s| s.clothed.garb(up));
             self.set = Some((look.fine, draft.wear.clone(), set));
         }
         let Some((.., set)) = &self.set else {
@@ -473,11 +473,179 @@ impl Job {
 }
 
 /// What the drawing thread is told.
-enum Told {
-    Draw(PersonDraft, BodyLook),
-    Hung(u64, Box<Hung>),
+enum Told<H = Hung> {
+    Draw(Box<PersonDraft>, BodyLook),
+    Hung(u64, Box<H>),
     Failed(String),
     End,
+}
+
+/// Releases every `Told::Hung` counted in a draw-loop batch even on early
+/// `continue` or `return`, so `unseen` never leaks and freezes progress renders.
+struct SeenGuard<'a> {
+    unseen: &'a AtomicU64,
+    seen: u64,
+}
+
+impl<'a> SeenGuard<'a> {
+    fn new(unseen: &'a AtomicU64) -> Self {
+        Self { unseen, seen: 0 }
+    }
+
+    fn record(&mut self) {
+        self.seen += 1;
+    }
+}
+
+impl Drop for SeenGuard<'_> {
+    fn drop(&mut self) {
+        if self.seen > 0 {
+            self.unseen.fetch_sub(self.seen, Ordering::AcqRel);
+        }
+    }
+}
+
+trait DrawBackend {
+    type Hung;
+    type Job;
+    type Asked;
+
+    fn apply_hung(&mut self, hung: Self::Hung);
+    fn hung_done(&self) -> Option<f32>;
+    fn wanted(&mut self, draft: &PersonDraft) -> Result<Option<Self::Job>, String>;
+    fn asked_key(job: &Self::Job) -> Self::Asked;
+    fn same_asked(prev: &Self::Asked, now: &Self::Asked, job: &Self::Job) -> bool;
+    fn shoot(&mut self, draft: &PersonDraft, look: &BodyLook) -> Result<BodyPicture, String>;
+}
+
+impl DrawBackend for BodyStudio {
+    type Hung = Hung;
+    type Job = Job;
+    type Asked = (Vec<Garment>, f32, Arc<Vec<[f32; 3]>>);
+
+    fn apply_hung(&mut self, hung: Self::Hung) {
+        self.hung = Some(hung);
+        self.undress();
+    }
+
+    fn hung_done(&self) -> Option<f32> {
+        self.hung.as_ref().map(|h| h.done)
+    }
+
+    fn wanted(&mut self, draft: &PersonDraft) -> Result<Option<Self::Job>, String> {
+        BodyStudio::wanted(self, draft)
+    }
+
+    fn asked_key(job: &Self::Job) -> Self::Asked {
+        (job.sewn.clone(), job.shoes, Arc::clone(&job.stand))
+    }
+
+    fn same_asked(prev: &Self::Asked, now: &Self::Asked, job: &Self::Job) -> bool {
+        prev.0.len() == now.0.len()
+            && prev.0.iter().zip(&now.0).all(|(a, b)| alike(a, b))
+            && prev.1 == now.1
+            && same_body(&prev.2, &now.2, job.person.height_m)
+    }
+
+    fn shoot(&mut self, draft: &PersonDraft, look: &BodyLook) -> Result<BodyPicture, String> {
+        BodyStudio::shoot(self, draft, look)
+    }
+}
+
+fn run_draw_loop<B: DrawBackend>(
+    mut studio: B,
+    told: Receiver<Told<B::Hung>>,
+    send: Sender<Result<BodyPicture, String>>,
+    order: Sender<(u64, B::Job)>,
+    newest: Arc<AtomicU64>,
+    unseen: Arc<AtomicU64>,
+    drawn: impl Fn(),
+) {
+    let mut want: Option<(PersonDraft, BodyLook)> = None;
+    let (mut id, mut asked) = (0, None);
+    while let Ok(first) = told.recv() {
+        let mut seen = SeenGuard::new(&unseen);
+        let mut new = false;
+        for t in std::iter::once(first).chain(told.try_iter()) {
+            match t {
+                Told::Draw(d, l) => {
+                    new |= want.as_ref().is_none_or(|w| w.0 != *d);
+                    want = Some((*d, l));
+                }
+                Told::Hung(of, h) => {
+                    seen.record();
+                    if of == id {
+                        studio.apply_hung(*h);
+                    }
+                }
+                Told::Failed(e) => {
+                    if send.send(Err(e)).is_err() {
+                        return;
+                    }
+                }
+                Told::End => {
+                    newest.store(u64::MAX, Ordering::Relaxed);
+                    return;
+                }
+            }
+        }
+        let Some((draft, look)) = &want else {
+            continue;
+        };
+        if new {
+            match studio.wanted(draft) {
+                Ok(Some(job)) => {
+                    let now = B::asked_key(&job);
+                    let same = asked
+                        .as_ref()
+                        .is_some_and(|prev| B::same_asked(prev, &now, &job));
+                    if !same {
+                        id += 1;
+                        newest.store(id, Ordering::Relaxed);
+                        asked = Some(now);
+                        let _ = order.send((id, job));
+                    }
+                }
+                Ok(None) => {
+                    // Nothing to hang, or it hangs already.
+                    id += 1;
+                    newest.store(id, Ordering::Relaxed);
+                    asked = None;
+                }
+                Err(e) => {
+                    if send.send(Err(e)).is_err() {
+                        return;
+                    }
+                    continue;
+                }
+            }
+        }
+        let done = match (&asked, studio.hung_done()) {
+            (Some(_), Some(done)) => done,
+            (Some(_), None) => 0.0,
+            _ => 1.0,
+        };
+        // Quick pictures while the clothes still move.
+        let quick = BodyLook {
+            width: look.width * 6 / 10,
+            height: look.height * 6 / 10,
+            fine: false,
+            ..*look
+        };
+        let look = if done < 1.0 && look.fine {
+            &quick
+        } else {
+            look
+        };
+        let made = studio
+            .shoot(draft, look)
+            .map(|p| BodyPicture { dressed: done, ..p });
+        drop(seen);
+        if send.send(made).is_err() {
+            return;
+        }
+        drawn();
+    }
 }
 
 /// A [`BodyStudio`] on its own thread; it draws the newest thing asked for.
@@ -508,8 +676,8 @@ impl BodyWorker {
                 let waits = || n.load(Ordering::Relaxed) == id;
                 let mut show = |h: Hung| {
                     // One at a time: the next is shown once this one is drawn.
-                    if h.done >= 1.0 || u.load(Ordering::Relaxed) == 0 {
-                        u.fetch_add(1, Ordering::Relaxed);
+                    if h.done >= 1.0 || u.load(Ordering::Acquire) == 0 {
+                        u.fetch_add(1, Ordering::AcqRel);
                         // Fails only when the window is gone.
                         let _ = back.send(Told::Hung(id, Box::new(h)));
                     }
@@ -520,97 +688,15 @@ impl BodyWorker {
             }
         });
         std::thread::spawn(move || {
-            let mut studio = BodyStudio::default();
-            let mut want: Option<(PersonDraft, BodyLook)> = None;
-            let (mut id, mut asked) = (0, None);
-            while let Ok(first) = told.recv() {
-                let (mut seen, mut new) = (0, false);
-                for t in std::iter::once(first).chain(told.try_iter()) {
-                    match t {
-                        Told::Draw(d, l) => {
-                            new |= want.as_ref().is_none_or(|w| w.0 != d);
-                            want = Some((d, l));
-                        }
-                        Told::Hung(of, h) => {
-                            seen += 1;
-                            if of == id {
-                                studio.hung = Some(*h);
-                                studio.undress();
-                            }
-                        }
-                        Told::Failed(e) => {
-                            if send.send(Err(e)).is_err() {
-                                return;
-                            }
-                        }
-                        Told::End => {
-                            newest.store(u64::MAX, Ordering::Relaxed);
-                            return;
-                        }
-                    }
-                }
-                let Some((draft, look)) = &want else {
-                    continue;
-                };
-                if new {
-                    match studio.wanted(draft) {
-                        Ok(Some(job)) => {
-                            let now = (job.sewn.clone(), job.shoes, Arc::clone(&job.stand));
-                            let same = asked.as_ref().is_some_and(
-                                |(g, s, b): &(Vec<Garment>, f32, Arc<Vec<_>>)| {
-                                    g.len() == now.0.len()
-                                        && g.iter().zip(&now.0).all(|(a, b)| alike(a, b))
-                                        && *s == now.1
-                                        && same_body(b, &now.2, job.person.height_m)
-                                },
-                            );
-                            if !same {
-                                id += 1;
-                                newest.store(id, Ordering::Relaxed);
-                                asked = Some(now);
-                                let _ = order.send((id, job));
-                            }
-                        }
-                        Ok(None) => {
-                            // Nothing to hang, or it hangs already.
-                            id += 1;
-                            newest.store(id, Ordering::Relaxed);
-                            asked = None;
-                        }
-                        Err(e) => {
-                            if send.send(Err(e)).is_err() {
-                                return;
-                            }
-                            continue;
-                        }
-                    }
-                }
-                let done = match (&asked, &studio.hung) {
-                    (Some(_), Some(h)) => h.done,
-                    (Some(_), None) => 0.0,
-                    _ => 1.0,
-                };
-                // Quick pictures while the clothes still move.
-                let quick = BodyLook {
-                    width: look.width * 6 / 10,
-                    height: look.height * 6 / 10,
-                    fine: false,
-                    ..*look
-                };
-                let look = if done < 1.0 && look.fine {
-                    &quick
-                } else {
-                    look
-                };
-                let made = studio
-                    .shoot(draft, look)
-                    .map(|p| BodyPicture { dressed: done, ..p });
-                unseen.fetch_sub(seen, Ordering::Relaxed);
-                if send.send(made).is_err() {
-                    return;
-                }
-                drawn();
-            }
+            run_draw_loop(
+                BodyStudio::default(),
+                told,
+                send,
+                order,
+                newest,
+                unseen,
+                drawn,
+            );
         });
         Self {
             tell,
@@ -621,7 +707,7 @@ impl BodyWorker {
     /// Asks for a picture.
     pub fn ask(&self, draft: &PersonDraft, look: &BodyLook) {
         // Fails only when the thread is gone, and `newest` then stays empty.
-        let _ = self.tell.send(Told::Draw(draft.clone(), *look));
+        let _ = self.tell.send(Told::Draw(Box::new(draft.clone()), *look));
     }
 
     /// The newest picture since the last call.
@@ -640,6 +726,158 @@ impl Drop for BodyWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct StubBackend {
+        hung: Option<f32>,
+        fail_when_empty_wear: bool,
+        on_first_shoot: Option<(Sender<()>, Receiver<()>)>,
+    }
+
+    impl DrawBackend for StubBackend {
+        type Hung = f32;
+        type Job = usize;
+        type Asked = usize;
+
+        fn apply_hung(&mut self, hung: Self::Hung) {
+            self.hung = Some(hung);
+        }
+
+        fn hung_done(&self) -> Option<f32> {
+            self.hung
+        }
+
+        fn wanted(&mut self, draft: &PersonDraft) -> Result<Option<Self::Job>, String> {
+            if self.fail_when_empty_wear && draft.wear.is_empty() {
+                return Err("simulated wanted failure".to_string());
+            }
+            Ok(Some(draft.wear.pieces().len()))
+        }
+
+        fn asked_key(job: &Self::Job) -> Self::Asked {
+            *job
+        }
+
+        fn same_asked(prev: &Self::Asked, now: &Self::Asked, _job: &Self::Job) -> bool {
+            prev == now
+        }
+
+        fn shoot(&mut self, _draft: &PersonDraft, look: &BodyLook) -> Result<BodyPicture, String> {
+            if let Some((entered, release)) = self.on_first_shoot.take() {
+                let _ = entered.send(());
+                let _ = release.recv();
+            }
+            Ok(BodyPicture {
+                width: look.width,
+                height: look.height,
+                rgb: Vec::new(),
+                fine: look.fine,
+                took: Duration::ZERO,
+                facts: Facts::default(),
+                dressed: 1.0,
+            })
+        }
+    }
+
+    #[test]
+    fn unseen_counter_does_not_leak_on_wanted_error_or_missing_want() {
+        let (tell, told) = channel::<Told<f32>>();
+        let (send, receive) = channel();
+        let (order, _orders) = channel::<(u64, usize)>();
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let newest = Arc::new(AtomicU64::new(0));
+        let unseen = Arc::new(AtomicU64::new(0));
+
+        let n = Arc::clone(&newest);
+        let u = Arc::clone(&unseen);
+        let worker = std::thread::spawn(move || {
+            run_draw_loop(
+                StubBackend {
+                    hung: None,
+                    fail_when_empty_wear: true,
+                    on_first_shoot: Some((entered_tx, release_rx)),
+                },
+                told,
+                send,
+                order,
+                n,
+                u,
+                || (),
+            );
+        });
+
+        let look = BodyLook::default();
+        let mut dressed = PersonDraft::of("Selene").unwrap();
+        dressed.wear = Outfit::of(&["tank top"]);
+        let failing = PersonDraft::of("Selene").unwrap(); // empty wear triggers wanted() Err
+
+        // 1. Told::Hung arrives while `want == None` (must hit `continue` and drop SeenGuard).
+        unseen.fetch_add(1, Ordering::AcqRel);
+        tell.send(Told::Hung(99, Box::new(0.25))).unwrap();
+        let t0 = Instant::now();
+        while unseen.load(Ordering::Acquire) != 0 {
+            assert!(
+                t0.elapsed() < Duration::from_secs(5),
+                "unseen leaked when Told::Hung arrived with want == None"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // 2. First valid draw pauses inside `shoot()`, letting us enqueue both
+        //    `Told::Hung` and `Told::Draw(failing)` into the exact same batch.
+        tell.send(Told::Draw(Box::new(dressed.clone()), look))
+            .unwrap();
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("worker should enter first shoot");
+
+        unseen.fetch_add(1, Ordering::AcqRel);
+        tell.send(Told::Hung(1, Box::new(0.5))).unwrap();
+        tell.send(Told::Draw(Box::new(failing), look)).unwrap();
+        release_tx.send(()).unwrap();
+
+        let first = receive
+            .recv_timeout(Duration::from_secs(5))
+            .expect("expected initial frame")
+            .expect("valid draft should succeed");
+        assert_eq!(first.dressed, 0.0);
+
+        let err = receive
+            .recv_timeout(Duration::from_secs(5))
+            .expect("expected wanted error")
+            .unwrap_err();
+        assert_eq!(err, "simulated wanted failure");
+        let t1 = Instant::now();
+        while unseen.load(Ordering::Acquire) != 0 {
+            assert!(
+                t1.elapsed() < Duration::from_secs(5),
+                "unseen counter leaked when wanted() returned Err after Told::Hung"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // 3. Subsequent valid draft + Told::Hung proves `unseen` stayed at 0 and
+        //    live dressing progress renders still flow cleanly.
+        tell.send(Told::Draw(Box::new(dressed), look)).unwrap();
+        let resumed = receive
+            .recv_timeout(Duration::from_secs(5))
+            .expect("expected resumed frame")
+            .expect("resumed draft should succeed");
+        assert_eq!(resumed.dressed, 0.5);
+        assert_eq!(unseen.load(Ordering::Acquire), 0);
+
+        unseen.fetch_add(1, Ordering::AcqRel);
+        tell.send(Told::Hung(1, Box::new(0.75))).unwrap();
+        let progress = receive
+            .recv_timeout(Duration::from_secs(5))
+            .expect("expected live dressing progress frame")
+            .expect("progress frame should succeed");
+        assert!((progress.dressed - 0.75).abs() < 1e-6);
+        assert_eq!(unseen.load(Ordering::Acquire), 0);
+
+        tell.send(Told::End).unwrap();
+        worker.join().unwrap();
+    }
 
     #[test]
     fn clothes_go_on_and_a_new_colour_shows_at_once() {
