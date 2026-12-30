@@ -5,17 +5,20 @@
 #![cfg(feature = "gpu")]
 #![forbid(unsafe_code)]
 
-use bevy_math::Vec3;
+use bevy_math::{Affine3A, Quat, Vec3};
 use foreplay_drape::nedo::{
     DEFAULT_INITIAL_SCALE, MeshGraph, NEDO_PARAM_COUNT, NEDO_WIDTH, NedoHistory, NedoNet,
     NedoScratch, energy_and_grad, hinge_normals, predicted_positions,
 };
 use foreplay_people::closet::garment;
+use foreplay_people::muscles_gpu::MuscleGpuFrame;
 use foreplay_people::nedo_gpu::{
     NedoClothBatchGpu, NedoGemmPrecision, NedoNetGpu, max_capsule_penetration_m,
     posed_anatomy_capsules,
 };
-use foreplay_people::{Dressed, Person, PersonRecipe, PoseSpec};
+use foreplay_people::{
+    Dressed, Flesh, FleshDrive, Motion, MovingMusclesBatchGpu, Person, PersonRecipe, PoseSpec,
+};
 use std::path::PathBuf;
 
 const REL_WEIGHTS_PATH: &str = "docs/amok/dec27-overhaul/artifacts/nedo_weights_v2.bin";
@@ -832,5 +835,459 @@ fn nedo_f16_gemm_matches_f32_and_cpu_within_tolerance() {
     assert!(
         ragged_res.is_err(),
         "ragged capsules starting with empty person 0 must panic instead of silently dropping capsules"
+    );
+}
+
+#[test]
+fn nedo_net_gpu_person_chunked_slc_parity_and_tail_chunk() {
+    let (_person, mut dressed, _fabric) = make_tshirt_dressed();
+    let n_verts = dressed.cloth.at.len();
+    let y_max = dressed
+        .cloth
+        .at
+        .iter()
+        .map(|p| p.y)
+        .fold(f32::NEG_INFINITY, f32::max);
+    for i in 0..n_verts {
+        if dressed.cloth.at[i].y > y_max - 0.015 {
+            dressed.cloth.light[i] = 0.0;
+        }
+    }
+    let graph = MeshGraph::from_cloth(&dressed.cloth);
+    let n_comp = graph.num_components();
+    let pinned: Vec<bool> = dressed.cloth.light.iter().map(|&l| l <= 0.0).collect();
+
+    let y_pred = predicted_positions(&dressed.cloth, DT);
+    let n0 = hinge_normals(&dressed.cloth, &dressed.cloth.at);
+    let mut base_g0 = vec![Vec3::ZERO; n_verts];
+    let _ = energy_and_grad(
+        &dressed.cloth,
+        &dressed.cloth.at,
+        &y_pred,
+        DT,
+        &n0,
+        &mut base_g0,
+    );
+    let base_g1: Vec<Vec3> = base_g0
+        .iter()
+        .enumerate()
+        .map(|(i, &g)| {
+            let phase = (i as f32) * 0.13;
+            g * 0.75 + Vec3::new(phase.sin() * 0.05, -0.03, phase.cos() * 0.04)
+        })
+        .collect();
+
+    // n_people = 25 -> 1 full chunk of 23 (people 0..23) + 1 tail chunk of 2 (people 23..25).
+    // Persons 0 (chunk 0) and 23 (tail chunk 1) share identical inputs across chunk boundaries
+    // (must be bit-identical), while the remaining people carry distinct per-person gradients and
+    // initial log_scales to catch any person_off/vert_off/comp_off indexing bug.
+    const N_PEOPLE: usize = 25;
+    let scales: [f32; N_PEOPLE] = std::array::from_fn(|p| match p {
+        0 | 23 => 1.0,
+        _ => 0.65 + ((p * 7) % 11) as f32 * 0.06,
+    });
+    let init_ls_base = DEFAULT_INITIAL_SCALE.max(f32::MIN_POSITIVE).ln();
+    let ls_offsets: [f32; N_PEOPLE] = std::array::from_fn(|p| match p {
+        0 | 23 => 0.0,
+        _ => -0.35 + ((p * 5) % 9) as f32 * 0.09,
+    });
+
+    let mut batch_g0 = Vec::with_capacity(N_PEOPLE * n_verts);
+    let mut batch_g1 = Vec::with_capacity(N_PEOPLE * n_verts);
+    let mut batch_ls = Vec::with_capacity(N_PEOPLE * n_comp);
+    for p in 0..N_PEOPLE {
+        let s = scales[p];
+        batch_g0.extend(base_g0.iter().map(|&g| g * s));
+        batch_g1.extend(base_g1.iter().map(|&g| g * s));
+        let ls = Vec3::splat(init_ls_base + ls_offsets[p]);
+        for _ in 0..n_comp {
+            batch_ls.push(ls);
+        }
+    }
+
+    let rich_net = make_nonzero_head_net(1070);
+    let mut nets: Vec<(&str, NedoNet)> = vec![("nonzero_1070", rich_net)];
+    if let Some(real_path) = resolve_real_weights_path() {
+        let bytes = std::fs::read(&real_path).expect("read nedo_weights_v2.bin");
+        let real_net = NedoNet::from_bytes(&bytes).expect("decode nedo_weights_v2.bin");
+        nets.push(("trained_v2", real_net));
+    }
+
+    for (label, net) in &nets {
+        // Compute independent CPU reference for every single person across 2 rounds.
+        let mut cpu_m0 = Vec::with_capacity(N_PEOPLE);
+        let mut cpu_d0 = Vec::with_capacity(N_PEOPLE);
+        let mut cpu_a0 = Vec::with_capacity(N_PEOPLE);
+        let mut cpu_m1 = Vec::with_capacity(N_PEOPLE);
+        let mut cpu_d1 = Vec::with_capacity(N_PEOPLE);
+        let mut cpu_a1 = Vec::with_capacity(N_PEOPLE);
+
+        for p in 0..N_PEOPLE {
+            let v0 = p * n_verts;
+            let c0 = p * n_comp;
+            let mut hist = NedoHistory::zeros(n_verts, n_comp, DEFAULT_INITIAL_SCALE);
+            hist.log_scale.copy_from_slice(&batch_ls[c0..c0 + n_comp]);
+            let mut scratch = NedoScratch::new();
+            let mut m0 = vec![Vec3::ZERO; n_verts];
+            net.forward_into(
+                &batch_g0[v0..v0 + n_verts],
+                &mut hist,
+                &pinned,
+                &graph,
+                &mut scratch,
+                &mut m0,
+            );
+            cpu_m0.push(m0);
+            cpu_d0.push(scratch.directions.clone());
+            cpu_a0.push(scratch.alpha.clone());
+
+            let mut m1 = vec![Vec3::ZERO; n_verts];
+            net.forward_into(
+                &batch_g1[v0..v0 + n_verts],
+                &mut hist,
+                &pinned,
+                &graph,
+                &mut scratch,
+                &mut m1,
+            );
+            cpu_m1.push(m1);
+            cpu_d1.push(scratch.directions.clone());
+            cpu_a1.push(scratch.alpha.clone());
+        }
+
+        for precision in [NedoGemmPrecision::F32, NedoGemmPrecision::F16] {
+            let (dev, q, mut gpu) = NedoNetGpu::new_headless_with_precision(
+                net,
+                &graph,
+                &pinned,
+                N_PEOPLE as u32,
+                precision,
+            )
+            .expect("NedoNetGpu::new_headless_with_precision");
+
+            assert_eq!(
+                gpu.chunk_people(),
+                23,
+                "{label} ({precision:?}): expected chunk_people == 23 for {n_verts}-vert t-shirt"
+            );
+            assert!(
+                gpu.scratch_bytes() < 60 * 1024 * 1024,
+                "{label} ({precision:?}): scratch_bytes {} >= 60 MiB",
+                gpu.scratch_bytes()
+            );
+            if gpu.is_f16_active() {
+                assert!(
+                    gpu.scratch_bytes() < 32 * 1024 * 1024,
+                    "{label} (F16): expected chunked scratch < 32 MiB, got {} B",
+                    gpu.scratch_bytes()
+                );
+            }
+
+            let out0 = gpu
+                .forward_batch(&dev, &q, &batch_g0, &batch_ls, true)
+                .expect("chunked round 0");
+            let out1 = gpu
+                .forward_batch(&dev, &q, &batch_g1, &[], false)
+                .expect("chunked round 1");
+
+            let (moves_tol, dirs_tol, alpha_tol) = if gpu.is_f16_active() {
+                (2.5e-3f32, 3.0e-3f32, 1.0e-2f32)
+            } else {
+                (2.0e-4f32, 2.0e-4f32, 2.0e-4f32)
+            };
+
+            for (round_idx, (out, ref_m, ref_d, ref_a)) in [
+                (&out0, &cpu_m0, &cpu_d0, &cpu_a0),
+                (&out1, &cpu_m1, &cpu_d1, &cpu_a1),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                for p in 0..N_PEOPLE {
+                    let v0 = p * n_verts;
+                    let c0 = p * n_comp;
+                    let moves_err = out.moves[v0..v0 + n_verts]
+                        .iter()
+                        .zip(&ref_m[p])
+                        .map(|(a, b)| (*a - *b).abs().max_element())
+                        .fold(0.0f32, f32::max);
+                    let dirs_err = out.directions[v0..v0 + n_verts]
+                        .iter()
+                        .zip(&ref_d[p])
+                        .map(|(a, b)| (*a - *b).abs().max_element())
+                        .fold(0.0f32, f32::max);
+                    let alpha_err = out.alpha[c0..c0 + n_comp]
+                        .iter()
+                        .zip(&ref_a[p])
+                        .map(|(a, b)| (*a - *b).abs())
+                        .fold(0.0f32, f32::max);
+
+                    assert!(
+                        moves_err < moves_tol,
+                        "{label} ({precision:?}) r{round_idx} p{p}: moves err {moves_err:.6e} >= {moves_tol:.1e}"
+                    );
+                    assert!(
+                        dirs_err < dirs_tol,
+                        "{label} ({precision:?}) r{round_idx} p{p}: dirs err {dirs_err:.6e} >= {dirs_tol:.1e}"
+                    );
+                    assert!(
+                        alpha_err < alpha_tol,
+                        "{label} ({precision:?}) r{round_idx} p{p}: alpha err {alpha_err:.6e} >= {alpha_tol:.1e}"
+                    );
+                }
+
+                // Persons 0 (chunk 0) and 23 (tail chunk 1) have identical inputs
+                // and must remain bit-identical across chunk boundaries and the tail chunk.
+                for peer in [23usize] {
+                    let v0 = peer * n_verts;
+                    let c0 = peer * n_comp;
+                    assert_eq!(
+                        out.moves[v0..v0 + n_verts],
+                        out.moves[..n_verts],
+                        "{label} ({precision:?}) r{round_idx}: person {peer} moves diverged from person 0 across chunk boundary"
+                    );
+                    assert_eq!(
+                        out.directions[v0..v0 + n_verts],
+                        out.directions[..n_verts],
+                        "{label} ({precision:?}) r{round_idx}: person {peer} directions diverged from person 0 across chunk boundary"
+                    );
+                    assert_eq!(
+                        out.alpha[c0..c0 + n_comp],
+                        out.alpha[..n_comp],
+                        "{label} ({precision:?}) r{round_idx}: person {peer} alpha diverged from person 0 across chunk boundary"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn nedo_cloth_gpu_capsule_poser_matches_cpu_alongside_moving_muscles() {
+    let (person, dressed, fabric) = make_tshirt_dressed();
+    let flesh = Flesh::new(&person).expect("Flesh::new");
+    let n_verts = dressed.cloth.at.len();
+    let pinned: Vec<bool> = dressed.cloth.light.iter().map(|&l| l <= 0.0).collect();
+
+    let net = if let Some(real_path) = resolve_real_weights_path() {
+        let bytes = std::fs::read(&real_path).expect("read nedo_weights_v2.bin");
+        NedoNet::from_bytes(&bytes).expect("decode nedo_weights_v2.bin")
+    } else {
+        make_descent_fallback_net()
+    };
+
+    // Host 3 people in MovingMusclesBatchGpu; attach a 2-person NedoClothBatchGpu starting at
+    // person_offset = 1 so non-zero person_offset AND distinct poses/world places are both verified.
+    let templates = [&person];
+    let tpl_ids = [0u32, 0u32, 0u32];
+    let fleshes = [&flesh, &flesh, &flesh];
+    let (dev, q, mut muscles_gpu) =
+        MovingMusclesBatchGpu::new_headless(&templates, &tpl_ids, &fleshes, None)
+            .expect("MovingMusclesBatchGpu::new_headless");
+
+    let val_scope = dev.push_error_scope(wgpu::ErrorFilter::Validation);
+
+    let garments = [(&dressed.worn[0].sewn, &fabric)];
+    let n_cloth = 2u32;
+    let person_offset = 1u32;
+    let n_bones = muscles_gpu.n_bones();
+
+    let mut cloth_cpu = NedoClothBatchGpu::from_cloth_with_precision(
+        &dev,
+        &q,
+        &net,
+        &dressed.cloth,
+        &garments,
+        n_cloth,
+        NedoGemmPrecision::F16,
+    )
+    .expect("cloth_cpu");
+    let mut cloth_gpu = NedoClothBatchGpu::from_cloth_with_precision(
+        &dev,
+        &q,
+        &net,
+        &dressed.cloth,
+        &garments,
+        n_cloth,
+        NedoGemmPrecision::F16,
+    )
+    .expect("cloth_gpu");
+
+    assert!(!cloth_gpu.gpu_capsules_attached());
+    assert_eq!(cloth_gpu.net_chunk_people(), n_cloth);
+    assert!(cloth_gpu.net_scratch_bytes() < 12 * 1024 * 1024);
+
+    // Calling prepare_step_gpu_capsules before attach must panic cleanly.
+    let unattached_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        cloth_gpu.prepare_step_gpu_capsules(&q, DT, false);
+    }));
+    assert!(
+        unattached_res.is_err(),
+        "prepare_step_gpu_capsules before attach_gpu_capsule_poser must panic"
+    );
+
+    // Ragged rest capsules (empty person 0 + non-empty person 1) must panic cleanly.
+    let rest_caps = person.anatomy.capsules();
+    assert_eq!(rest_caps.len(), 17, "expected 17 rest anatomy capsules");
+    let ragged_rest = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        cloth_gpu.attach_gpu_capsule_poser(
+            &dev,
+            &[&[], rest_caps],
+            n_bones,
+            person_offset,
+            true,
+            muscles_gpu.bone_affines_buffer(),
+            muscles_gpu.pctrl_buffer(),
+        );
+    }));
+    assert!(
+        ragged_rest.is_err(),
+        "attach_gpu_capsule_poser with ragged rest capsules must panic"
+    );
+
+    // Attach zero-upload GPU capsule poser reading shared MovingMusclesBatchGpu buffers.
+    cloth_gpu.attach_gpu_capsule_poser(
+        &dev,
+        &[rest_caps, rest_caps],
+        n_bones,
+        person_offset,
+        true,
+        muscles_gpu.bone_affines_buffer(),
+        muscles_gpu.pctrl_buffer(),
+    );
+    assert!(cloth_gpu.gpu_capsules_attached());
+    assert_eq!(cloth_gpu.upload_bytes_per_frame_gpu_capsules(), 80);
+
+    let pose0 = Motion::Idle.pose(&person.anatomy, 0.0);
+    let pose1 = dressing_pose();
+    let pose2 = Motion::Walk.pose(&person.anatomy, 0.25);
+    let mats0 = person.bone_matrices(&pose0).expect("mats0");
+    let mats1 = person.bone_matrices(&pose1).expect("mats1");
+    let mats2 = person.bone_matrices(&pose2).expect("mats2");
+
+    // Person 1 uses identity place; person 2 uses yaw rotation + world translation so both
+    // bone-affine posing AND place_c0/c1/c2 world placement are exercised end-to-end.
+    let place0 = Affine3A::IDENTITY;
+    let place1 = Affine3A::IDENTITY;
+    let place2 = Affine3A::from_rotation_translation(
+        Quat::from_rotation_y(0.75),
+        Vec3::new(2.5, 0.5, -3.25),
+    );
+    let cloth_places = [place1, place2];
+
+    let cpu_caps_p1: Vec<_> = posed_anatomy_capsules(&person.anatomy, &mats1)
+        .into_iter()
+        .map(|mut c| {
+            let a = place1.transform_point3(Vec3::new(c.a[0], c.a[1], c.a[2]));
+            let b = place1.transform_point3(Vec3::new(c.b[0], c.b[1], c.b[2]));
+            c.a = [a.x, a.y, a.z, 1.0];
+            c.b = [b.x, b.y, b.z, 1.0];
+            c
+        })
+        .collect();
+    let cpu_caps_p2: Vec<_> = posed_anatomy_capsules(&person.anatomy, &mats2)
+        .into_iter()
+        .map(|mut c| {
+            let a = place2.transform_point3(Vec3::new(c.a[0], c.a[1], c.a[2]));
+            let b = place2.transform_point3(Vec3::new(c.b[0], c.b[1], c.b[2]));
+            c.a = [a.x, a.y, a.z, 1.0];
+            c.b = [b.x, b.y, b.z, 1.0];
+            c
+        })
+        .collect();
+    let cpu_caps_refs = [cpu_caps_p1.as_slice(), cpu_caps_p2.as_slice()];
+
+    // Initialize both cloth batches with identical world-placed positions and seat outside capsules.
+    let mut init_pos = Vec::with_capacity(n_cloth as usize * n_verts);
+    let init_vel = vec![Vec3::ZERO; n_cloth as usize * n_verts];
+    for pl in &cloth_places {
+        init_pos.extend(dressed.cloth.at.iter().map(|&p| pl.transform_point3(p)));
+    }
+    cloth_cpu.set_positions_and_velocities(&q, &init_pos, &init_vel);
+    cloth_gpu.set_positions_and_velocities(&q, &init_pos, &init_vel);
+    cloth_cpu.project_capsules(&dev, &q, &cpu_caps_refs);
+    cloth_gpu.project_capsules(&dev, &q, &cpu_caps_refs);
+    cloth_cpu.reset_net_history(&q);
+    cloth_gpu.reset_net_history(&q);
+
+    // Reference CPU-posed capsule cloth step.
+    cloth_cpu.prepare_step(&dev, &q, &cpu_caps_refs, DT, true);
+    let mut enc_cpu = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("nedo_cloth_cpu_caps_ref"),
+    });
+    cloth_cpu.encode_step(&mut enc_cpu, 4);
+    q.submit([enc_cpu.finish()]);
+
+    // Zero-upload GPU-posed capsule cloth step inside ONE encoder alongside MovingMusclesBatchGpu.
+    let drive = FleshDrive::default();
+    let m_frames = [
+        MuscleGpuFrame {
+            mats: &mats0,
+            place: place0,
+            drive: &drive,
+            reset: true,
+        },
+        MuscleGpuFrame {
+            mats: &mats1,
+            place: place1,
+            drive: &drive,
+            reset: true,
+        },
+        MuscleGpuFrame {
+            mats: &mats2,
+            place: place2,
+            drive: &drive,
+            reset: true,
+        },
+    ];
+    muscles_gpu.prepare_frame(&q, &m_frames, DT);
+    cloth_gpu.prepare_step_gpu_capsules(&q, DT, true);
+    let mut shared_enc = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("muscles_plus_gpu_capsules_cloth_shared"),
+    });
+    muscles_gpu.encode_step(&mut shared_enc);
+    cloth_gpu.encode_step(&mut shared_enc, 4);
+    q.submit([shared_enc.finish()]);
+
+    let mut pos_cpu = vec![Vec3::ZERO; n_cloth as usize * n_verts];
+    let mut pos_gpu = vec![Vec3::ZERO; n_cloth as usize * n_verts];
+    cloth_cpu
+        .read_positions(&dev, &q, &mut pos_cpu)
+        .expect("read pos_cpu");
+    cloth_gpu
+        .read_positions(&dev, &q, &mut pos_gpu)
+        .expect("read pos_gpu");
+
+    assert!(
+        pos_gpu.iter().all(|p| p.is_finite()),
+        "non-finite cloth position from GPU capsule poser"
+    );
+
+    let max_vert_diff_m = pos_gpu
+        .iter()
+        .zip(&pos_cpu)
+        .map(|(a, b)| a.distance(*b))
+        .fold(0.0f32, f32::max);
+    assert!(
+        max_vert_diff_m < 1.0e-4,
+        "GPU capsule poser cloth vertex diff {max_vert_diff_m:.6e} m >= 1e-4 m"
+    );
+
+    let clearance = fabric.thick + cloth_gpu.body_margin();
+    for (k, caps) in cpu_caps_refs.iter().enumerate() {
+        let v0 = k * n_verts;
+        let max_pen_mm =
+            max_capsule_penetration_m(&pos_gpu[v0..v0 + n_verts], &pinned, caps, clearance)
+                * 1000.0;
+        assert!(
+            max_pen_mm < 1.0e-4,
+            "cloth person {k} GPU capsule poser max pen {max_pen_mm:.6} mm >= 1e-4 mm"
+        );
+    }
+
+    let val_err = pollster::block_on(val_scope.pop());
+    assert!(
+        val_err.is_none(),
+        "unexpected wgpu validation error: {val_err:?}"
     );
 }

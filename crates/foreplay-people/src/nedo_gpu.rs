@@ -26,6 +26,7 @@ use crate::dual_pack::f32_to_f16;
 use crate::jiggle_modal_gpu::{
     create_headless_device, make_buf, make_buf_init, make_pipe, sbe, ube,
 };
+use crate::muscles_gpu::PERSON_READ_CTRL_BYTES;
 use bevy_math::{Vec2, Vec3};
 use bytemuck::{Pod, Zeroable};
 use foreplay_anatomy::AnatomyAsset;
@@ -40,15 +41,24 @@ use std::collections::HashMap;
 
 const WGSL_SRC: &str = include_str!("../shaders/nedo_v2.wgsl");
 const WGSL_GEMM_F16_SRC: &str = include_str!("../shaders/nedo_v2_gemm_f16.wgsl");
+const WGSL_POSE_CAPSULES_SRC: &str = include_str!("../shaders/pose_capsules.wgsl");
+
+/// Target per-chunk vertex budget for person-chunked `NedoNetGpu` activation scratch.
+/// Sized at `24,000` verts (`23` people for a `1,037`-vert t-shirt): keeps 20-hero crowds
+/// in a single barrier-free chunk (zero Metal dispatch-barrier tax) while slashing 100p
+/// scratch VRAM by `4.3x` (`122.6 MB -> 28.6 MB` F16, `5` chunks vs `25`).
+const TARGET_CHUNK_VERTS: u32 = 24_000;
 
 /// Chunk size (in rows) for `F32` `b_mlp0` / `b_mlp1` (`16,384 * 384 * 4 = 24 MiB`),
 /// keeping `tmp_mlp` well below `wgpu::Limits::default().max_storage_buffer_binding_size`
 /// (`128 MiB`).
 const MLP_CHUNK_ROWS: u32 = 16_384;
 
-/// Unchunked all-`vec4<f16>` activation layout in `SHADER_F16` mode (keeps `pool`
-/// full-GPU in one dispatch); `tmp_mlp` is independently chunked to `16,384` rows (`12 MiB`).
+/// Unchunked `tmp_mlp` row cap in `SHADER_F16` mode (`16,384 * 384 * 2 = 12 MiB`).
 const F16_MLP_CHUNK_ROWS: u32 = 16_384;
+
+/// Exact `u32` stride of `muscles_gpu::PersonReadCtrl` (`288 B / 4 = 72 u32 = 18 vec4<f32>`).
+const PCTRL_STRIDE_U32: u32 = (PERSON_READ_CTRL_BYTES / size_of::<u32>()) as u32;
 
 /// Maximum rows supported in a single `[N, 96]` `f32` storage binding within
 /// `wgpu::Limits::default()` (`128 MiB / (96 * 4) = 349,525`).
@@ -118,9 +128,9 @@ struct NedoUniforms {
     n_comp_tpl: u32,
     total_verts: u32,
     total_comps: u32,
-    _p0: u32,
-    _p1: u32,
-    _p2: u32,
+    person_off: u32,
+    vert_off: u32,
+    comp_off: u32,
 }
 
 #[repr(C)]
@@ -184,12 +194,229 @@ struct GpuCapsule {
     b_pad: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct PoseCapsUniforms {
+    n_people: u32,
+    n_caps: u32,
+    n_bones: u32,
+    person_offset: u32,
+    pctrl_stride_u32: u32,
+    use_pctrl: u32,
+    _p0: u32,
+    _p1: u32,
+}
+
+/// Rest-pose anatomy capsule record (`32 B`) consumed by [`GpuCapsulePoser`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub(crate) struct RestCapsule {
+    pub a_rad: [f32; 4],
+    pub b_xyz: [f32; 3],
+    pub bone_idx: u32,
+}
+
 const _: () = assert!(size_of::<NedoUniforms>() == 32);
 const _: () = assert!(size_of::<GemmUniforms>() == 32);
 const _: () = assert!(size_of::<ClothSimUniforms>() == 80);
 const _: () = assert!(size_of::<GpuWeave>() == 48);
 const _: () = assert!(size_of::<GpuHinge>() == 48);
 const _: () = assert!(size_of::<GpuCapsule>() == 32);
+const _: () = assert!(size_of::<PoseCapsUniforms>() == 32);
+const _: () = assert!(size_of::<RestCapsule>() == 32);
+const _: () = assert!(PERSON_READ_CTRL_BYTES % 16 == 0);
+const _: () = assert!(PCTRL_STRIDE_U32 % 4 == 0);
+
+/// Packs per-person rest-pose anatomy capsules into flat GPU [`RestCapsule`] records.
+///
+/// Validates uniform capsule counts across all people (including when person 0 is empty),
+/// clamps `name_id` to `n_bones.saturating_sub(1)`, and guards any non-finite coordinates
+/// or radius to `0.0`.
+pub(crate) fn pack_rest_capsules(
+    per_person_caps: &[&[Capsule]],
+    n_bones: u32,
+) -> (Vec<RestCapsule>, u32) {
+    if per_person_caps.is_empty() {
+        return (Vec::new(), 0);
+    }
+    let n_caps = per_person_caps[0].len();
+    for (pi, caps) in per_person_caps.iter().enumerate() {
+        assert_eq!(
+            caps.len(),
+            n_caps,
+            "person {pi} rest capsule count ({}) != {n_caps}",
+            caps.len()
+        );
+    }
+    if n_caps == 0 {
+        return (Vec::new(), 0);
+    }
+    let n_caps_u32 = u32::try_from(n_caps).expect("rest capsule count exceeds u32::MAX");
+    let max_bone = n_bones.saturating_sub(1);
+    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+    let mut packed = Vec::with_capacity(per_person_caps.len() * n_caps);
+    for caps in per_person_caps {
+        for cap in *caps {
+            packed.push(RestCapsule {
+                a_rad: [
+                    finite(cap.a[0]),
+                    finite(cap.a[1]),
+                    finite(cap.a[2]),
+                    finite(cap.radius),
+                ],
+                b_xyz: [finite(cap.b[0]), finite(cap.b[1]), finite(cap.b[2])],
+                bone_idx: cap.name_id.min(max_bone),
+            });
+        }
+    }
+    (packed, n_caps_u32)
+}
+
+/// Shared zero-upload GPU anatomy capsule poser (`shaders/pose_capsules.wgsl`).
+///
+/// Transforms static rest-pose capsules by per-person bone affines (`bones_buf`) and
+/// optional world placement (`pctrl_buf`) directly into `out_caps_buf` on GPU.
+pub(crate) struct GpuCapsulePoser {
+    n_people: u32,
+    n_caps: u32,
+    pipe: wgpu::ComputePipeline,
+    bg: wgpu::BindGroup,
+}
+
+impl GpuCapsulePoser {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        rest_caps: &[RestCapsule],
+        n_people: u32,
+        n_caps: u32,
+        n_bones: u32,
+        person_offset: u32,
+        use_pctrl: bool,
+        bones_buf: &wgpu::Buffer,
+        pctrl_buf: &wgpu::Buffer,
+        out_caps_buf: &wgpu::Buffer,
+    ) -> Self {
+        let total_caps = (n_people as usize)
+            .checked_mul(n_caps as usize)
+            .expect("capsule count overflow");
+        if total_caps > 0 {
+            assert_eq!(
+                rest_caps.len(),
+                total_caps,
+                "rest_caps len ({}) != n_people * n_caps ({total_caps})",
+                rest_caps.len()
+            );
+            assert!(n_bones > 0, "GpuCapsulePoser requires n_bones >= 1");
+            let end_people = u64::from(person_offset)
+                .checked_add(u64::from(n_people))
+                .expect("person_offset + n_people overflow");
+            const BONE_AFFINE_BYTES: u64 = 48; // 3 x vec4<f32> row-major BoneAffine
+            let min_bones = end_people * u64::from(n_bones) * BONE_AFFINE_BYTES;
+            assert!(
+                bones_buf.size() >= min_bones,
+                "GpuCapsulePoser bones_buf too small: {} < {min_bones}",
+                bones_buf.size()
+            );
+            if use_pctrl {
+                let min_pctrl = end_people * PERSON_READ_CTRL_BYTES as u64;
+                assert!(
+                    pctrl_buf.size() >= min_pctrl,
+                    "GpuCapsulePoser pctrl_buf too small: {} < {min_pctrl}",
+                    pctrl_buf.size()
+                );
+            }
+        }
+        let rest_safe: &[RestCapsule] = if rest_caps.is_empty() {
+            &[RestCapsule::default()]
+        } else {
+            rest_caps
+        };
+        let u = PoseCapsUniforms {
+            n_people,
+            n_caps,
+            n_bones,
+            person_offset,
+            pctrl_stride_u32: PCTRL_STRIDE_U32,
+            use_pctrl: u32::from(use_pctrl),
+            _p0: 0,
+            _p1: 0,
+        };
+        let uniform_buf = make_buf_init(
+            device,
+            "pose_caps_uniforms",
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            &[u],
+        );
+        let rest_caps_buf = make_buf_init(
+            device,
+            "pose_caps_rest",
+            wgpu::BufferUsages::STORAGE,
+            rest_safe,
+        );
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("pose_capsules_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_POSE_CAPSULES_SRC.into()),
+        });
+        let (bgl, pipe) = make_pipe(
+            device,
+            &module,
+            "pose_capsules",
+            &[
+                ube(0),
+                sbe(1, true),
+                sbe(2, true),
+                sbe(3, true),
+                sbe(4, false),
+            ],
+        );
+        let bg = make_bg(
+            device,
+            "bg_pose_capsules",
+            &bgl,
+            &[
+                &uniform_buf,
+                &rest_caps_buf,
+                bones_buf,
+                pctrl_buf,
+                out_caps_buf,
+            ],
+        );
+        Self {
+            n_people,
+            n_caps,
+            pipe,
+            bg,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn n_caps(&self) -> u32 {
+        self.n_caps
+    }
+
+    pub(crate) fn encode_into_pass<'a>(&'a self, pass: &mut wgpu::ComputePass<'a>) {
+        let total = self.n_people.saturating_mul(self.n_caps);
+        if total == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.pipe);
+        pass.set_bind_group(0, &self.bg, &[]);
+        pass.dispatch_workgroups(total.div_ceil(256), 1, 1);
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
+        if self.n_people == 0 || self.n_caps == 0 {
+            return;
+        }
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("gpu_capsule_poser"),
+            timestamp_writes: None,
+        });
+        self.encode_into_pass(&mut pass);
+    }
+}
 
 /// GEMM weight storage and inner-tile compute precision for [`NedoNetGpu`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -223,6 +450,26 @@ struct MlpChunk {
     bg_mlp1: wgpu::BindGroup,
 }
 
+struct ChunkBodyBindGroups {
+    bg_enc1: wgpu::BindGroup,
+    bg_ln1: wgpu::BindGroup,
+    bg_graph: wgpu::BindGroup,
+    bg_proj: wgpu::BindGroup,
+    bg_ln2: wgpu::BindGroup,
+    mlp_chunks: Vec<MlpChunk>,
+    bg_out_ln: wgpu::BindGroup,
+    bg_dir0: wgpu::BindGroup,
+}
+
+struct PersonChunk {
+    verts: u32,
+    comps: u32,
+    is_tail: bool,
+    bg_enc0: wgpu::BindGroup,
+    bg_dir1: wgpu::BindGroup,
+    bg_pool: wgpu::BindGroup,
+}
+
 struct PersonChunkF16 {
     verts: u32,
     comps: u32,
@@ -239,25 +486,14 @@ struct PersonChunkF16 {
     bg_pool: wgpu::BindGroup,
 }
 
-struct F32ForwardBgs {
-    bg_enc0: wgpu::BindGroup,
-    bg_enc1: wgpu::BindGroup,
-    bg_ln1: wgpu::BindGroup,
-    bg_graph: wgpu::BindGroup,
-    bg_proj: wgpu::BindGroup,
-    bg_ln2: wgpu::BindGroup,
-    mlp_chunks: Vec<MlpChunk>,
-    bg_out_ln: wgpu::BindGroup,
-    bg_dir0: wgpu::BindGroup,
-    bg_dir1: wgpu::BindGroup,
-    bg_pool: wgpu::BindGroup,
-}
-
 enum ForwardPlan {
-    F32(Box<F32ForwardBgs>),
+    F32 {
+        body_full: Box<ChunkBodyBindGroups>,
+        body_tail: Option<Box<ChunkBodyBindGroups>>,
+        person_chunks: Vec<PersonChunk>,
+    },
     F16(Vec<PersonChunkF16>),
 }
-
 /// Pre-transposes every linear weight matrix `[out_d, in_d]` -> `[in_d, out_d]` inside a
 /// 16-byte aligned `NEDO_PARAM_COUNT_PADDED` (`113,576` `f32` = `454,304 B`, `+2` trailing
 /// zero floats) buffer so vectorized `array<vec4<f32>>` GPU GEMMs stream coalesced `B`
@@ -383,6 +619,8 @@ pub struct NedoNetGpu {
     n_comp_tpl: u32,
     total_verts: u32,
     total_comps: u32,
+    chunk_people: u32,
+    scratch_bytes: u64,
     f16_active: bool,
     adapter_name: String,
 
@@ -593,9 +831,9 @@ impl NedoNetGpu {
             n_comp_tpl,
             total_verts,
             total_comps,
-            _p0: 0,
-            _p1: 0,
-            _p2: 0,
+            person_off: 0,
+            vert_off: 0,
+            comp_off: 0,
         };
         let u_nedo_buf = make_buf_init(device, "nedo_uniforms", unif, &[nedo_u]);
 
@@ -680,8 +918,16 @@ impl NedoNetGpu {
             ],
         );
 
-        let (pipe_enc0, pipe_gemm, pipe_ln, pipe_graph, pipe_dir1, pipe_pool, plan) = if f16_active
-        {
+        let chunk_people = (TARGET_CHUNK_VERTS / n_verts_tpl).clamp(1, n_people);
+        let max_chunk_verts = chunk_people
+            .checked_mul(n_verts_tpl)
+            .ok_or("chunk_verts overflow")?;
+        let max_chunk_comps = chunk_people
+            .checked_mul(n_comp_tpl)
+            .ok_or("chunk_comps overflow")?;
+
+        let (pipe_enc0, pipe_gemm, pipe_ln, pipe_graph, pipe_dir1, pipe_pool, scratch_bytes, plan) =
+            if f16_active {
             let module_f16 = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("nedo_v2_gemm_f16_wgsl"),
                 source: wgpu::ShaderSource::Wgsl(WGSL_GEMM_F16_SRC.into()),
@@ -747,10 +993,10 @@ impl NedoNetGpu {
             );
 
             let mlp_chunk_rows = F16_MLP_CHUNK_ROWS;
-            let max_chunk_verts = total_verts;
             let act_f16_bytes = u64::from(max_chunk_verts) * (NEDO_WIDTH as u64) * 2;
             let mlp_alloc_rows = max_chunk_verts.min(mlp_chunk_rows);
             let mlp_f16_bytes = u64::from(mlp_alloc_rows) * ((4 * NEDO_WIDTH) as u64) * 2;
+            let scratch_bytes = act_f16_bytes * 3 + mlp_f16_bytes;
             let h_buf = make_buf(device, "nedo_h_f16", act_f16_bytes, wgpu::BufferUsages::STORAGE);
             let tmp_w_buf =
                 make_buf(device, "nedo_tmp_w_f16", act_f16_bytes, wgpu::BufferUsages::STORAGE);
@@ -759,7 +1005,6 @@ impl NedoNetGpu {
             let tmp_mlp_buf =
                 make_buf(device, "nedo_tmp_mlp_f16", mlp_f16_bytes, wgpu::BufferUsages::STORAGE);
             let w_f16 = weights_f16_buf.as_ref().expect("f16 weights");
-            let chunk_people = n_people;
 
             let mk_gemm_bg = |label: &str,
                               u: GemmUniforms,
@@ -800,9 +1045,10 @@ impl NedoNetGpu {
                     n_comp_tpl,
                     total_verts: c_verts,
                     total_comps: c_comps,
-                    _p0: p_start * n_verts_tpl,
-                    _p1: p_start * n_comp_tpl,
-                    _p2: 0,
+                    // `nedo_v2_gemm_f16.wgsl` maps offsets 20/24/28 to `base_vert`/`base_comp`/`_p2`.
+                    person_off: p_start * n_verts_tpl,
+                    vert_off: p_start * n_comp_tpl,
+                    comp_off: 0,
                 };
                 let u_c_buf = make_buf_init(device, "nedo_f16_chunk_u", unif, &[u_c]);
                 let bg_enc0 = make_bg(
@@ -980,12 +1226,14 @@ impl NedoNetGpu {
                 pipe_graph,
                 pipe_dir1,
                 pipe_pool,
+                scratch_bytes,
                 ForwardPlan::F16(chunks),
             )
         } else {
-            let act_bytes = tv * (NEDO_WIDTH as u64) * 4;
-            let mlp_rows = total_verts.min(MLP_CHUNK_ROWS);
+            let act_bytes = u64::from(max_chunk_verts) * (NEDO_WIDTH as u64) * 4;
+            let mlp_rows = max_chunk_verts.min(MLP_CHUNK_ROWS);
             let mlp_bytes = u64::from(mlp_rows) * ((4 * NEDO_WIDTH) as u64) * 4;
+            let scratch_bytes = act_bytes * 3 + mlp_bytes;
             let h_buf = make_buf(device, "nedo_h", act_bytes, wgpu::BufferUsages::STORAGE);
             let tmp_w_buf = make_buf(device, "nedo_tmp_w", act_bytes, wgpu::BufferUsages::STORAGE);
             let tmp_w2_buf = make_buf(device, "nedo_tmp_w2", act_bytes, wgpu::BufferUsages::STORAGE);
@@ -1054,12 +1302,13 @@ impl NedoNetGpu {
                 make_bg(device, label, &bgl_gemm, &[&ub, &weights_buf, src, dst])
             };
             let mk_ln_bg = |label: &str,
+                            rows: u32,
                             w_off: usize,
                             b_off: usize,
                             src: &wgpu::Buffer,
                             dst: &wgpu::Buffer| {
                 let u = GemmUniforms {
-                    rows: total_verts,
+                    rows,
                     in_d: NEDO_WIDTH as u32,
                     out_d: NEDO_WIDTH as u32,
                     w_off: w_off as u32,
@@ -1072,152 +1321,150 @@ impl NedoNetGpu {
                 make_bg(device, label, &bgl_ln, &[&ub, &weights_buf, src, dst])
             };
 
-            let bg_enc0 = make_bg(
-                device,
-                "bg_nedo_enc0",
-                &bgl_enc0,
-                &[
-                    &u_nedo_buf,
-                    &weights_buf,
-                    &vinfo_buf,
-                    &grad_buf,
-                    &last_grad_buf,
-                    &last_upd_buf,
-                    &comp_sr_buf,
-                    &tmp_w_buf,
-                ],
-            );
-            let bg_enc1 = mk_gemm_bg(
-                "bg_nedo_enc1",
-                GemmUniforms {
-                    rows: total_verts,
-                    in_d: NEDO_WIDTH as u32,
-                    out_d: NEDO_WIDTH as u32,
-                    w_off: OFF_ENC1_W as u32,
-                    b_off: OFF_ENC1_B as u32,
-                    act_kind: 0,
-                    src_row_off: 0,
-                    dst_row_off: 0,
-                },
-                &tmp_w_buf,
-                &h_buf,
-            );
-            let bg_ln1 = mk_ln_bg("bg_nedo_ln1", OFF_B_LN1_W, OFF_B_LN1_B, &h_buf, &tmp_w_buf);
-            let bg_graph = make_bg(
-                device,
-                "bg_nedo_graph",
-                &bgl_graph,
-                &[
-                    &u_nedo_buf,
-                    &row_ptr_buf,
-                    &neighbors_buf,
-                    &tmp_w_buf,
-                    &tmp_w2_buf,
-                ],
-            );
-            let bg_proj = mk_gemm_bg(
-                "bg_nedo_proj",
-                GemmUniforms {
-                    rows: total_verts,
-                    in_d: NEDO_WIDTH as u32,
-                    out_d: NEDO_WIDTH as u32,
-                    w_off: OFF_B_PROJ_W as u32,
-                    b_off: OFF_B_PROJ_B as u32,
-                    act_kind: 1,
-                    src_row_off: 0,
-                    dst_row_off: 0,
-                },
-                &tmp_w2_buf,
-                &h_buf,
-            );
-            let bg_ln2 = mk_ln_bg("bg_nedo_ln2", OFF_B_LN2_W, OFF_B_LN2_B, &h_buf, &tmp_w_buf);
-            let mut mlp_chunks = Vec::new();
-            let mut row_start = 0u32;
-            while row_start < total_verts {
-                let chunk_rows = (total_verts - row_start).min(MLP_CHUNK_ROWS);
-                let bg_mlp0 = mk_gemm_bg(
-                    "bg_nedo_mlp0",
+            let mk_body = |tag: &str,
+                           body_people: u32,
+                           body_verts: u32,
+                           body_comps: u32|
+             -> ChunkBodyBindGroups {
+                let body_nedo_u = NedoUniforms {
+                    n_people: body_people,
+                    n_verts_tpl,
+                    n_comp_tpl,
+                    total_verts: body_verts,
+                    total_comps: body_comps,
+                    person_off: 0,
+                    vert_off: 0,
+                    comp_off: 0,
+                };
+                let u_body_nedo = make_buf_init(
+                    device,
+                    &format!("nedo_u_body_{tag}"),
+                    unif,
+                    &[body_nedo_u],
+                );
+                let bg_enc1 = mk_gemm_bg(
+                    &format!("bg_nedo_enc1_{tag}"),
                     GemmUniforms {
-                        rows: chunk_rows,
+                        rows: body_verts,
                         in_d: NEDO_WIDTH as u32,
-                        out_d: (4 * NEDO_WIDTH) as u32,
-                        w_off: OFF_B_MLP0_W as u32,
-                        b_off: OFF_B_MLP0_B as u32,
-                        act_kind: 3,
-                        src_row_off: row_start,
+                        out_d: NEDO_WIDTH as u32,
+                        w_off: OFF_ENC1_W as u32,
+                        b_off: OFF_ENC1_B as u32,
+                        act_kind: 0,
+                        src_row_off: 0,
                         dst_row_off: 0,
                     },
                     &tmp_w_buf,
-                    &tmp_mlp_buf,
-                );
-                let bg_mlp1 = mk_gemm_bg(
-                    "bg_nedo_mlp1",
-                    GemmUniforms {
-                        rows: chunk_rows,
-                        in_d: (4 * NEDO_WIDTH) as u32,
-                        out_d: NEDO_WIDTH as u32,
-                        w_off: OFF_B_MLP1_W as u32,
-                        b_off: OFF_B_MLP1_B as u32,
-                        act_kind: 1,
-                        src_row_off: 0,
-                        dst_row_off: row_start,
-                    },
-                    &tmp_mlp_buf,
                     &h_buf,
                 );
-                mlp_chunks.push(MlpChunk {
-                    rows: chunk_rows,
-                    bg_mlp0,
-                    bg_mlp1,
-                });
-                row_start += chunk_rows;
-            }
-            let bg_out_ln =
-                mk_ln_bg("bg_nedo_out_ln", OFF_OUT_LN_W, OFF_OUT_LN_B, &h_buf, &tmp_w_buf);
-            let bg_dir0 = mk_gemm_bg(
-                "bg_nedo_dir0",
-                GemmUniforms {
-                    rows: total_verts,
-                    in_d: NEDO_WIDTH as u32,
-                    out_d: NEDO_WIDTH as u32,
-                    w_off: OFF_DIR0_W as u32,
-                    b_off: OFF_DIR0_B as u32,
-                    act_kind: 2,
-                    src_row_off: 0,
-                    dst_row_off: 0,
-                },
-                &tmp_w_buf,
-                &tmp_w2_buf,
-            );
-            let bg_dir1 = make_bg(
-                device,
-                "bg_nedo_dir1",
-                &bgl_dir1,
-                &[&u_nedo_buf, &weights_buf, &tmp_w2_buf, &dir_buf],
-            );
-            let bg_pool = make_bg(
-                device,
-                "bg_nedo_pool",
-                &bgl_pool,
-                &[
-                    &u_nedo_buf,
-                    &weights_buf,
-                    &cptr_buf,
-                    &cverts_buf,
+                let bg_ln1 = mk_ln_bg(
+                    &format!("bg_nedo_ln1_{tag}"),
+                    body_verts,
+                    OFF_B_LN1_W,
+                    OFF_B_LN1_B,
+                    &h_buf,
                     &tmp_w_buf,
-                    &comp_sr_buf,
-                    &alpha_buf,
-                ],
-            );
-            (
-                pipe_enc0,
-                pipe_gemm,
-                pipe_ln,
-                pipe_graph,
-                pipe_dir1,
-                pipe_pool,
-                ForwardPlan::F32(Box::new(F32ForwardBgs {
-                    bg_enc0,
+                );
+                let bg_graph = make_bg(
+                    device,
+                    &format!("bg_nedo_graph_{tag}"),
+                    &bgl_graph,
+                    &[
+                        &u_body_nedo,
+                        &row_ptr_buf,
+                        &neighbors_buf,
+                        &tmp_w_buf,
+                        &tmp_w2_buf,
+                    ],
+                );
+                let bg_proj = mk_gemm_bg(
+                    &format!("bg_nedo_proj_{tag}"),
+                    GemmUniforms {
+                        rows: body_verts,
+                        in_d: NEDO_WIDTH as u32,
+                        out_d: NEDO_WIDTH as u32,
+                        w_off: OFF_B_PROJ_W as u32,
+                        b_off: OFF_B_PROJ_B as u32,
+                        act_kind: 1,
+                        src_row_off: 0,
+                        dst_row_off: 0,
+                    },
+                    &tmp_w2_buf,
+                    &h_buf,
+                );
+                let bg_ln2 = mk_ln_bg(
+                    &format!("bg_nedo_ln2_{tag}"),
+                    body_verts,
+                    OFF_B_LN2_W,
+                    OFF_B_LN2_B,
+                    &h_buf,
+                    &tmp_w_buf,
+                );
+                let mut mlp_chunks = Vec::new();
+                let mut row_start = 0u32;
+                while row_start < body_verts {
+                    let rows = (body_verts - row_start).min(MLP_CHUNK_ROWS);
+                    let bg_mlp0 = mk_gemm_bg(
+                        &format!("bg_nedo_mlp0_{tag}"),
+                        GemmUniforms {
+                            rows,
+                            in_d: NEDO_WIDTH as u32,
+                            out_d: (4 * NEDO_WIDTH) as u32,
+                            w_off: OFF_B_MLP0_W as u32,
+                            b_off: OFF_B_MLP0_B as u32,
+                            act_kind: 3,
+                            src_row_off: row_start,
+                            dst_row_off: 0,
+                        },
+                        &tmp_w_buf,
+                        &tmp_mlp_buf,
+                    );
+                    let bg_mlp1 = mk_gemm_bg(
+                        &format!("bg_nedo_mlp1_{tag}"),
+                        GemmUniforms {
+                            rows,
+                            in_d: (4 * NEDO_WIDTH) as u32,
+                            out_d: NEDO_WIDTH as u32,
+                            w_off: OFF_B_MLP1_W as u32,
+                            b_off: OFF_B_MLP1_B as u32,
+                            act_kind: 1,
+                            src_row_off: 0,
+                            dst_row_off: row_start,
+                        },
+                        &tmp_mlp_buf,
+                        &h_buf,
+                    );
+                    mlp_chunks.push(MlpChunk {
+                        rows,
+                        bg_mlp0,
+                        bg_mlp1,
+                    });
+                    row_start += rows;
+                }
+                let bg_out_ln = mk_ln_bg(
+                    &format!("bg_nedo_out_ln_{tag}"),
+                    body_verts,
+                    OFF_OUT_LN_W,
+                    OFF_OUT_LN_B,
+                    &h_buf,
+                    &tmp_w_buf,
+                );
+                let bg_dir0 = mk_gemm_bg(
+                    &format!("bg_nedo_dir0_{tag}"),
+                    GemmUniforms {
+                        rows: body_verts,
+                        in_d: NEDO_WIDTH as u32,
+                        out_d: NEDO_WIDTH as u32,
+                        w_off: OFF_DIR0_W as u32,
+                        b_off: OFF_DIR0_B as u32,
+                        act_kind: 2,
+                        src_row_off: 0,
+                        dst_row_off: 0,
+                    },
+                    &tmp_w_buf,
+                    &tmp_w2_buf,
+                );
+                ChunkBodyBindGroups {
                     bg_enc1,
                     bg_ln1,
                     bg_graph,
@@ -1226,9 +1473,102 @@ impl NedoNetGpu {
                     mlp_chunks,
                     bg_out_ln,
                     bg_dir0,
+                }
+            };
+
+            let body_full = Box::new(mk_body("full", chunk_people, max_chunk_verts, max_chunk_comps));
+            let tail_people = n_people % chunk_people;
+            let body_tail = if tail_people != 0 {
+                Some(Box::new(mk_body(
+                    "tail",
+                    tail_people,
+                    tail_people * n_verts_tpl,
+                    tail_people * n_comp_tpl,
+                )))
+            } else {
+                None
+            };
+
+            let mut person_chunks = Vec::with_capacity(n_people.div_ceil(chunk_people) as usize);
+            let mut person_off = 0u32;
+            while person_off < n_people {
+                let chunk_p = (n_people - person_off).min(chunk_people);
+                let chunk_v = chunk_p * n_verts_tpl;
+                let chunk_c = chunk_p * n_comp_tpl;
+                let chunk_u = NedoUniforms {
+                    n_people: chunk_p,
+                    n_verts_tpl,
+                    n_comp_tpl,
+                    total_verts: chunk_v,
+                    total_comps: chunk_c,
+                    person_off,
+                    vert_off: person_off * n_verts_tpl,
+                    comp_off: person_off * n_comp_tpl,
+                };
+                let u_chunk_buf = make_buf_init(
+                    device,
+                    &format!("nedo_u_chunk_{person_off}"),
+                    unif,
+                    &[chunk_u],
+                );
+                let bg_enc0 = make_bg(
+                    device,
+                    &format!("bg_nedo_enc0_{person_off}"),
+                    &bgl_enc0,
+                    &[
+                        &u_chunk_buf,
+                        &weights_buf,
+                        &vinfo_buf,
+                        &grad_buf,
+                        &last_grad_buf,
+                        &last_upd_buf,
+                        &comp_sr_buf,
+                        &tmp_w_buf,
+                    ],
+                );
+                let bg_dir1 = make_bg(
+                    device,
+                    &format!("bg_nedo_dir1_{person_off}"),
+                    &bgl_dir1,
+                    &[&u_chunk_buf, &weights_buf, &tmp_w2_buf, &dir_buf],
+                );
+                let bg_pool = make_bg(
+                    device,
+                    &format!("bg_nedo_pool_{person_off}"),
+                    &bgl_pool,
+                    &[
+                        &u_chunk_buf,
+                        &weights_buf,
+                        &cptr_buf,
+                        &cverts_buf,
+                        &tmp_w_buf,
+                        &comp_sr_buf,
+                        &alpha_buf,
+                    ],
+                );
+                person_chunks.push(PersonChunk {
+                    verts: chunk_v,
+                    comps: chunk_c,
+                    is_tail: chunk_p != chunk_people,
+                    bg_enc0,
                     bg_dir1,
                     bg_pool,
-                })),
+                });
+                person_off += chunk_p;
+            }
+            (
+                pipe_enc0,
+                pipe_gemm,
+                pipe_ln,
+                pipe_graph,
+                pipe_dir1,
+                pipe_pool,
+                scratch_bytes,
+                ForwardPlan::F32 {
+                    body_full,
+                    body_tail,
+                    person_chunks,
+                },
             )
         };
 
@@ -1241,6 +1581,8 @@ impl NedoNetGpu {
             n_comp_tpl,
             total_verts,
             total_comps,
+            chunk_people,
+            scratch_bytes,
             f16_active,
             adapter_name: String::new(),
             module,
@@ -1325,6 +1667,18 @@ impl NedoNetGpu {
         self.total_verts
     }
 
+    /// Number of people processed together per SLC-resident chunk.
+    #[must_use]
+    pub fn chunk_people(&self) -> u32 {
+        self.chunk_people
+    }
+
+    /// Total GPU activation scratch bytes (`h_buf + tmp_w_buf + tmp_w2_buf + tmp_mlp_buf`).
+    #[must_use]
+    pub fn scratch_bytes(&self) -> u64 {
+        self.scratch_bytes
+    }
+
     #[must_use]
     pub fn grad_buffer(&self) -> &wgpu::Buffer {
         &self.grad_buf
@@ -1397,10 +1751,10 @@ impl NedoNetGpu {
         pass.set_bind_group(0, &self.bg_rms, &[]);
         pass.dispatch_workgroups(self.total_comps, 1, 1);
 
+        const WG_N96: u32 = (NEDO_WIDTH as u32).div_ceil(64); // 2
+        const WG_N384: u32 = ((4 * NEDO_WIDTH) as u32).div_ceil(64); // 6
         match &self.plan {
             ForwardPlan::F16(chunks) => {
-                const WG_N96: u32 = (NEDO_WIDTH as u32).div_ceil(64); // 2
-                const WG_N384: u32 = ((4 * NEDO_WIDTH) as u32).div_ceil(64); // 6
                 for c in chunks {
                     let wg_v32 = c.verts.div_ceil(32);
                     let wg_v64 = c.verts.div_ceil(64);
@@ -1455,60 +1809,69 @@ impl NedoNetGpu {
                     pass.dispatch_workgroups(c.comps, 1, 1);
                 }
             }
-            ForwardPlan::F32(bgs) => {
-                let wg_v32 = self.total_verts.div_ceil(32);
-                let wg_v64 = self.total_verts.div_ceil(64);
-                const WG_N96: u32 = (NEDO_WIDTH as u32).div_ceil(64);
-                const WG_N384: u32 = ((4 * NEDO_WIDTH) as u32).div_ceil(64);
+            ForwardPlan::F32 {
+                body_full,
+                body_tail,
+                person_chunks,
+            } => {
+                for chunk in person_chunks {
+                    let body = if chunk.is_tail {
+                        body_tail.as_deref().unwrap_or(body_full.as_ref())
+                    } else {
+                        body_full.as_ref()
+                    };
+                    let wg_v32 = chunk.verts.div_ceil(32);
+                    let wg_v64 = chunk.verts.div_ceil(64);
 
-                pass.set_pipeline(&self.pipe_enc0);
-                pass.set_bind_group(0, &bgs.bg_enc0, &[]);
-                pass.dispatch_workgroups(wg_v32, 1, 1);
+                    pass.set_pipeline(&self.pipe_enc0);
+                    pass.set_bind_group(0, &chunk.bg_enc0, &[]);
+                    pass.dispatch_workgroups(wg_v32, 1, 1);
 
-                pass.set_pipeline(&self.pipe_gemm);
-                pass.set_bind_group(0, &bgs.bg_enc1, &[]);
-                pass.dispatch_workgroups(WG_N96, wg_v64, 1);
+                    pass.set_pipeline(&self.pipe_gemm);
+                    pass.set_bind_group(0, &body.bg_enc1, &[]);
+                    pass.dispatch_workgroups(WG_N96, wg_v64, 1);
 
-                pass.set_pipeline(&self.pipe_ln);
-                pass.set_bind_group(0, &bgs.bg_ln1, &[]);
-                pass.dispatch_workgroups(wg_v32, 1, 1);
+                    pass.set_pipeline(&self.pipe_ln);
+                    pass.set_bind_group(0, &body.bg_ln1, &[]);
+                    pass.dispatch_workgroups(wg_v32, 1, 1);
 
-                pass.set_pipeline(&self.pipe_graph);
-                pass.set_bind_group(0, &bgs.bg_graph, &[]);
-                pass.dispatch_workgroups(wg_v32, 1, 1);
+                    pass.set_pipeline(&self.pipe_graph);
+                    pass.set_bind_group(0, &body.bg_graph, &[]);
+                    pass.dispatch_workgroups(wg_v32, 1, 1);
 
-                pass.set_pipeline(&self.pipe_gemm);
-                pass.set_bind_group(0, &bgs.bg_proj, &[]);
-                pass.dispatch_workgroups(WG_N96, wg_v64, 1);
+                    pass.set_pipeline(&self.pipe_gemm);
+                    pass.set_bind_group(0, &body.bg_proj, &[]);
+                    pass.dispatch_workgroups(WG_N96, wg_v64, 1);
 
-                pass.set_pipeline(&self.pipe_ln);
-                pass.set_bind_group(0, &bgs.bg_ln2, &[]);
-                pass.dispatch_workgroups(wg_v32, 1, 1);
+                    pass.set_pipeline(&self.pipe_ln);
+                    pass.set_bind_group(0, &body.bg_ln2, &[]);
+                    pass.dispatch_workgroups(wg_v32, 1, 1);
 
-                pass.set_pipeline(&self.pipe_gemm);
-                for chunk in &bgs.mlp_chunks {
-                    let wg_cm = chunk.rows.div_ceil(64);
-                    pass.set_bind_group(0, &chunk.bg_mlp0, &[]);
-                    pass.dispatch_workgroups(WG_N384, wg_cm, 1);
-                    pass.set_bind_group(0, &chunk.bg_mlp1, &[]);
-                    pass.dispatch_workgroups(WG_N96, wg_cm, 1);
+                    pass.set_pipeline(&self.pipe_gemm);
+                    for mlp in &body.mlp_chunks {
+                        let wg_cm = mlp.rows.div_ceil(64);
+                        pass.set_bind_group(0, &mlp.bg_mlp0, &[]);
+                        pass.dispatch_workgroups(WG_N384, wg_cm, 1);
+                        pass.set_bind_group(0, &mlp.bg_mlp1, &[]);
+                        pass.dispatch_workgroups(WG_N96, wg_cm, 1);
+                    }
+
+                    pass.set_pipeline(&self.pipe_ln);
+                    pass.set_bind_group(0, &body.bg_out_ln, &[]);
+                    pass.dispatch_workgroups(wg_v32, 1, 1);
+
+                    pass.set_pipeline(&self.pipe_gemm);
+                    pass.set_bind_group(0, &body.bg_dir0, &[]);
+                    pass.dispatch_workgroups(WG_N96, wg_v64, 1);
+
+                    pass.set_pipeline(&self.pipe_dir1);
+                    pass.set_bind_group(0, &chunk.bg_dir1, &[]);
+                    pass.dispatch_workgroups(wg_v32, 1, 1);
+
+                    pass.set_pipeline(&self.pipe_pool);
+                    pass.set_bind_group(0, &chunk.bg_pool, &[]);
+                    pass.dispatch_workgroups(chunk.comps, 1, 1);
                 }
-
-                pass.set_pipeline(&self.pipe_ln);
-                pass.set_bind_group(0, &bgs.bg_out_ln, &[]);
-                pass.dispatch_workgroups(wg_v32, 1, 1);
-
-                pass.set_pipeline(&self.pipe_gemm);
-                pass.set_bind_group(0, &bgs.bg_dir0, &[]);
-                pass.dispatch_workgroups(WG_N96, wg_v64, 1);
-
-                pass.set_pipeline(&self.pipe_dir1);
-                pass.set_bind_group(0, &bgs.bg_dir1, &[]);
-                pass.dispatch_workgroups(wg_v32, 1, 1);
-
-                pass.set_pipeline(&self.pipe_pool);
-                pass.set_bind_group(0, &bgs.bg_pool, &[]);
-                pass.dispatch_workgroups(self.total_comps, 1, 1);
             }
         }
 
@@ -1913,6 +2276,9 @@ pub struct NedoClothBatchGpu {
     caps_buf: wgpu::Buffer,
     caps_capacity: usize,
     caps_stage: Vec<GpuCapsule>,
+    gpu_cap_poser: Option<GpuCapsulePoser>,
+    last_n_caps: u32,
+    use_gpu_capsules_this_step: bool,
 
     rb_vec4_buf: wgpu::Buffer,
     vec4_stage: Vec<[f32; 4]>,
@@ -2443,6 +2809,9 @@ impl NedoClothBatchGpu {
             caps_buf,
             caps_capacity,
             caps_stage,
+            gpu_cap_poser: None,
+            last_n_caps: 0,
+            use_gpu_capsules_this_step: false,
             rb_vec4_buf,
             vec4_stage: vec![[0.0; 4]; total_verts as usize],
             ts_query_set,
@@ -2502,6 +2871,109 @@ impl NedoClothBatchGpu {
     #[must_use]
     pub fn weights_bytes(&self) -> u64 {
         self.net.weights_bytes()
+    }
+
+    /// Number of people processed together per SLC-resident `NedoNetGpu` chunk.
+    #[must_use]
+    pub fn net_chunk_people(&self) -> u32 {
+        self.net.chunk_people()
+    }
+
+    /// Total GPU activation scratch bytes inside the embedded [`NedoNetGpu`].
+    #[must_use]
+    pub fn net_scratch_bytes(&self) -> u64 {
+        self.net.scratch_bytes()
+    }
+
+    /// Capsule count configured for the most recent prepare or GPU capsule attach.
+    #[must_use]
+    pub fn last_n_caps(&self) -> u32 {
+        self.last_n_caps
+    }
+
+    /// Attaches a zero-upload [`GpuCapsulePoser`] bound to shared per-person bone affines
+    /// (`bones_buf`) and optional placement controls (`pctrl_buf`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach_gpu_capsule_poser(
+        &mut self,
+        device: &wgpu::Device,
+        per_person_rest_caps: &[&[Capsule]],
+        n_bones: u32,
+        person_offset: u32,
+        use_pctrl: bool,
+        bones_buf: &wgpu::Buffer,
+        pctrl_buf: &wgpu::Buffer,
+    ) {
+        assert_eq!(
+            per_person_rest_caps.len(),
+            self.n_people as usize,
+            "per_person_rest_caps length ({}) must equal n_people ({})",
+            per_person_rest_caps.len(),
+            self.n_people
+        );
+        let (rest_caps, n_caps) = pack_rest_capsules(per_person_rest_caps, n_bones);
+        let total_caps = (self.n_people as usize) * (n_caps as usize);
+        if total_caps > self.caps_capacity {
+            self.caps_capacity = total_caps;
+            self.caps_stage.resize(total_caps, GpuCapsule::default());
+            self.caps_buf = make_buf(
+                device,
+                "cloth_caps",
+                (total_caps * size_of::<GpuCapsule>()) as u64,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            );
+            self.bg_collide = make_bg(
+                device,
+                "bg_cloth_collide",
+                &self.bgl_collide,
+                &[
+                    &self.uniform_buf,
+                    &self.vphys_buf,
+                    self.net.moves_buffer(),
+                    &self.caps_buf,
+                    &self.x_cur_buf,
+                ],
+            );
+            self.bg_project = make_bg(
+                device,
+                "bg_cloth_project",
+                &self.bgl_project,
+                &[
+                    &self.uniform_buf,
+                    &self.vphys_buf,
+                    &self.caps_buf,
+                    &self.x_cur_buf,
+                ],
+            );
+        }
+        let poser = GpuCapsulePoser::new(
+            device,
+            &rest_caps,
+            self.n_people,
+            n_caps,
+            n_bones,
+            person_offset,
+            use_pctrl,
+            bones_buf,
+            pctrl_buf,
+            &self.caps_buf,
+        );
+        self.gpu_cap_poser = Some(poser);
+        self.last_n_caps = n_caps;
+    }
+
+    /// Returns `true` if a zero-upload GPU capsule poser has been attached via
+    /// [`Self::attach_gpu_capsule_poser`].
+    #[must_use]
+    pub fn gpu_capsules_attached(&self) -> bool {
+        self.gpu_cap_poser.is_some()
+    }
+
+    /// Bytes uploaded to GPU per frame when stepping via [`Self::prepare_step_gpu_capsules`]
+    /// (`size_of::<ClothSimUniforms>() == 80 B`, zero capsule upload).
+    #[must_use]
+    pub fn upload_bytes_per_frame_gpu_capsules(&self) -> u64 {
+        size_of::<ClothSimUniforms>() as u64
     }
 
     /// Returns `true` if the opt-in `SHADER_F16` GEMM pipeline is active.
@@ -2589,6 +3061,8 @@ impl NedoClothBatchGpu {
                 (total_caps * size_of::<GpuCapsule>()) as u64,
                 wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             );
+            // Existing GPU capsule poser bound the replaced caps_buf; invalidate so callers re-attach.
+            self.gpu_cap_poser = None;
             self.bg_collide = make_bg(
                 device,
                 "bg_cloth_collide",
@@ -2706,6 +3180,29 @@ impl NedoClothBatchGpu {
         reset_log_scale: bool,
     ) {
         let n_caps = self.upload_capsules(device, queue, capsules_per_person);
+        self.last_n_caps = n_caps;
+        self.use_gpu_capsules_this_step = false;
+        self.write_sim_uniforms(queue, dt, n_caps, reset_log_scale);
+    }
+
+    /// Updates ONLY `ClothSimUniforms` (`80 B`, zero capsule upload) and arms the attached
+    /// [`GpuCapsulePoser`] to pose anatomy capsules on GPU at the start of [`Self::encode_step`].
+    pub fn prepare_step_gpu_capsules(
+        &mut self,
+        queue: &wgpu::Queue,
+        dt: f32,
+        reset_log_scale: bool,
+    ) {
+        assert!(
+            self.gpu_capsules_attached(),
+            "prepare_step_gpu_capsules requires attach_gpu_capsule_poser first"
+        );
+        let n_caps = self
+            .gpu_cap_poser
+            .as_ref()
+            .map_or(self.last_n_caps, GpuCapsulePoser::n_caps);
+        self.last_n_caps = n_caps;
+        self.use_gpu_capsules_this_step = true;
         self.write_sim_uniforms(queue, dt, n_caps, reset_log_scale);
     }
 
@@ -2749,6 +3246,12 @@ impl NedoClothBatchGpu {
             label: Some("nedo_cloth_step"),
             timestamp_writes: ts_writes,
         });
+
+        if self.use_gpu_capsules_this_step
+            && let Some(poser) = &self.gpu_cap_poser
+        {
+            poser.encode_into_pass(&mut pass);
+        }
 
         pass.set_pipeline(&self.pipe_prep_verts);
         pass.set_bind_group(0, &self.bg_prep_verts, &[]);

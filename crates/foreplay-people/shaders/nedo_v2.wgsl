@@ -38,9 +38,9 @@ struct NedoUniforms {
     n_comp_tpl: u32,
     total_verts: u32,
     total_comps: u32,
-    _p0: u32,
-    _p1: u32,
-    _p2: u32,
+    person_off: u32,
+    vert_off: u32,
+    comp_off: u32,
 } // 32 bytes
 
 struct GemmUniforms {
@@ -323,13 +323,14 @@ fn nedo_encode0(
     let vi = e0_vinfo[lv];
     let lc = vi & 0x7FFFFFFFu;
     let is_pin = (vi >> 31u) != 0u;
-    let sr = e0_comp_sr[p * u_e0.n_comp_tpl + lc];
+    let sr = e0_comp_sr[u_e0.comp_off + p * u_e0.n_comp_tpl + lc];
     let rms_v = vec3<f32>(sr.w);
     let us = max(exp(clamp(sr.xyz, vec3<f32>(-87.0), vec3<f32>(87.0))), vec3<f32>(F32_TINY));
 
-    let rg = select(e0_grad[gv].xyz, vec3<f32>(0.0), is_pin);
-    let lg = select(e0_last_g[gv].xyz, vec3<f32>(0.0), is_pin);
-    let lu = select(e0_last_u[gv].xyz, vec3<f32>(0.0), is_pin);
+    let gv_g = u_e0.vert_off + gv;
+    let rg = select(e0_grad[gv_g].xyz, vec3<f32>(0.0), is_pin);
+    let lg = select(e0_last_g[gv_g].xyz, vec3<f32>(0.0), is_pin);
+    let lu = select(e0_last_u[gv_g].xyz, vec3<f32>(0.0), is_pin);
 
     let f012 = soft_clip_v3(rg / rms_v);
     let f345 = soft_clip_v3(lg / rms_v);
@@ -722,7 +723,7 @@ fn nedo_dir1_tanh(
         let r45 = sh_d1_red[row_base + 4u].xyz + sh_d1_red[row_base + 5u].xyz;
         let r67 = sh_d1_red[row_base + 6u].xyz + sh_d1_red[row_base + 7u].xyz;
         let sum3 = ((r01 + r23) + (r45 + r67)) + sh_d1_b.xyz;
-        d1_dst[gv] = vec4<f32>(safe_tanh_v3(sum3), 0.0);
+        d1_dst[u_d1.vert_off + gv] = vec4<f32>(safe_tanh_v3(sum3), 0.0);
     }
 }
 
@@ -783,15 +784,16 @@ fn nedo_pool_scale(
     workgroupBarrier();
 
     if (valid && c == 0u) {
-        let cur = ps_comp_sr[gcid];
+        let gcid_g = u_ps.comp_off + gcid;
+        let cur = ps_comp_sr[gcid_g];
         let ctrl = 2.0 * vec3<f32>(
             safe_tanh(sh_ps_raw[0] * 0.5),
             safe_tanh(sh_ps_raw[1] * 0.5),
             safe_tanh(sh_ps_raw[2] * 0.5),
         ) - vec3<f32>(1.0);
         let ls = clamp(cur.xyz + ctrl, vec3<f32>(MIN_LOG_SCALE), vec3<f32>(10.0));
-        ps_comp_sr[gcid] = vec4<f32>(ls, cur.w);
-        ps_alpha[gcid] = exp(clamp((ls.x + ls.y + ls.z) * (1.0 / 3.0), -87.0, 87.0));
+        ps_comp_sr[gcid_g] = vec4<f32>(ls, cur.w);
+        ps_alpha[gcid_g] = exp(clamp((ls.x + ls.y + ls.z) * (1.0 / 3.0), -87.0, 87.0));
     }
 }
 

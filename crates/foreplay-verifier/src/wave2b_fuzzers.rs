@@ -9,7 +9,7 @@
 
 use crate::VerificationReceipt;
 use foreplay_export::{
-    ExportConfig, ExportError, ExportTarget, FpckArchive, FpckError, ProjectExporter,
+    ExportConfig, ExportError, ExportTarget, FpckArchive, FpckError, ProjectExporter, RunnerSource,
 };
 use foreplay_gdscript::{GdVm, VmError};
 use foreplay_ir::{IrNode, IrScene, IrValue, NodeId, SignalConnection};
@@ -698,7 +698,8 @@ pub fn verify_project_exporter_bundle_invariants_suite() -> VerificationReceipt 
         "scenes/main.fscn",
         b"[fscn_scene]\nname=\"MainLevel\"\n".to_vec(),
     )
-    .with_file("scripts/skater.ts", b"export class Skater {}\n".to_vec());
+    .with_file("scripts/skater.ts", b"export class Skater {}\n".to_vec())
+    .with_runner_source(RunnerSource::AllowTestStub);
 
     let all_targets = ExportTarget::all();
 
@@ -834,6 +835,27 @@ pub fn verify_project_exporter_bundle_invariants_suite() -> VerificationReceipt 
         Err(ExportError::InvalidConfig(_))
     ) {
         invariants_held = false;
+    }
+
+    // Default RunnerSource::None must reject all native targets with MissingRunnerBinary
+    let missing_runner_cfg = ExportConfig::new(
+        "ForeplaySkater",
+        "com.foreplay.skater",
+        "res://scenes/main.fscn",
+    );
+    for native_target in [
+        ExportTarget::LinuxSteamDeckX64,
+        ExportTarget::WindowsX64,
+        ExportTarget::MacOsAppBundle,
+        ExportTarget::SexOsPackage,
+    ] {
+        cases_executed += 1;
+        if !matches!(
+            ProjectExporter::export_project(&missing_runner_cfg, native_target),
+            Err(ExportError::MissingRunnerBinary { target, .. }) if target == native_target
+        ) {
+            invariants_held = false;
+        }
     }
 
     VerificationReceipt {

@@ -29,7 +29,7 @@ use crate::jiggle_modal_gpu::{
     create_headless_device, make_buf, make_buf_init, make_pipe, sbe, ube,
 };
 use crate::muscles_gpu::{PERSON_READ_CTRL_BYTES, PERSON_READ_CTRL_VEC4S};
-use crate::nedo_gpu::{NedoClothBatchGpu, NedoGemmPrecision};
+use crate::nedo_gpu::{GpuCapsulePoser, NedoClothBatchGpu, NedoGemmPrecision, pack_rest_capsules};
 use crate::person::Person;
 use bevy_math::{Mat3, Vec3};
 use bytemuck::{Pod, Zeroable};
@@ -46,6 +46,9 @@ const DEFAULT_BODY_MARGIN: f32 = 0.0015;
 
 /// Default anatomy capsule count per person (used to pre-size `wrap_caps_buf`).
 const DEFAULT_CAPSULES_PER_PERSON: usize = 17;
+
+/// Size of `nedo_gpu::ClothSimUniforms` (`80 B`, uploaded per frame by the hero tier).
+const HERO_SIM_UNIFORM_BYTES: u64 = 80;
 
 /// Exact `u32` stride of `muscles_gpu::PersonReadCtrl`, derived from `PERSON_READ_CTRL_BYTES`.
 /// `place_c0`, `place_c1`, `place_c2` sit at byte offsets `0`, `16`, `32`
@@ -336,7 +339,10 @@ pub struct CrowdClothLodBatchGpu {
     n_bones: u32,
     body_margin: f32,
     use_pctrl: bool,
+    last_hero_caps_per_person: u32,
     last_wrap_caps_per_person: u32,
+    wrap_cap_poser: Option<GpuCapsulePoser>,
+    use_gpu_capsules_this_step: bool,
     adapter_name: String,
 
     wrap_uniform_buf: wgpu::Buffer,
@@ -599,7 +605,10 @@ impl CrowdClothLodBatchGpu {
             n_bones,
             body_margin: DEFAULT_BODY_MARGIN,
             use_pctrl: false,
+            last_hero_caps_per_person: DEFAULT_CAPSULES_PER_PERSON as u32,
             last_wrap_caps_per_person: DEFAULT_CAPSULES_PER_PERSON as u32,
+            wrap_cap_poser: None,
+            use_gpu_capsules_this_step: false,
             adapter_name: String::new(),
             wrap_uniform_buf,
             tpl_verts_buf,
@@ -675,8 +684,92 @@ impl CrowdClothLodBatchGpu {
         );
         self.attached_bones_buf = Some(bone_affines_buf.clone());
         self.attached_pctrl_buf = Some(pctrl_buf.clone());
+        if !self.use_pctrl {
+            // Invalidate any pose-space wrap capsule poser built before world placement was attached.
+            self.wrap_cap_poser = None;
+            self.use_gpu_capsules_this_step = false;
+        }
         self.use_pctrl = true;
         self.rebuild_wrap_bind_group(device);
+    }
+
+    /// Attaches zero-upload GPU capsule posing ([`GpuCapsulePoser`]) to both hero
+    /// (`0..n_hero`, pose-space) and wrap (`n_hero..n_total`, world-space when
+    /// [`Self::attach_gpu_affine_buffers`] was called first) tiers, reading bone
+    /// affines and placement directly from `bones_buf` and `pctrl_buf`.
+    ///
+    /// Call [`Self::attach_gpu_affine_buffers`] before this method when world-space
+    /// wrap placement is desired so the wrap capsule poser uses `use_pctrl = true`.
+    ///
+    /// # Panics
+    /// Panics if `per_person_rest_caps.len() != self.n_total`, if per-person capsule
+    /// counts are non-uniform within a tier, or if `bones_buf`/`pctrl_buf` are too small.
+    pub fn attach_gpu_capsule_poser(
+        &mut self,
+        device: &wgpu::Device,
+        per_person_rest_caps: &[&[Capsule]],
+        n_bones: u32,
+        bones_buf: &wgpu::Buffer,
+        pctrl_buf: &wgpu::Buffer,
+    ) {
+        assert_eq!(
+            per_person_rest_caps.len(),
+            self.n_total as usize,
+            "per_person_rest_caps len ({}) != n_total ({})",
+            per_person_rest_caps.len(),
+            self.n_total
+        );
+        if let Some(hero) = &mut self.hero {
+            hero.attach_gpu_capsule_poser(
+                device,
+                &per_person_rest_caps[..self.n_hero as usize],
+                n_bones,
+                0,
+                false,
+                bones_buf,
+                pctrl_buf,
+            );
+        }
+        if self.n_wrap > 0 {
+            let (rest_caps, n_caps) =
+                pack_rest_capsules(&per_person_rest_caps[self.n_hero as usize..], n_bones);
+            let total_caps = self.n_wrap as usize * n_caps as usize;
+            if total_caps > self.wrap_caps_capacity {
+                self.wrap_caps_capacity = total_caps;
+                self.wrap_caps_stage.resize(total_caps, GpuCapsule::default());
+                self.wrap_caps_buf = make_buf(
+                    device,
+                    "cloth_lod_wrap_caps",
+                    (total_caps * size_of::<GpuCapsule>()) as u64,
+                    wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                );
+                self.rebuild_wrap_bind_group(device);
+            }
+            self.wrap_cap_poser = Some(GpuCapsulePoser::new(
+                device,
+                &rest_caps,
+                self.n_wrap,
+                n_caps,
+                n_bones,
+                self.n_hero,
+                self.use_pctrl,
+                bones_buf,
+                pctrl_buf,
+                &self.wrap_caps_buf,
+            ));
+            self.last_wrap_caps_per_person = n_caps;
+        }
+    }
+
+    /// Returns `true` when GPU capsule posers are attached for all active tiers.
+    #[must_use]
+    pub fn gpu_capsules_attached(&self) -> bool {
+        let hero_ok = self
+            .hero
+            .as_ref()
+            .is_none_or(NedoClothBatchGpu::gpu_capsules_attached);
+        let wrap_ok = self.n_wrap == 0 || self.wrap_cap_poser.is_some();
+        hero_ok && wrap_ok
     }
 
     /// Standalone bone upload helper when NOT attached to [`crate::MovingMusclesBatchGpu`]
@@ -773,6 +866,7 @@ impl CrowdClothLodBatchGpu {
                 (total_caps * size_of::<GpuCapsule>()) as u64,
                 wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             );
+            self.wrap_cap_poser = None;
             self.rebuild_wrap_bind_group(device);
         }
         for (wi, caps) in wrap_caps.iter().enumerate() {
@@ -820,6 +914,8 @@ impl CrowdClothLodBatchGpu {
             );
         }
 
+        self.use_gpu_capsules_this_step = false;
+
         if let Some(hero) = &mut self.hero {
             let hero_caps: &[&[Capsule]] = if empty {
                 &[]
@@ -827,6 +923,7 @@ impl CrowdClothLodBatchGpu {
                 &capsules_per_person[..self.n_hero as usize]
             };
             hero.prepare_step(device, queue, hero_caps, dt, reset_log_scale);
+            self.last_hero_caps_per_person = hero_caps.first().map_or(0, |c| c.len() as u32);
         }
 
         if self.n_wrap > 0 {
@@ -855,8 +952,57 @@ impl CrowdClothLodBatchGpu {
         }
     }
 
+    /// Prepares both tiers for [`Self::encode_step`] using attached GPU capsule posers
+    /// with ZERO CPU capsule posing or upload (`80 B` hero uniforms + `48 B` wrap
+    /// uniforms = `128 B/frame`).
+    ///
+    /// # Panics
+    /// Panics if [`Self::attach_gpu_capsule_poser`] has not been called.
+    pub fn prepare_step_gpu_capsules(
+        &mut self,
+        queue: &wgpu::Queue,
+        dt: f32,
+        reset_log_scale: bool,
+    ) {
+        assert!(
+            self.gpu_capsules_attached(),
+            "attach_gpu_capsule_poser must be called before prepare_step_gpu_capsules"
+        );
+        if let Some(hero) = &mut self.hero {
+            hero.prepare_step_gpu_capsules(queue, dt, reset_log_scale);
+        }
+        if self.n_wrap > 0 {
+            let n_caps = self
+                .wrap_cap_poser
+                .as_ref()
+                .expect("wrap_cap_poser attached")
+                .n_caps();
+            self.last_wrap_caps_per_person = n_caps;
+            let u = WrapUniforms {
+                n_wrap: self.n_wrap,
+                n_hero: self.n_hero,
+                n_verts_tpl: self.n_verts_tpl,
+                n_bones: self.n_bones,
+                n_caps,
+                pctrl_stride_u32: PCTRL_STRIDE_U32,
+                use_pctrl: u32::from(self.use_pctrl),
+                bone_person_offset: if self.use_pctrl { self.n_hero } else { 0 },
+                body_margin: self.body_margin,
+                _p0: 0.0,
+                _p1: 0.0,
+                _p2: 0.0,
+            };
+            queue.write_buffer(&self.wrap_uniform_buf, 0, bytemuck::bytes_of(&u));
+        }
+        self.use_gpu_capsules_this_step = true;
+    }
+
     /// Encodes both the hero neural cloth step (`n_hero > 0`) and the single-dispatch
     /// GPU skin-wrap + capsule-clamp pass (`n_wrap > 0`) into the same `encoder`.
+    ///
+    /// When [`Self::prepare_step_gpu_capsules`] was called, the wrap tier's
+    /// [`GpuCapsulePoser`] is dispatched inside the wrap compute pass right before
+    /// `cloth_lod_wrap` (still one compute pass, included in `wrap_cloth_ts`).
     pub fn encode_step(&self, encoder: &mut wgpu::CommandEncoder, hero_rounds: u32) {
         if let Some(hero) = &self.hero {
             hero.encode_step(encoder, hero_rounds);
@@ -876,6 +1022,11 @@ impl CrowdClothLodBatchGpu {
                 label: Some("cloth_lod_wrap"),
                 timestamp_writes: ts_writes,
             });
+            if self.use_gpu_capsules_this_step
+                && let Some(poser) = &self.wrap_cap_poser
+            {
+                poser.encode_into_pass(&mut pass);
+            }
             pass.set_pipeline(&self.pipe_wrap);
             pass.set_bind_group(0, &self.bg_wrap, &[]);
             pass.dispatch_workgroups(wg, 1, 1);
@@ -987,12 +1138,16 @@ impl CrowdClothLodBatchGpu {
         }
     }
 
-    /// Per-frame CPU->GPU upload bytes for the wrap tier (`capsules + WrapUniforms`,
-    /// plus `own_bones` only when standalone without [`Self::attach_gpu_affine_buffers`]).
+    /// Per-frame CPU->GPU upload bytes for the wrap tier (`48 B` `WrapUniforms`
+    /// when GPU capsules are active; otherwise `capsules + WrapUniforms`, plus
+    /// `own_bones` only when standalone without [`Self::attach_gpu_affine_buffers`]).
     #[must_use]
     pub fn wrap_upload_bytes_per_frame(&self) -> u64 {
         if self.n_wrap == 0 {
             return 0;
+        }
+        if self.use_gpu_capsules_this_step {
+            return size_of::<WrapUniforms>() as u64;
         }
         let caps = u64::from(self.n_wrap)
             * u64::from(self.last_wrap_caps_per_person)
@@ -1003,6 +1158,27 @@ impl CrowdClothLodBatchGpu {
             u64::from(self.n_wrap) * u64::from(self.n_bones) * size_of::<BoneAffine>() as u64
         };
         caps + bones + size_of::<WrapUniforms>() as u64
+    }
+
+    /// Total per-frame CPU->GPU upload bytes across both hero and wrap cloth tiers.
+    ///
+    /// Returns `80 + 48 = 128 B/frame` when both tiers are active under
+    /// [`Self::prepare_step_gpu_capsules`] (zero capsule upload).
+    #[must_use]
+    pub fn cloth_upload_bytes_per_frame(&self) -> u64 {
+        let hero_bytes = if let Some(hero) = &self.hero {
+            if self.use_gpu_capsules_this_step {
+                hero.upload_bytes_per_frame_gpu_capsules()
+            } else {
+                u64::from(self.n_hero)
+                    * u64::from(self.last_hero_caps_per_person)
+                    * size_of::<GpuCapsule>() as u64
+                    + HERO_SIM_UNIFORM_BYTES
+            }
+        } else {
+            0
+        };
+        hero_bytes + self.wrap_upload_bytes_per_frame()
     }
 
     /// Reads back hero cloth positions (`len == n_hero * n_verts_tpl`).
