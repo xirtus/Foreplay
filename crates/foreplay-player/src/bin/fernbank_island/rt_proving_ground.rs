@@ -53,6 +53,7 @@ use foreplay_render::rays_house::denoiser::{
     DenoiserPixelInput, DenoiserTrainingConfig, DenoiserTrainingSample, ForeplayDenoiser,
     ForeplayDenoiserConfig, ForeplayDenoiserWeights,
 };
+use foreplay_render::rays_house::pipeline::RayPipeline;
 use foreplay_render::rays_house::reference_pt::{
     ReferencePathTracer, ReferencePtConfig, compute_linear_hdr_metrics,
 };
@@ -67,8 +68,9 @@ use foreplay_render::rays_house::{
 use foreplay_render::unified_pipeline::UnifiedRayConfig;
 use foreplay_render::{
     ClusteredLight3D, GiEnvironment, HardwareDrawItem3D, HardwareVertex3D, PerspectiveCamera3D,
-    PmremCubemap, UnifiedDrawExtras, UnifiedMultiMeshDraw, UnifiedPipelineConfig,
-    UnifiedReadbackMode, UnifiedRenderFrameInput, UnifiedRenderFrameOutput, WgpuRenderDevice,
+    PmremCubemap, RealVideoPostConfig, UnifiedDrawExtras, UnifiedMultiMeshDraw,
+    UnifiedPipelineConfig, UnifiedReadbackMode, UnifiedRenderFrameInput, UnifiedRenderFrameOutput,
+    WgpuRenderDevice,
 };
 use neptune::water::{
     JerlovWaterOptics, OceanWaveField, UnderwaterMeniscusAndCaustics, UnderwaterMeniscusConfig,
@@ -172,6 +174,10 @@ pub struct M3StationReport {
     pub rt_vram_bytes: u64,
     pub hdr_metrics: HdrMetricsSummary,
     pub streaming_light_remapped: bool,
+    pub real_video_enabled: bool,
+    pub real_video_post_active: bool,
+    pub real_video_cut_reset: bool,
+    pub real_video_output_dims: Option<[u32; 2]>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -189,6 +195,7 @@ pub struct RtProvingGroundScorecard {
     pub ray_query_supported: bool,
     pub width: u32,
     pub height: u32,
+    pub real_video_enabled: bool,
     pub fprd_trained_epochs: u32,
     pub fprd_baseline_rmse: f64,
     pub fprd_quantized_rmse: f64,
@@ -198,6 +205,157 @@ pub struct RtProvingGroundScorecard {
     pub m3: M3RouteReport,
     pub total_elapsed_ms: f64,
     pub all_passed: bool,
+}
+
+// ============================================================================
+// Opt-in `--real-video` Post-Chain Flag & Toggle Helpers (default OFF)
+// ============================================================================
+
+/// CLI flag enabling `RealVideoPostConfig::alpine_cinema()` on `RayPipeline`.
+pub const REAL_VIDEO_FLAG: &str = "--real-video";
+
+/// Parse `--real-video` from CLI arguments without false positives inside values or after `--`.
+#[must_use]
+pub fn real_video_enabled_from_args<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut skip_next = false;
+    for arg in args {
+        let token = arg.as_ref();
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if token == "--" {
+            break;
+        }
+        if matches!(
+            token,
+            "--capture"
+                | "--rt-capture"
+                | "--rt-gaussian-relief"
+                | "--paved-replay"
+                | "--terrain-benchmark"
+                | "--terrain-recipe"
+                | "--terrain-live"
+                | "--terrain-live-review"
+                | "--rocky-shore-capture"
+                | "--rocky-shore-frames"
+                | "--rocky-shore-compare"
+        ) {
+            skip_next = true;
+            continue;
+        }
+        if token == REAL_VIDEO_FLAG {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` when `--real-video` was passed on the process command line.
+#[must_use]
+pub fn real_video_enabled() -> bool {
+    real_video_enabled_from_args(std::env::args().skip(1))
+}
+
+/// Toggle `RealVideoPostConfig` on `ray_pipe` with zero churn when default-OFF.
+pub fn apply_real_video_post_config(ray_pipe: &mut RayPipeline, enabled: bool) -> bool {
+    if enabled {
+        ray_pipe.set_real_video_post_config(RealVideoPostConfig::alpine_cinema());
+        true
+    } else {
+        if ray_pipe.real_video_post_config().enabled {
+            ray_pipe.set_real_video_post_config(RealVideoPostConfig::default());
+        }
+        false
+    }
+}
+
+/// Detect camera cuts (large translation or sharp view-direction jump) requiring temporal reset.
+#[must_use]
+pub fn is_camera_cut(prev: &PerspectiveCamera3D, next: &PerspectiveCamera3D) -> bool {
+    let pos_jump_sq = prev.position.distance_squared(next.position);
+    if !pos_jump_sq.is_finite() || pos_jump_sq > 100.0 {
+        return true;
+    }
+    let prev_fwd = prev.rotation * Vec3::NEG_Z;
+    let next_fwd = next.rotation * Vec3::NEG_Z;
+    let dot = prev_fwd.normalize_or_zero().dot(next_fwd.normalize_or_zero());
+    !dot.is_finite() || dot < 0.5
+}
+
+fn readback_rgba8_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    tex: &wgpu::Texture,
+) -> Result<Vec<u8>, String> {
+    if tex.format() != wgpu::TextureFormat::Rgba8Unorm {
+        return Err(format!(
+            "expected Rgba8Unorm real_video_output_texture, got {:?}",
+            tex.format()
+        ));
+    }
+    let tw = tex.width();
+    let th = tex.height();
+    let bpp = 4u32;
+    let unpadded_bpr = tw * bpp;
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+    let size = u64::from(padded_bpr) * u64::from(th);
+    let rb = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("fernbank_real_video_rb"),
+        size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("fernbank_real_video_rb_enc"),
+    });
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &rb,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_bpr),
+                rows_per_image: Some(th),
+            },
+        },
+        wgpu::Extent3d {
+            width: tw,
+            height: th,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(enc.finish()));
+    let slice = rb.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    rx.recv()
+        .map_err(|e| format!("real-video readback channel closed: {e}"))?
+        .map_err(|e| format!("real-video readback map failed: {e}"))?;
+    let mapped = slice
+        .get_mapped_range()
+        .map_err(|e| format!("real-video readback mapped range failed: {e}"))?;
+    let mut packed = Vec::with_capacity((unpadded_bpr * th) as usize);
+    for row in 0..th as usize {
+        let start = row * padded_bpr as usize;
+        packed.extend_from_slice(&mapped[start..start + unpadded_bpr as usize]);
+    }
+    drop(mapped);
+    rb.unmap();
+    Ok(packed)
 }
 
 // ============================================================================
@@ -212,10 +370,14 @@ pub struct InteractiveRayStats {
     pub denoiser_ms: f64,
     pub total_frame_ms: f64,
     pub rt_vram_bytes: u64,
+    pub real_video_active: bool,
+    pub real_video_cut_reset: bool,
 }
 
 pub struct InteractiveRaysRunner {
     enabled: bool,
+    real_video_enabled: bool,
+    real_video_applied: bool,
     backend: RayBackendKind,
     device: Option<WgpuRenderDevice>,
     prev_camera: Option<PerspectiveCamera3D>,
@@ -227,8 +389,15 @@ pub struct InteractiveRaysRunner {
 impl InteractiveRaysRunner {
     #[must_use]
     pub fn new(enabled: bool) -> Self {
+        Self::new_with_real_video(enabled, real_video_enabled())
+    }
+
+    #[must_use]
+    pub fn new_with_real_video(enabled: bool, real_video_enabled: bool) -> Self {
         Self {
             enabled,
+            real_video_enabled,
+            real_video_applied: false,
             backend: RayBackendKind::WgpuRayQuery,
             device: None,
             prev_camera: None,
@@ -241,6 +410,17 @@ impl InteractiveRaysRunner {
     #[must_use]
     pub const fn is_enabled(&self) -> bool {
         self.enabled
+    }
+
+    #[must_use]
+    pub const fn real_video_enabled(&self) -> bool {
+        self.real_video_enabled
+    }
+
+    #[must_use]
+    pub fn with_real_video(mut self, enabled: bool) -> Self {
+        self.real_video_enabled = enabled;
+        self
     }
 
     #[must_use]
@@ -322,9 +502,48 @@ impl InteractiveRaysRunner {
         input.lights = weather_to_clustered_lights(weather, cam.inside_bunker);
         input.config = interactive_ray_pipeline_config(self.backend, time_s, self.frame_index);
 
+        let real_video_cut_reset = if self.real_video_enabled || self.real_video_applied {
+            let ray_pipe = device.unified_renderer_mut().ray_pipeline_mut();
+            let active = apply_real_video_post_config(ray_pipe, self.real_video_enabled);
+            self.real_video_applied = active;
+            let cut = active
+                && self
+                    .prev_camera
+                    .as_ref()
+                    .is_some_and(|prev| is_camera_cut(prev, &pcam));
+            if cut {
+                ray_pipe.reset_temporal_history();
+            }
+            cut
+        } else {
+            false
+        };
+
         let out = device
             .render_scene_unified_hdr(&input)
             .map_err(|e| format!("Interactive Rays House frame error: {e}"))?;
+
+        let real_video_active = self.real_video_enabled
+            && device
+                .unified_renderer_mut()
+                .ray_pipeline()
+                .is_some_and(|rp| {
+                    rp.real_video_post_config().enabled && rp.real_video_output_texture().is_some()
+                });
+
+        if self.real_video_enabled {
+            println!(
+                "[RealVideo] frame={} backend={:?} total={:.2}ms shadow={:.2}ms gi={:.2}ms denoise={:.2}ms post_active={} cut_reset={}",
+                self.frame_index,
+                out.rt_backend_used,
+                out.total_frame_ms,
+                out.rt_shadow_pass_ms,
+                out.rt_gi_pass_ms,
+                out.denoiser_ms,
+                real_video_active,
+                real_video_cut_reset,
+            );
+        }
 
         self.prev_camera = Some(pcam);
         self.frame_index = self.frame_index.wrapping_add(1);
@@ -336,6 +555,8 @@ impl InteractiveRaysRunner {
             denoiser_ms: out.denoiser_ms,
             total_frame_ms: out.total_frame_ms,
             rt_vram_bytes: out.rt_vram_bytes,
+            real_video_active,
+            real_video_cut_reset,
         };
         self.last_stats = Some(stats.clone());
         Ok(Some(stats))
@@ -412,6 +633,15 @@ fn execute_proving_ground(
     width: u32,
     height: u32,
 ) -> Result<RtProvingGroundScorecard, String> {
+    execute_proving_ground_with_options(capture_dir, width, height, real_video_enabled())
+}
+
+fn execute_proving_ground_with_options(
+    capture_dir: Option<&Path>,
+    width: u32,
+    height: u32,
+    real_video: bool,
+) -> Result<RtProvingGroundScorecard, String> {
     let t0 = Instant::now();
     let mut device = WgpuRenderDevice::new_or_fallback();
     let adapter_name = device.adapter_summary();
@@ -424,7 +654,7 @@ fn execute_proving_ground(
     let fprd = trained_fprd_preset();
     let m1 = run_m1_shadow_fixtures(&mut device, capture_dir, width, height)?;
     let m2 = run_m2_stress_suite(&mut device, capture_dir, width, height)?;
-    let m3 = run_m3_fernbank_route(&mut device, capture_dir, width, height)?;
+    let m3 = run_m3_fernbank_route(&mut device, capture_dir, width, height, real_video)?;
 
     let all_passed = m1.passed && m2.passed && m3.passed;
     Ok(RtProvingGroundScorecard {
@@ -433,6 +663,7 @@ fn execute_proving_ground(
         ray_query_supported,
         width,
         height,
+        real_video_enabled: real_video,
         fprd_trained_epochs: fprd.weights.trained_epochs,
         fprd_baseline_rmse: fprd.baseline_rmse,
         fprd_quantized_rmse: fprd.final_quantized_rmse,
@@ -1470,6 +1701,7 @@ fn run_m3_fernbank_route(
     capture_dir: Option<&Path>,
     width: u32,
     height: u32,
+    real_video: bool,
 ) -> Result<M3RouteReport, String> {
     let m3_dir = capture_dir.map(|d| d.join("m3"));
     if let Some(dir) = &m3_dir {
@@ -1739,16 +1971,68 @@ fn run_m3_fernbank_route(
             .cells
             .first()
             .map_or(0.0, |c| c.unpack_all().temperature_c);
-        {
+        let real_video_cut_reset = {
             let ray_pipe = device.unified_renderer_mut().ray_pipeline_mut();
             ray_pipe.set_denoiser_weights(&fprd.weights);
             ray_pipe.set_causal_matsynth_scene(cm_scene.clone());
             ray_pipe.set_relightable_causal_splats(scene.relightable_splats);
-        }
+            if real_video {
+                apply_real_video_post_config(ray_pipe, true);
+                let cut = prev_cam
+                    .as_ref()
+                    .is_some_and(|prev| is_camera_cut(prev, &cam));
+                if cut {
+                    ray_pipe.reset_temporal_history();
+                }
+                cut
+            } else {
+                false
+            }
+        };
 
         let out = device
             .render_scene_unified_hdr(&inp)
             .map_err(|e| format!("M3 station {} ({}) failed: {e}", idx, st.name))?;
+
+        let (real_video_post_active, real_video_output_dims, real_video_rgba8) = if real_video {
+            let wdev_opt = device.device().cloned();
+            let wq_opt = device.queue().cloned();
+            let (tex_dims, rgba_res) = match (
+                wdev_opt,
+                wq_opt,
+                device.unified_renderer_mut().ray_pipeline(),
+            ) {
+                (Some(wdev), Some(wq), Some(rp))
+                    if rp.real_video_post_config().enabled =>
+                {
+                    if let Some(tex) = rp.real_video_output_texture() {
+                        let dims = [tex.width(), tex.height()];
+                        let bytes = if m3_dir.is_some() {
+                            Some(readback_rgba8_texture(&wdev, &wq, tex))
+                        } else {
+                            None
+                        };
+                        (Some(dims), bytes)
+                    } else {
+                        (None, None)
+                    }
+                }
+                _ => (None, None),
+            };
+            let rgba = match rgba_res {
+                Some(Ok(bytes)) => Some(bytes),
+                Some(Err(err)) => {
+                    return Err(format!(
+                        "M3 station {} ({}) real-video readback failed: {err}",
+                        idx, st.name
+                    ));
+                }
+                None => None,
+            };
+            (tex_dims.is_some(), tex_dims, rgba)
+        } else {
+            (false, None, None)
+        };
 
         let causal_combustion_lights = causal_combustion_lights.max(
             device
@@ -1776,6 +2060,16 @@ fn run_m3_fernbank_route(
         let metrics = summarize_hdr(&out.hdr_rgba32f);
         if let Some(dir) = &m3_dir {
             save_unified_outputs(dir, &format!("station_{idx:02}_{}", st.name), &out)?;
+            if let (Some([rv_w, rv_h]), Some(rv_bytes)) =
+                (real_video_output_dims, real_video_rgba8)
+            {
+                let rv_path = dir.join(format!("station_{idx:02}_{}_real_video.png", st.name));
+                let img = image::RgbaImage::from_raw(rv_w, rv_h, rv_bytes).ok_or_else(|| {
+                    format!("failed to build RgbaImage for station_{idx:02}_{}_real_video", st.name)
+                })?;
+                img.save(&rv_path)
+                    .map_err(|e| format!("failed to save {}: {e}", rv_path.display()))?;
+            }
         }
 
         reports.push(M3StationReport {
@@ -1805,6 +2099,10 @@ fn run_m3_fernbank_route(
             rt_vram_bytes: out.rt_vram_bytes,
             hdr_metrics: metrics,
             streaming_light_remapped: streaming_remapped,
+            real_video_enabled: real_video,
+            real_video_post_active,
+            real_video_cut_reset,
+            real_video_output_dims,
         });
         prev_cam = Some(cam);
     }
@@ -4318,12 +4616,13 @@ fn save_radiance_rgbe(
 fn print_scorecard_summary(sc: &RtProvingGroundScorecard) {
     println!("=== Rays House M1–M3 Proving Ground Scorecard ===");
     println!(
-        "Adapter: {} | hw_gpu={} | ray_query_supported={} | res={}x{} | .fprd(epochs={}, base_rmse={:.4}, qat_rmse={:.4}, {} B) | total={:.1} ms",
+        "Adapter: {} | hw_gpu={} | ray_query_supported={} | res={}x{} | real_video={} | .fprd(epochs={}, base_rmse={:.4}, qat_rmse={:.4}, {} B) | total={:.1} ms",
         sc.adapter_name,
         sc.hardware_gpu,
         sc.ray_query_supported,
         sc.width,
         sc.height,
+        sc.real_video_enabled,
         sc.fprd_trained_epochs,
         sc.fprd_baseline_rmse,
         sc.fprd_quantized_rmse,
@@ -4372,14 +4671,30 @@ fn print_scorecard_summary(sc: &RtProvingGroundScorecard) {
         );
     }
     for st in &sc.m3.stations {
+        let rv_status = if st.real_video_enabled {
+            match st.real_video_output_dims {
+                Some([w, h]) => format!(
+                    "on(active={},cut_reset={},tex={}x{})",
+                    st.real_video_post_active, st.real_video_cut_reset, w, h
+                ),
+                None => format!(
+                    "on(active={},cut_reset={},tex=none)",
+                    st.real_video_post_active, st.real_video_cut_reset
+                ),
+            }
+        } else {
+            "off".to_string()
+        };
         println!(
-            "  [M3 Station {} {:<24}] backend={:<13} shadow={:.2}ms gi={:.2}ms denoise={:.2}ms vram={:.2}MB luma={:.3} trees={} leaves={} decals={} cm_tiles={} cm_lights={} cm_dT={:.3}C splats={} water_v={}",
+            "  [M3 Station {} {:<24}] backend={:<13} frame={:.2}ms shadow={:.2}ms gi={:.2}ms denoise={:.2}ms rv={} vram={:.2}MB luma={:.3} trees={} leaves={} decals={} cm_tiles={} cm_lights={} cm_dT={:.3}C splats={} water_v={}",
             st.index,
             st.name,
             st.rt_backend_used,
+            st.total_frame_ms,
             st.rt_shadow_pass_ms,
             st.rt_gi_pass_ms,
             st.denoiser_ms,
+            rv_status,
             (st.rt_vram_bytes as f64) / (1024.0 * 1024.0),
             st.hdr_metrics.mean_luma,
             st.flora_trees,
@@ -4476,11 +4791,97 @@ mod tests {
     }
 
     #[test]
+    fn real_video_flag_parsing_defaults_off_and_respects_boundaries() {
+        assert!(!real_video_enabled_from_args([] as [&str; 0]));
+        assert!(!real_video_enabled_from_args(["--rt-verify"]));
+        assert!(real_video_enabled_from_args(["--real-video"]));
+        assert!(real_video_enabled_from_args([
+            "--rt-capture",
+            "/tmp/out",
+            "--real-video",
+        ]));
+        assert!(real_video_enabled_from_args([
+            "--real-video",
+            "--rt-capture",
+            "/tmp/out",
+        ]));
+        assert!(!real_video_enabled_from_args([
+            "--rt-capture",
+            "--real-video",
+        ]));
+        assert!(!real_video_enabled_from_args([
+            "--capture",
+            "--real-video",
+        ]));
+        assert!(!real_video_enabled_from_args(["--", "--real-video"]));
+    }
+
+    #[test]
+    fn real_video_toggle_and_camera_cut_detection() {
+        let mut pipe = RayPipeline::new();
+        assert!(!pipe.real_video_post_config().enabled);
+        assert!(!apply_real_video_post_config(&mut pipe, false));
+        assert!(!pipe.real_video_post_config().enabled);
+        assert!(apply_real_video_post_config(&mut pipe, true));
+        assert_eq!(
+            pipe.real_video_post_config(),
+            &RealVideoPostConfig::alpine_cinema()
+        );
+        assert!(pipe.real_video_post_config().enabled);
+        assert!(!apply_real_video_post_config(&mut pipe, false));
+        assert!(!pipe.real_video_post_config().enabled);
+
+        let mut cam_a = PerspectiveCamera3D::new(Vec3::new(0.0, 2.0, 0.0), 56.0, 16.0 / 9.0);
+        cam_a.look_at(Vec3::new(0.0, 2.0, -10.0), Vec3::Y);
+        let mut cam_small_move =
+            PerspectiveCamera3D::new(Vec3::new(1.0, 2.0, -1.0), 56.0, 16.0 / 9.0);
+        cam_small_move.look_at(Vec3::new(1.0, 2.0, -11.0), Vec3::Y);
+        let mut cam_jump = PerspectiveCamera3D::new(Vec3::new(25.0, 2.0, 0.0), 56.0, 16.0 / 9.0);
+        cam_jump.look_at(Vec3::new(25.0, 2.0, -10.0), Vec3::Y);
+        let mut cam_turn = PerspectiveCamera3D::new(Vec3::new(0.0, 2.0, 0.0), 56.0, 16.0 / 9.0);
+        cam_turn.look_at(Vec3::new(0.0, 2.0, 10.0), Vec3::Y);
+        assert!(!is_camera_cut(&cam_a, &cam_small_move));
+        assert!(is_camera_cut(&cam_a, &cam_jump));
+        assert!(is_camera_cut(&cam_a, &cam_turn));
+
+        let runner_off = InteractiveRaysRunner::new_with_real_video(true, false);
+        assert!(!runner_off.real_video_enabled());
+        let runner_on = InteractiveRaysRunner::new_with_real_video(true, true);
+        assert!(runner_on.real_video_enabled());
+    }
+
+    #[test]
     fn rays_house_m1_m2_m3_proving_ground_passes_on_metal() {
-        let scorecard = execute_proving_ground(None, 96, 64).expect("proving ground runs");
+        let scorecard = execute_proving_ground_with_options(None, 96, 64, false)
+            .expect("proving ground runs");
+        assert!(!scorecard.real_video_enabled);
+        assert!(scorecard.m3.stations.iter().all(|s| !s.real_video_post_active));
         assert!(scorecard.m1.passed, "M1 failed: {:?}", scorecard.m1);
         assert!(scorecard.m2.passed, "M2 failed: {:?}", scorecard.m2);
         assert!(scorecard.m3.passed, "M3 failed: {:?}", scorecard.m3);
         assert!(scorecard.all_passed);
+    }
+
+    #[test]
+    fn rays_house_m3_real_video_post_chain_runs_on_metal() {
+        let mut device = WgpuRenderDevice::new_or_fallback();
+        let m3 = run_m3_fernbank_route(&mut device, None, 96, 64, true)
+            .expect("M3 real-video route runs");
+        assert!(m3.passed, "M3 real-video failed: {:?}", m3);
+        assert_eq!(m3.stations.len(), 6);
+        assert!(m3.stations.iter().all(|s| s.real_video_enabled));
+        if device.is_hardware_accelerated() {
+            assert!(
+                m3.stations.iter().all(|s| {
+                    s.real_video_post_active && s.real_video_output_dims == Some([96, 64])
+                }),
+                "expected active 96x64 real-video output on all stations: {:?}",
+                m3.stations
+            );
+            assert!(
+                m3.stations.iter().skip(1).all(|s| s.real_video_cut_reset),
+                "expected camera-cut temporal reset on station transitions"
+            );
+        }
     }
 }
