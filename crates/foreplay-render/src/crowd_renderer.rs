@@ -2028,11 +2028,13 @@ impl CrowdRenderer {
     /// [`InstinctSkinPalettePass`](crate::instinct_skin_palette::InstinctSkinPalettePass)
     /// palette buffer directly into `@group(0) @binding(1)` with zero readback and zero copies.
     ///
-    /// Resolves bone-to-slot indirection via
-    /// [`PaletteBoneMap::genny_default`](crate::instinct_skin_palette::PaletteBoneMap::genny_default).
-    /// Requires `pose_atlas.bone_count == map.bone_to_slot.len()` (`222` for `GENNY`) and
-    /// `palette.slot_stride() >= map.slots.len()` (`32` for `GENNY`); otherwise safely clears
-    /// back to the baked [`CrowdPoseAtlas`].
+    /// Reuses [`InstinctSkinPalettePass::bone_map`] and
+    /// [`InstinctSkinPalettePass::bone_to_slot_u32`] directly (primary archetype 0), unlocking
+    /// custom [`PaletteBoneMap`](crate::instinct_skin_palette::PaletteBoneMap) rigs and avoiding
+    /// per-bind `generate_anatomy()` rebuilds. Requires non-empty packed LUT data matching
+    /// `pose_atlas.bone_count == map.bone_to_slot.len()` (`222` for `GENNY`) and
+    /// `palette.slot_stride() >= map.slots.len()`; otherwise safely clears back to the baked
+    /// [`CrowdPoseAtlas`].
     /// Allocates immutable per-bind `b_bone_to_slot` and `u_live_pose` buffers so previously
     /// recorded command encoders keep their exact live-pose bounds until submitted.
     /// People tagged with [`CrowdPersonGpu::with_live_pose_slot`] (`Some(slot)`) skin from the
@@ -2043,22 +2045,19 @@ impl CrowdRenderer {
         queue: &wgpu::Queue,
         palette: &crate::instinct_skin_palette::InstinctSkinPalettePass,
     ) {
-        let map = match crate::instinct_skin_palette::PaletteBoneMap::genny_default() {
-            Ok(m)
-                if m.bone_to_slot.len() == self.bone_count as usize
-                    && m.slots.len() <= palette.slot_stride() =>
-            {
-                m
-            }
-            _ => {
-                self.clear_live_skin_palette(device, queue);
-                return;
-            }
-        };
-        let packed_lut = map.pack_bone_to_slot_u32();
+        let map = palette.bone_map();
+        let packed_lut = palette.bone_to_slot_u32();
+        if map.bone_to_slot.is_empty()
+            || map.bone_to_slot.len() != self.bone_count as usize
+            || map.slots.len() > palette.slot_stride()
+            || packed_lut.len() < map.bone_to_slot.len().div_ceil(4)
+        {
+            self.clear_live_skin_palette(device, queue);
+            return;
+        }
         let lut_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("crowd_renderer_live_bone_to_slot"),
-            contents: bytemuck::cast_slice(&packed_lut),
+            contents: bytemuck::cast_slice(packed_lut),
             usage: wgpu::BufferUsages::STORAGE,
         });
 
@@ -2247,6 +2246,34 @@ impl CrowdRenderer {
         swap_ctx: SwapMaskContext,
         pass_mask: CrowdPassMask,
     ) {
+        self.encode_frame_to_view(
+            encoder,
+            queue,
+            camera,
+            time_s,
+            render_mode,
+            swap_ctx,
+            pass_mask,
+            &self.color_view,
+        );
+    }
+
+    /// Encodes the complete single-encoder GPU frame directly into an external `target_view`
+    /// with zero intermediate copies and zero mid-frame CPU readbacks.
+    ///
+    /// `target_view` must match `self.width() × self.height()` and `config.color_format`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_frame_to_view(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        camera: &PerspectiveCamera3D,
+        time_s: f32,
+        render_mode: RenderMode,
+        swap_ctx: SwapMaskContext,
+        pass_mask: CrowdPassMask,
+        target_view: &wgpu::TextureView,
+    ) {
         let cpass_ts = self.ts_query_set.as_ref().map(|qs| wgpu::ComputePassTimestampWrites {
             query_set: qs,
             beginning_of_pass_write_index: Some(0),
@@ -2272,7 +2299,7 @@ impl CrowdRenderer {
         let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("crowd_unified_render_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &self.color_view,
+                view: target_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -3024,6 +3051,21 @@ impl CrowdRenderer {
     #[must_use]
     pub const fn has_hdr_portrait_mrt(&self) -> bool {
         self.hdr_portrait_mrt.is_some()
+    }
+
+    /// Zero-readback offscreen color target texture populated by [`Self::encode_frame`] and
+    /// [`Self::encode_frame_masked`].
+    #[inline]
+    #[must_use]
+    pub fn color_texture(&self) -> &wgpu::Texture {
+        &self.color_tex
+    }
+
+    /// Zero-readback view into [`Self::color_texture`].
+    #[inline]
+    #[must_use]
+    pub fn color_view(&self) -> &wgpu::TextureView {
+        &self.color_view
     }
 
     #[inline]
@@ -5943,6 +5985,250 @@ mod tests {
 
         println!(
             "[G7 PR-B Metal] spread(joint={joint_spread:.3}, slot={slot_spread:.3}) | diff(0vB={diff_0_baked}, 1vB={diff_1_baked}, 0v1={diff_0_1}) | cross_enc_clear==exact | cross_enc_rebind==exact | realloc_slot1==exact | oob==exact | cleared==exact | validation_errors=0"
+        );
+    }
+
+    #[test]
+    fn crowd_renderer_custom_bone_map_and_encode_frame_to_view_on_metal() {
+        use crate::instinct_crowd_gpu::{
+            FPINST03_MAGIC, FPINST03_VERSION, INSTINCT_IN_DIM, INSTINCT_OUT_DIM,
+            InstinctCrowdGpuRunner, InstinctGpuNetwork, WeightFormat,
+        };
+        use crate::instinct_skin_palette::{InstinctSkinPalettePass, PaletteBoneMap};
+
+        let render_dev = WgpuRenderDevice::new_or_fallback();
+        let (device, queue) = match (render_dev.device(), render_dev.queue()) {
+            (Some(d), Some(q)) => (d, q),
+            _ => panic!("hardware Metal/wgpu device required for custom map & external view test"),
+        };
+        let val_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+
+        let bank = FinishedArchetypeBank::build(1);
+        let pose_atlas = bank.build_pose_atlas();
+        let w = 160u32;
+        let h = 90u32;
+        let cfg = CrowdRendererConfig {
+            width: w,
+            height: h,
+            max_people: 2,
+            ..CrowdRendererConfig::default()
+        };
+        let mut renderer = CrowdRenderer::new(device, queue, &bank, &pose_atlas, cfg)
+            .expect("CrowdRenderer creation");
+
+        assert_eq!(renderer.color_texture().width(), w);
+        assert_eq!(renderer.color_texture().height(), h);
+        assert_eq!(renderer.color_texture().format(), cfg.color_format);
+        let _internal_view: &wgpu::TextureView = renderer.color_view();
+
+        let layout = generate_square_population(1, 2109);
+        let mut person = CrowdPersonGpu::from_descriptor(
+            &layout.people[0],
+            &bank,
+            renderer.impostor_atlas(),
+        );
+        person.world_pos_yaw = [0.0, 0.0, 0.0, 0.0];
+        person.scale_phase_seed[0] = 1.0;
+
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 1.0, 4.2), 48.0, w as f32 / h as f32);
+        cam.near = 0.15;
+        cam.far = 400.0;
+        cam.look_at(Vec3::new(0.0, 0.9, 0.0), Vec3::Y);
+        let swap_ctx = SwapMaskContext::default();
+
+        // 1. External target view matches internal render_frame_rgba8 bit-for-bit.
+        renderer.set_population(device, queue, &[person.with_live_pose_slot(None)]);
+        let internal_rgba = renderer.render_frame_rgba8(
+            device,
+            queue,
+            &cam,
+            0.0,
+            RenderMode::ReferenceFullHero,
+            swap_ctx,
+        );
+        let ext_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("crowd_ext_target"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: cfg.color_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let ext_view = ext_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bpr = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("crowd_ext_rb"),
+            size: u64::from(bpr) * u64::from(h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("crowd_ext_view_enc"),
+        });
+        renderer.encode_frame_to_view(
+            &mut enc,
+            queue,
+            &cam,
+            0.0,
+            RenderMode::ReferenceFullHero,
+            swap_ctx,
+            CrowdPassMask::ALL,
+            &ext_view,
+        );
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &ext_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &rb,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bpr),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(enc.finish()));
+        let slice = rb.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().unwrap().unwrap();
+        let mapped = slice.get_mapped_range().unwrap();
+        let mut ext_rgba = Vec::with_capacity((w * h * 4) as usize);
+        for row in 0..h as usize {
+            let start = row * bpr as usize;
+            ext_rgba.extend_from_slice(&mapped[start..start + (w * 4) as usize]);
+        }
+        drop(mapped);
+        rb.unmap();
+        assert_eq!(
+            ext_rgba, internal_rgba,
+            "encode_frame_to_view must match internal color_view bit-for-bit"
+        );
+
+        // 2. Custom PaletteBoneMap (same 222 bones, collapsed bone_to_slot LUT pointing all bones
+        //    at slot 0) must be respected directly instead of rebuilding genny_default().
+        let genny_map = PaletteBoneMap::genny_default().expect("GENNY map");
+        let mut collapsed_map = genny_map.clone();
+        collapsed_map.bone_to_slot.fill(0);
+        collapsed_map.validate().expect("collapsed custom map valid");
+
+        let dims = [INSTINCT_IN_DIM, 64, 64, INSTINCT_OUT_DIM];
+        let mut bytes = FPINST03_MAGIC.to_vec();
+        for n in [FPINST03_VERSION, 0, dims.len() as u32]
+            .into_iter()
+            .chain(dims.map(|d| d as u32))
+            .chain([0])
+        {
+            bytes.extend(n.to_le_bytes());
+        }
+        let mean = std::iter::repeat_n(0.0_f32, INSTINCT_IN_DIM);
+        let scale = std::iter::repeat_n(1.0_f32, INSTINCT_IN_DIM);
+        bytes.extend(mean.chain(scale).flat_map(f32::to_le_bytes));
+        for (l, pair) in dims.windows(2).enumerate() {
+            let (li, lo) = (pair[0], pair[1]);
+            for _row in 0..lo {
+                for _col in 0..li {
+                    bytes.extend(0.0_f32.to_le_bytes());
+                }
+            }
+            for row in 0..lo {
+                let b: f32 = if l == 2 {
+                    let j = row / 6;
+                    let c = row % 6;
+                    let angle = (j as f32 * 0.43 + 0.5).sin() * 1.1;
+                    match c {
+                        0 => angle.cos(),
+                        2 => angle.sin(),
+                        4 => 1.0,
+                        _ => 0.0,
+                    }
+                } else {
+                    0.0
+                };
+                bytes.extend(b.to_le_bytes());
+            }
+        }
+        let net = InstinctGpuNetwork::from_fpinst03_bytes(&bytes, WeightFormat::Fp16Packed)
+            .expect("test net");
+        let runner = InstinctCrowdGpuRunner::new(device, queue, &net, 2).expect("runner");
+        let genny_pass = InstinctSkinPalettePass::from_runner(
+            device,
+            queue,
+            &runner,
+            std::slice::from_ref(&genny_map),
+        )
+        .expect("genny pass");
+        let custom_pass = InstinctSkinPalettePass::from_runner(
+            device,
+            queue,
+            &runner,
+            std::slice::from_ref(&collapsed_map),
+        )
+        .expect("custom pass");
+
+        let inputs = [[0.25_f32; INSTINCT_IN_DIM]];
+        runner.upload_inputs(queue, &inputs);
+        let mut enc_p = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("custom_map_dispatch"),
+        });
+        runner.dispatch(&mut enc_p, 1);
+        genny_pass.encode(queue, &mut enc_p, 1);
+        custom_pass.encode(queue, &mut enc_p, 1);
+        queue.submit(Some(enc_p.finish()));
+
+        renderer.set_population(device, queue, &[person.with_live_pose_slot(Some(0))]);
+        renderer.set_live_skin_palette(device, queue, &genny_pass);
+        let genny_rgba = renderer.render_frame_rgba8(
+            device,
+            queue,
+            &cam,
+            0.0,
+            RenderMode::ReferenceFullHero,
+            swap_ctx,
+        );
+        renderer.set_live_skin_palette(device, queue, &custom_pass);
+        let custom_rgba = renderer.render_frame_rgba8(
+            device,
+            queue,
+            &cam,
+            0.0,
+            RenderMode::ReferenceFullHero,
+            swap_ctx,
+        );
+        let diff_px = genny_rgba
+            .chunks_exact(4)
+            .zip(custom_rgba.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            diff_px > 50,
+            "custom bone_to_slot LUT must change rendered pose vs genny_default (diff_px={diff_px})"
+        );
+        assert!(
+            pollster::block_on(val_scope.pop()).is_none(),
+            "custom bone map & external view test must produce zero validation errors"
+        );
+        println!(
+            "[G7 custom_map+ext_view Metal] ext_vs_internal=exact custom_vs_genny_diff_px={diff_px} validation_errors=0"
         );
     }
 
