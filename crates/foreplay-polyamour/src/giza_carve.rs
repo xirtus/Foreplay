@@ -14,7 +14,49 @@
 use crate::building_pieces::{PieceMesh, PieceVertex};
 use crate::building_trim::soft_box;
 use bevy_math::DVec3;
+use rayon::prelude::*;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+#[derive(Default)]
+struct FastHasher(u64);
+
+impl Hasher for FastHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0 ^ u64::from(i)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
+
+const TETS: [[usize; 4]; 6] = [
+    [0, 1, 3, 7],
+    [0, 3, 2, 7],
+    [0, 2, 6, 7],
+    [0, 6, 4, 7],
+    [0, 4, 5, 7],
+    [0, 5, 1, 7],
+];
+
+const FACES: [[usize; 3]; 4] = [
+    [1, 2, 3],
+    [0, 2, 3],
+    [0, 1, 3],
+    [0, 1, 2],
+];
 
 /// Depth at which the stone is probed to tell edges from faces.
 const WORN: f64 = 0.10;
@@ -34,40 +76,60 @@ pub fn chunk(f: &(dyn Fn(DVec3) -> f64 + Sync), lo: DVec3, hi: DVec3, cell: f64)
         DVec3::new(c(0, lo.x, hi.x, step.x), c(1, lo.y, hi.y, step.y), c(2, lo.z, hi.z, step.z))
     };
     let id = |i: [usize; 3]| (i[2] * (n[1] + 1) + i[1]) * (n[0] + 1) + i[0];
-    let mut v = vec![0.0_f64; (n[0] + 1) * (n[1] + 1) * (n[2] + 1)];
-    // blocks far from the surface take the sign of their middle
-    let blocks = n.map(|k| k / SKIP + 1);
-    for bz in 0..blocks[2] {
-        for by in 0..blocks[1] {
-            for bx in 0..blocks[0] {
-                let a = [bx * SKIP, by * SKIP, bz * SKIP];
-                let b = [0, 1, 2].map(|k| (a[k] + SKIP - 1).min(n[k]));
-                if (0..3).any(|k| a[k] > n[k]) {
+    let nx1 = n[0] + 1;
+    let ny1 = n[1] + 1;
+    let plane_v = nx1 * ny1;
+    let mut v = vec![0.0_f64; plane_v * (n[2] + 1)];
+    // blocks far from the surface take the sign of their middle; evaluate z-slabs in parallel
+    let blocks_x = n[0] / SKIP + 1;
+    let blocks_y = n[1] / SKIP + 1;
+    v.par_chunks_mut(plane_v * SKIP).enumerate().for_each(|(bz, slab)| {
+        let z_lo = bz * SKIP;
+        let z_hi = (z_lo + SKIP - 1).min(n[2]);
+        for by in 0..blocks_y {
+            let y_lo = by * SKIP;
+            if y_lo > n[1] {
+                continue;
+            }
+            let y_hi = (y_lo + SKIP - 1).min(n[1]);
+            for bx in 0..blocks_x {
+                let x_lo = bx * SKIP;
+                if x_lo > n[0] {
                     continue;
                 }
-                let (p, q) = (at(a), at(b));
+                let x_hi = (x_lo + SKIP - 1).min(n[0]);
+                let (p, q) = (at([x_lo, y_lo, z_lo]), at([x_hi, y_hi, z_hi]));
                 let m = f((p + q) * 0.5);
                 let far = m.abs() > 1.6 * ((q - p).length() * 0.5 + step.length());
-                for z in a[2]..=b[2] {
-                    for y in a[1]..=b[1] {
-                        for x in a[0]..=b[0] {
-                            let d = if far { m } else { f(at([x, y, z])) };
-                            v[id([x, y, z])] = if d.abs() < 1e-7 { 1e-7 } else { d };
+                let m_clamped = if m.abs() < 1e-7 { 1e-7 } else { m };
+                for z in z_lo..=z_hi {
+                    let z_off = (z - z_lo) * plane_v;
+                    for y in y_lo..=y_hi {
+                        let row = z_off + y * nx1;
+                        if far {
+                            slab[row + x_lo..=row + x_hi].fill(m_clamped);
+                        } else {
+                            for x in x_lo..=x_hi {
+                                let d = f(at([x, y, z]));
+                                slab[row + x] = if d.abs() < 1e-7 { 1e-7 } else { d };
+                            }
                         }
                     }
                 }
             }
         }
-    }
+    });
     if v.iter().all(|d| *d > 0.0) {
         return None;
     }
     if v.iter().all(|d| *d < 0.0) {
         return Some(soft_box(lo, hi, 0.0));
     }
-    let mut out = Cutter { f, mesh: PieceMesh::default(), known: HashMap::new(), h: cell * 0.5 };
+    let mut out = Cutter { f, mesh: PieceMesh::default(), known: FastMap::default(), h: cell * 0.5 };
     for z in 0..n[2] {
+        let ez = z == 0 || z + 1 == n[2];
         for y in 0..n[1] {
+            let ey = y == 0 || y + 1 == n[1];
             for x in 0..n[0] {
                 let c: [[usize; 3]; 8] = std::array::from_fn(|k| [x + (k & 1), y + (k >> 1 & 1), z + (k >> 2)]);
                 let w = c.map(|i| v[id(i)]);
@@ -75,22 +137,21 @@ pub fn chunk(f: &(dyn Fn(DVec3) -> f64 + Sync), lo: DVec3, hi: DVec3, cell: f64)
                     continue;
                 }
                 let whole = w.iter().all(|d| *d < 0.0);
-                let edge = (0..3).any(|k| [x, y, z][k] == 0 || [x, y, z][k] + 1 == n[k]);
+                let edge = ez || ey || x == 0 || x + 1 == n[0];
                 if whole && !edge {
                     continue;
                 }
                 // six tetrahedra round the long diagonal; neighbours split their faces alike
-                for t in [[0, 1, 3, 7], [0, 3, 2, 7], [0, 2, 6, 7], [0, 6, 4, 7], [0, 4, 5, 7], [0, 5, 1, 7]] {
+                for t in TETS {
                     let q = t.map(|k| Corner { id: id(c[k]) as u32, p: at(c[k]), d: w[k] });
                     if !whole {
                         out.skin(&q);
                     }
                     if edge {
-                        for skip in 0..4 {
-                            let g: Vec<usize> = (0..4).filter(|k| *k != skip).collect();
+                        for g in FACES {
                             for k in 0..3 {
                                 let i = c[t[g[0]]][k];
-                                if (i == 0 || i == n[k]) && g.iter().all(|j| c[t[*j]][k] == i) {
+                                if (i == 0 || i == n[k]) && c[t[g[1]]][k] == i && c[t[g[2]]][k] == i {
                                     let mut normal = DVec3::ZERO;
                                     normal[k] = if i == 0 { -1.0 } else { 1.0 };
                                     out.cap([q[g[0]], q[g[1]], q[g[2]]], normal, (k * 2 + usize::from(i > 0)) as u32 + 1);
@@ -116,7 +177,7 @@ struct Cutter<'a> {
     f: &'a (dyn Fn(DVec3) -> f64 + Sync),
     mesh: PieceMesh,
     /// Points on edges (or corners, twice the same) by the face they belong to, 0 for the skin.
-    known: HashMap<(u32, u32, u32), u32>,
+    known: FastMap<(u32, u32, u32), u32>,
     h: f64,
 }
 
@@ -153,40 +214,57 @@ impl Cutter<'_> {
 
     /// The carved skin inside one tetrahedron.
     fn skin(&mut self, q: &[Corner; 4]) {
-        let inside: Vec<Corner> = q.iter().copied().filter(|c| c.d < 0.0).collect();
-        let open: Vec<Corner> = q.iter().copied().filter(|c| c.d > 0.0).collect();
-        if inside.is_empty() || open.is_empty() {
+        let mut inside = [q[0]; 4];
+        let mut open = [q[0]; 4];
+        let (mut ni, mut no) = (0usize, 0usize);
+        for &c in q {
+            if c.d < 0.0 {
+                inside[ni] = c;
+                ni += 1;
+            } else if c.d > 0.0 {
+                open[no] = c;
+                no += 1;
+            }
+        }
+        if ni == 0 || no == 0 {
             return;
         }
-        let mid = |c: &[Corner]| c.iter().map(|c| c.p).sum::<DVec3>() / c.len() as f64;
-        let out = mid(&open) - mid(&inside);
-        match (inside.len(), open.len()) {
-            (2, 2) => {
-                let e = [(0, 0), (0, 1), (1, 1), (1, 0)].map(|(i, o)| self.point(inside[i], open[o], 0, None));
-                self.tri([e[0], e[1], e[2]], out);
-                self.tri([e[0], e[2], e[3]], out);
-            }
-            _ => {
-                let (one, rest) = if inside.len() == 1 { (inside[0], &open) } else { (open[0], &inside) };
-                let e = [0, 1, 2].map(|i| self.point(one, rest[i], 0, None));
-                self.tri(e, out);
-            }
+        let mut mi = DVec3::ZERO;
+        for c in &inside[..ni] {
+            mi += c.p;
+        }
+        let mut mo = DVec3::ZERO;
+        for c in &open[..no] {
+            mo += c.p;
+        }
+        let out = mo / no as f64 - mi / ni as f64;
+        if ni == 2 && no == 2 {
+            let e = [(0, 0), (0, 1), (1, 1), (1, 0)].map(|(i, o)| self.point(inside[i], open[o], 0, None));
+            self.tri([e[0], e[1], e[2]], out);
+            self.tri([e[0], e[2], e[3]], out);
+        } else {
+            let (one, rest) = if ni == 1 { (inside[0], &open[..no]) } else { (open[0], &inside[..ni]) };
+            let e = [0, 1, 2].map(|i| self.point(one, rest[i], 0, None));
+            self.tri(e, out);
         }
     }
 
     /// The part of a triangle on the box that is stone.
     fn cap(&mut self, q: [Corner; 3], normal: DVec3, face: u32) {
-        let mut ring = Vec::with_capacity(4);
+        let mut ring = [0u32; 6];
+        let mut len = 0usize;
         for k in 0..3 {
             let (a, b) = (q[k], q[(k + 1) % 3]);
             if a.d < 0.0 {
-                ring.push(self.point(a, a, face, Some(normal)));
+                ring[len] = self.point(a, a, face, Some(normal));
+                len += 1;
             }
             if (a.d < 0.0) != (b.d < 0.0) {
-                ring.push(self.point(a, b, face, Some(normal)));
+                ring[len] = self.point(a, b, face, Some(normal));
+                len += 1;
             }
         }
-        for k in 1..ring.len().saturating_sub(1) {
+        for k in 1..len.saturating_sub(1) {
             self.tri([ring[0], ring[k], ring[k + 1]], normal);
         }
     }

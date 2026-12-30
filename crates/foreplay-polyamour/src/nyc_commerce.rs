@@ -15,7 +15,7 @@ use crate::building_pieces::{PieceMesh, PieceVertex};
 use crate::building_trim::{join, lathe, plate, tube};
 use crate::classical::{run_profile, skin};
 use crate::nyc_facade::{festoon, lettering, wreath};
-use crate::nyc_figures::{blend, egg, limb, surface};
+use crate::nyc_figures::{blend, egg, limb, surface_par};
 use crate::nyc_masonry::{v2, v3};
 use bevy_math::{DMat3, DVec2, DVec3};
 use foreplay_people::{Person, PersonRecipe, PoseSpec, Side, motion::curl_hand};
@@ -309,7 +309,7 @@ fn curls(a: &Marks, beard: bool) -> PieceMesh {
         d * b.skull
     };
     let r = v3(1.35, 1.75, 1.55) * a.skull;
-    surface(&f, a.head - r, a.head + r, a.skull * 0.055)
+    surface_par(&f, a.head - r, a.head + r, a.skull * 0.055)
 }
 
 /// Cloth over seated legs: falls from the lap in folds to the feet, or to a hem at `hem`.
@@ -342,7 +342,7 @@ fn skirt(a: &Marks, hem: f64, loose: f64) -> PieceMesh {
         lo = lo.min(*p);
         hi = hi.max(*p);
     }
-    surface(&f, lo - 2.6 * s, hi + 2.2 * s, s * 0.115)
+    surface_par(&f, lo - 2.6 * s, hi + 2.2 * s, s * 0.115)
 }
 
 /// The three figures, the eagle and the rock they sit on. The middle of the clock is at `at`; `k`
@@ -369,7 +369,7 @@ pub fn glory_of_commerce(m: &mut BuildingModel, at: DVec3, k: f64, stuff: Stuff)
         blend(dome, brim, 0.08) * s
     };
     let r = v3(1.6, 1.7, 1.7) * s;
-    g.put(surface(&hat, a.head - r, a.head + r, s * 0.05));
+    g.put(surface_par(&hat, a.head - r, a.head + r, s * 0.05));
     for e in [-1.0, 1.0] {
         let mut w = PieceMesh::default();
         for i in 0..5 {
@@ -395,7 +395,7 @@ pub fn glory_of_commerce(m: &mut BuildingModel, at: DVec3, k: f64, stuff: Stuff)
         let fall = limb(p, end, end + v3(0.75, -4.6, 0.10) * s, 0.42 * s, 0.68 * s) - 0.13 * s * ((q.x * 7.0 + vnoise(q) * 3.0).sin() + 0.5 * (q.y * 3.0 + q.x * 3.0).sin());
         blend(band, fall, 0.25 * s)
     };
-    g.put(surface(&loin, hips - v3(3.0, 5.6, 2.6) * s, hips + v3(3.6, 2.2, 2.8) * s, s * 0.085));
+    g.put(surface_par(&loin, hips - v3(3.0, 5.6, 2.6) * s, hips + v3(3.6, 2.2, 2.8) * s, s * 0.085));
     // the cloak blows out behind both shoulders
     let (sl, sr) = (a.shoulder[0], a.shoulder[1]);
     let cloak = move |u: f64, v: f64| {
@@ -413,7 +413,7 @@ pub fn glory_of_commerce(m: &mut BuildingModel, at: DVec3, k: f64, stuff: Stuff)
         let r = q.x.hypot(q.z * 1.25);
         (((r - 1.35).hypot(q.y + 0.25 * q.z - 0.12 * q.x.abs()) - 0.26) - 0.08 * (q.x.atan2(q.z) * 5.0 + q.y * 9.0).sin()) * s
     };
-    g.put(surface(&roll, a.neck - v3(2.2, 1.4, 2.2) * s, a.neck + v3(2.2, 1.2, 2.2) * s, 0.06 * s));
+    g.put(surface_par(&roll, a.neck - v3(2.2, 1.4, 2.2) * s, a.neck + v3(2.2, 1.2, 2.2) * s, 0.06 * s));
     // staff with two snakes in the left hand
     let h = a.hand[0];
     let up = v3(0.10, 1.0, 0.06).normalize();
@@ -439,7 +439,7 @@ pub fn glory_of_commerce(m: &mut BuildingModel, at: DVec3, k: f64, stuff: Stuff)
         let scale = 0.035 * ((p.x * 9.0).sin() * (p.y * 9.0).sin() + (p.y * 17.0 + (p.x * 9.0).sin()).sin() * 0.5);
         d - scale
     };
-    g.put(surface(&bird, c - v3(1.6, 3.2, 1.4), c + v3(1.6, 2.0, 1.4), 0.075));
+    g.put(surface_par(&bird, c - v3(1.6, 3.2, 1.4), c + v3(1.6, 2.0, 1.4), 0.075));
     for e in [-1.0, 1.0] {
         g.put(wing(c + v3(e * 0.55, 0.55, 0.15), v3(e * 4.15 + 0.1, 5.75, 0.55), v3(e * 0.12, -1.0, 0.10).normalize(), 1.75));
     }
@@ -511,7 +511,7 @@ pub fn glory_of_commerce(m: &mut BuildingModel, at: DVec3, k: f64, stuff: Stuff)
         let arch = 10.58 - p.x.hypot(p.y + 9.03);
         (d - n).max(clock).max(arch).max(-1.75 - p.y)
     };
-    g.put(surface(&rock, v3(-6.8, -1.5, -1.7), v3(6.8, 3.9, 1.6), 0.095));
+    g.put(surface_par(&rock, v3(-6.8, -1.5, -1.7), v3(6.8, 3.9, 1.6), 0.095));
     Ok(())
 }
 
@@ -532,7 +532,7 @@ fn lap(a: &Marks) -> PieceMesh {
         let fold = (q.x * 3.2 + q.y * 2.4 + 5.0 * vnoise(q * 0.7)).sin() * 0.5 + (ahead * 6.0 + q.y * 3.0 + 3.0 * vnoise(q * 1.2)).sin() * 0.3;
         (d - (0.07 + 0.12 * fold) * s).max(-(ahead + 1.4) * s).max((q.y - 1.15) * s)
     };
-    surface(&f, hips - v3(4.6, 3.8, 4.6) * s, hips + v3(4.6, 2.2, 4.6) * s, s * 0.10)
+    surface_par(&f, hips - v3(4.6, 3.8, 4.6) * s, hips + v3(4.6, 2.2, 4.6) * s, s * 0.10)
 }
 
 /// Upper part of a gown on a seated woman, open at the neck and arms.
@@ -560,7 +560,7 @@ fn bodice(a: &Marks) -> PieceMesh {
         (d - (0.03 + 0.11 * fold) * s).max(neck * s).max((y - 1.9) * s)
     };
     let r = DVec3::splat(3.6 * s);
-    surface(&f, a.chest - r, a.chest + r, s * 0.085)
+    surface_par(&f, a.chest - r, a.chest + r, s * 0.085)
 }
 
 const MERCURY: &str = "R humerus z 14; R humerus x -10; R forearm y -22; L humerus z -52; L humerus x -80; L forearm y -78; L grip 1.0; R grip 0.15; L femur x 14; L tibia x 24; L femur z 6; R femur x -3; lumbar_1 z 4; thoracic_6 z -5; cervical_5 y -26; cervical_5 x -8";
