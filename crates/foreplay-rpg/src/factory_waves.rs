@@ -858,6 +858,28 @@ pub struct FactoryTickReport {
     pub completed_research: Vec<String>,
 }
 
+/// Non-serialized runtime scratch & validated endpoint cache for [`FactoryNetwork`].
+/// Always compares equal so `PartialEq` ignores transient caches after serde round-trips.
+#[derive(Clone, Debug, Default)]
+struct FactoryRuntimeCache {
+    belt_endpoints: Vec<(usize, usize)>,
+    slot_meta: Vec<u64>,
+    scratch_id: String,
+    scratch_multi: Vec<(String, u32)>,
+}
+
+impl PartialEq for FactoryRuntimeCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+const SLOT_FLAG_HAS_OUT: u64 = 1 << 32;
+const SLOT_FLAG_IS_STORAGE: u64 = 1 << 33;
+const SLOT_FLAG_AWAKE: u64 = 1 << 34;
+const SLOT_ROOM_MASK: u64 = u32::MAX as u64;
+const INVALID_ENDPOINT: (usize, usize) = (usize::MAX, usize::MAX);
+
 /// Deterministic factory simulation network managing machines, belt links, and power grids.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FactoryNetwork {
@@ -876,6 +898,8 @@ pub struct FactoryNetwork {
     machine_order: Vec<String>,
     #[serde(default)]
     last_unlocked_recipe_count: usize,
+    #[serde(skip)]
+    runtime_cache: FactoryRuntimeCache,
 }
 
 impl FactoryNetwork {
@@ -1045,6 +1069,85 @@ impl FactoryNetwork {
         (generation, demand, ratio)
     }
 
+    #[inline]
+    fn add_qty(map: &mut BTreeMap<String, u32>, key: &str, delta: u32) {
+        if let Some(slot) = map.get_mut(key) {
+            *slot += delta;
+        } else {
+            map.insert(key.to_owned(), delta);
+        }
+    }
+
+    #[inline]
+    fn pack_slot_meta(dest_room: u32, has_out: bool, is_storage: bool, awake: bool) -> u64 {
+        u64::from(dest_room)
+            | if has_out { SLOT_FLAG_HAS_OUT } else { 0 }
+            | if is_storage { SLOT_FLAG_IS_STORAGE } else { 0 }
+            | if awake { SLOT_FLAG_AWAKE } else { 0 }
+    }
+
+    #[inline]
+    fn two_mut<T>(slice: &mut [T], a: usize, b: usize) -> (&mut T, &mut T) {
+        assert!(a != b, "belt endpoint indices must be distinct");
+        if a < b {
+            let (left, right) = slice.split_at_mut(b);
+            (&mut left[a], &mut right[0])
+        } else {
+            let (left, right) = slice.split_at_mut(a);
+            (&mut right[0], &mut left[b])
+        }
+    }
+
+    #[inline]
+    fn resolve_belt_endpoints(
+        b_idx: usize,
+        belt: &BeltLink,
+        machine_order: &[String],
+        cache: &mut [(usize, usize)],
+    ) -> Option<(usize, usize)> {
+        let from = belt.from_machine.as_str();
+        let to = belt.to_machine.as_str();
+        if let Some(&(fi, ti)) = cache.get(b_idx)
+            && fi < machine_order.len()
+            && ti < machine_order.len()
+            && machine_order[fi] == from
+            && machine_order[ti] == to
+        {
+            return Some((fi, ti));
+        }
+        let fi = machine_order.binary_search_by(|k| k.as_str().cmp(from)).ok()?;
+        let ti = machine_order.binary_search_by(|k| k.as_str().cmp(to)).ok()?;
+        if let Some(slot) = cache.get_mut(b_idx) {
+            *slot = (fi, ti);
+        }
+        Some((fi, ti))
+    }
+
+    #[inline]
+    fn accumulate_power(m: &MachineNode, generation: &mut f64, demand: &mut f64) {
+        if !m.enabled {
+            return;
+        }
+        if let MachineKind::Generator {
+            fuel_item_id,
+            fuel_progress,
+            ..
+        } = &m.kind
+        {
+            let has_power_fuel = match fuel_item_id {
+                None => true,
+                Some(fid) => {
+                    *fuel_progress > 0.0 || m.input_buffer.get(fid).copied().unwrap_or(0) > 0
+                }
+            };
+            if has_power_fuel {
+                *generation += m.power_gen_mw.max(0.0);
+            }
+        } else {
+            *demand += m.power_draw_mw.max(0.0);
+        }
+    }
+
     /// Advances the factory simulation by 1 tick without technology gating.
     pub fn tick(&mut self) -> FactoryTickReport {
         self.step_internal(None)
@@ -1058,36 +1161,80 @@ impl FactoryNetwork {
 
     fn step_internal(&mut self, mut tech_tree: Option<&mut TechResearchTree>) -> FactoryTickReport {
         self.tick_count += 1;
-        self.ensure_sleep_index_synced();
+        if let Some(report) = self.try_step_internal(tech_tree.as_deref_mut()) {
+            return report;
+        }
+        self.rebuild_sleep_index_preserving_state();
+        self.runtime_cache.belt_endpoints.clear();
+        self.try_step_internal(tech_tree)
+            .expect("sleep index matches machines immediately after rebuild")
+    }
 
-        let prev_ratio = self.last_satisfaction_ratio;
-        let (total_generation_mw, total_demand_mw, satisfaction_ratio) = self.evaluate_power_grid();
-        self.last_satisfaction_ratio = satisfaction_ratio;
+    fn try_step_internal(
+        &mut self,
+        mut tech_tree: Option<&mut TechResearchTree>,
+    ) -> Option<FactoryTickReport> {
+        let Self {
+            tick_count,
+            machines,
+            belts,
+            belt_lines,
+            recipes,
+            last_satisfaction_ratio,
+            sleep_bitset,
+            machine_order,
+            last_unlocked_recipe_count,
+            runtime_cache,
+            ..
+        } = self;
+
+        if machine_order.len() != machines.len() || sleep_bitset.len() != machines.len() {
+            return None;
+        }
+
+        // Single BTreeMap traversal per tick: verify key sync, collect flat `&mut MachineNode`
+        // slice (eliminating all Phase 2 BTreeMap lookups), and accumulate power totals.
+        let mut total_generation_mw = 0.0;
+        let mut total_demand_mw = 0.0;
+        let mut slots: Vec<&mut MachineNode> = Vec::with_capacity(machines.len());
+        for (idx, (key, m)) in machines.iter_mut().enumerate() {
+            if key != &machine_order[idx] {
+                return None;
+            }
+            Self::accumulate_power(m, &mut total_generation_mw, &mut total_demand_mw);
+            slots.push(m);
+        }
+
+        let satisfaction_ratio = if total_demand_mw <= 1e-9 {
+            1.0
+        } else {
+            (total_generation_mw / total_demand_mw).clamp(0.0, 1.0)
+        };
+        let prev_ratio = *last_satisfaction_ratio;
+        *last_satisfaction_ratio = satisfaction_ratio;
         let is_brownout = total_demand_mw > 1e-9 && satisfaction_ratio < 1.0 - 1e-9;
 
         let power_changed = (satisfaction_ratio - prev_ratio).abs() > 1e-9;
         let current_unlocked = tech_tree.as_ref().map_or(0, |t| t.unlocked_recipes.len());
-        let tech_changed = current_unlocked != self.last_unlocked_recipe_count;
-        self.last_unlocked_recipe_count = current_unlocked;
+        let tech_changed = current_unlocked != *last_unlocked_recipe_count;
+        *last_unlocked_recipe_count = current_unlocked;
 
         if power_changed || tech_changed {
-            for (idx, id) in self.machine_order.iter().enumerate() {
-                if let Some(m) = self.machines.get(id) {
-                    let wake_for_power = power_changed
-                        && m.enabled
-                        && m.power_draw_mw > 1e-9
-                        && matches!(
-                            m.state,
-                            ProductionState::Brownout | ProductionState::TurnedOn
-                        );
-                    let wake_for_tech = tech_changed
-                        && matches!(
-                            m.state,
-                            ProductionState::LockedRecipe | ProductionState::Idle
-                        );
-                    if wake_for_power || wake_for_tech {
-                        self.sleep_bitset.wake(idx);
-                    }
+            for (idx, m) in slots.iter().enumerate() {
+                let wake_for_power = power_changed
+                    && m.enabled
+                    && m.power_draw_mw > 1e-9
+                    && matches!(
+                        m.state,
+                        ProductionState::Brownout | ProductionState::TurnedOn
+                    );
+                let wake_for_tech = tech_changed
+                    && matches!(
+                        m.state,
+                        ProductionState::LockedRecipe | ProductionState::Idle
+                    );
+                if wake_for_power || wake_for_tech {
+                    sleep_bitset.wake(idx);
                 }
             }
         }
@@ -1095,231 +1242,299 @@ impl FactoryNetwork {
         let mut items_produced: BTreeMap<String, u32> = BTreeMap::new();
         let mut completed_research: Vec<String> = Vec::new();
 
-        // Phase 1: Step only awake generators and powered production machines deterministically.
-        let awake_indices: Vec<usize> = self.sleep_bitset.iter_awake().collect();
-        for idx in awake_indices {
-            let id = self.machine_order[idx].clone();
-            let mut machine = match self.machines.remove(&id) {
-                Some(m) => m,
-                None => continue,
-            };
-
-            if !machine.enabled {
-                machine.state = ProductionState::TurnedOff;
-                self.sleep_bitset.sleep(idx);
-                self.machines.insert(id, machine);
-                continue;
-            }
-
-            let requires_power = machine.power_draw_mw > 1e-9;
-            if requires_power && satisfaction_ratio <= 1e-9 {
-                machine.state = ProductionState::Brownout;
-                self.machines.insert(id, machine);
-                continue;
-            }
-
-            let effective_ratio = if requires_power {
-                satisfaction_ratio
-            } else {
-                1.0
-            };
-
-            match &mut machine.kind {
-                MachineKind::Generator {
-                    fuel_item_id,
-                    ticks_per_fuel,
-                    fuel_progress,
-                    ..
-                } => {
-                    if let Some(fid) = fuel_item_id {
-                        if *fuel_progress <= 0.0
-                            && let Some(avail) = machine.input_buffer.get_mut(fid)
-                            && *avail > 0
-                        {
-                            *avail -= 1;
-                            if *avail == 0 {
-                                machine.input_buffer.remove(fid);
-                            }
-                            *fuel_progress = (*ticks_per_fuel).max(1.0);
-                        }
-                        if *fuel_progress > 0.0 {
-                            *fuel_progress = (*fuel_progress - 1.0).max(0.0);
-                            machine.state = ProductionState::TurnedOn;
-                        } else {
-                            machine.state = ProductionState::Idle;
-                        }
+        // Phase 1: Step awake machines straight through flat `slots`, packing Phase 2 metadata
+        // into one reused Vec<u64>.
+        let slot_meta = &mut runtime_cache.slot_meta;
+        slot_meta.clear();
+        slot_meta.reserve(slots.len());
+        for (idx, machine) in slots.iter_mut().enumerate() {
+            let is_storage = matches!(machine.kind, MachineKind::Storage);
+            if sleep_bitset.is_awake(idx) {
+                if !machine.enabled {
+                    machine.state = ProductionState::TurnedOff;
+                    sleep_bitset.sleep(idx);
+                } else {
+                    let requires_power = machine.power_draw_mw > 1e-9;
+                    if requires_power && satisfaction_ratio <= 1e-9 {
+                        machine.state = ProductionState::Brownout;
                     } else {
-                        machine.state = ProductionState::TurnedOn;
-                    }
-                }
-                MachineKind::Storage => {
-                    // Ensure any stray input items settle into output_buffer for downstream belts.
-                    if !machine.input_buffer.is_empty() {
-                        let drained = std::mem::take(&mut machine.input_buffer);
-                        for (item, qty) in drained {
-                            *machine.output_buffer.entry(item).or_insert(0) += qty;
-                        }
-                    }
-                    machine.state = ProductionState::TurnedOn;
-                }
-                MachineKind::Miner {
-                    resource_item_id,
-                    base_rate_per_tick,
-                } => {
-                    let rate = *base_rate_per_tick;
-                    let item_id = resource_item_id.clone();
-                    let used = machine.total_output_items();
-                    if used >= machine.buffer_capacity {
-                        machine.state = ProductionState::OutputFull;
-                    } else {
-                        machine.craft_progress += rate * effective_ratio;
-                        while machine.craft_progress >= 1.0 - 1e-9
-                            && machine.total_output_items() < machine.buffer_capacity
-                        {
-                            machine.craft_progress = (machine.craft_progress - 1.0).max(0.0);
-                            *machine.output_buffer.entry(item_id.clone()).or_insert(0) += 1;
-                            *items_produced.entry(item_id.clone()).or_insert(0) += 1;
-                        }
-                        if machine.total_output_items() >= machine.buffer_capacity {
-                            machine.craft_progress = machine.craft_progress.min(1.0);
-                            machine.state = ProductionState::OutputFull;
-                        } else if is_brownout && requires_power {
-                            machine.state = ProductionState::Brownout;
+                        let effective_ratio = if requires_power {
+                            satisfaction_ratio
                         } else {
-                            machine.state = ProductionState::TurnedOn;
-                        }
-                    }
-                }
-                MachineKind::Smelter {
-                    recipe_id,
-                    speed_multiplier,
-                }
-                | MachineKind::Assembler {
-                    recipe_id,
-                    speed_multiplier,
-                } => {
-                    let speed = *speed_multiplier;
-                    let assigned = recipe_id.clone();
-                    if let Some(rid) = assigned {
-                        if let Some(recipe) = self.recipes.get(&rid).cloned() {
-                            let recipe_unlocked = match (&recipe.required_tech, &tech_tree) {
-                                (Some(tech_id), Some(tree)) => tree.is_unlocked(tech_id),
-                                (Some(_), None) => false,
-                                (None, _) => true,
-                            };
+                            1.0
+                        };
 
-                            if !recipe_unlocked {
-                                machine.state = ProductionState::LockedRecipe;
-                            } else {
-                                Self::step_recipe_machine(
-                                    &mut machine,
-                                    &recipe,
-                                    speed * effective_ratio,
-                                    is_brownout && requires_power,
-                                    &mut items_produced,
-                                );
-                            }
-                        } else {
-                            machine.state = ProductionState::Idle;
-                        }
-                    } else {
-                        machine.state = ProductionState::Idle;
-                    }
-                }
-                MachineKind::ResearchLab {
-                    active_tech_id,
-                    packs_per_tick,
-                } => {
-                    let tech_opt = active_tech_id.clone();
-                    let rate = *packs_per_tick;
-                    if let (Some(tech_id), Some(tree)) = (tech_opt, tech_tree.as_deref_mut()) {
-                        if tree.can_research(&tech_id).is_ok() {
-                            machine.craft_progress += rate * effective_ratio;
-                            let mut any_consumed = false;
-                            while machine.craft_progress >= 1.0 - 1e-9 {
-                                let consumed = Self::try_consume_one_pack_for_tech(
-                                    &mut machine.input_buffer,
-                                    &tech_id,
-                                    tree,
-                                    &mut completed_research,
-                                );
-                                if !consumed {
-                                    machine.craft_progress = machine.craft_progress.min(1.0);
-                                    break;
-                                }
-                                any_consumed = true;
-                                machine.craft_progress = (machine.craft_progress - 1.0).max(0.0);
-                            }
-                            machine.state = if !any_consumed && machine.craft_progress < 1.0 {
-                                if is_brownout && requires_power {
-                                    ProductionState::Brownout
+                        let MachineNode {
+                            kind,
+                            input_buffer,
+                            output_buffer,
+                            buffer_capacity,
+                            craft_progress,
+                            in_progress_craft,
+                            state,
+                            ..
+                        } = &mut **machine;
+
+                        match kind {
+                            MachineKind::Generator {
+                                fuel_item_id,
+                                ticks_per_fuel,
+                                fuel_progress,
+                                ..
+                            } => {
+                                if let Some(fid) = fuel_item_id {
+                                    if *fuel_progress <= 0.0
+                                        && let Some(avail) = input_buffer.get_mut(fid)
+                                        && *avail > 0
+                                    {
+                                        *avail -= 1;
+                                        if *avail == 0 {
+                                            input_buffer.remove(fid);
+                                        }
+                                        *fuel_progress = (*ticks_per_fuel).max(1.0);
+                                    }
+                                    if *fuel_progress > 0.0 {
+                                        *fuel_progress = (*fuel_progress - 1.0).max(0.0);
+                                        *state = ProductionState::TurnedOn;
+                                    } else {
+                                        *state = ProductionState::Idle;
+                                    }
                                 } else {
-                                    ProductionState::Idle
+                                    *state = ProductionState::TurnedOn;
                                 }
-                            } else if is_brownout && requires_power {
-                                ProductionState::Brownout
-                            } else {
-                                ProductionState::TurnedOn
-                            };
-                        } else {
-                            machine.state = ProductionState::Idle;
+                            }
+                            MachineKind::Storage => {
+                                if !input_buffer.is_empty() {
+                                    let drained = std::mem::take(input_buffer);
+                                    for (item, qty) in drained {
+                                        *output_buffer.entry(item).or_insert(0) += qty;
+                                    }
+                                }
+                                *state = ProductionState::TurnedOn;
+                            }
+                            MachineKind::Miner {
+                                resource_item_id,
+                                base_rate_per_tick,
+                            } => {
+                                let used: u32 = output_buffer.values().sum();
+                                if used >= *buffer_capacity {
+                                    *state = ProductionState::OutputFull;
+                                } else {
+                                    *craft_progress += *base_rate_per_tick * effective_ratio;
+                                    let mut cur_used = used;
+                                    let mut minted = 0_u32;
+                                    while *craft_progress >= 1.0 - 1e-9
+                                        && cur_used < *buffer_capacity
+                                    {
+                                        *craft_progress = (*craft_progress - 1.0).max(0.0);
+                                        cur_used += 1;
+                                        minted += 1;
+                                    }
+                                    if minted > 0 {
+                                        Self::add_qty(
+                                            output_buffer,
+                                            resource_item_id.as_str(),
+                                            minted,
+                                        );
+                                        Self::add_qty(
+                                            &mut items_produced,
+                                            resource_item_id.as_str(),
+                                            minted,
+                                        );
+                                    }
+                                    if cur_used >= *buffer_capacity {
+                                        *craft_progress = craft_progress.min(1.0);
+                                        *state = ProductionState::OutputFull;
+                                    } else if is_brownout && requires_power {
+                                        *state = ProductionState::Brownout;
+                                    } else {
+                                        *state = ProductionState::TurnedOn;
+                                    }
+                                }
+                            }
+                            MachineKind::Smelter {
+                                recipe_id,
+                                speed_multiplier,
+                            }
+                            | MachineKind::Assembler {
+                                recipe_id,
+                                speed_multiplier,
+                            } => {
+                                if let Some(rid) = recipe_id.as_deref() {
+                                    if let Some(recipe) = recipes.get(rid) {
+                                        let recipe_unlocked =
+                                            match (&recipe.required_tech, &tech_tree) {
+                                                (Some(tech_id), Some(tree)) => {
+                                                    tree.is_unlocked(tech_id)
+                                                }
+                                                (Some(_), None) => false,
+                                                (None, _) => true,
+                                            };
+
+                                        if !recipe_unlocked {
+                                            *state = ProductionState::LockedRecipe;
+                                        } else {
+                                            Self::step_recipe_fields(
+                                                input_buffer,
+                                                output_buffer,
+                                                *buffer_capacity,
+                                                craft_progress,
+                                                in_progress_craft,
+                                                state,
+                                                recipe,
+                                                *speed_multiplier * effective_ratio,
+                                                is_brownout && requires_power,
+                                                &mut items_produced,
+                                            );
+                                        }
+                                    } else {
+                                        *state = ProductionState::Idle;
+                                    }
+                                } else {
+                                    *state = ProductionState::Idle;
+                                }
+                            }
+                            MachineKind::ResearchLab {
+                                active_tech_id,
+                                packs_per_tick,
+                            } => {
+                                if let (Some(tech_id), Some(tree)) =
+                                    (active_tech_id.as_deref(), tech_tree.as_deref_mut())
+                                {
+                                    if tree.can_research(tech_id).is_ok() {
+                                        *craft_progress += *packs_per_tick * effective_ratio;
+                                        let mut any_consumed = false;
+                                        while *craft_progress >= 1.0 - 1e-9 {
+                                            let consumed = Self::try_consume_one_pack_for_tech(
+                                                input_buffer,
+                                                tech_id,
+                                                tree,
+                                                &mut completed_research,
+                                            );
+                                            if !consumed {
+                                                *craft_progress = craft_progress.min(1.0);
+                                                break;
+                                            }
+                                            any_consumed = true;
+                                            *craft_progress = (*craft_progress - 1.0).max(0.0);
+                                        }
+                                        *state = if !any_consumed && *craft_progress < 1.0 {
+                                            if is_brownout && requires_power {
+                                                ProductionState::Brownout
+                                            } else {
+                                                ProductionState::Idle
+                                            }
+                                        } else if is_brownout && requires_power {
+                                            ProductionState::Brownout
+                                        } else {
+                                            ProductionState::TurnedOn
+                                        };
+                                    } else {
+                                        *state = ProductionState::Idle;
+                                    }
+                                } else {
+                                    *state = ProductionState::Idle;
+                                }
+                            }
                         }
-                    } else {
-                        machine.state = ProductionState::Idle;
+
+                        let sleep_now = Self::should_machine_sleep(machine);
+                        sleep_bitset.set_awake(idx, !sleep_now);
                     }
                 }
             }
-
-            let sleep_now = Self::should_machine_sleep(&machine);
-            self.sleep_bitset.set_awake(idx, !sleep_now);
-            self.machines.insert(id, machine);
+            let used: u32 = if is_storage {
+                machine.output_buffer.values().sum()
+            } else {
+                machine.input_buffer.values().sum()
+            };
+            slot_meta.push(Self::pack_slot_meta(
+                machine.buffer_capacity.saturating_sub(used),
+                !machine.output_buffer.is_empty(),
+                is_storage,
+                sleep_bitset.is_awake(idx),
+            ));
         }
 
         // If a research lab completed a technology during Phase 1, wake any locked-recipe machines.
         if !completed_research.is_empty() {
             if let Some(tree) = tech_tree.as_ref() {
-                self.last_unlocked_recipe_count = tree.unlocked_recipes.len();
+                *last_unlocked_recipe_count = tree.unlocked_recipes.len();
             }
-            for (idx, id) in self.machine_order.iter().enumerate() {
-                if let Some(m) = self.machines.get(id)
-                    && matches!(m.state, ProductionState::LockedRecipe)
-                {
-                    self.sleep_bitset.wake(idx);
+            for (idx, m) in slots.iter().enumerate() {
+                if matches!(m.state, ProductionState::LockedRecipe) {
+                    sleep_bitset.wake(idx);
+                    slot_meta[idx] |= SLOT_FLAG_AWAKE;
                 }
             }
         }
 
-        // Phase 2: Execute finite-throughput belt transfers deterministically, waking active endpoints.
+        // Phase 2: Execute finite-throughput belt transfers directly via validated endpoint cache
+        // and `slots` split_at_mut (0 BTreeMap lookups and 0 binary searches in steady state).
+        let belt_endpoints = &mut runtime_cache.belt_endpoints;
+        if belt_endpoints.len() != belts.len() {
+            belt_endpoints.clear();
+            belt_endpoints.resize(belts.len(), INVALID_ENDPOINT);
+        }
         let mut items_moved_on_belts = 0_u32;
-        let belt_ids: Vec<String> = self.belts.keys().cloned().collect();
-        for belt_id in belt_ids {
-            let mut belt = match self.belts.remove(&belt_id) {
-                Some(b) => b,
-                None => continue,
-            };
+        let scratch_id = &mut runtime_cache.scratch_id;
+        let scratch_multi = &mut runtime_cache.scratch_multi;
+        for (b_idx, belt) in belts.values_mut().enumerate() {
             belt.moved_last_tick = 0;
 
             if belt.enabled && belt.items_per_tick > 0 && belt.from_machine != belt.to_machine {
-                let moved = self.transfer_along_belt(&belt);
+                let Some((fi, ti)) =
+                    Self::resolve_belt_endpoints(b_idx, belt, machine_order, belt_endpoints)
+                else {
+                    continue;
+                };
+                if fi == ti {
+                    continue;
+                }
+                let fmeta = slot_meta[fi];
+                let tmeta = slot_meta[ti];
+                let dest_room = (tmeta & SLOT_ROOM_MASK) as u32;
+                if (fmeta & SLOT_FLAG_HAS_OUT) == 0 || dest_room == 0 {
+                    continue;
+                }
+                let (from_mut, to_mut) = Self::two_mut(&mut slots, fi, ti);
+                let moved = Self::transfer_along_belt_refs(
+                    from_mut,
+                    to_mut,
+                    (tmeta & SLOT_FLAG_IS_STORAGE) != 0,
+                    belt.item_filter.as_deref(),
+                    belt.items_per_tick.min(dest_room),
+                    scratch_id,
+                    scratch_multi,
+                );
                 belt.moved_last_tick = moved;
                 belt.total_moved += u64::from(moved);
                 items_moved_on_belts += moved;
                 if moved > 0 {
-                    self.wake_machine(&belt.from_machine);
-                    self.wake_machine(&belt.to_machine);
+                    let new_room = dest_room.saturating_sub(moved);
+                    slot_meta[ti] = (tmeta & !SLOT_ROOM_MASK) | u64::from(new_room);
+                    if from_mut.output_buffer.is_empty() {
+                        slot_meta[fi] &= !SLOT_FLAG_HAS_OUT;
+                    }
+                    if (fmeta & SLOT_FLAG_AWAKE) == 0 {
+                        sleep_bitset.wake(fi);
+                        slot_meta[fi] |= SLOT_FLAG_AWAKE;
+                    }
+                    if (tmeta & SLOT_FLAG_AWAKE) == 0 {
+                        sleep_bitset.wake(ti);
+                        slot_meta[ti] |= SLOT_FLAG_AWAKE;
+                    }
                 }
             }
-
-            self.belts.insert(belt_id, belt);
         }
 
         // Phase 3: Advance any standalone O(1) gap-compressed BeltTransportLine instances.
-        for line in self.belt_lines.values_mut() {
+        for line in belt_lines.values_mut() {
             let _ = line.advance(1);
         }
 
-        FactoryTickReport {
-            tick: self.tick_count,
+        Some(FactoryTickReport {
+            tick: *tick_count,
             total_generation_mw,
             total_demand_mw,
             satisfaction_ratio,
@@ -1327,14 +1542,13 @@ impl FactoryNetwork {
             items_moved_on_belts,
             items_produced,
             completed_research,
-        }
+        })
     }
 
     /// `WorldDirector` Tier-3 background simulation (`DirectorTier::Tier3BackgroundSim`):
     /// advances production, fuel drain, and steady-state belt throughput analytically over `dt_secs`
     /// in $O(M + B)$ time without iterating tick-by-tick.
     pub fn advance_analytical_tier3(&mut self, dt_secs: f64) -> AnalyticalTier3Report {
-        self.ensure_sleep_index_synced();
         let dt = if dt_secs.is_finite() && dt_secs > 0.0 {
             dt_secs
         } else {
@@ -1348,19 +1562,16 @@ impl FactoryNetwork {
             };
         let effective_ticks = dt * tps;
 
-        let (_, _, satisfaction_ratio) = self.evaluate_power_grid();
-        self.last_satisfaction_ratio = satisfaction_ratio;
-
-        let mut items_produced: BTreeMap<String, u32> = BTreeMap::new();
-        let mut items_moved_on_belts = 0_u32;
-
         if effective_ticks <= 0.0 {
+            self.ensure_sleep_index_synced();
+            let (_, _, satisfaction_ratio) = self.evaluate_power_grid();
+            self.last_satisfaction_ratio = satisfaction_ratio;
             return AnalyticalTier3Report {
                 dt_secs: dt,
                 effective_ticks,
                 satisfaction_ratio,
-                items_produced,
-                items_moved_on_belts,
+                items_produced: BTreeMap::new(),
+                items_moved_on_belts: 0,
                 awake_machines: self.sleep_bitset.awake_count(),
                 sleeping_machines: self.sleep_bitset.sleeping_count(),
             };
@@ -1370,269 +1581,401 @@ impl FactoryNetwork {
             .tick_count
             .saturating_add(effective_ticks.round().max(1.0) as u64);
 
-        // Analytical machine pass (step only awake machines, updating sleep bitset states).
-        let awake_indices: Vec<usize> = self.sleep_bitset.iter_awake().collect();
-        for idx in awake_indices {
-            let id = self.machine_order[idx].clone();
-            let Some(mut machine) = self.machines.remove(&id) else {
-                continue;
-            };
-            if !machine.enabled {
-                machine.state = ProductionState::TurnedOff;
-                self.sleep_bitset.sleep(idx);
-                self.machines.insert(id, machine);
-                continue;
-            }
-            let requires_power = machine.power_draw_mw > 1e-9;
-            if requires_power && satisfaction_ratio <= 1e-9 {
-                machine.state = ProductionState::Brownout;
-                self.machines.insert(id, machine);
-                continue;
-            }
-            let eff_ratio = if requires_power {
-                satisfaction_ratio
-            } else {
-                1.0
-            };
+        if let Some(report) = self.try_advance_analytical_tier3(dt, effective_ticks) {
+            return report;
+        }
+        self.rebuild_sleep_index_preserving_state();
+        self.runtime_cache.belt_endpoints.clear();
+        self.try_advance_analytical_tier3(dt, effective_ticks)
+            .expect("sleep index matches machines immediately after rebuild")
+    }
 
-            match &mut machine.kind {
-                MachineKind::Generator {
-                    fuel_item_id,
-                    ticks_per_fuel,
-                    fuel_progress,
-                    ..
-                } => {
-                    if let Some(fid) = fuel_item_id {
-                        let tpf = (*ticks_per_fuel).max(1.0);
-                        let mut rem_ticks = effective_ticks;
-                        if *fuel_progress > 0.0 {
-                            let burn = rem_ticks.min(*fuel_progress);
-                            *fuel_progress -= burn;
-                            rem_ticks -= burn;
-                        }
-                        if rem_ticks > 0.0
-                            && let Some(avail) = machine.input_buffer.get_mut(fid)
-                            && *avail > 0
-                        {
-                            let total_fuel_ticks = f64::from(*avail) * tpf;
-                            if rem_ticks >= total_fuel_ticks {
-                                *avail = 0;
-                                *fuel_progress = 0.0;
-                            } else {
-                                let whole_consumed = (rem_ticks / tpf).floor() as u32;
-                                let leftover_ticks = rem_ticks - f64::from(whole_consumed) * tpf;
-                                *avail = avail.saturating_sub(whole_consumed);
-                                if leftover_ticks > 1e-9 && *avail > 0 {
-                                    *avail -= 1;
-                                    *fuel_progress = (tpf - leftover_ticks).max(0.0);
-                                }
-                            }
-                            if *avail == 0 {
-                                machine.input_buffer.remove(fid);
-                            }
-                        }
-                        machine.state = if *fuel_progress > 0.0
-                            || machine.input_buffer.get(fid).copied().unwrap_or(0) > 0
-                        {
-                            ProductionState::TurnedOn
-                        } else {
-                            ProductionState::Idle
-                        };
+    fn try_advance_analytical_tier3(
+        &mut self,
+        dt: f64,
+        effective_ticks: f64,
+    ) -> Option<AnalyticalTier3Report> {
+        let Self {
+            machines,
+            belts,
+            belt_lines,
+            recipes,
+            last_satisfaction_ratio,
+            sleep_bitset,
+            machine_order,
+            runtime_cache,
+            ..
+        } = self;
+
+        if machine_order.len() != machines.len() || sleep_bitset.len() != machines.len() {
+            return None;
+        }
+
+        let mut total_generation_mw = 0.0;
+        let mut total_demand_mw = 0.0;
+        let mut slots: Vec<&mut MachineNode> = Vec::with_capacity(machines.len());
+        for (idx, (key, m)) in machines.iter_mut().enumerate() {
+            if key != &machine_order[idx] {
+                return None;
+            }
+            Self::accumulate_power(m, &mut total_generation_mw, &mut total_demand_mw);
+            slots.push(m);
+        }
+
+        let satisfaction_ratio = if total_demand_mw <= 1e-9 {
+            1.0
+        } else {
+            (total_generation_mw / total_demand_mw).clamp(0.0, 1.0)
+        };
+        *last_satisfaction_ratio = satisfaction_ratio;
+
+        let mut items_produced: BTreeMap<String, u32> = BTreeMap::new();
+        let mut items_moved_on_belts = 0_u32;
+
+        // Analytical machine pass directly over `slots`, packing Phase 2 metadata into one Vec<u64>.
+        let slot_meta = &mut runtime_cache.slot_meta;
+        slot_meta.clear();
+        slot_meta.reserve(slots.len());
+        for (idx, machine) in slots.iter_mut().enumerate() {
+            let is_storage = matches!(machine.kind, MachineKind::Storage);
+            if sleep_bitset.is_awake(idx) {
+                if !machine.enabled {
+                    machine.state = ProductionState::TurnedOff;
+                    sleep_bitset.sleep(idx);
+                } else {
+                    let requires_power = machine.power_draw_mw > 1e-9;
+                    if requires_power && satisfaction_ratio <= 1e-9 {
+                        machine.state = ProductionState::Brownout;
                     } else {
-                        machine.state = ProductionState::TurnedOn;
-                    }
-                }
-                MachineKind::Miner {
-                    resource_item_id,
-                    base_rate_per_tick,
-                } => {
-                    let rate = *base_rate_per_tick;
-                    let item = resource_item_id.clone();
-                    let room = machine
-                        .buffer_capacity
-                        .saturating_sub(machine.total_output_items());
-                    if room == 0 {
-                        machine.state = ProductionState::OutputFull;
-                    } else {
-                        let total_prog =
-                            machine.craft_progress + rate * eff_ratio * effective_ticks;
-                        let whole = (total_prog.floor().max(0.0) as u32).min(room);
-                        machine.craft_progress = if whole >= room {
-                            0.0
+                        let eff_ratio = if requires_power {
+                            satisfaction_ratio
                         } else {
-                            (total_prog - f64::from(whole)).max(0.0)
+                            1.0
                         };
-                        if whole > 0 {
-                            *machine.output_buffer.entry(item.clone()).or_insert(0) += whole;
-                            *items_produced.entry(item).or_insert(0) += whole;
-                        }
-                        machine.state = if machine.total_output_items() >= machine.buffer_capacity {
-                            ProductionState::OutputFull
-                        } else if requires_power && eff_ratio < 1.0 - 1e-9 {
-                            ProductionState::Brownout
-                        } else {
-                            ProductionState::TurnedOn
-                        };
-                    }
-                }
-                MachineKind::Smelter {
-                    recipe_id,
-                    speed_multiplier,
-                }
-                | MachineKind::Assembler {
-                    recipe_id,
-                    speed_multiplier,
-                } => {
-                    let speed = *speed_multiplier;
-                    let rid_opt = recipe_id.clone();
-                    if let Some(rid) = rid_opt
-                        && let Some(recipe) = self.recipes.get(&rid).cloned()
-                    {
-                        if recipe.required_tech.is_some() {
-                            machine.state = ProductionState::LockedRecipe;
-                        } else {
-                            let ticks_req = recipe.ticks_required.max(1e-6);
-                            let out_batch: u32 = recipe.outputs.iter().map(|s| s.quantity).sum();
-                            let room = machine
-                                .buffer_capacity
-                                .saturating_sub(machine.total_output_items());
-                            let max_by_room = room.checked_div(out_batch).unwrap_or(u32::MAX);
-                            let max_by_inputs = recipe
-                                .inputs
-                                .iter()
-                                .filter(|ing| ing.quantity > 0)
-                                .map(|ing| {
-                                    machine.input_buffer.get(&ing.item_id).copied().unwrap_or(0)
-                                        / ing.quantity
-                                })
-                                .min()
-                                .unwrap_or(u32::MAX);
-                            let in_flight = u32::from(machine.in_progress_craft);
-                            let total_possible = max_by_room.min(max_by_inputs + in_flight);
-                            if total_possible == 0 {
-                                machine.state = if max_by_room == 0 {
-                                    ProductionState::OutputFull
-                                } else {
-                                    ProductionState::Idle
-                                };
-                            } else {
-                                let total_prog =
-                                    machine.craft_progress + speed * eff_ratio * effective_ticks;
-                                let crafts = ((total_prog / ticks_req).floor().max(0.0) as u32)
-                                    .min(total_possible);
-                                let new_inputs_needed = crafts.saturating_sub(in_flight);
-                                for ing in &recipe.inputs {
-                                    let consume = ing.quantity.saturating_mul(new_inputs_needed);
-                                    if consume > 0
-                                        && let Some(slot) =
-                                            machine.input_buffer.get_mut(&ing.item_id)
+
+                        let MachineNode {
+                            kind,
+                            input_buffer,
+                            output_buffer,
+                            buffer_capacity,
+                            craft_progress,
+                            in_progress_craft,
+                            state,
+                            ..
+                        } = &mut **machine;
+
+                        match kind {
+                            MachineKind::Generator {
+                                fuel_item_id,
+                                ticks_per_fuel,
+                                fuel_progress,
+                                ..
+                            } => {
+                                if let Some(fid) = fuel_item_id {
+                                    let tpf = (*ticks_per_fuel).max(1.0);
+                                    let mut rem_ticks = effective_ticks;
+                                    if *fuel_progress > 0.0 {
+                                        let burn = rem_ticks.min(*fuel_progress);
+                                        *fuel_progress -= burn;
+                                        rem_ticks -= burn;
+                                    }
+                                    if rem_ticks > 0.0
+                                        && let Some(avail) = input_buffer.get_mut(fid)
+                                        && *avail > 0
                                     {
-                                        *slot = slot.saturating_sub(consume);
-                                        if *slot == 0 {
-                                            machine.input_buffer.remove(&ing.item_id);
+                                        let total_fuel_ticks = f64::from(*avail) * tpf;
+                                        if rem_ticks >= total_fuel_ticks {
+                                            *avail = 0;
+                                            *fuel_progress = 0.0;
+                                        } else {
+                                            let whole_consumed = (rem_ticks / tpf).floor() as u32;
+                                            let leftover_ticks =
+                                                rem_ticks - f64::from(whole_consumed) * tpf;
+                                            *avail = avail.saturating_sub(whole_consumed);
+                                            if leftover_ticks > 1e-9 && *avail > 0 {
+                                                *avail -= 1;
+                                                *fuel_progress = (tpf - leftover_ticks).max(0.0);
+                                            }
+                                        }
+                                        if *avail == 0 {
+                                            input_buffer.remove(fid);
                                         }
                                     }
-                                }
-                                if crafts >= in_flight {
-                                    machine.in_progress_craft = false;
-                                }
-                                machine.craft_progress = if crafts >= total_possible {
-                                    0.0
-                                } else {
-                                    (total_prog - f64::from(crafts) * ticks_req).max(0.0)
-                                };
-                                for out in &recipe.outputs {
-                                    let prod = out.quantity.saturating_mul(crafts);
-                                    if prod > 0 {
-                                        *machine
-                                            .output_buffer
-                                            .entry(out.item_id.clone())
-                                            .or_insert(0) += prod;
-                                        *items_produced.entry(out.item_id.clone()).or_insert(0) +=
-                                            prod;
-                                    }
-                                }
-                                machine.state =
-                                    if machine.total_output_items() >= machine.buffer_capacity {
-                                        ProductionState::OutputFull
-                                    } else if crafts < total_possible {
+                                    *state = if *fuel_progress > 0.0
+                                        || input_buffer.get(fid).copied().unwrap_or(0) > 0
+                                    {
                                         ProductionState::TurnedOn
                                     } else {
                                         ProductionState::Idle
                                     };
+                                } else {
+                                    *state = ProductionState::TurnedOn;
+                                }
+                            }
+                            MachineKind::Miner {
+                                resource_item_id,
+                                base_rate_per_tick,
+                            } => {
+                                let used: u32 = output_buffer.values().sum();
+                                let room = buffer_capacity.saturating_sub(used);
+                                if room == 0 {
+                                    *state = ProductionState::OutputFull;
+                                } else {
+                                    let total_prog = *craft_progress
+                                        + *base_rate_per_tick * eff_ratio * effective_ticks;
+                                    let whole = (total_prog.floor().max(0.0) as u32).min(room);
+                                    *craft_progress = if whole >= room {
+                                        0.0
+                                    } else {
+                                        (total_prog - f64::from(whole)).max(0.0)
+                                    };
+                                    if whole > 0 {
+                                        Self::add_qty(
+                                            output_buffer,
+                                            resource_item_id.as_str(),
+                                            whole,
+                                        );
+                                        Self::add_qty(
+                                            &mut items_produced,
+                                            resource_item_id.as_str(),
+                                            whole,
+                                        );
+                                    }
+                                    *state = if used + whole >= *buffer_capacity {
+                                        ProductionState::OutputFull
+                                    } else if requires_power && eff_ratio < 1.0 - 1e-9 {
+                                        ProductionState::Brownout
+                                    } else {
+                                        ProductionState::TurnedOn
+                                    };
+                                }
+                            }
+                            MachineKind::Smelter {
+                                recipe_id,
+                                speed_multiplier,
+                            }
+                            | MachineKind::Assembler {
+                                recipe_id,
+                                speed_multiplier,
+                            } => {
+                                if let Some(rid) = recipe_id.as_deref()
+                                    && let Some(recipe) = recipes.get(rid)
+                                {
+                                    if recipe.required_tech.is_some() {
+                                        *state = ProductionState::LockedRecipe;
+                                    } else {
+                                        let ticks_req = recipe.ticks_required.max(1e-6);
+                                        let out_batch: u32 =
+                                            recipe.outputs.iter().map(|s| s.quantity).sum();
+                                        let out_used: u32 = output_buffer.values().sum();
+                                        let room = buffer_capacity.saturating_sub(out_used);
+                                        let max_by_room =
+                                            room.checked_div(out_batch).unwrap_or(u32::MAX);
+                                        let max_by_inputs = recipe
+                                            .inputs
+                                            .iter()
+                                            .filter(|ing| ing.quantity > 0)
+                                            .map(|ing| {
+                                                input_buffer
+                                                    .get(&ing.item_id)
+                                                    .copied()
+                                                    .unwrap_or(0)
+                                                    / ing.quantity
+                                            })
+                                            .min()
+                                            .unwrap_or(u32::MAX);
+                                        let in_flight = u32::from(*in_progress_craft);
+                                        let total_possible =
+                                            max_by_room.min(max_by_inputs + in_flight);
+                                        if total_possible == 0 {
+                                            *state = if max_by_room == 0 {
+                                                ProductionState::OutputFull
+                                            } else {
+                                                ProductionState::Idle
+                                            };
+                                        } else {
+                                            let total_prog = *craft_progress
+                                                + *speed_multiplier * eff_ratio * effective_ticks;
+                                            let crafts =
+                                                ((total_prog / ticks_req).floor().max(0.0) as u32)
+                                                    .min(total_possible);
+                                            let new_inputs_needed =
+                                                crafts.saturating_sub(in_flight);
+                                            for ing in &recipe.inputs {
+                                                let consume =
+                                                    ing.quantity.saturating_mul(new_inputs_needed);
+                                                if consume > 0
+                                                    && let Some(slot) =
+                                                        input_buffer.get_mut(&ing.item_id)
+                                                {
+                                                    *slot = slot.saturating_sub(consume);
+                                                    if *slot == 0 {
+                                                        input_buffer.remove(&ing.item_id);
+                                                    }
+                                                }
+                                            }
+                                            if crafts >= in_flight {
+                                                *in_progress_craft = false;
+                                            }
+                                            *craft_progress = if crafts >= total_possible {
+                                                0.0
+                                            } else {
+                                                (total_prog - f64::from(crafts) * ticks_req)
+                                                    .max(0.0)
+                                            };
+                                            let mut added_out = 0_u32;
+                                            for out in &recipe.outputs {
+                                                let prod = out.quantity.saturating_mul(crafts);
+                                                if prod > 0 {
+                                                    added_out = added_out.saturating_add(prod);
+                                                    Self::add_qty(
+                                                        output_buffer,
+                                                        out.item_id.as_str(),
+                                                        prod,
+                                                    );
+                                                    Self::add_qty(
+                                                        &mut items_produced,
+                                                        out.item_id.as_str(),
+                                                        prod,
+                                                    );
+                                                }
+                                            }
+                                            *state = if out_used.saturating_add(added_out)
+                                                >= *buffer_capacity
+                                            {
+                                                ProductionState::OutputFull
+                                            } else if crafts < total_possible {
+                                                ProductionState::TurnedOn
+                                            } else {
+                                                ProductionState::Idle
+                                            };
+                                        }
+                                    }
+                                } else {
+                                    *state = ProductionState::Idle;
+                                }
+                            }
+                            MachineKind::Storage => {
+                                if !input_buffer.is_empty() {
+                                    let drained = std::mem::take(input_buffer);
+                                    for (item, qty) in drained {
+                                        *output_buffer.entry(item).or_insert(0) += qty;
+                                    }
+                                }
+                                *state = ProductionState::TurnedOn;
+                            }
+                            MachineKind::ResearchLab { .. } => {
+                                *state = ProductionState::Idle;
                             }
                         }
-                    } else {
-                        machine.state = ProductionState::Idle;
+
+                        let sleep_now = Self::should_machine_sleep(machine);
+                        sleep_bitset.set_awake(idx, !sleep_now);
                     }
-                }
-                MachineKind::Storage => {
-                    if !machine.input_buffer.is_empty() {
-                        let drained = std::mem::take(&mut machine.input_buffer);
-                        for (item, qty) in drained {
-                            *machine.output_buffer.entry(item).or_insert(0) += qty;
-                        }
-                    }
-                    machine.state = ProductionState::TurnedOn;
-                }
-                MachineKind::ResearchLab { .. } => {
-                    machine.state = ProductionState::Idle;
                 }
             }
-
-            let sleep_now = Self::should_machine_sleep(&machine);
-            self.sleep_bitset.set_awake(idx, !sleep_now);
-            self.machines.insert(id, machine);
+            let used: u32 = if is_storage {
+                machine.output_buffer.values().sum()
+            } else {
+                machine.input_buffer.values().sum()
+            };
+            slot_meta.push(Self::pack_slot_meta(
+                machine.buffer_capacity.saturating_sub(used),
+                !machine.output_buffer.is_empty(),
+                is_storage,
+                sleep_bitset.is_awake(idx),
+            ));
         }
 
-        // Single-pass analytical belt forwarding capped at `items_per_tick * effective_ticks`.
-        let belt_ids: Vec<String> = self.belts.keys().cloned().collect();
-        for belt_id in belt_ids {
-            let Some(mut belt) = self.belts.remove(&belt_id) else {
-                continue;
-            };
+        // Single-pass analytical belt forwarding via validated endpoint cache and `slots`.
+        let belt_endpoints = &mut runtime_cache.belt_endpoints;
+        if belt_endpoints.len() != belts.len() {
+            belt_endpoints.clear();
+            belt_endpoints.resize(belts.len(), INVALID_ENDPOINT);
+        }
+        let scratch_id = &mut runtime_cache.scratch_id;
+        let scratch_multi = &mut runtime_cache.scratch_multi;
+        for (b_idx, belt) in belts.values_mut().enumerate() {
             belt.moved_last_tick = 0;
             if belt.enabled && belt.items_per_tick > 0 && belt.from_machine != belt.to_machine {
                 let cap = (f64::from(belt.items_per_tick) * effective_ticks)
                     .floor()
                     .max(0.0) as u32;
-                if cap > 0 {
-                    let mut synthetic = belt.clone();
-                    synthetic.items_per_tick = cap;
-                    let moved = self.transfer_along_belt(&synthetic);
-                    belt.moved_last_tick = moved;
-                    belt.total_moved = belt.total_moved.saturating_add(u64::from(moved));
-                    items_moved_on_belts = items_moved_on_belts.saturating_add(moved);
-                    if moved > 0 {
-                        self.wake_machine(&belt.from_machine);
-                        self.wake_machine(&belt.to_machine);
+                if cap == 0 {
+                    continue;
+                }
+                let Some((fi, ti)) =
+                    Self::resolve_belt_endpoints(b_idx, belt, machine_order, belt_endpoints)
+                else {
+                    continue;
+                };
+                if fi == ti {
+                    continue;
+                }
+                let fmeta = slot_meta[fi];
+                let tmeta = slot_meta[ti];
+                let dest_room = (tmeta & SLOT_ROOM_MASK) as u32;
+                if (fmeta & SLOT_FLAG_HAS_OUT) == 0 || dest_room == 0 {
+                    continue;
+                }
+                let (from_mut, to_mut) = Self::two_mut(&mut slots, fi, ti);
+                let moved = Self::transfer_along_belt_refs(
+                    from_mut,
+                    to_mut,
+                    (tmeta & SLOT_FLAG_IS_STORAGE) != 0,
+                    belt.item_filter.as_deref(),
+                    cap.min(dest_room),
+                    scratch_id,
+                    scratch_multi,
+                );
+                belt.moved_last_tick = moved;
+                belt.total_moved = belt.total_moved.saturating_add(u64::from(moved));
+                items_moved_on_belts = items_moved_on_belts.saturating_add(moved);
+                if moved > 0 {
+                    let new_room = dest_room.saturating_sub(moved);
+                    slot_meta[ti] = (tmeta & !SLOT_ROOM_MASK) | u64::from(new_room);
+                    if from_mut.output_buffer.is_empty() {
+                        slot_meta[fi] &= !SLOT_FLAG_HAS_OUT;
+                    }
+                    if (fmeta & SLOT_FLAG_AWAKE) == 0 {
+                        sleep_bitset.wake(fi);
+                        slot_meta[fi] |= SLOT_FLAG_AWAKE;
+                    }
+                    if (tmeta & SLOT_FLAG_AWAKE) == 0 {
+                        sleep_bitset.wake(ti);
+                        slot_meta[ti] |= SLOT_FLAG_AWAKE;
                     }
                 }
             }
-            self.belts.insert(belt_id, belt);
         }
 
         // Advance any attached O(1) BeltTransportLines by `effective_ticks`.
         let line_steps = effective_ticks.floor().max(0.0) as u32;
         if line_steps > 0 {
-            for line in self.belt_lines.values_mut() {
+            for line in belt_lines.values_mut() {
                 let _ = line.advance(line_steps);
             }
         }
 
-        AnalyticalTier3Report {
+        Some(AnalyticalTier3Report {
             dt_secs: dt,
             effective_ticks,
             satisfaction_ratio,
             items_produced,
             items_moved_on_belts,
-            awake_machines: self.sleep_bitset.awake_count(),
-            sleeping_machines: self.sleep_bitset.sleeping_count(),
-        }
+            awake_machines: sleep_bitset.awake_count(),
+            sleeping_machines: sleep_bitset.sleeping_count(),
+        })
     }
 
-    fn step_recipe_machine(
-        machine: &mut MachineNode,
+    #[allow(clippy::too_many_arguments)]
+    fn step_recipe_fields(
+        input_buffer: &mut BTreeMap<String, u32>,
+        output_buffer: &mut BTreeMap<String, u32>,
+        buffer_capacity: u32,
+        craft_progress: &mut f64,
+        in_progress_craft: &mut bool,
+        state: &mut ProductionState,
         recipe: &FactoryRecipe,
         progress_delta: f64,
         is_brownout: bool,
@@ -1640,81 +1983,74 @@ impl FactoryNetwork {
     ) {
         let ticks_needed = recipe.ticks_required.max(1e-6);
         let output_batch_total: u32 = recipe.outputs.iter().map(|s| s.quantity).sum();
+        let mut out_used: u32 = output_buffer.values().sum();
 
-        if !machine.in_progress_craft {
+        if !*in_progress_craft {
             let has_inputs = recipe.inputs.iter().all(|ing| {
-                machine.input_buffer.get(&ing.item_id).copied().unwrap_or(0) >= ing.quantity
+                input_buffer.get(&ing.item_id).copied().unwrap_or(0) >= ing.quantity
             });
-            let room = machine
-                .buffer_capacity
-                .saturating_sub(machine.total_output_items());
+            let room = buffer_capacity.saturating_sub(out_used);
             if !has_inputs {
-                machine.state = ProductionState::Idle;
+                *state = ProductionState::Idle;
                 return;
             }
             if room < output_batch_total {
-                machine.state = ProductionState::OutputFull;
+                *state = ProductionState::OutputFull;
                 return;
             }
             for ing in &recipe.inputs {
                 if ing.quantity == 0 {
                     continue;
                 }
-                if let Some(count) = machine.input_buffer.get_mut(&ing.item_id) {
+                if let Some(count) = input_buffer.get_mut(&ing.item_id) {
                     *count -= ing.quantity;
                     if *count == 0 {
-                        machine.input_buffer.remove(&ing.item_id);
+                        input_buffer.remove(&ing.item_id);
                     }
                 }
             }
-            machine.in_progress_craft = true;
+            *in_progress_craft = true;
         }
 
-        machine.craft_progress += progress_delta;
+        *craft_progress += progress_delta;
 
-        while machine.in_progress_craft && machine.craft_progress >= ticks_needed - 1e-9 {
-            let room = machine
-                .buffer_capacity
-                .saturating_sub(machine.total_output_items());
+        while *in_progress_craft && *craft_progress >= ticks_needed - 1e-9 {
+            let room = buffer_capacity.saturating_sub(out_used);
             if room < output_batch_total {
-                machine.craft_progress = ticks_needed;
-                machine.state = ProductionState::OutputFull;
+                *craft_progress = ticks_needed;
+                *state = ProductionState::OutputFull;
                 return;
             }
 
-            machine.craft_progress = (machine.craft_progress - ticks_needed).max(0.0);
-            machine.in_progress_craft = false;
+            *craft_progress = (*craft_progress - ticks_needed).max(0.0);
+            *in_progress_craft = false;
 
             for out in &recipe.outputs {
                 if out.quantity > 0 {
-                    *machine
-                        .output_buffer
-                        .entry(out.item_id.clone())
-                        .or_insert(0) += out.quantity;
-                    *items_produced.entry(out.item_id.clone()).or_insert(0) += out.quantity;
+                    out_used += out.quantity;
+                    Self::add_qty(output_buffer, out.item_id.as_str(), out.quantity);
+                    Self::add_qty(items_produced, out.item_id.as_str(), out.quantity);
                 }
             }
 
             let has_next_inputs = recipe.inputs.iter().all(|ing| {
-                machine.input_buffer.get(&ing.item_id).copied().unwrap_or(0) >= ing.quantity
+                input_buffer.get(&ing.item_id).copied().unwrap_or(0) >= ing.quantity
             });
-            let next_room = machine
-                .buffer_capacity
-                .saturating_sub(machine.total_output_items());
-            if has_next_inputs && next_room >= output_batch_total && machine.craft_progress > 1e-9 {
+            let next_room = buffer_capacity.saturating_sub(out_used);
+            if has_next_inputs && next_room >= output_batch_total && *craft_progress > 1e-9 {
                 for ing in &recipe.inputs {
-                    if let Some(count) = machine.input_buffer.get_mut(&ing.item_id) {
+                    if let Some(count) = input_buffer.get_mut(&ing.item_id) {
                         *count -= ing.quantity;
                         if *count == 0 {
-                            machine.input_buffer.remove(&ing.item_id);
+                            input_buffer.remove(&ing.item_id);
                         }
                     }
                 }
-                machine.in_progress_craft = true;
+                *in_progress_craft = true;
             }
         }
 
-        machine.state = if is_brownout {
+        *state = if is_brownout {
             ProductionState::Brownout
         } else {
             ProductionState::TurnedOn
@@ -1752,72 +2088,95 @@ impl FactoryNetwork {
         false
     }
 
-    fn transfer_along_belt(&mut self, belt: &BeltLink) -> u32 {
-        let Some(from_node) = self.machines.get(&belt.from_machine) else {
-            return 0;
-        };
-        let Some(to_node) = self.machines.get(&belt.to_machine) else {
-            return 0;
-        };
-
-        let to_used = if matches!(to_node.kind, MachineKind::Storage) {
-            to_node.total_output_items()
-        } else {
-            to_node.total_input_items()
-        };
-        let dest_room = to_node.buffer_capacity.saturating_sub(to_used);
-        let mut budget = belt.items_per_tick.min(dest_room);
-        if budget == 0 {
+    fn transfer_along_belt_refs(
+        from_mut: &mut MachineNode,
+        to_mut: &mut MachineNode,
+        to_is_storage: bool,
+        item_filter: Option<&str>,
+        budget: u32,
+        scratch_id: &mut String,
+        scratch_multi: &mut Vec<(String, u32)>,
+    ) -> u32 {
+        if budget == 0 || from_mut.output_buffer.is_empty() {
             return 0;
         }
+        let target_buf = if to_is_storage {
+            &mut to_mut.output_buffer
+        } else {
+            &mut to_mut.input_buffer
+        };
 
-        let mut transfers: Vec<(String, u32)> = Vec::new();
-        for (item_id, &qty) in &from_node.output_buffer {
-            if let Some(filter) = &belt.item_filter
-                && filter != item_id
-            {
-                continue;
+        if let Some(filter) = item_filter {
+            let take = {
+                let Some(slot) = from_mut.output_buffer.get_mut(filter) else {
+                    return 0;
+                };
+                let take = (*slot).min(budget);
+                *slot -= take;
+                if *slot == 0 {
+                    from_mut.output_buffer.remove(filter);
+                }
+                take
+            };
+            if take == 0 {
+                return 0;
             }
-            let take = qty.min(budget);
+            Self::add_qty(target_buf, filter, take);
+            return take;
+        }
+
+        if from_mut.output_buffer.len() == 1 {
+            let (take, empty) = if let Some((item_id, qty)) = from_mut.output_buffer.iter_mut().next() {
+                let take = (*qty).min(budget);
+                if take == 0 {
+                    return 0;
+                }
+                scratch_id.clear();
+                scratch_id.push_str(item_id.as_str());
+                *qty -= take;
+                (take, *qty == 0)
+            } else {
+                return 0;
+            };
+            if empty {
+                from_mut.output_buffer.clear();
+            }
+            Self::add_qty(target_buf, scratch_id.as_str(), take);
+            return take;
+        }
+
+        let mut rem = budget;
+        scratch_multi.clear();
+        for (item_id, &qty) in &from_mut.output_buffer {
+            let take = qty.min(rem);
             if take > 0 {
-                transfers.push((item_id.clone(), take));
-                budget -= take;
-                if budget == 0 {
+                scratch_multi.push((item_id.clone(), take));
+                rem -= take;
+                if rem == 0 {
                     break;
                 }
             }
         }
-
-        if transfers.is_empty() {
+        if scratch_multi.is_empty() {
             return 0;
         }
-
         let mut total_moved = 0_u32;
-        if let Some(from_mut) = self.machines.get_mut(&belt.from_machine) {
-            for (item_id, qty) in &transfers {
-                if let Some(slot) = from_mut.output_buffer.get_mut(item_id) {
-                    *slot -= *qty;
-                    if *slot == 0 {
-                        from_mut.output_buffer.remove(item_id);
-                    }
-                    total_moved += *qty;
+        for (item_id, qty) in scratch_multi.iter() {
+            if let Some(slot) = from_mut.output_buffer.get_mut(item_id) {
+                *slot -= *qty;
+                if *slot == 0 {
+                    from_mut.output_buffer.remove(item_id);
                 }
+                total_moved += *qty;
             }
         }
-
-        if let Some(to_mut) = self.machines.get_mut(&belt.to_machine) {
-            let target_buf = if matches!(to_mut.kind, MachineKind::Storage) {
-                &mut to_mut.output_buffer
-            } else {
-                &mut to_mut.input_buffer
-            };
-            for (item_id, qty) in transfers {
-                *target_buf.entry(item_id).or_insert(0) += qty;
-            }
+        for (item_id, qty) in scratch_multi.drain(..) {
+            *target_buf.entry(item_id).or_insert(0) += qty;
         }
-
         total_moved
     }
+
+
 }
 
 /// Research discipline mirroring `Factory.Research.Category.*`.
@@ -3368,5 +3727,57 @@ mod tests {
         assert!((tier3.satisfaction_ratio - 1.0).abs() < 1e-9);
         assert!(tier3.items_produced.get("iron_ore").copied().unwrap_or(0) >= 2);
         assert!(net.machine("storage").unwrap().output_count("iron_ore") >= 10);
+    }
+
+    #[test]
+    fn factory_network_fan_in_external_key_swap_and_belt_cache_stay_exact() {
+        let mut net = FactoryNetwork::new().with_analytical_ticks_per_sec(1.0);
+        net.add_machine(MachineNode::generator(
+            "gen",
+            GeneratorKind::SolarPanel,
+            100.0,
+        ))
+        .unwrap();
+        for id in ["m1", "m2", "m3"] {
+            let mut m = MachineNode::miner(id, "iron_ore", 5.0, 5.0, 50);
+            m.output_buffer.insert("iron_ore".into(), 10);
+            net.add_machine(m).unwrap();
+        }
+        net.add_machine(MachineNode::storage("store", 7)).unwrap();
+        net.add_belt(BeltLink::new("b1", "m1", "store", BeltTier::Mk3))
+            .unwrap();
+        net.add_belt(BeltLink::new("b2", "m2", "store", BeltTier::Mk3))
+            .unwrap();
+        net.add_belt(BeltLink::new("b3", "m3", "store", BeltTier::Mk3))
+            .unwrap();
+
+        // Warm runtime cache and verify fan-in respects storage capacity strictly.
+        let r1 = net.tick();
+        assert_eq!(r1.items_moved_on_belts, 7);
+        assert_eq!(net.machine("store").unwrap().output_count("iron_ore"), 7);
+
+        // External mutation 1: swap machine key at the EXACT SAME map length & retarget belt.
+        let old = net.machines.remove("m2").unwrap();
+        net.machines.insert("z2".into(), old);
+        net.belts.get_mut("b2").unwrap().from_machine = "z2".into();
+        let _ = net.tick();
+        assert_eq!(net.machine("store").unwrap().output_count("iron_ore"), 7);
+        assert!(net.is_machine_awake("z2"));
+
+        // External mutation 2: add store2 & retarget b2 to it, exercising Tier-3 cache refresh.
+        let mut store2 = MachineNode::storage("store2", 20);
+        store2.output_buffer.insert("copper_ore".into(), 1);
+        net.machines.insert("store2".into(), store2);
+        net.belts.get_mut("b2").unwrap().to_machine = "store2".into();
+
+        let r2 = net.advance_analytical_tier3(1.0);
+        assert_eq!(net.machine("store").unwrap().output_count("iron_ore"), 7);
+        assert!(net.machine("store2").unwrap().output_count("iron_ore") > 0);
+        assert!(r2.items_moved_on_belts > 0);
+
+        // PartialEq must ignore the skipped runtime_cache after serde round-trip.
+        let json = serde_json::to_string(&net).unwrap();
+        let decoded: FactoryNetwork = serde_json::from_str(&json).unwrap();
+        assert_eq!(net, decoded);
     }
 }
