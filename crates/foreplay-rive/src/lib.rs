@@ -15,6 +15,7 @@
 //! drips off.
 
 mod blood;
+mod fast;
 mod meat;
 mod sheet;
 
