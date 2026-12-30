@@ -20,6 +20,7 @@
 
 use crate::ball::{Ball, GRAVITY, Goal, Touch};
 use crate::duo::{Build, Fingers};
+use crate::give::Give;
 use crate::hockey::{Icing, Stick};
 use crate::ice::{Edge, Runners};
 use crate::limbs::{ANKLE, One, Shaft, Trunk};
@@ -140,6 +141,9 @@ pub struct Goalie {
     clock: f32,
     style: Style,
     gear: Vec<Gear>,
+    /// Waist, back and neck give a little to slides, drops and stops.
+    give: Option<Give>,
+    give_root: Option<Vec3>,
 }
 
 impl Goalie {
@@ -147,6 +151,7 @@ impl Goalie {
     pub fn new(build: Build, goal: Goal, skill: f32, seed: u32) -> Self {
         let mut one = One::new(build);
         one.calm = true;
+        let give = Give::new(&one.build.sk);
         let yaw = goal.out.x.atan2(goal.out.z);
         let at = goal.at + goal.out * 0.9;
         let feet = [1.0, -1.0].map(|s| {
@@ -182,6 +187,8 @@ impl Goalie {
             clock: 0.0,
             style: Style::relaxed(),
             gear: vec![],
+            give,
+            give_root: None,
         }
     }
 
@@ -492,7 +499,27 @@ impl Goalie {
         self.one.carry(&c, g);
         self.legs(yaw, floor, &stood, g);
         self.one.look(yaw, &Trunk { look: Vec3::ONE, ..Trunk::default() }, puck.at, g);
-        self.arms(dt, yaw, out);
+        if let Some(give) = &mut self.give {
+            let root = g.pos[self.one.joints.trunk[0]];
+            if !root.is_finite() || !dt.is_finite() {
+                give.reset();
+                self.give_root = None;
+            } else if dt > 0.0 {
+                let max_step = (12.0 * dt).max(1.0);
+                let jumped = self
+                    .give_root
+                    .is_some_and(|was| was.distance_squared(root) > max_step * max_step);
+                if dt > 0.25 || jumped {
+                    give.reset();
+                    self.give_root = Some(root);
+                } else {
+                    self.give_root = Some(root);
+                    give.rides(dt, &self.one, g);
+                }
+            }
+        }
+        let arm_dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
+        self.arms(arm_dt, yaw, out);
         self.wear(yaw, out);
         let closed = Fingers { curl: 0.85, ..Fingers::default() };
         out.fingers = [Fingers { curl: if self.held.is_some() { 0.75 } else { 0.35 }, ..Fingers::default() }, closed];
@@ -897,5 +924,147 @@ mod tests {
             me.step(DT, was, &mut puck, touch, &mut now);
         }
         assert!(puck.at.y < 0.1, "puck stayed up on goalie at {:?}", puck.at);
+    }
+
+    fn angle_deg(a: Quat, b: Quat) -> f32 {
+        let q = (a.conjugate() * b).normalize();
+        (2.0 * Vec3::new(q.x, q.y, q.z).length().atan2(q.w.abs())).to_degrees()
+    }
+
+    fn run_goalie_pair(
+        rate: f32,
+        seconds: f32,
+        puck_at: impl Fn(f32) -> Vec3,
+    ) -> ([f32; 2], [f32; 2], f32) {
+        let dt = 1.0 / rate;
+        let mut live = keeper(17);
+        let mut stiff = live.clone();
+        assert!(live.give.is_some());
+        stiff.give.as_mut().unwrap().much = 0.0;
+        let chest = live.one.joints.trunk[3];
+        let head = live.one.joints.neck[2];
+        let mut out_l = Icing::default();
+        let mut out_s = Icing::default();
+        let mut peak = [0.0f32; 2];
+        let mut end = [0.0f32; 2];
+        let mut head_gear_shift = 0.0f32;
+        let steps = (seconds * rate) as usize;
+        for i in 0..steps {
+            let t = i as f32 * dt;
+            let p = puck_at(t);
+            let mut pl = Ball::of(Make::PUCK, p);
+            let mut ps = Ball::of(Make::PUCK, p);
+            live.step(dt, p, &mut pl, Touch::default(), &mut out_l);
+            stiff.step(dt, p, &mut ps, Touch::default(), &mut out_s);
+            let d_chest = angle_deg(out_l.body.rot[chest], out_s.body.rot[chest]);
+            let d_head = angle_deg(out_l.body.rot[head], out_s.body.rot[head]);
+            peak = [peak[0].max(d_chest), peak[1].max(d_head)];
+            end = [d_chest, d_head];
+            let gl = live.gear().iter().rev().nth(2).unwrap();
+            let gs = stiff.gear().iter().rev().nth(2).unwrap();
+            let expected_head = out_l.body.pos[head]
+                + out_l.body.rot[head] * Vec3::new(0.0, 0.10, 0.03) * live.one.build.size;
+            assert!(gl.at.distance(expected_head) < 1e-4, "head gear missed post-Give head");
+            head_gear_shift = head_gear_shift.max(gl.at.distance(gs.at));
+        }
+        (peak, end, head_gear_shift)
+    }
+
+    #[test]
+    fn standing_still() {
+        // At z = 5.0, spot() places the goalie right at spawn z = 0.90 (no shuffle).
+        let (peak, end, _) = run_goalie_pair(60.0, 2.0, |_| Vec3::new(0.0, 0.013, 5.0));
+        assert!(peak[0] < 0.05 && peak[1] < 0.05, "peak {peak:?}");
+        assert!(end[0] < 0.05 && end[1] < 0.05, "end {end:?}");
+    }
+
+    #[test]
+    fn lunge_stop_gives_and_settles() {
+        let (peak, end, gear_shift) = run_goalie_pair(60.0, 3.5, |t| {
+            if t < 0.6 {
+                Vec3::new(0.0, 0.013, 7.0)
+            } else if t < 1.2 {
+                Vec3::new(4.5, 0.013, 4.0)
+            } else if t < 1.5 {
+                Vec3::new(-3.5, 0.013, 5.0)
+            } else {
+                Vec3::new(-3.5, 0.013, 5.0)
+            }
+        });
+        assert!(peak[0] > 0.25 && peak[1] > 0.25, "peak {peak:?}");
+        assert!(gear_shift > 0.002, "gear_shift {gear_shift}");
+        assert!(end[0] < peak[0] * 0.35 && end[1] < peak[1] * 0.35, "peak {peak:?} end {end:?}");
+    }
+
+    #[test]
+    fn rate_consistent_and_teleport_safe() {
+        let path = |t: f32| {
+            if t < 0.5 {
+                Vec3::new(0.0, 0.013, 7.0)
+            } else if t < 1.1 {
+                Vec3::new(4.5, 0.013, 4.0)
+            } else {
+                Vec3::new(0.0, 0.013, 7.0)
+            }
+        };
+        let (p60, _, _) = run_goalie_pair(60.0, 2.0, path);
+        let (p120, _, _) = run_goalie_pair(120.0, 2.0, path);
+        for k in 0..2 {
+            let ratio = p120[k] / p60[k].max(1e-4);
+            assert!((0.65..1.55).contains(&ratio), "p60 {p60:?} p120 {p120:?}");
+        }
+
+        // Teleport resets Give cleanly and gear stays locked to post-Give body.
+        let mut live = keeper(23);
+        let mut stiff = live.clone();
+        stiff.give.as_mut().unwrap().much = 0.0;
+        let chest = live.one.joints.trunk[3];
+        let head = live.one.joints.neck[2];
+        let mut out_l = Icing::default();
+        let mut out_s = Icing::default();
+        for _ in 0..30 {
+            let p = Vec3::new(3.5, 0.013, 5.0);
+            let mut pl = Ball::of(Make::PUCK, p);
+            let mut ps = Ball::of(Make::PUCK, p);
+            live.step(DT, p, &mut pl, Touch::default(), &mut out_l);
+            stiff.step(DT, p, &mut ps, Touch::default(), &mut out_s);
+        }
+        let jump = Vec3::new(10.0, 0.0, 0.0);
+        live.at += jump;
+        stiff.at += jump;
+        for f in &mut live.feet { f.at += jump; f.from += jump; }
+        for f in &mut stiff.feet { f.at += jump; f.from += jump; }
+        let p = jump + Vec3::new(0.0, 0.013, 5.0);
+        let mut pl = Ball::of(Make::PUCK, p);
+        let mut ps = Ball::of(Make::PUCK, p);
+        live.step(DT, p, &mut pl, Touch::default(), &mut out_l);
+        stiff.step(DT, p, &mut ps, Touch::default(), &mut out_s);
+        let d_chest = angle_deg(out_l.body.rot[chest], out_s.body.rot[chest]);
+        let d_head = angle_deg(out_l.body.rot[head], out_s.body.rot[head]);
+        assert!(d_chest < 1e-3 && d_head < 1e-3, "teleport spike {d_chest} {d_head}");
+
+        // Gear chest hitbox matches post-Give body joints.
+        let torso_mid = 0.5 * (out_l.body.pos[live.one.joints.trunk[0]] + out_l.body.pos[live.one.joints.neck[0]]);
+        assert!(live.gear()[4].at.distance(torso_mid) < 1e-4);
+
+        // dt > 0.25 resets safely without huge loop or NaN.
+        let mut pl = Ball::of(Make::PUCK, p);
+        live.step(0.5, p, &mut pl, Touch::default(), &mut out_l);
+        assert!(out_l.body.pos.iter().all(|v| v.is_finite()));
+        assert!(out_l.body.rot.iter().all(|q| q.is_finite()));
+
+        // NaN dt in pose resets Give and clears give_root safely.
+        let mut nan_case = keeper(29);
+        let mut out_n = Icing::default();
+        let pn = Ball::of(Make::PUCK, Vec3::new(0.0, 0.013, 7.0));
+        nan_case.pose(DT, &pn, &mut out_n);
+        assert!(nan_case.give_root.is_some());
+        nan_case.pose(f32::NAN, &pn, &mut out_n);
+        assert!(nan_case.give_root.is_none());
+        let mut resume = Icing::default();
+        nan_case.at = Vec3::new(0.0, 0.0, 0.9);
+        nan_case.pose(DT, &pn, &mut resume);
+        assert!(resume.body.pos.iter().all(|v| v.is_finite()));
+        assert!(resume.body.rot.iter().all(|q| q.is_finite()));
     }
 }
