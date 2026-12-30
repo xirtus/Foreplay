@@ -126,12 +126,12 @@ pub struct GrassField {
     pub own_ferns: bool,
 }
 
-/// Built-up ground occupancy at 0.5 m: 1 where a built mesh touches the
-/// ground or roofs it over at deck height.
+/// Built-up ground occupancy at 0.5 m: 1 bit where a built mesh touches the
+/// ground or roofs it over at deck height (8x smaller than `Vec<u8>`).
 struct Occupancy {
     nx: usize,
     nz: usize,
-    data: Vec<u8>,
+    data: Vec<u64>,
 }
 
 const OCC_RES: f32 = 0.5;
@@ -153,8 +153,8 @@ impl Occupancy {
         let mut fields = crate::workers::each(&chunks, |indices| Self::raster(lay, opaque, indices));
         let mut out = fields.pop().expect("one or more triangle batches");
         for f in fields {
-            for (target, &bit) in out.data.iter_mut().zip(&f.data) {
-                *target |= bit;
+            for (target, &word) in out.data.iter_mut().zip(&f.data) {
+                *target |= word;
             }
         }
         out
@@ -163,11 +163,12 @@ impl Occupancy {
     fn raster(lay: &Layout, opaque: &Mesh, indices: &[u32]) -> Self {
         let nx = (2.0 * EXT_X / OCC_RES) as usize + 1;
         let nz = (2.0 * EXT_Z / OCC_RES) as usize + 1;
-        let mut data = vec![0u8; nx * nz];
+        let mut data = vec![0u64; (nx * nz).div_ceil(64)];
         let cell = |x: f32, z: f32| -> (i64, i64) { (((x + EXT_X) / OCC_RES).floor() as i64, ((z + EXT_Z) / OCC_RES).floor() as i64) };
         let mut mark = |i: i64, j: i64| {
             if i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < nz {
-                data[j as usize * nx + i as usize] = 1;
+                let idx = j as usize * nx + i as usize;
+                data[idx >> 6] |= 1u64 << (idx & 63);
             }
         };
         let v = &opaque.vertices;
@@ -241,8 +242,11 @@ impl Occupancy {
         for j in bj - r..=bj + r {
             for i in bi - r..=bi + r {
                 tot += 1;
-                if i >= 0 && j >= 0 && (i as usize) < self.nx && (j as usize) < self.nz && self.data[j as usize * self.nx + i as usize] != 0 {
-                    hit += 1;
+                if i >= 0 && j >= 0 && (i as usize) < self.nx && (j as usize) < self.nz {
+                    let idx = j as usize * self.nx + i as usize;
+                    if (self.data[idx >> 6] >> (idx & 63)) & 1 != 0 {
+                        hit += 1;
+                    }
                 }
             }
         }
@@ -953,7 +957,7 @@ mod tests {
             m.indices.extend([first, first + 1, first + 2]);
         }
         let serial = Occupancy::raster(lay, &m, &m.indices);
-        assert!(serial.data.contains(&1));
+        assert!(serial.data.iter().any(|&w| w != 0));
         assert!(serial.data == Occupancy::parallel(lay, &m, 1).data);
         let mut over = lay.over_water();
         let key = cover_key(lay, &over, 1);

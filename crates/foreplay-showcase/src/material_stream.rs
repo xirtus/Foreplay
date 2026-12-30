@@ -81,15 +81,33 @@ impl Atlas {
     fn pack((albedo, data): Layers) -> Self {
         let size = albedo[0].width();
         let layers = albedo.len() as u32;
-        let mut bytes = Vec::with_capacity(atlas_bytes(size, layers));
+        let stride = rocktex::mip_chain_bytes(size, size);
+        let mut bytes = vec![0u8; atlas_bytes(size, layers)];
+        let mut jobs: Vec<(&mut [u8], RgbaImage, bool)> = Vec::with_capacity(layers as usize * 2);
+        let mut rest = bytes.as_mut_slice();
         for (images, srgb) in [(albedo, true), (data, false)] {
             for image in images {
                 assert_eq!(image.dimensions(), (size, size));
-                for mip in rocktex::mip_chain(image, srgb) {
-                    bytes.extend_from_slice(mip.as_raw());
-                }
+                let (head, tail) = rest.split_at_mut(stride);
+                jobs.push((head, image, srgb));
+                rest = tail;
             }
         }
+        std::thread::scope(|s| {
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(2)
+                .clamp(1, jobs.len().max(1));
+            let per = jobs.len().div_ceil(workers);
+            for chunk in jobs.chunks_mut(per) {
+                s.spawn(move || {
+                    for (dst, image, srgb) in chunk.iter_mut() {
+                        let image = std::mem::take(image);
+                        rocktex::write_mips_into(dst, image, *srgb);
+                    }
+                });
+            }
+        });
         Self {
             size,
             layers,
