@@ -1006,14 +1006,13 @@ fn root_local_basis(facing_xz: Vec2) -> (Vec3, Vec3) {
     (left, forward)
 }
 
-fn compute_facing_xz(
+fn compute_pair_facing_xz(
     world_pose: &[(Vec3, Quat)],
-    root_idx: usize,
     left_hip: Option<usize>,
     right_hip: Option<usize>,
     left_shoulder: Option<usize>,
     right_shoulder: Option<usize>,
-) -> Vec2 {
+) -> Option<Vec2> {
     let pair_facing = |l_idx: Option<usize>, r_idx: Option<usize>| -> Option<Vec2> {
         let l = l_idx.and_then(|i| world_pose.get(i)).map(|(p, _)| *p)?;
         let r = r_idx.and_then(|i| world_pose.get(i)).map(|(p, _)| *p)?;
@@ -1027,13 +1026,11 @@ fn compute_facing_xz(
         }
     };
 
-    if let Some(dir) = pair_facing(left_hip, right_hip) {
-        return dir;
-    }
-    if let Some(dir) = pair_facing(left_shoulder, right_shoulder) {
-        return dir;
-    }
+    pair_facing(left_hip, right_hip).or_else(|| pair_facing(left_shoulder, right_shoulder))
+}
 
+#[inline]
+fn root_facing_xz(world_pose: &[(Vec3, Quat)], root_idx: usize) -> Vec2 {
     let root_fwd = world_pose
         .get(root_idx)
         .map(|(_, rot)| *rot * Vec3::Z)
@@ -1129,15 +1126,8 @@ fn extract_motion_matching_database_indices(
     } else {
         Vec::new()
     };
-    let has_facing_pair =
-        (left_hip_idx.is_some() && right_hip_idx.is_some())
-            || (left_shoulder_idx.is_some() && right_shoulder_idx.is_some());
     let mut facings = Vec::with_capacity(num_frames);
-    let mut alt_facings = if alt_root_candidate.is_some() && !has_facing_pair {
-        Vec::with_capacity(num_frames)
-    } else {
-        Vec::new()
-    };
+    let mut alt_facing_overrides: Vec<(usize, Vec2)> = Vec::new();
 
     let mut prev_unscaled_root0: Option<Vec3> = None;
     let mut root0_is_static = true;
@@ -1176,25 +1166,20 @@ fn extract_motion_matching_database_indices(
                     .unwrap_or(Vec3::ZERO),
             );
         }
-        facings.push(compute_facing_xz(
+        let pair_dir = compute_pair_facing_xz(
             &pose_buf,
-            0,
             left_hip_idx,
             right_hip_idx,
             left_shoulder_idx,
             right_shoulder_idx,
-        ));
-        if let Some(alt_idx) = alt_root_candidate
-            && !has_facing_pair
-        {
-            alt_facings.push(compute_facing_xz(
-                &pose_buf,
-                alt_idx,
-                left_hip_idx,
-                right_hip_idx,
-                left_shoulder_idx,
-                right_shoulder_idx,
-            ));
+        );
+        if let Some(dir) = pair_dir {
+            facings.push(dir);
+        } else {
+            facings.push(root_facing_xz(&pose_buf, 0));
+            if let Some(alt_idx) = alt_root_candidate {
+                alt_facing_overrides.push((frame_idx, root_facing_xz(&pose_buf, alt_idx)));
+            }
         }
     }
 
@@ -1204,11 +1189,12 @@ fn extract_motion_matching_database_indices(
     } else {
         &root0_positions
     };
-    let active_facings = if use_alt && !has_facing_pair {
-        &alt_facings
-    } else {
-        &facings
-    };
+    if use_alt {
+        for (fi, dir) in alt_facing_overrides {
+            facings[fi] = dir;
+        }
+    }
+    let active_facings = &facings;
 
     let dt = clip.frame_time;
     let inv_dt = if dt > 0.0 { 1.0 / dt } else { 0.0 };
@@ -2075,6 +2061,65 @@ Frame Time: 0.1
             let hips_pos = world[1].0 * 0.01;
             assert!((Vec3::from_array(feat.root_world_position) - hips_pos).length() < 1e-6);
             assert!((feat.root_planar_velocity[1] - 2.0).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn degenerate_joint_pairs_fall_back_to_pelvis_rotation() {
+        // Static `root` faces +Z (Yrotation=0); `Hips` faces +X (Yrotation=90);
+        // hip pair lies strictly along Y so its XZ projection is zero.
+        let bvh = "\
+HIERARCHY
+ROOT root
+{
+  OFFSET 0 0 0
+  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+  JOINT Hips
+  {
+    OFFSET 0 100 0
+    CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+    JOINT LeftUpLeg
+    {
+      OFFSET 0 5 0
+      CHANNELS 3 Zrotation Xrotation Yrotation
+    }
+    JOINT RightUpLeg
+    {
+      OFFSET 0 -5 0
+      CHANNELS 3 Zrotation Xrotation Yrotation
+    }
+    JOINT LeftFoot
+    {
+      OFFSET 0 -95 0
+      CHANNELS 3 Zrotation Xrotation Yrotation
+    }
+    JOINT RightFoot
+    {
+      OFFSET 0 -95 0
+      CHANNELS 3 Zrotation Xrotation Yrotation
+    }
+  }
+}
+MOTION
+Frames: 2
+Frame Time: 0.1
+0 0 0 0 0 0  0 100 0 0 0 90  0 0 0  0 0 0  0 0 0  0 0 0
+0 0 0 0 0 0  0 100 0 0 0 90  0 0 0  0 0 0  0 0 0  0 0 0
+";
+        let clip = parse_bvh(bvh).expect("parse degenerate hips");
+        let db = extract_motion_matching_database_with_config(
+            &clip,
+            "LeftFoot",
+            "RightFoot",
+            &MotionMatchingConfig::centimeters(),
+        );
+        assert_eq!(db.len(), 2);
+        for feat in &db {
+            assert!(
+                (feat.facing_direction[0] - 1.0).abs() < 1e-4 && feat.facing_direction[1].abs() < 1e-4,
+                "expected pelvis +X facing fallback, got {:?}",
+                feat.facing_direction
+            );
         }
     }
 }
