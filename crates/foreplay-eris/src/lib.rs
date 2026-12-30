@@ -27,6 +27,7 @@ pub mod inner;
 pub mod living;
 pub mod play;
 pub mod society;
+pub mod world_pulse;
 
 pub use foreplay_ai as toolkit;
 pub use foreplay_ai::brain;

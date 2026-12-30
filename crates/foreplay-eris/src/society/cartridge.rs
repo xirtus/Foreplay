@@ -1025,14 +1025,7 @@ pub unsafe extern "C" fn eris_cartridge_barge_in_count(
         if town >= c.towns {
             return ERIS_ERR_INVALID_TOWN;
         }
-        let count = c
-            .state
-            .media
-            .active_in(town)
-            .iter()
-            .filter(|m| m.kind.is_interrupt() && m.sentiment.is_finite() && m.sentiment >= 0.0)
-            .count();
-        let count_u32 = u32::try_from(count).unwrap_or(u32::MAX);
+        let count_u32 = u32::try_from(c.state.media.barge_in_count(town)).unwrap_or(u32::MAX);
         // SAFETY: Caller guarantees `out_count` is writable for `u32` and non-overlapping;
         // `write_unaligned` permits unaligned buffers.
         unsafe { std::ptr::write_unaligned(out_count, count_u32) };

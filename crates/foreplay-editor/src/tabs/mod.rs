@@ -27,6 +27,7 @@ pub(crate) mod rock_forge;
 pub(crate) mod rock_terrain;
 pub mod script;
 pub mod shader_editor;
+pub mod society_studio;
 pub mod spreadsheet;
 pub(crate) mod terrain_brush;
 pub mod threejs_studio;

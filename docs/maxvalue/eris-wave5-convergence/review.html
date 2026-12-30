@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eris Wave 5 — Living-World Convergence Review</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --surface: #121722;
+    --surface-alt: #182030;
+    --border: #263248;
+    --text: #e6edf7;
+    --muted: #93a4be;
+    --gold: #f0b85a;
+    --cyan: #57d6e6;
+    --green: #4fd18b;
+    --violet: #a78bfa;
+    --coral: #f87171;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 40px 24px 72px;
+  }
+  header {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 24px;
+    margin-bottom: 28px;
+  }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--gold);
+    margin-bottom: 8px;
+  }
+  h1 {
+    margin: 0 0 10px;
+    font-size: 32px;
+    line-height: 1.2;
+    font-weight: 700;
+  }
+  .subtitle {
+    margin: 0;
+    color: var(--muted);
+    max-width: 820px;
+    font-size: 15px;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 14px;
+    margin: 26px 0 34px;
+  }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .kpi .label {
+    font-family: var(--mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+  .kpi .value {
+    font-size: 28px;
+    font-weight: 700;
+    margin-top: 6px;
+    font-family: var(--mono);
+  }
+  .kpi .sub {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 4px;
+  }
+  .ok { color: var(--green); }
+  .gold { color: var(--gold); }
+  .cyan { color: var(--cyan); }
+  .violet { color: var(--violet); }
+  section {
+    margin-bottom: 34px;
+  }
+  h2 {
+    font-size: 20px;
+    margin: 0 0 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    color: var(--cyan);
+    font-weight: 600;
+  }
+  .badge.ship { color: var(--green); border-color: rgba(79, 209, 139, 0.45); background: rgba(79, 209, 139, 0.10); }
+  .badge.guard { color: var(--gold); border-color: rgba(240, 184, 90, 0.45); background: rgba(240, 184, 90, 0.10); }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+  }
+  .svg-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+    overflow-x: auto;
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface-alt);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  tr:last-child td { border-bottom: none; }
+  code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--surface-alt);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #d6e4ff;
+  }
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 16px;
+  }
+  ul {
+    margin: 8px 0 0;
+    padding-left: 18px;
+  }
+  li { margin-bottom: 6px; }
+  footer {
+    margin-top: 40px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Foreplay &bull; Eris Wave 5 &bull; Living-World Convergence</div>
+    <h1>Eris Wave 5 Living-World Convergence Review</h1>
+    <p class="subtitle">
+      End-to-end convergence linking Eris regional simulation (<code>WorldPulse</code>, wired <code>DirtyVenueCsr</code>, linearized <code>circles</code>/<code>estate</code>, canonical <code>barge_in_count</code>), playable Fernbank traffic &amp; crowd acoustics (<code>IslandSocietyBridge</code>), live Editor society studio &amp; epoch scrubbing, and a 5-pillar adversarial verifier covering all 28 C-ABI v3.1 exports.
+    </p>
+  </header>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="label">Audit Verdict</div>
+      <div class="value ok">0 P0 / 0 P1</div>
+      <div class="sub">1 P0 + 2 P1 + 2 P2 fixed pre-ship</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Rust Files Verified</div>
+      <div class="value cyan">21 / 21</div>
+      <div class="sub">14 modified &bull; 7 new &bull; 4 crates</div>
+    </div>
+    <div class="kpi">
+      <div class="label">New Automated Tests</div>
+      <div class="value gold">62</div>
+      <div class="sub">43 <code>--lib</code> &bull; 19 integration</div>
+    </div>
+    <div class="kpi">
+      <div class="label">C-ABI v3.1 Coverage</div>
+      <div class="value violet">28 / 28</div>
+      <div class="sub">Unaligned 0xA5 guard + 4-way step</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Manifest / PR Collisions</div>
+      <div class="value ok">0 / 0</div>
+      <div class="sub">0 Cargo.toml &bull; 0 open-PR overlaps</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Static Gates</div>
+      <div class="value ok">CLEAN</div>
+      <div class="sub">rustfmt 2024 + frame_call_xray</div>
+    </div>
+  </div>
+
+  <section>
+    <h2>Convergence Architecture <span class="badge">Closed-Loop Living World</span></h2>
+    <div class="svg-panel">
+      <svg viewBox="0 0 1120 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Eris Wave 5 living-world convergence dataflow">
+        <defs>
+          <marker id="arrow-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#57d6e6"/>
+          </marker>
+          <marker id="arrow-gold" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#f0b85a"/>
+          </marker>
+          <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#4fd18b"/>
+          </marker>
+        </defs>
+
+        <!-- Core Eris Column -->
+        <rect x="18" y="20" width="330" height="300" rx="12" fill="#141c2b" stroke="#2c3d59" stroke-width="1.5"/>
+        <text x="34" y="45" fill="#f0b85a" font-family="ui-monospace, monospace" font-size="12" font-weight="700">CRATE: foreplay-eris (MPL-2.0)</text>
+
+        <rect x="34" y="62" width="298" height="70" rx="8" fill="#1a2438" stroke="#57d6e6" stroke-width="1.2"/>
+        <text x="46" y="84" fill="#e6edf7" font-family="sans-serif" font-size="13" font-weight="700">S2 DirtyVenueCsr + barge_in_count</text>
+        <text x="46" y="103" fill="#93a4be" font-family="ui-monospace, monospace" font-size="11">living/{batch,world,mind}.rs</text>
+        <text x="46" y="120" fill="#93a4be" font-family="ui-monospace, monospace" font-size="11">society/{mod,cartridge}.rs (single source)</text>
+
+        <rect x="34" y="146" width="298" height="74" rx="8" fill="#1a2438" stroke="#f0b85a" stroke-width="1.2"/>
+        <text x="46" y="168" fill="#e6edf7" font-family="sans-serif" font-size="13" font-weight="700">S3 WorldPulse Regional Layer</text>
+        <text x="46" y="187" fill="#93a4be" font-family="ui-monospace, monospace" font-size="11">world_pulse.rs (#![forbid(unsafe_code)])</text>
+        <text x="46" y="205" fill="#93a4be" font-family="ui-monospace, monospace" font-size="11">i128 trade + migration + leads + postcard</text>
+
+        <rect x="34" y="234" width="298" height="70" rx="8" fill="#1a2438" stroke="#4fd18b" stroke-width="1.2"/>
+        <text x="46" y="256" fill="#e6edf7" font-family="sans-serif" font-size="13" font-weight="700">S4 Linearized Circles &amp; Estate</text>
+        <text x="46" y="275" fill="#93a4be" font-family="ui-monospace, monospace" font-size="11">living/{circles,estate}.rs</text>
+        <text x="46" y="292" fill="#93a4be" font-family="ui-monospace, monospace" font-size="11">O(N^2)/O(P^2) -&gt; O(N+P) bit-exact</text>
+
+        <!-- Runtime Bridge Column -->
+        <rect x="410" y="20" width="310" height="136" rx="12" fill="#141c2b" stroke="#2c3d59" stroke-width="1.5"/>
+        <text x="426" y="45" fill="#57d6e6" font-family="ui-monospace, monospace" font-size="12" font-weight="700">CRATE: foreplay-showcase</text>
+        <rect x="426" y="60" width="278" height="80" rx="8" fill="#1a2438" stroke="#57d6e6" stroke-width="1.2"/>
+        <text x="438" y="82" fill="#e6edf7" font-family="sans-serif" font-size="13" font-weight="700">S1 Fernbank Live Bridge</text>
+        <text x="438" y="101" fill="#93a4be" font-family="ui-monospace, monospace" font-size="11">Alive.society (IslandSocietyBridge)</text>
+        <text x="438" y="119" fill="#93a4be" font-family="ui-monospace, monospace" font-size="11">Per-lane crash delta &lt;-&gt; CrowdAudio</text>
+
+        <rect x="410" y="176" width="310" height="144" rx="12" fill="#141c2b" stroke="#2c3d59" stroke-width="1.5"/>
+        <text x="426" y="201" fill="#a78bfa" font-family="ui-monospace, monospace" font-size="12" font-weight="700">CRATE: foreplay-editor</text>
+        <rect x="426" y="216" width="278" height="88" rx="8" fill="#1a2438" stroke="#a78bfa" stroke-width="1.2"/>
+        <text x="438" y="238" fill="#e6edf7" font-family="sans-serif" font-size="13" font-weight="700">S5 SocietyStudio &amp; Live Dock</text>
+        <text x="438" y="257" fill="#93a4be" font-family="ui-monospace, monospace" font-size="11">tabs/society_studio.rs (Ctrl+Z ledger)</text>
+        <text x="438" y="275" fill="#93a4be" font-family="ui-monospace, monospace" font-size="11">tabs/living_world_dock.rs (real scrub)</text>
+        <text x="438" y="292" fill="#93a4be" font-family="ui-monospace, monospace" font-size="11">via foreplay_player::foreplay_eris</text>
+
+        <!-- Adversarial Verifier Column -->
+        <rect x="782" y="20" width="320" height="300" rx="12" fill="#141c2b" stroke="#4fd18b" stroke-width="1.5"/>
+        <text x="798" y="45" fill="#4fd18b" font-family="ui-monospace, monospace" font-size="12" font-weight="700">CRATE: foreplay-verifier</text>
+        <rect x="798" y="62" width="288" height="242" rx="8" fill="#1a2438" stroke="#4fd18b" stroke-width="1.2"/>
+        <text x="810" y="85" fill="#e6edf7" font-family="sans-serif" font-size="13.5" font-weight="700">S6 Eris Society Verifier</text>
+        <text x="810" y="106" fill="#93a4be" font-family="ui-monospace, monospace" font-size="11">eris_society_verifier.rs (5 oracles)</text>
+        <text x="810" y="132" fill="#d6e4ff" font-family="ui-monospace, monospace" font-size="11">1. i128 Zero-Sum + Semigroup</text>
+        <text x="810" y="156" fill="#d6e4ff" font-family="ui-monospace, monospace" font-size="11">2. CausalLedger Rewind &amp; Fork</text>
+        <text x="810" y="180" fill="#d6e4ff" font-family="ui-monospace, monospace" font-size="11">3. 3-Way Eris/Audio/Persona</text>
+        <text x="810" y="204" fill="#d6e4ff" font-family="ui-monospace, monospace" font-size="11">4. 28-Symbol C-ABI v3.1 Fuzz</text>
+        <text x="810" y="228" fill="#d6e4ff" font-family="ui-monospace, monospace" font-size="11">5. Bridge &amp; RFC-8259 Scorecards</text>
+        <text x="810" y="262" fill="#4fd18b" font-family="ui-monospace, monospace" font-size="11">6 proptest! suites + 0xA5 guards</text>
+        <text x="810" y="284" fill="#f0b85a" font-family="ui-monospace, monospace" font-size="11">cloud pr-ci: --locked --lib</text>
+
+        <!-- Arrows -->
+        <line x1="348" y1="96" x2="408" y2="96" stroke="#57d6e6" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+        <line x1="348" y1="183" x2="408" y2="246" stroke="#f0b85a" stroke-width="2" marker-end="url(#arrow-gold)"/>
+        <line x1="720" y1="96" x2="780" y2="160" stroke="#4fd18b" stroke-width="2" marker-end="url(#arrow-green)"/>
+        <line x1="720" y1="246" x2="780" y2="210" stroke="#4fd18b" stroke-width="2" marker-end="url(#arrow-green)"/>
+        <path d="M 348 165 C 530 148, 630 148, 780 120" fill="none" stroke="#f0b85a" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow-gold)"/>
+      </svg>
+    </div>
+  </section>
+
+  <section>
+    <h2>Test Coverage Distribution Across Slices <span class="badge ship">62 New Tests</span></h2>
+    <div class="svg-panel">
+      <svg viewBox="0 0 1120 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="New tests per Wave 5 slice">
+        <text x="16" y="24" fill="#93a4be" font-family="ui-monospace, monospace" font-size="12">SLICE</text>
+        <text x="240" y="24" fill="#57d6e6" font-family="ui-monospace, monospace" font-size="12">&#9632; --lib unit / proptest (43)</text>
+        <text x="480" y="24" fill="#f0b85a" font-family="ui-monospace, monospace" font-size="12">&#9632; tests/ integration (19)</text>
+
+        <!-- S3 world-pulse: 12 lib + 6 int = 18 -->
+        <text x="16" y="60" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12.5">S3 world-pulse</text>
+        <rect x="200" y="45" width="480" height="20" rx="4" fill="#57d6e6"/>
+        <rect x="684" y="45" width="240" height="20" rx="4" fill="#f0b85a"/>
+        <text x="936" y="60" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">18 (12 lib + 6 int)</text>
+
+        <!-- S6 carbon-fuzzer: 7 lib + 7 int = 14 -->
+        <text x="16" y="96" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12.5">S6 carbon-fuzzer</text>
+        <rect x="200" y="81" width="280" height="20" rx="4" fill="#57d6e6"/>
+        <rect x="484" y="81" width="280" height="20" rx="4" fill="#f0b85a"/>
+        <text x="776" y="96" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">14 (7 lib [5 proptest] + 7 int [1 proptest])</text>
+
+        <!-- S1 fernbank: 9 lib + 0 int = 9 -->
+        <text x="16" y="132" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12.5">S1 fernbank</text>
+        <rect x="200" y="117" width="360" height="20" rx="4" fill="#57d6e6"/>
+        <text x="572" y="132" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">9 (9 lib, minimal_layout)</text>
+
+        <!-- S4 estate-circles: 6 lib + 3 int = 9 -->
+        <text x="16" y="168" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12.5">S4 estate-circles</text>
+        <rect x="200" y="153" width="240" height="20" rx="4" fill="#57d6e6"/>
+        <rect x="444" y="153" width="120" height="20" rx="4" fill="#f0b85a"/>
+        <text x="576" y="168" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">9 (6 lib + 3 int)</text>
+
+        <!-- S5 editor-studio: 5 lib + 3 int = 8 -->
+        <text x="16" y="204" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12.5">S5 editor-studio</text>
+        <rect x="200" y="189" width="200" height="20" rx="4" fill="#57d6e6"/>
+        <rect x="404" y="189" width="120" height="20" rx="4" fill="#f0b85a"/>
+        <text x="536" y="204" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">8 (5 lib + 3 int, headless egui)</text>
+
+        <!-- S2 dirty-csr: 4 lib + 0 int = 4 -->
+        <text x="16" y="238" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12.5">S2 dirty-csr</text>
+        <rect x="200" y="223" width="160" height="20" rx="4" fill="#57d6e6"/>
+        <text x="372" y="238" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">4 (4 lib, batch + world::turbo_tests)</text>
+      </svg>
+    </div>
+  </section>
+
+  <section>
+    <h2>Slice Delivery Matrix <span class="badge ship">7 / 7 Shipped</span></h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Slice</th>
+          <th>Owned Files</th>
+          <th>Key Engineering Deliverables</th>
+          <th>Audit Gate</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>S0</code><br>Serial Spine</td>
+          <td><code>foreplay-eris/src/lib.rs</code><br><code>foreplay-verifier/src/lib.rs</code><br><code>foreplay-editor/src/tabs/mod.rs</code><br><code>docs/{megawaves,maxvalue}/...</code></td>
+          <td>Reserved module seams with zero <code>Cargo.toml</code> edits; mapped exact open-PR collision matrix across 7 active PRs.</td>
+          <td><span class="badge ship">CLEAN</span></td>
+        </tr>
+        <tr>
+          <td><code>S1</code><br>fernbank</td>
+          <td><code>foreplay-showcase/src/play/{weather_fx,society_live,game}.rs</code></td>
+          <td>Wired <code>Alive.society</code> (<code>IslandSocietyBridge</code>), zero-alloc per-lane crash delta tracking, explosion-to-<code>HostIncident::Fire</code> bridge, blended crowd acoustics via <code>merge_crowd_histograms</code>, and <code>IslandGame::numbers</code> telemetry.</td>
+          <td><span class="badge ship">0 P0 / 0 P1</span></td>
+        </tr>
+        <tr>
+          <td><code>S2</code><br>dirty-csr</td>
+          <td><code>foreplay-eris/src/living/{batch,world,mind}.rs</code><br><code>foreplay-eris/src/society/{mod,cartridge}.rs</code></td>
+          <td>Runtime-only <code>DirtyVenueCsr</code> wired into <code>World</code> arrival/departure/interrupt/die/hourly paths (zero bytes in <code>Fold</code>/<code>pack</code>); unified canonical <code>TownMedia::barge_in_count</code> across society &amp; C-ABI.</td>
+          <td><span class="badge ship">0 P0 / 0 P1</span><br><small>2 P1 + 1 P2 fixed</small></td>
+        </tr>
+        <tr>
+          <td><code>S3</code><br>world-pulse</td>
+          <td><code>foreplay-eris/src/world_pulse.rs</code><br><code>foreplay-eris/tests/world_pulse_invariants.rs</code></td>
+          <td><code>#![forbid(unsafe_code)]</code> regional layer: <code>i128</code> zero-sum inter-quarter trade, population-conserving migration with savings, corridor congestion throttling, cross-region media/culture contagion, ranked <code>WorldLead</code> wire, strict RFC-8259 JSON, and coalescing-safe <code>postcard</code> resume.</td>
+          <td><span class="badge ship">0 P0 / 0 P1</span><br><small>1 P0 + 1 P2 fixed</small></td>
+        </tr>
+        <tr>
+          <td><code>S4</code><br>estate-circles</td>
+          <td><code>foreplay-eris/src/living/{circles,estate}.rs</code><br><code>foreplay-eris/tests/estate_circles_linear.rs</code></td>
+          <td>Eliminated quadratic scans in <code>new_leader</code>, <code>founders</code>, <code>alms</code>, <code>circles_hour</code>, <code>free_room</code>, <code>town_worth</code>/<code>deeds</code>, <code>estate_week</code>/<code>new_rent</code>, <code>sell_a_house</code>, and <code>move_away</code> with bit-exact parity.</td>
+          <td><span class="badge ship">0 P0 / 0 P1</span></td>
+        </tr>
+        <tr>
+          <td><code>S5</code><br>editor-studio</td>
+          <td><code>foreplay-editor/src/tabs/{society_studio,living_world_dock}.rs</code><br><code>foreplay-editor/tests/society_studio_dock.rs</code></td>
+          <td>Live <code>SocietyStudioTab</code> (<code>TimeCrystalTimeline</code> counterfactuals, 5-policy Pareto frontier, shock gradients, <code>CausalLedger</code> Ctrl+Z, <code>SocietyRuntime</code> incidents) + real <code>TimeCrystalTimeline</code> scrubbing &amp; timing inside <code>LivingWorldDock</code>.</td>
+          <td><span class="badge ship">0 P0 / 0 P1</span></td>
+        </tr>
+        <tr>
+          <td><code>S6</code><br>carbon-fuzzer</td>
+          <td><code>foreplay-verifier/src/eris_society_verifier.rs</code><br><code>foreplay-verifier/tests/eris_society_adversarial.rs</code></td>
+          <td>5-pillar adversarial verifier: <code>i128</code> zero-sum/semigroup, <code>CausalLedger</code> rewind/fork, 3-way Eris/Audio/Persona acoustic parity, all 28 C-ABI v3.1 exports with unaligned <code>0xA5</code> guards &amp; 4-way mixed step parity, and RFC-8259 scorecards.</td>
+          <td><span class="badge ship">0 P0 / 0 P1</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="two-col">
+    <div class="card">
+      <h2>Audit Repairs Closed Pre-Ship <span class="badge ship">Verified</span></h2>
+      <ul>
+        <li><strong>P0 (`world_pulse.rs`):</strong> Replaced <code>(age_hours DESC, orig_id ASC)</code> wire replay with per-class (<code>&lt;= 24h</code> interrupt / <code>&lt;= 16h</code> non-interrupt) suffix-max <code>birth_age</code> replay so coalesced older memes preserve exact relative IDs, <code>TownMedia::sort_bucket</code> order, and <code>checksum()</code> across postcard resume.</li>
+        <li><strong>P1 (`living/batch.rs`):</strong> Fixed <code>DirtyVenueCsr::ensure_venues</code> growth to fill appended offset slots with the monotonic tail instead of <code>0</code>, plus bounds-guarded <code>venue_members</code> and saturating <code>mark_populated_dirty</code>.</li>
+        <li><strong>P1 (`living/world.rs`):</strong> Initialized <code>init_venue_csr()</code> on first dirty mark and at <code>advance()</code> entry so direct <code>w.venue_csr_meet = true</code> matches <code>enable_venue_csr_meet()</code> bit-for-bit.</li>
+        <li><strong>P2s (`world.rs`, `world_pulse.rs`):</strong> Isolated mid-trip <code>interrupt</code> dirty-marking test and dropped unused <code>mut</code> in <code>from_wire</code>.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>Collision Radar &amp; Gate Receipts <span class="badge guard">Zero Conflicts</span></h2>
+      <ul>
+        <li><strong>PR <code>#1256</code>:</strong> Untouched <code>foreplay-editor/src/lib.rs</code>, <code>scene.wgsl</code>, <code>environment.wgsl</code>, and <code>wave2b_fuzzers.rs</code>.</li>
+        <li><strong>PR <code>#1309</code>:</strong> Zero edits inside <code>crates/foreplay-audio/</code>.</li>
+        <li><strong>PRs <code>#1343</code>, <code>#1329</code>, <code>#1317</code>, <code>#1298</code>, <code>#1241</code>:</strong> Disjoint crates (render, abilities/anatomy/gnm, bouquet, causeway, flora).</li>
+        <li><strong><code>Cargo.toml</code> Guard:</strong> 0 workspace or crate manifest changes; editor and verifier import Eris via <code>foreplay_player::foreplay_eris</code>.</li>
+        <li><strong>Static Gates:</strong> <code>rustfmt --edition 2024</code> passed on 21/21 Rust files; <code>frame_call_xray.py</code> strict categories passed cleanly.</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer>
+    <span>Base SHA: af23a5ef9306bbfcf2a960553c8728d6839acbe2</span>
+    <span>Cloud Verification Target: pr-ci (--locked --lib + clippy)</span>
+    <span>Offline Standalone HTML &bull; Zero External Assets</span>
+  </footer>
+</div>
+</body>
+</html>

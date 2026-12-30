@@ -204,6 +204,20 @@ fn stirs(what: What) -> Option<(Value, f32)> {
     })
 }
 
+/// Mixes a being `Id` into an open-addressed power-of-two table slot.
+#[inline]
+fn leader_slot(id: Id, mask: usize) -> usize {
+    ((id ^ (id >> 16)).wrapping_mul(0x45d9_f3b) as usize) & mask
+}
+
+#[derive(Debug)]
+struct FoundersTables {
+    staff_at: Vec<u32>,
+    mine_stamp: Vec<u32>,
+    guild_stamp: Vec<u32>,
+    friends: Vec<Id>,
+}
+
 impl World {
     // ---- values ----
 
@@ -361,17 +375,87 @@ impl World {
     /// Whoever the others like best.
     fn new_leader(&mut self, i: u32) {
         let c = &self.circles[i as usize];
-        let liked = |id: Id| {
-            let by: f32 = c.members.iter().map(|&m| self.who(m).likes(id)).sum();
-            by + self.who(id).nature.bold + self.who(id).nature.social
-        };
-        let best = c
-            .members
-            .iter()
-            .copied()
-            .filter(|&m| !self.is_player(m))
-            .max_by(|&a, &b| liked(a).total_cmp(&liked(b)));
-        self.circles[i as usize].leader = best;
+        let mut candidates = 0usize;
+        let mut single: Id = 0;
+        for &m in &c.members {
+            if !self.is_player(m) {
+                candidates += 1;
+                single = m;
+            }
+        }
+        if candidates == 0 {
+            self.circles[i as usize].leader = None;
+            return;
+        }
+        if candidates == 1 {
+            self.circles[i as usize].leader = Some(single);
+            return;
+        }
+
+        // Accumulate incoming `like` scores for every non-player member in a single
+        // O(M * deg) pass over members' ties while preserving exact `c.members`
+        // summation order (adding +/-0.0 to a non-negative-zero f32 accumulator is bit-exact).
+        let cap = candidates.saturating_mul(2).next_power_of_two().max(8);
+        let mask = cap - 1;
+        let mut table = vec![(Id::MAX, 0.0f32); cap];
+        for &m in &c.members {
+            if self.is_player(m) || m == Id::MAX {
+                continue;
+            }
+            let mut slot = leader_slot(m, mask);
+            loop {
+                let key = table[slot].0;
+                if key == Id::MAX {
+                    table[slot] = (m, 0.0);
+                    break;
+                }
+                if key == m {
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        for &m in &c.members {
+            for t in &self.who(m).ties {
+                if t.like == 0.0 || t.who == Id::MAX {
+                    continue;
+                }
+                let mut slot = leader_slot(t.who, mask);
+                loop {
+                    let key = table[slot].0;
+                    if key == t.who {
+                        table[slot].1 += t.like;
+                        break;
+                    }
+                    if key == Id::MAX {
+                        break;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+        }
+
+        // Match `Iterator::max_by` tie-breaking: last maximum in `c.members` wins.
+        let mut best: Option<(Id, f32)> = None;
+        for &m in &c.members {
+            if self.is_player(m) || m == Id::MAX {
+                continue;
+            }
+            let mut slot = leader_slot(m, mask);
+            let by = loop {
+                let entry = table[slot];
+                if entry.0 == m {
+                    break entry.1;
+                }
+                slot = (slot + 1) & mask;
+            };
+            let n = self.who(m).nature;
+            let score = by + n.bold + n.social;
+            if best.is_none_or(|(_, bs)| score.total_cmp(&bs).is_ge()) {
+                best = Some((m, score));
+            }
+        }
+        self.circles[i as usize].leader = best.map(|(id, _)| id);
     }
 
     pub(crate) fn join_circle(&mut self, id: Id, i: u32, by: Option<Id>, here: PlaceId) {
@@ -467,36 +551,160 @@ impl World {
 
     /// New circles, once a day.
     fn founders(&mut self, town: u16) {
-        let mine: Vec<Id> = (0..self.beings.len() as Id)
-            .filter(|&i| {
-                let b = &self.beings[i as usize];
-                b.alive && b.town == town && self.is_person(i) && !self.is_player(i)
-            })
-            .collect();
-        for &id in &mine {
-            let p = self.who(id);
-            let n = p.nature;
-            let friends: Vec<Id> = p
-                .ties
-                .iter()
-                .filter(|t| t.like > 0.25 && t.known > 0.3)
-                .map(|t| t.who)
-                .filter(|o| mine.contains(o))
-                .collect();
-            if p.circles.len() >= 3 || p.jailed_until > self.now || friends.len() < 2 {
+        let stamp = u32::from(town) + 1;
+        let mut mine = Vec::new();
+        let mut mine_stamp = vec![0u32; self.beings.len()];
+        for &i in &self.people {
+            let b = &self.beings[i as usize];
+            if b.alive && b.town == town && !self.is_player(i) {
+                mine.push(i);
+                mine_stamp[i as usize] = stamp;
+            }
+        }
+        if mine.is_empty() {
+            return;
+        }
+        let mut staff_at = vec![0u32; self.land.places.len()];
+        for j in &self.jobs {
+            if j.holder.is_some()
+                && let Some(slot) = staff_at.get_mut(j.place as usize)
+            {
+                *slot += 1;
+            }
+        }
+        let mut has_gang = false;
+        let mut has_club = [false; 5];
+        let mut guild_stamp = vec![0u32; self.land.places.len()];
+        for c in &self.circles {
+            if !c.over && c.town == town {
+                match c.kind {
+                    CircleKind::Gang => has_gang = true,
+                    CircleKind::Club(k) => has_club[k as usize] = true,
+                    CircleKind::Guild => {
+                        if let Some(slot) = guild_stamp.get_mut(c.place as usize) {
+                            *slot = stamp;
+                        }
+                    }
+                    CircleKind::Faith => {}
+                }
+            }
+        }
+        let mut tables = FoundersTables {
+            staff_at,
+            mine_stamp,
+            guild_stamp,
+            friends: Vec::new(),
+        };
+        self.founders_in_town(town, &mine, &mut has_gang, &mut has_club, &mut tables);
+    }
+
+    /// Runs `founders` across every town using one shared O(N + J + C + P) table build.
+    fn founders_all(&mut self, by_town: &[Vec<Id>]) {
+        let towns = by_town.len();
+        if towns == 0 {
+            return;
+        }
+        let mut mine_stamp = vec![0u32; self.beings.len()];
+        for (t, tp) in by_town.iter().enumerate() {
+            let stamp = t as u32 + 1;
+            for &i in tp {
+                if !self.is_player(i)
+                    && let Some(slot) = mine_stamp.get_mut(i as usize)
+                {
+                    *slot = stamp;
+                }
+            }
+        }
+        let mut staff_at = vec![0u32; self.land.places.len()];
+        for j in &self.jobs {
+            if j.holder.is_some()
+                && let Some(slot) = staff_at.get_mut(j.place as usize)
+            {
+                *slot += 1;
+            }
+        }
+        let mut has_gang = vec![false; towns];
+        let mut has_club = vec![[false; 5]; towns];
+        let mut town_guilds: Vec<Vec<PlaceId>> = vec![Vec::new(); towns];
+        for c in &self.circles {
+            if !c.over && (c.town as usize) < towns {
+                let t = c.town as usize;
+                match c.kind {
+                    CircleKind::Gang => has_gang[t] = true,
+                    CircleKind::Club(k) => has_club[t][k as usize] = true,
+                    CircleKind::Guild => town_guilds[t].push(c.place),
+                    CircleKind::Faith => {}
+                }
+            }
+        }
+        let mut tables = FoundersTables {
+            staff_at,
+            mine_stamp,
+            guild_stamp: vec![0u32; self.land.places.len()],
+            friends: Vec::new(),
+        };
+        for t in 0..towns {
+            if by_town[t].is_empty() {
+                continue;
+            }
+            let stamp = t as u32 + 1;
+            for &p in &town_guilds[t] {
+                if let Some(slot) = tables.guild_stamp.get_mut(p as usize) {
+                    *slot = stamp;
+                }
+            }
+            self.founders_in_town(
+                t as u16,
+                &by_town[t],
+                &mut has_gang[t],
+                &mut has_club[t],
+                &mut tables,
+            );
+        }
+    }
+
+    fn founders_in_town(
+        &mut self,
+        town: u16,
+        candidates: &[Id],
+        has_gang: &mut bool,
+        has_club: &mut [bool; 5],
+        tables: &mut FoundersTables,
+    ) {
+        let stamp = u32::from(town) + 1;
+        for &id in candidates {
+            if self.is_player(id) {
+                continue;
+            }
+            let (n, circles_len, jailed_until, record, job) = {
+                let p = self.who(id);
+                (p.nature, p.circles.len(), p.jailed_until, p.record, p.job)
+            };
+            if circles_len >= 3 || jailed_until > self.now {
+                continue;
+            }
+            tables.friends.clear();
+            for t in &self.who(id).ties {
+                if t.like > 0.25
+                    && t.known > 0.3
+                    && tables.mine_stamp.get(t.who as usize).copied() == Some(stamp)
+                {
+                    tables.friends.push(t.who);
+                }
+            }
+            if tables.friends.len() < 2 {
                 continue;
             }
             let here = self.beings[id as usize].at;
-            let (kind, place, chance) = if n.honest < 0.4 && n.bold > 0.5 && p.record > 0 {
+            let (kind, place, chance) = if n.honest < 0.4 && n.bold > 0.5 && record > 0 {
                 (
                     CircleKind::Gang,
                     self.nearest(here, town, PlaceKind::Bar),
                     0.03,
                 )
-            } else if let Some(j) = p.job.filter(|_| self.job_feel(id) < -0.15 && n.bold > 0.5) {
+            } else if let Some(j) = job.filter(|_| self.job_feel(id) < -0.15 && n.bold > 0.5) {
                 let at = self.jobs[j as usize].place;
-                let there = self.jobs.iter().filter(|j| j.place == at);
-                let many = there.filter(|j| j.holder.is_some()).count() >= 4;
+                let many = tables.staff_at.get(at as usize).copied().unwrap_or(0) >= 4;
                 let private = self
                     .firm(at)
                     .is_some_and(|f| !f.public && f.boss != Some(id));
@@ -507,12 +715,12 @@ impl World {
                 (CircleKind::Club(k), near, 0.006 * n.social)
             };
             let Some(place) = place else { continue };
-            let same = self.circles.iter().any(|c| {
-                !c.over
-                    && c.town == town
-                    && c.kind == kind
-                    && (c.place == place || kind != CircleKind::Guild)
-            });
+            let same = match kind {
+                CircleKind::Gang => *has_gang,
+                CircleKind::Club(k) => has_club[k as usize],
+                CircleKind::Guild => tables.guild_stamp.get(place as usize).copied() == Some(stamp),
+                CircleKind::Faith => false,
+            };
             if same || !self.rng.chance(chance) {
                 continue;
             }
@@ -540,8 +748,10 @@ impl World {
                 because: 0,
                 over: false,
             };
-            let with: Vec<Id> = friends
-                .into_iter()
+            let with: Vec<Id> = tables
+                .friends
+                .iter()
+                .copied()
                 .filter(|&o| self.who(o).circles.len() < 3 && self.fits(o, &c) > 0.5)
                 .take(5)
                 .collect();
@@ -558,11 +768,30 @@ impl World {
             let i = self.found_circle(c);
             let e = self.note(What::Founded, id, Some(with[0]), Some(place), why, i.into());
             self.circles[i as usize].because = e;
+            match kind {
+                CircleKind::Gang => *has_gang = true,
+                CircleKind::Club(k) => has_club[k as usize] = true,
+                CircleKind::Guild => {
+                    if let Some(slot) = tables.guild_stamp.get_mut(place as usize) {
+                        *slot = stamp;
+                    }
+                }
+                CircleKind::Faith => {}
+            }
         }
     }
 
     /// Once a week every circle does what it is there for.
     fn circle_week(&mut self, i: u32) {
+        self.circle_week_from(i, None, None);
+    }
+
+    fn circle_week_from(
+        &mut self,
+        i: u32,
+        town_people: Option<&[Id]>,
+        town_firms: Option<&[usize]>,
+    ) {
         let c = self.circles[i as usize].clone();
         for &m in &c.members {
             let b = &self.beings[m as usize];
@@ -581,22 +810,38 @@ impl World {
         };
         match c.kind {
             CircleKind::Club(_) => {}
-            CircleKind::Faith => self.alms(i, leader),
+            CircleKind::Faith => match town_people {
+                Some(tp) => self.alms_from(i, leader, Some(tp)),
+                None => self.alms(i, leader),
+            },
             CircleKind::Guild => self.ask_for_more(i, leader),
-            CircleKind::Gang => self.protection(i, leader),
+            CircleKind::Gang => match town_firms {
+                Some(tf) => self.protection_from(i, leader, Some(tf)),
+                None => self.protection(i, leader),
+            },
         }
     }
 
     /// What was in the box goes to whoever has least.
     fn alms(&mut self, i: u32, leader: Id) {
+        self.alms_from(i, leader, None);
+    }
+
+    fn alms_from(&mut self, i: u32, leader: Id, town_people: Option<&[Id]>) {
         let (town, cash) = (self.circles[i as usize].town, self.circles[i as usize].cash);
-        let poorest = (0..self.beings.len() as Id)
+        if cash < 4_000 {
+            return;
+        }
+        let candidates = town_people.unwrap_or(&self.people);
+        let poorest = candidates
+            .iter()
+            .copied()
             .filter(|&o| {
                 let b = &self.beings[o as usize];
-                b.alive && b.town == town && self.is_person(o) && o != leader
+                b.alive && b.town == town && o != leader
             })
             .min_by_key(|&o| self.who(o).money);
-        let Some(o) = poorest.filter(|&o| self.who(o).money < 6_000 && cash >= 4_000) else {
+        let Some(o) = poorest.filter(|&o| self.who(o).money < 6_000) else {
             return;
         };
         let gift = self.pay(Purse::Outside, Purse::Person(o), cash.min(12_000));
@@ -687,6 +932,10 @@ impl World {
 
     /// Pay, or something may happen to your windows.
     fn protection(&mut self, i: u32, leader: Id) {
+        self.protection_from(i, leader, None);
+    }
+
+    fn protection_from(&mut self, i: u32, leader: Id, town_firms: Option<&[usize]>) {
         if self.is_player(leader) || self.who(leader).jailed_until > self.now {
             return;
         }
@@ -694,22 +943,24 @@ impl World {
             let c = &self.circles[i as usize];
             (c.town, c.because)
         };
-        let shops: Vec<usize> = (0..self.firms.len())
-            .filter(|&f| {
-                let f = &self.firms[f];
-                let kind = self.kind(f.place);
-                !f.public
-                    && self.land.places[f.place as usize].town == town
-                    && matches!(
-                        kind,
-                        PlaceKind::Diner | PlaceKind::Grocery | PlaceKind::Garage | PlaceKind::Bar
-                    )
-                    && f.cash > 60_000
-                    && f.boss.is_some_and(|b| {
-                        b != leader && self.beings[b as usize].alive && !self.is_player(b)
-                    })
-            })
-            .collect();
+        let is_target = |f_idx: usize| {
+            let f = &self.firms[f_idx];
+            let kind = self.kind(f.place);
+            !f.public
+                && self.land.places[f.place as usize].town == town
+                && matches!(
+                    kind,
+                    PlaceKind::Diner | PlaceKind::Grocery | PlaceKind::Garage | PlaceKind::Bar
+                )
+                && f.cash > 60_000
+                && f.boss.is_some_and(|b| {
+                    b != leader && self.beings[b as usize].alive && !self.is_player(b)
+                })
+        };
+        let shops: Vec<usize> = match town_firms {
+            Some(tf) => tf.iter().copied().filter(|&f| is_target(f)).collect(),
+            None => (0..self.firms.len()).filter(|&f| is_target(f)).collect(),
+        };
         if shops.is_empty() {
             return;
         }
@@ -915,10 +1166,16 @@ impl World {
 
     /// Who stands, five days or so before the vote.
     fn race_opens(&mut self, town: u16) {
-        let mut all: Vec<(f32, Id)> = (0..self.beings.len() as Id)
+        self.race_opens_from(town, None);
+    }
+
+    fn race_opens_from(&mut self, town: u16, town_people: Option<&[Id]>) {
+        let candidates = town_people.unwrap_or(&self.people);
+        let mut all: Vec<(f32, Id)> = candidates
+            .iter()
+            .copied()
             .filter(|&i| {
-                self.is_person(i)
-                    && !self.is_player(i)
+                !self.is_player(i)
                     && self.beings[i as usize].alive
                     && self.beings[i as usize].town == town
             })
@@ -954,13 +1211,18 @@ impl World {
     }
 
     fn vote(&mut self, town: u16) {
+        self.vote_from(town, None);
+    }
+
+    fn vote_from(&mut self, town: u16, town_people: Option<&[Id]>) {
         let Some(mut race) = self.races[town as usize].take() else {
             return;
         };
         race.runners.retain(|r| self.beings[r.who as usize].alive);
-        for id in 0..self.beings.len() as Id {
+        let voters = town_people.unwrap_or(&self.people);
+        for &id in voters {
             let b = &self.beings[id as usize];
-            if !b.alive || b.town != town || !self.is_person(id) {
+            if !b.alive || b.town != town {
                 continue;
             }
             let p = self.who(id);
@@ -1003,6 +1265,15 @@ impl World {
 
     /// Once a week the mayor does what was promised.
     fn mayor_week(&mut self, town: u16) {
+        self.mayor_week_from(town, None, None);
+    }
+
+    fn mayor_week_from(
+        &mut self,
+        town: u16,
+        town_people: Option<&[Id]>,
+        town_firms: Option<&[usize]>,
+    ) {
         let Some(m) = self.mayors[town as usize] else {
             return;
         };
@@ -1012,25 +1283,69 @@ impl World {
         }
         self.pay(Purse::Town(town), Purse::Person(m.who), 30_000);
         match m.cares {
-            Value::Family | Value::Faith => {
-                for o in 0..self.beings.len() as Id {
-                    let b = &self.beings[o as usize];
-                    let mine = b.alive && b.town == town && self.is_person(o);
-                    if mine && self.who(o).money < 5_000 {
-                        self.pay(Purse::Town(town), Purse::Person(o), 6_000);
+            Value::Family | Value::Faith => match town_people {
+                Some(tp) => {
+                    for &o in tp {
+                        let b = &self.beings[o as usize];
+                        if b.alive && b.town == town && self.who(o).money < 5_000 {
+                            self.pay(Purse::Town(town), Purse::Person(o), 6_000);
+                        }
                     }
                 }
-            }
-            Value::Money | Value::Work => {
-                for f in 0..self.firms.len() {
-                    let here = self.land.places[self.firms[f].place as usize].town == town;
-                    if here && !self.firms[f].public && self.firms[f].cash < 250_000 {
-                        self.pay(Purse::Town(town), Purse::Firm(f as u32), 60_000);
+                None => {
+                    for idx in 0..self.people.len() {
+                        let o = self.people[idx];
+                        let b = &self.beings[o as usize];
+                        if b.alive && b.town == town && self.who(o).money < 5_000 {
+                            self.pay(Purse::Town(town), Purse::Person(o), 6_000);
+                        }
                     }
                 }
-            }
+            },
+            Value::Money | Value::Work => match town_firms {
+                Some(tf) => {
+                    for &f in tf {
+                        let here = self.land.places[self.firms[f].place as usize].town == town;
+                        if here && !self.firms[f].public && self.firms[f].cash < 250_000 {
+                            self.pay(Purse::Town(town), Purse::Firm(f as u32), 60_000);
+                        }
+                    }
+                }
+                None => {
+                    for f in 0..self.firms.len() {
+                        let here = self.land.places[self.firms[f].place as usize].town == town;
+                        if here && !self.firms[f].public && self.firms[f].cash < 250_000 {
+                            self.pay(Purse::Town(town), Purse::Firm(f as u32), 60_000);
+                        }
+                    }
+                }
+            },
             Value::Law | Value::Freedom => {}
         }
+    }
+
+    fn partition_people_by_town(&self) -> Vec<Vec<Id>> {
+        let mut out = vec![Vec::new(); self.land.towns.len()];
+        for &id in &self.people {
+            let b = &self.beings[id as usize];
+            if b.alive
+                && let Some(bucket) = out.get_mut(b.town as usize)
+            {
+                bucket.push(id);
+            }
+        }
+        out
+    }
+
+    fn partition_firms_by_town(&self) -> Vec<Vec<usize>> {
+        let mut out = vec![Vec::new(); self.land.towns.len()];
+        for (idx, f) in self.firms.iter().enumerate() {
+            let town = self.land.places[f.place as usize].town;
+            if let Some(bucket) = out.get_mut(town as usize) {
+                bucket.push(idx);
+            }
+        }
+        out
     }
 
     /// Once in every season the whole town is out in the park.
@@ -1061,21 +1376,66 @@ impl World {
         let today = self.now / DAY;
         let towns = self.land.towns.len() as u16;
         self.strikes_end();
+        if towns == 0 {
+            return;
+        }
         match h {
             7 if today % (YEAR / 4) == 6 => (0..towns).for_each(|t| self.feast(t)),
-            8 if today % TERM == RACE => (0..towns).for_each(|t| self.race_opens(t)),
-            12 => {
-                (0..towns).for_each(|t| self.founders(t));
-                if today % 7 == 2 {
-                    for i in 0..self.circles.len() as u32 {
-                        if !self.circles[i as usize].over {
-                            self.circle_week(i);
-                        }
+            8 if today % TERM == RACE => {
+                if towns == 1 {
+                    self.race_opens(0);
+                } else {
+                    let by_town = self.partition_people_by_town();
+                    for (t, tp) in by_town.iter().enumerate() {
+                        self.race_opens_from(t as u16, Some(tp));
                     }
-                    (0..towns).for_each(|t| self.mayor_week(t));
                 }
             }
-            20 if today % TERM == VOTE => (0..towns).for_each(|t| self.vote(t)),
+            12 => {
+                if towns == 1 {
+                    self.founders(0);
+                    if today % 7 == 2 {
+                        for i in 0..self.circles.len() as u32 {
+                            if !self.circles[i as usize].over {
+                                self.circle_week(i);
+                            }
+                        }
+                        self.mayor_week(0);
+                    }
+                } else {
+                    let by_town = self.partition_people_by_town();
+                    self.founders_all(&by_town);
+                    if today % 7 == 2 {
+                        let firms_by_town = self.partition_firms_by_town();
+                        for i in 0..self.circles.len() as u32 {
+                            let c = &self.circles[i as usize];
+                            if !c.over {
+                                let t = c.town as usize;
+                                let tp = by_town.get(t).map_or(&[][..], Vec::as_slice);
+                                let tf = firms_by_town.get(t).map_or(&[][..], Vec::as_slice);
+                                self.circle_week_from(i, Some(tp), Some(tf));
+                            }
+                        }
+                        for t in 0..towns {
+                            self.mayor_week_from(
+                                t,
+                                Some(&by_town[t as usize]),
+                                Some(&firms_by_town[t as usize]),
+                            );
+                        }
+                    }
+                }
+            }
+            20 if today % TERM == VOTE => {
+                if towns == 1 {
+                    self.vote(0);
+                } else {
+                    let by_town = self.partition_people_by_town();
+                    for (t, tp) in by_town.iter().enumerate() {
+                        self.vote_from(t as u16, Some(tp));
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1118,5 +1478,346 @@ impl World {
             r.mine = Some(id);
             self.note(What::Runs, id, None, None, 0, cares as i64);
         }
+    }
+}
+
+#[cfg(test)]
+mod linear_tests {
+    use super::*;
+    use crate::living::land::Land;
+
+    fn naive_new_leader(w: &World, i: u32) -> Option<Id> {
+        let c = &w.circles[i as usize];
+        let liked = |id: Id| {
+            let by: f32 = c.members.iter().map(|&m| w.who(m).likes(id)).sum();
+            by + w.who(id).nature.bold + w.who(id).nature.social
+        };
+        c.members
+            .iter()
+            .copied()
+            .filter(|&m| !w.is_player(m))
+            .max_by(|&a, &b| liked(a).total_cmp(&liked(b)))
+    }
+
+    fn naive_founders(w: &mut World, town: u16) {
+        let mine: Vec<Id> = (0..w.beings.len() as Id)
+            .filter(|&i| {
+                let b = &w.beings[i as usize];
+                b.alive && b.town == town && w.is_person(i) && !w.is_player(i)
+            })
+            .collect();
+        for &id in &mine {
+            let p = w.who(id);
+            let n = p.nature;
+            let friends: Vec<Id> = p
+                .ties
+                .iter()
+                .filter(|t| t.like > 0.25 && t.known > 0.3)
+                .map(|t| t.who)
+                .filter(|o| mine.contains(o))
+                .collect();
+            if p.circles.len() >= 3 || p.jailed_until > w.now || friends.len() < 2 {
+                continue;
+            }
+            let here = w.beings[id as usize].at;
+            let (kind, place, chance) = if n.honest < 0.4 && n.bold > 0.5 && p.record > 0 {
+                (
+                    CircleKind::Gang,
+                    w.nearest(here, town, PlaceKind::Bar),
+                    0.03,
+                )
+            } else if let Some(j) = p.job.filter(|_| w.job_feel(id) < -0.15 && n.bold > 0.5) {
+                let at = w.jobs[j as usize].place;
+                let there = w.jobs.iter().filter(|j| j.place == at);
+                let many = there.filter(|j| j.holder.is_some()).count() >= 4;
+                let private = w.firm(at).is_some_and(|f| !f.public && f.boss != Some(id));
+                (CircleKind::Guild, (many && private).then_some(at), 0.04)
+            } else {
+                let k = Pastime::ALL[(id as usize * 13 / 10) % 5];
+                let near = w.nearest(here, town, k.place());
+                (CircleKind::Club(k), near, 0.006 * n.social)
+            };
+            let Some(place) = place else { continue };
+            let same = w.circles.iter().any(|c| {
+                !c.over
+                    && c.town == town
+                    && c.kind == kind
+                    && (c.place == place || kind != CircleKind::Guild)
+            });
+            if same || !w.rng.chance(chance) {
+                continue;
+            }
+            let name = match kind {
+                CircleKind::Club(k) => {
+                    format!("the {} {}", w.land.towns[town as usize].name, k.name())
+                }
+                CircleKind::Gang => {
+                    let last = w.beings[id as usize].name.rsplit(' ').next();
+                    format!("the {} crew", last.unwrap_or("night"))
+                }
+                _ => format!("the workers of {}", w.place_name(Some(place))),
+            };
+            let mut c = Circle {
+                kind,
+                name,
+                town,
+                place,
+                day: Time::from(id % 6),
+                hour: if kind == CircleKind::Gang { 23 } else { 18 },
+                leader: Some(id),
+                members: vec![id],
+                cash: 0,
+                asked: w.now,
+                because: 0,
+                over: false,
+            };
+            let with: Vec<Id> = friends
+                .into_iter()
+                .filter(|&o| w.who(o).circles.len() < 3 && w.fits(o, &c) > 0.5)
+                .take(5)
+                .collect();
+            if with.is_empty() {
+                continue;
+            }
+            c.members.extend(&with);
+            let t = w.beings[id as usize].threads;
+            let why = match kind {
+                CircleKind::Gang => t.law,
+                CircleKind::Guild => t.work,
+                _ => w.who(id).tie(with[0]).map_or(0, |t| t.because),
+            };
+            let i = w.found_circle(c);
+            let e = w.note(What::Founded, id, Some(with[0]), Some(place), why, i.into());
+            w.circles[i as usize].because = e;
+        }
+    }
+
+    fn naive_alms(w: &mut World, i: u32, leader: Id) {
+        let (town, cash) = (w.circles[i as usize].town, w.circles[i as usize].cash);
+        let poorest = (0..w.beings.len() as Id)
+            .filter(|&o| {
+                let b = &w.beings[o as usize];
+                b.alive && b.town == town && w.is_person(o) && o != leader
+            })
+            .min_by_key(|&o| w.who(o).money);
+        let Some(o) = poorest.filter(|&o| w.who(o).money < 6_000 && cash >= 4_000) else {
+            return;
+        };
+        let gift = w.pay(Purse::Outside, Purse::Person(o), cash.min(12_000));
+        w.circles[i as usize].cash -= gift;
+        let why = w.beings[o as usize].threads.money;
+        let e = w.note(What::Alms, leader, Some(o), None, why, gift);
+        w.beings[o as usize].threads.money = e;
+        w.warm(o, leader, 0.25, e);
+        let v = &mut w.who_mut(o).values.0[Value::Faith as usize];
+        *v = (*v + 0.15).min(1.0);
+    }
+
+    fn assert_circles_and_events_exact(a: &World, b: &World) {
+        assert_eq!(a.circles.len(), b.circles.len());
+        for (ca, cb) in a.circles.iter().zip(&b.circles) {
+            assert_eq!(
+                (
+                    ca.kind,
+                    &ca.name,
+                    ca.town,
+                    ca.place,
+                    ca.day,
+                    ca.hour,
+                    ca.leader,
+                    &ca.members,
+                    ca.cash,
+                    ca.asked,
+                    ca.because,
+                    ca.over,
+                ),
+                (
+                    cb.kind,
+                    &cb.name,
+                    cb.town,
+                    cb.place,
+                    cb.day,
+                    cb.hour,
+                    cb.leader,
+                    &cb.members,
+                    cb.cash,
+                    cb.asked,
+                    cb.because,
+                    cb.over,
+                )
+            );
+        }
+        assert_eq!(a.book.events.len(), b.book.events.len());
+        for (ea, eb) in a.book.events.iter().zip(b.book.events.iter()) {
+            assert_eq!(ea, eb);
+        }
+        assert_eq!(a.all_money(), b.all_money());
+        for (pa, pb) in a.folk.iter().zip(&b.folk) {
+            assert_eq!(pa.money, pb.money);
+            assert_eq!(pa.circles, pb.circles);
+            assert_eq!(pa.values, pb.values);
+        }
+    }
+
+    #[test]
+    fn new_leader_bit_exact_on_ties_player_and_large_circle() {
+        let mut w = World::small(7);
+        w.advance(14 * DAY);
+        let player = w.join(0, "Test Voter", 31);
+        let living: Vec<Id> = w
+            .people
+            .iter()
+            .copied()
+            .filter(|&id| w.beings[id as usize].alive)
+            .collect();
+        let non_players: Vec<Id> = living.iter().copied().filter(|&id| id != player).collect();
+        assert!(non_players.len() >= 4);
+
+        // Give the player strong likes toward a candidate so player voting matters.
+        w.who_mut(player).tie_mut(non_players[1]).like = 0.85;
+
+        let place = w.land.in_town(0, PlaceKind::Park).next().unwrap_or(0);
+        let cases: Vec<Vec<Id>> = vec![
+            Vec::new(),
+            vec![player],
+            vec![player, non_players[0]],
+            living.clone(),
+        ];
+        for members in cases {
+            let idx = w.circles.len() as u32;
+            w.circles.push(Circle {
+                kind: CircleKind::Club(Pastime::Chess),
+                name: "test".into(),
+                town: 0,
+                place,
+                day: 0,
+                hour: 18,
+                leader: None,
+                members,
+                cash: 0,
+                asked: 0,
+                because: 0,
+                over: false,
+            });
+            let expected = naive_new_leader(&w, idx);
+            w.new_leader(idx);
+            assert_eq!(w.circles[idx as usize].leader, expected);
+        }
+
+        // Exact score tie: last maximum in `members` must win (matching `Iterator::max_by`).
+        let (a, b) = (non_players[0], non_players[1]);
+        w.who_mut(a).nature.bold = 0.5;
+        w.who_mut(a).nature.social = 0.5;
+        w.who_mut(b).nature.bold = 0.5;
+        w.who_mut(b).nature.social = 0.5;
+        w.who_mut(a).ties.clear();
+        w.who_mut(a).sync_tie_cache();
+        w.who_mut(b).ties.clear();
+        w.who_mut(b).sync_tie_cache();
+        let idx = w.circles.len() as u32;
+        w.circles.push(Circle {
+            kind: CircleKind::Club(Pastime::Books),
+            name: "tie".into(),
+            town: 0,
+            place,
+            day: 0,
+            hour: 18,
+            leader: None,
+            members: vec![a, b],
+            cash: 0,
+            asked: 0,
+            because: 0,
+            over: false,
+        });
+        let expected = naive_new_leader(&w, idx);
+        assert_eq!(expected, Some(b));
+        w.new_leader(idx);
+        assert_eq!(w.circles[idx as usize].leader, expected);
+    }
+
+    #[test]
+    fn founders_and_alms_match_naive_single_and_multi_town() {
+        for (seed, towns, homes) in [(3u64, 1usize, 36usize), (11, 3, 24)] {
+            let mut fast = World::county(seed, towns, homes);
+            fast.advance(35 * DAY);
+            let mut naive = fast.clone();
+
+            if towns == 1 {
+                fast.founders(0);
+                naive_founders(&mut naive, 0);
+            } else {
+                let by_town = fast.partition_people_by_town();
+                fast.founders_all(&by_town);
+                for t in 0..towns as u16 {
+                    naive_founders(&mut naive, t);
+                }
+            }
+            assert_circles_and_events_exact(&fast, &naive);
+
+            // Verify alms parity on low-cash skip, exact minimum-money tie-break, and leader exclusion.
+            if let Some(fi) = fast
+                .circles
+                .iter()
+                .position(|c| c.kind == CircleKind::Faith && c.leader.is_some())
+            {
+                let leader = fast.circles[fi].leader.unwrap();
+                let town = fast.circles[fi].town;
+
+                // Cash below threshold: must be a no-op.
+                fast.circles[fi].cash = 3_999;
+                naive.circles[fi].cash = 3_999;
+                fast.alms(fi as u32, leader);
+                naive_alms(&mut naive, fi as u32, leader);
+                assert_circles_and_events_exact(&fast, &naive);
+
+                // Raise everyone in `town` above 500, then force leader to 0 and two
+                // non-leaders to tie at 500 cents so leader exclusion and first-min tie-break run.
+                for id in 0..fast.beings.len() as Id {
+                    let b = &fast.beings[id as usize];
+                    if b.alive && b.town == town && fast.is_person(id) && fast.who(id).money < 2_000
+                    {
+                        fast.who_mut(id).money = 2_000;
+                        naive.who_mut(id).money = 2_000;
+                    }
+                }
+                fast.who_mut(leader).money = 0;
+                naive.who_mut(leader).money = 0;
+                let mut tied_ids = Vec::new();
+                for id in 0..fast.beings.len() as Id {
+                    let b = &fast.beings[id as usize];
+                    if b.alive && b.town == town && fast.is_person(id) && id != leader {
+                        fast.who_mut(id).money = 500;
+                        naive.who_mut(id).money = 500;
+                        tied_ids.push(id);
+                        if tied_ids.len() == 2 {
+                            break;
+                        }
+                    }
+                }
+                fast.circles[fi].cash = 10_000;
+                naive.circles[fi].cash = 10_000;
+                fast.alms(fi as u32, leader);
+                naive_alms(&mut naive, fi as u32, leader);
+                assert_circles_and_events_exact(&fast, &naive);
+                if let Some(&first_tied) = tied_ids.first() {
+                    assert!(fast.who(first_tied).money > 500);
+                }
+            }
+
+            // Advancing both worlds after the step verifies identical RNG state.
+            fast.advance(7 * DAY);
+            naive.advance(7 * DAY);
+            assert_circles_and_events_exact(&fast, &naive);
+        }
+    }
+
+    #[test]
+    fn circles_hour_handles_empty_world_without_panic() {
+        let mut w = World::empty(Land::default(), 1);
+        for (day, hour) in [(0, 12), (2, 12), (6, 7), (RACE, 8), (VOTE, 20)] {
+            w.now = day * DAY + hour * HOUR;
+            w.circles_hour(hour);
+        }
+        assert!(w.circles.is_empty());
     }
 }

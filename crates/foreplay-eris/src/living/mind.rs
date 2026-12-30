@@ -2513,6 +2513,11 @@ impl World {
                 self.adv_prof.meet_gossip_ns += t.elapsed().as_nanos() as u64;
             }
         }
+        if self.venue_csr_meet {
+            self.mark_venue_dirty(here);
+            return;
+        }
+        self.mark_venue_dirty(here);
         let t_col = self.prof_on.then(Instant::now);
         let mut others = std::mem::take(&mut self.meet_buf);
         others.clear();
@@ -2573,6 +2578,11 @@ impl World {
                 + (na.hot - nb.hot).abs())
                 * 0.8;
         let now = self.now;
+        if self.venue_csr_seeded && !self.is_player(a) && !self.is_player(b) {
+            let now_s = now as f32;
+            self.venue_csr.record_met(a, now_s);
+            self.venue_csr.record_met(b, now_s);
+        }
         let (dr_a, dr_b) = (self.folk[pa].drunk, self.folk[pb].drunk);
         let drink = dr_a.max(dr_b);
         let agree = 0.03 * self.folk[pa].values.alike(&self.folk[pb].values);
