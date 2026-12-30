@@ -1078,13 +1078,13 @@ impl PlanarDatSolver {
                 }
                 let p1 = positions[e1.v0 as usize];
                 let q1 = positions[e1.v1 as usize];
-                let (s, t) = seg_seg_st(p0, q0, p1, q1);
-                if p0.lerp(q0, s).distance_squared(p1.lerp(q1, t)) <= r2 {
-                    let (a, b) = if e0.edge_idx < e1.edge_idx {
-                        (e0.edge_idx, e1.edge_idx)
-                    } else {
-                        (e1.edge_idx, e0.edge_idx)
-                    };
+                let (a, b, pa, qa, pb, qb) = if e0.edge_idx < e1.edge_idx {
+                    (e0.edge_idx, e1.edge_idx, p0, q0, p1, q1)
+                } else {
+                    (e1.edge_idx, e0.edge_idx, p1, q1, p0, q0)
+                };
+                let (s, t) = seg_seg_st(pa, qa, pb, qb);
+                if pa.lerp(qa, s).distance_squared(pb.lerp(qb, t)) <= r2 {
                     ee_pairs.push((a, b));
                 }
             }
@@ -1104,13 +1104,13 @@ impl PlanarDatSolver {
                 let q0 = positions[e0.v1 as usize];
                 let p1 = positions[e1.v0 as usize];
                 let q1 = positions[e1.v1 as usize];
-                let (s, t) = seg_seg_st(p0, q0, p1, q1);
-                if p0.lerp(q0, s).distance_squared(p1.lerp(q1, t)) <= r2 {
-                    let (a, b) = if e0.edge_idx < e1.edge_idx {
-                        (e0.edge_idx, e1.edge_idx)
-                    } else {
-                        (e1.edge_idx, e0.edge_idx)
-                    };
+                let (a, b, pa, qa, pb, qb) = if e0.edge_idx < e1.edge_idx {
+                    (e0.edge_idx, e1.edge_idx, p0, q0, p1, q1)
+                } else {
+                    (e1.edge_idx, e0.edge_idx, p1, q1, p0, q0)
+                };
+                let (s, t) = seg_seg_st(pa, qa, pb, qb);
+                if pa.lerp(qa, s).distance_squared(pb.lerp(qb, t)) <= r2 {
                     ee_pairs.push((a, b));
                 }
             };
@@ -5026,5 +5026,30 @@ mod tests {
             sap_p99,
             bf_p50 / sap_p50,
         );
+    }
+
+    #[test]
+    fn broadphase_ee_preserves_canonical_edge_order_for_nearly_parallel_edges() {
+        let positions = vec![
+            Vec3::new(0.9, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(-0.1, 0.0601, 0.0),
+            Vec3::new(1.1, 0.0599, 0.0),
+        ];
+        let query_radius = 0.06;
+
+        // Order A: edge 0 has larger lo.x (0.0) than edge 1 (-0.1), so X-SAP visits edge 1 first.
+        let edges_a = vec![[0u32, 1], [2, 3]];
+        let (_, ee_a) = PlanarDatSolver::find_broadphase_pairs(&positions, &[], &[], &edges_a, query_radius);
+        let (_, bf_a) = find_broadphase_pairs_bruteforce_oracle(&positions, &[], &[], &edges_a, query_radius);
+        assert_eq!(ee_a, bf_a);
+        assert_eq!(ee_a, vec![(0, 1)]);
+
+        // Order B: swapped edge indices (edge 0 now has smaller lo.x) also matches the oracle exactly.
+        let edges_b = vec![[2u32, 3], [0, 1]];
+        let (_, ee_b) = PlanarDatSolver::find_broadphase_pairs(&positions, &[], &[], &edges_b, query_radius);
+        let (_, bf_b) = find_broadphase_pairs_bruteforce_oracle(&positions, &[], &[], &edges_b, query_radius);
+        assert_eq!(ee_b, bf_b);
+        assert!(ee_b.is_empty());
     }
 }
