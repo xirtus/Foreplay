@@ -4,7 +4,7 @@
 
 use bevy_math::{DMat3, DVec2, DVec3};
 use foreplay_polyamour::building_pieces::{PieceMesh, PieceVertex};
-use foreplay_polyamour::nyc_figures::{blend, egg, limb, surface};
+use foreplay_polyamour::nyc_figures::{blend, egg, limb, surface_par};
 use std::f64::consts::{PI, TAU};
 
 pub(crate) const fn v2(x: f64, y: f64) -> DVec2 {
@@ -360,11 +360,59 @@ pub fn turned(profile: &[DVec2], sides: usize, flutes: u32, flute: &dyn Fn(f64) 
     grid(&rows, true)
 }
 
-/// The dolphin of old fountains, not of the sea: a heavy brow, thick lips round an open mouth,
-/// scales, a jagged crest, and a tail thrown over its head. It lies on its chin at the origin, looks
-/// along +z, and its tail rises to about 1.2.
-#[must_use]
-pub fn dolphin(cell: f64) -> PieceMesh {
+#[derive(Clone, Copy)]
+struct DolphinSeg {
+    a: DVec3,
+    ab: DVec3,
+    inv_l2: f64,
+    inv_l: f64,
+    l: f64,
+    run: f64,
+    r0: f64,
+    dr: f64,
+    back: DVec3,
+}
+
+/// Squared Euclidean distance from `p` to axis-aligned box `[lo, hi]` (0 inside).
+#[inline]
+fn box_dist_sq(p: DVec3, lo: DVec3, hi: DVec3) -> f64 {
+    let dx = (lo.x - p.x).max(p.x - hi.x).max(0.0);
+    let dy = (lo.y - p.y).max(p.y - hi.y).max(0.0);
+    let dz = (lo.z - p.z).max(p.z - hi.z).max(0.0);
+    dx * dx + dy * dy + dz * dz
+}
+
+/// Returns `true` if a unioned primitive bounded below by `box_dist(p, lo, hi) - pad` can affect `blend(d, sub, k)`.
+#[inline]
+fn box_near_union(p: DVec3, lo: DVec3, hi: DVec3, pad: f64, d: f64, k: f64) -> bool {
+    let thresh = d + k + pad;
+    thresh > 0.0 && box_dist_sq(p, lo, hi) < thresh * thresh
+}
+
+/// Returns `true` if a carved primitive bounded below by `box_dist(p, lo, hi) - pad` can affect `-blend(-d, -sub, k)`.
+#[inline]
+fn box_near_carve(p: DVec3, lo: DVec3, hi: DVec3, pad: f64, d: f64, k: f64) -> bool {
+    let thresh = -d + k + pad;
+    thresh > 0.0 && box_dist_sq(p, lo, hi) < thresh * thresh
+}
+
+/// Conservative AABB spanning `root` and `tips`, expanded by `pad` to bound blended rays from below.
+fn fan_bounds<const N: usize>(root: DVec3, tips: &[DVec3; N], max_r: f64, blend_k: f64) -> (DVec3, DVec3, f64) {
+    let mut lo = root;
+    let mut hi = root;
+    for &t in tips {
+        lo = lo.min(t);
+        hi = hi.max(t);
+    }
+    // Sequential blend of N limbs with fillet k lowers min distance by at most 0.25 * k * (N - 1).
+    let pad = max_r + 0.25 * blend_k * (N.saturating_sub(1) as f64);
+    (lo, hi, pad)
+}
+
+const DOLPHIN_LO: DVec3 = v3(-0.36, -0.03, -0.53);
+const DOLPHIN_HI: DVec3 = v3(0.36, 1.22, 0.45);
+
+fn dolphin_shape() -> impl Fn(DVec3) -> f64 + Sync {
     // the line of the back, from the head to the tail: (z, y, radius)
     const BACK: [[f64; 3]; 9] = [
         [0.10, 0.215, 0.178],
@@ -377,38 +425,93 @@ pub fn dolphin(cell: f64) -> PieceMesh {
         [0.03, 0.995, 0.043],
         [0.17, 1.030, 0.036],
     ];
-    let at = |i: usize| v3(0.0, BACK[i][1], BACK[i][0]);
-    let shape = move |p: DVec3| {
+    let mut run_acc = 0.0;
+    let segs: [DolphinSeg; 8] = std::array::from_fn(|i| {
+        let a = v3(0.0, BACK[i][1], BACK[i][0]);
+        let b = v3(0.0, BACK[i + 1][1], BACK[i + 1][0]);
+        let ab = b - a;
+        let l = a.distance(b);
+        let inv_l = 1.0 / l;
+        let run = run_acc;
+        run_acc += l;
+        DolphinSeg {
+            a,
+            ab,
+            inv_l2: 1.0 / (l * l),
+            inv_l,
+            l,
+            run,
+            r0: BACK[i][2],
+            dr: BACK[i + 1][2] - BACK[i][2],
+            // the back is on the inner side of the coil: its brow looks up at its tail
+            back: v3(0.0, -ab.z, ab.y) * inv_l,
+        }
+    });
+    let frill_tips: [DVec3; 7] = std::array::from_fn(|k| {
+        let w = k as f64 / 6.0;
+        let a = 1.25 - 2.5 * w;
+        v3(0.222 - 0.02 * a.abs(), 0.225 + 0.135 * a.sin(), 0.020 - 0.115 * a.cos())
+    });
+    let fin_tips: [DVec3; 8] = std::array::from_fn(|k| {
+        let w = k as f64 / 7.0;
+        v3(0.335 - 0.10 * w * w, 0.040 + 0.045 * w, 0.090 - 0.31 * w)
+    });
+    let tail_tips: [DVec3; 7] = std::array::from_fn(|k| {
+        let w = k as f64 / 6.0;
+        let a = 0.10 + 1.35 * w;
+        v3(0.245 * a.sin(), 1.085 + 0.11 * a.cos() - 0.03 * w, 0.200 + 0.155 * a.cos())
+    });
+    let eye = v3(0.104, 0.300, 0.218);
+    let look = v3(0.66, 0.12, 0.74).normalize();
+    let eye_off = eye + look * 0.012;
+    let pupil_c = eye + look * 0.036;
+    const LIP: [DVec3; 5] = [
+        v3(0.0, 0.288, 0.418),
+        v3(0.086, 0.244, 0.372),
+        v3(0.114, 0.172, 0.272),
+        v3(0.090, 0.112, 0.335),
+        v3(0.0, 0.096, 0.392),
+    ];
+    const THICK: [f64; 5] = [0.031, 0.027, 0.022, 0.022, 0.025];
+    const FRILL_ROOT: DVec3 = v3(0.140, 0.225, 0.070);
+    const FIN_ROOT: DVec3 = v3(0.130, 0.120, -0.02);
+    const TAIL_ROOT: DVec3 = v3(0.0, 1.030, 0.170);
+    let (frill_lo, frill_hi, frill_pad) = fan_bounds(FRILL_ROOT, &frill_tips, 0.022, 0.020);
+    let (fin_lo, fin_hi, fin_pad) = fan_bounds(FIN_ROOT, &fin_tips, 0.026, 0.020);
+    let (tail_lo, tail_hi, tail_pad) = fan_bounds(TAIL_ROOT, &tail_tips, 0.026, 0.020);
+    let (lip_lo, lip_hi, lip_pad) = fan_bounds(LIP[0], &LIP, 0.031, 0.016);
+    let lid_lo = v3(0.058, 0.262, 0.172);
+    let lid_hi = v3(0.150, 0.346, 0.262);
+    let fold_lo = v3(0.0, 0.380, 0.150);
+    let fold_hi = v3(0.085, 0.472, 0.217);
+
+    move |p: DVec3| {
         let s = v3(p.x.abs(), p.y, p.z);
         // body: nearest point on the line, which also gives the scales their rows
-        let (mut near, mut run, mut best, mut around) = (f64::MAX, 0.0, 0.0, 0.0);
+        let (mut near, mut best, mut best_back_dot) = (f64::MAX, 0.0, 0.0);
         let (mut d, mut crest) = (f64::MAX, f64::MAX);
-        for i in 0..8 {
-            let (a, b) = (at(i), at(i + 1));
-            let (l, ab) = (a.distance(b), b - a);
-            let t = ((p - a).dot(ab) / (l * l)).clamp(0.0, 1.0);
-            let q = p - a.lerp(b, t);
-            let r = BACK[i][2] + (BACK[i + 1][2] - BACK[i][2]) * t;
-            // the back is on the inner side of the coil: its brow looks up at its tail
-            let back = v3(0.0, -ab.z, ab.y) / l;
+        for (i, seg) in segs.iter().enumerate() {
+            let t = ((p - seg.a).dot(seg.ab) * seg.inv_l2).clamp(0.0, 1.0);
+            let q = p - (seg.a + seg.ab * t);
+            let r = seg.r0 + seg.dr * t;
             let e = q.length() - r;
+            let w = seg.run + seg.l * t;
+            let h = q.dot(seg.back);
             if e < near {
                 near = e;
-                best = run + l * t;
-                around = p.x.atan2(q.dot(back));
+                best = w;
+                best_back_dot = h;
             }
             d = if i == 0 { e } else { blend(d, e, 0.03) };
             // crest along the back, cut into points
-            let w = run + l * t;
             let saw = 1.0 - ((w / 0.085).fract() - 0.5).abs() * 1.1;
             let tall = 0.080 * smooth(0.16, 0.36, w) * smooth(1.25, 0.8, w) * saw;
-            let h = q.dot(back);
-            let sheet = (p.x.abs() - 0.017 + 0.10 * (h - r).max(0.0)).max(h - r - tall).max(-h);
-            crest = crest.min(sheet.max((q.dot(ab) / l).abs() - 0.01));
-            run += l;
+            let sheet = (s.x - 0.017 + 0.10 * (h - r).max(0.0)).max(h - r - tall).max(-h);
+            crest = crest.min(sheet.max((q.dot(seg.ab) * seg.inv_l).abs() - 0.01));
         }
         let scaly = smooth(0.20, 0.34, best) * smooth(1.42, 1.25, best);
         if scaly > 0.0 {
+            let around = p.x.atan2(best_back_dot);
             let row = best / 0.052;
             let col = around * 4.2 + if (row.floor() as i64) % 2 == 0 { 0.5 } else { 0.0 };
             let (u, v) = (col - col.floor() - 0.5, row - row.floor());
@@ -423,55 +526,66 @@ pub fn dolphin(cell: f64) -> PieceMesh {
         d = blend(d, es([0.112, 0.205, 0.150], [0.076, 0.098, 0.112]), 0.03); // cheeks
         d = blend(d, e([0.0, 0.262, 0.295], [0.112, 0.062, 0.125]), 0.035); // upper jaw
         d = blend(d, e([0.0, 0.082, 0.255], [0.104, 0.044, 0.130]), 0.030); // lower jaw
-        // two folds across the brow
-        for (z, y) in [(0.205, 0.425), (0.150, 0.468)] {
-            d = -blend(-d, limb(s, v3(0.0, y + 0.004, z + 0.012), v3(0.085, y - 0.045, z), 0.011, 0.004), 0.014);
+        // two folds across the brow (exact carve skip when far outside fold box)
+        if box_near_carve(s, fold_lo, fold_hi, 0.011, d, 0.014) {
+            for (z, y) in [(0.205, 0.425), (0.150, 0.468)] {
+                d = -blend(-d, limb(s, v3(0.0, y + 0.004, z + 0.012), v3(0.085, y - 0.045, z), 0.011, 0.004), 0.014);
+            }
         }
         d = -blend(-d, e([0.0, 0.172, 0.350], [0.082, 0.056, 0.170]), 0.016); // mouth
         d = blend(d, e([0.0, 0.126, 0.290], [0.046, 0.018, 0.090]), 0.012); // tongue
-        // one lip all round it, curled up in front
-        let lip = [v3(0.0, 0.288, 0.418), v3(0.086, 0.244, 0.372), v3(0.114, 0.172, 0.272), v3(0.090, 0.112, 0.335), v3(0.0, 0.096, 0.392)];
-        let thick = [0.031, 0.027, 0.022, 0.022, 0.025];
-        let mut ring = f64::MAX;
-        for i in 0..4 {
-            ring = blend(ring, limb(s, lip[i], lip[i + 1], thick[i], thick[i + 1]), 0.016);
+        // one lip all round it, curled up in front (exact union skip when far outside lip box)
+        if box_near_union(s, lip_lo, lip_hi, lip_pad, d, 0.014) {
+            let mut ring = f64::MAX;
+            for i in 0..4 {
+                ring = blend(ring, limb(s, LIP[i], LIP[i + 1], THICK[i], THICK[i + 1]), 0.016);
+            }
+            d = blend(d, ring, 0.014);
         }
-        d = blend(d, ring, 0.014);
         // nostrils in two small rolls
         d = blend(d, es([0.040, 0.322, 0.352], [0.025, 0.021, 0.034]), 0.014);
         d = -blend(-d, es([0.042, 0.332, 0.376], [0.010, 0.010, 0.016]), 0.006);
         // eyes: round, with a pupil, between heavy lids
-        let eye = v3(0.104, 0.300, 0.218);
-        let look = v3(0.66, 0.12, 0.74).normalize();
-        d = -blend(-d, egg(s, eye + look * 0.012, DVec3::splat(0.040)), 0.012);
+        d = -blend(-d, egg(s, eye_off, DVec3::splat(0.040)), 0.012);
         let ball = s.distance(eye) - 0.034;
-        let pupil = s.distance(eye + look * 0.036) - 0.011;
+        let pupil = s.distance(pupil_c) - 0.011;
         d = d.min(ball.max(-pupil));
-        d = blend(d, limb(s, v3(0.058, 0.346, 0.246), v3(0.140, 0.322, 0.172), 0.021, 0.017), 0.022);
-        d = blend(d, limb(s, v3(0.090, 0.262, 0.262), v3(0.150, 0.272, 0.196), 0.012, 0.010), 0.012);
-        // fans of rays that grow together: a frill behind the cheek, a side fin and the tail
-        let fan = |root: DVec3, tips: &dyn Fn(f64) -> DVec3, n: usize, r: [f64; 2]| {
-            let mut f = f64::MAX;
-            for k in 0..n {
-                f = blend(f, limb(s, root, tips(k as f64 / (n - 1) as f64), r[0], r[1]), 0.020);
+        if box_near_union(s, lid_lo, lid_hi, 0.021, d, 0.022) {
+            d = blend(d, limb(s, v3(0.058, 0.346, 0.246), v3(0.140, 0.322, 0.172), 0.021, 0.017), 0.022);
+            d = blend(d, limb(s, v3(0.090, 0.262, 0.262), v3(0.150, 0.272, 0.196), 0.012, 0.010), 0.012);
+        }
+        // fans of rays that grow together: exact box lower-bound skip leaves blend bit-identical
+        if box_near_union(s, frill_lo, frill_hi, frill_pad, d, 0.020) {
+            let mut frill = f64::MAX;
+            for &tip in &frill_tips {
+                frill = blend(frill, limb(s, FRILL_ROOT, tip, 0.022, 0.012), 0.020);
             }
-            f
-        };
-        let frill = fan(v3(0.140, 0.225, 0.070), &|w| {
-            let a = 1.25 - 2.5 * w;
-            v3(0.222 - 0.02 * a.abs(), 0.225 + 0.135 * a.sin(), 0.020 - 0.115 * a.cos())
-        }, 7, [0.022, 0.012]);
-        d = blend(d, frill, 0.020);
-        let fin = fan(v3(0.130, 0.120, -0.02), &|w| v3(0.335 - 0.10 * w * w, 0.040 + 0.045 * w, 0.090 - 0.31 * w), 8, [0.026, 0.013]);
-        d = blend(d, fin, 0.022);
-        let tail = fan(v3(0.0, 1.030, 0.170), &|w| {
-            let a = 0.10 + 1.35 * w;
-            v3(0.245 * a.sin(), 1.085 + 0.11 * a.cos() - 0.03 * w, 0.200 + 0.155 * a.cos())
-        }, 7, [0.026, 0.012]);
-        d = blend(d, tail, 0.018);
+            d = blend(d, frill, 0.020);
+        }
+        if box_near_union(s, fin_lo, fin_hi, fin_pad, d, 0.022) {
+            let mut fin = f64::MAX;
+            for &tip in &fin_tips {
+                fin = blend(fin, limb(s, FIN_ROOT, tip, 0.026, 0.013), 0.020);
+            }
+            d = blend(d, fin, 0.022);
+        }
+        if box_near_union(s, tail_lo, tail_hi, tail_pad, d, 0.018) {
+            let mut tail = f64::MAX;
+            for &tip in &tail_tips {
+                tail = blend(tail, limb(s, TAIL_ROOT, tip, 0.026, 0.012), 0.020);
+            }
+            d = blend(d, tail, 0.018);
+        }
         d
-    };
-    surface(&shape, v3(-0.36, -0.03, -0.53), v3(0.36, 1.22, 0.45), cell)
+    }
+}
+
+/// The dolphin of old fountains, not of the sea: a heavy brow, thick lips round an open mouth,
+/// scales, a jagged crest, and a tail thrown over its head. It lies on its chin at the origin, looks
+/// along +z, and its tail rises to about 1.2.
+#[must_use]
+pub fn dolphin(cell: f64) -> PieceMesh {
+    surface_par(&dolphin_shape(), DOLPHIN_LO, DOLPHIN_HI, cell)
 }
 
 /// One scale of a pine cone: its root at the origin, pointing up and leaning out along +z.
@@ -566,27 +680,32 @@ pub fn leaf(w: f64, h: f64, foot: f64, out: &dyn Fn(f64) -> f64, fine: usize) ->
     grid(&rows, true)
 }
 
-/// A lump of rough rock about `size`, its foot flattened on y = 0.
-#[must_use]
-pub fn boulder(size: DVec3, seed: u64, cell: f64) -> PieceMesh {
+fn boulder_shape(size: DVec3, seed: u64) -> impl Fn(DVec3) -> f64 + Sync {
     let k = seed as f64 * 1.37;
-    let mut cuts = Vec::new();
-    for i in 0..11 {
-        let a = k + f64::from(i) * 2.399;
-        let y = ((f64::from(i) * 0.618 + k * 0.31).fract() * 1.5) - 0.45;
+    let cuts: [(DVec3, f64); 11] = std::array::from_fn(|i| {
+        let a = k + i as f64 * 2.399;
+        let y = ((i as f64 * 0.618 + k * 0.31).fract() * 1.5) - 0.45;
         let r = (1.0 - y * y).max(0.0).sqrt();
-        cuts.push((v3(a.cos() * r, y, a.sin() * r), 0.74 + 0.20 * (f64::from(i) * 0.37 + k).sin().abs()));
-    }
-    let shape = move |p: DVec3| {
-        let q = p / size * 2.0;
+        (v3(a.cos() * r, y, a.sin() * r), 0.74 + 0.20 * (i as f64 * 0.37 + k).sin().abs())
+    });
+    let inv_size = v3(2.0 / size.x, 2.0 / size.y, 2.0 / size.z);
+    let half_min = size.min_element() * 0.5;
+    move |p: DVec3| {
+        let q = p * inv_size;
         let mut d = q.length() - 1.06;
         for (n, w) in &cuts {
             d = -blend(-d, -(q.dot(*n) - w), 0.05);
         }
-        let rough = (q.x * 5.0 + k).sin() * (q.y * 6.1 - k).sin() * (q.z * 5.3 + 1.0).sin() * 0.035 + (q.x * 13.0 + q.y * 9.0).sin() * (q.z * 14.0 + q.y * 5.0).sin() * 0.014;
-        ((d + rough) * size.min_element() * 0.5).max(-p.y)
-    };
-    surface(&shape, -size * 0.58, size * 0.58, cell)
+        let rough = (q.x * 5.0 + k).sin() * (q.y * 6.1 - k).sin() * (q.z * 5.3 + 1.0).sin() * 0.035
+            + (q.x * 13.0 + q.y * 9.0).sin() * (q.z * 14.0 + q.y * 5.0).sin() * 0.014;
+        ((d + rough) * half_min).max(-p.y)
+    }
+}
+
+/// A lump of rough rock about `size`, its foot flattened on y = 0.
+#[must_use]
+pub fn boulder(size: DVec3, seed: u64, cell: f64) -> PieceMesh {
+    surface_par(&boulder_shape(size, seed), -size * 0.58, size * 0.58, cell)
 }
 
 #[cfg(test)]
@@ -617,5 +736,24 @@ mod tests {
         assert!(volume(&boulder(v3(0.6, 0.4, 0.5), 3, 0.04)) > 0.02);
         assert!(volume(&leaf(0.2, 0.3, 0.0, &|_| 0.2, 1)) > 0.0);
         assert!(volume(&turned(&[v2(0.2, 0.0), v2(0.1, 0.5)], 24, 12, &|_| 0.01)) > 0.01);
+    }
+
+    #[test]
+    fn dolphin_and_boulder_surface_par_match_surface_exact() {
+        use foreplay_polyamour::nyc_figures::surface;
+        let d_shape = dolphin_shape();
+        let d_seq = surface(&d_shape, DOLPHIN_LO, DOLPHIN_HI, 0.03);
+        let d_par = surface_par(&d_shape, DOLPHIN_LO, DOLPHIN_HI, 0.03);
+        assert_eq!(d_seq.vertices.len(), d_par.vertices.len());
+        assert_eq!(d_seq.indices, d_par.indices);
+        assert_eq!(d_seq.vertices, d_par.vertices);
+
+        let b_size = v3(1.1, 0.66, 1.0);
+        let b_shape = boulder_shape(b_size, 3);
+        let b_seq = surface(&b_shape, -b_size * 0.58, b_size * 0.58, 0.03);
+        let b_par = surface_par(&b_shape, -b_size * 0.58, b_size * 0.58, 0.03);
+        assert_eq!(b_seq.vertices.len(), b_par.vertices.len());
+        assert_eq!(b_seq.indices, b_par.indices);
+        assert_eq!(b_seq.vertices, b_par.vertices);
     }
 }
