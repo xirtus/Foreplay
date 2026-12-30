@@ -402,7 +402,68 @@ impl VoxelHeightfield {
         let bmin_x = self.bmin[0];
         let bmin_y = self.bmin[1];
         let bmin_z = self.bmin[2];
+        let bmax_x = self.bmax[0];
+        let bmax_z = self.bmax[2];
         let cs = self.cell_size;
+
+        let mut rem_z = PolyBuf::new();
+        rem_z.pts[0] = v0;
+        rem_z.pts[1] = v1;
+        rem_z.pts[2] = v2;
+        rem_z.len = 3;
+        let mut row_poly = PolyBuf::new();
+        let mut next_z = PolyBuf::new();
+
+        let (mut min_x, mut max_x, mut min_y, mut max_y, mut min_z, mut max_z) =
+            (min_x, max_x, min_y, max_y, min_z, max_z);
+        if min_x < bmin_x || max_x > bmax_x || min_z < bmin_z || max_z > bmax_z {
+            if min_z < bmin_z {
+                split_poly_z(rem_z.as_slice(), bmin_z, &mut row_poly, &mut next_z);
+                if next_z.len < 3 {
+                    return;
+                }
+                std::mem::swap(&mut rem_z, &mut next_z);
+            }
+            if max_z > bmax_z {
+                split_poly_z(rem_z.as_slice(), bmax_z, &mut next_z, &mut row_poly);
+                if next_z.len < 3 {
+                    return;
+                }
+                std::mem::swap(&mut rem_z, &mut next_z);
+            }
+            if min_x < bmin_x {
+                split_poly_x(rem_z.as_slice(), bmin_x, &mut row_poly, &mut next_z);
+                if next_z.len < 3 {
+                    return;
+                }
+                std::mem::swap(&mut rem_z, &mut next_z);
+            }
+            if max_x > bmax_x {
+                split_poly_x(rem_z.as_slice(), bmax_x, &mut next_z, &mut row_poly);
+                if next_z.len < 3 {
+                    return;
+                }
+                std::mem::swap(&mut rem_z, &mut next_z);
+            }
+            let clipped = rem_z.as_slice();
+            min_x = clipped[0].x;
+            max_x = min_x;
+            min_y = clipped[0].y;
+            max_y = min_y;
+            min_z = clipped[0].z;
+            max_z = min_z;
+            for &p in &clipped[1..] {
+                min_x = min_x.min(p.x);
+                max_x = max_x.max(p.x);
+                min_y = min_y.min(p.y);
+                max_y = max_y.max(p.y);
+                min_z = min_z.min(p.z);
+                max_z = max_z.max(p.z);
+            }
+            if max_y < bmin_y || min_y > self.bmax[1] {
+                return;
+            }
+        }
 
         let ix0 = (((min_x - bmin_x) * inv_cs).floor() as isize)
             .clamp(0, self.width as isize - 1) as usize;
@@ -428,13 +489,6 @@ impl VoxelHeightfield {
             return;
         }
 
-        let mut rem_z = PolyBuf::new();
-        rem_z.pts[0] = v0;
-        rem_z.pts[1] = v1;
-        rem_z.pts[2] = v2;
-        rem_z.len = 3;
-        let mut row_poly = PolyBuf::new();
-        let mut next_z = PolyBuf::new();
         let mut rem_x = PolyBuf::new();
         let mut cell_poly = PolyBuf::new();
         let mut next_x = PolyBuf::new();
@@ -1231,7 +1285,7 @@ impl CompactHeightfield {
         }
         let mut counts = vec![0usize; num_regs];
         let mut alive = vec![false; num_regs];
-        let mut parent: Vec<u16> = (0..num_regs as u16).collect();
+        let mut parent: Vec<u16> = (0..num_regs).map(|r| r as u16).collect();
         let mut neighbors: Vec<Vec<(u16, usize)>> = vec![Vec::new(); num_regs];
 
         #[inline]
@@ -2803,5 +2857,55 @@ mod tests {
             nav.find_path([-13.0, 0.0, -13.0], [13.0, 0.0, 13.0])
                 .is_some()
         );
+    }
+
+    #[test]
+    fn rasterize_clips_to_bounds_and_merge_handles_65535_regions() {
+        // Exact repro: triangle AABB overlaps [0, 2] x [0, 2], but triangle lies outside XZ bounds.
+        let mut hf = VoxelHeightfield::new(2, 2, [0.0, -1.0, 0.0], [2.0, 25.0, 2.0], 1.0, 1.0)
+            .expect("heightfield");
+        hf.rasterize_triangle(
+            Vec3::new(-10.0, 0.0, 0.0),
+            Vec3::new(-10.0, 0.0, 10.0),
+            Vec3::new(10.0, 20.0, 10.0),
+            WALKABLE_AREA,
+            1,
+        );
+        assert!(
+            hf.columns.iter().all(Vec::is_empty),
+            "out-of-bounds triangle must not populate any column"
+        );
+
+        // 65,535 disconnected walkable spans (max_assigned_reg == 65535 -> num_regs == 65536).
+        let n = 65_535usize;
+        let spans: Vec<CompactSpan> = (1..=n)
+            .map(|r| CompactSpan {
+                y: 0,
+                h: 4,
+                reg: r as u16,
+                area: WALKABLE_AREA,
+                dist: 0,
+                con: [NOT_CONNECTED; 4],
+            })
+            .collect();
+        let mut chf = CompactHeightfield {
+            width: n,
+            depth: 1,
+            walkable_height: 2,
+            walkable_climb: 1,
+            border_size: 0,
+            bmin: [0.0, 0.0, 0.0],
+            bmax: [n as f32, 4.0, 1.0],
+            cell_size: 1.0,
+            cell_height: 1.0,
+            cells: (0..n).map(|i| CompactCell { index: i as u32, count: 1 }).collect(),
+            spans,
+            max_distance: 0,
+            max_regions: 0,
+        };
+        let in_core = vec![true; n];
+        chf.merge_small_regions(0, 0, &in_core, u16::MAX);
+        // `next_id` saturates at `u16::MAX`, so `max_regions == next_id.saturating_sub(1) == u16::MAX - 1` without panicking.
+        assert_eq!(chf.max_regions, u16::MAX - 1);
     }
 }
