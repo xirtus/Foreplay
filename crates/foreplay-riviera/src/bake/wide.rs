@@ -50,13 +50,39 @@ impl Packet {
         let h = cross(*dir, self.f);
         let det = dot(self.e, h);
         let lit = det.abs().cmpge(Vec4::splat(1e-12));
+        // Division-free Möller–Trumbore fast-reject: skips all 3 vector divisions on misses
+        // while falling through to the exact division path whenever any lane may hit.
+        let s_raw = [
+            from[0] - self.p[0],
+            from[1] - self.p[1],
+            from[2] - self.p[2],
+        ];
+        let sgn = Vec4::select(det.cmpge(Vec4::ZERO), Vec4::ONE, Vec4::splat(-1.0));
+        let det_s = det * sgn;
+        let slack = det_s * Vec4::splat(1e-5);
+        let u_s = dot(s_raw, h) * sgn;
+        let pass_u = lit & u_s.cmpge(-slack) & u_s.cmple(det_s + slack);
+        if pass_u.bitmask() == 0 {
+            return far;
+        }
+        let c_raw = cross(s_raw, self.e);
+        let v_s = dot(*dir, c_raw) * sgn;
+        let t_s = dot(self.f, c_raw) * sgn;
+        let pass_all = pass_u
+            & v_s.cmpge(-slack)
+            & (u_s + v_s).cmple(det_s + slack)
+            & t_s.cmpgt(-slack)
+            & t_s.cmplt(far * det_s + slack);
+        if pass_all.bitmask() == 0 {
+            return far;
+        }
         let divisor = Vec4::select(lit, det, Vec4::ONE);
         // Keep the three divisions explicit. Array maps in the ray loop
         // otherwise compile to out-of-line try_map calls on Apple silicon.
         let s = [
-            (from[0] - self.p[0]) / divisor,
-            (from[1] - self.p[1]) / divisor,
-            (from[2] - self.p[2]) / divisor,
+            s_raw[0] / divisor,
+            s_raw[1] / divisor,
+            s_raw[2] / divisor,
         ];
         let u = dot(s, h);
         let c = cross(s, self.e);
@@ -72,13 +98,53 @@ impl Packet {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Link {
-    // Zero packets means the link points to a child block. Leaves have
-    // at most six triangles, i.e. either one or two packets.
-    first: u32,
-    packets: u32,
+struct Link(u32);
+
+impl Link {
+    // High 2 bits store leaf packet count (0 means internal block; leaves have 1 or 2 packets).
+    // Low 30 bits address up to 1,073,741,823 blocks or packets.
+    #[inline(always)]
+    fn block(index: usize) -> Self {
+        assert!(index < (1 << 30), "BVH block index overflow");
+        Self(index as u32)
+    }
+
+    #[inline(always)]
+    fn leaf(first: usize, packets: usize) -> Self {
+        assert!(first < (1 << 30), "BVH packet index overflow");
+        assert!(packets > 0 && packets <= 3, "BVH leaf packet count out of range");
+        Self(((packets as u32) << 30) | first as u32)
+    }
+
+    #[inline(always)]
+    fn first(self) -> usize {
+        (self.0 & ((1 << 30) - 1)) as usize
+    }
+
+    #[inline(always)]
+    fn packets(self) -> usize {
+        (self.0 >> 30) as usize
+    }
 }
 
+/// Reusable BVH traversal stack hoisted per worker thread across all probe points.
+pub(super) struct Scratch {
+    stack: [Link; 96],
+    near: [f32; 96],
+}
+
+impl Scratch {
+    #[inline]
+    pub(super) fn new() -> Self {
+        Self {
+            stack: [Link::default(); 96],
+            near: [0.0; 96],
+        }
+    }
+}
+
+/// Four-wide BVH node sized and aligned to one 128-byte cache line (Apple Silicon / 2× x86 lines).
+#[repr(C, align(128))]
 #[derive(Default)]
 struct Block {
     // Low and high planes for each axis across the four siblings.
@@ -86,6 +152,9 @@ struct Block {
     links: [Link; 4],
     active: u32,
 }
+
+const _: () = assert!(std::mem::size_of::<Block>() == 128);
+const _: () = assert!(std::mem::size_of::<Link>() == 4);
 
 impl Block {
     #[inline(always)]
@@ -122,12 +191,13 @@ impl<'a> Sky<'a> {
             blocks: Vec::with_capacity(tree.nodes.len().div_ceil(3)),
             packets: Vec::with_capacity(tree.tris.len().div_ceil(3)),
         };
-        if tree.tris.len() > 6 {
+        if tree.tris.len() > 4 {
             out.root = out.collect(0);
         }
         out
     }
-    // Fold two levels at a time, keeping the original child order.
+    // Greedily collapse binary nodes into 4-wide blocks by expanding the largest-area
+    // internal child, keeping SIMD lanes full and shrinking tree depth.
     fn collect(&mut self, idx: usize) -> Link {
         let (_, _, first, count) = self.tree.nodes[idx];
         if count != 0 {
@@ -137,83 +207,169 @@ impl<'a> Sky<'a> {
                     .chunks(4)
                     .map(Packet::new),
             );
-            return Link {
-                first: begin as u32,
-                packets: (self.packets.len() - begin) as u32,
-            };
+            return Link::leaf(begin, self.packets.len() - begin);
         }
         let id = self.blocks.len();
         self.blocks.push(Block::default());
-        let mut block = Block::default();
-        let mut lane = 0;
-        for child in [first, first + 1] {
-            let (_, _, sub, n) = self.tree.nodes[child as usize];
-            let (start, end) = if n == 0 {
-                (sub, sub + 1)
-            } else {
-                (child, child)
-            };
-            for k in start..=end {
-                let (lo, hi, _, _) = self.tree.nodes[k as usize];
-                for axis in 0..3 {
-                    block.bounds[axis][0][lane] = lo[axis];
-                    block.bounds[axis][1][lane] = hi[axis];
+        let mut slots = [0u32; 4];
+        let mut n_slots = 2usize;
+        slots[0] = first;
+        slots[1] = first + 1;
+        while n_slots < 4 {
+            let mut best = None;
+            let mut best_area = -1.0f32;
+            for (s, &node_idx) in slots[..n_slots].iter().enumerate() {
+                let (lo, hi, _, n) = self.tree.nodes[node_idx as usize];
+                if n == 0 {
+                    let d = hi - lo;
+                    let area = d.x * (d.y + d.z) + d.y * d.z;
+                    if area > best_area {
+                        best_area = area;
+                        best = Some(s);
+                    }
                 }
-                block.links[lane] = self.collect(k as usize);
-                block.active |= 1 << lane;
-                lane += 1;
             }
+            let Some(s) = best else { break };
+            let (_, _, sub, _) = self.tree.nodes[slots[s] as usize];
+            slots[s] = sub;
+            slots[n_slots] = sub + 1;
+            n_slots += 1;
+        }
+        let mut block = Block::default();
+        for (lane, &k) in slots[..n_slots].iter().enumerate() {
+            let (lo, hi, _, _) = self.tree.nodes[k as usize];
+            for axis in 0..3 {
+                block.bounds[axis][0][lane] = lo[axis];
+                block.bounds[axis][1][lane] = hi[axis];
+            }
+            block.links[lane] = self.collect(k as usize);
+            block.active |= 1 << lane;
         }
         self.blocks[id] = block;
-        Link {
-            first: id as u32,
-            packets: 0,
-        }
+        Link::block(id)
     }
 
+    #[cfg(test)]
     pub(super) fn nearest(&self, origin: Vec3, direction: Vec3, limit: f32) -> Option<f32> {
         let reciprocal = direction.recip();
+        let flip = [reciprocal.x < 0.0, reciprocal.y < 0.0, reciprocal.z < 0.0];
+        let mut scratch = Scratch::new();
+        self.nearest_ray(origin, direction, reciprocal, flip, limit, &mut scratch)
+    }
+
+    pub(super) fn nearest_ray(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        reciprocal: Vec3,
+        flip: [bool; 3],
+        limit: f32,
+        scratch: &mut Scratch,
+    ) -> Option<f32> {
+        if limit <= 0.0 {
+            return None;
+        }
         // The scalar slab test defines the 0 * infinity boundary case.
-        if !reciprocal.is_finite() || self.tree.tris.len() <= 6 {
+        if !reciprocal.is_finite() || self.tree.tris.len() <= 4 {
             return self.tree.hit(origin, direction, limit, false).map(|r| r.0);
         }
         let (from, dir, inv) = (splat(origin), splat(direction), splat(reciprocal));
-        let flip = [reciprocal.x < 0.0, reciprocal.y < 0.0, reciprocal.z < 0.0];
         let mut far = limit;
-        // Median splits down to <= 6 of at most u32::MAX triangles give
-        // <= 15 four-way splits. Each leaves up to 3 links on the stack.
-        let mut stack = [Link::default(); 48];
-        let mut near = [0.; 48];
-        stack[0] = self.root;
-        let mut top = 1;
-        while top > 0 {
-            top -= 1;
-            // Siblings nearer to the ray may have shortened the search.
-            if near[top] > far {
-                continue;
-            }
-            let Link { first, packets } = stack[top];
+        let stack = &mut scratch.stack;
+        let near = &mut scratch.near;
+        let mut top = 0usize;
+        let mut cur = self.root;
+        loop {
+            let packets = cur.packets();
+            let first = cur.first();
             if packets > 0 {
-                // Only the minimum distance leaves this leaf. Keep a minimum
-                // per lane and reduce once, even for two-packet leaves.
-                let leaf = &self.packets[first as usize..(first + packets) as usize];
-                far = leaf
-                    .iter()
-                    .fold(Vec4::splat(far), |best, p| p.nearest(&from, &dir, best))
+                far = self.packets[first]
+                    .nearest(&from, &dir, Vec4::splat(far))
                     .min_element();
+                if packets > 1 {
+                    for p in &self.packets[first + 1..first + packets] {
+                        far = p.nearest(&from, &dir, Vec4::splat(far)).min_element();
+                    }
+                }
             } else {
-                let b = &self.blocks[first as usize];
+                let b = &self.blocks[first];
                 let (mut active, entry) = b.intersect(from, inv, flip, far);
-                while active != 0 {
-                    let lane = active.trailing_zeros();
-                    near[top] = entry[lane as usize];
-                    stack[top] = b.links[lane as usize];
-                    top += 1;
+                if active != 0 {
+                    let l0 = active.trailing_zeros() as usize;
                     active &= active - 1;
+                    if active == 0 {
+                        // Single hit child: descend directly in registers without touching the stack.
+                        cur = b.links[l0];
+                        continue;
+                    }
+                    let l1 = active.trailing_zeros() as usize;
+                    active &= active - 1;
+                    if active == 0 {
+                        // Two hit children: push the farther and descend into the nearer immediately.
+                        let (d0, d1) = (entry[l0], entry[l1]);
+                        if d0 <= d1 {
+                            near[top] = d1;
+                            stack[top] = b.links[l1];
+                            top += 1;
+                            cur = b.links[l0];
+                        } else {
+                            near[top] = d0;
+                            stack[top] = b.links[l0];
+                            top += 1;
+                            cur = b.links[l1];
+                        }
+                        continue;
+                    }
+                    // 3 or 4 hit children: insertion-sort farthest-first, then keep nearest in `cur`.
+                    let mut best_link = b.links[l0];
+                    let mut best_d = entry[l0];
+                    let base = top;
+                    let mut push = |d: f32, link: Link, top: &mut usize| {
+                        let mut pos = *top;
+                        while pos > base && near[pos - 1] < d {
+                            near[pos] = near[pos - 1];
+                            stack[pos] = stack[pos - 1];
+                            pos -= 1;
+                        }
+                        near[pos] = d;
+                        stack[pos] = link;
+                        *top += 1;
+                    };
+                    let d1 = entry[l1];
+                    if d1 < best_d {
+                        push(best_d, best_link, &mut top);
+                        best_d = d1;
+                        best_link = b.links[l1];
+                    } else {
+                        push(d1, b.links[l1], &mut top);
+                    }
+                    while active != 0 {
+                        let lane = active.trailing_zeros() as usize;
+                        active &= active - 1;
+                        let d = entry[lane];
+                        if d < best_d {
+                            push(best_d, best_link, &mut top);
+                            best_d = d;
+                            best_link = b.links[lane];
+                        } else {
+                            push(d, b.links[lane], &mut top);
+                        }
+                    }
+                    cur = best_link;
+                    continue;
+                }
+            }
+            loop {
+                if top == 0 {
+                    return (far < limit).then_some(far);
+                }
+                top -= 1;
+                if near[top] <= far {
+                    cur = stack[top];
+                    break;
                 }
             }
         }
-        (far < limit).then_some(far)
     }
 }
 
