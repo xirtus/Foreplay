@@ -435,7 +435,7 @@ impl GdExtensionHost {
                 )
             };
             if handled != 0 {
-                return Ok(out.val);
+                return Ok(out.to_ir_value());
             }
         }
         Ok(inst
@@ -595,7 +595,7 @@ impl GdExtensionHost {
             return Err(GdExtError::CallError(format!("{:?}", call_error.error)));
         }
 
-        Ok(ret_variant.val)
+        Ok(ret_variant.to_ir_value())
     }
 }
 
@@ -669,6 +669,8 @@ type FnClassdbRegisterExtensionClassSignal = unsafe extern "C" fn(
 type FnStringNameNewWithUtf8Chars =
     unsafe extern "C" fn(r_dest: *mut c_void, p_contents: *const c_char);
 
+type FnStringNameDestroy = unsafe extern "C" fn(p_self: *mut c_void);
+
 unsafe extern "C" fn sample_initialize(
     userdata: *mut c_void,
     level: GDExtensionInitializationLevel,
@@ -721,6 +723,11 @@ unsafe extern "C" fn sample_initialize(
             p,
         )
     };
+    // SAFETY: Transmuting resolved interface function pointer to FnStringNameDestroy.
+    let fn_str_name_destroy = unsafe {
+        let p = get_proc(c"string_name_destroy".as_ptr());
+        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnStringNameDestroy>>(p)
+    };
 
     let Some(reg_class) = fn_reg_class else {
         return;
@@ -731,6 +738,9 @@ unsafe extern "C" fn sample_initialize(
     let Some(reg_prop) = fn_reg_prop else { return };
     let Some(reg_sig) = fn_reg_sig else { return };
     let Some(str_name_ctor) = fn_str_name else {
+        return;
+    };
+    let Some(str_name_dtor) = fn_str_name_destroy else {
         return;
     };
 
@@ -854,6 +864,18 @@ unsafe extern "C" fn sample_initialize(
             class_name.as_ptr() as GDExtensionConstStringNamePtr,
             &method_info,
         );
+    }
+
+    // SAFETY: Reclaiming all stack-allocated `AbiStringName` handles created above.
+    unsafe {
+        str_name_dtor(method_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(arg_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(sig_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(getter_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(setter_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(prop_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(parent_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(class_name.as_mut_ptr() as *mut c_void);
     }
 }
 

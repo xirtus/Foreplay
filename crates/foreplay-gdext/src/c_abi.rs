@@ -826,104 +826,679 @@ pub enum VariantExt {
     PackedVector4Array(Vec<[f32; 4]>),
 }
 
-/// Backing data for an allocated C-ABI `Variant`.
-#[repr(C)]
+const ABI_VARIANT_FLAG_INLINE: u32 = 0;
+const ABI_VARIANT_FLAG_BOXED: u32 = 1;
+
+#[inline]
+fn pack_f32_2(v: [f32; 2]) -> [u64; 2] {
+    let lo = u64::from(v[0].to_bits()) | (u64::from(v[1].to_bits()) << 32);
+    [lo, 0]
+}
+
+#[inline]
+fn unpack_f32_2(p: [u64; 2]) -> [f32; 2] {
+    [
+        f32::from_bits(p[0] as u32),
+        f32::from_bits((p[0] >> 32) as u32),
+    ]
+}
+
+#[inline]
+fn pack_i32_2(v: [i32; 2]) -> [u64; 2] {
+    let lo = u64::from(v[0] as u32) | (u64::from(v[1] as u32) << 32);
+    [lo, 0]
+}
+
+#[inline]
+fn unpack_i32_2(p: [u64; 2]) -> [i32; 2] {
+    [(p[0] as u32) as i32, ((p[0] >> 32) as u32) as i32]
+}
+
+#[inline]
+fn pack_f32_3(v: [f32; 3]) -> [u64; 2] {
+    let lo = u64::from(v[0].to_bits()) | (u64::from(v[1].to_bits()) << 32);
+    let hi = u64::from(v[2].to_bits());
+    [lo, hi]
+}
+
+#[inline]
+fn unpack_f32_3(p: [u64; 2]) -> [f32; 3] {
+    [
+        f32::from_bits(p[0] as u32),
+        f32::from_bits((p[0] >> 32) as u32),
+        f32::from_bits(p[1] as u32),
+    ]
+}
+
+#[inline]
+fn pack_i32_3(v: [i32; 3]) -> [u64; 2] {
+    let lo = u64::from(v[0] as u32) | (u64::from(v[1] as u32) << 32);
+    let hi = u64::from(v[2] as u32);
+    [lo, hi]
+}
+
+#[inline]
+fn unpack_i32_3(p: [u64; 2]) -> [i32; 3] {
+    [
+        (p[0] as u32) as i32,
+        ((p[0] >> 32) as u32) as i32,
+        (p[1] as u32) as i32,
+    ]
+}
+
+#[inline]
+fn pack_f32_4(v: [f32; 4]) -> [u64; 2] {
+    let lo = u64::from(v[0].to_bits()) | (u64::from(v[1].to_bits()) << 32);
+    let hi = u64::from(v[2].to_bits()) | (u64::from(v[3].to_bits()) << 32);
+    [lo, hi]
+}
+
+#[inline]
+fn unpack_f32_4(p: [u64; 2]) -> [f32; 4] {
+    [
+        f32::from_bits(p[0] as u32),
+        f32::from_bits((p[0] >> 32) as u32),
+        f32::from_bits(p[1] as u32),
+        f32::from_bits((p[1] >> 32) as u32),
+    ]
+}
+
+#[inline]
+fn pack_i32_4(v: [i32; 4]) -> [u64; 2] {
+    let lo = u64::from(v[0] as u32) | (u64::from(v[1] as u32) << 32);
+    let hi = u64::from(v[2] as u32) | (u64::from(v[3] as u32) << 32);
+    [lo, hi]
+}
+
+#[inline]
+fn unpack_i32_4(p: [u64; 2]) -> [i32; 4] {
+    [
+        (p[0] as u32) as i32,
+        ((p[0] >> 32) as u32) as i32,
+        (p[1] as u32) as i32,
+        ((p[1] >> 32) as u32) as i32,
+    ]
+}
+
+/// Heap-allocated backing storage for dynamic or >16-byte `AbiVariant` payloads.
 #[derive(Debug, Clone, PartialEq)]
+struct AbiVariantBox {
+    val: IrValue,
+    ext: VariantExt,
+}
+
+/// Exact 24-byte Godot 4.4 C-ABI `Variant` value (`GDExtensionVariantPtr`).
+///
+/// Matches Godot 4.4's `sizeof(Variant) == 24`, `alignof(Variant) == 8` on 64-bit targets:
+/// - `tag` (offset 0, 4 bytes): `GDExtensionVariantType` discriminant.
+/// - `flags` (offset 4, 4 bytes): `0` = inline POD payload in `payload`,
+///   `1` = `payload[0]` holds an owned `*mut AbiVariantBox`.
+/// - `payload` (offset 8, 16 bytes): inline POD value or owned heap pointer.
+#[repr(C)]
+#[derive(Debug)]
 pub struct AbiVariant {
-    pub val: IrValue,
-    pub ext: VariantExt,
+    tag: u32,
+    flags: u32,
+    payload: [u64; 2],
+}
+
+const _: () = assert!(std::mem::size_of::<AbiVariant>() == 24);
+const _: () = assert!(std::mem::align_of::<AbiVariant>() == 8);
+
+// SAFETY: `AbiVariant` uniquely owns its boxed `AbiVariantBox` (when `flags == 1`) and
+// `AbiVariantBox` contains only `Send + Sync` Rust types (`IrValue`, `VariantExt`).
+unsafe impl Send for AbiVariant {}
+// SAFETY: Shared `&AbiVariant` references only perform immutable reads of inline data
+// or the uniquely owned `AbiVariantBox`, which is `Sync`.
+unsafe impl Sync for AbiVariant {}
+
+impl Default for AbiVariant {
+    fn default() -> Self {
+        Self::new(IrValue::Nil)
+    }
+}
+
+impl Drop for AbiVariant {
+    fn drop(&mut self) {
+        self.destroy_in_place();
+    }
+}
+
+impl Clone for AbiVariant {
+    fn clone(&self) -> Self {
+        if self.flags == ABI_VARIANT_FLAG_BOXED {
+            if let Some(boxed) = self.boxed_ref() {
+                let raw = Box::into_raw(Box::new(boxed.clone())) as u64;
+                Self {
+                    tag: self.tag,
+                    flags: ABI_VARIANT_FLAG_BOXED,
+                    payload: [raw, 0],
+                }
+            } else {
+                Self::new(IrValue::Nil)
+            }
+        } else {
+            Self {
+                tag: self.tag,
+                flags: ABI_VARIANT_FLAG_INLINE,
+                payload: self.payload,
+            }
+        }
+    }
+}
+
+impl PartialEq for AbiVariant {
+    fn eq(&self, other: &Self) -> bool {
+        if self.effective_type() != other.effective_type() {
+            return false;
+        }
+        if self.flags == ABI_VARIANT_FLAG_BOXED || other.flags == ABI_VARIANT_FLAG_BOXED {
+            return self.to_boxed_view() == other.to_boxed_view();
+        }
+        use GDExtensionVariantType as V;
+        match self.effective_type() {
+            V::Nil => true,
+            V::Bool => (self.payload[0] != 0) == (other.payload[0] != 0),
+            V::Int | V::Rid | V::Object => self.payload[0] == other.payload[0],
+            V::Float => f64::from_bits(self.payload[0]) == f64::from_bits(other.payload[0]),
+            V::Vector2 => unpack_f32_2(self.payload) == unpack_f32_2(other.payload),
+            V::Vector2i => unpack_i32_2(self.payload) == unpack_i32_2(other.payload),
+            V::Vector3 => unpack_f32_3(self.payload) == unpack_f32_3(other.payload),
+            V::Vector3i => unpack_i32_3(self.payload) == unpack_i32_3(other.payload),
+            V::Vector4 | V::Rect2 | V::Plane | V::Quaternion | V::Color => {
+                unpack_f32_4(self.payload) == unpack_f32_4(other.payload)
+            }
+            V::Vector4i | V::Rect2i => unpack_i32_4(self.payload) == unpack_i32_4(other.payload),
+            _ => self.payload == other.payload,
+        }
+    }
 }
 
 impl AbiVariant {
-    pub fn new(val: IrValue) -> Self {
+    #[inline]
+    fn from_inline(ty: GDExtensionVariantType, payload: [u64; 2]) -> Self {
         Self {
-            val,
-            ext: VariantExt::None,
+            tag: ty as u32,
+            flags: ABI_VARIANT_FLAG_INLINE,
+            payload,
+        }
+    }
+
+    fn from_boxed(ty: GDExtensionVariantType, val: IrValue, ext: VariantExt) -> Self {
+        let raw = Box::into_raw(Box::new(AbiVariantBox { val, ext })) as u64;
+        Self {
+            tag: ty as u32,
+            flags: ABI_VARIANT_FLAG_BOXED,
+            payload: [raw, 0],
+        }
+    }
+
+    fn boxed_ref(&self) -> Option<&AbiVariantBox> {
+        if self.flags != ABI_VARIANT_FLAG_BOXED {
+            return None;
+        }
+        let ptr = self.payload[0] as *const AbiVariantBox;
+        if ptr.is_null() {
+            None
+        } else {
+            // SAFETY: `self.flags == ABI_VARIANT_FLAG_BOXED` and `ptr` is non-null, so it
+            // was created by `Box::into_raw(Box::new(AbiVariantBox))` and remains alive
+            // until `destroy_in_place` / `Drop`.
+            Some(unsafe { &*ptr })
+        }
+    }
+
+    fn boxed_mut(&mut self) -> Option<&mut AbiVariantBox> {
+        if self.flags != ABI_VARIANT_FLAG_BOXED {
+            return None;
+        }
+        let ptr = self.payload[0] as *mut AbiVariantBox;
+        if ptr.is_null() {
+            None
+        } else {
+            // SAFETY: `self` is uniquely borrowed (`&mut self`), `self.flags == BOXED`, and
+            // `ptr` is a non-null `Box::into_raw` allocation owned exclusively by `self`.
+            Some(unsafe { &mut *ptr })
+        }
+    }
+
+    fn to_boxed_view(&self) -> AbiVariantBox {
+        if let Some(b) = self.boxed_ref() {
+            return b.clone();
+        }
+        AbiVariantBox {
+            val: self.to_ir_value(),
+            ext: self.to_ext(),
+        }
+    }
+
+    /// Reclaims any heap payload and resets this 24-byte slot to inline `Nil`.
+    ///
+    /// Safe to invoke repeatedly (idempotent) and before Rust `Drop`.
+    pub fn destroy_in_place(&mut self) {
+        let was_boxed = self.flags == ABI_VARIANT_FLAG_BOXED;
+        let ptr = self.payload[0] as *mut AbiVariantBox;
+        self.tag = GDExtensionVariantType::Nil as u32;
+        self.flags = ABI_VARIANT_FLAG_INLINE;
+        self.payload = [0, 0];
+        if was_boxed && !ptr.is_null() {
+            // SAFETY: `ptr` was allocated via `Box::into_raw(Box::new(AbiVariantBox))`
+            // and `self.flags`/`self.payload` were already cleared above, preventing any
+            // double-free on subsequent destroy or `Drop`.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+    }
+
+    pub fn new(val: IrValue) -> Self {
+        use GDExtensionVariantType as V;
+        match val {
+            IrValue::Nil => Self::from_inline(V::Nil, [0, 0]),
+            IrValue::Bool(b) => Self::from_inline(V::Bool, [u64::from(b), 0]),
+            IrValue::I64(i) => Self::from_inline(V::Int, [i as u64, 0]),
+            IrValue::F64(f) => Self::from_inline(V::Float, [f.to_bits(), 0]),
+            IrValue::Vec2(v) => Self::from_inline(V::Vector2, pack_f32_2(v)),
+            IrValue::Vec3(v) => Self::from_inline(V::Vector3, pack_f32_3(v)),
+            IrValue::Quat(q) => Self::from_inline(V::Quaternion, pack_f32_4(q)),
+            IrValue::Color(c) => Self::from_inline(V::Color, pack_f32_4(c)),
+            IrValue::String(_) | IrValue::ResourcePath(_) => {
+                Self::from_boxed(V::String, val, VariantExt::None)
+            }
+            IrValue::NodePath(_) => Self::from_boxed(V::NodePath, val, VariantExt::None),
+            IrValue::Array(_) => Self::from_boxed(V::Array, val, VariantExt::None),
+            IrValue::Map(_) => Self::from_boxed(V::Dictionary, val, VariantExt::None),
         }
     }
 
     pub fn from_ext(ext: VariantExt) -> Self {
-        let val = match &ext {
-            VariantExt::StringName(s) => IrValue::String(s.clone()),
-            VariantExt::Rid(r) => IrValue::I64(*r as i64),
-            VariantExt::Object(id) => IrValue::I64(*id as i64),
-            VariantExt::Transform3D(m) => IrValue::Vec3([m[9], m[10], m[11]]),
-            _ => IrValue::Nil,
-        };
-        Self { val, ext }
+        use GDExtensionVariantType as V;
+        match ext {
+            VariantExt::None => Self::new(IrValue::Nil),
+            VariantExt::Vector2i(v) => Self::from_inline(V::Vector2i, pack_i32_2(v)),
+            VariantExt::Vector3i(v) => Self::from_inline(V::Vector3i, pack_i32_3(v)),
+            VariantExt::Vector4(v) => Self::from_inline(V::Vector4, pack_f32_4(v)),
+            VariantExt::Vector4i(v) => Self::from_inline(V::Vector4i, pack_i32_4(v)),
+            VariantExt::Rect2(v) => Self::from_inline(V::Rect2, pack_f32_4(v)),
+            VariantExt::Rect2i(v) => Self::from_inline(V::Rect2i, pack_i32_4(v)),
+            VariantExt::Plane(v) => Self::from_inline(V::Plane, pack_f32_4(v)),
+            VariantExt::Rid(r) => Self::from_inline(V::Rid, [r, 0]),
+            VariantExt::Object(id) => Self::from_inline(V::Object, [id, 0]),
+            VariantExt::StringName(s) => Self::from_boxed(
+                V::StringName,
+                IrValue::String(s.clone()),
+                VariantExt::StringName(s),
+            ),
+            VariantExt::Transform3D(m) => Self::from_boxed(
+                V::Transform3D,
+                IrValue::Vec3([m[9], m[10], m[11]]),
+                VariantExt::Transform3D(m),
+            ),
+            other => {
+                let ty = match &other {
+                    VariantExt::Aabb(_) => V::Aabb,
+                    VariantExt::Transform2D(_) => V::Transform2D,
+                    VariantExt::Basis(_) => V::Basis,
+                    VariantExt::Projection(_) => V::Projection,
+                    VariantExt::Callable { .. } => V::Callable,
+                    VariantExt::Signal { .. } => V::Signal,
+                    VariantExt::PackedByteArray(_) => V::PackedByteArray,
+                    VariantExt::PackedInt32Array(_) => V::PackedInt32Array,
+                    VariantExt::PackedInt64Array(_) => V::PackedInt64Array,
+                    VariantExt::PackedFloat32Array(_) => V::PackedFloat32Array,
+                    VariantExt::PackedFloat64Array(_) => V::PackedFloat64Array,
+                    VariantExt::PackedStringArray(_) => V::PackedStringArray,
+                    VariantExt::PackedVector2Array(_) => V::PackedVector2Array,
+                    VariantExt::PackedVector3Array(_) => V::PackedVector3Array,
+                    VariantExt::PackedColorArray(_) => V::PackedColorArray,
+                    VariantExt::PackedVector4Array(_) => V::PackedVector4Array,
+                    _ => V::Nil,
+                };
+                Self::from_boxed(ty, IrValue::Nil, other)
+            }
+        }
     }
 
     pub fn effective_type(&self) -> GDExtensionVariantType {
-        match &self.ext {
-            VariantExt::None => match &self.val {
-                IrValue::Nil => GDExtensionVariantType::Nil,
-                IrValue::Bool(_) => GDExtensionVariantType::Bool,
-                IrValue::I64(_) => GDExtensionVariantType::Int,
-                IrValue::F64(_) => GDExtensionVariantType::Float,
-                IrValue::String(_) => GDExtensionVariantType::String,
-                IrValue::Vec2(_) => GDExtensionVariantType::Vector2,
-                IrValue::Vec3(_) => GDExtensionVariantType::Vector3,
-                IrValue::Quat(_) => GDExtensionVariantType::Quaternion,
-                IrValue::Color(_) => GDExtensionVariantType::Color,
-                IrValue::NodePath(_) => GDExtensionVariantType::NodePath,
-                IrValue::ResourcePath(_) => GDExtensionVariantType::String,
-                IrValue::Array(_) => GDExtensionVariantType::Array,
-                IrValue::Map(_) => GDExtensionVariantType::Dictionary,
-            },
-            VariantExt::StringName(_) => GDExtensionVariantType::StringName,
-            VariantExt::Vector2i(_) => GDExtensionVariantType::Vector2i,
-            VariantExt::Vector3i(_) => GDExtensionVariantType::Vector3i,
-            VariantExt::Vector4(_) => GDExtensionVariantType::Vector4,
-            VariantExt::Vector4i(_) => GDExtensionVariantType::Vector4i,
-            VariantExt::Rect2(_) => GDExtensionVariantType::Rect2,
-            VariantExt::Rect2i(_) => GDExtensionVariantType::Rect2i,
-            VariantExt::Plane(_) => GDExtensionVariantType::Plane,
-            VariantExt::Aabb(_) => GDExtensionVariantType::Aabb,
-            VariantExt::Transform2D(_) => GDExtensionVariantType::Transform2D,
-            VariantExt::Basis(_) => GDExtensionVariantType::Basis,
-            VariantExt::Transform3D(_) => GDExtensionVariantType::Transform3D,
-            VariantExt::Projection(_) => GDExtensionVariantType::Projection,
-            VariantExt::Rid(_) => GDExtensionVariantType::Rid,
-            VariantExt::Object(_) => GDExtensionVariantType::Object,
-            VariantExt::Callable { .. } => GDExtensionVariantType::Callable,
-            VariantExt::Signal { .. } => GDExtensionVariantType::Signal,
-            VariantExt::PackedByteArray(_) => GDExtensionVariantType::PackedByteArray,
-            VariantExt::PackedInt32Array(_) => GDExtensionVariantType::PackedInt32Array,
-            VariantExt::PackedInt64Array(_) => GDExtensionVariantType::PackedInt64Array,
-            VariantExt::PackedFloat32Array(_) => GDExtensionVariantType::PackedFloat32Array,
-            VariantExt::PackedFloat64Array(_) => GDExtensionVariantType::PackedFloat64Array,
-            VariantExt::PackedStringArray(_) => GDExtensionVariantType::PackedStringArray,
-            VariantExt::PackedVector2Array(_) => GDExtensionVariantType::PackedVector2Array,
-            VariantExt::PackedVector3Array(_) => GDExtensionVariantType::PackedVector3Array,
-            VariantExt::PackedColorArray(_) => GDExtensionVariantType::PackedColorArray,
-            VariantExt::PackedVector4Array(_) => GDExtensionVariantType::PackedVector4Array,
+        GDExtensionVariantType::from_u32(self.tag).unwrap_or(GDExtensionVariantType::Nil)
+    }
+
+    /// Converts this ABI variant into an owned [`IrValue`].
+    #[must_use]
+    pub fn to_ir_value(&self) -> IrValue {
+        if self.flags == ABI_VARIANT_FLAG_BOXED {
+            return self
+                .boxed_ref()
+                .map(|b| b.val.clone())
+                .unwrap_or(IrValue::Nil);
+        }
+        use GDExtensionVariantType as V;
+        match self.effective_type() {
+            V::Nil => IrValue::Nil,
+            V::Bool => IrValue::Bool(self.payload[0] != 0),
+            V::Int | V::Rid | V::Object => IrValue::I64(self.payload[0] as i64),
+            V::Float => IrValue::F64(f64::from_bits(self.payload[0])),
+            V::Vector2 => IrValue::Vec2(unpack_f32_2(self.payload)),
+            V::Vector3 => IrValue::Vec3(unpack_f32_3(self.payload)),
+            V::Quaternion => IrValue::Quat(unpack_f32_4(self.payload)),
+            V::Color => IrValue::Color(unpack_f32_4(self.payload)),
+            _ => IrValue::Nil,
+        }
+    }
+
+    /// Converts this ABI variant into its [`VariantExt`] representation, if any.
+    #[must_use]
+    pub fn to_ext(&self) -> VariantExt {
+        if self.flags == ABI_VARIANT_FLAG_BOXED {
+            return self
+                .boxed_ref()
+                .map(|b| b.ext.clone())
+                .unwrap_or(VariantExt::None);
+        }
+        use GDExtensionVariantType as V;
+        match self.effective_type() {
+            V::Vector2i => VariantExt::Vector2i(unpack_i32_2(self.payload)),
+            V::Vector3i => VariantExt::Vector3i(unpack_i32_3(self.payload)),
+            V::Vector4 => VariantExt::Vector4(unpack_f32_4(self.payload)),
+            V::Vector4i => VariantExt::Vector4i(unpack_i32_4(self.payload)),
+            V::Rect2 => VariantExt::Rect2(unpack_f32_4(self.payload)),
+            V::Rect2i => VariantExt::Rect2i(unpack_i32_4(self.payload)),
+            V::Plane => VariantExt::Plane(unpack_f32_4(self.payload)),
+            V::Rid => VariantExt::Rid(self.payload[0]),
+            V::Object => VariantExt::Object(self.payload[0]),
+            _ => VariantExt::None,
+        }
+    }
+
+    fn as_str(&self) -> Option<&str> {
+        let boxed = self.boxed_ref()?;
+        match (&boxed.ext, &boxed.val) {
+            (VariantExt::StringName(s), _) => Some(s.as_str()),
+            (_, IrValue::String(s) | IrValue::NodePath(s) | IrValue::ResourcePath(s)) => {
+                Some(s.as_str())
+            }
+            _ => None,
+        }
+    }
+
+    fn as_vec2(&self) -> Option<[f32; 2]> {
+        (self.flags == ABI_VARIANT_FLAG_INLINE
+            && self.effective_type() == GDExtensionVariantType::Vector2)
+            .then(|| unpack_f32_2(self.payload))
+    }
+
+    fn as_vec3(&self) -> Option<[f32; 3]> {
+        (self.flags == ABI_VARIANT_FLAG_INLINE
+            && self.effective_type() == GDExtensionVariantType::Vector3)
+            .then(|| unpack_f32_3(self.payload))
+    }
+
+    fn as_quat(&self) -> Option<[f32; 4]> {
+        (self.flags == ABI_VARIANT_FLAG_INLINE
+            && self.effective_type() == GDExtensionVariantType::Quaternion)
+            .then(|| unpack_f32_4(self.payload))
+    }
+
+    fn as_color(&self) -> Option<[f32; 4]> {
+        (self.flags == ABI_VARIANT_FLAG_INLINE
+            && self.effective_type() == GDExtensionVariantType::Color)
+            .then(|| unpack_f32_4(self.payload))
+    }
+
+    fn as_transform3d(&self) -> Option<[f32; 12]> {
+        match self.boxed_ref().map(|b| &b.ext) {
+            Some(VariantExt::Transform3D(t)) => Some(*t),
+            _ => None,
+        }
+    }
+
+    fn as_rid(&self) -> Option<u64> {
+        (self.flags == ABI_VARIANT_FLAG_INLINE
+            && self.effective_type() == GDExtensionVariantType::Rid)
+            .then_some(self.payload[0])
+    }
+
+    fn as_object_id(&self) -> Option<u64> {
+        (self.flags == ABI_VARIANT_FLAG_INLINE
+            && self.effective_type() == GDExtensionVariantType::Object)
+            .then_some(self.payload[0])
+    }
+
+    fn get_named_scalar(&self, field: &str) -> Option<f32> {
+        if let Some(v) = self.as_vec2() {
+            return match field {
+                "x" => Some(v[0]),
+                "y" => Some(v[1]),
+                _ => None,
+            };
+        }
+        if let Some(v) = self.as_vec3() {
+            return match field {
+                "x" => Some(v[0]),
+                "y" => Some(v[1]),
+                "z" => Some(v[2]),
+                _ => None,
+            };
+        }
+        if let Some(c) = self.as_color() {
+            return match field {
+                "r" => Some(c[0]),
+                "g" => Some(c[1]),
+                "b" => Some(c[2]),
+                "a" => Some(c[3]),
+                _ => None,
+            };
+        }
+        None
+    }
+
+    fn set_named_scalar(&mut self, field: &str, value: f32) -> bool {
+        if let Some(mut v) = self.as_vec2() {
+            match field {
+                "x" => v[0] = value,
+                "y" => v[1] = value,
+                _ => return false,
+            }
+            self.payload = pack_f32_2(v);
+            return true;
+        }
+        if let Some(mut v) = self.as_vec3() {
+            match field {
+                "x" => v[0] = value,
+                "y" => v[1] = value,
+                "z" => v[2] = value,
+                _ => return false,
+            }
+            self.payload = pack_f32_3(v);
+            return true;
+        }
+        if let Some(mut c) = self.as_color() {
+            match field {
+                "r" => c[0] = value,
+                "g" => c[1] = value,
+                "b" => c[2] = value,
+                "a" => c[3] = value,
+                _ => return false,
+            }
+            self.payload = pack_f32_4(c);
+            return true;
+        }
+        false
+    }
+
+    fn stringify_repr(&self) -> String {
+        if let Some(b) = self.boxed_ref() {
+            return match &b.ext {
+                VariantExt::None => format!("{:?}", b.val),
+                other => format!("{other:?}"),
+            };
+        }
+        match self.to_ext() {
+            VariantExt::None => format!("{:?}", self.to_ir_value()),
+            other => format!("{other:?}"),
         }
     }
 }
 
-/// Backing data for an allocated C-ABI `String`.
+/// Exact 8-byte opaque Godot 4.4 C-ABI `String` handle (`GDExtensionStringPtr`).
+///
+/// Stores an owned heap `*mut String` (or null for the empty string), matching
+/// Godot 4.4's `sizeof(String) == 8` on 64-bit targets.
 #[repr(C)]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct AbiString {
-    pub text: String,
+    ptr: *mut String,
 }
 
-impl AbiString {
-    pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into() }
+const _: () = assert!(std::mem::size_of::<AbiString>() == 8);
+const _: () = assert!(std::mem::align_of::<AbiString>() == 8);
+
+// SAFETY: `AbiString` uniquely owns its heap `String` (like `Option<Box<String>>`).
+unsafe impl Send for AbiString {}
+// SAFETY: Shared `&AbiString` references only read the owned immutable `String`.
+unsafe impl Sync for AbiString {}
+
+impl Default for AbiString {
+    fn default() -> Self {
+        Self {
+            ptr: core::ptr::null_mut(),
+        }
     }
 }
 
-/// Backing data for an allocated C-ABI `StringName`.
-#[repr(C)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AbiStringName {
-    pub name: String,
+impl Drop for AbiString {
+    fn drop(&mut self) {
+        self.destroy_in_place();
+    }
 }
+
+impl Clone for AbiString {
+    fn clone(&self) -> Self {
+        Self::new(self.as_str())
+    }
+}
+
+impl PartialEq for AbiString {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for AbiString {}
+
+impl AbiString {
+    pub fn new(text: impl Into<String>) -> Self {
+        let s = text.into();
+        if s.is_empty() {
+            Self::default()
+        } else {
+            Self {
+                ptr: Box::into_raw(Box::new(s)),
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        if self.ptr.is_null() {
+            ""
+        } else {
+            // SAFETY: Non-null `self.ptr` was allocated via `Box::into_raw(Box::new(String))`
+            // in `AbiString::new` and stays valid until `destroy_in_place` / `Drop`.
+            unsafe { (&*self.ptr).as_str() }
+        }
+    }
+
+    /// Reclaims the owned heap `String` (if non-null) and clears the handle to null.
+    ///
+    /// Idempotent and double-free safe.
+    pub fn destroy_in_place(&mut self) {
+        let ptr = core::mem::replace(&mut self.ptr, core::ptr::null_mut());
+        if !ptr.is_null() {
+            // SAFETY: `ptr` was created via `Box::into_raw(Box::new(String))` and was just
+            // cleared from `self.ptr`, preventing any double-free.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+    }
+}
+
+/// Exact 8-byte opaque Godot 4.4 C-ABI `StringName` handle (`GDExtensionStringNamePtr`).
+///
+/// Stores an owned heap `*mut String` (or null for the empty name), matching
+/// Godot 4.4's `sizeof(StringName) == 8` on 64-bit targets.
+#[repr(C)]
+#[derive(Debug)]
+pub struct AbiStringName {
+    ptr: *mut String,
+}
+
+const _: () = assert!(std::mem::size_of::<AbiStringName>() == 8);
+const _: () = assert!(std::mem::align_of::<AbiStringName>() == 8);
+
+// SAFETY: `AbiStringName` uniquely owns its heap `String` (like `Option<Box<String>>`).
+unsafe impl Send for AbiStringName {}
+// SAFETY: Shared `&AbiStringName` references only read the owned immutable `String`.
+unsafe impl Sync for AbiStringName {}
+
+impl Default for AbiStringName {
+    fn default() -> Self {
+        Self {
+            ptr: core::ptr::null_mut(),
+        }
+    }
+}
+
+impl Drop for AbiStringName {
+    fn drop(&mut self) {
+        self.destroy_in_place();
+    }
+}
+
+impl Clone for AbiStringName {
+    fn clone(&self) -> Self {
+        Self::new(self.as_str())
+    }
+}
+
+impl PartialEq for AbiStringName {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for AbiStringName {}
 
 impl AbiStringName {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into() }
+        let s = name.into();
+        if s.is_empty() {
+            Self::default()
+        } else {
+            Self {
+                ptr: Box::into_raw(Box::new(s)),
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        if self.ptr.is_null() {
+            ""
+        } else {
+            // SAFETY: Non-null `self.ptr` was allocated via `Box::into_raw(Box::new(String))`
+            // in `AbiStringName::new` and stays valid until `destroy_in_place` / `Drop`.
+            unsafe { (&*self.ptr).as_str() }
+        }
+    }
+
+    /// Reclaims the owned heap `String` (if non-null) and clears the handle to null.
+    ///
+    /// Idempotent and double-free safe.
+    pub fn destroy_in_place(&mut self) {
+        let ptr = core::mem::replace(&mut self.ptr, core::ptr::null_mut());
+        if !ptr.is_null() {
+            // SAFETY: `ptr` was created via `Box::into_raw(Box::new(String))` and was just
+            // cleared from `self.ptr`, preventing any double-free.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
     }
 }
 
@@ -948,29 +1523,39 @@ struct AllocHeader {
     align: usize,
 }
 
+const ALLOC_ALIGN: usize = 16;
+const ALLOC_HEADER_SIZE: usize = std::mem::size_of::<AllocHeader>();
+const _: () = assert!(ALLOC_HEADER_SIZE == 16);
+const _: () = assert!(std::mem::align_of::<AllocHeader>() <= ALLOC_ALIGN);
+
+fn alloc_layout(p_bytes: usize) -> Option<std::alloc::Layout> {
+    let total_bytes = ALLOC_HEADER_SIZE.checked_add(p_bytes)?;
+    std::alloc::Layout::from_size_align(total_bytes, ALLOC_ALIGN).ok()
+}
+
 /// # Safety
 /// Caller must ensure pointer returned is freed with `gdext_mem_free`.
 pub unsafe extern "C" fn gdext_mem_alloc(p_bytes: usize) -> *mut c_void {
     if p_bytes == 0 {
         return core::ptr::null_mut();
     }
-    let align = 16;
-    let header_size = std::mem::size_of::<AllocHeader>();
-    let total_bytes = header_size + p_bytes;
-    let Ok(layout) = std::alloc::Layout::from_size_align(total_bytes, align) else {
+    let Some(layout) = alloc_layout(p_bytes) else {
         return core::ptr::null_mut();
     };
-    // SAFETY: Layout was validated to have valid size and power-of-two alignment.
+    // SAFETY: `layout` has non-zero size (`ALLOC_HEADER_SIZE + p_bytes <= isize::MAX - 15`)
+    // and valid power-of-two alignment (`ALLOC_ALIGN == 16`).
     let raw = unsafe { std::alloc::alloc(layout) };
     if raw.is_null() {
         return core::ptr::null_mut();
     }
-    // SAFETY: raw is non-null and aligned to 16 bytes, valid for AllocHeader.
+    // SAFETY: `raw` is non-null, 16-byte aligned, and spans `ALLOC_HEADER_SIZE + p_bytes`
+    // bytes, so writing `AllocHeader` at offset 0 and returning `raw.add(ALLOC_HEADER_SIZE)`
+    // stays strictly within the allocated object.
     unsafe {
         let header = raw as *mut AllocHeader;
         (*header).size = p_bytes;
-        (*header).align = align;
-        raw.add(header_size) as *mut c_void
+        (*header).align = ALLOC_ALIGN;
+        raw.add(ALLOC_HEADER_SIZE) as *mut c_void
     }
 }
 
@@ -990,14 +1575,15 @@ pub unsafe extern "C" fn gdext_mem_free(p_ptr: *mut c_void) {
     if p_ptr.is_null() {
         return;
     }
-    let header_size = std::mem::size_of::<AllocHeader>();
-    // SAFETY: p_ptr is non-null and preceded by AllocHeader written in gdext_mem_alloc.
+    // SAFETY: `p_ptr` is non-null and preceded by `AllocHeader` written in `gdext_mem_alloc`.
     unsafe {
-        let raw = (p_ptr as *mut u8).sub(header_size);
+        let raw = (p_ptr as *mut u8).sub(ALLOC_HEADER_SIZE);
         let header = raw as *mut AllocHeader;
         let size = (*header).size;
         let align = (*header).align;
-        let total_bytes = header_size + size;
+        let Some(total_bytes) = ALLOC_HEADER_SIZE.checked_add(size) else {
+            return;
+        };
         if let Ok(layout) = std::alloc::Layout::from_size_align(total_bytes, align) {
             std::alloc::dealloc(raw, layout);
         }
@@ -1023,10 +1609,12 @@ pub unsafe extern "C" fn gdext_mem_realloc(p_ptr: *mut c_void, p_bytes: usize) -
         unsafe { gdext_mem_free(p_ptr) };
         return core::ptr::null_mut();
     }
-    let header_size = std::mem::size_of::<AllocHeader>();
-    // SAFETY: Reading header written during initial allocation.
+    if alloc_layout(p_bytes).is_none() {
+        return core::ptr::null_mut();
+    }
+    // SAFETY: Reading `AllocHeader` written immediately before `p_ptr` during `gdext_mem_alloc`.
     let old_size = unsafe {
-        let raw = (p_ptr as *mut u8).sub(header_size);
+        let raw = (p_ptr as *mut u8).sub(ALLOC_HEADER_SIZE);
         let header = raw as *mut AllocHeader;
         (*header).size
     };
@@ -1036,7 +1624,8 @@ pub unsafe extern "C" fn gdext_mem_realloc(p_ptr: *mut c_void, p_bytes: usize) -
         return core::ptr::null_mut();
     }
     let copy_len = old_size.min(p_bytes);
-    // SAFETY: Both p_ptr and new_ptr are valid for at least copy_len bytes.
+    // SAFETY: Both `p_ptr` and `new_ptr` are distinct, non-null allocations valid for at least
+    // `copy_len` bytes, and `p_ptr` is freed after copying.
     unsafe {
         core::ptr::copy_nonoverlapping(p_ptr as *const u8, new_ptr as *mut u8, copy_len);
         gdext_mem_free(p_ptr);
@@ -1340,8 +1929,8 @@ pub unsafe extern "C" fn gdext_get_native_struct_size(
     if p_name.is_null() {
         return 0;
     }
-    // SAFETY: p_name verified non-null AbiStringName.
-    let name = unsafe { (&*(p_name as *const AbiStringName)).name.as_str() };
+    // SAFETY: `p_name` is non-null and points to an initialized 8-byte `AbiStringName`.
+    let name = unsafe { (&*(p_name as *const AbiStringName)).as_str() };
     match name {
         "ObjectID" | "AudioFrame" => 8,
         "ScriptLanguageExtensionProfilingInfo" => 32,
@@ -1371,8 +1960,9 @@ pub unsafe extern "C" fn gdext_variant_new_copy(
     r_dest: GDExtensionVariantPtr,
     p_src: GDExtensionConstVariantPtr,
 ) {
-    if !r_dest.is_null() && !p_src.is_null() {
-        // SAFETY: Both pointers are non-null and point to valid AbiVariant storage.
+    if !r_dest.is_null() && !p_src.is_null() && !core::ptr::eq(r_dest, p_src) {
+        // SAFETY: Both pointers are distinct, non-null, 8-byte aligned 24-byte `AbiVariant`
+        // slots; `p_src` is initialized and `r_dest` is valid uninitialized storage.
         unsafe {
             let src = &*(p_src as *const AbiVariant);
             core::ptr::write(r_dest as *mut AbiVariant, src.clone());
@@ -1384,9 +1974,11 @@ pub unsafe extern "C" fn gdext_variant_new_copy(
 /// `p_self` must point to initialized `AbiVariant` or be null.
 pub unsafe extern "C" fn gdext_variant_destroy(p_self: GDExtensionVariantPtr) {
     if !p_self.is_null() {
-        // SAFETY: p_self points to valid initialized AbiVariant to drop in place.
+        // SAFETY: `p_self` is non-null and points to an initialized 24-byte `AbiVariant`.
+        // `destroy_in_place` reclaims any boxed payload and resets the slot to inline `Nil`,
+        // making repeated destroy or subsequent Rust `Drop` idempotent and double-free safe.
         unsafe {
-            core::ptr::drop_in_place(p_self as *mut AbiVariant);
+            (&mut *(p_self as *mut AbiVariant)).destroy_in_place();
         }
     }
 }
@@ -1429,14 +2021,11 @@ pub unsafe extern "C" fn gdext_variant_stringify(
         let s = if p_self.is_null() {
             "null".to_string()
         } else {
-            // SAFETY: p_self points to valid initialized AbiVariant.
+            // SAFETY: `p_self` points to an initialized 24-byte `AbiVariant`.
             let var = unsafe { &*(p_self as *const AbiVariant) };
-            match &var.ext {
-                VariantExt::None => format!("{:?}", var.val),
-                other => format!("{other:?}"),
-            }
+            var.stringify_repr()
         };
-        // SAFETY: r_dest points to uninitialized or initialized AbiString.
+        // SAFETY: `r_dest` is non-null and valid for writing an 8-byte `AbiString`.
         unsafe {
             core::ptr::write(r_dest as *mut AbiString, AbiString::new(s));
         }
@@ -1459,13 +2048,16 @@ pub unsafe extern "C" fn gdext_variant_call(
     if p_self.is_null() || p_method.is_null() {
         err.error = GDExtensionCallErrorType::InstanceIsNull;
     } else {
-        // SAFETY: Pointers verified non-null.
-        let (target, method_name, args) = unsafe {
-            let t = &mut *(p_self as *mut AbiVariant);
-            let m = (&*(p_method as *const AbiStringName)).name.clone();
+        // SAFETY: Read `p_method` and `p_args` via shared references FIRST so aliasing
+        // cases like `vec.dot(vec)` or `arr.push_back(arr)` (`p_args[i] == p_self`) never
+        // create simultaneous `&mut` and `&` borrows of `p_self`.
+        let (method_name, args) = unsafe {
+            let m = (&*(p_method as *const AbiStringName)).as_str().to_owned();
             let a = collect_variant_args(p_args, p_argument_count);
-            (t, m, a)
+            (m, a)
         };
+        // SAFETY: All shared reads of `p_args` have ended; `p_self` is non-null and initialized.
+        let target = unsafe { &mut *(p_self as *mut AbiVariant) };
         match dispatch_variant_builtin_method(target, &method_name, &args) {
             Ok(out) => ret_var = out,
             Err(call_err) => err = call_err,
@@ -1473,9 +2065,13 @@ pub unsafe extern "C" fn gdext_variant_call(
     }
 
     if !r_return.is_null() {
-        // SAFETY: r_return verified non-null.
-        unsafe {
-            core::ptr::write(r_return as *mut AbiVariant, ret_var);
+        if !p_self.is_null() && core::ptr::eq(r_return, p_self) {
+            // SAFETY: `r_return` aliases the initialized `p_self` and the earlier `&mut`
+            // borrow has ended; assigning drops any prior boxed payload without leaking.
+            unsafe { *(r_return as *mut AbiVariant) = ret_var };
+        } else {
+            // SAFETY: `r_return` is non-null uninitialized 24-byte `AbiVariant` storage.
+            unsafe { core::ptr::write(r_return as *mut AbiVariant, ret_var) };
         }
     }
     if !r_error.is_null() {
@@ -1568,34 +2164,9 @@ pub unsafe extern "C" fn gdext_variant_booleanize(
     if p_self.is_null() {
         return 0;
     }
-    // SAFETY: Reading initialized AbiVariant.
+    // SAFETY: `p_self` is non-null and points to an initialized 24-byte `AbiVariant`.
     let var = unsafe { &*(p_self as *const AbiVariant) };
-    match &var.ext {
-        VariantExt::None => match &var.val {
-            IrValue::Nil => 0,
-            IrValue::Bool(b) => u8::from(*b),
-            IrValue::I64(i) => u8::from(*i != 0),
-            IrValue::F64(f) => u8::from(*f != 0.0),
-            IrValue::String(s) => u8::from(!s.is_empty()),
-            IrValue::Array(a) => u8::from(!a.is_empty()),
-            IrValue::Map(m) => u8::from(!m.is_empty()),
-            _ => 1,
-        },
-        VariantExt::StringName(s) => u8::from(!s.is_empty()),
-        VariantExt::Rid(r) => u8::from(*r != 0),
-        VariantExt::Object(id) => u8::from(*id != 0),
-        VariantExt::PackedByteArray(v) => u8::from(!v.is_empty()),
-        VariantExt::PackedInt32Array(v) => u8::from(!v.is_empty()),
-        VariantExt::PackedInt64Array(v) => u8::from(!v.is_empty()),
-        VariantExt::PackedFloat32Array(v) => u8::from(!v.is_empty()),
-        VariantExt::PackedFloat64Array(v) => u8::from(!v.is_empty()),
-        VariantExt::PackedStringArray(v) => u8::from(!v.is_empty()),
-        VariantExt::PackedVector2Array(v) => u8::from(!v.is_empty()),
-        VariantExt::PackedVector3Array(v) => u8::from(!v.is_empty()),
-        VariantExt::PackedColorArray(v) => u8::from(!v.is_empty()),
-        VariantExt::PackedVector4Array(v) => u8::from(!v.is_empty()),
-        _ => 1,
-    }
+    u8::from(variant_truthy(var))
 }
 
 /// # Safety
@@ -1625,43 +2196,53 @@ pub unsafe extern "C" fn gdext_variant_hash(p_self: GDExtensionConstVariantPtr) 
     if p_self.is_null() {
         return 0;
     }
-    // SAFETY: Reading initialized AbiVariant.
+    // SAFETY: `p_self` is non-null and points to an initialized 24-byte `AbiVariant`.
     let var = unsafe { &*(p_self as *const AbiVariant) };
     let mut out = 0xcbf2_9ce4_8422_2325_u64;
     out = fnv1a_step(out, &(var.effective_type() as u32).to_le_bytes());
-    match &var.ext {
-        VariantExt::None => match &var.val {
-            IrValue::Nil => {}
-            IrValue::Bool(b) => out = fnv1a_step(out, &[u8::from(*b)]),
-            IrValue::I64(i) => out = fnv1a_step(out, &i.to_le_bytes()),
-            IrValue::F64(f) => out = fnv1a_step(out, &f.to_bits().to_le_bytes()),
-            IrValue::String(s) | IrValue::NodePath(s) | IrValue::ResourcePath(s) => {
-                out = fnv1a_step(out, s.as_bytes());
+    if let Some(boxed) = var.boxed_ref() {
+        match &boxed.ext {
+            VariantExt::None => match &boxed.val {
+                IrValue::String(s) | IrValue::NodePath(s) | IrValue::ResourcePath(s) => {
+                    out = fnv1a_step(out, s.as_bytes());
+                }
+                IrValue::Array(arr) => out = fnv1a_step(out, &(arr.len() as u64).to_le_bytes()),
+                IrValue::Map(map) => out = fnv1a_step(out, &(map.len() as u64).to_le_bytes()),
+                _ => {}
+            },
+            VariantExt::StringName(s) => out = fnv1a_step(out, s.as_bytes()),
+            VariantExt::PackedByteArray(v) => out = fnv1a_step(out, v),
+            other => {
+                let dbg = format!("{other:?}");
+                out = fnv1a_step(out, dbg.as_bytes());
             }
-            IrValue::Vec2(v) => {
-                for c in v {
+        }
+    } else {
+        use GDExtensionVariantType as V;
+        match var.effective_type() {
+            V::Nil => {}
+            V::Bool => out = fnv1a_step(out, &[u8::from(var.payload[0] != 0)]),
+            V::Int | V::Rid | V::Object => out = fnv1a_step(out, &var.payload[0].to_le_bytes()),
+            V::Float => out = fnv1a_step(out, &var.payload[0].to_le_bytes()),
+            V::Vector2 => {
+                for c in unpack_f32_2(var.payload) {
                     out = fnv1a_step(out, &c.to_bits().to_le_bytes());
                 }
             }
-            IrValue::Vec3(v) => {
-                for c in v {
+            V::Vector3 => {
+                for c in unpack_f32_3(var.payload) {
                     out = fnv1a_step(out, &c.to_bits().to_le_bytes());
                 }
             }
-            IrValue::Quat(v) | IrValue::Color(v) => {
-                for c in v {
+            V::Quaternion | V::Color => {
+                for c in unpack_f32_4(var.payload) {
                     out = fnv1a_step(out, &c.to_bits().to_le_bytes());
                 }
             }
-            IrValue::Array(arr) => out = fnv1a_step(out, &(arr.len() as u64).to_le_bytes()),
-            IrValue::Map(map) => out = fnv1a_step(out, &(map.len() as u64).to_le_bytes()),
-        },
-        VariantExt::StringName(s) => out = fnv1a_step(out, s.as_bytes()),
-        VariantExt::Rid(r) | VariantExt::Object(r) => out = fnv1a_step(out, &r.to_le_bytes()),
-        VariantExt::PackedByteArray(v) => out = fnv1a_step(out, v),
-        other => {
-            let dbg = format!("{other:?}");
-            out = fnv1a_step(out, dbg.as_bytes());
+            _ => {
+                let dbg = format!("{:?}", var.to_ext());
+                out = fnv1a_step(out, dbg.as_bytes());
+            }
         }
     }
     out as i64
@@ -1760,18 +2341,27 @@ unsafe fn collect_variant_args(
     p_args: *const GDExtensionConstVariantPtr,
     p_argument_count: GDExtensionInt,
 ) -> Vec<AbiVariant> {
-    if p_args.is_null() || p_argument_count <= 0 {
+    let Ok(count) = usize::try_from(p_argument_count) else {
+        return Vec::new();
+    };
+    if p_args.is_null()
+        || count == 0
+        || count
+            .checked_mul(core::mem::size_of::<GDExtensionConstVariantPtr>())
+            .is_none_or(|bytes| bytes > isize::MAX as usize)
+    {
         return Vec::new();
     }
-    // SAFETY: Caller passes p_args pointing to p_argument_count ConstVariantPtr entries.
-    let slice = unsafe { core::slice::from_raw_parts(p_args, p_argument_count as usize) };
+    // SAFETY: `p_args` is non-null, `count * size_of::<GDExtensionConstVariantPtr>() <= isize::MAX`,
+    // and caller guarantees `p_args` points to `count` initialized variant pointer entries.
+    let slice = unsafe { core::slice::from_raw_parts(p_args, count) };
     slice
         .iter()
         .map(|&ptr| {
             if ptr.is_null() {
                 AbiVariant::new(IrValue::Nil)
             } else {
-                // SAFETY: Non-null entry points to initialized AbiVariant.
+                // SAFETY: Non-null entry points to an initialized 24-byte `AbiVariant`.
                 unsafe { (&*(ptr as *const AbiVariant)).clone() }
             }
         })
@@ -1779,43 +2369,76 @@ unsafe fn collect_variant_args(
 }
 
 fn variant_as_f64(v: &AbiVariant) -> Option<f64> {
-    match (&v.ext, &v.val) {
-        (VariantExt::None, IrValue::F64(f)) => Some(*f),
-        (VariantExt::None, IrValue::I64(i)) => Some(*i as f64),
-        (VariantExt::None, IrValue::Bool(b)) => Some(if *b { 1.0 } else { 0.0 }),
+    if v.flags != ABI_VARIANT_FLAG_INLINE {
+        return None;
+    }
+    use GDExtensionVariantType as V;
+    match v.effective_type() {
+        V::Float => Some(f64::from_bits(v.payload[0])),
+        V::Int => Some((v.payload[0] as i64) as f64),
+        V::Bool => Some(if v.payload[0] != 0 { 1.0 } else { 0.0 }),
         _ => None,
     }
 }
 
 fn variant_as_i64(v: &AbiVariant) -> Option<i64> {
-    match (&v.ext, &v.val) {
-        (VariantExt::None, IrValue::I64(i)) => Some(*i),
-        (VariantExt::None, IrValue::Bool(b)) => Some(i64::from(*b)),
+    if v.flags != ABI_VARIANT_FLAG_INLINE {
+        return None;
+    }
+    use GDExtensionVariantType as V;
+    match v.effective_type() {
+        V::Int => Some(v.payload[0] as i64),
+        V::Bool => Some(i64::from(v.payload[0] != 0)),
         _ => None,
     }
 }
 
 fn variant_truthy(v: &AbiVariant) -> bool {
-    match (&v.ext, &v.val) {
-        (VariantExt::None, IrValue::Nil) => false,
-        (VariantExt::None, IrValue::Bool(b)) => *b,
-        (VariantExt::None, IrValue::I64(i)) => *i != 0,
-        (VariantExt::None, IrValue::F64(f)) => *f != 0.0,
-        (VariantExt::None, IrValue::String(s)) => !s.is_empty(),
-        (VariantExt::None, IrValue::Array(a)) => !a.is_empty(),
-        (VariantExt::None, IrValue::Map(m)) => !m.is_empty(),
-        (VariantExt::Object(id) | VariantExt::Rid(id), _) => *id != 0,
+    if let Some(boxed) = v.boxed_ref() {
+        return match &boxed.ext {
+            VariantExt::None => match &boxed.val {
+                IrValue::String(s) => !s.is_empty(),
+                IrValue::Array(a) => !a.is_empty(),
+                IrValue::Map(m) => !m.is_empty(),
+                _ => true,
+            },
+            VariantExt::StringName(s) => !s.is_empty(),
+            VariantExt::PackedByteArray(p) => !p.is_empty(),
+            VariantExt::PackedInt32Array(p) => !p.is_empty(),
+            VariantExt::PackedInt64Array(p) => !p.is_empty(),
+            VariantExt::PackedFloat32Array(p) => !p.is_empty(),
+            VariantExt::PackedFloat64Array(p) => !p.is_empty(),
+            VariantExt::PackedStringArray(p) => !p.is_empty(),
+            VariantExt::PackedVector2Array(p) => !p.is_empty(),
+            VariantExt::PackedVector3Array(p) => !p.is_empty(),
+            VariantExt::PackedColorArray(p) => !p.is_empty(),
+            VariantExt::PackedVector4Array(p) => !p.is_empty(),
+            _ => true,
+        };
+    }
+    use GDExtensionVariantType as V;
+    match v.effective_type() {
+        V::Nil => false,
+        V::Bool => v.payload[0] != 0,
+        V::Int => (v.payload[0] as i64) != 0,
+        V::Float => f64::from_bits(v.payload[0]) != 0.0,
+        V::Rid | V::Object => v.payload[0] != 0,
         _ => true,
     }
 }
 
 fn abi_to_ir(v: &AbiVariant) -> IrValue {
-    match &v.ext {
-        VariantExt::None => v.val.clone(),
-        VariantExt::StringName(s) => IrValue::String(s.clone()),
-        VariantExt::Rid(r) | VariantExt::Object(r) => IrValue::I64(*r as i64),
-        VariantExt::Vector4(q) | VariantExt::Rect2(q) | VariantExt::Plane(q) => IrValue::Color(*q),
-        _ => v.val.clone(),
+    if let Some(boxed) = v.boxed_ref() {
+        return match &boxed.ext {
+            VariantExt::None => boxed.val.clone(),
+            VariantExt::StringName(s) => IrValue::String(s.clone()),
+            _ => boxed.val.clone(),
+        };
+    }
+    use GDExtensionVariantType as V;
+    match v.effective_type() {
+        V::Vector4 | V::Rect2 | V::Plane => IrValue::Color(unpack_f32_4(v.payload)),
+        _ => v.to_ir_value(),
     }
 }
 
@@ -1839,15 +2462,22 @@ fn evaluate_variant_operator(
     match op {
         Op::Positive => return Some(a.clone()),
         Op::Negate => {
-            return match (&a.ext, &a.val) {
-                (VariantExt::None, IrValue::I64(i)) => {
-                    Some(AbiVariant::new(IrValue::I64(i.wrapping_neg())))
+            if a.flags != ABI_VARIANT_FLAG_INLINE {
+                return None;
+            }
+            return match a.effective_type() {
+                GDExtensionVariantType::Int => {
+                    Some(AbiVariant::new(IrValue::I64((a.payload[0] as i64).wrapping_neg())))
                 }
-                (VariantExt::None, IrValue::F64(f)) => Some(AbiVariant::new(IrValue::F64(-*f))),
-                (VariantExt::None, IrValue::Vec2(v)) => {
+                GDExtensionVariantType::Float => {
+                    Some(AbiVariant::new(IrValue::F64(-f64::from_bits(a.payload[0]))))
+                }
+                GDExtensionVariantType::Vector2 => {
+                    let v = unpack_f32_2(a.payload);
                     Some(AbiVariant::new(IrValue::Vec2([-v[0], -v[1]])))
                 }
-                (VariantExt::None, IrValue::Vec3(v)) => {
+                GDExtensionVariantType::Vector3 => {
+                    let v = unpack_f32_3(a.payload);
                     Some(AbiVariant::new(IrValue::Vec3([-v[0], -v[1], -v[2]])))
                 }
                 _ => None,
@@ -1876,88 +2506,96 @@ fn evaluate_variant_operator(
                 cmp_partial(op, &ia, &ib)?
             } else if let (Some(fa), Some(fb)) = (variant_as_f64(a), variant_as_f64(b)) {
                 cmp_partial(op, &fa, &fb)?
-            } else if let (IrValue::String(sa), IrValue::String(sb)) = (&a.val, &b.val) {
-                cmp_partial(op, sa, sb)?
+            } else if let (Some(sa), Some(sb)) = (a.as_str(), b.as_str()) {
+                cmp_partial(op, &sa, &sb)?
             } else {
                 return None;
             };
             Some(AbiVariant::new(IrValue::Bool(res)))
         }
-        Op::Add | Op::Subtract | Op::Multiply | Op::Divide => match (&a.val, &b.val) {
-            (IrValue::I64(x), IrValue::I64(y)) => match op {
-                Op::Add => Some(AbiVariant::new(IrValue::I64(x.wrapping_add(*y)))),
-                Op::Subtract => Some(AbiVariant::new(IrValue::I64(x.wrapping_sub(*y)))),
-                Op::Multiply => Some(AbiVariant::new(IrValue::I64(x.wrapping_mul(*y)))),
-                Op::Divide if *y != 0 => Some(AbiVariant::new(IrValue::I64(x / y))),
-                _ => None,
-            },
-            (IrValue::F64(_), _) | (_, IrValue::F64(_)) => {
-                let (fa, fb) = (variant_as_f64(a)?, variant_as_f64(b)?);
-                match op {
-                    Op::Add => Some(AbiVariant::new(IrValue::F64(fa + fb))),
-                    Op::Subtract => Some(AbiVariant::new(IrValue::F64(fa - fb))),
-                    Op::Multiply => Some(AbiVariant::new(IrValue::F64(fa * fb))),
-                    Op::Divide if fb != 0.0 => Some(AbiVariant::new(IrValue::F64(fa / fb))),
-                    _ => None,
-                }
-            }
-            (IrValue::String(x), IrValue::String(y)) if op == Op::Add => {
-                Some(AbiVariant::new(IrValue::String(format!("{x}{y}"))))
-            }
-            (IrValue::Vec2(x), IrValue::Vec2(y)) => {
-                Some(AbiVariant::new(IrValue::Vec2(match op {
-                    Op::Add => [x[0] + y[0], x[1] + y[1]],
-                    Op::Subtract => [x[0] - y[0], x[1] - y[1]],
-                    Op::Multiply => [x[0] * y[0], x[1] * y[1]],
-                    Op::Divide if y[0] != 0.0 && y[1] != 0.0 => [x[0] / y[0], x[1] / y[1]],
-                    _ => return None,
-                })))
-            }
-            (IrValue::Vec3(x), IrValue::Vec3(y)) => {
-                Some(AbiVariant::new(IrValue::Vec3(match op {
-                    Op::Add => [x[0] + y[0], x[1] + y[1], x[2] + y[2]],
-                    Op::Subtract => [x[0] - y[0], x[1] - y[1], x[2] - y[2]],
-                    Op::Multiply => [x[0] * y[0], x[1] * y[1], x[2] * y[2]],
-                    Op::Divide if y[0] != 0.0 && y[1] != 0.0 && y[2] != 0.0 => {
-                        [x[0] / y[0], x[1] / y[1], x[2] / y[2]]
+        Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
+            use GDExtensionVariantType as V;
+            match (a.effective_type(), b.effective_type()) {
+                (V::Int, V::Int) => {
+                    let (x, y) = (a.payload[0] as i64, b.payload[0] as i64);
+                    match op {
+                        Op::Add => Some(AbiVariant::new(IrValue::I64(x.wrapping_add(y)))),
+                        Op::Subtract => Some(AbiVariant::new(IrValue::I64(x.wrapping_sub(y)))),
+                        Op::Multiply => Some(AbiVariant::new(IrValue::I64(x.wrapping_mul(y)))),
+                        Op::Divide => x.checked_div(y).map(|q| AbiVariant::new(IrValue::I64(q))),
+                        _ => None,
                     }
-                    _ => return None,
-                })))
+                }
+                (V::Float, _) | (_, V::Float) => {
+                    let (fa, fb) = (variant_as_f64(a)?, variant_as_f64(b)?);
+                    match op {
+                        Op::Add => Some(AbiVariant::new(IrValue::F64(fa + fb))),
+                        Op::Subtract => Some(AbiVariant::new(IrValue::F64(fa - fb))),
+                        Op::Multiply => Some(AbiVariant::new(IrValue::F64(fa * fb))),
+                        Op::Divide if fb != 0.0 => Some(AbiVariant::new(IrValue::F64(fa / fb))),
+                        _ => None,
+                    }
+                }
+                (V::String, V::String) if op == Op::Add => {
+                    let (x, y) = (a.as_str()?, b.as_str()?);
+                    Some(AbiVariant::new(IrValue::String(format!("{x}{y}"))))
+                }
+                (V::Vector2, V::Vector2) => {
+                    let (x, y) = (unpack_f32_2(a.payload), unpack_f32_2(b.payload));
+                    Some(AbiVariant::new(IrValue::Vec2(match op {
+                        Op::Add => [x[0] + y[0], x[1] + y[1]],
+                        Op::Subtract => [x[0] - y[0], x[1] - y[1]],
+                        Op::Multiply => [x[0] * y[0], x[1] * y[1]],
+                        Op::Divide if y[0] != 0.0 && y[1] != 0.0 => [x[0] / y[0], x[1] / y[1]],
+                        _ => return None,
+                    })))
+                }
+                (V::Vector3, V::Vector3) => {
+                    let (x, y) = (unpack_f32_3(a.payload), unpack_f32_3(b.payload));
+                    Some(AbiVariant::new(IrValue::Vec3(match op {
+                        Op::Add => [x[0] + y[0], x[1] + y[1], x[2] + y[2]],
+                        Op::Subtract => [x[0] - y[0], x[1] - y[1], x[2] - y[2]],
+                        Op::Multiply => [x[0] * y[0], x[1] * y[1], x[2] * y[2]],
+                        Op::Divide if y[0] != 0.0 && y[1] != 0.0 && y[2] != 0.0 => {
+                            [x[0] / y[0], x[1] / y[1], x[2] / y[2]]
+                        }
+                        _ => return None,
+                    })))
+                }
+                (V::Color, V::Color) if op == Op::Add => {
+                    let (x, y) = (unpack_f32_4(a.payload), unpack_f32_4(b.payload));
+                    Some(AbiVariant::new(IrValue::Color([
+                        x[0] + y[0],
+                        x[1] + y[1],
+                        x[2] + y[2],
+                        x[3] + y[3],
+                    ])))
+                }
+                _ => None,
             }
-            (IrValue::Color(x), IrValue::Color(y)) if op == Op::Add => {
-                Some(AbiVariant::new(IrValue::Color([
-                    x[0] + y[0],
-                    x[1] + y[1],
-                    x[2] + y[2],
-                    x[3] + y[3],
-                ])))
-            }
-            _ => None,
-        },
+        }
         Op::Power => Some(AbiVariant::new(IrValue::F64(
             variant_as_f64(a)?.powf(variant_as_f64(b)?),
         ))),
         Op::Module | Op::ShiftLeft | Op::ShiftRight | Op::BitAnd | Op::BitOr | Op::BitXor => {
             let (ia, ib) = (variant_as_i64(a)?, variant_as_i64(b)?);
-            Some(AbiVariant::new(IrValue::I64(match op {
-                Op::Module if ib != 0 => ia % ib,
+            let out = match op {
+                Op::Module => ia.checked_rem(ib)?,
                 Op::ShiftLeft => ia.wrapping_shl(ib as u32),
                 Op::ShiftRight => ia.wrapping_shr(ib as u32),
                 Op::BitAnd => ia & ib,
                 Op::BitOr => ia | ib,
                 Op::BitXor => ia ^ ib,
                 _ => return None,
-            })))
+            };
+            Some(AbiVariant::new(IrValue::I64(out)))
         }
         Op::In => {
-            let found = match &b.val {
+            let boxed = b.boxed_ref()?;
+            let found = match &boxed.val {
                 IrValue::Array(arr) => arr.contains(&abi_to_ir(a)),
-                IrValue::Map(map) => {
-                    matches!(&a.val, IrValue::String(k) if map.contains_key(k.as_str()))
-                }
-                IrValue::String(h) => {
-                    matches!(&a.val, IrValue::String(n) if h.contains(n.as_str()))
-                }
+                IrValue::Map(map) => matches!(a.as_str(), Some(k) if map.contains_key(k)),
+                IrValue::String(h) => matches!(a.as_str(), Some(n) if h.contains(n)),
                 _ => return None,
             };
             Some(AbiVariant::new(IrValue::Bool(found)))
@@ -1981,25 +2619,10 @@ fn dispatch_variant_builtin_method(
         argument: args.len() as i32,
         expected: 1,
     };
-    let str_arg = |i: usize| {
-        args.get(i).and_then(|v| match &v.val {
-            IrValue::String(s) => Some(s.as_str()),
-            _ => None,
-        })
-    };
+    let str_arg = |i: usize| args.get(i).and_then(AbiVariant::as_str);
 
-    match (&mut target.ext, &mut target.val) {
-        (VariantExt::None, IrValue::String(s)) => Ok(AbiVariant::new(match method {
-            "length" => IrValue::I64(s.chars().count() as i64),
-            "is_empty" => IrValue::Bool(s.is_empty()),
-            "to_upper" => IrValue::String(s.to_uppercase()),
-            "to_lower" => IrValue::String(s.to_lowercase()),
-            "contains" => IrValue::Bool(s.contains(str_arg(0).ok_or_else(few)?)),
-            "begins_with" => IrValue::Bool(s.starts_with(str_arg(0).ok_or_else(few)?)),
-            "ends_with" => IrValue::Bool(s.ends_with(str_arg(0).ok_or_else(few)?)),
-            _ => return Err(invalid()),
-        })),
-        (VariantExt::None, IrValue::Vec2(v)) => Ok(AbiVariant::new(match method {
+    if let Some(v) = target.as_vec2() {
+        return Ok(AbiVariant::new(match method {
             "length_squared" => IrValue::F64(f64::from(v[0] * v[0] + v[1] * v[1])),
             "length" => IrValue::F64(f64::from((v[0] * v[0] + v[1] * v[1]).sqrt())),
             "normalized" => {
@@ -2011,14 +2634,17 @@ fn dispatch_variant_builtin_method(
                 })
             }
             "dot" => {
-                let Some(IrValue::Vec2(o)) = args.first().map(|a| &a.val) else {
+                let Some(o) = args.first().and_then(AbiVariant::as_vec2) else {
                     return Err(few());
                 };
                 IrValue::F64(f64::from(v[0] * o[0] + v[1] * o[1]))
             }
             _ => return Err(invalid()),
-        })),
-        (VariantExt::None, IrValue::Vec3(v)) => Ok(AbiVariant::new(match method {
+        }));
+    }
+
+    if let Some(v) = target.as_vec3() {
+        return Ok(AbiVariant::new(match method {
             "length_squared" => IrValue::F64(f64::from(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])),
             "length" => IrValue::F64(f64::from((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt())),
             "normalized" => {
@@ -2030,13 +2656,13 @@ fn dispatch_variant_builtin_method(
                 })
             }
             "dot" => {
-                let Some(IrValue::Vec3(o)) = args.first().map(|a| &a.val) else {
+                let Some(o) = args.first().and_then(AbiVariant::as_vec3) else {
                     return Err(few());
                 };
                 IrValue::F64(f64::from(v[0] * o[0] + v[1] * o[1] + v[2] * o[2]))
             }
             "cross" => {
-                let Some(IrValue::Vec3(o)) = args.first().map(|a| &a.val) else {
+                let Some(o) = args.first().and_then(AbiVariant::as_vec3) else {
                     return Err(few());
                 };
                 IrValue::Vec3([
@@ -2045,6 +2671,22 @@ fn dispatch_variant_builtin_method(
                     v[0] * o[1] - v[1] * o[0],
                 ])
             }
+            _ => return Err(invalid()),
+        }));
+    }
+
+    let Some(boxed) = target.boxed_mut() else {
+        return Err(invalid());
+    };
+    match (&mut boxed.ext, &mut boxed.val) {
+        (VariantExt::None, IrValue::String(s)) => Ok(AbiVariant::new(match method {
+            "length" => IrValue::I64(s.chars().count() as i64),
+            "is_empty" => IrValue::Bool(s.is_empty()),
+            "to_upper" => IrValue::String(s.to_uppercase()),
+            "to_lower" => IrValue::String(s.to_lowercase()),
+            "contains" => IrValue::Bool(s.contains(str_arg(0).ok_or_else(few)?)),
+            "begins_with" => IrValue::Bool(s.starts_with(str_arg(0).ok_or_else(few)?)),
+            "ends_with" => IrValue::Bool(s.ends_with(str_arg(0).ok_or_else(few)?)),
             _ => return Err(invalid()),
         })),
         (VariantExt::None, IrValue::Array(arr)) => Ok(AbiVariant::new(match method {
@@ -2124,9 +2766,14 @@ pub unsafe extern "C" fn gdext_int_from_variant(
             // SAFETY: `p_src` was checked non-null; caller guarantees it is properly aligned
             // and points to an initialized `AbiVariant` valid for the duration of this call.
             let src = unsafe { &*(p_src as *const AbiVariant) };
-            variant_as_i64(src).unwrap_or_else(|| match src.val {
-                IrValue::F64(f) => f as i64,
-                _ => 0,
+            variant_as_i64(src).unwrap_or_else(|| {
+                if src.flags == ABI_VARIANT_FLAG_INLINE
+                    && src.effective_type() == GDExtensionVariantType::Float
+                {
+                    f64::from_bits(src.payload[0]) as i64
+                } else {
+                    0
+                }
             })
         };
         // SAFETY: `r_dest` was checked non-null; caller guarantees valid aligned `i64` storage.
@@ -2262,30 +2909,26 @@ define_pod_variant_conv! {
         gdext_variant_from_string,
         AbiString,
         AbiString::new(String::new()),
-        |v| AbiString::new(match (&v.ext, &v.val) {
-            (_, IrValue::String(s) | IrValue::NodePath(s) | IrValue::ResourcePath(s)) => s.clone(),
-            (VariantExt::StringName(s), _) => s.clone(),
-            _ => format!("{:?}", v.val),
+        |v| AbiString::new(match v.as_str() {
+            Some(s) => s.to_owned(),
+            None => v.stringify_repr(),
         }),
-        |s| AbiVariant::new(IrValue::String(s.text.clone()))
+        |s| AbiVariant::new(IrValue::String(s.as_str().to_owned()))
     ),
     (
         gdext_string_name_from_variant,
         gdext_variant_from_string_name,
         AbiStringName,
         AbiStringName::new(String::new()),
-        |v| AbiStringName::new(match (&v.ext, &v.val) {
-            (VariantExt::StringName(s), _) | (_, IrValue::String(s)) => s.clone(),
-            _ => String::new(),
-        }),
-        |s| AbiVariant::from_ext(VariantExt::StringName(s.name.clone()))
+        |v| AbiStringName::new(v.as_str().unwrap_or_default().to_owned()),
+        |s| AbiVariant::from_ext(VariantExt::StringName(s.as_str().to_owned()))
     ),
     (
         gdext_vector2_from_variant,
         gdext_variant_from_vector2,
         [f32; 2],
         [0.0; 2],
-        |v| match v.val { IrValue::Vec2(x) => x, _ => [0.0; 2] },
+        |v| v.as_vec2().unwrap_or([0.0; 2]),
         |x| AbiVariant::new(IrValue::Vec2(*x))
     ),
     (
@@ -2293,7 +2936,7 @@ define_pod_variant_conv! {
         gdext_variant_from_vector3,
         [f32; 3],
         [0.0; 3],
-        |v| match v.val { IrValue::Vec3(x) => x, _ => [0.0; 3] },
+        |v| v.as_vec3().unwrap_or([0.0; 3]),
         |x| AbiVariant::new(IrValue::Vec3(*x))
     ),
     (
@@ -2301,7 +2944,7 @@ define_pod_variant_conv! {
         gdext_variant_from_color,
         [f32; 4],
         [0.0; 4],
-        |v| match v.val { IrValue::Color(x) => x, _ => [0.0; 4] },
+        |v| v.as_color().unwrap_or([0.0; 4]),
         |x| AbiVariant::new(IrValue::Color(*x))
     ),
     (
@@ -2309,7 +2952,7 @@ define_pod_variant_conv! {
         gdext_variant_from_quaternion,
         [f32; 4],
         [0.0, 0.0, 0.0, 1.0],
-        |v| match v.val { IrValue::Quat(x) => x, _ => [0.0, 0.0, 0.0, 1.0] },
+        |v| v.as_quat().unwrap_or([0.0, 0.0, 0.0, 1.0]),
         |x| AbiVariant::new(IrValue::Quat(*x))
     ),
     (
@@ -2317,7 +2960,7 @@ define_pod_variant_conv! {
         gdext_variant_from_transform3d,
         [f32; 12],
         [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
-        |v| match v.ext { VariantExt::Transform3D(t) => t, _ => [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] },
+        |v| v.as_transform3d().unwrap_or([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
         |t| AbiVariant::from_ext(VariantExt::Transform3D(*t))
     ),
     (
@@ -2325,7 +2968,7 @@ define_pod_variant_conv! {
         gdext_variant_from_rid,
         u64,
         0u64,
-        |v| match v.ext { VariantExt::Rid(r) => r, _ => 0 },
+        |v| v.as_rid().unwrap_or(0),
         |r| AbiVariant::from_ext(VariantExt::Rid(*r))
     ),
 }
@@ -2340,15 +2983,15 @@ pub unsafe extern "C" fn gdext_object_from_variant(
         let ptr = if p_variant.is_null() {
             core::ptr::null_mut()
         } else {
-            // SAFETY: p_variant verified non-null AbiVariant.
-            match unsafe { &(&*(p_variant as *const AbiVariant)).ext } {
-                VariantExt::Object(id) => access_registry(|reg| {
+            // SAFETY: `p_variant` was checked non-null and points to an initialized `AbiVariant`.
+            match unsafe { (&*(p_variant as *const AbiVariant)).as_object_id() } {
+                Some(id) => access_registry(|reg| {
                     reg.objects
-                        .get(id)
+                        .get(&id)
                         .copied()
                         .unwrap_or(core::ptr::null_mut())
                 }),
-                _ => core::ptr::null_mut(),
+                None => core::ptr::null_mut(),
             }
         };
         // SAFETY: r_type_ptr holds GDExtensionObjectPtr.
@@ -2426,34 +3069,21 @@ pub unsafe extern "C" fn gdext_get_variant_to_type_constructor(
 }
 
 fn key_as_string(v: &AbiVariant) -> String {
-    match &v.val {
-        IrValue::String(s) => s.clone(),
-        other => format!("{other:?}"),
+    match v.as_str() {
+        Some(s) => s.to_owned(),
+        None => v.stringify_repr(),
     }
 }
 
-fn variant_named_scalar_mut<'a>(val: &'a mut IrValue, field: &str) -> Option<&'a mut f32> {
-    match val {
-        IrValue::Vec2(v) => match field {
-            "x" => Some(&mut v[0]),
-            "y" => Some(&mut v[1]),
-            _ => None,
-        },
-        IrValue::Vec3(v) => match field {
-            "x" => Some(&mut v[0]),
-            "y" => Some(&mut v[1]),
-            "z" => Some(&mut v[2]),
-            _ => None,
-        },
-        IrValue::Color(c) => match field {
-            "r" => Some(&mut c[0]),
-            "g" => Some(&mut c[1]),
-            "b" => Some(&mut c[2]),
-            "a" => Some(&mut c[3]),
-            _ => None,
-        },
-        _ => None,
+fn resolve_checked_array_index(len: usize, p_index: GDExtensionInt) -> Option<usize> {
+    if p_index < 0 {
+        isize::try_from(p_index)
+            .ok()
+            .and_then(|neg| len.checked_add_signed(neg))
+    } else {
+        usize::try_from(p_index).ok()
     }
+    .filter(|&idx| idx < len)
 }
 
 /// # Safety
@@ -2466,16 +3096,20 @@ pub unsafe extern "C" fn gdext_variant_set_keyed(
 ) {
     let mut valid = 0u8;
     if !p_self.is_null() && !p_key.is_null() && !p_value.is_null() {
-        // SAFETY: Pointers checked non-null.
-        let (target, key, val) = unsafe {
-            (
-                &mut *(p_self as *mut AbiVariant),
-                &*(p_key as *const AbiVariant),
-                &*(p_value as *const AbiVariant),
-            )
+        // SAFETY: Read `p_key` and `p_value` via shared references FIRST so aliasing
+        // (`p_self == p_value` or `p_self == p_key`, e.g. `dict["k"] = dict`) never
+        // creates simultaneous `&mut` and `&` borrows of `p_self`.
+        let (key_str, ir_val) = unsafe {
+            let key = &*(p_key as *const AbiVariant);
+            let val = &*(p_value as *const AbiVariant);
+            (key_as_string(key), abi_to_ir(val))
         };
-        if let IrValue::Map(map) = &mut target.val {
-            map.insert(key_as_string(key), abi_to_ir(val));
+        // SAFETY: Shared reads above have ended; `p_self` is non-null and initialized.
+        let target = unsafe { &mut *(p_self as *mut AbiVariant) };
+        if let Some(boxed) = target.boxed_mut()
+            && let IrValue::Map(map) = &mut boxed.val
+        {
+            map.insert(key_str, ir_val);
             valid = 1;
         }
     }
@@ -2495,14 +3129,15 @@ pub unsafe extern "C" fn gdext_variant_get_keyed(
 ) {
     let (mut valid, mut out) = (0u8, AbiVariant::new(IrValue::Nil));
     if !p_self.is_null() && !p_key.is_null() {
-        // SAFETY: Pointers checked non-null.
+        // SAFETY: Pointers checked non-null and refer to initialized 24-byte `AbiVariant`s.
         let (target, key) = unsafe {
             (
                 &*(p_self as *const AbiVariant),
                 &*(p_key as *const AbiVariant),
             )
         };
-        if let IrValue::Map(map) = &target.val
+        if let Some(boxed) = target.boxed_ref()
+            && let IrValue::Map(map) = &boxed.val
             && let Some(found) = map.get(&key_as_string(key))
         {
             out = AbiVariant::new(found.clone());
@@ -2530,21 +3165,16 @@ pub unsafe extern "C" fn gdext_variant_set_indexed(
 ) {
     let (mut valid, mut oob) = (0u8, 0u8);
     if !p_self.is_null() && !p_value.is_null() {
-        // SAFETY: Pointers checked non-null.
-        let (target, val) = unsafe {
-            (
-                &mut *(p_self as *mut AbiVariant),
-                &*(p_value as *const AbiVariant),
-            )
-        };
-        if let IrValue::Array(arr) = &mut target.val {
-            let idx = if p_index < 0 {
-                (arr.len() as isize + p_index as isize) as usize
-            } else {
-                p_index as usize
-            };
-            if idx < arr.len() {
-                arr[idx] = abi_to_ir(val);
+        // SAFETY: Read `p_value` via shared reference FIRST so aliasing (`p_self == p_value`,
+        // e.g. `arr[0] = arr`) never creates simultaneous `&mut` and `&` borrows of `p_self`.
+        let ir_val = unsafe { abi_to_ir(&*(p_value as *const AbiVariant)) };
+        // SAFETY: Shared read above has ended; `p_self` is non-null and initialized.
+        let target = unsafe { &mut *(p_self as *mut AbiVariant) };
+        if let Some(boxed) = target.boxed_mut()
+            && let IrValue::Array(arr) = &mut boxed.val
+        {
+            if let Some(idx) = resolve_checked_array_index(arr.len(), p_index) {
+                arr[idx] = ir_val;
                 valid = 1;
             } else {
                 oob = 1;
@@ -2572,16 +3202,13 @@ pub unsafe extern "C" fn gdext_variant_get_indexed(
 ) {
     let (mut valid, mut oob, mut out) = (0u8, 0u8, AbiVariant::new(IrValue::Nil));
     if !p_self.is_null() {
-        // SAFETY: p_self checked non-null.
+        // SAFETY: p_self checked non-null and refers to an initialized 24-byte `AbiVariant`.
         let target = unsafe { &*(p_self as *const AbiVariant) };
-        if let IrValue::Array(arr) = &target.val {
-            let idx = if p_index < 0 {
-                (arr.len() as isize + p_index as isize) as usize
-            } else {
-                p_index as usize
-            };
-            if let Some(found) = arr.get(idx) {
-                out = AbiVariant::new(found.clone());
+        if let Some(boxed) = target.boxed_ref()
+            && let IrValue::Array(arr) = &boxed.val
+        {
+            if let Some(idx) = resolve_checked_array_index(arr.len(), p_index) {
+                out = AbiVariant::new(arr[idx].clone());
                 valid = 1;
             } else {
                 oob = 1;
@@ -2610,17 +3237,24 @@ pub unsafe extern "C" fn gdext_variant_set(
     p_value: GDExtensionConstVariantPtr,
     r_valid: *mut GDExtensionBool,
 ) {
-    if !p_key.is_null() {
-        // SAFETY: `p_key` was checked non-null; caller guarantees it is properly aligned
-        // and points to an initialized `AbiVariant` valid for the duration of this call.
-        let key = unsafe { &*(p_key as *const AbiVariant) };
-        if let IrValue::I64(idx) = &key.val {
-            let mut oob = 0u8;
-            // SAFETY: Forwarding integer index and caller-provided pointers to `variant_set_indexed`;
-            // `oob` is a valid local stack byte.
-            unsafe { gdext_variant_set_indexed(p_self, *idx, p_value, r_valid, &mut oob) };
-            return;
+    let int_index = if p_key.is_null() {
+        None
+    } else {
+        // SAFETY: `p_key` was checked non-null; read its tag/payload via shared reference
+        // and end the borrow before calling `gdext_variant_set_indexed` (in case `p_key == p_self`).
+        unsafe {
+            let key = &*(p_key as *const AbiVariant);
+            (key.flags == ABI_VARIANT_FLAG_INLINE
+                && key.effective_type() == GDExtensionVariantType::Int)
+                .then_some(key.payload[0] as i64)
         }
+    };
+    if let Some(idx) = int_index {
+        let mut oob = 0u8;
+        // SAFETY: Forwarding extracted integer index and caller-provided pointers to
+        // `variant_set_indexed`; `oob` is a valid local stack byte.
+        unsafe { gdext_variant_set_indexed(p_self, idx, p_value, r_valid, &mut oob) };
+        return;
     }
     // SAFETY: Forwarding non-int key to variant_set_keyed.
     unsafe { gdext_variant_set_keyed(p_self, p_key, p_value, r_valid) };
@@ -2634,17 +3268,23 @@ pub unsafe extern "C" fn gdext_variant_get(
     r_ret: GDExtensionVariantPtr,
     r_valid: *mut GDExtensionBool,
 ) {
-    if !p_key.is_null() {
-        // SAFETY: `p_key` was checked non-null; caller guarantees it is properly aligned
-        // and points to an initialized `AbiVariant` valid for the duration of this call.
-        let key = unsafe { &*(p_key as *const AbiVariant) };
-        if let IrValue::I64(idx) = &key.val {
-            let mut oob = 0u8;
-            // SAFETY: Forwarding integer index and caller-provided pointers to `variant_get_indexed`;
-            // `oob` is a valid local stack byte.
-            unsafe { gdext_variant_get_indexed(p_self, *idx, r_ret, r_valid, &mut oob) };
-            return;
+    let int_index = if p_key.is_null() {
+        None
+    } else {
+        // SAFETY: `p_key` was checked non-null; extract integer index and end borrow first.
+        unsafe {
+            let key = &*(p_key as *const AbiVariant);
+            (key.flags == ABI_VARIANT_FLAG_INLINE
+                && key.effective_type() == GDExtensionVariantType::Int)
+                .then_some(key.payload[0] as i64)
         }
+    };
+    if let Some(idx) = int_index {
+        let mut oob = 0u8;
+        // SAFETY: Forwarding extracted integer index and caller-provided pointers to
+        // `variant_get_indexed`; `oob` is a valid local stack byte.
+        unsafe { gdext_variant_get_indexed(p_self, idx, r_ret, r_valid, &mut oob) };
+        return;
     }
     // SAFETY: Forwarding non-int key to variant_get_keyed.
     unsafe { gdext_variant_get_keyed(p_self, p_key, r_ret, r_valid) };
@@ -2660,19 +3300,26 @@ pub unsafe extern "C" fn gdext_variant_set_named(
 ) {
     let mut valid = 0u8;
     if !p_self.is_null() && !p_key.is_null() && !p_value.is_null() {
-        // SAFETY: Pointers verified non-null.
-        let (target, field, val) = unsafe {
+        // SAFETY: Read `p_key` and `p_value` via shared references FIRST so aliasing
+        // (`p_self == p_value`, e.g. `dict.k = dict`) never creates simultaneous `&mut`
+        // and `&` borrows of `p_self`.
+        let (field, scalar_val, ir_val) = unsafe {
+            let key = &*(p_key as *const AbiStringName);
+            let val = &*(p_value as *const AbiVariant);
             (
-                &mut *(p_self as *mut AbiVariant),
-                (&*(p_key as *const AbiStringName)).name.as_str(),
-                &*(p_value as *const AbiVariant),
+                key.as_str().to_owned(),
+                variant_as_f64(val).unwrap_or(0.0) as f32,
+                abi_to_ir(val),
             )
         };
-        if let Some(slot) = variant_named_scalar_mut(&mut target.val, field) {
-            *slot = variant_as_f64(val).unwrap_or(0.0) as f32;
+        // SAFETY: Shared reads above have ended; `p_self` is non-null and initialized.
+        let target = unsafe { &mut *(p_self as *mut AbiVariant) };
+        if target.set_named_scalar(&field, scalar_val) {
             valid = 1;
-        } else if let IrValue::Map(m) = &mut target.val {
-            m.insert(field.to_owned(), abi_to_ir(val));
+        } else if let Some(boxed) = target.boxed_mut()
+            && let IrValue::Map(m) = &mut boxed.val
+        {
+            m.insert(field, ir_val);
             valid = 1;
         }
     }
@@ -2692,17 +3339,18 @@ pub unsafe extern "C" fn gdext_variant_get_named(
 ) {
     let (mut valid, mut out) = (0u8, AbiVariant::new(IrValue::Nil));
     if !p_self.is_null() && !p_key.is_null() {
-        // SAFETY: Pointers checked non-null.
+        // SAFETY: Both pointers are non-null and only read through shared references.
         let (target, field) = unsafe {
             (
-                &mut *(p_self as *mut AbiVariant),
-                (&*(p_key as *const AbiStringName)).name.as_str(),
+                &*(p_self as *const AbiVariant),
+                (&*(p_key as *const AbiStringName)).as_str(),
             )
         };
-        if let Some(slot) = variant_named_scalar_mut(&mut target.val, field) {
-            out = AbiVariant::new(IrValue::F64(f64::from(*slot)));
+        if let Some(slot) = target.get_named_scalar(field) {
+            out = AbiVariant::new(IrValue::F64(f64::from(slot)));
             valid = 1;
-        } else if let IrValue::Map(m) = &target.val
+        } else if let Some(boxed) = target.boxed_ref()
+            && let IrValue::Map(m) = &boxed.val
             && let Some(found) = m.get(field)
         {
             out = AbiVariant::new(found.clone());
@@ -2728,8 +3376,8 @@ pub unsafe extern "C" fn gdext_variant_has_member(
     if p_member.is_null() {
         return 0;
     }
-    // SAFETY: p_member checked non-null.
-    let name = unsafe { (&*(p_member as *const AbiStringName)).name.as_str() };
+    // SAFETY: p_member checked non-null and points to an initialized 8-byte `AbiStringName`.
+    let name = unsafe { (&*(p_member as *const AbiStringName)).as_str() };
     use GDExtensionVariantType as V;
     u8::from(match p_type {
         V::Vector2 | V::Vector2i => matches!(name, "x" | "y"),
@@ -2749,23 +3397,24 @@ pub unsafe extern "C" fn gdext_variant_has_method(
     if p_self.is_null() || p_method.is_null() {
         return 0;
     }
-    // SAFETY: Pointers checked non-null.
+    // SAFETY: Pointers checked non-null and refer to initialized ABI values.
     let (var, method) = unsafe {
         (
             &*(p_self as *const AbiVariant),
-            (&*(p_method as *const AbiStringName)).name.as_str(),
+            (&*(p_method as *const AbiStringName)).as_str(),
         )
     };
     let mut clone = var.clone();
+    use GDExtensionVariantType as V;
     u8::from(
         dispatch_variant_builtin_method(&mut clone, method, &[]).is_ok()
             || matches!(
-                (&var.val, method),
-                (IrValue::String(_), "contains" | "begins_with" | "ends_with")
-                    | (IrValue::Vec2(_), "dot")
-                    | (IrValue::Vec3(_), "dot" | "cross")
-                    | (IrValue::Array(_), "push_back" | "append" | "has")
-                    | (IrValue::Map(_), "has")
+                (var.effective_type(), method),
+                (V::String, "contains" | "begins_with" | "ends_with")
+                    | (V::Vector2, "dot")
+                    | (V::Vector3, "dot" | "cross")
+                    | (V::Array, "push_back" | "append" | "has")
+                    | (V::Dictionary, "has")
             ),
     )
 }
@@ -2791,8 +3440,8 @@ pub unsafe extern "C" fn gdext_variant_has_key(
             &*(p_key as *const AbiVariant),
         )
     };
-    match &target.val {
-        IrValue::Map(m) => u8::from(m.contains_key(&key_as_string(key))),
+    match target.boxed_ref().map(|b| &b.val) {
+        Some(IrValue::Map(m)) => u8::from(m.contains_key(&key_as_string(key))),
         _ => 0,
     }
 }
@@ -2805,11 +3454,8 @@ pub unsafe extern "C" fn gdext_variant_get_object_instance_id(
     if p_self.is_null() {
         0
     } else {
-        // SAFETY: p_self verified non-null AbiVariant.
-        match unsafe { &(&*(p_self as *const AbiVariant)).ext } {
-            VariantExt::Object(id) => *id,
-            _ => 0,
-        }
+        // SAFETY: p_self verified non-null `AbiVariant`.
+        unsafe { (&*(p_self as *const AbiVariant)).as_object_id().unwrap_or(0) }
     }
 }
 
@@ -2881,34 +3527,419 @@ pub unsafe extern "C" fn gdext_variant_construct(
 // 8. String, StringName, NodePath, Array, Dictionary & Packed Arrays
 // ---------------------------------------------------------------------------
 
+/// Exact 8-byte opaque Godot 4.4 C-ABI `NodePath` handle.
 #[repr(C)]
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug)]
 pub struct AbiNodePath {
-    pub path: String,
+    ptr: *mut String,
 }
 
+const _: () = assert!(std::mem::size_of::<AbiNodePath>() == 8);
+
+impl Default for AbiNodePath {
+    fn default() -> Self {
+        Self {
+            ptr: core::ptr::null_mut(),
+        }
+    }
+}
+
+impl Drop for AbiNodePath {
+    fn drop(&mut self) {
+        self.destroy_in_place();
+    }
+}
+
+impl Clone for AbiNodePath {
+    fn clone(&self) -> Self {
+        Self::new(self.as_str())
+    }
+}
+
+impl PartialEq for AbiNodePath {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for AbiNodePath {}
+
+impl AbiNodePath {
+    pub fn new(path: impl Into<String>) -> Self {
+        let s = path.into();
+        if s.is_empty() {
+            Self::default()
+        } else {
+            Self {
+                ptr: Box::into_raw(Box::new(s)),
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        if self.ptr.is_null() {
+            ""
+        } else {
+            // SAFETY: Non-null `self.ptr` was allocated via `Box::into_raw(Box::new(String))`.
+            unsafe { (&*self.ptr).as_str() }
+        }
+    }
+
+    pub fn destroy_in_place(&mut self) {
+        let ptr = core::mem::replace(&mut self.ptr, core::ptr::null_mut());
+        if !ptr.is_null() {
+            // SAFETY: `ptr` was created via `Box::into_raw(Box::new(String))` and just cleared.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+    }
+}
+
+/// Exact 8-byte opaque Godot 4.4 C-ABI `Array` handle.
 #[repr(C)]
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug)]
 pub struct AbiArray {
-    pub items: Vec<AbiVariant>,
+    ptr: *mut Vec<AbiVariant>,
 }
 
+const _: () = assert!(std::mem::size_of::<AbiArray>() == 8);
+
+impl Default for AbiArray {
+    fn default() -> Self {
+        Self {
+            ptr: core::ptr::null_mut(),
+        }
+    }
+}
+
+impl Drop for AbiArray {
+    fn drop(&mut self) {
+        self.destroy_in_place();
+    }
+}
+
+impl Clone for AbiArray {
+    fn clone(&self) -> Self {
+        let items = self.as_slice().to_vec();
+        if items.is_empty() {
+            Self::default()
+        } else {
+            Self {
+                ptr: Box::into_raw(Box::new(items)),
+            }
+        }
+    }
+}
+
+impl PartialEq for AbiArray {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl AbiArray {
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[must_use]
+    pub fn as_slice(&self) -> &[AbiVariant] {
+        if self.ptr.is_null() {
+            &[]
+        } else {
+            // SAFETY: Non-null `self.ptr` was allocated via `Box::into_raw(Box::new(Vec<AbiVariant>))`.
+            unsafe { (&*self.ptr).as_slice() }
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [AbiVariant] {
+        if self.ptr.is_null() {
+            &mut []
+        } else {
+            // SAFETY: Unique `&mut self` borrow of `Box::into_raw` vector.
+            unsafe { (&mut *self.ptr).as_mut_slice() }
+        }
+    }
+
+    pub fn destroy_in_place(&mut self) {
+        let ptr = core::mem::replace(&mut self.ptr, core::ptr::null_mut());
+        if !ptr.is_null() {
+            // SAFETY: `ptr` was allocated via `Box::into_raw` and just cleared.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+    }
+}
+
+/// Exact 8-byte opaque Godot 4.4 C-ABI `Dictionary` handle.
 #[repr(C)]
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug)]
 pub struct AbiDictionary {
-    pub entries: BTreeMap<String, AbiVariant>,
+    ptr: *mut BTreeMap<String, AbiVariant>,
 }
 
+const _: () = assert!(std::mem::size_of::<AbiDictionary>() == 8);
+
+impl Default for AbiDictionary {
+    fn default() -> Self {
+        Self {
+            ptr: core::ptr::null_mut(),
+        }
+    }
+}
+
+impl Drop for AbiDictionary {
+    fn drop(&mut self) {
+        self.destroy_in_place();
+    }
+}
+
+impl Clone for AbiDictionary {
+    fn clone(&self) -> Self {
+        if self.ptr.is_null() {
+            Self::default()
+        } else {
+            // SAFETY: Non-null `self.ptr` was allocated via `Box::into_raw`.
+            let cloned = unsafe { (&*self.ptr).clone() };
+            Self {
+                ptr: Box::into_raw(Box::new(cloned)),
+            }
+        }
+    }
+}
+
+impl PartialEq for AbiDictionary {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.ptr.is_null(), other.ptr.is_null()) {
+            (true, true) => true,
+            (true, false) => {
+                // SAFETY: `other.ptr` checked non-null.
+                unsafe { (&*other.ptr).is_empty() }
+            }
+            (false, true) => {
+                // SAFETY: `self.ptr` checked non-null.
+                unsafe { (&*self.ptr).is_empty() }
+            }
+            (false, false) => {
+                // SAFETY: Both pointers checked non-null.
+                unsafe { *self.ptr == *other.ptr }
+            }
+        }
+    }
+}
+
+impl AbiDictionary {
+    #[must_use]
+    pub fn len(&self) -> usize {
+        if self.ptr.is_null() {
+            0
+        } else {
+            // SAFETY: Non-null `self.ptr` was allocated via `Box::into_raw`.
+            unsafe { (&*self.ptr).len() }
+        }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn destroy_in_place(&mut self) {
+        let ptr = core::mem::replace(&mut self.ptr, core::ptr::null_mut());
+        if !ptr.is_null() {
+            // SAFETY: `ptr` was allocated via `Box::into_raw` and just cleared.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+    }
+}
+
+/// Exact 16-byte opaque Godot 4.4 C-ABI `PackedByteArray` handle.
 #[repr(C)]
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug)]
 pub struct AbiPackedByteArray {
-    pub data: Vec<u8>,
+    ptr: *mut Vec<u8>,
+    _reserved: usize,
 }
 
+const _: () = assert!(std::mem::size_of::<AbiPackedByteArray>() == 16);
+
+impl Default for AbiPackedByteArray {
+    fn default() -> Self {
+        Self {
+            ptr: core::ptr::null_mut(),
+            _reserved: 0,
+        }
+    }
+}
+
+impl Drop for AbiPackedByteArray {
+    fn drop(&mut self) {
+        self.destroy_in_place();
+    }
+}
+
+impl Clone for AbiPackedByteArray {
+    fn clone(&self) -> Self {
+        let items = self.as_slice().to_vec();
+        if items.is_empty() {
+            Self::default()
+        } else {
+            Self {
+                ptr: Box::into_raw(Box::new(items)),
+                _reserved: 0,
+            }
+        }
+    }
+}
+
+impl PartialEq for AbiPackedByteArray {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for AbiPackedByteArray {}
+
+impl AbiPackedByteArray {
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[must_use]
+    pub fn as_slice(&self) -> &[u8] {
+        if self.ptr.is_null() {
+            &[]
+        } else {
+            // SAFETY: Non-null `self.ptr` was allocated via `Box::into_raw`.
+            unsafe { (&*self.ptr).as_slice() }
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        if self.ptr.is_null() {
+            &mut []
+        } else {
+            // SAFETY: Unique `&mut self` borrow of `Box::into_raw` vector.
+            unsafe { (&mut *self.ptr).as_mut_slice() }
+        }
+    }
+
+    pub fn destroy_in_place(&mut self) {
+        let ptr = core::mem::replace(&mut self.ptr, core::ptr::null_mut());
+        self._reserved = 0;
+        if !ptr.is_null() {
+            // SAFETY: `ptr` was allocated via `Box::into_raw` and just cleared.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+    }
+}
+
+/// Exact 16-byte opaque Godot 4.4 C-ABI `PackedStringArray` handle.
 #[repr(C)]
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug)]
 pub struct AbiPackedStringArray {
-    pub data: Vec<String>,
+    ptr: *mut Vec<String>,
+    _reserved: usize,
+}
+
+const _: () = assert!(std::mem::size_of::<AbiPackedStringArray>() == 16);
+
+impl Default for AbiPackedStringArray {
+    fn default() -> Self {
+        Self {
+            ptr: core::ptr::null_mut(),
+            _reserved: 0,
+        }
+    }
+}
+
+impl Drop for AbiPackedStringArray {
+    fn drop(&mut self) {
+        self.destroy_in_place();
+    }
+}
+
+impl Clone for AbiPackedStringArray {
+    fn clone(&self) -> Self {
+        let items = self.as_slice().to_vec();
+        if items.is_empty() {
+            Self::default()
+        } else {
+            Self {
+                ptr: Box::into_raw(Box::new(items)),
+                _reserved: 0,
+            }
+        }
+    }
+}
+
+impl PartialEq for AbiPackedStringArray {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for AbiPackedStringArray {}
+
+impl AbiPackedStringArray {
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[must_use]
+    pub fn as_slice(&self) -> &[String] {
+        if self.ptr.is_null() {
+            &[]
+        } else {
+            // SAFETY: Non-null `self.ptr` was allocated via `Box::into_raw`.
+            unsafe { (&*self.ptr).as_slice() }
+        }
+    }
+
+    pub fn destroy_in_place(&mut self) {
+        let ptr = core::mem::replace(&mut self.ptr, core::ptr::null_mut());
+        self._reserved = 0;
+        if !ptr.is_null() {
+            // SAFETY: `ptr` was allocated via `Box::into_raw` and just cleared.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+    }
+}
+
+/// Exact 16-byte Godot 4.4 C-ABI `Callable` value (`callable_custom_create2`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AbiCallable {
+    pub object_id: u64,
+    pub userdata: *mut c_void,
+}
+
+const _: () = assert!(std::mem::size_of::<AbiCallable>() == 16);
+
+impl Default for AbiCallable {
+    fn default() -> Self {
+        Self {
+            object_id: 0,
+            userdata: core::ptr::null_mut(),
+        }
+    }
 }
 
 macro_rules! define_drop_fn {
@@ -2918,8 +3949,10 @@ macro_rules! define_drop_fn {
             /// `p_self` must point to an initialized target struct or be null.
             pub unsafe extern "C" fn $name(p_self: $ptr_ty) {
                 if !p_self.is_null() {
-                    // SAFETY: `p_self` points to initialized value to drop in place.
-                    unsafe { core::ptr::drop_in_place(p_self as *mut $val_ty) };
+                    // SAFETY: `p_self` is non-null and points to an initialized `$val_ty`.
+                    // `destroy_in_place` frees the owned allocation and zeroes the handle,
+                    // making repeated destroy or subsequent Rust `Drop` idempotent.
+                    unsafe { (&mut *(p_self as *mut $val_ty)).destroy_in_place() };
                 }
             }
         )*
@@ -2933,13 +3966,13 @@ define_drop_fn! {
 }
 
 macro_rules! define_abi_container {
-    ($(($ty:ty, $new_fn:ident, $destroy_fn:ident, $size_fn:ident, $field:ident)),* $(,)?) => {
+    ($(($ty:ty, $new_fn:ident, $destroy_fn:ident, $size_fn:ident)),* $(,)?) => {
         $(
             /// # Safety
             /// `r_dest` must be valid uninitialized storage for target container.
             pub unsafe extern "C" fn $new_fn(r_dest: GDExtensionUninitializedTypePtr) {
                 if !r_dest.is_null() {
-                    // SAFETY: Writing default initialized container into `r_dest`.
+                    // SAFETY: Writing default initialized opaque handle into `r_dest`.
                     unsafe { core::ptr::write(r_dest as *mut $ty, <$ty>::default()) };
                 }
             }
@@ -2948,8 +3981,8 @@ macro_rules! define_abi_container {
             /// `p_self` must point to initialized target container or be null.
             pub unsafe extern "C" fn $destroy_fn(p_self: GDExtensionTypePtr) {
                 if !p_self.is_null() {
-                    // SAFETY: Dropping initialized container in place.
-                    unsafe { core::ptr::drop_in_place(p_self as *mut $ty) };
+                    // SAFETY: Reclaiming owned heap storage and zeroing handle in place.
+                    unsafe { (&mut *(p_self as *mut $ty)).destroy_in_place() };
                 }
             }
 
@@ -2957,8 +3990,8 @@ macro_rules! define_abi_container {
             /// `p_self` must point to initialized target container or be null.
             pub unsafe extern "C" fn $size_fn(p_self: GDExtensionConstTypePtr) -> GDExtensionInt {
                 if p_self.is_null() { 0 } else {
-                    // SAFETY: Reading initialized container length.
-                    unsafe { (&*(p_self as *const $ty)).$field.len() as GDExtensionInt }
+                    // SAFETY: Reading initialized container length through shared reference.
+                    unsafe { (&*(p_self as *const $ty)).len() as GDExtensionInt }
                 }
             }
         )*
@@ -2966,19 +3999,22 @@ macro_rules! define_abi_container {
 }
 
 define_abi_container! {
-    (AbiArray, gdext_array_new, gdext_array_destroy, gdext_array_size, items),
-    (AbiDictionary, gdext_dictionary_new, gdext_dictionary_destroy, gdext_dictionary_size, entries),
-    (AbiPackedByteArray, gdext_packed_byte_array_new, gdext_packed_byte_array_destroy, gdext_packed_byte_array_size, data),
-    (AbiPackedStringArray, gdext_packed_string_array_new, gdext_packed_string_array_destroy, gdext_packed_string_array_size, data),
+    (AbiArray, gdext_array_new, gdext_array_destroy, gdext_array_size),
+    (AbiDictionary, gdext_dictionary_new, gdext_dictionary_destroy, gdext_dictionary_size),
+    (AbiPackedByteArray, gdext_packed_byte_array_new, gdext_packed_byte_array_destroy, gdext_packed_byte_array_size),
+    (AbiPackedStringArray, gdext_packed_string_array_new, gdext_packed_string_array_destroy, gdext_packed_string_array_size),
 }
 
 unsafe fn utf8_slice_or_empty(p_contents: *const c_char, p_size: GDExtensionInt) -> String {
-    if p_contents.is_null() || p_size <= 0 {
+    let Ok(len) = usize::try_from(p_size) else {
+        return String::new();
+    };
+    if p_contents.is_null() || len == 0 || len > isize::MAX as usize {
         String::new()
     } else {
-        // SAFETY: Caller passes valid byte slice of length p_size.
-        let bytes =
-            unsafe { core::slice::from_raw_parts(p_contents as *const u8, p_size as usize) };
+        // SAFETY: `p_contents` is non-null, `len <= isize::MAX`, and caller guarantees
+        // `p_contents` points to `len` readable bytes.
+        let bytes = unsafe { core::slice::from_raw_parts(p_contents as *const u8, len) };
         String::from_utf8_lossy(bytes).into_owned()
     }
 }
@@ -3047,8 +4083,8 @@ pub unsafe extern "C" fn gdext_string_to_utf8_chars(
     if p_self.is_null() {
         return 0;
     }
-    // SAFETY: p_self points to initialized AbiString.
-    let bytes = unsafe { &(*(p_self as *const AbiString)).text }.as_bytes();
+    // SAFETY: `p_self` is non-null and points to an initialized 8-byte `AbiString`.
+    let bytes = unsafe { (&*(p_self as *const AbiString)).as_str() }.as_bytes();
     if !r_text.is_null() && p_max_write_length > 0 {
         let max = (p_max_write_length as usize).min(bytes.len());
         // SAFETY: r_text holds at least p_max_write_length writable bytes.
@@ -3123,13 +4159,11 @@ pub unsafe extern "C" fn gdext_node_path_new_with_utf8_chars(
     p_contents: *const c_char,
 ) {
     if !r_dest.is_null() {
-        // SAFETY: Writing AbiNodePath into r_dest.
+        // SAFETY: Writing 8-byte `AbiNodePath` handle into `r_dest`.
         unsafe {
             core::ptr::write(
                 r_dest as *mut AbiNodePath,
-                AbiNodePath {
-                    path: cstr_or_empty(p_contents),
-                },
+                AbiNodePath::new(cstr_or_empty(p_contents)),
             )
         };
     }
@@ -3141,14 +4175,14 @@ pub unsafe extern "C" fn gdext_array_operator_index(
     p_self: GDExtensionTypePtr,
     p_index: GDExtensionInt,
 ) -> GDExtensionVariantPtr {
-    if p_self.is_null() || p_index < 0 {
+    let Ok(idx) = usize::try_from(p_index) else {
+        return core::ptr::null_mut();
+    };
+    if p_self.is_null() {
         return core::ptr::null_mut();
     }
-    // SAFETY: p_self points to mutable AbiArray.
-    match unsafe { &mut *(p_self as *mut AbiArray) }
-        .items
-        .get_mut(p_index as usize)
-    {
+    // SAFETY: `p_self` is non-null and points to a mutable initialized `AbiArray`.
+    match unsafe { (&mut *(p_self as *mut AbiArray)).as_mut_slice().get_mut(idx) } {
         Some(item) => (item as *mut AbiVariant) as GDExtensionVariantPtr,
         None => core::ptr::null_mut(),
     }
@@ -3160,8 +4194,17 @@ pub unsafe extern "C" fn gdext_array_operator_index_const(
     p_self: GDExtensionConstTypePtr,
     p_index: GDExtensionInt,
 ) -> GDExtensionVariantPtr {
-    // SAFETY: Forwarding immutable element pointer cleanly for C-ABI read.
-    unsafe { gdext_array_operator_index(p_self as GDExtensionTypePtr, p_index) }
+    let Ok(idx) = usize::try_from(p_index) else {
+        return core::ptr::null_mut();
+    };
+    if p_self.is_null() {
+        return core::ptr::null_mut();
+    }
+    // SAFETY: `p_self` is non-null and read through a shared `&AbiArray` reference.
+    match unsafe { (&*(p_self as *const AbiArray)).as_slice().get(idx) } {
+        Some(item) => (item as *const AbiVariant) as GDExtensionVariantPtr,
+        None => core::ptr::null_mut(),
+    }
 }
 
 /// # Safety
@@ -3180,14 +4223,18 @@ pub unsafe extern "C" fn gdext_packed_byte_array_operator_index(
     p_self: GDExtensionTypePtr,
     p_index: GDExtensionInt,
 ) -> *mut u8 {
-    if p_self.is_null() || p_index < 0 {
+    let Ok(idx) = usize::try_from(p_index) else {
+        return core::ptr::null_mut();
+    };
+    if p_self.is_null() {
         return core::ptr::null_mut();
     }
-    // SAFETY: p_self points to mutable AbiPackedByteArray.
-    match unsafe { &mut *(p_self as *mut AbiPackedByteArray) }
-        .data
-        .get_mut(p_index as usize)
-    {
+    // SAFETY: `p_self` is non-null and points to a mutable initialized `AbiPackedByteArray`.
+    match unsafe {
+        (&mut *(p_self as *mut AbiPackedByteArray))
+            .as_mut_slice()
+            .get_mut(idx)
+    } {
         Some(b) => b as *mut u8,
         None => core::ptr::null_mut(),
     }
@@ -3199,8 +4246,17 @@ pub unsafe extern "C" fn gdext_packed_byte_array_operator_index_const(
     p_self: GDExtensionConstTypePtr,
     p_index: GDExtensionInt,
 ) -> *const u8 {
-    // SAFETY: Forwarding immutable byte slice index.
-    unsafe { gdext_packed_byte_array_operator_index(p_self as GDExtensionTypePtr, p_index) }
+    let Ok(idx) = usize::try_from(p_index) else {
+        return core::ptr::null();
+    };
+    if p_self.is_null() {
+        return core::ptr::null();
+    }
+    // SAFETY: `p_self` is non-null and read through a shared `&AbiPackedByteArray` reference.
+    match unsafe { (&*(p_self as *const AbiPackedByteArray)).as_slice().get(idx) } {
+        Some(b) => b as *const u8,
+        None => core::ptr::null(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3211,8 +4267,8 @@ unsafe fn read_string_name(ptr: GDExtensionConstStringNamePtr) -> String {
     if ptr.is_null() {
         String::new()
     } else {
-        // SAFETY: Non-null caller-supplied AbiStringName pointer.
-        unsafe { (&*(ptr as *const AbiStringName)).name.clone() }
+        // SAFETY: Non-null caller-supplied 8-byte `AbiStringName` pointer.
+        unsafe { (&*(ptr as *const AbiStringName)).as_str().to_owned() }
     }
 }
 
@@ -3485,7 +4541,9 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class_property_indexed
             if info.hint_string.is_null() {
                 String::new()
             } else {
-                (&*(info.hint_string as *const AbiString)).text.clone()
+                (&*(info.hint_string as *const AbiString))
+                    .as_str()
+                    .to_owned()
             },
         )
     };
@@ -3547,12 +4605,12 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class_property_group(
             if p_group_name.is_null() {
                 String::new()
             } else {
-                (&*(p_group_name as *const AbiString)).text.clone()
+                (&*(p_group_name as *const AbiString)).as_str().to_owned()
             },
             if p_prefix.is_null() {
                 String::new()
             } else {
-                (&*(p_prefix as *const AbiString)).text.clone()
+                (&*(p_prefix as *const AbiString)).as_str().to_owned()
             },
         )
     };
@@ -3792,11 +4850,16 @@ pub unsafe extern "C" fn gdext_object_set_instance(
     if p_o.is_null() {
         return;
     }
-    // SAFETY: p_o points to valid AbiObject.
+    let new_class_name = if p_classname.is_null() {
+        None
+    } else {
+        // SAFETY: Read `p_classname` before creating `&mut AbiObject` to avoid any aliasing.
+        Some(unsafe { read_string_name(p_classname) })
+    };
+    // SAFETY: Shared read above has ended; `p_o` points to a valid `AbiObject`.
     let obj = unsafe { &mut *(p_o as *mut AbiObject) };
-    if !p_classname.is_null() {
-        // SAFETY: p_classname verified non-null.
-        obj.class_name = unsafe { read_string_name(p_classname) };
+    if let Some(name) = new_class_name {
+        obj.class_name = name;
     }
     obj.extension_instance = p_instance;
 }
@@ -4132,10 +5195,7 @@ pub unsafe extern "C" fn gdext_object_method_bind_call(
             "get_class" => AbiVariant::new(IrValue::String(obj.class_name.clone())),
             "get_instance_id" => AbiVariant::new(IrValue::I64(obj.instance_id as i64)),
             "is_class" => {
-                let target = match args_abi.first().map(|a| &a.val) {
-                    Some(IrValue::String(s)) => s.as_str(),
-                    _ => "",
-                };
+                let target = args_abi.first().and_then(AbiVariant::as_str).unwrap_or("");
                 AbiVariant::new(IrValue::Bool(target == obj.class_name))
             }
             _ => AbiVariant::new(IrValue::Nil),
@@ -4248,7 +5308,7 @@ pub unsafe extern "C" fn gdext_global_get_singleton(
 }
 
 /// # Safety
-/// `r_callable` and `p_callable_custom_info` must be valid.
+/// `r_callable` (16-byte `AbiCallable`) and `p_callable_custom_info` must be valid.
 pub unsafe extern "C" fn gdext_callable_custom_create2(
     r_callable: GDExtensionUninitializedTypePtr,
     p_callable_custom_info: *const GDExtensionCallableCustomInfo2,
@@ -4258,13 +5318,12 @@ pub unsafe extern "C" fn gdext_callable_custom_create2(
     }
     // SAFETY: Pointers checked non-null.
     let info = unsafe { *p_callable_custom_info };
-    let var = AbiVariant::from_ext(VariantExt::Callable {
+    let callable = AbiCallable {
         object_id: info.object_id,
-        method: String::new(),
-        userdata: info.callable_userdata as usize,
-    });
-    // SAFETY: Writing AbiVariant into r_callable.
-    unsafe { core::ptr::write(r_callable as *mut AbiVariant, var) };
+        userdata: info.callable_userdata,
+    };
+    // SAFETY: Writing 16-byte `AbiCallable` into `r_callable`.
+    unsafe { core::ptr::write(r_callable as *mut AbiCallable, callable) };
 }
 
 /// # Safety
@@ -4278,7 +5337,7 @@ pub unsafe extern "C" fn gdext_callable_custom_create(
 }
 
 /// # Safety
-/// Returns custom callable userdata stored inside variant callable slot.
+/// Returns custom callable userdata stored inside 16-byte `AbiCallable`.
 pub unsafe extern "C" fn gdext_callable_custom_get_userdata(
     p_callable: GDExtensionConstTypePtr,
     _p_token: *mut c_void,
@@ -4286,11 +5345,8 @@ pub unsafe extern "C" fn gdext_callable_custom_get_userdata(
     if p_callable.is_null() {
         core::ptr::null_mut()
     } else {
-        // SAFETY: p_callable points to initialized AbiVariant.
-        match unsafe { &(&*(p_callable as *const AbiVariant)).ext } {
-            VariantExt::Callable { userdata, .. } => *userdata as *mut c_void,
-            _ => core::ptr::null_mut(),
-        }
+        // SAFETY: `p_callable` is non-null and points to an initialized 16-byte `AbiCallable`.
+        unsafe { (&*(p_callable as *const AbiCallable)).userdata }
     }
 }
 
