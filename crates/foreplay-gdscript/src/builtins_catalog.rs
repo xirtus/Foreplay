@@ -3261,7 +3261,7 @@ pub fn eval_global_builtin(
         "exp" => Some(Ok(IrValue::F64(f(0).exp()))),
         "log" => Some(Ok(IrValue::F64(f(0).ln()))),
         "abs" | "absf" => Some(Ok(IrValue::F64(f(0).abs()))),
-        "absi" => Some(Ok(IrValue::I64(i(0).abs()))),
+        "absi" => Some(Ok(IrValue::I64(i(0).wrapping_abs()))),
         "sign" | "signf" => {
             let v = f(0);
             Some(Ok(IrValue::F64(if v > 0.0 {
@@ -3345,7 +3345,7 @@ pub fn eval_global_builtin(
         "snappedi" => {
             let (val, step) = (i(0), i(1));
             Some(Ok(IrValue::I64(if step != 0 {
-                ((val as f64 / step as f64).round() as i64) * step
+                ((val as f64 / step as f64).round() as i64).wrapping_mul(step)
             } else {
                 val
             })))
@@ -3361,9 +3361,9 @@ pub fn eval_global_builtin(
         }
         "wrapi" => {
             let (val, min, max) = (i(0), i(1), i(2));
-            let range = max - min;
+            let range = max.wrapping_sub(min);
             Some(Ok(IrValue::I64(if range != 0 {
-                min + (val - min).rem_euclid(range)
+                min.wrapping_add(val.wrapping_sub(min).wrapping_rem_euclid(range))
             } else {
                 min
             })))
@@ -3380,7 +3380,14 @@ pub fn eval_global_builtin(
         }
         "fmod" => Some(Ok(IrValue::F64(f(0) % f(1)))),
         "fposmod" => Some(Ok(IrValue::F64(f(0).rem_euclid(f(1))))),
-        "posmod" => Some(Ok(IrValue::I64(i(0).rem_euclid(i(1))))),
+        "posmod" => {
+            let b = i(1);
+            if b == 0 {
+                Some(Err("posmod: division by zero".to_string()))
+            } else {
+                Some(Ok(IrValue::I64(i(0).wrapping_rem_euclid(b))))
+            }
+        }
         "deg_to_rad" => Some(Ok(IrValue::F64(f(0).to_radians()))),
         "rad_to_deg" => Some(Ok(IrValue::F64(f(0).to_degrees()))),
         "linear_to_db" => Some(Ok(IrValue::F64(f(0).log10() * 20.0))),
@@ -3409,7 +3416,10 @@ pub fn eval_global_builtin(
             Some(Ok(IrValue::F64(((s >> 32) as f64) / (u32::MAX as f64))))
         }
         "randf_range" => Some(Ok(IrValue::F64(f(0) + (f(1) - f(0)) * 0.5))),
-        "randi_range" => Some(Ok(IrValue::I64((i(0) + i(1)) / 2))),
+        "randi_range" => {
+            let (a, b) = (i(0), i(1));
+            Some(Ok(IrValue::I64(((a as i128 + b as i128) / 2) as i64)))
+        }
         "typeof" => Some(Ok(IrValue::I64(typeof_code(
             args.first().unwrap_or(&IrValue::Nil),
         )))),
@@ -3478,6 +3488,145 @@ pub fn eval_global_builtin(
             }
         }
         _ => None,
+    }
+}
+
+/// Maximum element count accepted by `Array.resize()` to prevent untrusted
+/// scripts from triggering OOM aborts (e.g. `arr.resize(1 << 40)`).
+pub const MAX_ARRAY_RESIZE_LEN: usize = 1_048_576;
+
+#[inline]
+fn gd_variant_type_rank(val: &IrValue) -> u8 {
+    match val {
+        IrValue::Nil => 0,
+        IrValue::Bool(_) => 1,
+        IrValue::I64(_) | IrValue::F64(_) => 2,
+        IrValue::String(_) => 3,
+        IrValue::Vec2(_) => 4,
+        IrValue::Vec3(_) => 5,
+        IrValue::Quat(_) => 6,
+        IrValue::Color(_) => 7,
+        IrValue::NodePath(_) => 8,
+        IrValue::ResourcePath(_) => 9,
+        IrValue::Array(_) => 10,
+        IrValue::Map(_) => 11,
+    }
+}
+
+#[inline]
+fn f64_cmp_canon(a: f64, b: f64) -> std::cmp::Ordering {
+    let a = if a == 0.0 { 0.0 } else { a };
+    let b = if b == 0.0 { 0.0 } else { b };
+    a.total_cmp(&b)
+}
+
+#[inline]
+fn f32_cmp_canon(a: f32, b: f32) -> std::cmp::Ordering {
+    let a = if a == 0.0 { 0.0 } else { a };
+    let b = if b == 0.0 { 0.0 } else { b };
+    a.total_cmp(&b)
+}
+
+#[inline]
+fn cmp_f32_slice(a: &[f32], b: &[f32]) -> std::cmp::Ordering {
+    for (x, y) in a.iter().zip(b.iter()) {
+        let ord = f32_cmp_canon(*x, *y);
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+/// Exact total-order comparison between `i64` and `f64` consistent with
+/// `f64_cmp_canon` (`-NaN < -Inf < finite < +Inf < +NaN`, `-0.0 == 0 == +0.0`),
+/// avoiding `i64 as f64` precision loss above `2^53` that would break transitivity.
+#[inline]
+fn cmp_i64_f64(i: i64, f: f64) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if f.is_nan() {
+        return if f.is_sign_negative() {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+    }
+    if f.is_infinite() {
+        return if f.is_sign_negative() {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+    }
+    const MIN_I64_F64: f64 = i64::MIN as f64;
+    const TWO_POW_63_F64: f64 = -(i64::MIN as f64);
+    if f < MIN_I64_F64 {
+        return Ordering::Greater;
+    }
+    if f >= TWO_POW_63_F64 {
+        return Ordering::Less;
+    }
+    let f_trunc = f.trunc();
+    let fi = f_trunc as i64;
+    match i.cmp(&fi) {
+        Ordering::Equal => {
+            let frac = f - f_trunc;
+            if frac > 0.0 {
+                Ordering::Less
+            } else if frac < 0.0 {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        }
+        ord => ord,
+    }
+}
+
+/// Deterministic strict-weak total ordering over `IrValue` matching Godot's
+/// `Variant` sort order: exact numeric order (with `f64::total_cmp` for
+/// `NaN`/`Inf`), lexicographic `String`, and deterministic type rank across
+/// heterogeneous variants. Safe for `slice::sort_by` on arbitrary inputs.
+pub fn gd_variant_total_cmp(a: &IrValue, b: &IrValue) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let rank_a = gd_variant_type_rank(a);
+    let rank_b = gd_variant_type_rank(b);
+    if rank_a != rank_b {
+        return rank_a.cmp(&rank_b);
+    }
+    match (a, b) {
+        (IrValue::Nil, IrValue::Nil) => Ordering::Equal,
+        (IrValue::Bool(x), IrValue::Bool(y)) => x.cmp(y),
+        (IrValue::I64(x), IrValue::I64(y)) => x.cmp(y),
+        (IrValue::F64(x), IrValue::F64(y)) => f64_cmp_canon(*x, *y),
+        (IrValue::I64(x), IrValue::F64(y)) => cmp_i64_f64(*x, *y),
+        (IrValue::F64(x), IrValue::I64(y)) => cmp_i64_f64(*y, *x).reverse(),
+        (IrValue::String(x), IrValue::String(y)) => x.cmp(y),
+        (IrValue::Vec2(x), IrValue::Vec2(y)) => cmp_f32_slice(x, y),
+        (IrValue::Vec3(x), IrValue::Vec3(y)) => cmp_f32_slice(x, y),
+        (IrValue::Quat(x), IrValue::Quat(y)) => cmp_f32_slice(x, y),
+        (IrValue::Color(x), IrValue::Color(y)) => cmp_f32_slice(x, y),
+        (IrValue::NodePath(x), IrValue::NodePath(y)) => x.cmp(y),
+        (IrValue::ResourcePath(x), IrValue::ResourcePath(y)) => x.cmp(y),
+        (IrValue::Array(x), IrValue::Array(y)) => {
+            for (el_a, el_b) in x.iter().zip(y.iter()) {
+                let ord = gd_variant_total_cmp(el_a, el_b);
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            x.len().cmp(&y.len())
+        }
+        (IrValue::Map(x), IrValue::Map(y)) => {
+            for ((ka, va), (kb, vb)) in x.iter().zip(y.iter()) {
+                let ord = ka.cmp(kb).then_with(|| gd_variant_total_cmp(va, vb));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            x.len().cmp(&y.len())
+        }
+        _ => unreachable!("matching gd_variant_type_rank covers every IrValue variant pair"),
     }
 }
 
@@ -3559,11 +3708,7 @@ pub fn eval_method(
                 return Some(Ok(IrValue::Nil));
             }
             "sort" => {
-                arr.sort_by(|a, b| {
-                    val_to_f64(a)
-                        .partial_cmp(&val_to_f64(b))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
+                arr.sort_by(gd_variant_total_cmp);
                 return Some(Ok(IrValue::Nil));
             }
             "fill" => {
@@ -3574,7 +3719,23 @@ pub fn eval_method(
                 return Some(Ok(IrValue::Nil));
             }
             "resize" => {
-                let new_size = to_i64_arg(args, 0).max(0) as usize;
+                if let Some(IrValue::F64(f)) = args.first()
+                    && !f.is_finite()
+                {
+                    return Some(Err(format!("Array.resize() size {f} must be finite")));
+                }
+                let raw_size = to_i64_arg(args, 0);
+                if raw_size < 0 {
+                    return Some(Err(format!(
+                        "Array.resize() size {raw_size} must be non-negative"
+                    )));
+                }
+                let new_size = raw_size as usize;
+                if new_size > MAX_ARRAY_RESIZE_LEN {
+                    return Some(Err(format!(
+                        "Array.resize() size {new_size} exceeds maximum allowed length {MAX_ARRAY_RESIZE_LEN}"
+                    )));
+                }
                 arr.resize(new_size, IrValue::Nil);
                 return Some(Ok(IrValue::I64(0)));
             }
@@ -3875,12 +4036,9 @@ pub fn eval_method_ref(
                 let Some(mut best) = arr.first() else {
                     return Some(Ok(IrValue::Nil));
                 };
-                let mut best_f = val_to_f64(best);
                 for it in &arr[1..] {
-                    let f = val_to_f64(it);
-                    if f < best_f {
+                    if gd_variant_total_cmp(it, best) == std::cmp::Ordering::Less {
                         best = it;
-                        best_f = f;
                     }
                 }
                 Some(Ok(best.clone()))
@@ -3889,12 +4047,9 @@ pub fn eval_method_ref(
                 let Some(mut best) = arr.first() else {
                     return Some(Ok(IrValue::Nil));
                 };
-                let mut best_f = val_to_f64(best);
                 for it in &arr[1..] {
-                    let f = val_to_f64(it);
-                    if f > best_f {
+                    if gd_variant_total_cmp(it, best) == std::cmp::Ordering::Greater {
                         best = it;
-                        best_f = f;
                     }
                 }
                 Some(Ok(best.clone()))
@@ -4387,4 +4542,302 @@ fn eval_vec_method<const N: usize>(
 fn b_angle_diff(from: f64, to: f64) -> f64 {
     let diff = (to - from).rem_euclid(std::f64::consts::TAU);
     (2.0 * diff).rem_euclid(std::f64::consts::TAU) - diff
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn gd_variant_total_cmp_satisfies_strict_weak_order_axioms() {
+        let neg_nan = f64::from_bits(0xFFF8_0000_0000_0001);
+        let pos_nan = f64::NAN;
+        let two_pow_53 = 1_i64 << 53;
+        let samples = vec![
+            IrValue::Nil,
+            IrValue::Bool(false),
+            IrValue::Bool(true),
+            IrValue::F64(neg_nan),
+            IrValue::F64(f64::NEG_INFINITY),
+            IrValue::F64((i64::MIN as f64) - 4096.0),
+            IrValue::I64(i64::MIN),
+            IrValue::F64(i64::MIN as f64),
+            IrValue::F64(-1.5),
+            IrValue::I64(-1),
+            IrValue::F64(-0.5),
+            IrValue::F64(-0.0),
+            IrValue::I64(0),
+            IrValue::F64(0.0),
+            IrValue::F64(f64::MIN_POSITIVE),
+            IrValue::F64(0.5),
+            IrValue::I64(1),
+            IrValue::I64(two_pow_53),
+            IrValue::F64(two_pow_53 as f64),
+            IrValue::I64(two_pow_53 + 1),
+            IrValue::I64(i64::MAX),
+            IrValue::F64(-(i64::MIN as f64)),
+            IrValue::F64(f64::INFINITY),
+            IrValue::F64(pos_nan),
+            IrValue::String("".into()),
+            IrValue::String("apple".into()),
+            IrValue::String("banana".into()),
+            IrValue::Vec2([0.0, f32::NAN]),
+            IrValue::Vec2([1.0, -0.0]),
+            IrValue::Vec3([0.0, 1.0, 2.0]),
+            IrValue::Quat([0.0, 0.0, 0.0, 1.0]),
+            IrValue::Color([1.0, 0.0, 0.0, 1.0]),
+            IrValue::NodePath("A/B".into()),
+            IrValue::ResourcePath("res://a.tres".into()),
+            IrValue::Array(vec![IrValue::I64(1)]),
+            IrValue::Array(vec![IrValue::I64(1), IrValue::String("a".into())]),
+            IrValue::Map(BTreeMap::from([("a".into(), IrValue::I64(1))])),
+            IrValue::Map(BTreeMap::from([("b".into(), IrValue::I64(0))])),
+        ];
+
+        for a in &samples {
+            assert_eq!(gd_variant_total_cmp(a, a), Ordering::Equal);
+            for b in &samples {
+                let ab = gd_variant_total_cmp(a, b);
+                let ba = gd_variant_total_cmp(b, a);
+                assert_eq!(ab, ba.reverse(), "antisymmetry failed for {a:?} vs {b:?}");
+                for c in &samples {
+                    let bc = gd_variant_total_cmp(b, c);
+                    let ac = gd_variant_total_cmp(a, c);
+                    if ab != Ordering::Greater && bc != Ordering::Greater {
+                        assert_ne!(
+                            ac,
+                            Ordering::Greater,
+                            "transitivity failed for {a:?} <= {b:?} <= {c:?}"
+                        );
+                    }
+                    if ab == Ordering::Equal && bc == Ordering::Equal {
+                        assert_eq!(
+                            ac,
+                            Ordering::Equal,
+                            "equivalence transitivity failed for {a:?}, {b:?}, {c:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn array_sort_min_max_handles_nan_strings_and_mixed_types() {
+        // Large array with scattered NaNs forces Rust driftsort through partitioning
+        // where partial_cmp().unwrap_or(Equal) previously panicked.
+        let mut nan_arr = Vec::with_capacity(128);
+        for i in 0..128_i64 {
+            if i % 7 == 0 {
+                nan_arr.push(IrValue::F64(f64::NAN));
+            } else if i % 11 == 0 {
+                nan_arr.push(IrValue::F64(f64::from_bits(0xFFF8_0000_0000_0000)));
+            } else {
+                nan_arr.push(IrValue::F64(((i * 37) % 19 - 9) as f64));
+            }
+        }
+        let mut nan_val = IrValue::Array(nan_arr);
+        assert_eq!(
+            eval_method(&mut nan_val, "sort", &[]),
+            Some(Ok(IrValue::Nil))
+        );
+        let IrValue::Array(sorted_nans) = &nan_val else {
+            unreachable!()
+        };
+        for pair in sorted_nans.windows(2) {
+            assert_ne!(
+                gd_variant_total_cmp(&pair[0], &pair[1]),
+                Ordering::Greater,
+                "unsorted pair: {:?}",
+                pair
+            );
+        }
+        let min_val = eval_method_ref(&nan_val, "min", &[]).unwrap().unwrap();
+        let max_val = eval_method_ref(&nan_val, "max", &[]).unwrap().unwrap();
+        assert_eq!(gd_variant_total_cmp(&min_val, &sorted_nans[0]), Ordering::Equal);
+        assert_eq!(
+            gd_variant_total_cmp(&max_val, sorted_nans.last().unwrap()),
+            Ordering::Equal
+        );
+        assert!(matches!(min_val, IrValue::F64(v) if v.is_nan() && v.is_sign_negative()));
+        assert!(matches!(max_val, IrValue::F64(v) if v.is_nan() && !v.is_sign_negative()));
+
+        // String sorting & min/max parity with Godot
+        let mut str_arr = IrValue::Array(vec![
+            IrValue::String("cherry".into()),
+            IrValue::String("apple".into()),
+            IrValue::String("banana".into()),
+        ]);
+        assert_eq!(
+            eval_method_ref(&str_arr, "min", &[]),
+            Some(Ok(IrValue::String("apple".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&str_arr, "max", &[]),
+            Some(Ok(IrValue::String("cherry".into())))
+        );
+        assert_eq!(
+            eval_method(&mut str_arr, "sort", &[]),
+            Some(Ok(IrValue::Nil))
+        );
+        assert_eq!(
+            str_arr,
+            IrValue::Array(vec![
+                IrValue::String("apple".into()),
+                IrValue::String("banana".into()),
+                IrValue::String("cherry".into()),
+            ])
+        );
+
+        // Mixed-type deterministic rank + numeric parity
+        let mut mixed = IrValue::Array(vec![
+            IrValue::String("z".into()),
+            IrValue::F64(1.5),
+            IrValue::Nil,
+            IrValue::I64(2),
+            IrValue::Bool(true),
+            IrValue::String("a".into()),
+            IrValue::I64(-3),
+            IrValue::Bool(false),
+        ]);
+        assert_eq!(eval_method(&mut mixed, "sort", &[]), Some(Ok(IrValue::Nil)));
+        assert_eq!(
+            mixed,
+            IrValue::Array(vec![
+                IrValue::Nil,
+                IrValue::Bool(false),
+                IrValue::Bool(true),
+                IrValue::I64(-3),
+                IrValue::F64(1.5),
+                IrValue::I64(2),
+                IrValue::String("a".into()),
+                IrValue::String("z".into()),
+            ])
+        );
+        assert_eq!(eval_method_ref(&mixed, "min", &[]), Some(Ok(IrValue::Nil)));
+        assert_eq!(
+            eval_method_ref(&mixed, "max", &[]),
+            Some(Ok(IrValue::String("z".into())))
+        );
+    }
+
+    #[test]
+    fn array_resize_enforces_bounds_and_preserves_state_on_error() {
+        let mut arr = IrValue::Array(vec![IrValue::I64(10), IrValue::I64(20)]);
+
+        // Huge, overflow, negative, and non-finite sizes must return Err without mutating.
+        for bad in [
+            IrValue::I64(1_i64 << 40),
+            IrValue::I64((MAX_ARRAY_RESIZE_LEN as i64) + 1),
+            IrValue::I64(i64::MAX),
+            IrValue::I64(-1),
+            IrValue::I64(i64::MIN),
+            IrValue::F64(f64::NAN),
+            IrValue::F64(f64::INFINITY),
+            IrValue::F64(f64::NEG_INFINITY),
+        ] {
+            let res = eval_method(&mut arr, "resize", &[bad.clone()]);
+            assert!(
+                matches!(res, Some(Err(_))),
+                "expected resize({bad:?}) to error, got {res:?}"
+            );
+            assert_eq!(
+                arr,
+                IrValue::Array(vec![IrValue::I64(10), IrValue::I64(20)])
+            );
+        }
+
+        // Valid grow & shrink still work normally.
+        assert_eq!(
+            eval_method(&mut arr, "resize", &[IrValue::I64(4)]),
+            Some(Ok(IrValue::I64(0)))
+        );
+        assert_eq!(
+            arr,
+            IrValue::Array(vec![
+                IrValue::I64(10),
+                IrValue::I64(20),
+                IrValue::Nil,
+                IrValue::Nil,
+            ])
+        );
+        assert_eq!(
+            eval_method(&mut arr, "resize", &[IrValue::I64(0)]),
+            Some(Ok(IrValue::I64(0)))
+        );
+        assert_eq!(arr, IrValue::Array(Vec::new()));
+    }
+
+    #[test]
+    fn global_integer_builtins_handle_extreme_inputs_without_panic() {
+        let mut logs = Vec::new();
+        assert_eq!(
+            eval_global_builtin("absi", &[IrValue::I64(i64::MIN)], &mut logs),
+            Some(Ok(IrValue::I64(i64::MIN)))
+        );
+        assert!(matches!(
+            eval_global_builtin("posmod", &[IrValue::I64(5), IrValue::I64(0)], &mut logs),
+            Some(Err(_))
+        ));
+        assert_eq!(
+            eval_global_builtin(
+                "posmod",
+                &[IrValue::I64(i64::MIN), IrValue::I64(-1)],
+                &mut logs
+            ),
+            Some(Ok(IrValue::I64(0)))
+        );
+        assert!(matches!(
+            eval_global_builtin(
+                "wrapi",
+                &[IrValue::I64(i64::MIN), IrValue::I64(i64::MIN), IrValue::I64(i64::MAX)],
+                &mut logs
+            ),
+            Some(Ok(IrValue::I64(_)))
+        ));
+        assert_eq!(
+            eval_global_builtin(
+                "randi_range",
+                &[
+                    IrValue::I64(-5_000_000_000_000_000_000),
+                    IrValue::I64(5_000_000_000_000_000_000),
+                ],
+                &mut logs
+            ),
+            Some(Ok(IrValue::I64(0)))
+        );
+        assert_eq!(
+            eval_global_builtin(
+                "randi_range",
+                &[IrValue::I64(-2), IrValue::I64(i64::MAX)],
+                &mut logs
+            ),
+            Some(Ok(IrValue::I64(4_611_686_018_427_387_902)))
+        );
+        assert_eq!(
+            eval_global_builtin(
+                "randi_range",
+                &[IrValue::I64(i64::MIN), IrValue::I64(i64::MAX)],
+                &mut logs
+            ),
+            Some(Ok(IrValue::I64(0)))
+        );
+        assert_eq!(
+            eval_global_builtin(
+                "randi_range",
+                &[IrValue::I64(i64::MAX), IrValue::I64(i64::MAX)],
+                &mut logs
+            ),
+            Some(Ok(IrValue::I64(i64::MAX)))
+        );
+        assert_eq!(
+            eval_global_builtin(
+                "randi_range",
+                &[IrValue::I64(i64::MIN), IrValue::I64(i64::MIN)],
+                &mut logs
+            ),
+            Some(Ok(IrValue::I64(i64::MIN)))
+        );
+    }
 }
