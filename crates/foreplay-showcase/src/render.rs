@@ -372,10 +372,10 @@ struct GpuSet {
     /// Neighbours stand together: see [`GpuSet::hoods`]. Empty for static sets (`static_raw` holds them).
     instances: Vec<Instance>,
     /// Compact 20-byte per-instance cull key (`pos`, `rad`, precomputed `jitter`), aligned with `hoods`.
-    cull: Vec<CullKey>,
+    cull: Arc<[CullKey]>,
     /// Precomputed `InstanceRaw::from(inst)` for static sets (`swim.is_empty() && float.is_none()`).
-    static_raw: Vec<InstanceRaw>,
-    hoods: Vec<crate::cull::Hood>,
+    static_raw: Arc<[InstanceRaw]>,
+    hoods: Arc<[crate::cull::Hood]>,
     radius: f32,
     max_dist: f32,
     casts_shadow: bool,
@@ -391,46 +391,40 @@ struct GpuSet {
     swim: Vec<crate::mesh::Swim>,
 }
 
-impl GpuSet {
-    /// Puts neighbours together in the lists and precomputes static cull tables.
-    fn gather(mut self) -> Self {
-        let things: Vec<(Vec3, f32)> = self
-            .instances
+/// Spatial ordering and culling arrays computed once per [`InstancedSet`] and shared across all LODs.
+struct SharedSetData {
+    order: Vec<usize>,
+    hoods: Arc<[crate::cull::Hood]>,
+    cull: Arc<[CullKey]>,
+    static_raw: Arc<[InstanceRaw]>,
+}
+
+impl SharedSetData {
+    fn build(instances: &[Instance], radius: f32, is_static: bool, has_foliage: bool) -> Self {
+        let things: Vec<(Vec3, f32)> = instances
             .iter()
-            .enumerate()
-            .map(|(i, inst)| {
-                let own = self.foliage.as_ref().map_or(0.0, |(f, _)| f[i].bounding_radius());
-                (inst.pos, (self.radius * inst.scale.max_element()).max(own))
+            .map(|inst| {
+                let r = radius * inst.scale.max_element();
+                let r = if has_foliage { r.max(0.0) } else { r };
+                (inst.pos, r)
             })
             .collect();
         let (order, hoods) = crate::cull::hoods(&things);
-        self.hoods = hoods;
-        self.instances = crate::cull::put(&self.instances, &order);
-        if let Some((f, _)) = &mut self.foliage {
-            *f = crate::cull::put(f, &order);
-        }
-        if !self.swim.is_empty() {
-            self.swim = crate::cull::put(&self.swim, &order);
-        }
-        self.cull = self
-            .instances
+        drop(things);
+        let cull: Arc<[CullKey]> = order
             .iter()
-            .map(|inst| {
+            .map(|&i| {
+                let inst = &instances[i];
                 let j = instance_jitter(inst.phase);
-                CullKey {
-                    pos: inst.pos,
-                    rad: self.radius * inst.scale.max_element(),
-                    jitter_sq: j * j,
-                }
+                CullKey { pos: inst.pos, rad: radius * inst.scale.max_element(), jitter_sq: j * j }
             })
             .collect();
-        if self.swim.is_empty() && self.float.is_none() {
-            self.static_raw = self.instances.iter().map(InstanceRaw::from).collect();
-            self.instances = Vec::new();
+        let static_raw: Arc<[InstanceRaw]> = if is_static {
+            order.iter().map(|&i| InstanceRaw::from(&instances[i])).collect()
         } else {
-            self.static_raw = Vec::new();
-        }
-        self
+            Arc::from([])
+        };
+        Self { order, hoods: Arc::from(hoods), cull, static_raw }
     }
 }
 
@@ -1312,89 +1306,257 @@ fn ilayout() -> wgpu::VertexBufferLayout<'static> {
 }
 const TERRAIN_ATTRS: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
 
-/// Generate mips for the RGBA8 foliage atlas (box filter, alpha-preserving coverage boost).
-fn atlas_mips(img: &image::RgbaImage) -> Vec<image::RgbaImage> {
-    // vegetation atlas: 4 columns of square cells
-    let cell0 = img.width() / 4;
-    let (cols, rows) = (4u32, img.height() / cell0);
-    let cell_cov = |im: &image::RgbaImage, cx: u32, cy: u32, scale: f32| {
-        let c = im.width() / cols;
-        let mut n = 0u32;
-        for y in cy * c..(cy + 1) * c {
-            for x in cx * c..(cx + 1) * c {
-                if im.get_pixel(x, y)[3] as f32 * scale >= 128.0 {
-                    n += 1;
-                }
-            }
-        }
-        n as f32 / (c * c) as f32
-    };
-    let coverage0: Vec<f32> = (0..cols * rows).map(|k| cell_cov(img, k % cols, k / cols, 1.0)).collect();
-    let mut out = vec![img.clone()];
-    let mut cur = img.clone();
-    // stop while a cell is still 16 px, so cells never bleed into each other
-    while cur.width() > 64 {
-        let w = cur.width() / 2;
-        let h = cur.height() / 2;
-        let mut next = image::RgbaImage::new(w, h);
-        for y in 0..h {
-            for x in 0..w {
-                let mut acc = [0f32; 4];
-                let mut wsum = 0.0;
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let p = cur.get_pixel(x * 2 + dx, y * 2 + dy);
-                    let a = p[3] as f32 / 255.0;
-                    let wgt = a.max(0.02);
-                    for k in 0..3 {
-                        acc[k] += (p[k] as f32 / 255.0).powf(2.2) * wgt;
-                    }
-                    acc[3] += a;
-                    wsum += wgt;
-                }
-                let a = acc[3] / 4.0;
-                next.put_pixel(
-                    x,
-                    y,
-                    image::Rgba([
-                        ((acc[0] / wsum).powf(1.0 / 2.2) * 255.0) as u8,
-                        ((acc[1] / wsum).powf(1.0 / 2.2) * 255.0) as u8,
-                        ((acc[2] / wsum).powf(1.0 / 2.2) * 255.0) as u8,
-                        (a * 255.0) as u8,
-                    ]),
-                );
-            }
-        }
-        // per cell: rescale alpha so the coverage at the 0.5 test matches the
-        // top level (thin blades and needles keep their density at distance)
-        let c = w / cols;
-        for k in 0..cols * rows {
-            let (cx, cy) = (k % cols, k / cols);
-            let target = coverage0[k as usize];
-            if target <= 0.0 {
-                continue;
-            }
-            let mut scale = 1.0f32;
-            for _ in 0..14 {
-                let cov = cell_cov(&next, cx, cy, scale);
-                if cov < target * 0.97 {
-                    scale *= 1.08;
-                } else if cov > target * 1.04 {
-                    scale /= 1.04;
-                } else {
-                    break;
-                }
-            }
-            for y in cy * c..(cy + 1) * c {
-                for x in cx * c..(cx + 1) * c {
-                    let p = next.get_pixel_mut(x, y);
-                    p[3] = ((p[3] as f32) * scale).min(255.0) as u8;
-                }
-            }
-        }
-        out.push(next.clone());
-        cur = next;
+/// Shared 8-bit sRGB / linear transfer tables with exact interval encoding.
+/// Each bin `b` covers `[b / 4096, (b + 1) / 4096)` (exact power-of-two scaling).
+/// Whenever both endpoints round to the same `u8`, monotonicity guarantees exactness.
+struct LinearSrgbTables {
+    decode_srgb: [f32; 256],
+    decode_unorm: [f32; 256],
+    wgt_lut: [f32; 256],
+    encode_trunc: [[u8; 2]; 4096],
+    encode_round: [[u8; 2]; 4096],
+}
+
+impl LinearSrgbTables {
+    fn get() -> &'static Self {
+        static TABLES: std::sync::OnceLock<LinearSrgbTables> = std::sync::OnceLock::new();
+        TABLES.get_or_init(|| {
+            let decode_unorm: [f32; 256] = std::array::from_fn(|v| v as f32 / 255.0);
+            let decode_srgb: [f32; 256] = std::array::from_fn(|v| decode_unorm[v].powf(2.2));
+            let wgt_lut: [f32; 256] = std::array::from_fn(|v| decode_unorm[v].max(0.02));
+            let enc = |x: f32, round_half: bool| {
+                let s = x.powf(1.0 / 2.2) * 255.0;
+                if round_half { (s + 0.5).clamp(0.0, 255.0) as u8 } else { s as u8 }
+            };
+            let encode_trunc: [[u8; 2]; 4096] = std::array::from_fn(|b| [enc(b as f32 / 4096.0, false), enc((b + 1) as f32 / 4096.0, false)]);
+            let encode_round: [[u8; 2]; 4096] = std::array::from_fn(|b| [enc(b as f32 / 4096.0, true), enc((b + 1) as f32 / 4096.0, true)]);
+            Self { decode_srgb, decode_unorm, wgt_lut, encode_trunc, encode_round }
+        })
     }
-    out
+
+    #[inline]
+    fn encode_trunc(&self, v: f32) -> u8 {
+        if (0.0..1.0).contains(&v) {
+            let [lo, hi] = self.encode_trunc[(v * 4096.0) as usize];
+            if lo == hi {
+                return lo;
+            }
+        }
+        (v.powf(1.0 / 2.2) * 255.0) as u8
+    }
+
+    #[inline]
+    fn encode_round(&self, v: f32) -> u8 {
+        if (0.0..1.0).contains(&v) {
+            let [lo, hi] = self.encode_round[(v * 4096.0) as usize];
+            if lo == hi {
+                return lo;
+            }
+        }
+        (v.powf(1.0 / 2.2) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+    }
+}
+
+#[inline]
+fn hist_coverage(hist: &[u32; 256], scale: f32, area: f32) -> f32 {
+    let mut n = 0u32;
+    for (a, &count) in hist.iter().enumerate() {
+        if count != 0 && a as f32 * scale >= 128.0 {
+            n += count;
+        }
+    }
+    n as f32 / area
+}
+
+/// Generate a single flat `MipMajor` RGBA8 foliage-atlas mip chain in place on top of `img`.
+/// Reuses mip 0's buffer without cloning, averages RGB in linear light via LUT, and matches
+/// per-cell alpha coverage via a single-pass 256-bin histogram per cell.
+fn atlas_mips_flat(img: image::RgbaImage) -> (Vec<u8>, u32) {
+    let (w0, h0) = img.dimensions();
+    if w0 == 0 || h0 == 0 {
+        return (img.into_raw(), 1);
+    }
+    let cell0 = w0 / 4;
+    if cell0 == 0 {
+        return (img.into_raw(), 1);
+    }
+    let (cols, rows) = (4usize, (h0 / cell0) as usize);
+    let mut levels = Vec::with_capacity(8);
+    let mut total_bytes = 0usize;
+    let (mut cw, mut ch) = (w0 as usize, h0 as usize);
+    loop {
+        levels.push((total_bytes, cw, ch));
+        total_bytes += cw * ch * 4;
+        if cw <= 64 {
+            break;
+        }
+        cw /= 2;
+        ch /= 2;
+    }
+    let mut bytes = img.into_raw();
+    let base_len = bytes.len();
+    if total_bytes > base_len {
+        bytes.reserve_exact(total_bytes - base_len);
+        bytes.resize(total_bytes, 0);
+    }
+    let c0 = cell0 as usize;
+    let area0 = (c0 * c0) as f32;
+    let mut coverage0 = vec![0.0f32; cols * rows];
+    {
+        let base = &bytes[..base_len];
+        for cy in 0..rows {
+            for y in cy * c0..(cy + 1) * c0 {
+                let row = &base[y * w0 as usize * 4..(y + 1) * w0 as usize * 4];
+                for cx in 0..cols {
+                    let span = &row[cx * c0 * 4..(cx + 1) * c0 * 4];
+                    let mut n = 0u32;
+                    for px in span.chunks_exact(4) {
+                        if px[3] >= 128 {
+                            n += 1;
+                        }
+                    }
+                    coverage0[cy * cols + cx] += n as f32;
+                }
+            }
+        }
+        for cov in &mut coverage0 {
+            *cov /= area0;
+        }
+    }
+    let tab = LinearSrgbTables::get();
+    for lvl in 1..levels.len() {
+        let (prev_off, pw, ph) = levels[lvl - 1];
+        let (cur_off, nw, nh) = levels[lvl];
+        let (left, right) = bytes.split_at_mut(cur_off);
+        let prev = &left[prev_off..prev_off + pw * ph * 4];
+        let next = &mut right[..nw * nh * 4];
+        let c = nw / cols;
+        let area = (c * c) as f32;
+        let pw4 = pw * 4;
+        let nw4 = nw * 4;
+        let downsample_row = |y: usize, dst_row: &mut [u8], hists: Option<&mut [[u32; 256]; 4]>| {
+            let r0 = &prev[(y * 2) * pw4..(y * 2 + 1) * pw4];
+            let r1 = &prev[(y * 2 + 1) * pw4..(y * 2 + 2) * pw4];
+            if let Some(hists) = hists {
+                for cx in 0..cols {
+                    let x_start = cx * c;
+                    let hist = &mut hists[cx];
+                    for lx in 0..c {
+                        let x = x_start + lx;
+                        let sx = x * 8;
+                        let p00 = &r0[sx..sx + 4];
+                        let p10 = &r0[sx + 4..sx + 8];
+                        let p01 = &r1[sx..sx + 4];
+                        let p11 = &r1[sx + 4..sx + 8];
+                        let w00 = tab.wgt_lut[p00[3] as usize];
+                        let w10 = tab.wgt_lut[p10[3] as usize];
+                        let w01 = tab.wgt_lut[p01[3] as usize];
+                        let w11 = tab.wgt_lut[p11[3] as usize];
+                        let acc0 = tab.decode_srgb[p00[0] as usize] * w00
+                            + tab.decode_srgb[p10[0] as usize] * w10
+                            + tab.decode_srgb[p01[0] as usize] * w01
+                            + tab.decode_srgb[p11[0] as usize] * w11;
+                        let acc1 = tab.decode_srgb[p00[1] as usize] * w00
+                            + tab.decode_srgb[p10[1] as usize] * w10
+                            + tab.decode_srgb[p01[1] as usize] * w01
+                            + tab.decode_srgb[p11[1] as usize] * w11;
+                        let acc2 = tab.decode_srgb[p00[2] as usize] * w00
+                            + tab.decode_srgb[p10[2] as usize] * w10
+                            + tab.decode_srgb[p01[2] as usize] * w01
+                            + tab.decode_srgb[p11[2] as usize] * w11;
+                        let acc3 = tab.decode_unorm[p00[3] as usize]
+                            + tab.decode_unorm[p10[3] as usize]
+                            + tab.decode_unorm[p01[3] as usize]
+                            + tab.decode_unorm[p11[3] as usize];
+                        let wsum = w00 + w10 + w01 + w11;
+                        let a_out = ((acc3 / 4.0) * 255.0) as u8;
+                        let dst = &mut dst_row[x * 4..x * 4 + 4];
+                        dst[0] = tab.encode_trunc(acc0 / wsum);
+                        dst[1] = tab.encode_trunc(acc1 / wsum);
+                        dst[2] = tab.encode_trunc(acc2 / wsum);
+                        dst[3] = a_out;
+                        hist[a_out as usize] += 1;
+                    }
+                }
+            }
+            let covered = if c > 0 { cols * c } else { 0 };
+            for x in covered..nw {
+                let sx = x * 8;
+                let p00 = &r0[sx..sx + 4];
+                let p10 = &r0[sx + 4..sx + 8];
+                let p01 = &r1[sx..sx + 4];
+                let p11 = &r1[sx + 4..sx + 8];
+                let w00 = tab.wgt_lut[p00[3] as usize];
+                let w10 = tab.wgt_lut[p10[3] as usize];
+                let w01 = tab.wgt_lut[p01[3] as usize];
+                let w11 = tab.wgt_lut[p11[3] as usize];
+                let acc0 = tab.decode_srgb[p00[0] as usize] * w00
+                    + tab.decode_srgb[p10[0] as usize] * w10
+                    + tab.decode_srgb[p01[0] as usize] * w01
+                    + tab.decode_srgb[p11[0] as usize] * w11;
+                let acc1 = tab.decode_srgb[p00[1] as usize] * w00
+                    + tab.decode_srgb[p10[1] as usize] * w10
+                    + tab.decode_srgb[p01[1] as usize] * w01
+                    + tab.decode_srgb[p11[1] as usize] * w11;
+                let acc2 = tab.decode_srgb[p00[2] as usize] * w00
+                    + tab.decode_srgb[p10[2] as usize] * w10
+                    + tab.decode_srgb[p01[2] as usize] * w01
+                    + tab.decode_srgb[p11[2] as usize] * w11;
+                let acc3 = tab.decode_unorm[p00[3] as usize]
+                    + tab.decode_unorm[p10[3] as usize]
+                    + tab.decode_unorm[p01[3] as usize]
+                    + tab.decode_unorm[p11[3] as usize];
+                let wsum = w00 + w10 + w01 + w11;
+                let dst = &mut dst_row[x * 4..x * 4 + 4];
+                dst[0] = tab.encode_trunc(acc0 / wsum);
+                dst[1] = tab.encode_trunc(acc1 / wsum);
+                dst[2] = tab.encode_trunc(acc2 / wsum);
+                dst[3] = ((acc3 / 4.0) * 255.0) as u8;
+            }
+        };
+        for cy in 0..rows {
+            let mut hists = [[0u32; 256]; 4];
+            let band_start = cy * c * nw4;
+            let band = &mut next[band_start..band_start + c * nw4];
+            for ly in 0..c {
+                let y = cy * c + ly;
+                downsample_row(y, &mut band[ly * nw4..(ly + 1) * nw4], Some(&mut hists));
+            }
+            for cx in 0..cols {
+                let target = coverage0[cy * cols + cx];
+                if target <= 0.0 {
+                    continue;
+                }
+                let mut scale = 1.0f32;
+                for _ in 0..14 {
+                    let cov = hist_coverage(&hists[cx], scale, area);
+                    if cov < target * 0.97 {
+                        scale *= 1.08;
+                    } else if cov > target * 1.04 {
+                        scale /= 1.04;
+                    } else {
+                        break;
+                    }
+                }
+                if scale == 1.0 {
+                    continue;
+                }
+                let alpha_lut: [u8; 256] = std::array::from_fn(|a| ((a as f32) * scale).min(255.0) as u8);
+                let x_off = cx * c * 4;
+                let x_len = c * 4;
+                for ly in 0..c {
+                    let span = &mut band[ly * nw4 + x_off..ly * nw4 + x_off + x_len];
+                    for px in span.chunks_exact_mut(4) {
+                        px[3] = alpha_lut[px[3] as usize];
+                    }
+                }
+            }
+        }
+        for y in rows * c..nh {
+            downsample_row(y, &mut next[y * nw4..(y + 1) * nw4], None);
+        }
+    }
+    (bytes, levels.len() as u32)
 }
 
 mod pipelines;
@@ -1528,7 +1690,10 @@ impl Renderer {
             bytemuck::cast_slice(&height_cover),
         );
         drop((height_cover, over_water));
-        let mask_bytes: Vec<u8> = lay.masks.data.iter().flat_map(|m| m.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)).collect();
+        let mut mask_bytes = Vec::with_capacity(lay.masks.data.len() * 4);
+        for m in &lay.masks.data {
+            mask_bytes.extend_from_slice(&m.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8));
+        }
         let masks_tex = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
@@ -1547,17 +1712,14 @@ impl Renderer {
         drop(mask_bytes);
         // Light clusters depend on the original, full-detail mesh and every instance.
         let alive_lamps = alive_lamp_lights(&scene.opaque, &scene.instanced);
-        let mips = atlas_mips(&scene.atlas);
-        let mut atlas_bytes = Vec::new();
-        for m in &mips {
-            atlas_bytes.extend_from_slice(m.as_raw());
-        }
+        let (atlas_w, atlas_h) = scene.atlas.dimensions();
+        let (atlas_bytes, atlas_mip_count) = atlas_mips_flat(scene.atlas.into_owned());
         let atlas_tex = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
                 label: Some("atlas"),
-                size: wgpu::Extent3d { width: scene.atlas.width(), height: scene.atlas.height(), depth_or_array_layers: 1 },
-                mip_level_count: mips.len() as u32,
+                size: wgpu::Extent3d { width: atlas_w, height: atlas_h, depth_or_array_layers: 1 },
+                mip_level_count: atlas_mip_count,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -1567,7 +1729,7 @@ impl Renderer {
             wgpu::util::TextureDataOrder::MipMajor,
             &atlas_bytes,
         );
-        drop((atlas_bytes, mips, scene.atlas));
+        drop(atlas_bytes);
         active()?;
         let [[rock_alb_tex, rock_dat_tex], [ground_alb_tex, ground_dat_tex], [wall_alb_tex, wall_dat_tex]]
             = materials;
@@ -1792,52 +1954,102 @@ impl Renderer {
         let inland_water = upload_with_usage(&device, &scene.inland_water, "inland water", upload);
         drop(scene.inland_water);
         let mut sets = Vec::new();
-        let mut upload_set = |s: &crate::mesh::InstancedSet| {
-            if s.instances.is_empty() || s.mesh.indices.is_empty() {
+        let mut upload_set = |name: Cow<'_, str>, mesh: &Mesh, far: &[(f32, Mesh)], instances: Cow<'_, [Instance]>, swim: Cow<'_, [crate::mesh::Swim]>, casts_shadow: bool| {
+            if instances.is_empty() || mesh.indices.is_empty() {
                 return;
             }
-            let (lo, hi) = s.mesh.bounds();
+            let (lo, hi) = mesh.bounds();
             let radius = lo.abs().max(hi.abs()).length();
-            let tris = s.mesh.triangle_count();
-            let max_dist = if s.name.contains("grass") || s.name.contains("seagrass") {
+            let tris = mesh.triangle_count();
+            let max_dist = if name.contains("grass") || name.contains("seagrass") {
                 160.0
-            } else if s.name.ends_with("_near") {
+            } else if name.ends_with("_near") {
                 // modelled detail (roof tiles) the shaders fade out by 42 m
                 44.0
             } else if tris < 40 {
                 250.0
-            } else if s.name.contains("fish") || s.name.contains("reef") {
+            } else if name.contains("fish") || name.contains("reef") {
                 600.0
             } else {
                 f32::MAX
             };
-            let foliage = s.name.starts_with("town_pcg_").then(|| {
-                let fi = s.instances.iter().enumerate().map(|(k, i)| {
-                    let mut f = foreplay_render::gpu_foliage_cull::GpuFoliageInstance::new(i.pos.to_array(), 1.0, radius * i.scale.max_element(), i.yaw, k as u32);
-                    f.bounds_wind[3] = i.phase;
-                    f
-                }).collect();
-                // small props (pots, weeds) stop at the mid tier (140 m), trees and climbers go to the far tier
-                (fi, if tris < 120 { 1 } else { 2 })
-            });
-            let float = (s.name.starts_with("boat_") || s.name.starts_with("buoy_")).then(|| Vec2::new((hi.z - lo.z).max(0.6) * 0.4, (hi.x - lo.x).max(0.6) * 0.4));
+            let is_foliage = name.starts_with("town_pcg_");
+            let float = (name.starts_with("boat_") || name.starts_with("buoy_")).then(|| Vec2::new((hi.z - lo.z).max(0.6) * 0.4, (hi.x - lo.x).max(0.6) * 0.4));
+            let is_static = swim.is_empty() && float.is_none();
             if !shared_geometry && sets.len() % 32 == 31 {
                 settle(&device, &queue);
             }
-            let end = |k: usize| s.far.get(k).map_or(f32::MAX, |f| f.0);
-            for (k, (from, mesh)) in s.far.iter().map(|(d, m)| (*d, m)).enumerate() {
-                if mesh.indices.is_empty() {
+            // Compute spatial ordering and culling/raw arrays once and share across all LODs.
+            let shared = SharedSetData::build(&instances, radius, is_static, is_foliage);
+            let foliage = is_foliage.then(|| {
+                let fi: Vec<_> = shared
+                    .order
+                    .iter()
+                    .map(|&k| {
+                        let i = &instances[k];
+                        let mut f = foreplay_render::gpu_foliage_cull::GpuFoliageInstance::new(i.pos.to_array(), 1.0, radius * i.scale.max_element(), i.yaw, k as u32);
+                        f.bounds_wind[3] = i.phase;
+                        f
+                    })
+                    .collect();
+                // small props (pots, weeds) stop at the mid tier (140 m), trees and climbers go to the far tier
+                (fi, if tris < 120 { 1 } else { 2 })
+            });
+            let (base_instances, base_swim) = if is_static {
+                (Vec::new(), Vec::new())
+            } else {
+                let ordered_inst = crate::cull::put(&instances, &shared.order);
+                let ordered_swim = if swim.is_empty() { Vec::new() } else { crate::cull::put(&swim, &shared.order) };
+                (ordered_inst, ordered_swim)
+            };
+            drop((instances, swim));
+            let end = |k: usize| far.get(k).map_or(f32::MAX, |f| f.0);
+            for (k, (from, far_mesh)) in far.iter().map(|(d, m)| (*d, m)).enumerate() {
+                if far_mesh.indices.is_empty() {
                     // from here on it is not seen any more
                     continue;
                 }
-                sets.push(GpuSet { name: s.name.clone(), mesh: upload_with_usage(&device, mesh, &s.name, upload), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None, swim: s.swim.clone() }.gather());
+                let far_inst = if is_static { Vec::new() } else { base_instances.clone() };
+                let far_swim = if is_static || base_swim.is_empty() { Vec::new() } else { base_swim.clone() };
+                sets.push(GpuSet {
+                    name: name.as_ref().to_owned(),
+                    mesh: upload_with_usage(&device, far_mesh, name.as_ref(), upload),
+                    instances: far_inst,
+                    cull: Arc::clone(&shared.cull),
+                    static_raw: Arc::clone(&shared.static_raw),
+                    hoods: Arc::clone(&shared.hoods),
+                    radius,
+                    max_dist,
+                    casts_shadow,
+                    step: [from, end(k + 1)],
+                    foliage: None,
+                    float: None,
+                    swim: far_swim,
+                });
             }
-            sets.push(GpuSet { name: s.name.clone(), mesh: upload_with_usage(&device, &s.mesh, &s.name, upload), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float, swim: s.swim.clone() }.gather());
+            let base_casts_shadow = casts_shadow || !name.contains("grass");
+            let base_name = name.into_owned();
+            let base_mesh = upload_with_usage(&device, mesh, &base_name, upload);
+            sets.push(GpuSet {
+                name: base_name,
+                mesh: base_mesh,
+                instances: base_instances,
+                cull: shared.cull,
+                static_raw: shared.static_raw,
+                hoods: shared.hoods,
+                radius,
+                max_dist,
+                casts_shadow: base_casts_shadow,
+                step: [0.0, end(0)],
+                foliage,
+                float,
+                swim: base_swim,
+            });
         };
         // Finish all LODs in scene order, then free each one-shot prototype.
         match scene.instanced {
-            Cow::Borrowed(sets) => sets.iter().for_each(upload_set),
-            Cow::Owned(sets) => sets.into_iter().for_each(|s| upload_set(&s)),
+            Cow::Borrowed(sets) => sets.iter().for_each(|s| upload_set(Cow::Borrowed(&s.name), &s.mesh, &s.far, Cow::Borrowed(&s.instances), Cow::Borrowed(&s.swim), s.casts_shadow)),
+            Cow::Owned(sets) => sets.into_iter().for_each(|s| upload_set(Cow::Owned(s.name), &s.mesh, &s.far, Cow::Owned(s.instances), Cow::Owned(s.swim), s.casts_shadow)),
         }
         active()?;
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -2668,17 +2880,13 @@ impl Renderer {
             e.last = frame;
             return key;
         }
-        let mips = tex_mips(t, srgb);
-        let mut bytes = Vec::new();
-        for m in &mips {
-            bytes.extend_from_slice(m.as_raw());
-        }
+        let (bytes, mip_count) = tex_mips_flat(t, srgb);
         let tex = self.device.create_texture_with_data(
             &self.queue,
             &wgpu::TextureDescriptor {
                 label: Some("model texture"),
                 size: wgpu::Extent3d { width: t.width().max(1), height: t.height().max(1), depth_or_array_layers: 1 },
-                mip_level_count: mips.len() as u32,
+                mip_level_count: mip_count,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: if srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },
@@ -3079,8 +3287,8 @@ impl Renderer {
             let (mut vis, mut shadow, mut near) = (Vec::new(), Vec::new(), Vec::new());
             let mut local_hidden = [0usize; 4];
             let mesh_tris = s.mesh.count as usize / 3;
-            let static_raw = s.static_raw.as_slice();
-            let cull = s.cull.as_slice();
+            let static_raw: &[InstanceRaw] = &s.static_raw;
+            let cull: &[CullKey] = &s.cull;
             let chunk_cap = (b - a).min(256);
             let zoom_sq = zoom * zoom;
             let inv_zoom_sq = 1.0 / zoom_sq;
@@ -4389,7 +4597,7 @@ impl StaticGpuCull {
                 counts_flags: [s.mesh.count, inst_start, n, flags],
                 out_offsets: [vis_out_base, shadow_out_base, near_out_base, 0],
             });
-            for (&ck, &raw) in s.cull.iter().zip(&s.static_raw) {
+            for (&ck, &raw) in s.cull.iter().zip(s.static_raw.iter()) {
                 keys_vec.push(GpuCullKey {
                     pos_rad: [ck.pos.x, ck.pos.y, ck.pos.z, ck.rad],
                     cone,
@@ -4752,35 +4960,73 @@ fn build_sea(eye: Vec3) -> Mesh {
 }
 
 
-/// Mip chain of an imported texture (2x2 box filter; sRGB albedo averaged in linear).
-fn tex_mips(img: &image::RgbaImage, srgb: bool) -> Vec<image::RgbaImage> {
-    let to_lin: Vec<f32> = (0..256).map(|v| if srgb { (v as f32 / 255.0).powf(2.2) } else { v as f32 / 255.0 }).collect();
-    let mut out = vec![img.clone()];
+/// Flat `MipMajor` mip chain of an imported RGBA8 texture (2x2 box filter; sRGB albedo in linear).
+/// Allocates once for the entire chain with zero intermediate `RgbaImage` clones.
+fn tex_mips_flat(img: &image::RgbaImage, srgb: bool) -> (Vec<u8>, u32) {
+    let (w0, h0) = img.dimensions();
+    if w0 == 0 || h0 == 0 {
+        return (Vec::new(), 1);
+    }
+    let mut levels = Vec::with_capacity(16);
+    let mut total_bytes = 0usize;
+    let (mut cw, mut ch) = (w0 as usize, h0 as usize);
     loop {
-        let cur = out.last().expect("mip");
-        let (w, h) = cur.dimensions();
-        if w <= 1 && h <= 1 {
+        levels.push((total_bytes, cw, ch));
+        total_bytes += cw * ch * 4;
+        if cw <= 1 && ch <= 1 {
             break;
         }
-        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-        let mut next = image::RgbaImage::new(nw, nh);
+        cw = (cw / 2).max(1);
+        ch = (ch / 2).max(1);
+    }
+    let mut bytes = Vec::with_capacity(total_bytes);
+    bytes.extend_from_slice(img.as_raw());
+    bytes.resize(total_bytes, 0);
+    let tab = LinearSrgbTables::get();
+    let decode = if srgb { &tab.decode_srgb } else { &tab.decode_unorm };
+    for lvl in 1..levels.len() {
+        let (prev_off, pw, ph) = levels[lvl - 1];
+        let (cur_off, nw, nh) = levels[lvl];
+        let (left, right) = bytes.split_at_mut(cur_off);
+        let prev = &left[prev_off..prev_off + pw * ph * 4];
+        let next = &mut right[..nw * nh * 4];
+        let pw4 = pw * 4;
+        let nw4 = nw * 4;
+        let y_max = ph - 1;
+        let x_max = pw - 1;
         for y in 0..nh {
+            let r0 = &prev[(y * 2).min(y_max) * pw4..];
+            let r1 = &prev[(y * 2 + 1).min(y_max) * pw4..];
+            let dst_row = &mut next[y * nw4..(y + 1) * nw4];
             for x in 0..nw {
-                let mut acc = [0f32; 4];
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let p = cur.get_pixel((x * 2 + dx).min(w - 1), (y * 2 + dy).min(h - 1));
-                    for k in 0..3 {
-                        acc[k] += to_lin[p[k] as usize];
-                    }
-                    acc[3] += p[3] as f32 / 255.0;
+                let x0 = (x * 2).min(x_max) * 4;
+                let x1 = (x * 2 + 1).min(x_max) * 4;
+                let p00 = &r0[x0..x0 + 4];
+                let p10 = &r0[x1..x1 + 4];
+                let p01 = &r1[x0..x0 + 4];
+                let p11 = &r1[x1..x1 + 4];
+                let a0 = decode[p00[0] as usize] + decode[p10[0] as usize] + decode[p01[0] as usize] + decode[p11[0] as usize];
+                let a1 = decode[p00[1] as usize] + decode[p10[1] as usize] + decode[p01[1] as usize] + decode[p11[1] as usize];
+                let a2 = decode[p00[2] as usize] + decode[p10[2] as usize] + decode[p01[2] as usize] + decode[p11[2] as usize];
+                let a3 = tab.decode_unorm[p00[3] as usize]
+                    + tab.decode_unorm[p10[3] as usize]
+                    + tab.decode_unorm[p01[3] as usize]
+                    + tab.decode_unorm[p11[3] as usize];
+                let dst = &mut dst_row[x * 4..x * 4 + 4];
+                if srgb {
+                    dst[0] = tab.encode_round(a0 / 4.0);
+                    dst[1] = tab.encode_round(a1 / 4.0);
+                    dst[2] = tab.encode_round(a2 / 4.0);
+                } else {
+                    dst[0] = ((a0 / 4.0) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                    dst[1] = ((a1 / 4.0) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                    dst[2] = ((a2 / 4.0) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
                 }
-                let enc = |v: f32| ((if srgb { (v / 4.0).powf(1.0 / 2.2) } else { v / 4.0 }) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-                next.put_pixel(x, y, image::Rgba([enc(acc[0]), enc(acc[1]), enc(acc[2]), ((acc[3] / 4.0) * 255.0 + 0.5) as u8]));
+                dst[3] = ((a3 / 4.0) * 255.0 + 0.5) as u8;
             }
         }
-        out.push(next);
     }
-    out
+    (bytes, levels.len() as u32)
 }
 
 #[cfg(test)]
@@ -5629,21 +5875,25 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         let mesh_quad = upload_mesh(&device, &quad(-0.5, Vec3::Y, 0.0), "cull quad");
         let make_set = |name: &str, instances: Vec<Instance>, max_dist: f32, casts_shadow: bool, foliage: bool| -> GpuSet {
             let radius = 0.8_f32;
+            let shared = SharedSetData::build(&instances, radius, true, foliage);
             let f_data = foliage.then(|| {
-                let fi = instances
+                let fi = shared
+                    .order
                     .iter()
-                    .enumerate()
-                    .map(|(k, i)| foreplay_render::gpu_foliage_cull::GpuFoliageInstance::new(i.pos.to_array(), 1.0, radius * i.scale.max_element(), i.yaw, k as u32))
+                    .map(|&k| {
+                        let i = &instances[k];
+                        foreplay_render::gpu_foliage_cull::GpuFoliageInstance::new(i.pos.to_array(), 1.0, radius * i.scale.max_element(), i.yaw, k as u32)
+                    })
                     .collect();
                 (fi, 2usize)
             });
             GpuSet {
                 name: name.into(),
                 mesh: upload_mesh(&device, &quad(-0.5, Vec3::Y, 0.0), name),
-                instances,
-                cull: Vec::new(),
-                static_raw: Vec::new(),
-                hoods: Vec::new(),
+                instances: Vec::new(),
+                cull: shared.cull,
+                static_raw: shared.static_raw,
+                hoods: shared.hoods,
                 radius,
                 max_dist,
                 casts_shadow,
@@ -5652,7 +5902,6 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
                 float: None,
                 swim: Vec::new(),
             }
-            .gather()
         };
 
         // Build 100,000 instances across edge cases: empty set (0), >65535 (2D dispatch), foliage, NaN/zero bounds.
@@ -5737,7 +5986,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             let shade_step0_sq = step0_sq * (1.0 / 9.0);
             let shade_step1_sq = if step1_sq.is_finite() { step1_sq * (1.0 / 9.0) } else { f32::INFINITY };
             let shadow_max = s.max_dist.min(r * 2.5);
-            for (i, (&ck, &raw)) in s.cull.iter().zip(&s.static_raw).enumerate() {
+            for (i, (&ck, &raw)) in s.cull.iter().zip(s.static_raw.iter()).enumerate() {
                 if !(ck.rad > 0.0) || !(ck.jitter_sq >= 0.0) || !ck.pos.is_finite() {
                     continue;
                 }
@@ -5913,11 +6162,13 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
             true,
             false,
         );
-        nf_set.cull[0].rad = f32::INFINITY;
-        nf_set.cull[1].jitter_sq = f32::INFINITY;
-        nf_set.cull[2].pos.x = f32::INFINITY;
-        nf_set.cull[3].pos.x = f32::NEG_INFINITY;
-        nf_set.cull[4].pos.x = f32::NAN;
+        let mut nf_cull = nf_set.cull.to_vec();
+        nf_cull[0].rad = f32::INFINITY;
+        nf_cull[1].jitter_sq = f32::INFINITY;
+        nf_cull[2].pos.x = f32::INFINITY;
+        nf_cull[3].pos.x = f32::NEG_INFINITY;
+        nf_cull[4].pos.x = f32::NAN;
+        nf_set.cull = Arc::from(nf_cull);
         let gc_nf = StaticGpuCull::new(&device, &queue, &[nf_set]).expect("non_finite set");
         let nf_params = GpuCullParams {
             eye_inv_zoom_sq: [0.0, 0.0, 0.0, 1.0],
@@ -5972,5 +6223,204 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         );
         #[cfg(not(debug_assertions))]
         assert!(gpu_cpu_ms < 0.25, "GPU cull CPU dispatch {gpu_cpu_ms:.3} ms >= 0.25 ms");
+    }
+
+    fn atlas_mips_ref(img: &image::RgbaImage) -> Vec<image::RgbaImage> {
+        let cell0 = img.width() / 4;
+        let (cols, rows) = (4u32, img.height() / cell0);
+        let cell_cov = |im: &image::RgbaImage, cx: u32, cy: u32, scale: f32| {
+            let c = im.width() / cols;
+            let mut n = 0u32;
+            for y in cy * c..(cy + 1) * c {
+                for x in cx * c..(cx + 1) * c {
+                    if im.get_pixel(x, y)[3] as f32 * scale >= 128.0 {
+                        n += 1;
+                    }
+                }
+            }
+            n as f32 / (c * c) as f32
+        };
+        let coverage0: Vec<f32> = (0..cols * rows).map(|k| cell_cov(img, k % cols, k / cols, 1.0)).collect();
+        let mut out = vec![img.clone()];
+        let mut cur = img.clone();
+        while cur.width() > 64 {
+            let w = cur.width() / 2;
+            let h = cur.height() / 2;
+            let mut next = image::RgbaImage::new(w, h);
+            for y in 0..h {
+                for x in 0..w {
+                    let mut acc = [0f32; 4];
+                    let mut wsum = 0.0;
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let p = cur.get_pixel(x * 2 + dx, y * 2 + dy);
+                        let a = p[3] as f32 / 255.0;
+                        let wgt = a.max(0.02);
+                        for k in 0..3 {
+                            acc[k] += (p[k] as f32 / 255.0).powf(2.2) * wgt;
+                        }
+                        acc[3] += a;
+                        wsum += wgt;
+                    }
+                    let a = acc[3] / 4.0;
+                    next.put_pixel(
+                        x,
+                        y,
+                        image::Rgba([
+                            ((acc[0] / wsum).powf(1.0 / 2.2) * 255.0) as u8,
+                            ((acc[1] / wsum).powf(1.0 / 2.2) * 255.0) as u8,
+                            ((acc[2] / wsum).powf(1.0 / 2.2) * 255.0) as u8,
+                            (a * 255.0) as u8,
+                        ]),
+                    );
+                }
+            }
+            let c = w / cols;
+            for k in 0..cols * rows {
+                let (cx, cy) = (k % cols, k / cols);
+                let target = coverage0[k as usize];
+                if target <= 0.0 {
+                    continue;
+                }
+                let mut scale = 1.0f32;
+                for _ in 0..14 {
+                    let cov = cell_cov(&next, cx, cy, scale);
+                    if cov < target * 0.97 {
+                        scale *= 1.08;
+                    } else if cov > target * 1.04 {
+                        scale /= 1.04;
+                    } else {
+                        break;
+                    }
+                }
+                for y in cy * c..(cy + 1) * c {
+                    for x in cx * c..(cx + 1) * c {
+                        let p = next.get_pixel_mut(x, y);
+                        p[3] = ((p[3] as f32) * scale).min(255.0) as u8;
+                    }
+                }
+            }
+            out.push(next.clone());
+            cur = next;
+        }
+        out
+    }
+
+    fn tex_mips_ref(img: &image::RgbaImage, srgb: bool) -> Vec<image::RgbaImage> {
+        let to_lin: Vec<f32> = (0..256).map(|v| if srgb { (v as f32 / 255.0).powf(2.2) } else { v as f32 / 255.0 }).collect();
+        let mut out = vec![img.clone()];
+        loop {
+            let cur = out.last().expect("mip");
+            let (w, h) = cur.dimensions();
+            if w <= 1 && h <= 1 {
+                break;
+            }
+            let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+            let mut next = image::RgbaImage::new(nw, nh);
+            for y in 0..nh {
+                for x in 0..nw {
+                    let mut acc = [0f32; 4];
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let p = cur.get_pixel((x * 2 + dx).min(w - 1), (y * 2 + dy).min(h - 1));
+                        for k in 0..3 {
+                            acc[k] += to_lin[p[k] as usize];
+                        }
+                        acc[3] += p[3] as f32 / 255.0;
+                    }
+                    let enc = |v: f32| ((if srgb { (v / 4.0).powf(1.0 / 2.2) } else { v / 4.0 }) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                    next.put_pixel(x, y, image::Rgba([enc(acc[0]), enc(acc[1]), enc(acc[2]), ((acc[3] / 4.0) * 255.0 + 0.5) as u8]));
+                }
+            }
+            out.push(next);
+        }
+        out
+    }
+
+    fn synthetic_atlas(w: u32, h: u32) -> image::RgbaImage {
+        let cell = w / 4;
+        image::RgbaImage::from_fn(w, h, |x, y| {
+            let cx = x / cell;
+            let cy = y / cell;
+            let cid = cy * 4 + cx;
+            let lx = x % cell;
+            let ly = y % cell;
+            let seed = x.wrapping_mul(0x9E37_79B9).wrapping_add(y.wrapping_mul(0x85EB_CA6B)).wrapping_add(cid.wrapping_mul(0xC2B2_AE35));
+            let hval = (seed ^ (seed >> 15)).wrapping_mul(0x2C1B_3C6D);
+            let a = match cid % 6 {
+                0 => 0,
+                1 => 255,
+                2 => if ((lx + ly * 3) % 11) < 3 { 180 + (hval & 63) as u8 } else { (hval & 31) as u8 },
+                3 => ((lx as f32 / cell as f32 * 255.0) as u8).saturating_sub(((ly & 7) * 4) as u8),
+                4 => if ((lx ^ ly) & 3) == 0 { 160 } else { 40 },
+                _ => (hval >> 24) as u8,
+            };
+            image::Rgba([(hval & 255) as u8, ((hval >> 8) & 255) as u8, ((hval >> 16) & 255) as u8, a])
+        })
+    }
+
+    #[test]
+    fn flat_mip_builders_and_shared_set_match_bit_for_bit() {
+        let tab = LinearSrgbTables::get();
+        for b in 0..4096usize {
+            let lo = b as f32 / 4096.0;
+            let hi = (b + 1) as f32 / 4096.0;
+            assert!(tab.encode_trunc[b][0] <= tab.encode_trunc[b][1], "trunc bin {b} not monotone");
+            assert!(tab.encode_round[b][0] <= tab.encode_round[b][1], "round bin {b} not monotone");
+            assert_eq!(tab.encode_trunc(lo), (lo.powf(1.0 / 2.2) * 255.0) as u8);
+            assert_eq!(tab.encode_round(hi), (hi.powf(1.0 / 2.2) * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
+        }
+
+        let atlas = synthetic_atlas(256, 384);
+        let ref_mips = atlas_mips_ref(&atlas);
+        let mut ref_bytes = Vec::new();
+        for m in &ref_mips {
+            ref_bytes.extend_from_slice(m.as_raw());
+        }
+        let (flat_bytes, flat_count) = atlas_mips_flat(atlas);
+        assert_eq!(flat_count as usize, ref_mips.len());
+        assert_eq!(flat_bytes, ref_bytes, "atlas_mips_flat must match original byte-for-byte");
+
+        for (w, h) in [(1, 1), (1, 5), (64, 64), (103, 77)] {
+            let img = synthetic_atlas(w.max(4), h.max(4));
+            let img = image::imageops::crop_imm(&img, 0, 0, w, h).to_image();
+            for srgb in [false, true] {
+                let ref_m = tex_mips_ref(&img, srgb);
+                let mut ref_b = Vec::new();
+                for m in &ref_m {
+                    ref_b.extend_from_slice(m.as_raw());
+                }
+                let (flat_b, flat_c) = tex_mips_flat(&img, srgb);
+                assert_eq!(flat_c as usize, ref_m.len());
+                assert_eq!(flat_b, ref_b, "tex_mips_flat mismatch for {w}x{h} srgb={srgb}");
+            }
+        }
+
+        // Verify SharedSetData matches direct single-set ordering, culling and InstanceRaw.
+        let instances: Vec<Instance> = (0..300)
+            .map(|k| {
+                let t = k as f32;
+                let mut inst = Instance::new(Vec3::new((t * 1.7).sin() * 90.0, (t * 0.3).cos() * 12.0, (t * 2.1).cos() * 80.0), t * 0.13, 0.7 + (t * 0.17).fract());
+                inst.tilt = Vec2::new(0.05 * t.sin(), -0.04 * t.cos());
+                inst.tint = [0.8, 0.9, 1.0];
+                inst.phase = (t * 0.37).fract();
+                inst
+            })
+            .collect();
+        let radius = 2.5f32;
+        let things: Vec<(Vec3, f32)> = instances.iter().map(|i| (i.pos, radius * i.scale.max_element())).collect();
+        let (order, hoods) = crate::cull::hoods(&things);
+        let ordered = crate::cull::put(&instances, &order);
+        let shared = SharedSetData::build(&instances, radius, true, true);
+        assert_eq!(&*shared.hoods, &hoods[..]);
+        assert_eq!(shared.cull.len(), ordered.len());
+        assert_eq!(shared.static_raw.len(), ordered.len());
+        for (idx, inst) in ordered.iter().enumerate() {
+            let ck = shared.cull[idx];
+            assert_eq!(ck.pos, inst.pos);
+            assert_eq!(ck.rad, radius * inst.scale.max_element());
+            let j = instance_jitter(inst.phase);
+            assert_eq!(ck.jitter_sq, j * j);
+            let raw = InstanceRaw::from(inst);
+            assert_eq!(bytemuck::bytes_of(&shared.static_raw[idx]), bytemuck::bytes_of(&raw));
+        }
     }
 }
