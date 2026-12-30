@@ -7,11 +7,16 @@
 //! [`TransitionEnvelope`] handoff, automatic [`EventSink`] merging, and [`choice::Senses`] bridge.
 
 use crate::choice::{Move, Senses};
-use crate::flow_engine::bus::{EventSink, FlowBus};
+use crate::flow_engine::aux_bridge::{ContactHysteresis, apply_aux_to_pose_frame};
+use crate::flow_engine::bus::{EventSink, FlowBus, StyleVector};
+use crate::flow_engine::flat_mlp::{FPINST04_IN, Fpinst04Model, MlpScratch, PhaseContactAux};
 use crate::flow_engine::layer::blend_pose_masked;
-use crate::flow_engine::pose::{ContactFlags, LayerMask, MAX_JOINTS, PhaseState, PoseFrame, vec_exp};
+use crate::flow_engine::pose::{
+    ContactFlags, LayerMask, MAX_JOINTS, PhaseState, PoseFrame, quat_log, vec_exp,
+};
 use crate::flow_engine::transition::{FlowSource, FlowTransition, LayerTier, SpringInertializer};
-use bevy_math::{Quat, Vec3};
+use crate::instinct::SkeletonJointMap;
+use bevy_math::{Mat3, Quat, Vec3};
 use std::f32::consts::LN_2;
 
 /// Maximum simultaneous prioritized layer tiers (`Base`, `Overlay`, `Additive`, `Reflex`).
@@ -397,6 +402,130 @@ impl FlowEngine {
         self.last_base_pose = self.scratch_base;
 
         // 3. Compose higher-priority tiers in strict order: Overlay -> Additive -> Reflex.
+        let current_in_base = self.compose_higher_tiers(bus, safe_dt, events);
+        let final_pose = if current_in_base { &self.scratch_base } else { &self.scratch_blend };
+        *out = *final_pose;
+        self.last_pose = *final_pose;
+        self.has_stepped = true;
+    }
+
+    /// Zero-allocation live `FPINST04` evaluation composing
+    /// [`Fpinst04Model::eval_pose_and_aux`] -> safe ortho6d decode into `out.rot`
+    /// (bounded by `out.count()` via `joint_map`) -> [`apply_aux_to_pose_frame`]
+    /// (chatter-filtered [`ContactHysteresis`] + unit-norm [`PhaseState`]).
+    ///
+    /// Preserves non-foot bits on `out.contact`, caller-supplied root/hips
+    /// fields, and unmapped joints. Returns `(aux, foot_locks)` where
+    /// `foot_locks` is `[left, right]` ready for [`crate::ik::FootLocks::solve`].
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn eval_fpinst04_into(
+        model: &Fpinst04Model,
+        input: &[f32; FPINST04_IN],
+        style: &StyleVector,
+        freq_hz: f32,
+        joint_map: &SkeletonJointMap,
+        scratch: &mut MlpScratch,
+        hysteresis: &mut ContactHysteresis,
+        out: &mut PoseFrame,
+    ) -> (PhaseContactAux, [bool; 2]) {
+        let (pose, aux) = model.eval_pose_and_aux(input, style, scratch);
+        let limit = out.count();
+        for (k, slot) in joint_map.joints.iter().enumerate() {
+            if let Some(j) = *slot
+                && j < limit
+            {
+                out.rot[j] = decode_ortho6d_safe(&pose[k * 6..k * 6 + 6]);
+            }
+        }
+        let locks = apply_aux_to_pose_frame(hysteresis, &aux, freq_hz, out);
+        (aux, locks)
+    }
+
+    /// Zero-allocation live `FPINST04` step on [`FlowEngine`], keeping
+    /// [`Self::step`] and [`Self::step_borrowed`] completely unchanged.
+    ///
+    /// Caller supplies root/hips kinematics, non-foot contact flags, anchors,
+    /// and active `joint_count` inside `out`. Composes:
+    /// 1. [`Self::eval_fpinst04_into`] (`Fpinst04Model::eval_pose_and_aux` ->
+    ///    safe ortho6d decode -> [`apply_aux_to_pose_frame`] + [`ContactHysteresis`]).
+    /// 2. Steady-state angular-velocity finite difference for mapped joints
+    ///    (skipped across active/pending transitions; caller `hips_vel` preserved).
+    /// 3. Pending/active [`SpringInertializer`] and [`preserve_contact_phase`].
+    /// 4. Higher-priority `Overlay -> Additive -> Reflex` slots and event merging.
+    ///
+    /// Returns `(aux, foot_locks)` with `foot_locks` synchronized to the final
+    /// `out.contact` foot bits for [`crate::ik::FootLocks::solve`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_fpinst04_aux(
+        &mut self,
+        model: &Fpinst04Model,
+        input: &[f32; FPINST04_IN],
+        style: &StyleVector,
+        freq_hz: f32,
+        dt: f32,
+        joint_map: &SkeletonJointMap,
+        scratch: &mut MlpScratch,
+        hysteresis: &mut ContactHysteresis,
+        bus: &FlowBus,
+        out: &mut PoseFrame,
+        events: &mut EventSink,
+    ) -> (PhaseContactAux, [bool; 2]) {
+        events.clear();
+        let safe_dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
+        let prev_base = self.last_base_pose;
+        self.scratch_base = *out;
+
+        let (aux, _) = Self::eval_fpinst04_into(
+            model,
+            input,
+            style,
+            freq_hz,
+            joint_map,
+            scratch,
+            hysteresis,
+            &mut self.scratch_base,
+        );
+
+        // Track finite-difference angular velocities on neural-driven joints in
+        // steady state so a later swap_base inherits real momentum without
+        // clobbering caller hips_vel or spiking across a swap tick.
+        if self.has_stepped
+            && self.pending_transition.is_none()
+            && self.inertializer.active_joints == 0
+            && safe_dt > 1e-6
+        {
+            let inv_dt = 1.0 / safe_dt;
+            let limit = self.scratch_base.count().min(prev_base.count());
+            for slot in &joint_map.joints {
+                if let Some(j) = *slot
+                    && j < limit
+                {
+                    let w = quat_log(self.scratch_base.rot[j] * prev_base.rot[j].inverse()) * inv_dt;
+                    if w.is_finite() {
+                        self.scratch_base.ang_vel[j] = w;
+                    }
+                }
+            }
+        }
+
+        self.apply_base_inertializer(safe_dt, true);
+        self.last_base_pose = self.scratch_base;
+
+        let current_in_base = self.compose_higher_tiers(bus, safe_dt, events);
+        let final_pose = if current_in_base { &self.scratch_base } else { &self.scratch_blend };
+        *out = *final_pose;
+        self.last_pose = *final_pose;
+        self.has_stepped = true;
+
+        let foot_locks = [
+            final_pose.contact.contains(ContactFlags::LEFT_FOOT),
+            final_pose.contact.contains(ContactFlags::RIGHT_FOOT),
+        ];
+        (aux, foot_locks)
+    }
+
+    fn compose_higher_tiers(&mut self, bus: &FlowBus, safe_dt: f32, events: &mut EventSink) -> bool {
         let mut current_in_base = true;
         for tier in [LayerTier::Overlay, LayerTier::Additive, LayerTier::Reflex] {
             let idx = tier as usize;
@@ -424,11 +553,7 @@ impl FlowEngine {
             blend_pose_masked(base_ref, &self.scratch_layer, &mask, additive, out_mut);
             current_in_base = !current_in_base;
         }
-
-        let final_pose = if current_in_base { &self.scratch_base } else { &self.scratch_blend };
-        *out = *final_pose;
-        self.last_pose = *final_pose;
-        self.has_stepped = true;
+        current_in_base
     }
 
     /// 100% stack-only step accepting borrowed layers (indexed by `LayerTier as usize`).
@@ -547,6 +672,25 @@ fn merge_events(src: &EventSink, dst: &mut EventSink) {
         {
             break;
         }
+    }
+}
+
+/// Decode a 6D rotation representation into a finite unit [`Quat`].
+/// Matches [`crate::instinct::turn`] on well-conditioned vectors while guarding
+/// against NaN/Inf, overflow, zero-norm, and collinear degenerate inputs.
+#[inline]
+fn decode_ortho6d_safe(v: &[f32]) -> Quat {
+    if v.len() < 6 || !v[..6].iter().all(|x| x.is_finite()) {
+        return Quat::IDENTITY;
+    }
+    let a = Vec3::new(v[0], v[1], v[2]).try_normalize().unwrap_or(Vec3::X);
+    let b = Vec3::new(v[3], v[4], v[5]).try_normalize().unwrap_or(Vec3::Y);
+    let c = a.cross(b).try_normalize().unwrap_or_else(|| a.any_orthonormal_vector());
+    let q = Quat::from_mat3(&Mat3::from_cols(a, c.cross(a), c));
+    if q.is_finite() && q.length_squared() > 1e-6 {
+        q.normalize()
+    } else {
+        Quat::IDENTITY
     }
 }
 
@@ -1035,5 +1179,184 @@ mod tests {
             "preserve_phase=false did not clear offset: got {}",
             pose.phase.cycle
         );
+    }
+
+    fn build_synthetic_fpinst04_bytes(hidden: usize, aux_biases: [f32; 4]) -> Vec<u8> {
+        use crate::flow_engine::flat_mlp::{
+            FPINST04_FUSED_OUT, FPINST04_MAGIC, FPINST04_POSE_OUT, FPINST04_VERSION,
+        };
+        let sizes = [FPINST04_IN, hidden, FPINST04_FUSED_OUT];
+        let mut buf = Vec::new();
+        buf.extend_from_slice(FPINST04_MAGIC);
+        buf.extend_from_slice(&FPINST04_VERSION.to_le_bytes());
+        buf.extend_from_slice(&0b10u32.to_le_bytes()); // FLAG_PHASE_CONTACT_AUX only
+        buf.extend_from_slice(&(sizes.len() as u32).to_le_bytes());
+        for d in sizes {
+            buf.extend_from_slice(&(d as u32).to_le_bytes());
+        }
+        buf.extend_from_slice(&(FPINST04_POSE_OUT as u32).to_le_bytes());
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        buf.extend_from_slice(&144u32.to_le_bytes()); // tile_pad_out aligned to 16
+        let sources = b"synthetic-unit-test";
+        buf.extend_from_slice(&(sources.len() as u32).to_le_bytes());
+        buf.extend_from_slice(sources);
+        let meta = br#"{"phase_contact_aux":true}"#;
+        buf.extend_from_slice(&(meta.len() as u32).to_le_bytes());
+        buf.extend_from_slice(meta);
+
+        // mean = 0, scale = 1
+        for _ in 0..FPINST04_IN {
+            buf.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        for _ in 0..FPINST04_IN {
+            buf.extend_from_slice(&1.0f32.to_le_bytes());
+        }
+        // Layer 0: hidden x in weights, biases
+        for r in 0..hidden {
+            for k in 0..FPINST04_IN {
+                let w = if r == k { 0.25f32 } else { 0.01f32 * (((r + k) % 5) as f32 - 2.0) };
+                buf.extend_from_slice(&w.to_le_bytes());
+            }
+        }
+        for _ in 0..hidden {
+            buf.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        // Layer 1: fused_out x hidden weights, biases
+        for r in 0..FPINST04_FUSED_OUT {
+            for k in 0..hidden {
+                let w = if r < FPINST04_POSE_OUT && k == (r % hidden) {
+                    0.05f32
+                } else {
+                    0.0f32
+                };
+                buf.extend_from_slice(&w.to_le_bytes());
+            }
+        }
+        for j in 0..22 {
+            // Valid identity ortho6d basis [1, 0, 0, 0, 1, 0] per joint
+            let _ = j;
+            for v in [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0] {
+                buf.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        for b in aux_biases {
+            buf.extend_from_slice(&b.to_le_bytes());
+        }
+        buf
+    }
+
+    #[test]
+    fn decode_ortho6d_safe_matches_turn_and_guards_degenerates() {
+        let q_ref = Quat::from_euler(bevy_math::EulerRot::YXZ, 0.4, -0.25, 0.15);
+        let v = crate::instinct::axes(q_ref);
+        let q_safe = decode_ortho6d_safe(&v);
+        let q_turn = crate::instinct::turn(&v);
+        assert!(q_safe.dot(q_turn).abs() > 0.999_999);
+        assert!((q_safe.length() - 1.0).abs() < 1e-6);
+
+        let degenerates: &[&[f32]] = &[
+            &[],
+            &[f32::NAN, 0.0, 0.0, 0.0, 1.0, 0.0],
+            &[0.0, f32::INFINITY, 0.0, 0.0, 1.0, 0.0],
+            &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            &[0.0, 0.0, 1.0, 0.0, 0.0, 2.0], // collinear along +Z
+            &[0.0, 0.0, -1.0, 0.0, 0.0, -1.0], // collinear along -Z
+            &[1e30, 0.0, 0.0, 0.0, 1e30, 0.0], // overflow on length_squared
+        ];
+        for bad in degenerates {
+            let q = decode_ortho6d_safe(bad);
+            assert!(q.is_finite(), "non-finite quat for {bad:?}");
+            assert!((q.length() - 1.0).abs() < 1e-5, "non-unit quat for {bad:?}: {q:?}");
+        }
+    }
+
+    #[test]
+    fn step_fpinst04_aux_composes_hysteresis_phase_and_overlay() {
+        let sk = own::skeleton();
+        let joint_map = SkeletonJointMap::build(&sk);
+        let bytes = build_synthetic_fpinst04_bytes(16, [0.0, 1.0, 3.0, -3.0]);
+        let model = Fpinst04Model::from_bytes(&bytes).expect("synthetic FPINST04");
+        let mut scratch = MlpScratch::new();
+        let mut hyst = ContactHysteresis::default();
+        let mut engine = FlowEngine::new(sk.len());
+        let bus = FlowBus::default();
+        let dt = 1.0 / 60.0;
+
+        // Seed an earlier Base source at cycle 0.6 so preserve_phase=true must carry it forward.
+        let mut src_a = AnalyticSource::base(sk.len(), 1.5, 0.25, 0.94, 1.2);
+        src_a.time = 0.4 - dt;
+        engine.set_layer(Box::new(src_a));
+        let mut pose = PoseFrame::new(sk.len());
+        let mut events = EventSink::new();
+        engine.step(&bus, dt, &mut pose, &mut events);
+        let prev_cycle = pose.phase.cycle;
+
+        // Install upper-body Overlay that emits an event; lower body & hips_vel must be preserved.
+        let mut overlay = AnalyticSource::base(sk.len(), 2.0, 0.8, 1.8, 9.0);
+        overlay.tier = LayerTier::Overlay;
+        overlay.mask = upper_body(&sk);
+        overlay.emit_event = Some(FlowEvent::StrikeImpact {
+            hand_or_foot: 1,
+            world_pos: Vec3::ZERO,
+            impulse_ns: 42.0,
+        });
+        engine.set_layer(Box::new(overlay));
+
+        engine.arm_transition(FlowTransition { preserve_phase: true, ..FlowTransition::default() });
+        pose = PoseFrame::new(sk.len());
+        pose.hips = Vec3::new(0.0, 0.94, 0.0);
+        pose.hips_vel = Vec3::new(0.0, 0.0, 1.2);
+        pose.contact = ContactFlags(ContactFlags::LEFT_HAND.0 | ContactFlags::PELVIS_SEAT.0);
+
+        let inp = [0.1f32; FPINST04_IN];
+        let style = StyleVector::default();
+        let (aux, locks) = FlowEngine::step_fpinst04_aux(
+            &mut engine,
+            &model,
+            &inp,
+            &style,
+            1.5,
+            dt,
+            &joint_map,
+            &mut scratch,
+            &mut hyst,
+            &bus,
+            &mut pose,
+            &mut events,
+        );
+
+        let r = aux.sin_phase.hypot(aux.cos_phase);
+        assert!((r - 1.0).abs() < 1e-5, "phase norm {r}");
+        assert_eq!(locks, [true, false]);
+        assert!(pose.contact.contains(ContactFlags::LEFT_FOOT));
+        assert!(!pose.contact.contains(ContactFlags::RIGHT_FOOT));
+        assert!(pose.contact.contains(ContactFlags::LEFT_HAND));
+        assert!(pose.contact.contains(ContactFlags::PELVIS_SEAT));
+        assert_eq!(events.len, 1);
+
+        let want_cycle = (prev_cycle + 1.5 * dt).rem_euclid(1.0);
+        let d = (pose.phase.cycle - want_cycle).rem_euclid(1.0);
+        assert!(d.min(1.0 - d) < 1e-4, "cycle {} vs want {want_cycle}", pose.phase.cycle);
+
+        // Steady-state frame with NaN dt must stay finite and keep caller hips_vel untouched.
+        let sentinel_hips_vel = Vec3::new(0.25, 0.0, 1.2);
+        pose.hips_vel = sentinel_hips_vel;
+        let (_, locks2) = engine.step_fpinst04_aux(
+            &model,
+            &inp,
+            &style,
+            f32::NAN,
+            f32::NAN,
+            &joint_map,
+            &mut scratch,
+            &mut hyst,
+            &bus,
+            &mut pose,
+            &mut events,
+        );
+        assert_eq!(locks2, [true, false]);
+        assert_eq!(pose.hips_vel, sentinel_hips_vel);
+        assert!(pose.phase.cycle.is_finite() && pose.phase.freq_hz == 0.0);
+        assert!(pose.rot[..sk.len()].iter().all(|q| q.is_finite() && (q.length() - 1.0).abs() < 1e-5));
     }
 }
