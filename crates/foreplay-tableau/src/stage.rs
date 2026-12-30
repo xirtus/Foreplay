@@ -164,247 +164,449 @@ fn hands() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-/// Tightens the horizontal pixel offset span `[0, span)` on a scanline for linear edge inequalities
-/// `e0 + k * de >= 0` across all three barycentric edges, padded by 1 pixel on each side so
-/// floating-point rounding never drops a boundary pixel.
+const SUBPIX_SHIFT: u32 = 8;
+const SUBPIX_F: f32 = (1u32 << SUBPIX_SHIFT) as f32;
+const HALF_SUBPIX: i64 = 1i64 << (SUBPIX_SHIFT - 1);
+const FP_COORD_LIMIT: f32 = 1.0e6;
+const FP_DIM_LIMIT: usize = 1_000_000;
+
+/// Top-left fill-rule bias for a directed edge `a -> b` in CW (`area > 0`, Y-down) screen space.
+/// Returns `0` for top/left edges (inclusive on `e == 0`) and `-1` otherwise (exclusive on `e == 0`).
 #[inline]
-fn tighten_span(span: usize, e: [f32; 3], de: [f32; 3], inv_de: [f32; 3]) -> (usize, usize) {
-    let mut k_lo = 0.0f32;
-    let mut k_hi = span as f32;
+fn edge_bias(ax: i64, ay: i64, bx: i64, by: i64) -> i64 {
+    let dy = by - ay;
+    let dx = bx - ax;
+    if dy < 0 || (dy == 0 && dx > 0) { 0 } else { -1 }
+}
+
+/// Exact integer horizontal span `[s0, s1)` within `[0, span)` where all three linear edge
+/// inequalities `e[i] + k * de[i] >= 0` hold simultaneously. Every pixel in `[s0, s1)` is
+/// guaranteed to be covered, with zero padding and zero floating-point drift.
+#[inline]
+fn tighten_span_i64(span: usize, e: [i64; 3], de: [i64; 3]) -> (usize, usize) {
+    let mut k_lo = 0i64;
+    let mut k_hi = span as i64 - 1;
     for i in 0..3 {
-        let d = de[i];
-        if d > 1e-12 {
-            k_lo = k_lo.max(-e[i] * inv_de[i]);
-        } else if d < -1e-12 {
-            k_hi = k_hi.min(-e[i] * inv_de[i]);
-        } else if e[i] < 0.0 {
+        let ei = e[i];
+        let di = de[i];
+        if di > 0 {
+            if ei < 0 {
+                let need = (-ei - 1) / di + 1;
+                if need > k_lo {
+                    k_lo = need;
+                }
+            }
+        } else if di < 0 {
+            if ei < 0 {
+                return (0, 0);
+            }
+            let allow = ei / (-di);
+            if allow < k_hi {
+                k_hi = allow;
+            }
+        } else if ei < 0 {
             return (0, 0);
         }
     }
-    if k_lo > k_hi + 1.0 {
+    if k_lo > k_hi {
         return (0, 0);
     }
-    let s0 = (k_lo.floor().max(0.0) as usize).saturating_sub(1).min(span);
-    let s1 = (k_hi.ceil().max(0.0) as usize).saturating_add(1).min(span);
-    (s0, s1)
+    (k_lo as usize, (k_hi + 1) as usize)
 }
 
-/// Draws a triangle into rows `rows` using Pineda incremental edge stepping, backface-culling
-/// when `!both`, calling `put(dot, distance, corner weights)` for each covered pixel.
-fn draw(p: [Vec3; 3], both: bool, wide: usize, rows: std::ops::Range<usize>, mut put: impl FnMut(usize, f32, [f32; 3])) {
-    let area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x);
-    // Screen Y runs downward while 3D normals are CCW outward, so front faces have area < 0.
-    if !area.is_finite() || if both { area.abs() < 1e-9 } else { area >= -1e-9 } {
+/// Precomputed fixed-point (`1/256` px) CW-normalized triangle for watertight top-left
+/// rasterization across shared edges.
+struct FixedTri {
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+    swapped: bool,
+    z0: f32,
+    z1: f32,
+    z2: f32,
+    inv_area: f32,
+    bias: [i64; 3],
+    e_start: [i64; 3],
+    de_dx: [i64; 3],
+    de_dy: [i64; 3],
+}
+
+impl FixedTri {
+    #[inline]
+    fn from_screen(p: [Vec3; 3], both: bool, wide: usize, rows: &std::ops::Range<usize>) -> Option<Self> {
+        let x0i = (p[0].x * SUBPIX_F).round() as i64;
+        let y0i = (p[0].y * SUBPIX_F).round() as i64;
+        let mut x1i = (p[1].x * SUBPIX_F).round() as i64;
+        let mut y1i = (p[1].y * SUBPIX_F).round() as i64;
+        let mut x2i = (p[2].x * SUBPIX_F).round() as i64;
+        let mut y2i = (p[2].y * SUBPIX_F).round() as i64;
+        let mut area = (x1i - x0i) * (y2i - y0i) - (y1i - y0i) * (x2i - x0i);
+        // Screen Y runs downward while 3D normals are CCW outward, so front faces have area < 0.
+        if if both { area == 0 } else { area >= 0 } {
+            return None;
+        }
+        let lo_xi = x0i.min(x1i).min(x2i);
+        let hi_xi = x0i.max(x1i).max(x2i);
+        let lo_yi = y0i.min(y1i).min(y2i);
+        let hi_yi = y0i.max(y1i).max(y2i);
+        let x0 = ((lo_xi + (HALF_SUBPIX - 1)) >> SUBPIX_SHIFT).max(0).min(wide as i64) as usize;
+        let x1 = (((hi_xi - HALF_SUBPIX) >> SUBPIX_SHIFT) + 1).clamp(0, wide as i64) as usize;
+        let y0 = ((lo_yi + (HALF_SUBPIX - 1)) >> SUBPIX_SHIFT).clamp(rows.start as i64, rows.end as i64) as usize;
+        let y1 = (((hi_yi - HALF_SUBPIX) >> SUBPIX_SHIFT) + 1).clamp(rows.start as i64, rows.end as i64) as usize;
+        if x0 >= x1 || y0 >= y1 {
+            return None;
+        }
+        let (z0, mut z1, mut z2) = (p[0].z, p[1].z, p[2].z);
+        let swapped = area < 0;
+        if swapped {
+            std::mem::swap(&mut x1i, &mut x2i);
+            std::mem::swap(&mut y1i, &mut y2i);
+            std::mem::swap(&mut z1, &mut z2);
+            area = -area;
+        }
+        let px0 = ((x0 as i64) << SUBPIX_SHIFT) + HALF_SUBPIX;
+        let py0 = ((y0 as i64) << SUBPIX_SHIFT) + HALF_SUBPIX;
+        let b0 = edge_bias(x1i, y1i, x2i, y2i);
+        let b1 = edge_bias(x2i, y2i, x0i, y0i);
+        let b2 = edge_bias(x0i, y0i, x1i, y1i);
+        let e0 = (x2i - x1i) * (py0 - y1i) - (y2i - y1i) * (px0 - x1i) + b0;
+        let e1 = (x0i - x2i) * (py0 - y2i) - (y0i - y2i) * (px0 - x2i) + b1;
+        let e2 = (x1i - x0i) * (py0 - y0i) - (y1i - y0i) * (px0 - x0i) + b2;
+        let de_dx = [
+            (y1i - y2i) << SUBPIX_SHIFT,
+            (y2i - y0i) << SUBPIX_SHIFT,
+            (y0i - y1i) << SUBPIX_SHIFT,
+        ];
+        let de_dy = [
+            (x2i - x1i) << SUBPIX_SHIFT,
+            (x0i - x2i) << SUBPIX_SHIFT,
+            (x1i - x0i) << SUBPIX_SHIFT,
+        ];
+        Some(Self {
+            x0,
+            x1,
+            y0,
+            y1,
+            swapped,
+            z0,
+            z1,
+            z2,
+            inv_area: (1.0 / area as f64) as f32,
+            bias: [b0, b1, b2],
+            e_start: [e0, e1, e2],
+            de_dx,
+            de_dy,
+        })
+    }
+}
+
+/// Overflow-free `f64` fallback rasterizer for triangles whose screen coordinates or target
+/// dimensions exceed the `i64` fixed-point range (`|coord| > 1e6`).
+fn draw_wide_f64(p: [Vec3; 3], both: bool, wide: usize, rows: std::ops::Range<usize>, mut put: impl FnMut(usize, f32, [f32; 3])) {
+    let x0f = f64::from(p[0].x);
+    let y0f = f64::from(p[0].y);
+    let mut x1f = f64::from(p[1].x);
+    let mut y1f = f64::from(p[1].y);
+    let mut x2f = f64::from(p[2].x);
+    let mut y2f = f64::from(p[2].y);
+    let mut area = (x1f - x0f) * (y2f - y0f) - (y1f - y0f) * (x2f - x0f);
+    if !area.is_finite() || if both { area.abs() < 1e-18 } else { area >= -1e-18 } {
         return;
     }
-    let lo = p[0].min(p[1]).min(p[2]);
-    let hi = p[0].max(p[1]).max(p[2]);
-    if !lo.is_finite() || !hi.is_finite() || hi.x < 0.0 || lo.x > wide as f32 || hi.y < rows.start as f32 || lo.y > rows.end as f32 || lo.z < 0.05 {
-        return;
-    }
-    let y0 = (lo.y - 0.5).ceil().max(rows.start as f32) as usize;
-    let y1 = ((hi.y - 0.5).floor() + 1.0).clamp(0.0, rows.end as f32) as usize;
-    let x0 = (lo.x - 0.5).ceil().max(0.0) as usize;
-    let x1 = ((hi.x - 0.5).floor() + 1.0).clamp(0.0, wide as f32) as usize;
+    let lo_x = x0f.min(x1f).min(x2f);
+    let hi_x = x0f.max(x1f).max(x2f);
+    let lo_y = y0f.min(y1f).min(y2f);
+    let hi_y = y0f.max(y1f).max(y2f);
+    let y0 = (lo_y - 0.5).ceil().max(rows.start as f64).min(rows.end as f64) as usize;
+    let y1 = ((hi_y - 0.5).floor() + 1.0).clamp(rows.start as f64, rows.end as f64) as usize;
+    let x0 = (lo_x - 0.5).ceil().max(0.0).min(wide as f64) as usize;
+    let x1 = ((hi_x - 0.5).floor() + 1.0).clamp(0.0, wide as f64) as usize;
     if y0 >= y1 || x0 >= x1 {
         return;
     }
-    let inv = 1.0 / area;
-    let a0 = x0 as f32 + 0.5;
-    let b0 = y0 as f32 + 0.5;
-    let u_start = ((p[1].x - a0) * (p[2].y - b0) - (p[1].y - b0) * (p[2].x - a0)) * inv;
-    let v_start = ((p[2].x - a0) * (p[0].y - b0) - (p[2].y - b0) * (p[0].x - a0)) * inv;
-    if x1 - x0 == 1 && y1 - y0 == 1 {
-        let w = 1.0 - u_start - v_start;
-        if u_start >= 0.0 && v_start >= 0.0 && w >= 0.0 {
-            put((y0 - rows.start) * wide + x0, u_start * p[0].z + v_start * p[1].z + w * p[2].z, [u_start, v_start, w]);
-        }
-        return;
+    let (z0, mut z1, mut z2) = (p[0].z, p[1].z, p[2].z);
+    let swapped = area < 0.0;
+    if swapped {
+        std::mem::swap(&mut x1f, &mut x2f);
+        std::mem::swap(&mut y1f, &mut y2f);
+        std::mem::swap(&mut z1, &mut z2);
+        area = -area;
     }
-    let du_dx = (p[1].y - p[2].y) * inv;
-    let dv_dx = (p[2].y - p[0].y) * inv;
-    let dw_dx = -du_dx - dv_dx;
-    let du_dy = (p[2].x - p[1].x) * inv;
-    let dv_dy = (p[0].x - p[2].x) * inv;
-    let dz0 = p[0].z - p[2].z;
-    let dz1 = p[1].z - p[2].z;
-    let dd_dx = dz0 * du_dx + dz1 * dv_dx;
-
-    let span = x1 - x0;
-    if span <= 16 {
-        for y in y0..y1 {
-            let dy = (y - y0) as f32;
-            let mut u = u_start + dy * du_dy;
-            let mut v = v_start + dy * dv_dy;
-            let mut w = 1.0 - u - v;
-            let mut d = u * p[0].z + v * p[1].z + w * p[2].z;
-            let row_off = (y - rows.start) * wide;
-            for x in x0..x1 {
-                if u >= 0.0 && v >= 0.0 && w >= 0.0 {
-                    put(row_off + x, d, [u, v, w]);
-                }
-                u += du_dx;
-                v += dv_dx;
-                w += dw_dx;
-                d += dd_dx;
-            }
-        }
-    } else {
-        let de = [du_dx, dv_dx, dw_dx];
-        let inv_de = de.map(|v| if v.abs() > 1e-12 { 1.0 / v } else { 0.0 });
-        for y in y0..y1 {
-            let dy = (y - y0) as f32;
-            let u_row = u_start + dy * du_dy;
-            let v_row = v_start + dy * dv_dy;
-            let w_row = 1.0 - u_row - v_row;
-            let (s0, s1) = tighten_span(span, [u_row, v_row, w_row], de, inv_de);
-            if s0 < s1 {
-                let f = s0 as f32;
-                let mut u = u_row + f * du_dx;
-                let mut v = v_row + f * dv_dx;
-                let mut w = 1.0 - u - v;
-                let mut d = u * p[0].z + v * p[1].z + w * p[2].z;
-                let row_off = (y - rows.start) * wide;
-                for x in (x0 + s0)..(x0 + s1) {
-                    if u >= 0.0 && v >= 0.0 && w >= 0.0 {
-                        put(row_off + x, d, [u, v, w]);
-                    }
-                    u += du_dx;
-                    v += dv_dx;
-                    w += dw_dx;
-                    d += dd_dx;
-                }
+    let inv = 1.0 / area;
+    let tl = |ax: f64, ay: f64, bx: f64, by: f64| {
+        let dy = by - ay;
+        let dx = bx - ax;
+        dy < 0.0 || (dy == 0.0 && dx > 0.0)
+    };
+    let tl0 = tl(x1f, y1f, x2f, y2f);
+    let tl1 = tl(x2f, y2f, x0f, y0f);
+    let tl2 = tl(x0f, y0f, x1f, y1f);
+    for y in y0..y1 {
+        let py = y as f64 + 0.5;
+        let row_off = (y - rows.start) * wide;
+        for x in x0..x1 {
+            let px = x as f64 + 0.5;
+            let e0 = (x2f - x1f) * (py - y1f) - (y2f - y1f) * (px - x1f);
+            let e1 = (x0f - x2f) * (py - y2f) - (y0f - y2f) * (px - x2f);
+            let e2 = (x1f - x0f) * (py - y0f) - (y1f - y0f) * (px - x0f);
+            if (e0 > 0.0 || (e0 == 0.0 && tl0))
+                && (e1 > 0.0 || (e1 == 0.0 && tl1))
+                && (e2 > 0.0 || (e2 == 0.0 && tl2))
+            {
+                let u = (e0 * inv) as f32;
+                let v = (e1 * inv) as f32;
+                let w = (e2 * inv) as f32;
+                let d = u * z0 + v * z1 + w * z2;
+                let b = if swapped { [u, w, v] } else { [u, v, w] };
+                put(row_off + x, d, b);
             }
         }
     }
 }
 
-/// Depth-only Pineda rasterizer into quantized `u16` shadow rows.
-/// `p[i].z` is already in relative quantized depth units `(half_span - (pos - mid).dot(z)) * inv_span + 0.5`.
-#[inline]
-fn draw_depth<const BOTH: bool>(p: [Vec3; 3], wide: usize, rows: std::ops::Range<usize>, deep: &mut [u16]) {
-    let area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x);
-    if !area.is_finite() || if BOTH { area.abs() < 1e-9 } else { area >= -1e-9 } {
+/// Draws a triangle into rows `rows` using fixed-point (`1/256` px) edge equations with the
+/// top-left fill rule so shared edges never crack or double-draw, backface-culling when `!both`,
+/// calling `put(dot, distance, corner weights)` for each covered pixel.
+fn draw(p: [Vec3; 3], both: bool, wide: usize, rows: std::ops::Range<usize>, mut put: impl FnMut(usize, f32, [f32; 3])) {
+    if !p[0].x.is_finite() || !p[0].y.is_finite() || !p[0].z.is_finite()
+        || !p[1].x.is_finite() || !p[1].y.is_finite() || !p[1].z.is_finite()
+        || !p[2].x.is_finite() || !p[2].y.is_finite() || !p[2].z.is_finite()
+    {
         return;
     }
     let lo_x = p[0].x.min(p[1].x).min(p[2].x);
     let hi_x = p[0].x.max(p[1].x).max(p[2].x);
     let lo_y = p[0].y.min(p[1].y).min(p[2].y);
     let hi_y = p[0].y.max(p[1].y).max(p[2].y);
-    if !lo_x.is_finite() || !hi_x.is_finite() || !lo_y.is_finite() || !hi_y.is_finite()
-        || hi_x < 0.0 || lo_x > wide as f32 || hi_y < rows.start as f32 || lo_y > rows.end as f32
-        || !p[0].z.is_finite() || !p[1].z.is_finite() || !p[2].z.is_finite()
+    let lo_z = p[0].z.min(p[1].z).min(p[2].z);
+    if hi_x < 0.0 || lo_x > wide as f32 || hi_y < rows.start as f32 || lo_y > rows.end as f32 || lo_z < 0.05 {
+        return;
+    }
+    if lo_x < -FP_COORD_LIMIT || hi_x > FP_COORD_LIMIT || lo_y < -FP_COORD_LIMIT || hi_y > FP_COORD_LIMIT
+        || wide > FP_DIM_LIMIT || rows.end > FP_DIM_LIMIT
+    {
+        draw_wide_f64(p, both, wide, rows, put);
+        return;
+    }
+    let Some(ft) = FixedTri::from_screen(p, both, wide, &rows) else {
+        return;
+    };
+    let [b0, b1, b2] = ft.bias;
+    let [de0_dx, de1_dx, de2_dx] = ft.de_dx;
+    let [de0_dy, de1_dy, de2_dy] = ft.de_dy;
+    let inv = ft.inv_area;
+    let dz0 = ft.z0 - ft.z2;
+    let dz1 = ft.z1 - ft.z2;
+    let du_dx = de0_dx as f32 * inv;
+    let dv_dx = de1_dx as f32 * inv;
+    let dd_dx = dz0 * du_dx + dz1 * dv_dx;
+
+    if ft.x1 - ft.x0 == 1 && ft.y1 - ft.y0 == 1 {
+        let [e0, e1, e2] = ft.e_start;
+        if (e0 | e1 | e2) >= 0 {
+            let u = (e0 - b0) as f32 * inv;
+            let v = (e1 - b1) as f32 * inv;
+            let w = (e2 - b2) as f32 * inv;
+            let d = u * dz0 + v * dz1 + ft.z2;
+            let b = if ft.swapped { [u, w, v] } else { [u, v, w] };
+            put((ft.y0 - rows.start) * wide + ft.x0, d, b);
+        }
+        return;
+    }
+
+    let span = ft.x1 - ft.x0;
+    if span <= 16 {
+        let [mut e0_row, mut e1_row, mut e2_row] = ft.e_start;
+        for y in ft.y0..ft.y1 {
+            let mut e0 = e0_row;
+            let mut e1 = e1_row;
+            let mut e2 = e2_row;
+            let mut d = ((e0 - b0) as f32 * inv) * dz0 + ((e1 - b1) as f32 * inv) * dz1 + ft.z2;
+            let row_off = (y - rows.start) * wide;
+            for x in ft.x0..ft.x1 {
+                if (e0 | e1 | e2) >= 0 {
+                    let u = (e0 - b0) as f32 * inv;
+                    let v = (e1 - b1) as f32 * inv;
+                    let w = (e2 - b2) as f32 * inv;
+                    let b = if ft.swapped { [u, w, v] } else { [u, v, w] };
+                    put(row_off + x, d, b);
+                }
+                e0 += de0_dx;
+                e1 += de1_dx;
+                e2 += de2_dx;
+                d += dd_dx;
+            }
+            e0_row += de0_dy;
+            e1_row += de1_dy;
+            e2_row += de2_dy;
+        }
+    } else {
+        let [mut e0_row, mut e1_row, mut e2_row] = ft.e_start;
+        for y in ft.y0..ft.y1 {
+            let (s0, s1) = tighten_span_i64(span, [e0_row, e1_row, e2_row], ft.de_dx);
+            if s0 < s1 {
+                let s0_i = s0 as i64;
+                let mut e0 = e0_row + s0_i * de0_dx;
+                let mut e1 = e1_row + s0_i * de1_dx;
+                let mut e2 = e2_row + s0_i * de2_dx;
+                let mut d = ((e0 - b0) as f32 * inv) * dz0 + ((e1 - b1) as f32 * inv) * dz1 + ft.z2;
+                let row_off = (y - rows.start) * wide;
+                for x in (ft.x0 + s0)..(ft.x0 + s1) {
+                    let u = (e0 - b0) as f32 * inv;
+                    let v = (e1 - b1) as f32 * inv;
+                    let w = (e2 - b2) as f32 * inv;
+                    let b = if ft.swapped { [u, w, v] } else { [u, v, w] };
+                    put(row_off + x, d, b);
+                    e0 += de0_dx;
+                    e1 += de1_dx;
+                    e2 += de2_dx;
+                    d += dd_dx;
+                }
+            }
+            e0_row += de0_dy;
+            e1_row += de1_dy;
+            e2_row += de2_dy;
+        }
+    }
+}
+
+/// Depth-only fixed-point (`1/256` px) rasterizer with the top-left fill rule into quantized
+/// `u16` shadow rows. `p[i].z` is already in relative quantized depth units
+/// `(half_span - (pos - mid).dot(z)) * inv_span + 0.5`.
+#[inline]
+fn draw_depth<const BOTH: bool>(p: [Vec3; 3], wide: usize, rows: std::ops::Range<usize>, deep: &mut [u16]) {
+    if !p[0].x.is_finite() || !p[0].y.is_finite() || !p[0].z.is_finite()
+        || !p[1].x.is_finite() || !p[1].y.is_finite() || !p[1].z.is_finite()
+        || !p[2].x.is_finite() || !p[2].y.is_finite() || !p[2].z.is_finite()
     {
         return;
     }
-    let y0 = (lo_y - 0.5).ceil().max(rows.start as f32) as usize;
-    let y1 = ((hi_y - 0.5).floor() + 1.0).clamp(0.0, rows.end as f32) as usize;
-    let x0 = (lo_x - 0.5).ceil().max(0.0) as usize;
-    let x1 = ((hi_x - 0.5).floor() + 1.0).clamp(0.0, wide as f32) as usize;
-    if y0 >= y1 || x0 >= x1 {
+    let lo_x = p[0].x.min(p[1].x).min(p[2].x);
+    let hi_x = p[0].x.max(p[1].x).max(p[2].x);
+    let lo_y = p[0].y.min(p[1].y).min(p[2].y);
+    let hi_y = p[0].y.max(p[1].y).max(p[2].y);
+    if hi_x < 0.0 || lo_x > wide as f32 || hi_y < rows.start as f32 || lo_y > rows.end as f32 {
         return;
     }
-    let inv = 1.0 / area;
-    let a0 = x0 as f32 + 0.5;
-    let b0 = y0 as f32 + 0.5;
-    let u_start = ((p[1].x - a0) * (p[2].y - b0) - (p[1].y - b0) * (p[2].x - a0)) * inv;
-    let v_start = ((p[2].x - a0) * (p[0].y - b0) - (p[2].y - b0) * (p[0].x - a0)) * inv;
-    if x1 - x0 == 1 && y1 - y0 == 1 {
-        let w = 1.0 - u_start - v_start;
-        if u_start >= 0.0 && v_start >= 0.0 && w >= 0.0 {
-            let q = u_start * p[0].z + v_start * p[1].z + w * p[2].z;
+    if lo_x < -FP_COORD_LIMIT || hi_x > FP_COORD_LIMIT || lo_y < -FP_COORD_LIMIT || hi_y > FP_COORD_LIMIT
+        || wide > FP_DIM_LIMIT || rows.end > FP_DIM_LIMIT
+    {
+        draw_wide_f64(p, BOTH, wide, rows, |idx, q, _| {
             let qv = q.clamp(0.0, 65534.0) as u16;
-            let slot = &mut deep[(y0 - rows.start) * wide + x0];
+            let slot = &mut deep[idx];
+            if qv < *slot {
+                *slot = qv;
+            }
+        });
+        return;
+    }
+    let Some(ft) = FixedTri::from_screen(p, BOTH, wide, &rows) else {
+        return;
+    };
+    let [b0, b1, _] = ft.bias;
+    let [de0_dx, de1_dx, de2_dx] = ft.de_dx;
+    let [de0_dy, de1_dy, de2_dy] = ft.de_dy;
+    let inv = ft.inv_area;
+    let dz0 = ft.z0 - ft.z2;
+    let dz1 = ft.z1 - ft.z2;
+    let dq_dx = dz0 * (de0_dx as f32 * inv) + dz1 * (de1_dx as f32 * inv);
+    let in_range = ft.z0 >= 0.0 && ft.z0 <= 65534.0 && ft.z1 >= 0.0 && ft.z1 <= 65534.0 && ft.z2 >= 0.0 && ft.z2 <= 65534.0;
+
+    if ft.x1 - ft.x0 == 1 && ft.y1 - ft.y0 == 1 {
+        let [e0, e1, e2] = ft.e_start;
+        if (e0 | e1 | e2) >= 0 {
+            let q = ((e0 - b0) as f32 * inv) * dz0 + ((e1 - b1) as f32 * inv) * dz1 + ft.z2;
+            let qv = q.clamp(0.0, 65534.0) as u16;
+            let slot = &mut deep[(ft.y0 - rows.start) * wide + ft.x0];
             if qv < *slot {
                 *slot = qv;
             }
         }
         return;
     }
-    let du_dx = (p[1].y - p[2].y) * inv;
-    let dv_dx = (p[2].y - p[0].y) * inv;
-    let dw_dx = -du_dx - dv_dx;
-    let du_dy = (p[2].x - p[1].x) * inv;
-    let dv_dy = (p[0].x - p[2].x) * inv;
-    let dz0 = p[0].z - p[2].z;
-    let dz1 = p[1].z - p[2].z;
-    let dq_dx = dz0 * du_dx + dz1 * dv_dx;
 
-    let in_range = p[0].z >= 0.0 && p[0].z <= 65534.0 && p[1].z >= 0.0 && p[1].z <= 65534.0 && p[2].z >= 0.0 && p[2].z <= 65534.0;
-    let span = x1 - x0;
+    let span = ft.x1 - ft.x0;
     if span <= 16 {
+        let [mut e0_row, mut e1_row, mut e2_row] = ft.e_start;
         if in_range {
-            for y in y0..y1 {
-                let dy = (y - y0) as f32;
-                let mut u = u_start + dy * du_dy;
-                let mut v = v_start + dy * dv_dy;
-                let mut w = 1.0 - u - v;
-                let mut q = u * dz0 + v * dz1 + p[2].z;
+            for y in ft.y0..ft.y1 {
+                let mut e0 = e0_row;
+                let mut e1 = e1_row;
+                let mut e2 = e2_row;
+                let mut q = ((e0 - b0) as f32 * inv) * dz0 + ((e1 - b1) as f32 * inv) * dz1 + ft.z2;
                 let row = &mut deep[(y - rows.start) * wide..(y - rows.start + 1) * wide];
-                for slot in &mut row[x0..x1] {
-                    if u >= 0.0 && v >= 0.0 && w >= 0.0 {
+                for slot in &mut row[ft.x0..ft.x1] {
+                    if (e0 | e1 | e2) >= 0 {
                         let qv = q as u16;
                         if qv < *slot {
                             *slot = qv;
                         }
                     }
-                    u += du_dx;
-                    v += dv_dx;
-                    w += dw_dx;
+                    e0 += de0_dx;
+                    e1 += de1_dx;
+                    e2 += de2_dx;
                     q += dq_dx;
                 }
+                e0_row += de0_dy;
+                e1_row += de1_dy;
+                e2_row += de2_dy;
             }
         } else {
-            for y in y0..y1 {
-                let dy = (y - y0) as f32;
-                let mut u = u_start + dy * du_dy;
-                let mut v = v_start + dy * dv_dy;
-                let mut w = 1.0 - u - v;
-                let mut q = u * dz0 + v * dz1 + p[2].z;
+            for y in ft.y0..ft.y1 {
+                let mut e0 = e0_row;
+                let mut e1 = e1_row;
+                let mut e2 = e2_row;
+                let mut q = ((e0 - b0) as f32 * inv) * dz0 + ((e1 - b1) as f32 * inv) * dz1 + ft.z2;
                 let row = &mut deep[(y - rows.start) * wide..(y - rows.start + 1) * wide];
-                for slot in &mut row[x0..x1] {
-                    if u >= 0.0 && v >= 0.0 && w >= 0.0 {
+                for slot in &mut row[ft.x0..ft.x1] {
+                    if (e0 | e1 | e2) >= 0 {
                         let qv = q.clamp(0.0, 65534.0) as u16;
                         if qv < *slot {
                             *slot = qv;
                         }
                     }
-                    u += du_dx;
-                    v += dv_dx;
-                    w += dw_dx;
+                    e0 += de0_dx;
+                    e1 += de1_dx;
+                    e2 += de2_dx;
                     q += dq_dx;
                 }
+                e0_row += de0_dy;
+                e1_row += de1_dy;
+                e2_row += de2_dy;
             }
         }
     } else {
-        let de = [du_dx, dv_dx, dw_dx];
-        let inv_de = de.map(|v| if v.abs() > 1e-12 { 1.0 / v } else { 0.0 });
-        for y in y0..y1 {
-            let dy = (y - y0) as f32;
-            let u_row = u_start + dy * du_dy;
-            let v_row = v_start + dy * dv_dy;
-            let w_row = 1.0 - u_row - v_row;
-            let (s0, s1) = tighten_span(span, [u_row, v_row, w_row], de, inv_de);
+        let [mut e0_row, mut e1_row, mut e2_row] = ft.e_start;
+        for y in ft.y0..ft.y1 {
+            let (s0, s1) = tighten_span_i64(span, [e0_row, e1_row, e2_row], ft.de_dx);
             if s0 < s1 {
-                let f = s0 as f32;
-                let mut u = u_row + f * du_dx;
-                let mut v = v_row + f * dv_dx;
-                let mut w = 1.0 - u - v;
-                let mut q = u * dz0 + v * dz1 + p[2].z;
+                let s0_i = s0 as i64;
+                let e0 = e0_row + s0_i * de0_dx;
+                let e1 = e1_row + s0_i * de1_dx;
+                let mut q = ((e0 - b0) as f32 * inv) * dz0 + ((e1 - b1) as f32 * inv) * dz1 + ft.z2;
                 let row = &mut deep[(y - rows.start) * wide..(y - rows.start + 1) * wide];
-                for slot in &mut row[(x0 + s0)..(x0 + s1)] {
-                    if u >= 0.0 && v >= 0.0 && w >= 0.0 {
-                        let qv = if in_range { q as u16 } else { q.clamp(0.0, 65534.0) as u16 };
+                if in_range {
+                    for slot in &mut row[(ft.x0 + s0)..(ft.x0 + s1)] {
+                        let qv = q as u16;
                         if qv < *slot {
                             *slot = qv;
                         }
+                        q += dq_dx;
                     }
-                    u += du_dx;
-                    v += dv_dx;
-                    w += dw_dx;
-                    q += dq_dx;
+                } else {
+                    for slot in &mut row[(ft.x0 + s0)..(ft.x0 + s1)] {
+                        let qv = q.clamp(0.0, 65534.0) as u16;
+                        if qv < *slot {
+                            *slot = qv;
+                        }
+                        q += dq_dx;
+                    }
                 }
             }
+            e0_row += de0_dy;
+            e1_row += de1_dy;
+            e2_row += de2_dy;
         }
     }
 }
@@ -1116,6 +1318,73 @@ mod tests {
         assert_eq!(count(back_tri, false), 0, "back-facing triangle should be culled when !both");
         assert!(count(back_tri, true) > 20, "back-facing triangle should draw when both");
         assert!(count(front_tri, false) > 20, "front-facing triangle should draw when !both");
+    }
+
+    #[test]
+    fn shared_diagonal_quad_covers_every_pixel_without_cracks() {
+        let check_quad = |n: usize, t0: [Vec3; 3], t1: [Vec3; 3], both: bool, label: &str| {
+            let mut hits = vec![0usize; n * n];
+            draw(t0, both, n, 0..n, |i, d, b| {
+                hits[i] += 1;
+                assert!((d - 1.0).abs() < 1e-5, "{label}: bad depth {d}");
+                assert!(b.iter().all(|&w| w >= 0.0), "{label}: negative bary {b:?}");
+            });
+            draw(t1, both, n, 0..n, |i, d, b| {
+                hits[i] += 1;
+                assert!((d - 1.0).abs() < 1e-5, "{label}: bad depth {d}");
+                assert!(b.iter().all(|&w| w >= 0.0), "{label}: negative bary {b:?}");
+            });
+            let uncovered = hits.iter().filter(|&&c| c == 0).count();
+            let doubled = hits.iter().filter(|&&c| c > 1).count();
+            assert_eq!(uncovered, 0, "{label}: {uncovered} uncovered pixels");
+            assert_eq!(doubled, 0, "{label}: {doubled} double-drawn pixels");
+
+            let mut deep = vec![u16::MAX; n * n];
+            if both {
+                draw_depth::<true>(t0, n, 0..n, &mut deep);
+                draw_depth::<true>(t1, n, 0..n, &mut deep);
+            } else {
+                draw_depth::<false>(t0, n, 0..n, &mut deep);
+                draw_depth::<false>(t1, n, 0..n, &mut deep);
+            }
+            let depth_holes = deep.iter().filter(|&&q| q == u16::MAX).count();
+            assert_eq!(depth_holes, 0, "{label}: {depth_holes} uncovered depth pixels");
+        };
+
+        // Exact review reproducer: 96x96 CW square split along diagonal with both = true (span > 16).
+        let s = 96.0f32;
+        check_quad(
+            96,
+            [vec3(0.0, 0.0, 1.0), vec3(s, 0.0, 1.0), vec3(s, s, 1.0)],
+            [vec3(0.0, 0.0, 1.0), vec3(s, s, 1.0), vec3(0.0, s, 1.0)],
+            true,
+            "96x96 cw both=true",
+        );
+        // Front-facing (CCW in Y-down) 96x96 split with backface culling enabled (both = false).
+        check_quad(
+            96,
+            [vec3(0.0, 0.0, 1.0), vec3(s, s, 1.0), vec3(s, 0.0, 1.0)],
+            [vec3(0.0, 0.0, 1.0), vec3(0.0, s, 1.0), vec3(s, s, 1.0)],
+            false,
+            "96x96 ccw both=false",
+        );
+        // Mixed winding along the shared diagonal with both = true.
+        check_quad(
+            96,
+            [vec3(0.0, 0.0, 1.0), vec3(s, 0.0, 1.0), vec3(s, s, 1.0)],
+            [vec3(0.0, 0.0, 1.0), vec3(0.0, s, 1.0), vec3(s, s, 1.0)],
+            true,
+            "96x96 mixed both=true",
+        );
+        // Narrow 12x12 split exercising the span <= 16 path.
+        let m = 12.0f32;
+        check_quad(
+            12,
+            [vec3(0.0, 0.0, 1.0), vec3(m, 0.0, 1.0), vec3(m, m, 1.0)],
+            [vec3(0.0, 0.0, 1.0), vec3(m, m, 1.0), vec3(0.0, m, 1.0)],
+            true,
+            "12x12 cw both=true",
+        );
     }
 
     #[test]
