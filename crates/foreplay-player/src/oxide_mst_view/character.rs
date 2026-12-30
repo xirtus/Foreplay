@@ -230,6 +230,7 @@ impl OxideMstRenderer {
             wgpu::TextureFormat::Rgba8UnormSrgb,
             true,
         );
+        drop(pixels);
         let mut gpu = upload_skinned_fpa_to_gpu(device, &mesh, label);
         gpu.material = Some(create_gpu_material(
             device,
