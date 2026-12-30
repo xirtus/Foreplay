@@ -7,6 +7,51 @@
 use bevy_math::{Quat, Vec2, Vec3};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// Fast non-cryptographic hasher for internal vertex/edge tables.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Mix(u64);
+
+impl Hasher for Mix {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 29)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    #[inline]
+    fn write_u32(&mut self, x: u32) {
+        self.write_u64(u64::from(x));
+    }
+    #[inline]
+    fn write_i32(&mut self, x: i32) {
+        self.write_u64(x as u64);
+    }
+    #[inline]
+    fn write_u64(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(23) ^ x).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+pub(crate) type Quick<K, V> = HashMap<K, V, BuildHasherDefault<Mix>>;
+
+#[inline]
+fn pack_edge(a: u32, b: u32) -> u64 {
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    (u64::from(lo) << 32) | u64::from(hi)
+}
+
+#[inline]
+fn cell_hash(x: i32, y: i32, z: i32) -> usize {
+    let h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (y as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ (z as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (h ^ (h >> 30)) as usize
+}
 
 /// A sheet or a closed skin.
 #[derive(Clone, Debug, Default)]
@@ -128,75 +173,112 @@ pub fn polygon(p: Vec2, v: &[Vec2], r: f32) -> f32 {
 }
 
 impl Mesh {
-    /// A sheet of `nu` by `nv` cells.
-    #[must_use]
-    pub fn grid(nu: usize, nv: usize, f: impl Fn(f32, f32) -> Vec3) -> Self {
-        let mut m = Self::default();
+    fn raw_grid(nu: usize, nv: usize, f: impl Fn(f32, f32) -> Vec3) -> Self {
+        let inv_u = 1.0 / nu as f32;
+        let inv_v = 1.0 / nv as f32;
+        let mut points = Vec::with_capacity((nu + 1) * (nv + 1));
         for i in 0..=nu {
+            let u = i as f32 * inv_u;
             for j in 0..=nv {
-                m.points.push(f(i as f32 / nu as f32, j as f32 / nv as f32));
+                points.push(f(u, j as f32 * inv_v));
             }
         }
+        let mut tris = Vec::with_capacity(nu * nv * 2);
         let w = nv as u32 + 1;
         for i in 0..nu as u32 {
             for j in 0..nv as u32 {
                 let a = i * w + j;
                 // short diagonal keeps creases crisp
                 let q = [a, a + 1, a + w + 1, a + w];
-                let l = |i: u32, k: u32| m.points[i as usize].distance_squared(m.points[k as usize]);
-                if l(q[0], q[2]) <= l(q[1], q[3]) {
-                    m.tris.extend([[q[0], q[1], q[2]], [q[0], q[2], q[3]]]);
+                if points[q[0] as usize].distance_squared(points[q[2] as usize])
+                    <= points[q[1] as usize].distance_squared(points[q[3] as usize])
+                {
+                    tris.push([q[0], q[1], q[2]]);
+                    tris.push([q[0], q[2], q[3]]);
                 } else {
-                    m.tris.extend([[q[0], q[1], q[3]], [q[1], q[2], q[3]]]);
+                    tris.push([q[0], q[1], q[3]]);
+                    tris.push([q[1], q[2], q[3]]);
                 }
             }
         }
-        m.weld(1e-5)
+        Self { points, tris }
+    }
+
+    /// A sheet of `nu` by `nv` cells.
+    #[must_use]
+    pub fn grid(nu: usize, nv: usize, f: impl Fn(f32, f32) -> Vec3) -> Self {
+        Self::raw_grid(nu, nv, f).weld(1e-5)
     }
 
     /// Join points closer than `tol` and drop triangles that vanish.
     #[must_use]
     pub fn weld(self, tol: f32) -> Self {
-        let mut at: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
-        let mut out = Self::default();
-        let mut to = Vec::with_capacity(self.points.len());
-        for p in &self.points {
-            let c = (*p / (tol * 4.0)).floor().as_ivec3();
-            let mut hit = None;
-            'find: for x in -1..=1 {
-                for y in -1..=1 {
-                    for z in -1..=1 {
-                        if let Some(l) = at.get(&[c.x + x, c.y + y, c.z + z])
-                            && let Some(&i) = l.iter().find(|&&i| out.points[i as usize].distance_squared(*p) <= tol * tol) {
-                                hit = Some(i);
+        let n = self.points.len();
+        if n == 0 || !(tol > 0.0 && tol.is_finite()) {
+            return self;
+        }
+        // Flat power-of-2 intrusive spatial hash: 3 contiguous allocations, zero per-cell Vecs.
+        let inv_cell = 1.0 / (tol * 4.0);
+        let tol_sq = tol * tol;
+        let bucket_count = (n.saturating_mul(2)).next_power_of_two().max(16);
+        let mask = bucket_count - 1;
+        let mut buckets = vec![u32::MAX; bucket_count];
+        let mut next = Vec::with_capacity(n);
+        let mut out_points: Vec<Vec3> = Vec::with_capacity(n);
+        let mut to = Vec::with_capacity(n);
+        for &p in &self.points {
+            let c = (p * inv_cell).floor().as_ivec3();
+            let mut hit = u32::MAX;
+            'find: for dx in -1..=1 {
+                let cx = c.x.wrapping_add(dx);
+                for dy in -1..=1 {
+                    let cy = c.y.wrapping_add(dy);
+                    for dz in -1..=1 {
+                        let cz = c.z.wrapping_add(dz);
+                        let mut i = buckets[cell_hash(cx, cy, cz) & mask];
+                        while i != u32::MAX {
+                            if out_points[i as usize].distance_squared(p) <= tol_sq {
+                                hit = i;
                                 break 'find;
                             }
+                            i = next[i as usize];
+                        }
                     }
                 }
             }
-            to.push(hit.unwrap_or_else(|| {
-                let i = out.points.len() as u32;
-                out.points.push(*p);
-                at.entry(c.to_array()).or_default().push(i);
-                i
-            }));
+            if hit != u32::MAX {
+                to.push(hit);
+            } else {
+                let i = out_points.len() as u32;
+                out_points.push(p);
+                let b = cell_hash(c.x, c.y, c.z) & mask;
+                next.push(buckets[b]);
+                buckets[b] = i;
+                to.push(i);
+            }
         }
-        out.tris = self.tris.iter().map(|t| t.map(|i| to[i as usize])).filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]).collect();
-        out
+        let mut out_tris = Vec::with_capacity(self.tris.len());
+        for t in &self.tris {
+            let mapped = [to[t[0] as usize], to[t[1] as usize], to[t[2] as usize]];
+            if mapped[0] != mapped[1] && mapped[1] != mapped[2] && mapped[2] != mapped[0] {
+                out_tris.push(mapped);
+            }
+        }
+        Self { points: out_points, tris: out_tris }
     }
 
     /// Split long edges until none is over `long`; the shape does not change.
     #[must_use]
     pub fn refine(mut self, long: f32) -> Self {
         for _ in 0..12 {
-            let mut mid: HashMap<(u32, u32), u32> = HashMap::new();
+            let mut mid: Quick<u64, u32> = Quick::default();
             let mut tris = Vec::with_capacity(self.tris.len());
             for t in std::mem::take(&mut self.tris) {
                 let m: [Option<u32>; 3] = std::array::from_fn(|k| {
                     let (a, b) = (t[k], t[(k + 1) % 3]);
                     let (p, q) = (self.points[a as usize], self.points[b as usize]);
                     (p.distance_squared(q) > long * long).then(|| {
-                        *mid.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                        *mid.entry(pack_edge(a, b)).or_insert_with(|| {
                             self.points.push((p + q) * 0.5);
                             self.points.len() as u32 - 1
                         })
@@ -232,7 +314,7 @@ impl Mesh {
     #[must_use]
     pub fn tidy(self) -> Self {
         let mut to = vec![u32::MAX; self.points.len()];
-        let mut out = Self::default();
+        let mut out = Self { points: Vec::with_capacity(self.points.len()), tris: Vec::with_capacity(self.tris.len()) };
         for t in &self.tris {
             out.tris.push(t.map(|i| {
                 if to[i as usize] == u32::MAX {
@@ -301,8 +383,11 @@ impl Mesh {
     pub fn cut(&self, f: impl Fn(Vec3) -> f32) -> (Self, Self) {
         // keep the line off the points themselves
         let d: Vec<f32> = self.points.iter().map(|p| f(*p)).map(|d| if d.abs() < 1e-6 { 1e-6 } else { d }).collect();
-        let mut side = [Self { points: self.points.clone(), tris: vec![] }, Self { points: self.points.clone(), tris: vec![] }];
-        let mut on: [HashMap<(u32, u32), u32>; 2] = Default::default();
+        let mut side = [
+            Self { points: self.points.clone(), tris: Vec::with_capacity(self.tris.len()) },
+            Self { points: self.points.clone(), tris: Vec::with_capacity(self.tris.len()) },
+        ];
+        let mut on: [Quick<u64, u32>; 2] = Default::default();
         for t in &self.tris {
             for (s, m) in side.iter_mut().enumerate() {
                 let sign = if s == 0 { 1.0 } else { -1.0 };
@@ -314,13 +399,14 @@ impl Mesh {
                         poly.push(a);
                     }
                     if inside(a) != inside(b) {
-                        let e = (a.min(b), a.max(b));
+                        let (e0, e1) = if a < b { (a, b) } else { (b, a) };
+                        let e = (u64::from(e0) << 32) | u64::from(e1);
                         let next = m.points.len() as u32;
                         let i = *on[s].entry(e).or_insert(next);
                         if i == next {
                             // two steps of false position follow a curved line better than one
-                            let (p, q) = (self.points[e.0 as usize], self.points[e.1 as usize]);
-                            let (da, db) = (d[e.0 as usize], d[e.1 as usize]);
+                            let (p, q) = (self.points[e0 as usize], self.points[e1 as usize]);
+                            let (da, db) = (d[e0 as usize], d[e1 as usize]);
                             let mut w = da / (da - db);
                             let dm = f(p.lerp(q, w));
                             if dm * da > 0.0 {
@@ -379,23 +465,36 @@ impl Mesh {
     /// Open edges, as they run in their triangle.
     #[must_use]
     pub fn edges(&self) -> Vec<[u32; 2]> {
-        let mut seen: HashMap<(u32, u32), (u32, [u32; 2])> = HashMap::new();
+        let mut seen: Vec<(u64, u32, u32)> = Vec::with_capacity(self.tris.len() * 3);
         for t in &self.tris {
             for k in 0..3 {
                 let (a, b) = (t[k], t[(k + 1) % 3]);
-                seen.entry((a.min(b), a.max(b))).or_insert((0, [a, b])).0 += 1;
+                seen.push((pack_edge(a, b), a, b));
             }
         }
-        let mut e: Vec<_> = seen.into_values().filter(|(c, _)| *c == 1).map(|(_, e)| e).collect();
-        e.sort_unstable();
-        e
+        seen.sort_unstable_by_key(|e| e.0);
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < seen.len() {
+            let key = seen[i].0;
+            let mut j = i + 1;
+            while j < seen.len() && seen[j].0 == key {
+                j += 1;
+            }
+            if j - i == 1 {
+                out.push([seen[i].1, seen[i].2]);
+            }
+            i = j;
+        }
+        out.sort_unstable();
+        out
     }
 
     /// Open edges strung together, closed loops first point not repeated.
     #[must_use]
     pub fn loops(&self) -> Vec<(Vec<u32>, bool)> {
-        let mut next: HashMap<u32, Vec<u32>> = HashMap::new();
-        let mut before: HashMap<u32, u32> = HashMap::new();
+        let mut next: Quick<u32, Vec<u32>> = Quick::default();
+        let mut before: Quick<u32, u32> = Quick::default();
         let e = self.edges();
         for [a, b] in &e {
             next.entry(*a).or_default().push(*b);
@@ -428,7 +527,7 @@ impl Mesh {
     pub fn hem(mut self, r: f32, depth: f32, which: impl Fn(Vec3) -> bool) -> Self {
         let n = self.normals();
         let edges: Vec<[u32; 2]> = self.edges().into_iter().filter(|e| e.iter().all(|&i| which(self.points[i as usize]))).collect();
-        let mut out: HashMap<u32, Vec3> = HashMap::new();
+        let mut out: Quick<u32, Vec3> = Quick::default();
         for e in &edges {
             let d = (self.points[e[1] as usize] - self.points[e[0] as usize]).normalize_or_zero();
             for &i in e {
@@ -436,7 +535,7 @@ impl Mesh {
             }
         }
         const ROWS: usize = 5;
-        let mut row: HashMap<u32, [u32; ROWS]> = HashMap::new();
+        let mut row: Quick<u32, [u32; ROWS]> = Quick::with_capacity_and_hasher(out.len(), Default::default());
         let mut ids: Vec<u32> = out.keys().copied().collect();
         ids.sort_unstable();
         for i in ids {
@@ -478,11 +577,14 @@ impl Mesh {
     /// Turn a profile (along the axis, away from the axis) around `x`.
     #[must_use]
     pub fn lathe(profile: &[Vec2], n: usize) -> Self {
-        Self::grid(profile.len() - 1, n, |u, v| {
-            let p = profile[(u * (profile.len() - 1) as f32).round() as usize];
-            let (s, c) = (v * TAU).sin_cos();
+        let sincos: Vec<(f32, f32)> = (0..=n).map(|j| (j as f32 / n as f32 * TAU).sin_cos()).collect();
+        let rows = profile.len() - 1;
+        Self::raw_grid(rows, n, |u, v| {
+            let p = profile[(u * rows as f32).round() as usize];
+            let (s, c) = sincos[(v * n as f32).round() as usize];
             Vec3::new(p.x, p.y * c, p.y * s)
         })
+        .weld(1e-5)
     }
 
     /// Carry a section along a path. `up` gives the section's own up at each step, and `size`
@@ -491,7 +593,10 @@ impl Mesh {
     pub fn sweep(line: &[Vec3], section: &[Vec2], shut: bool, ring: bool, up: impl Fn(usize) -> Vec3, size: impl Fn(f32) -> f32) -> Self {
         let n = line.len();
         let s = section.len();
-        let mut m = Self::default();
+        let rows = if ring { n } else { n - 1 };
+        let cols = if shut { s } else { s - 1 };
+        let cap_tris = if shut && !ring { 2 * s.saturating_sub(2) } else { 0 };
+        let mut m = Self { points: Vec::with_capacity(n * s), tris: Vec::with_capacity(rows * cols * 2 + cap_tris) };
         for i in 0..n {
             let (a, b) = if ring { (line[(i + n - 1) % n], line[(i + 1) % n]) } else { (line[i.saturating_sub(1)], line[(i + 1).min(n - 1)]) };
             let t = (b - a).normalize_or_zero();
@@ -500,8 +605,6 @@ impl Mesh {
             let k = size(i as f32 / (n - 1).max(1) as f32);
             m.points.extend(section.iter().map(|q| line[i] + (side * q.x + v * q.y) * k));
         }
-        let rows = if ring { n } else { n - 1 };
-        let cols = if shut { s } else { s - 1 };
         for i in 0..rows {
             for j in 0..cols {
                 let q = [i * s + j, i * s + (j + 1) % s, ((i + 1) % n) * s + (j + 1) % s, ((i + 1) % n) * s + j].map(|x| x as u32);
@@ -532,17 +635,20 @@ impl Mesh {
     #[must_use]
     pub fn block(half: Vec3, r: f32) -> Self {
         const N: usize = 5;
+        let side = 2 * N + 1;
         let r = r.min(half.min_element() * 0.999);
         let core = half - Vec3::splat(r);
         // dense at the rounded rims, one cell across the flat
         let at = |t: f32, h: f32| {
-            let i = (t * (2 * N + 1) as f32).round() as usize;
+            let i = (t * side as f32).round() as usize;
             if i <= N { -h + r * i as f32 / N as f32 } else { h - r + r * (i - N - 1) as f32 / N as f32 }
         };
-        let mut m = Self::default();
+        let face_pts = (side + 1) * (side + 1);
+        let face_tris = side * side * 2;
+        let mut m = Self { points: Vec::with_capacity(6 * face_pts), tris: Vec::with_capacity(6 * face_tris) };
         for (a, u, v) in [(Vec3::X, Vec3::Y, Vec3::Z), (Vec3::Y, Vec3::Z, Vec3::X), (Vec3::Z, Vec3::X, Vec3::Y)] {
             for s in [1.0, -1.0] {
-                let g = Self::grid(2 * N + 1, 2 * N + 1, |p, q| {
+                let g = Self::raw_grid(side, side, |p, q| {
                     let p = u * at(p, half.dot(u)) + v * at(q, half.dot(v)) + a * (half.dot(a) * s);
                     let c = p.clamp(-core, core);
                     c + (p - c).normalize_or_zero() * r
@@ -572,5 +678,48 @@ impl Mesh {
             let c = t.map(|i| self.points[i as usize]);
             (c[1] - c[0]).cross(c[2] - c[0]).length() * 0.5
         }).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flat_weld_edges_block_and_lathe_stay_watertight() {
+        // Cross-cell boundary welding (within tol on opposite sides of cell boundary).
+        let eps = 1e-5f32;
+        let m = Mesh {
+            points: vec![
+                Vec3::new(4.0 * eps - 0.2 * eps, 0.0, 0.0),
+                Vec3::new(4.0 * eps + 0.2 * eps, 0.0, 0.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+            ],
+            tris: vec![[0, 2, 3], [1, 2, 3]],
+        };
+        let w = m.weld(eps);
+        assert_eq!(w.points.len(), 3);
+        assert_eq!(w.tris.len(), 2);
+
+        // Non-positive tolerance is a safe no-op.
+        assert_eq!(w.clone().weld(0.0).points.len(), 3);
+
+        // Closed rounded block has zero open edges and expected surface area.
+        let b = Mesh::block(Vec3::new(0.5, 0.3, 0.2), 0.04);
+        assert!(b.edges().is_empty(), "block open edges: {}", b.edges().len());
+        let expected_box_area = 2.0 * (0.5 * 0.3 + 0.5 * 0.2 + 0.3 * 0.2) * 4.0;
+        assert!(b.area() < expected_box_area && b.area() > expected_box_area * 0.9);
+
+        // Closed lathe sphere-like profile with poles has zero open edges.
+        let prof: Vec<Vec2> = (0..=12)
+            .map(|i| {
+                let a = i as f32 / 12.0 * PI;
+                Vec2::new(a.cos() * 0.5, a.sin() * 0.5)
+            })
+            .collect();
+        let l = Mesh::lathe(&prof, 24);
+        assert!(l.edges().is_empty(), "lathe open edges: {}", l.edges().len());
+        assert!((l.area() - PI).abs() < 0.15, "lathe area {}", l.area());
     }
 }
