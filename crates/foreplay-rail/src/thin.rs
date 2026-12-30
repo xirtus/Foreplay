@@ -55,10 +55,10 @@ impl Planes {
         self.c += o.c;
         self.area += o.area;
     }
-    fn at(&self, p: DVec3) -> f64 {
+    fn at_raw(&self, p: DVec3) -> f64 {
         let a = &self.a;
         let m = DVec3::new(a[0] * p.x + a[1] * p.y + a[2] * p.z, a[1] * p.x + a[3] * p.y + a[4] * p.z, a[2] * p.x + a[4] * p.y + a[5] * p.z);
-        ((p.dot(m) + 2.0 * self.b.dot(p) + self.c) / self.area.max(1e-18)).max(0.0)
+        (p.dot(m) + 2.0 * self.b.dot(p) + self.c).max(0.0)
     }
 }
 
@@ -91,111 +91,257 @@ impl Ord for Pull {
 /// disappear.
 #[must_use]
 pub fn thinned(m: &Mesh, far: f64) -> Mesh {
-    let mut place: Quick<[i32; 3], u32> = Quick::default();
-    let mut pts: Vec<DVec3> = Vec::new();
-    let id: Vec<u32> = m.points.iter().map(|v| {
+    if m.tris.is_empty() {
+        return Mesh::default();
+    }
+    let mut place: Quick<[i32; 3], u32> = Quick::with_capacity_and_hasher(m.points.len(), Default::default());
+    let mut pts: Vec<DVec3> = Vec::with_capacity(m.points.len());
+    let mut id: Vec<u32> = Vec::with_capacity(m.points.len());
+    for v in &m.points {
         let p = v.as_dvec3();
-        *place.entry((p * 1e5).round().as_ivec3().to_array()).or_insert_with(|| {
+        let key = (p * 1e5).round().as_ivec3().to_array();
+        id.push(*place.entry(key).or_insert_with(|| {
+            let idx = pts.len() as u32;
             pts.push(p);
-            pts.len() as u32 - 1
-        })
-    }).collect();
-    let mut tris: Vec<[u32; 3]> = m.tris.iter().map(|t| t.map(|i| id[i as usize])).filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]).collect();
-    let mut q = vec![Planes::default(); pts.len()];
-    let mut around: Vec<Vec<u32>> = vec![Vec::new(); pts.len()];
-    let mut sides: Quick<(u32, u32), (u32, u32)> = Quick::default();
+            idx
+        }));
+    }
+    drop(place);
+    let n_pts = pts.len();
+    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(m.tris.len());
+    for t in &m.tris {
+        let mapped = [id[t[0] as usize], id[t[1] as usize], id[t[2] as usize]];
+        if mapped[0] != mapped[1] && mapped[1] != mapped[2] && mapped[2] != mapped[0] {
+            tris.push(mapped);
+        }
+    }
+    drop(id);
+    let n_tris = tris.len();
+    let mut q = vec![Planes::default(); n_pts];
+    // Flat intrusive adjacency pool: 3 allocations total instead of one Vec per vertex.
+    let mut head = vec![u32::MAX; n_pts];
+    let mut link_tri = Vec::with_capacity(n_tris * 3);
+    let mut link_next = Vec::with_capacity(n_tris * 3);
+    let mut tri_n = Vec::with_capacity(n_tris);
+    let mut edges: Vec<(u64, u32)> = Vec::with_capacity(n_tris * 3);
     let normal = |pts: &[DVec3], t: [u32; 3]| {
-        let p = t.map(|i| pts[i as usize]);
-        (p[1] - p[0]).cross(p[2] - p[0])
+        let p0 = pts[t[0] as usize];
+        (pts[t[1] as usize] - p0).cross(pts[t[2] as usize] - p0)
     };
-    for (k, t) in tris.iter().enumerate() {
-        let c = normal(&pts, *t);
+    let pack_edge = |a: u32, b: u32| -> u64 {
+        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+        (u64::from(lo) << 32) | u64::from(hi)
+    };
+    for (k, &t) in tris.iter().enumerate() {
+        let ku = k as u32;
+        let c = normal(&pts, t);
+        tri_n.push(c);
         let area = c.length() * 0.5;
         let n = c.normalize_or_zero();
+        let w = area + 1e-12;
         for i in 0..3 {
-            q[t[i] as usize].add(&Planes::plane(n, pts[t[i] as usize], area + 1e-12));
-            around[t[i] as usize].push(k as u32);
-            let (a, b) = (t[i], t[(i + 1) % 3]);
-            let e = sides.entry((a.min(b), a.max(b))).or_insert((0, k as u32));
-            e.0 += 1;
+            let vi = t[i] as usize;
+            q[vi].add(&Planes::plane(n, pts[vi], w));
+            let node = link_tri.len() as u32;
+            link_tri.push(ku);
+            link_next.push(head[vi]);
+            head[vi] = node;
+            edges.push((pack_edge(t[i], t[(i + 1) % 3]), ku));
         }
     }
-    // an open rim holds its line: a wall standing on it
-    for (&(a, b), &(n, k)) in &sides {
-        if n == 1 {
-            let (p, r) = (pts[a as usize], pts[b as usize]);
-            let wall = normal(&pts, tris[k as usize]).normalize_or_zero().cross(r - p).normalize_or_zero();
-            let s = Planes::plane(wall, p, p.distance_squared(r));
-            q[a as usize].add(&s);
-            q[b as usize].add(&s);
-        }
-    }
+    edges.sort_unstable_by_key(|e| e.0);
     let limit = far * far;
-    let mut age = vec![0u32; pts.len()];
+    let mut age = vec![0u32; n_pts];
     let pull = |a: u32, b: u32, pts: &[DVec3], q: &[Planes], age: &[u32]| {
         let mut s = q[a as usize];
         s.add(&q[b as usize]);
+        let inv_area = 1.0 / s.area.max(1e-18);
         let (p, r) = (pts[a as usize], pts[b as usize]);
-        let (to, cost) = [p, r, (p + r) * 0.5].map(|x| (x, s.at(x))).into_iter().min_by(|x, y| x.1.total_cmp(&y.1)).unwrap_or((p, f64::MAX));
+        let (to, raw) = [p, r, (p + r) * 0.5]
+            .map(|x| (x, s.at_raw(x)))
+            .into_iter()
+            .min_by(|x, y| x.1.total_cmp(&y.1))
+            .unwrap_or((p, f64::MAX));
         // among equals, short edges first
-        Pull { cost: cost + p.distance_squared(r) * 1e-6, a, b, age: (age[a as usize], age[b as usize]), to }
+        Pull { cost: raw * inv_area + p.distance_squared(r) * 1e-6, a, b, age: (age[a as usize], age[b as usize]), to }
     };
-    let mut order: Vec<_> = sides.keys().copied().collect();
-    order.sort_unstable();
-    let mut heap: BinaryHeap<Pull> = order.into_iter().map(|(a, b)| pull(a, b, &pts, &q, &age)).filter(|p| p.cost < limit).collect();
-    let mut dead = vec![false; tris.len()];
+    // First pass detects open-rim edges (count == 1) and adds their wall planes before scoring.
+    let mut i = 0;
+    while i < edges.len() {
+        let key = edges[i].0;
+        let k0 = edges[i].1;
+        let mut j = i + 1;
+        while j < edges.len() && edges[j].0 == key {
+            j += 1;
+        }
+        if j - i == 1 {
+            let a = (key >> 32) as usize;
+            let b = key as u32 as usize;
+            let (p, r) = (pts[a], pts[b]);
+            let wall = tri_n[k0 as usize].normalize_or_zero().cross(r - p).normalize_or_zero();
+            let s = Planes::plane(wall, p, p.distance_squared(r));
+            q[a].add(&s);
+            q[b].add(&s);
+        }
+        i = j;
+    }
+    let mut heap: BinaryHeap<Pull> = BinaryHeap::new();
+    let mut i = 0;
+    while i < edges.len() {
+        let key = edges[i].0;
+        let mut j = i + 1;
+        while j < edges.len() && edges[j].0 == key {
+            j += 1;
+        }
+        let a = (key >> 32) as u32;
+        let b = key as u32;
+        let cand = pull(a, b, &pts, &q, &age);
+        if cand.cost < limit {
+            heap.push(cand);
+        }
+        i = j;
+    }
+    drop(edges);
+    if heap.is_empty() {
+        // Nothing can collapse within `far`: emit surviving non-degenerate triangles directly.
+        let mut out = Mesh::default();
+        let mut own = vec![u32::MAX; n_pts];
+        for (k, &t) in tris.iter().enumerate() {
+            if tri_n[k].length_squared() < 1e-22 {
+                continue;
+            }
+            out.tris.push(t.map(|vi| {
+                let slot = &mut own[vi as usize];
+                if *slot == u32::MAX {
+                    *slot = out.points.len() as u32;
+                    out.points.push(pts[vi as usize].as_vec3());
+                }
+                *slot
+            }));
+        }
+        return out;
+    }
+    let mut dead = vec![false; n_tris];
+    let mut seen = vec![0u32; n_pts];
+    let mut stamp = 0u32;
+    let mut next_buf: Vec<u32> = Vec::with_capacity(32);
     while let Some(Pull { a, b, age: old, to, .. }) = heap.pop() {
         if (age[a as usize], age[b as usize]) != old {
             continue;
         }
         // no triangle may turn over
-        let turns = |x: u32, other: u32| around[x as usize].iter().any(|&k| {
-            let t = tris[k as usize];
-            if dead[k as usize] || t.contains(&other) {
-                return false;
+        let mut flipped = false;
+        for (x, other) in [(a, b), (b, a)] {
+            let mut node = head[x as usize];
+            while node != u32::MAX {
+                let k = link_tri[node as usize] as usize;
+                node = link_next[node as usize];
+                if dead[k] {
+                    continue;
+                }
+                let t = tris[k];
+                if t[0] == other || t[1] == other || t[2] == other {
+                    continue;
+                }
+                let was = tri_n[k];
+                let p0 = if t[0] == x { to } else { pts[t[0] as usize] };
+                let p1 = if t[1] == x { to } else { pts[t[1] as usize] };
+                let p2 = if t[2] == x { to } else { pts[t[2] as usize] };
+                let now = (p1 - p0).cross(p2 - p0);
+                let dot = now.dot(was);
+                if dot <= 0.0 || dot * dot <= 0.04 * now.length_squared() * was.length_squared() {
+                    flipped = true;
+                    break;
+                }
             }
-            let was = normal(&pts, t);
-            let p = t.map(|i| if i == x { to } else { pts[i as usize] });
-            let now = (p[1] - p[0]).cross(p[2] - p[0]);
-            now.dot(was) <= 0.2 * now.length() * was.length()
-        });
-        if turns(a, b) || turns(b, a) {
+            if flipped {
+                break;
+            }
+        }
+        if flipped {
             continue;
         }
         pts[a as usize] = to;
         let qb = q[b as usize];
         q[a as usize].add(&qb);
-        let moved = std::mem::take(&mut around[b as usize]);
-        for k in moved {
-            if dead[k as usize] {
-                continue;
+        // Prune dead links from `a` and refresh normals of triangles incident to `a`.
+        let mut new_head = u32::MAX;
+        let mut node = head[a as usize];
+        while node != u32::MAX {
+            let nxt = link_next[node as usize];
+            let k = link_tri[node as usize] as usize;
+            if !dead[k] {
+                tri_n[k] = normal(&pts, tris[k]);
+                link_next[node as usize] = new_head;
+                new_head = node;
             }
-            let t = &mut tris[k as usize];
-            if t.contains(&a) {
-                dead[k as usize] = true;
-            } else {
-                t.iter_mut().filter(|i| **i == b).for_each(|i| *i = a);
-                around[a as usize].push(k);
-            }
+            node = nxt;
         }
-        around[a as usize].retain(|k| !dead[*k as usize]);
+        // Splice live non-degenerate triangles from `b` into `a`, reusing link nodes.
+        let mut node = head[b as usize];
+        head[b as usize] = u32::MAX;
+        while node != u32::MAX {
+            let nxt = link_next[node as usize];
+            let k = link_tri[node as usize] as usize;
+            if !dead[k] {
+                let t = &mut tris[k];
+                if t[0] == a || t[1] == a || t[2] == a {
+                    dead[k] = true;
+                } else {
+                    for vi in t.iter_mut() {
+                        if *vi == b {
+                            *vi = a;
+                        }
+                    }
+                    tri_n[k] = normal(&pts, *t);
+                    link_next[node as usize] = new_head;
+                    new_head = node;
+                }
+            }
+            node = nxt;
+        }
+        head[a as usize] = new_head;
         age[a as usize] += 1;
         age[b as usize] = u32::MAX;
-        let mut next: Vec<u32> = around[a as usize].iter().flat_map(|k| tris[*k as usize]).filter(|i| *i != a).collect();
-        next.sort_unstable();
-        next.dedup();
-        heap.extend(next.into_iter().map(|n| pull(a.min(n), a.max(n), &pts, &q, &age)).filter(|p| p.cost < limit));
+        stamp = stamp.wrapping_add(1);
+        if stamp == 0 {
+            seen.fill(0);
+            stamp = 1;
+        }
+        seen[a as usize] = stamp;
+        next_buf.clear();
+        let mut node = new_head;
+        while node != u32::MAX {
+            let k = link_tri[node as usize] as usize;
+            node = link_next[node as usize];
+            for &vi in &tris[k] {
+                if seen[vi as usize] != stamp {
+                    seen[vi as usize] = stamp;
+                    next_buf.push(vi);
+                }
+            }
+        }
+        for &n in &next_buf {
+            let cand = pull(a.min(n), a.max(n), &pts, &q, &age);
+            if cand.cost < limit {
+                heap.push(cand);
+            }
+        }
     }
     let mut out = Mesh::default();
-    let mut own: Quick<u32, u32> = Quick::default();
-    for (k, t) in tris.iter().enumerate() {
-        if dead[k] || normal(&pts, *t).length_squared() < 1e-22 {
+    let mut own = vec![u32::MAX; n_pts];
+    for (k, &t) in tris.iter().enumerate() {
+        if dead[k] || tri_n[k].length_squared() < 1e-22 {
             continue;
         }
-        out.tris.push(t.map(|i| *own.entry(i).or_insert_with(|| {
-            out.points.push(pts[i as usize].as_vec3());
-            out.points.len() as u32 - 1
-        })));
+        out.tris.push(t.map(|vi| {
+            let slot = &mut own[vi as usize];
+            if *slot == u32::MAX {
+                *slot = out.points.len() as u32;
+                out.points.push(pts[vi as usize].as_vec3());
+            }
+            *slot
+        }));
     }
     out
 }
@@ -271,5 +417,17 @@ mod tests {
         assert!(e.iter().all(|((a, b), n)| *n == 1 && e.contains_key(&(*b, *a))));
         let hi = s.points.iter().fold(Vec3::MIN, |h, p| h.max(*p));
         assert!(hi.distance(v(2.0, 0.2, 0.05)) < 1e-3);
+    }
+
+    #[test]
+    fn sharp_box_fast_path_drops_degenerates_and_preserves_area() {
+        let mut b = boxed(v(-0.5, -0.5, -0.5), v(0.5, 0.5, 0.5), 0.0);
+        let base_area = area(&b);
+        let base_tris = b.tris.len();
+        // Inject a degenerate zero-area triangle that the zero-collapse fast path must drop.
+        b.tris.push([0, 0, 1]);
+        let t = thinned(&b, 0.006);
+        assert_eq!(t.tris.len(), base_tris);
+        assert!((area(&t) - base_area).abs() < 1e-5);
     }
 }
