@@ -905,9 +905,10 @@ impl BuildingCollapseSim {
             // closer to foundation in ascending `beam_idx` order from CSR adjacency.
             scratch.downward.clear();
             scratch.lateral.clear();
-            let my_dist = scratch.dist[node_index.canonical(idx, node_id)];
+            let canon_idx = node_index.canonical(idx, node_id);
+            let my_dist = scratch.dist[canon_idx];
 
-            for &(b_idx, other_idx) in adj.slice(idx) {
+            for &(b_idx, other_idx) in adj.slice(canon_idx) {
                 let beam = &self.beams[b_idx];
                 if !beam.intact {
                     continue;
@@ -2942,6 +2943,54 @@ mod tests {
         assert_eq!(sim.debris.len(), 1);
         assert_eq!(sim.debris[0].source_node_id, 777);
         assert!((sim.total_mass_kg() - sim.initial_mass_kg()).abs() <= 1e-9);
+    }
+
+    #[test]
+    fn duplicate_id_nodes_propagate_full_combined_load() {
+        let make_sim = |pillar_yield_n: f32| {
+            let mut sim = BuildingCollapseSim::new();
+            let make_node = |id, floor, y, kind| {
+                StructuralNode::new(
+                    id,
+                    floor,
+                    Vec3::new(0.0, y, 0.0),
+                    Vec3::splat(0.5),
+                    1_000.0,
+                    kind,
+                )
+            };
+            sim.add_node(make_node(1, 0, 0.0, StructuralNodeKind::Foundation));
+            sim.add_node(make_node(2, 1, 3.0, StructuralNodeKind::Slab));
+            sim.add_node(make_node(2, 1, 3.0, StructuralNodeKind::Slab));
+            sim.add_beam(StructuralBeam::new(
+                1,
+                1,
+                2,
+                StructuralBeamKind::Pillar,
+                pillar_yield_n,
+                pillar_yield_n * 0.5,
+            ));
+            sim
+        };
+
+        // 1. Sub-yield check: exact combined load from both duplicate-ID slabs (2 * 1000 * 9.81 = 19,620 N).
+        let mut strong = make_sim(25_000.0);
+        strong.step(DT_120HZ);
+        assert!(strong.beams[0].intact);
+        assert!(
+            (strong.beams[0].current_axial_n - 19_620.0).abs() < 1e-1,
+            "expected 19,620 N combined axial load from duplicate-ID slabs, got {}",
+            strong.beams[0].current_axial_n
+        );
+        assert!(strong.debris.is_empty());
+
+        // 2. Yield check: 15 kN pillar yields under 19.62 kN and both duplicate-ID slabs collapse.
+        let mut weak = make_sim(15_000.0);
+        let initial_mass = weak.initial_mass_kg();
+        weak.step(DT_120HZ);
+        assert!(!weak.beams[0].intact);
+        assert_eq!(weak.debris.len(), 2);
+        assert!((weak.total_mass_kg() - initial_mass).abs() <= 1e-9);
     }
 
     #[test]
