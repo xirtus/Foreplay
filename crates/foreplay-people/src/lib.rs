@@ -104,6 +104,7 @@ mod measured;
 pub mod motion;
 pub mod muscles;
 pub mod skin_veins;
+pub mod soft_tissue_gpu;
 pub mod vessels;
 pub mod mover;
 pub mod outfit;
@@ -129,7 +130,9 @@ pub use body_types::{BODY_TYPES, BodyType, body_type};
 pub use face::{Expression, FaceMuscles};
 pub use flesh::{Flesh, FleshDrive, MovingMuscles};
 #[cfg(feature = "gpu")]
-pub use flesh_gpu::{ResidentFleshBatchGpu, ResidentFrame};
+pub use flesh_gpu::{
+    ResidentFleshBatchGpu, ResidentFrame, build_person_modal_with_soft_tissue,
+};
 #[cfg(feature = "gpu")]
 pub use muscles_gpu::MovingMusclesBatchGpu;
 #[cfg(feature = "gpu")]
@@ -167,3 +170,7 @@ pub use resting::{MicroPulse, MicroPulseKind, RestingFace};
 pub use scan_cast::{GroupFace, SCAN_CAST, ScanPerson, scan_person};
 pub use scan_face::{ScanExpression, ScanFaces, ScanGroup};
 pub use scan_feature::ScanFeature;
+pub use soft_tissue_gpu::{
+    VertexSoftTissueScale, flex_muscle_gains_for_gpu, soft_tissue_region_weights,
+    vertex_soft_tissue_scales,
+};

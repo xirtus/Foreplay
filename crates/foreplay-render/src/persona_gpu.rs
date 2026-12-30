@@ -1511,6 +1511,51 @@ pub struct PersonaStudioLightingOverride {
     pub black_background: bool,
 }
 
+/// Optional camera framing override for Persona offscreen renders.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PersonaCameraOverride {
+    /// Vertical field of view in degrees (clamped to `10.0..=90.0`).
+    pub fov_y_deg: f32,
+    /// Horizontal orbit angle around the subject in degrees (`0.0` = straight-on `+Z`).
+    pub yaw_deg: f32,
+    /// Vertical elevation angle in degrees (`0.0` = level horizon).
+    pub pitch_deg: f32,
+    /// Distance multiplier (`dist /= zoom`, clamped to `0.25..=4.0`).
+    pub zoom: f32,
+    /// Fraction of bounding-box height added to the look-at target Y.
+    pub target_y_bias: f32,
+}
+
+impl Default for PersonaCameraOverride {
+    fn default() -> Self {
+        Self {
+            fov_y_deg: 35.0,
+            yaw_deg: 0.0,
+            pitch_deg: 0.0,
+            zoom: 1.0,
+            target_y_bias: 0.0,
+        }
+    }
+}
+
+impl PersonaCameraOverride {
+    /// Computes vertical FOV matching a 35mm full-frame sensor (24 mm height)
+    /// for the given focal length in millimetres (`2 * atan(12 / focal_mm)`).
+    #[must_use]
+    pub fn from_focal_mm(focal_mm: f32) -> Self {
+        let focal = if focal_mm.is_finite() {
+            focal_mm.max(10.0)
+        } else {
+            50.0
+        };
+        let fov_y_deg = (2.0 * (12.0 / focal).atan().to_degrees()).clamp(10.0, 90.0);
+        Self {
+            fov_y_deg,
+            ..Default::default()
+        }
+    }
+}
+
 /// Round 40: authored MetaHuman iris material numbers. These are the raw
 /// authored values (not a generated map); the shader applies a documented
 /// procedural interpretation. `primary_color_uv` and `secondary_color_uv` are
@@ -3077,6 +3122,8 @@ fn persona_character_portrait_camera(
         fit_pad_y,
         fit_pad_x,
         target_y_bias,
+        35.0,
+        1.0,
     )
 }
 
@@ -3088,6 +3135,8 @@ fn persona_camera_for_bounds(
     fit_pad_y: f32,
     fit_pad_x: f32,
     target_y_bias: f32,
+    fov_y_deg: f32,
+    zoom: f32,
 ) -> (
     crate::PerspectiveCamera3D,
     bevy_math::Vec3,
@@ -3096,12 +3145,31 @@ fn persona_camera_for_bounds(
 ) {
     let center = (bmin + bmax) * 0.5;
     let extents = (bmax - bmin).max(bevy_math::Vec3::splat(1e-4));
-    let target = bevy_math::Vec3::new(center.x, center.y + extents.y * target_y_bias, center.z);
+    let safe_bias = if target_y_bias.is_finite() {
+        target_y_bias
+    } else {
+        0.0
+    };
+    let target = bevy_math::Vec3::new(center.x, center.y + extents.y * safe_bias, center.z);
 
-    // Front-3/4 studio portrait angle (35 deg vertical FOV, subtle yaw & elevation).
-    let fov_y_deg = 35.0_f32;
-    let yaw = yaw_deg.to_radians();
-    let pitch = pitch_deg.to_radians();
+    // Front-3/4 studio portrait angle (default 35 deg vertical FOV, subtle yaw & elevation).
+    let fov_y_deg = if fov_y_deg.is_finite() {
+        fov_y_deg.clamp(10.0, 90.0)
+    } else {
+        35.0
+    };
+    let zoom = if zoom.is_finite() {
+        zoom.clamp(0.25, 4.0)
+    } else {
+        1.0
+    };
+    let yaw = (if yaw_deg.is_finite() { yaw_deg } else { 0.0 }).to_radians();
+    let pitch = (if pitch_deg.is_finite() {
+        pitch_deg.clamp(-89.0, 89.0)
+    } else {
+        0.0
+    })
+    .to_radians();
     let cam_dir = bevy_math::Vec3::new(
         yaw.sin() * pitch.cos(),
         pitch.sin(),
@@ -3114,7 +3182,8 @@ fn persona_camera_for_bounds(
     let fit_half_y = extents.y * 0.5 * fit_pad_y;
     let fit_half_x =
         (extents.x * 0.5 * yaw.cos().abs() + extents.z * 0.5 * yaw.sin().abs()) * fit_pad_x;
-    let dist = (fit_half_y / tan_half_y).max(fit_half_x / tan_half_x) + extents.z * 0.5 * 0.32;
+    let dist = ((fit_half_y / tan_half_y).max(fit_half_x / tan_half_x) + extents.z * 0.5 * 0.32)
+        / zoom;
 
     let mut cam = crate::PerspectiveCamera3D::new(target + cam_dir * dist, fov_y_deg, aspect_ratio);
     cam.near = (dist * 0.05).max(0.01);
@@ -3284,7 +3353,7 @@ fn render_persona_character_software_fallback(
     };
     let aspect = width as f32 / height as f32;
     let (cam, key_dir, fill_dir, rim_dir) = if let Some(bounds) = bounds {
-        persona_camera_for_bounds(bounds, aspect, 2.0, 0.5, 1.02, 1.00, 0.0)
+        persona_camera_for_bounds(bounds, aspect, 2.0, 0.5, 1.02, 1.00, 0.0, 35.0, 1.0)
     } else {
         persona_character_portrait_camera(&[entry], aspect, 18.0, 4.0, 1.10, 1.08, 0.03)
     };
@@ -4740,14 +4809,60 @@ impl crate::WgpuRenderDevice {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, String> {
-        let submesh = PersonaCharacterSubmesh {
+        self.render_persona_mesh_with_camera_and_lighting_rgba(
+            dispatch, mesh, width, height, None, None,
+        )
+    }
+
+    /// Renders a single opaque Persona mesh with optional camera framing and
+    /// directional studio lighting overrides.
+    pub fn render_persona_mesh_with_camera_and_lighting_rgba(
+        &self,
+        dispatch: &PersonaGpuFrameDispatch,
+        mesh: &PersonaMeshInput<'_>,
+        width: u32,
+        height: u32,
+        camera: Option<&PersonaCameraOverride>,
+        lighting: Option<&PersonaStudioLightingOverride>,
+    ) -> Result<Vec<u8>, String> {
+        let submeshes = [PersonaCharacterSubmesh {
             mesh: *mesh,
             base_color_tint: [1.0, 1.0, 1.0, 1.0],
             alpha_cutoff: 0.0,
             is_hair_or_eyelash: false,
             is_eye: false,
+        }];
+        let entry = PersonaLineupEntry {
+            dispatch,
+            submeshes: &submeshes,
         };
-        self.render_persona_character_offscreen_rgba(dispatch, &[submesh], width, height)
+        let (yaw_deg, pitch_deg, target_y_bias, fov_y_deg, zoom) = match camera {
+            Some(cam) => (
+                cam.yaw_deg,
+                cam.pitch_deg,
+                cam.target_y_bias,
+                cam.fov_y_deg,
+                cam.zoom,
+            ),
+            None => (18.0, 4.0, 0.03, 35.0, 1.0),
+        };
+        self.render_persona_scene_offscreen_rgba(
+            &[entry],
+            None,
+            yaw_deg,
+            pitch_deg,
+            1.10,
+            1.08,
+            target_y_bias,
+            fov_y_deg,
+            zoom,
+            width,
+            height,
+            &[],
+            &[],
+            false,
+            lighting,
+        )
     }
 
     /// Renders a multi-submesh full-body or portrait character offscreen:
@@ -4783,6 +4898,8 @@ impl crate::WgpuRenderDevice {
             1.10,
             1.08,
             0.03,
+            35.0,
+            1.0,
             width,
             height,
             &[],
@@ -4818,6 +4935,8 @@ impl crate::WgpuRenderDevice {
             1.10,
             1.08,
             0.03,
+            35.0,
+            1.0,
             width,
             height,
             vertex_colors,
@@ -4855,6 +4974,8 @@ impl crate::WgpuRenderDevice {
             1.10,
             1.08,
             0.03,
+            35.0,
+            1.0,
             width,
             height,
             vertex_colors,
@@ -4873,29 +4994,8 @@ impl crate::WgpuRenderDevice {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, String> {
-        use bevy_math::Vec3;
-        let bounds = (
-            Vec3::new(-0.125, 1.431, -0.072),
-            Vec3::new(0.125, 1.764, 0.153),
-        );
-        let entry = PersonaLineupEntry {
-            dispatch,
-            submeshes,
-        };
-        self.render_persona_scene_offscreen_rgba(
-            &[entry],
-            Some(bounds),
-            2.0,
-            0.5,
-            1.02,
-            1.00,
-            0.0,
-            width,
-            height,
-            &[],
-            &[],
-            false,
-            None,
+        self.render_persona_comparison_with_camera_and_lighting_rgba(
+            dispatch, submeshes, width, height, None, None,
         )
     }
 
@@ -4911,6 +5011,28 @@ impl crate::WgpuRenderDevice {
         height: u32,
         lighting_override: &PersonaStudioLightingOverride,
     ) -> Result<Vec<u8>, String> {
+        self.render_persona_comparison_with_camera_and_lighting_rgba(
+            dispatch,
+            submeshes,
+            width,
+            height,
+            None,
+            Some(lighting_override),
+        )
+    }
+
+    /// Renders the fixed head-scale comparison bounds with optional camera
+    /// framing (focal length/FOV, orbit angles, zoom, target bias) and studio
+    /// lighting overrides.
+    pub fn render_persona_comparison_with_camera_and_lighting_rgba(
+        &self,
+        dispatch: &PersonaGpuFrameDispatch,
+        submeshes: &[PersonaCharacterSubmesh<'_>],
+        width: u32,
+        height: u32,
+        camera: Option<&PersonaCameraOverride>,
+        lighting: Option<&PersonaStudioLightingOverride>,
+    ) -> Result<Vec<u8>, String> {
         use bevy_math::Vec3;
         let bounds = (
             Vec3::new(-0.125, 1.431, -0.072),
@@ -4920,20 +5042,32 @@ impl crate::WgpuRenderDevice {
             dispatch,
             submeshes,
         };
+        let (yaw_deg, pitch_deg, target_y_bias, fov_y_deg, zoom) = match camera {
+            Some(cam) => (
+                cam.yaw_deg,
+                cam.pitch_deg,
+                cam.target_y_bias,
+                cam.fov_y_deg,
+                cam.zoom,
+            ),
+            None => (2.0, 0.5, 0.0, 35.0, 1.0),
+        };
         self.render_persona_scene_offscreen_rgba(
             &[entry],
             Some(bounds),
-            2.0,
-            0.5,
+            yaw_deg,
+            pitch_deg,
             1.02,
             1.00,
-            0.0,
+            target_y_bias,
+            fov_y_deg,
+            zoom,
             width,
             height,
             &[],
             &[],
             false,
-            Some(lighting_override),
+            lighting,
         )
     }
 
@@ -4955,6 +5089,8 @@ impl crate::WgpuRenderDevice {
             1.09,
             1.05,
             0.01,
+            35.0,
+            1.0,
             width,
             height,
             &[],
@@ -4974,6 +5110,8 @@ impl crate::WgpuRenderDevice {
         fit_pad_y: f32,
         fit_pad_x: f32,
         target_y_bias: f32,
+        fov_y_deg: f32,
+        zoom: f32,
         width: u32,
         height: u32,
         vertex_colors: &[&[[f32; 4]]],
@@ -5533,6 +5671,8 @@ impl crate::WgpuRenderDevice {
             fit_pad_y,
             fit_pad_x,
             target_y_bias,
+            fov_y_deg,
+            zoom,
         );
         let mut key_dir = key_dir;
         let mut fill_dir = fill_dir;

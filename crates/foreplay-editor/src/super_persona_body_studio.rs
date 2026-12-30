@@ -18,7 +18,7 @@ use std::process::Command;
 
 use egui::{RichText, Ui};
 use foreplay_people::body_layers::{BONES, BodyLayers, Bone, FAT_PADS, FatPad, MUSCLES, Muscle};
-use foreplay_people::{Flex, JiggleControls, MUSCLE_GROUPS, Motion, PersonRecipe};
+use foreplay_people::{Flex, JiggleControls, MUSCLE_GROUPS, Motion, Person, PersonError, PersonRecipe};
 pub use foreplay_people::{
     BodyArchetype, SOFT_TISSUE_REGIONS, SoftTissueProfile, SoftTissueRegion,
     SoftTissueRegionControl, VoluntaryFlex,
@@ -69,6 +69,9 @@ mod serde_body_archetype {
 
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+/// Baseline damping ratio matching `foreplay_people::jiggle` and avoiding
+/// quadratic damping scaling when combined with `SoftTissueProfile`.
+const DEFAULT_REGIONAL_DAMPING: f32 = 0.30;
 
 fn fnv_u64(state: &mut u64, bytes: &[u8]) {
     for &byte in bytes {
@@ -287,7 +290,7 @@ impl Default for RegionalSoftTissue {
         Self {
             firmness: 1.0,
             jiggle_amount: 1.0,
-            damping: 0.30,
+            damping: DEFAULT_REGIONAL_DAMPING,
         }
     }
 }
@@ -508,6 +511,10 @@ pub struct BiologicalBodyStudioState {
     pub region_vel_mm_s: [f32; SOFT_TISSUE_REGIONS],
     pub scan_bake: ScanBakeConfig,
     pub scan_status: String,
+    /// Opt-in live biological body preview rendered straight from
+    /// [`foreplay_people::Person`] without requiring a local MHR starter GLB.
+    #[serde(default)]
+    pub live_biological_preview: bool,
 }
 
 impl Default for BiologicalBodyStudioState {
@@ -535,6 +542,7 @@ impl Default for BiologicalBodyStudioState {
             scan_bake: ScanBakeConfig::default(),
             scan_status: "Select a .glb/.gltf/.obj/.fbx/.ply scan to validate a fit_body.py command."
                 .to_string(),
+            live_biological_preview: false,
         }
     }
 }
@@ -665,6 +673,20 @@ impl BiologicalBodyStudioState {
         layers
     }
 
+    /// Builds a live [`foreplay_people::Person`] applying `selected_archetype`,
+    /// `to_body_layers()`, and `body_fat` for direct GPU previewing without any
+    /// local MHR starter GLB.
+    pub fn build_preview_person(&self, seed: u64) -> Result<Person, PersonError> {
+        let base = PersonRecipe {
+            seed,
+            ..PersonRecipe::default()
+        };
+        let mut recipe = self.selected_archetype.apply_to_recipe(base);
+        recipe.layers = self.to_body_layers();
+        recipe.body_fat = clamp_finite(self.body_fat, 0.04, 0.50, recipe.body_fat);
+        Person::new(&recipe)
+    }
+
     /// Loads bilateral muscles, bilateral fat pads, bones, tone, brawn, and
     /// flesh from a [`foreplay_people::BodyLayers`] instance without losing L/R
     /// asymmetry.
@@ -768,10 +790,14 @@ impl BiologicalBodyStudioState {
         let mut active = false;
         for region in SoftTissueRegion::ALL {
             let idx = region as usize;
-            let cfg = self.soft_tissue[idx];
             let ctrl = profile.region(region);
             let firmness = clamp_finite(ctrl.firmness, 0.2, 3.0, 1.0);
-            let zeta = clamp_finite(cfg.damping * ctrl.damping, 0.05, 1.2, 0.30);
+            let zeta = clamp_finite(
+                DEFAULT_REGIONAL_DAMPING * ctrl.damping,
+                0.05,
+                1.2,
+                DEFAULT_REGIONAL_DAMPING,
+            );
             let omega = std::f32::consts::TAU * soft_tissue_base_hz(region) * firmness;
             let mut x = self.region_disp_mm[idx];
             let mut v = self.region_vel_mm_s[idx];
@@ -846,11 +872,54 @@ impl BiologicalBodyStudioState {
         h
     }
 
+    /// Non-zero FNV-1a 64-bit hash over only the parameters consumed by
+    /// `build_preview_person` and `to_voluntary_flex` (`selected_archetype`,
+    /// `muscles`, `fat_pads`, `bones`, `tone`, `brawn`, `flesh`, `body_fat`,
+    /// `voluntary_flex`, `vascular_pump`). Excludes poke/soft-tissue UI flags
+    /// so unrelated edits never thrash biological GPU previews.
+    #[must_use]
+    pub fn preview_geometry_hash(&self) -> u64 {
+        let mut h = FNV_OFFSET_BASIS;
+        fnv_u64(&mut h, &[self.selected_archetype as u8]);
+        for pair in &self.muscles {
+            fnv_f32(&mut h, pair[0]);
+            fnv_f32(&mut h, pair[1]);
+        }
+        for pair in &self.fat_pads {
+            fnv_f32(&mut h, pair[0]);
+            fnv_f32(&mut h, pair[1]);
+        }
+        for &bone in &self.bones {
+            fnv_f32(&mut h, bone);
+        }
+        fnv_f32(&mut h, self.tone);
+        fnv_f32(&mut h, self.brawn);
+        fnv_f32(&mut h, self.flesh);
+        fnv_f32(&mut h, self.body_fat);
+        for pair in &self.voluntary_flex {
+            fnv_f32(&mut h, pair[0]);
+            fnv_f32(&mut h, pair[1]);
+        }
+        fnv_f32(&mut h, self.vascular_pump);
+        if h == 0 { 1 } else { h }
+    }
+
     /// Draws the archetype, bilateral body layers, pose, voluntary flex,
     /// 8-region soft tissue, and jiggle poke controls. Returns `true` when
     /// workbench state changed.
     pub fn draw_ui(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
+
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(
+                &mut self.live_biological_preview,
+                "Live Biological Body Preview (No MHR GLB required)",
+            )
+            .on_hover_text(
+                "Render the live foreplay-people biological body directly with archetype, \
+                 bilateral body layers, and voluntary flex — no local MHR starter GLB required.",
+            );
+        });
 
         ui.horizontal_wrapped(|ui| {
             changed |= ui
@@ -1404,5 +1473,40 @@ mod tests {
         let mut bad_ext = cfg;
         bad_ext.input_model_path = "scans/hero.exe".to_string();
         assert!(build_fit_body_command(&bad_ext).is_err());
+    }
+
+    #[test]
+    fn poke_response_damping_scales_linearly_not_quadratically() {
+        let mut base = BiologicalBodyStudioState::default();
+        assert!(!base.live_biological_preview);
+        let chest = SoftTissueRegion::Chest as usize;
+        base.soft_tissue[chest].damping = DEFAULT_REGIONAL_DAMPING;
+        base.region_disp_mm[chest] = 0.0;
+        base.region_vel_mm_s[chest] = 500.0;
+
+        let mut doubled = base.clone();
+        doubled.soft_tissue[chest].damping = DEFAULT_REGIONAL_DAMPING * 2.0;
+
+        let dt = 0.0005;
+        assert!(base.step_poke_response(dt));
+        assert!(doubled.step_poke_response(dt));
+
+        let dv_base = 500.0 - base.region_vel_mm_s[chest];
+        let dv_doubled = 500.0 - doubled.region_vel_mm_s[chest];
+        assert!(dv_base > 0.0 && dv_doubled > dv_base);
+        let ratio = dv_doubled / dv_base;
+        assert!(
+            (ratio - 2.0).abs() < 0.08,
+            "doubling cfg.damping from 0.30 to 0.60 must scale damping linearly (~2.0x), got {ratio:.3}x"
+        );
+
+        // build_preview_person honors archetype, body layers, and body_fat without MHR GLB.
+        let mut p_state = BiologicalBodyStudioState::default();
+        p_state.apply_archetype(BodyArchetype::Powerlifter);
+        p_state.body_fat = 0.16;
+        let person = p_state.build_preview_person(1).expect("build preview person");
+        assert!((person.recipe.body_fat - 0.16).abs() < 1e-6);
+        assert_eq!(person.recipe.layers, p_state.to_body_layers());
+        assert_ne!(p_state.preview_geometry_hash(), 0);
     }
 }
