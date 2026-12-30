@@ -219,10 +219,11 @@ fn initial_head_residual(model: &FitMesh, head: &Head, start: Place) -> (f64, f6
         .iter()
         .copied()
         .filter(|t| {
-            t.iter().any(|&i| {
-                let q = d(model.positions[i as usize]);
-                q.cmpge(lo).all() && q.cmple(hi).all()
-            })
+            t.iter().all(|&i| (i as usize) < model.positions.len())
+                && t.iter().any(|&i| {
+                    let q = d(model.positions[i as usize]);
+                    q.is_finite() && q.cmpge(lo).all() && q.cmple(hi).all()
+                })
         })
         .collect();
     if near.is_empty() {
@@ -297,13 +298,19 @@ fn crop_head_mesh(model: &FitMesh, start: Place, head: &Head) -> FitMesh {
             .triangles
             .iter()
             .copied()
-            .filter(|t| t.iter().any(|&i| in_box(i)))
+            .filter(|t| {
+                t.iter().all(|&i| (i as usize) < model.positions.len())
+                    && t.iter().any(|&i| in_box(i))
+            })
             .collect();
     }
     let mut remap = vec![u32::MAX; model.positions.len()];
     let mut positions = Vec::new();
     let mut compact_tris = Vec::with_capacity(tris.len());
     for t in tris {
+        if !t.iter().all(|&i| (i as usize) < model.positions.len()) {
+            continue;
+        }
         let mut out = [0u32; 3];
         for (slot, &vi) in out.iter_mut().zip(&t) {
             let idx = vi as usize;
@@ -319,6 +326,20 @@ fn crop_head_mesh(model: &FitMesh, start: Place, head: &Head) -> FitMesh {
         positions,
         triangles: compact_tris,
     }
+}
+
+/// Accepts a pre-aligned head pose only when it maintains viable coverage
+/// without allowing a coverage collapse relative to the initial start.
+fn should_adopt_head_alignment(
+    init_res_m: f64,
+    init_cov: f64,
+    aligned_res_m: f64,
+    aligned_cov: f64,
+) -> bool {
+    aligned_cov >= 0.30
+        && aligned_res_m.is_finite()
+        && (aligned_cov > init_cov + 0.10
+            || (aligned_res_m < init_res_m && aligned_cov + 0.10 >= init_cov))
 }
 
 /// Reads the face of the body that [`crate::body_fit::fit`] was made for.
@@ -342,9 +363,7 @@ pub fn fit_face(body: &BodyFit, opt: &FaceOptions) -> Result<FaceFit, FitError> 
         let xf = align_head_pose_for_fit(&head_mesh.positions, &head_mesh.triangles);
         if let Some(aligned) = place_from_head_alignment(&xf) {
             let (aligned_res_m, aligned_cov) = initial_head_residual(&body.source, &head, aligned);
-            if aligned_cov >= 0.30
-                && (aligned_cov > init_cov + 0.10 || aligned_res_m < init_res_m)
-            {
+            if should_adopt_head_alignment(init_res_m, init_cov, aligned_res_m, aligned_cov) {
                 chosen = aligned;
             }
         }
@@ -1515,5 +1534,34 @@ mod tests {
             "expected recovered scale near {scale:.3}, got {:.3}",
             standalone_fit.size
         );
+    }
+
+    #[test]
+    fn head_prealign_guards_coverage_collapse_and_oob_indices() {
+        // Coverage collapse guard: high initial coverage must not be replaced
+        // by a slightly lower residual pose with drastically collapsed coverage.
+        assert!(!should_adopt_head_alignment(0.009, 0.85, 0.0085, 0.31));
+        assert!(!should_adopt_head_alignment(0.009, 0.85, f64::INFINITY, 0.90));
+        assert!(!should_adopt_head_alignment(f64::INFINITY, 0.0, 0.005, 0.29));
+        // Valid recoveries are accepted.
+        assert!(should_adopt_head_alignment(f64::INFINITY, 0.0, 0.006, 0.80));
+        assert!(should_adopt_head_alignment(0.015, 0.70, 0.003, 0.65));
+
+        // Malformed out-of-bounds triangle indices must not panic.
+        let head = Head::new();
+        let start = Place {
+            size: 1.0,
+            turn: DQuat::IDENTITY,
+            at: DVec3::ZERO,
+        };
+        let p0 = head.mean[0].as_vec3().to_array();
+        let bad_full = FitMesh {
+            positions: vec![p0, [p0[0], p0[1] - 1.0, p0[2]], [p0[0] + 0.01, p0[1], p0[2]]],
+            triangles: vec![[0, 2, 999], [1, 998, 2]],
+        };
+        let (res, cov) = initial_head_residual(&bad_full, &head, start);
+        assert!(!res.is_finite() && cov == 0.0);
+        let cropped = crop_head_mesh(&bad_full, start, &head);
+        assert!(cropped.triangles.is_empty());
     }
 }
