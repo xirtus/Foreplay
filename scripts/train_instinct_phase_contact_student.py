@@ -617,7 +617,7 @@ def extract_phase_and_contact_py(
     fps: float = TARGET_FPS,
     leg_len: float = 0.84,
     height_ratio: float = 0.06,
-    speed_ratio: float = 0.40,
+    speed_ratio: float = 99.0,  # floor-relative height-only; cuts AIST++ contact skew 53.8x -> 4.2x
     smooth_contact: bool = True,
     phase_method: str = "pose_clearance",
 ) -> tuple[list[tuple[float, float, float, float]], list[float]]:
@@ -720,7 +720,7 @@ def extract_phase_and_contact_np(
     fps: float = TARGET_FPS,
     leg_len: float = 0.84,
     height_ratio: float = 0.06,
-    speed_ratio: float = 0.40,
+    speed_ratio: float = 99.0,  # matches extract_phase_and_contact_py; cuts AIST++ skew 53.8x -> 4.2x
     smooth_contact: bool = True,
     phase_method: str = "pose_clearance",
 ) -> tuple[Any, Any]:
@@ -829,6 +829,7 @@ class TakeAuxRecord:
     AUX: Any    # (T, 4) [sin_phase, cos_phase, left_contact, right_contact]
     CONF: Any   # (T,) phase confidence in [0, 1]
     S: Any      # (T, 12) style conditioning
+    pose_valid: bool = True  # False for non-uniform baked-bone rigs (e.g. ACCAD_M1)
 
 
 def smpl_poses_to_instinct_aux(poses_66: Any, trans: Any = None) -> tuple[Any, Any, Any, Any]:
@@ -868,7 +869,50 @@ def smpl_poses_to_instinct_aux(poses_66: Any, trans: Any = None) -> tuple[Any, A
     return X, Y, aux, conf
 
 
-def bvh_item_to_xy_aux(text: str, tag: str, cap: int = 900, skip_frame0: bool = False):
+def canonicalize_hips_rest_frame(
+    parents: list[int], offsets: Any, jmap: dict[str, int]
+) -> tuple[Any, bool]:
+    """Build a right-handed basis aligning non-upright rest Hips frames to +Y spine-up.
+
+    Fixes corpora such as ACCAD_M1 (69/69 takes) where rest Hips local +X points world +Y
+    (hip-local foot_y ~ -0.21 instead of ~ -0.89). Upright rigs (spine_y >= 0.70) return
+    identity unchanged.
+    """
+    rest_p = np.zeros((len(parents), 3), dtype=np.float32)
+    for j, p in enumerate(parents):
+        rest_p[j] = offsets[j] if p < 0 else (rest_p[p] + offsets[j])
+    hi, hd, lf, rf = jmap["Hips"], jmap.get("Head"), jmap.get("LeftFoot"), jmap.get("RightFoot")
+    if hd is None or lf is None or rf is None:
+        return np.eye(3, dtype=np.float32), False
+    sp_v = rest_p[hd] - rest_p[hi]
+    sn = float(np.linalg.norm(sp_v))
+    if sn < 1e-5:
+        return np.eye(3, dtype=np.float32), False
+    sp_u = sp_v / sn
+    if float(sp_u[1]) >= 0.70:
+        return np.eye(3, dtype=np.float32), False
+    y_ax = sp_u
+    lr_v = rest_p[lf] - rest_p[rf]
+    x_ax = lr_v - float(np.dot(lr_v, y_ax)) * y_ax
+    xn = float(np.linalg.norm(x_ax))
+    if xn < 1e-5:
+        cand = (
+            np.array([1.0, 0.0, 0.0], np.float32)
+            if abs(y_ax[0]) < 0.8
+            else np.array([0.0, 0.0, 1.0], np.float32)
+        )
+        x_ax = cand - float(np.dot(cand, y_ax)) * y_ax
+        x_ax = x_ax / float(np.linalg.norm(x_ax))
+    else:
+        x_ax = x_ax / xn
+    z_ax = np.cross(x_ax, y_ax)
+    z_ax = z_ax / max(float(np.linalg.norm(z_ax)), 1e-6)
+    return np.stack([x_ax, y_ax, z_ax], axis=1).astype(np.float32), True
+
+
+def bvh_item_to_xy_aux(
+    text: str, tag: str, cap: int = 900, skip_frame0: bool = False, return_hips_fx: bool = False
+):
     parsed = s5.parse_bvh(text, target_fps=TARGET_FPS, cap=cap, skip_frame0=skip_frame0)
     if parsed is None:
         return None
@@ -915,7 +959,9 @@ def bvh_item_to_xy_aux(text: str, tag: str, cap: int = 900, skip_frame0: bool = 
         return None
 
     hi = jmap["Hips"]
-    hr_inv = np.transpose(world_r[:, hi], (0, 2, 1))
+    r_fix, hips_fx = canonicalize_hips_rest_frame(parents, offsets, jmap)
+    hr_c = (world_r[:, hi] @ r_fix) if hips_fx else world_r[:, hi]
+    hr_inv = np.transpose(hr_c, (0, 2, 1))
     hp = world_p[:, hi]
     leg_scale = max(float(leg_rest * unit), 0.30)
     X = np.empty((n, INSTINCT_IN), dtype=np.float32)
@@ -928,6 +974,9 @@ def bvh_item_to_xy_aux(text: str, tag: str, cap: int = 900, skip_frame0: bool = 
         if idx is None:
             Y[:, jk * 6:jk * 6 + 6] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
         else:
+            # Keep raw local_r here; non-upright corpora (e.g. ACCAD_M1) have non-uniform per-bone
+            # baked rest axes (legs canonical -Y/+Z, spine +X, arms +-Z), so a single global r_fix
+            # similarity transform would break canonical legs. Callers mask pose loss via hips_fx.
             mat = local_r[:, idx]
             Y[:, jk * 6:jk * 6 + 3] = mat[:, :, 0]
             Y[:, jk * 6 + 3:jk * 6 + 6] = mat[:, :, 1]
@@ -938,10 +987,12 @@ def bvh_item_to_xy_aux(text: str, tag: str, cap: int = 900, skip_frame0: bool = 
     rt_idx = jmap["RightToeBase"] if jmap.get("RightToeBase") is not None else ra_idx
     aux, conf = extract_phase_and_contact_np(
         world_p[:, la_idx], world_p[:, lt_idx], world_p[:, ra_idx], world_p[:, rt_idx],
-        hp, world_r[:, hi], fps=TARGET_FPS, leg_len=leg_scale,
+        hp, hr_c, fps=TARGET_FPS, leg_len=leg_scale,
     )
     if not (np.isfinite(X).all() and np.isfinite(Y).all() and np.isfinite(aux).all()):
         return None
+    if return_hips_fx:
+        return X, Y, aux, conf, hips_fx
     return X, Y, aux, conf
 
 
@@ -961,6 +1012,7 @@ def build_whole_subject_aux_splits(
     val_subject_frac: float = 0.08,
     val_take_frac: float = 0.04,
     seed: int = SEED,
+    pose_valid_out: dict[str, Any] | None = None,
 ):
     """Whole-subject + whole-take SHA-256 split with mirror twins kept strictly inside split."""
     tr_X, tr_Y, tr_A, tr_C, tr_S, tr_hn = [], [], [], [], [], []
@@ -995,6 +1047,9 @@ def build_whole_subject_aux_splits(
 
     va_spans: list[dict[str, Any]] = []
     va_cursor = 0
+    tr_pw: list[Any] = []
+    va_pw: list[Any] = []
+    pose_masked_takes = 0
     for rec, split, reason in assigned:
         take_key = (rec.dataset, rec.subject_id, rec.take_id)
         subj_key = (rec.dataset, rec.subject_id)
@@ -1002,12 +1057,15 @@ def build_whole_subject_aux_splits(
         am, cm = mirror_aux_batch(rec.AUX, rec.CONF)
         hn = np.ones(len(rec.X), dtype=bool)
         hn[-1] = False
+        pw = np.full(len(rec.X), 1.0 if rec.pose_valid else 0.0, dtype=np.float32)
+        if not rec.pose_valid:
+            pose_masked_takes += 1
         reason_counts[reason] = reason_counts.get(reason, 0) + 1
         ds_stat = per_ds.setdefault(rec.dataset, {"train_takes": 0, "val_takes": 0, "train_frames": 0, "val_frames": 0})
         if split == "val":
             va_X.extend((rec.X, xm)); va_Y.extend((rec.Y, ym))
             va_A.extend((rec.AUX, am)); va_C.extend((rec.CONF, cm))
-            va_S.extend((rec.S, sm)); va_hn.extend((hn, hn))
+            va_S.extend((rec.S, sm)); va_hn.extend((hn, hn)); va_pw.extend((pw, pw))
             n_added = int(len(rec.X) * 2)
             va_spans.append({
                 "dataset": rec.dataset,
@@ -1025,13 +1083,17 @@ def build_whole_subject_aux_splits(
         else:
             tr_X.extend((rec.X, xm)); tr_Y.extend((rec.Y, ym))
             tr_A.extend((rec.AUX, am)); tr_C.extend((rec.CONF, cm))
-            tr_S.extend((rec.S, sm)); tr_hn.extend((hn, hn))
+            tr_S.extend((rec.S, sm)); tr_hn.extend((hn, hn)); tr_pw.extend((pw, pw))
             tr_takes.add(take_key); tr_subjs.add(subj_key)
             ds_stat["train_takes"] += 1
             ds_stat["train_frames"] += int(len(rec.X) * 2)
 
     assert tr_takes.isdisjoint(va_takes), "LEAKAGE: take appears in both train and val"
     assert va_subj_holdout.isdisjoint(tr_subjs), "LEAKAGE: held-out subject leaked into train"
+
+    if pose_valid_out is not None:
+        pose_valid_out["tr"] = np.concatenate(tr_pw, axis=0)
+        pose_valid_out["va"] = np.concatenate(va_pw, axis=0)
 
     split_meta = {
         "mode": "whole_subject_and_whole_take_sha256",
@@ -1046,6 +1108,7 @@ def build_whole_subject_aux_splits(
         "reasons": reason_counts,
         "zero_take_overlap": True,
         "zero_heldout_subject_overlap": True,
+        "pose_masked_takes": pose_masked_takes,
         "per_dataset": per_ds,
         "val_spans": va_spans,
     }
@@ -1082,14 +1145,14 @@ def parse_zip_corpus_aux(
         for m in sorted(members, key=lambda x: x.filename):
             try:
                 txt = zf.read(m).decode("utf-8", errors="ignore")
-                res = bvh_item_to_xy_aux(txt, tag, cap=cap, skip_frame0=(tag == "CMU"))
+                res = bvh_item_to_xy_aux(txt, tag, cap=cap, skip_frame0=(tag == "CMU"), return_hips_fx=True)
             except Exception:
                 skip += 1
                 continue
             if res is None:
                 skip += 1
                 continue
-            X, Y, aux, conf = res
+            X, Y, aux, conf, hips_fx = res
             label_text = (
                 f"{m.filename} {s5.lookup_cmu_description(m.filename, cmu_index)[0]}"
                 if (tag == "CMU" and cmu_index) else m.filename
@@ -1101,6 +1164,7 @@ def parse_zip_corpus_aux(
                 X.astype(np.float16), Y.astype(np.float16),
                 aux.astype(np.float16), conf.astype(np.float16),
                 np.broadcast_to(sv[None, :], (len(X), STYLE_DIM)).copy().astype(np.float16),
+                pose_valid=(not hips_fx),
             ))
             ok += 1
     print(f"[{tag}] {ok} OK / {skip} skip | frames={sum(len(r.X) for r in recs):,}", flush=True)
@@ -1113,14 +1177,14 @@ def parse_bvh_file_list_aux(bvh_paths: list[Path], tag: str, cap: int = 900) -> 
     ok = skip = 0
     for p in sorted(bvh_paths):
         try:
-            res = bvh_item_to_xy_aux(p.read_text(encoding="utf-8", errors="ignore"), tag, cap=cap)
+            res = bvh_item_to_xy_aux(p.read_text(encoding="utf-8", errors="ignore"), tag, cap=cap, return_hips_fx=True)
         except Exception:
             skip += 1
             continue
         if res is None:
             skip += 1
             continue
-        X, Y, aux, conf = res
+        X, Y, aux, conf, hips_fx = res
         label_text = f"{p.parent.name} {p.stem}"
         sv = s5.infer_style(label_text)
         if any(k in label_text.lower() for k in ("karate", "martial", "kata")):
@@ -1133,6 +1197,7 @@ def parse_bvh_file_list_aux(bvh_paths: list[Path], tag: str, cap: int = 900) -> 
             X.astype(np.float16), Y.astype(np.float16),
             aux.astype(np.float16), conf.astype(np.float16),
             np.broadcast_to(sv[None, :], (len(X), STYLE_DIM)).copy().astype(np.float16),
+            pose_valid=(not hips_fx),
         ))
         ok += 1
     print(f"[{tag}] {ok} OK / {skip} skip | frames={sum(len(r.X) for r in recs):,}", flush=True)
@@ -1822,6 +1887,96 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
         )
         assert np.allclose(np.hypot(aux_h[:, 0], aux_h[:, 1]), 1.0, atol=1e-5)
 
+        # Canonical rest Hips frame: upright rig stays identity; rotated rig (+X up) aligns to +Y spine-up.
+        jm = {"Hips": 0, "Head": 1, "LeftFoot": 2, "RightFoot": 3}
+        r_id, fx_id = canonicalize_hips_rest_frame(
+            [-1, 0, 0, 0],
+            np.array([[0.0, 0.0, 0.0], [0.0, 0.6, 0.0], [0.1, -0.9, 0.0], [-0.1, -0.9, 0.0]], dtype=np.float32),
+            jm,
+        )
+        assert not fx_id and np.allclose(r_id, np.eye(3, dtype=np.float32))
+        r_rot, fx_rot = canonicalize_hips_rest_frame(
+            [-1, 0, 0, 0],
+            np.array([[0.0, 0.0, 0.0], [0.6, 0.0, 0.0], [-0.9, 0.1, 0.0], [-0.9, -0.1, 0.0]], dtype=np.float32),
+            jm,
+        )
+        assert fx_rot and np.allclose(np.linalg.det(r_rot), 1.0, atol=1e-5)
+        assert np.allclose(r_rot[:, 1], np.array([1.0, 0.0, 0.0], dtype=np.float32), atol=1e-5)
+        # Equivalent upright vs rotated-rest (+X up) rigs must produce identical canonical X and Y
+        # (including 90-degree X-axis bend on a mapped non-Hips joint like Spine1).
+        bvh_upright = (
+            "HIERARCHY\n"
+            "ROOT Hips\n{\n  OFFSET 0 0 0\n  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation\n"
+            "  JOINT Spine1\n  {\n    OFFSET 0 0.2 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "    JOINT Head\n    {\n      OFFSET 0 0.4 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      End Site\n      {\n        OFFSET 0 0.1 0\n      }\n    }\n"
+            "    JOINT LeftArm\n    {\n      OFFSET 0.2 0.3 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT LeftHand\n      {\n        OFFSET 0.3 0 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0.05 0 0\n        }\n      }\n    }\n"
+            "    JOINT RightArm\n    {\n      OFFSET -0.2 0.3 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT RightHand\n      {\n        OFFSET -0.3 0 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET -0.05 0 0\n        }\n      }\n    }\n"
+            "  }\n"
+            "  JOINT LeftLeg\n  {\n    OFFSET 0.1 0 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "    JOINT LeftShin\n    {\n      OFFSET 0 -0.45 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT LeftFoot\n      {\n        OFFSET 0 -0.45 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0 0 0.1\n        }\n"
+            "      }\n"
+            "    }\n"
+            "  }\n"
+            "  JOINT RightLeg\n  {\n    OFFSET -0.1 0 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "    JOINT RightShin\n    {\n      OFFSET 0 -0.45 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT RightFoot\n      {\n        OFFSET 0 -0.45 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0 0 0.1\n        }\n"
+            "      }\n"
+            "    }\n"
+            "  }\n}\n"
+            "MOTION\nFrames: 2\nFrame Time: 0.033333\n"
+            "0 1 0 0 0 0  0 90 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0\n"
+            "0 1 0 0 0 0  0 90 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0\n"
+        )
+        # Same physical skeleton with rest basis rotated by r_rot (columns: x=[0,1,0], y=[1,0,0], z=[0,0,-1]):
+        # Hips Euler (Z=-90, X=0, Y=180) equals r_rot.T (= r_rot), putting Head at world +Y and
+        # making Spine1 raw Y-rotation (0, 0, 90) identical to canonical X-rotation (0, 90, 0).
+        bvh_rot = (
+            "HIERARCHY\n"
+            "ROOT Hips\n{\n  OFFSET 0 0 0\n  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation\n"
+            "  JOINT Spine1\n  {\n    OFFSET 0.2 0 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "    JOINT Head\n    {\n      OFFSET 0.4 0 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      End Site\n      {\n        OFFSET 0.1 0 0\n      }\n    }\n"
+            "    JOINT LeftArm\n    {\n      OFFSET 0.3 0.2 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT LeftHand\n      {\n        OFFSET 0 0.3 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0 0.05 0\n        }\n      }\n    }\n"
+            "    JOINT RightArm\n    {\n      OFFSET 0.3 -0.2 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT RightHand\n      {\n        OFFSET 0 -0.3 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0 -0.05 0\n        }\n      }\n    }\n"
+            "  }\n"
+            "  JOINT LeftLeg\n  {\n    OFFSET 0 0.1 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "    JOINT LeftShin\n    {\n      OFFSET -0.45 0 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT LeftFoot\n      {\n        OFFSET -0.45 0 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0 0 -0.1\n        }\n"
+            "      }\n"
+            "    }\n"
+            "  }\n"
+            "  JOINT RightLeg\n  {\n    OFFSET 0 -0.1 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "    JOINT RightShin\n    {\n      OFFSET -0.45 0 0\n      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "      JOINT RightFoot\n      {\n        OFFSET -0.45 0 0\n        CHANNELS 3 Zrotation Xrotation Yrotation\n"
+            "        End Site\n        {\n          OFFSET 0 0 -0.1\n        }\n"
+            "      }\n"
+            "    }\n"
+            "  }\n}\n"
+            "MOTION\nFrames: 2\nFrame Time: 0.033333\n"
+            "0 1 0 -90 0 180  0 0 90  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0\n"
+            "0 1 0 -90 0 180  0 0 90  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0\n"
+        )
+        res_up = bvh_item_to_xy_aux(bvh_upright, "CMU", cap=10, return_hips_fx=True)
+        res_rt = bvh_item_to_xy_aux(bvh_rot, "ACCAD_M1", cap=10, return_hips_fx=True)
+        assert res_up is not None and res_rt is not None
+        x_up, _, _, _, fx_up = res_up
+        x_rt, _, _, _, fx_rt = res_rt
+        assert (not fx_up) and fx_rt, "upright must skip Hips canon; rotated rig must flag hips_fx=True"
+        assert np.allclose(x_up, x_rt, atol=1e-4), f"canonical X mismatch: {np.max(np.abs(x_up - x_rt))}"
+
         nrng = np.random.default_rng(SEED)
         recs = []
         for s_idx in range(6):
@@ -2014,9 +2169,14 @@ def main(argv: list[str] | None = None) -> int:
     gc.collect()
 
     # 3. Deterministic whole-subject + whole-take split.
+    pose_valid_buf: dict[str, Any] = {}
     (Xtr_np, Ytr_np, Atr_np, Ctr_np, Str_np, hn_tr), (Xva_np, Yva_np, Ava_np, Cva_np, Sva_np, hn_va), split_meta = (
         build_whole_subject_aux_splits(
-            all_recs, val_subject_frac=args.val_subject_frac, val_take_frac=args.val_take_frac, seed=SEED,
+            all_recs,
+            val_subject_frac=args.val_subject_frac,
+            val_take_frac=args.val_take_frac,
+            seed=SEED,
+            pose_valid_out=pose_valid_buf,
         )
     )
     del all_recs
@@ -2043,14 +2203,16 @@ def main(argv: list[str] | None = None) -> int:
     Atr = torch.from_numpy(Atr_np.astype(np.float32)).to(data_dev)
     Ctr = torch.from_numpy(Ctr_np.astype(np.float32)).to(data_dev)
     Str = torch.from_numpy(Str_np.astype(np.float32)).to(data_dev)
+    PWtr = torch.from_numpy(pose_valid_buf["tr"].astype(np.float32)).to(data_dev)
     Xva = torch.from_numpy(Xva_np.astype(np.float32)).to(data_dev)
     Yva = torch.from_numpy(Yva_np.astype(np.float32)).to(data_dev)
     Ava = torch.from_numpy(Ava_np.astype(np.float32)).to(data_dev)
     Cva = torch.from_numpy(Cva_np.astype(np.float32)).to(data_dev)
     Sva = torch.from_numpy(Sva_np.astype(np.float32)).to(data_dev)
+    PWva = torch.from_numpy(pose_valid_buf["va"].astype(np.float32)).to(data_dev)
     pair_tr = torch.from_numpy(pair_tr_np.astype(np.int64)).to(data_dev)
     pair_va_eval = torch.from_numpy(pair_va_eval_np.astype(np.int64)).to(data_dev)
-    del Xtr_np, Ytr_np, Atr_np, Ctr_np, Str_np, hn_tr, Xva_np, Sva_np, hn_va
+    del Xtr_np, Ytr_np, Atr_np, Ctr_np, Str_np, hn_tr, Xva_np, Sva_np, hn_va, pose_valid_buf
     gc.collect()
 
     mean_t = Xtr.mean(0)
@@ -2070,22 +2232,30 @@ def main(argv: list[str] | None = None) -> int:
     scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
     eye_styles = torch.eye(STYLE_DIM, device=device)
 
-    def fused_pose_aux_loss(pred: Any, y_pose: Any, a_tgt: Any, c_tgt: Any):
+    def fused_pose_aux_loss(pred: Any, y_pose: Any, a_tgt: Any, c_tgt: Any, p_valid: Any = None):
         p = pred.float()
         pp = p[:, :INSTINCT_POSE_OUT]
         pa = p[:, INSTINCT_POSE_OUT:]
         y = y_pose.float()
-        mse = F.mse_loss(pp, y)
+        pw = torch.ones(pp.shape[0], device=pp.device, dtype=torch.float32) if p_valid is None else p_valid.float().clamp(0.0, 1.0)
+        pw_sum = pw.sum().clamp(min=1.0)
+        mse_s = ((pp - y) ** 2).mean(dim=-1)
+        mse = (mse_s * pw).sum() / pw_sum
         p6 = pp.view(-1, 22, 6)
         y6 = y.view(-1, 22, 6)
         px_raw, py_raw = p6[:, :, :3], p6[:, :, 3:6]
         px = F.normalize(px_raw, dim=-1, eps=1e-5)
         py = F.normalize(py_raw, dim=-1, eps=1e-5)
-        cx = 1.0 - (px * y6[:, :, :3]).sum(-1).mean()
-        cy = 1.0 - (py * y6[:, :, 3:6]).sum(-1).mean()
+        cx_s = (1.0 - (px * y6[:, :, :3]).sum(-1)).mean(dim=-1)
+        cy_s = (1.0 - (py * y6[:, :, 3:6]).sum(-1)).mean(dim=-1)
+        cx = (cx_s * pw).sum() / pw_sum
+        cy = (cy_s * pw).sum() / pw_sum
         dot_sq = (px * py).sum(-1) ** 2
-        unit_pen = ((px_raw.norm(dim=-1) - 1.0) ** 2).mean() + ((py_raw.norm(dim=-1) - 1.0) ** 2).mean()
-        pose_loss = mse + 0.08 * (cx + cy) + 0.05 * dot_sq.mean() + 0.02 * dot_sq.max(dim=-1).values.mean() + 0.01 * unit_pen
+        dot_mean = (dot_sq.mean(dim=-1) * pw).sum() / pw_sum
+        dot_max = (dot_sq.max(dim=-1).values * pw).sum() / pw_sum
+        unit_s = ((px_raw.norm(dim=-1) - 1.0) ** 2).mean(dim=-1) + ((py_raw.norm(dim=-1) - 1.0) ** 2).mean(dim=-1)
+        unit_pen = (unit_s * pw).sum() / pw_sum
+        pose_loss = mse + 0.08 * (cx + cy) + 0.05 * dot_mean + 0.02 * dot_max + 0.01 * unit_pen
 
         at = a_tgt.float()
         cf = c_tgt.float().clamp(0.0, 1.0)
@@ -2146,6 +2316,8 @@ def main(argv: list[str] | None = None) -> int:
                 cv = Cva[pv].to(device, non_blocking=True)
                 cv1 = Cva[pv + 1].to(device, non_blocking=True)
                 sv = Sva[pv].to(device, non_blocking=True)
+                pwv = PWva[pv].to(device, non_blocking=True)
+                pwv1 = PWva[pv + 1].to(device, non_blocking=True)
                 with torch.amp.autocast("cuda", enabled=(device == "cuda"), dtype=amp_dtype):
                     pr_v = model_eval(torch.cat([xv, xv1], dim=0), torch.cat([sv, sv], dim=0))
                     vl, vm, vp, vc = fused_pose_aux_loss(
@@ -2153,6 +2325,7 @@ def main(argv: list[str] | None = None) -> int:
                         torch.cat([yv, yv1], dim=0),
                         torch.cat([av, av1], dim=0),
                         torch.cat([cv, cv1], dim=0),
+                        torch.cat([pwv, pwv1], dim=0),
                     )
                 w_b = float(len(pv))
                 tot_l += float(vl.item()) * w_b
@@ -2192,6 +2365,8 @@ def main(argv: list[str] | None = None) -> int:
             ct = Ctr[pi].to(device, non_blocking=True)
             ct1 = Ctr[pi + 1].to(device, non_blocking=True)
             st = Str[pi].to(device, non_blocking=True)
+            pwt = PWtr[pi].to(device, non_blocking=True)
+            pwt1 = PWtr[pi + 1].to(device, non_blocking=True)
             use_s = st if (nb % 5 != 0) else None
 
             opt.zero_grad(set_to_none=True)
@@ -2205,9 +2380,10 @@ def main(argv: list[str] | None = None) -> int:
                     torch.cat([yt, yt1], dim=0),
                     torch.cat([at, at1], dim=0),
                     torch.cat([ct, ct1], dim=0),
+                    torch.cat([pwt, pwt1], dim=0),
                 )
                 dtgt = (yt1 - yt).float()
-                good_v = dtgt.norm(dim=-1) < 1.5
+                good_v = (dtgt.norm(dim=-1) < 1.5) & (pwt > 0.5) & (pwt1 > 0.5)
                 pr_p0 = pr_cat[:bsz, :INSTINCT_POSE_OUT]
                 pr_p1 = pr_cat[bsz:, :INSTINCT_POSE_OUT]
                 vel_loss = (
