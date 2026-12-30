@@ -41,6 +41,8 @@ pub(crate) struct Sweep {
     back: bool,
     /// reusable per-tile brick and shade bins
     bins: TileBins,
+    /// reusable per-frame 2x2 colour tile queues
+    colours: [Vec<usize>; 4],
 }
 
 /// How far snow with this share of water has gone towards slush, 0..1.
@@ -106,12 +108,22 @@ impl Field {
     /// given the length of the last sweep, which is the time between its turns on average.
     /// Snow under `built` snow or in the [`Field::shade`] keeps: a wall must not hang over a trench.
     pub fn melt(&mut self, dt: f32, built: &World) {
+        if !dt.is_finite() || dt <= 0.0 || !self.thaw.is_finite() || !self.temp.is_finite() {
+            return;
+        }
         let warm = self.temp > 0.0;
         if self.thaw <= 0.0 || (!warm && self.liq.is_empty()) || (!warm && self.dried) {
-            self.sweep = Sweep::default();
+            self.sweep.next = 0;
+            self.sweep.clock = 0.0;
+            self.sweep.period = 0.0;
+            self.sweep.met = false;
+            self.sweep.back = false;
             return;
         }
         let n = self.g.nt * self.g.nt;
+        if n == 0 {
+            return;
+        }
         if self.liq.is_empty() {
             self.liq = vec![0.0; self.h.len()];
             self.ice = vec![0.0; self.h.len()];
@@ -122,14 +134,19 @@ impl Field {
             self.sweep.period = dt * n.div_ceil(SHARE) as f32;
         }
         self.sweep.clock += dt;
-        let up = self.temp.max(0.0) * MELT * (self.sweep.period * self.thaw).min(20.0);
+        let span_dt = (self.sweep.period * self.thaw).min(20.0);
+        let up = self.temp.max(0.0) * MELT * span_dt;
         let mut bins = std::mem::take(&mut self.sweep.bins);
         bins.build(self.g, up, built, &self.shade);
+        let mut colours = std::mem::take(&mut self.sweep.colours);
+        for l in &mut colours {
+            l.clear();
+        }
         let now = Sky {
             g: self.g,
             up,
-            down: -self.temp.min(0.0) * FREEZE * (self.sweep.period * self.thaw).min(20.0),
-            dt: (self.sweep.period * self.thaw).min(20.0),
+            down: -self.temp.min(0.0) * FREEZE * span_dt,
+            dt: span_dt,
             back: self.sweep.back,
             bins,
         };
@@ -138,42 +155,68 @@ impl Field {
         let c = Cells::of(self);
         // A tile reaches less than half a tile past its border. Tiles of one colour of a 2 x 2 pattern lie a
         // whole tile apart, so each colour can run at once, and who runs what does not change the answer.
-        let mut colours: [Vec<usize>; 4] = Default::default();
         for q in first..last {
             let t = if now.back { n - 1 - q } else { q };
             colours[((t / nt) & 1) * 2 + ((t % nt) & 1)].push(t);
         }
         for l in &colours {
-            let done = gather(self.parallel, l, |&t| {
-                #[allow(clippy::redundant_locals)]
-                let c = c; // the whole struct may cross threads, its bare pointers may not
-                // SAFETY: see above; tiles running together never touch the same cell.
-                unsafe { melt_tile(&now, c, t, built) }
-            });
-            for (&t, (lost, changed, soft)) in l.iter().zip(done) {
-                self.drained += lost * self.g.area as f64;
-                if changed {
-                    self.sweep.met = true;
-                    self.dirty[t] = 1;
-                    self.active[t] |= soft as u8;
+            if l.is_empty() {
+                continue;
+            }
+            if self.parallel {
+                let done = gather(true, l, |&t| {
+                    #[allow(clippy::redundant_locals)]
+                    let c = c; // the whole struct may cross threads, its bare pointers may not
+                    // SAFETY: see above; tiles running together never touch the same cell.
+                    unsafe { melt_tile(&now, c, t, built) }
+                });
+                for (&t, (lost, changed, soft)) in l.iter().zip(done) {
+                    self.drained += lost * self.g.area as f64;
+                    if changed {
+                        self.sweep.met = true;
+                        self.dirty[t] = 1;
+                        if soft {
+                            self.set_active(t, true);
+                        }
+                    }
+                }
+            } else {
+                for &t in l {
+                    // SAFETY: sequential; one tile at a time.
+                    let (lost, changed, soft) = unsafe { melt_tile(&now, c, t, built) };
+                    self.drained += lost * self.g.area as f64;
+                    if changed {
+                        self.sweep.met = true;
+                        self.dirty[t] = 1;
+                        if soft {
+                            self.set_active(t, true);
+                        }
+                    }
                 }
             }
         }
         self.sweep.bins = now.bins;
+        self.sweep.colours = colours;
         self.sweep.next = last;
         if last == n {
             self.dried = !warm && !self.sweep.met;
-            self.sweep = Sweep {
-                period: self.sweep.clock,
-                back: !self.sweep.back,
-                ..Default::default()
-            };
+            self.sweep.next = 0;
+            self.sweep.period = self.sweep.clock;
+            self.sweep.clock = 0.0;
+            self.sweep.met = false;
+            self.sweep.back = !self.sweep.back;
         }
     }
 
     /// `kg` of water that came down at (x, z) from snow standing there.
     pub(crate) fn trickle(&mut self, x: f32, z: f32, kg: f32) {
+        if !(kg.is_finite() && kg != 0.0 && x.is_finite() && z.is_finite()) {
+            return;
+        }
         let Grid { gn, cell, half, area, .. } = self.g;
+        if !(area > 0.0 && cell > 0.0 && gn > 0) {
+            return;
+        }
         let near = |p: f32| (((p + half) / cell + 0.5).max(0.0) as usize).min(gn - 1);
         if let Some(cell) = self.runoff.get_mut(near(z) * gn + near(x)) {
             *cell += kg / area;
@@ -197,6 +240,16 @@ impl Field {
 
     /// Metres of snow of density `rho` that melt off an open face in `dt` seconds.
     pub fn melt_depth(&self, dt: f32, rho: f32) -> f32 {
+        if !(dt.is_finite()
+            && dt > 0.0
+            && rho.is_finite()
+            && rho > 0.0
+            && self.temp.is_finite()
+            && self.thaw.is_finite()
+            && self.thaw > 0.0)
+        {
+            return 0.0;
+        }
         self.temp.max(0.0) * MELT * self.thaw * dt / rho
     }
 }
@@ -209,6 +262,7 @@ struct TileBins {
     counts: Vec<usize>,
     offsets: Vec<usize>,
     cursor: Vec<usize>,
+    ranges: Vec<(usize, usize, usize, usize, (f32, f32, f32))>,
     shades: Vec<(f32, f32, f32)>,
 }
 
@@ -275,6 +329,7 @@ impl TileBins {
             let near = |lo: f32, c: f32, r: f32| c + r > lo && c - r < lo + side;
             self.counts.clear();
             self.counts.resize(n, 0);
+            self.ranges.clear();
             let mut total = 0usize;
             for &s in shade {
                 if !(s.2 > 0.0 && s.0.is_finite() && s.1.is_finite() && s.2.is_finite()) {
@@ -293,13 +348,14 @@ impl TileBins {
                     continue;
                 }
                 let span = xs.len();
-                for tz in zs {
+                for tz in zs.clone() {
                     let row = tz * nt;
                     for tx in xs.clone() {
                         self.counts[row + tx] += 1;
                     }
                     total += span;
                 }
+                self.ranges.push((xs.start, xs.end, zs.start, zs.end, s));
             }
             if total > 0 {
                 self.offsets.clear();
@@ -313,22 +369,10 @@ impl TileBins {
                 self.cursor.clear();
                 self.cursor.extend_from_slice(&self.offsets[..n]);
                 self.shades.resize(total, (0.0, 0.0, 0.0));
-                for &s in shade {
-                    if !(s.2 > 0.0 && s.0.is_finite() && s.1.is_finite() && s.2.is_finite()) {
-                        continue;
-                    }
-                    let xs = tile_range(s.0 - s.2, s.0 + s.2, half, side, nt, cell, |lo| {
-                        near(lo, s.0, s.2)
-                    });
-                    if xs.is_empty() {
-                        continue;
-                    }
-                    let zs = tile_range(s.1 - s.2, s.1 + s.2, half, side, nt, cell, |lo| {
-                        near(lo, s.1, s.2)
-                    });
-                    for tz in zs {
+                for &(x0, x1, z0, z1, s) in &self.ranges {
+                    for tz in z0..z1 {
                         let row = tz * nt;
-                        for tx in xs.clone() {
+                        for tx in x0..x1 {
                             let t = row + tx;
                             let slot = self.cursor[t];
                             self.cursor[t] = slot + 1;
@@ -392,115 +436,194 @@ unsafe fn melt_tile(w: &Sky, c: Cells, t: usize, built: &World) -> (f64, bool, b
     let (g, dt) = (w.g, w.dt);
     let (gn, nt, cell) = (g.gn, g.nt, g.cell);
     let (ti, tj) = ((t % nt) * TILE, (t / nt) * TILE);
+    let i0 = ti.max(1);
+    let j0 = tj.max(1);
+    let i1 = (ti + TILE).min(gn - 1);
+    let j1 = (tj + TILE).min(gn - 1);
+    if i0 >= i1 || j0 >= j1 {
+        return (0.0, false, false);
+    }
     let hop = ((REACH / cell) as usize).clamp(1, TILE / 2 - 1);
-    let (up, down) = (w.up, w.down);
+    let (up_base, down) = (w.up, w.down);
     let (run, seep) = ((dt / RUN).min(0.5), (dt / SEEP).min(0.5));
-    // SAFETY: the caller keeps others away; every index is inside the field.
+    // SAFETY: the caller keeps others away; every index is inside `1..gn-1`.
     unsafe {
         let (mut lost, mut changed, mut soft) = (0.0f64, false, false);
         let walled = w.bins.is_walled(t);
         let shade = w.bins.shade_at(t);
+        let has_shelter = up_base > 0.0 && (walled || !shade.is_empty());
         let half = g.half;
-        for q in 0..TILE * TILE {
-            // the other way round every second sweep, so that water has no favourite direction
-            let q = if w.back { TILE * TILE - 1 - q } else { q };
-            let (i, j) = (ti + q % TILE, tj + q / TILE);
-            if i < 1 || j < 1 || i + 1 >= gn || j + 1 >= gn {
-                continue;
-            }
-            let k = j * gn + i;
-            let (h, was) = (*c.h.add(k), *c.liq.add(k));
-            let sheltered = up > 0.0 && (walled || !shade.is_empty()) && {
-                let (x, z) = (i as f32 * cell - half, j as f32 * cell - half);
-                shade.iter().any(|s| (x - s.0).hypot(z - s.1) < s.2)
-                    || (walled && built.sample(v3(x, *c.ground.add(k) + h + 0.02, z)) < 0.0)
-            };
-            let up = if sheltered { 0.0 } else { up };
-            if h < 1e-5 || (up == 0.0 && was == 0.0) {
-                continue;
-            }
-            changed = true;
-            let m = h * *c.rho.add(k);
-            let before = lost;
-            let (mut water, mut solid) = (m * was, m * (1.0 - was));
-            let mut dry = solid / h; // density of the ice frame alone
-            // patches melt unevenly: hollows and cups, as under a spring sun
-            let cup = if up > 0.0 {
-                let (x, z) = (i as f32 * cell, j as f32 * cell);
-                1.0 + 0.45 * vn2(x * 7.0, z * 7.0)
-            } else {
-                1.0
-            };
-            let melt = (up * cup).min(solid);
-            let set = down.min(water);
-            water += melt - set;
-            solid += set - melt;
-            *c.ice.add(k) = clamp(*c.ice.add(k) + (set - melt) / GLAZE, 0.0, 1.0);
-            if set > 0.0 {
-                dry = solid / h; // the ice fills pores, the snow stays its height
-                *c.loose.add(k) *= 1.0 - (set / GLAZE).min(1.0);
-            } else if dry < 450.0 {
-                dry += (450.0 - dry) * (0.0012 * dt * clamp(water / (m * 0.05), 0.0, 1.0)).min(0.3); // wet grains round off and settle
-            }
-            let h1 = solid / dry.max(30.0);
-            if h1 < 2e-4 {
-                // the last of it runs off
-                lost += (h * *c.rho.add(k)) as f64;
-                *c.runoff.add(k) += h * *c.rho.add(k);
-                (*c.h.add(k), *c.liq.add(k), *c.ice.add(k)) = (0.0, 0.0, 0.0);
-                continue;
-            }
-            let pores = (h1 * (1.0 - dry / ICE)).max(0.0) * 1000.0; // kg/m2 of water they take
-            water = water.min(pores); // more than full: it runs off
-            let free = water - (HOLD * pores).min(DAMP * solid);
-            if free > 0.0 {
-                let head = *c.ground.add(k) + h1 * free / pores.max(1e-3);
-                let mut fall = [(0.0f32, 0usize); 4];
-                for (o, n) in fall.iter_mut().zip([
-                    (i > hop).then(|| k - hop),
-                    (i + hop < gn - 1).then(|| k + hop),
-                    (j > hop).then(|| k - hop * gn),
-                    (j + hop < gn - 1).then(|| k + hop * gn),
-                ]) {
-                    let Some(n) = n else { continue };
-                    let m = *c.h.add(n) * *c.rho.add(n);
-                    let room = (*c.h.add(n) * 1000.0)
-                        * (1.0 - m * (1.0 - *c.liq.add(n)) / (*c.h.add(n) * ICE).max(1e-6));
-                    let held = (HOLD * room).min(DAMP * m * (1.0 - *c.liq.add(n)));
-                    let wet = ((m * *c.liq.add(n) - held) / room.max(1e-3)).clamp(0.0, 1.0);
-                    let l = *c.ground.add(n) + *c.h.add(n) * wet;
-                    *o = ((head - 0.002 - l).max(0.0), n);
+        let row_len = i1 - i0;
+        let col_len = j1 - j0;
+
+        for lj in 0..col_len {
+            let j = if w.back { j1 - 1 - lj } else { j0 + lj };
+            let row = j * gn;
+            // Cold/dry fast skip: when no new ice melts (`up_base == 0`), skip any row whose
+            // liquid bits are all zero (catches `-0.0` as zero and `NaN`/subnormals as non-zero).
+            if up_base == 0.0 {
+                let mut any = 0u32;
+                let liq_p = c.liq.add(row + i0);
+                for li in 0..row_len {
+                    any |= (*liq_p.add(li)).to_bits() & 0x7fff_ffff;
                 }
-                water -= free * seep;
-                // to every lower side by how much lower it is, but never past level, or two cells
-                // would throw it back and forth
-                let sum: f32 = fall.iter().map(|f| f.0).sum();
-                if sum > 0.0 {
-                    let go = (free * run).min(0.25 * sum * pores / h1);
-                    water -= go;
-                    for (d, n) in fall {
-                        if d <= 0.0 || *c.h.add(n) <= 0.01 {
-                            continue; // onto bare ground: it runs off
+                if any == 0 {
+                    continue;
+                }
+            }
+            let z_cell = j as f32 * cell;
+            let z_world = z_cell - half;
+            // Precompute row-invariant `vn2(x * 7.0, z * 7.0)` quantities and cache integer columns.
+            let vy = z_cell * 7.0;
+            let fy = vy.floor();
+            let iy = fy as i32;
+            let ty = vy - fy;
+            let vv = ty * ty * (3.0 - 2.0 * ty);
+            let mut last_ix = i32::MIN;
+            let (mut ca, mut cb, mut cc, mut cd) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+
+            let j_lo_ok = j > hop;
+            let j_hi_ok = j + hop < gn - 1;
+            let hop_gn = hop * gn;
+
+            for li in 0..row_len {
+                let i = if w.back { i1 - 1 - li } else { i0 + li };
+                let k = row + i;
+                let (h, was) = (*c.h.add(k), *c.liq.add(k));
+                if h < 1e-5 || (up_base == 0.0 && was == 0.0) {
+                    continue;
+                }
+                let up = if has_shelter {
+                    let x = i as f32 * cell - half;
+                    let shaded = shade.iter().any(|s| {
+                        let dx = x - s.0;
+                        let dz = z_world - s.1;
+                        let r2 = s.2 * s.2;
+                        if r2.is_finite() && dx.abs().max(dz.abs()) < 1e18 {
+                            dx * dx + dz * dz < r2
+                        } else {
+                            dx.hypot(dz) < s.2
                         }
-                        let m0 = *c.h.add(n) * *c.rho.add(n);
-                        let m1 = m0 + go * d / sum;
-                        *c.liq.add(n) = (m0 * *c.liq.add(n) + go * d / sum) / m1;
-                        *c.rho.add(n) = m1 / *c.h.add(n);
-                        lost += m0 as f64 - (*c.h.add(n) * *c.rho.add(n)) as f64;
+                    });
+                    if shaded
+                        || (walled && built.sample(v3(x, *c.ground.add(k) + h + 0.02, z_world)) < 0.0)
+                    {
+                        0.0
+                    } else {
+                        up_base
+                    }
+                } else {
+                    up_base
+                };
+                if up == 0.0 && was == 0.0 {
+                    continue;
+                }
+                changed = true;
+                let m = h * *c.rho.add(k);
+                let before = lost;
+                let (mut water, mut solid) = (m * was, m * (1.0 - was));
+                let mut dry = solid / h; // density of the ice frame alone
+                // patches melt unevenly: hollows and cups, as under a spring sun
+                let cup = if up > 0.0 {
+                    let vx = (i as f32 * cell) * 7.0;
+                    let fx = vx.floor();
+                    let ix = fx as i32;
+                    if ix != last_ix {
+                        last_ix = ix;
+                        ca = h2(ix, iy);
+                        cb = h2(ix + 1, iy);
+                        cc = h2(ix, iy + 1);
+                        cd = h2(ix + 1, iy + 1);
+                    }
+                    let tx = vx - fx;
+                    let u = tx * tx * (3.0 - 2.0 * tx);
+                    let n = lerp(lerp(ca, cb, u), lerp(cc, cd, u), vv) * 2.0 - 1.0;
+                    1.0 + 0.45 * n
+                } else {
+                    1.0
+                };
+                let melt = (up * cup).min(solid);
+                let set = down.min(water);
+                water += melt - set;
+                solid += set - melt;
+                *c.ice.add(k) = clamp(*c.ice.add(k) + (set - melt) / GLAZE, 0.0, 1.0);
+                if set > 0.0 {
+                    dry = solid / h; // the ice fills pores, the snow stays its height
+                    *c.loose.add(k) *= 1.0 - (set / GLAZE).min(1.0);
+                } else if dry < 450.0 {
+                    dry +=
+                        (450.0 - dry) * (0.0012 * dt * clamp(water / (m * 0.05), 0.0, 1.0)).min(0.3); // wet grains round off and settle
+                }
+                let h1 = solid / dry.max(30.0);
+                if h1 < 2e-4 {
+                    // the last of it runs off
+                    lost += (h * *c.rho.add(k)) as f64;
+                    *c.runoff.add(k) += h * *c.rho.add(k);
+                    (*c.h.add(k), *c.liq.add(k), *c.ice.add(k)) = (0.0, 0.0, 0.0);
+                    continue;
+                }
+                let pores = (h1 * (1.0 - dry / ICE)).max(0.0) * 1000.0; // kg/m2 of water they take
+                water = water.min(pores); // more than full: it runs off
+                let free = water - (HOLD * pores).min(DAMP * solid);
+                if free > 0.0 {
+                    let head = *c.ground.add(k) + h1 * free / pores.max(1e-3);
+                    let mut fall = [(0.0f32, 0usize); 4];
+                    let nbrs = [
+                        (i > hop).then(|| k - hop),
+                        (i + hop < gn - 1).then(|| k + hop),
+                        j_lo_ok.then(|| k - hop_gn),
+                        j_hi_ok.then(|| k + hop_gn),
+                    ];
+                    for (o, n) in fall.iter_mut().zip(nbrs) {
+                        let Some(n) = n else { continue };
+                        let nh = *c.h.add(n);
+                        let nliq = *c.liq.add(n);
+                        let nm = nh * *c.rho.add(n);
+                        let room = (nh * 1000.0)
+                            * (1.0 - nm * (1.0 - nliq) / (nh * ICE).max(1e-6));
+                        let held = (HOLD * room).min(DAMP * nm * (1.0 - nliq));
+                        let wet = ((nm * nliq - held) / room.max(1e-3)).clamp(0.0, 1.0);
+                        let l = *c.ground.add(n) + nh * wet;
+                        *o = ((head - 0.002 - l).max(0.0), n);
+                    }
+                    water -= free * seep;
+                    // to every lower side by how much lower it is, but never past level, or two cells
+                    // would throw it back and forth
+                    let sum = fall[0].0 + fall[1].0 + fall[2].0 + fall[3].0;
+                    if sum > 0.0 {
+                        let go = (free * run).min(0.25 * sum * pores / h1);
+                        water -= go;
+                        for (d, n) in fall {
+                            if d <= 0.0 {
+                                continue;
+                            }
+                            let nh = *c.h.add(n);
+                            if nh <= 0.01 {
+                                continue; // onto bare ground: it runs off
+                            }
+                            let m0 = nh * *c.rho.add(n);
+                            let add = go * d / sum;
+                            let m1 = m0 + add;
+                            if m1 > 0.0 && m1.is_finite() {
+                                *c.liq.add(n) = (m0 * *c.liq.add(n) + add) / m1;
+                                *c.rho.add(n) = m1 / nh;
+                            }
+                            lost += m0 as f64 - (nh * *c.rho.add(n)) as f64;
+                        }
                     }
                 }
-            }
-            let m1 = solid + water;
-            *c.h.add(k) = h1;
-            *c.rho.add(k) = m1 / h1;
-            *c.liq.add(k) = if water > m1 * 1e-5 { water / m1 } else { 0.0 };
-            // booked by what the cells really hold, so that rounding is not lost either
-            lost += m as f64 - (*c.h.add(k) * *c.rho.add(k)) as f64;
-            *c.runoff.add(k) += (lost - before) as f32;
-            let s = slush(*c.liq.add(k));
-            if s > 0.0 {
-                *c.loose.add(k) = (*c.loose.add(k)).max(0.7 * s);
-                soft = true;
+                let m1 = solid + water;
+                *c.h.add(k) = h1;
+                *c.rho.add(k) = m1 / h1;
+                *c.liq.add(k) = if water > m1 * 1e-5 { water / m1 } else { 0.0 };
+                // booked by what the cells really hold, so that rounding is not lost either
+                lost += m as f64 - (*c.h.add(k) * *c.rho.add(k)) as f64;
+                *c.runoff.add(k) += (lost - before) as f32;
+                let s = slush(*c.liq.add(k));
+                if s > 0.0 {
+                    *c.loose.add(k) = (*c.loose.add(k)).max(0.7 * s);
+                    soft = true;
+                }
             }
         }
         (lost, changed, soft)
@@ -780,5 +903,74 @@ mod tests {
                 assert!(fast.runoff.iter().zip(&slow.runoff).all(|(a, b)| a.to_bits() == b.to_bits()));
             }
         }
+    }
+
+    #[test]
+    fn bench_melt_sweeps() {
+        use std::time::Instant;
+        let g = Grid::new(1024, 0.02); // 32 x 32 = 1024 tiles
+        let (world, shade) = make_world_and_shade();
+        let make = |temp: f32, liq_val: f32| {
+            let mut f = Field::new(g);
+            f.temp = temp;
+            f.thaw = 1.0;
+            f.shade = shade.clone();
+            let n = g.gn * g.gn;
+            f.ground.fill(0.0);
+            f.h.fill(0.25);
+            f.rho.fill(260.0);
+            f.liq = vec![liq_val; n];
+            f.ice = vec![0.0; n];
+            f.runoff = vec![0.0; n];
+            f
+        };
+
+        // Cold dry sweep (liq allocated, 0 water): 64 frames = 4 full sweeps.
+        let mut f_dry = make(-4.0, 0.0);
+        let t0 = Instant::now();
+        for _ in 0..64 {
+            f_dry.melt(0.1, &world);
+        }
+        let dry_ms = t0.elapsed().as_secs_f64() * 1e3;
+
+        // Warm sweep with world + shade discs: 64 frames = 4 full sweeps.
+        let mut f_warm = make(4.0, 0.02);
+        let t1 = Instant::now();
+        for _ in 0..64 {
+            f_warm.melt(0.1, &world);
+        }
+        let warm_ms = t1.elapsed().as_secs_f64() * 1e3;
+
+        println!("[BENCH melt] cold_dry_64={dry_ms:.3}ms warm_64={warm_ms:.3}ms drained={:.3}", f_warm.drained);
+    }
+
+    #[test]
+    fn melt_guards_nonfinite_and_preserves_bins_capacity() {
+        let g = Grid::new(256, 0.02);
+        let (world, shade) = make_world_and_shade();
+        let mut f = Field::new(g);
+        f.temp = 4.0;
+        f.thaw = 1.0;
+        f.shade = shade;
+        f.h.fill(0.2);
+        f.rho.fill(260.0);
+        let m0 = f.mass();
+        for bad_dt in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            f.melt(bad_dt, &world);
+        }
+        assert_eq!(f.mass(), m0);
+        assert!(f.liq.is_empty());
+        assert_eq!(f.melt_depth(f32::NAN, 260.0), 0.0);
+        assert_eq!(f.melt_depth(1.0, 0.0), 0.0);
+        assert_eq!(f.melt_depth(1.0, f32::NAN), 0.0);
+
+        // Two full sweeps must retain TileBins capacity instead of dropping and reallocating.
+        f.melt(0.5, &world);
+        let cap_after_first = f.sweep.bins.shades.capacity();
+        assert!(cap_after_first > 0);
+        f.melt(0.5, &world);
+        assert!(f.sweep.bins.shades.capacity() >= cap_after_first);
+        assert!(f.h.iter().chain(&f.rho).chain(&f.liq).all(|v| v.is_finite()));
+        assert_eq!(f.active.iter().filter(|&&a| a != 0).count(), f.active_count());
     }
 }
