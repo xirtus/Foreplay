@@ -303,6 +303,27 @@ pub struct Physiology {
 }
 
 impl Physiology {
+    /// Maximum substeps executed by a single [`Self::advance`] or
+    /// [`Self::advance_with_plugins`] call so huge or non-finite durations
+    /// cannot hang in a `u32::MAX` loop.
+    pub const MAX_SUBSTEPS: u32 = 60_000;
+    /// Target maximum substep duration (seconds).
+    const MAX_STEP_S: f32 = 0.1;
+
+    fn substep_plan(seconds: f32) -> Option<(u32, f32)> {
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return None;
+        }
+        let n = (seconds / Self::MAX_STEP_S)
+            .ceil()
+            .clamp(1.0, Self::MAX_SUBSTEPS as f32) as u32;
+        let dt = (seconds / n as f32).min(Self::MAX_STEP_S);
+        if !dt.is_finite() || dt <= 0.0 {
+            return None;
+        }
+        Some((n, dt))
+    }
+
     /// A rested body, lying still, at sea level.
     #[must_use]
     pub fn new(who: Subject) -> Self {
@@ -409,9 +430,11 @@ impl Physiology {
 
     /// Runs the body for a stretch of time.
     pub fn advance(&mut self, seconds: f32, doing: &Activity) {
-        let n = (seconds / 0.1).ceil().max(1.0);
-        for _ in 0..n as u32 {
-            self.one_step(seconds / n, doing);
+        let Some((n, dt)) = Self::substep_plan(seconds) else {
+            return;
+        };
+        for _ in 0..n {
+            self.one_step(dt, doing);
         }
     }
 
@@ -427,14 +450,12 @@ impl Physiology {
         doing: &Activity,
         plugins: &mut [&mut dyn RegionalPlugin],
     ) -> Option<PelvicTissueDrive> {
-        if !seconds.is_finite() || seconds <= 0.0 {
+        let Some((n, dt)) = Self::substep_plan(seconds) else {
             return plugins
                 .iter()
                 .find_map(|p| p.tissue_drive().map(PelvicTissueDrive::sanitized));
-        }
-        let n = (seconds / 0.1).ceil().max(1.0);
-        let dt = seconds / n;
-        for _ in 0..n as u32 {
+        };
+        for _ in 0..n {
             let snap = self.snapshot(doing);
             let mut coupling = OrganCoupling::default();
             for plugin in plugins.iter_mut() {
@@ -470,7 +491,7 @@ impl Physiology {
     }
 
     fn one_step_with_coupling(&mut self, dt: f32, doing: &Activity, coupling: OrganCoupling) {
-        if dt <= 0.0 {
+        if !dt.is_finite() || dt <= 0.0 {
             return;
         }
         let coupling = coupling.sanitized();
@@ -780,4 +801,72 @@ fn ease(x: &mut f32, to: f32, dt: f32, up: f32, down: f32) {
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_state_finite(body: &Physiology, label: &str) {
+        assert!(body.clock.is_finite(), "{label}: clock");
+        assert!(body.blood.heart_bpm.is_finite(), "{label}: heart_bpm");
+        assert!(body.blood.output.is_finite(), "{label}: output");
+        assert!(body.blood.map.is_finite(), "{label}: map");
+        assert!(body.breath.ventilation.is_finite(), "{label}: ventilation");
+        assert!(body.core_c.is_finite(), "{label}: core_c");
+        assert!(body.vo2_l.is_finite(), "{label}: vo2_l");
+        assert!(body.vco2_l.is_finite(), "{label}: vco2_l");
+        assert!(body.lactate_mmol.is_finite(), "{label}: lactate_mmol");
+        assert!(body.bicarbonate_mmol.is_finite(), "{label}: bicarbonate_mmol");
+        assert!(body.pao2.is_finite(), "{label}: pao2");
+        assert!(body.paco2.is_finite(), "{label}: paco2");
+        assert!(body.sao2.is_finite(), "{label}: sao2");
+        assert!(body.beat_phase.is_finite(), "{label}: beat_phase");
+    }
+
+    #[test]
+    fn advance_rejects_non_finite_non_positive_and_caps_huge_dt() {
+        let doing = Activity::run(3.2);
+        let baseline = Physiology::new(Subject::default());
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -1.0] {
+            let mut body = baseline.clone();
+            body.advance(bad, &doing);
+            assert_eq!(body.clock, baseline.clock, "advance({bad}) mutated clock");
+            assert_state_finite(&body, &format!("advance({bad})"));
+
+            let mut plugged = baseline.clone();
+            assert!(
+                plugged.advance_with_plugins(bad, &doing, &mut []).is_none(),
+                "advance_with_plugins({bad})"
+            );
+            assert_eq!(
+                plugged.clock, baseline.clock,
+                "advance_with_plugins({bad}) mutated clock"
+            );
+            assert_state_finite(&plugged, &format!("advance_with_plugins({bad})"));
+        }
+
+        for huge in [1.0e20_f32, f32::MAX] {
+            let mut body = baseline.clone();
+            body.advance(huge, &doing);
+            assert!(body.clock > 0.0);
+            let max_clock = Physiology::MAX_SUBSTEPS as f32 * Physiology::MAX_STEP_S;
+            assert!(
+                body.clock <= max_clock * 1.01,
+                "advance({huge}) clock uncapped: {}",
+                body.clock
+            );
+            assert_state_finite(&body, &format!("advance({huge})"));
+
+            let mut plugged = baseline.clone();
+            let _ = plugged.advance_with_plugins(huge, &doing, &mut []);
+            assert!(plugged.clock > 0.0);
+            assert!(
+                plugged.clock <= max_clock * 1.01,
+                "advance_with_plugins({huge}) clock uncapped: {}",
+                plugged.clock
+            );
+            assert_state_finite(&plugged, &format!("advance_with_plugins({huge})"));
+        }
+    }
 }

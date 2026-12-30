@@ -98,7 +98,7 @@ impl WetMap {
     pub fn index_of(&self, x: f32, z: f32) -> Option<usize> {
         let fi = (x - self.origin[0]) / self.cell;
         let fj = (z - self.origin[1]) / self.cell;
-        if fi < 0.0 || fj < 0.0 || fi >= self.nx as f32 || fj >= self.nz as f32 {
+        if !(fi >= 0.0 && fj >= 0.0 && fi < self.nx as f32 && fj < self.nz as f32) {
             return None;
         }
         Some(fj as usize * self.nx + fi as usize)
@@ -309,5 +309,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn index_of_and_deposit_reject_nan_and_out_of_bounds() {
+        let mut map = WetMap::new([0.0, 0.0], 1.0, 4, 4, Material::SAND, |_, _| 0.0);
+        assert_eq!(map.index_of(0.5, 0.5), Some(0));
+
+        for (x, z) in [
+            (f32::NAN, f32::NAN),
+            (f32::NAN, 0.5),
+            (0.5, f32::NAN),
+            (f32::INFINITY, 0.5),
+            (0.5, f32::NEG_INFINITY),
+            (f32::MAX, f32::MAX),
+            (-1.0, 0.0),
+            (4.0, 0.0),
+            (0.0, 4.0),
+        ] {
+            assert_eq!(map.index_of(x, z), None, "index_of({x}, {z})");
+            map.deposit(x, z, 5.0);
+        }
+        assert_eq!(map.pending[0], 0.0, "cell 0 must remain unchanged");
+        assert_eq!(map.booked_in, 0.0, "rejected deposits must not book water");
     }
 }
