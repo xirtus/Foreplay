@@ -365,6 +365,73 @@ fn fast_noise2_grad(p: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(v - 0.5, (k1 + k3 * s.y) * ds.x, (k2 + k3 * s.x) * ds.y);
 }
 
+// Organic wind-sculpted alpine snow sastrugi: domain-warped multi-octave anisotropic powder
+// ripples with exact analytical derivatives (zero periodic striping, zero singularities).
+fn alpine_sastrugi_grad(p_xz: vec2<f32>, k_macro: f32, k_med: f32, k_fine: f32) -> vec3<f32> {
+    var h = 0.0;
+    var dh_dx = 0.0;
+    var dh_dz = 0.0;
+
+    // Gentle low-frequency wind-streamline warp so crests curve & taper organically.
+    let w_x = fast_noise2(p_xz * 0.28 + vec2<f32>(4.1, -9.3)) - 0.5;
+    let w_z = fast_noise2(p_xz * 0.24 + vec2<f32>(-7.7, 3.5)) - 0.5;
+    let pw = p_xz + vec2<f32>(w_x * 1.15, w_z * 1.35);
+
+    // Rotated basis (28 deg off world X/Z so nothing aligns with screen scanlines).
+    let c0 = 0.8829476;
+    let s0 = 0.4694716;
+    if k_macro > 0.005 {
+        let sx = 0.55;
+        let sz = 1.18;
+        let q = vec2<f32>((pw.x * c0 + pw.y * s0) * sx, (-pw.x * s0 + pw.y * c0) * sz);
+        let g = fast_noise2_grad(q + vec2<f32>(1.7, 5.2));
+        // Asymmetric wind-scoured ridge profile (smooth C1 curve: h = raw - 0.42 * raw^2).
+        let raw = g.x;
+        let shape = raw - 0.42 * raw * raw;
+        let dshape = 1.0 - 0.84 * raw;
+        let amp = 0.036 * k_macro;
+        h += shape * amp;
+        let dq_x = g.y * dshape * sx;
+        let dq_z = g.z * dshape * sz;
+        dh_dx += (dq_x * c0 - dq_z * s0) * amp;
+        dh_dz += (dq_x * s0 + dq_z * c0) * amp;
+    }
+
+    // Second anisotropic octave rotated independently (51 deg) to break any residual regularity.
+    if k_med > 0.005 {
+        let c1 = 0.6293204;
+        let s1 = 0.7771460;
+        let sx = 1.45;
+        let sz = 3.10;
+        let q = vec2<f32>((pw.x * c1 - pw.y * s1) * sx, (pw.x * s1 + pw.y * c1) * sz);
+        let g = fast_noise2_grad(q + vec2<f32>(-13.4, 8.1));
+        let amp = 0.0115 * k_med;
+        h += g.x * amp;
+        let dq_x = g.y * sx;
+        let dq_z = g.z * sz;
+        dh_dx += (dq_x * c1 + dq_z * s1) * amp;
+        dh_dz += (-dq_x * s1 + dq_z * c1) * amp;
+    }
+
+    // Delicate wind-fluted powder ripples at close range (rotated -19 deg).
+    if k_fine > 0.005 {
+        let c2 = 0.9455186;
+        let s2 = -0.3255682;
+        let sx = 4.20;
+        let sz = 9.40;
+        let q = vec2<f32>((pw.x * c2 + pw.y * s2) * sx, (-pw.x * s2 + pw.y * c2) * sz);
+        let g = fast_noise2_grad(q + vec2<f32>(21.8, -14.6));
+        let amp = 0.0038 * k_fine;
+        h += g.x * amp;
+        let dq_x = g.y * sx;
+        let dq_z = g.z * sz;
+        dh_dx += (dq_x * c2 - dq_z * s2) * amp;
+        dh_dz += (dq_x * s2 + dq_z * c2) * amp;
+    }
+
+    return vec3<f32>(h, dh_dx, dh_dz);
+}
+
 fn run_edge(z: f32) -> f32 {
     return 15.0 + 2.2 * sin(z * 0.045) + 0.9 * sin(z * 0.13 + 1.0);
 }
@@ -482,18 +549,34 @@ fn fs_snow(in: SnowVary) -> SnowOut {
     let on_run = 1.0 - smoothstep(-1.6, 0.0, off);
     let k_comb = nyquist_keep(comb_period, px_eff);
     let k_tile = nyquist_keep(0.011, px_eff);
+    let rv_mode = u.extra.z;
 
     // 1 hardware bilinear mip-ready fetch replaces 20 software loads + FD taps!
+    // In real-video mode, soften the 2 m periodic tile and fade it cleanly by distance so zero
+    // tiling repetition ever shows through the organic wind-sculpted sastrugi.
     let tile_uv = vec2<f32>(p0.x / span, p0.z / span);
     let tile_s = textureSampleLevel(tile_tex, lin_samp, tile_uv, clamp(log2(max(px_eff * 256.0 / span, 1.0)), 0.0, 6.0));
-    let tile_h = (tile_s.x - 0.5) * 0.04 * k_tile;
-    var dh_dx = (tile_s.y - 0.5) * 0.90 * k_tile;
-    var dh_dz = (tile_s.z - 0.5) * 0.90 * k_tile;
+    let tile_w = mix(1.0, 0.36 * (1.0 - smoothstep(7.0, 19.0, t_plane)), rv_mode);
+    let tile_h = (tile_s.x - 0.5) * 0.04 * k_tile * tile_w;
+    var dh_dx = (tile_s.y - 0.5) * 0.90 * k_tile * tile_w;
+    var dh_dz = (tile_s.z - 0.5) * 0.90 * k_tile * tile_w;
 
-    // Closed-form analytical 1-inch (0.0254 m) groomer comb height + derivative (zero FD!).
-    let rv_mode = u.extra.z;
+    // Legacy 1-inch groomer comb ONLY in flat-ACES baseline mode; real-video mode replaces
+    // parallel corduroy striping completely with organic wind-sculpted alpine snow sastrugi.
     var comb_h = 0.0;
-    if k_comb > 0.002 {
+    var sas_h = 0.0;
+    var sas_dh_x = 0.0;
+    var sas_dh_z = 0.0;
+    let k_sas_macro = nyquist_keep(0.75, px_eff) * (1.0 - smoothstep(26.0, 68.0, t_plane));
+    let k_sas_med = nyquist_keep(0.28, px_eff) * (1.0 - smoothstep(13.0, 32.0, t_plane));
+    let k_sas_fine = nyquist_keep(0.09, px_eff) * (1.0 - smoothstep(5.5, 14.0, t_plane));
+    if rv_mode > 0.5 {
+        let sg = alpine_sastrugi_grad(p0.xz, k_sas_macro, k_sas_med, k_sas_fine);
+        let drift_boost = mix(1.38, 1.0, on_run);
+        sas_h = sg.x * drift_boost;
+        sas_dh_x = sg.y * drift_boost;
+        sas_dh_z = sg.z * drift_boost;
+    } else if k_comb > 0.002 {
         let wobble = 0.0014 * (fast_noise2(vec2<f32>(p0.x * 20.0, p0.z * 4.5 + 2.0)) - 0.5);
         let phase = (6.2831853 * (p0.x + wobble)) / comb_period;
         let rib_base = max(0.5 + 0.5 * cos(phase), 1e-4);
@@ -514,27 +597,27 @@ fn fs_snow(in: SnowVary) -> SnowOut {
     let k_oct1 = nyquist_keep(0.18, px_eff) * (1.0 - smoothstep(14.0, 26.0, t_plane));
     let k_oct2 = nyquist_keep(0.045, px_eff) * (1.0 - smoothstep(6.5, 13.0, t_plane));
     let k_oct3 = nyquist_keep(0.013, px_eff) * (1.0 - smoothstep(3.2, 6.2, t_plane));
-    let powder_boost = mix(1.55, 1.0, on_run);
+    let powder_boost = mix(1.45, 0.92, on_run);
     if rv_mode > 0.5 {
         if k_oct1 > 0.01 {
-            let f1 = 5.5;
-            let a1 = 0.0075 * k_oct1 * powder_boost;
+            let f1 = 4.8;
+            let a1 = 0.0058 * k_oct1 * powder_boost;
             let g1 = voronoi_clump_grad(p0.xz * f1);
             clump_h += g1.x * a1;
             clump_dh_x += g1.y * f1 * a1;
             clump_dh_z += g1.z * f1 * a1;
         }
         if k_oct2 > 0.01 {
-            let f2 = 22.0;
-            let a2 = 0.0036 * k_oct2 * powder_boost;
+            let f2 = 18.5;
+            let a2 = 0.0028 * k_oct2 * powder_boost;
             let g2 = voronoi_clump_grad(p0.xz * f2 + vec2<f32>(11.7, -5.3));
             clump_h += g2.x * a2;
             clump_dh_x += g2.y * f2 * a2;
             clump_dh_z += g2.z * f2 * a2;
         }
         if k_oct3 > 0.01 {
-            let f3 = 78.0;
-            let a3 = 0.0022 * k_oct3 * powder_boost;
+            let f3 = 68.0;
+            let a3 = 0.0017 * k_oct3 * powder_boost;
             let g3 = fast_noise2_grad(p0.xz * f3 + vec2<f32>(-23.1, 19.4));
             clump_h += g3.x * a3;
             clump_dh_x += g3.y * f3 * a3;
@@ -548,7 +631,8 @@ fn fs_snow(in: SnowVary) -> SnowOut {
         drift_h = (fast_noise2(vec2<f32>(p0.x * 0.33, p0.z * 0.33)) - 0.5) * 0.24 * fade;
     }
 
-    // M4/M5: Carved twin-edge alpine ski trench cutting through the corduroy + displaced outer snow berm.
+    // M4/M5: Carved twin-edge alpine ski trench cutting sharply through untouched wind-sculpted
+    // powder + displaced sunlit outer snow berm.
     var trench_h = 0.0;
     var trench_dh_x = 0.0;
     var trench_dh_z = 0.0;
@@ -563,26 +647,27 @@ fn fs_snow(in: SnowVary) -> SnowOut {
         if c_env > 0.002 {
             let cx = carve_center_x(p0.z);
             let slope_c = carve_slope_dx_dz(p0.z);
-            let s_d = p0.x - cx;
+            let edge_wobble = (fast_noise2(vec2<f32>(p0.x * 12.0, p0.z * 6.5)) - 0.5) * 0.024;
+            let s_d = p0.x - cx + edge_wobble * 0.35;
             // Primary outer carving ski edge + secondary inner parallel ski edge + raised outer berm.
             let d1 = s_d + 0.13;
             let d2 = s_d - 0.18;
-            let d_berm = s_d + 0.39;
-            let w1 = 0.115;
-            let w2 = 0.098;
-            let wb = 0.22;
+            let d_berm = s_d + 0.41;
+            let w1 = 0.118;
+            let w2 = 0.100;
+            let wb = 0.24;
             let g1 = exp(-(d1 * d1) / (w1 * w1));
             let g2 = exp(-(d2 * d2) / (w2 * w2));
             let gb = exp(-(d_berm * d_berm) / (wb * wb));
-            let berm_clump = 0.72 + 0.56 * fast_noise2(vec2<f32>(p0.x * 18.0, p0.z * 11.0));
-            let h1 = -0.078 * g1;
-            let h2 = -0.048 * g2;
-            let hb = 0.062 * berm_clump * gb;
+            let berm_clump = 0.72 + 0.56 * fast_noise2(vec2<f32>(p0.x * 14.0, p0.z * 8.5));
+            let h1 = -0.094 * g1;
+            let h2 = -0.058 * g2;
+            let hb = 0.078 * berm_clump * gb;
             trench_h = (h1 + h2 + hb) * c_env;
             let dh1 = h1 * (-2.0 * d1 / (w1 * w1));
             let dh2 = h2 * (-2.0 * d2 / (w2 * w2));
             let dhb = hb * (-2.0 * d_berm / (wb * wb));
-            let d_s = clamp((dh1 + dh2 + dhb) * c_env, -0.82, 0.82);
+            let d_s = clamp((dh1 + dh2 + dhb) * c_env, -0.88, 0.88);
             trench_dh_x = d_s;
             trench_dh_z = -d_s * slope_c;
             trench_shave = clamp((g1 + 0.88 * g2 + 0.55 * gb) * c_env, 0.0, 1.0);
@@ -592,11 +677,18 @@ fn fs_snow(in: SnowVary) -> SnowOut {
     }
 
     let comb_eff = comb_h * (1.0 - 0.90 * trench_shave);
-    let h_total = (comb_eff + tile_h) * on_run + clump_h + drift_h + trench_h;
+    let sas_eff = sas_h * (1.0 - 0.72 * trench_shave);
+    let h_total = (comb_eff + tile_h) * on_run + sas_eff + clump_h + drift_h + trench_h;
     let t = clamp(t_plane - (p0.y - (-u.params.z * p0.z + h_total)) * slope_n.y / denom, 0.01, 600.0);
     let p = u.eye.xyz + ray_dir * t;
-    let final_dx = dh_dx * on_run * (1.0 - 0.82 * trench_shave) + clamp(clump_dh_x, -0.38, 0.38) + trench_dh_x;
-    let final_dz = dh_dz * on_run * (1.0 - 0.82 * trench_shave) + clamp(clump_dh_z, -0.38, 0.38) + trench_dh_z;
+    let final_dx = dh_dx * on_run * (1.0 - 0.82 * trench_shave)
+        + clamp(sas_dh_x, -0.32, 0.32) * (1.0 - 0.72 * trench_shave)
+        + clamp(clump_dh_x, -0.30, 0.30)
+        + trench_dh_x;
+    let final_dz = dh_dz * on_run * (1.0 - 0.82 * trench_shave)
+        + clamp(sas_dh_z, -0.32, 0.32) * (1.0 - 0.72 * trench_shave)
+        + clamp(clump_dh_z, -0.30, 0.30)
+        + trench_dh_z;
     let n = normalize(vec3<f32>(-final_dx, 1.0, u.params.z - final_dz));
     let v = -ray_dir;
     let sun = u.sun_dir.xyz;
@@ -607,16 +699,16 @@ fn fs_snow(in: SnowVary) -> SnowOut {
 
     let shadow = sample_shadow_pcf(p);
 
-    // M4: Analytical directional micro-shadowing (grazing NdotL slope self-occlusion + smooth cavity
-    // shading along corduroy ribs, Voronoi clumps, and carved ski trench — zero discrete rings!).
+    // M4: Analytical directional micro-shadowing (smooth sastrugi drift hollows, soft powder
+    // clumps, and crisp carved ski trench cavity — zero parallel corduroy stripes!).
     var micro_shadow = 1.0;
-    if rv_mode > 0.5 && (k_oct2 > 0.01 || k_comb > 0.01 || trench_cavity > 0.01) {
-        let graze_occ = smoothstep(0.06, 0.52, ndl);
-        let rib_cavity = clamp(0.84 + 0.16 * (comb_eff / 0.0046), 0.78, 1.02);
-        let clump_cavity = clamp(0.92 + 0.14 * (clump_h / 0.010), 0.80, 1.04);
-        let groove_occ = 1.0 - 0.42 * trench_cavity * (1.0 - smoothstep(0.30, 0.78, ndl));
-        let raw_ms = (0.64 + 0.36 * graze_occ) * rib_cavity * clump_cavity * groove_occ;
-        micro_shadow = mix(1.0, clamp(raw_ms, 0.38, 1.0), max(max(k_oct2, k_comb * 0.85), trench_cavity));
+    if rv_mode > 0.5 && (k_oct2 > 0.01 || k_sas_macro > 0.01 || trench_cavity > 0.01) {
+        let graze_occ = smoothstep(0.05, 0.48, ndl);
+        let sas_cavity = clamp(0.92 + 0.08 * (sas_eff / 0.022), 0.86, 1.03);
+        let clump_cavity = clamp(0.94 + 0.10 * (clump_h / 0.009), 0.86, 1.03);
+        let groove_occ = 1.0 - 0.44 * trench_cavity * (1.0 - smoothstep(0.28, 0.76, ndl));
+        let raw_ms = (0.72 + 0.28 * graze_occ) * sas_cavity * clump_cavity * groove_occ;
+        micro_shadow = mix(1.0, clamp(raw_ms, 0.42, 1.0), max(max(k_oct2, k_sas_macro * 0.72), trench_cavity));
     }
 
     // Hardware bilinear Delta-Eddington SSS LUT lookup (half-texel clamp prevents Repeat wrap at ndl=0!).
@@ -630,9 +722,9 @@ fn fs_snow(in: SnowVary) -> SnowOut {
     let spark = snow_glint(p, h, max(px, 0.0005), glint_share);
     let sparkle = min(0.5 * spark / 3.14159265, 5.0) * shadow * micro_shadow * exp(-t * 0.045);
 
-    // LEADR/LEAN slope-variance roughness: unresolved distant corduroy + micro-clumps become piste sheen.
-    let var_comb = (1.0 - k_comb) * 0.085 * on_run + (1.0 - k_oct2) * 0.035 * rv_mode;
-    let rough = sqrt(0.34 * 0.34 + var_comb);
+    // LEADR/LEAN slope-variance roughness: unresolved distant sastrugi + powder grain become soft sheen.
+    let var_comb = select((1.0 - k_comb) * 0.085 * on_run, (1.0 - k_sas_med) * 0.042 + (1.0 - k_oct2) * 0.030, rv_mode > 0.5);
+    let rough = sqrt(select(0.34 * 0.34, 0.38 * 0.38, rv_mode > 0.5) + var_comb);
     let a = rough * rough;
     let a2 = a * a;
     let d_den = ndh * ndh * (a2 - 1.0) + 1.0;
@@ -645,11 +737,12 @@ fn fs_snow(in: SnowVary) -> SnowOut {
     let hemi = 0.5 + 0.5 * n.y;
     var final_hdr: vec3<f32>;
     if rv_mode > 0.5 {
-        // M4: Discrete sunlit ice-crystal HDR > 3.8 diamond sparkles (boosted on raised carve berm).
-        let crystal_hdr = ice_crystal_glint(p, n, h, px_eff, t) * shadow * micro_shadow * (1.0 + 0.65 * berm_glint_boost);
+        // M4: Discrete sunlit ice-crystal HDR > 3.8 diamond sparkles (boosted on raised carve berm & windward crests).
+        let sas_crest = max(sas_eff / 0.024, 0.0);
+        let crystal_hdr = ice_crystal_glint(p, n, h, px_eff, t) * shadow * micro_shadow * (1.0 + 0.80 * berm_glint_boost + 0.22 * sas_crest);
         // M9: Rich cobalt-blue alpine sky fill (B/R >= 1.32, B > G > R, zero purple) in shadow troughs
         // vs crisp pure sunlit alpine white (B/R <= 1.02, zero magenta).
-        let trough_ao = clamp(0.86 + 0.14 * ((comb_eff / 0.0046) + clump_h * 65.0), 0.78, 1.05);
+        let trough_ao = clamp(0.92 + 0.08 * (sas_eff / 0.024) + clump_h * 38.0, 0.84, 1.04);
         let cobalt_sky = mix(
             vec3<f32>(0.13, 0.36, 0.92),
             vec3<f32>(0.19, 0.50, 1.28),
@@ -778,50 +871,54 @@ fn plume_envelope_and_u(p: vec3<f32>) -> vec3<f32> {
         return vec3<f32>(0.0, 0.0, 0.0);
     }
 
-    // Sculptural breaking-wave rooster-tail curtain curling outward (-X) and rising to ~0.88 m
-    // so the entire lacy plume crest arches gracefully inside the cinema frame against the treeline!
-    let out_d = (cx - 0.10) - p.x;
-    let span_out = 0.28 + 1.16 * pow(s_c, 0.78);
+    // Sculptural breaking-wave rooster-tail curtain curling outward (-X) and rising to ~0.78 m
+    // so the entire lacy billowing crest floats cleanly inside the frame against the dark spruce treeline.
+    let out_d = (cx - 0.08) - p.x;
+    let span_out = 0.24 + 1.08 * pow(s_c, 0.74);
     let u_arc = out_d / max(span_out, 0.14);
-    if u_arc < -0.15 || u_arc > 1.24 {
+    if u_arc < -0.18 || u_arc > 1.28 {
         return vec3<f32>(0.0, 0.0, 0.0);
     }
 
     let u_c = clamp(u_arc, 0.0, 1.0);
-    // Graceful parabolic arc peaking around u=0.72 and rolling over slightly at the outer spray lip.
-    let arch_s = 0.14 + 0.78 * sin(min(s_c * 2.50, 3.10)) + 0.14 * s_c;
-    let h_sheet = arch_s * (u_c * (1.72 - 0.84 * u_c));
-    let thick = 0.11 + 0.28 * s_c * (0.35 + 0.65 * u_c);
-    let dh = (h_above - h_sheet) / max(thick, 0.07);
-    let env_h = exp(-dh * dh) * smoothstep(-0.02, 0.06, h_above);
-    let env_s = smoothstep(-0.04, 0.11, s) * (1.0 - smoothstep(0.58, 1.04, s));
-    let env_u = smoothstep(-0.08, 0.07, u_arc) * (1.0 - smoothstep(0.62, 1.18, u_arc));
-    // Sculpted billowing puff lobes along the carve wake so it reads as erupting powder bursts, not a smooth tube.
-    let puff_lobe = 0.66 + 0.34 * cos((s_c * 4.5 - u_c * 1.4) * 3.14159265);
+    // Graceful parabolic arc peaking around u=0.66 and feathering downward into drifting spray mist.
+    let arch_s = 0.12 + 0.66 * sin(min(s_c * 2.55, 3.10)) + 0.10 * s_c;
+    let h_sheet = arch_s * (u_c * (1.68 - 0.90 * u_c));
+    let thick = 0.14 + 0.34 * s_c * (0.42 + 0.58 * u_c);
+    let dh = (h_above - h_sheet) / max(thick, 0.08);
+    let env_h = exp(-dh * dh * 1.15) * smoothstep(-0.02, 0.08, h_above);
+    let env_s = smoothstep(-0.04, 0.14, s) * (1.0 - smoothstep(0.52, 1.04, s));
+    let env_u = smoothstep(-0.12, 0.12, u_arc) * (1.0 - smoothstep(0.50, 1.22, u_arc));
+    // Asymmetric multi-lobe bursting puffs breaking up the straight tube silhouette.
+    let puff_lobe = 0.62 + 0.38 * cos((s_c * 5.2 - u_c * 1.9 + 0.4) * 3.14159265)
+        * (0.78 + 0.22 * sin(s_c * 9.3 + u_c * 4.1));
     return vec3<f32>(env_h * env_s * env_u * puff_lobe, u_c, s_c);
 }
 
 fn plume_density_full(p: vec3<f32>, time_s: f32) -> vec3<f32> {
     let eu = plume_envelope_and_u(p);
     let base_env = eu.x;
-    if base_env < 0.02 {
+    if base_env < 0.015 {
         return vec3<f32>(0.0, eu.y, eu.z);
     }
     let u_c = eu.y;
     let s_c = eu.z;
-    // Fast 2-octave advected billowing turbulence + high-contrast edge erosion for feathery snow wisps.
-    let advect = vec3<f32>(2.5 * time_s, -1.7 * time_s, -0.7 * time_s);
-    let q = p * 3.2 + advect + vec3<f32>(0.0, u_c * 0.9, 0.0);
+    // Domain-warped 2-octave advected billowing curl + soft quadratic mist feathering (zero hard dot edges).
+    let advect = vec3<f32>(2.4 * time_s, -1.6 * time_s, -0.65 * time_s);
+    let q0 = p * 2.85 + advect + vec3<f32>(0.0, u_c * 0.85, 0.0);
+    let n_warp = noise3(q0 * 0.85 + vec3<f32>(-4.2, 7.1, 2.3));
+    let q = q0 + vec3<f32>((n_warp - 0.5) * 0.92, (n_warp - 0.5) * 0.68, -(n_warp - 0.5) * 0.55);
     let n1 = noise3(q);
     var billow = n1;
-    if n1 > 0.20 {
-        let n2 = noise3(q * 2.45 + vec3<f32>(11.3, -6.7, 4.9));
-        billow = n1 * 0.64 + n2 * 0.36;
+    if n1 > 0.16 {
+        let n2 = noise3(q * 2.35 + vec3<f32>(11.3, -6.7, 4.9));
+        billow = n1 * 0.62 + n2 * 0.38;
     }
-    // Strong erosion at the outer lip & trailing tail carves delicate translucent spray tendrils!
-    let erode = mix(0.24, 0.44, u_c * 0.65 + s_c * 0.35);
-    let raw = max(base_env * (0.20 + 1.55 * billow) - erode * (1.0 - 0.55 * base_env), 0.0);
-    return vec3<f32>(raw * 2.95, u_c, s_c);
+    // Soft smoothstep curl erosion carves airy translucent wisps without binary halftone specks.
+    let wisp = smoothstep(0.18, 0.78, billow + 0.34 * base_env - 0.16 * (u_c + s_c));
+    let soft_env = base_env * base_env * (3.0 - 2.0 * base_env);
+    let dens = soft_env * (0.28 + 1.42 * wisp) * 2.65;
+    return vec3<f32>(dens, u_c, s_c);
 }
 
 fn plume_shadow_pcf(world_p: vec3<f32>) -> f32 {
@@ -927,10 +1024,32 @@ fn cs_powder_plume(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    // Interleaved Gradient Noise jitter + 8 steps (fast analytical 2-tap shadow optical depth!).
-    let ign = fract(52.9829189 * fract(0.06711056 * f32(gid.x) + 0.00583715 * f32(gid.y) + 0.17 * u.extra.w));
-    const STEPS: u32 = 8u;
-    let span = t_exit - t_enter;
+    // Tight analytical empty-space bracketing (zero 3D noise) shrinks the active ray segment so
+    // deterministic midpoint quadrature is silky-smooth with ZERO halftone IGN stippling!
+    const PROBES: u32 = 10u;
+    let span_box = t_exit - t_enter;
+    let probe_step = span_box / f32(PROBES);
+    var t_lo = t_exit;
+    var t_hi = t_enter;
+    for (var pi = 0u; pi < PROBES; pi = pi + 1u) {
+        let tp = t_enter + (f32(pi) + 0.5) * probe_step;
+        let pp = u.eye.xyz + ray_dir * tp;
+        if plume_envelope_and_u(pp).x > 0.008 {
+            t_lo = min(t_lo, tp - probe_step * 0.65);
+            t_hi = max(t_hi, tp + probe_step * 0.65);
+        }
+    }
+    t_lo = max(t_lo, t_enter);
+    t_hi = min(t_hi, t_exit);
+    if t_hi <= t_lo + 0.01 {
+        textureStore(hdr_out, coord, scene_hdr);
+        textureStore(surf_out, coord, scene_surf);
+        return;
+    }
+
+    // 16 smooth zero-dither stratified midpoint steps across the tight occupied interval.
+    const STEPS: u32 = 16u;
+    let span = t_hi - t_lo;
     let step_len = span / f32(STEPS);
     let sun = u.sun_dir.xyz;
     let cos_theta = dot(ray_dir, sun);
@@ -939,8 +1058,8 @@ fn cs_powder_plume(@builtin(global_invocation_id) gid: vec3<u32>) {
     let four_pi = 12.5663706;
     let mie_norm = min((0.78 * hg_fwd + 0.22 * hg_back) * four_pi, 10.0);
     let phase_direct = 0.24 + 0.76 * mie_norm;
-    let warm_sun = vec3<f32>(4.65, 4.32, 3.58);
-    let cobalt_sky = vec3<f32>(0.11, 0.35, 1.15);
+    let warm_sun = vec3<f32>(4.95, 4.62, 3.88);
+    let cobalt_sky = vec3<f32>(0.13, 0.37, 1.18);
     let time_s = u.extra.w;
 
     var trans = 1.0;
@@ -951,33 +1070,35 @@ fn cs_powder_plume(@builtin(global_invocation_id) gid: vec3<u32>) {
     var w_acc = 0.0;
 
     for (var i = 0u; i < STEPS; i = i + 1u) {
-        let t_cur = t_enter + (f32(i) + ign) * step_len;
+        let t_cur = t_lo + (f32(i) + 0.5) * step_len;
         let p = u.eye.xyz + ray_dir * t_cur;
         let du = plume_density_full(p, time_s);
         let dens = du.x;
         let u_arc = du.y;
         let s_loc = du.z;
-        if dens > 0.005 {
-            // Fast analytical 2-tap self-shadow optical depth toward sun (zero extra 3D noise!) + spruce shadow map.
-            let ds1 = plume_envelope_and_u(p + sun * 0.22).x;
-            let ds2 = plume_envelope_and_u(p + sun * 0.58).x;
-            let tau_sun = (ds1 * 0.85 + ds2 * 1.45) * 2.10;
+        if dens > 0.004 {
+            // Fast analytical 3-tap self-shadow optical depth toward sun (zero extra 3D noise!) + spruce shadow map.
+            let ds1 = plume_envelope_and_u(p + sun * 0.16).x;
+            let ds2 = plume_envelope_and_u(p + sun * 0.42).x;
+            let ds3 = plume_envelope_and_u(p + sun * 0.78).x;
+            let tau_sun = (ds1 * 0.65 + ds2 * 1.10 + ds3 * 1.40) * 1.85;
             let tree_sh = plume_shadow_pcf(p);
 
-            let t_sun_primary = exp(-tau_sun) * (0.14 + 0.86 * tree_sh);
-            let t_sun_multi = exp(-tau_sun * 0.30) * 0.38 * (0.35 + 0.65 * tree_sh);
-            // Warm golden-white backlit / sunlit rim along thin wispy crest vs rich cobalt shadow core below.
-            let rim_boost = 1.0 + 0.95 * exp(-tau_sun * 1.35) * (0.35 + 0.65 * max(cos_theta, 0.0) + 0.48 * u_arc);
-            let direct_scale = (t_sun_primary * phase_direct * rim_boost + t_sun_multi * (0.60 + 0.40 * min(mie_norm, 3.2))) * 0.62;
-            let shadow_core = clamp(1.0 - 0.62 * t_sun_primary, 0.22, 1.0);
+            let t_sun_primary = exp(-tau_sun) * (0.16 + 0.84 * tree_sh);
+            let t_sun_multi = exp(-tau_sun * 0.28) * 0.44 * (0.38 + 0.62 * tree_sh);
+            // Luminous silky silver-gold backlit rim along feathered crest vs crisp cobalt inner shadow fold.
+            let rim_boost = 1.0 + 1.08 * exp(-tau_sun * 1.25) * (0.35 + 0.65 * max(cos_theta, 0.0) + 0.55 * u_arc);
+            let direct_scale = (t_sun_primary * phase_direct * rim_boost + t_sun_multi * (0.62 + 0.38 * min(mie_norm, 3.2))) * 0.64;
+            let shadow_core = clamp(1.0 - 0.60 * t_sun_primary, 0.22, 1.0);
 
-            // Sparse airborne sunlit snow-crystal glints (> 4.2 HDR) in thin crest triggering 6-blade starburst!
-            let sp_cell = vec3<i32>(floor(p * 32.0 + vec3<f32>(time_s * 12.0, -time_s * 8.0, 0.0)));
-            let glint_mask = step(0.990, hash3(sp_cell)) * smoothstep(0.28, 0.88, u_arc) * t_sun_primary;
-            let crystal_spark = vec3<f32>(1.15, 1.10, 0.96) * (glint_mask * 5.2);
+            // Fine bright sunlit ice-crystal diamond sparkles ONLY on sunlit outer spray edges.
+            let sp_cell = vec3<i32>(floor(p * 62.0 + vec3<f32>(time_s * 14.0, -time_s * 9.0, 0.0)));
+            let edge_mask = smoothstep(0.42, 0.90, u_arc) * smoothstep(0.38, 0.86, t_sun_primary);
+            let glint_mask = step(0.9962, hash3(sp_cell)) * edge_mask;
+            let crystal_spark = vec3<f32>(1.25, 1.18, 1.02) * (glint_mask * 6.5);
 
-            let scatter_col = warm_sun * direct_scale + cobalt_sky * shadow_core * 0.98 + crystal_spark;
-            let sigma_t = dens * 1.75;
+            let scatter_col = warm_sun * direct_scale + cobalt_sky * shadow_core * 0.92 + crystal_spark;
+            let sigma_t = dens * 1.55;
             let step_t = exp(-sigma_t * step_len);
             let scatter_w = trans * (1.0 - step_t);
 
@@ -994,7 +1115,7 @@ fn cs_powder_plume(@builtin(global_invocation_id) gid: vec3<u32>) {
             nrm_acc += n_puff * scatter_w;
             w_acc += scatter_w;
             trans *= step_t;
-            if trans < 0.03 {
+            if trans < 0.02 {
                 break;
             }
         }
