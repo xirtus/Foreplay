@@ -617,7 +617,7 @@ def extract_phase_and_contact_py(
     fps: float = TARGET_FPS,
     leg_len: float = 0.84,
     height_ratio: float = 0.06,
-    speed_ratio: float = 0.40,
+    speed_ratio: float = 99.0,  # floor-relative height-only; cuts AIST++ contact skew 53.8x -> 4.2x
     smooth_contact: bool = True,
     phase_method: str = "pose_clearance",
 ) -> tuple[list[tuple[float, float, float, float]], list[float]]:
@@ -720,7 +720,7 @@ def extract_phase_and_contact_np(
     fps: float = TARGET_FPS,
     leg_len: float = 0.84,
     height_ratio: float = 0.06,
-    speed_ratio: float = 0.40,
+    speed_ratio: float = 99.0,  # matches extract_phase_and_contact_py; cuts AIST++ skew 53.8x -> 4.2x
     smooth_contact: bool = True,
     phase_method: str = "pose_clearance",
 ) -> tuple[Any, Any]:
@@ -868,6 +868,47 @@ def smpl_poses_to_instinct_aux(poses_66: Any, trans: Any = None) -> tuple[Any, A
     return X, Y, aux, conf
 
 
+def canonicalize_hips_rest_frame(
+    parents: list[int], offsets: Any, jmap: dict[str, int]
+) -> tuple[Any, bool]:
+    """Build a right-handed basis aligning non-upright rest Hips frames to +Y spine-up.
+
+    Fixes corpora such as ACCAD_M1 (69/69 takes) where rest Hips local +X points world +Y
+    (hip-local foot_y ~ -0.21 instead of ~ -0.89). Upright rigs (spine_y >= 0.70) return
+    identity unchanged.
+    """
+    rest_p = np.zeros((len(parents), 3), dtype=np.float32)
+    for j, p in enumerate(parents):
+        rest_p[j] = offsets[j] if p < 0 else (rest_p[p] + offsets[j])
+    hi, hd, lf, rf = jmap["Hips"], jmap.get("Head"), jmap.get("LeftFoot"), jmap.get("RightFoot")
+    if hd is None or lf is None or rf is None:
+        return np.eye(3, dtype=np.float32), False
+    sp_v = rest_p[hd] - rest_p[hi]
+    sn = float(np.linalg.norm(sp_v))
+    if sn < 1e-5:
+        return np.eye(3, dtype=np.float32), False
+    sp_u = sp_v / sn
+    if float(sp_u[1]) >= 0.70:
+        return np.eye(3, dtype=np.float32), False
+    y_ax = sp_u
+    lr_v = rest_p[lf] - rest_p[rf]
+    x_ax = lr_v - float(np.dot(lr_v, y_ax)) * y_ax
+    xn = float(np.linalg.norm(x_ax))
+    if xn < 1e-5:
+        cand = (
+            np.array([1.0, 0.0, 0.0], np.float32)
+            if abs(y_ax[0]) < 0.8
+            else np.array([0.0, 0.0, 1.0], np.float32)
+        )
+        x_ax = cand - float(np.dot(cand, y_ax)) * y_ax
+        x_ax = x_ax / float(np.linalg.norm(x_ax))
+    else:
+        x_ax = x_ax / xn
+    z_ax = np.cross(x_ax, y_ax)
+    z_ax = z_ax / max(float(np.linalg.norm(z_ax)), 1e-6)
+    return np.stack([x_ax, y_ax, z_ax], axis=1).astype(np.float32), True
+
+
 def bvh_item_to_xy_aux(text: str, tag: str, cap: int = 900, skip_frame0: bool = False):
     parsed = s5.parse_bvh(text, target_fps=TARGET_FPS, cap=cap, skip_frame0=skip_frame0)
     if parsed is None:
@@ -915,7 +956,9 @@ def bvh_item_to_xy_aux(text: str, tag: str, cap: int = 900, skip_frame0: bool = 
         return None
 
     hi = jmap["Hips"]
-    hr_inv = np.transpose(world_r[:, hi], (0, 2, 1))
+    r_fix, hips_fx = canonicalize_hips_rest_frame(parents, offsets, jmap)
+    hr_c = (world_r[:, hi] @ r_fix) if hips_fx else world_r[:, hi]
+    hr_inv = np.transpose(hr_c, (0, 2, 1))
     hp = world_p[:, hi]
     leg_scale = max(float(leg_rest * unit), 0.30)
     X = np.empty((n, INSTINCT_IN), dtype=np.float32)
@@ -928,7 +971,7 @@ def bvh_item_to_xy_aux(text: str, tag: str, cap: int = 900, skip_frame0: bool = 
         if idx is None:
             Y[:, jk * 6:jk * 6 + 6] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
         else:
-            mat = local_r[:, idx]
+            mat = (local_r[:, idx] @ r_fix) if (hips_fx and idx == hi) else local_r[:, idx]
             Y[:, jk * 6:jk * 6 + 3] = mat[:, :, 0]
             Y[:, jk * 6 + 3:jk * 6 + 6] = mat[:, :, 1]
 
@@ -938,7 +981,7 @@ def bvh_item_to_xy_aux(text: str, tag: str, cap: int = 900, skip_frame0: bool = 
     rt_idx = jmap["RightToeBase"] if jmap.get("RightToeBase") is not None else ra_idx
     aux, conf = extract_phase_and_contact_np(
         world_p[:, la_idx], world_p[:, lt_idx], world_p[:, ra_idx], world_p[:, rt_idx],
-        hp, world_r[:, hi], fps=TARGET_FPS, leg_len=leg_scale,
+        hp, hr_c, fps=TARGET_FPS, leg_len=leg_scale,
     )
     if not (np.isfinite(X).all() and np.isfinite(Y).all() and np.isfinite(aux).all()):
         return None
@@ -1821,6 +1864,22 @@ def run_dry_run_unit_test(clip_pct: float = 0.995, hidden: int = 32) -> int:
             la_np, lt_np, ra_np, rt_np, hp_np, hr_np, fps=30.0, phase_method="hilbert",
         )
         assert np.allclose(np.hypot(aux_h[:, 0], aux_h[:, 1]), 1.0, atol=1e-5)
+
+        # Canonical rest Hips frame: upright rig stays identity; rotated rig (+X up) aligns to +Y spine-up.
+        jm = {"Hips": 0, "Head": 1, "LeftFoot": 2, "RightFoot": 3}
+        r_id, fx_id = canonicalize_hips_rest_frame(
+            [-1, 0, 0, 0],
+            np.array([[0.0, 0.0, 0.0], [0.0, 0.6, 0.0], [0.1, -0.9, 0.0], [-0.1, -0.9, 0.0]], dtype=np.float32),
+            jm,
+        )
+        assert not fx_id and np.allclose(r_id, np.eye(3, dtype=np.float32))
+        r_rot, fx_rot = canonicalize_hips_rest_frame(
+            [-1, 0, 0, 0],
+            np.array([[0.0, 0.0, 0.0], [0.6, 0.0, 0.0], [-0.9, 0.1, 0.0], [-0.9, -0.1, 0.0]], dtype=np.float32),
+            jm,
+        )
+        assert fx_rot and np.allclose(np.linalg.det(r_rot), 1.0, atol=1e-5)
+        assert np.allclose(r_rot[:, 1], np.array([1.0, 0.0, 0.0], dtype=np.float32), atol=1e-5)
 
         nrng = np.random.default_rng(SEED)
         recs = []
