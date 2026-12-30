@@ -5,7 +5,11 @@
 //! Pure-WGSL `var<workgroup>` 10,000-agent Instinct crowd MLP compute runner.
 //!
 //! Strictly portable WGSL (`Capabilities::empty()`, **zero** `enable f16;`):
-//! - Parses `FPINST03` binary weight files directly (standalone, zero `crate::` deps).
+//! - Parses `FPINST03` (`132`-dim) and `FPINST04` (`136`-dim fused pose + phase + foot-contact)
+//!   binary weight files directly (standalone, zero `crate::` deps).
+//! - Supports fused rank-4 FiLM `StyleVector` (`12`-D) conditioning inside hidden layers with
+//!   **zero extra compute passes** (broadcast or per-agent SoA style buffers; default zero-style
+//!   is bit-identical to the unconditioned baseline).
 //! - Packs dense layer weights as either [`WeightFormat::Int8RowScaled`] (`4×` smaller,
 //!   4 signed `i8` per `u32`, tiled `var<workgroup>` **4,352 B** kernel) or
 //!   [`WeightFormat::Fp16Packed`] (`2×` smaller, 2 IEEE-754 `f16` per `u32` decoded via
@@ -20,21 +24,51 @@ use std::sync::mpsc;
 
 /// Binary magic header for `FPINST03` models.
 pub const FPINST03_MAGIC: &[u8; 8] = b"FPINST03";
+/// Binary magic header for `FPINST04` fused pose + phase + foot-contact models.
+pub const FPINST04_MAGIC: &[u8; 8] = b"FPINST04";
 
 /// Supported `FPINST03` schema version.
 pub const FPINST03_VERSION: u32 = 1;
+/// Supported `FPINST04` schema version.
+pub const FPINST04_VERSION: u32 = 1;
 
 const FLAG_HAS_ADAPTERS: u32 = 1 << 0;
+/// `FPINST04` flag indicating optional rank-4 FiLM style adapters are present.
+pub const FPINST04_FLAG_HAS_ADAPTERS: u32 = 1 << 0;
+/// `FPINST04` required flag confirming the 4-D phase + foot-contact auxiliary head.
+pub const FPINST04_FLAG_PHASE_CONTACT_AUX: u32 = 1 << 1;
+/// `FPINST04` optional flag indicating per-row int8 quantization stats are present.
+pub const FPINST04_FLAG_HAS_ROW_I8_STATS: u32 = 1 << 2;
+const FPINST04_KNOWN_FLAGS: u32 =
+    FPINST04_FLAG_HAS_ADAPTERS | FPINST04_FLAG_PHASE_CONTACT_AUX | FPINST04_FLAG_HAS_ROW_I8_STATS;
+/// Required Metal 4 tile alignment for `FPINST04`'s `tile_pad_out` header field.
+pub const FPINST04_METAL4_TILE_ALIGN: usize = 16;
+
 const MAX_LAYERS: usize = 16;
 const MAX_SOURCES_BYTES: usize = 1_048_576;
+const MAX_METADATA_BYTES: usize = 1_048_576;
 const MAX_DIM: usize = 512;
 
 /// Expected Instinct body input feature count.
 pub const INSTINCT_IN_DIM: usize = 18;
-/// Expected Instinct body output count (`22` joints × `6D` ortho6d rotation).
+/// Expected Instinct body pose output count (`22` joints × `6D` ortho6d rotation).
 pub const INSTINCT_OUT_DIM: usize = 132;
+/// Expected Instinct `FPINST04` auxiliary head count (`sin_phase`, `cos_phase`, L/R foot contact logit).
+pub const INSTINCT_AUX_DIM: usize = 4;
+/// Expected Instinct `FPINST04` fused output count (`132` pose + `4` aux).
+pub const INSTINCT_FUSED_OUT_DIM: usize = INSTINCT_OUT_DIM + INSTINCT_AUX_DIM;
 /// Number of body joints represented by [`INSTINCT_OUT_DIM`] (`132 / 6`).
 pub const INSTINCT_BODY_JOINTS: usize = 22;
+/// Default FiLM conditioning style vector dimensionality.
+pub const INSTINCT_STYLE_DIM: usize = 12;
+/// Default FiLM conditioning adapter rank.
+pub const INSTINCT_STYLE_RANK: usize = 4;
+/// Rank-4 FiLM style conditioning vector (`12`-D).
+pub type StyleVector = [f32; INSTINCT_STYLE_DIM];
+
+const STYLE_MODE_DISABLED: u32 = 0;
+const STYLE_MODE_BROADCAST: u32 = 1;
+const STYLE_MODE_PER_AGENT: u32 = 2;
 
 /// Compute workgroup width (`64` threads per workgroup).
 pub const WORKGROUP_SIZE: u32 = 64;
@@ -96,21 +130,55 @@ pub struct PackedLayerDesc {
     pub s_offset: usize,
 }
 
-/// Parsed `FPINST03` network holding both the original `f32` reference parameters
-/// and the GPU-packed weight/bias/scale arenas.
+/// Optional rank-`R` FiLM conditioning adapter attached to one hidden layer.
+#[derive(Clone, Debug)]
+pub struct FilmAdapter {
+    pub rank: usize,
+    pub style_dim: usize,
+    pub out_dim: usize,
+    /// Projection matrix `P` laid out row-major `(rank, style_dim)`.
+    pub proj: Vec<f32>,
+    /// Multiplicative basis `G` laid out row-major `(rank, out_dim)`.
+    pub gamma: Vec<f32>,
+    /// Additive basis `B` laid out row-major `(rank, out_dim)`.
+    pub beta: Vec<f32>,
+}
+
+/// Optional per-row symmetric int8 quantization stats carried by `FPINST04`.
+#[derive(Clone, Debug)]
+pub struct LayerRowI8Stats {
+    pub scales: Vec<f32>,
+    pub clips: Vec<f32>,
+}
+
+/// Parsed `FPINST03` / `FPINST04` network holding both original `f32` reference
+/// parameters (including optional FiLM adapters) and GPU-packed arenas.
 #[derive(Clone, Debug)]
 pub struct InstinctGpuNetwork {
     format: WeightFormat,
+    is_fpinst04: bool,
     #[allow(dead_code)]
     sizes: Vec<usize>,
+    pose_out_dim: usize,
+    aux_out_dim: usize,
+    tile_pad_out_dim: usize,
     #[allow(dead_code)]
     sources: String,
+    metadata_json: Option<String>,
     mean: Vec<f32>,
     scale: Vec<f32>,
     /// Original row-major `f32` weights `(out_dim, in_dim)` per layer for CPU reference parity.
     ref_weights: Vec<Vec<f32>>,
     /// Original bias vector `(out_dim)` per layer for CPU reference parity.
     ref_biases: Vec<Vec<f32>>,
+    /// Optional FiLM style adapters for hidden layers (`0..layers.len() - 1`).
+    adapters: Vec<FilmAdapter>,
+    /// Flattened GPU adapter arena `[P, G, B]` per hidden layer.
+    adapters_f32: Vec<f32>,
+    /// Per-layer offset (in `f32` elements) into `adapters_f32`.
+    adapter_offsets: Vec<usize>,
+    /// Whether `FPINST04` `FLAG_HAS_ROW_I8_STATS` stats were present and applied.
+    has_row_i8_stats: bool,
     /// Packed GPU layer descriptors (`len == 3` for standard Instinct body models).
     pub layers: Vec<PackedLayerDesc>,
     /// Packed GPU weights (`u32` words; `4× i8` or `2× f16`).
@@ -122,6 +190,24 @@ pub struct InstinctGpuNetwork {
 }
 
 impl InstinctGpuNetwork {
+    /// Load and pack an `FPINST03` or `FPINST04` network from disk, dispatching on magic header.
+    pub fn from_file(path: impl AsRef<Path>, format: WeightFormat) -> Result<Self, String> {
+        let p = path.as_ref();
+        let data = fs::read(p).map_err(|e| format!("failed to read {}: {e}", p.display()))?;
+        Self::from_bytes(&data, format)
+    }
+
+    /// Parse an `FPINST03` or `FPINST04` byte buffer, dispatching on magic header.
+    pub fn from_bytes(bytes: &[u8], format: WeightFormat) -> Result<Self, String> {
+        if bytes.starts_with(FPINST04_MAGIC) {
+            Self::from_fpinst04_bytes(bytes, format)
+        } else if bytes.starts_with(FPINST03_MAGIC) {
+            Self::from_fpinst03_bytes(bytes, format)
+        } else {
+            Err("invalid FPINST03/FPINST04 magic header".to_string())
+        }
+    }
+
     /// Load and pack an `FPINST03` network from disk.
     pub fn from_fpinst03_file(
         path: impl AsRef<Path>,
@@ -132,12 +218,23 @@ impl InstinctGpuNetwork {
         Self::from_fpinst03_bytes(&data, format)
     }
 
+    /// Load and pack an `FPINST04` fused pose+phase+contact network from disk.
+    pub fn from_fpinst04_file(
+        path: impl AsRef<Path>,
+        format: WeightFormat,
+    ) -> Result<Self, String> {
+        let p = path.as_ref();
+        let data = fs::read(p).map_err(|e| format!("failed to read {}: {e}", p.display()))?;
+        Self::from_fpinst04_bytes(&data, format)
+    }
+
     /// Parse and strictly validate an `FPINST03` byte buffer, packing weights into `format`.
     pub fn from_fpinst03_bytes(bytes: &[u8], format: WeightFormat) -> Result<Self, String> {
-        let mut cur = ByteCursor(
+        let mut cur = ByteCursor::new(
             bytes
                 .strip_prefix(FPINST03_MAGIC)
                 .ok_or_else(|| "invalid FPINST03 magic header".to_string())?,
+            "FPINST03",
         );
 
         let version = cur.take_u32()?;
@@ -160,7 +257,9 @@ impl InstinctGpuNetwork {
         for _ in 0..count {
             let d = cur.take_u32()? as usize;
             if d == 0 || d > MAX_DIM {
-                return Err(format!("invalid FPINST03 dimension {d} (expected 1..={MAX_DIM})"));
+                return Err(format!(
+                    "invalid FPINST03 dimension {d} (expected 1..={MAX_DIM})"
+                ));
             }
             sizes.push(d);
         }
@@ -173,45 +272,8 @@ impl InstinctGpuNetwork {
         let sources = String::from_utf8(sources_raw.to_vec())
             .map_err(|_| "invalid UTF-8 in FPINST03 sources metadata".to_string())?;
 
-        let in_dim0 = sizes[0];
-        let mean = cur.take_f32_vec(in_dim0)?;
-        let scale = cur.take_f32_vec(in_dim0)?;
-
-        let num_layers = count - 1;
-        let mut ref_weights = Vec::with_capacity(num_layers);
-        let mut ref_biases = Vec::with_capacity(num_layers);
-        for pair in sizes.windows(2) {
-            let (li, lo) = (pair[0], pair[1]);
-            let w_count = li
-                .checked_mul(lo)
-                .ok_or_else(|| "FPINST03 weight count overflow".to_string())?;
-            ref_weights.push(cur.take_f32_vec(w_count)?);
-            ref_biases.push(cur.take_f32_vec(lo)?);
-        }
-
-        // Validate and consume optional rank-4 FiLM StyleAdapter payload if present.
-        if has_adapters {
-            let rank = cur.take_u32()? as usize;
-            let style_dim = cur.take_u32()? as usize;
-            if rank == 0 || rank > 64 || style_dim == 0 || style_dim > 256 {
-                return Err(format!(
-                    "invalid FPINST03 adapter schema (rank={rank}, style_dim={style_dim})"
-                ));
-            }
-            let hidden_count = num_layers.saturating_sub(1);
-            for pair in sizes.windows(2).take(hidden_count) {
-                let lo = pair[1];
-                let proj_n = rank
-                    .checked_mul(style_dim)
-                    .ok_or_else(|| "adapter proj overflow".to_string())?;
-                let basis_n = rank
-                    .checked_mul(lo)
-                    .ok_or_else(|| "adapter basis overflow".to_string())?;
-                let _ = cur.take_f32_vec(proj_n)?;
-                let _ = cur.take_f32_vec(basis_n)?;
-                let _ = cur.take_f32_vec(basis_n)?;
-            }
-        }
+        let (mean, scale, ref_weights, ref_biases, adapters) =
+            parse_body_and_adapters(&mut cur, &sizes, has_adapters, false)?;
 
         if cur.remaining() != 0 {
             return Err(format!(
@@ -220,11 +282,199 @@ impl InstinctGpuNetwork {
             ));
         }
 
+        let num_layers = count - 1;
         if num_layers != 3 || sizes[0] != INSTINCT_IN_DIM || sizes[3] != INSTINCT_OUT_DIM {
             return Err(format!(
                 "expected 3-layer Instinct network ({INSTINCT_IN_DIM}->H->H->{INSTINCT_OUT_DIM}), got {sizes:?}"
             ));
         }
+
+        Self::pack_parsed(
+            format,
+            false,
+            sizes,
+            INSTINCT_OUT_DIM,
+            0,
+            INSTINCT_OUT_DIM,
+            sources,
+            None,
+            mean,
+            scale,
+            ref_weights,
+            ref_biases,
+            adapters,
+            None,
+        )
+    }
+
+    /// Parse and strictly validate an `FPINST04` (`136`-dim fused pose+phase+contact)
+    /// byte buffer, packing weights into `format`.
+    pub fn from_fpinst04_bytes(bytes: &[u8], format: WeightFormat) -> Result<Self, String> {
+        let mut cur = ByteCursor::new(
+            bytes
+                .strip_prefix(FPINST04_MAGIC)
+                .ok_or_else(|| "invalid FPINST04 magic header".to_string())?,
+            "FPINST04",
+        );
+
+        let version = cur.take_u32()?;
+        if version != FPINST04_VERSION {
+            return Err(format!("unsupported FPINST04 version {version}"));
+        }
+
+        let flags = cur.take_u32()?;
+        if (flags & !FPINST04_KNOWN_FLAGS) != 0 {
+            return Err(format!("unsupported FPINST04 flags 0x{flags:x}"));
+        }
+        if (flags & FPINST04_FLAG_PHASE_CONTACT_AUX) == 0 {
+            return Err("FPINST04 buffer missing required FLAG_PHASE_CONTACT_AUX".to_string());
+        }
+        let has_adapters = (flags & FPINST04_FLAG_HAS_ADAPTERS) != 0;
+        let has_row_i8_stats = (flags & FPINST04_FLAG_HAS_ROW_I8_STATS) != 0;
+
+        let count = cur.take_u32()? as usize;
+        if !(2..=MAX_LAYERS).contains(&count) {
+            return Err(format!("invalid FPINST04 layer count {count}"));
+        }
+
+        let mut sizes = Vec::with_capacity(count);
+        for _ in 0..count {
+            let d = cur.take_u32()? as usize;
+            if d == 0 || d > MAX_DIM {
+                return Err(format!(
+                    "invalid FPINST04 dimension {d} (expected 1..={MAX_DIM})"
+                ));
+            }
+            sizes.push(d);
+        }
+
+        let pose_out = cur.take_u32()? as usize;
+        let aux_out = cur.take_u32()? as usize;
+        let tile_pad_out = cur.take_u32()? as usize;
+        let last_dim = sizes[count - 1];
+        if pose_out != INSTINCT_OUT_DIM || aux_out != INSTINCT_AUX_DIM {
+            return Err(format!(
+                "invalid FPINST04 head contract: pose_out={pose_out}, aux_out={aux_out} (expected {INSTINCT_OUT_DIM}, {INSTINCT_AUX_DIM})"
+            ));
+        }
+        if pose_out.checked_add(aux_out) != Some(last_dim) {
+            return Err(format!(
+                "FPINST04 head dims ({pose_out} + {aux_out}) do not equal output layer dim {last_dim}"
+            ));
+        }
+        if tile_pad_out < last_dim || !tile_pad_out.is_multiple_of(FPINST04_METAL4_TILE_ALIGN) {
+            return Err(format!(
+                "invalid FPINST04 tile_pad_out {tile_pad_out} (must be >= {last_dim} and divisible by {FPINST04_METAL4_TILE_ALIGN})"
+            ));
+        }
+
+        let sources_len = cur.take_u32()? as usize;
+        if sources_len > MAX_SOURCES_BYTES {
+            return Err(format!("invalid FPINST04 sources length {sources_len}"));
+        }
+        let sources_raw = cur.take(sources_len)?;
+        let sources = String::from_utf8(sources_raw.to_vec())
+            .map_err(|_| "invalid UTF-8 in FPINST04 sources metadata".to_string())?;
+
+        let meta_len = cur.take_u32()? as usize;
+        if meta_len > MAX_METADATA_BYTES {
+            return Err(format!("invalid FPINST04 metadata length {meta_len}"));
+        }
+        let meta_raw = cur.take(meta_len)?;
+        let meta_str = String::from_utf8(meta_raw.to_vec())
+            .map_err(|_| "invalid UTF-8 in FPINST04 JSON metadata".to_string())?;
+        let meta_val: serde_json::Value = serde_json::from_str(&meta_str)
+            .map_err(|e| format!("invalid JSON in FPINST04 metadata: {e}"))?;
+        let meta_obj = meta_val
+            .as_object()
+            .ok_or_else(|| "FPINST04 metadata must be a JSON object".to_string())?;
+        if meta_obj
+            .get("phase_contact_aux")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
+        {
+            return Err("FPINST04 metadata missing phase_contact_aux=true".to_string());
+        }
+
+        let (mean, scale, ref_weights, ref_biases, adapters) =
+            parse_body_and_adapters(&mut cur, &sizes, has_adapters, true)?;
+
+        let num_layers = count - 1;
+        let row_i8_stats = if has_row_i8_stats {
+            let n_stat_layers = cur.take_u32()? as usize;
+            if n_stat_layers != num_layers {
+                return Err(format!(
+                    "FPINST04 row_i8_stats count mismatch: {n_stat_layers} != {num_layers}"
+                ));
+            }
+            let mut stats = Vec::with_capacity(num_layers);
+            for pair in sizes.windows(2) {
+                let lo = pair[1];
+                let stat_out = cur.take_u32()? as usize;
+                if stat_out != lo {
+                    return Err(format!(
+                        "FPINST04 row_i8_stats out_dim mismatch: {stat_out} != {lo}"
+                    ));
+                }
+                let scales = cur.take_positive_f32_vec(lo)?;
+                let clips = cur.take_positive_f32_vec(lo)?;
+                stats.push(LayerRowI8Stats { scales, clips });
+            }
+            Some(stats)
+        } else {
+            None
+        };
+
+        if cur.remaining() != 0 {
+            return Err(format!(
+                "unexpected {} trailing bytes in FPINST04 buffer",
+                cur.remaining()
+            ));
+        }
+
+        if num_layers != 3 || sizes[0] != INSTINCT_IN_DIM || sizes[3] != INSTINCT_FUSED_OUT_DIM {
+            return Err(format!(
+                "expected 3-layer FPINST04 network ({INSTINCT_IN_DIM}->H->H->{INSTINCT_FUSED_OUT_DIM}), got {sizes:?}"
+            ));
+        }
+
+        Self::pack_parsed(
+            format,
+            true,
+            sizes,
+            pose_out,
+            aux_out,
+            tile_pad_out,
+            sources,
+            Some(meta_str),
+            mean,
+            scale,
+            ref_weights,
+            ref_biases,
+            adapters,
+            row_i8_stats,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pack_parsed(
+        format: WeightFormat,
+        is_fpinst04: bool,
+        sizes: Vec<usize>,
+        pose_out_dim: usize,
+        aux_out_dim: usize,
+        tile_pad_out_dim: usize,
+        sources: String,
+        metadata_json: Option<String>,
+        mean: Vec<f32>,
+        scale: Vec<f32>,
+        ref_weights: Vec<Vec<f32>>,
+        ref_biases: Vec<Vec<f32>>,
+        adapters: Vec<FilmAdapter>,
+        row_i8_stats: Option<Vec<LayerRowI8Stats>>,
+    ) -> Result<Self, String> {
+        let num_layers = sizes.len() - 1;
+        let has_row_i8_stats = row_i8_stats.is_some();
 
         let mut layers = Vec::with_capacity(num_layers);
         let mut weights_u32 = Vec::new();
@@ -247,13 +497,19 @@ impl InstinctGpuNetwork {
 
             match format {
                 WeightFormat::Int8RowScaled => {
+                    let layer_stats = row_i8_stats.as_ref().and_then(|s| s.get(l));
                     for r in 0..lo {
                         let row = &w_src[r * li..(r + 1) * li];
-                        let max_abs = row.iter().fold(0.0_f32, |m, &v| m.max(v.abs()));
-                        let (row_scale, inv_scale) = if max_abs > 0.0 {
-                            (max_abs / 127.0, 127.0 / max_abs)
+                        let (row_scale, inv_scale, clip_opt) = if let Some(st) = layer_stats {
+                            let sc = st.scales[r];
+                            (sc, 1.0 / sc, Some(st.clips[r]))
                         } else {
-                            (0.0, 0.0)
+                            let max_abs = row.iter().fold(0.0_f32, |m, &v| m.max(v.abs()));
+                            if max_abs > 0.0 {
+                                (max_abs / 127.0, 127.0 / max_abs, None)
+                            } else {
+                                (0.0, 0.0, None)
+                            }
                         };
                         scales.push(row_scale);
                         for k_base in (0..k_pad).step_by(4) {
@@ -261,7 +517,12 @@ impl InstinctGpuNetwork {
                             for j in 0..4 {
                                 let k = k_base + j;
                                 if k < li {
-                                    let val = (row[k] * inv_scale).round().clamp(-127.0, 127.0) as i8;
+                                    let raw_v = match clip_opt {
+                                        Some(lim) => row[k].clamp(-lim, lim),
+                                        None => row[k],
+                                    };
+                                    let val =
+                                        (raw_v * inv_scale).round().clamp(-127.0, 127.0) as i8;
                                     q[j] = val as u8;
                                 }
                             }
@@ -298,14 +559,32 @@ impl InstinctGpuNetwork {
             });
         }
 
+        let mut adapters_f32 = Vec::new();
+        let mut adapter_offsets = Vec::with_capacity(adapters.len());
+        for ad in &adapters {
+            adapter_offsets.push(adapters_f32.len());
+            adapters_f32.extend_from_slice(&ad.proj);
+            adapters_f32.extend_from_slice(&ad.gamma);
+            adapters_f32.extend_from_slice(&ad.beta);
+        }
+
         Ok(Self {
             format,
+            is_fpinst04,
             sizes,
+            pose_out_dim,
+            aux_out_dim,
+            tile_pad_out_dim,
             sources,
+            metadata_json,
             mean,
             scale,
             ref_weights,
             ref_biases,
+            adapters,
+            adapters_f32,
+            adapter_offsets,
+            has_row_i8_stats,
             layers,
             weights_u32,
             biases,
@@ -313,13 +592,83 @@ impl InstinctGpuNetwork {
         })
     }
 
-    /// Total GPU-resident model parameter bytes (packed weights + biases + scales + norm).
+    /// Total GPU-resident model parameter bytes (packed weights + biases + scales + norm + adapters).
     #[must_use]
     pub fn bytes(&self) -> usize {
         self.weights_u32.len() * 4
             + self.biases.len() * 4
             + self.scales.len() * 4
             + (self.mean.len() + self.scale.len()) * 4
+            + self.adapters_f32.len() * 4
+    }
+
+    /// Output dimensionality (`132` for `FPINST03`, `136` for `FPINST04`).
+    #[inline]
+    #[must_use]
+    pub fn output_dim(&self) -> usize {
+        self.pose_out_dim + self.aux_out_dim
+    }
+
+    /// Whether this network was loaded from an `FPINST04` fused pose+phase+contact file.
+    #[inline]
+    #[must_use]
+    pub const fn is_fpinst04(&self) -> bool {
+        self.is_fpinst04
+    }
+
+    /// Pose head dimensionality (`132`).
+    #[inline]
+    #[must_use]
+    pub const fn pose_out_dim(&self) -> usize {
+        self.pose_out_dim
+    }
+
+    /// Auxiliary head dimensionality (`0` for `FPINST03`, `4` for `FPINST04`).
+    #[inline]
+    #[must_use]
+    pub const fn aux_out_dim(&self) -> usize {
+        self.aux_out_dim
+    }
+
+    /// Metal 4 tile-padded output width (`132` for `FPINST03`, multiple of `16` for `FPINST04`).
+    #[inline]
+    #[must_use]
+    pub const fn tile_pad_out_dim(&self) -> usize {
+        self.tile_pad_out_dim
+    }
+
+    /// Whether FiLM conditioning adapters are present for the hidden layers.
+    #[inline]
+    #[must_use]
+    pub fn has_adapters(&self) -> bool {
+        !self.adapters.is_empty()
+    }
+
+    /// Whether all hidden layers carry GPU-compatible FiLM adapters (`rank in 1..=4`, `style_dim == 12`).
+    #[inline]
+    #[must_use]
+    pub fn supports_gpu_film(&self) -> bool {
+        let hidden_count = self.layers.len().saturating_sub(1);
+        self.adapters.len() == hidden_count
+            && hidden_count > 0
+            && self
+                .adapters
+                .iter()
+                .all(|a| (1..=INSTINCT_STYLE_RANK).contains(&a.rank) && a.style_dim == INSTINCT_STYLE_DIM)
+    }
+
+    /// Whether `FPINST04` `FLAG_HAS_ROW_I8_STATS` per-row quantization stats were parsed.
+    #[inline]
+    #[must_use]
+    pub const fn has_row_i8_stats(&self) -> bool {
+        self.has_row_i8_stats
+    }
+
+    /// Raw validated JSON metadata string when loaded from `FPINST04`.
+    #[inline]
+    #[must_use]
+    pub fn metadata_json(&self) -> Option<&str> {
+        self.metadata_json.as_deref()
     }
 
     /// Packed weight format.
@@ -330,7 +679,7 @@ impl InstinctGpuNetwork {
         self.format
     }
 
-    /// Network layer dimensions (`[18, H, H, 132]`).
+    /// Network layer dimensions (`[18, H, H, 132]` or `[18, H, H, 136]`).
     #[allow(dead_code)]
     #[inline]
     #[must_use]
@@ -346,9 +695,14 @@ impl InstinctGpuNetwork {
         &self.sources
     }
 
-    /// Exact unconditioned `f32` CPU reference forward pass for GPU-vs-CPU parity checks.
+    /// Exact `f32` CPU reference forward pass returning the full output vector (`132` or `136`),
+    /// optionally applying rank-`R` FiLM conditioning inside hidden layers.
     #[must_use]
-    pub fn eval_cpu_reference_f32(&self, input: &[f32; INSTINCT_IN_DIM]) -> [f32; INSTINCT_OUT_DIM] {
+    pub fn eval_cpu_reference_fused_f32(
+        &self,
+        input: &[f32; INSTINCT_IN_DIM],
+        style: Option<&[f32]>,
+    ) -> Vec<f32> {
         let mut a = [0.0_f32; MAX_DIM];
         let mut b = [0.0_f32; MAX_DIM];
 
@@ -356,6 +710,7 @@ impl InstinctGpuNetwork {
             a[i] = (input[i] - self.mean[i]) * self.scale[i];
         }
 
+        let style_nonzero = style.is_some_and(|s| s.iter().any(|&v| v != 0.0));
         let mut src_is_a = true;
         let last = self.layers.len() - 1;
         for (l, desc) in self.layers.iter().enumerate() {
@@ -367,34 +722,128 @@ impl InstinctGpuNetwork {
                 (&b[..desc.in_dim], &mut a[..desc.out_dim])
             };
 
+            let adapter_opt = if l != last && style_nonzero {
+                self.adapters.get(l)
+            } else {
+                None
+            };
+
+            let mut z_buf = [0.0_f32; 64];
+            let z_active = if let (Some(ad), Some(s)) = (adapter_opt, style) {
+                if s.len() == ad.style_dim && ad.rank <= z_buf.len() {
+                    let mut any = false;
+                    for r in 0..ad.rank {
+                        let p_row = &ad.proj[r * ad.style_dim..(r + 1) * ad.style_dim];
+                        let mut acc = 0.0_f32;
+                        for (d, &sd) in s.iter().enumerate() {
+                            if sd != 0.0 {
+                                acc = sd.mul_add(p_row[d], acc);
+                            }
+                        }
+                        z_buf[r] = acc;
+                        if acc != 0.0 {
+                            any = true;
+                        }
+                    }
+                    any
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
             for r in 0..desc.out_dim {
                 let row = &w[r * desc.in_dim..(r + 1) * desc.in_dim];
                 let mut acc = bias[r];
                 for (k, &wv) in row.iter().enumerate() {
                     acc = wv.mul_add(src[k], acc);
                 }
+                if z_active && let Some(ad) = adapter_opt {
+                    let mut dg = 0.0_f32;
+                    let mut db = 0.0_f32;
+                    for ar in 0..ad.rank {
+                        let zr = z_buf[ar];
+                        dg = zr.mul_add(ad.gamma[ar * desc.out_dim + r], dg);
+                        db = zr.mul_add(ad.beta[ar * desc.out_dim + r], db);
+                    }
+                    acc = acc * (1.0 + dg) + db;
+                }
                 dst[r] = if l != last { exact_silu(acc) } else { acc };
             }
             src_is_a = !src_is_a;
         }
 
+        let out_dim = self.output_dim();
         let out_slice = if src_is_a {
-            &a[..INSTINCT_OUT_DIM]
+            &a[..out_dim]
         } else {
-            &b[..INSTINCT_OUT_DIM]
+            &b[..out_dim]
         };
+        out_slice.to_vec()
+    }
+
+    /// Exact unconditioned `f32` CPU reference forward pass returning the 132-dim pose slice.
+    #[must_use]
+    pub fn eval_cpu_reference_f32(&self, input: &[f32; INSTINCT_IN_DIM]) -> [f32; INSTINCT_OUT_DIM] {
+        let fused = self.eval_cpu_reference_fused_f32(input, None);
         let mut out = [0.0_f32; INSTINCT_OUT_DIM];
-        out.copy_from_slice(out_slice);
+        out.copy_from_slice(&fused[..INSTINCT_OUT_DIM]);
         out
     }
+
+    /// Exact FiLM-styled `f32` CPU reference forward pass returning the full output (`132` or `136`).
+    #[must_use]
+    pub fn eval_cpu_reference_styled_f32(
+        &self,
+        input: &[f32; INSTINCT_IN_DIM],
+        style: &StyleVector,
+    ) -> Vec<f32> {
+        self.eval_cpu_reference_fused_f32(input, Some(style))
+    }
+
+    /// Exact `f32` CPU reference auxiliary head `[sin_phase, cos_phase, L_contact, R_contact]`
+    /// for `FPINST04` models (`None` for `FPINST03`).
+    #[must_use]
+    pub fn eval_cpu_reference_aux_f32(
+        &self,
+        input: &[f32; INSTINCT_IN_DIM],
+        style: Option<&StyleVector>,
+    ) -> Option<[f32; INSTINCT_AUX_DIM]> {
+        if !self.is_fpinst04 {
+            return None;
+        }
+        let fused = self.eval_cpu_reference_fused_f32(input, style.map(|s| s.as_slice()));
+        let slice = fused.get(INSTINCT_OUT_DIM..INSTINCT_FUSED_OUT_DIM)?;
+        Some([slice[0], slice[1], slice[2], slice[3]])
+    }
+}
+
+/// Per-layer FiLM descriptor stored on the runner to keep `upload_inputs` and
+/// `set_style_*` ordering independent (single source of truth).
+#[derive(Clone, Copy, Debug, Default)]
+struct FilmLayerDesc {
+    offset_f32: u32,
+    rank: u32,
+    style_dim: u32,
 }
 
 /// GPU compute runner executing 3-layer Instinct MLPs across up to `max_agents`
 /// in parallel using cooperatively tiled `var<workgroup>` shared weights.
+///
+/// Supports both `FPINST03` (`132`-dim) and `FPINST04` (`136`-dim fused pose + phase +
+/// foot-contact) models, with optional fused rank-4 FiLM `StyleVector` (`12`-D)
+/// conditioning inside hidden layers and zero extra compute passes.
 pub struct InstinctCrowdGpuRunner {
     format: WeightFormat,
+    is_fpinst04: bool,
+    has_adapters: bool,
+    supports_gpu_film: bool,
     max_agents: usize,
     agent_stride: usize,
+    last_agent_count: usize,
+    style_mode: u32,
+    film_descs: [FilmLayerDesc; 3],
     in_dim: usize,
     out_dim: usize,
     pipeline: wgpu::ComputePipeline,
@@ -402,14 +851,17 @@ pub struct InstinctCrowdGpuRunner {
     uniform_buffers: [wgpu::Buffer; 3],
     layers: [PackedLayerDesc; 3],
     input_buffer: wgpu::Buffer,
+    style_buffer: wgpu::Buffer,
     output_buffer: wgpu::Buffer,
     readback_buffer: wgpu::Buffer,
     soa_scratch: Vec<f32>,
+    style_soa_scratch: Vec<f32>,
     /// Scratch buffers kept alive for the lifetime of the pre-built bind groups.
     _weights_buffer: wgpu::Buffer,
     _biases_buffer: wgpu::Buffer,
     _scales_buffer: wgpu::Buffer,
     _norm_buffer: wgpu::Buffer,
+    _adapters_buffer: wgpu::Buffer,
     _scratch_a: wgpu::Buffer,
     _scratch_b: wgpu::Buffer,
     /// Optional timestamp query resources when `Features::TIMESTAMP_QUERY` is enabled.
@@ -419,9 +871,21 @@ pub struct InstinctCrowdGpuRunner {
     timestamp_period_ns: f64,
 }
 
+impl std::fmt::Debug for InstinctCrowdGpuRunner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InstinctCrowdGpuRunner")
+            .field("format", &self.format)
+            .field("is_fpinst04", &self.is_fpinst04)
+            .field("max_agents", &self.max_agents)
+            .field("out_dim", &self.out_dim)
+            .field("style_mode", &self.style_mode)
+            .finish()
+    }
+}
+
 impl InstinctCrowdGpuRunner {
-    /// Allocate persistent GPU buffers, upload packed weights, and compile the portable
-    /// WGSL compute pipeline for `net`.
+    /// Allocate persistent GPU buffers, upload packed weights (and optional FiLM adapters),
+    /// and compile the portable WGSL compute pipeline for `net`.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -444,6 +908,24 @@ impl InstinctCrowdGpuRunner {
             WeightFormat::Fp16Packed => FP16_AGENTS_PER_WG as usize,
         };
         let agent_stride = max_agents.div_ceil(stride_align) * stride_align;
+        let supports_gpu_film = net.supports_gpu_film();
+        let film_descs: [FilmLayerDesc; 3] = if supports_gpu_film {
+            [
+                FilmLayerDesc {
+                    offset_f32: net.adapter_offsets[0] as u32,
+                    rank: net.adapters[0].rank as u32,
+                    style_dim: net.adapters[0].style_dim as u32,
+                },
+                FilmLayerDesc {
+                    offset_f32: net.adapter_offsets[1] as u32,
+                    rank: net.adapters[1].rank as u32,
+                    style_dim: net.adapters[1].style_dim as u32,
+                },
+                FilmLayerDesc::default(),
+            ]
+        } else {
+            [FilmLayerDesc::default(); 3]
+        };
 
         let wgsl = match net.format {
             WeightFormat::Int8RowScaled => INSTINCT_INT8_WGSL,
@@ -467,6 +949,8 @@ impl InstinctCrowdGpuRunner {
                 bgl_buffer_entry(4, wgpu::BufferBindingType::Storage { read_only: true }),
                 bgl_buffer_entry(5, wgpu::BufferBindingType::Storage { read_only: true }),
                 bgl_buffer_entry(6, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buffer_entry(7, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_buffer_entry(8, wgpu::BufferBindingType::Storage { read_only: true }),
             ],
         });
 
@@ -495,6 +979,11 @@ impl InstinctCrowdGpuRunner {
         norm_vec.extend_from_slice(&net.mean);
         norm_vec.extend_from_slice(&net.scale);
         let norm_bytes = f32_slice_to_le_bytes(&norm_vec);
+        let adapters_bytes = if supports_gpu_film {
+            f32_slice_to_le_bytes(&net.adapters_f32)
+        } else {
+            Vec::new()
+        };
 
         let weights_buffer = create_buffer_with_bytes(
             device,
@@ -524,14 +1013,28 @@ impl InstinctCrowdGpuRunner {
             &norm_bytes,
             wgpu::BufferUsages::STORAGE,
         );
+        let adapters_buffer = create_buffer_with_bytes(
+            device,
+            queue,
+            "instinct_film_adapters",
+            &adapters_bytes,
+            wgpu::BufferUsages::STORAGE,
+        );
 
         let input_bytes = ((in_dim * agent_stride * 4) as u64).max(16);
+        let style_bytes = ((INSTINCT_STYLE_DIM * agent_stride * 4) as u64).max(64);
         let scratch_bytes = ((max_hid * agent_stride * 4) as u64).max(16);
         let output_bytes = ((out_dim * agent_stride * 4) as u64).max(16);
 
         let input_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("instinct_input_soa"),
             size: input_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let style_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("instinct_style_soa"),
+            size: style_bytes,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -560,9 +1063,33 @@ impl InstinctCrowdGpuRunner {
             mapped_at_creation: false,
         });
 
-        let u0 = LayerUniforms::for_layer(max_agents, agent_stride, &layers[0], true, true);
-        let u1 = LayerUniforms::for_layer(max_agents, agent_stride, &layers[1], false, true);
-        let u2 = LayerUniforms::for_layer(max_agents, agent_stride, &layers[2], false, false);
+        let u0 = LayerUniforms::for_layer(
+            max_agents,
+            agent_stride,
+            &layers[0],
+            true,
+            true,
+            STYLE_MODE_DISABLED,
+            film_descs[0],
+        );
+        let u1 = LayerUniforms::for_layer(
+            max_agents,
+            agent_stride,
+            &layers[1],
+            false,
+            true,
+            STYLE_MODE_DISABLED,
+            film_descs[1],
+        );
+        let u2 = LayerUniforms::for_layer(
+            max_agents,
+            agent_stride,
+            &layers[2],
+            false,
+            false,
+            STYLE_MODE_DISABLED,
+            film_descs[2],
+        );
 
         let ub0 = create_buffer_with_bytes(
             device,
@@ -601,6 +1128,8 @@ impl InstinctCrowdGpuRunner {
                     buf_entry(4, &norm_buffer),
                     buf_entry(5, inp),
                     buf_entry(6, out),
+                    buf_entry(7, &adapters_buffer),
+                    buf_entry(8, &style_buffer),
                 ],
             })
         };
@@ -636,8 +1165,14 @@ impl InstinctCrowdGpuRunner {
 
         Ok(Self {
             format: net.format,
+            is_fpinst04: net.is_fpinst04,
+            has_adapters: net.has_adapters(),
+            supports_gpu_film,
             max_agents,
             agent_stride,
+            last_agent_count: max_agents,
+            style_mode: STYLE_MODE_DISABLED,
+            film_descs,
             in_dim,
             out_dim,
             pipeline,
@@ -645,13 +1180,16 @@ impl InstinctCrowdGpuRunner {
             uniform_buffers: [ub0, ub1, ub2],
             layers,
             input_buffer,
+            style_buffer,
             output_buffer,
             readback_buffer,
             soa_scratch: vec![0.0_f32; in_dim * agent_stride],
+            style_soa_scratch: vec![0.0_f32; INSTINCT_STYLE_DIM * agent_stride],
             _weights_buffer: weights_buffer,
             _biases_buffer: biases_buffer,
             _scales_buffer: scales_buffer,
             _norm_buffer: norm_buffer,
+            _adapters_buffer: adapters_buffer,
             _scratch_a: scratch_a,
             _scratch_b: scratch_b,
             timestamp_query_set,
@@ -659,6 +1197,164 @@ impl InstinctCrowdGpuRunner {
             timestamp_readback_buffer,
             timestamp_period_ns: f64::from(queue.get_timestamp_period()),
         })
+    }
+
+    /// Output dimensionality (`132` for `FPINST03`, `136` for `FPINST04`).
+    #[inline]
+    #[must_use]
+    pub const fn output_dim(&self) -> usize {
+        self.out_dim
+    }
+
+    /// Whether this runner executes an `FPINST04` (`136`-dim fused pose+phase+contact) model.
+    #[inline]
+    #[must_use]
+    pub const fn is_fpinst04(&self) -> bool {
+        self.is_fpinst04
+    }
+
+    /// Whether the bound network carries FiLM style adapters.
+    #[inline]
+    #[must_use]
+    pub const fn has_adapters(&self) -> bool {
+        self.has_adapters
+    }
+
+    /// Whether the bound network supports GPU fused FiLM conditioning (`rank in 1..=4`, `style_dim == 12`).
+    #[inline]
+    #[must_use]
+    pub const fn supports_gpu_film(&self) -> bool {
+        self.supports_gpu_film
+    }
+
+    /// Active style conditioning mode (`0` = disabled/zero-style, `1` = broadcast, `2` = per-agent SoA).
+    #[inline]
+    #[must_use]
+    pub const fn style_mode(&self) -> u32 {
+        self.style_mode
+    }
+
+    /// Disable FiLM conditioning (restores bit-identical unconditioned baseline).
+    pub fn clear_style(&mut self, queue: &wgpu::Queue) {
+        self.style_mode = STYLE_MODE_DISABLED;
+        self.write_layer_uniforms(queue, self.last_agent_count);
+    }
+
+    /// Upload a broadcast `12`-D [`StyleVector`] applied to every dispatched agent inside
+    /// hidden layers (zero extra compute passes). An all-zero vector disables FiLM so
+    /// output is bit-identical to the unconditioned baseline with zero GPU overhead.
+    pub fn set_style_broadcast(
+        &mut self,
+        queue: &wgpu::Queue,
+        style: &StyleVector,
+    ) -> Result<(), String> {
+        if !style.iter().all(|v| v.is_finite()) {
+            return Err("non-finite value in FiLM broadcast StyleVector".to_string());
+        }
+        if style.iter().all(|&v| v == 0.0) {
+            self.clear_style(queue);
+            return Ok(());
+        }
+        if !self.supports_gpu_film {
+            return Err(
+                "model lacks GPU-compatible FiLM adapters (requires rank 1..=4, style_dim=12)"
+                    .to_string(),
+            );
+        }
+        queue.write_buffer(&self.style_buffer, 0, &f32_slice_to_le_bytes(style));
+        self.style_mode = STYLE_MODE_BROADCAST;
+        self.write_layer_uniforms(queue, self.last_agent_count);
+        Ok(())
+    }
+
+    /// Upload per-agent `12`-D [`StyleVector`]s transposed into coalesced SoA layout
+    /// (`style[d * agent_stride + agent]`). Agents beyond `styles.len()` receive zero style
+    /// (bit-identical unconditioned output). An empty or all-zero slice disables FiLM.
+    pub fn set_styles_per_agent(
+        &mut self,
+        queue: &wgpu::Queue,
+        styles: &[StyleVector],
+    ) -> Result<(), String> {
+        let count = styles.len().min(self.max_agents);
+        if count == 0 || styles[..count].iter().all(|s| s.iter().all(|&v| v == 0.0)) {
+            self.clear_style(queue);
+            return Ok(());
+        }
+        if !styles[..count]
+            .iter()
+            .all(|s| s.iter().all(|v| v.is_finite()))
+        {
+            return Err("non-finite value in per-agent FiLM StyleVector slice".to_string());
+        }
+        if !self.supports_gpu_film {
+            return Err(
+                "model lacks GPU-compatible FiLM adapters (requires rank 1..=4, style_dim=12)"
+                    .to_string(),
+            );
+        }
+
+        self.style_soa_scratch.fill(0.0);
+        for (agent, st) in styles.iter().take(count).enumerate() {
+            for (d, &v) in st.iter().enumerate() {
+                self.style_soa_scratch[d * self.agent_stride + agent] = v;
+            }
+        }
+        #[cfg(target_endian = "little")]
+        queue.write_buffer(
+            &self.style_buffer,
+            0,
+            bytemuck::cast_slice(&self.style_soa_scratch),
+        );
+        #[cfg(not(target_endian = "little"))]
+        queue.write_buffer(
+            &self.style_buffer,
+            0,
+            &f32_slice_to_le_bytes(&self.style_soa_scratch),
+        );
+
+        self.style_mode = STYLE_MODE_PER_AGENT;
+        self.write_layer_uniforms(queue, self.last_agent_count);
+        Ok(())
+    }
+
+    fn write_layer_uniforms(&self, queue: &wgpu::Queue, agent_count: usize) {
+        let sm = if self.supports_gpu_film {
+            self.style_mode
+        } else {
+            STYLE_MODE_DISABLED
+        };
+        let uniforms = [
+            LayerUniforms::for_layer(
+                agent_count,
+                self.agent_stride,
+                &self.layers[0],
+                true,
+                true,
+                sm,
+                self.film_descs[0],
+            ),
+            LayerUniforms::for_layer(
+                agent_count,
+                self.agent_stride,
+                &self.layers[1],
+                false,
+                true,
+                sm,
+                self.film_descs[1],
+            ),
+            LayerUniforms::for_layer(
+                agent_count,
+                self.agent_stride,
+                &self.layers[2],
+                false,
+                false,
+                STYLE_MODE_DISABLED,
+                self.film_descs[2],
+            ),
+        ];
+        for (ub, u) in self.uniform_buffers.iter().zip(&uniforms) {
+            queue.write_buffer(ub, 0, &u.to_le_bytes());
+        }
     }
 
     /// Whether hardware `TIMESTAMP_QUERY` pass timing is enabled on this runner.
@@ -708,7 +1404,7 @@ impl InstinctCrowdGpuRunner {
     }
 
     /// Upload agent inputs (`&[[f32; 18]]`), transposing into coalesced SoA layout
-    /// and updating per-layer `agent_count` uniforms.
+    /// and updating per-layer `agent_count` uniforms (preserving active FiLM style mode).
     pub fn upload_inputs(&self, queue: &wgpu::Queue, inputs: &[[f32; INSTINCT_IN_DIM]]) {
         let count = inputs.len().min(self.max_agents);
         if count == 0 {
@@ -721,15 +1417,7 @@ impl InstinctCrowdGpuRunner {
             }
         }
         queue.write_buffer(&self.input_buffer, 0, &f32_slice_to_le_bytes(&soa));
-
-        let uniforms = [
-            LayerUniforms::for_layer(count, self.agent_stride, &self.layers[0], true, true),
-            LayerUniforms::for_layer(count, self.agent_stride, &self.layers[1], false, true),
-            LayerUniforms::for_layer(count, self.agent_stride, &self.layers[2], false, false),
-        ];
-        for (ub, u) in self.uniform_buffers.iter().zip(&uniforms) {
-            queue.write_buffer(ub, 0, &u.to_le_bytes());
-        }
+        self.write_layer_uniforms(queue, count);
     }
 
     /// Zero-allocation variant of [`Self::upload_inputs`] reusing an internal persistent
@@ -752,15 +1440,8 @@ impl InstinctCrowdGpuRunner {
             0,
             &f32_slice_to_le_bytes(&self.soa_scratch),
         );
-
-        let uniforms = [
-            LayerUniforms::for_layer(count, self.agent_stride, &self.layers[0], true, true),
-            LayerUniforms::for_layer(count, self.agent_stride, &self.layers[1], false, true),
-            LayerUniforms::for_layer(count, self.agent_stride, &self.layers[2], false, false),
-        ];
-        for (ub, u) in self.uniform_buffers.iter().zip(&uniforms) {
-            queue.write_buffer(ub, 0, &u.to_le_bytes());
-        }
+        self.last_agent_count = count;
+        self.write_layer_uniforms(queue, count);
     }
 
     /// Encode all 3 Instinct MLP compute passes into `encoder` for `agent_count` agents.
@@ -867,8 +1548,8 @@ impl InstinctCrowdGpuRunner {
         Ok(Some([total_ms, layer_ms[0], layer_ms[1], layer_ms[2]]))
     }
 
-    /// Copy the SoA output buffer back to host memory and transpose the first
-    /// `agent_count` agents into `Vec<[f32; 132]>`.
+    /// Copy the SoA pose slice (`0..132`) back to host memory and transpose the first
+    /// `agent_count` agents into `Vec<[f32; 132]>`. Works on both `FPINST03` and `FPINST04`.
     pub fn read_outputs(
         &self,
         device: &wgpu::Device,
@@ -879,15 +1560,15 @@ impl InstinctCrowdGpuRunner {
         if count == 0 {
             return Ok(Vec::new());
         }
-        let total_bytes = (self.out_dim * self.agent_stride * 4) as u64;
+        let pose_bytes = (INSTINCT_OUT_DIM * self.agent_stride * 4) as u64;
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("instinct_output_readback_enc"),
         });
-        enc.copy_buffer_to_buffer(&self.output_buffer, 0, &self.readback_buffer, 0, total_bytes);
+        enc.copy_buffer_to_buffer(&self.output_buffer, 0, &self.readback_buffer, 0, pose_bytes);
         queue.submit(Some(enc.finish()));
 
-        let raw = map_and_read_buffer(device, &self.readback_buffer, total_bytes)?;
-        let expected = self.out_dim * self.agent_stride * 4;
+        let raw = map_and_read_buffer(device, &self.readback_buffer, pose_bytes)?;
+        let expected = INSTINCT_OUT_DIM * self.agent_stride * 4;
         if raw.len() < expected {
             return Err(format!(
                 "output readback truncated: got {} bytes, expected {expected}",
@@ -896,11 +1577,100 @@ impl InstinctCrowdGpuRunner {
         }
 
         let mut out = vec![[0.0_f32; INSTINCT_OUT_DIM]; count];
+        for feat in 0..INSTINCT_OUT_DIM {
+            let feat_base = feat * self.agent_stride * 4;
+            for (agent, dst) in out.iter_mut().enumerate() {
+                let off = feat_base + agent * 4;
+                dst[feat] = f32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]]);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Copy the full SoA output buffer (`132` for `FPINST03`, `136` for `FPINST04`) back
+    /// to host memory and transpose the first `agent_count` agents.
+    pub fn read_outputs_fused(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        agent_count: usize,
+    ) -> Result<Vec<Vec<f32>>, String> {
+        let count = agent_count.min(self.max_agents);
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let total_bytes = (self.out_dim * self.agent_stride * 4) as u64;
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("instinct_output_fused_readback_enc"),
+        });
+        enc.copy_buffer_to_buffer(&self.output_buffer, 0, &self.readback_buffer, 0, total_bytes);
+        queue.submit(Some(enc.finish()));
+
+        let raw = map_and_read_buffer(device, &self.readback_buffer, total_bytes)?;
+        let expected = self.out_dim * self.agent_stride * 4;
+        if raw.len() < expected {
+            return Err(format!(
+                "fused output readback truncated: got {} bytes, expected {expected}",
+                raw.len()
+            ));
+        }
+
+        let mut out = vec![vec![0.0_f32; self.out_dim]; count];
         for feat in 0..self.out_dim {
             let feat_base = feat * self.agent_stride * 4;
             for (agent, dst) in out.iter_mut().enumerate() {
                 let off = feat_base + agent * 4;
                 dst[feat] = f32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]]);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Copy only the 4-D `FPINST04` auxiliary head (`[sin_phase, cos_phase, L_contact, R_contact]`)
+    /// starting at feature `132` from the GPU output buffer.
+    pub fn read_aux_outputs(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        agent_count: usize,
+    ) -> Result<Vec<[f32; INSTINCT_AUX_DIM]>, String> {
+        if !self.is_fpinst04 || self.out_dim < INSTINCT_FUSED_OUT_DIM {
+            return Err("read_aux_outputs requires an FPINST04 (136-dim) model".to_string());
+        }
+        let count = agent_count.min(self.max_agents);
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let src_offset = (INSTINCT_OUT_DIM * self.agent_stride * 4) as u64;
+        let aux_bytes = (INSTINCT_AUX_DIM * self.agent_stride * 4) as u64;
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("instinct_aux_readback_enc"),
+        });
+        enc.copy_buffer_to_buffer(
+            &self.output_buffer,
+            src_offset,
+            &self.readback_buffer,
+            0,
+            aux_bytes,
+        );
+        queue.submit(Some(enc.finish()));
+
+        let raw = map_and_read_buffer(device, &self.readback_buffer, aux_bytes)?;
+        let expected = INSTINCT_AUX_DIM * self.agent_stride * 4;
+        if raw.len() < expected {
+            return Err(format!(
+                "aux readback truncated: got {} bytes, expected {expected}",
+                raw.len()
+            ));
+        }
+
+        let mut out = vec![[0.0_f32; INSTINCT_AUX_DIM]; count];
+        for aux_i in 0..INSTINCT_AUX_DIM {
+            let feat_base = aux_i * self.agent_stride * 4;
+            for (agent, dst) in out.iter_mut().enumerate() {
+                let off = feat_base + agent * 4;
+                dst[aux_i] =
+                    f32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]]);
             }
         }
         Ok(out)
@@ -914,11 +1684,22 @@ pub fn pose_joint_deg_error(
     reference: &[f32; INSTINCT_OUT_DIM],
     got: &[f32; INSTINCT_OUT_DIM],
 ) -> (f64, f64) {
+    let mut per_joint = [0.0_f64; INSTINCT_BODY_JOINTS];
+    pose_joint_deg_errors_into(reference, got, &mut per_joint)
+}
+
+/// Write exact per-joint SO(3) geodesic errors (degrees) into `out_degs` and return
+/// `(mean_deg, max_deg)`.
+pub fn pose_joint_deg_errors_into(
+    reference: &[f32; INSTINCT_OUT_DIM],
+    got: &[f32; INSTINCT_OUT_DIM],
+    out_degs: &mut [f64; INSTINCT_BODY_JOINTS],
+) -> (f64, f64) {
     let mut sum_deg = 0.0_f64;
     let mut max_deg = 0.0_f64;
     let rad_to_deg = 180.0_f64 / std::f64::consts::PI;
 
-    for j in 0..INSTINCT_BODY_JOINTS {
+    for (j, slot) in out_degs.iter_mut().enumerate() {
         let s = j * 6;
         let r_ref = ortho6d_to_mat3(&reference[s..s + 6]);
         let r_got = ortho6d_to_mat3(&got[s..s + 6]);
@@ -933,6 +1714,7 @@ pub fn pose_joint_deg_error(
         } else {
             180.0
         };
+        *slot = deg;
         sum_deg += deg;
         if deg > max_deg {
             max_deg = deg;
@@ -959,6 +1741,10 @@ struct LayerUniforms {
     s_offset: u32,
     apply_input_norm: u32,
     apply_silu: u32,
+    style_mode: u32,
+    film_offset: u32,
+    film_rank: u32,
+    style_dim: u32,
     _pad: u32,
 };
 
@@ -969,6 +1755,8 @@ struct LayerUniforms {
 @group(0) @binding(4) var<storage, read> b_norm: array<f32>;
 @group(0) @binding(5) var<storage, read> b_in: array<f32>;
 @group(0) @binding(6) var<storage, read_write> b_out: array<f32>;
+@group(0) @binding(7) var<storage, read> b_adapters: array<f32>;
+@group(0) @binding(8) var<storage, read> b_styles: array<f32>;
 
 // 1024 * 4 B + 32 * 4 B + 32 * 4 B = 4,352 B (<= 16 KiB everywhere)
 var<workgroup> w_shared: array<u32, 1024>;
@@ -990,6 +1778,62 @@ fn silu(x: f32) -> f32 {
     return x / (1.0 + exp(-xc));
 }
 
+fn compute_film_z(agent: u32) -> vec4<f32> {
+    if (u_layer.style_mode == 0u || u_layer.film_rank == 0u) {
+        return vec4<f32>(0.0);
+    }
+    let p_off = u_layer.film_offset;
+    let sdim = u_layer.style_dim;
+    let rank = u_layer.film_rank;
+    let stride = u_layer.agent_stride;
+    var z = vec4<f32>(0.0);
+    if (u_layer.style_mode == 1u) {
+        for (var d = 0u; d < sdim; d += 1u) {
+            let sd = b_styles[d];
+            if (sd != 0.0) {
+                z.x += sd * b_adapters[p_off + d];
+                if (rank > 1u) { z.y += sd * b_adapters[p_off + sdim + d]; }
+                if (rank > 2u) { z.z += sd * b_adapters[p_off + sdim * 2u + d]; }
+                if (rank > 3u) { z.w += sd * b_adapters[p_off + sdim * 3u + d]; }
+            }
+        }
+    } else {
+        for (var d = 0u; d < sdim; d += 1u) {
+            let sd = b_styles[d * stride + agent];
+            if (sd != 0.0) {
+                z.x += sd * b_adapters[p_off + d];
+                if (rank > 1u) { z.y += sd * b_adapters[p_off + sdim + d]; }
+                if (rank > 2u) { z.z += sd * b_adapters[p_off + sdim * 2u + d]; }
+                if (rank > 3u) { z.w += sd * b_adapters[p_off + sdim * 3u + d]; }
+            }
+        }
+    }
+    return z;
+}
+
+fn apply_film(gr: u32, v: f32, z: vec4<f32>) -> f32 {
+    let rank = u_layer.film_rank;
+    let sdim = u_layer.style_dim;
+    let out_dim = u_layer.out_dim;
+    let g_off = u_layer.film_offset + rank * sdim;
+    let b_off = g_off + rank * out_dim;
+    var dg = z.x * b_adapters[g_off + gr];
+    var db = z.x * b_adapters[b_off + gr];
+    if (rank > 1u) {
+        dg += z.y * b_adapters[g_off + out_dim + gr];
+        db += z.y * b_adapters[b_off + out_dim + gr];
+    }
+    if (rank > 2u) {
+        dg += z.z * b_adapters[g_off + out_dim * 2u + gr];
+        db += z.z * b_adapters[b_off + out_dim * 2u + gr];
+    }
+    if (rank > 3u) {
+        dg += z.w * b_adapters[g_off + out_dim * 3u + gr];
+        db += z.w * b_adapters[b_off + out_dim * 3u + gr];
+    }
+    return v * (1.0 + dg) + db;
+}
+
 fn load_in(k: u32, agent: u32, is_active: bool) -> f32 {
     if (!is_active || k >= u_layer.in_dim) {
         return 0.0;
@@ -1001,11 +1845,14 @@ fn load_in(k: u32, agent: u32, is_active: bool) -> f32 {
     return v;
 }
 
-fn store_out(gr: u32, lr: u32, acc: f32, agent: u32, is_active: bool) {
+fn store_out(gr: u32, lr: u32, acc: f32, agent: u32, is_active: bool, z: vec4<f32>, has_z: bool) {
     if (!is_active || gr >= u_layer.out_dim) {
         return;
     }
     var v = acc * s_shared[lr] + b_shared[lr];
+    if (has_z) {
+        v = apply_film(gr, v, z);
+    }
     if (u_layer.apply_silu != 0u) {
         v = silu(v);
     }
@@ -1020,6 +1867,12 @@ fn main(
     let lid = lid_v.x;
     let agent = wid_v.x * 64u + lid;
     let is_active = agent < u_layer.agent_count;
+    var film_z = vec4<f32>(0.0);
+    if (is_active && u_layer.style_mode != 0u) {
+        film_z = compute_film_z(agent);
+    }
+    let has_z = (u_layer.style_mode != 0u)
+        && ((film_z.x != 0.0) || (film_z.y != 0.0) || (film_z.z != 0.0) || (film_z.w != 0.0));
 
     for (var row_base = 0u; row_base < u_layer.out_dim; row_base += 32u) {
         if (lid < 32u) {
@@ -1112,45 +1965,45 @@ fn main(
             workgroupBarrier();
         }
 
-        store_out(row_base + 0u, 0u, a0.x, agent, is_active);
-        store_out(row_base + 1u, 1u, a0.y, agent, is_active);
-        store_out(row_base + 2u, 2u, a0.z, agent, is_active);
-        store_out(row_base + 3u, 3u, a0.w, agent, is_active);
+        store_out(row_base + 0u, 0u, a0.x, agent, is_active, film_z, has_z);
+        store_out(row_base + 1u, 1u, a0.y, agent, is_active, film_z, has_z);
+        store_out(row_base + 2u, 2u, a0.z, agent, is_active, film_z, has_z);
+        store_out(row_base + 3u, 3u, a0.w, agent, is_active, film_z, has_z);
 
-        store_out(row_base + 4u, 4u, a1.x, agent, is_active);
-        store_out(row_base + 5u, 5u, a1.y, agent, is_active);
-        store_out(row_base + 6u, 6u, a1.z, agent, is_active);
-        store_out(row_base + 7u, 7u, a1.w, agent, is_active);
+        store_out(row_base + 4u, 4u, a1.x, agent, is_active, film_z, has_z);
+        store_out(row_base + 5u, 5u, a1.y, agent, is_active, film_z, has_z);
+        store_out(row_base + 6u, 6u, a1.z, agent, is_active, film_z, has_z);
+        store_out(row_base + 7u, 7u, a1.w, agent, is_active, film_z, has_z);
 
-        store_out(row_base + 8u, 8u, a2.x, agent, is_active);
-        store_out(row_base + 9u, 9u, a2.y, agent, is_active);
-        store_out(row_base + 10u, 10u, a2.z, agent, is_active);
-        store_out(row_base + 11u, 11u, a2.w, agent, is_active);
+        store_out(row_base + 8u, 8u, a2.x, agent, is_active, film_z, has_z);
+        store_out(row_base + 9u, 9u, a2.y, agent, is_active, film_z, has_z);
+        store_out(row_base + 10u, 10u, a2.z, agent, is_active, film_z, has_z);
+        store_out(row_base + 11u, 11u, a2.w, agent, is_active, film_z, has_z);
 
-        store_out(row_base + 12u, 12u, a3.x, agent, is_active);
-        store_out(row_base + 13u, 13u, a3.y, agent, is_active);
-        store_out(row_base + 14u, 14u, a3.z, agent, is_active);
-        store_out(row_base + 15u, 15u, a3.w, agent, is_active);
+        store_out(row_base + 12u, 12u, a3.x, agent, is_active, film_z, has_z);
+        store_out(row_base + 13u, 13u, a3.y, agent, is_active, film_z, has_z);
+        store_out(row_base + 14u, 14u, a3.z, agent, is_active, film_z, has_z);
+        store_out(row_base + 15u, 15u, a3.w, agent, is_active, film_z, has_z);
 
-        store_out(row_base + 16u, 16u, a4.x, agent, is_active);
-        store_out(row_base + 17u, 17u, a4.y, agent, is_active);
-        store_out(row_base + 18u, 18u, a4.z, agent, is_active);
-        store_out(row_base + 19u, 19u, a4.w, agent, is_active);
+        store_out(row_base + 16u, 16u, a4.x, agent, is_active, film_z, has_z);
+        store_out(row_base + 17u, 17u, a4.y, agent, is_active, film_z, has_z);
+        store_out(row_base + 18u, 18u, a4.z, agent, is_active, film_z, has_z);
+        store_out(row_base + 19u, 19u, a4.w, agent, is_active, film_z, has_z);
 
-        store_out(row_base + 20u, 20u, a5.x, agent, is_active);
-        store_out(row_base + 21u, 21u, a5.y, agent, is_active);
-        store_out(row_base + 22u, 22u, a5.z, agent, is_active);
-        store_out(row_base + 23u, 23u, a5.w, agent, is_active);
+        store_out(row_base + 20u, 20u, a5.x, agent, is_active, film_z, has_z);
+        store_out(row_base + 21u, 21u, a5.y, agent, is_active, film_z, has_z);
+        store_out(row_base + 22u, 22u, a5.z, agent, is_active, film_z, has_z);
+        store_out(row_base + 23u, 23u, a5.w, agent, is_active, film_z, has_z);
 
-        store_out(row_base + 24u, 24u, a6.x, agent, is_active);
-        store_out(row_base + 25u, 25u, a6.y, agent, is_active);
-        store_out(row_base + 26u, 26u, a6.z, agent, is_active);
-        store_out(row_base + 27u, 27u, a6.w, agent, is_active);
+        store_out(row_base + 24u, 24u, a6.x, agent, is_active, film_z, has_z);
+        store_out(row_base + 25u, 25u, a6.y, agent, is_active, film_z, has_z);
+        store_out(row_base + 26u, 26u, a6.z, agent, is_active, film_z, has_z);
+        store_out(row_base + 27u, 27u, a6.w, agent, is_active, film_z, has_z);
 
-        store_out(row_base + 28u, 28u, a7.x, agent, is_active);
-        store_out(row_base + 29u, 29u, a7.y, agent, is_active);
-        store_out(row_base + 30u, 30u, a7.z, agent, is_active);
-        store_out(row_base + 31u, 31u, a7.w, agent, is_active);
+        store_out(row_base + 28u, 28u, a7.x, agent, is_active, film_z, has_z);
+        store_out(row_base + 29u, 29u, a7.y, agent, is_active, film_z, has_z);
+        store_out(row_base + 30u, 30u, a7.z, agent, is_active, film_z, has_z);
+        store_out(row_base + 31u, 31u, a7.w, agent, is_active, film_z, has_z);
         // Finish reading this tile's bias and scale before any lane replaces them.
         workgroupBarrier();
     }
@@ -1176,6 +2029,10 @@ struct LayerUniforms {
     s_offset: u32,
     apply_input_norm: u32,
     apply_silu: u32,
+    style_mode: u32,
+    film_offset: u32,
+    film_rank: u32,
+    style_dim: u32,
     _pad: u32,
 };
 
@@ -1186,10 +2043,68 @@ struct LayerUniforms {
 @group(0) @binding(4) var<storage, read> b_norm: array<f32>;
 @group(0) @binding(5) var<storage, read> b_in: array<f32>;
 @group(0) @binding(6) var<storage, read_write> b_out: array<f32>;
+@group(0) @binding(7) var<storage, read> b_adapters: array<f32>;
+@group(0) @binding(8) var<storage, read> b_styles: array<f32>;
 
 fn silu(x: f32) -> f32 {
     let xc = clamp(x, -80.0, 80.0);
     return x / (1.0 + exp(-xc));
+}
+
+fn compute_film_z(agent: u32) -> vec4<f32> {
+    if (u_layer.style_mode == 0u || u_layer.film_rank == 0u) {
+        return vec4<f32>(0.0);
+    }
+    let p_off = u_layer.film_offset;
+    let sdim = u_layer.style_dim;
+    let rank = u_layer.film_rank;
+    let stride = u_layer.agent_stride;
+    var z = vec4<f32>(0.0);
+    if (u_layer.style_mode == 1u) {
+        for (var d = 0u; d < sdim; d += 1u) {
+            let sd = b_styles[d];
+            if (sd != 0.0) {
+                z.x += sd * b_adapters[p_off + d];
+                if (rank > 1u) { z.y += sd * b_adapters[p_off + sdim + d]; }
+                if (rank > 2u) { z.z += sd * b_adapters[p_off + sdim * 2u + d]; }
+                if (rank > 3u) { z.w += sd * b_adapters[p_off + sdim * 3u + d]; }
+            }
+        }
+    } else {
+        for (var d = 0u; d < sdim; d += 1u) {
+            let sd = b_styles[d * stride + agent];
+            if (sd != 0.0) {
+                z.x += sd * b_adapters[p_off + d];
+                if (rank > 1u) { z.y += sd * b_adapters[p_off + sdim + d]; }
+                if (rank > 2u) { z.z += sd * b_adapters[p_off + sdim * 2u + d]; }
+                if (rank > 3u) { z.w += sd * b_adapters[p_off + sdim * 3u + d]; }
+            }
+        }
+    }
+    return z;
+}
+
+fn apply_film(gr: u32, v: f32, z: vec4<f32>) -> f32 {
+    let rank = u_layer.film_rank;
+    let sdim = u_layer.style_dim;
+    let out_dim = u_layer.out_dim;
+    let g_off = u_layer.film_offset + rank * sdim;
+    let b_off = g_off + rank * out_dim;
+    var dg = z.x * b_adapters[g_off + gr];
+    var db = z.x * b_adapters[b_off + gr];
+    if (rank > 1u) {
+        dg += z.y * b_adapters[g_off + out_dim + gr];
+        db += z.y * b_adapters[b_off + out_dim + gr];
+    }
+    if (rank > 2u) {
+        dg += z.z * b_adapters[g_off + out_dim * 2u + gr];
+        db += z.z * b_adapters[b_off + out_dim * 2u + gr];
+    }
+    if (rank > 3u) {
+        dg += z.w * b_adapters[g_off + out_dim * 3u + gr];
+        db += z.w * b_adapters[b_off + out_dim * 3u + gr];
+    }
+    return v * (1.0 + dg) + db;
 }
 
 fn load_in(k: u32, agent: u32) -> f32 {
@@ -1203,11 +2118,14 @@ fn load_in(k: u32, agent: u32) -> f32 {
     return v;
 }
 
-fn store_out(gr: u32, acc: f32, agent: u32) {
+fn store_out(gr: u32, acc: f32, agent: u32, z: vec4<f32>, has_z: bool) {
     if (gr >= u_layer.out_dim) {
         return;
     }
     var v = acc + b_biases[u_layer.b_offset + gr];
+    if (has_z) {
+        v = apply_film(gr, v, z);
+    }
     if (u_layer.apply_silu != 0u) {
         v = silu(v);
     }
@@ -1314,14 +2232,21 @@ fn main(
         }
     }
 
-    store_out(row_base + 0u, a0.x, agent);  store_out(row_base + 1u, a0.y, agent);
-    store_out(row_base + 2u, a0.z, agent);  store_out(row_base + 3u, a0.w, agent);
-    store_out(row_base + 4u, a1.x, agent);  store_out(row_base + 5u, a1.y, agent);
-    store_out(row_base + 6u, a1.z, agent);  store_out(row_base + 7u, a1.w, agent);
-    store_out(row_base + 8u, a2.x, agent);  store_out(row_base + 9u, a2.y, agent);
-    store_out(row_base + 10u, a2.z, agent); store_out(row_base + 11u, a2.w, agent);
-    store_out(row_base + 12u, a3.x, agent); store_out(row_base + 13u, a3.y, agent);
-    store_out(row_base + 14u, a3.z, agent); store_out(row_base + 15u, a3.w, agent);
+    var film_z = vec4<f32>(0.0);
+    if (u_layer.style_mode != 0u) {
+        film_z = compute_film_z(agent);
+    }
+    let has_z = (u_layer.style_mode != 0u)
+        && ((film_z.x != 0.0) || (film_z.y != 0.0) || (film_z.z != 0.0) || (film_z.w != 0.0));
+
+    store_out(row_base + 0u, a0.x, agent, film_z, has_z);  store_out(row_base + 1u, a0.y, agent, film_z, has_z);
+    store_out(row_base + 2u, a0.z, agent, film_z, has_z);  store_out(row_base + 3u, a0.w, agent, film_z, has_z);
+    store_out(row_base + 4u, a1.x, agent, film_z, has_z);  store_out(row_base + 5u, a1.y, agent, film_z, has_z);
+    store_out(row_base + 6u, a1.z, agent, film_z, has_z);  store_out(row_base + 7u, a1.w, agent, film_z, has_z);
+    store_out(row_base + 8u, a2.x, agent, film_z, has_z);  store_out(row_base + 9u, a2.y, agent, film_z, has_z);
+    store_out(row_base + 10u, a2.z, agent, film_z, has_z); store_out(row_base + 11u, a2.w, agent, film_z, has_z);
+    store_out(row_base + 12u, a3.x, agent, film_z, has_z); store_out(row_base + 13u, a3.y, agent, film_z, has_z);
+    store_out(row_base + 14u, a3.z, agent, film_z, has_z); store_out(row_base + 15u, a3.w, agent, film_z, has_z);
 }
 "#;
 
@@ -1342,6 +2267,10 @@ struct LayerUniforms {
     s_offset: u32,
     apply_input_norm: u32,
     apply_silu: u32,
+    style_mode: u32,
+    film_offset: u32,
+    film_rank: u32,
+    style_dim: u32,
     _pad: u32,
 }
 
@@ -1352,6 +2281,8 @@ impl LayerUniforms {
         desc: &PackedLayerDesc,
         apply_input_norm: bool,
         apply_silu: bool,
+        style_mode: u32,
+        film: FilmLayerDesc,
     ) -> Self {
         Self {
             agent_count: agent_count as u32,
@@ -1365,11 +2296,15 @@ impl LayerUniforms {
             s_offset: desc.s_offset as u32,
             apply_input_norm: u32::from(apply_input_norm),
             apply_silu: u32::from(apply_silu),
+            style_mode,
+            film_offset: film.offset_f32,
+            film_rank: film.rank,
+            style_dim: film.style_dim,
             _pad: 0,
         }
     }
 
-    fn to_le_bytes(self) -> [u8; 48] {
+    fn to_le_bytes(self) -> [u8; 64] {
         let words = [
             self.agent_count,
             self.agent_stride,
@@ -1382,9 +2317,13 @@ impl LayerUniforms {
             self.s_offset,
             self.apply_input_norm,
             self.apply_silu,
+            self.style_mode,
+            self.film_offset,
+            self.film_rank,
+            self.style_dim,
             self._pad,
         ];
-        let mut out = [0u8; 48];
+        let mut out = [0u8; 64];
         for (i, w) in words.iter().enumerate() {
             out[i * 4..(i + 1) * 4].copy_from_slice(&w.to_le_bytes());
         }
@@ -1392,15 +2331,22 @@ impl LayerUniforms {
     }
 }
 
-struct ByteCursor<'a>(&'a [u8]);
+struct ByteCursor<'a> {
+    data: &'a [u8],
+    label: &'static str,
+}
 
 impl<'a> ByteCursor<'a> {
+    fn new(data: &'a [u8], label: &'static str) -> Self {
+        Self { data, label }
+    }
+
     fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
         let (head, tail) = self
-            .0
+            .data
             .split_at_checked(n)
-            .ok_or_else(|| "unexpected end of FPINST03 buffer".to_string())?;
-        self.0 = tail;
+            .ok_or_else(|| format!("unexpected end of {} buffer", self.label))?;
+        self.data = tail;
         Ok(head)
     }
 
@@ -1412,22 +2358,98 @@ impl<'a> ByteCursor<'a> {
     fn take_f32_vec(&mut self, count: usize) -> Result<Vec<f32>, String> {
         let byte_len = count
             .checked_mul(4)
-            .ok_or_else(|| "FPINST03 float array overflow".to_string())?;
+            .ok_or_else(|| format!("{} float array overflow", self.label))?;
         let raw = self.take(byte_len)?;
         let mut v = Vec::with_capacity(count);
         for c in raw.chunks_exact(4) {
             let x = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
             if !x.is_finite() {
-                return Err("non-finite f32 encountered in FPINST03 payload".to_string());
+                return Err(format!("non-finite f32 encountered in {} payload", self.label));
             }
             v.push(x);
         }
         Ok(v)
     }
 
-    fn remaining(&self) -> usize {
-        self.0.len()
+    fn take_positive_f32_vec(&mut self, count: usize) -> Result<Vec<f32>, String> {
+        let v = self.take_f32_vec(count)?;
+        if v.iter().any(|&x| x <= 0.0) {
+            return Err(format!(
+                "expected strictly positive f32 in {} row_i8_stats",
+                self.label
+            ));
+        }
+        Ok(v)
     }
+
+    fn remaining(&self) -> usize {
+        self.data.len()
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn parse_body_and_adapters(
+    cur: &mut ByteCursor<'_>,
+    sizes: &[usize],
+    has_adapters: bool,
+    strict_fpinst04_adapter: bool,
+) -> Result<(Vec<f32>, Vec<f32>, Vec<Vec<f32>>, Vec<Vec<f32>>, Vec<FilmAdapter>), String> {
+    let in_dim0 = sizes[0];
+    let mean = cur.take_f32_vec(in_dim0)?;
+    let scale = cur.take_f32_vec(in_dim0)?;
+
+    let num_layers = sizes.len() - 1;
+    let mut ref_weights = Vec::with_capacity(num_layers);
+    let mut ref_biases = Vec::with_capacity(num_layers);
+    for pair in sizes.windows(2) {
+        let (li, lo) = (pair[0], pair[1]);
+        let w_count = li
+            .checked_mul(lo)
+            .ok_or_else(|| format!("{} weight count overflow", cur.label))?;
+        ref_weights.push(cur.take_f32_vec(w_count)?);
+        ref_biases.push(cur.take_f32_vec(lo)?);
+    }
+
+    let mut adapters = Vec::new();
+    if has_adapters {
+        let rank = cur.take_u32()? as usize;
+        let style_dim = cur.take_u32()? as usize;
+        let valid_schema = if strict_fpinst04_adapter {
+            rank == INSTINCT_STYLE_RANK && style_dim == INSTINCT_STYLE_DIM
+        } else {
+            (1..=64).contains(&rank) && (1..=256).contains(&style_dim)
+        };
+        if !valid_schema {
+            return Err(format!(
+                "invalid {} adapter schema (rank={rank}, style_dim={style_dim})",
+                cur.label
+            ));
+        }
+        let hidden_count = num_layers.saturating_sub(1);
+        adapters.reserve(hidden_count);
+        for pair in sizes.windows(2).take(hidden_count) {
+            let lo = pair[1];
+            let proj_n = rank
+                .checked_mul(style_dim)
+                .ok_or_else(|| format!("{} adapter proj overflow", cur.label))?;
+            let basis_n = rank
+                .checked_mul(lo)
+                .ok_or_else(|| format!("{} adapter basis overflow", cur.label))?;
+            let proj = cur.take_f32_vec(proj_n)?;
+            let gamma = cur.take_f32_vec(basis_n)?;
+            let beta = cur.take_f32_vec(basis_n)?;
+            adapters.push(FilmAdapter {
+                rank,
+                style_dim,
+                out_dim: lo,
+                proj,
+                gamma,
+                beta,
+            });
+        }
+    }
+
+    Ok((mean, scale, ref_weights, ref_biases, adapters))
 }
 
 #[inline]
@@ -1651,6 +2673,479 @@ mod tests {
             InstinctGpuNetwork::from_fpinst03_bytes(FPINST03_MAGIC, WeightFormat::Int8RowScaled)
                 .is_err()
         );
+        assert!(InstinctGpuNetwork::from_fpinst04_bytes(b"NOPE", WeightFormat::Fp16Packed).is_err());
+        assert!(
+            InstinctGpuNetwork::from_fpinst04_bytes(FPINST04_MAGIC, WeightFormat::Int8RowScaled)
+                .is_err()
+        );
+        assert!(InstinctGpuNetwork::from_bytes(b"FPINST99", WeightFormat::Fp16Packed).is_err());
+    }
+
+    fn build_synthetic_fpinst04_bytes(
+        dims: [usize; 4],
+        flags: u32,
+        tile_pad_out: u32,
+        metadata_bytes: &[u8],
+        with_adapters: bool,
+        with_row_i8_stats: bool,
+        inject_nan_weight: bool,
+        inject_zero_stat: bool,
+        trailing: &[u8],
+    ) -> Vec<u8> {
+        let mut bytes = FPINST04_MAGIC.to_vec();
+        bytes.extend(FPINST04_VERSION.to_le_bytes());
+        bytes.extend(flags.to_le_bytes());
+        bytes.extend((dims.len() as u32).to_le_bytes());
+        for d in dims {
+            bytes.extend((d as u32).to_le_bytes());
+        }
+        bytes.extend((INSTINCT_OUT_DIM as u32).to_le_bytes());
+        bytes.extend((INSTINCT_AUX_DIM as u32).to_le_bytes());
+        bytes.extend(tile_pad_out.to_le_bytes());
+
+        let src = b"synthetic-fpinst04-test";
+        bytes.extend((src.len() as u32).to_le_bytes());
+        bytes.extend(src);
+        bytes.extend((metadata_bytes.len() as u32).to_le_bytes());
+        bytes.extend(metadata_bytes);
+
+        let mean = (0..dims[0]).map(|i| (i as f32 - 5.0) / 16.0);
+        let scale = std::iter::repeat_n(0.75_f32, dims[0]);
+        bytes.extend(mean.chain(scale).flat_map(f32::to_le_bytes));
+
+        for (li, pair) in dims.windows(2).enumerate() {
+            let (input, output) = (pair[0], pair[1]);
+            for row in 0..output {
+                for col in 0..input {
+                    let mut value: f32 = if col == (row * 7 + 3 + li) % input {
+                        0.5
+                    } else if col == (row * 3 + 1) % input {
+                        -0.5
+                    } else {
+                        0.0
+                    };
+                    if inject_nan_weight && li == 0 && row == 0 && col == 0 {
+                        value = f32::NAN;
+                    }
+                    bytes.extend(value.to_le_bytes());
+                }
+            }
+            for row in 0..output {
+                let v = if li == dims.len() - 2 {
+                    match row % 6 {
+                        0 | 4 => 1.0_f32,
+                        _ => (row as f32) * 0.002,
+                    }
+                } else {
+                    (row as f32 - 35.0) / 128.0
+                };
+                bytes.extend(v.to_le_bytes());
+            }
+        }
+
+        if with_adapters {
+            bytes.extend((INSTINCT_STYLE_RANK as u32).to_le_bytes());
+            bytes.extend((INSTINCT_STYLE_DIM as u32).to_le_bytes());
+            for (li, &h_out) in dims[1..3].iter().enumerate() {
+                for r in 0..INSTINCT_STYLE_RANK {
+                    for d in 0..INSTINCT_STYLE_DIM {
+                        let v = ((r * 13 + d * 7 + li * 5) % 11) as f32 * 0.05 - 0.25;
+                        bytes.extend(v.to_le_bytes());
+                    }
+                }
+                for r in 0..INSTINCT_STYLE_RANK {
+                    for j in 0..h_out {
+                        let v = (((r * 19 + j * 3 + li) % 17) as f32 - 8.0) * 0.03;
+                        bytes.extend(v.to_le_bytes());
+                    }
+                }
+                for r in 0..INSTINCT_STYLE_RANK {
+                    for j in 0..h_out {
+                        let v = (((r * 23 + j * 5 + li * 2) % 19) as f32 - 9.0) * 0.04;
+                        bytes.extend(v.to_le_bytes());
+                    }
+                }
+            }
+        }
+
+        if with_row_i8_stats {
+            bytes.extend(3u32.to_le_bytes());
+            for (li, pair) in dims.windows(2).enumerate() {
+                let lo = pair[1];
+                bytes.extend((lo as u32).to_le_bytes());
+                for r in 0..lo {
+                    let sc = if inject_zero_stat && li == 0 && r == 0 {
+                        0.0_f32
+                    } else {
+                        0.5 / 127.0
+                    };
+                    bytes.extend(sc.to_le_bytes());
+                }
+                for _ in 0..lo {
+                    bytes.extend(0.5_f32.to_le_bytes());
+                }
+            }
+        }
+
+        bytes.extend(trailing);
+        bytes
+    }
+
+    #[test]
+    fn fpinst04_parser_rejects_malformed_variants() {
+        let dims = [INSTINCT_IN_DIM, 65, 37, INSTINCT_FUSED_OUT_DIM];
+        let good_meta = br#"{"phase_contact_aux":true}"#;
+        let all_flags =
+            FPINST04_FLAG_HAS_ADAPTERS | FPINST04_FLAG_PHASE_CONTACT_AUX | FPINST04_FLAG_HAS_ROW_I8_STATS;
+
+        // Sanity: baseline valid buffer parses cleanly.
+        let valid = build_synthetic_fpinst04_bytes(
+            dims, all_flags, 144, good_meta, true, true, false, false, &[],
+        );
+        let net = InstinctGpuNetwork::from_fpinst04_bytes(&valid, WeightFormat::Fp16Packed)
+            .expect("valid FPINST04 must parse");
+        assert!(net.is_fpinst04());
+        assert_eq!(net.output_dim(), 136);
+        assert_eq!(net.pose_out_dim(), 132);
+        assert_eq!(net.aux_out_dim(), 4);
+        assert_eq!(net.tile_pad_out_dim(), 144);
+        assert!(net.has_adapters());
+        assert!(net.supports_gpu_film());
+        assert!(net.has_row_i8_stats());
+
+        // Missing FLAG_PHASE_CONTACT_AUX
+        let b = build_synthetic_fpinst04_bytes(
+            dims, FPINST04_FLAG_HAS_ADAPTERS, 144, good_meta, true, false, false, false, &[],
+        );
+        assert!(InstinctGpuNetwork::from_fpinst04_bytes(&b, WeightFormat::Fp16Packed).is_err());
+
+        // Unknown flag bit
+        let b = build_synthetic_fpinst04_bytes(
+            dims, all_flags | (1 << 7), 144, good_meta, true, true, false, false, &[],
+        );
+        assert!(InstinctGpuNetwork::from_fpinst04_bytes(&b, WeightFormat::Fp16Packed).is_err());
+
+        // Wrong version
+        let mut b = valid.clone();
+        b[8..12].copy_from_slice(&2u32.to_le_bytes());
+        assert!(InstinctGpuNetwork::from_fpinst04_bytes(&b, WeightFormat::Fp16Packed).is_err());
+
+        // Unaligned tile_pad_out
+        let b = build_synthetic_fpinst04_bytes(
+            dims, all_flags, 136, good_meta, true, true, false, false, &[],
+        );
+        assert!(InstinctGpuNetwork::from_fpinst04_bytes(&b, WeightFormat::Fp16Packed).is_err());
+
+        // tile_pad_out < 136
+        let b = build_synthetic_fpinst04_bytes(
+            dims, all_flags, 128, good_meta, true, true, false, false, &[],
+        );
+        assert!(InstinctGpuNetwork::from_fpinst04_bytes(&b, WeightFormat::Fp16Packed).is_err());
+
+        // Invalid UTF-8 metadata
+        let b = build_synthetic_fpinst04_bytes(
+            dims, all_flags, 144, &[0xFF, 0xFE], true, true, false, false, &[],
+        );
+        assert!(InstinctGpuNetwork::from_fpinst04_bytes(&b, WeightFormat::Fp16Packed).is_err());
+
+        // Invalid JSON metadata
+        let b = build_synthetic_fpinst04_bytes(
+            dims, all_flags, 144, b"{not json", true, true, false, false, &[],
+        );
+        assert!(InstinctGpuNetwork::from_fpinst04_bytes(&b, WeightFormat::Fp16Packed).is_err());
+
+        // Metadata missing phase_contact_aux=true
+        let b = build_synthetic_fpinst04_bytes(
+            dims, all_flags, 144, br#"{"phase_contact_aux":false}"#, true, true, false, false, &[],
+        );
+        assert!(InstinctGpuNetwork::from_fpinst04_bytes(&b, WeightFormat::Fp16Packed).is_err());
+
+        // Non-finite weight
+        let b = build_synthetic_fpinst04_bytes(
+            dims, all_flags, 144, good_meta, true, true, true, false, &[],
+        );
+        assert!(InstinctGpuNetwork::from_fpinst04_bytes(&b, WeightFormat::Fp16Packed).is_err());
+
+        // Non-positive row_i8_stats scale
+        let b = build_synthetic_fpinst04_bytes(
+            dims, all_flags, 144, good_meta, true, true, false, true, &[],
+        );
+        assert!(InstinctGpuNetwork::from_fpinst04_bytes(&b, WeightFormat::Int8RowScaled).is_err());
+
+        // Trailing bytes
+        let b = build_synthetic_fpinst04_bytes(
+            dims, all_flags, 144, good_meta, true, true, false, false, &[0xAA],
+        );
+        assert!(InstinctGpuNetwork::from_fpinst04_bytes(&b, WeightFormat::Fp16Packed).is_err());
+
+        // Truncated buffer
+        assert!(
+            InstinctGpuNetwork::from_fpinst04_bytes(&valid[..valid.len() - 1], WeightFormat::Fp16Packed)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn fpinst04_row_i8_stats_applies_clip_and_scale() {
+        let dims = [INSTINCT_IN_DIM, 65, 37, INSTINCT_FUSED_OUT_DIM];
+        let flags = FPINST04_FLAG_PHASE_CONTACT_AUX | FPINST04_FLAG_HAS_ROW_I8_STATS;
+        let mut bytes = build_synthetic_fpinst04_bytes(
+            dims,
+            flags,
+            144,
+            br#"{"phase_contact_aux":true}"#,
+            false,
+            true,
+            false,
+            false,
+            &[],
+        );
+        // Rewrite layer 0 row 0 clip/scale in the tail section so weight 0.5 clips to 0.25.
+        let tail_layer0_header = bytes.len()
+            - (4 + (4 + 2 * 65 * 4) + (4 + 2 * 37 * 4) + (4 + 2 * 136 * 4));
+        let scale0_off = tail_layer0_header + 4 + 4;
+        let clip0_off = scale0_off + 65 * 4;
+        bytes[scale0_off..scale0_off + 4].copy_from_slice(&(0.25_f32 / 127.0).to_le_bytes());
+        bytes[clip0_off..clip0_off + 4].copy_from_slice(&0.25_f32.to_le_bytes());
+
+        let net = InstinctGpuNetwork::from_fpinst04_bytes(&bytes, WeightFormat::Int8RowScaled)
+            .expect("clipped FPINST04 must parse");
+        assert!(net.has_row_i8_stats());
+        assert!((net.scales[0] - (0.25_f32 / 127.0)).abs() < 1e-9);
+        // Weight 0.5 in row 0 col 3 must have clipped to +127 (at scale 0.25/127), not 0.5.
+        let word0 = net.weights_u32[0].to_le_bytes();
+        assert_eq!(word0[3] as i8, 127);
+    }
+
+    #[test]
+    fn gpu_fpinst04_and_film_style_parity_and_bit_identical_zero() {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            eprintln!("No GPU adapter available for FPINST04/FiLM parity");
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
+            .expect("FPINST04/FiLM parity device");
+        let validation_guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
+
+        let dims = [INSTINCT_IN_DIM, 65, 37, INSTINCT_FUSED_OUT_DIM];
+        let flags =
+            FPINST04_FLAG_HAS_ADAPTERS | FPINST04_FLAG_PHASE_CONTACT_AUX | FPINST04_FLAG_HAS_ROW_I8_STATS;
+        let bytes = build_synthetic_fpinst04_bytes(
+            dims,
+            flags,
+            144,
+            br#"{"phase_contact_aux":true,"aux_layout":["sin_phase","cos_phase","left_foot_contact_logit","right_foot_contact_logit"]}"#,
+            true,
+            true,
+            false,
+            false,
+            &[],
+        );
+
+        let inputs: Vec<_> = (0..65)
+            .map(|agent| std::array::from_fn(|i| ((agent * 7 + i * 17) % 103) as f32 / 32.0))
+            .collect();
+        let zero_style: StyleVector = [0.0; INSTINCT_STYLE_DIM];
+        let active_style: StyleVector = [
+            0.8, -0.4, 0.5, -0.2, 0.7, 0.1, -0.6, 0.9, -0.3, 0.4, -0.8, 0.6,
+        ];
+        let mixed_styles: Vec<StyleVector> = (0..inputs.len())
+            .map(|i| {
+                if i % 3 == 0 {
+                    zero_style
+                } else {
+                    let s = ((i as f32) * 0.13).sin();
+                    std::array::from_fn(|d| (d as f32 * 0.37 + i as f32 * 0.19).cos() * 0.8 + s * 0.2)
+                }
+            })
+            .collect();
+
+        for format in [WeightFormat::Int8RowScaled, WeightFormat::Fp16Packed] {
+            let max_tol = match format {
+                WeightFormat::Fp16Packed => 1e-4_f32,
+                // Synthetic weights use exact {-0.5, 0.0, 0.5} quanta at scale 0.5/127.
+                WeightFormat::Int8RowScaled => 1e-4_f32,
+            };
+            let net = InstinctGpuNetwork::from_bytes(&bytes, format).unwrap();
+            let mut runner = InstinctCrowdGpuRunner::new(&device, &queue, &net, inputs.len()).unwrap();
+            assert!(runner.is_fpinst04());
+            assert_eq!(runner.output_dim(), INSTINCT_FUSED_OUT_DIM);
+            assert!(runner.supports_gpu_film());
+            assert_eq!(runner.style_mode(), 0);
+
+            // 1. Default unconditioned dispatch (136-dim fused + 4-dim aux readback).
+            runner.upload_inputs(&queue, &inputs);
+            let mut enc = device.create_command_encoder(&Default::default());
+            runner.dispatch(&mut enc, inputs.len());
+            queue.submit([encoder_finish(enc)]);
+            let base_fused = runner.read_outputs_fused(&device, &queue, inputs.len()).unwrap();
+            let base_pose = runner.read_outputs(&device, &queue, inputs.len()).unwrap();
+            let base_aux = runner.read_aux_outputs(&device, &queue, inputs.len()).unwrap();
+            let mut base_max_err = 0.0_f32;
+            for (agent, (fused, (pose, aux))) in base_fused
+                .iter()
+                .zip(base_pose.iter().zip(base_aux.iter()))
+                .enumerate()
+            {
+                assert_eq!(fused.len(), INSTINCT_FUSED_OUT_DIM);
+                assert_eq!(&fused[..INSTINCT_OUT_DIM], pose.as_slice());
+                assert_eq!(&fused[INSTINCT_OUT_DIM..], aux.as_slice());
+                let exp = net.eval_cpu_reference_fused_f32(&inputs[agent], None);
+                let exp_aux = net.eval_cpu_reference_aux_f32(&inputs[agent], None).unwrap();
+                assert_eq!(&exp[INSTINCT_OUT_DIM..], exp_aux.as_slice());
+                let err = fused
+                    .iter()
+                    .zip(exp.iter())
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0_f32, f32::max);
+                base_max_err = base_max_err.max(err);
+                assert!(err < max_tol, "{format:?} FPINST04 baseline err={err} > {max_tol}");
+            }
+
+            // 2. Explicit zero-style broadcast must be BIT-IDENTICAL to unconditioned baseline.
+            runner.set_style_broadcast(&queue, &zero_style).unwrap();
+            assert_eq!(runner.style_mode(), 0);
+            let mut enc = device.create_command_encoder(&Default::default());
+            runner.dispatch(&mut enc, inputs.len());
+            queue.submit([encoder_finish(enc)]);
+            let zero_fused = runner.read_outputs_fused(&device, &queue, inputs.len()).unwrap();
+            for (a, b) in base_fused.iter().zip(zero_fused.iter()) {
+                for (&x, &y) in a.iter().zip(b.iter()) {
+                    assert_eq!(x.to_bits(), y.to_bits(), "{format:?} zero-style not bit-identical");
+                }
+            }
+
+            // 3. Non-zero broadcast FiLM style matches CPU reference (< 0.1 deg)
+            //    and materially alters both pose and aux outputs.
+            runner.set_style_broadcast(&queue, &active_style).unwrap();
+            assert_eq!(runner.style_mode(), 1);
+            // Verify upload_inputs preserves style mode.
+            runner.upload_inputs(&queue, &inputs);
+            assert_eq!(runner.style_mode(), 1);
+            let mut enc = device.create_command_encoder(&Default::default());
+            runner.dispatch(&mut enc, inputs.len());
+            queue.submit([encoder_finish(enc)]);
+            let styled_fused = runner.read_outputs_fused(&device, &queue, inputs.len()).unwrap();
+            let styled_aux = runner.read_aux_outputs(&device, &queue, inputs.len()).unwrap();
+            let mut max_delta_from_base = 0.0_f32;
+            let mut max_err = 0.0_f32;
+            let mut max_aux_err = 0.0_f32;
+            let mut sum_mean_deg = 0.0_f64;
+            let mut max_joint_deg = 0.0_f64;
+            for (agent, got) in styled_fused.iter().enumerate() {
+                let exp = net.eval_cpu_reference_styled_f32(&inputs[agent], &active_style);
+                let exp_aux = net
+                    .eval_cpu_reference_aux_f32(&inputs[agent], Some(&active_style))
+                    .unwrap();
+                let mut got_pose = [0.0_f32; INSTINCT_OUT_DIM];
+                let mut exp_pose = [0.0_f32; INSTINCT_OUT_DIM];
+                got_pose.copy_from_slice(&got[..INSTINCT_OUT_DIM]);
+                exp_pose.copy_from_slice(&exp[..INSTINCT_OUT_DIM]);
+                let (md, xd) = pose_joint_deg_error(&exp_pose, &got_pose);
+                sum_mean_deg += md;
+                max_joint_deg = max_joint_deg.max(xd);
+                let aux_err = styled_aux[agent]
+                    .iter()
+                    .zip(exp_aux.iter())
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0_f32, f32::max);
+                max_aux_err = max_aux_err.max(aux_err);
+                let err = got
+                    .iter()
+                    .zip(exp.iter())
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0_f32, f32::max);
+                max_err = max_err.max(err);
+                let delta = got
+                    .iter()
+                    .zip(base_fused[agent].iter())
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0_f32, f32::max);
+                max_delta_from_base = max_delta_from_base.max(delta);
+            }
+            let mean_deg = sum_mean_deg / (inputs.len() as f64);
+            assert!(max_delta_from_base > 1e-3, "{format:?} FiLM broadcast had no effect");
+            assert!(max_err < max_tol, "{format:?} FiLM broadcast CPU/GPU err={max_err} > {max_tol}");
+            assert!(max_aux_err < max_tol, "{format:?} FiLM broadcast aux err={max_aux_err} > {max_tol}");
+            assert!(mean_deg < 0.1, "{format:?} FiLM broadcast mean_deg={mean_deg:.4}° >= 0.1°");
+
+            // 4. Per-agent SoA styles: zero-style agents remain bit-identical to baseline,
+            //    styled agents match CPU reference.
+            runner.set_styles_per_agent(&queue, &mixed_styles).unwrap();
+            assert_eq!(runner.style_mode(), 2);
+            let mut enc = device.create_command_encoder(&Default::default());
+            runner.dispatch(&mut enc, inputs.len());
+            queue.submit([encoder_finish(enc)]);
+            let mix_fused = runner.read_outputs_fused(&device, &queue, inputs.len()).unwrap();
+            let mut mix_max_err = 0.0_f32;
+            let mut mix_sum_deg = 0.0_f64;
+            let mut mix_styled_n = 0usize;
+            for (agent, got) in mix_fused.iter().enumerate() {
+                if agent % 3 == 0 {
+                    for (&x, &y) in got.iter().zip(base_fused[agent].iter()) {
+                        assert_eq!(
+                            x.to_bits(),
+                            y.to_bits(),
+                            "{format:?} mixed zero-style agent {agent} not bit-identical"
+                        );
+                    }
+                } else {
+                    let exp = net.eval_cpu_reference_styled_f32(&inputs[agent], &mixed_styles[agent]);
+                    let mut got_pose = [0.0_f32; INSTINCT_OUT_DIM];
+                    let mut exp_pose = [0.0_f32; INSTINCT_OUT_DIM];
+                    got_pose.copy_from_slice(&got[..INSTINCT_OUT_DIM]);
+                    exp_pose.copy_from_slice(&exp[..INSTINCT_OUT_DIM]);
+                    let (md, _) = pose_joint_deg_error(&exp_pose, &got_pose);
+                    mix_sum_deg += md;
+                    mix_styled_n += 1;
+                    let err = got
+                        .iter()
+                        .zip(exp.iter())
+                        .map(|(a, b)| (a - b).abs())
+                        .fold(0.0_f32, f32::max);
+                    mix_max_err = mix_max_err.max(err);
+                    assert!(
+                        err < max_tol,
+                        "{format:?} per-agent FiLM err={err} > {max_tol} on agent {agent}"
+                    );
+                }
+            }
+            let mix_mean_deg = mix_sum_deg / (mix_styled_n.max(1) as f64);
+            assert!(
+                mix_mean_deg < 0.1,
+                "{format:?} per-agent FiLM mean_deg={mix_mean_deg:.4}° >= 0.1°"
+            );
+            eprintln!(
+                "FPINST04+FiLM [{:?}] base_err={base_max_err:.5} bcast_err={max_err:.5} aux_err={max_aux_err:.5} bcast_deg={mean_deg:.4}°/{max_joint_deg:.4}° mix_err={mix_max_err:.5} mix_deg={mix_mean_deg:.4}° delta={max_delta_from_base:.4}",
+                format
+            );
+
+            // 5. Reject non-finite style vector cleanly.
+            let mut nan_style = zero_style;
+            nan_style[3] = f32::NAN;
+            assert!(runner.set_style_broadcast(&queue, &nan_style).is_err());
+
+            // 6. clear_style restores bit-identical unconditioned output.
+            runner.clear_style(&queue);
+            assert_eq!(runner.style_mode(), 0);
+            let mut enc = device.create_command_encoder(&Default::default());
+            runner.dispatch(&mut enc, inputs.len());
+            queue.submit([encoder_finish(enc)]);
+            let cleared = runner.read_outputs_fused(&device, &queue, inputs.len()).unwrap();
+            for (a, b) in base_fused.iter().zip(cleared.iter()) {
+                for (&x, &y) in a.iter().zip(b.iter()) {
+                    assert_eq!(x.to_bits(), y.to_bits());
+                }
+            }
+        }
+
+        let err = pollster::block_on(validation_guard.pop());
+        assert!(err.is_none(), "unexpected wgpu validation error: {err:?}");
+    }
+
+    fn encoder_finish(enc: wgpu::CommandEncoder) -> wgpu::CommandBuffer {
+        enc.finish()
     }
 
     #[test]
@@ -1692,7 +3187,14 @@ mod tests {
             .collect();
         for format in [WeightFormat::Int8RowScaled, WeightFormat::Fp16Packed] {
             let net = InstinctGpuNetwork::from_fpinst03_bytes(&bytes, format).unwrap();
-            let runner = InstinctCrowdGpuRunner::new(&device, &queue, &net, inputs.len()).unwrap();
+            assert!(!net.is_fpinst04());
+            assert_eq!(net.output_dim(), INSTINCT_OUT_DIM);
+            assert!(!net.has_adapters());
+            let mut runner = InstinctCrowdGpuRunner::new(&device, &queue, &net, inputs.len()).unwrap();
+            assert!(!runner.is_fpinst04());
+            assert_eq!(runner.output_dim(), INSTINCT_OUT_DIM);
+            assert!(runner.read_aux_outputs(&device, &queue, 1).is_err());
+            assert!(runner.set_style_broadcast(&queue, &[0.5; INSTINCT_STYLE_DIM]).is_err());
             runner.upload_inputs(&queue, &inputs);
             for _ in 0..3 {
                 let mut encoder = device.create_command_encoder(&Default::default());

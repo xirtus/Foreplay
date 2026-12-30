@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+#[allow(dead_code)]
 #[path = "../src/instinct_crowd_gpu.rs"]
 mod instinct_crowd_gpu;
 
@@ -19,8 +20,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use instinct_crowd_gpu::{
-    INSTINCT_IN_DIM, INSTINCT_OUT_DIM, InstinctCrowdGpuRunner, InstinctGpuNetwork,
-    WORKGROUP_MEMORY_BYTES, WeightFormat, pose_joint_deg_error,
+    INSTINCT_BODY_JOINTS, INSTINCT_IN_DIM, INSTINCT_OUT_DIM, InstinctCrowdGpuRunner,
+    InstinctGpuNetwork, StyleVector, WORKGROUP_MEMORY_BYTES, WeightFormat, pose_joint_deg_error,
+    pose_joint_deg_errors_into,
 };
 
 const AGENT_COUNT: usize = 10_000;
@@ -31,7 +33,7 @@ const TIMED_DISPATCHES: usize = 15;
 const KILL_GPU_MS: f64 = 0.60;
 const KILL_MEAN_DEG: f64 = 1.50;
 
-const MODELS: [(&str, &str); 3] = [
+const MODELS: [(&str, &str); 4] = [
     (
         "100style_cmu (256)",
         "/tmp/instinct-open-weights/instinct_open_100style_cmu.fpinst03",
@@ -43,6 +45,10 @@ const MODELS: [(&str, &str); 3] = [
     (
         "v6_apex (512)",
         "/tmp/instinct-open-weights/instinct_open_v6_apex.fpinst03",
+    ),
+    (
+        "suite5_512_qat (512)",
+        "/tmp/instinct-open-weights/instinct_suite5_512_qat.fpinst03",
     ),
 ];
 
@@ -156,8 +162,8 @@ fn run_one_model(
     format: WeightFormat,
     inputs: &[[f32; INSTINCT_IN_DIM]],
 ) -> Result<bool, String> {
-    let net = InstinctGpuNetwork::from_fpinst03_file(path, format)?;
-    let runner = InstinctCrowdGpuRunner::new(device, queue, &net, AGENT_COUNT)?;
+    let net = InstinctGpuNetwork::from_file(path, format)?;
+    let mut runner = InstinctCrowdGpuRunner::new(device, queue, &net, AGENT_COUNT)?;
     runner.upload_inputs(queue, inputs);
 
     // Warmup dispatches (no readback).
@@ -221,6 +227,7 @@ fn run_one_model(
     let mut max_abs_err = 0.0_f32;
     let mut sum_mean_deg = 0.0_f64;
     let mut max_joint_deg = 0.0_f64;
+    let mut joint_degs = Vec::with_capacity(PARITY_AGENTS * INSTINCT_BODY_JOINTS);
     for (agent, gpu_out) in gpu_outs.iter().enumerate() {
         let cpu_out = net.eval_cpu_reference_f32(&inputs[agent]);
         for k in 0..INSTINCT_OUT_DIM {
@@ -229,17 +236,57 @@ fn run_one_model(
                 max_abs_err = if e.is_finite() { e } else { f32::INFINITY };
             }
         }
-        let (md, xd) = pose_joint_deg_error(&cpu_out, gpu_out);
+        let mut per_joint = [0.0_f64; INSTINCT_BODY_JOINTS];
+        let (md, xd) = pose_joint_deg_errors_into(&cpu_out, gpu_out, &mut per_joint);
         sum_mean_deg += md;
         if xd > max_joint_deg {
             max_joint_deg = xd;
         }
+        joint_degs.extend_from_slice(&per_joint);
     }
     let mean_deg = sum_mean_deg / (PARITY_AGENTS as f64);
+    let p95_deg = percentile(&mut joint_degs, 0.95);
 
-    let pass = eff_ms <= KILL_GPU_MS && mean_deg <= KILL_MEAN_DEG;
+    // Optional live FiLM broadcast check on models carrying rank-4 adapters.
+    let mut film_note = String::new();
+    let mut film_ok = true;
+    if runner.supports_gpu_film() {
+        let style: StyleVector = [
+            0.7, -0.4, 0.5, -0.2, 0.6, 0.1, -0.5, 0.8, -0.3, 0.4, -0.6, 0.5,
+        ];
+        runner.set_style_broadcast(queue, &style)?;
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("instinct_film_check_enc"),
+        });
+        runner.dispatch(&mut enc, AGENT_COUNT);
+        queue.submit(Some(enc.finish()));
+        wait_gpu(device)?;
+        let film_outs = runner.read_outputs(device, queue, PARITY_AGENTS)?;
+        let mut f_sum_deg = 0.0_f64;
+        let mut f_max_deg = 0.0_f64;
+        let mut f_delta = 0.0_f32;
+        for (agent, gpu_out) in film_outs.iter().enumerate() {
+            let cpu_fused = net.eval_cpu_reference_styled_f32(&inputs[agent], &style);
+            let mut cpu_pose = [0.0_f32; INSTINCT_OUT_DIM];
+            cpu_pose.copy_from_slice(&cpu_fused[..INSTINCT_OUT_DIM]);
+            let (md, xd) = pose_joint_deg_error(&cpu_pose, gpu_out);
+            f_sum_deg += md;
+            f_max_deg = f_max_deg.max(xd);
+            for k in 0..INSTINCT_OUT_DIM {
+                f_delta = f_delta.max((gpu_out[k] - gpu_outs[agent][k]).abs());
+            }
+        }
+        let f_mean_deg = f_sum_deg / (PARITY_AGENTS as f64);
+        film_ok = f_mean_deg <= KILL_MEAN_DEG && f_delta > 1e-4;
+        film_note = format!(
+            " | FiLM(mean={f_mean_deg:.3}° max={f_max_deg:.3}° delta={f_delta:.4})"
+        );
+        runner.clear_style(queue);
+    }
+
+    let pass = eff_ms <= KILL_GPU_MS && mean_deg <= KILL_MEAN_DEG && film_ok;
     println!(
-        "[{label} | {:<13}] {:>6.1} KiB | {ts_summary} | wall_p50={wall_p50:.4}ms wall_p99={wall_p99:.4}ms | max_err={max_abs_err:.5} mean_deg={mean_deg:.3}° max_deg={max_joint_deg:.3}° | KILL: {}",
+        "[{label} | {:<13}] {:>6.1} KiB | {ts_summary} | wall_p50={wall_p50:.4}ms wall_p99={wall_p99:.4}ms | max_err={max_abs_err:.5} mean_deg={mean_deg:.3}° p95_deg={p95_deg:.3}° max_deg={max_joint_deg:.3}°{film_note} | KILL: {}",
         format.as_str(),
         (net.bytes() as f64) / 1024.0,
         if pass { "PASS" } else { "FAIL" }
