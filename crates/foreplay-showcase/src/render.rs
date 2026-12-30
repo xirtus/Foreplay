@@ -810,6 +810,10 @@ pub struct Renderer {
     /// to `FP_SHADOW_EVERY` frames (default 4) while the sun and the centre
     /// barely move; the near cascade still redraws every frame.
     shadow_cache: Option<(Vec3, Vec3, f32, u32)>,
+    /// GPU compute frustum + normal-cone + LOD culler for static `GpuSet`s (`FP_GPU_CULL=0` disables).
+    static_gpu_cull: Option<StaticGpuCull>,
+    /// Dedicated staging buffer for dynamic set `inst_buf` uploads in `encode_frame`.
+    inst_staging: crate::staging::Staging,
     hud: Option<crate::play::hud::HudRenderer>,
     tex_bgl: wgpu::BindGroupLayout,
     tex_cache: TexCache,
@@ -848,6 +852,8 @@ pub struct Renderer {
     /// Trample spheres `(centre, radius)` bending the grass this frame
     /// (`PlayFrame::trample`; captures leave it empty).
     pub trample: Vec<(Vec3, f32)>,
+    /// Reused per-frame filtered trample scratch buffer.
+    trample_scratch: Vec<(Vec3, f32)>,
     // ---- [alive]
     /// Time of day and weather of the next frame (`PlayFrame::env`; static
     /// captures keep the default 09:00 clear morning).
@@ -864,8 +870,6 @@ pub struct Renderer {
     creases: [Option<Arc<foreplay_persona::aging::CreaseTable>>; WRINKLED],
     /// Last uploaded `w.face` per wrinkle slot, for dirty-skipping unchanged uploads.
     last_face: [Option<[[f32; 4]; 4]>; WRINKLED],
-    /// Reusable scratch buffer for 12 Hz ground-deform cell uploads.
-    deform_cells: Vec<[f32; 4]>,
     deform_t: Option<f32>,
     deform_sent: f32,
 }
@@ -1019,6 +1023,8 @@ struct FrameEnv {
     cutout_z: bool,
     cluster_stats: bool,
     bench_static: Option<u32>,
+    #[cfg(not(test))]
+    gpu_cull: bool,
 }
 
 impl FrameEnv {
@@ -1049,6 +1055,20 @@ impl FrameEnv {
             cutout_z: std::env::var("FP_CUTOUT_Z").map_or(true, |v| v != "0"),
             cluster_stats: std::env::var_os("FP_CLUSTER_STATS").is_some(),
             bench_static: std::env::var("FP_BENCH_STATIC").ok().and_then(|s| s.parse::<u32>().ok()),
+            #[cfg(not(test))]
+            gpu_cull: std::env::var("FP_GPU_CULL").map_or(true, |v| v != "0"),
+        }
+    }
+
+    #[inline]
+    fn gpu_cull(&self) -> bool {
+        #[cfg(test)]
+        {
+            std::env::var("FP_GPU_CULL").map_or(true, |v| v != "0")
+        }
+        #[cfg(not(test))]
+        {
+            self.gpu_cull
         }
     }
 
@@ -1845,6 +1865,7 @@ impl Renderer {
         };
         // [alive] footprints / tyre ruts around the camera
         let deform = foreplay_render::mst_ground_system::GroundDeformField::new(&device, &queue, [-DEFORM_SIZE * 0.5, -DEFORM_SIZE * 0.5], [DEFORM_SIZE, DEFORM_SIZE]);
+        let static_gpu_cull = StaticGpuCull::new(&device, &queue, &sets);
         let mut renderer = Self {
             falls_fx,
             clear_drops: None,
@@ -1883,6 +1904,8 @@ impl Renderer {
             last_tris: [0; 3],
             last_instances: [0; 3],
             shadow_cache: None,
+            static_gpu_cull,
+            inst_staging: Default::default(),
             hud,
             tex_bgl,
             tex_cache: TexCache::default(),
@@ -1902,6 +1925,7 @@ impl Renderer {
             last_encode_ms: ([0.0; 7], false),
             grass,
             trample: Vec::new(),
+            trample_scratch: Vec::new(),
             env: Env::default(),
             ground_stamps: Vec::new(),
             alive_lamps,
@@ -1909,7 +1933,6 @@ impl Renderer {
             veins: None,
             creases: Default::default(),
             last_face: [None; WRINKLED],
-            deform_cells: Vec::new(),
             deform_buf: device.create_buffer(&wgpu::BufferDescriptor { label: Some("alive deform cells"), size: ((DEFORM_RES * DEFORM_RES + VEIN_ROWS + WRINKLED * CREASE_ROWS) * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             deform: Some(deform),
             deform_t: None,
@@ -2159,6 +2182,7 @@ impl Renderer {
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.encode_frame(&mut enc, view, iw, ih, false, &[], &[], &mut [], out_view, OUT);
         self.queue.submit([enc.finish()]);
+        self.inst_staging.submitted();
         if frame_env().cluster_stats
             && let Some(vb) = &self.visbuf
             && let Some((s, hz, tris)) = vb.report(&self.device, &self.queue)
@@ -2304,18 +2328,23 @@ impl Renderer {
             gt.mark(&mut enc, "readback");
             gt.finish(&mut enc);
         }
+        steps::at(Step::Finish);
+        let tf = std::time::Instant::now();
+        let cmd = enc.finish();
+        let finish_ms = tf.elapsed().as_secs_f32() * 1000.0;
         steps::at(Step::Submit);
         let ts = std::time::Instant::now();
-        let index = self.queue.submit([enc.finish()]);
+        let index = self.queue.submit([cmd]);
         self.play_index = Some(index.clone());
         self.staging.submitted();
+        self.inst_staging.submitted();
         if let Some(gt) = &self.gpu_timer {
             gt.submitted(index);
         }
         if self.nudge {
             self.queue.submit([]);
         }
-        self.last_encode_ms.0[4] = ts.elapsed().as_secs_f32() * 1000.0;
+        self.last_encode_ms.0[4] = finish_ms + ts.elapsed().as_secs_f32() * 1000.0;
         let stats = PlayStats { internal: (iw, ih), draws, streamed_vertices: self.dyn_cache.streamed_vertices, moved_vertices: self.mover.vertices(), uploads: self.dyn_cache.uploads, cpu_ms: t0.elapsed().as_secs_f32() * 1000.0 };
         self.last_play_stats = stats;
         stats
@@ -2486,18 +2515,6 @@ impl Renderer {
         c.meshes.retain(|_, e| e.stays(frame));
         steps::at(Step::Pack);
         let dev = &self.device;
-        let q = &self.queue;
-        let grow = |slot: &mut Option<(wgpu::Buffer, u64)>, bytes: &[u8], usage: wgpu::BufferUsages, label: &str| {
-            if bytes.is_empty() {
-                return;
-            }
-            let need = bytes.len() as u64;
-            if slot.as_ref().is_none_or(|(_, cap)| *cap < need) {
-                let cap = need.next_power_of_two().max(65536);
-                *slot = Some((dev.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: cap, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), cap));
-            }
-            q.write_buffer(&slot.as_ref().expect("dyn buffer").0, 0, bytes);
-        };
         let room = |slot: &mut Option<(wgpu::Buffer, u64)>, need: u64, usage: wgpu::BufferUsages, label: &str| {
             if slot.as_ref().is_none_or(|(_, cap)| *cap < need) {
                 let cap = need.next_power_of_two().max(65536);
@@ -2505,23 +2522,39 @@ impl Renderer {
             }
             slot.as_ref().expect("dyn buffer").0.clone()
         };
-        if nv > 0 || !moved.is_empty() {
-            let (vertices, indices) = ((nv * std::mem::size_of::<Vertex>()) as u64, (ni * 4) as u64);
-            let places = self.mover.pack(&moved);
-            let (whole, all) = (vertices + indices, vertices + indices + places.len() as u64);
-            let parts: Vec<&[u8]> = streamed.iter().map(|m| bytemuck::cast_slice(&m.vertices)).chain(streamed.iter().map(|m| bytemuck::cast_slice(&m.indices))).chain([places]).collect();
+        let (vertices, indices) = ((nv * std::mem::size_of::<Vertex>()) as u64, (ni * 4) as u64);
+        let places_bytes = (self.mover.vertices() as u64) * 16;
+        let inst_bytes = (inst.len() * std::mem::size_of::<InstanceRaw>()) as u64;
+        let (whole, after_places) = (vertices + indices, vertices + indices + places_bytes);
+        let all = after_places + inst_bytes;
+        if all > 0 {
             let mut view = self.staging.open(dev, all).get_mapped_range_mut(0..all).expect("staging is mapped");
-            copy_all(view.slice(..), &parts);
+            if nv > 0 {
+                let parts: Vec<&[u8]> = streamed
+                    .iter()
+                    .map(|m| bytemuck::cast_slice(&m.vertices))
+                    .chain(streamed.iter().map(|m| bytemuck::cast_slice(&m.indices)))
+                    .collect();
+                copy_all(view.slice(0..whole as usize), &parts);
+            }
+            if places_bytes > 0 {
+                self.mover.pack_into_write_only(&moved, view.slice(whole as usize..after_places as usize));
+            }
+            if inst_bytes > 0 {
+                view.slice(after_places as usize..all as usize).copy_from_slice(bytemuck::cast_slice(&inst));
+            }
             drop(view);
             if nv > 0 {
                 self.staging.copy(0, &room(&mut c.stream_vb, vertices, wgpu::BufferUsages::VERTEX, "dyn stream vb"), vertices);
                 self.staging.copy(vertices, &room(&mut c.stream_ib, indices, wgpu::BufferUsages::INDEX, "dyn stream ib"), indices);
             }
-            if all > whole {
-                self.staging.copy(whole, self.mover.moved_buffer(dev), all - whole);
+            if places_bytes > 0 {
+                self.staging.copy(whole, self.mover.moved_buffer(dev), places_bytes);
+            }
+            if inst_bytes > 0 {
+                self.staging.copy(after_places, &room(&mut c.inst, inst_bytes, wgpu::BufferUsages::VERTEX, "dyn instances"), inst_bytes);
             }
         }
-        grow(&mut c.inst, bytemuck::cast_slice(&inst), wgpu::BufferUsages::VERTEX, "dyn instances");
         let count = c.items.len() as u32;
         // Clear before storing back so Arc<Mesh> / Arc<BindGroup> references drop immediately.
         streamed.clear();
@@ -2787,9 +2820,15 @@ impl Renderer {
                 }
             }
             let mut spheres = [[0.0f32; 4]; foreplay_render::mst_ground_system::MAX_TRAMPLE_SPHERES];
-            let mut near: Vec<(Vec3, f32)> = self.trample.iter().copied().filter(|(c, r)| c.is_finite() && *r > 0.0 && c.distance(view.eye) < crate::grassfield::GRASS_FAR).collect();
-            near.sort_by(|a, b| a.0.distance_squared(view.eye).total_cmp(&b.0.distance_squared(view.eye)));
-            for (s, (c, r)) in spheres.iter_mut().zip(near.iter()) {
+            self.trample_scratch.clear();
+            self.trample_scratch.extend(
+                self.trample
+                    .iter()
+                    .copied()
+                    .filter(|(c, r)| c.is_finite() && *r > 0.0 && c.distance(view.eye) < crate::grassfield::GRASS_FAR),
+            );
+            self.trample_scratch.sort_by(|a, b| a.0.distance_squared(view.eye).total_cmp(&b.0.distance_squared(view.eye)));
+            for (s, (c, r)) in spheres.iter_mut().zip(self.trample_scratch.iter()) {
                 *s = [c.x, c.y, c.z, *r];
             }
             gr.gpu.set_trample_spheres(spheres);
@@ -2817,22 +2856,10 @@ impl Renderer {
                     if dt > 0.0 || !stamps.is_empty() {
                         d.step_recovery(dt, wet, 0.0);
                     }
-                    // cell centres to the storage buffer, at most 12 times a second
+                    // Dirty Z-row slice straight into the storage buffer (no sample_cpu loop, no dead texture upload).
                     if d.is_dirty() && (view.time - self.deform_sent).abs() > 1.0 / 12.0 {
                         self.deform_sent = view.time;
-                        let (o, sz) = (d.origin_xz(), d.size_xz());
-                        let n = DEFORM_RES;
-                        self.deform_cells.clear();
-                        self.deform_cells.reserve(n * n);
-                        for j in 0..n {
-                            let z = o[1] + (j as f32 + 0.5) / n as f32 * sz[1];
-                            for i in 0..n {
-                                let x = o[0] + (i as f32 + 0.5) / n as f32 * sz[0];
-                                self.deform_cells.push(d.sample_cpu(x, z));
-                            }
-                        }
-                        self.queue.write_buffer(&self.deform_buf, 0, bytemuck::cast_slice(&self.deform_cells));
-                        d.upload_if_dirty(&self.queue);
+                        upload_deform_dirty(d, &self.deform_buf, &self.queue);
                     }
                     if fenv.debug_deform {
                         eprintln!("[deform] t {:.2} stamps {} mass {:.4} bounds {:?} eye {:?}", view.time, stamps.len(), d.total_height_mass(), d.bounds_uniform(), view.eye);
@@ -2860,6 +2887,7 @@ impl Renderer {
             }
         };
         let mut inst_kept = if live { self.inst_buf.take() } else { None };
+        let mut inst_staging = std::mem::take(&mut self.inst_staging);
         let this: &Self = self;
         let sea_gpu = match &sea_capture {
             Some(m) => m,
@@ -2950,6 +2978,7 @@ impl Renderer {
         this.queue.write_buffer(&this.globals_near, 0, bytemuck::bytes_of(&g_near));
 
         // ---- per-view instance culling
+        let use_gpu_cull = fenv.gpu_cull() && !this.skyline && this.static_gpu_cull.is_some();
         let cos_half = ((view.fov_deg.to_radians() * 0.5).tan() * (1.0 + aspect * aspect).sqrt()).atan().cos();
         let sin_half = (1.0 - cos_half * cos_half).max(0.0).sqrt();
         // Pre-padded cones for neighborhood (+0.001 rad) and dynamic (+0.05 rad) culling.
@@ -2970,6 +2999,30 @@ impl Renderer {
         let whole = !fenv.hoods_on();
         let zoom = (view.fov_deg.to_radians() * 0.5).tan() / 30.0_f32.to_radians().tan();
         steps::at(Step::Choose);
+        let gpu_cull_active = if use_gpu_cull {
+            this.static_gpu_cull.as_ref().map(|gc| {
+                let cparams = GpuCullParams {
+                    eye_inv_zoom_sq: [view.eye.x, view.eye.y, view.eye.z, 1.0 / (zoom * zoom)],
+                    fwd_pad: [fwd.x, fwd.y, fwd.z, 0.0],
+                    cone: [cos_half, sin_half, 0.0, 0.0],
+                    shadow_c_r: [shadow_c.x, shadow_c.z, r, r * 2.5],
+                    near_info: [near_r, near_back, if near_on { 1.0 } else { 0.0 }, if reuse_shadow { 0.0 } else { 1.0 }],
+                    counts: [gc.total_instances, gc.set_count, gc.wg_x, 0],
+                    shadow_near: shadow_near.to_cols_array_2d(),
+                    frustum_planes: foliage_uniforms.frustum_planes,
+                    foliage_lod: [
+                        foliage_uniforms.lod_distances[0],
+                        foliage_uniforms.lod_distances[1],
+                        foliage_uniforms.lod_distances[2],
+                        foliage_uniforms.camera_pos_max_dist[3],
+                    ],
+                };
+                gc.encode_dispatch(&this.queue, enc, &cparams);
+                gc
+            })
+        } else {
+            None
+        };
         // whether anything in the neighbourhood could be drawn at all
         let hood_counts = |s: &GpuSet, h: &crate::cull::Hood| -> bool {
             // they swim somewhere else
@@ -3005,10 +3058,14 @@ impl Renderer {
             }
         };
         // Look at what is left on all cores: work items are runs of
-        // instances, results come back in order.
+        // instances, results come back in order. When `gpu_cull_active` is Some,
+        // static sets are already dispatched on the GPU and skipped on the CPU.
         const CHUNK: usize = 1024;
         let mut items: Vec<(usize, usize, usize)> = Vec::new();
         for (k, s) in sets.iter().enumerate() {
+            if gpu_cull_active.is_some() && !s.static_raw.is_empty() {
+                continue;
+            }
             for h in s.hoods.iter().filter(|h| whole || hood_counts(s, h)) {
                 match items.last_mut() {
                     Some((k0, a, b)) if *k0 == k && *b == h.a && h.b - *a <= CHUNK => *b = h.b,
@@ -3222,17 +3279,21 @@ impl Renderer {
             Some(b) if b.size() >= bytes => b,
             _ => this.device.create_buffer(&wgpu::BufferDescriptor { label: Some("instances"), size: bytes.next_power_of_two().max(65536), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
         };
-        if let Some(mut out) = wgpu::BufferSize::new(bytes).and_then(|n| this.queue.write_buffer_with(&inst_buf, 0, n)) {
+        if bytes > 0 {
+            let mut view = inst_staging.open(&this.device, bytes).get_mapped_range_mut(0..bytes).expect("inst staging mapped");
             if bytes < (1 << 20) {
                 let mut offset = 0usize;
                 for &p in &parts {
                     let end = offset + p.len();
-                    out.slice(offset..end).copy_from_slice(p);
+                    view.slice(offset..end).copy_from_slice(p);
                     offset = end;
                 }
             } else {
-                copy_all(out.slice(..), &parts);
+                copy_all(view.slice(..), &parts);
             }
+            drop(view);
+            inst_staging.copy(0, &inst_buf, bytes);
+            inst_staging.encode(enc);
         }
         // `n` of the list, from `first` on
         let draw_set = |rp: &mut wgpu::RenderPass, k: usize, first: u32, n: u32| {
@@ -3375,6 +3436,9 @@ impl Renderer {
                         draw_set(&mut rp, *k, *buf, *n);
                     }
                 }
+                if let Some(gc) = gpu_cull_active {
+                    gc.draw_sets(&mut rp, sets, 1, |m| m.cutout == cutout, true);
+                }
             }
             if has_dyn {
                 let c = shadow_c;
@@ -3389,8 +3453,8 @@ impl Renderer {
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "shadow");
         }
-        // ---- near shadow cascade
-        {
+        // ---- near shadow cascade (skip opening/clearing shadow_layers[1] when !near_on)
+        if near_on {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow near"),
                 color_attachments: &[],
@@ -3401,44 +3465,45 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            if near_on {
-                rp.set_bind_group(0, &t.bg_shadow_near, &[]);
-                rp.set_pipeline(&this.p_terrain_shadow);
-                rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
-                rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
-                rp.draw_indexed(0..this.terrain.count, 0, 0..1);
-                for cutout in [false, true] {
-                    rp.set_pipeline(if this.statics[0].shade { &this.p_shade } else if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
-                    if this.statics[0].cutout == cutout {
-                        if this.visbuf.is_some() {
-                            this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &shadow_near, view.eye);
-                        } else {
-                            draw(&mut rp, &this.statics[0], &this.identity_inst, 1);
-                        }
-                    }
-                    rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
-                    for m in this.statics[1..].iter().filter(|m| m.cutout == cutout) {
-                        draw(&mut rp, m, &this.identity_inst, 1);
-                    }
-                    for (k, buf, n) in near_bufs.iter().filter(|b| this.sets[b.0].mesh.cutout == cutout) {
-                        draw_set(&mut rp, *k, *buf, *n);
+            rp.set_bind_group(0, &t.bg_shadow_near, &[]);
+            rp.set_pipeline(&this.p_terrain_shadow);
+            rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
+            rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
+            rp.draw_indexed(0..this.terrain.count, 0, 0..1);
+            for cutout in [false, true] {
+                rp.set_pipeline(if this.statics[0].shade { &this.p_shade } else if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
+                if this.statics[0].cutout == cutout {
+                    if this.visbuf.is_some() {
+                        this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &shadow_near, view.eye);
+                    } else {
+                        draw(&mut rp, &this.statics[0], &this.identity_inst, 1);
                     }
                 }
-                let near_keep = |it: &DynItem| {
-                    let q = shadow_near.project_point3(it.pos);
-                    let m = 1.0 + it.radius / near_r;
-                    q.x.abs() < m && q.y.abs() < m
-                };
-                if has_dyn {
-                    this.draw_dyn(&mut rp, near_texel * 0.5, near_keep);
+                rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
+                for m in this.statics[1..].iter().filter(|m| m.cutout == cutout) {
+                    draw(&mut rp, m, &this.identity_inst, 1);
                 }
-                if has_tex {
-                    rp.set_pipeline(&this.p_tex_shadow);
-                    this.draw_tex(&mut rp, textured, Some(false), near_keep);
+                for (k, buf, n) in near_bufs.iter().filter(|b| this.sets[b.0].mesh.cutout == cutout) {
+                    draw_set(&mut rp, *k, *buf, *n);
                 }
-                if let Some(fl) = full_floor {
-                    fl.borrow().draw_shadow(&mut rp);
+                if let Some(gc) = gpu_cull_active {
+                    gc.draw_sets(&mut rp, sets, 2, |m| m.cutout == cutout, true);
                 }
+            }
+            let near_keep = |it: &DynItem| {
+                let q = shadow_near.project_point3(it.pos);
+                let m = 1.0 + it.radius / near_r;
+                q.x.abs() < m && q.y.abs() < m
+            };
+            if has_dyn {
+                this.draw_dyn(&mut rp, near_texel * 0.5, near_keep);
+            }
+            if has_tex {
+                rp.set_pipeline(&this.p_tex_shadow);
+                this.draw_tex(&mut rp, textured, Some(false), near_keep);
+            }
+            if let Some(fl) = full_floor {
+                fl.borrow().draw_shadow(&mut rp);
             }
         }
         if let Some(gt) = &this.gpu_timer {
@@ -3538,6 +3603,9 @@ impl Renderer {
                     if *n > 0 && Layers::of(&this.sets[*k].mesh) == wanted {
                         draw_set(rp, *k, *buf, *n);
                     }
+                }
+                if let Some(gc) = gpu_cull_active {
+                    gc.draw_sets(rp, sets, 0, |m| Layers::of(m) == wanted, false);
                 }
             };
             rp.set_pipeline(if shade_hidden { &this.p_object } else { &this.p_object_solid });
@@ -3755,6 +3823,7 @@ impl Renderer {
             eprintln!("[play] encode: ocean+sea {:?}, culling {:?}, falls {}, total {:?}", t_ocean, t_cull - t_ocean, falls_near, tp.elapsed());
         }
         self.last_tris = tris;
+        self.inst_staging = inst_staging;
         if live {
             self.falls_live = falls_keep;
             self.inst_buf = Some(inst_buf);
@@ -3944,6 +4013,572 @@ pub fn sun_dir() -> Vec3 {
     let az = 48f32.to_radians();
     let el = 38f32.to_radians();
     Vec3::new(az.sin() * el.cos(), el.sin(), az.cos() * el.cos()).normalize()
+}
+
+#[inline]
+fn upload_deform_dirty(
+    d: &mut foreplay_render::mst_ground_system::GroundDeformField,
+    deform_buf: &wgpu::Buffer,
+    queue: &wgpu::Queue,
+) -> usize {
+    let mut bytes_written = 0usize;
+    if let Some((z0, z1)) = d.dirty_z_range() {
+        let z0 = (z0 as usize).min(DEFORM_RES - 1);
+        let z1 = (z1 as usize).min(DEFORM_RES - 1);
+        if z0 <= z1 {
+            let start = z0 * DEFORM_RES;
+            let end = (z1 + 1) * DEFORM_RES;
+            let slice = &d.cells()[start..end];
+            let byte_offset = (start * std::mem::size_of::<[f32; 4]>()) as u64;
+            let raw: &[u8] = bytemuck::cast_slice(slice);
+            queue.write_buffer(deform_buf, byte_offset, raw);
+            bytes_written = raw.len();
+        }
+    }
+    d.clear_dirty();
+    bytes_written
+}
+
+const GPU_CULL_WG: u32 = 64;
+const GPU_CULL_ARG_STRIDE: u64 = 20; // 5 * u32 DrawIndexedIndirectArgs
+const GPU_CULL_FLAG_SHADOW: u32 = 1 << 0;
+const GPU_CULL_FLAG_FOLIAGE: u32 = 1 << 1;
+const GPU_CULL_FLAG_HAS_UPPER: u32 = 1 << 2;
+const GPU_CULL_FLAG_HAS_MAX_DIST: u32 = 1 << 3;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuCullParams {
+    eye_inv_zoom_sq: [f32; 4],
+    fwd_pad: [f32; 4],
+    cone: [f32; 4],
+    shadow_c_r: [f32; 4],
+    near_info: [f32; 4],
+    counts: [u32; 4],
+    shadow_near: [[f32; 4]; 4],
+    frustum_planes: [[f32; 4]; 6],
+    foliage_lod: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuSetMeta {
+    step_dist_tier: [f32; 4],
+    counts_flags: [u32; 4],
+    out_offsets: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuCullKey {
+    pos_rad: [f32; 4],
+    cone: [f32; 4],
+    meta: [u32; 4],
+}
+
+struct GpuCullSetRef {
+    set_idx: usize,
+    meta_idx: u32,
+    vis_out_base: u32,
+    shadow_out_base: u32,
+    near_out_base: u32,
+    casts_shadow: bool,
+}
+
+const GPU_CULL_WGSL: &str = r#"
+struct Params {
+    eye_inv_zoom_sq: vec4<f32>,
+    fwd_pad: vec4<f32>,
+    cone: vec4<f32>,
+    shadow_c_r: vec4<f32>,
+    near_info: vec4<f32>,
+    counts: vec4<u32>,
+    shadow_near: mat4x4<f32>,
+    frustum_planes: array<vec4<f32>, 6>,
+    foliage_lod: vec4<f32>,
+};
+
+struct SetMeta {
+    step_dist_tier: vec4<f32>,
+    counts_flags: vec4<u32>,
+    out_offsets: vec4<u32>,
+};
+
+struct CullKey {
+    pos_rad: vec4<f32>,
+    cone: vec4<f32>,
+    info: vec4<u32>,
+};
+
+struct InstanceRawGpu {
+    m0: vec4<f32>,
+    m1: vec4<f32>,
+    m2: vec4<f32>,
+    m3: vec4<f32>,
+    n0: vec4<f32>,
+    n1: vec4<f32>,
+    n2: vec4<f32>,
+    tint: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> set_meta: array<SetMeta>;
+@group(0) @binding(2) var<storage, read> cull_keys: array<CullKey>;
+@group(0) @binding(3) var<storage, read> static_raw: array<InstanceRawGpu>;
+@group(0) @binding(4) var<storage, read_write> out_raw: array<InstanceRawGpu>;
+@group(0) @binding(5) var<storage, read_write> indirect_args: array<atomic<u32>>;
+
+fn is_finite_f32(x: f32) -> bool {
+    return (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn gpu_sphere_in_cone_sq(dot_v: f32, dist_sq: f32, rad: f32, cos_half: f32, sin_half: f32) -> bool {
+    let close = rad * 2.0 + 2.0;
+    if (dist_sq < close * close) {
+        return true;
+    }
+    if (cos_half >= 0.0) {
+        let lhs = dot_v + sin_half * rad;
+        return (lhs > 0.0) && (lhs * lhs > (cos_half * cos_half) * (dist_sq - rad * rad));
+    }
+    let dist = sqrt(dist_sq);
+    let s = clamp(rad / dist, 0.0, 1.0);
+    let c = sqrt(max(1.0 - s * s, 0.0));
+    let cos_sum = cos_half * c - sin_half * s;
+    let sin_sum = sin_half * c + cos_half * s;
+    let max_cos = -0.99913515;
+    let thr = select(cos_sum, max_cos, (sin_sum <= 0.0 && cos_sum < 0.0) || cos_sum <= max_cos);
+    return (dot_v / dist) > thr;
+}
+
+@compute @workgroup_size(64)
+fn cs_reset_args(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let s = gid.x;
+    if (s >= params.counts.y) {
+        return;
+    }
+    let idx_count = set_meta[s].counts_flags.x;
+    for (var pass_i = 0u; pass_i < 3u; pass_i = pass_i + 1u) {
+        let base = (s * 3u + pass_i) * 5u;
+        atomicStore(&indirect_args[base + 0u], idx_count);
+        atomicStore(&indirect_args[base + 1u], 0u);
+        atomicStore(&indirect_args[base + 2u], 0u);
+        atomicStore(&indirect_args[base + 3u], 0u);
+        atomicStore(&indirect_args[base + 4u], 0u);
+    }
+}
+
+@compute @workgroup_size(64)
+fn cs_cull(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.y * params.counts.z * 64u + gid.x;
+    if (i >= params.counts.x) {
+        return;
+    }
+    let ck = cull_keys[i];
+    let pos = ck.pos_rad.xyz;
+    let rad = ck.pos_rad.w;
+    let jitter_sq = bitcast<f32>(ck.info.x);
+    let set_id = ck.info.y;
+
+    // Guard NaN, ±Inf, zero, or negative bounds / jitter using IEEE-754 bitmasking
+    // (immune to Metal MTLMathModeFast optimizing away `(x - x) == 0.0`).
+    if (!is_finite_f32(rad) || !(rad > 0.0)
+        || !is_finite_f32(jitter_sq) || !(jitter_sq >= 0.0)
+        || !is_finite_f32(pos.x) || !is_finite_f32(pos.y) || !is_finite_f32(pos.z)) {
+        return;
+    }
+
+    let eye = params.eye_inv_zoom_sq.xyz;
+    let inv_zoom_sq = params.eye_inv_zoom_sq.w;
+    let d = pos - eye;
+    let dist_sq = dot(d, d);
+    if (!is_finite_f32(dist_sq) || !(dist_sq >= 0.0)) {
+        return;
+    }
+
+    let sm = set_meta[set_id];
+    let flags = sm.counts_flags.w;
+    let has_shadow = (flags & 1u) != 0u;
+    let is_foliage = (flags & 2u) != 0u;
+    let has_upper = (flags & 4u) != 0u;
+    let has_max_d = (flags & 8u) != 0u;
+
+    let step0_sq = sm.step_dist_tier.x * inv_zoom_sq;
+    let step1_sq = sm.step_dist_tier.y * inv_zoom_sq;
+    let shade_step0_sq = step0_sq * (1.0 / 9.0);
+    let shade_step1_sq = step1_sq * (1.0 / 9.0);
+    let far_sq = dist_sq * jitter_sq;
+    let seen_step = (far_sq >= step0_sq) && (!has_upper || far_sq < step1_sq);
+    let shade_step = (far_sq >= shade_step0_sq) && (!has_upper || far_sq < shade_step1_sq);
+    if (!(seen_step || shade_step)) {
+        return;
+    }
+
+    let max_d = sm.step_dist_tier.z + rad;
+    let max_d_sq = max_d * max_d;
+    let dist_ok = !has_max_d || dist_sq < max_d_sq;
+
+    var in_view = false;
+    if (seen_step) {
+        if (is_foliage) {
+            let fmax = min(params.foliage_lod.w, params.foliage_lod.z);
+            var ok = dist_sq <= fmax * fmax;
+            if (ok) {
+                for (var p = 0u; p < 6u; p = p + 1u) {
+                    let pl = params.frustum_planes[p];
+                    if (pl.x * pos.x + pl.y * pos.y + pl.z * pos.z + pl.w < -rad) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if (ok) {
+                let l0 = params.foliage_lod.x;
+                let l1 = params.foliage_lod.y;
+                var tier = 2.0;
+                if (dist_sq < l0 * l0) {
+                    tier = 0.0;
+                } else if (dist_sq < l1 * l1) {
+                    tier = 1.0;
+                }
+                in_view = tier <= sm.step_dist_tier.w;
+            }
+        } else {
+            in_view = dist_ok && gpu_sphere_in_cone_sq(dot(d, params.fwd_pad.xyz), dist_sq, rad, params.cone.x, params.cone.y);
+        }
+        // Optional normal-cone backface cull for main view (cutoff <= 0 disables).
+        let cutoff = ck.cone.w;
+        if (in_view && cutoff > 0.0) {
+            let to_cam = eye - pos;
+            let tc_len = length(to_cam);
+            let sin_cutoff = sqrt(max(1.0 - cutoff * cutoff, 0.0));
+            if (dot(to_cam, ck.cone.xyz) < -(sin_cutoff + 0.001) * tc_len - rad) {
+                in_view = false;
+            }
+        }
+    }
+
+    let can_shadow = (params.near_info.w > 0.5) && has_shadow;
+    let can_near = (params.near_info.z > 0.5) && has_shadow;
+    let shadow_max = select(params.shadow_c_r.w, min(sm.step_dist_tier.z, params.shadow_c_r.w), has_max_d);
+    let dx = pos.x - params.shadow_c_r.x;
+    let dz = pos.z - params.shadow_c_r.y;
+    let rr = params.shadow_c_r.z + rad;
+    let in_shadow = shade_step && can_shadow && (dist_sq < shadow_max * shadow_max) && (dx * dx + dz * dz < rr * rr);
+
+    var in_near = false;
+    if (shade_step && can_near && dist_ok) {
+        let qp = params.shadow_near * vec4<f32>(pos, 1.0);
+        if (qp.w != 0.0) {
+            let q = qp.xyz / qp.w;
+            let m = 1.0 + rad / params.near_info.x;
+            in_near = (abs(q.x) < m) && (abs(q.y) < m) && (q.z < 1.0 + rad / params.near_info.y);
+        }
+    }
+
+    if (!(in_view || in_shadow || in_near)) {
+        return;
+    }
+
+    let inst = static_raw[i];
+    if (in_view) {
+        let slot = atomicAdd(&indirect_args[(set_id * 3u + 0u) * 5u + 1u], 1u);
+        out_raw[sm.out_offsets.x + slot] = inst;
+    }
+    if (in_shadow) {
+        let slot = atomicAdd(&indirect_args[(set_id * 3u + 1u) * 5u + 1u], 1u);
+        out_raw[sm.out_offsets.y + slot] = inst;
+    }
+    if (in_near) {
+        let slot = atomicAdd(&indirect_args[(set_id * 3u + 2u) * 5u + 1u], 1u);
+        out_raw[sm.out_offsets.z + slot] = inst;
+    }
+}
+"#;
+
+struct StaticGpuCull {
+    params_buf: wgpu::Buffer,
+    out_raw: wgpu::Buffer,
+    indirect_args: wgpu::Buffer,
+    bg: wgpu::BindGroup,
+    reset_pipe: wgpu::ComputePipeline,
+    cull_pipe: wgpu::ComputePipeline,
+    sets: Vec<GpuCullSetRef>,
+    total_instances: u32,
+    set_count: u32,
+    wg_x: u32,
+    wg_y: u32,
+}
+
+impl StaticGpuCull {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, sets: &[GpuSet]) -> Option<Self> {
+        Self::new_with_cones(device, queue, sets, &[])
+    }
+
+    fn new_with_cones(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        sets: &[GpuSet],
+        per_set_cones: &[[f32; 4]],
+    ) -> Option<Self> {
+        let limits = device.limits();
+        if limits.max_storage_buffers_per_shader_stage < 5 {
+            crate::load_log::note(&format!(
+                "[gpu_cull] disabled: needs 5 storage buffers per stage, device has {}",
+                limits.max_storage_buffers_per_shader_stage
+            ));
+            return None;
+        }
+        let max_bind = u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size);
+        let max_wg = limits.max_compute_workgroups_per_dimension.max(1);
+
+        let mut meta_vec: Vec<GpuSetMeta> = Vec::new();
+        let mut keys_vec: Vec<GpuCullKey> = Vec::new();
+        let mut raw_vec: Vec<InstanceRaw> = Vec::new();
+        let mut refs: Vec<GpuCullSetRef> = Vec::new();
+        let mut out_cursor = 0u32;
+
+        for (set_idx, s) in sets.iter().enumerate() {
+            if s.static_raw.is_empty() || s.mesh.count == 0 {
+                continue;
+            }
+            let n = s.static_raw.len() as u32;
+            let meta_idx = meta_vec.len() as u32;
+            let inst_start = keys_vec.len() as u32;
+            let vis_out_base = out_cursor;
+            out_cursor = out_cursor.checked_add(n)?;
+            let shadow_out_base = if s.casts_shadow {
+                let b = out_cursor;
+                out_cursor = out_cursor.checked_add(n)?;
+                b
+            } else {
+                0
+            };
+            let near_out_base = if s.casts_shadow {
+                let b = out_cursor;
+                out_cursor = out_cursor.checked_add(n)?;
+                b
+            } else {
+                0
+            };
+            let mut flags = 0u32;
+            if s.casts_shadow {
+                flags |= GPU_CULL_FLAG_SHADOW;
+            }
+            let max_tier = match &s.foliage {
+                Some((_, tier)) => {
+                    flags |= GPU_CULL_FLAG_FOLIAGE;
+                    *tier as f32
+                }
+                None => -1.0,
+            };
+            if s.step[1].is_finite() {
+                flags |= GPU_CULL_FLAG_HAS_UPPER;
+            }
+            if s.max_dist.is_finite() {
+                flags |= GPU_CULL_FLAG_HAS_MAX_DIST;
+            }
+            let cone = per_set_cones.get(set_idx).copied().unwrap_or([0.0, 1.0, 0.0, -1.0]);
+            meta_vec.push(GpuSetMeta {
+                step_dist_tier: [
+                    s.step[0] * s.step[0],
+                    if s.step[1].is_finite() { s.step[1] * s.step[1] } else { 0.0 },
+                    if s.max_dist.is_finite() { s.max_dist } else { 0.0 },
+                    max_tier,
+                ],
+                counts_flags: [s.mesh.count, inst_start, n, flags],
+                out_offsets: [vis_out_base, shadow_out_base, near_out_base, 0],
+            });
+            for (&ck, &raw) in s.cull.iter().zip(&s.static_raw) {
+                keys_vec.push(GpuCullKey {
+                    pos_rad: [ck.pos.x, ck.pos.y, ck.pos.z, ck.rad],
+                    cone,
+                    meta: [ck.jitter_sq.to_bits(), meta_idx, 0, 0],
+                });
+                raw_vec.push(raw);
+            }
+            refs.push(GpuCullSetRef {
+                set_idx,
+                meta_idx,
+                vis_out_base,
+                shadow_out_base,
+                near_out_base,
+                casts_shadow: s.casts_shadow,
+            });
+        }
+
+        if keys_vec.is_empty() || meta_vec.is_empty() {
+            return None;
+        }
+        let raw_bytes = (raw_vec.len() as u64) * (std::mem::size_of::<InstanceRaw>() as u64);
+        let out_bytes = (out_cursor as u64) * (std::mem::size_of::<InstanceRaw>() as u64);
+        let keys_bytes = (keys_vec.len() as u64) * (std::mem::size_of::<GpuCullKey>() as u64);
+        let meta_bytes = (meta_vec.len() as u64) * (std::mem::size_of::<GpuSetMeta>() as u64);
+        let args_bytes = (meta_vec.len() as u64) * 3 * GPU_CULL_ARG_STRIDE;
+        if raw_bytes.max(out_bytes).max(keys_bytes).max(meta_bytes).max(args_bytes) > max_bind {
+            crate::load_log::note(&format!(
+                "[gpu_cull] disabled: buffer size {} exceeds max_storage_buffer_binding_size {}",
+                raw_bytes.max(out_bytes).max(keys_bytes),
+                max_bind
+            ));
+            return None;
+        }
+
+        let total_instances = keys_vec.len() as u32;
+        let total_wg = total_instances.div_ceil(GPU_CULL_WG);
+        let wg_x = total_wg.min(max_wg);
+        let wg_y = total_wg.div_ceil(wg_x);
+        if wg_y > max_wg {
+            return None;
+        }
+
+        let params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu cull params"),
+            size: std::mem::size_of::<GpuCullParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let meta_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("gpu cull set meta"),
+            contents: bytemuck::cast_slice(&meta_vec),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let keys_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("gpu cull keys"),
+            contents: bytemuck::cast_slice(&keys_vec),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let raw_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("gpu cull static raw"),
+            contents: bytemuck::cast_slice(&raw_vec),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let out_raw = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu cull out raw"),
+            size: out_bytes.max(128),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let indirect_args = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu cull indirect args"),
+            size: args_bytes.max(GPU_CULL_ARG_STRIDE),
+            usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let _ = queue;
+
+        let bgl_entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gpu cull bgl"),
+            entries: &[
+                bgl_entry(0, wgpu::BufferBindingType::Uniform),
+                bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_entry(3, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_entry(4, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_entry(5, wgpu::BufferBindingType::Storage { read_only: false }),
+            ],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gpu cull"),
+            source: wgpu::ShaderSource::Wgsl(GPU_CULL_WGSL.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("gpu cull pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let reset_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("gpu cull reset"),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("cs_reset_args"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let cull_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("gpu cull main"),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("cs_cull"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gpu cull bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: params_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: meta_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: keys_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: raw_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: out_raw.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: indirect_args.as_entire_binding() },
+            ],
+        });
+
+        Some(Self {
+            params_buf,
+            out_raw,
+            indirect_args,
+            bg,
+            reset_pipe,
+            cull_pipe,
+            sets: refs,
+            total_instances,
+            set_count: meta_vec.len() as u32,
+            wg_x,
+            wg_y,
+        })
+    }
+
+    fn encode_dispatch(&self, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, params: &GpuCullParams) {
+        queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(params));
+        let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("static gpu cull"),
+            timestamp_writes: None,
+        });
+        cp.set_bind_group(0, &self.bg, &[]);
+        cp.set_pipeline(&self.reset_pipe);
+        cp.dispatch_workgroups(self.set_count.div_ceil(GPU_CULL_WG), 1, 1);
+        cp.set_pipeline(&self.cull_pipe);
+        cp.dispatch_workgroups(self.wg_x, self.wg_y, 1);
+    }
+
+    fn draw_sets(
+        &self,
+        rp: &mut wgpu::RenderPass,
+        sets: &[GpuSet],
+        pass_slot: u32,
+        mut filter: impl FnMut(&GpuMesh) -> bool,
+        require_shadow: bool,
+    ) {
+        let stride = std::mem::size_of::<InstanceRaw>() as u64;
+        for r in &self.sets {
+            if require_shadow && !r.casts_shadow {
+                continue;
+            }
+            let m = &sets[r.set_idx].mesh;
+            if m.count == 0 || !filter(m) {
+                continue;
+            }
+            let out_base = match pass_slot {
+                0 => r.vis_out_base,
+                1 => r.shadow_out_base,
+                _ => r.near_out_base,
+            };
+            let arg_offset = u64::from(r.meta_idx * 3 + pass_slot) * GPU_CULL_ARG_STRIDE;
+            rp.set_vertex_buffer(0, m.vb.slice(..));
+            rp.set_vertex_buffer(1, self.out_raw.slice(u64::from(out_base) * stride..));
+            rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+            rp.draw_indexed_indirect(&self.indirect_args, arg_offset);
+        }
+    }
 }
 
 /// Static geometry split into the engine's meshlets (`foreplay_render::meshlet`,
@@ -4754,5 +5389,588 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         }
         assert_eq!(allocs, 1, "pooled PlayCopy must allocate exactly 1 MAP_READ buffer across 6 frames");
         println!("[GPU PARITY] 6/6 frames bit-identical ({} bytes, 0 diffs), MAP_READ allocs={allocs}", ref_pixels.len());
+    }
+
+    fn readback_gpu_bytes(device: &wgpu::Device, queue: &wgpu::Queue, buf: &wgpu::Buffer, len: usize) -> Vec<u8> {
+        let aligned = ((len + 3) & !3).max(4);
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("test readback"),
+            size: aligned as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(buf, 0, &staging, 0, aligned as u64);
+        let idx = queue.submit([enc.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        staging.slice(..).map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(idx), timeout: None });
+        rx.recv().expect("recv").expect("map");
+        let data = staging.slice(..).get_mapped_range().expect("range");
+        let out = data[..len].to_vec();
+        drop(data);
+        staging.unmap();
+        out
+    }
+
+    #[test]
+    fn deform_dirty_z_partial_upload_bit_exact_and_fast() {
+        let (device, queue) = headless_test_device();
+        let bytes_full = DEFORM_RES * DEFORM_RES * std::mem::size_of::<[f32; 4]>();
+        let buf_partial = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("deform partial"),
+            size: bytes_full as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let buf_full = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("deform full"),
+            size: bytes_full as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let mut field = foreplay_render::mst_ground_system::GroundDeformField::new(
+            &device,
+            &queue,
+            [-DEFORM_SIZE * 0.5, -DEFORM_SIZE * 0.5],
+            [DEFORM_SIZE, DEFORM_SIZE],
+        );
+        // Seed both buffers identically.
+        queue.write_buffer(&buf_partial, 0, bytemuck::cast_slice(field.cells()));
+        queue.write_buffer(&buf_full, 0, bytemuck::cast_slice(field.cells()));
+
+        // 1) Idle frame: 0 bytes written, bit-exact.
+        let idle_bytes = upload_deform_dirty(&mut field, &buf_partial, &queue);
+        assert_eq!(idle_bytes, 0);
+        assert_eq!(readback_gpu_bytes(&device, &queue, &buf_partial, bytes_full), readback_gpu_bytes(&device, &queue, &buf_full, bytes_full));
+
+        // 2) Single-row-band footprint stamp.
+        let _ = field.stamp_footprint(0.0, 0.0, 0.30, 0.12, [1.5, 0.0], true);
+        let single_bytes = upload_deform_dirty(&mut field, &buf_partial, &queue);
+        assert!(single_bytes > 0 && single_bytes < bytes_full / 4, "single stamp should upload a small Z band: {single_bytes} B");
+        queue.write_buffer(&buf_full, 0, bytemuck::cast_slice(field.cells()));
+        assert_eq!(
+            readback_gpu_bytes(&device, &queue, &buf_partial, bytes_full),
+            readback_gpu_bytes(&device, &queue, &buf_full, bytes_full),
+            "single-row dirty-Z upload must be bit-exact vs full grid"
+        );
+
+        // 3) Multi-row footprints across distant Z bands + recovery step.
+        let _ = field.stamp_footprint(-6.0, -7.5, 0.45, 0.14, [0.5, 1.0], false);
+        let _ = field.stamp_footprint(5.5, 6.0, 0.45, 0.14, [-0.5, -1.0], true);
+        field.step_recovery(1.0 / 60.0, 0.0, 0.0);
+        let multi_bytes = upload_deform_dirty(&mut field, &buf_partial, &queue);
+        assert!(multi_bytes > single_bytes && multi_bytes <= bytes_full);
+        queue.write_buffer(&buf_full, 0, bytemuck::cast_slice(field.cells()));
+        assert_eq!(
+            readback_gpu_bytes(&device, &queue, &buf_partial, bytes_full),
+            readback_gpu_bytes(&device, &queue, &buf_full, bytes_full),
+            "multi-row dirty-Z upload must be bit-exact vs full grid"
+        );
+
+        // 4) Recenter frame: full band dirty, bit-exact.
+        assert!(field.recenter_if_needed([6.0, 0.0], DEFORM_SNAP));
+        let recenter_bytes = upload_deform_dirty(&mut field, &buf_partial, &queue);
+        assert_eq!(recenter_bytes, bytes_full);
+        queue.write_buffer(&buf_full, 0, bytemuck::cast_slice(field.cells()));
+        assert_eq!(
+            readback_gpu_bytes(&device, &queue, &buf_partial, bytes_full),
+            readback_gpu_bytes(&device, &queue, &buf_full, bytes_full),
+            "recenter upload must be bit-exact vs full grid"
+        );
+
+        // Compare against legacy 65,536-iteration sample_cpu loop (speedup + max half-texel delta).
+        let _ = field.stamp_footprint(6.0, 0.0, 0.35, 0.10, [1.0, 0.0], true);
+        let (o, sz) = (field.origin_xz(), field.size_xz());
+        let mut legacy = Vec::with_capacity(DEFORM_RES * DEFORM_RES);
+        let t_leg = std::time::Instant::now();
+        for _ in 0..20 {
+            legacy.clear();
+            for j in 0..DEFORM_RES {
+                let z = o[1] + (j as f32 + 0.5) / DEFORM_RES as f32 * sz[1];
+                for i in 0..DEFORM_RES {
+                    let x = o[0] + (i as f32 + 0.5) / DEFORM_RES as f32 * sz[0];
+                    legacy.push(field.sample_cpu(x, z));
+                }
+            }
+            std::hint::black_box(legacy[0]);
+        }
+        let legacy_us = t_leg.elapsed().as_secs_f64() * 1e6 / 20.0;
+
+        let t_new = std::time::Instant::now();
+        for _ in 0..200 {
+            let _ = field.stamp_footprint(6.0, 0.0, 0.30, 0.01, [0.0, 0.0], true);
+            let _ = upload_deform_dirty(&mut field, &buf_partial, &queue);
+        }
+        let new_us = t_new.elapsed().as_secs_f64() * 1e6 / 200.0;
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        let speedup = legacy_us / new_us.max(0.01);
+        let mut max_delta = 0.0_f32;
+        for (a, b) in legacy.iter().zip(field.cells().iter()) {
+            for ch in 0..4 {
+                max_delta = max_delta.max((a[ch] - b[ch]).abs());
+            }
+        }
+        println!(
+            "[G7 deform_upload] single={single_bytes} B multi={multi_bytes} B idle={idle_bytes} B write_texture=0 | legacy={legacy_us:.1} us new={new_us:.1} us speedup={speedup:.1}x | legacy_sample_cpu_half_texel_max_delta={max_delta:.4}"
+        );
+        #[cfg(not(debug_assertions))]
+        assert!(speedup >= 10.0, "deform upload speedup {speedup:.2}x < 10x");
+    }
+
+    #[test]
+    fn mover_pack_into_zero_copy_parity_and_bench() {
+        let make_person = |seed: f32| {
+            let verts = (0..12_000u32)
+                .map(|k| {
+                    let a = seed + k as f32 * 0.017;
+                    Vertex {
+                        pos: [a.cos(), a.sin(), k as f32 * 0.001],
+                        normal: [a.sin(), a.cos(), 0.25],
+                        uv: [0.1, 0.2],
+                        color: [0.5; 4],
+                        mat: 3,
+                        aux: 0.0,
+                        wind: 0.0,
+                        ao: 1.0,
+                    }
+                })
+                .collect();
+            let indices = (0..12_000u32).collect();
+            Arc::new(Mesh { vertices: verts, indices })
+        };
+        let (device, queue) = headless_test_device();
+        let meshes: Vec<Arc<Mesh>> = (0..16).map(|i| make_person(i as f32 * 0.37)).collect();
+        let looks: Vec<u64> = meshes.iter().map(|m| crate::gpu_move::look_of(m)).collect();
+        let total_verts: usize = meshes.iter().map(|m| m.vertices.len()).sum();
+        let total_bytes = total_verts * 16;
+
+        let mut mover = crate::gpu_move::Mover::new(&device);
+        // Warm looks into cache (KNOWN_FROM = 2).
+        for _ in 0..2 {
+            mover.begin();
+            for (l, m) in looks.iter().zip(&meshes) {
+                let _ = mover.add(&device, *l, m, 1.0, 0.0);
+            }
+        }
+        let legacy_bytes = mover.pack(&meshes).to_vec();
+        assert_eq!(legacy_bytes.len(), total_bytes);
+
+        // Aligned pack_into parity.
+        let mut aligned_dst = vec![0u8; total_bytes];
+        let written = mover.pack_into(&meshes, &mut aligned_dst);
+        assert_eq!(written, total_bytes);
+        assert_eq!(aligned_dst, legacy_bytes, "pack_into (aligned) must match pack() bit-for-bit");
+
+        // Unaligned pack_into parity.
+        let mut unaligned_buf = vec![0u8; total_bytes + 1];
+        let written_u = mover.pack_into(&meshes, &mut unaligned_buf[1..]);
+        assert_eq!(written_u, total_bytes);
+        assert_eq!(&unaligned_buf[1..], legacy_bytes.as_slice(), "pack_into (unaligned) must match pack() bit-for-bit");
+
+        // WriteOnly mapped staging parity (via real mapped wgpu buffer).
+        let staging_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pack_into write_only test"),
+            size: total_bytes as u64,
+            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        let mut view = staging_buf.get_mapped_range_mut(0..total_bytes as u64).expect("mapped");
+        let written_wo = mover.pack_into_write_only(&meshes, view.slice(..));
+        drop(view);
+        staging_buf.unmap();
+        assert_eq!(written_wo, total_bytes);
+        let got_wo = readback_gpu_bytes(&device, &queue, &staging_buf, total_bytes);
+        assert_eq!(got_wo, legacy_bytes, "pack_into_write_only must match pack() bit-for-bit");
+
+        // Interleaved microbenchmark (eliminates CPU-contention skew):
+        // legacy (alloc/zero-fill + pack + memcpy into staging) vs direct pack_into.
+        const RUNS: usize = 25;
+        let mut staging_dst = vec![0u8; total_bytes];
+        staging_dst.fill(1);
+        let mut legacy_moved = vec![[0u32; 4]; total_verts];
+        let mut leg_samples = Vec::with_capacity(RUNS);
+        let mut new_samples = Vec::with_capacity(RUNS);
+        // Warmup.
+        for _ in 0..4 {
+            let w = mover.pack_into(&meshes, &mut staging_dst);
+            std::hint::black_box((w, &staging_dst));
+        }
+        for _ in 0..RUNS {
+            let t_leg = std::time::Instant::now();
+            let mut moved_tmp = vec![[0u32; 4]; total_verts]; // simulates resize zero-fill
+            let _ = mover.pack_into(&meshes, bytemuck::cast_slice_mut(&mut moved_tmp));
+            staging_dst.copy_from_slice(bytemuck::cast_slice(&moved_tmp));
+            legacy_moved[0] = moved_tmp[0];
+            std::hint::black_box(&staging_dst);
+            leg_samples.push(t_leg.elapsed().as_secs_f64() * 1e6);
+
+            let t_new = std::time::Instant::now();
+            let w = mover.pack_into(&meshes, &mut staging_dst);
+            std::hint::black_box((w, &staging_dst));
+            new_samples.push(t_new.elapsed().as_secs_f64() * 1e6);
+        }
+        leg_samples.sort_by(f64::total_cmp);
+        new_samples.sort_by(f64::total_cmp);
+        let leg_us = leg_samples[RUNS / 2];
+        let new_us = new_samples[RUNS / 2];
+        let speedup = leg_us / new_us.max(0.01);
+        println!(
+            "[Cut3 pack_into] verts={total_verts} bytes={total_bytes} | legacy(alloc+pack+copy)={leg_us:.1} us | pack_into={new_us:.1} us | warm_interleaved_speedup={speedup:.2}x | avoided_alloc_copy_bytes={total_bytes} | diff_bytes=0"
+        );
+        #[cfg(not(debug_assertions))]
+        assert!(new_us < leg_us, "pack_into ({new_us:.1} us) must be strictly faster than legacy ({leg_us:.1} us)");
+    }
+
+    #[test]
+    fn gpu_cull_metal_parity_and_100k_bench() {
+        let (device, queue) = headless_test_device();
+        let mesh_quad = upload_mesh(&device, &quad(-0.5, Vec3::Y, 0.0), "cull quad");
+        let make_set = |name: &str, instances: Vec<Instance>, max_dist: f32, casts_shadow: bool, foliage: bool| -> GpuSet {
+            let radius = 0.8_f32;
+            let f_data = foliage.then(|| {
+                let fi = instances
+                    .iter()
+                    .enumerate()
+                    .map(|(k, i)| foreplay_render::gpu_foliage_cull::GpuFoliageInstance::new(i.pos.to_array(), 1.0, radius * i.scale.max_element(), i.yaw, k as u32))
+                    .collect();
+                (fi, 2usize)
+            });
+            GpuSet {
+                name: name.into(),
+                mesh: upload_mesh(&device, &quad(-0.5, Vec3::Y, 0.0), name),
+                instances,
+                cull: Vec::new(),
+                static_raw: Vec::new(),
+                hoods: Vec::new(),
+                radius,
+                max_dist,
+                casts_shadow,
+                step: [0.0, f32::MAX],
+                foliage: f_data,
+                float: None,
+                swim: Vec::new(),
+            }
+            .gather()
+        };
+
+        // Build 100,000 instances across edge cases: empty set (0), >65535 (2D dispatch), foliage, NaN/zero bounds.
+        let mut s_70k = test_instances(70_000);
+        for inst in &mut s_70k {
+            inst.pos.z -= 45.0; // bias in front of camera
+            inst.scale = Vec3::splat(1.2);
+        }
+        let mut s_fol = test_instances(10_000);
+        for inst in &mut s_fol {
+            inst.pos.z -= 60.0;
+            inst.scale = Vec3::splat(1.0);
+        }
+        let mut s_bad = test_instances(20_000);
+        for (k, inst) in s_bad.iter_mut().enumerate() {
+            if k % 3 == 0 {
+                inst.pos.x = f32::NAN;
+            } else if k % 3 == 1 {
+                inst.scale = Vec3::ZERO;
+            } else {
+                inst.pos.z -= 30.0;
+            }
+        }
+        let sets = vec![
+            make_set("empty", Vec::new(), 260.0, true, false),
+            make_set("big_70k", s_70k, 260.0, true, false),
+            make_set("foliage_10k", s_fol, 500.0, false, true),
+            make_set("nan_zero_20k", s_bad, 260.0, true, false),
+        ];
+        let _ = mesh_quad;
+        let gc = StaticGpuCull::new(&device, &queue, &sets).expect("StaticGpuCull must initialize on Metal");
+        assert!(gc.wg_y >= 1 && gc.total_instances == 100_000);
+
+        let eye = Vec3::new(0.0, 20.0, 35.0);
+        let target = Vec3::new(0.0, 0.0, -40.0);
+        let aspect = 1.0_f32;
+        let fov_deg = 60.0_f32;
+        let viewm = Mat4::look_at_rh(eye, target, Vec3::Y);
+        let proj = Mat4::perspective_infinite_reverse_rh(fov_deg.to_radians(), aspect, NEAR);
+        let vp = proj * viewm;
+        let frustum_vp = Mat4::perspective_rh(fov_deg.to_radians(), aspect, NEAR, 60_000.0) * viewm;
+        let frustum = foreplay_render::pipeline::Frustum::from_view_projection(&frustum_vp);
+        let fwd = (target - eye).normalize();
+        let zoom = (fov_deg.to_radians() * 0.5).tan() / 30.0_f32.to_radians().tan();
+        let cos_half = ((fov_deg.to_radians() * 0.5).tan() * (1.0 + aspect * aspect).sqrt()).atan().cos();
+        let sin_half = (1.0 - cos_half * cos_half).max(0.0).sqrt();
+        let shadow_c = Vec3::new(0.0, 0.0, -40.0);
+        let r = 80.0_f32;
+        let near_r = 35.0_f32;
+        let near_back = 450.0_f32;
+        let shadow_near = Mat4::orthographic_rh(-near_r, near_r, -near_r, near_r, 0.0, near_back + near_r * 3.0)
+            * Mat4::look_at_rh(shadow_c + Vec3::new(0.5, 1.0, 0.3).normalize() * near_back, shadow_c, Vec3::Y);
+        let foliage_u = foreplay_render::gpu_foliage_cull::GpuCullUniforms::from_frustum(&frustum, eye, 0, Vec3::ZERO, 0.0);
+
+        let params = GpuCullParams {
+            eye_inv_zoom_sq: [eye.x, eye.y, eye.z, 1.0 / (zoom * zoom)],
+            fwd_pad: [fwd.x, fwd.y, fwd.z, 0.0],
+            cone: [cos_half, sin_half, 0.0, 0.0],
+            shadow_c_r: [shadow_c.x, shadow_c.z, r, r * 2.5],
+            near_info: [near_r, near_back, 1.0, 1.0],
+            counts: [gc.total_instances, gc.set_count, gc.wg_x, 0],
+            shadow_near: shadow_near.to_cols_array_2d(),
+            frustum_planes: foliage_u.frustum_planes,
+            foliage_lod: [foliage_u.lod_distances[0], foliage_u.lod_distances[1], foliage_u.lod_distances[2], foliage_u.camera_pos_max_dist[3]],
+        };
+
+        // Measure CPU baseline cull+pack vs GPU cull dispatch encode.
+        let mut cpu_vis: Vec<Vec<InstanceRaw>> = Vec::with_capacity(sets.len());
+        let cpu_t0 = std::time::Instant::now();
+        let mut cpu_counts = Vec::new();
+        for s in &sets {
+            let mut vis = Vec::new();
+            let mut sh = 0u32;
+            let mut nr = 0u32;
+            if s.static_raw.is_empty() {
+                cpu_vis.push(vis);
+                continue;
+            }
+            let inv_zoom_sq = 1.0 / (zoom * zoom);
+            let step0_sq = (s.step[0] * s.step[0]) * inv_zoom_sq;
+            let step1_sq = if s.step[1].is_finite() { (s.step[1] * s.step[1]) * inv_zoom_sq } else { f32::INFINITY };
+            let shade_step0_sq = step0_sq * (1.0 / 9.0);
+            let shade_step1_sq = if step1_sq.is_finite() { step1_sq * (1.0 / 9.0) } else { f32::INFINITY };
+            let shadow_max = s.max_dist.min(r * 2.5);
+            for (i, (&ck, &raw)) in s.cull.iter().zip(&s.static_raw).enumerate() {
+                if !(ck.rad > 0.0) || !(ck.jitter_sq >= 0.0) || !ck.pos.is_finite() {
+                    continue;
+                }
+                let d = ck.pos - eye;
+                let dist_sq = d.length_squared();
+                let far_sq = dist_sq * ck.jitter_sq;
+                let seen_step = (far_sq >= step0_sq) & (far_sq < step1_sq);
+                let shade_step = (far_sq >= shade_step0_sq) & (far_sq < shade_step1_sq);
+                if !(seen_step | shade_step) {
+                    continue;
+                }
+                let max_d = s.max_dist + ck.rad;
+                let max_d_sq = max_d * max_d;
+                let in_view = seen_step && match &s.foliage {
+                    Some((fi, max_tier)) => foreplay_render::gpu_foliage_cull::classify_foliage_instance_cpu(&fi[i], &foliage_u).is_some_and(|tier| tier <= *max_tier),
+                    None => dist_sq < max_d_sq && sphere_in_cone_sq(d.dot(fwd), dist_sq, ck.rad, cos_half, sin_half),
+                };
+                let in_shadow = shade_step && s.casts_shadow && dist_sq < shadow_max * shadow_max && {
+                    let dx = ck.pos.x - shadow_c.x;
+                    let dz = ck.pos.z - shadow_c.z;
+                    let rr = r + ck.rad;
+                    dx * dx + dz * dz < rr * rr
+                };
+                let in_near = shade_step && s.casts_shadow && dist_sq < max_d_sq && {
+                    let q = shadow_near.project_point3(ck.pos);
+                    let m = 1.0 + ck.rad / near_r;
+                    q.x.abs() < m && q.y.abs() < m && q.z < 1.0 + ck.rad / near_back
+                };
+                if in_view { vis.push(raw); }
+                if in_shadow { sh += 1; }
+                if in_near { nr += 1; }
+            }
+            cpu_counts.push((vis.len() as u32, sh, nr));
+            cpu_vis.push(vis);
+        }
+        let cpu_ms = cpu_t0.elapsed().as_secs_f64() * 1000.0;
+
+        // GPU dispatch encode timing.
+        let mut enc = device.create_command_encoder(&Default::default());
+        let gpu_enc_t0 = std::time::Instant::now();
+        gc.encode_dispatch(&queue, &mut enc, &params);
+        let gpu_cpu_ms = gpu_enc_t0.elapsed().as_secs_f64() * 1000.0;
+        let idx = queue.submit([enc.finish()]);
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(idx), timeout: None });
+
+        let raw_args = readback_gpu_bytes(&device, &queue, &gc.indirect_args, gc.set_count as usize * 3 * 20);
+        let arg_words: &[u32] = bytemuck::cast_slice(&raw_args);
+        for (m, &(cv, cs, cn)) in cpu_counts.iter().enumerate() {
+            let gv = arg_words[(m * 3 + 0) * 5 + 1];
+            let gs = arg_words[(m * 3 + 1) * 5 + 1];
+            let gn = arg_words[(m * 3 + 2) * 5 + 1];
+            assert!((gv as i64 - cv as i64).abs() <= 2, "set {m} vis count gpu={gv} cpu={cv}");
+            assert!((gs as i64 - cs as i64).abs() <= 2, "set {m} shadow count gpu={gs} cpu={cs}");
+            assert!((gn as i64 - cn as i64).abs() <= 2, "set {m} near count gpu={gn} cpu={cn}");
+        }
+
+        // Verify exact 0-pixel Metal render parity between FP_GPU_CULL=1 (draw_indexed_indirect) and FP_GPU_CULL=0 (CPU draw_indexed).
+        const W: u32 = 256;
+        const H: u32 = 256;
+        let bpr = (W * 4).div_ceil(256) * 256;
+        let rwgsl = r#"
+@group(0) @binding(0) var<uniform> vp: mat4x4<f32>;
+struct VOut { @builtin(position) pos: vec4<f32>, @location(0) col: vec3<f32> };
+@vertex
+fn vs(
+    @location(0) p: vec3<f32>,
+    @location(8) m0: vec4<f32>, @location(9) m1: vec4<f32>, @location(10) m2: vec4<f32>, @location(11) m3: vec4<f32>,
+    @location(15) tint: vec4<f32>,
+) -> VOut {
+    let m = mat4x4<f32>(m0, m1, m2, m3);
+    let w = m * vec4<f32>(p, 1.0);
+    return VOut(vp * w, tint.xyz);
+}
+@fragment
+fn fs(i: VOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(i.col, 1.0);
+}
+"#;
+        let rmod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("cull parity"), source: wgpu::ShaderSource::Wgsl(rwgsl.into()) });
+        let rpipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("cull parity pipe"),
+            layout: None,
+            vertex: wgpu::VertexState { module: &rmod, entry_point: Some("vs"), buffers: &[Some(vlayout()), Some(ilayout())], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState { module: &rmod, entry_point: Some("fs"), targets: &[Some(wgpu::ColorTargetState { format: OUT, blend: None, write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Greater), stencil: Default::default(), bias: Default::default() }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let vp_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("vp"), contents: bytemuck::bytes_of(&vp.to_cols_array_2d()), usage: wgpu::BufferUsages::UNIFORM });
+        let rbg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("vp bg"), layout: &rpipe.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 0, resource: vp_buf.as_entire_binding() }] });
+        let ctex = device.create_texture(&wgpu::TextureDescriptor { label: Some("cull color"), size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: OUT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] });
+        let dtex = device.create_texture(&wgpu::TextureDescriptor { label: Some("cull depth"), size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: DEPTH, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] });
+        let cview = ctex.create_view(&Default::default());
+        let dview = dtex.create_view(&Default::default());
+        let rbuf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("cull read"), size: u64::from(bpr * H), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+
+        let render_and_read = |gpu_mode: bool| -> Vec<u8> {
+            let mut enc = device.create_command_encoder(&Default::default());
+            if gpu_mode {
+                gc.encode_dispatch(&queue, &mut enc, &params);
+            }
+            let cpu_bufs: Vec<Option<wgpu::Buffer>> = if gpu_mode {
+                Vec::new()
+            } else {
+                cpu_vis
+                    .iter()
+                    .map(|v| (!v.is_empty()).then(|| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("cpu vis"), contents: bytemuck::cast_slice(v), usage: wgpu::BufferUsages::VERTEX })))
+                    .collect()
+            };
+            {
+                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("cull render"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &cview, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.05, g: 0.07, b: 0.11, a: 1.0 }), store: wgpu::StoreOp::Store } })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &dview, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }), stencil_ops: None }),
+                    ..Default::default()
+                });
+                rp.set_pipeline(&rpipe);
+                rp.set_bind_group(0, &rbg, &[]);
+                if gpu_mode {
+                    gc.draw_sets(&mut rp, &sets, 0, |_| true, false);
+                } else {
+                    for (k, b) in cpu_bufs.iter().enumerate() {
+                        if let Some(buf) = b {
+                            draw(&mut rp, &sets[k].mesh, buf, cpu_vis[k].len() as u32);
+                        }
+                    }
+                }
+            }
+            let copy = PlayCopy { tex: ctex.clone(), buf: rbuf.clone(), w: W, h: H, bpr };
+            copy.encode(&mut enc);
+            let sub = queue.submit([enc.finish()]);
+            let (tx, rx) = std::sync::mpsc::channel();
+            rbuf.slice(..).map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(sub), timeout: None });
+            rx.recv().expect("recv").expect("map");
+            let data = rbuf.slice(..).get_mapped_range().expect("range");
+            let mut px = Vec::with_capacity((W * H * 4) as usize);
+            for y in 0..H {
+                px.extend_from_slice(&data[(y * bpr) as usize..(y * bpr + W * 4) as usize]);
+            }
+            drop(data);
+            rbuf.unmap();
+            px
+        };
+
+        let gpu_px = render_and_read(true);
+        let cpu_px = render_and_read(false);
+        let diff_px = gpu_px.chunks_exact(4).zip(cpu_px.chunks_exact(4)).filter(|(a, b)| a != b).count();
+        assert_eq!(diff_px, 0, "FP_GPU_CULL=1 vs FP_GPU_CULL=0 pixel diffs = {diff_px}");
+
+        // Atomic reset check: aim camera completely away -> 0 instances must survive.
+        let away = GpuCullParams { eye_inv_zoom_sq: [0.0, 2000.0, 5000.0, 1.0], fwd_pad: [0.0, 1.0, 0.0, 0.0], near_info: [near_r, near_back, 0.0, 0.0], ..params };
+        let mut enc2 = device.create_command_encoder(&Default::default());
+        gc.encode_dispatch(&queue, &mut enc2, &away);
+        let idx2 = queue.submit([enc2.finish()]);
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(idx2), timeout: None });
+        let raw_args2 = readback_gpu_bytes(&device, &queue, &gc.indirect_args, gc.set_count as usize * 3 * 20);
+        let arg_words2: &[u32] = bytemuck::cast_slice(&raw_args2);
+        for s in 0..gc.set_count as usize {
+            assert_eq!(arg_words2[(s * 3) * 5 + 1], 0, "stale vis draw leaked on set {s}");
+            assert_eq!(arg_words2[(s * 3 + 1) * 5 + 1], 0, "stale shadow draw leaked on set {s}");
+            assert_eq!(arg_words2[(s * 3 + 2) * 5 + 1], 0, "stale near draw leaked on set {s}");
+        }
+
+        // Explicit non-finite guard test on live Metal (immune to MTLMathModeFast):
+        // rad=+Inf, jitter_sq=+Inf, pos.x=+Inf, pos.x=-Inf, pos.x=NaN must all be rejected.
+        let mut nf_set = make_set(
+            "non_finite",
+            vec![Instance::new(Vec3::new(0.0, 0.0, -20.0), 0.0, 1.0); 5],
+            200.0,
+            true,
+            false,
+        );
+        nf_set.cull[0].rad = f32::INFINITY;
+        nf_set.cull[1].jitter_sq = f32::INFINITY;
+        nf_set.cull[2].pos.x = f32::INFINITY;
+        nf_set.cull[3].pos.x = f32::NEG_INFINITY;
+        nf_set.cull[4].pos.x = f32::NAN;
+        let gc_nf = StaticGpuCull::new(&device, &queue, &[nf_set]).expect("non_finite set");
+        let nf_params = GpuCullParams {
+            eye_inv_zoom_sq: [0.0, 0.0, 0.0, 1.0],
+            fwd_pad: [0.0, 0.0, -1.0, 0.0],
+            shadow_c_r: [0.0, -20.0, 80.0, 200.0],
+            near_info: [near_r, near_back, 1.0, 1.0],
+            counts: [5, 1, 1, 0],
+            ..params
+        };
+        let mut ec_nf = device.create_command_encoder(&Default::default());
+        gc_nf.encode_dispatch(&queue, &mut ec_nf, &nf_params);
+        let ix_nf = queue.submit([ec_nf.finish()]);
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(ix_nf), timeout: None });
+        let ra_nf = readback_gpu_bytes(&device, &queue, &gc_nf.indirect_args, 60);
+        let w_nf: &[u32] = bytemuck::cast_slice(&ra_nf);
+        assert_eq!(w_nf[1], 0, "non-finite instance leaked into vis pass: {w_nf:?}");
+        assert_eq!(w_nf[6], 0, "non-finite instance leaked into shadow pass: {w_nf:?}");
+        assert_eq!(w_nf[11], 0, "non-finite instance leaked into near pass: {w_nf:?}");
+
+        // Normal-cone backface cull check.
+        let cone_set = vec![make_set("cone", vec![Instance::new(Vec3::new(0.0, 0.0, -20.0), 0.0, 1.0)], 200.0, false, false)];
+        let gc_back = StaticGpuCull::new_with_cones(&device, &queue, &cone_set, &[[0.0, 0.0, -1.0, 0.8]]).expect("cone back");
+        let gc_front = StaticGpuCull::new_with_cones(&device, &queue, &cone_set, &[[0.0, 0.0, 1.0, 0.8]]).expect("cone front");
+        let c_params = GpuCullParams { eye_inv_zoom_sq: [0.0, 0.0, 0.0, 1.0], fwd_pad: [0.0, 0.0, -1.0, 0.0], near_info: [near_r, near_back, 0.0, 0.0], counts: [1, 1, 1, 0], ..params };
+        for (gc_c, expect) in [(&gc_back, 0u32), (&gc_front, 1u32)] {
+            let mut ec = device.create_command_encoder(&Default::default());
+            gc_c.encode_dispatch(&queue, &mut ec, &c_params);
+            let ix = queue.submit([ec.finish()]);
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(ix), timeout: None });
+            let ra = readback_gpu_bytes(&device, &queue, &gc_c.indirect_args, 60);
+            let w: &[u32] = bytemuck::cast_slice(&ra);
+            assert_eq!(w[1], expect, "normal-cone cull mismatch");
+        }
+
+        // Save side-by-side headless Metal parity image for visual review artifact.
+        let mut combined = image::RgbaImage::new(W * 2, H);
+        let g_img = image::RgbaImage::from_raw(W, H, gpu_px).expect("gpu img");
+        let c_img = image::RgbaImage::from_raw(W, H, cpu_px).expect("cpu img");
+        for y in 0..H {
+            for x in 0..W {
+                combined.put_pixel(x, y, *c_img.get_pixel(x, y));
+                combined.put_pixel(x + W, y, *g_img.get_pixel(x, y));
+            }
+        }
+        let _ = combined.save("/tmp/w4_s2_metal_parity.png");
+
+        println!(
+            "[G9 gpu_cull] N=100000 (wg={}x{}) | cpu_cull={cpu_ms:.3} ms | gpu_dispatch_cpu={gpu_cpu_ms:.3} ms | speedup={:.1}x | pixel_diffs={diff_px} | counts={cpu_counts:?}",
+            gc.wg_x,
+            gc.wg_y,
+            cpu_ms / gpu_cpu_ms.max(0.001)
+        );
+        #[cfg(not(debug_assertions))]
+        assert!(gpu_cpu_ms < 0.25, "GPU cull CPU dispatch {gpu_cpu_ms:.3} ms >= 0.25 ms");
     }
 }

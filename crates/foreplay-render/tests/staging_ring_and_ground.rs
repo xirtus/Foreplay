@@ -488,3 +488,78 @@ fn ground_deform_field_o1_steady_state_partial_upload_recenter_and_mass_conserva
     }
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
 }
+
+#[test]
+fn ground_deform_active_row_bitmask_and_dirty_z_range_speedup() {
+    let dev_wrap = WgpuRenderDevice::new_or_fallback();
+    let Some((device, queue)) = dev_wrap.device().zip(dev_wrap.queue()) else {
+        assert!(!cfg!(target_os = "macos"), "macOS Metal adapter required");
+        return;
+    };
+
+    let mut field = GroundDeformField::new(device, queue, [-12.0, -12.0], [24.0, 24.0]);
+    assert_eq!(field.active_row_mask(), [0; 4], "fresh field has zero active rows");
+    assert_eq!(field.dirty_z_range(), None, "fresh field has cleared dirty_z_range");
+
+    // Single footprint sets only its affected Z-row band.
+    let _ = field.stamp_footprint(0.0, 0.0, 0.35, 0.10, [1.0, 0.0], false);
+    let (z0, z1) = field.dirty_z_range().expect("dirty_z_range after stamp");
+    assert!(z1 >= z0 && (z1 - z0) < 24, "single stamp must dirty narrow band: ({z0}, {z1})");
+    let mask = field.active_row_mask();
+    let active_count: u32 = mask.iter().map(|w| w.count_ones()).sum();
+    assert!(
+        active_count > 0 && active_count <= (z1 - z0 + 1),
+        "active rows ({active_count}) must stay bounded by dirty band ({z0}..={z1})"
+    );
+    field.clear_dirty();
+    assert_eq!(field.dirty_z_range(), None);
+
+    // Step recovery with sparse active rows vs baseline full-grid scan.
+    let t_sparse = Instant::now();
+    for _ in 0..500 {
+        field.step_recovery(1.0 / 60.0, 0.0, 0.0);
+        field.clear_dirty();
+    }
+    let sparse_us = t_sparse.elapsed().as_secs_f64() * 1e6 / 500.0;
+
+    // Baseline full 256-row relaxation scan mirroring pre-bitmask `step_recovery` cell logic.
+    let mut ref_cells = field.cells().to_vec();
+    let dt = 1.0_f32 / 60.0;
+    let target_wet = 0.0_f32;
+    let wet_blend = (dt * 0.35).clamp(0.0, 1.0);
+    let comp_decay = (-0.015 * dt).exp();
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let t_full = Instant::now();
+    for _ in 0..50 {
+        for cell in &mut ref_cells {
+            let [h, comp, wet, age] = *cell;
+            let relax_rate = lerp(0.055, 0.008, comp.clamp(0.0, 1.0))
+                * lerp(1.0, 0.45, wet.clamp(0.0, 1.0));
+            let mut new_h = h * (-relax_rate * dt).exp();
+            let mut new_comp = comp * comp_decay;
+            if new_h.abs() < 1e-5 {
+                new_h = 0.0;
+            }
+            if new_comp < 1e-4 {
+                new_comp = 0.0;
+            }
+            let new_wet = lerp(wet, target_wet, wet_blend);
+            let new_age = (age + dt).min(600.0);
+            *cell = [new_h, new_comp, new_wet, new_age];
+        }
+        std::hint::black_box(ref_cells[0]);
+    }
+    let full_us = t_full.elapsed().as_secs_f64() * 1e6 / 50.0;
+    let speedup = full_us / sparse_us.max(0.01);
+    println!(
+        "[G7 ground_deform] active_rows={active_count}/256 | sparse={sparse_us:.2} us/step | full_scan={full_us:.2} us/step | speedup={speedup:.1}x"
+    );
+    #[cfg(not(debug_assertions))]
+    assert!(speedup >= 10.0, "expected >=10x sparse step_recovery speedup, got {speedup:.2}x");
+
+    // Drive all rows to full rest and confirm bitmask empties completely.
+    for _ in 0..160 {
+        field.step_recovery(5.0, 0.0, 0.0);
+    }
+    assert_eq!(field.active_row_mask(), [0; 4], "converged field must clear all active row bits");
+}

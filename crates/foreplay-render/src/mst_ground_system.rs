@@ -215,6 +215,8 @@ pub struct GroundDeformField {
     berm_scratch: Vec<(usize, f32)>,
     dirty: bool,
     active_cells: bool,
+    /// One bit per Z row (`gz in 0..256`), set on mutation and cleared once the whole row rests.
+    active_rows: [u64; 4],
     last_uniform_wet: f32,
     dirty_z_range: Option<(u32, u32)>,
     last_upload_bytes: usize,
@@ -256,6 +258,7 @@ impl GroundDeformField {
             berm_scratch: Vec::new(),
             dirty: true,
             active_cells: false,
+            active_rows: [0; 4],
             last_uniform_wet: 0.0,
             dirty_z_range: Some((0, GROUND_DEFORM_GRID_DIM - 1)),
             last_upload_bytes: 0,
@@ -275,6 +278,40 @@ impl GroundDeformField {
             Some((prev_lo, prev_hi)) => (prev_lo.min(lo), prev_hi.max(hi)),
             None => (lo, hi),
         });
+    }
+
+    #[inline]
+    fn set_active_row_range(&mut self, z0: usize, z1: usize) {
+        let max_row = (GROUND_DEFORM_GRID_DIM - 1) as usize;
+        let lo = z0.min(max_row);
+        let hi = z1.min(max_row);
+        for gz in lo..=hi {
+            self.active_rows[gz >> 6] |= 1u64 << (gz & 63);
+        }
+    }
+
+    #[inline]
+    fn clear_active_row(&mut self, gz: usize) {
+        self.active_rows[gz >> 6] &= !(1u64 << (gz & 63));
+    }
+
+    #[inline]
+    fn any_active_row(&self) -> bool {
+        (self.active_rows[0] | self.active_rows[1] | self.active_rows[2] | self.active_rows[3]) != 0
+    }
+
+    /// Inclusive dirty Z-row band `(z0, z1)` since the last upload or [`Self::clear_dirty`].
+    #[inline]
+    #[must_use]
+    pub fn dirty_z_range(&self) -> Option<(u32, u32)> {
+        self.dirty_z_range
+    }
+
+    /// Per-row active bitmask (`[u64; 4]` covering rows `0..256`).
+    #[inline]
+    #[must_use]
+    pub fn active_row_mask(&self) -> [u64; 4] {
+        self.active_rows
     }
 
     /// Zero-copy view of all `256×256` CPU cells (`[height_delta_m, compaction, wetness, trail_age]`).
@@ -524,6 +561,7 @@ impl GroundDeformField {
         if total_displaced > 0.0 || touched {
             self.dirty = true;
             self.active_cells = true;
+            self.set_active_row_range(min_z, max_z);
             self.expand_dirty_z(min_z as u32, max_z as u32);
         }
         total_displaced
@@ -537,10 +575,13 @@ impl GroundDeformField {
         }
         let target_wet = weather_wetness.clamp(0.0, 1.0);
         let snow_add = snow_rate.max(0.0) * dt;
+        let global_weather = snow_add > 0.0 || (target_wet - self.last_uniform_wet).abs() > 1e-4;
         // O(1) steady-state fast path once all cells have converged and weather is stationary.
-        if !self.active_cells && snow_add == 0.0 && (target_wet - self.last_uniform_wet).abs() <= 1e-4
-        {
+        if !self.active_cells && !global_weather {
             return;
+        }
+        if global_weather {
+            self.active_rows = [!0u64; 4];
         }
 
         let wet_blend = (dt * 0.35).clamp(0.0, 1.0);
@@ -549,95 +590,104 @@ impl GroundDeformField {
 
         let dim = GROUND_DEFORM_GRID_DIM as usize;
         let mut any_changed = false;
-        let mut any_still_active = false;
         let mut min_dirty_z = u32::MAX;
         let mut max_dirty_z = 0u32;
 
-        for gz in 0..dim {
-            let row_start = gz * dim;
-            let mut row_changed = false;
-            for cell in &mut self.cells[row_start..row_start + dim] {
-                let h = cell[0];
-                let comp = cell[1];
-                let wet = cell[2];
-                let age = cell[3];
+        for word_idx in 0..4 {
+            let mut word = self.active_rows[word_idx];
+            while word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                word &= word - 1;
+                let gz = word_idx * 64 + bit;
+                let row_start = gz * dim;
+                let mut row_changed = false;
+                let mut row_still_active = false;
+                for cell in &mut self.cells[row_start..row_start + dim] {
+                    let h = cell[0];
+                    let comp = cell[1];
+                    let wet = cell[2];
+                    let age = cell[3];
 
-                if h == 0.0
-                    && comp == 0.0
-                    && snow_add == 0.0
-                    && (wet - target_wet).abs() <= 1e-4
-                    && age >= 600.0
-                {
-                    if wet != target_wet {
-                        cell[2] = target_wet;
-                        row_changed = true;
+                    if h == 0.0
+                        && comp == 0.0
+                        && snow_add == 0.0
+                        && (wet - target_wet).abs() <= 1e-4
+                        && age >= 600.0
+                    {
+                        if wet != target_wet {
+                            cell[2] = target_wet;
+                            row_changed = true;
+                        }
+                        continue;
                     }
-                    continue;
-                }
 
-                // Dry uncompacted sand/grass relaxes faster; compacted mud/snow holds tracks longer.
-                let relax_rate = lerp_f32(0.055, 0.008, comp.clamp(0.0, 1.0))
-                    * lerp_f32(1.0, 0.45, wet.clamp(0.0, 1.0));
-                let decay = (-relax_rate * dt).exp();
-                let mut new_h = h * decay;
+                    // Dry uncompacted sand/grass relaxes faster; compacted mud/snow holds tracks longer.
+                    let relax_rate = lerp_f32(0.055, 0.008, comp.clamp(0.0, 1.0))
+                        * lerp_f32(1.0, 0.45, wet.clamp(0.0, 1.0));
+                    let decay = (-relax_rate * dt).exp();
+                    let mut new_h = h * decay;
 
-                // Snowfall accumulates evenly and gently fills depressed footprints via drift.
-                let mut new_comp = comp * comp_decay;
-                if snow_add > 0.0 {
-                    let fill_bonus = if new_h < 0.0 {
-                        (-new_h * 0.6).min(snow_add)
+                    // Snowfall accumulates evenly and gently fills depressed footprints via drift.
+                    let mut new_comp = comp * comp_decay;
+                    if snow_add > 0.0 {
+                        let fill_bonus = if new_h < 0.0 {
+                            (-new_h * 0.6).min(snow_add)
+                        } else {
+                            0.0
+                        };
+                        new_h = (new_h + snow_add + fill_bonus).clamp(
+                            GROUND_DEFORM_MIN_HEIGHT_M,
+                            GROUND_DEFORM_MAX_HEIGHT_M,
+                        );
+                        new_comp = lerp_f32(new_comp, 0.08, snow_comp_blend);
+                    } else {
+                        if new_h.abs() < 1e-5 {
+                            new_h = 0.0;
+                        }
+                        if new_comp < 1e-4 {
+                            new_comp = 0.0;
+                        }
+                    }
+                    new_comp = new_comp.clamp(0.0, 1.0);
+
+                    // Rain & dampness pool into depressed footprints/ruts.
+                    let puddle_bonus = if new_h < -0.008 && target_wet > 0.15 {
+                        ((-new_h) * 6.5 * target_wet).clamp(0.0, 0.65)
                     } else {
                         0.0
                     };
-                    new_h = (new_h + snow_add + fill_bonus).clamp(
-                        GROUND_DEFORM_MIN_HEIGHT_M,
-                        GROUND_DEFORM_MAX_HEIGHT_M,
-                    );
-                    new_comp = lerp_f32(new_comp, 0.08, snow_comp_blend);
-                } else {
-                    if new_h.abs() < 1e-5 {
-                        new_h = 0.0;
+                    let desired_wet = (target_wet + puddle_bonus).clamp(0.0, 1.0);
+                    let mut new_wet = lerp_f32(wet, desired_wet, wet_blend);
+                    if puddle_bonus == 0.0 && (new_wet - target_wet).abs() < 1e-4 {
+                        new_wet = target_wet;
                     }
-                    if new_comp < 1e-4 {
-                        new_comp = 0.0;
+                    let new_age = (age + dt).min(600.0);
+
+                    if new_h != h || new_comp != comp || new_wet != wet || new_age != age {
+                        cell[0] = new_h;
+                        cell[1] = new_comp;
+                        cell[2] = new_wet;
+                        cell[3] = new_age;
+                        row_changed = true;
+                    }
+
+                    if new_h != 0.0
+                        || new_comp != 0.0
+                        || (new_wet - target_wet).abs() > 1e-4
+                        || new_age < 600.0
+                    {
+                        row_still_active = true;
                     }
                 }
-                new_comp = new_comp.clamp(0.0, 1.0);
-
-                // Rain & dampness pool into depressed footprints/ruts.
-                let puddle_bonus = if new_h < -0.008 && target_wet > 0.15 {
-                    ((-new_h) * 6.5 * target_wet).clamp(0.0, 0.65)
-                } else {
-                    0.0
-                };
-                let desired_wet = (target_wet + puddle_bonus).clamp(0.0, 1.0);
-                let mut new_wet = lerp_f32(wet, desired_wet, wet_blend);
-                if puddle_bonus == 0.0 && (new_wet - target_wet).abs() < 1e-4 {
-                    new_wet = target_wet;
+                if row_changed {
+                    any_changed = true;
+                    let z_u32 = gz as u32;
+                    min_dirty_z = min_dirty_z.min(z_u32);
+                    max_dirty_z = max_dirty_z.max(z_u32);
                 }
-                let new_age = (age + dt).min(600.0);
-
-                if new_h != h || new_comp != comp || new_wet != wet || new_age != age {
-                    cell[0] = new_h;
-                    cell[1] = new_comp;
-                    cell[2] = new_wet;
-                    cell[3] = new_age;
-                    row_changed = true;
+                if !row_still_active {
+                    self.clear_active_row(gz);
                 }
-
-                if new_h != 0.0
-                    || new_comp != 0.0
-                    || (new_wet - target_wet).abs() > 1e-4
-                    || new_age < 600.0
-                {
-                    any_still_active = true;
-                }
-            }
-            if row_changed {
-                any_changed = true;
-                let z_u32 = gz as u32;
-                min_dirty_z = min_dirty_z.min(z_u32);
-                max_dirty_z = max_dirty_z.max(z_u32);
             }
         }
 
@@ -645,6 +695,7 @@ impl GroundDeformField {
             self.dirty = true;
             self.expand_dirty_z(min_dirty_z, max_dirty_z);
         }
+        let any_still_active = self.any_active_row();
         self.active_cells = any_still_active;
         if !any_still_active && snow_add == 0.0 {
             self.last_uniform_wet = target_wet;
@@ -674,8 +725,13 @@ impl GroundDeformField {
         }
 
         const DEFAULT_CELL: [f32; 4] = [0.0, 0.0, 0.0, 600.0];
+        let old_active_rows = self.active_rows;
+        let mut new_active_rows = [0u64; 4];
         if shift_x.abs() >= dim || shift_z.abs() >= dim {
             self.cells.fill(DEFAULT_CELL);
+            if self.last_uniform_wet.abs() > 1e-4 {
+                new_active_rows = [!0u64; 4];
+            }
         } else {
             let dim_u = dim as usize;
             let mut shift_row = |nz: isize| {
@@ -683,15 +739,28 @@ impl GroundDeformField {
                 let dst_row = (nz as usize) * dim_u;
                 if oz < 0 || oz >= dim {
                     self.cells[dst_row..dst_row + dim_u].fill(DEFAULT_CELL);
+                    if self.last_uniform_wet.abs() > 1e-4 {
+                        let nz_u = nz as usize;
+                        new_active_rows[nz_u >> 6] |= 1u64 << (nz_u & 63);
+                    }
                     return;
                 }
-                let src_row = (oz as usize) * dim_u;
+                let oz_u = oz as usize;
+                if (old_active_rows[oz_u >> 6] & (1u64 << (oz_u & 63))) != 0 {
+                    let nz_u = nz as usize;
+                    new_active_rows[nz_u >> 6] |= 1u64 << (nz_u & 63);
+                }
+                let src_row = oz_u * dim_u;
                 if shift_x >= 0 {
                     for nx in 0..dim {
                         let ox = nx + shift_x;
                         self.cells[dst_row + nx as usize] = if ox < dim {
                             self.cells[src_row + ox as usize]
                         } else {
+                            if self.last_uniform_wet.abs() > 1e-4 {
+                                let nz_u = nz as usize;
+                                new_active_rows[nz_u >> 6] |= 1u64 << (nz_u & 63);
+                            }
                             DEFAULT_CELL
                         };
                     }
@@ -701,6 +770,10 @@ impl GroundDeformField {
                         self.cells[dst_row + nx as usize] = if ox >= 0 {
                             self.cells[src_row + ox as usize]
                         } else {
+                            if self.last_uniform_wet.abs() > 1e-4 {
+                                let nz_u = nz as usize;
+                                new_active_rows[nz_u >> 6] |= 1u64 << (nz_u & 63);
+                            }
                             DEFAULT_CELL
                         };
                     }
@@ -719,7 +792,8 @@ impl GroundDeformField {
         self.origin_xz[0] += (shift_x as f32) * cell_dx;
         self.origin_xz[1] += (shift_z as f32) * cell_dz;
         self.dirty = true;
-        self.active_cells = true;
+        self.active_rows = new_active_rows;
+        self.active_cells = self.any_active_row();
         self.dirty_z_range = Some((0, GROUND_DEFORM_GRID_DIM - 1));
         true
     }
