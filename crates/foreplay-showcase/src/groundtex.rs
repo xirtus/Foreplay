@@ -36,6 +36,17 @@ fn srgb_to_lin(v: f32) -> f32 {
     v.max(0.0).powf(2.2)
 }
 fn lin_to_u8(v: f32) -> u8 {
+    static LUT: std::sync::OnceLock<[[u8; 2]; 4096]> = std::sync::OnceLock::new();
+    let bins = LUT.get_or_init(|| {
+        let enc = |x: f32| (x.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+        std::array::from_fn(|b| [enc(b as f32 / 4096.0), enc((b + 1) as f32 / 4096.0)])
+    });
+    if (0.0..1.0).contains(&v) {
+        let [lo, hi] = bins[(v * 4096.0) as usize];
+        if lo == hi {
+            return lo;
+        }
+    }
     (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8
 }
 
@@ -109,22 +120,61 @@ impl Canvas {
 
     /// A tapered blade from `p` along `d` (unit) of length `len` px and base
     /// width `w` px; height rises from `h0` at the base to `h1` at the tip.
+    /// Uses the exact convex-hull AABB of the quadratic centreline and per-row
+    /// `s` / lateral band clipping to skip empty bounding-box pixels.
     #[allow(clippy::too_many_arguments)]
     fn blade(&mut self, p: [f32; 2], d: [f32; 2], curve: f32, len: f32, w: f32, h0: f32, h1: f32, base: [f32; 3], tip: [f32; 3], seed: u32) {
-        let n = self.n as i32;
-        let r = len + w + 2.0;
-        let (x0, x1) = ((p[0] - r).floor() as i32, (p[0] + r).ceil() as i32);
-        let (y0, y1) = ((p[1] - r).floor() as i32, (p[1] + r).ceil() as i32);
+        let n = self.n;
+        let mask = n - 1;
+        debug_assert!(n.is_power_of_two());
         let perp = [-d[1], d[0]];
+        let drift = curve * len;
+        let (drift_lo, drift_hi) = if drift >= 0.0 { (0.0, drift) } else { (drift, 0.0) };
+        let pad = w * 0.5 + 1.5;
+        // Quadratic centreline Bézier control points: B0 = p, B1 = p + 0.5*d*len, B2 = p + d*len + perp*drift.
+        let b1 = [p[0] + d[0] * (len * 0.5), p[1] + d[1] * (len * 0.5)];
+        let b2 = [p[0] + d[0] * len + perp[0] * drift, p[1] + d[1] * len + perp[1] * drift];
+        let min_x = p[0].min(b1[0]).min(b2[0]) - pad;
+        let max_x = p[0].max(b1[0]).max(b2[0]) + pad;
+        let min_y = p[1].min(b1[1]).min(b2[1]) - pad;
+        let max_y = p[1].max(b1[1]).max(b2[1]) + pad;
+        let (x0, x1) = (min_x.floor() as i32, max_x.ceil() as i32);
+        let (y0, y1) = (min_y.floor() as i32, max_y.ceil() as i32);
+        let lat_lo_bound = drift_lo - (w * 0.5 + 0.51);
+        let lat_hi_bound = drift_hi + (w * 0.5 + 0.51);
+        let seed_off = seed as f32 * 0.13;
+        let dc = [tip[0] - base[0], tip[1] - base[1], tip[2] - base[2]];
+        let clip_interval = |lo: &mut f32, hi: &mut f32, a: f32, b: f32, min_v: f32, max_v: f32| -> bool {
+            if a.abs() < 1e-6 {
+                return b >= min_v && b <= max_v;
+            }
+            let (t0, t1) = ((min_v - b) / a, (max_v - b) / a);
+            let (r0, r1) = if a > 0.0 { (t0, t1) } else { (t1, t0) };
+            *lo = lo.max(r0);
+            *hi = hi.min(r1);
+            *lo <= *hi
+        };
         for y in y0..=y1 {
-            for x in x0..=x1 {
-                let q = [x as f32 + 0.5 - p[0], y as f32 + 0.5 - p[1]];
-                let s = (q[0] * d[0] + q[1] * d[1]) / len;
+            let qy = y as f32 + 0.5 - p[1];
+            let (mut xf_lo, mut xf_hi) = (x0 as f32, x1 as f32);
+            // Clip against 0 <= s <= 1 and lat_lo_bound <= lat_lin <= lat_hi_bound.
+            if !clip_interval(&mut xf_lo, &mut xf_hi, d[0], d[1] * qy - p[0] * d[0] + 0.5 * d[0], -1e-4, len + 1e-4) {
+                continue;
+            }
+            if !clip_interval(&mut xf_lo, &mut xf_hi, perp[0], perp[1] * qy - p[0] * perp[0] + 0.5 * perp[0], lat_lo_bound, lat_hi_bound) {
+                continue;
+            }
+            let row_start = xf_lo.floor() as i32;
+            let row_end = xf_hi.ceil() as i32;
+            let row_base = (y as usize & mask) * n;
+            for x in row_start..=row_end {
+                let qx = x as f32 + 0.5 - p[0];
+                let s = (qx * d[0] + qy * d[1]) / len;
                 if !(0.0..=1.0).contains(&s) {
                     continue;
                 }
                 // bend: the centre line drifts sideways quadratically
-                let lat = q[0] * perp[0] + q[1] * perp[1] - curve * s * s * len;
+                let lat = qx * perp[0] + qy * perp[1] - curve * s * s * len;
                 let half = w * 0.5 * (1.0 - s.powf(1.4)).max(0.04);
                 let a = lat.abs();
                 if a > half + 0.5 {
@@ -132,7 +182,7 @@ impl Canvas {
                 }
                 let cov = (half + 0.5 - a).clamp(0.0, 1.0);
                 let h = h0 + (h1 - h0) * s;
-                let k = (y.rem_euclid(n) * n + x.rem_euclid(n)) as usize;
+                let k = row_base + (x as usize & mask);
                 if h < self.hgt[k] - 0.02 {
                     continue;
                 }
@@ -140,42 +190,59 @@ impl Canvas {
                 let across = lat / half.max(0.3);
                 let rib = 1.0 - 0.18 * (1.0 - (across.abs() * 3.0).min(1.0));
                 let side = if across > 0.0 { 1.06 } else { 0.92 };
-                let streak = 0.94 + 0.12 * ((s * 37.0 + seed as f32 * 0.13).sin() * 0.5 + 0.5);
+                let streak = 0.94 + 0.12 * ((s * 37.0 + seed_off).sin() * 0.5 + 0.5);
                 let t = s.powf(1.5);
-                let c = [base[0] + (tip[0] - base[0]) * t, base[1] + (tip[1] - base[1]) * t, base[2] + (tip[2] - base[2]) * t];
                 let kk = rib * side * streak;
-                for ch in 0..3 {
-                    self.col[k][ch] = self.col[k][ch] * (1.0 - cov) + c[ch] * kk * cov;
-                }
+                let omc = 1.0 - cov;
+                let ck = &mut self.col[k];
+                ck[0] = ck[0] * omc + (base[0] + dc[0] * t) * kk * cov;
+                ck[1] = ck[1] * omc + (base[1] + dc[1] * t) * kk * cov;
+                ck[2] = ck[2] * omc + (base[2] + dc[2] * t) * kk * cov;
                 // the blade is a thin ridge: round its cross-section into the height
                 let hh = h + 0.012 * (1.0 - across * across).max(0.0);
-                self.hgt[k] = self.hgt[k] * (1.0 - cov) + hh.max(self.hgt[k]) * cov;
+                self.hgt[k] = self.hgt[k] * omc + hh.max(self.hgt[k]) * cov;
             }
         }
     }
 
     fn disc(&mut self, p: [f32; 2], r: f32, h: f32, col: [f32; 3]) {
-        let n = self.n as i32;
+        let n = self.n;
+        let mask = n - 1;
+        debug_assert!(n.is_power_of_two());
+        let r_max = r.max(0.5);
+        let inv_r = 1.0 / r_max;
+        let outer = r + 0.5;
+        let outer_sq = outer * outer;
         for y in (p[1] - r - 1.0).floor() as i32..=(p[1] + r + 1.0).ceil() as i32 {
+            let dy = y as f32 + 0.5 - p[1];
+            let dy_sq = dy * dy;
+            let row_base = (y as usize & mask) * n;
             for x in (p[0] - r - 1.0).floor() as i32..=(p[0] + r + 1.0).ceil() as i32 {
                 let dx = x as f32 + 0.5 - p[0];
-                let dy = y as f32 + 0.5 - p[1];
-                let d = (dx * dx + dy * dy).sqrt();
-                let cov = (r + 0.5 - d).clamp(0.0, 1.0);
+                let d_sq = dx * dx + dy_sq;
+                if d_sq >= outer_sq {
+                    continue;
+                }
+                let d = d_sq.sqrt();
+                let cov = (outer - d).clamp(0.0, 1.0);
                 if cov <= 0.0 {
                     continue;
                 }
-                let k = (y.rem_euclid(n) * n + x.rem_euclid(n)) as usize;
-                let dome = (1.0 - (d / r.max(0.5)).powi(2)).max(0.0).sqrt();
+                let k = row_base + (x as usize & mask);
+                let u = d * inv_r;
+                let dome = (1.0 - u * u).max(0.0).sqrt();
                 let hh = h + dome * r * 0.004;
                 if hh < self.hgt[k] {
                     continue;
                 }
-                let shade = 0.8 + 0.3 * dome - 0.15 * (dx + dy) / r.max(0.5) * 0.5;
-                for ch in 0..3 {
-                    self.col[k][ch] = self.col[k][ch] * (1.0 - cov) + col[ch] * shade * cov;
-                }
-                self.hgt[k] = self.hgt[k] * (1.0 - cov) + hh * cov;
+                let shade = 0.8 + 0.3 * dome - 0.15 * (dx + dy) * inv_r * 0.5;
+                let omc = 1.0 - cov;
+                let kc = shade * cov;
+                let ck = &mut self.col[k];
+                ck[0] = ck[0] * omc + col[0] * kc;
+                ck[1] = ck[1] * omc + col[1] * kc;
+                ck[2] = ck[2] * omc + col[2] * kc;
+                self.hgt[k] = self.hgt[k] * omc + hh * cov;
             }
         }
     }
@@ -184,29 +251,44 @@ impl Canvas {
     /// `ns`), roughness from `rough(k)`, AO from the local cavity.
     fn pack(&self, ns: f32, rough: impl Fn(usize) -> f32, ao_k: f32) -> (RgbaImage, RgbaImage) {
         let n = self.n;
+        let mask = n - 1;
+        debug_assert!(n.is_power_of_two());
         let blur = blur_wrap(&self.hgt, n, 6);
-        let mut alb = RgbaImage::new(n as u32, n as u32);
-        let mut dat = RgbaImage::new(n as u32, n as u32);
+        let mut alb_raw = vec![0u8; n * n * 4];
+        let mut dat_raw = vec![0u8; n * n * 4];
         for y in 0..n {
+            let ym = (y.wrapping_sub(1) & mask) * n;
+            let yp = ((y + 1) & mask) * n;
+            let yr = y * n;
+            let alb_row = &mut alb_raw[yr * 4..(yr + n) * 4];
+            let dat_row = &mut dat_raw[yr * 4..(yr + n) * 4];
             for x in 0..n {
-                let k = y * n + x;
-                let at = |i: isize, j: isize| self.hgt[((y as isize + j).rem_euclid(n as isize) as usize) * n + (x as isize + i).rem_euclid(n as isize) as usize];
-                let dx = (at(1, 0) - at(-1, 0)) * ns;
-                let dy = (at(0, 1) - at(0, -1)) * ns;
+                let k = yr + x;
+                let xm = x.wrapping_sub(1) & mask;
+                let xp = (x + 1) & mask;
+                let dx = (self.hgt[yr + xp] - self.hgt[yr + xm]) * ns;
+                let dy = (self.hgt[yp + x] - self.hgt[ym + x]) * ns;
                 // GL convention: +y is up the image (v decreasing)
                 let (nx, ny, nz) = (-dx, dy, 1.0f32);
                 let l = (nx * nx + ny * ny + nz * nz).sqrt();
                 let ao = (1.0 + (self.hgt[k] - blur[k]) * ao_k).clamp(0.35, 1.0);
                 let c = self.col[k];
-                alb.put_pixel(x as u32, y as u32, Rgba([lin_to_u8(c[0]), lin_to_u8(c[1]), lin_to_u8(c[2]), 255]));
-                dat.put_pixel(
-                    x as u32,
-                    y as u32,
-                    Rgba([((nx / l * 0.5 + 0.5) * 255.0) as u8, ((ny / l * 0.5 + 0.5) * 255.0) as u8, (rough(k).clamp(0.0, 1.0) * 255.0) as u8, (ao * 255.0) as u8]),
-                );
+                let ap = &mut alb_row[x * 4..x * 4 + 4];
+                ap[0] = lin_to_u8(c[0]);
+                ap[1] = lin_to_u8(c[1]);
+                ap[2] = lin_to_u8(c[2]);
+                ap[3] = 255;
+                let dp = &mut dat_row[x * 4..x * 4 + 4];
+                dp[0] = ((nx / l * 0.5 + 0.5) * 255.0) as u8;
+                dp[1] = ((ny / l * 0.5 + 0.5) * 255.0) as u8;
+                dp[2] = (rough(k).clamp(0.0, 1.0) * 255.0) as u8;
+                dp[3] = (ao * 255.0) as u8;
             }
         }
-        (alb, dat)
+        (
+            RgbaImage::from_raw(n as u32, n as u32, alb_raw).expect("alb size"),
+            RgbaImage::from_raw(n as u32, n as u32, dat_raw).expect("dat size"),
+        )
     }
 }
 
@@ -327,8 +409,7 @@ fn paint_sand(atlas: &ProceduralPbrAtlas) -> (RgbaImage, RgbaImage) {
         let h = cv.hgt[k];
         cv.disc(p, r, h + 0.01, c);
     }
-    let hgt = cv.hgt.clone();
-    cv.pack(6.0, move |k| 0.86 + 0.1 * (hgt[k] * 3.0).fract(), 3.0)
+    cv.pack(6.0, |k| 0.86 + 0.1 * (cv.hgt[k] * 3.0).fract(), 3.0)
 }
 
 /// Worn limestone flagstones, one tile = [`PAVING_TILE`] metres (wrapping).
@@ -496,14 +577,17 @@ fn bark() -> (RgbaImage, RgbaImage) {
     let nor = load(tex!("bark_willow_nor_gl_1k.jpg"));
     let rough = load(tex!("bark_willow_rough_1k.jpg"));
     let n = SIZE as usize;
-    let lum: Vec<f32> = diff.pixels().map(|p| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32).collect();
+    let lum: Vec<f32> = diff.as_raw().chunks_exact(4).map(|p| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32).collect();
     let bl = blur_wrap(&lum, n, 10);
-    let mut dat = RgbaImage::new(SIZE, SIZE);
-    for (k, (p, q)) in nor.pixels().zip(rough.pixels()).enumerate() {
-        let ao = (1.0 + (lum[k] - bl[k]) / 255.0 * 1.6).clamp(0.4, 1.0);
-        dat.put_pixel((k % n) as u32, (k / n) as u32, Rgba([p[0], p[1], q[0], (ao * 255.0) as u8]));
+    let mut dat_raw = vec![0u8; n * n * 4];
+    for (((dst, p), q), (&l, &b)) in dat_raw.chunks_exact_mut(4).zip(nor.as_raw().chunks_exact(4)).zip(rough.as_raw().chunks_exact(4)).zip(lum.iter().zip(&bl)) {
+        let ao = (1.0 + (l - b) / 255.0 * 1.6).clamp(0.4, 1.0);
+        dst[0] = p[0];
+        dst[1] = p[1];
+        dst[2] = q[0];
+        dst[3] = (ao * 255.0) as u8;
     }
-    (diff, dat)
+    (diff, RgbaImage::from_raw(SIZE, SIZE, dat_raw).expect("bark data"))
 }
 
 pub fn build() -> GroundTextures {
@@ -583,6 +667,80 @@ pub(crate) fn append_film_materials(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[allow(clippy::too_many_arguments)]
+    fn blade_ref(cv: &mut Canvas, p: [f32; 2], d: [f32; 2], curve: f32, len: f32, w: f32, h0: f32, h1: f32, base: [f32; 3], tip: [f32; 3], seed: u32) {
+        let n = cv.n as i32;
+        let r = len + w + 2.0;
+        let (x0, x1) = ((p[0] - r).floor() as i32, (p[0] + r).ceil() as i32);
+        let (y0, y1) = ((p[1] - r).floor() as i32, (p[1] + r).ceil() as i32);
+        let perp = [-d[1], d[0]];
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let q = [x as f32 + 0.5 - p[0], y as f32 + 0.5 - p[1]];
+                let s = (q[0] * d[0] + q[1] * d[1]) / len;
+                if !(0.0..=1.0).contains(&s) {
+                    continue;
+                }
+                let lat = q[0] * perp[0] + q[1] * perp[1] - curve * s * s * len;
+                let half = w * 0.5 * (1.0 - s.powf(1.4)).max(0.04);
+                let a = lat.abs();
+                if a > half + 0.5 {
+                    continue;
+                }
+                let cov = (half + 0.5 - a).clamp(0.0, 1.0);
+                let h = h0 + (h1 - h0) * s;
+                let k = (y.rem_euclid(n) * n + x.rem_euclid(n)) as usize;
+                if h < cv.hgt[k] - 0.02 {
+                    continue;
+                }
+                let across = lat / half.max(0.3);
+                let rib = 1.0 - 0.18 * (1.0 - (across.abs() * 3.0).min(1.0));
+                let side = if across > 0.0 { 1.06 } else { 0.92 };
+                let streak = 0.94 + 0.12 * ((s * 37.0 + seed as f32 * 0.13).sin() * 0.5 + 0.5);
+                let t = s.powf(1.5);
+                let c = [base[0] + (tip[0] - base[0]) * t, base[1] + (tip[1] - base[1]) * t, base[2] + (tip[2] - base[2]) * t];
+                let kk = rib * side * streak;
+                for ch in 0..3 {
+                    cv.col[k][ch] = cv.col[k][ch] * (1.0 - cov) + c[ch] * kk * cov;
+                }
+                let hh = h + 0.012 * (1.0 - across * across).max(0.0);
+                cv.hgt[k] = cv.hgt[k] * (1.0 - cov) + hh.max(cv.hgt[k]) * cov;
+            }
+        }
+    }
+
+    #[test]
+    fn blade_clip_and_srgb_lut_match_reference() {
+        for i in 0..=4096 {
+            let v = i as f32 / 4096.0;
+            assert_eq!(lin_to_u8(v), (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8);
+        }
+        let mut rng = Rng::new(0xBEEF_1234);
+        let mut c_ref = Canvas::new(256);
+        let mut c_new = Canvas::new(256);
+        for _ in 0..600 {
+            let p = [rng.f() * 256.0, rng.f() * 256.0];
+            let a = rng.f() * std::f32::consts::TAU;
+            let d = [a.cos(), a.sin()];
+            let curve = rng.range(-0.4, 0.4);
+            let len = rng.range(14.0, 60.0);
+            let w = rng.range(1.2, 4.6);
+            let h0 = rng.f() * 0.6;
+            let h1 = h0 + 0.25 + 0.15 * rng.f();
+            let base = [0.1, 0.2, 0.05];
+            let tip = [0.2, 0.4, 0.08];
+            let seed = rng.next_u64() as u32;
+            blade_ref(&mut c_ref, p, d, curve, len, w, h0, h1, base, tip, seed);
+            c_new.blade(p, d, curve, len, w, h0, h1, base, tip, seed);
+        }
+        let (ra, rd) = c_ref.pack(9.0, |_| 0.9, 4.0);
+        let (na, nd) = c_new.pack(9.0, |_| 0.9, 4.0);
+        assert_eq!(ra.as_raw(), na.as_raw(), "clipped blade albedo must match reference byte-for-byte");
+        assert_eq!(rd.as_raw(), nd.as_raw(), "clipped blade data must match reference byte-for-byte");
+    }
+
     #[test]
     fn ground_tiles_png() {
         let t = super::build();
