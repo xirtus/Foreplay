@@ -55,6 +55,39 @@ pub struct Moment {
     pub skin: Vec<Drop>,
 }
 
+#[derive(Clone, Debug, Default)]
+struct TankScratch {
+    p: Vec<[f64; 2]>,
+    segs: Vec<Seg>,
+    m: Vec<f64>,
+    r2_sym: Vec<f64>,
+    ln_sym: Vec<f64>,
+    xs: Vec<f64>,
+    ys: Vec<f64>,
+    ps: Vec<f64>,
+    t: Vec<f64>,
+    dx: Vec<f64>,
+    dy: Vec<f64>,
+    dp: Vec<f64>,
+    sp_di: Vec<f64>,
+    sp_up: Vec<f64>,
+    s0: Vec<Drop>,
+    s_tmp: Vec<Drop>,
+    k1: Vec<[f64; 2]>,
+    v_tmp: Vec<[f64; 2]>,
+    r1: Vec<[f64; 3]>,
+    r2: Vec<[f64; 3]>,
+    r3: Vec<[f64; 3]>,
+    r4: Vec<[f64; 3]>,
+    sum: Vec<[f64; 3]>,
+    turn: Vec<f64>,
+    want: Vec<f64>,
+    acc: Vec<f64>,
+    at_recut: Vec<f64>,
+    c_cols: [Vec<f64>; 4],
+    smooth_tmp: Vec<f64>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Tank {
     pub reef: Reef,
@@ -67,6 +100,7 @@ pub struct Tank {
     pub fine: f64,
     /// Water below still level minus above, plus energy, at the start (for checks).
     pub start: (f64, f64),
+    scratch: TankScratch,
 }
 
 const FAR: f64 = 0.16;
@@ -74,6 +108,14 @@ const FAR: f64 = 0.16;
 impl Tank {
     #[must_use]
     pub fn new(reef: Reef, fine: f64) -> Self {
+        let fine = if fine.is_finite() { fine.clamp(1e-4, FAR) } else { 0.04 };
+        let reef = Reef {
+            height: if reef.height.is_finite() { reef.height.max(1e-4) } else { Reef::HOLLOW.height },
+            length: if reef.length.is_finite() { reef.length.max(1e-3) } else { Reef::HOLLOW.length },
+            trough: if reef.trough.is_finite() { reef.trough.max(0.0) } else { Reef::HOLLOW.trough },
+            shelf: if reef.shelf.is_finite() { reef.shelf.clamp(0.02, 1.0) } else { Reef::HOLLOW.shelf },
+            ramp: if reef.ramp.is_finite() { reef.ramp.max(1e-3) } else { Reef::HOLLOW.ramp },
+        };
         let (left, right) = (-14.0, reef.ramp + 4.0);
         let h = reef.height;
         let crest = -6.0;
@@ -101,9 +143,12 @@ impl Tank {
             x += (-0.4 * bed_at(&reef, x)).clamp(0.04, if x < -2.0 { 0.25 } else { 0.1 });
         }
         bed.push([right, bed_at(&reef, right)]);
-        let mut tank = Self { reef, time: 0.0, skin, left, right, bed, fine, start: (0.0, 0.0) };
+        let mut tank = Self { reef, time: 0.0, skin, left, right, bed, fine, start: (0.0, 0.0), scratch: TankScratch::default() };
         tank.recut();
-        let q = tank.speeds(&tank.skin.clone());
+        let mut q = Vec::new();
+        let mut scratch = std::mem::take(&mut tank.scratch);
+        tank.speeds_into(&tank.skin, &mut scratch, &mut q);
+        tank.scratch = scratch;
         tank.keep(&q);
         tank.start = tank.books();
         tank
@@ -138,62 +183,111 @@ impl Tank {
         }
     }
 
-    /// Velocity of every point of the surface.
-    fn speeds(&self, skin: &[Drop]) -> Vec<[f64; 2]> {
-        // outline, counter-clockwise: bed left to right, wall up, surface right to left, wall down
+    /// Velocity of every point of the surface, reusing `sc` scratch buffers.
+    fn speeds_into(&self, skin: &[Drop], sc: &mut TankScratch, out: &mut Vec<[f64; 2]>) {
         let ns = skin.len();
-        let mut p: Vec<[f64; 2]> = self.bed.clone();
-        let nb = p.len();
+        out.clear();
+        if ns < 2 || self.bed.len() < 2 {
+            out.resize(ns, [0.0, 0.0]);
+            return;
+        }
+        // outline, counter-clockwise: bed left to right, wall up, surface right to left, wall down
+        sc.p.clear();
+        sc.p.extend_from_slice(&self.bed);
+        let nb = sc.p.len();
         let wall = |p: &mut Vec<[f64; 2]>, x: f64, y0: f64, y1: f64| {
             let n = ((y1 - y0).abs() / 0.12).ceil().max(2.0) as usize;
             for i in 1..n {
                 p.push([x, y0 + (y1 - y0) * i as f64 / n as f64]);
             }
         };
-        wall(&mut p, self.right, self.bed[nb - 1][1], skin[ns - 1].y);
-        let wr = p.len();
-        p.push([self.right, skin[ns - 1].y]); // the wall's own copy of the corner
-        let s0 = p.len();
+        wall(&mut sc.p, self.right, self.bed[nb - 1][1], skin[ns - 1].y);
+        let wr = sc.p.len();
+        sc.p.push([self.right, skin[ns - 1].y]); // the wall's own copy of the corner
+        let s0 = sc.p.len();
         for d in skin.iter().rev() {
-            p.push([d.x, d.y]);
+            sc.p.push([d.x, d.y]);
         }
-        let s1 = p.len();
-        p.push([self.left, skin[0].y]);
-        wall(&mut p, self.left, skin[0].y, self.bed[0][1]);
-        let n = p.len();
-        let is_skin = |i: usize| (s0..s1).contains(&i);
+        let s1 = sc.p.len();
+        sc.p.push([self.left, skin[0].y]);
+        wall(&mut sc.p, self.left, skin[0].y, self.bed[0][1]);
+        let n = sc.p.len();
         let phi = |i: usize| skin[ns - 1 - (i - s0)].phi;
         // Precompute segment geometry once (N sqrt/div instead of N^2 hypot/div).
-        let segs: Vec<Seg> = (0..n)
-            .map(|a| {
-                let b = if a + 1 == n { 0 } else { a + 1 };
-                if (a == wr && b == s0) || (a == s1 - 1 && b == s1) {
-                    return Seg { b, l: 0.0, tx: 0.0, ty: 0.0, f: 0.0, skip: true };
+        sc.segs.clear();
+        sc.segs.extend((0..n).map(|a| {
+            let b = if a + 1 == n { 0 } else { a + 1 };
+            if (a == wr && b == s0) || (a == s1 - 1 && b == s1) {
+                return Seg { b, l: 0.0, tx: 0.0, ty: 0.0, f: 0.0, skip: true };
+            }
+            let (ex, ey) = (sc.p[b][0] - sc.p[a][0], sc.p[b][1] - sc.p[a][1]);
+            let l = (ex * ex + ey * ey).sqrt();
+            if l <= 1e-15 || !l.is_finite() {
+                return Seg { b, l: 0.0, tx: 0.0, ty: 0.0, f: 0.0, skip: true };
+            }
+            Seg {
+                b,
+                l,
+                tx: ex / l,
+                ty: ey / l,
+                f: 1.0 / (std::f64::consts::TAU * l),
+                skip: false,
+            }
+        }));
+        // Precompute symmetric r2 and ln(r2) once for the upper triangle (halves f64::ln calls, 0 ULP error).
+        let nn = n * n;
+        if sc.r2_sym.len() < nn {
+            sc.r2_sym.resize(nn, 0.0);
+            sc.ln_sym.resize(nn, 0.0);
+        }
+        let r2_sym = &mut sc.r2_sym[..nn];
+        let ln_sym = &mut sc.ln_sym[..nn];
+        let p = &sc.p[..n];
+        const TILE: usize = 16;
+        let mut bi = 0;
+        while bi < n {
+            let i_end = (bi + TILE).min(n);
+            for i in bi..i_end {
+                r2_sym[i * n + i] = 0.0;
+                ln_sym[i * n + i] = 0.0;
+            }
+            let mut bj = bi;
+            while bj < n {
+                let j_end = (bj + TILE).min(n);
+                for i in bi..i_end {
+                    let (px, py) = (p[i][0], p[i][1]);
+                    let j_start = if bi == bj { i + 1 } else { bj };
+                    for j in j_start..j_end {
+                        let dx = p[j][0] - px;
+                        let dy = p[j][1] - py;
+                        let d2 = dx * dx + dy * dy;
+                        let l = if d2 > 1e-24 { d2.ln() } else { 0.0 };
+                        r2_sym[i * n + j] = d2;
+                        r2_sym[j * n + i] = d2;
+                        ln_sym[i * n + j] = l;
+                        ln_sym[j * n + i] = l;
+                    }
                 }
-                let (ex, ey) = (p[b][0] - p[a][0], p[b][1] - p[a][1]);
-                let l = (ex * ex + ey * ey).sqrt();
-                Seg {
-                    b,
-                    l,
-                    tx: ex / l,
-                    ty: ey / l,
-                    f: 1.0 / (std::f64::consts::TAU * l),
-                    skip: false,
-                }
-            })
-            .collect();
+                bj += TILE;
+            }
+            bi += TILE;
+        }
         // rows: a x = b
         let cols = n + 1;
-        let mut m = vec![0.0f64; n * cols];
+        let m_len = n * cols;
+        if sc.m.len() < m_len {
+            sc.m.resize(m_len, 0.0);
+        }
+        let m = &mut sc.m[..m_len];
+        m.fill(0.0);
         let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).min(4);
         let asm_threads = if n >= 128 { threads } else { 1 };
+        let segs = &sc.segs[..n];
+        let r2_ref: &[f64] = r2_sym;
+        let ln_ref: &[f64] = ln_sym;
         let fill_part = |part: usize, chunk: usize, rows: &mut [f64]| {
             let mut hh = vec![0.0; n];
             let mut gg = vec![0.0; n];
-            let mut dx_v = vec![0.0; n];
-            let mut dy_v = vec![0.0; n];
-            let mut r2 = vec![0.0; n];
-            let mut ln_r = vec![0.0; n];
             for (r, row) in rows.chunks_mut(cols).enumerate() {
                 let i = part * chunk + r;
                 // the wall's corner shares its potential with the surface
@@ -205,22 +299,15 @@ impl Tank {
                 hh.fill(0.0);
                 gg.fill(0.0);
                 let (ox, oy) = (p[i][0], p[i][1]);
-                // Precompute relative coords, squared distance & log once per vertex (halves ln() calls).
-                for j in 0..n {
-                    let dx = p[j][0] - ox;
-                    let dy = p[j][1] - oy;
-                    let d2 = dx * dx + dy * dy;
-                    dx_v[j] = dx;
-                    dy_v[j] = dy;
-                    r2[j] = d2;
-                    ln_r[j] = if d2 > 1e-24 { d2.ln() } else { 0.0 };
-                }
+                let r2 = &r2_ref[i * n..(i + 1) * n];
+                let ln_r = &ln_ref[i * n..(i + 1) * n];
                 for (a, seg) in segs.iter().enumerate() {
                     if seg.skip {
                         continue;
                     }
                     let b = seg.b;
-                    let (ax, ay) = (dx_v[a], dy_v[a]);
+                    let ax = p[a][0] - ox;
+                    let ay = p[a][1] - oy;
                     let sa = ax * seg.tx + ay * seg.ty;
                     let sb = sa + seg.l;
                     let d = ax * seg.ty - ay * seg.tx;
@@ -238,114 +325,158 @@ impl Tank {
                 }
                 let c: f64 = hh.iter().sum();
                 hh[i] -= c;
+                row[..s0].copy_from_slice(&hh[..s0]);
                 let mut rhs = 0.0;
-                for j in 0..n {
-                    if is_skin(j) {
-                        row[j] = -gg[j];
-                        rhs -= hh[j] * phi(j);
-                    } else {
-                        row[j] = hh[j];
-                    }
+                for j in s0..s1 {
+                    row[j] = -gg[j];
+                    rhs -= hh[j] * phi(j);
                 }
+                row[s1..n].copy_from_slice(&hh[s1..n]);
                 row[n] = rhs;
             }
         };
         if asm_threads <= 1 {
-            fill_part(0, n, &mut m);
+            fill_part(0, n, m);
         } else {
             let chunk = n.div_ceil(asm_threads);
-            std::thread::scope(|sc| {
+            std::thread::scope(|scope| {
                 for (part, rows) in m.chunks_mut(chunk * cols).enumerate() {
-                    sc.spawn(move || fill_part(part, chunk, rows));
+                    scope.spawn(move || fill_part(part, chunk, rows));
                 }
             });
         }
-        solve(&mut m, n, threads);
+        solve(m, n, threads);
         // along the surface: a smooth curve through the points; across it: what was solved
-        let xs: Vec<f64> = skin.iter().map(|d| d.x).collect();
-        let ys: Vec<f64> = skin.iter().map(|d| d.y).collect();
-        let ps: Vec<f64> = skin.iter().map(|d| d.phi).collect();
-        let t = chords(&xs, &ys);
-        let (dx, dy, dp) = (slopes(&t, &xs), slopes(&t, &ys), slopes(&t, &ps));
-        (0..ns)
-            .map(|k| {
-                let l = dx[k].hypot(dy[k]);
-                let (tx, ty) = (dx[k] / l, dy[k] / l);
-                let along = dp[k] / l;
-                let across = m[(s0 + ns - 1 - k) * cols + n];
-                [along * tx - across * ty, along * ty + across * tx]
-            })
-            .collect()
+        sc.xs.clear();
+        sc.ys.clear();
+        sc.ps.clear();
+        for d in skin {
+            sc.xs.push(d.x);
+            sc.ys.push(d.y);
+            sc.ps.push(d.phi);
+        }
+        chords_into(&sc.xs, &sc.ys, &mut sc.t);
+        slopes_into(&sc.t, &sc.xs, &mut sc.sp_di, &mut sc.sp_up, &mut sc.dx);
+        slopes_into(&sc.t, &sc.ys, &mut sc.sp_di, &mut sc.sp_up, &mut sc.dy);
+        slopes_into(&sc.t, &sc.ps, &mut sc.sp_di, &mut sc.sp_up, &mut sc.dp);
+        out.extend((0..ns).map(|k| {
+            let l = sc.dx[k].hypot(sc.dy[k]).max(1e-15);
+            let (tx, ty) = (sc.dx[k] / l, sc.dy[k] / l);
+            let along = sc.dp[k] / l;
+            let across = m[(s0 + ns - 1 - k) * cols + n];
+            [along * tx - across * ty, along * ty + across * tx]
+        }));
     }
 
     /// One step. Returns the time it covered.
     pub fn step(&mut self) -> f64 {
-        let s0 = self.skin.clone();
+        if self.skin.len() < 2 {
+            return 0.0;
+        }
+        let mut sc = std::mem::take(&mut self.scratch);
+        sc.s0.clear();
+        sc.s0.extend_from_slice(&self.skin);
+        let ns = sc.s0.len();
         // `Tank::new` and the end of every `step` already store `speeds(&self.skin)` in `d.u, d.v`.
-        let k1: Vec<[f64; 2]> = s0.iter().map(|d| [d.u, d.v]).collect();
+        sc.k1.clear();
+        sc.k1.extend(sc.s0.iter().map(|d| [d.u, d.v]));
         let mut dt: f64 = 0.05;
-        for (w, v) in s0.windows(2).zip(k1.windows(2)) {
+        for (w, v) in sc.s0.windows(2).zip(sc.k1.windows(2)) {
             let ds = (w[1].x - w[0].x).hypot(w[1].y - w[0].y);
             let sp = v[0][0].hypot(v[0][1]).max(0.4);
             dt = dt.min(0.45 * ds / sp);
         }
-        let rate = |s: &[Drop], v: &[[f64; 2]]| -> Vec<[f64; 3]> {
-            s.iter().zip(v).map(|(d, v)| [v[0], v[1], 0.5 * (v[0] * v[0] + v[1] * v[1]) - d.y]).collect()
+        let fill_rate = |s: &[Drop], v: &[[f64; 2]], out: &mut Vec<[f64; 3]>| {
+            out.clear();
+            out.extend(s.iter().zip(v).map(|(d, v)| [v[0], v[1], 0.5 * (v[0] * v[0] + v[1] * v[1]) - d.y]));
         };
-        let push = |r: &[[f64; 3]], h: f64| -> Vec<Drop> {
-            s0.iter().zip(r).map(|(d, r)| Drop { x: d.x + h * r[0], y: d.y + h * r[1], phi: d.phi + h * r[2], ..*d }).collect()
+        let fill_push = |s0: &[Drop], r: &[[f64; 3]], h: f64, left: f64, right: f64, out: &mut Vec<Drop>| {
+            out.clear();
+            out.extend(s0.iter().zip(r).map(|(d, r)| Drop { x: d.x + h * r[0], y: d.y + h * r[1], phi: d.phi + h * r[2], ..*d }));
+            let len = out.len();
+            out[0].x = left;
+            out[len - 1].x = right;
         };
-        let walls = |mut s: Vec<Drop>| {
-            let n = s.len();
-            s[0].x = self.left;
-            s[n - 1].x = self.right;
-            s
-        };
-        let r1 = rate(&s0, &k1);
-        let s = walls(push(&r1, dt * 0.5));
-        let r2 = rate(&s, &self.speeds(&s));
-        let s = walls(push(&r2, dt * 0.5));
-        let r3 = rate(&s, &self.speeds(&s));
-        let s = walls(push(&r3, dt));
-        let r4 = rate(&s, &self.speeds(&s));
-        let sum: Vec<[f64; 3]> = (0..s0.len())
-            .map(|i| std::array::from_fn(|c| (r1[i][c] + 2.0 * r2[i][c] + 2.0 * r3[i][c] + r4[i][c]) / 6.0))
-            .collect();
-        self.skin = walls(push(&sum, dt));
+        let (left, right) = (self.left, self.right);
+        let mut r1 = std::mem::take(&mut sc.r1);
+        let mut r2 = std::mem::take(&mut sc.r2);
+        let mut r3 = std::mem::take(&mut sc.r3);
+        let mut r4 = std::mem::take(&mut sc.r4);
+        let mut sum = std::mem::take(&mut sc.sum);
+        let s0 = std::mem::take(&mut sc.s0);
+        let mut s_tmp = std::mem::take(&mut sc.s_tmp);
+        let k1 = std::mem::take(&mut sc.k1);
+        let mut v_tmp = std::mem::take(&mut sc.v_tmp);
+
+        fill_rate(&s0, &k1, &mut r1);
+        fill_push(&s0, &r1, dt * 0.5, left, right, &mut s_tmp);
+        self.speeds_into(&s_tmp, &mut sc, &mut v_tmp);
+        fill_rate(&s_tmp, &v_tmp, &mut r2);
+        fill_push(&s0, &r2, dt * 0.5, left, right, &mut s_tmp);
+        self.speeds_into(&s_tmp, &mut sc, &mut v_tmp);
+        fill_rate(&s_tmp, &v_tmp, &mut r3);
+        fill_push(&s0, &r3, dt, left, right, &mut s_tmp);
+        self.speeds_into(&s_tmp, &mut sc, &mut v_tmp);
+        fill_rate(&s_tmp, &v_tmp, &mut r4);
+        sum.clear();
+        sum.extend((0..ns).map(|i| std::array::from_fn(|c| (r1[i][c] + 2.0 * r2[i][c] + 2.0 * r3[i][c] + r4[i][c]) / 6.0)));
+        fill_push(&s0, &sum, dt, left, right, &mut self.skin);
         self.time += dt;
+
+        sc.r1 = r1;
+        sc.r2 = r2;
+        sc.r3 = r3;
+        sc.r4 = r4;
+        sc.sum = sum;
+        sc.s0 = s0;
+        sc.s_tmp = s_tmp;
+        sc.k1 = k1;
+        self.scratch = sc;
+
         self.recut();
-        let q = self.speeds(&self.skin);
-        self.keep(&q);
+        let mut sc = std::mem::take(&mut self.scratch);
+        self.speeds_into(&self.skin, &mut sc, &mut v_tmp);
+        self.keep(&v_tmp);
+        sc.v_tmp = v_tmp;
+        self.scratch = sc;
         dt
     }
 
     /// Cut the surface afresh: fine where it bends, coarse where it is flat.
     fn recut(&mut self) {
-        let s = &self.skin;
-        let n = s.len();
-        let xs: Vec<f64> = s.iter().map(|d| d.x).collect();
-        let ys: Vec<f64> = s.iter().map(|d| d.y).collect();
-        let t = chords(&xs, &ys);
-        let (dx, dy) = (slopes(&t, &xs), slopes(&t, &ys));
-        let turn: Vec<f64> = dx.iter().zip(&dy).map(|(x, y)| y.atan2(*x)).collect();
-        let mut want: Vec<f64> = (0..n)
-            .map(|i| {
-                let (a, b) = (i.saturating_sub(1), (i + 1).min(n - 1));
-                let mut d = turn[b] - turn[a];
-                d -= (d / std::f64::consts::TAU).round() * std::f64::consts::TAU;
-                let bend = d.abs() / (t[b] - t[a]);
-                (0.14 / bend.max(1e-6)).clamp(self.fine, FAR).min(FAR)
-            })
-            .collect();
+        let n = self.skin.len();
+        if n < 2 {
+            return;
+        }
+        let mut sc = std::mem::take(&mut self.scratch);
+        sc.xs.clear();
+        sc.ys.clear();
+        for d in &self.skin {
+            sc.xs.push(d.x);
+            sc.ys.push(d.y);
+        }
+        chords_into(&sc.xs, &sc.ys, &mut sc.t);
+        slopes_into(&sc.t, &sc.xs, &mut sc.sp_di, &mut sc.sp_up, &mut sc.dx);
+        slopes_into(&sc.t, &sc.ys, &mut sc.sp_di, &mut sc.sp_up, &mut sc.dy);
+        sc.turn.clear();
+        sc.turn.extend(sc.dx.iter().zip(&sc.dy).map(|(x, y)| y.atan2(*x)));
+        sc.want.clear();
+        sc.want.extend((0..n).map(|i| {
+            let (a, b) = (i.saturating_sub(1), (i + 1).min(n - 1));
+            let mut d = sc.turn[b] - sc.turn[a];
+            d -= (d / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+            let bend = d.abs() / (sc.t[b] - sc.t[a]).max(1e-15);
+            (0.14 / bend.max(1e-6)).clamp(self.fine, FAR).min(FAR)
+        }));
         // sheets close to another part of the surface are cut as fine as they are thin
         for i in 0..n {
-            let (xi, yi, ti) = (xs[i], ys[i], t[i]);
+            let (xi, yi, ti) = (sc.xs[i], sc.ys[i], sc.t[i]);
             for j in (i + 6)..n {
-                let dx = xi - xs[j];
+                let dx = xi - sc.xs[j];
                 if dx.abs() >= 0.2 {
                     continue;
                 }
-                let dy = yi - ys[j];
+                let dy = yi - sc.ys[j];
                 if dy.abs() >= 0.2 {
                     continue;
                 }
@@ -354,67 +485,80 @@ impl Tank {
                     continue;
                 }
                 let gap = gap2.sqrt();
-                let along = t[j] - ti;
+                let along = sc.t[j] - ti;
                 if along > 3.0 * gap {
                     let w = (gap * 0.6).max(self.fine);
-                    want[i] = want[i].min(w);
-                    want[j] = want[j].min(w);
+                    sc.want[i] = sc.want[i].min(w);
+                    sc.want[j] = sc.want[j].min(w);
                 }
             }
         }
         let grow = 0.12;
         for i in 1..n {
-            want[i] = want[i].min(want[i - 1] + grow * (t[i] - t[i - 1]));
+            sc.want[i] = sc.want[i].min(sc.want[i - 1] + grow * (sc.t[i] - sc.t[i - 1]));
         }
         for i in (0..n - 1).rev() {
-            want[i] = want[i].min(want[i + 1] + grow * (t[i + 1] - t[i]));
+            sc.want[i] = sc.want[i].min(sc.want[i + 1] + grow * (sc.t[i + 1] - sc.t[i]));
         }
-        let mut acc = vec![0.0; n];
+        sc.acc.clear();
+        sc.acc.resize(n, 0.0);
         for i in 1..n {
-            acc[i] = acc[i - 1] + (t[i] - t[i - 1]) * 0.5 * (1.0 / want[i] + 1.0 / want[i - 1]);
+            sc.acc[i] = sc.acc[i - 1] + (sc.t[i] - sc.t[i - 1]) * 0.5 * (1.0 / sc.want[i] + 1.0 / sc.want[i - 1]);
         }
-        let m = acc[n - 1].ceil() as usize;
-        let mut at = Vec::with_capacity(m + 1);
+        let total = sc.acc[n - 1];
+        if !total.is_finite() || total <= 0.0 {
+            self.scratch = sc;
+            return;
+        }
+        let m = (total.ceil() as usize).max(2);
+        sc.at_recut.clear();
         let mut k = 0;
         for j in 0..=m {
-            let g = acc[n - 1] * j as f64 / m as f64;
-            while k + 2 < n && acc[k + 1] < g {
+            let g = total * j as f64 / m as f64;
+            while k + 2 < n && sc.acc[k + 1] < g {
                 k += 1;
             }
-            at.push(t[k] + (t[k + 1] - t[k]) * ((g - acc[k]) / (acc[k + 1] - acc[k])).clamp(0.0, 1.0));
+            let da = (sc.acc[k + 1] - sc.acc[k]).max(1e-15);
+            sc.at_recut.push(sc.t[k] + (sc.t[k + 1] - sc.t[k]) * ((g - sc.acc[k]) / da).clamp(0.0, 1.0));
         }
-        let col = |f: &dyn Fn(&Drop) -> f64| -> Vec<f64> {
-            let v: Vec<f64> = s.iter().map(f).collect();
-            let d = slopes(&t, &v);
-            let mut out = Vec::with_capacity(at.len());
+        let s = &self.skin;
+        let fns: [fn(&Drop) -> f64; 4] = [|d| d.x, |d| d.y, |d| d.phi, |d| d.label];
+        for (col_idx, f) in fns.into_iter().enumerate() {
+            sc.ps.clear();
+            sc.ps.extend(s.iter().map(f));
+            slopes_into(&sc.t, &sc.ps, &mut sc.sp_di, &mut sc.sp_up, &mut sc.dp);
+            let out = &mut sc.c_cols[col_idx];
+            out.clear();
             let mut ki = 0usize;
-            for &a in &at {
-                while ki + 2 < n && t[ki + 1] <= a {
+            for &a in &sc.at_recut {
+                while ki + 2 < n && sc.t[ki + 1] <= a {
                     ki += 1;
                 }
-                let h = t[ki + 1] - t[ki];
-                let u = ((a - t[ki]) / h).clamp(0.0, 1.0);
+                let h = (sc.t[ki + 1] - sc.t[ki]).max(1e-15);
+                let u = ((a - sc.t[ki]) / h).clamp(0.0, 1.0);
                 let (u2, u3) = (u * u, u * u * u);
                 out.push(
-                    (2.0 * u3 - 3.0 * u2 + 1.0) * v[ki]
-                        + (u3 - 2.0 * u2 + u) * h * d[ki]
-                        + (3.0 * u2 - 2.0 * u3) * v[ki + 1]
-                        + (u3 - u2) * h * d[ki + 1],
+                    (2.0 * u3 - 3.0 * u2 + 1.0) * sc.ps[ki]
+                        + (u3 - 2.0 * u2 + u) * h * sc.dp[ki]
+                        + (3.0 * u2 - 2.0 * u3) * sc.ps[ki + 1]
+                        + (u3 - u2) * h * sc.dp[ki + 1],
                 );
             }
-            out
-        };
-        let mut c = [col(&|d| d.x), col(&|d| d.y), col(&|d| d.phi), col(&|d| d.label)];
+        }
         // zigzag from point to point is noise of the sum, not water: take out that and nothing else
-        for c in &mut c[..3] {
-            let v = c.clone();
+        for c in &mut sc.c_cols[..3] {
+            sc.smooth_tmp.clear();
+            sc.smooth_tmp.extend_from_slice(c);
+            let v = &sc.smooth_tmp;
             for i in 2..m - 1 {
                 c[i] = v[i] - 0.06 * (v[i - 2] - 4.0 * v[i - 1] + 6.0 * v[i] - 4.0 * v[i + 1] + v[i + 2]) / 16.0 * 4.0;
             }
         }
-        self.skin = (0..=m).map(|i| Drop { x: c[0][i], y: c[1][i], phi: c[2][i], label: c[3][i], u: 0.0, v: 0.0 }).collect();
+        self.skin.clear();
+        self.skin.extend((0..=m).map(|i| Drop { x: sc.c_cols[0][i], y: sc.c_cols[1][i], phi: sc.c_cols[2][i], label: sc.c_cols[3][i], u: 0.0, v: 0.0 }));
         self.skin[0].x = self.left;
         self.skin[m].x = self.right;
+        self.scratch = sc;
     }
 
     /// The front point of the lip once the face has gone past upright.
@@ -422,6 +566,9 @@ impl Tank {
     pub fn lip(&self) -> Option<usize> {
         // from the beach side: the surface runs back (dx < 0) only under a lip
         let s = &self.skin;
+        if s.len() < 3 {
+            return None;
+        }
         let mut best = None;
         for i in 1..s.len() - 1 {
             if s[i].x > s[i - 1].x && s[i].x > s[i + 1].x && s[i].y > 0.0 {
@@ -454,7 +601,7 @@ fn bed_at(reef: &Reef, x: f64) -> f64 {
     -1.0 + (1.0 - reef.shelf) * s * s * (3.0 - 2.0 * s)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Seg {
     b: usize,
     l: f64,
@@ -464,9 +611,12 @@ struct Seg {
     skip: bool,
 }
 
-/// Gauss elimination with row swaps and 4-row fused trailing updates;
+/// Gauss elimination with row swaps and 4x4 fused trailing updates;
 /// the answer is left in the last column.
 fn solve(m: &mut [f64], n: usize, threads: usize) {
+    if n == 0 {
+        return;
+    }
     let w = n + 1;
     let block = 32;
     let solve_threads = if n >= 128 { threads } else { 1 };
@@ -489,6 +639,12 @@ fn solve(m: &mut [f64], n: usize, threads: usize) {
             }
             let (top, rest) = m.split_at_mut((k + 1) * w);
             let pivot = &top[k * w..k * w + k1];
+            if pivot[k].abs() <= 1e-30 || !pivot[k].is_finite() {
+                for row in rest.chunks_mut(w) {
+                    row[k] = 0.0;
+                }
+                continue;
+            }
             let inv = 1.0 / pivot[k];
             for row in rest.chunks_mut(w) {
                 let f = row[k] * inv;
@@ -498,8 +654,7 @@ fn solve(m: &mut [f64], n: usize, threads: usize) {
                 }
             }
         }
-        // Finish the pivot rows, then update the trailing submatrix 4 pivot rows per pass
-        // to cut tail load/store traffic by 4x.
+        // Finish the pivot rows, then update the trailing submatrix 4x4 per pass.
         for k in k0..k1 {
             for i in k + 1..k1 {
                 let (a, b) = m.split_at_mut(i * w);
@@ -536,6 +691,57 @@ fn solve(m: &mut [f64], n: usize, threads: usize) {
                         }
                         break;
                     };
+                    if let Some(r2) = rows_it.next() {
+                        if let Some(r3) = rows_it.next() {
+                            let (h0, t0) = r0.split_at_mut(k1);
+                            let (h1, t1) = r1.split_at_mut(k1);
+                            let (h2, t2) = r2.split_at_mut(k1);
+                            let (h3, t3) = r3.split_at_mut(k1);
+                            let mut k = k0;
+                            while k + 4 <= k1 {
+                                axpy4_4rows(
+                                    t0,
+                                    t1,
+                                    t2,
+                                    t3,
+                                    [&top[k * w + k1..k * w + w], &top[(k + 1) * w + k1..(k + 1) * w + w], &top[(k + 2) * w + k1..(k + 2) * w + w], &top[(k + 3) * w + k1..(k + 3) * w + w]],
+                                    [[h0[k], h0[k + 1], h0[k + 2], h0[k + 3]], [h1[k], h1[k + 1], h1[k + 2], h1[k + 3]], [h2[k], h2[k + 1], h2[k + 2], h2[k + 3]], [h3[k], h3[k + 1], h3[k + 2], h3[k + 3]]],
+                                );
+                                k += 4;
+                            }
+                            while k < k1 {
+                                let x = &top[k * w + k1..k * w + w];
+                                axpy(t0, x, h0[k]);
+                                axpy(t1, x, h1[k]);
+                                axpy(t2, x, h2[k]);
+                                axpy(t3, x, h3[k]);
+                                k += 1;
+                            }
+                            continue;
+                        }
+                        // 3 trailing rows: handle r0+r1 as 2rows, then r2 as 1row
+                        let (h0, t0) = r0.split_at_mut(k1);
+                        let (h1, t1) = r1.split_at_mut(k1);
+                        let (h2, t2) = r2.split_at_mut(k1);
+                        let mut k = k0;
+                        while k + 4 <= k1 {
+                            let x0 = &top[k * w + k1..k * w + w];
+                            let x1 = &top[(k + 1) * w + k1..(k + 1) * w + w];
+                            let x2 = &top[(k + 2) * w + k1..(k + 2) * w + w];
+                            let x3 = &top[(k + 3) * w + k1..(k + 3) * w + w];
+                            axpy4_2rows(t0, t1, x0, h0[k], h1[k], x1, h0[k + 1], h1[k + 1], x2, h0[k + 2], h1[k + 2], x3, h0[k + 3], h1[k + 3]);
+                            axpy4(t2, x0, h2[k], x1, h2[k + 1], x2, h2[k + 2], x3, h2[k + 3]);
+                            k += 4;
+                        }
+                        while k < k1 {
+                            let x = &top[k * w + k1..k * w + w];
+                            axpy(t0, x, h0[k]);
+                            axpy(t1, x, h1[k]);
+                            axpy(t2, x, h2[k]);
+                            k += 1;
+                        }
+                        break;
+                    }
                     let (h0, t0) = r0.split_at_mut(k1);
                     let (h1, t1) = r1.split_at_mut(k1);
                     let mut k = k0;
@@ -566,10 +772,11 @@ fn solve(m: &mut [f64], n: usize, threads: usize) {
                     }
                 }
             };
-            if solve_threads <= 1 {
+            let rows = n - k1;
+            let trailing_ops = rows * (w - k1) * (k1 - k0);
+            if solve_threads <= 1 || trailing_ops < 2_000_000 {
                 apply_block(rest);
             } else {
-                let rows = n - k1;
                 let per = rows.div_ceil(solve_threads).max(1);
                 std::thread::scope(|s| {
                     for part in rest.chunks_mut(per * w) {
@@ -581,11 +788,16 @@ fn solve(m: &mut [f64], n: usize, threads: usize) {
         k0 = k1;
     }
     for k in (0..n).rev() {
+        let diag = m[k * w + k];
+        if diag.abs() <= 1e-30 || !diag.is_finite() {
+            m[k * w + n] = 0.0;
+            continue;
+        }
         let mut s = m[k * w + n];
         for j in k + 1..n {
             s -= m[k * w + j] * m[j * w + n];
         }
-        m[k * w + n] = s / m[k * w + k];
+        m[k * w + n] = s / diag;
     }
 }
 
@@ -599,7 +811,7 @@ fn axpy(y: &mut [f64], x: &[f64], f: f64) {
 #[inline]
 fn fast_atan2_subtend(y: f64, x: f64) -> f64 {
     // Nearly all BEM segments satisfy x > 0 and |y| <= x; evaluate atan(y/x) inline with
-    // full f64 accuracy (< 1e-14) via pi/6 range reduction and odd degree-21 Taylor series.
+    // full f64 accuracy (< 1e-14) via pi/6 range reduction and Estrin-evaluated degree-21 Taylor series.
     if x > 0.0 && y.abs() <= x {
         const TAN_PI_12: f64 = 0.267_949_192_431_122_7;
         const SQRT3: f64 = 1.732_050_807_568_877_2;
@@ -613,16 +825,16 @@ fn fast_atan2_subtend(y: f64, x: f64) -> f64 {
             (a, 0.0)
         };
         let u2 = u * u;
-        let p = u2
-            * (-(1.0 / 3.0)
-                + u2 * ((1.0 / 5.0)
-                    + u2 * (-(1.0 / 7.0)
-                        + u2 * ((1.0 / 9.0)
-                            + u2 * (-(1.0 / 11.0)
-                                + u2 * ((1.0 / 13.0)
-                                    + u2 * (-(1.0 / 15.0)
-                                        + u2 * ((1.0 / 17.0)
-                                            + u2 * (-(1.0 / 19.0) + u2 * (1.0 / 21.0))))))))));
+        let u4 = u2 * u2;
+        let u8 = u4 * u4;
+        let p01 = -(1.0 / 3.0) + u2 * (1.0 / 5.0);
+        let p23 = -(1.0 / 7.0) + u2 * (1.0 / 9.0);
+        let p45 = -(1.0 / 11.0) + u2 * (1.0 / 13.0);
+        let p67 = -(1.0 / 15.0) + u2 * (1.0 / 17.0);
+        let p89 = -(1.0 / 19.0) + u2 * (1.0 / 21.0);
+        let lo = p01 + u4 * p23;
+        let hi = (p45 + u4 * p67) + u8 * p89;
+        let p = u2 * (lo + u8 * hi);
         return s * (off + u + u * p);
     }
     y.atan2(x)
@@ -674,43 +886,82 @@ fn axpy4_2rows(
     }
 }
 
-fn chords(x: &[f64], y: &[f64]) -> Vec<f64> {
-    let mut t = vec![0.0; x.len()];
+#[inline]
+fn axpy4_4rows(
+    y0: &mut [f64],
+    y1: &mut [f64],
+    y2: &mut [f64],
+    y3: &mut [f64],
+    x: [&[f64]; 4],
+    f: [[f64; 4]; 4],
+) {
+    let n = y0.len();
+    let y1 = &mut y1[..n];
+    let y2 = &mut y2[..n];
+    let y3 = &mut y3[..n];
+    let (x0, x1, x2, x3) = (&x[0][..n], &x[1][..n], &x[2][..n], &x[3][..n]);
+    let [f0, f1, f2, f3] = f;
+    for j in 0..n {
+        let (a, b, c, d) = (x0[j], x1[j], x2[j], x3[j]);
+        y0[j] -= f0[0] * a + f0[1] * b + f0[2] * c + f0[3] * d;
+        y1[j] -= f1[0] * a + f1[1] * b + f1[2] * c + f1[3] * d;
+        y2[j] -= f2[0] * a + f2[1] * b + f2[2] * c + f2[3] * d;
+        y3[j] -= f3[0] * a + f3[1] * b + f3[2] * c + f3[3] * d;
+    }
+}
+
+fn chords_into(x: &[f64], y: &[f64], t: &mut Vec<f64>) {
+    t.clear();
+    t.resize(x.len(), 0.0);
     for i in 1..x.len() {
         t[i] = t[i - 1] + (x[i] - x[i - 1]).hypot(y[i] - y[i - 1]);
     }
-    t
 }
 
-/// Slopes of the smooth curve (cubic spline) through `v` at `t`.
-pub(crate) fn slopes(t: &[f64], v: &[f64]) -> Vec<f64> {
-    let n = t.len();
-    let mut lo = vec![0.0; n];
-    let mut di = vec![1.0; n];
-    let mut up = vec![0.0; n];
-    let mut r = vec![0.0; n];
+fn slopes_into(t: &[f64], v: &[f64], di: &mut Vec<f64>, up: &mut Vec<f64>, r: &mut Vec<f64>) {
+    let n = t.len().min(v.len());
+    r.clear();
+    r.resize(n, 0.0);
+    if n < 2 {
+        return;
+    }
+    di.clear();
+    di.resize(n, 1.0);
+    up.clear();
+    up.resize(n, 0.0);
     di[0] = 2.0;
     up[0] = 1.0;
-    r[0] = 3.0 * (v[1] - v[0]) / (t[1] - t[0]);
+    let h0 = (t[1] - t[0]).max(1e-15);
+    r[0] = 3.0 * (v[1] - v[0]) / h0;
     for i in 1..n - 1 {
-        let (a, b) = (t[i] - t[i - 1], t[i + 1] - t[i]);
-        lo[i] = b;
+        let a = (t[i] - t[i - 1]).max(1e-15);
+        let b = (t[i + 1] - t[i]).max(1e-15);
+        let lo = b;
         di[i] = 2.0 * (a + b);
         up[i] = a;
         r[i] = 3.0 * (b * (v[i] - v[i - 1]) / a + a * (v[i + 1] - v[i]) / b);
-    }
-    lo[n - 1] = 1.0;
-    di[n - 1] = 2.0;
-    r[n - 1] = 3.0 * (v[n - 1] - v[n - 2]) / (t[n - 1] - t[n - 2]);
-    for i in 1..n {
-        let f = lo[i] / di[i - 1];
+        let f = lo / di[i - 1];
         di[i] -= f * up[i - 1];
         r[i] -= f * r[i - 1];
     }
+    let hn = (t[n - 1] - t[n - 2]).max(1e-15);
+    di[n - 1] = 2.0;
+    r[n - 1] = 3.0 * (v[n - 1] - v[n - 2]) / hn;
+    let f = 1.0 / di[n - 2];
+    di[n - 1] -= f * up[n - 2];
+    r[n - 1] -= f * r[n - 2];
     r[n - 1] /= di[n - 1];
     for i in (0..n - 1).rev() {
         r[i] = (r[i] - up[i] * r[i + 1]) / di[i];
     }
+}
+
+/// Slopes of the smooth curve (cubic spline) through `v` at `t`.
+pub(crate) fn slopes(t: &[f64], v: &[f64]) -> Vec<f64> {
+    let mut di = Vec::new();
+    let mut up = Vec::new();
+    let mut r = Vec::new();
+    slopes_into(t, v, &mut di, &mut up, &mut r);
     r
 }
 
@@ -747,7 +998,7 @@ mod tests {
 
     #[test]
     fn solve_handles_odd_matrix_and_odd_thread_chunks() {
-        for (n, threads) in [(33, 1), (34, 3), (161, 4), (160, 3)] {
+        for (n, threads) in [(33, 1), (34, 3), (35, 1), (36, 1), (161, 4), (160, 3)] {
             let w = n + 1;
             let mut m = vec![0.01f64; n * w];
             let rhs = 2.0 + 0.01 * (n - 1) as f64;
@@ -759,5 +1010,39 @@ mod tests {
             let max_err = (0..n).map(|i| (m[i * w + n] - 1.0).abs()).fold(0.0f64, f64::max);
             assert!(max_err < 1e-12, "n={n} threads={threads} max_err={max_err:e}");
         }
+    }
+
+    #[test]
+    fn solve_guards_singular_matrix_and_tank_handles_empty_skin() {
+        // Singular 4x4 system must remain finite (no NaN/Inf from 0 pivot).
+        let mut m = vec![0.0f64; 4 * 5];
+        m[0] = 2.0;
+        m[4] = 4.0;
+        solve(&mut m, 4, 1);
+        assert!(m.iter().all(|v| v.is_finite()), "non-finite solution: {m:?}");
+        assert!((m[4] - 2.0).abs() < 1e-12);
+
+        // Degenerate Reef & empty skin must not panic.
+        let mut t = super::Tank::new(super::Reef { height: 0.0, length: 0.0, trough: f64::NAN, shelf: 0.0, ramp: 0.0 }, f64::NAN);
+        assert!(t.skin.len() >= 2 && t.books().0.is_finite() && t.books().1.is_finite());
+        t.skin.clear();
+        assert_eq!(t.lip(), None);
+        assert!(!t.landed());
+        assert_eq!(t.step(), 0.0);
+    }
+
+    #[test]
+    fn tank_step_reuses_scratch_buffers_in_steady_state() {
+        let mut tank = super::Tank::new(super::Reef::HOLLOW, 0.04);
+        tank.step();
+        let m_cap_before = tank.scratch.m.capacity();
+        let r2_cap_before = tank.scratch.r2_sym.capacity();
+        for _ in 0..4 {
+            tank.step();
+        }
+        assert!(tank.scratch.m.capacity() >= m_cap_before && m_cap_before > 0);
+        assert!(tank.scratch.r2_sym.capacity() >= r2_cap_before && r2_cap_before > 0);
+        let (vol, eng) = tank.books();
+        assert!(vol.is_finite() && eng.is_finite());
     }
 }
