@@ -2439,8 +2439,31 @@ pub use crate::clob_v2::ClobV2GpuParams;
 ///
 /// Validates strictly under `wgpu::naga::valid::ValidationFlags::all()` with
 /// `Capabilities::empty()` (no `SHADER_F16`, no `SHADER_INT64`).
-pub const WGSL_CINEMA_CARTRIDGE_PASS: &str = r#"
-const FLAG_GLARE: u32 = 1u;
+/// Single source of truth for the shared `FPCINE01` + `CLOB` v2 WGSL compute shader core
+/// consumed by both [`WGSL_CINEMA_CARTRIDGE_PASS`] and [`WGSL_FUSED_PIXSOMA_CINE_PASS`].
+macro_rules! build_cinema_wgsl_shader {
+    (
+        extra_consts: $extra_consts:literal,
+        binding_10: $binding_10:literal,
+        extra_structs_bindings: $extra_structs_bindings:literal,
+        extra_helpers: $extra_helpers:literal,
+        ds_entry: $ds_entry:literal,
+        ds_pre: $ds_pre:literal,
+        ds_pixel_load: $ds_pixel_load:literal,
+        sample_helpers: $sample_helpers:literal,
+        comp_prelude: $comp_prelude:literal,
+        comp_center_init: $comp_center_init:literal,
+        comp_weave_sample: $comp_weave_sample:literal,
+        comp_ca_samples: $comp_ca_samples:literal,
+        comp_mtf_samples: $comp_mtf_samples:literal,
+        comp_dof_pre: $comp_dof_pre:literal,
+        comp_dof_sample: $comp_dof_sample:literal,
+        comp_dof_mix: $comp_dof_mix:literal,
+        comp_dir_samples: $comp_dir_samples:literal,
+        comp_out_write: $comp_out_write:literal $(,)?
+    ) => {
+        concat!(
+r#"const FLAG_GLARE: u32 = 1u;
 const FLAG_HAL: u32 = 2u;
 const FLAG_DIR: u32 = 4u;
 const FLAG_LUT: u32 = 8u;
@@ -2451,10 +2474,9 @@ const FLAG_HAS_DOF: u32 = 128u;
 const FLAG_CLOB_V2: u32 = 256u;
 const FLAG_DEPTH_NDC_01: u32 = 512u;
 
-const LUT_SIZE: u32 = 16u;
-const LUT_MAX_F: f32 = 15.0;
-const F16_MAX_FINITE: f32 = 65504.0;
-
+"#,
+            $extra_consts,
+r#"
 struct CinemaGpuParams {
     dims: vec4<u32>,
     frame_flags: vec4<u32>,
@@ -2474,22 +2496,6 @@ struct CinemaGpuParams {
     hal_out_taps: array<vec4<f32>, 3>,
 };
 
-@group(0) @binding(0) var<uniform> params: CinemaGpuParams;
-@group(0) @binding(1) var hdr_tex: texture_2d<f32>;
-@group(0) @binding(2) var mask_tex: texture_2d<f32>;
-@group(0) @binding(3) var glare_out_tex: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(4) var hal_out_tex: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(5) var lut_tex: texture_3d<f32>;
-@group(0) @binding(6) var depth_tex: texture_2d<f32>;
-@group(0) @binding(7) var glare_tex: texture_2d<f32>;
-@group(0) @binding(8) var hal_tex: texture_2d<f32>;
-@group(0) @binding(9) var linear_sampler: sampler;
-@group(0) @binding(10) var<storage, read_write> output_buf: array<u32>;
-@group(0) @binding(11) var hal_out2_tex: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(12) var hal_b_tex: texture_2d<f32>;
-@group(0) @binding(13) var dir_out_tex: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(14) var dir_tex: texture_2d<f32>;
-
 struct ClobV2GpuParams {
     vignette: vec4<f32>,
     vignette_tint: vec4<f32>,
@@ -2503,9 +2509,28 @@ struct ClobV2GpuParams {
     dipole_grain_bands: vec4<f32>,
 };
 
+"#,
+r#"@group(0) @binding(0) var<uniform> params: CinemaGpuParams;
+@group(0) @binding(1) var hdr_tex: texture_2d<f32>;
+@group(0) @binding(2) var mask_tex: texture_2d<f32>;
+@group(0) @binding(3) var glare_out_tex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(4) var hal_out_tex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(5) var lut_tex: texture_3d<f32>;
+@group(0) @binding(6) var depth_tex: texture_2d<f32>;
+@group(0) @binding(7) var glare_tex: texture_2d<f32>;
+@group(0) @binding(8) var hal_tex: texture_2d<f32>;
+@group(0) @binding(9) var linear_sampler: sampler;
+"#,
+            $binding_10,
+r#"@group(0) @binding(11) var hal_out2_tex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(12) var hal_b_tex: texture_2d<f32>;
+@group(0) @binding(13) var dir_out_tex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(14) var dir_tex: texture_2d<f32>;
 @group(0) @binding(15) var<uniform> clob_v2: ClobV2GpuParams;
 
-fn sanitize_hdr_s(v: f32) -> f32 {
+"#,
+            $extra_structs_bindings,
+r#"fn sanitize_hdr_s(v: f32) -> f32 {
     return select(0.0, v, v >= 0.0 && v < 3.4e38);
 }
 
@@ -2535,7 +2560,9 @@ fn load_linear_depth(c: vec2<i32>, flags: u32) -> f32 {
     return sanitize_depth(raw_d);
 }
 
-fn extract_glare_scatter(hdr: vec3<f32>, threshold: f32, scatter_frac: f32) -> vec3<f32> {
+"#,
+            $extra_helpers,
+r#"fn extract_glare_scatter(hdr: vec3<f32>, threshold: f32, scatter_frac: f32) -> vec3<f32> {
     let luma = 0.2126 * hdr.r + 0.7152 * hdr.g + 0.0722 * hdr.b;
     if (luma <= threshold || luma <= 1e-6) {
         return vec3<f32>(0.0);
@@ -2657,9 +2684,9 @@ fn eval_gate_weave_px(frame_idx: u32, weave: vec4<f32>) -> vec2<f32> {
     return vec2<f32>(wx, wy);
 }
 
-@compute @workgroup_size(16, 8, 1)
-fn cs_downsample_aux(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let qw = params.dims.z;
+"#,
+            $ds_entry,
+r#"    let qw = params.dims.z;
     let qh = params.dims.w;
     if (gid.x >= qw || gid.y >= qh) {
         return;
@@ -2681,7 +2708,9 @@ fn cs_downsample_aux(@builtin(global_invocation_id) gid: vec3<u32>) {
     let m_frac = clamp(clob_v2.moffat_glare.y * 0.30, 0.0, 0.45);
     let h_thresh = params.halation_rgb_strength.w;
 
-    var g_sum = vec3<f32>(0.0);
+"#,
+            $ds_pre,
+r#"    var g_sum = vec3<f32>(0.0);
     var h_sum = vec3<f32>(0.0);
     var d_sum = 0.0;
     var wsum = 0.0;
@@ -2702,8 +2731,9 @@ fn cs_downsample_aux(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (use_mask && textureLoad(mask_tex, coord, 0).r > 0.0) {
                 continue;
             }
-            let rgb = sanitize_hdr3(textureLoad(hdr_tex, coord, 0).rgb);
-            if (use_glare) {
+"#,
+            $ds_pixel_load,
+r#"            if (use_glare) {
                 g_sum = g_sum + extract_glare_scatter(rgb, g_thresh, g_frac);
             } else if (use_moffat_halo) {
                 g_sum = g_sum + extract_glare_scatter(rgb, 0.85, m_frac);
@@ -2942,23 +2972,9 @@ fn clamp_coord_i(v: f32, limit: u32) -> i32 {
     return i32(clamp(round(v), 0.0, max_i));
 }
 
-fn sample_dir_log(uv: vec2<f32>, use_mask: bool) -> vec2<f32> {
-    if (use_mask && textureSampleLevel(mask_tex, linear_sampler, uv, 0.0).r > 0.0) {
-        return vec2<f32>(0.0, 0.0);
-    }
-    let rgb = sanitize_hdr3(textureSampleLevel(hdr_tex, linear_sampler, uv, 0.0).rgb);
-    let luma = max(0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b, 1e-4);
-    return vec2<f32>(log(luma), 1.0);
-}
-
-fn sample_hdr_masked(uv: vec2<f32>, fallback: vec3<f32>, use_mask: bool) -> vec3<f32> {
-    if (use_mask && textureSampleLevel(mask_tex, linear_sampler, uv, 0.0).r > 0.0) {
-        return fallback;
-    }
-    return sanitize_hdr3(textureSampleLevel(hdr_tex, linear_sampler, uv, 0.0).rgb);
-}
-
-fn eval_clarity_dog_gain(hdr: vec3<f32>, q_uv_s: vec2<f32>) -> f32 {
+"#,
+            $sample_helpers,
+r#"fn eval_clarity_dog_gain(hdr: vec3<f32>, q_uv_s: vec2<f32>) -> f32 {
     let c_luma = max(0.2126 * hdr.r + 0.7152 * hdr.g + 0.0722 * hdr.b, 1e-4);
     let fine_log2 = log2(c_luma);
     let d_q = textureSampleLevel(dir_tex, linear_sampler, q_uv_s, 0.0).rg;
@@ -2974,29 +2990,9 @@ fn eval_clarity_dog_gain(hdr: vec3<f32>, q_uv_s: vec2<f32>) -> f32 {
     return clamp(exp2(clarity_k * soft_dog), 0.60, 1.65);
 }
 
-fn pack_rgba8_u32(rgb: vec3<f32>) -> u32 {
-    return pack4x8unorm(vec4<f32>(sanitize_unit(rgb.r), sanitize_unit(rgb.g), sanitize_unit(rgb.b), 1.0));
-}
-
-@compute @workgroup_size(32, 8, 1)
-fn cs_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let w = params.dims.x;
-    let h = params.dims.y;
-    if (gid.x >= w || gid.y >= h) {
-        return;
-    }
-    let flags = params.frame_flags.z;
-    let use_mask = (flags & FLAG_HAS_UI_MASK) != 0u;
-    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
-    let out_idx = gid.y * w + gid.x;
-    let raw_loaded = sanitize_hdr3(textureLoad(hdr_tex, coord, 0).rgb);
-
-    if (use_mask && textureLoad(mask_tex, coord, 0).r > 0.0) {
-        output_buf[out_idx] = pack_rgba8_u32(clamp(raw_loaded, vec3<f32>(0.0), vec3<f32>(1.0)));
-        return;
-    }
-
-    let w_f = f32(w);
+"#,
+            $comp_prelude,
+r#"    let w_f = f32(w);
     let h_f = f32(h);
     let inv_w = 1.0 / w_f;
     let inv_h = 1.0 / h_f;
@@ -3008,8 +3004,9 @@ fn cs_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
     let r2_n = clamp(r2 * 0.5, 0.0, 1.0);
     let use_clob = (flags & FLAG_CLOB_V2) != 0u;
 
-    var raw_center = raw_loaded;
-    var uv_s = uv;
+"#,
+            $comp_center_init,
+r#"    var uv_s = uv;
     var weave_px = vec2<f32>(0.0, 0.0);
     var q_uv = vec2<f32>(
         (f32(gid.x) + 0.5) / f32(params.dims.z * 4u),
@@ -3021,8 +3018,9 @@ fn cs_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
         weave_px = eval_gate_weave_px(params.frame_flags.x, clob_v2.gate_weave);
         if (abs(weave_px.x) > 1e-6 || abs(weave_px.y) > 1e-6) {
             uv_s = clamp(uv + weave_px * vec2<f32>(inv_w, inv_h), half_px, vec2<f32>(1.0) - half_px);
-            raw_center = sample_hdr_masked(uv_s, raw_loaded, use_mask);
-            q_uv = clamp(
+"#,
+            $comp_weave_sample,
+r#"            q_uv = clamp(
                 vec2<f32>(
                     (f32(gid.x) + 0.5 + weave_px.x) / f32(params.dims.z * 4u),
                     (f32(gid.y) + 0.5 + weave_px.y) / f32(params.dims.w * 4u),
@@ -3038,9 +3036,9 @@ fn cs_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
             let ca_uv = vec2<f32>(nx, ny) * ca_k;
             let uv_r = clamp(uv_s + ca_uv, half_px, vec2<f32>(1.0) - half_px);
             let uv_b = clamp(uv_s - ca_uv, half_px, vec2<f32>(1.0) - half_px);
-            let sr = sample_hdr_masked(uv_r, raw_center, use_mask).r;
-            let sb = sample_hdr_masked(uv_b, raw_center, use_mask).b;
-            raw_center = vec3<f32>(sr, raw_center.g, sb);
+"#,
+            $comp_ca_samples,
+r#"            raw_center = vec3<f32>(sr, raw_center.g, sb);
         }
 
         // 3. Radial edge MTF softness blend toward symmetric low-pass sample (sharp optical sweet spot).
@@ -3048,11 +3046,9 @@ fn cs_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
         let soft_w = clamp(clob_v2.mtf_ca.y * r_edge * r_edge, 0.0, 0.85);
         if (soft_w > 1e-3 && clob_v2.mtf_ca.z > 1e-4) {
             let d_lp = vec2<f32>(clob_v2.mtf_ca.z * inv_w, clob_v2.mtf_ca.z * inv_h);
-            let p1 = sample_hdr_masked(clamp(uv_s + vec2<f32>(d_lp.x, d_lp.y), half_px, vec2<f32>(1.0) - half_px), raw_center, use_mask);
-            let p2 = sample_hdr_masked(clamp(uv_s + vec2<f32>(-d_lp.x, d_lp.y), half_px, vec2<f32>(1.0) - half_px), raw_center, use_mask);
-            let p3 = sample_hdr_masked(clamp(uv_s + vec2<f32>(d_lp.x, -d_lp.y), half_px, vec2<f32>(1.0) - half_px), raw_center, use_mask);
-            let p4 = sample_hdr_masked(clamp(uv_s + vec2<f32>(-d_lp.x, -d_lp.y), half_px, vec2<f32>(1.0) - half_px), raw_center, use_mask);
-            let lp_rgb = (p1 + p2 + p3 + p4) * 0.25;
+"#,
+            $comp_mtf_samples,
+r#"            let lp_rgb = (p1 + p2 + p3 + p4) * 0.25;
             raw_center = mix(raw_center, lp_rgb, soft_w);
         }
     }
@@ -3139,7 +3135,9 @@ fn cs_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
             vec2<f32>(0.70710677, -0.70710677),
             vec2<f32>(-0.70710677, -0.70710677),
         );
-        for (var d = 0u; d < 8u; d = d + 1u) {
+"#,
+            $comp_dof_pre,
+r#"        for (var d = 0u; d < 8u; d = d + 1u) {
             let dir = dof_offsets[d];
             let fx = clamp_coord_i(fx0 + dir.x * dof_radius_x, w);
             let fy = clamp_coord_i(fy0 + dir.y * dof_radius_y, h);
@@ -3148,25 +3146,24 @@ fn cs_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let f_depth = load_linear_depth(fc, flags);
                 let f_coc = circle_of_confusion_px(f_depth, h_f);
                 let fw = select(clamp(f_coc / max(coc_px, 1e-3), 0.1, 1.0), 1.0, f_depth >= center_depth || f_coc >= coc_px);
-                let f_hdr = sanitize_hdr3(textureLoad(hdr_tex, fc, 0).rgb);
-                dof_accum = dof_accum + f_hdr * fw;
+"#,
+            $comp_dof_sample,
+r#"                dof_accum = dof_accum + f_hdr * fw;
                 dof_weight = dof_weight + fw;
             }
         }
     }
 
     let gtao_factor = clamp(1.0 - (gtao_occ * 0.125) * gtao_strength, 0.15, 1.0);
-    var hdr = mix(center_hdr, dof_accum / dof_weight, dof_blend) * gtao_factor;
-
-    if ((flags & FLAG_DIR) != 0u) {
+"#,
+            $comp_dof_mix,
+r#"    if ((flags & FLAG_DIR) != 0u) {
         let c_luma = max(0.2126 * raw_center.r + 0.7152 * raw_center.g + 0.0722 * raw_center.b, 1e-4);
         let center_log = log2(c_luma) * 0.69314718;
         let d_in = vec2<f32>(1.05 * inv_w, 1.05 * inv_h);
-        let s1 = sample_dir_log(uv_s + vec2<f32>(d_in.x, d_in.y), use_mask);
-        let s2 = sample_dir_log(uv_s + vec2<f32>(-d_in.x, d_in.y), use_mask);
-        let s3 = sample_dir_log(uv_s + vec2<f32>(d_in.x, -d_in.y), use_mask);
-        let s4 = sample_dir_log(uv_s + vec2<f32>(-d_in.x, -d_in.y), use_mask);
-        let in_sum = vec2<f32>(center_log * 0.5, 0.5) + (s1 + s2 + s3 + s4) * 0.125;
+"#,
+            $comp_dir_samples,
+r#"        let in_sum = vec2<f32>(center_log * 0.5, 0.5) + (s1 + s2 + s3 + s4) * 0.125;
         let dir_inner = in_sum.x / max(in_sum.y, 1e-4);
 
         let d_q = textureSampleLevel(dir_tex, linear_sampler, q_uv, 0.0).rg;
@@ -3283,9 +3280,94 @@ fn cs_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
         out_rgb = clamp(lit + g_rgb * amp, vec3<f32>(0.0), vec3<f32>(1.0));
     }
 
-    output_buf[out_idx] = pack_rgba8_u32(out_rgb);
+"#,
+            $comp_out_write,
+        )
+    };
 }
-"#;
+
+pub const WGSL_CINEMA_CARTRIDGE_PASS: &str = build_cinema_wgsl_shader!{
+    extra_consts: r#"const LUT_SIZE: u32 = 16u;
+const LUT_MAX_F: f32 = 15.0;
+const F16_MAX_FINITE: f32 = 65504.0;
+"#,
+    binding_10: r#"@group(0) @binding(10) var<storage, read_write> output_buf: array<u32>;
+"#,
+    extra_structs_bindings: r#""#,
+    extra_helpers: r#""#,
+    ds_entry: r#"@compute @workgroup_size(16, 8, 1)
+fn cs_downsample_aux(@builtin(global_invocation_id) gid: vec3<u32>) {
+"#,
+    ds_pre: r#""#,
+    ds_pixel_load: r#"            let rgb = sanitize_hdr3(textureLoad(hdr_tex, coord, 0).rgb);
+"#,
+    sample_helpers: r#"fn sample_dir_log(uv: vec2<f32>, use_mask: bool) -> vec2<f32> {
+    if (use_mask && textureSampleLevel(mask_tex, linear_sampler, uv, 0.0).r > 0.0) {
+        return vec2<f32>(0.0, 0.0);
+    }
+    let rgb = sanitize_hdr3(textureSampleLevel(hdr_tex, linear_sampler, uv, 0.0).rgb);
+    let luma = max(0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b, 1e-4);
+    return vec2<f32>(log(luma), 1.0);
+}
+
+fn sample_hdr_masked(uv: vec2<f32>, fallback: vec3<f32>, use_mask: bool) -> vec3<f32> {
+    if (use_mask && textureSampleLevel(mask_tex, linear_sampler, uv, 0.0).r > 0.0) {
+        return fallback;
+    }
+    return sanitize_hdr3(textureSampleLevel(hdr_tex, linear_sampler, uv, 0.0).rgb);
+}
+
+"#,
+    comp_prelude: r#"fn pack_rgba8_u32(rgb: vec3<f32>) -> u32 {
+    return pack4x8unorm(vec4<f32>(sanitize_unit(rgb.r), sanitize_unit(rgb.g), sanitize_unit(rgb.b), 1.0));
+}
+
+@compute @workgroup_size(32, 8, 1)
+fn cs_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = params.dims.x;
+    let h = params.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let flags = params.frame_flags.z;
+    let use_mask = (flags & FLAG_HAS_UI_MASK) != 0u;
+    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let out_idx = gid.y * w + gid.x;
+    let raw_loaded = sanitize_hdr3(textureLoad(hdr_tex, coord, 0).rgb);
+
+    if (use_mask && textureLoad(mask_tex, coord, 0).r > 0.0) {
+        output_buf[out_idx] = pack_rgba8_u32(clamp(raw_loaded, vec3<f32>(0.0), vec3<f32>(1.0)));
+        return;
+    }
+
+"#,
+    comp_center_init: r#"    var raw_center = raw_loaded;
+"#,
+    comp_weave_sample: r#"            raw_center = sample_hdr_masked(uv_s, raw_loaded, use_mask);
+"#,
+    comp_ca_samples: r#"            let sr = sample_hdr_masked(uv_r, raw_center, use_mask).r;
+            let sb = sample_hdr_masked(uv_b, raw_center, use_mask).b;
+"#,
+    comp_mtf_samples: r#"            let p1 = sample_hdr_masked(clamp(uv_s + vec2<f32>(d_lp.x, d_lp.y), half_px, vec2<f32>(1.0) - half_px), raw_center, use_mask);
+            let p2 = sample_hdr_masked(clamp(uv_s + vec2<f32>(-d_lp.x, d_lp.y), half_px, vec2<f32>(1.0) - half_px), raw_center, use_mask);
+            let p3 = sample_hdr_masked(clamp(uv_s + vec2<f32>(d_lp.x, -d_lp.y), half_px, vec2<f32>(1.0) - half_px), raw_center, use_mask);
+            let p4 = sample_hdr_masked(clamp(uv_s + vec2<f32>(-d_lp.x, -d_lp.y), half_px, vec2<f32>(1.0) - half_px), raw_center, use_mask);
+"#,
+    comp_dof_pre: r#""#,
+    comp_dof_sample: r#"                let f_hdr = sanitize_hdr3(textureLoad(hdr_tex, fc, 0).rgb);
+"#,
+    comp_dof_mix: r#"    var hdr = mix(center_hdr, dof_accum / dof_weight, dof_blend) * gtao_factor;
+
+"#,
+    comp_dir_samples: r#"        let s1 = sample_dir_log(uv_s + vec2<f32>(d_in.x, d_in.y), use_mask);
+        let s2 = sample_dir_log(uv_s + vec2<f32>(-d_in.x, d_in.y), use_mask);
+        let s3 = sample_dir_log(uv_s + vec2<f32>(d_in.x, -d_in.y), use_mask);
+        let s4 = sample_dir_log(uv_s + vec2<f32>(-d_in.x, -d_in.y), use_mask);
+"#,
+    comp_out_write: r#"    output_buf[out_idx] = pack_rgba8_u32(out_rgb);
+}
+"#,
+};
 
 /// Exact 384-byte std140/WGSL uniform buffer layout for [`CinemaCartridgeGpuRunner`].
 #[repr(C)]
@@ -4744,58 +4826,17 @@ fn pack_cinema_gpu_params(
 ///
 /// Validates strictly under `wgpu::naga::valid::ValidationFlags::all()` with
 /// `Capabilities::empty()`.
-pub const WGSL_FUSED_PIXSOMA_CINE_PASS: &str = r#"
-const FLAG_GLARE: u32 = 1u;
-const FLAG_HAL: u32 = 2u;
-const FLAG_DIR: u32 = 4u;
-const FLAG_LUT: u32 = 8u;
-const FLAG_GRAIN: u32 = 16u;
-const FLAG_GTAO: u32 = 32u;
-const FLAG_HAS_UI_MASK: u32 = 64u;
-const FLAG_HAS_DOF: u32 = 128u;
-const FLAG_CLOB_V2: u32 = 256u;
-const FLAG_DEPTH_NDC_01: u32 = 512u;
-
-const LUT_MAX_F: f32 = 15.0;
+pub const WGSL_FUSED_PIXSOMA_CINE_PASS: &str = build_cinema_wgsl_shader!{
+    extra_consts: r#"const LUT_MAX_F: f32 = 15.0;
 const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
 const F16_MAX_FINITE: f32 = 65504.0;
 const DEPTH_REL_MAX: f32 = 0.20;
 const DEPTH_ABS_MIN: f32 = 0.25;
 const NORMAL_DOT_MIN: f32 = 0.25;
-
-struct CinemaGpuParams {
-    dims: vec4<u32>,
-    frame_flags: vec4<u32>,
-    tone: vec4<f32>,
-    cmy_row0: vec4<f32>,
-    cmy_row1: vec4<f32>,
-    cmy_row2: vec4<f32>,
-    halation_rgb_strength: vec4<f32>,
-    dir_grain_params: vec4<f32>,
-    gtao_lens_params: vec4<f32>,
-    lens_coc: vec4<f32>,
-    glare_params: vec4<f32>,
-    tap_counts: vec4<u32>,
-    glare_taps_x: array<vec4<f32>, 3>,
-    glare_taps_y: array<vec4<f32>, 3>,
-    hal_in_taps: array<vec4<f32>, 3>,
-    hal_out_taps: array<vec4<f32>, 3>,
-};
-
-struct ClobV2GpuParams {
-    vignette: vec4<f32>,
-    vignette_tint: vec4<f32>,
-    shadow_toe: vec4<f32>,
-    grain_clarity: vec4<f32>,
-    highlight_chroma: vec4<f32>,
-    gate_weave: vec4<f32>,
-    mtf_ca: vec4<f32>,
-    moffat_glare: vec4<f32>,
-    clarity_dog_bands: vec4<f32>,
-    dipole_grain_bands: vec4<f32>,
-};
-
-struct PixSomaV2Uniforms {
+"#,
+    binding_10: r#"@group(0) @binding(10) var output_tex: texture_storage_2d<rgba8unorm, write>;
+"#,
+    extra_structs_bindings: r#"struct PixSomaV2Uniforms {
     dims: vec4<u32>,       // x = full_w, y = full_h, z = lw | (lh << 16), w = scale (2 | 4)
     lam_params: vec4<f32>, // x = lambda, y = surprise_lo, z = surprise_inv_span, w = sparse_floor
 };
@@ -4807,22 +4848,6 @@ struct PixSomaV2SurfaceCompact {
     depth_flags_rough: u32,
 };
 
-@group(0) @binding(0) var<uniform> params: CinemaGpuParams;
-@group(0) @binding(1) var hdr_tex: texture_2d<f32>;
-@group(0) @binding(2) var mask_tex: texture_2d<f32>;
-@group(0) @binding(3) var glare_out_tex: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(4) var hal_out_tex: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(5) var lut_tex: texture_3d<f32>;
-@group(0) @binding(6) var depth_tex: texture_2d<f32>;
-@group(0) @binding(7) var glare_tex: texture_2d<f32>;
-@group(0) @binding(8) var hal_tex: texture_2d<f32>;
-@group(0) @binding(9) var linear_sampler: sampler;
-@group(0) @binding(10) var output_tex: texture_storage_2d<rgba8unorm, write>;
-@group(0) @binding(11) var hal_out2_tex: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(12) var hal_b_tex: texture_2d<f32>;
-@group(0) @binding(13) var dir_out_tex: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(14) var dir_tex: texture_2d<f32>;
-@group(0) @binding(15) var<uniform> clob_v2: ClobV2GpuParams;
 @group(0) @binding(16) var<uniform> pixsoma_u: PixSomaV2Uniforms;
 @group(0) @binding(17) var lowres_delta_tex: texture_2d<f32>;
 @group(0) @binding(18) var<storage, read> surfaces: array<PixSomaV2SurfaceCompact>;
@@ -4832,37 +4857,8 @@ fn is_finite_f(x: f32) -> bool {
     return (x > -1e30) && (x < 1e30);
 }
 
-fn sanitize_hdr_s(v: f32) -> f32 {
-    return select(0.0, v, v >= 0.0 && v < 3.4e38);
-}
-
-fn sanitize_hdr3(rgb: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(sanitize_hdr_s(rgb.r), sanitize_hdr_s(rgb.g), sanitize_hdr_s(rgb.b));
-}
-
-fn sanitize_unit(v: f32) -> f32 {
-    return select(0.0, clamp(v, 0.0, 1.0), v >= -3.4e38 && v <= 3.4e38);
-}
-
-fn sanitize_depth(d: f32) -> f32 {
-    return select(1e4, d, d > 1e-4 && d < 3.4e38);
-}
-
-fn load_linear_depth(c: vec2<i32>, flags: u32) -> f32 {
-    let raw_d = textureLoad(depth_tex, c, 0).r;
-    if ((flags & FLAG_DEPTH_NDC_01) != 0u) {
-        if (raw_d >= 0.99999 || raw_d <= 0.0 || !(raw_d < 3.4e38)) {
-            return 1e4;
-        }
-        let near_m = max(params.glare_params.z, 1e-4);
-        let far_m = max(params.glare_params.w, near_m + 1e-3);
-        let denom = max(far_m - raw_d * (far_m - near_m), 1e-6);
-        return sanitize_depth((near_m * far_m) / denom);
-    }
-    return sanitize_depth(raw_d);
-}
-
-fn f16_to_f32(h: u32) -> f32 {
+"#,
+    extra_helpers: r#"fn f16_to_f32(h: u32) -> f32 {
     let s = (h & 0x8000u) << 16u;
     let e = (h >> 10u) & 0x1Fu;
     let m = h & 0x03FFu;
@@ -4908,153 +4904,11 @@ fn bilateral_tap_weight(g: vec2<u32>, d_c: f32, n_c: vec3<f32>, sky_c: bool, d_i
     return bw * (nd2 * nd2) / (1.0 + dd * dd);
 }
 
-fn extract_glare_scatter(hdr: vec3<f32>, threshold: f32, scatter_frac: f32) -> vec3<f32> {
-    let luma = 0.2126 * hdr.r + 0.7152 * hdr.g + 0.0722 * hdr.b;
-    if (luma <= threshold || luma <= 1e-6) {
-        return vec3<f32>(0.0);
-    }
-    let s = clamp(scatter_frac * (1.0 - threshold / luma), 0.0, scatter_frac);
-    return hdr * s;
-}
-
-fn extract_bloom_energy(hdr: vec3<f32>, threshold: f32) -> vec3<f32> {
-    let luma = 0.2126 * hdr.r + 0.7152 * hdr.g + 0.0722 * hdr.b;
-    if (luma <= threshold || luma <= 1e-5) {
-        return vec3<f32>(0.0);
-    }
-    let excess = luma - threshold;
-    let compressed = excess / (1.0 + excess * 0.25);
-    return hdr * (compressed / luma);
-}
-
-fn tap_pair(taps: array<vec4<f32>, 3>, idx: u32) -> vec2<f32> {
-    let v = taps[idx >> 1u];
-    return select(v.xy, v.zw, (idx & 1u) != 0u);
-}
-
-fn blur_1d_tex_h(
-    src_tex: texture_2d<f32>,
-    uv: vec2<f32>,
-    inv_qw: f32,
-    taps: array<vec4<f32>, 3>,
-    count: u32,
-) -> vec4<f32> {
-    let c0 = tap_pair(taps, 0u);
-    var acc = textureSampleLevel(src_tex, linear_sampler, uv, 0.0) * c0.y;
-    for (var i = 1u; i < count; i = i + 1u) {
-        let p = tap_pair(taps, i);
-        let dx = vec2<f32>(p.x * inv_qw, 0.0);
-        acc = acc + (textureSampleLevel(src_tex, linear_sampler, uv + dx, 0.0)
-            + textureSampleLevel(src_tex, linear_sampler, uv - dx, 0.0)) * p.y;
-    }
-    return acc;
-}
-
-fn blur_1d_tex_v(
-    src_tex: texture_2d<f32>,
-    uv: vec2<f32>,
-    inv_qh: f32,
-    taps: array<vec4<f32>, 3>,
-    count: u32,
-) -> vec4<f32> {
-    let c0 = tap_pair(taps, 0u);
-    var acc = textureSampleLevel(src_tex, linear_sampler, uv, 0.0) * c0.y;
-    for (var i = 1u; i < count; i = i + 1u) {
-        let p = tap_pair(taps, i);
-        let dy = vec2<f32>(0.0, p.x * inv_qh);
-        acc = acc + (textureSampleLevel(src_tex, linear_sampler, uv + dy, 0.0)
-            + textureSampleLevel(src_tex, linear_sampler, uv - dy, 0.0)) * p.y;
-    }
-    return acc;
-}
-
-fn moffat_profile_w(r_q: f32, alpha: f32, beta: f32) -> f32 {
-    let ra = r_q / max(alpha, 0.5);
-    return pow(1.0 + ra * ra, -clamp(beta, 1.2, 6.0));
-}
-
-fn blur_1d_moffat_h(
-    src_tex: texture_2d<f32>,
-    uv: vec2<f32>,
-    inv_qw: f32,
-    alpha: f32,
-    beta: f32,
-) -> vec4<f32> {
-    let radii = array<f32, 5>(1.5, 3.5, 5.5, 7.5, 9.5);
-    var acc = textureSampleLevel(src_tex, linear_sampler, uv, 0.0);
-    var wsum = 1.0;
-    for (var i = 0u; i < 5u; i = i + 1u) {
-        let r = radii[i];
-        let w = 2.0 * moffat_profile_w(r, alpha, beta);
-        let dx = vec2<f32>(r * inv_qw, 0.0);
-        acc = acc + (textureSampleLevel(src_tex, linear_sampler, uv + dx, 0.0)
-            + textureSampleLevel(src_tex, linear_sampler, uv - dx, 0.0)) * w;
-        wsum = wsum + 2.0 * w;
-    }
-    return acc * (1.0 / max(wsum, 1e-6));
-}
-
-fn blur_1d_moffat_v(
-    src_tex: texture_2d<f32>,
-    uv: vec2<f32>,
-    inv_qh: f32,
-    alpha: f32,
-    beta: f32,
-) -> vec4<f32> {
-    let radii = array<f32, 5>(1.5, 3.5, 5.5, 7.5, 9.5);
-    var acc = textureSampleLevel(src_tex, linear_sampler, uv, 0.0);
-    var wsum = 1.0;
-    for (var i = 0u; i < 5u; i = i + 1u) {
-        let r = radii[i];
-        let w = 2.0 * moffat_profile_w(r, alpha, beta);
-        let dy = vec2<f32>(0.0, r * inv_qh);
-        acc = acc + (textureSampleLevel(src_tex, linear_sampler, uv + dy, 0.0)
-            + textureSampleLevel(src_tex, linear_sampler, uv - dy, 0.0)) * w;
-        wsum = wsum + 2.0 * w;
-    }
-    return acc * (1.0 / max(wsum, 1e-6));
-}
-
-fn clob_has_clarity_dog() -> bool {
-    let b = clob_v2.clarity_dog_bands;
-    return abs(b.x) > 1e-5 || abs(b.y) > 1e-5 || abs(b.z) > 1e-5 || abs(b.w) > 1e-5;
-}
-
-fn eval_gate_weave_px(frame_idx: u32, weave: vec4<f32>) -> vec2<f32> {
-    if (weave.x <= 1e-6 && weave.y <= 1e-6) {
-        return vec2<f32>(0.0, 0.0);
-    }
-    let t = f32(frame_idx & 65535u) + 0.5;
-    let wx = weave.x * (0.72 * sin(t * weave.z + 0.37) + 0.28 * cos(t * weave.z * 1.618034 + 1.13));
-    let wy = weave.y * (0.72 * cos(t * weave.w + 0.83) + 0.28 * sin(t * weave.w * 1.414214 + 2.09));
-    return vec2<f32>(wx, wy);
-}
-
-@compute @workgroup_size(16, 8, 1)
+"#,
+    ds_entry: r#"@compute @workgroup_size(16, 8, 1)
 fn cs_downsample_aux_fused(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let qw = params.dims.z;
-    let qh = params.dims.w;
-    if (gid.x >= qw || gid.y >= qh) {
-        return;
-    }
-    let w = i32(params.dims.x);
-    let h = i32(params.dims.y);
-    let flags = params.frame_flags.z;
-    let use_glare = (flags & FLAG_GLARE) != 0u;
-    let use_hal = (flags & FLAG_HAL) != 0u;
-    let use_dir = (flags & FLAG_DIR) != 0u;
-    let use_mask = (flags & FLAG_HAS_UI_MASK) != 0u;
-    let use_clob = (flags & FLAG_CLOB_V2) != 0u;
-    let use_moffat_halo = use_clob && clob_v2.moffat_glare.y > 1e-5;
-    let use_clarity_dog = use_clob && clob_has_clarity_dog();
-    let do_glare_ds = use_glare || use_moffat_halo;
-    let do_dir_ds = use_dir || use_clarity_dog;
-    let g_thresh = params.glare_params.x;
-    let g_frac = params.glare_params.y;
-    let m_frac = clamp(clob_v2.moffat_glare.y * 0.30, 0.0, 0.45);
-    let h_thresh = params.halation_rgb_strength.w;
-
-    let lam_u = select(0.0, clamp(pixsoma_u.lam_params.x, 0.0, 1.0), is_finite_f(pixsoma_u.lam_params.x));
+"#,
+    ds_pre: r#"    let lam_u = select(0.0, clamp(pixsoma_u.lam_params.x, 0.0, 1.0), is_finite_f(pixsoma_u.lam_params.x));
     let ps_lw = i32(pixsoma_u.dims.z & 0xFFFFu);
     let ps_lh = i32(pixsoma_u.dims.z >> 16u);
     let ps_scale = max(i32(pixsoma_u.dims.w), 1);
@@ -5078,28 +4932,8 @@ fn cs_downsample_aux_fused(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
-    var g_sum = vec3<f32>(0.0);
-    var h_sum = vec3<f32>(0.0);
-    var d_sum = 0.0;
-    var wsum = 0.0;
-    let bx = i32(gid.x * 4u);
-    let by = i32(gid.y * 4u);
-
-    for (var dy = 0; dy < 4; dy = dy + 1) {
-        let py = by + dy;
-        if (py >= h) {
-            continue;
-        }
-        for (var dx = 0; dx < 4; dx = dx + 1) {
-            let px = bx + dx;
-            if (px >= w) {
-                continue;
-            }
-            let coord = vec2<i32>(px, py);
-            if (use_mask && textureLoad(mask_tex, coord, 0).r > 0.0) {
-                continue;
-            }
-            var rgb = sanitize_hdr3(textureLoad(hdr_tex, coord, 0).rgb);
+"#,
+    ds_pixel_load: r#"            var rgb = sanitize_hdr3(textureLoad(hdr_tex, coord, 0).rgb);
             if (ps_scale == 4) {
                 if (q_guide_valid) {
                     let surf_p = surfaces[u32(py) * u32(w) + u32(px)];
@@ -5133,246 +4967,8 @@ fn cs_downsample_aux_fused(@builtin(global_invocation_id) gid: vec3<u32>) {
                     }
                 }
             }
-            if (use_glare) {
-                g_sum = g_sum + extract_glare_scatter(rgb, g_thresh, g_frac);
-            } else if (use_moffat_halo) {
-                g_sum = g_sum + extract_glare_scatter(rgb, 0.85, m_frac);
-            }
-            if (use_hal) {
-                h_sum = h_sum + extract_bloom_energy(rgb, h_thresh);
-            }
-            if (do_dir_ds) {
-                let luma = max(0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b, 1e-4);
-                d_sum = d_sum + log2(luma);
-            }
-            wsum = wsum + 1.0;
-        }
-    }
-
-    let inv_16 = 1.0 / 16.0;
-    let a = wsum * inv_16;
-    let out_c = vec2<i32>(i32(gid.x), i32(gid.y));
-    if (do_glare_ds) {
-        textureStore(glare_out_tex, out_c, vec4<f32>(min(sanitize_hdr3(g_sum * inv_16), vec3<f32>(F16_MAX_FINITE)), a));
-    }
-    if (use_hal) {
-        textureStore(hal_out_tex, out_c, vec4<f32>(min(sanitize_hdr3(h_sum * inv_16), vec3<f32>(F16_MAX_FINITE)), a));
-    }
-    if (do_dir_ds) {
-        textureStore(dir_out_tex, out_c, vec4<f32>(d_sum * inv_16, a, 0.0, 0.0));
-    }
-}
-
-@compute @workgroup_size(16, 8, 1)
-fn cs_blur_h(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let qw = params.dims.z;
-    let qh = params.dims.w;
-    if (gid.x >= qw || gid.y >= qh) {
-        return;
-    }
-    let flags = params.frame_flags.z;
-    let use_glare = (flags & FLAG_GLARE) != 0u;
-    let use_clob = (flags & FLAG_CLOB_V2) != 0u;
-    let use_moffat_halo = use_clob && clob_v2.moffat_glare.y > 1e-5;
-    let inv_qw = 1.0 / f32(qw);
-    let uv = vec2<f32>((f32(gid.x) + 0.5) * inv_qw, (f32(gid.y) + 0.5) / f32(qh));
-    let out_c = vec2<i32>(i32(gid.x), i32(gid.y));
-
-    if (use_glare && use_moffat_halo) {
-        let g_gauss = blur_1d_tex_h(glare_tex, uv, inv_qw, params.glare_taps_x, params.tap_counts.x);
-        let g_moff = blur_1d_moffat_h(glare_tex, uv, inv_qw, clob_v2.moffat_glare.z, clob_v2.moffat_glare.w);
-        let wing_mix = clamp(clob_v2.moffat_glare.y / (1.0 + clob_v2.moffat_glare.y), 0.0, 0.75);
-        let g = mix(g_gauss, g_moff, wing_mix);
-        textureStore(glare_out_tex, out_c, vec4<f32>(min(sanitize_hdr3(g.rgb), vec3<f32>(F16_MAX_FINITE)), clamp(g.a, 0.0, 1.0)));
-    } else if (use_glare) {
-        let g = blur_1d_tex_h(glare_tex, uv, inv_qw, params.glare_taps_x, params.tap_counts.x);
-        textureStore(glare_out_tex, out_c, vec4<f32>(min(sanitize_hdr3(g.rgb), vec3<f32>(F16_MAX_FINITE)), clamp(g.a, 0.0, 1.0)));
-    } else if (use_moffat_halo) {
-        let g = blur_1d_moffat_h(glare_tex, uv, inv_qw, clob_v2.moffat_glare.z, clob_v2.moffat_glare.w);
-        textureStore(glare_out_tex, out_c, vec4<f32>(min(sanitize_hdr3(g.rgb), vec3<f32>(F16_MAX_FINITE)), clamp(g.a, 0.0, 1.0)));
-    }
-    if ((flags & FLAG_HAL) != 0u) {
-        let hi = blur_1d_tex_h(hal_tex, uv, inv_qw, params.hal_in_taps, params.tap_counts.z);
-        var ho = blur_1d_tex_h(hal_tex, uv, inv_qw, params.hal_out_taps, params.tap_counts.w);
-        if (use_moffat_halo) {
-            let ho_moff = blur_1d_moffat_h(hal_tex, uv, inv_qw, clob_v2.moffat_glare.z, clob_v2.moffat_glare.w);
-            let wing_mix = clamp(clob_v2.moffat_glare.y / (1.0 + clob_v2.moffat_glare.y), 0.0, 0.65);
-            ho = mix(ho, ho_moff, wing_mix);
-        }
-        textureStore(hal_out_tex, out_c, vec4<f32>(min(sanitize_hdr3(hi.rgb), vec3<f32>(F16_MAX_FINITE)), clamp(hi.a, 0.0, 1.0)));
-        textureStore(hal_out2_tex, out_c, vec4<f32>(min(sanitize_hdr3(ho.rgb), vec3<f32>(F16_MAX_FINITE)), clamp(ho.a, 0.0, 1.0)));
-    }
-}
-
-@compute @workgroup_size(16, 8, 1)
-fn cs_blur_v(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let qw = params.dims.z;
-    let qh = params.dims.w;
-    if (gid.x >= qw || gid.y >= qh) {
-        return;
-    }
-    let flags = params.frame_flags.z;
-    let use_glare = (flags & FLAG_GLARE) != 0u;
-    let use_clob = (flags & FLAG_CLOB_V2) != 0u;
-    let use_moffat_halo = use_clob && clob_v2.moffat_glare.y > 1e-5;
-    let inv_qh = 1.0 / f32(qh);
-    let uv = vec2<f32>((f32(gid.x) + 0.5) / f32(qw), (f32(gid.y) + 0.5) * inv_qh);
-    let out_c = vec2<i32>(i32(gid.x), i32(gid.y));
-
-    if (use_glare && use_moffat_halo) {
-        let g_gauss = blur_1d_tex_v(glare_tex, uv, inv_qh, params.glare_taps_y, params.tap_counts.y);
-        let g_moff = blur_1d_moffat_v(glare_tex, uv, inv_qh, clob_v2.moffat_glare.z, clob_v2.moffat_glare.w);
-        let wing_mix = clamp(clob_v2.moffat_glare.y / (1.0 + clob_v2.moffat_glare.y), 0.0, 0.75);
-        let g = mix(g_gauss, g_moff, wing_mix);
-        let norm_g = select(vec3<f32>(0.0), g.rgb / g.a, g.a > 1e-6);
-        textureStore(glare_out_tex, out_c, vec4<f32>(min(sanitize_hdr3(norm_g), vec3<f32>(F16_MAX_FINITE)), 1.0));
-    } else if (use_glare) {
-        let g = blur_1d_tex_v(glare_tex, uv, inv_qh, params.glare_taps_y, params.tap_counts.y);
-        let norm_g = select(vec3<f32>(0.0), g.rgb / g.a, g.a > 1e-6);
-        textureStore(glare_out_tex, out_c, vec4<f32>(min(sanitize_hdr3(norm_g), vec3<f32>(F16_MAX_FINITE)), 1.0));
-    } else if (use_moffat_halo) {
-        let g = blur_1d_moffat_v(glare_tex, uv, inv_qh, clob_v2.moffat_glare.z, clob_v2.moffat_glare.w);
-        let norm_g = select(vec3<f32>(0.0), g.rgb / g.a, g.a > 1e-6);
-        textureStore(glare_out_tex, out_c, vec4<f32>(min(sanitize_hdr3(norm_g), vec3<f32>(F16_MAX_FINITE)), 1.0));
-    }
-    if ((flags & FLAG_HAL) != 0u) {
-        let hi = blur_1d_tex_v(hal_tex, uv, inv_qh, params.hal_in_taps, params.tap_counts.z);
-        var ho = blur_1d_tex_v(hal_b_tex, uv, inv_qh, params.hal_out_taps, params.tap_counts.w);
-        if (use_moffat_halo) {
-            let ho_moff = blur_1d_moffat_v(hal_b_tex, uv, inv_qh, clob_v2.moffat_glare.z, clob_v2.moffat_glare.w);
-            let wing_mix = clamp(clob_v2.moffat_glare.y / (1.0 + clob_v2.moffat_glare.y), 0.0, 0.65);
-            ho = mix(ho, ho_moff, wing_mix);
-        }
-        let hin = select(vec3<f32>(0.0), hi.rgb / hi.a, hi.a > 1e-6);
-        let hout = select(vec3<f32>(0.0), ho.rgb / ho.a, ho.a > 1e-6);
-        let tint = params.halation_rgb_strength.rgb;
-        let hal_r = (hin.r * 1.35 + hout.r * 1.65) * tint.r;
-        let hal_g = (hin.g * 0.90 + hout.g * 0.45) * tint.g;
-        let hal_b = (hin.b * 0.40 + hout.b * 0.12) * tint.b;
-        textureStore(hal_out_tex, out_c, vec4<f32>(min(sanitize_hdr3(vec3<f32>(hal_r, hal_g, hal_b)), vec3<f32>(F16_MAX_FINITE)), 1.0));
-    }
-}
-
-fn agx_eval_sigmoid(x_in: f32) -> f32 {
-    let x = clamp(x_in, 0.0, 1.0);
-    let x2 = x * x;
-    return clamp(x2 * (3.0 - 2.0 * x), 0.0, 1.0);
-}
-
-fn linear_to_srgb_gamma(c: f32) -> f32 {
-    let hi = 1.055 * pow(max(c, 1e-10), 1.0 / 2.4) - 0.055;
-    return select(c * 12.92, hi, c > 0.0031308);
-}
-
-fn agx_tonemap_srgb(linear_srgb: vec3<f32>) -> vec3<f32> {
-    let c = max(linear_srgb, vec3<f32>(0.0));
-    let agx_r = 0.842479062253094 * c.r + 0.0784335996998241 * c.g + 0.0792237278000791 * c.b;
-    let agx_g = 0.0976130540898553 * c.r + 0.878425136567232 * c.g + 0.0240166374026336 * c.b;
-    let agx_b = 0.0560108674722258 * c.r + 0.109576084798701 * c.g + 0.834455858639148 * c.b;
-
-    let min_ev = -12.47393;
-    let max_ev = 4.026069;
-    let range = max_ev - min_ev;
-
-    let log_r = clamp((log2(max(agx_r, 1e-10)) - min_ev) / range, 0.0, 1.0);
-    let log_g = clamp((log2(max(agx_g, 1e-10)) - min_ev) / range, 0.0, 1.0);
-    let log_b = clamp((log2(max(agx_b, 1e-10)) - min_ev) / range, 0.0, 1.0);
-
-    let sig_r = agx_eval_sigmoid(log_r);
-    let sig_g = agx_eval_sigmoid(log_g);
-    let sig_b = agx_eval_sigmoid(log_b);
-
-    let out_r = 1.19687900512017 * sig_r - 0.0528968517599566 * sig_g - 0.0519713009458925 * sig_b;
-    let out_g = -0.0980208811401368 * sig_r + 1.15190312990417 * sig_g - 0.0538966089353019 * sig_b;
-    let out_b = -0.0446466963977508 * sig_r - 0.0898437009000753 * sig_g + 1.2057777247076 * sig_b;
-
-    return vec3<f32>(
-        linear_to_srgb_gamma(clamp(out_r, 0.0, 1.0)),
-        linear_to_srgb_gamma(clamp(out_g, 0.0, 1.0)),
-        linear_to_srgb_gamma(clamp(out_b, 0.0, 1.0)),
-    );
-}
-
-fn sample_lut_3d(rgb: vec3<f32>) -> vec3<f32> {
-    let uvw = (clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * LUT_MAX_F + 0.5) * (1.0 / 16.0);
-    return textureSampleLevel(lut_tex, linear_sampler, uvw, 0.0).rgb;
-}
-
-fn pcg32_hash(v_in: u32) -> u32 {
-    let state = v_in * 747796405u + 2891336453u;
-    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
-fn tri_noise_32(seed: u32) -> f32 {
-    let h1 = pcg32_hash(seed);
-    let h2 = pcg32_hash(seed ^ 0x9e3779b9u);
-    let u1 = f32(h1 >> 8u) * (1.0 / 16777216.0);
-    let u2 = f32(h2 >> 8u) * (1.0 / 16777216.0);
-    return u1 - u2;
-}
-
-fn emulsion_dye_cloud_grain_clump(x: u32, y: u32, frame: u32, clump_w: f32, chroma_mix: f32) -> vec3<f32> {
-    let seed = x * 0x1f123bb5u ^ y * 0x9e3779b9u ^ frame * 0x85ebca6bu;
-    let fine_mono = tri_noise_32(seed);
-    let cseed = (x >> 1u) * 0x1f123bb5u ^ (y >> 1u) * 0x9e3779b9u ^ (frame ^ 0x51a73c2bu) * 0xc2b2ae35u;
-    let clump_mono = tri_noise_32(cseed);
-    let mono = fine_mono * (1.0 - clump_w) + clump_mono * clump_w;
-    let gr = tri_noise_32(seed + 17389u);
-    let gg = tri_noise_32(seed + 31153u);
-    let gb = tri_noise_32(seed + 47297u);
-    let is_base_chroma = abs(chroma_mix - 0.28) < 1e-5;
-    let cs = chroma_mix * (1.0 / 0.28);
-    let c_r = select(clamp(0.28 * cs, 0.0, 0.55), 0.28, is_base_chroma);
-    let c_g = select(clamp(0.24 * cs, 0.0, 0.55), 0.24, is_base_chroma);
-    let c_b = select(clamp(0.32 * cs, 0.0, 0.55), 0.32, is_base_chroma);
-    return vec3<f32>(
-        mono * (1.0 - c_r) + gr * c_r,
-        mono * (1.0 - c_g) + gg * c_g,
-        mono * (1.0 - c_b) + gb * c_b,
-    );
-}
-
-fn circle_of_confusion_px(depth_m: f32, viewport_h: f32) -> f32 {
-    if (!(depth_m > 0.0 && depth_m < 3.4e38)) {
-        return 0.0;
-    }
-    let focus_m = params.lens_coc.x;
-    let delta = abs(depth_m - focus_m);
-    if (delta == 0.0) {
-        return 0.0;
-    }
-    let f_m = params.lens_coc.y;
-    let sensor_h_m = params.lens_coc.z;
-    let fstop = params.lens_coc.w;
-    let s1 = max(focus_m, f_m + 1e-4);
-    let s2 = max(depth_m, 1e-4);
-    let coc_sensor_m = (delta / s2) * ((f_m * f_m) / (fstop * (s1 - f_m)));
-    return max(coc_sensor_m * (viewport_h / sensor_h_m), 0.0);
-}
-
-fn apply_shoulder_rolloff(rgb: vec3<f32>, shoulder_rolloff: f32) -> vec3<f32> {
-    let k = max(shoulder_rolloff - 1.0, 0.0);
-    if (k <= 1e-4) {
-        return rgb;
-    }
-    let luma = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
-    if (!(luma > 1.0 && luma < 3.4e38)) {
-        return rgb;
-    }
-    let excess = luma - 1.0;
-    let c = k * 0.30;
-    let compressed_luma = 1.0 + excess / (1.0 + c * pow(excess, 0.65));
-    let scale = clamp(compressed_luma / luma, 0.0, 1.0);
-    return rgb * scale;
-}
-
-fn clamp_coord_i(v: f32, limit: u32) -> i32 {
-    let max_i = f32(limit - 1u);
-    return i32(clamp(round(v), 0.0, max_i));
-}
-
-fn sample_lowres_delta_bilateral(px_f: f32, py_f: f32, lam_u: f32) -> vec4<f32> {
+"#,
+    sample_helpers: r#"fn sample_lowres_delta_bilateral(px_f: f32, py_f: f32, lam_u: f32) -> vec4<f32> {
     if (lam_u <= 0.0) {
         return vec4<f32>(0.0);
     }
@@ -5455,23 +5051,8 @@ fn sample_dir_log_fused(uv: vec2<f32>, lam_u: f32, use_mask: bool) -> vec2<f32> 
     return vec2<f32>(log(luma), 1.0);
 }
 
-fn eval_clarity_dog_gain(hdr: vec3<f32>, q_uv_s: vec2<f32>) -> f32 {
-    let c_luma = max(0.2126 * hdr.r + 0.7152 * hdr.g + 0.0722 * hdr.b, 1e-4);
-    let fine_log2 = log2(c_luma);
-    let d_q = textureSampleLevel(dir_tex, linear_sampler, q_uv_s, 0.0).rg;
-    let coarse_log2 = select(fine_log2, d_q.x / max(d_q.y, 1e-4), d_q.y > 1e-4);
-    let dog = fine_log2 - coarse_log2;
-    let soft_dog = dog / (1.0 + abs(dog) * 0.75);
-    let band_t = clamp((fine_log2 + 5.0) * 0.125, 0.0, 1.0) * 3.0;
-    let b = clob_v2.clarity_dog_bands;
-    let b01 = mix(b.x, b.y, clamp(band_t, 0.0, 1.0));
-    let b12 = mix(b.y, b.z, clamp(band_t - 1.0, 0.0, 1.0));
-    let b23 = mix(b.z, b.w, clamp(band_t - 2.0, 0.0, 1.0));
-    let clarity_k = select(select(b01, b12, band_t >= 1.0), b23, band_t >= 2.0);
-    return clamp(exp2(clarity_k * soft_dog), 0.60, 1.65);
-}
-
-// Zero-threadgroup, zero-barrier full-res fused PixSomaV2 bilateral upsample + FPCINE01 + CLOB v2
+"#,
+    comp_prelude: r#"// Zero-threadgroup, zero-barrier full-res fused PixSomaV2 bilateral upsample + FPCINE01 + CLOB v2
 // (maximum SIMD occupancy on Apple Metal; lowres_delta_tex & lowres_guide stay L1/L2 resident).
 @compute @workgroup_size(8, 8, 1)
 fn cs_fused_upsample_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -5502,302 +5083,39 @@ fn cs_fused_upsample_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Short-radius taps (<= 3 px) stay inside the 4-cell neighborhood already checked above.
     let local_lam = select(0.0, lam_u, has_local_delta);
 
-    let w_f = f32(w);
-    let h_f = f32(h);
-    let inv_w = 1.0 / w_f;
-    let inv_h = 1.0 / h_f;
-    let uv = vec2<f32>((f32(gid.x) + 0.5) * inv_w, (f32(gid.y) + 0.5) * inv_h);
-    let half_px = vec2<f32>(0.5 * inv_w, 0.5 * inv_h);
-    let nx = uv.x * 2.0 - 1.0;
-    let ny = uv.y * 2.0 - 1.0;
-    let r2 = nx * nx + ny * ny;
-    let r2_n = clamp(r2 * 0.5, 0.0, 1.0);
-    let use_clob = (flags & FLAG_CLOB_V2) != 0u;
-
-    var raw_center = pixsoma_center;
-    var uv_s = uv;
-    var weave_px = vec2<f32>(0.0, 0.0);
-    var q_uv = vec2<f32>(
-        (f32(gid.x) + 0.5) / f32(params.dims.z * 4u),
-        (f32(gid.y) + 0.5) / f32(params.dims.w * 4u),
-    );
-
-    if (use_clob) {
-        // 1. Gate weave PSD deterministic per-frame sub-pixel UV shift.
-        weave_px = eval_gate_weave_px(params.frame_flags.x, clob_v2.gate_weave);
-        if (abs(weave_px.x) > 1e-6 || abs(weave_px.y) > 1e-6) {
-            uv_s = clamp(uv + weave_px * vec2<f32>(inv_w, inv_h), half_px, vec2<f32>(1.0) - half_px);
-            let weave_lam = select(lam_u, local_lam, abs(weave_px.x) <= 2.5 && abs(weave_px.y) <= 2.5);
+"#,
+    comp_center_init: r#"    var raw_center = pixsoma_center;
+"#,
+    comp_weave_sample: r#"            let weave_lam = select(lam_u, local_lam, abs(weave_px.x) <= 2.5 && abs(weave_px.y) <= 2.5);
             raw_center = sample_hdr_fused_masked(uv_s, weave_lam, pixsoma_center, use_mask);
-            q_uv = clamp(
-                vec2<f32>(
-                    (f32(gid.x) + 0.5 + weave_px.x) / f32(params.dims.z * 4u),
-                    (f32(gid.y) + 0.5 + weave_px.y) / f32(params.dims.w * 4u),
-                ),
-                vec2<f32>(0.0),
-                vec2<f32>(1.0),
-            );
-        }
-
-        // 2. Radial lateral chromatic aberration (R/B UV offset scaled by radial distance r).
-        let ca_k = clob_v2.mtf_ca.x;
-        if (abs(ca_k) > 1e-6) {
-            let ca_uv = vec2<f32>(nx, ny) * ca_k;
-            let uv_r = clamp(uv_s + ca_uv, half_px, vec2<f32>(1.0) - half_px);
-            let uv_b = clamp(uv_s - ca_uv, half_px, vec2<f32>(1.0) - half_px);
-            let sr = sample_hdr_fused_masked(uv_r, lam_u, raw_center, use_mask).r;
+"#,
+    comp_ca_samples: r#"            let sr = sample_hdr_fused_masked(uv_r, lam_u, raw_center, use_mask).r;
             let sb = sample_hdr_fused_masked(uv_b, lam_u, raw_center, use_mask).b;
-            raw_center = vec3<f32>(sr, raw_center.g, sb);
-        }
-
-        // 3. Radial edge MTF softness blend toward symmetric low-pass sample (sharp optical sweet spot).
-        let r_edge = clamp((r2_n - 0.08) / 0.92, 0.0, 1.0);
-        let soft_w = clamp(clob_v2.mtf_ca.y * r_edge * r_edge, 0.0, 0.85);
-        if (soft_w > 1e-3 && clob_v2.mtf_ca.z > 1e-4) {
-            let d_lp = vec2<f32>(clob_v2.mtf_ca.z * inv_w, clob_v2.mtf_ca.z * inv_h);
-            let p1 = sample_hdr_fused_masked(clamp(uv_s + vec2<f32>(d_lp.x, d_lp.y), half_px, vec2<f32>(1.0) - half_px), local_lam, raw_center, use_mask);
+"#,
+    comp_mtf_samples: r#"            let p1 = sample_hdr_fused_masked(clamp(uv_s + vec2<f32>(d_lp.x, d_lp.y), half_px, vec2<f32>(1.0) - half_px), local_lam, raw_center, use_mask);
             let p2 = sample_hdr_fused_masked(clamp(uv_s + vec2<f32>(-d_lp.x, d_lp.y), half_px, vec2<f32>(1.0) - half_px), local_lam, raw_center, use_mask);
             let p3 = sample_hdr_fused_masked(clamp(uv_s + vec2<f32>(d_lp.x, -d_lp.y), half_px, vec2<f32>(1.0) - half_px), local_lam, raw_center, use_mask);
             let p4 = sample_hdr_fused_masked(clamp(uv_s + vec2<f32>(-d_lp.x, -d_lp.y), half_px, vec2<f32>(1.0) - half_px), local_lam, raw_center, use_mask);
-            let lp_rgb = (p1 + p2 + p3 + p4) * 0.25;
-            raw_center = mix(raw_center, lp_rgb, soft_w);
-        }
-    }
-
-    var center_hdr = raw_center;
-    if ((flags & FLAG_GLARE) != 0u) {
-        let center_scatter = extract_glare_scatter(raw_center, params.glare_params.x, params.glare_params.y);
-        let glare_halo = sanitize_hdr3(textureSampleLevel(glare_tex, linear_sampler, q_uv, 0.0).rgb);
-        center_hdr = max(raw_center - center_scatter + glare_halo, vec3<f32>(0.0));
-    } else if (use_clob && clob_v2.moffat_glare.y > 1e-5) {
-        let m_frac = clamp(clob_v2.moffat_glare.y * 0.30, 0.0, 0.45);
-        let center_scatter = extract_glare_scatter(raw_center, 0.85, m_frac);
-        let glare_halo = sanitize_hdr3(textureSampleLevel(glare_tex, linear_sampler, q_uv, 0.0).rgb);
-        center_hdr = max(raw_center - center_scatter + glare_halo, vec3<f32>(0.0));
-    }
-
-    let px_s = f32(gid.x) + weave_px.x;
-    let py_s = f32(gid.y) + weave_px.y;
-    let coord_s = vec2<i32>(clamp_coord_i(px_s, w), clamp_coord_i(py_s, h));
-    var depth_coord = coord_s;
-    if (use_mask && textureLoad(mask_tex, coord_s, 0).r > 0.0) {
-        depth_coord = coord;
-    }
-
-    let gtao_strength = params.gtao_lens_params.x;
-    var coc_px = 0.0;
-    var dof_blend = 0.0;
-    var center_depth = 5.0;
-    if ((flags & (FLAG_GTAO | FLAG_HAS_DOF)) != 0u) {
-        center_depth = load_linear_depth(depth_coord, flags);
-        coc_px = circle_of_confusion_px(center_depth, h_f);
-        dof_blend = clamp((coc_px - 0.5) / 8.0, 0.0, 1.0);
-    }
-
-    var gtao_occ = 0.0;
-    var dof_accum = center_hdr;
-    var dof_weight = 1.0;
-
-    if (gtao_strength > 0.0) {
-        let gtao_radius = params.gtao_lens_params.y;
-        let fov_tan = params.gtao_lens_params.z;
-        let gtao_px_radius = clamp((gtao_radius / (center_depth * fov_tan)) * (h_f * 0.5), 1.0, 8.0);
-        let range_max = gtao_radius * 2.5;
-        let r2_gtao = gtao_radius * gtao_radius;
-        let gx0 = px_s;
-        let gy0 = py_s;
-        let gtao_offsets = array<vec2<f32>, 8>(
-            vec2<f32>(1.0, 0.0),
-            vec2<f32>(-1.0, 0.0),
-            vec2<f32>(0.0, 1.0),
-            vec2<f32>(0.0, -1.0),
-            vec2<f32>(0.70710677, 0.70710677),
-            vec2<f32>(-0.70710677, 0.70710677),
-            vec2<f32>(0.70710677, -0.70710677),
-            vec2<f32>(-0.70710677, -0.70710677),
-        );
-        for (var d = 0u; d < 8u; d = d + 1u) {
-            let dir = gtao_offsets[d];
-            let gx = clamp_coord_i(gx0 + dir.x * gtao_px_radius, w);
-            let gy = clamp_coord_i(gy0 + dir.y * gtao_px_radius, h);
-            let n_depth = load_linear_depth(vec2<i32>(gx, gy), flags);
-            let dz = center_depth - n_depth;
-            if (dz > 1e-4 && dz < range_max) {
-                let sin_h = dz * inverseSqrt(dz * dz + r2_gtao);
-                let range_falloff = clamp(1.0 - dz / range_max, 0.0, 1.0);
-                gtao_occ = gtao_occ + sin_h * range_falloff;
-            }
-        }
-    }
-
-    if (dof_blend > 1e-4) {
-        let anamorphic = params.gtao_lens_params.w;
-        let dof_radius_x = clamp(coc_px * 0.5, 0.0, 8.0);
-        let dof_radius_y = clamp(dof_radius_x * anamorphic, 0.0, 12.0);
-        let fx0 = px_s;
-        let fy0 = py_s;
-        let dof_offsets = array<vec2<f32>, 8>(
-            vec2<f32>(1.0, 0.0),
-            vec2<f32>(-1.0, 0.0),
-            vec2<f32>(0.0, 1.0),
-            vec2<f32>(0.0, -1.0),
-            vec2<f32>(0.70710677, 0.70710677),
-            vec2<f32>(-0.70710677, 0.70710677),
-            vec2<f32>(0.70710677, -0.70710677),
-            vec2<f32>(-0.70710677, -0.70710677),
-        );
-        let dof_sample_delta = lam_u > 0.0 && (has_local_delta || dof_radius_x > 3.5 || dof_radius_y > 3.5);
-        for (var d = 0u; d < 8u; d = d + 1u) {
-            let dir = dof_offsets[d];
-            let fx = clamp_coord_i(fx0 + dir.x * dof_radius_x, w);
-            let fy = clamp_coord_i(fy0 + dir.y * dof_radius_y, h);
-            let fc = vec2<i32>(fx, fy);
-            if (!use_mask || textureLoad(mask_tex, fc, 0).r <= 0.0) {
-                let f_depth = load_linear_depth(fc, flags);
-                let f_coc = circle_of_confusion_px(f_depth, h_f);
-                let fw = select(clamp(f_coc / max(coc_px, 1e-3), 0.1, 1.0), 1.0, f_depth >= center_depth || f_coc >= coc_px);
-                let f_raw = sanitize_hdr3(textureLoad(hdr_tex, fc, 0).rgb);
+"#,
+    comp_dof_pre: r#"        let dof_sample_delta = lam_u > 0.0 && (has_local_delta || dof_radius_x > 3.5 || dof_radius_y > 3.5);
+"#,
+    comp_dof_sample: r#"                let f_raw = sanitize_hdr3(textureLoad(hdr_tex, fc, 0).rgb);
                 var f_hdr = f_raw;
                 if (dof_sample_delta) {
                     let f_uv = vec2<f32>((f32(fc.x) + 0.5) * inv_w, (f32(fc.y) + 0.5) * inv_h);
                     f_hdr = sanitize_hdr3(f_raw + sample_lowres_delta_uv(f_uv, lam_u));
                 }
-                dof_accum = dof_accum + f_hdr * fw;
-                dof_weight = dof_weight + fw;
-            }
-        }
-    }
-
-    let gtao_factor = clamp(1.0 - (gtao_occ * 0.125) * gtao_strength, 0.15, 1.0);
-    let dof_avg = sanitize_hdr3(dof_accum / dof_weight);
+"#,
+    comp_dof_mix: r#"    let dof_avg = sanitize_hdr3(dof_accum / dof_weight);
     var hdr = mix(center_hdr, dof_avg, dof_blend) * gtao_factor;
 
-    if ((flags & FLAG_DIR) != 0u) {
-        let c_luma = max(0.2126 * raw_center.r + 0.7152 * raw_center.g + 0.0722 * raw_center.b, 1e-4);
-        let center_log = log2(c_luma) * 0.69314718;
-        let d_in = vec2<f32>(1.05 * inv_w, 1.05 * inv_h);
-        let s1 = sample_dir_log_fused(uv_s + vec2<f32>(d_in.x, d_in.y), local_lam, use_mask);
+"#,
+    comp_dir_samples: r#"        let s1 = sample_dir_log_fused(uv_s + vec2<f32>(d_in.x, d_in.y), local_lam, use_mask);
         let s2 = sample_dir_log_fused(uv_s + vec2<f32>(-d_in.x, d_in.y), local_lam, use_mask);
         let s3 = sample_dir_log_fused(uv_s + vec2<f32>(d_in.x, -d_in.y), local_lam, use_mask);
         let s4 = sample_dir_log_fused(uv_s + vec2<f32>(-d_in.x, -d_in.y), local_lam, use_mask);
-        let in_sum = vec2<f32>(center_log * 0.5, 0.5) + (s1 + s2 + s3 + s4) * 0.125;
-        let dir_inner = in_sum.x / max(in_sum.y, 1e-4);
-
-        let d_q = textureSampleLevel(dir_tex, linear_sampler, q_uv, 0.0).rg;
-        let dir_outer = select(center_log, (d_q.x / max(d_q.y, 1e-4)) * 0.69314718, d_q.y > 1e-4);
-
-        let hp = center_log - dir_inner;
-        let dog = dir_inner - dir_outer;
-        let edge = 0.65 * hp + 0.35 * dog;
-        let soft_edge = edge / (1.0 + abs(edge) * 1.25);
-        let gain = clamp(exp2((params.dir_grain_params.x * 1.44269504) * soft_edge), 0.65, 1.55);
-        hdr = hdr * gain;
-    }
-
-    if ((flags & FLAG_HAL) != 0u) {
-        let hal = sanitize_hdr3(textureSampleLevel(hal_tex, linear_sampler, q_uv, 0.0).rgb);
-        hdr = hdr + hal;
-    }
-
-    if (use_clob) {
-        // 4. Spatial Difference-of-Gaussians local micro-contrast via quarter-res dir_tex
-        //    (evaluated on pre-effects raw_center matching dir_tex domain).
-        if (clob_has_clarity_dog()) {
-            hdr = hdr * eval_clarity_dog_gain(raw_center, q_uv);
-        }
-        // 5. Physical Moffat veiling glare floor in linear HDR.
-        if (clob_v2.moffat_glare.x > 0.0) {
-            hdr = hdr + vec3<f32>(clob_v2.moffat_glare.x);
-        }
-    }
-
-    hdr = sanitize_hdr3(hdr * params.tone.x);
-    hdr = apply_shoulder_rolloff(hdr, params.tone.z);
-
-    hdr = sanitize_hdr3(vec3<f32>(
-        dot(params.cmy_row0.xyz, hdr),
-        dot(params.cmy_row1.xyz, hdr),
-        dot(params.cmy_row2.xyz, hdr),
-    ));
-
-    var srgb = agx_tonemap_srgb(hdr);
-
-    let toe_gamma = params.tone.y;
-    if (abs(toe_gamma - 1.0) > 1e-4) {
-        srgb = pow(clamp(srgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(toe_gamma));
-    }
-
-    if ((flags & FLAG_LUT) != 0u) {
-        let sampled = sample_lut_3d(srgb);
-        srgb = mix(srgb, sampled, params.tone.w);
-    }
-
-    if (use_clob) {
-        // 6. Highlight chroma roll-off path.
-        let hl_luma = 0.2126 * srgb.r + 0.7152 * srgb.g + 0.0722 * srgb.b;
-        let hl_w = clamp((clamp(hl_luma, 0.0, 1.0) - 0.65) / 0.35, 0.0, 1.0);
-        let hl_w2 = hl_w * hl_w;
-        let hl_desat = clob_v2.highlight_chroma.w * hl_w2;
-        srgb = mix(srgb, vec3<f32>(hl_luma), hl_desat) + clob_v2.highlight_chroma.xyz * hl_w2;
-
-        // 7. Key-light optical dipole vertical/horizontal directional shading tilt.
-        let dipole_bias = clamp(
-            1.0 + (nx * clob_v2.dipole_grain_bands.x - ny * clob_v2.dipole_grain_bands.y) * 0.08,
-            0.85,
-            1.15,
-        );
-        srgb = srgb * dipole_bias;
-    }
-
-    let inv_vig = 1.0 + params.dir_grain_params.w * 0.35 * r2;
-    var lit = srgb * (1.0 / (inv_vig * inv_vig));
-
-    if (use_clob) {
-        // 8. Aspect radial vignette polynomial + RGB edge tint.
-        let r4_n = r2_n * r2_n;
-        let r6_n = r4_n * r2_n;
-        let vig_luma = clamp(
-            clob_v2.vignette.x
-                + clob_v2.vignette.y * r2_n
-                + clob_v2.vignette.z * r4_n
-                + clob_v2.vignette.w * r6_n,
-            0.15,
-            2.0,
-        );
-        let edge_rgb = clamp(
-            vig_luma * (vec3<f32>(1.0) + clob_v2.vignette_tint.xyz * r2_n),
-            vec3<f32>(0.10),
-            vec3<f32>(2.0),
-        );
-        lit = lit * edge_rgb;
-
-        // 9. Sensor shadow floor & toe recovery lift.
-        let sh_luma = clamp(0.2126 * lit.r + 0.7152 * lit.g + 0.0722 * lit.b, 0.0, 1.0);
-        let inv_luma = clamp(1.0 - sh_luma, 0.0, 1.0);
-        let shadow_w = select(0.0, pow(inv_luma, clob_v2.shadow_toe.y), inv_luma > 0.0);
-        let toe_lift = max(clob_v2.shadow_toe.x + clob_v2.shadow_toe.z, 0.0) * shadow_w;
-        lit = clamp(lit * (1.0 - toe_lift) + vec3<f32>(toe_lift), vec3<f32>(0.0), vec3<f32>(1.0));
-    }
-
-    var out_rgb = clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0));
-    if ((flags & FLAG_GRAIN) != 0u) {
-        let luma = clamp(0.2126 * lit.r + 0.7152 * lit.g + 0.0722 * lit.b, 0.0, 1.0);
-        let shadow_t = pow(1.0 - luma, 1.35);
-        var amp = mix(params.dir_grain_params.z, params.dir_grain_params.y, shadow_t);
-        var clump_w = 0.38;
-        var chroma_mix = 0.28;
-        if (use_clob) {
-            // 10. Temporal grain PSD band modulation + spatial 1/f^beta clumping & chroma spread.
-            let band_mult = mix(clob_v2.dipole_grain_bands.w, clob_v2.dipole_grain_bands.z, shadow_t);
-            amp = amp * clob_v2.grain_clarity.x * clob_v2.grain_clarity.y * band_mult;
-            clump_w = clob_v2.grain_clarity.z;
-            chroma_mix = clob_v2.grain_clarity.w;
-        }
-        let g_rgb = emulsion_dye_cloud_grain_clump(gid.x, gid.y, params.frame_flags.x, clump_w, chroma_mix);
-        out_rgb = clamp(lit + g_rgb * amp, vec3<f32>(0.0), vec3<f32>(1.0));
-    }
-
-    let q_out = unpack4x8unorm(pack4x8unorm(vec4<f32>(
+"#,
+    comp_out_write: r#"    let q_out = unpack4x8unorm(pack4x8unorm(vec4<f32>(
         sanitize_unit(out_rgb.r),
         sanitize_unit(out_rgb.g),
         sanitize_unit(out_rgb.b),
@@ -5805,7 +5123,8 @@ fn cs_fused_upsample_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
     )));
     textureStore(output_tex, coord, q_out);
 }
-"#;
+"#,
+};
 
 /// Zero-readback single-pass fused `wgpu 30` runner combining `PixSoma-Cine v2` bilateral
 /// quarter-res upsampling + `FPCINE01` cinema stock post-processing + `CLOB` v2 (`10/12` live
@@ -7359,6 +6678,7 @@ pub fn aces_filmic_tonemap_srgb(hdr: [f32; 3]) -> [f32; 3] {
 pub const WGSL_REAL_VIDEO_CAMERA_PASS: &str = r#"
 const FLAG_LOCKED_TEXT_UI: u32 = 1u;
 const LOCKED_UI_ALPHA_SENTINEL: f32 = -60000.0;
+override PRESERVE_INPUT_ALPHA: bool = false;
 
 // Exact ARRI LogC4 forward transform constants:
 // a = (2^18 - 16) / 117.45, b = (1023 - 95) / 1023, c = 95 / 1023
@@ -7575,7 +6895,8 @@ fn cs_real_video_camera(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Hard safety invariant #1: bit-exact passthrough on LOCKED_TEXT_UI pixels.
     if (rv_is_locked_ui_alpha(raw_in.a)) {
-        textureStore(hdr_out, coord, vec4<f32>(rv_sanitize_hdr3(raw_in.rgb), 1.0));
+        let out_a = select(1.0, raw_in.a, PRESERVE_INPUT_ALPHA);
+        textureStore(hdr_out, coord, vec4<f32>(rv_sanitize_hdr3(raw_in.rgb), out_a));
         return;
     }
 
@@ -7879,7 +7200,9 @@ fn cs_real_video_camera(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // Hard safety invariant #2: non_finite == 0 guaranteed on Rgba16Float store.
-    textureStore(hdr_out, coord, vec4<f32>(rv_sanitize_hdr3(col), 1.0));
+    let safe_in_a = select(1.0, clamp(raw_in.a, -65000.0, 65000.0), rv_is_finite_f32(raw_in.a));
+    let out_a = select(1.0, safe_in_a, PRESERVE_INPUT_ALPHA);
+    textureStore(hdr_out, coord, vec4<f32>(rv_sanitize_hdr3(col), out_a));
 }
 "#;
 
@@ -8003,11 +7326,17 @@ pub struct RealVideoCameraGpuRunner {
     depth_staging: Vec<u16>,
     guide_staging: Vec<u8>,
     hdr_readback_scratch: Vec<[f32; 4]>,
+    mask_bgl: wgpu::BindGroupLayout,
+    bgl: wgpu::BindGroupLayout,
+    mask_a_view: wgpu::TextureView,
+    mask_b_view: wgpu::TextureView,
     mask_pipeline: wgpu::ComputePipeline,
     mask_bind_group: wgpu::BindGroup,
     dilate_pipeline: wgpu::ComputePipeline,
     dilate_bind_group: wgpu::BindGroup,
     pipeline: wgpu::ComputePipeline,
+    pipeline_preserve_alpha: wgpu::ComputePipeline,
+    preserve_input_alpha: bool,
     bind_group: wgpu::BindGroup,
     timing_queries: Option<wgpu::QuerySet>,
     timing_resolve: Option<wgpu::Buffer>,
@@ -8019,6 +7348,7 @@ impl std::fmt::Debug for RealVideoCameraGpuRunner {
         f.debug_struct("RealVideoCameraGpuRunner")
             .field("width", &self.width)
             .field("height", &self.height)
+            .field("preserve_input_alpha", &self.preserve_input_alpha)
             .field("has_timestamp_queries", &self.has_timestamp_queries())
             .field("resident_vram_bytes", &self.resident_vram_bytes())
             .finish()
@@ -8253,6 +7583,24 @@ impl RealVideoCameraGpuRunner {
         let dilate_pipeline =
             mk_pipe("rv1_cs_starburst_dilate", "cs_starburst_dilate", &dilate_bgl);
         let pipeline = mk_pipe("rv1_cs_real_video_camera", "cs_real_video_camera", &bgl);
+        let pipeline_preserve_alpha = {
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("rv1_cs_real_video_camera_preserve_alpha"),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("rv1_cs_real_video_camera_preserve_alpha"),
+                layout: Some(&pl),
+                module: &shader,
+                entry_point: Some("cs_real_video_camera"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("PRESERVE_INPUT_ALPHA", 1.0)],
+                    ..Default::default()
+                },
+                cache: None,
+            })
+        };
 
         let hdr_in_view = hdr_in_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -8373,11 +7721,17 @@ impl RealVideoCameraGpuRunner {
             depth_staging: vec![rv_f32_to_f16_ieee(6.0); pixels],
             guide_staging: vec![0u8; pixels * 4],
             hdr_readback_scratch: vec![[0.0_f32; 4]; pixels],
+            mask_bgl,
+            bgl,
+            mask_a_view,
+            mask_b_view,
             mask_pipeline,
             mask_bind_group,
             dilate_pipeline,
             dilate_bind_group,
             pipeline,
+            pipeline_preserve_alpha,
+            preserve_input_alpha: false,
             bind_group,
             timing_queries,
             timing_resolve,
@@ -8533,8 +7887,113 @@ impl RealVideoCameraGpuRunner {
         );
     }
 
+    /// Whether finite input `.a` (depth / locked-UI sentinel) is preserved on `hdr_out`
+    /// instead of forcing `1.0`. Defaults to `false` for exact backward compatibility.
+    #[must_use]
+    pub fn preserve_input_alpha(&self) -> bool {
+        self.preserve_input_alpha
+    }
+
+    /// Enable or disable preserving finite input `.a` (depth / locked-UI sentinel, e.g.
+    /// `-65000.0`) on `hdr_out` so downstream passes (`RayPipeline` / temporal stabilizers) can
+    /// read depth and UI masks directly without extra mask/restore passes.
+    pub fn set_preserve_input_alpha(&mut self, preserve: bool) {
+        self.preserve_input_alpha = preserve;
+    }
+
+    /// Bind external GPU-resident views once on creation/resize so [`Self::encode_resident`]
+    /// runs with zero CPU staging copies, zero readbacks, and zero per-frame allocations.
+    ///
+    /// Passing `None` for `external_depth_view`, `external_guide_view`, or
+    /// `external_hdr_out_view` falls back to this runner's internal resident textures.
+    pub fn bind_external_inputs(
+        &mut self,
+        device: &wgpu::Device,
+        external_hdr_in_view: &wgpu::TextureView,
+        external_depth_view: Option<&wgpu::TextureView>,
+        external_guide_view: Option<&wgpu::TextureView>,
+        external_hdr_out_view: Option<&wgpu::TextureView>,
+    ) {
+        let internal_depth = self
+            .depth_tex
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let internal_guide = self
+            .guide_tex
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let internal_out = self
+            .hdr_out_tex
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_v = external_depth_view.unwrap_or(&internal_depth);
+        let guide_v = external_guide_view.unwrap_or(&internal_guide);
+        let out_v = external_hdr_out_view.unwrap_or(&internal_out);
+
+        self.mask_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("rv1_mask_bg_external"),
+            layout: &self.mask_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.config_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(external_hdr_in_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&self.mask_a_view),
+                },
+            ],
+        });
+        self.bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("rv1_camera_bg_external"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.config_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(external_hdr_in_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(depth_v),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(guide_v),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(out_v),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&self.mask_b_view),
+                },
+            ],
+        });
+    }
+
+    /// Restore the resident compute bind groups back to this runner's internal textures after
+    /// a prior [`Self::bind_external_inputs`] call.
+    pub fn rebind_internal_inputs(&mut self, device: &wgpu::Device) {
+        let internal_in = self
+            .hdr_in_tex
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.bind_external_inputs(device, &internal_in, None, None, None);
+    }
+
     /// Encode the fused zero-readback real-camera compute pass(es) onto `encoder`.
     pub fn encode_pass(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.encode_frame_with_query_base(encoder, None);
+    }
+
+    /// Encode the fused zero-readback real-camera compute pass(es) directly against the
+    /// currently bound resident views (internal or set via [`Self::bind_external_inputs`]).
+    pub fn encode_resident(&self, encoder: &mut wgpu::CommandEncoder) {
         self.encode_frame_with_query_base(encoder, None);
     }
 
@@ -8598,7 +8057,11 @@ impl RealVideoCameraGpuRunner {
                 label: Some("rv1_real_video_camera_pass"),
                 timestamp_writes: ts,
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(if self.preserve_input_alpha {
+                &self.pipeline_preserve_alpha
+            } else {
+                &self.pipeline
+            });
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.dispatch_workgroups(self.width.div_ceil(16), self.height.div_ceil(8), 1);
         }
@@ -9219,6 +8682,10 @@ struct TemporalCinemaUniform {
     adapt_speed_down: f32,
     dt_sec: f32,
     frame_index: u32,
+    history_valid: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 };
 
 struct TemporalExposureState {
@@ -9325,7 +8792,7 @@ fn tc_tile_near_prev_ui(prev_px: vec2<f32>, tiles_x: u32) -> bool {
 // Returns: 0u = reject history, 1u = center 2x2 UI-free (bilinear only), 2u = full 4x4 UI-free.
 fn tc_check_ui_4x4(
     i1: vec2<i32>,
-    max_c: vec2<i32>,
+    hist_max_c: vec2<i32>,
     f: vec2<f32>,
     d_curr: f32,
     disc_rel: f32,
@@ -9347,7 +8814,7 @@ fn tc_check_ui_4x4(
             if (!is_center && !is_outer) {
                 continue;
             }
-            let a = textureLoad(history_in, clamp(i1 + vec2<i32>(ox, oy), vec2<i32>(0, 0), max_c), 0).a;
+            let a = textureLoad(history_in, clamp(i1 + vec2<i32>(ox, oy), vec2<i32>(0, 0), hist_max_c), 0).a;
             if (is_center) {
                 if (!tc_valid_hist_alpha(a)) {
                     return 0u;
@@ -9370,7 +8837,7 @@ fn tc_check_ui_4x4(
 
 fn tc_resolve_pixel(
     coord: vec2<i32>,
-    max_c: vec2<i32>,
+    dims: vec2<u32>,
     tiles_x: u32,
     curr_exposed: vec3<f32>,
     curr_ycg: vec3<f32>,
@@ -9384,6 +8851,12 @@ fn tc_resolve_pixel(
     disc_rel: f32,
     mot_scale: f32,
 ) -> vec3<f32> {
+    let h_dims = textureDimensions(history_in);
+    if (cfg.history_valid == 0u || h_dims.x != dims.x || h_dims.y != dims.y) {
+        return curr_exposed;
+    }
+    let hist_max_c = vec2<i32>(max(i32(h_dims.x) - 1, 0), max(i32(h_dims.y) - 1, 0));
+
     let mot = tc_sanitize_motion(textureLoad(motion_tex, coord, 0).xy);
     let prev_px = vec2<f32>(f32(coord.x) + 0.5, f32(coord.y) + 0.5) + mot;
     if (prev_px.x < 0.0 || prev_px.x >= tex_size.x || prev_px.y < 0.0 || prev_px.y >= tex_size.y) {
@@ -9401,8 +8874,8 @@ fn tc_resolve_pixel(
     var hist_raw = vec3<f32>(0.0);
 
     if (dot(f, f) < 1e-5) {
-        // Exact integer texel alignment (max_c == vec2<i32>(h_dims) - 1 after cold_history guard).
-        let p_coord = clamp(vec2<i32>(floor(prev_px)), vec2<i32>(0, 0), max_c);
+        // Exact integer texel alignment, explicitly clamped to textureDimensions(history_in) - 1.
+        let p_coord = clamp(vec2<i32>(floor(prev_px)), vec2<i32>(0, 0), hist_max_c);
         let h_tap = textureLoad(history_in, p_coord, 0);
         if (!tc_valid_hist_alpha(h_tap.a)) {
             return curr_exposed;
@@ -9415,7 +8888,7 @@ fn tc_resolve_pixel(
     } else {
         var mode = 2u;
         if (tc_tile_near_prev_ui(prev_px, tiles_x)) {
-            mode = tc_check_ui_4x4(vec2<i32>(i1_f), max_c, f, d_curr, disc_rel);
+            mode = tc_check_ui_4x4(vec2<i32>(i1_f), hist_max_c, f, d_curr, disc_rel);
             if (mode == 0u) {
                 return curr_exposed;
             }
@@ -9511,10 +8984,10 @@ fn cs_temporal_cinema_taa(@builtin(global_invocation_id) gid: vec3<u32>) {
     let curr_l = tc_sanitize_hdr3(raw_l.rgb * exp_gain);
     let curr_r = tc_sanitize_hdr3(raw_r.rgb * exp_gain);
 
-    // Cross-platform cold-history / bypass short-circuit (avoids OOB textureLoad on 1x1 dummy_cold_tex,
-    // which returns alpha=1.0 on Vulkan/DX12/WebGPU rgba16float; after this guard h_dims == dims).
+    // Cross-platform cold-history / bypass short-circuit (blocks OOB textureLoad on 1x1 dummy_cold_tex
+    // across Vulkan/DX12/WebGPU and closes the 1x1 viewport twin-dimension hazard via history_valid).
     let h_dims = textureDimensions(history_in);
-    let cold_history = h_dims.x != dims.x || h_dims.y != dims.y;
+    let cold_history = cfg.history_valid == 0u || h_dims.x != dims.x || h_dims.y != dims.y;
     if (blend_max <= 1e-5 || cold_history) {
         if (!ui_l) {
             textureStore(hdr_out, c_l, vec4<f32>(curr_l, d_l));
@@ -9588,7 +9061,7 @@ fn cs_temporal_cinema_taa(@builtin(global_invocation_id) gid: vec3<u32>) {
         let clip_min = min(mu - sigma * gamma, cycg_l.xyz);
         let clip_max = max(mu + sigma * gamma, cycg_l.xyz);
         let out_l = tc_resolve_pixel(
-            c_l, max_c, tiles_x, curr_l, cycg_l.xyz, d_l, clip_min, clip_max,
+            c_l, dims, tiles_x, curr_l, cycg_l.xyz, d_l, clip_min, clip_max,
             tex_size, inv_tex_size, exp_ratio, blend_max, disc_rel, mot_scale,
         );
         textureStore(hdr_out, c_l, vec4<f32>(out_l, d_l));
@@ -9600,7 +9073,7 @@ fn cs_temporal_cinema_taa(@builtin(global_invocation_id) gid: vec3<u32>) {
         let clip_min = min(mu - sigma * gamma, cycg_r.xyz);
         let clip_max = max(mu + sigma * gamma, cycg_r.xyz);
         let out_r = tc_resolve_pixel(
-            c_r, max_c, tiles_x, curr_r, cycg_r.xyz, d_r, clip_min, clip_max,
+            c_r, dims, tiles_x, curr_r, cycg_r.xyz, d_r, clip_min, clip_max,
             tex_size, inv_tex_size, exp_ratio, blend_max, disc_rel, mot_scale,
         );
         textureStore(hdr_out, c_r, vec4<f32>(out_r, d_r));
@@ -9621,6 +9094,8 @@ pub struct TemporalCinemaStabilizerGpuRunner {
     height: u32,
     config: TemporalCinemaConfig,
     config_buf: wgpu::Buffer,
+    flag_zero_buf: wgpu::Buffer,
+    flag_one_buf: wgpu::Buffer,
     hdr_in_tex: wgpu::Texture,
     motion_tex: wgpu::Texture,
     history_tex: [wgpu::Texture; 2],
@@ -9628,9 +9103,11 @@ pub struct TemporalCinemaStabilizerGpuRunner {
     curr_ui_tiles_buf: wgpu::Buffer,
     ui_tiles_buf: [wgpu::Buffer; 2],
     _dummy_ui_tiles_buf: wgpu::Buffer,
+    external_all_ui_tiles_buf: Option<wgpu::Buffer>,
+    external_inputs_bound: bool,
     ui_tiles_staging: Vec<u32>,
     ui_tiles_bytes: u64,
-    _hist_buf: wgpu::Buffer,
+    hist_buf: wgpu::Buffer,
     exposure_state_buf: wgpu::Buffer,
     exposure_readback_buf: wgpu::Buffer,
     readback_buf: wgpu::Buffer,
@@ -9638,6 +9115,11 @@ pub struct TemporalCinemaStabilizerGpuRunner {
     hdr_staging: Vec<u16>,
     motion_staging: Vec<u16>,
     hdr_readback_scratch: Vec<[f32; 4]>,
+    hist_bgl: wgpu::BindGroupLayout,
+    taa_bgl: wgpu::BindGroupLayout,
+    linear_sampler: wgpu::Sampler,
+    hist_views: [wgpu::TextureView; 2],
+    dummy_cold_view: wgpu::TextureView,
     hist_pipeline: wgpu::ComputePipeline,
     hist_bind_group: wgpu::BindGroup,
     solve_pipeline: wgpu::ComputePipeline,
@@ -9648,6 +9130,7 @@ pub struct TemporalCinemaStabilizerGpuRunner {
     ping: usize,
     last_output_idx: usize,
     history_valid: bool,
+    uploaded_history_valid: bool,
     last_auto_exposure_enabled: Option<bool>,
     timing_queries: Option<wgpu::QuerySet>,
     timing_resolve: Option<wgpu::Buffer>,
@@ -9698,13 +9181,30 @@ impl TemporalCinemaStabilizerGpuRunner {
         });
 
         let config = TemporalCinemaConfig::real_video_60fps();
+        // 48 B TemporalCinemaConfig + 16 B GPU-only tail ([history_valid, 0, 0, 0]).
         let config_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("w2c_temporal_config_uniform"),
-            size: std::mem::size_of::<TemporalCinemaConfig>() as u64,
+            size: (std::mem::size_of::<TemporalCinemaConfig>() + 16) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         queue.write_buffer(&config_buf, 0, bytemuck::bytes_of(&config));
+        queue.write_buffer(&config_buf, 48, bytemuck::bytes_of(&[0u32; 4]));
+
+        let flag_zero_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w2c_history_valid_zero"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&flag_zero_buf, 0, bytemuck::bytes_of(&0u32));
+        let flag_one_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w2c_history_valid_one"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&flag_one_buf, 0, bytemuck::bytes_of(&1u32));
 
         let hist_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("w2c_auto_exposure_hist_16bin"),
@@ -10178,6 +9678,8 @@ impl TemporalCinemaStabilizerGpuRunner {
             height: h,
             config,
             config_buf,
+            flag_zero_buf,
+            flag_one_buf,
             hdr_in_tex,
             motion_tex,
             history_tex,
@@ -10185,9 +9687,11 @@ impl TemporalCinemaStabilizerGpuRunner {
             curr_ui_tiles_buf,
             ui_tiles_buf,
             _dummy_ui_tiles_buf: dummy_ui_tiles_buf,
+            external_all_ui_tiles_buf: None,
+            external_inputs_bound: false,
             ui_tiles_staging: vec![0u32; ui_tile_words as usize],
             ui_tiles_bytes,
-            _hist_buf: hist_buf,
+            hist_buf,
             exposure_state_buf,
             exposure_readback_buf,
             readback_buf,
@@ -10195,6 +9699,11 @@ impl TemporalCinemaStabilizerGpuRunner {
             hdr_staging: vec![0u16; pixels * 4],
             motion_staging: vec![0u16; pixels * 2],
             hdr_readback_scratch: vec![[0.0_f32; 4]; pixels],
+            hist_bgl,
+            taa_bgl,
+            linear_sampler,
+            hist_views,
+            dummy_cold_view,
             hist_pipeline,
             hist_bind_group,
             solve_pipeline,
@@ -10205,6 +9714,7 @@ impl TemporalCinemaStabilizerGpuRunner {
             ping: 0,
             last_output_idx: 0,
             history_valid: false,
+            uploaded_history_valid: false,
             last_auto_exposure_enabled: None,
             timing_queries,
             timing_resolve,
@@ -10415,9 +9925,165 @@ impl TemporalCinemaStabilizerGpuRunner {
         );
     }
 
+    fn build_bind_groups_with_views(
+        &self,
+        device: &wgpu::Device,
+        hdr_in_view: &wgpu::TextureView,
+        motion_view: &wgpu::TextureView,
+        warm_ui_tiles: [&wgpu::Buffer; 2],
+        label_suffix: &str,
+    ) -> (wgpu::BindGroup, [wgpu::BindGroup; 2], [wgpu::BindGroup; 2]) {
+        let hist_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label_suffix),
+            layout: &self.hist_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(hdr_in_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.hist_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let mk_taa_bg = |hist_in_view: &wgpu::TextureView,
+                         out_view: &wgpu::TextureView,
+                         prev_ui_buf: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label_suffix),
+                layout: &self.taa_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.config_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(hdr_in_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(motion_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(hist_in_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: self.exposure_state_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(out_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: prev_ui_buf.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let taa_bg_cold = [
+            mk_taa_bg(
+                &self.dummy_cold_view,
+                &self.hist_views[1],
+                &self._dummy_ui_tiles_buf,
+            ),
+            mk_taa_bg(
+                &self.dummy_cold_view,
+                &self.hist_views[0],
+                &self._dummy_ui_tiles_buf,
+            ),
+        ];
+        let taa_bg_warm = [
+            mk_taa_bg(&self.hist_views[0], &self.hist_views[1], warm_ui_tiles[0]),
+            mk_taa_bg(&self.hist_views[1], &self.hist_views[0], warm_ui_tiles[1]),
+        ];
+        (hist_bg, taa_bg_cold, taa_bg_warm)
+    }
+
+    /// Bind external GPU-resident HDR (`Rgba16Float` with depth / locked-UI sentinel in `.a`) and
+    /// motion (`Rg16Float`) views once on creation/resize so [`Self::encode_resident`] runs with
+    /// zero CPU staging copies, zero readbacks, and zero per-frame allocations.
+    ///
+    /// Invalidates temporal history so frames from a previous source never blend with the new
+    /// views. When `external_prev_ui_tiles` is `None`, all `8×8` tiles are marked conservative so
+    /// `tc_check_ui_4x4` validates sub-pixel history alpha directly on the GPU with zero UI bleed.
+    pub fn bind_external_inputs(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        external_hdr_in_view: &wgpu::TextureView,
+        external_motion_view: &wgpu::TextureView,
+        external_prev_ui_tiles: Option<&wgpu::Buffer>,
+    ) {
+        if external_prev_ui_tiles.is_none() && self.external_all_ui_tiles_buf.is_none() {
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("w2c_ui_tiles_external_all_check"),
+                size: self.ui_tiles_bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let words = vec![u32::MAX; (self.ui_tiles_bytes / 4) as usize];
+            queue.write_buffer(&buf, 0, bytemuck::cast_slice(&words));
+            self.external_all_ui_tiles_buf = Some(buf);
+        }
+        let ui_buf = external_prev_ui_tiles
+            .or(self.external_all_ui_tiles_buf.as_ref())
+            .expect("external UI tile fallback buffer initialized");
+        let (hist_bg, taa_bg_cold, taa_bg_warm) = self.build_bind_groups_with_views(
+            device,
+            external_hdr_in_view,
+            external_motion_view,
+            [ui_buf, ui_buf],
+            "w2c_external_bg",
+        );
+        self.hist_bind_group = hist_bg;
+        self.taa_bg_cold = taa_bg_cold;
+        self.taa_bg_warm = taa_bg_warm;
+        self.external_inputs_bound = true;
+        self.reset_history();
+    }
+
+    /// Restore the resident compute bind groups back to this runner's internal textures and tile
+    /// bitsets after a prior [`Self::bind_external_inputs`] call.
+    pub fn rebind_internal_inputs(&mut self, device: &wgpu::Device) {
+        let hdr_in_view = self
+            .hdr_in_tex
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let motion_view = self
+            .motion_tex
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let (hist_bg, taa_bg_cold, taa_bg_warm) = self.build_bind_groups_with_views(
+            device,
+            &hdr_in_view,
+            &motion_view,
+            [&self.ui_tiles_buf[0], &self.ui_tiles_buf[1]],
+            "w2c_internal_bg",
+        );
+        self.hist_bind_group = hist_bg;
+        self.taa_bg_cold = taa_bg_cold;
+        self.taa_bg_warm = taa_bg_warm;
+        self.external_inputs_bound = false;
+        self.reset_history();
+    }
+
     /// Encode Pass 1 (M13 histogram + iris solve, when enabled) and Pass 2 (M11 Catmull-Rom TAA)
     /// onto `encoder` and advance the zero-readback ping-pong history pointer.
     pub fn encode_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        self.encode_frame_with_query_base(encoder, None);
+    }
+
+    /// Encode Pass 1 (auto-exposure when enabled) and Pass 2 (temporal stabilization) directly
+    /// against the currently bound resident views (internal or set via [`Self::bind_external_inputs`])
+    /// and advance the zero-readback ping-pong history pointer.
+    pub fn encode_resident(&mut self, encoder: &mut wgpu::CommandEncoder) {
         self.encode_frame_with_query_base(encoder, None);
     }
 
@@ -10478,17 +10144,29 @@ impl TemporalCinemaStabilizerGpuRunner {
         }
 
         let write_idx = 1 - self.ping;
-        encoder.copy_buffer_to_buffer(
-            &self.curr_ui_tiles_buf,
-            0,
-            &self.ui_tiles_buf[write_idx],
-            0,
-            self.ui_tiles_bytes,
-        );
+        if !self.external_inputs_bound {
+            encoder.copy_buffer_to_buffer(
+                &self.curr_ui_tiles_buf,
+                0,
+                &self.ui_tiles_buf[write_idx],
+                0,
+                self.ui_tiles_bytes,
+            );
+        }
         let ae_matches = self
             .last_auto_exposure_enabled
             .is_none_or(|last| last == use_ae);
-        let taa_bg = if self.history_valid && ae_matches {
+        let is_warm = self.history_valid && ae_matches;
+        if is_warm != self.uploaded_history_valid {
+            let src = if is_warm {
+                &self.flag_one_buf
+            } else {
+                &self.flag_zero_buf
+            };
+            encoder.copy_buffer_to_buffer(src, 0, &self.config_buf, 48, 4);
+            self.uploaded_history_valid = is_warm;
+        }
+        let taa_bg = if is_warm {
             &self.taa_bg_warm[self.ping]
         } else {
             &self.taa_bg_cold[self.ping]
@@ -16611,5 +16289,394 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {{
                 );
             }
         }
+    }
+
+    #[test]
+    fn real_video_camera_external_resident_and_preserve_alpha_proof() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP real_video_camera_external_resident_and_preserve_alpha_proof: no GPU adapter");
+            return;
+        };
+
+        let w = 32_u32;
+        let h = 24_u32;
+        let pixels = (w * h) as usize;
+        let extent = wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        };
+        let mk_tex = |label: &str, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let ext_in = mk_tex(
+            "w4b_rv_ext_in",
+            wgpu::TextureFormat::Rgba16Float,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        );
+        let ext_depth = mk_tex(
+            "w4b_rv_ext_depth",
+            wgpu::TextureFormat::R16Float,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        );
+        let ext_guide = mk_tex(
+            "w4b_rv_ext_guide",
+            wgpu::TextureFormat::Rgba8Snorm,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        );
+        let ext_out = mk_tex(
+            "w4b_rv_ext_out",
+            wgpu::TextureFormat::Rgba16Float,
+            wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+        );
+
+        let ui_idx = 10 * w as usize + 12;
+        let nan_idx = 5 * w as usize + 7;
+        let scene_idx = 12 * w as usize + 16;
+        let mut hdr_u16 = vec![0u16; pixels * 4];
+        let depth_u16 = vec![rv_f32_to_f16_ieee(8.5); pixels];
+        let guide_u8 = vec![0u8; pixels * 4];
+        for i in 0..pixels {
+            let base = i * 4;
+            if i == ui_idx {
+                hdr_u16[base] = rv_f32_to_f16_ieee(0.75);
+                hdr_u16[base + 1] = rv_f32_to_f16_ieee(0.25);
+                hdr_u16[base + 2] = rv_f32_to_f16_ieee(0.5);
+                hdr_u16[base + 3] = rv_f32_to_f16_ieee(-65_000.0);
+            } else if i == nan_idx {
+                hdr_u16[base] = rv_f32_to_f16_ieee(f32::NAN);
+                hdr_u16[base + 1] = rv_f32_to_f16_ieee(f32::INFINITY);
+                hdr_u16[base + 2] = rv_f32_to_f16_ieee(f32::NEG_INFINITY);
+                hdr_u16[base + 3] = rv_f32_to_f16_ieee(f32::NAN);
+            } else {
+                hdr_u16[base] = rv_f32_to_f16_ieee(0.5);
+                hdr_u16[base + 1] = rv_f32_to_f16_ieee(0.5);
+                hdr_u16[base + 2] = rv_f32_to_f16_ieee(0.5);
+                hdr_u16[base + 3] = rv_f32_to_f16_ieee(8.5);
+            }
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &ext_in,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&hdr_u16),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 8),
+                rows_per_image: Some(h),
+            },
+            extent,
+        );
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &ext_depth,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&depth_u16),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 2),
+                rows_per_image: Some(h),
+            },
+            extent,
+        );
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &ext_guide,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &guide_u8,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            extent,
+        );
+
+        let read_tex = |tex: &wgpu::Texture| -> Vec<[f32; 4]> {
+            let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let bpr = (w * 8).div_ceil(align) * align;
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("w4b_rv_readback"),
+                size: u64::from(bpr) * u64::from(h),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buf,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(bpr),
+                        rows_per_image: Some(h),
+                    },
+                },
+                extent,
+            );
+            queue.submit(std::iter::once(enc.finish()));
+            let slice = buf.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().unwrap().unwrap();
+            let data = slice.get_mapped_range().unwrap();
+            let mut out = Vec::with_capacity(pixels);
+            for y in 0..h as usize {
+                let row: &[u16] =
+                    bytemuck::cast_slice(&data[y * bpr as usize..y * bpr as usize + w as usize * 8]);
+                for px in row.chunks_exact(4) {
+                    out.push([
+                        rv_f16_to_f32_ieee(px[0]),
+                        rv_f16_to_f32_ieee(px[1]),
+                        rv_f16_to_f32_ieee(px[2]),
+                        rv_f16_to_f32_ieee(px[3]),
+                    ]);
+                }
+            }
+            drop(data);
+            buf.unmap();
+            out
+        };
+
+        let in_view = ext_in.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_view = ext_depth.create_view(&wgpu::TextureViewDescriptor::default());
+        let guide_view = ext_guide.create_view(&wgpu::TextureViewDescriptor::default());
+        let out_view = ext_out.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut runner = RealVideoCameraGpuRunner::new(&device, &queue, w, h);
+        assert!(
+            !runner.preserve_input_alpha(),
+            "preserve_input_alpha must default to false"
+        );
+        runner.set_config(&queue, &RealVideoCameraConfig::neutral_bypass());
+        runner.bind_external_inputs(&device, &in_view, Some(&depth_view), Some(&guide_view), Some(&out_view));
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        runner.encode_resident(&mut enc);
+        queue.submit(std::iter::once(enc.finish()));
+        let default_out = read_tex(&ext_out);
+        let non_finite_default = default_out
+            .iter()
+            .flat_map(|p| p.iter())
+            .filter(|v| !v.is_finite())
+            .count();
+        assert_eq!(non_finite_default, 0, "default external pass produced non-finite values");
+        assert_eq!(default_out[scene_idx][3], 1.0);
+        assert_eq!(default_out[ui_idx], [0.75, 0.25, 0.5, 1.0]);
+
+        runner.set_preserve_input_alpha(true);
+        assert!(runner.preserve_input_alpha());
+        let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        runner.encode_resident(&mut enc2);
+        queue.submit(std::iter::once(enc2.finish()));
+        let keep_out = read_tex(&ext_out);
+        let non_finite_keep = keep_out
+            .iter()
+            .flat_map(|p| p.iter())
+            .filter(|v| !v.is_finite())
+            .count();
+        assert_eq!(non_finite_keep, 0, "preserve_input_alpha pass produced non-finite values");
+        assert_eq!(keep_out[scene_idx][3], 8.5, "scene depth alpha must be preserved exactly");
+        let expected_sentinel = rv_f16_to_f32_ieee(rv_f32_to_f16_ieee(-65_000.0));
+        assert_eq!(
+            keep_out[ui_idx],
+            [0.75, 0.25, 0.5, expected_sentinel],
+            "locked-UI RGB and f16 sentinel alpha must be preserved bit-exact with 0.0 drift"
+        );
+        assert_eq!(keep_out[nan_idx][3], 1.0, "NaN input alpha must sanitize to 1.0");
+    }
+
+    #[test]
+    fn temporal_cinema_external_resident_and_1x1_cold_start_proof() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP temporal_cinema_external_resident_and_1x1_cold_start_proof: no GPU adapter");
+            return;
+        };
+
+        // 1. 1x1 viewport twin-dimension hazard proof: dummy_cold_tex and history_tex are BOTH 1x1,
+        //    so cfg.history_valid == 0u must guard cold start & post-reset_history cleanly.
+        {
+            let mut r1 = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, 1, 1);
+            r1.set_config(
+                &queue,
+                &TemporalCinemaConfig {
+                    auto_exposure_enabled: 0,
+                    ..TemporalCinemaConfig::real_video_60fps()
+                },
+            );
+            let guide1 = [RealVideoGuidePixel {
+                depth: 1.0,
+                normal: [0.0, 0.0, 1.0],
+                motion_px: [0.0, 0.0],
+                flags: 0,
+            }];
+            let mut out1 = Vec::new();
+            r1.upload_frame(&queue, &[[0.75, 0.5, 0.25]], &guide1);
+            let _ = r1.dispatch_timed(&device, &queue);
+            r1.readback_hdr(&device, &queue, &mut out1).unwrap();
+            assert_eq!(out1[0], [0.75, 0.5, 0.25, 1.0]);
+
+            r1.upload_frame(&queue, &[[0.0, 0.0, 0.0]], &guide1);
+            let _ = r1.dispatch_timed(&device, &queue);
+            r1.reset_history();
+            r1.upload_frame(&queue, &[[0.75, 0.5, 0.25]], &guide1);
+            let _ = r1.dispatch_timed(&device, &queue);
+            r1.readback_hdr(&device, &queue, &mut out1).unwrap();
+            assert_eq!(out1[0], [0.75, 0.5, 0.25, 1.0]);
+        }
+
+        // 2. Zero-readback external chain: RealVideoCameraGpuRunner(preserve_input_alpha=true)
+        //    -> TemporalCinemaStabilizerGpuRunner::bind_external_inputs(..., None) -> encode_resident
+        let w = 32_u32;
+        let h = 24_u32;
+        let pixels = (w * h) as usize;
+        let extent = wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        };
+        let motion_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("w4b_tc_ext_motion"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rg16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let zero_mot = vec![0u16; pixels * 2];
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &motion_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&zero_mot),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            extent,
+        );
+
+        let mut cam = RealVideoCameraGpuRunner::new(&device, &queue, w, h);
+        cam.set_preserve_input_alpha(true);
+        cam.set_config(&queue, &RealVideoCameraConfig::neutral_bypass());
+        let mut hdr0 = vec![[0.4_f32, 0.4, 0.4]; pixels];
+        let mut guide0 = vec![RealVideoGuidePixel::default(); pixels];
+        for y in 8..12_usize {
+            for x in 10..14_usize {
+                let idx = y * w as usize + x;
+                hdr0[idx] = [65_000.0, 0.0, 65_000.0];
+                guide0[idx].flags = REAL_VIDEO_FLAG_LOCKED_TEXT_UI;
+            }
+        }
+        cam.upload_frame(&queue, &hdr0, &guide0);
+
+        let mut taa = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+        taa.set_config(
+            &queue,
+            &TemporalCinemaConfig {
+                auto_exposure_enabled: 0,
+                ..TemporalCinemaConfig::real_video_60fps()
+            },
+        );
+        let cam_out_view = cam
+            .output_texture()
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mot_view = motion_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        taa.bind_external_inputs(&device, &queue, &cam_out_view, &mot_view, None);
+
+        let mut enc0 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        cam.encode_resident(&mut enc0);
+        taa.encode_resident(&mut enc0);
+        queue.submit(std::iter::once(enc0.finish()));
+
+        let mut hdr1 = vec![[0.4_f32, 0.4, 0.4]; pixels];
+        let mut guide1 = vec![RealVideoGuidePixel::default(); pixels];
+        let stay_ui_idx = w as usize + 1;
+        hdr1[stay_ui_idx] = [0.75, 0.25, 0.5];
+        guide1[stay_ui_idx].flags = REAL_VIDEO_FLAG_LOCKED_TEXT_UI;
+        cam.upload_frame(&queue, &hdr1, &guide1);
+        let subpx_mot = [rv_f32_to_f16_ieee(0.5), rv_f32_to_f16_ieee(0.5)]
+            .into_iter()
+            .cycle()
+            .take(pixels * 2)
+            .collect::<Vec<u16>>();
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &motion_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&subpx_mot),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            extent,
+        );
+        let mut enc1 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        cam.encode_resident(&mut enc1);
+        taa.encode_resident(&mut enc1);
+        queue.submit(std::iter::once(enc1.finish()));
+
+        let mut out = Vec::new();
+        taa.readback_hdr(&device, &queue, &mut out).unwrap();
+        let non_finite = out
+            .iter()
+            .flat_map(|p| p.iter())
+            .filter(|v| !v.is_finite())
+            .count();
+        assert_eq!(non_finite, 0, "external resident chain produced non-finite values");
+        assert_eq!(
+            out[stay_ui_idx],
+            [0.75, 0.25, 0.5, 0.0],
+            "locked-UI pixel must pass through resident RealVideoCamera -> TAA chain with exact 0.0 drift"
+        );
+        let mut max_bleed = 0.0_f32;
+        for (i, px) in out.iter().enumerate() {
+            if i == stay_ui_idx {
+                continue;
+            }
+            max_bleed = max_bleed.max((px[0] - px[1]).abs().max((px[2] - px[1]).abs()));
+        }
+        assert!(
+            max_bleed < 1e-3,
+            "external resident TAA without CPU UI bitset leaked magenta chroma={max_bleed:.6}"
+        );
     }
 }
