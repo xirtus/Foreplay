@@ -575,8 +575,16 @@ impl Move {
         let (sk, rig) = body();
         let mut f = Frame::default();
         was.at(t, 0.0, &sk, &rig, &mut f);
-        let j = |n: &str| sk.find(&[n]).expect("own skeleton");
-        let (cp, cq) = (f.globals.pos[j("Chest")], f.globals.rot[j("Chest")]);
+        let Some(chest_i) = sk.find(&["Chest"]) else {
+            return Self::new(blow, was.arms, target, was.ends_left, Some(feet));
+        };
+        let Some(rh_i) = sk.find(&["RightHand"]) else {
+            return Self::new(blow, was.arms, target, was.ends_left, Some(feet));
+        };
+        let Some(lh_i) = sk.find(&["LeftHand"]) else {
+            return Self::new(blow, was.arms, target, was.ends_left, Some(feet));
+        };
+        let (cp, cq) = (f.globals.pos[chest_i], f.globals.rot[chest_i]);
         let round = |v: [f32; 3]| [(v[0] - turn + 180.0).rem_euclid(360.0) - 180.0, v[1], v[2]];
         let begin = Begin {
             hips: round(was.hips.at(t)),
@@ -584,15 +592,23 @@ impl Move {
             weight: was.weight.at(t)[0],
             crouch: was.crouch.at(t)[0],
             off: face * (was.lunge * was.aiming(t) + third(&was.give.at(t), G_ROOT)),
-            blade: f.blade.map(|(_, q)| (cq.inverse() * (f.globals.pos[j("RightHand")] - cp), cq.inverse() * q * Vec3::Z, cq.inverse() * q * Vec3::Y)),
-            off_blade: f.off_blade.map(|(_, q)| (cq.inverse() * (f.globals.pos[j("LeftHand")] - cp), cq.inverse() * q * Vec3::Z, cq.inverse() * q * Vec3::Y)),
+            blade: f.blade.map(|(_, q)| (cq.inverse() * (f.globals.pos[rh_i] - cp), cq.inverse() * q * Vec3::Z, cq.inverse() * q * Vec3::Y)),
+            off_blade: f.off_blade.map(|(_, q)| (cq.inverse() * (f.globals.pos[lh_i] - cp), cq.inverse() * q * Vec3::Z, cq.inverse() * q * Vec3::Y)),
         };
         let mut m = Self::written(blow, was.arms, target, was.ends_left, Some(feet), Some(begin));
         let mut g = Frame::default();
         m.at(0.0, 0.0, &sk, &rig, &mut g);
-        let arms = ["Left", "Right"].map(|side| ARM_JOINTS.map(|n| f.rot[j(&format!("{side}{n}"))]));
-        let blade = f.globals.rot[j("RightHand")].inverse() * f.blade.map_or(Quat::IDENTITY, |b| b.1);
-        let off_blade = f.off_blade.map(|b| f.globals.rot[j("LeftHand")].inverse() * b.1);
+        let mut arms = [[Quat::IDENTITY; 4]; 2];
+        for (si, side) in ["Left", "Right"].into_iter().enumerate() {
+            for (ji, joint) in ARM_JOINTS.into_iter().enumerate() {
+                let Some(idx) = sk.find(&[&format!("{side}{joint}")]) else {
+                    return m;
+                };
+                arms[si][ji] = f.rot[idx];
+            }
+        }
+        let blade = f.globals.rot[rh_i].inverse() * f.blade.map_or(Quat::IDENTITY, |b| b.1);
+        let off_blade = f.off_blade.map(|b| f.globals.rot[lh_i].inverse() * b.1);
         m.carry = Some(Carry { root: face * (f.root - place) - g.root, hips: short_way(face * f.rot[0] * g.rot[0].inverse()), arms, blade, off_blade });
         m
     }
@@ -717,9 +733,13 @@ impl Move {
             let off = p - f.striker;
             // A straight punch lands with a long arm: too near, the hips give way.
             let short = if let Blow::Straight { lead } = self.blow {
-                let k = if lead { ["LeftArm", "LeftHand"] } else { ["RightArm", "RightHand"] }.map(|n| f.globals.pos[sk.find(&[n]).expect("own skeleton")]);
-                let arm = k[1] - k[0];
-                arm.with_y(0.0).normalize_or_zero() * (0.95 * ARM - arm.length()).max(0.0)
+                let names = if lead { ["LeftArm", "LeftHand"] } else { ["RightArm", "RightHand"] };
+                if let (Some(a), Some(h)) = (sk.find(&[names[0]]), sk.find(&[names[1]])) {
+                    let arm = f.globals.pos[h] - f.globals.pos[a];
+                    arm.with_y(0.0).normalize_or_zero() * (0.95 * ARM - arm.length()).max(0.0)
+                } else {
+                    Vec3::ZERO
+                }
             } else {
                 Vec3::ZERO
             };
@@ -756,14 +776,20 @@ impl Move {
             if fresh {
                 self.ways = [None, None];
             }
-            let n = |s: &str| sk.offsets[sk.find(&[s]).expect("own skeleton")].length();
-            let lengths = (n("RightForeArm"), n("RightHand"));
+            let bone_len = |s: &str| sk.find(&[s]).and_then(|i| sk.offsets.get(i)).map(|v| v.length());
+            let Some((upper_len, fore_len)) = bone_len("RightForeArm").zip(bone_len("RightHand")) else {
+                return;
+            };
+            let lengths = (upper_len, fore_len);
             const DEG: f32 = std::f32::consts::PI / 180.0;
             for k in [R, L] {
-                let asks: Vec<_> = times.iter().map(|t| {
+                let asks: Vec<_> = times.iter().filter_map(|t| {
                     self.at(*t, 0.0, sk, rig, f);
-                    (*t, f.asks[k].expect("both arms"))
+                    Some((*t, f.asks[k]?))
                 }).collect();
+                if asks.is_empty() {
+                    continue;
+                }
                 let rolls: Vec<f32> = (-3..=3).map(|i| i as f32 * 80.0 / 3.0 * DEG).collect();
                 let s = if k == L { 1.0 } else { -1.0 };
                 self.ways[k] = Some(match self.ways[k].take() {
@@ -1065,8 +1091,6 @@ impl Move {
     /// (ankle), landing back in the guard `by` along.
     fn kick_with(&mut self, k: usize, keys: &[(f32, Vec3)], bend: Vec3, point: &[(f32, f32)], by: Vec3) {
         let (t, th, end) = (self.hit, self.through, self.end);
-        let s = if k == L { 1.0 } else { -1.0 };
-        let _ = s;
         let support = if k == L { 0.03 } else { 0.97 };
         self.weight = track1(&[(0.0, 0.5), (0.42 * t, support), (th + 0.14, support), (end - 0.05, 0.5)]);
         if by.length() > 0.02 {
@@ -1175,18 +1199,21 @@ impl Move {
     fn cut(&mut self, angle: f32, p: Vec3, step: f32) {
         let (t, th) = (self.hit, self.through);
         let (up, left) = angle.to_radians().sin_cos();
-        let great = self.arms == Arms::Great;
         let two_hand = self.arms.is_two_handed();
         let edge = if up > 0.8 {
             -Vec3::new(left, up, 0.0)
         } else {
             Vec3::new(left, up.min(0.1), 0.0).normalize()
         };
-        // The leg on the side the blade comes from steps through.
+        // The leg on the side the blade comes from steps through; a one-handed
+        // cut passes only from the weapon (right) side when the left foot leads.
         let from_right = left > -0.35;
-        let wants_left = if two_hand || !from_right { !from_right && two_hand } else { false };
         let by = Vec3::Z * step.max(-0.05);
-        let flips = if two_hand { self.left_leads == from_right } else { from_right && self.left_leads != wants_left };
+        let flips = if two_hand {
+            self.left_leads == from_right
+        } else {
+            from_right && self.left_leads
+        };
         if flips {
             self.pass(by, 0.30 * t, t - 0.01, 0.06);
         } else {
@@ -1227,7 +1254,6 @@ impl Move {
             Arms::Dual => (-92.0, -140.0 + 14.0 * up.max(0.0), -42.0, -84.0, 56.0 - 12.0 * up.max(0.0), 102.0, 0.56 - 0.04 * up.max(0.0)),
             _ => (-96.0, -148.0 + 16.0 * up.max(0.0), -45.0, -92.0, 60.0 - 14.0 * up.max(0.0), 112.0, 0.56 - 0.04 * up.max(0.0)),
         };
-        let _ = great;
         let r0 = match self.arms {
             Arms::Staff | Arms::Spear => 0.43,
             Arms::Hatchet => 0.42,
@@ -1681,9 +1707,16 @@ impl Move {
 
     /// The pose `t` seconds in; `alive` seconds of standing add breathing.
     pub fn at(&self, t: f32, alive: f32, sk: &Skeleton, rig: &Rig, out: &mut Frame) {
-        let n = |name: &str| sk.find(&[name]).expect("own skeleton");
+        let find = |name: &str| sk.find(&[name]);
         out.rot.clear();
         out.rot.resize(sk.len(), Quat::IDENTITY);
+        out.asks = [None, None];
+        out.leg_ask = None;
+        if sk.len() == 0 {
+            out.globals.pos.clear();
+            out.globals.rot.clear();
+            return;
+        }
         out.place = self.travel.vec(t);
         let mut feet = [self.foot(L, t), self.foot(R, t)];
         let give = self.give.at(t);
@@ -1769,7 +1802,9 @@ impl Move {
         let mut was = hips;
         for (name, k) in [("Spine1", 0.33), ("Spine2", 0.67), ("Chest", 1.0)] {
             let now = hips.slerp(chest, k);
-            out.rot[n(name)] = was.inverse() * now;
+            if let Some(idx) = find(name) {
+                out.rot[idx] = was.inverse() * now;
+            }
             was = now;
         }
         let nod = if matches!(self.blow, Blow::Hurt { .. }) { self.head.at(t) } else { [0.0; 3] };
@@ -1782,14 +1817,16 @@ impl Move {
             Quat::from_axis_angle(axis, soft(angle, 1.15) * smooth((std::f32::consts::PI - angle) / 1.1))
         };
         for (name, k) in [("Neck1", 0.3), ("Neck2", 0.3), ("Head", 0.4)] {
-            out.rot[n(name)] = Quat::IDENTITY.slerp(look, k);
+            if let Some(idx) = find(name) {
+                out.rot[idx] = Quat::IDENTITY.slerp(look, k);
+            }
         }
         out.root = root;
         // ---- hands
         let mut g = std::mem::take(&mut out.globals);
         sk.fk(root, &out.rot, &mut g);
-        let ci = n("Chest");
-        let (cp, cq) = (g.pos[ci], g.rot[ci]);
+        let (cp, cq) = find("Chest")
+            .map_or((root, chest), |ci| (g.pos[ci], g.rot[ci]));
         let trunk = Trunk::of(sk, rig, &g);
         let rest = guard_hands(self.arms);
         let mut hand = [0, 1].map(|k| cp + cq * (rest[k] + self.cover[k].vec(t) + Vec3::Y * 0.004 * bob));
@@ -1898,10 +1935,17 @@ impl Move {
         for k in [R, L] {
             let s = if k == L { 1.0 } else { -1.0 };
             let side = if k == L { "Left" } else { "Right" };
-            let [sh, ar, fo, ha, _] = ["Shoulder", "Arm", "ForeArm", "Hand", "HandEnd"].map(|j| n(&format!("{side}{j}")));
+            let (Some(sh), Some(ar), Some(fo), Some(ha)) = (
+                find(&format!("{side}Shoulder")),
+                find(&format!("{side}Arm")),
+                find(&format!("{side}ForeArm")),
+                find(&format!("{side}Hand")),
+            ) else {
+                continue;
+            };
             if k == L && two_hand {
-                if let Some((dir, _)) = blade {
-                    hand[L] = g.pos[n("RightHand")] - dir * spacing;
+                if let (Some((dir, _)), Some(rh)) = (blade, find("RightHand")) {
+                    hand[L] = g.pos[rh] - dir * spacing;
                 }
             }
             let own_blade = if k == R { blade } else if self.arms == Arms::Dual { off_blade } else { None };
@@ -1950,7 +1994,7 @@ impl Move {
                 ease: bend[k].normalize(),
                 trunk,
                 true_: if strikes { lands } else { 0.15 },
-                other: (k == R && two_hand).then(|| (g.pos[n("LeftArm")], spacing)),
+                other: (k == R && two_hand).then(|| find("LeftArm").map(|la| (g.pos[la], spacing))).flatten(),
                 check_blade: grips.is_some() && !second,
             };
             out.asks[k] = Some(ask);
@@ -1989,13 +2033,15 @@ impl Move {
                 }
             }
         }
-        out.blade = blade.map(|(dir, back)| {
+        out.blade = blade.and_then(|(dir, back)| {
+            let rh = find("RightHand")?;
             let q = Quat::from_mat3(&Mat3::from_cols(back.cross(dir), back, dir));
-            (g.pos[n("RightHand")] + g.rot[n("RightHand")] * GRIP, q)
+            Some((g.pos[rh] + g.rot[rh] * GRIP, q))
         });
-        out.off_blade = off_blade.map(|(dir, back)| {
+        out.off_blade = off_blade.and_then(|(dir, back)| {
+            let lh = find("LeftHand")?;
             let q = Quat::from_mat3(&Mat3::from_cols(back.cross(dir), back, dir));
-            (g.pos[n("LeftHand")] + g.rot[n("LeftHand")] * LEFT_GRIP, q)
+            Some((g.pos[lh] + g.rot[lh] * LEFT_GRIP, q))
         });
         // ---- legs
         out.leg_ask = None;
@@ -2227,6 +2273,73 @@ pub fn ball_of(ankle: Vec3, turn: Quat, scale: f32) -> Vec3 {
 pub const GRIP: Vec3 = Vec3::new(-0.075, -0.025, 0.0);
 /// The grip from the wrist, in the left hand's own axes.
 pub const LEFT_GRIP: Vec3 = Vec3::new(0.075, -0.025, 0.0);
+
+#[cfg(test)]
+mod kintsugi_tests {
+    use super::*;
+
+    #[test]
+    fn cut_footwork_matrix_covers_all_arms_variants_and_leads() {
+        let target = Target { ahead: 0.9, left: 0.0, height: 1.35 };
+        let all_arms = [
+            Arms::Blade,
+            Arms::Great,
+            Arms::Dual,
+            Arms::Staff,
+            Arms::Spear,
+            Arms::Dagger,
+            Arms::Hatchet,
+        ];
+        let (sk, rig) = body();
+        let mut frame = Frame::default();
+
+        for arms in all_arms {
+            let two_hand = arms.is_two_handed();
+            for left_leads in [true, false] {
+                // Angle 0 -> left = 1.0 -> from_right = true; Angle 180 -> left = -1.0 -> from_right = false.
+                for (angle, from_right) in [(0.0, true), (180.0, false)] {
+                    let mv = Move::new(Blow::Cut { angle }, arms, target, left_leads, None);
+                    let expected_flips = if two_hand {
+                        left_leads == from_right
+                    } else {
+                        from_right && left_leads
+                    };
+                    assert_eq!(
+                        mv.ends_left,
+                        if expected_flips { !left_leads } else { left_leads },
+                        "arms={arms:?} left_leads={left_leads} angle={angle}"
+                    );
+                    mv.at(mv.hit, 0.0, &sk, &rig, &mut frame);
+                    assert!(frame.root.is_finite() && frame.striker.is_finite());
+                    assert!(frame.rot.iter().all(|q| q.is_finite()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn move_at_handles_minimal_skeleton_without_panicking() {
+        let (sk, rig) = body();
+        let mv = Move::new(
+            Blow::Cut { angle: 35.0 },
+            Arms::Blade,
+            Target { ahead: 0.85, left: 0.0, height: 1.35 },
+            true,
+            None,
+        );
+        // Drop chest/arm/neck bones so `sk.find(...)` returns None for them.
+        let mut minimal = sk.clone();
+        for name in &mut minimal.names {
+            if matches!(name.as_str(), "Chest" | "Neck1" | "RightHand" | "LeftArm" | "RightShoulder") {
+                *name = "OtherBone".to_string();
+            }
+        }
+        let mut frame = Frame::default();
+        mv.at(mv.hit, 0.0, &minimal, &rig, &mut frame);
+        assert!(frame.root.is_finite());
+        assert!(frame.rot.iter().all(|q| q.is_finite()));
+    }
+}
 
 #[cfg(test)]
 mod tests;
