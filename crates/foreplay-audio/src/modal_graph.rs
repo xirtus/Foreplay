@@ -2048,6 +2048,10 @@ impl ModalAudioGraph {
                     node.out_r.fill(0.0);
                     node.out_silent = true;
                 }
+                if let NodeRuntime::StereoPannerDoppler(s) = &mut node.runtime {
+                    // Re-snap spatial delay & stereo gains from current source/listener when waking.
+                    s.initialized = false;
+                }
                 continue;
             }
 
@@ -2829,5 +2833,76 @@ mod tests {
                 "{label} must synthesize audible zero-WAV 48 kHz audio (rms={level})"
             );
         }
+    }
+
+    #[test]
+    fn modal_is_silent_uses_phase_independent_envelope_at_zero_crossing() {
+        let mut bank_a = ModalResonatorBank::new(48_000.0, SurfaceMaterialModalPreset::HollowWood);
+        let mut bank_b = ModalResonatorBank::new(48_000.0, SurfaceMaterialModalPreset::HollowWood);
+        bank_a.trigger_impact(0.1, 1.0);
+        bank_b.trigger_impact(0.1, 1.0);
+        let mut skipped_early = false;
+        let mut future_peak = 0.0_f32;
+        for _ in 0..160 {
+            for _ in 0..64 {
+                let s = 0.65 * bank_a.process_sample() + 0.35 * bank_b.process_sample();
+                if skipped_early {
+                    future_peak = future_peak.max(s.abs());
+                }
+            }
+            if !skipped_early && bank_a.is_silent(1e-7) && bank_b.is_silent(1e-7) {
+                skipped_early = true;
+            }
+        }
+        assert!(
+            future_peak <= 1e-3,
+            "is_silent fired while audible ring remained (future_peak={future_peak})"
+        );
+    }
+
+    #[test]
+    fn drained_panner_refreshes_spatial_state_on_wake() {
+        let mut graph = ModalAudioGraph::default_collision_graph(48_000.0, 512).unwrap();
+        let palette = ResponsePalette::curated_default();
+        let env = ResponseEnv::default();
+        let cell = WorldFieldCell32::with_card(ResponseCardId::Granite, 18.0);
+        let pan = *graph
+            .execution_order()
+            .iter()
+            .find(|&&id| graph.node_kind(id) == Some(AudioNodeKind::StereoPannerDoppler))
+            .expect("panner node");
+
+        // Trigger far left so the panner initializes on the left, then drain past capacity.
+        graph.dispatch_causal_contact_from_palette(&cell, &palette, &env, 16.0, 5.0, [-10.0, 0.0, -1.0], 0.0);
+        let (mut l, mut r) = (vec![0.0_f32; 512], vec![0.0_f32; 512]);
+        for _ in 0..4 {
+            graph.process_block(&mut l, &mut r).unwrap();
+        }
+        // Reset voice to drain the panner completely into silent-skip state (not calling reset on panner!).
+        for node in &mut graph.nodes {
+            if matches!(node.runtime, NodeRuntime::ModalImpactVoice(_) | NodeRuntime::ContinuousScrapeNode(_)) {
+                node.runtime.reset();
+            }
+        }
+        for _ in 0..10 {
+            graph.process_block(&mut l, &mut r).unwrap();
+        }
+        // Move source to far right during silence and wake with a fresh impact.
+        graph.set_node_spatial(pan, [10.0, 0.0, -1.0], [0.0; 3]).unwrap();
+        graph.dispatch_causal_contact_from_palette(&cell, &palette, &env, 16.0, 5.0, [10.0, 0.0, -1.0], 0.0);
+        // Check first audible waking block immediately snaps to right (no stale left slew).
+        let (mut energy_l, mut energy_r) = (0.0_f32, 0.0_f32);
+        for _ in 0..4 {
+            graph.process_block(&mut l, &mut r).unwrap();
+            let bl = l.iter().map(|v| v * v).sum::<f32>();
+            let br = r.iter().map(|v| v * v).sum::<f32>();
+            if bl + br > 1e-6 && energy_l + energy_r == 0.0 {
+                energy_l = bl;
+                energy_r = br;
+                break;
+            }
+        }
+        assert!(energy_l + energy_r > 1e-6, "expected audible wake block");
+        assert!(energy_r > energy_l * 4.0, "expected strong right pan on first wake block: L={energy_l} R={energy_r}");
     }
 }
