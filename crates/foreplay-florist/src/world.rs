@@ -19,7 +19,7 @@ use std::fmt::Write;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Something grown, in the colours that were picked for it.
@@ -40,6 +40,30 @@ pub struct Stand {
     pub model: u32,
 }
 
+/// 2D XZ CSR cell grid for fast [`World::pick`] queries.
+#[derive(Clone, Debug, Default)]
+struct PickGrid {
+    stands_len: usize,
+    models_len: usize,
+    origin_x: f32,
+    origin_z: f32,
+    cell: f32,
+    nx: usize,
+    nz: usize,
+    offsets: Vec<u32>,
+    entries: Vec<u32>,
+    large: Vec<u32>,
+}
+
+#[derive(Debug, Default)]
+struct PickCache(OnceLock<PickGrid>);
+
+impl Clone for PickCache {
+    fn clone(&self) -> Self {
+        Self(OnceLock::new())
+    }
+}
+
 /// What came of one patch.
 #[derive(Clone, Debug, Default)]
 pub struct Planted {
@@ -54,6 +78,8 @@ pub struct Planted {
     pub partly: bool,
     /// The ground it takes.
     taken: Clear,
+    /// Lazily built spatial index for [`World::pick`].
+    pick_grid: PickCache,
 }
 
 impl Planted {
@@ -105,32 +131,24 @@ impl World {
     /// The nearest thing along a line of sight, and how far it is.
     #[must_use]
     pub fn pick(&self, from: Vec3, way: Vec3) -> Option<(PatchId, Place, f32)> {
-        let mut best: Option<(PatchId, Place, f32)> = None;
-        for p in &self.planted {
-            for s in &p.stands {
-                let g = &p.models[s.model as usize].grown;
-                // a road and a hill are picked by the patch they are
-                if s.place.size == 0.0 || g.parts.is_empty() {
-                    continue;
+        if !from.is_finite() || !way.is_finite() || way.length_squared() == 0.0 {
+            return None;
+        }
+        let mut best: Option<(PatchId, Place, f32, usize, usize)> = None;
+        for (patch_idx, p) in self.planted.iter().enumerate() {
+            if p.stands.is_empty() {
+                continue;
+            }
+            let grid = p.pick_grid.0.get_or_init(|| PickGrid::build(p));
+            if grid.stands_len != p.stands.len() || grid.models_len != p.models.len() {
+                for stand_idx in 0..p.stands.len() {
+                    test_stand(p, patch_idx, stand_idx, from, way, &mut best);
                 }
-                let k = s.place.size;
-                // an upright capsule, a little slimmer than the thing
-                let r = (g.foot.max(g.reach * 0.32) * k).max(0.05);
-                let foot = s.place.at;
-                let up = s.place.turn * Vec3::Y;
-                let mid = foot + up * g.height * k * 0.5;
-                let far = way.dot(mid - from);
-                let near = far - g.reach * k;
-                if far < 0.0 || (from + way * far).distance_squared(mid) > (g.reach * k).powi(2) || best.is_some_and(|b| near > b.2) {
-                    continue;
-                }
-                let (d, t) = line_gap(from, way, foot, foot + up * (g.height * k - r).max(0.0));
-                if d < r && t > 0.0 && best.is_none_or(|b| t < b.2) {
-                    best = Some((p.id, s.place, t));
-                }
+            } else {
+                grid.query(p, patch_idx, from, way, &mut best);
             }
         }
-        best
+        best.map(|(id, place, t, _, _)| (id, place, t))
     }
 
     /// Why nothing of this patch stands here, or that there is room.
@@ -160,6 +178,295 @@ fn line_gap(from: Vec3, way: Vec3, a: Vec3, b: Vec3) -> (f32, f32) {
     let p = a + u * s;
     let t = way.dot(p - from).max(0.0);
     ((from + way * t).distance(p), t)
+}
+
+#[inline]
+fn test_stand(
+    p: &Planted,
+    patch_idx: usize,
+    stand_idx: usize,
+    from: Vec3,
+    way: Vec3,
+    best: &mut Option<(PatchId, Place, f32, usize, usize)>,
+) {
+    let s = &p.stands[stand_idx];
+    let Some(m) = p.models.get(s.model as usize) else { return };
+    let g = &m.grown;
+    // a road and a hill are picked by the patch they are
+    if s.place.size == 0.0 || g.parts.is_empty() {
+        return;
+    }
+    let k = s.place.size;
+    // an upright capsule, a little slimmer than the thing
+    let r = (g.foot.max(g.reach * 0.32) * k).max(0.05);
+    let foot = s.place.at;
+    let up = s.place.turn * Vec3::Y;
+    let mid = foot + up * g.height * k * 0.5;
+    let far = way.dot(mid - from);
+    let near = far - g.reach * k;
+    if far < 0.0
+        || (from + way * far).distance_squared(mid) > (g.reach * k).powi(2)
+        || best.is_some_and(|b| near > b.2)
+    {
+        return;
+    }
+    let (d, t) = line_gap(from, way, foot, foot + up * (g.height * k - r).max(0.0));
+    if d < r
+        && t > 0.0
+        && best.is_none_or(|b| t < b.2 || (t == b.2 && (patch_idx, stand_idx) < (b.3, b.4)))
+    {
+        *best = Some((p.id, s.place, t, patch_idx, stand_idx));
+    }
+}
+
+impl PickGrid {
+    fn stand_xz_bounds(p: &Planted, stand_idx: usize) -> Option<Option<[f32; 4]>> {
+        let s = &p.stands[stand_idx];
+        let g = &p.models.get(s.model as usize)?.grown;
+        if s.place.size == 0.0 || g.parts.is_empty() {
+            return None;
+        }
+        let k = s.place.size;
+        if !k.is_finite()
+            || k < 0.0
+            || !s.place.at.is_finite()
+            || !g.foot.is_finite()
+            || !g.reach.is_finite()
+            || !g.height.is_finite()
+        {
+            return Some(None);
+        }
+        let r = (g.foot.max(g.reach * 0.32) * k).max(0.05) + 1e-3;
+        let foot = s.place.at;
+        let up = s.place.turn * Vec3::Y;
+        let tip = foot + up * (g.height * k - (r - 1e-3)).max(0.0);
+        let min_x = foot.x.min(tip.x) - r;
+        let max_x = foot.x.max(tip.x) + r;
+        let min_z = foot.z.min(tip.z) - r;
+        let max_z = foot.z.max(tip.z) + r;
+        if !(min_x.is_finite() && max_x.is_finite() && min_z.is_finite() && max_z.is_finite()) {
+            return Some(None);
+        }
+        Some(Some([min_x, max_x, min_z, max_z]))
+    }
+
+    fn build(p: &Planted) -> Self {
+        let stands_len = p.stands.len();
+        let models_len = p.models.len();
+        let mut large = Vec::new();
+        let mut normal: Vec<(u32, [f32; 4])> = Vec::new();
+        let (mut g_min_x, mut g_max_x) = (f32::INFINITY, f32::NEG_INFINITY);
+        let (mut g_min_z, mut g_max_z) = (f32::INFINITY, f32::NEG_INFINITY);
+
+        for idx in 0..stands_len {
+            match Self::stand_xz_bounds(p, idx) {
+                None => {}
+                Some(None) => large.push(idx as u32),
+                Some(Some(b)) => {
+                    g_min_x = g_min_x.min(b[0]);
+                    g_max_x = g_max_x.max(b[1]);
+                    g_min_z = g_min_z.min(b[2]);
+                    g_max_z = g_max_z.max(b[3]);
+                    normal.push((idx as u32, b));
+                }
+            }
+        }
+
+        if normal.len() <= 32 {
+            large.extend(normal.into_iter().map(|(i, _)| i));
+            return Self { stands_len, models_len, large, ..Self::default() };
+        }
+
+        let span_x = (g_max_x - g_min_x).max(1.0);
+        let span_z = (g_max_z - g_min_z).max(1.0);
+        if !span_x.is_finite() || !span_z.is_finite() {
+            large.extend(normal.into_iter().map(|(i, _)| i));
+            return Self { stands_len, models_len, large, ..Self::default() };
+        }
+        let target_cell = ((span_x * span_z) / (normal.len() as f32 * 0.25).max(1.0)).sqrt().max(1.0);
+        let nx = ((span_x / target_cell).ceil() as usize).clamp(1, 512);
+        let nz = ((span_z / target_cell).ceil() as usize).clamp(1, 512);
+        let cell = (span_x / nx as f32).max(span_z / nz as f32).max(1e-3);
+        if !cell.is_finite() || cell <= 0.0 {
+            large.extend(normal.into_iter().map(|(i, _)| i));
+            return Self { stands_len, models_len, large, ..Self::default() };
+        }
+        let nx = ((span_x / cell).ceil() as usize).clamp(1, 512);
+        let nz = ((span_z / cell).ceil() as usize).clamp(1, 512);
+        let origin_x = g_min_x;
+        let origin_z = g_min_z;
+        let inv_cell = 1.0 / cell;
+
+        let cell_count = nx * nz;
+        let mut counts = vec![0u32; cell_count];
+        let mut placed: Vec<(u32, usize, usize, usize, usize)> = Vec::with_capacity(normal.len());
+
+        for (idx, b) in normal {
+            let x0 = (((b[0] - origin_x) * inv_cell).floor() as isize).clamp(0, (nx - 1) as isize) as usize;
+            let x1 = (((b[1] - origin_x) * inv_cell).floor() as isize).clamp(0, (nx - 1) as isize) as usize;
+            let z0 = (((b[2] - origin_z) * inv_cell).floor() as isize).clamp(0, (nz - 1) as isize) as usize;
+            let z1 = (((b[3] - origin_z) * inv_cell).floor() as isize).clamp(0, (nz - 1) as isize) as usize;
+            if (x1 - x0 + 1) * (z1 - z0 + 1) > 16 {
+                large.push(idx);
+                continue;
+            }
+            for z in z0..=z1 {
+                let row = z * nx;
+                for x in x0..=x1 {
+                    counts[row + x] += 1;
+                }
+            }
+            placed.push((idx, x0, x1, z0, z1));
+        }
+
+        let mut offsets = Vec::with_capacity(cell_count + 1);
+        let mut total = 0u32;
+        offsets.push(0);
+        for &c in &counts {
+            total += c;
+            offsets.push(total);
+        }
+        let mut cursor = offsets[..cell_count].to_vec();
+        let mut entries = vec![0u32; total as usize];
+        for (idx, x0, x1, z0, z1) in placed {
+            for z in z0..=z1 {
+                let row = z * nx;
+                for x in x0..=x1 {
+                    let pos = cursor[row + x] as usize;
+                    entries[pos] = idx;
+                    cursor[row + x] += 1;
+                }
+            }
+        }
+
+        Self { stands_len, models_len, origin_x, origin_z, cell, nx, nz, offsets, entries, large }
+    }
+
+    fn query(
+        &self,
+        p: &Planted,
+        patch_idx: usize,
+        from: Vec3,
+        way: Vec3,
+        best: &mut Option<(PatchId, Place, f32, usize, usize)>,
+    ) {
+        for &idx in &self.large {
+            test_stand(p, patch_idx, idx as usize, from, way, best);
+        }
+        if self.nx == 0 || self.nz == 0 {
+            return;
+        }
+        let bx0 = self.origin_x;
+        let bx1 = self.origin_x + self.nx as f32 * self.cell;
+        let bz0 = self.origin_z;
+        let bz1 = self.origin_z + self.nz as f32 * self.cell;
+        let inv_cell = 1.0 / self.cell;
+
+        if way.x.abs() < 1e-7 && way.z.abs() < 1e-7 {
+            if from.x >= bx0 && from.x <= bx1 && from.z >= bz0 && from.z <= bz1 {
+                let cx = (((from.x - bx0) * inv_cell).floor() as isize).clamp(0, (self.nx - 1) as isize) as usize;
+                let cz = (((from.z - bz0) * inv_cell).floor() as isize).clamp(0, (self.nz - 1) as isize) as usize;
+                self.visit_cell(p, patch_idx, cx, cz, from, way, best);
+            }
+            return;
+        }
+
+        let mut t_min = 0.0f32;
+        let mut t_max = f32::INFINITY;
+        if way.x.abs() < 1e-9 {
+            if from.x < bx0 || from.x > bx1 {
+                return;
+            }
+        } else {
+            let inv = 1.0 / way.x;
+            let t0 = (bx0 - from.x) * inv;
+            let t1 = (bx1 - from.x) * inv;
+            t_min = t_min.max(t0.min(t1));
+            t_max = t_max.min(t0.max(t1));
+        }
+        if way.z.abs() < 1e-9 {
+            if from.z < bz0 || from.z > bz1 {
+                return;
+            }
+        } else {
+            let inv = 1.0 / way.z;
+            let t0 = (bz0 - from.z) * inv;
+            let t1 = (bz1 - from.z) * inv;
+            t_min = t_min.max(t0.min(t1));
+            t_max = t_max.min(t0.max(t1));
+        }
+        if t_min > t_max || best.is_some_and(|b| t_min > b.2) {
+            return;
+        }
+
+        let px = from.x + way.x * t_min;
+        let pz = from.z + way.z * t_min;
+        let mut cx = (((px - bx0) * inv_cell).floor() as isize).clamp(0, (self.nx - 1) as isize);
+        let mut cz = (((pz - bz0) * inv_cell).floor() as isize).clamp(0, (self.nz - 1) as isize);
+
+        let step_x: isize = if way.x > 1e-9 { 1 } else if way.x < -1e-9 { -1 } else { 0 };
+        let step_z: isize = if way.z > 1e-9 { 1 } else if way.z < -1e-9 { -1 } else { 0 };
+        let t_delta_x = if step_x != 0 { (self.cell / way.x).abs() } else { f32::INFINITY };
+        let t_delta_z = if step_z != 0 { (self.cell / way.z).abs() } else { f32::INFINITY };
+        let mut t_next_x = if step_x > 0 {
+            ((bx0 + (cx + 1) as f32 * self.cell - from.x) / way.x).max(t_min)
+        } else if step_x < 0 {
+            ((bx0 + cx as f32 * self.cell - from.x) / way.x).max(t_min)
+        } else {
+            f32::INFINITY
+        };
+        let mut t_next_z = if step_z > 0 {
+            ((bz0 + (cz + 1) as f32 * self.cell - from.z) / way.z).max(t_min)
+        } else if step_z < 0 {
+            ((bz0 + cz as f32 * self.cell - from.z) / way.z).max(t_min)
+        } else {
+            f32::INFINITY
+        };
+
+        let mut t_cur = t_min;
+        let max_steps = self.nx + self.nz + 2;
+        for _ in 0..max_steps {
+            if best.is_some_and(|b| t_cur > b.2) {
+                break;
+            }
+            self.visit_cell(p, patch_idx, cx as usize, cz as usize, from, way, best);
+            if t_next_x < t_next_z {
+                t_cur = t_next_x;
+                t_next_x += t_delta_x;
+                cx += step_x;
+                if cx < 0 || cx >= self.nx as isize {
+                    break;
+                }
+            } else {
+                t_cur = t_next_z;
+                t_next_z += t_delta_z;
+                cz += step_z;
+                if cz < 0 || cz >= self.nz as isize {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn visit_cell(
+        &self,
+        p: &Planted,
+        patch_idx: usize,
+        cx: usize,
+        cz: usize,
+        from: Vec3,
+        way: Vec3,
+        best: &mut Option<(PatchId, Place, f32, usize, usize)>,
+    ) {
+        let cell_idx = cz * self.nx + cx;
+        let start = self.offsets[cell_idx] as usize;
+        let end = self.offsets[cell_idx + 1] as usize;
+        for &idx in &self.entries[start..end] {
+            test_stand(p, patch_idx, idx as usize, from, way, best);
+        }
+    }
 }
 
 /// Where the viewer is, so that a large map is grown only around this place.
@@ -320,7 +627,14 @@ impl Clear {
             let at = Vec2::new(s.place.at.x, s.place.at.z);
             let i = self.things.len() as u32;
             let f = s.place.turn * Vec3::Z;
-            let grid = g.foot_grid.is_some().then(|| g.clone());
+            let valid_grid = g.foot_grid.as_ref().is_some_and(|fg| {
+                fg.width > 0
+                    && fg.depth > 0
+                    && fg.cell.is_finite()
+                    && fg.cell > 0.0
+                    && fg.v.len() >= fg.width.saturating_mul(fg.depth)
+            });
+            let grid = valid_grid.then(|| g.clone());
             self.things.push((at, s.place.size, f.x.atan2(f.z), grid));
             let [a, b] = self.bounds.unwrap_or([at; 2]);
             self.bounds = Some([a.min(at - r - CELL), b.max(at + r + CELL)]);
@@ -341,7 +655,7 @@ impl Clear {
     /// Metres to the nearest thing, negative inside it. Things further than a cell away count as
     /// far.
     fn at(&self, p: Vec2) -> f32 {
-        if self.bounds.is_none_or(|[a, b]| p.cmplt(a).any() || p.cmpgt(b).any()) {
+        if !p.is_finite() || self.bounds.is_none_or(|[a, b]| p.cmplt(a).any() || p.cmpgt(b).any()) {
             return f32::INFINITY;
         }
         let c = (p / CELL).floor().as_ivec2();
@@ -349,15 +663,23 @@ impl Clear {
         for i in self.cells.get(&[c.x, c.y]).into_iter().flatten() {
             let (at, size, yaw, grown) = &self.things[*i as usize];
             let away = p - *at;
-            d = d.min(match grown.as_ref().and_then(|g| g.foot_grid.as_ref()) {
-                None => away.length() - size,
+            d = d.min(match grown.as_ref().and_then(|g| g.foot_grid.as_ref()).filter(|g| {
+                g.width > 0
+                    && g.depth > 0
+                    && g.cell.is_finite()
+                    && g.cell > 0.0
+                    && g.v.len() >= g.width.saturating_mul(g.depth)
+            }) {
+                None => away.length() - grown.as_ref().map_or(*size, |g| g.foot * *size),
                 Some(g) => {
                     let (s, c) = yaw.sin_cos();
-                    let own = Vec2::new(away.x * c - away.y * s, away.x * s + away.y * c) / *size;
+                    let own = Vec2::new(away.x * c - away.y * s, away.x * s + away.y * c) / size.max(1e-6);
                     let q = (own - Vec2::from(g.origin_xz)) / g.cell;
-                    let top = Vec2::new(g.width as f32 - 1.0, g.depth as f32 - 1.0);
+                    let top = Vec2::new((g.width - 1) as f32, (g.depth - 1) as f32);
                     let on = q.clamp(Vec2::ZERO, top);
-                    let v = g.v[on.y.round() as usize * g.width + on.x.round() as usize];
+                    let ix = (on.x.round() as usize).min(g.width - 1);
+                    let iz = (on.y.round() as usize).min(g.depth - 1);
+                    let v = g.v[iz * g.width + ix];
                     (v + (q - on).length() * g.cell) * size
                 }
             });
@@ -541,7 +863,7 @@ impl Grower {
                     g.0.clone()
                 });
                 let grown = found.unwrap_or_else(|| {
-                    let g = along(&**kind, &mix, pick, &*map);
+                    let g = along(&**kind, &mix, pick, &map);
                     self.grown.insert(key, (g.clone(), self.round));
                     g
                 });
@@ -944,4 +1266,191 @@ fn changed(old: &Shape, new: &Shape, patch: &Patch, habits: &[Habits]) -> Option
 #[must_use]
 pub fn matrix(p: &Place) -> Mat4 {
     Mat4::from_scale_rotation_translation(Vec3::splat(p.size), p.turn, p.at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_bouquet::{FootGrid, Part, Skin};
+
+    fn dummy_grown(foot: f32, height: f32, reach: f32, foot_grid: Option<FootGrid>) -> Arc<Grown> {
+        Arc::new(Grown {
+            parts: vec![Part::once(Vec::new(), Skin::new(Skin::PAINT, 0))],
+            foot,
+            height,
+            reach,
+            foot_grid: foot_grid.map(Arc::new),
+            land: None,
+            native: None,
+        })
+    }
+
+    fn linear_pick(w: &World, from: Vec3, way: Vec3) -> Option<(PatchId, Place, f32)> {
+        let mut best: Option<(PatchId, Place, f32)> = None;
+        for p in &w.planted {
+            for s in &p.stands {
+                let g = &p.models[s.model as usize].grown;
+                if s.place.size == 0.0 || g.parts.is_empty() {
+                    continue;
+                }
+                let k = s.place.size;
+                let r = (g.foot.max(g.reach * 0.32) * k).max(0.05);
+                let foot = s.place.at;
+                let up = s.place.turn * Vec3::Y;
+                let mid = foot + up * g.height * k * 0.5;
+                let far = way.dot(mid - from);
+                let near = far - g.reach * k;
+                if far < 0.0
+                    || (from + way * far).distance_squared(mid) > (g.reach * k).powi(2)
+                    || best.is_some_and(|b| near > b.2)
+                {
+                    continue;
+                }
+                let (d, t) = line_gap(from, way, foot, foot + up * (g.height * k - r).max(0.0));
+                if d < r && t > 0.0 && best.is_none_or(|b| t < b.2) {
+                    best = Some((p.id, s.place, t));
+                }
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn pick_dda_matches_linear_exactly_and_is_fast_on_100k_stands() {
+        let map = Arc::new(Map::level(1000.0, 65));
+        let model = Model { grown: dummy_grown(0.5, 4.0, 2.5, None), dyes: Vec::new(), shape: 1 };
+        let big = Model { grown: dummy_grown(5.0, 30.0, 25.0, None), dyes: Vec::new(), shape: 2 };
+        let n_side = 316usize; // 99,856 + 144 = 100,000 stands
+        let mut stands = Vec::with_capacity(100_000);
+        let mut key = 1u64;
+        for iz in 0..n_side {
+            for ix in 0..n_side {
+                let x = -490.0 + ix as f32 * 3.1 + ((ix * 7 + iz * 13) % 5) as f32 * 0.17;
+                let z = -490.0 + iz as f32 * 3.1 + ((ix * 11 + iz * 3) % 5) as f32 * 0.19;
+                stands.push(Stand {
+                    place: Place {
+                        key,
+                        pick: 0,
+                        variant: 0,
+                        at: Vec3::new(x, 0.0, z),
+                        turn: Quat::from_rotation_x(((ix % 7) as f32 - 3.0) * 0.03),
+                        size: 0.8 + ((ix + iz) % 5) as f32 * 0.1,
+                        late: 0.0,
+                        depth: 0.0,
+                    },
+                    model: 0,
+                });
+                key += 1;
+            }
+        }
+        while stands.len() < 100_000 {
+            let i = stands.len() - n_side * n_side;
+            stands.push(Stand {
+                place: Place {
+                    key,
+                    pick: 0,
+                    variant: 0,
+                    at: Vec3::new(-400.0 + (i as f32) * 5.5, 0.0, -400.0 + ((i * 7) % 144) as f32 * 5.5),
+                    turn: Quat::IDENTITY,
+                    size: 1.0,
+                    late: 0.0,
+                    depth: 0.0,
+                },
+                model: if i == 0 { 1 } else { 0 },
+            });
+            key += 1;
+        }
+        let world = World {
+            map,
+            planted: vec![Arc::new(Planted {
+                id: 1,
+                models: vec![model, big],
+                stands,
+                ..Planted::default()
+            })],
+            areas: Arc::default(),
+        };
+
+        let rays = [
+            (Vec3::new(0.0, 20.0, 40.0), Vec3::new(0.0, -0.35, -0.93).normalize()),
+            (Vec3::new(-520.0, 5.0, -520.0), Vec3::new(1.0, -0.02, 1.0).normalize()),
+            (Vec3::new(100.0, 50.0, 100.0), Vec3::new(0.0, -1.0, 0.0)), // straight down
+            (Vec3::new(-400.0, 40.0, -350.0), Vec3::new(0.0, -0.5, -0.86).normalize()), // hits big stand
+            (Vec3::new(600.0, 10.0, 600.0), Vec3::new(1.0, 0.0, 0.0)), // misses everything
+            (Vec3::new(-120.0, 2.5, 80.0), Vec3::new(0.7, -0.01, -0.71).normalize()),
+            (Vec3::new(250.0, 1.8, -200.0), Vec3::new(-0.98, 0.0, 0.19).normalize()),
+            (Vec3::new(0.0, 15.0, 0.0), Vec3::new(0.0, 1.0, 0.0)), // straight up
+        ];
+        // Warm up grid once and check exact parity on every ray.
+        for &(from, way) in &rays {
+            let got = world.pick(from, way);
+            let want = linear_pick(&world, from, way);
+            assert_eq!(got.map(|x| (x.0, x.1.key)), want.map(|x| (x.0, x.1.key)), "from={from:?} way={way:?}");
+            if let (Some(g), Some(w)) = (got, want) {
+                assert!((g.2 - w.2).abs() < 1e-5, "{g:?} vs {w:?}");
+            }
+        }
+        // Non-finite rays must return None cleanly.
+        assert!(world.pick(Vec3::NAN, Vec3::NEG_Z).is_none());
+        assert!(world.pick(Vec3::ZERO, Vec3::ZERO).is_none());
+
+        // Benchmark BEFORE (linear) vs AFTER (2D CSR DDA) on 100k stands.
+        let rounds = 40usize;
+        let t_lin = Instant::now();
+        let mut h_lin = 0usize;
+        for _ in 0..rounds {
+            for &(from, way) in &rays {
+                h_lin += usize::from(linear_pick(&world, from, way).is_some());
+            }
+        }
+        let lin_us = t_lin.elapsed().as_secs_f64() * 1e6 / (rounds * rays.len()) as f64;
+
+        let t_dda = Instant::now();
+        let mut h_dda = 0usize;
+        for _ in 0..rounds {
+            for &(from, way) in &rays {
+                h_dda += usize::from(world.pick(from, way).is_some());
+            }
+        }
+        let dda_us = t_dda.elapsed().as_secs_f64() * 1e6 / (rounds * rays.len()) as f64;
+        assert_eq!(h_lin, h_dda);
+        let speedup = lin_us / dda_us.max(1e-6);
+        eprintln!("World::pick (100k stands): linear={lin_us:.2} us/ray -> dda={dda_us:.2} us/ray ({speedup:.1}x)");
+        #[cfg(not(debug_assertions))]
+        assert!(speedup > 100.0, "expected >100x speedup on 100k stands, got {speedup:.1}x");
+    }
+
+    #[test]
+    fn empty_or_invalid_foot_grid_does_not_panic() {
+        for bad in [
+            FootGrid { width: 0, depth: 0, origin_xz: [0.0, 0.0], cell: 1.0, v: Vec::new() },
+            FootGrid { width: 4, depth: 4, origin_xz: [0.0, 0.0], cell: 1.0, v: Vec::new() },
+            FootGrid { width: 2, depth: 2, origin_xz: [0.0, 0.0], cell: 0.0, v: vec![0.0; 4] },
+            FootGrid { width: 2, depth: 2, origin_xz: [0.0, 0.0], cell: f32::NAN, v: vec![0.0; 4] },
+        ] {
+            let planted = Planted {
+                id: 1,
+                models: vec![Model { grown: dummy_grown(2.0, 3.0, 3.0, Some(bad)), dyes: Vec::new(), shape: 1 }],
+                stands: vec![Stand {
+                    place: Place {
+                        key: 1,
+                        pick: 0,
+                        variant: 0,
+                        at: Vec3::ZERO,
+                        turn: Quat::IDENTITY,
+                        size: 1.0,
+                        late: 0.0,
+                        depth: 0.0,
+                    },
+                    model: 0,
+                }],
+                ..Planted::default()
+            };
+            let mut clear = Clear::default();
+            clear.add(&planted);
+            let d = clear.at(Vec2::new(1.0, 0.0));
+            assert!((d - (-1.0)).abs() < 1e-5, "expected circle fallback -1.0, got {d}");
+            assert!(clear.at(Vec2::NAN).is_infinite());
+        }
+    }
 }

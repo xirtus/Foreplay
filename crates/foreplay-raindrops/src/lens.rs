@@ -36,11 +36,27 @@ fn scale(lens: &LensSettings, fov_y: f32, height_px: u32) -> f32 {
     0.5 * lens.aperture_m * 0.5 * height_px as f32 / (0.5 * fov_y).tan()
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct LensUniform {
+    unproject: [[f32; 4]; 4],
+    dial: [f32; 4],
+    forward: [f32; 4],
+    eye: [f32; 4],
+}
+
+struct CachedLensBind {
+    picture: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    group: wgpu::BindGroup,
+}
+
 pub struct LensPass {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
+    bind_cache: std::sync::Mutex<Option<CachedLensBind>>,
     srgb: bool,
 }
 
@@ -72,7 +88,7 @@ impl LensPass {
             pipeline,
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("macro lens"),
-                size: 112,
+                size: std::mem::size_of::<LensUniform>() as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -81,6 +97,7 @@ impl LensPass {
                 min_filter: wgpu::FilterMode::Linear,
                 ..Default::default()
             }),
+            bind_cache: std::sync::Mutex::new(None),
             srgb: format.is_srgb(),
         }
     }
@@ -97,26 +114,41 @@ impl LensPass {
         picture: &wgpu::TextureView,
         depth: &wgpu::TextureView,
     ) {
-        let mut u: Vec<f32> = camera.inv_view_proj.iter().flatten().copied().collect();
         let widest = 0.045 * camera.height_px as f32;
-        u.extend([lens.focus_m, scale(lens, camera.fov_y, camera.height_px), widest, f32::from(u8::from(self.srgb))]);
-        u.extend(camera.forward);
-        u.push(0.0);
-        u.extend(camera.eye);
-        u.push(0.0);
-        queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&u));
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("macro lens"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(picture) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(depth) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+        let u = LensUniform {
+            unproject: camera.inv_view_proj,
+            dial: [
+                lens.focus_m,
+                scale(lens, camera.fov_y, camera.height_px),
+                widest,
+                f32::from(u8::from(self.srgb)),
             ],
-        });
+            forward: [camera.forward[0], camera.forward[1], camera.forward[2], 0.0],
+            eye: [camera.eye[0], camera.eye[1], camera.eye[2], 0.0],
+        };
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
+        let mut cache = self.bind_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let hit = cache.as_ref().is_some_and(|c| c.picture == *picture && c.depth == *depth);
+        if !hit {
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("macro lens"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(picture) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(depth) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                ],
+            });
+            *cache = Some(CachedLensBind {
+                picture: picture.clone(),
+                depth: depth.clone(),
+                group,
+            });
+        }
+        let group = &cache.as_ref().expect("lens bind group cached").group;
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &group, &[]);
+        pass.set_bind_group(0, group, &[]);
         pass.draw(0..3, 0..1);
     }
 }
@@ -133,5 +165,10 @@ mod tests {
         assert!(at(0.35) < 1e-3);
         assert!(at(0.352) < 1.0, "{}", at(0.352));
         assert!(at(0.40) > 10.0 && at(10.0) > at(0.40));
+    }
+
+    #[test]
+    fn lens_uniform_layout_matches_shader_112_bytes() {
+        assert_eq!(std::mem::size_of::<LensUniform>(), 112);
     }
 }

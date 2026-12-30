@@ -111,7 +111,7 @@ fn try_all(family: Family, both: bool) {
         for s in k.settings() {
             let mut add = |v: Value| {
                 let mut set = Settings::default();
-                set.set(&s, &v);
+                set.set(s, &v);
                 all.push(set);
             };
             match &s.kind {
@@ -203,7 +203,7 @@ fn whichever_way_one_comes_the_same_things_stand_there() {
     plan.add("homes", square(300.0, 60.0), vec![Pick::new("house.ranch")]);
     plan.add("clearing", Shape::Spots(vec![Spot { at: Vec2::new(60.0, 0.0), yaw: None, scale: 1.0 }]), vec![Pick::new("area.keep_free")]);
     let mut g = Grower::new(shelf());
-    let mut at = |g: &mut Grower, x: f32| g.grow(&Job { plan: plan.clone(), map: map.clone(), held: None, near: Some(Near { at: Vec2::new(x, 0.0), far: 0.25 }) });
+    let at = |g: &mut Grower, x: f32| g.grow(&Job { plan: plan.clone(), map: map.clone(), held: None, near: Some(Near { at: Vec2::new(x, 0.0), far: 0.25 }) });
     let first = at(&mut g, -180.0);
     assert!(first.planted[1].partly && first.planted[1].stands.len() > 100);
     // the same place again is the very same thing, so nothing has to be drawn anew

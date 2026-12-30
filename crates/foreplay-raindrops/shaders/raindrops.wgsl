@@ -483,35 +483,44 @@ fn sd_event(e: Event, p: vec3<f32>, t: f32) -> vec2<f32> {
     return vec2<f32>(dist, mat);
 }
 
-fn event_bound(e: Event, t: f32) -> f32 {
-    let tau = t - e.a.z;
-    let d = e.a.w;
-    let cw = crown(e, tau);
-    let r1 = cw.rb + 0.8 * cw.h + 1.3 * d + cw.rim;
-    let r2 = jet_h(e, tau) + 0.8 * d;
-    return max(r1, r2);
-}
-
 // Active SDF events for this ray (by index), filled by gather.
 var<private> act: array<u32, 6>;
 var<private> act_n: u32;
+var<private> act_t0: f32;
+var<private> act_t1: f32;
 
-fn gather_sdf(ro: vec3<f32>, rd: vec3<f32>, t: f32) {
+fn gather_sdf(ro: vec3<f32>, rd: vec3<f32>, t: f32, tmax: f32) {
     act_n = 0u;
+    act_t0 = BIG;
+    act_t1 = 0.0;
     let n = ev_count();
     for (var i = 0u; i < n; i = i + 1u) {
         let e = events[i];
         let tau = t - e.a.z;
         if (tau <= 0.0 || tau > 3.0 * e.e.y + 0.05) { continue; }
-        let c = vec3<f32>(e.a.x, 0.0, e.a.y);
-        let r = event_bound(e, t);
+        let d = e.a.w;
+        let cw = crown(e, tau);
+        let jh = jet_h(e, tau);
+        if (cw.h <= 0.02 * d && jh <= 0.05 * d) { continue; }
+        let h_max = max(cw.h + 1.3 * d, jh + 0.6 * d);
+        let r_lat = cw.rb + 0.8 * cw.h + 1.3 * d + cw.rim;
+        let cy = 0.45 * h_max;
+        let r = max(max(r_lat, 0.55 * h_max + 0.3 * d), jh - cy + 0.6 * d);
+        let c = vec3<f32>(e.a.x, cy, e.a.y);
         let oc = ro - c;
         let b = dot(oc, rd);
         let cc = dot(oc, oc) - r * r;
-        if (b * b - cc < 0.0 || (b > 0.0 && cc > 0.0)) { continue; }
+        let disc = b * b - cc;
+        if (disc < 0.0) { continue; }
+        let sq = sqrt(disc);
+        let t_enter = max(-b - sq, 0.0);
+        let t_exit = -b + sq;
+        if (t_exit <= 0.0 || t_enter > tmax) { continue; }
         if (act_n < 6u) {
             act[act_n] = i;
             act_n = act_n + 1u;
+            act_t0 = min(act_t0, t_enter);
+            act_t1 = max(act_t1, t_exit);
         }
     }
 }
@@ -536,15 +545,16 @@ fn sd_normal(p: vec3<f32>, t: f32, eps: f32) -> vec3<f32> {
 
 // Sphere-trace the splash bodies. Returns (t, material) or t = BIG.
 fn trace_sdf(ro: vec3<f32>, rd: vec3<f32>, t: f32, tmax: f32, pix: f32) -> vec2<f32> {
-    if (act_n == 0u) { return vec2<f32>(BIG, 0.0); }
-    var s = 0.0;
+    let tend = min(tmax, act_t1);
+    if (act_n == 0u || act_t0 > tend) { return vec2<f32>(BIG, 0.0); }
+    var s = act_t0;
     for (var i = 0; i < 96; i = i + 1) {
         let p = ro + rd * s;
         let r = sd_scene(p, t);
         let tol = max(pix * s, 2.0e-6);
         if (r.x < tol) { return vec2<f32>(s, r.y); }
         s = s + max(r.x * 0.9, 1.0e-6);
-        if (s > tmax) { break; }
+        if (s > tend) { break; }
     }
     return vec2<f32>(BIG, 0.0);
 }
@@ -786,6 +796,16 @@ fn ray_hits_sphere(ro: vec3<f32>, rd: vec3<f32>, c: vec3<f32>, r: f32) -> bool {
     return !(b * b - cc < 0.0 || (b > 0.0 && cc > 0.0));
 }
 
+fn ray_hits_sphere_before(ro: vec3<f32>, rd: vec3<f32>, c: vec3<f32>, r: f32, tmax: f32) -> bool {
+    let oc = ro - c;
+    let b = dot(oc, rd);
+    let cc = dot(oc, oc) - r * r;
+    let disc = b * b - cc;
+    if (disc < 0.0) { return false; }
+    let sq = sqrt(disc);
+    return (-b + sq) > 0.0 && (-b - sq) <= tmax;
+}
+
 fn drops_of_event(ro: vec3<f32>, rd: vec3<f32>, e: Event, ei: u32, t: f32, shutter: f32, pix: f32, best: ptr<function, DropHit>) {
     let tau = t - e.a.z;
     let d = e.a.w;
@@ -799,14 +819,14 @@ fn drops_of_event(ro: vec3<f32>, rd: vec3<f32>, e: Event, ei: u32, t: f32, shutt
     // Group bounds decide which index ranges this ray needs at all.
     let mist_life = 0.04 / (0.73 * u + 0.1);
     let mist_r = 0.6 * d + (0.73 * u + 0.2) * min(max(tau, 0.0), mist_life) + ush;
-    let mist_on = (dbg & 8u) == 0u && tau > 0.0 && tau < mist_life + 0.0005 && ray_hits_sphere(ro, rd, hit, mist_r);
+    let mist_on = (dbg & 8u) == 0u && tau > 0.0 && tau < mist_life + 0.0005 && ray_hits_sphere_before(ro, rd, hit, mist_r, (*best).t);
     // Gravity moves every ballistic droplet by the same amount, so the cloud
     // is bounded by a sphere that falls with it.
     let fl_v = u * 0.24 + 0.25;
     let fl_age = max(tau - 0.75 * e.d.w, 0.0);
     let fl_c = hit + vec3<f32>(0.0, e.d.z - 0.5 * G * fl_age * fl_age, 0.0);
     let fl_r = e.a.w * 3.0 + 1.5 * e.d.z + fl_v * fl_age + ush;
-    let fl_on = (dbg & 16u) == 0u && nf > 0u && lod > 0.3 && tau > 0.7 * e.d.w && ray_hits_sphere(ro, rd, fl_c, fl_r);
+    let fl_on = (dbg & 16u) == 0u && nf > 0u && lod > 0.3 && tau > 0.7 * e.d.w && ray_hits_sphere_before(ro, rd, fl_c, fl_r, (*best).t);
     let jet_on = e.e.x > 1.5 * d && tau > e.e.y * 0.8;
     // Ground projection of the ray relative to the impact (finger culling).
     let o2 = ro.xz - hit.xz;
@@ -856,7 +876,7 @@ fn drops_of_event(ro: vec3<f32>, rd: vec3<f32>, e: Event, ei: u32, t: f32, shutt
     }
 }
 
-fn drops_bound_hit(ro: vec3<f32>, rd: vec3<f32>, e: Event, t: f32, shutter: f32) -> bool {
+fn drops_bound_hit(ro: vec3<f32>, rd: vec3<f32>, e: Event, t: f32, shutter: f32, tmax: f32) -> bool {
     let tau = t - e.a.z;
     let d = e.a.w;
     let u = -e.b.y;
@@ -874,14 +894,14 @@ fn drops_bound_hit(ro: vec3<f32>, rd: vec3<f32>, e: Event, t: f32, shutter: f32)
         let mist_life = 0.04 / (0.73 * u + 0.1);
         if (tau < mist_life + 0.0005) {
             let mist_r = 0.6 * d + (0.73 * u + 0.2) * tau + ush;
-            if (ray_hits_sphere(ro, rd, hit, mist_r)) { return true; }
+            if (ray_hits_sphere_before(ro, rd, hit, mist_r, tmax)) { return true; }
         }
         if (e.c.z > 0.5 && clamp(e.c.w, 0.05, 1.0) > 0.3 && tau > 0.7 * e.d.w) {
             let fl_v = u * 0.24 + 0.25;
             let fl_age = max(tau - 0.75 * e.d.w, 0.0);
             let fl_c = hit + vec3<f32>(0.0, e.d.z - 0.5 * G * fl_age * fl_age, 0.0);
             let fl_r = e.a.w * 3.0 + 1.5 * e.d.z + fl_v * fl_age + ush;
-            if (fl_c.y + fl_r > -0.002 && ray_hits_sphere(ro, rd, fl_c, fl_r)) { return true; }
+            if (fl_c.y + fl_r > -0.002 && ray_hits_sphere_before(ro, rd, fl_c, fl_r, tmax)) { return true; }
         }
         if (e.e.x > 1.5 * d && tau > e.e.y * 0.8 && tau < e.e.y + 0.4) {
             // The jet head flies at most 0.32 m/s up: it stays inside a column
@@ -893,10 +913,7 @@ fn drops_bound_hit(ro: vec3<f32>, rd: vec3<f32>, e: Event, t: f32, shutter: f32)
             return false;
         }
     }
-    let oc = ro - c;
-    let b = dot(oc, rd);
-    let cc = dot(oc, oc) - r * r;
-    return !(b * b - cc < 0.0 || (b > 0.0 && cc > 0.0));
+    return ray_hits_sphere_before(ro, rd, c, r, tmax);
 }
 
 // ---------------------------------------------------------------- lighting
@@ -1116,7 +1133,7 @@ fn shade_surface(ro: vec3<f32>, rd: vec3<f32>, p: vec3<f32>, t: f32) -> vec3<f32
     let ro2 = p + n * 1e-5;
     var rh = vec2<f32>(BIG, 0.0);
     if ((u32(frame.opts.z) & 1u) == 0u) {
-        gather_sdf(ro2, rr, t);
+        gather_sdf(ro2, rr, t, 0.05);
         rh = trace_sdf(ro2, rr, t, 0.05, 0.002);
     }
     if (rh.x < BIG * 0.5) {
@@ -1178,6 +1195,7 @@ fn shade_sdf(ro: vec3<f32>, rd: vec3<f32>, p: vec3<f32>, mat: f32, t: f32) -> ve
     var tsum = s1;
     var behind: vec3<f32>;
     let ro3 = p + rd * (s1 + 3e-5);
+    gather_sdf(ro3, rd, t, 0.03);
     let far = trace_sdf(ro3, rd, t, 0.03, 0.001);
     var refl2 = vec3<f32>(0.0);
     if (far.x < BIG * 0.5) {
@@ -1231,9 +1249,10 @@ fn cs_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
     hit.kind = 0;
     let ts = trace_surface(ro, rd, 2.0);
     if (ts < hit.t) { hit.t = ts; hit.kind = 1; }
-    gather_sdf(ro, rd, t);
+    let sdf_tmax = min(hit.t, 2.0);
+    gather_sdf(ro, rd, t, sdf_tmax);
     if ((u32(frame.opts.z) & 4u) != 0u) { act_n = 0u; }
-    let sd = trace_sdf(ro, rd, t, min(hit.t, 2.0), pix * 0.5);
+    let sd = trace_sdf(ro, rd, t, sdf_tmax, pix * 0.5);
     if (sd.x < hit.t) { hit.t = sd.x; hit.kind = 2; hit.mat = sd.y; }
 
     var col: vec3<f32>;
@@ -1257,7 +1276,7 @@ fn cs_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
     let n = ev_count();
     for (var i = 0u; i < select(n, 0u, (u32(frame.opts.z) & 2u) != 0u); i = i + 1u) {
         let e = events[i];
-        if (!drops_bound_hit(ro, rd, e, t, shutter)) { continue; }
+        if (!drops_bound_hit(ro, rd, e, t, shutter, best.t)) { continue; }
         drops_of_event(ro, rd, e, i, t, shutter, pix * 0.5, &best);
     }
     if (best.cover > 0.0) {
