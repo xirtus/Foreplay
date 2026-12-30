@@ -114,6 +114,38 @@ class RealVideoScorecardTests(unittest.TestCase):
         self.assertEqual(rep_seq["metrics"]["ghost_err"]["mode"], "static_region")
         self.assertGreater(rep_seq["metrics"]["ghost_err"]["max"], 0.5)
 
+    def test_gate2_static_region_na_when_all_pixels_move(self) -> None:
+        m0 = _save_png(self.tmp / "m0.png", np.full((16, 16, 3), 0, dtype=np.uint8))
+        m1 = _save_png(self.tmp / "m1.png", np.full((16, 16, 3), 128, dtype=np.uint8))
+        m2 = _save_png(self.tmp / "m2.png", np.full((16, 16, 3), 255, dtype=np.uint8))
+        rep = rvs.evaluate_scorecard(seq_paths=[m0, m1, m2])
+        gh = rep["metrics"]["ghost_err"]
+        self.assertEqual(gh["mode"], "static_region_na")
+        self.assertEqual(gh["static_pixels"], 0)
+        gate2 = next(g for g in rep["gates"] if g["id"] == 2)
+        self.assertEqual(gate2["status"], "SKIP")
+
+    def test_compute_flicker_streams_without_sequence_diff_list(self) -> None:
+        frames = []
+        for i in range(4):
+            arr = np.full((8, 8, 3), i * 0.25, dtype=np.float32)
+            frames.append(
+                rvs.LoadedFrame(
+                    path=Path(f"f{i}.png"),
+                    rgb=arr,
+                    raw=arr,
+                    source_dtype="float32",
+                    is_float=True,
+                    non_finite_count=0,
+                    non_finite_mode="none",
+                )
+            )
+        res = rvs.compute_flicker(frames)
+        self.assertEqual(res["mode"], "sequence")
+        self.assertEqual(res["frame_pairs"], 3)
+        self.assertAlmostEqual(res["flicker_rms"], 0.25, places=6)
+        self.assertAlmostEqual(res["temporal_mad"], 0.25, places=6)
+
     def test_gate3_luma_stability_pumping_detection(self) -> None:
         calm = [_save_png(self.tmp / f"c{i}.png", np.full((12, 12, 3), 120 + i, dtype=np.uint8)) for i in range(5)]
         rep_ok = rvs.evaluate_scorecard(seq_paths=calm)

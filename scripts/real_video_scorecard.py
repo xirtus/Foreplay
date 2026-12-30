@@ -321,13 +321,13 @@ def compute_flicker(
     before_frames: Sequence[LoadedFrame] | None = None,
 ) -> dict[str, Any]:
     def _seq_stats(seq: Sequence[LoadedFrame]) -> tuple[float, float]:
-        diffs = [seq[i + 1].rgb - seq[i].rgb for i in range(len(seq) - 1)]
         sq_sum = 0.0
         abs_sum = 0.0
         count = 0
-        for d in diffs:
-            sq_sum += float(np.sum(d.astype(np.float64) ** 2))
-            abs_sum += float(np.sum(np.abs(d.astype(np.float64))))
+        for i in range(len(seq) - 1):
+            d = (seq[i + 1].rgb - seq[i].rgb).astype(np.float64)
+            sq_sum += float(np.sum(d * d))
+            abs_sum += float(np.sum(np.abs(d)))
             count += d.size
         rms = math.sqrt(sq_sum / count) if count > 0 else 0.0
         mad = abs_sum / count if count > 0 else 0.0
@@ -426,7 +426,16 @@ def compute_ghost_err(
             static_count += int(resid.size)
             max_err = max(max_err, float(np.max(resid)))
             p99_vals.append(float(np.percentile(resid, 99)))
-        p99_err = max(p99_vals) if p99_vals else 0.0
+        if static_count == 0:
+            return {
+                "mode": "static_region_na",
+                "static_pixels": 0,
+                "max": 0.0,
+                "p99": 0.0,
+                "max_255": 0.0,
+                "p99_255": 0.0,
+            }
+        p99_err = max(p99_vals)
         return {
             "mode": "static_region",
             "static_pixels": static_count,
@@ -901,6 +910,8 @@ def _evaluate_gates(metrics: dict[str, Any], thresholds: Mapping[str, Any]) -> l
     gh = metrics["ghost_err"]
     if gh["mode"] == "single_frame_na":
         _add(2, "ghost_err", "N/A", "ref or seq>=2", None, "single frame")
+    elif gh["mode"] == "static_region_na":
+        _add(2, "ghost_err", "N/A", "static_pixels>0", None, "no static pixels measured")
     else:
         ok = (gh["p99"] <= thresholds["max_ghost_err_p99"]) and (
             gh["max"] <= thresholds["max_ghost_err_max"]
