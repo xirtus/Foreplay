@@ -603,11 +603,16 @@ pub fn step_fluid_buoyancy_system(
     let env_val = causal_env
         .as_deref()
         .map_or_else(ResponseEnv::default, |e| e.0);
-    let default_cards = ResponsePaletteResource::default();
-    let cards = palette.as_deref().map_or_else(
-        || default_cards.gpu_cards(),
-        ResponsePaletteResource::gpu_cards,
-    );
+    let cards = if world_field.is_some()
+        && !matches!(mode, CausalFluidCouplingMode::SurfaceSamplerOnly)
+    {
+        palette.as_deref().map_or_else(
+            || ResponsePaletteResource::cached_default().gpu_cards(),
+            ResponsePaletteResource::gpu_cards,
+        )
+    } else {
+        &[]
+    };
 
     for mut body in &mut query {
         let BuoyancyBodyComponent {
@@ -683,11 +688,16 @@ pub fn step_fluid_swimming_system(
     let env_val = causal_env
         .as_deref()
         .map_or_else(ResponseEnv::default, |e| e.0);
-    let default_cards = ResponsePaletteResource::default();
-    let cards = palette.as_deref().map_or_else(
-        || default_cards.gpu_cards(),
-        ResponsePaletteResource::gpu_cards,
-    );
+    let cards = if world_field.is_some()
+        && !matches!(mode, CausalFluidCouplingMode::SurfaceSamplerOnly)
+    {
+        palette.as_deref().map_or_else(
+            || ResponsePaletteResource::cached_default().gpu_cards(),
+            ResponsePaletteResource::gpu_cards,
+        )
+    } else {
+        &[]
+    };
 
     for mut actor in &mut query {
         let SwimmingActorComponent {
@@ -789,11 +799,16 @@ pub fn step_fluid_coupled_system(
     let env_val = causal_env
         .as_deref()
         .map_or_else(ResponseEnv::default, |e| e.0);
-    let default_cards = ResponsePaletteResource::default();
-    let cards = palette.as_deref().map_or_else(
-        || default_cards.gpu_cards(),
-        ResponsePaletteResource::gpu_cards,
-    );
+    let cards = if world_field.is_some()
+        && !matches!(mode, CausalFluidCouplingMode::SurfaceSamplerOnly)
+    {
+        palette.as_deref().map_or_else(
+            || ResponsePaletteResource::cached_default().gpu_cards(),
+            ResponsePaletteResource::gpu_cards,
+        )
+    } else {
+        &[]
+    };
 
     if let Some(wf) = world_field.as_deref() {
         for mut body in &mut body_q {

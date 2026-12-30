@@ -19,6 +19,7 @@
 
 use std::fmt;
 use std::ops::{Deref, DerefMut};
+use std::sync::OnceLock;
 
 use bevy_ecs::bundle::Bundle;
 use bevy_ecs::prelude::{
@@ -111,6 +112,14 @@ impl ResponsePaletteResource {
     #[must_use]
     pub fn gpu_cards(&self) -> &[ResponseCardGpu128] {
         &self.gpu_cache
+    }
+
+    /// Returns a lazily initialized, process-cached default palette resource
+    /// (`O(1)`, zero per-tick rebuilds).
+    #[must_use]
+    pub(crate) fn cached_default() -> &'static Self {
+        static DEFAULT: OnceLock<ResponsePaletteResource> = OnceLock::new();
+        DEFAULT.get_or_init(Self::default)
     }
 }
 
@@ -551,9 +560,9 @@ pub fn step_causal_field_system(
             let env_val = env.as_deref().map_or_else(ResponseEnv::default, |e| e.0);
             field_res.0.step(dt_causal, &pal.palette, &env_val);
         } else if !field_res.0.chunks.is_empty() {
-            let default_palette = ResponsePalette::curated_default();
+            let default_palette = &ResponsePaletteResource::cached_default().palette;
             let env_val = env.as_deref().map_or_else(ResponseEnv::default, |e| e.0);
-            field_res.0.step(dt_causal, &default_palette, &env_val);
+            field_res.0.step(dt_causal, default_palette, &env_val);
         } else {
             field_res.0.tick_count = field_res.0.tick_count.wrapping_add(1);
             field_res.0.epoch = field_res.0.epoch.wrapping_add(1);
@@ -987,8 +996,8 @@ pub fn step_causal_physics_world_system(world: &mut World) {
                 if let Some(pal) = unsafe { cell.get_resource::<ResponsePaletteResource>() } {
                     wf.0.step(dt_causal, &pal.palette, &env_val);
                 } else {
-                    let default_palette = ResponsePalette::curated_default();
-                    wf.0.step(dt_causal, &default_palette, &env_val);
+                    let default_palette = &ResponsePaletteResource::cached_default().palette;
+                    wf.0.step(dt_causal, default_palette, &env_val);
                 }
                 (wf.0.tick_count, wf.0.epoch, wf.0.populated_cell_count())
             };
@@ -1285,9 +1294,9 @@ pub fn step_causal_physics_combined_system(
                 let env_val = env.as_deref().map_or_else(ResponseEnv::default, |e| e.0);
                 wf.0.step(dt_causal, &pal.palette, &env_val);
             } else if !wf.0.chunks.is_empty() {
-                let default_palette = ResponsePalette::curated_default();
+                let default_palette = &ResponsePaletteResource::cached_default().palette;
                 let env_val = env.as_deref().map_or_else(ResponseEnv::default, |e| e.0);
-                wf.0.step(dt_causal, &default_palette, &env_val);
+                wf.0.step(dt_causal, default_palette, &env_val);
             } else {
                 wf.0.tick_count = wf.0.tick_count.wrapping_add(1);
                 wf.0.epoch = wf.0.epoch.wrapping_add(1);
