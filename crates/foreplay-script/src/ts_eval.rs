@@ -2513,18 +2513,18 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
 /// accurate backslash-escape tracking and reporting `(byte_idx, char, depth_before, prev_non_ws)`.
 fn scan_expr_chars<T>(
     s: &str,
-    mut on_char: impl FnMut(usize, char, i32, Option<char>) -> std::ops::ControlFlow<T>,
+    mut on_char: impl FnMut(usize, char, i32, Option<(usize, char)>) -> std::ops::ControlFlow<T>,
 ) -> Option<T> {
     let mut depth = 0i32;
     let mut in_str: Option<char> = None;
     let mut prev_bs = false;
-    let mut prev_non_ws: Option<char> = None;
+    let mut prev_non_ws: Option<(usize, char)> = None;
 
     for (byte_idx, c) in s.char_indices() {
         if let Some(q) = in_str {
             if c == q && !prev_bs {
                 in_str = None;
-                prev_non_ws = Some(q);
+                prev_non_ws = Some((byte_idx, q));
             }
             prev_bs = c == '\\' && !prev_bs;
             continue;
@@ -2543,17 +2543,42 @@ fn scan_expr_chars<T>(
             depth -= 1;
         }
         if !c.is_whitespace() {
-            prev_non_ws = Some(c);
+            prev_non_ws = Some((byte_idx, c));
         }
     }
     None
 }
 
+fn is_trailing_dot_number_at(s: &str, dot_idx: usize) -> bool {
+    let bytes = s.as_bytes();
+    if dot_idx == 0 || bytes[dot_idx] != b'.' {
+        return false;
+    }
+    let mut i = dot_idx;
+    while i > 0 && bytes[i - 1].is_ascii_digit() {
+        i -= 1;
+    }
+    if i == dot_idx {
+        return false;
+    }
+    if i > 0
+        && let Some(before) = s[..i].chars().next_back()
+        && (before.is_alphanumeric() || matches!(before, '_' | '$' | '.'))
+    {
+        return false;
+    }
+    true
+}
+
 #[inline]
-fn is_operand_end(prev: Option<char>) -> bool {
-    prev.is_some_and(|c| {
-        c.is_alphanumeric() || matches!(c, '_' | '$' | ')' | ']' | '}' | '"' | '\'' | '`')
-    })
+fn is_operand_end(s: &str, prev: Option<(usize, char)>) -> bool {
+    let Some((prev_idx, c)) = prev else {
+        return false;
+    };
+    if c.is_alphanumeric() || matches!(c, '_' | '$' | ')' | ']' | '}' | '"' | '\'' | '`') {
+        return true;
+    }
+    c == '.' && is_trailing_dot_number_at(s, prev_idx)
 }
 
 /// Returns true when `+`/`-` at `byte_idx` is the exponent sign of a numeric literal
@@ -2598,7 +2623,7 @@ fn find_add_sub_split(s: &str) -> Option<(usize, BinOp)> {
     scan_expr_chars(s, |byte_idx, c, depth, prev_non_ws| {
         if depth == 0
             && (c == '+' || c == '-')
-            && is_operand_end(prev_non_ws)
+            && is_operand_end(s, prev_non_ws)
             && !is_scientific_exponent_sign(s, byte_idx)
         {
             let op = if c == '+' { BinOp::Add } else { BinOp::Sub };
@@ -4661,6 +4686,22 @@ export class MathExpr {
         assert_eq!(runner.eval_expression("2.5E-3", &node).unwrap(), IrValue::F64(2.5e-3));
         assert_eq!(runner.eval_expression("-1e-5", &node).unwrap(), IrValue::F64(-1e-5));
         assert_eq!(runner.eval_expression("1e+5", &node).unwrap(), IrValue::F64(1e5));
+        assert_eq!(runner.eval_expression("1.e-5", &node).unwrap(), IrValue::F64(1e-5));
+        assert_eq!(runner.eval_expression("1. + 2", &node).unwrap(), IrValue::F64(3.0));
+        assert_eq!(runner.eval_expression("1. - 2", &node).unwrap(), IrValue::F64(-1.0));
+        assert_eq!(runner.eval_expression("10. - 3.", &node).unwrap(), IrValue::F64(7.0));
+        assert_eq!(runner.eval_expression("(1.) - 2", &node).unwrap(), IrValue::F64(-1.0));
+        assert_eq!(runner.eval_expression("1. * 3", &node).unwrap(), IrValue::F64(3.0));
+        assert_eq!(runner.eval_expression("-.5", &node).unwrap(), IrValue::F64(-0.5));
+        assert_eq!(runner.eval_expression("1. - -.5", &node).unwrap(), IrValue::F64(1.5));
+        assert!(matches!(
+            runner.eval_expression("foo. + 2", &node),
+            Err(JsEvalError::ParseError { .. })
+        ));
+        assert!(matches!(
+            runner.eval_expression("v1. + 2", &node),
+            Err(JsEvalError::ParseError { .. })
+        ));
         assert_eq!(runner.eval_expression("angle-1", &node).unwrap(), IrValue::I64(9));
         assert_eq!(runner.eval_expression("v1e-1", &node).unwrap(), IrValue::I64(11));
 
