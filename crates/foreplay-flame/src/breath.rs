@@ -28,28 +28,54 @@ pub struct Gust {
 impl Breath {
     /// Speed at the mouth. A jet slows as it takes in air, so a far reach needs a fast start.
     #[must_use]
+    #[inline]
     pub fn speed(&self) -> f32 {
-        (9.81 * self.reach).sqrt() * 2.2
+        if self.reach.is_finite() && self.reach > 0.0 {
+            (9.81 * self.reach).sqrt() * 2.2
+        } else {
+            0.0
+        }
     }
 
     /// Heat and speed at `place`, averaged over the flicker, without anything in the way. Cheap
     /// enough to ask for every member of a tower.
     #[must_use]
+    #[inline]
     pub fn gust(&self, place: Vec3) -> Gust {
+        const AMBIENT: Gust = Gust { temperature: 293.0, speed: 0.0 };
+        if !(self.open.is_finite() && self.open > 0.0 && self.reach.is_finite() && self.reach > 0.0)
+            || !place.is_finite()
+            || !self.mouth.is_finite()
+        {
+            return AMBIENT;
+        }
         let d = self.towards.normalize_or(Vec3::X);
         let q = place - self.mouth;
         let along = q.dot(d);
-        if along <= 0.0 || self.open <= 0.0 {
-            return Gust { temperature: 293.0, speed: 0.0 };
+        if along <= 0.0 {
+            return AMBIENT;
         }
-        let aside = (q - d * along).length();
+        let r0 = if self.mouth_radius.is_finite() { self.mouth_radius.max(0.0) } else { 0.0 };
         // the flames fill about one in seven on either side and are hot right up to their rim
-        let wide = self.mouth_radius + along * 0.15;
-        let near = (-(aside / wide).powi(4)).exp();
+        let wide = r0 + along * 0.15;
+        if wide <= 0.0 {
+            return AMBIENT;
+        }
+        let aside_sq = (q - d * along).length_squared();
+        let u2 = aside_sq / (wide * wide);
+        let u4 = u2 * u2;
+        if !(u4 <= 30.0) {
+            return AMBIENT;
+        }
+        let near = (-u4).exp();
         let k = along / self.reach;
         // burning keeps it hot over most of its length
         let core = if k < 0.7 { 1.0 } else { (1.0 - (k - 0.7) / 0.6).max(0.0) };
-        Gust { temperature: 293.0 + 1750.0 * near * core * self.open, speed: self.speed() * self.open * near * (self.mouth_radius / wide).clamp(0.15, 1.0) }
+        let open_near = near * self.open;
+        Gust {
+            temperature: 293.0 + 1750.0 * open_near * core,
+            speed: self.speed() * open_near * (r0 / wide).clamp(0.15, 1.0),
+        }
     }
 }
 
@@ -59,7 +85,14 @@ impl Breath {
     #[must_use]
     pub fn source(&self) -> Option<crate::gas::Source> {
         use crate::gas::Source;
-        if self.open <= 0.0 {
+        if !(self.open.is_finite()
+            && self.open > 0.0
+            && self.reach.is_finite()
+            && self.reach > 0.0
+            && self.mouth_radius.is_finite()
+            && self.mouth_radius > 0.0
+            && self.mouth.is_finite())
+        {
             return None;
         }
         let d = self.towards.normalize_or(Vec3::X);

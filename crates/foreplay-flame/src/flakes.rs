@@ -64,6 +64,13 @@ struct Numbers {
     rows: [[f32; 4]; 8],
 }
 
+#[derive(Debug)]
+struct CachedGroups {
+    gas_id: u64,
+    step: [wgpu::BindGroup; 2],
+    draw: [wgpu::BindGroup; 2],
+}
+
 /// The flakes of one box of gas.
 #[derive(Debug)]
 pub struct Flakes {
@@ -74,6 +81,7 @@ pub struct Flakes {
     drift: wgpu::ComputePipeline,
     picture: wgpu::RenderPipeline,
     lin: wgpu::Sampler,
+    cache: Option<CachedGroups>,
     next: usize,
     /// How many places were ever filled, and when the last flake is gone.
     used: usize,
@@ -88,14 +96,29 @@ impl Flakes {
         let numbers = || buffer(size_of::<Numbers>() as u64, wgpu::BufferUsages::UNIFORM);
         let buf = |ty| wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
         let map = wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false };
-        let layout = [(wgpu::ShaderStages::COMPUTE, 4, false), (wgpu::ShaderStages::VERTEX_FRAGMENT, 5, true)].map(|(visibility, last, read_only)| {
-            let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
-            let mut entries = vec![entry(0, buf(wgpu::BufferBindingType::Uniform)), entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(2, map), entry(last, buf(wgpu::BufferBindingType::Storage { read_only }))];
-            if !read_only {
-                entries.push(entry(3, map));
-            }
-            dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("flakes"), entries: &entries })
-        });
+        let layout = [
+            {
+                let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
+                let entries = [
+                    entry(0, buf(wgpu::BufferBindingType::Uniform)),
+                    entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+                    entry(2, map),
+                    entry(3, map),
+                    entry(4, buf(wgpu::BufferBindingType::Storage { read_only: false })),
+                ];
+                dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("flakes"), entries: &entries })
+            },
+            {
+                let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ty, count: None };
+                let entries = [
+                    entry(0, buf(wgpu::BufferBindingType::Uniform)),
+                    entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+                    entry(2, map),
+                    entry(5, buf(wgpu::BufferBindingType::Storage { read_only: true })),
+                ];
+                dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("flakes"), entries: &entries })
+            },
+        ];
         let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("flakes"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/flakes.wgsl").into()) });
         let lay = |l| dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("flakes"), bind_group_layouts: &[Some(l)], immediate_size: 0 });
         let drift = dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("flakes drift"), layout: Some(&lay(&layout[0])), module: &module, entry_point: Some("drift"), compilation_options: Default::default(), cache: None });
@@ -112,7 +135,7 @@ impl Flakes {
             cache: None,
         });
         let lin = dev.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-        Self { flakes: buffer((MOST_FLAKES * size_of::<Flake>()) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC), step_numbers: numbers(), draw_numbers: numbers(), layout, drift, picture, lin, next: 0, used: 0, until: 0.0 }
+        Self { flakes: buffer((MOST_FLAKES * size_of::<Flake>()) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC), step_numbers: numbers(), draw_numbers: numbers(), layout, drift, picture, lin, cache: None, next: 0, used: 0, until: 0.0 }
     }
 
     /// The flakes on the card, as [`Flake`]s, for checks.
@@ -121,16 +144,43 @@ impl Flakes {
         &self.flakes
     }
 
-    fn group(&self, dev: &wgpu::Device, gas: &Gas, draw: bool) -> wgpu::BindGroup {
-        let v = gas.volume();
-        let (g, u) = (v.gas.create_view(&Default::default()), v.velocity.create_view(&Default::default()));
+    fn make_step_group(&self, dev: &wgpu::Device, g: &wgpu::TextureView, u: &wgpu::TextureView) -> wgpu::BindGroup {
         let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
-        let numbers = if draw { &self.draw_numbers } else { &self.step_numbers };
-        let mut entries = vec![entry(0, numbers.as_entire_binding()), entry(1, wgpu::BindingResource::Sampler(&self.lin)), entry(2, wgpu::BindingResource::TextureView(&g)), entry(if draw { 5 } else { 4 }, self.flakes.as_entire_binding())];
-        if !draw {
-            entries.push(entry(3, wgpu::BindingResource::TextureView(&u)));
+        let entries = [
+            entry(0, self.step_numbers.as_entire_binding()),
+            entry(1, wgpu::BindingResource::Sampler(&self.lin)),
+            entry(2, wgpu::BindingResource::TextureView(g)),
+            entry(3, wgpu::BindingResource::TextureView(u)),
+            entry(4, self.flakes.as_entire_binding()),
+        ];
+        dev.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("flakes"), layout: &self.layout[0], entries: &entries })
+    }
+
+    fn make_draw_group(&self, dev: &wgpu::Device, g: &wgpu::TextureView) -> wgpu::BindGroup {
+        let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        let entries = [
+            entry(0, self.draw_numbers.as_entire_binding()),
+            entry(1, wgpu::BindingResource::Sampler(&self.lin)),
+            entry(2, wgpu::BindingResource::TextureView(g)),
+            entry(5, self.flakes.as_entire_binding()),
+        ];
+        dev.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("flakes"), layout: &self.layout[1], entries: &entries })
+    }
+
+    fn ensure_cache(&mut self, dev: &wgpu::Device, gas: &Gas) {
+        let id = gas.id();
+        let stale = self.cache.as_ref().is_none_or(|c| c.gas_id != id);
+        if stale {
+            let (g0, u0) = gas.texture_pair(0);
+            let (g1, u1) = gas.texture_pair(1);
+            let (gv0, uv0) = (g0.create_view(&Default::default()), u0.create_view(&Default::default()));
+            let (gv1, uv1) = (g1.create_view(&Default::default()), u1.create_view(&Default::default()));
+            self.cache = Some(CachedGroups {
+                gas_id: id,
+                step: [self.make_step_group(dev, &gv0, &uv0), self.make_step_group(dev, &gv1, &uv1)],
+                draw: [self.make_draw_group(dev, &gv0), self.make_draw_group(dev, &gv1)],
+            });
         }
-        dev.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("flakes"), layout: &self.layout[usize::from(draw)], entries: &entries })
     }
 
     fn rows(gas: &Gas, dt: f32) -> [[f32; 4]; 8] {
@@ -145,27 +195,41 @@ impl Flakes {
     /// Lets `new` ones loose and moves all of them on by `dt`. Call it after [`Gas::step`]. When
     /// there are too many the oldest go.
     pub fn step(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, gas: &Gas, dt: f32, new: &[Flake]) {
-        let mut left = &new[..new.len().min(MOST_FLAKES)];
-        while !left.is_empty() {
-            let (now, later) = left.split_at(left.len().min(MOST_FLAKES - self.next));
-            queue.write_buffer(&self.flakes, (self.next * size_of::<Flake>()) as u64, bytemuck::cast_slice(now));
-            self.used = self.used.max(self.next + now.len());
-            self.next = (self.next + now.len()) % MOST_FLAKES;
-            left = later;
+        if !new.is_empty() {
+            // Keep the newest MOST_FLAKES when more are passed than fit in the ring.
+            let kept = &new[new.len().saturating_sub(MOST_FLAKES)..];
+            let mut left = kept;
+            while !left.is_empty() {
+                let (now, later) = left.split_at(left.len().min(MOST_FLAKES - self.next));
+                queue.write_buffer(&self.flakes, (self.next * size_of::<Flake>()) as u64, bytemuck::cast_slice(now));
+                self.used = self.used.max(self.next + now.len());
+                self.next = (self.next + now.len()) % MOST_FLAKES;
+                left = later;
+            }
+            let now = gas.time();
+            self.until = kept.iter().fold(self.until, |u, f| {
+                let life = if f.life.is_finite() { f.life.max(0.0) } else { 0.0 };
+                u.max(now + life)
+            });
         }
-        self.until = new.iter().fold(self.until, |u, f| u.max(gas.time() + f.life));
-        if gas.time() > self.until {
+        if self.used == 0 || gas.time() > self.until {
             self.used = 0;
             self.next = 0;
             return;
         }
+        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
+        if dt == 0.0 {
+            return;
+        }
         queue.write_buffer(&self.step_numbers, 0, bytemuck::bytes_of(&Numbers { view_proj: [[0.0; 4]; 4], rows: Self::rows(gas, dt) }));
-        let group = self.group(dev, gas, false);
+        let idx = gas.newest_index();
+        self.ensure_cache(dev, gas);
+        let group = &self.cache.as_ref().expect("cache populated").step[idx];
         let mut enc = dev.create_command_encoder(&Default::default());
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("flakes"), timestamp_writes: None });
             pass.set_pipeline(&self.drift);
-            pass.set_bind_group(0, &group, &[]);
+            pass.set_bind_group(0, group, &[]);
             pass.dispatch_workgroups((self.used as u32).div_ceil(64), 1, 1);
         }
         queue.submit([enc.finish()]);
@@ -174,7 +238,7 @@ impl Flakes {
     /// Lays them over `hdr`, after the smoke.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&self, dev: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, gas: &Gas, look: &Look, sight: &Sight, depth: &wgpu::TextureView, hdr: &wgpu::TextureView) {
-        if self.used == 0 {
+        if self.used == 0 || !sight.pixel.is_finite() {
             return;
         }
         let mut rows = Self::rows(gas, 0.0);
@@ -184,7 +248,14 @@ impl Flakes {
         rows[6] = sight.sun_colour.extend(look.fire_contrast).to_array();
         rows[7] = sight.ground.extend(look.dust_stops).to_array();
         queue.write_buffer(&self.draw_numbers, 0, bytemuck::bytes_of(&Numbers { view_proj: sight.view_proj.to_cols_array_2d(), rows }));
-        let group = self.group(dev, gas, true);
+        let fallback;
+        let group = if let Some(cached) = self.cache.as_ref().filter(|c| c.gas_id == gas.id()) {
+            &cached.draw[gas.newest_index()]
+        } else {
+            let g_view = gas.volume().gas.create_view(&Default::default());
+            fallback = self.make_draw_group(dev, &g_view);
+            &fallback
+        };
         let keep = wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store };
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("flakes"),
@@ -193,7 +264,7 @@ impl Flakes {
             ..Default::default()
         });
         pass.set_pipeline(&self.picture);
-        pass.set_bind_group(0, &group, &[]);
+        pass.set_bind_group(0, group, &[]);
         pass.draw(0..6, 0..self.used as u32);
     }
 }
