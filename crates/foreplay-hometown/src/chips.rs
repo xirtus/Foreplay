@@ -58,7 +58,9 @@ pub(crate) struct Grid {
     solids: Vec<Solid>,
     /// The box around each solid.
     bounds: Vec<(Vec3, Vec3)>,
+    spans: Vec<(IVec3, IVec3)>,
     start: Vec<u32>,
+    cursor: Vec<u32>,
     items: Vec<u32>,
 }
 
@@ -77,7 +79,12 @@ impl Grid {
             let r = s.reach();
             (s.center - r, s.center + r)
         }));
-        let spans: Vec<(IVec3, IVec3)> = self.bounds.iter().map(|b| (self.cell(b.0), self.cell(b.1))).collect();
+        let lo = self.lo;
+        let inv_cell = 1.0 / self.cell;
+        let max_c = self.n - IVec3::ONE;
+        let cell_of = |p: Vec3| ((p - lo) * inv_cell).floor().as_ivec3().clamp(IVec3::ZERO, max_c);
+        self.spans.clear();
+        self.spans.extend(self.bounds.iter().map(|b| (cell_of(b.0), cell_of(b.1))));
         let n = self.n;
         let each = |(a, b): (IVec3, IVec3), f: &mut dyn FnMut(usize)| {
             for z in a.z..=b.z {
@@ -88,7 +95,7 @@ impl Grid {
                 }
             }
         };
-        for &s in &spans {
+        for &s in &self.spans {
             each(s, &mut |c| self.start[c + 1] += 1);
         }
         for c in 0..cells {
@@ -96,11 +103,12 @@ impl Grid {
         }
         self.items.clear();
         self.items.resize(self.start[cells] as usize, 0);
-        let mut at = self.start.clone();
-        for (i, &s) in spans.iter().enumerate() {
+        self.cursor.clear();
+        self.cursor.extend_from_slice(&self.start);
+        for (i, &s) in self.spans.iter().enumerate() {
             each(s, &mut |c| {
-                self.items[at[c] as usize] = i as u32;
-                at[c] += 1;
+                self.items[self.cursor[c] as usize] = i as u32;
+                self.cursor[c] += 1;
             });
         }
         self.solids = solids;
@@ -274,6 +282,7 @@ impl Chip {
             let arm = -n * inner;
             touch(Touch { arm, n, depth: 0.0, v: s.v + s.w.cross(to + arm - s.mid), part: s.part });
         }
+        let (chip_edges, chip_along) = long_edges(half);
         for &i in near.iter() {
             let s = &a.grid.solids[i as usize];
             let back = s.axes.transpose();
@@ -285,9 +294,8 @@ impl Chip {
                 continue;
             }
             // where its long edges run through the solid
-            let (edges, along) = long_edges(half);
-            for e in edges {
-                let (p, q) = (to + axes * (e - along), to + axes * (e + along));
+            for e in chip_edges {
+                let (p, q) = (to + axes * (e - chip_along), to + axes * (e + chip_along));
                 let Some((t0, t1)) = within(back * (p - s.center), back * (q - s.center), s.half) else { continue };
                 for t in [t0, t1] {
                     let arm = p.lerp(q, t) - to;
