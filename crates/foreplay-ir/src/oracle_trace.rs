@@ -6,9 +6,11 @@
 //! tolerance-aware trace diffing with first-divergence pinpointing, and a reusable
 //! [`SpecSheetHarness`] determinism verifier.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Serialize, Serializer};
 
 /// Canonical schema version for [`OracleTrace`] payloads.
 pub const ORACLE_TRACE_SCHEMA_VERSION: u32 = 1;
@@ -113,20 +115,57 @@ impl OracleFrame {
         Ok(())
     }
 
-    fn canonicalized(&self) -> Self {
-        let mut scalars = BTreeMap::new();
-        for (k, &v) in &self.scalars {
-            scalars.insert(k.clone(), canonical_f64(v));
+}
+
+struct CanonicalScalarsRef<'a>(&'a BTreeMap<String, f64>);
+
+impl Serialize for CanonicalScalarsRef<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (k, &v) in self.0 {
+            map.serialize_entry(k, &canonical_f64(v))?;
         }
-        Self {
-            tick: self.tick,
-            state_digest: self.state_digest,
-            scalars,
-            counters: self.counters.clone(),
-            tags: self.tags.clone(),
-            events: self.events.clone(),
-        }
+        map.end()
     }
+}
+
+#[derive(Serialize)]
+struct CanonicalFrameRef<'a> {
+    tick: u64,
+    state_digest: u64,
+    scalars: CanonicalScalarsRef<'a>,
+    counters: &'a BTreeMap<String, i64>,
+    tags: &'a BTreeSet<String>,
+    events: &'a Vec<String>,
+}
+
+struct CanonicalFramesRef<'a>(&'a [OracleFrame]);
+
+impl Serialize for CanonicalFramesRef<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for f in self.0 {
+            seq.serialize_element(&CanonicalFrameRef {
+                tick: f.tick,
+                state_digest: f.state_digest,
+                scalars: CanonicalScalarsRef(&f.scalars),
+                counters: &f.counters,
+                tags: &f.tags,
+                events: &f.events,
+            })?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+struct CanonicalTraceRef<'a> {
+    schema_version: u32,
+    sheet_id: &'a str,
+    hz: u32,
+    seed: u64,
+    frames: CanonicalFramesRef<'a>,
 }
 
 /// Complete deterministic trace emitted by a spec-sheet harness.
@@ -212,20 +251,23 @@ impl OracleTrace {
         Ok(())
     }
 
-    /// Serializes this trace into deterministic, canonical JSON.
+    /// Serializes this trace into deterministic, canonical JSON without cloning frames.
     ///
     /// Rejects non-finite scalars and normalizes `-0.0` to `+0.0`.
     pub fn to_json_canonical(&self) -> Result<String, String> {
         self.assert_all_finite()?;
-        let canonical = Self {
+        let view = CanonicalTraceRef {
             schema_version: self.schema_version,
-            sheet_id: self.sheet_id.clone(),
+            sheet_id: &self.sheet_id,
             hz: self.hz,
             seed: self.seed,
-            frames: self.frames.iter().map(OracleFrame::canonicalized).collect(),
+            frames: CanonicalFramesRef(&self.frames),
         };
-        serde_json::to_string(&canonical)
-            .map_err(|err| format!("failed to serialize canonical oracle trace JSON: {err}"))
+        let mut buf = Vec::with_capacity(self.frames.len().saturating_mul(320).saturating_add(128));
+        serde_json::to_writer(&mut buf, &view)
+            .map_err(|err| format!("failed to serialize canonical oracle trace JSON: {err}"))?;
+        String::from_utf8(buf)
+            .map_err(|err| format!("canonical oracle trace JSON was not valid UTF-8: {err}"))
     }
 
     /// Parses an [`OracleTrace`] from canonical JSON and validates schema version and finiteness.
@@ -414,99 +456,144 @@ pub fn diff_traces(
             );
         }
 
-        // 4. Scalar tolerance comparison across sorted key union.
-        let scalar_keys: BTreeSet<&str> = exp
-            .scalars
-            .keys()
-            .chain(act.scalars.keys())
-            .map(String::as_str)
-            .collect();
-        for key in scalar_keys {
-            match (exp.scalars.get(key), act.scalars.get(key)) {
-                (Some(&ev), Some(&av)) => {
-                    if ev.is_finite() && av.is_finite() {
-                        let ev_c = canonical_f64(ev);
-                        let av_c = canonical_f64(av);
-                        let delta = (ev_c - av_c).abs();
-                        if delta > max_scalar_delta {
-                            max_scalar_delta = delta;
+        // 4. Zero-alloc sorted two-pointer merge over scalar keys.
+        let mut exp_s = exp.scalars.iter().peekable();
+        let mut act_s = act.scalars.iter().peekable();
+        loop {
+            match (exp_s.peek(), act_s.peek()) {
+                (Some(&(ek, &ev)), Some(&(ak, &av))) => match ek.cmp(ak) {
+                    Ordering::Equal => {
+                        if ev.is_finite() && av.is_finite() {
+                            let ev_c = canonical_f64(ev);
+                            let av_c = canonical_f64(av);
+                            let delta = (ev_c - av_c).abs();
+                            if delta > max_scalar_delta {
+                                max_scalar_delta = delta;
+                            }
+                            let diverged = if strict {
+                                ev_c.to_bits() != av_c.to_bits()
+                            } else {
+                                delta > tol.scalar_abs_eps
+                            };
+                            if diverged {
+                                frame_ok = false;
+                                record_div(
+                                    exp.tick,
+                                    format!("scalars.{ek}"),
+                                    format!("{ev_c}"),
+                                    format!("{av_c}"),
+                                );
+                            }
                         }
-                        let diverged = if strict {
-                            ev_c.to_bits() != av_c.to_bits()
-                        } else {
-                            delta > tol.scalar_abs_eps
-                        };
-                        if diverged {
-                            frame_ok = false;
-                            record_div(
-                                exp.tick,
-                                format!("scalars.{key}"),
-                                format!("{ev_c}"),
-                                format!("{av_c}"),
-                            );
-                        }
+                        exp_s.next();
+                        act_s.next();
                     }
-                }
-                (Some(&ev), None) => {
+                    Ordering::Less => {
+                        frame_ok = false;
+                        record_div(
+                            exp.tick,
+                            format!("scalars.{ek}"),
+                            format!("{ev}"),
+                            "<missing>".to_string(),
+                        );
+                        exp_s.next();
+                    }
+                    Ordering::Greater => {
+                        frame_ok = false;
+                        record_div(
+                            exp.tick,
+                            format!("scalars.{ak}"),
+                            "<missing>".to_string(),
+                            format!("{av}"),
+                        );
+                        act_s.next();
+                    }
+                },
+                (Some(&(ek, &ev)), None) => {
                     frame_ok = false;
                     record_div(
                         exp.tick,
-                        format!("scalars.{key}"),
+                        format!("scalars.{ek}"),
                         format!("{ev}"),
                         "<missing>".to_string(),
                     );
+                    exp_s.next();
                 }
-                (None, Some(&av)) => {
+                (None, Some(&(ak, &av))) => {
                     frame_ok = false;
                     record_div(
                         exp.tick,
-                        format!("scalars.{key}"),
+                        format!("scalars.{ak}"),
                         "<missing>".to_string(),
                         format!("{av}"),
                     );
+                    act_s.next();
                 }
-                (None, None) => {}
+                (None, None) => break,
             }
         }
 
-        // 5. Exact counter comparison.
-        let counter_keys: BTreeSet<&str> = exp
-            .counters
-            .keys()
-            .chain(act.counters.keys())
-            .map(String::as_str)
-            .collect();
-        for key in counter_keys {
-            match (exp.counters.get(key), act.counters.get(key)) {
-                (Some(&ev), Some(&av)) if ev == av => {}
-                (Some(&ev), Some(&av)) => {
+        // 5. Zero-alloc sorted two-pointer merge over counter keys.
+        let mut exp_c = exp.counters.iter().peekable();
+        let mut act_c = act.counters.iter().peekable();
+        loop {
+            match (exp_c.peek(), act_c.peek()) {
+                (Some(&(ek, &ev)), Some(&(ak, &av))) => match ek.cmp(ak) {
+                    Ordering::Equal => {
+                        if ev != av {
+                            frame_ok = false;
+                            record_div(
+                                exp.tick,
+                                format!("counters.{ek}"),
+                                ev.to_string(),
+                                av.to_string(),
+                            );
+                        }
+                        exp_c.next();
+                        act_c.next();
+                    }
+                    Ordering::Less => {
+                        frame_ok = false;
+                        record_div(
+                            exp.tick,
+                            format!("counters.{ek}"),
+                            ev.to_string(),
+                            "<missing>".to_string(),
+                        );
+                        exp_c.next();
+                    }
+                    Ordering::Greater => {
+                        frame_ok = false;
+                        record_div(
+                            exp.tick,
+                            format!("counters.{ak}"),
+                            "<missing>".to_string(),
+                            av.to_string(),
+                        );
+                        act_c.next();
+                    }
+                },
+                (Some(&(ek, &ev)), None) => {
                     frame_ok = false;
                     record_div(
                         exp.tick,
-                        format!("counters.{key}"),
-                        ev.to_string(),
-                        av.to_string(),
-                    );
-                }
-                (Some(&ev), None) => {
-                    frame_ok = false;
-                    record_div(
-                        exp.tick,
-                        format!("counters.{key}"),
+                        format!("counters.{ek}"),
                         ev.to_string(),
                         "<missing>".to_string(),
                     );
+                    exp_c.next();
                 }
-                (None, Some(&av)) => {
+                (None, Some(&(ak, &av))) => {
                     frame_ok = false;
                     record_div(
                         exp.tick,
-                        format!("counters.{key}"),
+                        format!("counters.{ak}"),
                         "<missing>".to_string(),
                         av.to_string(),
                     );
+                    act_c.next();
                 }
-                (None, None) => {}
+                (None, None) => break,
             }
         }
 
@@ -648,6 +735,7 @@ pub fn verify_sheet_determinism_and_finiteness<H: SpecSheetHarness>(
 }
 
 mod exact_json {
+    use std::borrow::Cow;
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::{OracleFrame, OracleTrace};
@@ -708,19 +796,27 @@ mod exact_json {
                 .map_err(|_| format!("invalid \\u escape '{hex}' at byte {}", self.pos - 4))
         }
 
-        fn parse_string(&mut self) -> Result<String, String> {
+        fn parse_string_cow(&mut self) -> Result<Cow<'a, str>, String> {
             self.expect_byte(b'"')?;
-            let mut out = String::new();
-            let mut chunk_start = self.pos;
+            let start = self.pos;
+            let mut out: Option<String> = None;
+            let mut chunk_start = start;
             while self.pos < self.bytes.len() {
                 let b = self.bytes[self.pos];
                 if b == b'"' {
-                    out.push_str(&self.src[chunk_start..self.pos]);
+                    let tail = &self.src[chunk_start..self.pos];
                     self.pos += 1;
-                    return Ok(out);
+                    return match out {
+                        None => Ok(Cow::Borrowed(tail)),
+                        Some(mut buf) => {
+                            buf.push_str(tail);
+                            Ok(Cow::Owned(buf))
+                        }
+                    };
                 }
                 if b == b'\\' {
-                    out.push_str(&self.src[chunk_start..self.pos]);
+                    let buf = out.get_or_insert_with(String::new);
+                    buf.push_str(&self.src[chunk_start..self.pos]);
                     self.pos += 1;
                     let esc = self
                         .bytes
@@ -729,14 +825,14 @@ mod exact_json {
                         .ok_or_else(|| format!("unterminated escape at byte {}", self.pos))?;
                     self.pos += 1;
                     match esc {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'b' => out.push('\u{0008}'),
-                        b'f' => out.push('\u{000C}'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
+                        b'"' => buf.push('"'),
+                        b'\\' => buf.push('\\'),
+                        b'/' => buf.push('/'),
+                        b'b' => buf.push('\u{0008}'),
+                        b'f' => buf.push('\u{000C}'),
+                        b'n' => buf.push('\n'),
+                        b'r' => buf.push('\r'),
+                        b't' => buf.push('\t'),
                         b'u' => {
                             let code = self.parse_hex4()?;
                             let ch = if (0xD800..=0xDBFF).contains(&code) {
@@ -763,7 +859,7 @@ mod exact_json {
                                 char::from_u32(u32::from(code))
                                     .ok_or_else(|| format!("invalid unicode escape {code:#x}"))?
                             };
-                            out.push(ch);
+                            buf.push(ch);
                         }
                         other => {
                             return Err(format!(
@@ -781,6 +877,10 @@ mod exact_json {
                 }
             }
             Err("unterminated JSON string".to_string())
+        }
+
+        fn parse_string(&mut self) -> Result<String, String> {
+            self.parse_string_cow().map(Cow::into_owned)
         }
 
         fn parse_number_str(&mut self) -> Result<&'a str, String> {
@@ -912,6 +1012,32 @@ mod exact_json {
             }
         }
 
+        fn parse_string_set(&mut self) -> Result<BTreeSet<String>, String> {
+            self.expect_byte(b'[')?;
+            let mut items = BTreeSet::new();
+            if self.peek() == Some(b']') {
+                self.pos += 1;
+                return Ok(items);
+            }
+            loop {
+                items.insert(self.parse_string()?);
+                match self.peek() {
+                    Some(b',') => self.pos += 1,
+                    Some(b']') => {
+                        self.pos += 1;
+                        return Ok(items);
+                    }
+                    other => {
+                        return Err(format!(
+                            "expected ',' or ']' in string array at byte {}, got {:?}",
+                            self.pos,
+                            other.map(|b| b as char)
+                        ));
+                    }
+                }
+            }
+        }
+
         fn parse_frame(&mut self) -> Result<OracleFrame, String> {
             self.expect_byte(b'{')?;
             let mut tick: Option<u64> = None;
@@ -923,14 +1049,14 @@ mod exact_json {
 
             if self.peek() != Some(b'}') {
                 loop {
-                    let key = self.parse_string()?;
+                    let key = self.parse_string_cow()?;
                     self.expect_byte(b':')?;
-                    match key.as_str() {
+                    match key.as_ref() {
                         "tick" => tick = Some(self.parse_u64()?),
                         "state_digest" => state_digest = Some(self.parse_u64()?),
                         "scalars" => scalars = Some(self.parse_scalars_map()?),
                         "counters" => counters = Some(self.parse_counters_map()?),
-                        "tags" => tags = Some(self.parse_string_vec()?.into_iter().collect()),
+                        "tags" => tags = Some(self.parse_string_set()?),
                         "events" => events = Some(self.parse_string_vec()?),
                         other => return Err(format!("unknown OracleFrame field '{other}'")),
                     }
@@ -995,9 +1121,9 @@ mod exact_json {
 
             if self.peek() != Some(b'}') {
                 loop {
-                    let key = self.parse_string()?;
+                    let key = self.parse_string_cow()?;
                     self.expect_byte(b':')?;
-                    match key.as_str() {
+                    match key.as_ref() {
                         "schema_version" => schema_version = Some(self.parse_u32()?),
                         "sheet_id" => sheet_id = Some(self.parse_string()?),
                         "hz" => hz = Some(self.parse_u32()?),
@@ -1177,5 +1303,54 @@ mod tests {
         let trace = verify_sheet_determinism_and_finiteness(&CleanHarness, 1234)
             .expect("deterministic finite harness must pass");
         assert_eq!(trace.frames.len(), 5);
+    }
+
+    #[test]
+    fn sorted_merge_missing_extra_keys_and_byte_exact_canonical_json() {
+        let mut exp = OracleTrace::new("sheet_merge", 60, 1).with_frame(
+            OracleFrame::new(0, 7)
+                .with_scalar("a", -0.0)
+                .with_scalar("b", 2.0)
+                .with_scalar("d", 4.0)
+                .with_counter("c1", 10)
+                .with_counter("c3", 30)
+                .with_tag("grounded"),
+        );
+        let mut expected_canon = exp.clone();
+        expected_canon.frames[0].scalars.insert("a".to_string(), 0.0);
+        let expected_json = serde_json::to_string(&expected_canon).expect("serde ref");
+        assert_eq!(
+            exp.to_json_canonical().expect("canon"),
+            expected_json,
+            "borrowed serializer must match serde_json::to_string byte-for-byte"
+        );
+
+        let mut act = exp.clone();
+        act.frames[0].scalars.remove("b");
+        let rep = diff_traces(&exp, &act, OracleTolerance::EXACT);
+        assert!(!rep.passed);
+        let d = rep.first_divergence.expect("missing scalar");
+        assert_eq!(d.field_path, "scalars.b");
+        assert_eq!(d.actual, "<missing>");
+
+        let mut act_extra = exp.clone();
+        act_extra.frames[0].scalars.insert("c".to_string(), 3.0);
+        let rep = diff_traces(&exp, &act_extra, OracleTolerance::EXACT);
+        let d = rep.first_divergence.expect("extra scalar");
+        assert_eq!(d.field_path, "scalars.c");
+        assert_eq!(d.expected, "<missing>");
+
+        let mut act_ctr = exp.clone();
+        act_ctr.frames[0].counters.insert("c2".to_string(), 20);
+        let rep = diff_traces(&exp, &act_ctr, OracleTolerance::EXACT);
+        let d = rep.first_divergence.expect("extra counter");
+        assert_eq!(d.field_path, "counters.c2");
+        assert_eq!(d.expected, "<missing>");
+
+        // Escaped field key path exercises Cow::Owned branch cleanly.
+        exp.frames[0].scalars.insert("a".to_string(), 0.0);
+        let escaped = expected_json.replace("\"tick\"", "\"\\u0074ick\"");
+        let decoded = OracleTrace::from_json(&escaped).expect("escaped key decode");
+        assert_eq!(decoded, exp);
     }
 }
