@@ -110,13 +110,15 @@ impl Bundle {
             back: false,
             steps: [step(&mut r, 0.12, 0.45), step(&mut r, 0.45, 0.80)],
         };
+        let lean = Vec2::new(r.s(), r.s()) * 0.05 * j.len;
+        let off = r.offset();
         let stage = r.range(0.05, 0.13) * if up { 1.3 } else { 1.0 };
         let mut b = Self {
             kind: j.kind,
             len: j.len,
             r: j.radius,
-            lean: Vec2::new(r.s(), r.s()) * 0.05 * j.len,
-            off: r.offset(),
+            lean,
+            off,
             inv_stage: 1.0 / stage,
             ledge: r.range(0.03, 0.10) * if up { 1.7 } else { 1.0 },
             fold: r.range(0.16, 0.36),
@@ -531,4 +533,37 @@ pub fn all(jobs: &[Job], make: impl Fn(&Job) -> Vec<Piece> + Sync) -> Vec<Vec<Pi
         out[i] = p;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundle_preserves_lean_off_stage_rng_order() {
+        let j = Job {
+            kind: Growth::Stalactite,
+            at: Vec3::ZERO,
+            len: 1.4,
+            radius: 0.08,
+            seed: 42,
+        };
+        let b = Bundle::new(&j);
+
+        let mut r = Rng::new(j.seed);
+        let step = |r: &mut Rng, a: f32, hi: f32| {
+            if r.f() < 0.6 { (r.range(a, hi), r.range(0.50, 0.88)) } else { (9.0, 1.0) }
+        };
+        let _taper = r.range(0.55, 1.15);
+        let _ = [step(&mut r, 0.12, 0.45), step(&mut r, 0.45, 0.80)];
+        let expected_lean = Vec2::new(r.s(), r.s()) * 0.05 * j.len;
+        let expected_off = r.offset();
+        let expected_stage = r.range(0.05, 0.13);
+        let expected_ledge = r.range(0.03, 0.10);
+
+        assert_eq!(b.lean, expected_lean);
+        assert_eq!(b.off, expected_off);
+        assert_eq!(b.inv_stage, 1.0 / expected_stage);
+        assert_eq!(b.ledge, expected_ledge);
+    }
 }
