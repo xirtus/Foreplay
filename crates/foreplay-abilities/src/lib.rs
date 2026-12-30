@@ -118,6 +118,7 @@ struct AttributeCache {
     new_currents: Vec<f64>,
     accum: Vec<ModifierAccum>,
     bound_kinds: Vec<BoundKind>,
+    bound_state: Vec<u8>,
 }
 
 impl Default for AttributeCache {
@@ -129,6 +130,7 @@ impl Default for AttributeCache {
             new_currents: Vec::new(),
             accum: Vec::new(),
             bound_kinds: Vec::new(),
+            bound_state: Vec::new(),
         }
     }
 }
@@ -142,6 +144,7 @@ impl Clone for AttributeCache {
             new_currents: Vec::new(),
             accum: Vec::new(),
             bound_kinds: Vec::new(),
+            bound_state: Vec::new(),
         }
     }
 }
@@ -1298,7 +1301,9 @@ impl AbilitySystemComponent {
             new_currents: &mut [f64],
             accum: &[ModifierAccum],
             bound_kinds: &[BoundKind],
-        ) {
+            bound_state: &mut [u8],
+        ) -> bool {
+            let mut has_unstable_cycle = false;
             // Pass 1: sanitize bounds and recompute unbound attributes (including MaxHealth/MaxMana).
             for (i, attr) in attrs.values_mut().enumerate() {
                 let (lo, hi) = sanitize_bounds(attr.min, attr.max);
@@ -1314,13 +1319,15 @@ impl AbilitySystemComponent {
 
             // Pass 2 + Pass 3 (fused): adjust bound attributes proportionally when their
             // max_attribute changed, then apply non-periodic active modifiers and clamp ONCE
-            // to the dynamic max.
+            // to the dynamic max. For chained dynamic bounds (`A -> B -> C`), evaluate in
+            // dependency-ready order so a single call stabilizes the full chain without
+            // double-scaling; if a cycle prevents completion, leave the cache dirty.
             if has_bound {
-                for (i, attr) in attrs.values_mut().enumerate() {
-                    let kind = bound_kinds[i];
-                    if kind == BoundKind::Unbound {
-                        continue;
-                    }
+                let apply_bound = |attr: &mut AttributeValue,
+                                   kind: BoundKind,
+                                   acc: ModifierAccum,
+                                   old_currents: &[f64],
+                                   new_currents: &[f64]| {
                     let (lo, hi) = (attr.min, attr.max);
                     let (old_max, new_max) = match kind {
                         BoundKind::BoundTo(max_idx) => {
@@ -1359,18 +1366,81 @@ impl AbilitySystemComponent {
                     } else {
                         attr.base = clamp_finite(clean_base, lo, new_max);
                     }
-                    let raw = apply_accum(attr.base, accum[i]);
+                    let raw = apply_accum(attr.base, acc);
                     attr.current = clamp_finite(raw, lo, new_max);
+                };
+
+                let has_chained_bound = bound_kinds.iter().any(|&kind| {
+                    matches!(kind, BoundKind::BoundTo(max_idx) if bound_kinds[max_idx] != BoundKind::Unbound)
+                });
+
+                if !has_chained_bound {
+                    for (i, attr) in attrs.values_mut().enumerate() {
+                        let kind = bound_kinds[i];
+                        if kind == BoundKind::Unbound {
+                            continue;
+                        }
+                        apply_bound(attr, kind, accum[i], old_currents, new_currents);
+                        new_currents[i] = attr.current;
+                    }
+                } else {
+                    let mut remaining = 0usize;
+                    for (i, &kind) in bound_kinds.iter().enumerate() {
+                        if kind == BoundKind::Unbound {
+                            bound_state[i] = 1;
+                        } else {
+                            bound_state[i] = 0;
+                            remaining += 1;
+                        }
+                    }
+
+                    while remaining > 0 {
+                        let mut progressed = false;
+                        for (i, attr) in attrs.values_mut().enumerate() {
+                            if bound_state[i] != 0 {
+                                continue;
+                            }
+                            let kind = bound_kinds[i];
+                            if let BoundKind::BoundTo(max_idx) = kind
+                                && bound_state[max_idx] == 0
+                            {
+                                continue;
+                            }
+                            apply_bound(attr, kind, accum[i], old_currents, new_currents);
+                            new_currents[i] = attr.current;
+                            bound_state[i] = 1;
+                            remaining -= 1;
+                            progressed = true;
+                        }
+                        if !progressed {
+                            break;
+                        }
+                    }
+
+                    if remaining > 0 {
+                        has_unstable_cycle = true;
+                        for (i, attr) in attrs.values_mut().enumerate() {
+                            if bound_state[i] != 0 {
+                                continue;
+                            }
+                            let kind = bound_kinds[i];
+                            apply_bound(attr, kind, accum[i], old_currents, new_currents);
+                            new_currents[i] = attr.current;
+                        }
+                    }
                 }
             }
+
+            has_unstable_cycle
         }
 
-        if n <= STACK_ATTRS {
+        let has_unstable_cycle = if n <= STACK_ATTRS {
             let mut names = [""; STACK_ATTRS];
             let mut old_currents = [0.0_f64; STACK_ATTRS];
             let mut new_currents = [0.0_f64; STACK_ATTRS];
             let mut accum = [ModifierAccum::default(); STACK_ATTRS];
             let mut bound_kinds = [BoundKind::Unbound; STACK_ATTRS];
+            let mut bound_state = [0_u8; STACK_ATTRS];
             let has_bound = gather_recalc_inputs(
                 &self.attributes.attributes,
                 &self.active_effects,
@@ -1386,7 +1456,8 @@ impl AbilitySystemComponent {
                 &mut new_currents[..n],
                 &accum[..n],
                 &bound_kinds[..n],
-            );
+                &mut bound_state[..n],
+            )
         } else {
             let mut names = vec![""; n];
             let cache = &mut self.attr_cache;
@@ -1395,6 +1466,7 @@ impl AbilitySystemComponent {
             cache.accum.clear();
             cache.accum.resize(n, ModifierAccum::default());
             cache.bound_kinds.resize(n, BoundKind::Unbound);
+            cache.bound_state.resize(n, 0);
             let has_bound = gather_recalc_inputs(
                 &self.attributes.attributes,
                 &self.active_effects,
@@ -1410,11 +1482,16 @@ impl AbilitySystemComponent {
                 &mut cache.new_currents[..n],
                 &cache.accum[..n],
                 &cache.bound_kinds[..n],
-            );
-        }
+                &mut cache.bound_state[..n],
+            )
+        };
 
-        self.attr_cache.dirty = false;
-        self.attr_cache.cached_hash = self.compute_attr_inputs_hash();
+        self.attr_cache.dirty = has_unstable_cycle;
+        self.attr_cache.cached_hash = if has_unstable_cycle {
+            0
+        } else {
+            self.compute_attr_inputs_hash()
+        };
     }
 
     /// Snapshots source attributes and tags into an outgoing `EffectSpec`.
@@ -2406,6 +2483,56 @@ mod tests {
         assert_eq!(asc.attributes, before);
     }
 
+    #[test]
+    fn chained_dynamic_bounds_stabilize_and_match_restore() {
+        let mut attrs = AttributeSet::new();
+        attrs.define("Health", 100.0, 0.0, 1000.0);
+        attrs.define("MaxHealth", 100.0, 0.0, 1000.0);
+        attrs.define("Limit", 100.0, 0.0, 1000.0);
+        attrs.bind_max_attribute_with_scaling("Health", "MaxHealth", false);
+        attrs.bind_max_attribute_with_scaling("MaxHealth", "Limit", false);
+        let mut asc = AbilitySystemComponent::new(attrs);
+        asc.recalculate_attributes();
+
+        asc.attributes.attributes.get_mut("Limit").unwrap().base = 50.0;
+        asc.recalculate_attributes();
+        assert_eq!(asc.attributes.current("MaxHealth"), Some(50.0));
+        assert_eq!(asc.attributes.current("Health"), Some(50.0));
+
+        let snap = asc.snapshot();
+        asc.recalculate_attributes();
+        assert_eq!(asc.attributes.current("Health"), Some(50.0));
+
+        let mut restored = asc.clone();
+        restored.restore(snap);
+        assert_eq!(restored.attributes.current("MaxHealth"), Some(50.0));
+        assert_eq!(restored.attributes.current("Health"), Some(50.0));
+
+        // Proportional 3-level chain scales each level once without double scaling.
+        let mut p_attrs = AttributeSet::new();
+        p_attrs.define("Health", 80.0, 0.0, 1000.0);
+        p_attrs.define("MaxHealth", 100.0, 0.0, 1000.0);
+        p_attrs.define("Limit", 100.0, 0.0, 1000.0);
+        p_attrs.bind_max_attribute("Health", "MaxHealth");
+        p_attrs.bind_max_attribute("MaxHealth", "Limit");
+        let mut p_asc = AbilitySystemComponent::new(p_attrs);
+        p_asc.recalculate_attributes();
+        p_asc.attributes.attributes.get_mut("Limit").unwrap().base = 50.0;
+        p_asc.recalculate_attributes();
+        assert_eq!(p_asc.attributes.current("MaxHealth"), Some(50.0));
+        assert_eq!(p_asc.attributes.current("Health"), Some(40.0));
+
+        // Cyclic dynamic bounds must stay dirty rather than caching an unstable state.
+        let mut c_attrs = AttributeSet::new();
+        c_attrs.define("A", 100.0, 0.0, 1000.0);
+        c_attrs.define("B", 80.0, 0.0, 1000.0);
+        c_attrs.bind_max_attribute_with_scaling("A", "B", false);
+        c_attrs.bind_max_attribute_with_scaling("B", "A", false);
+        let mut c_asc = AbilitySystemComponent::new(c_attrs);
+        c_asc.recalculate_attributes();
+        assert!(c_asc.attr_cache.dirty);
+    }
+
     fn sample_rpg_asc() -> AbilitySystemComponent {
         let mut attrs = AttributeSet::new();
         attrs.define("Health", 100.0, 0.0, 1000.0);
@@ -2884,10 +3011,10 @@ mod tests {
         asc.apply_effect(buff.clone());
         asc.apply_effect(buff);
         // Cap = 100 * 1.5^2 = 225.0; Mid scales 80 -> 180 (from old_max=100);
-        // Leaf sees Mid's pre-Pass-2 current (80) as new_max and stays 40.
+        // Leaf resolves in dependency order after Mid, scaling 40 -> 90 (from old_max=80).
         assert!((asc.attributes.current("Cap").unwrap() - 225.0).abs() < 1e-9);
         assert!((asc.attributes.current("Mid").unwrap() - 180.0).abs() < 1e-9);
-        assert!((asc.attributes.current("Leaf").unwrap() - 40.0).abs() < 1e-9);
+        assert!((asc.attributes.current("Leaf").unwrap() - 90.0).abs() < 1e-9);
         assert!((asc.attributes.current("MissingMax").unwrap() - 25.0).abs() < 1e-9);
 
         // Also exercise the heap fallback (`n > 32` attributes, `> 8` bound attributes).
