@@ -18,17 +18,26 @@ fn pack_edge(a: u32, b: u32) -> u64 {
 }
 
 #[inline]
+fn mix64(mut h: u64) -> u64 {
+    h = (h ^ (h >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^ (h >> 31)
+}
+
+#[inline]
 fn hash_key(k: [i64; 3]) -> usize {
     let h = (k[0] as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
         ^ (k[1] as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9)
         ^ (k[2] as u64).wrapping_mul(0x94d0_49bb_1331_11eb);
-    (h ^ (h >> 30)) as usize
+    mix64(h) as usize
 }
 
 #[inline]
 fn hash_u64(k: u64) -> usize {
-    let h = (k ^ (k >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    (h ^ (h >> 29)) as usize
+    // Mix high/low lanes asymmetrically so consecutive (a, a+1) edges never collide.
+    let h = (k >> 32).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (k as u32 as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mix64(h) as usize
 }
 
 /// Each corner's welded id and unique count via a flat open-addressed table (zero HashMap).
