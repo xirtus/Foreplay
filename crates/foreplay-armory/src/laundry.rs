@@ -250,7 +250,7 @@ let band = [[-0.0010, 0.0105, 0.001], [-0.0025, 0.0125, 0.003], [0.004, 0.0150, 
             0.200
         }
     };
-    (b.m, wide)
+    (b.finish(), wide)
 }
 
 /// Two beech legs astride the line, a spring round them.
@@ -259,7 +259,7 @@ pub fn peg(step: usize) -> BuildingModel {
     let mut b = Bench::default();
     if step > 0 {
         b.put(block(v3(-0.0050, -0.030, -0.0095), v3(0.0050, 0.046, 0.0095), 0.0), BEECH);
-        return b.m;
+        return b.finish();
     }
     // (z, y): jaws under the line, ends that open out above it
     let leg = [[0.0035, -0.030], [0.0095, -0.030], [0.0105, 0.008], [0.0150, 0.046], [0.0095, 0.047], [0.0040, 0.012], [0.0058, 0.004], [0.0058, -0.004], [0.0040, -0.010]];
@@ -270,7 +270,7 @@ pub fn peg(step: usize) -> BuildingModel {
         b.put(tube(&[v3(x, 0.024, -0.0135), v3(x, 0.013, -0.0060), v3(x, 0.012, 0.0060), v3(x, 0.024, 0.0135)], 2, 0.0008, 5), BRIGHT);
     }
     b.put(tube(&[v3(-0.0054, 0.0125, 0.0), v3(0.0054, 0.0125, 0.0)], 1, 0.0028, 9), BRIGHT);
-    b.m
+    b.finish()
 }
 
 /// An eye on a plate; the wall is at z = 0 and the cord's end at the origin of +Z 0.05.
@@ -285,7 +285,7 @@ pub fn hook() -> BuildingModel {
     for y in [-0.020, 0.020] {
         b.screw(v3(0.0, y, 0.0040), DVec3::Z, 0.0040);
     }
-    b.m
+    b.finish()
 }
 
 /// Cord along `points`, eased.

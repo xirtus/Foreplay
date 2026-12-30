@@ -48,7 +48,7 @@ pub fn ledge(wide: f64, long: f64, high: f64) -> BuildingModel {
             }
         }
     }
-    b.m
+    b.finish()
 }
 
 /// A round bar whose top is at `high`, on two legs with feet.
@@ -72,7 +72,7 @@ pub fn flat_bar(long: f64, high: f64, r: f64) -> BuildingModel {
             bolt(&mut b, v3(s * 0.215, 0.008, z), DVec3::Y, 0.009);
         }
     }
-    b.m
+    b.finish()
 }
 
 /// A curved jump: its foot at the origin, curving up along +Z with radius `r` through `angle`.
@@ -118,7 +118,7 @@ pub fn kicker(r: f64, angle: f64, half_wide: f64) -> BuildingModel {
             b.put(turned(&[[-0.001, 0.0045], [0.0006, 0.0040], [0.0006, 0.0]], v3(x, p.y, p.x), lean(k), 10), STEEL);
         }
     }
-    b.m
+    b.finish()
 }
 
 #[cfg(test)]
