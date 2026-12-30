@@ -14,12 +14,23 @@
 //! is not bundled in this checkout, callers ingesting positional 68-float rows
 //! from a new checkpoint should validate its order against [`OPENXR_68_NAMES`].
 
-use crate::face_instinct::FaceMuscleState;
+use crate::face_instinct::{FaceContext, FaceInstinct, FaceMuscleState};
+use crate::rig_instinct::{RigClass, RigError};
 
 /// Number of OpenXR `XR_ANDROID_face_tracking` blendshape parameters (63 face + 5 tongue).
 pub const OPENXR_68_COUNT: usize = 68;
 /// Number of canonical Apple ARKit blendshape parameters.
 pub const ARKIT_52_COUNT: usize = 52;
+/// Binary magic header emitted by `scripts/extract_gnm_open_dataset.py` (`<8sIIfI`).
+pub const FPXR6801_MAGIC: &[u8; 8] = b"FPXR6801";
+/// Fixed little-endian header size in bytes (`magic[8] + frames u32 + channels u32 + fps f32 + flags u32`).
+pub const FPXR6801_HEADER_BYTES: usize = 24;
+/// Payload size in bytes per OpenXR-68 frame (`68 * sizeof(f32)`).
+pub const FPXR6801_FRAME_BYTES: usize = OPENXR_68_COUNT * 4;
+/// Header flag bit indicating eye-gaze channels are populated in the clip.
+pub const FPXR6801_FLAG_EYE_GAZE_POPULATED: u32 = 1;
+/// Mask of all recognized `FPXR6801` header flag bits.
+pub const FPXR6801_KNOWN_FLAGS: u32 = FPXR6801_FLAG_EYE_GAZE_POPULATED;
 
 /// Maximum JSON nesting depth accepted by [`OpenXr68::from_gnm_json_row`].
 const MAX_JSON_DEPTH: usize = 32;
@@ -205,6 +216,61 @@ impl OpenXr68 {
         clean_unit(self.weights[63])
     }
 
+    /// Zero-allocation linear interpolation between `self` and `other`.
+    ///
+    /// `t` is clamped to `[0.0, 1.0]` with non-finite values mapped to `0.0`.
+    #[must_use]
+    pub fn lerp(&self, other: &Self, t: f32) -> Self {
+        let alpha = clean_unit(t);
+        if alpha == 0.0 {
+            return self.clamped();
+        }
+        if alpha == 1.0 {
+            return other.clamped();
+        }
+        let mut weights = [0.0f32; OPENXR_68_COUNT];
+        for (i, dst) in weights.iter_mut().enumerate() {
+            let a = clean_unit(self.weights[i]);
+            let b = clean_unit(other.weights[i]);
+            *dst = clean_unit(a + (b - a) * alpha);
+        }
+        Self { weights }
+    }
+
+    /// Zero-allocation opt-in blend onto a human [`FaceMuscleState`].
+    ///
+    /// `weight` is clamped to `[0.0, 1.0]` (non-finite maps to `0.0`, preserving `dst`
+    /// bit-for-bit). Does not touch any animal face modules.
+    #[inline]
+    pub fn blend_into_face_muscle_state(&self, dst: &mut FaceMuscleState, weight: f32) {
+        if clean_unit(weight) == 0.0 {
+            return;
+        }
+        dst.blend_with(&self.to_face_muscle_state(), weight);
+    }
+
+    /// Class-checked playback bridge blending this OpenXR-68 frame onto a human
+    /// [`FaceInstinct`] controller's `/rig/biped/face` step target.
+    ///
+    /// At `blend_weight == 0.0` (or non-finite/negative), delegates straight to
+    /// [`FaceInstinct::step_checked`] with zero extra conversion work. Rejects
+    /// non-[`RigClass::BipedFace`] rigs with zero mutation to `state`.
+    pub fn step_face_instinct_checked(
+        &self,
+        instinct: &FaceInstinct,
+        target_class: &RigClass,
+        ctx: &FaceContext,
+        blend_weight: f32,
+        state: &mut FaceMuscleState,
+        dt: f32,
+    ) -> Result<(), RigError> {
+        if clean_unit(blend_weight) == 0.0 {
+            return instinct.step_checked(target_class, ctx, state, dt);
+        }
+        let target = self.to_face_muscle_state();
+        instinct.step_checked_with_override(target_class, ctx, &target, blend_weight, state, dt)
+    }
+
     /// Zero-allocation mapping from OpenXR-68 onto canonical Apple ARKit-52 order
     /// (matching `face_instinct::ARKIT_52_NAMES`).
     ///
@@ -375,6 +441,256 @@ impl OpenXr68 {
             ));
         }
         Ok(out)
+    }
+}
+
+/// Strict validation errors returned by [`Fpxr68Clip::from_bytes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fpxr68Error {
+    /// Buffer shorter than [`FPXR6801_HEADER_BYTES`] (24 bytes).
+    TruncatedHeader { got: usize },
+    /// First 8 bytes do not match [`FPXR6801_MAGIC`] (`b"FPXR6801"`).
+    InvalidMagic([u8; 8]),
+    /// `channel_count` header field is not [`OPENXR_68_COUNT`] (`68`).
+    InvalidChannelCount { expected: u32, got: u32 },
+    /// `frame_count` header field is `0`.
+    ZeroFrames,
+    /// `fps` header field is non-finite or `<= 0.0`.
+    InvalidFps { bits: u32 },
+    /// `flags` header field contains bits outside [`FPXR6801_KNOWN_FLAGS`].
+    UnknownFlags(u32),
+    /// Byte-size calculation `24 + frame_count * 68 * 4` overflowed `usize`.
+    SizeOverflow,
+    /// Total buffer length does not exactly equal `24 + frame_count * 68 * 4`.
+    LengthMismatch { expected: usize, got: usize },
+    /// A weight float is non-finite or outside `[0.0, 1.0]`.
+    InvalidWeight {
+        frame: usize,
+        channel: usize,
+        bits: u32,
+    },
+}
+
+impl core::fmt::Display for Fpxr68Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match *self {
+            Self::TruncatedHeader { got } => write!(
+                f,
+                "truncated FPXR6801 header: expected at least {FPXR6801_HEADER_BYTES} bytes, got {got}"
+            ),
+            Self::InvalidMagic(magic) => write!(f, "invalid FPXR6801 magic: {magic:?}"),
+            Self::InvalidChannelCount { expected, got } => {
+                write!(f, "invalid FPXR6801 channel count: expected {expected}, got {got}")
+            }
+            Self::ZeroFrames => f.write_str("FPXR6801 clip contains zero frames"),
+            Self::InvalidFps { bits } => {
+                write!(f, "invalid FPXR6801 fps: {}", f32::from_bits(bits))
+            }
+            Self::UnknownFlags(flags) => {
+                write!(f, "unknown FPXR6801 header flags: 0x{flags:08x}")
+            }
+            Self::SizeOverflow => f.write_str("FPXR6801 payload byte size overflow"),
+            Self::LengthMismatch { expected, got } => {
+                write!(f, "FPXR6801 size mismatch: expected {expected} bytes, got {got}")
+            }
+            Self::InvalidWeight {
+                frame,
+                channel,
+                bits,
+            } => write!(
+                f,
+                "invalid FPXR6801 weight at frame {frame} channel {channel}: {}",
+                f32::from_bits(bits)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Fpxr68Error {}
+
+/// Strictly validated OpenXR-68 animation clip decoded from `FPXR6801` binary bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fpxr68Clip {
+    fps: f32,
+    flags: u32,
+    frames: Vec<OpenXr68>,
+}
+
+impl Fpxr68Clip {
+    /// Decodes and strictly validates a little-endian `FPXR6801` binary buffer
+    /// emitted by `scripts/extract_gnm_open_dataset.py`.
+    ///
+    /// Wire layout (`<8sIIfI`, 24 bytes packed, no padding):
+    /// - `0..8`: magic `b"FPXR6801"`
+    /// - `8..12`: `frame_count` (`u32` LE, must be `> 0`)
+    /// - `12..16`: `channel_count` (`u32` LE, must equal `68`)
+    /// - `16..20`: `fps` (`f32` LE, must be finite and `> 0.0`)
+    /// - `20..24`: `flags` (`u32` LE, must be a subset of [`FPXR6801_KNOWN_FLAGS`])
+    /// - `24..`: `frame_count * 68` packed `f32` LE weights, each finite in `[0.0, 1.0]`.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Fpxr68Error> {
+        let Some(header) = bytes.get(..FPXR6801_HEADER_BYTES) else {
+            return Err(Fpxr68Error::TruncatedHeader { got: bytes.len() });
+        };
+
+        let magic: [u8; 8] = header[0..8]
+            .try_into()
+            .map_err(|_| Fpxr68Error::TruncatedHeader { got: bytes.len() })?;
+        if &magic != FPXR6801_MAGIC {
+            return Err(Fpxr68Error::InvalidMagic(magic));
+        }
+
+        let frame_count = u32::from_le_bytes(
+            header[8..12]
+                .try_into()
+                .map_err(|_| Fpxr68Error::TruncatedHeader { got: bytes.len() })?,
+        );
+        let channel_count = u32::from_le_bytes(
+            header[12..16]
+                .try_into()
+                .map_err(|_| Fpxr68Error::TruncatedHeader { got: bytes.len() })?,
+        );
+        let fps_bits = u32::from_le_bytes(
+            header[16..20]
+                .try_into()
+                .map_err(|_| Fpxr68Error::TruncatedHeader { got: bytes.len() })?,
+        );
+        let flags = u32::from_le_bytes(
+            header[20..24]
+                .try_into()
+                .map_err(|_| Fpxr68Error::TruncatedHeader { got: bytes.len() })?,
+        );
+
+        if channel_count != OPENXR_68_COUNT as u32 {
+            return Err(Fpxr68Error::InvalidChannelCount {
+                expected: OPENXR_68_COUNT as u32,
+                got: channel_count,
+            });
+        }
+        if frame_count == 0 {
+            return Err(Fpxr68Error::ZeroFrames);
+        }
+        let fps = f32::from_bits(fps_bits);
+        if !fps.is_finite() || fps <= 0.0 {
+            return Err(Fpxr68Error::InvalidFps { bits: fps_bits });
+        }
+        if (flags & !FPXR6801_KNOWN_FLAGS) != 0 {
+            return Err(Fpxr68Error::UnknownFlags(flags));
+        }
+
+        let frame_count_usize = usize::try_from(frame_count).map_err(|_| Fpxr68Error::SizeOverflow)?;
+        let payload_bytes = frame_count_usize
+            .checked_mul(FPXR6801_FRAME_BYTES)
+            .ok_or(Fpxr68Error::SizeOverflow)?;
+        let expected_len = FPXR6801_HEADER_BYTES
+            .checked_add(payload_bytes)
+            .ok_or(Fpxr68Error::SizeOverflow)?;
+        if bytes.len() != expected_len {
+            return Err(Fpxr68Error::LengthMismatch {
+                expected: expected_len,
+                got: bytes.len(),
+            });
+        }
+
+        let payload = &bytes[FPXR6801_HEADER_BYTES..expected_len];
+        let mut frames = Vec::with_capacity(frame_count_usize);
+        for (frame_idx, frame_bytes) in payload.chunks_exact(FPXR6801_FRAME_BYTES).enumerate() {
+            let mut weights = [0.0f32; OPENXR_68_COUNT];
+            for (ch, slot) in weights.iter_mut().enumerate() {
+                let off = ch * 4;
+                let bits = u32::from_le_bytes([
+                    frame_bytes[off],
+                    frame_bytes[off + 1],
+                    frame_bytes[off + 2],
+                    frame_bytes[off + 3],
+                ]);
+                let v = f32::from_bits(bits);
+                if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+                    return Err(Fpxr68Error::InvalidWeight {
+                        frame: frame_idx,
+                        channel: ch,
+                        bits,
+                    });
+                }
+                *slot = if v == 0.0 { 0.0 } else { v };
+            }
+            frames.push(OpenXr68 { weights });
+        }
+
+        Ok(Self { fps, flags, frames })
+    }
+
+    /// Clip frame rate in frames per second (guaranteed finite and `> 0.0`).
+    #[must_use]
+    pub const fn fps(&self) -> f32 {
+        self.fps
+    }
+
+    /// Header flag bitfield.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// Returns `true` when [`FPXR6801_FLAG_EYE_GAZE_POPULATED`] is set.
+    #[must_use]
+    pub const fn eye_gaze_populated(&self) -> bool {
+        (self.flags & FPXR6801_FLAG_EYE_GAZE_POPULATED) != 0
+    }
+
+    /// Total number of frames in the clip.
+    #[must_use]
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// Returns `true` if the clip contains zero frames.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    /// Span in seconds from frame `0` to the final frame (`0.0` for single-frame clips).
+    #[must_use]
+    pub fn duration_sec(&self) -> f32 {
+        if self.frames.len() <= 1 || !self.fps.is_finite() || self.fps <= 0.0 {
+            return 0.0;
+        }
+        ((self.frames.len() - 1) as f64 / f64::from(self.fps)) as f32
+    }
+
+    /// Read-only slice of all decoded frames.
+    #[must_use]
+    pub fn frames(&self) -> &[OpenXr68] {
+        &self.frames
+    }
+
+    /// Returns frame `idx`, or `None` if out of bounds.
+    #[must_use]
+    pub fn frame(&self, idx: usize) -> Option<&OpenXr68> {
+        self.frames.get(idx)
+    }
+
+    /// Samples the clip at timestamp `t_sec` using zero-allocation linear interpolation.
+    ///
+    /// Returns `None` if the clip is empty or `t_sec` is non-finite. Finite timestamps
+    /// outside `[0.0, duration_sec()]` clamp cleanly to the first or last frame.
+    #[must_use]
+    pub fn sample_at_time(&self, t_sec: f32) -> Option<OpenXr68> {
+        let len = self.frames.len();
+        if len == 0 || !t_sec.is_finite() || !self.fps.is_finite() || self.fps <= 0.0 {
+            return None;
+        }
+        if len == 1 || t_sec <= 0.0 {
+            return Some(self.frames[0].clamped());
+        }
+        let max_idx = (len - 1) as f64;
+        let pos = (f64::from(t_sec) * f64::from(self.fps)).clamp(0.0, max_idx);
+        let i0 = pos.floor() as usize;
+        if i0 >= len - 1 {
+            return Some(self.frames[len - 1].clamped());
+        }
+        let alpha = (pos - i0 as f64) as f32;
+        Some(self.frames[i0].lerp(&self.frames[i0 + 1], alpha))
     }
 }
 
@@ -904,5 +1220,265 @@ mod tests {
         assert!((muscles.values[62] - 0.73).abs() < 1e-6); // tongue_out
         assert!((muscles.values[63] - 0.41).abs() < 1e-6); // tongue_side
         assert!((muscles.values[64] - 0.29).abs() < 1e-6); // tongue_up
+    }
+
+    fn build_test_fpxr(frames: &[[f32; OPENXR_68_COUNT]], fps: f32, flags: u32) -> Vec<u8> {
+        let mut out = Vec::with_capacity(FPXR6801_HEADER_BYTES + frames.len() * FPXR6801_FRAME_BYTES);
+        out.extend_from_slice(FPXR6801_MAGIC);
+        out.extend_from_slice(&(frames.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(OPENXR_68_COUNT as u32).to_le_bytes());
+        out.extend_from_slice(&fps.to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        for frame in frames {
+            for &v in frame {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn fpxr6801_rejects_malformed_and_adversarial_buffers() {
+        let frame0 = [0.25f32; OPENXR_68_COUNT];
+        let valid = build_test_fpxr(&[frame0], 30.0, FPXR6801_FLAG_EYE_GAZE_POPULATED);
+        assert_eq!(valid.len(), FPXR6801_HEADER_BYTES + FPXR6801_FRAME_BYTES);
+        assert!(Fpxr68Clip::from_bytes(&valid).is_ok());
+
+        // Truncated header
+        assert_eq!(
+            Fpxr68Clip::from_bytes(&[]),
+            Err(Fpxr68Error::TruncatedHeader { got: 0 })
+        );
+        assert_eq!(
+            Fpxr68Clip::from_bytes(&valid[..23]),
+            Err(Fpxr68Error::TruncatedHeader { got: 23 })
+        );
+
+        // Bad magic
+        let mut bad_magic = valid.clone();
+        bad_magic[7] = b'0';
+        assert!(matches!(
+            Fpxr68Clip::from_bytes(&bad_magic),
+            Err(Fpxr68Error::InvalidMagic(_))
+        ));
+
+        // Channel count != 68
+        let mut bad_ch = valid.clone();
+        bad_ch[12..16].copy_from_slice(&67u32.to_le_bytes());
+        assert_eq!(
+            Fpxr68Clip::from_bytes(&bad_ch),
+            Err(Fpxr68Error::InvalidChannelCount {
+                expected: 68,
+                got: 67
+            })
+        );
+
+        // Zero frames
+        let mut zero_frames = valid[..FPXR6801_HEADER_BYTES].to_vec();
+        zero_frames[8..12].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            Fpxr68Clip::from_bytes(&zero_frames),
+            Err(Fpxr68Error::ZeroFrames)
+        );
+
+        // Non-finite or non-positive fps
+        for bad_fps in [0.0f32, -24.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut buf = valid.clone();
+            buf[16..20].copy_from_slice(&bad_fps.to_le_bytes());
+            assert!(
+                matches!(Fpxr68Clip::from_bytes(&buf), Err(Fpxr68Error::InvalidFps { .. })),
+                "expected InvalidFps for {bad_fps:?}"
+            );
+        }
+
+        // Unknown flags
+        for bad_flags in [0x2u32, 0x8000_0000, u32::MAX] {
+            let mut buf = valid.clone();
+            buf[20..24].copy_from_slice(&bad_flags.to_le_bytes());
+            assert_eq!(
+                Fpxr68Clip::from_bytes(&buf),
+                Err(Fpxr68Error::UnknownFlags(bad_flags))
+            );
+        }
+
+        // Overflow / gigantic frame_count without allocating
+        let mut overflow = valid[..FPXR6801_HEADER_BYTES].to_vec();
+        overflow[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(matches!(
+            Fpxr68Clip::from_bytes(&overflow),
+            Err(Fpxr68Error::SizeOverflow | Fpxr68Error::LengthMismatch { .. })
+        ));
+
+        // Truncated payload & trailing byte
+        assert!(matches!(
+            Fpxr68Clip::from_bytes(&valid[..valid.len() - 1]),
+            Err(Fpxr68Error::LengthMismatch { .. })
+        ));
+        assert!(matches!(
+            Fpxr68Clip::from_bytes(&valid[..valid.len() - 4]),
+            Err(Fpxr68Error::LengthMismatch { .. })
+        ));
+        let mut trailing = valid.clone();
+        trailing.push(0xAA);
+        assert!(matches!(
+            Fpxr68Clip::from_bytes(&trailing),
+            Err(Fpxr68Error::LengthMismatch { .. })
+        ));
+
+        // Non-finite and out-of-range weights rejected strictly (no silent clamp)
+        for bad_w in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.001, 1.001] {
+            let mut f = frame0;
+            f[24] = bad_w;
+            let buf = build_test_fpxr(&[f], 30.0, 0);
+            assert!(
+                matches!(
+                    Fpxr68Clip::from_bytes(&buf),
+                    Err(Fpxr68Error::InvalidWeight {
+                        frame: 0,
+                        channel: 24,
+                        ..
+                    })
+                ),
+                "expected InvalidWeight for {bad_w:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fpxr6801_cross_language_round_trip_and_sampling() {
+        let python_ok = std::process::Command::new("python3")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !python_ok {
+            eprintln!("skipping FPXR6801 python3 cross-language test: python3 unavailable");
+            return;
+        }
+        let scripts_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts");
+        let py_code = r#"
+import sys
+sys.path.insert(0, sys.argv[1])
+import extract_gnm_open_dataset as g
+row0 = g.build_sample_export_row()["openxr_68"]
+row1 = [0.0] * g.OPENXR_FACE_BLENDSHAPES
+row1[12] = 0.11  # eyes_closed_l
+row1[24] = 0.24  # jaw_drop
+row1[63] = 0.13  # tongue_out
+blob = g.encode_fpxr6801([row0, row1], 24.0, flags=g.FPXR6801_FLAG_EYE_GAZE_POPULATED)
+sys.stdout.buffer.write(blob)
+"#;
+        let output = std::process::Command::new("python3")
+            .arg("-B")
+            .arg("-c")
+            .arg(py_code)
+            .arg(&scripts_dir)
+            .output()
+            .expect("invoke python3 encode_fpxr6801");
+        assert!(
+            output.status.success(),
+            "python3 encode_fpxr6801 failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let blob = output.stdout;
+        assert_eq!(blob.len(), FPXR6801_HEADER_BYTES + 2 * FPXR6801_FRAME_BYTES);
+
+        let clip = Fpxr68Clip::from_bytes(&blob).expect("decode Python FPXR6801 blob");
+        assert!((clip.fps() - 24.0).abs() < 1e-6);
+        assert_eq!(clip.flags(), FPXR6801_FLAG_EYE_GAZE_POPULATED);
+        assert!(clip.eye_gaze_populated());
+        assert_eq!(clip.frame_count(), 2);
+        assert!(!clip.is_empty());
+        assert!((clip.duration_sec() - (1.0 / 24.0)).abs() < 1e-6);
+        assert!(clip.frame(2).is_none());
+
+        // Byte-exact comparison against payload f32 words
+        let f0 = clip.frame(0).expect("frame 0");
+        let f1 = clip.frame(1).expect("frame 1");
+        for ch in 0..OPENXR_68_COUNT {
+            let off0 = FPXR6801_HEADER_BYTES + ch * 4;
+            let expected0 = f32::from_le_bytes(blob[off0..off0 + 4].try_into().unwrap());
+            assert_eq!(f0.weights[ch].to_bits(), expected0.to_bits());
+            let off1 = off0 + FPXR6801_FRAME_BYTES;
+            let expected1 = f32::from_le_bytes(blob[off1..off1 + 4].try_into().unwrap());
+            assert_eq!(f1.weights[ch].to_bits(), expected1.to_bits());
+        }
+
+        // Sampling clamps out-of-bounds, rejects non-finite, interpolates linearly
+        assert_eq!(clip.sample_at_time(f32::NAN), None);
+        assert_eq!(clip.sample_at_time(f32::INFINITY), None);
+        assert_eq!(clip.sample_at_time(f32::NEG_INFINITY), None);
+        assert_eq!(clip.sample_at_time(-1.0), Some(*f0));
+        assert_eq!(clip.sample_at_time(0.0), Some(*f0));
+        assert_eq!(clip.sample_at_time(10.0), Some(*f1));
+        assert_eq!(clip.sample_at_time(1.0 / 24.0), Some(*f1));
+
+        let mid = clip.sample_at_time(0.5 / 24.0).expect("midpoint sample");
+        assert!((mid.weights[12] - 0.5 * (f0.weights[12] + 0.11)).abs() < 1e-6);
+        assert!((mid.weights[24] - 0.5 * (f0.weights[24] + 0.24)).abs() < 1e-6);
+        assert!((mid.weights[63] - 0.5 * (f0.weights[63] + 0.13)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn openxr_blend_into_human_face_instinct_is_smooth_bounded_and_isolated() {
+        let xr = OpenXr68::from_named_pairs([
+            ("eyes_closed_l", 0.9),
+            ("jaw_drop", 0.7),
+            ("lip_corner_puller_l", 0.8),
+            ("tongue_out", 0.65),
+            ("eyes_look_left_l", 0.5),
+        ]);
+        let target = xr.to_face_muscle_state();
+        let baseline = FaceMuscleState::sad();
+
+        // weight 0.0 / NaN preserve baseline bit-for-bit
+        let mut st0 = baseline;
+        xr.blend_into_face_muscle_state(&mut st0, 0.0);
+        assert_eq!(st0, baseline);
+        xr.blend_into_face_muscle_state(&mut st0, f32::NAN);
+        assert_eq!(st0, baseline);
+
+        // weight 1.0 matches to_face_muscle_state() bit-for-bit
+        let mut st1 = baseline;
+        xr.blend_into_face_muscle_state(&mut st1, 1.0);
+        assert_eq!(st1, target);
+
+        // weight 0.5 interpolates smoothly without NaNs
+        let mut st_half = baseline;
+        xr.blend_into_face_muscle_state(&mut st_half, 0.5);
+        assert!(st_half.values.iter().all(|v| v.is_finite()));
+        assert!((st_half.values[10] - 0.5 * (baseline.values[10] + target.values[10])).abs() < 1e-6);
+        assert!((st_half.values[57] - 0.5 * (baseline.values[57] + target.values[57])).abs() < 1e-6);
+        assert!((st_half.values[62] - 0.5 * (baseline.values[62] + target.values[62])).abs() < 1e-6);
+
+        // step_face_instinct_checked rejects non-human rig classes with zero mutation
+        let model = FaceInstinct::train_default_starter();
+        let ctx = FaceContext::default();
+        let mut guarded = baseline;
+        assert!(
+            xr.step_face_instinct_checked(&model, &RigClass::BipedCore, &ctx, 1.0, &mut guarded, 1.0 / 60.0)
+                .is_err()
+        );
+        assert_eq!(guarded, baseline);
+
+        // weight 0.0 matches FaceInstinct::step_checked bit-for-bit
+        let mut a = FaceMuscleState::neutral();
+        let mut b = FaceMuscleState::neutral();
+        model
+            .step_checked(&RigClass::BipedFace, &ctx, &mut a, 1.0 / 60.0)
+            .expect("base step");
+        xr.step_face_instinct_checked(&model, &RigClass::BipedFace, &ctx, 0.0, &mut b, 1.0 / 60.0)
+            .expect("blend 0 step");
+        assert_eq!(a, b);
+
+        // weight 1.0 converges smoothly to OpenXr68 target on BipedFace
+        let mut played = FaceMuscleState::neutral();
+        for _ in 0..60 {
+            xr.step_face_instinct_checked(&model, &RigClass::BipedFace, &ctx, 1.0, &mut played, 1.0 / 60.0)
+                .expect("blend 1 step");
+        }
+        assert!(played.values.iter().all(|v| v.is_finite()));
+        assert!((played.values[10] - 0.9).abs() < 1e-3);
+        assert!((played.values[57] - 0.7).abs() < 1e-3);
+        assert!((played.values[62] - 0.65).abs() < 1e-3);
     }
 }
