@@ -489,12 +489,21 @@ impl FlowEngine {
 
         // Track finite-difference angular velocities on neural-driven joints in
         // steady state so a later swap_base inherits real momentum without
-        // clobbering caller hips_vel or spiking across a swap tick.
-        if self.has_stepped
-            && self.pending_transition.is_none()
-            && self.inertializer.active_joints == 0
-            && safe_dt > 1e-6
+        // clobbering caller hips_vel or spiking across a swap tick. During
+        // pending/active transitions, clear mapped ang_vel before applying the
+        // spring so reusing `out` does not accumulate velocity corrections.
+        if self.pending_transition.is_some()
+            || (self.inertializer.active_joints > 0 && safe_dt > 0.0)
         {
+            let limit = self.scratch_base.count();
+            for slot in &joint_map.joints {
+                if let Some(j) = *slot
+                    && j < limit
+                {
+                    self.scratch_base.ang_vel[j] = Vec3::ZERO;
+                }
+            }
+        } else if self.has_stepped && self.inertializer.active_joints == 0 && safe_dt > 1e-6 {
             let inv_dt = 1.0 / safe_dt;
             let limit = self.scratch_base.count().min(prev_base.count());
             for slot in &joint_map.joints {
@@ -1016,7 +1025,8 @@ mod tests {
             assert!(err <= prev_err + 1e-5, "non-monotonic convergence at step {step}: {err} > {prev_err}");
             prev_err = err;
         }
-        // After 1.5 s (~10+ halflives), residual offset must be negligible.
+        // After 1.5 s (~10+ halflives), residual offset must be negligible and cleared.
+        assert_eq!(engine.inertializer().active_joints, 0);
         assert!(engine.inertializer().max_offset_rad() < 1e-3);
         assert!(pose.hips.distance(target_hips) < 1e-3);
     }
@@ -1358,5 +1368,152 @@ mod tests {
         assert_eq!(pose.hips_vel, sentinel_hips_vel);
         assert!(pose.phase.cycle.is_finite() && pose.phase.freq_hz == 0.0);
         assert!(pose.rot[..sk.len()].iter().all(|q| q.is_finite() && (q.length() - 1.0).abs() < 1e-5));
+    }
+
+    #[test]
+    fn step_fpinst04_aux_resumes_ang_vel_after_settle_and_avoids_out_accumulation() {
+        let sk = own::skeleton();
+        let joint_map = SkeletonJointMap::build(&sk);
+        let bytes = build_synthetic_fpinst04_bytes(16, [0.0, 1.0, 3.0, -3.0]);
+        let model = Fpinst04Model::from_bytes(&bytes).expect("synthetic FPINST04");
+        let mut scratch = MlpScratch::new();
+        let mut hyst = ContactHysteresis::default();
+        let mut engine = FlowEngine::new(sk.len());
+        let bus = FlowBus::default();
+        let mut events = EventSink::new();
+        let dt = 1.0 / 60.0;
+        let style = StyleVector::default();
+
+        // Pick a mapped joint whose rotation varies cleanly with input[0].
+        let tracked_j = joint_map.joints[0].expect("mapped root/hips joint");
+        let make_input = |t: f32| {
+            let mut inp = [0.0f32; FPINST04_IN];
+            inp[0] = (t * 2.0).sin() * 2.0;
+            inp[1] = (t * 2.0).cos() * 2.0;
+            inp[2] = (t * 2.0).sin() * 2.0;
+            inp
+        };
+
+        // 1. Warm up in steady state while reusing `pose` (`out`), matching live callers.
+        let mut pose = PoseFrame::new(sk.len());
+        pose.hips = Vec3::new(0.0, 0.94, 0.0);
+        let mut prev_rot = pose.rot;
+        for step in 0..10 {
+            if step == 9 {
+                prev_rot = pose.rot;
+            }
+            let inp = make_input(step as f32 * dt);
+            engine.step_fpinst04_aux(
+                &model,
+                &inp,
+                &style,
+                1.4,
+                dt,
+                &joint_map,
+                &mut scratch,
+                &mut hyst,
+                &bus,
+                &mut pose,
+                &mut events,
+            );
+        }
+        let steady_w = quat_log(pose.rot[tracked_j] * prev_rot[tracked_j].inverse()) / dt;
+        assert!(steady_w.length() > 1e-3, "expected moving joint before transition, got {steady_w:?}");
+        assert!(
+            (pose.ang_vel[tracked_j] - steady_w).length() < 1e-3,
+            "steady-state ang_vel mismatch: got {:?} vs {steady_w:?}",
+            pose.ang_vel[tracked_j]
+        );
+
+        // 2. Trigger a transition from an envelope carrying a strong positive angular velocity
+        //    and negative offset so the critically damped spring drives positive `ov` over multiple
+        //    frames (accumulating past +4 rad/s to ~+36 rad/s if `out` is not cleared).
+        let mut env = TransitionEnvelope::from_pose(&pose);
+        env.rot[tracked_j] = (Quat::from_rotation_z(-0.6) * pose.rot[tracked_j]).normalize();
+        env.ang_vel[tracked_j] = Vec3::new(0.0, 0.0, 4.0);
+        engine.arm_transition_from_envelope(&env, sk.len(), FlowTransition::default());
+
+        let mut peak_abs_z = 0.0f32;
+        for step in 10..100 {
+            let inp = make_input(step as f32 * dt);
+            engine.step_fpinst04_aux(
+                &model,
+                &inp,
+                &style,
+                1.4,
+                dt,
+                &joint_map,
+                &mut scratch,
+                &mut hyst,
+                &bus,
+                &mut pose,
+                &mut events,
+            );
+            peak_abs_z = peak_abs_z.max(pose.ang_vel[tracked_j].z.abs());
+        }
+
+        // Reusing `out` must never accumulate spring velocity corrections across ticks.
+        assert!(
+            peak_abs_z <= 6.0,
+            "spring velocity corrections accumulated onto reused out: peak_abs_z={peak_abs_z}"
+        );
+        // Once settled (~1.5s = 10+ halflives), active_joints must clear automatically.
+        assert_eq!(
+            engine.inertializer().active_joints,
+            0,
+            "inertializer did not clear active_joints after settling"
+        );
+        assert_eq!(engine.inertializer().max_offset_rad(), 0.0);
+
+        // 3. Move the neural input in the opposite direction after settling; tracking must resume.
+        for step in 0..8 {
+            if step == 7 {
+                prev_rot = pose.rot;
+            }
+            let t = 1.2 - step as f32 * dt; // reversed time => opposite angular velocity
+            let inp = make_input(t);
+            engine.step_fpinst04_aux(
+                &model,
+                &inp,
+                &style,
+                1.4,
+                dt,
+                &joint_map,
+                &mut scratch,
+                &mut hyst,
+                &bus,
+                &mut pose,
+                &mut events,
+            );
+        }
+        let resumed_w = quat_log(pose.rot[tracked_j] * prev_rot[tracked_j].inverse()) / dt;
+        assert!(resumed_w.length() > 1e-3, "expected moving joint after settle, got {resumed_w:?}");
+        assert!(
+            (pose.ang_vel[tracked_j] - resumed_w).length() < 1e-3,
+            "ang_vel tracking did not resume after settle: got {:?} vs {resumed_w:?}",
+            pose.ang_vel[tracked_j]
+        );
+
+        // 4. Subsequent arm_transition must inherit the freshly resumed momentum.
+        engine.arm_transition(FlowTransition::default());
+        let inp = make_input(1.2 - 8.0 * dt);
+        engine.step_fpinst04_aux(
+            &model,
+            &inp,
+            &style,
+            1.4,
+            dt,
+            &joint_map,
+            &mut scratch,
+            &mut hyst,
+            &bus,
+            &mut pose,
+            &mut events,
+        );
+        let inherited = engine.inertializer().rot_vel[tracked_j];
+        assert!(
+            inherited.length() > 1e-4,
+            "subsequent transition did not inherit resumed velocity: {inherited:?}"
+        );
     }
 }
