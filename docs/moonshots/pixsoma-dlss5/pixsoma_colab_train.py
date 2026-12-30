@@ -2893,6 +2893,7 @@ if HAS_TORCH:
         amp_enabled = bool(use_amp and device.type == "cuda" and arch != "fused-tiny")
         scaler = torch.amp.GradScaler("cuda", enabled=amp_enabled) if device.type == "cuda" else None
         cached_seqs = []
+        init_t_cursor = 0
         for seq in train_seqs:
             seq_t = []
             for frame in seq:
@@ -2901,7 +2902,20 @@ if HAS_TORCH:
                     tm = None
                 if lm is not None and not bool((lm > 0.0).any().item()):
                     lm = None
-                seq_t.append((g_t, r_t, t_t, tm, lm))
+                tf_t: Optional["torch.Tensor"] = None
+                if teacher_frames:
+                    tf_i = teacher_frames[init_t_cursor % len(teacher_frames)].to(device)
+                    init_t_cursor += 1
+                    if tf_i.ndim == 3:
+                        tf_i = tf_i.permute(2, 0, 1).unsqueeze(0)
+                    if (
+                        tf_i.ndim == 4
+                        and tf_i.shape[0] == 1
+                        and tf_i.shape[1] == t_t.shape[1]
+                        and tf_i.shape[2:] == t_t.shape[2:]
+                    ):
+                        tf_t = tf_i
+                seq_t.append((g_t, r_t, t_t, tm, lm, tf_t))
             cached_seqs.append(seq_t)
         gray_g: Optional[torch.Tensor] = None
         gray_r: Optional[torch.Tensor] = None
@@ -2911,14 +2925,35 @@ if HAS_TORCH:
             gray_tgt_log = torch.log1p(gray_r)
         last_loss_t = torch.tensor(0.0, device=device)
         eff_bs = max(1, int(batch_size))
-        t_cursor = 0
         seq_indices = list(range(len(cached_seqs)))
         ac_ctx = torch.amp.autocast("cuda", enabled=True) if amp_enabled else contextlib.nullcontext()
 
         def _prep_seq_frames(
-            seq_tensors: List[Tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", Optional["torch.Tensor"], Optional["torch.Tensor"]]],
+            seq_tensors: List[
+                Tuple[
+                    "torch.Tensor",
+                    "torch.Tensor",
+                    "torch.Tensor",
+                    Optional["torch.Tensor"],
+                    Optional["torch.Tensor"],
+                    Optional["torch.Tensor"],
+                ]
+            ],
             ep_rng: random.Random,
-        ) -> Tuple[List[Tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", Optional["torch.Tensor"], Optional["torch.Tensor"]]], int, int]:
+        ) -> Tuple[
+            List[
+                Tuple[
+                    "torch.Tensor",
+                    "torch.Tensor",
+                    "torch.Tensor",
+                    Optional["torch.Tensor"],
+                    Optional["torch.Tensor"],
+                    Optional["torch.Tensor"],
+                ]
+            ],
+            int,
+            int,
+        ]:
             g0 = seq_tensors[0][0]
             fh, fw = int(g0.shape[2]), int(g0.shape[3])
             if crop_size > 0 and (crop_size < fh or crop_size < fw):
@@ -2936,15 +2971,16 @@ if HAS_TORCH:
             if do_hflip:
                 flip_dims.append(3)
             out_frames = []
-            for g_orig, r_orig, t_orig, tm_orig, lm_orig in seq_tensors:
+            for g_orig, r_orig, t_orig, tm_orig, lm_orig, tf_orig in seq_tensors:
                 if ch != fh or cw != fw:
                     g_t = g_orig[:, :, y0 : y0 + ch, x0 : x0 + cw]
                     r_t = r_orig[:, :, y0 : y0 + ch, x0 : x0 + cw]
                     t_t = t_orig[:, :, y0 : y0 + ch, x0 : x0 + cw]
                     tm = tm_orig[:, :, y0 : y0 + ch, x0 : x0 + cw] if tm_orig is not None else None
                     lm = lm_orig[:, :, y0 : y0 + ch, x0 : x0 + cw] if lm_orig is not None else None
+                    tf = tf_orig[:, :, y0 : y0 + ch, x0 : x0 + cw] if tf_orig is not None else None
                 else:
-                    g_t, r_t, t_t, tm, lm = g_orig, r_orig, t_orig, tm_orig, lm_orig
+                    g_t, r_t, t_t, tm, lm, tf = g_orig, r_orig, t_orig, tm_orig, lm_orig, tf_orig
                 if flip_dims:
                     g_t = torch.flip(g_t, dims=flip_dims)
                     r_t = torch.flip(r_t, dims=flip_dims)
@@ -2953,38 +2989,55 @@ if HAS_TORCH:
                         tm = torch.flip(tm, dims=flip_dims)
                     if lm is not None:
                         lm = torch.flip(lm, dims=flip_dims)
+                    if tf is not None:
+                        tf = torch.flip(tf, dims=flip_dims)
                     if arch == "fused-tiny":
-                        if dynamic_noise_scale <= 0.0:
-                            g_t = g_t.clone()
-                            if do_hflip:
-                                g_t[:, 3:4] = -g_t[:, 3:4]
-                                g_t[:, 11:12] = -g_t[:, 11:12]
-                            if do_vflip:
-                                g_t[:, 4:5] = -g_t[:, 4:5]
-                                g_t[:, 12:13] = -g_t[:, 12:13]
+                        g_t = g_t.clone()
+                        if do_hflip:
+                            g_t[:, 3:4] = -g_t[:, 3:4]
+                            g_t[:, 11:12] = -g_t[:, 11:12]
+                        if do_vflip:
+                            g_t[:, 4:5] = -g_t[:, 4:5]
+                            g_t[:, 12:13] = -g_t[:, 12:13]
                     else:
                         g_t = g_t.clone()
                         if do_hflip:
                             g_t[:, 9:10] = -g_t[:, 9:10]
                         if do_vflip:
                             g_t[:, 10:11] = -g_t[:, 10:11]
-                out_frames.append((g_t, r_t, t_t, tm, lm))
+                out_frames.append((g_t, r_t, t_t, tm, lm, tf))
             return out_frames, ch, cw
 
         def _seq_batch_loss(
-            batched_frames: List[Tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", Optional["torch.Tensor"], Optional["torch.Tensor"]]],
+            batched_frames: List[
+                Tuple[
+                    "torch.Tensor",
+                    "torch.Tensor",
+                    "torch.Tensor",
+                    Optional["torch.Tensor"],
+                    Optional["torch.Tensor"],
+                    Optional["torch.Tensor"],
+                ]
+            ],
         ) -> "torch.Tensor":
-            nonlocal t_cursor
             bsz = batched_frames[0][0].shape[0]
             ch, cw = batched_frames[0][0].shape[2], batched_frames[0][0].shape[3]
             prev_feat = torch.zeros(bsz, TEMPORAL_CHANNELS, ch, cw, device=device)
             prev_pred_log: Optional[torch.Tensor] = None
             seq_loss = torch.tensor(0.0, device=device)
-            for g_t, r_t, t_t, tm, lm in batched_frames:
+            for g_t, r_t, t_t, tm, lm, tf in batched_frames:
                 if dynamic_noise_scale > 0.0:
                     r_t = _synthesize_zero_bias_active_noise_torch(t_t, dynamic_noise_scale)
                     if arch == "fused-tiny":
-                        g_t = _build_wgsl_gbuf_torch(r_t)
+                        raw_c = r_t.clamp(min=0.0, max=F16_MAX_FINITE)
+                        luma = (
+                            0.2126 * raw_c[:, 0:1]
+                            + 0.7152 * raw_c[:, 1:2]
+                            + 0.0722 * raw_c[:, 2:3]
+                        ).clamp(min=0.0)
+                        g_t = g_t.clone()
+                        g_t[:, 0:3] = torch.log1p(raw_c)
+                        g_t[:, 13:14] = torch.log1p(luma)
                     else:
                         g_t = g_t.clone()
                         g_t[:, 0:3] = torch.log1p(r_t * 0.85)
@@ -3018,21 +3071,12 @@ if HAS_TORCH:
                     else torch.tensor(0.0, device=device)
                 )
                 l_teach = torch.tensor(0.0, device=device)
-                if teacher_frames:
-                    tf_list = []
-                    for _ in range(bsz):
-                        tf_i = teacher_frames[t_cursor % len(teacher_frames)].to(device)
-                        t_cursor += 1
-                        if tf_i.ndim == 3:
-                            tf_i = tf_i.permute(2, 0, 1).unsqueeze(0)
-                        tf_list.append(tf_i)
-                    if all(x.shape[2:] == r_t.shape[2:] for x in tf_list):
-                        tf = torch.cat(tf_list, dim=0)
-                        target_delta = compute_edge_locked_teacher_residual_torch(
-                            r_t, tf, text_mask=tm, landmark_mask=lm
-                        )
-                        pred_delta = linear_to_logc4_torch(pred_hdr) - linear_to_logc4_torch(r_t)
-                        l_teach = F.l1_loss(pred_delta, target_delta)
+                if tf is not None and tf.shape[2:] == r_t.shape[2:]:
+                    target_delta = compute_edge_locked_teacher_residual_torch(
+                        r_t, tf, text_mask=tm, landmark_mask=lm
+                    )
+                    pred_delta = linear_to_logc4_torch(pred_hdr) - linear_to_logc4_torch(r_t)
+                    l_teach = F.l1_loss(pred_delta, target_delta)
                 seq_loss = seq_loss + (
                     l1_weight * l1_hdr
                     + log_mse_weight * l_mse
@@ -3061,7 +3105,16 @@ if HAS_TORCH:
                 can_stack = (
                     len(prepped) > 1
                     and len({(len(p[0]), p[1], p[2]) for p in prepped}) == 1
-                    and len({tuple((fr[3] is not None, fr[4] is not None) for fr in p[0]) for p in prepped}) == 1
+                    and len(
+                        {
+                            tuple(
+                                (fr[3] is not None, fr[4] is not None, fr[5] is not None)
+                                for fr in p[0]
+                            )
+                            for p in prepped
+                        }
+                    )
+                    == 1
                 )
                 if can_stack:
                     n_frames = len(prepped[0][0])
@@ -3069,12 +3122,14 @@ if HAS_TORCH:
                     for t_idx in range(n_frames):
                         has_tm = prepped[0][0][t_idx][3] is not None
                         has_lm = prepped[0][0][t_idx][4] is not None
+                        has_tf = prepped[0][0][t_idx][5] is not None
                         g_b = torch.cat([p[0][t_idx][0] for p in prepped], dim=0)
                         r_b = torch.cat([p[0][t_idx][1] for p in prepped], dim=0)
                         t_b = torch.cat([p[0][t_idx][2] for p in prepped], dim=0)
                         tm_b = torch.cat([p[0][t_idx][3] for p in prepped], dim=0) if has_tm else None
                         lm_b = torch.cat([p[0][t_idx][4] for p in prepped], dim=0) if has_lm else None
-                        batched.append((g_b, r_b, t_b, tm_b, lm_b))
+                        tf_b = torch.cat([p[0][t_idx][5] for p in prepped], dim=0) if has_tf else None
+                        batched.append((g_b, r_b, t_b, tm_b, lm_b, tf_b))
                     with ac_ctx:
                         batch_loss = _seq_batch_loss(batched)
                     if amp_enabled and scaler is not None:
