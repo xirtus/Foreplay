@@ -512,7 +512,30 @@ fn solve(m: &mut [f64], n: usize, threads: usize) {
             let top = &*top;
             let apply_block = |part: &mut [f64]| {
                 let mut rows_it = part.chunks_exact_mut(w);
-                while let (Some(r0), Some(r1)) = (rows_it.next(), rows_it.next()) {
+                while let Some(r0) = rows_it.next() {
+                    let Some(r1) = rows_it.next() else {
+                        let (head, tail) = r0.split_at_mut(k1);
+                        let mut k = k0;
+                        while k + 4 <= k1 {
+                            axpy4(
+                                tail,
+                                &top[k * w + k1..k * w + w],
+                                head[k],
+                                &top[(k + 1) * w + k1..(k + 1) * w + w],
+                                head[k + 1],
+                                &top[(k + 2) * w + k1..(k + 2) * w + w],
+                                head[k + 2],
+                                &top[(k + 3) * w + k1..(k + 3) * w + w],
+                                head[k + 3],
+                            );
+                            k += 4;
+                        }
+                        while k < k1 {
+                            axpy(tail, &top[k * w + k1..k * w + w], head[k]);
+                            k += 1;
+                        }
+                        break;
+                    };
                     let (h0, t0) = r0.split_at_mut(k1);
                     let (h1, t1) = r1.split_at_mut(k1);
                     let mut k = k0;
@@ -539,28 +562,6 @@ fn solve(m: &mut [f64], n: usize, threads: usize) {
                         let x = &top[k * w + k1..k * w + w];
                         axpy(t0, x, h0[k]);
                         axpy(t1, x, h1[k]);
-                        k += 1;
-                    }
-                }
-                for row in rows_it {
-                    let (head, tail) = row.split_at_mut(k1);
-                    let mut k = k0;
-                    while k + 4 <= k1 {
-                        axpy4(
-                            tail,
-                            &top[k * w + k1..k * w + w],
-                            head[k],
-                            &top[(k + 1) * w + k1..(k + 1) * w + w],
-                            head[k + 1],
-                            &top[(k + 2) * w + k1..(k + 2) * w + w],
-                            head[k + 2],
-                            &top[(k + 3) * w + k1..(k + 3) * w + w],
-                            head[k + 3],
-                        );
-                        k += 4;
-                    }
-                    while k < k1 {
-                        axpy(tail, &top[k * w + k1..k * w + w], head[k]);
                         k += 1;
                     }
                 }
@@ -724,7 +725,7 @@ pub(crate) fn curve(t: &[f64], v: &[f64], d: &[f64], a: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::fast_atan2_subtend;
+    use super::{fast_atan2_subtend, solve};
 
     #[test]
     fn fast_atan2_matches_std_across_quadrants() {
@@ -742,5 +743,21 @@ mod tests {
             max_err = max_err.max((fast_atan2_subtend(y, x) - y.atan2(x)).abs());
         }
         assert!(max_err < 1e-14, "fast_atan2_subtend max_err={max_err:e}");
+    }
+
+    #[test]
+    fn solve_handles_odd_matrix_and_odd_thread_chunks() {
+        for (n, threads) in [(33, 1), (34, 3), (161, 4), (160, 3)] {
+            let w = n + 1;
+            let mut m = vec![0.01f64; n * w];
+            let rhs = 2.0 + 0.01 * (n - 1) as f64;
+            for i in 0..n {
+                m[i * w + i] = 2.0;
+                m[i * w + n] = rhs;
+            }
+            solve(&mut m, n, threads);
+            let max_err = (0..n).map(|i| (m[i * w + n] - 1.0).abs()).fold(0.0f64, f64::max);
+            assert!(max_err < 1e-12, "n={n} threads={threads} max_err={max_err:e}");
+        }
     }
 }
