@@ -12,6 +12,14 @@ use foreplay_wetness::Wet;
 /// Turned soil lies looser than in place: a dug spadeful bulks up by about a third.
 pub const BULK: f32 = 0.75;
 
+const INV_TURNED_RHO: [f32; LAYERS] = [
+    1.0 / (Horizon::Moss.stuff().rho * BULK),
+    1.0 / (Horizon::Litter.stuff().rho * BULK),
+    1.0 / (Horizon::Humus.stuff().rho * BULK),
+    1.0 / (Horizon::Topsoil.stuff().rho * BULK),
+    1.0 / (Horizon::Subsoil.stuff().rho * BULK),
+];
+
 /// What a spade lifts or a heap holds: dry kg of each horizon.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Spoil {
@@ -39,12 +47,13 @@ impl Spoil {
         o / t
     }
     /// Loose volume (m^3) it takes up once turned.
+    #[inline(always)]
     pub fn volume(&self) -> f32 {
-        let mut v = 0.0;
-        for h in ALL {
-            v += self.kg[h.index()] / (h.stuff().rho * BULK);
-        }
-        v
+        self.kg[0] * INV_TURNED_RHO[0]
+            + self.kg[1] * INV_TURNED_RHO[1]
+            + self.kg[2] * INV_TURNED_RHO[2]
+            + self.kg[3] * INV_TURNED_RHO[3]
+            + self.kg[4] * INV_TURNED_RHO[4]
     }
 }
 
@@ -262,19 +271,26 @@ impl Soil {
                 let k = s.idx(i, j);
                 let (x, z) = s.centre(i, j);
                 // ground shape: a gentle fall, swells and hollows, the mounds
+                let macro_fbm = 0.09 * fbm2(x * 0.35 + o, z * 0.35 - o, 4);
                 let mut y = 0.04 * x - 0.02 * z
-                    + 0.09 * fbm2(x * 0.35 + o, z * 0.35 - o, 4)
+                    + macro_fbm
                     + 0.015 * fbm2(x * 2.1 - o, z * 2.1, 3);
                 let mut mound = 0.0f32;
                 for &(mx, mz, mr, mh) in &mounds {
-                    let d = ((x - mx).powi(2) + (z - mz).powi(2)).sqrt() / mr;
+                    let dx = x - mx;
+                    let dz = z - mz;
+                    let d2 = dx * dx + dz * dz;
+                    let mr2 = mr * mr;
+                    if d2 >= mr2 {
+                        continue;
+                    }
+                    let d = (d2 / mr2).sqrt();
                     let m = smooth(1.0, 0.0, d);
                     y += mh * m * m * (1.0 + 0.3 * vn2(x * 7.0, z * 7.0));
                     mound = mound.max(m);
                 }
                 // curvature tells hollow from hump at a hand's scale
-                let around = 0.09 * fbm2(x * 0.35 + o, z * 0.35 - o, 4);
-                let hollow = clamp(-around * 9.0 + 0.5 * vn2(x * 0.8 - o, z * 0.8), -1.0, 1.0);
+                let hollow = clamp(-macro_fbm * 9.0 + 0.5 * vn2(x * 0.8 - o, z * 0.8), -1.0, 1.0);
                 let worn = path_at(x, z);
                 let chart = 0.55 * vn2(x * 0.7 + o, z * 0.7)
                     + 0.30 * vn2(x * 2.3, z * 2.3 - o)
@@ -391,12 +407,15 @@ impl Soil {
         let ci = ((x - self.origin.0) / self.cell) as i64;
         let cj = ((z - self.origin.1) / self.cell) as i64;
         let reach = ((r / self.cell).ceil() as i64).saturating_add(1);
+        let r2 = r * r;
         for j in cj.saturating_sub(reach).max(0)..=cj.saturating_add(reach).min(n - 1) {
             for i in ci.saturating_sub(reach).max(0)..=ci.saturating_add(reach).min(n - 1) {
                 let (cx, cz) = self.centre(i as usize, j as usize);
-                let d = ((cx - x).powi(2) + (cz - z).powi(2)).sqrt();
-                if d < r {
-                    out.push((self.idx(i as usize, j as usize), d));
+                let dx = cx - x;
+                let dz = cz - z;
+                let d2 = dx * dx + dz * dz;
+                if d2 < r2 {
+                    out.push((self.idx(i as usize, j as usize), d2.sqrt()));
                 }
             }
         }
@@ -500,11 +519,222 @@ impl Soil {
             }
             self.refresh(k);
         }
-        // the heap spreads until every flank stands at what it can hold
+        // the heap spreads until every flank stands at what it can hold.
+        // Active-front queue over a 1-cell sentinel-padded bounding box eliminates 2,000
+        // full-disc scans, 4,000 Vec allocations, per-pop div/rem, and per-neighbor bounds checks.
         let reach = (r * 2.5).max((spoil.volume() * 6.0).cbrt() * 1.6);
+        let reach_sq = reach * reach;
+        let n = self.n;
+        let n_i64 = n as i64;
+        let ci = ((x - self.origin.0) / self.cell) as i64;
+        let cj = ((z - self.origin.1) / self.cell) as i64;
+        let span = ((reach / self.cell).ceil() as i64).saturating_add(2);
+        let x0 = ci.saturating_sub(span).max(0) as usize;
+        let x1 = ci.saturating_add(span).min(n_i64 - 1) as usize;
+        let z0 = cj.saturating_sub(span).max(0) as usize;
+        let z1 = cj.saturating_add(span).min(n_i64 - 1) as usize;
+        // 1-cell sentinel ring makes every 8-neighbor offset unconditionally in bounds.
+        let bw = (x1 - x0 + 1) + 2;
+        let bh = (z1 - z0 + 1) + 2;
+        let bsz = bw * bh;
+        #[derive(Clone, Copy)]
+        struct SpillCell {
+            top: f32,
+            base_top: f32,
+            stone: f32,
+            lim: f32,
+            td: f32,
+            inv_pack: f32,
+            kg: [f32; LAYERS],
+            flags: u8, // bit 0 = in_reach, bit 1 = in_queue, bit 2 = touched, bit 3 = valid
+        }
+        const IN_REACH: u8 = 1;
+        const IN_QUEUE: u8 = 2;
+        const TOUCHED: u8 = 4;
+        const VALID: u8 = 8;
+        let mut grid = vec![
+            SpillCell {
+                top: f32::MAX,
+                base_top: 0.0,
+                stone: f32::MIN,
+                lim: f32::MAX,
+                td: 0.0,
+                inv_pack: 1.0,
+                kg: [0.0; LAYERS],
+                flags: 0,
+            };
+            bsz
+        ];
+        for j in z0..=z1 {
+            let cz = self.origin.1 + (j as f32 + 0.5) * self.cell;
+            let dz = cz - z;
+            let dz2 = dz * dz;
+            let row = j * n;
+            let brow = (j - z0 + 1) * bw;
+            for i in x0..=x1 {
+                let k = row + i;
+                let cx = self.origin.0 + (i as f32 + 0.5) * self.cell;
+                let dx = cx - x;
+                let mut flags = VALID;
+                if dx * dx + dz2 < reach_sq {
+                    flags |= IN_REACH;
+                }
+                grid[brow + (i - x0 + 1)] = SpillCell {
+                    top: self.top[k],
+                    base_top: self.in_place_top(k),
+                    stone: self.stone[k],
+                    lim: self.repose(k)
+                        * self.cell
+                        * (0.85 + 0.3 * foreplay_lattice::util::h2(i as i32, j as i32)),
+                    td: self.turned_depth(k),
+                    inv_pack: 1.0 - self.packed[k],
+                    kg: self.turned[k].kg,
+                    flags,
+                };
+            }
+        }
+        let mut curr: Vec<usize> = Vec::with_capacity(cells.len() * 4);
+        let mut next: Vec<usize> = Vec::with_capacity(cells.len() * 4);
+        for &(k, _) in &cells {
+            let (i, j) = (k % n, k / n);
+            let bi = (j - z0 + 1) * bw + (i - x0 + 1);
+            if grid[bi].flags & IN_QUEUE == 0 {
+                grid[bi].flags |= IN_QUEUE;
+                curr.push(bi);
+            }
+        }
+        let inv_sqrt2 = std::f32::consts::FRAC_1_SQRT_2;
+        let bw_i = bw as isize;
+        let nbs: [(isize, bool); 8] = [
+            (1, false),
+            (-1, false),
+            (bw_i, false),
+            (-bw_i, false),
+            (bw_i + 1, true),
+            (bw_i - 1, true),
+            (-bw_i + 1, true),
+            (-bw_i - 1, true),
+        ];
         for _ in 0..2000 {
-            if !self.slump(x, z, reach) {
+            if curr.is_empty() {
                 break;
+            }
+            let flip = self.rng.u() & 1 == 1;
+            let mut moved = false;
+            let len = curr.len();
+            for idx in 0..len {
+                let bk = curr[if flip { len - 1 - idx } else { idx }];
+                grid[bk].flags &= !IN_QUEUE;
+                let tv = grid[bk].td;
+                if tv <= 1e-5 {
+                    continue;
+                }
+                let lim = grid[bk].lim;
+                let top_k = grid[bk].top;
+                let mut drops = [(0usize, 0.0f32); 8];
+                let mut sum = 0.0f32;
+                let mut cnt = 0usize;
+                for &(off, diag) in &nbs {
+                    let bm = (bk as isize + off) as usize;
+                    let cm = &grid[bm];
+                    if cm.flags & VALID == 0 {
+                        continue;
+                    }
+                    let over = if diag {
+                        (top_k - cm.top) * inv_sqrt2 - lim
+                    } else {
+                        top_k - cm.top - lim
+                    };
+                    if over > 0.0 {
+                        drops[cnt] = (bm, over);
+                        sum += over;
+                        cnt += 1;
+                    }
+                }
+                if cnt == 0 {
+                    continue;
+                }
+                let mv = (0.5 * sum / (cnt as f32 + 1.0)).min(tv);
+                if mv < 2e-5 {
+                    continue;
+                }
+                moved = true;
+                let frac = mv / tv;
+                let inv_sum = 1.0 / sum;
+                let mut part = [0.0f32; LAYERS];
+                let new_td_k = {
+                    let ck = &mut grid[bk];
+                    let mut vol = 0.0f32;
+                    for q in 0..LAYERS {
+                        let p = ck.kg[q] * frac;
+                        part[q] = p;
+                        ck.kg[q] -= p;
+                        vol += ck.kg[q] * INV_TURNED_RHO[q];
+                    }
+                    let td = vol * ck.inv_pack;
+                    ck.td = td;
+                    ck.top = (ck.base_top + td).max(ck.stone);
+                    ck.flags |= TOUCHED;
+                    td
+                };
+                let new_top_k = grid[bk].top;
+                for &(bm, over) in drops.iter().take(cnt) {
+                    let f = over * inv_sum;
+                    let cm = &mut grid[bm];
+                    let mut vol = 0.0f32;
+                    for q in 0..LAYERS {
+                        cm.kg[q] += part[q] * f;
+                        vol += cm.kg[q] * INV_TURNED_RHO[q];
+                    }
+                    let td = vol * cm.inv_pack;
+                    cm.td = td;
+                    cm.top = (cm.base_top + td).max(cm.stone);
+                    cm.flags |= TOUCHED;
+                    if cm.flags & IN_REACH != 0 && cm.flags & IN_QUEUE == 0 && td > 1e-5 {
+                        cm.flags |= IN_QUEUE;
+                        next.push(bm);
+                    }
+                }
+                if grid[bk].flags & IN_REACH != 0
+                    && grid[bk].flags & IN_QUEUE == 0
+                    && new_td_k > 1e-5
+                {
+                    grid[bk].flags |= IN_QUEUE;
+                    next.push(bk);
+                }
+                for &(off, diag) in &nbs {
+                    let bm = (bk as isize + off) as usize;
+                    let cm = &mut grid[bm];
+                    if cm.flags & IN_REACH != 0 && cm.flags & IN_QUEUE == 0 && cm.td > 1e-5 {
+                        let drop = if diag {
+                            (cm.top - new_top_k) * inv_sqrt2
+                        } else {
+                            cm.top - new_top_k
+                        };
+                        if drop > cm.lim {
+                            cm.flags |= IN_QUEUE;
+                            next.push(bm);
+                        }
+                    }
+                }
+            }
+            curr.clear();
+            std::mem::swap(&mut curr, &mut next);
+            if !moved {
+                break;
+            }
+        }
+        // Write back only touched cells in the padded bounding box.
+        for j in z0..=z1 {
+            let row = j * n;
+            let brow = (j - z0 + 1) * bw;
+            for i in x0..=x1 {
+                let c = grid[brow + (i - x0 + 1)];
+                if c.flags & TOUCHED != 0 {
+                    let k = row + i;
+                    self.turned[k].kg = c.kg;
+                    self.top[k] = c.top;
+                }
             }
         }
     }
@@ -519,25 +749,8 @@ impl Soil {
         lerp(lerp(0.65, 0.85, damp), 0.35, drown)
     }
 
-    /// One pass moving turned soil from too-steep columns to all their lower neighbours, shared
-    /// by how far each is below the limit (as the snow's melt shares its water), never past level.
-    /// Sweeps alternate direction so the heap stays round. Returns whether anything moved.
-    fn slump(&mut self, x: f32, z: f32, reach: f32) -> bool {
-        let cells = self.disc(x, z, reach);
-        let mut moved = false;
-        let flip = self.rng.u() & 1 == 1;
-        let order: Vec<usize> = if flip {
-            cells.iter().rev().map(|c| c.0).collect()
-        } else {
-            cells.iter().map(|c| c.0).collect()
-        };
-        for k in order {
-            moved |= self.ease(k);
-        }
-        moved
-    }
-
     /// Lets column `k` shed turned soil if it stands too steep. Returns whether any moved.
+    #[cfg(feature = "iguazu")]
     pub(crate) fn ease(&mut self, k: usize) -> bool {
         let n = self.n as i64;
         let tv = self.turned_depth(k);
@@ -779,8 +992,14 @@ impl Soil {
     /// runs to every lower neighbour and pools in prints and pits.
     pub fn step(&mut self, dt: f32, rain_mm_h: f32) {
         let n = self.n;
+        let nn = n * n;
         let rain = foreplay_wetness::rain_m_per_s(rain_mm_h) * dt;
-        for k in 0..n * n {
+        let q_moss = Horizon::Moss.index();
+        let moss_stuff = Horizon::Moss.stuff();
+        let moss_goal_factor = 1.0 - (1.0 - moss_stuff.spring) * moss_stuff.crush;
+        let spring_k = (dt / 90.0).min(1.0);
+        let mut active_runoff: Vec<(usize, f32)> = Vec::new();
+        for k in 0..nn {
             let h = self.surface_horizon(k);
             let m = crate::horizon::wetness(h);
             // pond water feeds the film it lies on
@@ -793,56 +1012,55 @@ impl Soil {
             self.wet[k].film -= inf;
             self.deep[k] += inf;
             // moss springs back toward its natural loft, quickly at first
-            let q = Horizon::Moss.index();
-            let nat = natural(Horizon::Moss, self.kg[k][q]);
-            if self.t[k][q] < nat {
-                let st = Horizon::Moss.stuff();
-                let goal = nat * (1.0 - (1.0 - st.spring) * st.crush);
-                if self.t[k][q] < goal {
-                    self.t[k][q] += (goal - self.t[k][q]) * (dt / 90.0).min(1.0);
+            let nat = natural(Horizon::Moss, self.kg[k][q_moss]);
+            if self.t[k][q_moss] < nat {
+                let goal = nat * moss_goal_factor;
+                if self.t[k][q_moss] < goal {
+                    self.t[k][q_moss] += (goal - self.t[k][q_moss]) * spring_k;
                     self.refresh(k);
                 }
             }
+            let free = self.wet[k].runoff(&m);
+            if free > 0.0 {
+                active_runoff.push((k, free));
+            }
         }
         // runoff: film above the hold goes to every lower neighbour, shared by drop, never past
-        // level; the sweep direction alternates
+        // level; the sweep direction alternates. Skip buffer allocation when nothing runs off.
         let flip = self.rng.u() & 1 == 1;
-        let mut out = vec![0.0f32; n * n];
-        for jj in 0..n {
-            let j = if flip { n - 1 - jj } else { jj };
-            for ii in 0..n {
-                let i = if flip { n - 1 - ii } else { ii };
-                let k = j * n + i;
-                let m = crate::horizon::wetness(self.surface_horizon(k));
-                let free = self.wet[k].runoff(&m);
-                if free <= 0.0 {
+        if active_runoff.is_empty() {
+            return;
+        }
+        let mut out = vec![0.0f32; nn];
+        let n_i64 = n as i64;
+        let len = active_runoff.len();
+        for idx in 0..len {
+            let (k, free) = active_runoff[if flip { len - 1 - idx } else { idx }];
+            let (i, j) = (k % n, k / n);
+            let lvl = self.top[k] + self.wet[k].film;
+            let mut drops = [(0usize, 0.0f32); 4];
+            let (mut cnt, mut sum) = (0, 0.0);
+            for (di, dj) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
+                let (a, b) = (i as i64 + di, j as i64 + dj);
+                if a < 0 || b < 0 || a >= n_i64 || b >= n_i64 {
                     continue;
                 }
-                let lvl = self.top[k] + self.wet[k].film;
-                let mut drops = [(0usize, 0.0f32); 4];
-                let (mut cnt, mut sum) = (0, 0.0);
-                for (di, dj) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
-                    let (a, b) = (i as i64 + di, j as i64 + dj);
-                    if a < 0 || b < 0 || a >= n as i64 || b >= n as i64 {
-                        continue;
-                    }
-                    let o = b as usize * n + a as usize;
-                    let d = lvl - (self.top[o] + self.wet[o].film + out[o]);
-                    if d > 0.0 {
-                        drops[cnt] = (o, d);
-                        sum += d;
-                        cnt += 1;
-                    }
+                let o = b as usize * n + a as usize;
+                let d = lvl - (self.top[o] + self.wet[o].film + out[o]);
+                if d > 0.0 {
+                    drops[cnt] = (o, d);
+                    sum += d;
+                    cnt += 1;
                 }
-                if cnt == 0 {
-                    continue;
-                }
-                // never past level: at most half the largest drop
-                let mv = free.min(0.5 * sum / cnt as f32);
-                self.wet[k].film -= mv;
-                for &(o, d) in drops.iter().take(cnt) {
-                    out[o] += mv * d / sum;
-                }
+            }
+            if cnt == 0 {
+                continue;
+            }
+            // never past level: at most half the largest drop
+            let mv = free.min(0.5 * sum / cnt as f32);
+            self.wet[k].film -= mv;
+            for &(o, d) in drops.iter().take(cnt) {
+                out[o] += mv * d / sum;
             }
         }
         for (p, o) in self.pond.iter_mut().zip(&out) {

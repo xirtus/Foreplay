@@ -332,3 +332,70 @@ fn light_memory_refreshed_in_part_equals_whole() {
     let off = part.iter().zip(&whole).filter(|(a, b)| a != b).count();
     assert_eq!(off, 0, "bytes left stale");
 }
+
+#[test]
+fn spill_at_grid_corner_respects_sentinel_padding_and_conserves_mass() {
+    let mut s = Soil::forest(80, 0.01, 13, false);
+    let before = s.mass();
+    let spoil = s.dig(0.0, 0.0, 0.14, 0.25);
+    let (ox, oz) = s.origin;
+    s.spill(ox + 0.015, oz + 0.015, 0.09, &spoil);
+    close(before, s.mass(), 1e-4);
+    for k in 0..s.n * s.n {
+        assert!(s.top[k].is_finite());
+        assert!(s.turned_depth(k).is_finite());
+    }
+    // Dry step exercises the zero-runoff early-return path without changing water mass.
+    let w0 = s.water();
+    s.step(0.0, 0.0);
+    assert_eq!(s.water(), w0);
+}
+
+#[test]
+#[ignore]
+fn bench_soil_hot_paths() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    fn run_bench(name: &str, warmup: usize, rounds: usize, mut f: impl FnMut() -> f64) {
+        for _ in 0..warmup {
+            black_box(f());
+        }
+        let mut ms = Vec::with_capacity(rounds);
+        let mut check = 0.0;
+        for _ in 0..rounds {
+            let t0 = Instant::now();
+            check = f();
+            ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        ms.sort_by(|a, b| a.total_cmp(b));
+        let p50 = ms[ms.len() / 2];
+        let p99 = ms[(ms.len() * 99 / 100).min(ms.len() - 1)];
+        println!(
+            "BENCH {name}: min={:.3} ms p50={:.3} ms p99={:.3} ms check={check:.6}",
+            ms[0], p50, p99
+        );
+    }
+
+    let base_200 = Soil::forest(200, 0.01, 7, true);
+    let mut dug_200 = base_200.clone();
+    let got_200 = dug_200.dig(0.2, 0.1, 0.18, 0.30);
+    run_bench("forest_200", 1, 5, || {
+        let s = Soil::forest(black_box(200), 0.01, 7, true);
+        s.mass()[0]
+    });
+    run_bench("spill_200", 1, 5, || {
+        let mut s = dug_200.clone();
+        s.spill(black_box(-0.4), black_box(-0.3), 0.12, black_box(&got_200));
+        s.mass()[3]
+    });
+    let mut rain_base = base_200.clone();
+    rain_base.dig(0.0, 0.0, 0.15, 0.12);
+    run_bench("step_120x_200", 1, 5, || {
+        let mut s = rain_base.clone();
+        for _ in 0..120 {
+            s.step(5.0, 25.0);
+        }
+        s.water()
+    });
+}
