@@ -5,98 +5,9 @@
 //! Real time needs softer snow than the film solver: E is set from a target sound speed so that
 //! an explicit step stays stable at 2-4 ms, while gravity still only strains the pile slightly.
 use crate::util::*;
-use foreplay_lattice::mat3::{I3, mm};
+use foreplay_lattice::mat3::{I3, mm, polar};
 pub use foreplay_lattice::mat3::{M3, det, svd};
 pub use foreplay_lattice::mpm::{Capsule, Material};
-
-/// Symmetric `A^T * A` (upper triangle `[00, 01, 02, 11, 12, 22]`).
-#[inline(always)]
-fn gram_sym(a: &M3) -> [f32; 6] {
-    [
-        a[0] * a[0] + a[3] * a[3] + a[6] * a[6],
-        a[0] * a[1] + a[3] * a[4] + a[6] * a[7],
-        a[0] * a[2] + a[3] * a[5] + a[6] * a[8],
-        a[1] * a[1] + a[4] * a[4] + a[7] * a[7],
-        a[1] * a[2] + a[4] * a[5] + a[7] * a[8],
-        a[2] * a[2] + a[5] * a[5] + a[8] * a[8],
-    ]
-}
-
-/// Two-step Newton polar decomposition exploiting `R^T R` symmetry.
-#[inline(always)]
-fn polar_fast(f: &M3) -> M3 {
-    let mut r = *f;
-    for _ in 0..2 {
-        let g = gram_sym(&r);
-        let mut rr = [0.0f32; 9];
-        for row in 0..3 {
-            let (a, b, c) = (r[row * 3], r[row * 3 + 1], r[row * 3 + 2]);
-            rr[row * 3] = a * g[0] + b * g[1] + c * g[2];
-            rr[row * 3 + 1] = a * g[1] + b * g[3] + c * g[4];
-            rr[row * 3 + 2] = a * g[2] + b * g[4] + c * g[5];
-        }
-        for i in 0..9 {
-            r[i] = 1.5 * r[i] - 0.5 * rr[i];
-        }
-    }
-    r
-}
-
-/// Fast Jacobi SVD exploiting symmetry of `F^T F` with early convergence exit.
-#[inline(always)]
-fn svd_fast(f: &M3) -> (M3, [f32; 3], M3) {
-    let g = gram_sym(f);
-    let mut s = [
-        g[0], g[1], g[2],
-        g[1], g[3], g[4],
-        g[2], g[4], g[5],
-    ];
-    let mut v = I3;
-    for _ in 0..4 {
-        let max_off = s[1].abs().max(s[2].abs()).max(s[5].abs());
-        if max_off < 1e-7 {
-            break;
-        }
-        for (p, q) in [(0usize, 1usize), (0, 2), (1, 2)] {
-            let apq = s[p * 3 + q];
-            if apq.abs() < 1e-9 {
-                continue;
-            }
-            let tau = (s[q * 3 + q] - s[p * 3 + p]) / (2.0 * apq);
-            let t = tau.signum() / (tau.abs() + (1.0 + tau * tau).sqrt());
-            let c = 1.0 / (1.0 + t * t).sqrt();
-            let sn = t * c;
-            for k in 0..3 {
-                let (a, b) = (s[k * 3 + p], s[k * 3 + q]);
-                s[k * 3 + p] = c * a - sn * b;
-                s[k * 3 + q] = sn * a + c * b;
-            }
-            for k in 0..3 {
-                let (a, b) = (s[p * 3 + k], s[q * 3 + k]);
-                s[p * 3 + k] = c * a - sn * b;
-                s[q * 3 + k] = sn * a + c * b;
-            }
-            for k in 0..3 {
-                let (a, b) = (v[k * 3 + p], v[k * 3 + q]);
-                v[k * 3 + p] = c * a - sn * b;
-                v[k * 3 + q] = sn * a + c * b;
-            }
-        }
-    }
-    let sg = [
-        s[0].max(1e-12).sqrt(),
-        s[4].max(1e-12).sqrt(),
-        s[8].max(1e-12).sqrt(),
-    ];
-    let fv = mm(f, &v);
-    let (i0, i1, i2) = (1.0 / sg[0], 1.0 / sg[1], 1.0 / sg[2]);
-    let u = [
-        fv[0] * i0, fv[1] * i1, fv[2] * i2,
-        fv[3] * i0, fv[4] * i1, fv[5] * i2,
-        fv[6] * i0, fv[7] * i1, fv[8] * i2,
-    ];
-    (u, sg, v)
-}
 
 /// Snow on the shared solver.
 pub type Bubble = foreplay_lattice::mpm::Bubble<SnowPack>;
@@ -152,15 +63,18 @@ impl Material for SnowPack {
         };
         let hard = exp_h * (0.55 + 0.45 * p.weak);
         let e = rho * sound * sound * hard;
-        const TWO_MU_PER_E: f32 = 1.0 / 1.2;
-        const LA_PER_E: f32 = 0.2 / (1.2 * 0.6);
-        let (two_mu, la) = (e * TWO_MU_PER_E, e * LA_PER_E);
+        let nu = 0.2;
+        let (mu, la) = (
+            e / (2.0 * (1.0 + nu)),
+            e * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)),
+        );
         // F is stored as R S after the plastic step, so the rotation is cheap: one polar step
         let j = det(&p.f);
         if !j.is_finite() || !e.is_finite() {
             return (1.0, [0.0; 9]);
         }
-        let r = polar_fast(&p.f);
+        let r = polar(&p.f);
+        let two_mu = 2.0 * mu;
         let f = &p.f;
         let (df0, df1, df2) = (f[0] - r[0], f[1] - r[1], f[2] - r[2]);
         let (df3, df4, df5) = (f[3] - r[3], f[4] - r[4], f[5] - r[5]);
@@ -190,7 +104,7 @@ impl Material for SnowPack {
             }
             return;
         }
-        let (u, s, vv) = svd_fast(&f);
+        let (u, s, vv) = svd(&f);
         let (lo, hi) = (
             1.0 - self.theta_c * (0.6 + 0.4 * p.weak),
             1.0 + self.theta_s * p.weak,
