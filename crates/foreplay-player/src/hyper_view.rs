@@ -585,9 +585,10 @@ fn create_boxed_hyper_demo(hero: HeroKind) -> Box<HyperDemoWorld> {
 }
 
 impl View {
-    pub(super) fn validate_and_resolve_level(
+    pub(super) fn resolve_level_config(
         project: &Project,
         config: &mut Options,
+        already_resolved: bool,
     ) -> Result<(u32, bool, u32), String> {
         if config.wayfarer && config.vistas
             || config.walk.is_some_and(|w| w.wayfarer() != config.wayfarer)
@@ -596,7 +597,9 @@ impl View {
                 "Select --wayfarer only with a Wayfarer walk. Vistas require the showcase.".into(),
             );
         }
-        if let Some(mode) = config.walk {
+        if !already_resolved
+            && let Some(mode) = config.walk
+        {
             if config.arrival.is_some() || !matches!(config.level.as_str(), "showcase" | "menu") {
                 return Err("For guided walks, omit other levels and arrivals".into());
             }
@@ -626,6 +629,13 @@ impl View {
         Ok((id, menu, start_map))
     }
 
+    pub(super) fn validate_and_resolve_level(
+        project: &Project,
+        config: &mut Options,
+    ) -> Result<(u32, bool, u32), String> {
+        Self::resolve_level_config(project, config, false)
+    }
+
     fn load_scene_parts(
         d: &Device,
         q: &Queue,
@@ -633,8 +643,10 @@ impl View {
         mut config: Options,
         project: &Project,
         reuse_prefs: Option<(bool, bool)>,
+        already_resolved: bool,
     ) -> Result<SceneParts, String> {
-        let (id, menu, start_map) = Self::validate_and_resolve_level(project, &mut config)?;
+        let (id, menu, start_map) =
+            Self::resolve_level_config(project, &mut config, already_resolved)?;
         // Log the menu map name from project metadata without instantiating a throwaway scene.
         if menu && let Some((_, name)) = project.maps().find(|&(map_id, _)| map_id == id) {
             println!("Startup {name}");
@@ -987,7 +999,7 @@ impl View {
         config: Options,
     ) -> Result<Self, String> {
         let project = Project::mount(&config.archive)?;
-        let parts = Self::load_scene_parts(d, q, fmt, config, &project, None)?;
+        let parts = Self::load_scene_parts(d, q, fmt, config, &project, None, false)?;
         let sound = if parts.config.muted {
             None
         } else {

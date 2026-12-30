@@ -165,7 +165,7 @@ impl Campaign {
             .map(Some)
             .ok_or_else(|| "Unreadable save header".to_owned())
     }
-    fn validate_player(&self) -> Result<(), String> {
+    pub(super) fn validate_player(&self) -> Result<(), String> {
         if !self.player.valid_checkpoint()
             || !self.valid_ride()
             || !self.valid_slide()

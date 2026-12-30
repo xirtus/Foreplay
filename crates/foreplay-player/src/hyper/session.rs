@@ -373,7 +373,230 @@ fn station(s: &Arrival, t: &str) -> bool {
         || (!t.is_empty() && s.tag.eq_ignore_ascii_case(t))
         || t.parse::<u32>().ok() == Some(s.level)
 }
+/// Lightweight mutable gameplay state captured before releasing world memory
+/// so a failed `swap_scene_level` restores unsaved progress onto the reloaded map.
+pub struct SwapState {
+    source: String,
+    map: u32,
+    first: usize,
+    current: usize,
+    tick: u32,
+    player: Expedition,
+    ride: Option<Ride>,
+    steed: Option<Steed>,
+    wheel: Option<starwheel::Run>,
+    gate: Option<gates::Run>,
+    sliding: Option<(u64, sliding::State)>,
+    roll: Option<(u64, roll::Active)>,
+    yaw: f32,
+    side: f32,
+    jet: bool,
+    rear: bool,
+    command: Command,
+    water: Option<(usize, f32, f32)>,
+    play: crate::hyper_play::PlaySnapshot,
+    residents: roam::Snapshot,
+    outline: Option<u8>,
+    distance: Option<distance::Snapshot>,
+    village: Option<(u64, u8)>,
+    exhibits: Option<(u64, exhibits::State)>,
+    paint: Option<paint::Journal>,
+    replication: Option<(u64, ReplicaTracker)>,
+    focus: Option<focus::State>,
+    palette: Option<palette::State>,
+    pooling: Option<pooling::Snapshot>,
+    visits: Option<transfer::Visits>,
+    history: Vec<(u32, Command)>,
+    network: Vec<(u32, Remote)>,
+    overflow: bool,
+    revision: Option<u64>,
+    replication_from: u32,
+    pooling_from: u32,
+    paint_from: u32,
+    exhibits_from: u32,
+    village_from: u32,
+    perspective_from: u32,
+    world_line_from: u32,
+    queue_from: u32,
+    batch_delivery_from: u32,
+    cinema_from: u32,
+    roster_from: u32,
+    food_from: u32,
+    market_from: u32,
+    fuel_from: u32,
+    recovery_from: u32,
+    pack_from: u32,
+    wayfarer: bool,
+    level_clock: bool,
+    extra_floor: Option<fn(f32, f32, f32) -> Option<f32>>,
+    digest: u64,
+}
+
+impl std::fmt::Debug for SwapState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SwapState")
+            .field("map", &self.map)
+            .field("tick", &self.tick)
+            .field("position", &self.player.position)
+            .field("history_len", &self.history.len())
+            .field("network_len", &self.network.len())
+            .field("digest", &self.digest)
+            .finish()
+    }
+}
+
 impl Campaign {
+    /// Captures mutable gameplay state before `release_world_memory()` so a
+    /// failed scene swap can restore unsaved progress onto the reloaded map.
+    /// Moves `history` and `network` out without copying them.
+    pub fn capture_swap_state(&mut self) -> SwapState {
+        let digest = self.digest();
+        SwapState {
+            source: self.source.clone(),
+            map: self.map,
+            first: self.first,
+            current: self.current,
+            tick: self.tick,
+            player: self.player,
+            ride: self.ride,
+            steed: self.steed_state(),
+            wheel: self.wheel,
+            gate: self.gates.as_ref().and_then(gates::Gates::state),
+            sliding: self.slide.record(),
+            roll: self.roll.record(),
+            yaw: self.yaw,
+            side: self.side,
+            jet: self.jet,
+            rear: self.rear,
+            command: self.last_command,
+            water: self.water,
+            play: self.play.snapshot(),
+            residents: self.residents.snapshot(),
+            outline: self.outliner.as_ref().map(|o| o.state),
+            distance: self.distance_snapshot(),
+            village: self.village_snapshot(),
+            exhibits: self.exhibit_snapshot(),
+            paint: self.paint_snapshot(),
+            replication: self.replica_snapshot(),
+            focus: self.focus_snapshot(),
+            palette: self.palette_snapshot(),
+            pooling: self.pooling_snapshot(),
+            visits: self.visits(),
+            history: std::mem::take(&mut self.history),
+            network: std::mem::take(&mut self.network),
+            overflow: self.overflow,
+            revision: self.revision,
+            replication_from: self.replication_from,
+            pooling_from: self.pooling_from,
+            paint_from: self.paint_from,
+            exhibits_from: self.exhibits_from,
+            village_from: self.village_from,
+            perspective_from: self.perspective_from,
+            world_line_from: self.world_line_from,
+            queue_from: self.queue_from,
+            batch_delivery_from: self.batch_delivery_from,
+            cinema_from: self.cinema_from,
+            roster_from: self.roster_from,
+            food_from: self.food_from,
+            market_from: self.market_from,
+            fuel_from: self.fuel_from,
+            recovery_from: self.recovery_from,
+            pack_from: self.pack_from,
+            wayfarer: self.play.wayfarer_enabled(),
+            level_clock: self.play.player_level_clock(),
+            extra_floor: self.extra_floor,
+            digest,
+        }
+    }
+
+    /// Restores mutable gameplay state captured by `capture_swap_state()` onto
+    /// a freshly opened campaign for the same source and map.
+    pub fn restore_swap_state(
+        &mut self,
+        project: &Project,
+        saved: SwapState,
+    ) -> Result<(), String> {
+        if self.source != saved.source || self.map != saved.map {
+            return Err("Swap rollback campaign does not match source or map".into());
+        }
+        if saved.wayfarer && !self.play.wayfarer_enabled() {
+            self.enable_wayfarer(project)?;
+        }
+        if saved.level_clock && !self.play.player_level_clock() {
+            self.enable_player_level_clock()?;
+        }
+        self.extra_floor = saved.extra_floor;
+        self.first = saved.first;
+        self.current = saved.current;
+        self.tick = saved.tick;
+        if let Some(s) = &mut self.survey {
+            s.sync(self.tick, &mut self.floor);
+        }
+        self.player = saved.player;
+        self.ride = saved.ride;
+        self.slide.restore(saved.sliding)?;
+        self.roll.restore(saved.roll)?;
+        self.yaw = saved.yaw;
+        self.side = saved.side;
+        self.jet = saved.jet;
+        self.rear = saved.rear;
+        self.last_command = saved.command;
+        self.water = saved.water;
+        self.restore_village(saved.village)?;
+        self.restore_exhibits(saved.exhibits)?;
+        self.restore_paint(saved.paint)?;
+        self.restore_replication(saved.replication)?;
+        self.restore_pools(saved.pooling)?;
+        self.restore_visits(saved.visits)?;
+        self.validate_player()?;
+        self.play.restore(saved.play)?;
+        self.restore_focus(saved.focus)?;
+        if let Some(state) = saved.outline {
+            if (state >> 4).count_ones() > 1 {
+                return Err("Conflicting outline sensors".into());
+            }
+            self.outliner.as_mut().ok_or("Missing outliner")?.state = state;
+        }
+        self.restore_distances(saved.distance)?;
+        self.residents.hydrate(saved.residents, self.tick)?;
+        self.play.social_focus(self.player.position);
+        self.play.camera_focus(self.player.position);
+        self.floor.sync(&self.play);
+        self.districts
+            .advance(self.player.position, self.tick, true);
+        self.restore_steed(saved.steed)?;
+        self.restore_wheel(saved.wheel)?;
+        self.restore_gate(saved.gate)?;
+        self.restore_palette(saved.palette)?;
+        self.validate_leader()?;
+        self.play
+            .build_focus(self.player.position, self.player.forward(), &self.floor);
+        self.history = saved.history;
+        self.network = saved.network;
+        self.overflow = saved.overflow;
+        self.revision = saved.revision;
+        self.replication_from = saved.replication_from;
+        self.pooling_from = saved.pooling_from;
+        self.paint_from = saved.paint_from;
+        self.exhibits_from = saved.exhibits_from;
+        self.village_from = saved.village_from;
+        self.perspective_from = saved.perspective_from;
+        self.world_line_from = saved.world_line_from;
+        self.queue_from = saved.queue_from;
+        self.batch_delivery_from = saved.batch_delivery_from;
+        self.cinema_from = saved.cinema_from;
+        self.roster_from = saved.roster_from;
+        self.food_from = saved.food_from;
+        self.market_from = saved.market_from;
+        self.fuel_from = saved.fuel_from;
+        self.recovery_from = saved.recovery_from;
+        self.pack_from = saved.pack_from;
+        if self.digest() != saved.digest {
+            return Err("Restored swap gameplay state did not reconcile".into());
+        }
+        Ok(())
+    }
+
     /// Drops CPU scene, placements, heightfield, colliders, and per-map managers
     /// before constructing a replacement map so two full worlds never coexist in RAM.
     pub fn release_world_memory(&mut self) {
@@ -1588,4 +1811,70 @@ fn mounted_every_showcase_arrival_steps_and_restores() -> Result<(), String> {
     })();
     std::fs::remove_dir_all(&scratch).map_err(|e| e.to_string())?;
     result
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires mounted Hyper"]
+fn mounted_swap_state_roundtrip_preserves_progress_and_digest() -> Result<(), String> {
+    let dir = std::env::var_os("FOREPLAY_HYPER_ARCHIVE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../port_mounts/port-archives/hyper-gamedev-suite")
+        });
+    let project = Project::mount(&dir)?;
+    let mut game = Campaign::open(&dir, &project, project.showcase, None)?;
+    let start_pos = game.player.position;
+    game.enable_player_level_clock()?;
+    for _ in 0..12 {
+        game.step(Command {
+            movement: [0., 0., 1.],
+            look: [0.05, 0.],
+            ..Command::default()
+        })?;
+    }
+    let item = game
+        .pickup_parts
+        .iter()
+        .find_map(|(_, id)| {
+            let n = game.world.scene.nodes.get(id)?;
+            let IrValue::Vec3(p) = n.properties.get("position")? else {
+                return None;
+            };
+            (game.play.pickup_claim(Vec3::from_array(*p)) == Some(*id)).then_some(*id)
+        })
+        .ok_or("No pickup item in showcase")?;
+    game.shared_pickup(item, true)?;
+    let expected_tick = game.tick;
+    let expected_pos = game.player.position;
+    let expected_yaw = game.yaw;
+    let expected_side = game.side;
+    let expected_bag = serde_json::to_vec(&game.play.hero().bag.slots).unwrap();
+    let expected_history_len = game.history.len();
+    let expected_network_len = game.network.len();
+    let expected_digest = game.digest();
+    assert!(expected_tick > 0);
+    assert!(expected_pos.distance(start_pos) > 0.05);
+    assert!(!game.play.hero().bag.slots.is_empty());
+
+    let saved = game.capture_swap_state();
+    game.release_world_memory();
+    drop(game);
+
+    let mut restored = Campaign::open(&dir, &project, project.showcase, None)?;
+    assert_eq!(restored.tick, 0);
+    restored.restore_swap_state(&project, saved)?;
+    assert_eq!(restored.tick, expected_tick);
+    assert_eq!(restored.player.position, expected_pos);
+    assert_eq!(restored.yaw, expected_yaw);
+    assert_eq!(restored.side, expected_side);
+    assert_eq!(
+        serde_json::to_vec(&restored.play.hero().bag.slots).unwrap(),
+        expected_bag
+    );
+    assert_eq!(restored.history.len(), expected_history_len);
+    assert_eq!(restored.network.len(), expected_network_len);
+    assert_eq!(restored.digest(), expected_digest);
+    Ok(())
 }
