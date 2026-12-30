@@ -1087,6 +1087,45 @@ impl FactoryNetwork {
     }
 
     #[inline]
+    fn refresh_belt_endpoints_meta(
+        slot_meta: &mut [u64],
+        sleep_bitset: &mut MachineSleepBitset,
+        fi: usize,
+        ti: usize,
+        from_mut: &MachineNode,
+        moved: u32,
+    ) {
+        let fmeta = slot_meta[fi];
+        let tmeta = slot_meta[ti];
+        let new_dest_room = ((tmeta & SLOT_ROOM_MASK) as u32).saturating_sub(moved);
+        let mut next_tmeta = (tmeta & !SLOT_ROOM_MASK) | u64::from(new_dest_room);
+        if (tmeta & SLOT_FLAG_IS_STORAGE) != 0 {
+            next_tmeta |= SLOT_FLAG_HAS_OUT;
+        }
+        slot_meta[ti] = next_tmeta;
+
+        let mut next_fmeta = fmeta;
+        if from_mut.output_buffer.is_empty() {
+            next_fmeta &= !SLOT_FLAG_HAS_OUT;
+        }
+        if (fmeta & SLOT_FLAG_IS_STORAGE) != 0 {
+            let used: u32 = from_mut.output_buffer.values().sum();
+            let src_room = from_mut.buffer_capacity.saturating_sub(used);
+            next_fmeta = (next_fmeta & !SLOT_ROOM_MASK) | u64::from(src_room);
+        }
+        slot_meta[fi] = next_fmeta;
+
+        if (fmeta & SLOT_FLAG_AWAKE) == 0 {
+            sleep_bitset.wake(fi);
+            slot_meta[fi] |= SLOT_FLAG_AWAKE;
+        }
+        if (tmeta & SLOT_FLAG_AWAKE) == 0 {
+            sleep_bitset.wake(ti);
+            slot_meta[ti] |= SLOT_FLAG_AWAKE;
+        }
+    }
+
+    #[inline]
     fn two_mut<T>(slice: &mut [T], a: usize, b: usize) -> (&mut T, &mut T) {
         assert!(a != b, "belt endpoint indices must be distinct");
         if a < b {
@@ -1511,19 +1550,14 @@ impl FactoryNetwork {
                 belt.total_moved += u64::from(moved);
                 items_moved_on_belts += moved;
                 if moved > 0 {
-                    let new_room = dest_room.saturating_sub(moved);
-                    slot_meta[ti] = (tmeta & !SLOT_ROOM_MASK) | u64::from(new_room);
-                    if from_mut.output_buffer.is_empty() {
-                        slot_meta[fi] &= !SLOT_FLAG_HAS_OUT;
-                    }
-                    if (fmeta & SLOT_FLAG_AWAKE) == 0 {
-                        sleep_bitset.wake(fi);
-                        slot_meta[fi] |= SLOT_FLAG_AWAKE;
-                    }
-                    if (tmeta & SLOT_FLAG_AWAKE) == 0 {
-                        sleep_bitset.wake(ti);
-                        slot_meta[ti] |= SLOT_FLAG_AWAKE;
-                    }
+                    Self::refresh_belt_endpoints_meta(
+                        slot_meta,
+                        sleep_bitset,
+                        fi,
+                        ti,
+                        from_mut,
+                        moved,
+                    );
                 }
             }
         }
@@ -1932,19 +1966,14 @@ impl FactoryNetwork {
                 belt.total_moved = belt.total_moved.saturating_add(u64::from(moved));
                 items_moved_on_belts = items_moved_on_belts.saturating_add(moved);
                 if moved > 0 {
-                    let new_room = dest_room.saturating_sub(moved);
-                    slot_meta[ti] = (tmeta & !SLOT_ROOM_MASK) | u64::from(new_room);
-                    if from_mut.output_buffer.is_empty() {
-                        slot_meta[fi] &= !SLOT_FLAG_HAS_OUT;
-                    }
-                    if (fmeta & SLOT_FLAG_AWAKE) == 0 {
-                        sleep_bitset.wake(fi);
-                        slot_meta[fi] |= SLOT_FLAG_AWAKE;
-                    }
-                    if (tmeta & SLOT_FLAG_AWAKE) == 0 {
-                        sleep_bitset.wake(ti);
-                        slot_meta[ti] |= SLOT_FLAG_AWAKE;
-                    }
+                    Self::refresh_belt_endpoints_meta(
+                        slot_meta,
+                        sleep_bitset,
+                        fi,
+                        ti,
+                        from_mut,
+                        moved,
+                    );
                 }
             }
         }
@@ -3779,5 +3808,51 @@ mod tests {
         let json = serde_json::to_string(&net).unwrap();
         let decoded: FactoryNetwork = serde_json::from_str(&json).unwrap();
         assert_eq!(net, decoded);
+    }
+
+    #[test]
+    fn storage_relay_and_refill_refresh_endpoint_meta_in_tick_and_tier3() {
+        for use_tier3 in [false, true] {
+            let mut net = FactoryNetwork::new().with_analytical_ticks_per_sec(1.0);
+            let mut a = MachineNode::miner("a", "iron_ore", 0.0, 0.0, 20);
+            a.output_buffer.insert("iron_ore".into(), 5);
+            net.add_machine(a).unwrap();
+            // Empty intermediate storage B chained A -> B -> C.
+            net.add_machine(MachineNode::storage("b", 5)).unwrap();
+            net.add_machine(MachineNode::storage("c", 10)).unwrap();
+            net.add_belt(BeltLink::new("ab", "a", "b", BeltTier::Mk3)).unwrap();
+            net.add_belt(BeltLink::new("bc", "b", "c", BeltTier::Mk3)).unwrap();
+
+            // Belt order: ab delivers into empty B, then bc must see B's output flag the same tick.
+            if use_tier3 {
+                let _ = net.advance_analytical_tier3(1.0);
+            } else {
+                let _ = net.tick();
+            }
+            assert_eq!(net.machine("a").unwrap().output_count("iron_ore"), 1, "tier3={use_tier3}");
+            assert_eq!(net.machine("b").unwrap().output_count("iron_ore"), 0, "tier3={use_tier3}");
+            assert_eq!(net.machine("c").unwrap().output_count("iron_ore"), 4, "tier3={use_tier3}");
+
+            // Full storage source B drained by B -> C must regain room for A -> B in the same tick.
+            let mut net2 = FactoryNetwork::new().with_analytical_ticks_per_sec(1.0);
+            let mut src_a = MachineNode::miner("a", "iron_ore", 0.0, 0.0, 20);
+            src_a.output_buffer.insert("iron_ore".into(), 5);
+            net2.add_machine(src_a).unwrap();
+            let mut full_b = MachineNode::storage("b", 4);
+            full_b.output_buffer.insert("iron_ore".into(), 4);
+            net2.add_machine(full_b).unwrap();
+            net2.add_machine(MachineNode::storage("c", 10)).unwrap();
+            net2.add_belt(BeltLink::new("1_bc", "b", "c", BeltTier::Mk3)).unwrap();
+            net2.add_belt(BeltLink::new("2_ab", "a", "b", BeltTier::Mk3)).unwrap();
+
+            if use_tier3 {
+                let _ = net2.advance_analytical_tier3(1.0);
+            } else {
+                let _ = net2.tick();
+            }
+            assert_eq!(net2.machine("c").unwrap().output_count("iron_ore"), 4, "tier3={use_tier3}");
+            assert_eq!(net2.machine("b").unwrap().output_count("iron_ore"), 4, "tier3={use_tier3}");
+            assert_eq!(net2.machine("a").unwrap().output_count("iron_ore"), 1, "tier3={use_tier3}");
+        }
     }
 }
