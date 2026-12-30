@@ -473,8 +473,23 @@ fn wood(m: &mut Piece, b: &Beam, detail: f32) {
         .map(|_| (r.range(0.0, std::f32::consts::TAU), r.range(0.1, 0.9)))
         .collect();
     let taper = r.range(0.0, 0.12);
-    let point = |k: f32, t: f32, inner: f32| {
-        let (s, c) = (libm::sinf(t), libm::cosf(t));
+    let trig: Vec<(f32, f32, f32, f32)> = (0..around)
+        .map(|i| {
+            let t = i as f32 / around as f32 * std::f32::consts::TAU;
+            let (s, c) = (libm::sinf(t), libm::cosf(t));
+            let p_sq = if b.log {
+                1.0
+            } else {
+                let c2 = c * c;
+                let c4 = c2 * c2;
+                let s2 = s * s;
+                let s4 = s2 * s2;
+                1.0 / (c4 * c4 * c4 * c2 + s4 * s4 * s4 * s2).powf(1.0 / 14.0)
+            };
+            (t, s, c, p_sq)
+        })
+        .collect();
+    let point = |k: f32, (t, s, c, p_sq): (f32, f32, f32, f32), inner: f32| {
         let z = k * long;
         let (mut x, mut y);
         if b.log {
@@ -483,9 +498,8 @@ fn wood(m: &mut Piece, b: &Beam, detail: f32) {
             y = s * b.half.y * fat;
         } else {
             // sawn, with corners that wore round
-            let p = 1.0 / (libm::powf(c.abs(), 14.0) + libm::powf(s.abs(), 14.0)).powf(1.0 / 14.0);
             let chip = 1.0 - 0.75 * smooth(-0.05, 0.6, noise(o + Vec3::new(c, s, z * 3.0)));
-            let p = 1.0 + (p - 1.0) * chip;
+            let p = 1.0 + (p_sq - 1.0) * chip;
             x = c * p * b.half.x;
             y = s * p * b.half.y;
         }
@@ -532,10 +546,10 @@ fn wood(m: &mut Piece, b: &Beam, detail: f32) {
         });
     };
     let mut part = Piece::default();
-    let turn = |i: usize| i as f32 / around as f32 * std::f32::consts::TAU;
     for j in 0..=rings {
-        for i in 0..around {
-            put(&mut part, point(j as f32 / rings as f32, turn(i), 1.0));
+        let k = j as f32 / rings as f32;
+        for &tr in &trig {
+            put(&mut part, point(k, tr, 1.0));
         }
     }
     let n = around as u32;
@@ -553,7 +567,7 @@ fn wood(m: &mut Piece, b: &Beam, detail: f32) {
         let base = part.vertices.len() as u32;
         let steps = [1.0f32, 0.72, 0.4];
         let mut end = |i: usize, s: f32| {
-            let (mut p, x, y, z) = point(k, turn(i), s);
+            let (mut p, x, y, z) = point(k, trig[i], s);
             // the edge itself is the edge of the side, with no gap
             let rough = 0.05 * size * noise(Vec3::new(x * 60.0, y * 60.0, k * 9.0) + o);
             let rough = if s < 1.0 { rough } else { 0.0 };

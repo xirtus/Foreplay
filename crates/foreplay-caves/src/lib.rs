@@ -772,21 +772,27 @@ fn rubble(
         (0.7, 0.66, 1.0),
         (1.0, 0.52, 0.55),
     ];
-    let kit = shapes
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let mut t = StoneSpec::new(
-                spec.rock,
-                Vec3::new(s.0, s.1, s.2),
-                spec.seed.wrapping_add(i as u64 * 77),
-            );
-            t.wear = 0.12 + 0.05 * i as f32;
-            t.buried = 0.18;
-            t.cells = 56;
-            quarry(&t)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    // Cook all 6 loose-stone prototypes concurrently in deterministic order.
+    let kit = std::thread::scope(|sc| {
+        let jobs: Vec<_> = shapes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let mut t = StoneSpec::new(
+                    spec.rock,
+                    Vec3::new(s.0, s.1, s.2),
+                    spec.seed.wrapping_add(i as u64 * 77),
+                );
+                t.wear = 0.12 + 0.05 * i as f32;
+                t.buried = 0.18;
+                t.cells = 56;
+                sc.spawn(move || quarry(&t))
+            })
+            .collect();
+        jobs.into_iter()
+            .map(|j| j.join().expect("rubble rock"))
+            .collect::<Result<Vec<_>, _>>()
+    })?;
     let mut put = |r: &mut Rng, p: Vec3, size: f32| {
         let q = Vec3::new(p.x, p.y + size * 0.3, p.z);
         let far = space.route(p) - size * 0.5;
