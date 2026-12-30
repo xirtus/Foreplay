@@ -18,6 +18,7 @@
 use crate::ball::{BOUNCE, Ball, GRAVITY, Hoop, RADIUS, Touch, shot};
 use crate::duo::{Build, Fingers};
 use crate::feeling::Feels;
+use crate::give::Give;
 use crate::limbs::{Aim, One, Sign, Trunk, ease};
 use crate::skeleton::{Globals, wrap_pi};
 use crate::using::UseMood;
@@ -155,6 +156,10 @@ pub struct Hooper {
     wry_for: f32,
     /// Smoothly blended affect channels.
     affect: Feels,
+    /// Waist, back and neck give a little to starts, stops, turns and jumps.
+    give: Option<Give>,
+    /// Previous root position for teleport detection.
+    give_root: Option<Vec3>,
 }
 
 fn low_enough(low: f32, want: f32) -> bool {
@@ -208,6 +213,7 @@ fn dribble(top: f32) -> (f32, f32, f32) {
 impl Hooper {
     #[must_use]
     pub fn new(build: Build, skill: f32, seed: u32) -> Self {
+        let give = Give::new(&build.sk);
         let mut one = One::new(build);
         one.calm = true;
         let rest = Touching { side: Vec3::Y, fingers: Vec3::Z, elbow: Vec3::NEG_Z };
@@ -239,6 +245,8 @@ impl Hooper {
             scored_for: 0.0,
             wry_for: 0.0,
             affect: [0.0; 7],
+            give,
+            give_root: None,
         }
     }
 
@@ -778,6 +786,24 @@ impl Hooper {
             self.sink(yaw, yaw * aside, 1.0 - ease(self.own), g);
         }
         self.one.look(yaw, &trunk, watch, g);
+        if let Some(give) = &mut self.give {
+            if dt.is_finite() && dt > 0.0 {
+                let root = g.pos[0];
+                if !root.is_finite() {
+                    give.reset();
+                    self.give_root = None;
+                } else if dt > 0.25 {
+                    give.reset();
+                    self.give_root = Some(root);
+                } else {
+                    if self.give_root.is_some_and(|prev| prev.distance_squared(root) > (12.0 * dt).max(1.0).powi(2)) {
+                        give.reset();
+                    }
+                    self.give_root = Some(root);
+                    give.rides(dt, &self.one, g);
+                }
+            }
+        }
         let pre_arms = g.clone();
         let base_body = (self.own < 1.0 && m.body.is_some()).then_some(&pre_arms);
         self.solve_arms(m, yaw, ball, base_body, out);
@@ -1290,5 +1316,129 @@ mod tests {
             let clear = ball + push;
             assert!(me.one.build.shape.gap(&g, clear) >= RADIUS + 0.01, "yaw {yaw_angle}");
         }
+    }
+
+    fn run_hoops(rate: f32, seconds: f32, much: f32, move_at: impl Fn(f32) -> (Vec3, Vec3)) -> (Vec<[Quat; 2]>, f32, f32) {
+        let mut me = Hooper::new(Build::plain(1.80), 0.8, 5);
+        me.give();
+        if let Some(g) = &mut me.give {
+            g.much = much;
+        }
+        let hoop = Hoop::new(Vec3::new(0.0, 0.0, -4.0), 0.0);
+        let (p0, _) = move_at(0.0);
+        let mut prev_at = p0;
+        let mut ball = Ball::at(p0 + Vec3::new(0.0, 1.06, 0.35));
+        let mut now = Playing::default();
+        let chest = me.one.joints.trunk[3];
+        let head = me.one.joints.neck[2];
+        let legs = me.one.joints.legs;
+        let dt = 1.0 / rate;
+        let mut poses = Vec::new();
+        let mut max_palm_gap = 0.0f32;
+        let mut max_foot_drift = 0.0f32;
+        let steps = (seconds * rate) as usize;
+        for i in 0..steps {
+            let t = i as f32 * dt;
+            let (at, velocity) = move_at(t);
+            if at.distance_squared(prev_at) > 1.0 {
+                ball.at += at - prev_at;
+            }
+            prev_at = at;
+            let m = Moving { at, yaw: 0.0, velocity, body: None };
+            me.step(dt, m, Want::Hold, &mut ball, true, Some(&hoop), &mut now);
+            if i > (0.5 * rate) as usize {
+                for hand in 0..2 {
+                    if now.touches[hand] {
+                        max_palm_gap = max_palm_gap.max(me.gap[hand]);
+                    }
+                }
+                for l in legs {
+                    let ankle = now.body.pos[l[2]];
+                    let feet_base = at.y;
+                    if (ankle.y - feet_base).is_finite() {
+                        max_foot_drift = max_foot_drift.max((ankle.y - feet_base - 0.08).abs());
+                    }
+                }
+            }
+            poses.push([now.body.rot[chest], now.body.rot[head]]);
+        }
+        (poses, max_palm_gap, max_foot_drift)
+    }
+
+    fn quat_deg(a: Quat, b: Quat) -> f32 {
+        let d = a * b.inverse();
+        let sin = d.xyz().length();
+        2.0 * sin.atan2(d.w.abs()).to_degrees()
+    }
+
+    fn max_give_delta(a: &[[Quat; 2]], b: &[[Quat; 2]], range: std::ops::Range<usize>) -> [f32; 2] {
+        range.fold([0.0f32; 2], |m, i| {
+            [m[0].max(quat_deg(a[i][0], b[i][0])), m[1].max(quat_deg(a[i][1], b[i][1]))]
+        })
+    }
+
+    #[test]
+    fn standing_still() {
+        let path = |_| (Vec3::ZERO, Vec3::ZERO);
+        // Let initial Hold crouch/bow/ball settle over the first two seconds, then check steady state.
+        let (soft, palm, _) = run_hoops(60.0, 3.5, 1.0, path);
+        let (stiff, _, _) = run_hoops(60.0, 3.5, 0.0, path);
+        let d = max_give_delta(&soft, &stiff, 150..210);
+        assert!(d[0] < 0.05 && d[1] < 0.05, "unexpected sway while still: {d:?}");
+        assert!(palm < 0.05, "palm gap: {palm}");
+    }
+
+    #[test]
+    fn hard_stop_or_impulse_gives_and_settles() {
+        let path = |t: f32| {
+            if t < 1.0 {
+                (Vec3::new(0.0, 0.0, 3.0 * t), Vec3::new(0.0, 0.0, 3.0))
+            } else if t < 1.25 {
+                let s = t - 1.0;
+                let v = 3.0 * (1.0 - s / 0.25);
+                (Vec3::new(0.0, 0.0, 3.0 + 3.0 * s - 6.0 * s * s), Vec3::new(0.0, 0.0, v))
+            } else {
+                (Vec3::new(0.0, 0.0, 3.375), Vec3::ZERO)
+            }
+        };
+        let (soft, palm, _) = run_hoops(60.0, 3.0, 1.0, path);
+        let (stiff, _, _) = run_hoops(60.0, 3.0, 0.0, path);
+        let peak = max_give_delta(&soft, &stiff, 60..105);
+        let settled = max_give_delta(&soft, &stiff, 160..180);
+        assert!(peak[0] > 0.3 && peak[1] > 0.3, "expected clear give on hard stop: {peak:?}");
+        assert!(settled[0] < 0.2 && settled[1] < 0.2, "expected give to settle: {settled:?}");
+        assert!(palm < 0.05, "palm gap: {palm}");
+    }
+
+    #[test]
+    fn rate_consistent_and_teleport_safe() {
+        let sway = |t: f32| {
+            let x = 0.25 * (3.5 * t).sin();
+            let vx = 0.875 * (3.5 * t).cos();
+            (Vec3::new(x, 0.0, 1.6 * t), Vec3::new(vx, 0.0, 1.6))
+        };
+        let (soft60, palm60, _) = run_hoops(60.0, 2.5, 1.0, sway);
+        let (stiff60, _, _) = run_hoops(60.0, 2.5, 0.0, sway);
+        let (soft120, palm120, _) = run_hoops(120.0, 2.5, 1.0, sway);
+        let (stiff120, _, _) = run_hoops(120.0, 2.5, 0.0, sway);
+        let d60 = max_give_delta(&soft60, &stiff60, 60..150);
+        let d120 = max_give_delta(&soft120, &stiff120, 120..300);
+        assert!(d60[0] > 0.1 && d60[1] > 0.1, "expected give during sway: {d60:?}");
+        for k in 0..2 {
+            assert!((d60[k] - d120[k]).abs() < 0.35 * d60[k].max(0.5), "rate drift [{k}]: {d60:?} vs {d120:?}");
+        }
+        assert!(palm60 < 0.05 && palm120 < 0.05, "palm gap: {palm60} {palm120}");
+
+        // Teleport 50 m instantaneously (with the held ball): give resets cleanly so the only
+        // residual give is the small turn as gaze snaps toward the distant hoop (< 0.2 / 0.5 deg).
+        let jump = |t: f32| (if t < 0.5 { Vec3::ZERO } else { Vec3::new(50.0, 0.0, 0.0) }, Vec3::ZERO);
+        let (jsoft, _, _) = run_hoops(60.0, 1.0, 1.0, jump);
+        let (jstiff, _, _) = run_hoops(60.0, 1.0, 0.0, jump);
+        let jd = max_give_delta(&jsoft, &jstiff, 30..60);
+        assert!(jd[0].is_finite() && jd[1].is_finite() && jd[0] < 0.2 && jd[1] < 0.5, "teleport spike: {jd:?}");
+        // On the exact teleport frame (30), give.reset() keeps chest and head pinned
+        // (allowing < 0.02 deg for tiny pre-jump settle differences between soft and stiff runs).
+        let frame_of_jump = max_give_delta(&jsoft, &jstiff, 30..31);
+        assert!(frame_of_jump[0] < 0.02 && frame_of_jump[1] < 0.02, "jump frame spike: {frame_of_jump:?}");
     }
 }

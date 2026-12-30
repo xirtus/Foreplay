@@ -27,6 +27,7 @@
 
 use crate::duo::{Build, Fingers, Place};
 use crate::feeling::Feels;
+use crate::give::Give;
 use crate::limbs::{ANKLE, Aim, One, STAND, Sign, ease};
 use crate::skeleton::Globals;
 use bevy_math::{Quat, Vec3};
@@ -356,6 +357,10 @@ pub struct Using {
     line: Vec<(usize, f32)>,
     end: f32,
     seed: u32,
+    /// Waist, back and neck give a little when stepped with [`Self::step`].
+    give: Option<Give>,
+    /// Previous `(t, root)` for seek and teleport detection.
+    give_at: Option<(f32, Vec3)>,
 }
 
 /// Moments looked at on the way from beat to beat.
@@ -392,6 +397,7 @@ impl Using {
             },
             ..Beat::default()
         });
+        let give = Give::new(&able.build.sk);
         let mut me = Self {
             one: One {
                 calm: true,
@@ -407,6 +413,8 @@ impl Using {
             line: vec![],
             end: 0.0,
             seed,
+            give,
+            give_at: None,
         };
         for i in 0..me.beats.len() {
             let s = me.stance(i);
@@ -507,6 +515,63 @@ impl Using {
     /// The body `t` seconds after they stood at their spot.
     pub fn at(&self, t: f32, out: &mut Now) {
         let t = t.clamp(0.0, self.end);
+        let (was, i, u, stay, since) = self.locate(t);
+        let beat = &self.beats[i];
+        (out.beat, out.cue) = (i, if u < 1.0 { Cue::None } else { beat.cue });
+        out.into = if u < 1.0 || stay <= 0.0 {
+            0.0
+        } else {
+            ((since - beat.go) / stay).min(1.0)
+        };
+
+        let s = self.moving(was, i, u, t);
+        self.frame(&s, &mut out.body);
+        self.finish_pose(was, i, u, t, since, &s, out);
+    }
+
+    /// Like [`Self::at`], stepping waist, back and neck give over `dt` seconds.
+    /// Seeks, non-finite inputs, large frame spikes, and teleports reset give safely.
+    pub fn step(&mut self, dt: f32, t: f32, out: &mut Now) {
+        let t = if t.is_finite() { t.clamp(0.0, self.end) } else { 0.0 };
+        let (was, i, u, stay, since) = self.locate(t);
+        let beat = &self.beats[i];
+        (out.beat, out.cue) = (i, if u < 1.0 { Cue::None } else { beat.cue });
+        out.into = if u < 1.0 || stay <= 0.0 {
+            0.0
+        } else {
+            ((since - beat.go) / stay).min(1.0)
+        };
+
+        let s = self.moving(was, i, u, t);
+        self.frame(&s, &mut out.body);
+        if let Some(give) = &mut self.give {
+            if dt.is_finite() && dt > 0.0 {
+                let root = out.body.pos[0];
+                let jumped = !root.is_finite()
+                    || dt > 0.25
+                    || self.give_at.is_some_and(|(prev_t, prev_root)| {
+                        t < prev_t
+                            || (t - prev_t - dt).abs() > 0.25
+                            || prev_root.distance_squared(root) > (12.0 * dt).max(1.0).powi(2)
+                    });
+                if jumped {
+                    give.reset();
+                }
+                if root.is_finite() && dt <= 0.25 {
+                    self.give_at = Some((t, root));
+                    let base = give.much;
+                    give.much = base * (1.0 - s.fixed.max(s.lies)).clamp(0.0, 1.0);
+                    give.rides(dt, &self.one, &mut out.body);
+                    give.much = base;
+                } else {
+                    self.give_at = root.is_finite().then_some((t, root));
+                }
+            }
+        }
+        self.finish_pose(was, i, u, t, since, &s, out);
+    }
+
+    fn locate(&self, t: f32) -> (usize, usize, f32, f32, f32) {
         let n = self.line.partition_point(|l| l.1 <= t).max(1) - 1;
         let (i, start) = self.line[n];
         let was = if n == 0 { i } else { self.line[n - 1].0 };
@@ -518,15 +583,12 @@ impl Using {
             1.0
         };
         let stay = beat.stay * self.pace(n);
-        (out.beat, out.cue) = (i, if u < 1.0 { Cue::None } else { beat.cue });
-        out.into = if u < 1.0 || stay <= 0.0 {
-            0.0
-        } else {
-            ((since - beat.go) / stay).min(1.0)
-        };
+        (was, i, u, stay, since)
+    }
 
-        let s = self.moving(was, i, u, t);
-        self.frame(&s, &mut out.body);
+    #[allow(clippy::too_many_arguments)]
+    fn finish_pose(&self, was: usize, i: usize, u: f32, t: f32, since: f32, s: &Stance, out: &mut Now) {
+        let beat = &self.beats[i];
         (out.lips, out.meets) = (self.mouth(&out.body), s.fixed);
         // Hands set off a little after the body and arrive with it; the one
         // with less to do goes first.
@@ -1723,5 +1785,140 @@ mod tests {
             prev = Some(now.affect);
         }
         assert!(saw_relief && saw_relaxed);
+    }
+
+    fn run_using(knack: &Knack, rate: f32, much: f32) -> (Vec<[Quat; 2]>, f32) {
+        let mut u = Using::new(knack, Able::plain(1.75), 7);
+        if let Some(g) = &mut u.give {
+            g.much = much;
+        }
+        let chest = u.one.joints.trunk[3];
+        let head = u.one.joints.neck[2];
+        let mut now = Now::default();
+        let dt = 1.0 / rate;
+        let steps = (u.seconds() * rate) as usize;
+        let mut poses = Vec::with_capacity(steps);
+        let mut max_lip_off = 0.0f32;
+        for i in 0..steps {
+            let t = i as f32 * dt;
+            u.step(dt, t, &mut now);
+            if matches!(now.cue, Cue::Swallow | Cue::Draw) {
+                let goal = match u.beats[now.beat].face {
+                    Face::Lips(p) => p,
+                    _ => {
+                        let l = &now.items[0];
+                        l.at + l.turn * u.knack.items[0].lips
+                    }
+                };
+                max_lip_off = max_lip_off.max(goal.distance(now.lips));
+            }
+            poses.push([now.body.rot[chest], now.body.rot[head]]);
+        }
+        (poses, max_lip_off)
+    }
+
+    fn quat_deg(a: Quat, b: Quat) -> f32 {
+        let d = a * b.inverse();
+        2.0 * d.xyz().length().atan2(d.w.abs()).to_degrees()
+    }
+
+    fn max_give_delta(a: &[[Quat; 2]], b: &[[Quat; 2]], range: std::ops::Range<usize>) -> [f32; 2] {
+        range.fold([0.0f32; 2], |m, i| {
+            [m[0].max(quat_deg(a[i][0], b[i][0])), m[1].max(quat_deg(a[i][1], b[i][1]))]
+        })
+    }
+
+    #[test]
+    fn standing_still() {
+        let mut u = Using::new(&knacks::chair(0.46, 0.44), Able::plain(1.75), 7);
+        let mut u_stiff = u.clone();
+        if let Some(g) = &mut u_stiff.give {
+            g.much = 0.0;
+        }
+        let (chest, head) = (u.one.joints.trunk[3], u.one.joints.neck[2]);
+        let (mut a, mut b) = (Now::default(), Now::default());
+        let dt = 1.0 / 60.0;
+        let mut max_d = [0.0f32; 2];
+        for _ in 0..120 {
+            u.step(dt, 0.0, &mut a);
+            u_stiff.step(dt, 0.0, &mut b);
+            max_d[0] = max_d[0].max(quat_deg(a.body.rot[chest], b.body.rot[chest]));
+            max_d[1] = max_d[1].max(quat_deg(a.body.rot[head], b.body.rot[head]));
+        }
+        assert!(max_d[0] < 0.01 && max_d[1] < 0.01, "unexpected sway while still: {max_d:?}");
+    }
+
+    #[test]
+    fn hard_stop_or_impulse_gives_and_settles() {
+        // Quick sit-down impulse followed by holding still on the chair.
+        let knack = Knack {
+            id: "impulse".into(),
+            spots: vec![Place { at: Vec3::ZERO, yaw: 0.0 }],
+            enter: Vec3::ZERO,
+            items: vec![],
+            beats: vec![
+                Beat {
+                    go: 0.25,
+                    stay: 2.0,
+                    weight: Weight::Feet(Vec3::new(0.0, 0.0, 0.35)),
+                    ..Beat::default()
+                },
+                Beat {
+                    go: 0.25,
+                    stay: 2.0,
+                    weight: Weight::Feet(Vec3::ZERO),
+                    ..Beat::default()
+                },
+            ],
+            again: None,
+            solid: vec![],
+            min_age: 0.0,
+        };
+        let (soft, _) = run_using(&knack, 60.0, 1.0);
+        let (stiff, _) = run_using(&knack, 60.0, 0.0);
+        let peak = max_give_delta(&soft, &stiff, 0..45);
+        let settled = max_give_delta(&soft, &stiff, 100..130);
+        assert!(peak[0] > 0.3 && peak[1] > 0.3, "expected clear give on brisk lunge/stop: {peak:?}");
+        assert!(settled[0] < 0.2 && settled[1] < 0.2, "expected give to settle: {settled:?}");
+    }
+
+    #[test]
+    fn rate_consistent_and_teleport_safe() {
+        let knack = knacks::chair(0.46, 0.44);
+        let (soft60, lip60) = run_using(&knack, 60.0, 1.0);
+        let (stiff60, _) = run_using(&knack, 60.0, 0.0);
+        let (soft120, lip120) = run_using(&knack, 120.0, 1.0);
+        let (stiff120, _) = run_using(&knack, 120.0, 0.0);
+        let d60 = max_give_delta(&soft60, &stiff60, 0..soft60.len());
+        let d120 = max_give_delta(&soft120, &stiff120, 0..soft120.len());
+        assert!(d60[0] > 0.05 && d60[1] > 0.05, "expected give during chair use: {d60:?}");
+        for k in 0..2 {
+            assert!((d60[k] - d120[k]).abs() < 0.35 * d60[k].max(0.5), "rate drift [{k}]: {d60:?} vs {d120:?}");
+        }
+        assert!(lip60 < 0.015 && lip120 < 0.015, "lip miss: {lip60} {lip120}");
+
+        // Seek backwards / jump forward resets give cleanly with zero spike.
+        let mut u = Using::new(&knack, Able::plain(1.75), 7);
+        let mut now = Now::default();
+        let mut stiff = u.clone();
+        if let Some(g) = &mut stiff.give {
+            g.much = 0.0;
+        }
+        let mut s_now = Now::default();
+        let (chest, head) = (u.one.joints.trunk[3], u.one.joints.neck[2]);
+        for i in 0..40 {
+            let t = i as f32 / 60.0;
+            u.step(1.0 / 60.0, t, &mut now);
+            stiff.step(1.0 / 60.0, t, &mut s_now);
+        }
+        // Seek backwards to t = 0.0 and forward to t = 3.0.
+        u.step(1.0 / 60.0, 0.0, &mut now);
+        stiff.step(1.0 / 60.0, 0.0, &mut s_now);
+        assert!(now.body.rot[chest].angle_between(s_now.body.rot[chest]).to_degrees() < 0.05);
+        assert!(now.body.rot[head].angle_between(s_now.body.rot[head]).to_degrees() < 0.05);
+        u.step(1.0 / 60.0, 3.0, &mut now);
+        stiff.step(1.0 / 60.0, 3.0, &mut s_now);
+        assert!(now.body.rot[chest].angle_between(s_now.body.rot[chest]).to_degrees() < 0.05);
+        assert!(now.body.rot[head].angle_between(s_now.body.rot[head]).to_degrees() < 0.05);
     }
 }
