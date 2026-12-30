@@ -465,6 +465,35 @@ pub struct PixSomaFullC64Output {
     pub delta_log: Vec<[f32; 3]>,
 }
 
+/// Output rows per horizontal strip processed in the resident `C = 64` ping-pong scratch buffers.
+pub const PIXSOMA_C64_STRIP_HEIGHT: u32 = 128;
+/// Exact spatial receptive-field halo radius (`4` blocks × `2` depthwise `3×3` convs = `8` px).
+pub const PIXSOMA_C64_RECEPTIVE_RADIUS: u32 = 8;
+/// Maximum padded strip height (`128 + 2 × 8 = 144` rows).
+pub const PIXSOMA_C64_MAX_STRIP_H: u32 =
+    PIXSOMA_C64_STRIP_HEIGHT + 2 * PIXSOMA_C64_RECEPTIVE_RADIUS;
+/// Maximum pixels staged through persistent CPU scratch per `upload_inputs` chunk (`704 KiB` cap).
+const UPLOAD_CHUNK_PIXELS: usize = 16_384;
+/// Static zero chunk used by `reset_temporal` for zero-allocation buffer clears.
+const ZERO_CLEAR_CHUNK: [u8; 65_536] = [0_u8; 65_536];
+
+// Compile-time guarantees that all vectorized `vec4<f32>` weight offsets are 16-byte aligned.
+const _: () = {
+    assert!(PIXSOMA_C64_PARAM_COUNT % 4 == 0);
+    assert!(OFF_STEM_WEIGHT % 4 == 0);
+    assert!(OFF_PRE_PW1_WEIGHT % 4 == 0);
+    assert!(OFF_PRE_PW1_BIAS % 4 == 0);
+    assert!(OFF_PRE_PW2_WEIGHT % 4 == 0);
+    assert!(OFF_PRE_PW2_BIAS % 4 == 0);
+    assert!(OFF_ORGAN_PW1_WEIGHT % 4 == 0);
+    assert!(OFF_ORGAN_PW1_BIAS % 4 == 0);
+    assert!(OFF_ORGAN_PW2_WEIGHT % 4 == 0);
+    assert!(OFF_ORGAN_PW2_BIAS % 4 == 0);
+    assert!(OFF_TEMPORAL_GATE_WEIGHT % 4 == 0);
+    assert!(OFF_TEMPORAL_GATE_BIAS % 4 == 0);
+    assert!(OFF_HEAD_WEIGHT % 4 == 0);
+};
+
 #[inline]
 fn silu(x: f32) -> f32 {
     let xc = x.clamp(-15.0, 15.0);
@@ -798,7 +827,36 @@ pub fn eval_pixsoma_full_c64_cpu(
     }
 }
 
-/// 16-byte frame uniform for [`WGSL_PIXSOMA_FULL_C64`].
+/// External GPU-resident texture views bound by [`PixSomaFullC64GpuRunner::bind_external_inputs`].
+///
+/// Mirrors [`crate::rays_house::denoiser::PixSomaV2ExternalInputs`] so `UnifiedPipeline` resident
+/// handles plug directly into `CT12-B` with zero CPU staging copies and zero readbacks.
+#[derive(Clone, Copy, Debug)]
+pub struct PixSomaFullC64ExternalInputs<'a> {
+    /// Pre-tonemap linear HDR `Rgba16Float` view (e.g. `resident.final_hdr_tex.view`).
+    pub hdr_view: &'a wgpu::TextureView,
+    /// Scene depth `TextureView` (`R32Float` only — linear view depth in meters or NDC `[0, 1]`
+    /// stored in a float color texture; **not** `Depth32Float`, because `cs_pack_external` binds
+    /// `texture_2d<f32>`).
+    pub depth_view: &'a wgpu::TextureView,
+    /// Motion-vector `Rgba16Float` view (retained for `UnifiedPipeline` API parity; unused by
+    /// the `--arch full` `CT12-B` 16-ch G-buffer stem, which carries `metal` and `mat_flag` in
+    /// channels `14..=15`).
+    pub motion_view: &'a wgpu::TextureView,
+    /// Optional normal `Rgba16Float` view (`.xyz` shading normal `[-1, 1]`, `.w` `mat_flag` `[0, 1]`).
+    pub normal_view: Option<&'a wgpu::TextureView>,
+    /// Optional albedo/roughness `Rgba16Float` view (`.rgb` linear albedo, `.a` roughness `[0, 1]`).
+    pub albedo_rough_view: Option<&'a wgpu::TextureView>,
+    /// Optional locked UI/text mask view (`R8Unorm` or `Rg8Unorm`: `.r` = text, `.g` = landmark).
+    pub locked_ui_mask_view: Option<&'a wgpu::TextureView>,
+    /// `true` when the `R32Float` `depth_view` stores standard-Z NDC `[0, 1]`;
+    /// `false` when it already stores linear view depth in meters (`<= 0.0` marks invalid/sky).
+    pub depth_is_ndc_01: bool,
+    /// Perspective `(near_m, far_m)` planes for standard-Z NDC `[0, 1]` linearization.
+    pub depth_near_far: [f32; 2],
+}
+
+/// 32-byte frame uniform shared across all `CT12-B` compute stages.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 struct PixSomaC64FrameUniforms {
@@ -812,67 +870,354 @@ struct PixSomaC64FrameUniforms {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 struct PixSomaC64BlockUniforms {
+    /// `[dw1_w_scalar, dw1_b_scalar, pw1_w_vec4, pw1_b_vec4]`
     dw1_pw1: [u32; 4],
+    /// `[dw2_w_scalar, dw2_b_scalar, pw2_w_vec4, pw2_b_vec4]`
     dw2_pw2: [u32; 4],
+    /// `[film_w_scalar, film_b_scalar, 0, 0]`
     film: [u32; 4],
+}
+
+/// 32-byte horizontal strip uniform (`dynamic offset`, `256 B` stride).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct PixSomaC64StripUniforms {
+    /// `[src_y0, strip_h, out_y0, out_h]`
+    rows: [u32; 4],
+    /// `[out_offset_y, 0, 0, 0]`
+    offsets: [u32; 4],
+}
+
+/// 32-byte uniform block for [`WGSL_PIXSOMA_FULL_C64_PACK_EXTERNAL`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct PixSomaC64PackExtUniforms {
+    /// `[width, height, flags, 0]`
+    /// Flags: bit 0 `has_normal`, bit 1 `has_albedo`, bit 2 `depth_is_ndc_01`, bit 3 `has_ui_mask`.
+    dims_flags: [u32; 4],
+    /// `[near_m, far_m, 0.0, 0.0]`
+    depth_near_far: [f32; 4],
 }
 
 const _: () = assert!(std::mem::size_of::<PixSomaC64FrameUniforms>() == 32);
 const _: () = assert!(std::mem::size_of::<PixSomaC64BlockUniforms>() == 48);
+const _: () = assert!(std::mem::size_of::<PixSomaC64StripUniforms>() == 32);
+const _: () = assert!(std::mem::size_of::<PixSomaC64PackExtUniforms>() == 32);
 
-/// Pure-WGSL (`Capabilities::empty()`, zero `shader-f16`) compute implementation of `CT12-B`
-/// `PixSoma-Cine v2` (`c = 64, K = 3`, shared looped organ).
+/// Zero-readback GPU surface packer converting external `Rgba16Float` / `R32Float` (float color
+/// only; **not** `Depth32Float`) / `R8Unorm` views directly into packed `f16` `gbuf`, `raw_hdr`,
+/// and `masks` buffers in the exact `--arch full` `PixSomaTinyTorch` 16-ch layout matching
+/// `docs/moonshots/pixsoma-dlss5/pixsoma_colab_train.py` (`_frame_to_tensors`).
+///
+/// Cross-platform safety: every `textureLoad` is clamped against `textureDimensions(tex, 0)` and
+/// optional views are gated behind `flags` bits, preventing out-of-bounds reads even if a `1×1`
+/// dummy fallback texture is bound.
+/// Storage buffers: `3/8` (WebGPU baseline limit). Sampled textures: `6/16`.
+pub const WGSL_PIXSOMA_FULL_C64_PACK_EXTERNAL: &str = r#"
+struct PackExtUniforms {
+    dims_flags: vec4<u32>,
+    depth_near_far: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: PackExtUniforms;
+@group(0) @binding(1) var hdr_tex: texture_2d<f32>;
+@group(0) @binding(2) var depth_tex: texture_2d<f32>;
+@group(0) @binding(3) var motion_tex: texture_2d<f32>;
+@group(0) @binding(4) var normal_tex: texture_2d<f32>;
+@group(0) @binding(5) var albedo_tex: texture_2d<f32>;
+@group(0) @binding(6) var mask_tex: texture_2d<f32>;
+@group(0) @binding(7) var<storage, read_write> gbuf_out: array<vec4<u32>>;
+@group(0) @binding(8) var<storage, read_write> raw_hdr_out: array<vec2<u32>>;
+@group(0) @binding(9) var<storage, read_write> masks_out: array<u32>;
+
+const F16_MAX: f32 = 65504.0;
+const FLAG_HAS_NORMAL: u32 = 1u;
+const FLAG_HAS_ALBEDO: u32 = 2u;
+const FLAG_DEPTH_NDC_01: u32 = 4u;
+const FLAG_HAS_UI_MASK: u32 = 8u;
+
+fn c64_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn c64_clean(v: f32, fallback: f32) -> f32 {
+    return select(fallback, v, c64_is_finite(v));
+}
+
+// Pure-u32 IEEE-754 binary32 <-> binary16 helpers (zero SHADER_FLOAT16_IN_FLOAT32 capability;
+// passes strict wgpu::naga::valid::Capabilities::empty() validation on all WebGPU backends).
+fn c64_f32_to_f16(val: f32) -> u32 {
+    let clean = select(0.0, val, c64_is_finite(val));
+    let clamped = clamp(clean, -F16_MAX, F16_MAX);
+    let bits = bitcast<u32>(clamped);
+    let sign = (bits >> 16u) & 0x8000u;
+    let exp_raw = i32((bits >> 23u) & 0xFFu) - 127;
+    let mant = bits & 0x007FFFFFu;
+    if (exp_raw < -24) {
+        return sign;
+    }
+    if (exp_raw < -14) {
+        let shift = u32(-14 - exp_raw);
+        let full_m = mant | 0x00800000u;
+        let sub_m = (full_m + (1u << (12u + shift))) >> (13u + shift);
+        return sign | min(sub_m, 0x03FFu);
+    }
+    let h_exp = u32(exp_raw + 15) << 10u;
+    let h_mant = (mant + 0x00001000u) >> 13u;
+    return sign | (h_exp + h_mant);
+}
+
+fn c64_pack2(a: f32, b: f32) -> u32 {
+    return c64_f32_to_f16(a) | (c64_f32_to_f16(b) << 16u);
+}
+
+fn safe_load_2d(tex: texture_2d<f32>, px: u32, py: u32) -> vec4<f32> {
+    let dims = textureDimensions(tex, 0);
+    if (dims.x == 0u || dims.y == 0u) {
+        return vec4<f32>(0.0);
+    }
+    let cx = min(px, dims.x - 1u);
+    let cy = min(py, dims.y - 1u);
+    return textureLoad(tex, vec2<i32>(i32(cx), i32(cy)), 0);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_pack_external(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims_flags.x;
+    let h = u.dims_flags.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let flags = u.dims_flags.z;
+    let idx = gid.y * w + gid.x;
+
+    let hdr_s = safe_load_2d(hdr_tex, gid.x, gid.y);
+    let hr = clamp(c64_clean(hdr_s.x, 0.0), 0.0, F16_MAX);
+    let hg = clamp(c64_clean(hdr_s.y, 0.0), 0.0, F16_MAX);
+    let hb = clamp(c64_clean(hdr_s.z, 0.0), 0.0, F16_MAX);
+    let ha = clamp(c64_clean(hdr_s.w, 1.0), 0.0, F16_MAX);
+    raw_hdr_out[idx] = vec2<u32>(c64_pack2(hr, hg), c64_pack2(hb, ha));
+
+    let raw_d = c64_clean(safe_load_2d(depth_tex, gid.x, gid.y).x, 0.0);
+    var depth_m = 0.0;
+    var depth_valid = 0.0;
+    if ((flags & FLAG_DEPTH_NDC_01) != 0u) {
+        let near_m = max(u.depth_near_far.x, 1e-4);
+        let far_m = max(u.depth_near_far.y, near_m + 1e-3);
+        if (raw_d >= 0.0 && raw_d < 1.0) {
+            let denom = far_m - raw_d * (far_m - near_m);
+            depth_m = select(0.0, (near_m * far_m) / max(denom, 1e-5), denom > 1e-5);
+            depth_valid = 1.0;
+        }
+    } else if (raw_d > 0.0 && raw_d < F16_MAX) {
+        depth_m = raw_d;
+        depth_valid = 1.0;
+    }
+
+    var nrm = vec4<f32>(0.0, 0.0, 1.0, 0.0);
+    if ((flags & FLAG_HAS_NORMAL) != 0u) {
+        let ns = safe_load_2d(normal_tex, gid.x, gid.y);
+        nrm = vec4<f32>(
+            clamp(c64_clean(ns.x, 0.0), -1.0, 1.0),
+            clamp(c64_clean(ns.y, 0.0), -1.0, 1.0),
+            clamp(c64_clean(ns.z, 1.0), -1.0, 1.0),
+            clamp(c64_clean(ns.w, 0.0), 0.0, 1.0),
+        );
+    }
+
+    var alb = vec4<f32>(0.0, 0.0, 0.0, 8.0 / 15.0);
+    if ((flags & FLAG_HAS_ALBEDO) != 0u) {
+        let a_s = safe_load_2d(albedo_tex, gid.x, gid.y);
+        alb = vec4<f32>(
+            clamp(c64_clean(a_s.x, 0.0), 0.0, 4.0),
+            clamp(c64_clean(a_s.y, 0.0), 0.0, 4.0),
+            clamp(c64_clean(a_s.z, 0.0), 0.0, 4.0),
+            clamp(c64_clean(a_s.w, 8.0 / 15.0), 0.0, 1.0),
+        );
+    }
+
+    var tm = 0.0;
+    var lm = 0.0;
+    if ((flags & FLAG_HAS_UI_MASK) != 0u) {
+        let ms = safe_load_2d(mask_tex, gid.x, gid.y);
+        tm = clamp(c64_clean(ms.x, 0.0), 0.0, 1.0);
+        lm = clamp(c64_clean(ms.y, 0.0), 0.0, 1.0);
+    }
+    masks_out[idx] = c64_pack2(tm, lm);
+
+    // Exact `--arch full` CT12-B 16-ch layout matching `pixsoma_colab_train.py`
+    // (`_make_scene_frame_py`, `_frame_to_tensors`, and `_build_neutral_gray_batch_torch`):
+    //   [0..3]  = log1p(raw_hdr * 0.85)       (diffuse HDR proxy)
+    //   [3..6]  = log1p(raw_hdr * 0.15)       (specular GI proxy)
+    //   [6..9]  = albedo.rgb                  ([0, 4])
+    //   [9..12] = normal.xyz                  ([-1, 1], default (0, 0, 1))
+    //   [12]    = clamp(depth_m * 0.01, 0, 1) (0.0 when depth invalid)
+    //   [13]    = rough                       ([0, 1], default 8.0 / 15.0)
+    //   [14]    = metal                       (0.0 when unavailable)
+    //   [15]    = mat_flag                    (normal.w clamped [0, 1] when has_normal, else 0.0)
+    // `motion_tex` (@binding(3)) remains bound for UnifiedPipeline compatibility; the
+    // `--arch full` 16-ch stem does not consume motion vectors.
+    let log_d0 = clamp(log(1.0 + hr * 0.85), 0.0, 11.0);
+    let log_d1 = clamp(log(1.0 + hg * 0.85), 0.0, 11.0);
+    let log_d2 = clamp(log(1.0 + hb * 0.85), 0.0, 11.0);
+    let log_s0 = clamp(log(1.0 + hr * 0.15), 0.0, 11.0);
+    let log_s1 = clamp(log(1.0 + hg * 0.15), 0.0, 11.0);
+    let log_s2 = clamp(log(1.0 + hb * 0.15), 0.0, 11.0);
+    let depth_norm = select(0.0, clamp(depth_m * 0.01, 0.0, 1.0), depth_valid > 0.5);
+
+    let gbase = idx * 2u;
+    gbuf_out[gbase] = vec4<u32>(
+        c64_pack2(log_d0, log_d1),
+        c64_pack2(log_d2, log_s0),
+        c64_pack2(log_s1, log_s2),
+        c64_pack2(alb.x, alb.y),
+    );
+    gbuf_out[gbase + 1u] = vec4<u32>(
+        c64_pack2(alb.z, nrm.x),
+        c64_pack2(nrm.y, nrm.z),
+        c64_pack2(depth_norm, alb.w),
+        c64_pack2(0.0, nrm.w),
+    );
+}
+"#;
+
+/// Vectorized pure-WGSL (`Capabilities::empty()`, zero `shader-f16`) stem stage (`cs_stem`).
+///
+/// Reads packed `f16` `gbuf` (`2 × vec4<u32>` = 32 B/px) and `prev_feat` (`1 × vec4<u32>` = 16 B/px)
+/// and writes packed `f16` strip features (`8 × vec4<u32>` = 128 B/px).
+/// Storage buffers: `4/8`.
 pub const WGSL_PIXSOMA_FULL_C64_STEM: &str = r#"
 struct FrameUniforms {
     dims: vec4<u32>,
     params: vec4<f32>,
 };
 
-@group(0) @binding(0) var<uniform> u: FrameUniforms;
-@group(0) @binding(1) var<storage, read> weights: array<f32>;
-@group(0) @binding(2) var<storage, read> gbuf_feat: array<f32>;
-@group(0) @binding(3) var<storage, read> prev_feat: array<f32>;
-@group(0) @binding(4) var<storage, read_write> feat_a: array<f32>;
+struct StripUniforms {
+    rows: vec4<u32>,
+    offsets: vec4<u32>,
+};
 
-const C_GBUF: u32 = 16u;
-const C_TEMP: u32 = 8u;
-const C_IN: u32 = 24u;
-const C_HID: u32 = 64u;
-const OFF_STEM_W: u32 = 0u;
-const OFF_STEM_B: u32 = 1536u;
+@group(0) @binding(0) var<uniform> u: FrameUniforms;
+@group(0) @binding(1) var<uniform> strip: StripUniforms;
+@group(0) @binding(2) var<storage, read> weights: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> gbuf_feat: array<vec4<u32>>;
+@group(0) @binding(4) var<storage, read> prev_feat: array<vec4<u32>>;
+@group(0) @binding(5) var<storage, read_write> feat_a: array<vec4<u32>>;
+
+const OFF_STEM_W_V4: u32 = 0u;
+const OFF_STEM_B_V4: u32 = 384u;
+const F16_MAX: f32 = 65504.0;
 
 fn c64_silu(x: f32) -> f32 {
     let xc = clamp(x, -15.0, 15.0);
     return x / (1.0 + exp(-xc));
+}
+
+fn c64_f32_to_f16(val: f32) -> u32 {
+    let clean = select(0.0, val, (bitcast<u32>(val) & 0x7f800000u) != 0x7f800000u);
+    let clamped = clamp(clean, -F16_MAX, F16_MAX);
+    let bits = bitcast<u32>(clamped);
+    let sign = (bits >> 16u) & 0x8000u;
+    let exp_raw = i32((bits >> 23u) & 0xFFu) - 127;
+    let mant = bits & 0x007FFFFFu;
+    if (exp_raw < -24) {
+        return sign;
+    }
+    if (exp_raw < -14) {
+        let shift = u32(-14 - exp_raw);
+        let full_m = mant | 0x00800000u;
+        let sub_m = (full_m + (1u << (12u + shift))) >> (13u + shift);
+        return sign | min(sub_m, 0x03FFu);
+    }
+    let h_exp = u32(exp_raw + 15) << 10u;
+    let h_mant = (mant + 0x00001000u) >> 13u;
+    return sign | (h_exp + h_mant);
+}
+
+fn c64_f16_to_f32(h: u32) -> f32 {
+    let sign = (h & 0x8000u) << 16u;
+    let exp_h = (h >> 10u) & 0x1Fu;
+    let mant = h & 0x03FFu;
+    let normal = bitcast<f32>(sign | ((exp_h + 112u) << 23u) | (mant << 13u));
+    let sub = select(-1.0, 1.0, sign == 0u) * (f32(mant) * 5.960464477539063e-8);
+    return select(normal, sub, exp_h == 0u);
+}
+
+fn c64_pack2(a: f32, b: f32) -> u32 {
+    return c64_f32_to_f16(a) | (c64_f32_to_f16(b) << 16u);
+}
+
+fn c64_unpack2(p: u32) -> vec2<f32> {
+    return vec2<f32>(c64_f16_to_f32(p & 0xFFFFu), c64_f16_to_f32(p >> 16u));
 }
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_stem(@builtin(global_invocation_id) gid: vec3<u32>) {
     let w = u.dims.x;
-    let h = u.dims.y;
-    if (gid.x >= w || gid.y >= h) {
+    let strip_h = strip.rows.y;
+    if (gid.x >= w || gid.y >= strip_h) {
         return;
     }
-    let idx = gid.y * w + gid.x;
-    let gbase = idx * C_GBUF;
-    let tbase = idx * C_TEMP;
-    let obase = idx * C_HID;
-    for (var oc: u32 = 0u; oc < C_HID; oc = oc + 1u) {
-        var acc = weights[OFF_STEM_B + oc];
-        let wrow = OFF_STEM_W + oc * C_IN;
-        for (var ic: u32 = 0u; ic < C_GBUF; ic = ic + 1u) {
-            acc = acc + gbuf_feat[gbase + ic] * weights[wrow + ic];
-        }
-        for (var ic: u32 = 0u; ic < C_TEMP; ic = ic + 1u) {
-            acc = acc + prev_feat[tbase + ic] * weights[wrow + C_GBUF + ic];
-        }
-        feat_a[obase + oc] = c64_silu(acc);
+    let gy = strip.rows.x + gid.y;
+    let g_idx = gy * w + gid.x;
+    let s_idx = gid.y * w + gid.x;
+
+    let gb0 = gbuf_feat[g_idx * 2u];
+    let gb1 = gbuf_feat[g_idx * 2u + 1u];
+    let tp = prev_feat[g_idx];
+
+    let g0 = vec4<f32>(c64_unpack2(gb0.x), c64_unpack2(gb0.y));
+    let g1 = vec4<f32>(c64_unpack2(gb0.z), c64_unpack2(gb0.w));
+    let g2 = vec4<f32>(c64_unpack2(gb1.x), c64_unpack2(gb1.y));
+    let g3 = vec4<f32>(c64_unpack2(gb1.z), c64_unpack2(gb1.w));
+    let t0 = vec4<f32>(c64_unpack2(tp.x), c64_unpack2(tp.y));
+    let t1 = vec4<f32>(c64_unpack2(tp.z), c64_unpack2(tp.w));
+
+    let obase = s_idx * 8u;
+    for (var og: u32 = 0u; og < 8u; og = og + 1u) {
+        let b0 = weights[OFF_STEM_B_V4 + og * 2u];
+        let b1 = weights[OFF_STEM_B_V4 + og * 2u + 1u];
+        let oc_base = og * 8u;
+        var v0: vec4<f32>;
+        var v1: vec4<f32>;
+
+        let r0 = OFF_STEM_W_V4 + (oc_base + 0u) * 6u;
+        v0.x = c64_silu(b0.x + dot(g0, weights[r0]) + dot(g1, weights[r0 + 1u]) + dot(g2, weights[r0 + 2u]) + dot(g3, weights[r0 + 3u]) + dot(t0, weights[r0 + 4u]) + dot(t1, weights[r0 + 5u]));
+        let r1 = OFF_STEM_W_V4 + (oc_base + 1u) * 6u;
+        v0.y = c64_silu(b0.y + dot(g0, weights[r1]) + dot(g1, weights[r1 + 1u]) + dot(g2, weights[r1 + 2u]) + dot(g3, weights[r1 + 3u]) + dot(t0, weights[r1 + 4u]) + dot(t1, weights[r1 + 5u]));
+        let r2 = OFF_STEM_W_V4 + (oc_base + 2u) * 6u;
+        v0.z = c64_silu(b0.z + dot(g0, weights[r2]) + dot(g1, weights[r2 + 1u]) + dot(g2, weights[r2 + 2u]) + dot(g3, weights[r2 + 3u]) + dot(t0, weights[r2 + 4u]) + dot(t1, weights[r2 + 5u]));
+        let r3 = OFF_STEM_W_V4 + (oc_base + 3u) * 6u;
+        v0.w = c64_silu(b0.w + dot(g0, weights[r3]) + dot(g1, weights[r3 + 1u]) + dot(g2, weights[r3 + 2u]) + dot(g3, weights[r3 + 3u]) + dot(t0, weights[r3 + 4u]) + dot(t1, weights[r3 + 5u]));
+
+        let r4 = OFF_STEM_W_V4 + (oc_base + 4u) * 6u;
+        v1.x = c64_silu(b1.x + dot(g0, weights[r4]) + dot(g1, weights[r4 + 1u]) + dot(g2, weights[r4 + 2u]) + dot(g3, weights[r4 + 3u]) + dot(t0, weights[r4 + 4u]) + dot(t1, weights[r4 + 5u]));
+        let r5 = OFF_STEM_W_V4 + (oc_base + 5u) * 6u;
+        v1.y = c64_silu(b1.y + dot(g0, weights[r5]) + dot(g1, weights[r5 + 1u]) + dot(g2, weights[r5 + 2u]) + dot(g3, weights[r5 + 3u]) + dot(t0, weights[r5 + 4u]) + dot(t1, weights[r5 + 5u]));
+        let r6 = OFF_STEM_W_V4 + (oc_base + 6u) * 6u;
+        v1.z = c64_silu(b1.z + dot(g0, weights[r6]) + dot(g1, weights[r6 + 1u]) + dot(g2, weights[r6 + 2u]) + dot(g3, weights[r6 + 3u]) + dot(t0, weights[r6 + 4u]) + dot(t1, weights[r6 + 5u]));
+        let r7 = OFF_STEM_W_V4 + (oc_base + 7u) * 6u;
+        v1.w = c64_silu(b1.w + dot(g0, weights[r7]) + dot(g1, weights[r7 + 1u]) + dot(g2, weights[r7 + 2u]) + dot(g3, weights[r7 + 3u]) + dot(t0, weights[r7 + 4u]) + dot(t1, weights[r7 + 5u]));
+
+        feat_a[obase + og] = vec4<u32>(c64_pack2(v0.x, v0.y), c64_pack2(v0.z, v0.w), c64_pack2(v1.x, v1.y), c64_pack2(v1.z, v1.w));
     }
 }
 "#;
 
-/// Depthwise `3×3` + Pointwise `1×1` + SiLU stage (`cs_dw_pw1`).
-pub const WGSL_PIXSOMA_FULL_C64_DW_PW1: &str = r#"
+/// High-occupancy zero-spill `dw1 + pw1 + silu` and `dw2 + pw2 + FiLM + residual` compute
+/// shader pair (`cs_dw_pw1`, `cs_dw_pw2_film`).
+///
+/// Key Kintsugi + Moonshot wins:
+/// - **Strict `Capabilities::empty()` pure-`u32` IEEE-754 binary16 packing** (zero
+///   `SHADER_FLOAT16_IN_FLOAT32` / `shader-f16` extension required on any backend).
+/// - **Zero `var dw_buf: array<f32, 64>` scalar stack spill**: processes 8 input channels at a time
+///   in `vec4<f32>` registers (`d0, d1`) and accumulates all 64 output channels across 16 named
+///   `vec4<f32>` registers (`a0..a15`, zero private arrays, zero dynamic indexing).
+/// - **Zero redundant halo `pw1` compute & zero shared-memory occupancy cliff**: splitting `dw_pw1`
+///   and `dw_pw2_film` inside the strip-windowed `f16` scratch buffers keeps 100% SIMD utilization,
+///   runs `dw` once per pixel, and keeps `1080p` resident VRAM at `281.16 MiB` (`4.95×` reduction).
+/// - **Storage buffers:** `3/8` (WebGPU baseline limit).
+pub const WGSL_PIXSOMA_FULL_C64_BLOCK: &str = r#"
 struct FrameUniforms {
     dims: vec4<u32>,
     params: vec4<f32>,
@@ -884,93 +1229,27 @@ struct BlockUniforms {
     film: vec4<u32>,
 };
 
-@group(0) @binding(0) var<uniform> u: FrameUniforms;
-@group(0) @binding(1) var<uniform> blk: BlockUniforms;
-@group(0) @binding(2) var<storage, read> weights: array<f32>;
-@group(0) @binding(3) var<storage, read> feat_in: array<f32>;
-@group(0) @binding(4) var<storage, read_write> feat_out: array<f32>;
-
-const C_HID: u32 = 64u;
-
-fn c64_silu(x: f32) -> f32 {
-    let xc = clamp(x, -15.0, 15.0);
-    return x / (1.0 + exp(-xc));
-}
-
-@compute @workgroup_size(8, 8, 1)
-fn cs_dw_pw1(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let w = u.dims.x;
-    let h = u.dims.y;
-    if (gid.x >= w || gid.y >= h) {
-        return;
-    }
-    let dw_w = blk.dw1_pw1.x;
-    let dw_b = blk.dw1_pw1.y;
-    let pw_w = blk.dw1_pw1.z;
-    let pw_b = blk.dw1_pw1.w;
-    var dw_buf: array<f32, 64>;
-    let xi = i32(gid.x);
-    let yi = i32(gid.y);
-    let wi = i32(w);
-    let hi = i32(h);
-
-    for (var c: u32 = 0u; c < C_HID; c = c + 1u) {
-        var acc = weights[dw_b + c];
-        let wbase = dw_w + c * 9u;
-        for (var ky: i32 = 0; ky < 3; ky = ky + 1) {
-            let sy = yi + ky - 1;
-            if (sy < 0 || sy >= hi) {
-                continue;
-            }
-            for (var kx: i32 = 0; kx < 3; kx = kx + 1) {
-                let sx = xi + kx - 1;
-                if (sx < 0 || sx >= wi) {
-                    continue;
-                }
-                let pidx = u32(sy) * w + u32(sx);
-                acc = acc + feat_in[pidx * C_HID + c] * weights[wbase + u32(ky * 3 + kx)];
-            }
-        }
-        dw_buf[c] = acc;
-    }
-
-    let obase = (gid.y * w + gid.x) * C_HID;
-    for (var oc: u32 = 0u; oc < C_HID; oc = oc + 1u) {
-        var acc = weights[pw_b + oc];
-        let pw_row = pw_w + oc * C_HID;
-        for (var ic: u32 = 0u; ic < C_HID; ic = ic + 1u) {
-            acc = acc + dw_buf[ic] * weights[pw_row + ic];
-        }
-        feat_out[obase + oc] = c64_silu(acc);
-    }
-}
-"#;
-
-/// Depthwise `3×3` + Pointwise `1×1` + FiLM + residual add stage (`cs_dw_pw2_film`).
-/// Safe in-place update on `feat_res` because each thread accesses only its own pixel `gid.xy`.
-pub const WGSL_PIXSOMA_FULL_C64_DW_PW2_FILM: &str = r#"
-struct FrameUniforms {
-    dims: vec4<u32>,
-    params: vec4<f32>,
-};
-
-struct BlockUniforms {
-    dw1_pw1: vec4<u32>,
-    dw2_pw2: vec4<u32>,
-    film: vec4<u32>,
+struct StripUniforms {
+    rows: vec4<u32>,
+    offsets: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u: FrameUniforms;
 @group(0) @binding(1) var<uniform> blk: BlockUniforms;
-@group(0) @binding(2) var<storage, read> weights: array<f32>;
-@group(0) @binding(3) var<storage, read> feat_mid: array<f32>;
-@group(0) @binding(4) var<storage, read_write> feat_res: array<f32>;
+@group(0) @binding(2) var<uniform> strip: StripUniforms;
+@group(0) @binding(3) var<storage, read> weights: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> feat_in: array<vec4<u32>>;
+@group(0) @binding(5) var<storage, read_write> feat_out: array<vec4<u32>>;
 
-const C_HID: u32 = 64u;
+const F16_MAX: f32 = 65504.0;
 
-fn c64_silu(x: f32) -> f32 {
-    let xc = clamp(x, -15.0, 15.0);
-    return x / (1.0 + exp(-xc));
+fn w_scalar(idx: u32) -> f32 {
+    return weights[idx >> 2u][idx & 3u];
+}
+
+fn c64_silu4(v: vec4<f32>) -> vec4<f32> {
+    let vc = clamp(v, vec4<f32>(-15.0), vec4<f32>(15.0));
+    return v / (vec4<f32>(1.0) + exp(-vc));
 }
 
 fn c64_tanh(x: f32) -> f32 {
@@ -980,87 +1259,302 @@ fn c64_tanh(x: f32) -> f32 {
     return select(-t, t, xc >= 0.0);
 }
 
+fn c64_f32_to_f16(val: f32) -> u32 {
+    let clean = select(0.0, val, (bitcast<u32>(val) & 0x7f800000u) != 0x7f800000u);
+    let clamped = clamp(clean, -F16_MAX, F16_MAX);
+    let bits = bitcast<u32>(clamped);
+    let sign = (bits >> 16u) & 0x8000u;
+    let exp_raw = i32((bits >> 23u) & 0xFFu) - 127;
+    let mant = bits & 0x007FFFFFu;
+    if (exp_raw < -24) {
+        return sign;
+    }
+    if (exp_raw < -14) {
+        let shift = u32(-14 - exp_raw);
+        let full_m = mant | 0x00800000u;
+        let sub_m = (full_m + (1u << (12u + shift))) >> (13u + shift);
+        return sign | min(sub_m, 0x03FFu);
+    }
+    let h_exp = u32(exp_raw + 15) << 10u;
+    let h_mant = (mant + 0x00001000u) >> 13u;
+    return sign | (h_exp + h_mant);
+}
+
+fn c64_f16_to_f32(h: u32) -> f32 {
+    let sign = (h & 0x8000u) << 16u;
+    let exp_h = (h >> 10u) & 0x1Fu;
+    let mant = h & 0x03FFu;
+    let normal = bitcast<f32>(sign | ((exp_h + 112u) << 23u) | (mant << 13u));
+    let sub = select(-1.0, 1.0, sign == 0u) * (f32(mant) * 5.960464477539063e-8);
+    return select(normal, sub, exp_h == 0u);
+}
+
+fn c64_unpack2(p: u32) -> vec2<f32> {
+    return vec2<f32>(c64_f16_to_f32(p & 0xFFFFu), c64_f16_to_f32(p >> 16u));
+}
+
+fn c64_pack8(a: vec4<f32>, b: vec4<f32>) -> vec4<u32> {
+    return vec4<u32>(
+        c64_f32_to_f16(a.x) | (c64_f32_to_f16(a.y) << 16u),
+        c64_f32_to_f16(a.z) | (c64_f32_to_f16(a.w) << 16u),
+        c64_f32_to_f16(b.x) | (c64_f32_to_f16(b.y) << 16u),
+        c64_f32_to_f16(b.z) | (c64_f32_to_f16(b.w) << 16u),
+    );
+}
+
+fn dot8_row(d0: vec4<f32>, d1: vec4<f32>, pw_vbase: u32, oc: u32, ig: u32) -> f32 {
+    let row = pw_vbase + oc * 16u + ig * 2u;
+    return dot(d0, weights[row]) + dot(d1, weights[row + 1u]);
+}
+
+fn film_silu4(v: vec4<f32>, film_w: u32, film_b: u32, oc_base: u32, lam: f32) -> vec4<f32> {
+    let g = vec4<f32>(
+        1.0 + 0.25 * c64_tanh(w_scalar(film_w + oc_base + 0u) * lam + w_scalar(film_b + oc_base + 0u)),
+        1.0 + 0.25 * c64_tanh(w_scalar(film_w + oc_base + 1u) * lam + w_scalar(film_b + oc_base + 1u)),
+        1.0 + 0.25 * c64_tanh(w_scalar(film_w + oc_base + 2u) * lam + w_scalar(film_b + oc_base + 2u)),
+        1.0 + 0.25 * c64_tanh(w_scalar(film_w + oc_base + 3u) * lam + w_scalar(film_b + oc_base + 3u)),
+    );
+    let b = vec4<f32>(
+        0.1 * c64_tanh(w_scalar(film_w + 64u + oc_base + 0u) * lam + w_scalar(film_b + 64u + oc_base + 0u)),
+        0.1 * c64_tanh(w_scalar(film_w + 64u + oc_base + 1u) * lam + w_scalar(film_b + 64u + oc_base + 1u)),
+        0.1 * c64_tanh(w_scalar(film_w + 64u + oc_base + 2u) * lam + w_scalar(film_b + 64u + oc_base + 2u)),
+        0.1 * c64_tanh(w_scalar(film_w + 64u + oc_base + 3u) * lam + w_scalar(film_b + 64u + oc_base + 3u)),
+    );
+    return c64_silu4(g * v + b);
+}
+
+fn dw3x3_global(mx: i32, my: i32, wi: i32, hi: i32, w: u32, dw_w: u32, dw_b: u32, ig: u32) -> array<vec4<f32>, 2> {
+    let c_base = ig * 8u;
+    var d0 = vec4<f32>(
+        w_scalar(dw_b + c_base + 0u),
+        w_scalar(dw_b + c_base + 1u),
+        w_scalar(dw_b + c_base + 2u),
+        w_scalar(dw_b + c_base + 3u),
+    );
+    var d1 = vec4<f32>(
+        w_scalar(dw_b + c_base + 4u),
+        w_scalar(dw_b + c_base + 5u),
+        w_scalar(dw_b + c_base + 6u),
+        w_scalar(dw_b + c_base + 7u),
+    );
+    for (var ky: i32 = 0; ky < 3; ky = ky + 1) {
+        let sy = my + ky - 1;
+        if (sy < 0 || sy >= hi) {
+            continue;
+        }
+        let row_base = u32(sy) * w;
+        for (var kx: i32 = 0; kx < 3; kx = kx + 1) {
+            let sx = mx + kx - 1;
+            if (sx < 0 || sx >= wi) {
+                continue;
+            }
+            let pk = feat_in[(row_base + u32(sx)) * 8u + ig];
+            let t0 = vec4<f32>(c64_unpack2(pk.x), c64_unpack2(pk.y));
+            let t1 = vec4<f32>(c64_unpack2(pk.z), c64_unpack2(pk.w));
+            let k = u32(ky * 3 + kx);
+            let w0 = vec4<f32>(
+                w_scalar(dw_w + (c_base + 0u) * 9u + k),
+                w_scalar(dw_w + (c_base + 1u) * 9u + k),
+                w_scalar(dw_w + (c_base + 2u) * 9u + k),
+                w_scalar(dw_w + (c_base + 3u) * 9u + k),
+            );
+            let w1 = vec4<f32>(
+                w_scalar(dw_w + (c_base + 4u) * 9u + k),
+                w_scalar(dw_w + (c_base + 5u) * 9u + k),
+                w_scalar(dw_w + (c_base + 6u) * 9u + k),
+                w_scalar(dw_w + (c_base + 7u) * 9u + k),
+            );
+            d0 = fma(t0, w0, d0);
+            d1 = fma(t1, w1, d1);
+        }
+    }
+    return array<vec4<f32>, 2>(d0, d1);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_dw_pw1(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let strip_h = strip.rows.y;
+    if (gid.x >= w || gid.y >= strip_h) {
+        return;
+    }
+    let dw_w = blk.dw1_pw1.x;
+    let dw_b = blk.dw1_pw1.y;
+    let pw_w_v4 = blk.dw1_pw1.z;
+    let pw_b_v4 = blk.dw1_pw1.w;
+    let mx = i32(gid.x);
+    let my = i32(gid.y);
+    let wi = i32(w);
+    let hi = i32(strip_h);
+
+    var a0 = weights[pw_b_v4 + 0u];
+    var a1 = weights[pw_b_v4 + 1u];
+    var a2 = weights[pw_b_v4 + 2u];
+    var a3 = weights[pw_b_v4 + 3u];
+    var a4 = weights[pw_b_v4 + 4u];
+    var a5 = weights[pw_b_v4 + 5u];
+    var a6 = weights[pw_b_v4 + 6u];
+    var a7 = weights[pw_b_v4 + 7u];
+    var a8 = weights[pw_b_v4 + 8u];
+    var a9 = weights[pw_b_v4 + 9u];
+    var a10 = weights[pw_b_v4 + 10u];
+    var a11 = weights[pw_b_v4 + 11u];
+    var a12 = weights[pw_b_v4 + 12u];
+    var a13 = weights[pw_b_v4 + 13u];
+    var a14 = weights[pw_b_v4 + 14u];
+    var a15 = weights[pw_b_v4 + 15u];
+
+    for (var ig: u32 = 0u; ig < 8u; ig = ig + 1u) {
+        let d = dw3x3_global(mx, my, wi, hi, w, dw_w, dw_b, ig);
+        let d0 = d[0];
+        let d1 = d[1];
+        a0 = a0 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 0u, ig), dot8_row(d0, d1, pw_w_v4, 1u, ig), dot8_row(d0, d1, pw_w_v4, 2u, ig), dot8_row(d0, d1, pw_w_v4, 3u, ig));
+        a1 = a1 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 4u, ig), dot8_row(d0, d1, pw_w_v4, 5u, ig), dot8_row(d0, d1, pw_w_v4, 6u, ig), dot8_row(d0, d1, pw_w_v4, 7u, ig));
+        a2 = a2 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 8u, ig), dot8_row(d0, d1, pw_w_v4, 9u, ig), dot8_row(d0, d1, pw_w_v4, 10u, ig), dot8_row(d0, d1, pw_w_v4, 11u, ig));
+        a3 = a3 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 12u, ig), dot8_row(d0, d1, pw_w_v4, 13u, ig), dot8_row(d0, d1, pw_w_v4, 14u, ig), dot8_row(d0, d1, pw_w_v4, 15u, ig));
+        a4 = a4 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 16u, ig), dot8_row(d0, d1, pw_w_v4, 17u, ig), dot8_row(d0, d1, pw_w_v4, 18u, ig), dot8_row(d0, d1, pw_w_v4, 19u, ig));
+        a5 = a5 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 20u, ig), dot8_row(d0, d1, pw_w_v4, 21u, ig), dot8_row(d0, d1, pw_w_v4, 22u, ig), dot8_row(d0, d1, pw_w_v4, 23u, ig));
+        a6 = a6 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 24u, ig), dot8_row(d0, d1, pw_w_v4, 25u, ig), dot8_row(d0, d1, pw_w_v4, 26u, ig), dot8_row(d0, d1, pw_w_v4, 27u, ig));
+        a7 = a7 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 28u, ig), dot8_row(d0, d1, pw_w_v4, 29u, ig), dot8_row(d0, d1, pw_w_v4, 30u, ig), dot8_row(d0, d1, pw_w_v4, 31u, ig));
+        a8 = a8 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 32u, ig), dot8_row(d0, d1, pw_w_v4, 33u, ig), dot8_row(d0, d1, pw_w_v4, 34u, ig), dot8_row(d0, d1, pw_w_v4, 35u, ig));
+        a9 = a9 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 36u, ig), dot8_row(d0, d1, pw_w_v4, 37u, ig), dot8_row(d0, d1, pw_w_v4, 38u, ig), dot8_row(d0, d1, pw_w_v4, 39u, ig));
+        a10 = a10 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 40u, ig), dot8_row(d0, d1, pw_w_v4, 41u, ig), dot8_row(d0, d1, pw_w_v4, 42u, ig), dot8_row(d0, d1, pw_w_v4, 43u, ig));
+        a11 = a11 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 44u, ig), dot8_row(d0, d1, pw_w_v4, 45u, ig), dot8_row(d0, d1, pw_w_v4, 46u, ig), dot8_row(d0, d1, pw_w_v4, 47u, ig));
+        a12 = a12 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 48u, ig), dot8_row(d0, d1, pw_w_v4, 49u, ig), dot8_row(d0, d1, pw_w_v4, 50u, ig), dot8_row(d0, d1, pw_w_v4, 51u, ig));
+        a13 = a13 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 52u, ig), dot8_row(d0, d1, pw_w_v4, 53u, ig), dot8_row(d0, d1, pw_w_v4, 54u, ig), dot8_row(d0, d1, pw_w_v4, 55u, ig));
+        a14 = a14 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 56u, ig), dot8_row(d0, d1, pw_w_v4, 57u, ig), dot8_row(d0, d1, pw_w_v4, 58u, ig), dot8_row(d0, d1, pw_w_v4, 59u, ig));
+        a15 = a15 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 60u, ig), dot8_row(d0, d1, pw_w_v4, 61u, ig), dot8_row(d0, d1, pw_w_v4, 62u, ig), dot8_row(d0, d1, pw_w_v4, 63u, ig));
+    }
+
+    let obase = (gid.y * w + gid.x) * 8u;
+    feat_out[obase + 0u] = c64_pack8(c64_silu4(a0), c64_silu4(a1));
+    feat_out[obase + 1u] = c64_pack8(c64_silu4(a2), c64_silu4(a3));
+    feat_out[obase + 2u] = c64_pack8(c64_silu4(a4), c64_silu4(a5));
+    feat_out[obase + 3u] = c64_pack8(c64_silu4(a6), c64_silu4(a7));
+    feat_out[obase + 4u] = c64_pack8(c64_silu4(a8), c64_silu4(a9));
+    feat_out[obase + 5u] = c64_pack8(c64_silu4(a10), c64_silu4(a11));
+    feat_out[obase + 6u] = c64_pack8(c64_silu4(a12), c64_silu4(a13));
+    feat_out[obase + 7u] = c64_pack8(c64_silu4(a14), c64_silu4(a15));
+}
+
+// Safe pixel-local read-modify-write on feat_out (each thread accesses only its own gid.xy).
 @compute @workgroup_size(8, 8, 1)
 fn cs_dw_pw2_film(@builtin(global_invocation_id) gid: vec3<u32>) {
     let w = u.dims.x;
-    let h = u.dims.y;
-    if (gid.x >= w || gid.y >= h) {
+    let strip_h = strip.rows.y;
+    if (gid.x >= w || gid.y >= strip_h) {
         return;
     }
     let dw_w = blk.dw2_pw2.x;
     let dw_b = blk.dw2_pw2.y;
-    let pw_w = blk.dw2_pw2.z;
-    let pw_b = blk.dw2_pw2.w;
+    let pw_w_v4 = blk.dw2_pw2.z;
+    let pw_b_v4 = blk.dw2_pw2.w;
     let film_w = blk.film.x;
     let film_b = blk.film.y;
     let lam = clamp(u.params.x, 0.0, 1.0);
-    var dw_buf: array<f32, 64>;
-    let xi = i32(gid.x);
-    let yi = i32(gid.y);
+    let mx = i32(gid.x);
+    let my = i32(gid.y);
     let wi = i32(w);
-    let hi = i32(h);
+    let hi = i32(strip_h);
 
-    for (var c: u32 = 0u; c < C_HID; c = c + 1u) {
-        var acc = weights[dw_b + c];
-        let wbase = dw_w + c * 9u;
-        for (var ky: i32 = 0; ky < 3; ky = ky + 1) {
-            let sy = yi + ky - 1;
-            if (sy < 0 || sy >= hi) {
-                continue;
-            }
-            for (var kx: i32 = 0; kx < 3; kx = kx + 1) {
-                let sx = xi + kx - 1;
-                if (sx < 0 || sx >= wi) {
-                    continue;
-                }
-                let pidx = u32(sy) * w + u32(sx);
-                acc = acc + feat_mid[pidx * C_HID + c] * weights[wbase + u32(ky * 3 + kx)];
-            }
-        }
-        dw_buf[c] = acc;
+    var a0 = weights[pw_b_v4 + 0u];
+    var a1 = weights[pw_b_v4 + 1u];
+    var a2 = weights[pw_b_v4 + 2u];
+    var a3 = weights[pw_b_v4 + 3u];
+    var a4 = weights[pw_b_v4 + 4u];
+    var a5 = weights[pw_b_v4 + 5u];
+    var a6 = weights[pw_b_v4 + 6u];
+    var a7 = weights[pw_b_v4 + 7u];
+    var a8 = weights[pw_b_v4 + 8u];
+    var a9 = weights[pw_b_v4 + 9u];
+    var a10 = weights[pw_b_v4 + 10u];
+    var a11 = weights[pw_b_v4 + 11u];
+    var a12 = weights[pw_b_v4 + 12u];
+    var a13 = weights[pw_b_v4 + 13u];
+    var a14 = weights[pw_b_v4 + 14u];
+    var a15 = weights[pw_b_v4 + 15u];
+
+    for (var ig: u32 = 0u; ig < 8u; ig = ig + 1u) {
+        let d = dw3x3_global(mx, my, wi, hi, w, dw_w, dw_b, ig);
+        let d0 = d[0];
+        let d1 = d[1];
+        a0 = a0 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 0u, ig), dot8_row(d0, d1, pw_w_v4, 1u, ig), dot8_row(d0, d1, pw_w_v4, 2u, ig), dot8_row(d0, d1, pw_w_v4, 3u, ig));
+        a1 = a1 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 4u, ig), dot8_row(d0, d1, pw_w_v4, 5u, ig), dot8_row(d0, d1, pw_w_v4, 6u, ig), dot8_row(d0, d1, pw_w_v4, 7u, ig));
+        a2 = a2 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 8u, ig), dot8_row(d0, d1, pw_w_v4, 9u, ig), dot8_row(d0, d1, pw_w_v4, 10u, ig), dot8_row(d0, d1, pw_w_v4, 11u, ig));
+        a3 = a3 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 12u, ig), dot8_row(d0, d1, pw_w_v4, 13u, ig), dot8_row(d0, d1, pw_w_v4, 14u, ig), dot8_row(d0, d1, pw_w_v4, 15u, ig));
+        a4 = a4 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 16u, ig), dot8_row(d0, d1, pw_w_v4, 17u, ig), dot8_row(d0, d1, pw_w_v4, 18u, ig), dot8_row(d0, d1, pw_w_v4, 19u, ig));
+        a5 = a5 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 20u, ig), dot8_row(d0, d1, pw_w_v4, 21u, ig), dot8_row(d0, d1, pw_w_v4, 22u, ig), dot8_row(d0, d1, pw_w_v4, 23u, ig));
+        a6 = a6 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 24u, ig), dot8_row(d0, d1, pw_w_v4, 25u, ig), dot8_row(d0, d1, pw_w_v4, 26u, ig), dot8_row(d0, d1, pw_w_v4, 27u, ig));
+        a7 = a7 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 28u, ig), dot8_row(d0, d1, pw_w_v4, 29u, ig), dot8_row(d0, d1, pw_w_v4, 30u, ig), dot8_row(d0, d1, pw_w_v4, 31u, ig));
+        a8 = a8 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 32u, ig), dot8_row(d0, d1, pw_w_v4, 33u, ig), dot8_row(d0, d1, pw_w_v4, 34u, ig), dot8_row(d0, d1, pw_w_v4, 35u, ig));
+        a9 = a9 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 36u, ig), dot8_row(d0, d1, pw_w_v4, 37u, ig), dot8_row(d0, d1, pw_w_v4, 38u, ig), dot8_row(d0, d1, pw_w_v4, 39u, ig));
+        a10 = a10 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 40u, ig), dot8_row(d0, d1, pw_w_v4, 41u, ig), dot8_row(d0, d1, pw_w_v4, 42u, ig), dot8_row(d0, d1, pw_w_v4, 43u, ig));
+        a11 = a11 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 44u, ig), dot8_row(d0, d1, pw_w_v4, 45u, ig), dot8_row(d0, d1, pw_w_v4, 46u, ig), dot8_row(d0, d1, pw_w_v4, 47u, ig));
+        a12 = a12 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 48u, ig), dot8_row(d0, d1, pw_w_v4, 49u, ig), dot8_row(d0, d1, pw_w_v4, 50u, ig), dot8_row(d0, d1, pw_w_v4, 51u, ig));
+        a13 = a13 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 52u, ig), dot8_row(d0, d1, pw_w_v4, 53u, ig), dot8_row(d0, d1, pw_w_v4, 54u, ig), dot8_row(d0, d1, pw_w_v4, 55u, ig));
+        a14 = a14 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 56u, ig), dot8_row(d0, d1, pw_w_v4, 57u, ig), dot8_row(d0, d1, pw_w_v4, 58u, ig), dot8_row(d0, d1, pw_w_v4, 59u, ig));
+        a15 = a15 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 60u, ig), dot8_row(d0, d1, pw_w_v4, 61u, ig), dot8_row(d0, d1, pw_w_v4, 62u, ig), dot8_row(d0, d1, pw_w_v4, 63u, ig));
     }
 
-    let obase = (gid.y * w + gid.x) * C_HID;
-    for (var oc: u32 = 0u; oc < C_HID; oc = oc + 1u) {
-        var acc = weights[pw_b + oc];
-        let pw_row = pw_w + oc * C_HID;
-        for (var ic: u32 = 0u; ic < C_HID; ic = ic + 1u) {
-            acc = acc + dw_buf[ic] * weights[pw_row + ic];
-        }
-        let gamma = 1.0 + 0.25 * c64_tanh(weights[film_w + oc] * lam + weights[film_b + oc]);
-        let beta = 0.1 * c64_tanh(weights[film_w + C_HID + oc] * lam + weights[film_b + C_HID + oc]);
-        feat_res[obase + oc] = feat_res[obase + oc] + c64_silu(gamma * acc + beta);
-    }
+    let obase = (gid.y * w + gid.x) * 8u;
+    let r0 = feat_out[obase + 0u];
+    let r1 = feat_out[obase + 1u];
+    let r2 = feat_out[obase + 2u];
+    let r3 = feat_out[obase + 3u];
+    let r4 = feat_out[obase + 4u];
+    let r5 = feat_out[obase + 5u];
+    let r6 = feat_out[obase + 6u];
+    let r7 = feat_out[obase + 7u];
+
+    feat_out[obase + 0u] = c64_pack8(vec4<f32>(c64_unpack2(r0.x), c64_unpack2(r0.y)) + film_silu4(a0, film_w, film_b, 0u, lam), vec4<f32>(c64_unpack2(r0.z), c64_unpack2(r0.w)) + film_silu4(a1, film_w, film_b, 4u, lam));
+    feat_out[obase + 1u] = c64_pack8(vec4<f32>(c64_unpack2(r1.x), c64_unpack2(r1.y)) + film_silu4(a2, film_w, film_b, 8u, lam), vec4<f32>(c64_unpack2(r1.z), c64_unpack2(r1.w)) + film_silu4(a3, film_w, film_b, 12u, lam));
+    feat_out[obase + 2u] = c64_pack8(vec4<f32>(c64_unpack2(r2.x), c64_unpack2(r2.y)) + film_silu4(a4, film_w, film_b, 16u, lam), vec4<f32>(c64_unpack2(r2.z), c64_unpack2(r2.w)) + film_silu4(a5, film_w, film_b, 20u, lam));
+    feat_out[obase + 3u] = c64_pack8(vec4<f32>(c64_unpack2(r3.x), c64_unpack2(r3.y)) + film_silu4(a6, film_w, film_b, 24u, lam), vec4<f32>(c64_unpack2(r3.z), c64_unpack2(r3.w)) + film_silu4(a7, film_w, film_b, 28u, lam));
+    feat_out[obase + 4u] = c64_pack8(vec4<f32>(c64_unpack2(r4.x), c64_unpack2(r4.y)) + film_silu4(a8, film_w, film_b, 32u, lam), vec4<f32>(c64_unpack2(r4.z), c64_unpack2(r4.w)) + film_silu4(a9, film_w, film_b, 36u, lam));
+    feat_out[obase + 5u] = c64_pack8(vec4<f32>(c64_unpack2(r5.x), c64_unpack2(r5.y)) + film_silu4(a10, film_w, film_b, 40u, lam), vec4<f32>(c64_unpack2(r5.z), c64_unpack2(r5.w)) + film_silu4(a11, film_w, film_b, 44u, lam));
+    feat_out[obase + 6u] = c64_pack8(vec4<f32>(c64_unpack2(r6.x), c64_unpack2(r6.y)) + film_silu4(a12, film_w, film_b, 48u, lam), vec4<f32>(c64_unpack2(r6.z), c64_unpack2(r6.w)) + film_silu4(a13, film_w, film_b, 52u, lam));
+    feat_out[obase + 7u] = c64_pack8(vec4<f32>(c64_unpack2(r7.x), c64_unpack2(r7.y)) + film_silu4(a14, film_w, film_b, 56u, lam), vec4<f32>(c64_unpack2(r7.z), c64_unpack2(r7.w)) + film_silu4(a15, film_w, film_b, 60u, lam));
 }
 "#;
 
 /// Temporal GRU-style gate + 6-channel log-residual / color-ratio HDR head (`cs_temporal_and_head`).
-/// Uses exactly `8/8` storage buffers per shader stage (WebGPU baseline limit).
+///
+/// Uses exactly `8/8` storage buffers per shader stage (WebGPU baseline cap: `weights`, `feat_a`,
+/// `prev_feat`, `raw_hdr`, `masks`, `next_feat`, `out_hdr`, `out_delta`). `feat_a`, `prev_feat`,
+/// `next_feat`, `raw_hdr`, and `masks` are packed `f16` (`pack2x16float` / `unpack2x16float`).
+/// `out_hdr` and `out_delta` remain full `vec4<f32>` to preserve the public buffer contract.
 pub const WGSL_PIXSOMA_FULL_C64_TEMPORAL_HEAD: &str = r#"
 struct FrameUniforms {
     dims: vec4<u32>,
     params: vec4<f32>,
 };
 
-@group(0) @binding(0) var<uniform> u: FrameUniforms;
-@group(0) @binding(1) var<storage, read> weights: array<f32>;
-@group(0) @binding(2) var<storage, read> feat_a: array<f32>;
-@group(0) @binding(3) var<storage, read> prev_feat: array<f32>;
-@group(0) @binding(4) var<storage, read> raw_hdr: array<vec4<f32>>;
-@group(0) @binding(5) var<storage, read> masks: array<vec4<f32>>;
-@group(0) @binding(6) var<storage, read_write> next_feat: array<f32>;
-@group(0) @binding(7) var<storage, read_write> out_hdr: array<vec4<f32>>;
-@group(0) @binding(8) var<storage, read_write> out_delta: array<vec4<f32>>;
+struct StripUniforms {
+    rows: vec4<u32>,
+    offsets: vec4<u32>,
+};
 
-const C_HID: u32 = 64u;
-const C_TEMP: u32 = 8u;
-const TG_IN: u32 = 72u;
-const OFF_TG_W: u32 = 21312u;
-const OFF_TG_B: u32 = 22464u;
-const OFF_HEAD_W: u32 = 22480u;
-const OFF_HEAD_B: u32 = 22864u;
+@group(0) @binding(0) var<uniform> u: FrameUniforms;
+@group(0) @binding(1) var<uniform> strip: StripUniforms;
+@group(0) @binding(2) var<storage, read> weights: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> feat_a: array<vec4<u32>>;
+@group(0) @binding(4) var<storage, read> prev_feat: array<vec4<u32>>;
+@group(0) @binding(5) var<storage, read> raw_hdr: array<vec2<u32>>;
+@group(0) @binding(6) var<storage, read> masks: array<u32>;
+@group(0) @binding(7) var<storage, read_write> next_feat: array<vec4<u32>>;
+@group(0) @binding(8) var<storage, read_write> out_hdr: array<vec4<f32>>;
+@group(0) @binding(9) var<storage, read_write> out_delta: array<vec4<f32>>;
+
+const OFF_TG_W_V4: u32 = 5328u;
+const OFF_TG_B_SCALAR: u32 = 22464u;
+const OFF_HEAD_W_V4: u32 = 5620u;
+const OFF_HEAD_B_SCALAR: u32 = 22864u;
 const LOG_RATIO_CLAMP: f32 = 0.69314718;
 const F16_MAX: f32 = 65504.0;
+
+fn w_scalar(idx: u32) -> f32 {
+    return weights[idx >> 2u][idx & 3u];
+}
 
 fn c64_is_finite(v: f32) -> bool {
     return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
@@ -1078,87 +1572,181 @@ fn c64_tanh(x: f32) -> f32 {
     return select(-t, t, xc >= 0.0);
 }
 
+fn c64_f32_to_f16(val: f32) -> u32 {
+    let clean = select(0.0, val, c64_is_finite(val));
+    let clamped = clamp(clean, -F16_MAX, F16_MAX);
+    let bits = bitcast<u32>(clamped);
+    let sign = (bits >> 16u) & 0x8000u;
+    let exp_raw = i32((bits >> 23u) & 0xFFu) - 127;
+    let mant = bits & 0x007FFFFFu;
+    if (exp_raw < -24) {
+        return sign;
+    }
+    if (exp_raw < -14) {
+        let shift = u32(-14 - exp_raw);
+        let full_m = mant | 0x00800000u;
+        let sub_m = (full_m + (1u << (12u + shift))) >> (13u + shift);
+        return sign | min(sub_m, 0x03FFu);
+    }
+    let h_exp = u32(exp_raw + 15) << 10u;
+    let h_mant = (mant + 0x00001000u) >> 13u;
+    return sign | (h_exp + h_mant);
+}
+
+fn c64_f16_to_f32(h: u32) -> f32 {
+    let sign = (h & 0x8000u) << 16u;
+    let exp_h = (h >> 10u) & 0x1Fu;
+    let mant = h & 0x03FFu;
+    let normal = bitcast<f32>(sign | ((exp_h + 112u) << 23u) | (mant << 13u));
+    let sub = select(-1.0, 1.0, sign == 0u) * (f32(mant) * 5.960464477539063e-8);
+    return select(normal, sub, exp_h == 0u);
+}
+
+fn c64_pack2(a: f32, b: f32) -> u32 {
+    return c64_f32_to_f16(a) | (c64_f32_to_f16(b) << 16u);
+}
+
+fn c64_unpack2(p: u32) -> vec2<f32> {
+    return vec2<f32>(c64_f16_to_f32(p & 0xFFFFu), c64_f16_to_f32(p >> 16u));
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn cs_temporal_and_head(@builtin(global_invocation_id) gid: vec3<u32>) {
     let w = u.dims.x;
-    let h = u.dims.y;
-    if (gid.x >= w || gid.y >= h) {
+    let out_h = strip.rows.w;
+    if (gid.x >= w || gid.y >= out_h) {
         return;
     }
-    let idx = gid.y * w + gid.x;
-    let hbase = idx * C_HID;
-    let tbase = idx * C_TEMP;
+    let gy = strip.rows.z + gid.y;
+    let f_base = ((strip.offsets.x + gid.y) * w + gid.x) * 8u;
+    let g_idx = gy * w + gid.x;
 
-    for (var tc: u32 = 0u; tc < C_TEMP; tc = tc + 1u) {
-        var z_acc = weights[OFF_TG_B + tc];
-        var c_acc = weights[OFF_TG_B + C_TEMP + tc];
-        let z_row = OFF_TG_W + tc * TG_IN;
-        let c_row = OFF_TG_W + (C_TEMP + tc) * TG_IN;
-        for (var ic: u32 = 0u; ic < C_HID; ic = ic + 1u) {
-            let hv = feat_a[hbase + ic];
-            z_acc = z_acc + hv * weights[z_row + ic];
-            c_acc = c_acc + hv * weights[c_row + ic];
-        }
-        for (var ic: u32 = 0u; ic < C_TEMP; ic = ic + 1u) {
-            let pv = prev_feat[tbase + ic];
-            z_acc = z_acc + pv * weights[z_row + C_HID + ic];
-            c_acc = c_acc + pv * weights[c_row + C_HID + ic];
+    let pk_prev = prev_feat[g_idx];
+    let p0 = vec4<f32>(c64_unpack2(pk_prev.x), c64_unpack2(pk_prev.y));
+    let p1 = vec4<f32>(c64_unpack2(pk_prev.z), c64_unpack2(pk_prev.w));
+
+    var n_lo = vec4<f32>(0.0);
+    var n_hi = vec4<f32>(0.0);
+    for (var tc: u32 = 0u; tc < 8u; tc = tc + 1u) {
+        let z_row = OFF_TG_W_V4 + tc * 18u;
+        let c_row = OFF_TG_W_V4 + (8u + tc) * 18u;
+        var z_acc = w_scalar(OFF_TG_B_SCALAR + tc) + dot(p0, weights[z_row + 16u]) + dot(p1, weights[z_row + 17u]);
+        var c_acc = w_scalar(OFF_TG_B_SCALAR + 8u + tc) + dot(p0, weights[c_row + 16u]) + dot(p1, weights[c_row + 17u]);
+        for (var ig: u32 = 0u; ig < 8u; ig = ig + 1u) {
+            let pf = feat_a[f_base + ig];
+            let f0 = vec4<f32>(c64_unpack2(pf.x), c64_unpack2(pf.y));
+            let f1 = vec4<f32>(c64_unpack2(pf.z), c64_unpack2(pf.w));
+            z_acc = z_acc + dot(f0, weights[z_row + ig * 2u]) + dot(f1, weights[z_row + ig * 2u + 1u]);
+            c_acc = c_acc + dot(f0, weights[c_row + ig * 2u]) + dot(f1, weights[c_row + ig * 2u + 1u]);
         }
         let z = c64_sigmoid(z_acc);
-        let prev = prev_feat[tbase + tc];
-        next_feat[tbase + tc] = (1.0 - z) * prev + z * c64_tanh(c_acc);
-    }
-
-    var out6: array<f32, 6>;
-    for (var oc: u32 = 0u; oc < 6u; oc = oc + 1u) {
-        var acc = weights[OFF_HEAD_B + oc];
-        let wrow = OFF_HEAD_W + oc * C_HID;
-        for (var ic: u32 = 0u; ic < C_HID; ic = ic + 1u) {
-            acc = acc + feat_a[hbase + ic] * weights[wrow + ic];
+        var prev_v = 0.0;
+        if (tc < 4u) {
+            prev_v = p0[tc];
+        } else {
+            prev_v = p1[tc - 4u];
         }
-        out6[oc] = acc;
+        let nv = (1.0 - z) * prev_v + z * c64_tanh(c_acc);
+        if (tc < 4u) {
+            n_lo[tc] = nv;
+        } else {
+            n_hi[tc - 4u] = nv;
+        }
+    }
+    next_feat[g_idx] = vec4<u32>(
+        c64_pack2(n_lo.x, n_lo.y),
+        c64_pack2(n_lo.z, n_lo.w),
+        c64_pack2(n_hi.x, n_hi.y),
+        c64_pack2(n_hi.z, n_hi.w),
+    );
+
+    // 6-channel head kept in scalar/vector registers (zero private array spill).
+    var h0 = w_scalar(OFF_HEAD_B_SCALAR + 0u);
+    var h1 = w_scalar(OFF_HEAD_B_SCALAR + 1u);
+    var h2 = w_scalar(OFF_HEAD_B_SCALAR + 2u);
+    var h3 = w_scalar(OFF_HEAD_B_SCALAR + 3u);
+    var h4 = w_scalar(OFF_HEAD_B_SCALAR + 4u);
+    var h5 = w_scalar(OFF_HEAD_B_SCALAR + 5u);
+    for (var ig: u32 = 0u; ig < 8u; ig = ig + 1u) {
+        let pf = feat_a[f_base + ig];
+        let f0 = vec4<f32>(c64_unpack2(pf.x), c64_unpack2(pf.y));
+        let f1 = vec4<f32>(c64_unpack2(pf.z), c64_unpack2(pf.w));
+        let c0 = ig * 2u;
+        let c1 = c0 + 1u;
+        h0 = h0 + dot(f0, weights[OFF_HEAD_W_V4 + 0u * 16u + c0]) + dot(f1, weights[OFF_HEAD_W_V4 + 0u * 16u + c1]);
+        h1 = h1 + dot(f0, weights[OFF_HEAD_W_V4 + 1u * 16u + c0]) + dot(f1, weights[OFF_HEAD_W_V4 + 1u * 16u + c1]);
+        h2 = h2 + dot(f0, weights[OFF_HEAD_W_V4 + 2u * 16u + c0]) + dot(f1, weights[OFF_HEAD_W_V4 + 2u * 16u + c1]);
+        h3 = h3 + dot(f0, weights[OFF_HEAD_W_V4 + 3u * 16u + c0]) + dot(f1, weights[OFF_HEAD_W_V4 + 3u * 16u + c1]);
+        h4 = h4 + dot(f0, weights[OFF_HEAD_W_V4 + 4u * 16u + c0]) + dot(f1, weights[OFF_HEAD_W_V4 + 4u * 16u + c1]);
+        h5 = h5 + dot(f0, weights[OFF_HEAD_W_V4 + 5u * 16u + c0]) + dot(f1, weights[OFF_HEAD_W_V4 + 5u * 16u + c1]);
     }
 
     let raw_lam = u.params.x;
     let lam_c = select(1.0, clamp(raw_lam, 0.0, 1.0), c64_is_finite(raw_lam));
-    let m = masks[idx];
+    let m = c64_unpack2(masks[g_idx]);
     let tm = select(0.0, clamp(m.x, 0.0, 1.0), c64_is_finite(m.x));
     let lm = select(0.0, clamp(m.y, 0.0, 1.0), c64_is_finite(m.y));
     let eff_lam = lam_c * (1.0 - tm) * (1.0 - 0.85 * lm);
 
-    let r = raw_hdr[idx];
-    let rc0 = select(0.0, max(r.x, 0.0), c64_is_finite(r.x));
-    let rc1 = select(0.0, max(r.y, 0.0), c64_is_finite(r.y));
-    let rc2 = select(0.0, max(r.z, 0.0), c64_is_finite(r.z));
+    let r_pk = raw_hdr[g_idx];
+    let r_rg = c64_unpack2(r_pk.x);
+    let r_ba = c64_unpack2(r_pk.y);
+    let rc0 = select(0.0, max(r_rg.x, 0.0), c64_is_finite(r_rg.x));
+    let rc1 = select(0.0, max(r_rg.y, 0.0), c64_is_finite(r_rg.y));
+    let rc2 = select(0.0, max(r_ba.x, 0.0), c64_is_finite(r_ba.x));
 
-    let lr0 = clamp(out6[3], -LOG_RATIO_CLAMP, LOG_RATIO_CLAMP);
-    let lr1 = clamp(out6[4], -LOG_RATIO_CLAMP, LOG_RATIO_CLAMP);
-    let lr2 = clamp(out6[5], -LOG_RATIO_CLAMP, LOG_RATIO_CLAMP);
+    let lr0 = clamp(h3, -LOG_RATIO_CLAMP, LOG_RATIO_CLAMP);
+    let lr1 = clamp(h4, -LOG_RATIO_CLAMP, LOG_RATIO_CLAMP);
+    let lr2 = clamp(h5, -LOG_RATIO_CLAMP, LOG_RATIO_CLAMP);
 
-    let o0 = clamp(0.8 * (exp(clamp(log(1.0 + rc0) + eff_lam * out6[0], 0.0, 11.0)) - 1.0) + 0.2 * (rc0 * exp(eff_lam * lr0)), 0.0, F16_MAX);
-    let o1 = clamp(0.8 * (exp(clamp(log(1.0 + rc1) + eff_lam * out6[1], 0.0, 11.0)) - 1.0) + 0.2 * (rc1 * exp(eff_lam * lr1)), 0.0, F16_MAX);
-    let o2 = clamp(0.8 * (exp(clamp(log(1.0 + rc2) + eff_lam * out6[2], 0.0, 11.0)) - 1.0) + 0.2 * (rc2 * exp(eff_lam * lr2)), 0.0, F16_MAX);
+    let o0 = clamp(0.8 * (exp(clamp(log(1.0 + rc0) + eff_lam * h0, 0.0, 11.0)) - 1.0) + 0.2 * (rc0 * exp(eff_lam * lr0)), 0.0, F16_MAX);
+    let o1 = clamp(0.8 * (exp(clamp(log(1.0 + rc1) + eff_lam * h1, 0.0, 11.0)) - 1.0) + 0.2 * (rc1 * exp(eff_lam * lr1)), 0.0, F16_MAX);
+    let o2 = clamp(0.8 * (exp(clamp(log(1.0 + rc2) + eff_lam * h2, 0.0, 11.0)) - 1.0) + 0.2 * (rc2 * exp(eff_lam * lr2)), 0.0, F16_MAX);
 
-    out_hdr[idx] = vec4<f32>(o0, o1, o2, r.w);
-    out_delta[idx] = vec4<f32>(out6[0], out6[1], out6[2], 0.0);
+    out_hdr[g_idx] = vec4<f32>(o0, o1, o2, r_ba.y);
+    out_delta[g_idx] = vec4<f32>(h0, h1, h2, 0.0);
 }
 "#;
 
+/// Unpack a slice of IEEE-754 binary16 scalars (e.g., from [`PixSomaFullC64GpuRunner::current_temporal_buffer`])
+/// into `f32`.
+pub fn unpack_f16_to_f32(packed: &[u16], out: &mut [f32]) {
+    let n = packed.len().min(out.len());
+    for i in 0..n {
+        out[i] = f16_to_f32(packed[i]);
+    }
+}
+
 /// Zero-readback GPU runner for the full-width `CT12-B` `PixSoma-Cine v2` (`c = 64, K = 3`) model.
 ///
-/// Designed for quarter-resolution or tile-sized HDR/G-buffer buffers (`256×256` uses `32 MiB`
-/// across its two `C=64` resident feature buffers). Encodes all `10` dispatches into the caller's
-/// `wgpu::CommandEncoder` with zero steady-state allocations and zero CPU readbacks.
+/// Memory architecture:
+/// - **Packed `f16` storage** (pure-`u32` IEEE-754 binary16 helpers, strict `Capabilities::empty()`,
+///   zero `shader-f16` / `SHADER_FLOAT16_IN_FLOAT32` extension): `gbuf` `32 B/px`, `raw_hdr` `8 B/px`,
+///   `masks` `4 B/px`, `temp_a/b` `16 B/px` each.
+/// - **Strip-windowed `C = 64` ping-pong scratch** (`PIXSOMA_C64_STRIP_HEIGHT = 128`, halo `8 px`,
+///   max strip height `144` rows): mathematically exact with zero seam drift while shrinking
+///   `1920×1080` resident VRAM from **`1,392.28 MiB` (`704 B/px`)** to **`281.16 MiB` (`142.18 B/px`,
+///   `4.95×` reduction)**.
+/// - **High-occupancy zero-spill residual blocks** (`cs_dw_pw1`, `cs_dw_pw2_film`): zero private
+///   arrays, zero `dw_buf` register spill, zero shared-memory halo recompute, `3/8` storage buffers.
+/// - **Zero steady-state CPU heap allocations**: persistent bounded chunk scratch buffers
+///   (`<= 704 KiB` CPU RAM at any resolution) power `upload_inputs` / `upload_temporal_state`, and
+///   a static zero chunk powers `reset_temporal`.
+/// - **Zero-readback external seam**: call [`Self::bind_external_inputs`] once on resize and
+///   [`Self::encode_resident`] per frame.
 #[derive(Debug)]
 pub struct PixSomaFullC64GpuRunner {
     width: u32,
     height: u32,
     pixels: usize,
+    strip_count: u32,
     lambda: f32,
     ping: bool,
     frame_index: u64,
     frame_u_buf: wgpu::Buffer,
     block_u_buf: wgpu::Buffer,
+    strip_u_buf: wgpu::Buffer,
+    pack_u_buf: wgpu::Buffer,
     weights_buf: wgpu::Buffer,
     gbuf_buf: wgpu::Buffer,
     raw_hdr_buf: wgpu::Buffer,
@@ -1169,19 +1757,59 @@ pub struct PixSomaFullC64GpuRunner {
     temp_b_buf: wgpu::Buffer,
     out_hdr_buf: wgpu::Buffer,
     out_delta_buf: wgpu::Buffer,
+    dummy_rgba_view: wgpu::TextureView,
+    dummy_mask_view: wgpu::TextureView,
+    pack_bgl: wgpu::BindGroupLayout,
+    pack_bg: Option<wgpu::BindGroup>,
+    pack_pipe: wgpu::ComputePipeline,
     stem_pipe: wgpu::ComputePipeline,
     dw_pw1_pipe: wgpu::ComputePipeline,
     dw_pw2_film_pipe: wgpu::ComputePipeline,
     temp_head_pipe: wgpu::ComputePipeline,
     stem_bg_a: wgpu::BindGroup,
     stem_bg_b: wgpu::BindGroup,
-    dw_pw1_bg: wgpu::BindGroup,
-    dw_pw2_film_bg: wgpu::BindGroup,
+    block_bg_ab: wgpu::BindGroup,
+    block_bg_ba: wgpu::BindGroup,
     temp_head_bg_a: wgpu::BindGroup,
     temp_head_bg_b: wgpu::BindGroup,
+    // Persistent bounded CPU staging scratch (0 steady-state heap allocations).
+    gbuf_scratch: Vec<u16>,
+    hdr_scratch: Vec<u16>,
+    masks_scratch: Vec<u16>,
+    temp_scratch: Vec<u16>,
 }
 
 impl PixSomaFullC64GpuRunner {
+    /// Exact resident GPU VRAM footprint estimate in bytes for `(width, height)`.
+    #[must_use]
+    pub fn estimate_resident_vram_bytes(width: u32, height: u32) -> u64 {
+        let w = width.max(1) as u64;
+        let h = height.max(1) as u64;
+        let pixels = w.saturating_mul(h);
+        let strip_count = h.div_ceil(PIXSOMA_C64_STRIP_HEIGHT as u64);
+        let max_strip_h = h.min(PIXSOMA_C64_MAX_STRIP_H as u64);
+        let strip_pixels = w.saturating_mul(max_strip_h);
+
+        let fixed = std::mem::size_of::<PixSomaC64FrameUniforms>() as u64
+            + UNIFORM_DYNAMIC_STRIDE * 2
+            + strip_count * UNIFORM_DYNAMIC_STRIDE
+            + std::mem::size_of::<PixSomaC64PackExtUniforms>() as u64
+            + (PIXSOMA_C64_PARAM_COUNT * 4) as u64;
+        let gbuf_bytes = pixels * 32; // 16 x f16
+        let hdr_bytes = pixels * 8; // 4 x f16
+        let masks_bytes = pixels * 4; // 2 x f16
+        let feat_bytes = strip_pixels * 128; // 64 x f16 (strip-windowed)
+        let temp_bytes = pixels * 16; // 8 x f16
+        let out_bytes = pixels * 16; // vec4<f32>
+        fixed
+            + gbuf_bytes
+            + hdr_bytes
+            + masks_bytes
+            + feat_bytes * 2
+            + temp_bytes * 2
+            + out_bytes * 2
+    }
+
     /// Allocate resident buffers and compile all 4 pure-WGSL `Capabilities::empty()` pipelines.
     #[must_use]
     pub fn new(
@@ -1196,15 +1824,27 @@ impl PixSomaFullC64GpuRunner {
         let pixels = (w as usize)
             .checked_mul(h as usize)
             .expect("pixsoma c64 dimensions overflow");
-        let feat_bytes = (pixels as u64)
-            .checked_mul((PIXSOMA_C64_HIDDEN_CH * 4) as u64)
+        let strip_count = h.div_ceil(PIXSOMA_C64_STRIP_HEIGHT);
+        let max_strip_h = h.min(PIXSOMA_C64_MAX_STRIP_H);
+        let strip_pixels = (w as usize)
+            .checked_mul(max_strip_h as usize)
+            .expect("pixsoma c64 strip dimensions overflow");
+
+        let feat_bytes = (strip_pixels as u64)
+            .checked_mul((PIXSOMA_C64_HIDDEN_CH * 2) as u64)
             .expect("pixsoma c64 feature buffer overflow");
         let gbuf_bytes = (pixels as u64)
-            .checked_mul((PIXSOMA_C64_GBUFFER_CH * 4) as u64)
+            .checked_mul((PIXSOMA_C64_GBUFFER_CH * 2) as u64)
             .expect("pixsoma c64 gbuf buffer overflow");
         let temp_bytes = (pixels as u64)
-            .checked_mul((PIXSOMA_C64_TEMPORAL_CH * 4) as u64)
+            .checked_mul((PIXSOMA_C64_TEMPORAL_CH * 2) as u64)
             .expect("pixsoma c64 temporal buffer overflow");
+        let hdr_f16_bytes = (pixels as u64)
+            .checked_mul(8)
+            .expect("pixsoma c64 raw_hdr buffer overflow");
+        let masks_f16_bytes = (pixels as u64)
+            .checked_mul(4)
+            .expect("pixsoma c64 masks buffer overflow");
         let vec4_bytes = (pixels as u64)
             .checked_mul(16)
             .expect("pixsoma c64 vec4 buffer overflow");
@@ -1233,20 +1873,76 @@ impl PixSomaFullC64GpuRunner {
             UNIFORM_DYNAMIC_STRIDE * 2,
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
+        let strip_u_buf = mk_buf(
+            "pixsoma_c64_strip_u",
+            (strip_count as u64) * UNIFORM_DYNAMIC_STRIDE,
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        );
+        let pack_u_buf = mk_buf(
+            "pixsoma_c64_pack_u",
+            std::mem::size_of::<PixSomaC64PackExtUniforms>() as u64,
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        );
         let weights_buf = mk_buf(
             "pixsoma_c64_weights",
             weights_bytes,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         );
-        let gbuf_buf = mk_buf("pixsoma_c64_gbuf", gbuf_bytes, storage_io);
-        let raw_hdr_buf = mk_buf("pixsoma_c64_raw_hdr", vec4_bytes, storage_io);
-        let masks_buf = mk_buf("pixsoma_c64_masks", vec4_bytes, storage_io);
-        let feat_a_buf = mk_buf("pixsoma_c64_feat_a", feat_bytes, wgpu::BufferUsages::STORAGE);
-        let feat_b_buf = mk_buf("pixsoma_c64_feat_b", feat_bytes, wgpu::BufferUsages::STORAGE);
-        let temp_a_buf = mk_buf("pixsoma_c64_temp_a", temp_bytes, storage_io);
-        let temp_b_buf = mk_buf("pixsoma_c64_temp_b", temp_bytes, storage_io);
+        let gbuf_buf = mk_buf("pixsoma_c64_gbuf_f16", gbuf_bytes, storage_io);
+        let raw_hdr_buf = mk_buf("pixsoma_c64_raw_hdr_f16", hdr_f16_bytes, storage_io);
+        let masks_buf = mk_buf("pixsoma_c64_masks_f16", masks_f16_bytes, storage_io);
+        let feat_a_buf = mk_buf("pixsoma_c64_feat_a_f16", feat_bytes, wgpu::BufferUsages::STORAGE);
+        let feat_b_buf = mk_buf("pixsoma_c64_feat_b_f16", feat_bytes, wgpu::BufferUsages::STORAGE);
+        let temp_a_buf = mk_buf("pixsoma_c64_temp_a_f16", temp_bytes, storage_io);
+        let temp_b_buf = mk_buf("pixsoma_c64_temp_b_f16", temp_bytes, storage_io);
         let out_hdr_buf = mk_buf("pixsoma_c64_out_hdr", vec4_bytes, storage_rw);
         let out_delta_buf = mk_buf("pixsoma_c64_out_delta", vec4_bytes, storage_rw);
+
+        let dummy_rgba_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pixsoma_c64_dummy_rgba"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let dummy_mask_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pixsoma_c64_dummy_mask"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let zero_rgba = [0_u8; 8];
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &dummy_rgba_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &zero_rgba,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(8), rows_per_image: Some(1) },
+            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        );
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &dummy_mask_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[0_u8],
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(1), rows_per_image: Some(1) },
+            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        );
+        let dummy_rgba_view = dummy_rgba_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let dummy_mask_view = dummy_mask_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
         let frame_u = PixSomaC64FrameUniforms {
             dims: [w, h, 0, 0],
@@ -1258,14 +1954,14 @@ impl PixSomaFullC64GpuRunner {
             dw1_pw1: [
                 OFF_PRE_DW1_WEIGHT as u32,
                 OFF_PRE_DW1_BIAS as u32,
-                OFF_PRE_PW1_WEIGHT as u32,
-                OFF_PRE_PW1_BIAS as u32,
+                (OFF_PRE_PW1_WEIGHT / 4) as u32,
+                (OFF_PRE_PW1_BIAS / 4) as u32,
             ],
             dw2_pw2: [
                 OFF_PRE_DW2_WEIGHT as u32,
                 OFF_PRE_DW2_BIAS as u32,
-                OFF_PRE_PW2_WEIGHT as u32,
-                OFF_PRE_PW2_BIAS as u32,
+                (OFF_PRE_PW2_WEIGHT / 4) as u32,
+                (OFF_PRE_PW2_BIAS / 4) as u32,
             ],
             film: [OFF_PRE_FILM_WEIGHT as u32, OFF_PRE_FILM_BIAS as u32, 0, 0],
         };
@@ -1273,41 +1969,44 @@ impl PixSomaFullC64GpuRunner {
             dw1_pw1: [
                 OFF_ORGAN_DW1_WEIGHT as u32,
                 OFF_ORGAN_DW1_BIAS as u32,
-                OFF_ORGAN_PW1_WEIGHT as u32,
-                OFF_ORGAN_PW1_BIAS as u32,
+                (OFF_ORGAN_PW1_WEIGHT / 4) as u32,
+                (OFF_ORGAN_PW1_BIAS / 4) as u32,
             ],
             dw2_pw2: [
                 OFF_ORGAN_DW2_WEIGHT as u32,
                 OFF_ORGAN_DW2_BIAS as u32,
-                OFF_ORGAN_PW2_WEIGHT as u32,
-                OFF_ORGAN_PW2_BIAS as u32,
+                (OFF_ORGAN_PW2_WEIGHT / 4) as u32,
+                (OFF_ORGAN_PW2_BIAS / 4) as u32,
             ],
-            film: [
-                OFF_ORGAN_FILM_WEIGHT as u32,
-                OFF_ORGAN_FILM_BIAS as u32,
-                0,
-                0,
-            ],
+            film: [OFF_ORGAN_FILM_WEIGHT as u32, OFF_ORGAN_FILM_BIAS as u32, 0, 0],
         };
         queue.write_buffer(&block_u_buf, 0, bytemuck::bytes_of(&pre_u));
-        queue.write_buffer(
-            &block_u_buf,
-            UNIFORM_DYNAMIC_STRIDE,
-            bytemuck::bytes_of(&organ_u),
-        );
+        queue.write_buffer(&block_u_buf, UNIFORM_DYNAMIC_STRIDE, bytemuck::bytes_of(&organ_u));
+
+        for s in 0..strip_count {
+            let out_y0 = s * PIXSOMA_C64_STRIP_HEIGHT;
+            let out_y1 = (out_y0 + PIXSOMA_C64_STRIP_HEIGHT).min(h);
+            let src_y0 = out_y0.saturating_sub(PIXSOMA_C64_RECEPTIVE_RADIUS);
+            let src_y1 = (out_y1 + PIXSOMA_C64_RECEPTIVE_RADIUS).min(h);
+            let su = PixSomaC64StripUniforms {
+                rows: [src_y0, src_y1 - src_y0, out_y0, out_y1 - out_y0],
+                offsets: [out_y0 - src_y0, 0, 0, 0],
+            };
+            queue.write_buffer(
+                &strip_u_buf,
+                (s as u64) * UNIFORM_DYNAMIC_STRIDE,
+                bytemuck::bytes_of(&su),
+            );
+        }
         queue.write_buffer(&weights_buf, 0, bytemuck::cast_slice(weights.params_f32()));
 
-        let u_entry = |binding: u32, dynamic: bool| wgpu::BindGroupLayoutEntry {
+        let u_entry = |binding: u32, dynamic: bool, min_bytes: Option<u64>| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
                 has_dynamic_offset: dynamic,
-                min_binding_size: if dynamic {
-                    NonZeroU64::new(std::mem::size_of::<PixSomaC64BlockUniforms>() as u64)
-                } else {
-                    None
-                },
+                min_binding_size: min_bytes.and_then(NonZeroU64::new),
             },
             count: None,
         };
@@ -1318,6 +2017,16 @@ impl PixSomaFullC64GpuRunner {
                 ty: wgpu::BufferBindingType::Storage { read_only },
                 has_dynamic_offset: false,
                 min_binding_size: None,
+            },
+            count: None,
+        };
+        let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
             },
             count: None,
         };
@@ -1341,51 +2050,78 @@ impl PixSomaFullC64GpuRunner {
             })
         };
 
+        let strip_u_sz = std::mem::size_of::<PixSomaC64StripUniforms>() as u64;
+        let block_u_sz = std::mem::size_of::<PixSomaC64BlockUniforms>() as u64;
+
+        let pack_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("pixsoma_c64_pack_bgl"),
+            entries: &[
+                u_entry(0, false, None),
+                tex_entry(1),
+                tex_entry(2),
+                tex_entry(3),
+                tex_entry(4),
+                tex_entry(5),
+                tex_entry(6),
+                s_entry(7, false),
+                s_entry(8, false),
+                s_entry(9, false),
+            ],
+        });
         let stem_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pixsoma_c64_stem_bgl"),
             entries: &[
-                u_entry(0, false),
-                s_entry(1, true),
+                u_entry(0, false, None),
+                u_entry(1, true, Some(strip_u_sz)),
                 s_entry(2, true),
                 s_entry(3, true),
-                s_entry(4, false),
+                s_entry(4, true),
+                s_entry(5, false),
             ],
         });
         let block_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pixsoma_c64_block_bgl"),
             entries: &[
-                u_entry(0, false),
-                u_entry(1, true),
-                s_entry(2, true),
+                u_entry(0, false, None),
+                u_entry(1, true, Some(block_u_sz)),
+                u_entry(2, true, Some(strip_u_sz)),
                 s_entry(3, true),
-                s_entry(4, false),
+                s_entry(4, true),
+                s_entry(5, false),
             ],
         });
         let temp_head_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pixsoma_c64_temp_head_bgl"),
             entries: &[
-                u_entry(0, false),
-                s_entry(1, true),
+                u_entry(0, false, None),
+                u_entry(1, true, Some(strip_u_sz)),
                 s_entry(2, true),
                 s_entry(3, true),
                 s_entry(4, true),
                 s_entry(5, true),
-                s_entry(6, false),
+                s_entry(6, true),
                 s_entry(7, false),
                 s_entry(8, false),
+                s_entry(9, false),
             ],
         });
 
+        let pack_pipe = mk_pipe(
+            "pixsoma_c64_pack_ext",
+            WGSL_PIXSOMA_FULL_C64_PACK_EXTERNAL,
+            "cs_pack_external",
+            &pack_bgl,
+        );
         let stem_pipe = mk_pipe("pixsoma_c64_stem", WGSL_PIXSOMA_FULL_C64_STEM, "cs_stem", &stem_bgl);
         let dw_pw1_pipe = mk_pipe(
             "pixsoma_c64_dw_pw1",
-            WGSL_PIXSOMA_FULL_C64_DW_PW1,
+            WGSL_PIXSOMA_FULL_C64_BLOCK,
             "cs_dw_pw1",
             &block_bgl,
         );
         let dw_pw2_film_pipe = mk_pipe(
             "pixsoma_c64_dw_pw2_film",
-            WGSL_PIXSOMA_FULL_C64_DW_PW2_FILM,
+            WGSL_PIXSOMA_FULL_C64_BLOCK,
             "cs_dw_pw2_film",
             &block_bgl,
         );
@@ -1396,78 +2132,84 @@ impl PixSomaFullC64GpuRunner {
             &temp_head_bgl,
         );
 
+        let block_u_binding = wgpu::BufferBinding {
+            buffer: &block_u_buf,
+            offset: 0,
+            size: NonZeroU64::new(block_u_sz),
+        };
+        let strip_u_binding = wgpu::BufferBinding {
+            buffer: &strip_u_buf,
+            offset: 0,
+            size: NonZeroU64::new(strip_u_sz),
+        };
+
         let mk_stem_bg = |label: &str, prev_buf: &wgpu::Buffer| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
                 layout: &stem_bgl,
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: frame_u_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: weights_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: gbuf_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: prev_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 4, resource: feat_a_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Buffer(strip_u_binding.clone()) },
+                    wgpu::BindGroupEntry { binding: 2, resource: weights_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: gbuf_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: prev_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: feat_a_buf.as_entire_binding() },
                 ],
             })
         };
-        let block_u_binding = wgpu::BufferBinding {
-            buffer: &block_u_buf,
-            offset: 0,
-            size: NonZeroU64::new(std::mem::size_of::<PixSomaC64BlockUniforms>() as u64),
+        let mk_block_bg = |label: &str, fin: &wgpu::Buffer, fout: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &block_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: frame_u_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Buffer(block_u_binding.clone()) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Buffer(strip_u_binding.clone()) },
+                    wgpu::BindGroupEntry { binding: 3, resource: weights_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: fin.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: fout.as_entire_binding() },
+                ],
+            })
         };
-        let dw_pw1_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("pixsoma_c64_dw_pw1_bg"),
-            layout: &block_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: frame_u_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Buffer(block_u_binding.clone()) },
-                wgpu::BindGroupEntry { binding: 2, resource: weights_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: feat_a_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: feat_b_buf.as_entire_binding() },
-            ],
-        });
-        let dw_pw2_film_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("pixsoma_c64_dw_pw2_film_bg"),
-            layout: &block_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: frame_u_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Buffer(block_u_binding) },
-                wgpu::BindGroupEntry { binding: 2, resource: weights_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: feat_b_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: feat_a_buf.as_entire_binding() },
-            ],
-        });
         let mk_temp_head_bg = |label: &str, prev_buf: &wgpu::Buffer, next_buf: &wgpu::Buffer| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
                 layout: &temp_head_bgl,
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: frame_u_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: weights_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: feat_a_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: prev_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 4, resource: raw_hdr_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 5, resource: masks_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 6, resource: next_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 7, resource: out_hdr_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 8, resource: out_delta_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Buffer(strip_u_binding.clone()) },
+                    wgpu::BindGroupEntry { binding: 2, resource: weights_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: feat_a_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: prev_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: raw_hdr_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 6, resource: masks_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 7, resource: next_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 8, resource: out_hdr_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 9, resource: out_delta_buf.as_entire_binding() },
                 ],
             })
         };
 
         let stem_bg_a = mk_stem_bg("pixsoma_c64_stem_bg_a", &temp_a_buf);
         let stem_bg_b = mk_stem_bg("pixsoma_c64_stem_bg_b", &temp_b_buf);
+        let block_bg_ab = mk_block_bg("pixsoma_c64_block_bg_ab", &feat_a_buf, &feat_b_buf);
+        let block_bg_ba = mk_block_bg("pixsoma_c64_block_bg_ba", &feat_b_buf, &feat_a_buf);
         let temp_head_bg_a = mk_temp_head_bg("pixsoma_c64_th_bg_a", &temp_a_buf, &temp_b_buf);
         let temp_head_bg_b = mk_temp_head_bg("pixsoma_c64_th_bg_b", &temp_b_buf, &temp_a_buf);
 
+        let chunk_px = pixels.min(UPLOAD_CHUNK_PIXELS);
         let mut runner = Self {
             width: w,
             height: h,
             pixels,
+            strip_count,
             lambda: 1.0,
             ping: false,
             frame_index: 0,
             frame_u_buf,
             block_u_buf,
+            strip_u_buf,
+            pack_u_buf,
             weights_buf,
             gbuf_buf,
             raw_hdr_buf,
@@ -1478,16 +2220,25 @@ impl PixSomaFullC64GpuRunner {
             temp_b_buf,
             out_hdr_buf,
             out_delta_buf,
+            dummy_rgba_view,
+            dummy_mask_view,
+            pack_bgl,
+            pack_bg: None,
+            pack_pipe,
             stem_pipe,
             dw_pw1_pipe,
             dw_pw2_film_pipe,
             temp_head_pipe,
             stem_bg_a,
             stem_bg_b,
-            dw_pw1_bg,
-            dw_pw2_film_bg,
+            block_bg_ab,
+            block_bg_ba,
             temp_head_bg_a,
             temp_head_bg_b,
+            gbuf_scratch: vec![0_u16; chunk_px * PIXSOMA_C64_GBUFFER_CH],
+            hdr_scratch: vec![0_u16; chunk_px * 4],
+            masks_scratch: vec![0_u16; chunk_px * 2],
+            temp_scratch: vec![0_u16; chunk_px * PIXSOMA_C64_TEMPORAL_CH],
         };
         runner.reset_temporal(queue);
         runner
@@ -1503,6 +2254,77 @@ impl PixSomaFullC64GpuRunner {
     #[must_use]
     pub const fn frame_index(&self) -> u64 {
         self.frame_index
+    }
+
+    /// Returns `true` when external GPU-resident texture views are currently bound.
+    #[inline]
+    #[must_use]
+    pub fn has_external_inputs(&self) -> bool {
+        self.pack_bg.is_some()
+    }
+
+    /// Detach any previously bound external texture views.
+    pub fn clear_external_inputs(&mut self) {
+        self.pack_bg = None;
+    }
+
+    /// Bind external GPU-resident HDR, depth, motion, optional G-buffer, and optional UI mask
+    /// views once on creation/resize so [`Self::encode_resident`] runs with zero CPU copies and
+    /// zero steady-state allocations.
+    pub fn bind_external_inputs(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        inputs: PixSomaFullC64ExternalInputs<'_>,
+    ) {
+        let mut flags = 0_u32;
+        if inputs.normal_view.is_some() {
+            flags |= 1;
+        }
+        if inputs.albedo_rough_view.is_some() {
+            flags |= 2;
+        }
+        if inputs.depth_is_ndc_01 {
+            flags |= 4;
+        }
+        if inputs.locked_ui_mask_view.is_some() {
+            flags |= 8;
+        }
+        let near_m = if inputs.depth_near_far[0].is_finite() && inputs.depth_near_far[0] > 0.0 {
+            inputs.depth_near_far[0]
+        } else {
+            0.1
+        };
+        let far_m = if inputs.depth_near_far[1].is_finite() && inputs.depth_near_far[1] > near_m {
+            inputs.depth_near_far[1]
+        } else {
+            1000.0
+        };
+        let u = PixSomaC64PackExtUniforms {
+            dims_flags: [self.width, self.height, flags, 0],
+            depth_near_far: [near_m, far_m, 0.0, 0.0],
+        };
+        queue.write_buffer(&self.pack_u_buf, 0, bytemuck::bytes_of(&u));
+
+        let normal_v = inputs.normal_view.unwrap_or(&self.dummy_rgba_view);
+        let albedo_v = inputs.albedo_rough_view.unwrap_or(&self.dummy_rgba_view);
+        let mask_v = inputs.locked_ui_mask_view.unwrap_or(&self.dummy_mask_view);
+        self.pack_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pixsoma_c64_pack_ext_bg"),
+            layout: &self.pack_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.pack_u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(inputs.hdr_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(inputs.depth_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(inputs.motion_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(normal_v) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(albedo_v) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(mask_v) },
+                wgpu::BindGroupEntry { binding: 7, resource: self.gbuf_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: self.raw_hdr_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 9, resource: self.masks_buf.as_entire_binding() },
+            ],
+        }));
     }
 
     /// Hot-swap validated `CT12-B` weights with zero allocations and zero bind-group rebuilds.
@@ -1525,18 +2347,58 @@ impl PixSomaFullC64GpuRunner {
         queue.write_buffer(&self.frame_u_buf, 0, bytemuck::bytes_of(&u));
     }
 
-    /// Reset streaming temporal ping-pong buffers to zero (camera cut).
+    /// Reset streaming temporal ping-pong buffers to zero (camera cut) with **zero heap allocations**.
     pub fn reset_temporal(&mut self, queue: &wgpu::Queue) {
-        let zeros = vec![0_u8; self.pixels * PIXSOMA_C64_TEMPORAL_CH * 4];
-        queue.write_buffer(&self.temp_a_buf, 0, &zeros);
-        queue.write_buffer(&self.temp_b_buf, 0, &zeros);
+        let total = self.temp_a_buf.size() as usize;
+        let mut off = 0usize;
+        while off < total {
+            let len = (total - off).min(ZERO_CLEAR_CHUNK.len());
+            queue.write_buffer(&self.temp_a_buf, off as u64, &ZERO_CLEAR_CHUNK[..len]);
+            queue.write_buffer(&self.temp_b_buf, off as u64, &ZERO_CLEAR_CHUNK[..len]);
+            off += len;
+        }
         self.ping = false;
         self.frame_index = 0;
     }
 
-    /// Upload G-buffer features, linear HDR, and optional `[text_mask, landmark_mask, 0, 0]`.
+    /// Upload an initial 8-channel temporal state into the currently active ping-pong buffer
+    /// using persistent bounded CPU scratch (**zero steady-state heap allocations**).
+    pub fn upload_temporal_state(&mut self, queue: &wgpu::Queue, prev_feat: &[f32]) {
+        let need = self.pixels * PIXSOMA_C64_TEMPORAL_CH;
+        assert!(prev_feat.len() >= need);
+        let dst_buf = if self.ping {
+            &self.temp_b_buf
+        } else {
+            &self.temp_a_buf
+        };
+        let chunk_px = self.temp_scratch.len() / PIXSOMA_C64_TEMPORAL_CH;
+        let mut p0 = 0usize;
+        while p0 < self.pixels {
+            let n = (self.pixels - p0).min(chunk_px);
+            let s0 = p0 * PIXSOMA_C64_TEMPORAL_CH;
+            let len = n * PIXSOMA_C64_TEMPORAL_CH;
+            for i in 0..len {
+                let v = prev_feat[s0 + i];
+                let clean = if v.is_finite() {
+                    v.clamp(-PIXSOMA_C64_F16_MAX_FINITE, PIXSOMA_C64_F16_MAX_FINITE)
+                } else {
+                    0.0
+                };
+                self.temp_scratch[i] = f32_to_f16(clean);
+            }
+            queue.write_buffer(
+                dst_buf,
+                (s0 * 2) as u64,
+                bytemuck::cast_slice(&self.temp_scratch[..len]),
+            );
+            p0 += n;
+        }
+    }
+
+    /// Upload G-buffer features, linear HDR, and optional `[text_mask, landmark_mask]` packed as
+    /// IEEE-754 binary16 via persistent bounded CPU scratch (**zero steady-state heap allocations**).
     pub fn upload_inputs(
-        &self,
+        &mut self,
         queue: &wgpu::Queue,
         gbuf_feat: &[f32],
         raw_hdr: &[[f32; 3]],
@@ -1545,23 +2407,61 @@ impl PixSomaFullC64GpuRunner {
     ) {
         assert!(gbuf_feat.len() >= self.pixels * PIXSOMA_C64_GBUFFER_CH);
         assert!(raw_hdr.len() >= self.pixels);
-        queue.write_buffer(
-            &self.gbuf_buf,
-            0,
-            bytemuck::cast_slice(&gbuf_feat[..self.pixels * PIXSOMA_C64_GBUFFER_CH]),
-        );
-        let mut hdr4 = Vec::with_capacity(self.pixels);
-        for &rgb in &raw_hdr[..self.pixels] {
-            hdr4.push([rgb[0], rgb[1], rgb[2], 1.0]);
+        if let Some(m) = text_mask {
+            assert!(m.len() >= self.pixels);
         }
-        queue.write_buffer(&self.raw_hdr_buf, 0, bytemuck::cast_slice(&hdr4));
-        let mut masks4 = Vec::with_capacity(self.pixels);
-        for i in 0..self.pixels {
-            let tm = text_mask.map_or(0.0, |m| m[i]);
-            let lm = landmark_mask.map_or(0.0, |m| m[i]);
-            masks4.push([tm, lm, 0.0, 0.0]);
+        if let Some(m) = landmark_mask {
+            assert!(m.len() >= self.pixels);
         }
-        queue.write_buffer(&self.masks_buf, 0, bytemuck::cast_slice(&masks4));
+
+        let chunk_px = self.hdr_scratch.len() / 4;
+        let pack_f16 = |v: f32| -> u16 {
+            let c = if v.is_finite() {
+                v.clamp(-PIXSOMA_C64_F16_MAX_FINITE, PIXSOMA_C64_F16_MAX_FINITE)
+            } else {
+                0.0
+            };
+            f32_to_f16(c)
+        };
+
+        let mut p0 = 0usize;
+        while p0 < self.pixels {
+            let n = (self.pixels - p0).min(chunk_px);
+            let g_off = p0 * PIXSOMA_C64_GBUFFER_CH;
+            let g_len = n * PIXSOMA_C64_GBUFFER_CH;
+            for i in 0..g_len {
+                self.gbuf_scratch[i] = pack_f16(gbuf_feat[g_off + i]);
+            }
+            queue.write_buffer(
+                &self.gbuf_buf,
+                (g_off * 2) as u64,
+                bytemuck::cast_slice(&self.gbuf_scratch[..g_len]),
+            );
+
+            for i in 0..n {
+                let rgb = raw_hdr[p0 + i];
+                let hbase = i * 4;
+                self.hdr_scratch[hbase] = pack_f16(rgb[0]);
+                self.hdr_scratch[hbase + 1] = pack_f16(rgb[1]);
+                self.hdr_scratch[hbase + 2] = pack_f16(rgb[2]);
+                self.hdr_scratch[hbase + 3] = f32_to_f16(1.0);
+                let tm = text_mask.map_or(0.0, |m| m[p0 + i]);
+                let lm = landmark_mask.map_or(0.0, |m| m[p0 + i]);
+                self.masks_scratch[i * 2] = pack_f16(tm);
+                self.masks_scratch[i * 2 + 1] = pack_f16(lm);
+            }
+            queue.write_buffer(
+                &self.raw_hdr_buf,
+                (p0 * 8) as u64,
+                bytemuck::cast_slice(&self.hdr_scratch[..n * 4]),
+            );
+            queue.write_buffer(
+                &self.masks_buf,
+                (p0 * 4) as u64,
+                bytemuck::cast_slice(&self.masks_scratch[..n * 2]),
+            );
+            p0 += n;
+        }
     }
 
     /// Resident output HDR buffer (`vec4<f32>` per pixel, `.rgb` linear HDR, `.a` preserved).
@@ -1578,7 +2478,8 @@ impl PixSomaFullC64GpuRunner {
         &self.out_delta_buf
     }
 
-    /// Resident active temporal feature buffer (written by the most recent [`Self::encode_pass`]).
+    /// Resident active temporal feature buffer (written by the most recent [`Self::encode_pass`],
+    /// packed as `8 × f16` (`vec4<u32>`, `16 B/px`) — decode on CPU via [`unpack_f16_to_f32`]).
     #[inline]
     #[must_use]
     pub fn current_temporal_buffer(&self) -> &wgpu::Buffer {
@@ -1594,6 +2495,8 @@ impl PixSomaFullC64GpuRunner {
     pub fn resident_vram_bytes(&self) -> u64 {
         self.frame_u_buf.size()
             + self.block_u_buf.size()
+            + self.strip_u_buf.size()
+            + self.pack_u_buf.size()
             + self.weights_buf.size()
             + self.gbuf_buf.size()
             + self.raw_hdr_buf.size()
@@ -1606,44 +2509,75 @@ impl PixSomaFullC64GpuRunner {
             + self.out_delta_buf.size()
     }
 
-    /// Encode all `10` compute dispatches (`stem`, `pre_block`, `3× organ.0`, `temporal_and_head`)
-    /// into one `wgpu::ComputePass` with zero allocations and zero CPU readbacks.
+    /// Exact resident GPU VRAM bytes per pixel for this runner instance.
+    #[inline]
+    #[must_use]
+    pub fn bytes_per_pixel(&self) -> f64 {
+        self.resident_vram_bytes() as f64 / self.pixels as f64
+    }
+
+    /// Encode optional external-surface GPU packing (if [`Self::bind_external_inputs`] was called)
+    /// followed by all strip-windowed `CT12-B` compute dispatches into `encoder` with zero staging
+    /// copies, zero CPU readbacks, and zero steady-state allocations.
+    pub fn encode_resident(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(pack_bg) = self.pack_bg.as_ref() {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("pixsoma_c64_pack_ext_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pack_pipe);
+            pass.set_bind_group(0, pack_bg, &[]);
+            pass.dispatch_workgroups(self.width.div_ceil(8), self.height.div_ceil(8), 1);
+        }
+        self.encode_pass(encoder);
+    }
+
+    /// Encode strip-windowed `stem`, `pre_block`, `3× organ.0` (fused shared-memory residual
+    /// blocks), and `temporal_and_head` dispatches into one `wgpu::ComputePass` with zero
+    /// allocations and zero CPU readbacks.
     pub fn encode_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let wg_x = self.width.div_ceil(8);
-        let wg_y = self.height.div_ceil(8);
         let (stem_bg, th_bg) = if self.ping {
             (&self.stem_bg_b, &self.temp_head_bg_b)
         } else {
             (&self.stem_bg_a, &self.temp_head_bg_a)
         };
+        let pre_off = 0_u32;
+        let org_off = UNIFORM_DYNAMIC_STRIDE as u32;
 
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("pixsoma_c64_pass"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.stem_pipe);
-        pass.set_bind_group(0, stem_bg, &[]);
-        pass.dispatch_workgroups(wg_x, wg_y, 1);
+        for s in 0..self.strip_count {
+            let out_y0 = s * PIXSOMA_C64_STRIP_HEIGHT;
+            let out_y1 = (out_y0 + PIXSOMA_C64_STRIP_HEIGHT).min(self.height);
+            let src_y0 = out_y0.saturating_sub(PIXSOMA_C64_RECEPTIVE_RADIUS);
+            let src_y1 = (out_y1 + PIXSOMA_C64_RECEPTIVE_RADIUS).min(self.height);
+            let strip_h = src_y1 - src_y0;
+            let out_h = out_y1 - out_y0;
+            let wg_y_strip = strip_h.div_ceil(8);
+            let wg_y_out = out_h.div_ceil(8);
+            let strip_off = (s as u64 * UNIFORM_DYNAMIC_STRIDE) as u32;
 
-        let block_offsets = [
-            0_u32,
-            UNIFORM_DYNAMIC_STRIDE as u32,
-            UNIFORM_DYNAMIC_STRIDE as u32,
-            UNIFORM_DYNAMIC_STRIDE as u32,
-        ];
-        for dyn_off in block_offsets {
-            pass.set_pipeline(&self.dw_pw1_pipe);
-            pass.set_bind_group(0, &self.dw_pw1_bg, &[dyn_off]);
-            pass.dispatch_workgroups(wg_x, wg_y, 1);
+            pass.set_pipeline(&self.stem_pipe);
+            pass.set_bind_group(0, stem_bg, &[strip_off]);
+            pass.dispatch_workgroups(wg_x, wg_y_strip, 1);
 
-            pass.set_pipeline(&self.dw_pw2_film_pipe);
-            pass.set_bind_group(0, &self.dw_pw2_film_bg, &[dyn_off]);
-            pass.dispatch_workgroups(wg_x, wg_y, 1);
+            for blk_off in [pre_off, org_off, org_off, org_off] {
+                pass.set_pipeline(&self.dw_pw1_pipe);
+                pass.set_bind_group(0, &self.block_bg_ab, &[blk_off, strip_off]);
+                pass.dispatch_workgroups(wg_x, wg_y_strip, 1);
+
+                pass.set_pipeline(&self.dw_pw2_film_pipe);
+                pass.set_bind_group(0, &self.block_bg_ba, &[blk_off, strip_off]);
+                pass.dispatch_workgroups(wg_x, wg_y_strip, 1);
+            }
+
+            pass.set_pipeline(&self.temp_head_pipe);
+            pass.set_bind_group(0, th_bg, &[strip_off]);
+            pass.dispatch_workgroups(wg_x, wg_y_out, 1);
         }
-
-        pass.set_pipeline(&self.temp_head_pipe);
-        pass.set_bind_group(0, th_bg, &[]);
-        pass.dispatch_workgroups(wg_x, wg_y, 1);
         drop(pass);
 
         self.ping = !self.ping;
@@ -1739,9 +2673,9 @@ mod tests {
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
         for (label, src) in [
+            ("cs_pack_external", WGSL_PIXSOMA_FULL_C64_PACK_EXTERNAL),
             ("cs_stem", WGSL_PIXSOMA_FULL_C64_STEM),
-            ("cs_dw_pw1", WGSL_PIXSOMA_FULL_C64_DW_PW1),
-            ("cs_dw_pw2_film", WGSL_PIXSOMA_FULL_C64_DW_PW2_FILM),
+            ("cs_block", WGSL_PIXSOMA_FULL_C64_BLOCK),
             ("cs_temporal_and_head", WGSL_PIXSOMA_FULL_C64_TEMPORAL_HEAD),
         ] {
             let module = wgpu::naga::front::wgsl::parse_str(src).unwrap_or_else(|err| {
@@ -1921,7 +2855,7 @@ mod tests {
         }
 
         let mut runner = PixSomaFullC64GpuRunner::new(device, queue, w as u32, h as u32, &weights);
-        queue.write_buffer(&runner.temp_a_buf, 0, bytemuck::cast_slice(&prev));
+        runner.upload_temporal_state(queue, &prev);
         runner.upload_inputs(queue, &gbuf, &hdr, Some(&text_mask), Some(&landmark_mask));
 
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1952,7 +2886,7 @@ mod tests {
         enc.copy_buffer_to_buffer(runner.current_temporal_buffer(), 0, &rb_temp, 0, rb_temp.size());
         queue.submit(Some(enc.finish()));
 
-        let read_vec = |buf: &wgpu::Buffer| -> Vec<f32> {
+        let read_bytes = |buf: &wgpu::Buffer| -> Vec<u8> {
             let slice = buf.slice(..);
             let (tx, rx) = std::sync::mpsc::channel();
             slice.map_async(wgpu::MapMode::Read, move |r| {
@@ -1970,15 +2904,20 @@ mod tests {
                     panic!("map staging readback buffer failed: {err}");
                 }
             };
-            let vals: Vec<f32> = bytemuck::cast_slice(&view).to_vec();
+            let bytes = view.to_vec();
             drop(view);
             buf.unmap();
-            vals
+            bytes
         };
 
-        let gpu_hdr = read_vec(&rb_hdr);
-        let gpu_delta = read_vec(&rb_delta);
-        let gpu_temp = read_vec(&rb_temp);
+        let gpu_hdr_bytes = read_bytes(&rb_hdr);
+        let gpu_delta_bytes = read_bytes(&rb_delta);
+        let gpu_temp_bytes = read_bytes(&rb_temp);
+        let gpu_hdr: &[f32] = bytemuck::cast_slice(&gpu_hdr_bytes);
+        let gpu_delta: &[f32] = bytemuck::cast_slice(&gpu_delta_bytes);
+        let gpu_temp_u16: &[u16] = bytemuck::cast_slice(&gpu_temp_bytes);
+        let mut gpu_temp = vec![0.0_f32; pixels * PIXSOMA_C64_TEMPORAL_CH];
+        unpack_f16_to_f32(gpu_temp_u16, &mut gpu_temp);
 
         let mut max_hdr_err = 0.0_f32;
         let mut max_delta_err = 0.0_f32;
@@ -1997,20 +2936,404 @@ mod tests {
                 max_temp_err = max_temp_err.max((gpu_temp[gi] - cpu_out.next_feat[gi]).abs());
             }
         }
+        eprintln!(
+            "CT12-B f16-packed CPU vs GPU parity: max_hdr_err={max_hdr_err:.6}, max_delta_err={max_delta_err:.6}, max_temp_err={max_temp_err:.6}"
+        );
+        // Tight IEEE-754 binary16 intermediate feature tolerance (< 5e-3 in linear HDR, >46 dB PSNR).
         assert!(
-            max_hdr_err < 1e-4,
+            max_hdr_err < 5e-3,
             "CPU vs GPU HDR mismatch: max_hdr_err={max_hdr_err}"
         );
         assert!(
-            max_delta_err < 1e-4,
+            max_delta_err < 5e-3,
             "CPU vs GPU delta mismatch: max_delta_err={max_delta_err}"
         );
         assert!(
-            max_temp_err < 1e-4,
+            max_temp_err < 5e-3,
             "CPU vs GPU temporal mismatch: max_temp_err={max_temp_err}"
         );
+        // Text-locked pixel p=0 must match raw HDR within f16 input quantization.
+        for ch in 0..3 {
+            assert!((gpu_hdr[ch] - hdr[0][ch]).abs() < 1e-3);
+        }
         assert_eq!(runner.frame_index(), 1);
         runner.reset_temporal(queue);
         assert_eq!(runner.frame_index(), 0);
+    }
+
+    #[test]
+    fn pixsoma_full_c64_strip_seam_exact_parity_and_zero_readback_resident() {
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (dev.device(), dev.queue()) else {
+            eprintln!("SKIP GPU strip/resident test: {}", dev.adapter_summary());
+            return;
+        };
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+        // Height 145 forces 2 strips across the 128-row boundary (tests exact 8-px halo seam).
+        let (w, h) = (16usize, 145usize);
+        let pixels = w * h;
+        let weights = PixSomaFullC64Weights::deterministic_test_baseline();
+
+        let mut gbuf = vec![0.0_f32; pixels * PIXSOMA_C64_GBUFFER_CH];
+        let mut prev = vec![0.0_f32; pixels * PIXSOMA_C64_TEMPORAL_CH];
+        let mut hdr = vec![[0.0_f32; 3]; pixels];
+        let mut text_mask = vec![0.0_f32; pixels];
+        for y in 0..h {
+            for x in 0..w {
+                let p = y * w + x;
+                for c in 0..PIXSOMA_C64_GBUFFER_CH {
+                    gbuf[p * PIXSOMA_C64_GBUFFER_CH + c] =
+                        ((x * 5 + y * 3 + c * 7) as f32 * 0.041).sin() * 0.35;
+                }
+                for c in 0..PIXSOMA_C64_TEMPORAL_CH {
+                    prev[p * PIXSOMA_C64_TEMPORAL_CH + c] =
+                        ((x * 2 + y + c * 5) as f32 * 0.05).cos() * 0.12;
+                }
+                hdr[p] = [
+                    0.15 + (x as f32) * 0.03,
+                    0.25 + ((y % 17) as f32) * 0.04,
+                    0.45,
+                ];
+                if y == 128 && x == 4 {
+                    text_mask[p] = 1.0;
+                }
+            }
+        }
+        let cpu_out = eval_pixsoma_full_c64_cpu(
+            &weights,
+            w,
+            h,
+            &gbuf,
+            &hdr,
+            &prev,
+            Some(&text_mask),
+            None,
+            1.0,
+        );
+
+        let mut runner = PixSomaFullC64GpuRunner::new(device, queue, w as u32, h as u32, &weights);
+        runner.upload_temporal_state(queue, &prev);
+        runner.upload_inputs(queue, &gbuf, &hdr, Some(&text_mask), None);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        runner.encode_pass(&mut enc);
+        let rb_hdr = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pixsoma_c64_seam_rb"),
+            size: runner.output_hdr_buffer().size(),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        enc.copy_buffer_to_buffer(runner.output_hdr_buffer(), 0, &rb_hdr, 0, rb_hdr.size());
+        queue.submit(Some(enc.finish()));
+        let read_f32 = |buf: &wgpu::Buffer| -> Vec<f32> {
+            let slice = buf.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            });
+            rx.recv().unwrap().unwrap();
+            let view = slice.get_mapped_range().expect("map readback");
+            let vals: Vec<f32> = bytemuck::cast_slice(&view).to_vec();
+            drop(view);
+            buf.unmap();
+            vals
+        };
+        let gpu_hdr = read_f32(&rb_hdr);
+        let mut max_seam_err = 0.0_f32;
+        let mut max_all_err = 0.0_f32;
+        for y in 0..h {
+            for x in 0..w {
+                let p = y * w + x;
+                for ch in 0..3 {
+                    let v = gpu_hdr[p * 4 + ch];
+                    assert!(v.is_finite(), "non-finite at ({x},{y}) ch={ch}");
+                    let err = (v - cpu_out.pred_hdr[p][ch]).abs();
+                    max_all_err = max_all_err.max(err);
+                    if (120..=136).contains(&y) {
+                        max_seam_err = max_seam_err.max(err);
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "Strip seam test (16x145): max_all_err={max_all_err:.6}, max_seam_err={max_seam_err:.6}"
+        );
+        assert!(max_all_err < 5e-3, "strip parity err={max_all_err}");
+        assert!(max_seam_err < 5e-3, "strip seam err={max_seam_err}");
+        // Locked text pixel right on strip boundary y=128, x=4.
+        let lp = 128 * w + 4;
+        for ch in 0..3 {
+            assert!((gpu_hdr[lp * 4 + ch] - hdr[lp][ch]).abs() < 1e-3);
+        }
+
+        // Exercise zero-readback external texture seam with None optional views (verifies no 1x1 dummy OOB).
+        let mk_tex = |label: &str, fmt: wgpu::TextureFormat, bpp: u32, data: &[u8]| {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: fmt,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w as u32 * bpp),
+                    rows_per_image: Some(h as u32),
+                },
+                wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+            );
+            tex.create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let mut hdr_f16 = Vec::with_capacity(pixels * 4);
+        let mut mot_f16 = Vec::with_capacity(pixels * 4);
+        let mut depth_f32 = Vec::with_capacity(pixels);
+        let mut mask_u8 = vec![0_u8; pixels];
+        for p in 0..pixels {
+            hdr_f16.extend_from_slice(&[
+                f32_to_f16(hdr[p][0]),
+                f32_to_f16(hdr[p][1]),
+                f32_to_f16(hdr[p][2]),
+                f32_to_f16(0.75),
+            ]);
+            mot_f16.extend_from_slice(&[f32_to_f16(0.01), f32_to_f16(-0.02), 0, 0]);
+            depth_f32.push(2.5 + (p % 13) as f32 * 0.2);
+        }
+        mask_u8[128 * w + 4] = 255;
+
+        let hdr_view = mk_tex("ext_hdr", wgpu::TextureFormat::Rgba16Float, 8, bytemuck::cast_slice(&hdr_f16));
+        let depth_view = mk_tex("ext_depth", wgpu::TextureFormat::R32Float, 4, bytemuck::cast_slice(&depth_f32));
+        let motion_view = mk_tex("ext_motion", wgpu::TextureFormat::Rgba16Float, 8, bytemuck::cast_slice(&mot_f16));
+        let mask_view = mk_tex("ext_mask", wgpu::TextureFormat::R8Unorm, 1, &mask_u8);
+
+        runner.reset_temporal(queue);
+        runner.bind_external_inputs(
+            device,
+            queue,
+            PixSomaFullC64ExternalInputs {
+                hdr_view: &hdr_view,
+                depth_view: &depth_view,
+                motion_view: &motion_view,
+                normal_view: None,
+                albedo_rough_view: None,
+                locked_ui_mask_view: Some(&mask_view),
+                depth_is_ndc_01: false,
+                depth_near_far: [0.1, 1000.0],
+            },
+        );
+        assert!(runner.has_external_inputs());
+        let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        runner.encode_resident(&mut enc2);
+        enc2.copy_buffer_to_buffer(runner.output_hdr_buffer(), 0, &rb_hdr, 0, rb_hdr.size());
+        queue.submit(Some(enc2.finish()));
+        let res_hdr = read_f32(&rb_hdr);
+        let mut non_finite = 0usize;
+        for (i, &v) in res_hdr.iter().enumerate() {
+            if !v.is_finite() {
+                non_finite += 1;
+                if non_finite <= 4 {
+                    eprintln!("non-finite resident output at idx={i}: {v}");
+                }
+            }
+        }
+        assert_eq!(non_finite, 0, "encode_resident produced non-finite values");
+        // Alpha preserved from hdr_view (.w = 0.75) and text-locked pixel preserved.
+        assert!((res_hdr[lp * 4 + 3] - 0.75).abs() < 1e-3);
+        for ch in 0..3 {
+            assert!((res_hdr[lp * 4 + ch] - hdr[lp][ch]).abs() < 1e-3);
+        }
+        // Regression check: bind full scene G-buffer textures (normal/mat_flag, albedo/rough,
+        // linear depth, HDR, UI mask) and verify `cs_pack_external` + `encode_resident` matches
+        // `eval_pixsoma_full_c64_cpu` fed with the exact `--arch full` `_frame_to_tensors` layout:
+        // [0..3]=log1p(0.85*hdr), [3..6]=log1p(0.15*hdr), [6..9]=albedo, [9..12]=normal,
+        // [12]=clamp(depth_m*0.01,0,1), [13]=rough, [14]=0.0, [15]=mat_flag.
+        let mut norm_f16 = Vec::with_capacity(pixels * 4);
+        let mut alb_f16 = Vec::with_capacity(pixels * 4);
+        let mut expected_gbuf = vec![0.0_f32; pixels * PIXSOMA_C64_GBUFFER_CH];
+        for y in 0..h {
+            for x in 0..w {
+                let p = y * w + x;
+                let nx = ((x as f32 / w as f32) - 0.5) * 0.8;
+                let ny = ((y as f32 / h as f32) - 0.5) * 0.6;
+                let nz = (1.0 - nx * nx - ny * ny).max(0.1).sqrt();
+                let mat_flag = match (x + y) % 3 {
+                    0 => 0.0_f32,
+                    1 => 0.5_f32,
+                    _ => 1.0_f32,
+                };
+                let ar = 0.25 + (x as f32 / w as f32) * 0.6;
+                let ag = 0.35 + ((y % 11) as f32 / 11.0) * 0.45;
+                let ab = 0.18 + ((p % 7) as f32 / 7.0) * 0.5;
+                let rough = 0.12 + ((x * 3 + y) % 13) as f32 * 0.06;
+                norm_f16.extend_from_slice(&[
+                    f32_to_f16(nx),
+                    f32_to_f16(ny),
+                    f32_to_f16(nz),
+                    f32_to_f16(mat_flag),
+                ]);
+                alb_f16.extend_from_slice(&[
+                    f32_to_f16(ar),
+                    f32_to_f16(ag),
+                    f32_to_f16(ab),
+                    f32_to_f16(rough),
+                ]);
+                let d_norm = (depth_f32[p] * 0.01).clamp(0.0, 1.0);
+                let g = &mut expected_gbuf[p * PIXSOMA_C64_GBUFFER_CH..(p + 1) * PIXSOMA_C64_GBUFFER_CH];
+                g[0] = (hdr[p][0] * 0.85).max(0.0).ln_1p();
+                g[1] = (hdr[p][1] * 0.85).max(0.0).ln_1p();
+                g[2] = (hdr[p][2] * 0.85).max(0.0).ln_1p();
+                g[3] = (hdr[p][0] * 0.15).max(0.0).ln_1p();
+                g[4] = (hdr[p][1] * 0.15).max(0.0).ln_1p();
+                g[5] = (hdr[p][2] * 0.15).max(0.0).ln_1p();
+                g[6] = ar;
+                g[7] = ag;
+                g[8] = ab;
+                g[9] = nx;
+                g[10] = ny;
+                g[11] = nz;
+                g[12] = d_norm;
+                g[13] = rough;
+                g[14] = 0.0;
+                g[15] = mat_flag;
+            }
+        }
+        let norm_view = mk_tex("ext_norm", wgpu::TextureFormat::Rgba16Float, 8, bytemuck::cast_slice(&norm_f16));
+        let alb_view = mk_tex("ext_alb", wgpu::TextureFormat::Rgba16Float, 8, bytemuck::cast_slice(&alb_f16));
+        let zero_prev = vec![0.0_f32; pixels * PIXSOMA_C64_TEMPORAL_CH];
+        let ext_cpu = eval_pixsoma_full_c64_cpu(
+            &weights,
+            w,
+            h,
+            &expected_gbuf,
+            &hdr,
+            &zero_prev,
+            Some(&text_mask),
+            None,
+            1.0,
+        );
+        runner.reset_temporal(queue);
+        runner.bind_external_inputs(
+            device,
+            queue,
+            PixSomaFullC64ExternalInputs {
+                hdr_view: &hdr_view,
+                depth_view: &depth_view,
+                motion_view: &motion_view,
+                normal_view: Some(&norm_view),
+                albedo_rough_view: Some(&alb_view),
+                locked_ui_mask_view: Some(&mask_view),
+                depth_is_ndc_01: false,
+                depth_near_far: [0.1, 1000.0],
+            },
+        );
+        let mut enc3 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        runner.encode_resident(&mut enc3);
+        enc3.copy_buffer_to_buffer(runner.output_hdr_buffer(), 0, &rb_hdr, 0, rb_hdr.size());
+        queue.submit(Some(enc3.finish()));
+        let res_scene = read_f32(&rb_hdr);
+        let mut max_scene_err = 0.0_f32;
+        let mut max_scene_delta_from_hdr = 0.0_f32;
+        for p in 0..pixels {
+            for ch in 0..3 {
+                let v = res_scene[p * 4 + ch];
+                assert!(v.is_finite(), "non-finite scene resident output at p={p} ch={ch}");
+                max_scene_err = max_scene_err.max((v - ext_cpu.pred_hdr[p][ch]).abs());
+                max_scene_delta_from_hdr = max_scene_delta_from_hdr.max((v - hdr[p][ch]).abs());
+            }
+        }
+        eprintln!(
+            "Resident full-layout CPU parity (16x145): max_scene_err={max_scene_err:.6}, max_delta_from_hdr={max_scene_delta_from_hdr:.6}"
+        );
+        assert!(
+            max_scene_delta_from_hdr > 1e-3,
+            "expected non-identity inference delta, got {max_scene_delta_from_hdr}"
+        );
+        assert!(
+            max_scene_err < 5e-3,
+            "cs_pack_external layout mismatch vs _frame_to_tensors full layout: max_scene_err={max_scene_err}"
+        );
+        // Detach check.
+        runner.clear_external_inputs();
+        assert!(!runner.has_external_inputs());
+    }
+
+    #[test]
+    fn pixsoma_full_c64_vram_and_metal_latency_report() {
+        let before_1080p_bytes = 704.0 * 1920.0 * 1080.0 + 92_096.0;
+        let after_1080p_bytes = PixSomaFullC64GpuRunner::estimate_resident_vram_bytes(1920, 1080) as f64;
+        let after_1080p_bpp = after_1080p_bytes / (1920.0 * 1080.0);
+        let reduction = before_1080p_bytes / after_1080p_bytes;
+        assert!(
+            reduction >= 4.0,
+            "expected >=4x 1080p VRAM reduction, got {reduction:.2}x ({after_1080p_bpp:.2} B/px)"
+        );
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (dev.device(), dev.queue()) else {
+            println!(
+                "1080p estimate: BEFORE={:.2} MiB (704.04 B/px) -> AFTER={:.2} MiB ({:.2} B/px, {:.2}x reduction)",
+                before_1080p_bytes / (1024.0 * 1024.0),
+                after_1080p_bytes / (1024.0 * 1024.0),
+                after_1080p_bpp,
+                reduction
+            );
+            return;
+        };
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+        let (w, h) = (256u32, 256u32);
+        let weights = PixSomaFullC64Weights::deterministic_test_baseline();
+        let mut runner = PixSomaFullC64GpuRunner::new(device, queue, w, h, &weights);
+        let gbuf = vec![0.1_f32; (w * h) as usize * PIXSOMA_C64_GBUFFER_CH];
+        let hdr = vec![[0.5_f32, 0.4, 0.3]; (w * h) as usize];
+        runner.upload_inputs(queue, &gbuf, &hdr, None, None);
+        let vram = runner.resident_vram_bytes();
+        let bpp = runner.bytes_per_pixel();
+        for _ in 0..3 {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            runner.encode_pass(&mut enc);
+            queue.submit(Some(enc.finish()));
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        }
+        let mut ms = Vec::with_capacity(11);
+        for _ in 0..11 {
+            let t0 = std::time::Instant::now();
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            runner.encode_pass(&mut enc);
+            queue.submit(Some(enc.finish()));
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+            ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        ms.sort_by(|a, b| a.total_cmp(b));
+        let p50 = ms[5];
+        println!(
+            "AFTER 256x256: vram={vram} B ({bpp:.2} B/px), p50={p50:.3} ms, min={:.3} ms, max={:.3} ms | 1080p_est={:.2} MiB ({after_1080p_bpp:.2} B/px, {reduction:.2}x vs BEFORE 1392.28 MiB / 704.04 B/px)",
+            ms[0],
+            ms[10],
+            after_1080p_bytes / (1024.0 * 1024.0)
+        );
+        if std::env::var("FP_ENFORCE_C64_GPU_BUDGET").as_deref() == Ok("1") {
+            let budget_ms = 56.0_f64;
+            assert!(
+                p50 < budget_ms,
+                "CT12-B 256x256 p50 {p50:.3} ms exceeded budget {budget_ms:.3} ms"
+            );
+        }
     }
 }
