@@ -208,6 +208,14 @@ pub struct BeadSheet {
 }
 
 impl BeadSheet {
+    /// Maximum substeps executed by a single [`Self::step`] call so huge or
+    /// non-finite durations cannot hang in a `u32::MAX` loop.
+    pub const MAX_SUBSTEPS: u32 = 3_600;
+    /// Target maximum substep duration (seconds).
+    const MAX_STEP_S: f32 = 1.0 / 60.0;
+    /// Maximum drops spawned by a single [`Self::rain`] call.
+    pub const MAX_DROPS_PER_CALL: u32 = 10_000;
+
     #[must_use]
     pub fn new(grip: Grip) -> Self {
         Self {
@@ -312,20 +320,37 @@ impl BeadSheet {
     /// `per_m2_s` drops arrive per square metre and second for `dt` seconds, with diameters
     /// (m) drawn evenly from `sizes`.
     pub fn rain(&mut self, per_m2_s: f32, sizes: &[f32], dt: f32) {
-        let area = self.catchment();
-        if area <= 0.0 || sizes.is_empty() {
+        if !dt.is_finite() || dt <= 0.0 || !per_m2_s.is_finite() || per_m2_s <= 0.0 {
             return;
         }
-        self.due += per_m2_s * area * dt;
-        let n = self.due.floor();
-        self.due -= n;
+        let area = self.catchment();
+        if !area.is_finite() || area <= 0.0 || sizes.is_empty() {
+            return;
+        }
+        let add = per_m2_s * area * dt;
+        if !add.is_finite() || add <= 0.0 {
+            return;
+        }
+        let total = self.due + add;
+        if !total.is_finite() {
+            return;
+        }
+        let raw_n = total.floor();
+        let n = raw_n.min(Self::MAX_DROPS_PER_CALL as f32).max(0.0);
+        self.due = (total - raw_n).clamp(0.0, 1.0);
         for _ in 0..n as u32 {
             let (p, nn) = self.spot(area);
             let i = (self.random() * sizes.len() as f32) as usize;
             let d = sizes[i.min(sizes.len() - 1)];
+            if !d.is_finite() || d <= 0.0 {
+                continue;
+            }
             // Big drops splash part of themselves away again.
             let stays = 1.0 - 0.5 * ((d - 0.001) / 0.002).clamp(0.0, 1.0);
-            self.place(p, nn, PI / 6.0 * d * d * d * stays);
+            let vol = PI / 6.0 * d * d * d * stays;
+            if vol.is_finite() && vol > 0.0 {
+                self.place(p, nn, vol);
+            }
         }
     }
 
@@ -479,9 +504,23 @@ impl BeadSheet {
     /// Advance `dt` seconds (any length; it takes steps of at most 1/60 s).
     /// `evaporate` is film loss in m/s over each bead's footprint.
     pub fn step(&mut self, dt: f32, evaporate: f32) {
-        let steps = (dt * 60.0).ceil().max(1.0);
-        for _ in 0..steps as u32 {
-            self.part(dt / steps, evaporate);
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let steps = (dt / Self::MAX_STEP_S)
+            .ceil()
+            .clamp(1.0, Self::MAX_SUBSTEPS as f32) as u32;
+        let sub_dt = (dt / steps as f32).min(Self::MAX_STEP_S);
+        if !sub_dt.is_finite() || sub_dt <= 0.0 {
+            return;
+        }
+        let evaporate = if evaporate.is_finite() && evaporate > 0.0 {
+            evaporate
+        } else {
+            0.0
+        };
+        for _ in 0..steps {
+            self.part(sub_dt, evaporate);
         }
     }
 
@@ -1004,5 +1043,43 @@ mod tests {
         check_invariant(&s);
         s.index();
         check_invariant(&s);
+    }
+
+    #[test]
+    fn rain_and_step_reject_non_finite_non_positive_and_cap_huge_dt() {
+        let mut s = BeadSheet::new(Grip::ROCK);
+        s.set_surface(&plate(0.4, 0.8));
+        let sizes = [0.001, 0.002];
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -1.0] {
+            s.rain(900.0, &sizes, bad);
+            s.step(bad, 0.0);
+            assert_eq!(s.clock, 0.0, "step({bad}) mutated clock");
+            assert_eq!(s.due, 0.0, "rain({bad}) mutated due");
+            assert_eq!(s.booked_in, 0.0, "rain({bad}) mutated booked_in");
+            assert!(s.held().is_finite());
+        }
+
+        s.rain(900.0, &sizes, f32::MAX);
+        assert!(s.due.is_finite() && (0.0..=1.0).contains(&s.due));
+        assert!(s.booked_in.is_finite());
+
+        s.rain(900.0, &sizes, 1.0e20);
+        assert!(s.due.is_finite() && (0.0..=1.0).contains(&s.due));
+        assert!(s.booked_in.is_finite());
+        assert!(s.beads.len() <= BeadSheet::MAX_DROPS_PER_CALL as usize);
+
+        for huge in [1.0e20_f32, f32::MAX] {
+            let before = s.clock;
+            s.step(huge, 0.0);
+            assert!(s.clock.is_finite());
+            assert!(s.clock > before);
+            assert!(
+                s.clock - before
+                    <= f64::from(BeadSheet::MAX_SUBSTEPS) * f64::from(BeadSheet::MAX_STEP_S) + 1.0e-3
+            );
+            assert!(s.held().is_finite());
+            assert!(s.booked_out.is_finite());
+        }
     }
 }
