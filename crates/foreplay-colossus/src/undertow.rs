@@ -6,7 +6,7 @@
 //! Proportions follow living animals that carry their weight on their arms: the shoulders of a
 //! sea lion, the flat skull and underbite of an anglerfish, the skin folds of an elephant.
 
-use crate::flesh::{Hide, Lump, cells, noise};
+use crate::flesh::{Hide, Lump, cells, cells_nearest, noise};
 use crate::mesh::{Part, Skinned};
 use crate::skeleton::Skeleton;
 use bevy_math::Vec3;
@@ -98,17 +98,33 @@ impl Undertow {
     /// Sculpts part `k` of [`PARTS`] alone, for programs that show how far they are.
     #[must_use]
     pub fn grow_part(joints: &Joints, k: usize, cell: f32) -> Skinned {
-        let (hide, lumps, fine) = match k {
-            0 => (Hide::Skin, flesh(joints), 1.0),
-            1 => (Hide::Horn, horn(joints), 0.55),
-            2 => (Hide::Eye, eyes(joints), 0.4),
-            3 => (Hide::Mouth, mouth(joints), 0.8),
-            4 => (Hide::Glow, gills(joints), 0.6),
+        let hide = match k {
+            0 => Hide::Skin,
+            1 => Hide::Horn,
+            2 => Hide::Eye,
+            3 => Hide::Mouth,
+            4 => Hide::Glow,
+            _ => Hide::Fin,
+        };
+        if !cell.is_finite() || cell <= 0.0 {
+            return Skinned { hide, ..Skinned::default() };
+        }
+        let (lumps, fine) = match k {
+            0 => (flesh(joints), 1.0),
+            1 => (horn(joints), 0.55),
+            2 => (eyes(joints), 0.4),
+            3 => (mouth(joints), 0.8),
+            4 => (gills(joints), 0.6),
             // webs are thin: coarser than this they tear
-            _ => (Hide::Fin, fins(joints), (0.25 / cell).min(0.75)),
+            _ => (fins(joints), (0.25 / cell).min(0.75)),
         };
         let relief = (k == 0).then(|| Box::new(relief) as crate::mesh::Relief);
-        Skinned::grow(&Part { hide, lumps, cell: cell * fine, relief })
+        let part = Part { hide, lumps, cell: cell * fine, relief };
+        if k == 0 {
+            Skinned::grow_bounded(&part, -0.88, 1.20, Some(&relief_can_flip))
+        } else {
+            Skinned::grow(&part)
+        }
     }
 }
 
@@ -374,29 +390,68 @@ fn flesh(j: &Joints) -> Vec<Lump> {
     o
 }
 
+/// Cheap conservative check for whether `bd - relief(p) * stout` can have a different sign from `bd`.
+/// Guaranteed never to return `false` when a sign change is mathematically possible.
+fn relief_can_flip(p: Vec3, bd: f32) -> bool {
+    let top = ((p.y - (24.0 + 0.32 * p.x.clamp(-40.0, 70.0))) / 9.0).clamp(0.0, 1.0) * f32::from(p.x > -60.0);
+    if bd < 0.0 {
+        let q = v(p.x, p.y, p.z.abs());
+        let joints = [(ELBOW, 9.0f32), (WRIST, 6.5), (KNEE, 8.0), (ANKLE, 6.0), (SHOULDER + v(-2.0, -8.0, -1.0), 9.0), (v(64.0, 38.0, 6.0), 15.0)];
+        let bent: f32 = joints
+            .iter()
+            .map(|(c, r)| {
+                let d2 = (q - *c).length_squared();
+                if d2 < r * r { 1.0 - d2.sqrt() / r } else { 0.0 }
+            })
+            .fold(0.0, f32::max);
+        let lo = -0.29 - 0.16 * top - 0.42 * bent.sqrt() - 1e-4;
+        bd >= lo
+    } else {
+        let base_hi = 0.03 + 0.21 * top + 1e-4;
+        if bd <= base_hi {
+            return true;
+        }
+        let q = v(p.x, p.y, p.z.abs());
+        let patch = (noise(q * 0.09 + 5.0) - 0.42).max(0.0);
+        bd <= base_hi + 1.6 * patch
+    }
+}
+
 /// Folds where limbs bend, scutes on the back, pebbled hide elsewhere: metres out of the surface.
 fn relief(p: Vec3) -> f32 {
     let q = v(p.x, p.y, p.z.abs());
     let warp = v(noise(q * 0.21), noise(q * 0.21 + 31.0), noise(q * 0.21 + 67.0)) * 2.4;
     // creases run round the limbs and the neck, close together at the joints
-    let near = |c: Vec3, r: f32| (1.0 - (q - c).length() / r).max(0.0);
+    let near = |c: Vec3, r: f32| {
+        let d2 = (q - c).length_squared();
+        if d2 < r * r { 1.0 - d2.sqrt() / r } else { 0.0 }
+    };
     let joints = [(ELBOW, 9.0), (WRIST, 6.5), (KNEE, 8.0), (ANKLE, 6.0), (SHOULDER + v(-2.0, -8.0, -1.0), 9.0), (v(64.0, 38.0, 6.0), 15.0)];
     let bent: f32 = joints.iter().map(|(c, r)| near(*c, *r)).fold(0.0, f32::max);
-    let along = (q + warp).dot(v(0.55, 0.80, 0.10));
-    let crease = 1.0 - (along * 2.3).sin().abs().powf(0.35);
-    let mut d = -0.42 * bent.sqrt() * crease.powf(1.5);
+    let mut d = if bent > 0.0 {
+        let along = (q + warp).dot(v(0.55, 0.80, 0.10));
+        let crease = 1.0 - (along * 2.3).sin().abs().powf(0.35);
+        -0.42 * bent.sqrt() * crease.powf(1.5)
+    } else {
+        0.0
+    };
     // long shallow wrinkles everywhere
     let r = noise((q + warp * 1.4) * v(0.55, 1.15, 0.55));
     d -= 0.26 * (1.0 - ((r - 0.5) * 6.0).abs()).max(0.0);
     // scutes along the back and the outside of the arms
     let top = ((p.y - (24.0 + 0.32 * p.x.clamp(-40.0, 70.0))) / 9.0).clamp(0.0, 1.0) * f32::from(p.x > -60.0);
-    let (_, seam) = cells((q + warp * 0.5) * v(0.30, 0.42, 0.42));
-    d += top * (0.40 * (seam * 4.5).min(1.0) - 0.16);
+    if top > 0.0 {
+        let (_, seam) = cells((q + warp * 0.5) * v(0.30, 0.42, 0.42));
+        d += top * (0.40 * (seam * 4.5).min(1.0) - 0.16);
+    }
     let (_, fine) = cells((q + warp * 0.3) * 0.95);
     d += (0.06 - 0.03 * top) * (fine * 5.0).min(1.0) - 0.03;
     // warts in patches
-    let (dot, _) = cells(q * 0.36 + 11.0);
-    d += 0.40 * (1.0 - dot * 3.4).max(0.0) * (noise(q * 0.09 + 5.0) - 0.42).max(0.0) * 4.0;
+    let patch = (noise(q * 0.09 + 5.0) - 0.42).max(0.0);
+    if patch > 0.0 {
+        let dot = cells_nearest(q * 0.36 + 11.0);
+        d += 0.40 * (1.0 - dot * 3.4).max(0.0) * patch * 4.0;
+    }
     d.clamp(-0.9, 1.4)
 }
 
@@ -529,5 +584,295 @@ mod tests {
         assert!((-1.5..1.5).contains(&low), "lowest skin at {low} m");
         assert!(u.parts.iter().all(|p| p.indices.iter().all(|i| (*i as usize) < p.rest.len()) && !p.indices.is_empty()));
         assert!(skin.joints.iter().flatten().all(|k| (*k as usize) < u.skeleton.joints.len()));
+    }
+
+    #[test]
+    fn grow_guards_invalid_cell_sizes() {
+        let (_, joints) = Undertow::bones();
+        for cell in [0.0, -1.0, -0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let u = Undertow::grow(cell);
+            assert_eq!(u.parts.len(), PARTS);
+            for (k, p) in u.parts.iter().enumerate() {
+                assert!(p.rest.is_empty(), "part {k} for cell={cell} had {} verts", p.rest.len());
+                assert!(p.normal.is_empty());
+                assert!(p.indices.is_empty());
+            }
+            // Directly exercise the Fin part where `cell * (0.25 / cell).min(0.75)` previously turned positive for negative `cell`.
+            let fin = Undertow::grow_part(&joints, 5, cell);
+            assert_eq!(fin.hide, Hide::Fin);
+            assert!(fin.rest.is_empty(), "fin for cell={cell} had {} verts", fin.rest.len());
+        }
+    }
+
+    #[test]
+    fn undertow_vertex_normal_parity_and_bench() {
+        use std::collections::HashMap;
+        use std::hint::black_box;
+        use std::time::Instant;
+        use bevy_math::IVec3;
+        use rayon::prelude::*;
+
+        // Unmodified baseline implementation for exact vertex/normal equivalence and BEFORE->AFTER timing.
+        fn orig_distance(l: &Lump, p: Vec3) -> f32 {
+            let d = l.b - l.a;
+            let l2 = d.length_squared();
+            let t = if l2 > 0.0 { ((p - l.a).dot(d) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            let mut off = p - l.a - d * t;
+            let r = l.ra + (l.rb - l.ra) * t + l.belly * (4.0 * t * (1.0 - t)).powf(0.8);
+            let Some(f) = l.flat else { return off.length() - r };
+            let thin = f.length().max(1e-3);
+            let n = f / thin;
+            off += n * off.dot(n) * (1.0 / thin - 1.0);
+            let k0 = off.length();
+            let across = off - n * off.dot(n) * (1.0 - 1.0 / thin);
+            let k1 = across.length();
+            if k1 > 1e-4 && k0 > 1e-4 { k0 * (k0 - r) / k1 } else { (k0 - r) * thin.min(1.0) }
+        }
+        fn orig_melt(a: f32, b: f32, k: f32) -> f32 {
+            let h = (k - (a - b).abs()).max(0.0) / k.max(1e-4);
+            a.min(b) - h * h * k * 0.25
+        }
+        fn orig_body<'a>(lumps: impl Iterator<Item = &'a Lump>, p: Vec3) -> f32 {
+            let (mut d, mut cut) = (f32::MAX, Vec::new());
+            for l in lumps {
+                if l.hollow {
+                    cut.push(l);
+                } else {
+                    let own = orig_distance(l, p);
+                    d = if d == f32::MAX { own } else { orig_melt(d, own, l.melt) };
+                }
+            }
+            for l in cut {
+                d = -orig_melt(-d, orig_distance(l, p), l.melt);
+            }
+            d
+        }
+        fn orig_hash(p: [i32; 3], s: u32) -> f32 {
+            let h = (p[0] as u32).wrapping_mul(0x8da6_b343) ^ (p[1] as u32).wrapping_mul(0xd816_3841) ^ (p[2] as u32).wrapping_mul(0xcb1a_b31f) ^ s.wrapping_mul(0x9e37_79b9);
+            let h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
+            ((h ^ (h >> 15)) & 0xffff) as f32 / 65535.0
+        }
+        fn orig_noise(p: Vec3) -> f32 {
+            let c = p.floor();
+            let f = p - c;
+            let f = f * f * (Vec3::splat(3.0) - 2.0 * f);
+            let i = [c.x as i32, c.y as i32, c.z as i32];
+            let at = |x: i32, y: i32, z: i32| orig_hash([i[0] + x, i[1] + y, i[2] + z], 7);
+            let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
+            let row = |y, z| l(at(0, y, z), at(1, y, z), f.x);
+            l(l(row(0, 0), row(1, 0), f.y), l(row(0, 1), row(1, 1), f.y), f.z)
+        }
+        fn orig_cells(p: Vec3) -> (f32, f32) {
+            let c = p.floor();
+            let i = [c.x as i32, c.y as i32, c.z as i32];
+            let (mut d1, mut d2) = (9.0f32, 9.0f32);
+            for k in 0..27 {
+                let g = [i[0] + k % 3 - 1, i[1] + k / 3 % 3 - 1, i[2] + k / 9 - 1];
+                let q = Vec3::new(g[0] as f32 + orig_hash(g, 1), g[1] as f32 + orig_hash(g, 2), g[2] as f32 + orig_hash(g, 3));
+                let d = (q - p).length();
+                if d < d1 { (d1, d2) = (d, d1); } else { d2 = d2.min(d); }
+            }
+            (d1, (d2 - d1) * 0.5)
+        }
+        fn orig_relief(p: Vec3) -> f32 {
+            let q = v(p.x, p.y, p.z.abs());
+            let warp = v(orig_noise(q * 0.21), orig_noise(q * 0.21 + 31.0), orig_noise(q * 0.21 + 67.0)) * 2.4;
+            let near = |c: Vec3, r: f32| (1.0 - (q - c).length() / r).max(0.0);
+            let joints = [(ELBOW, 9.0), (WRIST, 6.5), (KNEE, 8.0), (ANKLE, 6.0), (SHOULDER + v(-2.0, -8.0, -1.0), 9.0), (v(64.0, 38.0, 6.0), 15.0)];
+            let bent: f32 = joints.iter().map(|(c, r)| near(*c, *r)).fold(0.0, f32::max);
+            let along = (q + warp).dot(v(0.55, 0.80, 0.10));
+            let crease = 1.0 - (along * 2.3).sin().abs().powf(0.35);
+            let mut d = -0.42 * bent.sqrt() * crease.powf(1.5);
+            let r = orig_noise((q + warp * 1.4) * v(0.55, 1.15, 0.55));
+            d -= 0.26 * (1.0 - ((r - 0.5) * 6.0).abs()).max(0.0);
+            let top = ((p.y - (24.0 + 0.32 * p.x.clamp(-40.0, 70.0))) / 9.0).clamp(0.0, 1.0) * f32::from(p.x > -60.0);
+            let (_, seam) = orig_cells((q + warp * 0.5) * v(0.30, 0.42, 0.42));
+            d += top * (0.40 * (seam * 4.5).min(1.0) - 0.16);
+            let (_, fine) = orig_cells((q + warp * 0.3) * 0.95);
+            d += (0.06 - 0.03 * top) * (fine * 5.0).min(1.0) - 0.03;
+            let (dot, _) = orig_cells(q * 0.36 + 11.0);
+            d += 0.40 * (1.0 - dot * 3.4).max(0.0) * (orig_noise(q * 0.09 + 5.0) - 0.42).max(0.0) * 4.0;
+            d.clamp(-0.9, 1.4)
+        }
+        fn orig_stout(lumps: &[Lump], p: Vec3) -> f32 {
+            let (mut sum, mut all) = (0.0, 1e-6);
+            for l in lumps.iter().filter(|l| !l.hollow) {
+                let w = (-(orig_distance(l, p).max(-1.0)) * 2.0).exp();
+                let r = (l.ra.min(l.rb) + 0.5 * l.belly) * l.flat.map_or(1.0, |f| f.length().min(1.0));
+                sum += w * ((r - 0.35) / 2.4).clamp(0.0, 1.0);
+                all += w;
+            }
+            sum / all
+        }
+        fn orig_hold(lumps: &[Lump], p: Vec3) -> ([u16; 4], [f32; 4]) {
+            let mut by: Vec<(usize, f32)> = Vec::new();
+            for l in lumps.iter().filter(|l| !l.hollow) {
+                let size = (l.ra.max(l.rb) + l.belly).max(0.2);
+                let w = (-(orig_distance(l, p).max(-size) / (0.22 * size + 0.4))).exp();
+                match by.iter_mut().find(|b| b.0 == l.joint) {
+                    Some(b) => b.1 = b.1.max(w),
+                    None => by.push((l.joint, w)),
+                }
+            }
+            by.sort_by(|a, b| b.1.total_cmp(&a.1));
+            by.truncate(4);
+            let sum: f32 = by.iter().map(|b| b.1).sum::<f32>().max(1e-20);
+            let (mut j, mut w) = ([0u16; 4], [0.0; 4]);
+            for (k, b) in by.iter().enumerate() {
+                j[k] = b.0 as u16;
+                w[k] = b.1 / sum;
+            }
+            if by.is_empty() { w[0] = 1.0; }
+            (j, w)
+        }
+        fn orig_grow_part(joints: &Joints, k: usize, cell: f32) -> Skinned {
+            const N: i32 = 8;
+            let corner = |k: usize| IVec3::new((k & 1) as i32, (k >> 1 & 1) as i32, (k >> 2 & 1) as i32);
+            let (hide, lumps, fine) = match k {
+                0 => (Hide::Skin, flesh(joints), 1.0),
+                1 => (Hide::Horn, horn(joints), 0.55),
+                2 => (Hide::Eye, eyes(joints), 0.4),
+                3 => (Hide::Mouth, mouth(joints), 0.8),
+                4 => (Hide::Glow, gills(joints), 0.6),
+                _ => (Hide::Fin, fins(joints), (0.25 / cell).min(0.75)),
+            };
+            let h = cell * fine;
+            let has_r = k == 0;
+            let reach = lumps.iter().map(|l| l.melt).fold(0.0, f32::max);
+            let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+            for l in lumps.iter().filter(|l| !l.hollow) {
+                let (c, r) = l.bound();
+                lo = lo.min(c - r - reach);
+                hi = hi.max(c + r + reach);
+            }
+            let wide = h * N as f32;
+            let (b0, b1) = ((lo / wide).floor().as_ivec3(), (hi / wide).ceil().as_ivec3());
+            let relief_f = |p: Vec3| if has_r { orig_relief(p) } else { 0.0 };
+            let corners: Vec<IVec3> = (b0.z..b1.z).flat_map(|z| (b0.y..b1.y).flat_map(move |y| (b0.x..b1.x).map(move |x| IVec3::new(x, y, z)))).collect();
+            let blocks: Vec<(IVec3, Vec<Lump>, Vec<f32>)> = corners
+                .into_par_iter()
+                .filter_map(|b| {
+                    let mid = (b.as_vec3() + 0.5) * wide;
+                    let round = wide * 0.87 + h;
+                    let bl: Vec<Lump> = lumps.iter().filter(|l| {
+                        let (c, r) = l.bound();
+                        (c - mid).length() < r + round + l.melt + 2.0
+                    }).copied().collect();
+                    if bl.iter().all(|l| l.hollow) || orig_body(bl.iter(), mid).abs() > round * 1.8 + 2.0 { return None; }
+                    let m = N + 1;
+                    let d: Vec<f32> = (0..m * m * m).map(|k| {
+                        let p = (b * N + IVec3::new(k % m, k / m % m, k / m / m)).as_vec3() * h;
+                        let d = orig_body(bl.iter(), p);
+                        if d.abs() < 3.0 { d - relief_f(p) * orig_stout(&bl, p) } else { d }
+                    }).collect();
+                    let first = d[0] < 0.0;
+                    d.iter().any(|x| (*x < 0.0) != first).then_some((b * N, bl, d))
+                })
+                .collect();
+            type RefPoint = (IVec3, Vec3, Vec3, [u16; 4], [f32; 4], f32);
+            let at_fn = |d: &[f32], c: IVec3| d[(c.x + c.y * (N + 1) + c.z * (N + 1) * (N + 1)) as usize];
+            let points: Vec<Vec<RefPoint>> = blocks
+                .par_iter()
+                .map(|(bc, bl, d)| {
+                    let mut out = Vec::new();
+                    for c in 0..N * N * N {
+                        let c = IVec3::new(c % N, c / N % N, c / N / N);
+                        let v: [f32; 8] = std::array::from_fn(|k| at_fn(d, c + corner(k)));
+                        let (mut p, mut n) = (Vec3::ZERO, 0.0);
+                        for a in 0..8 {
+                            for axis in 0..3 {
+                                let e = a | (1 << axis);
+                                if e != a && (v[a] < 0.0) != (v[e] < 0.0) {
+                                    let t = v[a] / (v[a] - v[e]);
+                                    p += corner(a).as_vec3().lerp(corner(e).as_vec3(), t);
+                                    n += 1.0;
+                                }
+                            }
+                        }
+                        if n == 0.0 { continue; }
+                        let at = ((*bc + c).as_vec3() + p / n) * h;
+                        let e = h * 0.5;
+                        let f = |q: Vec3| orig_body(bl.iter(), q) - relief_f(q) * orig_stout(bl, at);
+                        let g = Vec3::new(f(at + Vec3::X * e) - f(at - Vec3::X * e), f(at + Vec3::Y * e) - f(at - Vec3::Y * e), f(at + Vec3::Z * e) - f(at - Vec3::Z * e));
+                        let (j, w) = orig_hold(bl, at);
+                        let n = g.normalize_or(Vec3::Y);
+                        let open = [0.5f32, 1.2, 2.6].iter().map(|s| (orig_body(bl.iter(), at + n * *s) / s).clamp(0.0, 1.0)).sum::<f32>() / 3.0;
+                        out.push((*bc + c, at, n, j, w, open));
+                    }
+                    out
+                })
+                .collect();
+            let mut out = Skinned { hide, ..Skinned::default() };
+            let mut names: HashMap<IVec3, u32> = HashMap::with_capacity(points.iter().map(Vec::len).sum());
+            for (c, p, n, j, w, open) in points.into_iter().flatten() {
+                names.insert(c, out.rest.len() as u32);
+                out.rest.push(p);
+                out.normal.push(n);
+                out.joints.push(j);
+                out.weights.push(w);
+                out.open.push(open);
+            }
+            out.indices = blocks.par_iter().flat_map_iter(|(bc, _, d)| {
+                let names = &names;
+                (0..N * N * N).flat_map(move |c| {
+                    let c = IVec3::new(c % N, c / N % N, c / N / N);
+                    (0..3).filter_map(move |axis| {
+                        let step = IVec3::from_array(std::array::from_fn(|k| i32::from(k == axis)));
+                        let (u, v) = (IVec3::from_array(std::array::from_fn(|k| i32::from(k == (axis + 1) % 3))), IVec3::from_array(std::array::from_fn(|k| i32::from(k == (axis + 2) % 3))));
+                        let (s, e) = (at_fn(d, c) < 0.0, at_fn(d, c + step) < 0.0);
+                        if s == e { return None; }
+                        let g = *bc + c;
+                        let q = [g - u - v, g - v, g, g - u].map(|x| names.get(&x).copied());
+                        let [Some(a), Some(b), Some(c), Some(d)] = q else { return None };
+                        Some(if s { [a, b, c, a, c, d] } else { [a, c, b, a, d, c] })
+                    })
+                })
+            }).flatten_iter().collect();
+            out
+        }
+
+        // Full 0.35 resolution in --release; coarse 1.0 in debug to keep debug test time fast.
+        let cell = if cfg!(debug_assertions) { 1.0 } else { 0.35 };
+        let (_, joints) = Undertow::bones();
+        let mut before_ms = 0.0;
+        let mut after_ms = 0.0;
+        let mut max_v = 0.0f32;
+        let mut max_n = 0.0f32;
+        let mut max_o = 0.0f32;
+        let mut max_w = 0.0f32;
+        for k in 0..PARTS {
+            let t0 = Instant::now();
+            let base = black_box(orig_grow_part(&joints, k, black_box(cell)));
+            before_ms += t0.elapsed().as_secs_f64() * 1e3;
+
+            let t1 = Instant::now();
+            let opt = black_box(Undertow::grow_part(&joints, k, black_box(cell)));
+            after_ms += t1.elapsed().as_secs_f64() * 1e3;
+
+            assert_eq!(opt.rest.len(), base.rest.len(), "part {k} vert count mismatch");
+            assert_eq!(opt.indices, base.indices, "part {k} index mismatch");
+            for (a, b) in opt.rest.iter().zip(&base.rest) {
+                max_v = max_v.max((*a - *b).abs().max_element());
+            }
+            for (a, b) in opt.normal.iter().zip(&base.normal) {
+                max_n = max_n.max((*a - *b).abs().max_element());
+            }
+            for (a, b) in opt.open.iter().zip(&base.open) {
+                max_o = max_o.max((*a - *b).abs());
+            }
+            for (a, b) in opt.weights.iter().zip(&base.weights) {
+                for c in 0..4 {
+                    max_w = max_w.max((a[c] - b[c]).abs());
+                }
+            }
+        }
+        eprintln!(
+            "Undertow::grow({cell}) BEFORE={before_ms:.1}ms -> AFTER={after_ms:.1}ms ({:.2}x) | max_v={max_v:.3e} max_n={max_n:.3e} max_open={max_o:.3e} max_w={max_w:.3e}",
+            before_ms / after_ms
+        );
+        assert!(max_v < 1e-5, "max vertex diff {max_v}");
+        assert!(max_n < 1e-5, "max normal diff {max_n}");
+        assert!(max_o < 1e-5, "max open diff {max_o}");
+        assert!(max_w < 1e-5, "max weight diff {max_w}");
     }
 }

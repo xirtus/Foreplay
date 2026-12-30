@@ -61,7 +61,7 @@ impl Walk {
     /// The easy walk of an animal with shoulders `high` metres up.
     #[must_use]
     pub fn of_height(high: f32, stride: f32) -> Self {
-        Self { speed: 0.33 * (9.81 * high).sqrt(), stride }
+        Self { speed: 0.33 * (9.81 * high.max(0.0)).sqrt(), stride }
     }
 
     /// Seconds for one stride.
@@ -94,13 +94,17 @@ impl Walk {
     /// Feet that come down from `from` to `to` seconds.
     #[must_use]
     pub fn footfalls(&self, u: &Undertow, from: f32, to: f32, ground: impl Fn(f32, f32) -> f32) -> Vec<Footfall> {
+        let period = self.period();
+        if !period.is_finite() || period <= 0.0 || !from.is_finite() || !to.is_finite() || to <= from {
+            return Vec::new();
+        }
         let homes = homes(&u.skeleton, &u.joints);
         let mut out = Vec::new();
         for (k, home) in homes.iter().enumerate() {
-            let first = (from / self.period() - LANDS[k]).ceil() as i32;
-            let last = (to / self.period() - LANDS[k]).ceil() as i32;
+            let first = (from / period - LANDS[k]).ceil() as i32;
+            let last = (to / period - LANDS[k]).ceil() as i32;
             for n in first..last {
-                let time = (n as f32 + LANDS[k]) * self.period();
+                let time = (n as f32 + LANDS[k]) * period;
                 let (at, _, _) = self.foot(k, *home, time + 1e-3, &ground);
                 out.push(Footfall { time, at, limb: k });
             }
@@ -208,11 +212,16 @@ fn limb(s: &Skeleton, p: &mut Pose, carry: &Affine3A, k: [usize; 3], to: Vec3, l
     let from = carry.transform_point3(a);
     let turn = Quat::from_mat3a(&carry.matrix3);
     let (l1, l2) = ((b - a).length(), (c - b).length());
+    let hi = (l1 + l2) * 0.999;
+    if !hi.is_finite() || hi <= 0.0 {
+        return;
+    }
+    let lo = ((l1 - l2).abs() + 0.1).min(hi);
     let gap = to - from;
-    let far = gap.length().clamp((l1 - l2).abs() + 0.1, (l1 + l2) * 0.999);
+    let far = gap.length().clamp(lo, hi);
     let way = gap.normalize_or(Vec3::NEG_Y);
     // the fold keeps to the side it has at rest, carried by the shoulder
-    let rest_way = (c - a).normalize();
+    let rest_way = (c - a).normalize_or(Vec3::NEG_Y);
     let rest_side = (b - a) - rest_way * (b - a).dot(rest_way);
     let side = Quat::from_rotation_arc(turn * rest_way, way) * (turn * rest_side);
     let side = (side - way * side.dot(way)).normalize_or(Vec3::Z);
@@ -280,5 +289,18 @@ mod tests {
     fn a_hundred_metre_animal_takes_its_time() {
         let w = Walk::default();
         assert!((5.0..8.0).contains(&w.period()), "{} s a stride", w.period());
+    }
+
+    #[test]
+    fn invalid_walk_parameters_do_not_panic_or_hang() {
+        let neg = Walk::of_height(-5.0, 10.0);
+        assert!(neg.speed.is_finite() && neg.speed == 0.0);
+        let (skeleton, joints) = Undertow::bones();
+        let u = Undertow { skeleton, joints, parts: Vec::new() };
+        assert!(neg.footfalls(&u, 0.0, 10.0, |_, _| 0.0).is_empty());
+        let w = Walk::default();
+        assert!(w.footfalls(&u, f32::NAN, 10.0, |_, _| 0.0).is_empty());
+        assert!(w.footfalls(&u, 0.0, f32::INFINITY, |_, _| 0.0).is_empty());
+        assert!(w.footfalls(&u, 10.0, 5.0, |_, _| 0.0).is_empty());
     }
 }
