@@ -9,7 +9,7 @@
 //!   with vertical spring-damping buoyancy and yaw alignment (`BP_FluxSwimmingComponent`).
 //! - [`FluidEcsWorld`]: self-contained fixed-timestep ECS driver benchmarked at `10,000+` ticks/sec.
 
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 use std::fmt;
 
 use bevy_ecs::prelude::{
@@ -551,6 +551,15 @@ impl SwimmingAvatarController {
 }
 
 #[inline]
+fn wrap_angle_pi(angle: f32) -> f32 {
+    if !angle.is_finite() {
+        return 0.0;
+    }
+    let wrapped = (angle + PI).rem_euclid(TAU) - PI;
+    if wrapped.is_finite() { wrapped } else { 0.0 }
+}
+
+#[inline]
 fn turn_yaw_toward(
     current_yaw: f32,
     planar_dir: Vec3,
@@ -558,18 +567,18 @@ fn turn_yaw_toward(
     rot_speed_deg: f32,
     dt: f32,
 ) -> f32 {
-    if planar_dir.length() <= min_dir_len {
+    if !current_yaw.is_finite() {
+        return 0.0;
+    }
+    if !planar_dir.is_finite() || planar_dir.length() <= min_dir_len {
         return current_yaw;
     }
     let target_yaw = planar_dir.z.atan2(planar_dir.x);
-    let mut diff = target_yaw - current_yaw;
-    while diff > PI {
-        diff -= 2.0 * PI;
-    }
-    while diff < -PI {
-        diff += 2.0 * PI;
-    }
+    let diff = wrap_angle_pi(target_yaw - current_yaw);
     let max_step = rot_speed_deg.to_radians() * dt;
+    if !max_step.is_finite() || max_step <= 0.0 {
+        return current_yaw;
+    }
     current_yaw + diff.clamp(-max_step, max_step)
 }
 
@@ -1348,5 +1357,64 @@ mod tests {
         let s = ecs.swimmer(swimmer).expect("swimmer");
         assert_eq!(s.mode(), SwimmingMode::Swimming);
         assert!(s.state.position.x > 0.05);
+    }
+
+    #[test]
+    fn turn_yaw_toward_is_o1_and_finite_guarded() {
+        assert_eq!(wrap_angle_pi(0.0), 0.0);
+        for x in [PI, -PI, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle_pi(x);
+            assert!(w.is_finite() && (-PI..=PI).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle_pi(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NAN), 0.0);
+
+        // Non-hang O(1) checks on extreme finite and non-finite yaw values.
+        let dir = Vec3::new(1.0, 0.0, 0.0);
+        for extreme in [1.5e8_f32, -1.5e8_f32] {
+            let out = turn_yaw_toward(extreme, dir, 0.05, 180.0, 1.0 / 60.0);
+            assert!(out.is_finite(), "extreme={extreme}, out={out}");
+        }
+        assert_eq!(
+            turn_yaw_toward(f32::INFINITY, dir, 0.05, 180.0, 1.0 / 60.0),
+            0.0
+        );
+        assert_eq!(
+            turn_yaw_toward(f32::NEG_INFINITY, dir, 0.05, 180.0, 1.0 / 60.0),
+            0.0
+        );
+        assert_eq!(turn_yaw_toward(f32::NAN, dir, 0.05, 180.0, 1.0 / 60.0), 0.0);
+
+        // Shortest-arc wrap across +/-PI and non-finite input resilience.
+        let toward_neg = turn_yaw_toward(3.0, Vec3::new(-1.0, 0.0, -0.14), 0.05, 180.0, 0.1);
+        assert!(
+            toward_neg > 3.0,
+            "expected positive shortest-arc turn across +PI, got {toward_neg}"
+        );
+        let toward_pos = turn_yaw_toward(-3.0, Vec3::new(-1.0, 0.0, 0.14), 0.05, 180.0, 0.1);
+        assert!(
+            toward_pos < -3.0,
+            "expected negative shortest-arc turn across -PI, got {toward_pos}"
+        );
+        assert_eq!(
+            turn_yaw_toward(1.0, Vec3::new(f32::NAN, 0.0, 1.0), 0.05, 180.0, 0.1),
+            1.0
+        );
+        assert_eq!(turn_yaw_toward(1.0, dir, 0.05, 180.0, f32::NAN), 1.0);
+        assert_eq!(turn_yaw_toward(1.0, dir, 0.05, 180.0, -0.1), 1.0);
+
+        // End-to-end avatar controller survives extreme/non-finite yaw in Dry & Wading modes.
+        for yaw in [1.5e8_f32, -1.5e8_f32, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            let mut dry_avatar = SwimmingAvatarController::new(Vec3::new(0.0, 0.5, 0.0));
+            dry_avatar.yaw = yaw;
+            dry_avatar.step(1.0 / 60.0, Vec3::X, 0.0, 0.5, [0.0, 0.0]);
+            assert!(dry_avatar.yaw.is_finite(), "dry yaw={yaw} -> {}", dry_avatar.yaw);
+
+            let mut wade_avatar = SwimmingAvatarController::new(Vec3::new(0.0, -0.6, 0.0));
+            wade_avatar.yaw = yaw;
+            wade_avatar.step(1.0 / 60.0, Vec3::X, 0.0, -0.6, [0.0, 0.0]);
+            assert!(wade_avatar.yaw.is_finite(), "wade yaw={yaw} -> {}", wade_avatar.yaw);
+        }
     }
 }
