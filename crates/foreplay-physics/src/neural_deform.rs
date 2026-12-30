@@ -881,7 +881,8 @@ impl PlanarDatSolver {
         frac
     }
 
-    /// Finds candidate non-adjacent VT and EE pairs within `query_radius`.
+    /// Finds candidate non-adjacent VT and EE pairs within `query_radius` using 1D X-axis
+    /// Sweep-and-Prune (SAP) broadphase, returning exact deterministic sorted pair lists.
     #[must_use]
     pub fn find_broadphase_pairs(
         positions: &[Vec3],
@@ -890,58 +891,239 @@ impl PlanarDatSolver {
         edges: &[[u32; 2]],
         query_radius: f32,
     ) -> BroadphasePairLists {
+        #[derive(Clone, Copy)]
+        struct SapVertex {
+            p: Vec3,
+            idx: u32,
+        }
+
+        #[derive(Clone, Copy)]
+        struct SapFace {
+            lo: Vec3,
+            hi: Vec3,
+            face_idx: u32,
+            a: u32,
+            b: u32,
+            c: u32,
+        }
+
+        #[derive(Clone, Copy)]
+        struct SapEdge {
+            lo: Vec3,
+            hi: Vec3,
+            edge_idx: u32,
+            v0: u32,
+            v1: u32,
+        }
+
         let mut vt_pairs = Vec::new();
         let mut ee_pairs = Vec::new();
+        if !query_radius.is_finite() || query_radius < 0.0 {
+            return (vt_pairs, ee_pairs);
+        }
         let r2 = query_radius * query_radius;
+        let r_pad = Vec3::splat(query_radius);
 
+        // 1. Vertex-Triangle (VT) 1D X-axis SAP
+        let mut sap_verts = Vec::with_capacity(positions.len());
+        let mut nonfinite_verts = Vec::new();
         for (v_idx, &p) in positions.iter().enumerate() {
-            let v = v_idx as u32;
-            for (f_idx, &[a, b, c]) in faces.iter().enumerate() {
-                if face_torn.get(f_idx).copied().unwrap_or(false) {
+            let entry = SapVertex {
+                p,
+                idx: v_idx as u32,
+            };
+            if p.is_finite() {
+                sap_verts.push(entry);
+            } else {
+                nonfinite_verts.push(entry);
+            }
+        }
+        sap_verts.sort_unstable_by(|u, v| u.p.x.total_cmp(&v.p.x).then_with(|| u.idx.cmp(&v.idx)));
+
+        let mut sap_faces = Vec::with_capacity(faces.len());
+        let mut nonfinite_faces = Vec::new();
+        for (f_idx, &[a, b, c]) in faces.iter().enumerate() {
+            if face_torn.get(f_idx).copied().unwrap_or(false) {
+                continue;
+            }
+            let pa = positions[a as usize];
+            let pb = positions[b as usize];
+            let pc = positions[c as usize];
+            let lo = pa.min(pb).min(pc) - r_pad;
+            let hi = pa.max(pb).max(pc) + r_pad;
+            let entry = SapFace {
+                lo,
+                hi,
+                face_idx: f_idx as u32,
+                a,
+                b,
+                c,
+            };
+            if lo.is_finite() && hi.is_finite() {
+                sap_faces.push(entry);
+            } else {
+                nonfinite_faces.push(entry);
+            }
+        }
+        sap_faces.sort_unstable_by(|u, v| {
+            u.lo.x
+                .total_cmp(&v.lo.x)
+                .then_with(|| u.face_idx.cmp(&v.face_idx))
+        });
+
+        // Vertices are 0-width points in X, so `face.lo.x <= v.x <= face.hi.x` needs one cursor.
+        let mut v_start = 0_usize;
+        for f in &sap_faces {
+            while v_start < sap_verts.len() && sap_verts[v_start].p.x < f.lo.x {
+                v_start += 1;
+            }
+            let pa = positions[f.a as usize];
+            let pb = positions[f.b as usize];
+            let pc = positions[f.c as usize];
+            for v in &sap_verts[v_start..] {
+                if v.p.x > f.hi.x {
+                    break;
+                }
+                if v.p.y < f.lo.y || v.p.y > f.hi.y || v.p.z < f.lo.z || v.p.z > f.hi.z {
                     continue;
                 }
-                if v == a || v == b || v == c {
+                if v.idx == f.a || v.idx == f.b || v.idx == f.c {
                     continue;
                 }
-                let pa = positions[a as usize];
-                let pb = positions[b as usize];
-                let pc = positions[c as usize];
-                let lo = pa.min(pb).min(pc) - Vec3::splat(query_radius);
-                let hi = pa.max(pb).max(pc) + Vec3::splat(query_radius);
-                if p.cmplt(lo).any() || p.cmpgt(hi).any() {
-                    continue;
-                }
-                let q = closest_point_on_triangle(p, pa, pb, pc);
-                if p.distance_squared(q) <= r2 {
-                    vt_pairs.push((v, f_idx as u32));
+                let q = closest_point_on_triangle(v.p, pa, pb, pc);
+                if v.p.distance_squared(q) <= r2 {
+                    vt_pairs.push((v.idx, f.face_idx));
                 }
             }
         }
 
-        for i in 0..edges.len() {
-            let ea = edges[i];
-            let p0 = positions[ea[0] as usize];
-            let q0 = positions[ea[1] as usize];
-            let lo0 = p0.min(q0) - Vec3::splat(query_radius);
-            let hi0 = p0.max(q0) + Vec3::splat(query_radius);
-            for (j_offset, &eb) in edges.iter().skip(i + 1).enumerate() {
-                let j = i + 1 + j_offset;
-                if ea[0] == eb[0] || ea[0] == eb[1] || ea[1] == eb[0] || ea[1] == eb[1] {
-                    continue;
+        // Safe fallback for any non-finite vertex or face AABB (zero cost in normal runs).
+        if !nonfinite_verts.is_empty() || !nonfinite_faces.is_empty() {
+            let mut test_vt = |v: SapVertex, f: &SapFace| {
+                if v.idx == f.a || v.idx == f.b || v.idx == f.c {
+                    return;
                 }
-                let p1 = positions[eb[0] as usize];
-                let q1 = positions[eb[1] as usize];
-                let lo1 = p1.min(q1);
-                let hi1 = p1.max(q1);
-                if hi0.cmplt(lo1).any() || hi1.cmplt(lo0).any() {
-                    continue;
+                if v.p.cmplt(f.lo).any() || v.p.cmpgt(f.hi).any() {
+                    return;
                 }
-                let (s, t) = seg_seg_st(p0, q0, p1, q1);
-                if p0.lerp(q0, s).distance_squared(p1.lerp(q1, t)) <= r2 {
-                    ee_pairs.push((i as u32, j as u32));
+                let pa = positions[f.a as usize];
+                let pb = positions[f.b as usize];
+                let pc = positions[f.c as usize];
+                let q = closest_point_on_triangle(v.p, pa, pb, pc);
+                if v.p.distance_squared(q) <= r2 {
+                    vt_pairs.push((v.idx, f.face_idx));
+                }
+            };
+            for &v in &nonfinite_verts {
+                for f in sap_faces.iter().chain(nonfinite_faces.iter()) {
+                    test_vt(v, f);
+                }
+            }
+            for f in &nonfinite_faces {
+                for &v in &sap_verts {
+                    test_vt(v, f);
                 }
             }
         }
+        vt_pairs.sort_unstable();
+
+        // 2. Edge-Edge (EE) 1D X-axis SAP
+        // Sorting by un-expanded `lo.x` guarantees that for j > i, `e_j.lo.x >= e_i.lo.x`,
+        // so X-overlap reduces to `e_j.lo.x <= e_i.hi.x + query_radius`.
+        let mut sap_edges = Vec::with_capacity(edges.len());
+        let mut nonfinite_edges = Vec::new();
+        for (e_idx, &[v0, v1]) in edges.iter().enumerate() {
+            let p0 = positions[v0 as usize];
+            let q0 = positions[v1 as usize];
+            let lo = p0.min(q0);
+            let hi = p0.max(q0);
+            let entry = SapEdge {
+                lo,
+                hi,
+                edge_idx: e_idx as u32,
+                v0,
+                v1,
+            };
+            if lo.is_finite() && hi.is_finite() {
+                sap_edges.push(entry);
+            } else {
+                nonfinite_edges.push(entry);
+            }
+        }
+        sap_edges.sort_unstable_by(|u, v| {
+            u.lo.x
+                .total_cmp(&v.lo.x)
+                .then_with(|| u.edge_idx.cmp(&v.edge_idx))
+        });
+
+        for i in 0..sap_edges.len() {
+            let e0 = sap_edges[i];
+            let lo0_pad = e0.lo - r_pad;
+            let hi0_pad = e0.hi + r_pad;
+            let p0 = positions[e0.v0 as usize];
+            let q0 = positions[e0.v1 as usize];
+            for &e1 in &sap_edges[(i + 1)..] {
+                if e1.lo.x > hi0_pad.x {
+                    break;
+                }
+                if e0.v0 == e1.v0 || e0.v0 == e1.v1 || e0.v1 == e1.v0 || e0.v1 == e1.v1 {
+                    continue;
+                }
+                if hi0_pad.y < e1.lo.y
+                    || e1.hi.y < lo0_pad.y
+                    || hi0_pad.z < e1.lo.z
+                    || e1.hi.z < lo0_pad.z
+                {
+                    continue;
+                }
+                let p1 = positions[e1.v0 as usize];
+                let q1 = positions[e1.v1 as usize];
+                let (a, b, pa, qa, pb, qb) = if e0.edge_idx < e1.edge_idx {
+                    (e0.edge_idx, e1.edge_idx, p0, q0, p1, q1)
+                } else {
+                    (e1.edge_idx, e0.edge_idx, p1, q1, p0, q0)
+                };
+                let (s, t) = seg_seg_st(pa, qa, pb, qb);
+                if pa.lerp(qa, s).distance_squared(pb.lerp(qb, t)) <= r2 {
+                    ee_pairs.push((a, b));
+                }
+            }
+        }
+
+        if !nonfinite_edges.is_empty() {
+            let mut test_ee = |e0: SapEdge, e1: SapEdge| {
+                if e0.v0 == e1.v0 || e0.v0 == e1.v1 || e0.v1 == e1.v0 || e0.v1 == e1.v1 {
+                    return;
+                }
+                let lo0_pad = e0.lo - r_pad;
+                let hi0_pad = e0.hi + r_pad;
+                if hi0_pad.cmplt(e1.lo).any() || e1.hi.cmplt(lo0_pad).any() {
+                    return;
+                }
+                let p0 = positions[e0.v0 as usize];
+                let q0 = positions[e0.v1 as usize];
+                let p1 = positions[e1.v0 as usize];
+                let q1 = positions[e1.v1 as usize];
+                let (a, b, pa, qa, pb, qb) = if e0.edge_idx < e1.edge_idx {
+                    (e0.edge_idx, e1.edge_idx, p0, q0, p1, q1)
+                } else {
+                    (e1.edge_idx, e0.edge_idx, p1, q1, p0, q0)
+                };
+                let (s, t) = seg_seg_st(pa, qa, pb, qb);
+                if pa.lerp(qa, s).distance_squared(pb.lerp(qb, t)) <= r2 {
+                    ee_pairs.push((a, b));
+                }
+            };
+            for (idx, &nf) in nonfinite_edges.iter().enumerate() {
+                for &f in &sap_edges {
+                    test_ee(nf, f);
+                }
+                for &nf2 in &nonfinite_edges[(idx + 1)..] {
+                    test_ee(nf, nf2);
+                }
+            }
+        }
+        ee_pairs.sort_unstable();
 
         (vt_pairs, ee_pairs)
     }
@@ -4637,5 +4819,237 @@ mod tests {
         assert_eq!(wrap_angle_pi_local(f32::INFINITY), 0.0);
         assert_eq!(wrap_angle_pi_local(f32::NEG_INFINITY), 0.0);
         assert_eq!(wrap_angle_pi_local(f32::NAN), 0.0);
+    }
+
+    fn find_broadphase_pairs_bruteforce_oracle(
+        positions: &[Vec3],
+        faces: &[[u32; 3]],
+        face_torn: &[bool],
+        edges: &[[u32; 2]],
+        query_radius: f32,
+    ) -> BroadphasePairLists {
+        let mut vt_pairs = Vec::new();
+        let mut ee_pairs = Vec::new();
+        let r2 = query_radius * query_radius;
+
+        for (v_idx, &p) in positions.iter().enumerate() {
+            let v = v_idx as u32;
+            for (f_idx, &[a, b, c]) in faces.iter().enumerate() {
+                if face_torn.get(f_idx).copied().unwrap_or(false) {
+                    continue;
+                }
+                if v == a || v == b || v == c {
+                    continue;
+                }
+                let pa = positions[a as usize];
+                let pb = positions[b as usize];
+                let pc = positions[c as usize];
+                let lo = pa.min(pb).min(pc) - Vec3::splat(query_radius);
+                let hi = pa.max(pb).max(pc) + Vec3::splat(query_radius);
+                if p.cmplt(lo).any() || p.cmpgt(hi).any() {
+                    continue;
+                }
+                let q = closest_point_on_triangle(p, pa, pb, pc);
+                if p.distance_squared(q) <= r2 {
+                    vt_pairs.push((v, f_idx as u32));
+                }
+            }
+        }
+
+        for i in 0..edges.len() {
+            let ea = edges[i];
+            let p0 = positions[ea[0] as usize];
+            let q0 = positions[ea[1] as usize];
+            let lo0 = p0.min(q0) - Vec3::splat(query_radius);
+            let hi0 = p0.max(q0) + Vec3::splat(query_radius);
+            for (j_offset, &eb) in edges.iter().skip(i + 1).enumerate() {
+                let j = i + 1 + j_offset;
+                if ea[0] == eb[0] || ea[0] == eb[1] || ea[1] == eb[0] || ea[1] == eb[1] {
+                    continue;
+                }
+                let p1 = positions[eb[0] as usize];
+                let q1 = positions[eb[1] as usize];
+                let lo1 = p1.min(q1);
+                let hi1 = p1.max(q1);
+                if hi0.cmplt(lo1).any() || hi1.cmplt(lo0).any() {
+                    continue;
+                }
+                let (s, t) = seg_seg_st(p0, q0, p1, q1);
+                if p0.lerp(q0, s).distance_squared(p1.lerp(q1, t)) <= r2 {
+                    ee_pairs.push((i as u32, j as u32));
+                }
+            }
+        }
+
+        (vt_pairs, ee_pairs)
+    }
+
+    type FoldedClothMesh = (Vec<Vec3>, Vec<[u32; 3]>, Vec<bool>, Vec<[u32; 2]>);
+
+    fn build_folded_cloth_mesh(nx: usize, ny: usize) -> FoldedClothMesh {
+        let mut positions = Vec::with_capacity(nx * ny);
+        let spacing = 0.05_f32;
+        for j in 0..ny {
+            for i in 0..nx {
+                let u = i as f32 * spacing;
+                let v = j as f32 * spacing;
+                // Fold the cloth back onto itself along Y so there are real non-adjacent VT & EE overlaps.
+                let fold_z = if j > ny / 2 {
+                    (ny - 1 - j) as f32 * spacing
+                } else {
+                    v
+                };
+                let y = if j > ny / 2 {
+                    0.025 + 0.015 * (u * 5.0).sin()
+                } else {
+                    0.015 * (u * 5.0).cos()
+                };
+                positions.push(Vec3::new(u, y, fold_z));
+            }
+        }
+        let mut faces = Vec::with_capacity((nx - 1) * (ny - 1) * 2);
+        let mut edge_set = std::collections::BTreeSet::new();
+        for j in 0..(ny - 1) {
+            for i in 0..(nx - 1) {
+                let a = (j * nx + i) as u32;
+                let b = (j * nx + i + 1) as u32;
+                let c = ((j + 1) * nx + i) as u32;
+                let d = ((j + 1) * nx + i + 1) as u32;
+                faces.push([a, b, d]);
+                faces.push([a, d, c]);
+                for (u, v) in [(a, b), (b, d), (a, d), (d, c), (c, a)] {
+                    edge_set.insert((u.min(v), u.max(v)));
+                }
+            }
+        }
+        let mut face_torn = vec![false; faces.len()];
+        for idx in (0..faces.len()).step_by(17) {
+            face_torn[idx] = true;
+        }
+        let edges: Vec<[u32; 2]> = edge_set.into_iter().map(|(u, v)| [u, v]).collect();
+        (positions, faces, face_torn, edges)
+    }
+
+    #[test]
+    fn planar_dat_sap_broadphase_matches_bruteforce_exact_parity() {
+        let (positions, faces, face_torn, edges) = build_folded_cloth_mesh(12, 12);
+        let query_radius = 0.06_f32;
+
+        let (sap_vt, sap_ee) =
+            PlanarDatSolver::find_broadphase_pairs(&positions, &faces, &face_torn, &edges, query_radius);
+        let (bf_vt, bf_ee) =
+            find_broadphase_pairs_bruteforce_oracle(&positions, &faces, &face_torn, &edges, query_radius);
+
+        assert!(!bf_vt.is_empty() && !bf_ee.is_empty(), "expected non-empty folded cloth pairs");
+
+        let sap_vt_set: std::collections::BTreeSet<_> = sap_vt.iter().copied().collect();
+        let bf_vt_set: std::collections::BTreeSet<_> = bf_vt.iter().copied().collect();
+        let sap_ee_set: std::collections::BTreeSet<_> = sap_ee.iter().copied().collect();
+        let bf_ee_set: std::collections::BTreeSet<_> = bf_ee.iter().copied().collect();
+
+        assert_eq!(sap_vt_set, bf_vt_set, "VT pair set mismatch vs brute-force");
+        assert_eq!(sap_ee_set, bf_ee_set, "EE pair set mismatch vs brute-force");
+        assert_eq!(sap_vt, bf_vt, "VT sorted output order mismatch vs brute-force");
+        assert_eq!(sap_ee, bf_ee, "EE sorted output order mismatch vs brute-force");
+
+        // NaN / Inf vertex & bad radius must never panic.
+        let mut bad_pos = positions;
+        bad_pos[3] = Vec3::NAN;
+        bad_pos[7] = Vec3::INFINITY;
+        let _ = PlanarDatSolver::find_broadphase_pairs(&bad_pos, &faces, &face_torn, &edges, query_radius);
+        let (empty_vt, empty_ee) =
+            PlanarDatSolver::find_broadphase_pairs(&bad_pos, &faces, &face_torn, &edges, f32::NAN);
+        assert!(empty_vt.is_empty() && empty_ee.is_empty());
+    }
+
+    #[test]
+    #[ignore = "release timing benchmark; run with --release -- --ignored --nocapture"]
+    fn bench_planar_dat_2k_cloth_sap_vs_bruteforce() {
+        let (positions, faces, face_torn, edges) = build_folded_cloth_mesh(45, 45);
+        assert_eq!(positions.len(), 2025);
+        let query_radius = 0.045_f32;
+
+        // Verify parity on full 2k cloth first
+        let (sap_vt, sap_ee) =
+            PlanarDatSolver::find_broadphase_pairs(&positions, &faces, &face_torn, &edges, query_radius);
+        let (bf_vt, bf_ee) =
+            find_broadphase_pairs_bruteforce_oracle(&positions, &faces, &face_torn, &edges, query_radius);
+        assert_eq!(sap_vt, bf_vt);
+        assert_eq!(sap_ee, bf_ee);
+
+        let mut bf_us = Vec::new();
+        for _ in 0..7 {
+            let t0 = std::time::Instant::now();
+            let res = find_broadphase_pairs_bruteforce_oracle(
+                std::hint::black_box(&positions),
+                std::hint::black_box(&faces),
+                std::hint::black_box(&face_torn),
+                std::hint::black_box(&edges),
+                std::hint::black_box(query_radius),
+            );
+            std::hint::black_box(res);
+            bf_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        bf_us.sort_by(f64::total_cmp);
+
+        let mut sap_us = Vec::new();
+        for _ in 0..21 {
+            let t0 = std::time::Instant::now();
+            let res = PlanarDatSolver::find_broadphase_pairs(
+                std::hint::black_box(&positions),
+                std::hint::black_box(&faces),
+                std::hint::black_box(&face_torn),
+                std::hint::black_box(&edges),
+                std::hint::black_box(query_radius),
+            );
+            std::hint::black_box(res);
+            sap_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        sap_us.sort_by(f64::total_cmp);
+
+        let bf_p50 = bf_us[bf_us.len() / 2];
+        let bf_p99 = bf_us[(bf_us.len() - 1) * 99 / 100];
+        let sap_p50 = sap_us[sap_us.len() / 2];
+        let sap_p99 = sap_us[(sap_us.len() - 1) * 99 / 100];
+        eprintln!(
+            "BENCH_NEDO_2K_CLOTH: verts={} faces={} edges={} vt={} ee={} BEFORE_us(min={:.1}, p50={:.1}, p99={:.1}) AFTER_us(min={:.1}, p50={:.1}, p99={:.1}) speedup={:.1}x",
+            positions.len(),
+            faces.len(),
+            edges.len(),
+            sap_vt.len(),
+            sap_ee.len(),
+            bf_us[0],
+            bf_p50,
+            bf_p99,
+            sap_us[0],
+            sap_p50,
+            sap_p99,
+            bf_p50 / sap_p50,
+        );
+    }
+
+    #[test]
+    fn broadphase_ee_preserves_canonical_edge_order_for_nearly_parallel_edges() {
+        let positions = vec![
+            Vec3::new(0.9, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(-0.1, 0.0601, 0.0),
+            Vec3::new(1.1, 0.0599, 0.0),
+        ];
+        let query_radius = 0.06;
+
+        // Order A: edge 0 has larger lo.x (0.0) than edge 1 (-0.1), so X-SAP visits edge 1 first.
+        let edges_a = vec![[0u32, 1], [2, 3]];
+        let (_, ee_a) = PlanarDatSolver::find_broadphase_pairs(&positions, &[], &[], &edges_a, query_radius);
+        let (_, bf_a) = find_broadphase_pairs_bruteforce_oracle(&positions, &[], &[], &edges_a, query_radius);
+        assert_eq!(ee_a, bf_a);
+        assert_eq!(ee_a, vec![(0, 1)]);
+
+        // Order B: swapped edge indices (edge 0 now has smaller lo.x) also matches the oracle exactly.
+        let edges_b = vec![[2u32, 3], [0, 1]];
+        let (_, ee_b) = PlanarDatSolver::find_broadphase_pairs(&positions, &[], &[], &edges_b, query_radius);
+        let (_, bf_b) = find_broadphase_pairs_bruteforce_oracle(&positions, &[], &[], &edges_b, query_radius);
+        assert_eq!(ee_b, bf_b);
+        assert!(ee_b.is_empty());
     }
 }

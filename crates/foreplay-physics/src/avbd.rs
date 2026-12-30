@@ -287,23 +287,28 @@ impl AvbdRigidCollider {
         }
     }
 
-    /// Generates local contact sample vertices on the collider hull for planar/rigid contact.
-    #[must_use]
-    pub fn support_corners_local(self) -> Vec<Vec3> {
+    /// Stack-allocated variant of [`Self::support_corners_local`] avoiding per-body heap traffic.
+    #[inline]
+    fn support_corners_array(self) -> ([Vec3; 8], usize) {
+        let mut corners = [Vec3::ZERO; 8];
         match self {
-            Self::None => Vec::new(),
-            Self::Sphere { radius } => vec![Vec3::new(0.0, -radius.max(0.0), 0.0)],
+            Self::None => (corners, 0),
+            Self::Sphere { radius } => {
+                corners[0] = Vec3::new(0.0, -radius.max(0.0), 0.0);
+                (corners, 1)
+            }
             Self::Box { half_extents } => {
                 let he = half_extents.max(Vec3::ZERO);
-                let mut corners = Vec::with_capacity(8);
+                let mut idx = 0;
                 for sx in [-1.0_f32, 1.0] {
                     for sy in [-1.0_f32, 1.0] {
                         for sz in [-1.0_f32, 1.0] {
-                            corners.push(Vec3::new(sx * he.x, sy * he.y, sz * he.z));
+                            corners[idx] = Vec3::new(sx * he.x, sy * he.y, sz * he.z);
+                            idx += 1;
                         }
                     }
                 }
-                corners
+                (corners, 8)
             }
             Self::CapsuleY {
                 half_height,
@@ -311,9 +316,18 @@ impl AvbdRigidCollider {
             } => {
                 let r = radius.max(0.0);
                 let hh = half_height.max(0.0);
-                vec![Vec3::new(0.0, -(hh + r), 0.0), Vec3::new(0.0, hh + r, 0.0)]
+                corners[0] = Vec3::new(0.0, -(hh + r), 0.0);
+                corners[1] = Vec3::new(0.0, hh + r, 0.0);
+                (corners, 2)
             }
         }
+    }
+
+    /// Generates local contact sample vertices on the collider hull for planar/rigid contact.
+    #[must_use]
+    pub fn support_corners_local(self) -> Vec<Vec3> {
+        let (corners, len) = self.support_corners_array();
+        corners[..len].to_vec()
     }
 }
 
@@ -818,6 +832,140 @@ pub struct AvbdStepReport {
     pub max_penalty: f32,
 }
 
+/// Flat Compressed Sparse Row adjacency table reused across steps without inner `Vec` churn.
+#[derive(Debug, Clone)]
+struct FlatCsr<T> {
+    offsets: Vec<usize>,
+    data: Vec<T>,
+}
+
+impl<T> Default for FlatCsr<T> {
+    fn default() -> Self {
+        Self {
+            offsets: Vec::new(),
+            data: Vec::new(),
+        }
+    }
+}
+
+impl<T: Copy + Default> FlatCsr<T> {
+    #[inline]
+    fn slice(&self, row: usize) -> &[T] {
+        let start = self.offsets[row];
+        let end = self.offsets[row + 1];
+        &self.data[start..end]
+    }
+
+    fn begin_build(&mut self, num_rows: usize) {
+        self.offsets.clear();
+        self.offsets.resize(num_rows + 1, 0);
+    }
+
+    #[inline]
+    fn count_row(&mut self, row: usize) {
+        self.offsets[row + 1] += 1;
+    }
+
+    fn finish_counts(&mut self, cursor: &mut Vec<usize>) {
+        let mut sum = 0_usize;
+        for off in &mut self.offsets {
+            sum += *off;
+            *off = sum;
+        }
+        self.data.clear();
+        self.data.resize(sum, T::default());
+        cursor.clear();
+        cursor.extend_from_slice(&self.offsets[..self.offsets.len() - 1]);
+    }
+
+    #[inline]
+    fn push_entry(&mut self, cursor: &mut [usize], row: usize, value: T) {
+        let pos = cursor[row];
+        self.data[pos] = value;
+        cursor[row] = pos + 1;
+    }
+}
+
+#[inline]
+fn mix_topology_usize(mut h: u64, v: usize) -> u64 {
+    h ^= (v as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    h = h.rotate_left(27).wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^ (h >> 31)
+}
+
+/// Cached flat CSR constraint-to-DOF adjacency tables invalidated on any topology or
+/// in-place constraint endpoint mutation via a zero-alloc O(C) 64-bit fingerprint.
+#[derive(Debug, Clone)]
+struct AvbdTopologyCache {
+    topology_dirty: bool,
+    built_color_fp: Option<u64>,
+    built_csr_fp: Option<u64>,
+    node_dist: FlatCsr<usize>,
+    node_pins: FlatCsr<usize>,
+    node_tets: FlatCsr<(usize, usize)>,
+    node_attaches: FlatCsr<usize>,
+    body_attaches: FlatCsr<usize>,
+    body_joints: FlatCsr<usize>,
+    build_cursor: Vec<usize>,
+}
+
+impl Default for AvbdTopologyCache {
+    fn default() -> Self {
+        Self {
+            topology_dirty: true,
+            built_color_fp: None,
+            built_csr_fp: None,
+            node_dist: FlatCsr::default(),
+            node_pins: FlatCsr::default(),
+            node_tets: FlatCsr::default(),
+            node_attaches: FlatCsr::default(),
+            body_attaches: FlatCsr::default(),
+            body_joints: FlatCsr::default(),
+            build_cursor: Vec::new(),
+        }
+    }
+}
+
+impl PartialEq for AvbdTopologyCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SapAabbEntry {
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+    min_z: f64,
+    max_z: f64,
+    idx: usize,
+}
+
+/// Reusable per-step scratch buffers (zero steady-state heap reallocations after warmup).
+#[derive(Debug, Clone, Default)]
+struct AvbdStepScratch {
+    y_nodes: Vec<Vec3>,
+    y_body_pos: Vec<Vec3>,
+    y_body_rot: Vec<Quat>,
+    contacts: Vec<AvbdContactConstraint>,
+    node_contacts: FlatCsr<usize>,
+    body_contacts: FlatCsr<usize>,
+    csr_cursor: Vec<usize>,
+    sap_nodes: Vec<SapAabbEntry>,
+    sap_bodies: Vec<SapAabbEntry>,
+    nonfinite_nodes: Vec<usize>,
+    nonfinite_bodies: Vec<usize>,
+    candidate_pairs: Vec<(usize, usize)>,
+}
+
+impl PartialEq for AvbdStepScratch {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// Unified Augmented Vertex Block Descent (`AVBD`) physics world.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AvbdWorld {
@@ -833,6 +981,10 @@ pub struct AvbdWorld {
     color_buckets: Vec<Vec<usize>>,
     colors_dirty: bool,
     prev_step_dt: f32,
+    #[serde(skip)]
+    csr_cache: AvbdTopologyCache,
+    #[serde(skip)]
+    step_scratch: AvbdStepScratch,
 }
 
 impl Default for AvbdWorld {
@@ -858,6 +1010,8 @@ impl AvbdWorld {
             color_buckets: Vec::new(),
             colors_dirty: true,
             prev_step_dt: 0.0,
+            csr_cache: AvbdTopologyCache::default(),
+            step_scratch: AvbdStepScratch::default(),
         }
     }
 
@@ -866,6 +1020,7 @@ impl AvbdWorld {
         let idx = self.nodes.len();
         self.nodes.push(node);
         self.colors_dirty = true;
+        self.csr_cache.topology_dirty = true;
         idx
     }
 
@@ -873,6 +1028,7 @@ impl AvbdWorld {
     pub fn add_body(&mut self, body: AvbdRigidBody) -> usize {
         let idx = self.bodies.len();
         self.bodies.push(body);
+        self.csr_cache.topology_dirty = true;
         idx
     }
 
@@ -884,6 +1040,7 @@ impl AvbdWorld {
         let idx = self.distance_constraints.len();
         self.distance_constraints.push(c);
         self.colors_dirty = true;
+        self.csr_cache.topology_dirty = true;
         idx
     }
 
@@ -894,6 +1051,7 @@ impl AvbdWorld {
         }
         let idx = self.pin_constraints.len();
         self.pin_constraints.push(c);
+        self.csr_cache.topology_dirty = true;
         idx
     }
 
@@ -904,6 +1062,7 @@ impl AvbdWorld {
         }
         let idx = self.rigid_attachments.len();
         self.rigid_attachments.push(c);
+        self.csr_cache.topology_dirty = true;
         idx
     }
 
@@ -915,6 +1074,7 @@ impl AvbdWorld {
         }
         let idx = self.rigid_joints.len();
         self.rigid_joints.push(j);
+        self.csr_cache.topology_dirty = true;
         idx
     }
 
@@ -939,6 +1099,7 @@ impl AvbdWorld {
         let idx = self.tet_muscles.len();
         self.tet_muscles.push(elem);
         self.colors_dirty = true;
+        self.csr_cache.topology_dirty = true;
         idx
     }
 
@@ -1010,6 +1171,8 @@ impl AvbdWorld {
             }
         }
         self.colors_dirty = false;
+        let (color_fp, _) = self.topology_fingerprints();
+        self.csr_cache.built_color_fp = Some(color_fp);
         self.color_buckets.len()
     }
 
@@ -1036,6 +1199,147 @@ impl AvbdWorld {
         self.step_with_gaussian_gravity(dt, &[])
     }
 
+    /// Computes zero-alloc O(C) 64-bit integer fingerprints over `(color_graph, full_csr_graph)`
+    /// endpoints so any in-place mutation of `pub` constraint Vecs invalidates caches immediately.
+    #[inline]
+    fn topology_fingerprints(&self) -> (u64, u64) {
+        let mut color_fp = mix_topology_usize(0x517c_c1b7_2722_0a95, self.nodes.len());
+        color_fp = mix_topology_usize(color_fp, self.distance_constraints.len());
+        for c in &self.distance_constraints {
+            color_fp = mix_topology_usize(color_fp, c.a);
+            color_fp = mix_topology_usize(color_fp, c.b);
+        }
+        color_fp = mix_topology_usize(color_fp, self.tet_muscles.len());
+        for tet in &self.tet_muscles {
+            for &vi in &tet.indices {
+                color_fp = mix_topology_usize(color_fp, vi);
+            }
+        }
+
+        let mut csr_fp = mix_topology_usize(color_fp, self.bodies.len());
+        csr_fp = mix_topology_usize(csr_fp, self.pin_constraints.len());
+        for p in &self.pin_constraints {
+            csr_fp = mix_topology_usize(csr_fp, p.node);
+        }
+        csr_fp = mix_topology_usize(csr_fp, self.rigid_attachments.len());
+        for att in &self.rigid_attachments {
+            csr_fp = mix_topology_usize(csr_fp, att.node);
+            csr_fp = mix_topology_usize(csr_fp, att.body);
+        }
+        csr_fp = mix_topology_usize(csr_fp, self.rigid_joints.len());
+        for j in &self.rigid_joints {
+            csr_fp = mix_topology_usize(csr_fp, j.body_a);
+            csr_fp = mix_topology_usize(csr_fp, j.body_b);
+        }
+        (color_fp, csr_fp)
+    }
+
+    /// Rebuilds the cached flat CSR constraint adjacency tables in deterministic order.
+    fn rebuild_topology_csr(&mut self, csr_fp: u64) {
+        let n_nodes = self.nodes.len();
+        let n_bodies = self.bodies.len();
+        let csr = &mut self.csr_cache;
+
+        csr.node_dist.begin_build(n_nodes);
+        for c in &self.distance_constraints {
+            if c.a < n_nodes {
+                csr.node_dist.count_row(c.a);
+            }
+            if c.b < n_nodes {
+                csr.node_dist.count_row(c.b);
+            }
+        }
+        csr.node_dist.finish_counts(&mut csr.build_cursor);
+        for (ci, c) in self.distance_constraints.iter().enumerate() {
+            if c.a < n_nodes {
+                csr.node_dist.push_entry(&mut csr.build_cursor, c.a, ci);
+            }
+            if c.b < n_nodes {
+                csr.node_dist.push_entry(&mut csr.build_cursor, c.b, ci);
+            }
+        }
+
+        csr.node_pins.begin_build(n_nodes);
+        for p in &self.pin_constraints {
+            if p.node < n_nodes {
+                csr.node_pins.count_row(p.node);
+            }
+        }
+        csr.node_pins.finish_counts(&mut csr.build_cursor);
+        for (pi, p) in self.pin_constraints.iter().enumerate() {
+            if p.node < n_nodes {
+                csr.node_pins.push_entry(&mut csr.build_cursor, p.node, pi);
+            }
+        }
+
+        csr.node_tets.begin_build(n_nodes);
+        for tet in &self.tet_muscles {
+            for &vi in &tet.indices {
+                if vi < n_nodes {
+                    csr.node_tets.count_row(vi);
+                }
+            }
+        }
+        csr.node_tets.finish_counts(&mut csr.build_cursor);
+        for (ti, tet) in self.tet_muscles.iter().enumerate() {
+            for (corner, &vi) in tet.indices.iter().enumerate() {
+                if vi < n_nodes {
+                    csr.node_tets
+                        .push_entry(&mut csr.build_cursor, vi, (ti, corner));
+                }
+            }
+        }
+
+        csr.node_attaches.begin_build(n_nodes);
+        csr.body_attaches.begin_build(n_bodies);
+        for att in &self.rigid_attachments {
+            if att.node < n_nodes {
+                csr.node_attaches.count_row(att.node);
+            }
+            if att.body < n_bodies {
+                csr.body_attaches.count_row(att.body);
+            }
+        }
+        csr.node_attaches.finish_counts(&mut csr.build_cursor);
+        for (ai, att) in self.rigid_attachments.iter().enumerate() {
+            if att.node < n_nodes {
+                csr.node_attaches
+                    .push_entry(&mut csr.build_cursor, att.node, ai);
+            }
+        }
+        csr.body_attaches.finish_counts(&mut csr.build_cursor);
+        for (ai, att) in self.rigid_attachments.iter().enumerate() {
+            if att.body < n_bodies {
+                csr.body_attaches
+                    .push_entry(&mut csr.build_cursor, att.body, ai);
+            }
+        }
+
+        csr.body_joints.begin_build(n_bodies);
+        for j in &self.rigid_joints {
+            if j.body_a < n_bodies {
+                csr.body_joints.count_row(j.body_a);
+            }
+            if j.body_b < n_bodies {
+                csr.body_joints.count_row(j.body_b);
+            }
+        }
+        csr.body_joints.finish_counts(&mut csr.build_cursor);
+        for (ji, j) in self.rigid_joints.iter().enumerate() {
+            if j.body_a < n_bodies {
+                csr.body_joints
+                    .push_entry(&mut csr.build_cursor, j.body_a, ji);
+            }
+            if j.body_b < n_bodies {
+                csr.body_joints
+                    .push_entry(&mut csr.build_cursor, j.body_b, ji);
+            }
+        }
+
+        csr.built_csr_fp = Some(csr_fp);
+        csr.topology_dirty = false;
+    }
+
     /// Advances the simulation with additional stationary potential fields, sampled each substep.
     pub fn step_with_gaussian_gravity(
         &mut self,
@@ -1045,8 +1349,12 @@ impl AvbdWorld {
         if !dt.is_finite() || dt <= 0.0 || (self.nodes.is_empty() && self.bodies.is_empty()) {
             return AvbdStepReport::default();
         }
-        if self.colors_dirty {
+        let (color_fp, csr_fp) = self.topology_fingerprints();
+        if self.colors_dirty || self.csr_cache.built_color_fp != Some(color_fp) {
             self.rebuild_deterministic_coloring();
+        }
+        if self.csr_cache.topology_dirty || self.csr_cache.built_csr_fp != Some(csr_fp) {
+            self.rebuild_topology_csr(csr_fp);
         }
 
         let substeps = self.config.substeps.max(1);
@@ -1060,61 +1368,25 @@ impl AvbdWorld {
             ..AvbdStepReport::default()
         };
 
-        // Precompute node-to-constraint CSR-style lookup once per step (deterministic order).
         let n_nodes = self.nodes.len();
-        let mut node_dist: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
-        for (ci, c) in self.distance_constraints.iter().enumerate() {
-            if c.a < n_nodes {
-                node_dist[c.a].push(ci);
-            }
-            if c.b < n_nodes {
-                node_dist[c.b].push(ci);
-            }
-        }
-        let mut node_pins: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
-        for (pi, p) in self.pin_constraints.iter().enumerate() {
-            if p.node < n_nodes {
-                node_pins[p.node].push(pi);
-            }
-        }
-        let mut node_tets: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n_nodes];
-        for (ti, tet) in self.tet_muscles.iter().enumerate() {
-            for (corner, &vi) in tet.indices.iter().enumerate() {
-                if vi < n_nodes {
-                    node_tets[vi].push((ti, corner));
-                }
-            }
-        }
-        let mut node_attaches: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
-        let mut body_attaches: Vec<Vec<usize>> = vec![Vec::new(); self.bodies.len()];
-        for (ai, att) in self.rigid_attachments.iter().enumerate() {
-            if att.node < n_nodes {
-                node_attaches[att.node].push(ai);
-            }
-            if att.body < self.bodies.len() {
-                body_attaches[att.body].push(ai);
-            }
-        }
-        let mut body_joints: Vec<Vec<usize>> = vec![Vec::new(); self.bodies.len()];
-        for (ji, j) in self.rigid_joints.iter().enumerate() {
-            if j.body_a < self.bodies.len() {
-                body_joints[j.body_a].push(ji);
-            }
-            if j.body_b < self.bodies.len() {
-                body_joints[j.body_b].push(ji);
-            }
-        }
+        let n_bodies = self.bodies.len();
+
+        // Temporarily take ownership of cached CSR & scratch (O(1) pointer move, zero allocs)
+        // so inner block solvers can borrow `&mut self` cleanly without re-allocating.
+        let csr = std::mem::take(&mut self.csr_cache);
+        let mut scratch = std::mem::take(&mut self.step_scratch);
 
         for _ in 0..substeps {
             // 1. Warm-start duals & penalties
             self.prepare_substep_warm_start();
 
             // 2. Inertial targets & adaptive acceleration warm-start
-            let mut y_nodes = vec![Vec3::ZERO; n_nodes];
+            scratch.y_nodes.clear();
+            scratch.y_nodes.resize(n_nodes, Vec3::ZERO);
             for (i, node) in self.nodes.iter_mut().enumerate() {
                 node.prev_position = node.position;
                 if node.is_pinned() {
-                    y_nodes[i] = node.position;
+                    scratch.y_nodes[i] = node.position;
                     node.velocity = Vec3::ZERO;
                     continue;
                 }
@@ -1125,7 +1397,7 @@ impl AvbdWorld {
                     a_ext += gaussian_gravity_at(node.position, fields).as_vec3();
                 }
                 let y = node.position + v_damped * h + a_ext * h2;
-                y_nodes[i] = y;
+                scratch.y_nodes[i] = y;
 
                 // Adaptive warm-start: use previous frame's acceleration scaled by alignment with a_ext
                 if self.config.warm_start == AvbdWarmStartMode::AdaptiveDual
@@ -1144,15 +1416,16 @@ impl AvbdWorld {
                 }
             }
 
-            let n_bodies = self.bodies.len();
-            let mut y_body_pos = vec![Vec3::ZERO; n_bodies];
-            let mut y_body_rot = vec![Quat::IDENTITY; n_bodies];
+            scratch.y_body_pos.clear();
+            scratch.y_body_pos.resize(n_bodies, Vec3::ZERO);
+            scratch.y_body_rot.clear();
+            scratch.y_body_rot.resize(n_bodies, Quat::IDENTITY);
             for (bi, body) in self.bodies.iter_mut().enumerate() {
                 body.prev_position = body.position;
                 body.prev_orientation = body.orientation;
                 if body.is_kinematic || body.inv_mass <= 0.0 {
-                    y_body_pos[bi] = body.position;
-                    y_body_rot[bi] = body.orientation;
+                    scratch.y_body_pos[bi] = body.position;
+                    scratch.y_body_rot[bi] = body.orientation;
                     continue;
                 }
                 let ld = (-body.linear_damping.max(0.0) * h).exp();
@@ -1172,49 +1445,91 @@ impl AvbdWorld {
                 let d_theta = w_damped.as_dvec3() * f64::from(h) + w_dot * f64::from(h2);
                 let y_q = integrate_rot_dvec3(body.orientation, d_theta);
 
-                y_body_pos[bi] = y_p;
-                y_body_rot[bi] = y_q;
+                scratch.y_body_pos[bi] = y_p;
+                scratch.y_body_rot[bi] = y_q;
 
                 body.position = y_p;
                 body.orientation = y_q;
             }
 
-            // 3. Broadphase/narrowphase contact generation for this substep
-            let mut contacts = self.generate_contacts(&y_nodes, &y_body_pos);
-            report.active_contacts = contacts.len();
+            // 3. Broadphase/narrowphase contact generation into reusable scratch buffers
+            self.generate_contacts_into(&mut scratch);
+            report.active_contacts = scratch.contacts.len();
 
-            // Index contacts per node and per body
-            let mut node_contacts: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
-            let mut body_contacts: Vec<Vec<usize>> = vec![Vec::new(); n_bodies];
-            for (ci, ct) in contacts.iter().enumerate() {
+            // Index contacts per node and per body using reusable flat CSRs (0 reallocs).
+            scratch.node_contacts.begin_build(n_nodes);
+            scratch.body_contacts.begin_build(n_bodies);
+            for ct in &scratch.contacts {
                 match ct.kind {
                     AvbdContactKind::NodePlane { node, .. }
                     | AvbdContactKind::NodeInclinedPlane { node, .. } => {
                         if node < n_nodes {
-                            node_contacts[node].push(ci);
+                            scratch.node_contacts.count_row(node);
                         }
                     }
                     AvbdContactKind::NodeRigid { node, body, .. } => {
                         if node < n_nodes {
-                            node_contacts[node].push(ci);
+                            scratch.node_contacts.count_row(node);
                         }
                         if body < n_bodies {
-                            body_contacts[body].push(ci);
+                            scratch.body_contacts.count_row(body);
                         }
                     }
                     AvbdContactKind::RigidPlane { body, .. } => {
                         if body < n_bodies {
-                            body_contacts[body].push(ci);
+                            scratch.body_contacts.count_row(body);
                         }
                     }
                     AvbdContactKind::RigidRigid { body_a, body_b, .. } => {
                         if body_a < n_bodies {
-                            body_contacts[body_a].push(ci);
+                            scratch.body_contacts.count_row(body_a);
                         }
                         if body_b < n_bodies {
-                            body_contacts[body_b].push(ci);
+                            scratch.body_contacts.count_row(body_b);
                         }
                     }
+                }
+            }
+            scratch.node_contacts.finish_counts(&mut scratch.csr_cursor);
+            for (ci, ct) in scratch.contacts.iter().enumerate() {
+                match ct.kind {
+                    AvbdContactKind::NodePlane { node, .. }
+                    | AvbdContactKind::NodeInclinedPlane { node, .. }
+                    | AvbdContactKind::NodeRigid { node, .. } => {
+                        if node < n_nodes {
+                            scratch
+                                .node_contacts
+                                .push_entry(&mut scratch.csr_cursor, node, ci);
+                        }
+                    }
+                    AvbdContactKind::RigidPlane { .. } | AvbdContactKind::RigidRigid { .. } => {}
+                }
+            }
+            scratch.body_contacts.finish_counts(&mut scratch.csr_cursor);
+            for (ci, ct) in scratch.contacts.iter().enumerate() {
+                match ct.kind {
+                    AvbdContactKind::NodeRigid { body, .. }
+                    | AvbdContactKind::RigidPlane { body, .. } => {
+                        if body < n_bodies {
+                            scratch
+                                .body_contacts
+                                .push_entry(&mut scratch.csr_cursor, body, ci);
+                        }
+                    }
+                    AvbdContactKind::RigidRigid { body_a, body_b, .. } => {
+                        if body_a < n_bodies {
+                            scratch
+                                .body_contacts
+                                .push_entry(&mut scratch.csr_cursor, body_a, ci);
+                        }
+                        if body_b < n_bodies {
+                            scratch
+                                .body_contacts
+                                .push_entry(&mut scratch.csr_cursor, body_b, ci);
+                        }
+                    }
+                    AvbdContactKind::NodePlane { .. }
+                    | AvbdContactKind::NodeInclinedPlane { .. } => {}
                 }
             }
 
@@ -1234,14 +1549,14 @@ impl AvbdWorld {
                             }
                             self.solve_node_block_3x3(
                                 i,
-                                y_nodes[i],
+                                scratch.y_nodes[i],
                                 inv_h2,
-                                &node_dist[i],
-                                &node_pins[i],
-                                &node_attaches[i],
-                                &node_tets[i],
-                                &node_contacts[i],
-                                &contacts,
+                                csr.node_dist.slice(i),
+                                csr.node_pins.slice(i),
+                                csr.node_attaches.slice(i),
+                                csr.node_tets.slice(i),
+                                scratch.node_contacts.slice(i),
+                                &scratch.contacts,
                             );
                         }
                     }
@@ -1253,19 +1568,19 @@ impl AvbdWorld {
                         }
                         self.solve_rigid_block_6x6(
                             bi,
-                            y_body_pos[bi],
-                            y_body_rot[bi],
+                            scratch.y_body_pos[bi],
+                            scratch.y_body_rot[bi],
                             inv_h2,
-                            &body_attaches[bi],
-                            &body_joints[bi],
-                            &body_contacts[bi],
-                            &contacts,
+                            csr.body_attaches.slice(bi),
+                            csr.body_joints.slice(bi),
+                            scratch.body_contacts.slice(bi),
+                            &scratch.contacts,
                         );
                     }
                 }
 
                 // 4c. Dual Multiplier Ascent & Adaptive Penalty Update
-                let (max_res, max_pen) = self.update_duals_and_penalties(&mut contacts);
+                let (max_res, max_pen) = self.update_duals_and_penalties(&mut scratch.contacts);
                 report.max_constraint_residual = max_res;
                 report.max_penalty = max_pen;
             }
@@ -1305,6 +1620,8 @@ impl AvbdWorld {
             self.prev_step_dt = h;
         }
 
+        self.csr_cache = csr;
+        self.step_scratch = scratch;
         report
     }
 
@@ -1386,12 +1703,77 @@ impl AvbdWorld {
         }
     }
 
-    fn generate_contacts(
-        &self,
-        y_nodes: &[Vec3],
-        y_body_pos: &[Vec3],
-    ) -> Vec<AvbdContactConstraint> {
-        let mut out = Vec::new();
+    #[inline]
+    fn body_world_aabb(body: &AvbdRigidBody) -> Option<(DVec3, DVec3)> {
+        if !body.position.is_finite()
+            || !body.orientation.is_finite()
+            || (body.orientation.length_squared() - 1.0).abs() > 1.0e-3
+        {
+            return None;
+        }
+        let he = match body.collider {
+            AvbdRigidCollider::None => return None,
+            AvbdRigidCollider::Sphere { radius } => {
+                if !radius.is_finite() {
+                    return None;
+                }
+                DVec3::splat(f64::from(radius.max(0.0)))
+            }
+            AvbdRigidCollider::Box { half_extents } => {
+                if !half_extents.is_finite() {
+                    return None;
+                }
+                let h = half_extents.max(Vec3::ZERO).as_dvec3();
+                let q = body.orientation.as_dquat();
+                let ax = q * DVec3::X;
+                let ay = q * DVec3::Y;
+                let az = q * DVec3::Z;
+                ax.abs() * h.x + ay.abs() * h.y + az.abs() * h.z
+            }
+            AvbdRigidCollider::CapsuleY {
+                half_height,
+                radius,
+            } => {
+                if !half_height.is_finite() || !radius.is_finite() {
+                    return None;
+                }
+                let hh = f64::from(half_height.max(0.0));
+                let r = f64::from(radius.max(0.0));
+                let ay = body.orientation.as_dquat() * DVec3::Y;
+                ay.abs() * hh + DVec3::splat(r)
+            }
+        };
+        let pos = body.position.as_dvec3();
+        let min = pos - he;
+        let max = pos + he;
+        if min.is_finite() && max.is_finite() {
+            Some((min, max))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn node_world_aabb(node: &AvbdNode) -> Option<(DVec3, DVec3)> {
+        if !node.position.is_finite() || !node.radius.is_finite() {
+            return None;
+        }
+        let pos = node.position.as_dvec3();
+        let r = DVec3::splat(f64::from(node.radius.max(0.0)));
+        let min = pos - r;
+        let max = pos + r;
+        if min.is_finite() && max.is_finite() {
+            Some((min, max))
+        } else {
+            None
+        }
+    }
+
+    fn generate_contacts_into(&self, scratch: &mut AvbdStepScratch) {
+        // Covers both 0.03 sphere/node margin and local Chebyshev 0.025 on rotated 3D boxes
+        // (0.025 * sqrt(3) ~= 0.0433013) in f64 so large-coordinate f32 ULPs never drop contacts.
+        const BROADPHASE_MARGIN: f64 = 0.046;
+        scratch.contacts.clear();
         let init_kp = self.config.initial_penalty.max(25_000.0);
 
         // 1. Node vs global floor
@@ -1401,8 +1783,9 @@ impl AvbdWorld {
                     continue;
                 }
                 let margin = node.radius;
-                if node.position.y - margin < fy + 0.02 || y_nodes[ni].y - margin < fy + 0.02 {
-                    out.push(AvbdContactConstraint {
+                if node.position.y - margin < fy + 0.02 || scratch.y_nodes[ni].y - margin < fy + 0.02
+                {
+                    scratch.contacts.push(AvbdContactConstraint {
                         kind: AvbdContactKind::NodePlane {
                             node: ni,
                             plane_y: fy,
@@ -1419,40 +1802,152 @@ impl AvbdWorld {
         }
 
         // 2. Node vs inclined static planes
-        for (ni, node) in self.nodes.iter().enumerate() {
-            if node.is_pinned() {
-                continue;
-            }
-            for sp in &self.static_planes {
-                let d_cur = (node.position - sp.point).dot(sp.normal) - node.radius;
-                let d_pred = (y_nodes[ni] - sp.point).dot(sp.normal) - node.radius;
-                if d_cur < 0.02 || d_pred < 0.02 {
-                    out.push(AvbdContactConstraint {
-                        kind: AvbdContactKind::NodeInclinedPlane {
-                            node: ni,
-                            plane_point: sp.point,
-                            plane_normal: sp.normal,
-                        },
-                        normal: sp.normal,
-                        friction: sp.friction.min(node.friction).max(0.0),
-                        lambda_n: 0.0,
-                        penalty_n: init_kp,
-                        lambda_t: Vec3::ZERO,
-                        penalty_t: init_kp,
-                    });
+        if !self.static_planes.is_empty() {
+            for (ni, node) in self.nodes.iter().enumerate() {
+                if node.is_pinned() {
+                    continue;
+                }
+                for sp in &self.static_planes {
+                    let d_cur = (node.position - sp.point).dot(sp.normal) - node.radius;
+                    let d_pred = (scratch.y_nodes[ni] - sp.point).dot(sp.normal) - node.radius;
+                    if d_cur < 0.02 || d_pred < 0.02 {
+                        scratch.contacts.push(AvbdContactConstraint {
+                            kind: AvbdContactKind::NodeInclinedPlane {
+                                node: ni,
+                                plane_point: sp.point,
+                                plane_normal: sp.normal,
+                            },
+                            normal: sp.normal,
+                            friction: sp.friction.min(node.friction).max(0.0),
+                            lambda_n: 0.0,
+                            penalty_n: init_kp,
+                            lambda_t: Vec3::ZERO,
+                            penalty_t: init_kp,
+                        });
+                    }
                 }
             }
         }
 
-        // 3. Node vs rigid colliders
-        for (ni, node) in self.nodes.iter().enumerate() {
-            if node.is_pinned() {
+        // Build reusable 1D X-axis SAP AABB lists for finite bodies (used by both Node-Rigid & Rigid-Rigid).
+        scratch.sap_bodies.clear();
+        scratch.nonfinite_bodies.clear();
+        for (bi, body) in self.bodies.iter().enumerate() {
+            if matches!(body.collider, AvbdRigidCollider::None) {
                 continue;
             }
-            for (bi, body) in self.bodies.iter().enumerate() {
-                if matches!(body.collider, AvbdRigidCollider::None) {
+            if let Some((min, max)) = Self::body_world_aabb(body) {
+                scratch.sap_bodies.push(SapAabbEntry {
+                    min_x: min.x,
+                    max_x: max.x,
+                    min_y: min.y,
+                    max_y: max.y,
+                    min_z: min.z,
+                    max_z: max.z,
+                    idx: bi,
+                });
+            } else {
+                scratch.nonfinite_bodies.push(bi);
+            }
+        }
+        scratch.sap_bodies.sort_unstable_by(|a, b| {
+            a.min_x.total_cmp(&b.min_x).then_with(|| a.idx.cmp(&b.idx))
+        });
+
+        // 3. Node vs rigid colliders via 1D X-axis SAP broadphase
+        if !self.nodes.is_empty()
+            && (!scratch.sap_bodies.is_empty() || !scratch.nonfinite_bodies.is_empty())
+        {
+            scratch.sap_nodes.clear();
+            scratch.nonfinite_nodes.clear();
+            for (ni, node) in self.nodes.iter().enumerate() {
+                if node.is_pinned() {
                     continue;
                 }
+                if let Some((min, max)) = Self::node_world_aabb(node) {
+                    scratch.sap_nodes.push(SapAabbEntry {
+                        min_x: min.x,
+                        max_x: max.x,
+                        min_y: min.y,
+                        max_y: max.y,
+                        min_z: min.z,
+                        max_z: max.z,
+                        idx: ni,
+                    });
+                } else {
+                    scratch.nonfinite_nodes.push(ni);
+                }
+            }
+            scratch.sap_nodes.sort_unstable_by(|a, b| {
+                a.min_x.total_cmp(&b.min_x).then_with(|| a.idx.cmp(&b.idx))
+            });
+
+            scratch.candidate_pairs.clear();
+            // Pass A: body.min_x <= node.min_x <= body.max_x + BROADPHASE_MARGIN
+            let mut n_start = 0_usize;
+            for b in &scratch.sap_bodies {
+                while n_start < scratch.sap_nodes.len()
+                    && scratch.sap_nodes[n_start].min_x < b.min_x
+                {
+                    n_start += 1;
+                }
+                let limit_x = b.max_x + BROADPHASE_MARGIN;
+                for n in &scratch.sap_nodes[n_start..] {
+                    if n.min_x > limit_x {
+                        break;
+                    }
+                    if n.max_y + BROADPHASE_MARGIN >= b.min_y
+                        && b.max_y + BROADPHASE_MARGIN >= n.min_y
+                        && n.max_z + BROADPHASE_MARGIN >= b.min_z
+                        && b.max_z + BROADPHASE_MARGIN >= n.min_z
+                    {
+                        scratch.candidate_pairs.push((n.idx, b.idx));
+                    }
+                }
+            }
+            // Pass B: node.min_x < body.min_x <= node.max_x + BROADPHASE_MARGIN
+            let mut b_start = 0_usize;
+            for n in &scratch.sap_nodes {
+                while b_start < scratch.sap_bodies.len()
+                    && scratch.sap_bodies[b_start].min_x <= n.min_x
+                {
+                    b_start += 1;
+                }
+                let limit_x = n.max_x + BROADPHASE_MARGIN;
+                for b in &scratch.sap_bodies[b_start..] {
+                    if b.min_x > limit_x {
+                        break;
+                    }
+                    if n.max_y + BROADPHASE_MARGIN >= b.min_y
+                        && b.max_y + BROADPHASE_MARGIN >= n.min_y
+                        && n.max_z + BROADPHASE_MARGIN >= b.min_z
+                        && b.max_z + BROADPHASE_MARGIN >= n.min_z
+                    {
+                        scratch.candidate_pairs.push((n.idx, b.idx));
+                    }
+                }
+            }
+            // Non-finite AABB fallback (zero cost when all AABBs are finite).
+            if !scratch.nonfinite_nodes.is_empty() || !scratch.nonfinite_bodies.is_empty() {
+                for &ni in &scratch.nonfinite_nodes {
+                    for b in &scratch.sap_bodies {
+                        scratch.candidate_pairs.push((ni, b.idx));
+                    }
+                    for &bi in &scratch.nonfinite_bodies {
+                        scratch.candidate_pairs.push((ni, bi));
+                    }
+                }
+                for &bi in &scratch.nonfinite_bodies {
+                    for n in &scratch.sap_nodes {
+                        scratch.candidate_pairs.push((n.idx, bi));
+                    }
+                }
+            }
+
+            scratch.candidate_pairs.sort_unstable();
+            for &(ni, bi) in &scratch.candidate_pairs {
+                let node = &self.nodes[ni];
+                let body = &self.bodies[bi];
                 let (n, sd) =
                     body.collider
                         .eval_sdf(body.position, body.orientation, node.position);
@@ -1460,7 +1955,7 @@ impl AvbdWorld {
                     let contact_world = node.position - n * sd;
                     let local_anchor =
                         body.orientation.conjugate() * (contact_world - body.position);
-                    out.push(AvbdContactConstraint {
+                    scratch.contacts.push(AvbdContactConstraint {
                         kind: AvbdContactKind::NodeRigid {
                             node: ni,
                             body: bi,
@@ -1482,13 +1977,14 @@ impl AvbdWorld {
             if body.is_kinematic || body.inv_mass <= 0.0 {
                 continue;
             }
-            let corners = body.collider.support_corners_local();
+            let (corners_arr, corners_len) = body.collider.support_corners_array();
+            let corners = &corners_arr[..corners_len];
             if let Some(fy) = self.config.floor_y {
-                for &lp in &corners {
+                for &lp in corners {
                     let wp = body.world_point(lp);
-                    let yp = y_body_pos[bi] + body.orientation * lp;
+                    let yp = scratch.y_body_pos[bi] + body.orientation * lp;
                     if wp.y < fy + 0.03 || yp.y < fy + 0.03 {
-                        out.push(AvbdContactConstraint {
+                        scratch.contacts.push(AvbdContactConstraint {
                             kind: AvbdContactKind::RigidPlane {
                                 body: bi,
                                 local_point: lp,
@@ -1506,13 +2002,13 @@ impl AvbdWorld {
                 }
             }
             for sp in &self.static_planes {
-                for &lp in &corners {
+                for &lp in corners {
                     let wp = body.world_point(lp);
-                    let yp = y_body_pos[bi] + body.orientation * lp;
+                    let yp = scratch.y_body_pos[bi] + body.orientation * lp;
                     let d_cur = (wp - sp.point).dot(sp.normal);
                     let d_pred = (yp - sp.point).dot(sp.normal);
                     if d_cur < 0.03 || d_pred < 0.03 {
-                        out.push(AvbdContactConstraint {
+                        scratch.contacts.push(AvbdContactConstraint {
                             kind: AvbdContactKind::RigidPlane {
                                 body: bi,
                                 local_point: lp,
@@ -1531,17 +2027,61 @@ impl AvbdWorld {
             }
         }
 
-        // 5. Rigid vs Rigid stacking contacts (box-box, sphere-sphere, sphere-box)
-        for bi in 0..self.bodies.len() {
-            for bj in (bi + 1)..self.bodies.len() {
+        // 5. Rigid vs Rigid stacking contacts via 1D X-axis SAP broadphase
+        if scratch.sap_bodies.len() + scratch.nonfinite_bodies.len() >= 2 {
+            scratch.candidate_pairs.clear();
+            for i in 0..scratch.sap_bodies.len() {
+                let a = scratch.sap_bodies[i];
+                let limit_x = a.max_x + BROADPHASE_MARGIN;
+                for &b in &scratch.sap_bodies[(i + 1)..] {
+                    if b.min_x > limit_x {
+                        break;
+                    }
+                    if a.max_y + BROADPHASE_MARGIN >= b.min_y
+                        && b.max_y + BROADPHASE_MARGIN >= a.min_y
+                        && a.max_z + BROADPHASE_MARGIN >= b.min_z
+                        && b.max_z + BROADPHASE_MARGIN >= a.min_z
+                    {
+                        let (bi, bj) = if a.idx < b.idx {
+                            (a.idx, b.idx)
+                        } else {
+                            (b.idx, a.idx)
+                        };
+                        if !(self.bodies[bi].is_kinematic && self.bodies[bj].is_kinematic) {
+                            scratch.candidate_pairs.push((bi, bj));
+                        }
+                    }
+                }
+            }
+            if !scratch.nonfinite_bodies.is_empty() {
+                for (p, &nf_a) in scratch.nonfinite_bodies.iter().enumerate() {
+                    for &b in &scratch.sap_bodies {
+                        let (bi, bj) = if nf_a < b.idx {
+                            (nf_a, b.idx)
+                        } else {
+                            (b.idx, nf_a)
+                        };
+                        if !(self.bodies[bi].is_kinematic && self.bodies[bj].is_kinematic) {
+                            scratch.candidate_pairs.push((bi, bj));
+                        }
+                    }
+                    for &nf_b in &scratch.nonfinite_bodies[(p + 1)..] {
+                        let (bi, bj) = if nf_a < nf_b {
+                            (nf_a, nf_b)
+                        } else {
+                            (nf_b, nf_a)
+                        };
+                        if !(self.bodies[bi].is_kinematic && self.bodies[bj].is_kinematic) {
+                            scratch.candidate_pairs.push((bi, bj));
+                        }
+                    }
+                }
+            }
+
+            scratch.candidate_pairs.sort_unstable();
+            for &(bi, bj) in &scratch.candidate_pairs {
                 let a = &self.bodies[bi];
                 let b = &self.bodies[bj];
-                if (a.is_kinematic && b.is_kinematic)
-                    || matches!(a.collider, AvbdRigidCollider::None)
-                    || matches!(b.collider, AvbdRigidCollider::None)
-                {
-                    continue;
-                }
                 let mu_f = 0.5 * (a.friction + b.friction);
                 match (a.collider, b.collider) {
                     (
@@ -1555,7 +2095,7 @@ impl AvbdWorld {
                             let n = if dist > 1.0e-6 { d / dist } else { Vec3::Y };
                             let la = a.orientation.conjugate() * (-n * ra);
                             let lb = b.orientation.conjugate() * (n * rb);
-                            out.push(AvbdContactConstraint {
+                            scratch.contacts.push(AvbdContactConstraint {
                                 kind: AvbdContactKind::RigidRigid {
                                     body_a: bi,
                                     body_b: bj,
@@ -1575,17 +2115,28 @@ impl AvbdWorld {
                         AvbdRigidCollider::Box { half_extents: he_a },
                         AvbdRigidCollider::Box { half_extents: he_b },
                     ) => {
-                        append_box_box_contacts(bi, bj, a, b, he_a, he_b, mu_f, init_kp, &mut out);
+                        append_box_box_contacts(
+                            bi,
+                            bj,
+                            a,
+                            b,
+                            he_a,
+                            he_b,
+                            mu_f,
+                            init_kp,
+                            &mut scratch.contacts,
+                        );
                     }
                     _ => {
                         // Support-corner SDF manifold (both directions: A corners vs B, B corners vs A)
-                        for &lp_a in &a.collider.support_corners_local() {
+                        let (corners_a, len_a) = a.collider.support_corners_array();
+                        for &lp_a in &corners_a[..len_a] {
                             let wp_a = a.world_point(lp_a);
                             let (n_b, sd) = b.collider.eval_sdf(b.position, b.orientation, wp_a);
                             if sd < 0.025 {
                                 let wp_b = wp_a - n_b * sd;
                                 let lp_b = b.orientation.conjugate() * (wp_b - b.position);
-                                out.push(AvbdContactConstraint {
+                                scratch.contacts.push(AvbdContactConstraint {
                                     kind: AvbdContactKind::RigidRigid {
                                         body_a: bi,
                                         body_b: bj,
@@ -1601,13 +2152,14 @@ impl AvbdWorld {
                                 });
                             }
                         }
-                        for &lp_b in &b.collider.support_corners_local() {
+                        let (corners_b, len_b) = b.collider.support_corners_array();
+                        for &lp_b in &corners_b[..len_b] {
                             let wp_b = b.world_point(lp_b);
                             let (n_a, sd) = a.collider.eval_sdf(a.position, a.orientation, wp_b);
                             if sd < 0.025 {
                                 let wp_a = wp_b - n_a * sd;
                                 let lp_a = a.orientation.conjugate() * (wp_a - a.position);
-                                out.push(AvbdContactConstraint {
+                                scratch.contacts.push(AvbdContactConstraint {
                                     kind: AvbdContactKind::RigidRigid {
                                         body_a: bi,
                                         body_b: bj,
@@ -1628,8 +2180,6 @@ impl AvbdWorld {
                 }
             }
         }
-
-        out
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2628,7 +3178,8 @@ fn append_box_box_contacts(
     let support_a =
         he_a.x * neg_n_in_a.x.abs() + he_a.y * neg_n_in_a.y.abs() + he_a.z * neg_n_in_a.z.abs();
 
-    for &lp_a in &a.collider.support_corners_local() {
+    let (corners_a, len_a) = a.collider.support_corners_array();
+    for &lp_a in &corners_a[..len_a] {
         let wp_a = a.world_point(lp_a);
         if (wp_a - a.position).dot(-n) <= 0.0 {
             continue;
@@ -2655,7 +3206,8 @@ fn append_box_box_contacts(
         }
     }
 
-    for &lp_b in &b.collider.support_corners_local() {
+    let (corners_b, len_b) = b.collider.support_corners_array();
+    for &lp_b in &corners_b[..len_b] {
         let wp_b = b.world_point(lp_b);
         if (wp_b - b.position).dot(n) <= 0.0 {
             continue;
@@ -3112,6 +3664,625 @@ mod tests {
         assert!(
             angle <= 0.55,
             "ragdoll cone limit exceeded: angle={angle} rad > 0.55"
+        );
+    }
+
+    /// Reference O(N_nodes*N_bodies + N_bodies^2) brute-force contact generator for exact parity & benches.
+    fn generate_contacts_bruteforce_oracle(
+        world: &AvbdWorld,
+        y_nodes: &[Vec3],
+        y_body_pos: &[Vec3],
+    ) -> Vec<AvbdContactConstraint> {
+        let mut out = Vec::new();
+        let init_kp = world.config.initial_penalty.max(25_000.0);
+
+        if let Some(fy) = world.config.floor_y {
+            for (ni, node) in world.nodes.iter().enumerate() {
+                if node.is_pinned() {
+                    continue;
+                }
+                let margin = node.radius;
+                if node.position.y - margin < fy + 0.02 || y_nodes[ni].y - margin < fy + 0.02 {
+                    out.push(AvbdContactConstraint {
+                        kind: AvbdContactKind::NodePlane {
+                            node: ni,
+                            plane_y: fy,
+                        },
+                        normal: Vec3::Y,
+                        friction: node.friction.max(0.0).min(world.config.floor_friction),
+                        lambda_n: 0.0,
+                        penalty_n: init_kp,
+                        lambda_t: Vec3::ZERO,
+                        penalty_t: init_kp,
+                    });
+                }
+            }
+        }
+
+        for (ni, node) in world.nodes.iter().enumerate() {
+            if node.is_pinned() {
+                continue;
+            }
+            for sp in &world.static_planes {
+                let d_cur = (node.position - sp.point).dot(sp.normal) - node.radius;
+                let d_pred = (y_nodes[ni] - sp.point).dot(sp.normal) - node.radius;
+                if d_cur < 0.02 || d_pred < 0.02 {
+                    out.push(AvbdContactConstraint {
+                        kind: AvbdContactKind::NodeInclinedPlane {
+                            node: ni,
+                            plane_point: sp.point,
+                            plane_normal: sp.normal,
+                        },
+                        normal: sp.normal,
+                        friction: sp.friction.min(node.friction).max(0.0),
+                        lambda_n: 0.0,
+                        penalty_n: init_kp,
+                        lambda_t: Vec3::ZERO,
+                        penalty_t: init_kp,
+                    });
+                }
+            }
+        }
+
+        for (ni, node) in world.nodes.iter().enumerate() {
+            if node.is_pinned() {
+                continue;
+            }
+            for (bi, body) in world.bodies.iter().enumerate() {
+                if matches!(body.collider, AvbdRigidCollider::None) {
+                    continue;
+                }
+                let (n, sd) =
+                    body.collider
+                        .eval_sdf(body.position, body.orientation, node.position);
+                if sd - node.radius < 0.03 {
+                    let contact_world = node.position - n * sd;
+                    let local_anchor =
+                        body.orientation.conjugate() * (contact_world - body.position);
+                    out.push(AvbdContactConstraint {
+                        kind: AvbdContactKind::NodeRigid {
+                            node: ni,
+                            body: bi,
+                            local_anchor,
+                        },
+                        normal: n,
+                        friction: node.friction.max(body.friction),
+                        lambda_n: 0.0,
+                        penalty_n: init_kp,
+                        lambda_t: Vec3::ZERO,
+                        penalty_t: init_kp,
+                    });
+                }
+            }
+        }
+
+        for (bi, body) in world.bodies.iter().enumerate() {
+            if body.is_kinematic || body.inv_mass <= 0.0 {
+                continue;
+            }
+            let corners = body.collider.support_corners_local();
+            if let Some(fy) = world.config.floor_y {
+                for &lp in &corners {
+                    let wp = body.world_point(lp);
+                    let yp = y_body_pos[bi] + body.orientation * lp;
+                    if wp.y < fy + 0.03 || yp.y < fy + 0.03 {
+                        out.push(AvbdContactConstraint {
+                            kind: AvbdContactKind::RigidPlane {
+                                body: bi,
+                                local_point: lp,
+                                plane_point: Vec3::new(wp.x, fy, wp.z),
+                                plane_normal: Vec3::Y,
+                            },
+                            normal: Vec3::Y,
+                            friction: body.friction.min(world.config.floor_friction),
+                            lambda_n: 0.0,
+                            penalty_n: init_kp,
+                            lambda_t: Vec3::ZERO,
+                            penalty_t: init_kp,
+                        });
+                    }
+                }
+            }
+            for sp in &world.static_planes {
+                for &lp in &corners {
+                    let wp = body.world_point(lp);
+                    let yp = y_body_pos[bi] + body.orientation * lp;
+                    let d_cur = (wp - sp.point).dot(sp.normal);
+                    let d_pred = (yp - sp.point).dot(sp.normal);
+                    if d_cur < 0.03 || d_pred < 0.03 {
+                        out.push(AvbdContactConstraint {
+                            kind: AvbdContactKind::RigidPlane {
+                                body: bi,
+                                local_point: lp,
+                                plane_point: sp.point,
+                                plane_normal: sp.normal,
+                            },
+                            normal: sp.normal,
+                            friction: body.friction.min(sp.friction),
+                            lambda_n: 0.0,
+                            penalty_n: init_kp,
+                            lambda_t: Vec3::ZERO,
+                            penalty_t: init_kp,
+                        });
+                    }
+                }
+            }
+        }
+
+        for bi in 0..world.bodies.len() {
+            for bj in (bi + 1)..world.bodies.len() {
+                let a = &world.bodies[bi];
+                let b = &world.bodies[bj];
+                if (a.is_kinematic && b.is_kinematic)
+                    || matches!(a.collider, AvbdRigidCollider::None)
+                    || matches!(b.collider, AvbdRigidCollider::None)
+                {
+                    continue;
+                }
+                let mu_f = 0.5 * (a.friction + b.friction);
+                match (a.collider, b.collider) {
+                    (
+                        AvbdRigidCollider::Sphere { radius: ra },
+                        AvbdRigidCollider::Sphere { radius: rb },
+                    ) => {
+                        let d = a.position - b.position;
+                        let dist = d.length();
+                        let sum_r = ra + rb;
+                        if dist < sum_r + 0.03 {
+                            let n = if dist > 1.0e-6 { d / dist } else { Vec3::Y };
+                            let la = a.orientation.conjugate() * (-n * ra);
+                            let lb = b.orientation.conjugate() * (n * rb);
+                            out.push(AvbdContactConstraint {
+                                kind: AvbdContactKind::RigidRigid {
+                                    body_a: bi,
+                                    body_b: bj,
+                                    local_point_a: la,
+                                    local_point_b: lb,
+                                },
+                                normal: n,
+                                friction: mu_f,
+                                lambda_n: 0.0,
+                                penalty_n: init_kp,
+                                lambda_t: Vec3::ZERO,
+                                penalty_t: init_kp,
+                            });
+                        }
+                    }
+                    (
+                        AvbdRigidCollider::Box { half_extents: he_a },
+                        AvbdRigidCollider::Box { half_extents: he_b },
+                    ) => {
+                        append_box_box_contacts(bi, bj, a, b, he_a, he_b, mu_f, init_kp, &mut out);
+                    }
+                    _ => {
+                        for &lp_a in &a.collider.support_corners_local() {
+                            let wp_a = a.world_point(lp_a);
+                            let (n_b, sd) = b.collider.eval_sdf(b.position, b.orientation, wp_a);
+                            if sd < 0.025 {
+                                let wp_b = wp_a - n_b * sd;
+                                let lp_b = b.orientation.conjugate() * (wp_b - b.position);
+                                out.push(AvbdContactConstraint {
+                                    kind: AvbdContactKind::RigidRigid {
+                                        body_a: bi,
+                                        body_b: bj,
+                                        local_point_a: lp_a,
+                                        local_point_b: lp_b,
+                                    },
+                                    normal: n_b,
+                                    friction: mu_f,
+                                    lambda_n: 0.0,
+                                    penalty_n: init_kp,
+                                    lambda_t: Vec3::ZERO,
+                                    penalty_t: init_kp,
+                                });
+                            }
+                        }
+                        for &lp_b in &b.collider.support_corners_local() {
+                            let wp_b = b.world_point(lp_b);
+                            let (n_a, sd) = a.collider.eval_sdf(a.position, a.orientation, wp_b);
+                            if sd < 0.025 {
+                                let wp_a = wp_b - n_a * sd;
+                                let lp_a = a.orientation.conjugate() * (wp_a - a.position);
+                                out.push(AvbdContactConstraint {
+                                    kind: AvbdContactKind::RigidRigid {
+                                        body_a: bi,
+                                        body_b: bj,
+                                        local_point_a: lp_a,
+                                        local_point_b: lp_b,
+                                    },
+                                    normal: -n_a,
+                                    friction: mu_f,
+                                    lambda_n: 0.0,
+                                    penalty_n: init_kp,
+                                    lambda_t: Vec3::ZERO,
+                                    penalty_t: init_kp,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn build_avbd_1k_node_200_body_world() -> AvbdWorld {
+        let mut w = AvbdWorld::new(AvbdConfig {
+            substeps: 1,
+            primal_iterations: 4,
+            dual_iterations: 2,
+            floor_y: Some(0.0),
+            ..AvbdConfig::default()
+        });
+        for i in 0..1_000 {
+            let x = (i % 40) as f32 * 0.65;
+            let z = (i / 40) as f32 * 0.65;
+            let y = 0.25 + ((i * 7) % 5) as f32 * 0.12;
+            let mut n = AvbdNode::dynamic(Vec3::new(x, y, z), 0.25);
+            n.radius = 0.08;
+            w.add_node(n);
+            if i % 40 > 0 {
+                w.add_distance_constraint(AvbdDistanceConstraint::new(
+                    i - 1,
+                    i,
+                    0.65,
+                    AvbdStiffness::Finite(2_000.0),
+                ));
+            }
+        }
+        for bi in 0..200 {
+            let x = (bi % 20) as f32 * 1.3 + 0.15;
+            let z = (bi / 20) as f32 * 1.6 + 0.15;
+            let y = 0.35 + (bi % 3) as f32 * 0.28;
+            let mut body = match bi % 4 {
+                0 => {
+                    let mut b = AvbdRigidBody::dynamic_box(
+                        Vec3::new(x, y, z),
+                        Vec3::new(0.28, 0.22, 0.25),
+                        3.0,
+                    );
+                    b.orientation = Quat::from_euler(
+                        bevy_math::EulerRot::XYZ,
+                        0.2 * (bi as f32 % 5.0),
+                        0.3 * (bi as f32 % 4.0),
+                        0.15,
+                    )
+                    .normalize();
+                    b
+                }
+                1 => AvbdRigidBody::dynamic_sphere(Vec3::new(x, y, z), 0.26, 2.5),
+                2 => {
+                    let mut b = AvbdRigidBody::dynamic_box(
+                        Vec3::new(x, y, z),
+                        Vec3::new(0.2, 0.3, 0.2),
+                        2.0,
+                    );
+                    b.collider = AvbdRigidCollider::CapsuleY {
+                        half_height: 0.25,
+                        radius: 0.18,
+                    };
+                    b.orientation = Quat::from_rotation_z(0.35).normalize();
+                    b
+                }
+                _ => {
+                    // Place adjacent pair close enough to produce real rigid-rigid contacts.
+                    AvbdRigidBody::dynamic_box(
+                        Vec3::new(x - 0.9, y, z),
+                        Vec3::new(0.25, 0.25, 0.25),
+                        2.0,
+                    )
+                }
+            };
+            body.prev_position = body.position;
+            body.prev_orientation = body.orientation;
+            w.add_body(body);
+        }
+        w
+    }
+
+    #[test]
+    fn avbd_sap_contact_parity_zero_steady_alloc_and_nonfinite_safety() {
+        let mut w = build_avbd_1k_node_200_body_world();
+        let y_nodes: Vec<Vec3> = w.nodes.iter().map(|n| n.position).collect();
+        let y_body_pos: Vec<Vec3> = w.bodies.iter().map(|b| b.position).collect();
+
+        let oracle = generate_contacts_bruteforce_oracle(&w, &y_nodes, &y_body_pos);
+        let mut scratch = AvbdStepScratch {
+            y_nodes: y_nodes.clone(),
+            y_body_pos: y_body_pos.clone(),
+            ..AvbdStepScratch::default()
+        };
+        w.generate_contacts_into(&mut scratch);
+
+        assert!(
+            !oracle.is_empty(),
+            "expected non-empty contacts in 1k-node/200-body scene"
+        );
+        assert_eq!(
+            scratch.contacts, oracle,
+            "1D X-axis SAP contacts must match brute-force oracle identically"
+        );
+
+        // Warm up scratch & CSR cache, then verify steady-state capacities stay stable (0 reallocs).
+        w.step(1.0 / 60.0);
+        w.step(1.0 / 60.0);
+        let cap_y_nodes = w.step_scratch.y_nodes.capacity();
+        let cap_y_bodies = w.step_scratch.y_body_pos.capacity();
+        let cap_sap_nodes = w.step_scratch.sap_nodes.capacity();
+        let cap_sap_bodies = w.step_scratch.sap_bodies.capacity();
+        let ptr_node_dist = w.csr_cache.node_dist.data.as_ptr();
+        for _ in 0..4 {
+            w.step(1.0 / 60.0);
+        }
+        assert_eq!(w.step_scratch.y_nodes.capacity(), cap_y_nodes);
+        assert_eq!(w.step_scratch.y_body_pos.capacity(), cap_y_bodies);
+        assert_eq!(w.step_scratch.sap_nodes.capacity(), cap_sap_nodes);
+        assert_eq!(w.step_scratch.sap_bodies.capacity(), cap_sap_bodies);
+        assert_eq!(
+            w.csr_cache.node_dist.data.as_ptr(),
+            ptr_node_dist,
+            "cached CSR must not rebuild when topology is unchanged"
+        );
+
+        // Adding a new constraint must invalidate CSR cache cleanly.
+        w.add_distance_constraint(AvbdDistanceConstraint::new(
+            0,
+            2,
+            1.0,
+            AvbdStiffness::Finite(1_000.0),
+        ));
+        assert!(w.csr_cache.topology_dirty);
+        w.step(1.0 / 60.0);
+        assert!(!w.csr_cache.topology_dirty);
+
+        // NaN / Inf AABBs must never panic in SAP sort or broadphase.
+        let mut bad_w = AvbdWorld::new(AvbdConfig {
+            floor_y: None,
+            ..AvbdConfig::default()
+        });
+        bad_w.add_node(AvbdNode::dynamic(Vec3::NAN, 1.0));
+        bad_w.add_node(AvbdNode::dynamic(Vec3::INFINITY, 1.0));
+        bad_w.add_node(AvbdNode::dynamic(Vec3::ZERO, 1.0));
+        bad_w.add_body(AvbdRigidBody::dynamic_sphere(Vec3::NAN, 0.5, 1.0));
+        bad_w.add_body(AvbdRigidBody::dynamic_box(
+            Vec3::new(f32::INFINITY, 0.0, 0.0),
+            Vec3::splat(0.5),
+            1.0,
+        ));
+        bad_w.add_body(AvbdRigidBody::dynamic_sphere(Vec3::ZERO, 0.5, 1.0));
+        let mut bad_scratch = AvbdStepScratch {
+            y_nodes: bad_w.nodes.iter().map(|n| n.position).collect(),
+            y_body_pos: bad_w.bodies.iter().map(|b| b.position).collect(),
+            ..AvbdStepScratch::default()
+        };
+        bad_w.generate_contacts_into(&mut bad_scratch);
+        // The finite node at (0,0,0) must still detect the finite sphere at (0,0,0).
+        assert!(
+            bad_scratch.contacts.iter().any(|c| matches!(
+                c.kind,
+                AvbdContactKind::NodeRigid { node: 2, body: 2, .. }
+            )),
+            "finite contact must survive alongside NaN/Inf AABBs"
+        );
+    }
+
+    #[test]
+    fn avbd_in_place_constraint_mutation_invalidates_csr_and_coloring() {
+        let cfg = AvbdConfig {
+            gravity: Vec3::ZERO,
+            substeps: 1,
+            primal_iterations: 6,
+            dual_iterations: 3,
+            floor_y: None,
+            ..AvbdConfig::default()
+        };
+        let mut mutated = AvbdWorld::new(cfg);
+        mutated.add_node(AvbdNode::pinned(Vec3::ZERO));
+        mutated.add_node(AvbdNode::dynamic(Vec3::new(1.0, 0.0, 0.0), 1.0));
+        mutated.add_node(AvbdNode::dynamic(Vec3::new(2.0, 0.0, 0.0), 1.0));
+        mutated.add_distance_constraint(AvbdDistanceConstraint::new(
+            0,
+            1,
+            1.0,
+            AvbdStiffness::Finite(5_000.0),
+        ));
+        // Warm up CSR and graph coloring with constraint (0, 1).
+        mutated.step(1.0 / 60.0);
+        assert_eq!(mutated.nodes[2].position.x, 2.0);
+
+        // Mutate the public constraint endpoint IN PLACE without changing `.len()`.
+        mutated.distance_constraints[0].b = 2;
+        mutated.distance_constraints[0].rest_length = 0.5;
+        mutated.distance_constraints[0].lambda = 0.0;
+
+        // Build a fresh reference world with identical state and constraint (0, 2).
+        let mut fresh = AvbdWorld::new(cfg);
+        fresh.nodes = mutated.nodes.clone();
+        fresh.add_distance_constraint(AvbdDistanceConstraint::new(
+            0,
+            2,
+            0.5,
+            AvbdStiffness::Finite(5_000.0),
+        ));
+        fresh.prev_step_dt = mutated.prev_step_dt;
+
+        mutated.step(1.0 / 60.0);
+        fresh.step(1.0 / 60.0);
+
+        assert!(
+            mutated.nodes[2].position.x < 1.9,
+            "node 2 must be pulled by in-place mutated constraint, got x={}",
+            mutated.nodes[2].position.x
+        );
+        assert_ne!(
+            mutated.nodes[0].color, mutated.nodes[2].color,
+            "graph coloring must rebuild so endpoints 0 and 2 do not share a color"
+        );
+        assert_eq!(
+            mutated.state_digest(),
+            fresh.state_digest(),
+            "in-place constraint edit must match fresh world bit-for-bit"
+        );
+    }
+
+    #[test]
+    fn avbd_sap_rotated_box_chebyshev_and_large_coord_ulp_parity() {
+        // (a) 45-deg rotated Box-Box where local Chebyshev 0.025 projects to ~0.03394 > 0.031
+        // along World-X (and 3D diagonal corner case projecting up to ~0.04157 along World-X).
+        let rot45 = Quat::from_rotation_z(std::f32::consts::FRAC_PI_4);
+        let mut w_rot = AvbdWorld::new(AvbdConfig {
+            floor_y: None,
+            ..AvbdConfig::default()
+        });
+        let mut box_a = AvbdRigidBody::dynamic_box(Vec3::ZERO, Vec3::splat(0.5), 1.0);
+        box_a.orientation = rot45;
+        let mut box_b = AvbdRigidBody::dynamic_box(
+            rot45 * Vec3::new(1.024, 1.024, 0.0),
+            Vec3::splat(0.5),
+            1.0,
+        );
+        box_b.orientation = rot45;
+        // Also add the axis-aligned (1.024, 1.024, 0) rotated 45 deg around Z in-place.
+        let mut box_c = AvbdRigidBody::dynamic_box(
+            Vec3::new(10.0, 0.0, 0.0),
+            Vec3::splat(0.5),
+            1.0,
+        );
+        box_c.orientation = rot45;
+        let mut box_d = AvbdRigidBody::dynamic_box(
+            Vec3::new(10.0 + 1.024, 1.024, 0.0),
+            Vec3::splat(0.5),
+            1.0,
+        );
+        box_d.orientation = rot45;
+        // 3D diagonal corner-to-corner rotated so (1,1,1)/sqrt(3) aligns with +X (gap ~0.04157).
+        let rot_diag =
+            Quat::from_rotation_arc(Vec3::splat(1.0).normalize(), Vec3::X).normalize();
+        let mut box_e = AvbdRigidBody::dynamic_box(Vec3::new(30.0, 0.0, 0.0), Vec3::splat(0.5), 1.0);
+        box_e.orientation = rot_diag;
+        let mut box_f = AvbdRigidBody::dynamic_box(
+            Vec3::new(30.0, 0.0, 0.0) + rot_diag * Vec3::splat(1.024),
+            Vec3::splat(0.5),
+            1.0,
+        );
+        box_f.orientation = rot_diag;
+        for b in [box_a, box_b, box_c, box_d, box_e, box_f] {
+            w_rot.add_body(b);
+        }
+        let y_body_pos: Vec<Vec3> = w_rot.bodies.iter().map(|b| b.position).collect();
+        let oracle_rot = generate_contacts_bruteforce_oracle(&w_rot, &[], &y_body_pos);
+        let mut scratch_rot = AvbdStepScratch {
+            y_body_pos,
+            ..AvbdStepScratch::default()
+        };
+        w_rot.generate_contacts_into(&mut scratch_rot);
+        let pair_01_count = oracle_rot
+            .iter()
+            .filter(|c| matches!(c.kind, AvbdContactKind::RigidRigid { body_a: 0, body_b: 1, .. }))
+            .count();
+        assert_eq!(pair_01_count, 4, "expected 4 rotated box-box corner contacts");
+        let pair_45_count = oracle_rot
+            .iter()
+            .filter(|c| matches!(c.kind, AvbdContactKind::RigidRigid { body_a: 4, body_b: 5, .. }))
+            .count();
+        assert!(pair_45_count >= 2, "expected 3D diagonal box-box corner contacts");
+        assert_eq!(
+            scratch_rot.contacts, oracle_rot,
+            "rotated box SAP contacts must match brute-force oracle identically"
+        );
+
+        // (b) Large-coordinate f32 ULP test: at x = 524288.0 (ulp = 0.0625), f32 addition
+        // `524288.0 + 0.031` rounds down to `524288.0`; f64 SAP must preserve the contact.
+        let mut w_big = AvbdWorld::new(AvbdConfig {
+            floor_y: None,
+            ..AvbdConfig::default()
+        });
+        let mut node = AvbdNode::dynamic(Vec3::new(524_288.0 + 0.0625, 0.0, 0.0), 1.0);
+        node.radius = 0.01;
+        w_big.add_node(node);
+        w_big.add_body(AvbdRigidBody::dynamic_sphere(
+            Vec3::new(524_288.0, 0.0, 0.0),
+            0.03,
+            1.0,
+        ));
+        let y_nodes = vec![w_big.nodes[0].position];
+        let y_bodies = vec![w_big.bodies[0].position];
+        let oracle_big = generate_contacts_bruteforce_oracle(&w_big, &y_nodes, &y_bodies);
+        let mut scratch_big = AvbdStepScratch {
+            y_nodes,
+            y_body_pos: y_bodies,
+            ..AvbdStepScratch::default()
+        };
+        w_big.generate_contacts_into(&mut scratch_big);
+        assert_eq!(oracle_big.len(), 1, "expected 1 large-coord node-sphere contact");
+        assert_eq!(
+            scratch_big.contacts, oracle_big,
+            "large-coordinate f64 SAP must match brute-force oracle identically"
+        );
+    }
+
+    #[test]
+    #[ignore = "release timing benchmark; run with --release -- --ignored --nocapture"]
+    fn bench_avbd_1k_node_200_body_sap_vs_bruteforce() {
+        let mut w = build_avbd_1k_node_200_body_world();
+        w.step(1.0 / 60.0); // warmup CSR + scratch
+        let y_nodes: Vec<Vec3> = w.nodes.iter().map(|n| n.position).collect();
+        let y_body_pos: Vec<Vec3> = w.bodies.iter().map(|b| b.position).collect();
+
+        // Measure BEFORE: brute-force contact generation + uncached Vec<Vec<usize>> CSR rebuild
+        let mut bf_us = Vec::new();
+        for _ in 0..15 {
+            let t0 = std::time::Instant::now();
+            let contacts = generate_contacts_bruteforce_oracle(
+                std::hint::black_box(&w),
+                std::hint::black_box(&y_nodes),
+                std::hint::black_box(&y_body_pos),
+            );
+            let n_nodes = w.nodes.len();
+            let mut node_dist: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
+            for (ci, c) in w.distance_constraints.iter().enumerate() {
+                if c.a < n_nodes {
+                    node_dist[c.a].push(ci);
+                }
+                if c.b < n_nodes {
+                    node_dist[c.b].push(ci);
+                }
+            }
+            std::hint::black_box((contacts, node_dist));
+            bf_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        bf_us.sort_by(f64::total_cmp);
+
+        // Measure AFTER: SAP contact generation with reusable scratch (cached CSR = 0 work)
+        let mut scratch = AvbdStepScratch {
+            y_nodes: y_nodes.clone(),
+            y_body_pos: y_body_pos.clone(),
+            ..AvbdStepScratch::default()
+        };
+        w.generate_contacts_into(&mut scratch); // warmup
+        let mut sap_us = Vec::new();
+        for _ in 0..21 {
+            let t0 = std::time::Instant::now();
+            w.generate_contacts_into(std::hint::black_box(&mut scratch));
+            std::hint::black_box(scratch.contacts.len());
+            sap_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        sap_us.sort_by(f64::total_cmp);
+
+        let bf_p50 = bf_us[bf_us.len() / 2];
+        let bf_p99 = bf_us[(bf_us.len() - 1) * 99 / 100];
+        let sap_p50 = sap_us[sap_us.len() / 2];
+        let sap_p99 = sap_us[(sap_us.len() - 1) * 99 / 100];
+        eprintln!(
+            "BENCH_AVBD_1K_200: nodes=1000 bodies=200 contacts={} BEFORE_us(min={:.1}, p50={:.1}, p99={:.1}) AFTER_us(min={:.1}, p50={:.1}, p99={:.1}) speedup={:.1}x",
+            scratch.contacts.len(),
+            bf_us[0],
+            bf_p50,
+            bf_p99,
+            sap_us[0],
+            sap_p50,
+            sap_p99,
+            bf_p50 / sap_p50,
         );
     }
 }

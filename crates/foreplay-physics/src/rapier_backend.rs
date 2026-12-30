@@ -4581,13 +4581,19 @@ impl HotswapPhysicsBridge3D {
         }
     }
 
-    /// Restore or synchronize `PhysicsWorldState` from a state snapshot.
+    /// Restore or synchronize `PhysicsWorldState` from a state snapshot in O(N + M) time.
     pub fn restore_world_state(snapshot: &PhysicsStateSnapshot3D, world: &mut PhysicsWorldState) {
         world.gravity = snapshot.gravity;
         world.time_elapsed = snapshot.time_elapsed;
 
+        let mut cache = BodySlotCache::default();
+        cache.rebuild_slots(&world.bodies);
+
         for body in &snapshot.bodies {
-            if let Some(b) = world.get_body_mut(body.id) {
+            if let Some(&idx) = cache.slots.get(&body.id)
+                && let Some(b) = world.bodies.get_mut(idx)
+                && b.id == body.id
+            {
                 b.position = body.position;
                 b.velocity = body.linear_velocity;
                 b.angular_velocity = body.angular_velocity;
@@ -4606,7 +4612,9 @@ impl HotswapPhysicsBridge3D {
                 new_body.restitution = body.restitution;
                 new_body.collision_layer = body.collision_layer;
                 new_body.collision_mask = body.collision_mask;
-                world.add_body(new_body);
+                let new_idx = world.bodies.len();
+                world.bodies.push(new_body);
+                cache.slots.insert(body.id, new_idx);
             }
         }
     }
@@ -4617,25 +4625,46 @@ impl HotswapPhysicsBridge3D {
         Self::restore_world_state(&snapshot, world);
     }
 
-    /// Zero-intermediate-allocation direct sync from `RapierSpace3D` into `PhysicsWorldState`.
+    /// O(N) direct sync from `RapierSpace3D` into `PhysicsWorldState` using a fresh slot cache.
+    #[cfg(test)]
     fn sync_rapier_to_world_state(space: &RapierSpace3D, world: &mut PhysicsWorldState) {
+        let mut cache = BodySlotCache::default();
+        Self::sync_rapier_to_world_state_cached(space, world, &mut cache);
+    }
+
+    /// O(N) direct sync from `RapierSpace3D` into `PhysicsWorldState` with a persistent validated
+    /// `NodeId -> Vec<PhysicsBody3D>` slot cache.
+    fn sync_rapier_to_world_state_cached(
+        space: &RapierSpace3D,
+        world: &mut PhysicsWorldState,
+        cache: &mut BodySlotCache,
+    ) {
         world.gravity = space.gravity;
         world.time_elapsed = space.time_elapsed;
+        let prev_len = world.bodies.len();
         world.bodies.retain(|b| {
             space
                 .node_to_body
                 .get(&b.id)
                 .is_some_and(|&h| space.bodies.get(h).is_some())
         });
+        let pruned = world.bodies.len() != prev_len;
+        let mut rebuilt = false;
+        if pruned || cache.slots.len() != world.bodies.len() {
+            cache.rebuild_slots(&world.bodies);
+            rebuilt = true;
+        }
 
         for (&node_id, &handle) in &space.node_to_body {
             let Some(rb) = space.bodies.get(handle) else {
                 continue;
             };
+            let existing_idx = cache.resolve_slot(&world.bodies, node_id, &mut rebuilt);
             let (pos, vel, ang, grounded, final_mass, col_layer, col_mask, rest) =
                 Self::body_state_from_rapier(space, node_id, rb);
 
-            if let Some(b) = world.get_body_mut(node_id) {
+            if let Some(idx) = existing_idx {
+                let b = &mut world.bodies[idx];
                 b.position = pos;
                 b.velocity = vel;
                 b.angular_velocity = ang;
@@ -4654,7 +4683,9 @@ impl HotswapPhysicsBridge3D {
                 new_body.restitution = rest;
                 new_body.collision_layer = col_layer;
                 new_body.collision_mask = col_mask;
-                world.add_body(new_body);
+                let new_idx = world.bodies.len();
+                world.bodies.push(new_body);
+                cache.slots.insert(node_id, new_idx);
             }
         }
     }
@@ -4666,11 +4697,54 @@ impl HotswapPhysicsBridge3D {
     }
 }
 
+/// Validated O(1) `NodeId -> index` slot cache for `PhysicsWorldState::bodies`.
+#[derive(Debug, Default)]
+struct BodySlotCache {
+    slots: HashMap<NodeId, usize>,
+}
+
+impl BodySlotCache {
+    fn rebuild_slots(&mut self, bodies: &[PhysicsBody3D]) {
+        self.slots.clear();
+        if self.slots.capacity() < bodies.len() {
+            self.slots.reserve(bodies.len() - self.slots.capacity());
+        }
+        for (idx, b) in bodies.iter().enumerate() {
+            self.slots.entry(b.id).or_insert(idx);
+        }
+    }
+
+    #[inline]
+    fn resolve_slot(
+        &mut self,
+        bodies: &[PhysicsBody3D],
+        id: NodeId,
+        rebuilt: &mut bool,
+    ) -> Option<usize> {
+        if let Some(&idx) = self.slots.get(&id)
+            && bodies.get(idx).is_some_and(|b| b.id == id)
+        {
+            return Some(idx);
+        }
+        if !*rebuilt {
+            self.rebuild_slots(bodies);
+            *rebuilt = true;
+            if let Some(&idx) = self.slots.get(&id)
+                && bodies.get(idx).is_some_and(|b| b.id == id)
+            {
+                return Some(idx);
+            }
+        }
+        None
+    }
+}
+
 /// Stateful physics backend wrapping `RapierSpace3D` for live A/B switching in `PhysicsServer3D`.
 #[derive(Debug)]
 pub struct RapierBackend3D {
     space: Arc<RwLock<RapierSpace3D>>,
     world_state: Arc<RwLock<PhysicsWorldState>>,
+    body_slot_cache: RwLock<BodySlotCache>,
 }
 
 impl RapierBackend3D {
@@ -4679,7 +4753,11 @@ impl RapierBackend3D {
         space: Arc<RwLock<RapierSpace3D>>,
         world_state: Arc<RwLock<PhysicsWorldState>>,
     ) -> Self {
-        Self { space, world_state }
+        Self {
+            space,
+            world_state,
+            body_slot_cache: RwLock::new(BodySlotCache::default()),
+        }
     }
 
     #[must_use]
@@ -4706,10 +4784,14 @@ impl PhysicsBackend for RapierBackend3D {
             .world_state
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cache = self
+            .body_slot_cache
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // NOTE: Lazy dirty-flag skip is NOT safe while `PhysicsServer3D::get_body` /
         // `extract_state` / `hotswap_preserving_bodies` in `lib.rs` read `world_state` directly.
-        // Use direct zero-alloc sync instead of allocating `PhysicsStateSnapshot3D`.
-        HotswapPhysicsBridge3D::sync_rapier_to_world_state(&space, &mut world);
+        // Use O(N) validated slot-cached direct sync without allocating `PhysicsStateSnapshot3D`.
+        HotswapPhysicsBridge3D::sync_rapier_to_world_state_cached(&space, &mut world, cache);
     }
 }
 
@@ -4723,6 +4805,11 @@ impl StatefulPhysicsBackend for RapierBackend3D {
             .world_state
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut cache = self
+            .body_slot_cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut rebuilt = false;
         let mut bodies = Vec::with_capacity(space.node_to_body.len());
         for (&node_id, &handle) in &space.node_to_body {
             let Some(rb) = space.bodies.get(handle) else {
@@ -4730,9 +4817,11 @@ impl StatefulPhysicsBackend for RapierBackend3D {
             };
             let (pos, vel, ang, grounded, final_mass, col_layer, col_mask, rest) =
                 HotswapPhysicsBridge3D::body_state_from_rapier(&space, node_id, rb);
-            let collider = world_guard
-                .get_body(node_id)
-                .map_or(Collider3D::Sphere { radius: 0.5 }, |b| b.collider.clone());
+            let collider = cache
+                .resolve_slot(&world_guard.bodies, node_id, &mut rebuilt)
+                .map_or(Collider3D::Sphere { radius: 0.5 }, |idx| {
+                    world_guard.bodies[idx].collider
+                });
             let mut body = PhysicsBody3D::new(node_id, pos, collider);
             body.velocity = vel;
             body.angular_velocity = ang;
@@ -4762,6 +4851,11 @@ impl StatefulPhysicsBackend for RapierBackend3D {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         HotswapPhysicsBridge3D::sync_world_to_rapier(&new_state, &mut space);
+        let cache = self
+            .body_slot_cache
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.rebuild_slots(&new_state.bodies);
         *self
             .world_state
             .write()
@@ -6758,6 +6852,304 @@ mod tests {
         assert!(
             shared_server.get_body(removed_id).is_some(),
             "re-injected body reusing a previously removed NodeId must survive step()"
+        );
+    }
+
+    /// Reference O(N^2) sync + extract mirroring the pre-optimization `world.get_body_mut` /
+    /// `world.get_body` implementation for exact parity and release benchmark comparisons.
+    fn baseline_sync_rapier_to_world_state(space: &RapierSpace3D, world: &mut PhysicsWorldState) {
+        world.gravity = space.gravity;
+        world.time_elapsed = space.time_elapsed;
+        world.bodies.retain(|b| {
+            space
+                .node_to_body
+                .get(&b.id)
+                .is_some_and(|&h| space.bodies.get(h).is_some())
+        });
+        for (&node_id, &handle) in &space.node_to_body {
+            let Some(rb) = space.bodies.get(handle) else {
+                continue;
+            };
+            let (pos, vel, ang, grounded, final_mass, col_layer, col_mask, rest) =
+                HotswapPhysicsBridge3D::body_state_from_rapier(space, node_id, rb);
+            if let Some(b) = world.get_body_mut(node_id) {
+                b.position = pos;
+                b.velocity = vel;
+                b.angular_velocity = ang;
+                b.grounded = grounded;
+                b.mass = final_mass;
+                b.restitution = rest;
+                b.collision_layer = col_layer;
+                b.collision_mask = col_mask;
+            } else {
+                let mut new_body =
+                    PhysicsBody3D::new(node_id, pos, Collider3D::Sphere { radius: 0.5 });
+                new_body.velocity = vel;
+                new_body.angular_velocity = ang;
+                new_body.grounded = grounded;
+                new_body.mass = final_mass;
+                new_body.restitution = rest;
+                new_body.collision_layer = col_layer;
+                new_body.collision_mask = col_mask;
+                world.add_body(new_body);
+            }
+        }
+    }
+
+    fn baseline_extract_state(
+        space: &RapierSpace3D,
+        world_guard: &PhysicsWorldState,
+    ) -> PhysicsWorldState {
+        let mut bodies = Vec::with_capacity(space.node_to_body.len());
+        for (&node_id, &handle) in &space.node_to_body {
+            let Some(rb) = space.bodies.get(handle) else {
+                continue;
+            };
+            let (pos, vel, ang, grounded, final_mass, col_layer, col_mask, rest) =
+                HotswapPhysicsBridge3D::body_state_from_rapier(space, node_id, rb);
+            let collider = world_guard
+                .get_body(node_id)
+                .map_or(Collider3D::Sphere { radius: 0.5 }, |b| b.collider);
+            let mut body = PhysicsBody3D::new(node_id, pos, collider);
+            body.velocity = vel;
+            body.angular_velocity = ang;
+            body.grounded = grounded;
+            body.mass = final_mass;
+            body.restitution = rest;
+            body.collision_layer = col_layer;
+            body.collision_mask = col_mask;
+            bodies.push(body);
+        }
+        PhysicsWorldState {
+            bodies,
+            static_aabbs: world_guard.static_aabbs.clone(),
+            grind_rails: world_guard.grind_rails.clone(),
+            areas: world_guard.areas.clone(),
+            spring_joints: world_guard.spring_joints.clone(),
+            distance_joints: world_guard.distance_joints.clone(),
+            hinge_joints: world_guard.hinge_joints.clone(),
+            gravity: space.gravity,
+            time_elapsed: space.time_elapsed,
+        }
+    }
+
+    fn build_2k_rapier_scene(body_count: usize) -> (RapierSpace3D, PhysicsWorldState) {
+        let mut space = RapierSpace3D::new();
+        let mut world = PhysicsWorldState::new();
+        let floor_id = NodeId::new(1, 1).unwrap();
+        space.add_rigid_body(
+            floor_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(0.0, -0.5, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            floor_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(500.0, 0.5, 500.0),
+            },
+            0.0,
+            0.5,
+            1,
+            1,
+        );
+        world.bodies.push(PhysicsBody3D::new(
+            floor_id,
+            Vec3::new(0.0, -0.5, 0.0),
+            Collider3D::Aabb {
+                half_extents: Vec3::new(500.0, 0.5, 500.0),
+            },
+        ));
+
+        for i in 1..body_count {
+            let id = NodeId::new((i + 1) as u32, 1).unwrap();
+            let gx = (i % 50) as f32 * 2.5;
+            let gz = (i / 50) as f32 * 2.5;
+            let sleeping = i % 2 == 0;
+            let pos = Vec3::new(gx, if sleeping { 0.5 } else { 3.0 + (i % 7) as f32 }, gz);
+            space.add_rigid_body(
+                id,
+                &RigidBodyConfig3D {
+                    body_type: BodyType::Dynamic,
+                    position: pos,
+                    can_sleep: true,
+                    sleeping,
+                    ..Default::default()
+                },
+            );
+            space.add_collider(
+                id,
+                ShapeConfig3D::Cuboid {
+                    half_extents: Vec3::splat(0.45),
+                },
+                0.1,
+                0.5,
+                1,
+                1,
+            );
+            let collider = if i % 3 == 0 {
+                Collider3D::Aabb {
+                    half_extents: Vec3::splat(0.45),
+                }
+            } else {
+                Collider3D::Sphere { radius: 0.45 }
+            };
+            world.bodies.push(PhysicsBody3D::new(id, pos, collider));
+        }
+        (space, world)
+    }
+
+    fn canonicalize_world_bodies(mut state: PhysicsWorldState) -> PhysicsWorldState {
+        state.bodies.sort_by_key(|b| (b.id.index, b.id.generation));
+        state
+    }
+
+    #[test]
+    fn rapier_2k_body_sync_extract_and_restore_exact_parity() {
+        let (space_a, world_a) = build_2k_rapier_scene(2_000);
+        let (mut space_b, mut world_b) = build_2k_rapier_scene(2_000);
+
+        let mut backend = RapierBackend3D::new(
+            Arc::new(RwLock::new(space_a)),
+            Arc::new(RwLock::new(world_a)),
+        );
+
+        for step_idx in 0..4 {
+            backend.step(1.0 / 60.0);
+            space_b.step(1.0 / 60.0);
+            baseline_sync_rapier_to_world_state(&space_b, &mut world_b);
+
+            if step_idx == 2 {
+                // Remove a body and reverse world_state ordering to verify slot-cache invalidation.
+                let drop_id = NodeId::new(42, 1).unwrap();
+                backend.space().write().unwrap().remove_rigid_body(drop_id);
+                space_b.remove_rigid_body(drop_id);
+                backend.world_state.write().unwrap().bodies.reverse();
+            }
+        }
+
+        let got_world = canonicalize_world_bodies(backend.world_state.read().unwrap().clone());
+        let exp_world = canonicalize_world_bodies(world_b.clone());
+        assert_eq!(got_world, exp_world, "synced world_state must match O(N^2) baseline exactly");
+
+        let got_extract = canonicalize_world_bodies(backend.extract_state());
+        let exp_extract = canonicalize_world_bodies(baseline_extract_state(&space_b, &world_b));
+        assert_eq!(got_extract, exp_extract, "extract_state must match O(N^2) baseline exactly");
+
+        // Verify sleeping body property mutations (e.g., restitution & collision mask) always sync.
+        let sleeper_id = NodeId::new(3, 1).unwrap();
+        {
+            let sp_arc = backend.space();
+            let mut sp = sp_arc.write().unwrap();
+            if let Some(&ch) = sp.node_to_collider.get(&sleeper_id)
+                && let Some(co) = sp.colliders.get_mut(ch)
+            {
+                co.set_restitution(0.87);
+                co.set_collision_groups(r3d::InteractionGroups::new(
+                    r3d::Group::from_bits_truncate(0b0101),
+                    r3d::Group::from_bits_truncate(0b1010),
+                    r3d::InteractionTestMode::And,
+                ));
+            }
+        }
+        backend.step(1.0 / 60.0);
+        let synced_sleeper = backend
+            .world_state
+            .read()
+            .unwrap()
+            .get_body(sleeper_id)
+            .cloned()
+            .unwrap();
+        assert!((synced_sleeper.restitution - 0.87).abs() < 1e-6);
+        assert_eq!(synced_sleeper.collision_layer, 0b0101);
+        assert_eq!(synced_sleeper.collision_mask, 0b1010);
+
+        // Verify restore_world_state O(N+M) parity on 2,000 bodies.
+        let snap = HotswapPhysicsBridge3D::snapshot_rapier(&space_b);
+        let mut restored_new = PhysicsWorldState::new();
+        HotswapPhysicsBridge3D::restore_world_state(&snap, &mut restored_new);
+        assert_eq!(restored_new.bodies.len(), snap.bodies.len());
+        let mut restored_existing = world_b.clone();
+        HotswapPhysicsBridge3D::restore_world_state(&snap, &mut restored_existing);
+        assert_eq!(
+            canonicalize_world_bodies(restored_existing).bodies.len(),
+            snap.bodies.len()
+        );
+    }
+
+    #[test]
+    #[ignore = "release timing benchmark; run with --release -- --ignored --nocapture"]
+    fn bench_rapier_2k_body_sync_and_extract() {
+        let (mut space, world_init) = build_2k_rapier_scene(2_000);
+        // Settle bodies slightly so we have a realistic mix of awake + sleeping bodies.
+        for _ in 0..5 {
+            space.step(1.0 / 60.0);
+        }
+
+        // Measure BEFORE (O(N^2) baseline sync + extract)
+        let mut world_bf = world_init.clone();
+        baseline_sync_rapier_to_world_state(&space, &mut world_bf);
+        let mut bf_us = Vec::new();
+        for _ in 0..15 {
+            let t0 = std::time::Instant::now();
+            baseline_sync_rapier_to_world_state(
+                std::hint::black_box(&space),
+                std::hint::black_box(&mut world_bf),
+            );
+            let ex = baseline_extract_state(
+                std::hint::black_box(&space),
+                std::hint::black_box(&world_bf),
+            );
+            std::hint::black_box(ex);
+            bf_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        bf_us.sort_by(f64::total_cmp);
+
+        // Measure AFTER (O(N) slot-cached sync + extract)
+        let backend = RapierBackend3D::new(
+            Arc::new(RwLock::new(space)),
+            Arc::new(RwLock::new(world_init)),
+        );
+        {
+            let sp = backend.space.read().unwrap();
+            let mut w = backend.world_state.write().unwrap();
+            let mut cache = backend.body_slot_cache.write().unwrap();
+            HotswapPhysicsBridge3D::sync_rapier_to_world_state_cached(&sp, &mut w, &mut cache);
+        }
+        let mut opt_us = Vec::new();
+        for _ in 0..21 {
+            let t0 = std::time::Instant::now();
+            {
+                let sp = backend.space.read().unwrap();
+                let mut w = backend.world_state.write().unwrap();
+                let mut cache = backend.body_slot_cache.write().unwrap();
+                HotswapPhysicsBridge3D::sync_rapier_to_world_state_cached(
+                    std::hint::black_box(&sp),
+                    std::hint::black_box(&mut w),
+                    std::hint::black_box(&mut cache),
+                );
+            }
+            let ex = backend.extract_state();
+            std::hint::black_box(ex);
+            opt_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        opt_us.sort_by(f64::total_cmp);
+
+        let bf_p50 = bf_us[bf_us.len() / 2];
+        let bf_p99 = bf_us[(bf_us.len() - 1) * 99 / 100];
+        let opt_p50 = opt_us[opt_us.len() / 2];
+        let opt_p99 = opt_us[(opt_us.len() - 1) * 99 / 100];
+        eprintln!(
+            "BENCH_RAPIER_2K_SYNC_EXTRACT: bodies=2000 BEFORE_us(min={:.1}, p50={:.1}, p99={:.1}) AFTER_us(min={:.1}, p50={:.1}, p99={:.1}) speedup={:.1}x",
+            bf_us[0],
+            bf_p50,
+            bf_p99,
+            opt_us[0],
+            opt_p50,
+            opt_p99,
+            bf_p50 / opt_p50,
         );
     }
 }
