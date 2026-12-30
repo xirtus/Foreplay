@@ -10,17 +10,26 @@
 //! balance layer) so both compose cleanly with zero duplication.
 
 pub mod bus;
+pub mod distill_int8;
 pub mod engine;
 pub mod flat_mlp;
 pub mod index;
 pub mod kdtree;
 pub mod layer;
 pub mod phase;
+pub mod phase_flow;
 pub mod pose;
+pub mod rig_chain;
+pub mod slab_256;
+pub mod spec_match;
 pub mod style_cond;
 pub mod transition;
 
 pub use bus::{EventSink, FlowBus, FlowEvent, NeighborProbe, ProsodyFrame, StyleVector, WorldProbes};
+pub use distill_int8::{
+    DistilledFilmBank, DistilledFilmLayer, DistilledMlp8, DistilledScratch8, WGSL_WORKGROUP_SPEC,
+    distill_from_flat_mlp, mean_joint_deg_error, unpack_flat_layer_row_major,
+};
 pub use engine::{
     BorrowedLayer, FlowEngine, MAX_LAYERS, TransitionEnvelope, apply_choice_senses,
     from_choice_senses, transition_for_move,
@@ -40,8 +49,18 @@ pub use phase::{
     PHASE_MANIFOLD_DIMS, PaeError, PhaseChannel, PhaseManifold, augment_feature_37d,
     wrap_phase_rad,
 };
+pub use phase_flow::{
+    AutonomicRegime, AutonomicState, DEFAULT_ANCHOR_ALPHA, DEFAULT_JOINT_COUNT,
+    DEFAULT_PAE_BAND_FREQS_HZ, DEFAULT_POP_KILL_RATIO, PhaseFlowConfig, PhaseFlowDriver,
+    PhaseFlowScratch, PhaseFlowStep,
+};
 pub use pose::{
     ContactFlags, ContactPoint, LayerMask, MAX_JOINTS, PhaseState, PoseFrame, quat_log, vec_exp,
+};
+pub use rig_chain::{CarveProfile, CompiledSpan, MAX_SPAN, RigCompiledChain};
+pub use slab_256::{Mask256, Slab256Index};
+pub use spec_match::{
+    DEFAULT_DRIFT_THRESH_SQ, DEFAULT_PERIOD, ScheduleMode, SchedulerStats, SpeculativeScheduler,
 };
 pub use style_cond::{PostureBias, STYLE_RANK, StyleAdapter, extract_posture_bias};
 pub use transition::{FlowSource, FlowTransition, LayerTier, SpringInertializer};
