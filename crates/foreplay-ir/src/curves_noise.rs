@@ -250,17 +250,6 @@ fn hash_3d(seed: i32, x: i32, y: i32, z: i32) -> i32 {
 }
 
 #[inline]
-fn hash_4d(seed: i32, x: i32, y: i32, z: i32, w: i32) -> i32 {
-    let mut hash = seed
-        ^ x.wrapping_mul(PRIME_X)
-        ^ y.wrapping_mul(PRIME_Y)
-        ^ z.wrapping_mul(PRIME_Z)
-        ^ w.wrapping_mul(PRIME_W);
-    hash = hash.wrapping_mul(0x27d4_eb2d);
-    hash ^ (hash >> 15)
-}
-
-#[inline]
 fn val_coord_2d(seed: i32, x: i32, y: i32) -> f32 {
     let h = hash_2d(seed, x, y);
     let u = (h.wrapping_mul(h) as u32) >> 8;
@@ -275,7 +264,7 @@ fn val_coord_3d(seed: i32, x: i32, y: i32, z: i32) -> f32 {
 }
 
 #[inline]
-fn grad_dot_2d(seed: i32, xi: i32, yi: i32, dx: f32, dy: f32) -> f32 {
+fn grad_dot_2d_hashed(hash: i32, dx: f32, dy: f32) -> f32 {
     const GRADS_2D: [[f32; 2]; 16] = [
         [1.0, 0.0],
         [0.923_879_5, 0.382_683_4],
@@ -294,13 +283,31 @@ fn grad_dot_2d(seed: i32, xi: i32, yi: i32, dx: f32, dy: f32) -> f32 {
         [FRAC_1_SQRT_2, -FRAC_1_SQRT_2],
         [0.923_879_5, -0.382_683_4],
     ];
-    let idx = (hash_2d(seed, xi, yi) as usize) & 15;
-    let g = GRADS_2D[idx];
+    let g = GRADS_2D[(hash as usize) & 15];
     g[0] * dx + g[1] * dy
 }
 
 #[inline]
-fn grad_dot_3d(seed: i32, xi: i32, yi: i32, zi: i32, dx: f32, dy: f32, dz: f32) -> f32 {
+fn grad_dot_2d(seed: i32, xi: i32, yi: i32, dx: f32, dy: f32) -> f32 {
+    grad_dot_2d_hashed(hash_2d(seed, xi, yi), dx, dy)
+}
+
+#[inline]
+fn hash_base_2d(seed: i32, xb: i32, yb: i32) -> i32 {
+    let mut hash = seed ^ xb ^ yb;
+    hash = hash.wrapping_mul(0x27d4_eb2d);
+    hash ^ (hash >> 15)
+}
+
+#[inline]
+fn hash_base_4d(seed: i32, xb: i32, yb: i32, zb: i32, wb: i32) -> i32 {
+    let mut hash = seed ^ xb ^ yb ^ zb ^ wb;
+    hash = hash.wrapping_mul(0x27d4_eb2d);
+    hash ^ (hash >> 15)
+}
+
+#[inline]
+fn grad_dot_3d_hashed(hash: i32, dx: f32, dy: f32, dz: f32) -> f32 {
     const INV_SQRT2: f32 = std::f32::consts::FRAC_1_SQRT_2;
     const GRADS_3D: [[f32; 3]; 16] = [
         [INV_SQRT2, INV_SQRT2, 0.0],
@@ -320,51 +327,26 @@ fn grad_dot_3d(seed: i32, xi: i32, yi: i32, zi: i32, dx: f32, dy: f32, dz: f32) 
         [0.0, -INV_SQRT2, INV_SQRT2],
         [0.0, -INV_SQRT2, -INV_SQRT2],
     ];
-    let idx = (hash_3d(seed, xi, yi, zi) as usize) & 15;
-    let g = GRADS_3D[idx];
+    let g = GRADS_3D[(hash as usize) & 15];
     g[0] * dx + g[1] * dy + g[2] * dz
 }
 
 #[inline]
-fn grad_dot_4d(seed: i32, c: [i32; 4], d: [f32; 4]) -> f32 {
-    const INV_SQRT3: f32 = 0.577_350_26;
-    const GRADS_4D: [[f32; 4]; 32] = [
-        [0.0, INV_SQRT3, INV_SQRT3, INV_SQRT3],
-        [0.0, INV_SQRT3, INV_SQRT3, -INV_SQRT3],
-        [0.0, INV_SQRT3, -INV_SQRT3, INV_SQRT3],
-        [0.0, INV_SQRT3, -INV_SQRT3, -INV_SQRT3],
-        [0.0, -INV_SQRT3, INV_SQRT3, INV_SQRT3],
-        [0.0, -INV_SQRT3, INV_SQRT3, -INV_SQRT3],
-        [0.0, -INV_SQRT3, -INV_SQRT3, INV_SQRT3],
-        [0.0, -INV_SQRT3, -INV_SQRT3, -INV_SQRT3],
-        [INV_SQRT3, 0.0, INV_SQRT3, INV_SQRT3],
-        [INV_SQRT3, 0.0, INV_SQRT3, -INV_SQRT3],
-        [INV_SQRT3, 0.0, -INV_SQRT3, INV_SQRT3],
-        [INV_SQRT3, 0.0, -INV_SQRT3, -INV_SQRT3],
-        [-INV_SQRT3, 0.0, INV_SQRT3, INV_SQRT3],
-        [-INV_SQRT3, 0.0, INV_SQRT3, -INV_SQRT3],
-        [-INV_SQRT3, 0.0, -INV_SQRT3, INV_SQRT3],
-        [-INV_SQRT3, 0.0, -INV_SQRT3, -INV_SQRT3],
-        [INV_SQRT3, INV_SQRT3, 0.0, INV_SQRT3],
-        [INV_SQRT3, INV_SQRT3, 0.0, -INV_SQRT3],
-        [INV_SQRT3, -INV_SQRT3, 0.0, INV_SQRT3],
-        [INV_SQRT3, -INV_SQRT3, 0.0, -INV_SQRT3],
-        [-INV_SQRT3, INV_SQRT3, 0.0, INV_SQRT3],
-        [-INV_SQRT3, INV_SQRT3, 0.0, -INV_SQRT3],
-        [-INV_SQRT3, -INV_SQRT3, 0.0, INV_SQRT3],
-        [-INV_SQRT3, -INV_SQRT3, 0.0, -INV_SQRT3],
-        [INV_SQRT3, INV_SQRT3, INV_SQRT3, 0.0],
-        [INV_SQRT3, INV_SQRT3, -INV_SQRT3, 0.0],
-        [INV_SQRT3, -INV_SQRT3, INV_SQRT3, 0.0],
-        [INV_SQRT3, -INV_SQRT3, -INV_SQRT3, 0.0],
-        [-INV_SQRT3, INV_SQRT3, INV_SQRT3, 0.0],
-        [-INV_SQRT3, INV_SQRT3, -INV_SQRT3, 0.0],
-        [-INV_SQRT3, -INV_SQRT3, INV_SQRT3, 0.0],
-        [-INV_SQRT3, -INV_SQRT3, -INV_SQRT3, 0.0],
-    ];
-    let idx = (hash_4d(seed, c[0], c[1], c[2], c[3]) as usize) & 31;
-    let g = GRADS_4D[idx];
-    g[0] * d[0] + g[1] * d[1] + g[2] * d[2] + g[3] * d[3]
+fn grad_dot_3d(seed: i32, xi: i32, yi: i32, zi: i32, dx: f32, dy: f32, dz: f32) -> f32 {
+    grad_dot_3d_hashed(hash_3d(seed, xi, yi, zi), dx, dy, dz)
+}
+
+#[inline]
+fn grad_dot_4d_unscaled_branchless(hash: i32, dx: f32, dy: f32, dz: f32, dw: f32) -> f32 {
+    let g = hash & 31;
+    let axis = g >> 3;
+    let a = if axis == 0 { dy } else { dx };
+    let b = if axis <= 1 { dz } else { dy };
+    let c = if axis == 3 { dz } else { dw };
+    let sa = if (g & 4) == 0 { a } else { -a };
+    let sb = if (g & 2) == 0 { b } else { -b };
+    let sc = if (g & 1) == 0 { c } else { -c };
+    sa + sb + sc
 }
 
 #[inline]
@@ -848,15 +830,29 @@ impl FastNoiseLite {
         let xs = smoothstep_quintic(dx0);
         let ys = smoothstep_quintic(dy0);
 
-        let ix0 = Self::wrap_coord(x0, period);
-        let iy0 = Self::wrap_coord(y0, period);
-        let ix1 = Self::wrap_coord(x0.wrapping_add(1), period);
-        let iy1 = Self::wrap_coord(y0.wrapping_add(1), period);
+        let (xb0, xb1, yb0, yb1) = match period {
+            None => {
+                let xb0 = x0.wrapping_mul(PRIME_X);
+                let yb0 = y0.wrapping_mul(PRIME_Y);
+                (
+                    xb0,
+                    xb0.wrapping_add(PRIME_X),
+                    yb0,
+                    yb0.wrapping_add(PRIME_Y),
+                )
+            }
+            Some(p) => (
+                x0.rem_euclid(p).wrapping_mul(PRIME_X),
+                x0.wrapping_add(1).rem_euclid(p).wrapping_mul(PRIME_X),
+                y0.rem_euclid(p).wrapping_mul(PRIME_Y),
+                y0.wrapping_add(1).rem_euclid(p).wrapping_mul(PRIME_Y),
+            ),
+        };
 
-        let n00 = grad_dot_2d(seed, ix0, iy0, dx0, dy0);
-        let n10 = grad_dot_2d(seed, ix1, iy0, dx1, dy0);
-        let n01 = grad_dot_2d(seed, ix0, iy1, dx0, dy1);
-        let n11 = grad_dot_2d(seed, ix1, iy1, dx1, dy1);
+        let n00 = grad_dot_2d_hashed(hash_base_2d(seed, xb0, yb0), dx0, dy0);
+        let n10 = grad_dot_2d_hashed(hash_base_2d(seed, xb1, yb0), dx1, dy0);
+        let n01 = grad_dot_2d_hashed(hash_base_2d(seed, xb0, yb1), dx0, dy1);
+        let n11 = grad_dot_2d_hashed(hash_base_2d(seed, xb1, yb1), dx1, dy1);
 
         let xf0 = lerp_f32(n00, n10, xs);
         let xf1 = lerp_f32(n01, n11, xs);
@@ -1027,9 +1023,11 @@ impl FastNoiseLite {
         Self::simplex_3d_with_radius(seed, x, y, z, 0.6, 28.0)
     }
 
+    #[inline]
     fn simplex_4d(seed: i32, x: f32, y: f32, z: f32, w: f32) -> f32 {
         const F4: f32 = 0.309_017; // (sqrt(5) - 1) / 4
         const G4: f32 = 0.138_196_6; // (5 - sqrt(5)) / 20
+        const GAIN_4D: f32 = 27.0 * 0.577_350_26; // 27.0 * INV_SQRT3
 
         let s = (x + y + z + w) * F4;
         let i_f = (x + s).floor();
@@ -1046,100 +1044,227 @@ impl FastNoiseLite {
         let z0 = z - (k_f - t);
         let w0 = w - (l_f - t);
 
-        let mut rank = [0u8; 4];
-        if x0 > y0 {
-            rank[0] += 1;
-        } else {
-            rank[1] += 1;
-        }
-        if x0 > z0 {
-            rank[0] += 1;
-        } else {
-            rank[2] += 1;
-        }
-        if x0 > w0 {
-            rank[0] += 1;
-        } else {
-            rank[3] += 1;
-        }
-        if y0 > z0 {
-            rank[1] += 1;
-        } else {
-            rank[2] += 1;
-        }
-        if y0 > w0 {
-            rank[1] += 1;
-        } else {
-            rank[3] += 1;
-        }
-        if z0 > w0 {
-            rank[2] += 1;
-        } else {
-            rank[3] += 1;
-        }
+        // Compute rank in scalar registers (branchless ternary counts, zero array traffic).
+        let c01 = i32::from(x0 > y0);
+        let c02 = i32::from(x0 > z0);
+        let c03 = i32::from(x0 > w0);
+        let c12 = i32::from(y0 > z0);
+        let c13 = i32::from(y0 > w0);
+        let c23 = i32::from(z0 > w0);
+        let r0 = c01 + c02 + c03;
+        let r1 = (1 - c01) + c12 + c13;
+        let r2 = (1 - c02) + (1 - c12) + c23;
+        let r3 = (1 - c03) + (1 - c13) + (1 - c23);
 
-        let mut value = 0.0_f32;
-        for step in 0..=4u8 {
-            let ox = i32::from(rank[0] >= 4 - step && step > 0);
-            let oy = i32::from(rank[1] >= 4 - step && step > 0);
-            let oz = i32::from(rank[2] >= 4 - step && step > 0);
-            let ow = i32::from(rank[3] >= 4 - step && step > 0);
-            let g_off = (step as f32) * G4;
-            let dx = x0 - (ox as f32) + g_off;
-            let dy = y0 - (oy as f32) + g_off;
-            let dz = z0 - (oz as f32) + g_off;
-            let dw = w0 - (ow as f32) + g_off;
-            let attn = 0.6 - dx * dx - dy * dy - dz * dz - dw * dw;
-            if attn > 0.0 {
-                let a2 = attn * attn;
-                value += a2
-                    * a2
-                    * grad_dot_4d(
-                        seed,
-                        [
-                            i.wrapping_add(ox),
-                            j.wrapping_add(oy),
-                            k.wrapping_add(oz),
-                            l.wrapping_add(ow),
-                        ],
-                        [dx, dy, dz, dw],
-                    );
-            }
+        // Precompute prime bases once; corner offsets add PRIME_* with zero multiplies.
+        let ib0 = i.wrapping_mul(PRIME_X);
+        let jb0 = j.wrapping_mul(PRIME_Y);
+        let kb0 = k.wrapping_mul(PRIME_Z);
+        let lb0 = l.wrapping_mul(PRIME_W);
+        let ib1 = ib0.wrapping_add(PRIME_X);
+        let jb1 = jb0.wrapping_add(PRIME_Y);
+        let kb1 = kb0.wrapping_add(PRIME_Z);
+        let lb1 = lb0.wrapping_add(PRIME_W);
+
+        // Corner 0
+        let a0 = (0.6 - x0 * x0 - y0 * y0 - z0 * z0 - w0 * w0).max(0.0);
+        let a02 = a0 * a0;
+        let mut value =
+            a02 * a02 * grad_dot_4d_unscaled_branchless(hash_base_4d(seed, ib0, jb0, kb0, lb0), x0, y0, z0, w0);
+
+        // Corner 1 (threshold 3)
+        let (x1, hx1) = if r0 >= 3 { (x0 - 1.0 + G4, ib1) } else { (x0 + G4, ib0) };
+        let (y1, hy1) = if r1 >= 3 { (y0 - 1.0 + G4, jb1) } else { (y0 + G4, jb0) };
+        let (z1, hz1) = if r2 >= 3 { (z0 - 1.0 + G4, kb1) } else { (z0 + G4, kb0) };
+        let (w1, hw1) = if r3 >= 3 { (w0 - 1.0 + G4, lb1) } else { (w0 + G4, lb0) };
+        let a1 = (0.6 - x1 * x1 - y1 * y1 - z1 * z1 - w1 * w1).max(0.0);
+        let a12 = a1 * a1;
+        value += a12 * a12 * grad_dot_4d_unscaled_branchless(hash_base_4d(seed, hx1, hy1, hz1, hw1), x1, y1, z1, w1);
+
+        // Corner 2 (threshold 2)
+        const G2: f32 = 2.0 * G4;
+        let (x2, hx2) = if r0 >= 2 { (x0 - 1.0 + G2, ib1) } else { (x0 + G2, ib0) };
+        let (y2, hy2) = if r1 >= 2 { (y0 - 1.0 + G2, jb1) } else { (y0 + G2, jb0) };
+        let (z2, hz2) = if r2 >= 2 { (z0 - 1.0 + G2, kb1) } else { (z0 + G2, kb0) };
+        let (w2, hw2) = if r3 >= 2 { (w0 - 1.0 + G2, lb1) } else { (w0 + G2, lb0) };
+        let a2c = (0.6 - x2 * x2 - y2 * y2 - z2 * z2 - w2 * w2).max(0.0);
+        let a22 = a2c * a2c;
+        value += a22 * a22 * grad_dot_4d_unscaled_branchless(hash_base_4d(seed, hx2, hy2, hz2, hw2), x2, y2, z2, w2);
+
+        // Corner 3 (threshold 1)
+        const G3: f32 = 3.0 * G4;
+        let (x3, hx3) = if r0 >= 1 { (x0 - 1.0 + G3, ib1) } else { (x0 + G3, ib0) };
+        let (y3, hy3) = if r1 >= 1 { (y0 - 1.0 + G3, jb1) } else { (y0 + G3, jb0) };
+        let (z3, hz3) = if r2 >= 1 { (z0 - 1.0 + G3, kb1) } else { (z0 + G3, kb0) };
+        let (w3, hw3) = if r3 >= 1 { (w0 - 1.0 + G3, lb1) } else { (w0 + G3, lb0) };
+        let a3 = (0.6 - x3 * x3 - y3 * y3 - z3 * z3 - w3 * w3).max(0.0);
+        let a32 = a3 * a3;
+        value += a32 * a32 * grad_dot_4d_unscaled_branchless(hash_base_4d(seed, hx3, hy3, hz3, hw3), x3, y3, z3, w3);
+
+        // Corner 4 (1, 1, 1, 1)
+        const OFF4: f32 = -1.0 + 4.0 * G4;
+        let x4 = x0 + OFF4;
+        let y4 = y0 + OFF4;
+        let z4 = z0 + OFF4;
+        let w4 = w0 + OFF4;
+        let a4 = (0.6 - x4 * x4 - y4 * y4 - z4 * z4 - w4 * w4).max(0.0);
+        let a42 = a4 * a4;
+        value += a42 * a42 * grad_dot_4d_unscaled_branchless(hash_base_4d(seed, ib1, jb1, kb1, lb1), x4, y4, z4, w4);
+
+        (value * GAIN_4D).clamp(-1.0, 1.0)
+    }
+
+    /// Safe 4-lane SoA `simplex_4d` for auto-vectorized NEON/SSE/AVX2 tile generation.
+    #[inline]
+    fn simplex_4d_x4(seed: i32, x: [f32; 4], y: [f32; 4], z: f32, w: f32) -> [f32; 4] {
+        const F4: f32 = 0.309_017;
+        const G4: f32 = 0.138_196_6;
+        const G2: f32 = 2.0 * G4;
+        const G3: f32 = 3.0 * G4;
+        const OFF4: f32 = -1.0 + 4.0 * G4;
+        const GAIN_4D: f32 = 27.0 * 0.577_350_26;
+        let zw = z + w;
+        let mut val = [0.0f32; 4];
+        for lane in 0..4 {
+            let xl = x[lane];
+            let yl = y[lane];
+            let s = (xl + yl + zw) * F4;
+            let i_f = (xl + s).floor();
+            let j_f = (yl + s).floor();
+            let k_f = (z + s).floor();
+            let l_f = (w + s).floor();
+            let t = (i_f + j_f + k_f + l_f) * G4;
+            let xx = xl - (i_f - t);
+            let yy = yl - (j_f - t);
+            let zz = z - (k_f - t);
+            let ww = w - (l_f - t);
+            let ib = (i_f as i32).wrapping_mul(PRIME_X);
+            let jb = (j_f as i32).wrapping_mul(PRIME_Y);
+            let kb = (k_f as i32).wrapping_mul(PRIME_Z);
+            let lb = (l_f as i32).wrapping_mul(PRIME_W);
+            let ib1 = ib.wrapping_add(PRIME_X);
+            let jb1 = jb.wrapping_add(PRIME_Y);
+            let kb1 = kb.wrapping_add(PRIME_Z);
+            let lb1 = lb.wrapping_add(PRIME_W);
+
+            let c01 = i32::from(xx > yy);
+            let c02 = i32::from(xx > zz);
+            let c03 = i32::from(xx > ww);
+            let c12 = i32::from(yy > zz);
+            let c13 = i32::from(yy > ww);
+            let c23 = i32::from(zz > ww);
+            let r0 = c01 + c02 + c03;
+            let r1 = (1 - c01) + c12 + c13;
+            let r2 = (1 - c02) + (1 - c12) + c23;
+            let r3 = (1 - c03) + (1 - c13) + (1 - c23);
+
+            let a0 = (0.6 - xx * xx - yy * yy - zz * zz - ww * ww).max(0.0);
+            let a02 = a0 * a0;
+            let mut acc =
+                a02 * a02 * grad_dot_4d_unscaled_branchless(hash_base_4d(seed, ib, jb, kb, lb), xx, yy, zz, ww);
+
+            let (x1, hx1) = if r0 >= 3 { (xx - 1.0 + G4, ib1) } else { (xx + G4, ib) };
+            let (y1, hy1) = if r1 >= 3 { (yy - 1.0 + G4, jb1) } else { (yy + G4, jb) };
+            let (z1, hz1) = if r2 >= 3 { (zz - 1.0 + G4, kb1) } else { (zz + G4, kb) };
+            let (w1, hw1) = if r3 >= 3 { (ww - 1.0 + G4, lb1) } else { (ww + G4, lb) };
+            let a1 = (0.6 - x1 * x1 - y1 * y1 - z1 * z1 - w1 * w1).max(0.0);
+            let a12 = a1 * a1;
+            acc += a12 * a12 * grad_dot_4d_unscaled_branchless(hash_base_4d(seed, hx1, hy1, hz1, hw1), x1, y1, z1, w1);
+
+            let (x2, hx2) = if r0 >= 2 { (xx - 1.0 + G2, ib1) } else { (xx + G2, ib) };
+            let (y2, hy2) = if r1 >= 2 { (yy - 1.0 + G2, jb1) } else { (yy + G2, jb) };
+            let (z2, hz2) = if r2 >= 2 { (zz - 1.0 + G2, kb1) } else { (zz + G2, kb) };
+            let (w2, hw2) = if r3 >= 2 { (ww - 1.0 + G2, lb1) } else { (ww + G2, lb) };
+            let a2c = (0.6 - x2 * x2 - y2 * y2 - z2 * z2 - w2 * w2).max(0.0);
+            let a22 = a2c * a2c;
+            acc += a22 * a22 * grad_dot_4d_unscaled_branchless(hash_base_4d(seed, hx2, hy2, hz2, hw2), x2, y2, z2, w2);
+
+            let (x3, hx3) = if r0 >= 1 { (xx - 1.0 + G3, ib1) } else { (xx + G3, ib) };
+            let (y3, hy3) = if r1 >= 1 { (yy - 1.0 + G3, jb1) } else { (yy + G3, jb) };
+            let (z3, hz3) = if r2 >= 1 { (zz - 1.0 + G3, kb1) } else { (zz + G3, kb) };
+            let (w3, hw3) = if r3 >= 1 { (ww - 1.0 + G3, lb1) } else { (ww + G3, lb) };
+            let a3 = (0.6 - x3 * x3 - y3 * y3 - z3 * z3 - w3 * w3).max(0.0);
+            let a32 = a3 * a3;
+            acc += a32 * a32 * grad_dot_4d_unscaled_branchless(hash_base_4d(seed, hx3, hy3, hz3, hw3), x3, y3, z3, w3);
+
+            let x4 = xx + OFF4;
+            let y4 = yy + OFF4;
+            let z4 = zz + OFF4;
+            let w4 = ww + OFF4;
+            let a4 = (0.6 - x4 * x4 - y4 * y4 - z4 * z4 - w4 * w4).max(0.0);
+            let a42 = a4 * a4;
+            acc += a42 * a42 * grad_dot_4d_unscaled_branchless(hash_base_4d(seed, ib1, jb1, kb1, lb1), x4, y4, z4, w4);
+
+            val[lane] = (acc * GAIN_4D).clamp(-1.0, 1.0);
         }
-        (value * 27.0).clamp(-1.0, 1.0)
+        val
     }
 
     fn cellular_2d(&self, seed: i32, x: f32, y: f32, period: Option<i32>) -> f32 {
+        const INV_127_5: f32 = 1.0 / 127.5;
         let xr = x.round() as i32;
         let yr = y.round() as i32;
         let jitter = sanitize_f32(self.cellular_jitter, 1.0).clamp(0.0, 1.5) * 0.437_016;
-
+        let j_scale = jitter * INV_127_5;
         let mut dist0 = f32::MAX;
         let mut dist1 = f32::MAX;
         let mut closest_hash = 0i32;
 
-        for yi in (yr - 1)..=(yr + 1) {
-            let cy = Self::wrap_coord(yi, period);
-            for xi in (xr - 1)..=(xr + 1) {
-                let cx = Self::wrap_coord(xi, period);
-                let h = hash_2d(seed, cx, cy);
-                let jx = (((h & 0xFF) as f32) / 127.5 - 1.0) * jitter;
-                let jy = ((((h >> 8) & 0xFF) as f32) / 127.5 - 1.0) * jitter;
-                let dx = (xi as f32) + jx - x;
-                let dy = (yi as f32) + jy - y;
-                let d = match self.cellular_distance_function {
-                    CellularDistanceFunction::Euclidean | CellularDistanceFunction::EuclideanSq => {
-                        dx * dx + dy * dy
+        match (period, self.cellular_distance_function) {
+            (None, CellularDistanceFunction::Euclidean | CellularDistanceFunction::EuclideanSq) => {
+                let mut yb = (yr - 1).wrapping_mul(PRIME_Y);
+                let xb_start = (xr - 1).wrapping_mul(PRIME_X);
+                for yi in (yr - 1)..=(yr + 1) {
+                    let dy_base = yi as f32 - y;
+                    let yb_seed = seed ^ yb;
+                    let mut xb = xb_start;
+                    for xi in (xr - 1)..=(xr + 1) {
+                        let mut h = yb_seed ^ xb;
+                        h = h.wrapping_mul(0x27d4_eb2d);
+                        h ^= h >> 15;
+                        let jx = (h & 0xFF) as f32 * j_scale - jitter;
+                        let jy = ((h >> 8) & 0xFF) as f32 * j_scale - jitter;
+                        let dx = (xi as f32 - x) + jx;
+                        let dy = dy_base + jy;
+                        let d = dx * dx + dy * dy;
+                        if d < dist0 {
+                            dist1 = dist0;
+                            dist0 = d;
+                            closest_hash = h;
+                        } else if d < dist1 {
+                            dist1 = d;
+                        }
+                        xb = xb.wrapping_add(PRIME_X);
                     }
-                    CellularDistanceFunction::Manhattan => dx.abs() + dy.abs(),
-                    CellularDistanceFunction::Hybrid => (dx.abs() + dy.abs()) + (dx * dx + dy * dy),
-                };
-                if d < dist0 {
-                    dist1 = dist0;
-                    dist0 = d;
-                    closest_hash = h;
-                } else if d < dist1 {
-                    dist1 = d;
+                    yb = yb.wrapping_add(PRIME_Y);
+                }
+            }
+            _ => {
+                for yi in (yr - 1)..=(yr + 1) {
+                    let cy = Self::wrap_coord(yi, period);
+                    for xi in (xr - 1)..=(xr + 1) {
+                        let cx = Self::wrap_coord(xi, period);
+                        let h = hash_2d(seed, cx, cy);
+                        let jx = (h & 0xFF) as f32 * j_scale - jitter;
+                        let jy = ((h >> 8) & 0xFF) as f32 * j_scale - jitter;
+                        let dx = (xi as f32) + jx - x;
+                        let dy = (yi as f32) + jy - y;
+                        let d = match self.cellular_distance_function {
+                            CellularDistanceFunction::Euclidean
+                            | CellularDistanceFunction::EuclideanSq => dx * dx + dy * dy,
+                            CellularDistanceFunction::Manhattan => dx.abs() + dy.abs(),
+                            CellularDistanceFunction::Hybrid => {
+                                (dx.abs() + dy.abs()) + (dx * dx + dy * dy)
+                            }
+                        };
+                        if d < dist0 {
+                            dist1 = dist0;
+                            dist0 = d;
+                            closest_hash = h;
+                        } else if d < dist1 {
+                            dist1 = d;
+                        }
+                    }
                 }
             }
         }
@@ -1250,19 +1375,290 @@ impl NoiseTextureGenerator {
     pub fn generate_heightmap_f32(&self, width: usize, height: usize) -> Vec<f32> {
         let w = width.max(1);
         let h = height.max(1);
-        let mut out = Vec::with_capacity(w * h);
-        for y in 0..h {
-            let v = (y as f32) / (h as f32);
+        let mut out = vec![0.0f32; w * h];
+        let invert = self.invert;
+
+        if self.seamless {
+            // Precompute torus circle coordinates once (w + h trig calls vs w * h!).
+            let r = sanitize_f32(self.seamless_torus_radius, 2.0).abs().max(0.1);
+            let ox = sanitize_f32(self.noise.offset[0], 0.0);
+            let oy = sanitize_f32(self.noise.offset[1], 0.0);
+            let oz = sanitize_f32(self.noise.offset[2], 0.0);
+            let octaves = match self.noise.fractal_type {
+                FractalType::None => 1usize,
+                _ => self.noise.fractal_octaves.clamp(1, 16) as usize,
+            };
+            let lac = sanitize_f32(self.noise.fractal_lacunarity, 2.0).max(0.1);
+            let gain = sanitize_f32(self.noise.fractal_gain, 0.5).clamp(0.0, 2.0);
+            let mut freqs = [0.0f32; 16];
+            let mut amps = [0.0f32; 16];
+            let mut seeds = [0i32; 16];
+            let mut f_acc = 1.0f32;
+            let mut a_acc = 1.0f32;
+            let mut norm = 0.0f32;
+            let mut s_acc = self.noise.seed;
+            for o in 0..octaves {
+                freqs[o] = f_acc;
+                amps[o] = a_acc;
+                seeds[o] = s_acc;
+                norm += a_acc;
+                f_acc *= lac;
+                a_acc *= gain;
+                s_acc = s_acc.wrapping_add(1);
+            }
+            let inv_norm = if norm > 1e-6 { 1.0 / norm } else { 0.0 };
+            let ftype = self.noise.fractal_type;
+            let pp_s = sanitize_f32(self.noise.fractal_ping_pong_strength, 2.0).max(0.1);
+
+            let inv_w = TAU / (w as f32);
+            let inv_h = TAU / (h as f32);
+            let mut ux = Vec::with_capacity(w);
+            let mut uy = Vec::with_capacity(w);
             for x in 0..w {
-                let u = (x as f32) / (w as f32);
-                let n = if self.seamless {
-                    self.noise
-                        .sample_seamless_2d(u, v, self.seamless_torus_radius)
-                } else {
-                    self.noise.get_noise_2d(x as f32, y as f32)
-                };
+                let (su, cu) = (x as f32 * inv_w).sin_cos();
+                ux.push(r * cu + ox);
+                uy.push(r * su + oy);
+            }
+
+            let mut z_oct = [0.0f32; 16];
+            let mut w_oct = [0.0f32; 16];
+            for y in 0..h {
+                let (sv, cv) = (y as f32 * inv_h).sin_cos();
+                let z = r * cv + oz;
+                let wv = r * sv;
+                for o in 0..octaves {
+                    z_oct[o] = z * freqs[o];
+                    w_oct[o] = wv * freqs[o];
+                }
+                let row = &mut out[y * w..(y + 1) * w];
+                match ftype {
+                    FractalType::None | FractalType::Fbm => {
+                        let chunks = w / 4;
+                        for cx in 0..chunks {
+                            let xb = cx * 4;
+                            let xx = [ux[xb], ux[xb + 1], ux[xb + 2], ux[xb + 3]];
+                            let yy = [uy[xb], uy[xb + 1], uy[xb + 2], uy[xb + 3]];
+                            let mut sum = [0.0f32; 4];
+                            for o in 0..octaves {
+                                let fq = freqs[o];
+                                let amp = amps[o];
+                                let n4 = FastNoiseLite::simplex_4d_x4(
+                                    seeds[o],
+                                    [xx[0] * fq, xx[1] * fq, xx[2] * fq, xx[3] * fq],
+                                    [yy[0] * fq, yy[1] * fq, yy[2] * fq, yy[3] * fq],
+                                    z_oct[o],
+                                    w_oct[o],
+                                );
+                                for lane in 0..4 {
+                                    sum[lane] += n4[lane] * amp;
+                                }
+                            }
+                            for lane in 0..4 {
+                                let n = (sum[lane] * inv_norm).clamp(-1.0, 1.0);
+                                let val = (n * 0.5 + 0.5).clamp(0.0, 1.0);
+                                row[xb + lane] = if invert { 1.0 - val } else { val };
+                            }
+                        }
+                        for x in (chunks * 4)..w {
+                            let xx = ux[x];
+                            let yy = uy[x];
+                            let mut sum = 0.0f32;
+                            for o in 0..octaves {
+                                let fq = freqs[o];
+                                sum += FastNoiseLite::simplex_4d(
+                                    seeds[o],
+                                    xx * fq,
+                                    yy * fq,
+                                    z_oct[o],
+                                    w_oct[o],
+                                ) * amps[o];
+                            }
+                            let n = (sum * inv_norm).clamp(-1.0, 1.0);
+                            let val = (n * 0.5 + 0.5).clamp(0.0, 1.0);
+                            row[x] = if invert { 1.0 - val } else { val };
+                        }
+                    }
+                    FractalType::Ridged => {
+                        let chunks = w / 4;
+                        for cx in 0..chunks {
+                            let xb = cx * 4;
+                            let xx = [ux[xb], ux[xb + 1], ux[xb + 2], ux[xb + 3]];
+                            let yy = [uy[xb], uy[xb + 1], uy[xb + 2], uy[xb + 3]];
+                            let mut sum = [0.0f32; 4];
+                            for o in 0..octaves {
+                                let fq = freqs[o];
+                                let amp = amps[o];
+                                let n4 = FastNoiseLite::simplex_4d_x4(
+                                    seeds[o],
+                                    [xx[0] * fq, xx[1] * fq, xx[2] * fq, xx[3] * fq],
+                                    [yy[0] * fq, yy[1] * fq, yy[2] * fq, yy[3] * fq],
+                                    z_oct[o],
+                                    w_oct[o],
+                                );
+                                for lane in 0..4 {
+                                    sum[lane] += (1.0 - n4[lane].abs() * 2.0) * amp;
+                                }
+                            }
+                            for lane in 0..4 {
+                                let n = (sum[lane] * inv_norm).clamp(-1.0, 1.0);
+                                let val = (n * 0.5 + 0.5).clamp(0.0, 1.0);
+                                row[xb + lane] = if invert { 1.0 - val } else { val };
+                            }
+                        }
+                        for x in (chunks * 4)..w {
+                            let xx = ux[x];
+                            let yy = uy[x];
+                            let mut sum = 0.0f32;
+                            for o in 0..octaves {
+                                let fq = freqs[o];
+                                let raw = FastNoiseLite::simplex_4d(
+                                    seeds[o],
+                                    xx * fq,
+                                    yy * fq,
+                                    z_oct[o],
+                                    w_oct[o],
+                                );
+                                sum += (1.0 - raw.abs() * 2.0) * amps[o];
+                            }
+                            let n = (sum * inv_norm).clamp(-1.0, 1.0);
+                            let val = (n * 0.5 + 0.5).clamp(0.0, 1.0);
+                            row[x] = if invert { 1.0 - val } else { val };
+                        }
+                    }
+                    FractalType::PingPong => {
+                        let chunks = w / 4;
+                        for cx in 0..chunks {
+                            let xb = cx * 4;
+                            let xx = [ux[xb], ux[xb + 1], ux[xb + 2], ux[xb + 3]];
+                            let yy = [uy[xb], uy[xb + 1], uy[xb + 2], uy[xb + 3]];
+                            let mut sum = [0.0f32; 4];
+                            for o in 0..octaves {
+                                let fq = freqs[o];
+                                let amp = amps[o];
+                                let n4 = FastNoiseLite::simplex_4d_x4(
+                                    seeds[o],
+                                    [xx[0] * fq, xx[1] * fq, xx[2] * fq, xx[3] * fq],
+                                    [yy[0] * fq, yy[1] * fq, yy[2] * fq, yy[3] * fq],
+                                    z_oct[o],
+                                    w_oct[o],
+                                );
+                                for lane in 0..4 {
+                                    let shaped = FastNoiseLite::ping_pong((n4[lane] + 1.0) * pp_s) * 2.0 - 1.0;
+                                    sum[lane] += shaped * amp;
+                                }
+                            }
+                            for lane in 0..4 {
+                                let n = (sum[lane] * inv_norm).clamp(-1.0, 1.0);
+                                let val = (n * 0.5 + 0.5).clamp(0.0, 1.0);
+                                row[xb + lane] = if invert { 1.0 - val } else { val };
+                            }
+                        }
+                        for x in (chunks * 4)..w {
+                            let xx = ux[x];
+                            let yy = uy[x];
+                            let mut sum = 0.0f32;
+                            for o in 0..octaves {
+                                let fq = freqs[o];
+                                let raw = FastNoiseLite::simplex_4d(
+                                    seeds[o],
+                                    xx * fq,
+                                    yy * fq,
+                                    z_oct[o],
+                                    w_oct[o],
+                                );
+                                let shaped = FastNoiseLite::ping_pong((raw + 1.0) * pp_s) * 2.0 - 1.0;
+                                sum += shaped * amps[o];
+                            }
+                            let n = (sum * inv_norm).clamp(-1.0, 1.0);
+                            let val = (n * 0.5 + 0.5).clamp(0.0, 1.0);
+                            row[x] = if invert { 1.0 - val } else { val };
+                        }
+                    }
+                }
+            }
+            return out;
+        }
+
+        // Non-seamless fast path: hoist offset/freq/fractal tables outside loops.
+        let ox = sanitize_f32(self.noise.offset[0], 0.0);
+        let oy = sanitize_f32(self.noise.offset[1], 0.0);
+        let freq = sanitize_f32(self.noise.frequency, 0.01).abs().max(1e-6);
+        let warped = self.noise.domain_warp_enabled;
+        if !warped && self.noise.fractal_weighted_strength == 0.0 {
+            let octaves = match self.noise.fractal_type {
+                FractalType::None => 1usize,
+                _ => self.noise.fractal_octaves.clamp(1, 16) as usize,
+            };
+            let lac = sanitize_f32(self.noise.fractal_lacunarity, 2.0).max(0.1);
+            let gain = sanitize_f32(self.noise.fractal_gain, 0.5).clamp(0.0, 2.0);
+            let mut freqs = [0.0f32; 16];
+            let mut amps = [0.0f32; 16];
+            let mut seeds = [0i32; 16];
+            let mut f_acc = 1.0f32;
+            let mut a_acc = 1.0f32;
+            let mut norm = 0.0f32;
+            let mut s_acc = self.noise.seed;
+            for o in 0..octaves {
+                freqs[o] = f_acc;
+                amps[o] = a_acc;
+                seeds[o] = s_acc;
+                norm += a_acc;
+                f_acc *= lac;
+                a_acc *= gain;
+                s_acc = s_acc.wrapping_add(1);
+            }
+            let inv_norm = if norm > 1e-6 { 1.0 / norm } else { 0.0 };
+            if matches!(self.noise.fractal_type, FractalType::None | FractalType::Fbm) {
+                match self.noise.noise_type {
+                    NoiseType::Perlin => {
+                        for y in 0..h {
+                            let sy = (y as f32 + oy) * freq;
+                            let row = &mut out[y * w..(y + 1) * w];
+                            for (x, slot) in row.iter_mut().enumerate() {
+                                let sx = (x as f32 + ox) * freq;
+                                let mut sum = 0.0f32;
+                                for o in 0..octaves {
+                                    let fq = freqs[o];
+                                    sum += FastNoiseLite::perlin_2d(seeds[o], sx * fq, sy * fq, None)
+                                        * amps[o];
+                                }
+                                let n = (sum * inv_norm).clamp(-1.0, 1.0);
+                                let val = (n * 0.5 + 0.5).clamp(0.0, 1.0);
+                                *slot = if invert { 1.0 - val } else { val };
+                            }
+                        }
+                        return out;
+                    }
+                    NoiseType::Cellular => {
+                        for y in 0..h {
+                            let sy = (y as f32 + oy) * freq;
+                            let row = &mut out[y * w..(y + 1) * w];
+                            for (x, slot) in row.iter_mut().enumerate() {
+                                let sx = (x as f32 + ox) * freq;
+                                let mut sum = 0.0f32;
+                                for o in 0..octaves {
+                                    let fq = freqs[o];
+                                    sum += self.noise.cellular_2d(seeds[o], sx * fq, sy * fq, None)
+                                        * amps[o];
+                                }
+                                let n = (sum * inv_norm).clamp(-1.0, 1.0);
+                                let val = (n * 0.5 + 0.5).clamp(0.0, 1.0);
+                                *slot = if invert { 1.0 - val } else { val };
+                            }
+                        }
+                        return out;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        for y in 0..h {
+            let row = &mut out[y * w..(y + 1) * w];
+            for (x, slot) in row.iter_mut().enumerate() {
+                let n = self.noise.get_noise_2d(x as f32, y as f32);
                 let norm = (n * 0.5 + 0.5).clamp(0.0, 1.0);
-                out.push(if self.invert { 1.0 - norm } else { norm });
+                *slot = if invert { 1.0 - norm } else { norm };
             }
         }
         out
@@ -1286,33 +1682,41 @@ impl NoiseTextureGenerator {
         let w = width.max(1);
         let h = height.max(1);
         let hmap = self.generate_heightmap_f32(w, h);
-        let strength = sanitize_f32(self.bump_strength, 8.0).max(0.0);
+        let half_strength = sanitize_f32(self.bump_strength, 8.0).max(0.0) * 0.5;
+        let seamless = self.seamless;
         let mut rgba = Vec::with_capacity(w * h * 4);
 
-        let sample_at = |ix: isize, iy: isize| -> f32 {
-            let wx = if self.seamless {
-                ix.rem_euclid(w as isize) as usize
-            } else {
-                ix.clamp(0, (w - 1) as isize) as usize
-            };
-            let wy = if self.seamless {
-                iy.rem_euclid(h as isize) as usize
-            } else {
-                iy.clamp(0, (h - 1) as isize) as usize
-            };
-            hmap[wy * w + wx]
-        };
-
         for y in 0..h {
-            let iy = y as isize;
+            let y_prev = if y == 0 {
+                if seamless { h - 1 } else { 0 }
+            } else {
+                y - 1
+            };
+            let y_next = if y + 1 == h {
+                if seamless { 0 } else { h - 1 }
+            } else {
+                y + 1
+            };
+            let row_curr = &hmap[y * w..(y + 1) * w];
+            let row_prev = &hmap[y_prev * w..(y_prev + 1) * w];
+            let row_next = &hmap[y_next * w..(y_next + 1) * w];
             for x in 0..w {
-                let ix = x as isize;
-                let dx = (sample_at(ix + 1, iy) - sample_at(ix - 1, iy)) * 0.5 * strength;
-                let dy = (sample_at(ix, iy + 1) - sample_at(ix, iy - 1)) * 0.5 * strength;
-                let n = v_norm_or([-dx, -dy, 1.0], [0.0, 0.0, 1.0]);
-                let rx = ((n[0] * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-                let ry = ((n[1] * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-                let rz = ((n[2] * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+                let x_prev = if x == 0 {
+                    if seamless { w - 1 } else { 0 }
+                } else {
+                    x - 1
+                };
+                let x_next = if x + 1 == w {
+                    if seamless { 0 } else { w - 1 }
+                } else {
+                    x + 1
+                };
+                let dx = (row_curr[x_next] - row_curr[x_prev]) * half_strength;
+                let dy = (row_next[x] - row_prev[x]) * half_strength;
+                let inv_len = 1.0 / (dx * dx + dy * dy + 1.0).sqrt();
+                let rx = ((-dx * inv_len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+                let ry = ((-dy * inv_len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+                let rz = ((inv_len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
                 rgba.extend_from_slice(&[rx, ry, rz, 255]);
             }
         }
@@ -3250,5 +3654,99 @@ mod tests {
         assert!((cp[0] - 6.0).abs() < 0.1 && cp[1].abs() < 0.1);
         c3.clear_points();
         assert_eq!(c3.point_count(), 0);
+    }
+
+    #[test]
+    fn seamless_x4_and_fast_paths_match_scalar_reference() {
+        let (w, h) = (37usize, 19usize); // odd dimensions exercise scalar tail loop
+        for ftype in [FractalType::None, FractalType::Fbm, FractalType::Ridged, FractalType::PingPong] {
+            let tex_gen = NoiseTextureGenerator {
+                noise: FastNoiseLite {
+                    fractal_type: ftype,
+                    fractal_octaves: 5,
+                    offset: [1.5, -2.25, 0.75],
+                    ..Default::default()
+                },
+                seamless: true,
+                seamless_torus_radius: 1.8,
+                invert: ftype == FractalType::Ridged,
+                ..Default::default()
+            };
+            let hm = tex_gen.generate_heightmap_f32(w, h);
+            let mut max_err = 0.0f32;
+            for y in 0..h {
+                for x in 0..w {
+                    let u = x as f32 / w as f32;
+                    let v = y as f32 / h as f32;
+                    let raw = tex_gen
+                        .noise
+                        .sample_seamless_2d(u, v, tex_gen.seamless_torus_radius);
+                    let norm = (raw * 0.5 + 0.5).clamp(0.0, 1.0);
+                    let expected = if tex_gen.invert { 1.0 - norm } else { norm };
+                    max_err = max_err.max((hm[y * w + x] - expected).abs());
+                }
+            }
+            assert!(
+                max_err < 1e-5,
+                "seamless {ftype:?} max error {max_err:.3e} >= 1e-5"
+            );
+        }
+
+        // Verify Perlin and Cellular non-seamless fast paths match get_noise_2d.
+        for ntype in [NoiseType::Perlin, NoiseType::Cellular] {
+            let tex_gen = NoiseTextureGenerator {
+                noise: FastNoiseLite {
+                    noise_type: ntype,
+                    fractal_type: FractalType::Fbm,
+                    fractal_octaves: 4,
+                    ..Default::default()
+                },
+                seamless: false,
+                ..Default::default()
+            };
+            let hm = tex_gen.generate_heightmap_f32(w, h);
+            let mut max_err = 0.0f32;
+            for y in 0..h {
+                for x in 0..w {
+                    let raw = tex_gen.noise.get_noise_2d(x as f32, y as f32);
+                    let expected = (raw * 0.5 + 0.5).clamp(0.0, 1.0);
+                    max_err = max_err.max((hm[y * w + x] - expected).abs());
+                }
+            }
+            assert!(
+                max_err < 1e-5,
+                "non-seamless {ntype:?} max error {max_err:.3e} >= 1e-5"
+            );
+        }
+
+        // Verify cellular_2d non-periodic fast path matches hash_2d path (period=Some(100_000)).
+        let cell_noise = FastNoiseLite {
+            noise_type: NoiseType::Cellular,
+            cellular_distance_function: CellularDistanceFunction::Euclidean,
+            ..Default::default()
+        };
+        let mut cell_max_err = 0.0f32;
+        for j in 0..16 {
+            for i in 0..16 {
+                let x = 10.25 + i as f32 * 0.37;
+                let y = 10.50 + j as f32 * 0.41;
+                let fast = cell_noise.cellular_2d(1337, x, y, None);
+                let ref_val = cell_noise.cellular_2d(1337, x, y, Some(100_000));
+                cell_max_err = cell_max_err.max((fast - ref_val).abs());
+            }
+        }
+        assert!(
+            cell_max_err < 1e-6,
+            "cellular_2d fast path max error {cell_max_err:.3e} >= 1e-6"
+        );
+
+        // Verify simplex_4d_x4 agrees with scalar simplex_4d across 4 lanes.
+        let xs = [0.1, 1.7, -3.2, 5.4];
+        let ys = [-0.4, 2.3, 0.8, -1.9];
+        let out4 = FastNoiseLite::simplex_4d_x4(1337, xs, ys, 0.65, -1.2);
+        for lane in 0..4 {
+            let s = FastNoiseLite::simplex_4d(1337, xs[lane], ys[lane], 0.65, -1.2);
+            assert!((out4[lane] - s).abs() < 1e-6);
+        }
     }
 }
