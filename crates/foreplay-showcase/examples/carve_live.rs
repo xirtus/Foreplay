@@ -2155,6 +2155,10 @@ fn compute_taa_reprojection_guide(
     }
 }
 
+fn need_hdr_surf_extract(cinema_mode: bool, pixsoma_c64_enabled: bool) -> bool {
+    cinema_mode || pixsoma_c64_enabled
+}
+
 /// Pack downsampled `16`-channel G-buffer + linear HDR inputs for `PixSomaFullC64GpuRunner`.
 fn downsample_for_pixsoma_c64(
     src_w: u32,
@@ -3207,7 +3211,8 @@ fn main() {
     // -> single-pass FusedPixSomaCineGpuRunner (12,432 B FPCINE01 AlpineSnowDaylight).
     let hdr_bpr = (LIVE_W * 8).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let surf_bpr = (LIVE_W * 16).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let hdr_stage_buf = cinema_mode.then(|| {
+    let extract_hdr_surf = need_hdr_surf_extract(cinema_mode, pixsoma_c64_enabled);
+    let hdr_stage_buf = extract_hdr_surf.then(|| {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("carve_hdr_stage"),
             size: hdr_bpr as u64 * LIVE_H as u64,
@@ -3215,7 +3220,7 @@ fn main() {
             mapped_at_creation: false,
         })
     });
-    let surf_stage_buf = cinema_mode.then(|| {
+    let surf_stage_buf = extract_hdr_surf.then(|| {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("carve_surf_stage"),
             size: surf_bpr as u64 * LIVE_H as u64,
@@ -3312,14 +3317,14 @@ fn main() {
     };
 
     let pixel_count = (LIVE_W as usize) * (LIVE_H as usize);
-    let mut hdr_f16_cpu = if cinema_mode { vec![[0u16; 4]; pixel_count] } else { Vec::new() };
-    let mut surf_cpu = if cinema_mode {
+    let mut hdr_f16_cpu = if extract_hdr_surf { vec![[0u16; 4]; pixel_count] } else { Vec::new() };
+    let mut surf_cpu = if extract_hdr_surf {
         vec![PixSomaV2SurfaceCompact::default(); pixel_count]
     } else {
         Vec::new()
     };
-    let mut hdr_rgb_cpu = if cinema_mode { vec![[0.0f32; 3]; pixel_count] } else { Vec::new() };
-    let mut rv_guide_cpu = if cinema_mode {
+    let mut hdr_rgb_cpu = if extract_hdr_surf { vec![[0.0f32; 3]; pixel_count] } else { Vec::new() };
+    let mut rv_guide_cpu = if extract_hdr_surf {
         vec![RealVideoGuidePixel::default(); pixel_count]
     } else {
         Vec::new()
@@ -3453,21 +3458,45 @@ fn main() {
         ) {
             rv.upload_frame(&queue, &hdr_rgb_cpu, &rv_guide_cpu);
             if let Some(taa) = taa_runner.as_mut() {
-                taa.upload_frame(&queue, &hdr_rgb_cpu, &rv_guide_cpu);
+                // Feed TAA from the RealVideo output (matching the capture pipeline), not raw scene HDR.
+                let _ = rv.dispatch_timed_breakdown(&device, &queue);
+                rv.readback_hdr(&device, &queue, &mut rv_hdr_rgba_cpu)
+                    .expect("rv hdr readback for steady taa");
+                for i in 0..pixel_count {
+                    let px = rv_hdr_rgba_cpu[i];
+                    rv_hdr_rgb_cpu[i] = [px[0], px[1], px[2]];
+                }
+                let u0_vp = Mat4::from_cols_array_2d(&u0.view_proj);
+                compute_taa_reprojection_guide(
+                    &u0,
+                    Some(u0_vp),
+                    &surf_cpu,
+                    &rv_guide_cpu,
+                    &mut taa_guide_cpu,
+                    LIVE_W,
+                    LIVE_H,
+                );
+                taa.upload_frame(&queue, &rv_hdr_rgb_cpu, &taa_guide_cpu);
                 taa.reset_history();
             }
-            // Active-clock warmup burst for the full chain so Metal runs at steady-state P-state.
-            let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("carve_grand_cinema_warmup"),
-            });
+            // Active-clock warmup burst for the full connected chain so Metal runs at steady-state P-state.
             for _ in 0..8 {
+                let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("carve_grand_cinema_warmup"),
+                });
                 rv.encode_pass(&mut warm_enc);
                 if let Some(taa) = taa_runner.as_mut() {
                     taa.encode_pass(&mut warm_enc);
+                    let taa_view = taa
+                        .output_texture()
+                        .create_view(&wgpu::TextureViewDescriptor::default());
+                    ps.bind_external_hdr(&device, &taa_view);
+                    let aux = ps.quarter_aux_views().expect("quarter aux views");
+                    fc.bind_pixsoma_inputs(&device, &taa_view, aux, None);
                 }
                 fc.encode_full_frame(ps, &mut warm_enc, false);
+                queue.submit(Some(warm_enc.finish()));
             }
-            queue.submit(Some(warm_enc.finish()));
             let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
 
             // Measure 12 back-to-back active-clock frames (no CPU unpack/readback stalls between dispatches).
@@ -3492,6 +3521,12 @@ fn main() {
                     if let Some((taa_ms, _, _)) = taa.dispatch_timed_breakdown(&device, &queue) {
                         s_taa.push(taa_ms);
                     }
+                    let taa_view = taa
+                        .output_texture()
+                        .create_view(&wgpu::TextureViewDescriptor::default());
+                    ps.bind_external_hdr(&device, &taa_view);
+                    let aux = ps.quarter_aux_views().expect("quarter aux views");
+                    fc.bind_pixsoma_inputs(&device, &taa_view, aux, None);
                 }
                 fc.set_frame_index(&queue, k as u64);
                 if let Some((_, ps_ms, aux_ms, comp_ms)) = fc.dispatch_full_frame_timed(&device, &queue, ps) {
@@ -4447,6 +4482,36 @@ mod tests {
         // With moving camera target_z += 0.45, reprojected center motion must be non-zero.
         let mag = (center[0] * center[0] + center[1] * center[1]).sqrt();
         assert!(mag > 0.05, "expected non-zero reprojection vector on moving camera, got {center:?}");
+    }
+
+    #[test]
+    fn temporal_cinema_identical_camera_off_center_and_extract_flag() {
+        assert!(!need_hdr_surf_extract(false, false));
+        assert!(need_hdr_surf_extract(true, false));
+        assert!(need_hdr_surf_extract(false, true));
+        assert!(need_hdr_surf_extract(true, true));
+
+        let u0 = build_carve_uniforms(LIVE_W, LIVE_H, 0.0, 0.0, true);
+        let pvp = Mat4::from_cols_array_2d(&u0.view_proj);
+        let depth_bits = half::f16::from_f32(8.0).to_bits() as u32;
+        let n = (LIVE_W as usize) * (LIVE_H as usize);
+        let surf = vec![
+            PixSomaV2SurfaceCompact {
+                normal_oct: 0,
+                albedo_rgb9e5: 0,
+                motion_f16x2: 0,
+                depth_flags_rough: depth_bits | (SURFACE_FLAG_SSS_SNOW << 16),
+            };
+            n
+        ];
+        let base_g = vec![RealVideoGuidePixel::default(); n];
+        let mut out_g = vec![RealVideoGuidePixel::default(); n];
+        compute_taa_reprojection_guide(&u0, Some(pvp), &surf, &base_g, &mut out_g, LIVE_W, LIVE_H);
+        let off_center = out_g[270 * LIVE_W as usize + 480].motion_px;
+        assert!(
+            off_center[0].abs() < 1e-3 && off_center[1].abs() < 1e-3,
+            "expected zero reprojection at off-center (480, 270) for identical camera, got {off_center:?}"
+        );
     }
 
     #[test]
