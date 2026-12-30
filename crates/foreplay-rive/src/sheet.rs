@@ -664,6 +664,24 @@ struct LiveFold {
     fb: f32,
 }
 
+/// Effective XPBD multiplier for `cnt` consecutive projections of the same edge
+/// constraint (matching `(g / (w + g))^cnt` residual error instead of parallel springs).
+#[inline]
+fn repeated_edge_coeff(w_sum: f32, inv_stiff: f32, cnt: u32) -> f32 {
+    let c1 = 1.0 / (w_sum + inv_stiff);
+    if cnt <= 1 {
+        return c1;
+    }
+    let retain = 1.0 - w_sum * c1;
+    let mut sum = 1.0f32;
+    let mut p = 1.0f32;
+    for _ in 1..cnt {
+        p *= retain;
+        sum += p;
+    }
+    c1 * sum
+}
+
 #[derive(Clone, Debug, Default)]
 struct Live {
     points: Vec<u32>,
@@ -747,17 +765,15 @@ impl Live {
             let wa = self.inv_weigh[a as usize];
             let wb = self.inv_weigh[b as usize];
             let w_sum = wa + wb;
-            let mult = cnt as f32;
-            let mk = k_dt2 * mult;
             self.edges.push(LiveEdge {
                 a,
                 b,
                 wa,
                 wb,
                 long,
-                c_stiff: 1.0 / (w_sum + 1.0 / (mk * stiff)),
-                c_soft: 1.0 / (w_sum + 1.0 / (mk * soft)),
-                c_comp: 1.0 / (w_sum + 1.0 / (mk * (0.25 * soft))),
+                c_stiff: repeated_edge_coeff(w_sum, 1.0 / (k_dt2 * stiff), cnt),
+                c_soft: repeated_edge_coeff(w_sum, 1.0 / (k_dt2 * soft), cnt),
+                c_comp: repeated_edge_coeff(w_sum, 1.0 / (k_dt2 * (0.25 * soft)), cnt),
             });
         }
         self.edges.sort_unstable_by_key(|e| (e.a, e.b));
@@ -1313,5 +1329,31 @@ impl Rive {
                 self.live[k].dirty = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repeated_edge_coeff;
+
+    #[test]
+    fn repeated_edge_coeff_matches_sequential_xpbd_solves() {
+        for (w, g) in [(2.0f32, 2.0f32), (1.5, 0.3), (0.8, 4.0)] {
+            for cnt in 1..=3u32 {
+                let mut err = 1.0f32;
+                let c1 = 1.0 / (w + g);
+                for _ in 0..cnt {
+                    err -= w * c1 * err;
+                }
+                let merged_err = 1.0 - w * repeated_edge_coeff(w, g, cnt);
+                assert!(
+                    (merged_err - err).abs() < 1e-6,
+                    "w={w} g={g} cnt={cnt}: merged={merged_err} seq={err}"
+                );
+            }
+        }
+        // Regression check for the exact g == w case (0.25 residual, not 0.333).
+        let residual_2 = 1.0 - 2.0 * repeated_edge_coeff(2.0, 2.0, 2);
+        assert!((residual_2 - 0.25).abs() < 1e-6, "residual_2={residual_2}");
     }
 }
