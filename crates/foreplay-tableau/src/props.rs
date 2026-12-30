@@ -42,6 +42,10 @@ pub fn with(mut a: Thing, b: Thing) -> Thing {
 pub fn tube(path: &[Vec3], r: impl Fn(f32) -> f32, sides: usize) -> Thing {
     let mut t = Thing::default();
     let n = path.len();
+    if n < 2 || sides == 0 {
+        t.both = true;
+        return t;
+    }
     let mut up = (path[1] - path[0]).any_orthonormal_vector();
     for i in 0..n {
         let along = (path[(i + 1).min(n - 1)] - path[i.saturating_sub(1)]).normalize_or(Vec3::Y);
@@ -212,6 +216,9 @@ pub fn disc(at: Vec3, to: Vec3, r: f32) -> Thing {
 #[must_use]
 pub fn sheet(n: [u32; 2], at: impl Fn(f32, f32) -> Vec3, tint: impl Fn(Vec3) -> Vec3) -> Thing {
     let mut t = Thing { both: true, ..Thing::default() };
+    if n[0] == 0 || n[1] == 0 {
+        return t;
+    }
     for j in 0..=n[1] {
         for i in 0..=n[0] {
             let p = at(i as f32 / n[0] as f32, j as f32 / n[1] as f32);
@@ -233,6 +240,9 @@ pub fn sheet(n: [u32; 2], at: impl Fn(f32, f32) -> Vec3, tint: impl Fn(Vec3) -> 
 /// Layers of finer and finer noise, about 0 to 1.
 #[must_use]
 pub fn rough(p: Vec3, layers: u32) -> f32 {
+    if layers == 0 {
+        return 0.0;
+    }
     let (mut s, mut a, mut q, mut all) = (0.0, 0.5, p, 0.0);
     for _ in 0..layers {
         s += a * noise(q);
@@ -310,6 +320,9 @@ pub fn town(at: Vec3, wide: f32, high: f32, seed: i32) -> Thing {
 /// A rope from one hand to another; it hangs through by `slack` metres.
 #[must_use]
 pub fn rope(points: &[Vec3], slack: f32, r: f32) -> Thing {
+    if points.len() < 2 {
+        return Thing { both: true, ..Thing::default() };
+    }
     let mut path = Vec::new();
     for w in points.windows(2) {
         let n = (w[0].distance(w[1]) / 0.02) as usize + 2;

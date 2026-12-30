@@ -72,6 +72,9 @@ impl Bars {
     }
     /// A moulding with a thin gold line under it and `n` leaves climbing along its back.
     fn climb(&mut self, line: &[Vec2], r: f32, n: usize, size: f32) {
+        if line.len() < 2 {
+            return;
+        }
         self.bar(line, r, 0.016, PALE);
         let last = line.len() - 1;
         let way = |i: usize| (line[(i + 1).min(last)] - line[i.saturating_sub(1)]).normalize_or(Vec2::Y);
