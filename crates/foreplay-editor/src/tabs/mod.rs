@@ -2,6 +2,7 @@
 
 pub mod ai_harness;
 pub mod animation;
+pub mod arbor_studio;
 pub mod asset_lib;
 pub mod atlas;
 pub mod audio_mixer;
@@ -69,6 +70,7 @@ pub enum EditorTab {
     GeometrySpreadsheet,
     NeptuneBuilder,
     Florist,
+    ArborStudio,
 }
 
 impl EditorTab {
@@ -102,6 +104,7 @@ impl EditorTab {
             Self::GeometrySpreadsheet => "Geometry Spreadsheet",
             Self::NeptuneBuilder => "Neptune Shore Builder",
             Self::Florist => "Florist (place anything)",
+            Self::ArborStudio => "Arbor Studio (2,237 Species)",
         }
     }
 }
@@ -120,6 +123,7 @@ pub fn build_default_dock_state() -> DockState<EditorTab> {
         EditorTab::PolyamourModel,
         EditorTab::MandalaGraph,
         EditorTab::Florist,
+        EditorTab::ArborStudio,
         EditorTab::PersonaStudio,
         EditorTab::NeptuneBuilder,
         EditorTab::ScriptView,
@@ -250,6 +254,7 @@ impl TabViewer for EditorTabViewer<'_> {
                 neptune_builder::show(self.app, ui);
             }
             EditorTab::Florist => florist::show(self.app, ui),
+            EditorTab::ArborStudio => arbor_studio::show(self.app, ui),
         }
     }
 }
