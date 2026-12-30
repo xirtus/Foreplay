@@ -27,7 +27,10 @@ use foreplay_persona::{
 use foreplay_render::{
     WgpuRenderDevice,
     persona_gpu::{PersonaCameraOverride, PersonaCharacterSubmesh, PersonaGpuFrameDispatch, PersonaMeshInput},
-    persona_person_gpu::{PersonGpuRenderOptions, render_person_surface_maps_rgba},
+    persona_person_gpu::{
+        PersonGpuRenderOptions, PortraitCinemaPostConfig, render_person_surface_maps_rgba,
+        render_person_with_cinema_post,
+    },
     persona_portrait::{PortraitLookdevPreset, render_library_face_with_lookdev},
 };
 use serde_json::{Value, json};
@@ -401,6 +404,54 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     put_tile(&mut bake_sheet, baked_rgba.clone(), bake_w, bake_h, bake_w, 0)?;
     bake_sheet.save(out_dir.join("scan_baked_person_gpu.png"))?;
 
+    // 5. cinema_portrait_before_after.png (BEFORE raw Rembrandt vs AFTER PortraitRealismGpuRunner)
+    let cinema_w = 384_u32;
+    let cinema_h = 512_u32;
+    let cinema_opts = PersonGpuRenderOptions {
+        width: cinema_w,
+        height: cinema_h,
+        camera: PersonaCameraOverride {
+            fov_y_deg: 26.0,
+            yaw_deg: 16.0,
+            pitch_deg: 2.5,
+            zoom: 1.55,
+            target_y_bias: 0.16,
+        },
+        lookdev: PortraitLookdevPreset::RembrandtWarm,
+        disp_scale: 1.0,
+        ..Default::default()
+    };
+    let t_before = Instant::now();
+    let before_rgba =
+        render_person_surface_maps_rgba(&gpu, &bake_person, None, Some(&baked), &cinema_opts)
+            .map_err(io::Error::other)?;
+    let before_ms = t_before.elapsed().as_secs_f64() * 1000.0;
+
+    let t_after = Instant::now();
+    let after_rgba = render_person_with_cinema_post(
+        &gpu,
+        &bake_person,
+        None,
+        Some(&baked),
+        &cinema_opts,
+        &PortraitCinemaPostConfig::cinema_enabled(),
+    )
+    .map_err(io::Error::other)?;
+    let after_ms = t_after.elapsed().as_secs_f64() * 1000.0;
+
+    let mad_cinema = pairwise_mad_rgb(&before_rgba, &after_rgba);
+    let mut cinema_sheet = image::RgbaImage::new(cinema_w * 2, cinema_h);
+    put_tile(&mut cinema_sheet, before_rgba.clone(), cinema_w, cinema_h, 0, 0)?;
+    put_tile(
+        &mut cinema_sheet,
+        after_rgba.clone(),
+        cinema_w,
+        cinema_h,
+        cinema_w,
+        0,
+    )?;
+    cinema_sheet.save(out_dir.join("cinema_portrait_before_after.png"))?;
+
     let metrics: Value = json!({
         "backend": backend_name,
         "lens_compression_strip": {
@@ -429,6 +480,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "plain_mean_luma": mean_luma(&plain_rgba),
             "baked_mean_luma": mean_luma(&baked_rgba),
             "mad_plain_vs_baked": mad_plain_vs_baked,
+        },
+        "cinema_portrait_before_after": {
+            "tile_size": [cinema_w, cinema_h],
+            "before_render_ms": before_ms,
+            "after_render_ms": after_ms,
+            "before_mean_luma": mean_luma(&before_rgba),
+            "after_mean_luma": mean_luma(&after_rgba),
+            "mad_before_vs_after": mad_cinema,
         },
     });
     fs::write(
