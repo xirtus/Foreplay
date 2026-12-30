@@ -9,6 +9,9 @@
 use bevy_math::{Quat, UVec3, Vec3};
 use foreplay_ground::{Air, BLOW_WGSL};
 use foreplay_veil::Volume;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_GAS_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Sources one step can take.
 pub const MOST_SOURCES: usize = 64;
@@ -20,6 +23,262 @@ const BRICK: u32 = 8;
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Bytes between two sets of numbers in the uniform buffer.
 const STRIDE: u64 = 256;
+/// Upper bound on a single gas step (allows 20 Hz demo steps while blocking huge/non-finite steps).
+const MAX_DT: f32 = 0.1;
+
+#[inline]
+fn finite_or(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() { v } else { fallback }
+}
+
+#[inline]
+fn finite_nonneg(v: f32) -> f32 {
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
+}
+
+#[inline]
+fn finite_vec3(v: Vec3) -> Vec3 {
+    Vec3::new(finite_or(v.x, 0.0), finite_or(v.y, 0.0), finite_or(v.z, 0.0))
+}
+
+#[inline]
+fn set_bits_range(bits: &mut [u32], start: usize, end: usize) {
+    if start >= end {
+        return;
+    }
+    let first_word = start >> 5;
+    let last_word = (end - 1) >> 5;
+    let start_bit = start & 31;
+    let end_bit = ((end - 1) & 31) + 1;
+    let head_mask = u32::MAX << start_bit;
+    let tail_mask = u32::MAX >> (32 - end_bit);
+    if first_word == last_word {
+        bits[first_word] |= head_mask & tail_mask;
+    } else {
+        bits[first_word] |= head_mask;
+        bits[first_word + 1..last_word].fill(u32::MAX);
+        bits[last_word] |= tail_mask;
+    }
+}
+
+/// Rasterizes oriented solid boxes into a packed bitset matching the cell-centre containment rule.
+pub(crate) fn rasterize_solids(room: Room, solids: &[Solid], bits: &mut [u32]) {
+    bits.fill(0);
+    if !room.cell.is_finite() || room.cell <= 0.0 || !room.origin.is_finite() {
+        return;
+    }
+    let nx = room.cells.x as usize;
+    let ny = room.cells.y as usize;
+    let top = room.cells.as_vec3();
+    let inv_cell = 1.0 / room.cell;
+    let half_cell = Vec3::splat(room.cell * 0.5);
+    let min_half = half_cell;
+
+    for s in solids {
+        if !s.centre.is_finite() || !s.half.is_finite() {
+            continue;
+        }
+        let turn = if s.turn.is_finite() {
+            let len_sq = s.turn.length_squared();
+            if len_sq <= 1e-12 {
+                Quat::IDENTITY
+            } else if (len_sq - 1.0).abs() > 1e-5 {
+                s.turn.normalize()
+            } else {
+                s.turn
+            }
+        } else {
+            Quat::IDENTITY
+        };
+        let m = bevy_math::Mat3::from_quat(turn);
+        // a wall thinner than a cell still has to stop the gas
+        let half = s.half.max(min_half);
+        let reach = m.x_axis.abs() * half.x + m.y_axis.abs() * half.y + m.z_axis.abs() * half.z;
+        let lo = ((s.centre - reach - room.origin) * inv_cell).floor().clamp(Vec3::ZERO, top).as_uvec3();
+        let hi = ((s.centre + reach - room.origin) * inv_cell).ceil().clamp(Vec3::ZERO, top).as_uvec3();
+        if lo.x >= hi.x || lo.y >= hi.y || lo.z >= hi.z {
+            continue;
+        }
+
+        let axis_aligned = m.x_axis.y == 0.0
+            && m.x_axis.z == 0.0
+            && m.y_axis.x == 0.0
+            && m.y_axis.z == 0.0
+            && m.z_axis.x == 0.0
+            && m.z_axis.y == 0.0
+            && m.x_axis.x.abs() == 1.0
+            && m.y_axis.y.abs() == 1.0
+            && m.z_axis.z.abs() == 1.0;
+        if axis_aligned {
+            // Compute inclusive voxel range per axis once (padded by 1 for exact boundary rounding),
+            // then fill packed u32 spans.
+            let c_lo = room.origin + half_cell - s.centre;
+            let lo_x = lo.x as isize;
+            let hi_x = hi.x as isize - 1;
+            let lo_y = lo.y as isize;
+            let hi_y = hi.y as isize - 1;
+            let lo_z = lo.z as isize;
+            let hi_z = hi.z as isize - 1;
+            let back = m.transpose();
+            let exact_axis = |axis: usize, i: isize| -> bool {
+                let mut v = Vec3::ZERO;
+                v[axis] = room.origin[axis] + (i as f32 + 0.5) * room.cell - s.centre[axis];
+                let q = back * v;
+                q[axis].abs() <= half[axis]
+            };
+            let span_axis = |axis: usize, lo_a: isize, hi_a: isize| -> Option<(usize, usize)> {
+                let lo_f = lo_a as f32;
+                let hi_f = hi_a as f32;
+                let mut a0 = ((-half[axis] - c_lo[axis]) * inv_cell).floor().clamp(lo_f, hi_f) as isize;
+                let mut a1 = ((half[axis] - c_lo[axis]) * inv_cell).ceil().clamp(lo_f, hi_f) as isize;
+                a0 = a0.saturating_sub(1).max(lo_a);
+                a1 = a1.saturating_add(1).min(hi_a);
+                while a0 <= a1 && !exact_axis(axis, a0) {
+                    a0 += 1;
+                }
+                while a1 >= a0 && !exact_axis(axis, a1) {
+                    a1 -= 1;
+                }
+                (a0 <= a1).then_some((a0 as usize, a1 as usize))
+            };
+            let (Some((x0, x1)), Some((y0, y1)), Some((z0, z1))) =
+                (span_axis(0, lo_x, hi_x), span_axis(1, lo_y, hi_y), span_axis(2, lo_z, hi_z))
+            else {
+                continue;
+            };
+            let x_end = x1 + 1;
+            for z in z0..=z1 {
+                let z_base = nx * ny * z;
+                for y in y0..=y1 {
+                    let row = z_base + nx * y;
+                    set_bits_range(bits, row + x0, row + x_end);
+                }
+            }
+            continue;
+        }
+
+        // Rotated OBB: solve the 1D slab intersection along each X row in O(1), tighten endpoints
+        // against the exact containment test (only ~2 checks per row), then fill the packed span.
+        let back = m.transpose();
+        let dx = back.x_axis * room.cell;
+        let dy = back.y_axis * room.cell;
+        let dz = back.z_axis * room.cell;
+        let q_origin = back * (room.origin + (lo.as_vec3() + 0.5) * room.cell - s.centre);
+        let count_x = (hi.x - lo.x) as i32;
+        let lo_x = lo.x as usize;
+
+        for z in lo.z..hi.z {
+            let q_z = q_origin + dz * (z - lo.z) as f32;
+            let z_base = nx * ny * z as usize;
+            for y in lo.y..hi.y {
+                let q_row = q_z + dy * (y - lo.y) as f32;
+                let mut t_lo = 0.0f32;
+                let mut t_hi = (count_x - 1) as f32;
+                let mut empty = false;
+                let max_t = t_hi;
+                for a in 0..3 {
+                    let d = dx[a];
+                    let q = q_row[a];
+                    let h = half[a];
+                    if d.abs() <= 1e-5 * room.cell {
+                        // Near-parallel axis: avoid dividing by tiny d, which amplifies ULP error.
+                        if q.abs() > h + d.abs() * max_t + 1e-4 {
+                            empty = true;
+                            break;
+                        }
+                    } else {
+                        let inv = 1.0 / d;
+                        let s0 = (-h - q) * inv;
+                        let s1 = (h - q) * inv;
+                        t_lo = t_lo.max(s0.min(s1));
+                        t_hi = t_hi.min(s0.max(s1));
+                    }
+                }
+                if empty || t_lo > t_hi + 0.5 {
+                    continue;
+                }
+                let exact = |tx: i32| -> bool {
+                    let q = back * (room.origin + (UVec3::new(lo.x + tx as u32, y, z).as_vec3() + 0.5) * room.cell - s.centre);
+                    q.abs().cmple(half).all()
+                };
+                let mut x0 = (t_lo - 0.5).floor().max(0.0) as i32;
+                let mut x1 = (t_hi + 0.5).ceil().min(max_t) as i32;
+                while x0 <= x1 && !exact(x0) {
+                    x0 += 1;
+                }
+                while x1 >= x0 && !exact(x1) {
+                    x1 -= 1;
+                }
+                if x0 <= x1 {
+                    let row = z_base + nx * y as usize;
+                    set_bits_range(bits, row + lo_x + x0 as usize, row + lo_x + x1 as usize + 1);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn pack_sources(sources: &[Source], out: &mut Vec<RawSource>) {
+    out.clear();
+    for s in sources.iter().take(MOST_SOURCES) {
+        if !s.from.is_finite() || !s.to.is_finite() {
+            continue;
+        }
+        let r0 = finite_nonneg(s.radius[0]);
+        let r1 = finite_nonneg(s.radius[1]);
+        if r0 <= 0.0 && r1 <= 0.0 {
+            continue;
+        }
+        let vel = finite_vec3(s.velocity);
+        out.push(RawSource {
+            a: s.from.extend(r0).to_array(),
+            b: s.to.extend(r1).to_array(),
+            vel: vel.extend(finite_nonneg(s.grip)).to_array(),
+            gas: [
+                finite_or(s.heat, 0.0) * 1e-3,
+                finite_nonneg(s.soot),
+                finite_nonneg(s.fuel),
+                finite_nonneg(s.dust),
+            ],
+            more: [
+                finite_nonneg(s.rate),
+                finite_or(s.swell, 0.0),
+                finite_nonneg(s.ragged),
+                finite_nonneg(s.rag_size),
+            ],
+            also: [
+                finite_or(s.outward, 0.0),
+                finite_or(s.soft, 0.5).clamp(0.02, 1.0),
+                finite_or(s.spent, 0.0).clamp(0.0, 1.0),
+                0.0,
+            ],
+        });
+    }
+}
+
+pub(crate) fn pack_puffs(puffs: &[Puff], out: &mut Vec<RawPuff>) {
+    out.clear();
+    for s in puffs.iter().take(MOST_PUFFS) {
+        if !s.at.is_finite() {
+            continue;
+        }
+        let r = finite_nonneg(s.radius);
+        if r <= 0.0 {
+            continue;
+        }
+        let vel = finite_vec3(s.velocity);
+        out.push(RawPuff {
+            at: s.at.extend(r).to_array(),
+            vel: vel.extend(finite_nonneg(s.dust)).to_array(),
+            more: [
+                finite_or(s.heat, 0.0) * 1e-3,
+                finite_nonneg(s.soot),
+                finite_nonneg(s.fuel),
+                finite_nonneg(s.drags),
+            ],
+        });
+    }
+}
 
 /// How the gas behaves. The defaults suit burning petrol, wood and gas.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -161,7 +420,7 @@ struct Params {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-struct RawSource {
+pub(crate) struct RawSource {
     a: [f32; 4],
     b: [f32; 4],
     vel: [f32; 4],
@@ -172,7 +431,7 @@ struct RawSource {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-struct RawPuff {
+pub(crate) struct RawPuff {
     at: [f32; 4],
     vel: [f32; 4],
     more: [f32; 4],
@@ -203,10 +462,12 @@ impl Room {
     /// `cells` cells along its longest side.
     #[must_use]
     pub fn on_ground(centre: Vec3, size: Vec3, cells: u32) -> Self {
-        let cell = size.max_element() / cells as f32;
-        let n = round_up((size / cell).ceil().as_uvec3());
+        let max_side = finite_nonneg(size.max_element()).max(1e-3);
+        let cell = max_side / cells.max(1) as f32;
+        let safe_size = Vec3::new(finite_nonneg(size.x), finite_nonneg(size.y), finite_nonneg(size.z));
+        let n = round_up((safe_size / cell).ceil().as_uvec3());
         let real = n.as_vec3() * cell;
-        Self { origin: centre - Vec3::new(real.x * 0.5, 0.0, real.z * 0.5), cell, cells: n, floor: true }
+        Self { origin: finite_vec3(centre) - Vec3::new(real.x * 0.5, 0.0, real.z * 0.5), cell, cells: n, floor: true }
     }
 }
 
@@ -264,18 +525,26 @@ struct Turns {
 /// The moving air in one [`Room`].
 #[derive(Debug)]
 pub struct Gas {
+    id: u64,
     room: Room,
     pub nature: Nature,
     /// Wind in m/s at `wind_height` metres; slower below, stronger above.
     pub wind: Vec3,
     pub wind_height: f32,
     blobs: Vec<foreplay_ground::Puff>,
+    blobs_dirty: bool,
     /// Rounds of the pressure solver; 1 is enough for fire, 2 for hard blasts between walls.
     pub cycles: u32,
     levels: Vec<Level>,
     steps: u32,
     time: f32,
     forget: bool,
+    clean: bool,
+    lists_dirty: bool,
+    solid_bits: Vec<u32>,
+    raw_sources: Vec<RawSource>,
+    raw_puffs: Vec<RawPuff>,
+    params_staging: Vec<u8>,
     params: wgpu::Buffer,
     sources: wgpu::Buffer,
     solid: wgpu::Buffer,
@@ -446,7 +715,26 @@ impl Gas {
             refine0: line("refine0"),
             project: line("project"),
         };
-        Self { room, nature: Nature::default(), wind: Vec3::ZERO, wind_height: 10.0, blobs: Vec::new(), cycles: 1, levels, steps: 0, time: 0.0, forget: false, params, sources, solid, put, puffs, sums, lists, bricks, args, pressure, rhs, kind, common, put_group, args_group, turns, lines, vel, gas, pushed }
+        let solid_words = (n.x * n.y * n.z).div_ceil(32) as usize;
+        let solid_bits = vec![0u32; solid_words];
+        let params_staging = vec![0u8; (STRIDE * sets) as usize];
+        let id = NEXT_GAS_ID.fetch_add(1, Ordering::Relaxed);
+        Self { id, room, nature: Nature::default(), wind: Vec3::ZERO, wind_height: 10.0, blobs: Vec::new(), blobs_dirty: false, cycles: 1, levels, steps: 0, time: 0.0, forget: false, clean: true, lists_dirty: false, solid_bits, raw_sources: Vec::with_capacity(MOST_SOURCES), raw_puffs: Vec::new(), params_staging, params, sources, solid, put, puffs, sums, lists, bricks, args, pressure, rhs, kind, common, put_group, args_group, turns, lines, vel, gas, pushed }
+    }
+
+    #[inline]
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    #[inline]
+    pub(crate) fn newest_index(&self) -> usize {
+        self.newest()
+    }
+
+    #[inline]
+    pub(crate) fn texture_pair(&self, i: usize) -> (&wgpu::Texture, &wgpu::Texture) {
+        (&self.gas[i], &self.vel[i])
     }
 
     #[must_use]
@@ -468,30 +756,8 @@ impl Gas {
 
     /// What stands in the way. Replaces what stood there before; call it when a wall has gone.
     pub fn set_solids(&mut self, queue: &wgpu::Queue, solids: &[Solid]) {
-        let r = self.room;
-        let mut bits = vec![0u32; (r.cells.x * r.cells.y * r.cells.z).div_ceil(32) as usize];
-        for s in solids {
-            let m = bevy_math::Mat3::from_quat(s.turn);
-            // a wall thinner than a cell still has to stop the gas
-            let half = s.half.max(Vec3::splat(r.cell * 0.5));
-            let reach = m.x_axis.abs() * half.x + m.y_axis.abs() * half.y + m.z_axis.abs() * half.z;
-            let top = r.cells.as_vec3();
-            let lo = ((s.centre - reach - r.origin) / r.cell).floor().clamp(Vec3::ZERO, top).as_uvec3();
-            let hi = ((s.centre + reach - r.origin) / r.cell).ceil().clamp(Vec3::ZERO, top).as_uvec3();
-            let back = m.transpose();
-            for z in lo.z..hi.z {
-                for y in lo.y..hi.y {
-                    for x in lo.x..hi.x {
-                        let q = back * (r.origin + (UVec3::new(x, y, z).as_vec3() + 0.5) * r.cell - s.centre);
-                        if q.abs().cmple(half).all() {
-                            let i = x + r.cells.x * (y + r.cells.y * z);
-                            bits[(i >> 5) as usize] |= 1 << (i & 31);
-                        }
-                    }
-                }
-            }
-        }
-        queue.write_buffer(&self.solid, 0, bytemuck::cast_slice(&bits));
+        rasterize_solids(self.room, solids, &mut self.solid_bits);
+        queue.write_buffer(&self.solid, 0, bytemuck::cast_slice(&self.solid_bits));
     }
 
     /// Takes over the engine's wind, with its gusts, whirls and blast fronts, until it is called
@@ -503,81 +769,111 @@ impl Gas {
         let mid = (r.origin + high) * 0.5;
         let [x, z] = air.wind.velocity;
         // the push goes with the square of the speed
-        let gust = foreplay_ground::gust([mid.x, mid.z], air.wind.drift, air.wind.gusts, 0.0).sqrt();
-        self.wind = Vec3::new(x * gust, 0.0, z * gust);
-        self.blobs = air.near(r.origin.to_array(), high.to_array(), usize::MAX);
-        self.blobs.retain(|b| {
+        let gust_sq = foreplay_ground::gust([mid.x, mid.z], air.wind.drift, air.wind.gusts, 0.0);
+        let gust = if gust_sq.is_finite() { gust_sq.max(0.0).sqrt() } else { 0.0 };
+        self.wind = Vec3::new(finite_or(x, 0.0) * gust, 0.0, finite_or(z, 0.0) * gust);
+        let mut next = air.near(r.origin.to_array(), high.to_array(), usize::MAX);
+        next.retain(|b| {
             let at = Vec3::from(b.at);
             b.front < crate::draft::OWN || at.cmplt(r.origin).any() || at.cmpgt(high).any()
         });
-        self.blobs.truncate(MOST_BLOBS);
+        next.truncate(MOST_BLOBS);
+        if next != self.blobs {
+            self.blobs = next;
+            self.blobs_dirty = true;
+        }
     }
 
     /// Moves the air on by `dt` seconds (at most about 1/30) and hands the work to the card.
     pub fn step(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, dt: f32, sources: &[Source], puffs: &[Puff]) {
+        let dt = if dt.is_finite() { dt.clamp(0.0, MAX_DT) } else { 0.0 };
         let forget = std::mem::take(&mut self.forget);
         let (sources, puffs) = if forget { (&[][..], &[][..]) } else { (sources, puffs) };
-        self.steps += 1;
+        self.steps = self.steps.wrapping_add(1);
         self.time += dt;
-        let raw: Vec<RawSource> = sources
-            .iter()
-            .take(MOST_SOURCES)
-            .map(|s| RawSource {
-                a: s.from.extend(s.radius[0]).to_array(),
-                b: s.to.extend(s.radius[1]).to_array(),
-                vel: s.velocity.extend(s.grip).to_array(),
-                gas: [s.heat * 1e-3, s.soot, s.fuel, s.dust],
-                more: [s.rate, s.swell, s.ragged, s.rag_size],
-                also: [s.outward, s.soft.clamp(0.02, 1.0), s.spent, 0.0],
-            })
-            .collect();
-        if !raw.is_empty() {
-            queue.write_buffer(&self.sources, 0, bytemuck::cast_slice(&raw));
+
+        pack_sources(sources, &mut self.raw_sources);
+        pack_puffs(puffs, &mut self.raw_puffs);
+        let has_sources = !self.raw_sources.is_empty();
+        let has_puffs = !self.raw_puffs.is_empty();
+
+        // Fast path: a completely clean box with no incoming sources or puffs stays zero without
+        // dispatching any compute passes or staging uniform buffers.
+        if !forget && self.clean && !has_sources && !has_puffs {
+            if self.lists_dirty {
+                queue.write_buffer(&self.lists, 0, &[0; 8]);
+                self.lists_dirty = false;
+            }
+            return;
         }
-        if !self.blobs.is_empty() {
+        if forget && self.clean {
+            if self.lists_dirty {
+                queue.write_buffer(&self.lists, 0, &[0; 8]);
+                self.lists_dirty = false;
+            }
+            return;
+        }
+        if has_sources || has_puffs {
+            self.clean = false;
+            self.lists_dirty = false;
+        }
+
+        if has_sources {
+            queue.write_buffer(&self.sources, 0, bytemuck::cast_slice(&self.raw_sources));
+        }
+        if self.blobs_dirty && !self.blobs.is_empty() {
             queue.write_buffer(&self.sources, (MOST_SOURCES * size_of::<RawSource>()) as u64, bytemuck::cast_slice(&self.blobs));
+            self.blobs_dirty = false;
         }
-        let small: Vec<RawPuff> = puffs
-            .iter()
-            .take(MOST_PUFFS)
-            .map(|s| RawPuff { at: s.at.extend(s.radius).to_array(), vel: s.velocity.extend(s.dust).to_array(), more: [s.heat * 1e-3, s.soot, s.fuel, s.drags] })
-            .collect();
-        if !small.is_empty() {
-            queue.write_buffer(&self.puffs, 0, bytemuck::cast_slice(&small));
-            let one = Put { origin: self.room.origin.extend(self.room.cell * 2.0).to_array(), n: (self.room.cells / 2).extend(small.len() as u32).to_array() };
+        if has_puffs {
+            queue.write_buffer(&self.puffs, 0, bytemuck::cast_slice(&self.raw_puffs));
+            let one = Put { origin: self.room.origin.extend(self.room.cell * 2.0).to_array(), n: (self.room.cells / 2).extend(self.raw_puffs.len() as u32).to_array() };
             queue.write_buffer(&self.put, 0, bytemuck::bytes_of(&one));
         }
-        let (r, w, a) = (self.room, self.wind, self.nature);
+
+        let (r, a) = (self.room, self.nature);
+        let w = finite_vec3(self.wind);
+        let wind_height = finite_or(self.wind_height, 10.0).max(0.1);
+        let flags = u32::from(r.floor) | u32::from(has_puffs) << 1 | u32::from(forget) << 2;
+        let burn = [finite_nonneg(a.burn), finite_nonneg(a.soot), finite_nonneg(a.soot_burns), finite_or(a.heat, 0.0)];
+        let cool = [finite_nonneg(a.glow_loss), finite_nonneg(a.mixing_loss), finite_or(a.gravity, 9.81), finite_nonneg(a.drag)];
+        let stir = [finite_nonneg(a.swirl), finite_nonneg(a.stir), finite_or(a.stir_cells, 3.0).max(1.0), self.blobs.len() as f32];
+        let origin = finite_vec3(r.origin).extend(finite_or(r.cell, 0.2).max(1e-4)).to_array();
+        let n_step = r.cells.extend(self.steps).to_array();
+        let param_size = size_of::<Params>();
         for (i, l) in self.levels.iter().enumerate() {
-            for colour in 0..2 {
+            let next_start = self.levels.get(i + 1).map_or(0, |l| l.start);
+            for colour in 0..2u32 {
                 let one = Params {
-                    origin: r.origin.extend(r.cell).to_array(),
-                    n: r.cells.extend(self.steps).to_array(),
-                    wind: [w.x, self.wind_height, w.z, dt],
-                    burn: [a.burn, a.soot, a.soot_burns, a.heat],
-                    cool: [a.glow_loss, a.mixing_loss, a.gravity, a.drag],
-                    stir: [a.swirl, a.stir, a.stir_cells, self.blobs.len() as f32],
+                    origin,
+                    n: n_step,
+                    wind: [w.x, wind_height, w.z, dt],
+                    burn,
+                    cool,
+                    stir,
                     level: l.n.extend(l.start).to_array(),
-                    more: [self.levels.get(i + 1).map_or(0, |l| l.start), colour, raw.len() as u32, u32::from(r.floor) | u32::from(!small.is_empty()) << 1 | u32::from(forget) << 2],
+                    more: [next_start, colour, self.raw_sources.len() as u32, flags],
                 };
-                queue.write_buffer(&self.params, STRIDE * (i as u64 * 2 + u64::from(colour)), bytemuck::bytes_of(&one));
+                let off = (i * 2 + colour as usize) * STRIDE as usize;
+                self.params_staging[off..off + param_size].copy_from_slice(bytemuck::bytes_of(&one));
             }
         }
-        queue.write_buffer(&self.lists, 0, &[0; 8]);
+        queue.write_buffer(&self.params, 0, &self.params_staging);
 
         let mut enc = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("flame") });
+        enc.clear_buffer(&self.lists, 0, Some(8));
         let turn = &self.turns[(self.steps as usize + 1) % 2];
         let other = &self.turns[self.steps as usize % 2];
-        if !small.is_empty() {
+        if has_puffs {
             enc.clear_buffer(&self.sums, 0, None);
         }
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("flame plan"), timestamp_writes: None });
             pass.set_bind_group(0, &self.put_group, &[]);
-            if !small.is_empty() {
+            if has_puffs {
                 pass.set_pipeline(&self.lines.put);
                 pass.set_bind_group(1, &self.args_group, &[]);
-                pass.dispatch_workgroups((small.len() as u32).div_ceil(64), 1, 1);
+                pass.dispatch_workgroups((self.raw_puffs.len() as u32).div_ceil(64), 1, 1);
             }
             pass.set_bind_group(0, &self.common, &[0]);
             pass.set_bind_group(1, &turn.carry, &[]);
@@ -599,25 +895,32 @@ impl Gas {
         let l = &self.lines;
         bricks(&mut pass, &l.wipe, &turn.wipe, 0, 1);
         bricks(&mut pass, &l.wipe, &other.wipe, 0, 1);
-        bricks(&mut pass, &l.kinds0, &turn.carry, 0, 0);
-        bricks(&mut pass, &l.carry, &turn.carry, 0, 0);
-        bricks(&mut pass, &l.sharpen, &turn.sharpen, 0, 0);
-        bricks(&mut pass, &l.spin, &turn.spin, 0, 0);
-        bricks(&mut pass, &l.push, &turn.push, 0, 0);
-        bricks(&mut pass, &l.diverge, &turn.project, 0, 0);
-        for _ in 0..self.cycles.max(1) {
-            for k in 0..4 {
-                bricks(&mut pass, &l.relax0, &turn.project, k % 2, 0);
+        if forget {
+            // `plan` sets want=false and has=0 for every brick on a forget step, so lists[0] is
+            // guaranteed zero: skip all advection, force, and dense multigrid passes.
+            self.clean = true;
+            self.lists_dirty = true;
+        } else {
+            bricks(&mut pass, &l.kinds0, &turn.carry, 0, 0);
+            bricks(&mut pass, &l.carry, &turn.carry, 0, 0);
+            bricks(&mut pass, &l.sharpen, &turn.sharpen, 0, 0);
+            bricks(&mut pass, &l.spin, &turn.spin, 0, 0);
+            bricks(&mut pass, &l.push, &turn.push, 0, 0);
+            bricks(&mut pass, &l.diverge, &turn.project, 0, 0);
+            for _ in 0..self.cycles.max(1) {
+                for k in 0..4 {
+                    bricks(&mut pass, &l.relax0, &turn.project, k % 2, 0);
+                }
+                self.coarse_levels(&mut |line, level, colour, n| {
+                    pass_dense(&mut pass, line, &self.common, &turn.project, level, colour, n);
+                });
+                bricks(&mut pass, &l.refine0, &turn.project, 0, 0);
+                for k in 0..4 {
+                    bricks(&mut pass, &l.relax0, &turn.project, k % 2, 0);
+                }
             }
-            self.coarse_levels(&mut |line, level, colour, n| {
-                pass_dense(&mut pass, line, &self.common, &turn.project, level, colour, n);
-            });
-            bricks(&mut pass, &l.refine0, &turn.project, 0, 0);
-            for k in 0..4 {
-                bricks(&mut pass, &l.relax0, &turn.project, k % 2, 0);
-            }
+            bricks(&mut pass, &l.project, &turn.project, 0, 0);
         }
-        bricks(&mut pass, &l.project, &turn.project, 0, 0);
         drop(pass);
         queue.submit([enc.finish()]);
     }
