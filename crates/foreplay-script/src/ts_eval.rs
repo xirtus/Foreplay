@@ -158,6 +158,7 @@ pub struct QuickJsComponentRunner {
     pub instance_state: BTreeMap<String, IrValue>,
     pub functions: BTreeMap<String, JsFunction>,
     pub host: GodotTsHost,
+    slot_cache: SlotBytecodeCache,
 }
 
 impl QuickJsComponentRunner {
@@ -171,6 +172,7 @@ impl QuickJsComponentRunner {
                 host.multiplayer.register_rpc(func.name.clone(), cfg);
             }
         }
+        let slot_cache = SlotBytecodeCache::from_functions(&functions);
 
         Ok(Self {
             module_name,
@@ -179,6 +181,7 @@ impl QuickJsComponentRunner {
             instance_state: initial_state,
             functions,
             host,
+            slot_cache,
         })
     }
 
@@ -363,13 +366,34 @@ impl QuickJsComponentRunner {
         host: &mut GodotTsHost,
     ) -> Result<JsExecutionResult, JsEvalError> {
         // Ensure all script `@rpc` decorators are registered on the supplied host.
-        for func in self.functions.values() {
-            if let Some(cfg) = func.rpc_config {
+        if self.slot_cache.rpc_fn_count == self.functions.len() {
+            for (name, cfg) in &self.slot_cache.rpc_funcs {
                 host.multiplayer
                     .rpc_configs
-                    .entry(func.name.clone())
-                    .or_insert(cfg);
+                    .entry(name.clone())
+                    .or_insert(*cfg);
             }
+        } else {
+            for func in self.functions.values() {
+                if let Some(cfg) = func.rpc_config {
+                    host.multiplayer
+                        .rpc_configs
+                        .entry(func.name.clone())
+                        .or_insert(cfg);
+                }
+            }
+        }
+
+        if !self.functions.contains_key(method) {
+            return Err(JsEvalError::MethodNotFound {
+                name: method.to_string(),
+            });
+        }
+
+        if host.pending_local_callbacks.is_empty()
+            && let Some(fast_res) = self.try_call_slot_method(method, node, args)
+        {
+            return fast_res;
         }
 
         let func =
@@ -430,6 +454,169 @@ impl QuickJsComponentRunner {
             host: &mut temp_host,
         };
         exec.eval_expr(&expr)
+    }
+
+    fn resolve_slot_func(&mut self, method: &str) -> Option<std::sync::Arc<CompiledSlotFunc>> {
+        let fn_count = self.functions.len();
+        if self.slot_cache.fn_count != fn_count {
+            self.slot_cache.compiled.clear();
+            self.slot_cache.fn_count = fn_count;
+        }
+        let func = self.functions.get(method)?;
+        if let Some((cached_func, entry)) = self.slot_cache.compiled.get(method)
+            && cached_func == func
+        {
+            return entry.clone();
+        }
+        let compiled = compile_slot_func(func).map(std::sync::Arc::new);
+        self.slot_cache
+            .compiled
+            .insert(method.to_owned(), (func.clone(), compiled.clone()));
+        compiled
+    }
+
+    fn try_call_slot_method(
+        &mut self,
+        method: &str,
+        node: &mut IrNode,
+        args: &[IrValue],
+    ) -> Option<Result<JsExecutionResult, JsEvalError>> {
+        let compiled = self.resolve_slot_func(method)?;
+        if !node.properties.contains_key("position") {
+            node.properties
+                .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+        }
+
+        let scratch_len = compiled.total_slots;
+        if self.slot_cache.regs.len() < scratch_len {
+            self.slot_cache.regs.resize(scratch_len, SlotVal::Nil);
+        }
+        let regs = &mut self.slot_cache.regs[..scratch_len];
+
+        // Copy immutable literal pool once into tail registers.
+        let lit_base = compiled.literal_base;
+        for (i, &lit) in compiled.literals.iter().enumerate() {
+            regs[lit_base + i] = lit;
+        }
+
+        // Bind positional parameters matching `bind_function_params` (skipping leading `node`).
+        let mut arg_idx = 0usize;
+        for (i, &slot) in compiled.param_slots.iter().enumerate() {
+            if i == 0 && compiled.skip_first_param {
+                continue;
+            }
+            let sv = match args.get(arg_idx) {
+                Some(v) => SlotVal::from_ir(v)?,
+                None => SlotVal::Nil,
+            };
+            regs[slot as usize] = sv;
+            arg_idx += 1;
+        }
+
+        // Load referenced `this.<prop>` and `node.<prop>` slots (tracking initial values to skip unchanged writes).
+        let this_len = compiled.this_props.len();
+        let node_len = compiled.node_props.len();
+        let total_props = this_len + node_len;
+        let mut orig_inline = [SlotVal::Nil; 16];
+        let mut orig_heap: Vec<SlotVal> = if total_props > 16 {
+            vec![SlotVal::Nil; total_props]
+        } else {
+            Vec::new()
+        };
+        let orig_slice = if total_props <= 16 {
+            &mut orig_inline[..total_props]
+        } else {
+            &mut orig_heap[..total_props]
+        };
+
+        let mut this_dirty_inline = [false; 16];
+        let mut node_dirty_inline = [false; 16];
+        let mut this_dirty_heap: Vec<bool> = if this_len > 16 {
+            vec![false; this_len]
+        } else {
+            Vec::new()
+        };
+        let mut node_dirty_heap: Vec<bool> = if node_len > 16 {
+            vec![false; node_len]
+        } else {
+            Vec::new()
+        };
+
+        for (i, b) in compiled.this_props.iter().enumerate() {
+            let sv = match self.instance_state.get(&b.name) {
+                Some(v) => SlotVal::from_ir(v)?,
+                None => SlotVal::Nil,
+            };
+            regs[b.slot as usize] = sv;
+            orig_slice[i] = sv;
+        }
+        // Preserve `Nil` for absent `node.<prop>` reads; missing-vector defaults apply only
+        // inside `SlotOp::SetProp` / `SlotOp::SetPropOp` when a nested write actually executes.
+        for (i, b) in compiled.node_props.iter().enumerate() {
+            let sv = match node.properties.get(&b.name) {
+                Some(v) => SlotVal::from_ir(v)?,
+                None => SlotVal::Nil,
+            };
+            regs[b.slot as usize] = sv;
+            orig_slice[this_len + i] = sv;
+        }
+
+        let this_dirty = if this_len <= 16 {
+            &mut this_dirty_inline[..this_len]
+        } else {
+            &mut this_dirty_heap[..this_len]
+        };
+        let node_dirty = if node_len <= 16 {
+            &mut node_dirty_inline[..node_len]
+        } else {
+            &mut node_dirty_heap[..node_len]
+        };
+
+        let mut steps = 0usize;
+        let ret = match exec_slot_ops(
+            &compiled.ops,
+            regs,
+            this_dirty,
+            node_dirty,
+            &mut steps,
+            self.step_budget,
+        ) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+
+        // Write back only `this.*` and `node.*` properties actually assigned at runtime.
+        for (i, b) in compiled.this_props.iter().enumerate() {
+            if this_dirty[i] {
+                let cur = regs[b.slot as usize];
+                if cur != orig_slice[i] || !self.instance_state.contains_key(&b.name) {
+                    set_map_value(&mut self.instance_state, &b.name, cur.into_ir());
+                }
+            }
+        }
+        for (i, b) in compiled.node_props.iter().enumerate() {
+            if node_dirty[i] {
+                let cur = regs[b.slot as usize];
+                if cur != orig_slice[this_len + i] || !node.properties.contains_key(&b.name) {
+                    set_map_value(&mut node.properties, &b.name, cur.into_ir());
+                }
+            }
+        }
+
+        Some(Ok(JsExecutionResult {
+            return_value: ret.map(SlotVal::into_ir),
+            logs: Vec::new(),
+            steps_executed: steps,
+        }))
+    }
+}
+
+#[inline]
+fn set_map_value(map: &mut BTreeMap<String, IrValue>, key: &str, val: IrValue) {
+    if let Some(slot) = map.get_mut(key) {
+        *slot = val;
+    } else {
+        map.insert(key.to_owned(), val);
     }
 }
 
@@ -2781,6 +2968,1444 @@ fn is_numeric_literal(s: &str) -> bool {
     true
 }
 
+// =========================================================================
+// Slot-indexed register bytecode compiler & executor (zero-alloc hot path)
+// =========================================================================
+
+const NO_SLOT: u16 = u16::MAX;
+
+#[derive(Clone, Default, Debug)]
+struct SlotBytecodeCache {
+    compiled: BTreeMap<String, (JsFunction, Option<std::sync::Arc<CompiledSlotFunc>>)>,
+    regs: Vec<SlotVal>,
+    rpc_funcs: Vec<(String, TsRpcConfig)>,
+    rpc_fn_count: usize,
+    fn_count: usize,
+}
+
+impl SlotBytecodeCache {
+    fn from_functions(functions: &BTreeMap<String, JsFunction>) -> Self {
+        let rpc_funcs = functions
+            .values()
+            .filter_map(|f| f.rpc_config.map(|cfg| (f.name.clone(), cfg)))
+            .collect();
+        let count = functions.len();
+        Self {
+            compiled: BTreeMap::new(),
+            regs: Vec::new(),
+            rpc_funcs,
+            rpc_fn_count: count,
+            fn_count: count,
+        }
+    }
+}
+
+impl PartialEq for SlotBytecodeCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SlotVal {
+    Nil,
+    Bool(bool),
+    I64(i64),
+    F64(f64),
+    Vec2([f32; 2]),
+    Vec3([f32; 3]),
+}
+
+impl SlotVal {
+    #[inline]
+    fn from_ir(val: &IrValue) -> Option<Self> {
+        match val {
+            IrValue::Nil => Some(Self::Nil),
+            IrValue::Bool(b) => Some(Self::Bool(*b)),
+            IrValue::I64(i) => Some(Self::I64(*i)),
+            IrValue::F64(f) => Some(Self::F64(*f)),
+            IrValue::Vec2(v) => Some(Self::Vec2(*v)),
+            IrValue::Vec3(v) => Some(Self::Vec3(*v)),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn into_ir(self) -> IrValue {
+        match self {
+            Self::Nil => IrValue::Nil,
+            Self::Bool(b) => IrValue::Bool(b),
+            Self::I64(i) => IrValue::I64(i),
+            Self::F64(f) => IrValue::F64(f),
+            Self::Vec2(v) => IrValue::Vec2(v),
+            Self::Vec3(v) => IrValue::Vec3(v),
+        }
+    }
+
+    #[inline]
+    fn is_truthy(self) -> bool {
+        match self {
+            Self::Nil => false,
+            Self::Bool(b) => b,
+            Self::I64(i) => i != 0,
+            Self::F64(f) => f != 0.0 && !f.is_nan(),
+            Self::Vec2(_) | Self::Vec3(_) => true,
+        }
+    }
+
+    #[inline]
+    fn to_f64(self) -> Result<f64, JsEvalError> {
+        match self {
+            Self::F64(f) => Ok(f),
+            Self::I64(i) => Ok(i as f64),
+            other => Err(JsEvalError::TypeError {
+                message: format!("expected number, got {:?}", other.into_ir()),
+            }),
+        }
+    }
+
+    #[inline]
+    fn to_f32_opt(self) -> Option<f32> {
+        match self {
+            Self::F64(f) => Some(f as f32),
+            Self::I64(i) => Some(i as f32),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum VecProp {
+    X,
+    Y,
+    Z,
+}
+
+impl VecProp {
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "x" => Some(Self::X),
+            "y" => Some(Self::Y),
+            "z" => Some(Self::Z),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::X => "x",
+            Self::Y => "y",
+            Self::Z => "z",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum FastBinOp {
+    Div,
+    Mod,
+    Eq,
+    Ne,
+    And,
+    Or,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum FastAssignOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+impl FastAssignOp {
+    fn from_assign(op: &AssignOp) -> Option<Self> {
+        match op {
+            AssignOp::Assign => None,
+            AssignOp::AddAssign => Some(Self::Add),
+            AssignOp::SubAssign => Some(Self::Sub),
+            AssignOp::MulAssign => Some(Self::Mul),
+            AssignOp::DivAssign => Some(Self::Div),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Math1Op {
+    Abs,
+    Sin,
+    Cos,
+    Sqrt,
+    Floor,
+    Ceil,
+    Round,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Math2Op {
+    Min,
+    Max,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Math3Op {
+    Clamp,
+    Lerp,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum SlotOp {
+    Tick,
+    Move { dst: u16, src: u16 },
+    Add { dst: u16, a: u16, b: u16 },
+    Sub { dst: u16, a: u16, b: u16 },
+    Mul { dst: u16, a: u16, b: u16 },
+    Lt { dst: u16, a: u16, b: u16 },
+    Le { dst: u16, a: u16, b: u16 },
+    Gt { dst: u16, a: u16, b: u16 },
+    Ge { dst: u16, a: u16, b: u16 },
+    Bin { op: FastBinOp, dst: u16, a: u16, b: u16 },
+    Neg { dst: u16, src: u16 },
+    Not { dst: u16, src: u16 },
+    GetProp { dst: u16, base: u16, prop: VecProp },
+    SetProp { base: u16, src: u16, prop: VecProp },
+    SetPropOp { base: u16, rhs: u16, prop: VecProp, op: FastAssignOp },
+    MarkDirty { is_node: bool, idx: u16 },
+    Math1 { func: Math1Op, dst: u16, a: u16 },
+    Math2 { func: Math2Op, dst: u16, a: u16, b: u16 },
+    Math3 { func: Math3Op, dst: u16, a: u16, b: u16, c: u16 },
+    MakeVec2 { dst: u16, x: u16, y: u16 },
+    MakeVec3 { dst: u16, x: u16, y: u16, z: u16 },
+    Jump { target: u32 },
+    JumpIfFalse { cond: u16, target: u32 },
+    JumpIfNotLtTick { a: u16, b: u16, target: u32 },
+    JumpIfNotLeTick { a: u16, b: u16, target: u32 },
+    JumpIfLtTick { a: u16, b: u16, target: u32 },
+    JumpIfLeTick { a: u16, b: u16, target: u32 },
+    Return { src: u16 },
+}
+
+#[derive(Clone, Debug)]
+struct PropBinding {
+    name: String,
+    slot: u16,
+}
+
+#[derive(Clone, Debug)]
+struct CompiledSlotFunc {
+    ops: Vec<SlotOp>,
+    literals: Vec<SlotVal>,
+    literal_base: usize,
+    total_slots: usize,
+    param_slots: Vec<u16>,
+    skip_first_param: bool,
+    this_props: Vec<PropBinding>,
+    node_props: Vec<PropBinding>,
+}
+
+struct SlotCompiler {
+    next_slot: u16,
+    prescanned_locals: BTreeMap<String, u16>,
+    locals: BTreeMap<String, u16>,
+    this_map: BTreeMap<String, usize>,
+    this_props: Vec<PropBinding>,
+    node_map: BTreeMap<String, usize>,
+    node_props: Vec<PropBinding>,
+    literals: Vec<SlotVal>,
+    literal_slots: Vec<u16>,
+    prescan_done: bool,
+    ops: Vec<SlotOp>,
+}
+
+impl SlotCompiler {
+    fn alloc_slot(&mut self) -> Option<u16> {
+        debug_assert!(!self.prescan_done, "permanent slot allocated after prescan");
+        let s = self.next_slot;
+        if s >= NO_SLOT - 1 {
+            return None;
+        }
+        self.next_slot += 1;
+        Some(s)
+    }
+
+    fn alloc_temp(&mut self, next_temp: &mut u16) -> Option<u16> {
+        let s = *next_temp;
+        if s >= NO_SLOT - 1 {
+            return None;
+        }
+        *next_temp = s + 1;
+        if *next_temp > self.next_slot {
+            self.next_slot = *next_temp;
+        }
+        Some(s)
+    }
+
+    fn intern_literal(&mut self, val: SlotVal) -> Option<u16> {
+        if let Some((pos, _)) = self.literals.iter().enumerate().find(|(_, v)| {
+            std::mem::discriminant(*v) == std::mem::discriminant(&val)
+                && match (**v, val) {
+                    (SlotVal::Nil, SlotVal::Nil) => true,
+                    (SlotVal::Bool(a), SlotVal::Bool(b)) => a == b,
+                    (SlotVal::I64(a), SlotVal::I64(b)) => a == b,
+                    (SlotVal::F64(a), SlotVal::F64(b)) => a.to_bits() == b.to_bits(),
+                    (SlotVal::Vec2(a), SlotVal::Vec2(b)) => {
+                        a[0].to_bits() == b[0].to_bits() && a[1].to_bits() == b[1].to_bits()
+                    }
+                    (SlotVal::Vec3(a), SlotVal::Vec3(b)) => {
+                        a[0].to_bits() == b[0].to_bits()
+                            && a[1].to_bits() == b[1].to_bits()
+                            && a[2].to_bits() == b[2].to_bits()
+                    }
+                    _ => false,
+                }
+        }) {
+            return Some(self.literal_slots[pos]);
+        }
+        let slot = self.alloc_slot()?;
+        self.literals.push(val);
+        self.literal_slots.push(slot);
+        Some(slot)
+    }
+
+    fn intern_prop(
+        map: &mut BTreeMap<String, usize>,
+        props: &mut Vec<PropBinding>,
+        next_slot: &mut u16,
+        prescan_done: bool,
+        name: &str,
+    ) -> Option<u16> {
+        if let Some(&idx) = map.get(name) {
+            return Some(props[idx].slot);
+        }
+        debug_assert!(!prescan_done, "property slot allocated after prescan");
+        let slot = *next_slot;
+        if slot >= NO_SLOT - 1 {
+            return None;
+        }
+        *next_slot += 1;
+        let idx = props.len();
+        map.insert(name.to_owned(), idx);
+        props.push(PropBinding {
+            name: name.to_owned(),
+            slot,
+        });
+        Some(slot)
+    }
+
+    fn emit(&mut self, op: SlotOp) -> u32 {
+        let idx = self.ops.len() as u32;
+        self.ops.push(op);
+        idx
+    }
+
+    fn emit_bin(&mut self, op: &BinOp, dst: u16, a: u16, b: u16) {
+        let inst = match op {
+            BinOp::Add => SlotOp::Add { dst, a, b },
+            BinOp::Sub => SlotOp::Sub { dst, a, b },
+            BinOp::Mul => SlotOp::Mul { dst, a, b },
+            BinOp::Lt => SlotOp::Lt { dst, a, b },
+            BinOp::Le => SlotOp::Le { dst, a, b },
+            BinOp::Gt => SlotOp::Gt { dst, a, b },
+            BinOp::Ge => SlotOp::Ge { dst, a, b },
+            BinOp::Div => SlotOp::Bin { op: FastBinOp::Div, dst, a, b },
+            BinOp::Mod => SlotOp::Bin { op: FastBinOp::Mod, dst, a, b },
+            BinOp::Eq => SlotOp::Bin { op: FastBinOp::Eq, dst, a, b },
+            BinOp::Ne => SlotOp::Bin { op: FastBinOp::Ne, dst, a, b },
+            BinOp::And => SlotOp::Bin { op: FastBinOp::And, dst, a, b },
+            BinOp::Or => SlotOp::Bin { op: FastBinOp::Or, dst, a, b },
+        };
+        self.emit(inst);
+    }
+
+    fn patch_jump(&mut self, op_idx: u32, target: u32) {
+        match &mut self.ops[op_idx as usize] {
+            SlotOp::Jump { target: t }
+            | SlotOp::JumpIfFalse { target: t, .. }
+            | SlotOp::JumpIfNotLtTick { target: t, .. }
+            | SlotOp::JumpIfNotLeTick { target: t, .. }
+            | SlotOp::JumpIfLtTick { target: t, .. }
+            | SlotOp::JumpIfLeTick { target: t, .. } => *t = target,
+            _ => unreachable!("attempted to patch non-jump op"),
+        }
+    }
+
+    fn compile_block(&mut self, stmts: &[Stmt], temp_base: u16) -> Option<()> {
+        for stmt in stmts {
+            self.emit(SlotOp::Tick);
+            self.compile_stmt(stmt, temp_base)?;
+        }
+        Some(())
+    }
+
+    fn compile_stmt(&mut self, stmt: &Stmt, temp_base: u16) -> Option<()> {
+        let mut nt = temp_base;
+        match stmt {
+            Stmt::VarDecl { name, init } => {
+                let slot = *self.prescanned_locals.get(name)?;
+                match init {
+                    Some(expr) => {
+                        let r = self.compile_expr_into(expr, Some(slot), &mut nt)?;
+                        if r != slot {
+                            self.emit(SlotOp::Move { dst: slot, src: r });
+                        }
+                    }
+                    None => {
+                        let nil = self.intern_literal(SlotVal::Nil)?;
+                        self.emit(SlotOp::Move { dst: slot, src: nil });
+                    }
+                }
+                self.locals.insert(name.clone(), slot);
+                Some(())
+            }
+            Stmt::Assign { target, op, value } => {
+                let assign_op = FastAssignOp::from_assign(op);
+                match target {
+                    AssignTarget::Variable(name) => {
+                        let slot = *self.locals.get(name)?;
+                        match assign_op {
+                            None => {
+                                let r = self.compile_expr_into(value, Some(slot), &mut nt)?;
+                                if r != slot {
+                                    self.emit(SlotOp::Move { dst: slot, src: r });
+                                }
+                            }
+                            Some(aop) => {
+                                let rhs = self.compile_expr(value, &mut nt)?;
+                                self.emit_assign_bin(aop, slot, rhs);
+                            }
+                        }
+                        Some(())
+                    }
+                    AssignTarget::Property { base, prop } => match base.as_ref() {
+                        Expr::Identifier(id) if id == "this" || id == "node" => {
+                            let is_node = id == "node";
+                            let (prop_idx, slot) = if !is_node {
+                                let idx = *self.this_map.get(prop)?;
+                                (idx, self.this_props[idx].slot)
+                            } else {
+                                let idx = *self.node_map.get(prop)?;
+                                (idx, self.node_props[idx].slot)
+                            };
+                            match assign_op {
+                                None => {
+                                    let r = self.compile_expr_into(value, Some(slot), &mut nt)?;
+                                    if r != slot {
+                                        self.emit(SlotOp::Move { dst: slot, src: r });
+                                    }
+                                }
+                                Some(aop) => {
+                                    let rhs = self.compile_expr(value, &mut nt)?;
+                                    self.emit_assign_bin(aop, slot, rhs);
+                                }
+                            }
+                            self.emit(SlotOp::MarkDirty {
+                                is_node,
+                                idx: u16::try_from(prop_idx).ok()?,
+                            });
+                            Some(())
+                        }
+                        Expr::PropertyAccess { base: inner, prop: inner_prop } => {
+                            let Expr::Identifier(id) = inner.as_ref() else {
+                                return None;
+                            };
+                            if id != "node" {
+                                return None;
+                            }
+                            let comp = VecProp::parse(prop)?;
+                            let prop_idx = *self.node_map.get(inner_prop)?;
+                            let base_slot = self.node_props[prop_idx].slot;
+                            let rhs = self.compile_expr(value, &mut nt)?;
+                            match assign_op {
+                                None => self.emit(SlotOp::SetProp { base: base_slot, src: rhs, prop: comp }),
+                                Some(aop) => self.emit(SlotOp::SetPropOp { base: base_slot, rhs, prop: comp, op: aop }),
+                            };
+                            self.emit(SlotOp::MarkDirty {
+                                is_node: true,
+                                idx: u16::try_from(prop_idx).ok()?,
+                            });
+                            Some(())
+                        }
+                        _ => None,
+                    },
+                    AssignTarget::Index { .. } => None,
+                }
+            }
+            Stmt::Expr(expr) => {
+                self.compile_expr(expr, &mut nt)?;
+                Some(())
+            }
+            Stmt::If { condition, then_branch, else_branch } => {
+                let cond = self.compile_expr(condition, &mut nt)?;
+                let jf = self.emit(SlotOp::JumpIfFalse { cond, target: 0 });
+                self.compile_block(then_branch, temp_base)?;
+                if let Some(eb) = else_branch {
+                    let je = self.emit(SlotOp::Jump { target: 0 });
+                    self.patch_jump(jf, self.ops.len() as u32);
+                    self.compile_block(eb, temp_base)?;
+                    self.patch_jump(je, self.ops.len() as u32);
+                } else {
+                    self.patch_jump(jf, self.ops.len() as u32);
+                }
+                Some(())
+            }
+            Stmt::While { condition, body } => {
+                if let Expr::Binary { left, op: op @ (BinOp::Lt | BinOp::Le), right } = condition {
+                    let a = self.compile_expr(left, &mut nt)?;
+                    let b = self.compile_expr(right, &mut nt)?;
+                    let entry_op = match op {
+                        BinOp::Lt => SlotOp::JumpIfNotLtTick { a, b, target: 0 },
+                        BinOp::Le => SlotOp::JumpIfNotLeTick { a, b, target: 0 },
+                        _ => unreachable!(),
+                    };
+                    let jf = self.emit(entry_op);
+                    let body_pc = self.ops.len() as u32;
+                    self.compile_block(body, temp_base)?;
+                    let mut back_nt = temp_base;
+                    let ba = self.compile_expr(left, &mut back_nt)?;
+                    let bb = self.compile_expr(right, &mut back_nt)?;
+                    let back_op = match op {
+                        BinOp::Lt => SlotOp::JumpIfLtTick { a: ba, b: bb, target: body_pc },
+                        BinOp::Le => SlotOp::JumpIfLeTick { a: ba, b: bb, target: body_pc },
+                        _ => unreachable!(),
+                    };
+                    self.emit(back_op);
+                    self.patch_jump(jf, self.ops.len() as u32);
+                    return Some(());
+                }
+                let cond_pc = self.ops.len() as u32;
+                let jf = self.emit_cond_jump_tick(condition, &mut nt)?;
+                self.compile_block(body, temp_base)?;
+                self.emit(SlotOp::Jump { target: cond_pc });
+                self.patch_jump(jf, self.ops.len() as u32);
+                Some(())
+            }
+            Stmt::For { init, condition, step, body } => {
+                if let Some(init_stmt) = init {
+                    self.compile_stmt(init_stmt, temp_base)?;
+                }
+                if let Some(Expr::Binary { left, op: op @ (BinOp::Lt | BinOp::Le), right }) = condition {
+                    let a = self.compile_expr(left, &mut nt)?;
+                    let b = self.compile_expr(right, &mut nt)?;
+                    let entry_op = match op {
+                        BinOp::Lt => SlotOp::JumpIfNotLtTick { a, b, target: 0 },
+                        BinOp::Le => SlotOp::JumpIfNotLeTick { a, b, target: 0 },
+                        _ => unreachable!(),
+                    };
+                    let jf = self.emit(entry_op);
+                    let body_pc = self.ops.len() as u32;
+                    self.compile_block(body, temp_base)?;
+                    if let Some(step_stmt) = step {
+                        self.compile_stmt(step_stmt, temp_base)?;
+                    }
+                    let mut back_nt = temp_base;
+                    let ba = self.compile_expr(left, &mut back_nt)?;
+                    let bb = self.compile_expr(right, &mut back_nt)?;
+                    let back_op = match op {
+                        BinOp::Lt => SlotOp::JumpIfLtTick { a: ba, b: bb, target: body_pc },
+                        BinOp::Le => SlotOp::JumpIfLeTick { a: ba, b: bb, target: body_pc },
+                        _ => unreachable!(),
+                    };
+                    self.emit(back_op);
+                    self.patch_jump(jf, self.ops.len() as u32);
+                    return Some(());
+                }
+                let cond_pc = self.ops.len() as u32;
+                let jf = match condition {
+                    Some(cond) => Some(self.emit_cond_jump_tick(cond, &mut nt)?),
+                    None => {
+                        self.emit(SlotOp::Tick);
+                        None
+                    }
+                };
+                self.compile_block(body, temp_base)?;
+                if let Some(step_stmt) = step {
+                    self.compile_stmt(step_stmt, temp_base)?;
+                }
+                self.emit(SlotOp::Jump { target: cond_pc });
+                if let Some(j) = jf {
+                    self.patch_jump(j, self.ops.len() as u32);
+                }
+                Some(())
+            }
+            Stmt::Return(expr) => {
+                let src = match expr {
+                    Some(e) => self.compile_expr(e, &mut nt)?,
+                    None => NO_SLOT,
+                };
+                self.emit(SlotOp::Return { src });
+                Some(())
+            }
+        }
+    }
+
+    fn emit_cond_jump_tick(&mut self, cond: &Expr, nt: &mut u16) -> Option<u32> {
+        if let Expr::Binary { left, op: op @ (BinOp::Lt | BinOp::Le), right } = cond {
+            let a = self.compile_expr(left, nt)?;
+            let b = self.compile_expr(right, nt)?;
+            let inst = match op {
+                BinOp::Lt => SlotOp::JumpIfNotLtTick { a, b, target: 0 },
+                BinOp::Le => SlotOp::JumpIfNotLeTick { a, b, target: 0 },
+                _ => unreachable!(),
+            };
+            return Some(self.emit(inst));
+        }
+        self.emit(SlotOp::Tick);
+        let c = self.compile_expr(cond, nt)?;
+        Some(self.emit(SlotOp::JumpIfFalse { cond: c, target: 0 }))
+    }
+
+    fn emit_assign_bin(&mut self, aop: FastAssignOp, slot: u16, rhs: u16) {
+        let inst = match aop {
+            FastAssignOp::Add => SlotOp::Add { dst: slot, a: slot, b: rhs },
+            FastAssignOp::Sub => SlotOp::Sub { dst: slot, a: slot, b: rhs },
+            FastAssignOp::Mul => SlotOp::Mul { dst: slot, a: slot, b: rhs },
+            FastAssignOp::Div => SlotOp::Bin { op: FastBinOp::Div, dst: slot, a: slot, b: rhs },
+        };
+        self.emit(inst);
+    }
+
+    fn compile_expr(&mut self, expr: &Expr, nt: &mut u16) -> Option<u16> {
+        self.compile_expr_into(expr, None, nt)
+    }
+
+    fn compile_expr_into(&mut self, expr: &Expr, dst_hint: Option<u16>, nt: &mut u16) -> Option<u16> {
+        match expr {
+            Expr::Literal(val) => self.intern_literal(SlotVal::from_ir(val)?),
+            Expr::Identifier(name) => match name.as_str() {
+                "undefined" | "null" => self.intern_literal(SlotVal::Nil),
+                "true" => self.intern_literal(SlotVal::Bool(true)),
+                "false" => self.intern_literal(SlotVal::Bool(false)),
+                _ => self.locals.get(name).copied(),
+            },
+            Expr::Unary { op, expr } => {
+                let src = self.compile_expr(expr, nt)?;
+                let dst = match dst_hint {
+                    Some(d) => d,
+                    None => self.alloc_temp(nt)?,
+                };
+                match op {
+                    UnaryOp::Neg => self.emit(SlotOp::Neg { dst, src }),
+                    UnaryOp::Not => self.emit(SlotOp::Not { dst, src }),
+                };
+                Some(dst)
+            }
+            Expr::Binary { left, op, right } => {
+                let a = self.compile_expr(left, nt)?;
+                let b = self.compile_expr(right, nt)?;
+                let dst = match dst_hint {
+                    Some(d) => d,
+                    None => self.alloc_temp(nt)?,
+                };
+                self.emit_bin(op, dst, a, b);
+                Some(dst)
+            }
+            Expr::PropertyAccess { base, prop } => {
+                if let Expr::Identifier(id) = base.as_ref() {
+                    if id == "this" {
+                        return Some(self.this_props[*self.this_map.get(prop)?].slot);
+                    }
+                    if id == "node" {
+                        return Some(self.node_props[*self.node_map.get(prop)?].slot);
+                    }
+                    if id == "Math" && prop == "PI" {
+                        return self.intern_literal(SlotVal::F64(std::f64::consts::PI));
+                    }
+                }
+                let comp = VecProp::parse(prop)?;
+                let base_reg = self.compile_expr(base, nt)?;
+                let dst = match dst_hint {
+                    Some(d) => d,
+                    None => self.alloc_temp(nt)?,
+                };
+                self.emit(SlotOp::GetProp { dst, base: base_reg, prop: comp });
+                Some(dst)
+            }
+            Expr::Call { callee, args } => match callee.as_str() {
+                "clamp" | "lerp" if args.len() >= 3 => {
+                    let a = self.compile_expr(&args[0], nt)?;
+                    let b = self.compile_expr(&args[1], nt)?;
+                    let c = self.compile_expr(&args[2], nt)?;
+                    for extra in args.iter().skip(3) {
+                        self.compile_expr(extra, nt)?;
+                    }
+                    let dst = match dst_hint {
+                        Some(d) => d,
+                        None => self.alloc_temp(nt)?,
+                    };
+                    let func = if callee == "clamp" { Math3Op::Clamp } else { Math3Op::Lerp };
+                    self.emit(SlotOp::Math3 { func, dst, a, b, c });
+                    Some(dst)
+                }
+                "Vector2" | "vec2" => {
+                    let x = match args.first() {
+                        Some(e) => self.compile_expr(e, nt)?,
+                        None => NO_SLOT,
+                    };
+                    let y = match args.get(1) {
+                        Some(e) => self.compile_expr(e, nt)?,
+                        None => NO_SLOT,
+                    };
+                    for extra in args.iter().skip(2) {
+                        self.compile_expr(extra, nt)?;
+                    }
+                    let dst = match dst_hint {
+                        Some(d) => d,
+                        None => self.alloc_temp(nt)?,
+                    };
+                    self.emit(SlotOp::MakeVec2 { dst, x, y });
+                    Some(dst)
+                }
+                "Vector3" | "vec3" => {
+                    let x = match args.first() {
+                        Some(e) => self.compile_expr(e, nt)?,
+                        None => NO_SLOT,
+                    };
+                    let y = match args.get(1) {
+                        Some(e) => self.compile_expr(e, nt)?,
+                        None => NO_SLOT,
+                    };
+                    let z = match args.get(2) {
+                        Some(e) => self.compile_expr(e, nt)?,
+                        None => NO_SLOT,
+                    };
+                    for extra in args.iter().skip(3) {
+                        self.compile_expr(extra, nt)?;
+                    }
+                    let dst = match dst_hint {
+                        Some(d) => d,
+                        None => self.alloc_temp(nt)?,
+                    };
+                    self.emit(SlotOp::MakeVec3 { dst, x, y, z });
+                    Some(dst)
+                }
+                _ => None,
+            },
+            Expr::MethodCall { base, method, args } => {
+                let Expr::Identifier(id) = base.as_ref() else {
+                    return None;
+                };
+                if id != "Math" {
+                    return None;
+                }
+                let m1 = match method.as_str() {
+                    "abs" => Some(Math1Op::Abs),
+                    "sin" => Some(Math1Op::Sin),
+                    "cos" => Some(Math1Op::Cos),
+                    "sqrt" => Some(Math1Op::Sqrt),
+                    "floor" => Some(Math1Op::Floor),
+                    "ceil" => Some(Math1Op::Ceil),
+                    "round" => Some(Math1Op::Round),
+                    _ => None,
+                };
+                if let Some(func) = m1 {
+                    let a = match args.first() {
+                        Some(e) => self.compile_expr(e, nt)?,
+                        None => self.intern_literal(SlotVal::F64(0.0))?,
+                    };
+                    for extra in args.iter().skip(1) {
+                        self.compile_expr(extra, nt)?;
+                    }
+                    let dst = match dst_hint {
+                        Some(d) => d,
+                        None => self.alloc_temp(nt)?,
+                    };
+                    self.emit(SlotOp::Math1 { func, dst, a });
+                    return Some(dst);
+                }
+                let m2 = match method.as_str() {
+                    "min" => Some(Math2Op::Min),
+                    "max" => Some(Math2Op::Max),
+                    _ => None,
+                };
+                if let Some(func) = m2 {
+                    let a = match args.first() {
+                        Some(e) => self.compile_expr(e, nt)?,
+                        None => self.intern_literal(SlotVal::F64(0.0))?,
+                    };
+                    let b = match args.get(1) {
+                        Some(e) => self.compile_expr(e, nt)?,
+                        None => self.intern_literal(SlotVal::F64(0.0))?,
+                    };
+                    for extra in args.iter().skip(2) {
+                        self.compile_expr(extra, nt)?;
+                    }
+                    let dst = match dst_hint {
+                        Some(d) => d,
+                        None => self.alloc_temp(nt)?,
+                    };
+                    self.emit(SlotOp::Math2 { func, dst, a, b });
+                    return Some(dst);
+                }
+                None
+            }
+            Expr::IndexAccess { .. } | Expr::Array(_) | Expr::Object(_) => None,
+        }
+    }
+}
+
+fn compile_slot_func(func: &JsFunction) -> Option<CompiledSlotFunc> {
+    let mut c = SlotCompiler {
+        next_slot: 0,
+        prescanned_locals: BTreeMap::new(),
+        locals: BTreeMap::new(),
+        this_map: BTreeMap::new(),
+        this_props: Vec::new(),
+        node_map: BTreeMap::new(),
+        node_props: Vec::new(),
+        literals: Vec::new(),
+        literal_slots: Vec::new(),
+        prescan_done: false,
+        ops: Vec::new(),
+    };
+
+    let skip_first_param = func
+        .params
+        .first()
+        .is_some_and(|p| p == "node" || p == "_node");
+    let mut param_slots = Vec::with_capacity(func.params.len());
+    for (i, param) in func.params.iter().enumerate() {
+        let s = c.alloc_slot()?;
+        param_slots.push(s);
+        if i == 0 && skip_first_param {
+            continue;
+        }
+        c.prescanned_locals.insert(param.clone(), s);
+        c.locals.insert(param.clone(), s);
+    }
+
+    prescan_block(&func.body, &mut c)?;
+    let temp_base = c.next_slot;
+    c.prescan_done = true;
+    c.compile_block(&func.body, temp_base)?;
+
+    let literal_base = c.next_slot as usize;
+    let total_slots = literal_base + c.literals.len();
+    if total_slots >= NO_SLOT as usize {
+        return None;
+    }
+    let mut remap: Vec<u16> = (0..literal_base as u16).collect();
+    for (idx, &old_slot) in c.literal_slots.iter().enumerate() {
+        remap[old_slot as usize] = (literal_base + idx) as u16;
+    }
+    for op in &mut c.ops {
+        remap_slot_op(op, &remap);
+    }
+
+    Some(CompiledSlotFunc {
+        ops: c.ops,
+        literals: c.literals,
+        literal_base,
+        total_slots,
+        param_slots,
+        skip_first_param,
+        this_props: c.this_props,
+        node_props: c.node_props,
+    })
+}
+
+fn prescan_block(stmts: &[Stmt], c: &mut SlotCompiler) -> Option<()> {
+    for stmt in stmts {
+        prescan_stmt(stmt, c)?;
+    }
+    Some(())
+}
+
+fn prescan_stmt(stmt: &Stmt, c: &mut SlotCompiler) -> Option<()> {
+    match stmt {
+        Stmt::VarDecl { name, init } => {
+            match init {
+                Some(e) => prescan_expr(e, c)?,
+                None => {
+                    c.intern_literal(SlotVal::Nil)?;
+                }
+            }
+            if !c.prescanned_locals.contains_key(name) {
+                let s = c.alloc_slot()?;
+                c.prescanned_locals.insert(name.clone(), s);
+            }
+            Some(())
+        }
+        Stmt::Assign { target, value, .. } => {
+            prescan_expr(value, c)?;
+            match target {
+                AssignTarget::Variable(name) => {
+                    c.prescanned_locals.contains_key(name).then_some(())
+                }
+                AssignTarget::Property { base, prop } => match base.as_ref() {
+                    Expr::Identifier(id) if id == "this" => {
+                        SlotCompiler::intern_prop(
+                            &mut c.this_map,
+                            &mut c.this_props,
+                            &mut c.next_slot,
+                            c.prescan_done,
+                            prop,
+                        )?;
+                        Some(())
+                    }
+                    Expr::Identifier(id) if id == "node" => {
+                        SlotCompiler::intern_prop(
+                            &mut c.node_map,
+                            &mut c.node_props,
+                            &mut c.next_slot,
+                            c.prescan_done,
+                            prop,
+                        )?;
+                        Some(())
+                    }
+                    Expr::PropertyAccess { base: inner, prop: inner_prop } => {
+                        let Expr::Identifier(id) = inner.as_ref() else {
+                            return None;
+                        };
+                        if id != "node" {
+                            return None;
+                        }
+                        VecProp::parse(prop)?;
+                        SlotCompiler::intern_prop(
+                            &mut c.node_map,
+                            &mut c.node_props,
+                            &mut c.next_slot,
+                            c.prescan_done,
+                            inner_prop,
+                        )?;
+                        Some(())
+                    }
+                    _ => None,
+                },
+                AssignTarget::Index { .. } => None,
+            }
+        }
+        Stmt::Expr(expr) => prescan_expr(expr, c),
+        Stmt::If { condition, then_branch, else_branch } => {
+            prescan_expr(condition, c)?;
+            prescan_block(then_branch, c)?;
+            if let Some(eb) = else_branch {
+                prescan_block(eb, c)?;
+            }
+            Some(())
+        }
+        Stmt::While { condition, body } => {
+            prescan_expr(condition, c)?;
+            prescan_block(body, c)
+        }
+        Stmt::For { init, condition, step, body } => {
+            if let Some(s) = init {
+                prescan_stmt(s, c)?;
+            }
+            if let Some(cond) = condition {
+                prescan_expr(cond, c)?;
+            }
+            prescan_block(body, c)?;
+            if let Some(s) = step {
+                prescan_stmt(s, c)?;
+            }
+            Some(())
+        }
+        Stmt::Return(Some(e)) => prescan_expr(e, c),
+        Stmt::Return(None) => Some(()),
+    }
+}
+
+fn prescan_expr(expr: &Expr, c: &mut SlotCompiler) -> Option<()> {
+    match expr {
+        Expr::Literal(val) => {
+            c.intern_literal(SlotVal::from_ir(val)?)?;
+            Some(())
+        }
+        Expr::Identifier(name) => match name.as_str() {
+            "undefined" | "null" => {
+                c.intern_literal(SlotVal::Nil)?;
+                Some(())
+            }
+            "true" => {
+                c.intern_literal(SlotVal::Bool(true))?;
+                Some(())
+            }
+            "false" => {
+                c.intern_literal(SlotVal::Bool(false))?;
+                Some(())
+            }
+            _ => c.prescanned_locals.contains_key(name).then_some(()),
+        },
+        Expr::Unary { expr, .. } => prescan_expr(expr, c),
+        Expr::Binary { left, right, .. } => {
+            prescan_expr(left, c)?;
+            prescan_expr(right, c)
+        }
+        Expr::PropertyAccess { base, prop } => {
+            if let Expr::Identifier(id) = base.as_ref() {
+                if id == "this" {
+                    SlotCompiler::intern_prop(
+                        &mut c.this_map,
+                        &mut c.this_props,
+                        &mut c.next_slot,
+                        c.prescan_done,
+                        prop,
+                    )?;
+                    return Some(());
+                }
+                if id == "node" {
+                    SlotCompiler::intern_prop(
+                        &mut c.node_map,
+                        &mut c.node_props,
+                        &mut c.next_slot,
+                        c.prescan_done,
+                        prop,
+                    )?;
+                    return Some(());
+                }
+                if id == "Math" && prop == "PI" {
+                    c.intern_literal(SlotVal::F64(std::f64::consts::PI))?;
+                    return Some(());
+                }
+            }
+            VecProp::parse(prop)?;
+            prescan_expr(base, c)
+        }
+        Expr::Call { callee, args } => match callee.as_str() {
+            "clamp" | "lerp" if args.len() >= 3 => {
+                for a in args {
+                    prescan_expr(a, c)?;
+                }
+                Some(())
+            }
+            "Vector2" | "vec2" | "Vector3" | "vec3" => {
+                for a in args {
+                    prescan_expr(a, c)?;
+                }
+                Some(())
+            }
+            _ => None,
+        },
+        Expr::MethodCall { base, method, args } => {
+            let Expr::Identifier(id) = base.as_ref() else {
+                return None;
+            };
+            if id != "Math" {
+                return None;
+            }
+            match method.as_str() {
+                "abs" | "sin" | "cos" | "sqrt" | "floor" | "ceil" | "round" => {
+                    if args.is_empty() {
+                        c.intern_literal(SlotVal::F64(0.0))?;
+                    }
+                }
+                "min" | "max" => {
+                    if args.len() < 2 {
+                        c.intern_literal(SlotVal::F64(0.0))?;
+                    }
+                }
+                _ => return None,
+            }
+            for a in args {
+                prescan_expr(a, c)?;
+            }
+            Some(())
+        }
+        _ => None,
+    }
+}
+
+#[inline]
+fn remap_slot(slot: &mut u16, remap: &[u16]) {
+    if *slot != NO_SLOT {
+        *slot = remap[*slot as usize];
+    }
+}
+
+fn remap_slot_op(op: &mut SlotOp, remap: &[u16]) {
+    match op {
+        SlotOp::Tick | SlotOp::Jump { .. } | SlotOp::MarkDirty { .. } => {}
+        SlotOp::Move { dst, src }
+        | SlotOp::Neg { dst, src }
+        | SlotOp::Not { dst, src }
+        | SlotOp::GetProp { dst, base: src, .. }
+        | SlotOp::SetProp { base: dst, src, .. }
+        | SlotOp::SetPropOp { base: dst, rhs: src, .. }
+        | SlotOp::Math1 { dst, a: src, .. } => {
+            remap_slot(dst, remap);
+            remap_slot(src, remap);
+        }
+        SlotOp::Add { dst, a, b }
+        | SlotOp::Sub { dst, a, b }
+        | SlotOp::Mul { dst, a, b }
+        | SlotOp::Lt { dst, a, b }
+        | SlotOp::Le { dst, a, b }
+        | SlotOp::Gt { dst, a, b }
+        | SlotOp::Ge { dst, a, b }
+        | SlotOp::Bin { dst, a, b, .. }
+        | SlotOp::Math2 { dst, a, b, .. }
+        | SlotOp::MakeVec2 { dst, x: a, y: b } => {
+            remap_slot(dst, remap);
+            remap_slot(a, remap);
+            remap_slot(b, remap);
+        }
+        SlotOp::Math3 { dst, a, b, c, .. }
+        | SlotOp::MakeVec3 { dst, x: a, y: b, z: c } => {
+            remap_slot(dst, remap);
+            remap_slot(a, remap);
+            remap_slot(b, remap);
+            remap_slot(c, remap);
+        }
+        SlotOp::JumpIfFalse { cond, .. } | SlotOp::Return { src: cond } => remap_slot(cond, remap),
+        SlotOp::JumpIfNotLtTick { a, b, .. }
+        | SlotOp::JumpIfNotLeTick { a, b, .. }
+        | SlotOp::JumpIfLtTick { a, b, .. }
+        | SlotOp::JumpIfLeTick { a, b, .. } => {
+            remap_slot(a, remap);
+            remap_slot(b, remap);
+        }
+    }
+}
+
+#[inline]
+fn eval_slot_bin(lhs: SlotVal, rhs: SlotVal, op: FastBinOp) -> Result<SlotVal, JsEvalError> {
+    match op {
+        FastBinOp::Div => match (lhs, rhs) {
+            (SlotVal::I64(a), SlotVal::I64(b)) => {
+                if b == 0 {
+                    Err(JsEvalError::DivisionByZero)
+                } else {
+                    Ok(SlotVal::I64(a / b))
+                }
+            }
+            (SlotVal::I64(a), SlotVal::F64(b)) => {
+                if b == 0.0 {
+                    Err(JsEvalError::DivisionByZero)
+                } else {
+                    Ok(SlotVal::F64(a as f64 / b))
+                }
+            }
+            (SlotVal::F64(a), SlotVal::I64(b)) => {
+                if b == 0 {
+                    Err(JsEvalError::DivisionByZero)
+                } else {
+                    Ok(SlotVal::F64(a / b as f64))
+                }
+            }
+            (SlotVal::F64(a), SlotVal::F64(b)) => {
+                if b == 0.0 {
+                    Err(JsEvalError::DivisionByZero)
+                } else {
+                    Ok(SlotVal::F64(a / b))
+                }
+            }
+            _ => Err(JsEvalError::TypeError {
+                message: format!("cannot divide {:?} and {:?}", lhs.into_ir(), rhs.into_ir()),
+            }),
+        },
+        FastBinOp::Mod => match (lhs, rhs) {
+            (SlotVal::I64(a), SlotVal::I64(b)) => {
+                if b == 0 {
+                    Err(JsEvalError::DivisionByZero)
+                } else {
+                    Ok(SlotVal::I64(a % b))
+                }
+            }
+            _ => Err(JsEvalError::TypeError {
+                message: format!("cannot modulo {:?} and {:?}", lhs.into_ir(), rhs.into_ir()),
+            }),
+        },
+        FastBinOp::Eq => Ok(SlotVal::Bool(lhs == rhs)),
+        FastBinOp::Ne => Ok(SlotVal::Bool(lhs != rhs)),
+        FastBinOp::And => Ok(SlotVal::Bool(lhs.is_truthy() && rhs.is_truthy())),
+        FastBinOp::Or => Ok(SlotVal::Bool(lhs.is_truthy() || rhs.is_truthy())),
+    }
+}
+
+#[inline]
+fn eval_slot_arith(lhs: SlotVal, rhs: SlotVal, op: FastAssignOp) -> Result<SlotVal, JsEvalError> {
+    match op {
+        FastAssignOp::Add => match (lhs, rhs) {
+            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a + b)),
+            (SlotVal::F64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a + b)),
+            (SlotVal::I64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a as f64 + b)),
+            (SlotVal::F64(a), SlotVal::I64(b)) => Ok(SlotVal::F64(a + b as f64)),
+            _ => Err(JsEvalError::TypeError {
+                message: format!("cannot add {:?} and {:?}", lhs.into_ir(), rhs.into_ir()),
+            }),
+        },
+        FastAssignOp::Sub => match (lhs, rhs) {
+            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a - b)),
+            (SlotVal::F64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a - b)),
+            (SlotVal::I64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a as f64 - b)),
+            (SlotVal::F64(a), SlotVal::I64(b)) => Ok(SlotVal::F64(a - b as f64)),
+            _ => Err(JsEvalError::TypeError {
+                message: format!("cannot subtract {:?} and {:?}", lhs.into_ir(), rhs.into_ir()),
+            }),
+        },
+        FastAssignOp::Mul => match (lhs, rhs) {
+            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a * b)),
+            (SlotVal::F64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a * b)),
+            (SlotVal::I64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a as f64 * b)),
+            (SlotVal::F64(a), SlotVal::I64(b)) => Ok(SlotVal::F64(a * b as f64)),
+            _ => Err(JsEvalError::TypeError {
+                message: format!("cannot multiply {:?} and {:?}", lhs.into_ir(), rhs.into_ir()),
+            }),
+        },
+        FastAssignOp::Div => eval_slot_bin(lhs, rhs, FastBinOp::Div),
+    }
+}
+
+#[inline]
+fn get_slot_prop(val: SlotVal, prop: VecProp) -> Result<SlotVal, JsEvalError> {
+    match (val, prop) {
+        (SlotVal::Vec2(v), VecProp::X) => Ok(SlotVal::F64(v[0] as f64)),
+        (SlotVal::Vec2(v), VecProp::Y) => Ok(SlotVal::F64(v[1] as f64)),
+        (SlotVal::Vec3(v), VecProp::X) => Ok(SlotVal::F64(v[0] as f64)),
+        (SlotVal::Vec3(v), VecProp::Y) => Ok(SlotVal::F64(v[1] as f64)),
+        (SlotVal::Vec3(v), VecProp::Z) => Ok(SlotVal::F64(v[2] as f64)),
+        (other, p) => Err(JsEvalError::TypeError {
+            message: format!("cannot access property '{}' on {:?}", p.as_str(), other.into_ir()),
+        }),
+    }
+}
+
+#[inline]
+fn set_slot_prop(target: &mut SlotVal, prop: VecProp, new_val: SlotVal) -> Result<(), JsEvalError> {
+    let f = new_val.to_f32_opt().unwrap_or(0.0);
+    match (target, prop) {
+        (SlotVal::Vec2(v), VecProp::X) => v[0] = f,
+        (SlotVal::Vec2(v), VecProp::Y) => v[1] = f,
+        (SlotVal::Vec3(v), VecProp::X) => v[0] = f,
+        (SlotVal::Vec3(v), VecProp::Y) => v[1] = f,
+        (SlotVal::Vec3(v), VecProp::Z) => v[2] = f,
+        (other, p) => {
+            return Err(JsEvalError::TypeError {
+                message: format!("cannot set property '{}' on {:?}", p.as_str(), other.into_ir()),
+            });
+        }
+    }
+    Ok(())
+}
+
+#[inline]
+fn exec_slot_ops(
+    ops: &[SlotOp],
+    regs: &mut [SlotVal],
+    this_dirty: &mut [bool],
+    node_dirty: &mut [bool],
+    steps: &mut usize,
+    max_budget: usize,
+) -> Result<Option<SlotVal>, JsEvalError> {
+    let mut pc = 0usize;
+    while pc < ops.len() {
+        let op = ops[pc];
+        pc += 1;
+        match op {
+            SlotOp::Tick => {
+                *steps += 1;
+                if *steps > max_budget {
+                    return Err(JsEvalError::BudgetExceeded { budget: max_budget });
+                }
+            }
+            SlotOp::Move { dst, src } => regs[dst as usize] = regs[src as usize],
+            SlotOp::Add { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x + y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::F64(x + y),
+                    (SlotVal::I64(x), SlotVal::F64(y)) => SlotVal::F64(x as f64 + y),
+                    (SlotVal::F64(x), SlotVal::I64(y)) => SlotVal::F64(x + y as f64),
+                    (lhs, rhs) => eval_slot_arith(lhs, rhs, FastAssignOp::Add)?,
+                };
+            }
+            SlotOp::Sub { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x - y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::F64(x - y),
+                    (SlotVal::I64(x), SlotVal::F64(y)) => SlotVal::F64(x as f64 - y),
+                    (SlotVal::F64(x), SlotVal::I64(y)) => SlotVal::F64(x - y as f64),
+                    (lhs, rhs) => eval_slot_arith(lhs, rhs, FastAssignOp::Sub)?,
+                };
+            }
+            SlotOp::Mul { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x * y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::F64(x * y),
+                    (SlotVal::I64(x), SlotVal::F64(y)) => SlotVal::F64(x as f64 * y),
+                    (SlotVal::F64(x), SlotVal::I64(y)) => SlotVal::F64(x * y as f64),
+                    (lhs, rhs) => eval_slot_arith(lhs, rhs, FastAssignOp::Mul)?,
+                };
+            }
+            SlotOp::Lt { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::Bool(x < y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::Bool(x < y),
+                    (lhs, rhs) => SlotVal::Bool(lhs.to_f64()? < rhs.to_f64()?),
+                };
+            }
+            SlotOp::Le { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::Bool(x <= y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::Bool(x <= y),
+                    (lhs, rhs) => SlotVal::Bool(lhs.to_f64()? <= rhs.to_f64()?),
+                };
+            }
+            SlotOp::Gt { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::Bool(x > y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::Bool(x > y),
+                    (lhs, rhs) => SlotVal::Bool(lhs.to_f64()? > rhs.to_f64()?),
+                };
+            }
+            SlotOp::Ge { dst, a, b } => {
+                regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::Bool(x >= y),
+                    (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::Bool(x >= y),
+                    (lhs, rhs) => SlotVal::Bool(lhs.to_f64()? >= rhs.to_f64()?),
+                };
+            }
+            SlotOp::Bin { op, dst, a, b } => {
+                regs[dst as usize] = eval_slot_bin(regs[a as usize], regs[b as usize], op)?;
+            }
+            SlotOp::Neg { dst, src } => {
+                regs[dst as usize] = match regs[src as usize] {
+                    SlotVal::I64(i) => SlotVal::I64(-i),
+                    SlotVal::F64(f) => SlotVal::F64(-f),
+                    _ => {
+                        return Err(JsEvalError::TypeError {
+                            message: "unary minus requires numeric value".into(),
+                        });
+                    }
+                };
+            }
+            SlotOp::Not { dst, src } => {
+                regs[dst as usize] = SlotVal::Bool(!regs[src as usize].is_truthy());
+            }
+            SlotOp::GetProp { dst, base, prop } => {
+                regs[dst as usize] = get_slot_prop(regs[base as usize], prop)?;
+            }
+            SlotOp::SetProp { base, src, prop } => {
+                if matches!(regs[base as usize], SlotVal::Nil) {
+                    regs[base as usize] = SlotVal::Vec3([0.0, 0.0, 0.0]);
+                }
+                let v = regs[src as usize];
+                set_slot_prop(&mut regs[base as usize], prop, v)?;
+            }
+            SlotOp::SetPropOp { base, rhs, prop, op } => {
+                if matches!(regs[base as usize], SlotVal::Nil) {
+                    regs[base as usize] = SlotVal::Vec3([0.0, 0.0, 0.0]);
+                }
+                let old = get_slot_prop(regs[base as usize], prop)?;
+                let next = eval_slot_arith(old, regs[rhs as usize], op)?;
+                set_slot_prop(&mut regs[base as usize], prop, next)?;
+            }
+            SlotOp::MarkDirty { is_node, idx } => {
+                if is_node {
+                    node_dirty[idx as usize] = true;
+                } else {
+                    this_dirty[idx as usize] = true;
+                }
+            }
+            SlotOp::Math1 { func, dst, a } => {
+                let v = regs[a as usize].to_f64()?;
+                regs[dst as usize] = SlotVal::F64(match func {
+                    Math1Op::Abs => v.abs(),
+                    Math1Op::Sin => v.sin(),
+                    Math1Op::Cos => v.cos(),
+                    Math1Op::Sqrt => v.sqrt(),
+                    Math1Op::Floor => v.floor(),
+                    Math1Op::Ceil => v.ceil(),
+                    Math1Op::Round => v.round(),
+                });
+            }
+            SlotOp::Math2 { func, dst, a, b } => {
+                let va = regs[a as usize].to_f64()?;
+                let vb = regs[b as usize].to_f64()?;
+                regs[dst as usize] = SlotVal::F64(match func {
+                    Math2Op::Min => va.min(vb),
+                    Math2Op::Max => va.max(vb),
+                });
+            }
+            SlotOp::Math3 { func, dst, a, b, c } => {
+                let va = regs[a as usize].to_f64()?;
+                let vb = regs[b as usize].to_f64()?;
+                let vc = regs[c as usize].to_f64()?;
+                regs[dst as usize] = SlotVal::F64(match func {
+                    Math3Op::Clamp => va.clamp(vb, vc),
+                    Math3Op::Lerp => va + (vb - va) * vc,
+                });
+            }
+            SlotOp::MakeVec2 { dst, x, y } => {
+                let fx = if x == NO_SLOT { 0.0 } else { regs[x as usize].to_f32_opt().unwrap_or(0.0) };
+                let fy = if y == NO_SLOT { 0.0 } else { regs[y as usize].to_f32_opt().unwrap_or(0.0) };
+                regs[dst as usize] = SlotVal::Vec2([fx, fy]);
+            }
+            SlotOp::MakeVec3 { dst, x, y, z } => {
+                let fx = if x == NO_SLOT { 0.0 } else { regs[x as usize].to_f32_opt().unwrap_or(0.0) };
+                let fy = if y == NO_SLOT { 0.0 } else { regs[y as usize].to_f32_opt().unwrap_or(0.0) };
+                let fz = if z == NO_SLOT { 0.0 } else { regs[z as usize].to_f32_opt().unwrap_or(0.0) };
+                regs[dst as usize] = SlotVal::Vec3([fx, fy, fz]);
+            }
+            SlotOp::Jump { target } => pc = target as usize,
+            SlotOp::JumpIfFalse { cond, target } => {
+                if !regs[cond as usize].is_truthy() {
+                    pc = target as usize;
+                }
+            }
+            SlotOp::JumpIfNotLtTick { a, b, target } => {
+                *steps += 1;
+                if *steps > max_budget {
+                    return Err(JsEvalError::BudgetExceeded { budget: max_budget });
+                }
+                let ok = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => x < y,
+                    (SlotVal::F64(x), SlotVal::F64(y)) => x < y,
+                    (lhs, rhs) => lhs.to_f64()? < rhs.to_f64()?,
+                };
+                if !ok {
+                    pc = target as usize;
+                }
+            }
+            SlotOp::JumpIfNotLeTick { a, b, target } => {
+                *steps += 1;
+                if *steps > max_budget {
+                    return Err(JsEvalError::BudgetExceeded { budget: max_budget });
+                }
+                let ok = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => x <= y,
+                    (SlotVal::F64(x), SlotVal::F64(y)) => x <= y,
+                    (lhs, rhs) => lhs.to_f64()? <= rhs.to_f64()?,
+                };
+                if !ok {
+                    pc = target as usize;
+                }
+            }
+            SlotOp::JumpIfLtTick { a, b, target } => {
+                *steps += 1;
+                if *steps > max_budget {
+                    return Err(JsEvalError::BudgetExceeded { budget: max_budget });
+                }
+                let ok = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => x < y,
+                    (SlotVal::F64(x), SlotVal::F64(y)) => x < y,
+                    (lhs, rhs) => lhs.to_f64()? < rhs.to_f64()?,
+                };
+                if ok {
+                    pc = target as usize;
+                }
+            }
+            SlotOp::JumpIfLeTick { a, b, target } => {
+                *steps += 1;
+                if *steps > max_budget {
+                    return Err(JsEvalError::BudgetExceeded { budget: max_budget });
+                }
+                let ok = match (regs[a as usize], regs[b as usize]) {
+                    (SlotVal::I64(x), SlotVal::I64(y)) => x <= y,
+                    (SlotVal::F64(x), SlotVal::F64(y)) => x <= y,
+                    (lhs, rhs) => lhs.to_f64()? <= rhs.to_f64()?,
+                };
+                if ok {
+                    pc = target as usize;
+                }
+            }
+            SlotOp::Return { src } => {
+                return Ok(Some(if src == NO_SLOT { SlotVal::Nil } else { regs[src as usize] }));
+            }
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2917,5 +4542,279 @@ function loopForever(node) {
             .call_method("loopForever", &mut node, &[])
             .unwrap_err();
         assert!(matches!(err, JsEvalError::BudgetExceeded { budget: 50 }));
+    }
+
+    fn call_ast_reference(
+        runner: &mut QuickJsComponentRunner,
+        method: &str,
+        node: &mut IrNode,
+        args: &[IrValue],
+    ) -> Result<JsExecutionResult, JsEvalError> {
+        let func = runner
+            .functions
+            .get(method)
+            .cloned()
+            .ok_or_else(|| JsEvalError::MethodNotFound {
+                name: method.to_string(),
+            })?;
+        let mut host = std::mem::take(&mut runner.host);
+        let res = (|| {
+            let mut exec = ExecutionContext {
+                budget: runner.step_budget,
+                steps_taken: 0,
+                locals: BTreeMap::new(),
+                instance_state: runner.instance_state.clone(),
+                node_properties: node.properties.clone(),
+                node_name: node.name.clone(),
+                logs: Vec::new(),
+                functions: &runner.functions,
+                host: &mut host,
+            };
+            if !exec.node_properties.contains_key("position") {
+                exec.node_properties
+                    .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+            }
+            exec.bind_function_params(&func, args);
+            let ret = exec.run_block(&func.body)?;
+            exec.drain_pending_callbacks()?;
+            runner.instance_state = exec.instance_state;
+            node.properties = exec.node_properties;
+            Ok(JsExecutionResult {
+                return_value: ret,
+                logs: exec.logs,
+                steps_executed: exec.steps_taken,
+            })
+        })();
+        runner.host = host;
+        res
+    }
+
+    #[test]
+    fn slot_vm_matches_ast_semantics_and_steps_exactly() {
+        let ts_code = r#"
+export class PhysicsComp {
+    vel: number = 1.5;
+    phase: number = 0.0;
+    ticks: number = 0;
+
+    step(node: any, n: number, dt: number): number {
+        let sum: number = 0.0;
+        for (let i = 0; i < n; i += 1) {
+            this.phase += dt;
+            let f: number = Math.sin(this.phase * Math.PI) * 2.0;
+            this.vel = clamp(this.vel + (f * dt), -10.0, 10.0);
+            sum += Math.max(0.0, Math.abs(Math.cos(this.phase)));
+        }
+        let k: number = 0;
+        while (k < 4) {
+            if (k == 2) {
+                sum += lerp(1.0, 3.0, 0.25);
+            } else {
+                sum += 0.1;
+            }
+            k += 1;
+        }
+        node.position.x += this.vel * dt;
+        node.position.y = Math.min(5.0, node.position.y + 0.25);
+        this.ticks += 1;
+        return sum + node.position.x;
+    }
+}
+"#;
+        let mut fast = QuickJsComponentRunner::from_source("fast", ts_code).unwrap();
+        let mut ast = QuickJsComponentRunner::from_source("ast", ts_code).unwrap();
+        let mut nf = make_test_node();
+        let mut na = make_test_node();
+        let args = [IrValue::I64(8), IrValue::F64(0.05)];
+
+        for _ in 0..3 {
+            let fr = fast.call_method("step", &mut nf, &args).unwrap();
+            let ar = call_ast_reference(&mut ast, "step", &mut na, &args).unwrap();
+            assert_eq!(fr, ar);
+            assert_eq!(fast.instance_state, ast.instance_state);
+            assert_eq!(nf.properties, na.properties);
+        }
+    }
+
+    #[test]
+    fn slot_vm_errors_budget_and_edge_cases_match_ast() {
+        let ts_code = r#"
+export class EdgeComp {
+    divZero(node: any, x: number): number {
+        return 10 / x;
+    }
+
+    spin(node: any, n: number): number {
+        let acc: number = 0;
+        for (let i = 0; i < n; i += 1) {
+            acc += i;
+        }
+        return acc;
+    }
+
+    strictEq(node: any, a: any, b: any): boolean {
+        return a == b;
+    }
+
+    nanTruthy(node: any, x: number): number {
+        let v: number = x / 1.0;
+        if (v) {
+            return 1;
+        }
+        return 2;
+    }
+
+    emptyRet(node: any) {
+        let x = 1;
+        return;
+    }
+
+    badMath(node: any): number {
+        return Math.sin("oops");
+    }
+
+    nestedDefault(node: any): number {
+        node.offset.x += 2.5;
+        return node.offset.x;
+    }
+}
+"#;
+        let mut fast = QuickJsComponentRunner::from_source("edge_fast", ts_code).unwrap();
+        let mut ast = QuickJsComponentRunner::from_source("edge_ast", ts_code).unwrap();
+        let mut nf = make_test_node();
+        let mut na = make_test_node();
+
+        assert_eq!(
+            fast.call_method("divZero", &mut nf, &[IrValue::I64(0)]),
+            Err(JsEvalError::DivisionByZero)
+        );
+        fast.step_budget = 6;
+        ast.step_budget = 6;
+        assert_eq!(
+            fast.call_method("spin", &mut nf, &[IrValue::I64(10)]),
+            call_ast_reference(&mut ast, "spin", &mut na, &[IrValue::I64(10)])
+        );
+        fast.step_budget = DEFAULT_STEP_BUDGET;
+        ast.step_budget = DEFAULT_STEP_BUDGET;
+        assert_eq!(
+            fast.call_method("strictEq", &mut nf, &[IrValue::I64(1), IrValue::F64(1.0)])
+                .unwrap()
+                .return_value,
+            Some(IrValue::Bool(false))
+        );
+        assert_eq!(
+            fast.call_method("nanTruthy", &mut nf, &[IrValue::F64(f64::NAN)])
+                .unwrap()
+                .return_value,
+            Some(IrValue::I64(2))
+        );
+        assert_eq!(
+            fast.call_method("emptyRet", &mut nf, &[]).unwrap(),
+            call_ast_reference(&mut ast, "emptyRet", &mut na, &[]).unwrap()
+        );
+        assert!(matches!(
+            fast.call_method("badMath", &mut nf, &[]),
+            Err(JsEvalError::TypeError { .. })
+        ));
+        assert_eq!(
+            fast.call_method("nestedDefault", &mut nf, &[]).unwrap(),
+            call_ast_reference(&mut ast, "nestedDefault", &mut na, &[]).unwrap()
+        );
+        assert_eq!(nf.properties.get("offset"), na.properties.get("offset"));
+    }
+
+    #[test]
+    fn slot_vm_tracks_dynamic_this_and_node_updates_and_fn_count() {
+        let ts_code = r#"
+export class Dyn {
+    score: number = 1;
+    bump(node: any, x: number): number {
+        this.score += x;
+        node.extra = this.score;
+        return this.score;
+    }
+}
+"#;
+        let mut runner = QuickJsComponentRunner::from_source("dyn", ts_code).unwrap();
+        let mut node = make_test_node();
+        assert_eq!(
+            runner
+                .call_method("bump", &mut node, &[IrValue::I64(4)])
+                .unwrap()
+                .return_value,
+            Some(IrValue::I64(5))
+        );
+        assert_eq!(node.properties.get("extra"), Some(&IrValue::I64(5)));
+        runner.instance_state.insert("score".into(), IrValue::I64(10));
+        assert_eq!(
+            runner
+                .call_method("bump", &mut node, &[IrValue::I64(3)])
+                .unwrap()
+                .return_value,
+            Some(IrValue::I64(13))
+        );
+        assert_eq!(runner.instance_state.get("score"), Some(&IrValue::I64(13)));
+    }
+
+    #[test]
+    fn slot_vm_codex_review_regressions() {
+        // 1. Defer missing-vector defaults until nested assignment executes.
+        let ts_vec = r#"
+export class VecDefault {
+    run(node: any): number {
+        if (node.offset == null) {
+            node.offset.x = 1;
+        }
+        return node.offset.x;
+    }
+}
+"#;
+        let mut r_vec = QuickJsComponentRunner::from_source("vec", ts_vec).unwrap();
+        let mut n_vec = make_test_node();
+        assert_eq!(
+            r_vec.call_method("run", &mut n_vec, &[]).unwrap().return_value,
+            Some(IrValue::F64(1.0))
+        );
+
+        // 2. Track executed property writes rather than statically possible writes.
+        let ts_dirty = r#"
+export class DirtyCheck {
+    run(node: any): number {
+        if (false) {
+            node.enabled = true;
+            this.ghost = 9;
+        }
+        return 42;
+    }
+}
+"#;
+        let mut r_dirty = QuickJsComponentRunner::from_source("dirty", ts_dirty).unwrap();
+        let mut n_dirty = make_test_node();
+        assert_eq!(
+            r_dirty.call_method("run", &mut n_dirty, &[]).unwrap().return_value,
+            Some(IrValue::I64(42))
+        );
+        assert!(!n_dirty.properties.contains_key("enabled"));
+        assert!(!r_dirty.instance_state.contains_key("ghost"));
+
+        // 3. Replacing an existing function entry invalidates cached bytecode.
+        let ts_fn = r#"
+export class MutFn {
+    val(): number {
+        return 1;
+    }
+}
+"#;
+        let mut r_fn = QuickJsComponentRunner::from_source("mutfn", ts_fn).unwrap();
+        let mut n_fn = make_test_node();
+        assert_eq!(
+            r_fn.call_method("val", &mut n_fn, &[]).unwrap().return_value,
+            Some(IrValue::I64(1))
+        );
+        r_fn.functions.get_mut("val").unwrap().body = vec![Stmt::Return(Some(Expr::Literal(IrValue::I64(2))))];
+        assert_eq!(
+            r_fn.call_method("val", &mut n_fn, &[]).unwrap().return_value,
+            Some(IrValue::I64(2))
+        );
     }
 }
