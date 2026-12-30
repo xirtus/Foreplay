@@ -2564,7 +2564,7 @@ if HAS_TORCH:
         """Epps-Pulley Sketched Isotropic Gaussian Regularizer (anti-collapse)."""
         flat = z.permute(0, 2, 3, 1).reshape(-1, z.shape[1])
         if flat.shape[0] > 512:
-            idx = torch.randperm(flat.shape[0], device=flat.device)[:512]
+            idx = torch.randint(0, flat.shape[0], (512,), device=flat.device)
             flat = flat[idx]
         c = flat.shape[1]
         dirs = F.normalize(torch.randn(c, num_slices, device=flat.device, dtype=flat.dtype), dim=0)
@@ -2587,9 +2587,20 @@ if HAS_TORCH:
         ssim_map = ((2 * mu_p * mu_t + c1) * (2 * cov + c2)) / ((mu_p ** 2 + mu_t ** 2 + c1) * (var_p + var_t + c2))
         return (1.0 - ssim_map).clamp(min=0.0).mean()
 
+    _SOBEL_KERNEL_CACHE: Dict[Tuple[str, Any], Tuple["torch.Tensor", "torch.Tensor"]] = {}
+
+    def _get_sobel_kernels(device: Any, dtype: Any) -> Tuple["torch.Tensor", "torch.Tensor"]:
+        key = (str(device), dtype)
+        pair = _SOBEL_KERNEL_CACHE.get(key)
+        if pair is None:
+            kx = torch.tensor([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], device=device, dtype=dtype).view(1, 1, 3, 3)
+            ky = torch.tensor([[-1, -2, -1], [0, 0, 0], [1, 2, 1]], device=device, dtype=dtype).view(1, 1, 3, 3)
+            pair = (kx, ky)
+            _SOBEL_KERNEL_CACHE[key] = pair
+        return pair
+
     def sobel_edge_lock_loss(pred_log: "torch.Tensor", tgt_log: "torch.Tensor") -> "torch.Tensor":
-        kx = torch.tensor([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], device=pred_log.device, dtype=pred_log.dtype).view(1, 1, 3, 3)
-        ky = torch.tensor([[-1, -2, -1], [0, 0, 0], [1, 2, 1]], device=pred_log.device, dtype=pred_log.dtype).view(1, 1, 3, 3)
+        kx, ky = _get_sobel_kernels(pred_log.device, pred_log.dtype)
         lp = 0.2126 * pred_log[:, 0:1] + 0.7152 * pred_log[:, 1:2] + 0.0722 * pred_log[:, 2:3]
         lt = 0.2126 * tgt_log[:, 0:1] + 0.7152 * tgt_log[:, 1:2] + 0.0722 * tgt_log[:, 2:3]
         gp = torch.sqrt(F.conv2d(lp, kx, padding=1) ** 2 + F.conv2d(lp, ky, padding=1) ** 2 + 1e-8)
@@ -2730,6 +2741,128 @@ if HAS_TORCH:
     def _tensor_to_hwc_list(t: "torch.Tensor") -> List[List[List[float]]]:
         return t.squeeze(0).detach().cpu().permute(1, 2, 0).tolist()
 
+    def _synthesize_zero_bias_active_noise_torch(
+        tgt: "torch.Tensor",
+        noise_scale: float,
+    ) -> "torch.Tensor":
+        """On-the-fly zero-bias active-pixel-only heteroscedastic noise (exact 0.0 on black)."""
+        clean = tgt.clamp(min=0.0, max=F16_MAX_FINITE)
+        active = clean > 1e-9
+        sigma = float(noise_scale) * torch.sqrt(clean.clamp(min=0.01))
+        eps = torch.randn_like(clean) * sigma
+        eps = torch.where(active, eps, torch.zeros_like(eps))
+        active_f = active.to(clean.dtype)
+        active_cnt = active_f.sum(dim=(2, 3), keepdim=True).clamp(min=1.0)
+        eps_mean = eps.sum(dim=(2, 3), keepdim=True) / active_cnt
+        noisy = (clean + eps - eps_mean).clamp(min=0.0)
+        noisy = torch.where(active, noisy, torch.zeros_like(noisy))
+        tgt_sum = (clean * active_f).sum(dim=(2, 3), keepdim=True)
+        raw_sum = (noisy * active_f).sum(dim=(2, 3), keepdim=True)
+        scale = torch.where(
+            (tgt_sum > 1e-9) & (raw_sum > 1e-9),
+            tgt_sum / raw_sum.clamp(min=1e-9),
+            torch.ones_like(tgt_sum),
+        )
+        out = torch.where(active, noisy * scale, torch.zeros_like(noisy))
+        return out.clamp(min=0.0, max=F16_MAX_FINITE)
+
+    def _build_wgsl_gbuf_torch(raw_hdr: "torch.Tensor") -> "torch.Tensor":
+        """Vectorized PyTorch mirror of WGSL_PIXSOMA_V2_FUSED_TINY::stem_eval_pixel 16-ch G-buffer."""
+        raw_c = raw_hdr.clamp(min=0.0, max=F16_MAX_FINITE)
+        luma = (0.2126 * raw_c[:, 0:1] + 0.7152 * raw_c[:, 1:2] + 0.0722 * raw_c[:, 2:3]).clamp(min=0.0)
+        log_luma = torch.log1p(luma)
+        # Central interior / one-sided border finite differences matching np.gradient
+        gx = torch.zeros_like(log_luma)
+        if log_luma.shape[3] > 1:
+            gx[:, :, :, 0] = log_luma[:, :, :, 1] - log_luma[:, :, :, 0]
+            gx[:, :, :, -1] = log_luma[:, :, :, -1] - log_luma[:, :, :, -2]
+            if log_luma.shape[3] > 2:
+                gx[:, :, :, 1:-1] = 0.5 * (log_luma[:, :, :, 2:] - log_luma[:, :, :, :-2])
+        gy = torch.zeros_like(log_luma)
+        if log_luma.shape[2] > 1:
+            gy[:, :, 0, :] = log_luma[:, :, 1, :] - log_luma[:, :, 0, :]
+            gy[:, :, -1, :] = log_luma[:, :, -1, :] - log_luma[:, :, -2, :]
+            if log_luma.shape[2] > 2:
+                gy[:, :, 1:-1, :] = 0.5 * (log_luma[:, :, 2:, :] - log_luma[:, :, :-2, :])
+        nz = torch.ones_like(log_luma)
+        nlen = torch.sqrt(gx * gx + gy * gy + nz * nz) + 1e-6
+        depth_m = (100.0 / (1.0 + luma)).clamp(min=0.5, max=100.0)
+        depth_norm = (depth_m * 0.01).clamp(min=0.0, max=1.0)
+        rough = torch.full_like(log_luma, 8.0 / 15.0)
+        albedo = (raw_c / luma.clamp(min=0.05)).clamp(min=0.0, max=2.0)
+        zeros = torch.zeros_like(log_luma)
+        return torch.cat(
+            [
+                torch.log1p(raw_c),          # 0..3
+                -gx / nlen,                  # 3
+                -gy / nlen,                  # 4
+                nz / nlen,                   # 5
+                depth_norm,                  # 6
+                rough,                       # 7
+                albedo,                      # 8..11
+                zeros,                       # 11 (mot.x)
+                zeros,                       # 12 (mot.y)
+                log_luma,                    # 13
+                zeros,                       # 14 (is_sky)
+                zeros,                       # 15 (mat_flag)
+            ],
+            dim=1,
+        )
+
+    def _build_neutral_gray_batch_torch(
+        levels: Sequence[float],
+        size: int,
+        device: Any,
+        arch: str,
+    ) -> Tuple["torch.Tensor", "torch.Tensor"]:
+        """Build clean uniform neutral-gray patches matching denoiser.rs ZERO_BIAS_NEUTRAL_GAIN."""
+        raws = [
+            torch.full((1, 3, size, size), float(lv), dtype=torch.float32, device=device)
+            for lv in levels
+        ]
+        r_batch = torch.cat(raws, dim=0)
+        if arch == "fused-tiny":
+            g_batch = _build_wgsl_gbuf_torch(r_batch)
+            # Match denoiser.rs neutral-gray patch albedo=[1,1,1] exactly (even for level < 0.05)
+            g_batch[:, 8:11] = 1.0
+        else:
+            g_batch = torch.zeros((len(levels), GBUFFER_CHANNELS, size, size), dtype=torch.float32, device=device)
+            g_batch[:, 0:3] = torch.log1p(r_batch * 0.85)
+            g_batch[:, 3:6] = torch.log1p(r_batch * 0.15)
+            g_batch[:, 6:9] = 1.0
+            g_batch[:, 11:12] = 1.0
+            g_batch[:, 12:13] = 0.5
+            g_batch[:, 13:14] = 8.0 / 15.0
+        return g_batch, r_batch
+
+    def eval_neutral_gray_gain_torch(
+        model: "nn.Module",
+        device: Any,
+        arch: str,
+        levels: Sequence[float] = (0.18, 0.50, 1.00),
+    ) -> Dict[str, Any]:
+        """Measure neutral-gray exposure gain on uniform patches matching denoiser.rs."""
+        model.eval()
+        g_b, r_b = _build_neutral_gray_batch_torch(levels, 32, device, arch)
+        prev_f = torch.zeros((len(levels), TEMPORAL_CHANNELS, 32, 32), dtype=torch.float32, device=device)
+        with torch.no_grad():
+            pred_b, _, _ = model(g_b, r_b, prev_f, lam=1.0, apply_film_optics=(model.film_optics is not None))
+        per_level: Dict[str, float] = {}
+        gains: List[float] = []
+        for idx, lv in enumerate(levels):
+            mean_out = float(pred_b[idx].mean().detach().cpu().item())
+            gain = mean_out / max(float(lv), 1e-8)
+            per_level[f"{lv:.2f}"] = round(gain, 5)
+            gains.append(gain)
+        min_g = min(gains) if gains else 1.0
+        max_g = max(gains) if gains else 1.0
+        return {
+            "per_level": per_level,
+            "min_gain": round(min_g, 5),
+            "max_gain": round(max_g, 5),
+            "in_range_097_103": bool(0.97 <= min_g and max_g <= 1.03),
+        }
+
     def train_torch_model(
         model: PixSomaTinyTorch,
         train_seqs: List[List[Dict[str, Any]]],
@@ -2741,6 +2874,15 @@ if HAS_TORCH:
         teacher_frames: Optional[List["torch.Tensor"]] = None,
         teacher_weight: float = 0.25,
         arch: str = "full",
+        log_mse_weight: float = 0.5,
+        l1_weight: float = 1.0,
+        psnr_loss_weight: float = 0.0,
+        gray_anchor_weight: float = 0.25,
+        dynamic_noise_scale: float = 0.0,
+        crop_size: int = 0,
+        random_flip: bool = False,
+        bptt: bool = False,
+        seed: int = 42,
     ) -> float:
         model.to(device)
         model.train()
@@ -2750,94 +2892,306 @@ if HAS_TORCH:
         # protect full C_hid=128 AMP with GradScaler("cuda").
         amp_enabled = bool(use_amp and device.type == "cuda" and arch != "fused-tiny")
         scaler = torch.amp.GradScaler("cuda", enabled=amp_enabled) if device.type == "cuda" else None
-        cached_seqs = [
-            [_frame_to_tensors(frame, device, arch=arch) for frame in seq]
-            for seq in train_seqs
-        ]
-        last_loss = 0.0
+        cached_seqs = []
+        init_t_cursor = 0
+        for seq in train_seqs:
+            seq_t = []
+            for frame in seq:
+                g_t, r_t, t_t, tm, lm = _frame_to_tensors(frame, device, arch=arch)
+                if tm is not None and not bool((tm > 0.0).any().item()):
+                    tm = None
+                if lm is not None and not bool((lm > 0.0).any().item()):
+                    lm = None
+                tf_t: Optional["torch.Tensor"] = None
+                if teacher_frames:
+                    tf_i = teacher_frames[init_t_cursor % len(teacher_frames)].to(device)
+                    init_t_cursor += 1
+                    if tf_i.ndim == 3:
+                        tf_i = tf_i.permute(2, 0, 1).unsqueeze(0)
+                    if (
+                        tf_i.ndim == 4
+                        and tf_i.shape[0] == 1
+                        and tf_i.shape[1] == t_t.shape[1]
+                        and tf_i.shape[2:] == t_t.shape[2:]
+                    ):
+                        tf_t = tf_i
+                seq_t.append((g_t, r_t, t_t, tm, lm, tf_t))
+            cached_seqs.append(seq_t)
+        gray_g: Optional[torch.Tensor] = None
+        gray_r: Optional[torch.Tensor] = None
+        gray_tgt_log: Optional[torch.Tensor] = None
+        if gray_anchor_weight > 0.0:
+            gray_g, gray_r = _build_neutral_gray_batch_torch((0.05, 0.18, 0.50, 1.00, 2.00), 16, device, arch)
+            gray_tgt_log = torch.log1p(gray_r)
+        last_loss_t = torch.tensor(0.0, device=device)
         eff_bs = max(1, int(batch_size))
-        t_cursor = 0
-        for _ep in range(epochs):
-            ep_loss = 0.0
+        seq_indices = list(range(len(cached_seqs)))
+        ac_ctx = torch.amp.autocast("cuda", enabled=True) if amp_enabled else contextlib.nullcontext()
+
+        def _prep_seq_frames(
+            seq_tensors: List[
+                Tuple[
+                    "torch.Tensor",
+                    "torch.Tensor",
+                    "torch.Tensor",
+                    Optional["torch.Tensor"],
+                    Optional["torch.Tensor"],
+                    Optional["torch.Tensor"],
+                ]
+            ],
+            ep_rng: random.Random,
+        ) -> Tuple[
+            List[
+                Tuple[
+                    "torch.Tensor",
+                    "torch.Tensor",
+                    "torch.Tensor",
+                    Optional["torch.Tensor"],
+                    Optional["torch.Tensor"],
+                    Optional["torch.Tensor"],
+                ]
+            ],
+            int,
+            int,
+        ]:
+            g0 = seq_tensors[0][0]
+            fh, fw = int(g0.shape[2]), int(g0.shape[3])
+            if crop_size > 0 and (crop_size < fh or crop_size < fw):
+                ch = min(int(crop_size), fh)
+                cw = min(int(crop_size), fw)
+                y0 = ep_rng.randint(0, fh - ch)
+                x0 = ep_rng.randint(0, fw - cw)
+            else:
+                ch, cw, y0, x0 = fh, fw, 0, 0
+            do_hflip = bool(random_flip and ep_rng.random() < 0.5)
+            do_vflip = bool(random_flip and ep_rng.random() < 0.5)
+            flip_dims: List[int] = []
+            if do_vflip:
+                flip_dims.append(2)
+            if do_hflip:
+                flip_dims.append(3)
+            out_frames = []
+            for g_orig, r_orig, t_orig, tm_orig, lm_orig, tf_orig in seq_tensors:
+                if ch != fh or cw != fw:
+                    g_t = g_orig[:, :, y0 : y0 + ch, x0 : x0 + cw]
+                    r_t = r_orig[:, :, y0 : y0 + ch, x0 : x0 + cw]
+                    t_t = t_orig[:, :, y0 : y0 + ch, x0 : x0 + cw]
+                    tm = tm_orig[:, :, y0 : y0 + ch, x0 : x0 + cw] if tm_orig is not None else None
+                    lm = lm_orig[:, :, y0 : y0 + ch, x0 : x0 + cw] if lm_orig is not None else None
+                    tf = tf_orig[:, :, y0 : y0 + ch, x0 : x0 + cw] if tf_orig is not None else None
+                else:
+                    g_t, r_t, t_t, tm, lm, tf = g_orig, r_orig, t_orig, tm_orig, lm_orig, tf_orig
+                if flip_dims:
+                    g_t = torch.flip(g_t, dims=flip_dims)
+                    r_t = torch.flip(r_t, dims=flip_dims)
+                    t_t = torch.flip(t_t, dims=flip_dims)
+                    if tm is not None:
+                        tm = torch.flip(tm, dims=flip_dims)
+                    if lm is not None:
+                        lm = torch.flip(lm, dims=flip_dims)
+                    if tf is not None:
+                        tf = torch.flip(tf, dims=flip_dims)
+                    if arch == "fused-tiny":
+                        g_t = g_t.clone()
+                        if do_hflip:
+                            g_t[:, 3:4] = -g_t[:, 3:4]
+                            g_t[:, 11:12] = -g_t[:, 11:12]
+                        if do_vflip:
+                            g_t[:, 4:5] = -g_t[:, 4:5]
+                            g_t[:, 12:13] = -g_t[:, 12:13]
+                    else:
+                        g_t = g_t.clone()
+                        if do_hflip:
+                            g_t[:, 9:10] = -g_t[:, 9:10]
+                        if do_vflip:
+                            g_t[:, 10:11] = -g_t[:, 10:11]
+                out_frames.append((g_t, r_t, t_t, tm, lm, tf))
+            return out_frames, ch, cw
+
+        def _seq_batch_loss(
+            batched_frames: List[
+                Tuple[
+                    "torch.Tensor",
+                    "torch.Tensor",
+                    "torch.Tensor",
+                    Optional["torch.Tensor"],
+                    Optional["torch.Tensor"],
+                    Optional["torch.Tensor"],
+                ]
+            ],
+        ) -> "torch.Tensor":
+            bsz = batched_frames[0][0].shape[0]
+            ch, cw = batched_frames[0][0].shape[2], batched_frames[0][0].shape[3]
+            prev_feat = torch.zeros(bsz, TEMPORAL_CHANNELS, ch, cw, device=device)
+            prev_pred_log: Optional[torch.Tensor] = None
+            seq_loss = torch.tensor(0.0, device=device)
+            for g_t, r_t, t_t, tm, lm, tf in batched_frames:
+                if dynamic_noise_scale > 0.0:
+                    r_t = _synthesize_zero_bias_active_noise_torch(t_t, dynamic_noise_scale)
+                    if arch == "fused-tiny":
+                        raw_c = r_t.clamp(min=0.0, max=F16_MAX_FINITE)
+                        luma = (
+                            0.2126 * raw_c[:, 0:1]
+                            + 0.7152 * raw_c[:, 1:2]
+                            + 0.0722 * raw_c[:, 2:3]
+                        ).clamp(min=0.0)
+                        g_t = g_t.clone()
+                        g_t[:, 0:3] = torch.log1p(raw_c)
+                        g_t[:, 13:14] = torch.log1p(luma)
+                    else:
+                        g_t = g_t.clone()
+                        g_t[:, 0:3] = torch.log1p(r_t * 0.85)
+                        g_t[:, 3:6] = torch.log1p(r_t * 0.15)
+                pred_hdr, next_feat, _ = model(
+                    g_t,
+                    r_t,
+                    prev_feat,
+                    lam=1.0,
+                    text_mask=tm,
+                    landmark_mask=lm,
+                    apply_film_optics=(model.film_optics is not None),
+                )
+                pred_log = torch.log1p(pred_hdr.clamp(min=0.0))
+                tgt_log = torch.log1p(t_t.clamp(min=0.0))
+                l1_hdr = F.l1_loss(pred_log, tgt_log)
+                l_mse = F.mse_loss(pred_log, tgt_log)
+                l_psnr = (
+                    torch.log(l_mse + 1e-6)
+                    if psnr_loss_weight > 0.0
+                    else torch.tensor(0.0, device=device)
+                )
+                l_ssim = ssim_loss_approx(pred_log, tgt_log)
+                l_sobel = sobel_edge_lock_loss(pred_log, tgt_log)
+                l_text = text_region_lock_loss(pred_hdr, r_t, tm)
+                l_landmark = landmark_identity_lock_loss(pred_hdr, r_t, lm)
+                l_sig = ep_sigreg_loss(next_feat)
+                l_temp = (
+                    F.l1_loss(pred_log, prev_pred_log.detach())
+                    if prev_pred_log is not None
+                    else torch.tensor(0.0, device=device)
+                )
+                l_teach = torch.tensor(0.0, device=device)
+                if tf is not None and tf.shape[2:] == r_t.shape[2:]:
+                    target_delta = compute_edge_locked_teacher_residual_torch(
+                        r_t, tf, text_mask=tm, landmark_mask=lm
+                    )
+                    pred_delta = linear_to_logc4_torch(pred_hdr) - linear_to_logc4_torch(r_t)
+                    l_teach = F.l1_loss(pred_delta, target_delta)
+                seq_loss = seq_loss + (
+                    l1_weight * l1_hdr
+                    + log_mse_weight * l_mse
+                    + psnr_loss_weight * l_psnr
+                    + 0.2 * l_ssim
+                    + 0.1 * l_sobel
+                    + 0.5 * l_text
+                    + 0.25 * l_landmark
+                    + 0.05 * l_sig
+                    + 0.1 * l_temp
+                    + teacher_weight * l_teach
+                )
+                prev_feat = next_feat if bptt else next_feat.detach()
+                prev_pred_log = pred_log
+            return seq_loss / max(1, len(batched_frames))
+
+        for ep in range(epochs):
+            ep_rng = random.Random(seed + ep * 1009)
+            ep_rng.shuffle(seq_indices)
+            ep_loss_t = torch.tensor(0.0, device=device)
             steps = 0
-            opt.zero_grad(set_to_none=True)
-            accum = 0
-            for idx, seq_tensors in enumerate(cached_seqs):
-                g0 = seq_tensors[0][0]
-                prev_feat = torch.zeros(1, TEMPORAL_CHANNELS, g0.shape[2], g0.shape[3], device=device)
-                prev_pred_log: Optional[torch.Tensor] = None
-                seq_loss = torch.tensor(0.0, device=device)
-                ac_ctx = torch.amp.autocast("cuda", enabled=True) if amp_enabled else contextlib.nullcontext()
-                with ac_ctx:
-                    for g_t, r_t, t_t, tm, lm in seq_tensors:
-                        pred_hdr, next_feat, _ = model(
-                            g_t,
-                            r_t,
-                            prev_feat,
+            for start in range(0, len(seq_indices), eff_bs):
+                chunk_ids = seq_indices[start : start + eff_bs]
+                opt.zero_grad(set_to_none=True)
+                prepped = [_prep_seq_frames(cached_seqs[i], ep_rng) for i in chunk_ids]
+                can_stack = (
+                    len(prepped) > 1
+                    and len({(len(p[0]), p[1], p[2]) for p in prepped}) == 1
+                    and len(
+                        {
+                            tuple(
+                                (fr[3] is not None, fr[4] is not None, fr[5] is not None)
+                                for fr in p[0]
+                            )
+                            for p in prepped
+                        }
+                    )
+                    == 1
+                )
+                if can_stack:
+                    n_frames = len(prepped[0][0])
+                    batched = []
+                    for t_idx in range(n_frames):
+                        has_tm = prepped[0][0][t_idx][3] is not None
+                        has_lm = prepped[0][0][t_idx][4] is not None
+                        has_tf = prepped[0][0][t_idx][5] is not None
+                        g_b = torch.cat([p[0][t_idx][0] for p in prepped], dim=0)
+                        r_b = torch.cat([p[0][t_idx][1] for p in prepped], dim=0)
+                        t_b = torch.cat([p[0][t_idx][2] for p in prepped], dim=0)
+                        tm_b = torch.cat([p[0][t_idx][3] for p in prepped], dim=0) if has_tm else None
+                        lm_b = torch.cat([p[0][t_idx][4] for p in prepped], dim=0) if has_lm else None
+                        tf_b = torch.cat([p[0][t_idx][5] for p in prepped], dim=0) if has_tf else None
+                        batched.append((g_b, r_b, t_b, tm_b, lm_b, tf_b))
+                    with ac_ctx:
+                        batch_loss = _seq_batch_loss(batched)
+                    if amp_enabled and scaler is not None:
+                        scaler.scale(batch_loss).backward()
+                    else:
+                        batch_loss.backward()
+                    ep_loss_t = ep_loss_t + batch_loss.detach()
+                    steps += 1
+                else:
+                    n_chunk = max(1, len(prepped))
+                    for frames_i, _, _ in prepped:
+                        with ac_ctx:
+                            s_loss = _seq_batch_loss(frames_i)
+                        if amp_enabled and scaler is not None:
+                            scaler.scale(s_loss / n_chunk).backward()
+                        else:
+                            (s_loss / n_chunk).backward()
+                        ep_loss_t = ep_loss_t + s_loss.detach() / n_chunk
+                    steps += 1
+
+                if gray_anchor_weight > 0.0 and gray_g is not None and gray_r is not None and gray_tgt_log is not None:
+                    with ac_ctx:
+                        gp_prev = torch.zeros(
+                            (gray_g.shape[0], TEMPORAL_CHANNELS, gray_g.shape[2], gray_g.shape[3]),
+                            dtype=torch.float32,
+                            device=device,
+                        )
+                        gp0, gf0, _ = model(
+                            gray_g, gray_r, gp_prev, lam=1.0, apply_film_optics=(model.film_optics is not None)
+                        )
+                        gp1, _, _ = model(
+                            gray_g,
+                            gray_r,
+                            gf0 if bptt else gf0.detach(),
                             lam=1.0,
-                            text_mask=tm,
-                            landmark_mask=lm,
                             apply_film_optics=(model.film_optics is not None),
                         )
-                        pred_log = torch.log1p(pred_hdr.clamp(min=0.0))
-                        tgt_log = torch.log1p(t_t.clamp(min=0.0))
-                        l1_hdr = F.l1_loss(pred_log, tgt_log)
-                        l_ssim = ssim_loss_approx(pred_log, tgt_log)
-                        l_sobel = sobel_edge_lock_loss(pred_log, tgt_log)
-                        l_text = text_region_lock_loss(pred_hdr, r_t, tm)
-                        l_landmark = landmark_identity_lock_loss(pred_hdr, r_t, lm)
-                        l_sig = ep_sigreg_loss(next_feat)
-                        l_temp = (
-                            F.l1_loss(pred_log, prev_pred_log.detach())
-                            if prev_pred_log is not None
-                            else torch.tensor(0.0, device=device)
+                        gp0_log = torch.log1p(gp0.clamp(min=0.0))
+                        gp1_log = torch.log1p(gp1.clamp(min=0.0))
+                        l_gray = 0.5 * (
+                            F.mse_loss(gp0_log, gray_tgt_log)
+                            + 0.5 * F.l1_loss(gp0_log, gray_tgt_log)
+                            + F.mse_loss(gp1_log, gray_tgt_log)
+                            + 0.5 * F.l1_loss(gp1_log, gray_tgt_log)
                         )
-                        l_teach = torch.tensor(0.0, device=device)
-                        if teacher_frames:
-                            tf = teacher_frames[t_cursor % len(teacher_frames)].to(device)
-                            t_cursor += 1
-                            if tf.ndim == 3:
-                                tf = tf.permute(2, 0, 1).unsqueeze(0)
-                            if tf.shape[2:] == r_t.shape[2:]:
-                                target_delta = compute_edge_locked_teacher_residual_torch(
-                                    r_t, tf, text_mask=tm, landmark_mask=lm
-                                )
-                                pred_delta = linear_to_logc4_torch(pred_hdr) - linear_to_logc4_torch(r_t)
-                                l_teach = F.l1_loss(pred_delta, target_delta)
-                        seq_loss = seq_loss + (
-                            l1_hdr
-                            + 0.2 * l_ssim
-                            + 0.1 * l_sobel
-                            + 0.5 * l_text
-                            + 0.25 * l_landmark
-                            + 0.05 * l_sig
-                            + 0.1 * l_temp
-                            + teacher_weight * l_teach
-                        )
-                        prev_feat = next_feat.detach()
-                        prev_pred_log = pred_log
-                    seq_loss = seq_loss / max(1, len(seq_tensors))
-                if amp_enabled and scaler is not None:
-                    scaler.scale(seq_loss / eff_bs).backward()
-                else:
-                    (seq_loss / eff_bs).backward()
-                accum += 1
-                if accum >= eff_bs or idx == len(cached_seqs) - 1:
+                        l_gray_scaled = gray_anchor_weight * l_gray
                     if amp_enabled and scaler is not None:
-                        scaler.unscale_(opt)
-                        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                        scaler.step(opt)
-                        scaler.update()
+                        scaler.scale(l_gray_scaled).backward()
                     else:
-                        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                        opt.step()
-                    opt.zero_grad(set_to_none=True)
-                    accum = 0
-                ep_loss += float(seq_loss.detach().cpu())
-                steps += 1
+                        l_gray_scaled.backward()
+
+                if amp_enabled and scaler is not None:
+                    scaler.unscale_(opt)
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                    scaler.step(opt)
+                    scaler.update()
+                else:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                    opt.step()
             sched.step()
-            last_loss = ep_loss / max(1, steps)
-        return last_loss
+            last_loss_t = ep_loss_t / max(1, steps)
+        return float(last_loss_t.detach().cpu())
 
 
 # ---------------------------------------------------------------------------
@@ -3364,6 +3718,7 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
 
     fused_export_info: Optional[Dict[str, Any]] = None
     fused_parity_info: Optional[Dict[str, Any]] = None
+    neutral_gray_info: Optional[Dict[str, Any]] = None
 
     if use_torch and HAS_TORCH:
         mps_avail = bool(hasattr(torch.backends, "mps") and torch.backends.mps.is_available())
@@ -3387,21 +3742,29 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
             m_b2 = PixSomaTinyTorch(c_hid=c_hid_active, loop_k=3, shared_organ=True, enable_film_optics=True)
             m_unshared = PixSomaTinyTorch(c_hid=c_hid_active, loop_k=3, shared_organ=False, enable_film_optics=True)
 
-        train_torch_model(
-            m_b1, train_seqs_std, epochs=epochs, lr=args.lr, device=device, use_amp=args.amp,
-            batch_size=args.batch_size, teacher_frames=teacher_frames, teacher_weight=args.teacher_weight,
+        train_kwargs = dict(
+            epochs=epochs,
+            lr=args.lr,
+            device=device,
+            use_amp=args.amp,
+            batch_size=args.batch_size,
+            teacher_frames=teacher_frames,
+            teacher_weight=args.teacher_weight,
             arch=args.arch,
+            log_mse_weight=args.log_mse_weight,
+            l1_weight=args.l1_weight,
+            psnr_loss_weight=args.psnr_loss_weight,
+            gray_anchor_weight=args.gray_anchor_weight,
+            dynamic_noise_scale=args.dynamic_noise_scale,
+            crop_size=args.crop_size,
+            random_flip=args.random_flip,
+            bptt=args.bptt,
+            seed=args.seed,
         )
-        train_torch_model(
-            m_b2, train_seqs_rand, epochs=epochs, lr=args.lr, device=device, use_amp=args.amp,
-            batch_size=args.batch_size, teacher_frames=teacher_frames, teacher_weight=args.teacher_weight,
-            arch=args.arch,
-        )
-        train_torch_model(
-            m_unshared, train_seqs_std, epochs=epochs, lr=args.lr, device=device, use_amp=args.amp,
-            batch_size=args.batch_size, teacher_frames=teacher_frames, teacher_weight=args.teacher_weight,
-            arch=args.arch,
-        )
+        train_torch_model(m_b1, train_seqs_std, **train_kwargs)
+        train_torch_model(m_b2, train_seqs_rand, **train_kwargs)
+        train_torch_model(m_unshared, train_seqs_std, **train_kwargs)
+        neutral_gray_info = eval_neutral_gray_gain_torch(m_b1, device=device, arch=args.arch)
 
         def eval_torch(model: PixSomaTinyTorch, seqs: List[List[Dict[str, Any]]], eval_lam: float = 1.0) -> Dict[str, Any]:
             model.eval()
@@ -3648,6 +4011,7 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
             "seam_raw_bnd_vs_int_ratio": round(e_b1["seam_raw_bnd_vs_int_ratio"], 3),
         },
         "film_optics": film_optics_metrics,
+        "neutral_gray": neutral_gray_info,
         "b8_teacher_distill": b8_stats,
         "datasets": DATASET_CATALOG,
         "license_ledger": license_ledger_status,
@@ -3714,6 +4078,12 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         f"hdm_removed={license_ledger_status.get('hdm_hdr_2014_removed', False)} | "
         f"aces_flagged={license_ledger_status.get('aces_odt_flagged', False)}"
     )
+    if neutral_gray_info is not None:
+        print(
+            f"[NEUTRAL] gains={neutral_gray_info['per_level']} "
+            f"| range=[{neutral_gray_info['min_gain']:.5f}, {neutral_gray_info['max_gain']:.5f}] "
+            f"| in_[0.97,1.03]={neutral_gray_info['in_range_097_103']}"
+        )
     print(
         f"[EXPORT] {export_info['bin_path']} -> {export_info['fp16_bytes']:,} B ({export_info['fp16_kib']} KiB, "
         f"<=512 KiB: {export_info['under_512kib_limit']})"
@@ -3758,6 +4128,14 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--data-dir", type=str, default="", help="Optional dir of real reference_pt / CC0 .pt linear HDR pairs")
     p.add_argument("--teacher-dir", type=str, default="", help="Optional dir of offline heavy-teacher linear HDR .pt frames (B8)")
     p.add_argument("--teacher-weight", type=float, default=0.25, help="Loss weight for B8 edge-locked teacher residual")
+    p.add_argument("--log-mse-weight", type=float, default=0.5, help="Weight on log1p MSE loss aligning directly with B1 PSNR")
+    p.add_argument("--l1-weight", type=float, default=1.0, help="Weight on log1p L1 loss")
+    p.add_argument("--psnr-loss-weight", type=float, default=0.0, help="Optional weight on log(MSE(log1p) + 1e-6) PSNR-aligned loss")
+    p.add_argument("--gray-anchor-weight", type=float, default=0.25, help="Gentle neutral-gray exposure anchor loss weight (keeps gain in [0.97, 1.03])")
+    p.add_argument("--dynamic-noise-scale", type=float, default=0.0, help="If >0, apply on-the-fly zero-bias active-pixel-only heteroscedastic re-noising each epoch")
+    p.add_argument("--crop-size", type=int, default=0, help="If >0, random spatial crop size per sequence per epoch")
+    p.add_argument("--random-flip", action="store_true", help="Enable normal-preserving random H/V flips per sequence per epoch")
+    p.add_argument("--bptt", action="store_true", help="Backpropagate temporal state through sequence frames instead of detaching")
     p.add_argument("--export-dir", type=str, default="pixsoma_artifacts", help="Directory for .bin, .wgsl stub, and report JSON")
     return p.parse_args(argv)
 
