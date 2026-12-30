@@ -5882,7 +5882,10 @@ impl RelightableCausalSplatPipeline {
         let splat_staging = cache.splat_staging.as_ref().expect("splat_staging").buf.clone();
         let meta_staging = cache.meta_staging.as_ref().expect("meta_staging").buf.clone();
         let hdr_staging = cache.hdr_staging.as_ref().expect("hdr_staging").buf.clone();
-        drop(cache_guard);
+        // Hold `cache_guard` through submission, map_async, poll, decode, and unmap so
+        // concurrent `execute_frame` calls cannot overwrite uniforms, live/HDR targets, or
+        // still-mapped staging buffers. On early `?` returns, LIFO drop order unmaps all
+        // armed `MappedUnmapGuard`s before releasing `cache_guard`.
 
         encoder.copy_buffer_to_buffer(
             &frame.live_splats_buf,
@@ -5990,6 +5993,11 @@ impl RelightableCausalSplatPipeline {
             max_transmittance,
         } = decode_hdr_readback_bytes(&hdr_view[..hdr_staging_bytes], padded_row, width, height);
         drop(hdr_view);
+        // Explicitly unmap all three staging buffers before releasing `self.resident`.
+        drop(_unmap_h);
+        drop(_unmap_m);
+        drop(_unmap_s);
+        drop(cache_guard);
 
         Ok(RelightableSplatFrameOutput {
             advected_splats,
@@ -8762,6 +8770,215 @@ mod tests {
         assert!(
             err.is_none(),
             "unmap guard abort/disarm/retry must emit zero validation errors: {err:?}"
+        );
+    }
+
+    #[test]
+    fn execute_frame_concurrent_two_threads_serialized_cleanly() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            return;
+        };
+
+        let palette = foreplay_core::causal_field::ResponsePalette::curated_default();
+        let cards = palette.gpu_cards();
+        let deltas = vec![
+            ClusterProjectionDelta::identity(),
+            ClusterProjectionDelta {
+                thermo_wet_char_rut_fp16: [
+                    pack_f16x2(540.0, 0.55),
+                    pack_f16x2(0.12, -0.04),
+                ],
+                ..ClusterProjectionDelta::identity()
+            },
+        ];
+
+        let make_scene = |count: usize, width: u32, height: u32, rgb: [f32; 3], z_off: f32| {
+            let mut splats = Vec::with_capacity(count);
+            let mut bindings = Vec::with_capacity(count);
+            for i in 0..count {
+                let fx = (i % 16) as f32 / 15.0 - 0.5;
+                let fy = (i / 16) as f32 / (count.div_ceil(16).max(2) - 1) as f32 - 0.5;
+                let pos = Vec3::new(fx * 3.6, 1.0 + fy * 2.0, z_off - ((i % 5) as f32) * 0.2);
+                splats.push(RelightableCausalSplat48::new(
+                    pos,
+                    Quat::from_axis_angle(Vec3::Y, (i as f32) * 0.17),
+                    Vec3::new(0.18, 0.14, 0.16),
+                    0.88,
+                    rgb,
+                    Vec3::new(0.1, 0.9, 0.4).normalize(),
+                    0.35,
+                    0.05,
+                    0.08,
+                    0.04,
+                    i as u32,
+                    [0.01, 0.02, 0.0],
+                    0,
+                    0,
+                    CausalMaterialKind::Foliage,
+                ));
+                bindings.push(CausalClusterBinding16::new(
+                    (i % 2) as u32,
+                    0,
+                    0,
+                    1.0,
+                    1.0,
+                    Vec3::ZERO,
+                    0,
+                ));
+            }
+            let mut camera =
+                PerspectiveCamera3D::new(Vec3::new(0.0, 1.1, 1.2), 60.0, width as f32 / height as f32);
+            camera.look_at(Vec3::new(0.0, 1.0, z_off), Vec3::Y);
+            let relight_u = SplatRelightUniforms {
+                camera_pos_count: [
+                    camera.position.x,
+                    camera.position.y,
+                    camera.position.z,
+                    count as f32,
+                ],
+                ..Default::default()
+            };
+            (splats, bindings, camera, relight_u)
+        };
+
+        const W_A: u32 = 128;
+        const H_A: u32 = 96;
+        const W_B: u32 = 96;
+        const H_B: u32 = 64;
+        let (splats_a, bindings_a, cam_a, relight_a) =
+            make_scene(64, W_A, H_A, [0.9, 0.25, 0.15], -3.2);
+        let (splats_b, bindings_b, cam_b, relight_b) =
+            make_scene(48, W_B, H_B, [0.15, 0.35, 0.92], -3.8);
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let pipeline = RelightableCausalSplatPipeline::new(device);
+
+        // Sequential reference outputs for both distinct workloads.
+        let ref_a = pipeline
+            .execute_frame(
+                device,
+                queue,
+                &splats_a,
+                &bindings_a,
+                &deltas,
+                &cards,
+                &relight_a,
+                &cam_a,
+                W_A,
+                H_A,
+                None,
+            )
+            .expect("reference frame A");
+        let ref_b = pipeline
+            .execute_frame(
+                device,
+                queue,
+                &splats_b,
+                &bindings_b,
+                &deltas,
+                &cards,
+                &relight_b,
+                &cam_b,
+                W_B,
+                H_B,
+                None,
+            )
+            .expect("reference frame B");
+
+        let assert_exact_finite = |label: &str, out: &RelightableSplatFrameOutput, expected: &RelightableSplatFrameOutput| {
+            assert_eq!(out.width, expected.width, "{label} width");
+            assert_eq!(out.height, expected.height, "{label} height");
+            assert_eq!(out.visible_splats, expected.visible_splats, "{label} visible_splats");
+            assert_eq!(out.total_tile_pairs, expected.total_tile_pairs, "{label} total_tile_pairs");
+            assert_eq!(out.hdr_rgba.len(), expected.hdr_rgba.len(), "{label} hdr len");
+            assert!(out.total_hdr_energy.is_finite(), "{label} total_hdr_energy finite");
+            assert!(out.min_transmittance.is_finite(), "{label} min_transmittance finite");
+            assert!(out.max_transmittance.is_finite(), "{label} max_transmittance finite");
+            for (i, (px, ref_px)) in out.hdr_rgba.iter().zip(expected.hdr_rgba.iter()).enumerate() {
+                for c in 0..4 {
+                    assert!(px[c].is_finite(), "{label} hdr[{i}][{c}] not finite: {}", px[c]);
+                    assert_eq!(
+                        px[c].to_bits(),
+                        ref_px[c].to_bits(),
+                        "{label} hdr[{i}][{c}] mismatch: got {}, expected {}",
+                        px[c],
+                        ref_px[c]
+                    );
+                }
+            }
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&out.advected_splats),
+                bytemuck::cast_slice::<_, u8>(&expected.advected_splats),
+                "{label} advected_splats bytes must match reference exactly"
+            );
+        };
+
+        assert_exact_finite("ref_a_sanity", &ref_a, &ref_a);
+        assert_exact_finite("ref_b_sanity", &ref_b, &ref_b);
+
+        const ITERS: usize = 8;
+        let barrier = std::sync::Barrier::new(2);
+        let (outs_a, outs_b) = std::thread::scope(|s| {
+            let ta = s.spawn(|| {
+                let mut outs = Vec::with_capacity(ITERS);
+                for _ in 0..ITERS {
+                    barrier.wait();
+                    outs.push(pipeline.execute_frame(
+                        device,
+                        queue,
+                        &splats_a,
+                        &bindings_a,
+                        &deltas,
+                        &cards,
+                        &relight_a,
+                        &cam_a,
+                        W_A,
+                        H_A,
+                        None,
+                    ));
+                }
+                outs
+            });
+            let tb = s.spawn(|| {
+                let mut outs = Vec::with_capacity(ITERS);
+                for _ in 0..ITERS {
+                    barrier.wait();
+                    outs.push(pipeline.execute_frame(
+                        device,
+                        queue,
+                        &splats_b,
+                        &bindings_b,
+                        &deltas,
+                        &cards,
+                        &relight_b,
+                        &cam_b,
+                        W_B,
+                        H_B,
+                        None,
+                    ));
+                }
+                outs
+            });
+            (
+                ta.join().expect("thread A panicked"),
+                tb.join().expect("thread B panicked"),
+            )
+        });
+
+        for (iter, res) in outs_a.into_iter().enumerate() {
+            let out = res.unwrap_or_else(|e| panic!("thread A iter {iter} failed: {e}"));
+            assert_exact_finite(&format!("thread_a_iter_{iter}"), &out, &ref_a);
+        }
+        for (iter, res) in outs_b.into_iter().enumerate() {
+            let out = res.unwrap_or_else(|e| panic!("thread B iter {iter} failed: {e}"));
+            assert_exact_finite(&format!("thread_b_iter_{iter}"), &out, &ref_b);
+        }
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "concurrent execute_frame calls must emit zero validation errors: {err:?}"
         );
     }
 }
