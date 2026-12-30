@@ -21,7 +21,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bevy_math::{EulerRot, Quat, Vec3};
+use foreplay_motion::crowd_instinct::{CrowdAgentSnapshot, VitalStepSummary};
 use foreplay_motion::instinct::{IN as INSTINCT_IN_DIM, Instinct, ask as encode_biped_instinct_input};
+use foreplay_motion::openxr_face::{Fpxr68Clip, OpenXr68};
 use foreplay_motion::{
     CrowdInstinctBank, CrowdLod, CrowdStepStats, CrowdVitalsSoA, FaceContext, FaceInstinct,
     FaceMuscleState, InstinctBus, InstinctPack, PackMetadata, RigChannel, RigClass, RigError,
@@ -540,12 +542,38 @@ impl LivingPlayerActor {
 }
 
 #[derive(Clone, Debug)]
-struct PendingCrowdAgent {
-    species_id: usize,
-    rig_class: RigClass,
-    lod: CrowdLod,
-    input: Vec<f32>,
-    seed: u64,
+enum BipedFaceSource {
+    Clip {
+        clip: Fpxr68Clip,
+        time_s: f32,
+        looping: bool,
+    },
+    Override(OpenXr68),
+}
+
+#[derive(Clone, Debug)]
+struct BipedFacePlayback {
+    agent_idx: usize,
+    weight: f32,
+    source: BipedFaceSource,
+    blended_state: FaceMuscleState,
+}
+
+fn advance_clip_time(time_s: f32, dt_s: f32, duration_s: f32, looping: bool) -> f32 {
+    if !duration_s.is_finite() || duration_s <= 0.0 {
+        return 0.0;
+    }
+    let cur = if time_s.is_finite() && time_s > 0.0 {
+        time_s
+    } else {
+        0.0
+    };
+    let next = cur + clean_dt(dt_s);
+    if looping {
+        next.rem_euclid(duration_s)
+    } else {
+        next.min(duration_s)
+    }
 }
 
 fn build_crowd_species_rigs() -> [RigInstinct; 4] {
@@ -596,35 +624,28 @@ fn build_crowd_species_rigs() -> [RigInstinct; 4] {
 /// `u64` schema-hash and [`RigError::ClassMismatch`] protection.
 ///
 /// When [`Self::poll_starter`] hot-swaps the background-trained [`FaceInstinct`],
-/// all writable bank state (`vitals`, live [`FaceContext`], live [`CrowdLod`],
-/// `input`, and `seed`) is restored onto the replacement bank while read-only
-/// bank state (`agent_body_output`, `agent_face_state`, `agent_gait_drive`) is
-/// snapshotted into `PlayerLivingRuntime`'s retained bridge buffers so callers
-/// never observe silently zeroed state on the swap tick or subsequent staggered
-/// LOD ticks. Note: `CrowdInstinctBank` exposes no public getter/setter for
-/// `agent_micro_life` internals, so only `seed` and elapsed time
-/// ([`Self::retained_micro_life_elapsed_s`]) are preserved without modifying
-/// `foreplay-motion`.
+/// every agent is snapshotted via [`CrowdInstinctBank::snapshot_agent`] and
+/// atomically restored via [`CrowdInstinctBank::restore_agent`] alongside the
+/// cloned [`CrowdVitalsSoA`], preserving bit-exact `FaceMicroLife`, `body_out`,
+/// `face_state`, `face_context`, `gait_drive`, `lod`, `seed`, and `input`.
+///
+/// Opt-in human `BipedCore`/`BipedFace` playback of [`Fpxr68Clip`] / [`OpenXr68`]
+/// frames is default-off (`Vec::new()`, zero steady-state overhead and zero
+/// animal-face touches).
 #[derive(Clone, Debug)]
 pub struct PlayerLivingRuntime {
     crowd: CrowdInstinctBank,
     species_ids: [usize; 4],
     species_hashes: [u64; 4],
     awaiting_starter: bool,
-    pending_agents: Vec<PendingCrowdAgent>,
     retained_body_outputs: Vec<f32>,
     retained_body_ranges: Vec<(usize, usize)>,
-    retained_body_stale: Vec<bool>,
-    retained_face_states: Vec<FaceMuscleState>,
-    retained_face_stale: Vec<bool>,
-    retained_gait_drives: Vec<f32>,
-    retained_gait_stale: bool,
-    retained_stale_count: usize,
     retained_gait_phases: Vec<f32>,
     retained_micro_life_elapsed_s: f32,
     gpu_pose_bridge_enabled: bool,
     crowd_gpu_biped_indices: Vec<usize>,
     crowd_gpu_inputs: Vec<[f32; INSTINCT_IN_DIM]>,
+    biped_face_playbacks: Vec<BipedFacePlayback>,
 }
 
 impl PlayerLivingRuntime {
@@ -670,11 +691,6 @@ impl PlayerLivingRuntime {
         ];
 
         crowd.reserve_agents(agent_count);
-        let mut pending_agents = if awaiting_starter {
-            Vec::with_capacity(agent_count)
-        } else {
-            Vec::new()
-        };
         for i in 0..agent_count {
             let slot = i % CROWD_SPECIES_CLASSES.len();
             let sp_id = species_ids[slot];
@@ -694,15 +710,6 @@ impl PlayerLivingRuntime {
             };
             let seed = 0xA11CE_u64 + i as u64;
             let _ = crowd.add_agent_checked(sp_id, cls, lod, &input, ctx, seed);
-            if awaiting_starter {
-                pending_agents.push(PendingCrowdAgent {
-                    species_id: sp_id,
-                    rig_class: cls.clone(),
-                    lod,
-                    input: input.to_vec(),
-                    seed,
-                });
-            }
         }
 
         Self {
@@ -710,20 +717,14 @@ impl PlayerLivingRuntime {
             species_ids,
             species_hashes,
             awaiting_starter,
-            pending_agents,
             retained_body_outputs: Vec::new(),
             retained_body_ranges: Vec::new(),
-            retained_body_stale: Vec::new(),
-            retained_face_states: Vec::new(),
-            retained_face_stale: Vec::new(),
-            retained_gait_drives: Vec::new(),
-            retained_gait_stale: false,
-            retained_stale_count: 0,
             retained_gait_phases: Vec::new(),
             retained_micro_life_elapsed_s: 0.0,
             gpu_pose_bridge_enabled: false,
             crowd_gpu_biped_indices: Vec::new(),
             crowd_gpu_inputs: Vec::new(),
+            biped_face_playbacks: Vec::new(),
         }
     }
 
@@ -745,7 +746,7 @@ impl PlayerLivingRuntime {
         }
         self.gpu_pose_bridge_enabled = true;
         let count = self.crowd.agent_count();
-        self.ensure_retained_buffers(count, false);
+        self.sync_retained_body_outputs();
 
         self.crowd_gpu_biped_indices.clear();
         for idx in 0..count {
@@ -781,59 +782,237 @@ impl PlayerLivingRuntime {
         &self.retained_body_outputs
     }
 
-    /// Returns an agent's body output slice, preferring the pre-swap retained
-    /// snapshot while that agent has not yet been re-evaluated after a
-    /// [`Self::poll_starter`] hot-swap.
+    /// Returns an agent's body output slice directly from the underlying
+    /// [`CrowdInstinctBank`] (preserved verbatim across [`Self::poll_starter`]
+    /// hot-swaps via [`CrowdInstinctBank::snapshot_agent`] / `restore_agent`).
     #[must_use]
     pub fn retained_agent_body_output(&self, agent_idx: usize) -> Option<&[f32]> {
-        if self.retained_body_stale.get(agent_idx).copied().unwrap_or(false)
-            && let Some(&(start, len)) = self.retained_body_ranges.get(agent_idx)
-            && let Some(slice) = self.retained_body_outputs.get(start..start + len)
-        {
-            return Some(slice);
-        }
         self.crowd.agent_body_output(agent_idx)
     }
 
-    /// Returns an agent's 65-channel facial muscle state, preferring the
-    /// pre-swap retained snapshot while that agent has not yet been re-evaluated
-    /// after a [`Self::poll_starter`] hot-swap.
+    /// Returns an agent's 65-channel facial muscle state, applying any active
+    /// opt-in human [`Fpxr68Clip`] / [`OpenXr68`] override when `weight > 0.0`.
     #[must_use]
     pub fn retained_agent_face_state(&self, agent_idx: usize) -> Option<&FaceMuscleState> {
-        if self.retained_face_stale.get(agent_idx).copied().unwrap_or(false)
-            && let Some(state) = self.retained_face_states.get(agent_idx)
+        if !self.biped_face_playbacks.is_empty()
+            && let Some(pos) = self.find_biped_face_playback(agent_idx)
+            && self.biped_face_playbacks[pos].weight > 0.0
         {
-            return Some(state);
+            return Some(&self.biped_face_playbacks[pos].blended_state);
         }
         self.crowd.agent_face_state(agent_idx)
     }
 
-    /// Returns an agent's vitals-modulated gait drive, preferring the pre-swap
-    /// retained snapshot until the first post-swap `step()` refreshes it.
+    /// Returns an agent's vitals-modulated gait drive directly from the
+    /// underlying [`CrowdInstinctBank`] (preserved verbatim across hot-swaps).
     #[must_use]
     pub fn retained_agent_gait_drive(&self, agent_idx: usize) -> Option<f32> {
-        if self.retained_gait_stale
-            && let Some(&drive) = self.retained_gait_drives.get(agent_idx)
-        {
-            return Some(drive);
-        }
         self.crowd.agent_gait_drive(agent_idx)
     }
 
-    /// Elapsed simulation time accumulated by this crowd runtime (used to track
-    /// micro-life phase age across [`Self::poll_starter`] hot-swaps because
-    /// `CrowdInstinctBank` exposes no public getter/setter for `FaceMicroLife`).
+    /// Returns the [`VitalStepSummary`] recorded by the most recent vital step.
+    #[must_use]
+    pub fn last_vital_summary(&self) -> VitalStepSummary {
+        self.crowd.last_vital_summary()
+    }
+
+    /// Elapsed simulation time accumulated by this crowd runtime.
     #[must_use]
     pub const fn retained_micro_life_elapsed_s(&self) -> f32 {
         self.retained_micro_life_elapsed_s
     }
 
+    /// Attaches an opt-in human [`Fpxr68Clip`] playback to a `BipedCore` /
+    /// `BipedFace` agent with `blend_weight` clamped to `[0.0, 1.0]`
+    /// (non-finite/negative maps to `0.0`, preserving live neural state).
+    ///
+    /// Rejects empty clips, out-of-bounds indices, and non-`BipedCore`/`BipedFace`
+    /// rigs with zero mutation.
+    pub fn set_biped_face_clip(
+        &mut self,
+        agent_idx: usize,
+        clip: Fpxr68Clip,
+        blend_weight: f32,
+        looping: bool,
+    ) -> Result<(), RigError> {
+        self.validate_biped_face_agent(agent_idx)?;
+        if clip.is_empty() {
+            return Err(RigError::InvalidNetwork);
+        }
+        self.upsert_biped_face_playback(
+            agent_idx,
+            clean_unit(blend_weight),
+            BipedFaceSource::Clip {
+                clip,
+                time_s: 0.0,
+                looping,
+            },
+        );
+        Ok(())
+    }
+
+    /// Attaches an opt-in single-frame human [`OpenXr68`] override to a
+    /// `BipedCore` / `BipedFace` agent with `blend_weight` clamped to
+    /// `[0.0, 1.0]` (non-finite/negative maps to `0.0`, preserving live state).
+    ///
+    /// Rejects out-of-bounds indices and non-`BipedCore`/`BipedFace` rigs with
+    /// zero mutation.
+    pub fn set_biped_face_override(
+        &mut self,
+        agent_idx: usize,
+        frame: OpenXr68,
+        blend_weight: f32,
+    ) -> Result<(), RigError> {
+        self.validate_biped_face_agent(agent_idx)?;
+        self.upsert_biped_face_playback(
+            agent_idx,
+            clean_unit(blend_weight),
+            BipedFaceSource::Override(frame.clamped()),
+        );
+        Ok(())
+    }
+
+    /// Clears any active [`Fpxr68Clip`] or [`OpenXr68`] override on `agent_idx`.
+    pub fn clear_biped_face_clip(&mut self, agent_idx: usize) {
+        if let Some(pos) = self.find_biped_face_playback(agent_idx) {
+            self.biped_face_playbacks.swap_remove(pos);
+        }
+    }
+
+    /// Clears all active opt-in human [`Fpxr68Clip`] / [`OpenXr68`] overrides.
+    pub fn clear_all_biped_face_overrides(&mut self) {
+        self.biped_face_playbacks.clear();
+    }
+
+    /// Returns the number of active opt-in human face clip/override bindings
+    /// (`0` when default-off).
+    #[must_use]
+    pub fn biped_face_override_count(&self) -> usize {
+        self.biped_face_playbacks.len()
+    }
+
+    /// Returns the current clip playback timestamp in seconds for `agent_idx`,
+    /// if a [`Fpxr68Clip`] is currently attached.
+    #[must_use]
+    pub fn biped_face_playback_time_s(&self, agent_idx: usize) -> Option<f32> {
+        let pos = self.find_biped_face_playback(agent_idx)?;
+        match self.biped_face_playbacks[pos].source {
+            BipedFaceSource::Clip { time_s, .. } => Some(time_s),
+            BipedFaceSource::Override(_) => None,
+        }
+    }
+
+    /// Class-checked step helper delegating to [`OpenXr68::step_face_instinct_checked`].
+    ///
+    /// Strictly accepts only [`RigClass::BipedFace`]; rejects all other rig
+    /// classes with [`RigError::ClassMismatch`] and zero mutation to `state`.
+    pub fn step_biped_face_openxr_checked(
+        instinct: &FaceInstinct,
+        target_class: &RigClass,
+        ctx: &FaceContext,
+        sample: &OpenXr68,
+        blend_weight: f32,
+        state: &mut FaceMuscleState,
+        dt_s: f32,
+    ) -> Result<(), RigError> {
+        sample.step_face_instinct_checked(instinct, target_class, ctx, blend_weight, state, dt_s)
+    }
+
+    fn validate_biped_face_agent(&self, agent_idx: usize) -> Result<(), RigError> {
+        let Some(cls) = self.crowd.agent_rig_class(agent_idx) else {
+            return Err(RigError::InvalidNetwork);
+        };
+        if matches!(cls, RigClass::BipedCore | RigClass::BipedFace) {
+            Ok(())
+        } else {
+            Err(RigError::ClassMismatch {
+                expected: RigClass::BipedFace,
+                got: cls.clone(),
+            })
+        }
+    }
+
+    #[inline]
+    fn find_biped_face_playback(&self, agent_idx: usize) -> Option<usize> {
+        self.biped_face_playbacks
+            .iter()
+            .position(|entry| entry.agent_idx == agent_idx)
+    }
+
+    fn upsert_biped_face_playback(
+        &mut self,
+        agent_idx: usize,
+        weight: f32,
+        source: BipedFaceSource,
+    ) {
+        let mut blended_state = self
+            .crowd
+            .agent_face_state(agent_idx)
+            .copied()
+            .unwrap_or_else(FaceMuscleState::neutral);
+        if weight > 0.0 {
+            let sample = match &source {
+                BipedFaceSource::Clip { clip, time_s, .. } => clip.sample_at_time(*time_s),
+                BipedFaceSource::Override(frame) => Some(*frame),
+            };
+            if let Some(frame) = sample {
+                frame.blend_into_face_muscle_state(&mut blended_state, weight);
+            }
+        }
+        let entry = BipedFacePlayback {
+            agent_idx,
+            weight,
+            source,
+            blended_state,
+        };
+        if let Some(pos) = self.find_biped_face_playback(agent_idx) {
+            self.biped_face_playbacks[pos] = entry;
+        } else {
+            self.biped_face_playbacks.push(entry);
+        }
+    }
+
+    fn update_biped_face_playbacks(&mut self, dt_s: f32) {
+        for entry in &mut self.biped_face_playbacks {
+            let is_biped = matches!(
+                self.crowd.agent_rig_class(entry.agent_idx),
+                Some(RigClass::BipedCore | RigClass::BipedFace)
+            );
+            if !is_biped {
+                continue;
+            }
+            let base = self
+                .crowd
+                .agent_face_state(entry.agent_idx)
+                .copied()
+                .unwrap_or_else(FaceMuscleState::neutral);
+            let sample = match &mut entry.source {
+                BipedFaceSource::Clip {
+                    clip,
+                    time_s,
+                    looping,
+                } => {
+                    let sampled = clip.sample_at_time(*time_s);
+                    *time_s = advance_clip_time(*time_s, dt_s, clip.duration_sec(), *looping);
+                    sampled
+                }
+                BipedFaceSource::Override(frame) => Some(*frame),
+            };
+            let mut out = base;
+            if entry.weight > 0.0
+                && let Some(frame) = sample
+            {
+                frame.blend_into_face_muscle_state(&mut out, entry.weight);
+            }
+            entry.blended_state = out;
+        }
+    }
+
     /// Polls the process-wide background starter [`FaceInstinct`] and performs a
-    /// one-time hot-swap into the crowd bank while preserving all writable agent
-    /// state (`vitals`, live [`FaceContext`], live [`CrowdLod`], `input`, and
-    /// `seed`) and snapshotting read-only `CrowdInstinctBank` state
-    /// (`agent_body_output`, `agent_face_state`, `agent_gait_drive`) into this
-    /// runtime's retained bridge buffers so nothing is silently zeroed on swap.
+    /// one-time hot-swap into the crowd bank via
+    /// [`CrowdInstinctBank::snapshot_agent`] / `restore_agent`, preserving
+    /// bit-exact `FaceMicroLife`, `body_out`, `face_state`, `face_context`,
+    /// `gait_drive`, `lod`, `seed`, `input`, and `vitals`.
     ///
     /// Returns `true` on the single call that mounts the trained starter.
     pub fn poll_starter(&mut self) -> bool {
@@ -851,23 +1030,28 @@ impl PlayerLivingRuntime {
             return false;
         }
 
-        // 1. Snapshot all pre-swap agent state before replacing `self.crowd`.
-        //    `CrowdInstinctBank` has no public setters for `agent_body_out`,
-        //    `agent_face_state`, `agent_gait_drive`, or `agent_micro_life`, so
-        //    we retain body/face/gait snapshots here and restore every writable
-        //    field (`vitals`, live `FaceContext`, live `CrowdLod`, `input`, `seed`).
-        let count = self.pending_agents.len();
-        self.ensure_retained_buffers(count, true);
+        let count = self.crowd.agent_count();
+        let mut snapshots: Vec<(usize, CrowdAgentSnapshot)> = Vec::with_capacity(count);
+        for idx in 0..count {
+            let Some(snap) = self.crowd.snapshot_agent(idx) else {
+                return false;
+            };
+            let Some(slot) = CROWD_SPECIES_CLASSES.iter().position(|c| c == &snap.rig_class)
+            else {
+                return false;
+            };
+            snapshots.push((slot, snap));
+        }
 
         let mut next = CrowdInstinctBank::new(trained);
         let [biped_rig, quad_rig, avian_rig, arach_rig] = build_crowd_species_rigs();
-        self.species_ids = [
+        let next_species_ids = [
             next.register_rig_species(&biped_rig),
             next.register_rig_species(&quad_rig),
             next.register_rig_species(&avian_rig),
             next.register_rig_species(&arach_rig),
         ];
-        self.species_hashes = [
+        let next_species_hashes = [
             biped_rig.schema_hash(),
             quad_rig.schema_hash(),
             avian_rig.schema_hash(),
@@ -875,50 +1059,41 @@ impl PlayerLivingRuntime {
         ];
 
         next.reserve_agents(count);
-        for (idx, rec) in self.pending_agents.iter().enumerate() {
-            let live_lod = self.crowd.agent_lod(idx).unwrap_or(rec.lod);
-            let ctx = self
-                .crowd
-                .agent_face_context(idx)
-                .copied()
-                .unwrap_or_default();
-            let _ = next.add_agent_checked(
-                rec.species_id,
-                &rec.rig_class,
-                live_lod,
-                &rec.input,
-                ctx,
-                rec.seed,
+        for (idx, (slot, snap)) in snapshots.iter().enumerate() {
+            let added = next.add_agent_checked(
+                next_species_ids[*slot],
+                &snap.rig_class,
+                snap.lod,
+                &snap.input,
+                snap.face_context,
+                snap.seed,
             );
+            if added.is_err() || !next.restore_agent(idx, snap) {
+                return false;
+            }
         }
         *next.vitals_mut() = self.crowd.vitals().clone();
 
         self.crowd = next;
-        self.pending_agents.clear();
-        self.pending_agents.shrink_to_fit();
+        self.species_ids = next_species_ids;
+        self.species_hashes = next_species_hashes;
         self.awaiting_starter = false;
+        self.sync_retained_body_outputs();
         true
     }
 
-    fn ensure_retained_buffers(&mut self, count: usize, mark_stale: bool) {
-        let needs_layout = self.retained_body_ranges.len() != count;
-        if needs_layout {
-            self.retained_body_ranges.clear();
-            self.retained_body_outputs.clear();
-            self.retained_body_ranges.reserve(count);
-            let mut offset = 0usize;
-            for idx in 0..count {
-                let slice = self.crowd.agent_body_output(idx).unwrap_or(&[]);
-                let len = slice.len();
-                self.retained_body_ranges.push((offset, len));
-                self.retained_body_outputs.extend_from_slice(slice);
-                offset = offset.saturating_add(len);
-            }
-            self.retained_body_stale.resize(count, false);
-            self.retained_face_states
-                .resize(count, FaceMuscleState::neutral());
-            self.retained_face_stale.resize(count, false);
-            self.retained_gait_drives.resize(count, 0.0);
+    fn sync_retained_body_outputs(&mut self) {
+        let count = self.crowd.agent_count();
+        self.retained_body_ranges.clear();
+        self.retained_body_outputs.clear();
+        self.retained_body_ranges.reserve(count);
+        let mut offset = 0usize;
+        for idx in 0..count {
+            let slice = self.crowd.agent_body_output(idx).unwrap_or(&[]);
+            let len = slice.len();
+            self.retained_body_ranges.push((offset, len));
+            self.retained_body_outputs.extend_from_slice(slice);
+            offset = offset.saturating_add(len);
         }
         if self.retained_gait_phases.len() != count {
             self.retained_gait_phases.resize(count, 0.0);
@@ -928,76 +1103,21 @@ impl PlayerLivingRuntime {
                 }
             }
         }
-
-        let mut stale_count = 0usize;
-        for idx in 0..count {
-            if mark_stale || !self.retained_body_stale[idx] {
-                if let Some(src) = self.crowd.agent_body_output(idx)
-                    && let Some(&(start, len)) = self.retained_body_ranges.get(idx)
-                    && src.len() == len
-                {
-                    self.retained_body_outputs[start..start + len].copy_from_slice(src);
-                }
-                if mark_stale {
-                    self.retained_body_stale[idx] = true;
-                }
-            }
-            if mark_stale || !self.retained_face_stale[idx] {
-                if let Some(face) = self.crowd.agent_face_state(idx) {
-                    self.retained_face_states[idx] = *face;
-                }
-                if mark_stale {
-                    self.retained_face_stale[idx] = true;
-                }
-            }
-            if (mark_stale || !self.retained_gait_stale)
-                && let Some(drive) = self.crowd.agent_gait_drive(idx)
-            {
-                self.retained_gait_drives[idx] = drive;
-            }
-            if self.retained_body_stale[idx] || self.retained_face_stale[idx] {
-                stale_count += 1;
-            }
-        }
-        if mark_stale {
-            self.retained_gait_stale = count > 0;
-        }
-        self.retained_stale_count = stale_count;
     }
 
-    fn refresh_retained_after_step(&mut self, eval_frame: u64) {
+    fn refresh_retained_body_outputs(&mut self, eval_frame: u64) {
         let count = self.retained_body_ranges.len().min(self.crowd.agent_count());
-        let mut stale_count = 0usize;
         for idx in 0..count {
             let lod = self.crowd.agent_lod(idx).unwrap_or(CrowdLod::CrowdLod2);
-            let is_due = lod.is_due(idx, eval_frame);
-            if is_due {
-                if let Some(src) = self.crowd.agent_body_output(idx) {
-                    let (start, len) = self.retained_body_ranges[idx];
-                    if src.len() == len {
-                        self.retained_body_outputs[start..start + len].copy_from_slice(src);
-                    }
+            if lod.is_due(idx, eval_frame)
+                && let Some(src) = self.crowd.agent_body_output(idx)
+            {
+                let (start, len) = self.retained_body_ranges[idx];
+                if src.len() == len {
+                    self.retained_body_outputs[start..start + len].copy_from_slice(src);
                 }
-                self.retained_body_stale[idx] = false;
-
-                let evaluates_face = self.crowd.agent_rig_class(idx) == Some(&RigClass::BipedCore)
-                    && lod.evaluates_face();
-                if evaluates_face {
-                    if let Some(face) = self.crowd.agent_face_state(idx) {
-                        self.retained_face_states[idx] = *face;
-                    }
-                    self.retained_face_stale[idx] = false;
-                }
-            }
-            if let Some(drive) = self.crowd.agent_gait_drive(idx) {
-                self.retained_gait_drives[idx] = drive;
-            }
-            if self.retained_body_stale[idx] || self.retained_face_stale[idx] {
-                stale_count += 1;
             }
         }
-        self.retained_gait_stale = false;
-        self.retained_stale_count = stale_count;
     }
 
     fn encode_gpu_crowd_inputs(&mut self, dt_s: f32) {
@@ -1105,13 +1225,7 @@ impl PlayerLivingRuntime {
 
     #[inline]
     fn retained_agent_gait_drive_raw(&self, agent_idx: usize) -> f32 {
-        let raw = if self.retained_gait_stale
-            && let Some(&d) = self.retained_gait_drives.get(agent_idx)
-        {
-            d
-        } else {
-            self.crowd.agent_gait_drive(agent_idx).unwrap_or(0.0)
-        };
+        let raw = self.crowd.agent_gait_drive(agent_idx).unwrap_or(0.0);
         if raw.is_finite() { raw } else { 0.0 }
     }
 
@@ -1185,12 +1299,6 @@ impl PlayerLivingRuntime {
     ) -> Result<(), RigError> {
         self.crowd
             .set_agent_input_checked(agent_idx, target_class, input)?;
-        if self.awaiting_starter
-            && let Some(rec) = self.pending_agents.get_mut(agent_idx)
-        {
-            rec.input.clear();
-            rec.input.extend_from_slice(input);
-        }
         Ok(())
     }
 
@@ -1212,26 +1320,11 @@ impl PlayerLivingRuntime {
             face_ctx,
             seed,
         )?;
-        if self.awaiting_starter {
-            self.pending_agents.push(PendingCrowdAgent {
-                species_id,
-                rig_class: target_class.clone(),
-                lod,
-                input: initial_input.to_vec(),
-                seed,
-            });
-        }
         if self.gpu_pose_bridge_enabled || !self.retained_body_ranges.is_empty() {
             let slice = self.crowd.agent_body_output(idx).unwrap_or(&[]);
             let start = self.retained_body_outputs.len();
             self.retained_body_ranges.push((start, slice.len()));
             self.retained_body_outputs.extend_from_slice(slice);
-            self.retained_body_stale.push(false);
-            self.retained_face_states
-                .push(self.crowd.agent_face_state(idx).copied().unwrap_or_default());
-            self.retained_face_stale.push(false);
-            self.retained_gait_drives
-                .push(self.crowd.agent_gait_drive(idx).unwrap_or(0.0));
             self.retained_gait_phases.push((idx as f32) * 0.37);
         }
         if self.gpu_pose_bridge_enabled && target_class == &RigClass::BipedCore {
@@ -1287,11 +1380,11 @@ impl PlayerLivingRuntime {
         let dt_safe = clean_dt(dt_s);
         let stats = self.crowd.step_multi_species_checked(dt_safe, &routes)?;
         self.retained_micro_life_elapsed_s += dt_safe;
-        if self.gpu_pose_bridge_enabled || self.retained_stale_count > 0 || self.retained_gait_stale
-        {
-            self.refresh_retained_after_step(stats.frame);
+        if !self.biped_face_playbacks.is_empty() {
+            self.update_biped_face_playbacks(dt_safe);
         }
         if self.gpu_pose_bridge_enabled {
+            self.refresh_retained_body_outputs(stats.frame);
             self.encode_gpu_crowd_inputs(dt_safe);
         }
         Ok(stats)
@@ -1971,5 +2064,318 @@ mod tests {
         assert_ne!(inputs[0], first_frame_vec0, "gait inputs must evolve across steps");
         assert!(runtime.latest_crowd_body_outputs().iter().all(|v| v.is_finite()));
         assert!(runtime.latest_crowd_body_outputs().iter().any(|&v| v != 0.0));
+    }
+
+    fn build_test_fpxr68_bytes(frames: &[[f32; 68]], fps: f32) -> Vec<u8> {
+        let mut out = Vec::with_capacity(24 + frames.len() * 68 * 4);
+        out.extend_from_slice(b"FPXR6801");
+        out.extend_from_slice(&(frames.len() as u32).to_le_bytes());
+        out.extend_from_slice(&68u32.to_le_bytes());
+        out.extend_from_slice(&fps.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes()); // FPXR6801_FLAG_EYE_GAZE_POPULATED
+        for frame in frames {
+            for &v in frame {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn swap_starter_bank_preserves_bit_exact_micro_life_and_full_snapshot_vs_reference() {
+        let placeholder = FaceInstinct::neutral(CROWD_PENDING_STARTER_SOURCE);
+        let mut swapped = PlayerLivingRuntime::build_crowd(16, &placeholder, true);
+        let mut reference = PlayerLivingRuntime::build_crowd(16, &placeholder, false);
+
+        for i in 0..16 {
+            assert!(swapped.set_agent_drive(i, 0.8, 0.3, 0.55));
+            assert!(reference.set_agent_drive(i, 0.8, 0.3, 0.55));
+        }
+
+        // Advance both deterministically for 6 seconds (> BLINK_INTERVAL_MAX_S = 5.5s)
+        // so blink/saccade/micro-life RNG diverges from seed and completes a blink.
+        let mut saw_blink_before = false;
+        for _ in 0..360 {
+            let _ = swapped.crowd_mut().step_living_crowd(1.0 / 60.0);
+            swapped.retained_micro_life_elapsed_s += 1.0 / 60.0;
+            let _ = reference.crowd_mut().step_living_crowd(1.0 / 60.0);
+            reference.retained_micro_life_elapsed_s += 1.0 / 60.0;
+            saw_blink_before |= reference
+                .crowd()
+                .agent_micro_life(0)
+                .unwrap()
+                .is_blinking();
+        }
+        assert!(saw_blink_before, "expected at least one blink before swap");
+
+        // Mutate live LOD and input on both identically before swapping.
+        swapped.crowd_mut().set_agent_lod(4, CrowdLod::CrowdLod2);
+        reference.crowd_mut().set_agent_lod(4, CrowdLod::CrowdLod2);
+        swapped
+            .set_agent_input_checked(2, &RigClass::Avian, &[0.75, -0.5, 0.25])
+            .unwrap();
+        reference
+            .set_agent_input_checked(2, &RigClass::Avian, &[0.75, -0.5, 0.25])
+            .unwrap();
+
+        let trained = FaceInstinct::train_default_starter();
+        assert!(swapped.swap_starter_bank(&trained));
+        assert!(!swapped.is_awaiting_starter());
+
+        // Immediately post-swap: every snapshot field matches unswapped reference bit-for-bit.
+        assert_eq!(swapped.vitals(), reference.vitals());
+        assert_eq!(swapped.last_vital_summary(), reference.last_vital_summary());
+        for i in 0..16 {
+            let s_snap = swapped.crowd().snapshot_agent(i).unwrap();
+            let r_snap = reference.crowd().snapshot_agent(i).unwrap();
+            assert_eq!(s_snap.rig_class, r_snap.rig_class);
+            assert_eq!(s_snap.lod, r_snap.lod);
+            assert_eq!(s_snap.seed, r_snap.seed);
+            assert_eq!(s_snap.gait_drive.to_bits(), r_snap.gait_drive.to_bits());
+            assert_eq!(s_snap.face_context, r_snap.face_context);
+            assert_eq!(s_snap.face_state, r_snap.face_state);
+            assert_eq!(s_snap.input, r_snap.input);
+            assert_eq!(s_snap.body_out, r_snap.body_out);
+            assert_eq!(
+                format!("{:?}", s_snap.micro_life),
+                format!("{:?}", r_snap.micro_life),
+                "agent {i} FaceMicroLife must be bit-exact immediately after swap"
+            );
+        }
+
+        // Continue stepping 360 more ticks (6 s) on HeroLod0 BipedCore agents (0 and 12):
+        // FaceMicroLife depends only on vitals/context (not FaceInstinct MLP weights),
+        // so continuation MUST stay bit-exact with the unswapped reference bank.
+        let mut saw_blink_after = false;
+        for tick in 0..360 {
+            let _ = swapped.crowd_mut().step_living_crowd(1.0 / 60.0);
+            let _ = reference.crowd_mut().step_living_crowd(1.0 / 60.0);
+            for hero_idx in [0, 12] {
+                let s_ml = swapped.crowd().agent_micro_life(hero_idx).unwrap();
+                let r_ml = reference.crowd().agent_micro_life(hero_idx).unwrap();
+                assert_eq!(
+                    s_ml.is_blinking(),
+                    r_ml.is_blinking(),
+                    "tick {tick} hero {hero_idx} blink mismatch across hot-swap"
+                );
+                assert_eq!(
+                    format!("{s_ml:?}"),
+                    format!("{r_ml:?}"),
+                    "tick {tick} hero {hero_idx} FaceMicroLife diverged across hot-swap"
+                );
+                saw_blink_after |= s_ml.is_blinking();
+            }
+        }
+        assert!(
+            saw_blink_after,
+            "expected blink continuation after hot-swap"
+        );
+    }
+
+    #[test]
+    fn fpxr68_clip_and_openxr68_playback_respects_weights_and_biped_isolation() {
+        let mut frame0 = [0.0f32; 68];
+        frame0[12] = 0.25; // eyes_closed_l
+        frame0[24] = 0.80; // jaw_drop
+        frame0[32] = 0.70; // lip_corner_puller_l
+        frame0[33] = 0.60; // lip_corner_puller_r
+
+        let mut frame1 = [0.0f32; 68];
+        frame1[12] = 0.90;
+        frame1[24] = 0.20;
+        frame1[32] = 0.15;
+        frame1[33] = 0.15;
+
+        let blob = build_test_fpxr68_bytes(&[frame0, frame1], 30.0);
+        let clip = Fpxr68Clip::from_bytes(&blob).expect("decode FPXR6801 clip");
+        let sample0 = clip.sample_at_time(0.0).unwrap();
+        let sample1 = clip.sample_at_time(1.0 / 30.0).unwrap();
+
+        let placeholder = FaceInstinct::neutral(CROWD_PENDING_STARTER_SOURCE);
+        let mut runtime = PlayerLivingRuntime::build_crowd(8, &placeholder, true);
+        assert_eq!(runtime.biped_face_override_count(), 0);
+        let _ = runtime.crowd_mut().step_living_crowd(1.0 / 60.0);
+
+        // Non-biped and out-of-bounds indices must be rejected with zero mutation.
+        for bad_idx in [1usize, 2, 3, 99] {
+            let before_face = runtime.retained_agent_face_state(bad_idx).copied();
+            let err_clip = runtime
+                .set_biped_face_clip(bad_idx, clip.clone(), 0.75, true)
+                .unwrap_err();
+            let err_ov = runtime
+                .set_biped_face_override(bad_idx, sample0, 0.75)
+                .unwrap_err();
+            if bad_idx < 8 {
+                assert!(matches!(
+                    err_clip,
+                    RigError::ClassMismatch {
+                        expected: RigClass::BipedFace,
+                        ..
+                    }
+                ));
+                assert!(matches!(
+                    err_ov,
+                    RigError::ClassMismatch {
+                        expected: RigClass::BipedFace,
+                        ..
+                    }
+                ));
+            } else {
+                assert_eq!(err_clip, RigError::InvalidNetwork);
+                assert_eq!(err_ov, RigError::InvalidNetwork);
+            }
+            assert_eq!(runtime.biped_face_override_count(), 0);
+            assert_eq!(
+                runtime.retained_agent_face_state(bad_idx).copied(),
+                before_face
+            );
+        }
+
+        // Single-frame override weight sweep: {0.0, 0.5, 1.0, NaN, -1.0}.
+        let base_face = *runtime.crowd().agent_face_state(0).unwrap();
+        let target_face = sample0.to_face_muscle_state().clamped();
+        for w in [0.0f32, 0.5, 1.0, f32::NAN, -1.0] {
+            runtime
+                .set_biped_face_override(0, sample0, w)
+                .expect("BipedCore override accepted");
+            let got = *runtime.retained_agent_face_state(0).unwrap();
+            assert!(got.values.iter().all(|v| v.is_finite()));
+            let mut expected = base_face;
+            if w.is_finite() && w > 0.0 {
+                expected.blend_with(&target_face, w);
+            }
+            assert_eq!(got, expected, "unexpected blended face for weight={w}");
+        }
+
+        // Non-finite / out-of-range raw OpenXr68 values must never inject NaNs.
+        let mut dirty = [0.0f32; 68];
+        dirty[24] = f32::NAN;
+        dirty[32] = f32::INFINITY;
+        dirty[33] = -2.0;
+        dirty[12] = 5.0;
+        runtime
+            .set_biped_face_override(0, OpenXr68::from_raw(dirty), 1.0)
+            .expect("dirty frame sanitized");
+        let sanitized_face = *runtime.retained_agent_face_state(0).unwrap();
+        assert!(sanitized_face.values.iter().all(|v| v.is_finite()));
+
+        // Clip playback advances across step(), wraps when looping, survives hot-swap, and clears cleanly.
+        runtime
+            .set_biped_face_clip(0, clip, 1.0, false)
+            .expect("BipedCore clip accepted");
+        assert_eq!(runtime.biped_face_playback_time_s(0), Some(0.0));
+        assert_eq!(
+            *runtime.retained_agent_face_state(0).unwrap(),
+            sample0.to_face_muscle_state().clamped()
+        );
+        let _ = runtime.step(1.0 / 30.0).expect("advance clip step 1");
+        let _ = runtime.step(1.0 / 30.0).expect("advance clip step 2");
+        assert_eq!(
+            *runtime.retained_agent_face_state(0).unwrap(),
+            sample1.to_face_muscle_state().clamped()
+        );
+        runtime.clear_biped_face_clip(0);
+        assert_eq!(runtime.biped_face_override_count(), 0);
+        assert_eq!(
+            runtime.retained_agent_face_state(0),
+            runtime.crowd().agent_face_state(0)
+        );
+
+        // Direct OpenXr68::step_face_instinct_checked wrapper rejects all non-BipedFace classes.
+        let instinct = FaceInstinct::train_default_starter();
+        let ctx = FaceContext {
+            effort: 0.3,
+            arousal: 0.4,
+            ..FaceContext::default()
+        };
+        let init = FaceMuscleState::neutral();
+        for non_face in [
+            RigClass::BipedCore,
+            RigClass::BipedAnatomy,
+            RigClass::Quadruped,
+            RigClass::Avian,
+            RigClass::Arachnid,
+        ] {
+            let mut st = init;
+            let err = PlayerLivingRuntime::step_biped_face_openxr_checked(
+                &instinct,
+                &non_face,
+                &ctx,
+                &sample0,
+                0.5,
+                &mut st,
+                1.0 / 60.0,
+            )
+            .unwrap_err();
+            assert_eq!(
+                err,
+                RigError::ClassMismatch {
+                    expected: RigClass::BipedFace,
+                    got: non_face,
+                }
+            );
+            assert_eq!(st, init);
+        }
+
+        let mut base_step = init;
+        instinct
+            .step_checked(&RigClass::BipedFace, &ctx, &mut base_step, 1.0 / 60.0)
+            .unwrap();
+        let mut results = [init; 5];
+        for (i, w) in [0.0f32, 0.5, 1.0, f32::NAN, -1.0].into_iter().enumerate() {
+            PlayerLivingRuntime::step_biped_face_openxr_checked(
+                &instinct,
+                &RigClass::BipedFace,
+                &ctx,
+                &sample0,
+                w,
+                &mut results[i],
+                1.0 / 60.0,
+            )
+            .expect("BipedFace step succeeds");
+            assert!(results[i].values.iter().all(|v| v.is_finite()));
+        }
+        assert_eq!(results[0], base_step);
+        assert_eq!(results[3], base_step);
+        assert_eq!(results[4], base_step);
+        let jaw_idx = FaceMuscleState::channel_index("jaw_open").expect("jaw_open channel");
+        assert!(results[2].values[jaw_idx] > results[1].values[jaw_idx]);
+        assert!(results[1].values[jaw_idx] > results[0].values[jaw_idx]);
+    }
+
+    #[test]
+    fn player_living_runtime_surfaces_non_zero_last_vital_summary() {
+        let placeholder = FaceInstinct::neutral(CROWD_PENDING_STARTER_SOURCE);
+        let mut runtime = PlayerLivingRuntime::build_crowd(16, &placeholder, true);
+        assert_eq!(runtime.last_vital_summary().lanes_stepped, 0);
+        assert!(!runtime.last_vital_summary().dt_valid);
+
+        for i in 0..16 {
+            assert!(runtime.set_agent_drive(i, 0.85, 0.3, 0.6));
+        }
+        for _ in 0..20 {
+            let _ = runtime.crowd_mut().step_living_crowd(1.0 / 60.0);
+        }
+        let s = runtime.last_vital_summary();
+        assert_eq!(s, runtime.crowd().last_vital_summary());
+        assert_eq!(s, runtime.vitals().last_vital_summary());
+        assert_eq!(s.lanes_stepped, 16);
+        assert_eq!(s.finite_lanes, 16);
+        assert!(s.dt_valid);
+        assert!(s.effective_dt_s > 0.0);
+        assert!(s.mean_heart_norm > 0.0);
+        assert!(s.mean_fatigue > 0.0);
+        assert!(s.max_fatigue >= s.mean_fatigue);
+        assert!(s.min_sp_o2 > 0.8);
+
+        // Summary survives hot-swap intact.
+        let trained = FaceInstinct::train_default_starter();
+        assert!(runtime.swap_starter_bank(&trained));
+        assert_eq!(runtime.last_vital_summary(), s);
+
+        // Non-finite dt flags dt_valid = false and effective_dt_s = 0.0.
+        let _ = runtime.crowd_mut().step_living_crowd(f32::NAN);
+        assert!(!runtime.last_vital_summary().dt_valid);
+        assert_eq!(runtime.last_vital_summary().effective_dt_s, 0.0);
     }
 }
