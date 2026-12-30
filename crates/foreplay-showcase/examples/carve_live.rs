@@ -47,7 +47,13 @@ use foreplay_render::cine_postprocess::{
 use foreplay_render::rays_house::denoiser::{
     PixSomaV2GpuRunner, PixSomaV2Scale, PixSomaV2SurfaceCompact, PixSomaV2Weights,
 };
+use foreplay_render::rays_house::pixsoma_full_c64::{
+    PixSomaFullC64GpuRunner, PixSomaFullC64Weights, PIXSOMA_C64_GBUFFER_CH, PIXSOMA_C64_HIDDEN_CH,
+    PIXSOMA_C64_PARAM_COUNT, PIXSOMA_C64_TEMPORAL_CH,
+};
+use foreplay_render::{TemporalCinemaConfig, TemporalCinemaStabilizerGpuRunner};
 use foreplay_snow::cover::Land;
+use serde::Serialize;
 
 const REF_W: u32 = 1280;
 const REF_H: u32 = 720;
@@ -70,6 +76,16 @@ const PLUME_MIE_ANISOTROPY_G: f32 = 0.82;
 /// Open-HDR checkpoint while keeping live Quarter neural refinement active at >= 80 FPS).
 const PIXSOMA_OPEN_HDR_LAMBDA: f32 = 0.35;
 const PIXSOMA_OPEN_HDR_SPARSE_FLOOR: f32 = 0.0;
+/// Hard resident VRAM ceiling for opt-in `PixSomaFullC64GpuRunner` so 16 GiB hosts never spike.
+const PIXSOMA_C64_MAX_VRAM_BYTES: u64 = 512 * 1024 * 1024;
+/// Per-pixel VRAM of the linked `origin/master` (#1239) FP32 `PixSomaFullC64GpuRunner`:
+/// `feat_a/b (2*64*4) + gbuf (16*4) + temp_a/b (2*8*4) + raw_hdr/masks/out_hdr/out_delta (4*16) = 704 B/px`.
+/// Note: PR #1338 packs C64 into FP16 strip-windowed storage (~`142.18 B/px` @ 1080p); update this
+/// constant to match once #1338 merges.
+const PIXSOMA_C64_BYTES_PER_PX: u64 =
+    ((PIXSOMA_C64_HIDDEN_CH * 2 + PIXSOMA_C64_GBUFFER_CH + PIXSOMA_C64_TEMPORAL_CH * 2 + 16) * 4)
+        as u64;
+const PIXSOMA_C64_DEFAULT_SCALE: u32 = 4;
 
 const IMP_AZIMUTHS: usize = 16;
 const IMP_CELL: usize = 256;
@@ -1945,13 +1961,346 @@ fn decode_f16x2(p: u32) -> [f32; 2] {
     ]
 }
 
-fn mean_luma(rgba: &[u8]) -> f64 {
+#[derive(Clone, Debug, Serialize)]
+struct ScorecardFrame {
+    frame: usize,
+    time_s: f32,
+    target_z: f32,
+    wall_ms: f64,
+    gpu_ms_total: f64,
+    gpu_shadow_ms: f64,
+    gpu_scene_ms: f64,
+    gpu_plume_ms: f64,
+    gpu_rv_ms: f64,
+    gpu_taa_ms: f64,
+    gpu_pixsoma_ms: f64,
+    gpu_cine_ms: f64,
+    lmean: f64,
+    lmax: f64,
+    flicker_rms: f64,
+    shadow_br_ratio: f64,
+    sunlit_br_ratio: f64,
+    max_glint_hdr: f32,
+    plume_motion_px: usize,
+    non_finite_count: usize,
+    ui_drift_lsb: Option<f64>,
+    exposure_gain: f32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct SteadyGpuBreakdown {
+    scene_ms: f64,
+    rv_camera_ms: f64,
+    taa_ms: f64,
+    pixsoma_q_ms: f64,
+    fused_cine_ms: f64,
+    total_ms: f64,
+    fps: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct ScorecardReport {
+    mode: String,
+    adapter: String,
+    backend: String,
+    width: u32,
+    height: u32,
+    frames: usize,
+    timestamp_query: bool,
+    taa_enabled: bool,
+    auto_exposure_enabled: bool,
+    pixsoma_c64_enabled: bool,
+    pixsoma_c64_dims: Option<[u32; 2]>,
+    pixsoma_c64_vram_mib: f64,
+    pixsoma_c64_ms: f64,
+    pixsoma_c64_non_finite_count: usize,
+    pixsoma_c64_mean_abs_delta: f64,
+    pixsoma_c64_guard_note: Option<String>,
+    gpu_ms_p50: f64,
+    gpu_ms_p99: f64,
+    fps_p50: f64,
+    wall_ms_p50: f64,
+    wall_ms_max: f64,
+    steady_gpu_ms: SteadyGpuBreakdown,
+    lmin: f64,
+    lmean: f64,
+    lmax: f64,
+    luma_drift_pct: f64,
+    flicker_rms_mean: f64,
+    flicker_rms_p95: f64,
+    flicker_rms_max: f64,
+    shadow_br_ratio: f64,
+    sunlit_br_ratio: f64,
+    max_glint_hdr: f32,
+    glint_px_count: usize,
+    plume_motion_px: usize,
+    plume_max_motion_px: f32,
+    non_finite_count: usize,
+    ui_drift_lsb: Option<f64>,
+    final_sunlit_snow_srgb: [f64; 3],
+    per_frame: Vec<ScorecardFrame>,
+}
+
+/// Estimate `(total_vram_bytes, max_single_buffer_bytes)` for `PixSomaFullC64GpuRunner`.
+fn estimate_pixsoma_c64_vram(width: u32, height: u32) -> Option<(u64, u64)> {
+    let pixels = u64::from(width.max(1)).checked_mul(u64::from(height.max(1)))?;
+    let total_px = pixels.checked_mul(PIXSOMA_C64_BYTES_PER_PX)?;
+    let weights_b = (PIXSOMA_C64_PARAM_COUNT as u64).checked_mul(4)?;
+    let total = total_px.checked_add(weights_b)?.checked_add(4096)?;
+    let feat_buf = pixels.checked_mul((PIXSOMA_C64_HIDDEN_CH * 4) as u64)?;
+    Some((total, feat_buf))
+}
+
+/// Explicit VRAM + `max_storage_buffer_binding_size` guard for `PixSomaFullC64GpuRunner`.
+fn check_pixsoma_c64_budget(
+    width: u32,
+    height: u32,
+    max_storage_binding_bytes: u64,
+) -> Result<u64, String> {
+    let (total_bytes, feat_bytes) = estimate_pixsoma_c64_vram(width, height)
+        .ok_or_else(|| format!("PixSomaFullC64 dimensions {width}x{height} overflow u64"))?;
+    if feat_bytes > max_storage_binding_bytes {
+        return Err(format!(
+            "PixSomaFullC64 {width}x{height} feature buffer {:.1} MiB exceeds device max_storage_buffer_binding_size {:.1} MiB (use --pixsoma-c64-scale 4 for 480x270)",
+            feat_bytes as f64 / (1024.0 * 1024.0),
+            max_storage_binding_bytes as f64 / (1024.0 * 1024.0),
+        ));
+    }
+    if total_bytes > PIXSOMA_C64_MAX_VRAM_BYTES {
+        return Err(format!(
+            "PixSomaFullC64 {width}x{height} total VRAM {:.1} MiB exceeds safe budget {:.1} MiB",
+            total_bytes as f64 / (1024.0 * 1024.0),
+            PIXSOMA_C64_MAX_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+        ));
+    }
+    Ok(total_bytes)
+}
+
+/// Calibrated `TemporalCinemaConfig` (M11 Catmull-Rom TAA-Lite + optional M13 auto-exposure).
+fn build_alpine_temporal_cinema_config(
+    auto_exposure: bool,
+    frame_index: u32,
+) -> TemporalCinemaConfig {
+    TemporalCinemaConfig {
+        history_blend_max: 0.85,
+        variance_clip_gamma: 1.25,
+        disocclusion_depth_rel: 0.12,
+        motion_rejection_scale: 0.04,
+        auto_exposure_enabled: u32::from(auto_exposure),
+        dt_sec: 1.0 / 24.0,
+        frame_index,
+        ..TemporalCinemaConfig::real_video_60fps()
+    }
+}
+
+/// Compute exact screen-space reprojection `motion_px = prev_px - cur_px` matching
+/// `TemporalCinemaStabilizerGpuRunner` (`prev_uv = (px + 0.5 + motion_px) / dims`).
+fn compute_taa_reprojection_guide(
+    cur_uf: &CarveUniforms,
+    prev_vp: Option<Mat4>,
+    surf: &[PixSomaV2SurfaceCompact],
+    base_guide: &[RealVideoGuidePixel],
+    dst: &mut [RealVideoGuidePixel],
+    width: u32,
+    height: u32,
+) {
+    let w_us = width as usize;
+    let h_us = height as usize;
+    let w_f = width as f32;
+    let h_f = height as f32;
+    let aspect = w_f / h_f.max(1.0);
+    let tan_half_fov = cur_uf.params[3];
+    let eye = Vec3::new(cur_uf.eye[0], cur_uf.eye[1], cur_uf.eye[2]);
+    let right = Vec3::new(cur_uf.right[0], cur_uf.right[1], cur_uf.right[2]);
+    let up = Vec3::new(cur_uf.up[0], cur_uf.up[1], cur_uf.up[2]);
+    let fwd = Vec3::new(cur_uf.fwd[0], cur_uf.fwd[1], cur_uf.fwd[2]);
+
+    for y in 0..h_us {
+        let ndc_y = 1.0 - ((y as f32 + 0.5) / h_f) * 2.0;
+        let row = y * w_us;
+        for x in 0..w_us {
+            let idx = row + x;
+            let mut g = base_guide[idx];
+            if let Some(pvp) = prev_vp {
+                let ndc_x = ((x as f32 + 0.5) / w_f) * 2.0 - 1.0;
+                let ray_dir = (fwd + right * (ndc_x * aspect * tan_half_fov) + up * (ndc_y * tan_half_fov))
+                    .normalize_or(fwd);
+                let d_f16 = half::f16::from_bits((surf[idx].depth_flags_rough & 0xffff) as u16).to_f32();
+                let wp = if d_f16 > 0.05 {
+                    let cos_v = ray_dir.dot(fwd).max(0.15);
+                    eye + ray_dir * (d_f16 / cos_v)
+                } else {
+                    eye + ray_dir * 450.0
+                };
+                let prev_clip = pvp * wp.extend(1.0);
+                if prev_clip.w > 1e-4 {
+                    let prev_ndc_x = prev_clip.x / prev_clip.w;
+                    let prev_ndc_y = prev_clip.y / prev_clip.w;
+                    let prev_px_x = (prev_ndc_x * 0.5 + 0.5) * w_f - 0.5;
+                    let prev_px_y = (0.5 - prev_ndc_y * 0.5) * h_f - 0.5;
+                    let dx = (prev_px_x - x as f32).clamp(-128.0, 128.0);
+                    let dy = (prev_px_y - y as f32).clamp(-128.0, 128.0);
+                    // Combine camera reprojection (`prev_px - cur_px`) with object/plume forward
+                    // velocity (`base_guide.motion_px = px1 - px0`) so airborne powder droplets
+                    // reproject to their exact previous-frame screen position instead of being
+                    // overwritten with static-surface motion.
+                    let obj_m = base_guide[idx].motion_px;
+                    let obj_mag_sq = obj_m[0] * obj_m[0] + obj_m[1] * obj_m[1];
+                    let (mx, my) = if obj_mag_sq > 1.0 && obj_m[0].is_finite() && obj_m[1].is_finite() {
+                        ((dx - obj_m[0]).clamp(-128.0, 128.0), (dy - obj_m[1]).clamp(-128.0, 128.0))
+                    } else {
+                        (dx, dy)
+                    };
+                    g.motion_px = if mx.is_finite() && my.is_finite() {
+                        [mx, my]
+                    } else {
+                        [0.0, 0.0]
+                    };
+                } else {
+                    g.motion_px = [0.0, 0.0];
+                }
+            } else {
+                // First frame (no previous VP): still preserve zeroed history velocity safely.
+                g.motion_px = [0.0, 0.0];
+            }
+            dst[idx] = g;
+        }
+    }
+}
+
+fn need_hdr_surf_extract(cinema_mode: bool, pixsoma_c64_enabled: bool) -> bool {
+    cinema_mode || pixsoma_c64_enabled
+}
+
+/// Count non-finite (`NaN`/`Inf`) pixels across a linear HDR `RGB` buffer.
+#[inline]
+fn count_non_finite_rgb(buf: &[[f32; 3]]) -> usize {
+    buf.iter()
+        .filter(|px| !px[0].is_finite() || !px[1].is_finite() || !px[2].is_finite())
+        .count()
+}
+
+/// Count non-finite (`NaN`/`Inf`) pixels across a linear HDR `RGBA` buffer (checking `.rgb`).
+#[inline]
+fn count_non_finite_rgba_hdr(buf: &[[f32; 4]]) -> usize {
+    buf.iter()
+        .filter(|px| !px[0].is_finite() || !px[1].is_finite() || !px[2].is_finite())
+        .count()
+}
+
+/// Pack downsampled `16`-channel G-buffer + linear HDR inputs for `PixSomaFullC64GpuRunner`,
+/// matching `docs/moonshots/pixsoma-dlss5/pixsoma_colab_train.py` (`GBUFFER_CHANNELS = 16`):
+/// `[0..3]=direct_hdr, [3..6]=soma_gi, [6..9]=albedo, [9..12]=normal, [12]=depth, [13]=rough,
+/// [14]=metal, [15]=mat_flag`.
+fn downsample_for_pixsoma_c64(
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+    hdr_rgb: &[[f32; 3]],
+    surf: &[PixSomaV2SurfaceCompact],
+    gbuf_out: &mut [f32],
+    hdr_out: &mut [[f32; 3]],
+) {
+    let sx_scale = src_w as f32 / dst_w.max(1) as f32;
+    let sy_scale = src_h as f32 / dst_h.max(1) as f32;
+    let src_wu = src_w as usize;
+    let dst_wu = dst_w as usize;
+    for dy in 0..dst_h as usize {
+        let sy = ((dy as f32 + 0.5) * sy_scale).floor().min((src_h - 1) as f32) as usize;
+        for dx in 0..dst_w as usize {
+            let sx = ((dx as f32 + 0.5) * sx_scale).floor().min((src_w - 1) as f32) as usize;
+            let si = sy * src_wu + sx;
+            let di = dy * dst_wu + dx;
+            let rgb = hdr_rgb[si];
+            let hdr = [
+                if rgb[0].is_finite() { rgb[0].clamp(0.0, 65_000.0) } else { 0.0 },
+                if rgb[1].is_finite() { rgb[1].clamp(0.0, 65_000.0) } else { 0.0 },
+                if rgb[2].is_finite() { rgb[2].clamp(0.0, 65_000.0) } else { 0.0 },
+            ];
+            hdr_out[di] = hdr;
+            let s = surf[si];
+            let n = decode_oct_snorm16x2(s.normal_oct);
+            let exp_s = ((s.albedo_rgb9e5 >> 27) & 0x1f) as i32;
+            let scale = 2.0_f32.powi(exp_s - 24);
+            let alb = [
+                (s.albedo_rgb9e5 & 0x1ff) as f32 * scale,
+                ((s.albedo_rgb9e5 >> 9) & 0x1ff) as f32 * scale,
+                ((s.albedo_rgb9e5 >> 18) & 0x1ff) as f32 * scale,
+            ];
+            let d_f16 = half::f16::from_bits((s.depth_flags_rough & 0xffff) as u16).to_f32();
+            // Normalized depth in [0, 1] (sky sentinel d_f16 <= 0 maps to far plane 1.0).
+            let depth_norm = if d_f16 > 0.0 { (d_f16 / 100.0).clamp(0.0, 1.0) } else { 1.0 };
+            let flags = (s.depth_flags_rough >> 16) & 0xfff;
+            let rough = ((s.depth_flags_rough >> 28) & 0xf) as f32 / 15.0;
+            // `carve_live` shades single-pass; split conservatively into direct (0.80) + GI (0.20)
+            // matching `pixsoma_colab_train.py`'s `direct + soma_gi = raw_hdr` invariant.
+            let direct = [hdr[0] * 0.80, hdr[1] * 0.80, hdr[2] * 0.80];
+            let soma_gi = [hdr[0] * 0.20, hdr[1] * 0.20, hdr[2] * 0.20];
+            let metal = 0.0_f32;
+            let mat_flag = if (flags & SURFACE_FLAG_SSS_SNOW) != 0 {
+                1.0
+            } else if d_f16 > 0.0 {
+                0.5 // foliage / spruce / fir
+            } else {
+                0.0 // sky
+            };
+            let base = di * PIXSOMA_C64_GBUFFER_CH;
+            let slot = &mut gbuf_out[base..base + PIXSOMA_C64_GBUFFER_CH];
+            slot.copy_from_slice(&[
+                direct[0],
+                direct[1],
+                direct[2],
+                soma_gi[0],
+                soma_gi[1],
+                soma_gi[2],
+                alb[0].clamp(0.0, 4.0),
+                alb[1].clamp(0.0, 4.0),
+                alb[2].clamp(0.0, 4.0),
+                n.x,
+                n.y,
+                n.z,
+                depth_norm,
+                rough,
+                metal,
+                mat_flag,
+            ]);
+        }
+    }
+}
+
+/// RMS consecutive-frame luminance delta normalized to `[0, 1]` sRGB.
+fn compute_flicker_rms(prev: &[u8], cur: &[u8]) -> f64 {
+    if prev.len() != cur.len() || cur.is_empty() {
+        return 0.0;
+    }
+    let mut sq = 0.0_f64;
+    let px = (cur.len() / 4).max(1);
+    for (p, c) in prev.chunks_exact(4).zip(cur.chunks_exact(4)) {
+        let lp = (0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64) / 255.0;
+        let lc = (0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64) / 255.0;
+        let d = lc - lp;
+        sq += d * d;
+    }
+    (sq / px as f64).sqrt()
+}
+
+fn mean_and_max_luma(rgba: &[u8]) -> (f64, f64) {
     let mut sum = 0.0_f64;
+    let mut lmax = 0.0_f64;
     let px = (rgba.len() / 4).max(1);
     for c in rgba.chunks_exact(4) {
-        sum += 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64;
+        let l = 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64;
+        sum += l;
+        if l > lmax {
+            lmax = l;
+        }
     }
-    sum / px as f64
+    (sum / px as f64, lmax)
+}
+
+fn mean_luma(rgba: &[u8]) -> f64 {
+    mean_and_max_luma(rgba).0
 }
 
 fn compare_rgba(a: &[u8], b: &[u8]) -> (f64, f64, f64) {
@@ -2086,6 +2435,11 @@ fn main() {
     let pixsoma_check = args.iter().any(|a| a == "--pixsoma");
     let cinema_mode = !flat_aces && (pixsoma_check || args.iter().any(|a| a == "--cinema"));
     let real_video = !flat_aces;
+    let taa_flag = args.iter().any(|a| a == "--taa");
+    let no_taa_flag = args.iter().any(|a| a == "--no-taa");
+    let taa_enabled = cinema_mode && taa_flag && !no_taa_flag;
+    let auto_exposure_enabled = taa_enabled && args.iter().any(|a| a == "--auto-exposure");
+    let pixsoma_c64_enabled = args.iter().any(|a| a == "--pixsoma-c64");
 
     let parse_flag_f32 = |flag: &str, default_v: f32| -> f32 {
         args.windows(2)
@@ -2093,8 +2447,19 @@ fn main() {
             .and_then(|w| w[1].parse::<f32>().ok())
             .unwrap_or(default_v)
     };
+    let parse_flag_u32 = |flag: &str, default_v: u32| -> u32 {
+        args.windows(2)
+            .find(|w| w[0] == flag)
+            .and_then(|w| w[1].parse::<u32>().ok())
+            .unwrap_or(default_v)
+    };
+    let parse_flag_str = |flag: &str| -> Option<String> {
+        args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
+    };
     let pixsoma_lambda = parse_flag_f32("--pixsoma-lambda", PIXSOMA_OPEN_HDR_LAMBDA).clamp(0.0, 1.0);
     let pixsoma_floor = parse_flag_f32("--pixsoma-floor", PIXSOMA_OPEN_HDR_SPARSE_FLOOR).clamp(0.0, 1.0);
+    let pixsoma_c64_scale = parse_flag_u32("--pixsoma-c64-scale", PIXSOMA_C64_DEFAULT_SCALE).clamp(1, 8);
+    let scorecard_json_path = parse_flag_str("--scorecard-json");
 
     let mut pos_args: Vec<&str> = Vec::new();
     let mut skip_next = false;
@@ -2103,7 +2468,11 @@ fn main() {
             skip_next = false;
             continue;
         }
-        if a == "--pixsoma-lambda" || a == "--pixsoma-floor" {
+        if a == "--pixsoma-lambda"
+            || a == "--pixsoma-floor"
+            || a == "--pixsoma-c64-scale"
+            || a == "--scorecard-json"
+        {
             skip_next = true;
             continue;
         }
@@ -2884,22 +3253,6 @@ fn main() {
     // -> single-pass FusedPixSomaCineGpuRunner (12,432 B FPCINE01 AlpineSnowDaylight).
     let hdr_bpr = (LIVE_W * 8).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let surf_bpr = (LIVE_W * 16).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let hdr_stage_buf = cinema_mode.then(|| {
-        device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("carve_hdr_stage"),
-            size: hdr_bpr as u64 * LIVE_H as u64,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        })
-    });
-    let surf_stage_buf = cinema_mode.then(|| {
-        device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("carve_surf_stage"),
-            size: surf_bpr as u64 * LIVE_H as u64,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        })
-    });
     let rv_cfg = build_alpine_real_video_camera_config();
     let mut rv_runner = cinema_mode.then(|| {
         let mut r = RealVideoCameraGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
@@ -2938,16 +3291,104 @@ fn main() {
         c
     });
 
+    let mut taa_runner = taa_enabled.then(|| {
+        let mut t = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
+        let cfg = build_alpine_temporal_cinema_config(auto_exposure_enabled, 0);
+        t.set_config(&queue, &cfg);
+        t
+    });
+
+    // Opt-in CT12-B PixSomaFullC64GpuRunner with explicit VRAM & storage-binding guard.
+    let c64_w = (LIVE_W / pixsoma_c64_scale).max(1);
+    let c64_h = (LIVE_H / pixsoma_c64_scale).max(1);
+    let mut c64_guard_note: Option<String> = None;
+    let mut c64_vram_mib = 0.0_f64;
+    let mut c64_ms = 0.0_f64;
+    let mut c64_non_finite_count = 0usize;
+    let mut c64_mean_abs_delta = 0.0_f64;
+    let mut c64_runner = if pixsoma_c64_enabled {
+        let max_binding = device.limits().max_storage_buffer_binding_size;
+        match check_pixsoma_c64_budget(c64_w, c64_h, max_binding) {
+            Ok(_est_bytes) => {
+                let weights = match std::env::var("FP_PIXSOMA_C64_ARTIFACT") {
+                    Ok(p) if !p.is_empty() => match PixSomaFullC64Weights::load_file(&p) {
+                        Ok(w) => {
+                            c64_guard_note = Some(format!("loaded weights from {p}"));
+                            w
+                        }
+                        Err(err) => {
+                            c64_guard_note = Some(format!("artifact load failed ({err}), using deterministic baseline"));
+                            PixSomaFullC64Weights::deterministic_test_baseline()
+                        }
+                    },
+                    _ => {
+                        c64_guard_note = Some("deterministic_test_baseline (set FP_PIXSOMA_C64_ARTIFACT for CT12-B)".to_string());
+                        PixSomaFullC64Weights::deterministic_test_baseline()
+                    }
+                };
+                let mut r = PixSomaFullC64GpuRunner::new(&device, &queue, c64_w, c64_h, &weights);
+                r.set_lambda(&queue, pixsoma_lambda);
+                c64_vram_mib = r.resident_vram_bytes() as f64 / (1024.0 * 1024.0);
+                Some(r)
+            }
+            Err(reason) => {
+                eprintln!("WARN: --pixsoma-c64 skipped by VRAM guard: {reason}");
+                c64_guard_note = Some(format!("SKIPPED: {reason}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let needs_extract = need_hdr_surf_extract(cinema_mode, c64_runner.is_some());
+    let hdr_stage_buf = needs_extract.then(|| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("carve_hdr_stage"),
+            size: hdr_bpr as u64 * LIVE_H as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    });
+    let surf_stage_buf = needs_extract.then(|| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("carve_surf_stage"),
+            size: surf_bpr as u64 * LIVE_H as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    });
+
     let pixel_count = (LIVE_W as usize) * (LIVE_H as usize);
-    let mut hdr_f16_cpu = if cinema_mode { vec![[0u16; 4]; pixel_count] } else { Vec::new() };
-    let mut surf_cpu = if cinema_mode {
+    let mut hdr_f16_cpu = if needs_extract { vec![[0u16; 4]; pixel_count] } else { Vec::new() };
+    let mut surf_cpu = if needs_extract {
         vec![PixSomaV2SurfaceCompact::default(); pixel_count]
     } else {
         Vec::new()
     };
-    let mut hdr_rgb_cpu = if cinema_mode { vec![[0.0f32; 3]; pixel_count] } else { Vec::new() };
-    let mut rv_guide_cpu = if cinema_mode {
+    let mut hdr_rgb_cpu = if needs_extract { vec![[0.0f32; 3]; pixel_count] } else { Vec::new() };
+    let mut rv_guide_cpu = if needs_extract {
         vec![RealVideoGuidePixel::default(); pixel_count]
+    } else {
+        Vec::new()
+    };
+    let mut taa_guide_cpu = if taa_enabled {
+        vec![RealVideoGuidePixel::default(); pixel_count]
+    } else {
+        Vec::new()
+    };
+    let mut rv_hdr_rgba_cpu = if cinema_mode {
+        vec![[0.0f32; 4]; pixel_count]
+    } else {
+        Vec::new()
+    };
+    let mut rv_hdr_rgb_cpu = if taa_enabled {
+        vec![[0.0f32; 3]; pixel_count]
+    } else {
+        Vec::new()
+    };
+    let mut taa_hdr_rgba_cpu = if taa_enabled {
+        vec![[0.0f32; 4]; pixel_count]
     } else {
         Vec::new()
     };
@@ -2958,6 +3399,8 @@ fn main() {
                                 ps_surf_buf: Option<&wgpu::Buffer>| {
         let hs = hdr_stage_buf.as_ref().expect("hdr stage");
         let ss = surf_stage_buf.as_ref().expect("surf stage");
+        let src_hdr = if real_video { &hdr_tex } else { &hdr_scene_tex };
+        let src_surf = if real_video { &surf_tex } else { &surf_scene_tex };
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("carve_extract_hdr_surf"),
         });
@@ -2965,7 +3408,7 @@ fn main() {
         if let Some(dst_buf) = ps_surf_buf {
             debug_assert_eq!((LIVE_W * 16) % wgpu::COPY_BYTES_PER_ROW_ALIGNMENT, 0);
             enc.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo { texture: &surf_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyTextureInfo { texture: src_surf, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
                 wgpu::TexelCopyBufferInfo {
                     buffer: dst_buf,
                     layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(LIVE_W * 16), rows_per_image: Some(LIVE_H) },
@@ -2974,7 +3417,7 @@ fn main() {
             );
         }
         enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &hdr_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyTextureInfo { texture: src_hdr, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyBufferInfo {
                 buffer: hs,
                 layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(hdr_bpr), rows_per_image: Some(LIVE_H) },
@@ -2982,7 +3425,7 @@ fn main() {
             wgpu::Extent3d { width: LIVE_W, height: LIVE_H, depth_or_array_layers: 1 },
         );
         enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &surf_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyTextureInfo { texture: src_surf, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyBufferInfo {
                 buffer: ss,
                 layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(surf_bpr), rows_per_image: Some(LIVE_H) },
@@ -3052,8 +3495,8 @@ fn main() {
         let _ = render_one(&u0, !cinema_mode);
     }
     // Active-clock steady-state resident GPU pass timing (zero 30ms CPU readback sleep between frames,
-    // measuring true 1920x1080 real-time Metal GPU throughput across all 6 stages at steady-state clocks).
-    let mut steady_gpu_ms = [0.0_f64; 6]; // [scene, rv, ps_q, cine, total, fps]
+    // measuring true 1920x1080 real-time Metal GPU throughput across all stages at steady-state clocks).
+    let mut steady_gpu_ms = [0.0_f64; 7]; // [scene, rv, taa, ps_q, cine, total, fps]
     if cinema_mode {
         let ps_surf_buf = pixsoma_runner.as_ref().map(|p| p.surfaces_buffer());
         extract_hdr_and_surf(&mut hdr_f16_cpu, &mut surf_cpu, ps_surf_buf);
@@ -3064,20 +3507,55 @@ fn main() {
             fused_cine_runner.as_mut(),
         ) {
             rv.upload_frame(&queue, &hdr_rgb_cpu, &rv_guide_cpu);
-            // Active-clock warmup burst for the full chain so Metal runs at steady-state P-state.
-            let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("carve_grand_cinema_warmup"),
-            });
-            for _ in 0..8 {
-                rv.encode_pass(&mut warm_enc);
-                fc.encode_full_frame(ps, &mut warm_enc, false);
+            if let Some(taa) = taa_runner.as_mut() {
+                // Feed TAA from the RealVideo output (matching the capture pipeline), not raw scene HDR.
+                let _ = rv.dispatch_timed_breakdown(&device, &queue);
+                rv.readback_hdr(&device, &queue, &mut rv_hdr_rgba_cpu)
+                    .expect("rv hdr readback for steady taa");
+                for i in 0..pixel_count {
+                    let px = rv_hdr_rgba_cpu[i];
+                    rv_hdr_rgb_cpu[i] = [px[0], px[1], px[2]];
+                }
+                let u0_vp = Mat4::from_cols_array_2d(&u0.view_proj);
+                compute_taa_reprojection_guide(
+                    &u0,
+                    Some(u0_vp),
+                    &surf_cpu,
+                    &rv_guide_cpu,
+                    &mut taa_guide_cpu,
+                    LIVE_W,
+                    LIVE_H,
+                );
+                taa.upload_frame(&queue, &rv_hdr_rgb_cpu, &taa_guide_cpu);
+                taa.reset_history();
             }
-            queue.submit(Some(warm_enc.finish()));
+            // Active-clock warmup burst for the real connected chain (TAA output bound into ps/fc
+            // when enabled) so Metal runs at steady-state P-state.
+            for k in 0..8_u32 {
+                let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("carve_grand_cinema_warmup"),
+                });
+                rv.encode_pass(&mut warm_enc);
+                if let Some(taa) = taa_runner.as_mut() {
+                    taa.set_frame_index(&queue, k);
+                    taa.encode_pass(&mut warm_enc);
+                    // Connect TAA ping-pong output directly into PixSomaV2 + FusedPixSomaCine!
+                    let taa_view = taa
+                        .output_texture()
+                        .create_view(&wgpu::TextureViewDescriptor::default());
+                    ps.bind_external_hdr(&device, &taa_view);
+                    let aux = ps.quarter_aux_views().expect("quarter aux views");
+                    fc.bind_pixsoma_inputs(&device, &taa_view, aux, None);
+                }
+                fc.encode_full_frame(ps, &mut warm_enc, false);
+                queue.submit(Some(warm_enc.finish()));
+            }
             let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
 
-            // Measure 12 back-to-back active-clock frames (no CPU unpack/readback stalls between dispatches).
+            // Measure 12 back-to-back active-clock frames with connected dataflow (no CPU readbacks).
             const STEADY_RUNS: usize = 12;
-            let (mut s_sc, mut s_rv, mut s_ps, mut s_cn) = (
+            let (mut s_sc, mut s_rv, mut s_taa, mut s_ps, mut s_cn) = (
+                Vec::with_capacity(STEADY_RUNS),
                 Vec::with_capacity(STEADY_RUNS),
                 Vec::with_capacity(STEADY_RUNS),
                 Vec::with_capacity(STEADY_RUNS),
@@ -3090,6 +3568,19 @@ fn main() {
                 rv.set_frame_index(&queue, k as u32);
                 if let Some((rv_ms, _, _)) = rv.dispatch_timed_breakdown(&device, &queue) {
                     s_rv.push(rv_ms);
+                }
+                if let Some(taa) = taa_runner.as_mut() {
+                    taa.set_frame_index(&queue, k as u32);
+                    if let Some((taa_ms, _, _)) = taa.dispatch_timed_breakdown(&device, &queue) {
+                        s_taa.push(taa_ms);
+                    }
+                    // Bind the exact ping-pong texture TAA just wrote before dispatching ps/fc.
+                    let taa_view = taa
+                        .output_texture()
+                        .create_view(&wgpu::TextureViewDescriptor::default());
+                    ps.bind_external_hdr(&device, &taa_view);
+                    let aux = ps.quarter_aux_views().expect("quarter aux views");
+                    fc.bind_pixsoma_inputs(&device, &taa_view, aux, None);
                 }
                 fc.set_frame_index(&queue, k as u64);
                 if let Some((_, ps_ms, aux_ms, comp_ms)) = fc.dispatch_full_frame_timed(&device, &queue, ps) {
@@ -3104,13 +3595,92 @@ fn main() {
             };
             let m_sc = med(&mut s_sc);
             let m_rv = med(&mut s_rv);
+            let m_taa = med(&mut s_taa);
             let m_ps = med(&mut s_ps);
             let m_cn = med(&mut s_cn);
-            let m_tot = m_sc + m_rv + m_ps + m_cn;
+            let m_tot = m_sc + m_rv + m_taa + m_ps + m_cn;
             let m_fps = if m_tot > 1e-6 { 1000.0 / m_tot } else { 0.0 };
-            steady_gpu_ms = [m_sc, m_rv, m_ps, m_cn, m_tot, m_fps];
+            steady_gpu_ms = [m_sc, m_rv, m_taa, m_ps, m_cn, m_tot, m_fps];
             ps.reset_temporal(&queue);
+            if let Some(taa) = taa_runner.as_mut() {
+                taa.reset_history();
+                taa.reset_exposure(&queue);
+            }
         }
+    }
+
+    // Opt-in PixSomaFullC64GpuRunner live timing & finiteness verification (once on frame 0 scene).
+    if let Some(c64) = c64_runner.as_mut() {
+        let c64_px = (c64_w as usize) * (c64_h as usize);
+        let ps_surf_buf = pixsoma_runner.as_ref().map(|p| p.surfaces_buffer());
+        extract_hdr_and_surf(&mut hdr_f16_cpu, &mut surf_cpu, ps_surf_buf);
+        pack_rv_inputs(&u0, &hdr_f16_cpu, &surf_cpu, &mut hdr_rgb_cpu, &mut rv_guide_cpu);
+        let mut gbuf_c64 = vec![0.0_f32; c64_px * PIXSOMA_C64_GBUFFER_CH];
+        let mut hdr_c64 = vec![[0.0_f32; 3]; c64_px];
+        downsample_for_pixsoma_c64(
+            LIVE_W,
+            LIVE_H,
+            c64_w,
+            c64_h,
+            &hdr_rgb_cpu,
+            &surf_cpu,
+            &mut gbuf_c64,
+            &mut hdr_c64,
+        );
+        c64.upload_inputs(&queue, &gbuf_c64, &hdr_c64, None, None);
+        // Warmup 1 frame, then time 1 GPU dispatch cleanly.
+        let mut w_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("carve_c64_warm"),
+        });
+        c64.encode_pass(&mut w_enc);
+        queue.submit(Some(w_enc.finish()));
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+
+        let t_c64 = Instant::now();
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("carve_c64_run"),
+        });
+        c64.encode_pass(&mut enc);
+        let rb_bytes = (c64_px as u64) * 16;
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("carve_c64_rb"),
+            size: rb_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        enc.copy_buffer_to_buffer(c64.output_delta_buffer(), 0, &rb, 0, rb_bytes);
+        queue.submit(Some(enc.finish()));
+        let slice = rb.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        c64_ms = t_c64.elapsed().as_secs_f64() * 1000.0;
+        let map_res = rx
+            .recv()
+            .expect("pixsoma_full_c64 map_async channel closed unexpectedly");
+        map_res.expect("pixsoma_full_c64 output_delta map_async failed");
+        {
+            let view = slice
+                .get_mapped_range()
+                .expect("pixsoma_full_c64 get_mapped_range failed");
+            let deltas: &[[f32; 4]] = bytemuck::cast_slice(&view);
+            let mut sum_abs = 0.0_f64;
+            let mut cnt = 0usize;
+            for d in deltas {
+                for ch in 0..3 {
+                    if d[ch].is_finite() {
+                        sum_abs += (d[ch] as f64).abs();
+                        cnt += 1;
+                    } else {
+                        c64_non_finite_count += 1;
+                    }
+                }
+            }
+            if cnt > 0 {
+                c64_mean_abs_delta = sum_abs / cnt as f64;
+            }
+        }
+        rb.unmap();
     }
 
     let mut wall_times = Vec::with_capacity(MOTION_FRAMES);
@@ -3121,12 +3691,18 @@ fn main() {
     let mut gpu_rv = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_rv_mask = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_rv_main = Vec::with_capacity(MOTION_FRAMES);
+    let mut gpu_taa = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_pixsoma = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_cinema = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_cinema_aux = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_cinema_comp = Vec::with_capacity(MOTION_FRAMES);
     let mut gpu_tot = Vec::with_capacity(MOTION_FRAMES);
     let mut lumas = Vec::with_capacity(MOTION_FRAMES);
+    let mut lmaxs = Vec::with_capacity(MOTION_FRAMES);
+    let mut flicker_vals = Vec::with_capacity(MOTION_FRAMES);
+    let mut per_frame_records = Vec::with_capacity(MOTION_FRAMES);
+    let mut prev_rgba: Option<Vec<u8>> = None;
+    let mut prev_view_proj: Option<Mat4> = None;
     let mut frame0_rgba = Vec::new();
     let mut max_glint_hdr = 0.0_f32;
     let mut glint_px_count = 0usize;
@@ -3134,12 +3710,15 @@ fn main() {
     let mut sunlit_br_ratio = 0.0_f64;
     let mut plume_moving_px = 0usize;
     let mut plume_max_motion_px = 0.0_f32;
+    let mut total_non_finite_count = 0usize;
+    let max_ui_drift_lsb: Option<f64> = None; // No locked-UI mask applied in carve_live yet.
     let mut final_snow_rgb = [0.0_f64; 3];
 
     for f in 0..MOTION_FRAMES {
         let time_s = f as f32 / 24.0;
         let target_z = f as f32 * 0.45;
         let uf = build_carve_uniforms(LIVE_W, LIVE_H, time_s, target_z, real_video);
+        let cur_vp = Mat4::from_cols_array_2d(&uf.view_proj);
         let (w_ms, g) = render_one(&uf, !cinema_mode);
         wall_times.push(w_ms);
         let (gs, gsc, gpl, gt) = g.map_or((0.0, 0.0, 0.0, 0.0), |[a, b, p, c, _]| (a, b, p, c));
@@ -3158,50 +3737,71 @@ fn main() {
             }
         }
 
+        let mut frame_rv_ms = 0.0_f64;
+        let mut frame_taa_ms = 0.0_f64;
+        let mut frame_ps_ms = 0.0_f64;
+        let mut frame_cn_ms = 0.0_f64;
+        let mut frame_gpu_tot = gs + gsc + gpl + gt;
+        let mut frame_shadow_br = 0.0_f64;
+        let mut frame_sunlit_br = 0.0_f64;
+        let mut frame_max_glint = 0.0_f32;
+        let mut frame_plume_px = 0usize;
+        let mut frame_non_finite = 0usize;
+        let frame_ui_drift_lsb: Option<f64> = None;
+        let mut frame_exp_gain = 1.0_f32;
+
         let rgba = if cinema_mode {
             let ps_surf_buf = pixsoma_runner.as_ref().map(|p| p.surfaces_buffer());
             extract_hdr_and_surf(&mut hdr_f16_cpu, &mut surf_cpu, ps_surf_buf);
             pack_rv_inputs(&uf, &hdr_f16_cpu, &surf_cpu, &mut hdr_rgb_cpu, &mut rv_guide_cpu);
-            if f == 0 {
-                // Measure real snow HDR glint peaks, shadow vs sunlit B/R chromaticity, and M5 plume motion_xy on frame 0.
-                let (mut sh_r, mut sh_b, mut sh_n) = (0.0_f64, 0.0_f64, 0usize);
-                let (mut su_r, mut su_b, mut su_n) = (0.0_f64, 0.0_f64, 0usize);
-                for i in 0..pixel_count {
-                    let mot = rv_guide_cpu[i].motion_px;
-                    let m_len = (mot[0] * mot[0] + mot[1] * mot[1]).sqrt();
-                    if m_len > 1.0 {
-                        plume_moving_px += 1;
+            // Measure real per-frame snow HDR glint peaks, shadow vs sunlit B/R chromaticity,
+            // M5 plume motion_xy, and input scene HDR IEEE non-finite hygiene.
+            frame_non_finite += count_non_finite_rgb(&hdr_rgb_cpu);
+            let (mut sh_r, mut sh_b, mut sh_n) = (0.0_f64, 0.0_f64, 0usize);
+            let (mut su_r, mut su_b, mut su_n) = (0.0_f64, 0.0_f64, 0usize);
+            for i in 0..pixel_count {
+                let [r, g_c, b] = hdr_rgb_cpu[i];
+                let mot = rv_guide_cpu[i].motion_px;
+                let m_len = (mot[0] * mot[0] + mot[1] * mot[1]).sqrt();
+                if m_len > 1.0 {
+                    frame_plume_px += 1;
+                    if f == 0 {
                         plume_max_motion_px = plume_max_motion_px.max(m_len);
                     }
-                    let flags = (surf_cpu[i].depth_flags_rough >> 16) & 0xfff;
-                    let d_f16 = half::f16::from_bits((surf_cpu[i].depth_flags_rough & 0xffff) as u16).to_f32();
-                    if (flags & SURFACE_FLAG_SSS_SNOW) != 0 && d_f16 > 0.2 && d_f16 < 35.0 {
-                        let [r, g_c, b] = hdr_rgb_cpu[i];
-                        let peak = r.max(g_c).max(b);
-                        if peak > max_glint_hdr {
-                            max_glint_hdr = peak;
-                        }
-                        if peak > rv_cfg.starburst_thresh {
-                            glint_px_count += 1;
-                        }
-                        let lum = 0.2126 * r + 0.7152 * g_c + 0.0722 * b;
-                        if lum > 0.05 && lum < 0.65 {
-                            sh_r += r as f64;
-                            sh_b += b as f64;
-                            sh_n += 1;
-                        } else if lum > 1.75 && lum < 3.80 {
-                            su_r += r as f64;
-                            su_b += b as f64;
-                            su_n += 1;
-                        }
+                }
+                let flags = (surf_cpu[i].depth_flags_rough >> 16) & 0xfff;
+                let d_f16 = half::f16::from_bits((surf_cpu[i].depth_flags_rough & 0xffff) as u16).to_f32();
+                if (flags & SURFACE_FLAG_SSS_SNOW) != 0 && d_f16 > 0.2 && d_f16 < 35.0 {
+                    let peak = r.max(g_c).max(b);
+                    if peak > frame_max_glint {
+                        frame_max_glint = peak;
+                    }
+                    if f == 0 && peak > rv_cfg.starburst_thresh {
+                        glint_px_count += 1;
+                    }
+                    let lum = 0.2126 * r + 0.7152 * g_c + 0.0722 * b;
+                    if lum > 0.05 && lum < 0.65 {
+                        sh_r += r as f64;
+                        sh_b += b as f64;
+                        sh_n += 1;
+                    } else if lum > 1.75 && lum < 3.80 {
+                        su_r += r as f64;
+                        su_b += b as f64;
+                        su_n += 1;
                     }
                 }
-                if sh_n > 0 && sh_r > 1e-6 {
-                    shadow_br_ratio = sh_b / sh_r;
-                }
-                if su_n > 0 && su_r > 1e-6 {
-                    sunlit_br_ratio = su_b / su_r;
-                }
+            }
+            if sh_n > 0 && sh_r > 1e-6 {
+                frame_shadow_br = sh_b / sh_r;
+            }
+            if su_n > 0 && su_r > 1e-6 {
+                frame_sunlit_br = su_b / su_r;
+            }
+            if f == 0 {
+                max_glint_hdr = frame_max_glint;
+                shadow_br_ratio = frame_shadow_br;
+                sunlit_br_ratio = frame_sunlit_br;
+                plume_moving_px = frame_plume_px;
             }
 
             let rv = rv_runner.as_mut().expect("rv runner");
@@ -3210,16 +3810,67 @@ fn main() {
             let (rv_ms, rv_mask_ms, rv_main_ms) = rv
                 .dispatch_timed_breakdown(&device, &queue)
                 .unwrap_or((0.0, 0.0, 0.0));
+            frame_rv_ms = rv_ms;
 
-            // Zero-readback chain: RealVideoCameraGpuRunner::output_texture() -> PixSomaV2 (Quarter,
-            // open_hdr_t4_trained) -> FusedPixSomaCineGpuRunner (single full-res upsample + FPCINE01).
+            // Optional M11 TemporalCinemaStabilizerGpuRunner (+ optional M13 auto-exposure).
+            // Note: `taa.output_texture()` ping-pongs internally, so bind updates per frame only
+            // when TAA is enabled; without TAA, setup-time `ps`/`fc` binds stay hoisted outside.
             let ps = pixsoma_runner.as_mut().expect("pixsoma runner");
             let fc = fused_cine_runner.as_mut().expect("fused cinema runner");
+            if let Some(taa) = taa_runner.as_mut() {
+                rv.readback_hdr(&device, &queue, &mut rv_hdr_rgba_cpu)
+                    .expect("rv hdr readback for taa");
+                frame_non_finite += count_non_finite_rgba_hdr(&rv_hdr_rgba_cpu);
+                for i in 0..pixel_count {
+                    let px = rv_hdr_rgba_cpu[i];
+                    rv_hdr_rgb_cpu[i] = [px[0], px[1], px[2]];
+                }
+                compute_taa_reprojection_guide(
+                    &uf,
+                    prev_view_proj,
+                    &surf_cpu,
+                    &rv_guide_cpu,
+                    &mut taa_guide_cpu,
+                    LIVE_W,
+                    LIVE_H,
+                );
+                let taa_cfg = build_alpine_temporal_cinema_config(auto_exposure_enabled, f as u32);
+                taa.set_config(&queue, &taa_cfg);
+                taa.upload_frame(&queue, &rv_hdr_rgb_cpu, &taa_guide_cpu);
+                let (taa_ms, _, _) = taa
+                    .dispatch_timed_breakdown(&device, &queue)
+                    .unwrap_or((0.0, 0.0, 0.0));
+                frame_taa_ms = taa_ms;
+                taa.readback_hdr(&device, &queue, &mut taa_hdr_rgba_cpu)
+                    .expect("taa hdr readback for non-finite audit");
+                frame_non_finite += count_non_finite_rgba_hdr(&taa_hdr_rgba_cpu);
+                if let Ok(exp_state) = taa.readback_exposure_state(&device, &queue) {
+                    frame_exp_gain = exp_state.exp_gain;
+                }
+                // Zero-readback bind of stabilized Rgba16Float output directly into PixSomaV2 + FusedCine!
+                let taa_view = taa
+                    .output_texture()
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                ps.bind_external_hdr(&device, &taa_view);
+                let aux = ps.quarter_aux_views().expect("quarter aux views");
+                fc.bind_pixsoma_inputs(&device, &taa_view, aux, None);
+            } else if f == 0 {
+                // Audit RealVideoCamera output HDR for non-finite values without slowing steady frames.
+                rv.readback_hdr(&device, &queue, &mut rv_hdr_rgba_cpu)
+                    .expect("rv hdr readback for non-finite audit");
+                frame_non_finite += count_non_finite_rgba_hdr(&rv_hdr_rgba_cpu);
+            }
+            total_non_finite_count += frame_non_finite;
+
+            // Zero-readback chain: HDR view -> PixSomaV2 (Quarter, open_hdr_t4_trained)
+            // -> FusedPixSomaCineGpuRunner (single full-res upsample + FPCINE01).
             fc.set_frame_index(&queue, f as u64);
             let (_fused_tot_ms, ps_ms, cn_aux, cn_comp) = fc
                 .dispatch_full_frame_timed(&device, &queue, ps)
                 .unwrap_or((0.0, 0.0, 0.0, 0.0));
             let cn_ms = cn_aux + cn_comp;
+            frame_ps_ms = ps_ms;
+            frame_cn_ms = cn_ms;
             fc.readback_rgba8(&device, &queue, &mut cinema_rgba_cpu)
                 .expect("fused cinema readback");
 
@@ -3251,6 +3902,9 @@ fn main() {
                     gpu_rv_mask.push(rv_mask_ms);
                     gpu_rv_main.push(rv_main_ms);
                 }
+                if frame_taa_ms > 0.0 {
+                    gpu_taa.push(frame_taa_ms);
+                }
                 if ps_ms > 0.0 {
                     gpu_pixsoma.push(ps_ms);
                 }
@@ -3259,32 +3913,73 @@ fn main() {
                     gpu_cinema_aux.push(cn_aux);
                     gpu_cinema_comp.push(cn_comp);
                 }
-                let frame_tot = gs + gsc + gpl + rv_ms + ps_ms + cn_ms;
-                if frame_tot > 0.0 {
-                    gpu_tot.push(frame_tot);
+                frame_gpu_tot = gs + gsc + gpl + rv_ms + frame_taa_ms + ps_ms + cn_ms;
+                if frame_gpu_tot > 0.0 {
+                    gpu_tot.push(frame_gpu_tot);
                 }
             }
             cinema_rgba_cpu.clone()
         } else {
             if g.is_some() {
-                gpu_tot.push(gs + gsc + gpl + gt);
+                gpu_tot.push(frame_gpu_tot);
             }
             readback()
         };
 
-        lumas.push(mean_luma(&rgba));
+        let (fl_mean, fl_max) = mean_and_max_luma(&rgba);
+        let flicker_rms = prev_rgba
+            .as_deref()
+            .map_or(0.0, |prev| compute_flicker_rms(prev, &rgba));
+        if f > 0 {
+            flicker_vals.push(flicker_rms);
+        }
+        lumas.push(fl_mean);
+        lmaxs.push(fl_max);
+        per_frame_records.push(ScorecardFrame {
+            frame: f,
+            time_s,
+            target_z,
+            wall_ms: w_ms,
+            gpu_ms_total: frame_gpu_tot,
+            gpu_shadow_ms: gs,
+            gpu_scene_ms: gsc,
+            gpu_plume_ms: gpl,
+            gpu_rv_ms: frame_rv_ms,
+            gpu_taa_ms: frame_taa_ms,
+            gpu_pixsoma_ms: frame_ps_ms,
+            gpu_cine_ms: frame_cn_ms,
+            lmean: fl_mean,
+            lmax: fl_max,
+            flicker_rms,
+            shadow_br_ratio: frame_shadow_br,
+            sunlit_br_ratio: frame_sunlit_br,
+            max_glint_hdr: frame_max_glint,
+            plume_motion_px: frame_plume_px,
+            non_finite_count: frame_non_finite,
+            ui_drift_lsb: frame_ui_drift_lsb,
+            exposure_gain: frame_exp_gain,
+        });
         if f == 0 {
             image::save_buffer(live_out, &rgba, LIVE_W, LIVE_H, image::ColorType::Rgba8).expect("save f0");
-            frame0_rgba = rgba;
+            frame0_rgba = rgba.clone();
         } else if f == 12 {
             image::save_buffer(&live_out.replace(".png", "_f12.png"), &rgba, LIVE_W, LIVE_H, image::ColorType::Rgba8).expect("save f12");
         }
+        prev_rgba = Some(rgba);
+        prev_view_proj = Some(cur_vp);
     }
 
     let p50_max = |v: &mut Vec<f64>| -> (f64, f64) {
         if v.is_empty() { return (0.0, 0.0); }
         v.sort_by(f64::total_cmp);
         (v[v.len() / 2], *v.last().unwrap_or(&0.0))
+    };
+    let percentile = |v: &[f64], p: f64| -> f64 {
+        if v.is_empty() { return 0.0; }
+        let mut s = v.to_vec();
+        s.sort_by(f64::total_cmp);
+        let idx = (((s.len() - 1) as f64) * p).round() as usize;
+        s[idx.min(s.len() - 1)]
     };
     let (wp50, wmax) = p50_max(&mut wall_times);
     let (sp50, _) = p50_max(&mut gpu_shad);
@@ -3294,18 +3989,31 @@ fn main() {
     let (rvp50, _) = p50_max(&mut gpu_rv);
     let (rv_mask_p50, _) = p50_max(&mut gpu_rv_mask);
     let (rv_main_p50, _) = p50_max(&mut gpu_rv_main);
+    let (taap50, _) = p50_max(&mut gpu_taa);
     let (psp50, _) = p50_max(&mut gpu_pixsoma);
     let (cnp50, _) = p50_max(&mut gpu_cinema);
     let (cn_aux_p50, _) = p50_max(&mut gpu_cinema_aux);
     let (cn_comp_p50, _) = p50_max(&mut gpu_cinema_comp);
     let (gp50, gmax) = p50_max(&mut gpu_tot);
+    let gp99 = percentile(&gpu_tot, 0.99);
+    let fps_p50 = if gp50 > 1e-6 { 1000.0 / gp50 } else { 0.0 };
     let lmin = lumas.iter().copied().fold(f64::INFINITY, f64::min);
-    let lmax = lumas.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let lmean = lumas.iter().sum::<f64>() / lumas.len() as f64;
-    let drift = ((lmax - lmin) / lmean.max(1e-6)) * 100.0;
+    let lmax = lmaxs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let lmean = lumas.iter().sum::<f64>() / lumas.len().max(1) as f64;
+    let lframe_max = lumas.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let drift = ((lframe_max - lmin) / lmean.max(1e-6)) * 100.0;
+    let flicker_mean = if flicker_vals.is_empty() {
+        0.0
+    } else {
+        flicker_vals.iter().sum::<f64>() / flicker_vals.len() as f64
+    };
+    let flicker_p95 = percentile(&flicker_vals, 0.95);
+    let flicker_max = flicker_vals.iter().copied().fold(0.0_f64, f64::max);
 
     let mode_label = if flat_aces {
         "Wave 4 Flat ACES Baseline (--flat-aces)"
+    } else if cinema_mode && taa_enabled {
+        "Grand Real-Video M1+M4+M5+M7(open_hdr_t4)+M9+M11(TAA)+M12 + RealVideoCameraGpuRunner + FusedPixSomaCineGpuRunner"
     } else if cinema_mode {
         "Grand Real-Video M1+M4+M5+M7(open_hdr_t4)+M9+M12 + RealVideoCameraGpuRunner + FusedPixSomaCineGpuRunner"
     } else {
@@ -3319,7 +4027,7 @@ fn main() {
     if !gpu_tot.is_empty() {
         if cinema_mode {
             let scene_ms = sp50 + scp50 + plp50;
-            let total_ms = scene_ms + rvp50 + psp50 + cnp50;
+            let total_ms = scene_ms + rvp50 + taap50 + psp50 + cnp50;
             let fps = if total_ms > 1e-6 { 1000.0 / total_ms } else { 0.0 };
             let saved_mb = fused_cine_runner
                 .as_ref()
@@ -3329,24 +4037,101 @@ fn main() {
             let luma3 = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
             let mie_ratio = luma3(mie_fwd) / luma3(mie_side).max(1e-6);
             println!(
-                "GPU pass timestamps (LIVE grand real-video chain): scene_ms={scene_ms:.3}ms (shadow={sp50:.3}ms + main={scp50:.3}ms + plume_m5={plp50:.3}ms) | rv_camera_ms={rvp50:.3}ms (star_mask={rv_mask_p50:.3}ms + main={rv_main_p50:.3}ms) | pixsoma_q_ms={psp50:.3}ms (open_hdr_t4 lambda={pixsoma_lambda:.2} floor={pixsoma_floor:.2}) | fused_cine_ms={cnp50:.3}ms (aux={cn_aux_p50:.3}ms + fused_comp={cn_comp_p50:.3}ms, saved={saved_mb:.2}MiB HDR) | total_ms={total_ms:.3}ms (p50_sum={gp50:.3}ms, max={gmax:.3}ms, {fps:.1} FPS)"
+                "GPU pass timestamps (LIVE grand real-video chain): scene_ms={scene_ms:.3}ms (shadow={sp50:.3}ms + main={scp50:.3}ms + plume_m5={plp50:.3}ms) | rv_camera_ms={rvp50:.3}ms (star_mask={rv_mask_p50:.3}ms + main={rv_main_p50:.3}ms) | taa_ms={taap50:.3}ms (enabled={taa_enabled} ae={auto_exposure_enabled}) | pixsoma_q_ms={psp50:.3}ms (open_hdr_t4 lambda={pixsoma_lambda:.2} floor={pixsoma_floor:.2}) | fused_cine_ms={cnp50:.3}ms (aux={cn_aux_p50:.3}ms + fused_comp={cn_comp_p50:.3}ms, saved={saved_mb:.2}MiB HDR) | total_ms={total_ms:.3}ms (p50_sum={gp50:.3}ms, p99={gp99:.3}ms, max={gmax:.3}ms, {fps:.1} FPS)"
             );
             println!(
-                "GPU steady-state active-clock p50 (1920x1080 zero-stall): scene={:.3}ms | rv_camera={:.3}ms | pixsoma_q={:.3}ms | fused_cine={:.3}ms | total={:.3}ms ({:.1} FPS, target <= 12.50ms)",
-                steady_gpu_ms[0], steady_gpu_ms[1], steady_gpu_ms[2], steady_gpu_ms[3], steady_gpu_ms[4], steady_gpu_ms[5]
+                "GPU steady-state active-clock p50 (1920x1080 zero-stall): scene={:.3}ms | rv_camera={:.3}ms | taa={:.3}ms | pixsoma_q={:.3}ms | fused_cine={:.3}ms | total={:.3}ms ({:.1} FPS, target <= 12.50ms)",
+                steady_gpu_ms[0], steady_gpu_ms[1], steady_gpu_ms[2], steady_gpu_ms[3], steady_gpu_ms[4], steady_gpu_ms[5], steady_gpu_ms[6]
             );
             println!(
-                "real-video snow & M5 plume telemetry (f0): max_glint_hdr={max_glint_hdr:.2} (glint_px>{:.1}={glint_px_count}) | shadow B/R={shadow_br_ratio:.3} (>=1.25) | sunlit B/R={sunlit_br_ratio:.3} (<=1.05) | plume_motion_px={plume_moving_px} (max={plume_max_motion_px:.1}px, mie_g={PLUME_MIE_ANISOTROPY_G:.2} fwd/side={mie_ratio:.2}x) | final_sunlit_snow_sRGB=[{:.1}, {:.1}, {:.1}]",
+                "real-video snow & M5 plume telemetry (f0): max_glint_hdr={max_glint_hdr:.2} (glint_px>{:.1}={glint_px_count}) | shadow B/R={shadow_br_ratio:.3} (>=1.25) | sunlit B/R={sunlit_br_ratio:.3} (<=1.05) | plume_motion_px={plume_moving_px} (max={plume_max_motion_px:.1}px, mie_g={PLUME_MIE_ANISOTROPY_G:.2} fwd/side={mie_ratio:.2}x) | non_finite={total_non_finite_count} | final_sunlit_snow_sRGB=[{:.1}, {:.1}, {:.1}]",
                 rv_cfg.starburst_thresh, final_snow_rgb[0], final_snow_rgb[1], final_snow_rgb[2]
             );
         } else {
-            println!("GPU pass timestamps: shadow={sp50:.3}ms scene={scp50:.3}ms plume={plp50:.3}ms tonemap={tp50:.3}ms | sum_p50={gp50:.3}ms sum_max={gmax:.3}ms");
+            println!("GPU pass timestamps: shadow={sp50:.3}ms scene={scp50:.3}ms plume={plp50:.3}ms tonemap={tp50:.3}ms | sum_p50={gp50:.3}ms sum_p99={gp99:.3}ms sum_max={gmax:.3}ms");
         }
     } else {
         println!("GPU pass timestamps: unavailable on adapter");
     }
-    println!("temporal luma: min={lmin:.2} mean={lmean:.2} max={lmax:.2} drift={drift:.3}%");
+    if pixsoma_c64_enabled {
+        println!(
+            "pixsoma_full_c64: active={} dims={}x{} vram={c64_vram_mib:.2}MiB ms={c64_ms:.3}ms non_finite={c64_non_finite_count} mean_abs_delta={c64_mean_abs_delta:.6} | note={}",
+            c64_runner.is_some(),
+            c64_w,
+            c64_h,
+            c64_guard_note.as_deref().unwrap_or("none"),
+        );
+    }
+    println!(
+        "temporal luma: min={lmin:.2} mean={lmean:.2} max={lframe_max:.2} peak_px={lmax:.2} drift={drift:.3}% | flicker_rms: mean={flicker_mean:.5} p95={flicker_p95:.5} max={flicker_max:.5}"
+    );
     println!("saved: f0={live_out} f12={}", live_out.replace(".png", "_f12.png"));
+
+    if let Some(ref sc_path) = scorecard_json_path {
+        assert_eq!(count_non_finite_rgb(&[[1.0, f32::NAN, 0.0], [0.5, 0.5, 0.5]]), 1);
+        assert_eq!(
+            count_non_finite_rgba_hdr(&[[1.0, 2.0, 3.0, f32::NAN], [f32::INFINITY, 0.0, 0.0, 1.0]]),
+            1
+        );
+
+        let report = ScorecardReport {
+            mode: mode_label.to_string(),
+            adapter: info.name.clone(),
+            backend: format!("{:?}", info.backend),
+            width: LIVE_W,
+            height: LIVE_H,
+            frames: MOTION_FRAMES,
+            timestamp_query: has_ts,
+            taa_enabled,
+            auto_exposure_enabled,
+            pixsoma_c64_enabled,
+            pixsoma_c64_dims: pixsoma_c64_enabled.then_some([c64_w, c64_h]),
+            pixsoma_c64_vram_mib: c64_vram_mib,
+            pixsoma_c64_ms: c64_ms,
+            pixsoma_c64_non_finite_count: c64_non_finite_count,
+            pixsoma_c64_mean_abs_delta: c64_mean_abs_delta,
+            pixsoma_c64_guard_note: c64_guard_note.clone(),
+            gpu_ms_p50: gp50,
+            gpu_ms_p99: gp99,
+            fps_p50,
+            wall_ms_p50: wp50,
+            wall_ms_max: wmax,
+            steady_gpu_ms: SteadyGpuBreakdown {
+                scene_ms: steady_gpu_ms[0],
+                rv_camera_ms: steady_gpu_ms[1],
+                taa_ms: steady_gpu_ms[2],
+                pixsoma_q_ms: steady_gpu_ms[3],
+                fused_cine_ms: steady_gpu_ms[4],
+                total_ms: steady_gpu_ms[5],
+                fps: steady_gpu_ms[6],
+            },
+            lmin,
+            lmean,
+            lmax,
+            luma_drift_pct: drift,
+            flicker_rms_mean: flicker_mean,
+            flicker_rms_p95: flicker_p95,
+            flicker_rms_max: flicker_max,
+            shadow_br_ratio,
+            sunlit_br_ratio,
+            max_glint_hdr,
+            glint_px_count,
+            plume_motion_px: plume_moving_px,
+            plume_max_motion_px,
+            non_finite_count: total_non_finite_count,
+            ui_drift_lsb: max_ui_drift_lsb,
+            final_sunlit_snow_srgb: final_snow_rgb,
+            per_frame: per_frame_records,
+        };
+        let json = serde_json::to_string_pretty(&report).expect("serialize scorecard json");
+        if let Some(parent) = Path::new(sc_path).parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        std::fs::write(sc_path, json).expect("write scorecard json");
+        println!("saved scorecard: {sc_path}");
+    }
     if pixsoma_check || cinema_mode {
         let gbuf_bytes = (LIVE_W as usize) * (LIVE_H as usize) * std::mem::size_of::<PixSomaSurfaceCompact>();
         let hdr_bytes = (LIVE_W as usize) * (LIVE_H as usize) * 8;
@@ -3728,5 +4513,243 @@ mod tests {
         assert_eq!(u_flat.extra[2], 0.0);
         assert_eq!(u_rv.carve_info[3], 1.0);
         assert_eq!(u_flat.carve_info[3], 0.0);
+    }
+
+    #[test]
+    fn pixsoma_c64_vram_guard_allows_quarter_and_rejects_full_1080p() {
+        let default_binding = 128 * 1024 * 1024;
+        // Quarter-res 480x270 = ~87 MiB total, ~31.6 MiB feature buffer -> ALLOWED.
+        let ok_bytes = check_pixsoma_c64_budget(LIVE_W / 4, LIVE_H / 4, default_binding)
+            .expect("quarter-res PixSomaFullC64 must fit safely");
+        assert!(ok_bytes < 100 * 1024 * 1024, "unexpectedly large quarter-res VRAM: {ok_bytes}");
+        // Full 1080p = ~1.36 GiB total, ~506 MiB feature buffer -> REJECTED cleanly.
+        assert!(check_pixsoma_c64_budget(LIVE_W, LIVE_H, default_binding).is_err());
+        assert!(check_pixsoma_c64_budget(LIVE_W, LIVE_H, 2 * 1024 * 1024 * 1024).is_err());
+    }
+
+    #[test]
+    fn temporal_cinema_reprojection_matches_prev_minus_curr() {
+        let cfg = build_alpine_temporal_cinema_config(false, 3);
+        assert_eq!(cfg.auto_exposure_enabled, 0);
+        assert_eq!(cfg.frame_index, 3);
+        assert!(cfg.history_blend_max > 0.7 && cfg.history_blend_max < 1.0);
+
+        let u0 = build_carve_uniforms(64, 64, 0.0, 0.0, true);
+        let u1 = build_carve_uniforms(64, 64, 1.0 / 24.0, 0.45, true);
+        let pvp = Mat4::from_cols_array_2d(&u0.view_proj);
+        let depth_bits = half::f16::from_f32(5.0).to_bits() as u32;
+        let surf = vec![
+            PixSomaV2SurfaceCompact {
+                normal_oct: 0,
+                albedo_rgb9e5: 0,
+                motion_f16x2: 0,
+                depth_flags_rough: depth_bits | (SURFACE_FLAG_SSS_SNOW << 16),
+            };
+            64 * 64
+        ];
+        let base_g = vec![RealVideoGuidePixel::default(); 64 * 64];
+        let mut out_g = vec![RealVideoGuidePixel::default(); 64 * 64];
+        compute_taa_reprojection_guide(&u1, Some(pvp), &surf, &base_g, &mut out_g, 64, 64);
+        let center = out_g[32 * 64 + 32].motion_px;
+        assert!(center[0].is_finite() && center[1].is_finite());
+        // With moving camera target_z += 0.45, reprojected center motion must be non-zero.
+        let mag = (center[0] * center[0] + center[1] * center[1]).sqrt();
+        assert!(mag > 0.05, "expected non-zero reprojection vector on moving camera, got {center:?}");
+    }
+
+    #[test]
+    fn static_camera_off_center_reprojection_is_zero_and_plume_velocity_preserved() {
+        assert!(!need_hdr_surf_extract(false, false));
+        assert!(need_hdr_surf_extract(true, false));
+        assert!(need_hdr_surf_extract(false, true));
+        assert!(need_hdr_surf_extract(true, true));
+
+        let u0 = build_carve_uniforms(LIVE_W, LIVE_H, 0.0, 0.0, true);
+        let pvp = Mat4::from_cols_array_2d(&u0.view_proj);
+        let depth_bits = half::f16::from_f32(8.0).to_bits() as u32;
+        let n = (LIVE_W as usize) * (LIVE_H as usize);
+        let surf = vec![
+            PixSomaV2SurfaceCompact {
+                normal_oct: 0,
+                albedo_rgb9e5: 0,
+                motion_f16x2: 0,
+                depth_flags_rough: depth_bits | (SURFACE_FLAG_SSS_SNOW << 16),
+            };
+            n
+        ];
+        let mut base_g = vec![RealVideoGuidePixel::default(); n];
+        // Inject strong forward plume velocity at (480, 270) to confirm it is NOT overwritten.
+        base_g[270 * LIVE_W as usize + 480].motion_px = [9.5, -4.25];
+        let mut out_g = vec![RealVideoGuidePixel::default(); n];
+        compute_taa_reprojection_guide(&u0, Some(pvp), &surf, &base_g, &mut out_g, LIVE_W, LIVE_H);
+
+        for (x, y) in [(120, 90), (1800, 90), (120, 990), (1800, 990), (960, 540)] {
+            let m = out_g[y * LIVE_W as usize + x].motion_px;
+            assert!(
+                m[0].abs() < 1e-2 && m[1].abs() < 1e-2,
+                "static camera off-center ({x},{y}) must reproject to ~0, got {m:?}"
+            );
+        }
+        let plume_m = out_g[270 * LIVE_W as usize + 480].motion_px;
+        assert!(
+            (plume_m[0] + 9.5).abs() < 0.05 && (plume_m[1] - 4.25).abs() < 0.05,
+            "expected preserved backward plume motion (-9.5, +4.25), got {plume_m:?}"
+        );
+    }
+
+    #[test]
+    fn temporal_cinema_stabilizer_integrates_zero_readback_with_fused_cine() {
+        let instance = wgpu::Instance::default();
+        let Some(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        }))
+        .ok() else {
+            return;
+        };
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("carve_taa_integration_test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            return;
+        };
+
+        let (w, h) = (64u32, 64u32);
+        let n = (w * h) as usize;
+        let hdr0 = vec![[1.2_f32, 1.25, 1.3]; n];
+        let hdr1 = vec![[1.4_f32, 1.45, 1.5]; n];
+        let guide = vec![
+            RealVideoGuidePixel {
+                depth: 4.5,
+                normal: [0.0, 0.9, 0.4],
+                motion_px: [0.0, 0.0],
+                flags: 0,
+            };
+            n
+        ];
+        let mut taa = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+        let weights = PixSomaV2Weights::open_hdr_t4_trained();
+        let mut ps = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, PixSomaV2Scale::Quarter);
+        let (cart, fcfg, glare) = build_alpine_cinema_stock();
+        let mut fc = FusedPixSomaCineGpuRunner::new(&device, &queue, w, h);
+        fc.set_cartridge(&queue, &cart, &fcfg, Some(&glare));
+
+        for (fi, frame_hdr) in [&hdr0, &hdr1].into_iter().enumerate() {
+            taa.set_config(&queue, &build_alpine_temporal_cinema_config(false, fi as u32));
+            taa.upload_frame(&queue, frame_hdr, &guide);
+            let _ = taa.dispatch_timed(&device, &queue);
+            let taa_view = taa.output_texture().create_view(&wgpu::TextureViewDescriptor::default());
+            ps.bind_external_hdr(&device, &taa_view);
+            fc.bind_pixsoma_inputs(&device, &taa_view, ps.quarter_aux_views().expect("aux"), None);
+            let _ = fc.dispatch_full_frame_timed(&device, &queue, &mut ps);
+        }
+        let mut rgba = Vec::new();
+        fc.readback_rgba8(&device, &queue, &mut rgba).expect("fused rgba8");
+        assert_eq!(rgba.len(), n * 4);
+        assert!(mean_luma(&rgba) > 10.0);
+    }
+
+    #[test]
+    fn scorecard_json_serializes_required_telemetry_fields() {
+        let prev = vec![100u8, 100, 100, 255, 120, 120, 120, 255];
+        let cur = vec![110u8, 110, 110, 255, 110, 110, 110, 255];
+        let fl = compute_flicker_rms(&prev, &cur);
+        assert!((fl - (10.0 / 255.0)).abs() < 1e-6);
+
+        assert_eq!(count_non_finite_rgb(&[[1.0, f32::NAN, 0.0], [0.5, 0.5, 0.5]]), 1);
+        assert_eq!(
+            count_non_finite_rgba_hdr(&[[1.0, 2.0, 3.0, f32::NAN], [f32::INFINITY, 0.0, 0.0, 1.0]]),
+            1
+        );
+
+        let report = ScorecardReport {
+            mode: "test".to_string(),
+            adapter: "mock".to_string(),
+            backend: "Metal".to_string(),
+            width: LIVE_W,
+            height: LIVE_H,
+            frames: 1,
+            timestamp_query: true,
+            taa_enabled: true,
+            auto_exposure_enabled: false,
+            pixsoma_c64_enabled: true,
+            pixsoma_c64_dims: Some([480, 270]),
+            pixsoma_c64_vram_mib: 87.0,
+            pixsoma_c64_ms: 1.5,
+            pixsoma_c64_non_finite_count: 0,
+            pixsoma_c64_mean_abs_delta: 0.01,
+            pixsoma_c64_guard_note: Some("ok".to_string()),
+            gpu_ms_p50: 8.5,
+            gpu_ms_p99: 10.2,
+            fps_p50: 117.6,
+            wall_ms_p50: 9.0,
+            wall_ms_max: 11.0,
+            steady_gpu_ms: SteadyGpuBreakdown {
+                scene_ms: 2.0,
+                rv_camera_ms: 2.5,
+                taa_ms: 0.8,
+                pixsoma_q_ms: 1.2,
+                fused_cine_ms: 1.5,
+                total_ms: 8.0,
+                fps: 125.0,
+            },
+            lmin: 120.0,
+            lmean: 125.0,
+            lmax: 255.0,
+            luma_drift_pct: 4.0,
+            flicker_rms_mean: fl,
+            flicker_rms_p95: fl,
+            flicker_rms_max: fl,
+            shadow_br_ratio: 1.55,
+            sunlit_br_ratio: 0.94,
+            max_glint_hdr: 9.5,
+            glint_px_count: 140,
+            plume_motion_px: 12_000,
+            plume_max_motion_px: 14.5,
+            non_finite_count: 0,
+            ui_drift_lsb: None,
+            final_sunlit_snow_srgb: [220.0, 222.0, 220.0],
+            per_frame: vec![ScorecardFrame {
+                frame: 0,
+                time_s: 0.0,
+                target_z: 0.0,
+                wall_ms: 9.0,
+                gpu_ms_total: 8.5,
+                gpu_shadow_ms: 0.5,
+                gpu_scene_ms: 1.0,
+                gpu_plume_ms: 0.5,
+                gpu_rv_ms: 2.5,
+                gpu_taa_ms: 0.8,
+                gpu_pixsoma_ms: 1.2,
+                gpu_cine_ms: 1.5,
+                lmean: 125.0,
+                lmax: 255.0,
+                flicker_rms: fl,
+                shadow_br_ratio: 1.55,
+                sunlit_br_ratio: 0.94,
+                max_glint_hdr: 9.5,
+                plume_motion_px: 12_000,
+                non_finite_count: 0,
+                ui_drift_lsb: None,
+                exposure_gain: 1.0,
+            }],
+        };
+        let v: serde_json::Value = serde_json::from_str(&serde_json::to_string(&report).unwrap()).unwrap();
+        for key in [
+            "gpu_ms_p50", "gpu_ms_p99", "fps_p50", "lmean", "lmax",
+            "flicker_rms_mean", "shadow_br_ratio", "sunlit_br_ratio",
+            "max_glint_hdr", "plume_motion_px", "non_finite_count",
+            "ui_drift_lsb", "per_frame",
+        ] {
+            assert!(v.get(key).is_some(), "missing scorecard key {key}");
+        }
+        assert!(v["ui_drift_lsb"].is_null());
+        assert!(v["per_frame"][0].get("flicker_rms").is_some());
     }
 }
