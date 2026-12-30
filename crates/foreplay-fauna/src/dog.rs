@@ -368,6 +368,9 @@ impl Look {
 /// `at` for 0, and `low` and `high` at the ends of the dial, by steps of the
 /// same share.
 pub(crate) fn span(d: f32, low: f32, at: f32, high: f32) -> f32 {
+    if !d.is_finite() {
+        return at;
+    }
     let end = if d < 0.0 { low } else { high };
     at * (end / at).powf(d.abs())
 }
@@ -1025,4 +1028,70 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3],
         },
         shape: None,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_dog_sane(plan: &Plan) {
+        assert!(!plan.bones.is_empty() && !plan.flesh.is_empty());
+        for (i, b) in plan.bones.iter().enumerate() {
+            assert!(b.head.is_finite() && b.tail.is_finite(), "{} bone {i} non-finite", plan.name);
+            if let Some(p) = b.parent {
+                assert!(p < i, "{} bone {i} parent {p} not topological", plan.name);
+            }
+        }
+        for (i, f) in plan.flesh.iter().enumerate() {
+            assert!(f.bone < plan.bones.len(), "{} flesh {i} bone oob", plan.name);
+            assert!(f.a.is_finite() && f.b.is_finite() && f.ra.is_finite() && f.rb.is_finite());
+            assert!(f.ra > 0.0 && f.rb > 0.0 && f.wide > 0.0, "{} flesh {i} non-positive", plan.name);
+        }
+        for [l, r] in [[0, 1], [2, 3]] {
+            let bl = plan.bones[plan.legs[l].foot];
+            let br = plan.bones[plan.legs[r].foot];
+            assert!((bl.tail.x + br.tail.x).abs() < 1e-4, "{} asymmetric foot", plan.name);
+            assert!((bl.tail.y - br.tail.y).abs() < 1e-4);
+            assert!((bl.tail.z - br.tail.z).abs() < 1e-4);
+        }
+        assert!((plan.eyes[0].x + plan.eyes[1].x).abs() < 1e-4, "{} asymmetric eyes", plan.name);
+        assert!(plan.mass > 2.0 && plan.mass < 90.0 && plan.mass.is_finite(), "{} bad mass {}", plan.name, plan.mass);
+        assert!(plan.shoulder() > 0.15 && plan.shoulder().is_finite());
+    }
+
+    #[test]
+    fn all_dog_breeds_have_valid_symmetry_bounds_and_distinct_silhouettes() {
+        let base = Plan::dog(&Dials::default(), 1);
+        let lab = Plan::labrador(1);
+        let gsd = Plan::german_shepherd(1);
+        let husky = Plan::husky(1);
+        let dachshund = Plan::dachshund(1);
+        let greyhound = Plan::greyhound(1);
+        let bulldog = Plan::bulldog(1);
+
+        for dog in [&base, &lab, &gsd, &husky, &dachshund, &greyhound, &bulldog] {
+            assert_dog_sane(dog);
+        }
+
+        // Real breed silhouette invariants.
+        assert!(greyhound.shoulder() > dachshund.shoulder(), "greyhound must stand taller than dachshund");
+        assert!(greyhound.shoulder() > bulldog.shoulder(), "greyhound must stand taller than bulldog");
+        let trunk_len = |p: &Plan| (p.bones[CHEST].head - p.bones[PELVIS].head).length().max(1e-4);
+        assert!(
+            dachshund.shoulder() / trunk_len(&dachshund) < greyhound.shoulder() / trunk_len(&greyhound),
+            "dachshund leg/body ratio must be lower than greyhound"
+        );
+        let muzzle_len = |p: &Plan| (p.bones[HEAD].tail - p.bones[HEAD].head).length();
+        assert!(
+            muzzle_len(&bulldog) < muzzle_len(&greyhound),
+            "bulldog muzzle must be shorter than greyhound"
+        );
+
+        // Guard span() against NaN/Inf dials while preserving endpoints.
+        assert_eq!(span(0.0, 0.5, 1.0, 2.0), 1.0);
+        assert!((span(-1.0, 0.5, 1.0, 2.0) - 0.5).abs() < 1e-6);
+        assert!((span(1.0, 0.5, 1.0, 2.0) - 2.0).abs() < 1e-6);
+        assert_eq!(span(f32::NAN, 0.5, 1.0, 2.0), 1.0);
+        assert_eq!(span(f32::INFINITY, 0.5, 1.0, 2.0), 1.0);
+    }
 }

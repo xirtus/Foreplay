@@ -370,3 +370,112 @@ fn whip(i: usize, n: usize, sway: f32) -> Vec3 {
 fn thick(t: f32) -> f32 {
     0.0046 * (1.0 - t).powf(0.7) + 0.0008
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manta_wing_lift_is_bilaterally_symmetric_and_curls_with_flap() {
+        for s in [0.0_f32, 0.1, 0.2, 0.35, 0.5] {
+            let [lead, trail] = edges(s);
+            assert!(lead.is_finite() && trail.is_finite());
+            assert!(trail > lead, "s={s} trailing edge {trail} must sit behind leading edge {lead}");
+        }
+
+        // Bilateral SDF symmetry across disc, horns, head, and tail.
+        for up in [-0.28_f32, 0.0, 0.28] {
+            for p in [
+                vec3(0.05, 0.01, 0.11),
+                vec3(0.22, 0.02, 0.30),
+                vec3(0.38, -0.01, 0.44),
+                vec3(0.18, -0.03, 0.08),
+                vec3(-0.04, 0.0, 0.09),
+            ] {
+                let d_l = far(p, up, 0.004);
+                let d_r = far(vec3(p.x, p.y, -p.z), up, 0.004);
+                assert!(d_l.is_finite() && d_r.is_finite());
+                assert!((d_l - d_r).abs() < 1e-5, "asymmetric SDF at {p:?} up={up}: {d_l} vs {d_r}");
+
+                let c = hide(p, up);
+                assert!(c.is_finite() && c.min_element() >= 0.0 && c.max_element() <= 1.5, "bad hide color {c:?}");
+            }
+        }
+
+        // Wingtip lift scales monotonically with upstroke/downstroke sign.
+        let l_down = lift(0.29, 0.5, -0.25);
+        let l_zero = lift(0.29, 0.5, 0.0);
+        let l_up = lift(0.29, 0.5, 0.25);
+        assert!(l_down < l_zero && l_zero < l_up, "expected monotonic tip lift: {l_down} < {l_zero} < {l_up}");
+        assert!((l_up - l_zero).abs() > 0.05, "wingtip lift too small: {}", l_up - l_zero);
+
+        // Whip tail extends rearward and flips sides symmetrically with sway.
+        let w_pos = whip(8, 10, 0.5);
+        let w_neg = whip(8, 10, -0.5);
+        assert!(w_pos.is_finite() && w_neg.is_finite() && w_pos.x > 0.49);
+        assert!((w_pos.z + w_neg.z).abs() < 1e-5);
+    }
+
+    #[test]
+    fn manta_mesh_and_flap_cycle_have_valid_normals_and_wingtip_sweep() {
+        let body = MANTA.grow();
+        assert!(!body.vertices.is_empty() && !body.indices.is_empty());
+        assert_eq!(body.indices.len() % 3, 0);
+
+        let n_verts = body.vertices.len() as u32;
+        let (mut min_p, mut max_p) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for v in &body.vertices {
+            assert!(v.pos.is_finite() && v.normal.is_finite() && v.colour.is_finite());
+            let nlen = v.normal.length();
+            assert!((nlen - 1.0).abs() < 1e-2, "non-unit normal length {nlen} at {:?}", v.pos);
+            let wsum: f32 = v.weights.iter().sum();
+            assert!((wsum - 1.0).abs() < 1e-3, "bone weight sum {wsum}");
+            assert!(v.bones.iter().all(|&b| usize::from(b) < body.rest.len()));
+            min_p = min_p.min(v.pos);
+            max_p = max_p.max(v.pos);
+        }
+        for tri in body.indices.chunks_exact(3) {
+            assert!(tri[0] < n_verts && tri[1] < n_verts && tri[2] < n_verts);
+            let a = body.vertices[tri[0] as usize].pos;
+            let b = body.vertices[tri[1] as usize].pos;
+            let c = body.vertices[tri[2] as usize].pos;
+            let area2 = (b - a).cross(c - a).length();
+            assert!(area2.is_finite(), "non-finite triangle area");
+        }
+        // Real 4.6 m wingspan centered symmetrically along X (ahead is -X or Z depending on grow()).
+        let span = max_p - min_p;
+        assert!(span.max_element() > 3.5 && span.max_element() < 5.5, "unexpected manta span {span:?}");
+
+        let mut ray = MANTA.swimmer(Vec3::ZERO, 0.0, 0.25);
+        let wing_n = MANTA.folds.len();
+        let left_tip = wing_n;
+        let right_tip = 2 * wing_n;
+        let (mut min_l, mut max_l) = (f32::MAX, f32::MIN);
+        let (mut min_r, mut max_r) = (f32::MAX, f32::MIN);
+        for _ in 0..180 {
+            ray.step(1.0 / 60.0, vec3(25.0, 0.0, 0.0), false);
+            let pose = ray.pose();
+            let (trunk_q, trunk_p) = pose.joints[0];
+            for (q, p) in &pose.joints {
+                assert!(q.is_finite() && p.is_finite());
+                assert!((q.length() - 1.0).abs() < 1e-3);
+            }
+            let l_local = trunk_q.inverse() * (pose.joints[left_tip].1 - trunk_p);
+            let r_local = trunk_q.inverse() * (pose.joints[right_tip].1 - trunk_p);
+            min_l = min_l.min(l_local.y);
+            max_l = max_l.max(l_local.y);
+            min_r = min_r.min(r_local.y);
+            max_r = max_r.max(r_local.y);
+        }
+        let sweep_l = max_l - min_l;
+        let sweep_r = max_r - min_r;
+        assert!(
+            sweep_l > 0.15 && sweep_r > 0.15,
+            "expected non-zero manta pectoral wingtip sweep: L={sweep_l:.3} R={sweep_r:.3}"
+        );
+        assert!(
+            (sweep_l - sweep_r).abs() < 0.25 * sweep_l.max(sweep_r),
+            "expected symmetric wingtip flapping sweep: L={sweep_l:.3} R={sweep_r:.3}"
+        );
+    }
+}
