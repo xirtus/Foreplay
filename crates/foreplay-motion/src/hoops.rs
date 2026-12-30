@@ -717,15 +717,21 @@ impl Hooper {
         let mut quick = 5.0;
         // A ball that is far ahead is leant after.
         let reach = (0.9 * (at.z / size - 0.48)).clamp(0.0, 0.4);
-        let mut own = f32::from(u8::from(m.body.is_none() || speed < 0.15));
+        // Hands reach relative to `m.yaw`; when the locomotion body's heading lags
+        // behind while reaching for or holding the ball, square the hips/trunk up
+        // to `m.yaw` instead of reaching behind the back.
+        let yaw_lag = m.body.map_or(0.0, |b| wrap_pi(m.yaw - crate::skeleton::yaw_of(b.rot[0])).abs());
+        let mut own = f32::from(u8::from(m.body.is_none() || speed < 0.15 || yaw_lag > 0.35));
         match self.phase {
-            Phase::Free if want == Want::Get && at.with_y(0.0).length() < if at.y < 0.6 * size { 0.80 } else { 1.15 } * size && at.y < 1.6 * size => {
-                // Whose arms are short goes down further.
-                let short = low_enough(self.low, self.stoop(at)) && self.gap.iter().any(|g| *g > 0.045);
-                self.stretch = (self.stretch + if short { 0.9 * dt } else { 0.0 }).min(0.35);
-                low = self.stoop(at) + 0.5 * self.stretch;
-                bow = 0.05 + 1.15 * self.stoop(at) + self.stretch;
-                own = f32::from(u8::from(m.body.is_none() || speed < 0.8));
+            Phase::Free if want == Want::Get && at.with_y(0.0).length() < if at.y < 0.6 * size { 0.80 } else { 1.15 } * size && at.y < 2.2 * size => {
+                if at.y < 1.6 * size {
+                    // Whose arms are short goes down further.
+                    let short = low_enough(self.low, self.stoop(at)) && self.gap.iter().any(|g| *g > 0.045);
+                    self.stretch = (self.stretch + if short { 0.9 * dt } else { 0.0 }).min(0.35);
+                    low = self.stoop(at) + 0.5 * self.stretch;
+                    bow = 0.05 + 1.15 * self.stoop(at) + self.stretch;
+                }
+                own = f32::from(u8::from(m.body.is_none() || speed < 0.8 || yaw_lag > 0.35));
             }
             Phase::Free => own = f32::from(u8::from(m.body.is_none())),
             Phase::Hold => {
@@ -1440,5 +1446,38 @@ mod tests {
         // (allowing < 0.02 deg for tiny pre-jump settle differences between soft and stiff runs).
         let frame_of_jump = max_give_delta(&jsoft, &jstiff, 30..31);
         assert!(frame_of_jump[0] < 0.02 && frame_of_jump[1] < 0.02, "jump frame spike: {frame_of_jump:?}");
+    }
+
+    /// When locomotion lags behind `m.yaw` during an overhead catch (between
+    /// `1.6 * size` and `2.2 * size`), `Hooper` squares up the body instead of
+    /// reaching behind a twisted shoulder, without crouching.
+    #[test]
+    fn lagging_body_squares_up_for_overhead_catch() {
+        let build = Build::plain(1.60);
+        let size = build.size;
+        let mut me = Hooper::new(build.clone(), 0.8, 1);
+        let trunk = Trunk { shift: Vec3::ZERO, bend: Vec3::ZERO, look: Vec3::ONE, tilt: 0.0 };
+        let mut lagging = Globals::default();
+        // Locomotion body faces -Z while `m.yaw` faces +X (~105° mismatch).
+        me.one.stand((Vec3::ZERO, Quat::from_rotation_y(-3.05)), &trunk, [[0.0, 0.08, 0.0], [0.0, -0.08, 0.0]], &mut lagging);
+        let m = Moving {
+            at: Vec3::ZERO,
+            yaw: 1.40,
+            velocity: Vec3::new(0.9, 0.0, 0.0),
+            body: Some(&lagging),
+        };
+        let ball_at = Quat::from_rotation_y(m.yaw) * Vec3::new(-0.15, 1.80 * size, 0.40 * size);
+        let mut ball = Ball::at(ball_at);
+        let mut now = Playing::default();
+        for _ in 0..20 {
+            // Hold the ball inside the (1.6 * size, 2.2 * size) overhead window.
+            ball.at = ball_at;
+            ball.velocity = Vec3::ZERO;
+            me.step(DT, m, Want::Get, &mut ball, true, None, &mut now);
+        }
+        assert!(me.own > 0.99, "expected Hooper to take torso ownership, got own={}", me.own);
+        assert!(me.stretch == 0.0, "overhead reach must not crouch/stretch, got {}", me.stretch);
+        let off = wrap_pi(m.yaw - crate::skeleton::yaw_of(now.body.rot[0])).abs();
+        assert!(off < 0.05, "hips should square up to m.yaw, off={off:.3} rad");
     }
 }
