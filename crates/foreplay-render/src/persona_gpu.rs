@@ -3127,7 +3127,7 @@ fn persona_character_portrait_camera(
     )
 }
 
-fn persona_camera_for_bounds(
+pub(crate) fn persona_camera_for_bounds(
     (bmin, bmax): (bevy_math::Vec3, bevy_math::Vec3),
     aspect_ratio: f32,
     yaw_deg: f32,
@@ -3319,13 +3319,159 @@ fn linear_to_srgb_channel(c: f32) -> f32 {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ResolvedPersonaLighting {
+    key_dir: bevy_math::Vec3,
+    fill_dir: bevy_math::Vec3,
+    rim_dir: bevy_math::Vec3,
+    key_intensity: f32,
+    key_color: [f32; 3],
+    fill_intensity: f32,
+    fill_color: [f32; 3],
+    rim_intensity: f32,
+    rim_color: [f32; 3],
+    exposure: f32,
+    ambient_scale: f32,
+    black_background: bool,
+}
+
+fn resolve_persona_studio_lighting(
+    has_bounds: bool,
+    mut key_dir: bevy_math::Vec3,
+    mut fill_dir: bevy_math::Vec3,
+    mut rim_dir: bevy_math::Vec3,
+    lighting_override: Option<&PersonaStudioLightingOverride>,
+) -> Result<ResolvedPersonaLighting, String> {
+    let mut key_intensity = if has_bounds { 2.75 } else { 3.85 };
+    let mut key_color = if has_bounds {
+        [1.0, 0.977, 0.953]
+    } else {
+        [1.0, 0.94, 0.87]
+    };
+    let mut fill_intensity = if has_bounds { 1.08 } else { 0.62 };
+    let mut fill_color = if has_bounds {
+        [0.87, 0.93, 1.0]
+    } else {
+        [0.68, 0.82, 1.0]
+    };
+    let mut rim_intensity = if has_bounds { 1.85 } else { 2.55 };
+    let mut rim_color = [0.66, 0.84, 1.0];
+    let mut exposure = if has_bounds { 1.10 } else { 1.15 };
+    let mut ambient_scale = 1.0_f32;
+    let mut black_background = false;
+    if let Some(lighting) = lighting_override {
+        let to_light = |label: &str, direction: [f32; 3]| -> Result<bevy_math::Vec3, String> {
+            if direction.iter().any(|value| !value.is_finite()) {
+                return Err(format!(
+                    "persona lighting override {label} direction is not finite"
+                ));
+            }
+            let vector = bevy_math::Vec3::from_array(direction);
+            if vector.length_squared() <= 1.0e-12 {
+                return Err(format!(
+                    "persona lighting override {label} direction is zero"
+                ));
+            }
+            Ok(vector.normalize_or(bevy_math::Vec3::Y))
+        };
+        key_dir = to_light("key", lighting.key_direction)?;
+        fill_dir = to_light("fill", lighting.fill_direction)?;
+        rim_dir = to_light("rim", lighting.rim_direction)?;
+        let scalar_values = [
+            lighting.key_intensity,
+            lighting.fill_intensity,
+            lighting.rim_intensity,
+            lighting.ambient_scale,
+        ];
+        if scalar_values
+            .iter()
+            .any(|value| !value.is_finite() || *value < 0.0)
+        {
+            return Err(
+                "persona lighting override intensities/ambient must be finite and non-negative"
+                    .into(),
+            );
+        }
+        if !lighting.exposure.is_finite() || lighting.exposure <= 0.0 {
+            return Err("persona lighting override exposure must be finite and positive".into());
+        }
+        for (label, color) in [
+            ("key", lighting.key_color),
+            ("fill", lighting.fill_color),
+            ("rim", lighting.rim_color),
+        ] {
+            if color.iter().any(|value| !value.is_finite() || *value < 0.0) {
+                return Err(format!(
+                    "persona lighting override {label} color must be finite and non-negative"
+                ));
+            }
+        }
+        key_intensity = lighting.key_intensity;
+        key_color = lighting.key_color;
+        fill_intensity = lighting.fill_intensity;
+        fill_color = lighting.fill_color;
+        rim_intensity = lighting.rim_intensity;
+        rim_color = lighting.rim_color;
+        exposure = lighting.exposure;
+        ambient_scale = lighting.ambient_scale;
+        black_background = lighting.black_background;
+    }
+    Ok(ResolvedPersonaLighting {
+        key_dir,
+        fill_dir,
+        rim_dir,
+        key_intensity,
+        key_color,
+        fill_intensity,
+        fill_color,
+        rim_intensity,
+        rim_color,
+        exposure,
+        ambient_scale,
+        black_background,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_persona_character_software_fallback(
     dispatch: &PersonaGpuFrameDispatch,
     submeshes: &[PersonaCharacterSubmesh<'_>],
     bounds: Option<(bevy_math::Vec3, bevy_math::Vec3)>,
+    yaw_deg: f32,
+    pitch_deg: f32,
+    fit_pad_y: f32,
+    fit_pad_x: f32,
+    target_y_bias: f32,
+    fov_y_deg: f32,
+    zoom: f32,
     width: u32,
     height: u32,
-) -> Vec<u8> {
+    lighting_override: Option<&PersonaStudioLightingOverride>,
+) -> Result<Vec<u8>, String> {
+    let entry = PersonaLineupEntry {
+        dispatch,
+        submeshes,
+    };
+    let aspect = width as f32 / height as f32;
+    let (cam, base_key, base_fill, base_rim) = persona_camera_for_bounds(
+        bounds.unwrap_or_else(|| compute_scene_bounds(&[entry])),
+        aspect,
+        yaw_deg,
+        pitch_deg,
+        fit_pad_y,
+        fit_pad_x,
+        target_y_bias,
+        fov_y_deg,
+        zoom,
+    );
+    let light = resolve_persona_studio_lighting(
+        bounds.is_some(),
+        base_key,
+        base_fill,
+        base_rim,
+        lighting_override,
+    )?;
+
     let mut out = vec![0_u8; (width as usize) * (height as usize) * 4];
     let mut depth = vec![f32::INFINITY; (width as usize) * (height as usize)];
 
@@ -3333,32 +3479,33 @@ fn render_persona_character_software_fallback(
     for py in 0..height {
         let v = (py as f32 + 0.5) / height as f32;
         for px in 0..width {
-            let u = (px as f32 + 0.5) / width as f32;
-            let cx = (u - 0.5) * 1.35;
-            let cy = (v - 0.44) * 1.15;
-            let radial = (1.0 - (cx * cx + cy * cy)).clamp(0.0, 1.0);
-            let bg = bevy_math::Vec3::new(0.005, 0.007, 0.012)
-                .lerp(bevy_math::Vec3::new(0.022, 0.028, 0.044), radial * radial);
             let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-            out[idx] = linear_to_rgba8_channel(linear_to_srgb_channel(bg.x));
-            out[idx + 1] = linear_to_rgba8_channel(linear_to_srgb_channel(bg.y));
-            out[idx + 2] = linear_to_rgba8_channel(linear_to_srgb_channel(bg.z));
-            out[idx + 3] = 255;
+            if light.black_background {
+                out[idx] = 0;
+                out[idx + 1] = 0;
+                out[idx + 2] = 0;
+                out[idx + 3] = 255;
+            } else {
+                let u = (px as f32 + 0.5) / width as f32;
+                let cx = (u - 0.5) * 1.35;
+                let cy = (v - 0.44) * 1.15;
+                let radial = (1.0 - (cx * cx + cy * cy)).clamp(0.0, 1.0);
+                let bg = bevy_math::Vec3::new(0.005, 0.007, 0.012)
+                    .lerp(bevy_math::Vec3::new(0.022, 0.028, 0.044), radial * radial);
+                out[idx] = linear_to_rgba8_channel(linear_to_srgb_channel(bg.x));
+                out[idx + 1] = linear_to_rgba8_channel(linear_to_srgb_channel(bg.y));
+                out[idx + 2] = linear_to_rgba8_channel(linear_to_srgb_channel(bg.z));
+                out[idx + 3] = 255;
+            }
         }
     }
 
-    let entry = PersonaLineupEntry {
-        dispatch,
-        submeshes,
-    };
-    let aspect = width as f32 / height as f32;
-    let (cam, key_dir, fill_dir, rim_dir) = if let Some(bounds) = bounds {
-        persona_camera_for_bounds(bounds, aspect, 2.0, 0.5, 1.02, 1.00, 0.0, 35.0, 1.0)
-    } else {
-        persona_character_portrait_camera(&[entry], aspect, 18.0, 4.0, 1.10, 1.08, 0.03)
-    };
     let vp = cam.view_projection_matrix();
     let melanin = dispatch.uniforms.pigment_scatter[0].clamp(0.0, 1.0);
+    let key_rgb = bevy_math::Vec3::from_array(light.key_color) * light.key_intensity;
+    let fill_rgb = bevy_math::Vec3::from_array(light.fill_color) * light.fill_intensity;
+    let rim_rgb = bevy_math::Vec3::from_array(light.rim_color) * light.rim_intensity;
+    let ambient = bevy_math::Vec3::splat(0.04 * light.ambient_scale);
 
     for sub in submeshes {
         let mesh = &sub.mesh;
@@ -3434,16 +3581,14 @@ fn render_persona_character_software_fallback(
             let max_y = s0.y.max(s1.y).max(s2.y).ceil().min((height - 1) as f32) as u32;
             let n_tri = (mesh.normals[i0] + mesh.normals[i1] + mesh.normals[i2])
                 .normalize_or(bevy_math::Vec3::Z);
-            let wrap_k = ((n_tri.dot(key_dir) + 0.35) / 1.35).clamp(0.0, 1.0);
-            let wrap_f = ((n_tri.dot(fill_dir) + 0.35) / 1.35).clamp(0.0, 1.0);
-            let rim = ((n_tri.dot(rim_dir) + 0.25) / 1.25).clamp(0.0, 1.0);
+            let wrap_k = ((n_tri.dot(light.key_dir) + 0.35) / 1.35).clamp(0.0, 1.0);
+            let wrap_f = ((n_tri.dot(light.fill_dir) + 0.35) / 1.35).clamp(0.0, 1.0);
+            let rim = ((n_tri.dot(light.rim_dir) + 0.25) / 1.25).clamp(0.0, 1.0);
             let hdr = base_albedo
-                * (bevy_math::Vec3::splat(0.04)
-                    + (bevy_math::Vec3::new(1.0, 0.94, 0.87) * (wrap_k * 3.85)
-                        + bevy_math::Vec3::new(0.70, 0.82, 1.0) * (wrap_f * 0.62)
-                        + bevy_math::Vec3::new(0.68, 0.84, 1.0) * (rim * 2.15))
+                * (ambient
+                    + (key_rgb * wrap_k + fill_rgb * wrap_f + rim_rgb * rim)
                         * std::f32::consts::FRAC_1_PI);
-            let mapped = aces_filmic_cpu(hdr * 1.15);
+            let mapped = aces_filmic_cpu(hdr * light.exposure);
             let px_rgb = [
                 linear_to_rgba8_channel(linear_to_srgb_channel(mapped.x)),
                 linear_to_rgba8_channel(linear_to_srgb_channel(mapped.y)),
@@ -3469,7 +3614,7 @@ fn render_persona_character_software_fallback(
             }
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -3486,7 +3631,22 @@ fn render_persona_mesh_software_fallback(
         is_hair_or_eyelash: false,
         is_eye: false,
     };
-    render_persona_character_software_fallback(dispatch, &[submesh], None, width, height)
+    render_persona_character_software_fallback(
+        dispatch,
+        &[submesh],
+        None,
+        18.0,
+        4.0,
+        1.10,
+        1.08,
+        0.03,
+        35.0,
+        1.0,
+        width,
+        height,
+        None,
+    )
+    .unwrap_or_default()
 }
 
 #[repr(C)]
@@ -5161,9 +5321,17 @@ impl crate::WgpuRenderDevice {
                 entries[0].dispatch,
                 entries[0].submeshes,
                 bounds,
+                yaw_deg,
+                pitch_deg,
+                fit_pad_y,
+                fit_pad_x,
+                target_y_bias,
+                fov_y_deg,
+                zoom,
                 width,
                 height,
-            );
+                lighting_override,
+            )?;
             debug_assert_eq!(bytes.len(), byte_len);
             return Ok(bytes);
         };
@@ -5663,7 +5831,7 @@ impl crate::WgpuRenderDevice {
             ..Default::default()
         });
 
-        let (cam, key_dir, fill_dir, rim_dir) = persona_camera_for_bounds(
+        let (cam, base_key, base_fill, base_rim) = persona_camera_for_bounds(
             bounds.unwrap_or_else(|| compute_scene_bounds(entries)),
             width as f32 / height as f32,
             yaw_deg,
@@ -5674,85 +5842,25 @@ impl crate::WgpuRenderDevice {
             fov_y_deg,
             zoom,
         );
-        let mut key_dir = key_dir;
-        let mut fill_dir = fill_dir;
-        let mut rim_dir = rim_dir;
-        let mut mesh_key_intensity = if bounds.is_some() { 2.75 } else { 3.85 };
-        let mut mesh_key_color = if bounds.is_some() {
-            [1.0, 0.977, 0.953]
-        } else {
-            [1.0, 0.94, 0.87]
-        };
-        let mut mesh_fill_intensity = if bounds.is_some() { 1.08 } else { 0.62 };
-        let mut mesh_fill_color = if bounds.is_some() {
-            [0.87, 0.93, 1.0]
-        } else {
-            [0.68, 0.82, 1.0]
-        };
-        let mut mesh_rim_intensity = if bounds.is_some() { 1.85 } else { 2.55 };
-        let mut mesh_rim_color = [0.66, 0.84, 1.0];
-        let mut mesh_exposure = if bounds.is_some() { 1.10 } else { 1.15 };
-        let mut ambient_scale = 1.0_f32;
-        let mut black_background = false;
-        if let Some(lighting) = lighting_override {
-            let to_light = |label: &str, direction: [f32; 3]| -> Result<bevy_math::Vec3, String> {
-                if direction.iter().any(|value| !value.is_finite()) {
-                    return Err(format!(
-                        "persona lighting override {label} direction is not finite"
-                    ));
-                }
-                let vector = bevy_math::Vec3::from_array(direction);
-                if vector.length_squared() <= 1.0e-12 {
-                    return Err(format!(
-                        "persona lighting override {label} direction is zero"
-                    ));
-                }
-                Ok(vector.normalize_or(bevy_math::Vec3::Y))
-            };
-            key_dir = to_light("key", lighting.key_direction)?;
-            fill_dir = to_light("fill", lighting.fill_direction)?;
-            rim_dir = to_light("rim", lighting.rim_direction)?;
-            let scalar_values = [
-                lighting.key_intensity,
-                lighting.fill_intensity,
-                lighting.rim_intensity,
-                lighting.ambient_scale,
-            ];
-            if scalar_values
-                .iter()
-                .any(|value| !value.is_finite() || *value < 0.0)
-            {
-                return Err(
-                    "persona lighting override intensities/ambient must be finite and non-negative"
-                        .into(),
-                );
-            }
-            if !lighting.exposure.is_finite() || lighting.exposure <= 0.0 {
-                return Err(
-                    "persona lighting override exposure must be finite and positive".into(),
-                );
-            }
-            for (label, color) in [
-                ("key", lighting.key_color),
-                ("fill", lighting.fill_color),
-                ("rim", lighting.rim_color),
-            ] {
-                if color.iter().any(|value| !value.is_finite() || *value < 0.0) {
-                    return Err(format!(
-                        "persona lighting override {label} color must be finite and non-negative"
-                    ));
-                }
-            }
-            mesh_key_intensity = lighting.key_intensity;
-            mesh_key_color = lighting.key_color;
-            mesh_fill_intensity = lighting.fill_intensity;
-            mesh_fill_color = lighting.fill_color;
-            mesh_rim_intensity = lighting.rim_intensity;
-            mesh_rim_color = lighting.rim_color;
-            mesh_exposure = lighting.exposure;
-            ambient_scale = lighting.ambient_scale;
-            black_background = lighting.black_background;
-        }
+        let resolved_light = resolve_persona_studio_lighting(
+            bounds.is_some(),
+            base_key,
+            base_fill,
+            base_rim,
+            lighting_override,
+        )?;
+        let key_dir = resolved_light.key_dir;
+        let fill_dir = resolved_light.fill_dir;
+        let rim_dir = resolved_light.rim_dir;
+        let mesh_key_intensity = resolved_light.key_intensity;
+        let mesh_key_color = resolved_light.key_color;
+        let mesh_fill_intensity = resolved_light.fill_intensity;
+        let mesh_fill_color = resolved_light.fill_color;
+        let mesh_rim_intensity = resolved_light.rim_intensity;
+        let mesh_rim_color = resolved_light.rim_color;
+        let mesh_exposure = resolved_light.exposure;
+        let ambient_scale = resolved_light.ambient_scale;
+        let black_background = resolved_light.black_background;
         let general_key_intensity = if lighting_override.is_some() {
             mesh_key_intensity
         } else {
@@ -10315,5 +10423,106 @@ mod tests {
             spec_drop <= 2.0,
             "isolated specular peak must bypass SSS blur identically (spec_peak_on={spec_peak_on:.2}, spec_peak_off={spec_peak_off:.2}, spec_drop={spec_drop:.2})"
         );
+    }
+
+    #[test]
+    fn software_fallback_honors_camera_and_lighting_overrides() {
+        let positions = vec![
+            bevy_math::Vec3::new(-0.20, 0.0, 0.0),
+            bevy_math::Vec3::new(0.20, 0.0, 0.0),
+            bevy_math::Vec3::new(0.20, 0.55, 0.0),
+            bevy_math::Vec3::new(-0.20, 0.55, 0.0),
+            bevy_math::Vec3::new(0.0, 0.28, 0.16),
+        ];
+        let normals = vec![
+            bevy_math::Vec3::new(-0.4, 0.0, 0.916).normalize(),
+            bevy_math::Vec3::new(0.4, 0.0, 0.916).normalize(),
+            bevy_math::Vec3::new(0.4, 0.3, 0.866).normalize(),
+            bevy_math::Vec3::new(-0.4, 0.3, 0.866).normalize(),
+            bevy_math::Vec3::Z,
+        ];
+        let uvs = vec![bevy_math::Vec2::ZERO; positions.len()];
+        let indices = vec![0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4];
+        let submesh = [PersonaCharacterSubmesh {
+            mesh: PersonaMeshInput {
+                positions: &positions,
+                normals: &normals,
+                uvs: &uvs,
+                indices: &indices,
+                albedo_rgba: None,
+                normal_rgba: None,
+                srmf_rgba: None,
+                authored_skin: None,
+            },
+            base_color_tint: [1.0; 4],
+            alpha_cutoff: 0.0,
+            is_hair_or_eyelash: false,
+            is_eye: false,
+        }];
+        let dispatch = PersonaGpuFrameDispatch::from_persona(
+            &SkinComplexionParams::default(),
+            PersonaLodTier::HeroLod0,
+            &[],
+            &[],
+        );
+        let render = |yaw: f32,
+                      pitch: f32,
+                      bias: f32,
+                      fov: f32,
+                      zoom: f32,
+                      light: Option<&PersonaStudioLightingOverride>| {
+            render_persona_character_software_fallback(
+                &dispatch, &submesh, None, yaw, pitch, 1.10, 1.08, bias, fov, zoom, 64, 64, light,
+            )
+        };
+        let mad = |a: &[u8], b: &[u8]| -> f64 {
+            a.chunks_exact(4)
+                .zip(b.chunks_exact(4))
+                .map(|(x, y)| {
+                    f64::from(x[0].abs_diff(y[0]))
+                        + f64::from(x[1].abs_diff(y[1]))
+                        + f64::from(x[2].abs_diff(y[2]))
+                })
+                .sum::<f64>()
+                / ((a.len() / 4) * 3) as f64
+        };
+
+        let base = render(0.0, 0.0, 0.0, 35.0, 1.0, None).expect("base fallback");
+        let base_rep = render(0.0, 0.0, 0.0, 35.0, 1.0, None).expect("repeat fallback");
+        assert_eq!(base, base_rep, "software fallback must be deterministic");
+
+        let yawed = render(32.0, 0.0, 0.0, 35.0, 1.0, None).expect("yaw fallback");
+        let pitched = render(0.0, 22.0, 0.0, 35.0, 1.0, None).expect("pitch fallback");
+        let biased = render(0.0, 0.0, 0.25, 35.0, 1.0, None).expect("bias fallback");
+        let wide = render(0.0, 0.0, 0.0, 62.0, 1.0, None).expect("fov fallback");
+        let zoomed = render(0.0, 0.0, 0.0, 35.0, 1.75, None).expect("zoom fallback");
+        let custom_light = PersonaStudioLightingOverride {
+            key_direction: [-0.8, 0.2, 0.5],
+            key_intensity: 5.5,
+            key_color: [1.0, 0.2, 0.1],
+            fill_direction: [0.8, 0.0, 0.5],
+            fill_intensity: 0.15,
+            fill_color: [0.1, 0.2, 1.0],
+            rim_direction: [0.0, 0.6, -0.8],
+            rim_intensity: 0.8,
+            rim_color: [0.2, 1.0, 0.3],
+            ambient_scale: 0.2,
+            exposure: 1.6,
+            black_background: true,
+        };
+        let lit = render(0.0, 0.0, 0.0, 35.0, 1.0, Some(&custom_light)).expect("light fallback");
+        assert!(mad(&base, &yawed) > 0.5, "yaw_deg must alter fallback pixels");
+        assert!(mad(&base, &pitched) > 0.5, "pitch_deg must alter fallback pixels");
+        assert!(mad(&base, &biased) > 0.5, "target_y_bias must alter fallback pixels");
+        assert!(mad(&base, &wide) > 0.5, "fov_y_deg must alter fallback pixels");
+        assert!(mad(&base, &zoomed) > 0.5, "zoom must alter fallback pixels");
+        assert!(mad(&base, &lit) > 5.0, "lighting_override must alter fallback pixels");
+        assert_eq!(&lit[0..4], &[0, 0, 0, 255], "black_background must clear corner to black");
+
+        let mut bad_light = custom_light;
+        bad_light.key_direction = [0.0, 0.0, 0.0];
+        assert!(render(0.0, 0.0, 0.0, 35.0, 1.0, Some(&bad_light)).is_err());
+        bad_light.key_direction = [f32::NAN, 1.0, 0.0];
+        assert!(render(0.0, 0.0, 0.0, 35.0, 1.0, Some(&bad_light)).is_err());
     }
 }
