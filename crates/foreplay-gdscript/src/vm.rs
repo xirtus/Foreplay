@@ -742,7 +742,11 @@ impl GdVm {
                         && compiled
                             .consts
                             .iter()
-                            .all(|c| self.constants.contains_key(&c.name))
+                            .all(|c| {
+                                self.constants
+                                    .get(&c.name)
+                                    .is_some_and(|v| std::mem::discriminant(v) == c.expected_disc)
+                            })
                 }
                 None => true,
             };
@@ -754,6 +758,7 @@ impl GdVm {
             func,
             &self.constants,
             &self.var_types,
+            &self.member_vars,
             self.module.class_name.as_deref(),
             &self.base_classes,
             &self.module.signals,
@@ -870,7 +875,7 @@ impl GdVm {
                 } else {
                     loaded_heap[mi] = sv;
                 }
-                if from_node && !m.written {
+                if from_node {
                     node_overrides.set(mi);
                 }
             }
@@ -879,12 +884,10 @@ impl GdVm {
         // Execute flat slot-indexed bytecode with exact step-budget accounting.
         let mut steps = 0usize;
         let max_budget = self.max_step_budget;
-        let ret_val = match exec_slot_ops(&compiled.ops, regs, inferred, &mut steps, max_budget) {
-            Ok(v) => v,
-            Err(e) => return Some(Err(e)),
-        };
+        let exec_res = exec_slot_ops(&compiled.ops, regs, inferred, &mut steps, max_budget);
 
-        // Sync modified/overridden members back to `member_vars`, `node.properties`, and `bound_node`.
+        // Sync modified/overridden members back to `member_vars`, `node.properties`, and `bound_node`
+        // on both success and error paths so completed writes match the AST interpreter.
         if !is_static {
             if did_initial_sync {
                 for m in &compiled.members {
@@ -910,15 +913,13 @@ impl GdVm {
                     } else {
                         loaded_heap[mi]
                     };
-                    if m.written {
-                        if cur_sv != orig_sv {
-                            let ir = cur_sv.into_ir();
-                            set_map_value(&mut n.properties, &m.name, ir.clone());
-                            if let Some(bound) = &mut self.bound_node {
-                                set_map_value(&mut bound.properties, &m.name, ir.clone());
-                            }
-                            set_map_value(&mut self.member_vars, &m.name, ir);
+                    if m.written && cur_sv != orig_sv {
+                        let ir = cur_sv.into_ir();
+                        set_map_value(&mut n.properties, &m.name, ir.clone());
+                        if let Some(bound) = &mut self.bound_node {
+                            set_map_value(&mut bound.properties, &m.name, ir.clone());
                         }
+                        set_map_value(&mut self.member_vars, &m.name, ir);
                     } else if node_overrides.get(mi) {
                         let needs_sync = self
                             .member_vars
@@ -935,6 +936,11 @@ impl GdVm {
                 }
             }
         }
+
+        let ret_val = match exec_res {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
 
         Some(Ok(VmExecutionResult {
             return_value: ret_val.map(SlotVal::into_ir),
@@ -4495,6 +4501,7 @@ struct MemberBinding {
 struct ConstBinding {
     name: String,
     slot: u16,
+    expected_disc: std::mem::Discriminant<IrValue>,
 }
 
 #[derive(Clone, Debug)]
@@ -4523,6 +4530,7 @@ struct LocalBinding {
 struct SlotCompiler<'a> {
     constants: &'a BTreeMap<String, IrValue>,
     var_types: &'a BTreeMap<String, GdType>,
+    member_vars: &'a BTreeMap<String, IrValue>,
     class_name: Option<&'a str>,
     base_classes: &'a BTreeMap<String, Box<GdVm>>,
     signals: &'a [crate::GdSignalDef],
@@ -4636,6 +4644,7 @@ impl<'a> SlotCompiler<'a> {
         self.consts.push(ConstBinding {
             name: name.to_owned(),
             slot,
+            expected_disc: std::mem::discriminant(val),
         });
         Some(slot)
     }
@@ -4766,6 +4775,7 @@ impl<'a> SlotCompiler<'a> {
                         && !self.locals.contains_key(name)
                         && (self.constants.contains_key(name)
                             || self.var_types.contains_key(name)
+                            || self.member_vars.contains_key(name)
                             || self.member_map.contains_key(name))
                     {
                         return None;
@@ -5405,6 +5415,7 @@ fn compile_slot_func(
     func: &FunctionAst,
     constants: &BTreeMap<String, IrValue>,
     var_types: &BTreeMap<String, GdType>,
+    member_vars: &BTreeMap<String, IrValue>,
     class_name: Option<&str>,
     base_classes: &BTreeMap<String, Box<GdVm>>,
     signals: &[crate::GdSignalDef],
@@ -5412,6 +5423,7 @@ fn compile_slot_func(
     let mut c = SlotCompiler {
         constants,
         var_types,
+        member_vars,
         class_name,
         base_classes,
         signals,
@@ -6573,5 +6585,73 @@ func loop_mut(n: int) -> int:
                 .unwrap(),
             call_ast_reference(&mut ast_vm, "loop_mut", &[IrValue::I64(5)], &mut na).unwrap()
         );
+    }
+
+    #[test]
+    fn slot_vm_codex_review_regressions() {
+        // 1. Node override synced to member_vars even when written slot equals loaded override.
+        let src_ov = r#"
+extends Node
+var value = 1
+func assign_ten() -> void:
+    value = 10
+"#;
+        let mut vm = GdVm::from_source(src_ov).unwrap();
+        let mut node = make_node(1, "N");
+        vm.call_method("assign_ten", &[], &mut node).unwrap();
+        node.properties.insert("value".into(), IrValue::I64(10));
+        vm.member_vars.insert("value".into(), IrValue::I64(1));
+        vm.call_method("assign_ten", &[], &mut node).unwrap();
+        assert_eq!(vm.member_vars.get("value"), Some(&IrValue::I64(10)));
+
+        // 2. Conditional shadow of untyped member matches AST interpreter when branch is false.
+        let src_sh = r#"
+extends Node
+var value = 7
+func test_shadow(flag: bool):
+    if flag:
+        var value = 3
+    return value
+"#;
+        let mut vm_fast = GdVm::from_source(src_sh).unwrap();
+        let mut vm_ast = GdVm::from_source(src_sh).unwrap();
+        let mut nf = make_node(2, "S");
+        let mut na = make_node(2, "S");
+        assert_eq!(
+            vm_fast.call_method("test_shadow", &[IrValue::Bool(false)], &mut nf).unwrap().return_value,
+            Some(IrValue::I64(7))
+        );
+        assert_eq!(
+            vm_fast.call_method("test_shadow", &[IrValue::Bool(false)], &mut nf).unwrap(),
+            call_ast_reference(&mut vm_ast, "test_shadow", &[IrValue::Bool(false)], &mut na).unwrap()
+        );
+
+        // 3. Replacing a constant with a different type invalidates bytecode coercion omission.
+        let src_c = r#"
+extends Node
+const BONUS = 2
+func get_bonus() -> int:
+    var x: int = BONUS
+    return x
+"#;
+        let mut vmc = GdVm::from_source(src_c).unwrap();
+        let mut nc = make_node(3, "C");
+        assert_eq!(vmc.call_method("get_bonus", &[], &mut nc).unwrap().return_value, Some(IrValue::I64(2)));
+        vmc.constants.insert("BONUS".into(), IrValue::F64(1.5));
+        assert_eq!(vmc.call_method("get_bonus", &[], &mut nc).unwrap().return_value, Some(IrValue::I64(1)));
+
+        // 4. Completed member write preserved when execution subsequently errors (div by zero).
+        let src_err = r#"
+extends Node
+var value = 0
+func write_then_fail() -> int:
+    value = 9
+    return 1 / 0
+"#;
+        let mut vme = GdVm::from_source(src_err).unwrap();
+        let mut ne = make_node(4, "E");
+        assert!(vme.call_method("write_then_fail", &[], &mut ne).is_err());
+        assert_eq!(vme.member_vars.get("value"), Some(&IrValue::I64(9)));
+        assert_eq!(ne.properties.get("value"), Some(&IrValue::I64(9)));
     }
 }
