@@ -393,12 +393,12 @@ impl ArborCookedPack {
         if actual_sha != expected_sha {
             return Err(ArborPackError::Sha256Mismatch {
                 expected: bytes_to_hex(expected_sha),
-                actual: sha256_hex(payload),
+                actual: bytes_to_hex(&actual_sha),
             });
         }
 
         let mut pack = Self::decode_payload(payload)?;
-        pack.payload_sha256 = sha256_hex(payload);
+        pack.payload_sha256 = bytes_to_hex(&actual_sha);
         pack.verify()?;
         Ok(pack)
     }
