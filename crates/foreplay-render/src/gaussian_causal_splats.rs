@@ -21,6 +21,8 @@
 //!    Cooperative workgroup-tiled EWA splat rasterizer compositing front-to-back transmittance
 //!    `T_i = prod(1 - alpha_j)` into a hardware `TextureFormat::Rgba16Float` HDR storage texture.
 
+use std::num::NonZeroU64;
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use bevy_math::{Mat3, Mat4, Quat, Vec3, Vec4};
@@ -876,12 +878,10 @@ impl RelightableCausalSplat48 {
         }
     }
 
-    /// Decode either a raw `N * 48 B` LE stream (matching `causal_splats48.bin` from
-    /// `raysgauss export-fp`) or a framed `FPCSPL48` stream (`magic + version=1 + count + payload`).
-    ///
-    /// Unaligned input slices are copied safely into an aligned `Vec` using `pod_read_unaligned`.
-    #[must_use = "handle potential header, alignment, or non-finite validation errors"]
-    pub fn from_bin_bytes(bytes: &[u8]) -> Result<Vec<Self>, CausalSplatBinError> {
+    /// Validate an optional `FPCSPL48` framed header and return the raw `N * 48 B` payload slice
+    /// without allocating or copying.
+    #[must_use = "handle potential header or length validation errors"]
+    pub fn split_bin_payload(bytes: &[u8]) -> Result<&[u8], CausalSplatBinError> {
         if bytes.is_empty() {
             return Err(CausalSplatBinError::Empty);
         }
@@ -906,9 +906,21 @@ impl RelightableCausalSplat48 {
             if actual != expected {
                 return Err(CausalSplatBinError::CountMismatch { expected, actual });
             }
-            return Self::decode_raw_payload(payload);
+            return Ok(payload);
         }
-        Self::decode_raw_payload(bytes)
+        if !bytes.len().is_multiple_of(std::mem::size_of::<Self>()) {
+            return Err(CausalSplatBinError::MisalignedLength(bytes.len()));
+        }
+        Ok(bytes)
+    }
+
+    /// Decode either a raw `N * 48 B` LE stream (matching `causal_splats48.bin` from
+    /// `raysgauss export-fp`) or a framed `FPCSPL48` stream (`magic + version=1 + count + payload`).
+    ///
+    /// Unaligned input slices are copied safely into an aligned `Vec` using `pod_read_unaligned`.
+    #[must_use = "handle potential header, alignment, or non-finite validation errors"]
+    pub fn from_bin_bytes(bytes: &[u8]) -> Result<Vec<Self>, CausalSplatBinError> {
+        Self::decode_raw_payload(Self::split_bin_payload(bytes)?)
     }
 
     /// Zero-copy view of `splats` as raw little-endian bytes (`N * 48 B`).
@@ -3322,6 +3334,66 @@ pub fn bin_and_raster_causal_splats_cpu(
 // 5. Live Hardware `wgpu 30` Compute & HDR Rasterization Pipelines
 // ============================================================================
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RadixExternalBindKey {
+    cam_gen: u64,
+    proj_gen: u64,
+    vis_key: (u64, u64),
+    hdr_gen: u64,
+    scratch_gen: u64,
+}
+
+#[derive(Debug)]
+struct BinnedRadixCache {
+    splat_cap: u32,
+    max_pairs_cap: u32,
+    num_tiles_cap: u32,
+    scratch_gen: u64,
+    alloc_count: u64,
+    last_count_len: u32,
+    last_count_blocks: u32,
+    last_build: (u32, u32, u32, u32),
+    // Fixed-size buffers (allocated once).
+    dummy_sums_buf: wgpu::Buffer,
+    meta_buf: wgpu::Buffer,
+    pair_indirect_buf: wgpu::Buffer,
+    emit_indirect_buf: wgpu::Buffer,
+    hist_scan_indirect_buf: wgpu::Buffer,
+    hist_sum_scan_indirect_buf: wgpu::Buffer,
+    scan_count_u: wgpu::Buffer,
+    scan_count_sums_u: wgpu::Buffer,
+    scan_hist_u: wgpu::Buffer,
+    scan_hist_sums_u: wgpu::Buffer,
+    scan_hist_super_u: wgpu::Buffer,
+    build_u_buf: wgpu::Buffer,
+    // Grow-only capacity buffers.
+    tile_counts_buf: wgpu::Buffer,
+    count_sums_buf: wgpu::Buffer,
+    pairs_a_buf: wgpu::Buffer,
+    pairs_b_buf: wgpu::Buffer,
+    histograms_buf: wgpu::Buffer,
+    hist_sums_buf: wgpu::Buffer,
+    hist_super_sums_buf: wgpu::Buffer,
+    tile_ranges_buf: wgpu::Buffer,
+    // Cached internal bind groups.
+    scan_count_bg: wgpu::BindGroup,
+    scan_count_sums_bg: wgpu::BindGroup,
+    scan_hist_bg: wgpu::BindGroup,
+    scan_hist_sums_bg: wgpu::BindGroup,
+    scan_hist_super_bg: wgpu::BindGroup,
+    build_bg: wgpu::BindGroup,
+    hist_a_bg: wgpu::BindGroup,
+    hist_b_bg: wgpu::BindGroup,
+    scat_ab_bg: wgpu::BindGroup,
+    scat_ba_bg: wgpu::BindGroup,
+    range_bg: wgpu::BindGroup,
+    // Cached external-facing bind groups (valid when keyed by monotonic buffer/view generations).
+    ext_key: Option<RadixExternalBindKey>,
+    count_bg: Option<wgpu::BindGroup>,
+    emit_bg: Option<wgpu::BindGroup>,
+    raster_bg: Option<wgpu::BindGroup>,
+}
+
 /// Shared GPU 4-Pass 8-Bit Blelloch LSD Radix Sort + Tile-Prefix Binning + `VisPixel64` Rasterizer.
 #[derive(Debug)]
 struct BinnedRadixRasterizer {
@@ -3345,16 +3417,11 @@ struct BinnedRadixRasterizer {
     pipe_raster_binned: wgpu::ComputePipeline,
     radix_pass_buf: wgpu::Buffer,
     dummy_visbuf: wgpu::Buffer,
+    cache: Mutex<Option<BinnedRadixCache>>,
 }
 
 struct BinnedRadixScratch {
     meta_buf: wgpu::Buffer,
-    #[allow(dead_code)]
-    tile_counts_buf: wgpu::Buffer,
-    #[allow(dead_code)]
-    pairs_a_buf: wgpu::Buffer,
-    #[allow(dead_code)]
-    tile_ranges_buf: wgpu::Buffer,
 }
 
 impl BinnedRadixRasterizer {
@@ -3532,208 +3599,143 @@ impl BinnedRadixRasterizer {
             raster_bgl,
             radix_pass_buf,
             dummy_visbuf,
+            cache: Mutex::new(None),
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn encode_bin_sort_raster(
+    fn alloc_count(&self) -> u64 {
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map_or(0, |c| c.alloc_count)
+    }
+
+    fn mk_scan_bg(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        cam_buf: &wgpu::Buffer,
-        cam_u: &SplatCameraUniforms,
-        projected_buf: &wgpu::Buffer,
-        visbuf_opt: Option<&wgpu::Buffer>,
-        hdr_view: &wgpu::TextureView,
-        max_pairs: u32,
-    ) -> BinnedRadixScratch {
-        let splat_count = cam_u.splat_count;
-        let max_pairs = max_pairs.max(4096);
-        let tiles_x = cam_u.width.div_ceil(CAUSAL_SPLAT_TILE_DIM);
-        let tiles_y = cam_u.height.div_ceil(CAUSAL_SPLAT_TILE_DIM);
-        let num_tiles = (tiles_x * tiles_y).max(1);
-
-        let count_len = splat_count + 1;
-        let count_blocks = count_len.div_ceil(512).max(1);
-        let max_wgs = max_pairs.div_ceil(256).max(1);
-        let max_hist_len = 256 * max_wgs;
-        let max_hist_blocks = max_hist_len.div_ceil(512).max(1);
-        let max_super_blocks = max_hist_blocks.div_ceil(512).max(1);
-
-        let mk_rw = |label: &str, size: u64, extra: wgpu::BufferUsages| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: size.max(16),
-                usage: wgpu::BufferUsages::STORAGE | extra,
-                mapped_at_creation: false,
-            })
-        };
-
-        let tile_counts_buf = mk_rw(
-            "radix_tile_counts",
-            u64::from(count_len) * 4,
-            wgpu::BufferUsages::empty(),
-        );
-        let count_sums_buf = mk_rw(
-            "radix_count_sums",
-            u64::from(count_blocks) * 4,
-            wgpu::BufferUsages::empty(),
-        );
-        let dummy_sums_buf = mk_rw("radix_dummy_sums", 16, wgpu::BufferUsages::empty());
-
-        let meta_buf = mk_rw(
-            "radix_dispatch_meta",
-            std::mem::size_of::<RadixDispatchMeta>() as u64,
-            wgpu::BufferUsages::COPY_SRC,
-        );
-        let pair_indirect_buf = mk_rw("radix_pair_indirect", 16, wgpu::BufferUsages::INDIRECT);
-        let emit_indirect_buf = mk_rw("radix_emit_indirect", 16, wgpu::BufferUsages::INDIRECT);
-        let hist_scan_indirect_buf =
-            mk_rw("radix_hist_scan_indirect", 16, wgpu::BufferUsages::INDIRECT);
-        let hist_sum_scan_indirect_buf = mk_rw(
-            "radix_hist_sum_scan_indirect",
-            16,
-            wgpu::BufferUsages::INDIRECT,
-        );
-
-        let pairs_a_buf = mk_rw(
-            "radix_pairs_a",
-            u64::from(max_pairs) * 8,
-            wgpu::BufferUsages::empty(),
-        );
-        let pairs_b_buf = mk_rw(
-            "radix_pairs_b",
-            u64::from(max_pairs) * 8,
-            wgpu::BufferUsages::empty(),
-        );
-        let histograms_buf = mk_rw(
-            "radix_histograms",
-            u64::from(max_hist_len) * 4,
-            wgpu::BufferUsages::empty(),
-        );
-        let hist_sums_buf = mk_rw(
-            "radix_hist_sums",
-            u64::from(max_hist_blocks) * 4,
-            wgpu::BufferUsages::empty(),
-        );
-        let hist_super_sums_buf = mk_rw(
-            "radix_hist_super_sums",
-            u64::from(max_super_blocks) * 4,
-            wgpu::BufferUsages::empty(),
-        );
-        let tile_ranges_buf = mk_rw(
-            "radix_tile_ranges",
-            u64::from(num_tiles) * 8,
-            wgpu::BufferUsages::empty(),
-        );
-
-        let mk_scan_u = |label: &str, count: u32, mode: u32| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: bytemuck::bytes_of(&RadixScanUniforms {
-                    count,
-                    use_meta_hist: mode,
-                    _pad0: 0,
-                    _pad1: 0,
-                }),
-                usage: wgpu::BufferUsages::UNIFORM,
-            })
-        };
-
-        let scan_count_u = mk_scan_u("radix_scan_count_u", count_len, 0);
-        let scan_count_sums_u = mk_scan_u("radix_scan_count_sums_u", count_blocks, 0);
-        let scan_hist_u = mk_scan_u("radix_scan_hist_u", 0, 1);
-        let scan_hist_sums_u = mk_scan_u("radix_scan_hist_sums_u", 0, 2);
-        let scan_hist_super_u = mk_scan_u("radix_scan_hist_super_u", 0, 3);
-
-        let build_u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("radix_build_u"),
-            contents: bytemuck::bytes_of(&RadixBuildUniforms {
-                splat_count,
-                max_pairs,
-                tiles_x,
-                tiles_y,
-            }),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-
-        let count_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("radix_count_bg"),
-            layout: &self.count_bgl,
+        label: &str,
+        u_buf: &wgpu::Buffer,
+        data: &wgpu::Buffer,
+        sums: &wgpu::Buffer,
+        meta_buf: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: &self.scan_bgl,
             entries: &[
                 wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: cam_buf.as_entire_binding(),
+                    binding: 10,
+                    resource: u_buf.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: projected_buf.as_entire_binding(),
+                    binding: 11,
+                    resource: data.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: tile_counts_buf.as_entire_binding(),
+                    binding: 12,
+                    resource: sums.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: meta_buf.as_entire_binding(),
                 },
             ],
-        });
+        })
+    }
 
-        let mk_scan_bg =
-            |label: &str, u_buf: &wgpu::Buffer, data: &wgpu::Buffer, sums: &wgpu::Buffer| {
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some(label),
-                    layout: &self.scan_bgl,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 10,
-                            resource: u_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 11,
-                            resource: data.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 12,
-                            resource: sums.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 13,
-                            resource: meta_buf.as_entire_binding(),
-                        },
-                    ],
-                })
-            };
+    fn mk_hist_bg(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+        meta_buf: &wgpu::Buffer,
+        keys: &wgpu::Buffer,
+        histograms_buf: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        let pass_size = wgpu::BufferSize::new(std::mem::size_of::<RadixPassUniforms>() as u64);
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: &self.hist_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 40,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.radix_pass_buf,
+                        offset: 0,
+                        size: pass_size,
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 41,
+                    resource: meta_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 42,
+                    resource: keys.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 43,
+                    resource: histograms_buf.as_entire_binding(),
+                },
+            ],
+        })
+    }
 
-        let scan_count_bg = mk_scan_bg(
-            "scan_count_bg",
-            &scan_count_u,
-            &tile_counts_buf,
-            &count_sums_buf,
-        );
-        let scan_count_sums_bg = mk_scan_bg(
-            "scan_count_sums_bg",
-            &scan_count_sums_u,
-            &count_sums_buf,
-            &dummy_sums_buf,
-        );
-        let scan_hist_bg = mk_scan_bg(
-            "scan_hist_bg",
-            &scan_hist_u,
-            &histograms_buf,
-            &hist_sums_buf,
-        );
-        let scan_hist_sums_bg = mk_scan_bg(
-            "scan_hist_sums_bg",
-            &scan_hist_sums_u,
-            &hist_sums_buf,
-            &hist_super_sums_buf,
-        );
-        let scan_hist_super_bg = mk_scan_bg(
-            "scan_hist_super_bg",
-            &scan_hist_super_u,
-            &hist_super_sums_buf,
-            &dummy_sums_buf,
-        );
+    fn mk_scat_bg(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+        meta_buf: &wgpu::Buffer,
+        keys_in: &wgpu::Buffer,
+        histograms_buf: &wgpu::Buffer,
+        keys_out: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        let pass_size = wgpu::BufferSize::new(std::mem::size_of::<RadixPassUniforms>() as u64);
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: &self.scatter_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 50,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.radix_pass_buf,
+                        offset: 0,
+                        size: pass_size,
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 51,
+                    resource: meta_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 52,
+                    resource: keys_in.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 53,
+                    resource: histograms_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 54,
+                    resource: keys_out.as_entire_binding(),
+                },
+            ],
+        })
+    }
 
-        let build_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+    #[allow(clippy::too_many_arguments)]
+    fn mk_build_bg(
+        &self,
+        device: &wgpu::Device,
+        build_u_buf: &wgpu::Buffer,
+        tile_counts_buf: &wgpu::Buffer,
+        meta_buf: &wgpu::Buffer,
+        pair_indirect_buf: &wgpu::Buffer,
+        emit_indirect_buf: &wgpu::Buffer,
+        hist_scan_indirect_buf: &wgpu::Buffer,
+        hist_sum_scan_indirect_buf: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("radix_build_bg"),
             layout: &self.build_bgl,
             entries: &[
@@ -3766,103 +3768,18 @@ impl BinnedRadixRasterizer {
                     resource: hist_sum_scan_indirect_buf.as_entire_binding(),
                 },
             ],
-        });
+        })
+    }
 
-        let emit_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("radix_emit_bg"),
-            layout: &self.emit_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 30,
-                    resource: cam_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 31,
-                    resource: projected_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 32,
-                    resource: tile_counts_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 33,
-                    resource: meta_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 34,
-                    resource: pairs_a_buf.as_entire_binding(),
-                },
-            ],
-        });
-
-        let pass_size = wgpu::BufferSize::new(std::mem::size_of::<RadixPassUniforms>() as u64);
-        let mk_hist_bg = |label: &str, keys: &wgpu::Buffer| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout: &self.hist_bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 40,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: &self.radix_pass_buf,
-                            offset: 0,
-                            size: pass_size,
-                        }),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 41,
-                        resource: meta_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 42,
-                        resource: keys.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 43,
-                        resource: histograms_buf.as_entire_binding(),
-                    },
-                ],
-            })
-        };
-        let hist_a_bg = mk_hist_bg("radix_hist_a", &pairs_a_buf);
-        let hist_b_bg = mk_hist_bg("radix_hist_b", &pairs_b_buf);
-
-        let mk_scat_bg = |label: &str, keys_in: &wgpu::Buffer, keys_out: &wgpu::Buffer| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout: &self.scatter_bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 50,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: &self.radix_pass_buf,
-                            offset: 0,
-                            size: pass_size,
-                        }),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 51,
-                        resource: meta_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 52,
-                        resource: keys_in.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 53,
-                        resource: histograms_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 54,
-                        resource: keys_out.as_entire_binding(),
-                    },
-                ],
-            })
-        };
-        let scat_ab_bg = mk_scat_bg("radix_scat_ab", &pairs_a_buf, &pairs_b_buf);
-        let scat_ba_bg = mk_scat_bg("radix_scat_ba", &pairs_b_buf, &pairs_a_buf);
-
-        let range_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+    fn mk_range_bg(
+        &self,
+        device: &wgpu::Device,
+        build_u_buf: &wgpu::Buffer,
+        meta_buf: &wgpu::Buffer,
+        pairs_a_buf: &wgpu::Buffer,
+        tile_ranges_buf: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("radix_range_bg"),
             layout: &self.range_bgl,
             entries: &[
@@ -3883,39 +3800,626 @@ impl BinnedRadixRasterizer {
                     resource: tile_ranges_buf.as_entire_binding(),
                 },
             ],
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ensure_cache<'a>(
+        &self,
+        slot: &'a mut Option<BinnedRadixCache>,
+        device: &wgpu::Device,
+        queue_opt: Option<&wgpu::Queue>,
+        splat_count: u32,
+        max_pairs: u32,
+        tiles_x: u32,
+        tiles_y: u32,
+    ) -> &'a mut BinnedRadixCache {
+        let num_tiles = (tiles_x * tiles_y).max(1);
+        let count_len = splat_count + 1;
+        let count_blocks = count_len.div_ceil(512).max(1);
+        let build_vals = (splat_count, max_pairs, tiles_x, tiles_y);
+
+        let mk_rw = |label: &str, size: u64, extra: wgpu::BufferUsages| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size.max(16),
+                usage: wgpu::BufferUsages::STORAGE | extra,
+                mapped_at_creation: false,
+            })
+        };
+        let mk_scan_u = |label: &str, count: u32, mode: u32| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::bytes_of(&RadixScanUniforms {
+                    count,
+                    use_meta_hist: mode,
+                    _pad0: 0,
+                    _pad1: 0,
+                }),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            })
+        };
+
+        let cache = slot.get_or_insert_with(|| {
+            let splat_cap = splat_count.max(1);
+            let max_pairs_cap = max_pairs.max(4096);
+            let num_tiles_cap = num_tiles.max(1);
+            let cap_count_len = splat_cap + 1;
+            let cap_count_blocks = cap_count_len.div_ceil(512).max(1);
+            let max_wgs = max_pairs_cap.div_ceil(256).max(1);
+            let max_hist_len = 256 * max_wgs;
+            let max_hist_blocks = max_hist_len.div_ceil(512).max(1);
+            let max_super_blocks = max_hist_blocks.div_ceil(512).max(1);
+
+            let tile_counts_buf = mk_rw(
+                "radix_tile_counts",
+                u64::from(cap_count_len) * 4,
+                wgpu::BufferUsages::empty(),
+            );
+            let count_sums_buf = mk_rw(
+                "radix_count_sums",
+                u64::from(cap_count_blocks) * 4,
+                wgpu::BufferUsages::empty(),
+            );
+            let dummy_sums_buf = mk_rw("radix_dummy_sums", 16, wgpu::BufferUsages::empty());
+            let meta_buf = mk_rw(
+                "radix_dispatch_meta",
+                std::mem::size_of::<RadixDispatchMeta>() as u64,
+                wgpu::BufferUsages::COPY_SRC,
+            );
+            let pair_indirect_buf = mk_rw("radix_pair_indirect", 16, wgpu::BufferUsages::INDIRECT);
+            let emit_indirect_buf = mk_rw("radix_emit_indirect", 16, wgpu::BufferUsages::INDIRECT);
+            let hist_scan_indirect_buf =
+                mk_rw("radix_hist_scan_indirect", 16, wgpu::BufferUsages::INDIRECT);
+            let hist_sum_scan_indirect_buf = mk_rw(
+                "radix_hist_sum_scan_indirect",
+                16,
+                wgpu::BufferUsages::INDIRECT,
+            );
+            let pairs_a_buf = mk_rw(
+                "radix_pairs_a",
+                u64::from(max_pairs_cap) * 8,
+                wgpu::BufferUsages::empty(),
+            );
+            let pairs_b_buf = mk_rw(
+                "radix_pairs_b",
+                u64::from(max_pairs_cap) * 8,
+                wgpu::BufferUsages::empty(),
+            );
+            let histograms_buf = mk_rw(
+                "radix_histograms",
+                u64::from(max_hist_len) * 4,
+                wgpu::BufferUsages::empty(),
+            );
+            let hist_sums_buf = mk_rw(
+                "radix_hist_sums",
+                u64::from(max_hist_blocks) * 4,
+                wgpu::BufferUsages::empty(),
+            );
+            let hist_super_sums_buf = mk_rw(
+                "radix_hist_super_sums",
+                u64::from(max_super_blocks) * 4,
+                wgpu::BufferUsages::empty(),
+            );
+            let tile_ranges_buf = mk_rw(
+                "radix_tile_ranges",
+                u64::from(num_tiles_cap) * 8,
+                wgpu::BufferUsages::empty(),
+            );
+
+            let scan_count_u = mk_scan_u("radix_scan_count_u", count_len, 0);
+            let scan_count_sums_u = mk_scan_u("radix_scan_count_sums_u", count_blocks, 0);
+            let scan_hist_u = mk_scan_u("radix_scan_hist_u", 0, 1);
+            let scan_hist_sums_u = mk_scan_u("radix_scan_hist_sums_u", 0, 2);
+            let scan_hist_super_u = mk_scan_u("radix_scan_hist_super_u", 0, 3);
+            let build_u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("radix_build_u"),
+                contents: bytemuck::bytes_of(&RadixBuildUniforms {
+                    splat_count,
+                    max_pairs,
+                    tiles_x,
+                    tiles_y,
+                }),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+
+            let scan_count_bg = self.mk_scan_bg(
+                device,
+                "scan_count_bg",
+                &scan_count_u,
+                &tile_counts_buf,
+                &count_sums_buf,
+                &meta_buf,
+            );
+            let scan_count_sums_bg = self.mk_scan_bg(
+                device,
+                "scan_count_sums_bg",
+                &scan_count_sums_u,
+                &count_sums_buf,
+                &dummy_sums_buf,
+                &meta_buf,
+            );
+            let scan_hist_bg = self.mk_scan_bg(
+                device,
+                "scan_hist_bg",
+                &scan_hist_u,
+                &histograms_buf,
+                &hist_sums_buf,
+                &meta_buf,
+            );
+            let scan_hist_sums_bg = self.mk_scan_bg(
+                device,
+                "scan_hist_sums_bg",
+                &scan_hist_sums_u,
+                &hist_sums_buf,
+                &hist_super_sums_buf,
+                &meta_buf,
+            );
+            let scan_hist_super_bg = self.mk_scan_bg(
+                device,
+                "scan_hist_super_bg",
+                &scan_hist_super_u,
+                &hist_super_sums_buf,
+                &dummy_sums_buf,
+                &meta_buf,
+            );
+            let build_bg = self.mk_build_bg(
+                device,
+                &build_u_buf,
+                &tile_counts_buf,
+                &meta_buf,
+                &pair_indirect_buf,
+                &emit_indirect_buf,
+                &hist_scan_indirect_buf,
+                &hist_sum_scan_indirect_buf,
+            );
+            let hist_a_bg =
+                self.mk_hist_bg(device, "radix_hist_a", &meta_buf, &pairs_a_buf, &histograms_buf);
+            let hist_b_bg =
+                self.mk_hist_bg(device, "radix_hist_b", &meta_buf, &pairs_b_buf, &histograms_buf);
+            let scat_ab_bg = self.mk_scat_bg(
+                device,
+                "radix_scat_ab",
+                &meta_buf,
+                &pairs_a_buf,
+                &histograms_buf,
+                &pairs_b_buf,
+            );
+            let scat_ba_bg = self.mk_scat_bg(
+                device,
+                "radix_scat_ba",
+                &meta_buf,
+                &pairs_b_buf,
+                &histograms_buf,
+                &pairs_a_buf,
+            );
+            let range_bg = self.mk_range_bg(
+                device,
+                &build_u_buf,
+                &meta_buf,
+                &pairs_a_buf,
+                &tile_ranges_buf,
+            );
+
+            BinnedRadixCache {
+                splat_cap,
+                max_pairs_cap,
+                num_tiles_cap,
+                scratch_gen: 1,
+                alloc_count: 1,
+                last_count_len: count_len,
+                last_count_blocks: count_blocks,
+                last_build: build_vals,
+                dummy_sums_buf,
+                meta_buf,
+                pair_indirect_buf,
+                emit_indirect_buf,
+                hist_scan_indirect_buf,
+                hist_sum_scan_indirect_buf,
+                scan_count_u,
+                scan_count_sums_u,
+                scan_hist_u,
+                scan_hist_sums_u,
+                scan_hist_super_u,
+                build_u_buf,
+                tile_counts_buf,
+                count_sums_buf,
+                pairs_a_buf,
+                pairs_b_buf,
+                histograms_buf,
+                hist_sums_buf,
+                hist_super_sums_buf,
+                tile_ranges_buf,
+                scan_count_bg,
+                scan_count_sums_bg,
+                scan_hist_bg,
+                scan_hist_sums_bg,
+                scan_hist_super_bg,
+                build_bg,
+                hist_a_bg,
+                hist_b_bg,
+                scat_ab_bg,
+                scat_ba_bg,
+                range_bg,
+                ext_key: None,
+                count_bg: None,
+                emit_bg: None,
+                raster_bg: None,
+            }
         });
 
-        let vis_buf = visbuf_opt.unwrap_or(&self.dummy_visbuf);
-        let raster_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("radix_binned_raster_bg"),
-            layout: &self.raster_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 70,
-                    resource: cam_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 71,
-                    resource: projected_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 72,
-                    resource: pairs_a_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 73,
-                    resource: tile_ranges_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 74,
-                    resource: vis_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 75,
-                    resource: wgpu::BindingResource::TextureView(hdr_view),
-                },
-            ],
-        });
+        let mut grew_splat = false;
+        let mut grew_pairs = false;
+        let mut grew_tiles = false;
+
+        if splat_count > cache.splat_cap {
+            let new_cap = splat_count.next_power_of_two();
+            let cap_count_len = new_cap + 1;
+            let cap_count_blocks = cap_count_len.div_ceil(512).max(1);
+            cache.tile_counts_buf = mk_rw(
+                "radix_tile_counts",
+                u64::from(cap_count_len) * 4,
+                wgpu::BufferUsages::empty(),
+            );
+            cache.count_sums_buf = mk_rw(
+                "radix_count_sums",
+                u64::from(cap_count_blocks) * 4,
+                wgpu::BufferUsages::empty(),
+            );
+            cache.splat_cap = new_cap;
+            grew_splat = true;
+        }
+        if max_pairs > cache.max_pairs_cap {
+            let new_cap = max_pairs.next_power_of_two().max(4096);
+            let max_wgs = new_cap.div_ceil(256).max(1);
+            let max_hist_len = 256 * max_wgs;
+            let max_hist_blocks = max_hist_len.div_ceil(512).max(1);
+            let max_super_blocks = max_hist_blocks.div_ceil(512).max(1);
+            cache.pairs_a_buf = mk_rw(
+                "radix_pairs_a",
+                u64::from(new_cap) * 8,
+                wgpu::BufferUsages::empty(),
+            );
+            cache.pairs_b_buf = mk_rw(
+                "radix_pairs_b",
+                u64::from(new_cap) * 8,
+                wgpu::BufferUsages::empty(),
+            );
+            cache.histograms_buf = mk_rw(
+                "radix_histograms",
+                u64::from(max_hist_len) * 4,
+                wgpu::BufferUsages::empty(),
+            );
+            cache.hist_sums_buf = mk_rw(
+                "radix_hist_sums",
+                u64::from(max_hist_blocks) * 4,
+                wgpu::BufferUsages::empty(),
+            );
+            cache.hist_super_sums_buf = mk_rw(
+                "radix_hist_super_sums",
+                u64::from(max_super_blocks) * 4,
+                wgpu::BufferUsages::empty(),
+            );
+            cache.max_pairs_cap = new_cap;
+            grew_pairs = true;
+        }
+        if num_tiles > cache.num_tiles_cap {
+            let new_cap = num_tiles.next_power_of_two().max(1);
+            cache.tile_ranges_buf = mk_rw(
+                "radix_tile_ranges",
+                u64::from(new_cap) * 8,
+                wgpu::BufferUsages::empty(),
+            );
+            cache.num_tiles_cap = new_cap;
+            grew_tiles = true;
+        }
+
+        let mut scan_count_u_dirty = false;
+        let mut scan_sums_u_dirty = false;
+        let mut build_u_dirty = false;
+
+        if cache.last_count_len != count_len {
+            let u = RadixScanUniforms {
+                count: count_len,
+                use_meta_hist: 0,
+                _pad0: 0,
+                _pad1: 0,
+            };
+            if let Some(q) = queue_opt {
+                q.write_buffer(&cache.scan_count_u, 0, bytemuck::bytes_of(&u));
+            } else {
+                cache.scan_count_u = mk_scan_u("radix_scan_count_u", count_len, 0);
+                scan_count_u_dirty = true;
+            }
+            cache.last_count_len = count_len;
+        }
+        if cache.last_count_blocks != count_blocks {
+            let u = RadixScanUniforms {
+                count: count_blocks,
+                use_meta_hist: 0,
+                _pad0: 0,
+                _pad1: 0,
+            };
+            if let Some(q) = queue_opt {
+                q.write_buffer(&cache.scan_count_sums_u, 0, bytemuck::bytes_of(&u));
+            } else {
+                cache.scan_count_sums_u = mk_scan_u("radix_scan_count_sums_u", count_blocks, 0);
+                scan_sums_u_dirty = true;
+            }
+            cache.last_count_blocks = count_blocks;
+        }
+        if cache.last_build != build_vals {
+            let u = RadixBuildUniforms {
+                splat_count,
+                max_pairs,
+                tiles_x,
+                tiles_y,
+            };
+            if let Some(q) = queue_opt {
+                q.write_buffer(&cache.build_u_buf, 0, bytemuck::bytes_of(&u));
+            } else {
+                cache.build_u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("radix_build_u"),
+                    contents: bytemuck::bytes_of(&u),
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                });
+                build_u_dirty = true;
+            }
+            cache.last_build = build_vals;
+        }
+
+        if grew_splat || scan_count_u_dirty {
+            cache.scan_count_bg = self.mk_scan_bg(
+                device,
+                "scan_count_bg",
+                &cache.scan_count_u,
+                &cache.tile_counts_buf,
+                &cache.count_sums_buf,
+                &cache.meta_buf,
+            );
+        }
+        if grew_splat || scan_sums_u_dirty {
+            cache.scan_count_sums_bg = self.mk_scan_bg(
+                device,
+                "scan_count_sums_bg",
+                &cache.scan_count_sums_u,
+                &cache.count_sums_buf,
+                &cache.dummy_sums_buf,
+                &cache.meta_buf,
+            );
+        }
+        if grew_splat || build_u_dirty {
+            cache.build_bg = self.mk_build_bg(
+                device,
+                &cache.build_u_buf,
+                &cache.tile_counts_buf,
+                &cache.meta_buf,
+                &cache.pair_indirect_buf,
+                &cache.emit_indirect_buf,
+                &cache.hist_scan_indirect_buf,
+                &cache.hist_sum_scan_indirect_buf,
+            );
+        }
+        if grew_pairs {
+            cache.scan_hist_bg = self.mk_scan_bg(
+                device,
+                "scan_hist_bg",
+                &cache.scan_hist_u,
+                &cache.histograms_buf,
+                &cache.hist_sums_buf,
+                &cache.meta_buf,
+            );
+            cache.scan_hist_sums_bg = self.mk_scan_bg(
+                device,
+                "scan_hist_sums_bg",
+                &cache.scan_hist_sums_u,
+                &cache.hist_sums_buf,
+                &cache.hist_super_sums_buf,
+                &cache.meta_buf,
+            );
+            cache.scan_hist_super_bg = self.mk_scan_bg(
+                device,
+                "scan_hist_super_bg",
+                &cache.scan_hist_super_u,
+                &cache.hist_super_sums_buf,
+                &cache.dummy_sums_buf,
+                &cache.meta_buf,
+            );
+            cache.hist_a_bg = self.mk_hist_bg(
+                device,
+                "radix_hist_a",
+                &cache.meta_buf,
+                &cache.pairs_a_buf,
+                &cache.histograms_buf,
+            );
+            cache.hist_b_bg = self.mk_hist_bg(
+                device,
+                "radix_hist_b",
+                &cache.meta_buf,
+                &cache.pairs_b_buf,
+                &cache.histograms_buf,
+            );
+            cache.scat_ab_bg = self.mk_scat_bg(
+                device,
+                "radix_scat_ab",
+                &cache.meta_buf,
+                &cache.pairs_a_buf,
+                &cache.histograms_buf,
+                &cache.pairs_b_buf,
+            );
+            cache.scat_ba_bg = self.mk_scat_bg(
+                device,
+                "radix_scat_ba",
+                &cache.meta_buf,
+                &cache.pairs_b_buf,
+                &cache.histograms_buf,
+                &cache.pairs_a_buf,
+            );
+        }
+        if grew_pairs || grew_tiles || build_u_dirty {
+            cache.range_bg = self.mk_range_bg(
+                device,
+                &cache.build_u_buf,
+                &cache.meta_buf,
+                &cache.pairs_a_buf,
+                &cache.tile_ranges_buf,
+            );
+        }
+        if grew_splat || grew_pairs || grew_tiles {
+            cache.scratch_gen += 1;
+            cache.alloc_count += 1;
+            cache.ext_key = None;
+        }
+        cache
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_bin_sort_raster(
+        &self,
+        device: &wgpu::Device,
+        queue_opt: Option<&wgpu::Queue>,
+        encoder: &mut wgpu::CommandEncoder,
+        cam_buf: &wgpu::Buffer,
+        cam_u: &SplatCameraUniforms,
+        projected_buf: &wgpu::Buffer,
+        visbuf_opt: Option<(&wgpu::Buffer, Option<NonZeroU64>)>,
+        hdr_view: &wgpu::TextureView,
+        max_pairs: u32,
+        ext_key_opt: Option<(u64, u64, (u64, u64), u64)>,
+    ) -> BinnedRadixScratch {
+        let splat_count = cam_u.splat_count;
+        let max_pairs = max_pairs.max(4096);
+        let tiles_x = cam_u.width.div_ceil(CAUSAL_SPLAT_TILE_DIM);
+        let tiles_y = cam_u.height.div_ceil(CAUSAL_SPLAT_TILE_DIM);
+        let num_tiles = (tiles_x * tiles_y).max(1);
+        let count_len = splat_count + 1;
+        let count_blocks = count_len.div_ceil(512).max(1);
+
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = self.ensure_cache(
+            &mut guard,
+            device,
+            queue_opt,
+            splat_count,
+            max_pairs,
+            tiles_x,
+            tiles_y,
+        );
+
+        let vis_binding = match visbuf_opt {
+            Some((buf, exact_size)) => wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: buf,
+                offset: 0,
+                size: exact_size,
+            }),
+            None => self.dummy_visbuf.as_entire_binding(),
+        };
+
+        let mk_ext_bgs = || {
+            let count_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("radix_count_bg"),
+                layout: &self.count_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: cam_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: projected_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: cache.tile_counts_buf.as_entire_binding(),
+                    },
+                ],
+            });
+            let emit_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("radix_emit_bg"),
+                layout: &self.emit_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 30,
+                        resource: cam_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 31,
+                        resource: projected_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 32,
+                        resource: cache.tile_counts_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 33,
+                        resource: cache.meta_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 34,
+                        resource: cache.pairs_a_buf.as_entire_binding(),
+                    },
+                ],
+            });
+            let raster_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("radix_binned_raster_bg"),
+                layout: &self.raster_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 70,
+                        resource: cam_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 71,
+                        resource: projected_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 72,
+                        resource: cache.pairs_a_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 73,
+                        resource: cache.tile_ranges_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 74,
+                        resource: vis_binding.clone(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 75,
+                        resource: wgpu::BindingResource::TextureView(hdr_view),
+                    },
+                ],
+            });
+            (count_bg, emit_bg, raster_bg)
+        };
+
+        let transient_bgs;
+        let (count_bg, emit_bg, raster_bg) = if let Some((cam_gen, proj_gen, vis_key, hdr_gen)) =
+            ext_key_opt
+        {
+            let full_key = RadixExternalBindKey {
+                cam_gen,
+                proj_gen,
+                vis_key,
+                hdr_gen,
+                scratch_gen: cache.scratch_gen,
+            };
+            if cache.ext_key != Some(full_key) {
+                let (c, e, r) = mk_ext_bgs();
+                cache.count_bg = Some(c);
+                cache.emit_bg = Some(e);
+                cache.raster_bg = Some(r);
+                cache.ext_key = Some(full_key);
+            }
+            (
+                cache.count_bg.as_ref().expect("cached count_bg"),
+                cache.emit_bg.as_ref().expect("cached emit_bg"),
+                cache.raster_bg.as_ref().expect("cached raster_bg"),
+            )
+        } else {
+            transient_bgs = mk_ext_bgs();
+            (&transient_bgs.0, &transient_bgs.1, &transient_bgs.2)
+        };
 
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -3925,90 +4429,87 @@ impl BinnedRadixRasterizer {
 
             // 1. Count splat tile overlaps + Blelloch scan
             pass.set_pipeline(&self.pipe_count_tiles);
-            pass.set_bind_group(0, &count_bg, &[]);
+            pass.set_bind_group(0, count_bg, &[]);
             pass.dispatch_workgroups(count_len.div_ceil(64), 1, 1);
 
             pass.set_pipeline(&self.pipe_blelloch_scan);
-            pass.set_bind_group(0, &scan_count_bg, &[]);
+            pass.set_bind_group(0, &cache.scan_count_bg, &[]);
             pass.dispatch_workgroups(count_blocks, 1, 1);
 
             if count_blocks > 1 {
                 pass.set_pipeline(&self.pipe_blelloch_scan);
-                pass.set_bind_group(0, &scan_count_sums_bg, &[]);
+                pass.set_bind_group(0, &cache.scan_count_sums_bg, &[]);
                 pass.dispatch_workgroups(1, 1, 1);
 
                 pass.set_pipeline(&self.pipe_blelloch_add);
-                pass.set_bind_group(0, &scan_count_bg, &[]);
+                pass.set_bind_group(0, &cache.scan_count_bg, &[]);
                 pass.dispatch_workgroups(count_blocks, 1, 1);
             }
 
             // 2. Build indirect args & emit (tile_id, log_depth_u14) pairs
             pass.set_pipeline(&self.pipe_build_indirect);
-            pass.set_bind_group(0, &build_bg, &[]);
+            pass.set_bind_group(0, &cache.build_bg, &[]);
             pass.dispatch_workgroups(1, 1, 1);
 
             pass.set_pipeline(&self.pipe_emit_pairs);
-            pass.set_bind_group(0, &emit_bg, &[]);
-            pass.dispatch_workgroups_indirect(&emit_indirect_buf, 0);
+            pass.set_bind_group(0, emit_bg, &[]);
+            pass.dispatch_workgroups_indirect(&cache.emit_indirect_buf, 0);
 
             // 3. 4-pass 8-bit GPU LSD Radix Sort (bits 0..8, 8..16, 16..24, 24..32)
             for pass_idx in 0..4usize {
                 let dyn_off = (pass_idx * SORT_STEP_STRIDE_BYTES) as u32;
                 let (h_bg, s_bg) = if pass_idx % 2 == 0 {
-                    (&hist_a_bg, &scat_ab_bg)
+                    (&cache.hist_a_bg, &cache.scat_ab_bg)
                 } else {
-                    (&hist_b_bg, &scat_ba_bg)
+                    (&cache.hist_b_bg, &cache.scat_ba_bg)
                 };
 
                 pass.set_pipeline(&self.pipe_radix_hist);
                 pass.set_bind_group(0, h_bg, &[dyn_off]);
-                pass.dispatch_workgroups_indirect(&pair_indirect_buf, 0);
+                pass.dispatch_workgroups_indirect(&cache.pair_indirect_buf, 0);
 
                 // 3-level indirect Blelloch prefix sum on 256 * num_wgs histogram
                 pass.set_pipeline(&self.pipe_blelloch_scan);
-                pass.set_bind_group(0, &scan_hist_bg, &[]);
-                pass.dispatch_workgroups_indirect(&hist_scan_indirect_buf, 0);
+                pass.set_bind_group(0, &cache.scan_hist_bg, &[]);
+                pass.dispatch_workgroups_indirect(&cache.hist_scan_indirect_buf, 0);
 
                 pass.set_pipeline(&self.pipe_blelloch_scan);
-                pass.set_bind_group(0, &scan_hist_sums_bg, &[]);
-                pass.dispatch_workgroups_indirect(&hist_sum_scan_indirect_buf, 0);
+                pass.set_bind_group(0, &cache.scan_hist_sums_bg, &[]);
+                pass.dispatch_workgroups_indirect(&cache.hist_sum_scan_indirect_buf, 0);
 
                 pass.set_pipeline(&self.pipe_blelloch_scan);
-                pass.set_bind_group(0, &scan_hist_super_bg, &[]);
+                pass.set_bind_group(0, &cache.scan_hist_super_bg, &[]);
                 pass.dispatch_workgroups(1, 1, 1);
 
                 pass.set_pipeline(&self.pipe_blelloch_add);
-                pass.set_bind_group(0, &scan_hist_sums_bg, &[]);
-                pass.dispatch_workgroups_indirect(&hist_sum_scan_indirect_buf, 0);
+                pass.set_bind_group(0, &cache.scan_hist_sums_bg, &[]);
+                pass.dispatch_workgroups_indirect(&cache.hist_sum_scan_indirect_buf, 0);
 
                 pass.set_pipeline(&self.pipe_blelloch_add);
-                pass.set_bind_group(0, &scan_hist_bg, &[]);
-                pass.dispatch_workgroups_indirect(&hist_scan_indirect_buf, 0);
+                pass.set_bind_group(0, &cache.scan_hist_bg, &[]);
+                pass.dispatch_workgroups_indirect(&cache.hist_scan_indirect_buf, 0);
 
                 pass.set_pipeline(&self.pipe_radix_scatter);
                 pass.set_bind_group(0, s_bg, &[dyn_off]);
-                pass.dispatch_workgroups_indirect(&pair_indirect_buf, 0);
+                pass.dispatch_workgroups_indirect(&cache.pair_indirect_buf, 0);
             }
 
             // 4. Find per-tile ranges & rasterize binned tiles with VisPixel64 depth test
             pass.set_pipeline(&self.pipe_clear_ranges);
-            pass.set_bind_group(0, &range_bg, &[]);
+            pass.set_bind_group(0, &cache.range_bg, &[]);
             pass.dispatch_workgroups((num_tiles * 2).div_ceil(64), 1, 1);
 
             pass.set_pipeline(&self.pipe_find_ranges);
-            pass.set_bind_group(0, &range_bg, &[]);
-            pass.dispatch_workgroups_indirect(&pair_indirect_buf, 0);
+            pass.set_bind_group(0, &cache.range_bg, &[]);
+            pass.dispatch_workgroups_indirect(&cache.pair_indirect_buf, 0);
 
             pass.set_pipeline(&self.pipe_raster_binned);
-            pass.set_bind_group(0, &raster_bg, &[]);
+            pass.set_bind_group(0, raster_bg, &[]);
             pass.dispatch_workgroups(tiles_x, tiles_y, 1);
         }
 
         BinnedRadixScratch {
-            meta_buf,
-            tile_counts_buf,
-            pairs_a_buf,
-            tile_ranges_buf,
+            meta_buf: cache.meta_buf.clone(),
         }
     }
 }
@@ -4196,13 +4697,15 @@ impl CausalGaussianSplatPipeline {
         let max_pairs = splat_count.saturating_mul(64).max(8192);
         let scratch = self.binned.encode_bin_sort_raster(
             device,
+            None,
             encoder,
             &cam_buf,
             &cam_u,
             &projected_buf,
-            visbuf_opt,
+            visbuf_opt.map(|b| (b, None)),
             hdr_view,
             max_pairs,
+            None,
         );
 
         Ok((
@@ -4381,6 +4884,178 @@ pub struct RadixDispatchMetaBuffers {
     pub meta_buf: wgpu::Buffer,
 }
 
+/// Resident GPU handles produced by [`RelightableCausalSplatPipeline::encode_resident`].
+#[derive(Clone, Debug)]
+pub struct ResidentSplatFrame {
+    /// Cached indirect/pair telemetry metadata buffer (`RadixDispatchMeta`).
+    pub meta_buf: wgpu::Buffer,
+    /// Cached `Rgba16Float` HDR output texture owned by the pipeline.
+    pub hdr_tex: wgpu::Texture,
+    /// Cached `TextureView` for `hdr_tex` (`STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC`).
+    pub hdr_view: wgpu::TextureView,
+    /// Cached GPU-resident advected `RelightableCausalSplat48` buffer.
+    pub live_splats_buf: wgpu::Buffer,
+    /// Active splat count encoded in this frame.
+    pub splat_count: u32,
+}
+
+#[derive(Debug)]
+struct CachedBuffer {
+    buf: wgpu::Buffer,
+    cap_bytes: u64,
+    generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AdvectBgKey {
+    rel_gen: u64,
+    rest_gen: u64,
+    live_gen: u64,
+    bindings: (u64, u64),
+    deltas: (u64, u64),
+    cards: (u64, u64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProjectBgKey {
+    cam_gen: u64,
+    rel_gen: u64,
+    live_gen: u64,
+    bindings: (u64, u64),
+    deltas: (u64, u64),
+    cards: (u64, u64),
+    proj_gen: u64,
+}
+
+#[derive(Debug, Default)]
+struct RelightableResidentCache {
+    next_gen: u64,
+    alloc_count: u64,
+    uploaded_splat_count: u32,
+    rest_buf: Option<CachedBuffer>,
+    live_buf: Option<CachedBuffer>,
+    bindings_buf: Option<CachedBuffer>,
+    deltas_buf: Option<CachedBuffer>,
+    cards_buf: Option<CachedBuffer>,
+    visbuf_buf: Option<CachedBuffer>,
+    projected_buf: Option<CachedBuffer>,
+    rel_buf: Option<CachedBuffer>,
+    cam_buf: Option<CachedBuffer>,
+    splat_staging: Option<CachedBuffer>,
+    meta_staging: Option<CachedBuffer>,
+    hdr_staging: Option<CachedBuffer>,
+    hdr_tex: Option<wgpu::Texture>,
+    hdr_view: Option<wgpu::TextureView>,
+    hdr_size: (u32, u32),
+    hdr_gen: u64,
+    advect_bg: Option<(AdvectBgKey, wgpu::BindGroup)>,
+    project_bg: Option<(ProjectBgKey, wgpu::BindGroup)>,
+}
+
+impl RelightableResidentCache {
+    fn bump_gen(&mut self) -> u64 {
+        self.next_gen += 1;
+        self.next_gen
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ensure_buf<'a>(
+        slot: &'a mut Option<CachedBuffer>,
+        next_gen: &mut u64,
+        alloc_count: &mut u64,
+        device: &wgpu::Device,
+        label: &str,
+        needed_bytes: u64,
+        usage: wgpu::BufferUsages,
+        grow_pow2: bool,
+    ) -> &'a wgpu::Buffer {
+        let needed = needed_bytes.max(16);
+        let needs_alloc = match slot.as_ref() {
+            Some(c) => needed > c.cap_bytes,
+            None => true,
+        };
+        if needs_alloc {
+            let cap_bytes = if grow_pow2 {
+                needed.next_power_of_two()
+            } else {
+                needed
+            };
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: cap_bytes,
+                usage,
+                mapped_at_creation: false,
+            });
+            *next_gen += 1;
+            *alloc_count += 1;
+            *slot = Some(CachedBuffer {
+                buf,
+                cap_bytes,
+                generation: *next_gen,
+            });
+        }
+        &slot.as_ref().expect("buffer allocated").buf
+    }
+
+    fn ensure_splat_buffers(
+        &mut self,
+        device: &wgpu::Device,
+        splat_count: usize,
+    ) -> Result<(u64, u64), CausalSplatBinError> {
+        let needed = (splat_count as u64)
+            .checked_mul(std::mem::size_of::<RelightableCausalSplat48>() as u64)
+            .ok_or(CausalSplatBinError::MisalignedLength(usize::MAX))?;
+        let _ = Self::ensure_buf(
+            &mut self.rest_buf,
+            &mut self.next_gen,
+            &mut self.alloc_count,
+            device,
+            "relight_rest_splats",
+            needed,
+            wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            true,
+        );
+        let _ = Self::ensure_buf(
+            &mut self.live_buf,
+            &mut self.next_gen,
+            &mut self.alloc_count,
+            device,
+            "relight_live_splats",
+            needed,
+            wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            true,
+        );
+        Ok((
+            self.rest_buf.as_ref().expect("rest_buf").generation,
+            self.live_buf.as_ref().expect("live_buf").generation,
+        ))
+    }
+
+    fn ensure_hdr_target(&mut self, device: &wgpu::Device, width: u32, height: u32) -> u64 {
+        if self.hdr_tex.is_none() || self.hdr_size != (width, height) {
+            let tex = create_hdr_storage_tex(device, width, height, "relight_hdr_rgba16f");
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            self.hdr_tex = Some(tex);
+            self.hdr_view = Some(view);
+            self.hdr_size = (width, height);
+            self.hdr_gen = self.bump_gen();
+            self.alloc_count += 1;
+        }
+        self.hdr_gen
+    }
+}
+
+fn default_response_cards() -> &'static [ResponseCardGpu128] {
+    static DEFAULT_CARDS: OnceLock<Vec<ResponseCardGpu128>> = OnceLock::new();
+    DEFAULT_CARDS
+        .get_or_init(|| foreplay_core::causal_field::ResponsePalette::curated_default().gpu_cards())
+        .as_slice()
+}
+
 /// Live `wgpu 30` pipeline for `48 B` [`RelightableCausalSplat48`] with `O(clusters)`
 /// [`ClusterProjectionDelta`] `F`-matrix covariance push-forward (`Sigma' = (F R S)(F R S)^T`),
 /// PBR + `Haar-NRC` relighting, `RaysHouseSurface` export, and 4-pass LSD radix binned rasterization.
@@ -4393,6 +5068,7 @@ pub struct RelightableCausalSplatPipeline {
     pipe_project: wgpu::ComputePipeline,
     pipe_export: wgpu::ComputePipeline,
     binned: BinnedRadixRasterizer,
+    resident: Mutex<RelightableResidentCache>,
 }
 
 impl RelightableCausalSplatPipeline {
@@ -4472,7 +5148,475 @@ impl RelightableCausalSplatPipeline {
             project_bgl,
             export_bgl,
             binned: BinnedRadixRasterizer::new(device),
+            resident: Mutex::new(RelightableResidentCache::default()),
         }
+    }
+
+    /// Total number of GPU buffer/texture allocation rounds performed by this pipeline's caches.
+    ///
+    /// Stays constant across steady-state frames when capacity and resolution do not grow.
+    #[must_use]
+    pub fn cache_alloc_count(&self) -> u64 {
+        let res = self
+            .resident
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .alloc_count;
+        res + self.binned.alloc_count()
+    }
+
+    /// Validate and upload a raw `N * 48 B` or framed `FPCSPL48` [`RelightableCausalSplat48`]
+    /// stream straight into the pipeline's persistent GPU buffers with zero intermediate `Vec`
+    /// copies.
+    ///
+    /// Returns the number of uploaded splats. On header, alignment, length, or non-finite errors,
+    /// existing resident GPU buffers are left untouched.
+    pub fn upload_splats_from_bin_bytes(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bytes: &[u8],
+    ) -> Result<usize, CausalSplatBinError> {
+        let payload = RelightableCausalSplat48::split_bin_payload(bytes)?;
+        let stride = std::mem::size_of::<RelightableCausalSplat48>();
+        let count = payload.len() / stride;
+
+        // Validate completely before touching resident GPU buffers.
+        let aligned = match RelightableCausalSplat48::slice_from_raw_bytes(payload) {
+            Ok(_) => true,
+            Err(CausalSplatBinError::UnalignedPointer) => {
+                for (index, chunk) in payload.chunks_exact(stride).enumerate() {
+                    let splat: RelightableCausalSplat48 = bytemuck::pod_read_unaligned(chunk);
+                    validate_causal_splat_finite(&splat, index)?;
+                }
+                false
+            }
+            Err(err) => return Err(err),
+        };
+
+        let cache = self.resident.get_mut().unwrap_or_else(|e| e.into_inner());
+        cache.ensure_splat_buffers(device, count)?;
+        let rest_buf = &cache.rest_buf.as_ref().expect("rest_buf").buf;
+        let live_buf = &cache.live_buf.as_ref().expect("live_buf").buf;
+
+        if aligned {
+            queue.write_buffer(rest_buf, 0, payload);
+            queue.write_buffer(live_buf, 0, payload);
+        } else if let Some(nz) = NonZeroU64::new(payload.len() as u64) {
+            // Write straight into wgpu's staging ring buffer without a heap Vec copy.
+            if let Some(mut view) = queue.write_buffer_with(rest_buf, 0, nz) {
+                view.copy_from_slice(payload);
+            } else {
+                queue.write_buffer(rest_buf, 0, payload);
+            }
+            if let Some(mut view) = queue.write_buffer_with(live_buf, 0, nz) {
+                view.copy_from_slice(payload);
+            } else {
+                queue.write_buffer(live_buf, 0, payload);
+            }
+        }
+        cache.uploaded_splat_count = count as u32;
+        Ok(count)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_resident_locked(
+        &self,
+        cache: &mut RelightableResidentCache,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        bindings: &[CausalClusterBinding16],
+        deltas: &[ClusterProjectionDelta],
+        cards: &[ResponseCardGpu128],
+        relight_u: &SplatRelightUniforms,
+        camera: &PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+        splat_count: u32,
+        visbuf: Option<&[u64]>,
+        export_surfaces_buf: Option<&wgpu::Buffer>,
+    ) -> ResidentSplatFrame {
+        let width = width.max(1);
+        let height = height.max(1);
+        let splat_count = splat_count.max(1);
+
+        let default_binding = [CausalClusterBinding16::default()];
+        let safe_bindings: &[CausalClusterBinding16] = if bindings.is_empty() {
+            &default_binding
+        } else {
+            bindings
+        };
+        let default_delta = [ClusterProjectionDelta::identity()];
+        let safe_deltas: &[ClusterProjectionDelta] = if deltas.is_empty() {
+            &default_delta
+        } else {
+            deltas
+        };
+        let safe_cards: &[ResponseCardGpu128] = if cards.is_empty() {
+            default_response_cards()
+        } else {
+            cards
+        };
+
+        let bindings_raw = bytemuck::cast_slice(safe_bindings);
+        let deltas_raw = bytemuck::cast_slice(safe_deltas);
+        let cards_raw = bytemuck::cast_slice(safe_cards);
+
+        let bindings_buf_ref = RelightableResidentCache::ensure_buf(
+            &mut cache.bindings_buf,
+            &mut cache.next_gen,
+            &mut cache.alloc_count,
+            device,
+            "relight_bindings",
+            bindings_raw.len() as u64,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            true,
+        );
+        queue.write_buffer(bindings_buf_ref, 0, bindings_raw);
+        let bindings_gen = cache.bindings_buf.as_ref().expect("bindings_buf").generation;
+
+        let deltas_buf_ref = RelightableResidentCache::ensure_buf(
+            &mut cache.deltas_buf,
+            &mut cache.next_gen,
+            &mut cache.alloc_count,
+            device,
+            "relight_deltas",
+            deltas_raw.len() as u64,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            true,
+        );
+        queue.write_buffer(deltas_buf_ref, 0, deltas_raw);
+        let deltas_gen = cache.deltas_buf.as_ref().expect("deltas_buf").generation;
+
+        let cards_buf_ref = RelightableResidentCache::ensure_buf(
+            &mut cache.cards_buf,
+            &mut cache.next_gen,
+            &mut cache.alloc_count,
+            device,
+            "relight_cards",
+            cards_raw.len() as u64,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            true,
+        );
+        queue.write_buffer(cards_buf_ref, 0, cards_raw);
+        let cards_gen = cache.cards_buf.as_ref().expect("cards_buf").generation;
+
+        let vis_key = match visbuf.filter(|vb| !vb.is_empty()) {
+            Some(vb) => {
+                let raw = bytemuck::cast_slice(vb);
+                let vb_buf = RelightableResidentCache::ensure_buf(
+                    &mut cache.visbuf_buf,
+                    &mut cache.next_gen,
+                    &mut cache.alloc_count,
+                    device,
+                    "relight_visbuf",
+                    raw.len() as u64,
+                    wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    true,
+                );
+                queue.write_buffer(vb_buf, 0, raw);
+                (
+                    cache.visbuf_buf.as_ref().expect("visbuf_buf").generation,
+                    raw.len() as u64,
+                )
+            }
+            None => (0, 0),
+        };
+
+        let mut ru = *relight_u;
+        ru.camera_pos_count[3] = splat_count as f32;
+        let cam_u = SplatCameraUniforms::from_camera(camera, width, height, splat_count);
+
+        let rel_buf_ref = RelightableResidentCache::ensure_buf(
+            &mut cache.rel_buf,
+            &mut cache.next_gen,
+            &mut cache.alloc_count,
+            device,
+            "relight_splats_u",
+            std::mem::size_of::<SplatRelightUniforms>() as u64,
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            false,
+        );
+        queue.write_buffer(rel_buf_ref, 0, bytemuck::bytes_of(&ru));
+        let rel_gen = cache.rel_buf.as_ref().expect("rel_buf").generation;
+
+        let cam_buf_ref = RelightableResidentCache::ensure_buf(
+            &mut cache.cam_buf,
+            &mut cache.next_gen,
+            &mut cache.alloc_count,
+            device,
+            "relight_splats_cam_u",
+            std::mem::size_of::<SplatCameraUniforms>() as u64,
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            false,
+        );
+        queue.write_buffer(cam_buf_ref, 0, bytemuck::bytes_of(&cam_u));
+        let cam_gen = cache.cam_buf.as_ref().expect("cam_buf").generation;
+
+        let proj_bytes =
+            u64::from(splat_count) * (std::mem::size_of::<ProjectedCausalSplat>() as u64);
+        let _ = RelightableResidentCache::ensure_buf(
+            &mut cache.projected_buf,
+            &mut cache.next_gen,
+            &mut cache.alloc_count,
+            device,
+            "relight_splats_projected",
+            proj_bytes,
+            wgpu::BufferUsages::STORAGE,
+            true,
+        );
+        let proj_gen = cache.projected_buf.as_ref().expect("projected_buf").generation;
+
+        let hdr_gen = cache.ensure_hdr_target(device, width, height);
+
+        let rest_cached = cache.rest_buf.as_ref().expect("rest_buf");
+        let live_cached = cache.live_buf.as_ref().expect("live_buf");
+        let bindings_cached = cache.bindings_buf.as_ref().expect("bindings_buf");
+        let deltas_cached = cache.deltas_buf.as_ref().expect("deltas_buf");
+        let cards_cached = cache.cards_buf.as_ref().expect("cards_buf");
+        let proj_cached = cache.projected_buf.as_ref().expect("projected_buf");
+        let rel_cached = cache.rel_buf.as_ref().expect("rel_buf");
+        let cam_cached = cache.cam_buf.as_ref().expect("cam_buf");
+
+        let bindings_size = NonZeroU64::new(bindings_raw.len() as u64);
+        let deltas_size = NonZeroU64::new(deltas_raw.len() as u64);
+        let cards_size = NonZeroU64::new(cards_raw.len() as u64);
+
+        let adv_key = AdvectBgKey {
+            rel_gen,
+            rest_gen: rest_cached.generation,
+            live_gen: live_cached.generation,
+            bindings: (bindings_gen, bindings_raw.len() as u64),
+            deltas: (deltas_gen, deltas_raw.len() as u64),
+            cards: (cards_gen, cards_raw.len() as u64),
+        };
+        if cache.advect_bg.as_ref().map(|(k, _)| *k) != Some(adv_key) {
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("relight_advect_bg"),
+                layout: &self.advect_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: rel_cached.buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: rest_cached.buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: live_cached.buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &bindings_cached.buf,
+                            offset: 0,
+                            size: bindings_size,
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &deltas_cached.buf,
+                            offset: 0,
+                            size: deltas_size,
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &cards_cached.buf,
+                            offset: 0,
+                            size: cards_size,
+                        }),
+                    },
+                ],
+            });
+            cache.advect_bg = Some((adv_key, bg));
+        }
+
+        let proj_key = ProjectBgKey {
+            cam_gen,
+            rel_gen,
+            live_gen: live_cached.generation,
+            bindings: (bindings_gen, bindings_raw.len() as u64),
+            deltas: (deltas_gen, deltas_raw.len() as u64),
+            cards: (cards_gen, cards_raw.len() as u64),
+            proj_gen,
+        };
+        if cache.project_bg.as_ref().map(|(k, _)| *k) != Some(proj_key) {
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("relight_project_bg"),
+                layout: &self.project_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: cam_cached.buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 11,
+                        resource: rel_cached.buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 12,
+                        resource: live_cached.buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 13,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &bindings_cached.buf,
+                            offset: 0,
+                            size: bindings_size,
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 14,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &deltas_cached.buf,
+                            offset: 0,
+                            size: deltas_size,
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 15,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &cards_cached.buf,
+                            offset: 0,
+                            size: cards_size,
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 16,
+                        resource: proj_cached.buf.as_entire_binding(),
+                    },
+                ],
+            });
+            cache.project_bg = Some((proj_key, bg));
+        }
+
+        let advect_bg = &cache.advect_bg.as_ref().expect("advect_bg").1;
+        let project_bg = &cache.project_bg.as_ref().expect("project_bg").1;
+
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("relight_advect_project_pass"),
+                timestamp_writes: None,
+            });
+            let wg = splat_count.div_ceil(CAUSAL_SPLAT_WORKGROUP_1D);
+            pass.set_pipeline(&self.pipe_advect);
+            pass.set_bind_group(0, advect_bg, &[]);
+            pass.dispatch_workgroups(wg, 1, 1);
+
+            pass.set_pipeline(&self.pipe_project);
+            pass.set_bind_group(0, project_bg, &[]);
+            pass.dispatch_workgroups(wg, 1, 1);
+
+            if let Some(surf_buf) = export_surfaces_buf {
+                let exp_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("relight_export_bg"),
+                    layout: &self.export_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 20,
+                            resource: cam_cached.buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 21,
+                            resource: live_cached.buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 22,
+                            resource: surf_buf.as_entire_binding(),
+                        },
+                    ],
+                });
+                pass.set_pipeline(&self.pipe_export);
+                pass.set_bind_group(0, &exp_bg, &[]);
+                pass.dispatch_workgroups(wg, 1, 1);
+            }
+        }
+
+        let vis_arg = if vis_key.0 != 0 {
+            cache
+                .visbuf_buf
+                .as_ref()
+                .map(|c| (&c.buf, NonZeroU64::new(vis_key.1)))
+        } else {
+            None
+        };
+        let hdr_view = cache.hdr_view.as_ref().expect("hdr_view");
+        let max_pairs = splat_count.saturating_mul(64).max(8192);
+        let scratch = self.binned.encode_bin_sort_raster(
+            device,
+            Some(queue),
+            encoder,
+            &cam_cached.buf,
+            &cam_u,
+            &proj_cached.buf,
+            vis_arg,
+            hdr_view,
+            max_pairs,
+            Some((cam_gen, proj_gen, vis_key, hdr_gen)),
+        );
+
+        ResidentSplatFrame {
+            meta_buf: scratch.meta_buf,
+            hdr_tex: cache.hdr_tex.as_ref().expect("hdr_tex").clone(),
+            hdr_view: hdr_view.clone(),
+            live_splats_buf: live_cached.buf.clone(),
+            splat_count,
+        }
+    }
+
+    /// Encode one GPU-resident relightable splat frame using cached buffers, textures, uniforms,
+    /// and bind groups with **zero** allocations on steady-state frames and **zero** CPU readback
+    /// stalls.
+    ///
+    /// Renders the splats previously uploaded via [`Self::upload_splats_from_bin_bytes`] (or a
+    /// prior [`Self::execute_frame`] call). Submit the returned `encoder` before calling
+    /// `encode_resident` again so uniform updates via `queue.write_buffer` stay strictly ordered.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_resident(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        bindings: &[CausalClusterBinding16],
+        deltas: &[ClusterProjectionDelta],
+        cards: &[ResponseCardGpu128],
+        relight_u: &SplatRelightUniforms,
+        camera: &PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+        visbuf: Option<&[u64]>,
+        export_surfaces_buf: Option<&wgpu::Buffer>,
+    ) -> Result<ResidentSplatFrame, RenderHardwareError> {
+        let mut cache_guard = self.resident.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = &mut *cache_guard;
+        let splat_count = cache.uploaded_splat_count;
+        if splat_count == 0 || cache.rest_buf.is_none() || cache.live_buf.is_none() {
+            return Err(RenderHardwareError::Execution(
+                "no resident splats uploaded; call upload_splats_from_bin_bytes first".to_string(),
+            ));
+        }
+        Ok(self.encode_resident_locked(
+            cache,
+            device,
+            queue,
+            encoder,
+            bindings,
+            deltas,
+            cards,
+            relight_u,
+            camera,
+            width,
+            height,
+            splat_count,
+            visbuf,
+            export_surfaces_buf,
+        ))
     }
 
     /// Encode one relightable splat frame with **zero synchronous CPU readback stalls**.
@@ -4626,20 +5770,23 @@ impl RelightableCausalSplatPipeline {
         let max_pairs = splat_count.saturating_mul(64).max(8192);
         let scratch = self.binned.encode_bin_sort_raster(
             device,
+            None,
             encoder,
             &cam_buf,
             &cam_u,
             &projected_buf,
-            visbuf_opt,
+            visbuf_opt.map(|b| (b, None)),
             hdr_view,
             max_pairs,
+            None,
         );
         RadixDispatchMetaBuffers {
             meta_buf: scratch.meta_buf,
         }
     }
 
-    /// Execute one relightable frame with optional `VisPixel64` occlusion and readback telemetry.
+    /// Execute one relightable frame with optional `VisPixel64` occlusion and readback telemetry,
+    /// reusing persistent GPU buffers, textures, bind groups, and staging buffers across frames.
     #[allow(clippy::too_many_arguments)]
     pub fn execute_frame(
         &self,
@@ -4663,140 +5810,173 @@ impl RelightableCausalSplatPipeline {
         }
         let width = width.max(1);
         let height = height.max(1);
-        let splats_byte_len = std::mem::size_of_val(rest_splats);
+        let raw_splats = bytemuck::cast_slice(rest_splats);
+        let splats_byte_len = raw_splats.len();
+        let meta_byte_len = std::mem::size_of::<RadixDispatchMeta>();
 
-        let rest_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("relight_rest_splats"),
-            contents: bytemuck::cast_slice(rest_splats),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let live_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("relight_live_splats"),
-            contents: bytemuck::cast_slice(rest_splats),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-        });
-        let safe_bindings = if bindings.is_empty() {
-            vec![CausalClusterBinding16::default()]
-        } else {
-            bindings.to_vec()
-        };
-        let safe_deltas = if deltas.is_empty() {
-            vec![ClusterProjectionDelta::identity()]
-        } else {
-            deltas.to_vec()
-        };
-        let safe_cards = if cards.is_empty() {
-            foreplay_core::causal_field::ResponsePalette::curated_default().gpu_cards()
-        } else {
-            cards.to_vec()
-        };
-
-        let bindings_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("relight_bindings"),
-            contents: bytemuck::cast_slice(&safe_bindings),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let deltas_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("relight_deltas"),
-            contents: bytemuck::cast_slice(&safe_deltas),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let cards_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("relight_cards"),
-            contents: bytemuck::cast_slice(&safe_cards),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let visbuf_gpu = visbuf.map(|vb| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("relight_visbuf"),
-                contents: bytemuck::cast_slice(vb),
-                usage: wgpu::BufferUsages::STORAGE,
-            })
-        });
-
-        let hdr_tex = create_hdr_storage_tex(device, width, height, "relight_hdr_rgba16f");
-        let hdr_view = hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut cache_guard = self.resident.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = &mut *cache_guard;
+        cache
+            .ensure_splat_buffers(device, rest_splats.len())
+            .map_err(|e| RenderHardwareError::Execution(e.to_string()))?;
+        let rest_buf = &cache.rest_buf.as_ref().expect("rest_buf").buf;
+        let live_buf = &cache.live_buf.as_ref().expect("live_buf").buf;
+        queue.write_buffer(rest_buf, 0, raw_splats);
+        queue.write_buffer(live_buf, 0, raw_splats);
+        cache.uploaded_splat_count = splat_count;
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("relight_splats_encoder"),
         });
-        let meta_handles = self.encode_frame_zero_readback(
+        let frame = self.encode_resident_locked(
+            cache,
             device,
+            queue,
             &mut encoder,
-            &rest_buf,
-            &live_buf,
-            &bindings_buf,
-            &deltas_buf,
-            &cards_buf,
+            bindings,
+            deltas,
+            cards,
             relight_u,
             camera,
             width,
             height,
             splat_count,
-            visbuf_gpu.as_ref(),
-            &hdr_view,
+            visbuf,
             None,
         );
 
-        let splat_staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("relight_splats_rb"),
-            size: splats_byte_len as u64,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let meta_staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("relight_meta_rb"),
-            size: std::mem::size_of::<RadixDispatchMeta>() as u64,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let (hdr_staging, padded_row, hdr_staging_bytes) =
-            create_hdr_readback_buffer(device, width, height);
+        let padded_row = hdr_padded_row_bytes(width);
+        let hdr_staging_bytes = (padded_row as usize) * (height as usize);
 
-        encoder.copy_buffer_to_buffer(&live_buf, 0, &splat_staging, 0, splats_byte_len as u64);
+        let _ = RelightableResidentCache::ensure_buf(
+            &mut cache.splat_staging,
+            &mut cache.next_gen,
+            &mut cache.alloc_count,
+            device,
+            "relight_splats_rb",
+            splats_byte_len as u64,
+            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            true,
+        );
+        let _ = RelightableResidentCache::ensure_buf(
+            &mut cache.meta_staging,
+            &mut cache.next_gen,
+            &mut cache.alloc_count,
+            device,
+            "relight_meta_rb",
+            meta_byte_len as u64,
+            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            false,
+        );
+        let _ = RelightableResidentCache::ensure_buf(
+            &mut cache.hdr_staging,
+            &mut cache.next_gen,
+            &mut cache.alloc_count,
+            device,
+            "causal_splats_hdr_readback",
+            hdr_staging_bytes as u64,
+            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            true,
+        );
+
+        let splat_staging = cache.splat_staging.as_ref().expect("splat_staging").buf.clone();
+        let meta_staging = cache.meta_staging.as_ref().expect("meta_staging").buf.clone();
+        let hdr_staging = cache.hdr_staging.as_ref().expect("hdr_staging").buf.clone();
+        drop(cache_guard);
+
         encoder.copy_buffer_to_buffer(
-            &meta_handles.meta_buf,
+            &frame.live_splats_buf,
+            0,
+            &splat_staging,
+            0,
+            splats_byte_len as u64,
+        );
+        encoder.copy_buffer_to_buffer(
+            &frame.meta_buf,
             0,
             &meta_staging,
             0,
-            std::mem::size_of::<RadixDispatchMeta>() as u64,
+            meta_byte_len as u64,
         );
         copy_hdr_tex_to_staging(
             &mut encoder,
-            &hdr_tex,
+            &frame.hdr_tex,
             &hdr_staging,
             padded_row,
             width,
             height,
         );
 
+        // Single submit + single poll for all three staging readbacks (zero intermediate Vec<u8>).
         let gpu_start = Instant::now();
         queue.submit(Some(encoder.finish()));
+
+        let (tx_s, rx_s) = std::sync::mpsc::channel();
+        let (tx_m, rx_m) = std::sync::mpsc::channel();
+        let (tx_h, rx_h) = std::sync::mpsc::channel();
+        splat_staging
+            .slice(..(splats_byte_len as u64))
+            .map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx_s.send(r);
+            });
+        meta_staging
+            .slice(..(meta_byte_len as u64))
+            .map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx_m.send(r);
+            });
+        hdr_staging
+            .slice(..(hdr_staging_bytes as u64))
+            .map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx_h.send(r);
+            });
+
         device.poll(wgpu::PollType::wait_indefinitely())?;
         let total_gpu_ms = gpu_start.elapsed().as_secs_f64() * 1_000.0;
 
-        let splat_bytes = readback_buffer(device, &splat_staging, splats_byte_len)?;
+        let res_s = rx_s
+            .recv()
+            .map_err(|e| RenderHardwareError::Execution(format!("splat readback channel: {e}")))?;
+        let _unmap_s = MappedUnmapGuard::new(&splat_staging, res_s.is_ok());
+        res_s.map_err(RenderHardwareError::BufferMap)?;
+
+        let res_m = rx_m
+            .recv()
+            .map_err(|e| RenderHardwareError::Execution(format!("meta readback channel: {e}")))?;
+        let _unmap_m = MappedUnmapGuard::new(&meta_staging, res_m.is_ok());
+        res_m.map_err(RenderHardwareError::BufferMap)?;
+
+        let res_h = rx_h
+            .recv()
+            .map_err(|e| RenderHardwareError::Execution(format!("hdr readback channel: {e}")))?;
+        let _unmap_h = MappedUnmapGuard::new(&hdr_staging, res_h.is_ok());
+        res_h.map_err(RenderHardwareError::BufferMap)?;
+
+        let splat_view = splat_staging
+            .slice(..(splats_byte_len as u64))
+            .get_mapped_range()
+            .map_err(|e| RenderHardwareError::Execution(format!("splat map range: {e}")))?;
         let advected_splats: Vec<RelightableCausalSplat48> =
-            bytemuck::cast_slice(&splat_bytes).to_vec();
-        let meta_bytes = readback_buffer(
-            device,
-            &meta_staging,
-            std::mem::size_of::<RadixDispatchMeta>(),
-        )?;
-        let meta: RadixDispatchMeta = *bytemuck::from_bytes(&meta_bytes);
+            bytemuck::cast_slice(&splat_view[..splats_byte_len]).to_vec();
+        drop(splat_view);
+
+        let meta_view = meta_staging
+            .slice(..(meta_byte_len as u64))
+            .get_mapped_range()
+            .map_err(|e| RenderHardwareError::Execution(format!("meta map range: {e}")))?;
+        let meta: RadixDispatchMeta = *bytemuck::from_bytes(&meta_view[..meta_byte_len]);
+        drop(meta_view);
+
+        let hdr_view = hdr_staging
+            .slice(..(hdr_staging_bytes as u64))
+            .get_mapped_range()
+            .map_err(|e| RenderHardwareError::Execution(format!("hdr map range: {e}")))?;
         let DecodedHdrReadback {
             hdr_rgba,
             total_hdr_energy,
             min_transmittance,
             max_transmittance,
-        } = decode_hdr_readback(
-            device,
-            &hdr_staging,
-            hdr_staging_bytes,
-            padded_row,
-            width,
-            height,
-        )?;
+        } = decode_hdr_readback_bytes(&hdr_view[..hdr_staging_bytes], padded_row, width, height);
+        drop(hdr_view);
 
         Ok(RelightableSplatFrameOutput {
             advected_splats,
@@ -4811,6 +5991,32 @@ impl RelightableCausalSplatPipeline {
             max_transmittance,
         })
     }
+}
+
+struct MappedUnmapGuard<'a> {
+    buf: &'a wgpu::Buffer,
+    mapped: bool,
+}
+
+impl<'a> MappedUnmapGuard<'a> {
+    fn new(buf: &'a wgpu::Buffer, mapped: bool) -> Self {
+        Self { buf, mapped }
+    }
+}
+
+impl Drop for MappedUnmapGuard<'_> {
+    fn drop(&mut self) {
+        if self.mapped {
+            self.buf.unmap();
+        }
+    }
+}
+
+fn hdr_padded_row_bytes(width: u32) -> u32 {
+    let bytes_per_pixel = 8u32;
+    let unpadded_row = width * bytes_per_pixel;
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    unpadded_row.div_ceil(align) * align
 }
 
 fn create_hdr_storage_tex(
@@ -4894,15 +6100,12 @@ struct DecodedHdrReadback {
     max_transmittance: f32,
 }
 
-fn decode_hdr_readback(
-    device: &wgpu::Device,
-    hdr_staging: &wgpu::Buffer,
-    hdr_staging_bytes: usize,
+fn decode_hdr_readback_bytes(
+    hdr_raw: &[u8],
     padded_row: u32,
     width: u32,
     height: u32,
-) -> Result<DecodedHdrReadback, RenderHardwareError> {
-    let hdr_raw = readback_buffer(device, hdr_staging, hdr_staging_bytes)?;
+) -> DecodedHdrReadback {
     let mut hdr_rgba = Vec::with_capacity((width as usize) * (height as usize));
     let mut total_hdr_energy = 0.0_f64;
     let mut min_transmittance = f32::INFINITY;
@@ -4922,12 +6125,26 @@ fn decode_hdr_readback(
             hdr_rgba.push([r, g, b, t]);
         }
     }
-    Ok(DecodedHdrReadback {
+    DecodedHdrReadback {
         hdr_rgba,
         total_hdr_energy,
         min_transmittance,
         max_transmittance,
-    })
+    }
+}
+
+fn decode_hdr_readback(
+    device: &wgpu::Device,
+    hdr_staging: &wgpu::Buffer,
+    hdr_staging_bytes: usize,
+    padded_row: u32,
+    width: u32,
+    height: u32,
+) -> Result<DecodedHdrReadback, RenderHardwareError> {
+    let hdr_raw = readback_buffer(device, hdr_staging, hdr_staging_bytes)?;
+    Ok(decode_hdr_readback_bytes(
+        &hdr_raw, padded_row, width, height,
+    ))
 }
 
 fn bgl_uniform(binding: u32, has_dynamic_offset: bool) -> wgpu::BindGroupLayoutEntry {
@@ -6875,5 +8092,587 @@ mod tests {
             min_t < 0.5,
             "Layer-1 screen guides must attenuate transmittance at splat pixels, got min_t={min_t}"
         );
+    }
+
+    #[test]
+    fn relightable_resident_cache_bin_upload_parity_and_zero_steady_allocs() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            return;
+        };
+
+        const W: u32 = 160;
+        const H: u32 = 120;
+        const COUNT: usize = 512;
+
+        let palette = foreplay_core::causal_field::ResponsePalette::curated_default();
+        let cards = palette.gpu_cards();
+        let deltas = vec![
+            ClusterProjectionDelta::identity(),
+            ClusterProjectionDelta {
+                thermo_wet_char_rut_fp16: [
+                    pack_f16x2(620.0, 0.72),
+                    pack_f16x2(0.18, -0.05),
+                ],
+                ..ClusterProjectionDelta::identity()
+            },
+        ];
+
+        let mut rest_splats = Vec::with_capacity(COUNT);
+        let mut bindings = Vec::with_capacity(COUNT);
+        for i in 0..COUNT {
+            let fx = (i % 32) as f32 / 31.0 - 0.5;
+            let fy = (i / 32) as f32 / 15.0 - 0.5;
+            let pos = Vec3::new(fx * 5.0, 1.1 + fy * 2.5, -3.5 - ((i % 7) as f32) * 0.25);
+            let cell_idx = (i % 2) as u32;
+            rest_splats.push(RelightableCausalSplat48::new(
+                pos,
+                Quat::from_axis_angle(Vec3::Y, (i as f32) * 0.13),
+                Vec3::new(0.16, 0.12, 0.14),
+                0.85,
+                [0.25 + 0.5 * (i % 3) as f32 * 0.3, 0.45, 0.72],
+                Vec3::new(0.15, 0.88, 0.45).normalize(),
+                0.42,
+                0.05,
+                0.1,
+                0.05,
+                i as u32,
+                [0.02, 0.01, 0.0],
+                0,
+                0,
+                CausalMaterialKind::Foliage,
+            ));
+            bindings.push(CausalClusterBinding16::new(
+                cell_idx,
+                0,
+                0,
+                1.0,
+                1.0,
+                Vec3::ZERO,
+                0,
+            ));
+        }
+
+        let mut camera =
+            PerspectiveCamera3D::new(Vec3::new(0.0, 1.2, 1.0), 60.0, W as f32 / H as f32);
+        camera.look_at(Vec3::new(0.0, 1.1, -3.8), Vec3::Y);
+        let relight_u = SplatRelightUniforms {
+            camera_pos_count: [
+                camera.position.x,
+                camera.position.y,
+                camera.position.z,
+                COUNT as f32,
+            ],
+            ..Default::default()
+        };
+
+        let mut pipeline = RelightableCausalSplatPipeline::new(device);
+
+        // Reject encode_resident before any splats are uploaded.
+        let mut empty_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("empty_resident_enc"),
+        });
+        assert!(
+            pipeline
+                .encode_resident(
+                    device,
+                    queue,
+                    &mut empty_enc,
+                    &bindings,
+                    &deltas,
+                    &cards,
+                    &relight_u,
+                    &camera,
+                    W,
+                    H,
+                    None,
+                    None,
+                )
+                .is_err()
+        );
+        drop(empty_enc);
+
+        // Reject corrupt / truncated / misaligned / non-finite binary streams cleanly.
+        assert_eq!(
+            pipeline.upload_splats_from_bin_bytes(device, queue, &[]),
+            Err(CausalSplatBinError::Empty)
+        );
+        assert_eq!(
+            pipeline.upload_splats_from_bin_bytes(device, queue, CAUSAL_SPLAT48_BIN_MAGIC),
+            Err(CausalSplatBinError::BadHeader)
+        );
+        let mut bad_ver = vec![0u8; CAUSAL_SPLAT48_BIN_HEADER_LEN];
+        bad_ver[..8].copy_from_slice(CAUSAL_SPLAT48_BIN_MAGIC);
+        bad_ver[8..12].copy_from_slice(&99u32.to_le_bytes());
+        assert_eq!(
+            pipeline.upload_splats_from_bin_bytes(device, queue, &bad_ver),
+            Err(CausalSplatBinError::BadHeader)
+        );
+        assert_eq!(
+            pipeline.upload_splats_from_bin_bytes(device, queue, &[0u8; 47]),
+            Err(CausalSplatBinError::MisalignedLength(47))
+        );
+        let framed = RelightableCausalSplat48::to_framed_bin_bytes(&rest_splats);
+        let mut bad_count = framed.clone();
+        bad_count[12..16].copy_from_slice(&((COUNT + 1) as u32).to_le_bytes());
+        assert_eq!(
+            pipeline.upload_splats_from_bin_bytes(device, queue, &bad_count),
+            Err(CausalSplatBinError::CountMismatch {
+                expected: COUNT + 1,
+                actual: COUNT,
+            })
+        );
+        let mut nan_splats = rest_splats.clone();
+        nan_splats[COUNT - 1].pos_xyz[0] = f32::NAN;
+        let nan_bytes = RelightableCausalSplat48::to_framed_bin_bytes(&nan_splats);
+        assert_eq!(
+            pipeline.upload_splats_from_bin_bytes(device, queue, &nan_bytes),
+            Err(CausalSplatBinError::NonFiniteSplat { index: COUNT - 1 })
+        );
+
+        // Framed aligned upload + encode_resident parity against execute_frame.
+        let uploaded = pipeline
+            .upload_splats_from_bin_bytes(device, queue, &framed)
+            .expect("framed upload must succeed");
+        assert_eq!(uploaded, COUNT);
+
+        // Warm-up encode_resident (allocates resident & radix caches once).
+        let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("resident_warm"),
+        });
+        let warm_frame = pipeline
+            .encode_resident(
+                device,
+                queue,
+                &mut warm_enc,
+                &bindings,
+                &deltas,
+                &cards,
+                &relight_u,
+                &camera,
+                W,
+                H,
+                None,
+                None,
+            )
+            .expect("warm encode_resident");
+        let (hdr_staging, padded_row, hdr_staging_bytes) =
+            create_hdr_readback_buffer(device, W, H);
+        copy_hdr_tex_to_staging(&mut warm_enc, &warm_frame.hdr_tex, &hdr_staging, padded_row, W, H);
+        queue.submit(Some(warm_enc.finish()));
+        let resident_hdr =
+            decode_hdr_readback(device, &hdr_staging, hdr_staging_bytes, padded_row, W, H)
+                .expect("readback resident hdr");
+        let resident_non_finite = resident_hdr
+            .hdr_rgba
+            .iter()
+            .filter(|px| px.iter().any(|v| !v.is_finite()))
+            .count();
+        assert_eq!(resident_non_finite, 0, "resident HDR must have zero non-finite pixels");
+
+        // Steady frames 2..5: ZERO cache alloc rounds and ZERO live HAL buffer delta!
+        let allocs_before = pipeline.cache_alloc_count();
+        let hal_bufs_before = device.get_internal_counters().hal.buffers.read();
+        for _ in 0..4 {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("resident_steady"),
+            });
+            let _f = pipeline
+                .encode_resident(
+                    device,
+                    queue,
+                    &mut enc,
+                    &bindings,
+                    &deltas,
+                    &cards,
+                    &relight_u,
+                    &camera,
+                    W,
+                    H,
+                    None,
+                    None,
+                )
+                .expect("steady encode_resident");
+            queue.submit(Some(enc.finish()));
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("steady resident poll");
+        assert_eq!(
+            pipeline.cache_alloc_count(),
+            allocs_before,
+            "steady encode_resident frames must not reallocate cached GPU resources"
+        );
+        let hal_bufs_after = device.get_internal_counters().hal.buffers.read();
+        assert_eq!(
+            hal_bufs_after, hal_bufs_before,
+            "steady encode_resident frames must produce zero net HAL buffer allocations"
+        );
+
+        // Compare execute_frame output pixel-for-pixel with encode_resident output.
+        let exec_out = pipeline
+            .execute_frame(
+                device,
+                queue,
+                &rest_splats,
+                &bindings,
+                &deltas,
+                &cards,
+                &relight_u,
+                &camera,
+                W,
+                H,
+                None,
+            )
+            .expect("execute_frame parity check");
+        let exec_non_finite = exec_out
+            .hdr_rgba
+            .iter()
+            .filter(|px| px.iter().any(|v| !v.is_finite()))
+            .count();
+        assert_eq!(exec_non_finite, 0, "execute_frame HDR must have zero non-finite pixels");
+        let mut max_px_diff = 0.0_f32;
+        for (a, b) in resident_hdr.hdr_rgba.iter().zip(exec_out.hdr_rgba.iter()) {
+            for c in 0..4 {
+                max_px_diff = max_px_diff.max((a[c] - b[c]).abs());
+            }
+        }
+        assert!(
+            max_px_diff == 0.0,
+            "encode_resident HDR must match execute_frame HDR exactly, got max_diff={max_px_diff}"
+        );
+
+        // Steady execute_frame calls (2..5) must reuse staging + GPU allocations (zero allocs!).
+        let exec_allocs_before = pipeline.cache_alloc_count();
+        let exec_hal_before = device.get_internal_counters().hal.buffers.read();
+        for _ in 0..4 {
+            let out = pipeline
+                .execute_frame(
+                    device,
+                    queue,
+                    &rest_splats,
+                    &bindings,
+                    &deltas,
+                    &cards,
+                    &relight_u,
+                    &camera,
+                    W,
+                    H,
+                    None,
+                )
+                .expect("steady execute_frame");
+            assert_eq!(out.total_tile_pairs, exec_out.total_tile_pairs);
+        }
+        assert_eq!(
+            pipeline.cache_alloc_count(),
+            exec_allocs_before,
+            "steady execute_frame calls must not reallocate cached GPU or staging resources"
+        );
+        assert_eq!(
+            device.get_internal_counters().hal.buffers.read(),
+            exec_hal_before,
+            "steady execute_frame calls must produce zero net HAL buffer allocations"
+        );
+
+        // Unaligned raw upload must reject non-finite before mutating resident count, then succeed.
+        let mut unaligned_buf = vec![0u32; (framed.len() / 4) + 2];
+        let unaligned_bytes: &mut [u8] = bytemuck::cast_slice_mut(&mut unaligned_buf);
+        unaligned_bytes[1..1 + framed.len()].copy_from_slice(&framed);
+        let unaligned_uploaded = pipeline
+            .upload_splats_from_bin_bytes(device, queue, &unaligned_bytes[1..1 + framed.len()])
+            .expect("unaligned framed upload must succeed via write_buffer_with");
+        assert_eq!(unaligned_uploaded, COUNT);
+        let mut enc_u = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("resident_unaligned"),
+        });
+        let f_u = pipeline
+            .encode_resident(
+                device,
+                queue,
+                &mut enc_u,
+                &bindings,
+                &deltas,
+                &cards,
+                &relight_u,
+                &camera,
+                W,
+                H,
+                None,
+                None,
+            )
+            .expect("encode after unaligned upload");
+        copy_hdr_tex_to_staging(&mut enc_u, &f_u.hdr_tex, &hdr_staging, padded_row, W, H);
+        queue.submit(Some(enc_u.finish()));
+        let unaligned_hdr =
+            decode_hdr_readback(device, &hdr_staging, hdr_staging_bytes, padded_row, W, H)
+                .expect("readback unaligned resident hdr");
+        assert_eq!(unaligned_hdr.hdr_rgba, exec_out.hdr_rgba);
+
+        // Bad upload after valid upload must not clobber resident_splat_count.
+        assert!(pipeline.upload_splats_from_bin_bytes(device, queue, &nan_bytes).is_err());
+        let mut enc_after_err = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("resident_after_err"),
+        });
+        let f_after_err = pipeline
+            .encode_resident(
+                device,
+                queue,
+                &mut enc_after_err,
+                &bindings,
+                &deltas,
+                &cards,
+                &relight_u,
+                &camera,
+                W,
+                H,
+                None,
+                None,
+            )
+            .expect("resident state must survive rejected upload");
+        assert_eq!(f_after_err.splat_count, COUNT as u32);
+        queue.submit(Some(enc_after_err.finish()));
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("final poll");
+    }
+
+    #[test]
+    fn bench_relightable_resident_vs_uncached_metal() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            return;
+        };
+
+        const W: u32 = 320;
+        const H: u32 = 180;
+        const COUNT: usize = 2048;
+        const ITERS: usize = 12;
+
+        let cards = foreplay_core::causal_field::ResponsePalette::curated_default().gpu_cards();
+        let deltas = vec![ClusterProjectionDelta::identity()];
+        let mut rest_splats = Vec::with_capacity(COUNT);
+        let mut bindings = Vec::with_capacity(COUNT);
+        for i in 0..COUNT {
+            let fx = (i % 64) as f32 / 63.0 - 0.5;
+            let fy = (i / 64) as f32 / 31.0 - 0.5;
+            rest_splats.push(RelightableCausalSplat48::new(
+                Vec3::new(fx * 6.0, 1.0 + fy * 3.0, -3.5 - ((i % 9) as f32) * 0.2),
+                Quat::IDENTITY,
+                Vec3::new(0.14, 0.10, 0.12),
+                0.8,
+                [0.4, 0.6, 0.8],
+                Vec3::Y,
+                0.45,
+                0.0,
+                0.0,
+                0.0,
+                i as u32,
+                [0.0; 3],
+                0,
+                0,
+                CausalMaterialKind::Foliage,
+            ));
+            bindings.push(CausalClusterBinding16::new(
+                0,
+                0,
+                0,
+                1.0,
+                1.0,
+                Vec3::ZERO,
+                0,
+            ));
+        }
+
+        let mut camera =
+            PerspectiveCamera3D::new(Vec3::new(0.0, 1.2, 1.2), 60.0, W as f32 / H as f32);
+        camera.look_at(Vec3::new(0.0, 1.0, -3.8), Vec3::Y);
+        let relight_u = SplatRelightUniforms {
+            camera_pos_count: [
+                camera.position.x,
+                camera.position.y,
+                camera.position.z,
+                COUNT as f32,
+            ],
+            ..Default::default()
+        };
+
+        let mut pipe = RelightableCausalSplatPipeline::new(device);
+        let framed = RelightableCausalSplat48::to_framed_bin_bytes(&rest_splats);
+        let _ = pipe
+            .upload_splats_from_bin_bytes(device, queue, &framed)
+            .expect("upload bench splats");
+
+        // Warm-up.
+        let _ = pipe
+            .execute_frame(
+                device,
+                queue,
+                &rest_splats,
+                &bindings,
+                &deltas,
+                &cards,
+                &relight_u,
+                &camera,
+                W,
+                H,
+                None,
+            )
+            .expect("warmup execute_frame");
+
+        // BEFORE simulation: fresh per-frame buffer/texture/staging alloc + 4 blocking polls
+        // (mirrors pre-kintsugi execute_frame).
+        let uncached_pipe = RelightableCausalSplatPipeline::new(device);
+        let t_uncached = Instant::now();
+        for _ in 0..ITERS {
+            let splats_byte_len = std::mem::size_of_val(rest_splats.as_slice());
+            let rest_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("bench_u_rest"),
+                contents: bytemuck::cast_slice(&rest_splats),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let live_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("bench_u_live"),
+                contents: bytemuck::cast_slice(&rest_splats),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            });
+            let b_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("bench_u_bind"),
+                contents: bytemuck::cast_slice(&bindings),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let d_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("bench_u_deltas"),
+                contents: bytemuck::cast_slice(&deltas),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let c_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("bench_u_cards"),
+                contents: bytemuck::cast_slice(&cards),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let hdr_tex = create_hdr_storage_tex(device, W, H, "bench_u_hdr");
+            let hdr_view = hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("bench_u_enc"),
+            });
+            let meta = uncached_pipe.encode_frame_zero_readback(
+                device,
+                &mut enc,
+                &rest_buf,
+                &live_buf,
+                &b_buf,
+                &d_buf,
+                &c_buf,
+                &relight_u,
+                &camera,
+                W,
+                H,
+                COUNT as u32,
+                None,
+                &hdr_view,
+                None,
+            );
+            let s_rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("bench_u_s_rb"),
+                size: splats_byte_len as u64,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let m_rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("bench_u_m_rb"),
+                size: std::mem::size_of::<RadixDispatchMeta>() as u64,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let (h_rb, padded_row, h_bytes) = create_hdr_readback_buffer(device, W, H);
+            enc.copy_buffer_to_buffer(&live_buf, 0, &s_rb, 0, splats_byte_len as u64);
+            enc.copy_buffer_to_buffer(
+                &meta.meta_buf,
+                0,
+                &m_rb,
+                0,
+                std::mem::size_of::<RadixDispatchMeta>() as u64,
+            );
+            copy_hdr_tex_to_staging(&mut enc, &hdr_tex, &h_rb, padded_row, W, H);
+            queue.submit(Some(enc.finish()));
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            let _ = readback_buffer(device, &s_rb, splats_byte_len);
+            let _ = readback_buffer(device, &m_rb, std::mem::size_of::<RadixDispatchMeta>());
+            let _ = decode_hdr_readback(device, &h_rb, h_bytes, padded_row, W, H);
+        }
+        let before_ms_per_frame = t_uncached.elapsed().as_secs_f64() * 1_000.0 / (ITERS as f64);
+
+        // AFTER (cached execute_frame: 0 allocs, single poll, zero intermediate Vec<u8>).
+        let exec_allocs_start = pipe.cache_alloc_count();
+        let t_cached_exec = Instant::now();
+        for _ in 0..ITERS {
+            let out = pipe
+                .execute_frame(
+                    device,
+                    queue,
+                    &rest_splats,
+                    &bindings,
+                    &deltas,
+                    &cards,
+                    &relight_u,
+                    &camera,
+                    W,
+                    H,
+                    None,
+                )
+                .expect("cached execute_frame");
+            assert!(out.total_tile_pairs > 0);
+        }
+        let cached_exec_ms = t_cached_exec.elapsed().as_secs_f64() * 1_000.0 / (ITERS as f64);
+        let exec_alloc_delta = pipe.cache_alloc_count() - exec_allocs_start;
+
+        // AFTER (resident encode_resident: 0 allocs, 0 readbacks, single wait at end of batch).
+        let res_allocs_start = pipe.cache_alloc_count();
+        let t_resident = Instant::now();
+        for _ in 0..ITERS {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("bench_res_enc"),
+            });
+            let _ = pipe
+                .encode_resident(
+                    device,
+                    queue,
+                    &mut enc,
+                    &bindings,
+                    &deltas,
+                    &cards,
+                    &relight_u,
+                    &camera,
+                    W,
+                    H,
+                    None,
+                    None,
+                )
+                .expect("bench encode_resident");
+            queue.submit(Some(enc.finish()));
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("bench resident poll");
+        let resident_ms = t_resident.elapsed().as_secs_f64() * 1_000.0 / (ITERS as f64);
+        let res_alloc_delta = pipe.cache_alloc_count() - res_allocs_start;
+
+        eprintln!(
+            "W3-B M5 Metal bench ({COUNT} splats @ {W}x{H}, {ITERS} frames): \
+             before_uncached_exec={before_ms_per_frame:.3}ms/f | \
+             after_cached_exec={cached_exec_ms:.3}ms/f ({:.2}x, alloc_delta={exec_alloc_delta}) | \
+             after_encode_resident={resident_ms:.3}ms/f ({:.2}x, alloc_delta={res_alloc_delta})",
+            before_ms_per_frame / cached_exec_ms.max(1e-6),
+            before_ms_per_frame / resident_ms.max(1e-6),
+        );
+
+        assert_eq!(exec_alloc_delta, 0);
+        assert_eq!(res_alloc_delta, 0);
+        if std::env::var_os("FOREPLAY_ENFORCE_SPLAT_PERF").is_some() {
+            assert!(
+                resident_ms < before_ms_per_frame,
+                "resident encode ({resident_ms:.3}ms) must beat uncached execute_frame ({before_ms_per_frame:.3}ms)"
+            );
+        }
     }
 }
