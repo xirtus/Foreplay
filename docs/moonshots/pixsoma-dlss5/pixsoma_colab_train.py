@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import colorsys
+import contextlib
 import json
 import math
 import random
@@ -2748,7 +2749,11 @@ if HAS_TORCH:
         # Never run FP16 AMP on tiny 1,368-param fused-tiny (prevents gradient underflow on T4);
         # protect full C_hid=128 AMP with GradScaler("cuda").
         amp_enabled = bool(use_amp and device.type == "cuda" and arch != "fused-tiny")
-        scaler = torch.amp.GradScaler("cuda", enabled=amp_enabled)
+        scaler = torch.amp.GradScaler("cuda", enabled=amp_enabled) if device.type == "cuda" else None
+        cached_seqs = [
+            [_frame_to_tensors(frame, device, arch=arch) for frame in seq]
+            for seq in train_seqs
+        ]
         last_loss = 0.0
         eff_bs = max(1, int(batch_size))
         t_cursor = 0
@@ -2757,14 +2762,14 @@ if HAS_TORCH:
             steps = 0
             opt.zero_grad(set_to_none=True)
             accum = 0
-            for idx, seq in enumerate(train_seqs):
-                g0, _, _, _, _ = _frame_to_tensors(seq[0], device, arch=arch)
+            for idx, seq_tensors in enumerate(cached_seqs):
+                g0 = seq_tensors[0][0]
                 prev_feat = torch.zeros(1, TEMPORAL_CHANNELS, g0.shape[2], g0.shape[3], device=device)
                 prev_pred_log: Optional[torch.Tensor] = None
                 seq_loss = torch.tensor(0.0, device=device)
-                with torch.amp.autocast("cuda", enabled=amp_enabled):
-                    for frame in seq:
-                        g_t, r_t, t_t, tm, lm = _frame_to_tensors(frame, device, arch=arch)
+                ac_ctx = torch.amp.autocast("cuda", enabled=True) if amp_enabled else contextlib.nullcontext()
+                with ac_ctx:
+                    for g_t, r_t, t_t, tm, lm in seq_tensors:
                         pred_hdr, next_feat, _ = model(
                             g_t,
                             r_t,
@@ -2811,14 +2816,14 @@ if HAS_TORCH:
                         )
                         prev_feat = next_feat.detach()
                         prev_pred_log = pred_log
-                    seq_loss = seq_loss / max(1, len(seq))
-                if amp_enabled:
+                    seq_loss = seq_loss / max(1, len(seq_tensors))
+                if amp_enabled and scaler is not None:
                     scaler.scale(seq_loss / eff_bs).backward()
                 else:
                     (seq_loss / eff_bs).backward()
                 accum += 1
-                if accum >= eff_bs or idx == len(train_seqs) - 1:
-                    if amp_enabled:
+                if accum >= eff_bs or idx == len(cached_seqs) - 1:
+                    if amp_enabled and scaler is not None:
                         scaler.unscale_(opt)
                         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                         scaler.step(opt)
@@ -3361,10 +3366,17 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
     fused_parity_info: Optional[Dict[str, Any]] = None
 
     if use_torch and HAS_TORCH:
-        device = torch.device(args.device if (args.device == "cuda" and torch.cuda.is_available()) else "cpu")
-        if args.device == "cuda" and not torch.cuda.is_available():
-            print("WARN: CUDA requested but unavailable; falling back to CPU.")
-            backend = "torch-cpu"
+        mps_avail = bool(hasattr(torch.backends, "mps") and torch.backends.mps.is_available())
+        if args.device == "cuda" and torch.cuda.is_available():
+            resolved_dev = "cuda"
+        elif args.device == "mps" and mps_avail:
+            resolved_dev = "mps"
+        else:
+            if args.device != "cpu":
+                print(f"WARN: {args.device.upper()} requested but unavailable; falling back to CPU.")
+            resolved_dev = "cpu"
+        device = torch.device(resolved_dev)
+        backend = f"torch-{resolved_dev}"
 
         if args.arch == "fused-tiny":
             m_b1 = PixSomaV2FusedTinyTorch(shared_organ=True, enable_film_optics=False)
@@ -3733,7 +3745,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--lr", type=float, default=2e-3, help="AdamW learning rate (PyTorch mode)")
     p.add_argument("--lam", type=float, default=1.0, help="User adherence knob lambda in [0, 1]")
     p.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed")
-    p.add_argument("--device", type=str, default="cuda", choices=["cuda", "cpu"], help="Preferred PyTorch device")
+    p.add_argument("--device", type=str, default="cuda", choices=["cuda", "mps", "cpu"], help="Preferred PyTorch device")
     p.add_argument("--amp", action="store_true", help="Enable CUDA AMP mixed precision")
     p.add_argument("--force-pure-python", action="store_true", help="Force pure-Python reference path even if torch is installed")
     p.add_argument(
