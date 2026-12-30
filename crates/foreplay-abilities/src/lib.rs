@@ -1020,6 +1020,7 @@ impl AbilitySystemComponent {
             add_sum: f64,
             mul_prod: f64,
             override_val: Option<f64>,
+            touched: bool,
         }
 
         impl Default for ModifierAccum {
@@ -1028,15 +1029,16 @@ impl AbilitySystemComponent {
                     add_sum: 0.0,
                     mul_prod: 1.0,
                     override_val: None,
+                    touched: false,
                 }
             }
         }
 
         #[inline]
-        fn apply_accum(base: f64, acc: Option<&ModifierAccum>) -> f64 {
-            let Some(acc) = acc else {
+        fn apply_accum(base: f64, acc: ModifierAccum) -> f64 {
+            if !acc.touched {
                 return base;
-            };
+            }
             if let Some(ov) = acc.override_val {
                 return ov;
             }
@@ -1073,124 +1075,222 @@ impl AbilitySystemComponent {
             return;
         }
 
-        let old_currents: BTreeMap<String, f64> = self
-            .attributes
-            .attributes
-            .iter()
-            .map(|(k, v)| (k.clone(), clamp_finite(v.current, v.min, v.max)))
-            .collect();
+        // Single BTreeMap traversal (keys are strictly sorted): zero String clones, zero
+        // temporary BTreeMap allocations, and zero heap allocations for actors with <= 32
+        // attributes and <= 8 bound attributes.
+        const STACK_ATTRS: usize = 32;
+        const STACK_BOUND: usize = 8;
 
-        // Accumulate non-periodic modifiers per attribute in commutative Sheet 4 order:
-        // (base + sum(Add)) * prod(Multiply), then Override if present, clamped ONCE at the end.
-        let mut accum: BTreeMap<String, ModifierAccum> = BTreeMap::new();
-        for active in &self.active_effects {
-            if active.effect.period_ticks.is_some_and(|p| p > 0) {
-                continue;
+        #[inline]
+        fn apply_recalculate_slices(
+            active_effects: &[ActiveEffect],
+            keys: &[&str],
+            vals: &mut [Option<&mut AttributeValue>],
+            accum: &mut [ModifierAccum],
+            has_bound: bool,
+        ) {
+            let n = keys.len();
+            let mut bound_refs_stack: [(usize, usize, f64); STACK_BOUND] = [(0, 0, 0.0); STACK_BOUND];
+            let mut bound_overflow: Vec<(usize, usize, f64)> = Vec::new();
+            let mut bound_count = 0usize;
+
+            if has_bound {
+                for idx in 0..n {
+                    let max_name = vals[idx].as_deref().and_then(|a| a.max_attribute.as_deref());
+                    if let Some(max_name) = max_name {
+                        let entry = if let Ok(max_idx) = keys.binary_search(&max_name) {
+                            let m = vals[max_idx].as_deref().expect("slot initialized");
+                            (idx, max_idx, clamp_finite(m.current, m.min, m.max))
+                        } else {
+                            (idx, usize::MAX, f64::NAN)
+                        };
+                        if bound_overflow.is_empty() && bound_count < STACK_BOUND {
+                            bound_refs_stack[bound_count] = entry;
+                            bound_count += 1;
+                        } else {
+                            if bound_overflow.is_empty() {
+                                bound_overflow.extend_from_slice(&bound_refs_stack[..bound_count]);
+                            }
+                            bound_overflow.push(entry);
+                        }
+                    }
+                }
             }
-            let stacks = active.stacks.max(1) as f64;
-            for m in &active.effect.modifiers {
-                if !m.magnitude.is_finite() {
+
+            // Accumulate non-periodic modifiers in commutative Sheet 4 order:
+            // (base + sum(Add)) * prod(Multiply), then Override if present, clamped ONCE.
+            for active in active_effects {
+                if active.effect.period_ticks.is_some_and(|p| p > 0) {
                     continue;
                 }
-                let entry = accum.entry(m.attribute.clone()).or_default();
-                match m.op {
-                    ModifierOp::Add => {
-                        let delta = m.magnitude * stacks;
-                        if delta.is_finite() {
-                            let next = entry.add_sum + delta;
-                            if next.is_finite() {
-                                entry.add_sum = next;
+                let stack_count = active.stacks.max(1);
+                let stacks = stack_count as f64;
+                for m in &active.effect.modifiers {
+                    if !m.magnitude.is_finite() {
+                        continue;
+                    }
+                    let Ok(idx) = keys.binary_search(&m.attribute.as_str()) else {
+                        continue;
+                    };
+                    let entry = &mut accum[idx];
+                    entry.touched = true;
+                    match m.op {
+                        ModifierOp::Add => {
+                            let delta = if stack_count == 1 {
+                                m.magnitude
+                            } else {
+                                m.magnitude * stacks
+                            };
+                            if delta.is_finite() {
+                                let next = entry.add_sum + delta;
+                                if next.is_finite() {
+                                    entry.add_sum = next;
+                                }
                             }
                         }
-                    }
-                    ModifierOp::Multiply => {
-                        let factor = m.magnitude.powf(stacks);
-                        if factor.is_finite() {
-                            let next = entry.mul_prod * factor;
-                            if next.is_finite() {
-                                entry.mul_prod = next;
+                        ModifierOp::Multiply => {
+                            let factor = if stack_count == 1 {
+                                m.magnitude
+                            } else {
+                                m.magnitude.powf(stacks)
+                            };
+                            if factor.is_finite() {
+                                let next = entry.mul_prod * factor;
+                                if next.is_finite() {
+                                    entry.mul_prod = next;
+                                }
                             }
                         }
-                    }
-                    ModifierOp::Override => {
-                        entry.override_val = Some(m.magnitude);
+                        ModifierOp::Override => {
+                            entry.override_val = Some(m.magnitude);
+                        }
                     }
                 }
             }
-        }
 
-        // Pass 1: sanitize bounds and recompute unbound attributes (including MaxHealth/MaxMana).
-        for (name, attr) in &mut self.attributes.attributes {
-            let (lo, hi) = sanitize_bounds(attr.min, attr.max);
-            attr.min = lo;
-            attr.max = hi;
-            if attr.max_attribute.is_none() {
-                attr.base = clamp_finite(attr.base, lo, hi);
-                let raw = apply_accum(attr.base, accum.get(name));
-                attr.current = clamp_finite(raw, lo, hi);
-            }
-        }
-
-        // Pass 2: adjust bound attributes proportionally when their max_attribute changed.
-        let bound_updates: Vec<(String, f64, f64)> = self
-            .attributes
-            .attributes
-            .iter()
-            .filter_map(|(name, attr)| {
-                let max_name = attr.max_attribute.as_ref()?;
-                let (lo, hi) = sanitize_bounds(attr.min, attr.max);
-                let new_max = self
-                    .attributes
-                    .attributes
-                    .get(max_name)
-                    .map(|m| m.current)
-                    .filter(|v| v.is_finite())
-                    .unwrap_or(hi)
-                    .max(lo);
-                let old_max = old_currents
-                    .get(max_name)
-                    .copied()
-                    .filter(|v| v.is_finite())
-                    .unwrap_or(new_max);
-                Some((name.clone(), old_max, new_max))
-            })
-            .collect();
-
-        for (name, old_max, new_max) in &bound_updates {
-            if let Some(attr) = self.attributes.attributes.get_mut(name) {
+            // Pass 1: sanitize bounds and recompute unbound attributes (including MaxHealth/MaxMana).
+            for (idx, slot) in vals.iter_mut().enumerate() {
+                let attr = slot.as_deref_mut().expect("slot initialized");
                 let (lo, hi) = sanitize_bounds(attr.min, attr.max);
                 attr.min = lo;
                 attr.max = hi;
-                let clean_base = clamp_finite(attr.base, lo, hi.max(*new_max));
+                if attr.max_attribute.is_none() {
+                    attr.base = clamp_finite(attr.base, lo, hi);
+                    let raw = apply_accum(attr.base, accum[idx]);
+                    attr.current = clamp_finite(raw, lo, hi);
+                }
+            }
+
+            if !has_bound {
+                return;
+            }
+
+            let resolve_bound = |vals: &[Option<&mut AttributeValue>],
+                                 (idx, max_idx, raw_old): (usize, usize, f64)| {
+                let attr = vals[idx].as_deref().expect("slot initialized");
+                let (lo, hi) = sanitize_bounds(attr.min, attr.max);
+                let new_max = if max_idx != usize::MAX {
+                    let cur = vals[max_idx].as_deref().expect("slot initialized").current;
+                    if cur.is_finite() { cur } else { hi }
+                } else {
+                    hi
+                }
+                .max(lo);
+                let old_max = if raw_old.is_finite() {
+                    raw_old
+                } else {
+                    new_max
+                };
+                (idx, old_max, new_max)
+            };
+
+            let apply_bound = |vals: &mut [Option<&mut AttributeValue>],
+                               accum: &[ModifierAccum],
+                               (idx, old_max, new_max): (usize, f64, f64)| {
+                let attr = vals[idx].as_deref_mut().expect("slot initialized");
+                let (lo, hi) = sanitize_bounds(attr.min, attr.max);
+                attr.min = lo;
+                attr.max = hi;
+                let clean_base = clamp_finite(attr.base, lo, hi.max(new_max));
                 if attr.proportional_max_scaling
-                    && *old_max > 0.0
-                    && (*new_max - *old_max).abs() > f64::EPSILON
+                    && old_max > 0.0
+                    && (new_max - old_max).abs() > f64::EPSILON
                 {
-                    let prod = clean_base * *new_max;
+                    let prod = clean_base * new_max;
                     let scaled = if prod.is_finite() {
-                        prod / *old_max
+                        prod / old_max
                     } else {
-                        clean_base * (*new_max / *old_max)
+                        clean_base * (new_max / old_max)
                     };
                     attr.base = if scaled.is_finite() {
-                        clamp_finite(scaled, lo, *new_max)
+                        clamp_finite(scaled, lo, new_max)
                     } else {
-                        clamp_finite(clean_base, lo, *new_max)
+                        clamp_finite(clean_base, lo, new_max)
                     };
                 } else {
-                    attr.base = clamp_finite(clean_base, lo, *new_max);
+                    attr.base = clamp_finite(clean_base, lo, new_max);
                 }
-                attr.current = attr.base;
+                let raw = apply_accum(attr.base, accum[idx]);
+                attr.current = clamp_finite(raw, lo, new_max);
+            };
+
+            // Resolve all `(attr_idx, old_max, new_max)` before mutating any bound attribute
+            // (preserving exact semantics for chained `A -> B -> C` max_attribute links).
+            if bound_overflow.is_empty() {
+                let mut bound_updates_stack: [(usize, f64, f64); STACK_BOUND] =
+                    [(0, 0.0, 0.0); STACK_BOUND];
+                for (i, &r) in bound_refs_stack[..bound_count].iter().enumerate() {
+                    bound_updates_stack[i] = resolve_bound(vals, r);
+                }
+                for &u in &bound_updates_stack[..bound_count] {
+                    apply_bound(vals, accum, u);
+                }
+            } else {
+                let updates: Vec<(usize, f64, f64)> = bound_overflow
+                    .into_iter()
+                    .map(|r| resolve_bound(vals, r))
+                    .collect();
+                for u in updates {
+                    apply_bound(vals, accum, u);
+                }
             }
         }
 
-        // Pass 3: apply non-periodic active modifiers to bound attributes and clamp ONCE to dynamic max.
-        for (name, _, new_max) in bound_updates {
-            if let Some(attr) = self.attributes.attributes.get_mut(&name) {
-                let (lo, _) = sanitize_bounds(attr.min, attr.max);
-                let raw = apply_accum(attr.base, accum.get(&name));
-                attr.current = clamp_finite(raw, lo, new_max);
+        let n = self.attributes.attributes.len();
+        if n <= STACK_ATTRS {
+            let mut keys_stack: [&str; STACK_ATTRS] = [""; STACK_ATTRS];
+            let mut vals_stack: [Option<&mut AttributeValue>; STACK_ATTRS] =
+                [const { None }; STACK_ATTRS];
+            let mut accum_stack: [ModifierAccum; STACK_ATTRS] =
+                [ModifierAccum::default(); STACK_ATTRS];
+            let mut has_bound = false;
+            for (idx, (k, v)) in self.attributes.attributes.iter_mut().enumerate() {
+                if v.max_attribute.is_some() {
+                    has_bound = true;
+                }
+                keys_stack[idx] = k.as_str();
+                vals_stack[idx] = Some(v);
             }
+            apply_recalculate_slices(
+                &self.active_effects,
+                &keys_stack[..n],
+                &mut vals_stack[..n],
+                &mut accum_stack[..n],
+                has_bound,
+            );
+        } else {
+            let mut keys = Vec::with_capacity(n);
+            let mut vals = Vec::with_capacity(n);
+            let mut has_bound = false;
+            for (k, v) in &mut self.attributes.attributes {
+                if v.max_attribute.is_some() {
+                    has_bound = true;
+                }
+                keys.push(k.as_str());
+                vals.push(Some(v));
+            }
+            let mut accum = vec![ModifierAccum::default(); n];
+            apply_recalculate_slices(&self.active_effects, &keys, &mut vals, &mut accum, has_bound);
         }
     }
 
@@ -2458,5 +2558,98 @@ mod tests {
         assert!(asc.try_activate_slot("Skill.0").is_err());
         assert!(asc.revoke_ability("skill_ice").is_some());
         assert!(asc.try_activate_slot("Skill.1").is_err());
+    }
+
+    #[test]
+    fn recalculate_attributes_zero_alloc_matches_bounds_stacks_and_chained_max() {
+        let mut attrs = AttributeSet::default();
+        attrs.attributes.insert(
+            "Cap".into(),
+            AttributeValue::new(100.0, 0.0, 1000.0),
+        );
+        attrs.attributes.insert(
+            "Mid".into(),
+            AttributeValue::new(80.0, 0.0, 1000.0),
+        );
+        attrs.bind_max_attribute_with_scaling("Mid", "Cap", true);
+        attrs.attributes.insert(
+            "Leaf".into(),
+            AttributeValue::new(40.0, 0.0, 1000.0),
+        );
+        attrs.bind_max_attribute_with_scaling("Leaf", "Mid", true);
+        attrs.attributes.insert(
+            "MissingMax".into(),
+            AttributeValue::new(25.0, 0.0, 50.0),
+        );
+        attrs.attributes.get_mut("MissingMax").unwrap().max_attribute =
+            Some("DoesNotExist".into());
+
+        let mut asc = AbilitySystemComponent::new(attrs);
+        let buff = GameplayEffect {
+            id: "stack_buff".into(),
+            duration: EffectDuration::Duration { ticks: 60 },
+            period_ticks: None,
+            modifiers: vec![
+                AttributeModifier {
+                    attribute: "Cap".into(),
+                    op: ModifierOp::Multiply,
+                    magnitude: 1.5,
+                },
+                AttributeModifier {
+                    attribute: "UnknownAttr".into(),
+                    op: ModifierOp::Add,
+                    magnitude: 99.0,
+                },
+            ],
+            granted_tags: GameplayTagContainer::default(),
+            max_stacks: 3,
+        };
+        asc.apply_effect(buff.clone());
+        asc.apply_effect(buff);
+        // Cap = 100 * 1.5^2 = 225.0; Mid scales 80 -> 180 (from old_max=100);
+        // Leaf sees Mid's pre-Pass-2 current (80) as new_max and stays 40.
+        assert!((asc.attributes.current("Cap").unwrap() - 225.0).abs() < 1e-9);
+        assert!((asc.attributes.current("Mid").unwrap() - 180.0).abs() < 1e-9);
+        assert!((asc.attributes.current("Leaf").unwrap() - 40.0).abs() < 1e-9);
+        assert!((asc.attributes.current("MissingMax").unwrap() - 25.0).abs() < 1e-9);
+
+        // Also exercise the heap fallback (`n > 32` attributes, `> 8` bound attributes).
+        let mut wide_attrs = AttributeSet::default();
+        for i in 0..10 {
+            wide_attrs.attributes.insert(
+                format!("Max{i:02}"),
+                AttributeValue::new(100.0, 0.0, 1000.0),
+            );
+            wide_attrs.attributes.insert(
+                format!("Cur{i:02}"),
+                AttributeValue::new(50.0, 0.0, 1000.0),
+            );
+            wide_attrs.bind_max_attribute_with_scaling(&format!("Cur{i:02}"), format!("Max{i:02}"), true);
+        }
+        for i in 0..16 {
+            wide_attrs.attributes.insert(
+                format!("Extra{i:02}"),
+                AttributeValue::new(10.0, 0.0, 100.0),
+            );
+        }
+        let mut wide_asc = AbilitySystemComponent::new(wide_attrs);
+        wide_asc.apply_effect(GameplayEffect {
+            id: "wide_buff".into(),
+            duration: EffectDuration::Infinite,
+            period_ticks: None,
+            modifiers: (0..10)
+                .map(|i| AttributeModifier {
+                    attribute: format!("Max{i:02}"),
+                    op: ModifierOp::Multiply,
+                    magnitude: 2.0,
+                })
+                .collect(),
+            granted_tags: GameplayTagContainer::default(),
+            max_stacks: 1,
+        });
+        for i in 0..10 {
+            assert!((wide_asc.attributes.current(&format!("Max{i:02}")).unwrap() - 200.0).abs() < 1e-9);
+            assert!((wide_asc.attributes.current(&format!("Cur{i:02}")).unwrap() - 100.0).abs() < 1e-9);
+        }
     }
 }
