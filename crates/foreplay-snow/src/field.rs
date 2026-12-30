@@ -240,6 +240,13 @@ impl Field {
         const L: usize = TILE / 4 + 1;
         let (ti, tj) = ((t % nt) * TILE, (t / nt) * TILE);
         let at = |i: usize| i as f32 * cell - half;
+        // Outside this box `walkway(x, z)` is strictly >= 0.1 (skip per-cell walkway calls).
+        let (x_min, x_max) = (at(ti), at(ti + TILE - 1));
+        let (z_min, z_max) = (at(tj), at(tj + TILE - 1));
+        let near_walk = x_max > -7.82 && x_min < -2.18 && z_max > -11.1 && z_min < 1.1;
+        let may_crust = (x_max * 0.66 - z_min * 0.75 - 8.6) > -3.4
+            && (x_min * 0.66 - z_max * 0.75 - 8.6) < 3.4
+            && (x_max + z_max * 0.4 + 2.0) > -9.0;
         let mut lat = [[0.0f32; L * L]; 2];
         for b in 0..L {
             for a in 0..L {
@@ -249,21 +256,25 @@ impl Field {
             }
         }
         for j in 0..TILE {
+            let z = at(tj + j);
+            let qj = (j / 4) * L;
+            let v = (j & 3) as f32 * 0.25;
+            let j_exact = j & 3 == 0;
             for i in 0..TILE {
-                let (x, z) = (at(ti + i), at(tj + j));
+                let x = at(ti + i);
                 let k = j * TILE + i;
-                if (i % 4 == 0 && j % 4 == 0) || walkway(x, z) < 0.1 {
+                if (i & 3 == 0 && j_exact) || (near_walk && walkway(x, z) < 0.1) {
                     o[0][k] = ground_at(x, z);
                     o[1][k] = depth_at(x, z);
                 } else {
-                    let (u, v) = ((i & 3) as f32 * 0.25, (j & 3) as f32 * 0.25);
-                    let q = (j / 4) * L + i / 4;
-                    for c in 0..2 {
-                        let a = &lat[c];
-                        o[c][k] = lerp(lerp(a[q], a[q + 1], u), lerp(a[q + L], a[q + L + 1], u), v);
-                    }
+                    let u = (i & 3) as f32 * 0.25;
+                    let q = qj + i / 4;
+                    let a0 = &lat[0];
+                    o[0][k] = lerp(lerp(a0[q], a0[q + 1], u), lerp(a0[q + L], a0[q + L + 1], u), v);
+                    let a1 = &lat[1];
+                    o[1][k] = lerp(lerp(a1[q], a1[q + 1], u), lerp(a1[q + L], a1[q + L + 1], u), v);
                 }
-                o[2][k] = crust_at(x, z) * 0.6;
+                o[2][k] = if may_crust { crust_at(x, z) * 0.6 } else { 0.0 };
             }
         }
     }
@@ -1006,6 +1017,7 @@ impl Field {
             props(self.temp).repose_tan.min(0.84),
             self.passes,
         ); // 40 degrees: what fresh debris piles settle to
+        let wet = !self.liq.is_empty();
         let mut moving = 0;
         let start = self.cursor % n_tiles;
         let n_words = self.active_words.len();
@@ -1062,7 +1074,13 @@ impl Field {
                 if par_run {
                     let r = gather(true, &pairs, |&(t, tan)| {
                         // SAFETY: see above; tiles running together never touch the same cell.
-                        unsafe { slump(g, c, t, tan, passes, &rn) }
+                        unsafe {
+                            if wet {
+                                slump::<true>(g, c, t, tan, passes, &rn)
+                            } else {
+                                slump::<false>(g, c, t, tan, passes, &rn)
+                            }
+                        }
                     });
                     for (&(t, _), (big, wake)) in pairs.iter().zip(r) {
                         moving += self.stirred(t, big, &wake);
@@ -1070,7 +1088,13 @@ impl Field {
                 } else {
                     for &(t, ttan) in &pairs {
                         // SAFETY: one tile at a time.
-                        let (big, wake) = unsafe { slump(g, c, t, ttan, passes, &rn) };
+                        let (big, wake) = unsafe {
+                            if wet {
+                                slump::<true>(g, c, t, ttan, passes, &rn)
+                            } else {
+                                slump::<false>(g, c, t, ttan, passes, &rn)
+                            }
+                        };
                         moving += self.stirred(t, big, &wake);
                     }
                 }
@@ -1112,7 +1136,13 @@ impl Field {
             for &t in &list {
                 let ttan = self.tile_tan(t, tan);
                 // SAFETY: one tile at a time.
-                let (big, wake) = unsafe { slump(g, c, t, ttan, passes, &rn) };
+                let (big, wake) = unsafe {
+                    if wet {
+                        slump::<true>(g, c, t, ttan, passes, &rn)
+                    } else {
+                        slump::<false>(g, c, t, ttan, passes, &rn)
+                    }
+                };
                 moving += self.stirred(t, big, &wake);
             }
             self.relax_lists[0] = list;
@@ -1212,13 +1242,13 @@ impl Field {
             }
         }
         let speed2 = wind[0] * wind[0] + wind[1] * wind[1];
-        let (use_wind, ux, uz, wind_k) = if speed2.is_finite() && speed2 > 1e-8 {
+        let (use_wind, ux, uz, wk3) = if speed2.is_finite() && speed2 > 1e-8 {
             let speed = speed2.sqrt();
             (
                 true,
                 -wind[0] / speed,
                 -wind[1] / speed,
-                clamp(speed / 4.0, 0.0, 1.0),
+                3.0 * clamp(speed / 4.0, 0.0, 1.0),
             )
         } else {
             (false, 0.0, 0.0, 0.0)
@@ -1288,70 +1318,186 @@ impl Field {
         weights.clear();
         weights.resize(need, 0.0);
         let mut w_sum = 0.0f64;
-        let wk3 = 3.0 * wind_k;
-        for (p_idx, &t) in picked.iter().enumerate() {
-            let (ti, tj) = ((t % nt) * TILE, (t / nt) * TILE);
-            let base = p_idx * TILE * TILE;
-            for lj in 0..TILE {
-                let j = tj + lj;
-                let row = j * gn;
-                let jf = j as f32;
-                let tap_row = [
-                    ((jf + tap_dz[0]).round().clamp(0.0, gn_max) as usize) * gn,
-                    ((jf + tap_dz[1]).round().clamp(0.0, gn_max) as usize) * gn,
-                    ((jf + tap_dz[2]).round().clamp(0.0, gn_max) as usize) * gn,
-                    ((jf + tap_dz[3]).round().clamp(0.0, gn_max) as usize) * gn,
-                    ((jf + tap_dz[4]).round().clamp(0.0, gn_max) as usize) * gn,
-                ];
-                let w_row = base + lj * TILE;
-                for li in 0..TILE {
-                    let i = ti + li;
-                    let iflt = i as f32;
-                    let y0 = self.ground[row + i] + self.h[row + i];
-                    let (mut sum_s, mut max_s) = (0.0f32, -1.0f32);
-                    for tp in 0..5 {
-                        let si = (iflt + tap_dx[tp]).round().clamp(0.0, gn_max) as usize;
-                        let sk = tap_row[tp] + si;
-                        let s = clamp((self.ground[sk] + self.h[sk] - y0) / tap_d[tp], -1.0, 2.0);
-                        sum_s += s;
-                        max_s = max_s.max(s);
+        #[cfg(feature = "parallel")]
+        let par_weights = self.parallel && picked.len() > 8;
+        #[cfg(not(feature = "parallel"))]
+        let par_weights = false;
+        if par_weights {
+            let mut tile_sums = vec![0.0f64; picked.len()];
+            let ground = &self.ground;
+            let h_slice = &self.h;
+            #[cfg(feature = "parallel")]
+            {
+                use rayon::prelude::*;
+                let chunks: Vec<(&usize, &mut [f32], &mut f64)> = picked
+                    .iter()
+                    .zip(weights.chunks_exact_mut(TILE * TILE))
+                    .zip(tile_sums.iter_mut())
+                    .map(|((t, w), s)| (t, w, s))
+                    .collect();
+                chunks.into_par_iter().for_each(|(&t, tile_w, slot)| {
+                    let (ti, tj) = ((t % nt) * TILE, (t / nt) * TILE);
+                    let mut sum = 0.0f64;
+                    for lj in 0..TILE {
+                        let j = tj + lj;
+                        let row = j * gn;
+                        let jf = j as f32;
+                        let tap_row = [
+                            ((jf + tap_dz[0]).round().clamp(0.0, gn_max) as usize) * gn,
+                            ((jf + tap_dz[1]).round().clamp(0.0, gn_max) as usize) * gn,
+                            ((jf + tap_dz[2]).round().clamp(0.0, gn_max) as usize) * gn,
+                            ((jf + tap_dz[3]).round().clamp(0.0, gn_max) as usize) * gn,
+                            ((jf + tap_dz[4]).round().clamp(0.0, gn_max) as usize) * gn,
+                        ];
+                        let w_row = &mut tile_w[lj * TILE..(lj + 1) * TILE];
+                        for li in 0..TILE {
+                            let i = ti + li;
+                            let iflt = i as f32;
+                            let y0 = ground[row + i] + h_slice[row + i];
+                            let (mut sum_s, mut max_s) = (0.0f32, -1.0f32);
+                            for tp in 0..5 {
+                                let si = (iflt + tap_dx[tp]).round().clamp(0.0, gn_max) as usize;
+                                let sk = tap_row[tp] + si;
+                                let s = clamp((ground[sk] + h_slice[sk] - y0) / tap_d[tp], -1.0, 2.0);
+                                sum_s += s;
+                                max_s = max_s.max(s);
+                            }
+                            let occ = 0.5 * (sum_s * 0.2) + 0.5 * max_s;
+                            let shelter = clamp(1.0 + wk3 * occ, 0.25, 4.0);
+                            let w = (0.5 + h2(i as i32, j as i32)) * shelter;
+                            w_row[li] = w;
+                            sum += w as f64;
+                        }
                     }
-                    let occ = 0.5 * (sum_s * 0.2) + 0.5 * max_s;
-                    let shelter = clamp(1.0 + wk3 * occ, 0.25, 4.0);
-                    let w = (0.5 + h2(i as i32, j as i32)) * shelter;
-                    weights[w_row + li] = w;
-                    w_sum += w as f64;
+                    *slot = sum;
+                });
+            }
+            for s in tile_sums {
+                w_sum += s;
+            }
+        } else {
+            for (p_idx, &t) in picked.iter().enumerate() {
+                let (ti, tj) = ((t % nt) * TILE, (t / nt) * TILE);
+                let tile_w = &mut weights[p_idx * TILE * TILE..(p_idx + 1) * TILE * TILE];
+                let mut sum = 0.0f64;
+                for lj in 0..TILE {
+                    let j = tj + lj;
+                    let row = j * gn;
+                    let jf = j as f32;
+                    let tap_row = [
+                        ((jf + tap_dz[0]).round().clamp(0.0, gn_max) as usize) * gn,
+                        ((jf + tap_dz[1]).round().clamp(0.0, gn_max) as usize) * gn,
+                        ((jf + tap_dz[2]).round().clamp(0.0, gn_max) as usize) * gn,
+                        ((jf + tap_dz[3]).round().clamp(0.0, gn_max) as usize) * gn,
+                        ((jf + tap_dz[4]).round().clamp(0.0, gn_max) as usize) * gn,
+                    ];
+                    let w_row = &mut tile_w[lj * TILE..(lj + 1) * TILE];
+                    for li in 0..TILE {
+                        let i = ti + li;
+                        let iflt = i as f32;
+                        let y0 = self.ground[row + i] + self.h[row + i];
+                        let (mut sum_s, mut max_s) = (0.0f32, -1.0f32);
+                        for tp in 0..5 {
+                            let si = (iflt + tap_dx[tp]).round().clamp(0.0, gn_max) as usize;
+                            let sk = tap_row[tp] + si;
+                            let s = clamp((self.ground[sk] + self.h[sk] - y0) / tap_d[tp], -1.0, 2.0);
+                            sum_s += s;
+                            max_s = max_s.max(s);
+                        }
+                        let occ = 0.5 * (sum_s * 0.2) + 0.5 * max_s;
+                        let shelter = clamp(1.0 + wk3 * occ, 0.25, 4.0);
+                        let w = (0.5 + h2(i as i32, j as i32)) * shelter;
+                        w_row[li] = w;
+                        sum += w as f64;
+                    }
                 }
+                w_sum += sum;
             }
         }
         if w_sum > 0.0 && w_sum.is_finite() {
             let scale = total_kg_m2 / w_sum;
             let inv_rho = 1.0 / rho;
-            for (p_idx, &t) in picked.iter().enumerate() {
-                let (ti, tj) = ((t % nt) * TILE, (t / nt) * TILE);
-                let base = p_idx * TILE * TILE;
-                for lj in 0..TILE {
-                    let row = (tj + lj) * gn;
-                    let w_row = base + lj * TILE;
-                    for li in 0..TILE {
-                        let k = row + ti + li;
-                        let w = weights[w_row + li] as f64;
-                        let dm_m2 = scale * w;
-                        let dh = dm_m2 * inv_rho;
-                        let h0 = self.h[k] as f64;
-                        let m0 = h0 * self.rho[k] as f64;
-                        let nh = h0 + dh;
-                        if nh > 0.0 && nh.is_finite() {
-                            let r1 = ((m0 + dm_m2) / nh) as f32;
-                            let h1 = nh as f32;
-                            added += (h1 as f64 * r1 as f64 - m0) * area64;
-                            self.rho[k] = r1;
-                            self.h[k] = h1;
-                            self.loose[k] *= 0.98;
+            #[cfg(feature = "parallel")]
+            let parallel_apply = self.parallel && tiles >= n_tiles && n_tiles > 8;
+            #[cfg(not(feature = "parallel"))]
+            let parallel_apply = false;
+            if parallel_apply {
+                let band_len = TILE * gn;
+                let mut tile_added = vec![0.0f64; n_tiles];
+                #[cfg(feature = "parallel")]
+                {
+                    use rayon::prelude::*;
+                    self.h
+                        .chunks_exact_mut(band_len)
+                        .zip(self.rho.chunks_exact_mut(band_len))
+                        .zip(self.loose.chunks_exact_mut(band_len))
+                        .zip(tile_added.chunks_exact_mut(nt))
+                        .enumerate()
+                        .par_bridge()
+                        .for_each(|(tj, (((h_band, r_band), l_band), band_added))| {
+                            for ti in 0..nt {
+                                let t = tj * nt + ti;
+                                let tile_w = &weights[t * TILE * TILE..(t + 1) * TILE * TILE];
+                                let mut sum_add = 0.0f64;
+                                for lj in 0..TILE {
+                                    let row = lj * gn + ti * TILE;
+                                    let w_row = &tile_w[lj * TILE..(lj + 1) * TILE];
+                                    for li in 0..TILE {
+                                        let k = row + li;
+                                        let dm_m2 = scale * w_row[li] as f64;
+                                        let dh = dm_m2 * inv_rho;
+                                        let h0 = h_band[k] as f64;
+                                        let m0 = h0 * r_band[k] as f64;
+                                        let nh = h0 + dh;
+                                        if nh > 0.0 && nh.is_finite() {
+                                            let r1 = ((m0 + dm_m2) / nh) as f32;
+                                            let h1 = nh as f32;
+                                            sum_add += (h1 as f64 * r1 as f64 - m0) * area64;
+                                            r_band[k] = r1;
+                                            h_band[k] = h1;
+                                            l_band[k] *= 0.98;
+                                        }
+                                    }
+                                }
+                                band_added[ti] = sum_add;
+                            }
+                        });
+                }
+                for ta in tile_added {
+                    added += ta;
+                }
+                for &t in &picked {
+                    self.dirty[t] = 1;
+                }
+            } else {
+                for (p_idx, &t) in picked.iter().enumerate() {
+                    let (ti, tj) = ((t % nt) * TILE, (t / nt) * TILE);
+                    let base = p_idx * TILE * TILE;
+                    let mut sum_add = 0.0f64;
+                    for lj in 0..TILE {
+                        let row = (tj + lj) * gn;
+                        let w_row = base + lj * TILE;
+                        for li in 0..TILE {
+                            let k = row + ti + li;
+                            let w = weights[w_row + li] as f64;
+                            let dm_m2 = scale * w;
+                            let dh = dm_m2 * inv_rho;
+                            let h0 = self.h[k] as f64;
+                            let m0 = h0 * self.rho[k] as f64;
+                            let nh = h0 + dh;
+                            if nh > 0.0 && nh.is_finite() {
+                                let r1 = ((m0 + dm_m2) / nh) as f32;
+                                let h1 = nh as f32;
+                                sum_add += (h1 as f64 * r1 as f64 - m0) * area64;
+                                self.rho[k] = r1;
+                                self.h[k] = h1;
+                                self.loose[k] *= 0.98;
+                            }
                         }
                     }
+                    added += sum_add;
+                    self.dirty[t] = 1;
                 }
-                self.dirty[t] = 1;
             }
         }
         self.wind_picked = picked;
@@ -1515,7 +1661,7 @@ fn stir_mask<const W: usize>(sf: &[f32], q: usize, n: usize, steep: f32, lone: f
 /// # Safety
 /// Writes cells of tile `t` and one cell around it: nobody else may touch those meanwhile.
 #[inline(never)]
-unsafe fn slump(
+unsafe fn slump<const WET: bool>(
     g: Grid,
     f: Cells,
     t: usize,
@@ -1621,19 +1767,22 @@ unsafe fn slump(
                             (nk, k, nq, q, -d, hrx + hix)
                         };
                         let l = *f.loose.add(hi);
+                        if l <= 0.1 && d < (cell * ds * bond) * 0.98 {
+                            continue;
+                        }
                         let flat = cell * ds * lerp(bond, loose_tan, smooth(0.1, 0.7, l));
                         if d < flat * 0.98 {
                             continue;
                         }
                         let lim = flat * rn[ridx];
-                        if d > lim * 1.10 && *f.h.add(hi) > 1e-4 {
+                        let h_hi = *f.h.add(hi);
+                        if d > lim * 1.10 && h_hi > 1e-4 {
                             // aim a little below the limit: slopes stop instead of creeping for minutes
-                            let mv = ((d - lim * 0.90) * if ds > 1.0 { 0.30 } else { 0.45 })
-                                .min(*f.h.add(hi));
+                            let mv = ((d - lim * 0.90) * if ds > 1.0 { 0.30 } else { 0.45 }).min(h_hi);
                             let r = *f.rho.add(hi);
                             let h0 = *f.h.add(lo);
-                            *f.h.add(hi) -= mv;
-                            f.add_cell(lo, hi, mv, r, (l + 0.25).min(1.0));
+                            *f.h.add(hi) = h_hi - mv;
+                            f.add_cell_mode::<WET>(lo, hi, mv, r, (l + 0.25).min(1.0));
                             *f.loose.add(lo) = (*f.loose.add(lo)).max(l * 0.8);
                             sf[hq] -= mv;
                             sf[lq] += *f.h.add(lo) - h0;
@@ -1644,11 +1793,13 @@ unsafe fn slump(
                     }
                     // a lone loose cell standing over all its neighbours topples at once
                     let (s, a, b, c, e) = (sf[q], sf[q - 1], sf[q + 1], sf[q - W], sf[q + W]);
-                    if s - a.max(b).max(c).max(e) > lone && *f.loose.add(k) > 0.4 {
-                        let mv = ((s - (a + b + c + e) * 0.25) * 0.16).min(*f.h.add(k) * 0.25);
+                    let hk = *f.h.add(k);
+                    let lk = *f.loose.add(k);
+                    if s - a.max(b).max(c).max(e) > lone && lk > 0.4 {
+                        let mv = ((s - (a + b + c + e) * 0.25) * 0.16).min(hk * 0.25);
                         if mv > 1e-5 {
-                            let (r, l) = (*f.rho.add(k), *f.loose.add(k));
-                            *f.h.add(k) -= mv * 4.0;
+                            let r = *f.rho.add(k);
+                            *f.h.add(k) = hk - mv * 4.0;
                             sf[q] -= mv * 4.0;
                             for (n, m) in [
                                 (k - 1, q - 1),
@@ -1657,7 +1808,7 @@ unsafe fn slump(
                                 (k + gn, q + W),
                             ] {
                                 let h0 = *f.h.add(n);
-                                f.add_cell(n, k, mv, r, l);
+                                f.add_cell_mode::<WET>(n, k, mv, r, lk);
                                 sf[m] += *f.h.add(n) - h0;
                             }
                             pb = pb.max(mv);
@@ -1725,23 +1876,43 @@ impl Cells {
             runoff: wet(&mut f.runoff),
         }
     }
+    #[cfg(test)]
     #[inline(always)]
     unsafe fn add_cell(&self, k: usize, from: usize, dh: f32, rho: f32, loose: f32) {
+        // SAFETY: caller upholds `add_cell_mode` contract.
+        unsafe {
+            if self.liq.is_null() {
+                self.add_cell_mode::<false>(k, from, dh, rho, loose);
+            } else {
+                self.add_cell_mode::<true>(k, from, dh, rho, loose);
+            }
+        }
+    }
+    #[inline(always)]
+    unsafe fn add_cell_mode<const WET: bool>(
+        &self,
+        k: usize,
+        from: usize,
+        dh: f32,
+        rho: f32,
+        loose: f32,
+    ) {
         // SAFETY: the caller owns cells `k` and `from`.
         unsafe {
             let h = *self.h.add(k);
             let nh = h + dh;
             if nh.is_finite() && nh > 1e-6 {
-                if !self.liq.is_null() {
+                let rk = *self.rho.add(k);
+                if WET {
                     // the water goes along
-                    let (a, b) = (h * *self.rho.add(k), dh * rho);
+                    let (a, b) = (h * rk, dh * rho);
                     let denom = a + b;
                     if denom > 0.0 && denom.is_finite() {
                         *self.liq.add(k) =
                             (a * *self.liq.add(k) + b * *self.liq.add(from)) / denom;
                     }
                 }
-                *self.rho.add(k) = (h * *self.rho.add(k) + dh * rho) / nh;
+                *self.rho.add(k) = (h * rk + dh * rho) / nh;
                 let w = clamp(dh / 0.004, 0.0, 1.0);
                 *self.loose.add(k) = (*self.loose.add(k)).max(loose * w).min(1.0);
                 *self.h.add(k) = nh;
@@ -1925,5 +2096,139 @@ mod perf_tests {
         assert_eq!(a.loose, b.loose);
         assert_eq!(a.active, b.active);
         assert_eq!(a.active_count, b.active_count);
+    }
+
+    /// Exact un-skipped reference matching `slump` with `sf[q]` re-read on every axis transfer
+    /// and every row visited on every pass.
+    unsafe fn slump_no_skip_ref(
+        g: Grid,
+        f: Cells,
+        t: usize,
+        loose_tan: f32,
+        passes: usize,
+        rn: &[f32],
+    ) {
+        let Grid { gn, cell, nt, .. } = g;
+        let bond = 5.5f32;
+        let min_tan = loose_tan * 0.98;
+        let cell_min_tan = cell * min_tan;
+        let cell_lone = cell * 0.22;
+        let cell_diag = cell * 1.414;
+        let diag_min_tan = cell_diag * min_tan;
+        unsafe {
+            let (ti, tj) = (t % nt, t / nt);
+            let (i0, j0) = ((ti * TILE).max(1), (tj * TILE).max(1));
+            let (i1, j1) = (((ti + 1) * TILE).min(gn - 2), ((tj + 1) * TILE).min(gn - 2));
+            const W: usize = TILE + 2;
+            let mut sf = [0.0f32; W * W];
+            let (oi, oj) = (i0 - 1, j0 - 1);
+            for j in 0..(j1 - oj + 1).min(W) {
+                let k = (oj + j) * gn + oi;
+                for i in 0..(i1 - oi + 1).min(W) {
+                    sf[j * W + i] = *f.ground.add(k + i) + *f.h.add(k + i);
+                }
+            }
+            for pass in 0..passes {
+                let mut pb = 0.0f32;
+                for j in j0..j1 {
+                    for i in i0..i1 {
+                        let k = j * gn + i;
+                        let q = (j - oj) * W + i - oi;
+                        for (nk, nq, ds, ni, nj, thr, cell_ds) in [
+                            (k + 1, q + 1, 1.0f32, i + 1, j, cell_min_tan, cell),
+                            (k + gn, q + W, 1.0, i, j + 1, cell_min_tan, cell),
+                            (k + gn + 1, q + W + 1, 1.414, i + 1, j + 1, diag_min_tan, cell_diag),
+                            (k + gn - 1, q + W - 1, 1.414, i - 1, j + 1, diag_min_tan, cell_diag),
+                        ] {
+                            let d = sf[q] - sf[nq];
+                            if d.abs() < thr {
+                                continue;
+                            }
+                            let (hi, lo, hq, lq, d, hi_i, hi_j) = if d > 0.0 {
+                                (k, nk, q, nq, d, i, j)
+                            } else {
+                                (nk, k, nq, q, -d, ni, nj)
+                            };
+                            let l = *f.loose.add(hi);
+                            if l <= 0.1 && d < (cell_ds * bond) * 0.98 {
+                                continue;
+                            }
+                            let flat = cell_ds * lerp(bond, loose_tan, smooth(0.1, 0.7, l));
+                            if d < flat * 0.98 {
+                                continue;
+                            }
+                            let lim = flat * rn[(hi_j & 127) * 128 + (hi_i & 127)];
+                            let h_hi = *f.h.add(hi);
+                            if d > lim * 1.10 && h_hi > 1e-4 {
+                                let mv = ((d - lim * 0.90) * if ds > 1.0 { 0.30 } else { 0.45 }).min(h_hi);
+                                let r = *f.rho.add(hi);
+                                let h0 = *f.h.add(lo);
+                                *f.h.add(hi) = h_hi - mv;
+                                f.add_cell_mode::<false>(lo, hi, mv, r, (l + 0.25).min(1.0));
+                                *f.loose.add(lo) = (*f.loose.add(lo)).max(l * 0.8);
+                                sf[hq] -= mv;
+                                sf[lq] += *f.h.add(lo) - h0;
+                                pb = pb.max(mv);
+                            }
+                        }
+                        let (s, a, b, c, e) = (sf[q], sf[q - 1], sf[q + 1], sf[q - W], sf[q + W]);
+                        let hk = *f.h.add(k);
+                        let lk = *f.loose.add(k);
+                        if s - a.max(b).max(c).max(e) > cell_lone && lk > 0.4 {
+                            let mv = ((s - (a + b + c + e) * 0.25) * 0.16).min(hk * 0.25);
+                            if mv > 1e-5 {
+                                let r = *f.rho.add(k);
+                                *f.h.add(k) = hk - mv * 4.0;
+                                sf[q] -= mv * 4.0;
+                                for (n, m) in [(k - 1, q - 1), (k + 1, q + 1), (k - gn, q - W), (k + gn, q + W)] {
+                                    let h0 = *f.h.add(n);
+                                    f.add_cell_mode::<false>(n, k, mv, r, lk);
+                                    sf[m] += *f.h.add(n) - h0;
+                                }
+                                pb = pb.max(mv);
+                            }
+                        }
+                    }
+                }
+                if pb < 4e-3 || pass + 1 == passes {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slump_rereads_surface_and_invalidates_neighbor_rows() {
+        let g = Grid::new(32, 0.02);
+        let make = || {
+            let mut f = Field::new(g);
+            f.rho.fill(200.0);
+            f.loose.fill(1.0);
+            f.h.fill(0.05);
+            // Raised loose pillar triggering multi-axis transfer + lone-cell topple.
+            f.h[10 * g.gn + 10] = 0.40;
+            // Marginal neighbor step two rows above (row 8 -> row 9) that wakes when row 9 rises.
+            f.h[8 * g.gn + 10] = 0.072;
+            // Second raised pair near row 14 to exercise multi-pass dependency propagation.
+            f.h[14 * g.gn + 18] = 0.25;
+            f.h[16 * g.gn + 18] = 0.01;
+            f
+        };
+        let rn = vec![1.0f32; 128 * 128];
+        let (mut fa, fb) = (make(), make());
+        for passes in [1, 3] {
+            let (mut a, mut b) = (make(), make());
+            unsafe {
+                slump::<false>(g, Cells::of(&mut a), 0, 0.65, passes, &rn);
+                slump_no_skip_ref(g, Cells::of(&mut b), 0, 0.65, passes, &rn);
+            }
+            assert_eq!(a.h, b.h, "passes={passes}: depth mismatch vs no-skip ref");
+            assert_eq!(a.loose, b.loose, "passes={passes}: loose mismatch");
+        }
+        // Sanity check that the lone topple actually moved snow.
+        unsafe {
+            slump::<false>(g, Cells::of(&mut fa), 0, 0.65, 3, &rn);
+        }
+        assert!(fa.h[10 * g.gn + 10] < fb.h[10 * g.gn + 10]);
     }
 }

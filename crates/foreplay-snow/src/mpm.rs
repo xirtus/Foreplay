@@ -50,6 +50,7 @@ impl Material for SnowPack {
             && sound.is_finite()
             && p.m.is_finite()
             && p.weak.is_finite())
+            || p.f == I3
         {
             return (1.0, [0.0; 9]);
         }

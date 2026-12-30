@@ -446,6 +446,8 @@ unsafe fn melt_tile(w: &Sky, c: Cells, t: usize, built: &World) -> (f64, bool, b
     let hop = ((REACH / cell) as usize).clamp(1, TILE / 2 - 1);
     let (up_base, down) = (w.up, w.down);
     let (run, seep) = ((dt / RUN).min(0.5), (dt / SEEP).min(0.5));
+    const INV_GLAZE: f32 = 1.0 / GLAZE; // exact power of two (0.25)
+    let dry_step = 0.0012 * dt;
     // SAFETY: the caller keeps others away; every index is inside `1..gn-1`.
     unsafe {
         let (mut lost, mut changed, mut soft) = (0.0f64, false, false);
@@ -519,7 +521,8 @@ unsafe fn melt_tile(w: &Sky, c: Cells, t: usize, built: &World) -> (f64, bool, b
                     continue;
                 }
                 changed = true;
-                let m = h * *c.rho.add(k);
+                let rho_k = *c.rho.add(k);
+                let m = h * rho_k;
                 let before = lost;
                 let (mut water, mut solid) = (m * was, m * (1.0 - was));
                 let mut dry = solid / h; // density of the ice frame alone
@@ -546,19 +549,18 @@ unsafe fn melt_tile(w: &Sky, c: Cells, t: usize, built: &World) -> (f64, bool, b
                 let set = down.min(water);
                 water += melt - set;
                 solid += set - melt;
-                *c.ice.add(k) = clamp(*c.ice.add(k) + (set - melt) / GLAZE, 0.0, 1.0);
+                *c.ice.add(k) = clamp(*c.ice.add(k) + (set - melt) * INV_GLAZE, 0.0, 1.0);
                 if set > 0.0 {
                     dry = solid / h; // the ice fills pores, the snow stays its height
-                    *c.loose.add(k) *= 1.0 - (set / GLAZE).min(1.0);
+                    *c.loose.add(k) *= 1.0 - (set * INV_GLAZE).min(1.0);
                 } else if dry < 450.0 {
-                    dry +=
-                        (450.0 - dry) * (0.0012 * dt * clamp(water / (m * 0.05), 0.0, 1.0)).min(0.3); // wet grains round off and settle
+                    dry += (450.0 - dry) * (dry_step * clamp(water / (m * 0.05), 0.0, 1.0)).min(0.3); // wet grains round off and settle
                 }
                 let h1 = solid / dry.max(30.0);
                 if h1 < 2e-4 {
                     // the last of it runs off
-                    lost += (h * *c.rho.add(k)) as f64;
-                    *c.runoff.add(k) += h * *c.rho.add(k);
+                    lost += m as f64;
+                    *c.runoff.add(k) += m;
                     (*c.h.add(k), *c.liq.add(k), *c.ice.add(k)) = (0.0, 0.0, 0.0);
                     continue;
                 }
@@ -606,20 +608,23 @@ unsafe fn melt_tile(w: &Sky, c: Cells, t: usize, built: &World) -> (f64, bool, b
                             let m1 = m0 + add;
                             if m1 > 0.0 && m1.is_finite() {
                                 *c.liq.add(n) = (m0 * *c.liq.add(n) + add) / m1;
-                                *c.rho.add(n) = m1 / nh;
+                                let rn = m1 / nh;
+                                *c.rho.add(n) = rn;
+                                lost += m0 as f64 - (nh * rn) as f64;
                             }
-                            lost += m0 as f64 - (nh * *c.rho.add(n)) as f64;
                         }
                     }
                 }
                 let m1 = solid + water;
+                let r1 = m1 / h1;
+                let l1 = if water > m1 * 1e-5 { water / m1 } else { 0.0 };
                 *c.h.add(k) = h1;
-                *c.rho.add(k) = m1 / h1;
-                *c.liq.add(k) = if water > m1 * 1e-5 { water / m1 } else { 0.0 };
+                *c.rho.add(k) = r1;
+                *c.liq.add(k) = l1;
                 // booked by what the cells really hold, so that rounding is not lost either
-                lost += m as f64 - (*c.h.add(k) * *c.rho.add(k)) as f64;
+                lost += m as f64 - (h1 * r1) as f64;
                 *c.runoff.add(k) += (lost - before) as f32;
-                let s = slush(*c.liq.add(k));
+                let s = slush(l1);
                 if s > 0.0 {
                     *c.loose.add(k) = (*c.loose.add(k)).max(0.7 * s);
                     soft = true;
