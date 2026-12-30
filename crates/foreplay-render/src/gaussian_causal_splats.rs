@@ -5919,37 +5919,50 @@ impl RelightableCausalSplatPipeline {
             .map_async(wgpu::MapMode::Read, move |r| {
                 let _ = tx_s.send(r);
             });
+        let mut _unmap_s = MappedUnmapGuard::new(&splat_staging, true);
+
         meta_staging
             .slice(..(meta_byte_len as u64))
             .map_async(wgpu::MapMode::Read, move |r| {
                 let _ = tx_m.send(r);
             });
+        let mut _unmap_m = MappedUnmapGuard::new(&meta_staging, true);
+
         hdr_staging
             .slice(..(hdr_staging_bytes as u64))
             .map_async(wgpu::MapMode::Read, move |r| {
                 let _ = tx_h.send(r);
             });
+        let mut _unmap_h = MappedUnmapGuard::new(&hdr_staging, true);
 
+        // Armed guards above cancel Waiting maps / unmap Active maps if poll returns Err early.
         device.poll(wgpu::PollType::wait_indefinitely())?;
         let total_gpu_ms = gpu_start.elapsed().as_secs_f64() * 1_000.0;
 
-        let res_s = rx_s
-            .recv()
-            .map_err(|e| RenderHardwareError::Execution(format!("splat readback channel: {e}")))?;
-        let _unmap_s = MappedUnmapGuard::new(&splat_staging, res_s.is_ok());
-        res_s.map_err(RenderHardwareError::BufferMap)?;
+        // Collect all 3 callbacks before returning on any error so already-Idle buffers disarm
+        // (no spurious NotMapped error) while Active/Waiting buffers unmap cleanly on drop.
+        let res_s = rx_s.recv();
+        if matches!(res_s, Ok(Err(_))) {
+            _unmap_s.disarm();
+        }
+        let res_m = rx_m.recv();
+        if matches!(res_m, Ok(Err(_))) {
+            _unmap_m.disarm();
+        }
+        let res_h = rx_h.recv();
+        if matches!(res_h, Ok(Err(_))) {
+            _unmap_h.disarm();
+        }
 
-        let res_m = rx_m
-            .recv()
-            .map_err(|e| RenderHardwareError::Execution(format!("meta readback channel: {e}")))?;
-        let _unmap_m = MappedUnmapGuard::new(&meta_staging, res_m.is_ok());
-        res_m.map_err(RenderHardwareError::BufferMap)?;
-
-        let res_h = rx_h
-            .recv()
-            .map_err(|e| RenderHardwareError::Execution(format!("hdr readback channel: {e}")))?;
-        let _unmap_h = MappedUnmapGuard::new(&hdr_staging, res_h.is_ok());
-        res_h.map_err(RenderHardwareError::BufferMap)?;
+        res_s
+            .map_err(|e| RenderHardwareError::Execution(format!("splat readback channel: {e}")))?
+            .map_err(RenderHardwareError::BufferMap)?;
+        res_m
+            .map_err(|e| RenderHardwareError::Execution(format!("meta readback channel: {e}")))?
+            .map_err(RenderHardwareError::BufferMap)?;
+        res_h
+            .map_err(|e| RenderHardwareError::Execution(format!("hdr readback channel: {e}")))?
+            .map_err(RenderHardwareError::BufferMap)?;
 
         let splat_view = splat_staging
             .slice(..(splats_byte_len as u64))
@@ -6001,6 +6014,10 @@ struct MappedUnmapGuard<'a> {
 impl<'a> MappedUnmapGuard<'a> {
     fn new(buf: &'a wgpu::Buffer, mapped: bool) -> Self {
         Self { buf, mapped }
+    }
+
+    fn disarm(&mut self) {
+        self.mapped = false;
     }
 }
 
@@ -8674,5 +8691,77 @@ mod tests {
                 "resident encode ({resident_ms:.3}ms) must beat uncached execute_frame ({before_ms_per_frame:.3}ms)"
             );
         }
+    }
+
+    #[test]
+    fn staging_unmap_guard_cancels_pending_maps_for_safe_retry() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            return;
+        };
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w3b_unmap_guard_retry_rb"),
+            size: 64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // Simulate early exit (e.g. device.poll returning Err) right after map_async:
+        // dropping the armed guard must abort the pending map and return the buffer to Idle.
+        let (tx_abort, rx_abort) = std::sync::mpsc::channel();
+        {
+            staging
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |r| {
+                    let _ = tx_abort.send(r);
+                });
+            let _guard = MappedUnmapGuard::new(&staging, true);
+        }
+        assert!(
+            rx_abort
+                .try_recv()
+                .expect("abort callback must fire synchronously on unmap")
+                .is_err(),
+            "aborted pending map must report Err"
+        );
+
+        // Disarming on an already-Idle buffer must not emit a NotMapped validation error.
+        {
+            let mut g = MappedUnmapGuard::new(&staging, true);
+            g.disarm();
+        }
+
+        // Subsequent retry on the exact same cached staging buffer must succeed cleanly.
+        queue.submit([]);
+        let (tx_ok, rx_ok) = std::sync::mpsc::channel();
+        {
+            staging.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx_ok.send(r);
+            });
+            let _guard = MappedUnmapGuard::new(&staging, true);
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("retry poll must succeed");
+            assert!(
+                rx_ok
+                    .recv()
+                    .expect("retry callback channel")
+                    .is_ok(),
+                "cached staging buffer must map cleanly after aborted poll"
+            );
+            let view = staging
+                .slice(..)
+                .get_mapped_range()
+                .expect("mapped retry view");
+            assert_eq!(view.len(), 64);
+        }
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "unmap guard abort/disarm/retry must emit zero validation errors: {err:?}"
+        );
     }
 }
