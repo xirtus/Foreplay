@@ -69,12 +69,30 @@ pub struct Pack {
 }
 
 fn squeeze(a: &[f32], o: &mut Vec<u8>) {
-    let (lo, hi) = a.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for &v in a {
+        if v.is_finite() {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    if lo > hi {
+        (lo, hi) = (0.0, 0.0);
+    }
     let per = (hi - lo).max(1e-9) / 65535.0;
+    let inv = 1.0 / per;
+    o.reserve(12 + a.len() * 2);
     o.extend((a.len() as u32).to_le_bytes());
     o.extend(lo.to_le_bytes());
     o.extend(per.to_le_bytes());
-    o.extend(a.iter().flat_map(|v| (((v - lo) / per).round() as u16).to_le_bytes()));
+    for &v in a {
+        let q = if v.is_finite() {
+            ((v - lo) * inv).round().clamp(0.0, 65535.0) as u16
+        } else {
+            0
+        };
+        o.extend(q.to_le_bytes());
+    }
 }
 
 fn spread(file: &mut &[u8]) -> Option<Vec<f32>> {
@@ -84,6 +102,9 @@ fn spread(file: &mut &[u8]) -> Option<Vec<f32>> {
         Some(*a)
     };
     let (n, lo, per) = (u32::from_le_bytes(four()?) as usize, f32::from_le_bytes(four()?), f32::from_le_bytes(four()?));
+    if !lo.is_finite() || !per.is_finite() || per < 0.0 {
+        return None;
+    }
     let (a, b) = file.split_at_checked(n.checked_mul(2)?)?;
     *file = b;
     Some(a.chunks_exact(2).map(|c| lo + per * f32::from(u16::from_le_bytes([c[0], c[1]]))).collect())
@@ -122,8 +143,11 @@ pub struct Mill {
     pub looks: Looks,
     sun: [f32; 3],
     turns: u32,
-    /// The sand under the wall, cell by cell.
-    under: std::collections::BTreeMap<usize, f32>,
+    /// The sand under the wall, cell by cell (sparse list + lazy O(1) slot table storing `idx + 1`).
+    under: Vec<(usize, f32)>,
+    under_slot: Vec<u32>,
+    /// Reusable scratch ring for `scour`.
+    scour_ring: Vec<(usize, f32)>,
     /// A spring that keeps its sand wet and in place.
     soak: Option<soak::Soak>,
     /// The clock of the game when a tornado last dug here.
@@ -134,7 +158,17 @@ impl Mill {
     pub fn new(sea: &[f32]) -> Self {
         let mut dunes = Dunes::new(FIELD.0, FIELD.1);
         dunes.sand.copy_from_slice(sea);
-        let mut m = Self { dunes, looks: Looks::default(), sun: SKY.bake().sun, turns: 0, under: Default::default(), soak: None, dug: 0.0 };
+        let mut m = Self {
+            dunes,
+            looks: Looks::default(),
+            sun: SKY.bake().sun,
+            turns: 0,
+            under: Vec::new(),
+            under_slot: Vec::new(),
+            scour_ring: Vec::new(),
+            soak: None,
+            dug: 0.0,
+        };
         m.turn(0.0, 0.0, 1.0);
         m
     }
@@ -170,19 +204,128 @@ impl Mill {
     pub fn lay(&mut self, wall: Option<&Wall>, clock: f32) {
         let d = &mut self.dunes;
         let Some(w) = wall else {
-            for (i, was) in std::mem::take(&mut self.under) {
+            for (i, was) in self.under.drain(..) {
                 d.sand[i] = was;
+                if let Some(slot) = self.under_slot.get_mut(i) {
+                    *slot = 0;
+                }
             }
             return;
         };
+        if !clock.is_finite()
+            || !w.mid[0].is_finite()
+            || !w.mid[1].is_finite()
+            || !w.through.is_finite()
+            || !w.long.is_finite()
+            || !w.tall.is_finite()
+            || !w.gap.is_finite()
+            || !w.wander.is_finite()
+            || !w.wide.is_finite()
+            || !w.born.is_finite()
+        {
+            return;
+        }
+        // Restore previously tracked cells first; active cells in the footprint below overwrite with `was + h`.
+        for &(i, was) in &self.under {
+            d.sand[i] = was;
+        }
+        let t = clock - w.born;
+        let soft = |v: f32| {
+            let v = v.clamp(0.0, 1.0);
+            v * v * (3.0 - 2.0 * v)
+        };
+        let down = soft((t - wall::STANDS) / wall::FALLS);
+        let up = soft(t / wall::RISES) * (1.0 - down);
+        if !(up > 0.0) || !(w.tall > 0.0) || !(w.long > -4.0) {
+            return;
+        }
         let (n, cell) = (d.side(), d.cell());
-        for i in 0..n * n {
-            let h = w.height([((i % n) as f32 + 0.5) * cell, ((i / n) as f32 + 0.5) * cell], n as f32 * cell, clock);
-            if h > 0.0 {
-                let was = *self.under.entry(i).or_insert(d.sand[i]);
-                d.sand[i] = was + h;
-            } else if let Some(was) = self.under.get(&i) {
-                d.sand[i] = *was;
+        let period = n as f32 * cell;
+        if self.under_slot.len() != n * n {
+            self.under_slot.resize(n * n, 0);
+            for (idx, &(i, _)) in self.under.iter().enumerate() {
+                self.under_slot[i] = idx as u32 + 1;
+            }
+        }
+        let (gap, wide) = w.gap_at(clock);
+        let seed = w.born * 0.37;
+        let flank = 0.60 * (1.0 - 0.75 * down);
+        let half_l = (w.long * 0.5 + 2.0).max(0.0);
+        // Tight world-space AABB around the bent ridge + flank skirt.
+        let bend_min = -3.3 - 0.006 * half_l * half_l;
+        let bend_max = 3.3;
+        let through_pad = (w.tall * 1.19 * up) / flank + cell;
+        let t_mid = 0.5 * (bend_min + bend_max);
+        let t_half = 0.5 * (bend_max - bend_min) + through_pad;
+        let (s, c) = w.through.sin_cos();
+        let dx_mid = c * t_mid;
+        let dz_mid = s * t_mid;
+        let dx_half = c.abs() * t_half + s.abs() * half_l + cell;
+        let dz_half = s.abs() * t_half + c.abs() * half_l + cell;
+        let axis_ranges = |mid: f32, off: f32, half: f32| -> [(usize, usize); 2] {
+            if half * 2.0 >= period {
+                return [(0, n), (0, 0)];
+            }
+            let center = (mid + off).rem_euclid(period);
+            let lo = ((center - half) / cell).floor() as i64 - 1;
+            let hi = ((center + half) / cell).ceil() as i64 + 1;
+            let ni = n as i64;
+            if hi - lo >= ni {
+                return [(0, n), (0, 0)];
+            }
+            let a = lo.rem_euclid(ni) as usize;
+            let b = hi.rem_euclid(ni) as usize;
+            if a <= b {
+                [(a, b.min(n)), (0, 0)]
+            } else {
+                [(a, n), (0, b.min(n))]
+            }
+        };
+        let xr = axis_ranges(w.mid[0], dx_mid, dx_half);
+        let zr = axis_ranges(w.mid[1], dz_mid, dz_half);
+        let mid_x = w.mid[0].rem_euclid(period);
+        let mid_z = w.mid[1].rem_euclid(period);
+        let half_p = period * 0.5;
+        let half_long = w.long * 0.5;
+        let half_wide = wide * 0.5;
+        let max_along = half_long + 2.0;
+        for &(z0, z1) in &zr {
+            for z in z0..z1 {
+                let pz = (z as f32 + 0.5) * cell;
+                let dz = (pz - mid_z + half_p).rem_euclid(period) - half_p;
+                let row = z * n;
+                for &(x0, x1) in &xr {
+                    for x in x0..x1 {
+                        let px = (x as f32 + 0.5) * cell;
+                        let dx = (px - mid_x + half_p).rem_euclid(period) - half_p;
+                        let along = dz * c - dx * s;
+                        if along.abs() > max_along {
+                            continue;
+                        }
+                        let through = dx * c + dz * s;
+                        let crest = w.tall * (1.0 + 0.12 * (along * 0.23 + seed).sin() + 0.07 * (along * 0.61 - seed).sin());
+                        let top = crest
+                            .min(1.5 * ((along - gap).abs() - half_wide))
+                            .min(0.60 * (half_long - along.abs()));
+                        let bend = 2.2 * (along * 0.071 + seed).sin()
+                            + 1.1 * (along * 0.19 + seed * 2.3).sin()
+                            - 0.006 * along * along;
+                        let h = (top * up - flank * (through - bend).abs()).max(0.0);
+                        if h > 0.0 && h.is_finite() {
+                            let i = row + x;
+                            let slot = self.under_slot[i];
+                            let was = if slot != 0 {
+                                self.under[slot as usize - 1].1
+                            } else {
+                                let prev = d.sand[i];
+                                self.under.push((i, prev));
+                                self.under_slot[i] = self.under.len() as u32;
+                                prev
+                            };
+                            d.sand[i] = was + h;
+                        }
+                    }
+                }
             }
         }
     }
@@ -190,30 +333,69 @@ impl Mill {
     /// A tornado at x, z takes sand up under its fastest wind and drops it round about, mostly behind it.
     /// `digs` is x, z, the radius of that wind and its strength (0 to 1), see [`Tempest::digs`].
     pub fn scour(&mut self, [x, z, core, strong]: [f32; 4], clock: f32) {
+        if !clock.is_finite() {
+            return;
+        }
         let dt = (clock - self.dug).clamp(0.0, 1.0);
         self.dug = clock;
-        if strong < 0.05 || dt <= 0.0 {
+        if !x.is_finite() || !z.is_finite() || !core.is_finite() || !strong.is_finite() {
+            return;
+        }
+        let strong = strong.clamp(0.0, 1.0);
+        if strong < 0.05 || dt <= 0.0 || core <= 0.0 {
             return;
         }
         let d = &mut self.dunes;
-        let (n, cell) = (d.side() as i64, d.cell());
-        let reach = (3.2 * core / cell).ceil() as i64;
-        let mid = [(x / cell - 0.5).round() as i64, (z / cell - 0.5).round() as i64];
-        let (mut taken, mut room, mut ring) = (0.0, 0.0, Vec::new());
+        let (n_u, cell) = (d.side(), d.cell());
+        let period = n_u as f32 * cell;
+        if !(cell > 0.0) || !cell.is_finite() || !(period > 0.0) || !period.is_finite() {
+            return;
+        }
+        let x = x.rem_euclid(period);
+        let z = z.rem_euclid(period);
+        let n = n_u as i64;
+        let max_reach = (n / 2).max(1);
+        let raw_reach = (3.2 * core / cell).ceil();
+        let reach = if raw_reach >= max_reach as f32 {
+            max_reach
+        } else {
+            raw_reach.max(0.0) as i64
+        };
+        let mid_x = (x / cell - 0.5).round() as i64;
+        let mid_z = (z / cell - 0.5).round() as i64;
+        let inv_core = 1.0 / core;
+        let take_k = 0.62 * strong * dt;
+        let ring = &mut self.scour_ring;
+        ring.clear();
+        let side = (2 * reach + 1) as usize;
+        ring.reserve(side.saturating_mul(side));
+        let mut taken = 0.0f64;
+        let mut room = 0.0f64;
         for j in -reach..=reach {
+            let rz = (mid_z + j).rem_euclid(n) as usize * n_u;
+            let dz = ((mid_z + j) as f32 + 0.5) * cell - z;
+            let dz2 = dz * dz;
             for i in -reach..=reach {
-                let k = ((mid[1] + j).rem_euclid(n) * n + (mid[0] + i).rem_euclid(n)) as usize;
-                let far = (((mid[0] + i) as f32 + 0.5) * cell - x).hypot(((mid[1] + j) as f32 + 0.5) * cell - z) / core;
-                let take = (0.62 * strong * dt * (-(far * far) * 1.1).exp()).min(d.sand[k]);
-                let give = (-(far - 2.0) * (far - 2.0) * 3.5).exp();
-                d.sand[k] -= take;
-                taken += take;
-                room += give;
+                let k = rz + (mid_x + i).rem_euclid(n) as usize;
+                let dx = ((mid_x + i) as f32 + 0.5) * cell - x;
+                let far2 = (dx * dx + dz2) * inv_core * inv_core;
+                let far = far2.sqrt();
+                let sand_k = d.sand[k];
+                let avail = if sand_k.is_finite() && sand_k > 0.0 { sand_k } else { 0.0 };
+                let take = (take_k * (-far2 * 1.1).exp()).min(avail);
+                let dm2 = far - 2.0;
+                let give = (-(dm2 * dm2) * 3.5).exp();
+                d.sand[k] = avail - take;
+                taken += f64::from(take);
+                room += f64::from(give);
                 ring.push((k, give));
             }
         }
-        for (k, give) in ring {
-            d.sand[k] += taken * give / room;
+        if room > 0.0 && room.is_finite() && taken > 0.0 && taken.is_finite() {
+            let scale = taken / room;
+            for &(k, give) in ring.iter() {
+                d.sand[k] += (scale * f64::from(give)) as f32;
+            }
         }
     }
 
@@ -833,7 +1015,7 @@ impl Sandways {
         let gust = self.gust();
         let mut things = Things::default();
         self.show_walker(&mut things, feet);
-        if let Some(b) = &self.burial {
+        if let Some(b) = &mut self.burial {
             b.show(&mut things);
         }
         if let Some(t) = &self.tempest {
@@ -946,4 +1128,119 @@ fn way(d: &Dunes) -> Vec<[f32; 2]> {
             best.1
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mill_lay_scour_parity_mass_and_nonfinite() {
+        let sea: Vec<f32> = (0..FIELD.0 * FIELD.0)
+            .map(|i| 10.0 + ((i % FIELD.0) as f32 * 0.01).sin() * 2.0)
+            .collect();
+        let mut got = Mill::new(&sea);
+        let mut want_sand = got.dunes.sand.clone();
+        let mut want_under = std::collections::BTreeMap::<usize, f32>::new();
+        let n = FIELD.0;
+        let cell = FIELD.1;
+        let period = n as f32 * cell;
+        // Test across seam wrap-around (mid near 0, period) and all wall phases.
+        let wall = Wall {
+            mid: [1018.0, 4.0],
+            through: 0.7,
+            long: 92.0,
+            tall: 8.5,
+            gap: 9.0,
+            wander: -0.7,
+            wide: 9.0,
+            born: 10.0,
+        };
+        for clock in [10.0f32, 12.0, 18.0, 28.0, 44.0, 54.0, 62.0] {
+            got.lay(Some(&wall), clock);
+            for i in 0..n * n {
+                let h = wall.height([((i % n) as f32 + 0.5) * cell, ((i / n) as f32 + 0.5) * cell], period, clock);
+                if h > 0.0 {
+                    let was = *want_under.entry(i).or_insert(want_sand[i]);
+                    want_sand[i] = was + h;
+                } else if let Some(was) = want_under.get(&i) {
+                    want_sand[i] = *was;
+                }
+            }
+            let max_diff = got
+                .dunes
+                .sand
+                .iter()
+                .zip(&want_sand)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(max_diff < 1e-4, "clock={clock} max_diff={max_diff}");
+        }
+        got.lay(None, 70.0);
+        for (i, was) in want_under {
+            want_sand[i] = was;
+        }
+        assert_eq!(got.dunes.sand, want_sand);
+
+        // Non-finite wall/clock must be a no-op.
+        let snap = got.dunes.sand.clone();
+        got.lay(Some(&wall), f32::NAN);
+        got.lay(Some(&Wall { tall: f32::INFINITY, ..wall }), 20.0);
+        assert_eq!(got.dunes.sand, snap);
+
+        // Scour mass conservation + non-finite guards.
+        let vol0: f64 = got.dunes.sand.iter().map(|&v| f64::from(v)).sum();
+        for k in 0..100 {
+            got.scour([512.0 + k as f32 * 0.5, 512.0, 12.0, 0.9], 1.0 + k as f32 * 0.1);
+        }
+        let vol1: f64 = got.dunes.sand.iter().map(|&v| f64::from(v)).sum();
+        assert!(((vol1 - vol0) / vol0).abs() < 1e-6, "vol0={vol0} vol1={vol1}");
+        got.scour([f32::NAN, 512.0, 12.0, 0.9], 20.0);
+        got.scour([512.0, 512.0, 0.0, 0.9], 20.5);
+        got.scour([512.0, 512.0, 1e20, 0.9], 21.0);
+        got.scour([512.0, 512.0, 12.0, f32::INFINITY], 21.5);
+        got.scour([f32::MAX, -1e25, 12.0, 0.9], 22.0);
+        assert!(got.dunes.sand.iter().all(|v| v.is_finite() && *v >= 0.0));
+
+        // Squeeze / spread edge cases.
+        let mut buf = Vec::new();
+        squeeze(&[], &mut buf);
+        let mut slice = buf.as_slice();
+        assert_eq!(spread(&mut slice), Some(vec![]));
+        buf.clear();
+        squeeze(&[1.0, f32::NAN, 3.0, f32::NEG_INFINITY], &mut buf);
+        let mut slice = buf.as_slice();
+        let dec = spread(&mut slice).unwrap();
+        assert!(dec.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn bench_mill_lay_and_scour() {
+        let sea = vec![12.0f32; FIELD.0 * FIELD.0];
+        let mut mill = Mill::new(&sea);
+        let wall = Wall {
+            mid: [512.0, 512.0],
+            through: 0.7,
+            long: 92.0,
+            tall: 8.5,
+            gap: 9.0,
+            wander: -0.7,
+            wide: 9.0,
+            born: 10.0,
+        };
+        let t0 = std::time::Instant::now();
+        for k in 0..20 {
+            let clock = 10.0 + k as f32 * 2.5;
+            mill.lay(Some(&wall), clock);
+        }
+        mill.lay(None, 70.0);
+        let lay_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let t1 = std::time::Instant::now();
+        for k in 0..200 {
+            let clock = 1.0 + k as f32 * 0.05;
+            mill.scour([512.0 + (k as f32 * 0.2), 512.0, 12.0, 0.85], clock);
+        }
+        let scour_ms = t1.elapsed().as_secs_f64() * 1000.0;
+        println!("BENCH mill_lay_20: {lay_ms:.3} ms, mill_scour_200: {scour_ms:.3} ms");
+    }
 }
