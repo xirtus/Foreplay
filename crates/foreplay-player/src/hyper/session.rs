@@ -374,6 +374,30 @@ fn station(s: &Arrival, t: &str) -> bool {
         || t.parse::<u32>().ok() == Some(s.level)
 }
 impl Campaign {
+    /// Drops CPU scene, placements, heightfield, colliders, and per-map managers
+    /// before constructing a replacement map so two full worlds never coexist in RAM.
+    pub fn release_world_memory(&mut self) {
+        self.world.scene.nodes = std::collections::BTreeMap::new();
+        self.world.counts = Counts::default();
+        self.placements = Vec::new();
+        self.arrivals = Vec::new();
+        self.atlas = None;
+        self.floor = Ground::default();
+        self.pickup_parts = Vec::new();
+        self.pools = Vec::new();
+        self.history = Vec::new();
+        self.network = Vec::new();
+        self.survey = None;
+        self.outliner = None;
+        self.distance = None;
+        self.doors = None;
+        self.village = None;
+        self.exhibits = None;
+        self.paint = None;
+        self.replication = None;
+        self.pooling = None;
+    }
+
     pub fn open(
         dir: &Path,
         proj: &Project,

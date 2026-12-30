@@ -894,8 +894,10 @@ pub(super) fn paint(
 }
 impl View {
     // A level outside the island needs its own world-bound renderer, lights,
-    // residents and collision. Leave the old view intact until the replacement
-    // has mounted and can be drawn on the same device.
+    // residents and collision. Validate the destination first, keep Project,
+    // Sound, Inspect, and Slots in place, and release the old Campaign,
+    // Renderer, GPU buffers/textures, and overlays BEFORE constructing the
+    // replacement so two full worlds never coexist in RAM/VRAM.
     pub(super) fn swap_scene(&mut self, walk: Option<Walk>) -> Result<(), String> {
         self.swap_scene_level(walk, "showcase")
     }
@@ -909,17 +911,46 @@ impl View {
         config.level = level.into();
         config.vistas = false;
         config.golden = Some(self.prefs.live.options.golden);
-        let (d, q, fmt) = &self.scene_device;
-        let mut other = Self::new(d, q, *fmt, config)?;
-        other.slots.local = self.slots.local.clone();
-        other.initialized = self.initialized;
-        other.prefs.live.secondary = self.prefs.live.secondary;
-        other.sync_body(true);
-        if walk.is_none() {
-            other.switch(Page::Home);
+
+        let mut probe = config.clone();
+        Self::validate_and_resolve_level(&self.project, &mut probe)?;
+
+        let fallback_config = self.config.clone();
+        let fallback_page = self.page;
+        let fallback_selection = self.selection;
+        let reuse_prefs = (self.prefs.live.secondary, self.prefs.live.options.golden);
+        let (d, q, fmt) = self.scene_device.clone();
+
+        // Free old GPU + CPU world memory before allocating the next level.
+        self.release_world_for_swap(&d);
+
+        match Self::load_scene_parts(&d, &q, fmt, config, &self.project, Some(reuse_prefs)) {
+            Ok(parts) => {
+                self.install_scene_parts(parts)?;
+                if walk.is_none() {
+                    self.switch(Page::Home);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                match Self::load_scene_parts(
+                    &d,
+                    &q,
+                    fmt,
+                    fallback_config,
+                    &self.project,
+                    Some(reuse_prefs),
+                ) {
+                    Ok(prev) => {
+                        let _ = self.install_scene_parts(prev);
+                        self.switch(fallback_page);
+                        self.selection = fallback_selection;
+                        Err(err)
+                    }
+                    Err(re) => Err(format!("{err}; rollback failed: {re}")),
+                }
+            }
         }
-        *self = other;
-        Ok(())
     }
     // Exercise a full renderer swap through the same shelf and pause inputs.
     // The gallery stays on its main map. The hall has a separate receipt.
@@ -1017,6 +1048,65 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn current_rss_mb() -> f64 {
+        let pid = std::process::id().to_string();
+        let out = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &pid])
+            .output()
+            .ok();
+        let kb: f64 = out
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0.0);
+        kb / 1024.0
+    }
+
+    #[test]
+    #[ignore = "requires private Hyper mount and render device"]
+    fn mounted_swap_scene_bench() -> Result<(), String> {
+        let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+        let d = gpu.device().ok_or("GPU required")?;
+        let q = gpu.queue().ok_or("Queue required")?;
+        let options = Options::parse(&[
+            "foreplay-player".into(),
+            "--hyper".into(),
+            "menu".into(),
+        ])?;
+        let t0 = std::time::Instant::now();
+        let mut view = View::new(d, q, wgpu::TextureFormat::Rgba8Unorm, options)?;
+        let proj_ptr = &view.project as *const Project;
+        let sound_ptr = view.sound.as_deref().map(|s| s as *const _);
+        let boot_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let rss_boot = current_rss_mb();
+
+        let steps: &[(&str, fn(&mut View) -> Result<(), String>)] = &[
+            ("cave_to_gdsc", |v| v.swap_level("Map_GDS-C")),
+            ("gdsc_to_roster", |v| v.swap_scene(Some(Walk::Roster))),
+            ("roster_to_gdsc", |v| v.swap_scene(None)),
+            ("gdsc_to_cave", |v| v.swap_level("menu")),
+            ("cave_to_gdsc_2", |v| v.swap_level("Map_GDS-C")),
+        ];
+        println!("BOOT_CAVE={boot_ms:.1}ms RSS={rss_boot:.1}MB map={}", view.game.map);
+        for (label, f) in steps {
+            let t = std::time::Instant::now();
+            f(&mut view)?;
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            assert!(
+                std::ptr::eq(&view.project, proj_ptr),
+                "Project must be reused in place"
+            );
+            assert_eq!(
+                view.sound.as_deref().map(|s| s as *const _),
+                sound_ptr,
+                "Sound must be reused in place"
+            );
+            println!("{label}={ms:.1}ms RSS={:.1}MB map={}", current_rss_mb(), view.game.map);
+        }
+        println!("REUSED=project:true,sound:true");
+        Ok(())
+    }
+
     #[test]
     fn all_items_have_distinct_hit_regions() {
         for size in [vec2(1280., 720.), vec2(1710., 720.), vec2(1280., 1240.)] {
