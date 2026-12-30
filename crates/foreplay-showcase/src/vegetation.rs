@@ -136,12 +136,26 @@ impl Canvas {
         if n < 2 {
             return;
         }
-        let wmax = widths.iter().cloned().fold(0.0f32, f32::max);
+        #[derive(Clone, Copy, Default)]
+        struct Seg {
+            a: Vec2,
+            ab: Vec2,
+            inv_l2: f32,
+            len: f32,
+            cum: f32,
+            w0: f32,
+            dw: f32,
+        }
+        let segs_n = n - 1;
+        let mut wmax = 0.0f32;
         let mut lo = Vec2::splat(f32::MAX);
         let mut hi = Vec2::splat(f32::MIN);
-        for p in spine {
-            lo = lo.min(*p);
-            hi = hi.max(*p);
+        for (&p, &w) in spine.iter().zip(widths.iter()) {
+            lo = lo.min(p);
+            hi = hi.max(p);
+            if w > wmax {
+                wmax = w;
+            }
         }
         let x0 = ((lo.x - wmax - 2.0).floor().max(0.0)) as usize;
         let y0 = ((lo.y - wmax - 2.0).floor().max(0.0)) as usize;
@@ -150,30 +164,63 @@ impl Canvas {
         if x1 < x0 as isize || y1 < y0 as isize {
             return;
         }
-        let mut cum = vec![0.0f32; n];
-        for i in 1..n {
-            cum[i] = cum[i - 1] + spine[i].distance(spine[i - 1]);
+        let mut stack_segs = [Seg::default(); 16];
+        let mut heap_segs: Vec<Seg>;
+        let segs: &mut [Seg] = if segs_n <= stack_segs.len() {
+            &mut stack_segs[..segs_n]
+        } else {
+            heap_segs = vec![Seg::default(); segs_n];
+            &mut heap_segs
+        };
+        let mut cum = 0.0f32;
+        for (i, seg) in segs.iter_mut().enumerate() {
+            let a = spine[i];
+            let ab = spine[i + 1] - a;
+            let raw_l2 = ab.length_squared();
+            let l2 = raw_l2.max(1e-6);
+            let len = l2.sqrt();
+            let w0 = widths[i];
+            *seg = Seg {
+                a,
+                ab,
+                inv_l2: 1.0 / l2,
+                len,
+                cum,
+                w0,
+                dw: widths[i + 1] - w0,
+            };
+            cum += raw_l2.sqrt();
         }
-        let total = cum[n - 1].max(1e-3);
-        for y in y0..=y1 as usize {
-            for x in x0..=x1 as usize {
-                let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+        let total = cum.max(1e-3);
+        let inv_total = 1.0 / total;
+        let x1u = x1 as usize;
+        let y1u = y1 as usize;
+        for y in y0..=y1u {
+            let qy = y as f32 + 0.5;
+            let row = y * CPX;
+            for x in x0..=x1u {
+                let q = Vec2::new(x as f32 + 0.5, qy);
                 let mut best = f32::MAX;
                 let mut bs = 0.0;
                 let mut bt = 0.0;
-                for i in 0..n - 1 {
-                    let a = spine[i];
-                    let ab = spine[i + 1] - a;
-                    let l2 = ab.length_squared().max(1e-6);
-                    let t = ((q - a).dot(ab) / l2).clamp(0.0, 1.0);
-                    let c = a + ab * t;
-                    let d = q.distance(c);
-                    let w = widths[i] + (widths[i + 1] - widths[i]) * t;
+                for seg in segs.iter() {
+                    let qa = q - seg.a;
+                    let t = (qa.dot(seg.ab) * seg.inv_l2).clamp(0.0, 1.0);
+                    let c = seg.a + seg.ab * t;
+                    let d2 = q.distance_squared(c);
+                    let w = seg.w0 + seg.dw * t;
+                    if best < f32::MAX {
+                        let max_d = best + w + 1e-5;
+                        if max_d <= 0.0 || d2 >= max_d * max_d {
+                            continue;
+                        }
+                    }
+                    let d = d2.sqrt();
                     let val = d - w;
                     if val < best {
                         best = val;
-                        bs = (cum[i] + t * l2.sqrt()) / total;
-                        let side = ab.perp_dot(q - a).signum();
+                        bs = (seg.cum + t * seg.len) * inv_total;
+                        let side = seg.ab.perp_dot(qa).signum();
                         bt = side * (d / w.max(0.3)).min(1.0);
                     }
                 }
@@ -184,11 +231,13 @@ impl Canvas {
                     if cov <= 0.0 {
                         continue;
                     }
-                    let k = y * CPX + x;
+                    let k = row + x;
                     let a0 = self.a[k];
                     let out_a = cov + a0 * (1.0 - cov);
+                    let inv_out_a = 1.0 / out_a.max(1e-5);
+                    let keep = a0 * (1.0 - cov);
                     for ch in 0..3 {
-                        self.rgb[k][ch] = (c[ch] * cov + self.rgb[k][ch] * a0 * (1.0 - cov)) / out_a.max(1e-5);
+                        self.rgb[k][ch] = (c[ch] * cov + self.rgb[k][ch] * keep) * inv_out_a;
                     }
                     self.a[k] = out_a;
                 }
@@ -200,17 +249,17 @@ impl Canvas {
     /// bending by `bend` radians over its length.
     #[allow(clippy::too_many_arguments)]
     fn leaf(&mut self, base: Vec2, angle: f32, len: f32, width: f32, bend: f32, col: [f32; 3], rib: f32, seed: u32, shape: f32) {
-        let n = 9;
-        let mut spine = Vec::with_capacity(n);
-        let mut widths = Vec::with_capacity(n);
+        const N: usize = 9;
+        let mut spine = [Vec2::ZERO; N];
+        let mut widths = [0.0f32; N];
         let mut p = base;
-        let step = len / (n - 1) as f32;
-        for i in 0..n {
-            let s = i as f32 / (n - 1) as f32;
-            spine.push(p);
+        let step = len / (N - 1) as f32;
+        for i in 0..N {
+            let s = i as f32 / (N - 1) as f32;
+            spine[i] = p;
             // shape < 1: widest near the base (lanceolate); > 1: widest near the tip
             let prof = (PI * s.powf(shape)).sin().max(0.0).powf(0.8);
-            widths.push((width * 0.5 * prof).max(if i == 0 { 0.8 } else { 0.0 }));
+            widths[i] = (width * 0.5 * prof).max(if i == 0 { 0.8 } else { 0.0 });
             let a = angle + bend * s;
             p += Vec2::new(a.sin(), -a.cos()) * step;
         }
@@ -230,8 +279,19 @@ impl Canvas {
     /// Solid line (twig / stem / rachis) with a lengthwise darkening at the edges.
     fn twig(&mut self, pts: &[Vec2], w0: f32, w1: f32, col: [f32; 3]) {
         let n = pts.len();
-        let widths: Vec<f32> = (0..n).map(|i| w0 + (w1 - w0) * i as f32 / (n - 1).max(1) as f32).collect();
-        self.stroke(pts, &widths, move |_s, t, _x, _y| {
+        let denom = (n - 1).max(1) as f32;
+        let mut stack_w = [0.0f32; 16];
+        let mut heap_w: Vec<f32>;
+        let widths: &mut [f32] = if n <= stack_w.len() {
+            &mut stack_w[..n]
+        } else {
+            heap_w = vec![0.0; n];
+            &mut heap_w
+        };
+        for (i, w) in widths.iter_mut().enumerate() {
+            *w = w0 + (w1 - w0) * i as f32 / denom;
+        }
+        self.stroke(pts, widths, move |_s, t, _x, _y| {
             let k = 1.0 - 0.35 * t.abs().powi(2) + 0.1 * (t < 0.0) as i32 as f32;
             [col[0] * k, col[1] * k, col[2] * k, 1.0]
         });
@@ -246,12 +306,20 @@ impl Canvas {
     }
 
     /// Fill transparent texels with nearby leaf colour (no dark halos under mipmapping).
+    /// Wavefront BFS over only the <=40-px border band — identical per-wave synchronous
+    /// averaging to 40 full-canvas scans without rescanning interior/background texels.
     fn bleed(&mut self) {
-        let mut filled: Vec<bool> = self.a.iter().map(|a| *a > 0.0).collect();
+        const EMPTY: u8 = 0;
+        const QUEUED: u8 = 1;
+        const FILLED: u8 = 2;
+        const OFFSETS: [(i32, i32); 8] = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)];
+        let total = CPX * CPX;
+        let mut state = vec![EMPTY; total];
         let mut mean = [0.0f32; 3];
-        let mut cnt = 0.0;
-        for (k, f) in filled.iter().enumerate() {
-            if *f {
+        let mut cnt = 0.0f32;
+        for k in 0..total {
+            if self.a[k] > 0.0 {
+                state[k] = FILLED;
                 for c in 0..3 {
                     mean[c] += self.rgb[k][c];
                 }
@@ -260,45 +328,77 @@ impl Canvas {
         }
         if cnt > 0.0 {
             mean = mul3(mean, 1.0 / cnt);
+        } else {
+            self.rgb.fill(mean);
+            return;
+        }
+        let mut frontier: Vec<u32> = Vec::with_capacity(CPX * 4);
+        let mut next: Vec<u32> = Vec::with_capacity(CPX * 4);
+        let mut updates: Vec<[f32; 3]> = Vec::with_capacity(CPX * 4);
+        let cpx_i = CPX as i32;
+        for y in 0..CPX {
+            let row = y * CPX;
+            for x in 0..CPX {
+                let k = row + x;
+                if state[k] != FILLED {
+                    continue;
+                }
+                let (xi, yi) = (x as i32, y as i32);
+                for (dx, dy) in OFFSETS {
+                    let (nx, ny) = (xi + dx, yi + dy);
+                    if nx >= 0 && ny >= 0 && nx < cpx_i && ny < cpx_i {
+                        let kk = ny as usize * CPX + nx as usize;
+                        if state[kk] == EMPTY {
+                            state[kk] = QUEUED;
+                            frontier.push(kk as u32);
+                        }
+                    }
+                }
+            }
         }
         for _ in 0..40 {
-            let mut changed = Vec::new();
-            for y in 0..CPX {
-                for x in 0..CPX {
-                    let k = y * CPX + x;
-                    if filled[k] {
+            if frontier.is_empty() {
+                break;
+            }
+            updates.clear();
+            next.clear();
+            for &ku in &frontier {
+                let k = ku as usize;
+                let x = (k % CPX) as i32;
+                let y = (k / CPX) as i32;
+                let mut acc = [0.0f32; 3];
+                let mut m = 0.0f32;
+                for (dx, dy) in OFFSETS {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if nx < 0 || ny < 0 || nx >= cpx_i || ny >= cpx_i {
                         continue;
                     }
-                    let mut acc = [0.0f32; 3];
-                    let mut m = 0.0;
-                    for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)] {
-                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                        if nx < 0 || ny < 0 || nx >= CPX as i32 || ny >= CPX as i32 {
-                            continue;
-                        }
-                        let kk = ny as usize * CPX + nx as usize;
-                        if filled[kk] {
+                    let kk = ny as usize * CPX + nx as usize;
+                    match state[kk] {
+                        FILLED => {
                             for c in 0..3 {
                                 acc[c] += self.rgb[kk][c];
                             }
                             m += 1.0;
                         }
-                    }
-                    if m > 0.0 {
-                        changed.push((k, mul3(acc, 1.0 / m)));
+                        EMPTY => {
+                            state[kk] = QUEUED;
+                            next.push(kk as u32);
+                        }
+                        _ => {}
                     }
                 }
+                updates.push(mul3(acc, 1.0 / m));
             }
-            if changed.is_empty() {
-                break;
+            for (&ku, &col) in frontier.iter().zip(updates.iter()) {
+                let k = ku as usize;
+                self.rgb[k] = col;
+                state[k] = FILLED;
             }
-            for (k, c) in changed {
-                self.rgb[k] = c;
-                filled[k] = true;
-            }
+            std::mem::swap(&mut frontier, &mut next);
         }
-        for k in 0..CPX * CPX {
-            if !filled[k] {
+        for (k, &s) in state.iter().enumerate() {
+            if s != FILLED {
                 self.rgb[k] = mean;
             }
         }
@@ -2488,7 +2588,15 @@ pub fn build(lay: &Layout) -> Content {
     }
     let mut content = Content::default();
     // The sun shines on those who play: tall trees keep off the pitch and leave light on the ice.
-    let tall = |n: &str| [&PALMS[..], &FIRS, &SCOTS, &STONE_PINES, &CYPRESSES, &OLIVES, &BROADLEAVES].concat().contains(&n);
+    let tall = |n: &str| {
+        PALMS.contains(&n)
+            || FIRS.contains(&n)
+            || SCOTS.contains(&n)
+            || STONE_PINES.contains(&n)
+            || CYPRESSES.contains(&n)
+            || OLIVES.contains(&n)
+            || BROADLEAVES.contains(&n)
+    };
     for (f, off) in lay.pitch.iter().map(|f| (f, 10.0)).chain(lay.rinks().map(|f| (f, 4.0))) {
         for s in &mut sets.list {
             let off = if tall(&s.name) { off } else { 2.0 };
@@ -2503,6 +2611,86 @@ pub fn build(lay: &Layout) -> Content {
 mod tests {
     use super::*;
     use bevy_math::Quat;
+
+    fn bleed_ref(cv: &mut Canvas) {
+        let mut filled: Vec<bool> = cv.a.iter().map(|a| *a > 0.0).collect();
+        let mut mean = [0.0f32; 3];
+        let mut cnt = 0.0;
+        for (k, f) in filled.iter().enumerate() {
+            if *f {
+                for c in 0..3 {
+                    mean[c] += cv.rgb[k][c];
+                }
+                cnt += 1.0;
+            }
+        }
+        if cnt > 0.0 {
+            mean = mul3(mean, 1.0 / cnt);
+        }
+        for _ in 0..40 {
+            let mut changed = Vec::new();
+            for y in 0..CPX {
+                for x in 0..CPX {
+                    let k = y * CPX + x;
+                    if filled[k] {
+                        continue;
+                    }
+                    let mut acc = [0.0f32; 3];
+                    let mut m = 0.0;
+                    for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)] {
+                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                        if nx < 0 || ny < 0 || nx >= CPX as i32 || ny >= CPX as i32 {
+                            continue;
+                        }
+                        let kk = ny as usize * CPX + nx as usize;
+                        if filled[kk] {
+                            for c in 0..3 {
+                                acc[c] += cv.rgb[kk][c];
+                            }
+                            m += 1.0;
+                        }
+                    }
+                    if m > 0.0 {
+                        changed.push((k, mul3(acc, 1.0 / m)));
+                    }
+                }
+            }
+            if changed.is_empty() {
+                break;
+            }
+            for (k, c) in changed {
+                cv.rgb[k] = c;
+                filled[k] = true;
+            }
+        }
+        for k in 0..CPX * CPX {
+            if !filled[k] {
+                cv.rgb[k] = mean;
+            }
+        }
+    }
+
+    #[test]
+    fn bleed_wavefront_is_bitwise_exact() {
+        let mut a = Canvas::new();
+        let mut rng = Rng::new(42);
+        paint_palm(&mut a, &mut rng, false);
+        let mut b = Canvas { rgb: a.rgb.clone(), a: a.a.clone() };
+        bleed_ref(&mut a);
+        b.bleed();
+        for k in 0..CPX * CPX {
+            for c in 0..3 {
+                assert_eq!(a.rgb[k][c].to_bits(), b.rgb[k][c].to_bits(), "k={k} c={c}");
+            }
+            assert_eq!(a.a[k].to_bits(), b.a[k].to_bits());
+        }
+        // Empty canvas edge case
+        let mut e1 = Canvas::new();
+        let mut e2 = Canvas::new();
+        bleed_ref(&mut e1);
+        e2.bleed();
+        assert_eq!(e1.rgb, e2.rgb);
+    }
 
     #[test]
     fn parallel_scatter_keeps_mesh_and_instance_order() {
