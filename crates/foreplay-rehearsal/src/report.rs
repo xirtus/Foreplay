@@ -35,6 +35,9 @@ pub fn plain(s: &str) -> String {
 /// Three moments of a move as a drawing, left side warm, right side cool.
 fn picture(sk: &Skeleton, r: &Row) -> String {
     let gl = globals(sk, &r.clip);
+    if gl.is_empty() {
+        return String::from("<svg viewBox='0 0 330 120'></svg>");
+    }
     let j = |n: &str| sk.names.iter().position(|m| m == n).unwrap();
     let mut s = String::from("<svg viewBox='0 0 330 120'>");
     for (k, i) in r.card.keys.iter().enumerate() {

@@ -53,6 +53,9 @@ fn named(n: &str, any: &[&str]) -> bool {
 
 /// Size and lateness of the `k`-th wave of a loop.
 fn wave(v: &[f32], k: usize) -> (f32, f32) {
+    if v.is_empty() {
+        return (0.0, 0.0);
+    }
     let (a, b) = v.iter().enumerate().fold((0.0, 0.0), |(a, b), (i, x)| {
         let w = TAU * k as f32 * i as f32 / v.len() as f32;
         (a + x * w.cos(), b + x * w.sin())
@@ -79,6 +82,9 @@ pub fn swim(t: &Take) -> Option<Swim> {
     let far = |v: Vec3| v.dot(ahead);
     let (front, end) = still.iter().fold((f32::MIN, f32::MAX), |(a, b), x| (a.max(far(x.1)), b.min(far(x.1))));
     let long = front - end;
+    if !long.is_finite() || long <= 1e-6 {
+        return None;
+    }
     let middle = some(&["tail", "caudal", "fluke", "head", "body", "spine"])?.dot(left);
     let near = |v: Vec3| (v.dot(left) - middle).abs() < 0.02 * long;
     let spine = |j: usize| {
@@ -188,5 +194,27 @@ mod tests {
         let (tail, mid) = (s.line[9], s.line[6]);
         assert!((tail.swing - 0.2).abs() < 1e-3 && tail.late.abs() < 1e-3, "{tail:?}");
         assert!((mid.swing - 0.2 * 6.0 / 9.0).abs() < 1e-3 && (mid.late - (0.8 * (6.0 / 9.0 - 1.0))).abs() < 1e-2, "{mid:?}");
+    }
+
+    #[test]
+    fn empty_wave_and_collapsed_swimmer_return_cleanly() {
+        let (amp, phase) = wave(&[], 1);
+        assert_eq!((amp, phase), (0.0, 0.0));
+        let collapsed = Take {
+            file: "flat".into(),
+            name: "flat".into(),
+            joints: vec!["head".into(), "tail_1".into(), "tail_2".into()],
+            parents: vec![None, Some(0), Some(1)],
+            frames: vec![
+                Globals {
+                    pos: vec![Vec3::ZERO; 3],
+                    rot: vec![Quat::IDENTITY; 3],
+                };
+                12
+            ],
+            rest: None,
+            skin_joints: None,
+        };
+        assert!(swim(&collapsed).is_none());
     }
 }

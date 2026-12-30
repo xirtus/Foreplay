@@ -148,7 +148,10 @@ pub const NEAR: f32 = 0.12;
 pub fn card(sk: &Skeleton, clip: &Clip, body: &Body, ours: &Ours) -> Card {
     let gl = globals(sk, clip);
     let n = gl.len();
-    let fps = clip.fps;
+    if n == 0 {
+        return Card::default();
+    }
+    let fps = if clip.fps.is_finite() && clip.fps > 0.0 { clip.fps } else { 30.0 };
     let tip = TIPS.map(|t| sk.find(&[t]).unwrap());
     let feet = [("LeftFoot", "LeftToeBase"), ("RightFoot", "RightToeBase")].map(|(a, b)| [sk.find(&[a]).unwrap(), sk.find(&[b]).unwrap()]);
     let mut c = Card { seconds: n as f32 / fps, ..Default::default() };
@@ -204,4 +207,26 @@ fn beat(s: &[[Vec3; POSE_JOINTS]], fps: f32) -> Option<(f32, f32)> {
     if best < 0.6 { return None }
     let k = (1..v.len().saturating_sub(1)).find(|i| v[*i] >= v[i - 1] && v[*i] >= v[i + 1] && v[*i] > best - 0.05)?;
     Some(((k + from) as f32 / fps, v[k]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_motion::own;
+
+    #[test]
+    fn empty_clip_card_returns_finite_default() {
+        let sk = own::skeleton();
+        let body = Body::human(&sk);
+        let ours = Ours::new(&sk);
+        let empty = Clip {
+            fps: 30.0,
+            root: vec![],
+            rot: vec![],
+        };
+        let c = card(&sk, &empty, &body, &ours);
+        assert_eq!(c.seconds, 0.0);
+        assert!(c.speed.is_finite() && c.lean.is_finite() && c.covered.is_finite());
+        assert_eq!(c.keys, [0, 0, 0]);
+    }
 }
