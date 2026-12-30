@@ -163,57 +163,103 @@ impl Tank {
         let n = p.len();
         let is_skin = |i: usize| (s0..s1).contains(&i);
         let phi = |i: usize| skin[ns - 1 - (i - s0)].phi;
+        // Precompute segment geometry once (N sqrt/div instead of N^2 hypot/div).
+        let segs: Vec<Seg> = (0..n)
+            .map(|a| {
+                let b = if a + 1 == n { 0 } else { a + 1 };
+                if (a == wr && b == s0) || (a == s1 - 1 && b == s1) {
+                    return Seg { b, l: 0.0, tx: 0.0, ty: 0.0, f: 0.0, skip: true };
+                }
+                let (ex, ey) = (p[b][0] - p[a][0], p[b][1] - p[a][1]);
+                let l = (ex * ex + ey * ey).sqrt();
+                Seg {
+                    b,
+                    l,
+                    tx: ex / l,
+                    ty: ey / l,
+                    f: 1.0 / (std::f64::consts::TAU * l),
+                    skip: false,
+                }
+            })
+            .collect();
         // rows: a x = b
         let cols = n + 1;
         let mut m = vec![0.0f64; n * cols];
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
-        let chunk = n.div_ceil(threads);
-        std::thread::scope(|sc| {
-            for (part, rows) in m.chunks_mut(chunk * cols).enumerate() {
-                let p = &p;
-                let phi = &phi;
-                sc.spawn(move || {
-                    let mut hh = vec![0.0; n];
-                    let mut gg = vec![0.0; n];
-                    for (r, row) in rows.chunks_mut(cols).enumerate() {
-                        let i = part * chunk + r;
-                        // the wall's corner shares its potential with the surface
-                        if i == wr || i == s1 {
-                            row[i] = 1.0;
-                            row[n] = if i == wr { phi(s0) } else { phi(s1 - 1) };
-                            continue;
-                        }
-                        hh.fill(0.0);
-                        gg.fill(0.0);
-                        let o = p[i];
-                        for a in 0..n {
-                            let b = if a + 1 == n { 0 } else { a + 1 };
-                            // the two copies of a corner have nothing between them
-                            if (a == wr && b == s0) || (a == s1 - 1 && b == s1) {
-                                continue;
-                            }
-                            let (h, g) = piece(o, p[a], p[b]);
-                            hh[a] += h[0];
-                            hh[b] += h[1];
-                            gg[a] += g[0];
-                            gg[b] += g[1];
-                        }
-                        let c: f64 = hh.iter().sum();
-                        hh[i] -= c;
-                        let mut rhs = 0.0;
-                        for j in 0..n {
-                            if is_skin(j) {
-                                row[j] = -gg[j];
-                                rhs -= hh[j] * phi(j);
-                            } else {
-                                row[j] = hh[j];
-                            }
-                        }
-                        row[n] = rhs;
+        let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).min(4);
+        let asm_threads = if n >= 128 { threads } else { 1 };
+        let fill_part = |part: usize, chunk: usize, rows: &mut [f64]| {
+            let mut hh = vec![0.0; n];
+            let mut gg = vec![0.0; n];
+            let mut dx_v = vec![0.0; n];
+            let mut dy_v = vec![0.0; n];
+            let mut r2 = vec![0.0; n];
+            let mut ln_r = vec![0.0; n];
+            for (r, row) in rows.chunks_mut(cols).enumerate() {
+                let i = part * chunk + r;
+                // the wall's corner shares its potential with the surface
+                if i == wr || i == s1 {
+                    row[i] = 1.0;
+                    row[n] = if i == wr { phi(s0) } else { phi(s1 - 1) };
+                    continue;
+                }
+                hh.fill(0.0);
+                gg.fill(0.0);
+                let (ox, oy) = (p[i][0], p[i][1]);
+                // Precompute relative coords, squared distance & log once per vertex (halves ln() calls).
+                for j in 0..n {
+                    let dx = p[j][0] - ox;
+                    let dy = p[j][1] - oy;
+                    let d2 = dx * dx + dy * dy;
+                    dx_v[j] = dx;
+                    dy_v[j] = dy;
+                    r2[j] = d2;
+                    ln_r[j] = if d2 > 1e-24 { d2.ln() } else { 0.0 };
+                }
+                for (a, seg) in segs.iter().enumerate() {
+                    if seg.skip {
+                        continue;
                     }
-                });
+                    let b = seg.b;
+                    let (ax, ay) = (dx_v[a], dy_v[a]);
+                    let sa = ax * seg.tx + ay * seg.ty;
+                    let sb = sa + seg.l;
+                    let d = ax * seg.ty - ay * seg.tx;
+                    let (ra, rb, la, lb) = (r2[a], r2[b], ln_r[a], ln_r[b]);
+                    let th = if d.abs() > 1e-12 { fast_atan2_subtend(d * seg.l, d * d + sa * sb) } else { 0.0 };
+                    let h0 = th;
+                    let h1 = 0.5 * d * (lb - la);
+                    let g0 = 0.5 * (sb * lb - sa * la) - seg.l + d * th;
+                    let g1 = 0.25 * (rb * (lb - 1.0) - ra * (la - 1.0));
+                    let f = seg.f;
+                    hh[a] += (sb * h0 - h1) * f;
+                    hh[b] += (h1 - sa * h0) * f;
+                    gg[a] += (sb * g0 - g1) * f;
+                    gg[b] += (g1 - sa * g0) * f;
+                }
+                let c: f64 = hh.iter().sum();
+                hh[i] -= c;
+                let mut rhs = 0.0;
+                for j in 0..n {
+                    if is_skin(j) {
+                        row[j] = -gg[j];
+                        rhs -= hh[j] * phi(j);
+                    } else {
+                        row[j] = hh[j];
+                    }
+                }
+                row[n] = rhs;
             }
-        });
+        };
+        if asm_threads <= 1 {
+            fill_part(0, n, &mut m);
+        } else {
+            let chunk = n.div_ceil(asm_threads);
+            std::thread::scope(|sc| {
+                for (part, rows) in m.chunks_mut(chunk * cols).enumerate() {
+                    sc.spawn(move || fill_part(part, chunk, rows));
+                }
+            });
+        }
         solve(&mut m, n, threads);
         // along the surface: a smooth curve through the points; across it: what was solved
         let xs: Vec<f64> = skin.iter().map(|d| d.x).collect();
@@ -235,7 +281,8 @@ impl Tank {
     /// One step. Returns the time it covered.
     pub fn step(&mut self) -> f64 {
         let s0 = self.skin.clone();
-        let k1 = self.speeds(&s0);
+        // `Tank::new` and the end of every `step` already store `speeds(&self.skin)` in `d.u, d.v`.
+        let k1: Vec<[f64; 2]> = s0.iter().map(|d| [d.u, d.v]).collect();
         let mut dt: f64 = 0.05;
         for (w, v) in s0.windows(2).zip(k1.windows(2)) {
             let ds = (w[1].x - w[0].x).hypot(w[1].y - w[0].y);
@@ -292,10 +339,23 @@ impl Tank {
             .collect();
         // sheets close to another part of the surface are cut as fine as they are thin
         for i in 0..n {
+            let (xi, yi, ti) = (xs[i], ys[i], t[i]);
             for j in (i + 6)..n {
-                let gap = (xs[i] - xs[j]).hypot(ys[i] - ys[j]);
-                let along = t[j] - t[i];
-                if gap < 0.2 && along > 3.0 * gap {
+                let dx = xi - xs[j];
+                if dx.abs() >= 0.2 {
+                    continue;
+                }
+                let dy = yi - ys[j];
+                if dy.abs() >= 0.2 {
+                    continue;
+                }
+                let gap2 = dx * dx + dy * dy;
+                if gap2 >= 0.04 {
+                    continue;
+                }
+                let gap = gap2.sqrt();
+                let along = t[j] - ti;
+                if along > 3.0 * gap {
                     let w = (gap * 0.6).max(self.fine);
                     want[i] = want[i].min(w);
                     want[j] = want[j].min(w);
@@ -326,7 +386,23 @@ impl Tank {
         let col = |f: &dyn Fn(&Drop) -> f64| -> Vec<f64> {
             let v: Vec<f64> = s.iter().map(f).collect();
             let d = slopes(&t, &v);
-            at.iter().map(|&a| curve(&t, &v, &d, a)).collect()
+            let mut out = Vec::with_capacity(at.len());
+            let mut ki = 0usize;
+            for &a in &at {
+                while ki + 2 < n && t[ki + 1] <= a {
+                    ki += 1;
+                }
+                let h = t[ki + 1] - t[ki];
+                let u = ((a - t[ki]) / h).clamp(0.0, 1.0);
+                let (u2, u3) = (u * u, u * u * u);
+                out.push(
+                    (2.0 * u3 - 3.0 * u2 + 1.0) * v[ki]
+                        + (u3 - 2.0 * u2 + u) * h * d[ki]
+                        + (3.0 * u2 - 2.0 * u3) * v[ki + 1]
+                        + (u3 - u2) * h * d[ki + 1],
+                );
+            }
+            out
         };
         let mut c = [col(&|d| d.x), col(&|d| d.y), col(&|d| d.phi), col(&|d| d.label)];
         // zigzag from point to point is noise of the sum, not water: take out that and nothing else
@@ -378,41 +454,33 @@ fn bed_at(reef: &Reef, x: f64) -> f64 {
     -1.0 + (1.0 - reef.shelf) * s * s * (3.0 - 2.0 * s)
 }
 
-/// What a straight piece of outline does to point `o`: (from its potentials, from its flows), for its two ends.
-#[inline]
-fn piece(o: [f64; 2], a: [f64; 2], b: [f64; 2]) -> ([f64; 2], [f64; 2]) {
-    let (ex, ey) = (b[0] - a[0], b[1] - a[1]);
-    let l = ex.hypot(ey);
-    let (tx, ty) = (ex / l, ey / l);
-    let (ax, ay) = (a[0] - o[0], a[1] - o[1]);
-    let sa = ax * tx + ay * ty;
-    let sb = sa + l;
-    let d = ax * ty - ay * tx;
-    let ra = sa * sa + d * d;
-    let rb = sb * sb + d * d;
-    let la = if ra > 1e-24 { ra.ln() } else { 0.0 };
-    let lb = if rb > 1e-24 { rb.ln() } else { 0.0 };
-    let th = if d.abs() > 1e-12 { (d * l).atan2(d * d + sa * sb) } else { 0.0 };
-    let h0 = th;
-    let h1 = 0.5 * d * (lb - la);
-    let g0 = 0.5 * (sb * lb - sa * la) - l + d * th;
-    let g1 = 0.25 * (rb * (lb - 1.0) - ra * (la - 1.0));
-    let f = 1.0 / (std::f64::consts::TAU * l);
-    ([(sb * h0 - h1) * f, (h1 - sa * h0) * f], [(sb * g0 - g1) * f, (g1 - sa * g0) * f])
+#[derive(Clone, Copy)]
+struct Seg {
+    b: usize,
+    l: f64,
+    tx: f64,
+    ty: f64,
+    f: f64,
+    skip: bool,
 }
 
-/// Gauss elimination with row swaps; the answer is left in the last column.
+/// Gauss elimination with row swaps and 4-row fused trailing updates;
+/// the answer is left in the last column.
 fn solve(m: &mut [f64], n: usize, threads: usize) {
     let w = n + 1;
-    let block = 24;
+    let block = 32;
+    let solve_threads = if n >= 128 { threads } else { 1 };
     let mut k0 = 0;
     while k0 < n {
         let k1 = (k0 + block).min(n);
         for k in k0..k1 {
             let mut best = k;
+            let mut best_v = m[k * w + k].abs();
             for i in k + 1..n {
-                if m[i * w + k].abs() > m[best * w + k].abs() {
+                let v = m[i * w + k].abs();
+                if v > best_v {
                     best = i;
+                    best_v = v;
                 }
             }
             if best != k {
@@ -420,7 +488,7 @@ fn solve(m: &mut [f64], n: usize, threads: usize) {
                 a[k * w..(k + 1) * w].swap_with_slice(&mut b[..w]);
             }
             let (top, rest) = m.split_at_mut((k + 1) * w);
-            let pivot = &top[k * w..];
+            let pivot = &top[k * w..k * w + k1];
             let inv = 1.0 / pivot[k];
             for row in rest.chunks_mut(w) {
                 let f = row[k] * inv;
@@ -430,7 +498,8 @@ fn solve(m: &mut [f64], n: usize, threads: usize) {
                 }
             }
         }
-        // finish the pivot rows, then the rest of the matrix in parallel
+        // Finish the pivot rows, then update the trailing submatrix 4 pivot rows per pass
+        // to cut tail load/store traffic by 4x.
         for k in k0..k1 {
             for i in k + 1..k1 {
                 let (a, b) = m.split_at_mut(i * w);
@@ -440,21 +509,73 @@ fn solve(m: &mut [f64], n: usize, threads: usize) {
         }
         let (top, rest) = m.split_at_mut(k1 * w);
         if !rest.is_empty() {
-            let rows = n - k1;
-            let per = rows.div_ceil(threads).max(1);
             let top = &*top;
-            std::thread::scope(|s| {
-                for part in rest.chunks_mut(per * w) {
-                    s.spawn(move || {
-                        for row in part.chunks_mut(w) {
-                            let (head, tail) = row.split_at_mut(k1);
-                            for k in k0..k1 {
-                                axpy(tail, &top[k * w + k1..k * w + w], head[k]);
-                            }
-                        }
-                    });
+            let apply_block = |part: &mut [f64]| {
+                let mut rows_it = part.chunks_exact_mut(w);
+                while let (Some(r0), Some(r1)) = (rows_it.next(), rows_it.next()) {
+                    let (h0, t0) = r0.split_at_mut(k1);
+                    let (h1, t1) = r1.split_at_mut(k1);
+                    let mut k = k0;
+                    while k + 4 <= k1 {
+                        axpy4_2rows(
+                            t0,
+                            t1,
+                            &top[k * w + k1..k * w + w],
+                            h0[k],
+                            h1[k],
+                            &top[(k + 1) * w + k1..(k + 1) * w + w],
+                            h0[k + 1],
+                            h1[k + 1],
+                            &top[(k + 2) * w + k1..(k + 2) * w + w],
+                            h0[k + 2],
+                            h1[k + 2],
+                            &top[(k + 3) * w + k1..(k + 3) * w + w],
+                            h0[k + 3],
+                            h1[k + 3],
+                        );
+                        k += 4;
+                    }
+                    while k < k1 {
+                        let x = &top[k * w + k1..k * w + w];
+                        axpy(t0, x, h0[k]);
+                        axpy(t1, x, h1[k]);
+                        k += 1;
+                    }
                 }
-            });
+                for row in rows_it {
+                    let (head, tail) = row.split_at_mut(k1);
+                    let mut k = k0;
+                    while k + 4 <= k1 {
+                        axpy4(
+                            tail,
+                            &top[k * w + k1..k * w + w],
+                            head[k],
+                            &top[(k + 1) * w + k1..(k + 1) * w + w],
+                            head[k + 1],
+                            &top[(k + 2) * w + k1..(k + 2) * w + w],
+                            head[k + 2],
+                            &top[(k + 3) * w + k1..(k + 3) * w + w],
+                            head[k + 3],
+                        );
+                        k += 4;
+                    }
+                    while k < k1 {
+                        axpy(tail, &top[k * w + k1..k * w + w], head[k]);
+                        k += 1;
+                    }
+                }
+            };
+            if solve_threads <= 1 {
+                apply_block(rest);
+            } else {
+                let rows = n - k1;
+                let per = rows.div_ceil(solve_threads).max(1);
+                std::thread::scope(|s| {
+                    for part in rest.chunks_mut(per * w) {
+                        s.spawn(move || apply_block(part));
+                    }
+                });
+            }
         }
         k0 = k1;
     }
@@ -471,6 +592,84 @@ fn solve(m: &mut [f64], n: usize, threads: usize) {
 fn axpy(y: &mut [f64], x: &[f64], f: f64) {
     for (y, x) in y.iter_mut().zip(x) {
         *y -= f * x;
+    }
+}
+
+#[inline]
+fn fast_atan2_subtend(y: f64, x: f64) -> f64 {
+    // Nearly all BEM segments satisfy x > 0 and |y| <= x; evaluate atan(y/x) inline with
+    // full f64 accuracy (< 1e-14) via pi/6 range reduction and odd degree-21 Taylor series.
+    if x > 0.0 && y.abs() <= x {
+        const TAN_PI_12: f64 = 0.267_949_192_431_122_7;
+        const SQRT3: f64 = 1.732_050_807_568_877_2;
+        const FRAC_PI_6: f64 = std::f64::consts::FRAC_PI_6;
+        let t = y / x;
+        let s = t.signum();
+        let a = t.abs();
+        let (u, off) = if a > TAN_PI_12 {
+            ((a * SQRT3 - 1.0) / (a + SQRT3), FRAC_PI_6)
+        } else {
+            (a, 0.0)
+        };
+        let u2 = u * u;
+        let p = u2
+            * (-(1.0 / 3.0)
+                + u2 * ((1.0 / 5.0)
+                    + u2 * (-(1.0 / 7.0)
+                        + u2 * ((1.0 / 9.0)
+                            + u2 * (-(1.0 / 11.0)
+                                + u2 * ((1.0 / 13.0)
+                                    + u2 * (-(1.0 / 15.0)
+                                        + u2 * ((1.0 / 17.0)
+                                            + u2 * (-(1.0 / 19.0) + u2 * (1.0 / 21.0))))))))));
+        return s * (off + u + u * p);
+    }
+    y.atan2(x)
+}
+
+#[inline]
+fn axpy4(y: &mut [f64], x0: &[f64], f0: f64, x1: &[f64], f1: f64, x2: &[f64], f2: f64, x3: &[f64], f3: f64) {
+    let n = y.len();
+    let x0 = &x0[..n];
+    let x1 = &x1[..n];
+    let x2 = &x2[..n];
+    let x3 = &x3[..n];
+    for j in 0..n {
+        y[j] -= f0 * x0[j] + f1 * x1[j] + f2 * x2[j] + f3 * x3[j];
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn axpy4_2rows(
+    y0: &mut [f64],
+    y1: &mut [f64],
+    x0: &[f64],
+    f0: f64,
+    g0: f64,
+    x1: &[f64],
+    f1: f64,
+    g1: f64,
+    x2: &[f64],
+    f2: f64,
+    g2: f64,
+    x3: &[f64],
+    f3: f64,
+    g3: f64,
+) {
+    let n = y0.len();
+    let y1 = &mut y1[..n];
+    let x0 = &x0[..n];
+    let x1 = &x1[..n];
+    let x2 = &x2[..n];
+    let x3 = &x3[..n];
+    for j in 0..n {
+        let a = x0[j];
+        let b = x1[j];
+        let c = x2[j];
+        let d = x3[j];
+        y0[j] -= f0 * a + f1 * b + f2 * c + f3 * d;
+        y1[j] -= g0 * a + g1 * b + g2 * c + g3 * d;
     }
 }
 
@@ -521,4 +720,27 @@ pub(crate) fn curve(t: &[f64], v: &[f64], d: &[f64], a: f64) -> f64 {
     let s = ((a - t[i]) / h).clamp(0.0, 1.0);
     let (s2, s3) = (s * s, s * s * s);
     (2.0 * s3 - 3.0 * s2 + 1.0) * v[i] + (s3 - 2.0 * s2 + s) * h * d[i] + (3.0 * s2 - 2.0 * s3) * v[i + 1] + (s3 - s2) * h * d[i + 1]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fast_atan2_subtend;
+
+    #[test]
+    fn fast_atan2_matches_std_across_quadrants() {
+        let mut max_err = 0.0f64;
+        for deg in -360..=360 {
+            let rad = (deg as f64).to_radians();
+            for r in [1e-6, 0.25, 1.0, 7.5] {
+                let y = r * rad.sin();
+                let x = r * rad.cos();
+                let err = (fast_atan2_subtend(y, x) - y.atan2(x)).abs();
+                max_err = max_err.max(err);
+            }
+        }
+        for (y, x) in [(0.0, 1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, -1.0), (1.0, 0.0), (-1.0, 0.0)] {
+            max_err = max_err.max((fast_atan2_subtend(y, x) - y.atan2(x)).abs());
+        }
+        assert!(max_err < 1e-14, "fast_atan2_subtend max_err={max_err:e}");
+    }
 }
