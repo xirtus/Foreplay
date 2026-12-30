@@ -558,6 +558,17 @@ impl PartialOrd for StabilityNode {
     }
 }
 
+/// Non-serialized cached `min_stability` matching the last full/incremental stability solve.
+/// Always compares equal so `PartialEq` ignores transient caches after serde round-trips.
+#[derive(Clone, Copy, Debug, Default)]
+struct CachedMinStability(Option<f64>);
+
+impl PartialEq for CachedMinStability {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// Valheim/Rust-style modular snap base-building graph with deterministic BFS/Dijkstra stability.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BuildGridGraph {
@@ -565,6 +576,8 @@ pub struct BuildGridGraph {
     next_piece_id: u64,
     pieces: BTreeMap<u64, BuildPiece>,
     slot_index: BTreeMap<SnapSlot, u64>,
+    #[serde(skip)]
+    last_min_stability: CachedMinStability,
 }
 
 impl Default for BuildGridGraph {
@@ -583,11 +596,13 @@ impl BuildGridGraph {
     /// Creates an empty [`BuildGridGraph`] with custom configuration.
     #[must_use]
     pub fn with_config(config: BuildGraphConfig) -> Self {
+        let min_stab = config.min_stability;
         Self {
             config,
             next_piece_id: 1,
             pieces: BTreeMap::new(),
             slot_index: BTreeMap::new(),
+            last_min_stability: CachedMinStability(Some(min_stab)),
         }
     }
 
@@ -717,13 +732,44 @@ impl BuildGridGraph {
             build_cost,
         };
 
-        let has_support = candidate.is_grounded
-            || self
-                .pieces
-                .values()
-                .any(|existing| Self::can_support(existing, &candidate));
+        let (has_support, initial_stability) = if candidate.is_grounded {
+            (true, 1.0)
+        } else {
+            let mut supported = false;
+            let mut best_stab = 0.0_f64;
+            let loss = candidate.material.stability_loss();
+            Self::for_each_supporter_slot(candidate.slot, candidate.kind, |sup_slot| {
+                if let Some(&sup_id) = self.slot_index.get(&sup_slot)
+                    && let Some(supporter) = self.pieces.get(&sup_id)
+                    && Self::can_support(supporter, &candidate)
+                {
+                    supported = true;
+                    if supporter.stability >= self.config.min_stability {
+                        best_stab = best_stab.max((supporter.stability - loss).max(0.0));
+                    }
+                }
+            });
+            (supported, best_stab)
+        };
         if !has_support {
             return Err(BuildingSurvivalError::UnsupportedPlacement(req.slot));
+        }
+
+        let min_req = self.config.min_stability;
+        if self.last_min_stability.0 == Some(min_req) {
+            if initial_stability < min_req {
+                return Err(BuildingSurvivalError::InsufficientStability {
+                    computed: initial_stability,
+                    min_required: min_req,
+                });
+            }
+            let mut new_piece = candidate;
+            new_piece.stability = initial_stability;
+            self.next_piece_id += 1;
+            self.slot_index.insert(new_piece.slot, id);
+            self.pieces.insert(id, new_piece);
+            self.propagate_stability_from(id, initial_stability);
+            return Ok(id);
         }
 
         self.next_piece_id += 1;
@@ -732,14 +778,14 @@ impl BuildGridGraph {
 
         let stability_map = self.solve_stability_map();
         let computed = stability_map.get(&id).copied().unwrap_or(0.0);
-        if computed < self.config.min_stability {
+        if computed < min_req {
             // Roll back placement atomically if the piece lacks structural integrity.
             self.pieces.remove(&id);
             self.slot_index.remove(&req.slot);
             self.next_piece_id -= 1;
             return Err(BuildingSurvivalError::InsufficientStability {
                 computed,
-                min_required: self.config.min_stability,
+                min_required: min_req,
             });
         }
 
@@ -748,6 +794,7 @@ impl BuildGridGraph {
                 piece.stability = stab;
             }
         }
+        self.last_min_stability = CachedMinStability(Some(min_req));
         Ok(id)
     }
 
@@ -1057,6 +1104,7 @@ impl BuildGridGraph {
         }
 
         let total_salvage = Self::aggregate_salvage(&collapsed_pieces);
+        self.last_min_stability = CachedMinStability(Some(self.config.min_stability));
         CollapseReport {
             directly_destroyed_id: None,
             collapsed_pieces,
@@ -1076,6 +1124,62 @@ impl BuildGridGraph {
         Ok(())
     }
 
+    /// Incrementally propagates stability improvements after inserting a single supported piece
+    /// (safe because stability is a monotone max-over-paths fixed point with strictly positive loss).
+    fn propagate_stability_from(&mut self, start_id: u64, start_stability: f64) {
+        let min_stability = self.config.min_stability;
+        let mut heap: BinaryHeap<StabilityNode> = BinaryHeap::new();
+        if start_stability >= min_stability {
+            heap.push(StabilityNode {
+                stability: start_stability,
+                piece_id: start_id,
+            });
+        }
+
+        while let Some(StabilityNode {
+            stability,
+            piece_id,
+        }) = heap.pop()
+        {
+            let Some(supporter) = self.pieces.get(&piece_id) else {
+                continue;
+            };
+            if stability < supporter.stability || stability < min_stability {
+                continue;
+            }
+            let sup_slot = supporter.slot;
+            let sup_kind = supporter.kind;
+            Self::for_each_supported_slot(sup_slot, sup_kind, |dep_slot| {
+                let Some(&dep_id) = self.slot_index.get(&dep_slot) else {
+                    return;
+                };
+                if dep_id == piece_id {
+                    return;
+                }
+                let Some(dep_piece) = self.pieces.get_mut(&dep_id) else {
+                    return;
+                };
+                if dep_piece.is_grounded
+                    || (matches!(sup_slot, SnapSlot::Floor(_))
+                        && matches!(dep_slot, SnapSlot::Floor(_))
+                        && dep_piece.kind != BuildPieceKind::FloorCeiling)
+                {
+                    return;
+                }
+                let next_stab = (stability - dep_piece.material.stability_loss()).max(0.0);
+                if next_stab > dep_piece.stability {
+                    dep_piece.stability = next_stab;
+                    if next_stab >= min_stability {
+                        heap.push(StabilityNode {
+                            stability: next_stab,
+                            piece_id: dep_id,
+                        });
+                    }
+                }
+            });
+        }
+    }
+
     fn solve_stability_map(&self) -> BTreeMap<u64, f64> {
         let mut best: BTreeMap<u64, f64> = BTreeMap::new();
         let mut heap: BinaryHeap<StabilityNode> = BinaryHeap::new();
@@ -1090,6 +1194,7 @@ impl BuildGridGraph {
             }
         }
 
+        let min_stability = self.config.min_stability;
         while let Some(StabilityNode {
             stability,
             piece_id,
@@ -1098,35 +1203,298 @@ impl BuildGridGraph {
             if stability < best.get(&piece_id).copied().unwrap_or(0.0) {
                 continue;
             }
-            if stability < self.config.min_stability {
+            if stability < min_stability {
                 continue;
             }
             let Some(supporter) = self.pieces.get(&piece_id) else {
                 continue;
             };
 
-            for (&dep_id, dep_piece) in &self.pieces {
-                if dep_id == piece_id || dep_piece.is_grounded {
-                    continue;
+            Self::for_each_supported_slot(supporter.slot, supporter.kind, |dep_slot| {
+                let Some(&dep_id) = self.slot_index.get(&dep_slot) else {
+                    return;
+                };
+                if dep_id == piece_id {
+                    return;
                 }
-                if !Self::can_support(supporter, dep_piece) {
-                    continue;
+                let Some(dep_piece) = self.pieces.get(&dep_id) else {
+                    return;
+                };
+                if dep_piece.is_grounded || !Self::can_support(supporter, dep_piece) {
+                    return;
                 }
                 let next_stab = (stability - dep_piece.material.stability_loss()).max(0.0);
                 let cur_best = best.get(&dep_id).copied().unwrap_or(0.0);
                 if next_stab > cur_best {
                     best.insert(dep_id, next_stab);
-                    if next_stab >= self.config.min_stability {
+                    if next_stab >= min_stability {
                         heap.push(StabilityNode {
                             stability: next_stab,
                             piece_id: dep_id,
                         });
                     }
                 }
-            }
+            });
         }
 
         best
+    }
+
+    #[inline]
+    fn emit_floor(f: &mut impl FnMut(SnapSlot), x: Option<i32>, y: Option<i32>, z: Option<i32>) {
+        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+            f(SnapSlot::Floor(GridCoord::new(x, y, z)));
+        }
+    }
+
+    #[inline]
+    fn emit_roof(f: &mut impl FnMut(SnapSlot), x: Option<i32>, y: Option<i32>, z: Option<i32>) {
+        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+            f(SnapSlot::Roof(GridCoord::new(x, y, z)));
+        }
+    }
+
+    #[inline]
+    fn emit_wall(
+        f: &mut impl FnMut(SnapSlot),
+        x: Option<i32>,
+        y: Option<i32>,
+        z: Option<i32>,
+        axis: EdgeAxis,
+    ) {
+        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+            f(SnapSlot::Wall { x, y, z, axis });
+        }
+    }
+
+    #[inline]
+    fn emit_corner(f: &mut impl FnMut(SnapSlot), x: Option<i32>, y: Option<i32>, z: Option<i32>) {
+        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+            f(SnapSlot::CornerPillar { x, y, z });
+        }
+    }
+
+    /// Enumerates every lattice [`SnapSlot`] that a piece at `(slot, kind)` can structurally support
+    /// (exact O(1) bijective companion to [`Self::can_support`]).
+    fn for_each_supported_slot(slot: SnapSlot, kind: BuildPieceKind, mut f: impl FnMut(SnapSlot)) {
+        match slot {
+            SnapSlot::Floor(sc) => {
+                let (x, y, z) = (sc.x, sc.y, sc.z);
+                Self::emit_floor(&mut f, x.checked_add(1), Some(y), Some(z));
+                Self::emit_floor(&mut f, x.checked_sub(1), Some(y), Some(z));
+                Self::emit_floor(&mut f, Some(x), Some(y), z.checked_add(1));
+                Self::emit_floor(&mut f, Some(x), Some(y), z.checked_sub(1));
+                Self::emit_wall(&mut f, Some(x), Some(y), Some(z), EdgeAxis::AlongX);
+                Self::emit_wall(&mut f, Some(x), Some(y), z.checked_add(1), EdgeAxis::AlongX);
+                Self::emit_wall(&mut f, Some(x), Some(y), Some(z), EdgeAxis::AlongZ);
+                Self::emit_wall(&mut f, x.checked_add(1), Some(y), Some(z), EdgeAxis::AlongZ);
+                Self::emit_corner(&mut f, Some(x), Some(y), Some(z));
+                Self::emit_corner(&mut f, x.checked_add(1), Some(y), Some(z));
+                Self::emit_corner(&mut f, Some(x), Some(y), z.checked_add(1));
+                Self::emit_corner(&mut f, x.checked_add(1), Some(y), z.checked_add(1));
+                f(SnapSlot::CenterPillar(sc));
+                f(SnapSlot::Interior(sc));
+                f(SnapSlot::Roof(sc));
+            }
+            SnapSlot::Wall { x, y, z, axis } => {
+                let yp1 = y.checked_add(1);
+                Self::emit_wall(&mut f, Some(x), yp1, Some(z), axis);
+                match axis {
+                    EdgeAxis::AlongX => {
+                        let xp1 = x.checked_add(1);
+                        Self::emit_wall(&mut f, x.checked_sub(1), Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, Some(x), Some(y), Some(z), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, Some(x), Some(y), z.checked_sub(1), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, xp1, Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, xp1, Some(y), Some(z), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, xp1, Some(y), z.checked_sub(1), EdgeAxis::AlongZ);
+                        Self::emit_floor(&mut f, Some(x), yp1, Some(z));
+                        Self::emit_floor(&mut f, Some(x), yp1, z.checked_sub(1));
+                        Self::emit_roof(&mut f, Some(x), yp1, Some(z));
+                        Self::emit_roof(&mut f, Some(x), yp1, z.checked_sub(1));
+                        Self::emit_corner(&mut f, Some(x), Some(y), Some(z));
+                        Self::emit_corner(&mut f, Some(x), yp1, Some(z));
+                        Self::emit_corner(&mut f, xp1, Some(y), Some(z));
+                        Self::emit_corner(&mut f, xp1, yp1, Some(z));
+                    }
+                    EdgeAxis::AlongZ => {
+                        let zp1 = z.checked_add(1);
+                        Self::emit_wall(&mut f, Some(x), Some(y), z.checked_sub(1), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, Some(x), Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, x.checked_sub(1), Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, Some(x), Some(y), zp1, EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, Some(x), Some(y), zp1, EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, x.checked_sub(1), Some(y), zp1, EdgeAxis::AlongX);
+                        Self::emit_floor(&mut f, Some(x), yp1, Some(z));
+                        Self::emit_floor(&mut f, x.checked_sub(1), yp1, Some(z));
+                        Self::emit_roof(&mut f, Some(x), yp1, Some(z));
+                        Self::emit_roof(&mut f, x.checked_sub(1), yp1, Some(z));
+                        Self::emit_corner(&mut f, Some(x), Some(y), Some(z));
+                        Self::emit_corner(&mut f, Some(x), yp1, Some(z));
+                        Self::emit_corner(&mut f, Some(x), Some(y), zp1);
+                        Self::emit_corner(&mut f, Some(x), yp1, zp1);
+                    }
+                }
+            }
+            SnapSlot::CornerPillar { x, y, z } => {
+                let yp1 = y.checked_add(1);
+                let xm1 = x.checked_sub(1);
+                let zm1 = z.checked_sub(1);
+                Self::emit_corner(&mut f, Some(x), yp1, Some(z));
+                for cx in [Some(x), xm1] {
+                    for cz in [Some(z), zm1] {
+                        Self::emit_floor(&mut f, cx, yp1, cz);
+                        Self::emit_roof(&mut f, cx, yp1, cz);
+                    }
+                }
+                for ly in [Some(y), yp1] {
+                    Self::emit_wall(&mut f, Some(x), ly, Some(z), EdgeAxis::AlongX);
+                    Self::emit_wall(&mut f, xm1, ly, Some(z), EdgeAxis::AlongX);
+                    Self::emit_wall(&mut f, Some(x), ly, Some(z), EdgeAxis::AlongZ);
+                    Self::emit_wall(&mut f, Some(x), ly, zm1, EdgeAxis::AlongZ);
+                }
+            }
+            SnapSlot::CenterPillar(sc) | SnapSlot::Interior(sc) => {
+                if let Some(yp1) = sc.y.checked_add(1) {
+                    let above = GridCoord::new(sc.x, yp1, sc.z);
+                    f(SnapSlot::Floor(above));
+                    f(SnapSlot::Roof(above));
+                    if matches!(slot, SnapSlot::CenterPillar(_)) && kind == BuildPieceKind::Pillar {
+                        f(SnapSlot::CenterPillar(above));
+                    } else if matches!(slot, SnapSlot::Interior(_)) && kind == BuildPieceKind::Stairs
+                    {
+                        f(SnapSlot::Interior(above));
+                    }
+                }
+            }
+            SnapSlot::Roof(sc) => {
+                for ly in [Some(sc.y), sc.y.checked_add(1)] {
+                    Self::emit_roof(&mut f, sc.x.checked_add(1), ly, Some(sc.z));
+                    Self::emit_roof(&mut f, sc.x.checked_sub(1), ly, Some(sc.z));
+                    Self::emit_roof(&mut f, Some(sc.x), ly, sc.z.checked_add(1));
+                    Self::emit_roof(&mut f, Some(sc.x), ly, sc.z.checked_sub(1));
+                }
+            }
+        }
+    }
+
+    /// Enumerates every lattice [`SnapSlot`] that could structurally support a piece at
+    /// `(slot, kind)` (exact O(1) inverse of [`Self::for_each_supported_slot`]).
+    fn for_each_supporter_slot(slot: SnapSlot, kind: BuildPieceKind, mut f: impl FnMut(SnapSlot)) {
+        match slot {
+            SnapSlot::Floor(dc) => {
+                let (x, y, z) = (dc.x, dc.y, dc.z);
+                if kind == BuildPieceKind::FloorCeiling {
+                    Self::emit_floor(&mut f, x.checked_add(1), Some(y), Some(z));
+                    Self::emit_floor(&mut f, x.checked_sub(1), Some(y), Some(z));
+                    Self::emit_floor(&mut f, Some(x), Some(y), z.checked_add(1));
+                    Self::emit_floor(&mut f, Some(x), Some(y), z.checked_sub(1));
+                }
+                let ym1 = y.checked_sub(1);
+                Self::emit_wall(&mut f, Some(x), ym1, Some(z), EdgeAxis::AlongX);
+                Self::emit_wall(&mut f, Some(x), ym1, z.checked_add(1), EdgeAxis::AlongX);
+                Self::emit_wall(&mut f, Some(x), ym1, Some(z), EdgeAxis::AlongZ);
+                Self::emit_wall(&mut f, x.checked_add(1), ym1, Some(z), EdgeAxis::AlongZ);
+                Self::emit_corner(&mut f, Some(x), ym1, Some(z));
+                Self::emit_corner(&mut f, x.checked_add(1), ym1, Some(z));
+                Self::emit_corner(&mut f, Some(x), ym1, z.checked_add(1));
+                Self::emit_corner(&mut f, x.checked_add(1), ym1, z.checked_add(1));
+                if let Some(ym1) = ym1 {
+                    let below = GridCoord::new(x, ym1, z);
+                    f(SnapSlot::CenterPillar(below));
+                    f(SnapSlot::Interior(below));
+                }
+            }
+            SnapSlot::Wall { x, y, z, axis } => {
+                let ym1 = y.checked_sub(1);
+                Self::emit_wall(&mut f, Some(x), ym1, Some(z), axis);
+                match axis {
+                    EdgeAxis::AlongX => {
+                        let xp1 = x.checked_add(1);
+                        Self::emit_floor(&mut f, Some(x), Some(y), Some(z));
+                        Self::emit_floor(&mut f, Some(x), Some(y), z.checked_sub(1));
+                        Self::emit_wall(&mut f, x.checked_sub(1), Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, Some(x), Some(y), Some(z), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, Some(x), Some(y), z.checked_sub(1), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, xp1, Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, xp1, Some(y), Some(z), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, xp1, Some(y), z.checked_sub(1), EdgeAxis::AlongZ);
+                        Self::emit_corner(&mut f, Some(x), Some(y), Some(z));
+                        Self::emit_corner(&mut f, Some(x), ym1, Some(z));
+                        Self::emit_corner(&mut f, xp1, Some(y), Some(z));
+                        Self::emit_corner(&mut f, xp1, ym1, Some(z));
+                    }
+                    EdgeAxis::AlongZ => {
+                        let zp1 = z.checked_add(1);
+                        Self::emit_floor(&mut f, Some(x), Some(y), Some(z));
+                        Self::emit_floor(&mut f, x.checked_sub(1), Some(y), Some(z));
+                        Self::emit_wall(&mut f, Some(x), Some(y), z.checked_sub(1), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, Some(x), Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, x.checked_sub(1), Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, Some(x), Some(y), zp1, EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, Some(x), Some(y), zp1, EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, x.checked_sub(1), Some(y), zp1, EdgeAxis::AlongX);
+                        Self::emit_corner(&mut f, Some(x), Some(y), Some(z));
+                        Self::emit_corner(&mut f, Some(x), ym1, Some(z));
+                        Self::emit_corner(&mut f, Some(x), Some(y), zp1);
+                        Self::emit_corner(&mut f, Some(x), ym1, zp1);
+                    }
+                }
+            }
+            SnapSlot::CornerPillar { x, y, z } => {
+                let ym1 = y.checked_sub(1);
+                let xm1 = x.checked_sub(1);
+                let zm1 = z.checked_sub(1);
+                Self::emit_corner(&mut f, Some(x), ym1, Some(z));
+                for cx in [Some(x), xm1] {
+                    for cz in [Some(z), zm1] {
+                        Self::emit_floor(&mut f, cx, Some(y), cz);
+                    }
+                }
+                for ly in [Some(y), ym1] {
+                    Self::emit_wall(&mut f, Some(x), ly, Some(z), EdgeAxis::AlongX);
+                    Self::emit_wall(&mut f, xm1, ly, Some(z), EdgeAxis::AlongX);
+                    Self::emit_wall(&mut f, Some(x), ly, Some(z), EdgeAxis::AlongZ);
+                    Self::emit_wall(&mut f, Some(x), ly, zm1, EdgeAxis::AlongZ);
+                }
+            }
+            SnapSlot::CenterPillar(dc) => {
+                f(SnapSlot::Floor(dc));
+                if let Some(ym1) = dc.y.checked_sub(1) {
+                    f(SnapSlot::CenterPillar(GridCoord::new(dc.x, ym1, dc.z)));
+                }
+            }
+            SnapSlot::Interior(dc) => {
+                f(SnapSlot::Floor(dc));
+                if let Some(ym1) = dc.y.checked_sub(1) {
+                    f(SnapSlot::Interior(GridCoord::new(dc.x, ym1, dc.z)));
+                }
+            }
+            SnapSlot::Roof(dc) => {
+                let (x, y, z) = (dc.x, dc.y, dc.z);
+                f(SnapSlot::Floor(dc));
+                let ym1 = y.checked_sub(1);
+                Self::emit_wall(&mut f, Some(x), ym1, Some(z), EdgeAxis::AlongX);
+                Self::emit_wall(&mut f, Some(x), ym1, z.checked_add(1), EdgeAxis::AlongX);
+                Self::emit_wall(&mut f, Some(x), ym1, Some(z), EdgeAxis::AlongZ);
+                Self::emit_wall(&mut f, x.checked_add(1), ym1, Some(z), EdgeAxis::AlongZ);
+                Self::emit_corner(&mut f, Some(x), ym1, Some(z));
+                Self::emit_corner(&mut f, x.checked_add(1), ym1, Some(z));
+                Self::emit_corner(&mut f, Some(x), ym1, z.checked_add(1));
+                Self::emit_corner(&mut f, x.checked_add(1), ym1, z.checked_add(1));
+                if let Some(ym1) = ym1 {
+                    let below = GridCoord::new(x, ym1, z);
+                    f(SnapSlot::CenterPillar(below));
+                    f(SnapSlot::Interior(below));
+                }
+                for ly in [Some(y), ym1] {
+                    Self::emit_roof(&mut f, x.checked_add(1), ly, Some(z));
+                    Self::emit_roof(&mut f, x.checked_sub(1), ly, Some(z));
+                    Self::emit_roof(&mut f, Some(x), ly, z.checked_add(1));
+                    Self::emit_roof(&mut f, Some(x), ly, z.checked_sub(1));
+                }
+            }
+        }
     }
 
     fn aggregate_salvage(collapsed: &[CollapsedPiece]) -> Vec<ItemStack> {
@@ -3979,5 +4347,222 @@ mod tests {
         let before_restock = shop.stock["iron_sword"].current_stock;
         shop.restock_cycle();
         assert!(shop.stock["iron_sword"].current_stock > before_restock);
+    }
+
+    fn quadratic_stability_oracle(graph: &BuildGridGraph) -> BTreeMap<u64, f64> {
+        let mut best: BTreeMap<u64, f64> = BTreeMap::new();
+        let mut heap: BinaryHeap<StabilityNode> = BinaryHeap::new();
+        for (&id, piece) in &graph.pieces {
+            if piece.is_grounded {
+                best.insert(id, 1.0);
+                heap.push(StabilityNode {
+                    stability: 1.0,
+                    piece_id: id,
+                });
+            }
+        }
+        while let Some(StabilityNode {
+            stability,
+            piece_id,
+        }) = heap.pop()
+        {
+            if stability < best.get(&piece_id).copied().unwrap_or(0.0)
+                || stability < graph.config.min_stability
+            {
+                continue;
+            }
+            let Some(supporter) = graph.pieces.get(&piece_id) else {
+                continue;
+            };
+            for (&dep_id, dep_piece) in &graph.pieces {
+                if dep_id == piece_id
+                    || dep_piece.is_grounded
+                    || !BuildGridGraph::can_support(supporter, dep_piece)
+                {
+                    continue;
+                }
+                let next_stab = (stability - dep_piece.material.stability_loss()).max(0.0);
+                let cur_best = best.get(&dep_id).copied().unwrap_or(0.0);
+                if next_stab > cur_best {
+                    best.insert(dep_id, next_stab);
+                    if next_stab >= graph.config.min_stability {
+                        heap.push(StabilityNode {
+                            stability: next_stab,
+                            piece_id: dep_id,
+                        });
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn stability_solver_matches_quadratic_oracle_across_all_slot_types() {
+        let mut g = BuildGridGraph::new();
+        for x in 0..4 {
+            for z in 0..4 {
+                let mat = match (x + z) % 3 {
+                    0 => BuildMaterial::Metal,
+                    1 => BuildMaterial::Stone,
+                    _ => BuildMaterial::Wood,
+                };
+                g.place_foundation(GridCoord::new(x, 0, z), mat).unwrap();
+            }
+        }
+        for x in 0..4 {
+            for z in 0..4 {
+                let _ = g.place_wall(
+                    GridCoord::new(x, 0, z),
+                    CardinalDir::North,
+                    BuildMaterial::Stone,
+                    false,
+                );
+                let _ = g.place_wall(
+                    GridCoord::new(x, 0, z),
+                    CardinalDir::West,
+                    BuildMaterial::Wood,
+                    false,
+                );
+                let _ = g.place_corner_pillar(
+                    GridCoord::new(x, 0, z),
+                    CornerDir::NorthWest,
+                    BuildMaterial::Metal,
+                    false,
+                );
+                let _ = g.place_center_pillar(
+                    GridCoord::new(x, 0, z),
+                    BuildMaterial::Stone,
+                    false,
+                );
+                if (x + z) % 2 == 0 {
+                    let _ = g.place_stairs(
+                        GridCoord::new(x, 0, z),
+                        CardinalDir::East,
+                        BuildMaterial::Metal,
+                    );
+                }
+            }
+        }
+        for x in 0..4 {
+            for z in 0..4 {
+                let _ = g.place_floor(GridCoord::new(x, 1, z), BuildMaterial::Stone);
+            }
+        }
+        for x in 0..4 {
+            for z in 0..4 {
+                let _ = g.place_wall(
+                    GridCoord::new(x, 1, z),
+                    CardinalDir::South,
+                    BuildMaterial::Wood,
+                    false,
+                );
+                let _ = g.place_wall(
+                    GridCoord::new(x, 1, z),
+                    CardinalDir::East,
+                    BuildMaterial::Metal,
+                    false,
+                );
+                let _ = g.place_corner_pillar(
+                    GridCoord::new(x, 1, z),
+                    CornerDir::SouthEast,
+                    BuildMaterial::Stone,
+                    false,
+                );
+                let _ = g.place_center_pillar(
+                    GridCoord::new(x, 1, z),
+                    BuildMaterial::Metal,
+                    false,
+                );
+                if (x + z) % 2 == 0 {
+                    let _ = g.place_stairs(
+                        GridCoord::new(x, 1, z),
+                        CardinalDir::East,
+                        BuildMaterial::Metal,
+                    );
+                }
+                let _ = g.place_roof(
+                    GridCoord::new(x, 2, z),
+                    CardinalDir::North,
+                    BuildMaterial::Wood,
+                );
+            }
+        }
+        // Also step a roof up to y=3 to exercise Roof(y) -> Roof(y+1) support.
+        let _ = g.place_roof(
+            GridCoord::new(0, 3, 0),
+            CardinalDir::North,
+            BuildMaterial::Metal,
+        );
+
+        // Verify bijectivity of both O(1) neighbor enumerators against `can_support`.
+        for (&sid, sup) in &g.pieces {
+            let mut out_set = BTreeSet::new();
+            BuildGridGraph::for_each_supported_slot(sup.slot, sup.kind, |s| {
+                if let Some(&did) = g.slot_index.get(&s)
+                    && did != sid
+                    && BuildGridGraph::can_support(sup, &g.pieces[&did])
+                {
+                    out_set.insert(did);
+                }
+            });
+            for (&did, dep) in &g.pieces {
+                let expected = sid != did && BuildGridGraph::can_support(sup, dep);
+                assert_eq!(out_set.contains(&did), expected, "supported mismatch {sid}->{did}");
+            }
+        }
+        for (&did, dep) in &g.pieces {
+            let mut sup_set = BTreeSet::new();
+            BuildGridGraph::for_each_supporter_slot(dep.slot, dep.kind, |s| {
+                if let Some(&sid) = g.slot_index.get(&s)
+                    && sid != did
+                    && BuildGridGraph::can_support(&g.pieces[&sid], dep)
+                {
+                    sup_set.insert(sid);
+                }
+            });
+            for (&sid, sup) in &g.pieces {
+                let expected = sid != did && BuildGridGraph::can_support(sup, dep);
+                assert_eq!(sup_set.contains(&sid), expected, "supporter mismatch {sid}->{did}");
+            }
+        }
+
+        // Incremental place_piece stabilities AND fast solve_stability_map() must match oracle bit-for-bit.
+        let oracle = quadratic_stability_oracle(&g);
+        let fast = g.solve_stability_map();
+        assert_eq!(oracle.len(), fast.len());
+        for (&id, &expected) in &oracle {
+            assert_eq!(fast[&id].to_bits(), expected.to_bits(), "fast mismatch on {id}");
+            assert_eq!(
+                g.piece(id).unwrap().stability.to_bits(),
+                expected.to_bits(),
+                "incremental mismatch on {id}"
+            );
+        }
+
+        // Check extreme i32 coordinates do not panic from overflow.
+        let edge_slot = SnapSlot::Floor(GridCoord::new(i32::MAX, i32::MIN, i32::MAX));
+        let mut count = 0usize;
+        BuildGridGraph::for_each_supported_slot(edge_slot, BuildPieceKind::Foundation, |_| {
+            count += 1;
+        });
+        BuildGridGraph::for_each_supporter_slot(edge_slot, BuildPieceKind::FloorCeiling, |_| {
+            count += 1;
+        });
+        assert!(count > 0);
+
+        // Skipped cache keeps PartialEq true and refreshes cleanly on config.min_stability change.
+        let mut decoded = g.clone();
+        decoded.last_min_stability = CachedMinStability(None);
+        assert_eq!(g, decoded);
+        decoded.config.min_stability = 0.50;
+        let _ = decoded.place_floor(GridCoord::new(4, 0, 0), BuildMaterial::Stone);
+        let oracle2 = quadratic_stability_oracle(&decoded);
+        for (&id, &expected) in &oracle2 {
+            assert_eq!(
+                decoded.piece(id).unwrap().stability.to_bits(),
+                expected.to_bits()
+            );
+        }
     }
 }
