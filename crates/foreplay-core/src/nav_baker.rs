@@ -15,8 +15,9 @@
 
 use crate::navigation::NavMesh3D;
 use bevy_math::Vec3;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// Walkable area id matching Recast's `RC_WALKABLE_AREA`.
 pub const WALKABLE_AREA: u8 = 63;
@@ -346,16 +347,12 @@ impl VoxelHeightfield {
         }
         let col = &mut self.columns[z * self.width + x];
         let mut idx = 0;
-        while idx < col.len() {
-            let cur = col[idx];
-            if cur.smin > smax {
-                break;
-            }
-            if cur.smax < smin {
-                idx += 1;
-                continue;
-            }
-            // Overlapping or touching spans: merge
+        while idx < col.len() && col[idx].smax < smin {
+            idx += 1;
+        }
+        let mut end = idx;
+        while end < col.len() && col[end].smin <= smax {
+            let cur = col[end];
             if cur.smin < smin {
                 smin = cur.smin;
             }
@@ -365,9 +362,17 @@ impl VoxelHeightfield {
             } else if cur.smax == smax || smax - cur.smax <= merge_thr {
                 area = area.max(cur.area);
             }
-            col.remove(idx);
+            end += 1;
         }
-        col.insert(idx, VoxelSpan { smin, smax, area });
+        let merged = VoxelSpan { smin, smax, area };
+        if end == idx {
+            col.insert(idx, merged);
+        } else {
+            col[idx] = merged;
+            if end > idx + 1 {
+                col.drain((idx + 1)..end);
+            }
+        }
     }
 
     /// Rasterizes a single triangle into overlapping voxel columns via Sutherland-Hodgman XZ clipping.
@@ -394,57 +399,134 @@ impl VoxelHeightfield {
         let inv_cs = 1.0 / self.cell_size;
         let inv_ch = 1.0 / self.cell_height;
         let by = self.bmax[1] - self.bmin[1];
+        let bmin_x = self.bmin[0];
+        let bmin_y = self.bmin[1];
+        let bmin_z = self.bmin[2];
+        let cs = self.cell_size;
 
-        let ix0 = (((min_x - self.bmin[0]) * inv_cs).floor() as isize)
+        let ix0 = (((min_x - bmin_x) * inv_cs).floor() as isize)
             .clamp(0, self.width as isize - 1) as usize;
-        let ix1 = (((max_x - self.bmin[0]) * inv_cs).floor() as isize)
+        let ix1 = (((max_x - bmin_x) * inv_cs).floor() as isize)
             .clamp(0, self.width as isize - 1) as usize;
-        let iz0 = (((min_z - self.bmin[2]) * inv_cs).floor() as isize)
+        let iz0 = (((min_z - bmin_z) * inv_cs).floor() as isize)
             .clamp(0, self.depth as isize - 1) as usize;
-        let iz1 = (((max_z - self.bmin[2]) * inv_cs).floor() as isize)
+        let iz1 = (((max_z - bmin_z) * inv_cs).floor() as isize)
             .clamp(0, self.depth as isize - 1) as usize;
 
-        let tri = PolyBuf::from_slice(&[v0, v1, v2]);
-        for z in iz0..=iz1 {
-            let cz0 = self.bmin[2] + z as f32 * self.cell_size;
-            let z_clipped = tri.clip_range(|p| p.z, cz0, cz0 + self.cell_size);
-            if z_clipped.len < 3 {
-                continue;
+        if ix0 == ix1 && iz0 == iz1 {
+            if area == NULL_AREA && ((max_x - min_x) < 1e-4 || (max_z - min_z) < 1e-4) {
+                return;
             }
-            for x in ix0..=ix1 {
-                let cx0 = self.bmin[0] + x as f32 * self.cell_size;
-                let xz_clipped = z_clipped.clip_range(|p| p.x, cx0, cx0 + self.cell_size);
-                if xz_clipped.len < 3 {
+            let rel_min = (min_y - bmin_y).clamp(0.0, by);
+            let rel_max = (max_y - bmin_y).clamp(0.0, by);
+            let ismin = (rel_min * inv_ch).floor().max(0.0) as u16;
+            let mut ismax = (rel_max * inv_ch).ceil().max(1.0) as u16;
+            if ismax <= ismin {
+                ismax = ismin.saturating_add(1);
+            }
+            self.add_span(ix0, iz0, ismin, ismax, area, merge_thr);
+            return;
+        }
+
+        let mut rem_z = PolyBuf::new();
+        rem_z.pts[0] = v0;
+        rem_z.pts[1] = v1;
+        rem_z.pts[2] = v2;
+        rem_z.len = 3;
+        let mut row_poly = PolyBuf::new();
+        let mut next_z = PolyBuf::new();
+        let mut rem_x = PolyBuf::new();
+        let mut cell_poly = PolyBuf::new();
+        let mut next_x = PolyBuf::new();
+
+        // Incremental Recast `dividePoly` splitting: one plane per step (half the clips!).
+        for z in iz0..=iz1 {
+            let z_slice = if z == iz1 {
+                rem_z.as_slice()
+            } else {
+                let split_z = bmin_z + (z + 1) as f32 * cs;
+                split_poly_z(rem_z.as_slice(), split_z, &mut row_poly, &mut next_z);
+                std::mem::swap(&mut rem_z, &mut next_z);
+                if row_poly.len < 3 {
+                    if rem_z.len < 3 {
+                        break;
+                    }
                     continue;
                 }
-                let mut col_min_x = f32::INFINITY;
-                let mut col_max_x = f32::NEG_INFINITY;
-                let mut col_min_z = f32::INFINITY;
-                let mut col_max_z = f32::NEG_INFINITY;
-                let mut s_min_y = f32::INFINITY;
-                let mut s_max_y = f32::NEG_INFINITY;
-                for &p in xz_clipped.as_slice() {
-                    col_min_x = col_min_x.min(p.x);
-                    col_max_x = col_max_x.max(p.x);
-                    col_min_z = col_min_z.min(p.z);
-                    col_max_z = col_max_z.max(p.z);
-                    s_min_y = s_min_y.min(p.y);
-                    s_max_y = s_max_y.max(p.y);
-                }
-                if area == NULL_AREA
-                    && ((col_max_x - col_min_x) < 1e-4 || (col_max_z - col_min_z) < 1e-4)
-                {
-                    continue;
+                row_poly.as_slice()
+            };
+
+            let mut z_min_x = f32::INFINITY;
+            let mut z_max_x = f32::NEG_INFINITY;
+            for &p in z_slice {
+                z_min_x = z_min_x.min(p.x);
+                z_max_x = z_max_x.max(p.x);
+            }
+            let row_ix0 = (((z_min_x - bmin_x) * inv_cs).floor() as isize)
+                .clamp(ix0 as isize, ix1 as isize) as usize;
+            let row_ix1 = (((z_max_x - bmin_x) * inv_cs).floor() as isize)
+                .clamp(ix0 as isize, ix1 as isize) as usize;
+
+            rem_x.pts[..z_slice.len()].copy_from_slice(z_slice);
+            rem_x.len = z_slice.len();
+            for x in row_ix0..=row_ix1 {
+                let xz_slice = if x == row_ix1 {
+                    rem_x.as_slice()
+                } else {
+                    let split_x = bmin_x + (x + 1) as f32 * cs;
+                    split_poly_x(rem_x.as_slice(), split_x, &mut cell_poly, &mut next_x);
+                    std::mem::swap(&mut rem_x, &mut next_x);
+                    if cell_poly.len < 3 {
+                        if rem_x.len < 3 {
+                            break;
+                        }
+                        continue;
+                    }
+                    cell_poly.as_slice()
+                };
+
+                let mut s_min_y = xz_slice[0].y;
+                let mut s_max_y = s_min_y;
+                if area == NULL_AREA {
+                    let mut col_min_x = xz_slice[0].x;
+                    let mut col_max_x = col_min_x;
+                    let mut col_min_z = xz_slice[0].z;
+                    let mut col_max_z = col_min_z;
+                    for &p in &xz_slice[1..] {
+                        col_min_x = col_min_x.min(p.x);
+                        col_max_x = col_max_x.max(p.x);
+                        col_min_z = col_min_z.min(p.z);
+                        col_max_z = col_max_z.max(p.z);
+                        s_min_y = s_min_y.min(p.y);
+                        s_max_y = s_max_y.max(p.y);
+                    }
+                    if (col_max_x - col_min_x) < 1e-4 || (col_max_z - col_min_z) < 1e-4 {
+                        if x != row_ix1 && rem_x.len < 3 {
+                            break;
+                        }
+                        continue;
+                    }
+                } else {
+                    for &p in &xz_slice[1..] {
+                        s_min_y = s_min_y.min(p.y);
+                        s_max_y = s_max_y.max(p.y);
+                    }
                 }
 
-                let rel_min = (s_min_y - self.bmin[1]).clamp(0.0, by);
-                let rel_max = (s_max_y - self.bmin[1]).clamp(0.0, by);
+                let rel_min = (s_min_y - bmin_y).clamp(0.0, by);
+                let rel_max = (s_max_y - bmin_y).clamp(0.0, by);
                 let ismin = (rel_min * inv_ch).floor().max(0.0) as u16;
                 let mut ismax = (rel_max * inv_ch).ceil().max(1.0) as u16;
                 if ismax <= ismin {
                     ismax = ismin.saturating_add(1);
                 }
                 self.add_span(x, z, ismin, ismax, area, merge_thr);
+                if x != row_ix1 && rem_x.len < 3 {
+                    break;
+                }
+            }
+            if z != iz1 && rem_z.len < 3 {
+                break;
             }
         }
     }
@@ -565,64 +647,99 @@ impl VoxelHeightfield {
     }
 }
 
-/// Fixed-capacity stack polygon buffer for zero-alloc voxel cell clipping (`<= 16` vertices).
-#[derive(Clone, Copy)]
+/// Fixed-capacity stack polygon buffer for zero-alloc voxel cell clipping.
+/// Incrementally splitting a convex triangle against axis-aligned planes yields at most 7 <= 8 verts.
 struct PolyBuf {
-    pts: [Vec3; 16],
+    pts: [Vec3; 8],
     len: usize,
 }
 
 impl PolyBuf {
     #[inline]
-    fn from_slice(src: &[Vec3]) -> Self {
-        let mut pts = [Vec3::ZERO; 16];
-        let len = src.len().min(16);
-        pts[..len].copy_from_slice(&src[..len]);
-        Self { pts, len }
+    const fn new() -> Self {
+        Self {
+            pts: [Vec3::ZERO; 8],
+            len: 0,
+        }
     }
 
     #[inline]
     fn as_slice(&self) -> &[Vec3] {
         &self.pts[..self.len]
     }
+}
 
-    fn clip_half_plane(&self, dist: impl Fn(Vec3) -> f32) -> Self {
-        let mut out = Self {
-            pts: [Vec3::ZERO; 16],
-            len: 0,
-        };
-        if self.len == 0 {
-            return out;
-        }
-        let mut prev = self.pts[self.len - 1];
-        let mut prev_d = dist(prev);
-        for &curr in self.as_slice() {
-            let curr_d = dist(curr);
-            if curr_d >= 0.0 {
-                if prev_d < 0.0 && out.len < 16 {
-                    let t = (prev_d / (prev_d - curr_d)).clamp(0.0, 1.0);
-                    out.pts[out.len] = prev.lerp(curr, t);
-                    out.len += 1;
-                }
-                if out.len < 16 {
-                    out.pts[out.len] = curr;
-                    out.len += 1;
-                }
-            } else if prev_d >= 0.0 && out.len < 16 {
-                let t = (prev_d / (prev_d - curr_d)).clamp(0.0, 1.0);
-                out.pts[out.len] = prev.lerp(curr, t);
-                out.len += 1;
+/// Splits convex `src` by plane `z = split_z` into `lo` (`z <= split_z`) and `hi` (`z >= split_z`).
+#[inline]
+fn split_poly_z(src: &[Vec3], split_z: f32, lo: &mut PolyBuf, hi: &mut PolyBuf) {
+    lo.len = 0;
+    hi.len = 0;
+    let Some(&last) = src.last() else {
+        return;
+    };
+    let mut prev = last;
+    let mut prev_d = prev.z - split_z;
+    for &curr in src {
+        let curr_d = curr.z - split_z;
+        if (prev_d < 0.0 && curr_d > 0.0) || (prev_d > 0.0 && curr_d < 0.0) {
+            let t = (prev_d / (prev_d - curr_d)).clamp(0.0, 1.0);
+            let p = prev.lerp(curr, t);
+            if lo.len < 8 {
+                lo.pts[lo.len] = p;
+                lo.len += 1;
             }
-            prev = curr;
-            prev_d = curr_d;
+            if hi.len < 8 {
+                hi.pts[hi.len] = p;
+                hi.len += 1;
+            }
         }
-        out
+        if curr_d <= 0.0 && lo.len < 8 {
+            lo.pts[lo.len] = curr;
+            lo.len += 1;
+        }
+        if curr_d >= 0.0 && hi.len < 8 {
+            hi.pts[hi.len] = curr;
+            hi.len += 1;
+        }
+        prev = curr;
+        prev_d = curr_d;
     }
+}
 
-    #[inline]
-    fn clip_range(self, axis: impl Fn(Vec3) -> f32 + Copy, min_v: f32, max_v: f32) -> Self {
-        self.clip_half_plane(|p| axis(p) - min_v)
-            .clip_half_plane(|p| max_v - axis(p))
+/// Splits convex `src` by plane `x = split_x` into `lo` (`x <= split_x`) and `hi` (`x >= split_x`).
+#[inline]
+fn split_poly_x(src: &[Vec3], split_x: f32, lo: &mut PolyBuf, hi: &mut PolyBuf) {
+    lo.len = 0;
+    hi.len = 0;
+    let Some(&last) = src.last() else {
+        return;
+    };
+    let mut prev = last;
+    let mut prev_d = prev.x - split_x;
+    for &curr in src {
+        let curr_d = curr.x - split_x;
+        if (prev_d < 0.0 && curr_d > 0.0) || (prev_d > 0.0 && curr_d < 0.0) {
+            let t = (prev_d / (prev_d - curr_d)).clamp(0.0, 1.0);
+            let p = prev.lerp(curr, t);
+            if lo.len < 8 {
+                lo.pts[lo.len] = p;
+                lo.len += 1;
+            }
+            if hi.len < 8 {
+                hi.pts[hi.len] = p;
+                hi.len += 1;
+            }
+        }
+        if curr_d <= 0.0 && lo.len < 8 {
+            lo.pts[lo.len] = curr;
+            lo.len += 1;
+        }
+        if curr_d >= 0.0 && hi.len < 8 {
+            hi.pts[hi.len] = curr;
+            hi.len += 1;
+        }
+        prev = curr;
+        prev_d = curr_d;
     }
 }
 
@@ -943,8 +1060,10 @@ impl CompactHeightfield {
         let max_x = self.width.saturating_sub(border);
         let max_z = self.depth.saturating_sub(border);
 
-        // Clear all region ids and mark outside-border spans ineligible
+        // Clear eligibility outside border and bucket core spans by `dist >> 1`.
+        let num_buckets = (self.max_distance >> 1) as usize + 1;
         let mut in_core = vec![false; self.spans.len()];
+        let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); num_buckets];
         for z in border..max_z {
             for x in border..max_x {
                 let cell = self.cells[z * self.width + x];
@@ -952,49 +1071,100 @@ impl CompactHeightfield {
                     let i = cell.index as usize + off;
                     if self.spans[i].area != NULL_AREA {
                         in_core[i] = true;
+                        let b = ((self.spans[i].dist >> 1) as usize).min(num_buckets - 1);
+                        buckets[b].push(i);
                     }
                 }
             }
         }
 
         let mut region_id = 1u16;
+        let mut max_assigned_reg = 0u16;
         let mut level = (self.max_distance & !1) as i32;
         let mut queue = VecDeque::new();
         let mut updates = Vec::new();
+        let mut frontier = Vec::new();
+        let mut next_frontier = Vec::new();
+        let mut queued_stamp = vec![0u32; self.spans.len()];
+        let mut stamp = 0u32;
 
         while level >= 0 {
             let lvl = level as u16;
-            self.expand_regions(lvl, &in_core, &mut updates);
+            let b_idx = (lvl >> 1) as usize;
+            let bucket = &buckets[b_idx];
+            if !bucket.is_empty() {
+                self.expand_regions_bucket(
+                    lvl,
+                    bucket,
+                    &in_core,
+                    &mut updates,
+                    &mut frontier,
+                    &mut next_frontier,
+                    &mut queued_stamp,
+                    &mut stamp,
+                );
 
-            for i in 0..self.spans.len() {
-                if in_core[i] && self.spans[i].reg == 0 && self.spans[i].dist >= lvl {
-                    let rid = region_id;
-                    region_id = region_id.saturating_add(1);
-                    self.flood_region(i, rid, lvl, &in_core, &mut queue);
+                for &i in bucket {
+                    if self.spans[i].reg == 0 {
+                        let rid = region_id;
+                        region_id = region_id.saturating_add(1);
+                        max_assigned_reg = max_assigned_reg.max(rid);
+                        self.flood_region(i, rid, lvl, &in_core, &mut queue);
+                    }
                 }
             }
             level -= 2;
         }
 
-        // Catch any remaining unassigned walkable spans in core
-        self.expand_regions(0, &in_core, &mut updates);
-        for i in 0..self.spans.len() {
-            if in_core[i] && self.spans[i].reg == 0 {
-                let rid = region_id;
-                region_id = region_id.saturating_add(1);
-                self.flood_region(i, rid, 0, &in_core, &mut queue);
+        self.merge_small_regions(region_min_area, region_merge_area, &in_core, max_assigned_reg);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn expand_regions_bucket(
+        &mut self,
+        min_dist: u16,
+        bucket: &[usize],
+        in_core: &[bool],
+        updates: &mut Vec<(usize, u16)>,
+        frontier: &mut Vec<usize>,
+        next_frontier: &mut Vec<usize>,
+        queued_stamp: &mut [u32],
+        stamp: &mut u32,
+    ) {
+        // Seed frontier strictly with unassigned spans in this level bucket touching an assigned span.
+        // Because all higher levels (`>= min_dist + 2`) are already assigned, only spans in
+        // `bucket` can ever be unassigned at this level.
+        frontier.clear();
+        *stamp = stamp.wrapping_add(1);
+        if *stamp == 0 {
+            queued_stamp.fill(0);
+            *stamp = 1;
+        }
+        let s_tag = *stamp;
+        for &i in bucket {
+            if self.spans[i].reg != 0 {
+                continue;
+            }
+            let area_type = self.spans[i].area;
+            if self.spans[i].con.iter().any(|&nb| {
+                nb != NOT_CONNECTED
+                    && in_core[nb as usize]
+                    && self.spans[nb as usize].reg != 0
+                    && self.spans[nb as usize].area == area_type
+            }) {
+                frontier.push(i);
+                queued_stamp[i] = s_tag;
             }
         }
 
-        self.merge_small_regions(region_min_area, region_merge_area, &in_core);
-    }
-
-    fn expand_regions(&mut self, min_dist: u16, in_core: &[bool], updates: &mut Vec<(usize, u16)>) {
-        // Multi-pass wavefront expansion keeping distance priority balanced
+        // Exact 64-wave synchronous wavefront expansion touching only active frontier spans.
         for _ in 0..64 {
+            if frontier.is_empty() {
+                break;
+            }
             updates.clear();
-            for i in 0..self.spans.len() {
-                if !in_core[i] || self.spans[i].reg != 0 || self.spans[i].dist < min_dist {
+            for &i in frontier.iter() {
+                if self.spans[i].reg != 0 {
                     continue;
                 }
                 let area_type = self.spans[i].area;
@@ -1024,78 +1194,149 @@ impl CompactHeightfield {
             for &(i, r) in updates.iter() {
                 self.spans[i].reg = r;
             }
-        }
-    }
-
-    fn merge_small_regions(&mut self, min_area: usize, merge_area: usize, in_core: &[bool]) {
-        let mut counts: BTreeMap<u16, usize> = BTreeMap::new();
-        let mut neighbors: BTreeMap<u16, BTreeMap<u16, usize>> = BTreeMap::new();
-        loop {
-            counts.clear();
-            neighbors.clear();
-            for (i, s) in self.spans.iter().enumerate() {
-                if !in_core[i] || s.reg == 0 {
-                    continue;
-                }
-                *counts.entry(s.reg).or_insert(0) += 1;
-                for &nb in &s.con {
+            next_frontier.clear();
+            for &(i, _) in updates.iter() {
+                let area_type = self.spans[i].area;
+                for &nb in &self.spans[i].con {
                     if nb == NOT_CONNECTED {
                         continue;
                     }
-                    let nreg = self.spans[nb as usize].reg;
-                    if nreg != 0 && nreg != s.reg && self.spans[nb as usize].area == s.area {
-                        *neighbors.entry(s.reg).or_default().entry(nreg).or_insert(0) += 1;
+                    let ni = nb as usize;
+                    if in_core[ni]
+                        && self.spans[ni].reg == 0
+                        && self.spans[ni].dist >= min_dist
+                        && self.spans[ni].area == area_type
+                        && queued_stamp[ni] != s_tag
+                    {
+                        queued_stamp[ni] = s_tag;
+                        next_frontier.push(ni);
                     }
                 }
             }
+            std::mem::swap(frontier, next_frontier);
+        }
+    }
 
-            // Pick smallest region under merge_area that has a neighbor
-            let mut merged_one = false;
-            let mut candidate: Option<(u16, u16)> = None;
-            let mut smallest_sz = usize::MAX;
-            for (&rid, &sz) in &counts {
-                if sz < merge_area
-                    && sz < smallest_sz
-                    && let Some(adj) = neighbors.get(&rid)
-                    && let Some((&target_rid, _)) = adj.iter().max_by_key(|&(nb_rid, &shared)| {
-                        (shared, counts.get(nb_rid).copied().unwrap_or(0))
-                    })
-                {
-                    smallest_sz = sz;
-                    candidate = Some((rid, target_rid));
-                }
-            }
+    fn merge_small_regions(
+        &mut self,
+        min_area: usize,
+        merge_area: usize,
+        in_core: &[bool],
+        max_assigned_reg: u16,
+    ) {
+        let num_regs = max_assigned_reg as usize + 1;
+        if num_regs <= 1 {
+            self.max_regions = 0;
+            return;
+        }
+        let mut counts = vec![0usize; num_regs];
+        let mut alive = vec![false; num_regs];
+        let mut parent: Vec<u16> = (0..num_regs as u16).collect();
+        let mut neighbors: Vec<Vec<(u16, usize)>> = vec![Vec::new(); num_regs];
 
-            if let Some((from_reg, to_reg)) = candidate {
-                for s in &mut self.spans {
-                    if s.reg == from_reg {
-                        s.reg = to_reg;
-                    }
-                }
-                merged_one = true;
-            }
-            if !merged_one {
-                // Remove completely isolated tiny islands below min_area
-                for s in &mut self.spans {
-                    if s.reg != 0 && counts.get(&s.reg).copied().unwrap_or(0) < min_area {
-                        s.reg = 0;
-                    }
-                }
-                break;
+        #[inline]
+        fn add_adj(list: &mut Vec<(u16, usize)>, nb: u16, delta: usize) {
+            if let Some(entry) = list.iter_mut().find(|(r, _)| *r == nb) {
+                entry.1 += delta;
+            } else {
+                list.push((nb, delta));
             }
         }
 
-        // Compact region ids to 1..=K deterministically
-        let mut remap: BTreeMap<u16, u16> = BTreeMap::new();
+        // Single O(Spans) build of counts and same-area region adjacency.
+        for (i, s) in self.spans.iter().enumerate() {
+            if !in_core[i] || s.reg == 0 {
+                continue;
+            }
+            let r = s.reg as usize;
+            counts[r] += 1;
+            alive[r] = true;
+            for &nb in &s.con {
+                if nb == NOT_CONNECTED {
+                    continue;
+                }
+                let ns = self.spans[nb as usize];
+                if ns.reg != 0 && ns.reg != s.reg && ns.area == s.area {
+                    add_adj(&mut neighbors[r], ns.reg, 1);
+                }
+            }
+        }
+
+        // Incremental O(degree) merges preserving exact tie-break order:
+        // smallest region id first among equal counts, neighbor maximizing (shared, size, nb_rid).
+        loop {
+            let mut candidate: Option<(u16, u16)> = None;
+            let mut smallest_sz = usize::MAX;
+            for r in 1..num_regs {
+                if !alive[r] {
+                    continue;
+                }
+                let sz = counts[r];
+                if sz < merge_area
+                    && sz < smallest_sz
+                    && let Some(&(target_rid, _)) = neighbors[r]
+                        .iter()
+                        .max_by_key(|&&(nb_rid, shared)| (shared, counts[nb_rid as usize], nb_rid))
+                {
+                    smallest_sz = sz;
+                    candidate = Some((r as u16, target_rid));
+                }
+            }
+
+            let Some((from_reg, to_reg)) = candidate else {
+                break;
+            };
+            let from_u = from_reg as usize;
+            let to_u = to_reg as usize;
+            counts[to_u] += counts[from_u];
+            counts[from_u] = 0;
+            alive[from_u] = false;
+            parent[from_u] = to_reg;
+
+            let from_adj = std::mem::take(&mut neighbors[from_u]);
+            // Remove `from_reg` from `to_reg`'s adjacency list first.
+            if let Some(pos) = neighbors[to_u].iter().position(|&(r, _)| r == from_reg) {
+                neighbors[to_u].swap_remove(pos);
+            }
+            for (nb, w) in from_adj {
+                if nb == to_reg || nb == from_reg {
+                    continue;
+                }
+                let nb_u = nb as usize;
+                if let Some(pos) = neighbors[nb_u].iter().position(|&(r, _)| r == from_reg) {
+                    neighbors[nb_u].swap_remove(pos);
+                }
+                add_adj(&mut neighbors[to_u], nb, w);
+                add_adj(&mut neighbors[nb_u], to_reg, w);
+            }
+        }
+
+        // Resolve DSU roots and compact surviving regions (`count >= min_area`) to 1..=K in one pass.
+        let mut remap = vec![0u16; num_regs];
+        for r in 1..num_regs {
+            if parent[r] != r as u16 {
+                let mut root = parent[r] as usize;
+                while parent[root] != root as u16 {
+                    root = parent[root] as usize;
+                }
+                parent[r] = root as u16;
+            }
+        }
         let mut next_id = 1u16;
         for s in &mut self.spans {
             if s.reg != 0 {
-                let mapped = *remap.entry(s.reg).or_insert_with(|| {
-                    let id = next_id;
-                    next_id = next_id.saturating_add(1);
-                    id
-                });
-                s.reg = mapped;
+                let root = parent[s.reg as usize] as usize;
+                if counts[root] < min_area {
+                    s.reg = 0;
+                } else {
+                    let mut mapped = remap[root];
+                    if mapped == 0 {
+                        mapped = next_id;
+                        next_id = next_id.saturating_add(1);
+                        remap[root] = mapped;
+                    }
+                    s.reg = mapped;
+                }
             }
         }
         self.max_regions = next_id.saturating_sub(1);
@@ -1812,66 +2053,122 @@ fn merge_triangles_to_convex(
         return std::mem::take(polys);
     }
 
-    loop {
-        let mut best_pair: Option<(usize, usize, Vec<usize>, f32)> = None;
-        for i in 0..polys.len() {
-            for j in (i + 1)..polys.len() {
-                if let Some((merged, edge_len_sq)) =
-                    try_merge_polys(&polys[i], &polys[j], verts, max_verts, coplanar_tol)
-                {
-                    let better = best_pair
-                        .as_ref()
-                        .is_none_or(|(_, _, _, best_len)| edge_len_sq > *best_len);
-                    if better {
-                        best_pair = Some((i, j, merged, edge_len_sq));
-                    }
-                }
-            }
-        }
-        if let Some((i, j, merged, _)) = best_pair {
-            polys[i] = merged;
-            polys.remove(j);
-        } else {
-            break;
+    let n = polys.len();
+    let mut active = vec![true; n];
+    let mut edge_owner: HashMap<(usize, usize), usize> = HashMap::with_capacity(n * 3);
+    for (pi, poly) in polys.iter().enumerate() {
+        for e in 0..poly.len() {
+            let edge = (poly[e], poly[(e + 1) % poly.len()]);
+            edge_owner.entry(edge).or_insert(pi);
         }
     }
 
-    std::mem::take(polys)
+    loop {
+        let mut best_pair: Option<(usize, usize, usize, usize, f32)> = None;
+        for i in 0..n {
+            if !active[i] {
+                continue;
+            }
+            let pa = &polys[i];
+            for ea in 0..pa.len() {
+                let a0 = pa[ea];
+                let a1 = pa[(ea + 1) % pa.len()];
+                let Some(&j) = edge_owner.get(&(a1, a0)) else {
+                    continue;
+                };
+                if j <= i || !active[j] {
+                    continue;
+                }
+                let pb = &polys[j];
+                if pa.len() + pb.len() - 2 > max_verts {
+                    continue;
+                }
+                let Some(eb) = (0..pb.len()).find(|&k| pb[k] == a1 && pb[(k + 1) % pb.len()] == a0)
+                else {
+                    continue;
+                };
+                let va = Vec3::from(verts[a0]);
+                let vb = Vec3::from(verts[a1]);
+                let edge_len_sq = va.distance_squared(vb);
+                let better = best_pair
+                    .as_ref()
+                    .is_none_or(|&(_, _, _, _, best_len)| edge_len_sq > best_len);
+                if better && can_merge_at_edges(pa, ea, pb, eb, verts, coplanar_tol) {
+                    best_pair = Some((i, j, ea, eb, edge_len_sq));
+                }
+            }
+        }
+
+        let Some((i, j, ea, eb, _)) = best_pair else {
+            break;
+        };
+        for e in 0..polys[i].len() {
+            let edge = (polys[i][e], polys[i][(e + 1) % polys[i].len()]);
+            if edge_owner.get(&edge) == Some(&i) {
+                edge_owner.remove(&edge);
+            }
+        }
+        for e in 0..polys[j].len() {
+            let edge = (polys[j][e], polys[j][(e + 1) % polys[j].len()]);
+            if edge_owner.get(&edge) == Some(&j) {
+                edge_owner.remove(&edge);
+            }
+        }
+        let merged = build_merged_poly(&polys[i], ea, &polys[j], eb);
+        polys[i] = merged;
+        active[j] = false;
+        for e in 0..polys[i].len() {
+            let edge = (polys[i][e], polys[i][(e + 1) % polys[i].len()]);
+            edge_owner.entry(edge).or_insert(i);
+        }
+    }
+
+    let mut out = Vec::with_capacity(n);
+    for (pi, poly) in polys.drain(..).enumerate() {
+        if active[pi] {
+            out.push(poly);
+        }
+    }
+    out
 }
 
-fn try_merge_polys(
+#[inline]
+fn build_merged_poly(pa: &[usize], ea: usize, pb: &[usize], eb: usize) -> Vec<usize> {
+    let mut merged = Vec::with_capacity(pa.len() + pb.len() - 2);
+    for k in 0..pa.len() - 1 {
+        merged.push(pa[(ea + 1 + k) % pa.len()]);
+    }
+    for k in 0..pb.len() - 1 {
+        merged.push(pb[(eb + 1 + k) % pb.len()]);
+    }
+    merged
+}
+
+#[inline]
+fn can_merge_at_edges(
     pa: &[usize],
+    ea: usize,
     pb: &[usize],
+    eb: usize,
     verts: &[[f32; 3]],
-    max_verts: usize,
     coplanar_tol: f32,
-) -> Option<(Vec<usize>, f32)> {
-    if pa.len() + pb.len() - 2 > max_verts {
-        return None;
+) -> bool {
+    let len_a = pa.len() - 1;
+    let len_b = pb.len() - 1;
+    let total = len_a + len_b;
+    let mut buf = [0usize; 24];
+    if total > buf.len() {
+        let merged = build_merged_poly(pa, ea, pb, eb);
+        return is_convex_xz(&merged, verts) && is_coplanar_y(&merged, verts, coplanar_tol);
     }
-    for ea in 0..pa.len() {
-        let a0 = pa[ea];
-        let a1 = pa[(ea + 1) % pa.len()];
-        for eb in 0..pb.len() {
-            let b0 = pb[eb];
-            let b1 = pb[(eb + 1) % pb.len()];
-            if a0 == b1 && a1 == b0 {
-                let mut merged = Vec::with_capacity(pa.len() + pb.len() - 2);
-                for k in 0..pa.len() - 1 {
-                    merged.push(pa[(ea + 1 + k) % pa.len()]);
-                }
-                for k in 0..pb.len() - 1 {
-                    merged.push(pb[(eb + 1 + k) % pb.len()]);
-                }
-                if is_convex_xz(&merged, verts) && is_coplanar_y(&merged, verts, coplanar_tol) {
-                    let va = Vec3::from(verts[a0]);
-                    let vb = Vec3::from(verts[a1]);
-                    return Some((merged, va.distance_squared(vb)));
-                }
-            }
-        }
+    for k in 0..len_a {
+        buf[k] = pa[(ea + 1 + k) % pa.len()];
     }
-    None
+    for k in 0..len_b {
+        buf[len_a + k] = pb[(eb + 1 + k) % pb.len()];
+    }
+    let slice = &buf[..total];
+    is_convex_xz(slice, verts) && is_coplanar_y(slice, verts, coplanar_tol)
 }
 
 fn is_convex_xz(poly: &[usize], verts: &[[f32; 3]]) -> bool {
@@ -1976,17 +2273,41 @@ impl TiledNavMeshBake {
 /// Inserts collinear seam vertices from adjacent tiles into shared boundary edges so `NavMesh3D`
 /// forms valid manifold portals across tiles without T-junctions.
 fn stitch_tile_seam_t_junctions(polys: &mut [Vec<[f32; 3]>], max_y_snap: f32) {
-    let mut seam_points: Vec<[f32; 3]> = Vec::new();
+    let total_verts: usize = polys.iter().map(Vec::len).sum();
+    if total_verts == 0 {
+        return;
+    }
+
+    // Zero-hash O(V log V) sort-by-X deduplication with exact d^2 < 1e-6 parity.
+    let mut raw_points: Vec<[f32; 3]> = Vec::with_capacity(total_verts);
     for poly in polys.iter() {
-        for &p in poly {
-            if !seam_points.iter().any(|&q| {
-                (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2) < 1e-6
-            }) {
-                seam_points.push(p);
+        raw_points.extend_from_slice(poly);
+    }
+    raw_points.sort_unstable_by(|a, b| {
+        a[0].total_cmp(&b[0])
+            .then_with(|| a[2].total_cmp(&b[2]))
+            .then_with(|| a[1].total_cmp(&b[1]))
+    });
+
+    let mut seam_points: Vec<[f32; 3]> = Vec::with_capacity(raw_points.len() / 2 + 1);
+    for p in raw_points {
+        let mut dup = false;
+        for &q in seam_points.iter().rev() {
+            if p[0] - q[0] >= 1e-3 {
+                break;
             }
+            let d2 = (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2);
+            if d2 < 1e-6 {
+                dup = true;
+                break;
+            }
+        }
+        if !dup {
+            seam_points.push(p);
         }
     }
 
+    // O(E log V) sorted-X window scan per edge with zero spatial-hash allocation.
     let mut updated = Vec::with_capacity(16);
     let mut splits: Vec<(f64, [f32; 3])> = Vec::new();
     for poly in polys.iter_mut() {
@@ -2008,9 +2329,13 @@ fn stitch_tile_seam_t_junctions(polys: &mut [Vec<[f32; 3]>], max_y_snap: f32) {
             let min_z = a[2].min(b[2]) - 1e-2;
             let max_z = a[2].max(b[2]) + 1e-2;
             let len = len_sq.sqrt();
+            let lo = seam_points.partition_point(|p| p[0] < min_x);
             splits.clear();
-            for &p in &seam_points {
-                if p[0] < min_x || p[0] > max_x || p[2] < min_z || p[2] > max_z {
+            for &p in &seam_points[lo..] {
+                if p[0] > max_x {
+                    break;
+                }
+                if p[2] < min_z || p[2] > max_z {
                     continue;
                 }
                 let apx = (p[0] - a[0]) as f64;
@@ -2084,12 +2409,65 @@ pub fn bake_tiled_navmesh(
         .ceil()
         .max(1.0) as usize;
 
-    let mut tiles = BTreeMap::new();
     let grid_dim = tile_cells + border * 2;
     let border_world = border as f32 * config.cell_size;
+    let walkable_ny = config.agent_max_slope_deg.to_radians().cos();
 
-    for tz in 0..tiles_z as i32 {
-        for tx in 0..tiles_x as i32 {
+    // Precompute valid triangles + areas once and bin them into overlapping tiles.
+    let num_tiles = tiles_x * tiles_z;
+    let mut tile_tris: Vec<Vec<(Vec3, Vec3, Vec3, u8)>> = vec![Vec::new(); num_tiles];
+    let inv_tile_world = 1.0 / tile_world;
+    for (ti, &[i0, i1, i2]) in input.triangles.iter().enumerate() {
+        let v0 = Vec3::from(input.vertices[i0]);
+        let v1 = Vec3::from(input.vertices[i1]);
+        let v2 = Vec3::from(input.vertices[i2]);
+        let cross = (v1 - v0).cross(v2 - v0);
+        let len = cross.length();
+        if len <= 1e-8 {
+            continue;
+        }
+        let area = match input.area_overrides.get(ti).copied().flatten() {
+            Some(a) => a,
+            None => {
+                if cross.y / len >= walkable_ny {
+                    WALKABLE_AREA
+                } else {
+                    NULL_AREA
+                }
+            }
+        };
+        let min_y = v0.y.min(v1.y).min(v2.y);
+        let max_y = v0.y.max(v1.y).max(v2.y);
+        if max_y < world_bmin[1] || min_y > world_bmax[1] {
+            continue;
+        }
+        let min_x = v0.x.min(v1.x).min(v2.x);
+        let max_x = v0.x.max(v1.x).max(v2.x);
+        let min_z = v0.z.min(v1.z).min(v2.z);
+        let max_z = v0.z.max(v1.z).max(v2.z);
+        let tx0 = (((min_x - border_world - world_bmin[0]) * inv_tile_world).floor() as isize)
+            .clamp(0, tiles_x as isize - 1) as usize;
+        let tx1 = (((max_x + border_world - world_bmin[0]) * inv_tile_world).floor() as isize)
+            .clamp(0, tiles_x as isize - 1) as usize;
+        let tz0 = (((min_z - border_world - world_bmin[2]) * inv_tile_world).floor() as isize)
+            .clamp(0, tiles_z as isize - 1) as usize;
+        let tz1 = (((max_z + border_world - world_bmin[2]) * inv_tile_world).floor() as isize)
+            .clamp(0, tiles_z as isize - 1) as usize;
+        for tz in tz0..=tz1 {
+            let row = tz * tiles_x;
+            for tx in tx0..=tx1 {
+                tile_tris[row + tx].push((v0, v1, v2, area));
+            }
+        }
+    }
+
+    // Bake all tiles in parallel, then insert deterministically into BTreeMap<(tx, tz), _>.
+    let baked_tiles = tile_tris
+        .into_par_iter()
+        .enumerate()
+        .map(|(flat_idx, tris)| {
+            let tx = (flat_idx % tiles_x) as i32;
+            let tz = (flat_idx / tiles_x) as i32;
             let core_min_x = world_bmin[0] + tx as f32 * tile_world;
             let core_min_z = world_bmin[2] + tz as f32 * tile_world;
             let tile_min = [
@@ -2102,12 +2480,10 @@ pub fn bake_tiled_navmesh(
                 world_bmax[1],
                 core_min_z + tile_world + border_world,
             ];
-
-            let baked = bake_tile_internal(
-                input, config, tile_min, tile_max, grid_dim, grid_dim, border,
+            let baked = bake_tile_from_tris(
+                &tris, config, tile_min, tile_max, grid_dim, grid_dim, border,
             )?;
-
-            tiles.insert(
+            Ok::<_, NavBakeError>((
                 (tx, tz),
                 NavMeshTile {
                     tx,
@@ -2120,9 +2496,11 @@ pub fn bake_tiled_navmesh(
                     ],
                     poly_mesh: baked.poly_mesh,
                 },
-            );
-        }
-    }
+            ))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let tiles: BTreeMap<(i32, i32), NavMeshTile> = baked_tiles.into_iter().collect();
 
     Ok(TiledNavMeshBake {
         config: *config,
@@ -2143,19 +2521,8 @@ fn bake_tile_internal(
     depth: usize,
     border_size: usize,
 ) -> Result<NavBakeResult, NavBakeError> {
-    let mut hf = VoxelHeightfield::new(
-        width,
-        depth,
-        bmin,
-        bmax,
-        config.cell_size,
-        config.cell_height,
-    )?;
-
     let walkable_ny = config.agent_max_slope_deg.to_radians().cos();
-    let walkable_climb = config.walkable_climb_voxels();
-    let walkable_height = config.walkable_height_voxels();
-
+    let mut tris = Vec::with_capacity(input.triangles.len());
     for (ti, &[i0, i1, i2]) in input.triangles.iter().enumerate() {
         let v0 = Vec3::from(input.vertices[i0]);
         let v1 = Vec3::from(input.vertices[i1]);
@@ -2165,17 +2532,43 @@ fn bake_tile_internal(
         if len <= 1e-8 {
             continue;
         }
-        let ny = cross.y / len;
         let area = match input.area_overrides.get(ti).copied().flatten() {
             Some(a) => a,
             None => {
-                if ny >= walkable_ny {
+                if cross.y / len >= walkable_ny {
                     WALKABLE_AREA
                 } else {
                     NULL_AREA
                 }
             }
         };
+        tris.push((v0, v1, v2, area));
+    }
+    bake_tile_from_tris(&tris, config, bmin, bmax, width, depth, border_size)
+}
+
+fn bake_tile_from_tris(
+    tris: &[(Vec3, Vec3, Vec3, u8)],
+    config: &NavBakeConfig,
+    bmin: [f32; 3],
+    bmax: [f32; 3],
+    width: usize,
+    depth: usize,
+    border_size: usize,
+) -> Result<NavBakeResult, NavBakeError> {
+    let mut hf = VoxelHeightfield::new(
+        width,
+        depth,
+        bmin,
+        bmax,
+        config.cell_size,
+        config.cell_height,
+    )?;
+
+    let walkable_climb = config.walkable_climb_voxels();
+    let walkable_height = config.walkable_height_voxels();
+
+    for &(v0, v1, v2, area) in tris {
         hf.rasterize_triangle(v0, v1, v2, area, walkable_climb);
     }
 
@@ -2323,5 +2716,92 @@ mod tests {
             .find_path([2.0, 0.0, 2.0], [14.0, 0.0, 14.0])
             .expect("cross-tile path across 4 tiles");
         assert!(path.len() >= 2);
+    }
+
+    #[test]
+    fn incremental_raster_regions_merge_and_sorted_stitch_are_deterministic_and_exact() {
+        // Sloped triangle on exact cell-aligned bounds must produce zero fake rim slivers.
+        let mut hf = VoxelHeightfield::new(5, 5, [0.0, -1.0, 0.0], [2.0, 2.0, 2.0], 0.4, 0.25)
+            .expect("hf");
+        hf.rasterize_triangle(
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.6),
+            Vec3::new(1.6, 0.2, 1.6),
+            WALKABLE_AREA,
+            2,
+        );
+        hf.rasterize_triangle(
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.6, 0.2, 1.6),
+            Vec3::new(1.6, 0.2, 0.0),
+            WALKABLE_AREA,
+            2,
+        );
+        for z in 0..4 {
+            for x in 0..4 {
+                assert!(
+                    !hf.columns[z * 5 + x].is_empty(),
+                    "interior cell ({x},{z}) must be populated"
+                );
+            }
+        }
+        // Cell index 4 starts at x=1.6 / z=1.6: zero-width border edges must not synthesize spans.
+        for k in 0..5 {
+            assert!(
+                hf.columns[k * 5 + 4].is_empty(),
+                "zero-width +X rim ({},4) must stay empty",
+                k
+            );
+            assert!(
+                hf.columns[4 * 5 + k].is_empty(),
+                "zero-width +Z rim (4,{}) must stay empty",
+                k
+            );
+        }
+
+        // Multi-region undulating arena with pillars exercises bucketed frontier expansion,
+        // incremental DSU region merging, directed-edge convex merge, and sorted-X stitch.
+        let mut geom = NavGeometryInput::new();
+        let n = 33usize;
+        let mut heights = vec![0.0f32; n * n];
+        for z in 0..n {
+            for x in 0..n {
+                let fx = x as f32 * 0.24;
+                let fz = z as f32 * 0.24;
+                heights[z * n + x] = (fx.sin() * fz.cos()) * 0.6;
+            }
+        }
+        geom.add_heightfield([-16.0, 0.0, -16.0], n, n, 1.0, 1.0, &heights);
+        for z in [-8.0f32, 0.0, 8.0] {
+            for x in [-8.0f32, 0.0, 8.0] {
+                geom.add_box([x - 0.7, -1.0, z - 0.7], [x + 0.7, 2.4, z + 0.7]);
+            }
+        }
+        let cfg = NavBakeConfig {
+            cell_size: 0.4,
+            cell_height: 0.25,
+            agent_radius: 0.35,
+            region_min_area: 4,
+            region_merge_area: 28,
+            edge_max_error: 0.8,
+            tile_size: 32,
+            border_size: 2,
+            ..Default::default()
+        };
+        let a = bake_navmesh(&geom, &cfg).expect("single A");
+        let b = bake_navmesh(&geom, &cfg).expect("single B");
+        assert_eq!(a.compact.max_regions, b.compact.max_regions);
+        assert_eq!(a.poly_mesh.polygons, b.poly_mesh.polygons);
+        assert_eq!(a.poly_mesh.vertices, b.poly_mesh.vertices);
+        assert!(!a.poly_mesh.polygons.is_empty());
+
+        let ta = bake_tiled_navmesh(&geom, &cfg).expect("tiled A");
+        let tb = bake_tiled_navmesh(&geom, &cfg).expect("tiled B");
+        assert_eq!(ta.tiles, tb.tiles);
+        let nav = ta.to_nav_mesh();
+        assert!(
+            nav.find_path([-13.0, 0.0, -13.0], [13.0, 0.0, 13.0])
+                .is_some()
+        );
     }
 }
