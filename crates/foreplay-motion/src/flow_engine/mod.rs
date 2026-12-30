@@ -9,6 +9,7 @@
 //! Kept intentionally separate from [`crate::flow`] (continuous momentum &
 //! balance layer) so both compose cleanly with zero duplication.
 
+pub mod aux_bridge;
 pub mod bus;
 pub mod distill_int8;
 pub mod engine;
@@ -25,6 +26,10 @@ pub mod spec_match;
 pub mod style_cond;
 pub mod transition;
 
+pub use aux_bridge::{
+    ContactHysteresis, DEFAULT_CONTACT_ENTER, DEFAULT_CONTACT_EXIT, apply_aux_to_pose_frame,
+    aux_to_phase_state,
+};
 pub use bus::{EventSink, FlowBus, FlowEvent, NeighborProbe, ProsodyFrame, StyleVector, WorldProbes};
 pub use distill_int8::{
     DistilledFilmBank, DistilledFilmLayer, DistilledMlp8, DistilledScratch8, WGSL_WORKGROUP_SPEC,
