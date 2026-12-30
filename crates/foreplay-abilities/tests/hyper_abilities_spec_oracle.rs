@@ -924,3 +924,283 @@ fn sheet4_abilities_release_throughput_bench() {
         "foreplay-abilities release throughput {ticks_per_sec:.0} ticks/s fell below 50,000 ticks/s floor"
     );
 }
+
+#[test]
+fn bench_buffed_100_actors_120_ticks() {
+    let make_buffed_actor = || {
+        let mut asc = build_combat_asc();
+        asc.apply_effect(GameplayEffect {
+            id: "regen_aura".into(),
+            duration: EffectDuration::Infinite,
+            period_ticks: Some(10),
+            modifiers: vec![AttributeModifier {
+                attribute: "Stamina".into(),
+                op: ModifierOp::Add,
+                magnitude: 5.0,
+            }],
+            granted_tags: GameplayTagContainer::from_strs(&["Buff.Regen"]),
+            max_stacks: 1,
+        });
+        asc.apply_effect(GameplayEffect {
+            id: "might_buff".into(),
+            duration: EffectDuration::Duration { ticks: 600 },
+            period_ticks: None,
+            modifiers: vec![
+                AttributeModifier {
+                    attribute: "AttackPower".into(),
+                    op: ModifierOp::Add,
+                    magnitude: 15.0,
+                },
+                AttributeModifier {
+                    attribute: "AttackPower".into(),
+                    op: ModifierOp::Multiply,
+                    magnitude: 1.25,
+                },
+                AttributeModifier {
+                    attribute: "MaxHealth".into(),
+                    op: ModifierOp::Add,
+                    magnitude: 50.0,
+                },
+            ],
+            granted_tags: GameplayTagContainer::from_strs(&["Buff.Might"]),
+            max_stacks: 1,
+        });
+        let _ = asc.drain_events();
+        asc
+    };
+
+    let mut actors: Vec<AbilitySystemComponent> = (0..100).map(|_| make_buffed_actor()).collect();
+    // Warmup
+    for a in &mut actors {
+        a.step_tick();
+        let _ = a.drain_events();
+    }
+
+    const ROUNDS: usize = 10;
+    const TICKS: usize = 120;
+    let start = Instant::now();
+    for _ in 0..ROUNDS {
+        for _ in 0..TICKS {
+            for a in &mut actors {
+                a.step_tick();
+            }
+        }
+        for a in &mut actors {
+            let _ = a.drain_events();
+        }
+    }
+    let elapsed = start.elapsed();
+    let total_actor_ticks = (ROUNDS * TICKS * actors.len()) as f64;
+    let ns_per_actor_tick = elapsed.as_secs_f64() * 1e9 / total_actor_ticks;
+    let ms_per_100x120 = elapsed.as_secs_f64() * 1e3 / (ROUNDS as f64);
+    let digest = actors[0].state_digest();
+    black_box(digest);
+    eprintln!(
+        "ABILITIES_100X120_BENCH ms_per_100x120={ms_per_100x120:.3} ns_per_actor_tick={ns_per_actor_tick:.1} digest=0x{digest:016x}"
+    );
+}
+
+#[test]
+fn dirty_cache_and_zero_clone_recalc_matches_fresh_recalc_bit_exact() {
+    // Drive a complex actor through buffs, stacking, periodic ticks, dynamic max scaling,
+    // ability activations, expiries, direct external mutations, and serde round-trips.
+    // At every step, compare against a freshly deserialized clone (whose cache starts dirty
+    // and forces a full recomputation) and verify bit-exact `state_digest()` parity.
+    let mut asc = build_combat_asc();
+    let mut slash = empty_ability("parity_slash");
+    slash.cooldown_ticks = 12;
+    slash.costs = vec![ResourceCost {
+        attribute: "Stamina".into(),
+        amount: 15.0,
+    }];
+    slash.frame_data = AbilityFrameData {
+        startup_ticks: 2,
+        active_ticks: 3,
+        recovery_ticks: 4,
+        iframe_window: Some((2, 5)),
+        cancel_after_tick: Some(7),
+        hitstop_ticks: 0,
+    };
+    asc.grant_ability(slash);
+
+    let assert_matches_fresh = |actor: &AbilitySystemComponent, step: &str| {
+        let mut fresh = AbilitySystemComponent::new(AttributeSet::new());
+        fresh.granted_abilities = actor.granted_abilities.clone();
+        fresh.restore(actor.snapshot());
+        assert_eq!(
+            actor.state_digest(),
+            fresh.state_digest(),
+            "state_digest mismatch at {step}"
+        );
+        assert_eq!(actor, &fresh, "PartialEq mismatch at {step}");
+    };
+
+    asc.apply_effect(GameplayEffect {
+        id: "vitality".into(),
+        duration: EffectDuration::Duration { ticks: 25 },
+        period_ticks: None,
+        modifiers: vec![
+            AttributeModifier {
+                attribute: "MaxHealth".into(),
+                op: ModifierOp::Add,
+                magnitude: 100.0,
+            },
+            AttributeModifier {
+                attribute: "AttackPower".into(),
+                op: ModifierOp::Add,
+                magnitude: 10.0,
+            },
+            AttributeModifier {
+                attribute: "AttackPower".into(),
+                op: ModifierOp::Multiply,
+                magnitude: 1.5,
+            },
+        ],
+        granted_tags: GameplayTagContainer::from_strs(&["Buff.Vitality"]),
+        max_stacks: 3,
+    });
+    assert_matches_fresh(&asc, "after vitality");
+
+    asc.apply_effect(GameplayEffect {
+        id: "regen".into(),
+        duration: EffectDuration::Duration { ticks: 35 },
+        period_ticks: Some(5),
+        modifiers: vec![AttributeModifier {
+            attribute: "Stamina".into(),
+            op: ModifierOp::Add,
+            magnitude: 7.5,
+        }],
+        granted_tags: GameplayTagContainer::from_strs(&["Buff.Regen"]),
+        max_stacks: 1,
+    });
+    assert_matches_fresh(&asc, "after regen");
+
+    for tick in 0..50 {
+        if tick == 4 {
+            // Stack vitality again.
+            asc.apply_effect(GameplayEffect {
+                id: "vitality".into(),
+                duration: EffectDuration::Duration { ticks: 25 },
+                period_ticks: None,
+                modifiers: vec![
+                    AttributeModifier {
+                        attribute: "MaxHealth".into(),
+                        op: ModifierOp::Add,
+                        magnitude: 100.0,
+                    },
+                    AttributeModifier {
+                        attribute: "AttackPower".into(),
+                        op: ModifierOp::Add,
+                        magnitude: 10.0,
+                    },
+                    AttributeModifier {
+                        attribute: "AttackPower".into(),
+                        op: ModifierOp::Multiply,
+                        magnitude: 1.5,
+                    },
+                ],
+                granted_tags: GameplayTagContainer::from_strs(&["Buff.Vitality"]),
+                max_stacks: 3,
+            });
+        }
+        if tick == 8 {
+            asc.try_activate("parity_slash").unwrap();
+        }
+        if tick == 14 {
+            // Direct external edit to base attribute while buffed!
+            asc.attributes.attributes.get_mut("Health").unwrap().base = 150.0;
+        }
+        if tick == 18 {
+            // Direct external edit to active effect stacks while clean!
+            if let Some(eff) = asc.active_effects.iter_mut().find(|e| e.effect.id == "vitality") {
+                eff.stacks = 3;
+            }
+        }
+        if tick == 22 {
+            // Direct external edit to bound max attribute!
+            asc.attributes.attributes.get_mut("MaxHealth").unwrap().base = 180.0;
+        }
+        if tick == 26 {
+            // Direct external poisoning of bounds!
+            let mana = asc.attributes.attributes.get_mut("Mana").unwrap();
+            mana.min = 300.0;
+            mana.max = 50.0;
+            mana.base = f64::NAN;
+        }
+        asc.step_tick();
+        assert_matches_fresh(&asc, &format!("tick {tick}"));
+    }
+}
+
+#[test]
+fn periodic_damage_immunity_order_independent_for_two_tick_buff() {
+    let immune_eff = || GameplayEffect {
+        id: "immune".into(),
+        duration: EffectDuration::Duration { ticks: 2 },
+        period_ticks: None,
+        modifiers: vec![],
+        granted_tags: GameplayTagContainer::from_strs(&["Status.DamageImmune"]),
+        max_stacks: 1,
+    };
+    let dot_eff = || GameplayEffect {
+        id: "burn_dmg".into(),
+        duration: EffectDuration::Duration { ticks: 3 },
+        period_ticks: Some(1),
+        modifiers: vec![AttributeModifier {
+            attribute: "Damage".into(),
+            op: ModifierOp::Add,
+            magnitude: 25.0,
+        }],
+        granted_tags: GameplayTagContainer::new(),
+        max_stacks: 1,
+    };
+
+    // Order A: [DamageImmune(ticks=2), DoT(period=1)]
+    let mut asc_a = build_combat_asc();
+    asc_a.apply_effect(immune_eff());
+    asc_a.apply_effect(dot_eff());
+
+    // Order B: [DoT(period=1), DamageImmune(ticks=2)]
+    let mut asc_b = build_combat_asc();
+    asc_b.apply_effect(dot_eff());
+    asc_b.apply_effect(immune_eff());
+
+    // Tick 1: DamageImmune has remaining_ticks 2 -> 1 (still alive!), so BOTH orders MUST block damage.
+    asc_a.step_tick();
+    asc_b.step_tick();
+    assert_eq!(asc_a.attributes.current("Health"), Some(200.0));
+    assert_eq!(asc_b.attributes.current("Health"), Some(200.0));
+
+    // Tick 2: DamageImmune expires (remaining_ticks 1 -> 0), so BOTH orders allow 25.0 damage.
+    asc_a.step_tick();
+    asc_b.step_tick();
+    assert_eq!(asc_a.attributes.current("Health"), Some(175.0));
+    assert_eq!(asc_b.attributes.current("Health"), Some(175.0));
+}
+
+#[test]
+fn attr_input_hash_does_not_collide_add_zero_with_override_two() {
+    let mut asc = build_combat_asc();
+    asc.apply_effect(GameplayEffect {
+        id: "mutable_mod".into(),
+        duration: EffectDuration::Infinite,
+        period_ticks: None,
+        modifiers: vec![AttributeModifier {
+            attribute: "AttackPower".into(),
+            op: ModifierOp::Add,
+            magnitude: 0.0,
+        }],
+        granted_tags: GameplayTagContainer::new(),
+        max_stacks: 1,
+    });
+    assert_eq!(asc.attributes.current("AttackPower"), Some(20.0));
+
+    // Mutate modifier externally in-place from (Add, 0.0) to (Override, 2.0) while cache is clean.
+    // Previously `(2u64).rotate_right(3) == 2.0_f64.to_bits()` collided with `(Add, 0.0)`.
+    let m = &mut asc.active_effects[0].effect.modifiers[0];
+    m.op = ModifierOp::Override;
+    m.magnitude = 2.0;
+
+    asc.step_tick();
+    assert_eq!(asc.attributes.current("AttackPower"), Some(2.0));
+}

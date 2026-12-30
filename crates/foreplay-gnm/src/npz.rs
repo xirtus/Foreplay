@@ -11,6 +11,9 @@ use std::io::{Cursor, Read};
 /// Largest single array accepted, in bytes. GNM Body's biggest basis is
 /// 383 x 37,105 x 3 floats (163 MB).
 const MAX_ARRAY_BYTES: u64 = 1 << 30;
+/// Maximum element count permitted for zero-width (`<U0`) string arrays to
+/// prevent OOM DoS from tiny crafted headers claiming huge shapes.
+const MAX_ZERO_WIDTH_ELEMENTS: usize = 1 << 20;
 
 /// One array, converted to a simple element type.
 #[derive(Clone, Debug, PartialEq)]
@@ -113,7 +116,7 @@ fn parse_npy(name: &str, raw: &[u8]) -> Result<Array, GnmError> {
     if raw.get(..6) != Some(b"\x93NUMPY") {
         return Err(bad(name, "not a .npy array"));
     }
-    let (start, len) = match raw.get(6).ok_or_else(short)? {
+    let (start, len): (usize, usize) = match raw.get(6).ok_or_else(short)? {
         1 => {
             let b = raw.get(8..10).ok_or_else(short)?;
             (10, usize::from(u16::from_le_bytes([b[0], b[1]])))
@@ -123,7 +126,8 @@ fn parse_npy(name: &str, raw: &[u8]) -> Result<Array, GnmError> {
             (12, u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
         }
     };
-    let header = raw.get(start..start + len).ok_or_else(short)?;
+    let header_end = start.checked_add(len).ok_or_else(short)?;
+    let header = raw.get(start..header_end).ok_or_else(short)?;
     let header = std::str::from_utf8(header).map_err(|_| bad(name, "header is not text"))?;
     let descr = field(header, "descr")
         .and_then(|s| s.strip_prefix('\''))
@@ -147,7 +151,7 @@ fn parse_npy(name: &str, raw: &[u8]) -> Result<Array, GnmError> {
         .try_fold(1usize, |a, &b| a.checked_mul(b))
         .ok_or_else(|| bad(name, "shape overflows"))?;
 
-    let body = &raw[start + len..];
+    let body = &raw[header_end..];
     let kind = descr.trim_start_matches(['<', '|', '=']);
     if descr.starts_with('>') {
         return Err(bad(name, "big-endian arrays are not supported"));
@@ -165,8 +169,14 @@ fn parse_npy(name: &str, raw: &[u8]) -> Result<Array, GnmError> {
     };
     let need = count.checked_mul(size).ok_or_else(short)?;
     let body = body.get(..need).ok_or_else(short)?;
-    // Zero-width text ('<U0') has no bytes to chunk.
+    // Zero-width text ('<U0') has no bytes to chunk; cap `count` to prevent OOM DoS.
     if size == 0 {
+        if count > MAX_ZERO_WIDTH_ELEMENTS {
+            return Err(bad(
+                name,
+                format!("zero-width string array element count {count} exceeds limit {MAX_ZERO_WIDTH_ELEMENTS}"),
+            ));
+        }
         return Ok(Array::Str {
             shape,
             data: vec![String::new(); count],
@@ -259,5 +269,28 @@ mod tests {
         assert!(parse_npy("a", &raw).is_err());
         raw.extend([0u8; 4]);
         assert_eq!(parse_npy("a", &raw).unwrap().shape(), [4]);
+    }
+
+    #[test]
+    fn zero_width_huge_shape_is_rejected_without_oom() {
+        let make_u0 = |shape: &str| {
+            let mut raw = b"\x93NUMPY\x01\x00".to_vec();
+            let head = format!("{{'descr': '<U0', 'fortran_order': False, 'shape': ({shape}), }}");
+            raw.extend(u16::try_from(head.len()).unwrap().to_le_bytes());
+            raw.extend(head.as_bytes());
+            raw
+        };
+        // Huge <U0 shape must fail cleanly instead of attempting multi-GiB allocation.
+        assert!(parse_npy("evil_u0", &make_u0("1000000000,")).is_err());
+        assert!(parse_npy("evil_u0_2d", &make_u0("10000, 10000")).is_err());
+        // Small valid <U0 shape still succeeds.
+        let ok = parse_npy("small_u0", &make_u0("4,")).unwrap();
+        assert_eq!(
+            ok,
+            Array::Str {
+                shape: vec![4],
+                data: vec![String::new(); 4],
+            }
+        );
     }
 }

@@ -70,6 +70,9 @@ pub(crate) fn validate_semantics(a: &AnatomyAsset) -> Result<(), AnatomyError> {
                 if p == NO_PARENT {
                     break;
                 }
+                if p as usize >= bones.len() {
+                    return bad(format!("bone {cursor}: parent {p} out of range"));
+                }
                 cursor = p as usize;
                 hops += 1;
                 if hops > bones.len() {
@@ -283,11 +286,19 @@ pub(crate) fn validate_semantics(a: &AnatomyAsset) -> Result<(), AnatomyError> {
         if g.first_vertex != vcur || g.vertex_count == 0 {
             return bad(format!("muscle group {gi}: vertex range not contiguous"));
         }
-        vcur += g.vertex_count;
-        if (g.first_vertex + g.vertex_count) as usize > mv.len()
-            || (g.first_triangle + g.triangle_count) as usize > mt.len()
-            || (g.first_fiber + g.fiber_count) as usize > fibers.len()
-        {
+        vcur = vcur
+            .checked_add(g.vertex_count)
+            .ok_or_else(|| AnatomyError::InvalidBlob(format!("muscle group {gi}: vertex range overflow")))?;
+        let v_end = (g.first_vertex as usize)
+            .checked_add(g.vertex_count as usize)
+            .ok_or_else(|| AnatomyError::InvalidBlob(format!("muscle group {gi}: vertex range overflow")))?;
+        let t_end = (g.first_triangle as usize)
+            .checked_add(g.triangle_count as usize)
+            .ok_or_else(|| AnatomyError::InvalidBlob(format!("muscle group {gi}: triangle range overflow")))?;
+        let f_end = (g.first_fiber as usize)
+            .checked_add(g.fiber_count as usize)
+            .ok_or_else(|| AnatomyError::InvalidBlob(format!("muscle group {gi}: fiber range overflow")))?;
+        if v_end > mv.len() || t_end > mt.len() || f_end > fibers.len() {
             return bad(format!("muscle group {gi}: range out of bounds"));
         }
         if g.origin_attachment as usize >= a.attachments().len()
@@ -309,9 +320,9 @@ pub(crate) fn validate_semantics(a: &AnatomyAsset) -> Result<(), AnatomyError> {
         if !(g.max_stress_kpa > 0.0) || !g.max_stress_kpa.is_finite() {
             return bad(format!("muscle group {gi}: bad stress"));
         }
-        for tri in &mt[g.first_triangle as usize..(g.first_triangle + g.triangle_count) as usize] {
+        for tri in &mt[g.first_triangle as usize..t_end] {
             for &vi in tri {
-                if vi < g.first_vertex || vi >= g.first_vertex + g.vertex_count {
+                if (vi as usize) < g.first_vertex as usize || (vi as usize) >= v_end {
                     return bad(format!("muscle group {gi}: triangle vertex outside group range"));
                 }
             }
@@ -367,11 +378,13 @@ pub(crate) fn validate_semantics(a: &AnatomyAsset) -> Result<(), AnatomyError> {
         if f.first_point != fcur_check {
             return bad(format!("fiber {fi}: points are not contiguous"));
         }
-        fcur_check += f.point_count;
-        if f.point_count < 2
-            || (f.first_point + f.point_count) as usize > fpts.len()
-            || fdirs.len() != fpts.len()
-        {
+        fcur_check = fcur_check
+            .checked_add(f.point_count)
+            .ok_or_else(|| AnatomyError::InvalidBlob(format!("fiber {fi}: point range overflow")))?;
+        let fp_end = (f.first_point as usize)
+            .checked_add(f.point_count as usize)
+            .ok_or_else(|| AnatomyError::InvalidBlob(format!("fiber {fi}: point range overflow")))?;
+        if f.point_count < 2 || fp_end > fpts.len() || fdirs.len() != fpts.len() {
             return bad(format!("fiber {fi}: bad point range"));
         }
         if f.flags & !FIBER_CENTERLINE != 0 {
@@ -498,28 +511,32 @@ pub(crate) fn validate_semantics(a: &AnatomyAsset) -> Result<(), AnatomyError> {
     if cells.len() != regions.len() {
         return bad("fascia cell/region count mismatch");
     }
+    let mut edges: Vec<(u64, bool)> = Vec::new();
     for (ci, c) in cells.iter().enumerate() {
         let v0 = c.first_vertex as usize;
-        let v1 = v0 + c.vertex_count as usize;
+        let v1 = v0
+            .checked_add(c.vertex_count as usize)
+            .ok_or_else(|| AnatomyError::InvalidBlob(format!("fascia cell {ci}: vertex range overflow")))?;
         let t0 = c.first_triangle as usize;
-        let t1 = t0 + c.triangle_count as usize;
+        let t1 = t0
+            .checked_add(c.triangle_count as usize)
+            .ok_or_else(|| AnatomyError::InvalidBlob(format!("fascia cell {ci}: triangle range overflow")))?;
         if v1 > fv.len() || t1 > ft.len() || c.vertex_count < 4 || c.triangle_count < 4 {
             return bad(format!("fascia cell {ci}: range out of bounds"));
         }
-        let mut edges: std::collections::HashMap<(u32, u32), i32> = std::collections::HashMap::new();
+        edges.clear();
+        edges.reserve((t1 - t0) * 3);
         let mut vol = 0.0f64;
         for t in &ft[t0..t1] {
             for &vi in t {
-                if vi < c.first_vertex || vi >= c.first_vertex + c.vertex_count {
+                if (vi as usize) < v0 || (vi as usize) >= v1 {
                     return bad(format!("fascia cell {ci}: triangle vertex outside cell range"));
                 }
             }
-            edges.entry((t[0], t[1])).or_insert(0);
-            *edges.get_mut(&(t[0], t[1])).unwrap() += 1;
-            edges.entry((t[1], t[2])).or_insert(0);
-            *edges.get_mut(&(t[1], t[2])).unwrap() += 1;
-            edges.entry((t[2], t[0])).or_insert(0);
-            *edges.get_mut(&(t[2], t[0])).unwrap() += 1;
+            for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (lo, hi, fwd) = if u < v { (u, v, true) } else { (v, u, false) };
+                edges.push((((lo as u64) << 32) | (hi as u64), fwd));
+            }
             let a = from4(fv[t[0] as usize]);
             let b = from4(fv[t[1] as usize]);
             let cc = from4(fv[t[2] as usize]);
@@ -531,13 +548,24 @@ pub(crate) fn validate_semantics(a: &AnatomyAsset) -> Result<(), AnatomyError> {
         if !(vol > 0.0) {
             return bad(format!("fascia cell {ci}: non-positive volume"));
         }
-        if !edges.values().all(|&v| v == 1) {
-            return bad(format!("fascia cell {ci}: inconsistent/duplicate directed edges"));
+        if !edges.len().is_multiple_of(2) {
+            return bad(format!("fascia cell {ci}: boundary edge without opposite half-edge"));
         }
-        for (&(x, y), _) in edges.iter() {
-            if edges.get(&(y, x)).copied().unwrap_or(0) != 1 {
+        edges.sort_unstable();
+        let mut prev_key: Option<u64> = None;
+        for pair in edges.chunks_exact(2) {
+            let (k0, d0) = pair[0];
+            let (k1, d1) = pair[1];
+            if prev_key == Some(k0) {
+                return bad(format!("fascia cell {ci}: inconsistent/duplicate directed edges"));
+            }
+            if k0 != k1 {
                 return bad(format!("fascia cell {ci}: boundary edge without opposite half-edge"));
             }
+            if d0 || !d1 {
+                return bad(format!("fascia cell {ci}: inconsistent/duplicate directed edges"));
+            }
+            prev_key = Some(k0);
         }
         if c.flags & FASCIA_CELL_CLOSED == 0 {
             return bad(format!("fascia cell {ci}: closed flag missing"));
@@ -547,10 +575,13 @@ pub(crate) fn validate_semantics(a: &AnatomyAsset) -> Result<(), AnatomyError> {
         }
     }
     for (ri, r) in regions.iter().enumerate() {
-        if (r.first_cell + r.cell_count) as usize > cells.len()
-            || (r.first_triangle + r.triangle_count) as usize > ft.len()
-            || r.material > FASCIA_MATERIAL_CRANIAL
-        {
+        let c_end = (r.first_cell as usize)
+            .checked_add(r.cell_count as usize)
+            .ok_or_else(|| AnatomyError::InvalidBlob(format!("fascia region {ri}: cell range overflow")))?;
+        let t_end = (r.first_triangle as usize)
+            .checked_add(r.triangle_count as usize)
+            .ok_or_else(|| AnatomyError::InvalidBlob(format!("fascia region {ri}: triangle range overflow")))?;
+        if c_end > cells.len() || t_end > ft.len() || r.material > FASCIA_MATERIAL_CRANIAL {
             return bad(format!("fascia region {ri}: bad range/material"));
         }
     }

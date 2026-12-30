@@ -34,14 +34,78 @@ impl SparseShape {
         s
     }
 
+    #[inline]
     fn add_into(&self, out: &mut [V3], w: f32) {
         if w == 0.0 {
             return;
         }
         for (&i, d) in self.index.iter().zip(&self.delta) {
-            for (o, d) in out[i as usize].iter_mut().zip(d) {
-                *o += d * w;
-            }
+            let o = &mut out[i as usize];
+            o[0] += d[0] * w;
+            o[1] += d[1] * w;
+            o[2] += d[2] * w;
+        }
+    }
+}
+
+/// Static identity baked once for a character (`template + identity` vertices and
+/// joints), avoiding dense identity basis evaluation on every animation frame.
+#[derive(Clone, Debug)]
+pub struct BakedIdentity {
+    /// Unposed vertices with identity coefficients already applied.
+    vertices: Vec<V3>,
+    /// Unposed joints with identity coefficients already applied.
+    joints: Vec<V3>,
+    /// Precomputed parent-relative joint offsets (`joints[j] - joints[parent[j]]`).
+    joint_offsets: Vec<V3>,
+}
+
+impl BakedIdentity {
+    /// Unposed vertices with identity coefficients already applied.
+    #[must_use]
+    pub fn vertices(&self) -> &[V3] {
+        &self.vertices
+    }
+
+    /// Unposed joint positions with identity coefficients already applied.
+    #[must_use]
+    pub fn joints(&self) -> &[V3] {
+        &self.joints
+    }
+}
+
+/// Reusable per-frame scratch buffers for zero-allocation GNM evaluation.
+#[derive(Clone, Debug, Default)]
+pub struct GnmScratch {
+    /// Output vertices written by `evaluate_into` / `evaluate_baked_into`.
+    pub vertices: Vec<V3>,
+    rot: Vec<V3>,
+    local: Vec<M3>,
+    world: Vec<(M3, V3)>,
+    skin: Vec<(M3, V3)>,
+    joints: Vec<V3>,
+}
+
+impl GnmScratch {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pre-allocates all scratch buffers sized for `model` so subsequent
+    /// `evaluate_into` / `evaluate_baked_into` calls perform zero heap allocations.
+    #[must_use]
+    pub fn for_model(model: &GnmModel) -> Self {
+        let nv = model.template.len();
+        let nj = model.template_joints.len();
+        let ns = model.skin_joints.len();
+        Self {
+            vertices: Vec::with_capacity(nv),
+            rot: Vec::with_capacity(nj),
+            local: Vec::with_capacity(nj),
+            world: Vec::with_capacity(nj),
+            skin: Vec::with_capacity(ns),
+            joints: Vec::with_capacity(nj),
         }
     }
 }
@@ -83,8 +147,10 @@ pub struct GnmModel {
     pub vertex_groups: Vec<(String, Vec<f32>)>,
     /// The vertex on the other side of the face, if the file has it.
     pub mirror: Vec<u32>,
-    /// Per vertex: skin joint and weight.
-    skin: Vec<Vec<(u16, f32)>>,
+    /// CSR offsets into `skin_entries` (length `nv + 1`).
+    skin_offsets: Vec<u32>,
+    /// Contiguous `(skin_joint, weight)` entries for all vertices.
+    skin_entries: Vec<(u16, f32)>,
     skin_joints: Vec<SkinJoint>,
     bone_axes: Vec<M3>,
     bone_aligned: bool,
@@ -245,12 +311,39 @@ impl GnmModel {
         if s != [skin_joints.len(), nv] {
             return Err(bad(weights_key, format!("unexpected shape {s:?}")));
         }
-        let mut skin = vec![Vec::new(); nv];
+        if skin_joints.len() > usize::from(u16::MAX) + 1 {
+            return Err(bad(weights_key, "too many joints"));
+        }
+        // Build contiguous CSR (`skin_offsets` + `skin_entries`) in 2 passes with
+        // zero per-vertex heap allocations, preserving ascending joint order per vertex.
+        let mut counts = vec![0u32; nv];
+        for row in w.chunks_exact(nv) {
+            for (v, &weight) in row.iter().enumerate() {
+                if weight != 0.0 {
+                    counts[v] = counts[v]
+                        .checked_add(1)
+                        .ok_or_else(|| bad(weights_key, "skin weight count overflow"))?;
+                }
+            }
+        }
+        let mut skin_offsets = vec![0u32; nv + 1];
+        let mut total_skin = 0u32;
+        for v in 0..nv {
+            skin_offsets[v] = total_skin;
+            total_skin = total_skin
+                .checked_add(counts[v])
+                .ok_or_else(|| bad(weights_key, "skin weight table overflow"))?;
+        }
+        skin_offsets[nv] = total_skin;
+        let mut cursor = skin_offsets[..nv].to_vec();
+        let mut skin_entries = vec![(0u16, 0.0f32); total_skin as usize];
         for (j, row) in w.chunks_exact(nv).enumerate() {
             let j = u16::try_from(j).map_err(|_| bad(weights_key, "too many joints"))?;
-            for (v, &w) in row.iter().enumerate() {
-                if w != 0.0 {
-                    skin[v].push((j, w));
+            for (v, &weight) in row.iter().enumerate() {
+                if weight != 0.0 {
+                    let slot = cursor[v] as usize;
+                    skin_entries[slot] = (j, weight);
+                    cursor[v] += 1;
                 }
             }
         }
@@ -320,7 +413,8 @@ impl GnmModel {
             triangles,
             vertex_groups,
             mirror,
-            skin,
+            skin_offsets,
+            skin_entries,
             skin_joints,
             bone_axes,
             correctives,
@@ -361,67 +455,231 @@ impl GnmModel {
         j
     }
 
-    /// The full model: shape, pose correctives and linear blend skinning.
+    /// Pre-applies static identity shapes and joints once for a character.
     #[must_use]
-    pub fn evaluate(&self, identity: &[f32], expression: &[f32], pose: &Pose) -> Vec<V3> {
-        let mut verts = self.bind_pose(identity, expression);
+    pub fn bake_identity(&self, identity: &[f32]) -> BakedIdentity {
+        let mut vertices = self.template.clone();
+        for (s, &w) in self.identity.iter().zip(identity) {
+            s.add_into(&mut vertices, w);
+        }
         let joints = self.joints(identity);
+        let joint_offsets = (0..joints.len())
+            .map(|j| {
+                if j == 0 {
+                    [0.0; 3]
+                } else {
+                    sub(joints[j], joints[self.joint_parents[j]])
+                }
+            })
+            .collect();
+        BakedIdentity {
+            vertices,
+            joints,
+            joint_offsets,
+        }
+    }
+
+    /// Evaluates expression, pose correctives, and linear blend skinning from a
+    /// pre-baked identity into reusable `scratch` buffers (zero heap allocations
+    /// once `scratch` is sized for this model). Output is stored in `scratch.vertices`.
+    ///
+    /// # Errors
+    /// Returns [`GnmError::Length`] if `baked` was produced for a model with a
+    /// different vertex or joint count.
+    pub fn evaluate_baked_into(
+        &self,
+        baked: &BakedIdentity,
+        expression: &[f32],
+        pose: &Pose,
+        scratch: &mut GnmScratch,
+    ) -> Result<(), GnmError> {
+        if baked.vertices.len() != self.template.len() {
+            return Err(GnmError::Length {
+                what: "baked identity vertices",
+                expected: self.template.len(),
+                got: baked.vertices.len(),
+            });
+        }
+        if baked.joints.len() != self.template_joints.len() {
+            return Err(GnmError::Length {
+                what: "baked identity joints",
+                expected: self.template_joints.len(),
+                got: baked.joints.len(),
+            });
+        }
+        if baked.joint_offsets.len() != self.template_joints.len() {
+            return Err(GnmError::Length {
+                what: "baked identity joint offsets",
+                expected: self.template_joints.len(),
+                got: baked.joint_offsets.len(),
+            });
+        }
+        scratch.vertices.clear();
+        scratch.vertices.extend_from_slice(&baked.vertices);
+        for (s, &w) in self.expression.iter().zip(expression) {
+            s.add_into(&mut scratch.vertices, w);
+        }
+        self.apply_pose_and_skin_into(
+            &baked.joints,
+            Some(&baked.joint_offsets),
+            pose,
+            scratch,
+        );
+        Ok(())
+    }
+
+    /// Convenience wrapper over [`Self::evaluate_baked_into`] returning an owned vertex buffer.
+    ///
+    /// # Errors
+    /// Returns [`GnmError::Length`] if `baked` was produced for a model with a
+    /// different vertex or joint count.
+    pub fn evaluate_baked(
+        &self,
+        baked: &BakedIdentity,
+        expression: &[f32],
+        pose: &Pose,
+    ) -> Result<Vec<V3>, GnmError> {
+        let mut scratch = GnmScratch::for_model(self);
+        self.evaluate_baked_into(baked, expression, pose, &mut scratch)?;
+        Ok(scratch.vertices)
+    }
+
+    /// Evaluates the full model (identity, expression, pose correctives, and linear
+    /// blend skinning) into reusable `scratch` buffers with zero heap allocations
+    /// once `scratch` is sized for this model. Output is stored in `scratch.vertices`.
+    pub fn evaluate_into(
+        &self,
+        identity: &[f32],
+        expression: &[f32],
+        pose: &Pose,
+        scratch: &mut GnmScratch,
+    ) {
+        scratch.vertices.clear();
+        scratch.vertices.extend_from_slice(&self.template);
+        for (s, &w) in self.identity.iter().zip(identity) {
+            s.add_into(&mut scratch.vertices, w);
+        }
+        for (s, &w) in self.expression.iter().zip(expression) {
+            s.add_into(&mut scratch.vertices, w);
+        }
+
+        scratch.joints.clear();
+        scratch.joints.extend_from_slice(&self.template_joints);
+        for (shape, &w) in self.joint_identity.iter().zip(identity) {
+            if w == 0.0 {
+                continue;
+            }
+            for (o, d) in scratch.joints.iter_mut().zip(shape) {
+                o[0] += d[0] * w;
+                o[1] += d[1] * w;
+                o[2] += d[2] * w;
+            }
+        }
+
+        // Split borrow: temporarily move `scratch.joints` out so we can pass `&[V3]`
+        // alongside `&mut GnmScratch` with zero cloning or reallocation.
+        let joints = std::mem::take(&mut scratch.joints);
+        self.apply_pose_and_skin_into(&joints, None, pose, scratch);
+        scratch.joints = joints;
+    }
+
+    fn apply_pose_and_skin_into(
+        &self,
+        joints: &[V3],
+        joint_offsets: Option<&[V3]>,
+        pose: &Pose,
+        scratch: &mut GnmScratch,
+    ) {
         let nj = joints.len();
-        let mut rot = pose.rotations.clone();
-        rot.resize(nj, [0.0; 3]);
+        scratch.rot.clear();
+        let copy_n = pose.rotations.len().min(nj);
+        scratch.rot.extend_from_slice(&pose.rotations[..copy_n]);
+        scratch.rot.resize(nj, [0.0; 3]);
         if self.bone_aligned {
-            for (r, b) in rot.iter_mut().zip(&self.bone_axes) {
+            for (r, b) in scratch.rot.iter_mut().zip(&self.bone_axes) {
                 *r = apply(b, *r);
             }
         }
-        let local: Vec<M3> = rot.iter().map(|r| rotation(*r)).collect();
+
+        scratch.local.clear();
+        scratch.local.extend(scratch.rot.iter().map(|&r| rotation(r)));
 
         for (j, rows) in self.correctives.chunks_exact(9).enumerate() {
+            if scratch.rot[j] == [0.0; 3] {
+                continue;
+            }
+            let loc = &scratch.local[j];
             for (k, row) in rows.iter().enumerate() {
                 let rest = if k % 4 == 0 { 1.0 } else { 0.0 };
-                row.add_into(&mut verts, local[j][k / 3][k % 3] - rest);
+                let w = loc[k / 3][k % 3] - rest;
+                if w != 0.0 {
+                    row.add_into(&mut scratch.vertices, w);
+                }
             }
         }
 
         // Forward kinematics: world rotation and world position per joint.
-        let mut world: Vec<(M3, V3)> = Vec::with_capacity(nj);
+        scratch.world.clear();
         for j in 0..nj {
-            world.push(if j == 0 {
-                (local[0], add(joints[0], pose.translation))
+            let entry = if j == 0 {
+                (scratch.local[0], add(joints[0], pose.translation))
             } else {
                 let p = self.joint_parents[j];
-                let offset = sub(joints[j], joints[p]);
-                let (r, t) = &world[p];
-                (mul(r, &local[j]), add(apply(r, offset), *t))
-            });
+                let offset = match joint_offsets {
+                    Some(offs) => offs[j],
+                    None => sub(joints[j], joints[p]),
+                };
+                let (r, t) = &scratch.world[p];
+                (mul(r, &scratch.local[j]), add(apply(r, offset), *t))
+            };
+            scratch.world.push(entry);
         }
+
         // Bind-to-world transform per skin joint, twist helpers included.
-        let skin: Vec<(M3, V3)> = self
-            .skin_joints
-            .iter()
-            .map(|s| {
-                let (mut r, t) = world[s.control];
-                if let Some((driver, fraction)) = s.twist {
-                    let axis = self.bone_axes[s.control].map(|row| row[2]);
-                    let own = if driver == s.control { 1.0 } else { 0.0 };
-                    let angle = (fraction - own) * twist_angle(rot[driver], axis);
-                    r = mul(&r, &rotation(axis.map(|a| a * angle)));
-                }
-                (r, sub(t, apply(&r, joints[s.control])))
-            })
-            .collect();
-        for (v, weights) in verts.iter_mut().zip(&self.skin) {
-            let mut o = [0.0; 3];
-            for &(j, w) in weights {
-                let (r, t) = &skin[usize::from(j)];
-                let p = add(apply(r, *v), *t);
-                for (o, p) in o.iter_mut().zip(p) {
-                    *o += w * p;
-                }
+        scratch.skin.clear();
+        for s in &self.skin_joints {
+            let (mut r, t) = scratch.world[s.control];
+            if let Some((driver, fraction)) = s.twist {
+                let axis = self.bone_axes[s.control].map(|row| row[2]);
+                let own = if driver == s.control { 1.0 } else { 0.0 };
+                let angle = (fraction - own) * twist_angle(scratch.rot[driver], axis);
+                r = mul(&r, &rotation(axis.map(|a| a * angle)));
             }
-            *v = o;
+            scratch.skin.push((r, sub(t, apply(&r, joints[s.control]))));
         }
-        verts
+
+        // Contiguous CSR linear blend skinning.
+        let offsets = &self.skin_offsets;
+        let entries = &self.skin_entries;
+        let skin = &scratch.skin;
+        for (vi, v) in scratch.vertices.iter_mut().enumerate() {
+            let start = offsets[vi] as usize;
+            let end = offsets[vi + 1] as usize;
+            let vx = v[0];
+            let vy = v[1];
+            let vz = v[2];
+            let mut ox = 0.0f32;
+            let mut oy = 0.0f32;
+            let mut oz = 0.0f32;
+            for &(j, w) in &entries[start..end] {
+                let (r, t) = &skin[usize::from(j)];
+                let px = r[0][0] * vx + r[0][1] * vy + r[0][2] * vz + t[0];
+                let py = r[1][0] * vx + r[1][1] * vy + r[1][2] * vz + t[1];
+                let pz = r[2][0] * vx + r[2][1] * vy + r[2][2] * vz + t[2];
+                ox += w * px;
+                oy += w * py;
+                oz += w * pz;
+            }
+            *v = [ox, oy, oz];
+        }
+    }
+
+    /// The full model: shape, pose correctives and linear blend skinning.
+    #[must_use]
+    pub fn evaluate(&self, identity: &[f32], expression: &[f32], pose: &Pose) -> Vec<V3> {
+        let mut scratch = GnmScratch::for_model(self);
+        self.evaluate_into(identity, expression, pose, &mut scratch);
+        scratch.vertices
     }
 }
 
@@ -443,8 +701,13 @@ fn mul(a: &M3, b: &M3) -> M3 {
 }
 
 /// Rodrigues' formula (`axis_angle_to_rotation_matrix`).
+#[inline]
 fn rotation(r: V3) -> M3 {
-    let angle = dot(r, r).max(1e-8).sqrt();
+    let sq = dot(r, r);
+    if sq == 0.0 {
+        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    }
+    let angle = sq.max(1e-8).sqrt();
     let [x, y, z] = r.map(|c| c / angle);
     let (s, c) = angle.sin_cos();
     let k: M3 = [[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]];
@@ -472,4 +735,166 @@ fn twist_angle(r: V3, axis: V3) -> f32 {
         (h.cos(), 0.5 * h.sin() / h)
     };
     2.0 * (scale * dot(r, axis)).atan2(real)
+}
+
+#[cfg(test)]
+mod bench_tests {
+    use super::*;
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    fn synthetic_large_model(nv: usize, nj: usize, n_id: usize, n_expr: usize) -> GnmModel {
+        let identity_m3: M3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let template: Vec<V3> = (0..nv)
+            .map(|i| {
+                let f = i as f32 * 0.001;
+                [f.sin(), f.cos(), (f * 0.5).sin()]
+            })
+            .collect();
+        let template_joints: Vec<V3> = (0..nj).map(|j| [0.0, j as f32 * 0.08, 0.0]).collect();
+        let identity: Vec<SparseShape> = (0..n_id)
+            .map(|c| {
+                let index: Vec<u32> = (0..nv as u32).collect();
+                let delta: Vec<V3> = (0..nv)
+                    .map(|i| {
+                        let s = ((c + 1) * 31 + i) as f32 * 1e-5;
+                        [s.sin() * 0.01, s.cos() * 0.01, (s * 0.7).sin() * 0.01]
+                    })
+                    .collect();
+                SparseShape { index, delta }
+            })
+            .collect();
+        let joint_identity: Vec<Vec<V3>> = (0..n_id)
+            .map(|c| {
+                (0..nj)
+                    .map(|j| [(c + j) as f32 * 1e-4, 0.0, 0.0])
+                    .collect()
+            })
+            .collect();
+        let expression: Vec<SparseShape> = (0..n_expr)
+            .map(|c| {
+                // Regional expression (~12% of vertices).
+                let step = 8;
+                let offset = c % step;
+                let mut index = Vec::with_capacity(nv / step + 1);
+                let mut delta = Vec::with_capacity(nv / step + 1);
+                for i in (offset..nv).step_by(step) {
+                    index.push(i as u32);
+                    let s = ((c + 1) * 17 + i) as f32 * 1e-4;
+                    delta.push([s.sin() * 0.005, s.cos() * 0.005, 0.002]);
+                }
+                SparseShape { index, delta }
+            })
+            .collect();
+        let joint_parents: Vec<usize> = (0..nj).map(|j| j.saturating_sub(1)).collect();
+        let skin_joints: Vec<SkinJoint> = (0..nj)
+            .map(|control| SkinJoint {
+                control,
+                twist: None,
+            })
+            .collect();
+        let mut skin_offsets = Vec::with_capacity(nv + 1);
+        let mut skin_entries = Vec::with_capacity(nv * 3);
+        for v in 0..nv {
+            skin_offsets.push(skin_entries.len() as u32);
+            let j0 = (v % nj) as u16;
+            let j1 = ((v + 1) % nj) as u16;
+            let j2 = ((v + 2) % nj) as u16;
+            skin_entries.push((j0, 0.6));
+            skin_entries.push((j1, 0.3));
+            skin_entries.push((j2, 0.1));
+        }
+        skin_offsets.push(skin_entries.len() as u32);
+        GnmModel {
+            variant: "bench_body".into(),
+            version: "1.0".into(),
+            template,
+            template_joints,
+            identity,
+            identity_names: (0..n_id).map(|i| format!("id_{i}")).collect(),
+            joint_identity,
+            expression,
+            expression_names: (0..n_expr).map(|i| format!("ex_{i}")).collect(),
+            joint_names: (0..nj).map(|i| format!("j_{i}")).collect(),
+            joint_parents,
+            triangles: Vec::new(),
+            vertex_groups: Vec::new(),
+            mirror: Vec::new(),
+            skin_offsets,
+            skin_entries,
+            skin_joints,
+            bone_axes: vec![identity_m3; nj],
+            bone_aligned: false,
+            correctives: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn bench_gnm_frame_evaluate() {
+        // Realistic GNM scale: 10,000 verts, 24 joints, 128 identity shapes, 32 expression shapes.
+        let model = synthetic_large_model(10_000, 24, 128, 32);
+        let id_w: Vec<f32> = (0..128).map(|i| (i as f32 * 0.13).sin() * 0.5).collect();
+        let ex_w: Vec<f32> = (0..32)
+            .map(|i| if i % 4 == 0 { 0.4 } else { 0.0 })
+            .collect();
+        let pose = Pose {
+            rotations: (0..24)
+                .map(|j| [0.05 * (j as f32).sin(), 0.03 * (j as f32).cos(), 0.02])
+                .collect(),
+            translation: [0.1, -0.05, 0.2],
+        };
+
+        let ref_out = model.evaluate(&id_w, &ex_w, &pose);
+        let baked = model.bake_identity(&id_w);
+        assert_eq!(baked.vertices().len(), model.template.len());
+        assert_eq!(baked.joints().len(), model.template_joints.len());
+        let mut scratch = GnmScratch::for_model(&model);
+        model.evaluate_into(&id_w, &ex_w, &pose, &mut scratch);
+        assert_eq!(scratch.vertices, ref_out, "evaluate_into must be bit-exact with evaluate");
+        model
+            .evaluate_baked_into(&baked, &ex_w, &pose, &mut scratch)
+            .unwrap();
+        assert_eq!(
+            scratch.vertices, ref_out,
+            "evaluate_baked_into must be bit-exact with evaluate"
+        );
+
+        // Mismatched BakedIdentity must return Err instead of panicking.
+        let small_model = synthetic_large_model(16, 4, 2, 2);
+        let small_baked = small_model.bake_identity(&[0.1, 0.2]);
+        assert!(matches!(
+            model.evaluate_baked_into(&small_baked, &ex_w, &pose, &mut scratch),
+            Err(GnmError::Length { .. })
+        ));
+        assert!(matches!(
+            model.evaluate_baked(&small_baked, &ex_w, &pose),
+            Err(GnmError::Length { .. })
+        ));
+
+        const ITERS: usize = 30;
+        let start_full = Instant::now();
+        let mut checksum_full = 0.0f32;
+        for _ in 0..ITERS {
+            model.evaluate_into(&id_w, &ex_w, &pose, &mut scratch);
+            checksum_full += scratch.vertices[0][0] + scratch.vertices[scratch.vertices.len() - 1][2];
+            black_box(&scratch.vertices);
+        }
+        let us_full = start_full.elapsed().as_secs_f64() * 1e6 / (ITERS as f64);
+
+        const BAKED_ITERS: usize = 300;
+        let start_baked = Instant::now();
+        let mut checksum_baked = 0.0f32;
+        for _ in 0..BAKED_ITERS {
+            model
+                .evaluate_baked_into(&baked, &ex_w, &pose, &mut scratch)
+                .unwrap();
+            checksum_baked += scratch.vertices[0][0] + scratch.vertices[scratch.vertices.len() - 1][2];
+            black_box(&scratch.vertices);
+        }
+        let us_baked = start_baked.elapsed().as_secs_f64() * 1e6 / (BAKED_ITERS as f64);
+        eprintln!(
+            "GNM_EVAL_BENCH_AFTER us_full_into={us_full:.1} us_baked_into={us_baked:.1} checksum_full={checksum_full:.6} checksum_baked={:.6}",
+            checksum_baked * (ITERS as f32 / BAKED_ITERS as f32)
+        );
+    }
 }
