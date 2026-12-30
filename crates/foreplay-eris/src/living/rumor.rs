@@ -158,13 +158,29 @@ impl RumorSlot {
     /// using shift + quadratic approximation of `2^(-age / half_life_s)`.
     ///
     /// `u_q8_scale` must be pre-scaled as `256.0 / half_life_s`.
+    /// Returns `0` for any non-finite timestamp, clock, age, or scale (or negative scale)
+    /// so poisoned `NaN`/`±inf` inputs never saturate into maximum salience.
     #[inline]
-    fn effective_salience_key_scaled(self, now_s: f32, u_q8_scale: f32) -> u32 {
+    pub(crate) fn effective_salience_key_scaled(self, now_s: f32, u_q8_scale: f32) -> u32 {
+        if !now_s.is_finite()
+            || !self.timestamp_s.is_finite()
+            || !u_q8_scale.is_finite()
+            || u_q8_scale < 0.0
+        {
+            return 0;
+        }
         let age = now_s - self.timestamp_s;
+        if !age.is_finite() {
+            return 0;
+        }
         if age <= 0.0 {
             return u32::from(self.salience_u16) << 16;
         }
-        let u_q8 = (age * u_q8_scale) as u32;
+        let scaled = age * u_q8_scale;
+        if !scaled.is_finite() {
+            return 0;
+        }
+        let u_q8 = scaled as u32;
         let shift = u_q8 >> 8;
         if shift >= 16 {
             return 0;
@@ -367,13 +383,19 @@ impl VenueRumorRing {
                 }
             }
         }
+        if !now_s.is_finite() || half_life_s.is_nan() || half_life_s <= 0.0 {
+            return false;
+        }
         let u_q8_scale = 256.0 / half_life_s.max(1.0);
         let in_score = rumor.effective_salience_key_scaled(now_s, u_q8_scale);
         let mut victim = 0usize;
         let mut min_score = self.slots[0].effective_salience_key_scaled(now_s, u_q8_scale);
         for i in 1..RING_SLOTS {
             let sc = self.slots[i].effective_salience_key_scaled(now_s, u_q8_scale);
-            if sc < min_score || (sc == min_score && self.slots[i].timestamp_s < self.slots[victim].timestamp_s) {
+            let older_or_poisoned = (!self.slots[i].timestamp_s.is_finite()
+                && self.slots[victim].timestamp_s.is_finite())
+                || self.slots[i].timestamp_s < self.slots[victim].timestamp_s;
+            if sc < min_score || (sc == min_score && older_or_poisoned) {
                 min_score = sc;
                 victim = i;
             }
@@ -510,6 +532,9 @@ impl VenueRumorRing {
     ///
     /// Returns the number of pruned slots.
     pub fn decay_and_prune(&mut self, now_s: f32, cutoff_s: f32) -> usize {
+        if !now_s.is_finite() || !cutoff_s.is_finite() {
+            return 0;
+        }
         let old_n = self.count as usize;
         if old_n == 0 {
             self.last_prune_s = now_s;
@@ -523,7 +548,7 @@ impl VenueRumorRing {
         let mut min_ts = f32::INFINITY;
         for read in 0..old_n {
             let s = self.slots[read];
-            if !s.is_empty() && now_s - s.timestamp_s <= cutoff_s {
+            if !s.is_empty() && s.timestamp_s.is_finite() && now_s - s.timestamp_s <= cutoff_s {
                 self.slots[write] = s;
                 bloom |= RumorSlot::bloom_bits_for(s.event_id);
                 if s.salience_u16 > max_sal {
@@ -792,7 +817,9 @@ impl CityRumorBoard {
         )
     }
 
-    /// Patron enters `venue` and drops their top rumor into the venue ring in O(1).
+    /// Patron enters `venue` and drops their top rumor into the venue ring in O(1),
+    /// comparing decayed effective salience at `now_s` so fresh crimes and flirts
+    /// can evict stale decayed slots.
     ///
     /// Returns `true` if the ring accepted a new rumor slot.
     #[inline]
@@ -809,10 +836,10 @@ impl CityRumorBoard {
         if rumor.is_empty() {
             return false;
         }
-        if rumor.timestamp_s <= 0.0 && now_s > 0.0 {
+        if rumor.timestamp_s <= 0.0 && now_s.is_finite() && now_s > 0.0 {
             rumor.timestamp_s = now_s;
         }
-        ring.post(rumor)
+        ring.post_decayed(rumor, now_s, DEFAULT_HALF_LIFE_S)
     }
 
     /// Patron exits `venue` and samples up to `max_take` novel hot rumors in O(1)

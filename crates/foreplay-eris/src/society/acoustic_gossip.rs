@@ -20,6 +20,10 @@ use crate::acoustic::{
     ALERT_AUDIBILITY_THRESHOLD, CONVERSATION_DB_SPL, DEFAULT_AMBIENT_DB, SHOUT_DB_SPL,
     SUNG_DB_SPL, WHISPER_DB_SPL, audibility, hearing_range_m,
 };
+use crate::living::rumor::{
+    PatronRumorState, RING_SLOTS, RumorSlot, TOPIC_FLAG_DANGER, TOPIC_FLAG_FLIRT,
+    TOPIC_FLAG_MAJOR, VenueRumorRing,
+};
 
 /// Fixed per-town voice staging capacity matching [`MAX_ACTIVE_MEMES`].
 pub const ACOUSTIC_RING_CAP: usize = 32;
@@ -27,8 +31,11 @@ pub const ACOUSTIC_RING_CAP: usize = 32;
 const SEEN_RING_CAP: usize = 64;
 const MAX_CROWD_DISTANCE_M: f32 = 2_000.0;
 const MAX_CROWD_AMBIENT_DB: f32 = 82.0;
+const MAX_VENUE_NOISE_BOOST_DB: f32 = 18.0;
 
 const _: () = assert!(ACOUSTIC_RING_CAP == MAX_ACTIVE_MEMES);
+const _: () = assert!(ACOUSTIC_RING_CAP <= 32);
+const _: () = assert!(RING_SLOTS <= ACOUSTIC_RING_CAP);
 
 #[inline]
 fn finite_or_zero(v: f32) -> f32 {
@@ -203,6 +210,44 @@ impl AcousticBroadcast {
         }
     }
 
+    /// Builds a zero-alloc voice packet from a [`RumorSlot`].
+    ///
+    /// - [`TOPIC_FLAG_DANGER`] | [`TOPIC_FLAG_MAJOR`] maps to `Shouting` (`88 dB`, `90 m`, `barge_in = true`).
+    /// - [`TOPIC_FLAG_FLIRT`] maps to `Whisper` (`40 dB`, `8 m`, `barge_in = false`).
+    /// - Normal gossip maps to `Conversational` (`62 dB`, `45 m`, `barge_in = false`).
+    ///
+    /// Deterministically hashes `slot` fields into a non-zero `meme_id` and guarantees
+    /// finite floats and valid UTF-8 `headline_bytes`.
+    #[must_use]
+    pub fn from_rumor_slot(slot: RumorSlot, town: u16, headline: &str) -> Self {
+        let flags = slot.topic_hash_u16;
+        let (effort_code, barge_in, range_m) =
+            if (flags & (TOPIC_FLAG_DANGER | TOPIC_FLAG_MAJOR)) != 0 {
+                (2u8, true, 90.0_f32)
+            } else if (flags & TOPIC_FLAG_FLIRT) != 0 {
+                (0u8, false, 8.0_f32)
+            } else {
+                (1u8, false, 45.0_f32)
+            };
+        let mut headline_bytes = [0u8; 96];
+        let mut end = headline.len().min(96);
+        while end > 0 && !headline.is_char_boundary(end) {
+            end -= 1;
+        }
+        headline_bytes[..end].copy_from_slice(&headline.as_bytes()[..end]);
+        let viseme_hints = ascii_viseme_hints(&headline_bytes[..end]);
+        Self {
+            meme_id: rumor_slot_meme_id(slot),
+            town,
+            effort_code,
+            barge_in,
+            range_m: finite_or_zero(range_m),
+            headline_bytes,
+            headline_len: end as u8,
+            viseme_hints,
+        }
+    }
+
     /// Valid UTF-8 headline view (clamped against mutated `headline_len > 96`).
     #[must_use]
     pub fn headline(&self) -> &str {
@@ -312,7 +357,98 @@ fn priority_cmp(a: &AcousticBroadcast, b: &AcousticBroadcast) -> Ordering {
         .then_with(|| a.meme_id.cmp(&b.meme_id))
 }
 
-/// Zero-alloc, fixed-capacity voice stream staging ring with inline 64-ID dedup history.
+/// Deterministic non-zero `meme_id` hash over all fields of a [`RumorSlot`].
+#[inline]
+fn rumor_slot_meme_id(slot: RumorSlot) -> u32 {
+    let ts_bits = if slot.timestamp_s.is_finite() {
+        if slot.timestamp_s == 0.0 {
+            0.0_f32.to_bits()
+        } else {
+            slot.timestamp_s.to_bits()
+        }
+    } else {
+        0
+    };
+    let mut h = 0x811c_9dc5_u32;
+    let mix = |h: &mut u32, v: u32| {
+        *h ^= v;
+        *h = h.wrapping_mul(0x0100_0193);
+    };
+    mix(&mut h, slot.event_id);
+    mix(
+        &mut h,
+        (u32::from(slot.salience_u16) << 16) | u32::from(slot.topic_hash_u16),
+    );
+    mix(&mut h, slot.origin_who);
+    mix(&mut h, ts_bits);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xc2b2_ae35);
+    h ^= h >> 16;
+    if h == 0 { 1 } else { h }
+}
+
+/// 2-bit 64-bit Bloom signature for a non-zero `meme_id`.
+#[inline]
+const fn seen_bloom_bits(meme_id: u32) -> u64 {
+    if meme_id == 0 {
+        return 0;
+    }
+    let h1 = meme_id.wrapping_mul(0x9e37_79b1) >> 26;
+    let h2 = meme_id.wrapping_mul(0x85eb_ca6b) >> 26;
+    (1u64 << h1) | (1u64 << h2)
+}
+
+#[inline]
+const fn headline_for_rumor_flags(flags: u16) -> &'static str {
+    if (flags & TOPIC_FLAG_DANGER) != 0 {
+        "danger alert in venue"
+    } else if (flags & TOPIC_FLAG_MAJOR) != 0 {
+        "major news in venue"
+    } else if (flags & TOPIC_FLAG_FLIRT) != 0 {
+        "quiet romantic whisper"
+    } else {
+        "local venue gossip"
+    }
+}
+
+#[inline]
+fn rumor_slot_from_acoustic(pkt: &AcousticBroadcast, now_s: f32) -> RumorSlot {
+    let (flags, salience) = if pkt.barge_in || pkt.effort_code == 2 {
+        if pkt.barge_in {
+            (TOPIC_FLAG_DANGER | TOPIC_FLAG_MAJOR, 0.90_f32)
+        } else {
+            (TOPIC_FLAG_DANGER, 0.75_f32)
+        }
+    } else if pkt.effort_code == 0 {
+        (TOPIC_FLAG_FLIRT, 0.40_f32)
+    } else if pkt.effort_code == 3 {
+        (TOPIC_FLAG_MAJOR, 0.60_f32)
+    } else {
+        (0u16, 0.50_f32)
+    };
+    let low_hash = ((pkt.meme_id.wrapping_mul(0x9e37_79b1) >> 16) as u16 ^ pkt.town) & 0x1FFF;
+    let ts = if now_s == 0.0 { 0.0 } else { now_s };
+    RumorSlot::new(pkt.meme_id, salience, low_hash | flags, ts, u32::from(pkt.town))
+}
+
+#[inline]
+fn packet_audible_to_patron(
+    pkt: &AcousticBroadcast,
+    distance_m: f32,
+    occluded: bool,
+    crowd_ambient_db: f32,
+) -> bool {
+    if pkt.effort_code == 0 {
+        pkt.audibility_at(distance_m, occluded, crowd_ambient_db) > 0.0
+    } else {
+        pkt.alerts_listener_at(distance_m, occluded, crowd_ambient_db)
+    }
+}
+
+/// Zero-alloc, fixed-capacity voice stream staging ring with inline 64-ID dedup history
+/// and a 64-bit Bloom pre-filter for 1-cycle negative lookups.
 ///
 /// Holds up to [`ACOUSTIC_RING_CAP`] prioritized [`AcousticBroadcast`] packets
 /// inline with zero heap allocations per tick and remembers the last 64 aired
@@ -325,6 +461,7 @@ pub struct AcousticRing {
     seen_ids: [u32; SEEN_RING_CAP],
     seen_head: usize,
     seen_count: usize,
+    seen_bloom: u64,
 }
 
 impl Default for AcousticRing {
@@ -343,6 +480,7 @@ impl AcousticRing {
             seen_ids: [0; SEEN_RING_CAP],
             seen_head: 0,
             seen_count: 0,
+            seen_bloom: 0,
         }
     }
 
@@ -358,6 +496,14 @@ impl AcousticRing {
         self.seen_ids = [0; SEEN_RING_CAP];
         self.seen_head = 0;
         self.seen_count = 0;
+        self.seen_bloom = 0;
+    }
+
+    /// Current 64-bit Bloom pre-filter mask covering the active `seen_ids` window.
+    #[must_use]
+    #[inline]
+    pub const fn seen_bloom(&self) -> u64 {
+        self.seen_bloom
     }
 
     /// Number of queued voice packets currently staged in the ring.
@@ -385,8 +531,17 @@ impl AcousticRing {
     }
 
     #[inline]
-    fn was_seen_in(seen_ids: &[u32; SEEN_RING_CAP], seen_count: usize, meme_id: u32) -> bool {
+    fn was_seen_in(
+        seen_ids: &[u32; SEEN_RING_CAP],
+        seen_count: usize,
+        seen_bloom: u64,
+        meme_id: u32,
+    ) -> bool {
         if seen_count == 0 || meme_id == 0 {
+            return false;
+        }
+        let bits = seen_bloom_bits(meme_id);
+        if (seen_bloom & bits) != bits {
             return false;
         }
         let n = seen_count.min(SEEN_RING_CAP);
@@ -398,15 +553,24 @@ impl AcousticRing {
         seen_ids: &mut [u32; SEEN_RING_CAP],
         seen_head: &mut usize,
         seen_count: &mut usize,
+        seen_bloom: &mut u64,
         meme_id: u32,
     ) {
-        if meme_id == 0 || Self::was_seen_in(seen_ids, *seen_count, meme_id) {
+        if meme_id == 0 || Self::was_seen_in(seen_ids, *seen_count, *seen_bloom, meme_id) {
             return;
         }
+        let overwrote = *seen_count >= SEEN_RING_CAP;
         seen_ids[*seen_head] = meme_id;
         *seen_head = (*seen_head + 1) % SEEN_RING_CAP;
-        if *seen_count < SEEN_RING_CAP {
+        if overwrote {
+            let mut bloom = 0u64;
+            for &id in &*seen_ids {
+                bloom |= seen_bloom_bits(id);
+            }
+            *seen_bloom = bloom;
+        } else {
             *seen_count += 1;
+            *seen_bloom |= seen_bloom_bits(meme_id);
         }
     }
 
@@ -414,7 +578,7 @@ impl AcousticRing {
     #[must_use]
     #[inline]
     pub fn was_seen(&self, meme_id: u32) -> bool {
-        Self::was_seen_in(&self.seen_ids, self.seen_count, meme_id)
+        Self::was_seen_in(&self.seen_ids, self.seen_count, self.seen_bloom, meme_id)
     }
 
     /// Records `meme_id` (`!= 0`) in the 64-slot dedup ring without duplicating existing IDs.
@@ -424,6 +588,7 @@ impl AcousticRing {
             &mut self.seen_ids,
             &mut self.seen_head,
             &mut self.seen_count,
+            &mut self.seen_bloom,
             meme_id,
         );
     }
@@ -491,6 +656,7 @@ impl AcousticRing {
                 &mut self.seen_ids,
                 &mut self.seen_head,
                 &mut self.seen_count,
+                &mut self.seen_bloom,
                 pkt.meme_id,
             );
         }
@@ -587,4 +753,345 @@ pub fn emit_town_acoustics_fresh(media: &TownMedia, town: u16, out: &mut Acousti
         let _ = out.push_prioritized(pkt);
     }
     out.len()
+}
+
+/// Converts a [`RumorSlot`] into a zero-alloc [`AcousticBroadcast`] voice packet.
+///
+/// Alias for [`AcousticBroadcast::from_rumor_slot`].
+#[must_use]
+#[inline]
+pub fn acoustic_from_rumor_slot(
+    slot: RumorSlot,
+    town: u16,
+    headline: &str,
+) -> AcousticBroadcast {
+    AcousticBroadcast::from_rumor_slot(slot, town, headline)
+}
+
+/// Zero-alloc projection of live active [`VenueRumorRing`] slots into `out`,
+/// prioritized by `barge_in` first and then decayed effective salience at `now_s`.
+///
+/// Clears queued packets in `out` while preserving `out`'s `seen_ids` dedup history
+/// and skipping decayed-out (`score == 0`) or already-seen packets.
+pub fn emit_venue_acoustics(
+    ring: &VenueRumorRing,
+    town: u16,
+    now_s: f32,
+    half_life_s: f32,
+    out: &mut AcousticRing,
+) -> usize {
+    out.clear();
+    if ring.is_empty() || !now_s.is_finite() || !half_life_s.is_finite() || half_life_s <= 0.0 {
+        return 0;
+    }
+    let u_q8_scale = 256.0 / half_life_s.max(1.0);
+    let n = ring.len().min(RING_SLOTS);
+    let mut staged: [(u32, AcousticBroadcast); RING_SLOTS] = [(0, EMPTY_BROADCAST); RING_SLOTS];
+    let mut count = 0usize;
+    for &slot in &ring.slots[..n] {
+        if slot.is_empty() {
+            continue;
+        }
+        let score = slot.effective_salience_key_scaled(now_s, u_q8_scale);
+        if score == 0 {
+            continue;
+        }
+        let headline = headline_for_rumor_flags(slot.topic_hash_u16);
+        let pkt = AcousticBroadcast::from_rumor_slot(slot, town, headline);
+        if out.was_seen(pkt.meme_id) {
+            continue;
+        }
+        staged[count] = (score, pkt);
+        count += 1;
+    }
+    staged[..count].sort_unstable_by(|(sa, a), (sb, b)| {
+        b.barge_in
+            .cmp(&a.barge_in)
+            .then_with(|| sb.cmp(sa))
+            .then_with(|| normalized_range(b.range_m).total_cmp(&normalized_range(a.range_m)))
+            .then_with(|| b.meme_id.cmp(&a.meme_id))
+    });
+    for (i, &(_, pkt)) in staged[..count].iter().enumerate() {
+        out.slots[i] = pkt;
+    }
+    out.len = count;
+    count
+}
+
+/// Zero-alloc physical acoustic-to-rumor spatial contagion from `ring` into
+/// paired `(distance_m, occluded)` listeners and [`PatronRumorState`] entries.
+///
+/// Uses exact inverse-square attenuation against `crowd_ambient_db`:
+/// - Non-whisper packets (`Conversational` 62 dB, `Sung` 78 dB, `Shouting` 88 dB)
+///   require [`AcousticBroadcast::alerts_listener_at`] (`audibility >= 0.35`).
+/// - Intimate `Whisper` packets (`40 dB`, [`TOPIC_FLAG_FLIRT`]) propagate whenever
+///   [`AcousticBroadcast::audibility_at`] `> 0.0` (exact inverse-square `SNR > 0 dB`,
+///   succeeding at close range in calm `38 dB` towns while drowned out by walls or
+///   louder crowds).
+///
+/// Fast-skips already-heard rumors via each patron's 64-bit Bloom filter, records
+/// novel heard rumors via [`PatronRumorState::record_learned_at`] (updating
+/// `recent_flirt` for [`TOPIC_FLAG_FLIRT`]), and optionally posts heard rumors into
+/// `target_venue` via [`VenueRumorRing::post_decayed`].
+///
+/// Returns the total number of new `(patron, packet)` rumor infections.
+pub fn propagate_acoustic_to_patrons(
+    ring: &AcousticRing,
+    listeners: &[(f32, bool)],
+    crowd_ambient_db: f32,
+    now_s: f32,
+    half_life_s: f32,
+    patrons: &mut [PatronRumorState],
+    target_venue: Option<&mut VenueRumorRing>,
+) -> usize {
+    let pair_count = listeners.len().min(patrons.len());
+    if ring.is_empty()
+        || pair_count == 0
+        || !crowd_ambient_db.is_finite()
+        || !now_s.is_finite()
+        || !half_life_s.is_finite()
+        || half_life_s <= 0.0
+    {
+        return 0;
+    }
+
+    let mut converted = [(EMPTY_BROADCAST, RumorSlot::EMPTY, 0u64); ACOUSTIC_RING_CAP];
+    let mut pkt_count = 0usize;
+    let mut packets_bloom = 0u64;
+    for &pkt in ring.as_slice() {
+        if pkt.meme_id == 0 {
+            continue;
+        }
+        let slot = rumor_slot_from_acoustic(&pkt, now_s);
+        let bits = slot.bloom_bits();
+        packets_bloom |= bits;
+        converted[pkt_count] = (pkt, slot, bits);
+        pkt_count += 1;
+    }
+    if pkt_count == 0 {
+        return 0;
+    }
+
+    let mut infections = 0usize;
+    let mut heard_mask = 0u32;
+    for (&(distance_m, occluded), patron) in
+        listeners[..pair_count].iter().zip(&mut patrons[..pair_count])
+    {
+        if (packets_bloom & !patron.bloom) == 0 {
+            continue;
+        }
+        for (pkt_idx, &(pkt, slot, bits)) in converted[..pkt_count].iter().enumerate() {
+            if (patron.bloom & bits) == bits {
+                continue;
+            }
+            if !packet_audible_to_patron(&pkt, distance_m, occluded, crowd_ambient_db) {
+                continue;
+            }
+            patron.record_learned_at(slot, now_s, half_life_s);
+            infections += 1;
+            heard_mask |= 1u32 << pkt_idx;
+        }
+    }
+
+    if let Some(venue) = target_venue
+        && heard_mask != 0
+    {
+        for (pkt_idx, &(_, slot, _)) in converted[..pkt_count].iter().enumerate() {
+            if (heard_mask & (1u32 << pkt_idx)) != 0 {
+                let _ = venue.post_decayed(slot, now_s, half_life_s);
+            }
+        }
+    }
+    infections
+}
+
+/// Computes a bounded finite acoustic agitation boost in `0.0..=18.0` dB (never `-0.0`
+/// or `NaN`) from active decayed [`TOPIC_FLAG_DANGER`] | [`TOPIC_FLAG_MAJOR`] rumors
+/// resident in `ring`.
+#[must_use]
+pub fn venue_noise_boost_db(ring: &VenueRumorRing, now_s: f32, half_life_s: f32) -> f32 {
+    if ring.is_empty() || !now_s.is_finite() || !half_life_s.is_finite() || half_life_s <= 0.0 {
+        return 0.0;
+    }
+    let u_q8_scale = 256.0 / half_life_s.max(1.0);
+    let n = ring.len().min(RING_SLOTS);
+    let mut energy = 0.0_f64;
+    for &slot in &ring.slots[..n] {
+        if slot.is_empty() {
+            continue;
+        }
+        let danger = (slot.topic_hash_u16 & TOPIC_FLAG_DANGER) != 0;
+        let major = (slot.topic_hash_u16 & TOPIC_FLAG_MAJOR) != 0;
+        if !danger && !major {
+            continue;
+        }
+        let key = slot.effective_salience_key_scaled(now_s, u_q8_scale);
+        if key == 0 {
+            continue;
+        }
+        let eff = f64::from(key) * (1.0 / (65_535.0 * 65_536.0));
+        let weight = match (danger, major) {
+            (true, true) => 1.0,
+            (true, false) => 0.85,
+            (false, true) => 0.70,
+            (false, false) => 0.0,
+        };
+        energy += weight * eff;
+    }
+    if !(energy.is_finite() && energy > 0.0) {
+        return 0.0;
+    }
+    let db = (10.0 * (1.0 + 7.5 * energy).log10()) as f32;
+    if !db.is_finite() || db <= 0.0 {
+        0.0
+    } else {
+        db.min(MAX_VENUE_NOISE_BOOST_DB)
+    }
+}
+
+#[cfg(test)]
+mod wave4_tests {
+    use super::*;
+    use crate::living::rumor::DEFAULT_HALF_LIFE_S;
+    use crate::living::story::What;
+
+    #[test]
+    fn acoustic_rumor_masking_noise_boost_and_bloom_wraparound() {
+        let now_s = 500.0_f32;
+        let danger = RumorSlot::from_event(101, What::Mugged, now_s, 1);
+        let flirt = RumorSlot::from_event(102, What::Flirted, now_s, 2);
+        let gossip = RumorSlot::from_event(103, What::Drunk, now_s, 3);
+
+        // 1. acoustic_from_rumor_slot effort, SPL, barge_in, and viseme mapping.
+        let p_danger = acoustic_from_rumor_slot(danger, 0, "Danger in the square!");
+        assert_ne!(p_danger.meme_id, 0);
+        assert_eq!(p_danger.effort_code, 2);
+        assert_eq!(p_danger.db_spl_1m(), SHOUT_DB_SPL);
+        assert!(p_danger.barge_in);
+        assert_eq!(p_danger.range_m, 90.0);
+        assert!(p_danger.viseme_hints.iter().all(|&v| v <= 14));
+
+        let p_flirt = acoustic_from_rumor_slot(flirt, 0, "Meet me at dusk");
+        assert_ne!(p_flirt.meme_id, 0);
+        assert_eq!(p_flirt.effort_code, 0);
+        assert_eq!(p_flirt.db_spl_1m(), WHISPER_DB_SPL);
+        assert!(!p_flirt.barge_in);
+        assert_eq!(p_flirt.range_m, 8.0);
+
+        let p_gossip = acoustic_from_rumor_slot(gossip, 0, "Quiet rumor");
+        assert_eq!(p_gossip.effort_code, 1);
+        assert_eq!(p_gossip.db_spl_1m(), CONVERSATION_DB_SPL);
+        assert!(!p_gossip.barge_in);
+        assert_eq!(p_gossip.range_m, 45.0);
+
+        // 2. emit_venue_acoustics orders urgent shouts ahead of whispers.
+        let mut source = VenueRumorRing::new();
+        assert!(source.post(flirt));
+        assert!(source.post(danger));
+        let mut ring = AcousticRing::new();
+        let emitted = emit_venue_acoustics(&source, 0, now_s, DEFAULT_HALF_LIFE_S, &mut ring);
+        assert_eq!(emitted, 2);
+        assert!(ring.has_barge_in());
+        let shout_pkt = ring.as_slice()[0];
+        let whisper_pkt = ring.as_slice()[1];
+        assert_eq!(shout_pkt.effort_code, 2);
+        assert!(shout_pkt.barge_in);
+        assert_eq!(whisper_pkt.effort_code, 0);
+        assert!(!whisper_pkt.barge_in);
+
+        // 3. propagate_acoustic_to_patrons: quiet 38 dB vs 72 dB plaza masking.
+        let mut quiet_patrons = [PatronRumorState::default(); 2];
+        let mut quiet_venue = VenueRumorRing::new();
+        let quiet_hits = propagate_acoustic_to_patrons(
+            &ring,
+            &[(1.0, false), (1.1, false)],
+            DEFAULT_AMBIENT_DB,
+            now_s,
+            DEFAULT_HALF_LIFE_S,
+            &mut quiet_patrons,
+            Some(&mut quiet_venue),
+        );
+        assert_eq!(quiet_hits, 4);
+        for patron in &quiet_patrons {
+            assert_eq!(patron.recent_flirt.event_id, whisper_pkt.meme_id);
+            assert_ne!(patron.bloom & RumorSlot::bloom_bits_for(shout_pkt.meme_id), 0);
+        }
+        assert!(quiet_venue.contains_event(shout_pkt.meme_id));
+        assert!(quiet_venue.contains_event(whisper_pkt.meme_id));
+        assert_eq!(
+            propagate_acoustic_to_patrons(
+                &ring,
+                &[(1.0, false), (1.1, false)],
+                DEFAULT_AMBIENT_DB,
+                now_s,
+                DEFAULT_HALF_LIFE_S,
+                &mut quiet_patrons,
+                Some(&mut quiet_venue),
+            ),
+            0
+        );
+
+        assert_eq!(whisper_pkt.audibility_at(2.0, false, 72.0), 0.0);
+        assert!(shout_pkt.audibility_at(2.0, false, 72.0) >= ALERT_AUDIBILITY_THRESHOLD);
+        let mut plaza_patrons = [PatronRumorState::default(); 2];
+        let mut plaza_venue = VenueRumorRing::new();
+        let plaza_hits = propagate_acoustic_to_patrons(
+            &ring,
+            &[(2.0, false), (2.0, false)],
+            72.0,
+            now_s,
+            DEFAULT_HALF_LIFE_S,
+            &mut plaza_patrons,
+            Some(&mut plaza_venue),
+        );
+        assert_eq!(plaza_hits, 2);
+        for patron in &plaza_patrons {
+            assert!(patron.recent_flirt.is_empty());
+            assert_eq!(patron.top.event_id, shout_pkt.meme_id);
+            assert_ne!(patron.top.topic_hash_u16 & TOPIC_FLAG_DANGER, 0);
+        }
+        assert!(plaza_venue.contains_event(shout_pkt.meme_id));
+        assert!(!plaza_venue.contains_event(whisper_pkt.meme_id));
+
+        // 4. venue_noise_boost_db bounds and NaN guard.
+        let empty = VenueRumorRing::new();
+        assert_eq!(
+            venue_noise_boost_db(&empty, now_s, DEFAULT_HALF_LIFE_S).to_bits(),
+            0.0_f32.to_bits()
+        );
+        let mut calm = VenueRumorRing::new();
+        assert!(calm.post(flirt));
+        assert!(calm.post(gossip));
+        assert_eq!(
+            venue_noise_boost_db(&calm, now_s, DEFAULT_HALF_LIFE_S).to_bits(),
+            0.0_f32.to_bits()
+        );
+        let boost = venue_noise_boost_db(&source, now_s, DEFAULT_HALF_LIFE_S);
+        assert!(boost.is_finite() && boost > 0.0 && boost <= MAX_VENUE_NOISE_BOOST_DB);
+        assert_eq!(
+            venue_noise_boost_db(&source, f32::NAN, DEFAULT_HALF_LIFE_S).to_bits(),
+            0.0_f32.to_bits()
+        );
+
+        // 5. AcousticRing 80-ID wraparound evicts 1..=16, retains 17..=80, and rebuilds Bloom.
+        let mut dedup = AcousticRing::new();
+        assert_eq!(dedup.seen_bloom(), 0);
+        for id in 1..=80u32 {
+            assert!(!dedup.was_seen(id));
+            dedup.mark_seen(id);
+            assert!(dedup.was_seen(id));
+        }
+        for evicted in 1..=16u32 {
+            assert!(!dedup.was_seen(evicted));
+        }
+        for kept in 17..=80u32 {
+            assert!(dedup.was_seen(kept));
+        }
+        let expected_bloom = (17..=80u32).fold(0u64, |acc, id| acc | seen_bloom_bits(id));
+        assert_eq!(dedup.seen_bloom(), expected_bloom);
+        assert!(!dedup.was_seen(0));
+        dedup.reset_dedup();
+        assert_eq!(dedup.seen_bloom(), 0);
+        assert!(!dedup.was_seen(80));
+    }
 }

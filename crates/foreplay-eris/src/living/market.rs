@@ -7,7 +7,7 @@
 //! cheap, and when it is dear enough traders bring some from outside. A post
 //! that nobody takes pays more each week, and one that many want pays less.
 
-use crate::living::land::PlaceKind;
+use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::nature::Season;
 use crate::living::story::{EventId, What};
@@ -67,6 +67,22 @@ impl Market {
             open_road: true,
             dear: 0,
         }
+    }
+
+    /// Sets whether external traders and delivery trucks can reach this town.
+    /// Returns `true` if road access changed.
+    #[inline]
+    pub fn set_road_access(&mut self, open: bool) -> bool {
+        let changed = self.open_road != open;
+        self.open_road = open;
+        changed
+    }
+
+    /// Returns `true` when external traders and delivery trucks can reach this town.
+    #[inline]
+    #[must_use]
+    pub const fn is_road_open(&self) -> bool {
+        self.open_road
     }
 
     /// Moves the price toward what the store says it should be.
@@ -142,10 +158,14 @@ impl World {
         let season = self.season();
         let m = &mut self.markets[t];
         let keep = m.eaten * wanted(season) * 1.4;
-        let spare = (m.food - keep).max(0.0);
-        m.food -= spare;
-        // What the town does not need is sold away, cheaper.
-        let away = (spare * WHOLESALE as f32 * 0.8) as i64;
+        let away = if m.open_road {
+            let spare = (m.food - keep).max(0.0);
+            m.food -= spare;
+            // What the town does not need is sold away, cheaper.
+            (spare * WHOLESALE as f32 * 0.8) as i64
+        } else {
+            0
+        };
         let farm = self.farm(town).is_some();
         let m = &mut self.markets[t];
         if m.open_road && !farm {
@@ -156,7 +176,9 @@ impl World {
         }
         m.reprice(season);
         let (price, dear) = (m.price, m.dear);
-        if let Some(farm) = self.farm(town) {
+        if away > 0
+            && let Some(farm) = self.farm(town)
+        {
             self.pay(Purse::Outside, farm, away);
         }
         let shop = self.land.in_town(town, PlaceKind::Grocery).next();
@@ -200,20 +222,111 @@ impl World {
 
     /// Once a week: posts that stay empty pay more, crowded trades pay less.
     pub(crate) fn wage_day(&mut self) {
-        for town in 0..self.land.towns.len() as u16 {
-            let idle: Vec<Id> = (0..self.beings.len() as Id)
+        #[derive(Clone, Copy, Debug, Default)]
+        struct TradeBucket {
+            posts: u32,
+            empty: u32,
+            able: u32,
+            at: Option<PlaceId>,
+        }
+
+        let towns = self.land.towns.len().min(self.markets.len());
+        if towns == 0 {
+            return;
+        }
+
+        let needs = Trade::ALL.map(Trade::needs);
+        let mut buckets = vec![[TradeBucket::default(); Trade::COUNT]; towns];
+
+        // Single O(N) pass over beings to count idle eligible workers per (town, trade).
+        for b in &self.beings {
+            if !b.alive {
+                continue;
+            }
+            let Soul::Person(pi) = b.soul else {
+                continue;
+            };
+            let town = b.town as usize;
+            if town >= towns {
+                continue;
+            }
+            let p = &self.folk[pi as usize];
+            if p.job.is_none() && p.can_work() && p.jailed_until <= self.now {
+                let row = &mut buckets[town];
+                for (ti, &need) in needs.iter().enumerate() {
+                    if p.skill[ti] >= need {
+                        row[ti].able = row[ti].able.saturating_add(1);
+                    }
+                }
+            }
+        }
+
+        // Single O(J) pass over jobs to count posts, vacancies, and last empty workplace.
+        for j in &self.jobs {
+            let Some(place) = self.land.places.get(j.place as usize) else {
+                continue;
+            };
+            let town = place.town as usize;
+            if town >= towns {
+                continue;
+            }
+            let slot = &mut buckets[town][j.trade as usize];
+            slot.posts = slot.posts.saturating_add(1);
+            if j.holder.is_none() {
+                slot.empty = slot.empty.saturating_add(1);
+                slot.at = Some(j.place);
+            }
+        }
+
+        // O(T * Trade::COUNT) wage updates & chronicle notes in exact (town, trade) order.
+        for (town, row) in buckets.iter().enumerate() {
+            let town_u16 = town as u16;
+            for trade in Trade::ALL {
+                let ti = trade as usize;
+                let bucket = row[ti];
+                if bucket.posts == 0 {
+                    continue;
+                }
+                let old = self.markets[town].wage[ti];
+                let pull = 0.05 * (bucket.empty as f32 - bucket.able as f32 * 0.25)
+                    / bucket.posts as f32;
+                let new = old * (1.0 + pull.clamp(-0.03, 0.05));
+                // What a trade is used to pulls it back a little.
+                let new = (new + (1.0 - new) * 0.04).clamp(0.75, 1.5);
+                self.markets[town].wage[ti] = new;
+                // Every tenth more is news.
+                if (new * 10.0 + 0.01).floor() > (old * 10.0 + 0.01).floor()
+                    && new > 1.05
+                    && let Some(place) = bucket.at
+                    && let Some(boss) = self.firm(place).and_then(|f| f.boss)
+                {
+                    let pay = self.wage(town_u16, trade);
+                    self.note(What::PaysMore, boss, None, Some(place), 0, pay);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn legacy_wage_day(w: &mut World) {
+        for town in 0..w.land.towns.len() as u16 {
+            let idle: Vec<Id> = (0..w.beings.len() as Id)
                 .filter(|&i| {
-                    let b = &self.beings[i as usize];
-                    b.alive && b.town == town && self.is_person(i) && {
-                        let p = self.who(i);
-                        p.job.is_none() && p.can_work() && p.jailed_until <= self.now
+                    let b = &w.beings[i as usize];
+                    b.alive && b.town == town && w.is_person(i) && {
+                        let p = w.who(i);
+                        p.job.is_none() && p.can_work() && p.jailed_until <= w.now
                     }
                 })
                 .collect();
             for trade in Trade::ALL {
                 let (mut posts, mut empty, mut at) = (0, 0, None);
-                for j in &self.jobs {
-                    if j.trade == trade && self.land.places[j.place as usize].town == town {
+                for j in &w.jobs {
+                    if j.trade == trade && w.land.places[j.place as usize].town == town {
                         posts += 1;
                         if j.holder.is_none() {
                             empty += 1;
@@ -226,24 +339,94 @@ impl World {
                 }
                 let able = idle
                     .iter()
-                    .filter(|&&i| self.who(i).skill[trade as usize] >= trade.needs())
+                    .filter(|&&i| w.who(i).skill[trade as usize] >= trade.needs())
                     .count();
-                let old = self.markets[town as usize].wage[trade as usize];
+                let old = w.markets[town as usize].wage[trade as usize];
                 let pull = 0.05 * (empty as f32 - able as f32 * 0.25) / posts as f32;
                 let new = old * (1.0 + pull.clamp(-0.03, 0.05));
-                // What a trade is used to pulls it back a little.
                 let new = (new + (1.0 - new) * 0.04).clamp(0.75, 1.5);
-                self.markets[town as usize].wage[trade as usize] = new;
-                // Every tenth more is news.
+                w.markets[town as usize].wage[trade as usize] = new;
                 if (new * 10.0 + 0.01).floor() > (old * 10.0 + 0.01).floor()
                     && new > 1.05
                     && let Some(place) = at
-                    && let Some(boss) = self.firm(place).and_then(|f| f.boss)
+                    && let Some(boss) = w.firm(place).and_then(|f| f.boss)
                 {
-                    let pay = self.wage(town, trade);
-                    self.note(What::PaysMore, boss, None, Some(place), 0, pay);
+                    let pay = w.wage(town, trade);
+                    w.note(What::PaysMore, boss, None, Some(place), 0, pay);
                 }
             }
         }
+    }
+
+    #[test]
+    fn wage_day_single_pass_matches_legacy_scan_bit_for_bit() {
+        let mut base = World::county(23, 4, 20);
+        // Zero out unemployed skills in alternating residents so multiple trades cross
+        // the +10% threshold and emit `What::PaysMore` chronicle events.
+        for (idx, p) in base.folk.iter_mut().enumerate() {
+            if p.job.is_none() && idx % 2 == 0 {
+                p.skill = [0.0; Trade::COUNT];
+            }
+        }
+        base.advance(2 * DAY);
+
+        let mut fast = base.clone();
+        let mut legacy = base;
+
+        for round in 0..10 {
+            fast.wage_day();
+            legacy_wage_day(&mut legacy);
+
+            assert_eq!(fast.markets.len(), legacy.markets.len());
+            for (t, (fm, lm)) in fast.markets.iter().zip(&legacy.markets).enumerate() {
+                for ti in 0..Trade::COUNT {
+                    assert_eq!(
+                        fm.wage[ti].to_bits(),
+                        lm.wage[ti].to_bits(),
+                        "round {round} town {t} trade {ti} wage bit mismatch"
+                    );
+                    assert!(fm.wage[ti].is_finite() && fm.wage[ti] >= 0.75 && fm.wage[ti] <= 1.5);
+                }
+            }
+
+            let fast_events: Vec<_> = fast
+                .book
+                .events
+                .iter()
+                .filter(|e| e.what == What::PaysMore)
+                .copied()
+                .collect();
+            let legacy_events: Vec<_> = legacy
+                .book
+                .events
+                .iter()
+                .filter(|e| e.what == What::PaysMore)
+                .copied()
+                .collect();
+            assert_eq!(
+                fast_events, legacy_events,
+                "round {round} PaysMore chronicle mismatch"
+            );
+        }
+
+        let pays_more_count = fast
+            .book
+            .events
+            .iter()
+            .filter(|e| e.what == What::PaysMore)
+            .count();
+        assert!(pays_more_count > 0, "expected at least one PaysMore event across 8 rounds");
+    }
+
+    #[test]
+    fn market_set_road_access_tracks_state_transitions() {
+        let mut m = Market::new(40);
+        assert!(m.is_road_open());
+        assert!(!m.set_road_access(true));
+        assert!(m.set_road_access(false));
+        assert!(!m.is_road_open());
+        assert!(!m.set_road_access(false));
+        assert!(m.set_road_access(true));
+        assert!(m.is_road_open());
     }
 }

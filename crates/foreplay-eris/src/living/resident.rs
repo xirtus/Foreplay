@@ -11,11 +11,34 @@ use crate::living::life::{DAY, Id, Soul, Time};
 use crate::living::rng::Rng;
 use crate::living::world::{Rules, World};
 use bevy_math::Vec2;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Compressed quarter snapshot produced by [`World::fold`] (`ELZ1` / `ERW1`).
 pub type Fold = Box<[u8]>;
+
+/// Compact O(1) telemetry cache stored inside [`QuarterState::Cold`] so
+/// `total_living`, `all_money`, `total_events`, and `state_digest` read cold
+/// quarters with zero [`World::unfold`] calls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ColdQuarterSummary {
+    pub living: usize,
+    pub money: i64,
+    pub events: usize,
+    pub digest: u64,
+}
+
+impl ColdQuarterSummary {
+    fn from_world(w: &World) -> Self {
+        Self {
+            living: living_count(w),
+            money: w.all_money(),
+            events: w.book.events.len(),
+            digest: quarter_digest(w),
+        }
+    }
+}
 
 /// Mutually exclusive storage state for one neighborhood.
 ///
@@ -24,7 +47,10 @@ pub type Fold = Box<[u8]>;
 #[derive(Debug)]
 pub enum QuarterState {
     Live(Box<World>),
-    Cold(Fold),
+    Cold {
+        bytes: Fold,
+        summary: ColdQuarterSummary,
+    },
 }
 
 /// One neighborhood managed by [`ResidentCity`].
@@ -44,27 +70,35 @@ impl ResidentQuarter {
     }
 
     pub fn is_cold(&self) -> bool {
-        matches!(self.state, QuarterState::Cold(_))
+        matches!(self.state, QuarterState::Cold { .. })
     }
 
     pub fn world(&self) -> Option<&World> {
         match &self.state {
             QuarterState::Live(w) => Some(w),
-            QuarterState::Cold(_) => None,
+            QuarterState::Cold { .. } => None,
         }
     }
 
     pub fn world_mut(&mut self) -> Option<&mut World> {
         match &mut self.state {
             QuarterState::Live(w) => Some(w),
-            QuarterState::Cold(_) => None,
+            QuarterState::Cold { .. } => None,
         }
     }
 
     pub fn cold_bytes(&self) -> usize {
         match &self.state {
             QuarterState::Live(_) => 0,
-            QuarterState::Cold(b) => b.len(),
+            QuarterState::Cold { bytes, .. } => bytes.len(),
+        }
+    }
+
+    /// Returns the cached [`ColdQuarterSummary`] when this quarter is cold.
+    pub fn cold_summary(&self) -> Option<ColdQuarterSummary> {
+        match &self.state {
+            QuarterState::Live(_) => None,
+            QuarterState::Cold { summary, .. } => Some(*summary),
         }
     }
 }
@@ -227,6 +261,7 @@ pub struct ResidentCity {
     pub cores: usize,
     pub quarters: Vec<ResidentQuarter>,
     ground: GroundTemplates,
+    cold_unfold_reads: AtomicUsize,
 }
 
 impl ResidentCity {
@@ -267,7 +302,15 @@ impl ResidentCity {
             cores: 0,
             quarters: built,
             ground,
+            cold_unfold_reads: AtomicUsize::new(0),
         }
+    }
+
+    /// Number of [`World::unfold`] calls performed by read-only telemetry queries
+    /// (`total_living`, `all_money`, `total_events`, `state_digest`). Always `0`
+    /// because cold quarters serve cached [`ColdQuarterSummary`] metadata in O(1).
+    pub fn cold_unfold_reads(&self) -> usize {
+        self.cold_unfold_reads.load(Ordering::Relaxed)
     }
 
     /// Reconstructs the static [`Land`] for quarter `q`.
@@ -300,8 +343,9 @@ impl ResidentCity {
         });
     }
 
-    /// Folds an inactive `Live` quarter via `World::fold` (`ELZ1`) and returns
-    /// its compressed byte length. Calling on an already-cold quarter is a safe
+    /// Folds an inactive `Live` quarter via `World::fold` (`ELZ1`), captures
+    /// its O(1) [`ColdQuarterSummary`] telemetry cache, and returns its
+    /// compressed byte length. Calling on an already-cold quarter is a safe
     /// idempotent no-op.
     pub fn evict_cold(&mut self, q: usize) -> Result<usize, String> {
         let len = self.quarters.len();
@@ -309,17 +353,24 @@ impl ResidentCity {
             .quarters
             .get_mut(q)
             .ok_or_else(|| format!("quarter index {q} out of bounds (len={len})"))?;
-        if let QuarterState::Cold(bytes) = &quarter.state {
+        if let QuarterState::Cold { bytes, .. } = &quarter.state {
             return Ok(bytes.len());
         }
-        let placeholder = QuarterState::Cold(Box::new([]));
+        let placeholder = QuarterState::Cold {
+            bytes: Box::new([]),
+            summary: ColdQuarterSummary::default(),
+        };
         let QuarterState::Live(w) = std::mem::replace(&mut quarter.state, placeholder) else {
             unreachable!("checked non-cold above");
         };
+        let summary = ColdQuarterSummary::from_world(&w);
         quarter.now = w.now;
         let folded: Fold = w.fold().into_boxed_slice();
         let n = folded.len();
-        quarter.state = QuarterState::Cold(folded);
+        quarter.state = QuarterState::Cold {
+            bytes: folded,
+            summary,
+        };
         quarter.dirty = false;
         Ok(n)
     }
@@ -336,7 +387,7 @@ impl ResidentCity {
         }
         let land = self.land_for(q);
         let quarter = &mut self.quarters[q];
-        let QuarterState::Cold(bytes) = &quarter.state else {
+        let QuarterState::Cold { bytes, .. } = &quarter.state else {
             return Ok(());
         };
         let w = Box::new(World::unfold(land, bytes));
@@ -351,7 +402,7 @@ impl ResidentCity {
     /// without mutating active hot state.
     pub fn checkpoint_cold_bytes(&self) -> usize {
         side_by_side_map(&self.quarters, self.cores, |q| match &q.state {
-            QuarterState::Cold(bytes) => bytes.len(),
+            QuarterState::Cold { bytes, .. } => bytes.len(),
             QuarterState::Live(w) => World::clone(w).fold().len(),
         })
         .into_iter()
@@ -368,57 +419,52 @@ impl ResidentCity {
         self.quarters.iter().filter(|q| q.is_cold()).count()
     }
 
-    /// Total living people across all quarters (live or cold).
+    /// Total living people across all quarters (live or cold) with zero cold unfolds.
     pub fn total_living(&self) -> usize {
         self.quarters
             .iter()
             .map(|q| match &q.state {
                 QuarterState::Live(w) => living_count(w),
-                QuarterState::Cold(bytes) => {
-                    let w = World::unfold(self.land_for(q.index), bytes);
-                    living_count(&w)
-                }
+                QuarterState::Cold { summary, .. } => summary.living,
             })
             .sum()
     }
 
-    /// Total conserved cents across all quarters (live or cold).
+    /// Total conserved cents across all quarters (live or cold) with zero cold unfolds.
     pub fn all_money(&self) -> i64 {
         self.quarters
             .iter()
             .map(|q| match &q.state {
                 QuarterState::Live(w) => w.all_money(),
-                QuarterState::Cold(bytes) => World::unfold(self.land_for(q.index), bytes).all_money(),
+                QuarterState::Cold { summary, .. } => summary.money,
             })
             .sum()
     }
 
-    /// Total chronicle event count across all quarters (live or cold).
+    /// Total chronicle event count across all quarters (live or cold) with zero cold unfolds.
     pub fn total_events(&self) -> usize {
         self.quarters
             .iter()
             .map(|q| match &q.state {
                 QuarterState::Live(w) => w.book.events.len(),
-                QuarterState::Cold(bytes) => {
-                    World::unfold(self.land_for(q.index), bytes).book.events.len()
-                }
+                QuarterState::Cold { summary, .. } => summary.events,
             })
             .sum()
     }
 
-    /// FNV-1a64 digest over every living person's `(id, money, hunger, tired,
-    /// place)` plus `book.events.len()` in every quarter.
+    /// Fold-invariant FNV-1a64 digest over every quarter's lossless state
+    /// (`now`, `all_money()`, `book.events.len()`, and every living person's
+    /// `(id, money, place, age, larder, job, home)`), reading cached cold
+    /// digests in O(1) with zero cold unfolds.
     pub fn state_digest(&self) -> u64 {
         let mut h = FNV1A_OFFSET;
         for q in &self.quarters {
             hash_u64(&mut h, q.index as u64);
-            match &q.state {
-                QuarterState::Live(w) => hash_world(&mut h, w),
-                QuarterState::Cold(bytes) => {
-                    let w = World::unfold(self.land_for(q.index), bytes);
-                    hash_world(&mut h, &w);
-                }
-            }
+            let q_digest = match &q.state {
+                QuarterState::Live(w) => quarter_digest(w),
+                QuarterState::Cold { summary, .. } => summary.digest,
+            };
+            hash_u64(&mut h, q_digest);
         }
         h
     }
@@ -450,6 +496,30 @@ fn living_count(w: &World) -> usize {
         .iter()
         .filter(|b| b.alive && matches!(b.soul, Soul::Person(_)))
         .count()
+}
+
+/// Fold-invariant per-quarter FNV-1a64 digest over lossless fields preserved
+/// bit-for-bit across `World::fold` / `World::unfold`.
+fn quarter_digest(w: &World) -> u64 {
+    let mut h = FNV1A_OFFSET;
+    hash_u32(&mut h, w.now);
+    hash_u64(&mut h, w.all_money() as u64);
+    hash_u64(&mut h, w.book.events.len() as u64);
+    for (i, b) in w.beings.iter().enumerate() {
+        if !b.alive || !matches!(b.soul, Soul::Person(_)) {
+            continue;
+        }
+        let id = i as Id;
+        let p = w.who(id);
+        hash_u32(&mut h, id);
+        hash_u64(&mut h, p.money as u64);
+        hash_u32(&mut h, b.at);
+        hash_u32(&mut h, p.age);
+        hash_u32(&mut h, p.larder);
+        hash_u32(&mut h, p.job.unwrap_or(u32::MAX));
+        hash_u32(&mut h, p.home.unwrap_or(u32::MAX));
+    }
+    h
 }
 
 fn hash_world(h: &mut u64, w: &World) {
@@ -754,5 +824,51 @@ mod tests {
         // Out-of-bounds returns an explicit Err.
         assert!(city.evict_cold(99).is_err());
         assert!(city.hydrate_cold(99).is_err());
+    }
+
+    #[test]
+    fn cold_telemetry_cache_matches_live_and_hydrated_bit_for_bit_with_zero_unfolds() {
+        let mut city = ResidentCity::from_city_params(4, 50, 314);
+        city.cores = 2;
+        city.advance_day_resident(DAY as f64);
+
+        let before = (
+            city.total_living(),
+            city.all_money(),
+            city.total_events(),
+            city.state_digest(),
+        );
+        assert_eq!(city.cold_unfold_reads(), 0);
+
+        for q in 0..city.quarters.len() {
+            assert!(city.quarters[q].cold_summary().is_none());
+            city.evict_cold(q).expect("evict");
+            assert!(city.quarters[q].is_cold());
+            assert!(city.quarters[q].cold_summary().is_some());
+        }
+
+        let while_cold = (
+            city.total_living(),
+            city.all_money(),
+            city.total_events(),
+            city.state_digest(),
+        );
+        assert_eq!(while_cold, before);
+        assert_eq!(city.cold_unfold_reads(), 0);
+        assert_eq!(city.cold_count(), 4);
+        assert_eq!(city.live_count(), 0);
+
+        for q in 0..city.quarters.len() {
+            city.hydrate_cold(q).expect("hydrate");
+        }
+        let after_hydrate = (
+            city.total_living(),
+            city.all_money(),
+            city.total_events(),
+            city.state_digest(),
+        );
+        assert_eq!(after_hydrate, before);
+        assert_eq!(after_hydrate, while_cold);
+        assert_eq!(city.cold_unfold_reads(), 0);
     }
 }

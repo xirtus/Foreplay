@@ -14,13 +14,15 @@ use std::collections::VecDeque;
 
 use bevy_math::Vec2;
 
-use crate::living::land::Land;
+use crate::living::land::{Land, PlaceKind};
 use crate::living::life::HOUR;
-use crate::living::story::What;
+use crate::living::rumor::CityRumorBoard;
+use crate::living::story::{Event, EventId, What};
 use crate::living::world::World;
 
 use super::SocietyState;
-use super::host::{BodyBridge, DispatchKind, RoadGraph};
+use super::host::{BodyBridge, DispatchKind, HostIncident, RoadGraph};
+use super::media::{MemeKind, OutletKind};
 use super::traffic::SupplyLedger;
 
 const DEFAULT_LENGTH_M: f32 = 100.0;
@@ -28,6 +30,11 @@ const DEFAULT_SPEED_MPS: f32 = 13.9;
 const MIN_CAPACITY: u32 = 4;
 const MAX_GRID_DIM: usize = 64;
 const MAX_CELLS_PER_ROAD: usize = 32;
+const TOWN_ISOLATION_CONGESTION: f32 = 0.50;
+const TOWN_ISOLATION_BLOCKED_RATIO: f32 = 0.50;
+const TOWN_ISOLATION_GRIDLOCK: f32 = 0.85;
+const MEDIA_RUMOR_EVENT_BASE: EventId = 0x8000_0000;
+const MAX_RUMOR_BROADCASTS_PER_SYNC: u32 = 16;
 
 /// Summary returned by [`LivingLandRoadGraph::sync_world`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,6 +44,34 @@ pub struct LivingSyncReport {
     pub danger_roads: usize,
     pub reported_incidents: usize,
     pub town_cash_total_cents: i128,
+}
+
+/// Incremental watermark cursor for [`LivingLandRoadGraph::sync_bidirectional`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LivingSyncCursor {
+    /// Next `world.book.events` index to inspect on the next bidirectional sync.
+    pub last_event: usize,
+    /// Highest `TownMedia` meme ID already mirrored into `world.rumor_board`.
+    pub last_media_id: u32,
+}
+
+/// Summary returned by [`LivingLandRoadGraph::sync_bidirectional`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LivingCouplerReport {
+    pub towns_closed: u32,
+    pub towns_reopened: u32,
+    pub chronicle_broadcasts: u32,
+    pub shortage_incidents: u32,
+    pub venue_rumors_injected: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct TownTrafficAgg {
+    edge_count: u32,
+    blocked_edges: u32,
+    blocked_vehicles: u64,
+    congestion_sum: f64,
+    first_edge: Option<u32>,
 }
 
 /// Compact uniform spatial grid over road segment AABBs for exact amortized `O(1)` lookup.
@@ -432,6 +467,231 @@ impl LivingLandRoadGraph {
             town_cash_total_cents,
         }
     }
+
+    /// Runs a full bidirectional closed-loop synchronization step between `world` and `society`.
+    ///
+    /// 1. Projects live car density and street scars via [`Self::sync_world`].
+    /// 2. **Society → World (`Traffic` → `Market::open_road`):** aggregates per-town edge counts,
+    ///    blocked vehicles, and congestion. A town with at least one edge is isolated
+    ///    (`open_road = false`) when `(blocked_vehicles > 0 && mean_congestion >= 0.50)`,
+    ///    `blocked_edges / edge_count >= 0.50`, or `mean_congestion >= 0.85`; once dispatches
+    ///    clear traffic below those thresholds, `open_road` is restored to `true`.
+    /// 3. **World → Society (Chronicle & Market → Media & Supply):** incrementally scans
+    ///    `world.book.events[cursor.last_event..]` for major events (`FoodDear`, `Crashed`,
+    ///    `CrashedAlone`, `WentUnder`, `Foreclosed`, `Strike`, `Elected`, `Died`, `Mugged`,
+    ///    `Burgled`), ensures any `dear` market carries an active `SupplyAlert` (and reports a
+    ///    bounded zero-drift `HostIncident::SupplyShortage` when depot stock is available), and
+    ///    mirrors newly created breaking `TownMedia` interrupts into `world.rumor_board`.
+    pub fn sync_bidirectional(
+        &self,
+        world: &mut World,
+        society: &mut SocietyState,
+        cursor: &mut LivingSyncCursor,
+    ) -> LivingCouplerReport {
+        let _ = self.sync_world(world, society);
+        let mut report = LivingCouplerReport::default();
+        let market_count = world.markets.len();
+
+        // 1. Society -> World: aggregate per-town traffic blockage/congestion -> Market::open_road.
+        let mut town_agg = vec![TownTrafficAgg::default(); market_count];
+        for (idx, edge) in society.traffic.edges.iter().enumerate() {
+            let edge_id = idx as u32;
+            let t = self.edge_town(edge_id) as usize;
+            let Some(agg) = town_agg.get_mut(t) else {
+                continue;
+            };
+            agg.edge_count = agg.edge_count.saturating_add(1);
+            if agg.first_edge.is_none() {
+                agg.first_edge = Some(edge_id);
+            }
+            if edge.blocked_vehicles > 0 {
+                agg.blocked_edges = agg.blocked_edges.saturating_add(1);
+                agg.blocked_vehicles = agg
+                    .blocked_vehicles
+                    .saturating_add(u64::from(edge.blocked_vehicles));
+            }
+            if edge.congestion.is_finite() {
+                agg.congestion_sum += f64::from(edge.congestion.clamp(0.0, 1.0));
+            }
+        }
+
+        for (t, agg) in town_agg.iter().enumerate() {
+            if agg.edge_count == 0 {
+                continue;
+            }
+            let mean_congestion = (agg.congestion_sum / f64::from(agg.edge_count)) as f32;
+            let blocked_ratio = agg.blocked_edges as f32 / agg.edge_count as f32;
+            let isolated = (agg.blocked_vehicles > 0
+                && mean_congestion >= TOWN_ISOLATION_CONGESTION)
+                || blocked_ratio >= TOWN_ISOLATION_BLOCKED_RATIO
+                || mean_congestion >= TOWN_ISOLATION_GRIDLOCK;
+            let want_open = !isolated;
+            if world.markets[t].set_road_access(want_open) {
+                if want_open {
+                    report.towns_reopened = report.towns_reopened.saturating_add(1);
+                } else {
+                    report.towns_closed = report.towns_closed.saturating_add(1);
+                }
+            }
+        }
+
+        // Snapshot towns that already carry a live SupplyAlert before scanning new chronicle events.
+        let mut had_supply_alert = vec![false; market_count];
+        for (t, slot) in had_supply_alert.iter_mut().enumerate() {
+            let town = t as u16;
+            *slot = society
+                .media
+                .active_in(town)
+                .iter()
+                .any(|m| m.kind == MemeKind::SupplyAlert);
+        }
+
+        // 2. World -> Society: incremental chronicle scan -> TownMedia.
+        let total_events = world.book.events.len();
+        if cursor.last_event > total_events {
+            cursor.last_event = total_events;
+        }
+        let start = cursor.last_event.max(1).min(total_events);
+        let mut rumors_emitted = 0u32;
+        for ev in &world.book.events[start..] {
+            let Some((kind, outlet, headline)) = chronicle_event_broadcast(world, ev) else {
+                continue;
+            };
+            if !kind.is_interrupt() {
+                if rumors_emitted >= MAX_RUMOR_BROADCASTS_PER_SYNC {
+                    continue;
+                }
+                rumors_emitted = rumors_emitted.saturating_add(1);
+            }
+            let (town, edge) =
+                event_town_and_edge(world, ev, &town_agg, society.traffic.edges.len());
+            if society
+                .media
+                .broadcast(town, kind, outlet, edge, headline)
+                .is_some()
+            {
+                report.chronicle_broadcasts = report.chronicle_broadcasts.saturating_add(1);
+            }
+        }
+        cursor.last_event = total_events;
+
+        // 3. World -> Society: active `dear` markets -> SupplyAlert & zero-drift SupplyShortage.
+        for (t, market) in world.markets.iter().enumerate() {
+            if market.dear == 0 {
+                continue;
+            }
+            let town = t as u16;
+            let has_active_alert = society
+                .media
+                .active_in(town)
+                .iter()
+                .any(|m| m.kind == MemeKind::SupplyAlert);
+            let has_pending_freight = society.traffic.dispatches.iter().any(|d| {
+                d.kind == DispatchKind::Freight && self.edge_town(d.target_edge) == town
+            });
+
+            if !had_supply_alert[t]
+                && !has_pending_freight
+                && society.ledger.depot_stock_units > 0
+                && let Some(depot_edge) = town_agg[t].first_edge
+            {
+                let target_meals = if market.eaten.is_finite() && market.eaten > 0.0 {
+                    market.eaten.round().clamp(1.0, 32.0) as u32
+                } else {
+                    1
+                };
+                let deficit_units = target_meals.min(society.ledger.depot_stock_units);
+                if society
+                    .report_incident(
+                        self,
+                        HostIncident::SupplyShortage {
+                            town,
+                            depot_edge,
+                            deficit_units,
+                        },
+                        None,
+                    )
+                    .is_some()
+                {
+                    report.shortage_incidents = report.shortage_incidents.saturating_add(1);
+                    if !has_active_alert {
+                        report.chronicle_broadcasts =
+                            report.chronicle_broadcasts.saturating_add(1);
+                    }
+                    continue;
+                }
+            }
+
+            if !has_active_alert {
+                let town_name = world
+                    .land
+                    .towns
+                    .get(t)
+                    .map_or("town", |tw| tw.name.as_str());
+                let edge = town_agg[t].first_edge.unwrap_or(u32::MAX);
+                if society
+                    .media
+                    .broadcast(
+                        town,
+                        MemeKind::SupplyAlert,
+                        OutletKind::Radio,
+                        edge,
+                        format!("Food shortage ongoing in {town_name}"),
+                    )
+                    .is_some()
+                {
+                    report.chronicle_broadcasts = report.chronicle_broadcasts.saturating_add(1);
+                }
+            }
+        }
+
+        // 4. Society -> World: mirror newly created breaking TownMedia interrupts into rumor_board.
+        let media_next_id = society.media.next_id();
+        if cursor.last_media_id >= media_next_id {
+            cursor.last_media_id = 0;
+        }
+        let mut new_interrupts: Vec<(u16, u32, MemeKind)> = Vec::new();
+        for (town, memes) in society.media.towns() {
+            for meme in memes {
+                if meme.kind.is_interrupt() && meme.id > cursor.last_media_id {
+                    new_interrupts.push((town, meme.id, meme.kind));
+                }
+            }
+        }
+        if !new_interrupts.is_empty() && !world.land.places.is_empty() {
+            new_interrupts.sort_unstable_by_key(|&(_, id, _)| id);
+            let now_s = world.now as f32;
+            let mut venues_buf = [0usize; 3];
+            if world.rumor_board.is_none() {
+                world.rumor_board = Some(CityRumorBoard::new(world.land.places.len()));
+            }
+            for (town, meme_id, kind) in new_interrupts {
+                let venue_count = collect_town_rumor_venues(&world.land, town, &mut venues_buf);
+                if venue_count == 0 {
+                    continue;
+                }
+                let mapped_what = match kind {
+                    MemeKind::SupplyAlert => What::WentUnder,
+                    MemeKind::TrafficAlert => What::Crashed,
+                    MemeKind::News => What::Elected,
+                    _ => continue,
+                };
+                let rumor_event_id = MEDIA_RUMOR_EVENT_BASE | (meme_id & 0x7FFF_FFFF);
+                if let Some(board) = world.rumor_board.as_mut() {
+                    for &venue in &venues_buf[..venue_count] {
+                        if board.post_event(venue, rumor_event_id, mapped_what, 0, now_s) {
+                            report.venue_rumors_injected =
+                                report.venue_rumors_injected.saturating_add(1);
+                            world.rumor_note_posts = world.rumor_note_posts.saturating_add(1);
+                        }
+                    }
+                }
+            }
+        }
+        cursor.last_media_id = media_next_id.saturating_sub(1);
+
+        report
+    }
 }
 
 impl RoadGraph for LivingLandRoadGraph {
@@ -482,6 +742,152 @@ pub fn ledger_from_world(world: &World) -> SupplyLedger {
     let merchants: i128 = world.firms.iter().map(|f| i128::from(f.cash)).sum();
     let households: i128 = world.folk.iter().map(|p| i128::from(p.money)).sum();
     SupplyLedger::new(clamp_i64(treasury), clamp_i64(merchants), clamp_i64(households), 0)
+}
+
+/// Seeds a zero-drift [`SupplyLedger`] from exact `i128` cash sums across `world`
+/// plus real `depot_stock_units` aggregated from `world.markets` meal reserves.
+#[must_use]
+pub fn ledger_from_world_with_markets(world: &World) -> SupplyLedger {
+    let mut ledger = ledger_from_world(world);
+    let mut total_meals = 0u64;
+    for market in &world.markets {
+        if market.food.is_finite() && market.food > 0.0 {
+            let meals = market.food.floor().min(u32::MAX as f32) as u64;
+            total_meals = total_meals.saturating_add(meals);
+        }
+    }
+    ledger.depot_stock_units = total_meals.min(u64::from(u32::MAX)) as u32;
+    ledger
+}
+
+fn chronicle_event_broadcast(
+    world: &World,
+    ev: &Event,
+) -> Option<(MemeKind, OutletKind, String)> {
+    let place_name = ev
+        .place
+        .and_then(|p| world.land.places.get(p as usize))
+        .map(|p| p.name.as_str());
+    let town_id = ev
+        .place
+        .and_then(|p| world.land.places.get(p as usize))
+        .map(|p| p.town)
+        .or_else(|| world.beings.get(ev.who as usize).map(|b| b.town))
+        .unwrap_or(0);
+    let town_name = world
+        .land
+        .towns
+        .get(town_id as usize)
+        .map_or("town", |t| t.name.as_str());
+    let location = place_name.unwrap_or(town_name);
+    let who_name = world
+        .beings
+        .get(ev.who as usize)
+        .map_or("A resident", |b| b.name.as_str());
+
+    match ev.what {
+        What::FoodDear => Some((
+            MemeKind::SupplyAlert,
+            OutletKind::Radio,
+            format!(
+                "Food prices surging in {town_name} (${:.2})",
+                (ev.n.max(0) as f64) / 100.0
+            ),
+        )),
+        What::Crashed | What::CrashedAlone => Some((
+            MemeKind::TrafficAlert,
+            OutletKind::Radio,
+            format!("Crash reported near {location} — expect delays"),
+        )),
+        What::WentUnder => Some((
+            MemeKind::News,
+            OutletKind::Newspaper,
+            format!("{location} closed after rent default"),
+        )),
+        What::Foreclosed => Some((
+            MemeKind::News,
+            OutletKind::Newspaper,
+            format!("Bank foreclosed on home in {town_name}"),
+        )),
+        What::Strike => Some((
+            MemeKind::News,
+            OutletKind::Radio,
+            format!("Workers on strike at {location}"),
+        )),
+        What::Elected => Some((
+            MemeKind::News,
+            OutletKind::Tv,
+            format!("{who_name} elected in {town_name}"),
+        )),
+        What::Died => Some((
+            MemeKind::News,
+            OutletKind::Newspaper,
+            format!("{who_name} passed away in {town_name}"),
+        )),
+        What::Mugged => Some((
+            MemeKind::Rumor,
+            OutletKind::Eristagram,
+            format!("Mugging reported near {location}"),
+        )),
+        What::Burgled => Some((
+            MemeKind::Rumor,
+            OutletKind::Eristagram,
+            format!("Break-in reported at {location}"),
+        )),
+        _ => None,
+    }
+}
+
+fn event_town_and_edge(
+    world: &World,
+    ev: &Event,
+    town_agg: &[TownTrafficAgg],
+    edge_count: usize,
+) -> (u16, u32) {
+    if let Some(place_id) = ev.place
+        && let Some(place) = world.land.places.get(place_id as usize)
+    {
+        let town = place.town;
+        let edge = if (place.road as usize) < edge_count {
+            place.road
+        } else {
+            town_agg
+                .get(town as usize)
+                .and_then(|a| a.first_edge)
+                .unwrap_or(u32::MAX)
+        };
+        return (town, edge);
+    }
+    let town = world.beings.get(ev.who as usize).map_or(0, |b| b.town);
+    let edge = town_agg
+        .get(town as usize)
+        .and_then(|a| a.first_edge)
+        .unwrap_or(u32::MAX);
+    (town, edge)
+}
+
+fn collect_town_rumor_venues(land: &Land, town: u16, out: &mut [usize; 3]) -> usize {
+    let Some(town_info) = land.towns.get(town as usize) else {
+        return 0;
+    };
+    let mut count = 0usize;
+    for kind in [PlaceKind::Bar, PlaceKind::Diner, PlaceKind::Grocery] {
+        if let Some(place_id) = land.in_town(town, kind).next() {
+            let idx = place_id as usize;
+            if idx < land.places.len() && count < out.len() {
+                out[count] = idx;
+                count += 1;
+            }
+        }
+    }
+    if count == 0 && !town_info.places.is_empty() {
+        let first = town_info.places.start as usize;
+        if first < land.places.len() {
+            out[0] = first;
+            count = 1;
+        }
+    }
+    count
 }
 
 /// Reusable [`BodyBridge`] collector for hosts driving [`crate::living::World`].
@@ -748,5 +1154,70 @@ mod tests {
         ] {
             assert_eq!(grid.nearest(&land, p), nearest_road_edge(&land, p));
         }
+    }
+
+    #[test]
+    fn bidirectional_roadblock_isolates_market_and_reopens_idempotently() {
+        let mut world = World::county(11, 2, 16);
+        assert!(world.markets[0].is_road_open());
+        assert!(world.markets[1].is_road_open());
+
+        let graph = LivingLandRoadGraph::from_world(&world);
+        let ledger = ledger_from_world_with_markets(&world);
+        assert_eq!(ledger.delta_cents(), 0);
+
+        let mut society = SocietyState::new(&graph, ledger);
+        let mut cursor = LivingSyncCursor::default();
+
+        let town0_edges: Vec<u32> = (0..graph.edge_count() as u32)
+            .filter(|&e| graph.edge_town(e) == 0)
+            .collect();
+        assert!(!town0_edges.is_empty());
+        for &edge in &town0_edges {
+            society
+                .report_incident(
+                    &graph,
+                    HostIncident::RoadBlock {
+                        edge,
+                        severity_u8: 2,
+                    },
+                    None,
+                )
+                .expect("valid town 0 road edge");
+        }
+
+        // RoadBlock closes town 0's market road while leaving town 1 open.
+        let r_block = graph.sync_bidirectional(&mut world, &mut society, &mut cursor);
+        assert!(!world.markets[0].open_road);
+        assert!(world.markets[1].open_road);
+        assert_eq!(r_block.towns_closed, 1);
+        assert_eq!(r_block.towns_reopened, 0);
+        assert!(r_block.venue_rumors_injected > 0);
+        assert_eq!(society.ledger.delta_cents(), 0);
+
+        // Immediate re-sync with unchanged state is strictly idempotent.
+        let chk_before = society.state_checksum();
+        let media_before = society.media.total_active();
+        let r_idem = graph.sync_bidirectional(&mut world, &mut society, &mut cursor);
+        assert_eq!(r_idem, LivingCouplerReport::default());
+        assert!(!world.markets[0].open_road);
+        assert_eq!(society.state_checksum(), chk_before);
+        assert_eq!(society.media.total_active(), media_before);
+        assert_eq!(society.ledger.delta_cents(), 0);
+
+        // Police dispatches clear roadblocks within 1 hour; next sync reopens town 0.
+        society.step_hour(&graph);
+        assert!(society.traffic.edges.iter().all(|e| e.blocked_vehicles == 0));
+        let r_reopen = graph.sync_bidirectional(&mut world, &mut society, &mut cursor);
+        assert!(world.markets[0].open_road);
+        assert!(world.markets[1].open_road);
+        assert_eq!(r_reopen.towns_closed, 0);
+        assert_eq!(r_reopen.towns_reopened, 1);
+        assert_eq!(society.ledger.delta_cents(), 0);
+
+        // Re-sync after reopen remains idempotent with zero ledger drift.
+        let r_after = graph.sync_bidirectional(&mut world, &mut society, &mut cursor);
+        assert_eq!(r_after, LivingCouplerReport::default());
+        assert_eq!(society.ledger.delta_cents(), 0);
     }
 }

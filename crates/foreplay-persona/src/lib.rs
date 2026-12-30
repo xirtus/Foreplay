@@ -99,6 +99,7 @@ pub mod skin_optics;
 pub mod spectral_optics;
 pub mod skin_synthesis;
 pub mod skin_synthesis_matsynth;
+pub mod society_face_bridge;
 pub mod shape_layers;
 pub mod shape_space;
 pub mod hair_edit;
