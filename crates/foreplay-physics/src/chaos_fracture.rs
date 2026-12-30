@@ -1682,103 +1682,119 @@ impl BlastSupportHierarchy {
     /// Solve static linear & angular load paths across intact support bonds, sever overstressed
     /// bonds, promote any fractured composite parents to child chunks, and identify detached islands.
     pub fn solve_stress_and_fracture(&mut self) -> BlastSolverReport {
-        let mut disp: BTreeMap<u32, Vec3> = BTreeMap::new();
-        let mut rot: BTreeMap<u32, Vec3> = BTreeMap::new();
-        for &id in self.nodes.keys() {
-            disp.insert(id, Vec3::ZERO);
-            rot.insert(id, Vec3::ZERO);
+        let node_count = self.nodes.len();
+        let mut id_to_dense: std::collections::HashMap<u32, usize> =
+            std::collections::HashMap::with_capacity(node_count);
+        let mut node_anchored = Vec::with_capacity(node_count);
+        let mut node_centroid = Vec::with_capacity(node_count);
+        let mut node_vol_clamped = Vec::with_capacity(node_count);
+        let mut base_force = Vec::with_capacity(node_count);
+
+        for (dense_idx, (&id, node)) in self.nodes.iter().enumerate() {
+            id_to_dense.insert(id, dense_idx);
+            node_anchored.push(node.is_world_anchored);
+            node_centroid.push(node.centroid);
+            node_vol_clamped.push(node.volume.max(0.1));
+            let ext = self
+                .external_forces
+                .get(&id)
+                .copied()
+                .unwrap_or(Vec3::ZERO);
+            let grav = if node.is_world_anchored {
+                Vec3::ZERO
+            } else {
+                self.settings.gravity * node.mass_kg
+            };
+            base_force.push(ext + grav);
         }
 
-        // Virtual stiffness proportional to bond area over characteristic length.
-        let bond_k: Vec<f32> = self
+        // Precompute virtual stiffness and endpoint indices once before iterative relaxation.
+        // Bonds referencing a missing chunk ID degrade safely (zero endpoint displacement) instead
+        // of panicking on map indexing.
+        struct ResolvedBond {
+            idx_a: Option<usize>,
+            idx_b: Option<usize>,
+            k: f32,
+            ra: Vec3,
+            rb: Vec3,
+            k_area: f32,
+        }
+
+        let resolved_bonds: Vec<ResolvedBond> = self
             .bonds
             .iter()
             .map(|b| {
-                let ca = self
-                    .nodes
-                    .get(&b.chunk_a)
-                    .map_or(Vec3::ZERO, |n| n.centroid);
-                let cb = self
-                    .nodes
-                    .get(&b.chunk_b)
-                    .map_or(Vec3::ZERO, |n| n.centroid);
+                let idx_a = id_to_dense.get(&b.chunk_a).copied();
+                let idx_b = id_to_dense.get(&b.chunk_b).copied();
+                let ca = idx_a.map_or(Vec3::ZERO, |i| node_centroid[i]);
+                let cb = idx_b.map_or(Vec3::ZERO, |i| node_centroid[i]);
                 let len = (cb - ca).length().max(0.1);
                 // No larger floor: a sliver face as stiff as a real one would carry the same
                 // force on a fraction of the area and break under plain weight.
-                (b.area / len).max(1e-5)
+                let k = (b.area / len).max(1e-5);
+                ResolvedBond {
+                    idx_a,
+                    idx_b,
+                    k,
+                    ra: b.centroid - ca,
+                    rb: b.centroid - cb,
+                    k_area: k * b.area,
+                }
             })
             .collect();
+
+        let mut disp = vec![Vec3::ZERO; node_count];
+        let mut rot = vec![Vec3::ZERO; node_count];
+        let mut sum_f = vec![Vec3::ZERO; node_count];
+        let mut sum_t = vec![Vec3::ZERO; node_count];
+        let mut sum_k = vec![0.0_f32; node_count];
 
         // Iterative linear + angular force equilibrium relaxation (ExtStressSolver::update).
         let iters = self.settings.solver_iterations.max(1);
         for _ in 0..iters {
-            let mut sum_f: BTreeMap<u32, Vec3> = BTreeMap::new();
-            let mut sum_t: BTreeMap<u32, Vec3> = BTreeMap::new();
-            let mut sum_k: BTreeMap<u32, f32> = BTreeMap::new();
-
-            for (id, node) in &self.nodes {
-                let ext = self.external_forces.get(id).copied().unwrap_or(Vec3::ZERO);
-                let grav = if node.is_world_anchored {
-                    Vec3::ZERO
-                } else {
-                    self.settings.gravity * node.mass_kg
-                };
-                sum_f.insert(*id, ext + grav);
-                sum_t.insert(*id, Vec3::ZERO);
-                sum_k.insert(*id, 0.0);
-            }
+            sum_f.copy_from_slice(&base_force);
+            sum_t.fill(Vec3::ZERO);
+            sum_k.fill(0.0);
 
             for (bi, bond) in self.bonds.iter().enumerate() {
                 if !bond.intact {
                     continue;
                 }
-                let k = bond_k[bi];
-                let pa = self
-                    .nodes
-                    .get(&bond.chunk_a)
-                    .map_or(Vec3::ZERO, |n| n.centroid);
-                let pb = self
-                    .nodes
-                    .get(&bond.chunk_b)
-                    .map_or(Vec3::ZERO, |n| n.centroid);
-                let ra = bond.centroid - pa;
-                let rb = bond.centroid - pb;
+                let rb = &resolved_bonds[bi];
+                let (disp_a, rot_a) = rb
+                    .idx_a
+                    .map_or((Vec3::ZERO, Vec3::ZERO), |i| (disp[i], rot[i]));
+                let (disp_b, rot_b) = rb
+                    .idx_b
+                    .map_or((Vec3::ZERO, Vec3::ZERO), |i| (disp[i], rot[i]));
 
-                let ua = disp[&bond.chunk_a] + rot[&bond.chunk_a].cross(ra);
-                let ub = disp[&bond.chunk_b] + rot[&bond.chunk_b].cross(rb);
-                let f_ab = (ub - ua) * k; // Force exerted on A by B
-                let tau_ab = (rot[&bond.chunk_b] - rot[&bond.chunk_a]) * (k * bond.area);
+                let ua = disp_a + rot_a.cross(rb.ra);
+                let ub = disp_b + rot_b.cross(rb.rb);
+                let f_ab = (ub - ua) * rb.k; // Force exerted on A by B
+                let tau_ab = (rot_b - rot_a) * rb.k_area;
 
-                if let Some(fa) = sum_f.get_mut(&bond.chunk_a) {
-                    *fa += f_ab;
+                if let Some(ia) = rb.idx_a {
+                    sum_f[ia] += f_ab;
+                    sum_t[ia] += rb.ra.cross(f_ab) + tau_ab;
+                    sum_k[ia] += rb.k;
                 }
-                if let Some(fb) = sum_f.get_mut(&bond.chunk_b) {
-                    *fb -= f_ab;
+                if let Some(ib) = rb.idx_b {
+                    sum_f[ib] -= f_ab;
+                    sum_t[ib] += rb.rb.cross(-f_ab) - tau_ab;
+                    sum_k[ib] += rb.k;
                 }
-                if let Some(ta) = sum_t.get_mut(&bond.chunk_a) {
-                    *ta += ra.cross(f_ab) + tau_ab;
-                }
-                if let Some(tb) = sum_t.get_mut(&bond.chunk_b) {
-                    *tb += rb.cross(-f_ab) - tau_ab;
-                }
-                *sum_k.entry(bond.chunk_a).or_insert(0.0) += k;
-                *sum_k.entry(bond.chunk_b).or_insert(0.0) += k;
             }
 
-            for (id, node) in &self.nodes {
-                if node.is_world_anchored {
+            for i in 0..node_count {
+                if node_anchored[i] {
                     continue;
                 }
-                let k_tot = sum_k[id];
+                let k_tot = sum_k[i];
                 if k_tot > 1e-6 {
-                    let df = sum_f[id] / k_tot;
-                    let dt = sum_t[id] / (k_tot * node.volume.max(0.1));
-                    if let Some(u) = disp.get_mut(id) {
-                        *u += df * 0.65;
-                    }
-                    if let Some(r) = rot.get_mut(id) {
-                        *r += dt * 0.5;
-                    }
+                    let df = sum_f[i] / k_tot;
+                    let dt = sum_t[i] / (k_tot * node_vol_clamped[i]);
+                    disp[i] += df * 0.65;
+                    rot[i] += dt * 0.5;
                 }
             }
         }
@@ -1792,24 +1808,20 @@ impl BlastSupportHierarchy {
             if !bond.intact {
                 continue;
             }
-            let k = bond_k[bi];
-            let pa = self
-                .nodes
-                .get(&bond.chunk_a)
-                .map_or(Vec3::ZERO, |n| n.centroid);
-            let pb = self
-                .nodes
-                .get(&bond.chunk_b)
-                .map_or(Vec3::ZERO, |n| n.centroid);
-            let ra = bond.centroid - pa;
-            let rb = bond.centroid - pb;
+            let rb = &resolved_bonds[bi];
+            let (disp_a, rot_a) = rb
+                .idx_a
+                .map_or((Vec3::ZERO, Vec3::ZERO), |i| (disp[i], rot[i]));
+            let (disp_b, rot_b) = rb
+                .idx_b
+                .map_or((Vec3::ZERO, Vec3::ZERO), |i| (disp[i], rot[i]));
 
-            let ua = disp[&bond.chunk_a] + rot[&bond.chunk_a].cross(ra);
-            let ub = disp[&bond.chunk_b] + rot[&bond.chunk_b].cross(rb);
-            let f_ab = (ub - ua) * k;
+            let ua = disp_a + rot_a.cross(rb.ra);
+            let ub = disp_b + rot_b.cross(rb.rb);
+            let f_ab = (ub - ua) * rb.k;
             let f_normal = f_ab.dot(bond.normal);
             let f_shear = (f_ab - bond.normal * f_normal).length();
-            let ang_torque = (rot[&bond.chunk_b] - rot[&bond.chunk_a]).length() * k * bond.area;
+            let ang_torque = (rot_b - rot_a).length() * rb.k_area;
 
             let comp_stress = f_normal.abs() / bond.area;
             let shear_stress = f_shear / bond.area;
@@ -2441,6 +2453,54 @@ mod tests {
         let report = blast.solve_stress_and_fracture();
         assert!(report.broken_bonds.is_empty());
         assert!(report.detached_islands.is_empty());
+        assert!(blast.bonds[0].intact);
+    }
+
+    #[test]
+    fn blast_hierarchy_missing_bond_chunk_does_not_panic() {
+        let mut blast = BlastSupportHierarchy::new(BlastStressSettings {
+            hardness: 1.0,
+            stress_linear_factor: 0.25,
+            stress_angular_factor: 0.75,
+            solver_iterations: 16,
+            gravity: Vec3::new(0.0, -9.81, 0.0),
+        });
+        blast.add_node(BlastChunkNode {
+            id: 1,
+            parent_id: None,
+            children: vec![],
+            centroid: Vec3::ZERO,
+            volume: 1.0,
+            mass_kg: 1000.0,
+            is_world_anchored: true,
+            active_chunk: true,
+            health: 100.0,
+        });
+        blast.add_node(BlastChunkNode {
+            id: 2,
+            parent_id: None,
+            children: vec![],
+            centroid: Vec3::new(0.0, 1.5, 0.0),
+            volume: 1.0,
+            mass_kg: 250.0,
+            is_world_anchored: false,
+            active_chunk: true,
+            health: 100.0,
+        });
+        // Valid intact bond plus three dangling bonds (missing chunk_a, missing chunk_b, both missing).
+        blast.add_bond(1, 2, 1.0, 100_000.0, 100_000.0, 100_000.0);
+        blast.add_bond(999, 2, 1.0, 100_000.0, 100_000.0, 100_000.0);
+        blast.add_bond(2, 888, 1.0, 100_000.0, 100_000.0, 100_000.0);
+        blast.add_bond(777, 666, 1.0, 100_000.0, 100_000.0, 100_000.0);
+        blast.add_external_force(2, Vec3::new(500.0, 0.0, 0.0));
+
+        let report = blast.solve_stress_and_fracture();
+        assert!(report.broken_bonds.is_empty());
+        for bond in &blast.bonds {
+            assert!(bond.last_compressive_stress.is_finite());
+            assert!(bond.last_shear_stress.is_finite());
+            assert!(bond.last_combined_stress.is_finite());
+        }
         assert!(blast.bonds[0].intact);
     }
 }
