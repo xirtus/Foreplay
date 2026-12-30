@@ -5,38 +5,176 @@ use crate::works::{Finish, Works, vert};
 use bevy_math::{DVec2, DVec3};
 use foreplay_polyamour::building_model::Stuff;
 use foreplay_polyamour::building_pieces::PieceMesh;
+use foreplay_rail::thin::Quick;
 use rayon::prelude::*;
-use std::collections::HashMap;
 
 /// Corners nearer than this are one.
 const WELD: f64 = 1e4;
 
-/// Each corner's place, one number per place.
+#[inline]
+fn pack_edge(a: u32, b: u32) -> u64 {
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    (u64::from(lo) << 32) | u64::from(hi)
+}
+
+#[inline]
+fn hash_key(k: [i64; 3]) -> usize {
+    let h = (k[0] as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (k[1] as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        ^ (k[2] as u64).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (h ^ (h >> 30)) as usize
+}
+
+#[inline]
+fn hash_u64(k: u64) -> usize {
+    let h = (k ^ (k >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    (h ^ (h >> 29)) as usize
+}
+
+/// Each corner's welded id and unique count via a flat open-addressed table (zero HashMap).
+fn welded_ids(m: &PieceMesh) -> (Vec<u32>, u32) {
+    let n = m.vertices.len();
+    let cap = (n.saturating_mul(2)).max(16).next_power_of_two();
+    let mask = cap - 1;
+    let mut table = vec![u32::MAX; cap];
+    let mut keys: Vec<[i64; 3]> = Vec::with_capacity(n);
+    let mut id = Vec::with_capacity(n);
+    for v in &m.vertices {
+        let key = v.pos.map(|q| (f64::from(q) * WELD).round() as i64);
+        let mut slot = hash_key(key) & mask;
+        let found = loop {
+            let entry = table[slot];
+            if entry == u32::MAX {
+                let cur = keys.len() as u32;
+                table[slot] = cur;
+                keys.push(key);
+                break cur;
+            }
+            if keys[entry as usize] == key {
+                break entry;
+            }
+            slot = (slot + 1) & mask;
+        };
+        id.push(found);
+    }
+    (id, keys.len() as u32)
+}
+
+/// Each corner's place, one number per place, via a flat open-addressed table.
 fn welded(m: &PieceMesh) -> (Vec<u32>, Vec<DVec3>) {
-    let mut at: HashMap<[i64; 3], u32> = HashMap::new();
-    let mut places = Vec::new();
-    let id = m.vertices.iter().map(|v| {
-        *at.entry(v.pos.map(|q| (f64::from(q) * WELD).round() as i64)).or_insert_with(|| {
-            places.push(DVec3::from(v.pos.map(f64::from)));
-            places.len() as u32 - 1
-        })
-    }).collect();
+    let n = m.vertices.len();
+    let cap = (n.saturating_mul(2)).max(16).next_power_of_two();
+    let mask = cap - 1;
+    let mut table = vec![u32::MAX; cap];
+    let mut keys: Vec<[i64; 3]> = Vec::with_capacity(n);
+    let mut places: Vec<DVec3> = Vec::with_capacity(n);
+    let mut id = Vec::with_capacity(n);
+    for v in &m.vertices {
+        let key = v.pos.map(|q| (f64::from(q) * WELD).round() as i64);
+        let mut slot = hash_key(key) & mask;
+        let found = loop {
+            let entry = table[slot];
+            if entry == u32::MAX {
+                let cur = places.len() as u32;
+                table[slot] = cur;
+                keys.push(key);
+                places.push(DVec3::from(v.pos.map(f64::from)));
+                break cur;
+            }
+            if keys[entry as usize] == key {
+                break entry;
+            }
+            slot = (slot + 1) & mask;
+        };
+        id.push(found);
+    }
     (id, places)
+}
+
+/// Accumulates signed directed-edge counts in O(E) using a flat open-addressed table.
+/// Returns `(table, nonzero_count)` where empty slots have `key == u64::MAX`.
+fn edge_table(m: &PieceMesh, id: &[u32]) -> (Vec<(u64, i32)>, usize) {
+    // Each interior edge appears twice, so capacity >= indices.len() keeps load <= ~0.5.
+    let cap = m.indices.len().max(16).next_power_of_two();
+    let mut mask = cap - 1;
+    let mut table = vec![(u64::MAX, 0i32); cap];
+    let mut used = 0usize;
+    let mut nonzero = 0usize;
+    for t in m.indices.chunks_exact(3) {
+        let a0 = id[t[0] as usize];
+        let a1 = id[t[1] as usize];
+        let a2 = id[t[2] as usize];
+        if a0 == a1 || a1 == a2 || a2 == a0 {
+            continue;
+        }
+        for (a, b) in [(a0, a1), (a1, a2), (a2, a0)] {
+            let (key, sign) = if a < b {
+                ((u64::from(a) << 32) | u64::from(b), 1i32)
+            } else {
+                ((u64::from(b) << 32) | u64::from(a), -1i32)
+            };
+            let mut slot = hash_u64(key) & mask;
+            loop {
+                let (k, cnt) = table[slot];
+                if k == key {
+                    let next = cnt + sign;
+                    if cnt == 0 && next != 0 {
+                        nonzero += 1;
+                    } else if cnt != 0 && next == 0 {
+                        nonzero -= 1;
+                    }
+                    table[slot].1 = next;
+                    break;
+                }
+                if k == u64::MAX {
+                    used += 1;
+                    if used * 4 >= table.len() * 3 {
+                        // Non-manifold meshes can exceed 1 unique edge per 2 half-edges; grow cleanly.
+                        let new_cap = table.len() * 2;
+                        let new_mask = new_cap - 1;
+                        let mut grown = vec![(u64::MAX, 0i32); new_cap];
+                        for &(gk, gc) in &table {
+                            if gk != u64::MAX {
+                                let mut gs = hash_u64(gk) & new_mask;
+                                while grown[gs].0 != u64::MAX {
+                                    gs = (gs + 1) & new_mask;
+                                }
+                                grown[gs] = (gk, gc);
+                            }
+                        }
+                        table = grown;
+                        mask = table.len() - 1;
+                        slot = hash_u64(key) & mask;
+                        while table[slot].0 != u64::MAX {
+                            slot = (slot + 1) & mask;
+                        }
+                    }
+                    table[slot] = (key, sign);
+                    nonzero += 1;
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+    }
+    (table, nonzero)
 }
 
 /// Edges with a triangle on one side only, as they run along that triangle.
 fn rims(m: &PieceMesh, id: &[u32]) -> Vec<(u32, u32)> {
-    let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
-    for t in m.indices.chunks_exact(3) {
-        let t = [t[0], t[1], t[2]].map(|i| id[i as usize]);
-        if t[0] == t[1] || t[1] == t[2] || t[2] == t[0] {
-            continue;
-        }
-        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+    let (table, nonzero) = edge_table(m, id);
+    if nonzero == 0 {
+        return Vec::new();
+    }
+    let mut out: Vec<(u32, u32)> = Vec::with_capacity(nonzero);
+    for (key, net) in table {
+        if key != u64::MAX && net != 0 {
+            let a = (key >> 32) as u32;
+            let b = key as u32;
+            let dir = if net > 0 { (a, b) } else { (b, a) };
+            out.extend(std::iter::repeat_n(dir, net.unsigned_abs() as usize));
         }
     }
-    let mut out: Vec<(u32, u32)> = edges.into_iter().flat_map(|((a, b), n)| std::iter::repeat_n(if n > 0 { (a, b) } else { (b, a) }, n.unsigned_abs() as usize)).collect();
     out.sort_unstable();
     out
 }
@@ -44,7 +182,8 @@ fn rims(m: &PieceMesh, id: &[u32]) -> Vec<(u32, u32)> {
 /// Whether the shape encloses a space: every edge has as many triangles one way as the other.
 #[must_use]
 pub fn closed(m: &PieceMesh) -> bool {
-    rims(m, &welded(m).0).is_empty()
+    let (id, _) = welded_ids(m);
+    edge_table(m, &id).1 == 0
 }
 
 /// Space inside a closed shape, cubic metres.
@@ -65,27 +204,48 @@ fn flat(m: &mut PieceMesh, [a, b, c]: [DVec3; 3]) {
     }
 }
 
-/// Puts a lid on every opening.
-fn lidded(m: &PieceMesh) -> PieceMesh {
-    let (id, at) = welded(m);
-    let mut left = rims(m, &id);
+/// Puts a lid on every opening in O(E) using an adjacency list instead of linear scans.
+fn lidded_with(m: &PieceMesh, at: &[DVec3], left: &[(u32, u32)]) -> PieceMesh {
     let mut out = m.clone();
-    while let Some((first, mut now)) = left.pop() {
+    if left.is_empty() {
+        return out;
+    }
+    let e_len = left.len();
+    let mut adj: Quick<u32, Vec<usize>> = Quick::with_capacity_and_hasher(e_len, Default::default());
+    let mut used = vec![false; e_len];
+    for (idx, &(a, _)) in left.iter().enumerate() {
+        adj.entry(a).or_default().push(idx);
+    }
+    for start in (0..e_len).rev() {
+        if used[start] {
+            continue;
+        }
+        used[start] = true;
+        let (first, mut now) = left[start];
         let mut ring = vec![first, now];
         while now != first {
-            let Some(k) = left.iter().position(|e| e.0 == now) else { break };
-            now = left.swap_remove(k).1;
+            let Some(list) = adj.get_mut(&now) else { break };
+            let mut next_edge = None;
+            while let Some(idx) = list.pop() {
+                if !used[idx] {
+                    used[idx] = true;
+                    next_edge = Some(left[idx].1);
+                    break;
+                }
+            }
+            let Some(to) = next_edge else { break };
+            now = to;
             if now != first {
                 // a figure of eight is two openings
                 if let Some(k) = ring.iter().position(|r| *r == now) {
-                    lid(&mut out, &ring[k..], &at);
+                    lid(&mut out, &ring[k..], at);
                     ring.truncate(k + 1);
                 } else {
                     ring.push(now);
                 }
             }
         }
-        lid(&mut out, &ring, &at);
+        lid(&mut out, &ring, at);
     }
     out
 }
@@ -100,13 +260,30 @@ fn lid(out: &mut PieceMesh, ring: &[u32], at: &[DVec3]) {
     let (u, v) = n.any_orthonormal_pair();
     let q: Vec<DVec2> = p.iter().map(|p| DVec2::new(p.dot(u), p.dot(v))).collect();
     let mut left: Vec<usize> = (0..p.len()).rev().collect();
-    // ears cut off one after another
+    // ears cut off one after another (2D AABB guard skips points far from candidate ear)
     while left.len() > 3 {
         let k = left.len();
         let ear = (0..k).find(|i| {
             let [a, b, c] = [left[(i + k - 1) % k], left[*i], left[(i + 1) % k]];
+            let (qa, qb, qc) = (q[a], q[b], q[c]);
             let turn = |a: DVec2, b: DVec2, c: DVec2| (b - a).perp_dot(c - a);
-            turn(q[a], q[b], q[c]) > 1e-12 && !left.iter().any(|d| *d != a && *d != b && *d != c && turn(q[a], q[b], q[*d]) > 1e-12 && turn(q[b], q[c], q[*d]) > 1e-12 && turn(q[c], q[a], q[*d]) > 1e-12)
+            if turn(qa, qb, qc) <= 1e-12 {
+                return false;
+            }
+            let min_x = qa.x.min(qb.x).min(qc.x);
+            let max_x = qa.x.max(qb.x).max(qc.x);
+            let min_y = qa.y.min(qb.y).min(qc.y);
+            let max_y = qa.y.max(qb.y).max(qc.y);
+            !left.iter().any(|&d| {
+                if d == a || d == b || d == c {
+                    return false;
+                }
+                let qd = q[d];
+                if qd.x < min_x || qd.x > max_x || qd.y < min_y || qd.y > max_y {
+                    return false;
+                }
+                turn(qa, qb, qd) > 1e-12 && turn(qb, qc, qd) > 1e-12 && turn(qc, qa, qd) > 1e-12
+            })
         }).unwrap_or(0);
         tri(out, [p[left[(ear + k - 1) % k]], p[left[ear]], p[left[(ear + 1) % k]]], n);
         left.remove(ear);
@@ -121,8 +298,7 @@ fn tri(m: &mut PieceMesh, t: [DVec3; 3], n: DVec3) {
 }
 
 /// Gives a sheet a back `thick` metres behind it, and edges.
-fn thickened(m: &PieceMesh, thick: f64) -> PieceMesh {
-    let (id, at) = welded(m);
+fn thickened_with(m: &PieceMesh, id: &[u32], at: &[DVec3], open: &[(u32, u32)], thick: f64) -> PieceMesh {
     let mut back = vec![DVec3::ZERO; at.len()];
     for t in m.indices.chunks_exact(3) {
         let t = [t[0], t[1], t[2]].map(|i| id[i as usize] as usize);
@@ -131,11 +307,13 @@ fn thickened(m: &PieceMesh, thick: f64) -> PieceMesh {
     }
     let back: Vec<DVec3> = at.iter().zip(&back).map(|(p, n)| *p - n.normalize_or_zero() * thick).collect();
     let mut out = m.clone();
+    out.vertices.reserve(m.vertices.len() + open.len() * 6);
+    out.indices.reserve(m.indices.len() + open.len() * 6);
     for t in m.indices.chunks_exact(3) {
         let [a, b, c] = [t[0], t[2], t[1]].map(|i| back[id[i as usize] as usize]);
         flat(&mut out, [a, b, c]);
     }
-    for (a, b) in rims(m, &id) {
+    for &(a, b) in open {
         let (a, b) = (a as usize, b as usize);
         flat(&mut out, [at[b], at[a], back[a]]);
         flat(&mut out, [at[b], back[a], back[b]]);
@@ -151,7 +329,9 @@ pub fn close(w: &mut Works) {
     }
     w.model.shapes.par_iter_mut().zip(finish).for_each(|(s, f)| {
         for l in &mut s.lods {
-            if closed(&l.mesh) {
+            let (id, at) = welded(&l.mesh);
+            let open = rims(&l.mesh, &id);
+            if open.is_empty() {
                 continue;
             }
             let thick = match f {
@@ -162,14 +342,22 @@ pub fn close(w: &mut Works) {
                 Finish::Concrete | Finish::Brickwork => 0.14,
                 _ => 0.003,
             };
-            let lid = lidded(&l.mesh);
-            let area: f64 = l.mesh.indices.chunks_exact(3).map(|t| {
-                let [a, b, c] = [t[0], t[1], t[2]].map(|i| DVec3::from(l.mesh.vertices[i as usize].pos.map(f64::from)));
-                (b - a).cross(c - a).length() * 0.5
-            }).sum();
-            let thick = if f == Finish::Plaster && area > 2.0 { 0.12 } else { thick };
-            // a lid on a sheet would enclose next to nothing
-            l.mesh = if !matches!(f, Finish::Cloth | Finish::Concrete | Finish::Plaster) && volume(&lid) > area * 0.002 { lid } else { thickened(&l.mesh, thick) };
+            // Avoid computing area or a discarded lid on sheets that always thicken.
+            if matches!(f, Finish::Cloth | Finish::Concrete) {
+                l.mesh = thickened_with(&l.mesh, &id, &at, &open, thick);
+            } else {
+                let area: f64 = l.mesh.indices.chunks_exact(3).map(|t| {
+                    let [a, b, c] = [t[0], t[1], t[2]].map(|i| DVec3::from(l.mesh.vertices[i as usize].pos.map(f64::from)));
+                    (b - a).cross(c - a).length() * 0.5
+                }).sum();
+                let thick = if f == Finish::Plaster && area > 2.0 { 0.12 } else { thick };
+                if f == Finish::Plaster {
+                    l.mesh = thickened_with(&l.mesh, &id, &at, &open, thick);
+                } else {
+                    let lid = lidded_with(&l.mesh, &at, &open);
+                    l.mesh = if volume(&lid) > area * 0.002 { lid } else { thickened_with(&l.mesh, &id, &at, &open, thick) };
+                }
+            }
         }
         let at = |v: &foreplay_polyamour::building_pieces::PieceVertex| DVec3::from(v.pos.map(f64::from));
         s.lo = s.lods[0].mesh.vertices.iter().map(at).fold(DVec3::MAX, DVec3::min);
@@ -180,32 +368,69 @@ pub fn close(w: &mut Works) {
 /// Cuts a closed shape by the plane where axis `k` is `at`; gives what lies below and above.
 #[must_use]
 pub fn cut(m: &PieceMesh, k: usize, at: f64) -> [PieceMesh; 2] {
-    let mut out = [PieceMesh::default(), PieceMesh::default()];
-    // which corner of the old mesh became which of the new
-    let mut kept: [HashMap<u32, u32>; 2] = Default::default();
-    let mut made: [HashMap<(u32, u32), u32>; 2] = Default::default();
-    let off = |i: u32| f64::from(m.vertices[i as usize].pos[k]) - at;
-    let side = |i: u32| { let d = off(i); if d.abs() < 1e-6 { 0 } else if d > 0.0 { 1 } else { -1 } };
+    let n_verts = m.vertices.len();
+    let mut sides = Vec::with_capacity(n_verts);
+    let mut has_neg = false;
+    let mut has_pos = false;
+    for v in &m.vertices {
+        let d = f64::from(v.pos[k]) - at;
+        let s: i8 = if d.abs() < 1e-6 { 0 } else if d > 0.0 { has_pos = true; 1 } else { has_neg = true; -1 };
+        sides.push(s);
+    }
+    if !has_neg {
+        return [PieceMesh::default(), m.clone()];
+    }
+    if !has_pos {
+        return [m.clone(), PieceMesh::default()];
+    }
+    let mut out = [
+        PieceMesh {
+            vertices: Vec::with_capacity(n_verts / 2 + 64),
+            indices: Vec::with_capacity(m.indices.len() / 2 + 64),
+        },
+        PieceMesh {
+            vertices: Vec::with_capacity(n_verts / 2 + 64),
+            indices: Vec::with_capacity(m.indices.len() / 2 + 64),
+        },
+    ];
+    // Flat O(1) vertex remap arrays replace HashMap<u32, u32>.
+    let mut kept = [vec![u32::MAX; n_verts], vec![u32::MAX; n_verts]];
+    let mut made: [Quick<u64, u32>; 2] = [
+        Quick::with_capacity_and_hasher(64, Default::default()),
+        Quick::with_capacity_and_hasher(64, Default::default()),
+    ];
     for t in m.indices.chunks_exact(3) {
-        for (s, sign) in [(0, -1), (1, 1)] {
-            if t.iter().all(|i| side(*i) * sign <= 0) {
+        let sa = sides[t[0] as usize];
+        let sb = sides[t[1] as usize];
+        let sc = sides[t[2] as usize];
+        let ts = [sa, sb, sc];
+        for (s, sign) in [(0, -1i8), (1, 1i8)] {
+            if sa * sign <= 0 && sb * sign <= 0 && sc * sign <= 0 {
                 // a face lying in the plane goes with the part it closes, which is on the far side of its normal
-                let flat = t.iter().all(|i| side(*i) == 0);
+                let flat = sa == 0 && sb == 0 && sc == 0;
                 if !flat || (m.vertices[t[0] as usize].normal[k] > 0.0) == (sign > 0) {
                     continue;
                 }
             }
             let mut ring = Vec::with_capacity(4);
             for j in 0..3 {
-                let (a, b) = (t[j], t[(j + 1) % 3]);
-                if side(a) * sign >= 0 {
-                    ring.push(*kept[s].entry(a).or_insert_with(|| { out[s].vertices.push(m.vertices[a as usize]); out[s].vertices.len() as u32 - 1 }));
+                let jn = (j + 1) % 3;
+                let (a, b) = (t[j], t[jn]);
+                let (s_a, s_b) = (ts[j], ts[jn]);
+                if s_a * sign >= 0 {
+                    let slot = &mut kept[s][a as usize];
+                    if *slot == u32::MAX {
+                        *slot = out[s].vertices.len() as u32;
+                        out[s].vertices.push(m.vertices[a as usize]);
+                    }
+                    ring.push(*slot);
                 }
-                if side(a) * side(b) < 0 {
+                if s_a * s_b < 0 {
                     // from the same end always, so that neighbours agree
-                    let key = (a.min(b), a.max(b));
+                    let key = pack_edge(a, b);
+                    let (k0, k1) = (key >> 32, key as u32 as u64);
                     ring.push(*made[s].entry(key).or_insert_with(|| {
-                        let (p, q) = (m.vertices[key.0 as usize], m.vertices[key.1 as usize]);
+                        let (p, q) = (m.vertices[k0 as usize], m.vertices[k1 as usize]);
                         let (p, q) = if p.pos.partial_cmp(&q.pos) == Some(std::cmp::Ordering::Greater) { (q, p) } else { (p, q) };
                         let f = ((at - f64::from(p.pos[k])) / (f64::from(q.pos[k]) - f64::from(p.pos[k]))) as f32;
                         let mix = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * f);
@@ -219,10 +444,19 @@ pub fn cut(m: &PieceMesh, k: usize, at: f64) -> [PieceMesh; 2] {
                     }));
                 }
             }
-            (2..ring.len()).for_each(|j| out[s].indices.extend([ring[0], ring[j - 1], ring[j]]));
+            for j in 2..ring.len() {
+                out[s].indices.extend([ring[0], ring[j - 1], ring[j]]);
+            }
         }
     }
-    out.map(|m| if m.indices.is_empty() || closed(&m) { m } else { lidded(&m) })
+    out.map(|m| {
+        if m.indices.is_empty() {
+            return m;
+        }
+        let (id, at_pts) = welded(&m);
+        let open = rims(&m, &id);
+        if open.is_empty() { m } else { lidded_with(&m, &at_pts, &open) }
+    })
 }
 
 /// Cuts everything longer than `most` allows into equal lengths along its own axes.
@@ -241,12 +475,28 @@ pub fn shorten(w: &mut Works, most: impl Fn(Finish) -> f64 + Sync) {
         let mut now = vec![s.lods[0].mesh.clone()];
         for k in 0..3 {
             let n = (long[k] / most - 0.02).ceil().max(1.0) as usize;
-            for i in 1..n {
-                let at = s.lo[k] + long[k] * i as f64 / n as f64;
-                for m in std::mem::take(&mut now) {
-                    now.extend(cut(&m, k, at).into_iter().filter(|m| !m.indices.is_empty()));
+            if n <= 1 {
+                continue;
+            }
+            let mut next = Vec::with_capacity(now.len() * n);
+            for mut rem in now {
+                for i in 1..n {
+                    let at = s.lo[k] + long[k] * i as f64 / n as f64;
+                    let [lo, hi] = cut(&rem, k, at);
+                    if !lo.indices.is_empty() {
+                        next.push(lo);
+                    }
+                    if hi.indices.is_empty() {
+                        rem = hi;
+                        break;
+                    }
+                    rem = hi;
+                }
+                if !rem.indices.is_empty() {
+                    next.push(rem);
                 }
             }
+            now = next;
         }
         let mut one = foreplay_polyamour::building_model::BuildingModel::default();
         now.into_iter().for_each(|m| { one.shape(m, s.stuff); });
@@ -278,7 +528,7 @@ pub fn standing(w: &Works, gap: f64) -> (usize, Vec<usize>) {
     }).collect();
     let bears: Vec<usize> = (0..boxes.len()).filter(|i| boxes[*i].bears).collect();
     let foot = bears.iter().map(|i| ends[*i].0.y).fold(f64::MAX, f64::min) + 0.05;
-    let mut grid: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
+    let mut grid: Quick<[i32; 3], Vec<usize>> = Quick::with_capacity_and_hasher(bears.len(), Default::default());
     let cells = |i: usize| {
         let (a, b) = (ends[i].0.floor().as_ivec3(), ends[i].1.floor().as_ivec3());
         (a.x..=b.x).flat_map(move |x| (a.y..=b.y).flat_map(move |y| (a.z..=b.z).map(move |z| [x, y, z])))
@@ -310,7 +560,7 @@ pub fn gathered(w: &Works, cell: f64) -> Works {
     let mut out = Works::default();
     out.lamps.clone_from(&w.lamps);
     let boxes = w.model.boxes();
-    let mut at: HashMap<([i32; 3], [u32; 4]), usize> = HashMap::new();
+    let mut at: Quick<([i32; 3], [u32; 4]), usize> = Quick::with_capacity_and_hasher(w.model.pieces.len(), Default::default());
     let mut lumps: Vec<(PieceMesh, crate::works::Coat, Vec<PieceMesh>)> = Vec::new();
     for ((p, c), b) in w.model.pieces.iter().zip(&w.coats).zip(&boxes) {
         let shape = &w.model.shapes[p.shape as usize];
@@ -366,4 +616,56 @@ pub fn dismantle(w: &mut Works, outline: Vec<DVec2>, elevation: f64, height: f64
         w.model.pieces[i].bears = false;
     }
     w.model.storeys = vec![foreplay_polyamour::building_model::Storey { outline, holes: vec![], elevation, height }];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::works::{coat, sheet};
+
+    #[test]
+    fn close_and_cut_keep_concrete_vaults_and_large_open_rims_watertight() {
+        // Concrete vault skips wasted lid generation and thickens to a closed solid.
+        let vault = sheet(40, 24, |u, v| {
+            let a = std::f64::consts::PI * v;
+            DVec3::new(u * 8.0, a.sin() * 2.0, a.cos() * 2.0)
+        });
+        let mut w = Works::default();
+        w.add(vault, coat(Finish::Concrete, 0.5, 0.5, 0.5));
+        close(&mut w);
+        let solid_v = &w.model.shapes[0].lods[0].mesh;
+        assert!(closed(solid_v));
+        assert!(volume(solid_v) > 0.1);
+
+        // Open 400-segment cylinder (outward normals) tests O(E) lidded_with on both 400-edge rims.
+        let n = 400usize;
+        let cyl = sheet(n, 4, |u, v| {
+            let a = -u * std::f64::consts::TAU;
+            DVec3::new(v * 2.0, a.sin(), a.cos())
+        });
+        let mut wc = Works::default();
+        wc.add(cyl, coat(Finish::Stainless, 0.5, 0.5, 0.5));
+        close(&mut wc);
+        let solid_c = &wc.model.shapes[0].lods[0].mesh;
+        assert!(closed(solid_c));
+        let expected_vol = std::f64::consts::PI * 2.0;
+        let vol_c = volume(solid_c);
+        assert!((vol_c - expected_vol).abs() < 0.05, "vol {vol_c} vs expected {expected_vol}");
+
+        // Cutting through the middle closes both halves with matching volume; missing cut returns intact copy.
+        let (mut min_x, mut max_x) = (f32::MAX, f32::MIN);
+        for v in &solid_c.vertices {
+            min_x = min_x.min(v.pos[0]);
+            max_x = max_x.max(v.pos[0]);
+        }
+        let mid_x = f64::from(min_x + max_x) * 0.5;
+        let [lo, hi] = cut(solid_c, 0, mid_x);
+        assert!(!lo.indices.is_empty() && !hi.indices.is_empty());
+        assert!(closed(&lo) && closed(&hi));
+        let split_vol = volume(&lo) + volume(&hi);
+        assert!((split_vol - vol_c).abs() < 1e-3, "split vol {split_vol} vs {vol_c}");
+        let [miss_lo, miss_hi] = cut(solid_c, 0, 99.0);
+        assert_eq!(miss_lo.indices.len(), solid_c.indices.len());
+        assert!(miss_hi.indices.is_empty());
+    }
 }
