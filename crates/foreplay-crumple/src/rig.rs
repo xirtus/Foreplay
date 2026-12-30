@@ -311,11 +311,21 @@ impl Rig {
     /// Run for `seconds`, breaking glass into crumbs and letting them fall.
     pub fn run(&mut self, seconds: f64) {
         const TICK: f64 = 2.5e-4;
+        if !seconds.is_finite() || seconds <= 0.0 || !self.crash.dt.is_finite() || self.crash.dt <= 0.0 {
+            return;
+        }
         let end = self.crash.time + seconds;
+        if !end.is_finite() {
+            return;
+        }
         // half a step of the solver short is there
         while self.crash.time < end - 0.51 * f64::from(self.crash.dt) {
-            let dt = TICK.min(end - self.crash.time);
+            let dt = TICK.max(f64::from(self.crash.dt)).min(end - self.crash.time);
+            let before = self.crash.time;
             self.crash.run(dt);
+            if self.crash.time <= before {
+                break;
+            }
             let dt = dt as f32;
             for c in &mut self.crumbs {
                 c.v.y -= 9.81 * dt;
@@ -330,36 +340,37 @@ impl Rig {
                     }
                 }
             }
-            let state: Vec<bool> = self.crash.state().map(|s| s.0).collect();
-            let (crash, crumbs) = (&self.crash, &mut self.crumbs);
-            self.panes.retain(|&t| {
-                if state[t as usize] {
-                    return true;
-                }
-                let n = crash.corners(t).map(|i| i as usize);
-                let p = n.map(|i| crash.x[i].as_vec3());
-                let area = (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5;
-                let nrm = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
-                let mut seed = t.wrapping_mul(0x9e37_79b9) | 1;
-                let mut dice = || {
-                    seed ^= seed << 13;
-                    seed ^= seed >> 17;
-                    seed ^= seed << 5;
-                    seed as f32 / u32::MAX as f32
-                };
-                for _ in 0..(area / 7.0e-5).min(400.0) as u32 {
-                    let (mut a, mut b) = (dice(), dice());
-                    if a + b > 1.0 {
-                        (a, b) = (1.0 - a, 1.0 - b);
+            if !self.panes.is_empty() {
+                let (crash, crumbs) = (&self.crash, &mut self.crumbs);
+                self.panes.retain(|&t| {
+                    if crash.tri_holds(t) {
+                        return true;
                     }
-                    let w = Vec3::new(1.0 - a - b, a, b);
-                    let v = crash.v[n[0]] * w.x + crash.v[n[1]] * w.y + crash.v[n[2]] * w.z;
-                    // stored stress throws them apart
-                    let kick = Vec3::new(dice() - 0.5, dice() - 0.5, dice() - 0.5) * 2.4 + nrm * (dice() - 0.5) * 3.0;
-                    crumbs.push(Crumb { at: p[0] * w.x + p[1] * w.y + p[2] * w.z, v: v.clamp_length_max(25.0) + kick, size: 0.004 + 0.005 * dice() * dice(), turn: Vec3::new(dice(), dice(), dice()) * 6.0 });
-                }
-                false
-            });
+                    let n = crash.corners(t).map(|i| i as usize);
+                    let p = n.map(|i| crash.x[i].as_vec3());
+                    let area = (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5;
+                    let nrm = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+                    let mut seed = t.wrapping_mul(0x9e37_79b9) | 1;
+                    let mut dice = || {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 17;
+                        seed ^= seed << 5;
+                        seed as f32 / u32::MAX as f32
+                    };
+                    for _ in 0..(area / 7.0e-5).min(400.0) as u32 {
+                        let (mut a, mut b) = (dice(), dice());
+                        if a + b > 1.0 {
+                            (a, b) = (1.0 - a, 1.0 - b);
+                        }
+                        let w = Vec3::new(1.0 - a - b, a, b);
+                        let v = crash.v[n[0]] * w.x + crash.v[n[1]] * w.y + crash.v[n[2]] * w.z;
+                        // stored stress throws them apart
+                        let kick = Vec3::new(dice() - 0.5, dice() - 0.5, dice() - 0.5) * 2.4 + nrm * (dice() - 0.5) * 3.0;
+                        crumbs.push(Crumb { at: p[0] * w.x + p[1] * w.y + p[2] * w.z, v: v.clamp_length_max(25.0) + kick, size: 0.004 + 0.005 * dice() * dice(), turn: Vec3::new(dice(), dice(), dice()) * 6.0 });
+                    }
+                    false
+                });
+            }
         }
     }
 
@@ -497,5 +508,52 @@ mod tests {
         let rest = [Vec3::ZERO, Vec3::X * 0.02, Vec3::Y * 0.02];
         assert!(!pulled(&rest, &rest.map(|p| p * 1.6), [0, 1, 2]), "stretched steel stays");
         assert!(pulled(&rest, &[rest[0], rest[1], Vec3::Y * 0.4], [0, 1, 2]));
+    }
+
+    #[test]
+    fn rig_run_guards_non_finite_and_handles_empty_panes() {
+        let matter = Matter {
+            kind: MatterKind::Metal,
+            density: 7850.0,
+            young: 2.1e11,
+            poisson: 0.3,
+            yield_curve: vec![[0.0, 3.0e8]],
+            fail_strain: f32::INFINITY,
+            ..Matter::default()
+        };
+        let item = Item {
+            name: "panel".to_owned(),
+            mesh: Mesh::grid(4, 4, |a, b| Vec3::new(a * 0.2, 0.1, b * 0.2)),
+            sheet: 0.001,
+            mass: 0.4,
+            role: Role::Sheet(matter),
+            cage: None,
+        };
+        let walls = vec![Wall { at: Vec3::ZERO, normal: Vec3::Y, half: None, velocity: Vec3::ZERO, mass: f32::INFINITY, friction: 0.5 }];
+        let mut rig = Rig::new(vec![item], &[], walls, Vec3::Z * 5.0, 0.05, 5.0e-6);
+        assert!(rig.panes.is_empty());
+
+        let t0 = rig.crash.time;
+        for bad in [0.0, -0.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            rig.run(bad);
+            assert_eq!(rig.crash.time, t0);
+        }
+        let saved_dt = rig.crash.dt;
+        for bad_dt in [0.0, -5.0e-6, f32::NAN, f32::INFINITY] {
+            rig.crash.dt = bad_dt;
+            rig.run(0.01);
+            assert_eq!(rig.crash.time, t0);
+        }
+        // Large dt (> TICK) must still terminate cleanly without stalling.
+        rig.crash.dt = 1.0e-3;
+        rig.run(2.0e-3);
+        assert!(rig.crash.time >= 1.5e-3);
+
+        // Normal step advances cleanly with empty panes.
+        rig.crash.dt = saved_dt;
+        let t1 = rig.crash.time;
+        rig.run(5.0e-4);
+        assert!(rig.crash.time > t1);
+        assert!(rig.crash.x.iter().all(|p| p.is_finite()));
     }
 }
