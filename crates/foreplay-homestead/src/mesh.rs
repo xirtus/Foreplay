@@ -97,6 +97,9 @@ impl Mural {
     /// Whether paint lies at `p` on a face that looks towards `n`.
     #[must_use]
     pub fn covers(&self, p: Vec3, n: Vec3) -> bool {
+        if !p.is_finite() || !n.is_finite() || self.loops.is_empty() {
+            return false;
+        }
         let out = self.along.cross(Vec3::Z);
         let d = p - self.origin;
         let (u, v) = (d.dot(self.along), d.z);
@@ -112,6 +115,9 @@ impl Mural {
         }
         let mut inside = false;
         for l in &self.loops {
+            if l.len() < 3 {
+                continue;
+            }
             let mut a = l[l.len() - 1];
             for &b in l {
                 if (a[1] > v) != (b[1] > v) && u < a[0] + (v - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
@@ -176,6 +182,10 @@ impl HouseMesh {
     /// pieces that were cut. `keep` names pieces that stay whole.
     #[must_use]
     pub fn cut(&self, point: Vec3, normal: Vec3, keep: &dyn Fn(&Piece) -> bool) -> Self {
+        if !point.is_finite() || !normal.is_finite() || normal.length_squared() <= 1e-12 {
+            return self.clone();
+        }
+        let normal = normal.normalize();
         let mut out = Self {
             pieces: self.pieces.clone(),
             stains: self.stains.clone(),
@@ -206,7 +216,7 @@ impl HouseMesh {
                         height(self.positions[i as usize])
                     }
                 });
-                if h.iter().all(|&h| h > 0.0) {
+                if h.iter().any(|h| !h.is_finite()) || h.iter().all(|&h| h > 0.0) {
                     continue;
                 }
                 if h.iter().all(|&h| h <= 0.0) {
@@ -246,13 +256,15 @@ impl HouseMesh {
                         ring.push(m);
                     }
                 }
-                let first = out.positions.len() as u32;
-                for r in &ring {
-                    out.vertex(r.0, r.1, r.2);
-                }
-                for k in 1..ring.len() as u32 - 1 {
-                    out.triangles.push([first, first + k, first + k + 1]);
-                    out.piece_of.push(piece);
+                if ring.len() >= 3 {
+                    let first = out.positions.len() as u32;
+                    for r in &ring {
+                        out.vertex(r.0, r.1, r.2);
+                    }
+                    for k in 1..(ring.len() as u32 - 1) {
+                        out.triangles.push([first, first + k, first + k + 1]);
+                        out.piece_of.push(piece);
+                    }
                 }
                 if let [(p, p_leaves), (q, _)] = on[..] {
                     seam.push(if p_leaves { (q, p) } else { (p, q) });
@@ -795,9 +807,12 @@ impl<'a> Pen<'a> {
 
     /// Turns a profile of (radius, height) points, bottom to top, around Z.
     pub fn lathe(&mut self, look: Look, color: [f32; 3], at: [f32; 3], profile: &[P], sides: u32) {
+        let n = profile.len();
+        if n < 2 || sides < 3 {
+            return;
+        }
         let c = Vec3::from(at);
         let piece = self.begin(look, color);
-        let n = profile.len();
         let slope = |i: usize| {
             let (a, b) = (Vec2::from(profile[i]), Vec2::from(profile[i + 1]));
             let e = b - a;
@@ -1147,5 +1162,55 @@ mod tests {
                 "{name}: halves do not add up"
             );
         }
+    }
+
+    #[test]
+    fn mural_empty_and_degenerate_loops_never_panic() {
+        let origin = Vec3::ZERO;
+        let along = Vec3::X;
+        let p = Vec3::new(0.5, 0.0, 0.5);
+        let n = along.cross(Vec3::Z);
+
+        // Completely empty loops
+        let empty = Mural::new(origin, along, vec![], [1.0; 3], 0.0);
+        assert!(!empty.covers(p, n));
+
+        // Explicit empty loop alongside a valid bounding reach (triggers l[l.len() - 1] before fix)
+        let mut with_empty_loop = Mural::new(
+            origin,
+            along,
+            vec![vec![], vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]],
+            [1.0; 3],
+            0.0,
+        );
+        assert!(with_empty_loop.covers(p, n));
+        with_empty_loop.loops = vec![vec![], vec![[0.5, 0.5]], vec![[0.0, 0.0], [1.0, 1.0]]];
+        assert!(!with_empty_loop.covers(p, n));
+        assert!(!with_empty_loop.covers(Vec3::NAN, n));
+    }
+
+    #[test]
+    fn cut_nan_and_degenerate_rings_never_panic() {
+        let mut m = HouseMesh::default();
+        Pen::new(&mut m, Vec3::ZERO, 0.0, Owner::default(), 1).block(
+            Look::Paint,
+            [1.0; 3],
+            [0.0; 3],
+            [1.0, 1.0, 1.0],
+            0.0,
+        );
+
+        let a = m.cut(Vec3::NAN, Vec3::Z, &|_| false);
+        assert_eq!(a.triangles.len(), m.triangles.len());
+        let b = m.cut(Vec3::ZERO, Vec3::NAN, &|_| false);
+        assert_eq!(b.triangles.len(), m.triangles.len());
+        let c = m.cut(Vec3::ZERO, Vec3::ZERO, &|_| false);
+        assert_eq!(c.triangles.len(), m.triangles.len());
+
+        // Inject a NaN vertex directly into a mesh triangle (exercising ring.len() < 3 guard)
+        let mut bad = m.clone();
+        bad.positions[0] = Vec3::NAN;
+        let cut_bad = bad.cut(Vec3::splat(0.5), Vec3::Z, &|_| false);
+        assert!(cut_bad.positions.iter().all(|v| v.is_finite()));
     }
 }

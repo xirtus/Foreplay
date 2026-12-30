@@ -228,6 +228,7 @@ pub struct Cloud {
     dice: u32,
     seen: Seen,
     grid_b: wgpu::Buffer,
+    grid_scratch: Vec<u8>,
     movers_b: wgpu::Buffer,
     dye_b: wgpu::Buffer,
     vel: wgpu::Buffer,
@@ -343,6 +344,7 @@ impl Cloud {
         }
         let mut dice = 0x9E37_79B9;
         let waves = waves(tank.cell, &mut dice);
+        let grid_scratch = vec![0u8; STRIDE as usize * 2 * levels.len()];
         Self {
             tank,
             water,
@@ -372,6 +374,7 @@ impl Cloud {
             dice,
             seen: Seen::default(),
             grid_b,
+            grid_scratch,
             movers_b,
             dye_b,
             vel,
@@ -433,15 +436,29 @@ impl Cloud {
 
     /// Lets a whole drop into the water at the next step.
     pub fn drop(&mut self, d: &Drop) {
+        if !d.radius.is_finite()
+            || d.radius <= 0.0
+            || !d.at.is_finite()
+            || !d.velocity.is_finite()
+            || !d.ragged.is_finite()
+            || !self.fineness.is_finite()
+            || self.fineness <= 0.0
+        {
+            return;
+        }
         let gap = 2.0 * d.radius / self.fineness;
+        if !gap.is_finite() || gap <= 0.0 {
+            return;
+        }
         let s = d.radius / gap;
-        let r = (s * (1.0 + 2.0 * d.ragged)).ceil() as i32 + 1;
+        let ragged = d.ragged.clamp(0.0, 2.0);
+        let r = (s * (1.0 + 2.0 * ragged)).ceil() as i32 + 1;
         // a grid that is turned some odd way, and shaken, so that it has no say in where the drop breaks
         let turn = Mat3::from_axis_angle(Vec3::new(self.luck() - 0.5, self.luck() - 0.5, self.luck() + 0.1).normalize(), self.luck() * 6.0);
         let from = self.births.len();
         let lumps: [(Vec3, f32, f32); 9] = std::array::from_fn(|i| {
             let way = Vec3::new(self.luck() - 0.5, self.luck() - 0.5, self.luck() - 0.5).normalize_or(Vec3::X);
-            (way * (2.0 + i as f32 * 0.7), self.luck() * 6.3, d.ragged * 0.6)
+            (way * (2.0 + i as f32 * 0.7), self.luck() * 6.3, ragged * 0.6)
         });
         for z in -r..=r {
             for y in -r..=r {
@@ -457,7 +474,11 @@ impl Cloud {
                 }
             }
         }
-        let one = 4.0 / 3.0 * std::f32::consts::PI * d.radius.powi(3) / (self.births.len() - from) as f32;
+        let added = self.births.len() - from;
+        if added == 0 {
+            return;
+        }
+        let one = 4.0 / 3.0 * std::f32::consts::PI * d.radius.powi(3) / added as f32;
         for i in from..self.births.len() {
             let luck = (self.luck() * 1e6) as u32;
             self.births[i].amount = one;
@@ -686,9 +707,13 @@ impl Cloud {
         (low - more, high + more)
     }
 
-    fn numbers(&self, queue: &wgpu::Queue, dt: f32, r: f32, movers: u32, forget: u32, shift: [i32; 4]) {
+    fn numbers(&mut self, queue: &wgpu::Queue, dt: f32, r: f32, movers: u32, forget: u32, shift: [i32; 4]) {
         let t = self.tank;
-        let mut bytes = vec![0u8; STRIDE as usize * 2 * self.levels.len()];
+        let heavy = self.heaviest();
+        let needed = STRIDE as usize * 2 * self.levels.len();
+        if self.grid_scratch.len() != needed {
+            self.grid_scratch.resize(needed, 0);
+        }
         for (i, &(m, start)) in self.levels.iter().enumerate() {
             for odd in 0..2u32 {
                 let one = Grid {
@@ -697,14 +722,14 @@ impl Cloud {
                     more: [self.levels.get(i + 1).map_or(0, |l| l.1), odd, movers, forget],
                     cell: [t.cell, dt, r, self.gravity],
                     nature: [self.water.viscosity, self.small_eddies, 0.05, if t.walls { 0.0 } else { 6.0 }],
-                    origin: t.origin.extend(self.heaviest()).to_array(),
+                    origin: t.origin.extend(heavy).to_array(),
                     shift,
                 };
                 let to = (2 * i + odd as usize) * STRIDE as usize;
-                bytes[to..to + size_of::<Grid>()].copy_from_slice(bytemuck::bytes_of(&one));
+                self.grid_scratch[to..to + size_of::<Grid>()].copy_from_slice(bytemuck::bytes_of(&one));
             }
         }
-        queue.write_buffer(&self.grid_b, 0, &bytes);
+        queue.write_buffer(&self.grid_b, 0, &self.grid_scratch);
     }
 
     fn listen(&mut self, dev: &wgpu::Device) {

@@ -36,6 +36,9 @@ impl Puff {
 impl Scent {
     /// `much` m³ of blood came into the water at `at`, in a cloud of about `wide` metres.
     pub fn feed(&mut self, at: Vec3, much: f32, wide: f32) {
+        if !at.is_finite() || !much.is_finite() || much <= 0.0 || !wide.is_finite() {
+            return;
+        }
         let start = wide.max(0.01);
         if let Some(p) = self.puffs.last_mut().filter(|p| p.age < 0.5 && p.at.distance(at) < start) {
             p.at = (p.at * p.much + at * much) / (p.much + much).max(1e-20);
@@ -72,8 +75,14 @@ impl Scent {
 
     /// Carried on by the sea, which has the speed `drift` at a place.
     pub fn step(&mut self, dt: f32, drift: impl Fn(Vec3) -> Vec3) {
+        if !dt.is_finite() || dt < 0.0 {
+            return;
+        }
         for p in &mut self.puffs {
-            p.at += drift(p.at) * dt;
+            let v = drift(p.at);
+            if v.is_finite() {
+                p.at += v * dt;
+            }
             p.age += dt;
         }
         // an hour later nothing smells it
@@ -134,31 +143,47 @@ impl Slick {
     /// water, then the pull of its edge, until it is a ten-thousandth of a millimetre thin.
     #[must_use]
     pub fn radius(&self, much: f32, age: f32) -> f32 {
-        let (light, nu, t) = (1.0 - self.oil.density / self.water.density, self.water.viscosity, age.max(0.05));
-        let weight = 0.98 * (light * 9.81 * much * much / nu.sqrt()).powf(1.0 / 6.0) * t.powf(0.25);
+        if !much.is_finite() || much <= 0.0 {
+            return 1e-4;
+        }
+        let rho = if self.water.density.is_finite() && self.water.density > 0.0 { self.water.density } else { Water::SEA.density };
+        let nu = if self.water.viscosity.is_finite() && self.water.viscosity > 0.0 { self.water.viscosity } else { Water::SEA.viscosity };
+        let light = if self.oil.density.is_finite() { (1.0 - self.oil.density / rho).max(0.0) } else { 0.0 };
+        let t = if age.is_finite() { age.max(0.05) } else { 0.05 };
+        let weight = if light > 0.0 { 0.98 * (light * 9.81 * much * much / nu.sqrt()).powf(1.0 / 6.0) * t.powf(0.25) } else { 0.0 };
         // fresh oil spreads with about 10 mN/m
-        let edge = 1.6 * (1.0e-2 / (self.water.density * nu.sqrt())).sqrt() * t.powf(0.75);
+        let edge = 1.6 * (1.0e-2 / (rho * nu.sqrt())).sqrt() * t.powf(0.75);
         let thinnest = (much / (std::f32::consts::PI * 1.0e-7)).sqrt();
         weight.max(edge).min(thinnest).max(1e-4)
     }
 
     /// `much` m³ came up at `at`.
     pub fn feed(&mut self, at: Vec2, much: f32) {
+        if !at.is_finite() || !much.is_finite() || much <= 0.0 {
+            return;
+        }
         let near = self.patches.iter().map(|p| p.at.distance(at) / self.radius(p.much, p.age)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1));
         match near {
             Some((i, d)) if d < 0.5 || self.patches.len() >= PATCHES => {
                 let p = &mut self.patches[i];
+                let total = p.much + much;
                 // young again by as much as it got
-                p.age *= p.much / (p.much + much);
-                p.much += much;
+                p.age *= p.much / total.max(1e-20);
+                p.much = total;
             }
             _ => self.patches.push(Patch { at, much, age: 0.05 }),
         }
     }
 
     pub fn step(&mut self, dt: f32, drift: impl Fn(Vec2) -> Vec2) {
+        if !dt.is_finite() || dt < 0.0 {
+            return;
+        }
         for p in &mut self.patches {
-            p.at += drift(p.at) * dt;
+            let v = drift(p.at);
+            if v.is_finite() {
+                p.at += v * dt;
+            }
             p.age += dt;
         }
         self.patches.retain(|p| p.age < 600.0);
@@ -167,6 +192,9 @@ impl Slick {
     /// Thickness at a place, m.
     #[must_use]
     pub fn thickness(&self, at: Vec2) -> f32 {
+        if !at.is_finite() {
+            return 0.0;
+        }
         self.patches
             .iter()
             .map(|p| {
@@ -228,5 +256,56 @@ mod tests {
         let all: f32 = (0..n * n).map(|i| s.thickness(Vec2::new((i % n) as f32 + 0.5, (i / n) as f32 + 0.5) * d - r) * d * d).sum();
         assert!((all / 1e-7 - 1.0).abs() < 0.01, "{all}");
         assert!((1e-7..2e-5).contains(&s.thickness(Vec2::ZERO)));
+    }
+
+    #[test]
+    fn dense_oil_and_degenerate_inputs_never_nan() {
+        let heavy = Oil { density: Water::SEA.density + 50.0, ..Oil::LIVER };
+        let equal = Oil { density: Water::SEA.density, ..Oil::LIVER };
+        for oil in [heavy, equal, Oil::LIVER] {
+            let mut s = Slick::new(oil, Water::SEA);
+            for &(much, age) in &[
+                (1e-6, 1.0),
+                (0.0, 1.0),
+                (-1e-5, 1.0),
+                (f32::NAN, 1.0),
+                (f32::INFINITY, 1.0),
+                (1e-6, f32::NAN),
+                (1e-6, -5.0),
+            ] {
+                let r = s.radius(much, age);
+                assert!(r.is_finite() && r >= 1e-4, "oil={oil:?} much={much} age={age} r={r}");
+            }
+            s.feed(Vec2::ZERO, 0.0);
+            s.feed(Vec2::ZERO, -1.0);
+            s.feed(Vec2::ZERO, f32::NAN);
+            s.feed(Vec2::NAN, 1e-6);
+            assert!(s.patches.is_empty());
+            s.feed(Vec2::ZERO, 1e-6);
+            s.feed(Vec2::ZERO, 0.0);
+            s.feed(Vec2::ZERO, -1e-6);
+            s.feed(Vec2::ZERO, f32::NAN);
+            s.step(f32::NAN, |_| Vec2::ZERO);
+            s.step(-1.0, |_| Vec2::ZERO);
+            s.step(1.0, |_| Vec2::NAN);
+            assert!(s.thickness(Vec2::ZERO).is_finite());
+            assert!(s.thickness(Vec2::NAN).is_finite());
+            for row in s.raw() {
+                assert!(row.iter().all(|x| x.is_finite()), "{row:?}");
+            }
+        }
+
+        let mut scent = Scent::default();
+        scent.feed(Vec3::NAN, 1e-5, 0.1);
+        scent.feed(Vec3::ZERO, 0.0, 0.1);
+        scent.feed(Vec3::ZERO, -1.0, 0.1);
+        scent.feed(Vec3::ZERO, f32::NAN, 0.1);
+        scent.feed(Vec3::ZERO, 1e-5, f32::NAN);
+        assert!(scent.is_empty());
+        scent.feed(Vec3::ZERO, 1e-5, 0.1);
+        scent.step(f32::NAN, |_| Vec3::ZERO);
+        scent.step(1.0, |_| Vec3::NAN);
+        let (c, dir) = scent.smell(Vec3::X * 0.1);
+        assert!(c.is_finite() && dir.is_finite());
     }
 }

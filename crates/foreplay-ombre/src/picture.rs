@@ -99,10 +99,12 @@ pub struct Drawn {
     eye: View,
     sun: View,
     bands: wgpu::Buffer,
-    shade: wgpu::Texture,
+    shade_view: wgpu::TextureView,
     lit: wgpu::TextureView,
     pile: wgpu::BindGroup,
-    sun_group: wgpu::BindGroup,
+    sun_group: [wgpu::BindGroup; 2],
+    eye_no_depth: [wgpu::BindGroup; 2],
+    eye_depth: Option<(wgpu::TextureView, [wgpu::BindGroup; 2])>,
     /// For your own things under the cloud: see [`SHADOW_WGSL`].
     pub shadow: wgpu::BindGroup,
     shadow_b: wgpu::Buffer,
@@ -362,13 +364,14 @@ impl Picture {
         let bands = buffer("ombre bands", size_of::<Bands>() as u64, uniform);
         queue.write_buffer(&bands, 0, bytemuck::bytes_of(&b));
         let size = [care.light.0, care.light.0, care.light.1];
-        let shade = texture(dev, "ombre shade", size, HDR, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let shade_view = texture(dev, "ombre shade", size, HDR, wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default());
         let lit = texture(dev, "ombre lit", size, HDR, wgpu::TextureUsages::STORAGE_BINDING).create_view(&Default::default());
-        let pile = group(dev, &self.pile_layout, &[wgpu::BindingResource::TextureView(&shade.create_view(&Default::default())), wgpu::BindingResource::TextureView(&lit)]);
+        let pile = group(dev, &self.pile_layout, &[wgpu::BindingResource::TextureView(&shade_view), wgpu::BindingResource::TextureView(&lit)]);
         let shadow_b = buffer("ombre shadow", 80, uniform);
         let shadow = group(dev, &self.shadow_layout, &[shadow_b.as_entire_binding(), bands.as_entire_binding(), wgpu::BindingResource::TextureView(&lit), wgpu::BindingResource::Sampler(&self.lin)]);
-        let sun_group = self.smears(dev, cloud, 0, &sun, &bands, &self.no_light, &self.no_depth);
-        Drawn { care, eye, sun, bands, shade, lit, pile, sun_group, shadow, shadow_b, sheets: None, part: [0.0, 0.0, 1.0, 1.0] }
+        let sun_group = [0, 1].map(|turn| self.smears(dev, cloud, turn, &sun, &bands, &self.no_light, &self.no_depth));
+        let eye_no_depth = [0, 1].map(|turn| self.smears(dev, cloud, turn, &eye, &bands, &lit, &self.no_depth));
+        Drawn { care, eye, sun, bands, shade_view, lit, pile, sun_group, eye_no_depth, eye_depth: None, shadow, shadow_b, sheets: None, part: [0.0, 0.0, 1.0, 1.0] }
     }
 
     fn smears(&self, dev: &wgpu::Device, cloud: &Cloud, turn: usize, v: &View, bands: &wgpu::Buffer, light: &wgpu::TextureView, depth: &wgpu::TextureView) -> wgpu::BindGroup {
@@ -459,12 +462,10 @@ impl Picture {
             }
             enc.copy_buffer_to_buffer(&v.bins, 0, &v.calls, 0, u64::from(slabs) * 16);
         }
-        d.sun_group = self.smears(dev, cloud, turn, &d.sun, &d.bands, &self.no_light, &self.no_depth);
-        let shade = d.shade.create_view(&Default::default());
         for k in 0..d.care.light.1 {
-            let mut pass = paint(enc, &[(&shade, Some(k), true)]);
+            let mut pass = paint(enc, &[(&d.shade_view, Some(k), true)]);
             pass.set_pipeline(&self.shade);
-            pass.set_bind_group(0, &d.sun_group, &[k * STRIDE as u32]);
+            pass.set_bind_group(0, &d.sun_group[turn], &[k * STRIDE as u32]);
             pass.draw_indirect(&d.sun.calls, u64::from(k) * 16);
         }
         let mut pass = enc.begin_compute_pass(&Default::default());
@@ -485,7 +486,18 @@ impl Picture {
         let part = if beads.is_some() { [0.0, 0.0, 1.0, 1.0] } else { d.part };
         let whole = (hdr.texture().width(), hdr.texture().height());
         let (Some(small), Some(large)) = (pixels(part, s.size), pixels(part, whole)) else { return };
-        let eye = self.smears(dev, cloud, cloud.turnabout, &d.eye, &d.bands, &d.lit, depth.unwrap_or(&self.no_depth));
+        let turn = cloud.turnabout;
+        let eye = match depth {
+            None => &d.eye_no_depth[turn],
+            Some(dv) => {
+                let stale = d.eye_depth.as_ref().is_none_or(|(cached, _)| cached != dv);
+                if stale {
+                    let groups = [0, 1].map(|t| self.smears(dev, cloud, t, &d.eye, &d.bands, &d.lit, dv));
+                    d.eye_depth = Some((dv.clone(), groups));
+                }
+                &d.eye_depth.as_ref().expect("cached eye depth bind group").1[turn]
+            }
+        };
         drop(paint(enc, &[(&s.before[0], None, true)]));
         clear_open(enc, &s.glow[0]);
         let fat = beads.map(|b| {
@@ -514,7 +526,7 @@ impl Picture {
             {
                 let mut pass = paint(enc, &[(&s.col, None, true), (&s.light, None, true)]);
                 pass.set_pipeline(&self.smear);
-                pass.set_bind_group(0, &eye, &[k * STRIDE as u32]);
+                pass.set_bind_group(0, eye, &[k * STRIDE as u32]);
                 pass.draw_indirect(&d.eye.calls, u64::from(k) * 16);
             }
             let mut pass = paint(enc, &[(&s.before[1 - now], None, true), (&s.glow[1 - now], None, true)]);

@@ -165,3 +165,123 @@ fn the_box_moves_and_the_water_stays() {
     assert_eq!(after[at(30, 10, 10)][0], 0.0, "new water is at rest");
     assert!((c.tank().centre() - Vec3::new(0.3, -0.2, 0.0)).length() < 1e-4);
 }
+
+#[test]
+fn beads_8192_step_timing() {
+    use crate::beads::Beads;
+    use crate::fat::Oil;
+    let Some((dev, queue)) = card() else { return };
+    let tank = Tank::around(Vec3::ZERO, Vec3::splat(0.25), 16, true);
+    let mut c = Cloud::new(&dev, &queue, tank, Water::SEA, &[dyed()], 1024);
+    c.step(&dev, &queue, 0.005, &[], &[]);
+    let n = 8192u32;
+    let mut b = Beads::new(&dev, &c, Oil::LIVER, n);
+    // 20x20x21 grid of droplets spaced cleanly across the tank
+    let mut count = 0u32;
+    for z in 0..21 {
+        for y in 0..20 {
+            for x in 0..20 {
+                if count >= n {
+                    break;
+                }
+                let p = Vec3::new(x as f32 - 10.0, y as f32 - 10.0, z as f32 - 10.0) * 0.008;
+                b.add(p, 0.0012, Vec3::ZERO);
+                count += 1;
+            }
+        }
+    }
+    // Warm up upload + first dispatch
+    b.step(&dev, &queue, &c, 0.005, 0.12);
+    let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+    let steps = 10u32;
+    let t0 = std::time::Instant::now();
+    for _ in 0..steps {
+        b.step(&dev, &queue, &c, 0.005, 0.12);
+    }
+    let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+    let elapsed = t0.elapsed();
+    let per_step_ms = elapsed.as_secs_f64() * 1000.0 / f64::from(steps);
+    println!("beads N={n}: {steps} steps in {:.2} ms ({per_step_ms:.3} ms/step)", elapsed.as_secs_f64() * 1000.0);
+    let out = b.read(&dev, &queue);
+    assert!(!out.is_empty());
+    assert!(out.iter().all(|d| d.at.iter().all(|x| x.is_finite()) && d.radius.is_finite()));
+}
+
+#[test]
+fn drop_zero_parcel_and_degenerate_inputs_never_nan() {
+    let Some((dev, queue)) = card() else { return };
+    let tank = Tank::around(Vec3::ZERO, Vec3::splat(0.1), 16, true);
+    let mut c = Cloud::new(&dev, &queue, tank, Water::FRESH, &[dyed()], 1024);
+    // Very low fineness triggers 0-parcel sphere sampling (births == from)
+    c.fineness = 0.2;
+    c.drop(&Drop { at: Vec3::ZERO, radius: 0.002, velocity: Vec3::ZERO, stuff: 0, ragged: 0.0 });
+    c.fineness = 16.0;
+    c.drop(&Drop { at: Vec3::ZERO, radius: 0.0, velocity: Vec3::ZERO, stuff: 0, ragged: 0.0 });
+    c.drop(&Drop { at: Vec3::ZERO, radius: -0.005, velocity: Vec3::ZERO, stuff: 0, ragged: 0.0 });
+    c.drop(&Drop { at: Vec3::ZERO, radius: f32::NAN, velocity: Vec3::ZERO, stuff: 0, ragged: 0.0 });
+    c.drop(&Drop { at: Vec3::NAN, radius: 0.002, velocity: Vec3::ZERO, stuff: 0, ragged: 0.0 });
+    c.drop(&Drop { at: Vec3::ZERO, radius: 0.002, velocity: Vec3::ZERO, stuff: 0, ragged: f32::NAN });
+    c.step(&dev, &queue, 0.01, &[], &[]);
+    let parcels = c.read_parcels(&dev, &queue);
+    assert!(parcels.is_empty(), "degenerate drops must not spawn parcels: {parcels:?}");
+    assert!(parcels.iter().all(|p| p.amount.is_finite() && p.at.iter().all(|x| x.is_finite())));
+}
+
+#[test]
+fn beads_conservation_and_coalescence() {
+    use crate::beads::Beads;
+    use crate::fat::Oil;
+    let Some((dev, queue)) = card() else { return };
+    let tank = Tank::around(Vec3::ZERO, Vec3::splat(0.2), 16, true);
+    let mut c = Cloud::new(&dev, &queue, tank, Water::SEA, &[dyed()], 1024);
+    c.step(&dev, &queue, 0.01, &[], &[]);
+
+    // Equal-density oil so droplets stay stationary in still water and reliably coalesce
+    let neutral_oil = Oil { density: Water::SEA.density, ..Oil::LIVER };
+    let mut b = Beads::new(&dev, &c, neutral_oil, 256);
+    // Degenerate add calls must be ignored cleanly
+    b.add(Vec3::NAN, 0.002, Vec3::ZERO);
+    b.add(Vec3::ZERO, 0.0, Vec3::ZERO);
+    b.add(Vec3::ZERO, f32::NAN, Vec3::ZERO);
+
+    // Pair 1: touching droplets that should coalesce once rest > wait (~0.1s)
+    b.add(Vec3::new(0.0, 0.0, 0.0), 0.0020, Vec3::ZERO);
+    b.add(Vec3::new(0.0030, 0.0, 0.0), 0.0012, Vec3::ZERO);
+    // Pair 2: equal-radius touching droplets (tests deterministic tie-break j < id.x)
+    b.add(Vec3::new(0.04, 0.0, 0.0), 0.0015, Vec3::ZERO);
+    b.add(Vec3::new(0.0429, 0.0, 0.0), 0.0015, Vec3::ZERO);
+    // Isolated droplet far away
+    b.add(Vec3::new(-0.05, 0.0, 0.0), 0.0014, Vec3::ZERO);
+
+    let initial_vol: f64 = [0.0020f64, 0.0012, 0.0015, 0.0015, 0.0014]
+        .iter()
+        .map(|r| r * r * r)
+        .sum();
+
+    for _ in 0..40 {
+        b.step(&dev, &queue, &c, 0.01, 0.09);
+    }
+    let after = b.read(&dev, &queue);
+    let final_vol: f64 = after.iter().map(|d| f64::from(d.radius).powi(3)).sum();
+    assert!(
+        after.len() < 5,
+        "expected touching pairs to coalesce, still got {} beads: {after:?}",
+        after.len()
+    );
+    assert!(
+        after.len() >= 3,
+        "isolated droplets should remain distinct, got {}",
+        after.len()
+    );
+    assert!(
+        (final_vol / initial_vol - 1.0).abs() < 1e-3,
+        "volume not conserved: initial={initial_vol}, final={final_vol}"
+    );
+    assert!(
+        after.iter().all(|d| d.at.iter().all(|x| x.is_finite())
+            && d.velocity.iter().all(|x| x.is_finite())
+            && d.radius.is_finite()
+            && d.long.is_finite()),
+        "non-finite bead state: {after:?}"
+    );
+}
