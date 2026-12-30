@@ -5837,20 +5837,29 @@ impl PixSomaV2GpuRunner {
 
     /// Lazily allocate the full-resolution internal `output_hdr_tex` if this runner was created
     /// with [`Self::new_external`], and rebuild bind groups that target it. Pass
-    /// `Some(ext_hdr_view)` to preserve an active external HDR binding; `None` binds the internal
-    /// `input_hdr_view`.
+    /// `Some(ext_hdr_view)` to preserve an active external HDR binding; `None` ensures the
+    /// internal `input_hdr_tex` is also full-resolution before binding `input_hdr_view` so a
+    /// `1×1` placeholder is never bound.
     pub fn ensure_internal_output_hdr(
         &mut self,
         device: &wgpu::Device,
         external_hdr_view: Option<&wgpu::TextureView>,
     ) {
-        if self.output_hdr_fullres {
+        if self.output_hdr_fullres && (external_hdr_view.is_some() || self.input_hdr_fullres) {
             return;
         }
-        let (tex, view) = Self::create_output_hdr_tex(device, self.width, self.height);
-        self.output_hdr_tex = tex;
-        self.output_hdr_view = view;
-        self.output_hdr_fullres = true;
+        if !self.output_hdr_fullres {
+            let (tex, view) = Self::create_output_hdr_tex(device, self.width, self.height);
+            self.output_hdr_tex = tex;
+            self.output_hdr_view = view;
+            self.output_hdr_fullres = true;
+        }
+        if external_hdr_view.is_none() && !self.input_hdr_fullres {
+            let (tex, view) = Self::create_input_hdr_tex(device, self.width, self.height);
+            self.input_hdr_tex = tex;
+            self.input_hdr_view = view;
+            self.input_hdr_fullres = true;
+        }
         let hdr_view = external_hdr_view.unwrap_or(&self.input_hdr_view);
         self.external_hdr_bound = external_hdr_view.is_some();
         self.bind_group_a = self.build_main_bind_group(
@@ -7878,8 +7887,21 @@ impl PortraitRealismGpuRunner {
     }
 
     /// Rebind binding 1 (`hdr_in`) to an external `Rgba16Float` `TextureView`, keeping internal
-    /// surface guide and output textures bound.
+    /// surface guide and output textures bound. Lazily upgrades placeholder internal `surfaces_buf`
+    /// and `output_hdr_tex` to full resolution if constructed via [`Self::new_external`].
     pub fn bind_external_hdr(&mut self, device: &wgpu::Device, hdr_view: &wgpu::TextureView) {
+        if !self.output_hdr_fullres {
+            let (tex, view) = Self::create_output_hdr_tex(device, self.width, self.height);
+            self.output_hdr_tex = tex;
+            self.output_hdr_view = view;
+            self.output_hdr_fullres = true;
+        }
+        if !self.surfaces_fullres {
+            let surf_bytes =
+                (self.pixel_count as u64) * (std::mem::size_of::<PortraitSurfaceGuide>() as u64);
+            self.surfaces_buf = Self::create_surfaces_buf(device, surf_bytes);
+            self.surfaces_fullres = true;
+        }
         self.external_bound = true;
         self.bind_group = self.build_bind_group(
             device,
@@ -12442,5 +12464,131 @@ fn main() {
             .filter(|p| p.iter().any(|&h| (h & 0x7C00) == 0x7C00))
             .count();
         assert_eq!(non_finite, 0, "sanitized uploads must produce non_finite == 0");
+    }
+
+    #[test]
+    fn portrait_realism_bind_external_hdr_on_new_external_upgrades_internal_outputs() {
+        let Some((device, queue)) = pixsoma_v2_create_test_device() else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+        let w = 16_u32;
+        let h = 16_u32;
+        let n = (w * h) as usize;
+        let cfg = PortraitRealismConfig::cinema_portrait();
+
+        let ext_in_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pr_bind_ext_hdr_only_in"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let hdr_f16 = vec![
+            [f32_to_f16(0.62), f32_to_f16(0.43), f32_to_f16(0.34), f32_to_f16(1.0)];
+            n
+        ];
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &ext_in_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&hdr_f16),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 8),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        let ext_in_view = ext_in_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut runner = PortraitRealismGpuRunner::new_external(&device, w, h, cfg);
+        assert!(!runner.has_internal_fullres());
+        assert_eq!(runner.output_texture().size().width, 1);
+
+        // bind_external_hdr must lazily upgrade internal surfaces_buf + output_hdr_tex to full w x h.
+        runner.bind_external_hdr(&device, &ext_in_view);
+        assert_eq!(runner.output_texture().size().width, w);
+        assert_eq!(runner.output_texture().size().height, h);
+        let expected_surf_bytes = (n as u64) * (std::mem::size_of::<PortraitSurfaceGuide>() as u64);
+        assert!(runner.surfaces_buffer().size() >= expected_surf_bytes);
+
+        let surfs = vec![
+            PortraitSurfaceGuide::new(Vec3::Z, 0.9, [0.68, 0.49, 0.40], 0.44, PORTRAIT_FLAG_SKIN);
+            n
+        ];
+        queue.write_buffer(runner.surfaces_buffer(), 0, bytemuck::cast_slice(&surfs));
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("pr_bind_ext_hdr_only_enc"),
+        });
+        runner.encode_pass(&mut enc, false);
+        queue.submit(std::iter::once(enc.finish()));
+
+        let out_f16 = runner
+            .try_readback_output_hdr_f16(&device, &queue)
+            .expect("full-res internal output readback after bind_external_hdr");
+        assert_eq!(out_f16.len(), n);
+        let non_finite = out_f16
+            .iter()
+            .filter(|p| p.iter().any(|&h| (h & 0x7C00) == 0x7C00))
+            .count();
+        assert_eq!(non_finite, 0);
+        assert!(
+            out_f16.iter().any(|p| p[0] != 0 || p[1] != 0 || p[2] != 0),
+            "full-res output after bind_external_hdr must contain valid shaded pixels"
+        );
+    }
+
+    #[test]
+    fn pixsoma_v2_ensure_internal_output_hdr_none_upgrades_input_hdr() {
+        let Some((device, queue)) = pixsoma_v2_create_test_device() else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+        let w = 32_u32;
+        let h = 24_u32;
+        let n = (w * h) as usize;
+        let weights = PixSomaV2Weights::open_hdr_t4_trained();
+
+        let mut runner =
+            PixSomaV2GpuRunner::new_external(&device, w, h, &weights, PixSomaV2Scale::Quarter);
+        assert_eq!(runner.has_internal_fullres_hdr(), (false, false));
+
+        // Passing None must upgrade BOTH output_hdr_tex AND input_hdr_tex so a 1x1 placeholder is never bound.
+        runner.ensure_internal_output_hdr(&device, None);
+        assert_eq!(runner.has_internal_fullres_hdr(), (true, true));
+        assert!(!runner.external_hdr_bound);
+
+        let hdr_f16 = vec![
+            [f32_to_f16(0.35), f32_to_f16(0.30), f32_to_f16(0.28), f32_to_f16(1.0)];
+            n
+        ];
+        let surfs = vec![PixSomaV2SurfaceCompact::default(); n];
+        runner.upload_frame_f16(&queue, &hdr_f16, &surfs);
+        let _ = runner.dispatch_timed(&device, &queue);
+        let out_f16 = runner
+            .try_readback_output_hdr_f16(&device, &queue)
+            .expect("readback after ensure_internal_output_hdr(None)");
+        assert_eq!(out_f16.len(), n);
+        let non_finite = out_f16
+            .iter()
+            .filter(|p| p.iter().any(|&h| (h & 0x7C00) == 0x7C00))
+            .count();
+        assert_eq!(non_finite, 0);
     }
 }
