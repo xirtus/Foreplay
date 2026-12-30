@@ -356,9 +356,8 @@ pub(super) fn knee_way(a: &LegAsk, way: f32) -> Vec3 {
 pub(super) fn plan_leg(asks: &[(f32, LegAsk)], lengths: (f32, f32), left: bool) -> Track<2> {
     let all: Vec<Vec<(f32, Vec3)>> = asks.iter().map(|(_, a)| (0..WAYS).map(|i| {
         let out = knee_way(a, i as f32 / WAYS as f32);
-        let (u, f) = two_bones(a.ankle - a.hip, out, lengths.0, lengths.1, 0.995);
+        let (u, _shin) = two_bones(a.ankle - a.hip, out, lengths.0, lengths.1, 0.995);
         let front = (out - u * u.dot(out)).normalize_or(Vec3::Z);
-        let _ = f;
         let thigh = Quat::from_mat3(&Mat3::from_cols((-u).cross(front), -u, front));
         let turn = (a.base.inverse() * thigh).normalize();
         let wrung = turn.angle_between(limit(Joint::Hip, left, turn));
