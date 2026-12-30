@@ -23,6 +23,15 @@ struct MlpParams {
     uint N_pad;
 };
 
+struct FilmLayerParams {
+    // 4 rows x 3 float4s matching StyleVector::DIM = 12, STYLE_RANK = 4.
+    float4 proj[12];
+    uint per_agent; // 0 = broadcast styles[0..11], 1 = per-agent styles[a*12..]
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
 struct GennyFkMeta {
     // 22-joint Instinct hierarchy: parent in 0..21 or -1 for Hips (identity root).
     // Padded to 24 ints (96 B) for exact 16-byte float4 alignment matching Rust #[repr(C)].
@@ -965,6 +974,107 @@ kernel void m4_l1_f(
     }
 }
 
+static inline bool is_finite_bits(float x) {
+    return (as_type<uint>(x) & 0x7F800000u) != 0x7F800000u;
+}
+
+static inline bool is_nan_bits(float x) {
+    uint u = as_type<uint>(x);
+    return (u & 0x7F800000u) == 0x7F800000u && (u & 0x007FFFFFu) != 0u;
+}
+
+static inline float stable_sigmoid(float x) {
+    if (!is_finite_bits(x)) {
+        if (is_nan_bits(x)) {
+            return 0.5f;
+        }
+        return ((as_type<uint>(x) & 0x80000000u) == 0u) ? 1.0f : 0.0f;
+    }
+    if (x >= 0.0f) {
+        float e = exp(-min(x, 80.0f));
+        return 1.0f / (1.0f + e);
+    }
+    float e = exp(max(x, -80.0f));
+    return e / (1.0f + e);
+}
+
+static inline float4 normalize_phase_contact(float4 raw) {
+    float sin_p = 0.0f;
+    float cos_p = 1.0f;
+    if (is_finite_bits(raw.x) && is_finite_bits(raw.y)) {
+        float m = max(fabs(raw.x), fabs(raw.y));
+        if (m > 1e-6f) {
+            // Exact power-of-2 exponent scaling (no division, immune to -ffast-math 1/FLT_MAX flush).
+            int exp_m = int((as_type<uint>(m) >> 23) & 0xFFu) - 127;
+            int shift = clamp(-exp_m, -126, 126);
+            float sc = as_type<float>(uint(127 + shift) << 23);
+            float sx = raw.x * sc;
+            float sy = raw.y * sc;
+            float inv = rsqrt(sx * sx + sy * sy);
+            sin_p = sx * inv;
+            cos_p = sy * inv;
+        }
+    }
+    return float4(sin_p, cos_p, stable_sigmoid(raw.z), stable_sigmoid(raw.w));
+}
+
+static inline float4 eval_film_latent(
+    device const float* styles,
+    uint agent_idx,
+    constant FilmLayerParams& film)
+{
+    uint base = (film.per_agent != 0u) ? (agent_idx * 12u) : 0u;
+    float4 s0 = float4(styles[base + 0u], styles[base + 1u], styles[base + 2u], styles[base + 3u]);
+    float4 s1 = float4(styles[base + 4u], styles[base + 5u], styles[base + 6u], styles[base + 7u]);
+    float4 s2 = float4(styles[base + 8u], styles[base + 9u], styles[base + 10u], styles[base + 11u]);
+    return float4(
+        dot(film.proj[0], s0) + dot(film.proj[1], s1) + dot(film.proj[2], s2),
+        dot(film.proj[3], s0) + dot(film.proj[4], s1) + dot(film.proj[5], s2),
+        dot(film.proj[6], s0) + dot(film.proj[7], s1) + dot(film.proj[8], s2),
+        dot(film.proj[9], s0) + dot(film.proj[10], s1) + dot(film.proj[11], s2)
+    );
+}
+
+template <uint MODE, typename PoseT>
+static inline void run_fk_and_store_from_pose(
+    uint a,
+    uint sg_id,
+    uint lane,
+    threadgroup const PoseT* pv,
+    constant GennyFkMeta& meta,
+    device float4* out4,
+    threadgroup float4* sg_buf)
+{
+    float3x3 L = mat3_id();
+    if (lane < INSTINCT_JOINTS) {
+        uint off = lane * 6u;
+        L = ortho6d_to_mat3(
+            float3(float(pv[off + 0]), float(pv[off + 1]), float(pv[off + 2])),
+            float3(float(pv[off + 3]), float(pv[off + 4]), float(pv[off + 5]))
+        );
+    }
+    float3x3 W22;
+    float3 P22;
+    fk22_simd(L, lane, meta, W22, P22);
+
+    if (MODE == 0u) {
+        float4 r0 = float4(0.0f), r1 = float4(0.0f), r2 = float4(0.0f);
+        if (lane < INSTINCT_JOINTS) {
+            float3 h = meta.rest_head22[lane].xyz;
+            affine_rows(W22, P22 - W22 * h, r0, r1, r2);
+        }
+        store_22_coalesced(a, lane, r0, r1, r2, sg_buf + sg_id * 96u, out4);
+    } else if (MODE == 1u) {
+        float4 r0, r1, r2;
+        expand_genny32_simd(W22, lane, meta, r0, r1, r2);
+        store_32u_coalesced(a, lane, r0, r1, r2, sg_buf + sg_id * 96u, out4);
+    } else {
+        float4 r0, r1, r2;
+        expand_genny32_simd(W22, lane, meta, r0, r1, r2);
+        store_222_coalesced(a, lane, r0, r1, r2, sg_buf + sg_id * 96u, meta, out4);
+    }
+}
+
 template <int M, uint MODE, typename PoseT>
 static inline void m4_l2_epilogue_facc_impl(
     device half* A_ptr,
@@ -1013,36 +1123,76 @@ static inline void m4_l2_epilogue_facc_impl(
     for (uint la = sg_id; la < (uint)M; la += 4u) {
         uint a = m_base + la;
         if (a >= p.agent_count) continue;
+        run_fk_and_store_from_pose<MODE, PoseT>(
+            a, sg_id, lane, pose_tg + la * 132u, meta, out4, sg_buf);
+    }
+}
 
-        threadgroup const PoseT* pv = pose_tg + la * 132u;
-        float3x3 L = mat3_id();
-        if (lane < INSTINCT_JOINTS) {
-            uint off = lane * 6u;
-            L = ortho6d_to_mat3(
-                float3(float(pv[off + 0]), float(pv[off + 1]), float(pv[off + 2])),
-                float3(float(pv[off + 3]), float(pv[off + 4]), float(pv[off + 5]))
-            );
-        }
-        float3x3 W22;
-        float3 P22;
-        fk22_simd(L, lane, meta, W22, P22);
+template <int M, uint MODE>
+static inline void m4_l2_epilogue_facc_fp04_impl(
+    device half* A_ptr,
+    device half* W_ptr,
+    device const half* B,
+    constant GennyFkMeta& meta,
+    device float4* out4,
+    device float4* out_aux,
+    constant MlpParams& p,
+    uint2 tgid,
+    uint sg_id,
+    uint lane,
+    threadgroup float* pose_tg,
+    threadgroup float* aux_tg,
+    threadgroup float4* sg_buf)
+{
+    if (p.agent_count == 0u) return;
+    constexpr int NT = 72;
+    uint m_base = tgid.y * M;
 
-        if (MODE == 0u) {
-            float4 r0 = float4(0.0f), r1 = float4(0.0f), r2 = float4(0.0f);
-            if (lane < INSTINCT_JOINTS) {
-                float3 h = meta.rest_head22[lane].xyz;
-                affine_rows(W22, P22 - W22 * h, r0, r1, r2);
+    auto A = tensor<device half, dextents<int32_t, 2>, tensor_inline>(
+        A_ptr, dextents<int32_t, 2>((int32_t)p.H, (int32_t)p.N_pad));
+    auto W = tensor<device half, dextents<int32_t, 2>, tensor_inline>(
+        W_ptr, dextents<int32_t, 2>(144, (int32_t)p.H));
+    auto tA = A.slice<dynamic_extent, M>(0, m_base);
+    constexpr auto desc = matmul2d_descriptor(
+        M, NT, static_cast<int>(dynamic_extent), false, false, false);
+    matmul2d<desc, execution_simdgroups<4>> op;
+
+    // Two NT=72 tiles cover all 144 padded outputs: [0..132) pose + [132..136) PhaseContactAux.
+    for (int tile = 0; tile < 2; ++tile) {
+        int n_base = tile * NT;
+        auto tW = W.slice<NT, dynamic_extent>(n_base, 0);
+        auto c = op.template get_destination_cooperative_tensor<decltype(tA), decltype(tW), float>();
+        op.run(tA, tW, c);
+
+        #pragma clang loop unroll(full)
+        for (uint16_t i = 0; i < c.get_capacity(); ++i) {
+            if (c.is_valid_element(i)) {
+                auto idx = c.get_multidimensional_index(i);
+                uint col = (uint)(n_base + idx[0]);
+                if (col < 132u) {
+                    pose_tg[idx[1] * 132u + col] = c[i] + float(B[col]);
+                } else if (col < 136u) {
+                    aux_tg[idx[1] * 4u + (col - 132u)] = c[i] + float(B[col]);
+                }
             }
-            store_22_coalesced(a, lane, r0, r1, r2, sg_buf + sg_id * 96u, out4);
-        } else if (MODE == 1u) {
-            float4 r0, r1, r2;
-            expand_genny32_simd(W22, lane, meta, r0, r1, r2);
-            store_32u_coalesced(a, lane, r0, r1, r2, sg_buf + sg_id * 96u, out4);
-        } else {
-            float4 r0, r1, r2;
-            expand_genny32_simd(W22, lane, meta, r0, r1, r2);
-            store_222_coalesced(a, lane, r0, r1, r2, sg_buf + sg_id * 96u, meta, out4);
         }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    for (uint la = sg_id; la < (uint)M; la += 4u) {
+        uint a = m_base + la;
+        if (a >= p.agent_count) continue;
+        if (lane == 0u) {
+            float4 raw_aux = float4(
+                aux_tg[la * 4u + 0u],
+                aux_tg[la * 4u + 1u],
+                aux_tg[la * 4u + 2u],
+                aux_tg[la * 4u + 3u]
+            );
+            out_aux[a] = normalize_phase_contact(raw_aux);
+        }
+        run_fk_and_store_from_pose<MODE, float>(
+            a, sg_id, lane, pose_tg + la * 132u, meta, out4, sg_buf);
     }
 }
 
@@ -1212,5 +1362,218 @@ kernel void m4_l2_f_fout(
                 out_ptr[a * 132u + col] = c[i] + float(B[col]);
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FPINST04 (136-dim padded to 144) Single-Pass Mega-Kernels
+// Outputs BOTH GpuBoneAffine3x4[22|32|222] AND normalized PhaseContactAux[4]
+// with zero extra matmul tiles, zero extra barriers, and IntRW = 0.
+// ---------------------------------------------------------------------------
+
+kernel void m4_l2_epi_f_m32_22_fp04(
+    device half* A_ptr [[buffer(0)]],
+    device half* W_ptr [[buffer(1)]],
+    device const half* B [[buffer(2)]],
+    constant GennyFkMeta& meta [[buffer(3)]],
+    device float4* out4 [[buffer(4)]],
+    device float4* out_aux [[buffer(5)]],
+    constant MlpParams& p [[buffer(6)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint sg_id [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]])
+{
+    threadgroup float pose_tg[32 * 132];
+    threadgroup float aux_tg[32 * 4];
+    threadgroup float4 sg_buf[4 * 96];
+    m4_l2_epilogue_facc_fp04_impl<32, 0u>(
+        A_ptr, W_ptr, B, meta, out4, out_aux, p, tgid, sg_id, lane, pose_tg, aux_tg, sg_buf);
+}
+
+kernel void m4_l2_epi_f_m32_32u_fp04(
+    device half* A_ptr [[buffer(0)]],
+    device half* W_ptr [[buffer(1)]],
+    device const half* B [[buffer(2)]],
+    constant GennyFkMeta& meta [[buffer(3)]],
+    device float4* out4 [[buffer(4)]],
+    device float4* out_aux [[buffer(5)]],
+    constant MlpParams& p [[buffer(6)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint sg_id [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]])
+{
+    // 16.5 KiB (pose_tg) + 0.5 KiB (aux_tg) + 6.0 KiB (sg_buf) = 23.0 KiB <= 32 KiB.
+    threadgroup float pose_tg[32 * 132];
+    threadgroup float aux_tg[32 * 4];
+    threadgroup float4 sg_buf[4 * 96];
+    m4_l2_epilogue_facc_fp04_impl<32, 1u>(
+        A_ptr, W_ptr, B, meta, out4, out_aux, p, tgid, sg_id, lane, pose_tg, aux_tg, sg_buf);
+}
+
+kernel void m4_l2_epi_f_m32_222_fp04(
+    device half* A_ptr [[buffer(0)]],
+    device half* W_ptr [[buffer(1)]],
+    device const half* B [[buffer(2)]],
+    constant GennyFkMeta& meta [[buffer(3)]],
+    device float4* out4 [[buffer(4)]],
+    device float4* out_aux [[buffer(5)]],
+    constant MlpParams& p [[buffer(6)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint sg_id [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]])
+{
+    threadgroup float pose_tg[32 * 132];
+    threadgroup float aux_tg[32 * 4];
+    threadgroup float4 sg_buf[4 * 96];
+    m4_l2_epilogue_facc_fp04_impl<32, 2u>(
+        A_ptr, W_ptr, B, meta, out4, out_aux, p, tgid, sg_id, lane, pose_tg, aux_tg, sg_buf);
+}
+
+// ---------------------------------------------------------------------------
+// Optional Rank-4 FiLM StyleVector (12-D) Hidden Layer Kernels (FP32-acc)
+// Zero extra compute passes; caller uses m4_l0_f/m4_l1_f when disabled.
+// ---------------------------------------------------------------------------
+
+kernel void m4_l0_f_film(
+    device const float* raw_in [[buffer(0)]],
+    device const float* norm_ms [[buffer(1)]],
+    device half* W_ptr [[buffer(2)]],
+    device const half* B [[buffer(3)]],
+    device half* out_ptr [[buffer(4)]],
+    constant MlpParams& p [[buffer(5)]],
+    device const float* styles [[buffer(6)]],
+    device const float* gamma_basis [[buffer(7)]],
+    device const float* beta_basis [[buffer(8)]],
+    constant FilmLayerParams& film [[buffer(9)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]])
+{
+    if (p.agent_count == 0u) return;
+    constexpr int M = 64;
+    constexpr int NT = 128;
+    constexpr int K0 = 32;
+    uint m_base = tgid.y * M;
+    uint n_base = tgid.x * NT;
+
+    threadgroup half x_tg[M * K0];
+    threadgroup float4 z_tg[M];
+    for (uint i = tid; i < M * K0; i += 128) {
+        uint r = i >> 5;
+        uint c = i & 31;
+        uint a = m_base + r;
+        x_tg[i] = (a < p.agent_count && c < 18)
+            ? half((raw_in[a * 18 + c] - norm_ms[c]) * norm_ms[18 + c])
+            : 0.0h;
+    }
+    if (tid < (uint)M) {
+        uint a = min(m_base + tid, p.agent_count - 1u);
+        z_tg[tid] = eval_film_latent(styles, a, film);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    auto tX = tensor<threadgroup half, extents<int32_t, K0, M>, tensor_inline>(
+        x_tg, extents<int32_t, K0, M>());
+    auto W = tensor<device half, dextents<int32_t, 2>, tensor_inline>(
+        W_ptr, dextents<int32_t, 2>((int32_t)p.H, K0));
+    auto tW = W.slice<NT, K0>(n_base, 0);
+    constexpr auto desc = matmul2d_descriptor(M, NT, K0, false, false, false);
+    matmul2d<desc, execution_simdgroups<4>> op;
+    auto c = op.get_destination_cooperative_tensor<decltype(tX), decltype(tW), float>();
+    op.run(tX, tW, c);
+
+    #pragma clang loop unroll(full)
+    for (uint16_t i = 0; i < c.get_capacity(); ++i) {
+        if (c.is_valid_element(i)) {
+            auto idx = c.get_multidimensional_index(i);
+            uint row = m_base + idx[1];
+            uint col = n_base + idx[0];
+            if (row < p.N_pad && col < p.H) {
+                float4 z = z_tg[idx[1]];
+                float g = 1.0f + z.x * gamma_basis[col]
+                               + z.y * gamma_basis[p.H + col]
+                               + z.z * gamma_basis[2u * p.H + col]
+                               + z.w * gamma_basis[3u * p.H + col];
+                float bt =       z.x * beta_basis[col]
+                               + z.y * beta_basis[p.H + col]
+                               + z.z * beta_basis[2u * p.H + col]
+                               + z.w * beta_basis[3u * p.H + col];
+                float xf = (c[i] + float(B[col])) * g + bt;
+                float y = xf / (1.0f + fast::exp(-clamp(xf, -80.0f, 80.0f)));
+                out_ptr[row * p.H + col] = half(y);
+            }
+        }
+    }
+}
+
+kernel void m4_l1_f_film(
+    device half* A_ptr [[buffer(0)]],
+    device half* W_ptr [[buffer(1)]],
+    device const half* B [[buffer(2)]],
+    device half* out_ptr [[buffer(3)]],
+    constant MlpParams& p [[buffer(4)]],
+    device const float* styles [[buffer(5)]],
+    device const float* gamma_basis [[buffer(6)]],
+    device const float* beta_basis [[buffer(7)]],
+    constant FilmLayerParams& film [[buffer(8)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]])
+{
+    if (p.agent_count == 0u) return;
+    constexpr int M = 64;
+    constexpr int NT = 128;
+    uint m_base = tgid.y * M;
+    uint n_base = tgid.x * NT;
+
+    threadgroup float4 z_tg[M];
+    if (tid < (uint)M) {
+        uint a = min(m_base + tid, p.agent_count - 1u);
+        z_tg[tid] = eval_film_latent(styles, a, film);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    auto A = tensor<device half, dextents<int32_t, 2>, tensor_inline>(
+        A_ptr, dextents<int32_t, 2>((int32_t)p.H, (int32_t)p.N_pad));
+    auto W = tensor<device half, dextents<int32_t, 2>, tensor_inline>(
+        W_ptr, dextents<int32_t, 2>((int32_t)p.H, (int32_t)p.H));
+    auto tA = A.slice<dynamic_extent, M>(0, m_base);
+    auto tW = W.slice<NT, dynamic_extent>(n_base, 0);
+    constexpr auto desc = matmul2d_descriptor(
+        M, NT, static_cast<int>(dynamic_extent), false, false, false);
+    matmul2d<desc, execution_simdgroups<4>> op;
+    auto c = op.get_destination_cooperative_tensor<decltype(tA), decltype(tW), float>();
+    op.run(tA, tW, c);
+
+    #pragma clang loop unroll(full)
+    for (uint16_t i = 0; i < c.get_capacity(); ++i) {
+        if (c.is_valid_element(i)) {
+            auto idx = c.get_multidimensional_index(i);
+            uint row = m_base + idx[1];
+            uint col = n_base + idx[0];
+            if (row < p.N_pad && col < p.H) {
+                float4 z = z_tg[idx[1]];
+                float g = 1.0f + z.x * gamma_basis[col]
+                               + z.y * gamma_basis[p.H + col]
+                               + z.z * gamma_basis[2u * p.H + col]
+                               + z.w * gamma_basis[3u * p.H + col];
+                float bt =       z.x * beta_basis[col]
+                               + z.y * beta_basis[p.H + col]
+                               + z.z * beta_basis[2u * p.H + col]
+                               + z.w * beta_basis[3u * p.H + col];
+                float xf = (c[i] + float(B[col])) * g + bt;
+                float y = xf / (1.0f + fast::exp(-clamp(xf, -80.0f, 80.0f)));
+                out_ptr[row * p.H + col] = half(y);
+            }
+        }
+    }
+}
+
+kernel void test_normalize_phase_contact(
+    device const float4* raw_in [[buffer(0)]],
+    device float4* out_norm [[buffer(1)]],
+    constant uint& count [[buffer(2)]],
+    uint tid [[thread_position_in_grid]])
+{
+    if (tid < count) {
+        out_norm[tid] = normalize_phase_contact(raw_in[tid]);
     }
 }
