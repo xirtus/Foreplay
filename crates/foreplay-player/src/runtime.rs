@@ -142,6 +142,8 @@ pub struct PlayerRuntime {
     living_crowd: Option<crate::living_runtime::PlayerLivingRuntime>,
     /// Most recent telemetry emitted by `living_crowd`.
     latest_crowd_stats: Option<foreplay_motion::CrowdStepStats>,
+    /// Count of live `18`-dim biped GPU crowd input vectors retained from `living_crowd`.
+    latest_crowd_gpu_inputs_count: usize,
     /// Optional authoritative survival kernel feeding `SimLivingSnapshot` into `living_actor`.
     survival_kernel: Option<crate::sim_bridge::LiveSurvivalKernel>,
     /// Optional forced-drain meter name passed to `survival_kernel.step(...)`.
@@ -390,6 +392,7 @@ impl PlayerRuntime {
             latest_living_frame: None,
             living_crowd: None,
             latest_crowd_stats: None,
+            latest_crowd_gpu_inputs_count: 0,
             survival_kernel: None,
             survival_forced_drain: None,
             survival_pad_delta: 0.0,
@@ -765,6 +768,7 @@ impl PlayerRuntime {
                 && let Ok(stats) = crowd.step(dt)
             {
                 self.latest_crowd_stats = Some(stats);
+                self.latest_crowd_gpu_inputs_count = crowd.crowd_gpu_inputs().len();
             }
         }
 
@@ -877,6 +881,7 @@ impl PlayerRuntime {
 
     /// Attaches a heterogeneous 4-species [`crate::living_runtime::PlayerLivingRuntime`] crowd.
     pub fn attach_living_crowd(&mut self, crowd: crate::living_runtime::PlayerLivingRuntime) {
+        self.latest_crowd_gpu_inputs_count = crowd.crowd_gpu_inputs().len();
         self.living_crowd = Some(crowd);
         self.latest_crowd_stats = None;
     }
@@ -897,6 +902,23 @@ impl PlayerRuntime {
     #[must_use]
     pub fn latest_crowd_stats(&self) -> Option<&foreplay_motion::CrowdStepStats> {
         self.latest_crowd_stats.as_ref()
+    }
+
+    /// Returns the count of live `18`-dim biped GPU crowd input vectors retained
+    /// from the most recent `living_crowd` tick.
+    #[must_use]
+    pub const fn latest_crowd_gpu_inputs_count(&self) -> usize {
+        self.latest_crowd_gpu_inputs_count
+    }
+
+    /// Borrows the live `18`-dim biped GPU crowd input vectors encoded by the
+    /// attached [`crate::living_runtime::PlayerLivingRuntime`] pose bridge
+    /// (`&[]` when no crowd is attached or the bridge is disabled).
+    #[must_use]
+    pub fn living_crowd_gpu_inputs(&self) -> &[[f32; foreplay_motion::instinct::IN]] {
+        self.living_crowd
+            .as_ref()
+            .map_or(&[], crate::living_runtime::PlayerLivingRuntime::crowd_gpu_inputs)
     }
 
     /// Attaches an authoritative [`crate::sim_bridge::LiveSurvivalKernel`] stepped each frame
