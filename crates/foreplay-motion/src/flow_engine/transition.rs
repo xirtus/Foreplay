@@ -108,23 +108,45 @@ impl SpringInertializer {
     }
 
     /// Advance spring decay by `dt` and apply offsets to `pose` in place (zero alloc).
+    /// Clears `active_joints` (via [`Self::reset`]) once all offsets and velocities converge.
     pub fn apply(&mut self, pose: &mut PoseFrame, dt: f32) {
-        let n = (self.active_joints as usize).min(pose.count());
+        const POS_EPS_SQ: f32 = 1e-10; // (1e-5 rad or m)^2
+        const VEL_EPS_SQ: f32 = 1e-8; // (1e-4 rad/s or m/s)^2
+        let active = self.active_joints as usize;
+        let n = active.min(pose.count());
         let h_root = self.config.halflife_root;
         let h_limb = self.config.halflife_limbs;
+        let mut settled = true;
         for j in 0..n {
             let hl = if j <= 3 { h_root } else { h_limb };
             let (ox, ov) = decay_spring(self.rot_off[j], self.rot_vel[j], hl, dt);
             self.rot_off[j] = ox;
             self.rot_vel[j] = ov;
+            if ox.length_squared() > POS_EPS_SQ || ov.length_squared() > VEL_EPS_SQ {
+                settled = false;
+            }
             pose.rot[j] = (vec_exp(ox) * pose.rot[j]).normalize();
             pose.ang_vel[j] += ov;
+        }
+        for j in n..active {
+            if self.rot_off[j].length_squared() > POS_EPS_SQ
+                || self.rot_vel[j].length_squared() > VEL_EPS_SQ
+            {
+                settled = false;
+                break;
+            }
         }
         let (hx, hv) = decay_spring(self.hips_off, self.hips_vel, h_root, dt);
         self.hips_off = hx;
         self.hips_vel = hv;
+        if hx.length_squared() > POS_EPS_SQ || hv.length_squared() > VEL_EPS_SQ {
+            settled = false;
+        }
         pose.hips += hx;
         pose.hips_vel += hv;
+        if settled {
+            self.reset();
+        }
     }
 
     /// Maximum remaining joint offset magnitude in radians (for convergence checks).
