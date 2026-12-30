@@ -13,6 +13,7 @@
 //! [`crate::balance`]'s work and comes in as [`Perch::sway`].
 
 use crate::balance::Sway;
+use crate::give::Give;
 use crate::ik::limb;
 use crate::joints::{Ankle, Joint, limit, soft_limit};
 use crate::skeleton::{Globals, Skeleton};
@@ -103,6 +104,8 @@ pub struct Astride {
     joints: Joints,
     scale: f32,
     fist: Vec3,
+    give: Option<Give>,
+    give_root: Option<Vec3>,
 }
 
 /// The trunk before arms and legs reach.
@@ -131,7 +134,8 @@ impl Astride {
             leg: limbs(["Leg", "Shin", "Foot"]),
             toe: sides.map(|s| at(&format!("{s}ToeBase"))),
         };
-        Self { skeleton, joints, scale, fist: FIST * scale }
+        let give = Give::new(&skeleton);
+        Self { skeleton, joints, scale, fist: FIST * scale, give, give_root: None }
     }
 
     /// With this body's own hands: from the wrist to the middle of what a
@@ -241,6 +245,45 @@ impl Astride {
     /// The whole body, in the bike's frame.
     #[must_use]
     pub fn pose(&self, p: &Perch) -> Globals {
+        let mut g = self.trunk_and_neck(p);
+        self.limbs(p, &mut g);
+        g
+    }
+
+    /// Like [`Self::pose`], stepping waist, back and neck give over `dt` seconds.
+    #[must_use]
+    pub fn step(&mut self, dt: f32, p: &Perch) -> Globals {
+        let mut g = self.trunk_and_neck(p);
+        if let Some(give) = &mut self.give {
+            if dt.is_finite() && dt > 0.0 {
+                let root = g.pos[0];
+                if !root.is_finite() {
+                    give.reset();
+                    self.give_root = None;
+                } else if dt > 0.25 {
+                    give.reset();
+                    self.give_root = Some(root);
+                } else {
+                    if self.give_root.is_some_and(|prev| prev.distance_squared(root) > (12.0 * dt).max(1.0).powi(2)) {
+                        give.reset();
+                    }
+                    self.give_root = Some(root);
+                    let back_bend = g.rot[0].angle_between(g.rot[self.joints.spine[2]]);
+                    let neck_bend = g.rot[self.joints.spine[2]].angle_between(g.rot[self.joints.head]);
+                    let strain = [
+                        ((back_bend - 0.65) / 0.55).clamp(0.0, 1.0),
+                        ((neck_bend - 0.55) / 0.45).clamp(0.0, 1.0),
+                    ];
+                    give.step(&self.skeleton, dt, strain, &mut g);
+                }
+            }
+        }
+        self.limbs(p, &mut g);
+        g
+    }
+
+    /// Pelvis, spine, neck and head before arms and legs reach.
+    fn trunk_and_neck(&self, p: &Perch) -> Globals {
         let (sk, j) = (&self.skeleton, &self.joints);
         // The hands are reached for calmly; what tips the chest beyond that
         // the elbows take.
@@ -271,30 +314,43 @@ impl Astride {
         for (i, share) in [(j.neck[0], 0.35), (j.neck[1], 0.7), (j.head, 1.0), (j.crown, 1.0)] {
             set(&mut g, i, t.chest.slerp(head, share));
         }
+        g
+    }
+
+    /// Arms to the grips and legs to the pegs or ground, reading the post-give chest and pelvis.
+    fn limbs(&self, p: &Perch, g: &mut Globals) {
+        let (sk, j) = (&self.skeleton, &self.joints);
+        let set = |g: &mut Globals, i: usize, turn: Quat| {
+            let from = sk.parents[i].expect("only the hips have no parent");
+            g.pos[i] = g.pos[from] + g.rot[from] * sk.offsets[i];
+            g.rot[i] = turn;
+        };
+        let chest = g.rot[j.spine[2]];
+        let pelvis = g.rot[0];
 
         for i in 0..2 {
             let side = if i == 0 { 1.0 } else { -1.0 };
             let [arm, fore, hand] = j.arm[i];
-            set(&mut g, j.shoulder[i], t.chest);
-            set(&mut g, arm, t.chest);
+            set(g, j.shoulder[i], chest);
+            set(g, arm, chest);
             // Elbows hang down and out, further out over wide bars.
             let wide = ((p.grips[i].x * side - 0.24 * self.scale) / 0.12).clamp(0.0, 1.0);
             let out = 0.35 + 0.35 * wide + 0.5 * p.standing + 0.3 * p.crouch;
-            let pole = t.chest * Vec3::new(side * out, -0.75, -0.45);
+            let pole = chest * Vec3::new(side * out, -0.75, -0.45);
             let mut elbow = g.pos[arm] - Vec3::Y * 0.2;
             for _ in 0..4 {
                 let (wrist, turn) = self.fist(p, i, elbow);
-                limb(sk, &mut g, [arm, fore, hand], wrist, pole);
+                limb(sk, g, [arm, fore, hand], wrist, pole);
                 g.rot[hand] = turn;
                 elbow = g.pos[fore];
             }
-            hang(sk, &mut g, hand);
+            hang(sk, g, hand);
         }
 
         for i in 0..2 {
             let side = if i == 0 { 1.0 } else { -1.0 };
             let [thigh, shin, foot] = j.leg[i];
-            set(&mut g, thigh, t.pelvis);
+            set(g, thigh, pelvis);
             let down = p.on_ground[i].clamp(0.0, 1.0);
             // The way to the ground goes round the peg.
             let way = Vec3::new(side * 0.10, 0.03, 0.0) * (4.0 * down * (1.0 - down));
@@ -324,15 +380,14 @@ impl Astride {
             for _ in 0..4 {
                 let (ankle, now) = ankle_for(tip);
                 turn = now;
-                limb(sk, &mut g, [thigh, shin, foot], ankle, knee);
+                limb(sk, g, [thigh, shin, foot], ankle, knee);
                 // The heel comes up before the ankle is bent hard.
                 let bent = Ankle::of(g.rot[shin].inverse() * turn).up;
                 tip += 0.7 * (bent - soft_limit(bent, 0.22, 0.20)).max(0.0);
             }
             g.rot[foot] = turn;
-            hang(sk, &mut g, foot);
+            hang(sk, g, foot);
         }
-        g
     }
 
     /// The ball joint above the sole.
@@ -423,5 +478,117 @@ mod tests {
         };
         assert!(lean(0.88, 0.68) > 0.65, "clip-ons: {}", lean(0.88, 0.68));
         assert!(lean(1.25, 0.42) < 0.15, "tall bars: {}", lean(1.25, 0.42));
+    }
+
+    fn run_ride(rate: f32, seconds: f32, much: f32, perch_at: impl Fn(f32) -> Perch) -> (Vec<[Quat; 2]>, f32, f32) {
+        let mut body = Astride::new(1.0);
+        if let Some(g) = &mut body.give {
+            g.much = much;
+        }
+        let chest = body.joints.spine[2];
+        let head = body.joints.head;
+        let dt = 1.0 / rate;
+        let mut poses = Vec::new();
+        let mut max_grip_gap = 0.0f32;
+        let mut max_foot_gap = 0.0f32;
+        let steps = (seconds * rate) as usize;
+        for i in 0..steps {
+            let t = i as f32 * dt;
+            let p = perch_at(t);
+            let g = body.step(dt, &p);
+            for k in 0..2 {
+                let hand = body.joints.arm[k][2];
+                let side = if k == 0 { 1.0 } else { -1.0 };
+                let fist = g.pos[hand] + g.rot[hand] * body.held(side);
+                max_grip_gap = max_grip_gap.max(fist.distance(p.grips[k]));
+                let ball = g.pos[body.joints.toe[k]] - Vec3::Y * body.sole();
+                max_foot_gap = max_foot_gap.max(ball.distance(p.feet[k]));
+            }
+            poses.push([g.rot[chest], g.rot[head]]);
+        }
+        (poses, max_grip_gap, max_foot_gap)
+    }
+
+    fn quat_deg(a: Quat, b: Quat) -> f32 {
+        let d = a * b.inverse();
+        2.0 * d.xyz().length().atan2(d.w.abs()).to_degrees()
+    }
+
+    fn max_give_delta(a: &[[Quat; 2]], b: &[[Quat; 2]], range: std::ops::Range<usize>) -> [f32; 2] {
+        range.fold([0.0f32; 2], |m, i| {
+            [m[0].max(quat_deg(a[i][0], b[i][0])), m[1].max(quat_deg(a[i][1], b[i][1]))]
+        })
+    }
+
+    #[test]
+    fn standing_still() {
+        let p = |_| Perch::default();
+        let (soft, grip, foot) = run_ride(60.0, 2.0, 1.0, p);
+        let (stiff, _, _) = run_ride(60.0, 2.0, 0.0, p);
+        let d = max_give_delta(&soft, &stiff, 0..120);
+        assert!(d[0] < 0.01 && d[1] < 0.01, "unexpected sway while still: {d:?}");
+        assert!(grip < 0.02, "grip gap: {grip}");
+        assert!(foot < 0.02, "foot gap: {foot}");
+    }
+
+    #[test]
+    fn hard_stop_or_impulse_gives_and_settles() {
+        let perch = |t: f32| {
+            let mut p = Perch::default();
+            // Sharp deceleration impulse in rider sway/pitch, then settle back to steady posture.
+            if (0.5..0.7).contains(&t) {
+                let s = (t - 0.5) / 0.2;
+                p.sway.hips.z = 0.08 * (s * std::f32::consts::PI).sin();
+            }
+            p
+        };
+        let (soft, grip, foot) = run_ride(60.0, 2.5, 1.0, perch);
+        let (stiff, _, _) = run_ride(60.0, 2.5, 0.0, perch);
+        let peak = max_give_delta(&soft, &stiff, 30..75);
+        let settled = max_give_delta(&soft, &stiff, 130..150);
+        assert!(peak[0] > 0.3 && peak[1] > 0.3, "expected clear give on impulse: {peak:?}");
+        assert!(settled[0] < 0.2 && settled[1] < 0.2, "expected give to settle: {settled:?}");
+        assert!(grip < 0.02, "grip gap: {grip}");
+        assert!(foot < 0.02, "foot gap: {foot}");
+    }
+
+    #[test]
+    fn rate_consistent_and_teleport_safe() {
+        let sway = |t: f32| {
+            let mut p = Perch::default();
+            p.sway.hips.z = 0.05 * (4.0 * t).sin();
+            p.lean = 0.25 * (2.5 * t).sin();
+            p
+        };
+        let (soft60, grip60, foot60) = run_ride(60.0, 2.5, 1.0, sway);
+        let (stiff60, _, _) = run_ride(60.0, 2.5, 0.0, sway);
+        let (soft120, grip120, foot120) = run_ride(120.0, 2.5, 1.0, sway);
+        let (stiff120, _, _) = run_ride(120.0, 2.5, 0.0, sway);
+        let d60 = max_give_delta(&soft60, &stiff60, 60..150);
+        let d120 = max_give_delta(&soft120, &stiff120, 120..300);
+        assert!(d60[0] > 0.1 && d60[1] > 0.1, "expected give during sway: {d60:?}");
+        for k in 0..2 {
+            assert!((d60[k] - d120[k]).abs() < 0.35 * d60[k].max(0.5), "rate drift [{k}]: {d60:?} vs {d120:?}");
+        }
+        assert!(grip60 < 0.02 && grip120 < 0.02, "grip gap: {grip60} {grip120}");
+        assert!(foot60 < 0.02 && foot120 < 0.02, "foot gap: {foot60} {foot120}");
+
+        // Teleport perch 50 m instantaneously: give resets cleanly with zero spike.
+        let jump = |t: f32| {
+            let mut p = Perch::default();
+            if t >= 0.5 {
+                let off = Vec3::new(50.0, 0.0, 0.0);
+                p.seat += off;
+                p.grips = p.grips.map(|g| g + off);
+                p.feet = p.feet.map(|f| f + off);
+                p.ground = p.ground.map(|f| f + off);
+            }
+            p
+        };
+        let (jsoft, jgrip, jfoot) = run_ride(60.0, 1.0, 1.0, jump);
+        let (jstiff, _, _) = run_ride(60.0, 1.0, 0.0, jump);
+        let jd = max_give_delta(&jsoft, &jstiff, 25..60);
+        assert!(jd[0].is_finite() && jd[1].is_finite() && jd[0] < 0.1 && jd[1] < 0.1, "teleport spike: {jd:?}");
+        assert!(jgrip < 0.02 && jfoot < 0.02, "teleport gap: {jgrip} {jfoot}");
     }
 }
