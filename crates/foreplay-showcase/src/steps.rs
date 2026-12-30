@@ -33,6 +33,7 @@ steps! {
     Falls = "falls",
     Encode = "encoding passes",
     Hud = "hud",
+    Finish = "finishing command buffer",
     Submit = "submit",
     Wait = "waiting for the picture",
     Copy = "copying the picture",
@@ -97,15 +98,37 @@ pub fn parts() -> (u32, u32) {
 mod tests {
     use super::*;
 
+    /// Serializes tests that mutate/reset the global `SPENT` atomics.
+    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn every_step_has_its_name() {
         assert_eq!(NAMES.len(), Step::Times as usize + 1);
         assert_eq!(NAMES[Step::Choose as usize], "choosing what is in view");
+        assert_eq!(NAMES[Step::Finish as usize], "finishing command buffer");
+        assert_eq!(NAMES[Step::Submit as usize], "submit");
         assert_eq!(NAMES[Step::Wait as usize], "waiting for the picture");
     }
 
     #[test]
+    fn finish_and_submit_track_separately() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = spent(1);
+        at(Step::Finish);
+        std::thread::sleep(std::time::Duration::from_millis(6));
+        at(Step::Submit);
+        std::thread::sleep(std::time::Duration::from_millis(6));
+        at(Step::Wait);
+        let all = spent(1);
+        let find = |k: &str| all.split(' ').find_map(|s| s.strip_prefix(k)).and_then(|v| v.parse::<f32>().ok());
+        assert!(find("Finish=").is_some_and(|v| v >= 4.0), "missing Finish in {all}");
+        assert!(find("Submit=").is_some_and(|v| v >= 4.0), "missing Submit in {all}");
+    }
+
+    #[test]
     fn the_time_goes_to_the_step_it_was_spent_in() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = spent(1);
         at(Step::Skyline);
         std::thread::sleep(std::time::Duration::from_millis(20));
         at(Step::Copy);
