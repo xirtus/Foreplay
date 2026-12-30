@@ -595,18 +595,22 @@ pub struct InstinctSkinPalettePass {
 impl InstinctSkinPalettePass {
     /// Construct a palette pass directly from an [`InstinctCrowdGpuRunner`], binding its
     /// [`InstinctCrowdGpuRunner::output_buffer`] with zero copies and zero readbacks.
+    ///
+    /// Automatically matches `runner.output_dim()`, supporting both `FPINST03` (`132`-dim)
+    /// and `FPINST04` (`136`-dim) pose buffers seamlessly.
     pub fn from_runner(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         runner: &InstinctCrowdGpuRunner,
         maps: &[PaletteBoneMap],
     ) -> Result<Self, String> {
-        Self::new(
+        Self::new_with_pose_dim(
             device,
             queue,
             runner.output_buffer(),
             runner.agent_stride(),
             runner.max_agents(),
+            runner.output_dim(),
             maps,
         )
     }
@@ -2363,6 +2367,152 @@ mod tests {
         );
         eprintln!(
             "instinct_skin_palette fp04+custom backend={backend:?} agents={agent_count} stride={agent_stride} bit_mismatches={bit_mismatches} max_132_136_diff={max_132_136_diff:.3e} genny_cpu_err={max_genny_cpu_err:.3e} custom_cpu_err={max_custom_err:.3e} custom_max_from_id={max_custom_from_id:.3} validation_errors=0"
+        );
+    }
+
+    #[test]
+    fn instinct_skin_palette_from_runner_supports_fpinst03_and_fpinst04_on_metal() {
+        use crate::instinct_crowd_gpu::{
+            FPINST04_FLAG_PHASE_CONTACT_AUX, FPINST04_MAGIC, FPINST04_VERSION,
+        };
+
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            eprintln!("No GPU adapter available for from_runner test");
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
+            .expect("from_runner test device");
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+
+        let build_fp04_bytes = || -> Vec<u8> {
+            let dims = [INSTINCT_IN_DIM, 64, 64, INSTINCT_POSE_DIM_FPINST04];
+            let mut bytes = FPINST04_MAGIC.to_vec();
+            bytes.extend(FPINST04_VERSION.to_le_bytes());
+            bytes.extend(FPINST04_FLAG_PHASE_CONTACT_AUX.to_le_bytes());
+            bytes.extend((dims.len() as u32).to_le_bytes());
+            for d in dims {
+                bytes.extend((d as u32).to_le_bytes());
+            }
+            bytes.extend((INSTINCT_OUT_DIM as u32).to_le_bytes());
+            bytes.extend(4u32.to_le_bytes());
+            bytes.extend(144u32.to_le_bytes());
+            let src = b"from-runner-fp04-test";
+            bytes.extend((src.len() as u32).to_le_bytes());
+            bytes.extend(src);
+            let meta = br#"{"phase_contact_aux":true}"#;
+            bytes.extend((meta.len() as u32).to_le_bytes());
+            bytes.extend(meta);
+            let mean = std::iter::repeat_n(0.0_f32, INSTINCT_IN_DIM);
+            let scale = std::iter::repeat_n(1.0_f32, INSTINCT_IN_DIM);
+            bytes.extend(mean.chain(scale).flat_map(f32::to_le_bytes));
+            for (li, pair) in dims.windows(2).enumerate() {
+                let (li_dim, lo_dim) = (pair[0], pair[1]);
+                for row in 0..lo_dim {
+                    for col in 0..li_dim {
+                        let w: f32 = if col == (row * 5 + li * 3 + 1) % li_dim {
+                            0.4
+                        } else if col == (row * 7 + li * 2) % li_dim {
+                            -0.25
+                        } else {
+                            0.0
+                        };
+                        bytes.extend(w.to_le_bytes());
+                    }
+                }
+                for row in 0..lo_dim {
+                    let b: f32 = if li == 2 && row < INSTINCT_OUT_DIM {
+                        let j = row / 6;
+                        let c = row % 6;
+                        let ang = (j as f32 * 0.41 + 0.3).sin() * 0.85;
+                        match c {
+                            0 => ang.cos(),
+                            2 => ang.sin(),
+                            4 => 1.0,
+                            _ => 0.0,
+                        }
+                    } else if li == 2 {
+                        // Extreme aux values must be ignored by the skin palette shader.
+                        1.0e5_f32
+                    } else {
+                        0.0
+                    };
+                    bytes.extend(b.to_le_bytes());
+                }
+            }
+            bytes
+        };
+
+        let genny = PaletteBoneMap::genny_default().expect("GENNY map");
+        let agent_count = 8usize;
+        let inputs: Vec<[f32; INSTINCT_IN_DIM]> = (0..agent_count)
+            .map(|a| std::array::from_fn(|i| ((a * 5 + i * 11) as f32 * 0.17).sin() * 1.4))
+            .collect();
+
+        // 1. FPINST03 (132-dim) via from_runner.
+        let net_03 =
+            InstinctGpuNetwork::from_fpinst03_bytes(&build_test_fpinst03(), WeightFormat::Fp16Packed)
+                .expect("test FPINST03");
+        let runner_03 =
+            InstinctCrowdGpuRunner::new(&device, &queue, &net_03, agent_count).expect("runner 03");
+        let pass_03 = InstinctSkinPalettePass::from_runner(
+            &device,
+            &queue,
+            &runner_03,
+            std::slice::from_ref(&genny),
+        )
+        .expect("from_runner FPINST03");
+        assert_eq!(runner_03.output_dim(), INSTINCT_POSE_DIM_FPINST03);
+        assert_eq!(pass_03.input_out_dim(), INSTINCT_POSE_DIM_FPINST03);
+
+        // 2. FPINST04 (136-dim) via from_runner (single-encoder dispatch -> palette).
+        let net_04 =
+            InstinctGpuNetwork::from_bytes(&build_fp04_bytes(), WeightFormat::Fp16Packed)
+                .expect("test FPINST04");
+        let runner_04 =
+            InstinctCrowdGpuRunner::new(&device, &queue, &net_04, agent_count).expect("runner 04");
+        let pass_04 = InstinctSkinPalettePass::from_runner(
+            &device,
+            &queue,
+            &runner_04,
+            std::slice::from_ref(&genny),
+        )
+        .expect("from_runner FPINST04");
+        assert_eq!(runner_04.output_dim(), INSTINCT_POSE_DIM_FPINST04);
+        assert_eq!(pass_04.input_out_dim(), INSTINCT_POSE_DIM_FPINST04);
+
+        runner_04.upload_inputs(&queue, &inputs);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("from_runner_fp04_chain"),
+        });
+        runner_04.dispatch(&mut enc, agent_count);
+        pass_04.encode(&queue, &mut enc, agent_count);
+        queue.submit(Some(enc.finish()));
+
+        let pal = pass_04
+            .read_palette(&device, &queue, agent_count)
+            .expect("read FPINST04 palette");
+        assert_eq!(pal.len(), agent_count * GENNY_UNIQUE_SLOTS);
+        let mut max_err = 0.0_f32;
+        let mut max_from_id = 0.0_f32;
+        for (a, inp) in inputs.iter().enumerate() {
+            let pose = net_04.eval_cpu_reference_f32(inp);
+            let cpu = genny.eval_slot_palette_cpu(&pose);
+            let gpu = &pal[a * GENNY_UNIQUE_SLOTS..(a + 1) * GENNY_UNIQUE_SLOTS];
+            for (c, g) in cpu.iter().zip(gpu.iter()) {
+                assert!(g.is_finite());
+                max_err = max_err.max(c.max_abs_diff(*g));
+                max_from_id = max_from_id.max(g.max_abs_diff(GpuBoneAffine3x4::IDENTITY));
+            }
+        }
+        assert!(max_from_id > 0.1, "FPINST04 pose must articulate (max_from_id={max_from_id})");
+        assert!(max_err <= 2e-3, "FPINST04 from_runner CPU err too high: {max_err}");
+        assert!(
+            pollster::block_on(error_scope.pop()).is_none(),
+            "from_runner FPINST03/FPINST04 test must produce zero validation errors"
+        );
+        eprintln!(
+            "instinct_skin_palette from_runner fp03=132 fp04=136 max_err={max_err:.3e} max_from_id={max_from_id:.3} validation_errors=0"
         );
     }
 }
