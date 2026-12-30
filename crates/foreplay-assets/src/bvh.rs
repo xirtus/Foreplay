@@ -176,6 +176,20 @@ impl BvhClip {
     }
 }
 
+const POW10_F32: [f32; 11] = [
+    1.0,
+    10.0,
+    100.0,
+    1_000.0,
+    10_000.0,
+    100_000.0,
+    1_000_000.0,
+    10_000_000.0,
+    100_000_000.0,
+    1_000_000_000.0,
+    10_000_000_000.0,
+];
+
 fn parse_finite_f32(token: &str, line: usize) -> Result<f32, BvhError> {
     let val = token.parse::<f32>().map_err(|_| BvhError::InvalidFloat {
         line,
@@ -652,19 +666,116 @@ pub fn parse_bvh(text: &str) -> Result<BvhClip, BvhError> {
             });
         }
 
-        let tokens: Vec<&str> = trimmed.split_ascii_whitespace().collect();
-        if tokens.len() != total_channels {
+        let mut row = Vec::with_capacity(total_channels);
+        let bytes = trimmed.as_bytes();
+        let len = bytes.len();
+        let mut p = 0usize;
+        let mut found = 0usize;
+        while p < len {
+            while p < len && bytes[p].is_ascii_whitespace() {
+                p += 1;
+            }
+            if p >= len {
+                break;
+            }
+            if found == total_channels {
+                // Count remaining whitespace-separated tokens for exact error reporting.
+                let mut extra = 0usize;
+                while p < len {
+                    while p < len && bytes[p].is_ascii_whitespace() {
+                        p += 1;
+                    }
+                    if p >= len {
+                        break;
+                    }
+                    extra += 1;
+                    while p < len && !bytes[p].is_ascii_whitespace() {
+                        p += 1;
+                    }
+                }
+                return Err(BvhError::FrameChannelMismatch {
+                    frame: frames.len(),
+                    line: line_no,
+                    expected: total_channels,
+                    found: found + extra,
+                });
+            }
+            let start = p;
+            let neg = match bytes[p] {
+                b'-' => {
+                    p += 1;
+                    true
+                }
+                b'+' => {
+                    p += 1;
+                    false
+                }
+                _ => false,
+            };
+            let mut mantissa = 0u64;
+            let mut digits = 0u32;
+            let mut frac_digits = 0usize;
+            let mut seen_dot = false;
+            let mut fast_ok = true;
+            while p < len {
+                let b = bytes[p];
+                if b.is_ascii_digit() {
+                    if mantissa <= 16_777_215 {
+                        mantissa = mantissa * 10 + u64::from(b - b'0');
+                        if mantissa > 16_777_215 {
+                            fast_ok = false;
+                            break;
+                        }
+                    }
+                    digits += 1;
+                    if seen_dot {
+                        frac_digits += 1;
+                        if frac_digits > 10 {
+                            fast_ok = false;
+                            break;
+                        }
+                    }
+                } else if b == b'.' && !seen_dot {
+                    seen_dot = true;
+                } else if b.is_ascii_whitespace() {
+                    break;
+                } else {
+                    fast_ok = false;
+                    break;
+                }
+                p += 1;
+            }
+            let val = if fast_ok && digits > 0 {
+                let mag = if frac_digits == 0 {
+                    mantissa as f32
+                } else {
+                    (mantissa as f32) / POW10_F32[frac_digits]
+                };
+                let v = if neg { -mag } else { mag };
+                if v.is_finite() {
+                    v
+                } else {
+                    return Err(BvhError::InvalidFloat {
+                        line: line_no,
+                        value: trimmed[start..p].to_owned(),
+                    });
+                }
+            } else {
+                while p < len && !bytes[p].is_ascii_whitespace() {
+                    p += 1;
+                }
+                parse_finite_f32(&trimmed[start..p], line_no)?
+            };
+            row.push(val);
+            found += 1;
+        }
+        if found != total_channels {
             return Err(BvhError::FrameChannelMismatch {
                 frame: frames.len(),
                 line: line_no,
                 expected: total_channels,
-                found: tokens.len(),
+                found,
             });
-        }
-
-        let mut row = Vec::with_capacity(total_channels);
-        for tok in tokens {
-            row.push(parse_finite_f32(tok, line_no)?);
         }
         frames.push(row);
     }
@@ -684,14 +795,17 @@ pub fn parse_bvh(text: &str) -> Result<BvhClip, BvhError> {
     })
 }
 
-fn evaluate_frame_local_transforms(clip: &BvhClip, frame_idx: usize) -> Vec<(Vec3, Quat)> {
+fn evaluate_frame_world_into(clip: &BvhClip, frame_idx: usize, world: &mut Vec<(Vec3, Quat)>) {
+    world.clear();
     let Some(frame) = clip.frames.get(frame_idx) else {
-        return Vec::new();
+        return;
     };
-    let mut locals = Vec::with_capacity(clip.joints.len());
-    for joint in &clip.joints {
+    world.reserve(clip.joints.len().saturating_sub(world.capacity()));
+    let deg_to_rad = std::f32::consts::PI / 180.0;
+    for (idx, joint) in clip.joints.iter().enumerate() {
         let mut local_pos = Vec3::from_array(joint.offset);
         let mut local_rot = Quat::IDENTITY;
+        let mut has_rot = false;
 
         let end = joint.channel_offset.saturating_add(joint.channels.len());
         if let Some(vals) = frame.get(joint.channel_offset..end) {
@@ -701,39 +815,31 @@ fn evaluate_frame_local_transforms(clip: &BvhClip, frame_idx: usize) -> Vec<(Vec
                     BvhChannel::YPosition => local_pos.y = val,
                     BvhChannel::ZPosition => local_pos.z = val,
                     BvhChannel::XRotation => {
-                        local_rot *= Quat::from_rotation_x(val.to_radians());
+                        let q = Quat::from_rotation_x(val * deg_to_rad);
+                        local_rot = if has_rot { local_rot * q } else { q };
+                        has_rot = true;
                     }
                     BvhChannel::YRotation => {
-                        local_rot *= Quat::from_rotation_y(val.to_radians());
+                        let q = Quat::from_rotation_y(val * deg_to_rad);
+                        local_rot = if has_rot { local_rot * q } else { q };
+                        has_rot = true;
                     }
                     BvhChannel::ZRotation => {
-                        local_rot *= Quat::from_rotation_z(val.to_radians());
+                        let q = Quat::from_rotation_z(val * deg_to_rad);
+                        local_rot = if has_rot { local_rot * q } else { q };
+                        has_rot = true;
                     }
                 }
             }
         }
-        locals.push((local_pos, local_rot.normalize()));
-    }
-    locals
-}
-
-/// Evaluates world-space `(position, rotation_quat)` for every joint at `frame_idx`.
-///
-/// Returns an empty `Vec` if `frame_idx >= clip.frames.len()` (never panics).
-#[must_use]
-pub fn evaluate_frame_world_transforms(clip: &BvhClip, frame_idx: usize) -> Vec<(Vec3, Quat)> {
-    let locals = evaluate_frame_local_transforms(clip, frame_idx);
-    if locals.is_empty() {
-        return Vec::new();
-    }
-
-    let mut world: Vec<(Vec3, Quat)> = Vec::with_capacity(clip.joints.len());
-    for (idx, joint) in clip.joints.iter().enumerate() {
-        let (local_pos, local_rot) = locals[idx];
+        if has_rot {
+            local_rot = local_rot.normalize();
+        }
         let (world_pos, world_rot) = match joint.parent {
             None => (local_pos, local_rot),
             Some(parent_idx) => {
-                if let Some(&(p_pos, p_rot)) = world.get(parent_idx) {
+                if parent_idx < idx {
+                    let (p_pos, p_rot) = world[parent_idx];
                     (p_pos + p_rot * local_pos, (p_rot * local_rot).normalize())
                 } else {
                     (local_pos, local_rot)
@@ -742,6 +848,15 @@ pub fn evaluate_frame_world_transforms(clip: &BvhClip, frame_idx: usize) -> Vec<
         };
         world.push((world_pos, world_rot));
     }
+}
+
+/// Evaluates world-space `(position, rotation_quat)` for every joint at `frame_idx`.
+///
+/// Returns an empty `Vec` if `frame_idx >= clip.frames.len()` (never panics).
+#[must_use]
+pub fn evaluate_frame_world_transforms(clip: &BvhClip, frame_idx: usize) -> Vec<(Vec3, Quat)> {
+    let mut world = Vec::with_capacity(clip.joints.len());
+    evaluate_frame_world_into(clip, frame_idx, &mut world);
     world
 }
 
@@ -835,47 +950,43 @@ pub struct MotionPoseFeature {
     pub right_foot_locked: bool,
 }
 
-fn resolve_motion_root_index(clip: &BvhClip, frame_transforms: &[Vec<(Vec3, Quat)>]) -> usize {
+fn resolve_motion_root_candidate(clip: &BvhClip) -> Option<usize> {
     if clip.joints.len() > 1 {
         let root_name = normalize_joint_stem(&clip.joints[0].name);
         if root_name == "jointroot" || root_name == "root" {
-            let root_is_static = frame_transforms
-                .windows(2)
-                .all(|w| w[0][0].0.distance_squared(w[1][0].0) < 1e-8);
-            if root_is_static
-                && let Some(hips_idx) = clip.joints.iter().position(|j| {
-                    matches!(normalize_joint_stem(&j.name).as_str(), "hips" | "pelvis")
-                })
-            {
-                return hips_idx;
-            }
+            return clip
+                .joints
+                .iter()
+                .position(|j| matches!(normalize_joint_stem(&j.name).as_str(), "hips" | "pelvis"));
         }
     }
-    0
+    None
 }
 
-fn compute_velocity_3d(samples: &[Vec3], frame_idx: usize, dt: f32) -> Vec3 {
+#[inline]
+fn compute_velocity_3d(samples: &[Vec3], frame_idx: usize, inv_dt: f32) -> Vec3 {
     let n = samples.len();
-    if n <= 1 || dt <= 0.0 {
+    if n <= 1 || inv_dt <= 0.0 {
         return Vec3::ZERO;
     }
     if frame_idx == 0 {
-        (samples[1] - samples[0]) / dt
+        (samples[1] - samples[0]) * inv_dt
     } else if frame_idx + 1 >= n {
-        (samples[n - 1] - samples[n - 2]) / dt
+        (samples[n - 1] - samples[n - 2]) * inv_dt
     } else {
-        (samples[frame_idx + 1] - samples[frame_idx - 1]) / (2.0 * dt)
+        (samples[frame_idx + 1] - samples[frame_idx - 1]) * (0.5 * inv_dt)
     }
 }
 
-fn sample_xz_at_time(positions: &[Vec3], dt: f32, target_time: f32) -> Vec2 {
+#[inline]
+fn sample_xz_at_time(positions: &[Vec3], inv_dt: f32, target_time: f32) -> Vec2 {
     if positions.is_empty() {
         return Vec2::ZERO;
     }
-    if positions.len() == 1 || dt <= 0.0 || target_time <= 0.0 {
+    if positions.len() == 1 || inv_dt <= 0.0 || target_time <= 0.0 {
         return Vec2::new(positions[0].x, positions[0].z);
     }
-    let f_idx = target_time / dt;
+    let f_idx = target_time * inv_dt;
     let max_idx = (positions.len() - 1) as f32;
     if f_idx >= max_idx {
         let last = positions[positions.len() - 1];
@@ -888,15 +999,11 @@ fn sample_xz_at_time(positions: &[Vec3], dt: f32, target_time: f32) -> Vec2 {
     Vec2::new(p.x, p.z)
 }
 
-fn world_to_root_local_3d(delta: Vec3, facing_xz: Vec2) -> [f32; 3] {
+#[inline]
+fn root_local_basis(facing_xz: Vec2) -> (Vec3, Vec3) {
     let forward = Vec3::new(facing_xz.x, 0.0, facing_xz.y).normalize_or(Vec3::Z);
     let left = Vec3::Y.cross(forward).normalize_or(Vec3::X);
-    [delta.dot(left), delta.y, delta.dot(forward)]
-}
-
-fn world_to_root_local_2d(delta_xz: Vec2, facing_xz: Vec2) -> [f32; 2] {
-    let local = world_to_root_local_3d(Vec3::new(delta_xz.x, 0.0, delta_xz.y), facing_xz);
-    [local[0], local[2]]
+    (left, forward)
 }
 
 fn compute_facing_xz(
@@ -992,89 +1099,158 @@ fn extract_motion_matching_database_indices(
     mapping: &Mixamo24Mapping,
     config: &MotionMatchingConfig,
 ) -> Vec<MotionPoseFeature> {
-    if clip.frames.is_empty() || clip.joints.is_empty() {
+    let num_frames = clip.frames.len();
+    if num_frames == 0 || clip.joints.is_empty() {
         return Vec::new();
     }
 
     let scale = config.unit_scale;
-    let world_frames: Vec<Vec<(Vec3, Quat)>> = (0..clip.frames.len())
-        .map(|i| evaluate_frame_world_transforms(clip, i))
-        .collect();
-
-    let root_idx = resolve_motion_root_index(clip, &world_frames);
+    let alt_root_candidate = resolve_motion_root_candidate(clip);
     let left_hip_idx = mapping.mixamo_to_bvh_joint[15];
     let right_hip_idx = mapping.mixamo_to_bvh_joint[19];
     let left_shoulder_idx = mapping.mixamo_to_bvh_joint[7];
     let right_shoulder_idx = mapping.mixamo_to_bvh_joint[11];
 
-    let root_positions: Vec<Vec3> = world_frames
-        .iter()
-        .map(|pose| {
-            pose.get(root_idx)
-                .map(|(p, _)| *p * scale)
-                .unwrap_or(Vec3::ZERO)
-        })
-        .collect();
-    let left_foot_positions: Vec<Vec3> = world_frames
-        .iter()
-        .map(|pose| {
-            left_foot_idx
-                .and_then(|idx| pose.get(idx))
-                .map(|(p, _)| *p * scale)
-                .unwrap_or(Vec3::ZERO)
-        })
-        .collect();
-    let right_foot_positions: Vec<Vec3> = world_frames
-        .iter()
-        .map(|pose| {
-            right_foot_idx
-                .and_then(|idx| pose.get(idx))
-                .map(|(p, _)| *p * scale)
-                .unwrap_or(Vec3::ZERO)
-        })
-        .collect();
+    // Check whether hips/pelvis fallback is possible in a single L1-resident FK pass.
+    let mut pose_buf = Vec::with_capacity(clip.joints.len());
+    let mut root0_positions = Vec::with_capacity(num_frames);
+    let mut alt_root_positions = if alt_root_candidate.is_some() {
+        Vec::with_capacity(num_frames)
+    } else {
+        Vec::new()
+    };
+    let mut left_foot_positions = if left_foot_idx.is_some() {
+        Vec::with_capacity(num_frames)
+    } else {
+        Vec::new()
+    };
+    let mut right_foot_positions = if right_foot_idx.is_some() {
+        Vec::with_capacity(num_frames)
+    } else {
+        Vec::new()
+    };
+    let has_facing_pair =
+        (left_hip_idx.is_some() && right_hip_idx.is_some())
+            || (left_shoulder_idx.is_some() && right_shoulder_idx.is_some());
+    let mut facings = Vec::with_capacity(num_frames);
+    let mut alt_facings = if alt_root_candidate.is_some() && !has_facing_pair {
+        Vec::with_capacity(num_frames)
+    } else {
+        Vec::new()
+    };
 
-    let dt = clip.frame_time;
-    let mut features = Vec::with_capacity(clip.frames.len());
+    let mut prev_unscaled_root0: Option<Vec3> = None;
+    let mut root0_is_static = true;
 
-    for (frame_idx, pose) in world_frames.iter().enumerate() {
-        let time_seconds = frame_idx as f32 * dt;
-        let root_pos = root_positions[frame_idx];
-        let root_xz = Vec2::new(root_pos.x, root_pos.z);
-
-        let facing = compute_facing_xz(
-            pose,
-            root_idx,
+    for frame_idx in 0..num_frames {
+        evaluate_frame_world_into(clip, frame_idx, &mut pose_buf);
+        let unscaled_r0 = pose_buf[0].0;
+        if let Some(prev) = prev_unscaled_root0
+            && prev.distance_squared(unscaled_r0) >= 1e-8
+        {
+            root0_is_static = false;
+        }
+        prev_unscaled_root0 = Some(unscaled_r0);
+        root0_positions.push(unscaled_r0 * scale);
+        if let Some(alt_idx) = alt_root_candidate {
+            alt_root_positions.push(
+                pose_buf
+                    .get(alt_idx)
+                    .map(|(p, _)| *p * scale)
+                    .unwrap_or(Vec3::ZERO),
+            );
+        }
+        if let Some(lf_idx) = left_foot_idx {
+            left_foot_positions.push(
+                pose_buf
+                    .get(lf_idx)
+                    .map(|(p, _)| *p * scale)
+                    .unwrap_or(Vec3::ZERO),
+            );
+        }
+        if let Some(rf_idx) = right_foot_idx {
+            right_foot_positions.push(
+                pose_buf
+                    .get(rf_idx)
+                    .map(|(p, _)| *p * scale)
+                    .unwrap_or(Vec3::ZERO),
+            );
+        }
+        facings.push(compute_facing_xz(
+            &pose_buf,
+            0,
             left_hip_idx,
             right_hip_idx,
             left_shoulder_idx,
             right_shoulder_idx,
-        );
+        ));
+        if let Some(alt_idx) = alt_root_candidate
+            && !has_facing_pair
+        {
+            alt_facings.push(compute_facing_xz(
+                &pose_buf,
+                alt_idx,
+                left_hip_idx,
+                right_hip_idx,
+                left_shoulder_idx,
+                right_shoulder_idx,
+            ));
+        }
+    }
 
-        let root_vel_3d = compute_velocity_3d(&root_positions, frame_idx, dt);
+    let use_alt = alt_root_candidate.is_some() && root0_is_static;
+    let root_positions = if use_alt {
+        &alt_root_positions
+    } else {
+        &root0_positions
+    };
+    let active_facings = if use_alt && !has_facing_pair {
+        &alt_facings
+    } else {
+        &facings
+    };
+
+    let dt = clip.frame_time;
+    let inv_dt = if dt > 0.0 { 1.0 / dt } else { 0.0 };
+    let mut features = Vec::with_capacity(num_frames);
+
+    for (frame_idx, &facing) in active_facings.iter().enumerate() {
+        let time_seconds = frame_idx as f32 * dt;
+        let root_pos = root_positions[frame_idx];
+        let root_xz = Vec2::new(root_pos.x, root_pos.z);
+        let (left, forward) = root_local_basis(facing);
+
+        let root_vel_3d = compute_velocity_3d(root_positions, frame_idx, inv_dt);
         let root_planar_vel = Vec2::new(root_vel_3d.x, root_vel_3d.z);
-        let root_local_velocity = world_to_root_local_2d(root_planar_vel, facing);
+        let root_local_velocity = [
+            root_planar_vel.x * left.x + root_planar_vel.y * left.z,
+            root_planar_vel.x * forward.x + root_planar_vel.y * forward.z,
+        ];
 
-        let traj_200 = world_to_root_local_2d(
-            sample_xz_at_time(&root_positions, dt, time_seconds + 0.2) - root_xz,
-            facing,
-        );
-        let traj_400 = world_to_root_local_2d(
-            sample_xz_at_time(&root_positions, dt, time_seconds + 0.4) - root_xz,
-            facing,
-        );
-        let traj_600 = world_to_root_local_2d(
-            sample_xz_at_time(&root_positions, dt, time_seconds + 0.6) - root_xz,
-            facing,
-        );
+        let d200 = sample_xz_at_time(root_positions, inv_dt, time_seconds + 0.2) - root_xz;
+        let d400 = sample_xz_at_time(root_positions, inv_dt, time_seconds + 0.4) - root_xz;
+        let d600 = sample_xz_at_time(root_positions, inv_dt, time_seconds + 0.6) - root_xz;
+        let traj_200 = [
+            d200.x * left.x + d200.y * left.z,
+            d200.x * forward.x + d200.y * forward.z,
+        ];
+        let traj_400 = [
+            d400.x * left.x + d400.y * left.z,
+            d400.x * forward.x + d400.y * forward.z,
+        ];
+        let traj_600 = [
+            d600.x * left.x + d600.y * left.z,
+            d600.x * forward.x + d600.y * forward.z,
+        ];
 
         let (left_foot_local_pos, left_foot_local_velocity, left_foot_world_y, left_foot_speed) =
             if left_foot_idx.is_some() {
                 let lf_pos = left_foot_positions[frame_idx];
-                let lf_vel = compute_velocity_3d(&left_foot_positions, frame_idx, dt);
+                let lf_vel = compute_velocity_3d(&left_foot_positions, frame_idx, inv_dt);
+                let lf_delta = lf_pos - root_pos;
                 (
-                    world_to_root_local_3d(lf_pos - root_pos, facing),
-                    world_to_root_local_3d(lf_vel, facing),
+                    [lf_delta.dot(left), lf_delta.y, lf_delta.dot(forward)],
+                    [lf_vel.dot(left), lf_vel.y, lf_vel.dot(forward)],
                     lf_pos.y,
                     lf_vel.length(),
                 )
@@ -1085,10 +1261,11 @@ fn extract_motion_matching_database_indices(
         let (right_foot_local_pos, right_foot_local_velocity, right_foot_world_y, right_foot_speed) =
             if right_foot_idx.is_some() {
                 let rf_pos = right_foot_positions[frame_idx];
-                let rf_vel = compute_velocity_3d(&right_foot_positions, frame_idx, dt);
+                let rf_vel = compute_velocity_3d(&right_foot_positions, frame_idx, inv_dt);
+                let rf_delta = rf_pos - root_pos;
                 (
-                    world_to_root_local_3d(rf_pos - root_pos, facing),
-                    world_to_root_local_3d(rf_vel, facing),
+                    [rf_delta.dot(left), rf_delta.y, rf_delta.dot(forward)],
+                    [rf_vel.dot(left), rf_vel.y, rf_vel.dot(forward)],
                     rf_pos.y,
                     rf_vel.length(),
                 )
@@ -1780,6 +1957,124 @@ Frame Time: 0.0333333
                 parse_bvh(hostile).is_err(),
                 "hostile case #{i} unexpectedly parsed"
             );
+        }
+    }
+
+    #[test]
+    fn fast_float_motion_parser_matches_std_parse_bit_exact_and_reports_mismatches() {
+        let tokens = [
+            "0",
+            "-0.0",
+            "+1.25",
+            ".5",
+            "5.",
+            "000000000000000000001.5",
+            "-120.4567",
+            "95.1234",
+            "1234567.0",
+            "12345678.0",
+            "0.0000000001",
+            "0.00000000001",
+            "1e-4",
+            "-2.5E3",
+            "0.0166667",
+            "-0.0000001",
+        ];
+        let n = tokens.len();
+        let bvh = format!(
+            "HIERARCHY\nROOT Hips\n{{\n  OFFSET 0 0 0\n  CHANNELS {n} {}\n}}\nMOTION\nFrames: 1\nFrame Time: 0.0333333\n{}\n",
+            std::iter::repeat_n("Xposition", n)
+                .collect::<Vec<_>>()
+                .join(" "),
+            tokens.join(" ")
+        );
+        let parsed = parse_bvh(&bvh).expect("valid token row");
+        assert_eq!(parsed.frames.len(), 1);
+        for (i, tok) in tokens.iter().enumerate() {
+            let expected = tok.parse::<f32>().expect("std parse");
+            let actual = parsed.frames[0][i];
+            assert_eq!(
+                actual.to_bits(),
+                expected.to_bits(),
+                "token `{tok}` bit mismatch: actual={actual} ({:#x}) vs expected={expected} ({:#x})",
+                actual.to_bits(),
+                expected.to_bits()
+            );
+        }
+
+        // Exact channel count mismatch reporting for both too-few and too-many tokens.
+        let too_many = "HIERARCHY\nROOT Hips\n{\nOFFSET 0 0 0\nCHANNELS 2 Xposition Yposition\n}\nMOTION\nFrames: 1\nFrame Time: 0.03\n1.0 2.0 3.0 4.0\n";
+        assert_eq!(
+            parse_bvh(too_many),
+            Err(BvhError::FrameChannelMismatch {
+                frame: 0,
+                line: 10,
+                expected: 2,
+                found: 4,
+            })
+        );
+        let too_few = "HIERARCHY\nROOT Hips\n{\nOFFSET 0 0 0\nCHANNELS 3 Xposition Yposition Zposition\n}\nMOTION\nFrames: 1\nFrame Time: 0.03\n1.0 2.0\n";
+        assert_eq!(
+            parse_bvh(too_few),
+            Err(BvhError::FrameChannelMismatch {
+                frame: 0,
+                line: 10,
+                expected: 3,
+                found: 2,
+            })
+        );
+        let bare_dot = "HIERARCHY\nROOT Hips\n{\nOFFSET 0 0 0\nCHANNELS 1 Xposition\n}\nMOTION\nFrames: 1\nFrame Time: 0.03\n.\n";
+        assert!(matches!(
+            parse_bvh(bare_dot),
+            Err(BvhError::InvalidFloat { line: 10, .. })
+        ));
+    }
+
+    #[test]
+    fn optimized_motion_matching_matches_world_fk_and_bandai_root_fallback() {
+        let bvh = "\
+HIERARCHY
+ROOT joint_Root
+{
+  OFFSET 0 0 0
+  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+  JOINT Hips
+  {
+    OFFSET 0 100 0
+    CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+    JOINT LeftFoot
+    {
+      OFFSET 12 -98 0
+      CHANNELS 3 Zrotation Xrotation Yrotation
+    }
+    JOINT RightFoot
+    {
+      OFFSET -12 -98 0
+      CHANNELS 3 Zrotation Xrotation Yrotation
+    }
+  }
+}
+MOTION
+Frames: 4
+Frame Time: 0.1
+0 0 0 0 0 0  0 100 0 0 0 0  0 0 0  0 0 0
+0 0 0 0 0 0  0 100 20 0 0 0  5 0 0  -5 0 0
+0 0 0 0 0 0  0 100 40 0 0 0  10 0 0  -10 0 0
+0 0 0 0 0 0  0 100 60 0 0 0  15 0 0  -15 0 0
+";
+        let clip = parse_bvh(bvh).expect("parse bandai");
+        let db = extract_motion_matching_database_with_config(
+            &clip,
+            "LeftFoot",
+            "RightFoot",
+            &MotionMatchingConfig::centimeters(),
+        );
+        assert_eq!(db.len(), 4);
+        for (i, feat) in db.iter().enumerate() {
+            let world = evaluate_frame_world_transforms(&clip, i);
+            let hips_pos = world[1].0 * 0.01;
+            assert!((Vec3::from_array(feat.root_world_position) - hips_pos).length() < 1e-6);
+            assert!((feat.root_planar_velocity[1] - 2.0).abs() < 1e-5);
         }
     }
 }
