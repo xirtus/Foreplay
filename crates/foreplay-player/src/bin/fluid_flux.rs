@@ -843,51 +843,108 @@ struct DecodedGpuTextureData {
     mip_levels: Vec<Vec<u8>>,
 }
 
+/// Synchronous wavefront BFS seam dilation over a packed `1 B/px` state grid
+/// (vs a full `4 B/px` image clone + full-canvas rescan per pass): bitwise identical output.
 fn dilate_zero_alpha_rgb(rgba: &mut [u8], w: u32, h: u32, passes: usize) {
+    if w == 0 || h == 0 || passes == 0 {
+        return;
+    }
+    const EMPTY: u8 = 0;
+    const QUEUED: u8 = 1;
+    const FILLED: u8 = 2;
+    let wu = w as usize;
+    let hu = h as usize;
     let wi = w as i32;
     let hi = h as i32;
-    let mut scratch = rgba.to_vec();
-    for _ in 0..passes {
-        scratch.copy_from_slice(rgba);
-        for y in 0..hi {
-            for x in 0..wi {
-                let idx = ((y * wi + x) * 4) as usize;
-                if scratch[idx + 3] > 2 {
+    let total = wu * hu;
+    let mut state = vec![EMPTY; total];
+    for (k, s) in state.iter_mut().enumerate() {
+        if rgba[k * 4 + 3] > 2 {
+            *s = FILLED;
+        }
+    }
+    let mut frontier: Vec<u32> = Vec::with_capacity(wu.max(hu) * 4);
+    let mut next: Vec<u32> = Vec::with_capacity(wu.max(hu) * 4);
+    let mut updates: Vec<[u8; 4]> = Vec::with_capacity(wu.max(hu) * 4);
+    for y in 0..hi {
+        let row = y as usize * wu;
+        for x in 0..wi {
+            let k = row + x as usize;
+            if state[k] != FILLED {
+                continue;
+            }
+            for dy in -1..=1 {
+                let ny = y + dy;
+                if ny < 0 || ny >= hi {
                     continue;
                 }
-                let mut sr = 0u32;
-                let mut sg = 0u32;
-                let mut sb = 0u32;
-                let mut sa = 0u32;
-                let mut cnt = 0u32;
-                for dy in -1..=1 {
-                    let ny = y + dy;
-                    if ny < 0 || ny >= hi {
+                for dx in -1..=1 {
+                    let nx = x + dx;
+                    if nx < 0 || nx >= wi {
                         continue;
                     }
-                    for dx in -1..=1 {
-                        let nx = x + dx;
-                        if nx < 0 || nx >= wi {
-                            continue;
-                        }
-                        let nidx = ((ny * wi + nx) * 4) as usize;
-                        if scratch[nidx + 3] > 2 {
-                            sr += u32::from(scratch[nidx]);
-                            sg += u32::from(scratch[nidx + 1]);
-                            sb += u32::from(scratch[nidx + 2]);
-                            sa += u32::from(scratch[nidx + 3]);
-                            cnt += 1;
-                        }
+                    let nk = ny as usize * wu + nx as usize;
+                    if state[nk] == EMPTY {
+                        state[nk] = QUEUED;
+                        frontier.push(nk as u32);
                     }
-                }
-                if cnt > 0 {
-                    rgba[idx] = (sr / cnt) as u8;
-                    rgba[idx + 1] = (sg / cnt) as u8;
-                    rgba[idx + 2] = (sb / cnt) as u8;
-                    rgba[idx + 3] = (sa / cnt) as u8;
                 }
             }
         }
+    }
+    for _ in 0..passes {
+        if frontier.is_empty() {
+            break;
+        }
+        updates.clear();
+        next.clear();
+        for &ku in &frontier {
+            let k = ku as usize;
+            let x = (k % wu) as i32;
+            let y = (k / wu) as i32;
+            let (mut sr, mut sg, mut sb, mut sa, mut cnt) = (0u32, 0u32, 0u32, 0u32, 0u32);
+            for dy in -1..=1 {
+                let ny = y + dy;
+                if ny < 0 || ny >= hi {
+                    continue;
+                }
+                for dx in -1..=1 {
+                    let nx = x + dx;
+                    if nx < 0 || nx >= wi {
+                        continue;
+                    }
+                    let nk = ny as usize * wu + nx as usize;
+                    match state[nk] {
+                        FILLED => {
+                            let nidx = nk * 4;
+                            sr += u32::from(rgba[nidx]);
+                            sg += u32::from(rgba[nidx + 1]);
+                            sb += u32::from(rgba[nidx + 2]);
+                            sa += u32::from(rgba[nidx + 3]);
+                            cnt += 1;
+                        }
+                        EMPTY => {
+                            state[nk] = QUEUED;
+                            next.push(nk as u32);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            updates.push([
+                (sr / cnt) as u8,
+                (sg / cnt) as u8,
+                (sb / cnt) as u8,
+                (sa / cnt) as u8,
+            ]);
+        }
+        for (&ku, &px) in frontier.iter().zip(updates.iter()) {
+            let k = ku as usize;
+            let idx = k * 4;
+            rgba[idx..idx + 4].copy_from_slice(&px);
+            state[k] = FILLED;
+        }
+        std::mem::swap(&mut frontier, &mut next);
     }
 }
 
@@ -921,13 +978,8 @@ fn build_decoded_mip_chain(
     let mut mip_levels = Vec::with_capacity(mip_count);
     mip_levels.push(level0);
 
-    let mut srgb_to_lin = [0.0_f32; 256];
-    for (i, slot) in srgb_to_lin.iter_mut().enumerate() {
-        *slot = (i as f32 / 255.0).powf(2.2);
-    }
-    let lin_to_srgb = |v: f32| -> u8 {
-        (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
-    };
+    let lut = fernbank_world_props::srgb_mip_lut();
+    let srgb_to_lin = &lut.to_lin;
 
     let mut pw = width;
     let mut ph = height;
@@ -936,6 +988,43 @@ fn build_decoded_mip_chain(
         let nh = (ph / 2).max(1);
         let prev = mip_levels.last().expect("base mip exists");
         let mut next = vec![0u8; (nw * nh * 4) as usize];
+        if is_srgb && pw & 1 == 0 && ph & 1 == 0 {
+            let row_bytes = (pw * 4) as usize;
+            for y in 0..nh as usize {
+                let row0 = &prev[(y * 2) * row_bytes..(y * 2 + 1) * row_bytes];
+                let row1 = &prev[(y * 2 + 1) * row_bytes..(y * 2 + 2) * row_bytes];
+                let dst_row = &mut next[y * (nw as usize * 4)..(y + 1) * (nw as usize * 4)];
+                for x in 0..nw as usize {
+                    let s0 = x * 8;
+                    let s1 = s0 + 4;
+                    let lr = srgb_to_lin[row0[s0] as usize]
+                        + srgb_to_lin[row0[s1] as usize]
+                        + srgb_to_lin[row1[s0] as usize]
+                        + srgb_to_lin[row1[s1] as usize];
+                    let lg = srgb_to_lin[row0[s0 + 1] as usize]
+                        + srgb_to_lin[row0[s1 + 1] as usize]
+                        + srgb_to_lin[row1[s0 + 1] as usize]
+                        + srgb_to_lin[row1[s1 + 1] as usize];
+                    let lb = srgb_to_lin[row0[s0 + 2] as usize]
+                        + srgb_to_lin[row0[s1 + 2] as usize]
+                        + srgb_to_lin[row1[s0 + 2] as usize]
+                        + srgb_to_lin[row1[s1 + 2] as usize];
+                    let la = f32::from(row0[s0 + 3]) * (1.0 / 255.0)
+                        + f32::from(row0[s1 + 3]) * (1.0 / 255.0)
+                        + f32::from(row1[s0 + 3]) * (1.0 / 255.0)
+                        + f32::from(row1[s1 + 3]) * (1.0 / 255.0);
+                    let d = x * 4;
+                    dst_row[d] = lut.lin_to_srgb(lr * 0.25);
+                    dst_row[d + 1] = lut.lin_to_srgb(lg * 0.25);
+                    dst_row[d + 2] = lut.lin_to_srgb(lb * 0.25);
+                    dst_row[d + 3] = ((la * 0.25 * 255.0) + 0.5).clamp(0.0, 255.0) as u8;
+                }
+            }
+            mip_levels.push(next);
+            pw = nw;
+            ph = nh;
+            continue;
+        }
         for y in 0..nh {
             let sy0 = (y * 2).min(ph - 1);
             let sy1 = (y * 2 + 1).min(ph - 1);
@@ -952,9 +1041,9 @@ fn build_decoded_mip_chain(
                         lb += srgb_to_lin[prev[off + 2] as usize];
                         la += f32::from(prev[off + 3]) * (1.0 / 255.0);
                     }
-                    next[out_off] = lin_to_srgb(lr * 0.25);
-                    next[out_off + 1] = lin_to_srgb(lg * 0.25);
-                    next[out_off + 2] = lin_to_srgb(lb * 0.25);
+                    next[out_off] = lut.lin_to_srgb(lr * 0.25);
+                    next[out_off + 1] = lut.lin_to_srgb(lg * 0.25);
+                    next[out_off + 2] = lut.lin_to_srgb(lb * 0.25);
                     next[out_off + 3] = ((la * 0.25 * 255.0) + 0.5).clamp(0.0, 255.0) as u8;
                 } else if is_normal {
                     let (mut nx, mut ny, mut nz, mut na) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
@@ -10413,5 +10502,119 @@ mod tests {
         let river = ActivePresetWorld::from_preset(FluidFluxPreset::RiverDynamic);
         assert_eq!(river.ism_instance_count, 96);
         assert!(river.dam_anchor.is_some() && river.rotator_anchor.is_some());
+    }
+
+    fn dilate_ref(rgba: &mut [u8], w: u32, h: u32, passes: usize) {
+        let wi = w as i32;
+        let hi = h as i32;
+        let mut scratch = rgba.to_vec();
+        for _ in 0..passes {
+            scratch.copy_from_slice(rgba);
+            for y in 0..hi {
+                for x in 0..wi {
+                    let idx = ((y * wi + x) * 4) as usize;
+                    if scratch[idx + 3] > 2 {
+                        continue;
+                    }
+                    let (mut sr, mut sg, mut sb, mut sa, mut cnt) = (0u32, 0u32, 0u32, 0u32, 0u32);
+                    for dy in -1..=1 {
+                        let ny = y + dy;
+                        if ny < 0 || ny >= hi { continue; }
+                        for dx in -1..=1 {
+                            let nx = x + dx;
+                            if nx < 0 || nx >= wi { continue; }
+                            let nidx = ((ny * wi + nx) * 4) as usize;
+                            if scratch[nidx + 3] > 2 {
+                                sr += u32::from(scratch[nidx]);
+                                sg += u32::from(scratch[nidx + 1]);
+                                sb += u32::from(scratch[nidx + 2]);
+                                sa += u32::from(scratch[nidx + 3]);
+                                cnt += 1;
+                            }
+                        }
+                    }
+                    if cnt > 0 {
+                        rgba[idx] = (sr / cnt) as u8;
+                        rgba[idx + 1] = (sg / cnt) as u8;
+                        rgba[idx + 2] = (sb / cnt) as u8;
+                        rgba[idx + 3] = (sa / cnt) as u8;
+                    }
+                }
+            }
+        }
+    }
+
+    fn build_mip_ref(base: image::RgbaImage) -> Vec<Vec<u8>> {
+        let w = base.width();
+        let h = base.height();
+        let mip_count = (w.max(h).ilog2() + 1) as usize;
+        let mut mips = Vec::with_capacity(mip_count);
+        mips.push(base.into_raw());
+        let mut to_lin = [0.0_f32; 256];
+        for (i, s) in to_lin.iter_mut().enumerate() {
+            *s = (i as f32 / 255.0).powf(2.2);
+        }
+        let mut pw = w;
+        let mut ph = h;
+        for _ in 1..mip_count {
+            let nw = (pw / 2).max(1);
+            let nh = (ph / 2).max(1);
+            let prev = mips.last().unwrap();
+            let mut next = vec![0u8; (nw * nh * 4) as usize];
+            for y in 0..nh {
+                let sy0 = (y * 2).min(ph - 1);
+                let sy1 = (y * 2 + 1).min(ph - 1);
+                for x in 0..nw {
+                    let sx0 = (x * 2).min(pw - 1);
+                    let sx1 = (x * 2 + 1).min(pw - 1);
+                    let (mut lr, mut lg, mut lb, mut la) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                    for (px, py) in [(sx0, sy0), (sx1, sy0), (sx0, sy1), (sx1, sy1)] {
+                        let off = ((py * pw + px) * 4) as usize;
+                        lr += to_lin[prev[off] as usize];
+                        lg += to_lin[prev[off + 1] as usize];
+                        lb += to_lin[prev[off + 2] as usize];
+                        la += f32::from(prev[off + 3]) * (1.0 / 255.0);
+                    }
+                    let o = ((y * nw + x) * 4) as usize;
+                    next[o] = ((lr * 0.25).clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                    next[o + 1] = ((lg * 0.25).clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                    next[o + 2] = ((lb * 0.25).clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                    next[o + 3] = ((la * 0.25 * 255.0) + 0.5).clamp(0.0, 255.0) as u8;
+                }
+            }
+            mips.push(next);
+            pw = nw;
+            ph = nh;
+        }
+        mips
+    }
+
+    #[test]
+    fn dilate_and_mip_chain_match_reference_bitwise() {
+        for (w, h) in [(64u32, 48u32), (37, 29)] {
+            let mut a = vec![0u8; (w * h * 4) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let dx = x as i32 - (w / 2) as i32;
+                    let dy = y as i32 - (h / 2) as i32;
+                    if dx * dx + dy * dy < ((w.min(h) / 3) as i32).pow(2) {
+                        let o = ((y * w + x) * 4) as usize;
+                        a[o] = (x * 7) as u8;
+                        a[o + 1] = (y * 11) as u8;
+                        a[o + 2] = ((x + y) * 5) as u8;
+                        a[o + 3] = 200;
+                    }
+                }
+            }
+            let mut b = a.clone();
+            dilate_ref(&mut a, w, h, 8);
+            dilate_zero_alpha_rgb(&mut b, w, h, 8);
+            assert_eq!(a, b, "dilate parity ({w},{h})");
+        }
+        let raw: Vec<u8> = (0..64 * 64 * 4usize).map(|i| (i.wrapping_mul(97) ^ (i >> 2)) as u8).collect();
+        let img = image::RgbaImage::from_raw(64, 64, raw).unwrap();
+        let r = build_mip_ref(img.clone());
+        let o = build_decoded_mip_chain(img, false, true, false, false);
+        assert_eq!(o.mip_levels, r);
     }
 }
