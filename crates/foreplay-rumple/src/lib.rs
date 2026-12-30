@@ -45,6 +45,7 @@ struct Wave {
 pub struct Rumple {
     waves: Vec<Wave>,
     ground: Option<f64>,
+    sink: f64,
 }
 
 /// Mixes a number into another that looks unrelated.
@@ -102,7 +103,8 @@ impl Rumple {
             }
             length /= STEP;
         }
-        Self { waves, ground: None }
+        let sink = waves.iter().map(|w| w.push.y.abs()).sum();
+        Self { waves, ground: None, sink }
     }
 
     /// Keeps the feet of things on the ground at height `y`: there they sink in by up to a few
@@ -113,8 +115,9 @@ impl Rumple {
     }
 
     /// The most anything can rise in the field.
+    #[inline]
     fn sink(&self) -> f64 {
-        self.waves.iter().map(|w| w.push.y.abs()).sum()
+        self.sink
     }
 
     fn grip(&self, p: DVec3) -> (f64, f64) {
@@ -161,6 +164,29 @@ impl Rumple {
     pub fn turn(&self, p: DVec3, normal: DVec3) -> DVec3 {
         let j = DMat3::IDENTITY + self.slope(p);
         (j.inverse().transpose() * normal).normalize_or(normal)
+    }
+
+    /// Evaluates turned normal and displaced position in a single wave pass (one `sin_cos` per wave).
+    #[inline]
+    pub(crate) fn bend_one(&self, p: DVec3, normal: DVec3) -> (DVec3, DVec3) {
+        let mut d = DVec3::ZERO;
+        let mut m = DMat3::ZERO;
+        let mut up = 0.0;
+        for w in &self.waves {
+            let (s, c) = (w.k.dot(p) + w.phase).sin_cos();
+            d += w.push * s;
+            m += DMat3::from_cols(w.push * (c * w.k.x), w.push * (c * w.k.y), w.push * (c * w.k.z));
+            up += w.push.y * s;
+        }
+        let (g, dg) = self.grip(p);
+        let part = g + (1.0 - g) * SINK;
+        let sink = self.sink;
+        d.y = d.y * part - (1.0 - g) * SINK * sink;
+        m.x_axis.y *= part;
+        m.y_axis.y = m.y_axis.y * part + (up * (1.0 - SINK) + SINK * sink) * dg;
+        m.z_axis.y *= part;
+        let j = DMat3::IDENTITY + m;
+        ((j.inverse().transpose() * normal).normalize_or(normal), p + d)
     }
 
     /// The shortest wave, in metres.
