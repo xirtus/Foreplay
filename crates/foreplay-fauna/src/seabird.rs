@@ -2560,7 +2560,8 @@ mod tests {
         ] {
             for flying in [false, true] {
                 let body = kind.trunk(flying);
-                for i in 0..(kind.shape(flying).marks[0] + body.start) as usize {
+                // To the tail: rows that suddenly lie farther apart fold it too.
+                for i in 0..(kind.shape(flying).marks[2] + body.start) as usize {
                     let a = i as f32 - body.start + 2.0;
                     let run = mid(&body, a + 2.0) - mid(&body, a - 2.0);
                     for j in 0..=8 {
