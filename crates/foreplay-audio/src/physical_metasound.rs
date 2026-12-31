@@ -23,6 +23,34 @@ fn sanitize_f32(val: f32, fallback: f32) -> f32 {
     if val.is_finite() { val } else { fallback }
 }
 
+/// Hardware FMA where guaranteed by target (`aarch64` or explicit `+fma`), otherwise
+/// vectorizable `a * b + c` to avoid slow scalar `fmaf` libm calls on baseline x86_64.
+#[inline(always)]
+fn fmadd_f32(a: f32, b: f32, c: f32) -> f32 {
+    #[cfg(any(target_arch = "aarch64", target_feature = "fma"))]
+    {
+        a.mul_add(b, c)
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_feature = "fma")))]
+    {
+        a * b + c
+    }
+}
+
+/// Hardware FMA for `f64` where guaranteed by target, otherwise vectorizable `a * b + c`
+/// to avoid scalar `fma` libm calls on baseline x86_64.
+#[inline(always)]
+fn fmadd_f64(a: f64, b: f64, c: f64) -> f64 {
+    #[cfg(any(target_arch = "aarch64", target_feature = "fma"))]
+    {
+        a.mul_add(b, c)
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_feature = "fma")))]
+    {
+        a * b + c
+    }
+}
+
 /// Deterministic XorShift64 PRNG returning values in `[-1.0, 1.0]` and `[0.0, 1.0)`.
 #[derive(Clone, Copy, Debug)]
 struct DeterministicRng {
@@ -521,8 +549,8 @@ impl ModalResonatorBank {
         let mut cur_c = 1.0_f64;
         let mut cur_s = 0.0_f64;
         for k in 0..MODAL_TRANSPOSED_STEP {
-            let nc = cur_c.mul_add(dc, -cur_s * ds);
-            let ns = cur_c.mul_add(ds, cur_s * dc);
+            let nc = fmadd_f64(cur_c, dc, -cur_s * ds);
+            let ns = fmadd_f64(cur_c, ds, cur_s * dc);
             cur_c = nc;
             cur_s = ns;
             self.p16_dc_t[idx][k] = cur_c as f32;
@@ -711,10 +739,10 @@ impl ModalResonatorBank {
 
         let mut sum = 0.0_f64;
         for m in 0..MODAL_MODE_COUNT {
-            let r_in = self.re[m].mul_add(1.0, self.inj[m] * excitation);
+            let r_in = fmadd_f64(self.re[m], 1.0, self.inj[m] * excitation);
             let i_in = self.im[m];
-            let nr = r_in.mul_add(self.dc[m], -i_in * self.ds[m]);
-            let ni = r_in.mul_add(self.ds[m], i_in * self.dc[m]);
+            let nr = fmadd_f64(r_in, self.dc[m], -i_in * self.ds[m]);
+            let ni = fmadd_f64(r_in, self.ds[m], i_in * self.dc[m]);
             self.re[m] = flush_modal_state(nr);
             self.im[m] = flush_modal_state(ni);
             sum += ni;
@@ -777,14 +805,14 @@ impl ModalResonatorBank {
                 let dc = &self.p16_dc_t[m];
                 let ds = &self.p16_ds_t[m];
                 for k in 0..MODAL_TRANSPOSED_STEP {
-                    y[k] = rm.mul_add(ds[k], im_m.mul_add(dc[k], y[k]));
+                    y[k] = fmadd_f32(rm, ds[k], fmadd_f32(im_m, dc[k], y[k]));
                 }
             }
             fast_tanh_slice(&y, sub);
 
             for m in 0..MODAL_MODE_COUNT {
-                let nr = r64[m].mul_add(step_dc[m], -i64[m] * step_ds[m]);
-                let ni = r64[m].mul_add(step_ds[m], i64[m] * step_dc[m]);
+                let nr = fmadd_f64(r64[m], step_dc[m], -i64[m] * step_ds[m]);
+                let ni = fmadd_f64(r64[m], step_ds[m], i64[m] * step_dc[m]);
                 r64[m] = nr;
                 i64[m] = ni;
             }
@@ -809,8 +837,8 @@ impl ModalResonatorBank {
                 let _ = k;
                 let mut sum = 0.0_f64;
                 for m in 0..MODAL_MODE_COUNT {
-                    let nr = r64[m].mul_add(dc1[m], -i64[m] * ds1[m]);
-                    let ni = r64[m].mul_add(ds1[m], i64[m] * dc1[m]);
+                    let nr = fmadd_f64(r64[m], dc1[m], -i64[m] * ds1[m]);
+                    let ni = fmadd_f64(r64[m], ds1[m], i64[m] * dc1[m]);
                     r64[m] = nr;
                     i64[m] = ni;
                     sum += ni;
@@ -855,10 +883,10 @@ impl ModalResonatorBank {
                 let ext = f64::from(sanitize_f32(ext_f32, 0.0).clamp(-4.0, 4.0));
                 let mut sum = 0.0_f64;
                 for m in 0..MODAL_MODE_COUNT {
-                    let r_in = r64[m].mul_add(1.0, inj[m] * ext);
+                    let r_in = fmadd_f64(r64[m], 1.0, inj[m] * ext);
                     let i_in = i64[m];
-                    let nr = r_in.mul_add(dc[m], -i_in * ds[m]);
-                    let ni = r_in.mul_add(ds[m], i_in * dc[m]);
+                    let nr = fmadd_f64(r_in, dc[m], -i_in * ds[m]);
+                    let ni = fmadd_f64(r_in, ds[m], i_in * dc[m]);
                     r64[m] = nr;
                     i64[m] = ni;
                     sum += ni;
@@ -1720,6 +1748,39 @@ mod tests {
             assert!(
                 max_abs > 0.02,
                 "preset {preset:?} produced unexpectedly weak output: {max_abs}"
+            );
+        }
+    }
+
+    #[test]
+    fn modal_transposed_block_matches_scalar_reference() {
+        let sr = 48_000.0;
+        let len = 519; // spans transient + multiple 16-sample sub-blocks + non-aligned tail
+        for preset in SurfaceMaterialModalPreset::ALL {
+            let mut block_bank = ModalResonatorBank::new(sr, preset);
+            let mut scalar_bank = ModalResonatorBank::new(sr, preset);
+            block_bank.trigger_impact(0.9, 1.0);
+            scalar_bank.trigger_impact(0.9, 1.0);
+
+            let mut block = vec![0.0_f32; len];
+            block_bank.process_block(&mut block);
+
+            let mut max_err = 0.0_f32;
+            for (i, &got) in block.iter().enumerate() {
+                let want = scalar_bank.process_sample();
+                let err = (got - want).abs();
+                max_err = max_err.max(err);
+                assert!(
+                    err < 1e-4,
+                    "preset {preset:?} sample {i}: transposed={got} scalar={want} err={err}"
+                );
+            }
+            assert!(max_err < 1e-4);
+            assert!(
+                (block_bank.energy() - scalar_bank.energy()).abs() < 1e-5,
+                "preset {preset:?} energy drift: {} vs {}",
+                block_bank.energy(),
+                scalar_bank.energy()
             );
         }
     }
