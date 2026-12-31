@@ -66,9 +66,9 @@ impl Crutch {
         let alu = Stuff::Metal { rough: 0.35 };
         let plastic = Stuff::Solid { rough: 0.55, coat: 0.3 };
         let rubber = Stuff::Solid { rough: 0.9, coat: 0.05 };
-        // Everything on the shaft stands over the tip: it leans until the grip is there too.
-        let lean = Quat::from_rotation_x((BEHIND / self.long).atan());
-        let shaft = |y: f32| lean * v(0.0, y, -BEHIND);
+        // The shaft runs from behind the grip to the tip straight below it.
+        let lean = Quat::from_rotation_x(-(BEHIND / self.long).atan());
+        let shaft = |y: f32| v(0.0, 0.0, -BEHIND) + lean * v(0.0, y, 0.0);
         let straight = |s: &mut _, rows: usize, lo: f32, hi: f32, r: &dyn Fn(f32) -> f32, c: Vec3, stuff: Stuff| {
             tube(s, rows, 32, stuff, |u, a| {
                 let r = r(u);
@@ -76,7 +76,7 @@ impl Crutch {
             });
         };
         let end = |u: f32| (1.0 - (2.0 * u - 1.0).abs().powi(8)).max(0.0).sqrt();
-        let foot = -(self.long * self.long + BEHIND * BEHIND).sqrt() + BEHIND * lean.to_axis_angle().1.sin();
+        let foot = -self.long.hypot(BEHIND);
 
         // The rubber: a wide foot, a bellows, and the sleeve that holds the tube.
         let line = [(0.0, 0.0), (0.0195, 0.0), (0.0215, 0.004), (0.0205, 0.012), (0.0160, 0.017), (0.0175, 0.022), (0.0150, 0.027), (0.0165, 0.032), (0.0142, 0.040), (0.0138, 0.058), (LOWER, 0.060)];
@@ -88,7 +88,8 @@ impl Crutch {
             let y = joint - STEP * k as f32;
             for side in [1.0, -1.0] {
                 let face = lean * Quat::from_rotation_x(side * PI * 0.5);
-                s.turned(shaft(y) + lean * v(0.0, 0.0, side * (LOWER - 0.0004)), face, [1.0, 1.0], &[(0.0, 0.0), (0.0034, 0.0), (0.0034, 0.0006), (0.0, 0.0006)], 0.0002, HOLE, plastic);
+let at = shaft(y) + lean * v(0.0, 0.0, side * (LOWER - 0.0006));
+                tube(s, 2, 12, plastic, |u, a| (at + face * v(a.cos() * 0.0034, 0.0010 * u, a.sin() * 0.0034), HOLE));
             }
         }
         straight(s, 4, joint, 0.0, &|_| UPPER, ALUMINIUM, alu);
@@ -129,10 +130,10 @@ impl Crutch {
             move |i: usize, k: usize| {
                 let q = 2.0 * i as f32 / (rows - 1) as f32 - 1.0;
                 let t = 2.0 * k as f32 / (cols - 1) as f32 - 1.0;
-                // Its two ends are round, and its edges turn away from the arm.
+                // Its two ends are round and closed, and its edges turn away from the arm.
                 let high = 0.032 * (1.0 - t.abs().powi(6)).max(0.0).sqrt().max(0.02);
                 let a = -PI * 0.5 + t * 0.74 * PI;
-                let r = 0.5 * self.arm + out + 0.004 * q.powi(4);
+                let r = 0.5 * self.arm + out * (1.0 - t.powi(20)) + 0.004 * q.powi(4);
                 mid + tilt * v(a.cos() * r, q * high, a.sin() * r)
             }
         };
