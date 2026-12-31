@@ -559,8 +559,35 @@ struct BipedFacePlayback {
     blended_state: FaceMuscleState,
 }
 
-fn advance_clip_time(time_s: f32, dt_s: f32, duration_s: f32, looping: bool) -> f32 {
-    if !duration_s.is_finite() || duration_s <= 0.0 {
+fn clip_loop_period_sec(clip: &Fpxr68Clip) -> f32 {
+    let fps = clip.fps();
+    if clip.is_empty() || !fps.is_finite() || fps <= 0.0 {
+        return 0.0;
+    }
+    (clip.frame_count() as f64 / f64::from(fps)) as f32
+}
+
+fn sample_clip_at_time(clip: &Fpxr68Clip, time_s: f32, looping: bool) -> Option<OpenXr68> {
+    if !looping || clip.frame_count() <= 1 || !time_s.is_finite() {
+        return clip.sample_at_time(time_s);
+    }
+    let period_s = clip_loop_period_sec(clip);
+    let fps = clip.fps();
+    if !period_s.is_finite() || period_s <= 0.0 || !fps.is_finite() || fps <= 0.0 {
+        return clip.sample_at_time(time_s);
+    }
+    let wrapped = time_s.rem_euclid(period_s);
+    if wrapped <= clip.duration_sec() {
+        return clip.sample_at_time(wrapped);
+    }
+    let len = clip.frame_count();
+    let pos = (f64::from(wrapped) * f64::from(fps)).clamp(0.0, len as f64);
+    let alpha = (pos - (len - 1) as f64).clamp(0.0, 1.0) as f32;
+    Some(clip.frame(len - 1)?.lerp(clip.frame(0)?, alpha))
+}
+
+fn advance_clip_time(time_s: f32, dt_s: f32, period_s: f32, looping: bool) -> f32 {
+    if !period_s.is_finite() || period_s <= 0.0 {
         return 0.0;
     }
     let cur = if time_s.is_finite() && time_s > 0.0 {
@@ -570,9 +597,9 @@ fn advance_clip_time(time_s: f32, dt_s: f32, duration_s: f32, looping: bool) -> 
     };
     let next = cur + clean_dt(dt_s);
     if looping {
-        next.rem_euclid(duration_s)
+        next.rem_euclid(period_s)
     } else {
-        next.min(duration_s)
+        next.min(period_s)
     }
 }
 
@@ -952,7 +979,11 @@ impl PlayerLivingRuntime {
             .unwrap_or_else(FaceMuscleState::neutral);
         if weight > 0.0 {
             let sample = match &source {
-                BipedFaceSource::Clip { clip, time_s, .. } => clip.sample_at_time(*time_s),
+                BipedFaceSource::Clip {
+                    clip,
+                    time_s,
+                    looping,
+                } => sample_clip_at_time(clip, *time_s, *looping),
                 BipedFaceSource::Override(frame) => Some(*frame),
             };
             if let Some(frame) = sample {
@@ -992,8 +1023,13 @@ impl PlayerLivingRuntime {
                     time_s,
                     looping,
                 } => {
-                    let sampled = clip.sample_at_time(*time_s);
-                    *time_s = advance_clip_time(*time_s, dt_s, clip.duration_sec(), *looping);
+                    let sampled = sample_clip_at_time(clip, *time_s, *looping);
+                    let period_s = if *looping {
+                        clip_loop_period_sec(clip)
+                    } else {
+                        clip.duration_sec()
+                    };
+                    *time_s = advance_clip_time(*time_s, dt_s, period_s, *looping);
                     sampled
                 }
                 BipedFaceSource::Override(frame) => Some(*frame),
@@ -2377,5 +2413,90 @@ mod tests {
         let _ = runtime.crowd_mut().step_living_crowd(f32::NAN);
         assert!(!runtime.last_vital_summary().dt_valid);
         assert_eq!(runtime.last_vital_summary().effective_dt_s, 0.0);
+    }
+
+    #[test]
+    fn fpxr68_looping_playback_includes_final_frame_interval() {
+        let mut frame0 = [0.0f32; 68];
+        frame0[24] = 0.80; // jaw_drop
+        let mut frame1 = [0.0f32; 68];
+        frame1[24] = 0.20;
+        let mut frame2 = [0.0f32; 68];
+        frame2[24] = 0.50;
+
+        let clip2 = Fpxr68Clip::from_bytes(&build_test_fpxr68_bytes(&[frame0, frame1], 30.0))
+            .expect("decode 2-frame clip");
+        let f0 = clip2.sample_at_time(0.0).unwrap().to_face_muscle_state().clamped();
+        let f1 = clip2.sample_at_time(1.0 / 30.0).unwrap().to_face_muscle_state().clamped();
+        let mid_wrap = clip2
+            .frame(1)
+            .unwrap()
+            .lerp(clip2.frame(0).unwrap(), 0.5)
+            .to_face_muscle_state()
+            .clamped();
+
+        let placeholder = FaceInstinct::neutral(CROWD_PENDING_STARTER_SOURCE);
+        let mut runtime = PlayerLivingRuntime::build_crowd(4, &placeholder, false);
+
+        // 2-frame 30 FPS looping clip stepped at 1/30s must visit frame 0 -> frame 1 -> frame 0.
+        runtime
+            .set_biped_face_clip(0, clip2.clone(), 1.0, true)
+            .expect("attach 2-frame looping clip");
+        let _ = runtime.step(1.0 / 30.0).expect("step 1 (samples f0)");
+        assert_eq!(*runtime.retained_agent_face_state(0).unwrap(), f0);
+        let t1 = runtime.biped_face_playback_time_s(0).unwrap();
+        assert!(
+            (t1 - 1.0 / 30.0).abs() < 1e-6,
+            "expected playback time 1/30s after first step, got {t1}"
+        );
+        let _ = runtime.step(1.0 / 30.0).expect("step 2 (samples f1)");
+        assert_eq!(*runtime.retained_agent_face_state(0).unwrap(), f1);
+        let t2 = runtime.biped_face_playback_time_s(0).unwrap();
+        assert!(t2.abs() < 1e-6, "expected wrap back to 0.0 after final interval, got {t2}");
+        let _ = runtime.step(1.0 / 30.0).expect("step 3 (wraps to f0)");
+        assert_eq!(*runtime.retained_agent_face_state(0).unwrap(), f0);
+
+        // Half-frame stepping over the final interval [1/30, 2/30) linearly wraps f1 -> f0.
+        runtime
+            .set_biped_face_clip(0, clip2, 1.0, true)
+            .expect("re-attach 2-frame looping clip");
+        let _ = runtime.step(0.5 / 30.0).expect("advance to 0.5/30");
+        let _ = runtime.step(0.5 / 30.0).expect("advance to 1.0/30");
+        let _ = runtime.step(0.5 / 30.0).expect("advance to 1.5/30");
+        let _ = runtime.step(0.5 / 30.0).expect("sample 1.5/30 wrap midpoint");
+        let jaw_idx = FaceMuscleState::channel_index("jaw_open").expect("jaw_open channel");
+        let got_mid = runtime.retained_agent_face_state(0).unwrap();
+        assert!(
+            (got_mid.values[jaw_idx] - mid_wrap.values[jaw_idx]).abs() < 1e-5,
+            "expected final-interval wrap midpoint jaw_open={}, got {}",
+            mid_wrap.values[jaw_idx],
+            got_mid.values[jaw_idx]
+        );
+
+        // 3-frame 30 FPS looping clip stepped at 1/30s must visit frame 0 -> frame 1 -> frame 2 -> frame 0.
+        let clip3 =
+            Fpxr68Clip::from_bytes(&build_test_fpxr68_bytes(&[frame0, frame1, frame2], 30.0))
+                .expect("decode 3-frame clip");
+        let g0 = clip3.sample_at_time(0.0).unwrap().to_face_muscle_state().clamped();
+        let g1 = clip3.sample_at_time(1.0 / 30.0).unwrap().to_face_muscle_state().clamped();
+        let g2 = clip3.sample_at_time(2.0 / 30.0).unwrap().to_face_muscle_state().clamped();
+
+        runtime
+            .set_biped_face_clip(0, clip3, 1.0, true)
+            .expect("attach 3-frame looping clip");
+        let _ = runtime.step(1.0 / 30.0).expect("3f step 1");
+        assert_eq!(*runtime.retained_agent_face_state(0).unwrap(), g0);
+        let _ = runtime.step(1.0 / 30.0).expect("3f step 2");
+        assert_eq!(*runtime.retained_agent_face_state(0).unwrap(), g1);
+        let _ = runtime.step(1.0 / 30.0).expect("3f step 3");
+        assert_eq!(*runtime.retained_agent_face_state(0).unwrap(), g2);
+        let _ = runtime.step(1.0 / 30.0).expect("3f step 4");
+        let wrapped_g0 = runtime.retained_agent_face_state(0).unwrap();
+        assert!(
+            (wrapped_g0.values[jaw_idx] - g0.values[jaw_idx]).abs() < 1e-5,
+            "expected wrap back to frame 0 jaw_open={}, got {}",
+            g0.values[jaw_idx],
+            wrapped_g0.values[jaw_idx]
+        );
     }
 }
