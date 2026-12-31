@@ -23,7 +23,7 @@ use thiserror::Error;
 use wgpu::util::DeviceExt;
 
 use crate::WgpuRenderDevice;
-use crate::arbor_nanite_gpu::{CanopyGaussianSplat48, SoftwareOmm64, eval_software_omm_cpu};
+use crate::arbor_nanite_gpu::{SoftwareOmm64, eval_software_omm_cpu};
 use crate::gaussian_causal_splats::{
     CausalGaussianSplat, CausalSplatBvhBridge, CausalSplatBvhPackUniforms,
     RelightableCausalSplat48, pack_causal_splats_to_bvh_leaves_cpu,
@@ -34,16 +34,35 @@ use crate::sexos_gpu::{Aabb3, Cwbvh8Node};
 use super::handle_table::{BindingResourceKey, FixedBindingTable, PersistentBindingStats};
 use super::scene_contract::{
     GpuInstanceRecord, GpuMaterialDesc, GpuSceneContract, GpuSceneSnapshot, HeterogeneousLeafKind,
-    SceneDirtyState, TetRestPoseTransform,
+    SceneDirtyState,
 };
 use super::{INSTANCE_FLAG_CUTOUT_OMM, RayBackendKind, RaysHouseLight};
 
 /// Conservative storage-buffer binding cap (`128 MiB`) safe across Metal/Vulkan/DX12/WebGPU.
 pub const MAX_SAFE_STORAGE_BINDING_BYTES: u64 = 128 * 1024 * 1024;
+/// WebGPU core & baseline Vulkan limit on total storage buffers per shader stage across all bind groups.
+pub const WEBGPU_MAX_STORAGE_BUFFERS_PER_SHADER_STAGE: u32 = 8;
+/// Total storage buffers bound by `Cwbvh8ComputeBackend` batch trace compute shader (`<= 8`).
+pub const CWBVH8_TRACE_STORAGE_BUFFER_COUNT: u32 = 8;
+/// Total storage buffers bound by `Cwbvh8ComputeBackend` direct-lit compute shader (`<= 8`).
+pub const CWBVH8_LIT_STORAGE_BUFFER_COUNT: u32 = 7;
+/// Total storage buffers bound by `WgpuRayQueryBackend` batch trace compute shader (`<= 8`).
+pub const RAY_QUERY_TRACE_STORAGE_BUFFER_COUNT: u32 = 8;
+/// Total storage buffers bound by `WgpuRayQueryBackend` direct-lit compute shader (`<= 8`).
+pub const RAY_QUERY_LIT_STORAGE_BUFFER_COUNT: u32 = 7;
 /// Hardware `wgpu` per-dimension workgroup dispatch ceiling (`65,535`).
 pub const MAX_DISPATCH_WORKGROUPS_PER_AXIS: u32 = 65_535;
 /// Maximum rays per `trace_rays` batch so ray (`48 B`) + hit (`64 B`) buffers stay `<= 128 MiB`.
 pub const MAX_RAYS_PER_BATCH: usize = 1_500_000;
+
+const _: () =
+    assert!(CWBVH8_TRACE_STORAGE_BUFFER_COUNT <= WEBGPU_MAX_STORAGE_BUFFERS_PER_SHADER_STAGE);
+const _: () =
+    assert!(CWBVH8_LIT_STORAGE_BUFFER_COUNT <= WEBGPU_MAX_STORAGE_BUFFERS_PER_SHADER_STAGE);
+const _: () =
+    assert!(RAY_QUERY_TRACE_STORAGE_BUFFER_COUNT <= WEBGPU_MAX_STORAGE_BUFFERS_PER_SHADER_STAGE);
+const _: () =
+    assert!(RAY_QUERY_LIT_STORAGE_BUFFER_COUNT <= WEBGPU_MAX_STORAGE_BUFFERS_PER_SHADER_STAGE);
 
 /// Compute bounded 2D workgroup dispatch `(wg_x, wg_y)` for `total_items` with `@workgroup_size(wg_size, 1, 1)`
 /// guaranteeing `wg_x <= 65_535` and `wg_y <= 65_535` (safe up to `> 274 billion` items, including 4K).
@@ -71,6 +90,130 @@ pub const fn compute_image_dispatch_dims(width: u32, height: u32) -> (u32, u32) 
     (if wx == 0 { 1 } else { wx }, if wy == 0 { 1 } else { wy })
 }
 
+/// One non-overlapping rectangular tile inside a chunked full-frame ray-tracing dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageTileRect {
+    pub origin_x: u32,
+    pub origin_y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub workgroups: [u32; 2],
+    pub binding_bytes: u64,
+}
+
+/// Lossless tile-chunked dispatch plan guaranteeing every tile's storage buffer binding stays
+/// `<= max_binding_bytes` (e.g. `128 MiB` for 4K `rh_trace_surf` / 8K `RGBA32F`) and every
+/// dispatch axis stays `<= MAX_DISPATCH_WORKGROUPS_PER_AXIS`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageTilePlan {
+    pub full_width: u32,
+    pub full_height: u32,
+    pub bytes_per_pixel: u32,
+    pub max_binding_bytes: u64,
+    pub max_tile_bytes: u64,
+    pub tiles: Vec<ImageTileRect>,
+}
+
+/// Plan a lossless, non-overlapping tile partition of `width x height` so every tile's storage
+/// binding (`tile_w * tile_h * bytes_per_pixel`) is strictly `<= max_binding_bytes` and every
+/// `@workgroup_size(8, 8, 1)` dispatch axis is `<= MAX_DISPATCH_WORKGROUPS_PER_AXIS`.
+pub fn plan_image_tile_chunks(
+    width: u32,
+    height: u32,
+    bytes_per_pixel: u32,
+    max_binding_bytes: u64,
+) -> Result<ImageTilePlan, RayBackendError> {
+    if width == 0 || height == 0 {
+        return Err(RayBackendError::InvalidDimensions([width, height]));
+    }
+    let bpp = u64::from(bytes_per_pixel);
+    if bpp == 0 || max_binding_bytes < bpp {
+        return Err(RayBackendError::StorageLimitExceeded {
+            requested_bytes: bpp.max(1),
+            limit_bytes: max_binding_bytes,
+        });
+    }
+
+    let max_axis = MAX_DISPATCH_WORKGROUPS_PER_AXIS.saturating_mul(8);
+    let max_pixels_per_tile = max_binding_bytes / bpp;
+    let total_pixels = u64::from(width) * u64::from(height);
+
+    if total_pixels <= max_pixels_per_tile && width <= max_axis && height <= max_axis {
+        let (wx, wy) = compute_image_dispatch_dims(width, height);
+        let binding_bytes = total_pixels * bpp;
+        return Ok(ImageTilePlan {
+            full_width: width,
+            full_height: height,
+            bytes_per_pixel,
+            max_binding_bytes,
+            max_tile_bytes: binding_bytes,
+            tiles: vec![ImageTileRect {
+                origin_x: 0,
+                origin_y: 0,
+                width,
+                height,
+                workgroups: [wx, wy],
+                binding_bytes,
+            }],
+        });
+    }
+
+    let align_tile = |v: u32| -> u32 {
+        if v >= 8 { v & !7 } else { v.max(1) }
+    };
+
+    let (tile_w, tile_h) = if u64::from(width) <= max_pixels_per_tile && width <= max_axis {
+        // Full-width horizontal strips keep scanline memory contiguous and avoid horizontal seams.
+        let raw_h = (max_pixels_per_tile / u64::from(width))
+            .min(u64::from(height))
+            .min(u64::from(max_axis)) as u32;
+        (width, align_tile(raw_h))
+    } else {
+        let raw_w = max_pixels_per_tile
+            .min(u64::from(width))
+            .min(u64::from(max_axis)) as u32;
+        let tw = align_tile(raw_w);
+        let raw_h = (max_pixels_per_tile / u64::from(tw))
+            .min(u64::from(height))
+            .min(u64::from(max_axis))
+            .max(1) as u32;
+        (tw, align_tile(raw_h))
+    };
+
+    let mut tiles = Vec::new();
+    let mut max_tile_bytes = 0u64;
+    let mut y = 0u32;
+    while y < height {
+        let th = tile_h.min(height - y);
+        let mut x = 0u32;
+        while x < width {
+            let tw = tile_w.min(width - x);
+            let (wx, wy) = compute_image_dispatch_dims(tw, th);
+            let binding_bytes = u64::from(tw) * u64::from(th) * bpp;
+            max_tile_bytes = max_tile_bytes.max(binding_bytes);
+            tiles.push(ImageTileRect {
+                origin_x: x,
+                origin_y: y,
+                width: tw,
+                height: th,
+                workgroups: [wx, wy],
+                binding_bytes,
+            });
+            x += tw;
+        }
+        y += th;
+    }
+
+    Ok(ImageTilePlan {
+        full_width: width,
+        full_height: height,
+        bytes_per_pixel,
+        max_binding_bytes,
+        max_tile_bytes,
+        tiles,
+    })
+}
+
 /// Errors returned by [`RayBackend`] operations.
 #[derive(Debug, Error)]
 pub enum RayBackendError {
@@ -81,6 +224,8 @@ pub enum RayBackendError {
         requested_bytes: u64,
         limit_bytes: u64,
     },
+    #[error("hardware ray-query capability unavailable: {0}")]
+    RayQueryUnsupported(String),
     #[error("GPU readback mapping failed: {0}")]
     ReadbackFailed(String),
 }
@@ -421,15 +566,21 @@ struct BackendSceneUniforms {
     cam_right_aspect: [f32; 4],
     cam_up_pad: [f32; 4],
     ambient_pad: [f32; 4],
-    /// `x` = width / ray_count, `y` = height, `z` = instance_count, `w` = light_count.
+    /// `x` = tile_width / ray_count, `y` = tile_height, `z` = instance_count, `w` = light_count.
     counts0: [u32; 4],
     /// `x` = cwbvh_node_count, `y` = tri_count, `z` = omm_count, `w` = splat_count.
     counts1: [u32; 4],
-    /// `x` = relight_splat_count, `y` = relight_splat_bvh_node_count, `z` = max_reflection_bounces, `w` = canopy_bvh_node_count.
+    /// `x` = relight_splat_count, `y` = relight_splat_bvh_node_count, `z` = max_reflection_bounces, `w` = relight_splat_bvh_node_offset.
     counts2: [u32; 4],
+    /// `x` = tile_origin_x, `y` = tile_origin_y, `z` = full_width, `w` = full_height.
+    tile_rect: [u32; 4],
+    /// `u32` word offsets in `aux_slab`: `[omm, tet, canopy_splat, prism]`.
+    aux_offsets0: [u32; 4],
+    /// `x` = relight_splat `u32` word offset in `aux_slab`, `y` = tet_count, `z` = prism_count, `w` = reserved.
+    aux_offsets1: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<BackendSceneUniforms>() == 128);
+const _: () = assert!(std::mem::size_of::<BackendSceneUniforms>() == 176);
 
 /// Per-instance metadata uploaded for `WgpuRayQueryBackend` mapping `instance_custom_data`
 /// to sequential raw triangles (`raw_tris` / `raw_omm_masks`) and material/flags.
@@ -474,6 +625,9 @@ struct SceneUniforms {
     counts0: vec4<u32>,
     counts1: vec4<u32>,
     counts2: vec4<u32>,
+    tile_rect: vec4<u32>,
+    aux_offsets0: vec4<u32>,
+    aux_offsets1: vec4<u32>,
 };
 
 struct GpuTransform3x4 {
@@ -860,12 +1014,82 @@ struct HoloPrismFace64Gpu {
 @group(0) @binding(3) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(4) var<storage, read> cwbvh_nodes: array<Cwbvh8NodeGpu>;
 @group(0) @binding(5) var<storage, read> tris: array<GpuPathTriangle>;
-@group(0) @binding(6) var<storage, read> omm_masks: array<vec2<u32>>;
-@group(0) @binding(7) var<storage, read> tets: array<TetRestPoseTransform>;
-@group(0) @binding(8) var<storage, read> splats: array<CanopyGaussianSplat48>;
-@group(0) @binding(9) var<storage, read> prisms: array<HoloPrismFace64Gpu>;
-@group(0) @binding(12) var<storage, read> relight_splats: array<RelightableCausalSplat48>;
-@group(0) @binding(13) var<storage, read> relight_splat_bvh_nodes: array<Cwbvh8NodeGpu>;
+// Packed auxiliary slab: [omm_masks | tets | canopy_splats | prisms | relight_splats].
+// Keeps total storage buffers strictly <= 8 (WebGPU core max_storage_buffers_per_shader_stage).
+@group(0) @binding(6) var<storage, read> aux_slab: array<u32>;
+
+fn load_omm_mask(idx: u32) -> vec2<u32> {
+    let b = u.aux_offsets0.x + idx * 2u;
+    return vec2<u32>(aux_slab[b], aux_slab[b + 1u]);
+}
+
+fn load_tet(idx: u32) -> TetRestPoseTransform {
+    let b = u.aux_offsets0.y + idx * 16u;
+    return TetRestPoseTransform(
+        vec4<f32>(
+            bitcast<f32>(aux_slab[b]),
+            bitcast<f32>(aux_slab[b + 1u]),
+            bitcast<f32>(aux_slab[b + 2u]),
+            bitcast<f32>(aux_slab[b + 3u]),
+        ),
+        vec4<f32>(
+            bitcast<f32>(aux_slab[b + 4u]),
+            bitcast<f32>(aux_slab[b + 5u]),
+            bitcast<f32>(aux_slab[b + 6u]),
+            bitcast<f32>(aux_slab[b + 7u]),
+        ),
+        vec4<f32>(
+            bitcast<f32>(aux_slab[b + 8u]),
+            bitcast<f32>(aux_slab[b + 9u]),
+            bitcast<f32>(aux_slab[b + 10u]),
+            bitcast<f32>(aux_slab[b + 11u]),
+        ),
+        vec4<f32>(
+            bitcast<f32>(aux_slab[b + 12u]),
+            bitcast<f32>(aux_slab[b + 13u]),
+            bitcast<f32>(aux_slab[b + 14u]),
+            bitcast<f32>(aux_slab[b + 15u]),
+        ),
+    );
+}
+
+fn load_canopy_splat(idx: u32) -> CanopyGaussianSplat48 {
+    let b = u.aux_offsets0.z + idx * 12u;
+    return CanopyGaussianSplat48(
+        vec4<u32>(aux_slab[b], aux_slab[b + 1u], aux_slab[b + 2u], aux_slab[b + 3u]),
+        vec2<u32>(aux_slab[b + 4u], aux_slab[b + 5u]),
+        vec2<u32>(aux_slab[b + 6u], aux_slab[b + 7u]),
+        vec2<u32>(aux_slab[b + 8u], aux_slab[b + 9u]),
+        vec2<u32>(aux_slab[b + 10u], aux_slab[b + 11u]),
+    );
+}
+
+fn load_prism(idx: u32) -> HoloPrismFace64Gpu {
+    let b = u.aux_offsets0.w + idx * 16u;
+    var pf: HoloPrismFace64Gpu;
+    for (var k: u32 = 0u; k < 16u; k = k + 1u) {
+        pf.w[k] = aux_slab[b + k];
+    }
+    return pf;
+}
+
+fn load_relight_splat(idx: u32) -> RelightableCausalSplat48 {
+    let b = u.aux_offsets1.x + idx * 12u;
+    return RelightableCausalSplat48(
+        bitcast<f32>(aux_slab[b]),
+        bitcast<f32>(aux_slab[b + 1u]),
+        bitcast<f32>(aux_slab[b + 2u]),
+        aux_slab[b + 3u],
+        aux_slab[b + 4u],
+        aux_slab[b + 5u],
+        aux_slab[b + 6u],
+        aux_slab[b + 7u],
+        aux_slab[b + 8u],
+        aux_slab[b + 9u],
+        aux_slab[b + 10u],
+        aux_slab[b + 11u],
+    );
+}
 
 fn extract_byte8(w0: u32, w1: u32, slot: u32) -> u32 {
     let word = select(w0, w1, slot >= 4u);
@@ -913,8 +1137,8 @@ fn trace_cwbvh8_scene(world_ro: vec3<f32>, world_rd: vec3<f32>, t_min: f32, t_ma
         var local_ro = xf_point(inst.world_to_local, world_ro);
         var local_rd = xf_vector(inst.world_to_local, world_rd);
 
-        if (inst.leaf_kind == LEAF_TET_REST_FINV && inst.tet_offset < arrayLength(&tets)) {
-            let tet = tets[inst.tet_offset];
+        if (inst.leaf_kind == LEAF_TET_REST_FINV && inst.tet_offset < u.aux_offsets1.y) {
+            let tet = load_tet(inst.tet_offset);
             if (tet.deformed_v0_valid.w > 0.5) {
                 let r0 = vec3<f32>(tet.row0_rest_x.w, tet.row1_rest_y.w, tet.row2_rest_z.w);
                 let d0 = tet.deformed_v0_valid.xyz;
@@ -936,7 +1160,7 @@ fn trace_cwbvh8_scene(world_ro: vec3<f32>, world_rd: vec3<f32>, t_min: f32, t_ma
             let s_off = inst.splat_or_prism_offset;
             let s_cnt = inst.splat_or_prism_count;
             for (var si: u32 = 0u; si < s_cnt; si = si + 1u) {
-                let res = intersect_canopy_gaussian_splat(local_ro, local_rd, splats[s_off + si]);
+                let res = intersect_canopy_gaussian_splat(local_ro, local_rd, load_canopy_splat(s_off + si));
                 if (res.x > t_min && res.x < best_t && res.y > 0.25) {
                     best_t = res.x;
                     best.t = res.x;
@@ -955,7 +1179,7 @@ fn trace_cwbvh8_scene(world_ro: vec3<f32>, world_rd: vec3<f32>, t_min: f32, t_ma
         if (inst.leaf_kind == LEAF_HOLO_PRISM_BRICK && inst.splat_or_prism_count > 0u) {
             let p_off = inst.splat_or_prism_offset;
             for (var pi: u32 = 0u; pi < inst.splat_or_prism_count; pi = pi + 1u) {
-                let pf = prisms[p_off + pi];
+                let pf = load_prism(p_off + pi);
                 let po = vec3<f32>(bitcast<f32>(pf.w[0]), bitcast<f32>(pf.w[1]), bitcast<f32>(pf.w[2]));
                 let pu = vec3<f32>(bitcast<f32>(pf.w[3]), bitcast<f32>(pf.w[4]), bitcast<f32>(pf.w[5]));
                 let pv = vec3<f32>(bitcast<f32>(pf.w[6]), bitcast<f32>(pf.w[7]), bitcast<f32>(pf.w[8]));
@@ -1080,7 +1304,7 @@ fn trace_cwbvh8_scene(world_ro: vec3<f32>, world_rd: vec3<f32>, t_min: f32, t_ma
                             if (use_omm) {
                                 let omm_idx = inst.omm_offset + rel_tri;
                                 if (omm_idx < total_omm) {
-                                    if (eval_software_omm(omm_masks[omm_idx], vec3<f32>(bw, bu, bv)) == 0u) {
+                                    if (eval_software_omm(load_omm_mask(omm_idx), vec3<f32>(bw, bu, bv)) == 0u) {
                                         continue;
                                     }
                                 }
@@ -1124,7 +1348,7 @@ fn trace_relight_splat_bvh_closest(ro: vec3<f32>, rd: vec3<f32>, t_min: f32, t_m
         if (node_idx >= node_cnt) {
             continue;
         }
-        let node = relight_splat_bvh_nodes[node_idx];
+        let node = cwbvh_nodes[u.counts2.w + node_idx];
         let p = vec3<f32>(node.p_x, node.p_y, node.p_z);
         let step = vec3<f32>(
             bitcast<f32>((node.e_imask & 0xFFu) << 23u),
@@ -1167,7 +1391,7 @@ fn trace_relight_splat_bvh_closest(ro: vec3<f32>, rd: vec3<f32>, t_min: f32, t_m
                     if (si >= splat_cnt) {
                         continue;
                     }
-                    let h = intersect_relightable_causal_splat(ro, rd, relight_splats[si], si);
+                    let h = intersect_relightable_causal_splat(ro, rd, load_relight_splat(si), si);
                     if (h.t > t_min && h.t < best_t && h.alpha >= 0.25) {
                         best_t = h.t;
                         best = h;
@@ -1192,7 +1416,7 @@ fn trace_relight_splat_bvh_transmittance(ro: vec3<f32>, rd: vec3<f32>, t_min: f3
             let s_off = inst.splat_or_prism_offset;
             let s_cnt = inst.splat_or_prism_count;
             for (var si: u32 = 0u; si < s_cnt; si = si + 1u) {
-                let res = intersect_canopy_gaussian_splat(local_ro, local_rd, splats[s_off + si]);
+                let res = intersect_canopy_gaussian_splat(local_ro, local_rd, load_canopy_splat(s_off + si));
                 if (res.x > t_min && res.x < t_max && res.y > 0.002) {
                     transmittance = transmittance * (1.0 - clamp(res.y, 0.0, 0.999));
                     if (transmittance < 1e-3) {
@@ -1219,7 +1443,7 @@ fn trace_relight_splat_bvh_transmittance(ro: vec3<f32>, rd: vec3<f32>, t_min: f3
         if (node_idx >= node_cnt) {
             continue;
         }
-        let node = relight_splat_bvh_nodes[node_idx];
+        let node = cwbvh_nodes[u.counts2.w + node_idx];
         let p = vec3<f32>(node.p_x, node.p_y, node.p_z);
         let step = vec3<f32>(
             bitcast<f32>((node.e_imask & 0xFFu) << 23u),
@@ -1262,7 +1486,7 @@ fn trace_relight_splat_bvh_transmittance(ro: vec3<f32>, rd: vec3<f32>, t_min: f3
                     if (si >= splat_cnt) {
                         continue;
                     }
-                    let h = intersect_relightable_causal_splat(ro, rd, relight_splats[si], si);
+                    let h = intersect_relightable_causal_splat(ro, rd, load_relight_splat(si), si);
                     if (h.t > t_min && h.t < t_max && h.alpha > 0.002) {
                         transmittance = transmittance * (1.0 - h.alpha);
                         if (transmittance < 1e-3) {
@@ -1367,7 +1591,7 @@ fn trace_relight_splat_bvh_radiance(
         if (node_idx >= node_cnt) {
             continue;
         }
-        let node = relight_splat_bvh_nodes[node_idx];
+        let node = cwbvh_nodes[u.counts2.w + node_idx];
         let p = vec3<f32>(node.p_x, node.p_y, node.p_z);
         let step = vec3<f32>(
             bitcast<f32>((node.e_imask & 0xFFu) << 23u),
@@ -1410,7 +1634,7 @@ fn trace_relight_splat_bvh_radiance(
                     if (si >= splat_cnt) {
                         continue;
                     }
-                    let h = intersect_relightable_causal_splat(ro, rd, relight_splats[si], si);
+                    let h = intersect_relightable_causal_splat(ro, rd, load_relight_splat(si), si);
                     if (h.t > t_min && h.t < t_max && h.alpha > 0.004) {
                         // Insertion sort front-to-back into top-8 splat hits
                         if (hit_count < 8u || h.t < hits[7u].t) {
@@ -1447,7 +1671,7 @@ fn trace_relight_splat_bvh_radiance(
     for (var i: u32 = 0u; i < hit_count; i = i + 1u) {
         let h = hits[i];
         let wp = ro + rd * h.t;
-        let splat_rgb = shade_relightable_splat(relight_splats[h.splat_idx], wp, h.world_n, view_dir, bias);
+        let splat_rgb = shade_relightable_splat(load_relight_splat(h.splat_idx), wp, h.world_n, view_dir, bias);
         accum = accum + transmittance * h.alpha * splat_rgb;
         transmittance = transmittance * (1.0 - h.alpha);
         if (transmittance < 1e-3) {
@@ -1459,8 +1683,8 @@ fn trace_relight_splat_bvh_radiance(
 "#;
 
 const WGSL_CWBVH8_TRACE_BATCH_COMPUTE: &str = r#"
-@group(0) @binding(10) var<storage, read> ray_batch: array<RayQueryDesc>;
-@group(0) @binding(11) var<storage, read_write> hit_batch: array<RayHitResult>;
+@group(0) @binding(7) var<storage, read> ray_batch: array<RayQueryDesc>;
+@group(0) @binding(8) var<storage, read_write> hit_batch: array<RayHitResult>;
 
 @compute @workgroup_size(64, 1, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) num_wg: vec3<u32>) {
@@ -1475,7 +1699,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     let max_splat_t = select(ray.dir_tmax.w, h.t, h.t >= 0.0);
     let sh = trace_relight_splat_bvh_closest(ray.origin_tmin.xyz, ray.dir_tmax.xyz, ray.origin_tmin.w, max_splat_t);
     if (sh.t >= 0.0 && (h.t < 0.0 || sh.t < h.t)) {
-        let rs = relight_splats[sh.splat_idx];
+        let rs = load_relight_splat(sh.splat_idx);
         let world_p = ray.origin_tmin.xyz + ray.dir_tmax.xyz * sh.t;
         let alb = unpack_rg11b10f_rh(rs.albedo_rg11b10_wet);
         let pbr = unpack_pbr_u8x4_rh(rs.pbr_u8x4);
@@ -1510,7 +1734,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
 "#;
 
 const WGSL_CWBVH8_DIRECT_LIT_COMPUTE: &str = r#"
-@group(0) @binding(10) var<storage, read_write> hdr_out: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read_write> hdr_out: array<vec4<f32>>;
 
 fn shade_cwbvh8_surface(
     hit: TraceHitInternal,
@@ -1578,14 +1802,18 @@ fn shade_cwbvh8_surface(
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let w = u.counts0.x;
-    let h = u.counts0.y;
-    if (gid.x >= w || gid.y >= h) {
+    let tile_w = u.counts0.x;
+    let tile_h = u.counts0.y;
+    if (gid.x >= tile_w || gid.y >= tile_h) {
         return;
     }
-    let px_idx = gid.y * w + gid.x;
+    let px_idx = gid.y * tile_w + gid.x;
+    let full_x = u.tile_rect.x + gid.x;
+    let full_y = u.tile_rect.y + gid.y;
+    let full_w = max(u.tile_rect.z, tile_w);
+    let full_h = max(u.tile_rect.w, tile_h);
     let ro = u.cam_pos_bias.xyz;
-    let rd = generate_primary_ray(gid.x, gid.y, w, h);
+    let rd = generate_primary_ray(full_x, full_y, full_w, full_h);
     let bias = max(u.cam_pos_bias.w, 1e-4);
 
     let hit = trace_cwbvh8_scene(ro, rd, 1e-4, 1e6, false);
@@ -1637,7 +1865,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 /// Resident GPU `Cwbvh8` compute ray-tracing backend.
 ///
 /// Reuses GPU storage buffers across frames with zero per-frame allocations in steady state,
-/// zero BLAS rebuilds on transform-only edits, bounded 2D/tiled dispatches (`<= 65,535` WGs/axis),
+/// zero BLAS rebuilds on transform-only edits, bounded 2D/tiled dispatches (`<= 65,535` WGs/axis,
+/// `<= 128 MiB` per storage binding), `<= 8` storage buffers per shader stage (WebGPU core limit),
 /// and zero forced readbacks in steady-state [`Self::dispatch_direct_lit_resident`].
 #[derive(Debug)]
 pub struct Cwbvh8ComputeBackend {
@@ -1647,28 +1876,32 @@ pub struct Cwbvh8ComputeBackend {
     direct_lit_pipeline: Option<wgpu::ComputePipeline>,
     last_synced_versions: SceneDirtyState,
     cached_snapshot: GpuSceneSnapshot,
-    // Resident GPU buffers
+    // Resident GPU buffers (6 scene storage buffers + 1..2 I/O storage buffers <= 8 WebGPU limit)
     uniform_buf: Option<ResidentGpuBuffer>,
     instance_buf: Option<ResidentGpuBuffer>,
     material_buf: Option<ResidentGpuBuffer>,
     light_buf: Option<ResidentGpuBuffer>,
+    /// Combined `Cwbvh8Node` storage buffer: `[mesh_cwbvh_nodes..., relight_splat_bvh_nodes...]`.
     node_buf: Option<ResidentGpuBuffer>,
     tri_buf: Option<ResidentGpuBuffer>,
-    omm_buf: Option<ResidentGpuBuffer>,
-    tet_buf: Option<ResidentGpuBuffer>,
-    splat_buf: Option<ResidentGpuBuffer>,
-    prism_buf: Option<ResidentGpuBuffer>,
-    relight_splat_buf: Option<ResidentGpuBuffer>,
-    relight_splat_bvh_buf: Option<ResidentGpuBuffer>,
+    /// Packed `u32` auxiliary slab: `[omm_masks | tets | canopy_splats | prisms | relight_splats]`.
+    aux_slab_buf: Option<ResidentGpuBuffer>,
+    aux_offsets0: [u32; 4],
+    aux_offsets1: [u32; 4],
+    cached_relight_splats: Vec<RelightableCausalSplat48>,
+    cached_relight_splat_bvh_nodes: Vec<Cwbvh8Node>,
     relight_splat_count: u32,
     relight_splat_bvh_node_count: u32,
+    relight_splat_bvh_node_offset: u32,
     max_reflection_bounces: u32,
     ray_buf: Option<ResidentGpuBuffer>,
     hit_buf: Option<ResidentGpuBuffer>,
     hdr_buf: Option<ResidentGpuBuffer>,
     readback_buf: Option<ResidentGpuBuffer>,
-    lit_bg: CachedFixedBindGroup<13>,
-    trace_bg: CachedFixedBindGroup<14>,
+    /// 1 uniform + 7 storage bindings (`CWBVH8_LIT_STORAGE_BUFFER_COUNT = 7 <= 8`).
+    lit_bg: CachedFixedBindGroup<8>,
+    /// 1 uniform + 8 storage bindings (`CWBVH8_TRACE_STORAGE_BUFFER_COUNT = 8 <= 8`).
+    trace_bg: CachedFixedBindGroup<9>,
     last_sync_stats: BackendSyncStats,
 }
 
@@ -1685,6 +1918,13 @@ impl Cwbvh8ComputeBackend {
             (Some(d), Some(q)) => (Some(d.clone()), Some(q.clone())),
             _ => (None, None),
         };
+        Self::from_device_queue(device, queue)
+    }
+
+    /// Construct a [`Cwbvh8ComputeBackend`] directly from an existing `wgpu::Device` and `wgpu::Queue`
+    /// (or `None` for CPU parity fallback).
+    #[must_use]
+    pub fn from_device_queue(device: Option<wgpu::Device>, queue: Option<wgpu::Queue>) -> Self {
         let mut this = Self {
             device,
             queue,
@@ -1698,14 +1938,14 @@ impl Cwbvh8ComputeBackend {
             light_buf: None,
             node_buf: None,
             tri_buf: None,
-            omm_buf: None,
-            tet_buf: None,
-            splat_buf: None,
-            prism_buf: None,
-            relight_splat_buf: None,
-            relight_splat_bvh_buf: None,
+            aux_slab_buf: None,
+            aux_offsets0: [0; 4],
+            aux_offsets1: [0; 4],
+            cached_relight_splats: Vec::new(),
+            cached_relight_splat_bvh_nodes: Vec::new(),
             relight_splat_count: 0,
             relight_splat_bvh_node_count: 0,
+            relight_splat_bvh_node_offset: 0,
             max_reflection_bounces: 1,
             ray_buf: None,
             hit_buf: None,
@@ -1745,6 +1985,7 @@ impl Cwbvh8ComputeBackend {
             count: None,
         };
 
+        // 1 uniform + 8 storage buffers == WEBGPU_MAX_STORAGE_BUFFERS_PER_SHADER_STAGE (8).
         let trace_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("rays_house_cwbvh8_trace_bgl"),
             entries: &[
@@ -1756,12 +1997,7 @@ impl Cwbvh8ComputeBackend {
                 bgl_entry_storage(5, true),
                 bgl_entry_storage(6, true),
                 bgl_entry_storage(7, true),
-                bgl_entry_storage(8, true),
-                bgl_entry_storage(9, true),
-                bgl_entry_storage(10, true),
-                bgl_entry_storage(11, false),
-                bgl_entry_storage(12, true),
-                bgl_entry_storage(13, true),
+                bgl_entry_storage(8, false),
             ],
         });
         let trace_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1788,6 +2024,7 @@ impl Cwbvh8ComputeBackend {
             },
         ));
 
+        // 1 uniform + 7 storage buffers <= WEBGPU_MAX_STORAGE_BUFFERS_PER_SHADER_STAGE (8).
         let lit_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("rays_house_cwbvh8_lit_bgl"),
             entries: &[
@@ -1798,12 +2035,7 @@ impl Cwbvh8ComputeBackend {
                 bgl_entry_storage(4, true),
                 bgl_entry_storage(5, true),
                 bgl_entry_storage(6, true),
-                bgl_entry_storage(7, true),
-                bgl_entry_storage(8, true),
-                bgl_entry_storage(9, true),
-                bgl_entry_storage(10, false),
-                bgl_entry_storage(12, true),
-                bgl_entry_storage(13, true),
+                bgl_entry_storage(7, false),
             ],
         });
         let lit_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1845,12 +2077,7 @@ impl Cwbvh8ComputeBackend {
         self.light_buf = make_storage("rh_lights", &[0u8; 48]);
         self.node_buf = make_storage("rh_cwbvh_nodes", &[0u8; 80]);
         self.tri_buf = make_storage("rh_tris", &[0u8; 144]);
-        self.omm_buf = make_storage("rh_omm", &[0xFFu8; 8]);
-        self.tet_buf = make_storage("rh_tets", &[0u8; 64]);
-        self.splat_buf = make_storage("rh_splats", &[0u8; 48]);
-        self.prism_buf = make_storage("rh_prisms", &[0u8; 64]);
-        self.relight_splat_buf = make_storage("rh_relight_splats", &[0u8; 48]);
-        self.relight_splat_bvh_buf = make_storage("rh_relight_splat_bvh8", &[0u8; 80]);
+        self.aux_slab_buf = make_storage("rh_aux_slab", &[0u8; 64]);
         self.ray_buf = make_storage("rh_ray_batch", &[0u8; 48]);
         self.hit_buf = ResidentGpuBuffer::new(
             device,
@@ -1875,6 +2102,78 @@ impl Cwbvh8ComputeBackend {
         .ok();
     }
 
+    /// Pack `[omm_masks | tets | canopy_splats | prisms | relight_splats]` into `aux_slab_buf`.
+    fn upload_aux_slab(
+        &mut self,
+        snap: &GpuSceneSnapshot,
+    ) -> Result<u64, RayBackendError> {
+        let mut words: Vec<u32> = Vec::with_capacity(
+            snap.cwbvh_omm_masks.len() * 2
+                + snap.tet_rest_transforms.len() * 16
+                + snap.gaussian_splats.len() * 12
+                + snap.holo_prisms.len() * 16
+                + self.cached_relight_splats.len() * 12
+                + 4,
+        );
+        let omm_off = words.len() as u32;
+        words.extend_from_slice(bytemuck::cast_slice(&snap.cwbvh_omm_masks));
+        let tet_off = words.len() as u32;
+        words.extend_from_slice(bytemuck::cast_slice(&snap.tet_rest_transforms));
+        let splat_off = words.len() as u32;
+        words.extend_from_slice(bytemuck::cast_slice(&snap.gaussian_splats));
+        let prism_off = words.len() as u32;
+        words.extend_from_slice(bytemuck::cast_slice(&snap.holo_prisms));
+        let relight_off = words.len() as u32;
+        words.extend_from_slice(bytemuck::cast_slice(&self.cached_relight_splats));
+        if words.is_empty() {
+            words.extend_from_slice(&[0u32; 4]);
+        }
+
+        self.aux_offsets0 = [omm_off, tet_off, splat_off, prism_off];
+        self.aux_offsets1 = [
+            relight_off,
+            snap.tet_rest_transforms.len() as u32,
+            snap.holo_prisms.len() as u32,
+            0,
+        ];
+
+        let mut uploaded = 0u64;
+        if let (Some(device), Some(queue), Some(buf)) = (
+            self.device.as_ref(),
+            self.queue.as_ref(),
+            self.aux_slab_buf.as_mut(),
+        ) {
+            uploaded = buf.upload(device, queue, bytemuck::cast_slice(&words))?.1;
+        }
+        Ok(uploaded)
+    }
+
+    /// Upload combined `[mesh_cwbvh_nodes..., relight_splat_bvh_nodes...]` into `node_buf`.
+    fn upload_combined_cwbvh_nodes(
+        &mut self,
+        mesh_nodes: &[Cwbvh8Node],
+    ) -> Result<u64, RayBackendError> {
+        self.relight_splat_bvh_node_offset = mesh_nodes.len() as u32;
+        let mut combined =
+            Vec::with_capacity((mesh_nodes.len() + self.cached_relight_splat_bvh_nodes.len()).max(1));
+        combined.extend_from_slice(mesh_nodes);
+        combined.extend_from_slice(&self.cached_relight_splat_bvh_nodes);
+        if combined.is_empty() {
+            combined.push(Cwbvh8Node::default());
+        }
+        let mut uploaded = 0u64;
+        if let (Some(device), Some(queue), Some(buf)) = (
+            self.device.as_ref(),
+            self.queue.as_ref(),
+            self.node_buf.as_mut(),
+        ) {
+            uploaded = buf
+                .upload(device, queue, bytemuck::cast_slice(&combined))?
+                .1;
+        }
+        Ok(uploaded)
+    }
+
     /// Total resident GPU storage capacity in bytes currently held by this backend.
     #[must_use]
     pub fn resident_storage_bytes(&self) -> u64 {
@@ -1884,12 +2183,7 @@ impl Cwbvh8ComputeBackend {
             &self.light_buf,
             &self.node_buf,
             &self.tri_buf,
-            &self.omm_buf,
-            &self.tet_buf,
-            &self.splat_buf,
-            &self.prism_buf,
-            &self.relight_splat_buf,
-            &self.relight_splat_bvh_buf,
+            &self.aux_slab_buf,
             &self.ray_buf,
             &self.hit_buf,
             &self.hdr_buf,
@@ -1900,7 +2194,8 @@ impl Cwbvh8ComputeBackend {
     }
 
     /// Build a resident 8-wide `Cwbvh8` BVH8 over live [`RelightableCausalSplat48`] ellipsoids
-    /// and upload both reordered splats and 80-byte [`Cwbvh8Node`]s into GPU VRAM.
+    /// and upload both reordered splats (into `aux_slab_buf`) and 80-byte [`Cwbvh8Node`]s
+    /// (appended in `node_buf`) into GPU VRAM.
     pub fn sync_relightable_causal_splats(
         &mut self,
         splats: &[RelightableCausalSplat48],
@@ -1908,28 +2203,15 @@ impl Cwbvh8ComputeBackend {
         let (bvh_nodes, reordered_splats) = build_relightable_splat_cwbvh8(splats);
         self.relight_splat_count = reordered_splats.len() as u32;
         self.relight_splat_bvh_node_count = bvh_nodes.len() as u32;
+        self.cached_relight_splats = reordered_splats;
+        self.cached_relight_splat_bvh_nodes = bvh_nodes;
 
+        let mesh_nodes = self.cached_snapshot.cwbvh_nodes.clone();
+        let snap = self.cached_snapshot.clone();
         let mut bytes_uploaded = 0u64;
-        if let (Some(device), Some(queue)) = (self.device.as_ref(), self.queue.as_ref()) {
-            let dummy_s = [RelightableCausalSplat48::default()];
-            let s_data = if reordered_splats.is_empty() {
-                &dummy_s[..]
-            } else {
-                &reordered_splats[..]
-            };
-            if let Some(buf) = self.relight_splat_buf.as_mut() {
-                bytes_uploaded += buf.upload(device, queue, bytemuck::cast_slice(s_data))?.1;
-            }
-            let dummy_n = [Cwbvh8Node::default()];
-            let n_data = if bvh_nodes.is_empty() {
-                &dummy_n[..]
-            } else {
-                &bvh_nodes[..]
-            };
-            if let Some(buf) = self.relight_splat_bvh_buf.as_mut() {
-                bytes_uploaded += buf.upload(device, queue, bytemuck::cast_slice(n_data))?.1;
-            }
-        }
+        bytes_uploaded += self.upload_aux_slab(&snap)?;
+        bytes_uploaded += self.upload_combined_cwbvh_nodes(&mesh_nodes)?;
+
         Ok(BackendSyncStats {
             backend_used: RayBackendKind::ComputeCwbvh8,
             blas_rebuilt: true,
@@ -1978,47 +2260,40 @@ impl Cwbvh8ComputeBackend {
         self.sync_relightable_causal_splats(&packed.relightable_splats)
     }
 
-    /// Steady-state GPU dispatch with **zero forced CPU readbacks**.
-    pub fn dispatch_direct_lit_resident(
-        &mut self,
+    fn populate_cwbvh8_uniforms(
+        &self,
         config: &DirectLightingConfig,
-    ) -> Result<RayBackendTelemetry, RayBackendError> {
-        let t0 = Instant::now();
-        if config.width == 0 || config.height == 0 {
-            return Err(RayBackendError::InvalidDimensions([
-                config.width,
-                config.height,
-            ]));
-        }
-        let Some(device) = self.device.as_ref() else {
-            return Ok(RayBackendTelemetry {
-                backend_used: RayBackendKind::ComputeCwbvh8,
-                hardware_gpu: false,
-                ray_query_supported: false,
-                fallback_reason: Some("No hardware wgpu::Device available".to_string()),
-                elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                ..Default::default()
-            });
-        };
-        let Some(queue) = self.queue.as_ref() else {
-            return Ok(RayBackendTelemetry::default());
-        };
-        let Some(pipe) = self.direct_lit_pipeline.as_ref() else {
-            return Ok(RayBackendTelemetry::default());
-        };
-
-        let pixel_bytes = (config.width as u64) * (config.height as u64) * 16;
-        if let Some(hdr_buf) = self.hdr_buf.as_mut() {
-            hdr_buf.ensure_capacity(device, pixel_bytes)?;
-        }
-
+        tile: ImageTileRect,
+    ) -> BackendSceneUniforms {
         let mut uniforms = build_scene_uniforms(config, &self.cached_snapshot);
+        uniforms.counts0[0] = tile.width;
+        uniforms.counts0[1] = tile.height;
         uniforms.counts2 = [
             self.relight_splat_count,
             self.relight_splat_bvh_node_count,
             self.max_reflection_bounces,
-            0,
+            self.relight_splat_bvh_node_offset,
         ];
+        uniforms.tile_rect = [tile.origin_x, tile.origin_y, config.width, config.height];
+        uniforms.aux_offsets0 = self.aux_offsets0;
+        uniforms.aux_offsets1 = self.aux_offsets1;
+        uniforms
+    }
+
+    fn dispatch_lit_tile_internal(
+        &mut self,
+        config: &DirectLightingConfig,
+        tile: ImageTileRect,
+    ) -> Result<[u32; 2], RayBackendError> {
+        let (Some(device), Some(queue), Some(pipe)) = (
+            self.device.as_ref(),
+            self.queue.as_ref(),
+            self.direct_lit_pipeline.as_ref(),
+        ) else {
+            return Ok([0, 0]);
+        };
+
+        let uniforms = self.populate_cwbvh8_uniforms(config, tile);
         if let Some(ubuf) = self.uniform_buf.as_mut() {
             ubuf.upload(device, queue, bytemuck::bytes_of(&uniforms))?;
         }
@@ -2030,13 +2305,8 @@ impl Cwbvh8ComputeBackend {
             self.light_buf.as_ref().unwrap().binding_key(),
             self.node_buf.as_ref().unwrap().binding_key(),
             self.tri_buf.as_ref().unwrap().binding_key(),
-            self.omm_buf.as_ref().unwrap().binding_key(),
-            self.tet_buf.as_ref().unwrap().binding_key(),
-            self.splat_buf.as_ref().unwrap().binding_key(),
-            self.prism_buf.as_ref().unwrap().binding_key(),
+            self.aux_slab_buf.as_ref().unwrap().binding_key(),
             self.hdr_buf.as_ref().unwrap().binding_key(),
-            self.relight_splat_buf.as_ref().unwrap().binding_key(),
-            self.relight_splat_bvh_buf.as_ref().unwrap().binding_key(),
         ];
         let uniform_buf = &self.uniform_buf.as_ref().unwrap().buffer;
         let instance_buf = &self.instance_buf.as_ref().unwrap().buffer;
@@ -2044,13 +2314,8 @@ impl Cwbvh8ComputeBackend {
         let light_buf = &self.light_buf.as_ref().unwrap().buffer;
         let node_buf = &self.node_buf.as_ref().unwrap().buffer;
         let tri_buf = &self.tri_buf.as_ref().unwrap().buffer;
-        let omm_buf = &self.omm_buf.as_ref().unwrap().buffer;
-        let tet_buf = &self.tet_buf.as_ref().unwrap().buffer;
-        let splat_buf = &self.splat_buf.as_ref().unwrap().buffer;
-        let prism_buf = &self.prism_buf.as_ref().unwrap().buffer;
+        let aux_slab_buf = &self.aux_slab_buf.as_ref().unwrap().buffer;
         let hdr_buf = &self.hdr_buf.as_ref().unwrap().buffer;
-        let relight_splat_buf = &self.relight_splat_buf.as_ref().unwrap().buffer;
-        let relight_splat_bvh_buf = &self.relight_splat_bvh_buf.as_ref().unwrap().buffer;
         let bg = self.lit_bg.get_or_rebuild(&lit_keys, || {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("rh_cwbvh8_lit_bg"),
@@ -2082,37 +2347,17 @@ impl Cwbvh8ComputeBackend {
                     },
                     wgpu::BindGroupEntry {
                         binding: 6,
-                        resource: omm_buf.as_entire_binding(),
+                        resource: aux_slab_buf.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 7,
-                        resource: tet_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 8,
-                        resource: splat_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 9,
-                        resource: prism_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 10,
                         resource: hdr_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 12,
-                        resource: relight_splat_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 13,
-                        resource: relight_splat_bvh_buf.as_entire_binding(),
                     },
                 ],
             })
         });
 
-        let (wx, wy) = compute_image_dispatch_dims(config.width, config.height);
+        let [wx, wy] = tile.workgroups;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("rh_cwbvh8_lit_enc"),
         });
@@ -2126,6 +2371,44 @@ impl Cwbvh8ComputeBackend {
             pass.dispatch_workgroups(wx, wy, 1);
         }
         queue.submit(Some(encoder.finish()));
+        Ok([wx, wy])
+    }
+
+    /// Steady-state GPU dispatch with **zero forced CPU readbacks**, automatically tile-chunked
+    /// under [`MAX_SAFE_STORAGE_BINDING_BYTES`] (`128 MiB`) when needed.
+    pub fn dispatch_direct_lit_resident(
+        &mut self,
+        config: &DirectLightingConfig,
+    ) -> Result<RayBackendTelemetry, RayBackendError> {
+        let t0 = Instant::now();
+        let plan = plan_image_tile_chunks(
+            config.width,
+            config.height,
+            16,
+            MAX_SAFE_STORAGE_BINDING_BYTES,
+        )?;
+        let Some(device) = self.device.as_ref() else {
+            return Ok(RayBackendTelemetry {
+                backend_used: RayBackendKind::ComputeCwbvh8,
+                hardware_gpu: false,
+                ray_query_supported: false,
+                fallback_reason: Some("No hardware wgpu::Device available".to_string()),
+                elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                ..Default::default()
+            });
+        };
+        if self.queue.is_none() || self.direct_lit_pipeline.is_none() {
+            return Ok(RayBackendTelemetry::default());
+        }
+
+        if let Some(hdr_buf) = self.hdr_buf.as_mut() {
+            hdr_buf.ensure_capacity(device, plan.max_tile_bytes)?;
+        }
+
+        let mut last_wg = [0u32; 2];
+        for &tile in &plan.tiles {
+            last_wg = self.dispatch_lit_tile_internal(config, tile)?;
+        }
 
         Ok(RayBackendTelemetry {
             backend_used: RayBackendKind::ComputeCwbvh8,
@@ -2134,9 +2417,99 @@ impl Cwbvh8ComputeBackend {
             fallback_reason: None,
             blas_builds: u32::from(self.last_sync_stats.blas_rebuilt),
             tlas_updates: u32::from(self.last_sync_stats.tlas_updated),
-            dispatch_workgroups: [wx, wy, 1],
+            dispatch_workgroups: [last_wg[0], last_wg[1], plan.tiles.len() as u32],
             resident_storage_bytes: self.resident_storage_bytes(),
             elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+        })
+    }
+
+    /// Render a direct-lit linear HDR frame using tile chunks bounded by `max_binding_bytes`
+    /// (clamped to [`MAX_SAFE_STORAGE_BINDING_BYTES`]), producing bit-exact parity vs single-tile.
+    pub fn render_direct_lit_hdr_with_binding_limit(
+        &mut self,
+        config: &DirectLightingConfig,
+        max_binding_bytes: u64,
+    ) -> Result<BackendRenderOutput, RayBackendError> {
+        let t0 = Instant::now();
+        let cap = max_binding_bytes.min(MAX_SAFE_STORAGE_BINDING_BYTES);
+        let plan = plan_image_tile_chunks(config.width, config.height, 16, cap)?;
+
+        if self.device.is_none()
+            || self.queue.is_none()
+            || self.direct_lit_pipeline.is_none()
+        {
+            return Ok(BackendRenderOutput {
+                width: config.width,
+                height: config.height,
+                linear_hdr_rgba32f: render_direct_lit_cpu(&self.cached_snapshot, config),
+                telemetry: RayBackendTelemetry {
+                    backend_used: RayBackendKind::ComputeCwbvh8,
+                    hardware_gpu: false,
+                    ray_query_supported: false,
+                    fallback_reason: Some("No hardware wgpu::Device available".to_string()),
+                    elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                    ..Default::default()
+                },
+            });
+        }
+
+        if let (Some(device), Some(hdr_buf)) = (self.device.as_ref(), self.hdr_buf.as_mut()) {
+            hdr_buf.ensure_capacity(device, plan.max_tile_bytes)?;
+        }
+
+        let mut last_wg = [0u32; 2];
+        let linear_hdr_rgba32f = if plan.tiles.len() == 1 {
+            let tile = plan.tiles[0];
+            last_wg = self.dispatch_lit_tile_internal(config, tile)?;
+            let pixel_count = (tile.width as usize) * (tile.height as usize);
+            Self::readback_buffer_vec::<[f32; 4]>(
+                self.device.as_ref().unwrap(),
+                self.queue.as_ref().unwrap(),
+                &self.hdr_buf.as_ref().unwrap().buffer,
+                self.readback_buf.as_mut().unwrap(),
+                pixel_count,
+            )?
+        } else {
+            let full_w = config.width as usize;
+            let full_h = config.height as usize;
+            let mut full_pixels = vec![[0.0f32; 4]; full_w * full_h];
+            for &tile in &plan.tiles {
+                last_wg = self.dispatch_lit_tile_internal(config, tile)?;
+                let tile_pixels = Self::readback_buffer_vec::<[f32; 4]>(
+                    self.device.as_ref().unwrap(),
+                    self.queue.as_ref().unwrap(),
+                    &self.hdr_buf.as_ref().unwrap().buffer,
+                    self.readback_buf.as_mut().unwrap(),
+                    (tile.width as usize) * (tile.height as usize),
+                )?;
+                let tw = tile.width as usize;
+                let ox = tile.origin_x as usize;
+                let oy = tile.origin_y as usize;
+                for row in 0..tile.height as usize {
+                    let src_start = row * tw;
+                    let dst_start = (oy + row) * full_w + ox;
+                    full_pixels[dst_start..dst_start + tw]
+                        .copy_from_slice(&tile_pixels[src_start..src_start + tw]);
+                }
+            }
+            full_pixels
+        };
+
+        Ok(BackendRenderOutput {
+            width: config.width,
+            height: config.height,
+            linear_hdr_rgba32f,
+            telemetry: RayBackendTelemetry {
+                backend_used: RayBackendKind::ComputeCwbvh8,
+                hardware_gpu: true,
+                ray_query_supported: false,
+                fallback_reason: None,
+                blas_builds: u32::from(self.last_sync_stats.blas_rebuilt),
+                tlas_updates: u32::from(self.last_sync_stats.tlas_updated),
+                dispatch_workgroups: [last_wg[0], last_wg[1], plan.tiles.len() as u32],
+                resident_storage_bytes: self.resident_storage_bytes(),
+                elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            },
         })
     }
 
@@ -2226,15 +2599,6 @@ impl RayBackend for Cwbvh8ComputeBackend {
                 if let Some(buf) = self.instance_buf.as_mut() {
                     bytes_uploaded += buf.upload(device, queue, bytemuck::cast_slice(data))?.1;
                 }
-                let dummy_tet = [TetRestPoseTransform::default()];
-                let tet_data = if snap.tet_rest_transforms.is_empty() {
-                    &dummy_tet[..]
-                } else {
-                    &snap.tet_rest_transforms[..]
-                };
-                if let Some(buf) = self.tet_buf.as_mut() {
-                    bytes_uploaded += buf.upload(device, queue, bytemuck::cast_slice(tet_data))?.1;
-                }
             }
             if struct_changed || mat_changed {
                 let dummy = [GpuMaterialDesc::default()];
@@ -2259,15 +2623,6 @@ impl RayBackend for Cwbvh8ComputeBackend {
                 }
             }
             if struct_changed {
-                let dummy_n = [Cwbvh8Node::default()];
-                let n_data = if snap.cwbvh_nodes.is_empty() {
-                    &dummy_n[..]
-                } else {
-                    &snap.cwbvh_nodes[..]
-                };
-                if let Some(buf) = self.node_buf.as_mut() {
-                    bytes_uploaded += buf.upload(device, queue, bytemuck::cast_slice(n_data))?.1;
-                }
                 let dummy_t = [GpuPathTriangle::default()];
                 let t_data = if snap.cwbvh_tris.is_empty() {
                     &dummy_t[..]
@@ -2277,34 +2632,13 @@ impl RayBackend for Cwbvh8ComputeBackend {
                 if let Some(buf) = self.tri_buf.as_mut() {
                     bytes_uploaded += buf.upload(device, queue, bytemuck::cast_slice(t_data))?.1;
                 }
-                let dummy_o = [SoftwareOmm64::all_opaque()];
-                let o_data = if snap.cwbvh_omm_masks.is_empty() {
-                    &dummy_o[..]
-                } else {
-                    &snap.cwbvh_omm_masks[..]
-                };
-                if let Some(buf) = self.omm_buf.as_mut() {
-                    bytes_uploaded += buf.upload(device, queue, bytemuck::cast_slice(o_data))?.1;
-                }
-                let dummy_s = [CanopyGaussianSplat48::default()];
-                let s_data = if snap.gaussian_splats.is_empty() {
-                    &dummy_s[..]
-                } else {
-                    &snap.gaussian_splats[..]
-                };
-                if let Some(buf) = self.splat_buf.as_mut() {
-                    bytes_uploaded += buf.upload(device, queue, bytemuck::cast_slice(s_data))?.1;
-                }
-                let dummy_p = [crate::gen2_moonshots::HoloPrismFace64::default()];
-                let p_data = if snap.holo_prisms.is_empty() {
-                    &dummy_p[..]
-                } else {
-                    &snap.holo_prisms[..]
-                };
-                if let Some(buf) = self.prism_buf.as_mut() {
-                    bytes_uploaded += buf.upload(device, queue, bytemuck::cast_slice(p_data))?.1;
-                }
             }
+        }
+        if struct_changed {
+            bytes_uploaded += self.upload_combined_cwbvh_nodes(&snap.cwbvh_nodes)?;
+        }
+        if struct_changed || xf_changed {
+            bytes_uploaded += self.upload_aux_slab(&snap)?;
         }
 
         let stats = BackendSyncStats {
@@ -2355,8 +2689,10 @@ impl RayBackend for Cwbvh8ComputeBackend {
                 self.relight_splat_count,
                 self.relight_splat_bvh_node_count,
                 self.max_reflection_bounces,
-                0,
+                self.relight_splat_bvh_node_offset,
             ];
+            uniforms.aux_offsets0 = self.aux_offsets0;
+            uniforms.aux_offsets1 = self.aux_offsets1;
             if let Some(ub) = self.uniform_buf.as_mut() {
                 ub.upload(device, queue, bytemuck::bytes_of(&uniforms))?;
             }
@@ -2368,14 +2704,9 @@ impl RayBackend for Cwbvh8ComputeBackend {
                 self.light_buf.as_ref().unwrap().binding_key(),
                 self.node_buf.as_ref().unwrap().binding_key(),
                 self.tri_buf.as_ref().unwrap().binding_key(),
-                self.omm_buf.as_ref().unwrap().binding_key(),
-                self.tet_buf.as_ref().unwrap().binding_key(),
-                self.splat_buf.as_ref().unwrap().binding_key(),
-                self.prism_buf.as_ref().unwrap().binding_key(),
+                self.aux_slab_buf.as_ref().unwrap().binding_key(),
                 self.ray_buf.as_ref().unwrap().binding_key(),
                 self.hit_buf.as_ref().unwrap().binding_key(),
-                self.relight_splat_buf.as_ref().unwrap().binding_key(),
-                self.relight_splat_bvh_buf.as_ref().unwrap().binding_key(),
             ];
             let uniform_buf = &self.uniform_buf.as_ref().unwrap().buffer;
             let instance_buf = &self.instance_buf.as_ref().unwrap().buffer;
@@ -2383,14 +2714,9 @@ impl RayBackend for Cwbvh8ComputeBackend {
             let light_buf = &self.light_buf.as_ref().unwrap().buffer;
             let node_buf = &self.node_buf.as_ref().unwrap().buffer;
             let tri_buf = &self.tri_buf.as_ref().unwrap().buffer;
-            let omm_buf = &self.omm_buf.as_ref().unwrap().buffer;
-            let tet_buf = &self.tet_buf.as_ref().unwrap().buffer;
-            let splat_buf = &self.splat_buf.as_ref().unwrap().buffer;
-            let prism_buf = &self.prism_buf.as_ref().unwrap().buffer;
+            let aux_slab_buf = &self.aux_slab_buf.as_ref().unwrap().buffer;
             let ray_buf = &self.ray_buf.as_ref().unwrap().buffer;
             let hit_buf = &self.hit_buf.as_ref().unwrap().buffer;
-            let relight_splat_buf = &self.relight_splat_buf.as_ref().unwrap().buffer;
-            let relight_splat_bvh_buf = &self.relight_splat_bvh_buf.as_ref().unwrap().buffer;
             let bg = self.trace_bg.get_or_rebuild(&trace_keys, || {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("rh_cwbvh8_trace_bg"),
@@ -2422,35 +2748,15 @@ impl RayBackend for Cwbvh8ComputeBackend {
                         },
                         wgpu::BindGroupEntry {
                             binding: 6,
-                            resource: omm_buf.as_entire_binding(),
+                            resource: aux_slab_buf.as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 7,
-                            resource: tet_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 8,
-                            resource: splat_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 9,
-                            resource: prism_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 10,
                             resource: ray_buf.as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
-                            binding: 11,
+                            binding: 8,
                             resource: hit_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 12,
-                            resource: relight_splat_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 13,
-                            resource: relight_splat_bvh_buf.as_entire_binding(),
                         },
                     ],
                 })
@@ -2487,25 +2793,7 @@ impl RayBackend for Cwbvh8ComputeBackend {
         &mut self,
         config: &DirectLightingConfig,
     ) -> Result<BackendRenderOutput, RayBackendError> {
-        let mut telemetry = self.dispatch_direct_lit_resident(config)?;
-        let pixel_count = (config.width as usize) * (config.height as usize);
-        let linear_hdr_rgba32f = if let (Some(device), Some(queue), Some(hdr), Some(rb)) = (
-            self.device.as_ref(),
-            self.queue.as_ref(),
-            self.hdr_buf.as_ref(),
-            self.readback_buf.as_mut(),
-        ) {
-            Self::readback_buffer_vec::<[f32; 4]>(device, queue, &hdr.buffer, rb, pixel_count)?
-        } else {
-            telemetry.hardware_gpu = false;
-            render_direct_lit_cpu(&self.cached_snapshot, config)
-        };
-        Ok(BackendRenderOutput {
-            width: config.width,
-            height: config.height,
-            linear_hdr_rgba32f,
-            telemetry,
-        })
+        self.render_direct_lit_hdr_with_binding_limit(config, MAX_SAFE_STORAGE_BINDING_BYTES)
     }
 }
 
@@ -2667,14 +2955,18 @@ const WGSL_RAY_QUERY_DIRECT_LIT_COMPUTE: &str = r#"
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let w = u.counts0.x;
-    let h = u.counts0.y;
-    if (gid.x >= w || gid.y >= h) {
+    let tile_w = u.counts0.x;
+    let tile_h = u.counts0.y;
+    if (gid.x >= tile_w || gid.y >= tile_h) {
         return;
     }
-    let px_idx = gid.y * w + gid.x;
+    let px_idx = gid.y * tile_w + gid.x;
+    let full_x = u.tile_rect.x + gid.x;
+    let full_y = u.tile_rect.y + gid.y;
+    let full_w = max(u.tile_rect.z, tile_w);
+    let full_h = max(u.tile_rect.w, tile_h);
     let ro = u.cam_pos_bias.xyz;
-    let rd = generate_primary_ray(gid.x, gid.y, w, h);
+    let rd = generate_primary_ray(full_x, full_y, full_w, full_h);
     let bias = max(u.cam_pos_bias.w, 1e-4);
 
     let hit = rq_trace_closest(ro, rd, 1e-4, 1e6);
@@ -2750,17 +3042,20 @@ struct HardwareBlasEntry {
 
 /// Hardware ray-query backend (`wgpu::Features::EXPERIMENTAL_RAY_QUERY`).
 ///
-/// Probes `WgpuRenderDevice::adapter()` for `EXPERIMENTAL_RAY_QUERY`. When supported
-/// (Metal RT / DX12 / Vulkan), builds hardware BLAS/TLAS acceleration structures via
-/// `device.create_blas` / `device.create_tlas` and executes `enable wgpu_ray_query;` WGSL
-/// shaders. When unavailable, delegates cleanly to [`Cwbvh8ComputeBackend`] with
-/// explicit `fallback_reason` telemetry.
+/// Single-device-first: checks whether `WgpuRenderDevice::device()` already has
+/// `EXPERIMENTAL_RAY_QUERY` enabled. When supported (Metal RT / DX12 / Vulkan), builds
+/// hardware BLAS/TLAS acceleration structures via `device.create_blas` / `device.create_tlas`
+/// on that shared device and executes `enable wgpu_ray_query;` WGSL shaders without ever
+/// eagerly building [`Cwbvh8ComputeBackend`]. When unavailable, never silently spawns a second
+/// `wgpu::Device`; instead, either fails explicitly via [`Self::try_new_strict`] or lazily
+/// initializes [`Cwbvh8ComputeBackend`] on first fallback use with explicit `fallback_reason`.
 pub struct WgpuRayQueryBackend {
     device: Option<wgpu::Device>,
     queue: Option<wgpu::Queue>,
     ray_query_supported: bool,
     fallback_reason: Option<String>,
-    fallback_compute: Cwbvh8ComputeBackend,
+    fallback_device: Option<(wgpu::Device, wgpu::Queue)>,
+    fallback_compute: Option<Cwbvh8ComputeBackend>,
     trace_pipeline: Option<wgpu::ComputePipeline>,
     direct_lit_pipeline: Option<wgpu::ComputePipeline>,
     blas_entries: Vec<Option<HardwareBlasEntry>>,
@@ -2791,6 +3086,7 @@ impl std::fmt::Debug for WgpuRayQueryBackend {
         f.debug_struct("WgpuRayQueryBackend")
             .field("ray_query_supported", &self.ray_query_supported)
             .field("fallback_reason", &self.fallback_reason)
+            .field("fallback_initialized", &self.fallback_compute.is_some())
             .field("blas_count", &self.blas_entries.len())
             .field("tlas_capacity", &self.tlas_capacity)
             .finish()
@@ -2798,78 +3094,74 @@ impl std::fmt::Debug for WgpuRayQueryBackend {
 }
 
 impl WgpuRayQueryBackend {
-    /// Probe [`WgpuRenderDevice`] for `EXPERIMENTAL_RAY_QUERY` and initialize hardware RT
-    /// pipelines or clean compute fallback.
+    /// Probe [`WgpuRenderDevice`] (single-device-first) for `EXPERIMENTAL_RAY_QUERY`.
+    ///
+    /// Never spawns a second `wgpu::Device`/`wgpu::Queue` and never eagerly constructs
+    /// [`Cwbvh8ComputeBackend`]; compute fallback is initialized lazily only if needed.
     #[must_use]
     pub fn new(render_device: &WgpuRenderDevice) -> Self {
-        let fallback_compute = Cwbvh8ComputeBackend::new(render_device);
+        let adapter_has_rq = render_device
+            .adapter()
+            .is_some_and(|a| a.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY));
+        Self::from_device_queue(
+            render_device.device().cloned(),
+            render_device.queue().cloned(),
+            adapter_has_rq,
+        )
+    }
+
+    /// Strictly construct a hardware ray-query backend on `render_device`'s existing device.
+    ///
+    /// Returns [`RayBackendError::RayQueryUnsupported`] instead of falling back or spawning
+    /// a second `wgpu::Device` when `EXPERIMENTAL_RAY_QUERY` is not enabled on `render_device`.
+    pub fn try_new_strict(render_device: &WgpuRenderDevice) -> Result<Self, RayBackendError> {
+        let backend = Self::new(render_device);
+        if backend.ray_query_supported {
+            Ok(backend)
+        } else {
+            Err(RayBackendError::RayQueryUnsupported(
+                backend
+                    .fallback_reason
+                    .unwrap_or_else(|| "EXPERIMENTAL_RAY_QUERY unavailable".to_string()),
+            ))
+        }
+    }
+
+    /// Construct a [`WgpuRayQueryBackend`] from an existing `(device, queue)` pair
+    /// (single-device-first, lazy compute fallback).
+    #[must_use]
+    pub fn from_device_queue(
+        device: Option<wgpu::Device>,
+        queue: Option<wgpu::Queue>,
+        adapter_has_ray_query: bool,
+    ) -> Self {
         let mut device_opt = None;
         let mut queue_opt = None;
+        let mut fallback_device = None;
         let mut supported = false;
         let mut reason = None;
 
-        if let (Some(dev), Some(q)) = (render_device.device(), render_device.queue())
-            && dev
-                .features()
-                .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
-        {
-            device_opt = Some(dev.clone());
-            queue_opt = Some(q.clone());
-            supported = true;
-        } else if let Some(adapter) = render_device.adapter() {
-            if adapter
-                .features()
-                .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
-            {
-                let a_lim = adapter.limits();
-                let min_as =
-                    wgpu::Limits::default().using_minimum_supported_acceleration_structure_values();
-                let req_limits = wgpu::Limits {
-                    max_blas_primitive_count: a_lim
-                        .max_blas_primitive_count
-                        .max(min_as.max_blas_primitive_count),
-                    max_blas_geometry_count: a_lim
-                        .max_blas_geometry_count
-                        .max(min_as.max_blas_geometry_count),
-                    max_tlas_instance_count: a_lim
-                        .max_tlas_instance_count
-                        .max(min_as.max_tlas_instance_count),
-                    max_storage_buffer_binding_size: a_lim
-                        .max_storage_buffer_binding_size
-                        .min(MAX_SAFE_STORAGE_BINDING_BYTES),
-                    max_compute_workgroup_storage_size: a_lim
-                        .max_compute_workgroup_storage_size
-                        .min(32768),
-                    ..Default::default()
-                };
-                // SAFETY: `wgpu 30.0.2` gates `Features::EXPERIMENTAL_RAY_QUERY` behind
-                // `ExperimentalFeatures::enabled()`; adapter support was probed above and all
-                // downstream BLAS/TLAS/shader operations go through validated safe `wgpu` APIs.
-                let exp = unsafe { wgpu::ExperimentalFeatures::enabled() };
-                match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                    label: Some("rays_house_wgpu_ray_query_device"),
-                    required_features: wgpu::Features::EXPERIMENTAL_RAY_QUERY,
-                    required_limits: req_limits,
-                    memory_hints: wgpu::MemoryHints::default(),
-                    trace: wgpu::Trace::default(),
-                    experimental_features: exp,
-                })) {
-                    Ok((dev, q)) => {
-                        device_opt = Some(dev);
-                        queue_opt = Some(q);
-                        supported = true;
-                    }
-                    Err(err) => {
-                        reason = Some(format!(
-                            "EXPERIMENTAL_RAY_QUERY device creation failed: {err:?}"
-                        ));
-                    }
+        match (device, queue) {
+            (Some(dev), Some(q)) => {
+                if dev
+                    .features()
+                    .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+                {
+                    device_opt = Some(dev);
+                    queue_opt = Some(q);
+                    supported = true;
+                } else {
+                    fallback_device = Some((dev, q));
+                    reason = Some(if adapter_has_ray_query {
+                        "WgpuRenderDevice lacks wgpu::Features::EXPERIMENTAL_RAY_QUERY (adapter supports it; single-device-first mode avoids spawning a second wgpu::Device)".to_string()
+                    } else {
+                        "WgpuRenderDevice lacks wgpu::Features::EXPERIMENTAL_RAY_QUERY".to_string()
+                    });
                 }
-            } else {
-                reason = Some("Adapter lacks wgpu::Features::EXPERIMENTAL_RAY_QUERY".to_string());
             }
-        } else {
-            reason = Some("No hardware wgpu::Adapter available".to_string());
+            _ => {
+                reason = Some("No hardware wgpu::Device available".to_string());
+            }
         }
 
         let mut this = Self {
@@ -2877,7 +3169,8 @@ impl WgpuRayQueryBackend {
             queue: queue_opt,
             ray_query_supported: supported,
             fallback_reason: reason,
-            fallback_compute,
+            fallback_device,
+            fallback_compute: None,
             trace_pipeline: None,
             direct_lit_pipeline: None,
             blas_entries: Vec::new(),
@@ -2908,11 +3201,52 @@ impl WgpuRayQueryBackend {
         this
     }
 
+    /// Strict variant of [`Self::from_device_queue`] that returns an explicit capability error
+    /// instead of falling back when `EXPERIMENTAL_RAY_QUERY` is absent.
+    pub fn try_from_device_queue_strict(
+        device: Option<wgpu::Device>,
+        queue: Option<wgpu::Queue>,
+    ) -> Result<Self, RayBackendError> {
+        let backend = Self::from_device_queue(device, queue, false);
+        if backend.ray_query_supported {
+            Ok(backend)
+        } else {
+            Err(RayBackendError::RayQueryUnsupported(
+                backend
+                    .fallback_reason
+                    .unwrap_or_else(|| "EXPERIMENTAL_RAY_QUERY unavailable".to_string()),
+            ))
+        }
+    }
+
+    /// Whether the lazy [`Cwbvh8ComputeBackend`] fallback has been initialized.
+    #[must_use]
+    pub const fn has_fallback_initialized(&self) -> bool {
+        self.fallback_compute.is_some()
+    }
+
+    fn ensure_fallback_compute(&mut self) -> &mut Cwbvh8ComputeBackend {
+        if self.fallback_compute.is_none() {
+            let (dev, q) = match self.fallback_device.as_ref() {
+                Some((d, q)) => (Some(d.clone()), Some(q.clone())),
+                None => (None, None),
+            };
+            self.fallback_compute = Some(Cwbvh8ComputeBackend::from_device_queue(dev, q));
+        }
+        self.fallback_compute
+            .as_mut()
+            .expect("fallback_compute was just initialized")
+    }
+
     /// Cumulative bind-group cache statistics across hardware RT and fallback compute paths.
     #[must_use]
-    pub const fn binding_stats(&self) -> PersistentBindingStats {
+    pub fn binding_stats(&self) -> PersistentBindingStats {
         let hw = sum_binding_stats(self.trace_bg.stats(), self.lit_bg.stats());
-        sum_binding_stats(hw, self.fallback_compute.binding_stats())
+        let fb = self
+            .fallback_compute
+            .as_ref()
+            .map_or_else(PersistentBindingStats::default, Cwbvh8ComputeBackend::binding_stats);
+        sum_binding_stats(hw, fb)
     }
 
     #[must_use]
@@ -3057,7 +3391,10 @@ impl WgpuRayQueryBackend {
     #[must_use]
     pub fn resident_storage_bytes(&self) -> u64 {
         if !self.ray_query_supported {
-            return self.fallback_compute.resident_storage_bytes();
+            return self
+                .fallback_compute
+                .as_ref()
+                .map_or(0, Cwbvh8ComputeBackend::resident_storage_bytes);
         }
         [
             &self.inst_meta_buf,
@@ -3074,6 +3411,203 @@ impl WgpuRayQueryBackend {
         .filter_map(|b| b.as_ref().map(|buf| buf.capacity_bytes))
         .sum()
     }
+
+    /// Render a direct-lit linear HDR frame using tile chunks bounded by `max_binding_bytes`
+    /// (clamped to [`MAX_SAFE_STORAGE_BINDING_BYTES`]), producing bit-exact parity vs single-tile.
+    pub fn render_direct_lit_hdr_with_binding_limit(
+        &mut self,
+        config: &DirectLightingConfig,
+        max_binding_bytes: u64,
+    ) -> Result<BackendRenderOutput, RayBackendError> {
+        if !self.ray_query_supported {
+            let reason = self.fallback_reason.clone();
+            let mut out = self
+                .ensure_fallback_compute()
+                .render_direct_lit_hdr_with_binding_limit(config, max_binding_bytes)?;
+            out.telemetry.ray_query_supported = false;
+            out.telemetry.fallback_reason = reason;
+            return Ok(out);
+        }
+        let t0 = Instant::now();
+        let cap = max_binding_bytes.min(MAX_SAFE_STORAGE_BINDING_BYTES);
+        let plan = plan_image_tile_chunks(config.width, config.height, 16, cap)?;
+
+        let device = self.device.as_ref().unwrap();
+        let queue = self.queue.as_ref().unwrap();
+        let pipe = self.direct_lit_pipeline.as_ref().unwrap();
+        let tlas = self.tlas.as_ref().unwrap();
+
+        if let Some(hb) = self.hdr_buf.as_mut() {
+            hb.ensure_capacity(device, plan.max_tile_bytes)?;
+        }
+
+        let tlas_key = BindingResourceKey::new(
+            self.tlas_resource_id,
+            self.tlas_gen,
+            u64::from(self.tlas_capacity),
+        );
+        let lit_keys = [
+            self.uniform_buf.as_ref().unwrap().binding_key(),
+            tlas_key,
+            self.inst_meta_buf.as_ref().unwrap().binding_key(),
+            self.material_buf.as_ref().unwrap().binding_key(),
+            self.light_buf.as_ref().unwrap().binding_key(),
+            self.raw_tri_buf.as_ref().unwrap().binding_key(),
+            self.raw_omm_buf.as_ref().unwrap().binding_key(),
+            self.instance_buf.as_ref().unwrap().binding_key(),
+            self.hdr_buf.as_ref().unwrap().binding_key(),
+        ];
+        let uniform_buf = &self.uniform_buf.as_ref().unwrap().buffer;
+        let inst_meta_buf = &self.inst_meta_buf.as_ref().unwrap().buffer;
+        let material_buf = &self.material_buf.as_ref().unwrap().buffer;
+        let light_buf = &self.light_buf.as_ref().unwrap().buffer;
+        let raw_tri_buf = &self.raw_tri_buf.as_ref().unwrap().buffer;
+        let raw_omm_buf = &self.raw_omm_buf.as_ref().unwrap().buffer;
+        let instance_buf = &self.instance_buf.as_ref().unwrap().buffer;
+        let hdr_buf = &self.hdr_buf.as_ref().unwrap().buffer;
+        let _ = self.lit_bg.get_or_rebuild(&lit_keys, || {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("rh_hw_rq_lit_bg"),
+                layout: &pipe.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: tlas.as_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: inst_meta_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: material_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: light_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: raw_tri_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: raw_omm_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: instance_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: hdr_buf.as_entire_binding(),
+                    },
+                ],
+            })
+        });
+
+        let mut last_wg = [0u32; 2];
+        let linear_hdr_rgba32f = if plan.tiles.len() == 1 {
+            let tile = plan.tiles[0];
+            let mut uniforms = build_scene_uniforms(config, &self.cached_snapshot);
+            uniforms.counts0[0] = tile.width;
+            uniforms.counts0[1] = tile.height;
+            uniforms.tile_rect = [tile.origin_x, tile.origin_y, config.width, config.height];
+            if let Some(ub) = self.uniform_buf.as_mut() {
+                ub.upload(device, queue, bytemuck::bytes_of(&uniforms))?;
+            }
+            let [wx, wy] = tile.workgroups;
+            last_wg = [wx, wy];
+            let bg = self.lit_bg.bind_group.as_ref().unwrap();
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rh_hw_rq_lit_enc"),
+            });
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_hw_rq_lit_pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(pipe);
+                pass.set_bind_group(0, bg, &[]);
+                pass.dispatch_workgroups(wx, wy, 1);
+            }
+            queue.submit(Some(enc.finish()));
+            Cwbvh8ComputeBackend::readback_buffer_vec::<[f32; 4]>(
+                device,
+                queue,
+                &self.hdr_buf.as_ref().unwrap().buffer,
+                self.readback_buf.as_mut().unwrap(),
+                (tile.width as usize) * (tile.height as usize),
+            )?
+        } else {
+            let full_w = config.width as usize;
+            let full_h = config.height as usize;
+            let mut full_pixels = vec![[0.0f32; 4]; full_w * full_h];
+            for &tile in &plan.tiles {
+                let mut uniforms = build_scene_uniforms(config, &self.cached_snapshot);
+                uniforms.counts0[0] = tile.width;
+                uniforms.counts0[1] = tile.height;
+                uniforms.tile_rect = [tile.origin_x, tile.origin_y, config.width, config.height];
+                if let Some(ub) = self.uniform_buf.as_mut() {
+                    ub.upload(device, queue, bytemuck::bytes_of(&uniforms))?;
+                }
+                let [wx, wy] = tile.workgroups;
+                last_wg = [wx, wy];
+                let bg = self.lit_bg.bind_group.as_ref().unwrap();
+                let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("rh_hw_rq_lit_enc"),
+                });
+                {
+                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("rh_hw_rq_lit_pass"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(pipe);
+                    pass.set_bind_group(0, bg, &[]);
+                    pass.dispatch_workgroups(wx, wy, 1);
+                }
+                queue.submit(Some(enc.finish()));
+                let tile_pixels = Cwbvh8ComputeBackend::readback_buffer_vec::<[f32; 4]>(
+                    device,
+                    queue,
+                    &self.hdr_buf.as_ref().unwrap().buffer,
+                    self.readback_buf.as_mut().unwrap(),
+                    (tile.width as usize) * (tile.height as usize),
+                )?;
+                let tw = tile.width as usize;
+                let ox = tile.origin_x as usize;
+                let oy = tile.origin_y as usize;
+                for row in 0..tile.height as usize {
+                    let src_start = row * tw;
+                    let dst_start = (oy + row) * full_w + ox;
+                    full_pixels[dst_start..dst_start + tw]
+                        .copy_from_slice(&tile_pixels[src_start..src_start + tw]);
+                }
+            }
+            full_pixels
+        };
+
+        Ok(BackendRenderOutput {
+            width: config.width,
+            height: config.height,
+            linear_hdr_rgba32f,
+            telemetry: RayBackendTelemetry {
+                backend_used: RayBackendKind::WgpuRayQuery,
+                hardware_gpu: true,
+                ray_query_supported: true,
+                fallback_reason: None,
+                blas_builds: u32::from(self.last_sync_stats.blas_rebuilt),
+                tlas_updates: u32::from(self.last_sync_stats.tlas_updated),
+                dispatch_workgroups: [last_wg[0], last_wg[1], plan.tiles.len() as u32],
+                resident_storage_bytes: self.resident_storage_bytes(),
+                elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            },
+        })
+    }
 }
 
 impl RayBackend for WgpuRayQueryBackend {
@@ -3081,15 +3615,17 @@ impl RayBackend for WgpuRayQueryBackend {
         if self.ray_query_supported {
             RayBackendKind::WgpuRayQuery
         } else {
-            self.fallback_compute.kind()
+            RayBackendKind::ComputeCwbvh8
         }
     }
 
     fn is_hardware_accelerated(&self) -> bool {
         if self.ray_query_supported {
             self.device.is_some() && self.direct_lit_pipeline.is_some()
+        } else if let Some(fb) = self.fallback_compute.as_ref() {
+            fb.is_hardware_accelerated()
         } else {
-            self.fallback_compute.is_hardware_accelerated()
+            self.fallback_device.is_some()
         }
     }
 
@@ -3098,7 +3634,7 @@ impl RayBackend for WgpuRayQueryBackend {
         scene: &mut GpuSceneContract,
     ) -> Result<BackendSyncStats, RayBackendError> {
         if !self.ray_query_supported {
-            return self.fallback_compute.sync_scene(scene);
+            return self.ensure_fallback_compute().sync_scene(scene);
         }
         let new_versions = scene.versions();
         if new_versions == self.last_synced_versions && self.tlas.is_some() {
@@ -3356,7 +3892,7 @@ impl RayBackend for WgpuRayQueryBackend {
 
     fn trace_rays(&mut self, rays: &[RayQueryDesc]) -> Result<Vec<RayHitResult>, RayBackendError> {
         if !self.ray_query_supported {
-            return self.fallback_compute.trace_rays(rays);
+            return self.ensure_fallback_compute().trace_rays(rays);
         }
         if rays.is_empty() {
             return Ok(Vec::new());
@@ -3489,143 +4025,7 @@ impl RayBackend for WgpuRayQueryBackend {
         &mut self,
         config: &DirectLightingConfig,
     ) -> Result<BackendRenderOutput, RayBackendError> {
-        if !self.ray_query_supported {
-            let mut out = self.fallback_compute.render_direct_lit_hdr(config)?;
-            out.telemetry.ray_query_supported = false;
-            out.telemetry.fallback_reason = self.fallback_reason.clone();
-            return Ok(out);
-        }
-        let t0 = Instant::now();
-        if config.width == 0 || config.height == 0 {
-            return Err(RayBackendError::InvalidDimensions([
-                config.width,
-                config.height,
-            ]));
-        }
-        let device = self.device.as_ref().unwrap();
-        let queue = self.queue.as_ref().unwrap();
-        let pipe = self.direct_lit_pipeline.as_ref().unwrap();
-        let tlas = self.tlas.as_ref().unwrap();
-
-        let pixel_count = (config.width as usize) * (config.height as usize);
-        let pixel_bytes = (pixel_count * 16) as u64;
-        if let Some(hb) = self.hdr_buf.as_mut() {
-            hb.ensure_capacity(device, pixel_bytes)?;
-        }
-
-        let uniforms = build_scene_uniforms(config, &self.cached_snapshot);
-        if let Some(ub) = self.uniform_buf.as_mut() {
-            ub.upload(device, queue, bytemuck::bytes_of(&uniforms))?;
-        }
-
-        let tlas_key = BindingResourceKey::new(
-            self.tlas_resource_id,
-            self.tlas_gen,
-            u64::from(self.tlas_capacity),
-        );
-        let lit_keys = [
-            self.uniform_buf.as_ref().unwrap().binding_key(),
-            tlas_key,
-            self.inst_meta_buf.as_ref().unwrap().binding_key(),
-            self.material_buf.as_ref().unwrap().binding_key(),
-            self.light_buf.as_ref().unwrap().binding_key(),
-            self.raw_tri_buf.as_ref().unwrap().binding_key(),
-            self.raw_omm_buf.as_ref().unwrap().binding_key(),
-            self.instance_buf.as_ref().unwrap().binding_key(),
-            self.hdr_buf.as_ref().unwrap().binding_key(),
-        ];
-        let uniform_buf = &self.uniform_buf.as_ref().unwrap().buffer;
-        let inst_meta_buf = &self.inst_meta_buf.as_ref().unwrap().buffer;
-        let material_buf = &self.material_buf.as_ref().unwrap().buffer;
-        let light_buf = &self.light_buf.as_ref().unwrap().buffer;
-        let raw_tri_buf = &self.raw_tri_buf.as_ref().unwrap().buffer;
-        let raw_omm_buf = &self.raw_omm_buf.as_ref().unwrap().buffer;
-        let instance_buf = &self.instance_buf.as_ref().unwrap().buffer;
-        let hdr_buf = &self.hdr_buf.as_ref().unwrap().buffer;
-        let bg = self.lit_bg.get_or_rebuild(&lit_keys, || {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("rh_hw_rq_lit_bg"),
-                layout: &pipe.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: uniform_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: tlas.as_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: inst_meta_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: material_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: light_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: raw_tri_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: raw_omm_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 7,
-                        resource: instance_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 8,
-                        resource: hdr_buf.as_entire_binding(),
-                    },
-                ],
-            })
-        });
-
-        let (wx, wy) = compute_image_dispatch_dims(config.width, config.height);
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("rh_hw_rq_lit_enc"),
-        });
-        {
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("rh_hw_rq_lit_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(pipe);
-            pass.set_bind_group(0, bg, &[]);
-            pass.dispatch_workgroups(wx, wy, 1);
-        }
-        queue.submit(Some(enc.finish()));
-
-        let linear_hdr_rgba32f = Cwbvh8ComputeBackend::readback_buffer_vec::<[f32; 4]>(
-            device,
-            queue,
-            &self.hdr_buf.as_ref().unwrap().buffer,
-            self.readback_buf.as_mut().unwrap(),
-            pixel_count,
-        )?;
-
-        Ok(BackendRenderOutput {
-            width: config.width,
-            height: config.height,
-            linear_hdr_rgba32f,
-            telemetry: RayBackendTelemetry {
-                backend_used: RayBackendKind::WgpuRayQuery,
-                hardware_gpu: true,
-                ray_query_supported: true,
-                fallback_reason: None,
-                blas_builds: u32::from(self.last_sync_stats.blas_rebuilt),
-                tlas_updates: u32::from(self.last_sync_stats.tlas_updated),
-                dispatch_workgroups: [wx, wy, 1],
-                resident_storage_bytes: self.resident_storage_bytes(),
-                elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
-            },
-        })
+        self.render_direct_lit_hdr_with_binding_limit(config, MAX_SAFE_STORAGE_BINDING_BYTES)
     }
 }
 
@@ -3666,6 +4066,9 @@ fn build_scene_uniforms(
             snap.gaussian_splats.len() as u32,
         ],
         counts2: [0, 0, 0, 0],
+        tile_rect: [0, 0, config.width, config.height],
+        aux_offsets0: [0, 0, 0, 0],
+        aux_offsets1: [0, 0, 0, 0],
     }
 }
 
@@ -5083,5 +5486,321 @@ mod tests {
             after_steady_trace.bind_group_rebuilds + 1,
             "resizing hdr_buf must immediately rebuild lit_bg"
         );
+    }
+
+    #[test]
+    fn webgpu_eight_storage_buffer_limit_verified_on_strict_default_limits_device() {
+        let count_storage = |src: &str| src.matches("var<storage").count() as u32;
+        let cw_trace_src = format!(
+            "{WGSL_RAYS_HOUSE_COMMON}\n{WGSL_CWBVH8_BINDINGS_AND_TRAVERSAL}\n{WGSL_CWBVH8_TRACE_BATCH_COMPUTE}"
+        );
+        let cw_lit_src = format!(
+            "{WGSL_RAYS_HOUSE_COMMON}\n{WGSL_CWBVH8_BINDINGS_AND_TRAVERSAL}\n{WGSL_CWBVH8_DIRECT_LIT_COMPUTE}"
+        );
+        let rq_trace_src = format!(
+            "{WGSL_RAY_QUERY_COMMON}\n{WGSL_RAYS_HOUSE_COMMON}\n{WGSL_RAY_QUERY_BINDINGS_AND_FUNCS}\n{WGSL_RAY_QUERY_TRACE_BATCH_COMPUTE}"
+        );
+        let rq_lit_src = format!(
+            "{WGSL_RAY_QUERY_COMMON}\n{WGSL_RAYS_HOUSE_COMMON}\n{WGSL_RAY_QUERY_BINDINGS_AND_FUNCS}\n{WGSL_RAY_QUERY_DIRECT_LIT_COMPUTE}"
+        );
+
+        assert_eq!(count_storage(&cw_trace_src), CWBVH8_TRACE_STORAGE_BUFFER_COUNT);
+        assert_eq!(count_storage(&cw_lit_src), CWBVH8_LIT_STORAGE_BUFFER_COUNT);
+        assert_eq!(count_storage(&rq_trace_src), RAY_QUERY_TRACE_STORAGE_BUFFER_COUNT);
+        assert_eq!(count_storage(&rq_lit_src), RAY_QUERY_LIT_STORAGE_BUFFER_COUNT);
+        assert!(CWBVH8_TRACE_STORAGE_BUFFER_COUNT <= WEBGPU_MAX_STORAGE_BUFFERS_PER_SHADER_STAGE);
+        assert!(CWBVH8_LIT_STORAGE_BUFFER_COUNT <= WEBGPU_MAX_STORAGE_BUFFERS_PER_SHADER_STAGE);
+
+        // Request a strict WebGPU-core-limits device (max_storage_buffers_per_shader_stage == 8).
+        let rd = WgpuRenderDevice::new_or_fallback();
+        let Some(adapter) = rd.adapter() else {
+            return;
+        };
+        let strict_limits = wgpu::Limits::default();
+        assert_eq!(
+            strict_limits.max_storage_buffers_per_shader_stage,
+            WEBGPU_MAX_STORAGE_BUFFERS_PER_SHADER_STAGE
+        );
+        let (dev, q) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("rh_strict_webgpu_8_storage_test_dev"),
+            required_features: wgpu::Features::empty(),
+            required_limits: strict_limits,
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .expect("strict WebGPU default-limits device must initialize");
+
+        let mut backend = Cwbvh8ComputeBackend::from_device_queue(Some(dev), Some(q));
+        assert!(backend.is_hardware_accelerated());
+
+        let mut scene = GpuSceneContract::new();
+        let mesh = scene.alloc_mesh_id();
+        let mat = scene.alloc_material_id();
+        let inst = scene.alloc_instance_id();
+        let light = scene.alloc_light_id();
+        scene.upsert_material(mat, GpuMaterialDesc::pbr([0.8, 0.8, 0.8], 0.7, 0.0));
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            mesh,
+            make_quad_tris(3.0, 0.0, [0.0, 1.0, 0.0]),
+            None,
+        ));
+        scene.upsert_instance(inst, mesh, mat, Mat4::IDENTITY, 0);
+        scene.upsert_light(ContractLightEntry {
+            id: light,
+            light: RaysHouseLight {
+                pos_radius: [0.0, 3.0, 0.0, 0.1],
+                color_power: [24.0, 24.0, 24.0, 24.0],
+                dir_kind: [0.0, -1.0, 0.0, 0.0],
+            },
+            tri_vertices: None,
+            source_instance: None,
+        });
+        backend.sync_scene(&mut scene).unwrap();
+
+        let hits = backend
+            .trace_rays(&[RayQueryDesc {
+                origin_tmin: [0.0, 2.0, 0.0, 1e-4],
+                dir_tmax: [0.0, -1.0, 0.0, 10.0],
+                flags_mask_tag: [0, 0xFF, 0, 0],
+            }])
+            .unwrap();
+        assert!(hits[0].is_hit());
+
+        let out = backend.render_direct_lit_hdr(&fixture_camera()).unwrap();
+        assert_eq!(out.linear_hdr_rgba32f.len(), 32 * 32);
+    }
+
+    #[test]
+    fn four_k_tile_chunk_plan_under_128mib_and_bit_exact_parity() {
+        // 1. 4K rh_trace_surf (24 B/px = 199 MiB) chunks cleanly under 128 MiB.
+        let plan_4k_24 = plan_image_tile_chunks(3840, 2160, 24, MAX_SAFE_STORAGE_BINDING_BYTES)
+            .expect("4K 24B/px plan must succeed");
+        assert!(plan_4k_24.tiles.len() >= 2);
+        assert!(plan_4k_24.max_tile_bytes <= MAX_SAFE_STORAGE_BINDING_BYTES);
+        let covered_4k: u64 = plan_4k_24
+            .tiles
+            .iter()
+            .map(|t| {
+                assert!(t.binding_bytes <= MAX_SAFE_STORAGE_BINDING_BYTES);
+                assert!(t.workgroups[0] <= MAX_DISPATCH_WORKGROUPS_PER_AXIS);
+                assert!(t.workgroups[1] <= MAX_DISPATCH_WORKGROUPS_PER_AXIS);
+                u64::from(t.width) * u64::from(t.height)
+            })
+            .sum();
+        assert_eq!(covered_4k, 3840 * 2160);
+
+        // 2. 8K RGBA32F (16 B/px = 530.8 MiB) chunks cleanly under 128 MiB.
+        let plan_8k_16 = plan_image_tile_chunks(7680, 4320, 16, MAX_SAFE_STORAGE_BINDING_BYTES)
+            .expect("8K 16B/px plan must succeed");
+        assert!(plan_8k_16.tiles.len() >= 4);
+        assert!(plan_8k_16.max_tile_bytes <= MAX_SAFE_STORAGE_BINDING_BYTES);
+        let covered_8k: u64 = plan_8k_16
+            .tiles
+            .iter()
+            .map(|t| u64::from(t.width) * u64::from(t.height))
+            .sum();
+        assert_eq!(covered_8k, 7680 * 4320);
+
+        // 3. Odd dimensions with tiny binding cap (forces 2D tiling) have exact non-overlapping coverage.
+        let plan_odd = plan_image_tile_chunks(37, 29, 16, 2048).expect("odd 2D tile plan");
+        assert!(plan_odd.tiles.len() > 4);
+        let mut mask = vec![0u32; 37 * 29];
+        for tile in &plan_odd.tiles {
+            assert!(tile.binding_bytes <= 2048);
+            for dy in 0..tile.height {
+                for dx in 0..tile.width {
+                    let idx = ((tile.origin_y + dy) * 37 + (tile.origin_x + dx)) as usize;
+                    mask[idx] += 1;
+                }
+            }
+        }
+        assert!(mask.iter().all(|&c| c == 1), "tiles must cover every pixel exactly once");
+
+        // 4. Live GPU bit-exact parity: single-tile vs multi-tile on BOTH backends.
+        let rd = WgpuRenderDevice::new_or_fallback();
+        let mut cw = Cwbvh8ComputeBackend::new(&rd);
+        let mut rq = WgpuRayQueryBackend::new(&rd);
+
+        let mut scene = GpuSceneContract::new();
+        let floor_mesh = scene.alloc_mesh_id();
+        let box_mesh = scene.alloc_mesh_id();
+        let floor_mat = scene.alloc_material_id();
+        let box_mat = scene.alloc_material_id();
+        scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.85, 0.82, 0.78], 0.75, 0.0));
+        scene.upsert_material(box_mat, GpuMaterialDesc::pbr([0.2, 0.45, 0.8], 0.3, 0.1));
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            floor_mesh,
+            make_quad_tris(4.0, 0.0, [0.0, 1.0, 0.0]),
+            None,
+        ));
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            box_mesh,
+            make_quad_tris(0.9, 0.0, [0.0, 1.0, 0.0]),
+            None,
+        ));
+        let fi = scene.alloc_instance_id();
+        let bi = scene.alloc_instance_id();
+        scene.upsert_instance(fi, floor_mesh, floor_mat, Mat4::IDENTITY, 0);
+        scene.upsert_instance(
+            bi,
+            box_mesh,
+            box_mat,
+            Mat4::from_translation(Vec3::new(0.25, 1.4, -0.15)),
+            0,
+        );
+        let lid = scene.alloc_light_id();
+        scene.upsert_light(ContractLightEntry {
+            id: lid,
+            light: RaysHouseLight {
+                pos_radius: [0.5, 3.6, 0.4, 0.1],
+                color_power: [34.0, 31.0, 28.0, 30.0],
+                dir_kind: [0.0, -1.0, 0.0, 0.0],
+            },
+            tri_vertices: None,
+            source_instance: None,
+        });
+        cw.sync_scene(&mut scene).unwrap();
+        rq.sync_scene(&mut scene).unwrap();
+
+        let mut cfg = fixture_camera();
+        cfg.width = 37;
+        cfg.height = 29;
+
+        let assert_bit_exact = |label: &str, a: &[[f32; 4]], b: &[[f32; 4]]| {
+            assert_eq!(a.len(), b.len(), "{label} length mismatch");
+            for (i, (pa, pb)) in a.iter().zip(b.iter()).enumerate() {
+                for c in 0..4 {
+                    assert_eq!(
+                        pa[c].to_bits(),
+                        pb[c].to_bits(),
+                        "{label} pixel {i} channel {c} differs: {} vs {}",
+                        pa[c],
+                        pb[c]
+                    );
+                }
+            }
+        };
+
+        let cw_single = cw
+            .render_direct_lit_hdr_with_binding_limit(&cfg, MAX_SAFE_STORAGE_BINDING_BYTES)
+            .unwrap();
+        let cw_tiled = cw
+            .render_direct_lit_hdr_with_binding_limit(&cfg, 4096)
+            .unwrap();
+        assert_eq!(cw_single.telemetry.dispatch_workgroups[2], 1);
+        assert!(cw_tiled.telemetry.dispatch_workgroups[2] > 1);
+        assert_bit_exact(
+            "Cwbvh8ComputeBackend",
+            &cw_single.linear_hdr_rgba32f,
+            &cw_tiled.linear_hdr_rgba32f,
+        );
+
+        let rq_single = rq
+            .render_direct_lit_hdr_with_binding_limit(&cfg, MAX_SAFE_STORAGE_BINDING_BYTES)
+            .unwrap();
+        let rq_tiled = rq
+            .render_direct_lit_hdr_with_binding_limit(&cfg, 4096)
+            .unwrap();
+        assert_eq!(rq_single.telemetry.dispatch_workgroups[2], 1);
+        assert!(rq_tiled.telemetry.dispatch_workgroups[2] > 1);
+        assert_bit_exact(
+            "WgpuRayQueryBackend",
+            &rq_single.linear_hdr_rgba32f,
+            &rq_tiled.linear_hdr_rgba32f,
+        );
+    }
+
+    #[test]
+    fn ray_query_backend_is_single_device_first_and_lazy_fallback() {
+        let rd = WgpuRenderDevice::new_or_fallback();
+
+        // 1. On the shared render_device: if it supports EXPERIMENTAL_RAY_QUERY, fallback is NEVER initialized.
+        let mut rq_shared = WgpuRayQueryBackend::new(&rd);
+        assert!(
+            !rq_shared.has_fallback_initialized(),
+            "WgpuRayQueryBackend::new must never eagerly build Cwbvh8ComputeBackend"
+        );
+        if rq_shared.is_ray_query_supported() {
+            let strict = WgpuRayQueryBackend::try_new_strict(&rd);
+            assert!(strict.is_ok(), "try_new_strict must succeed when render_device has RAY_QUERY");
+            let mut scene = GpuSceneContract::new();
+            let mesh = scene.alloc_mesh_id();
+            let mat = scene.alloc_material_id();
+            let inst = scene.alloc_instance_id();
+            scene.upsert_material(mat, GpuMaterialDesc::pbr([0.7, 0.7, 0.7], 0.5, 0.0));
+            scene.upsert_mesh(ContractMeshAsset::from_triangles(
+                mesh,
+                make_quad_tris(2.0, 0.0, [0.0, 1.0, 0.0]),
+                None,
+            ));
+            scene.upsert_instance(inst, mesh, mat, Mat4::IDENTITY, 0);
+            rq_shared.sync_scene(&mut scene).unwrap();
+            let _ = rq_shared
+                .trace_rays(&[RayQueryDesc {
+                    origin_tmin: [0.0, 2.0, 0.0, 1e-4],
+                    dir_tmax: [0.0, -1.0, 0.0, 10.0],
+                    flags_mask_tag: [0, 0xFF, 0, 0],
+                }])
+                .unwrap();
+            assert!(
+                !rq_shared.has_fallback_initialized(),
+                "hardware ray-query path must never initialize compute fallback"
+            );
+        }
+
+        // 2. On a device WITHOUT EXPERIMENTAL_RAY_QUERY: never spawns a second device,
+        //    try_from_device_queue_strict returns RayQueryUnsupported, and fallback is lazy.
+        let Some(adapter) = rd.adapter() else {
+            return;
+        };
+        let (dev_no_rq, q_no_rq) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("rh_no_rq_single_device_test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .expect("default device without RAY_QUERY must initialize");
+
+        let strict_err = WgpuRayQueryBackend::try_from_device_queue_strict(
+            Some(dev_no_rq.clone()),
+            Some(q_no_rq.clone()),
+        );
+        assert!(
+            matches!(strict_err, Err(RayBackendError::RayQueryUnsupported(_))),
+            "strict constructor must return RayQueryUnsupported when device lacks EXPERIMENTAL_RAY_QUERY"
+        );
+
+        let mut rq_lazy =
+            WgpuRayQueryBackend::from_device_queue(Some(dev_no_rq), Some(q_no_rq), true);
+        assert!(!rq_lazy.is_ray_query_supported());
+        assert!(rq_lazy.fallback_reason().is_some());
+        assert!(!rq_lazy.has_fallback_initialized());
+        assert_eq!(rq_lazy.resident_storage_bytes(), 0);
+
+        // First fallback call lazily initializes Cwbvh8ComputeBackend on the SAME device.
+        let mut scene = GpuSceneContract::new();
+        let mesh = scene.alloc_mesh_id();
+        let mat = scene.alloc_material_id();
+        let inst = scene.alloc_instance_id();
+        scene.upsert_material(mat, GpuMaterialDesc::pbr([0.8, 0.8, 0.8], 0.5, 0.0));
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            mesh,
+            make_quad_tris(2.0, 0.0, [0.0, 1.0, 0.0]),
+            None,
+        ));
+        scene.upsert_instance(inst, mesh, mat, Mat4::IDENTITY, 0);
+        rq_lazy.sync_scene(&mut scene).unwrap();
+        assert!(rq_lazy.has_fallback_initialized());
+        let hits = rq_lazy
+            .trace_rays(&[RayQueryDesc {
+                origin_tmin: [0.0, 2.0, 0.0, 1e-4],
+                dir_tmax: [0.0, -1.0, 0.0, 10.0],
+                flags_mask_tag: [0, 0xFF, 0, 0],
+            }])
+            .unwrap();
+        assert!(hits[0].is_hit());
     }
 }
