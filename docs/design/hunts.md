@@ -96,4 +96,4 @@ with `GAPE=0.5 DRAFT=1 portrait OUT.png coyote_lean-face`, beside a photograph o
 ## Not there yet
 
 Birds eat in Rainline without opening the skin. A pack's other wolves wait. An elk that lies down has
-its antlers in the ground.
+its antlers in the ground. Whoever goes home from a meal can walk through a boulder.
