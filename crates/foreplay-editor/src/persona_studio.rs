@@ -2799,7 +2799,7 @@ impl PersonaStudioPanel {
             )
         })?;
         let character = crate::dna_v28_preview::load_dna_v28_character(&fixture.face)?;
-        let raw_control_count = character.document.definition.raw_control_names.len();
+        let raw_control_count = character.document().definition.raw_control_names.len();
         let raw = vec![0.0_f32; raw_control_count];
         let frame = crate::dna_v28_preview::evaluate_dna_v28_preview(&character, &raw, 0)?;
         if frame.mesh_count != crate::dna_v28_preview::MC_TINA_FACE_LOD0_MESHES

@@ -72,7 +72,7 @@ impl DnaV28Rig {
             PersonaLodTier::CrowdLod2 => 2,
             PersonaLodTier::ImpostorLod3 => 3,
         };
-        let lod_count = self.character.document.descriptor.lod_count;
+        let lod_count = self.character.document().descriptor.lod_count;
         if lod >= lod_count {
             Err(DnaV28EvalError::LodOutOfRange { lod, lod_count })
         } else {
@@ -92,7 +92,7 @@ impl DnaV28Rig {
         output: &mut PersonaRigOutput,
     ) -> Result<(), DnaV28EvalError> {
         let lod = self.lod_for_tier(tier)?;
-        let raw_count = self.character.document.definition.raw_control_names.len();
+        let raw_count = self.character.document().definition.raw_control_names.len();
         let raw = expression.raw_expressions.get(..raw_count).ok_or(
             DnaV28EvalError::RawControlCount {
                 expected: raw_count,
@@ -269,7 +269,7 @@ mod tests {
                 || delta.rz != 0.0
         }));
         let evaluation = character.evaluate(&expression.raw_expressions, 0).unwrap();
-        let expected = evaluation_to_persona_output(&character.document, &evaluation).unwrap();
+        let expected = evaluation_to_persona_output(character.document(), &evaluation).unwrap();
         assert_eq!(*dirty_output, expected);
 
         assert_eq!(
@@ -343,7 +343,7 @@ mod tests {
             return;
         };
         let bytes = std::fs::read(&path).unwrap();
-        let mut document = DnaV28Character::from_bytes(&bytes).unwrap().document;
+        let mut document = DnaV28Character::from_bytes(&bytes).unwrap().into_document();
         document.descriptor.lod_count = 3; // ImpostorLod3 is now out of range.
         let rig = DnaV28Rig::new(DnaV28Character::from_document(document));
         let expression = face_expression();

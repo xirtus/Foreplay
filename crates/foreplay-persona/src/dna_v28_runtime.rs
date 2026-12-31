@@ -50,7 +50,7 @@ use crate::rig_eval::{PersonaJointDelta9, PersonaRigOutput, TOTAL_PSD_CHANNELS};
 /// bind-pose skinning matrices, and zero-allocation scratch entry points.
 #[derive(Debug)]
 pub struct DnaV28Character {
-    pub document: DnaV28Document,
+    document: DnaV28Document,
     eval_plan: OnceLock<Result<Arc<DnaV28EvalPlan>, DnaV28EvalError>>,
     skin_cache: OnceLock<Result<Arc<DnaV28SkinCache>, DnaV28SkinError>>,
 }
@@ -104,6 +104,27 @@ impl DnaV28Character {
             eval_plan: OnceLock::new(),
             skin_cache: OnceLock::new(),
         }
+    }
+
+    /// Returns a shared reference to the owned [`DnaV28Document`].
+    #[must_use]
+    pub fn document(&self) -> &DnaV28Document {
+        &self.document
+    }
+
+    /// Returns a mutable reference to the owned [`DnaV28Document`] and
+    /// invalidates both the cached evaluation plan and bind-pose skin cache so
+    /// subsequent calls rebuild them from the updated document.
+    pub fn document_mut(&mut self) -> &mut DnaV28Document {
+        self.eval_plan.take();
+        self.skin_cache.take();
+        &mut self.document
+    }
+
+    /// Consumes the character and returns its owned [`DnaV28Document`].
+    #[must_use]
+    pub fn into_document(self) -> DnaV28Document {
+        self.document
     }
 
     /// Returns the cached owned [`DnaV28EvalPlan`], compiling it once on first use.
@@ -396,14 +417,14 @@ mod tests {
         };
         let bytes = std::fs::read(&path).unwrap();
         let character = DnaV28Character::from_bytes(&bytes).unwrap();
-        let raw = deterministic_raw(character.document.definition.raw_control_names.len());
-        let evaluator = DnaV28Evaluator::new(&character.document).unwrap();
+        let raw = deterministic_raw(character.document().definition.raw_control_names.len());
+        let evaluator = DnaV28Evaluator::new(character.document()).unwrap();
         let direct_evaluation = evaluator.evaluate_lod(&raw, 0).unwrap();
         let adapter_evaluation = character.evaluate(&raw, 0).unwrap();
         assert_eq!(adapter_evaluation, direct_evaluation);
 
         let direct_skinned =
-            skin_dna_v28(&character.document, Some(&direct_evaluation), 0).unwrap();
+            skin_dna_v28(character.document(), Some(&direct_evaluation), 0).unwrap();
         let adapter_skinned = character.skin(&raw, 0).unwrap();
         assert_eq!(adapter_skinned, direct_skinned);
         assert_eq!(
@@ -411,7 +432,7 @@ mod tests {
             character.skin_optional(Some(&raw), 0).unwrap()
         );
 
-        let neutral_direct = skin_dna_v28(&character.document, None, 0).unwrap();
+        let neutral_direct = skin_dna_v28(character.document(), None, 0).unwrap();
         assert_eq!(character.skin_neutral(0).unwrap(), neutral_direct);
         assert_eq!(character.skin_optional(None, 0).unwrap(), neutral_direct);
     }
@@ -423,7 +444,7 @@ mod tests {
         };
         let bytes = std::fs::read(&path).unwrap();
         let character = DnaV28Character::from_bytes(&bytes).unwrap();
-        let raw = deterministic_raw(character.document.definition.raw_control_names.len());
+        let raw = deterministic_raw(character.document().definition.raw_control_names.len());
         let evaluation = character.evaluate(&raw, 0).unwrap();
         let output = character.evaluate_persona_output(&raw, 0).unwrap();
 
@@ -443,7 +464,7 @@ mod tests {
 
         let flat = evaluation.joint_outputs.as_ref().unwrap();
         assert_eq!(flat.len(), 870 * 9);
-        let scale = if character.document.descriptor.translation_unit == 0 {
+        let scale = if character.document().descriptor.translation_unit == 0 {
             0.01_f32
         } else {
             1.0_f32
@@ -485,7 +506,7 @@ mod tests {
         }
         let bytes = std::fs::read(&body_path).unwrap();
         let character = DnaV28Character::from_bytes(&bytes).unwrap();
-        let raw = deterministic_raw(character.document.definition.raw_control_names.len());
+        let raw = deterministic_raw(character.document().definition.raw_control_names.len());
         let evaluation = character.evaluate(&raw, 0).unwrap();
         let output = character.evaluate_persona_output(&raw, 0).unwrap();
         assert_eq!(output.psd_values.len(), TOTAL_PSD_CHANNELS);
@@ -657,11 +678,12 @@ mod tests {
         for v in raw.iter_mut().step_by(17) {
             *v = 0.65;
         }
-        let baseline = DnaV28Evaluator::new(&character.document)
+        let baseline = DnaV28Evaluator::new(character.document())
             .unwrap()
             .evaluate_lod(&raw, 0)
             .unwrap();
-        let expected_output = evaluation_to_persona_output(&character.document, &baseline).unwrap();
+        let expected_output =
+            evaluation_to_persona_output(character.document(), &baseline).unwrap();
 
         let mut scratch = DnaV28EvalScratch::new();
         let mut output = PersonaRigOutput::default();
@@ -690,11 +712,11 @@ mod tests {
         let iters = 100;
         let t0 = Instant::now();
         for _ in 0..iters {
-            let eval = DnaV28Evaluator::new(black_box(&character.document))
+            let eval = DnaV28Evaluator::new(black_box(character.document()))
                 .unwrap()
                 .evaluate_lod(black_box(&raw), 0)
                 .unwrap();
-            black_box(evaluation_to_persona_output(&character.document, &eval).unwrap());
+            black_box(evaluation_to_persona_output(character.document(), &eval).unwrap());
         }
         let before_us = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
 
@@ -715,5 +737,181 @@ mod tests {
             "DNA28_RUNTIME_BENCH (160r/128p/200j): before={before_us:.1}us -> after={after_us:.1}us ({:.1}x) max_diff={max_diff:.2e}",
             before_us / after_us.max(1e-9)
         );
+    }
+
+    #[test]
+    fn document_mut_invalidates_eval_and_skin_caches_without_affecting_clones() {
+        use crate::dna_v28::{
+            DnaV28AnimatedMaps, DnaV28Behavior, DnaV28BlendShapeChannels, DnaV28ConditionalTable,
+            DnaV28Controls, DnaV28CoordinateSystem, DnaV28Definition, DnaV28Descriptor,
+            DnaV28Face, DnaV28Geometry, DnaV28JointBehaviorMetadata, DnaV28JointGroup,
+            DnaV28JointRepresentation, DnaV28Joints, DnaV28LodMapping, DnaV28MeshGeometry,
+            DnaV28PsdMatrix, DnaV28SurjectiveMapping, DnaV28VertexLayout, DnaV28VertexSkinWeights,
+        };
+
+        let document = DnaV28Document {
+            version: [2, 8],
+            descriptor: DnaV28Descriptor {
+                name: "cache_invalidation".to_owned(),
+                archetype: 0,
+                gender: 0,
+                age: 30,
+                metadata: Vec::new(),
+                translation_unit: 0,
+                rotation_unit: 0,
+                coordinate_system: DnaV28CoordinateSystem { x: 0, y: 1, z: 2 },
+                lod_count: 1,
+                max_lod: 0,
+                db_complexity: String::new(),
+                db_name: String::new(),
+            },
+            definition: DnaV28Definition {
+                lod_joint_mapping: DnaV28LodMapping {
+                    lods: vec![0],
+                    indices: vec![vec![0]],
+                },
+                lod_blend_shape_mapping: DnaV28LodMapping {
+                    lods: vec![0],
+                    indices: vec![Vec::new()],
+                },
+                lod_animated_map_mapping: DnaV28LodMapping {
+                    lods: vec![0],
+                    indices: vec![Vec::new()],
+                },
+                lod_mesh_mapping: DnaV28LodMapping {
+                    lods: vec![0],
+                    indices: vec![vec![0]],
+                },
+                gui_control_names: Vec::new(),
+                raw_control_names: vec!["ctrl_0".to_owned()],
+                joint_names: vec!["root".to_owned()],
+                blend_shape_channel_names: Vec::new(),
+                animated_map_names: Vec::new(),
+                mesh_names: vec!["mesh_0".to_owned()],
+                mesh_blend_shape_channel_mapping: DnaV28SurjectiveMapping {
+                    from: Vec::new(),
+                    to: Vec::new(),
+                },
+                joint_hierarchy: vec![0],
+                neutral_joint_translations: vec![[0.0, 0.0, 0.0]],
+                neutral_joint_rotations: vec![[0.0, 0.0, 0.0]],
+            },
+            behavior: Some(DnaV28Behavior {
+                controls: DnaV28Controls {
+                    psd_count: 0,
+                    conditionals: DnaV28ConditionalTable {
+                        input_indices: Vec::new(),
+                        output_indices: Vec::new(),
+                        from_values: Vec::new(),
+                        to_values: Vec::new(),
+                        slope_values: Vec::new(),
+                        cut_values: Vec::new(),
+                    },
+                    psds: DnaV28PsdMatrix {
+                        rows: Vec::new(),
+                        columns: Vec::new(),
+                        values: Vec::new(),
+                    },
+                },
+                joints: DnaV28Joints {
+                    row_count: 9,
+                    col_count: 1,
+                    joint_groups: vec![DnaV28JointGroup {
+                        lods: vec![2],
+                        input_indices: vec![0],
+                        // tx (0) and rz (5)
+                        output_indices: vec![0, 5],
+                        values: vec![1.0, 90.0],
+                        joint_indices: vec![0],
+                    }],
+                },
+                blend_shape_channels: DnaV28BlendShapeChannels {
+                    lods: vec![0],
+                    input_indices: Vec::new(),
+                    output_indices: Vec::new(),
+                },
+                animated_maps: DnaV28AnimatedMaps {
+                    lods: vec![0],
+                    conditionals: DnaV28ConditionalTable {
+                        input_indices: Vec::new(),
+                        output_indices: Vec::new(),
+                        from_values: Vec::new(),
+                        to_values: Vec::new(),
+                        slope_values: Vec::new(),
+                        cut_values: Vec::new(),
+                    },
+                },
+            }),
+            geometry: Some(DnaV28Geometry {
+                meshes: vec![DnaV28MeshGeometry {
+                    byte_size: 0,
+                    vertex_position_count: 1,
+                    vertex_texture_coordinate_count: 1,
+                    vertex_normal_count: 1,
+                    vertex_layout_count: 1,
+                    face_count: 1,
+                    maximum_influence_per_vertex: 1,
+                    skin_weight_count: 1,
+                    blend_shape_target_count: 0,
+                    positions: vec![[1.0, 0.0, 0.0]],
+                    texture_coordinates: vec![[0.0, 0.0]],
+                    normals: vec![[0.0, 1.0, 0.0]],
+                    vertex_layouts: vec![DnaV28VertexLayout {
+                        position_index: 0,
+                        texture_coordinate_index: 0,
+                        normal_index: 0,
+                    }],
+                    faces: vec![DnaV28Face {
+                        layout_indices: vec![0, 0, 0],
+                    }],
+                    skin_weights: vec![DnaV28VertexSkinWeights {
+                        weights: vec![1.0],
+                        joint_indices: vec![0],
+                    }],
+                    blend_shape_targets: Vec::new(),
+                }],
+            }),
+            descriptor_ext: None,
+            joint_behavior_metadata: Some(DnaV28JointBehaviorMetadata {
+                joint_representations: vec![DnaV28JointRepresentation {
+                    translation: 0,
+                    rotation: 0,
+                    scale: 0,
+                }],
+            }),
+            twist_swing: None,
+            rbf: None,
+        };
+
+        let original = DnaV28Character::from_document(document);
+        let raw = [1.0_f32];
+        // Warm both eval_plan and skin_cache before cloning.
+        let orig_eval = original.evaluate(&raw, 0).unwrap();
+        let orig_skin = original.skin(&raw, 0).unwrap();
+        assert_eq!(orig_eval.joint_outputs.as_deref().unwrap()[0], 1.0);
+
+        let mut edited = original.clone();
+        edited
+            .document_mut()
+            .behavior
+            .as_mut()
+            .unwrap()
+            .joints
+            .joint_groups[0]
+            .values[0] = 3.5;
+        edited.document_mut().definition.neutral_joint_translations[0] = [10.0, 0.0, 0.0];
+
+        let expected_eval = DnaV28Evaluator::new(edited.document())
+            .unwrap()
+            .evaluate_lod(&raw, 0)
+            .unwrap();
+        let expected_skin = skin_dna_v28(edited.document(), Some(&expected_eval), 0).unwrap();
+        assert_ne!(orig_eval, expected_eval);
+        assert_ne!(orig_skin, expected_skin);
+
+        assert_eq!(edited.evaluate(&raw, 0).unwrap(), expected_eval);
+        assert_eq!(edited.skin(&raw, 0).unwrap(), expected_skin);
+        assert_eq!(original.evaluate(&raw, 0).unwrap(), orig_eval);
+        assert_eq!(original.skin(&raw, 0).unwrap(), orig_skin);
     }
 }
