@@ -3,13 +3,16 @@
 //! A crutch lies in its own axes: the middle of the grip is the origin, Z runs ahead along the
 //! grip, Y up along the shaft, and the tip stands straight below at `-long`. The cuff sits above,
 //! where the forearm is. The walk itself belongs to `foreplay_motion`.
+use super::DynDraw;
 use super::skis::tube;
 use super::things::{Build, Stuff};
 use crate::mesh::Mesh;
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_anatomy::pose::bone_index;
+use foreplay_motion::crutches::Crutch as Held;
 use foreplay_people::Person;
 use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
 
 const fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
@@ -26,8 +29,8 @@ const UPPER: f32 = 0.0125;
 const LOWER: f32 = 0.0110;
 /// The shaft stands behind the middle of the grip, metres.
 const BEHIND: f32 = 0.060;
-/// How far the part above the grip leans back, radians. GUESS: about 15 degrees.
-const LEAN: f32 = 0.26;
+/// How far the part above the grip leans back, radians: as the forearm that walks on it.
+const LEAN: f32 = foreplay_motion::crutches::BEND;
 /// The buttons that set the length sit this far apart: one inch.
 const STEP: f32 = 0.0254;
 
@@ -165,6 +168,67 @@ pub fn held(grip: Vec3, down: Vec3, ahead: Vec3) -> Mat4 {
     Mat4::from_cols(up.cross(z).extend(0.0), up.extend(0.0), z.extend(0.0), grip.extend(1.0))
 }
 
+/// The two crutches of somebody, in their hands or on the floor beside where they sit.
+pub struct Pair {
+    /// The leg they spare, `true` for the left.
+    pub left: bool,
+    size: Crutch,
+    model: Arc<Mesh>,
+    /// Where each is, and since how long it has been on its way between hand and floor.
+    at: [(Vec3, Quat); 2],
+    from: [(Vec3, Quat); 2],
+    down: bool,
+    since: f32,
+}
+
+/// Seconds from the hand to the floor or back. GUESS.
+const LAYS: f32 = 0.9;
+
+impl Pair {
+    /// For somebody who spares that leg on crutches of this length ([`foreplay_people::mover::Mover::on_crutches`]).
+    pub fn new(person: &Person, left: bool, long: f32) -> Option<Self> {
+        let size = Crutch { long, ..Crutch::fit(person)? };
+        let none = [(Vec3::ZERO, Quat::IDENTITY); 2];
+        Some(Self { left, size, model: Arc::new(size.model()), at: none, from: none, down: false, since: f32::INFINITY })
+    }
+
+    /// Flat on the floor at `at`, beside each other, the tips to where `yaw` looks.
+    fn floor(&self, at: Vec3, yaw: f32) -> [(Vec3, Quat); 2] {
+        // On its side: the handle level, the cuff and the rubber on the ground.
+        let (cuff, tip) = (0.5 * self.size.arm + 0.004, 0.0215);
+        let sinks = (cuff - tip) / (self.size.long + self.size.cuff);
+        let turn = Quat::from_rotation_y(yaw);
+        [-1.0, 1.0].map(|k: f32| {
+            // One handle to each side, so that they do not lie on each other.
+            let shaft = turn * v(0.0, sinks, -1.0).normalize();
+            let handle = turn * v(k, 0.0, 0.0);
+            let turn = Quat::from_mat3(&bevy_math::Mat3::from_cols(shaft.cross(handle), shaft, handle));
+            (at + Quat::from_rotation_y(yaw) * v(0.09 * k, tip + sinks * self.size.long, 0.0), turn)
+        })
+    }
+
+    /// In the hands as `held` says, or else on the floor at that place.
+    pub fn step(&mut self, held: Option<[Held; 2]>, place: (Vec3, f32), dt: f32) {
+        let to = held.map_or_else(|| self.floor(place.0, place.1), |h| h.map(|c| (c.grip, c.turn)));
+        if self.down != held.is_none() {
+            (self.down, self.from) = (held.is_none(), self.at);
+            self.since = if self.since == f32::INFINITY && self.at[0].0 == Vec3::ZERO { LAYS } else { 0.0 };
+        }
+        self.since += dt;
+        let t = (self.since / LAYS).clamp(0.0, 1.0);
+        let share = t * t * (3.0 - 2.0 * t);
+        for ((at, from), to) in self.at.iter_mut().zip(self.from).zip(to) {
+            // Not from the other end of the town.
+            let share = if from.0.distance(to.0) > 2.5 { 1.0 } else { share };
+            *at = (from.0.lerp(to.0, share), from.1.slerp(to.1, share));
+        }
+    }
+
+    pub fn draws(&self) -> impl Iterator<Item = DynDraw> + use<'_> {
+        self.at.iter().map(|(at, turn)| DynDraw { mesh: self.model.clone(), model: Mat4::from_rotation_translation(*turn, *at), skin: None })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +247,70 @@ mod tests {
             let mid = tip.iter().map(|p| Vec3::from(p.pos)).sum::<Vec3>() / tip.len() as f32;
             assert!(mid.x.hypot(mid.z) < 0.006, "straight below the grip: {mid}");
             assert!(hi.y > c.cuff && m.vertices.iter().all(|p| Vec3::from(p.pos).is_finite() && (Vec3::from(p.normal).length() - 1.0).abs() < 0.01));
+        }
+    }
+
+    /// They lie flat, on the floor and not in it, and come up again without a jump.
+    #[test]
+    fn crutches_lie_on_the_floor_and_come_back() {
+        let person = Person::new(&PersonRecipe::woman(5, 1.68, 62.0)).expect("a person");
+        let mut p = Pair::new(&person, true, 0.80).expect("arms");
+        let hand = |x: f32| Held { grip: v(x, 0.80, 0.1), turn: Quat::IDENTITY, tip: v(x, 0.0, 0.1), stands: true };
+        let held = Some([hand(0.3), hand(-0.3)]);
+        let place = (v(0.4, 0.0, 0.0), 0.7);
+        p.step(held, place, 0.03);
+        assert_eq!(p.at[0].0, v(0.3, 0.80, 0.1), "in the hand at once");
+        let mut was = p.at;
+        for n in 0..120 {
+            p.step(if n < 60 { None } else { held }, place, 0.03);
+            for (a, b) in was.iter().zip(&p.at) {
+                assert!(a.0.distance(b.0) < 0.08 && a.1.angle_between(b.1) < 0.2, "jumps at {n}");
+            }
+            was = p.at;
+            if n == 59 {
+                let low: Vec<f32> = p.draws().flat_map(|d| d.mesh.vertices.iter().map(|q| d.model.transform_point3(q.pos.into()).y).collect::<Vec<_>>()).collect();
+                let (lo, hi) = low.iter().fold((9.0f32, -9.0f32), |(a, b), y| (a.min(*y), b.max(*y)));
+                assert!(lo.abs() < 0.012 && hi < 0.14, "from {lo} to {hi}");
+            }
+        }
+        assert!(p.at[1].0.distance(v(-0.3, 0.80, 0.1)) < 1e-4);
+    }
+
+    /// Prints where the forearm really is at the cuff.
+    #[test]
+    fn the_cuff_goes_round_the_forearm() {
+        use foreplay_motion::reflex::Wits;
+        use foreplay_people::mover::{MotionLibrary, Mover};
+        let library = MotionLibrary::own(&foreplay_motion::own::Style::relaxed());
+        for who in [PersonRecipe::man(3, 1.86, 96.0), PersonRecipe::man(4, 1.75, 70.0), PersonRecipe::woman(5, 1.62, 55.0)] {
+            let person = Person::new(&who).expect("a person");
+            let mut mover = Mover::new(&library, &person, [0.0; 3], 0.0).expect("legs");
+            let long = mover.on_crutches(&person, Some(foreplay_people::Side::Left), 0.017).expect("hands");
+            let c = Crutch { long, ..Crutch::fit(&person).expect("arms") };
+            println!("{c:?}");
+            let fore = ["L", "R"].map(|s| ["ulna", "radius"].map(|b| bone_index(&person.anatomy, &format!("{b}.{s}")).expect("a forearm")));
+            for i in 0..200 {
+                mover.follow_on([0.0, 0.0, i as f32 / 100.0], 0.0, [0.0, 0.0, 0.6], 1.0 / 60.0, Wits::default(), &|_| 0.0);
+                if i < 80 || i % 40 != 0 {
+                    continue;
+                }
+                let skin = person.pose(&mover.pose(0.0)).expect("a pose");
+                for (k, h) in mover.crutches().expect("crutches").into_iter().enumerate() {
+                    let own = Mat4::from_rotation_translation(h.turn, h.grip).inverse();
+                    let mats = person.bone_matrices(&mover.pose(0.0)).expect("bones");
+                    for n in ["humerus", "ulna", "carpal_proximal", "finger_proximal_3", "finger_proximal_2", "finger_proximal_5"] {
+                        let b = bone_index(&person.anatomy, &format!("{n}.{}", ["L", "R"][k])).expect("a bone");
+                        let at = person.anatomy.bones()[b].head;
+                        let p = Vec3::from(foreplay_anatomy::pose::affine_point(&mats[b], [at[0], at[1], at[2]]));
+                        println!("    {n} {:.3}", own.transform_point3(p));
+                    }
+                    for up in [0.5 * c.cuff, c.cuff - 0.03, c.cuff, c.cuff + 0.03] {
+                        let ring: Vec<Vec3> = skin.iter().zip(&person.body.bones).filter(|(_, b)| fore[k].contains(&(b[0] as usize))).map(|(p, _)| own.transform_point3((*p).into())).filter(|p| (p.y - up).abs() < 0.008).collect();
+                        let (lo, hi) = ring.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), p| (a.min(*p), b.max(*p)));
+                        println!("  {i} hand {k} at {up:.3}: x {:.3}..{:.3} z {:.3}..{:.3}", lo.x, hi.x, lo.z, hi.z);
+                    }
+                }
+            }
         }
     }
 

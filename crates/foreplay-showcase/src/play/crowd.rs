@@ -25,6 +25,7 @@ use self::street::Street;
 use super::band;
 use super::brawl::{gives_way, Brawl, Fighter};
 use super::court::Baller;
+use super::crutches::Pair;
 use super::dancers::Couple;
 use super::game::DT;
 use super::hero::anim::Held;
@@ -43,7 +44,7 @@ use super::voices::{VoiceCast, help_cry, pain_cry, Heard, Lines, SpeechIntent, V
 use super::{DynDraw, TexturedDraw};
 use crate::layout::{Layout, RoadKind};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use foreplay_people::{FaceMuscles, Mover, Partner, Person, PersonRecipe, Style};
+use foreplay_people::{FaceMuscles, Mover, Partner, Person, PersonRecipe, Side, Style};
 use foreplay_eris::cast::{Deed, Social, Who};
 use foreplay_eris::inner::Feels;
 use foreplay_eris::living::land::PlaceId;
@@ -134,6 +135,8 @@ pub struct Walker {
     marks: Vec<Mark>,
     /// The arm that hangs in a sling, `true` for the left.
     sling: Option<bool>,
+    /// The leg that takes no weight, `true` for the left: they go on crutches.
+    spares: Option<bool>,
     /// Behind the door of this place, where nobody sees them.
     pub inside: Option<PlaceId>,
     /// While they are inside a clinic: the bed of the hospital they lie in, and since when.
@@ -512,7 +515,8 @@ fn come_to(w: &mut Walker, nav: &NavGraph, world: &dyn WorldQuery, goal: Vec2, y
     let off = goal - here;
     let far = off.length();
     if far > 0.03 {
-        let want = w.pace.min(0.12 + 1.6 * far);
+        let own = if w.spares.is_some() { foreplay_motion::crutches::PACE } else { w.pace };
+        let want = own.min(0.12 + 1.6 * far);
         w.speed += (want - w.speed) * (1.0 - (-6.0 * dt).exp());
         let p = here + off / far * (w.speed * dt).min(far);
         w.pos = Vec3::new(p.x, nav.stand_height(world, p), p.y);
@@ -586,7 +590,7 @@ impl Crowd {
         }
         let mut walkers = Vec::new();
         for i in 0..size() {
-            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, stuck: 0.0, tries: 0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default(), lies: None, was_lying: false, fall_cool: 0.0, shock: None, aim: None, goal: None, inside: None, aches: Aches::default(), pale: 0.0, marks: Vec::new(), sling: None, bed: None };
+            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, stuck: 0.0, tries: 0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default(), lies: None, was_lying: false, fall_cool: 0.0, shock: None, aim: None, goal: None, inside: None, aches: Aches::default(), pale: 0.0, marks: Vec::new(), sling: None, spares: None, bed: None };
             let start = Self::destination(&places, &mut w);
             let p = start + Vec2::new(w.rand() - 0.5, w.rand() - 0.5) * 6.0;
             w.pos = Vec3::new(p.x, nav.stand_height(world, p), p.y);
@@ -1169,6 +1173,7 @@ impl Crowd {
                     _ if number.is_some() => number == Some(i),
                     "talking" => self.voices[i].talks(),
                     "sling" => w.sling.is_some(),
+                    "crutches" => w.spares.is_some(),
                     "anybody" => true,
                     _ => w.errand.is_some_and(|e| e.at_it.is_some() && self.stands.stands[e.spot.stand].knack.id == who),
                 }
@@ -1382,7 +1387,13 @@ impl Crowd {
             let footing = if let Some(l) = self.lives.as_mut().filter(|l| i < l.steps.len()) {
                 l.steps[i].pace(world, &l.world, &mut l.footing, l.who[i], w.pos, dir, now)
             } else { 1.0 };
-            let target_speed = if blocked_ahead { 0.0 } else { self.street.haste(i).unwrap_or_else(|| w.pace * Bearing::of(&self.stands.mood(w.who).all()).pace) * w.aches.pace() * footing };
+            let target_speed = if blocked_ahead {
+                0.0
+            } else if w.spares.is_some() {
+                foreplay_motion::crutches::PACE * footing
+            } else {
+                self.street.haste(i).unwrap_or_else(|| w.pace * Bearing::of(&self.stands.mood(w.who).all()).pace) * w.aches.pace() * footing
+            };
             w.speed += (target_speed - w.speed) * (1.0 - (-4.0 * dt).exp());
             // Who stands in a doorway can leave it.
             let leaves = self.lives.is_some() && (w.tries > 3 || world.blocked(w.pos, 0.25));
@@ -1546,7 +1557,7 @@ impl Crowd {
                 return true;
             }
             let stay = if leisure { 14.0 + 30.0 * w.rand() } else { STAYS };
-            let long = hands.map_or(stay, |h| h.start(&self.stands, &spot, sling, stay));
+            let long = hands.map_or(stay, |h| h.start(&self.stands, &spot, w.sling, stay));
             w.errand = Some(Errand { spot, at_it: Some((0.0, long)) });
             w.body.step(&Senses { wish: Move::Use, ..Senses::default() }, true, 0.0);
         }
@@ -1565,7 +1576,7 @@ impl Crowd {
             w.aches = lives.aches(i);
             w.pale = lives.pale(i);
             w.marks = lives.marks(i);
-            w.sling = lives.sling(i);
+            (w.sling, w.spares) = (lives.sling(i), lives.crutches(i));
             if self.fights.iter().any(|f| f.of(i).is_some()) || self.street.duels.iter().any(|d| d.who == i) {
                 continue;
             }
@@ -1657,7 +1668,7 @@ impl Crowd {
             w.aches = l.aches(i);
             w.pale = l.pale(i);
             w.marks = l.marks(i);
-            w.sling = l.sling(i);
+            (w.sling, w.spares) = (l.sling(i), l.crutches(i));
             ev
         });
         let severe = speed >= 8.0;
@@ -1700,7 +1711,7 @@ impl Crowd {
     fn shows_harm(&mut self, i: usize) {
         if let Some(l) = &self.lives {
             let w = &mut self.walkers[i];
-            (w.aches, w.pale, w.marks, w.sling) = (l.aches(i), l.pale(i), l.marks(i), l.sling(i));
+            (w.aches, w.pale, w.marks, w.sling, w.spares) = (l.aches(i), l.pale(i), l.marks(i), l.sling(i), l.crutches(i));
         }
     }
 
@@ -1725,7 +1736,7 @@ impl Crowd {
                 w.aches = l.aches(i);
                 w.pale = l.pale(i);
                 w.marks = l.marks(i);
-                w.sling = l.sling(i);
+                (w.sling, w.spares) = (l.sling(i), l.crutches(i));
             }
             self.walkers[i].fall_cool = 4.0;
             self.cry_pain(i, hard >= 0.35);
@@ -1946,7 +1957,7 @@ impl Crowd {
                         w.aches = lives.aches(i);
                         w.pale = lives.pale(i);
                         w.marks = lives.marks(i);
-                        w.sling = lives.sling(i);
+                        (w.sling, w.spares) = (lives.sling(i), lives.crutches(i));
                     }
                 }
                 for k in 0..2 {
@@ -2533,6 +2544,9 @@ enum Comes {
     Hair(Box<Tresses>),
 }
 
+/// Half the thickness of the grip of a crutch, metres ([`crutches`](super::crutches)).
+const GRIP: f32 = 0.017;
+
 struct PersonBody {
     body: Away<Box<GamePerson>>,
     mover: Mover,
@@ -2541,6 +2555,7 @@ struct PersonBody {
     /// For dancing with somebody.
     partner: Option<Partner>,
     last_t: Option<f32>,
+    crutches: Option<Pair>,
     /// The last pose that was made beside the game, and where they were then.
     fresh: Arc<Mutex<Option<Lod>>>,
 }
@@ -2635,7 +2650,7 @@ struct Around<'a> {
 
 impl PersonBody {
     fn new(body: GamePerson, mover: Mover, hands: Option<Hands>, ball: Option<Baller>, partner: Option<Partner>) -> Self {
-        Self { body: Away::new(Box::new(body)), mover, hands, ball, partner, last_t: None, fresh: Arc::default() }
+        Self { body: Away::new(Box::new(body)), mover, hands, ball, partner, last_t: None, crutches: None, fresh: Arc::default() }
     }
 
     /// Walker `w`, number `i`, `d` metres from the eye: in a `fresh` pose, or in the last one moved along.
@@ -2655,6 +2670,25 @@ impl PersonBody {
         // Always refresh wounds, pallor, and slings regardless of busy/bed/sitting/dancing state.
         apply_harm_visuals(&mut self.body, w);
         let mood = stands.mood(w.who).over(w.shock_feels(stands.clock as f32).all());
+        let spares = w.spares.filter(|_| !busy);
+        if w.spares != self.crutches.as_ref().map(|c| c.left) || spares.is_none() {
+            self.mover.on_crutches(&self.body.person, None, 0.0);
+        }
+        if let Some(left) = w.spares {
+            let side = if left { Side::Left } else { Side::Right };
+            if self.crutches.as_ref().is_none_or(|c| c.left != left) {
+                let long = self.mover.on_crutches(&self.body.person, Some(side), GRIP);
+                self.crutches = long.and_then(|l| Pair::new(&self.body.person, left, l));
+                if busy {
+                    self.mover.on_crutches(&self.body.person, None, 0.0);
+                }
+            }
+            if !busy {
+                self.mover.on_crutches(&self.body.person, Some(side), GRIP);
+            }
+        } else {
+            self.crutches = None;
+        }
         if busy {
             // What they use stands on a flat floor.
             self.mover.follow(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt);
@@ -2675,6 +2709,12 @@ impl PersonBody {
                 self.body.caught(s.strength, s.toward(a.pos, a.yaw, a.velocity, 1.6));
             }
         }
+        if let Some(c) = &mut self.crutches {
+            // Beside where they sit, on the side away from the thing.
+            let beside = w.errand.filter(|e| e.at_it.is_some()).map_or(1.0, |e| if (Quat::from_rotation_y(-a.yaw) * (e.spot.enter - e.spot.at)).x < -0.1 { -1.0 } else { 1.0 });
+            let place = (a.pos + Quat::from_rotation_y(a.yaw) * Vec3::new(0.40 * beside, 0.0, 0.0), a.yaw);
+            c.step(self.mover.crutches(), place, dt);
+        }
         // From here on over a floor at the walker's own height.
         let floor = if self.mover.on_ground() { a.pos.y } else { 0.0 };
         if let (true, Some(l)) = (seen && (!busy || using_thing), made) {
@@ -2693,6 +2733,7 @@ impl PersonBody {
         if close {
             self.body.feels = mood.over(self.mover.feels());
         }
+        let sticks: Vec<DynDraw> = self.crutches.iter().flat_map(Pair::draws).collect();
         let mut pending_hand = None;
         if can_aside_thing {
             if let (Some(Errand { spot, at_it: Some((since, long)) }), Some(hands), Some(l)) = (w.errand, &mut self.hands, &*lod) {
@@ -2705,7 +2746,8 @@ impl PersonBody {
                         let draws = l.draws_at(a.pos, a.yaw);
                         let into = self.fresh.clone();
                         self.body.send_ahead(move |b| {
-                            let Some((draws, _)) = plan.finish(b, t, None) else { return };
+                            let Some((mut draws, _)) = plan.finish(b, t, None) else { return };
+                            draws.extend(sticks);
                             *into.lock().unwrap_or_else(PoisonError::into_inner) = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
                         });
                         return draws;
@@ -2741,13 +2783,14 @@ impl PersonBody {
                 if close {
                     b.swing_cheeks(&mut laid.skin, laid.skull, laid.turn, here, t);
                 }
-                let draws = b.wears(laid, t, here);
+                let mut draws = b.wears(laid, t, here);
+                draws.extend(sticks);
                 *into.lock().unwrap_or_else(PoisonError::into_inner) = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
             });
             return draws;
         }
         let Some(mut laid) = self.body.lay(&pose, skull, turn) else { return Vec::new() };
-        let draws = if let (Some(Game { at_it: Some(_) }), Some(ball)) = (w.game, &mut self.ball) {
+        let mut draws = if let (Some(Game { at_it: Some(_) }), Some(ball)) = (w.game, &mut self.ball) {
             ball.draws(&mut self.body, t, &laid.moved(here), close)
         } else if let (Some((c, k)), Some(partner)) = (dance, &mut self.partner) {
             c.draws(k, partner, &mut self.body, stands.clock, t, &laid.moved(here), close)
@@ -2767,6 +2810,7 @@ impl PersonBody {
             }
             self.body.wears(laid, t, here)
         };
+        draws.extend(sticks);
         *lod = Some(Lod { draws: draws.clone(), textured: Vec::new(), at: (a.pos, a.yaw) });
         draws
     }

@@ -50,3 +50,4 @@ All read through a fetch tool's summary.
 
 ## Forearm crutches
 Set ([Lane Community College, physical therapist assistants](https://media.lanecc.edu/users/howardc/PTA104L/104LAmbAids/104LAmbAids5.html), read through a fetch tool): the grip as high as the wrist crease of a hanging arm, the elbow then bent 20 to 30 degrees, the cuff 1 to 1.5 inches below the crease of the elbow.
+How long: up to 6 weeks without weight after a broken ankle ([NHS Fife](https://nhsfife.org/services/all-services/patient-advice/ankle-fractures-non-weight-bearing)). The leaflets of King's College Hospital on [nailed shins](https://kch.nhs.uk/wp-content/uploads/2023/01/Tibial-IM-nail-v5.pdf) and [thighs](https://www.kch.nhs.uk/wp-content/uploads/2023/01/Femoral-IM-nail-v5.pdf) leave it to the surgeon, so six weeks there is a guess.

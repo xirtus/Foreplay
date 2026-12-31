@@ -412,6 +412,14 @@ impl Lives {
         all.iter().find(|j| j.in_a_sling(self.world.now)).map(|j| j.left)
     }
 
+    /// Which leg of walker `i` takes no weight, `true` for the left: they go on two crutches. Not
+    /// with an arm in a sling, and not with both legs broken (GUESS: somebody would have to push them).
+    pub fn crutches(&self, i: usize) -> Option<bool> {
+        let mut all = self.world.who(self.who[i]).injuries.iter().filter(|j| j.on_crutches(self.world.now));
+        let left = all.next()?.left;
+        (self.sling(i).is_none() && all.all(|j| j.left == left)).then_some(left)
+    }
+
     /// How ill or hurt walker `i` looks, 0 to 1.
     pub fn pale(&self, i: usize) -> f32 {
         // GUESS: nobody shows it before a third of their health is gone.
