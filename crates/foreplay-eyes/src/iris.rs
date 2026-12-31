@@ -186,6 +186,16 @@ impl IrisMaps {
     /// Grow an iris. `n_theta` x `n_rho` grid (2048 x 384 is plenty for 4K).
     #[must_use]
     pub fn grow(r: &IrisRecipe, n_theta: usize, n_rho: usize) -> Self {
+        if n_theta == 0 || n_rho == 0 {
+            return Self {
+                n_theta,
+                n_rho,
+                height: Vec::new(),
+                albedo: Vec::new(),
+                shade: Vec::new(),
+                cavity: Vec::new(),
+            };
+        }
         let n = n_theta * n_rho;
         let tau = std::f32::consts::TAU;
         let mut height = vec![0.0f32; n];
@@ -197,7 +207,7 @@ impl IrisMaps {
         let mut rng = Rng::new(r.seed ^ 0x1215);
         let seed = r.seed;
         let idx = |i: usize, j: usize| j * n_theta + i;
-        let drho = 1.0 / (n_rho - 1) as f32;
+        let drho = 1.0 / n_rho.saturating_sub(1).max(1) as f32;
         let dth = tau / n_theta as f32;
 
         // Collarette radius per angle: wavy with sharper zig-zag teeth.
@@ -210,13 +220,27 @@ impl IrisMaps {
                 + 0.03 * (th * teeth + 1.7 * fbm(a * 5.0, 1.0, 0.0, 5, 2, seed)).sin().abs()
         };
 
+        // Precompute angle-only [coll, rw, rh, ruff_edge] once over 0..n_theta.
+        let angle_params: Vec<[f32; 4]> = (0..n_theta)
+            .map(|i| {
+                let th = i as f32 * dth;
+                let a = th / tau;
+                [
+                    coll(th),
+                    0.026 + 0.012 * fbm(a * 23.0, 2.0, 0.0, 23, 2, seed ^ 0xc013).abs(),
+                    0.08 * (0.7 + 0.6 * fbm(a * 13.0, 4.0, 0.0, 13, 2, seed ^ 0xc014).abs()),
+                    0.016 + 0.006 * fbm(a * 80.0, 0.0, 1.0, 80, 2, seed ^ 0x2ff),
+                ]
+            })
+            .collect();
+
         // 1. Pigment fields.
         for j in 0..n_rho {
             let rho = j as f32 * drho;
             for i in 0..n_theta {
                 let th = i as f32 * dth;
                 let a = th / tau;
-                let c = coll(th);
+                let c = angle_params[i][0];
                 // The pupillary-zone colour bleeds unevenly into the ciliary
                 // zone: flames along the fibres, no drawn edge.
                 let bleed = 0.07 * fbm(a * 40.0, rho * 2.0, 6.0, 40, 3, seed ^ 0xb1ed);
@@ -333,18 +357,13 @@ impl IrisMaps {
         // 3. Collarette ridge, 6. pupillary ruff.
         for j in 0..n_rho {
             let rho = j as f32 * drho;
-            for i in 0..n_theta {
-                let th = i as f32 * dth;
-                let a = th / tau;
+            for (i, &[c, rw, rh, ruff_edge]) in angle_params.iter().enumerate() {
+                let a = (i as f32 * dth) / tau;
                 let k = idx(i, j);
-                let c = coll(th);
                 // A raised, uneven rope: its height and width wander.
-                let rw = 0.026 + 0.012 * fbm(a * 23.0, 2.0, 0.0, 23, 2, seed ^ 0xc013).abs();
                 let ridge = (-((rho - c) / rw).powi(2)).exp();
-                let rh = 0.08 * (0.7 + 0.6 * fbm(a * 13.0, 4.0, 0.0, 13, 2, seed ^ 0xc014).abs());
                 height[k] += ridge * rh * r.relief;
                 fibre[k] += ridge * 0.7;
-                let ruff_edge = 0.016 + 0.006 * fbm(a * 80.0, 0.0, 1.0, 80, 2, seed ^ 0x2ff);
                 let ruff = smoothstep(ruff_edge, ruff_edge - 0.012, rho);
                 posterior[k] = posterior[k].max(ruff);
                 height[k] += ruff * 0.04;
@@ -471,6 +490,18 @@ impl IrisMaps {
 
         // Final albedo.
         let mut albedo = vec![Vec3::ZERO; n];
+        let arcus_angle: Vec<(f32, f32)> = if r.arcus > 0.0 {
+            (0..n_theta)
+                .map(|i| {
+                    let a = i as f32 / n_theta as f32;
+                    let round = smoothstep(1.0 - 1.2 * r.arcus, 1.15 - 0.55 * r.arcus, (a * tau).sin().abs());
+                    let wide = 0.12 + 0.05 * r.arcus + 0.03 * fbm(a * 9.0, 0.0, 8.0, 9, 2, seed ^ 0xa4c5);
+                    (round, wide)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         for k in 0..n {
             let mut p = pigment[k];
             p.eumelanin *= mel[k];
@@ -485,9 +516,8 @@ impl IrisMaps {
             if r.arcus > 0.0 {
                 // Fat in the cornea, a little in from its edge: first above and
                 // below, later all the way round.
-                let (rho, a) = ((k / n_theta) as f32 * drho, (k % n_theta) as f32 / n_theta as f32);
-                let round = smoothstep(1.0 - 1.2 * r.arcus, 1.15 - 0.55 * r.arcus, (a * tau).sin().abs());
-                let wide = 0.12 + 0.05 * r.arcus + 0.03 * fbm(a * 9.0, 0.0, 8.0, 9, 2, seed ^ 0xa4c5);
+                let rho = (k / n_theta) as f32 * drho;
+                let (round, wide) = arcus_angle[k % n_theta];
                 let ring = smoothstep(0.93 - wide, 0.95 - 0.5 * wide, rho) * smoothstep(1.0, 0.94, rho);
                 let milk = ring * round * (0.45 + 0.35 * r.arcus);
                 albedo[k] = albedo[k].lerp(Vec3::new(0.50, 0.50, 0.47), milk.min(0.8));
@@ -506,6 +536,9 @@ impl IrisMaps {
     /// Bilinear sample by (rho 0..1, theta radians).
     #[must_use]
     pub fn sample(&self, rho: f32, theta: f32) -> IrisSample {
+        if self.n_theta == 0 || self.n_rho == 0 {
+            return IrisSample { height: 0.0, albedo: Vec3::ZERO, cavity: 1.0, shade: 1.0 };
+        }
         let x = theta.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * self.n_theta as f32 - 0.5;
         let y = rho.clamp(0.0, 1.0) * (self.n_rho - 1) as f32;
         let (x0, y0) = (x.floor(), y.floor());
@@ -531,21 +564,82 @@ impl IrisMaps {
 }
 
 fn blur_polar(src: &[f32], nt: usize, nr: usize, rt: usize, rr: usize) -> Vec<f32> {
+    if nt == 0 || nr == 0 || src.len() < nt * nr {
+        return src.to_vec();
+    }
     let mut tmp = vec![0.0f32; src.len()];
+    let win_t = 2 * rt + 1;
+    let inv_t = 1.0 / win_t as f64;
+    let nt_i = nt as isize;
+    let rt_i = rt as isize;
+    let start_idx = (-rt_i).rem_euclid(nt_i) as usize;
+    let enter_idx = (rt_i + 1).rem_euclid(nt_i) as usize;
+    let full_wraps = win_t / nt;
+    let rem_wraps = win_t % nt;
+
     for j in 0..nr {
         let row = &src[j * nt..(j + 1) * nt];
-        let mut acc: f32 = (0..=2 * rt).map(|d| row[(d + nt - rt) % nt]).sum();
-        for i in 0..nt {
-            tmp[j * nt + i] = acc / (2 * rt + 1) as f32;
-            acc += row[(i + rt + 1) % nt] - row[(i + nt - rt) % nt];
+        let dst = &mut tmp[j * nt..(j + 1) * nt];
+        let mut acc = if full_wraps > 0 {
+            row.iter().map(|&v| f64::from(v)).sum::<f64>() * full_wraps as f64
+        } else {
+            0.0
+        };
+        let mut idx = start_idx;
+        for _ in 0..rem_wraps {
+            acc += f64::from(row[idx]);
+            idx += 1;
+            if idx == nt {
+                idx = 0;
+            }
+        }
+        let mut rem_i = start_idx;
+        let mut add_i = enter_idx;
+        for out_px in dst.iter_mut() {
+            *out_px = (acc * inv_t) as f32;
+            acc += f64::from(row[add_i]) - f64::from(row[rem_i]);
+            add_i += 1;
+            if add_i == nt {
+                add_i = 0;
+            }
+            rem_i += 1;
+            if rem_i == nt {
+                rem_i = 0;
+            }
         }
     }
+
     let mut out = vec![0.0f32; src.len()];
-    for i in 0..nt {
-        for j in 0..nr {
-            let (a, b) = (j.saturating_sub(rr), (j + rr).min(nr - 1));
-            let s: f32 = (a..=b).map(|jj| tmp[jj * nt + i]).sum();
-            out[j * nt + i] = s / (b - a + 1) as f32;
+    let mut col_acc = vec![0.0f64; nt];
+    let b0 = rr.min(nr - 1);
+    for jj in 0..=b0 {
+        let row = &tmp[jj * nt..(jj + 1) * nt];
+        for (acc, &v) in col_acc.iter_mut().zip(row) {
+            *acc += f64::from(v);
+        }
+    }
+    let inv0 = 1.0 / (b0 + 1) as f64;
+    for (dst, &acc) in out[..nt].iter_mut().zip(&col_acc) {
+        *dst = (acc * inv0) as f32;
+    }
+    for j in 1..nr {
+        if let Some(sub_row) = rr.checked_add(1).and_then(|s| j.checked_sub(s)) {
+            let row = &tmp[sub_row * nt..(sub_row + 1) * nt];
+            for (acc, &v) in col_acc.iter_mut().zip(row) {
+                *acc -= f64::from(v);
+            }
+        }
+        if let Some(add_row) = j.checked_add(rr).filter(|&r| r < nr) {
+            let row = &tmp[add_row * nt..(add_row + 1) * nt];
+            for (acc, &v) in col_acc.iter_mut().zip(row) {
+                *acc += f64::from(v);
+            }
+        }
+        let a = j.saturating_sub(rr);
+        let b = j.saturating_add(rr).min(nr - 1);
+        let inv = 1.0 / (b - a + 1) as f64;
+        for (dst, &acc) in out[j * nt..(j + 1) * nt].iter_mut().zip(&col_acc) {
+            *dst = (acc * inv) as f32;
         }
     }
     out
@@ -554,6 +648,33 @@ fn blur_polar(src: &[f32], nt: usize, nr: usize, rt: usize, rr: usize) -> Vec<f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn blur_polar_reference(src: &[f32], nt: usize, nr: usize, rt: usize, rr: usize) -> Vec<f32> {
+        if nt == 0 || nr == 0 {
+            return src.to_vec();
+        }
+        let nt_i = nt as isize;
+        let rt_i = rt as isize;
+        let mut tmp = vec![0.0f32; src.len()];
+        for j in 0..nr {
+            let row = &src[j * nt..(j + 1) * nt];
+            for i in 0..nt {
+                let s: f32 = (0..=2 * rt)
+                    .map(|d| row[(i as isize + d as isize - rt_i).rem_euclid(nt_i) as usize])
+                    .sum();
+                tmp[j * nt + i] = s / (2 * rt + 1) as f32;
+            }
+        }
+        let mut out = vec![0.0f32; src.len()];
+        for i in 0..nt {
+            for j in 0..nr {
+                let (a, b) = (j.saturating_sub(rr), (j + rr).min(nr - 1));
+                let s: f32 = (a..=b).map(|jj| tmp[jj * nt + i]).sum();
+                out[j * nt + i] = s / (b - a + 1) as f32;
+            }
+        }
+        out
+    }
 
     #[test]
     fn grows_deterministically_with_crypts_and_dark_ruff() {
@@ -566,5 +687,46 @@ mod tests {
         assert!(ruff.length() < mid.length() * 0.5, "{ruff} {mid}");
         let min_h = a.height.iter().copied().fold(f32::MAX, f32::min);
         assert!(min_h < -0.03, "crypts carve pits: {min_h}");
+    }
+
+    #[test]
+    fn small_and_empty_grids_do_not_underflow() {
+        let r = IrisRecipe::preset(IrisPreset::Blue, 7);
+        let small = IrisMaps::grow(&r, 4, 4);
+        assert_eq!(small.height.len(), 16);
+        assert!(small.height.iter().all(|h| h.is_finite()));
+        assert!(small.albedo.iter().all(|c| c.is_finite()));
+        assert!(small.cavity.iter().all(|v| v.is_finite()));
+        assert!(small.shade.iter().all(|v| v.is_finite()));
+        assert!(small.sample(0.5, 1.0).albedo.is_finite());
+
+        let unit = IrisMaps::grow(&r, 1, 1);
+        assert_eq!(unit.height.len(), 1);
+        assert!(unit.sample(0.0, 0.0).albedo.is_finite());
+
+        for (w, h) in [(0, 4), (4, 0), (0, 0)] {
+            let empty = IrisMaps::grow(&r, w, h);
+            assert!(empty.height.is_empty());
+            assert_eq!(empty.sample(0.5, 1.0).albedo, Vec3::ZERO);
+        }
+        assert!(blur_polar(&[], 0, 0, 6, 3).is_empty());
+        assert!(blur_polar(&[], 4, 0, 6, 3).is_empty());
+    }
+
+    #[test]
+    fn blur_polar_matches_naive_reference_within_1e_5() {
+        for (nt, nr, rt, rr) in [(64, 32, 6, 3), (4, 4, 6, 3), (3, 2, 5, 4)] {
+            let src: Vec<f32> = (0..nt * nr)
+                .map(|k| ((k * 997) % 100) as f32 * 0.01)
+                .collect();
+            let got = blur_polar(&src, nt, nr, rt, rr);
+            let want = blur_polar_reference(&src, nt, nr, rt, rr);
+            let max_err = got
+                .iter()
+                .zip(&want)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(max_err < 1e-5, "{nt}x{nr} r=({rt},{rr}) max_err={max_err}");
+        }
     }
 }

@@ -56,9 +56,12 @@ impl ScleraMaps {
     /// Grow the sclera for an eye whose limbus sits at polar angle `limbus_phi`.
     #[must_use]
     pub fn grow(r: &ScleraRecipe, limbus_phi: f32, n_az: usize, n_phi: usize) -> Self {
+        if n_az == 0 || n_phi == 0 {
+            return Self { n_az, n_phi, albedo: Vec::new(), bump: Vec::new() };
+        }
         let n = n_az * n_phi;
         let tau = std::f32::consts::TAU;
-        let dphi = PHI_MAX / (n_phi - 1) as f32;
+        let dphi = PHI_MAX / n_phi.saturating_sub(1).max(1) as f32;
         let daz = tau / n_az as f32;
         let mut vessel = vec![0.0f32; n];
         let mut deep = vec![0.0f32; n];
@@ -108,7 +111,7 @@ impl ScleraMaps {
                 wk.dir_az += (fbm(wk.phi * 20.0, wk.id as f32 * 1e-3, 0.0, 0, 2, wk.id) * 2.2
                     + fbm(wk.phi * 90.0, wk.id as f32 * 1e-3, 5.0, 0, 1, wk.id ^ 3) * 3.0)
                     * st
-                    / wk.phi.sin();
+                    / wk.phi.sin().max(0.2);
                 wk.dir_az *= 0.97;
                 wk.phi -= st;
                 wk.az += wk.dir_az * st * 4.0 / wk.phi.sin().max(0.2);
@@ -160,16 +163,19 @@ impl ScleraMaps {
         let blood = Vec3::new(0.52, 0.10, 0.09);
         let mut albedo = vec![Vec3::ZERO; n];
         let mut bump = vec![0.0f32; n];
+        let corner_az: Vec<f32> = (0..n_az).map(|i| (i as f32 * daz).cos().abs().powf(3.0)).collect();
         for j in 0..n_phi {
             let phi = j as f32 * dphi;
-            for i in 0..n_az {
+            let corner_phi = smoothstep(limbus_phi + 0.3, 1.6, phi);
+            let blush_phi = smoothstep(limbus_phi + 0.15, limbus_phi + 0.6, phi);
+            let limbus_t = smoothstep(limbus_phi + 0.25, limbus_phi, phi);
+            for (i, &c_az) in corner_az.iter().enumerate() {
                 let az = i as f32 * daz;
                 let k = j * n_az + i;
                 // Corners (horizontal) warmer and pinker, more so deeper out.
-                let corner = az.cos().abs().powf(3.0) * smoothstep(limbus_phi + 0.3, 1.6, phi);
+                let corner = c_az * corner_phi;
                 let mott = fbm(az / tau * 12.0, phi * 4.0, 0.0, 12, 4, r.seed ^ 0x707);
-                let blush = fbm(az / tau * 30.0, phi * 10.0, 3.0, 30, 3, r.seed ^ 0x808).max(0.0)
-                    * smoothstep(limbus_phi + 0.15, limbus_phi + 0.6, phi);
+                let blush = fbm(az / tau * 30.0, phi * 10.0, 3.0, 30, 3, r.seed ^ 0x808).max(0.0) * blush_phi;
                 let mut c = base * (1.0 + 0.05 * mott);
                 c = c.lerp(Vec3::new(0.66, 0.50, 0.47), blush * (0.3 + 0.4 * r.redness));
                 c = c.lerp(Vec3::new(0.66, 0.42, 0.39), corner * (0.35 + 0.35 * r.redness));
@@ -178,7 +184,7 @@ impl ScleraMaps {
                 let v = vessel[k] * (0.6 + 0.8 * r.redness);
                 c = c.lerp(blood, v.min(1.0) * 0.9);
                 // The sclera greys a touch toward the limbus (thin, translucent).
-                c = c.lerp(c * Vec3::new(0.88, 0.9, 0.95), smoothstep(limbus_phi + 0.25, limbus_phi, phi));
+                c = c.lerp(c * Vec3::new(0.88, 0.9, 0.95), limbus_t);
                 albedo[k] = c * r.tint;
                 bump[k] = vessel[k] * 0.01;
             }
@@ -197,6 +203,9 @@ impl ScleraMaps {
     /// Bilinear sample by polar angle and azimuth.
     #[must_use]
     pub fn sample(&self, phi: f32, az: f32) -> Vec3 {
+        if self.n_az == 0 || self.n_phi == 0 {
+            return Vec3::ZERO;
+        }
         let tau = std::f32::consts::TAU;
         let x = az.rem_euclid(tau) / tau * self.n_az as f32;
         let y = (phi / PHI_MAX).clamp(0.0, 1.0) * (self.n_phi - 1) as f32;
@@ -213,21 +222,83 @@ impl ScleraMaps {
 
 fn blur(src: &[f32], nx: usize, ny: usize, rx: usize, ry: usize) -> Vec<f32> {
     let mut out = src.to_vec();
+    if nx == 0 || ny == 0 || src.len() < nx * ny {
+        return out;
+    }
+    let mut tmp = vec![0.0f32; src.len()];
+    let mut col_acc = vec![0.0f64; nx];
+    let win_x = 2 * rx + 1;
+    let inv_x = 1.0 / win_x as f64;
+    let nx_i = nx as isize;
+    let rx_i = rx as isize;
+    let start_idx = (-rx_i).rem_euclid(nx_i) as usize;
+    let enter_idx = (rx_i + 1).rem_euclid(nx_i) as usize;
+    let full_wraps = win_x / nx;
+    let rem_wraps = win_x % nx;
+
     for _ in 0..3 {
-        let mut tmp = vec![0.0f32; src.len()];
         for j in 0..ny {
-            for i in 0..nx {
-                let mut s = 0.0;
-                for d in 0..=2 * rx {
-                    s += out[j * nx + (i + nx + d - rx) % nx];
+            let row = &out[j * nx..(j + 1) * nx];
+            let dst = &mut tmp[j * nx..(j + 1) * nx];
+            let mut acc = if full_wraps > 0 {
+                row.iter().map(|&v| f64::from(v)).sum::<f64>() * full_wraps as f64
+            } else {
+                0.0
+            };
+            let mut idx = start_idx;
+            for _ in 0..rem_wraps {
+                acc += f64::from(row[idx]);
+                idx += 1;
+                if idx == nx {
+                    idx = 0;
                 }
-                tmp[j * nx + i] = s / (2 * rx + 1) as f32;
+            }
+            let mut rem_i = start_idx;
+            let mut add_i = enter_idx;
+            for out_px in dst.iter_mut() {
+                *out_px = (acc * inv_x) as f32;
+                acc += f64::from(row[add_i]) - f64::from(row[rem_i]);
+                add_i += 1;
+                if add_i == nx {
+                    add_i = 0;
+                }
+                rem_i += 1;
+                if rem_i == nx {
+                    rem_i = 0;
+                }
             }
         }
-        for i in 0..nx {
-            for j in 0..ny {
-                let (a, b) = (j.saturating_sub(ry), (j + ry).min(ny - 1));
-                out[j * nx + i] = (a..=b).map(|jj| tmp[jj * nx + i]).sum::<f32>() / (b - a + 1) as f32;
+
+        col_acc.fill(0.0);
+        let b0 = ry.min(ny - 1);
+        for jj in 0..=b0 {
+            let row = &tmp[jj * nx..(jj + 1) * nx];
+            for (acc, &v) in col_acc.iter_mut().zip(row) {
+                *acc += f64::from(v);
+            }
+        }
+        let inv0 = 1.0 / (b0 + 1) as f64;
+        for (dst, &acc) in out[..nx].iter_mut().zip(&col_acc) {
+            *dst = (acc * inv0) as f32;
+        }
+        for j in 1..ny {
+            if let Some(sub_row) = ry.checked_add(1).and_then(|s| j.checked_sub(s)) {
+                let row = &tmp[sub_row * nx..(sub_row + 1) * nx];
+                for (acc, &v) in col_acc.iter_mut().zip(row) {
+                    *acc -= f64::from(v);
+                }
+            }
+            if let Some(add_row) = j.checked_add(ry).filter(|&r| r < ny) {
+                let row = &tmp[add_row * nx..(add_row + 1) * nx];
+                for (acc, &v) in col_acc.iter_mut().zip(row) {
+                    *acc += f64::from(v);
+                }
+            }
+            let a = j.saturating_sub(ry);
+            let b = j.saturating_add(ry).min(ny - 1);
+            let inv = 1.0 / (b - a + 1) as f64;
+            for (dst, &acc) in out[j * nx..(j + 1) * nx].iter_mut().zip(&col_acc) {
+                *dst = (acc * inv) as f32;
             }
         }
     }
@@ -238,6 +309,36 @@ fn blur(src: &[f32], nx: usize, ny: usize, rx: usize, ry: usize) -> Vec<f32> {
 mod tests {
     use super::*;
 
+    fn blur_reference(src: &[f32], nx: usize, ny: usize, rx: usize, ry: usize) -> Vec<f32> {
+        let mut out = src.to_vec();
+        if nx == 0 || ny == 0 {
+            return out;
+        }
+        let nx_i = nx as isize;
+        let rx_i = rx as isize;
+        for _ in 0..3 {
+            let mut tmp = vec![0.0f32; src.len()];
+            for j in 0..ny {
+                for i in 0..nx {
+                    let mut s = 0.0f32;
+                    for d in 0..=2 * rx {
+                        let ii = (i as isize + d as isize - rx_i).rem_euclid(nx_i) as usize;
+                        s += out[j * nx + ii];
+                    }
+                    tmp[j * nx + i] = s / (2 * rx + 1) as f32;
+                }
+            }
+            for i in 0..nx {
+                for j in 0..ny {
+                    let (a, b) = (j.saturating_sub(ry), (j + ry).min(ny - 1));
+                    out[j * nx + i] =
+                        (a..=b).map(|jj| tmp[jj * nx + i]).sum::<f32>() / (b - a + 1) as f32;
+                }
+            }
+        }
+        out
+    }
+
     #[test]
     fn vessels_are_redder_than_the_white_and_fade_toward_the_limbus() {
         let m = ScleraMaps::grow(&ScleraRecipe::default(), 0.51, 256, 96);
@@ -245,5 +346,47 @@ mod tests {
         assert!(reddest > 0.15, "{reddest}");
         let near = m.sample(0.6, 1.0);
         assert!(near.x > 0.4 && near.y > 0.4, "{near}");
+    }
+
+    #[test]
+    fn small_and_empty_grids_do_not_underflow() {
+        let r = ScleraRecipe::default();
+        let small = ScleraMaps::grow(&r, 0.51, 16, 16);
+        assert_eq!(small.albedo.len(), 256);
+        assert!(small.albedo.iter().all(|c| c.is_finite()));
+        assert!(small.bump.iter().all(|b| b.is_finite()));
+        assert!(small.sample(0.6, 1.0).is_finite());
+
+        let zero_limbus = ScleraMaps::grow(&r, 0.0, 16, 16);
+        assert!(zero_limbus.albedo.iter().all(|c| c.is_finite()));
+
+        let unit = ScleraMaps::grow(&r, 0.51, 1, 1);
+        assert_eq!(unit.albedo.len(), 1);
+        assert!(unit.sample(0.5, 0.5).is_finite());
+
+        for (w, h) in [(0, 16), (16, 0), (0, 0)] {
+            let empty = ScleraMaps::grow(&r, 0.51, w, h);
+            assert!(empty.albedo.is_empty());
+            assert_eq!(empty.sample(0.5, 0.5), Vec3::ZERO);
+        }
+        assert!(blur(&[], 0, 0, 40, 18).is_empty());
+        assert!(blur(&[], 16, 0, 40, 18).is_empty());
+    }
+
+    #[test]
+    fn blur_matches_naive_reference_within_1e_5() {
+        for (nx, ny, rx, ry) in [(128, 64, 40, 18), (16, 16, 40, 18), (5, 3, 7, 5)] {
+            let src: Vec<f32> = (0..nx * ny)
+                .map(|k| if k % 37 == 0 { 1.0 } else { (k % 11) as f32 * 0.03 })
+                .collect();
+            let got = blur(&src, nx, ny, rx, ry);
+            let want = blur_reference(&src, nx, ny, rx, ry);
+            let max_err = got
+                .iter()
+                .zip(&want)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(max_err < 1e-5, "{nx}x{ny} r=({rx},{ry}) max_err={max_err}");
+        }
     }
 }
