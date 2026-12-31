@@ -41,6 +41,7 @@ const REACH: f32 = 13.0;
 pub(crate) struct Table {
     cutter: Option<Cutter>,
     asked: Option<(PersonDraft, Own)>,
+    body: u32,
     flat: Option<(Own, Flat)>,
     /// Patterns to start from, as they are for this person.
     presets: HashMap<&'static str, Pattern>,
@@ -66,14 +67,16 @@ struct Drag {
 }
 
 struct Ask {
+    /// Counts the bodies: an answer for another one is of no use.
+    body: u32,
     draft: Box<PersonDraft>,
     own: Own,
     presets: Vec<&'static str>,
 }
 
 enum Answer {
-    Flat(Own, Box<Flat>),
-    Preset(&'static str, Pattern),
+    Flat(u32, Own, Box<Flat>),
+    Preset(u32, &'static str, Pattern),
     Failed(String),
 }
 
@@ -109,7 +112,7 @@ impl Cutter {
                 }
                 let Some((_, d)) = &on else { return };
                 if let Some(f) = Flat::of(&a.own, d) {
-                    if tell.send(Answer::Flat(a.own, Box::new(f))).is_err() {
+                    if tell.send(Answer::Flat(a.body, a.own, Box::new(f))).is_err() {
                         return;
                     }
                     wake();
@@ -125,7 +128,7 @@ impl Cutter {
                     }
                     if let Some(Finished::Sewn(g)) = Own::new(name).map(|o| o.finished()) {
                         let p = d.as_worn(&g.design).pieces(d.measures());
-                        let _ = tell.send(Answer::Preset(name, p));
+                        let _ = tell.send(Answer::Preset(a.body, name, p));
                         wake();
                     }
                 }
@@ -196,6 +199,9 @@ impl Lay {
             } else if x.name == "sleeve front" {
                 let back = p.pieces.iter().position(|x| x.name == "sleeve back").unwrap_or(n);
                 all.push(one("sleeve, cut 2", vec![(n, 1.0), (back, -1.0)], joined(half(p, n), &half(p, back)), false));
+            } else if x.name == "front" && half(p, n).iter().all(|q| q.x > 1e-3) {
+                // it stands open: a left and a right one
+                all.push(one("front, cut 2", vec![(n, 1.0)], tidy(half(p, n)), false));
             } else if x.name != "sleeve back" {
                 let h = half(p, n);
                 all.push(one(x.name, vec![(n, 1.0), (n, -1.0)], joined(h.clone(), &h), true));
@@ -370,28 +376,32 @@ impl FaceStudioPanel {
             let wake = ctx.clone();
             Cutter::start(move || wake.request_repaint())
         });
+        let slot = |a: &Own| a.slot();
+        let same_body = t.asked.as_ref().is_some_and(|a| a.0 == bare);
+        if !same_body {
+            t.body += 1;
+            (t.flat, t.seam) = (None, None);
+            t.presets.clear();
+        }
         while let Ok(a) = cutter.answers.try_recv() {
             match a {
-                Answer::Flat(own, f) => t.flat = Some((own, *f)),
-                Answer::Preset(name, p) => {
+                // an older cut of the same garment shows while a hand drags; another garment or body does not
+                Answer::Flat(body, o, f) if body == t.body && o.name() == own.name() => t.flat = Some((o, *f)),
+                Answer::Preset(body, name, p) if body == t.body => {
                     t.presets.insert(name, p);
                 }
                 Answer::Failed(e) => self.message = e,
+                _ => {}
             }
         }
-        let slot = |a: &Own| a.slot();
-        let same_body = t.asked.as_ref().is_some_and(|a| a.0 == bare);
         if same_body && t.asked.as_ref().is_some_and(|a| a.1 == *own) {
             return;
-        }
-        if !same_body {
-            t.presets.clear();
         }
         if t.flat.as_ref().is_some_and(|f| f.0.name() != own.name()) {
             (t.flat, t.seam) = (None, None);
         }
         let presets = every_piece().filter(|p| slot(p) == slot(own) && sewn(p) && !t.presets.contains_key(p.name())).map(|p| p.name()).collect();
-        let _ = cutter.ask.send(Ask { draft: Box::new(bare.clone()), own: own.clone(), presets });
+        let _ = cutter.ask.send(Ask { body: t.body, draft: Box::new(bare.clone()), own: own.clone(), presets });
         t.asked = Some((bare, own.clone()));
     }
 
@@ -653,10 +663,11 @@ impl FaceStudioPanel {
             {
                 self.change(own.name(), |p| *p = plain);
             }
-            let r = ui.small_button("Save the pattern").on_hover_text("As a drawing (SVG), one unit to the centimetre, to print or open elsewhere.");
+            let ready = self.table.flat.as_ref().is_some_and(|f| f.0 == own);
+            let r = ui.add_enabled(ready, egui::Button::new("Save the pattern").small()).on_hover_text("As a drawing (SVG), one unit to the centimetre, to print or open elsewhere.");
             self.name("pattern save", r.rect);
             if r.clicked()
-                && let Some((_, f)) = &self.table.flat
+                && let Some((_, f)) = self.table.flat.as_ref().filter(|f| f.0 == own)
             {
                 let path = PathBuf::from(&self.path).with_extension("svg");
                 self.message = match std::fs::write(&path, f.svg()) {

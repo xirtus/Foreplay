@@ -64,7 +64,8 @@ impl Flat {
     #[must_use]
     pub fn svg(&self) -> String {
         let mut all = self.pattern.clone();
-        all.pieces.extend(self.small.iter().map(|s| {
+        // as many of each as are cut
+        all.pieces.extend(self.small.iter().flat_map(|s| std::iter::repeat_n(s, s.count)).map(|s| {
             let round = s.outline.iter().chain(s.outline.first()).copied().collect();
             Piece { name: s.name, edges: vec![(Edge::Hem, round)], darts: vec![] }
         }));
@@ -104,6 +105,8 @@ fn small(g: &Garment, p: &Pattern) -> Vec<Small> {
                 let one = g.cloth != "denim" || matches!(g.design.top, Top::Bib { .. });
                 put("chest pocket", if one { 1 } else { 2 }, pocket(size));
             }
+            // one on each side of the zip
+            Trim::Muff if g.trims.contains(&Trim::Zip) => put("front pocket", 2, [[0.0, 0.0], [0.161, 0.0], [0.161, 0.075], [0.091, 0.205], [0.0, 0.205]].map(Vec2::from).to_vec()),
             Trim::Muff => put("front pocket", 1, [[0.0, 0.0], [0.35, 0.0], [0.35, 0.075], [0.28, 0.205], [0.07, 0.205], [0.0, 0.075]].map(Vec2::from).to_vec()),
             Trim::SidePockets => put("pocket flap", 2, rect(0.144, 0.052)),
             Trim::Cargo => {
@@ -239,7 +242,7 @@ mod tests {
             dials.dedup();
             assert_eq!(f.small.iter().any(|s| s.name == "collar stand"), name == "fitted dress shirt");
             assert_eq!(f.small.iter().any(|s| s.name == "waistband, half"), name == "slim jeans");
-            assert_eq!(f.svg().matches("<polygon").count() - f.pattern.pieces.iter().map(|p| p.darts.len()).sum::<usize>(), f.pattern.pieces.len() + f.small.len());
+            assert_eq!(f.svg().matches("<polygon").count() - f.pattern.pieces.iter().map(|p| p.darts.len()).sum::<usize>(), f.pattern.pieces.len() + f.small.iter().map(|s| s.count).sum::<usize>());
             assert!(dials.len() >= least, "{name}: {dials:?}");
             for h in &f.handles {
                 assert!(h.at.distance(h.way[2]) < 1e-4, "{name} {}", h.dial);
