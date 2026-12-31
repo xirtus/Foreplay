@@ -49,7 +49,13 @@ esac
 scene=$1 from=$2 frames=$3 drop=$((drop / ${EVERY:-1}))
 shift 3
 mkdir -p "$out/$shot"
-env "$@" GAP=0.0416667 EVERY="${EVERY:-1}" GUIDES="$out/$shot/g" "$bin" "$out/$shot/f.ppm" "$scene" "$from" "${size%x*}" "${size#*x}" "$rays" 0 0 0 0 0 0.02 "$frames"
+# See same.c.
+same=
+if [ "$(uname)" = Linux ] && command -v gcc > /dev/null; then
+    same=$(realpath "$out")/same.so
+    gcc -O2 -fno-builtin -shared -fPIC "$here/same.c" -o "$same" -lm
+fi
+env "$@" LD_PRELOAD="$same" GAP=0.0416667 EVERY="${EVERY:-1}" GUIDES="$out/$shot/g" "$bin" "$out/$shot/f.ppm" "$scene" "$from" "${size%x*}" "${size#*x}" "$rays" 0 0 0 0 0 0.02 "$frames"
 k=0
 for f in "$out/$shot"/f_*.ppm; do
     n=$(basename "$f" .ppm)

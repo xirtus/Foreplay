@@ -1131,12 +1131,13 @@ impl Scene {
         }
     }
 
-    /// Takes away everything from triangle `first` on that reaches into a ball: the head that a camera sits on.
-    pub fn leave_out(&mut self, first: usize, at: Vec3, wide: f32) {
+    /// Takes away the triangles of a part of the scene that have a corner where `hides` says so: the head that a camera
+    /// sits on.
+    pub fn leave_out(&mut self, part: std::ops::Range<usize>, hides: impl Fn(Vec3) -> bool) {
         let mut k = 0;
         self.tris.retain(|t| {
             k += 1;
-            k <= first || t.at.iter().all(|p| p.distance_squared(at) > wide * wide)
+            !part.contains(&(k - 1)) || !t.at.iter().any(|p| hides(*p))
         });
     }
 

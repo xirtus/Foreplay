@@ -4021,6 +4021,13 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
         skis::helmet(s, &who.kit.head, helmet, who.kit.look.paint[1].into());
         skis::goggles(s, &who.kit.head, who.kit.look.lens.map(Vec3::from), v(0.022, 0.022, 0.026));
         s.scene.place(first, mid, turn);
+        // The camera sits on this head, so it is left out, and the collar round it. Hands and sleeves stay whole, also
+        // where a fall throws them before the face.
+        let from = mid - turn * v(0.0, 0.04, -0.02);
+        let close = |p: Vec3| p.distance_squared(from) < 0.20 * 0.20;
+        s.scene.leave_out(first..usize::MAX, close);
+        s.scene.leave_out(tri_w_start..tri_g_start, |p| close(p) && (p - from).dot(turn * Vec3::Y) < -0.02);
+        s.scene.leave_out(tri_start + tri_gloves..tri_w_start, close);
     } else {
         let of = who.kit.head_gear_scene();
         s.scene.stands.push(Stand { of, at: mid, turn, size: 1.0 });
@@ -4110,12 +4117,7 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     s.scene.up = Some(up);
     let t_actors = std::time::Instant::now();
     for (who, rider) in crew.iter_mut().zip(run.riders()) {
-        let first = s.scene.len();
         person(&mut s, run, rider, who, fine);
-        if std::env::var("VIEW").is_ok_and(|v| v == "eyes") {
-            let (mid, turn) = who.kit.crown(&who.me);
-            s.scene.leave_out(first, mid - turn * v(0.0, 0.04, -0.02), 0.20);
-        }
     }
     let person_ms = t_actors.elapsed().as_secs_f64() * 1e3;
     let t_elk = std::time::Instant::now();
